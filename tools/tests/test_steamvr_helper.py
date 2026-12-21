@@ -151,6 +151,31 @@ class SteamVrHelperTest(unittest.TestCase):
         self.assertEqual(0, self.timed_action('stop-if-started', '100'))
         self.assertEqual('next', active.read_text().strip())
 
+    def test_recreated_quest_claims_same_request_before_old_cleanup(self):
+        active = self.runtime / 'droiddeck-steamvr/active'
+        self.assertEqual(0, self.timed_action('start-quest', 'old', '300'))
+        self.assertEqual('old', active.read_text().strip())
+        self.executable(self.commands / 'pgrep', 'if [ "$2" = vrserver ]; then echo "$PPID"; fi')
+        self.assertEqual(0, self.timed_action('start-quest', 'new', '300'))
+        self.assertEqual(75, self.timed_action('start-quest', 'late', '200'))
+        self.executable(self.commands / 'pgrep', 'exit 1')
+        self.assertEqual(0, self.timed_action('stop-quest', 'old'))
+        self.assertEqual(0, self.timed_action('stop-if-started', '300'))
+        self.assertEqual('new', active.read_text().strip())
+        self.assertEqual(0, self.timed_action('stop-quest', 'new'))
+        self.assertFalse(active.exists())
+
+    def test_ordinary_reuse_releases_previous_xr_owner(self):
+        active = self.runtime / 'droiddeck-steamvr/active'
+        self.assertEqual(0, self.timed_action('start-android-xr', 'old', '100'))
+        self.executable(self.commands / 'pgrep', 'if [ "$2" = vrserver ]; then echo "$PPID"; fi')
+        self.assertEqual(0, self.timed_action('start', '200'))
+        self.executable(self.commands / 'pgrep', 'exit 1')
+        self.assertEqual(0, self.timed_action('stop-android-xr', 'old'))
+        self.assertTrue(active.exists())
+        self.menu_stop(200)
+        self.assertFalse(active.exists())
+
     def test_reuse_preserves_the_newest_start_for_explicit_and_quest_stop(self):
         active = self.runtime / 'droiddeck-steamvr/active'
         self.assertEqual(0, self.timed_action('start', '100'))

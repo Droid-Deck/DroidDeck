@@ -74,20 +74,20 @@ object SteamVr {
     internal fun startAndroidXr(context: Context, owner: String, requestedAtNs: Long): XrStart =
         startXr(context, "start-android-xr", requestedAtNs, owner)
 
-    internal fun startQuest(context: Context, requestedAtNs: Long): XrStart =
-        startXr(context, "start", requestedAtNs, null)
+    internal fun startQuest(context: Context, owner: String, requestedAtNs: Long): XrStart =
+        startXr(context, "start-quest", requestedAtNs, owner)
 
-    private fun startXr(context: Context, action: String, requestedAtNs: Long, owner: String?): XrStart = runCatching {
+    private fun startXr(context: Context, action: String, requestedAtNs: Long, owner: String): XrStart = runCatching {
         val request = JSONObject().put("kind", "vr").put("action", action).put("requestedAtNs", requestedAtNs)
-        if (owner != null) request.put("owner", owner)
+            .put("owner", owner)
         xrStartResult(AgentGuest.call(context, request, ACTION_TIMEOUT_MS))
     }.getOrDefault(XrStart.FAILED)
 
     internal fun stopAndroidXr(context: Context, owner: String, sessionId: String?) =
         stopXr(context, sessionId, JSONObject().put("action", "stop-android-xr").put("owner", owner))
 
-    internal fun stopQuest(context: Context, requestedAtNs: Long, sessionId: String?) =
-        stopXr(context, sessionId, JSONObject().put("action", "stop-if-started").put("requestedAtNs", requestedAtNs))
+    internal fun stopQuest(context: Context, owner: String, sessionId: String?) =
+        stopXr(context, sessionId, JSONObject().put("action", "stop-quest").put("owner", owner))
 
     private fun stopXr(context: Context, sessionId: String?, request: JSONObject) {
         request.put("kind", "vr")

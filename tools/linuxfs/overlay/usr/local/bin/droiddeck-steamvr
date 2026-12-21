@@ -89,6 +89,10 @@ record_latest() {
     record_time "$1" "$2"
 }
 
+claim_display() {
+    printf '%s' "$1" > "$state/active.tmp" && mv -f "$state/active.tmp" "$state/active"
+}
+
 retire_display() {
     # Only active enables the Vulkan display stand-in. A restore retry needs the owner alone.
     if [ -s "$state/active" ]; then
@@ -149,7 +153,7 @@ boot_time() {
 
 case "${1:-status}" in
 lifecycle)
-    echo ordered-v1
+    echo ordered-v2
     ;;
 launch)
     requested=$(boot_time) || exit 1
@@ -193,7 +197,7 @@ install)
     rm -rf "$steamvr" && mv "$tmp/opt/steamvr" "$steamvr" && rm -rf "$tmp" "$pkg"
     echo "SteamVR installed in $steamvr"
     ;;
-stop|stop-android-xr|stop-before|stop-if-started)
+stop|stop-quest|stop-android-xr|stop-before|stop-if-started)
     exec 9>"$state/start.lock"
     flock -w 20 9 || exit 1
     if [ "$1" = stop-before ] || [ "$1" = stop-if-started ]; then
@@ -201,13 +205,13 @@ stop|stop-android-xr|stop-before|stop-if-started)
         started=0
         if [ -f "$state/started-ns" ]; then started=$(cat "$state/started-ns") || exit 1; fi
         if [ "$1" = stop-if-started ]; then
-            [ "$started" = "$2" ] || exit 0
+            [ "$started" = "$2" ] && [ ! -s "$state/active" ] || exit 0
         else
             record_latest stopped-ns "$2" || exit 1
             [ "$started" -le "$2" ] || exit 0
         fi
     fi
-    if [ "$1" = stop-android-xr ]; then
+    if [ "$1" = stop-android-xr ] || [ "$1" = stop-quest ]; then
         [ -n "${2:-}" ] || exit 0
         if [ "$(cat "$state/active" 2>/dev/null)" != "$2" ]; then
             [ "$(cat "$state/restore-owner" 2>/dev/null)" = "$2" ] || exit 0
@@ -220,16 +224,24 @@ stop|stop-android-xr|stop-before|stop-if-started)
 unregister)
     unregister_if_idle
     ;;
-start|start-android-xr)
+start|start-quest|start-android-xr)
     # Preserve the request time across installation, the immersive handoff and lock contention.
-    if [ "$1" = start-android-xr ] || [ "${2:-}" = --wait ]; then started=${3:-}; else started=${2:-}; fi
+    owner=
+    if [ "$1" != start ]; then
+        owner=${2:-}
+        [ -n "$owner" ] || exit 2
+        started=${3:-}
+    elif [ "${2:-}" = --wait ]; then
+        started=${3:-}
+    else
+        started=${2:-}
+    fi
     case "$started" in
         '') started=$(boot_time) || exit 1 ;;
         *[!0-9]*) exit 2 ;;
     esac
     exec 9>"$state/start.lock"
     if [ "$1" = start-android-xr ]; then
-        [ -n "${2:-}" ] || exit 1
         flock -n 9 || exit 75
         # An existing server can still have the previous APK's clock readers mapped.
         if alive "$steamvr_processes"; then exit 75; fi
@@ -258,16 +270,25 @@ start|start-android-xr)
             echo "SteamVR preference restoration deferred until XR shutdown" >&2
         fi
         clear_idle_ipc
-        printf '%s\n' "$2" > "$state/active" || exit 1
     else
         if [ -f "$state/active" ] && { running || alive vrstartup; }; then
-            record_latest started-ns "$started" || exit 1
+            # A recreated Quest activity can inherit the same request time with a new owner.
+            if [ -f "$state/started-ns" ]; then
+                previous=$(cat "$state/started-ns") || exit 1
+                if [ "$started" -lt "$previous" ]; then
+                    [ -z "$owner" ] || exit 75
+                    exit 0
+                fi
+            fi
+            record_time started-ns "$started" || exit 1
+            claim_display "$owner" || exit 1
             echo "DroidDeck SteamVR is already running"
             exit 0
         fi
-        stop "$1" || exit 1
+        stop start || exit 1
         sleep 1
     fi
+    if [ -n "$owner" ]; then claim_display "$owner" || exit 1; fi
     rollback_start() {
         retire_display || return 1
         unregister
@@ -389,7 +410,7 @@ JSON
         export PATH="$shims:$PATH"
     fi
 
-    if [ "$1" = start ]; then : > "$state/active"; fi
+    if [ -z "$owner" ]; then claim_display "" || exit 1; fi
     cd "$steamvr/bin/linuxarm64" || exit 1
     startup_log=$logs/droiddeck-vrstartup.log
     ln -sf "$startup_log" "$state/vrstartup.log"

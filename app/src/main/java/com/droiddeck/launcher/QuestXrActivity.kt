@@ -13,6 +13,7 @@ import com.droiddeck.launcher.session.xr.XrLayerSource
 import com.droiddeck.launcher.session.xr.XrPanels
 import com.droiddeck.launcher.wayland.CompositorHost
 import com.droiddeck.launcher.wayland.WaylandCompositor
+import java.util.UUID
 
 class QuestXrActivity : NativeActivity(), XrLayerSource {
     private var steamVrStarted = false
@@ -59,12 +60,13 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
         if (!steamVrStarted || retry) {
             steamVrStarted = true
             val requestedAtNs = launchRequestedAtNs
+            val owner = UUID.randomUUID().toString()
             Thread({
                 var cleanup = false
                 try {
                     val result = synchronized(steamVrLock) {
                         if (closing || !sessionAlive()) return@Thread
-                        SteamVr.startQuest(this, requestedAtNs)
+                        SteamVr.startQuest(this, owner, requestedAtNs)
                     }
                     cleanup = result.needsCleanup
                     if (result != SteamVr.XrStart.STARTED) {
@@ -94,7 +96,7 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
                     }
                 } finally {
                     if (cleanup) synchronized(steamVrLock) {
-                        if (sessionAlive()) SteamVr.stopQuest(applicationContext, requestedAtNs, sessionId)
+                        if (sessionAlive()) SteamVr.stopQuest(applicationContext, owner, sessionId)
                     }
                 }
             }, "quest-steamvr-start").start()

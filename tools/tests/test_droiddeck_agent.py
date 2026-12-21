@@ -229,11 +229,23 @@ class AgentTest(unittest.TestCase):
                 self.assertEqual("INVALID_REQUEST", self.ask(dict(req, requestedAtNs=value))["error"]["code"])
             self.assertEqual(action + " 123456789012345", self.ask(dict(req, requestedAtNs=123456789012345))["output"])
 
+    def test_quest_requires_owner_and_capable_helper_for_launch_and_cleanup(self):
+        helper = self.vr_helper('if [ "$1" = lifecycle ]; then echo ordered-v1; else echo "$@"; fi\n')
+        req = {"kind": "vr", "action": "start-quest", "owner": "a" * 36, "requestedAtNs": 123}
+        stop = {"kind": "vr", "action": "stop-quest", "owner": req["owner"]}
+        for action in (req, stop):
+            self.assertEqual("INVALID_REQUEST", self.ask(dict(action, owner=""))["error"]["code"])
+            self.assertEqual("UNAVAILABLE", self.ask(action)["error"]["code"])
+        self.assertEqual("INVALID_REQUEST", self.ask(dict(req, requestedAtNs=0))["error"]["code"])
+        helper.write_text('if [ "$1" = lifecycle ]; then echo ordered-v2; else echo "$@"; fi\n')
+        self.assertEqual("start-quest " + req["owner"] + " 123", self.ask(req)["output"])
+        self.assertEqual("stop-quest " + req["owner"], self.ask(stop)["output"])
+
     def test_timed_out_quest_start_reports_uncertain_launch(self):
         helper = self.vr_helper('exit 0\n')
         with patch.object(agent, "VR_HELPER", str(helper)), patch.object(
                 agent.subprocess, "run", side_effect=subprocess.TimeoutExpired("start", 30)):
-            answer = self.ask({"kind": "vr", "action": "start", "requestedAtNs": 123})
+            answer = self.ask({"kind": "vr", "action": "start-quest", "owner": "a" * 36, "requestedAtNs": 123})
         self.assertTrue(answer["ok"])
         self.assertEqual(124, answer["exitCode"])
 

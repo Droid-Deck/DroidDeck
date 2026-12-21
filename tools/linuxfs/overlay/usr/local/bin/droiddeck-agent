@@ -1165,7 +1165,7 @@ def quit_game(agent_dir, app_id, timeout):
 
 
 VR_HELPER = "/usr/local/bin/droiddeck-steamvr"
-VR_ACTIONS = ("status", "install", "start", "start-android-xr", "stop", "stop-android-xr", "stop-before", "stop-if-started")
+VR_ACTIONS = ("status", "install", "start", "start-quest", "start-android-xr", "stop", "stop-quest", "stop-android-xr", "stop-before", "stop-if-started")
 
 
 def steamvr(req):
@@ -1177,11 +1177,12 @@ def steamvr(req):
     if action in ("start-android-xr", "stop-android-xr"):
         if helper != VR_HELPER or os.environ.get("DROIDDECK_VR_DIR") not in (None, "", "/usr/local/lib/droiddeck-vr"):
             raise AgentError("UNAVAILABLE", "Android XR requires the packaged SteamVR helper and driver directory")
+    if action in ("start-android-xr", "stop-android-xr", "start-quest", "stop-quest"):
         owner = req.get("owner")
         if not isinstance(owner, str) or not re.fullmatch(r"[a-f0-9-]{36}", owner):
-            raise AgentError("INVALID_REQUEST", "Android XR requires a launch ID")
+            raise AgentError("INVALID_REQUEST", "XR requires a launch ID")
         args.append(owner)
-    if action in ("stop-before", "stop-if-started") or (
+    if action in ("stop-before", "stop-if-started", "start-quest") or (
             action in ("start", "start-android-xr") and "requestedAtNs" in req):
         requested = req.get("requestedAtNs")
         if type(requested) is not int or not 0 < requested < 2**63:
@@ -1189,9 +1190,11 @@ def steamvr(req):
         args.append(str(requested))
     if not os.path.isfile(helper):
         raise AgentError("UNAVAILABLE", "this runtime has no " + helper)
-    if action == "start" and "requestedAtNs" in req and helper != VR_HELPER:
+    quest = action in ("start-quest", "stop-quest")
+    if helper != VR_HELPER and (quest or (action == "start" and "requestedAtNs" in req)):
         probe = subprocess.run(["sh", helper, "lifecycle"], stdin=subprocess.DEVNULL, capture_output=True, timeout=3)
-        if probe.returncode or probe.stdout.strip() != b"ordered-v1":
+        supported = (b"ordered-v2",) if quest else (b"ordered-v1", b"ordered-v2")
+        if probe.returncode or probe.stdout.strip() not in supported:
             raise AgentError("UNAVAILABLE", "SteamVR helper does not support ordered start and stop")
     if action == "install":
         state = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "droiddeck-steamvr"
@@ -1203,7 +1206,7 @@ def steamvr(req):
     try:
         done = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=request_timeout(req, 30))
     except subprocess.TimeoutExpired:
-        if action not in ("start", "start-android-xr"):
+        if action not in ("start", "start-android-xr", "start-quest"):
             raise
         return {"action": action, "exitCode": 124, "output": "SteamVR start timed out"}
     out = done.stdout.decode("utf-8", "replace").strip()
