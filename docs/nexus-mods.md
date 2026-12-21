@@ -14,15 +14,16 @@ Open a mod to see its picture, description and files. Main, update, optional and
 
 ## Your account
 
-Browsing needs no account. Downloading needs your Nexus Mods personal API key:
+Browsing needs no account. Downloading needs you signed in to Nexus Mods:
 
-1. Press **Get your key**. Nexus Mods opens on its API keys page; sign in there.
-2. Copy your **Personal API Key**.
-3. Come back and press **Paste key**. DroidDeck checks it with Nexus Mods and keeps it encrypted on the device.
+1. Press **Sign in**. Nexus Mods opens in your browser; sign in there if you are not already, and press **Authorise** to let DroidDeck know who you are.
+2. The site hands you back to DroidDeck, which keeps the sign-in encrypted on the device and renews it when it runs out. Press **Cancel** to give up a sign-in that is waiting; one the site does not answer within ten minutes is dropped.
 
-**Sign out** forgets the key. A link from the site waits until the game it is for has been found and any running install has finished, and the request survives DroidDeck being closed while you are on the site.
+Prefer a key? Press **Paste key** instead, with your **Personal API Key** from Nexus Mods' API keys page. DroidDeck checks it with Nexus Mods and keeps it encrypted the same way.
 
-With a Premium account, **Install** downloads the file straight away. Nexus Mods does not give free accounts download links through its API, so with a free account **Install** opens the file on Nexus Mods: press **Slow download** there, and the site hands the file back to DroidDeck (choose DroidDeck if Android asks which app opens it), which installs it into the game you picked. The site's **Mod manager download** buttons work the same way from any page.
+**Sign out** forgets the sign-in or key. A link from the site waits until the game it is for has been found and any running install has finished, and the request survives DroidDeck being closed while you are on the site.
+
+With a Premium account, **Install** downloads the file straight away. Nexus Mods does not give free accounts download links through its API, so with a free account **Install** opens the file on Nexus Mods: press **Slow download** there, and the site hands the file back to DroidDeck, which installs it into the game you picked. The site's **Mod manager download** buttons work the same way from any page.
 
 ## Where files go
 
@@ -50,12 +51,12 @@ The installer's conditions can check the game's files and which plugins are on. 
 
 ## Companion packages
 
-A [bottom-screen companion](bottom-screen-companions.md) package can name mods it needs from Nexus Mods, such as SKSE and the Address Library for Skyrim Dual Screen. Its page on the Companions tab lists each one under **Needs**, with **Get** to install its newest main, optional or miscellaneous file (update files only patch a main file, so they are not picked). Those installs show under **Installed** here too.
+A [bottom-screen companion](bottom-screen-companions.md) package can name mods it needs from Nexus Mods, such as SKSE and the Address Library for Skyrim Dual Screen. Its page on the Companions tab lists each one under **Needs**, with **Get** to install its newest main, optional or miscellaneous file (update files only patch a main file, so they are not picked). **Install file** instead installs an archive you downloaded yourself from the mod's page, without signing in. Those installs show under **Installed** here too, and **Remove** takes them out.
 
 ![Skyrim Dual Screen's needs](images/companion-needs.png)
 
 ## For developers
 
-DroidDeck reads Nexus Mods' public GraphQL API (`api.nexusmods.com/v2/graphql`) without an account for games, mods and files, and its v1 REST API with the user's key for the account and download links. Requests name the app in the `Application-Name` and `Application-Version` headers. Code: [`nexus/`](../app/src/main/java/com/droiddeck/launcher/nexus), [`ui/NexusPage.kt`](../app/src/main/java/com/droiddeck/launcher/ui/NexusPage.kt), [`ui/NexusNeeds.kt`](../app/src/main/java/com/droiddeck/launcher/ui/NexusNeeds.kt), [`ui/NexusFomodChoices.kt`](../app/src/main/java/com/droiddeck/launcher/ui/NexusFomodChoices.kt). `nexus/NexusFomod.kt` reads FOMOD scripts as the ModuleConfig schema describes them: steps, option groups and their selection rules, option types fixed or set by condition patterns, condition flags, required files and conditional file installs, with file and folder entries ordered by priority.
+DroidDeck reads Nexus Mods' public GraphQL API (`api.nexusmods.com/v2/graphql`) without an account for games, mods and files, and its v1 REST API with the user's sign-in (or pasted key) for download links. Requests name the app in the `Application-Name` and `Application-Version` headers. Code: [`nexus/`](../app/src/main/java/com/droiddeck/launcher/nexus), [`ui/NexusPage.kt`](../app/src/main/java/com/droiddeck/launcher/ui/NexusPage.kt), [`ui/NexusNeeds.kt`](../app/src/main/java/com/droiddeck/launcher/ui/NexusNeeds.kt), [`ui/NexusFomodChoices.kt`](../app/src/main/java/com/droiddeck/launcher/ui/NexusFomodChoices.kt). `nexus/NexusFomod.kt` reads FOMOD scripts as the ModuleConfig schema describes them: steps, option groups and their selection rules, option types fixed or set by condition patterns, condition flags, required files and conditional file installs, with file and folder entries ordered by priority.
 
-Signing in through Nexus Mods' single sign-on, instead of pasting a key, needs an application id that Nexus Mods issues to a registered app.
+Signing in through the site is OAuth 2.0 with PKCE ([`nexus/NexusOAuth.kt`](../app/src/main/java/com/droiddeck/launcher/nexus/NexusOAuth.kt)). Nexus Mods registered the client `droiddeck` with the redirect `nxm://oauth/callback`, and accepts only that redirect for it. The app sends no client secret: the code exchange and the refresh carry the PKCE verifier and the client id alone, so nothing secret is in the build. The access token goes to Nexus as a Bearer header, and the account's name comes from `users.nexusmods.com/oauth/userinfo`. A build with an empty `-PnexusOAuthClient=` has no Nexus Mods tab, links or sign-in; `-PnexusOAuthClient=<id>` and `-PnexusOAuthRedirect=<uri>` point a build at another registered client.

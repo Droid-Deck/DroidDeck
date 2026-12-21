@@ -47,7 +47,8 @@ internal class SettingsEntry(
     fun shown(frost: Boolean): Boolean =
         (!developer || DeveloperTools.on) && (!this.frost || frost) &&
             (!gameSpaceFan || com.droiddeck.launcher.power.GameSpaceFan.listed) &&
-            (!discordPresence || com.droiddeck.launcher.discord.DiscordPresence.available)
+            (!discordPresence || com.droiddeck.launcher.discord.DiscordPresence.available) &&
+            (tab != NEXUS_TAB || com.droiddeck.launcher.nexus.NexusOAuth.available)
 
     val within: Int? get() = section?.title ?: tab?.let { railLabelIcon(it).first } ?: group
 
@@ -91,10 +92,9 @@ internal object SettingsIndex {
         ),
         s(SettingsSection.PERFORMANCE, R.string.perf_steam_ui_lite, "blur", "animations", "big picture", "slow", "mali"),
         s(SettingsSection.PERFORMANCE, R.string.perf_steam_download_pause, "downloads", "big picture", "slow", "lag"),
-        s(SettingsSection.PERFORMANCE, R.string.shader_prep_title, "shader", "precompile", "pre-compile", "fossilize", "cache", "stutter"),
+        s(SettingsSection.PERFORMANCE, R.string.shader_prep_title, "shader", "compile", "precompile", "pre-compile", "prepare", "fossilize", "cache", "stutter"),
         s(SettingsSection.PERFORMANCE, R.string.setup_clear_cached, "memory", "ram", "crash", "sleep", "killed"),
         s(SettingsSection.PERFORMANCE, R.string.setup_bg_limit, "memory", "ram", "background apps"),
-        s(SettingsSection.PERFORMANCE, R.string.setup_memory_hud, "memory", "ram", "overlay"),
         s(SettingsSection.PERFORMANCE, R.string.perf_sysmem),
         s(SettingsSection.PERFORMANCE, R.string.perf_xalia),
         s(SettingsSection.PERFORMANCE, R.string.perf_esync, "esync", "sync", "wine"),
@@ -177,7 +177,6 @@ internal object SettingsIndex {
         d(R.string.drawer_page_controller, R.string.drawer_pc_keyboard, "keyboard", "typing"),
         d(R.string.mode_session, R.string.report_problem, "logs", "log", "bug", "crash", "share", "zip"),
         d(R.string.mode_session, R.string.mode_suspend, "sleep", "background", "native", "resume"),
-        d(R.string.mode_session, R.string.mode_disk_spill, "sleep", "memory", "ram", "zram", "storage", "disk"),
 
         SettingsEntry(SettingsPlace.STEAM_QAM, R.string.drawer_frame_limit, R.string.perf_title, words = listOf("fps", "cap", "limit", "steam games")),
         SettingsEntry(SettingsPlace.STEAM_QAM, R.string.perf_title, words = listOf("performance overlay", "fps", "counter", "tdp")),
@@ -187,7 +186,6 @@ internal object SettingsIndex {
         sh(R.string.mode_tab_steam, R.string.setup_offline, "offline", "steam"),
         sh(R.string.mode_audio, R.string.mode_mic, "microphone", "voice"),
         sh(R.string.mode_session, R.string.mode_suspend, "sleep", "background"),
-        sh(R.string.mode_session, R.string.mode_disk_spill, "sleep", "memory", "ram", "zram", "storage", "disk"),
         sh(R.string.stores_tab_library, R.string.stores_tab_library, "second library", "sd card", "steam library"),
     )
 

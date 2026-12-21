@@ -96,6 +96,9 @@
     <string name="lsfg_npu_hud_hold_hint">Protects static HUD elements from warping using the BacterIA neural model on the NPU.</string>
     <string name="lsfg_flow_scale">Flow scale %1$d%%</string>
     <string name="lsfg_flow_scale_hint">Applies to all games. Higher shows fewer artifacts and uses more GPU</string>
+    <string name="lsfg_model_title" translatable="false">LSFG 4</string>
+    <string name="lsfg_model_hint">Lossless Scaling\'s newer frame generation model, with less ghosting in fast motion. Applies to all games. Runs on the GPU only.</string>
+    <string name="lsfg_model_needs_update">Needs Lossless Scaling 3.3 or later. Update it in Steam.</string>
     <string name="hud_fg_unsupported">%1$s: unsupported</string>
     <string name="hud_fg_failed">%1$s: engine failed</string>
     <string name="hud_fg_needs_lossless">%1$s: needs Lossless Scaling</string>
@@ -2638,6 +2641,9 @@
     <string name="companions_section_games">Games</string>
     <string name="companions_section_about">About</string>
     <string name="companions_game_missing">Not installed</string>
+    <string name="companions_install_package">Install companion</string>
+    <string name="companions_install_game_first">Install the game in Steam before turning on this companion</string>
+    <string name="companions_view_on_steam">View on Steam</string>
     <string name="companions_game_uses">Uses %1$s</string>
     <string name="companions_steam_app">Steam app %1$d</string>
     <string name="companions_turn_on">Turn on</string>
@@ -2669,6 +2675,10 @@
     <string name="nexus_paste_key">Paste key</string>
     <string name="nexus_clipboard_empty">Copy your API key from Nexus Mods first.</string>
     <string name="nexus_key_rejected">Nexus Mods did not accept that key.</string>
+    <string name="nexus_sign_in">Sign in</string>
+    <string name="nexus_account_browser">Browsing needs no account. To download, sign in with your Nexus Mods account in the browser, or paste a personal API key.</string>
+    <string name="nexus_sign_in_waiting">Approve DroidDeck on the Nexus Mods page in your browser, then come back here.</string>
+    <string name="nexus_sign_in_failed">The Nexus Mods sign-in did not finish: %1$s</string>
     <string name="nexus_premium">Premium: mods download straight away</string>
     <string name="nexus_free">Free account: each download opens Nexus Mods, where you press \"Slow download\"</string>
     <string name="nexus_sign_out">Sign out</string>
@@ -2699,7 +2709,7 @@
     <string name="nexus_fomod_broken">Couldn\'t read %1$s\'s installer: %2$s</string>
     <string name="nexus_endorsements">%1$s endorsements</string>
     <string name="nexus_downloads_count">%1$s downloads</string>
-    <string name="nexus_sign_in_first">Sign in to Nexus Mods with your API key to download.</string>
+    <string name="nexus_sign_in_first">Sign in to Nexus Mods to download.</string>
     <string name="nexus_section_files">Files</string>
     <string name="nexus_installs_in">Installs in %1$s</string>
     <string name="nexus_older_files">Older files · %1$d</string>
@@ -2726,6 +2736,11 @@
     <string name="nexus_needs">Needs</string>
     <string name="nexus_need_missing">Missing</string>
     <string name="nexus_need_get">Get</string>
+    <string name="nexus_need_page">Mod page</string>
+    <string name="nexus_need_install_file">Install file</string>
+    <string name="nexus_need_download">Not installed. Download it from its mod page, then install the file.</string>
+    <string name="nexus_need_download_named">Not installed. Download the file named “%1$s” from its mod page, then install it.</string>
+    <string name="nexus_need_pick">Pick the %1$s file you downloaded</string>
     <string name="bottom_page_mirror">Mirror</string>
     <string name="bottom_mirror_pick">Drag over the part of the game to show here, such as the minimap.</string>
     <string name="bottom_mirror_save">Save region</string>
@@ -3516,6 +3531,8 @@
     <string name="edit_target">Target</string>
     <string name="edit_start_in">Start in</string>
     <string name="edit_launch_options">Launch options</string>
+    <string name="slayspire2_startup_workaround">Try startup workaround</string>
+    <string name="slayspire2_startup_workaround_hint">If the game closes at startup, try launching without its screen reader support. Review and save the launch option to apply it.</string>
     <string name="edit_launch_options_steam_hint">Shared with Steam\'s Properties: a change in either one shows in both.</string>
     <string name="edit_launch_options_not_saved">Could not save the launch options to Steam. Try again.</string>
     <string name="edit_launch_options_desktop">Steam may be open in the desktop session. Change the launch options in its Properties, or close the session first.</string>
@@ -3786,6 +3803,7 @@
     <string name="load_starting_steam_x64">Starting Steam x86-64</string>
     <string name="storage_game_x64">%1$s · x86-64</string>
     <string name="storage_tool_x64_client">Used by the x86-64 Steam client</string>
+    <string name="storage_tool_steamvr">Downloads again, about 570 MB, when you start SteamVR</string>
     <string name="storage_uninstall_in_x64">This copy is in the x86-64 Steam client. Choose x86-64 under Steam client, then uninstall it here.</string>
     <string name="storage_uninstall_in_arm64">This copy is in the ARM64 Steam client. Choose ARM64 under Steam client, then uninstall it here.</string>
     <string name="drawer_page_glasses">Glasses</string>
@@ -3991,6 +4009,11 @@
     <string name="storage_default_hint">New store installs go to the selected location. Existing games stay where they are. Steam libraries keep their own setting.</string>
     <string name="storage_shared_mount">Phone storage in Linux</string>
     <string name="storage_shared_mount_hint">Mounts your phone\'s internal storage at /root/Storage. When off, only game folders you\'ve added from it are mounted. SD cards are not affected. Applies to the next session.</string>
+    <string name="storage_proton_card">Keep Proton on the SD card</string>
+    <string name="storage_proton_card_hint">Moves DroidDeck-Proton\'s Windows files to the card, about 1.7 GB per version. Games start a few seconds slower and need the card inserted.</string>
+    <string name="storage_proton_card_moving">Moving Proton… %1$d%%</string>
+    <string name="storage_proton_card_no_space">Not enough free space: moving Proton needs about %1$s</string>
+    <string name="storage_proton_card_missing">DroidDeck-Proton keeps files on an SD card that is not inserted. Insert it, or turn off Keep Proton on the SD card in Storage.</string>
     <string name="storage_default_ask">Ask every time</string>
     <string name="storage_default_ask_detail">Choose a target for each install</string>
     <string name="storage_default_internal">Internal storage</string>
@@ -4056,6 +4079,14 @@
     <string name="storage_never_played">Never played</string>
     <string name="storage_game_parts">Game %1$s · data %2$s</string>
     <string name="storage_uninstall">Uninstall</string>
+    <string name="storage_compress">Compress</string>
+    <string name="storage_uncompress">Uncompress</string>
+    <string name="storage_compressed">Compressed, unpacks when it starts</string>
+    <string name="storage_compressing">Compressing %1$s… %2$d%%</string>
+    <string name="storage_uncompressing">Uncompressing %1$s… %2$d%%</string>
+    <string name="storage_unpack_no_space">Not enough free space: uncompressing needs about %1$s</string>
+    <string name="storage_compress_saved">A save state holds the files of this game. Load or delete it before compressing.</string>
+    <string name="storage_compress_native">%1$s has an ARM build that starts without DroidDeck, so it could not unpack itself. It stays uncompressed.</string>
     <string name="storage_games_note">Uninstall opens Steam’s own dialog so Steam keeps track. To move a game to the SD card, use Steam › Settings › Storage.</string>
     <string name="storage_uninstall_title">Uninstall %1$s?</string>
     <string name="storage_uninstall_body">Steam opens and asks you to confirm. This frees the game’s %1$s. Its prefix stays until you clean up leftovers, and Steam Cloud saves stay in your account.</string>
@@ -4067,6 +4098,7 @@
     <string name="storage_remove">Remove</string>
     <string name="storage_remove_title">Remove %1$s?</string>
     <string name="storage_remove_body">Frees %1$s. Steam downloads it again if a game ever asks for it.</string>
+    <string name="storage_remove_body_steamvr">Frees %1$s.</string>
     <string name="storage_tool_fex_runtime">Needed for Linux x86 games (FEX)</string>
     <string name="storage_tool_arm_runtime">Needed by the ARM64 Protons</string>
     <string name="storage_tool_redist">VC++ and DirectX installers games ask for</string>
@@ -4539,13 +4571,6 @@
     <string name="setup_clear_cached">Clear cached apps before a session</string>
     <string name="setup_clear_cached_hint">When a session starts, DroidDeck closes the apps Android keeps parked in the background, so the game has more memory. Wireless debugging must be on.</string>
     <string name="setup_clear_cached_unpaired">Needs DroidDeck paired with Wireless debugging (Pair, below).</string>
-    <string name="setup_memory_hud">Memory readout</string>
-    <string name="setup_memory_hud_hint">Memory and swap in use, on the session screen. Advanced splits it into the game, DroidDeck, Android and the GPU.</string>
-    <string name="setup_memory_hud_simple">Simple</string>
-    <string name="setup_memory_hud_advanced">Advanced</string>
-    <string name="memory_hud_simple">RAM %1$s/%2$s GB · swap %3$s/%4$s GB</string>
-    <string name="memory_hud_split">game %1$s · DroidDeck %2$s · Android %3$s GB</string>
-    <string name="memory_hud_gpu">GPU %1$s GB</string>
     <string name="setup_bg_limit">Background apps during a session</string>
     <string name="setup_bg_limit_hint">While a session runs, Android keeps at most this many apps cached and closes the rest, so the game has their memory. DroidDeck puts the limit back as it was when the session ends. Wireless debugging must be on.</string>
     <string name="setup_bg_limit_4">At most 4</string>
@@ -4931,14 +4956,14 @@
     <string name="setup_launcher_tab_landscape">Dropdown in landscape</string>
     <string name="setup_launcher_tab_dropdown">Always dropdown</string>
     <string name="setup_launcher_tab_row">Always tabs</string>
-    <string name="shader_prep_title">Prepare shaders</string>
+    <string name="shader_prep_title">Compile shaders</string>
     <string name="shader_prep_complete">Complete</string>
     <string name="shader_prep_waiting">Waiting</string>
     <string name="shader_prep_failed">Failed: %1$s</string>
     <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
-    <string name="shader_prep_manual">Prepare manually</string>
-    <string name="shader_prep_start">Prepare</string>
-    <string name="shader_prep_preparing">Preparing shaders</string>
+    <string name="shader_prep_manual">Compile manually</string>
+    <string name="shader_prep_start">Compile</string>
+    <string name="shader_prep_preparing">Compiling shaders</string>
     <string name="shader_prep_clear">Clear shader cache</string>
     <string name="rail_ports">Recomps</string>
     <string name="ports_search">Search Android ports</string>

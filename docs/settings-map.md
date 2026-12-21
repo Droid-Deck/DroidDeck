@@ -22,10 +22,9 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Fan off on DroidDeck's menus | Settings › Performance (`droiddeck://settings/performance`) | fan, noise, redmagic, game space, cooling |
 | Lighter Steam interface | Settings › Performance (`droiddeck://settings/performance`) | blur, animations, big picture, slow, mali |
 | Pause downloads while you use the controls | Settings › Performance (`droiddeck://settings/performance`) | downloads, big picture, slow, lag |
-| Prepare shaders | Settings › Performance (`droiddeck://settings/performance`) | shader, precompile, pre-compile, fossilize, cache, stutter |
+| Compile shaders | Settings › Performance (`droiddeck://settings/performance`) | shader, compile, precompile, pre-compile, prepare, fossilize, cache, stutter |
 | Clear cached apps before a session | Settings › Performance (`droiddeck://settings/performance`) | memory, ram, crash, sleep, killed |
 | Background apps during a session | Settings › Performance (`droiddeck://settings/performance`) | memory, ram, background apps |
-| Memory readout | Settings › Performance (`droiddeck://settings/performance`) | memory, ram, overlay |
 | Turnip: sysmem rendering | Settings › Performance (`droiddeck://settings/performance`) |  |
 | Skip Steam's xalia helper | Settings › Performance (`droiddeck://settings/performance`) |  |
 | droiddeck-esync | Settings › Performance (`droiddeck://settings/performance`) | esync, sync, wine |
@@ -108,7 +107,6 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | PC keyboard | In-game menu › Controller | keyboard, typing |
 | Report a problem | In-game menu › Session | logs, log, bug, crash, share, zip |
 | Background behavior | In-game menu › Session | sleep, background, native, resume |
-| Sleep to storage | In-game menu › Session | sleep, memory, ram, zram, storage, disk |
 
 ## Steam quick menu (•••)
 
@@ -126,6 +124,5 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Offline mode | Steam or Desktop options (swipe up) › Steam | offline, steam |
 | Microphone | Steam or Desktop options (swipe up) › Audio | microphone, voice |
 | Background behavior | Steam or Desktop options (swipe up) › Session | sleep, background |
-| Sleep to storage | Steam or Desktop options (swipe up) › Session | sleep, memory, ram, zram, storage, disk |
 | Library | Steam or Desktop options (swipe up) › Library | second library, sd card, steam library |
 
