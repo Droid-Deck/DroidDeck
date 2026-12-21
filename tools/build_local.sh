@@ -421,6 +421,16 @@ else
         exit 1
     fi
 
+    # The NDK is a host toolchain. The Linux container above only builds the guest replayer.
+    fossilize_out="${staging_dir}/fossilize"
+    fossilize_key=$(inputs_hash "${ndk_version}" tools/fossilize)
+    if ! restore_step fossilize "${fossilize_key}" "${fossilize_out}"; then
+        bash "${repo_root}/tools/fossilize/build.sh" --android-only "${fossilize_out}"
+        save_step fossilize "${fossilize_key}" "${fossilize_out}"
+    fi
+    mkdir -p "${proot_out}"
+    install -m755 "${fossilize_out}/libddfossilize.so" "${proot_out}/"
+
     sink_output="${staging_dir}/sink-out"
     "${repo_root}/tools/directaudio/fetch.sh" "${repo_root}" "${sink_output}"
     "${repo_root}/tools/aaudio-sink/build.sh" "${pa_source}" "${sink_output}"

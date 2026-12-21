@@ -4,7 +4,8 @@ The donor was built from a CI merge, not just the PR head. Only unchanged
 components are reused. Session helpers come from this checkout, libblsession
 must be rebuilt for all three architectures, Gamescope comes from the current
 checksum-pinned release, and the VR components are rebuilt in Docker (or reused
-from a verified build manifest). Store engines are omitted (build with skipRust).
+from a verified build manifest). Use python3 tools/components/prepare.py fossilize
+in WSL first, with the same NDK_VERSION. Store engines are omitted (build with skipRust).
 """
 import argparse
 import hashlib
@@ -27,6 +28,8 @@ import runtime_inputs as runtime
 from check_session_assets import source_assets
 sys.path.insert(0, str(ROOT / 'tools/vr'))
 import build_windows as vr_build
+sys.path.insert(0, str(ROOT / 'tools'))
+from components import prepare as components
 
 
 DONOR_SHA256 = 'b7efef6442f384446bdd1750cec21f0eda61b370bc21d9f55187448e5c256760'
@@ -55,12 +58,15 @@ LOCAL_ANDROID_SOURCES = {'app/src/main/cpp/CMakeLists.txt',
                          'app/src/main/cpp/waylandcomp/src/waylandcomp_jni.c',
                          'app/src/main/cpp/waylandcomp/src/spatialpose.c',
                          'app/src/main/cpp/waylandcomp/CMakeLists.txt'}
-LOCAL_SESSION_HELPERS = {'tools/linuxfs/overlay/usr/local/bin/droiddeck-session',
+LOCAL_SESSION_HELPERS = {'tools/linuxfs/overlay/usr/local/bin/droiddeck-game-env',
+                         'tools/linuxfs/overlay/usr/local/bin/droiddeck-session',
                          'tools/linuxfs/overlay/usr/local/bin/droiddeck-steam-compat',
                          'tools/linuxfs/overlay/usr/local/bin/droiddeck-steam-ime',
                          'tools/linuxfs/overlay/usr/local/bin/droiddeck-steamvr',
                          'tools/linuxfs/overlay/usr/local/bin/droiddeck-text-input'}
 IME_SOURCES = {'tools/ime/packages.json', 'tools/ime/prepare.py', 'tools/ime/smoke.py'}
+FOSSILIZE_SOURCES = {'tools/fossilize/build.sh', 'tools/fossilize/release.env',
+                     'tools/components/recipes/fossilize.sh', 'tools/components/prepare.py', 'tools/components/recipes.json'}
 IME_MANIFEST = 'usr/local/share/droiddeck/ime-files.json'
 IME_PACKAGES = 'build/windows-setup/ime-packages'
 VR_PREFIX = 'assets/linuxfs/usr/local/lib/droiddeck-vr/'
@@ -94,7 +100,10 @@ def check_sources():
     if git('merge-tree', '--write-tree', DONOR_PR_SOURCE, DONOR_MAIN_SOURCE).decode().splitlines()[0] != DONOR_TREE:
         raise ValueError('The donor CI merge does not match the audited source tree')
     helper_sources = {path.relative_to(ROOT).as_posix() for path in source_assets()}
-    reviewed = (LOCAL_BUILD_PLUMBING | LOCAL_ANDROID_SOURCES | IME_SOURCES |
+    shader_inputs = FOSSILIZE_SOURCES | {
+        patch.relative_to(ROOT).as_posix() for patch in (ROOT / 'tools/fossilize/patches').glob('*.patch')
+    }
+    reviewed = (LOCAL_BUILD_PLUMBING | LOCAL_ANDROID_SOURCES | IME_SOURCES | shader_inputs |
                 (LOCAL_SESSION_HELPERS & helper_sources))
     unexpected = {p for p in changed(AUDITED_SOURCE, 'HEAD') - reviewed if not vr_build.is_source(p)}
     if unexpected:
@@ -108,7 +117,9 @@ def check_sources():
         raise ValueError('Unreviewed runtime/native/Rust changes:\n' + '\n'.join(sorted(unexpected)))
     classifications = {}
     for path in sorted(changed(DONOR_TREE, 'HEAD') | local | untracked):
-        if path in IME_SOURCES:
+        if path in shader_inputs:
+            action = 'Fossilize rebuilt from current sources and verified; never reused from donor'
+        elif path in IME_SOURCES:
             action = 'regenerated from checksum-pinned RPMs; never reused from donor'
         elif vr_build.is_source(path):
             action = 'VR component rebuilt from current source and verified; never imported from donor'
@@ -296,6 +307,26 @@ def validate_tracked_assets(package, llvm_strip):
     return checked
 
 
+def prepared_fossilize():
+    # The pinned donor predates the Android replayer. Keep the Linux binary and its licenses from the same build.
+    record = ROOT / 'app/build/component-records/fossilize.json'
+    if not record.is_file():
+        raise ValueError('Missing Fossilize build. Run python3 tools/components/prepare.py fossilize in WSL.')
+    expected = json.loads(record.read_text())
+    if (expected.get('component') != 'fossilize' or
+            expected.get('input_sha256') != components.identity('fossilize', ROOT)):
+        raise ValueError('Stale Fossilize build. Rebuild with the same NDK_VERSION in WSL.')
+    files = {}
+    for name in components.registry(ROOT)['fossilize']['outputs']:
+        path = checked_output(name)
+        if not path.is_file() or path != ROOT.resolve() / name:
+            raise ValueError('Missing or redirected Fossilize output: ' + name)
+        files[name] = path.read_bytes()
+    if expected.get('outputs') != {p: hashlib.sha256(data).hexdigest() for p, data in files.items()}:
+        raise ValueError('Fossilize files differ from the recorded component')
+    return files
+
+
 def prepare(apk, rebuilt_dir, gamescope, llvm_strip=None, rebuilt_vr=None, vk_include=None, vr_image=vr_build.IMAGE):
     classifications = check_sources()
     if runtime.digest(apk) != DONOR_SHA256:
@@ -316,8 +347,8 @@ def prepare(apk, rebuilt_dir, gamescope, llvm_strip=None, rebuilt_vr=None, vk_in
     ime_files, ime_manifest = prepare_ime(vr_image)
     helpers = source_assets()
     helper_assets = set(helpers.values())
-    plan = {}
-    origins = {}
+    plan = prepared_fossilize()
+    origins = {name: 'locally prepared Fossilize component, inputs and outputs verified' for name in plan}
     with ZipFile(apk) as package:
         names = package.namelist()
         if len(set(names)) != len(names):
@@ -326,6 +357,7 @@ def prepare(apk, rebuilt_dir, gamescope, llvm_strip=None, rebuilt_vr=None, vk_in
         excluded = {'assets/linuxfs/' + name for name in REBUILT}
         excluded.update('assets/linuxfs/' + name for name in gamescope_files)
         excluded.update(helper_assets)
+        excluded.update(name.removeprefix('app/src/main/') for name in plan)
         for name in names:
             if name.endswith('/') or name in excluded or name.startswith(VR_PREFIX):
                 continue

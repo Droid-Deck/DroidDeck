@@ -16,6 +16,7 @@ app/src/main/jniLibs/arm64-v8a/libproot-loader.so
 app/src/main/jniLibs/arm64-v8a/libsyncthingnative.so
 app/src/main/jniLibs/arm64-v8a/.syncthing-inputs
 app/src/main/jniLibs/arm64-v8a/libdirectaudiorelay.so
+app/src/main/jniLibs/arm64-v8a/libddfossilize.so
 app/src/main/rust/stores/target/
 app/src/main/assets/droiddeck-esync/
 

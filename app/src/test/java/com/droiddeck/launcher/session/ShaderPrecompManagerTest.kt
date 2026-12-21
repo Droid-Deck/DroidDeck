@@ -354,6 +354,31 @@ class ShaderPrecompManagerTest {
         assertEquals(now, ShaderPrecompManager.pendingArchives(done, tuned, shader, now))
     }
 
+    @Test fun bothRuntimesReplayPreviousDependenciesWithoutHashIndexes() {
+        val shader = temp.newFolder("42")
+        val dir = File(shader, "fozpipelinesv6")
+        val index = foz("index.foz", 7 to 0).copyTo(File(dir, "index.foz"))
+        val first = foz("first.foz", 3 to 16).copyTo(File(dir, "first.foz"))
+        val old = foz("old.foz", 4 to 32, 6 to 24).copyTo(File(dir, "old.foz"))
+        val next = foz("new.foz", 7 to 24).copyTo(File(dir, "run/new.foz"))
+        val driver = ShaderPrecompManager.Driver(emptyMap(), "driver")
+        val archives = listOf(index, first, old, next)
+        fun stamp(files: List<File>) = ShaderPrecompManager.stamp(driver, emptyMap(), shader, files)
+        val current = stamp(archives)
+        val pending = ShaderPrecompManager.pendingArchives(stamp(archives.dropLast(1)), current, shader, archives)
+        assertEquals(listOf(next), pending)
+        val inputs = ShaderPrecompManager.replayInputs(pending, archives)
+        val game = ShaderPrecompManager.Game("42", "Game", shader, archives, emptyMap(), current, inputs)
+        assertEquals(listOf(first, old, next).map { it.path }, game.replayPaths())
+        val mount = File("/mnt/dd-shader-cache/42")
+        assertEquals(listOf("first.foz", "old.foz", "run/new.foz").map { File(mount, "fozpipelinesv6/$it").path }, game.replayPaths(mount))
+        val complete = game.copy(pending = ShaderPrecompManager.pendingArchives(current, current, shader, archives))
+        assertTrue(complete.prepared)
+        assertTrue(complete.replayPaths().isEmpty())
+        val legacy = "previous-format\n" + current.substringAfter('\n')
+        assertEquals(archives, ShaderPrecompManager.pendingArchives(legacy, current, shader, archives))
+    }
+
     @Test fun gamesWithoutTheirOwnLaunchBorrowTheNewestSingleFileLaunch() {
         val old = temp.newFile("old.env").apply { writeText("MESA_DISK_CACHE_SINGLE_FILE=1\nTU_DEBUG=old\n"); setLastModified(1_000L) }
         val newer = temp.newFile("new.env").apply { writeText("MESA_DISK_CACHE_SINGLE_FILE=1\nTU_DEBUG=new\n"); setLastModified(2_000L) }
