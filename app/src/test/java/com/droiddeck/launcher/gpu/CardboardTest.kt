@@ -64,6 +64,14 @@ class CardboardTest {
             SteamVr.parse(answer("ok" to true, "installed" to true, "driver" to true).put("exitCode", 1)))
     }
 
+    @Test fun onlyDefinitiveRefusalAllowsANewerXrLaunchToRetry() {
+        for (result in SteamVr.XrStart.entries) {
+            assertFalse(result.canRetryNewerStart(100, 100))
+            assertFalse(result.canRetryNewerStart(100, 50))
+            assertEquals(!result.needsCleanup, result.canRetryNewerStart(100, 200))
+        }
+    }
+
     @Test fun xrCleanupRemainsScopedToStartedOrPossiblyStartedLaunches() {
         assertFalse(SteamVr.XrStart.BUSY.needsCleanup)
         assertFalse(SteamVr.XrStart.REJECTED.needsCleanup)

@@ -47,8 +47,11 @@ open class AndroidXrActivity : NativeActivity() {
     private val auraMenu: Boolean get() = this is AuraXrActivity && XrPlatform.isAuraPuck()
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
-        launchRequestedAtNs = SteamVr.xrRequestTime(intent)
+        val requestedAtNs = SteamVr.xrRequestTime(intent)
+        if (requestedAtNs > launchRequestedAtNs) {
+            setIntent(intent)
+            launchRequestedAtNs = requestedAtNs
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -213,8 +216,8 @@ open class AndroidXrActivity : NativeActivity() {
         if (active) startSteamVr()
     }
 
-    private fun startSteamVr() {
-        if (!steamVrStarted) {
+    private fun startSteamVr(retry: Boolean = false) {
+        if (!steamVrStarted || retry) {
             steamVrStarted = true
             val requestedAtNs = launchRequestedAtNs
             Thread({
@@ -233,7 +236,12 @@ open class AndroidXrActivity : NativeActivity() {
                     if (result != SteamVr.XrStart.STARTED) {
                         val reason = if (result == SteamVr.XrStart.BUSY) getString(R.string.glasses_phone_stop_steamvr)
                             else "SteamVR start failed"
-                        if (!closing) leaveXr(reason, sessionAlive())
+                        runOnUiThread {
+                            if (closing || isFinishing || isDestroyed) return@runOnUiThread
+                            if (sessionAlive() && result.canRetryNewerStart(requestedAtNs, launchRequestedAtNs))
+                                startSteamVr(retry = true)
+                            else leaveXr(reason, sessionAlive())
+                        }
                         return@Thread
                     }
                     val startupDeadline = SystemClock.elapsedRealtime() + 30_000

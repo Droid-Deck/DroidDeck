@@ -54,6 +54,9 @@ object SteamVr {
 
         // A failed request can time out after the guest has acquired this launch.
         val needsCleanup: Boolean get() = this == STARTED || this == FAILED
+
+        fun canRetryNewerStart(attempted: Long, latest: Long): Boolean =
+            (this == BUSY || this == REJECTED) && latest > attempted
     }
 
     internal fun stopBefore(context: Context, requestedAtNs: Long): Boolean = runCatching {

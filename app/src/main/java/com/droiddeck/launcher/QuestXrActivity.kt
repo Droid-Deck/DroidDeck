@@ -22,8 +22,11 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
     private var sessionId: String? = null
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
-        launchRequestedAtNs = SteamVr.xrRequestTime(intent)
+        val requestedAtNs = SteamVr.xrRequestTime(intent)
+        if (requestedAtNs > launchRequestedAtNs) {
+            setIntent(intent)
+            launchRequestedAtNs = requestedAtNs
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,8 +55,8 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
         if (active) startSteamVr()
     }
 
-    private fun startSteamVr() {
-        if (!steamVrStarted) {
+    private fun startSteamVr(retry: Boolean = false) {
+        if (!steamVrStarted || retry) {
             steamVrStarted = true
             val requestedAtNs = launchRequestedAtNs
             Thread({
@@ -65,7 +68,12 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
                     }
                     cleanup = result.needsCleanup
                     if (result != SteamVr.XrStart.STARTED) {
-                        if (!closing) leaveXr("SteamVR start failed", sessionAlive())
+                        runOnUiThread {
+                            if (closing || isFinishing || isDestroyed) return@runOnUiThread
+                            if (sessionAlive() && result.canRetryNewerStart(requestedAtNs, launchRequestedAtNs))
+                                startSteamVr(retry = true)
+                            else leaveXr("SteamVR start failed", sessionAlive())
+                        }
                         return@Thread
                     }
                     val watch = QuestSteamVrWatch(SystemClock.elapsedRealtime())

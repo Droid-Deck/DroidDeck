@@ -231,6 +231,13 @@ class SteamVrHelperTest(unittest.TestCase):
         self.assertFalse(pending.exists())
         self.assertFalse(active.exists())
 
+    def wait_for_library_start(self, launch):
+        deadline = time.monotonic() + 8
+        while not (self.runtime / 'droiddeck-steamvr/launch.lock').exists():
+            self.assertIsNone(launch.poll(), 'Library launch exited before recording its request time')
+            self.assertLess(time.monotonic(), deadline, 'Library launch did not reach its launch lock')
+            time.sleep(0.01)
+
     def test_library_request_keeps_its_time_before_lock_wait_and_quest_handoff(self):
         state = self.runtime / 'droiddeck-steamvr'
         state.mkdir(parents=True)
@@ -239,8 +246,7 @@ class SteamVrHelperTest(unittest.TestCase):
             fcntl.flock(lock, fcntl.LOCK_EX)
             with subprocess.Popen(['sh', str(self.helper), 'launch'], env=self.environment) as launch:
                 try:
-                    with self.assertRaises(subprocess.TimeoutExpired):
-                        launch.wait(timeout=0.3)
+                    self.wait_for_library_start(launch)
                     (state / 'stopped-ns').write_text(str(time.clock_gettime_ns(time.CLOCK_BOOTTIME)))
                 finally:
                     fcntl.flock(lock, fcntl.LOCK_UN)
