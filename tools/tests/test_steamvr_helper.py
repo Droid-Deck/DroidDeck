@@ -107,15 +107,49 @@ class SteamVrHelperTest(unittest.TestCase):
         original = backup.read_bytes()
         backup.write_text('{')
         self.assertNotEqual(0, self.xr('stop', 'owner').returncode)
-        del self.environment['DROIDDECK_VR_PRESENT']
-        ordinary = subprocess.run(['sh', str(self.helper), 'start'], env=self.environment,
-                                  capture_output=True, timeout=8)
-        self.assertNotEqual(0, ordinary.returncode)
         self.assertEqual('owner', active.read_text().strip())
+        del self.environment['DROIDDECK_VR_PRESENT']
+        self.start()
+        pending = active.with_name('restore-owner')
+        self.assertEqual('owner', pending.read_text().strip())
+        self.assertEqual('', active.read_text())
         backup.write_bytes(original)
+        self.assertEqual(75, self.xr('stop', 'owner').returncode)
+        self.assertTrue(active.exists())
+        self.assertTrue(backup.exists())
+        os.utime(active, (1, 1))
+        self.helper_action('status')
+        self.assertEqual(0, self.xr('stop', 'unrelated').returncode)
+        self.assertTrue(backup.exists())
         self.assertEqual(0, self.xr('stop', 'owner').returncode)
         self.assertFalse(backup.exists())
+        self.assertFalse(pending.exists())
         self.assertFalse(active.exists())
+
+    def test_ordinary_launch_reports_lock_contention(self):
+        state = self.runtime / 'droiddeck-steamvr'
+        state.mkdir(parents=True)
+        with (state / 'start.lock').open('w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            result = subprocess.run(['sh', str(self.helper), 'start'], env=self.environment,
+                                    capture_output=True, timeout=5)
+        self.assertEqual(75, result.returncode)
+        self.assertFalse((state / 'active').exists())
+
+    def test_ordinary_start_can_recover_with_a_lingering_dashboard(self):
+        self.helper.write_text(self.helper.read_text().replace('kill ', 'true '))
+        self.executable(self.commands / 'pgrep', 'case "$2" in *vrdashboard*) echo "$PPID";; esac')
+        self.start()
+        self.assertEqual(75, self.xr('start', 'blocked').returncode)
+
+    def test_lingering_startup_allows_preference_restore_but_not_a_fresh_launch(self):
+        self.environment['DROIDDECK_VR_PRESENT'] = 'questwsi'
+        self.assertEqual(0, self.xr('start', 'owner').returncode)
+        self.helper.write_text(self.helper.read_text().replace('kill ', 'true '))
+        self.executable(self.commands / 'pgrep', 'case "$2" in *vrstartup*) echo "$PPID";; esac')
+        self.assertNotEqual(0, self.xr('stop', 'owner').returncode)
+        self.assertFalse((self.home / '.local/share/droiddeck/steamvr-quest-settings.json').exists())
+        self.assertEqual(75, self.xr('start', 'blocked').returncode)
 
     def test_lingering_helper_does_not_block_restore_or_lose_stop_owner(self):
         self.environment['DROIDDECK_VR_PRESENT'] = 'questwsi'
