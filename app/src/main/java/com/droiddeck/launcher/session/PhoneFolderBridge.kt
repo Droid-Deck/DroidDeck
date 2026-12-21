@@ -397,10 +397,13 @@ class PhoneFolderBridge private constructor(
         return false
     }
 
-    /** Moves [file] out of its shadow tree into the recovery folder, and tells the user; it is never just removed. */
-    private fun keepAside(file: File) {
-        val root = roots.values.firstOrNull { file.path.startsWith(it.shadow.path + "/") } ?: return
-        changing(file.parentFile!!) { moveToRecovery(context, root.shadow, root.folder.name, file) }
+    /**
+     * Moves [file] out of its shadow tree into the recovery folder, and tells the user; it is never just removed.
+     * False when it could not be moved: it is still where it was.
+     */
+    private fun keepAside(file: File): Boolean {
+        val root = roots.values.firstOrNull { file.path.startsWith(it.shadow.path + "/") } ?: return false
+        return changing(file.parentFile!!) { moveToRecovery(context, root.shadow, root.folder.name, file) }
     }
 
     private fun notice(root: Root, rel: String, savedAs: String) {
@@ -419,24 +422,26 @@ class PhoneFolderBridge private constructor(
     /**
      * Takes [file] out of its shadow tree. What a program left in it is no placeholder (one of this app's:
      * a file of mode 0 with no data), and is never just removed: it is moved to the recovery folder, or left for
-     * the rescue that has it ([rescuing]).
+     * the rescue that has it ([rescuing]). False when something is left at [file], which then may not be replaced:
+     * a rescue has it, or it could not be moved.
      */
-    private fun wipe(file: File) {
+    private fun wipe(file: File): Boolean {
         val data = dataIn(file)
         val left = HashSet<String>()
         for (f in data) {
-            if (f.path in rescuing) {
+            if (f.path in rescuing || !keepAside(f))
                 generateSequence(f) { it.parentFile }.takeWhile { it.path.length >= file.path.length }.forEach { left += it.path }
-            } else {
-                keepAside(f)
-            }
         }
-        if (left.isEmpty()) return discard(file)
+        if (left.isEmpty()) {
+            discard(file)
+            return true
+        }
         if (file.isDirectory) file.walkBottomUp().forEach {
             if (it.path in left) return@forEach
             if (it.isDirectory) runCatching { Os.chmod(it.path, OPEN_DIR_MODE) }
             it.delete()
         }
+        return false
     }
 
     /** Removes [file] from its shadow tree as it is: a placeholder, or what is on the phone now. */
@@ -452,17 +457,18 @@ class PhoneFolderBridge private constructor(
     private fun mirrorIn(file: File, e: Entry) {
         if (file.path in rescuing) return
         if (e.directory) {
-            if (file.isFile) wipe(file)
+            val st = runCatching { Os.lstat(file.path) }.getOrNull()
+            if (st != null && !OsConstants.S_ISDIR(st.st_mode) && !wipe(file)) return
             ours(file)
             file.mkdirs()
             Os.chmod(file.path, DIR_MODE)
         } else {
-            if (file.isDirectory) wipe(file)
+            if (file.isDirectory && !wipe(file)) return
             val st = runCatching { Os.lstat(file.path) }.getOrNull()
             if (st != null && OsConstants.S_ISREG(st.st_mode) && st.st_mode and 0b111_111_111_111 == 0 &&
                 st.st_size == e.size && (e.modified <= 0 || st.st_mtime == e.modified / 1000)) return
             // a program's file under the name: kept, not replaced
-            if (st != null && !placeholder(st)) wipe(file)
+            if (st != null && !placeholder(st) && !wipe(file)) return
             // the placeholder that is there, changed through the descriptor it was made with: one inode
             // all the while, which descriptors of the file already show (phone_note_fd)
             if (st != null && placeholder(st)) keptFd(file)?.let { fd ->
@@ -563,7 +569,8 @@ class PhoneFolderBridge private constructor(
     }
 
     private fun newPlaceholder(file: File, size: Long, modified: Long): FileDescriptor = changing(file.parentFile!!) {
-        if (file.isDirectory) wipe(file)
+        val st = runCatching { Os.lstat(file.path) }.getOrNull()
+        if (st != null && !placeholder(st) && !wipe(file)) throw ErrnoException("placeholder", OsConstants.EEXIST)
         val part = File(file.parentFile, ".dd-part-" + UUID.randomUUID())
         ours(part)
         ours(file)
@@ -785,7 +792,7 @@ class PhoneFolderBridge private constructor(
         // Providers neither replace nor move and rename in one step: the destination is set aside until
         // the document is in its place, and put back if it cannot be
         val asideName = stagingName()
-        val entry = if (replaced == null) null else journal(root, "REPLACED", asideName, parentOf(to), parentOf(to), nameOf(to), nameOf(to), from, moving)
+        val entry = if (replaced == null) null else journal(root, "REPLACED", asideName, parentOf(to), parentOf(to), nameOf(to), nameOf(to))
         val aside = if (replaced == null) null else
             DocumentsContract.renameDocument(resolver, docUri(root, to), asideName) ?: run { settle(entry); return OsConstants.EIO }
         val putBack = { if (aside != null) recover("put back $to") { DocumentsContract.renameDocument(resolver, aside, nameOf(to)) != null } }
@@ -812,6 +819,7 @@ class PhoneFolderBridge private constructor(
             runCatching { list(root, parentOf(to)) }
             return OsConstants.EIO
         }
+        placed(entry)
         if (aside != null) recover("remove the replaced $to") { DocumentsContract.deleteDocument(resolver, aside) }
         settle(entry)
         written.remove(root.key + "/" + from)?.let { w -> written.put(root.key + "/" + to, Written(root, to, w.file, w.shadow))?.close() }
@@ -819,10 +827,10 @@ class PhoneFolderBridge private constructor(
         val shadowFrom = shadowOf(root, from)
         val moved = changing(shadowTo.parentFile!!) {
             changing(shadowFrom.parentFile!!) {
-                wipe(shadowTo)
+                val clear = wipe(shadowTo)
                 ours(shadowTo)
                 shadowTo.parentFile?.mkdirs()
-                shadowFrom.renameTo(shadowTo).also { if (it) keptMoved(shadowFrom, shadowTo); wipe(shadowFrom) }
+                (clear && shadowFrom.renameTo(shadowTo)).also { if (it) keptMoved(shadowFrom, shadowTo); wipe(shadowFrom) }
             }
         }
         if (!moved) runCatching { list(root, parentOf(to)) }
@@ -900,8 +908,9 @@ class PhoneFolderBridge private constructor(
 
     /*
      * The renames' staging names, kept in a file until they are gone, so that one the app was stopped in the
-     * middle of is finished when it starts again: a destination set aside (REPLACED) is removed when the
-     * document took its place and put back when it did not; a document being moved (MOVING) is given the
+     * middle of is finished when it starts again: a destination set aside (REPLACED) is removed only when the
+     * journal says the document took its place (PLACED), and else put back, or kept under another name when
+     * its own is taken; a document being moved (MOVING) is given the
      * name it was going to, or put back where it was when that name is taken.
      */
     private val journalFile = File(shadowBase.parentFile, "phonefolders.journal")
@@ -909,15 +918,20 @@ class PhoneFolderBridge private constructor(
     /** Whether [a] and [b] are one document by what renames and moves keep: its kind, size and time. */
     private fun sameDocument(a: Entry, b: Entry) = a.directory == b.directory && a.size == b.size && a.modified == b.modified
 
-    // A REPLACED entry holds the document that was to take the name ([source] at [sourceRel]), which tells
-    // it from another that took the name since
-    private fun journal(root: Root, kind: String, staged: String, fromParent: String, toParent: String, fromName: String, toName: String,
-                        sourceRel: String = "", source: Entry? = null): String {
-        val fields = listOf(root.key, kind, staged, fromParent, toParent, fromName, toName) +
-            if (source == null) emptyList() else listOf(sourceRel, source.directory.toString(), source.size.toString(), source.modified.toString())
-        val line = fields.joinToString("\t")
+    private fun journal(root: Root, kind: String, staged: String, fromParent: String, toParent: String, fromName: String, toName: String): String {
+        val line = listOf(root.key, kind, staged, fromParent, toParent, fromName, toName).joinToString("\t")
         synchronized(journalFile) { journalFile.appendText(line + "\n") }
         return line
+    }
+
+    /**
+     * Records that the document of the REPLACED [entry] took its name. Nothing on the phone tells that later: another
+     * app may have put a file like it there. Without it what was set aside is kept.
+     */
+    private fun placed(entry: String?) {
+        val f = entry?.split('\t') ?: return
+        runCatching { synchronized(journalFile) { journalFile.appendText((listOf(f[0], "PLACED") + f.drop(2)).joinToString("\t") + "\n") } }
+            .onFailure { Log.w(TAG, "phone folder: could not note a finished rename", it) }
     }
 
     /** Takes [entry] out of the journal when its staging name is gone from the phone. */
@@ -926,17 +940,15 @@ class PhoneFolderBridge private constructor(
         val f = entry.split('\t')
         val root = roots[f[0]] ?: return
         val left = listOf(f[3], f[4]).distinct().any { parent -> runCatching { children(root, parent).any { it.name == f[2] } }.getOrDefault(true) }
-        if (left) return
-        synchronized(journalFile) {
-            val lines = runCatching { journalFile.readLines() }.getOrDefault(emptyList())
-            journalFile.writeText(lines.filter { it.isNotEmpty() && it != entry }.joinToString("") { it + "\n" })
-        }
+        if (!left) settleLine(entry)
     }
 
     private fun finishJournal() {
         val lines = synchronized(journalFile) { runCatching { journalFile.readLines() }.getOrDefault(emptyList()) }
+        val placed = lines.map { it.split('\t') }.filter { it.size > 2 && it[1] == "PLACED" }.map { it[2] }.toSet()
         for (line in lines.filter { it.isNotEmpty() }) {
             val f = line.split('\t')
+            if (f.size > 1 && f[1] == "PLACED") continue
             if (f.size != 7 && f.size != 11) { settleLine(line); continue }
             val root = roots[f[0]] ?: continue
             val (kind, staged, fromParent, toParent, fromName) = listOf(f[1], f[2], f[3], f[4], f[5])
@@ -944,16 +956,10 @@ class PhoneFolderBridge private constructor(
             fun rel(parent: String, name: String) = if (parent.isEmpty()) name else "$parent/$name"
             fun has(parent: String, name: String) = children(root, parent).any { it.name == name }
             when {
-                kind == "REPLACED" && has(toParent, staged) -> {
-                    val now = if (has(toParent, toName)) query(root, rel(toParent, toName)) else null
-                    val source = if (f.size == 11) Entry(nameOf(f[7]), f[8].toBoolean(), f[9].toLong(), f[10].toLong()) else null
-                    // the original goes only when the document took its name: it left its place, and is there
-                    val committed = now != null && source != null && query(root, f[7]) == null && sameDocument(now, source)
-                    when {
-                        now == null -> DocumentsContract.renameDocument(resolver, docUri(root, rel(toParent, staged)), toName)
-                        committed -> DocumentsContract.deleteDocument(resolver, docUri(root, rel(toParent, staged)))
-                        else -> keepReplaced(root, toParent, staged, toName)
-                    }
+                kind == "REPLACED" && has(toParent, staged) -> when {
+                    staged in placed -> DocumentsContract.deleteDocument(resolver, docUri(root, rel(toParent, staged)))
+                    !has(toParent, toName) -> DocumentsContract.renameDocument(resolver, docUri(root, rel(toParent, staged)), toName)
+                    else -> keepReplaced(root, toParent, staged, toName)
                 }
                 kind == "MOVING" && has(toParent, staged) ->
                     if (!has(toParent, toName)) DocumentsContract.renameDocument(resolver, docUri(root, rel(toParent, staged)), toName)
@@ -983,9 +989,11 @@ class PhoneFolderBridge private constructor(
         if (kept != null) notice(root, if (parent.isEmpty()) name else "$parent/$name", if (parent.isEmpty()) free else "$parent/$free")
     }
 
+    /** Takes [line] out of the journal, and what was noted of the same staging name with it. */
     private fun settleLine(line: String) = synchronized(journalFile) {
         val lines = runCatching { journalFile.readLines() }.getOrDefault(emptyList())
-        journalFile.writeText(lines.filter { it.isNotEmpty() && it != line }.joinToString("") { it + "\n" })
+        val staged = line.split('\t').getOrNull(2)
+        journalFile.writeText(lines.filter { it.isNotEmpty() && it != line && (staged == null || it.split('\t').getOrNull(2) != staged) }.joinToString("") { it + "\n" })
     }
 
     /** Whether [e] is the document provider saying the document is not there (it wraps that in IllegalArgumentException). */
