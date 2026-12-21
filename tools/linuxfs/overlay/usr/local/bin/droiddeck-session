@@ -559,7 +559,7 @@ nap() {
 # line count at that moment, so an error's line number in session.log points at what had just
 # started. Pure bash over /proc (no execs: see nap).
 watch_processes() {
-  local out=$DD_DEBUG_DIR/processes.txt log=$DD_DEBUG_DIR/session.log i p pid comm lines
+  local out=$DD_DEBUG_DIR/processes.txt log=$DD_DEBUG_DIR/session.log i p pid comm lines=0 log_fd= partial=0
   local -a argv new
   local -A seen=()
   echo "# seconds  session.log-lines  pid  name  command line" > "$out" 2>/dev/null || return 0
@@ -575,12 +575,27 @@ watch_processes() {
       new+=("$pid"$'\t'"$comm"$'\t'"${argv[*]:0:8}")
     done
     if [ ${#new[@]} -gt 0 ]; then
-      lines=0
-      [ -r "$log" ] && { mapfile -t argv < "$log"; lines=${#argv[@]}; argv=(); }
+      if [ -z "$log_fd" ] && [ -r "$log" ]; then
+        exec {log_fd}<"$log" 2>/dev/null || log_fd=
+      fi
+      if [ -n "$log_fd" ]; then
+        argv=()
+        mapfile argv <&"$log_fd"
+        if [ ${#argv[@]} -gt 0 ]; then
+          if [ "$partial" = 1 ]; then
+            lines=$((lines + ${#argv[@]} - 1))
+          else
+            lines=$((lines + ${#argv[@]}))
+          fi
+          case ${argv[${#argv[@]}-1]} in *$'\n') partial=0 ;; *) partial=1 ;; esac
+          argv=()
+        fi
+      fi
       for p in "${new[@]}"; do printf '%s\t%s\t%.200s\n' "$SECONDS" "$lines" "$p"; done >> "$out"
     fi
     nap 0.5
   done
+  [ -z "$log_fd" ] || exec {log_fd}<&-
 }
 if [ "${DD_OPEN_DRIVER:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ] && [ -n "${DD_DEBUG_DIR:-}" ]; then
   watch_processes &
@@ -1115,7 +1130,7 @@ case $mode in
         }
         dd_zram_scan() {
           _dd_game=0 _dd_pids=() _dd_client=() _dd_others=() _dd_apps=
-          local _d _c _args _name _a _id _fex _lower _p _bnet=() _bnet_game=0 _rest=()
+          local _d _c _args _name _a _id _fex _lower _p _e _epic _bnet=() _bnet_game=0 _rest=()
           unset _dd_image
           declare -gA _dd_image=()
           for _d in /proc/[0-9]*; do
@@ -1136,7 +1151,15 @@ case $mode in
               steam|steamwebhelper) _dd_pids+=("${_d##*/}") ;;
               *)
                 _lower=${_name,,}
-                if [ "$_fex" = 1 ] && grep -qz '^DROIDDECK_EPIC_HIDDEN=1$' "$_d/environ" 2>/dev/null; then
+                _epic=0
+                if [ "$_fex" = 1 ]; then
+                  {
+                    while IFS= read -r -d '' _e || [ -n "${_e:-}" ]; do
+                      if [ "$_e" = DROIDDECK_EPIC_HIDDEN=1 ]; then _epic=1; break; fi
+                    done < "$_d/environ"
+                  } 2>/dev/null
+                fi
+                if [ "$_epic" = 1 ]; then
                   _dd_pids+=("${_d##*/}")
                 elif [[ $_lower == [a-z]:[\\/]'program files (x86)'[\\/]battle.net[\\/]* ||
                         $_lower == [a-z]:[\\/]programdata[\\/]battle.net[\\/]* ]]; then
