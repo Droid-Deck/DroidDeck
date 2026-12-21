@@ -181,7 +181,6 @@ internal class XboxTitlePresence(
     }
 
     private fun schedulePostLocked(creds: Credentials, currentTime: Long) {
-        publishedEpoch = maxOf(publishedEpoch, coordinator.latestPublished(laneKey(creds.user)))
         nextAttempt = currentTime + MIN_REFRESH_MS
         postInFlight = true
         sent = true
@@ -399,9 +398,15 @@ internal class XboxTitlePresence(
             } else {
                 try {
                     coordinator.submit(laneKey(currentUser)) {
-                        if (wasSent && creds != null) {
+                        val deferred = synchronized(lock) {
+                            val saved = pendingCleanup
+                            pendingCleanup = null
+                            saved
+                        }
+                        val finalCreds = if (wasSent && creds != null) creds else deferred
+                        if (finalCreds != null) {
                             val effectiveEpoch = synchronized(lock) { maxOf(expectedEpoch, publishedEpoch) }
-                            sendDeleteWithRetry(creds, retireGen = null, effectiveEpoch)
+                            sendDeleteWithRetry(finalCreds, retireGen = null, effectiveEpoch)
                         }
                     }
                 } catch (_: Throwable) {

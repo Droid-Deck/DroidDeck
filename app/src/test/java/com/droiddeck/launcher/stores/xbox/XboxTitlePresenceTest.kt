@@ -911,6 +911,98 @@ class XboxTitlePresenceTest {
         predecessor.stop()
         successor.stop()
         assertEquals(listOf("old:POST", "new:POST", "new:DELETE"), events)
+
+        val failedCoord = XboxTitlePresence.Coordinator()
+        val failedEvents = Collections.synchronizedList(ArrayList<String>())
+        val owner = XboxTitlePresence(
+            current = { true },
+            request = { _, method, _, _, _ ->
+                failedEvents.add("owner:$method")
+                XboxTitlePresence.HttpResult(if (method == "POST") 200 else 204)
+            },
+            now = { 1_000L },
+            watchdogIntervalMs = 0L,
+            coordinator = failedCoord,
+            coordinatorScope = "acct-a",
+            deleteRetryDelayMs = 0L,
+        )
+        val failedOther = XboxTitlePresence(
+            current = { true },
+            request = { _, method, _, _, _ ->
+                failedEvents.add("failed:$method")
+                XboxTitlePresence.HttpResult(if (method == "POST") 500 else 204)
+            },
+            now = { 2_000L },
+            watchdogIntervalMs = 0L,
+            coordinator = failedCoord,
+            coordinatorScope = "acct-a",
+            deleteRetryDelayMs = 0L,
+        )
+        val cancelledChecks = AtomicInteger(0)
+        val cancelledOther = XboxTitlePresence(
+            lifecycle = {
+                if (cancelledChecks.incrementAndGet() == 1) XboxTitlePresence.Lifecycle.ACTIVE
+                else XboxTitlePresence.Lifecycle.REVOKED
+            },
+            request = { _, method, _, _, _ ->
+                failedEvents.add("cancelled:$method")
+                XboxTitlePresence.HttpResult(204)
+            },
+            now = { 3_000L },
+            watchdogIntervalMs = 0L,
+            coordinator = failedCoord,
+            coordinatorScope = "acct-a",
+            deleteRetryDelayMs = 0L,
+        )
+        assertTrue(owner.accept("42", auth, postSig, removeSig))
+        assertTrue(owner.awaitIdle())
+        assertTrue(failedOther.accept("42", auth, postSig, removeSig))
+        assertTrue(failedOther.awaitIdle())
+        failedOther.stop()
+        assertTrue(cancelledOther.accept("42", auth, postSig, removeSig))
+        assertTrue(cancelledOther.awaitIdle())
+        cancelledOther.stop()
+        owner.stop()
+        assertEquals(listOf("owner:POST", "failed:POST", "owner:DELETE"), failedEvents)
+
+        val retireTime = AtomicLong(1_000L)
+        val retireDeleteStarted = CountDownLatch(1)
+        val releaseRetireDelete = CountDownLatch(1)
+        val retireAttempts = AtomicInteger(0)
+        val overlapMethods = Collections.synchronizedList(ArrayList<String>())
+        val overlap = XboxTitlePresence(
+            current = { true },
+            request = { _, method, _, _, _ ->
+                overlapMethods.add(method)
+                if (method == "DELETE") {
+                    val n = retireAttempts.incrementAndGet()
+                    if (n == 1) {
+                        retireDeleteStarted.countDown()
+                        releaseRetireDelete.await()
+                    }
+                    XboxTitlePresence.HttpResult(if (n <= 3) 503 else 204)
+                } else {
+                    XboxTitlePresence.HttpResult(200)
+                }
+            },
+            now = { retireTime.get() },
+            watchdogIntervalMs = 0L,
+            deleteRetryDelayMs = 0L,
+        )
+        try {
+            assertTrue(overlap.accept("42", auth, postSig, removeSig))
+            assertTrue(overlap.awaitIdle())
+            retireTime.addAndGet(90_000L)
+            overlap.watchTick()
+            assertTrue(retireDeleteStarted.await(3, TimeUnit.SECONDS))
+            val stopFuture = overlap.stopAsync()
+            releaseRetireDelete.countDown()
+            stopFuture.get(3, TimeUnit.SECONDS)
+            assertEquals(listOf("POST", "DELETE", "DELETE", "DELETE", "DELETE"), overlapMethods)
+        } finally {
+            releaseRetireDelete.countDown()
+            overlap.stop()
+        }
     }
 
     @Test fun runtimePresenceLifecycleUsesAccountSnapshot() {
