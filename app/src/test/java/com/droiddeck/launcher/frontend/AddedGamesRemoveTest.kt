@@ -302,6 +302,8 @@ class AddedGamesRemoveTest {
         SessionPrefs.setGameStorage(app, storageB.path, "StorageB")
         SessionPrefs.setAddedGamesDirs(app, emptyList())
         SessionPrefs.setAddedGameRemoved(app, beta.path, true)
+        // Custom StartIn outside LIBRARY while guestExe still lives under /mnt/droiddeck-sd
+        SessionPrefs.setAddedGameStartIn(app, beta.path, "/root/Games/CustomStart")
 
         val restored = AddedGames.restoreStorage(app, storageB.path, storageB.path)
         assertEquals(listOf(beta.path), restored)
@@ -326,13 +328,16 @@ class AddedGamesRemoveTest {
         assertEquals(listOf(listOf("Beta")), synced)
     }
 
-    @Test fun exactRootRestoreRetainsRemovalRecordWhenAddedExesSaveFails() {
+    @Test fun exactRootRestoreRetainsRemovalRecordWhenAddedExesSaveFailsAndPreservesDescendantRestores() {
         val storage = tmp.newFolder("SaveFailStorage")
         val alpha = File(storage, "Alpha").apply { mkdirs() }
+        val beta = File(alpha, "Beta").apply { mkdirs() }
         File(alpha, "Alpha.exe").writeText("game")
+        File(beta, "Beta.exe").writeText("game")
         SessionPrefs.setGameStorage(app, alpha.path, "Alpha")
         SessionPrefs.setAddedGamesDirs(app, emptyList())
         SessionPrefs.setAddedGameRemoved(app, alpha.path, true)
+        SessionPrefs.setAddedGameRemoved(app, beta.path, true)
 
         // Block added-exes.json with a non-empty directory so AddedExes.write's rename silently fails
         val blocker = File(app.filesDir, "added-exes.json")
@@ -341,13 +346,10 @@ class AddedGamesRemoveTest {
         val sentinel = File(blocker, "keep")
         sentinel.writeText("x")
         try {
-            var threw = false
-            try {
-                AddedGames.restoreFolder(app, alpha)
-            } catch (_: java.io.IOException) {
-                threw = true
-            }
-            assertTrue(threw)
+            val failures = ArrayList<Throwable>()
+            val restored = AddedGames.restoreFolder(app, alpha) { failures.add(it) }
+            assertEquals(1, failures.size)
+            assertEquals(listOf(beta.path), restored)
             assertEquals(listOf(alpha.path), SessionPrefs.removedAddedGames(app))
             assertEquals(emptyList<String>(), AddedExes.list(app))
         } finally {
@@ -379,5 +381,15 @@ class AddedGamesRemoveTest {
         File(ueGame, "Binaries/Win64/UeGame.exe").apply { parentFile!!.mkdirs() }.writeText("game")
         val ueRes = AddedGames.addFolder(app, ueGame)
         assertEquals(listOf("UeDirectBinaries"), ueRes.added.map { it.name })
+
+        // Unreal layout with populated Engine/Binaries helper exe + Project/Binaries/Win64 game exe stays a single game
+        val uePopulated = tmp.newFolder("UePopulatedEngine")
+        File(uePopulated, "Engine/Binaries/Win64/UnrealCEFSubProcess.exe").apply { parentFile!!.mkdirs() }.writeText("cef")
+        val projectExe = File(uePopulated, "Project/Binaries/Win64/Project-Win64-Shipping.exe").apply { parentFile!!.mkdirs() }
+        projectExe.writeText("game")
+        val uePopRes = AddedGames.addFolder(app, uePopulated)
+        assertEquals(listOf("UePopulatedEngine"), uePopRes.added.map { it.name })
+        assertEquals(uePopulated.path, uePopRes.added.single().folder.path)
+        assertEquals(projectExe.path, uePopRes.added.single().exe.path)
     }
 }

@@ -3561,16 +3561,17 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         val effective = GameStorage.effective(this)?.path
         storageFat32 = effective?.let(GameStorage::isFat32) == true
         if (storageFat32) android.widget.Toast.makeText(this, R.string.main_storage_fat32, android.widget.Toast.LENGTH_LONG).show()
-        val restored = runCatching {
-            com.droiddeck.launcher.frontend.AddedGames.restoreStorage(this, path, effective)
-        }.onFailure { e ->
-            android.util.Log.w("FrontEndActivity", "could not restore removed games for $path", e)
+        var restoreError: Throwable? = null
+        val restored = com.droiddeck.launcher.frontend.AddedGames.restoreStorage(this, path, effective) { e ->
+            if (restoreError == null) restoreError = e
+        }
+        restoreError?.let { e ->
             android.widget.Toast.makeText(
                 this,
                 getString(R.string.main_storage_not_usable, e.message ?: e.javaClass.simpleName),
                 android.widget.Toast.LENGTH_LONG,
             ).show()
-        }.getOrDefault(emptyList())
+        }
         com.droiddeck.launcher.frontend.AddedGamesPublisher.later(this) {
             if (path != SessionPrefs.GAME_STORAGE_OFF) {
                 com.droiddeck.launcher.frontend.AddedGames.syncRestoredShortcuts(this, restored)
