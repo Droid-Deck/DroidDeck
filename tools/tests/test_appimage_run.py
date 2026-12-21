@@ -208,7 +208,7 @@ class AppImageRunTest(unittest.TestCase):
         bg.chmod(0o755)
         marker = self.tmp / "bg-done"
         (self.dir / "app/AppRun").write_text(
-            f"#!/bin/sh\n( {bg} 0.4 && : > {marker} ) >/dev/null 2>&1 &\nexit 7\n"
+            f"#!/bin/sh\n( {bg} 3 && : > {marker} ) >/dev/null 2>&1 &\nexit 7\n"
         )
         shim_dir = self.tmp / "shims"
         shim_dir.mkdir()
