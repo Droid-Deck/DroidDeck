@@ -86,6 +86,7 @@ internal object SettingsIndex {
         s(SettingsSection.PERFORMANCE, R.string.perf_noglerror),
         s(SettingsSection.PERFORMANCE, R.string.perf_gsrealtime, "gamescope"),
         s(SettingsSection.PERFORMANCE, R.string.perf_gpuclock, "gpu", "clock", "max"),
+        s(SettingsSection.PERFORMANCE, R.string.perf_graphics_memory_limit, "vram", "video memory", "memory", "ram", "texture", "crash"),
         SettingsEntry(
             SettingsPlace.SETTINGS, R.string.perf_menu_fan_off, section = SettingsSection.PERFORMANCE,
             words = listOf("fan", "noise", "redmagic", "game space", "cooling"), gameSpaceFan = true,

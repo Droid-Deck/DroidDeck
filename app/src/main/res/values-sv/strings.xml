@@ -647,6 +647,9 @@
     <string name="perf_gpuclock">Håll GPU:n på dess högsta klockfrekvens</string>
     <string name="perf_menu_fan_off">Fläkten av i DroidDecks menyer</string>
     <string name="perf_menu_fan_off_hint">Game Space kör fläkten när DroidDeck är öppet. Det här håller den avstängd på startskärmen och i Steams menyer. Game Space fläktinställning gäller igen när ett spel startar.</string>
+    <string name="perf_graphics_memory_limit">Gräns för grafikminne</string>
+    <string name="perf_graphics_memory_limit_hint">Varje spel i sessionen ser högst så mycket videominne, så spel som anpassar sina texturer efter det använder mindre RAM. Spel kan fortfarande använda mer om de behöver. Gäller från nästa session.</string>
+    <string name="perf_graphics_memory_gb">%1$d GB</string>
     <string name="perf_fixes">Sessionsfixar</string>
     <string name="perf_sysmem">Turnip: sysmem-rendering</string>
     <string name="perf_sysmem_hint">Gäller Steam-klienten och spel. Krävs på Adreno 710/720/722.</string>
