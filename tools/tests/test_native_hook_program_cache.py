@@ -1,0 +1,114 @@
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from tools.tests.test_usr2_preload import runner
+
+HOOK_BUILD = Path(__file__).resolve().parents[1] / "nativeguest/build.sh"
+
+PROGRAM = r"""
+#include <stdio.h>
+
+int main(void) {
+  puts("ran");
+  return 0;
+}
+"""
+
+LAUNCHER = r"""
+#include <unistd.h>
+
+int main(int argc, char **argv) {
+  execv(argv[1], argv + 1);
+  return 127;
+}
+"""
+
+
+class NativeHookProgramCacheTest(unittest.TestCase):
+    """A static program is patched in a copy in the rootfs' program cache, never in its own file."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cc, cls.prefix = runner()
+        if cls.cc is None:
+            raise unittest.SkipTest("no aarch64 compiler and runner")
+        cls.tmp = tempfile.TemporaryDirectory(dir="/tmp")
+        tmp = Path(cls.tmp.name)
+        cls.hook = tmp / "hook.so"
+        subprocess.run(["bash", str(HOOK_BUILD), str(cls.hook), cls.cc], check=True, capture_output=True)
+        (tmp / "launcher.c").write_text(LAUNCHER)
+        cls.launcher = tmp / "launcher"
+        subprocess.run([cls.cc, "-O1", "-o", str(cls.launcher), str(tmp / "launcher.c")], check=True)
+        (tmp / "program.c").write_text(PROGRAM)
+        cls.static = tmp / "static"
+        built = subprocess.run([cls.cc, "-O1", "-static", "-o", str(cls.static), str(tmp / "program.c")], capture_output=True)
+        if built.returncode != 0:
+            raise unittest.SkipTest("no static aarch64 C library")
+        cls.root = tmp / "root"
+        (cls.root / "usr/bin").mkdir(parents=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def start(self, program):
+        env = {k: v for k, v in os.environ.items() if k not in ("LD_PRELOAD", "DDNATV_ROOT")}
+        hook_env = {"DDNATV_ROOT": str(self.root), "LD_PRELOAD": str(self.hook)}
+        if self.prefix:
+            cmd = list(self.prefix) + [arg for key, value in hook_env.items() for arg in ("-E", f"{key}={value}")]
+        else:
+            cmd = []
+            env.update(hook_env)
+        return subprocess.run(cmd + [str(self.launcher), str(program)], env=env, capture_output=True, text=True, timeout=120)
+
+    def cache_entries(self, program):
+        st = program.stat()
+        cache = self.root / "var/cache/droiddeck-programs"
+        return sorted(cache.glob("%x-%x-*" % (st.st_dev, st.st_ino))) if cache.is_dir() else []
+
+    def test_a_static_program_runs_from_a_patched_copy(self):
+        program = self.root / "usr/bin/static-tool"
+        shutil.copy2(self.static, program)
+        original = program.read_bytes()
+        times = program.stat().st_mtime_ns
+        self.assertEqual(self.start(program).stdout, "ran\n")
+        self.assertEqual(program.read_bytes(), original)
+        self.assertEqual(program.stat().st_mtime_ns, times)
+        self.assertEqual(os.listxattr(program), [])
+        entries = self.cache_entries(program)
+        self.assertEqual(len(entries), 1, entries)
+        copy = entries[0]
+        self.assertFalse(copy.name.endswith(".none"))
+        self.assertNotEqual(copy.read_bytes(), original)
+        self.assertEqual(len(copy.read_bytes()), len(original))
+        # started again, the same copy serves
+        self.assertEqual(self.start(program).stdout, "ran\n")
+        self.assertEqual(self.cache_entries(program), [copy])
+
+    def test_a_changed_program_gets_a_new_copy_and_the_old_one_goes(self):
+        program = self.root / "usr/bin/static-changing"
+        shutil.copy2(self.static, program)
+        self.start(program)
+        [first] = self.cache_entries(program)
+        with open(program, "ab") as f:
+            f.write(b"\0" * 16)
+        self.assertEqual(self.start(program).stdout, "ran\n")
+        [second] = self.cache_entries(program)
+        self.assertNotEqual(first, second)
+
+    def test_a_program_with_nothing_to_patch_runs_as_it_is(self):
+        program = self.root / "usr/bin/script-like"
+        program.write_text("#!/bin/sh\necho ran\n")
+        program.chmod(0o755)
+        before = program.read_bytes()
+        self.start(program)
+        self.assertEqual(program.read_bytes(), before)
+        self.assertTrue(all(e.name.endswith(".none") for e in self.cache_entries(program)))
+
+
+if __name__ == "__main__":
+    unittest.main()

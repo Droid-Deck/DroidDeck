@@ -268,8 +268,9 @@ static int go_undo(int fd, int wfd, struct go_ph *ph, int n, int cave_seg, const
 
 // DDNATV_NO_GOSYS=1 (any value but empty or 0): no code is added to Go programs, and the code that is
 // in one is taken out again, so that a program can be run as it was built, to see whether a fault
-// is the program's or the code's. The marker of a prepared program says it (static_marker).
+// is the program's or the code's. The name of a program's copy in the program cache says it.
 static int go_disabled(void) {
+    if (g_go_restoring) return 1;
     const char *v = getenv("DDNATV_NO_GOSYS");
     return v && v[0] != '\0' && strcmp(v, "0") != 0;
 }
@@ -359,19 +360,34 @@ static int go_append(int fd, const char *path, const struct stat *st, const stru
     *wfd = go_open_for_write(fd, st, path, made_writable);
     if (*wfd < 0) return -1;
     // The code and the old table first, the table that loads it next, the call site last: whatever is
-    // cut short leaves a program that runs
+    // cut short leaves a program that runs. A write that fails may still have made the file longer, and
+    // the next try would take that length for the program's own.
     if (go_pwrite_all(*wfd, img, GOSYS_BLOB_SIZE, cave_off) != 0 ||
         go_pwrite_all(*wfd, old, size, cave_off + GOSYS_BLOB_SIZE) != 0 ||
-        go_pwrite_all(*wfd, table, size, ph[0].pos) != 0 ||
-        go_write_sites(*wfd, site_off, to_thunk, linked) != 0)
+        go_pwrite_all(*wfd, table, size, ph[0].pos) != 0) {
+        go_pwrite_all(*wfd, old, size, ph[0].pos);
+        ftruncate(*wfd, st->st_size);
         return -1;
+    }
+    if (go_write_sites(*wfd, site_off, to_thunk, linked) != 0) return -1;
     return 1;
 }
 
+static int prepare_go_program_locked(int fd, const char *path, const struct stat *st);
+
 // Adds the code to the program, or brings it up to date. Returns 1 when it changed the file, 0 when
 // there was nothing to do (not a Go program of a kind the code can serve, or already done), -1 when
-// the file could not be changed (it is started as it is).
+// the file could not be changed (it is started as it is). One at a time for a file, in any process:
+// a second start reads the file once the first has patched it, not half way.
 static int prepare_go_program(int fd, const char *path, const struct stat *st) {
+    if (flock(fd, LOCK_EX) != 0) return prepare_go_program_locked(fd, path, st);
+    struct stat now;
+    int rc = fstat(fd, &now) == 0 ? prepare_go_program_locked(fd, path, &now) : -1;
+    flock(fd, LOCK_UN);
+    return rc;
+}
+
+static int prepare_go_program_locked(int fd, const char *path, const struct stat *st) {
     struct go_ph ph[GO_MAX_PH];
     uint16_t etype = 0, machine = 0;
     int n = go_read_phdrs(fd, ph, &etype, &machine);
@@ -496,7 +512,7 @@ static int prepare_go_program(int fd, const char *path, const struct stat *st) {
         struct stat undone = *st, now;
         if (fstat(fd, &now) != 0) return -1;
         undone.st_size = now.st_size;
-        return prepare_go_program(fd, path, &undone);
+        return prepare_go_program_locked(fd, path, &undone);
     }
 
     // A place for the code: the end of a segment that is followed by padding up to the next one

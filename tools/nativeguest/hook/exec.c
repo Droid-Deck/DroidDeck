@@ -464,7 +464,8 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
         if (probe.is_elf && !probe.is_dynamic) static_elf = elf_target;
         // A Go program built for Android asks for Android's linker, so it is started like the dynamic
         // ones, but it makes its own system calls: it gets the code of the static Go programs (#42)
-        if (probe.is_dynamic) prepare_static_program_ex(elf_target, 1);
+        char copy_buf[PATH_MAX];
+        const char *run_elf = probe.is_dynamic ? prepare_static_program_ex(elf_target, 1, copy_buf, sizeof(copy_buf)) : elf_target;
 
         // 1. Transparently route dynamically linked glibc ELF binaries through ld.so
         // Note: Statically linked binaries (PT_INTERP absent, e.g. Meta Muse Code) must execute directly!
@@ -482,7 +483,7 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
                 const char *hook_so = ddnatv_hook_library(hook_buf, sizeof(hook_buf));
                 char ld_lib_path[PATH_MAX * 6];
                 build_ld_library_path(envp, probe.runpath, probe.runpath_is_rpath, elf_target, ld_lib_path, sizeof(ld_lib_path));
-                char **new_argv = build_ldso_argv(ld_so, hook_so, ld_lib_path, elf_target, exec_prog_name(target), argv);
+                char **new_argv = build_ldso_argv(ld_so, hook_so, ld_lib_path, run_elf, exec_prog_name(target), argv);
                 if (!new_argv) {
                     ddnatv_copy_cstr(g_real_exe, sizeof(g_real_exe), prev_real_exe);
                     errno = ENOMEM;
@@ -518,14 +519,15 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
                 return -1;
             }
             if (new_argv) {
-                prepare_static_program(static_elf); // ld.so is a static program itself
+                char ldso_copy[PATH_MAX];
+                const char *run = prepare_static_program(static_elf, ldso_copy, sizeof(ldso_copy)); // ld.so is a static program itself
                 char **ddnatv_env = prepare_ddnatv_env(envp, target, NULL);
                 if (!ddnatv_env) {
                     free(new_argv);
                     errno = ENOMEM;
                     return -1;
                 }
-                int ret = run_execve(orig_execve, target, new_argv, ddnatv_env);
+                int ret = run_execve(orig_execve, run == static_elf ? target : run, new_argv, ddnatv_env);
                 int saved_errno = errno;
                 free_modified_env(ddnatv_env, envp);
                 free(new_argv);
@@ -575,13 +577,14 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
         return ret;
     }
 
-    if (static_elf) prepare_static_program(static_elf);
+    char static_copy[PATH_MAX];
+    const char *run = static_elf ? prepare_static_program(static_elf, static_copy, sizeof(static_copy)) : NULL;
     char **ddnatv_env = prepare_ddnatv_env(envp, target, NULL);
     if (!ddnatv_env) {
         errno = ENOMEM;
         return -1;
     }
-    int ret = run_execve(orig_execve, target, argv, ddnatv_env);
+    int ret = run_execve(orig_execve, run && run != static_elf ? run : target, argv, ddnatv_env);
     int saved_errno = errno;
     free_modified_env(ddnatv_env, envp);
     errno = saved_errno;
@@ -1049,11 +1052,12 @@ static int ddnatv_posix_spawn(pid_t *pid, const char *path,
     int ret = -1;
     if (via_ld_so) {
         ensure_exec_bit(elf_target, probe.mode);
-        prepare_static_program_ex(elf_target, 1); // a Go program built for Android (#42)
+        char copy_buf[PATH_MAX];
+        const char *run_elf = prepare_static_program_ex(elf_target, 1, copy_buf, sizeof(copy_buf)); // a Go program built for Android (#42)
 
         char hook_buf[PATH_MAX];
         const char *hook_so = ddnatv_hook_library(hook_buf, sizeof(hook_buf));
-        char **new_argv = build_ldso_argv(ld_so, hook_so, ld_lib_path, elf_target, prog_name, argv);
+        char **new_argv = build_ldso_argv(ld_so, hook_so, ld_lib_path, run_elf, prog_name, argv);
         if (!new_argv) {
             ret = ENOMEM;
         } else {
@@ -1067,7 +1071,9 @@ static int ddnatv_posix_spawn(pid_t *pid, const char *path,
             free(new_argv);
         }
     } else {
-        if (in_root && probe.is_elf && !probe.is_dynamic) prepare_static_program(elf_target);
+        char static_copy[PATH_MAX];
+        const char *run = in_root && probe.is_elf && !probe.is_dynamic ? prepare_static_program(elf_target, static_copy, sizeof(static_copy)) : elf_target;
+        const char *spawn_path = run != elf_target ? run : target;
         char **spawn_argv = (char **)argv;
         int err = 0;
         struct ldso_direct direct;
@@ -1078,7 +1084,7 @@ static int ddnatv_posix_spawn(pid_t *pid, const char *path,
         if (err) {
             ret = err;
         } else if (orig_posix_spawn) {
-            ret = run_spawn(orig_posix_spawn, pid, target, file_actions, attrp, spawn_argv, new_envp);
+            ret = run_spawn(orig_posix_spawn, pid, spawn_path, file_actions, attrp, spawn_argv, new_envp);
         }
         if (spawn_argv != argv) free(spawn_argv);
     }

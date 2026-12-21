@@ -234,7 +234,6 @@ static int elf_is_go(int fd, const struct ddnatv_phdr *ph, int n) {
     return 0;
 }
 
-#define DDNATV_STATIC_XATTR "user.ddnatv.seccomp"
 #define DDNATV_STATIC_MAX_CODE (256u * 1024 * 1024)
 
 #ifdef DDNATV_HAVE_GOSYS
@@ -243,118 +242,221 @@ static uint32_t go_blob_fingerprint(void);
 static int go_disabled(void);
 #endif
 
-// What was done to a file is recorded with its size and time, with the rootfs (a Go program carries
-// the paths of it) and with the code Go programs are given (go_programs.c): a newer The native userland looks at
-// the programs again.
-static void static_marker(const struct stat *st, char *buf, size_t size) {
+// ---- The program cache ---------------------------------------------------------------------
+// A program is never changed where it is: it may be the user's own (a download, a build, a file in a
+// chosen folder). A patched copy of it is kept in the rootfs' program cache and started in its place.
+// A copy is named for the file it was made from (its device and inode) and for what it was made of: its
+// size and modification time, the rootfs, the code Go programs are given and whether that is off. A file
+// that needs nothing gets an empty ".none" entry, so it is not scanned again.
+#define DDNATV_PROGRAM_CACHE "/var/cache/droiddeck-programs"
+
+static int program_cache_dir(char *dir, size_t size) {
+    if (!g_ddnatv_root_len) return 0;
+    if (snprintf(dir, size, "%s%s", g_ddnatv_root, DDNATV_PROGRAM_CACHE) >= (int)size) return 0;
+    for (char *slash = dir + g_ddnatv_root_len + 1; (slash = strchr(slash, '/')) != NULL; slash++) {
+        *slash = '\0';
+        mkdir(dir, 0755);
+        *slash = '/';
+    }
+    if (mkdir(dir, 0700) != 0 && errno != EEXIST) return 0;
+    struct stat st;
+    return stat(dir, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+static void program_cache_key(const struct stat *st, int go_only, char *buf, size_t size) {
     unsigned fingerprint = 0;
     const char *off = "";
 #ifdef DDNATV_HAVE_GOSYS
     fingerprint = go_blob_fingerprint();
     if (go_disabled()) off = " off";
 #endif
-    snprintf(buf, size, "3 %lld %lld.%09ld %08x %s%s", (long long)st->st_size, (long long)st->st_mtim.tv_sec,
-             (long)st->st_mtim.tv_nsec, fingerprint, g_ddnatv_root, off);
+    char text[PATH_MAX + 128];
+    snprintf(text, sizeof(text), "4 %lld %lld.%09ld %08x %d %s%s", (long long)st->st_size, (long long)st->st_mtim.tv_sec,
+             (long)st->st_mtim.tv_nsec, fingerprint, go_only, g_ddnatv_root, off);
+    uint64_t h = 1469598103934665603ull;
+    for (const char *p = text; *p; p++) h = (h ^ (unsigned char)*p) * 1099511628211ull;
+    snprintf(buf, size, "%llx-%llx-%016llx", (unsigned long long)st->st_dev, (unsigned long long)st->st_ino, (unsigned long long)h);
 }
 
-// Makes a static program safe to start (see above). Runs before every start of one, so a program
-// already handled (marked by an extended attribute that holds its size and modification time) costs
-// one fstat and one getxattr; without extended attributes it is scanned again each time. Returns the
-// number of patched calls, 0 when there was nothing to do, -1 when the file could not be handled
-// (it is then started as it is).
-// go_only: leave the file alone unless it is an AArch64 Go program. That is for a program that asks for
-// Android's linker (GOOS=android): it is started like the dynamic ones, but it makes its own system
-// calls, so it gets the code of the static Go programs (#42).
-static int prepare_static_program_ex(const char *path, int go_only) {
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return -1;
-    struct stat st;
-    char marker[PATH_MAX + 96], seen[PATH_MAX + 96];
-    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
-        close(fd);
-        return -1;
+// Removes the older copies of the file whose copy is `name` (the entries with its device and inode)
+static void program_cache_prune(const char *dir, const char *name) {
+    const char *dash = strchr(name, '-');
+    dash = dash ? strchr(dash + 1, '-') : NULL;
+    if (!dash) return;
+    size_t prefix = (size_t)(dash - name) + 1;
+    DIR *d = opendir(dir);
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (strncmp(e->d_name, name, prefix) != 0 || strncmp(e->d_name, name, strlen(name)) == 0) continue;
+        if (strstr(e->d_name, ".tmp-")) continue;
+        unlinkat(dirfd(d), e->d_name, 0);
     }
-    static_marker(&st, marker, sizeof(marker));
-    ssize_t seen_len = fgetxattr(fd, DDNATV_STATIC_XATTR, seen, sizeof(seen) - 1);
-    if (seen_len > 0) {
-        seen[seen_len] = '\0';
-        if (strcmp(seen, marker) == 0) {
-            close(fd);
-            return 0;
-        }
-    }
+    closedir(d);
+}
 
-    struct ddnatv_phdr ph[64];
-    uint16_t machine = 0;
-    int n = read_elf_phdrs(fd, &machine, ph, 64);
-    if (go_only && !(n >= 0 && machine == EM_AARCH64 && elf_is_go(fd, ph, n))) {
-        close(fd);
-        return 0;
-    }
-    if (n < 0 || (machine != EM_AARCH64 && machine != EM_ARM) || elf_is_go(fd, ph, n)) {
-        // A Go program has no C library for the hook to be loaded into: it gets code of its own
-        int go_rc = 0;
-#ifdef DDNATV_HAVE_GOSYS
-        if (n >= 0 && machine == EM_AARCH64 && elf_is_go(fd, ph, n)) go_rc = prepare_go_program(fd, path, &st);
-#endif
-        if (n >= 0 && go_rc >= 0) {
-            struct stat after;
-            if (fstat(fd, &after) == 0) static_marker(&after, marker, sizeof(marker));
-            fsetxattr(fd, DDNATV_STATIC_XATTR, marker, strlen(marker), 0);
+static int copy_file_contents(int from, int to, off_t size) {
+    char buf[1 << 16];
+    off_t at = 0;
+    while (at < size) {
+        ssize_t n = pread(from, buf, sizeof(buf), at);
+        if (n <= 0) return -1;
+        for (ssize_t done = 0; done < n;) {
+            ssize_t w = pwrite(to, buf + done, (size_t)(n - done), at + done);
+            if (w <= 0) return -1;
+            done += w;
         }
-        close(fd);
-        return n < 0 || go_rc < 0 ? -1 : 0;
+        at += n;
     }
+    return 0;
+}
 
+// The blocked calls of a static program's code patched in the file `wfd` (a copy), read from `fd`: how
+// many, or -1 on a failure. With wfd -1 they are only counted.
+static int patch_static_code(int fd, int wfd, const struct ddnatv_phdr *ph, int n, const struct stat *st, uint16_t machine) {
     int total = 0;
-    int wfd = -1;
-    int made_writable = 0;
     for (int i = 0; i < n; i++) {
         if (ph[i].type != 1 /* PT_LOAD */ || !(ph[i].flags & 1 /* PF_X */) || ph[i].filesz == 0) continue;
-        if (ph[i].filesz > DDNATV_STATIC_MAX_CODE || ph[i].offset > (uint64_t)st.st_size ||
-            ph[i].filesz > (uint64_t)st.st_size - ph[i].offset) continue;
+        if (ph[i].filesz > DDNATV_STATIC_MAX_CODE || ph[i].offset > (uint64_t)st->st_size ||
+            ph[i].filesz > (uint64_t)st->st_size - ph[i].offset) continue;
         size_t len = (size_t)ph[i].filesz;
         unsigned char *code = (unsigned char *)malloc(len);
-        if (!code) continue;
+        if (!code) return -1;
         if (pread(fd, code, len, (off_t)ph[i].offset) != (ssize_t)len) {
             free(code);
             continue;
         }
         size_t patched = patch_seccomp_syscalls(code, 0, len, machine);
-        if (patched > 0) {
-            if (wfd < 0) {
-                wfd = open(path, O_WRONLY | O_CLOEXEC);
-                if (wfd < 0 && errno == EACCES && fchmod(fd, (st.st_mode | S_IWUSR) & 07777) == 0) {
-                    made_writable = 1;
-                    wfd = open(path, O_WRONLY | O_CLOEXEC);
-                }
-            }
-            // ETXTBSY: the program is running right now, so it was handled when it started.
-            if (wfd < 0 || pwrite(wfd, code, len, (off_t)ph[i].offset) != (ssize_t)len) {
-                free(code);
-                total = -1;
-                break;
-            }
-            total += (int)patched;
-        }
+        int failed = patched > 0 && wfd >= 0 && pwrite(wfd, code, len, (off_t)ph[i].offset) != (ssize_t)len;
         free(code);
+        if (failed) return -1;
+        total += (int)patched;
     }
-    if (wfd >= 0) {
-        // Keep the times: make and friends must not see a rebuilt program.
-        const struct timespec times[2] = { st.st_atim, st.st_mtim };
-        futimens(wfd, times);
-        close(wfd);
-    }
-    if (made_writable) fchmod(fd, st.st_mode & 07777);
-    if (total >= 0) {
-        struct stat after;
-        if (fstat(fd, &after) == 0) {
-            static_marker(&after, marker, sizeof(marker));
-            fsetxattr(fd, DDNATV_STATIC_XATTR, marker, strlen(marker), 0);
-        }
-    }
-    close(fd);
     return total;
 }
 
-static int prepare_static_program(const char *path) { return prepare_static_program_ex(path, 0); }
+// Whether a Go program carries the code of go_programs.c: a loadable segment ends in its trailer
+static int go_code_in_file(int fd, const struct ddnatv_phdr *ph, int n) {
+    char tag[8];
+    for (int i = 0; i < n; i++)
+        if (ph[i].type == 1 && ph[i].filesz >= 64 &&
+            pread(fd, tag, sizeof(tag), (off_t)(ph[i].offset + ph[i].filesz - 64)) == (ssize_t)sizeof(tag) &&
+            !memcmp(tag, "CXGOEND1", 8))
+            return 1;
+    return 0;
+}
+
+#ifdef DDNATV_HAVE_GOSYS
+static int g_go_restoring;
+
+// A Go program an older hook patched where it is: given back as it was built (go_programs.c records
+// what it changed). Its copy is made from it as it is now.
+static void restore_go_program(const char *path) {
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return;
+    struct stat st;
+    if (fstat(fd, &st) == 0) {
+        g_go_restoring = 1;
+        prepare_go_program(fd, path, &st);
+        g_go_restoring = 0;
+    }
+    close(fd);
+}
+#endif
+
+// The program to start for `path` (see "The program cache" above): `path` itself when it needs nothing
+// or cannot be copied, else its patched copy, written to `out`. go_only: leave the file alone unless it is
+// an AArch64 Go program; that is for a program that asks for Android's linker (GOOS=android): it is
+// started like the dynamic ones, but it makes its own system calls, so it gets the code of the static Go
+// programs (#42). A copy that cannot be made leaves the program to start as it is.
+static const char *prepare_program_copy(const char *path, int go_only, char *out, size_t size, int may_restore);
+
+static const char *prepare_static_program_ex(const char *path, int go_only, char *out, size_t size) {
+    return prepare_program_copy(path, go_only, out, size, 1);
+}
+
+static const char *prepare_program_copy(const char *path, int go_only, char *out, size_t size, int may_restore) {
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return path;
+    struct stat st;
+    char dir[PATH_MAX], name[128], none[PATH_MAX + 160];
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || !program_cache_dir(dir, sizeof(dir))) {
+        close(fd);
+        return path;
+    }
+    program_cache_key(&st, go_only, name, sizeof(name));
+    if (snprintf(out, size, "%s/%s", dir, name) >= (int)size || snprintf(none, sizeof(none), "%s.none", out) >= (int)sizeof(none)) {
+        close(fd);
+        return path;
+    }
+    if (access(out, X_OK) == 0) {
+        close(fd);
+        return out;
+    }
+    if (access(none, F_OK) == 0) {
+        close(fd);
+        return path;
+    }
+
+    struct ddnatv_phdr ph[64];
+    uint16_t machine = 0;
+    int n = read_elf_phdrs(fd, &machine, ph, 64);
+    int go = n >= 0 && machine == EM_AARCH64 && elf_is_go(fd, ph, n);
+    int wanted = 0;
+#ifdef DDNATV_HAVE_GOSYS
+    if (go) {
+        if (may_restore && go_code_in_file(fd, ph, n)) {
+            close(fd);
+            restore_go_program(path);
+            return prepare_program_copy(path, go_only, out, size, 0);
+        }
+        wanted = !go_disabled();
+    }
+#endif
+    if (!go && !go_only && n >= 0 && (machine == EM_AARCH64 || machine == EM_ARM))
+        wanted = patch_static_code(fd, -1, ph, n, &st, machine) > 0;
+    if (!wanted) {
+        int marker = open(none, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+        if (marker >= 0) close(marker);
+        close(fd);
+        return path;
+    }
+
+    char tmp[PATH_MAX + 200];
+    snprintf(tmp, sizeof(tmp), "%s.tmp-%d-%d", out, (int)getpid(), (int)syscall(SYS_gettid));
+    int wfd = open(tmp, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0700);
+    int ok = wfd >= 0 && copy_file_contents(fd, wfd, st.st_size) == 0, served = 1;
+    if (ok) {
+        struct stat copy;
+        ok = fstat(wfd, &copy) == 0;
+#ifdef DDNATV_HAVE_GOSYS
+        if (ok && go) {
+            // 0 is a Go program the code cannot serve, or one that already has it (patched where it is
+            // by an older hook, and not given back)
+            ok = prepare_go_program(wfd, tmp, &copy) >= 0;
+            if (ok) {
+                int m = read_elf_phdrs(wfd, &machine, ph, 64);
+                served = m >= 0 && go_code_in_file(wfd, ph, m);
+            }
+        }
+#endif
+        if (ok && !go) ok = patch_static_code(fd, wfd, ph, n, &st, machine) > 0;
+        ok = ok && served && fchmod(wfd, (st.st_mode & 0755) | 0700) == 0;
+    }
+    if (wfd >= 0) close(wfd);
+    close(fd);
+    if (!served) {
+        int marker = open(none, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+        if (marker >= 0) close(marker);
+    }
+    if (!ok || rename(tmp, out) != 0) {
+        unlink(tmp);
+        return path;
+    }
+    program_cache_prune(dir, name);
+    return out;
+}
+
+static const char *prepare_static_program(const char *path, char *out, size_t size) {
+    return prepare_static_program_ex(path, 0, out, size);
+}

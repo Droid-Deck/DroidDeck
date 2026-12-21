@@ -101,7 +101,8 @@ class NativeHookGoIdentityTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def prepare(self, program, **extra):
+    def start(self, program, **extra):
+        """Starts the program through the hook, as the rootfs does; its output"""
         env = {k: v for k, v in os.environ.items() if k not in ("LD_PRELOAD", "DDNATV_ROOT")}
         hook_env = {"DDNATV_ROOT": str(self.root), "LD_PRELOAD": str(self.hook), **extra}
         if self.prefix:
@@ -109,8 +110,17 @@ class NativeHookGoIdentityTest(unittest.TestCase):
         else:
             cmd = []
             env.update(hook_env)
-        subprocess.run(cmd + [str(self.launcher), str(program)], env=env, capture_output=True, timeout=120)
-        return b"CXGOSYS1" in program.read_bytes()
+        result = subprocess.run(cmd + [str(self.launcher), str(program)], env=env, capture_output=True, text=True, timeout=120)
+        return result.stdout.split()
+
+    def copy_of(self, program):
+        """The patched copy the hook started in the program's place, or None"""
+        st = program.stat()
+        prefix = "%x-%x-" % (st.st_dev, st.st_ino)
+        cache = self.root / "var/cache/droiddeck-programs"
+        found = [p for p in cache.glob(prefix + "*") if not p.name.endswith(".none") and ".tmp-" not in p.name] if cache.is_dir() else []
+        self.assertLessEqual(len(found), 1, found)
+        return found[0] if found else None
 
     def run_go(self, program):
         cmd = list(self.prefix) + [str(program)]
@@ -123,51 +133,58 @@ class NativeHookGoIdentityTest(unittest.TestCase):
         if os.getuid() != 0:
             self.assertNotEqual(before[0], "0")
             self.assertEqual(before[3], "false")
-        self.assertTrue(self.prepare(program))
-        self.assertEqual(self.run_go(program), ["0", "0", "0", "true"])
+        original = program.read_bytes()
+        # a dynamic program started from inside qemu-user finds no loader here: its copy is run directly
+        self.start(program)
+        # the program itself is never changed: its patched copy runs in its place
+        self.assertEqual(program.read_bytes(), original)
+        copy = self.copy_of(program)
+        self.assertIsNotNone(copy)
+        self.assertIn(b"CXGOSYS1", copy.read_bytes())
+        self.assertEqual(self.run_go(copy), ["0", "0", "0", "true"])
         moved = self.root.with_name("root-away")
         self.root.rename(moved)
         try:
-            away = self.run_go(moved / program.relative_to(self.root))
+            away = self.run_go(moved / copy.relative_to(self.root))
         finally:
             moved.rename(self.root)
         if os.getuid() != 0:
             self.assertEqual(away, before)
 
-    @staticmethod
-    def forget(program):
-        """Drops the hook's record of what it did to the program (a newer hook's code differs from it)."""
-        try:
-            os.removexattr(program, "user.ddnatv.seccomp")
-        except OSError:
-            pass
-
-    def test_a_go_program_without_room_for_the_code_is_given_back_whole(self):
+    def test_a_go_program_without_room_for_the_code_runs_from_a_copy(self):
         program = self.root / "usr/bin/go-roomless"
         shutil.copy2(self.static, program)
         original = program.read_bytes()
         times = program.stat().st_mtime_ns
-        self.assertTrue(self.prepare(program))
-        # this program's padding is smaller than the code: it went to a segment at the end of the file
-        self.assertGreater(program.stat().st_size, len(original))
-        self.assertEqual(program.stat().st_mtime_ns, times)
-        self.assertEqual(self.run_go(program), ["0", "0", "0", "true"])
-        patched = program.read_bytes()
-        # without the record of what was done, the program is looked at again and found as it should be
-        self.forget(program)
-        self.assertTrue(self.prepare(program))
-        self.assertEqual(program.read_bytes(), patched)
-        # code that differs (an older version's) is taken out and put in again
-        older = bytearray(patched)
-        older[patched.index(b"CXGOSYS1") + 512] ^= 0xff
-        program.write_bytes(bytes(older))
-        os.utime(program, ns=(times, times))
-        self.forget(program)
-        self.assertTrue(self.prepare(program))
-        self.assertEqual(program.read_bytes(), patched)
-        self.assertFalse(self.prepare(program, DDNATV_NO_GOSYS="1"))
+        self.assertEqual(self.start(program), ["0", "0", "0", "true"])
         self.assertEqual(program.read_bytes(), original)
         self.assertEqual(program.stat().st_mtime_ns, times)
+        copy = self.copy_of(program)
+        # this program's padding is smaller than the code: the copy has a segment of its own at its end
+        self.assertGreater(copy.stat().st_size, len(original))
+        patched = copy.read_bytes()
+        self.assertEqual(self.start(program), ["0", "0", "0", "true"])
+        self.assertEqual(self.copy_of(program), copy)
+        self.assertEqual(copy.read_bytes(), patched)
+        # with the code off the program runs as it was built
+        if os.getuid() != 0:
+            self.assertNotEqual(self.start(program, DDNATV_NO_GOSYS="1")[0], "0")
+        self.assertEqual(program.read_bytes(), original)
+
+    def test_a_go_program_an_older_hook_patched_where_it_is_is_given_back(self):
+        program = self.root / "usr/bin/go-patched-in-place"
+        shutil.copy2(self.static, program)
+        original = program.read_bytes()
+        times = program.stat().st_mtime_ns
+        self.start(program)
+        patched = self.copy_of(program).read_bytes()
+        # what an older hook left: the code in the program's own file
+        program.write_bytes(patched)
+        os.utime(program, ns=(times, times))
+        self.assertEqual(self.start(program), ["0", "0", "0", "true"])
+        self.assertEqual(program.read_bytes(), original)
+        self.assertEqual(program.stat().st_mtime_ns, times)
+        self.assertEqual(self.copy_of(program).read_bytes(), patched)
 
     def test_static_go_program_sees_the_session_identity(self):
         self.check_identity(self.static)
