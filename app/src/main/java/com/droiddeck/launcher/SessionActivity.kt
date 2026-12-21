@@ -258,6 +258,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var airTriggerMenu by mutableStateOf<com.droiddeck.launcher.ui.AirTriggerMenu?>(null)
     private var airTriggerGlow: com.droiddeck.launcher.ui.AirTriggerGlow? = null
     private var inputSettingsOpen by mutableStateOf(false)
+    private var phoneFolderLimitOpen by mutableStateOf(false)
     /** Which editor the input window shows; none means the full controller settings. */
     private var inputEditor by mutableStateOf<com.droiddeck.launcher.ui.InputEditorTarget?>(null)
     @Volatile private var inputUsesLocalActions = false
@@ -274,7 +275,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (Looper.myLooper() == Looper.getMainLooper()) {
                 if (!menuOwnsController) moveInputPointer(dx, dy)
             } else uiHandler.post {
-                if (resumed && !SessionState.suspended && !pipUi && !menuOwnsController && !inputSettingsOpen)
+                if (resumed && !SessionState.suspended && !pipUi && !menuOwnsController && !inputSettingsOpen && !phoneFolderLimitOpen)
                     moveInputPointer(dx, dy)
             }
         }
@@ -1626,16 +1627,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         runCatching { com.droiddeck.launcher.session.TelemetryOutput.applyAutomatic(this@SessionActivity, nextGame) }
                     }
                 }
-                LaunchedEffect(drawerOpen, menuOwnsController, pcKeyboardOpen, achievementsOpen, gestureSettingsOpen, inputSettingsOpen, pipUi, SessionState.suspended, resumed, appTextFocus) {
+                LaunchedEffect(drawerOpen, menuOwnsController, pcKeyboardOpen, achievementsOpen, gestureSettingsOpen, inputSettingsOpen, phoneFolderLimitOpen, pipUi, SessionState.suspended, resumed, appTextFocus) {
                     updateOnScreenControls()
                     refreshAirTriggers()
-                    padBridge?.setInputEnabled(resumed && !menuOwnsController && !pcKeyboardOpen && !achievementsOpen && !gestureSettingsOpen && !inputSettingsOpen && !pipUi && !appTextFocus && !SessionState.suspended)
+                    padBridge?.setInputEnabled(resumed && !menuOwnsController && !pcKeyboardOpen && !achievementsOpen && !gestureSettingsOpen && !inputSettingsOpen && !phoneFolderLimitOpen && !pipUi && !appTextFocus && !SessionState.suspended)
                     if (!drawerOpen && backTapOpenedDrawer) {
                         backTaps.cancel()
                         backQamInput.cancelTap()
                         backTapOpenedDrawer = false
                     }
-                    val otherPanel = pcKeyboardOpen || achievementsOpen || gestureSettingsOpen || inputSettingsOpen || pipUi || appTextFocus || SessionState.suspended
+                    val otherPanel = pcKeyboardOpen || achievementsOpen || gestureSettingsOpen || inputSettingsOpen || phoneFolderLimitOpen || pipUi || appTextFocus || SessionState.suspended
                     if (drawerOpen || otherPanel) {
                         if (otherPanel || !backTapOpenedDrawer) backTaps.cancel()
                         backQamInput.cancel(keepTap = backTapOpenedDrawer && !otherPanel)
@@ -1685,9 +1686,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     }
                 }
                 val withoutPhoneFolders by com.droiddeck.launcher.session.PhoneFolderLimits.programs.collectAsState()
-                withoutPhoneFolders.firstOrNull()?.takeIf {
+                val limitProgram = withoutPhoneFolders.firstOrNull()?.takeIf {
                     !loading.visible && SessionPrefs.storageAccess(this@SessionActivity) == SessionPrefs.STORAGE_FOLDERS
-                }?.let { program ->
+                }
+                androidx.compose.runtime.SideEffect { phoneFolderLimitOpen = limitProgram != null }
+                limitProgram?.let { program ->
                     androidx.compose.runtime.key(program) {
                         com.droiddeck.launcher.ui.PhoneFolderLimitDialog(program) { com.droiddeck.launcher.session.PhoneFolderLimits.shown(program) }
                     }
@@ -4425,7 +4428,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun physicalInputAccepted() = resumed && !menuOwnsController && !pcKeyboardOpen && !achievementsOpen &&
-        !inputSettingsOpen && !gestureSettingsOpen && !SessionState.suspended && !loading.visible
+        !inputSettingsOpen && !gestureSettingsOpen && !phoneFolderLimitOpen && !SessionState.suspended && !loading.visible
 
     private fun dispatchSessionKeyEvent(event: KeyEvent, orderedImeKey: Boolean): Boolean {
         if (com.droiddeck.launcher.ui.AgentPet.handleBack(this, event)) return true
@@ -6366,7 +6369,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun uiBlocksTouch(): Boolean =
-        drawerOpen || achievementsOpen || gestureSettingsOpen || inputSettingsOpen || pipUi || SessionState.suspended
+        drawerOpen || achievementsOpen || gestureSettingsOpen || inputSettingsOpen || phoneFolderLimitOpen || pipUi || SessionState.suspended
 
     private fun fingerTouchSnapshot(uiBlocking: Boolean) = com.droiddeck.launcher.input.TouchRouter.Snapshot(
         uiBlocking = uiBlocking,
