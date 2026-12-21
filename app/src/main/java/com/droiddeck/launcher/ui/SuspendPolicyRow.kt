@@ -25,6 +25,8 @@ import androidx.compose.ui.unit.sp
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.session.SessionPrefs
 
+internal const val SUSPEND_NEVER_CONFIRM_TAG = "suspend-never-confirm"
+
 /** Never also keeps a game running after the power button turns the screen off, so choosing it asks first. */
 @Composable
 internal fun SuspendPolicyRow(
@@ -55,7 +57,7 @@ internal fun SuspendPolicyRow(
             Row(Modifier.padding(top = 8.dp).onFocusChanged { buttonsFocused = it.hasFocus },
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SecondaryButton(stringResource(R.string.mode_suspend_never_confirm), compact = true,
-                    modifier = Modifier.testTag("suspend-never-confirm")) {
+                    modifier = Modifier.testTag(SUSPEND_NEVER_CONFIRM_TAG)) {
                     close()
                     onPick(SessionPrefs.SUSPEND_NEVER)
                 }

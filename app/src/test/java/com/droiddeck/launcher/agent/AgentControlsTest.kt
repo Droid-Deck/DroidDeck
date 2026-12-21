@@ -21,9 +21,14 @@ class AgentControlsTest {
 
     @Test
     fun aWriteThatLeftTheValueIsAwaitingConfirmation() {
-        assertTrue(AgentSettings.awaitingConfirmation(true, "Native", "Native"))
-        assertFalse(AgentSettings.awaitingConfirmation(true, "Native", "Never"))
-        assertFalse(AgentSettings.awaitingConfirmation(false, "Never", "Never"))
+        assertTrue(AgentSettings.awaitingConfirmation(attempted = true, moved = false, promptShown = true))
+        assertFalse(AgentSettings.awaitingConfirmation(attempted = true, moved = true, promptShown = false))
+        assertFalse(AgentSettings.awaitingConfirmation(attempted = false, moved = false, promptShown = true))
+    }
+
+    @Test
+    fun aWriteThatLandsOnTheCurrentValueIsNotHeld() {
+        assertFalse(AgentSettings.awaitingConfirmation(attempted = true, moved = false, promptShown = false))
     }
 
     @Test

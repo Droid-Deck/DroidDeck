@@ -87,6 +87,17 @@ class SessionService : Service() {
     private var suspendDownloadNow = false
     private var suspendPolicy = SessionPrefs.SUSPEND_MANUAL
     private var steamDownloadsInBackground = false
+
+    /** The session-start thread reads this pair for the report while the main thread may replace it. */
+    private fun readSuspendSettings(): DeviceReport.ActiveSuspend {
+        val policy = SessionPrefs.suspendPolicy(this, SessionState.mode)
+        val keep = SessionPrefs.steamDownloadsInBackground(this)
+        synchronized(stopLock) {
+            suspendPolicy = policy
+            steamDownloadsInBackground = keep
+        }
+        return DeviceReport.ActiveSuspend(policy, keep)
+    }
     private var activityVisible = true
     private var activityDisplayId = Display.DEFAULT_DISPLAY
     private var xrActivityVisible = false
@@ -361,10 +372,9 @@ class SessionService : Service() {
             }
             ACTION_SUSPEND_POLICY_CHANGED -> {
                 if (!SessionState.running) return START_NOT_STICKY
-                suspendPolicy = SessionPrefs.suspendPolicy(this, SessionState.mode)
-                steamDownloadsInBackground = SessionPrefs.steamDownloadsInBackground(this)
+                val active = readSuspendSettings()
                 SessionEvents.record("session.suspend_policy", mapOf(
-                    "policy" to suspendPolicy, "keepDownloads" to steamDownloadsInBackground))
+                    "policy" to active.policy, "keepDownloads" to active.keepDownloads))
                 updateDownloadMonitoring()
                 suspendAttemptFailed = false
                 updateSuspendPolicy()
@@ -429,8 +439,7 @@ class SessionService : Service() {
         // or is put where the one being thawed looks for it.
         restoreStageFailed = restoreFrom?.let { !SessionSnapshots.linkStage(this, it.id) } ?: run { SessionSnapshots.clearStage(this); false }
         SessionState.fpsLimit = 0
-        suspendPolicy = SessionPrefs.suspendPolicy(this, SessionState.mode)
-        steamDownloadsInBackground = SessionPrefs.steamDownloadsInBackground(this)
+        readSuspendSettings()
         activityVisible = true
         xrActivityVisible = false
         signInHold = false
@@ -1254,8 +1263,8 @@ class SessionService : Service() {
         SessionState.eventsFile = File(sessionDir, "events.jsonl")
         SessionEvents.record("session.logs_ready", mapOf("logDir" to sessionDir.path))
         if (EnhancedDiagnostics.isActive(this, sessionDir)) SessionEvents.record("diagnostics.enhanced", mapOf("schema" to 1))
-        DeviceReport.write(this, File(sessionDir, "device.txt"), SessionState.mode,
-            DeviceReport.ActiveSuspend(suspendPolicy, steamDownloadsInBackground))
+        val active = synchronized(stopLock) { DeviceReport.ActiveSuspend(suspendPolicy, steamDownloadsInBackground) }
+        DeviceReport.write(this, File(sessionDir, "device.txt"), SessionState.mode, active)
         NetworkReport.write(this, File(sessionDir, "network.txt"))
         SessionLogCapture.start(File(sessionDir, "app.log"), SessionPaths.startedAt(sessionDir))
         MemoryLog.start()

@@ -232,13 +232,19 @@ object AgentSettings {
                 if (same && attempt > 0) break
             }
         }
-        if (awaitingConfirmation(changed, before.opt("value"), after.opt("value"))) throw AgentException("NOT_APPLIED",
-            "The app did not apply '$value'; it is asking on screen to confirm. Answer there with ui click, or leave it")
-        return result.put("previous", before.opt("value")).put("setting", after).put("changed", changed)
+        val moved = changed && before.opt("value") != after.opt("value")
+        if (awaitingConfirmation(changed, moved, AgentUi.onMain { flatten().any { it.node.tag() in CONFIRM_TAGS } })) {
+            throw AgentException("NOT_APPLIED",
+                "The app did not apply '$value'; it is asking on screen to confirm. Answer there with ui click, or leave it")
+        }
+        return result.put("previous", before.opt("value")).put("setting", after).put("changed", moved)
     }
 
     /** Some choices, like Never for background behavior, wait for a confirmation the user answers on screen. */
-    internal fun awaitingConfirmation(attempted: Boolean, before: Any?, after: Any?): Boolean = attempted && before == after
+    internal fun awaitingConfirmation(attempted: Boolean, moved: Boolean, promptShown: Boolean): Boolean =
+        attempted && !moved && promptShown
+
+    private val CONFIRM_TAGS = setOf(com.droiddeck.launcher.ui.SUSPEND_NEVER_CONFIRM_TAG)
 
     /** A choice chip's text without the menu arrow drawn after it. */
     internal fun chipText(text: String): String = text.trim().trimEnd('▾', '▼', '⌄').trim()
