@@ -15,6 +15,7 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Log
 import android.view.Display
+import android.widget.Toast
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -175,7 +176,10 @@ object Glasses {
     private data class PendingDisplay(val code: Int, val forVr: Boolean, val manual: Boolean,
         val ownerKey: String? = null, val inherited: Boolean = false, val onApplied: () -> Unit)
     private var pendingDisplay: PendingDisplay? = null
-    private var vrDisplayRequest = 0L
+    private class VrDisplayRequest(val generation: Long, val deadline: Long) {
+        var owner: String? = null
+    }
+    private var vrDisplayRequest: VrDisplayRequest? = null
     private var verifiedVrGeneration: Long? = null
 
     @Volatile private var sink: PoseSink? = null
@@ -286,7 +290,6 @@ object Glasses {
     }
 
     fun sendMode(mode: Int) = post {
-        vrDisplayRequest++
         if (!_state.value.canControl || !_state.value.supportsDisplayModeControl) return@post
         if (link?.send(VitureProtocol.MSG_DISPLAY, byteArrayOf(mode.toByte())) == true) {
             lastModeSentAt = SystemClock.uptimeMillis()
@@ -393,7 +396,7 @@ object Glasses {
     }
 
     fun set3d(on: Boolean) = post {
-        vrDisplayRequest++
+        vrDisplayRequest = null
         val s = _state.value
         if (!s.canControl || (on && s.noSignal)) return@post
         if (on) {
@@ -414,37 +417,52 @@ object Glasses {
         val s = _state.value
         if (on) {
             if (!s.can3d || s.sbs || modeState.pendingStereo) return@post
-            startVrDisplay(++vrDisplayRequest, linkGeneration, 3)
+            val request = VrDisplayRequest(linkGeneration, SystemClock.uptimeMillis() + SBS_CONFIRM_MS)
+            vrDisplayRequest = request
+            startVrDisplay(request, 3)
         } else if (stopVrDisplay() && s.canControl) {
             sendMode(false)
         }
     }
 
-    private fun startVrDisplay(request: Long, generation: Long, retries: Int,
-        deadline: Long = SystemClock.uptimeMillis() + SBS_CONFIRM_MS) {
-        if (request != vrDisplayRequest || SystemClock.uptimeMillis() >= deadline ||
-            modeState.pendingStereo || pendingDisplay?.manual == true) return
+    private fun startVrDisplay(request: VrDisplayRequest, retries: Int) {
+        if (request !== vrDisplayRequest) return
+        vrDisplayRequest = null
         val state = _state.value
-        if (generation != linkGeneration) {
-            if (link is VitureDeviceLink && state.can3d) {
-                startVrDisplay(request, linkGeneration, 3, deadline)
-            } else if (link == null || link is VitureDeviceLink) {
-                handler.postDelayed({ startVrDisplay(request, generation, retries, deadline) }, 300)
-            }
-            return
+        if (modeState.pendingStereo || pendingDisplay?.manual == true || state.sbs) return
+        val reopened = request.generation != linkGeneration
+        val expected = request.owner
+        if (SystemClock.uptimeMillis() >= request.deadline || (reopened && expected == null)) {
+            return reportMissingVrOwner()
         }
-        if (!state.can3d || state.sbs) return
-        val owner = if (link is VitureDeviceLink) displayOwnerKey() else null
-        if (link is VitureDeviceLink && owner == null) {
-            if (retries > 0) handler.postDelayed({ startVrDisplay(request, generation, retries - 1, deadline) }, 300)
-            else publish { it.copy(viture = it.viture?.copy(error = app.getString(R.string.viture_display_identity_unknown))) }
-            return
+        fun retry(remaining: Int) {
+            vrDisplayRequest = request
+            handler.postDelayed({ startVrDisplay(request, remaining) }, 300)
         }
+        if (reopened && (link == null || !state.can3d)) return retry(retries)
+        if (!state.can3d) return
+        val owner = when {
+            expected != null -> lookupDisplayOwner(expected)
+            link is VitureDeviceLink -> displayOwnerKey()
+            else -> null
+        }
+        if ((reopened || link is VitureDeviceLink) && owner == null) {
+            if (reopened) return retry(retries)
+            if (retries > 0) return retry(retries - 1)
+            return reportMissingVrOwner()
+        }
+        if (reopened && owner != expected) return reportMissingVrOwner()
         sendMode(true, forVr = true, vrOwner = owner)
     }
 
+    private fun reportMissingVrOwner() {
+        val message = app.getString(R.string.viture_display_identity_unknown)
+        publish { it.copy(viture = it.viture?.copy(error = message)) }
+        Toast.makeText(app, message, Toast.LENGTH_LONG).show()
+    }
+
     private fun stopVrDisplay(): Boolean {
-        vrDisplayRequest++
+        vrDisplayRequest = null
         if (pendingDisplay?.forVr == true) pendingDisplay = null
         return modeState.stopVr() && pendingDisplay?.manual != true
     }
@@ -489,14 +507,14 @@ object Glasses {
     }
 
     fun setVitureNativeMode(native: Boolean) = post {
-        vrDisplayRequest++
+        vrDisplayRequest = null
         val tall = _state.value.height == 1200
         controlViture(VitureSdk.CONTROL_NATIVE_MODE, if (native) 1f else 0f,
             if (native) { if (tall) 0x34 else 0x31 } else { if (tall) 0x41 else 0x31 })
     }
 
     fun setVitureDisplayMode(mode: Int) = post {
-        vrDisplayRequest++
+        vrDisplayRequest = null
         val current = _state.value.viture ?: return@post
         if (current.displayModes.none { it.code == mode }) return@post
         if (current.nativeMode == 1) controlViture(VitureSdk.CONTROL_NATIVE_DISPLAY, mode.toFloat())
@@ -895,7 +913,7 @@ object Glasses {
         rememberSbs(s)
     }
     fun setGameOnGlasses(on: Boolean) = post {
-        if (!on) vrDisplayRequest++
+        if (!on) vrDisplayRequest = null
         val s = _state.value
         if (!on && s.canControl && (s.sbs || modeState.pendingStereo || pendingDisplay?.forVr == true)) {
             sendMode(false, manual = true)
@@ -1710,6 +1728,7 @@ object Glasses {
 
     private fun closeLink() {
         val l = link ?: return
+        vrDisplayRequest?.takeIf { it.generation == linkGeneration }?.owner = displayOwnerKey()
         linkGeneration++
         // Retain the manual choice for same-unit readback, never the old link's scheduled work.
         if (modeState.missingVrOwner) modeState.captureVrOwner(displayOwnerKey())

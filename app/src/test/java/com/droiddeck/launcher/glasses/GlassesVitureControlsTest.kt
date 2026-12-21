@@ -39,7 +39,7 @@ class GlassesVitureControlsTest {
     @Before fun prepare() {
         val context = RuntimeEnvironment.getApplication()
         context.getSharedPreferences("glasses", Context.MODE_PRIVATE).edit().clear().commit()
-        for (name in listOf("app", "handler", "model", "link", "linkDevice", "failedSdkDevice", "retriedSdkDevice", "linkGeneration", "sink", "nativeHostTracking", "vrNativeDof", "trackingChoice", "pendingDisplay", "usb", "displays")) {
+        for (name in listOf("app", "handler", "model", "link", "linkDevice", "failedSdkDevice", "retriedSdkDevice", "linkGeneration", "sink", "nativeHostTracking", "vrNativeDof", "trackingChoice", "pendingDisplay", "vrDisplayRequest", "usb", "displays")) {
             fieldsBefore[name] = field(name).get(null)
         }
         field("app").set(null, context)
@@ -1509,8 +1509,63 @@ class GlassesVitureControlsTest {
         assertTrue(device.controls.isEmpty())
     }
 
-    @Test fun waitingStereoRequestAcquiresTheReopenedLinksIdentityOnce() {
+    @Test fun rejectedRawDisplayWriteDoesNotCancelAutomaticStereo() {
         waitForStereoOwner()
+        device.rejectDisplay = true
+        Glasses.sendMode(0x33)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(0x33), device.displays)
+        field("linkDevice").set(null, glasses("serial-a"))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(0x37), device.controls.map { it.second.toInt() })
+    }
+
+    @Test fun unidentifiedOriginalCannotAuthorizeStereoOnAnotherPair() {
+        waitForStereoOwner()
+        reopenWithDisplay("serial-b", 0x3d)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertTrue(device.controls.isEmpty())
+        assertEquals(RuntimeEnvironment.getApplication().getString(R.string.viture_display_identity_unknown),
+            state.value.viture?.error)
+    }
+
+    @Test fun identityReadAtCloseMustMatchBeforeReissuingStereo() {
+        waitForStereoOwner()
+        field("linkDevice").set(null, glasses("serial-a"))
+        reopenWithDisplay("serial-b", 0x3d)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertTrue(device.controls.isEmpty())
+        assertNull(field("vrDisplayRequest").get(null))
+    }
+
+    private fun reopenLegacy(serial: String) {
+        Glasses::class.java.getDeclaredMethod("closeLink").apply { isAccessible = true }.invoke(Glasses)
+        field("linkDevice").set(null, glasses(serial))
+        field("link").set(null, object : GlassesLink by device {})
+        state.value = state.value.copy(connected = true)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+    }
+
+    @Test fun verifiedLegacyFallbackReissuesStereoOnce() {
+        waitForStereoOwner()
+        field("linkDevice").set(null, glasses("serial-a"))
+        reopenLegacy("serial-a")
+        assertEquals(1, device.displays.size)
+        assertTrue(state.value.switching3d)
+    }
+
+    @Test fun unverifiedLegacyFallbackReportsTheCancelledStereoRequest() {
+        waitForStereoOwner()
+        reopenLegacy("serial-b")
+        assertTrue(device.displays.isEmpty())
+        assertNull(field("vrDisplayRequest").get(null))
+        assertEquals(RuntimeEnvironment.getApplication().getString(R.string.viture_display_identity_unknown),
+            org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test fun waitingStereoRequestVerifiesTheReopenedLinksIdentityOnce() {
+        waitForStereoOwner()
+        field("linkDevice").set(null, glasses("serial-a"))
         val original = device
         Glasses::class.java.getDeclaredMethod("closeLink").apply { isAccessible = true }.invoke(Glasses)
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600))
@@ -1870,6 +1925,7 @@ class GlassesVitureControlsTest {
         var failRecenter = false
         override var displayIdentity: String? = null
         var nativeDisplay = 0x34
+        var rejectDisplay = false
         var displayResult = 0
         var stateReads = 0
         var trackingDuringRead: Boolean? = null
@@ -1924,7 +1980,7 @@ class GlassesVitureControlsTest {
             }
             VitureProtocol.MSG_DISPLAY -> {
                 displays += payload[0].toInt() and 0xff
-                true
+                !rejectDisplay
             }
             else -> true
         }
