@@ -74,10 +74,12 @@ unregister() {
 unregister_if_idle() (
     flock -n 9 || exit 0
     if alive 'vrserver|vrstartup|vrcompositor'; then exit 0; fi
-    if [ ! -s "$state/active" ] && [ -n "$(find "$state/active" -mmin +2 2>/dev/null)" ]; then
-        rm -f "$state/active"
+    if [ -f "$state/active" ]; then
+        [ -n "$(find "$state/active" -mmin +2 2>/dev/null)" ] || exit 0
+        # An XR owner can still retry preference restoration after the runtime goes idle.
+        [ -s "$state/active" ] || rm -f "$state/active"
     fi
-    if [ ! -f "$state/active" ]; then unregister; fi
+    unregister
 ) 9>"$state/start.lock"
 
 clear_idle_ipc() {
@@ -92,19 +94,22 @@ stop() {
     done
     for p in $(pgrep -f "$steamvr/bin/linuxarm64/vrcompositor-launcher"); do kill "$p" 2>/dev/null; done
     attempts=0
-    while alive 'vrserver|vrcompositor'; do
+    while alive 'vrserver|vrcompositor|vrstartup'; do
         attempts=$((attempts + 1))
         if [ "$attempts" = 10 ]; then
-            for p in $(pgrep -x 'vrserver|vrcompositor'); do kill -KILL "$p" 2>/dev/null; done
+            for p in $(pgrep -x 'vrserver|vrcompositor|vrstartup'); do kill -KILL "$p" 2>/dev/null; done
         fi
         [ "$attempts" -lt 20 ] || { echo 'SteamVR did not stop; preferences remain backed up' >&2; return 1; }
         sleep 0.1
     done
     clear_idle_ipc
-    rm -f "$state/active"
     unregister
-    quest_settings restore
     steam_ui_priority 0 || :
+    if quest_settings restore; then
+        rm -f "$state/active"
+    else
+        [ "${1:-}" != stop-android-xr ]
+    fi
 }
 
 case "${1:-status}" in
@@ -155,7 +160,7 @@ stop|stop-android-xr)
     if [ "$1" = stop-android-xr ]; then
         [ -n "${2:-}" ] && [ "$(cat "$state/active" 2>/dev/null)" = "$2" ] || exit 0
     fi
-    stop || exit 1
+    stop "$1" || exit 1
     ;;
 unregister)
     unregister_if_idle
@@ -301,7 +306,13 @@ JSON
     cd "$steamvr/bin/linuxarm64" || exit 1
     startup_log=$logs/droiddeck-vrstartup.log
     ln -sf "$startup_log" "$state/vrstartup.log"
-    setsid ./vrstartup 8>&- 9>&- > "$startup_log" 2>&1 < /dev/null &
+    if [ "$1" = start-android-xr ]; then
+        # Keep the start lock until exec makes vrstartup visible to stop.
+        python3 -c 'import subprocess
+subprocess.Popen(["./vrstartup"], start_new_session=True)' 8>&- 9>&- > "$startup_log" 2>&1 < /dev/null || exit 1
+    else
+        setsid ./vrstartup 8>&- 9>&- > "$startup_log" 2>&1 < /dev/null &
+    fi
     startup_handed_off=1
     echo "SteamVR starting; logs in $logs and $state/vrstartup.log"
     ;;

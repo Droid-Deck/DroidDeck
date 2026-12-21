@@ -100,6 +100,37 @@ class SteamVrHelperTest(unittest.TestCase):
         self.assertEqual(0, self.xr('start', 'fresh').returncode)
         self.assertFalse(ipc.exists())
 
+    def test_xr_stop_can_retry_a_failed_restore(self):
+        self.environment['DROIDDECK_VR_PRESENT'] = 'questwsi'
+        self.assertEqual(0, self.xr('start', 'owner').returncode)
+        active = self.runtime / 'droiddeck-steamvr/active'
+        backup = self.home / '.local/share/droiddeck/steamvr-quest-settings.json'
+        original = backup.read_bytes()
+        backup.write_text('{')
+        self.assertNotEqual(0, self.xr('stop', 'owner').returncode)
+        self.assertEqual('owner', active.read_text().strip())
+        backup.write_bytes(original)
+        self.assertEqual(0, self.xr('stop', 'owner').returncode)
+        self.assertFalse(backup.exists())
+        self.assertFalse(active.exists())
+
+    def test_xr_launch_waits_for_exec(self):
+        (self.steamvr / 'bin/linuxarm64/vrstartup').write_text('#!/missing/interpreter\n')
+        self.assertNotEqual(0, self.xr('start', 'owner').returncode)
+        self.assertEqual(0, self.xr('stop', 'owner').returncode)
+
+    def test_idle_xr_registration_expires_without_losing_cleanup_owner(self):
+        vrpath, xr = self.registration()
+        active = self.runtime / 'droiddeck-steamvr/active'
+        self.assertEqual(0, self.xr('start', 'owner').returncode)
+        self.helper_action('status')
+        self.assertTrue(vrpath.exists())
+        os.utime(active, (1, 1))
+        self.helper_action('status')
+        self.assertFalse(vrpath.exists())
+        self.assertFalse(xr.is_symlink())
+        self.assertEqual('owner', active.read_text().strip())
+
     def test_status_only_expires_unowned_idle_markers(self):
         active = self.runtime / 'droiddeck-steamvr/active'
         active.parent.mkdir(parents=True)
