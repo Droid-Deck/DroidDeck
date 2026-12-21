@@ -362,6 +362,8 @@ class DrawerActions(
     val onOsc: (String) -> Unit,
     val controller: com.droiddeck.launcher.input.ControllerPrefs.Settings? = null,
     val onControllerSize: (Int) -> Unit = {},
+    val cursorSizePercent: Int = 100,
+    val onCursorSizePercent: (Int) -> Unit = {},
     val onControllerOpacity: (Int) -> Unit = {},
     val onRumble: (Boolean) -> Unit = {},
     val airTriggers: AirTriggerMenu? = null,
