@@ -3500,6 +3500,14 @@
     <string name="storage_never_played">从未游玩</string>
     <string name="storage_game_parts">游戏 %1$s · 数据 %2$s</string>
     <string name="storage_uninstall">卸载</string>
+    <string name="storage_compress">压缩</string>
+    <string name="storage_uncompress">解压缩</string>
+    <string name="storage_compressed">已压缩，启动时自动解压</string>
+    <string name="storage_compressing">正在压缩 %1$s… %2$d%%</string>
+    <string name="storage_uncompressing">正在解压 %1$s… %2$d%%</string>
+    <string name="storage_unpack_no_space">可用空间不足：解压需要约 %1$s</string>
+    <string name="storage_compress_saved">有存档状态正在使用此游戏的文件。请先载入或删除它再压缩。</string>
+    <string name="storage_compress_native">%1$s 有不经 DroidDeck 启动的 ARM 版本，无法自行解压，因此不压缩。</string>
     <string name="storage_games_note">卸载会打开 Steam 自带的对话框，以便 Steam 记录。要将游戏移到 SD 卡，请使用 Steam › 设置 › 存储。</string>
     <string name="storage_uninstall_title">卸载 %1$s？</string>
     <string name="storage_uninstall_body">Steam 会打开并要求确认。这将释放该游戏的 %1$s。其前缀会保留到清理残留时，Steam 云存档仍留在你的账号中。</string>
