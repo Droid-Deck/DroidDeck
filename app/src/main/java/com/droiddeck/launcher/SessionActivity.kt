@@ -7841,15 +7841,19 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             SessionState.steamVr = true
             steamVrAutoTried = true
         }
-        if (action == "stop") {
+        val auraLaunch = if (action == "stop") {
             SessionState.steamVr = false
             Glasses.cancelSteamVrStart()
-            if (AndroidXrActivity.stopAuraSession(session)) return
+            AndroidXrActivity.stopAuraSession(session)
+        } else null
+        fun executeAction(): Boolean {
+            if (auraLaunch != null && (!auraLaunch.needsOrdinaryStop() || !currentRequest())) return true
+            return SteamVr.run(this, action)
         }
         if (glasses.present) {
             if (action == "install") steamVrStatus = SteamVr.Status.INSTALLING
             runSteamVrAction(action, ::currentRequest) {
-                val ok = SteamVr.run(this, action)
+                val ok = executeAction()
                 val now = SteamVr.status(this)
                 uiHandler.post {
                     if (!currentRequest()) return@post
@@ -7867,7 +7871,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (action == "stop") restoreSteamVrPicture()
         if (action == "install") steamVrStatus = SteamVr.Status.INSTALLING
         runSteamVrAction(action, ::currentRequest) {
-            val ok = SteamVr.run(this, action)
+            val ok = executeAction()
             val now = SteamVr.status(this)
             uiHandler.post {
                 if (!currentRequest()) return@post

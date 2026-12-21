@@ -32,6 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 open class AndroidXrActivity : NativeActivity() {
     private lateinit var gamepad: XrGamepadInput
     private var steamVrStarted = false
+    private val steamVrLaunch = SteamVr.XrLaunch(steamVrLock)
     @Volatile private var closing = false
     @Volatile private var xrVisible = false
     @Volatile private var steamVrStatus = SteamVr.Status.UNAVAILABLE
@@ -216,11 +217,10 @@ open class AndroidXrActivity : NativeActivity() {
                         if (!closing) leaveXr(getString(R.string.session_graphics_runtime_failed), sessionAlive())
                         return@Thread
                     }
-                    val result = synchronized(steamVrLock) {
-                        if (closing || !sessionAlive()) return@Thread
+                    val result = steamVrLaunch.start({ !closing && sessionAlive() }) {
                         SteamVr.startAndroidXr(this, owner)
-                    }
-                    cleanup = result == SteamVr.XrStart.STARTED || result == SteamVr.XrStart.FAILED
+                    } ?: return@Thread
+                    cleanup = result.needsCleanup
                     if (result != SteamVr.XrStart.STARTED) {
                         val reason = if (result == SteamVr.XrStart.BUSY) getString(R.string.glasses_phone_stop_steamvr)
                             else "SteamVR start failed"
@@ -308,11 +308,11 @@ open class AndroidXrActivity : NativeActivity() {
     companion object {
         private var auraActivity = WeakReference<AndroidXrActivity>(null)
 
-        fun stopAuraSession(sessionId: String?): Boolean {
-            val activity = auraActivity.get() ?: return false
-            if (!activity.auraMenu || sessionId == null || activity.sessionId != sessionId) return false
+        internal fun stopAuraSession(sessionId: String?): SteamVr.XrLaunch? {
+            val activity = auraActivity.get() ?: return null
+            if (!activity.auraMenu || sessionId == null || activity.sessionId != sessionId) return null
             activity.leaveXr("SteamVR stopped from DroidDeck menu", false)
-            return true
+            return activity.steamVrLaunch
         }
 
         fun launchIntent(context: Context): Intent = if (XrPlatform.isAuraPuck())

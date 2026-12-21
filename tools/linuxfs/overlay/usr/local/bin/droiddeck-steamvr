@@ -202,8 +202,17 @@ start|start-android-xr)
     fi
     installed || { echo "SteamVR is not installed (droiddeck-steamvr install)"; exit 1; }
     [ -f "$driver/bin/linuxarm64/driver_droiddeck.so" ] || { echo "the Cardboard driver is missing from $driver"; exit 1; }
+    if [ -S "/run/droiddeck/droiddeck-xr-frames" ] && [ -z "${DROIDDECK_VR_PRESENT:-}" ]; then
+        export DROIDDECK_VR_PRESENT=questwsi
+    fi
+    settings_applied=0
     if [ "$1" = start-android-xr ]; then
-        restore_settings || exit 1
+        if ! restore_settings; then
+            # Only the same presenter can reuse a validated backup and retry restoration at shutdown.
+            [ "${DROIDDECK_VR_PRESENT:-}" = questwsi ] && [ -f "$backup" ] && quest_settings apply || exit 1
+            settings_applied=1
+            echo "SteamVR preference restoration deferred until XR shutdown" >&2
+        fi
         clear_idle_ipc
         printf '%s\n' "$2" > "$state/active" || exit 1
     else
@@ -224,9 +233,6 @@ start|start-android-xr)
     }
     trap rollback_start EXIT
     mkdir -p "$HOME/.config/openvr" "$HOME/.config/openxr/1" "$logs" "$HOME/.local/share/Steam/config"
-    if [ -S "/run/droiddeck/droiddeck-xr-frames" ] && [ -z "${DROIDDECK_VR_PRESENT:-}" ]; then
-        export DROIDDECK_VR_PRESENT=questwsi
-    fi
     python3 - "$HOME/.local/share/Steam/config/steamvr.vrsettings" <<'PY'
 import json
 import os
@@ -310,7 +316,7 @@ JSON
     configure_graphics
     export LD_PRELOAD="$layer/libdroiddeck_vr_scheduling.so${LD_PRELOAD:+:$LD_PRELOAD}"
     if [ "${DROIDDECK_VR_PRESENT:-}" = questwsi ]; then
-        quest_settings apply || exit 1
+        [ "$settings_applied" = 1 ] || quest_settings apply || exit 1
         steam_ui_priority 10 || :
         cvp=$steamvr/drivers/cv/bin/linuxarm64/libArcturusPerception.so
         if [ -f "$cvp" ]; then

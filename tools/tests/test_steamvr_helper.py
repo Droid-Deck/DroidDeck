@@ -205,6 +205,29 @@ class SteamVrHelperTest(unittest.TestCase):
         self.assertFalse(backup.exists())
         self.assertEqual('next', active.read_text().strip())
 
+    def test_xr_can_reuse_valid_overrides_when_only_restoration_is_unavailable(self):
+        self.environment['DROIDDECK_VR_PRESENT'] = 'questwsi'
+        self.assertEqual(0, self.xr('start', 'owner').returncode)
+        backup = self.home / '.local/share/droiddeck/steamvr-quest-settings.json'
+        original = backup.read_bytes()
+        helper = self.environment['DROIDDECK_VR_SETTINGS_HELPER']
+        wrapper = self.root / 'restore-unavailable.py'
+        wrapper.write_text("import os, sys\nif sys.argv[1] == 'restore': sys.exit(1)\n"
+                           f"os.execv(sys.executable, [sys.executable, {helper!r}] + sys.argv[1:])\n")
+        self.environment['DROIDDECK_VR_SETTINGS_HELPER'] = str(wrapper)
+        self.assertNotEqual(0, self.xr('stop', 'owner').returncode)
+        backup.write_text('{')
+        self.assertNotEqual(0, self.xr('start', 'invalid').returncode)
+        self.assertEqual('{', backup.read_text())
+        backup.write_bytes(original)
+        self.assertEqual(0, self.xr('start', 'next').returncode)
+        self.assertEqual(original, backup.read_bytes())
+        self.assertEqual(0, self.xr('stop', 'owner').returncode)
+        self.assertTrue(backup.exists())
+        self.environment['DROIDDECK_VR_SETTINGS_HELPER'] = helper
+        self.assertEqual(0, self.xr('stop', 'next').returncode)
+        self.assertFalse(backup.exists())
+
     def test_launch_waits_for_exec(self):
         (self.steamvr / 'bin/linuxarm64/vrstartup').write_text('#!/missing/interpreter\n')
         ordinary = subprocess.run(['sh', str(self.helper), 'start'], env=self.environment,
