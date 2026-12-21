@@ -42,11 +42,20 @@ for f in "$state"/keyrings/*; do
 done
 apt-get update || exit 1
 [ ${#wanted[@]} -eq 0 ] && exit 0
-found=() unknown=()
+found=() office=() unknown=()
 for p in "${wanted[@]}"; do
-  if apt-cache show "$p" >/dev/null 2>&1; then found+=("$p"); else unknown+=("$p"); fi
+  if ! apt-cache show "$p" >/dev/null 2>&1; then unknown+=("$p"); continue; fi
+  # Only narrow the options for packages the user still wants restored.
+  if [[ $p == libreoffice-* ]] && grep -Fqx -- "$p" "$state/office.packages" "$state/office.pending" 2>/dev/null; then
+    office+=("$p")
+  else
+    found+=("$p")
+  fi
 done
 if [ ${#found[@]} -gt 0 ]; then DEBIAN_FRONTEND=noninteractive apt-get install -y "${found[@]}" || exit 1; fi
+if [ ${#office[@]} -gt 0 ]; then
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove --no-upgrade --no-install-recommends "${office[@]}" || exit 1
+fi
 if [ ${#unknown[@]} -gt 0 ]; then
   printf 'not in any source: %s\n' "${unknown[*]}"
   exit 1

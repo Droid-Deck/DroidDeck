@@ -22,6 +22,12 @@ class DesktopOfficeTest(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         self.ns = runpy.run_path(str(SCRIPT))['install'].__globals__
+        self.state = self.root / "state"
+        self.apt = self.root / "apt"
+        self.state.mkdir()
+        self.apt.mkdir()
+        self.ns.update(STATE=self.state, APT=self.apt, RESTORE=self.root / "autostart")
+        (self.apt / "runtime-id").write_text("current\n")
         self.ns.update(available=lambda: True, installed=lambda: False)
         self.entry = self.ns["entry_path"]()
 
@@ -40,6 +46,39 @@ class DesktopOfficeTest(unittest.TestCase):
         self.ns["available"] = lambda: False
         self.ns["refresh"]()
         self.assertFalse(self.entry.exists())
+
+    def test_failed_write_close_or_publish_leaves_no_partial_launcher(self):
+        for failure in ("fsync", "link"):
+            with self.subTest(failure=failure), patch.object(os, failure, side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    self.ns['refresh']()
+                self.assertEqual([], list(self.entry.parent.iterdir()))
+        original = tempfile.NamedTemporaryFile
+        def closing(**kwargs):
+            stream = original(**kwargs)
+            mock = unittest.mock.MagicMock(name="file")
+            mock.name = stream.name
+            mock.__enter__.return_value = stream
+            def fail(*_):
+                stream.close()
+                raise OSError("close failed")
+            mock.__exit__.side_effect = fail
+            return mock
+        with patch.object(tempfile, 'NamedTemporaryFile', side_effect=closing), self.assertRaises(OSError):
+            self.ns['refresh']()
+        self.assertEqual([], list(self.entry.parent.iterdir()))
+        self.ns['refresh']()
+        self.assertEqual(self.ns["ENTRY"], self.entry.read_text())
+
+    def test_user_file_created_during_publication_wins(self):
+        link = os.link
+        def race(temp, target):
+            self.entry.write_text("custom")
+            link(temp, target)
+        with patch.object(os, 'link', side_effect=race):
+            self.ns["refresh"]()
+        self.assertEqual("custom", self.entry.read_text())
+        self.assertEqual([self.entry], list(self.entry.parent.iterdir()))
 
     def test_preserves_user_files_and_links(self):
         self.entry.parent.mkdir(parents=True)
@@ -78,6 +117,7 @@ class DesktopOfficeTest(unittest.TestCase):
             call.assert_called_once_with(["apt-get", "-q", "update"])
 
     def test_packages_are_explicit_and_localized_when_available(self):
+        self.ns["recorded"] = lambda selected: True
         with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as call:
             self.assertEqual(0, self.ns["packages"]())
             actual = call.call_args.args[0]
@@ -87,6 +127,53 @@ class DesktopOfficeTest(unittest.TestCase):
         self.assertIn("--no-install-recommends", actual)
         self.assertEqual(["libreoffice-writer", "libreoffice-calc", "libreoffice-impress",
                           "libreoffice-kf6", "libreoffice-l10n-zh-cn"], actual[-5:])
+        self.assertEqual(actual[-5:], (self.state / 'office.packages').read_text().splitlines())
+        self.assertFalse((self.state / 'office.pending').exists())
+
+    def test_setup_waits_for_pending_restore_and_preserves_its_snapshot(self):
+        (self.root / "autostart").touch()
+        (self.state / "restored").write_text("previous\n")
+        saved = self.state / "packages.txt"
+        saved.write_text("vlc\n")
+        self.ns["refresh"]()
+        with patch.object(subprocess, 'run') as run:
+            self.assertNotEqual(0, self.ns['packages']())
+            run.assert_not_called()
+            self.assertNotEqual(0, self.ns['install']())
+            self.assertIn('--msgbox', run.call_args.args[0])
+        self.assertTrue(self.entry.exists())
+        self.assertEqual("vlc\n", saved.read_text())
+        (self.state / "restored").write_text("current\n")
+        self.assertFalse(self.ns["restoring"]())
+
+    def test_incomplete_language_or_missing_snapshot_keeps_retry_and_original_locale(self):
+        core = self.ns["PACKAGES"]
+        language = "libreoffice-l10n-zh-cn"
+        expected = [*core, language]
+        saved = self.state / 'packages.txt'
+        saved.write_text('\n'.join(core))
+        ready = list(core)
+        def apt(argv, **kwargs):
+            status = ''.join(p + "\tinstalled\n" for p in ready)
+            return subprocess.CompletedProcess(argv, 0, stdout=status)
+        with patch.object(subprocess, 'run', side_effect=apt):
+            self.assertNotEqual(0, self.ns["packages"]())
+            self.ns['installed'] = runpy.run_path(str(SCRIPT))['installed']
+            self.ns['installed'].__globals__.update(STATE=self.state)
+            with patch.object(Path, "is_file", return_value=True):
+                self.assertFalse(self.ns["installed"]())
+            self.ns["refresh"]()
+            self.assertTrue(self.entry.exists())
+            ready.append(language)
+            os.environ["LANG"] = "en_US.UTF-8"
+            self.assertNotEqual(0, self.ns["packages"]())
+            self.assertEqual(expected, (self.state / "office.pending").read_text().splitlines())
+            saved.write_text('\n'.join(expected))
+            self.assertEqual(0, self.ns["packages"]())
+            self.assertEqual(expected, (self.state / 'office.packages').read_text().splitlines())
+            with patch.object(Path, "is_file", return_value=True):
+                self.ns['refresh']()
+            self.assertFalse(self.entry.exists())
 
     def test_language_fallback_only_uses_package_names(self):
         def lookup(argv, **kwargs):

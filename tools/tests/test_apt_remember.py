@@ -69,6 +69,51 @@ class AptRememberTest(unittest.TestCase):
         self.run_remember()
         self.assertEqual("vlc\n", (self.state / "packages.txt").read_text())
 
+    def restore(self, wanted, approved=None, pending=None, fail=False):
+        self.state.mkdir()
+        bindir = self.top / "bin"
+        for name, text in {
+                "sudo": 'exec "$@"',
+                "apt-cache": "exit 0",
+                "apt-get": ('echo "$*" >> "$REPORT"\n'
+                            'case "$*" in *--no-remove*) exit "$FAIL_OFFICE" ;; esac'),
+                "droiddeck-text": 'echo "$1"', "notify-send": "exit 0"}.items():
+            path = bindir / name
+            path.write_text("#!/bin/bash\n" + text + "\n")
+            path.chmod(0o755)
+        (self.state / "packages.txt").write_text(wanted)
+        (self.state / "restored").write_text("previous\n")
+        if approved:
+            (self.state / "office.packages").write_text(approved)
+        if pending:
+            (self.state / "office.pending").write_text(pending)
+        script = REMEMBER.with_name("restore").read_text()
+        script = script.replace("/usr/share/droiddeck/apt", str(self.dir))
+        script = script.replace("/root/.local/share/droiddeck/apt", str(self.state))
+        script = script.replace("/root/.cache/droiddeck", str(self.top / "cache"))
+        script = script.replace("/etc/apt", str(self.etc)).replace("/usr/share/keyrings", str(self.keys))
+        script = script.replace("/usr/local/bin/sudo", "sudo")
+        report = self.top / "requests"
+        env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", REPORT=str(report), FAIL_OFFICE=str(int(fail)))
+        subprocess.run(["bash", "-c", script], env=env, check=True, timeout=10)
+        return report.read_text().splitlines()
+
+    def test_restore_keeps_the_office_plan_scoped_to_selected_manual_packages(self):
+        calls = self.restore("vlc\nlibreoffice-calc\nlibreoffice-writer\nlibreoffice-draw\n",
+                             approved="vlc\nlibreoffice-calc\nlibreoffice-impress\n",
+                             pending="libreoffice-writer\n")
+        self.assertEqual(["update", "install -y vlc libreoffice-draw",
+                          "install -y --no-remove --no-upgrade --no-install-recommends libreoffice-calc libreoffice-writer"], calls)
+        self.assertEqual("new", (self.state / "restored").read_text().strip())
+
+    def test_restore_of_manually_installed_office_is_unchanged(self):
+        self.assertEqual(["update", "install -y libreoffice-writer"],
+                         self.restore("libreoffice-writer\n"))
+
+    def test_failed_office_restore_keeps_previous_runtime_marker(self):
+        self.restore("libreoffice-kf6\n", approved="libreoffice-kf6\n", fail=True)
+        self.assertEqual("previous", (self.state / "restored").read_text().strip())
+
 
 if __name__ == "__main__":
     unittest.main()

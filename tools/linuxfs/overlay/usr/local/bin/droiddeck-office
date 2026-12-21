@@ -7,8 +7,12 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 HELPER = "/usr/local/bin/droiddeck-office"
+APT = Path("/usr/share/droiddeck/apt")
+STATE = Path("/root/.local/share/droiddeck/apt")
+RESTORE = Path("/etc/xdg/autostart/droiddeck-apt-restore.desktop")
 PACKAGES = ("libreoffice-writer", "libreoffice-calc", "libreoffice-impress", "libreoffice-kf6")
 ENTRY = """[Desktop Entry]
 Type=Application
@@ -26,7 +30,23 @@ StartupNotify=false
 """
 
 
+def contents(path):
+    try:
+        return path.read_text().strip()
+    except FileNotFoundError:
+        return ""
+
+
+def restoring():
+    # The remember hook must preserve the old snapshot until the runtime has replayed it.
+    previous = contents(STATE / "restored")
+    current = contents(APT / "runtime-id")
+    return bool(RESTORE.exists() and previous and previous != current and contents(STATE / "attempted") != current)
+
+
 def installed():
+    if (STATE / "office.pending").exists():
+        return False
     # The generic X11 backend can trigger a Remote Control prompt when committing Android IME text.
     program = Path("/usr/lib/libreoffice/program")
     return (all((Path("/usr/bin") / cmd).is_file() for cmd in ("lowriter", "localc", "loimpress"))
@@ -34,13 +54,29 @@ def installed():
 
 
 def available():
-    return (Path("/usr/share/droiddeck/apt/runtime-id").is_file()
-            and all(shutil.which(name) for name in ("apt-get", "kdialog", "konsole")))
+    return ((APT / "runtime-id").is_file()
+            and all(shutil.which(name) for name in ("apt-get", "apt-cache", "kdialog", "konsole")))
 
 
 def entry_path():
     data = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share"
     return Path(data) / "applications/droiddeck-office.desktop"
+
+
+def publish(path, text, replace=False):
+    stream = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+    temporary = Path(stream.name)
+    try:
+        with stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if replace:
+            temporary.replace(path)
+        else:
+            os.link(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def refresh():
@@ -50,9 +86,10 @@ def refresh():
             entry.unlink()
         return
     entry.parent.mkdir(parents=True, exist_ok=True)
+    if entry.exists() or entry.is_symlink():
+        return
     try:
-        with entry.open("x", encoding="utf-8") as f:
-            f.write(ENTRY)
+        publish(entry, ENTRY)
     except FileExistsError:
         pass
 
@@ -69,15 +106,35 @@ def language_pack(locale):
     return None
 
 
+def recorded(selected):
+    manual = set(contents(STATE / "packages.txt").splitlines())
+    system = set(contents(APT / "system-manual.txt").splitlines())
+    status = subprocess.run(["dpkg-query", "-W", "-f=${Package}\\t${db:Status-Status}\\n", *selected],
+                            stdout=subprocess.PIPE, text=True)
+    return (status.returncode == 0 and not restoring() and set(selected) <= (manual | system)
+            and set(status.stdout.splitlines()) == {name + "\tinstalled" for name in selected})
+
+
 def packages():
-    if not available() or installed():
-        return 0 if installed() else 1
+    if not available() or restoring():
+        return 1
+    if installed():
+        return 0
     apt = ["apt-get", "-q"]
     if subprocess.run(apt + ["update"]).returncode:
         return 1
-    language = language_pack(os.getenv("LANG", ""))
-    return subprocess.run(apt + ["install", "-y", "--no-remove", "--no-upgrade", "--no-install-recommends",
-                                 *PACKAGES, *([language] if language else [])]).returncode
+    STATE.mkdir(parents=True, exist_ok=True)
+    pending = STATE / "office.pending"
+    old = contents(pending).splitlines()
+    language = next((name for name in old if re.fullmatch(r"libreoffice-l10n-[a-z]{2,3}(-[a-z]{2})?", name)), None)
+    language = language or language_pack(os.getenv("LANG", ""))
+    selected = [*PACKAGES, *([language] if language else [])]
+    publish(pending, "\n".join(selected) + "\n", replace=True)
+    result = subprocess.run(apt + ["install", "-y", "--no-remove", "--no-upgrade", "--no-install-recommends", *selected])
+    if result.returncode or not recorded(selected):
+        return 1
+    pending.replace(STATE / "office.packages")
+    return 0
 
 
 def install():
@@ -91,6 +148,11 @@ def install():
             return 0
         if not installed():
             chinese = os.getenv("LANG", "").lower().startswith("zh_cn")
+            if restoring():
+                wait = ("请在桌面应用恢复完成后再安装。" if chinese else
+                        "Wait until desktop apps finish restoring, then try again.")
+                subprocess.run(["kdialog", "--title", "LibreOffice", "--msgbox", wait])
+                return 1
             prompt = ("安装 Writer、Calc 和 Impress？\n\n将从当前软件源下载办公套件和 KDE 输入支持。\n安装过程会显示在终端中。"
                       if chinese else "Install Writer, Calc and Impress?\n\nThe desktop will download the office suite and KDE input support\n"
                       "from your configured package sources. A terminal will show progress.")
