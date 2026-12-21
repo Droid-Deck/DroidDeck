@@ -52,6 +52,17 @@ class GamePackTest {
     }
 
     @Test
+    fun onlyGamesSteamStartsThroughAnUnpackingLauncherAreOffered() {
+        val dir = game()
+        fun usage(appId: Int, x64: Boolean = false, gameDir: File? = dir) =
+            GameUsage(appId, "Game", null, "", true, 0, 1, 0, 0, 0, emptyList(), x64 = x64, gameDir = gameDir)
+        assertTrue(StorageState.canPack(usage(42)))
+        assertFalse(StorageState.canPack(usage(42, x64 = true)))
+        assertFalse(StorageState.canPack(usage(42, gameDir = null)))
+        assertFalse(StorageState.canPack(usage(com.droiddeck.launcher.gpu.LosslessInstall.APP_ID)))
+    }
+
+    @Test
     fun aScriptLauncherWithoutAnExtensionStays() {
         val dir = game()
         File(dir, "start").writeText("#!/bin/sh\nexec ./Game.x86_64\n")

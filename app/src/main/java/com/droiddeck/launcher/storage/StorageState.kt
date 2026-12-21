@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.files.FileOps
+import com.droiddeck.launcher.gpu.LosslessInstall
 import com.droiddeck.launcher.runtime.FlatpakManager
 import com.droiddeck.launcher.session.ComponentsManager
 import com.droiddeck.launcher.session.ProtonExtras
@@ -275,8 +276,11 @@ object StorageState {
         }
     }, onDone)
 
-    /** The x86-64 client starts native games through droiddeck-direct, which cannot unpack them. */
-    fun canPack(game: GameUsage) = !game.x64 && game.gameDir != null
+    /**
+     * The x86-64 client starts native games through droiddeck-direct, which cannot unpack them. Frame generation reads
+     * Lossless Scaling's files directly, without starting it.
+     */
+    fun canPack(game: GameUsage) = !game.x64 && game.gameDir != null && game.appId != LosslessInstall.APP_ID
 
     fun packGame(context: Context, game: GameUsage) { if (canPack(game)) gamePack(context, game, pack = true) }
 
