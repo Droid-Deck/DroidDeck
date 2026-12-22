@@ -973,8 +973,15 @@ void vkp_framegen_idle(void) {
     if (g_engine_ok) fge_idle();
 }
 
+/* Holding before the chain is built would move that build, seconds long, to the middle of the game. */
+static int engine_built(void) {
+    const int kind = atomic_load(&g_kind);
+    return g_engine_ok && g_engine_kind == kind && g_built_w && g_built_flow_gen == atomic_load(&g_flow_gen) &&
+           (kind != VKP_FG_ENGINE_LSFG || g_engine_cache_gen == atomic_load(&g_cache_gen));
+}
+
 void vkp_framegen_pace(void) {
-    const int fixed = vkp_framegen_armed() && !atomic_load(&g_target);
+    const int fixed = vkp_framegen_armed() && !atomic_load(&g_target) && engine_built();
     int held = 0;
     enum fg_hold_event event = FG_HOLD_UNCHANGED;
     if (atomic_exchange(&g_hold_restart, 0) || !fixed) fg_hold_reset(&g_hold);

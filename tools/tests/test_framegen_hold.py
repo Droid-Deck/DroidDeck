@@ -158,6 +158,10 @@ BRIDGE = GAME + r'''
 #include <stdatomic.h>
 #define VKP_FG_MAX_GENERATIONS 3
 #define FGLOG(...) ((void)0)
+#define VKP_FG_ENGINE_LSFG 0
+static _Atomic int g_kind, g_flow_gen, g_cache_gen;
+static int g_engine_ok, g_engine_kind, g_engine_cache_gen, g_built_flow_gen;
+static unsigned g_built_w;
 static _Atomic int g_armed = 1, g_mult = 2, g_target, g_held, g_hold_restart = 1;
 static struct fg_hold g_hold;
 static float g_presented_rate, g_source_rate;
@@ -181,8 +185,21 @@ static void run(int refreshes, int fps) {
 
 int main(void) {
     run(600, 60);
+    assert(vkp_framegen_active());
+
+    g_engine_ok = 1;
+    g_built_w = 1920;
+    run(600, 60);
     assert(!vkp_framegen_active());
     assert(vkp_framegen_armed() && vkp_framegen_extra_images() == 1);
+
+    /* A change that rebuilds the chain lets it happen now, then holds again. */
+    g_flow_gen = 1;
+    run(1, 60);
+    assert(vkp_framegen_active());
+    g_built_flow_gen = 1;
+    run(600, 60);
+    assert(!vkp_framegen_active());
 
     g_target = 60;
     run(1, 60);
@@ -225,7 +242,8 @@ class FramegenHoldTest(unittest.TestCase):
 
     def test_the_bridge_reports_inactive_while_held_and_keeps_its_swapchain_images(self):
         source = (SOURCE / 'framegen_bridge.c').read_text()
-        names = ('vkp_framegen_armed', 'vkp_framegen_active', 'vkp_framegen_extra_images', 'vkp_framegen_pace')
+        names = ('vkp_framegen_armed', 'vkp_framegen_active', 'vkp_framegen_extra_images', 'engine_built',
+                 'vkp_framegen_pace')
         self.compile_and_run(BRIDGE + '\n'.join(function(source, name) for name in names) + BRIDGE_CHECKS)
 
 
