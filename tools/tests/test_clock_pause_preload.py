@@ -160,7 +160,7 @@ struct ntsync_wait_args { uint64_t timeout, objs; uint32_t count, index, flags, 
 #define WAIT_ALL _IOWR('N', 0x83, struct ntsync_wait_args)
 """
 
-# Stands in for the kernel: it waits on the real clocks and signals object 7 of a wait without a deadline.
+# Stands in for the kernel: it waits on the real clocks and signals object 7 of a wait that names objects.
 NTSYNC_KERNEL = NTSYNC_HEADER + r"""
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -175,7 +175,7 @@ int ioctl(int fd, unsigned long request, ...) {
   struct ntsync_wait_args *args = va_arg(ap, void *);
   va_end(ap);
   if (request != WAIT_ANY && request != WAIT_ALL) { errno = ENOTTY; return -1; }
-  if (args->timeout == UINT64_MAX) { args->index = 7; return 0; }
+  if (args->count) { args->index = 7; return 0; }
   struct timespec ts = {(time_t)(args->timeout / 1000000000ull), (long)(args->timeout % 1000000000ull)};
   sleep_until((args->flags & 1) ? CLOCK_REALTIME : CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL);
   errno = ETIMEDOUT;
@@ -203,13 +203,19 @@ static void timed(const char *name, unsigned long request, clockid_t clock) {
   printf("%s_ok %d\n", name, expired && args.timeout == deadline);
 }
 
+static void signaled(const char *name, unsigned long request, uint64_t timeout) {
+  struct ntsync_wait_args args = {timeout, 0, 1, 0, 0, 1, 0, 0};
+  int rc = ioctl(0, request, &args);
+  printf("%s_ok %d\n", name, rc == 0 && args.index == 7 && args.timeout == timeout);
+}
+
 int main(void) {
   timed("any", WAIT_ANY, CLOCK_MONOTONIC);
   timed("all", WAIT_ALL, CLOCK_MONOTONIC);
   timed("wall", WAIT_ANY, CLOCK_REALTIME);
-  struct ntsync_wait_args forever = {UINT64_MAX, 0, 0, 0, 0, 1, 0, 0};
-  int rc = ioctl(0, WAIT_ANY, &forever);
-  printf("forever_ok %d\n", rc == 0 && forever.index == 7 && forever.timeout == UINT64_MAX);
+  signaled("any_signaled", WAIT_ANY, ns(CLOCK_MONOTONIC) + 60000000ull);
+  signaled("all_signaled", WAIT_ALL, ns(CLOCK_MONOTONIC) + 60000000ull);
+  signaled("forever", WAIT_ANY, UINT64_MAX);
   return 0;
 }
 """
@@ -283,7 +289,8 @@ class ClockPausePreloadTest(unittest.TestCase):
                 self.assertGreaterEqual(waited[name], 50, (name, shift))
                 self.assertLess(waited[name], 1000, (name, shift))
                 self.assertEqual(waited[name + "_ok"], 1, (name, shift))
-            self.assertEqual(waited["forever_ok"], 1, shift)
+            for name in ("any_signaled", "all_signaled", "forever"):
+                self.assertEqual(waited[name + "_ok"], 1, (name, shift))
 
     def test_clock_read_inside_a_library_constructor_does_not_reenter_the_program(self):
         plain = self.run_program(self.early, 0)

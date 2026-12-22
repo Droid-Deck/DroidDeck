@@ -314,7 +314,7 @@ __attribute__((visibility("hidden"))) int dd_clock_ntsync_wait(int (*real)(int, 
   if ((moved.flags & CP_NTSYNC_WAIT_REALTIME) || moved.timeout >= UINT64_MAX - (uint64_t)shift) return 0;
   moved.timeout += (uint64_t)shift;
   *rc = real(fd, request, &moved);
-  wait->index = moved.index;
+  if (*rc == 0) wait->index = moved.index;
   return 1;
 }
 
