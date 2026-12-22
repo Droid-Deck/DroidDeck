@@ -2646,6 +2646,8 @@
     <string name="cmgr_nightly_replaced">Stažení selhalo: tento noční build mohl být nahrazen novějším. Obnovte seznam a zkuste to znovu.</string>
     <string name="cmgr_list_predates_checksums">Tento seznam balíčků předchází kontrolním součtům - obnovte ho a zkuste to znovu</string>
     <string name="cmgr_checksum_mismatch">Neshoda kontrolního součtu</string>
+    <string name="cmgr_recovery_mismatch">Nelze ověřit, že tento stažený soubor odpovídá vybranému balíčku. Než stáhnete náhradu, zrušte přepsání pro hru nebo obnovte původní komponentu.</string>
+    <string name="cmgr_saved_session">Tyto soubory může stále používat uložený stav. Načtěte každý uložený stav, uložte hru a ukončete relaci. Potom to zkuste znovu.</string>
     <string name="sprefs_upscaler_linear">Lineární</string>
     <string name="sprefs_upscaler_nearest">Nejbližší</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (kvalita)</string>

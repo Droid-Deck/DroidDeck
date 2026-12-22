@@ -146,6 +146,29 @@ dd_desktop_gpu() {
 dd_desktop_gpu "$@"
 """
 DD_COMPONENTS_SETUP = """
+dd_trial_receipts() {
+  local observed request token log="${HOME:-/root}/.local/share/Steam/logs/console_log.txt"
+  # Only a live fallback with an outstanding Steam start needs a receipt.
+  [ -f "$log" ] && [ ! -L "$log" ] || return 0
+  observed=$(tail -c 65536 -- "$log" 2>/dev/null | LC_ALL=C awk -v app="$cm_app" '
+    $0 ~ ("^\\\\[.*] Game process (added|removed)[[:space:]]*: AppID " app " ") {
+      start = ""
+      if ($5 == "added" && match($0, /", ProcID [0-9]+(, IP [^"]*)?[[:space:]]*$/)) {
+        split(substr($0, RSTART), fields, /[,[:space:]]+/)
+        start = substr($0, 2, 19) " " fields[3]
+      }
+    }
+    END { print start }
+  ') || return 0
+  for request in "$@"; do
+    token=${request##* }
+    [[ -n "$observed" && "${request% *}" == "$observed" && $token =~ ^[0-9a-f]{32}$ ]] || continue
+    mkdir -- "$cm_dir/.trial-$token" 2>/dev/null || [ -d "$cm_dir/.trial-$token" ] ||
+      echo "droiddeck-proton: could not record fallback choice" >&2
+  done
+  return 0
+}
+
 dd_components() {
   base=$1
   cm_dir="${HOME:-/root}/.local/share/droiddeck-components"
@@ -190,6 +213,7 @@ dd_components() {
   cm_fixed=0
   cm_checked=0
   cm_selected=$(awk -F '\\t' -v app="$cm_app" -v tool="$cm_tool" -v build="$cm_build" '
+    $1 == "@trial" && $2 == tool && $4 == app && NF == 6 { ticket[$3] = $5 " " $6; next }
     $2 == tool && $3 == build {
       rows[++count] = $0
       scopes[count] = $1
@@ -197,12 +221,14 @@ dd_components() {
       if ($1 == app) specific[$4] = 1
     }
     END {
-      for (i = 1; i <= count; i++)
+      for (i = 1; i <= count; i++) {
+        if (scopes[i] == "*" && comps[i] in ticket) sub(/^[*]/, "@" ticket[comps[i]], rows[i])
         if (scopes[i] == app || (scopes[i] == "*" && !specific[comps[i]])) print rows[i]
+      }
     }
   ' "$cm_list")
   local cm_rows=() cm_files=() row h p
-  local -A cm_sums=()
+  local -A cm_sums=() cm_receipts=()
   while IFS=$'\\t' read -r scope t want comp rel sum src; do
     [ -n "$scope" ] || continue
     # The selected system PowerVR runtime supplies DXVK at launch. Keep saved selections
@@ -211,9 +237,11 @@ dd_components() {
     # DroidDeck-Bionic loads only Android-built FEX unix libraries: -bionic packages or its own saved copy.
     # A row without such a source (a glibc package, or a removal) is skipped and the tool keeps its FEX files.
     if [ "$comp" = fex ] && [[ "$cm_tool" == DroidDeck-Bionic* ]] && [[ "${src,,}" != *bionic* ]]; then continue; fi
+    if [[ $scope == @* ]]; then cm_receipts["$comp"]=${scope#@}; fi
     cm_rows+=("$comp"$'\\t'"$rel"$'\\t'"$sum"$'\\t'"$src")
     [ "$src" != "-" ] && [ -f "$base/$rel" ] && cm_files+=("$base/$rel")
   done <<< "$cm_selected"
+  if [ ${#cm_receipts[@]} -gt 0 ]; then dd_trial_receipts "${cm_receipts[@]}"; fi
   if [ ${#cm_files[@]} -gt 0 ]; then
     while read -r h p; do cm_sums["$p"]=$h; done < <(sha256sum -- "${cm_files[@]}" 2>/dev/null)
   fi
