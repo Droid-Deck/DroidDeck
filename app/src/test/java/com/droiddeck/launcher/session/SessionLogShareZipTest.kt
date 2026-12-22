@@ -29,7 +29,10 @@ class SessionLogShareZipTest {
 
     @Before fun installSecureSourceOpener() = installJvmSecureSourceOpener()
 
-    @After fun resetSourceOpener() = resetSecureSourceOpener()
+    @After fun resetSourceOpener() {
+        resetSecureSourceOpener()
+        SessionLogShare.exportDir(app).deleteRecursively()
+    }
 
     @Test fun startupRemovesAbandonedDiagnosticStagesAndPreservesActiveSnapshots() {
         val abandoned = File(app.cacheDir, "share-${UUID.randomUUID()}.diagnostic-stage").apply { mkdirs() }
@@ -382,7 +385,7 @@ class SessionLogShareZipTest {
         File(logs, SessionPaths.TOOLS_DIR).apply { mkdirs() }.resolve("flatpak-install.log").writeText("== install\nCookie: steamLoginSecure=76561198000000000%7C%7Ceyabc\n")
 
         val zip = SessionLogShare.zipFolder(app, session)!!
-        assertTrue(zip.path.startsWith(File(app.cacheDir, "share").path))
+        assertTrue(zip.path.startsWith(SessionLogShare.exportDir(app).path))
         val text = ZipFile(zip).use { z -> z.entries().toList().associate { e -> e.name to z.getInputStream(e).bufferedReader().readText() } }
         assertTrue(text.keys.containsAll(listOf("2026-10-08-01-steam/session.log", "stores/$storesLog", "tools/flatpak-install.log")))
         val all = text.values.joinToString("\n")
@@ -393,7 +396,8 @@ class SessionLogShareZipTest {
         assertTrue(all.contains("https://gog-cdn-fastly.gog.com/"))
 
         SessionLogShare.clear(app)
-        assertFalse(zip.exists())
+        assertTrue("clearing logs must not invalidate a prepared export", zip.exists())
+        assertTrue(zip.deleteRecursively())
     }
 
     @Test fun battleNetAndBlizzardLogsComeAlongScrubbedAndNewestFirst() {
