@@ -21,7 +21,7 @@ class GlassesScreen(
     resolution: GlassesResolution? = null,
     onSettings: () -> Unit = {},
 ) : Presentation(context, display) {
-    val surfaceView = SurfaceView(getContext())
+    val surfaceView = SurfaceView(getContext()).apply { defaultFocusHighlightEnabled = false }
     internal val trackingRecovery = com.droiddeck.launcher.ui.TrackingRecoveryView(getContext(), onSettings = onSettings)
     val holder: SurfaceHolder get() = surfaceView.holder
     private var wantHz = refreshHz
@@ -31,10 +31,14 @@ class GlassesScreen(
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val root = FrameLayout(context).apply { setBackgroundColor(Color.BLACK) }
+        val root = FrameLayout(context).apply {
+            setBackgroundColor(Color.BLACK)
+            defaultFocusHighlightEnabled = false
+        }
         root.addView(surfaceView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(trackingRecovery, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(root)
+        window?.decorView?.defaultFocusHighlightEnabled = false
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         applyMode()
         surfaceView.holder.addCallback(callback)

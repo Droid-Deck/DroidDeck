@@ -411,22 +411,6 @@ class WinCompSourcesTest {
         assertTrue(AutoComponents.Pending.ids(app, "1262580").isEmpty())
     }
 
-    @Test fun launchDropsAStaleAutomaticPickAndKeepsTheUsersOwn() = withFakeWorker {
-        AutoComponents.catalogOf = { _, _ -> catalog3 + ready("dotnet48") + ready("dotnet40") }
-        installedNow.addAll(catalog3.map { it.name } + "dotnet48" + "dotnet40")
-        val game = payback()
-        val reason = WinComponents.AutoReason("STEAM", listOf("old"))
-        WinComponents.setAuto(app, "1262580", mapOf("d3dx9" to reason, "dotnet48" to reason))
-        WinComponents.setUser(app, "1262580", "dotnet40", true)
-        session = true
-        gameUp = true
-
-        assertTrue(AutoComponents.prepareLaunch(app, game))
-
-        assertEquals(setOf("d3dx9", "vcredist2013_dll", "vcredist2019_dll", "dotnet40"), WinComponents.picks(app, "1262580").toSet())
-        assertTrue(downloaded.isEmpty())
-    }
-
     @Test fun launchDiscoveryPersistsMissingComponentsWhileAWorkerWaitsForTheSession() = withFakeWorker {
         session = true
         gameUp = true

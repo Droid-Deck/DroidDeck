@@ -45,6 +45,7 @@ internal class TrackingRecoveryView(
         setWillNotDraw(false)
         visibility = GONE
         isClickable = true
+        defaultFocusHighlightEnabled = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     }
 
