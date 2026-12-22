@@ -1275,6 +1275,43 @@ class GlassesVitureControlsTest {
         assertNotNull(field("vrNativeDof").get(null))
     }
 
+    @Test fun identifiedTrialRollsBackWhenReadbackNeverLetsPollingStart() {
+        startIdentifiedTrial(failRead = true)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(11))
+        assertEquals(listOf(0f, 2f), device.controls.map { it.second })
+        assertTrue(device.trackingRequests.isEmpty())
+        assertFalse(settings.value.headTracking)
+        assertNull(field("hostTrial").get(null))
+        assertNull(field("vrNativeDof").get(null))
+    }
+
+    @Test fun identifiedTrialCannotReplayAnUnconfirmedRestoreOnAnotherPair() {
+        startIdentifiedTrial(failRead = true)
+        reconnect("serial-b")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(11))
+        assertTrue(device.controls.isEmpty())
+        reconnect("serial-a")
+        assertEquals(2f, device.nativeDof)
+    }
+
+    @Test fun rejectedTrialRollbackOffersRecoveryAfterReadbackReturns() {
+        startIdentifiedTrial(failRead = true)
+        device.failRestore = true
+        val clock = shadowOf(Looper.getMainLooper())
+        clock.idleFor(Duration.ofSeconds(11))
+        assertFalse(settings.value.headTracking)
+        assertNull(field("hostTrial").get(null))
+        device.failDofRead = false
+        device.failRestore = false
+        finishInitialization()
+        val recovery = state.value.viture!!
+        assertEquals(2, recovery.interruptedNativeDof)
+        Glasses.restoreInterruptedTracking(recovery)
+        clock.idle()
+        assertEquals(2f, device.nativeDof)
+        assertNull(field("vrNativeDof").get(null))
+    }
+
     @Test fun exhaustedHostReadbackReportsFailureWithoutDiscardingRecovery() {
         startIdentifiedTrial(failRead = true)
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
@@ -2112,6 +2149,32 @@ class GlassesVitureControlsTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
         assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x37.toFloat()), device.controls)
         assertNull(field("vrDisplayRequest").get(null))
+    }
+
+    @Test fun automaticStereoReadsNativeModeAfterInitializationRetriesEnd() {
+        startStereoBeforeNativeModeIsKnown()
+        val clock = shadowOf(Looper.getMainLooper())
+        clock.idleFor(Duration.ofSeconds(3))
+        val reads = device.stateReads
+        assertTrue(device.controls.isEmpty())
+        device.nativeMode = 1f
+        device.nativeDisplay = 0x33
+        clock.idleFor(Duration.ofSeconds(3))
+        assertTrue(device.stateReads > reads)
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x37.toFloat()), device.controls)
+        assertNull(field("vrDisplayRequest").get(null))
+    }
+
+    @Test fun automaticStereoStopsReadingAtTheRequestDeadline() {
+        startStereoBeforeNativeModeIsKnown()
+        val clock = shadowOf(Looper.getMainLooper())
+        clock.idleFor(Duration.ofSeconds(21))
+        val reads = device.stateReads
+        assertNull(field("vrDisplayRequest").get(null))
+        device.nativeMode = 1f
+        clock.idleFor(Duration.ofSeconds(3))
+        assertEquals(reads, device.stateReads)
+        assertTrue(device.controls.isEmpty())
     }
 
     @Test fun automaticStereoWaitingForNativeModeCannotFollowAReplacement() {

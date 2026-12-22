@@ -206,6 +206,7 @@ object Glasses {
     private var pendingDisplay: PendingDisplay? = null
     private class VrDisplayRequest(val generation: Long, val deadline: Long) {
         var owner: String? = null
+        var nextModeRead = SystemClock.uptimeMillis() + 1_000L
     }
     private var vrDisplayRequest: VrDisplayRequest? = null
     private var verifiedVrGeneration: Long? = null
@@ -556,10 +557,16 @@ object Glasses {
         if (expected != null && owner == null) return retry(retries)
         if (expected != null && owner != expected) return reportMissingVrOwner()
         val device = state.viture
-        if (link is VitureDeviceLink && (device == null || device.supportsNative &&
+        val sdk = link as? VitureDeviceLink
+        if (sdk != null && (device == null || device.supportsNative &&
                 (device.nativeModePending || device.displayModes.isEmpty()))) {
             if (expected == null) request.owner = owner
-            return retry(retries)
+            retry(retries)
+            if (now >= request.nextModeRead) {
+                request.nextModeRead = now + 1_000L
+                readVitureDevice(sdk)
+            }
+            return
         }
         if (!reopened && link is VitureDeviceLink && owner == null && retries > 0) return retry(retries - 1)
         sendMode(true, forVr = true, vrOwner = owner)
@@ -856,7 +863,8 @@ object Glasses {
                     return false
                 }
             } else if (dof != 0f && !(dofAction == DofAction.RESTORE && mode == 1f && dof != null && dof < 0f &&
-                    vrNativeDof?.let { !it.temporary && it.key == null && it.generation == linkGeneration } == true)) {
+                    vrNativeDof?.let { !it.temporary && it.generation == linkGeneration &&
+                        (it.key == null || it.key == nativeRestoreKey()) } == true)) {
                 readAfterFailure()
                 vitureError(-10)
                 return false
@@ -1075,7 +1083,7 @@ object Glasses {
             return
         }
         if (retries == 0) {
-            if (pending === vrNativeDof && pending.temporary && !_state.value.vrActive) {
+            if (pending === vrNativeDof && pending.key != null && !_state.value.vrActive) {
                 pending.retryOffered = true
                 publish { it.copy(viture = it.viture?.withTrackingRecovery()) }
             }
@@ -1206,7 +1214,7 @@ object Glasses {
         nativeChoiceWithoutSerial = key == null
         hostTrial = trial
         vrNativeDof = trial?.restore
-        if (disabled != null && disabled.key == null) {
+        if (disabled != null) {
             // A lost readback can keep the first poll and its timeout from ever starting.
             handler.postDelayed({
                 val active = currentHostTrial()
