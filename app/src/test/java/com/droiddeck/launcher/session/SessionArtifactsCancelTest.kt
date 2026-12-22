@@ -153,7 +153,7 @@ class SessionArtifactsCancelTest {
 
         SessionArtifacts.collectionStarted(dir)
 
-        val cleared = AtomicReference<Int>()
+        val cleared = AtomicReference<SessionArtifacts.ClearResult>()
         val cleaner = Thread({ cleared.set(SessionArtifacts.clearAll(app)) }, "test-clear-all")
         cleaner.start()
 
@@ -168,7 +168,7 @@ class SessionArtifactsCancelTest {
         cleaner.join(5_000)
 
         assertFalse(cleaner.isAlive)
-        assertEquals(1, cleared.get())
+        assertEquals(1, cleared.get().sessionFolders)
         assertFalse(dir.exists())
         assertFalse(SessionArtifacts.isCancelled(dir))
     }
