@@ -284,7 +284,13 @@ object PortCatalog {
     private fun zandatsuPc(port: Port): Port {
         val need = DataNeed(
             id = "steam", label = "Metal Gear Rising: Revengeance (Steam)",
-            instructions = "Copy the full Windows game folder to shared storage. In Zandatsu, open PC Version, grant All Files Access and select the folder with Import folder. The Xbox 360 importer on Home is separate.",
+            instructions = """
+                1. Pick PC Version in Zandatsu. Home is for Xbox 360 discs.
+                2. Copy the full Steam game folder to shared storage. Keep GameData beside METAL GEAR RISING REVENGEANCE.exe.
+                3. Grant All Files Access and choose Import folder. If detection fails, enter the full path to the EXE.
+                4. Under PC Version → Vulkan driver, start with System. On supported Adreno devices, you can install Turnip in Manage drivers, then return here and select it.
+                5. Check the driver name and Steam build verification, then tap Play PC Version. Relaunch after changing drivers.
+            """.trimIndent(),
             delivery = Delivery.IN_APP_PICKER, path = null, fileName = null, zipOk = false,
             names = listOf("METAL GEAR RISING REVENGEANCE.exe", "GameData"),
         )
