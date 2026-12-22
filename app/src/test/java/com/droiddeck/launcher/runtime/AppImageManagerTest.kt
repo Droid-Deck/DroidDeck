@@ -424,6 +424,15 @@ class AppImageManagerTest {
         assertTrue(!dir.exists())
     }
 
+    @Test fun aDeletedVersionLeavesTheListOfItsPrograms() = inRuntime { context ->
+        val dir = imported(context, "tool")
+        File(dir, "app-0").mkdirs()
+        File(dir, "app-0/.droiddeck-programs").writeText("AppRun\nbin/tool\n")
+        AppImageManager.list(context)
+        assertEquals(listOf("app-1"), versions(dir))
+        assertEquals("AppRun\nbin/tool\n", File(dir, ".programs/app-0").readText())
+    }
+
     @Test fun anUpdateInstallsNoOtherReleaseThanTheOnePicked() = inRuntime { context ->
         imported(context, "tool")
         val app = UserApps.list(context).single { it.key == "appimage:tool" }

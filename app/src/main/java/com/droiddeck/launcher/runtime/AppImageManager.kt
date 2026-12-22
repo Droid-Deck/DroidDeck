@@ -31,6 +31,7 @@ object AppImageManager {
     private const val PENDING = ".pending"
     private const val WORK_PREFIX = ".import-"
     private const val INSTANCE = ".instance"
+    private const val PROGRAMS = ".droiddeck-programs"
     private const val LOCK = ".lock"
     private const val REMOVED = ".removed"
     private const val NEW_LINK = ".app.new"
@@ -111,11 +112,17 @@ object AppImageManager {
         val current = linkOf(File(dir, "app"))
         // without a link there is nothing to tell which one is used
         if (current != null && !SessionSnapshots.needsFiles(context)) versions(dir).filter { it.name != current }.forEach { version ->
-            FileLock.take(version)?.use { FileUtils.delete(version) }
+            FileLock.take(version)?.use { if (keepPrograms(dir, version)) FileUtils.delete(version) }
         }
         dir.listFiles { f ->
             f.name.startsWith(UNPACK_PREFIX) || f.name.startsWith(WORK_PREFIX) && f.path !in making || f.name.startsWith(".") && f.name.endsWith(".part")
         }?.forEach(FileUtils::delete)
+    }
+
+    /** Keeps the list of what [version] starts as itself, which a Steam shortcut to one of its files is judged by. */
+    private fun keepPrograms(dir: File, version: File): Boolean {
+        val list = File(version, PROGRAMS).takeIf { it.isFile } ?: return true
+        return list.renameTo(File(File(dir, ".programs").apply { mkdirs() }, version.name))
     }
 
     private fun linkOf(file: File) = if (Files.isLink(file)) java.nio.file.Files.readSymbolicLink(file.toPath()).toString() else null
@@ -368,7 +375,8 @@ object AppImageManager {
             "/bin/bash", "-c",
             "cd \"$1\" && { $unpack; } >/dev/null && " +
                 "tree=$(readlink -f squashfs-root) && { [ -x \"\$tree/AppRun\" ] || { echo \"AppRun is missing or cannot run\"; false; }; } && " +
-                "mv \"\$tree\" app && chmod u+w app && TZ=UTC0 stat -Lc '%s %y' -- $IMAGE > app/$IMAGE_STATE",
+                "mv \"\$tree\" app && chmod u+w app && TZ=UTC0 stat -Lc '%s %y' -- $IMAGE > app/$IMAGE_STATE && " +
+                "{ /usr/local/bin/droiddeck-steam-shortcuts --programs app > app/$PROGRAMS 2>/dev/null || rm -f app/$PROGRAMS; }",
             "extract", "$GUEST_DIR/${dir.name}/${work.name}",
         ), logName = "appimage-import", linkDir = links) { line -> if (out.length < 2000) out.appendLine(line) }
         if (status != 0 || !File(work, "app").isDirectory) {

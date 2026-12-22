@@ -2,6 +2,7 @@
 """Import added games while Steam is closed, preserving user-created shortcuts.
 
 Usage: droiddeck-steam-shortcuts <steam_root> <added-games.json>
+       droiddeck-steam-shortcuts --programs <unpacked AppImage>   list the files it starts as itself
 """
 import importlib.machinery
 import importlib.util
@@ -182,6 +183,25 @@ def appimage_programs(app):
     return {os.path.realpath(path) for path in found if os.path.isfile(path)}
 
 
+def program_names(app):
+    """What a version keeps in PROGRAMS: the paths of appimage_programs() in it, AppRun first."""
+    root = os.path.realpath(app)
+    found = {os.path.relpath(path, root) for path in appimage_programs(app)}
+    return ["AppRun"] + sorted(path for path in found if path != "AppRun" and "\n" not in path)
+
+
+def version_programs(entry_dir, version, app):
+    """The files the unpacked `version` starts as itself, also once it is deleted (AppImageManager.kt keeps its list)."""
+    if os.path.isdir(app):
+        return appimage_programs(app)
+    try:
+        with open(os.path.join(entry_dir, ".programs", version), encoding="utf-8", errors="surrogateescape") as f:
+            names = f.read().splitlines()
+    except OSError:
+        return set()
+    return {os.path.normpath(os.path.join(os.path.realpath(entry_dir), version, name)) for name in names}
+
+
 def rewrite_appimage_shortcut(entry):
     exe_key = _vdf_key(entry, "Exe")
     exe = unquoted(entry.get(exe_key))
@@ -201,9 +221,19 @@ def rewrite_appimage_shortcut(entry):
     if not os.access(os.path.join(app, "AppRun"), os.X_OK):
         return entry
     named = os.path.join(entry_dir, parts[1])
-    current = os.path.join(app, *parts[2:])
-    if os.path.realpath(current) not in appimage_programs(app) and os.path.realpath(norm) not in appimage_programs(named):
+    if os.path.realpath(norm) not in version_programs(entry_dir, parts[1], named):
         return entry
+    target = shlex.quote(entry_dir)
+    if parts[1] != "app":
+        # a version is of one import: a later one given the same folder is not what this shortcut names
+        try:
+            with open(os.path.join(entry_dir, ".instance"), encoding="utf-8") as f:
+                instance = f.read().strip()
+        except OSError:
+            instance = ""
+        if not instance:
+            return entry
+        target = "--instance %s %s" % (shlex.quote(instance), target)
     updated = dict(entry)
     updated[exe_key] = '"%s"' % APPIMAGE_LAUNCHER
     start_key = _vdf_key(entry, "StartDir")
@@ -212,13 +242,12 @@ def rewrite_appimage_shortcut(entry):
         updated[start_key] = '"%s"' % entry_dir
     opts_key = _vdf_key(entry, "LaunchOptions")
     opts = entry.get(opts_key).strip() if isinstance(entry.get(opts_key), str) else ""
-    quoted_dir = shlex.quote(entry_dir)
     if "%command%" in opts:
-        updated[opts_key] = opts.replace("%command%", "%command% " + quoted_dir, 1)
+        updated[opts_key] = opts.replace("%command%", "%command% " + target, 1)
     elif opts:
-        updated[opts_key] = "%s %s" % (quoted_dir, opts)
+        updated[opts_key] = "%s %s" % (target, opts)
     else:
-        updated[opts_key] = quoted_dir
+        updated[opts_key] = target
     return updated
 
 
@@ -432,6 +461,10 @@ def install_art(acct, games):
 
 
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--programs":
+        sys.stdout.reconfigure(errors="surrogateescape")
+        print("\n".join(program_names(sys.argv[2])))
+        return 0
     if len(sys.argv) < 3:
         print(__doc__)
         return 2

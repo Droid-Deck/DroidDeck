@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -467,11 +468,17 @@ class ShortcutsTest(unittest.TestCase):
         entry_dir = self.make_appimage_entry()
         (entry_dir / 'app').rename(entry_dir / 'app-2b')
         (entry_dir / 'app').symlink_to('app-2b')
-        for version in ('app', 'app-2b', 'app-1a'):
+        (entry_dir / '.instance').write_text('first')
+        (entry_dir / '.programs').mkdir()
+        (entry_dir / '.programs/app-1a').write_text('AppRun\nusr/bin/Obsidian\n')
+        for version, target in (('app', entry_dir), ('app-2b', f'--instance first {entry_dir}'), ('app-1a', f'--instance first {entry_dir}')):
             entry = {'AppName': 'Obsidian', 'Exe': f'"{entry_dir}/{version}/usr/bin/Obsidian"', 'LaunchOptions': ''}
             routed = shortcuts.rewrite_appimage_shortcut(entry)
             self.assertEqual(f'"{shortcuts.APPIMAGE_LAUNCHER}"', routed['Exe'])
-            self.assertEqual(str(entry_dir), routed['LaunchOptions'])
+            self.assertEqual(str(target), routed['LaunchOptions'])
+        # a version this import does not know of may have been of one before it
+        entry = {'AppName': 'Obsidian', 'Exe': f'"{entry_dir}/app-9/usr/bin/Obsidian"', 'LaunchOptions': ''}
+        self.assertEqual(entry, shortcuts.rewrite_appimage_shortcut(entry))
         helper = {'AppName': 'Helper', 'Exe': f'"{entry_dir}/app-2b/usr/bin/helper"', 'LaunchOptions': ''}
         self.assertEqual(helper, shortcuts.rewrite_appimage_shortcut(helper))
 
@@ -482,13 +489,24 @@ class ShortcutsTest(unittest.TestCase):
         (entry_dir / 'app').symlink_to('app-2')
         (entry_dir / 'app-2/usr/bin/Obsidian').rename(entry_dir / 'app-2/usr/bin/Obsidian2')
         (entry_dir / 'app-2/obsidianlauncher.desktop').write_text('[Desktop Entry]\nName=Obsidian\nExec=Obsidian2 %U\n')
+        (entry_dir / '.instance').write_text('first')
         entry = {'AppName': 'Obsidian', 'Exe': f'"{entry_dir}/app-1/usr/bin/Obsidian"', 'LaunchOptions': ''}
         helper = {'AppName': 'Helper', 'Exe': f'"{entry_dir}/app-1/usr/bin/helper"', 'LaunchOptions': ''}
+        listed = subprocess.run([sys.executable, str(BIN / 'droiddeck-steam-shortcuts'), '--programs', str(entry_dir / 'app-1')],
+                                capture_output=True, text=True, check=True).stdout
+        self.assertEqual(['AppRun', 'usr/bin/Obsidian'], listed.splitlines())
         self.assertEqual(f'"{shortcuts.APPIMAGE_LAUNCHER}"', shortcuts.rewrite_appimage_shortcut(entry)['Exe'])
         self.assertEqual(helper, shortcuts.rewrite_appimage_shortcut(helper))
-        # with the version gone, nothing tells that these were of the app that is there now
+        # the helper is what the update starts as itself: it still is not what the shortcut names
+        (entry_dir / 'app-2/obsidianlauncher.desktop').write_text('[Desktop Entry]\nName=Obsidian\nExec=helper %U\n')
+        self.assertEqual(helper, shortcuts.rewrite_appimage_shortcut(helper))
         shutil.rmtree(entry_dir / 'app-1')
-        (entry_dir / 'app-2/usr/bin/helper').unlink()
+        (entry_dir / '.programs').mkdir()
+        (entry_dir / '.programs/app-1').write_text(listed)
+        self.assertEqual(f'"{shortcuts.APPIMAGE_LAUNCHER}"', shortcuts.rewrite_appimage_shortcut(entry)['Exe'])
+        self.assertEqual(helper, shortcuts.rewrite_appimage_shortcut(helper))
+        # without its list nothing tells that these were of the app that is there now
+        (entry_dir / '.programs/app-1').unlink()
         self.assertEqual(entry, shortcuts.rewrite_appimage_shortcut(entry))
         self.assertEqual(helper, shortcuts.rewrite_appimage_shortcut(helper))
 
