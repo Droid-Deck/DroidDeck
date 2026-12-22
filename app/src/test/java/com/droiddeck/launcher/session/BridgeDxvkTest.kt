@@ -253,7 +253,8 @@ class BridgeDxvkTest {
             applyAuto = { id, file -> error("apply $id $file") },
             updaterApplied = mapOf("dd-proton" to setOf(nightly)),
         )
-        assertNull(result)
+        assertTrue(result!!, result.contains("keeps"))
+        assertEquals("dxvk-3.1-linux.wcp", state().getJSONObject("active").getJSONObject("dd-proton").getJSONObject("dxvk").getString("file"))
     }
 
     @Test fun anUpdaterChoiceIsStaleOnlyWhenItIsNotTheWantedBuild() {
@@ -263,6 +264,72 @@ class BridgeDxvkTest {
         assertFalse(ComponentsManager.updaterChoiceStale(entry, mid, emptySet()))
         assertFalse("automatic choices follow their own rule", ComponentsManager.updaterChoiceStale(JSONObject(entry.toString()).put("auto", true), mid, setOf("DD-a.wcp")))
         assertFalse(ComponentsManager.updaterChoiceStale(null, mid, setOf("DD-a.wcp")))
+    }
+
+    @Test fun aChoiceQueuedDuringTheDownloadIsNotOverwritten() {
+        proton("proton-exp")
+        val d3d11 = File(protonDir("proton-exp"), "files/lib/wine/dxvk/aarch64-windows/d3d11.dll")
+        writePackage(old, "DXVK 1.10.3")
+        val picked = JSONObject().put("kind", "package").put("file", "dxvk-3.1-linux.wcp").put("label", "3.1")
+        val f = File(context.filesDir, "components/state.json")
+        f.parentFile!!.mkdirs()
+        f.writeText(JSONObject().put("active", JSONObject()).put("queued", JSONObject()).toString())
+        val auto: (String, String) -> String = { id, file ->
+            f.writeText(state().put("queued", JSONObject().put("proton-exp", JSONObject().put("dxvk", picked))).toString())
+            ComponentsManager.swap(context, id, file, auto = true)
+        }
+        val result = run(g710, applyAuto = auto)
+        assertTrue(result!!, result.contains("keeps 3.1"))
+        assertEquals("bundled DXVK experimental-11", d3d11.readText())
+        val q = state().getJSONObject("queued").getJSONObject("proton-exp").getJSONObject("dxvk")
+        assertEquals("dxvk-3.1-linux.wcp", q.getString("file"))
+        assertFalse(q.optBoolean("auto"))
+        assertNull(state().getJSONObject("active").optJSONObject("proton-exp")?.optJSONObject("dxvk"))
+    }
+
+    @Test fun aChoiceAppliedDuringTheDownloadIsKept() {
+        proton("proton-exp")
+        val applied = mutableListOf<String>()
+        val manual = JSONObject().put("file", "dxvk-3.1-linux.wcp").put("label", "3.1").put("protonVersion", "experimental-11")
+        val result = run(g710, applyAuto = { id, file -> applied += "$id $file"; "swapped" }, fetch = { writeState("proton-exp", manual) })
+        assertEquals(emptyList<String>(), applied)
+        assertTrue(result!!, result.contains("keeps 3.1"))
+        assertEquals("dxvk-3.1-linux.wcp", state().getJSONObject("active").getJSONObject("proton-exp").getJSONObject("dxvk").getString("file"))
+    }
+
+    @Test fun aChoiceQueuedBeforeTheDownloadEndsIsKept() {
+        proton("proton-exp")
+        val applied = mutableListOf<String>()
+        val f = File(context.filesDir, "components/state.json")
+        val picked = JSONObject().put("kind", "package").put("file", "dxvk-3.1-linux.wcp").put("label", "3.1")
+        val result = run(g710, applyAuto = { id, file -> applied += "$id $file"; "swapped" }, fetch = {
+            f.parentFile!!.mkdirs()
+            f.writeText(JSONObject().put("active", JSONObject()).put("queued", JSONObject().put("proton-exp", JSONObject().put("dxvk", picked))).toString())
+        })
+        assertEquals(emptyList<String>(), applied)
+        assertTrue(result!!, result.contains("keeps 3.1"))
+    }
+
+    @Test fun anAutomaticChoiceAppliedDuringTheDownloadIsStillReplaced() {
+        proton("proton-exp")
+        val applied = mutableListOf<String>()
+        val earlier = JSONObject().put("file", mid).put("label", "mid").put("protonVersion", "experimental-11").put("auto", true)
+        run(g710, applyAuto = { id, file -> applied += "$id $file"; "swapped" }, fetch = { writeState("proton-exp", earlier) })
+        assertEquals(listOf("proton-exp $old"), applied)
+    }
+
+    @Test fun anAutomaticSwapStillReplacesAnEarlierAutomaticQueueEntry() {
+        proton("proton-exp")
+        val d3d11 = File(protonDir("proton-exp"), "files/lib/wine/dxvk/aarch64-windows/d3d11.dll")
+        writePackage(old, "DXVK 1.10.3")
+        val f = File(context.filesDir, "components/state.json")
+        f.parentFile!!.mkdirs()
+        f.writeText(JSONObject().put("active", JSONObject()).put("queued", JSONObject().put("proton-exp", JSONObject()
+            .put("dxvk", JSONObject().put("kind", "package").put("file", mid).put("auto", true)))).toString())
+        ComponentsManager.swap(context, "proton-exp", old, auto = true)
+        assertEquals("DXVK 1.10.3", d3d11.readText())
+        assertFalse(state().getJSONObject("queued").optJSONObject("proton-exp")?.has("dxvk") == true)
+        assertTrue(state().getJSONObject("active").getJSONObject("proton-exp").getJSONObject("dxvk").getBoolean("auto"))
     }
 
     @Test fun whenAutomaticChoicesAreUndone() {
@@ -281,10 +348,11 @@ class BridgeDxvkTest {
         applyAuto: (String, String) -> String = { id, file -> error("apply $id $file") },
         undoAuto: (String, String) -> String = { id, comp -> error("undo $id $comp") },
         updater: Map<String, Set<String>> = emptyMap(),
+        fetch: (ComponentsManager.CatalogItem) -> Unit = {},
     ) = ComponentsManager.ensureForcedPackages(
         context, mali,
         lookup = { file, release -> ComponentsManager.CatalogItem(file, "dxvk", release, "https://example.invalid/$file", 4, "sha256:" + "ab".repeat(32)) },
-        fetch = {},
+        fetch = fetch,
         apply = { id, file -> error("non-automatic apply $id $file") },
         vulkan = vk, bridgeSession = bridge, applyAuto = applyAuto, undoAuto = undoAuto, keepProtonDxvk = keep,
         updaterApplied = updater,
