@@ -357,9 +357,9 @@ class DriverMenusAutoTest {
         it[18] = 0xB7.toByte()
     } + libc.toByteArray() + ByteArray(1)
 
-    private fun bundleZip(context: Context): Uri {
+    private fun bundleZip(context: Context, name: String = "PanVK Mali JM", tag: String = "panvk-mali-jm"): Uri {
         val manifest = JSONObject()
-            .put("package", "PanVK Mali JM").put("version", "1.0").put("tag", "panvk-mali-jm")
+            .put("package", name).put("version", "1.0").put("tag", tag)
             .put("drivers", JSONObject()
                 .put("android", JSONObject().put("path", "android"))
                 .put("linux", JSONObject().put("path", "linux")))
@@ -367,9 +367,9 @@ class DriverMenusAutoTest {
         ZipOutputStream(file.outputStream()).use { z ->
             fun put(name: String, data: ByteArray) { z.putNextEntry(ZipEntry(name)); z.write(data); z.closeEntry() }
             put("manifest.json", manifest.toString().toByteArray())
-            put("android/meta.json", JSONObject().put("name", "PanVK Mali JM").put("libraryName", "libvulkan_freedreno.so").toString().toByteArray())
+            put("android/meta.json", JSONObject().put("name", name).put("libraryName", "libvulkan_freedreno.so").toString().toByteArray())
             put("android/libvulkan_freedreno.so", library("libc.so"))
-            put("linux/meta.json", JSONObject().put("name", "PanVK Mali JM").toString().toByteArray())
+            put("linux/meta.json", JSONObject().put("name", name).toString().toByteArray())
             put("linux/libvulkan_freedreno.so", library("libc.so.6"))
         }
         return Uri.fromFile(file)
@@ -436,6 +436,40 @@ class DriverMenusAutoTest {
         val (activity, menus) = prepareActiveMaliJmPair()
         checkAuto(menus, force = false)
         assertEquals(activity.getString(R.string.upd_current_status), menus.autoStatus)
+    }
+
+    @Test fun anActiveDdTurnipPairReportsOnlyItsOwnRepositoryFailureAndKeepsBothDrivers() {
+        ShadowBuild.setModel("Generic phone")
+        ShadowBuild.setDevice("generic")
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val repo = TurnipReleases.DD_TURNIP_REPO
+        val tag = "DD-Turnip-v1.2.3"
+        val bundle = DriverBundle.install(activity, bundleZip(activity, "DD-Turnip", tag))
+        val name = "$tag.zip"
+        val row = JSONObject().put("source", "DroidDeck").put("tag", tag).put("name", name)
+            .put("url", GitHubArtifacts.releaseAssetUrl(repo, tag, name)).put("size", 1L).put("linux", false)
+            .put("label", "DD-Turnip").put("pair", DriverPairs.ddTurnip(tag)).put("bundle", true)
+            .put("sha256", "a".repeat(64)).put("id", 1L)
+        val cache = JSONObject().put("assets", JSONArray().put(row)).put("checkedAt", System.currentTimeMillis())
+        val prefs = activity.getSharedPreferences("turnip_releases", Context.MODE_PRIVATE)
+        prefs.edit().putString("latest", cache.toString()).commit()
+        TurnipReleases.recordDownload(activity, TurnipReleases.cached(activity)!!.assets.single(), bundle.id)
+        SessionPrefs.setGpuDriverMode(activity, SessionPrefs.GPU_DRIVERS_AUTO)
+        SessionPrefs.setDriverPair(activity, bundle.androidId, bundle.linuxId)
+        val menus = DriverMenus(activity, Handler(Looper.getMainLooper()))
+        ReflectionHelpers.setField(menus, "gpu", GpuInfo("Adreno 740", 740, Family.A7XX, "", false))
+        for (failed in listOf(listOf(repo), TurnipReleases.sourceBuiltIns(), listOf("winnative-emu/drivers"))) {
+            menus.releaseRefresher = {
+                prefs.edit().putString("latest", cache.put("failed", JSONArray(failed)).toString()).commit()
+                TurnipReleases.cached(activity)!!
+            }
+            checkAuto(menus)
+            val expected = if (repo in failed) activity.getString(R.string.drivers_up_to_date_check_failed, "DroidDeck")
+                else activity.getString(R.string.upd_current_status)
+            assertEquals(expected, menus.autoStatus)
+            assertEquals(bundle.androidId, SessionPrefs.androidDriver(activity))
+            assertEquals(bundle.linuxId, SessionPrefs.linuxDriver(activity))
+        }
     }
 
     @Test fun activeRecommendedPairWithSuccessfulForcedRefreshShowsCurrentStatus() {

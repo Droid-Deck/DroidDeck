@@ -568,6 +568,22 @@ class ProtonExtrasTest {
     }
 
     @Test
+    fun hidingOwnRepositoryStopsEveryGuestDownloadButKeepsInstalledAntiCheat() {
+        val context = RuntimeEnvironment.getApplication()
+        val toolsDir = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
+        val installed = installTool(toolsDir, "DroidDeck-Proton-12-x86_64")
+        installed.resolve("files/lib/wine/x86_64-unix").mkdirs()
+        ProtonExtras.saveSources(context, ProtonExtras.sources(context).map {
+            it.copy(hidden = it.id == ProtonExtras.ownSourceId)
+        })
+        val ids = setOf(ProtonExtras.OWN, ProtonExtras.ANTICHEAT, ProtonExtras.BIONIC)
+        assertEquals(ids, ProtonExtras.hiddenGuestTools(context).split(':').toSet())
+        assertTrue(ProtonExtras.availableTools(context).none { it.id in ids })
+        assertEquals(installed.name, ProtonExtras.installed(context, tool(ProtonExtras.ANTICHEAT)))
+        assertTrue(ProtonExtras.displayTools(context).any { it.id == ProtonExtras.ANTICHEAT })
+    }
+
+    @Test
     fun compatibleForkToolKeepsRepositoryIdentityInItsRow() {
         val context = RuntimeEnvironment.getApplication()
         val custom = RepositorySources.source("wallentx/proton-ge-custom")

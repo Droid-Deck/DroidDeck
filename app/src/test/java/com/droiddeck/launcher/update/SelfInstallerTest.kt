@@ -40,6 +40,23 @@ class SelfInstallerTest {
     }
 
     @Test
+    fun sdkTargetedRotationChecksTheDeviceAndPublisherIndependently() {
+        val original = SelfInstaller.VerifiedIdentity(setOf("original"), emptySet())
+        val rotated = SelfInstaller.VerifiedIdentity(setOf("rotated"), setOf("original", "rotated"))
+        for (sdk in listOf(26, 28, 32, 33, 34)) {
+            val checks = mutableListOf<Pair<Int, Int?>>()
+            val identities = SelfInstaller.verifiedIdentities(sdk) { min, max ->
+                checks.add(min to max)
+                if (max == null || max >= 33) rotated else original
+            }
+            assertEquals(listOf(sdk to sdk, maxOf(28, sdk) to null), checks)
+            assertEquals(if (sdk < 33) original else rotated, identities.device)
+            assertEquals(rotated, identities.producer)
+            assertFalse(SelfInstaller.compatibleUpdate(identities.producer, original))
+        }
+    }
+
+    @Test
     fun cachedValidApkIsReusedAndOldFilesArePruned() {
         val context = RuntimeEnvironment.getApplication()
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }

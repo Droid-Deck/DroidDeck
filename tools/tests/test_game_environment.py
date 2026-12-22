@@ -3846,6 +3846,21 @@ class GameEnvironmentTest(unittest.TestCase):
                              % os.path.realpath(tools / "DroidDeck-Proton-11-12.10"))
             self.assertIn("this launch uses DroidDeck-Proton-11-12.10", result.stderr)
 
+            official = COMPAT["OWN_PROTON_REPO"]
+            source = hashlib.sha256(official.encode()).hexdigest()
+            qualified = []
+            for version, byte in (("12-9", "f"), ("12-10", "0")):
+                digest = byte * 64
+                path = tool(f"DroidDeck-Proton-aarch64--dd-{source}-{digest}").parent
+                (path / ".droiddeck-source.json").write_text(json.dumps({
+                    "sourceId": source, "repository": official, "sha256": digest, "schema": 1,
+                    "baseId": "droiddeck", "toolId": "droiddeck", "tag": "DroidDeck-Proton-" + version,
+                }))
+                qualified.append(path)
+            self.assertIn("ran %s " % os.path.realpath(qualified[-1]), launch().stdout)
+            for path in qualified:
+                shutil.rmtree(path)
+
             shutil.rmtree(tools / "DroidDeck-Proton-11-12.10")
             self.assertIn("ran %s " % os.path.realpath(tools / "DroidDeck-Proton 11-12.8"), launch().stdout)
 

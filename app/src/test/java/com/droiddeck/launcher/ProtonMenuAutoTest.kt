@@ -294,12 +294,14 @@ class ProtonMenuAutoTest {
         File(request.parentFile, "state.json").writeText(
             """{"source":"update","applied":1,"default":"old","tools":[{"name":"old","dir":"${older.name}","valve":false}]}"""
         )
-        val before = request.readText()
         assertFalse(ProtonExtras.checkLatest(activity))
         menu.checkUpdates()
         waitUntil { menu.protonRows.singleOrNull { it.id == "droiddeck" }?.installed == "DroidDeck-Proton-11-12" && menu.protonBusyId == null && !older.exists() }
         assertEquals(listOf("DroidDeck-Proton-11-12"), ProtonExtras.installedAll(activity, ProtonExtras.tools.first { it.id == "droiddeck" }))
-        assertEquals(before, request.readText())
+        val successor = JSONObject(request.readText())
+        assertTrue(successor.getBoolean("automatic"))
+        assertTrue(successor.getLong("seq") > 1)
+        assertEquals("DroidDeck-Proton-11-12", successor.getString("dir"))
         assertTrue(ProtonExtras.installedAll(activity, ProtonExtras.tools.first { it.id == "ge" }).isEmpty())
         assertTrue(ProtonExtras.installedAll(activity, ProtonExtras.tools.first { it.id == "cachyos" }).isEmpty())
     }
@@ -315,6 +317,7 @@ class ProtonMenuAutoTest {
         val moved = JSONObject(request.readText())
         assertEquals("DroidDeck-Proton-11-12", moved.getString("dir"))
         assertFalse(moved.getBoolean("valve"))
+        assertFalse(moved.optBoolean("automatic"))
         assertTrue(moved.getLong("seq") > 1)
     }
 

@@ -121,6 +121,20 @@ class AntiCheatRoutingTest(unittest.TestCase):
         official = build(COMPAT["OWN_PROTON_REPO"], 12)
         self.assertEqual(str(official / "proton"), self.launch()[1]["argv"][1])
 
+    def test_qualified_anticheat_builds_use_release_tags_even_with_identical_roots(self):
+        self.file("EasyAntiCheat/Settings.json")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        repo = COMPAT["OWN_PROTON_REPO"]
+        source = hashlib.sha256(repo.encode()).hexdigest()
+        for version, byte in (("11-9", "f"), ("11-10", "0")):
+            digest = byte * 64
+            path = self.tool(f"DroidDeck-Proton-x86_64--dd-{source}-{digest}")
+            (path / ".droiddeck-source.json").write_text(json.dumps({
+                "sourceId": source, "repository": repo, "sha256": digest, "tag": "DroidDeck-Proton-" + version,
+                "baseId": "anticheat", "toolId": "anticheat", "schema": 1,
+            }))
+        self.assertEqual(str(path / "proton"), self.launch()[1]["argv"][1])
+
     def test_battleye_sets_its_own_runtime(self):
         self.file("BattlEye/BEClient_x64.so")
         tool = self.tool("DroidDeck-Proton-11.0-1-x86_64")

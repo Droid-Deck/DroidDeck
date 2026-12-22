@@ -65,6 +65,46 @@ class DroidDeckProtonDefaultTest(unittest.TestCase):
                                               request={"name": "source-droiddeck", "seq": 1})
             self.assertEqual(default, "source-droiddeck")
 
+    def test_qualified_default_and_replacement_rank_receipt_tags_over_archive_hashes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            entries = {}
+            for key, version, byte in (("older", "11-9", "f"), ("newer", "11-10", "0"), ("fork", "99", "a")):
+                repo = "example/proton" if key == "fork" else COMPAT["OWN_PROTON_REPO"]
+                source = hashlib.sha256(repo.encode()).hexdigest()
+                digest = byte * 64
+                name = f"DroidDeck-Proton-aarch64--dd-{source}-{digest}"
+                root = Path(tmp) / "compatibilitytools.d" / name
+                root.mkdir(parents=True)
+                receipt = {"schema": 1, "repository": repo, "sourceId": source, "sha256": digest,
+                           "toolId": "droiddeck", "baseId": "droiddeck", "tag": "DroidDeck-Proton-" + version}
+                (root / ".droiddeck-source.json").write_text(json.dumps(receipt))
+                entries[key] = name
+            catalog = COMPAT["tool_catalog"](tmp, entries)
+            row = next(item for item in catalog if item["name"] == "fork")
+            self.assertFalse(row["builtInOwn"])
+            self.assertNotIn("tag", row)
+            self.assertEqual("newer", COMPAT["own_proton_moves"]({}, catalog)[0])
+            (Path(tmp) / "builds.json").write_text(json.dumps({"dirs": list(entries.values())}))
+            self.assertEqual("newer", COMPAT["replacement_build"](catalog, tmp))
+
+    def test_automatic_successor_is_usable_before_settlement_and_remains_automatic(self):
+        before = {"default": OLD["name"], "source": "update", "applied": 1, "written": OLD["name"], "tools": [VALVE, OLD]}
+        request = {"seq": 2, "automatic": True, "valve": False, "dir": NEW["dir"]}
+        for settle in (False, True):
+            with self.subTest(settle=settle):
+                default, mapping, state = self.run_default(before, [("0", OLD["name"])], [VALVE, NEW],
+                                                           request=request, settle=settle)
+                self.assertEqual((NEW["name"], NEW["name"], "update", 2),
+                                 (default, mapping["0"], state["source"], state["applied"]))
+        default, _, state = self.run_default(before, [("0", TOOL)], [VALVE, NEW], request=request)
+        self.assertEqual((TOOL, "steam"), (default, state["source"]))
+        # Live reconciliation waits for the client to enumerate the successor.
+        _, waiting = COMPAT["choose_default"](OLD["name"], before, request, [VALVE, NEW],
+                                                apply_request=False, listed=[TOOL])
+        self.assertEqual(1, waiting["applied"])
+        default, applied = COMPAT["choose_default"](TOOL, waiting, request, [VALVE, NEW], listed=[TOOL, NEW["name"]])
+        self.assertEqual((NEW["name"], "update"), (default, applied["source"]))
+
     def test_only_official_qualified_bionic_counts_as_own_proton_for_native_guest(self):
         with tempfile.TemporaryDirectory() as tmp:
             entries = {}

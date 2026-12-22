@@ -400,11 +400,16 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                 val key = DriverPairs.recommendedKey(gpu, pairs)
                 val pair = pairs.firstOrNull { it.key == key }
                 val row = pairRows.firstOrNull { it.key == key }
-                val nonAdrenoFailed = TurnipReleases.NON_ADRENO_REPO in cached?.failed.orEmpty()
-                val checkFailed = failure != null || rateLimited || nonAdrenoFailed
-                val reason = problem ?: if (nonAdrenoFailed || DriverPairs.isNonAdreno(key)) {
-                    TurnipReleases.NON_ADRENO_LABEL
-                } else activity.getString(R.string.setup_offline)
+                val repository = pair?.bundle?.repository?.takeIf { it.isNotEmpty() }
+                    ?: if (gpu.family.mali || gpu.family == GpuInfo.Family.POWERVR) TurnipReleases.NON_ADRENO_REPO
+                    else TurnipReleases.DD_TURNIP_REPO
+                val sourceFailed = repository in (result?.getOrNull()?.failed ?: cached?.failed.orEmpty())
+                val checkFailed = failure != null || sourceFailed
+                val reason = problem ?: when {
+                    repository == TurnipReleases.NON_ADRENO_REPO -> TurnipReleases.NON_ADRENO_LABEL
+                    sourceFailed -> pair?.bundle?.source ?: repository
+                    else -> activity.getString(R.string.setup_offline)
+                }
                 when {
                     row?.active == true -> {
                         if (MaliAutoRoute.shouldEnd(

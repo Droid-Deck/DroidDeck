@@ -177,8 +177,12 @@ release/mobile`. Each `--branch` adds a feed for that invocation only. Set the
 repository variable separately for automatic runs.
 
 For the first three days after a PR merges, every checked feed must offer a
-Preview containing the merge before the shared test build can be deleted.
-A missing or malformed catalog keeps the build during that period. Once more
-than three days have passed, the build can be retired even if a Preview still
-doesn't contain the merge. Open PRs keep their builds. Closing a PR without
-merging makes its test build eligible for immediate retirement.
+Preview containing the merge for all supported packages. Its Android version
+code must be at least the `VersionCode` recorded on the shared test release.
+Cleanup keeps the build if the version is missing or ambiguous, a catalog is
+invalid, or a Preview would downgrade the test APK. Android still verifies
+signing compatibility when installing the APK.
+
+After three days the merged build can be retired even without a replacement.
+Open PRs keep their builds. Closing a PR without merging makes its test build
+eligible for immediate retirement.

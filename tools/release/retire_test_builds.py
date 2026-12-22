@@ -11,9 +11,8 @@ import re
 import sys
 from functools import cache
 from http.client import HTTPException
-from itertools import chain
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, NamedTuple
 from urllib.parse import unquote, urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -24,6 +23,11 @@ from update_catalog import (  # noqa: E402
 
 TEST_TAG = re.compile(r"^pr-([1-9][0-9]*)(\.0)?$")
 MAX_CATALOG_BYTES = 1024 * 1024
+
+
+class Preview(NamedTuple):
+    commit: str
+    version_code: int
 
 
 @cache
@@ -79,7 +83,7 @@ def valid_release(release: dict, repos: set[str], *, preview: bool = False) -> b
     return True
 
 
-def preview_commit(ci: GitHub, ci_repo: str, source_repo: str, branch: str | None) -> str | None:
+def read_preview(ci: GitHub, ci_repo: str, source_repo: str, branch: str | None) -> Preview | None:
     file = current_file(ci, ci_repo, "catalog.json", branch)
     if (not isinstance(file, dict) or file.get("type") != "file" or file.get("path") != "catalog.json"
             or file.get("encoding") != "base64" or type(file.get("size")) is not int
@@ -107,11 +111,26 @@ def preview_commit(ci: GitHub, ci_repo: str, source_repo: str, branch: str | Non
         releases = catalog.get(key, [])
         if not isinstance(releases, list) or not all(valid_release(row, repos) for row in releases):
             return None
-    return preview["commit"]
+    return Preview(preview["commit"], preview["versionCode"])
 
 
-def retired(pull: dict, source: GitHub, repo: str, *preview_commits: str | None,
-            feeds: Iterable[str | None] = ()) -> bool:
+def published_test_version(release: dict) -> int | None:
+    # The publisher records the APK's versionCode here. A catalog may have
+    # already dropped its test row, and PR prose can duplicate a field.
+    body = release.get("body")
+    if not isinstance(body, str):
+        return None
+    fields = re.findall(r"(?im)^[ \t]*VersionCode:([^\n]*)", body)
+    if len(fields) != 1:
+        return None
+    value = re.fullmatch(r"(`?)([1-9][0-9]{0,9})\1", fields[0].strip())
+    if not value:
+        return None
+    code = int(value.group(2))
+    return code if code < 2**31 else None
+
+
+def retired(pull: dict, source: GitHub, repo: str, release: dict, feeds: Iterable[Preview | None]) -> bool:
     if pull.get("state") == "open":
         return False
     if not pull.get("merged_at"):
@@ -119,13 +138,16 @@ def retired(pull: dict, source: GitHub, repo: str, *preview_commits: str | None,
     # With no Preview supplied, in_preview only accepts a merge past its grace period.
     if in_preview(source, repo, pull, None):
         return True
-    if not pull.get("merge_commit_sha"):
+    required = published_test_version(release)
+    if not pull.get("merge_commit_sha") or required is None:
         return False
     checked = set()
-    for commit in chain(preview_commits, feeds):
-        if commit not in checked and not in_preview(source, repo, pull, commit):
+    for preview in feeds:
+        if preview is None or preview.version_code < required:
             return False
-        checked.add(commit)
+        if preview.commit not in checked and not in_preview(source, repo, pull, preview.commit):
+            return False
+        checked.add(preview.commit)
     return bool(checked)
 
 
@@ -147,9 +169,9 @@ def main() -> int:
     branches = dict.fromkeys(("main", catalog_branch(args.ci_repo, None), *configured, *args.branch))
 
     @cache
-    def lookup(branch: str | None) -> str | None:
+    def lookup(branch: str | None) -> Preview | None:
         try:
-            return preview_commit(ci, args.ci_repo, args.source_repo, branch)
+            return read_preview(ci, args.ci_repo, args.source_repo, branch)
         except (ApiError, OSError, HTTPException, ValueError, RecursionError) as error:
             print(f"Cannot check catalog for {branch or 'default branch'}: {error}", file=sys.stderr)
             return None
@@ -163,8 +185,9 @@ def main() -> int:
         number = int(match.group(1))
         try:
             pull = source.get(f"/repos/{args.source_repo}/pulls/{number}")
-            if not retired(pull, source, args.source_repo, feeds=map(lookup, branches)):
-                print(f"Keeping {tag}: PR #{number} is {'open' if pull.get('state') == 'open' else 'merged, waiting for a Preview on every feed'}")
+            if not retired(pull, source, args.source_repo, release, map(lookup, branches)):
+                reason = "open" if pull.get("state") == "open" else "merged, waiting for a compatible Preview on every feed"
+                print(f"Keeping {tag}: PR #{number} is {reason}")
                 continue
             ci.request("DELETE", f"/repos/{args.ci_repo}/releases/{release['id']}")
             try:

@@ -33,7 +33,7 @@ def pull(state="closed", merged_at=MERGED, draft=False, base="main"):
     return {"state": state, "merged_at": merged_at, "merge_commit_sha": "a" * 40, "draft": draft, "base": {"ref": base}}
 
 
-def published_catalog(commit="b" * 40, ci_repo="example/ci"):
+def published_catalog(commit="b" * 40, ci_repo="example/ci", version=9):
     variants = parse_variants((Path(__file__).resolve().parents[1] / "release/variants.txt").read_text())
     tag = f"main-{commit[:7]}"
     assets = []
@@ -41,7 +41,7 @@ def published_catalog(commit="b" * 40, ci_repo="example/ci"):
         name = f"DroidDeck-{tag}{suffix}.apk"
         assets.append({"name": name, "size": 123, "digest": "sha256:" + "d" * 64,
                        "browser_download_url": f"https://github.com/{ci_repo}/releases/download/{tag}/{name}"})
-    preview = release_entry({"tag_name": tag, "assets": assets}, commit, 0, None, 9, variants, "e" * 64, "Preview", "")
+    preview = release_entry({"tag_name": tag, "assets": assets}, commit, 0, None, version, variants, "e" * 64, "Preview", "")
     return {"schema": 1, "sourceRepo": "Example/App", "ciRepo": ci_repo, "preview": preview}
 
 
@@ -51,11 +51,14 @@ def catalog_file(raw):
 
 
 class RetireTestBuildsTest(unittest.TestCase):
-    def run_sweep(self, catalogs, *branches, ci_repo="example/ci", now=NOW, pr=None, configured="", pulls=None):
+    def run_sweep(self, catalogs, *branches, ci_repo="example/ci", now=NOW, pr=None, configured="", pulls=None, notes=None):
         source, ci = Mock(), Mock()
         if pulls is None:
             pulls = {17: pr or pull()}
-        ci.get_all.return_value = [{"id": number + 26, "tag_name": f"pr-{number}"} for number in pulls]
+        ci.get_all.return_value = [
+            {"id": number + 26, "tag_name": f"pr-{number}", "body": (notes or {}).get(number, "VersionCode: 9")}
+            for number in pulls
+        ]
         endpoint = f"/repos/{ci_repo}/contents/catalog.json"
 
         def read_catalog(path):
@@ -138,6 +141,35 @@ class RetireTestBuildsTest(unittest.TestCase):
             call("DELETE", "/repos/example/ci/git/refs/tags/pr-17"),
         ], self.run_sweep(catalogs, "dev"))
 
+    def test_every_feed_must_support_the_test_version_even_at_the_same_commit(self):
+        for code in (8, 9, 10):
+            with self.subTest(code=code):
+                catalogs = {"?ref=main": published_catalog(), "": published_catalog(),
+                            "?ref=dev": published_catalog(version=code)}
+                removed = self.run_sweep(catalogs, "dev", notes={17: "Commit: abcdef1\nVersionCode: `9`\r\n"})
+                self.assertEqual(0 if code < 9 else 2, len(removed))
+
+    def test_stale_catalog_test_row_cannot_lower_the_shared_release_version(self):
+        catalog = published_catalog(version=8)
+        stale = dict(published_catalog(version=7)["preview"], tag="pr-17", pr=17, apks={})
+        catalog["tests"] = [stale]
+        self.assertEqual([], self.run_sweep({"?ref=main": catalog}, notes={17: "VersionCode: 9"}))
+
+    def test_cached_preview_is_compared_against_each_test_release(self):
+        catalogs = {"?ref=main": "b" * 40, "": "b" * 40}
+        self.assertEqual([
+            call("DELETE", "/repos/example/ci/releases/43"),
+            call("DELETE", "/repos/example/ci/git/refs/tags/pr-17"),
+        ], self.run_sweep(catalogs, pulls={17: pull(), 18: pull()}, notes={17: "VersionCode: 9", 18: "VersionCode: 10"}))
+
+    def test_unknown_test_version_holds_only_during_grace(self):
+        for body in (None, "", "VersionCode: 0", "VersionCode: -1", "VersionCode: 2147483648",
+                     "VersionCode: 1x", "VersionCode: 1\n\nVersionCode: 10"):
+            with self.subTest(body=body):
+                self.assertEqual([], self.run_sweep({}, notes={17: body}))
+        self.assertEqual(2, len(self.run_sweep({}, now=NOW + 3 * 86_400_000, notes={17: None})))
+        self.assertEqual(2, len(self.run_sweep({}, pr=pull(merged_at=None), notes={17: None})))
+
     def test_missing_or_malformed_default_feed_cannot_authorize_early_deletion(self):
         catalog = published_catalog()
         for invalid in (None, b"{", [], {}, dict(catalog, schema=2), dict(catalog, schema=True),
@@ -154,7 +186,7 @@ class RetireTestBuildsTest(unittest.TestCase):
                        {"size": file["size"] - 1}, {"size": retirement.MAX_CATALOG_BYTES + 1}):
             with self.subTest(change=change):
                 ci.get.return_value = dict(file, **change)
-                self.assertIsNone(retirement.preview_commit(ci, "example/ci", "example/app", "dev"))
+                self.assertIsNone(retirement.read_preview(ci, "example/ci", "example/app", "dev"))
         oversized = json.dumps(published_catalog()).encode() + b" " * retirement.MAX_CATALOG_BYTES
         self.assertEqual([], self.run_sweep({"?ref=main": oversized}))
 
@@ -228,10 +260,10 @@ class RetireTestBuildsTest(unittest.TestCase):
                 ], self.run_sweep(catalogs, "dev", pulls=pulls))
 
     def test_an_open_pr_keeps_its_build(self):
-        self.assertFalse(retired(pull(state="open", merged_at=None), FakeSource("ahead"), "o/r", "b" * 40))
+        self.assertFalse(retired(pull(state="open", merged_at=None), FakeSource("ahead"), "o/r", {}, ()))
 
     def test_a_closed_unmerged_pr_loses_it_at_once(self):
-        self.assertTrue(retired(pull(merged_at=None), FakeSource(), "o/r", None))
+        self.assertTrue(retired(pull(merged_at=None), FakeSource(), "o/r", {}, ()))
 
     def test_a_merged_pr_keeps_it_until_a_preview_carries_the_merge(self):
         self.assertFalse(in_preview(FakeSource("behind"), "o/r", pull(), "b" * 40, NOW))

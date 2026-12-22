@@ -222,16 +222,20 @@ class ProtonDefaultTest {
     }
 
     @Test
-    fun officialUpdatesMoveOnlyExplicitChoicesForTheRetiringDirectory() {
+    fun officialUpdatesPreserveAutomaticAndExplicitChoicesForTheRetiringDirectory() {
         val old = "DroidDeck-Proton-v1"
         val next = "DroidDeck-Proton-v2"
         val state = ProtonDefault.State("old", 5, false, null, listOf(ProtonDefault.Tool("old", "v1", old, false)))
         fun move(source: String?, request: ProtonDefault.Request? = null) =
-            ProtonDefault.movedDefault(state.copy(source = source), request, setOf(old), next, 1, explicitOnly = true)
+            ProtonDefault.movedDefault(state.copy(source = source), request, setOf(old), next, 1, officialArm64 = true)
         for (source in listOf(null, "update", "fallback")) {
-            assertNull(move(source))
-            assertNull(move(source, ProtonDefault.Request(5, false, old)))
+            assertEquals(ProtonDefault.Request(6, false, next, automatic = true), move(source))
+            assertEquals(ProtonDefault.Request(6, false, next, automatic = true), move(source, ProtonDefault.Request(5, false, old)))
             assertEquals(ProtonDefault.Request(7, false, next), move(source, ProtonDefault.Request(6, false, old)))
+            assertEquals(ProtonDefault.Request(7, false, next, automatic = true),
+                move(source, ProtonDefault.Request(6, false, old, automatic = true)))
+            assertNull(move(source, ProtonDefault.Request(6, true, old)))
+            assertNull(move(source, ProtonDefault.Request(6, false, "other")))
         }
         for (source in listOf("app", "steam")) {
             assertEquals(ProtonDefault.Request(6, false, next), move(source))

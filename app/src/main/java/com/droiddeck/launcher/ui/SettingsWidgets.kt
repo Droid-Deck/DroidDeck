@@ -431,7 +431,7 @@ fun AnchoredMenu(
 fun MenuItem(
     label: String, checked: Boolean, enabled: Boolean = true, detail: String? = null,
     trailing: (@Composable () -> Unit)? = null, leading: (@Composable () -> Unit)? = null,
-    focusRequester: FocusRequester? = null, modifier: Modifier = Modifier, onClick: () -> Unit,
+    focusRequester: FocusRequester? = null, modifier: Modifier = Modifier, subtitle: String? = null, onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
@@ -463,6 +463,7 @@ fun MenuItem(
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(label, fontSize = 13.5.sp, color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (subtitle != null) Text(subtitle, fontSize = 12.sp, color = colors.onSurfaceVariant)
             if (detail != null) Text(detail, fontSize = 12.sp, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (trailing != null) { Spacer(Modifier.width(8.dp)); trailing() }

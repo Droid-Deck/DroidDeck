@@ -90,7 +90,7 @@ object ProtonExtras {
 
     internal fun hiddenGuestTools(context: Context): String {
         val hidden = sources(context).filter { it.hidden }.mapTo(HashSet()) { it.repository }
-        return tools.filter { !it.x86_64 && it.repo in hidden }.joinToString(":") { it.id }
+        return tools.filter { it.repo in hidden }.joinToString(":") { it.id }
     }
 
     internal val ownSourceId get() = RepositorySources.source(tools.first { it.id == OWN }.repo).id
@@ -760,10 +760,8 @@ object ProtonExtras {
         val newest = all.lastOrNull() ?: return
         val older = all.dropLast(1)
         if (older.isEmpty()) return
-        // Keep automatic official ARM64 defaults guest-managed. Explicit picks move before retirement.
-        val guestManaged = tool.id == OWN && tool.baseId == OWN &&
-            tool.sourceId.ifEmpty { RepositorySources.source(tool.repo).id } == ownSourceId &&
-            ProtonDefault.state(context).source != null
+        val officialArm64 = tool.id == OWN && tool.baseId == OWN &&
+            tool.sourceId.ifEmpty { RepositorySources.source(tool.repo).id } == ownSourceId
         replacing = true
         try {
             if (runCatching { publishBuilds(context) }
@@ -773,7 +771,7 @@ object ProtonExtras {
                 if (runCatching { ComponentsManager.carryOver(context, old, newest) }.onFailure { Log.w(TAG, "components of $old", it) }.isFailure) continue
                 if (runCatching { keepUserSettings(context, old, newest) }.onFailure { Log.w(TAG, "user settings of $old", it) }.isFailure) continue
                 if (runCatching { ProtonDefault.moveGames(context, setOf(old), newest) }.onFailure { Log.w(TAG, "per-game picks of $old", it) }.isFailure) continue
-                if (runCatching { ProtonDefault.moveDefault(context, setOf(old), newest, explicitOnly = guestManaged) }
+                if (runCatching { ProtonDefault.moveDefault(context, setOf(old), newest, officialArm64) }
                         .onFailure { Log.w(TAG, "default pick of $old", it) }.isFailure) continue
                 if (!deleteTool(context, old)) Log.w(TAG, "could not remove $old")
             }

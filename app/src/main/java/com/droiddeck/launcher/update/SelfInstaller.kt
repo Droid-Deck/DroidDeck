@@ -129,19 +129,18 @@ object SelfInstaller {
     internal fun compatibleUpdate(installed: VerifiedIdentity, downloaded: VerifiedIdentity): Boolean =
         downloaded.current.any { it in installed.current } || installed.current.any { it in downloaded.lineage }
 
-    internal fun verifiedApk(file: File): VerifiedApk {
-        val device = verifiedSigners(file, Build.VERSION.SDK_INT)
-        val producer = verifiedSigners(file, maxOf(Build.VERSION.SDK_INT, 28))
-        return VerifiedApk(device, producer)
-    }
+    internal fun verifiedApk(file: File): VerifiedApk =
+        verifiedIdentities(Build.VERSION.SDK_INT) { min, max -> verifiedSigners(file, min, max) }
 
-    internal fun verifiedSigners(file: File, platformVersion: Int): VerifiedIdentity {
+    // SDK-targeted rotation can leave the device on an older signer than the catalog publisher.
+    internal fun verifiedIdentities(sdk: Int, verify: (Int, Int?) -> VerifiedIdentity): VerifiedApk =
+        VerifiedApk(device = verify(sdk, sdk), producer = verify(maxOf(sdk, Build.VERSION_CODES.P), null))
+
+    private fun verifiedSigners(file: File, minSdk: Int, maxSdk: Int?): VerifiedIdentity {
         val result = try {
-            ApkVerifier.Builder(file)
-                .setMinCheckedPlatformVersion(platformVersion)
-                .setMaxCheckedPlatformVersion(platformVersion)
-                .build()
-                .verify()
+            val verifier = ApkVerifier.Builder(file).setMinCheckedPlatformVersion(minSdk)
+            if (maxSdk != null) verifier.setMaxCheckedPlatformVersion(maxSdk)
+            verifier.build().verify()
         } catch (e: Exception) {
             throw IOException("Could not verify APK signatures", e)
         }

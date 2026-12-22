@@ -123,7 +123,11 @@ private class InstalledItem(
     val selected: Boolean, val removable: Boolean,
     val file: String?,
     val protonVersion: String?,
+    val source: String? = null,
 )
+
+private fun packageLabel(version: String, source: String?) =
+    if (source.isNullOrBlank()) version else "$version · $source"
 
 private data class ProfileEditorState(
     val environment: GameEnvironment.Config,
@@ -602,12 +606,12 @@ fun ComponentsPage(
                 rows.forEachIndexed { i, item ->
                     val key = "row:$l:${item.file ?: item.protonVersion}"
                     ChoiceLine(
-                        item.name, item.detail, item.selected, item.removable, tag = item.tag, enabled = !managedDxvk,
+                        item.name, item.detail, item.selected, item.removable, tag = item.tag, enabled = !managedDxvk, source = item.source,
                         modifier = (if (i == 0 && !managedDxvk && !moded(l)) Modifier.focusRequester(firstRow) else Modifier).trackRow(key, rowsAt),
                         onSelect = {
                             if (managedDxvk || item.selected || p == null) return@ChoiceLine
                             val waits = if (view.inUseByGame) ctx.getString(R.string.comp_waits_long) else ctx.getString(R.string.comp_applies_long)
-                            if (item.file != null) ask(key, right, ctx.getString(R.string.comp_swap_title, label), ctx.getString(R.string.comp_swap_body, item.name, p.name, waits), ctx.getString(R.string.comp_swap), false, item.name) {
+                            if (item.file != null) ask(key, right, ctx.getString(R.string.comp_swap_title, label), ctx.getString(R.string.comp_swap_body, packageLabel(item.name, item.source), p.name, waits), ctx.getString(R.string.comp_swap), false, item.name) {
                                 onSwap(item.file); flyHome(key, l)
                             }
                             else ask(key, right, ctx.getString(R.string.comp_restore_title, label), ctx.getString(R.string.comp_restore_body, item.protonVersion, p.name, waits), ctx.getString(R.string.common_restore), false, item.name) {
@@ -616,7 +620,10 @@ fun ComponentsPage(
                         },
                         onDelete = {
                             if (p == null) return@ChoiceLine
-                            if (item.file != null) ask(key, right, ctx.getString(R.string.common_delete_named, item.name) + "?", ctx.getString(R.string.comp_delete_package_body), ctx.getString(R.string.common_delete), true, item.name) { onDeletePackage(item.file) }
+                            if (item.file != null) {
+                                val note = listOfNotNull(item.source, ctx.getString(R.string.comp_delete_package_body)).joinToString("\n")
+                                ask(key, right, ctx.getString(R.string.common_delete_named, item.name) + "?", note, ctx.getString(R.string.common_delete), true, item.name) { onDeletePackage(item.file) }
+                            }
                             else ask(key, right, ctx.getString(R.string.comp_delete_original_title), ctx.getString(R.string.comp_delete_original_body, item.protonVersion, p.name), ctx.getString(R.string.common_delete), true, item.name) { onDeleteOriginal(item.protonVersion!!) }
                         },
                     )
@@ -1261,7 +1268,8 @@ private fun installedFor(l: String, view: ComponentsManager.ProtonView?, snapsho
             "ORIGINAL", activeIsOriginal && isCurrent, !isCurrent, null, o.protonVersion,
         )
     } + ComponentsManager.forStoredTool(l, view.proton.dir.name, (snapshot?.packages ?: emptyList()).filter { it.comp == l }, st.activeFile).map { s ->
-        InstalledItem(s.version, stringResource(R.string.common_size_mb, s.size / 1048576.0), "STORED", !runtimeManaged && s.file == st.activeFile, true, s.file, null)
+        InstalledItem(s.version, stringResource(R.string.common_size_mb, s.size / 1048576.0), "STORED",
+            !runtimeManaged && s.file == st.activeFile, true, s.file, null, s.source)
     }
 }
 
@@ -1531,7 +1539,7 @@ private fun GamePackageRow(
         else if (selected == null) {
             if (proton == null) stringResource(R.string.comp_game_component_general)
             else stringResource(R.string.comp_game_component_runtime, proton.name)
-        } else stringResource(R.string.comp_game_component_override, selected.version),
+        } else stringResource(R.string.comp_game_component_override, packageLabel(selected.version, selected.source)),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box {
@@ -1548,7 +1556,8 @@ private fun GamePackageRow(
                         focusRequester = first,
                     ) { onPick(comp, null); onMenu(null) }
                     if (!runtimeManaged) choices.forEach { option ->
-                        MenuItem(option.version, checked = option.file == selectedFile, detail = option.description) {
+                        MenuItem(option.version, checked = option.file == selectedFile,
+                            subtitle = option.source, detail = option.description.takeUnless { option.source != null && it.isBlank() }) {
                             onPick(comp, option.file)
                             onMenu(null)
                         }
@@ -1672,6 +1681,7 @@ private fun Tag(text: String) {
 private fun ChoiceLine(
     name: String, detail: String, selected: Boolean, removable: Boolean,
     modifier: Modifier = Modifier, tag: String? = null, badge: String? = null, progress: Int? = null, enabled: Boolean = true,
+    source: String? = null,
     onSelect: () -> Unit, onDelete: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
@@ -1702,12 +1712,13 @@ private fun ChoiceLine(
                     )
                     if (tag != null) Tag(tag)
                 }
+                if (source != null) Text(source, fontSize = 13.sp, color = colors.onSurfaceVariant)
                 DetailLine(detail, badge)
             }
             if (progress != null) ProgressBit(progress)
         }
         if (!removable) Spacer(Modifier.padding(end = 6.dp).size(44.dp))
-        else DeleteButton(name, onDelete = onDelete)
+        else DeleteButton(packageLabel(name, source), onDelete = onDelete)
     }
     Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))
 }

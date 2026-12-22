@@ -342,14 +342,15 @@ dd_x86_64_proton() {
 }
 
 dd_auto_proton() {
-  local marker
+  local marker v
   for marker in .droiddeck-registration-pending .droiddeck-publication-pending; do
     [ ! -e "$1/$marker" ] && [ ! -L "$1/$marker" ] || return 1
   done
   case "$1" in
-    *--dd-*) /usr/local/bin/steam-compatibility "$2" "$PWD/$1" ;;
-    *) return 0 ;;
+    *--dd-*) v=$(/usr/local/bin/steam-compatibility "$2" "$PWD/$1" --version) || return 1 ;;
+    *) v=${1#DroidDeck-Proton} ;;
   esac
+  printf '%s\\t%s/%s\\n' "${v#[ -]}" "$PWD" "$1"
 }
 
 dd_anticheat() {
@@ -377,9 +378,8 @@ dd_anticheat() {
   fi
   DD_AC_ROOT=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-${XDG_DATA_HOME:-$HOME/.local/share}/Steam}
   tool=$(cd "$DD_AC_ROOT/compatibilitytools.d" 2>/dev/null && for d in DroidDeck-Proton*; do
-    [ -x "$d/proton" ] && dd_x86_64_proton "$d" && dd_auto_proton "$d" --is-builtin-anticheat &&
-      printf '%s/%s\\n' "$PWD" "$d"
-  done | sort -V | tail -n 1)
+    [ -x "$d/proton" ] && dd_x86_64_proton "$d" && dd_auto_proton "$d" --is-builtin-anticheat
+  done | sort -V | tail -n 1 | cut -f 2-)
   if [ -z "$tool" ]; then
     grep -qs '^anticheat\\( \\|$\\)' /root/.dd-proton-extra || printf 'anticheat\\n' >> /root/.dd-proton-extra
     echo "droiddeck-proton: anti-cheat files in ${found#$game/}; no x86-64 DroidDeck-Proton is installed, so this launch stays on ARM64 and the x86-64 build is queued for download" >&2
@@ -411,8 +411,7 @@ DD_BIONIC_PROOT_FALLBACK = """
 if [ -f "$here/bionic/launch.sh" ] && [ -z "${DDNATV_ROOT:-}" ]; then
   dd_fallback=$(cd "$here/.." 2>/dev/null && for d in DroidDeck-Proton*; do
     [ -x "$d/droiddeck-proton-wrap" ] && [ ! -e "$d/bionic/launch.sh" ] && ! dd_x86_64_proton "$d" || continue
-    dd_auto_proton "$d" --is-builtin-own || continue
-    v=${d#DroidDeck-Proton}; printf '%s\\t%s/%s\\n' "${v#[ -]}" "$PWD" "$d"
+    dd_auto_proton "$d" --is-builtin-own
   done | sort -V | tail -n 1 | cut -f 2-)
   if [ -n "$dd_fallback" ]; then
     echo "droiddeck-proton: DroidDeck-Bionic needs Run without proot; this launch uses ${dd_fallback##*/}" >&2
@@ -2218,7 +2217,10 @@ def tool_catalog(steam_root, extras=None):
         if x86_64_layout(path):
             tool["x86_64"] = True
         if QUALIFIED_PROTON.search(entry):
-            tool["builtInOwn"] = builtin_own_proton(path, bionic=True)
+            receipt = builtin_own_receipt(path, bionic=True)
+            tool["builtInOwn"] = receipt is not None
+            if receipt and isinstance(receipt.get("tag"), str):
+                tool["tag"] = receipt["tag"]
         catalog.append(tool)
     return catalog
 
@@ -2496,6 +2498,11 @@ def build_key(name):
     return [int(n) for n in re.findall(r"\d+", ARCH_WORDS.sub(" ", QUALIFIED_PROTON.sub("", name)))]
 
 
+def own_build_key(tool):
+    version = tool.get("tag") or tool["dir"]
+    return build_key(version) or build_key(tool["dir"]), version, tool["dir"]
+
+
 def own_proton_moves(state, catalog):
     names = {t["name"] for t in catalog}
     before = state.get("tools") if isinstance(state.get("tools"), list) else ()
@@ -2505,7 +2512,7 @@ def own_proton_moves(state, catalog):
     builds = own_builds(catalog)
     if not builds:
         return None, set()
-    newest = max(builds, key=lambda t: (build_key(t["dir"]), t["dir"]))["name"]
+    newest = max(builds, key=own_build_key)["name"]
     return newest, known - names
 
 
@@ -2513,7 +2520,7 @@ def replacement_build(catalog, directory=None, fallback=None):
     dirs = read_json(state_path("builds.json", directory)).get("dirs")
     dirs = dirs if isinstance(dirs, list) else []
     builds = [t for t in own_builds(catalog) if t["dir"] in dirs]
-    return max(builds, key=lambda t: (build_key(t["dir"]), t["dir"]))["name"] if builds else fallback
+    return max(builds, key=own_build_key)["name"] if builds else fallback
 
 
 def now_ms():
@@ -2530,18 +2537,25 @@ def choose_default(steam_default, state, request, catalog, adopt_steam=True, app
     hidden = state.get("default") in names and state.get("default") not in listed
     seq = request.get("seq")
     seq = seq if isinstance(seq, int) else 0
+    steam_changed = adopt_steam and steam_default in names and not hidden and steam_default not in (
+        state.get("default"), state.get("written", state.get("default") or TOOL))
     if apply_request and seq > int(state.get("applied", 0) or 0):
-        wanted = requested_tool(request, catalog)
+        automatic = request.get("automatic") is True
+        wanted = requested_tool(request, own_builds(catalog) if automatic else catalog)
         state["applied"] = seq
-        if wanted:
+        if automatic and steam_changed:
+            state.update(default=steam_default, seq=now or now_ms(), source="steam")
+        elif automatic and wanted:
+            if state.get("source") not in ("app", "steam"):
+                state.update(default=wanted, seq=now or now_ms(), source="update")
+        elif wanted:
             if wanted != state.get("default") or (state.get("source") not in ("app", "steam") and any(
                     t["name"] == wanted and t.get("x86_64") for t in catalog)):
                 state.update(default=wanted, seq=now or now_ms(), source="app")
         else:
             print("steam-compatibility: the app asked for %s, which is not installed; kept %s" % (
                 request.get("name") or request.get("dir"), state.get("default") or TOOL))
-    elif adopt_steam and steam_default in names and not hidden and steam_default not in (
-            state.get("default"), state.get("written", state.get("default") or TOOL)):
+    elif steam_changed:
         state.update(default=steam_default, seq=now or now_ms(), source="steam")
     if state.get("default") not in names and state.get("default") != TOOL:
         state.update(default=TOOL, source="fallback")
@@ -2790,9 +2804,11 @@ def register_default(config_path, apps=(), protect=(), default=None, catalog=Non
                 state["auto"] = dict(auto, **pinned)
             state["owned"] = sorted(set(owned), key=app_order)
         if default is None:
-            if settle:
+            request = read_json(state_path("request.json", directory))
+            if settle or (request.get("automatic") is True and isinstance(request.get("seq"), int)
+                          and request["seq"] > int(state.get("applied", 0) or 0)):
                 default, state = choose_default(built_from(current.get("0", ""), catalog) or current.get("0", ""), state,
-                                                read_json(state_path("request.json", directory)), catalog)
+                                                request, catalog)
             else:
                 default = state.get("default") if state.get("default") in names else TOOL
             automatic = state.get("source") not in ("app", "steam")
@@ -3009,10 +3025,18 @@ def main():
         for version, path in builds(sys.argv[2]):
             print(version, path, sep="\t")
         return
-    if len(sys.argv) == 3 and sys.argv[1] in ("--is-builtin-own", "--is-builtin-anticheat"):
+    if len(sys.argv) in (3, 4) and sys.argv[1] in ("--is-builtin-own", "--is-builtin-anticheat"):
         if any(os.path.lexists(os.path.join(sys.argv[2], m)) for m in (REGISTRATION_PENDING, PUBLICATION_PENDING)):
             sys.exit(1)
-        sys.exit(0 if builtin_own_proton(sys.argv[2], anticheat=sys.argv[1] == "--is-builtin-anticheat") else 1)
+        receipt = builtin_own_receipt(sys.argv[2], anticheat=sys.argv[1] == "--is-builtin-anticheat")
+        if receipt is None:
+            sys.exit(1)
+        if len(sys.argv) == 4:
+            version = receipt.get("tag") or QUALIFIED_PROTON.sub("", os.path.basename(sys.argv[2]))
+            if sys.argv[3] != "--version" or not isinstance(version, str) or not version.isprintable():
+                sys.exit(1)
+            print(version.removeprefix(OWN_PROTON))
+        sys.exit(0)
     steam_root = sys.argv[1]
     required_extra = None
     if "--require-extra" in sys.argv[2:]:
