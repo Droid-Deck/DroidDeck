@@ -618,7 +618,8 @@ object GuestWorkers {
             data.writeFileDescriptor(go[0].fileDescriptor)
             GuestWorker.writeRunScheduling(data, nice, affinity)
             val service = checkNotNull(slot.service)
-            if (testWorker != null) data.writeInt(FrameAcquireWorkerProbe.RECEIPT_TAG)
+            val receipt = testWorker != null || trackInWatchdog
+            if (receipt) data.writeInt(FrameAcquireWorkerProbe.RECEIPT_TAG)
             check(service.transact(GuestWorker.RUN, data, reply, 0))
             // The worker has its own copy: with ours closed (and the request's, which holds one too),
             // a worker that gave up leaves no reader
@@ -626,7 +627,7 @@ object GuestWorkers {
             data = null
             go[0].close()
             val pid = reply.readInt()
-            val startTicks = if (testWorker != null) {
+            val startTicks = if (receipt) {
                 val size = reply.dataAvail()
                 if (size == FrameAcquireWorkerProbe.RECEIPT_BYTES)
                     FrameAcquireWorkerProbe.validReceipt(pid, reply.readInt(), reply.readLong(), size)
@@ -640,13 +641,10 @@ object GuestWorkers {
                 release(app, slot)
                 return -1
             }
-            val workerStart = if (trackInWatchdog) {
-                HostWatchdog.readStartTicks(pid).let { if (it > 0L) it else HostWatchdog.readStartTicks(pid) }
-            } else 0L
-            if (trackInWatchdog && workerStart <= 0L && HostWatchdog.isActive()) {
-                Log.w(TAG, "worker ${slot.index} (pid $pid) start time unavailable: refusing ${argv.firstOrNull()}")
-                release(app, slot)
-                return -1
+            // From the worker itself: /proc hides it from the app until it execs.
+            val track = trackInWatchdog && startTicks > 0L
+            if (trackInWatchdog && !track) {
+                Log.w(TAG, "worker ${slot.index} (pid $pid) sent no start time: watchdog cannot track ${argv.firstOrNull()}")
             }
             // launching, not started yet: an end before the last word is reported only if the launch ran
             val live = synchronized(slots) {
@@ -654,7 +652,7 @@ object GuestWorkers {
                     if (it) {
                         slot.pid = pid
                         slot.launching = true
-                        if (trackInWatchdog) HostWatchdog.trackWorker(slot.index, pid, workerStart)
+                        if (track) HostWatchdog.trackWorker(slot.index, pid, startTicks)
                     }
                 }
             }
