@@ -54,10 +54,7 @@ object SessionLogShare {
             return try {
                 when (SessionPerformanceLog.validateForSharing(csv)) {
                     true -> csv
-                    false -> {
-                        if (!csv.delete()) Log.w("SessionLogShare", "could not remove invalid benchmark CSV $csv")
-                        null
-                    }
+                    false -> null
                     null -> null // Active recording: never repair, truncate, or delete it.
                 }
             } catch (failure: Exception) {
