@@ -23,7 +23,7 @@ every tool in `compatibilitytools.d`) check each `run` and `waitforexitandrun` b
   falls back to `find`.
 - **Shortcut without an install path.** The wrapper looks in `EasyAntiCheat` and `BattlEye` folders beside the program
   and up to three folders above it. In a store game's folder (`.droiddeck-store.json`) the five-level scan runs too, but
-  stops going deeper after 10 seconds. The top two levels are always finished. An unfinished scan logs
+  stops going deeper after 45 seconds. The top two levels are always finished. An unfinished scan logs
   `search unfinished`, keeps what it has, and the next launch starts with the folders not listed yet. Until the scan
   reaches files that are deeper and away from the program, the game stays on ARM64. A game with an install path is
   always searched completely.

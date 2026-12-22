@@ -26,7 +26,7 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.tools.mkdir(parents=True)
         self.record = self.root / "record.json"
         self.scanner = BIN / "droiddeck-anticheat-scan"
-        self.limit = 10
+        self.limit = 45
         self.fex = self.root / "droiddeck-fex"
         self.fex.write_text("#!/bin/bash\nif [ \"$1\" = update ]; then echo \"$1\" >> \"$DD_RECORD.update\"; "
                             "[ -n \"${DD_UPDATED_PATCHES:-}\" ] && printf '%s\\n' \"$DD_UPDATED_PATCHES\" > \"$DD_PATCHES\"; exit 0; fi\n"
@@ -62,7 +62,7 @@ class AntiCheatRoutingTest(unittest.TestCase):
         script = SETUP.replace("/usr/local/bin/droiddeck-fex", str(self.fex)).replace(
             "/usr/local/bin/droiddeck-anticheat-scan", str(self.scanner)).replace(
             "/usr/local/share/fex-emu/.droiddeck-patches", str(self.patches)).replace(
-            "/root/.dd-proton-extra", str(self.requests)).replace('dd_anticheat_files "$game" 10', 'dd_anticheat_files "$game" %d' % self.limit) + (
+            "/root/.dd-proton-extra", str(self.requests)).replace('dd_anticheat_files "$game" 45', 'dd_anticheat_files "$game" %d' % self.limit) + (
             "dd_game_cpus() { :; }\n"
             "verb=$1; shift\n"
             "dd_anticheat \"$@\"\n"
