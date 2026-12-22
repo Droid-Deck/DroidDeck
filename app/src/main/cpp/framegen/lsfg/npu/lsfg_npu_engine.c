@@ -35,6 +35,7 @@ struct lsfg_npu_engine {
     int W, H;                        // the flow size
     int nts, ts_num[8], ts_den[8];   // the parameter file's timestamp records
     int threads;                     // active HVX worker threads configured in eopen
+    uint32_t vtcm_bytes;             // VTCM acquired by the DSP engine (from eopen info[8])
     int out_f16;                     // 1 when opened with TFE_CFG_OUT_F16 = 1
     int frun_fd_state;               // 0 untested, 1 supported, -1 AEE_EUNSUPPORTED
     int frame_gen_fd_state;          // 0 untested, 1 supported, -1 AEE_EUNSUPPORTED
@@ -63,7 +64,7 @@ static void say(char *err, size_t n, const char *fmt, int v) {
 
 void lsfg_npu_engine_default_options(lsfg_npu_engine_options *o) {
     o->threads = 4; o->out_f16 = 0; o->hold_hvx = 0; o->qos = 1; o->poll_us = 10000; o->debug_phases = 0; o->debug_bits = 0; o->split = 1;
-    o->corner = 0; o->allow_sleep = 0; o->bus_max = 0; o->sleep_latency = 0; o->duty_active_ms = 0; o->duty_period_ms = 0;
+    o->corner = 0; o->allow_sleep = 0; o->bus_max = 0; o->sleep_latency = 0; o->duty_active_ms = 0; o->duty_period_ms = 0; o->vtcm_bytes = 0;
 }
 
 // The engine's power vote: mode 1 | corner << 4 | sleep << 8 | bus at MAX << 9
@@ -152,7 +153,7 @@ static unsigned char *read_params(const char *path, long *len, int *err_no) {
 static uint32_t u32_at(const unsigned char *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 
 static int open_frame(const lsfg_npu_rpc *p, lsfg_npu_engine **out, int flow_w, int flow_h, const char *params_path, const lsfg_npu_engine_options *opt,
-                      int (*gate)(void *ctx, int at), void *ctx, char *err, size_t errlen) {
+                      int (*gate)(void *ctx, int at), void *ctx, int *pipeline_rc, char *err, size_t errlen) {
     // every mip level must hold at least one pixel; the deepest sleep vote loses the pipeline's history between calls
     if (opt && opt->sleep_latency == 2) {
         say(err, errlen, "sleep_latency 2 (65535 us) loses the frame engine's VTCM history between calls: refused (%d)", 2);
@@ -231,6 +232,7 @@ static int open_frame(const lsfg_npu_rpc *p, lsfg_npu_engine **out, int flow_w, 
     cfg[TFE_CFG_THREADS] = o.threads < 1 ? 1 : o.threads > 8 ? 8 : o.threads;
     t->threads = cfg[TFE_CFG_THREADS];
     cfg[TFE_CFG_HOLD_HVX] = o.hold_hvx;
+    cfg[TFE_CFG_VTCM_BYTES] = o.vtcm_bytes > 0 ? o.vtcm_bytes : 0;
     cfg[TFE_CFG_POWER] = lsfg_npu_engine_power_bits_opt(&o);
     cfg[TFE_CFG_VTCM_PER_RUN] = 0;   // the per-frame pipeline holds its VTCM from open to close
     cfg[TFE_CFG_OUT_F16] = o.out_f16 ? 1 : 0;
@@ -238,8 +240,16 @@ static int open_frame(const lsfg_npu_rpc *p, lsfg_npu_engine **out, int flow_w, 
     int64_t info[12];
     memset(info, 0, sizeof info);
     rc = lsfg_npu_thorflow_eopen(p, t->h, cfg, TFE_CFG_N, blob, (int)n, info, 12);
+    if (pipeline_rc) *pipeline_rc = rc;
     free(blob);
-    if (rc) { say(err, errlen, "engine open failed (0x%x): parameter file and library disagree?", rc); lsfg_npu_engine_close(t); return rc; }
+    if (rc) {
+        if (rc == 0x7f04) say(err, errlen, "engine open failed (0x%x): could not acquire VTCM", rc);
+        else if (rc == 0x7f02) say(err, errlen, "engine open failed (0x%x): flow size does not fit in available VTCM/memory", rc);
+        else say(err, errlen, "engine open failed (0x%x): parameter file and library disagree?", rc);
+        lsfg_npu_engine_close(t);
+        return rc;
+    }
+    t->vtcm_bytes = info[8] > 0 ? (uint32_t)info[8] : 0;
     *out = t;
     return 0;
 }
@@ -249,15 +259,15 @@ int lsfg_npu_engine_open_frame(const lsfg_npu_rpc *p, lsfg_npu_engine **out, int
     if (!out) return LSFG_NPU_AEE_EBADPARM;
     *out = NULL;
     if (!p || !params_path) return LSFG_NPU_AEE_EBADPARM;
-    return open_frame(p, out, flow_w, flow_h, params_path, opt, NULL, NULL, err, errlen);
+    return open_frame(p, out, flow_w, flow_h, params_path, opt, NULL, NULL, NULL, err, errlen);
 }
 int lsfg_npu_engine_open_frame_gated(const lsfg_npu_rpc *p, lsfg_npu_engine **out, int flow_w, int flow_h, const char *params_path,
-                                     const lsfg_npu_engine_options *opt, int (*gate)(void *ctx, int at), void *ctx, char *err,
-                                     size_t errlen) {
+                                     const lsfg_npu_engine_options *opt, int (*gate)(void *ctx, int at), void *ctx,
+                                     int *pipeline_rc, char *err, size_t errlen) {
     if (!out) return LSFG_NPU_AEE_EBADPARM;
     *out = NULL;
     if (!p || !params_path) return LSFG_NPU_AEE_EBADPARM;
-    return open_frame(p, out, flow_w, flow_h, params_path, opt, gate, ctx, err, errlen);
+    return open_frame(p, out, flow_w, flow_h, params_path, opt, gate, ctx, pipeline_rc, err, errlen);
 }
 
 // [lo, hi) grown to hold [b, b + n)
@@ -525,6 +535,8 @@ int lsfg_npu_engine_supports_fd(const lsfg_npu_engine *f) {
 }
 
 int lsfg_npu_engine_threads(const lsfg_npu_engine *f) { return f ? f->threads : 0; }
+
+uint32_t lsfg_npu_engine_vtcm_bytes(const lsfg_npu_engine *f) { return f ? f->vtcm_bytes : 0; }
 
 int lsfg_npu_engine_close(lsfg_npu_engine *f) {
     if (!f) return 0;

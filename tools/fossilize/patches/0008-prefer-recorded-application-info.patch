@@ -1,0 +1,160 @@
+diff --git a/cli/fossilize_replay.cpp b/cli/fossilize_replay.cpp
+index cdb0255..fca7971 100644
+--- a/cli/fossilize_replay.cpp
++++ b/cli/fossilize_replay.cpp
+@@ -2025,26 +2025,59 @@ struct ThreadedReplayer : StateCreatorInterface
+ 		return true;
+ 	}
+ 
++	struct Application
++	{
++		const VkApplicationInfo *app = nullptr;
++		const VkPhysicalDeviceFeatures2 *features = nullptr;
++
++		uint32_t version() const
++		{
++			if (!app || VK_API_VERSION_VARIANT(app->apiVersion) != 0)
++				return 0;
++			return VK_MAKE_VERSION(VK_VERSION_MAJOR(app->apiVersion), VK_VERSION_MINOR(app->apiVersion), 0);
++		}
++	};
++
++	Application original, recorded;
++	bool have_original = false;
++	bool reading_recording = false;
++
+ 	void set_application_info(Hash, const VkApplicationInfo *app, const VkPhysicalDeviceFeatures2 *features) override
+ 	{
+-		// TODO: Could use this to create multiple VkDevices for replay as necessary if app changes.
+ 		if (get_per_thread_data().expected_tag != RESOURCE_APPLICATION_INFO)
+ 			return;
+ 
+-		if (!device_was_init)
++		// StateReplayer keeps both structures alive through device creation.
++		if (!have_original)
++		{
++			original = { app, features };
++			have_original = true;
++		}
++		if (reading_recording)
++			recorded = { app, features };
++	}
++
++	void init_replay_device()
++	{
++		if (!device)
+ 		{
+ 			// From this point on, we expect forward progress in finite time.
+ 			// If the Vulkan driver is unstable and deadlocks, we'll be able to detect it and kill the process.
+ 			begin_heartbeat();
+ 
+-			// Now we can init the device with correct app info.
+-			device_was_init = true;
+-			device.reset(new VulkanDevice);
+-			device_opts.application_info = app;
+-			device_opts.features = features;
+ 			device_opts.want_pipeline_stats = opts.pipeline_stats;
+ 			auto start_device = chrono::steady_clock::now();
+-			if (!device->init_device(device_opts))
++			auto create = [&](const Application &application) {
++				device.reset(new VulkanDevice);
++				device_opts.application_info = application.app;
++				device_opts.features = application.features;
++				return device->init_device(device_opts);
++			};
++
++			// The recording knows the game's features. One from another GPU may need an API this driver lacks.
++			const bool prefer = original.version() != 0 && recorded.version() >= original.version();
++			const bool preferred = prefer && create(recorded);
++			if (!preferred && !create(original))
+ 			{
+ 				LOGE("Failed to create Vulkan device, bailing ...\n");
+ 				exit(EXIT_FAILURE);
+@@ -2189,7 +2222,7 @@ struct ThreadedReplayer : StateCreatorInterface
+ 			long time_ms = chrono::duration_cast<chrono::milliseconds>(end_device - start_device).count();
+ 			LOGI("Creating Vulkan device took: %ld ms\n", time_ms);
+ 
+-			if (app)
++			if (auto *app = device_opts.application_info)
+ 			{
+ 				LOGI("Replaying for application:\n");
+ 				LOGI("  apiVersion: %u.%u.%u\n",
+@@ -3591,7 +3624,6 @@ struct ThreadedReplayer : StateCreatorInterface
+ 	bool shutting_down = false;
+ 
+ 	unique_ptr<VulkanDevice> device;
+-	bool device_was_init = false;
+ 	VulkanDevice::Options device_opts;
+ 
+ 	// Crash recovery.
+@@ -4293,6 +4325,40 @@ static void populate_blob_hash_set(std::unordered_set<Hash> &hashes, ResourceTag
+ 		hashes.insert(h);
+ }
+ 
++// Steam's download can contain unrelated profiles whose hashes sort before the game's recording.
++static bool recorded_application(DatabaseInterface &resolver, const vector<const char *> &databases, Hash &selected)
++{
++	if (!resolver.has_sub_databases())
++		return false;
++
++	bool found = false;
++	for (size_t i = 0; i < databases.size(); i++)
++	{
++		const char *prefix = "steamapprun_pipeline_cache.";
++		if (Path::basename(databases[i]).find(prefix) != 0 &&
++		    Path::basename(Path::basedir(databases[i])).find(prefix) != 0)
++			continue;
++
++		// Concurrent databases reserve index zero for the optional base path.
++		auto *db = resolver.get_sub_database(unsigned(i + 1));
++		size_t count = 0;
++		if (!db || !db->get_hash_list_for_resource_tag(RESOURCE_APPLICATION_INFO, &count, nullptr))
++			return false;
++		if (count == 0)
++			continue;
++
++		Hash hash;
++		if (count != 1 || !db->get_hash_list_for_resource_tag(RESOURCE_APPLICATION_INFO, &count, &hash))
++			return false;
++		if (found && selected != hash)
++			return false;
++		selected = hash;
++		found = true;
++	}
++
++	return found;
++}
++
+ static int run_normal_process(ThreadedReplayer &replayer, const vector<const char *> &databases,
+                               const char *whitelist, uint32_t whitelist_mask,
+                               intptr_t metadata_handle)
+@@ -4425,6 +4491,10 @@ static int run_normal_process(ThreadedReplayer &replayer, const vector<const cha
+ 			return EXIT_FAILURE;
+ 		}
+ 
++		Hash recording = 0;
++		bool have_recording = tag == RESOURCE_APPLICATION_INFO && resource_hashes.size() > 1 &&
++		                      recorded_application(*resolver, databases, recording);
++
+ 		auto &per_thread_data = replayer.get_per_thread_data();
+ 		per_thread_data.expected_tag = tag;
+ 
+@@ -4451,16 +4521,13 @@ static int run_normal_process(ThreadedReplayer &replayer, const vector<const cha
+ 				return EXIT_FAILURE;
+ 			}
+ 
++			replayer.reading_recording = have_recording && hash == recording;
+ 			if (!state_replayer.parse(replayer, resolver.get(), state_json.data(), state_json.size()))
+ 				LOGW("Did not replay blob (tag: %s, hash: %016" PRIx64 "). See previous logs for context.\n", tag_names[tag], hash);
+ 		}
+ 
+ 		if (tag == RESOURCE_APPLICATION_INFO)
+-		{
+-			// Just in case there was no application info in the database, we provide a dummy info,
+-			// this makes sure the VkDevice is created.
+-			replayer.set_application_info(0, nullptr, nullptr);
+-		}
++			replayer.init_replay_device();
+ 
+ 		LOGI("Total binary size for %s: %" PRIu64 " (%" PRIu64 " compressed)\n", tag_names[tag],
+ 		     uint64_t(tag_total_size),
