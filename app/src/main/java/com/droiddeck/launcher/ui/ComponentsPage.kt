@@ -175,6 +175,7 @@ fun ComponentsPage(
     onViewProton: (String) -> Unit,
     fex: FexBuildsState = FexBuildsState(),
     fexActions: FexBuildsActions = FexBuildsActions(),
+    onUpscaler: (Library.SteamGame) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
@@ -183,7 +184,7 @@ fun ComponentsPage(
     val density = LocalDensity.current
     val inputMode = LocalInputModeManager.current
     val openComp = (if (comp == "fex") FEX_TAB else comp).takeIf { it in COMPONENT_LINES }
-    BackHandler(onBack = onBack)
+    BackHandler(enabled = !LocalRailPage.current, onBack = onBack)
     var scopeMenu by remember { mutableStateOf(false) }
     var selectedGameKey by remember(initialGameKey) { mutableStateOf(initialGameKey) }
     var fexMenu by remember { mutableStateOf(false) }
@@ -465,9 +466,11 @@ fun ComponentsPage(
 
     val checked = if (catalogAt > 0) DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(catalogAt * 1000)) else stringResource(R.string.comp_never)
     val firstRow = remember { FocusRequester() }
-    LaunchedEffect(requestInitialFocus) {
+    LaunchedEffect(requestInitialFocus, ComponentsEntry.asks) {
         if (!requestInitialFocus || selectedGame != null || inputMode.inputMode != InputMode.Keyboard) return@LaunchedEffect
+        val returns = ComponentsEntry.returns
         delay(Motion.ms(200).toLong())
+        if (ComponentsEntry.returns != returns) return@LaunchedEffect
         focusSoon { tabFocus.getValue(tab) }
     }
     var pageFocused by remember { mutableStateOf(false) }
@@ -1045,6 +1048,7 @@ fun ComponentsPage(
                 onComponent = ::setGameComponent,
                 onEnvironment = { environmentEditor = true },
                 onWinComponents = { winComponentsOpen = false },
+                onUpscaler = { onUpscaler(g) },
                 onReset = {
                     ask(
                         ctx.getString(R.string.comp_game_reset_title, g.name),
@@ -1322,11 +1326,14 @@ private fun GameComponentOverrides(
     onComponent: (String, String?) -> Unit,
     onEnvironment: () -> Unit,
     onWinComponents: () -> Unit,
+    onUpscaler: () -> Unit,
     onReset: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val override = config?.let { GameEnvironment.gameFexPreset(it, game.profileKey) }
+    val upscale = config?.let { com.droiddeck.launcher.core.GameUpscaler.choice(it, game.profileKey) }
+    val npuHere = remember(game.profileKey) { com.droiddeck.launcher.session.UpscaleComponent.npuArch() != null }
     val proton = protons.firstOrNull { it.id == protonId }
     val effectiveProton = if (protonChoice == null) generalProton else proton
     val picks = remember(game.profileKey, winComponentsRevision) { WinComponents.picks(context, game.profileKey) }
@@ -1420,6 +1427,13 @@ private fun GameComponentOverrides(
                 onPick = onComponent,
                 onRuntimeOptions = onEnvironment,
             )
+            if (game.library != Library.EPIC_LAUNCHER) SettingsRow(
+                stringResource(R.string.game_upscaler_engine),
+                upscale?.let { upscaleEngineLabel(com.droiddeck.launcher.core.GameUpscaler.effectiveEngine(it.engine, npuHere)) }
+                    ?: stringResource(R.string.game_upscaler_off),
+            ) {
+                SecondaryButton(stringResource(R.string.game_env_edit), enabled = !busy, onClick = onUpscaler)
+            }
             SettingsRow(
                 stringResource(R.string.game_env_title),
                 stringResource(R.string.comp_game_environment_other_hint),
@@ -1849,4 +1863,9 @@ private fun gpuCardValue(gpu: GpuDriversState, auto: String): String {
             ?: if (gpu.display.name == gpu.runtime.name) gpu.display.name else stringResource(R.string.gpu_summary_mix, gpu.display.name, gpu.runtime.name)
     }
     return if (gpu.display.pending) stringResource(R.string.gpu_summary_restart, value) else value
+}
+
+internal object ComponentsEntry {
+    var asks by androidx.compose.runtime.mutableIntStateOf(0)
+    var returns = 0
 }

@@ -182,6 +182,7 @@ libxcb-res0
 libxcb-shm0
 libxcb-xfixes0
 libxcb-xinput0
+libxcb-xkb1
 libxcb1
 libxcomposite1
 libxcursor1
@@ -191,6 +192,7 @@ libxext6
 libxfixes3
 libxi6
 libxinerama1
+libxkbcommon-x11-0
 libxkbcommon0
 libxml2-16
 libxmu6

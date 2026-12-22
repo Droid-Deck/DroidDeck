@@ -253,6 +253,8 @@ object DualScreenPanel {
 
     fun opensOutside(own: String, target: String?): Boolean = target != null && target != own
 
+    fun outsideLaunchDisplay(own: Int): Int? = own.takeIf { shownOn >= 0 && shownOn != it }
+
     fun ownerPaused(task: Int, paused: Boolean) {
         if (ownerTask == task) ownerPaused = paused
     }
@@ -306,6 +308,7 @@ class DualScreenActivity : ComponentActivity() {
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        window.decorView.defaultFocusHighlightEnabled = false
         applyImmersiveMode()
         setContent {
             val model = DualScreenPanel.model

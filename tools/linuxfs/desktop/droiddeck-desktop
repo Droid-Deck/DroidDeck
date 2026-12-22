@@ -29,6 +29,11 @@ find "$XDG_RUNTIME_DIR" -mindepth 1 -maxdepth 1 ! -name 'wayland-0*' ! -name 'ke
 chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null
 mkdir -p /tmp/.X11-unix /tmp/.ICE-unix && chmod 1777 /tmp/.X11-unix /tmp/.ICE-unix 2>/dev/null
 export DD_DESKTOP=1
+unset DD_MALI_RENDER_STANDIN
+if [ -r /usr/local/bin/droiddeck-chromium-desktop ] &&
+   source /usr/local/bin/droiddeck-chromium-desktop && dd_mali_render_standin /dev; then
+  export DD_MALI_RENDER_STANDIN=1
+fi
 sh /usr/local/bin/droiddeck-diversion-stub /usr/bin/pkexec /usr/local/bin/pkexec migrate
 sh /usr/local/bin/droiddeck-diversion-stub /usr/lib/snapd/snap-confine /usr/local/bin/droiddeck-snap-confine migrate
 ln -sf /usr/local/bin/droiddeck-steam-launch /usr/local/bin/steamdeck-steam 2>/dev/null
@@ -179,6 +184,17 @@ fi
 # keeps PackageKit running as root), GeoClue's demo agent (nothing asks for a location) and the
 # global-menu proxy (the panel has no global menu).
 mkdir -p "$HOME/.config/autostart"
+if [ -n "${DDNATV_ROOT:-}" ]; then
+  mkdir -p /etc/xdg/autostart
+  cat > /etc/xdg/autostart/droiddeck-electron-compat.desktop <<'ENTRY'
+[Desktop Entry]
+Type=Application
+Name=DroidDeck Electron compatibility
+Exec=/usr/local/bin/droiddeck-electron-compat watch
+OnlyShowIn=KDE;
+NoDisplay=true
+ENTRY
+fi
 for entry in org.kde.discover.notifier geoclue-demo-agent gmenudbusmenuproxy; do
   [ -e "$HOME/.config/autostart/$entry.desktop" ] ||
     printf '[Desktop Entry]\nType=Application\nName=%s\nHidden=true\n' "$entry" > "$HOME/.config/autostart/$entry.desktop"
@@ -229,9 +245,39 @@ if [ "$(cat /usr/share/droiddeck/kwin-compositor 2>/dev/null)" = opengl ]; then
     done
   fi
   mkdir -p /run/droiddeck/kwin
-  printf '#!/bin/sh\nGALLIUM_THREAD=0 exec /usr/bin/kwin_wayland "$@"\n' > /run/droiddeck/kwin/kwin_wayland
+  if /usr/local/bin/droiddeck-xwayland-redraw; then
+    export VK_DRIVER_FILES="$DD_VKBRIDGE_FALLBACK_ICD" VK_ICD_FILENAMES="$DD_VKBRIDGE_FALLBACK_ICD"
+    export DD_VKBRIDGE=0 DD_OPEN_DRIVER=1
+    unset VKBRIDGE_SOCKET
+    cat > /run/droiddeck/kwin/kwin_wayland <<'KWIN'
+#!/bin/sh
+export XDG_CONFIG_DIRS="$XDG_RUNTIME_DIR/droiddeck-xwayland-redraw:${XDG_CONFIG_DIRS:-/etc/xdg}"
+export PATH="/usr/local/libexec/droiddeck-kwin:$PATH" DD_XWAYLAND_PANVK_ROUTE=1
+GALLIUM_THREAD=0 exec /usr/local/bin/droiddeck-kwin-mesa /usr/bin/kwin_wayland "$@"
+KWIN
+    echo "== droiddeck-desktop: KWin uses MaliBridge; Xwayland and desktop applications use PanVK."
+  else
+    if [ "${DD_XWAYLAND_REDRAW:-}" = on ]; then
+      echo "== droiddeck-desktop: Xwayland redraw fix unavailable for this driver, render node or Ubuntu package version."
+    fi
+    kwin_loader_env=
+    if [ "${DD_VKBRIDGE:-0}" = 1 ] && [ -r "${DD_VKBRIDGE_FALLBACK_ICD:-}" ] &&
+       /usr/local/bin/droiddeck-kwin-vulkan; then
+      export VK_DRIVER_FILES="$DD_VKBRIDGE_FALLBACK_ICD" VK_ICD_FILENAMES="$DD_VKBRIDGE_FALLBACK_ICD"
+      export DD_VKBRIDGE=0 DD_OPEN_DRIVER=1
+      unset VKBRIDGE_SOCKET
+      kwin_loader_env='export XDG_CONFIG_DIRS="$XDG_RUNTIME_DIR/droiddeck-kwin-vulkan:${XDG_CONFIG_DIRS:-/etc/xdg}"'
+      echo "== droiddeck-desktop: KWin uses MaliBridge; desktop applications use PanVK ($VK_DRIVER_FILES)"
+    fi
+    printf '#!/bin/sh\n%s\nGALLIUM_THREAD=0 exec /usr/bin/kwin_wayland "$@"\n' "$kwin_loader_env" > /run/droiddeck/kwin/kwin_wayland
+  fi
   chmod 755 /run/droiddeck/kwin/kwin_wayland
   export PATH=/run/droiddeck/kwin:$PATH
+  # On the Redmi K Pad, Wayland Firefox loses glyphs with PanVK behind zink.
+  if [[ ${DD_DEVICE_NAME:-} == 25079RPDCC && ${DD_MALI_RENDER_STANDIN:-} == 1 &&
+        ${DD_OPEN_DRIVER:-} == 1 && ! -v MOZ_ACCELERATED ]]; then
+    export MOZ_ACCELERATED=0
+  fi
 fi
 # Plasma uses the rootfs libpipewire; the bundle's module and plugin paths leave it without a shell.
 if ! /usr/local/bin/droiddeck-pipewire start; then
@@ -246,7 +292,7 @@ if [ "${DD_DESKTOP_USER:-}" = 1 ] && [ -n "${DDNATV_ROOT:-}" ]; then
   as_user=/usr/local/bin/droiddeck-user
   echo "== droiddeck-desktop: Plasma runs as an ordinary user"
 fi
-$as_user dbus-run-session -- startplasma-wayland
+$as_user droiddeck-session-bus -- startplasma-wayland
 rc=$?
 /usr/local/bin/droiddeck-pipewire stop
 echo "== droiddeck-desktop: Plasma ended ($rc)"

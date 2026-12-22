@@ -131,6 +131,12 @@ pub fn fetch(op: &str, request: &str) -> Option<Vec<u8>> {
             build_info::download_manifest(&info, &cdns, &|_: &str| {})
         }
         "cloud.read" => savesync::read(str_of(&req, "url")).ok(),
+        "launch.ownershipToken" => launch::ownership_token(
+            str_of(&req, "accessToken"),
+            str_of(&req, "accountId"),
+            str_of(&req, "namespace"),
+            str_of(&req, "catalogItemId"),
+        ),
         _ => None,
     }
 }
