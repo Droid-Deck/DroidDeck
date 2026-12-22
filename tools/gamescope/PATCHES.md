@@ -598,7 +598,10 @@ session every window has its own ID as app ID, so the rule applies to all of the
 screen has its new size, which brings a window centred past the top edge back to the origin. A desktop window that fills
 the screen is not resized either until then, or it would be cut back to the old size. The screen goes back to its own
 size for a window that fits, and for another window that may not grow it. It stays for the window it grew for, so moving
-that window off the origin does not make the screen flap. `tests/screen-fit.cpp` covers the sizes and these steps.
+that window off the origin does not make the screen flap. A request in flight counts as the current size, so focus that
+moves on before the screen has followed asks for the right size again. The wait ends when the screen reports the size
+asked for, or after a second with the size it really has; a size the screen refused is not asked for again until the
+screen changes or another size is needed. `tests/screen-fit.cpp` covers the sizes and these steps.
 
 ## 0154 The drawn cursor follows windows away from the screen origin
 
