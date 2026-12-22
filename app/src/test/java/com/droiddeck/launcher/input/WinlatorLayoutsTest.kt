@@ -33,6 +33,42 @@ class WinlatorLayoutsTest {
         assertFalse(WinlatorLayouts.isIcp("not json"))
     }
 
+    @Test fun tinyCircleScaleKeepsACircleOnScreen() {
+        val raw = """{"elements":[{"type":"BUTTON","shape":"CIRCLE","bindings":["KEY_A"],"scale":1e-43,"x":0.5,"y":0.5}]}"""
+        val (layout, _) = WinlatorLayouts.import(raw, "x", InputLayoutScreen.MAIN, 2400, 1080, id = "l", bindingsId = "b")!!
+        val e = layout.elements.single()
+        assertEquals(e.width * 2400, e.height * 1080, 1f)
+    }
+
+    @Test fun subnormalCircleScalesKeepACircleOnScreen() {
+        listOf("1e-310", "1e-320").forEach { scale ->
+            val raw = """{"elements":[{"type":"BUTTON","shape":"CIRCLE","bindings":["KEY_A"],"scale":$scale,"x":0.5,"y":0.5}]}"""
+            val (layout, _) = WinlatorLayouts.import(raw, "x", InputLayoutScreen.MAIN, 2400, 1080, id = "l", bindingsId = "b")!!
+            val e = layout.elements.single()
+            assertTrue(e.width < .5f && e.height < .5f)
+            assertEquals(e.width * 2400, e.height * 1080, 1f)
+        }
+    }
+
+    @Test fun hugeScalesAndAspectsStillGiveFiniteGeometry() {
+        val raw = """{"elements":[{"type":"BUTTON","shape":"RECT","bindings":["KEY_A"],"scale":1e38,"aspect":1e38,"x":0.5,"y":0.5},
+            {"type":"BUTTON","shape":"RECT","bindings":["KEY_B"],"scale":1,"x":0.2,"y":0.2}]}"""
+        val (layout, _) = WinlatorLayouts.import(raw, "x", InputLayoutScreen.MAIN, 2400, 1080, id = "l", bindingsId = "b")!!
+        assertEquals(2, layout.elements.size)
+        layout.elements.forEach { assertTrue(it.width.isFinite() && it.height.isFinite() && it.x.isFinite() && it.y.isFinite()) }
+    }
+
+    @Test fun oversizedControlsShrinkUniformlyAndFittingWideAspectsStay() {
+        val raw = """{"elements":[{"type":"BUTTON","shape":"RECT","bindings":["KEY_A"],"scale":13,"x":0.5,"y":0.5},
+            {"type":"BUTTON","shape":"RECT","bindings":["KEY_B"],"scale":0.1,"aspect":40,"x":0.5,"y":0.5}]}"""
+        val (layout, _) = WinlatorLayouts.import(raw, "x", InputLayoutScreen.MAIN, 2400, 1080, id = "l", bindingsId = "b")!!
+        val big = layout.elements[0]
+        assertEquals(1f, big.height, .001f)
+        assertEquals(2f, big.width * 2400f / (big.height * 1080f), .01f)
+        val wide = layout.elements[1]
+        assertEquals(40f, wide.width * 2400f / (wide.height * 1080f), .5f)
+    }
+
     @Test fun aLayoutImportedInPortraitMatchesTheLandscapeImport() {
         val landscape = WinlatorLayouts.import(profile, "x", InputLayoutScreen.MAIN, 2400, 1080, id = "l", bindingsId = "b")!!
         val portrait = WinlatorLayouts.import(profile, "x", InputLayoutScreen.MAIN, 1080, 2400, id = "l", bindingsId = "b")!!
@@ -200,6 +236,15 @@ class WinlatorLayoutsTest {
         val raw = """{"cursorSpeed":1,"elements":[{"type":"TRACKPAD","shape":"CIRCLE","bindings":["KEY_W","KEY_D","KEY_S","KEY_A"],"scale":1,"x":0.5,"y":0.5}]}"""
         val (layout, bindings) = WinlatorLayouts.import(raw, "x", InputLayoutScreen.MAIN, 1920, 1080)!!
         assertEquals(InputAction.Directions(17, 32, 31, 30), bindings.elements[layout.elements.single().id])
+    }
+
+    @Test fun tinyControlsKeepTheirProportionsAtTheMinimumSize() {
+        val raw = """{"cursorSpeed":1,"elements":[{"type":"BUTTON","shape":"CIRCLE","bindings":["KEY_A"],"scale":0.02,"x":0.5,"y":0.5},{"type":"BUTTON","shape":"RECT","aspect":10,"bindings":["KEY_A"],"scale":0.01,"x":0.5,"y":0.5}]}"""
+        val (layout, _) = WinlatorLayouts.import(raw, "x", InputLayoutScreen.MAIN, 2400, 1080)!!
+        val (circle, bar) = layout.elements
+        assertEquals(circle.width * 2400, circle.height * 1080, 0.01f)
+        assertTrue(circle.width >= .03f && circle.height >= .03f)
+        assertEquals(10f, bar.width * 2400 / (bar.height * 1080), 0.5f)
     }
 
     @Test fun rejectsAFileWithNothingToPlace() {
