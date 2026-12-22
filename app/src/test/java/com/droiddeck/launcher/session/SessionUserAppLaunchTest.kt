@@ -48,7 +48,7 @@ class SessionUserAppLaunchTest {
         SessionService.start(context, SessionService.MODE_RUN, "/bin/true", userAppLaunch = "one")
         val start = shadowOf(context).nextStartedService
         val service = Robolectric.buildService(SessionService::class.java).get()
-        maintenance.run(null) {
+        val maintained = maintenance.run(null) {
             service.onStartCommand(start, 0, 1)
             assertNotNull(shadowOf(service).lastForegroundNotification)
             assertFalse(SessionState.running)
@@ -56,6 +56,7 @@ class SessionUserAppLaunchTest {
             meanwhile(service)
             null
         }
+        assertTrue(maintained)
         waiters().forEach { it.join(10_000) }
         return service
     }
@@ -111,6 +112,8 @@ class SessionUserAppLaunchTest {
             it.onStartCommand(Intent(context, SessionService::class.java).setAction(SessionService.ACTION_STOP), 0, 2)
             assertFalse(SessionState.stopRequested)
             assertEquals(SessionPhase.PREPARING, SessionState.phase)
+            // by the number of the last request: one that is on its way keeps the service
+            assertEquals(2, shadowOf(it).stopSelfId)
         }
         shadowOf(Looper.getMainLooper()).idle()
         assertFalse(SessionState.running)

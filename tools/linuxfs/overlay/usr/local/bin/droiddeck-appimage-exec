@@ -6,6 +6,13 @@ image=${1:?usage: droiddeck-appimage-exec <AppImage> [args...]}
 shift
 # execve() and posix_spawn() take a bare name from the current folder; "exec" here would look along PATH
 case $image in */*) ;; *) image=./$image ;; esac
+imports=/opt/appimages/user
+unset DD_APPIMAGE_INSTANCE
+# before the image is compared below: it is of the import that has this one, whatever is given the folder later
+case $(realpath -- "$image" 2>/dev/null) in
+  "$imports"/*/image.AppImage) instance=$(realpath -- "$image") && instance=$(cat -- "${instance%/*}/.instance" 2>/dev/null) ;;
+  *) instance= ;;
+esac
 # the preload looked at another file, replaced since: it looks at this one now. Once: some storage numbers a file anew each time
 if [ -n "$seen" ] && [ "${DD_APPIMAGE_AGAIN:-}" != "$image" ] && [ "$(stat -Lc %d:%i -- "$image" 2>/dev/null)" != "$seen" ]; then
   export DD_APPIMAGE_AGAIN=$image
@@ -14,13 +21,15 @@ fi
 unset DD_APPIMAGE_AGAIN
 export APPIMAGE_EXTRACT_AND_RUN=1
 unset DD_APPIMAGE_EXEC
-imports=/opt/appimages/user
 case $(realpath -- "$image" 2>/dev/null) in
   "$imports"/*/image.AppImage)
     entry=$(realpath -- "$image") && entry=${entry%/image.AppImage}
     # .app.new: the folder of an import from before versions is being given a name of its own (droiddeck-appimage-run)
     # .removed: it refuses to start one that was removed, whose image stays while a session may need it
-    [ "${entry%/*}" = "$imports" ] && { [ -d "$entry/app" ] || [ -d "$entry/.app.new/" ] || [ -d "$entry/app" ] || [ -e "$entry/.removed" ] || [ -L "$entry/.removed" ]; } && exec /usr/local/bin/droiddeck-appimage-run "$entry" "$@"
+    [ "${entry%/*}" = "$imports" ] && { [ -d "$entry/app" ] || [ -d "$entry/.app.new/" ] || [ -d "$entry/app" ] || [ -e "$entry/.removed" ] || [ -L "$entry/.removed" ]; } && {
+      [ -z "$instance" ] || export DD_APPIMAGE_INSTANCE=$instance
+      exec /usr/local/bin/droiddeck-appimage-run "$entry" "$@"
+    }
     ;;
 esac
 # on storage mounted noexec, -x fails whatever the mode
