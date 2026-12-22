@@ -84,14 +84,14 @@ dd_light() {
   done
   IFS=$old_ifs
   if [ -n "$kept" ]; then export LD_PRELOAD="$kept"; else unset LD_PRELOAD; fi
-  [ -z "${LD_LIBRARY_PATH:-}" ] || export DD_FULL_LIBRARY_PATH="$LD_LIBRARY_PATH"
+  [ -z "${LD_LIBRARY_PATH+set}" ] || export DD_FULL_LIBRARY_PATH="$LD_LIBRARY_PATH"
   unset LD_LIBRARY_PATH
 }
 
 dd_full() {
   [ -n "${DD_FULL_PRELOAD:-}" ] || return 0
   export LD_PRELOAD="$DD_FULL_PRELOAD"
-  [ -z "${DD_FULL_LIBRARY_PATH:-}" ] || export LD_LIBRARY_PATH="$DD_FULL_LIBRARY_PATH"
+  [ -z "${DD_FULL_LIBRARY_PATH+set}" ] || export LD_LIBRARY_PATH="$DD_FULL_LIBRARY_PATH"
   unset DD_FULL_PRELOAD DD_FULL_LIBRARY_PATH
 }
 """

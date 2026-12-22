@@ -96,6 +96,16 @@ class GameEnvTest(unittest.TestCase):
     def test_a_launch_that_was_never_light_keeps_its_environment(self):
         self.assertEqual(GAME_ENV["full_env"]({"LD_PRELOAD": "a", "X": "1"}), {"LD_PRELOAD": "a", "X": "1"})
 
+    @unittest.skipIf(os.name == "nt", "runs bash")
+    def test_an_empty_library_path_stays_empty_and_a_missing_one_missing(self):
+        script = COMPAT["DD_LIGHT_SETUP"] + 'dd_light; printf "%s," "${DD_FULL_LIBRARY_PATH-none}"; dd_full; printf %s "${LD_LIBRARY_PATH-none}"'
+        for given, said in (({}, "none,none"), ({"LD_LIBRARY_PATH": ""}, ",")):
+            out = subprocess.run(["bash", "-c", script], text=True, env={"PATH": os.defpath, "LD_PRELOAD": PRELOAD, **given},
+                                 capture_output=True, check=True)
+            self.assertEqual(out.stdout, said)
+        with mock.patch.dict(os.environ, {}):
+            self.assertEqual(GAME_ENV["full_env"]({"DD_FULL_LIBRARY_PATH": ""}), {"LD_LIBRARY_PATH": ""})
+
 
 class SeenMachinesTest(unittest.TestCase):
     def test_a_library_is_read_again_only_after_it_changed(self):
@@ -157,6 +167,17 @@ class UpscalerScanTest(unittest.TestCase):
                     break
                 subprocess.run(["sleep", "0.02"], check=True)
             self.assertEqual((run / "game").read_text(), "app=400\nfiles=nvngx_dlss.dll\nupscaler=0\nxess=0\n")
+
+    def test_a_scan_that_ends_after_the_next_launch_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            record = GAME_ENV["upscale_scan_record"]
+            game = Path(tmp) / "game"
+            (Path(tmp) / "launch").write_text("first")
+            record("400", ["a.dll"], False, run=tmp, launch="first")
+            self.assertIn("app=400", game.read_text())
+            record("620", ["b.dll"], True, run=tmp)
+            record("400", ["a.dll"], False, run=tmp, launch="first")
+            self.assertIn("app=620", game.read_text())
 
     def test_every_folder_is_looked_at_once(self):
         with tempfile.TemporaryDirectory() as tmp:

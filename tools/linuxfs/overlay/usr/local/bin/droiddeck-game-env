@@ -1909,39 +1909,54 @@ def upscale_scan(exe):
     return sorted(found)
 
 
-def upscale_scan_record(app_id, files, on, run=None, xess=False):
+def upscale_scan_record(app_id, files, on, run=None, xess=False, launch=None):
     """UPSCALE_RUN/game for the app's in-game menu: which game, the upscaler DLLs it has, whether it runs with it and
-    whether Intel's XeSS runtime is in the system32 of the prefix it started from."""
+    whether Intel's XeSS runtime is in the system32 of the prefix it started from. With launch, only while that is
+    still the latest launch."""
     if not app_id:
         return
     run = run or UPSCALE_RUN
     try:
         os.makedirs(run, exist_ok=True)
-        staged = os.path.join(run, "game.%d" % os.getpid())
-        with open(staged, "w") as f:
-            f.write("app=%s\nfiles=%s\nupscaler=%d\nxess=%d\n" % (app_id, ",".join(files), 1 if on else 0, 1 if xess else 0))
-        os.replace(staged, os.path.join(run, "game"))
+        with open(os.path.join(run, "launch"), "a+") as latest:
+            fcntl.flock(latest, fcntl.LOCK_EX)
+            latest.seek(0)
+            if launch is None:
+                latest.truncate()
+            elif latest.read() != launch:
+                return
+            staged = os.path.join(run, "game.%d" % os.getpid())
+            with open(staged, "w") as f:
+                f.write("app=%s\nfiles=%s\nupscaler=%d\nxess=%d\n" % (app_id, ",".join(files), 1 if on else 0, 1 if xess else 0))
+            os.replace(staged, os.path.join(run, "game"))
     except OSError:
         pass
 
 
 def upscale_scan_later(app_id, exe):
     """The scan for the in-game menu alone, in a process of its own: it can take a second and the launch needs none of it."""
+    launch = os.urandom(8).hex()
     try:
-        os.unlink(os.path.join(UPSCALE_RUN, "game"))
+        os.makedirs(UPSCALE_RUN, exist_ok=True)
+        with open(os.path.join(UPSCALE_RUN, "launch"), "a+") as latest:
+            fcntl.flock(latest, fcntl.LOCK_EX)
+            latest.truncate(0)
+            latest.write(launch)
+            latest.flush()
+            os.unlink(os.path.join(UPSCALE_RUN, "game"))
     except OSError:
         pass
     try:
         child = os.fork()
     except (OSError, AttributeError):
-        upscale_scan_record(app_id, upscale_scan(exe), False)
+        upscale_scan_record(app_id, upscale_scan(exe), False, launch=launch)
         return
     if child:
         os.waitpid(child, 0)
         return
     try:
         if os.fork() == 0:
-            upscale_scan_record(app_id, upscale_scan(exe), False)
+            upscale_scan_record(app_id, upscale_scan(exe), False, launch=launch)
     finally:
         os._exit(0)
 
@@ -3129,9 +3144,9 @@ def full_env(env):
     """What the Proton wrapper's dd_light() took away while it ran its own commands."""
     env = dict(env)
     for name, held in (("LD_PRELOAD", "DD_FULL_PRELOAD"), ("LD_LIBRARY_PATH", "DD_FULL_LIBRARY_PATH")):
-        value = env.pop(held, "")
+        value = env.pop(held, None)
         os.environ.pop(held, None)
-        if value:
+        if value is not None:
             env[name] = value
     return env
 
