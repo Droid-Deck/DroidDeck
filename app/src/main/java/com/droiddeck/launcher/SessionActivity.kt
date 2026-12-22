@@ -467,7 +467,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var cursorHotX by mutableStateOf(0f)
     private var cursorHotY by mutableStateOf(0f)
     private var cursorImageScale by mutableStateOf(1f)
-    private var cursorSizeScale by mutableStateOf(1f)
 
     private fun updateCursorImageScale() {
         val source = cursorSourceBitmap ?: return
@@ -1094,7 +1093,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.SessionTheme)
         super.onCreate(savedInstanceState)
-        cursorSizeScale = com.droiddeck.launcher.session.SessionPrefs.cursorSizePercent(this) / 100f
         if (savedInstanceState == null) SessionState.inputForAllGames = false
         com.droiddeck.launcher.session.xr.XrPanels.setMenuHost(this)
         AgentGuest.readyListener = agentReadyListener
@@ -1524,7 +1522,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             com.droiddeck.launcher.ui.FocusGlideHost(androidx.compose.ui.Modifier.fillMaxSize()) {
                 CursorOverlay({ cursorPos }, cursorVisible && (!cursorHidden || onlyPcKeyboardOpen()) && !bottomOutputActive,
                     resources.displayMetrics.density,
-                    cursorImage, cursorHotX, cursorHotY, cursorImageScale, cursorSizeScale)
+                    cursorImage, cursorHotX, cursorHotY, cursorImageScale)
 
                 if (bottomOutputActive && !loading.visible) SwappedTopPanel()
                 val phonePanel = glassesOutputActive && !loading.visible && !drawerOpen && !pcKeyboardOpen
@@ -2259,7 +2257,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             cursorSizePercent = SessionPrefs.cursorSizePercent(this@SessionActivity),
             onCursorSizePercent = { percent ->
                 SessionPrefs.setCursorSizePercent(this@SessionActivity, percent)
-                cursorSizeScale = percent / 100f
             },
             onControllerOpacity = menuOnControllerOpacity,
             onRumble = { on -> updateControllerPrefs { ControllerPrefs.setRumble(this@SessionActivity, on) } },
@@ -3236,7 +3233,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun readPrefs() {
-        cursorSizeScale = SessionPrefs.cursorSizePercent(this) / 100f
         pipAutoEnter = SessionPrefs.pipAutoEnter(this)
         unfoldedControls = SessionPrefs.unfoldedControls(this)
         unfoldedControlsWithController = SessionPrefs.unfoldedControlsWithController(this)
