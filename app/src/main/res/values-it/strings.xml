@@ -639,7 +639,7 @@
     <string name="perf_client_ui">Interfaccia del client</string>
     <string name="perf_steam_ui">Interfaccia di Steam</string>
     <string name="perf_steam_ui_lite">Interfaccia di Steam più leggera</string>
-    <string name="perf_steam_ui_lite_hint">Disattiva la sfocatura e le lunghe animazioni decorative di Steam, che rallentano Big Picture quando Steam disegna senza la GPU (la maggior parte dei dispositivi Mali). Auto le disattiva in quel caso. Si applica all’avvio di Steam.</string>
+    <string name="perf_steam_ui_lite_hint">Disattiva la sfocatura e le lunghe animazioni decorative di Steam quando l’interfaccia viene composta via software, riducendo il carico su Big Picture. In modalità Auto, questa impostazione si attiva solo dopo la conferma della composizione software; resta disattivata quando l’interfaccia è composta dalla GPU. Si applica all’avvio di Steam.</string>
     <string name="perf_steam_download_pause">Metti in pausa i download mentre usi i comandi</string>
     <string name="perf_steam_download_pause_hint">I download di Steam si mettono in pausa quando premi un pulsante e riprendono 30 secondi dopo l’ultima pressione, così Big Picture resta fluido. Non con la pagina Download aperta. Auto lo fa quando Steam disegna senza la GPU. Si applica all’avvio di Steam.</string>
     <string name="perf_glthread">GL multithread</string>
