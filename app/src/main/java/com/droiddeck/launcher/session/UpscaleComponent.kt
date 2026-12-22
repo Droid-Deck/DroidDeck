@@ -639,12 +639,17 @@ object UpscaleComponent {
             else output.size
     }
 
-    /** The output a new session gets from the display settings (SessionActivity.outputSize, landscape). */
+    /** The output a new session gets from the display settings (SessionActivity.outputSize). */
     private fun launchOutput(context: Context, noSteam: Boolean): SessionDisplay.Output = runCatching {
         val panel = SessionDisplay.panelSize(context)
-        val mode = SessionPrefs.displayMode(context, if (noSteam) SessionService.MODE_RUN else SessionService.MODE_STEAM,
-            if (noSteam) NoSteamLaunch.PROTON_RUN else null)
-        SessionDisplay.resolveOutput(panel, SessionPrefs.resolutionChoice(context, mode, panel, nativeSteamDefault = !noSteam))
+        val sessionMode = if (noSteam) SessionService.MODE_RUN else SessionService.MODE_STEAM
+        val mode = SessionPrefs.displayMode(context, sessionMode, if (noSteam) NoSteamLaunch.PROTON_RUN else null)
+        val portrait = SessionPrefs.portrait(context, sessionMode)
+        val window = SessionDisplay.resolveChoice(panel, SessionDisplay.MATCH_SCREEN, portrait)
+        val controlsBelow = SessionPrefs.controlsBelowWanted(context, sessionMode, window.first, window.second)
+        val choice = SessionPrefs.resolutionChoice(context, mode, panel, portrait, nativeSteamDefault = !noSteam)
+        if (controlsBelow && choice == SessionDisplay.MATCH_SCREEN) SessionDisplay.Output(SessionDisplay.steamControlsSize(window.first, window.second))
+        else SessionDisplay.resolveOutput(panel, choice, portrait && !controlsBelow)
     }.getOrElse { SessionDisplay.Output(SessionDisplay.screenSize(SessionDisplay.panelSize(context))) }
 
     /** What the layer reports, if it wrote in the last few seconds and since the last launch scan. */

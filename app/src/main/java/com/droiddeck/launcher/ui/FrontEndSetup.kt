@@ -1293,7 +1293,8 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
     val resKey = "game-settings-res"
     val resolution = current?.let { com.droiddeck.launcher.core.GameEnvironment.gameResolution(it, scope) }
     val screen = remember { com.droiddeck.launcher.session.SessionDisplay.screenSize(com.droiddeck.launcher.session.SessionDisplay.panelSize(appContext)) }
-    val sessionOutput = remember(host.open == resKey, host.open == GAME_SETTINGS_MENU, current) {
+    val orientation = androidx.compose.ui.platform.LocalConfiguration.current.orientation
+    val sessionOutput = remember(host.open == resKey, host.open == GAME_SETTINGS_MENU, current, orientation) {
         com.droiddeck.launcher.session.UpscaleComponent.gameSessionOutput(appContext, current, scope)
     }
     val matchScreen = stringResource(R.string.display_match_screen, sessionOutput.size.first, sessionOutput.size.second)
