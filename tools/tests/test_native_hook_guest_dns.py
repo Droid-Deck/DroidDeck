@@ -213,7 +213,13 @@ class NativeGuestDnsTest(unittest.TestCase):
         self.assertEqual(["again"], self.run_probe("direct-unspecified"))
         self.assertEqual(["noname"], self.run_probe("direct-unspecified", struct.pack("<6i", 2, 0, 0, 0, 0, 1)))
 
+    def require_loopback_only_libc(self):
+        for mode in ("servers-global", "servers-state"):
+            if any(not server.startswith("127.") for server in self.run_probe(mode)):
+                self.skipTest("the C library already has a usable server here")
+
     def test_resolver_state_always_names_a_server(self):
+        self.require_loopback_only_libc()
         config = self.root / "etc/resolv.conf"
         self.addCleanup(config.unlink, missing_ok=True)
         for text in ("nameserver 127.0.0.1\n", "options timeout:1\n", None):
@@ -225,9 +231,7 @@ class NativeGuestDnsTest(unittest.TestCase):
                     self.assertTrue(self.run_probe(mode))
 
     def test_resolver_state_prefers_the_configured_servers(self):
-        for mode in ("servers-global", "servers-state"):
-            if any(not server.startswith("127.") for server in self.run_probe(mode)):
-                self.skipTest("the C library already has a usable server here")
+        self.require_loopback_only_libc()
         config = self.root / "etc/resolv.conf"
         self.addCleanup(config.unlink, missing_ok=True)
         config.write_text("nameserver 127.0.0.1\nnameserver 192.0.2.53\nnameserver 2001:db8::53\n")
