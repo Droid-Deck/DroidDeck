@@ -203,9 +203,10 @@ static struct dd_direct_choice g_choice;
 static struct surface *g_choice_for;
 
 void ahb_swapchain_copied(int64_t took_ns) {
+    const int slow = g_choice.slow + (took_ns >= DD_COPY_SLOW_NS);
     if (dd_direct_copied(&g_choice, now_ns(), took_ns))
-        droiddeck_log("layer", "zero-copy: copies wait for the GPU (%.1f ms): the game's own buffers are shown, next try in %d s",
-                      took_ns / 1e6, (int)(g_choice.gap_ns / 1000000000LL));
+        droiddeck_log("layer", "zero-copy: copies wait for the GPU (%d of the last %d): the game's own buffers are shown, "
+                      "next try in %d s", slow, DD_COPY_SEEN, (int)(g_choice.gap_ns / 1000000000LL));
 }
 
 int ahb_swapchain_present(struct dmabuf_buffer *b, struct surface *s, int scene_w, int scene_h, const struct vkp_draw *draw) {
