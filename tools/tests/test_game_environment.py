@@ -1007,14 +1007,17 @@ class ReplayEnvRecordTest(unittest.TestCase):
             self.launch(shader, MESA_GLSL_CACHE_DIR=str(shader), **MODULE["STEAM_CACHE_SETTINGS"])
             steam = recorded.read_text()
             launched = self.launch(shader, MESA_SHADER_CACHE_DIR="")[1].call_args.args[2]
+            own_recorded = shader / "droiddeck-replay-own.env"
             own_only = steam + "DROIDDECK_REPLAY_OWN_ONLY=1\n"
             self.assertNotIn("DROIDDECK_REPLAY_OWN_ONLY", steam)
-            self.assertEqual(recorded.read_text(), own_only)
+            self.assertEqual(recorded.read_text(), steam)
+            self.assertEqual(own_recorded.read_text(), own_only)
             self.assertNotIn("MESA_DISK_CACHE_SINGLE_FILE", launched)
             (shader / "mesa_shader_cache_sf").mkdir()
             (shader / "droiddeck-shaders-prepared").write_text("x")
             launched = self.launch(shader, MESA_SHADER_CACHE_DIR="")[1].call_args.args[2]
-            self.assertEqual(recorded.read_text(), own_only)
+            self.assertEqual(recorded.read_text(), steam)
+            self.assertEqual(own_recorded.read_text(), own_only)
             self.assertEqual(launched["MESA_DISK_CACHE_SINGLE_FILE"], "1")
 
     def test_a_linked_settings_file_is_left_alone(self):
