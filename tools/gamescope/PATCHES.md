@@ -645,3 +645,12 @@ Only a forwarded, unchanged source buffer can carry its completed fence to
 the parent. Composited output, unsupported clients, older hosts, and X11
 continue through their existing paths. The host and producer do not need
 to upgrade simultaneously to retain the existing copy fallback.
+
+## 0999 Wayland backend: frames go on while their producer is still writing
+
+With 0998 a frame waited in gamescope until the game's GPU work was done, and was only picked up at the next vblank
+after that. A game just short of the refresh rate missed that vblank nearly every time and settled at two thirds of it:
+40 fps instead of 53 to 57 at 60 Hz. A host that offers version 2 of `droiddeck_frame_acquire_v1` accepts a pending fence.
+There a commit is ready at once, as it is without 0998 on these kernels, and the pending fence goes to the host with
+the frame. The host hands it to the display or lets its own copy wait for it on the GPU. A fence that already failed is
+still never shown, and a version 1 host still gets signaled fences only.

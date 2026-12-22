@@ -79,6 +79,8 @@ static void dd_frame_acquire_clear(struct dd_frame_acquire *f) {
     if (f->fd_plus_one) close(f->fd_plus_one - 1);
     f->fd_plus_one = 0;
 }
+static int dd_frame_acquire_fd(const struct dd_frame_acquire *f) { return f->fd_plus_one - 1; }
+static int dd_frame_acquire_pending(const struct dd_frame_acquire *f) { return f->fd_plus_one && !ready[f->fd_plus_one - 1]; }
 
 struct wl_event_source { int fd; int (*fd_cb)(int, uint32_t, void *); int (*timer_cb)(void *); void *data; int armed_ms, removed; };
 struct wl_event_loop;
@@ -230,6 +232,19 @@ int main(void) {
     ready[13] = 1;
     dispatch(0);
     CHECK(applies == 6 && !g_unwaited, "waited buffer clears the mark");
+
+    ready[14] = 0;
+    attach(&bz); surf.pending_frame_acquire.fd_plus_one = 15; commit();
+    CHECK(applies == 6 && surf.waiting && dup_of[surf.waiting_fd] == 14, "the game's own fence holds a frame not on the layer yet");
+    ready[14] = 1;
+    dispatch(0);
+    CHECK(applies == 7 && !g_unwaited, "applied once the game's fence is done");
+    ready[14] = 0;
+    g_zero_copy_shown = &surf;
+    attach(&bz); surf.pending_frame_acquire.fd_plus_one = 15; commit();
+    CHECK(applies == 8 && !surf.waiting && g_unwaited == &surf, "a game on its layer is not held");
+    g_zero_copy_shown = g_unwaited = NULL;
+    applies = 6;
     ready[13] = 0;
 
     ready[10] = 0;
@@ -295,7 +310,7 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
         text = '\n'.join(body)
         self.assertIn('if (hdr_route == 1 || hdr_route == 2) settle_unwaited();', text)
         self.assertIn('settle_unwaited();\n        render_stream();', text)
-        self.assertIn('if (r == 0 && !fg_pass) g_zero_copy_shown = ls;\n        else settle_unwaited();', text)
+        self.assertIn('if ((r == 0 || copy_chosen) && !fg_pass) g_zero_copy_shown = ls;\n        else settle_unwaited();', text)
 
 if __name__ == '__main__':
     unittest.main()
