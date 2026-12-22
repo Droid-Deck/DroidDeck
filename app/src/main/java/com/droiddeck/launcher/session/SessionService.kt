@@ -2143,6 +2143,7 @@ class SessionService : Service() {
     }
 
     private fun queueSteamGame(gameId: String?) {
+        SessionState.gameLaunchPending = false
         if (!GameLaunchLink.validId(gameId.orEmpty()) || !SessionState.running ||
             SessionState.mode != MODE_STEAM || SessionState.stopRequested) {
             Log.w(TAG, "ignored game launch outside a running Steam session")
@@ -2352,6 +2353,11 @@ class SessionService : Service() {
                 return@postDelayed
             }
 
+            if (SessionState.gameLaunchPending) {
+                returnAfterGame(gameId, gen, token, syncDeadline)
+                return@postDelayed
+            }
+
             if (SteamGameProcess.running()) {
                 Log.i(TAG, "another Steam game is still running after $gameId; checking again")
                 returnAfterGame(gameId, gen, token)
@@ -2371,12 +2377,24 @@ class SessionService : Service() {
                 returnAfterGame(gameId, gen, token, syncDeadline)
                 return@postDelayed
             }
+            val closing = synchronized(SessionState.launchLock) {
+                if (!SessionState.gameLaunchPending) SessionState.stopRequested = true
+                SessionState.stopRequested
+            }
+            if (!closing) {
+                returnAfterGame(gameId, gen, token, syncDeadline)
+                return@postDelayed
+            }
             val written = runCatching { File(session, "steam-stop").writeText("") }
                 .onFailure { Log.w(TAG, "could not ask the client to exit after game $gameId", it) }.isSuccess
-            if (!written) return@postDelayed
+            if (!written) {
+                SessionState.stopRequested = false
+                return@postDelayed
+            }
 
             SessionEvents.record("steam.return_after_game", mapOf("gameId" to gameId))
             Log.i(TAG, "game $gameId closed: asking the client to exit and returning to the launcher")
+            resumeSession(panelVisible = false)
         }, GAME_EXIT_CONFIRM_MS)
     }
 
@@ -2596,7 +2614,7 @@ class SessionService : Service() {
 
     private fun updateSuspendPolicy() {
         if (!SessionState.running) return
-        val hidden = !hasVisibleSurface
+        val hidden = !hasVisibleSurface && !SessionState.closing
         val downloadsBlockingSuspend = (downloadsKeepAwake() || downloadFirstPollPending) && hidden && !suspendDownloadNow
         if (suspendPolicy == SessionPrefs.SUSPEND_MANUAL && hidden && !downloadsBlockingSuspend) {
             manualPauseRequested = true
@@ -3474,8 +3492,11 @@ class SessionService : Service() {
         }
 
         fun launchGame(context: Context, gameId: String): Boolean {
-            if (!GameLaunchLink.validId(gameId) || !SessionState.running ||
-                SessionState.mode != MODE_STEAM || SessionState.stopRequested) return false
+            synchronized(SessionState.launchLock) {
+                if (!GameLaunchLink.validId(gameId) || !SessionState.running ||
+                    SessionState.mode != MODE_STEAM || SessionState.stopRequested) return false
+                SessionState.gameLaunchPending = true
+            }
             return runCatching {
                 context.startService(
                     Intent(context, SessionService::class.java)
@@ -3483,7 +3504,10 @@ class SessionService : Service() {
                         .putExtra(EXTRA_GAME_ID, gameId),
                 )
                 true
-            }.getOrDefault(false)
+            }.getOrElse {
+                SessionState.gameLaunchPending = false
+                false
+            }
         }
 
         fun setMicEnabled(context: Context, enabled: Boolean) {
