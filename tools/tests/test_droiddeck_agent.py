@@ -409,6 +409,11 @@ class AgentTest(unittest.TestCase):
         agent.answer(self.dir, self.dir / "req.json")
         self.assertEqual("INVALID_REQUEST", json.loads((self.dir / "resp" / "req.json").read_text())["error"]["code"])
 
+    def test_a_request_listed_twice_keeps_its_first_answer(self):
+        self.assertTrue(self.ask({"kind": "ping"})["ok"])
+        agent.answer(self.dir, self.dir / "req.json")
+        self.assertTrue(json.loads((self.dir / "resp" / "req.json").read_text())["ok"])
+
     def test_request_shape_and_size_are_bounded(self):
         self.assertEqual("INVALID_REQUEST", self.ask([])["error"]["code"])
         self.assertEqual("INVALID_REQUEST", self.ask({"kind": "ping", "unused": "x" * agent.REQUEST_CAP})["error"]["code"])
