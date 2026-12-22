@@ -210,7 +210,7 @@ object ProtonExtras {
         return true
     }
 
-    private fun record(context: Context, tool: Tool, dir: String?, tag: String) {
+    internal fun record(context: Context, tool: Tool, dir: String?, tag: String) {
         runCatching {
             synchronized(checkLock) {
                 val latest = readJson(latestFile(context))
@@ -220,6 +220,7 @@ object ProtonExtras {
                 val releases = readJson(releasesFile(context))
                 dropMissing(context, releases)
                 releasesFile(context).writeText(releases.put(dir, tag).toString())
+                publishBuilds(context)
             }
         }.onFailure { Log.w(TAG, "record ${tool.id} $tag", it) }
     }
@@ -233,11 +234,17 @@ object ProtonExtras {
         return gone.isNotEmpty()
     }
 
+    private fun publishBuilds(context: Context) =
+        ProtonDefault.writeBuilds(context, tools.filter { it.id in REPLACED }.flatMap { installedByApp(context, it) })
+
     internal fun forgetDeleted(context: Context) {
         runCatching {
             synchronized(releasesLock) {
                 val releases = readJson(releasesFile(context))
-                if (dropMissing(context, releases)) releasesFile(context).writeText(releases.toString())
+                if (dropMissing(context, releases)) {
+                    releasesFile(context).writeText(releases.toString())
+                    publishBuilds(context)
+                }
             }
         }.onFailure { Log.w(TAG, "forget deleted builds", it) }
     }
@@ -354,7 +361,7 @@ object ProtonExtras {
         if (older.isEmpty()) return
         replacing = true
         try {
-            if (runCatching { ProtonDefault.writeBuilds(context, tools.filter { it.id in REPLACED }.flatMap { installedByApp(context, it) }) }
+            if (runCatching { publishBuilds(context) }
                     .onFailure { Log.w(TAG, "installed builds", it) }.isFailure) return
             for (old in older.asReversed()) {
                 if (SessionState.running || heldBySave(context)) break

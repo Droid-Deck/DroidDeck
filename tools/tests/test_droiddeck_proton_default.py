@@ -214,6 +214,13 @@ class DroidDeckProtonDefaultTest(unittest.TestCase):
             _, mapping, _ = self.run_default(state, picks, [VALVE, NEW, custom], builds=builds)
             self.assertEqual((mapping["42"], mapping["44"]), ("mine", "mine"))
 
+    def test_a_pick_made_after_the_automatic_one_survives_the_replacement(self):
+        state = {"default": TOOL, "source": "app", "tools": [VALVE, OLD, NEW], "auto": {"42": OLD["name"], "43": OLD["name"]}}
+        picks = [("0", TOOL), ("42", NEW["name"]), ("43", OLD["name"])]
+        _, mapping, _ = self.run_default(state, picks, [VALVE, NEW], apps=("42", "43"), builds={"dirs": [NEW["dir"]]})
+        self.assertEqual(mapping["42"], NEW["name"])
+        self.assertNotEqual(mapping.get("43"), OLD["name"])
+
     def test_the_newest_build_is_found_by_version(self):
         newest, gone = COMPAT["own_proton_moves"]({"tools": [OLD]}, [dict(NEW, name="a", dir="DroidDeck-Proton 11-9.10"), dict(NEW, name="b", dir="DroidDeck-Proton 11-11.1")])
         self.assertEqual(newest, "b")

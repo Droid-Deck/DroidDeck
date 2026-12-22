@@ -2453,9 +2453,10 @@ def register_default(config_path, apps=(), protect=(), default=None, catalog=Non
             replacement = replacement_build(catalog, directory, newest)
             replacements = {app: replacement for app, name in current.items() if app != "0" and name in gone}
             set_mappings(tokens, mapping, replacements)
-            current.update(replacements)
             if isinstance(state.get("auto"), dict):
-                state["auto"] = {app: replacement if name in gone else name for app, name in state["auto"].items()}
+                state["auto"] = {app: replacement if name in gone and current.get(app, name) == name else name
+                                 for app, name in state["auto"].items()}
+            current.update(replacements)
         following = followers(state, current)
         following = following if isinstance(following, dict) else {}
         moved = rebuilt_picks(current, catalog, set(following) | picked_apps(state))

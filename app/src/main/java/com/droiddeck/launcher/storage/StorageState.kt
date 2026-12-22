@@ -297,6 +297,7 @@ object StorageState {
                     }.getOrNull()
                     if (fresh != null && !SessionState.running) {
                         for (item in items) runCatching { cleanItem(app, fresh, item) }.onFailure { Log.w(TAG, "could not clean $item", it) }
+                        ProtonExtras.forgetDeleted(app)
                     }
                     freed = if (fresh == null) null else (freeBytes(app) - before).coerceAtLeast(0)
                     Log.i(TAG, "cleaned ${items.joinToString()} and freed $freed bytes")

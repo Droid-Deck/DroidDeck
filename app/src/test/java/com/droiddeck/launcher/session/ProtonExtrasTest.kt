@@ -422,7 +422,7 @@ class ProtonExtrasTest {
             assertEquals(newest, ProtonDefault.gameChoice(context, "10")?.dir)
             assertEquals(custom[0], ProtonDefault.gameChoice(context, "20")?.dir)
             val published = JSONObject(File(compat, "builds.json").readText()).getJSONArray("dirs")
-            assertEquals(setOf(old, newest), List(published.length()) { published.getString(it) }.toSet())
+            assertEquals(setOf(newest), List(published.length()) { published.getString(it) }.toSet())
         }
     }
 
@@ -448,6 +448,28 @@ class ProtonExtrasTest {
             ProtonExtras.tidy(context)
             assertEquals(setOf(name, newest), tools.list()?.toSet())
         }
+    }
+
+    @Test
+    fun thePublishedBuildsFollowInstallsAndDeletions() {
+        val context = RuntimeEnvironment.getApplication()
+        val tools = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
+        val builds = File(LinuxRuntime.rootDir(context), "root/.local/share/droiddeck-compat/builds.json")
+        fun published() = JSONObject(builds.readText()).getJSONArray("dirs").let { all -> List(all.length()) { all.getString(it) } }
+        val first = "DroidDeck-Proton 11-11.5"
+        val second = "DroidDeck-Proton 11-11.6"
+        tools.deleteRecursively()
+        recordInstalls()
+        val official = installTool(tools, first)
+        ProtonExtras.record(context, tool("droiddeck"), first, "DroidDeck-Proton-11-11.5")
+        assertEquals(listOf(first), published())
+        official.deleteRecursively()
+        ProtonExtras.forgetDeleted(context)
+        assertEquals(emptyList<String>(), published())
+        installTool(tools, first)
+        installTool(tools, second)
+        ProtonExtras.record(context, tool("droiddeck"), second, "DroidDeck-Proton-11-11.6")
+        assertEquals(listOf(second), published())
     }
 
     @Test
