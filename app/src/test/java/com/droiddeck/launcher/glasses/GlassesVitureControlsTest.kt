@@ -494,6 +494,47 @@ class GlassesVitureControlsTest {
             ReflectionHelpers.setField(it, "mProductId", pid)
         }
 
+    @Test fun agentCannotReconfigureTrackingOrItsSensorsWithoutOptIn() {
+        val app = RuntimeEnvironment.getApplication()
+        for (operation in listOf(VitureSdk.CONTROL_CARINA_RECENTER, VitureSdk.CONTROL_CARINA_RESET,
+            VitureSdk.CONTROL_NATIVE_RECENTER, VitureSdk.CONTROL_IMU_RATE, VitureSdk.CONTROL_CARINA_AUTO_EXPOSURE,
+            VitureSdk.CONTROL_CARINA_MANUAL_EXPOSURE)) {
+            val denied = assertThrows(AgentException::class.java) {
+                AgentAccess.dispatchUiAction(app) { Glasses.setVitureControl(operation) }
+            }
+            assertEquals("AGENT_COMMANDS_DISABLED", denied.code)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(device.controls.isEmpty())
+    }
+
+    @Test fun usbPromptHoldsTheDrawerUntilItsResultOrPreviewDisposal() {
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app).grantPermissions(android.Manifest.permission.CAMERA)
+        val usb = shadowOf(app.getSystemService(android.hardware.usb.UsbManager::class.java))
+        val glasses = vitureUsb(0x1131)
+        val camera = vitureUsb(0x2000, "/dev/bus/usb/001/003")
+        usb.addOrUpdateUsbDevice(glasses, true)
+        usb.addOrUpdateUsbDevice(camera, false)
+        val prompts = mutableListOf<Boolean>()
+        val preview = VitureCamera(app, camera.vendorId, camera.productId, glasses.deviceName) { prompts += it }
+        try {
+            preview.start()
+            preview.select(checkNotNull(preview.source.value))
+            assertEquals(listOf(true), prompts)
+            val receiver = ReflectionHelpers.getField<android.content.BroadcastReceiver>(preview, "receiver")
+            val action = ReflectionHelpers.getField<String>(preview, "permissionAction")
+            receiver.onReceive(app, android.content.Intent(action))
+            assertEquals(listOf(true, false), prompts)
+            assertEquals(VitureCamera.Status.USB_DENIED, preview.status.value)
+            preview.start()
+            assertEquals(listOf(true, false, true), prompts)
+        } finally {
+            preview.close()
+        }
+        assertEquals(listOf(true, false, true, false), prompts)
+    }
+
     @Test fun previewRequiresAnExplicitSourceEvenWithPermissionAndRejectsStaleSelection() {
         val app = RuntimeEnvironment.getApplication()
         shadowOf(app).grantPermissions(android.Manifest.permission.CAMERA)

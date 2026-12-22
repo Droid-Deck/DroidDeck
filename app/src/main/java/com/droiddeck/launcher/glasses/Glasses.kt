@@ -569,8 +569,12 @@ object Glasses {
     }
 
     internal fun setVitureControl(command: Int, value: Float = 0f, extra: Int = 0, generation: Long = linkGeneration) =
-        post(generation = generation,
-            changesTracking = command == VitureSdk.CONTROL_NATIVE_DOF || command == VitureSdk.CONTROL_NATIVE_MODE) {
+        post(generation = generation, changesTracking = when (command) {
+            VitureSdk.CONTROL_NATIVE_DOF, VitureSdk.CONTROL_NATIVE_MODE, VitureSdk.CONTROL_NATIVE_RECENTER,
+            VitureSdk.CONTROL_CARINA_RESET, VitureSdk.CONTROL_CARINA_RECENTER, VitureSdk.CONTROL_IMU_RATE,
+            VitureSdk.CONTROL_CARINA_AUTO_EXPOSURE, VitureSdk.CONTROL_CARINA_MANUAL_EXPOSURE -> true
+            else -> false
+        }) {
             controlViture(command, value, extra)
         }
 

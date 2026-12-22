@@ -68,6 +68,29 @@ class VitureSdkImportControlsTest {
         compose.onNodeWithTag("viture-camera-preview").assertExists()
     }
 
+    @Test fun cameraPromptKeepsTheSessionDrawerUntilPermissionReturns() {
+        val session = Robolectric.buildActivity(SessionActivity::class.java).get()
+        shadowOf(RuntimeEnvironment.getApplication()).denyPermissions(android.Manifest.permission.CAMERA)
+        compose.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides session) {
+                Column {
+                    VitureCameraControls(GlassesState(connected = true, controllable = true, vitureUsbName = "glasses",
+                        viture = VitureDeviceState(cameraVid = 1, cameraPid = 2)))
+                }
+            }
+        }
+        compose.renderPendingChanges()
+        compose.onNodeWithTag("viture-camera-open").performClick()
+        compose.renderPendingChanges()
+        compose.onNodeWithText(text(R.string.viture_camera_allow)).performClick()
+        compose.runOnIdle {
+            assertTrue(session.vitureCameraPermissionOpen)
+            val request = shadowOf(session).lastRequestedPermission
+            session.activityResultRegistry.dispatchResult(request.requestCode, false)
+            assertFalse(session.vitureCameraPermissionOpen)
+        }
+    }
+
     @Test fun importOpensAndroidDocumentPickerAndRemainsAvailableAcrossTabs() {
         val displayTab = mutableStateOf(false)
         compose.setContent {

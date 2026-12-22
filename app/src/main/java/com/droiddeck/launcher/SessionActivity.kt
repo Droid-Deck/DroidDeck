@@ -603,7 +603,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val drawerShortcutKeysDown = mutableSetOf<Pair<Int, Int>>()
 
     internal var vitureSdkPickerOpen = false
-    private val drawerPickerOpen get() = vitureSdkPickerOpen || com.droiddeck.launcher.agent.AgentAttachments.picking
+    internal var vitureCameraPermissionOpen = false
+    internal var vitureUsbPermissionOpen = false
+    private val drawerPickerOpen get() = vitureSdkPickerOpen || vitureCameraPermissionOpen ||
+        vitureUsbPermissionOpen || com.droiddeck.launcher.agent.AgentAttachments.picking
     private var drawerOpenState by mutableStateOf(false)
     private var typingReturnMode: SecondScreenMode? = null
     private var drawerDocked by mutableStateOf(false)
@@ -4676,11 +4679,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             }
         }
         if (!appTextFocus && event.keyCode != KeyEvent.KEYCODE_BACK) activeRecoveryInput?.let { view ->
+            val key = com.droiddeck.launcher.input.JoyCon.normalize(event)
             if (event.action == KeyEvent.ACTION_UP) {
+                drawerShortcutKeysDown.remove(key.deviceId to key.keyCode)
                 physicalInputBindings?.onKey(event, enabled = false)
                 physicalShortcuts.onKey(event, enabled = false, steam = false) {}
             }
-            val key = com.droiddeck.launcher.input.JoyCon.normalize(event)
             val paused = SessionState.suspended || SessionState.manualPause
             if (PadBridge.isControllerKeyEvent(key)) {
                 if (inputRouter != null) padBridge?.onKeyEvent(key)

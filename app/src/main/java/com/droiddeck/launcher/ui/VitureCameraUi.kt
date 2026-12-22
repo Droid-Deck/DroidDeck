@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -41,6 +42,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.SessionActivity
 import com.droiddeck.launcher.agent.AgentAccess
 import com.droiddeck.launcher.glasses.GlassesState
 import com.droiddeck.launcher.glasses.VitureCamera
@@ -65,12 +67,16 @@ internal fun VitureCameraControls(glasses: GlassesState) {
 private fun VitureCameraPreview(vendorId: Int, productId: Int, glassesName: String, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val camera = remember(vendorId, productId, glassesName) { VitureCamera(context, vendorId, productId, glassesName) }
+    val session = LocalActivityResultRegistryOwner.current as? SessionActivity
+    val camera = remember(vendorId, productId, glassesName, session) {
+        VitureCamera(context, vendorId, productId, glassesName) { session?.vitureUsbPermissionOpen = it }
+    }
     val source by camera.source.collectAsState()
     val status by camera.status.collectAsState()
     val frame by camera.frame.collectAsState()
     var permissionDenied by remember { mutableStateOf(false) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        session?.vitureCameraPermissionOpen = false
         permissionDenied = !granted
         if (granted && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) camera.start()
     }
@@ -85,6 +91,7 @@ private fun VitureCameraPreview(vendorId: Int, productId: Int, glassesName: Stri
         lifecycle.addObserver(observer)
         if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) camera.start()
         onDispose {
+            session?.vitureCameraPermissionOpen = false
             lifecycle.removeObserver(observer)
             camera.close()
         }
@@ -129,7 +136,13 @@ private fun VitureCameraPreview(vendorId: Int, productId: Int, glassesName: Stri
                             AgentAccess.requireCommandsForUiAction()
                             if (permissionDenied) context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                                 Uri.parse("package:${context.packageName}")))
-                            else permission.launch(Manifest.permission.CAMERA)
+                            else {
+                                session?.vitureCameraPermissionOpen = true
+                                runCatching { permission.launch(Manifest.permission.CAMERA) }.onFailure {
+                                    session?.vitureCameraPermissionOpen = false
+                                    permissionDenied = true
+                                }
+                            }
                         })
                     VitureCamera.Status.USB_DENIED, VitureCamera.Status.DISCONNECTED, VitureCamera.Status.FAILED ->
                         SecondaryButton(stringResource(R.string.viture_camera_retry), onClick = camera::start)

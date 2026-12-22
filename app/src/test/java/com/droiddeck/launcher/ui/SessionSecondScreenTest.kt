@@ -378,6 +378,15 @@ class SessionSecondScreenTest {
             assertTrue(activity.dispatchKeyEvent(event(KeyEvent.ACTION_UP)))
             val held: Set<Pair<Int, Int>> = ReflectionHelpers.getField(activity, "drawerShortcutKeysDown")
             assertTrue(held.isEmpty())
+
+            open.value = true
+            assertTrue(activity.dispatchKeyEvent(event(KeyEvent.ACTION_DOWN)))
+            assertTrue((device.id to button) in held)
+            val recovery: MutableState<TrackingRecoveryView?> = ReflectionHelpers.getField(activity, "recoveryInput\$delegate")
+            recovery.value = TrackingRecoveryView(activity, onSettings = {})
+            assertTrue(activity.dispatchKeyEvent(event(KeyEvent.ACTION_UP)))
+            recovery.value = null
+            assertTrue(held.isEmpty())
         }
     }
 

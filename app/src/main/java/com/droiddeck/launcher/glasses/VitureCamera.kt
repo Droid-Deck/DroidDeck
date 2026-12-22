@@ -20,7 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.atomic.AtomicLong
 
 internal class VitureCamera(context: Context, private val vendorId: Int, private val productId: Int,
-    private val glassesName: String) {
+    private val glassesName: String, private val onUsbPrompt: (Boolean) -> Unit = {}) {
     class Source(val path: String, val label: String)
     enum class Status { PAUSED, SELECT, CAMERA_PERMISSION, USB_PERMISSION, USB_DENIED, STARTING, LIVE, DISCONNECTED, FAILED }
 
@@ -37,6 +37,10 @@ internal class VitureCamera(context: Context, private val vendorId: Int, private
     @Volatile private var resumed = false
     @Volatile private var activeDevice: String? = null
     private var permissionDevice: String? = null
+        set(value) {
+            if ((field == null) != (value == null)) onUsbPrompt(value != null)
+            field = value
+        }
     private var selected: String? = null
     private val _source = MutableStateFlow<Source?>(null)
     val source = _source.asStateFlow()
@@ -123,9 +127,11 @@ internal class VitureCamera(context: Context, private val vendorId: Int, private
             _status.value = Status.USB_PERMISSION
             if (permissionDevice != device.deviceName) {
                 permissionDevice = device.deviceName
-                val pending = PendingIntent.getBroadcast(app, 4, Intent(permissionAction).setPackage(app.packageName),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-                runCatching { usb.requestPermission(device, pending) }.onFailure {
+                runCatching {
+                    val pending = PendingIntent.getBroadcast(app, 4, Intent(permissionAction).setPackage(app.packageName),
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                    usb.requestPermission(device, pending)
+                }.onFailure {
                     permissionDevice = null
                     _status.value = Status.USB_DENIED
                     Log.w("VitureCamera", "Camera USB permission request failed", it)
@@ -151,6 +157,7 @@ internal class VitureCamera(context: Context, private val vendorId: Int, private
     @Synchronized fun close() {
         if (closed) return
         closed = true
+        permissionDevice = null
         stop()
         app.unregisterReceiver(receiver)
         worker.close()
