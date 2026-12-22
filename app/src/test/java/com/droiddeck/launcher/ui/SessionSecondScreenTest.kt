@@ -398,6 +398,11 @@ class SessionSecondScreenTest {
             setOnKeyListener { _, _, event -> delivered += event.action; true }
         }
         activity.setContentView(panel)
+        activity.window.decorView.run {
+            val size = View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY)
+            measure(size, size)
+            layout(0, 0, 800, 800)
+        }
         assertTrue(panel.requestFocus())
         val release = KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A)
         val held: MutableSet<Pair<Int, Int>> = ReflectionHelpers.getField(activity, "topDesktopKeys")

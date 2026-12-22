@@ -4,7 +4,9 @@ import android.hardware.input.InputManager
 import android.os.Looper
 import android.view.InputDevice
 import android.view.KeyEvent
+import androidx.compose.runtime.MutableState
 import com.droiddeck.launcher.SessionActivity
+import com.droiddeck.launcher.ui.TrackingRecoveryView
 import com.droiddeck.launcher.wayland.CompositorHost
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import org.junit.After
@@ -48,6 +50,20 @@ class SessionHardwareKeyboardTest {
     @After fun tearDown() {
         shadowOf(Looper.getMainLooper()).idle()
         ReflectionHelpers.setStaticField(CompositorHost::class.java, "started", previousStarted)
+    }
+
+    @Test fun recoveryReleasesPhysicalTypingInBothTheActivityAndTheKeyboard() {
+        showAndroidKeyboard()
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
+        val recovery: MutableState<TrackingRecoveryView?> = ReflectionHelpers.getField(activity, "recoveryInput\$delegate")
+        recovery.value = TrackingRecoveryView(activity, onSettings = {})
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A)))
+        for (owner in listOf(activity, keyboard)) {
+            val held: Map<*, *> = ReflectionHelpers.getField(owner, "hardwarePresses")
+            assertTrue(held.isEmpty())
+        }
+        assertEquals(listOf("a"), CompositorShadow.texts)
+        assertTrue(CompositorShadow.keys.isEmpty())
     }
 
     @Test fun physicalTypingGoesThroughTheAndroidKeyboardWhileItIsShown() {

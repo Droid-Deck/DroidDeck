@@ -4721,6 +4721,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 physicalInputBindings?.onKey(event, enabled = false)
                 physicalShortcuts.onKey(event, enabled = false, steam = false) {}
                 if (sendToTopDesktop(key)) return true
+                if (!orderedImeKey && key.deviceId > 0 && routeHardwareKey(key)) return true
             }
             val paused = SessionState.suspended || SessionState.manualPause
             if (PadBridge.isControllerKeyEvent(key)) {
