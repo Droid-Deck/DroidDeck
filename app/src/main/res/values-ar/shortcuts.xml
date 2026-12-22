@@ -2,6 +2,7 @@
 <resources>
     <string name="shortcuts_title">اختصارات الأزرار الفعلية</string>
     <string name="shortcuts_dd_menu">قائمة DroidDeck</string>
+    <string name="input_corner_tap">انقر مرتين على الزاوية العلوية اليمنى لفتح قائمة اللعبة</string>
     <string name="shortcuts_capture">تعيين: %1$s</string>
     <string name="shortcuts_press">اضغط على زر ثم حرره. يُحفظ التعيين تلقائيًا.</string>
     <string name="shortcuts_release">أفلت الزر للمتابعة.</string>

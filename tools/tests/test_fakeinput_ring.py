@@ -605,6 +605,53 @@ int main() {
                         str(SOURCE), str(probe), "-ldl", "-o", str(binary)], check=True)
         subprocess.run([str(binary)], check=True, timeout=5)
 
+    def test_quiet_wait_detects_publication_before_sleep_and_wakes_all_readers(self):
+        probe = self.tmp / "wait.cpp"
+        probe.write_text(r"""
+#include <cassert>
+#include <thread>
+int main() {
+    DeckHidraw pad;
+    QuietReports quiet(8, 24, 30, 44, 16);
+    quiet.sent_us = monotonic_us();
+    assert(!deck_imu(pad));
+    assert(!wait_quiet_report(nullptr, 0, quiet));
+    DeckImu imu{};
+    assert(!wait_quiet_report(&imu, -1, quiet));
+    imu.report_signal = 2;
+    assert(wait_quiet_report(&imu, 1, quiet) && errno == EAGAIN);
+    std::atomic<int> parked{0};
+    auto reader = [&] {
+        for (;;) {
+            QuietReports cycle = quiet;
+            cycle.sent_us = monotonic_us();
+            int signal = __atomic_load_n(&imu.report_signal, __ATOMIC_ACQUIRE);
+            if (signal < 0) break;
+            ++parked;
+            assert(wait_quiet_report(&imu, signal, cycle));
+        }
+    };
+    std::thread first(reader), second(reader);
+    while (parked < 2) std::this_thread::yield();
+    int woken = 0;
+    for (int i = 0; i < 2000 && woken != 2; ++i) {
+        usleep(1000);
+        woken = syscall(SYS_futex, &imu.report_signal, FUTEX_WAKE, INT_MAX, nullptr, nullptr, 0);
+    }
+    assert(woken == 2);
+    __atomic_store_n(&imu.report_signal, -2, __ATOMIC_RELEASE);
+    syscall(SYS_futex, &imu.report_signal, FUTEX_WAKE, INT_MAX, nullptr, nullptr, 0);
+    first.join();
+    second.join();
+    quiet.sent_us = monotonic_us() - QuietReports::KEEPALIVE_US;
+    assert(wait_quiet_report(&imu, 2, quiet));
+}
+""")
+        binary = self.tmp / "wait"
+        subprocess.run(["g++", "-std=c++17", "-O2", "-Wno-attributes", "-pthread", "-include",
+                        str(SOURCE), str(probe), "-ldl", "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True, timeout=5)
+
     def test_a_pad_at_rest_sends_only_keepalives_and_anything_held_keeps_the_full_rate(self):
         probe = self.tmp / "quiet.cpp"
         probe.write_text(r"""
@@ -725,6 +772,29 @@ int main() {
     def test_the_steam_controller_pad_opens_in_steam_and_its_remote_play_client_only(self):
         _, env = self.pad_ring(PAD_TYPE_STEAM)
         self.assert_opened_by_steam_and_remote_play_only("/dev/hidraw19", "28de:1302 report 42\n", env)
+
+    def test_paired_steam_controller_with_builtin_pad_and_slot_zero_hidden(self):
+        ring, env = self.pad_ring(PAD_TYPE_DECK, triton_connected=True)
+        env.pop("FAKE_EVDEV_DECK")
+        env.pop("FAKE_EVDEV_MEMFD_PATHS")
+        env["FAKE_EVDEV_TRITON_RING"] = str(ring)
+        (Path(env["FAKE_EVDEV_DIR"]) / "event0").unlink()
+        self.assert_opened_by_steam_and_remote_play_only("/dev/hidraw18", "28de:1303 report 45\n", env)
+        library, probe = self.build("-m64", HIDRAW_PROBE, "no-builtin-probe")
+        env["LD_PRELOAD"] = str(library)
+        for path in ("/dev/hidraw16", "/dev/hidraw19", "/dev/hidraw20", "/dev/hidraw21"):
+            with self.subTest(path=path):
+                run = subprocess.run([self.as_process(probe, "steam"), path], capture_output=True,
+                                     text=True, timeout=10, env=env)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(run.stdout, "refused\n")
+        data = bytearray(ring.read_bytes())
+        struct.pack_into("<I", data, RING_SIZE + DECK_IMU + 4, 0)
+        ring.write_bytes(data)
+        run = subprocess.run([self.as_process(probe, "steam"), "/dev/hidraw18"], capture_output=True,
+                             text=True, timeout=10, env=env)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout, "refused\n")
 
     def test_the_touch_controller_opens_in_steam_and_its_remote_play_client_only(self):
         _, env = self.pad_ring(PAD_TYPE_DECK)

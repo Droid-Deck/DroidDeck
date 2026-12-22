@@ -1,0 +1,11 @@
+{
+  "tag": "mali-xwayland-r1",
+  "sha256": "6914132ba6344f486cb9cde97a694d3c8cee8360949fe813c3bba947c856ef50",
+  "size": 6997505,
+  "inputs": {
+    "tools/mali-xwayland/arm64.ini": "bf0eb3209715f90ffb7b0374433994d7320ec9162d63ba748fae129286cdc724",
+    "tools/mali-xwayland/mesa-26.0.8.patch": "24d316e0a196820b66c5bbc9c489dce027d9b0b2d22955e20e500faf52cf68ab",
+    "tools/mali-xwayland/xwayland-24.1.10.patch": "eabb9df637d71fbcf9866f5af73455704dc24caacfa9e607f3063281673a147c",
+    "tools/linuxfs/desktop/mesa-server-env.c": "cfefda548dd7601f1859d1bc27f8f3ab85c7231e3d1238a2155b26c78f2cd91d"
+  }
+}

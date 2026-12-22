@@ -14,6 +14,16 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
 class PointerCaptureTest {
+    @Test fun aFullscreenSessionOrADesktopWindowCapturesTheMouse() {
+        assertTrue(PointerCapture.relativeAllowed(multiWindow = false, desktopDisplay = false))
+        assertTrue(PointerCapture.relativeAllowed(multiWindow = false, desktopDisplay = true))
+        assertTrue(PointerCapture.relativeAllowed(multiWindow = true, desktopDisplay = true))
+    }
+
+    @Test fun aSplitScreenWindowOnThePhoneLeavesTheMouseAlone() {
+        assertFalse(PointerCapture.relativeAllowed(multiWindow = true, desktopDisplay = false))
+    }
+
     @Test fun aCapturedMouseReportsItsPositionAsMovement() {
         val event = event(MotionEvent.ACTION_MOVE, InputDevice.SOURCE_MOUSE_RELATIVE, x = 12f, y = -7f)
         try {
