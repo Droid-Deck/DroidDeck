@@ -91,7 +91,7 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
                                 synchronized(steamVrLock) {
                                     synchronized(handoffLock) {
                                         if (closing || !sessionAlive()) return@publish SteamVr.XrStart.REJECTED
-                                        QuestMailbox.receiverChecked(requestedAtNs, ready = true)
+                                        if (!QuestMailbox.prepareGuest(requestedAtNs)) return@publish SteamVr.XrStart.REJECTED
                                     }
                                     SteamVr.startQuest(this, owner, requestedAtNs).also { result ->
                                         QuestMailbox.guestResult(requestedAtNs, result)
@@ -116,6 +116,7 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
                         val status = SteamVr.status(this)
                         val paused = pausedBefore || guestPaused()
                         if (!paused) steamVrStatus = status
+                        launch.runningRequest(status, paused)?.let(QuestMailbox::runtimeRunning)
                         if (launchRequestedAtNs > launch.attemptedNs) continue
                         if (watch.stopped(SystemClock.elapsedRealtime(), status, paused)) {
                             leaveXr("SteamVR stopped or did not finish starting", true)
@@ -124,6 +125,7 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
                         Thread.sleep(1000)
                     }
                 } finally {
+                    launch.takeUnconfirmed()?.let { QuestMailbox.guestResult(it, SteamVr.XrStart.FAILED) }
                     if (launch.needsCleanup) synchronized(steamVrLock) {
                         SteamVr.stopQuest(applicationContext, owner, sessionId)
                     }

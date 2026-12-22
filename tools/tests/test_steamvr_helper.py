@@ -613,6 +613,37 @@ class SteamVrHelperTest(unittest.TestCase):
                 self.assertEqual('retry', (state / 'active').read_text())
                 self.assertEqual(0, self.timed_action('stop-quest', 'retry'))
 
+    def test_killed_quest_menu_start_allows_only_a_fresh_claim_of_the_saved_click(self):
+        state = self.runtime / 'droiddeck-steamvr'
+        state.mkdir(parents=True)
+        (state / 'xr-request-ns').write_text('100')
+        (state / 'xr-fallback-ns').write_text('100')
+        original = self.helper.read_text()
+        self.helper.write_text(original.replace('    mkdir -p "$HOME/.config/openvr"', '    kill -KILL "$$"\n    mkdir -p "$HOME/.config/openvr"'))
+        self.assertEqual(-9, self.timed_action('start-quest', 'menu', '300', '310'))
+        self.helper.write_text(original)
+        self.assertEqual('300', (state / 'started-ns').read_text().strip())
+        self.assertEqual(75, self.timed_action('start-quest', 'old', '100', '305'))
+        self.assertEqual(75, self.timed_action('start-quest', 'other', '150', '320'))
+        (state / 'xr-request').write_text('350')
+        self.assertEqual(75, self.timed_action('start-quest', 'old', '100', '360'))
+        (state / 'xr-request').unlink()
+        self.assertEqual(0, self.timed_action('start-quest', 'retry', '100', '370'))
+        self.assertEqual('100', (state / 'quest-request-ns').read_text().strip())
+        self.assertEqual('100', (state / 'started-ns').read_text().strip())
+
+    def test_dead_vrstartup_keeps_the_retry_but_a_newer_stop_blocks_it(self):
+        state = self.runtime / 'droiddeck-steamvr'
+        state.mkdir(parents=True)
+        (state / 'xr-request-ns').write_text('100')
+        (state / 'xr-fallback-ns').write_text('100')
+        self.assertEqual(0, self.timed_action('start-quest', 'menu', '300', '310'))
+        self.assertEqual(0, self.timed_action('stop-quest', 'menu'))
+        self.assertEqual(0, self.timed_action('start-quest', 'retry', '100', '320'))
+        self.assertEqual(0, self.timed_action('start-quest', 'next', '400', '410'))
+        self.menu_stop(450)
+        self.assertEqual(75, self.timed_action('start-quest', 'retry', '100', '460'))
+
     def test_launch_waits_for_exec(self):
         (self.steamvr / 'bin/linuxarm64/vrstartup').write_text('#!/missing/interpreter\n')
         ordinary = subprocess.run(['sh', str(self.helper), 'start'], env=self.environment,

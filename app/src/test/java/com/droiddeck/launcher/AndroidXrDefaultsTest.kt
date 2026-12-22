@@ -158,7 +158,7 @@ class AndroidXrDefaultsTest {
             assertEquals(null, QuestSteamVrLaunch.claimRequest(dir))
             assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir, 100))
             assertTrue(QuestSteamVrLaunch.receiverChecked(100, ready = true))
-            QuestSteamVrLaunch.guestResult(100, SteamVr.XrStart.STARTED)
+            QuestSteamVrLaunch.runtimeRunning(100)
             QuestSteamVrLaunch.beginSession(dir, 9, true, 700)
             assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir))
         } finally {
@@ -176,7 +176,7 @@ class AndroidXrDefaultsTest {
                 assertEquals(stamp, QuestSteamVrLaunch.claimRequest(dir, stamp))
                 assertTrue(QuestSteamVrLaunch.receiverChecked(stamp, ready = true))
             }
-            QuestSteamVrLaunch.guestResult(100, SteamVr.XrStart.STARTED)
+            QuestSteamVrLaunch.runtimeRunning(100)
             QuestSteamVrLaunch.beginSession(dir, 9, true, 300)
             assertEquals(200L, QuestSteamVrLaunch.pendingRetry(dir))
             assertEquals(200L, QuestSteamVrLaunch.claimRequest(dir, 200))
@@ -205,7 +205,7 @@ class AndroidXrDefaultsTest {
             assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir, 100, now = 500))
             assertTrue(QuestSteamVrLaunch.receiverChecked(100, ready = true))
             QuestSteamVrLaunch.beginSession(dir, 9, true, 300)
-            QuestSteamVrLaunch.guestResult(100, SteamVr.XrStart.STARTED)
+            QuestSteamVrLaunch.runtimeRunning(100)
             assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, now = 500))
             File(dir, "xr-request").writeText("100")
             assertEquals(null, QuestSteamVrLaunch.claimRequest(dir, now = 500))
@@ -314,11 +314,62 @@ class AndroidXrDefaultsTest {
             QuestSteamVrLaunch.beginSession(dir, 9, true, 300)
             assertEquals(100L, QuestSteamVrLaunch.pendingRetry(dir, 350))
             QuestSteamVrLaunch.menuRequest(400, starting = true)
-            QuestSteamVrLaunch.guestResult(400, SteamVr.XrStart.STARTED)
+            QuestSteamVrLaunch.runtimeRunning(400)
             assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, 450))
             assertFalse(File(dir, "xr-retry-ns").exists())
         } finally {
             dir.deleteRecursively()
+        }
+    }
+
+    @Test fun replacementMenuTimeoutAndUnconfirmedStartupKeepOnlyTheOriginalOffer() {
+        val dir = Files.createTempDirectory("quest-unconfirmed").toFile()
+        try {
+            QuestSteamVrLaunch.beginSession(dir, 9, true, 50)
+            File(dir, "xr-request").writeText("100")
+            assertEquals(null, QuestSteamVrLaunch.claimRequest(dir, now = 150, ready = { false }))
+            for (stamp in listOf(200L, 300L)) {
+                QuestSteamVrLaunch.menuRequest(stamp, starting = true)
+                assertTrue(QuestSteamVrLaunch.prepareGuest(stamp))
+                File(dir, "quest-request-ns").writeText(stamp.toString())
+                File(dir, "started-ns").writeText(stamp.toString())
+                val result = if (stamp == 200L) SteamVr.XrStart.FAILED else SteamVr.XrStart.STARTED
+                QuestSteamVrLaunch.guestResult(stamp, result)
+                assertEquals(100L, QuestSteamVrLaunch.pendingRetry(dir, stamp + 1))
+                QuestSteamVrLaunch.beginSession(dir, 9, true, stamp + 2)
+                assertEquals(100L, QuestSteamVrLaunch.pendingRetry(dir, stamp + 3))
+            }
+            assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir, 100, now = 400))
+            assertTrue(QuestSteamVrLaunch.prepareGuest(100))
+            QuestSteamVrLaunch.guestResult(100, SteamVr.XrStart.STARTED)
+            assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, 410))
+            QuestSteamVrLaunch.guestResult(100, SteamVr.XrStart.FAILED)
+            assertEquals(100L, QuestSteamVrLaunch.pendingRetry(dir, 420))
+            QuestSteamVrLaunch.runtimeRunning(300)
+            assertFalse(File(dir, "xr-fallback-ns").exists())
+            QuestSteamVrLaunch.beginSession(dir, 9, true, 450)
+            assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, 500))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun aReplacementNeverBypassesStopANewerLibraryClickOrAnUnrelatedStart() {
+        for (file in listOf("stopped-ns", "xr-request", "started-ns")) {
+            val dir = Files.createTempDirectory("quest-fallback").toFile()
+            try {
+                QuestSteamVrLaunch.beginSession(dir, 9, true, 50)
+                File(dir, "xr-request").writeText("100")
+                assertEquals(null, QuestSteamVrLaunch.claimRequest(dir, now = 150, ready = { false }))
+                assertTrue(QuestSteamVrLaunch.prepareGuest(200))
+                File(dir, "quest-request-ns").writeText("200")
+                File(dir, file).writeText("300")
+                assertEquals(null, QuestSteamVrLaunch.claimRequest(dir, 100, now = 400))
+                assertFalse(File(dir, "xr-fallback-ns").exists())
+                assertFalse(File(dir, "xr-retry-ns").exists())
+            } finally {
+                dir.deleteRecursively()
+            }
         }
     }
 

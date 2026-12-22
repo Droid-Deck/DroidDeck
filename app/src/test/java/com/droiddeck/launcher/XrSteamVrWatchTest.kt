@@ -39,6 +39,20 @@ class XrSteamVrWatchTest {
         }
     }
 
+    @Test fun onlyAnUnpausedRunningReportAcknowledgesTheAcceptedLaunch() {
+        val launch = QuestSteamVrLaunch()
+        launch.publish({ 100L }) { XrStart.STARTED }
+        launch.publish({ 200L }) { XrStart.REJECTED }
+        assertEquals(null, launch.runningRequest(Status.READY, paused = false))
+        assertEquals(null, launch.runningRequest(Status.RUNNING, paused = true))
+        assertEquals(100L, launch.runningRequest(Status.RUNNING, paused = false))
+        assertEquals(null, launch.takeUnconfirmed())
+        launch.publish({ 300L }) { XrStart.STARTED }
+        assertEquals(null, launch.runningRequest(Status.UNAVAILABLE, paused = false))
+        assertEquals(300L, launch.takeUnconfirmed())
+        assertEquals(null, launch.takeUnconfirmed())
+    }
+
     @Test fun lockContentionRetainsTheQuestRequestUntilAdmissionOrCancellation() {
         for (result in XrStart.entries.filterNot { it == XrStart.LOCK_TIMEOUT }) {
             var calls = 0

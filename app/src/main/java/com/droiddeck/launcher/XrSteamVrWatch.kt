@@ -8,6 +8,12 @@ internal class QuestSteamVrLaunch {
     var needsCleanup = false
         private set
     private var started = false
+    private var awaitingRunning: Long? = null
+
+    fun runningRequest(status: SteamVr.Status, paused: Boolean): Long? =
+        if (!paused && status == SteamVr.Status.RUNNING) takeUnconfirmed() else null
+
+    fun takeUnconfirmed(): Long? = awaitingRunning.also { awaitingRunning = null }
 
     fun shouldWatch(result: SteamVr.XrStart): Boolean = result == SteamVr.XrStart.STARTED ||
         (started && (result == SteamVr.XrStart.FAILED || result == SteamVr.XrStart.REJECTED))
@@ -18,7 +24,10 @@ internal class QuestSteamVrLaunch {
                 attemptedNs = latest()
                 start(attemptedNs)
             }
-            if (result == SteamVr.XrStart.STARTED) started = true
+            if (result == SteamVr.XrStart.STARTED) {
+                started = true
+                awaitingRunning = attemptedNs
+            }
             needsCleanup = needsCleanup || result.needsCleanup
             if (result == SteamVr.XrStart.FAILED || latest() <= attemptedNs) return result
         }

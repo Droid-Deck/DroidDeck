@@ -324,7 +324,16 @@ start|start-quest|start-android-xr)
         prior_quest=
         if [ -f "$state/quest-request-ns" ]; then
             prior_quest=$(cat "$state/quest-request-ns") || exit 1
-            [ "$started" -ge "$prior_quest" ] || exit 75
+            case "$prior_quest" in ''|*[!0-9]*) exit 75 ;; esac
+            if [ "$started" -lt "$prior_quest" ]; then
+                [ ! -f "$state/xr-request" ] || exit 75
+                [ "$(cat "$state/xr-fallback-ns" 2>/dev/null)" = "$started" ] || exit 75
+                [ "$(cat "$state/xr-request-ns" 2>/dev/null)" = "$started" ] || exit 75
+                if [ -f "$state/started-ns" ]; then
+                    [ "$(cat "$state/started-ns")" -le "$prior_quest" ] || exit 75
+                fi
+                if running || alive vrstartup; then exit 75; fi
+            fi
         fi
         if [ -f "$state/quest-claimed-ns" ]; then
             latest=$(cat "$state/quest-claimed-ns") || exit 1
@@ -391,6 +400,10 @@ start|start-quest|start-android-xr)
     if [ "$settings_applied" = 1 ]; then rm -f "$state/restore-owner" || exit 1; fi
     : > "$state/preparing" || exit 1
     record_time started-ns "$started" || exit 1
+    if [ "$1" = start-quest ] && [ "$started" -lt "${prior_quest:-0}" ]; then
+        # A retry can move both clocks back. Keep the newer Quest stamp visible until started-ns follows.
+        record_time quest-request-ns "$started" || exit 1
+    fi
     mkdir -p "$HOME/.config/openvr" "$HOME/.config/openxr/1" "$logs" "$HOME/.local/share/Steam/config"
     python3 - "$HOME/.local/share/Steam/config/steamvr.vrsettings" <<'PY'
 import json
