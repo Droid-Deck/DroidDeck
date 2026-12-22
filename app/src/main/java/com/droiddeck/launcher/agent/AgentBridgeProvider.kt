@@ -91,7 +91,7 @@ class AgentBridgeProvider : ContentProvider() {
         "quit" -> guest(context, JSONObject().put("kind", "quit").put("appId", request.opt("appId"))
             .put("timeout", request.optDouble("timeout", 15.0)), timeoutMs(request, 15.0, 30_000))
         "input" -> AgentInput.handle(request)
-        "ui" -> AgentUi.handle(request)
+        "ui" -> AgentUi.handle(context, request)
         "drawer" -> AgentDrawer.handle(request)
         "settings" -> AgentSettings.handle(context, request)
         "steam" -> AgentSteam.handle(context, request)

@@ -8,6 +8,8 @@ import androidx.compose.ui.semantics.SemanticsConfiguration
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.glasses.Glasses
+import com.droiddeck.launcher.glasses.VitureSdk
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.runtime.ProotFastPath
 import com.droiddeck.launcher.session.SessionState
@@ -103,6 +105,25 @@ class AgentSecurityTest {
                 assertEquals("AGENT_COMMANDS_DISABLED", call(provider, "glasses", request).getJSONObject("error").getString("code"))
             }
         }
+    }
+
+    @Test fun agentClicksCheckTrackingAuthorityBeforePostingAndLeaveWearerControlsAlone() {
+        val actions = listOf<() -> Unit>(
+            { Glasses.setHeadTracking(true) },
+            { Glasses.set3dof(true) },
+            { Glasses.setVitureNativeMode(false) },
+            { Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 0f) },
+        )
+        for (action in actions) {
+            refused("AGENT_COMMANDS_DISABLED") { AgentAccess.dispatchUiAction(context, action) }
+            action()
+        }
+        AgentAccess.dispatchUiAction(context) {
+            Glasses.set3dof(false)
+            Glasses.setHeadTracking(false)
+        }
+        AgentAccess.setCommandsEnabled(context, true)
+        for (action in actions) AgentAccess.dispatchUiAction(context, action)
     }
 
     @Test fun providerRefusesPrivilegedMethodsBeforePerformingThem() {

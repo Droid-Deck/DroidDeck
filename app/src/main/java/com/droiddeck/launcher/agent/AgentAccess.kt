@@ -27,6 +27,22 @@ object AgentAccess {
         )
     }
 
+    private val uiCaller = ThreadLocal<Context>()
+
+    internal fun dispatchUiAction(context: Context, action: () -> Unit) {
+        val previous = uiCaller.get()
+        uiCaller.set(context)
+        try {
+            action()
+        } finally {
+            if (previous == null) uiCaller.remove() else uiCaller.set(previous)
+        }
+    }
+
+    internal fun requireCommandsForUiAction() {
+        uiCaller.get()?.let(::requireCommands)
+    }
+
     fun requireStart(context: Context, request: org.json.JSONObject) {
         if (request.optString("mode") == "run") requireCommands(context)
     }

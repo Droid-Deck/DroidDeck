@@ -1210,6 +1210,17 @@ class GlassesVitureControlsTest {
         assertEquals(2, state.value.viture!!.nativeDof)
     }
 
+    @Test fun recoveryNotificationThatStillReportsOffKeepsTheRestoreRetry() {
+        rejectTrackingRestore()
+        state.value = state.value.copy(viture = state.value.viture!!.copy(nativeModePending = true, nativeDof = null))
+        val listener = Glasses::class.java.getDeclaredMethod("sdkListener", Long::class.javaPrimitiveType)
+            .apply { isAccessible = true }.invoke(Glasses, field("linkGeneration").getLong(null)) as VitureSdkLink.Listener
+        listener.onDeviceState(4, 0)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(2f, device.nativeDof)
+        assertNull(field("vrNativeDof").get(null))
+    }
+
     @Test fun repeatedSteamVrStopRetriesRejectedNativeTrackingUntilAccepted() {
         rejectTrackingRestore()
         repeat(2) {
@@ -2387,6 +2398,28 @@ class GlassesVitureControlsTest {
         device.nativeDisplay = 0x37
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
         assertEquals(0x34, state.value.viture!!.displayMode)
+    }
+
+    @Test fun refreshChangesWaitForAKnownDisplayShapeInBothProfiles() {
+        val initial = state.value.viture!!
+        settings.value = settings.value.copy(refreshHz = 60, sbsHz = 60)
+        for (unknown in listOf(initial.copy(nativeMode = null), initial.copy(displayMode = null), initial.copy(displayMode = 999))) {
+            for (stereo in listOf(false, true)) {
+                state.value = state.value.copy(sbs = stereo, viture = unknown)
+                if (stereo) Glasses.setSbsHz(90) else Glasses.setRefreshHz(120)
+                shadowOf(Looper.getMainLooper()).idle()
+                assertEquals(60, settings.value.refreshHz)
+                assertEquals(60, settings.value.sbsHz)
+                assertNotNull(state.value.viture!!.error)
+                assertTrue(device.controls.isEmpty())
+                assertTrue(device.displays.isEmpty())
+            }
+        }
+        state.value = state.value.copy(sbs = false, viture = initial)
+        Glasses.setRefreshHz(120)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(120, settings.value.refreshHz)
+        assertEquals(0x36, state.value.viture!!.displayMode)
     }
 
     @Test fun refreshRateChangeReconcilesDelayedReadback() {

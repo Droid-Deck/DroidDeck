@@ -25,6 +25,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.agent.AgentAccess
 import java.io.File
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -320,8 +321,16 @@ object Glasses {
         return true
     }
 
+    private fun canChangeRefreshRate(): Boolean {
+        if (waitingForDisplayIdentity()) return false
+        val device = _state.value.viture
+        if (device?.supportsNative != true || device.selectedDisplayMode != null) return true
+        vitureError(-10)
+        return false
+    }
+
     fun setRefreshHz(hz: Int) = post {
-        if (waitingForDisplayIdentity()) return@post
+        if (!canChangeRefreshRate()) return@post
         if (hz == 30 && (_state.value.sbs || !GlassesRendering.native30HzAvailable(_settings.value, _state.value))) return@post
         update { it.copy(refreshHz = if (hz == 30) 30 else hz.coerceIn(60, 120)) }
         if (!_state.value.sbs) {
@@ -330,7 +339,7 @@ object Glasses {
     }
 
     fun setSbsHz(hz: Int) = post {
-        if (waitingForDisplayIdentity()) return@post
+        if (!canChangeRefreshRate()) return@post
         if (hz == 30 && (!_state.value.sbs || !GlassesRendering.native30HzAvailable(_settings.value, _state.value))) return@post
         update { it.copy(sbsHz = when { hz == 30 -> 30; hz >= 90 -> 90; else -> 60 }) }
         if (hz != 30 && _state.value.sbs && _state.value.can3d) sendMode(true, preserveDisplayShape = true)
@@ -559,11 +568,12 @@ object Glasses {
         controlViture(VitureSdk.CONTROL_FILM, level.coerceIn(0, maximum).toFloat() / maximum)
     }
 
-    internal fun setVitureControl(command: Int, value: Float = 0f, extra: Int = 0) = post {
-        controlViture(command, value, extra)
-    }
+    internal fun setVitureControl(command: Int, value: Float = 0f, extra: Int = 0) =
+        post(changesTracking = command == VitureSdk.CONTROL_NATIVE_DOF || command == VitureSdk.CONTROL_NATIVE_MODE) {
+            controlViture(command, value, extra)
+        }
 
-    internal fun restoreInterruptedTracking(device: VitureDeviceState) = post {
+    internal fun restoreInterruptedTracking(device: VitureDeviceState) = post(changesTracking = true) {
         val saved = device.interruptedNativeDof ?: return@post
         if (_state.value.viture !== device || _state.value.vrActive) return@post
         if (nativeRestoreKey()?.let(::savedNativeRestore) != -saved) {
@@ -573,7 +583,7 @@ object Glasses {
         controlViture(VitureSdk.CONTROL_NATIVE_DOF, saved.toFloat())
     }
 
-    fun setVitureNativeMode(native: Boolean) = post {
+    fun setVitureNativeMode(native: Boolean) = post(changesTracking = true) {
         val tall = _state.value.height == 1200
         controlViture(VitureSdk.CONTROL_NATIVE_MODE, if (native) 1f else 0f,
             if (native) { if (tall) 0x34 else 0x31 } else { if (tall) 0x41 else 0x31 })
@@ -949,7 +959,10 @@ object Glasses {
         }
         if (retries == 0) return
         handler.postDelayed({
-            if (choice == trackingChoice) restoreNativeTracking(pending, retries - 1)
+            val device = _state.value.viture
+            if (choice == trackingChoice || (device?.nativeMode == 1 && device.nativeDof == 0 && !device.nativeModePending)) {
+                restoreNativeTracking(pending, retries - 1)
+            }
         }, 300)
     }
 
@@ -1068,7 +1081,7 @@ object Glasses {
             )
         }
     }
-    fun set3dof(on: Boolean) = post {
+    fun set3dof(on: Boolean) = post(changesTracking = on) {
         if (!_state.value.supportsScreen3dof) return@post
         screenChoice++
         if (on) enableHostTracking(screen = true)
@@ -1103,7 +1116,7 @@ object Glasses {
         if (_state.value.spatialConnected && _settings.value.positionalTracking) { closeLink(); refresh() }
     }
 
-    fun setHeadTracking(on: Boolean) = post {
+    fun setHeadTracking(on: Boolean) = post(changesTracking = on) {
         if (on) return@post enableHostTracking()
         hostRequest++
         if (nativeHostTracking != null) nativeHostTracking = false
@@ -1234,7 +1247,9 @@ object Glasses {
         return l.send(msgId, payload)
     }
 
-    private fun post(block: () -> Unit) {
+    private fun post(changesTracking: Boolean = false, block: () -> Unit) {
+        // Compose invokes agent clicks synchronously. The glasses handler runs on a different thread.
+        if (changesTracking) AgentAccess.requireCommandsForUiAction()
         if (!::handler.isInitialized) return
         handler.post(block)
     }

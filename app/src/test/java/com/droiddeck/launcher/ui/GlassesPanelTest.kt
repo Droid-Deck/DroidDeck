@@ -18,6 +18,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.agent.AgentAccess
+import com.droiddeck.launcher.agent.AgentException
+import com.droiddeck.launcher.agent.AgentUi
 import com.droiddeck.launcher.glasses.GlassesSettings
 import com.droiddeck.launcher.glasses.GlassesState
 import com.droiddeck.launcher.glasses.VitureDeviceState
@@ -372,6 +375,27 @@ class GlassesPanelTest {
             SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, text(R.string.widgets_off)))
         compose.onNodeWithText(text(R.string.glasses_head_tracking_spatial_hint)).assertExists()
         compose.onNodeWithText(text(R.string.cardboard_recenter_button)).assertDoesNotExist()
+    }
+
+    @Test fun hostTrackingClickRequiresOptInOnlyForAgentActions() {
+        val context = RuntimeEnvironment.getApplication()
+        show(settings = GlassesSettings(headTracking = false), tab = GlassesTab.TRACKING)
+        val toggle = compose.onNodeWithTag("setting-glasses-tracking").performScrollTo()
+        val node = toggle.fetchSemanticsNode()
+        val previous = AgentAccess.commandsEnabled(context)
+        try {
+            AgentAccess.setCommandsEnabled(context, false)
+            compose.runOnIdle {
+                val failure = runCatching { AgentUi.click(context, node) }.exceptionOrNull()
+                org.junit.Assert.assertEquals("AGENT_COMMANDS_DISABLED", (failure as? AgentException)?.code)
+            }
+            toggle.performClick()
+            AgentAccess.setCommandsEnabled(context, true)
+            val current = toggle.fetchSemanticsNode()
+            compose.runOnIdle { AgentUi.click(context, current) }
+        } finally {
+            AgentAccess.setCommandsEnabled(context, previous)
+        }
     }
 
     @Test fun rotationOnlySteamVrKeepsTheHeadTrackingSwitchOptional() {

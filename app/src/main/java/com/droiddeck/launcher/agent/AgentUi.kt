@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.agent
 
+import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -23,9 +24,9 @@ object AgentUi {
     private const val TIMEOUT_MS = 5_000L
     private const val GATE_TAG = "setting-agent-commands"
 
-    fun handle(request: JSONObject): JSONObject = when (val op = request.optString("op", "dump")) {
+    fun handle(context: Context, request: JSONObject): JSONObject = when (val op = request.optString("op", "dump")) {
         "dump" -> onMain { dump(request.optBoolean("all")) }
-        "click" -> onMain { act(request) { node -> perform(clickTarget(node), SemanticsActions.OnClick) } }
+        "click" -> onMain { act(request) { node -> click(context, node) } }
         "set-text" -> onMain {
             val text = request.optString("text")
             act(request) { node ->
@@ -147,9 +148,12 @@ object AgentUi {
         }
     }
 
-    private fun perform(node: SemanticsNode, key: androidx.compose.ui.semantics.SemanticsPropertyKey<androidx.compose.ui.semantics.AccessibilityAction<() -> Boolean>>) {
-        val action = node.config.getOrNull(key)?.action ?: throw AgentException("NOT_CLICKABLE", "That node has no click action")
-        action()
+    internal fun click(context: Context, node: SemanticsNode) {
+        val target = clickTarget(node)
+        requireUnprotected(target)
+        val action = target.config.getOrNull(SemanticsActions.OnClick)?.action
+            ?: throw AgentException("NOT_CLICKABLE", "That node has no click action")
+        AgentAccess.dispatchUiAction(context) { action() }
     }
 
     internal fun <T> onMain(block: () -> T): T {
