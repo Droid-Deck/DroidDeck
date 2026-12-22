@@ -307,6 +307,46 @@ class ThreadSignals {
             subprocess.run(["java", "-Xcheck:jni", "-Djava.library.path=.", "com.droiddeck.launcher.session.ThreadSignals"],
                            cwd=work, check=True, timeout=10)
 
+    @unittest.skipUnless(hasattr(os, "sched_getaffinity") and len(os.sched_getaffinity(0)) >= 3, "needs three cores")
+    def test_a_worker_keeps_cores_that_are_parked_when_it_is_handed_a_program(self):
+        source = NATIVE.read_text()
+        start = source.index("#define MAX_AFFINITY_BYTES")
+        code = source[start:source.index("JNIEXPORT", start)]
+        cores = sorted(os.sched_getaffinity(0))[:3]
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            (work / "parked.c").write_text("""
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+""" + code + """
+int main(int argc, char **argv) {
+    unsigned char cpus[MAX_AFFINITY_BYTES] = {0};
+    int awake = atoi(argv[1]);
+    cpus[awake / 8] = 1u << (awake % 8);
+    add_parked_cpus(argc > 2 ? getpid() : 0, cpus, sizeof cpus);
+    for (int cpu = 0; cpu < MAX_AFFINITY_BYTES * 8; cpu++) if (cpus[cpu / 8] >> (cpu % 8) & 1) printf("%d ", cpu);
+    return 0;
+}
+""")
+            online = work / "online"
+            subprocess.run(["cc", "-Wall", "-Wextra", "-Werror", f'-DCPUS_ONLINE="{online}"',
+                            work / "parked.c", "-o", work / "parked"], check=True)
+
+            def ask(allowed, on, *pid):
+                online.write_text(",".join(map(str, on)) + "\n")
+                return [int(cpu) for cpu in subprocess.run(
+                    [work / "parked", str(cores[0]), *pid], check=True, capture_output=True, text=True,
+                    preexec_fn=lambda: os.sched_setaffinity(0, allowed)).stdout.split()]
+
+            self.assertEqual(ask(cores, cores), cores)
+            self.assertEqual(ask(cores, cores, "pid"), cores)
+            self.assertEqual(ask(cores[:2], cores), cores[:2])
+            self.assertEqual(ask(cores, cores[:2]), cores[:2])
+            online.unlink()
+            self.assertEqual(ask(cores, []), cores[:1])
+
     def test_thread_signals_affinity_propagates_from_peer_across_exec(self):
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
