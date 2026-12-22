@@ -70,7 +70,7 @@ object CompositorHost {
         fpsLimit: Int,
         layerFpsLimit: Int = fpsLimit,
         frameRateVote: Float = refreshHz,
-        publishTextRecipient: Boolean = true,
+        publishTextRecipient: Boolean = false,
         textRecipientPath: String? = null,
     ): Boolean {
         WaylandCompositor.nativeSetClockControl(java.io.File(context.filesDir, "${com.droiddeck.launcher.runtime.LinuxRuntime.DIR}/tmp/.dd-clock").path)

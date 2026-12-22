@@ -51,15 +51,15 @@ static char g_generation_path[PATH_MAX];
 static char g_target_epoch_path[PATH_MAX];
 static char g_state_path[PATH_MAX];
 
-static void publish_value(const char *path, const char *value) {
-    if (!path || !path[0]) return;
+static int publish_value(const char *path, const char *value) {
+    if (!path || !path[0]) return 0;
     char tmp[PATH_MAX + 5];
     if (snprintf(tmp, sizeof(tmp), "%s.tmp", path) >= (int)sizeof(tmp)) {
         unlink(path);
-        return;
+        return 0;
     }
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    if (fd < 0) { unlink(path); return; }
+    if (fd < 0) { unlink(path); return 0; }
     size_t len = strlen(value);
     ssize_t written = write(fd, value, len);
     close(fd);
@@ -67,12 +67,14 @@ static void publish_value(const char *path, const char *value) {
         unlink(tmp);
         /* Without a current value readers must refuse frames instead of trusting a stale file. */
         unlink(path);
-        return;
+        return 0;
     }
     if (rename(tmp, path) != 0) {
         unlink(tmp);
         unlink(path);
+        return 0;
     }
+    return 1;
 }
 
 static void publish_number(const char *path, uint32_t value) {
@@ -82,13 +84,16 @@ static void publish_number(const char *path, uint32_t value) {
 }
 
 static int g_state_transitions;
+static char g_published_state[32];
 
 static void publish_state(void) {
     if (!g_state_path[0] || g_state_transitions > 0) return;
     char buf[32];
     snprintf(buf, sizeof(buf), "%u %u %d\n", text_input_generation(),
              droiddeck_ime_target_epoch(), text_input_target_is_live() ? 1 : 0);
-    publish_value(g_state_path, buf);
+    if (g_published_state[0] && strcmp(g_published_state, buf) == 0) return;
+    if (publish_value(g_state_path, buf)) snprintf(g_published_state, sizeof(g_published_state), "%s", buf);
+    else g_published_state[0] = 0;
 }
 
 void text_input_begin_state_transition(void) { g_state_transitions++; }
@@ -111,6 +116,7 @@ void text_input_publish_target_epoch(uint32_t epoch) {
 }
 
 void text_input_set_generation_path(const char *path) {
+    g_published_state[0] = 0;
     if (!path) {
         g_generation_path[0] = '\0';
         g_target_epoch_path[0] = '\0';

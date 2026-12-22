@@ -35,6 +35,7 @@
 #include "display_buffers.h"
 #include "viewporter-server-protocol.h"
 #include "droiddeck-desktop-v1-server-protocol.h"
+#include "shell_identity.h"
 #include "droiddeck-refresh-v1-server-protocol.h"
 #include "presentation-time-server-protocol.h"
 #include "pointer-constraints-unstable-v1-server-protocol.h"
@@ -192,56 +193,58 @@ static void log_protocol_error(void *data, enum wl_protocol_logger_type type,
                   m->arguments[1].u, message ? message : "");
 }
 
+#define CMDLINE_LIMIT (4u << 20)
+
+/* The native loader places its computed --library-path before the Wine and desktop
+ * arguments, so a fixed small prefix is not enough to authenticate the shell. */
+static char *read_proc_cmdline(pid_t pid, size_t *length) {
+    char path[64];
+    size_t cap = 4096, len = 0;
+    snprintf(path, sizeof(path), "/proc/%d/cmdline", (int)pid);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return NULL;
+    char *buf = malloc(cap);
+    if (!buf) { close(fd); return NULL; }
+    for (;;) {
+        if (len + 1 >= cap) {
+            if (cap >= CMDLINE_LIMIT) break;
+            size_t next = cap * 2;
+            if (next > CMDLINE_LIMIT) next = CMDLINE_LIMIT;
+            char *grown = realloc(buf, next);
+            if (!grown) break;
+            buf = grown;
+            cap = next;
+        }
+        ssize_t got = read(fd, buf + len, cap - len - 1);
+        if (got > 0) { len += (size_t)got; continue; }
+        if (got < 0 && errno == EINTR) continue;
+        break;
+    }
+    close(fd);
+    if (!len) { free(buf); return NULL; }
+    buf[len] = 0;
+    *length = len;
+    return buf;
+}
+
 static void on_client_created(struct wl_listener *l, void *data) {
     struct wl_client *client = data;
     struct client_info *ci = calloc(1, sizeof(*ci));
-    char path[64], buf[1024], exe[256];
+    char path[64], exe[256] = "";
     uid_t uid; gid_t gid;
-    int fd, shell_name = 0, desktop_arg = 0, wine_exe = 0;
-    ssize_t n;
+    size_t n = 0;
 
     if (!ci) return;
     ci->client = client;
     wl_client_get_credentials(client, &ci->pid, &uid, &gid);
     snprintf(ci->name, sizeof(ci->name), "pid %d", (int)ci->pid);
-    snprintf(path, sizeof(path), "/proc/%d/cmdline", (int)ci->pid);
-    if ((fd = open(path, O_RDONLY | O_CLOEXEC)) >= 0) {
-        if ((n = read(fd, buf, sizeof(buf) - 1)) > 0) {
-            buf[n] = 0;
-            size_t off = 0;
-            int first = 1;
-            while (off < (size_t)n) {
-                const char *arg = buf + off;
-                size_t alen = strnlen(arg, (size_t)n - off);
-                if (alen) {
-                    if (first) {
-                        const char *base = arg;
-                        for (const char *p = arg; p < arg + alen; p++)
-                            if (*p == '\\' || *p == '/') base = p + 1;
-                        if (base < arg + alen) {
-                            snprintf(ci->name, sizeof(ci->name), "%.*s", (int)(arg + alen - base), base);
-                            shell_name = strcmp(ci->name, "explorer.exe") == 0;
-                        }
-                    }
-                    if (alen >= 19 && strncmp(arg, "/desktop=droiddeck,", 19) == 0)
-                        desktop_arg = 1;
-                }
-                first = 0;
-                off += alen;
-                if (off < (size_t)n) off++;
-            }
-        }
-        close(fd);
-    }
+    char *buf = read_proc_cmdline(ci->pid, &n);
     snprintf(path, sizeof(path), "/proc/%d/exe", (int)ci->pid);
     ssize_t en = readlink(path, exe, sizeof(exe) - 1);
-    if (en > 0) {
-        exe[en] = 0;
-        const char *base = strrchr(exe, '/');
-        base = base ? base + 1 : exe;
-        wine_exe = strncmp(base, "wine", 4) == 0;
-    }
-    ci->trusted_shell = shell_name && desktop_arg && wine_exe;
+    if (en > 0) exe[en] = 0;
+    ci->trusted_shell = buf &&
+        droiddeck_shell_identity(exe, buf, n, ci->name, sizeof(ci->name));
+    free(buf);
     ci->destroy.notify = on_client_destroyed;
     wl_client_add_destroy_listener(client, &ci->destroy);
     ci->next = g_clients;
@@ -2732,35 +2735,27 @@ static void desktop_set_zorder(struct wl_client *c, struct wl_resource *r, struc
     uint32_t *copy = count ? malloc(count * sizeof(uint32_t)) : NULL;
     if (count && !copy) return;
     if (count) memcpy(copy, hwnds->data, count * sizeof(uint32_t));
-    int owns_desktop = caller_owns_desktop(c);
-    uint32_t *owner_copy = NULL;
-    if (owns_desktop && count) {
-        owner_copy = malloc(count * sizeof(uint32_t));
-        if (!owner_copy) { free(copy); return; }
-        memcpy(owner_copy, copy, count * sizeof(uint32_t));
+    uint32_t *input_copy = NULL;
+    if (count) {
+        input_copy = malloc(count * sizeof(uint32_t));
+        if (!input_copy) { free(copy); return; }
+        memcpy(input_copy, copy, count * sizeof(uint32_t));
     }
     free(g_zorder);
     g_zorder = copy;
     g_zorder_count = count;
-    if (owns_desktop) {
-        free(g_owner_zorder);
-        g_owner_zorder = owner_copy;
-        g_owner_zorder_count = count;
-    }
-    if (owns_desktop) text_input_begin_state_transition();
+    free(g_owner_zorder);
+    g_owner_zorder = input_copy;
+    g_owner_zorder_count = count;
+    text_input_begin_state_transition();
     apply_zorder();
-    /* Only the desktop owner may redirect typed text via a global stacking report. */
-    if (owns_desktop) {
-        rebuild_input_order();
-        note_key_target();
-        droiddeck_text_input_refocus();
-        note_ime_target();
-        text_input_end_state_transition();
-    } else {
-        note_ime_target();
-        text_input_refresh_live_target();
-        text_input_publish_state();
-    }
+    /* Wine raises and lowers windows from whichever process owns them; input must follow
+     * the same reported stack as the visual result, not a stale desktop-owner snapshot. */
+    rebuild_input_order();
+    note_key_target();
+    droiddeck_text_input_refocus();
+    note_ime_target();
+    text_input_end_state_transition();
     schedule_render();
 }
 static const struct droiddeck_desktop_v1_interface desktop_impl = {
