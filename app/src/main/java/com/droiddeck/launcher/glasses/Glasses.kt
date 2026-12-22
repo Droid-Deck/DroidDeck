@@ -73,6 +73,7 @@ data class GlassesState(
     val viture: VitureDeviceState? = null,
     val displayVerificationPending: Boolean = false,
     val vitureUsbName: String? = null,
+    val linkGeneration: Long = 0L,
 ) {
     val hasDisplay: Boolean get() = displayId != Display.INVALID_DISPLAY
     val usable: Boolean get() = hasDisplay && !noSignal
@@ -569,16 +570,17 @@ object Glasses {
     }
 
     internal fun setVitureControl(command: Int, value: Float = 0f, extra: Int = 0, generation: Long = linkGeneration) =
-        post(generation = generation, changesTracking = when (command) {
+        post(generation = generation, requiresCommands = when (command) {
             VitureSdk.CONTROL_NATIVE_DOF, VitureSdk.CONTROL_NATIVE_MODE, VitureSdk.CONTROL_NATIVE_RECENTER,
             VitureSdk.CONTROL_CARINA_RESET, VitureSdk.CONTROL_CARINA_RECENTER, VitureSdk.CONTROL_IMU_RATE,
-            VitureSdk.CONTROL_CARINA_AUTO_EXPOSURE, VitureSdk.CONTROL_CARINA_MANUAL_EXPOSURE -> true
+            VitureSdk.CONTROL_CARINA_AUTO_EXPOSURE, VitureSdk.CONTROL_CARINA_MANUAL_EXPOSURE,
+            VitureSdk.CONTROL_DEFAULT_DISPLAY -> true
             else -> false
         }) {
             controlViture(command, value, extra)
         }
 
-    internal fun restoreInterruptedTracking(device: VitureDeviceState) = post(changesTracking = true) {
+    internal fun restoreInterruptedTracking(device: VitureDeviceState) = post(requiresCommands = true) {
         val saved = device.interruptedNativeDof ?: return@post
         if (_state.value.viture !== device || _state.value.vrActive) return@post
         if (nativeRestoreKey()?.let(::savedNativeRestore) != -saved) {
@@ -588,7 +590,7 @@ object Glasses {
         controlViture(VitureSdk.CONTROL_NATIVE_DOF, saved.toFloat())
     }
 
-    fun setVitureNativeMode(native: Boolean, generation: Long = linkGeneration) = post(changesTracking = true, generation = generation) {
+    fun setVitureNativeMode(native: Boolean, generation: Long = linkGeneration) = post(requiresCommands = true, generation = generation) {
         val tall = _state.value.height == 1200
         controlViture(VitureSdk.CONTROL_NATIVE_MODE, if (native) 1f else 0f,
             if (native) { if (tall) 0x34 else 0x31 } else { if (tall) 0x41 else 0x31 })
@@ -616,7 +618,7 @@ object Glasses {
         }
     }
 
-    fun saveVitureDefaultDisplay(generation: Long) = post(generation = generation) {
+    fun saveVitureDefaultDisplay(generation: Long) = post(generation = generation, requiresCommands = true) {
         val mode = (link as? VitureSdkLink)?.deviceDisplayMode() ?: return@post
         if (mode >= 0) controlViture(VitureSdk.CONTROL_DEFAULT_DISPLAY, mode.toFloat()) else vitureError(mode)
     }
@@ -1049,7 +1051,11 @@ object Glasses {
             if (!settingsEditor(next).remove(key).remove("$key.replacing").commit()) {
                 settingsEditor(previous.copy(headTracking = savedHeadTracking))
                     .remove("$key.replacing").putInt(key, saved).apply()
-                vrNativeDof?.takeIf { it !== previousRestore }?.let { restoreNativeTracking(it) }
+                vrNativeDof?.takeIf { it !== previousRestore }?.let { pending ->
+                    // SteamVR must not immediately suspend the mode restored by this rollback.
+                    if (_state.value.vrActive) nativeFallback = true
+                    restoreNativeTracking(pending)
+                }
                 vitureError(-10)
                 return
             }
@@ -1089,7 +1095,7 @@ object Glasses {
             )
         }
     }
-    fun set3dof(on: Boolean) = post(changesTracking = on) {
+    fun set3dof(on: Boolean, generation: Long = linkGeneration) = post(requiresCommands = on, generation = generation) {
         if (!_state.value.supportsScreen3dof) return@post
         screenChoice++
         if (on) enableHostTracking(screen = true)
@@ -1124,7 +1130,7 @@ object Glasses {
         if (_state.value.spatialConnected && _settings.value.positionalTracking) { closeLink(); refresh() }
     }
 
-    fun setHeadTracking(on: Boolean) = post(changesTracking = on) {
+    fun setHeadTracking(on: Boolean, generation: Long = linkGeneration) = post(requiresCommands = on, generation = generation) {
         if (on) return@post enableHostTracking()
         hostRequest++
         if (nativeHostTracking != null) nativeHostTracking = false
@@ -1255,9 +1261,9 @@ object Glasses {
         return l.send(msgId, payload)
     }
 
-    private fun post(changesTracking: Boolean = false, generation: Long? = null, block: () -> Unit) {
+    private fun post(requiresCommands: Boolean = false, generation: Long? = null, block: () -> Unit) {
         // Compose invokes agent clicks synchronously. The glasses handler runs on a different thread.
-        if (changesTracking) AgentAccess.requireCommandsForUiAction()
+        if (requiresCommands) AgentAccess.requireCommandsForUiAction()
         if (!::handler.isInitialized) return
         if (generation == null) handler.post(block)
         else handler.post { if (generation == linkGeneration) block() }
@@ -1266,7 +1272,8 @@ object Glasses {
     private fun publish(transform: (GlassesState) -> GlassesState) {
         val next = transform(_state.value)
         val waiting = next.viture != null && pendingDisplay?.awaitingEvidence == true
-        _state.value = if (next.displayVerificationPending == waiting) next else next.copy(displayVerificationPending = waiting)
+        _state.value = if (next.displayVerificationPending == waiting && next.linkGeneration == linkGeneration) next
+            else next.copy(displayVerificationPending = waiting, linkGeneration = linkGeneration)
     }
 
     private fun update(transform: (GlassesSettings) -> GlassesSettings) {

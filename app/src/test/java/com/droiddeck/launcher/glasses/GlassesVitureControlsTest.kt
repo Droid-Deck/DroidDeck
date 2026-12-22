@@ -494,6 +494,22 @@ class GlassesVitureControlsTest {
             ReflectionHelpers.setField(it, "mProductId", pid)
         }
 
+    @Test fun agentCannotSaveThePowerOnDisplayWithoutCommandAccess() {
+        val app = RuntimeEnvironment.getApplication()
+        val panel = com.droiddeck.launcher.ui.VitureDeviceActions(state.value.viture!!.linkGeneration)
+        val denied = assertThrows(AgentException::class.java) {
+            AgentAccess.dispatchUiAction(app) { panel.saveDisplay() }
+        }
+        assertEquals("AGENT_COMMANDS_DISABLED", denied.code)
+        val direct = assertThrows(AgentException::class.java) {
+            AgentAccess.dispatchUiAction(app) { Glasses.setVitureControl(VitureSdk.CONTROL_DEFAULT_DISPLAY) }
+        }
+        assertEquals("AGENT_COMMANDS_DISABLED", direct.code)
+        panel.saveDisplay()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(device.controls.isEmpty())
+    }
+
     @Test fun agentCannotReconfigureTrackingOrItsSensorsWithoutOptIn() {
         val app = RuntimeEnvironment.getApplication()
         for (operation in listOf(VitureSdk.CONTROL_CARINA_RECENTER, VitureSdk.CONTROL_CARINA_RESET,
@@ -755,6 +771,28 @@ class GlassesVitureControlsTest {
         })
     }
 
+    @Test fun failedHostCommitDuringSteamVrRestoresNewlyDiscoveredNativeTracking() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        device.nativeDof = 2f
+        settings.value = settings.value.copy(headTracking = false)
+        state.value = state.value.copy(vrActive = true, viture = state.value.viture!!.copy(nativeDof = null))
+        assertFalse(state.value.viture!!.nativeTrackingKnown)
+        val context = RuntimeEnvironment.getApplication()
+        val prefs = context.getSharedPreferences("glasses", Context.MODE_PRIVATE)
+        device.beforeHandoff = { failSettingsCommit(context, prefs) }
+        Glasses.setHeadTracking(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(state.value.vrActive)
+        assertNotNull(state.value.viture!!.error)
+        assertEquals(2f, device.nativeDof)
+        assertFalse(settings.value.headTracking)
+        field("app").set(null, context)
+        finishInitialization()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DOF to 0f, VitureSdk.CONTROL_NATIVE_DOF to 2f), device.controls)
+        assertTrue(state.value.viture!!.nativeTracking)
+    }
+
     @Test fun failedHostChoiceRestoresTheLiveModeInsteadOfTheLastNotification() {
         field("linkDevice").set(null, glasses("serial-a"))
         device.nativeDof = 1f
@@ -844,6 +882,29 @@ class GlassesVitureControlsTest {
         assertFalse(prefs.all.keys.any { it.startsWith("nativeRestore.") })
         reconnect("serial-a")
         assertTrue(device.controls.isEmpty())
+    }
+
+    @Test fun queuedAndStaleTrackingTogglesCannotDisableNativeTrackingOnAReplacement() {
+        settings.value = settings.value.copy(headTracking = false)
+        finishInitialization()
+        val displayed = state.value.linkGeneration
+        Glasses.setHeadTracking(true)
+        Glasses.set3dof(true)
+        reconnect("serial-b")
+        device.nativeDof = 2f
+        state.value = state.value.copy(supportsScreen3dof = true, viture = state.value.viture!!.copy(nativeDof = 2))
+        assertNotEquals(displayed, state.value.linkGeneration)
+        Glasses.setHeadTracking(true, displayed)
+        Glasses.set3dof(true, displayed)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(device.controls.isEmpty())
+        assertEquals(2f, device.nativeDof)
+        assertFalse(settings.value.headTracking)
+        assertFalse(settings.value.screen3dof)
+        Glasses.set3dof(true, state.value.linkGeneration)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0f, device.nativeDof)
+        assertTrue(settings.value.screen3dof)
     }
 
     @Test fun queuedPanelWritesCannotReachReplacementGlasses() {

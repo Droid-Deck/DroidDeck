@@ -227,7 +227,7 @@ internal fun GlassesGroups(
             ), s.picture3d, chipModifier = track("glasses-picture")) { Glasses.setPicture3d(it) }
         if (g.canControl && g.supportsScreen3dof) ToggleRow(host, "glasses-3dof",
             stringResource(if (g.spatialConnected && s.positionalTracking) R.string.glasses_6dof else R.string.glasses_3dof),
-            stringResource(R.string.glasses_3dof_hint), s.screen3dof, chipModifier = track("glasses-3dof")) { Glasses.set3dof(it) }
+            stringResource(R.string.glasses_3dof_hint), s.screen3dof, chipModifier = track("glasses-3dof")) { Glasses.set3dof(it, g.linkGeneration) }
         when {
             !inSession -> SettingsRow(stringResource(R.string.glasses_picture_screen), stringResource(R.string.glasses_screen_app_wide)) {}
             !usesGlasses -> SettingsRow(stringResource(R.string.glasses_picture_screen), stringResource(R.string.glasses_screen_no_output)) {}
@@ -268,7 +268,7 @@ internal fun GlassesGroups(
             }
             ToggleRow(host, "glasses-tracking", stringResource(R.string.glasses_head_tracking), stringResource(trackingHint),
                 s.headTracking || spatialVr, enabled = !spatialVr,
-                chipModifier = track("glasses-tracking")) { Glasses.setHeadTracking(it) }
+                chipModifier = track("glasses-tracking")) { Glasses.setHeadTracking(it, g.linkGeneration) }
         }
         val calibration by Glasses.calibration.collectAsState()
         if (calibration.supported) SettingsGroup(stringResource(R.string.glasses_calibration), key = "vr-glasses-calibration") {
