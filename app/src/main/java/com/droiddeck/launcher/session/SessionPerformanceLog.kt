@@ -445,6 +445,8 @@ object SessionPerformanceLog {
         }
     }
 
+    internal fun <T> withRecorderLock(block: () -> T): T = synchronized(lock) { block() }
+
     /** Validates a retained candidate without ever mutating the active recording. */
     internal fun validateForSharing(file: File): Boolean? = synchronized(lock) {
         if (output?.absoluteFile?.toPath()?.normalize() == file.absoluteFile.toPath().normalize()) return@synchronized null
