@@ -38,7 +38,7 @@ object FexCatalog {
 
     data class Pick(val build: Build, val previous: Build?)
 
-    @Volatile private var refreshedAt = 0L
+    @Volatile internal var refreshedAt = 0L
 
     private fun file(context: Context) = File(context.filesDir, "fex-catalog.json")
 

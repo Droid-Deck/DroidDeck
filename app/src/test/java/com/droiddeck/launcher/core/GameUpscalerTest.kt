@@ -5,11 +5,31 @@ import org.junit.Test
 
 class GameUpscalerTest {
     @Test fun aChoiceRoundTripsThroughTheGameEnvironment() {
-        val choice = GameUpscaler.Choice(GameUpscaler.Mode.DLSS, GameUpscaler.Engine.XESS, 70, npuSync = true, signatureFix = true)
+        val choice = GameUpscaler.Choice(GameUpscaler.Mode.DLSS, GameUpscaler.Engine.XESS, 70, signatureFix = true)
         val config = GameUpscaler.withChoice(GameEnvironment.Config(), "42", choice)
         assertEquals(choice, GameUpscaler.choice(config, "42"))
+        // NPU sync is gone: neither stored nor read back.
+        val synced = GameUpscaler.withChoice(GameEnvironment.Config(), "42", choice.copy(npuSync = true))
+        assertNull(synced.games["42"]?.get(GameUpscaler.NPU_SYNC))
+        val old = GameEnvironment.Config().withEntries("42", GameUpscaler.entries(choice) + (GameUpscaler.NPU_SYNC to "1"))
+        assertEquals(false, GameUpscaler.choice(old, "42")?.npuSync)
         // Nothing stored: off (the upscaler is opt-in).
         assertNull(GameUpscaler.choice(config, "43"))
+    }
+
+    @Test fun renderSizesAreSharesOfTheOutputAndRoundTrip() {
+        assertEquals(852 to 480, GameUpscaler.RenderSize.QUALITY.size(1280 to 720))
+        assertEquals(752 to 422, GameUpscaler.RenderSize.BALANCED.size(1280 to 720))
+        assertEquals(640 to 360, GameUpscaler.RenderSize.PERFORMANCE.size(1280 to 720))
+        assertEquals(426 to 240, GameUpscaler.RenderSize.ULTRA.size(1280 to 720))
+        assertEquals(960 to 540, GameUpscaler.RenderSize.PERFORMANCE.size(1920 to 1080))
+        val choice = GameUpscaler.Choice(GameUpscaler.Mode.FSR_XESS, render = GameUpscaler.RenderSize.BALANCED)
+        val config = GameUpscaler.withChoice(GameEnvironment.Config(), "42", choice)
+        assertEquals("balanced", config.games["42"]?.get(GameUpscaler.RENDER))
+        assertEquals(choice, GameUpscaler.choice(config, "42"))
+        // The game's own choice is stored as nothing.
+        val gameChoice = GameUpscaler.withChoice(config, "42", choice.copy(render = null))
+        assertNull(gameChoice.games["42"]?.get(GameUpscaler.RENDER))
     }
 
     @Test fun offIsStoredAndKeepsTheOtherEntries() {
