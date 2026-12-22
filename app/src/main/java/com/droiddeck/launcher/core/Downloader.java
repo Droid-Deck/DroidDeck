@@ -348,10 +348,8 @@ public final class Downloader {
         try (FileInputStream in = new FileInputStream(marker)) {
             Properties p = new Properties();
             p.load(in);
-            if (expectedSha256 != null) {
-                String expected = p.getProperty("sha256", "");
-                if (!expected.equals(expectedSha256.toLowerCase(Locale.ROOT))) return 0L;
-            }
+            String expected = p.getProperty("sha256", "");
+            if (!expected.equals(expectedSha256 == null ? "" : expectedSha256.toLowerCase(Locale.ROOT))) return 0L;
             String doneHex = p.getProperty("done");
             if (doneHex == null) return fileLen;
             long total = parseLongOr(p.getProperty("total"), -1L);
@@ -959,7 +957,7 @@ public final class Downloader {
         synchronized (queueLock) {
             for (int s : state) {
                 if (s != CHUNK_DONE) {
-                    if (!anyRangeChunkCompleted.get()) return null;
+                    if (initialDoneBytes == 0L && !anyRangeChunkCompleted.get()) return null;
                     failed(sourceUrl, firstError.get() != null ? firstError.get() : "incomplete ranged transfer");
                     return new AttemptResult(Outcome.RETRY, madeProgress);
                 }

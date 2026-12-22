@@ -1334,6 +1334,7 @@ class DownloaderParallelTest {
 
         marker.writeText("source=http://example/a\netag=\"v1\"\nsha256=$sha\ntotal=$total\nchunkSize=$chunkSize\ndone=05\n")
         assertEquals(2L * chunkSize, Downloader.completedBytes(dest, sha))
+        assertEquals(0L, Downloader.completedBytes(dest, null))
         assertEquals(0L, Downloader.completedBytes(dest, "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"))
 
         marker.writeText("source=http://example/a\netag=\"v1\"\nsha256=$sha\ntotal=$total\n")
@@ -1341,5 +1342,39 @@ class DownloaderParallelTest {
 
         marker.writeText("source=http://example/a\netag=\"v1\"\nsha256=$sha\ntotal=$total\nchunkSize=$chunkSize\ndone=not-hex\n")
         assertEquals(0L, Downloader.completedBytes(dest, sha))
+    }
+
+    @Test fun resumedRangedPartialPreservesCompletedChunksOnTransientRange503() {
+        Downloader.parallelMinBytes = 2L shl 20
+        Downloader.parallelWorkers = 2
+        val chunkSize = 1 shl 20
+        val data = ByteArray(4 * chunkSize) { (it * 67 + 13).toByte() }
+        val sha = sha256(data)
+        val fullGets = AtomicInteger(0)
+        val (srv, stop) = startServer(data) { socket, req ->
+            val out = socket.getOutputStream()
+            if (req.range == null) fullGets.incrementAndGet()
+            out.write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+            out.flush()
+            true
+        }
+        try {
+            val url = "http://127.0.0.1:${srv.localPort}/resumed-503.bin"
+            val dest = File(dir, "resumed-503.bin")
+            val marker = File(dest.path + ".resume.properties")
+            java.io.RandomAccessFile(dest, "rw").use { raf ->
+                raf.setLength(data.size.toLong())
+                raf.write(data, 0, chunkSize)
+            }
+            marker.writeText("source=$url\netag=\"v1\"\nsha256=$sha\ntotal=${data.size}\nchunkSize=$chunkSize\ndone=01\n")
+
+            assertFalse(Downloader.downloadCandidates(url, listOf(url), dest, true, sha, null))
+            assertTrue("existing partial must be preserved on transient range failure", dest.isFile)
+            assertTrue("existing bitmap marker must be preserved", marker.isFile)
+            assertEquals(chunkSize.toLong(), Downloader.completedBytes(dest, sha))
+            assertEquals("must not discard and issue a full GET when resuming completed chunks", 0, fullGets.get())
+        } finally {
+            stop()
+        }
     }
 }
