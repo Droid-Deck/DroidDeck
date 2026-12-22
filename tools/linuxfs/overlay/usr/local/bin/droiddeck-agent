@@ -1168,6 +1168,37 @@ VR_HELPER = "/usr/local/bin/droiddeck-steamvr"
 VR_ACTIONS = ("status", "check-quest", "install", "start", "start-quest", "start-android-xr", "stop", "stop-quest", "stop-android-xr", "stop-before", "stop-if-started")
 
 
+def legacy_start_process(helper, custom, env, requested):
+    # A daemonized override may clear its environment and leave the launch session.
+    marker = None
+    if custom:
+        try:
+            marker = os.memfd_create(f"droiddeck-vr-{requested}")
+        except (AttributeError, OSError):
+            pass
+    try:
+        return subprocess.Popen(["sh", helper, "start"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, env=env, start_new_session=custom,
+                                pass_fds=() if marker is None else (marker,))
+    finally:
+        if marker is not None:
+            os.close(marker)
+
+
+def legacy_launch_fd(entry, started):
+    expected = f"/memfd:droiddeck-vr-{started} (deleted)"
+    try:
+        for fd in (entry / "fd").iterdir():
+            try:
+                if os.readlink(fd) == expected:
+                    return True
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return False
+
+
 def legacy_start_shell(entry, helper):
     argv = (entry / "cmdline").read_bytes().split(b"\0")
     return os.path.basename(argv[0]) in (b"sh", b"bash", b"dash") and argv[1:3] == [os.fsencode(helper), b"start"]
@@ -1236,7 +1267,8 @@ def legacy_runtime_predates(requested, proc=Path("/proc"), require_server=False,
                     if not 0 < started <= requested or markers != [f"DROIDDECK_VR_MENU_START_NS={started}".encode()]:
                         return False
                 elif not legacy_launch_child(proc, fields, requested, ticks, helper, session):
-                    return None if env == [b""] and 0 < started <= requested else False
+                    if not (session and 0 < started <= requested and legacy_launch_fd(entry, started)):
+                        return None if env == [b""] and 0 < started <= requested else False
                 older_server = True
             else:
                 later_compositor = True
@@ -1290,7 +1322,9 @@ def legacy_launch_holds_lock(leader, lock, helper, requested, completed=None, st
         elif started and legacy_helper_holds_lock(pid, lock):
             try:
                 env = (entry / "environ").read_bytes().split(b"\0")
-                if f"DROIDDECK_VR_MENU_START_NS={started}".encode() in env:
+                markers = [item for item in env if item.startswith(b"DROIDDECK_VR_MENU_START_NS=")]
+                if markers == [f"DROIDDECK_VR_MENU_START_NS={started}".encode()] or (
+                        not markers and legacy_launch_fd(entry, started)):
                     return True
             except OSError:
                 pass
@@ -1328,8 +1362,8 @@ def legacy_menu_action(helper, action, requested, timeout):
             (state / "menu-start.lock").open("a") as start_lock:
         lock_deadline = min(deadline, time.monotonic() + min(2, timeout / 2))
         custom = helper != VR_HELPER
-        # A legacy override may need Stop to cancel a launch that still owns start.lock.
-        handles = (menu,) if custom and action == "stop-before" else (menu, lock)
+        # A legacy override can reuse or cancel a launch while its worker owns start.lock.
+        handles = (menu,) if custom else (menu, lock)
         for handle in handles:
             if not acquire(handle, lock_deadline):
                 return None, ""
@@ -1371,11 +1405,10 @@ def legacy_menu_action(helper, action, requested, timeout):
         if action == "start":
             if requested <= latest_stop or requested < latest_start:
                 return 75, ""
-            fcntl.flock(lock, fcntl.LOCK_UN)
+            if not custom:
+                fcntl.flock(lock, fcntl.LOCK_UN)
             env = dict(os.environ, DROIDDECK_VR_MENU_START_NS=str(requested))
-            args = ["sh", helper, "start"]
-            with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                  env=env, start_new_session=custom) as child:
+            with legacy_start_process(helper, custom, env, requested) as child:
                 try:
                     if custom:
                         # Stop must be able to cancel a blocking Start. Keep other Starts serialized.
@@ -1385,7 +1418,7 @@ def legacy_menu_action(helper, action, requested, timeout):
                 except (OSError, subprocess.TimeoutExpired):
                     child.kill()
                     raise
-                done = subprocess.CompletedProcess(args, child.returncode, stdout, stderr)
+                done = subprocess.CompletedProcess(child.args, child.returncode, stdout, stderr)
             # The original helper reports a lost start.lock race as success.
             if done.returncode == 0 and done.stdout.strip() == b"SteamVR start already in progress":
                 return 75, ""

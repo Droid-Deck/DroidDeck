@@ -44,6 +44,8 @@ Holding both runtime pinch values requests a system-button pulse after releasing
 
 The **Joy-Cons as VR controllers** setting controls whether Android XR takes over Joy-Con
 input. Turning it off releases the motion sensors and restores ordinary gamepad routing.
+With `xr_input=controllers`, Joy-Cons stay on the ordinary gamepad path even when the
+setting is on.
 The Android XR Joy-Con path is enabled only on the XREAL AURA Android XR puck, matching
 `Build.MANUFACTURER=XREAL`, `Build.MODEL=Android XR Puck` and `Build.DEVICE=axrpuck`
 (case-insensitively). Other devices retain ordinary Joy-Con gamepad routing. They do not
@@ -51,8 +53,10 @@ claim Joy-Cons for XR, subscribe to their IMU sensors, or publish hybrid control
 so hand-based placement, stomach-level fallback, optical heading correction and Joy-Con
 controller visuals remain inactive there. This gate does not depend on attached USB glasses.
 
-On AURA, Android Back opens the existing DroidDeck session menu. Closing the menu returns
-to the immersive view. The AURA activity has a separate task so opening the menu does not
+On AURA, Android Back opens the DroidDeck session menu when the OpenXR runtime supports
+`XR_KHR_android_surface_swapchain` and the menu is available. Otherwise, Back can end
+the XR session. Closing the menu returns to the immersive view.
+The AURA activity has a separate task so opening the menu does not
 destroy the native XR session or its Joy-Con orientation state. Other Android XR devices
 retain their existing Back behavior.
 

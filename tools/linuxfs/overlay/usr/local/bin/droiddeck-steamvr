@@ -156,7 +156,10 @@ stop() {
             echo 'SteamVR did not stop completely' >&2
             if { [ "$1" = stop-android-xr ] || [ "$1" = stop-quest ]; } && alive "$runtime_processes"; then
                 # vrstartup can hand off to vrserver during shutdown. Keep the owner for either process.
-                if ! alive 'vrserver|vrcompositor'; then quest_settings restore; fi
+                if ! alive 'vrserver|vrcompositor'; then
+                    steam_ui_priority 0 || :
+                    quest_settings restore
+                fi
                 return 1
             fi
             if alive 'vrserver|vrcompositor'; then return 1; fi

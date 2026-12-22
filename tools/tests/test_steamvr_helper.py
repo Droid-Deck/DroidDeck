@@ -575,6 +575,23 @@ class SteamVrHelperTest(unittest.TestCase):
         self.assertEqual(0, self.xr('stop', 'owner').returncode)
         self.assertFalse(active.exists())
 
+    def test_owned_shutdown_resets_steam_priority_only_after_the_server_and_compositor_exit(self):
+        self.helper.write_text(self.helper.read_text().replace('kill ', 'true '))
+        self.executable(self.commands / 'renice', 'echo "$2" >> "$XDG_RUNTIME_DIR/nice"')
+        record = self.runtime / 'nice'
+        active = self.runtime / 'droiddeck-steamvr/active'
+        for action in ('stop-android-xr', 'stop-quest'):
+            with self.subTest(action=action):
+                active.parent.mkdir(parents=True, exist_ok=True)
+                active.write_text('owner')
+                record.write_text('')
+                for process in ('vrserver', 'vrcompositor', 'vrstartup'):
+                    self.executable(self.commands / 'pgrep',
+                                    f'case "$2" in steamwebhelper|*{process}*) echo "$PPID";; esac')
+                    self.assertEqual(1, self.timed_action(action, 'owner'))
+                    self.assertEqual('owner', active.read_text())
+                    self.assertEqual(['0'] if process == 'vrstartup' else [], record.read_text().splitlines())
+
     def test_quest_stop_can_retry_when_vrstartup_survives_the_deadline(self):
         self.assertEqual(0, self.timed_action('start-quest', 'owner', '100', '110'))
         self.helper.write_text(self.helper.read_text().replace('kill ', 'true '))

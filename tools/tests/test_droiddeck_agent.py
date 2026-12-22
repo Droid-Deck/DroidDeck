@@ -440,10 +440,12 @@ class AgentTest(unittest.TestCase):
         self.assertEqual("300", (state / "stopped-ns").read_text())
 
     def test_completed_override_can_cancel_its_locked_worker(self):
-        for mode in ("unset DROIDDECK_VR_MENU_START_NS;", "setsid"):
+        for mode in ("unset DROIDDECK_VR_MENU_START_NS;", "setsid", "unset DROIDDECK_VR_MENU_START_NS; setsid"):
             self.vr_helper('state="$XDG_RUNTIME_DIR/droiddeck-steamvr"\n'
                            'case "$1" in lifecycle) exit 2 ;; stop) touch "$state/cancel" ;; start)\n'
-                           + mode + ' sh -c \'exec 9>"$1/start.lock"; flock -n 9 || exit 1; touch "$1/ready"; '
+                           'if test -e "$state/ready"; then echo "DroidDeck SteamVR is already running"; exit 0; fi\n'
+                           + mode + ' sh -c \'exec 9>"$1/start.lock"; flock -n 9 || exit 1; '
+                           'printf vrserver >/proc/self/comm; touch "$1/ready"; '
                            'for i in $(seq 1 200); do test ! -e "$1/cancel" || break; sleep 0.02; done; '
                            'touch "$1/done"\' worker "$state" >/dev/null 2>&1 &\n;; esac\n')
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as runtime, patch.dict(
@@ -455,7 +457,15 @@ class AgentTest(unittest.TestCase):
                     while not (state / "ready").exists() and time.monotonic() < deadline:
                         time.sleep(0.01)
                     self.assertTrue((state / "ready").exists())
-                    self.assertEqual(0, agent.main(["--steamvr-stop-before", "100"]))
+                    session = (state / "menu-override").read_text()
+                    request = {"kind": "vr", "action": "start", "requestedAtNs": 250}
+                    answer = self.ask(request)
+                    self.assertEqual(0, answer["exitCode"])
+                    self.assertEqual("DroidDeck SteamVR is already running", answer["output"])
+                    self.assertEqual(session, (state / "menu-override").read_text())
+                    self.assertEqual("200", (state / "menu-launch-ns").read_text())
+                    self.assertEqual("250", (state / "started-ns").read_text())
+                    self.assertEqual(0, agent.main(["--steamvr-stop-before", "240"]))
                     self.assertFalse((state / "cancel").exists())
                     self.assertEqual(0, agent.main(["--steamvr-stop-before", "300"]))
                     self.assertTrue((state / "cancel").exists())
