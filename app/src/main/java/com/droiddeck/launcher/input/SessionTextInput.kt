@@ -116,7 +116,6 @@ private class SessionTextDelivery(private val appContext: Context) {
 
     fun stop(oldOwner: Any) {
         var probesToStop: ScheduledThreadPoolExecutor? = null
-        var delayedToken = 0
         val detached = synchronized(lock) {
             if (owner !== oldOwner) return
             owner = null
@@ -132,9 +131,8 @@ private class SessionTextDelivery(private val appContext: Context) {
             val open = socket
             val token = pendingToken
             // A frame already handed to the helper may still be tapping. Keep its ordering
-            // barrier until the worker/helper settles, with a bounded fallback for a stuck helper.
+            // barrier until the worker/helper settles; a grace timeout is not proof of non-delivery.
             val inFlight = token != 0 && (runningToken == token || failedToken == token)
-            if (inFlight) delayedToken = token
             executor = null
             probesToStop = probeExecutor
             probeExecutor = null
@@ -147,13 +145,6 @@ private class SessionTextDelivery(private val appContext: Context) {
         detached.second?.let { requestCancel(it) }
         detached.first?.shutdown()
         if (detached.third != 0) complete(detached.third)
-        if (delayedToken != 0) {
-            handler.postDelayed({
-                synchronized(lock) {
-                    if (pendingToken == delayedToken) complete(delayedToken, TextDelivery.NOT_DELIVERED)
-                }
-            }, STOP_GRACE_MS)
-        }
     }
 
     private fun enqueue(text: String, received: Long, token: Int, recipient: Int, hardware: Boolean) {
@@ -665,7 +656,6 @@ private class SessionTextDelivery(private val appContext: Context) {
         const val MAX_BYTES = 65536
         const val TIMEOUT_MS = 3000
         const val CONNECT_TIMEOUT_MS = 250L
-        const val STOP_GRACE_MS = 3000L
         const val CONNECT_BUSY_WAIT_MS = 1000L
         const val CONNECT_RETRY_MS = 20L
         const val CONNECT_BUSY_RETRY_MS = 100L

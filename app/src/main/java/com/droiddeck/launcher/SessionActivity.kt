@@ -1280,9 +1280,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         keyboard = KeyboardHost(
             this,
             sendKeyEvent = ::dispatchImeKeyEvent,
-            sendText = { text, recipient, hardware, batch -> WaylandCompositor.textInputCommit(text, recipient, batch, hardware) },
+            sendText = { text, recipient, hardware, batch ->
+                sendImeText(text, recipient, hardware, batch)
+            },
             sendTextAtEpoch = { text, recipient, hardware, batch, epoch ->
-                WaylandCompositor.textInputCommit(text, recipient, epoch, batch, hardware)
+                sendImeText(text, recipient, hardware, batch, epoch)
             },
             targetEpoch = { WaylandCompositor.textInputTargetEpoch() },
             recipientGeneration = { WaylandCompositor.textInputGeneration() },
@@ -2749,14 +2751,24 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun hidePrimaryKeyboard() {
         pendingFieldKeyboard = false
         fieldKeyboardOnPrimary = false
+        invalidatePrimaryHardwareHost()
         keyboard?.hide()
+    }
+
+    private fun invalidatePrimaryHardwareHost() {
+        val host = keyboard ?: return
+        host.cancelHardwareTyping()
+        forgetHardwareHost(host)
     }
 
     private fun onPrimaryImeChanged(visible: Boolean) {
         if (visible) fieldKeyboardImeShown = true
-        else if (fieldKeyboardImeShown) {
-            fieldKeyboardImeShown = false
-            fieldKeyboardOnPrimary = false
+        else {
+            invalidatePrimaryHardwareHost()
+            if (fieldKeyboardImeShown) {
+                fieldKeyboardImeShown = false
+                fieldKeyboardOnPrimary = false
+            }
         }
         updateDesktopKeyboardButton()
     }
@@ -4610,15 +4622,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     internal fun dispatchImeKeyEvent(event: KeyEvent): Boolean = dispatchKeyEvent(event, orderedImeKey = true)
 
     internal fun sendImeText(text: String) {
-        val keys = if (SessionState.mode == SessionService.MODE_DESKTOP) com.droiddeck.launcher.input.GuestKeys.softControlKeys(text) else null
-        if (keys == null) {
-            WaylandCompositor.textInputCommit(text)
-            return
-        }
-        for (evdev in keys) {
-            sendGuestKey(evdev, true, 16, orderedImeKey = true)
-            sendGuestKey(evdev, false, 16, orderedImeKey = true)
-        }
+        sendImeTextAt(text, WaylandCompositor.textInputGeneration(), false, 0, null)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean = dispatchKeyEvent(event, orderedImeKey = false)
@@ -4817,6 +4821,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val host: KeyboardHost? = null,
         val evdev: Int = 0,
         val recipient: Int = 0,
+        val epoch: Int = Int.MIN_VALUE,
     )
 
     private fun hardwarePressKey(event: KeyEvent): HardwarePressKey =
@@ -4859,7 +4864,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 HardwareRoute.TEXT -> {
                     val host = current.host ?: return false
                     if (!host.visible || current.recipient != WaylandCompositor.textInputGeneration()) return true
-                    host.typeHardwareKey(event, current.recipient)
+                    host.typeHardwareKey(event, current.recipient, current.epoch)
                     true
                 }
             }
@@ -4869,8 +4874,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val host = visibleAndroidKeyboard()
         if (held == 0 && host != null && host.handlesHardwareKey(event) && textInputDeliveryReady()) {
             val recipient = WaylandCompositor.textInputGeneration()
-            if (host.typeHardwareKey(event, recipient)) {
-                hardwarePresses[key] = HardwarePress(HardwareRoute.TEXT, event.downTime, host, evdev, recipient)
+            val epoch = WaylandCompositor.textInputTargetEpoch()
+            if (host.typeHardwareKey(event, recipient, epoch)) {
+                hardwarePresses[key] = HardwarePress(HardwareRoute.TEXT, event.downTime, host, evdev, recipient, epoch)
                 return true
             }
         }
@@ -7458,6 +7464,31 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun guestKeyCode(key: Int): Int =
         if (key == KEY_RIGHTCTRL && SessionState.mode == SessionService.MODE_DESKTOP) KEY_LEFTCTRL else key
+
+    internal fun sendImeText(text: String, recipient: Int, hardware: Boolean, batch: Int) {
+        sendImeTextAt(text, recipient, hardware, batch, null)
+    }
+
+    internal fun sendImeText(text: String, recipient: Int, hardware: Boolean, batch: Int, epoch: Int) {
+        sendImeTextAt(text, recipient, hardware, batch, epoch)
+    }
+
+    private fun sendImeTextAt(text: String, recipient: Int, hardware: Boolean, batch: Int, epoch: Int?) {
+        if (SessionState.mode == SessionService.MODE_DESKTOP) {
+            val keys = com.droiddeck.launcher.input.GuestKeys.softControlKeys(text)
+            if (keys != null) {
+                if (WaylandCompositor.textInputGeneration() != recipient) return
+                if (epoch != null && epoch >= 0 && WaylandCompositor.textInputTargetEpoch() != epoch) return
+                for (evdev in keys) {
+                    sendGuestKey(evdev, true, 16, orderedImeKey = true)
+                    sendGuestKey(evdev, false, 16, orderedImeKey = true)
+                }
+                return
+            }
+        }
+        if (epoch != null) WaylandCompositor.textInputCommit(text, recipient, epoch, batch, hardware)
+        else WaylandCompositor.textInputCommit(text, recipient, batch, hardware)
+    }
 
     private fun sendGuestKey(key: Int, down: Boolean, owner: Int = 1, orderedImeKey: Boolean = false) {
         if (down && pipUi) return
