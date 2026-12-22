@@ -2455,7 +2455,7 @@ class GameEnvironmentTest(unittest.TestCase):
                         MODULE["mark_install_scripts"](evaluator, env)
                     self.assertEqual(reg.read_bytes(), rewritten)
 
-    def test_a_failed_ea_marker_append_leaves_the_registry_and_the_record_as_they_were(self):
+    def test_a_failed_ea_marker_append_leaves_the_registry_as_it_was(self):
         seed = MODULE["seed_ea_install_guards"]
         guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
         earlier = json.dumps([["software\\other", "value", "1"]]).encode()
@@ -2482,13 +2482,17 @@ class GameEnvironmentTest(unittest.TestCase):
                         with patch.object(Path, "open", failing_open), patch.object(os, "truncate", truncate), \
                              contextlib.redirect_stderr(io.StringIO()):
                             self.assertFalse(seed(tmp, guards))
+                        owned = json.loads(record.read_text())
+                        self.assertIn(["software\\electronic arts\\ea desktop", "installsuccessful", "true"], owned)
+                        self.assertEqual(["software\\other", "value", "1"] in owned, before is not None)
                         if written and not truncates:
-                            owned = json.loads(record.read_text())
-                            self.assertIn(["software\\electronic arts\\ea desktop", "installsuccessful", "true"], owned)
                             continue
                         self.assertEqual(reg.read_bytes(), b"WINE REGISTRY Version 2\n")
                         self.assertEqual(int(reg.stat().st_mtime), 1_700_000_000)
-                        self.assertEqual(record.read_bytes() if record.exists() else None, before)
+                        self.assertFalse(MODULE["drop_ea_install_guards"](tmp))
+                        self.assertFalse(record.exists())
+                        self.assertEqual(reg.read_bytes(), b"WINE REGISTRY Version 2\n")
+                        self.assertEqual(int(reg.stat().st_mtime), 1_700_000_000)
 
     def test_a_registry_time_that_cannot_be_restored_keeps_the_ea_record_true(self):
         entry = ["software\\electronic arts\\ea desktop", "installsuccessful", "true"]
@@ -2510,8 +2514,7 @@ class GameEnvironmentTest(unittest.TestCase):
                      contextlib.redirect_stderr(io.StringIO()) as log:
                     self.assertEqual(MODULE["seed_ea_install_guards"](tmp, guards), appended)
                 self.assertIn("registry time not restored", log.getvalue())
-                self.assertEqual(entry in MODULE["seeded_ea_guards"](tmp), appended)
-                self.assertEqual((Path(tmp) / MODULE["EA_GUARDS"]).exists(), appended)
+                self.assertIn(entry, MODULE["seeded_ea_guards"](tmp))
                 self.assertEqual(MODULE["registry_values"](reg).get(tuple(entry[:2])), "true" if appended else None)
 
     def test_an_ea_marker_record_without_its_markers_is_removed(self):
