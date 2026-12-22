@@ -232,15 +232,41 @@ static uint32_t go_blob_fingerprint(void) {
     return fp;
 }
 
+static int go_saved_headers(int fd, const struct go_ph *ph, int n, int cave_seg, const struct gosys_trailer *tr,
+                            uint64_t saved_off, unsigned char *saved) {
+    unsigned char now[GO_MAX_PH * 56];
+    size_t table = (size_t)n * 56, rest = table - 56, at = (size_t)cave_seg * 56;
+    if (pread(fd, saved, table + 8, (off_t)saved_off) != (ssize_t)(table + 8) ||
+        pread(fd, now, table, (off_t)ph[0].pos) != (ssize_t)table)
+        return 0;
+    if (tr->rw_index < (uint32_t)n) go_wr64(now + tr->rw_index * 56 + 40, tr->rw_orig_memsz);
+    memmove(now + at, now + at + 56, rest - at);
+    for (size_t gone = 0; gone < table; gone += 56) {
+        uint32_t type = rd32(saved + gone);
+        if ((type == GO_PT_NULL || type == GO_PT_NOTE) && memcmp(now, saved, gone) == 0 &&
+            memcmp(now + gone, saved + gone + 56, rest - gone) == 0)
+            return 1;
+    }
+    return 0;
+}
+
 // Gives the program its old segments and call back: the added code is zeroed, the data segment
 // is shortened, the instruction is a "svc #0" again.
-static int go_undo(int wfd, struct go_ph *ph, int cave_seg, const struct gosys_trailer *tr, const int64_t *site_off, int sites) {
+static int go_undo(int fd, int wfd, const struct go_ph *ph, int n, int cave_seg, const struct gosys_trailer *tr, const int64_t *site_off, int sites) {
     uint64_t cave_off = ph[cave_seg].offset + ph[cave_seg].filesz - tr->total_size;
     unsigned char word[4];
     wr32(word, GO_SVC);
     for (int k = sites - 1; k >= 0; k--)
         if (go_pwrite_all(wfd, word, 4, (uint64_t)site_off[k]) != 0) return -1;
-    if (tr->appended) {
+    unsigned char saved[GO_MAX_PH * 56 + 8];
+    size_t table = (size_t)n * 56;
+    uint64_t end = cave_off + tr->total_size, size = cave_off;
+    int restored = tr->appended && go_saved_headers(fd, ph, n, cave_seg, tr, end, saved);
+    if (restored) {
+        end += table + 8;
+        if (go_rd64(saved + table) <= cave_off) size = go_rd64(saved + table);
+        if (go_pwrite_all(wfd, saved, table, ph[0].pos) != 0) return -1;
+    } else if (tr->appended) {
         wr32(word, GO_PT_NULL);
         if (go_pwrite_all(wfd, word, 4, ph[cave_seg].pos) != 0) return -1;
     } else {
@@ -251,17 +277,17 @@ static int go_undo(int wfd, struct go_ph *ph, int cave_seg, const struct gosys_t
         wr32(word, tr->text_orig_flags);
         if (go_pwrite_all(wfd, word, 4, ph[cave_seg].pos + 4) != 0) return -1;
     }
-    if (tr->rw_index < GO_MAX_PH) {
+    if (!restored && tr->rw_index < GO_MAX_PH) {
         unsigned char mem[8];
         go_wr64(mem, tr->rw_orig_memsz);
         if (go_pwrite_all(wfd, mem, 8, ph[tr->rw_index].pos + 40) != 0) return -1;
     }
     struct stat now;
-    if (tr->appended && fstat(wfd, &now) == 0 && (uint64_t)now.st_size == cave_off + tr->total_size)
-        return ftruncate(wfd, (off_t)cave_off);
-    unsigned char *zero = (unsigned char *)calloc(1, tr->total_size);
+    if (tr->appended && fstat(wfd, &now) == 0 && (uint64_t)now.st_size == end)
+        return ftruncate(wfd, (off_t)size);
+    unsigned char *zero = (unsigned char *)calloc(1, end - cave_off);
     if (!zero) return -1;
-    int rc = go_pwrite_all(wfd, zero, tr->total_size, cave_off);
+    int rc = go_pwrite_all(wfd, zero, end - cave_off, cave_off);
     free(zero);
     return rc;
 }
@@ -331,8 +357,11 @@ static int go_append_segment(int fd, int wfd, const struct go_ph *ph, int n, con
     if (fstat(fd, &now) != 0) return -1;
 
     uint64_t table = ph[0].pos, cave_off = go_align_up((uint64_t)now.st_size, GO_SEGMENT_ALIGN);
-    unsigned char entries[GO_MAX_PH * 56], added[56];
-    if (pread(fd, entries, (size_t)n * 56, (off_t)table) != (ssize_t)(n * 56)) return -1;
+    size_t table_len = (size_t)n * 56;
+    unsigned char entries[GO_MAX_PH * 56], saved[GO_MAX_PH * 56 + 8], added[56];
+    if (pread(fd, entries, table_len, (off_t)table) != (ssize_t)table_len) return -1;
+    memcpy(saved, entries, table_len);
+    go_wr64(saved + table_len, (uint64_t)now.st_size);
     uint64_t scratch_v = go_align_up(ph[rw].vaddr + ph[rw].memsz, 64);
     go_wr64(entries + rw * 56 + 40, scratch_v - ph[rw].vaddr + GOSYS_SCRATCH_SIZE);
     wr32(added, GO_PT_LOAD);
@@ -358,8 +387,10 @@ static int go_append_segment(int fd, int wfd, const struct go_ph *ph, int n, con
     info.rw_index = (uint32_t)rw_at;
     info.site_file_off = (uint64_t)site_off[0];
     go_build_image(img, strings, cave_v, scratch_v, to_entry, back, linked, &info);
-    if (go_pwrite_all(wfd, img, total, cave_off) != 0) return -1;
-    if (go_pwrite_all(wfd, entries, (size_t)n * 56, table) != 0) return -1;
+    int failed = go_pwrite_all(wfd, img, total, cave_off) != 0 || go_pwrite_all(wfd, saved, table_len + 8, cave_off + total) != 0;
+    if (!failed && go_pwrite_all(wfd, entries, table_len, table) != 0) failed = go_pwrite_all(wfd, saved, table_len, table) == 0 ? 1 : 2;
+    if (failed == 1 && ftruncate(wfd, now.st_size) != 0) return -1;
+    if (failed) return -1;
     return go_write_sites(wfd, site_off, to_thunk, linked) == 0 ? 1 : -1;
 }
 
@@ -440,7 +471,7 @@ static int prepare_go_program(int fd, const char *path, const struct stat *st) {
             if (wfd < 0) {
                 rc = -1;
             } else {
-                rc = go_undo(wfd, ph, cave_seg, &tr, site_off, sites);
+                rc = go_undo(fd, wfd, ph, n, cave_seg, &tr, site_off, sites);
                 changed = rc == 0;
             }
         }
@@ -478,7 +509,7 @@ static int prepare_go_program(int fd, const char *path, const struct stat *st) {
             goto done;
         }
         // An older code, or other strings: back to the plain program, then patch again
-        if (go_undo(wfd, ph, cave_seg, &tr, site_off, sites) != 0) {
+        if (go_undo(fd, wfd, ph, n, cave_seg, &tr, site_off, sites) != 0) {
             rc = -1;
             goto done;
         }

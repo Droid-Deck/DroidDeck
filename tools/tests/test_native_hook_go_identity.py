@@ -212,7 +212,8 @@ class NativeHookGoIdentityTest(unittest.TestCase):
         plain = self.packed[name]
         packed = plain.with_name(f"go-{name}-packed")
         without_note_or_padding(plain, packed)
-        size = packed.stat().st_size
+        original = packed.read_bytes()
+        size = len(original)
         self.check_identity(packed)
         patched = packed.read_bytes()
         self.assertGreater(len(patched), size)
@@ -220,10 +221,25 @@ class NativeHookGoIdentityTest(unittest.TestCase):
         self.assertEqual(packed.read_bytes(), patched)
         untouched = self.run_go(plain)
         self.assertFalse(self.prepare(packed, DDNATV_NO_GOSYS="1"))
+        self.assertEqual(packed.read_bytes(), original)
         self.assertEqual(self.run_go(packed), untouched)
         self.assertTrue(self.prepare(packed))
         self.assertEqual(packed.stat().st_size, len(patched))
         self.assertEqual(self.run_go(packed), ["0", "0", "0", "true"])
+
+    def test_undo_keeps_what_was_added_to_the_file_later(self):
+        for name, plain in self.packed.items():
+            with self.subTest(name=name):
+                packed = plain.with_name(f"go-{name}-longer")
+                without_note_or_padding(plain, packed)
+                original = packed.read_bytes()
+                self.assertTrue(self.prepare(packed))
+                with packed.open("ab") as out:
+                    out.write(b"later")
+                self.assertFalse(self.prepare(packed, DDNATV_NO_GOSYS="1"))
+                undone = packed.read_bytes()
+                self.assertEqual(undone[:len(original)], original)
+                self.assertEqual(undone[len(original):].strip(b"\0"), b"later")
 
     def test_static_go_program_without_note_or_padding(self):
         self.check_without_note_or_padding("static")
