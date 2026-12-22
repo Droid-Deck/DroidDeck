@@ -278,7 +278,6 @@ internal fun TextEditorScreen(
     )
     val textMeasurer = rememberTextMeasurer()
     val layout = textLayout?.takeIf { layoutEditVersion == editVersion }
-    val docRows = layout?.lineCount ?: totalLines
     val gutterStyle = bodyStyle.copy(fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     val digits = totalLines.toString().length
     val digitWidthPx = remember(gutterStyle) { textMeasurer.measure(text = "0", style = gutterStyle) }.size.width
@@ -676,14 +675,13 @@ internal fun TextEditorScreen(
                                 )
                             }
                         }
-                        if (layout != null) {
+                        // The layout trails an edit by a frame; hiding the gutter until it catches up would blink.
+                        textLayout?.let { measured ->
                             EditorGutter(
                                 scrollState = scrollState,
                                 viewportHeight = viewportHeight,
                                 lineHeightDp = lineHeightDp,
-                                docRows = docRows,
-                                text = text,
-                                layout = layout,
+                                layout = measured,
                                 cursorLine = cursorLine,
                                 style = gutterStyle,
                                 modifier = Modifier
@@ -724,13 +722,13 @@ private fun EditorGutter(
     scrollState: ScrollState,
     viewportHeight: Int,
     lineHeightDp: Dp,
-    docRows: Int,
-    text: String,
     layout: TextLayoutResult,
     cursorLine: Int,
     style: TextStyle,
     modifier: Modifier = Modifier,
 ) {
+    val text = layout.layoutInput.text.text
+    val docRows = layout.lineCount
     val firstRow = layout.getLineForVerticalPosition(scrollState.value.toFloat())
         .coerceIn(0, docRows - 1)
     val lastRow = layout.getLineForVerticalPosition((scrollState.value + viewportHeight).toFloat())
