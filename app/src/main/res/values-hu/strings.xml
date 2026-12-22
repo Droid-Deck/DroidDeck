@@ -5243,4 +5243,21 @@
         <item quantity="one">Ez a telepítés %d mentett állapotot elvethet. A fejlődés megőrzéséhez szakítsa meg, töltse be az állapotot, és mentse a játékban. A szokásos játékbeli mentések nem érintettek.</item>
         <item quantity="other">Ez a telepítés %d mentett állapotot elvethet. A fejlődés megőrzéséhez szakítsa meg, töltse be az összes állapotot, és mentse a játékban. A szokásos játékbeli mentések nem érintettek.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Virtuális kontroller rezgése</string>
+    <string name="ctrl_virtual_haptics_hint">A játék fölötti képernyős vezérlőknél is rezeg, az elrendezésszerkesztőben gombonként megadott erősséggel. A második képernyő vezérlői mindig rezegnek.</string>
+    <string name="ctrl_rumble_left_min">Bal motor minimuma</string>
+    <string name="ctrl_rumble_left_max">Bal motor maximuma</string>
+    <string name="ctrl_rumble_right_min">Jobb motor minimuma</string>
+    <string name="ctrl_rumble_right_max">Jobb motor maximuma</string>
+    <string name="ctrl_rumble_min_hint">Felerősíti a gyenge rezgést, hogy érezhető legyen. Tartomány: %1$d–%2$d.</string>
+    <string name="ctrl_rumble_max_hint">Korlátozza a legerősebb rezgést. A 0 kikapcsolja ezt a motort.</string>
+    <string name="input_haptics_title">Gomb rezgése (alapérték %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Rezgés erőssége</string>
+    <string name="input_haptics_strength_hint">A 0 kikapcsolja ennek a gombnak a rezgését</string>
+    <string name="input_haptics_duration">Rezgés időtartama</string>
+    <string name="input_haptics_off">Ki</string>
+    <string name="input_haptics_light">Enyhe</string>
+    <string name="input_haptics_crisp">Éles</string>
+    <string name="input_haptics_heavy">Erős</string>
+    <string name="input_haptics_reset">Alapértelmezett</string>
 </resources>

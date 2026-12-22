@@ -354,6 +354,8 @@ object InputLibraries {
             if (e.dpadWays != InputDpadWays.EIGHT) o.put("dpadWays", e.dpadWays.name)
             if (e.dpadStyle != InputDpadStyle.CROSS) o.put("dpadStyle", e.dpadStyle.name)
             if (e.turbo) o.put("turbo", e.turbo)
+            e.hapticAmplitude?.let { o.put("hapticAmp", it) }
+            e.hapticDurationMs?.let { o.put("hapticMs", it) }
             elements.put(o)
         }
     }
@@ -368,7 +370,9 @@ object InputLibraries {
             if (e.isNull("adaptiveCapture")) null else e.optBoolean("adaptiveCapture", false), e.optBoolean("turbo", false),
             runCatching { InputStickShape.valueOf(e.optString("stickShape", InputStickShape.STICK.name)) }.getOrDefault(InputStickShape.STICK),
             runCatching { InputDpadWays.valueOf(e.optString("dpadWays", InputDpadWays.EIGHT.name)) }.getOrDefault(InputDpadWays.EIGHT),
-            runCatching { InputDpadStyle.valueOf(e.optString("dpadStyle", InputDpadStyle.CROSS.name)) }.getOrDefault(InputDpadStyle.CROSS))
+            runCatching { InputDpadStyle.valueOf(e.optString("dpadStyle", InputDpadStyle.CROSS.name)) }.getOrDefault(InputDpadStyle.CROSS),
+            if (e.isNull("hapticAmp")) null else e.optInt("hapticAmp").coerceIn(0, 255),
+            if (e.isNull("hapticMs")) null else e.optInt("hapticMs").coerceIn(2, 40))
     }
 
     internal fun encode(library: InputLibrary): String {

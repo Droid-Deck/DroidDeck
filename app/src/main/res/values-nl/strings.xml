@@ -5243,4 +5243,21 @@
         <item quantity="one">Deze installatie kan %d opgeslagen status wissen. Annuleer om je voortgang te behouden, laad de status en sla in het spel op. Gewone opgeslagen spellen worden niet beïnvloed.</item>
         <item quantity="other">Deze installatie kan %d opgeslagen statussen wissen. Annuleer om je voortgang te behouden, laad elke status en sla in het spel op. Gewone opgeslagen spellen worden niet beïnvloed.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Trillen van virtuele controller</string>
+    <string name="ctrl_virtual_haptics_hint">Trilt ook bij schermknoppen boven het spel, met de sterkte per knop uit de indelingseditor. Knoppen op het tweede scherm trillen altijd.</string>
+    <string name="ctrl_rumble_left_min">Linkermotor minimum</string>
+    <string name="ctrl_rumble_left_max">Linkermotor maximum</string>
+    <string name="ctrl_rumble_right_min">Rechtermotor minimum</string>
+    <string name="ctrl_rumble_right_max">Rechtermotor maximum</string>
+    <string name="ctrl_rumble_min_hint">Versterkt zwakke trillingen zodat je ze voelt. Bereik %1$d tot %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Begrenst de sterkste trilling. 0 zet deze motor uit.</string>
+    <string name="input_haptics_title">Knoptrilling (standaard %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Trilsterkte</string>
+    <string name="input_haptics_strength_hint">0 zet trillen voor deze knop uit</string>
+    <string name="input_haptics_duration">Trilduur</string>
+    <string name="input_haptics_off">Uit</string>
+    <string name="input_haptics_light">Licht</string>
+    <string name="input_haptics_crisp">Scherp</string>
+    <string name="input_haptics_heavy">Sterk</string>
+    <string name="input_haptics_reset">Standaard</string>
 </resources>
