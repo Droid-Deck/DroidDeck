@@ -228,7 +228,7 @@ public final class Downloader {
             boolean hadCrawl = false;
             for (int pass = 0; pass < 2; pass++) {
                 List<String> passSources = sources;
-                if (pass > 0 && identity.source != null && strongETag(identity.etag)
+                if (identity.source != null && strongETag(identity.etag)
                         && sources.contains(identity.source) && !sources.get(0).equals(identity.source)) {
                     passSources = new ArrayList<>(sources.size());
                     passSources.add(identity.source);
@@ -240,9 +240,12 @@ public final class Downloader {
                     String source = passSources.get(i);
                     if (isCancelled(cancelled)) return false;
                     if (i > 0 || pass > 0) Log.i(TAG, "retrying " + original + " via " + source);
-                    boolean enforceCrawl = pass == 0 && i < passSources.size() - 1 && ACTIVE_DOWNLOADS.get() <= 1;
                     int sameSourceRetries = 0;
                     while (true) {
+                        // Leaving a source discards its partial, so one that holds a partial is kept even when slow.
+                        boolean holdsPartial = source.equals(identity.source) && strongETag(identity.etag);
+                        boolean enforceCrawl = pass == 0 && i < passSources.size() - 1 && !holdsPartial
+                                && ACTIVE_DOWNLOADS.get() <= 1;
                         AttemptResult result = attempt(source, destination, resume, identity, expectedSha256,
                                 enforceCrawl, cancelled, progressReporter);
                         if (result.outcome == Outcome.CANCELLED) return false;
@@ -547,6 +550,7 @@ public final class Downloader {
         private long windowStartNs;
         private long windowStartBytes;
         private boolean warmed;
+        private boolean passed;
 
         CrawlWatch(boolean enabled) {
             this.enabled = enabled;
@@ -554,7 +558,7 @@ public final class Downloader {
 
         synchronized boolean addAndCheck(long bytesRead) {
             totalBytes += bytesRead;
-            if (!enabled) return false;
+            if (!enabled || passed) return false;
             long now = System.nanoTime();
             if (ACTIVE_DOWNLOADS.get() > 1) {
                 warmed = true;
@@ -575,8 +579,7 @@ public final class Downloader {
             long delta = totalBytes - windowStartBytes;
             long bps = (delta * 1000L) / Math.max(winMs, 1L);
             if (bps < minBps) return true;
-            windowStartNs = now;
-            windowStartBytes = totalBytes;
+            passed = true;
             return false;
         }
     }

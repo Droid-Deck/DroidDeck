@@ -974,6 +974,37 @@ class DownloaderParallelTest {
         }
     }
 
+    @Test fun slowSourceHoldingAPartialIsResumedBeforeAnyOther() {
+        Downloader.parallelMinBytes = 100L shl 20
+        Downloader.crawlWarmupMs = 50L
+        Downloader.crawlWindowMs = 100L
+        Downloader.crawlMinBytesPerSec = 10L * 1024 * 1024
+        val data = ByteArray(192 * 1024) { (it * 7 + 1).toByte() }
+        val sha = sha256(data)
+        val kept = 64 * 1024
+        for (holder in 0..1) {
+            val ranges = List(2) { CopyOnWriteArrayList<String?>() }
+            val servers = ranges.map { startServer(data, bytesPerSec = 160 * 1024, rangesLog = it) }
+            try {
+                val urls = servers.mapIndexed { i, server -> "http://127.0.0.1:${server.first.localPort}/s$i" }
+                val dest = File(dir, "held-$holder.bin").apply { writeBytes(data.copyOf(kept)) }
+                val props = Properties().apply {
+                    setProperty("source", urls[holder])
+                    setProperty("etag", "\"v1\"")
+                    setProperty("sha256", sha)
+                    setProperty("total", data.size.toString())
+                }
+                File(dest.path + ".resume.properties").outputStream().use { props.store(it, "test") }
+                assertTrue(Downloader.downloadCandidates(urls[0], urls, dest, true, sha, null))
+                assertArrayEquals(data, dest.readBytes())
+                assertEquals(listOf<String?>("bytes=$kept-"), ranges[holder].toList())
+                assertEquals(emptyList<String?>(), ranges[1 - holder].toList())
+            } finally {
+                servers.forEach { it.second() }
+            }
+        }
+    }
+
     @Test fun corruptedChunkedResumeMarkerDiscardsCleanly() {
         Downloader.parallelMinBytes = 100L shl 20
         val data = ByteArray(256 * 1024) { (it * 5 + 9).toByte() }
