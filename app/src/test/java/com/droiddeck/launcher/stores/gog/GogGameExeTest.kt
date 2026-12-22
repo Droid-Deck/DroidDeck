@@ -507,6 +507,22 @@ class GogGameExeTest {
     }
 
     @Test
+    fun aGameRemovedWhileItsRecordIsUpdatedStaysRemoved() {
+        withFolder { root ->
+            val game = File(root, "game")
+            assertTrue(game.mkdir())
+            StoreGameSidecar(Store.GOG, "1", "Game", "game.exe").write(game)
+            val updated = StoreGameSidecar.update(game) { current ->
+                assertTrue(StoreGameSidecar.file(game).delete())
+                assertTrue(game.delete())
+                current.copy(cloud = false)
+            }
+            assertEquals(null, updated)
+            assertFalse(game.exists())
+        }
+    }
+
+    @Test
     fun aFreshInstallIsMarkedReadOnlyWhenItsManifestReads() {
         withFolder { root ->
             val manifest = File(root, "goggame-1207658797.info")

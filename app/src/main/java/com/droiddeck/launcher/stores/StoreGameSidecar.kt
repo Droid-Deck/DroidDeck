@@ -61,9 +61,9 @@ class StoreGameSidecar(
         if (extra.isNotEmpty()) put("extra", JSONObject(extra as Map<*, *>))
     }
 
-    fun write(folder: File) {
+    fun write(folder: File, create: Boolean = true) {
         synchronized(lock) {
-            folder.mkdirs()
+            if (create) folder.mkdirs()
             val file = File(folder, FILE_NAME)
             val tmp = File(folder, "$FILE_NAME.tmp")
             tmp.writeText(toJson().toString(2))
@@ -91,7 +91,9 @@ class StoreGameSidecar(
         private val lock = Any()
 
         fun update(folder: File, change: (StoreGameSidecar) -> StoreGameSidecar?): StoreGameSidecar? = synchronized(lock) {
-            read(folder)?.let(change)?.also { it.write(folder) }?.let { read(folder) }
+            read(folder)?.let(change)?.also { next ->
+                runCatching { next.write(folder, create = false) }.onFailure { if (folder.isDirectory) throw it }
+            }?.let { read(folder) }
         }
 
         fun updateEpic(folder: File, change: (EpicOptions) -> EpicOptions): StoreGameSidecar? {
