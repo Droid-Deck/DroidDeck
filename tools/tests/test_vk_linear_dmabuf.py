@@ -150,7 +150,7 @@ class VkLinearDmabufTest(unittest.TestCase):
         decide = body.index(
             "const int implicit_linear = vkp_implicit_dmabuf_reads_linear(g_drm_modifiers, g_ahb_import,\n"
             "                                                                 modifier == MOD_INVALID, as_blit_dst);")
-        relabel = body.index("if (implicit_linear) modifier = MOD_LINEAR;")
+        relabel = body.index("if (implicit_linear) modifier = VKP_MOD_LINEAR;")
         self.assertLess(keep, decide)
         self.assertLess(decide, relabel)
         refuse = body.index("if (modifier == MOD_INVALID) return NULL;")
@@ -186,7 +186,7 @@ class VkLinearDmabufTest(unittest.TestCase):
         self.assertEqual(body.count("image_track_dmabuf("), 2)
         self.assertEqual(body.count("image_track_dmabuf(img, fd, drm_format, client_modifier, stride, offset);"), 2)
         self.assertLess(body.index("const uint64_t client_modifier = modifier;"),
-                        body.index("if (implicit_linear) modifier = MOD_LINEAR;"))
+                        body.index("if (implicit_linear) modifier = VKP_MOD_LINEAR;"))
         restore = function(vk, "restore_client_image")
         self.assertIn("vkp_image_import_dmabuf(img->source_fd, img->source_drm_format, img->source_modifier,", restore)
         self.assertIn("img->source_modifier = modifier;", function(vk, "image_track_dmabuf"))

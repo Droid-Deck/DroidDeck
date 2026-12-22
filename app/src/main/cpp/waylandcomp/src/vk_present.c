@@ -1963,7 +1963,7 @@ struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t 
     const uint64_t client_modifier = modifier;
     const int implicit_linear = vkp_implicit_dmabuf_reads_linear(g_drm_modifiers, g_ahb_import,
                                                                  modifier == MOD_INVALID, as_blit_dst);
-    if (implicit_linear) modifier = MOD_LINEAR;
+    if (implicit_linear) modifier = VKP_MOD_LINEAR;
     if (modifier == MOD_INVALID) return NULL;
     if (as_blit_dst && !vkp_dmabuf_layout_describable(g_drm_modifiers, modifier)) {
         LOGE("layer: the driver has no VK_EXT_image_drm_format_modifier to lay out the %s %dx%d dma-buf",
