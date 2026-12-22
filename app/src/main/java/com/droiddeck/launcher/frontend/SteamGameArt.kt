@@ -35,16 +35,19 @@ object SteamGameArt {
     fun describe(context: Context, game: Library.SteamGame): List<AddedGameArt.SlotState> {
         val cache = File(SessionPrefs.activeSteamRoot(context), "appcache/librarycache")
         val own = withOverrides(context, game)
+        val shortcut = game.library == Library.STEAM_SHORTCUT
+        val grid = if (shortcut) SteamGrid.dir(context) else null
+        val wide = grid?.let { g -> listOf("png", "jpg", "jpeg", "webp").map { File(g, "${game.appId.toLong() and 0xFFFFFFFFL}.$it") }.firstOrNull { it.isFile && it.length() > 0L } }
         return AddedGameArt.Slot.values().map { slot ->
             chosenFile(context, game.appId, slot)?.let {
                 return@map AddedGameArt.SlotState(slot, it, chosenSource(context, game.appId, slot).first.ifEmpty { AddedGameArt.FILE }, true)
             }
             val auto = when (slot) {
                 AddedGameArt.Slot.COVER -> own.art
-                AddedGameArt.Slot.WIDE -> Library.steamCacheImage(cache, game.appId, listOf("library_header.jpg", "header.jpg"))
+                AddedGameArt.Slot.WIDE -> if (shortcut) wide else Library.steamCacheImage(cache, game.appId, listOf("library_header.jpg", "header.jpg"))
                 AddedGameArt.Slot.BACKGROUND -> own.hero
                 AddedGameArt.Slot.ICON -> own.icon
-                AddedGameArt.Slot.LOGO -> Library.steamCacheImage(cache, game.appId, listOf("logo.png"))
+                AddedGameArt.Slot.LOGO -> if (shortcut) own.logo else Library.steamCacheImage(cache, game.appId, listOf("logo.png"))
             }
             AddedGameArt.SlotState(slot, auto, if (auto != null) AddedGameArt.STEAM else AddedGameArt.AUTO, false)
         }
@@ -52,8 +55,9 @@ object SteamGameArt {
 
     fun choices(context: Context, game: Library.SteamGame, slot: AddedGameArt.Slot): AddedGameArt.Choices {
         val out = ArrayList<AddedGameArt.Option>()
-        AddedGameArt.steamOption(game.appId.toString(), slot)?.let { out.add(it) }
-        val (found, status) = AddedGameArt.sgdbChoices(context, File(dir(context, game.appId), "sgdb-id"), game.appId, game.name, slot)
+        val steamId = game.appId.takeIf { game.library != Library.STEAM_SHORTCUT }
+        steamId?.let { AddedGameArt.steamOption(it.toString(), slot) }?.let { out.add(it) }
+        val (found, status) = AddedGameArt.sgdbChoices(context, File(dir(context, game.appId), "sgdb-id"), steamId, game.name, slot)
         out.addAll(found)
         return AddedGameArt.Choices(out, status)
     }

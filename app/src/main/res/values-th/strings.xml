@@ -5151,6 +5151,9 @@
     <string name="npu_reset_title">รีเซ็ตตัวขยายภาพของ %1$s?</string>
     <string name="npu_reset_body">ตัวขยายภาพของเกมนี้จะถูกปิด</string>
     <string name="npu_recheck">ตรวจสอบ NPU อีกครั้ง</string>
+    <string name="library_non_steam_games">เกมที่ไม่ใช่ของ Steam</string>
+    <string name="library_non_steam_game">เกมที่ไม่ใช่ของ Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Steam เก็บตัวเลือกเหล่านี้ไว้สำหรับทางลัดของตัวเอง แก้ไขได้ใน Steam</string>
     <string name="apps_add_to_steam">เพิ่มลง Steam</string>
     <string name="apps_remove_from_steam">นำออกจาก Steam</string>
     <string name="apps_steam_pairing_required">จับคู่การดีบักไร้สายในการตั้งค่า DroidDeck → ประสิทธิภาพ → หน่วยความจำ แล้วเริ่ม Steam ใหม่</string>
