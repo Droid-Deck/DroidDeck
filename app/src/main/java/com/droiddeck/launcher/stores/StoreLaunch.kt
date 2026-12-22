@@ -256,7 +256,13 @@ object StoreLaunch {
         val app = context.applicationContext
         val result = try {
             val folder = StoreInstallRoot.gameFolders(app).firstOrNull { f -> StoreGameSidecar.read(f)?.let { it.store == Store.EPIC && it.id == id } == true }
-            val sidecar = folder?.let { StoreGameSidecar.read(it) }
+            val claimed by lazy(claim)
+            val support = StoresState.backend(Store.EPIC) as? EpicLaunchSupport
+            val installed = folder?.let { StoreGameSidecar.read(it) }
+            val sidecar = installed?.let { known ->
+                if (support == null || known.epic.offline || support.launchArgsKnown(known) || !claimed) known
+                else runCatching { support.launchArgs(app, folder, known) }.getOrNull() ?: known
+            }
             sidecar?.let { refreshLauncher(folder, it) }
             val options = sidecar?.epic
             if (folder == null) CodeResult(false, "not-installed")
@@ -269,13 +275,12 @@ object StoreLaunch {
                 val ownershipFile = File(folder, EPIC_OWNERSHIP)
                 file.delete()
                 ownershipFile.delete()
-                val support = StoresState.backend(Store.EPIC) as? EpicLaunchSupport
                 val code = support?.exchangeCode(app)
                 when {
                     support == null -> CodeResult(false, "no-backend")
                     code != null -> {
                         file.writeText(code)
-                        val ownership = sidecar != null && claim() &&
+                        val ownership = sidecar != null && claimed &&
                             runCatching { epicOwnership(app, folder, sidecar, support)?.let { publish(ownershipFile, it) } == true }.getOrDefault(false)
                         CodeResult(true, "ok", ownership)
                     }
@@ -327,5 +332,7 @@ interface EpicLaunchSupport {
     fun exchangeCode(context: Context): String?
     fun requiresOwnershipToken(context: Context, namespace: String, catalogItemId: String): Boolean?
     fun ownershipToken(context: Context, namespace: String, catalogItemId: String): ByteArray?
+    fun launchArgsKnown(sidecar: StoreGameSidecar): Boolean
+    fun launchArgs(context: Context, folder: File, sidecar: StoreGameSidecar): StoreGameSidecar?
     fun signInExpired(context: Context): Boolean
 }
