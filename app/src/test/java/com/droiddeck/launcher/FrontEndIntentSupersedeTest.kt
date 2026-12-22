@@ -1,15 +1,18 @@
 package com.droiddeck.launcher
 
 import android.content.Intent
+import android.os.Handler
 import android.os.Looper
 import com.droiddeck.launcher.core.SteamIntegration
 import com.droiddeck.launcher.frontend.GameRequest
 import com.droiddeck.launcher.session.LaunchCoordinator
+import com.droiddeck.launcher.session.QueuedLaunch
 import com.droiddeck.launcher.session.SessionService
 import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -150,6 +153,39 @@ class FrontEndIntentSupersedeTest {
 
         assertFalse(started)
         assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test
+    fun aQueuedGateLaunchSurvivesAnIntentWithNoAction() {
+        val queued = ReflectionHelpers.getField<QueuedLaunch<Intent>>(activity, "queuedLaunch")
+        val next = Intent(activity, SessionActivity::class.java)
+        queued.queue(next, System.currentTimeMillis())
+        activity.intent = Intent(activity, FrontEndActivity::class.java)
+
+        supersede()
+
+        assertSame(next, queued.launch)
+    }
+
+    @Test
+    fun aConfirmedSwitchSurvivesAnIntentWithNoAction() {
+        val next = Intent(activity, SessionActivity::class.java)
+        ReflectionHelpers.callInstanceMethod<Void>(
+            activity,
+            "awaitSessionEnd",
+            ReflectionHelpers.ClassParameter.from(Intent::class.java, next),
+            ReflectionHelpers.ClassParameter.from(Long::class.java, Long.MAX_VALUE),
+        )
+        val poll = ReflectionHelpers.getField<Runnable>(activity, "switchPoll")
+        activity.intent = Intent(activity, FrontEndActivity::class.java)
+        try {
+            supersede()
+
+            assertSame(next, ReflectionHelpers.getField<Intent>(activity, "switchingTo"))
+            assertSame(poll, ReflectionHelpers.getField<Runnable>(activity, "switchPoll"))
+        } finally {
+            ReflectionHelpers.getField<Handler>(activity, "ui").removeCallbacks(poll)
+        }
     }
 
     private fun supersede() {

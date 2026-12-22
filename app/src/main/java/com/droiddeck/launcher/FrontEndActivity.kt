@@ -126,7 +126,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         val slot: String,
         val image: androidx.compose.ui.graphics.ImageBitmap?,
         val from: androidx.compose.ui.geometry.Rect,
-        val ticket: com.droiddeck.launcher.session.LaunchTicket,
+        var ticket: com.droiddeck.launcher.session.LaunchTicket,
     )
     private var thawFlight by mutableStateOf<ThawFlight?>(null)
     // Counts session windows opened: a start can be put off (a compatibility tool installing) or refused.
@@ -2191,19 +2191,30 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         startSteamAtStartupIfEnabled()
     }
 
-    /** A replacement activity intent supersedes anything this activity has not dispatched yet. */
+    /**
+     * A replacement activity intent invalidates accepted launches. What waits on the user or the device is dropped
+     * only for an intent that asks for something else, not for one that just brings the launcher forward.
+     */
     private fun supersedeUncommittedLaunch() {
         launchCoordinator.cancelAll()
-        clearUncommittedUiLaunch()
+        if (intent.action == SteamIntegration.ACTION_SETUP || GameLaunchIntent.accepts(intent.action)) {
+            clearUndispatchedLaunch()
+        } else {
+            thawFlight?.let { it.ticket = launchCoordinator.beginLaunch() }
+        }
     }
 
     private fun clearUncommittedUiLaunch() {
         queuedLaunch.clear()
         showPhantomGate = false
-        pendingSwitch = null
         switchPoll?.let { ui.removeCallbacks(it) }
         switchPoll = null
         switchingTo = null
+        clearUndispatchedLaunch()
+    }
+
+    private fun clearUndispatchedLaunch() {
+        pendingSwitch = null
         cancelCompatLaunch()
         if (flood != null) {
             flood = null
@@ -2226,6 +2237,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (soundtrackLaunch || intent.getBooleanExtra(EXTRA_RESTARTED, false)) return
         if (intent.action != Intent.ACTION_MAIN && !(cold && intent.action == null)) return
         if (isFinishing || isDestroyed) return
+        // The automatic start must not replace a start the user already asked for.
+        if (switchingTo != null || pendingSwitch != null || compatLaunch != null || thawFlight != null ||
+            queuedLaunch.current(System.currentTimeMillis()) != null) return
         when (SessionPrefs.startupSession(this)) {
             SessionPrefs.STARTUP_STEAM -> startSteamSession()
             SessionPrefs.STARTUP_DESKTOP -> startDesktopSession()
