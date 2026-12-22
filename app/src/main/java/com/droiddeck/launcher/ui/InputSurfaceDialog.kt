@@ -298,15 +298,18 @@ internal fun InputSurfaceDialog(profile: String, onDismiss: () -> Unit, onChange
     var revision by remember { mutableIntStateOf(0) }
     var discard by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
-    val target = remember(revision, role) {
-        if (host is SessionActivity) host.inputEditorDisplay(role)
+    val presentationMode = LocalPresentationWindow.current
+    val localDisplay = LocalView.current.display
+    val target = remember(revision, role, presentationMode, localDisplay, host) {
+        if (presentationMode) localDisplay
+        else if (host is SessionActivity) host.inputEditorDisplay(role)
         else if (role == InputRole.PRIMARY) host?.window?.decorView?.display
         else {
             val displays = SecondScreenDisplays.available(manager, host?.window?.decorView?.display?.displayId ?: Display.DEFAULT_DISPLAY)
             manager.getDisplay(displays.firstOrNull { it.id == SessionState.secondScreenDisplay }?.id ?: displays.firstOrNull()?.id ?: -1)
         }
     }
-    val remote = !LocalPresentationWindow.current && target != null && target.displayId != host?.window?.decorView?.display?.displayId
+    val remote = !presentationMode && target != null && target.displayId != host?.window?.decorView?.display?.displayId
     fun leave() { if (draft.dirty) discard = true else onDismiss() }
     fun save() {
         if (!draft.dirty) {

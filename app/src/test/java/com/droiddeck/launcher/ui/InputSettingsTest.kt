@@ -61,6 +61,25 @@ class InputSettingsTest {
         assertTrue(closed)
     }
 
+    @Test @Config(sdk = [28, 34]) fun presentationWithoutAnActivityContextOpensSettingsAndEditsOnItsOwnDisplay() {
+        val editing = mutableStateOf(false)
+        compose.setContent { DroidDeckTheme {
+            val registry = checkNotNull(androidx.activity.compose.LocalActivityResultRegistryOwner.current)
+            androidx.compose.runtime.CompositionLocalProvider(
+                LocalPresentationWindow provides true,
+                androidx.compose.ui.platform.LocalContext provides context,
+                androidx.activity.compose.LocalActivityResultRegistryOwner provides registry,
+            ) {
+                if (editing.value) InputSurfaceDialog(InputProfile.GAME, {}, {}, role = InputRole.PRIMARY)
+                else InputSettingsDialog(onBack = {}, onChanged = {})
+            }
+        } }
+        compose.onNodeWithTag("input-profile-game").assertExists()
+        compose.runOnIdle { editing.value = true }
+        compose.onNodeWithText(context.getString(R.string.input_display_unavailable)).assertDoesNotExist()
+        compose.onNodeWithTag("input-layout-canvas").assertExists()
+    }
+
     @Test @Config(sdk = [28, 34]) fun nativePresentationBackReachesTheInnermostEditorFirst() {
         val calls = mutableListOf<String>()
         val menu = com.droiddeck.launcher.xr.MenuOwner { calls += "menu" }.apply { resume() }

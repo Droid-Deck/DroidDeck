@@ -1636,6 +1636,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             }
             if (!presentationMode && auraMenuPresentation != null) return@setContent
             androidx.compose.runtime.CompositionLocalProvider(
+                androidx.activity.compose.LocalActivityResultRegistryOwner provides this@SessionActivity,
                 com.droiddeck.launcher.ui.LocalPresentationWindow provides presentationMode,
                 com.droiddeck.launcher.ui.LocalWindowKeyboard provides if (presentationMode) null else windowKeyboard,
             ) {
