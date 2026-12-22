@@ -1,0 +1,459 @@
+Report how a replay worker ended and what it printed.
+
+diff --git a/cli/fossilize_replay.cpp b/cli/fossilize_replay.cpp
+index 0959422..e647f69 100644
+--- a/cli/fossilize_replay.cpp
++++ b/cli/fossilize_replay.cpp
+@@ -3762,6 +3762,19 @@ static void log_progress(const ExternalReplayer::Progress &progress)
+ 	LOGI("=================\n");
+ }
+ 
++static void log_worker_failures(ExternalReplayer &replayer)
++{
++	const auto log = replayer.get_worker_log();
++	for (size_t begin = 0, end; (end = log.find('\n', begin)) != std::string::npos; begin = end + 1)
++	{
++		const auto line = log.substr(begin, end - begin);
++		if (line.compare(0, 8, "finished") == 0)
++			LOGW("Worker %s\n", line.c_str());
++		else
++			LOGE("Worker %s\n", line.c_str());
++	}
++}
++
+ static void log_memory_usage(const std::vector<ExternalReplayer::ProcessStats> &usage,
+                              const ExternalReplayer::GlobalResourceUsage *global_stats)
+ {
+@@ -4057,6 +4070,7 @@ static int run_progress_process(const VulkanDevice::Options &device_opts,
+ 			}
+ 			log_faulty_modules(replayer);
+ 			log_faulty_pipelines(replayer);
++			log_worker_failures(replayer);
+ 			return replayer.wait();
+ 		}
+ 
+@@ -4096,6 +4110,7 @@ static int run_progress_process(const VulkanDevice::Options &device_opts,
+ 			{
+ 				log_faulty_modules(replayer);
+ 				log_faulty_pipelines(replayer);
++				log_worker_failures(replayer);
+ 				return replayer.wait();
+ 			}
+ 			break;
+diff --git a/cli/fossilize_replay_linux.hpp b/cli/fossilize_replay_linux.hpp
+index 4959674..035300a 100644
+--- a/cli/fossilize_replay_linux.hpp
++++ b/cli/fossilize_replay_linux.hpp
+@@ -120,12 +120,16 @@ struct ProcessProgress
+ 	int crash_fd = -1;
+ 	int timer_fd = -1;
+ 	int watchdog_timer_fd = -1;
++	int log_fd = -1;
+ 
+ 	int compute_progress = -1;
+ 	int graphics_progress = -1;
+ 	int raytracing_progress = -1;
+ 
+ 	bool process_once();
++	bool process_log();
++	void finish_log_line();
++	void report_log(int wstatus);
+ 	bool process_shutdown(int wstatus);
+ 	bool start_child_process(vector<ProcessProgress> &siblings);
+ 	void parse_raw(const char *str);
+@@ -137,9 +141,12 @@ struct ProcessProgress
+ 	uint32_t index = 0;
+ 	bool stopped = false;
+ 	bool expect_kill = false;
++	int crash_signal = 0;
+ 
+ 	char module_uuid_path[2 * VK_UUID_SIZE + 1] = {};
+ 	std::string parse_buffer;
++	std::string log_line;
++	std::vector<std::string> log_lines;
+ };
+ 
+ void ProcessProgress::parse_raw(const char *str)
+@@ -159,6 +166,7 @@ void ProcessProgress::parse(const char *cmd)
+ {
+ 	if (strncmp(cmd, "CRASH", 5) == 0)
+ 	{
++		crash_signal = atoi(cmd + 5);
+ 		// We crashed ... Set up a timeout in case the process hangs while trying to recover.
+ 		close_and_remove_epoll_entry(timer_fd);
+ 		timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC);
+@@ -299,6 +307,96 @@ bool ProcessProgress::process_once()
+ 	return true;
+ }
+ 
++bool ProcessProgress::process_log()
++{
++	char buffer[4096];
++	if (log_fd < 0)
++		return false;
++	const ssize_t ret = ::read(log_fd, buffer, sizeof(buffer));
++	if (ret == 0)
++		close_and_remove_epoll_entry(log_fd);
++	if (ret <= 0)
++		return false;
++
++	constexpr size_t MaxLineLength = 200;
++	for (ssize_t i = 0; i < ret; i++)
++	{
++		if (buffer[i] != '\n')
++		{
++			if (log_line.size() < MaxLineLength)
++				log_line += buffer[i];
++		}
++		else
++			finish_log_line();
++	}
++	return true;
++}
++
++void ProcessProgress::finish_log_line()
++{
++	constexpr size_t MaxLines = 6;
++	auto shape = [](std::string line) {
++		std::replace_if(line.begin(), line.end(), [](unsigned char c) { return isxdigit(c); }, '#');
++		return line;
++	};
++
++	std::string line;
++	line.swap(log_line);
++	if (line.empty() || line.compare(0, 15, "Fossilize INFO:") == 0)
++		return;
++	for (const char *prefix : { "Fossilize ERROR: ", "Fossilize WARN: " })
++		if (line.compare(0, strlen(prefix), prefix) == 0)
++			line.erase(0, strlen(prefix));
++	for (auto &known : log_lines)
++		if (shape(known) == shape(line))
++			return;
++	if (log_lines.size() == MaxLines)
++		log_lines.erase(log_lines.begin());
++	log_lines.push_back(line);
++}
++
++void ProcessProgress::report_log(int wstatus)
++{
++	finish_log_line();
++	const bool failed = !WIFEXITED(wstatus) || WEXITSTATUS(wstatus) != 0;
++	std::string reason;
++	if (crash_signal)
++		reason = "crashed with signal " + std::to_string(crash_signal);
++	else if (WIFSIGNALED(wstatus))
++		reason = "killed by signal " + std::to_string(WTERMSIG(wstatus));
++	else if (failed)
++		reason = "exited with code " + std::to_string(WEXITSTATUS(wstatus));
++	else
++		reason = "finished with messages";
++	std::string report = reason;
++	for (auto &line : log_lines)
++		report += " | " + line;
++	report += "\n";
++	const bool silent = !failed && log_lines.empty();
++	log_lines.clear();
++	crash_signal = 0;
++	if (!Global::control_block || silent)
++		return;
++
++	auto &block = *Global::control_block;
++	futex_wrapper_lock(&block.futex_lock);
++	const std::string log(block.worker_log, block.worker_log_size);
++	constexpr size_t ReasonSpace = 256;
++	bool fits = log.size() + report.size() + ReasonSpace <= sizeof(block.worker_log);
++	const bool known = log.find(report) != std::string::npos;
++	if (failed && !known && !fits)
++	{
++		report = reason + "\n";
++		fits = log.find(report) == std::string::npos && log.size() + report.size() <= sizeof(block.worker_log);
++	}
++	if (!known && fits)
++	{
++		memcpy(block.worker_log + log.size(), report.data(), report.size());
++		block.worker_log_size += report.size();
++	}
++	futex_wrapper_unlock(&block.futex_lock);
++}
++
+ void ProcessProgress::begin_heartbeat()
+ {
+ 	close_and_remove_epoll_entry(watchdog_timer_fd);
+@@ -338,6 +436,8 @@ bool ProcessProgress::process_shutdown(int wstatus)
+ {
+ 	// Flush out all messages we got.
+ 	while (process_once());
++	while (process_log());
++	close_and_remove_epoll_entry(log_fd);
+ 	parse_buffer.clear();
+ 	heartbeats = -1;
+ 
+@@ -351,6 +451,9 @@ bool ProcessProgress::process_shutdown(int wstatus)
+ 	auto wait_pid = pid;
+ 	pid = -1;
+ 
++	if (!expect_kill)
++		report_log(wstatus);
++
+ 	// If application exited in normal manner, we are done.
+ 	if (WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0)
+ 		return false;
+@@ -529,6 +632,10 @@ bool ProcessProgress::start_child_process(vector<ProcessProgress> &siblings)
+ 	if (pipe(input_fds) < 0)
+ 		return false;
+ 
++	int log_fds[2] = { -1, -1 };
++	if (Global::quiet_slave && pipe2(log_fds, O_NONBLOCK) < 0)
++		return false;
++
+ 	pid_t parent_pid = getpid();
+ 	pid_t new_pid = fork(); // Fork off a child.
+ 	if (new_pid > 0)
+@@ -552,6 +659,19 @@ bool ProcessProgress::start_child_process(vector<ProcessProgress> &siblings)
+ 			return false;
+ 		}
+ 
++		if (log_fds[0] >= 0)
++		{
++			close(log_fds[1]);
++			log_fd = log_fds[0];
++			event.data.u32 = 0x20000000u | index;
++			event.events = EPOLLIN;
++			if (epoll_ctl(Global::epoll_fd, EPOLL_CTL_ADD, log_fd, &event) < 0)
++			{
++				LOGE("Failed to add file to epoll.\n");
++				return false;
++			}
++		}
++
+ 		return true;
+ 	}
+ 	else if (new_pid == 0)
+@@ -604,6 +724,12 @@ bool ProcessProgress::start_child_process(vector<ProcessProgress> &siblings)
+ 				close(sibling.watchdog_timer_fd);
+ 				sibling.watchdog_timer_fd = -1;
+ 			}
++
++			if (sibling.log_fd >= 0)
++			{
++				close(sibling.log_fd);
++				sibling.log_fd = -1;
++			}
+ 		}
+ 
+ 		// Override stdin/stdout.
+@@ -615,15 +741,11 @@ bool ProcessProgress::start_child_process(vector<ProcessProgress> &siblings)
+ 		close(crash_fds[1]);
+ 		close(input_fds[0]);
+ 
+-		// Redirect stderr to /dev/null if the child process is supposed to be quiet.
+-		if (Global::quiet_slave)
++		if (log_fds[1] >= 0)
+ 		{
+-			int fd_dev_null = open("/dev/null", O_WRONLY);
+-			if (fd_dev_null >= 0)
+-			{
+-				dup2(fd_dev_null, STDERR_FILENO);
+-				close(fd_dev_null);
+-			}
++			dup2(log_fds[1], STDERR_FILENO);
++			close(log_fds[0]);
++			close(log_fds[1]);
+ 		}
+ 
+ 		// Run the slave process.
+@@ -1296,7 +1418,7 @@ static int run_master_process(const VulkanDevice::Options &opts,
+ 			{
+ 				if (e.data.u32 <= POLL_VALUE_MAX_CHILD)
+ 				{
+-					auto &proc = child_processes[e.data.u32 & 0x3fffffffu];
++					auto &proc = child_processes[e.data.u32 & 0x1fffffffu];
+ 
+ 					if (e.data.u32 & 0x80000000u)
+ 					{
+@@ -1328,6 +1450,8 @@ static int run_master_process(const VulkanDevice::Options &opts,
+ 							}
+ 						}
+ 					}
++					else if (e.data.u32 & 0x20000000u)
++						proc.process_log();
+ 					else if (proc.crash_fd >= 0)
+ 					{
+ 						if (!proc.process_once())
+@@ -1387,7 +1511,7 @@ static int run_master_process(const VulkanDevice::Options &opts,
+ 			}
+ 			else if (e.events & EPOLLERR)
+ 			{
+-				if (e.data.u32 < 0x80000000u)
++				if (e.data.u32 < 0x20000000u)
+ 				{
+ 					auto &proc = child_processes[e.data.u32 & 0x7fffffffu];
+ 					close_and_remove_epoll_entry(proc.crash_fd);
+@@ -1525,12 +1649,14 @@ static void crash_handler(ThreadedReplayer &replayer, ThreadedReplayer::PerThrea
+ 	replayer.emergency_teardown();
+ }
+ 
+-static void crash_handler(int)
++static void crash_handler(int signal)
+ {
+ 	// stderr is reserved for generic logging.
+ 	// stdout/stdin is for IPC with master process.
+ 
+-	if (!write_all(crash_fd, "CRASH\n"))
++	char message[32];
++	sprintf(message, "CRASH %d\n", signal);
++	if (!write_all(crash_fd, message))
+ 		_exit(2);
+ 
+ 	// This might hang indefinitely if we are exceptionally unlucky,
+diff --git a/fossilize_external_replayer.cpp b/fossilize_external_replayer.cpp
+index d49e876..151030d 100644
+--- a/fossilize_external_replayer.cpp
++++ b/fossilize_external_replayer.cpp
+@@ -170,6 +170,11 @@ bool ExternalReplayer::poll_memory_usage(uint32_t *num_processes, ProcessStats *
+ 	return impl->poll_memory_usage(num_processes, stats);
+ }
+ 
++std::string ExternalReplayer::get_worker_log()
++{
++	return impl->get_worker_log();
++}
++
+ bool ExternalReplayer::poll_global_resource_usage(GlobalResourceUsage &stats) const
+ {
+ 	return impl->poll_global_resource_usage(stats);
+diff --git a/fossilize_external_replayer.hpp b/fossilize_external_replayer.hpp
+index 55c86d7..003549f 100644
+--- a/fossilize_external_replayer.hpp
++++ b/fossilize_external_replayer.hpp
+@@ -24,6 +24,7 @@
+ 
+ #include "fossilize_types.hpp"
+ #include <stddef.h>
++#include <string>
+ 
+ namespace Fossilize
+ {
+@@ -300,6 +301,7 @@ public:
+ 
+ 	// Only supported on Linux so far.
+ 	bool poll_global_resource_usage(GlobalResourceUsage &stats) const;
++	std::string get_worker_log();
+ 
+ 	// **EXPERIMENTAL**
+ 	// Sends a message to replayer process. The interface is somewhat ad-hoc for now.
+diff --git a/fossilize_external_replayer_control_block.hpp b/fossilize_external_replayer_control_block.hpp
+index 8a6f820..9a5c89f 100644
+--- a/fossilize_external_replayer_control_block.hpp
++++ b/fossilize_external_replayer_control_block.hpp
+@@ -32,7 +32,8 @@ static_assert(sizeof(std::atomic<uint32_t>) == sizeof(uint32_t), "Atomic size mi
+ namespace Fossilize
+ {
+ enum { ControlBlockMessageSize = 64 };
+-enum { ControlBlockMagic = 0x19bcde1d };
++enum { ControlBlockMagic = 0x19bcde1e };
++enum { ControlBlockWorkerLogSize = 2048 };
+ enum { MaxProcessStats = 256 };
+ 
+ struct SharedControlBlock
+@@ -94,7 +95,11 @@ struct SharedControlBlock
+ 	uint32_t write_offset;
+ 	uint32_t ring_buffer_offset;
+ 	uint32_t ring_buffer_size;
++
++	uint32_t worker_log_size;
++	char worker_log[ControlBlockWorkerLogSize];
+ };
++static_assert(sizeof(SharedControlBlock) <= 8 * 1024, "SharedControlBlock overlaps the ring buffer.");
+ 
+ // These are not thread-safe. Need to lock them by external means.
+ static inline uint32_t shared_control_block_read_avail(SharedControlBlock *control_block)
+diff --git a/fossilize_external_replayer_linux.hpp b/fossilize_external_replayer_linux.hpp
+index 04d142c..9a972b8 100644
+--- a/fossilize_external_replayer_linux.hpp
++++ b/fossilize_external_replayer_linux.hpp
+@@ -143,6 +143,7 @@ struct ExternalReplayer::Impl
+ 	void reset_pid();
+ 	bool poll_memory_usage(uint32_t *num_processes, ProcessStats *stats) const;
+ 	bool poll_global_resource_usage(GlobalResourceUsage &stats) const;
++	std::string get_worker_log();
+ 	bool send_message(const char *msg);
+ };
+ 
+@@ -194,6 +195,14 @@ bool ExternalReplayer::Impl::poll_global_resource_usage(GlobalResourceUsage &sta
+ 		return false;
+ }
+ 
++std::string ExternalReplayer::Impl::get_worker_log()
++{
++	futex_wrapper_lock(&shm_block->futex_lock);
++	std::string log(shm_block->worker_log, shm_block->worker_log_size);
++	futex_wrapper_unlock(&shm_block->futex_lock);
++	return log;
++}
++
+ bool ExternalReplayer::Impl::poll_memory_usage(uint32_t *num_processes, ProcessStats *stats) const
+ {
+ 	uint32_t active_children = shm_block->num_processes_memory_stats.load(std::memory_order_acquire);
+@@ -899,8 +908,8 @@ bool ExternalReplayer::Impl::start(const ExternalReplayer::Options &options)
+ 		return false;
+ 	}
+ 
+-	// Reserve 4 kB for control data, and 64 kB for a cross-process SHMEM ring buffer.
+-	shm_block_size = 64 * 1024 + 4 * 1024;
++	// Reserve 8 kB for control data, and 64 kB for a cross-process SHMEM ring buffer.
++	shm_block_size = 64 * 1024 + 8 * 1024;
+ 
+ 	if (ftruncate(fd, shm_block_size) < 0)
+ 		return false;
+@@ -920,7 +929,7 @@ bool ExternalReplayer::Impl::start(const ExternalReplayer::Options &options)
+ 	shm_block->version_cookie = ControlBlockMagic;
+ 
+ 	shm_block->ring_buffer_size = 64 * 1024;
+-	shm_block->ring_buffer_offset = 4 * 1024;
++	shm_block->ring_buffer_offset = 8 * 1024;
+ 
+ 	// We need to let our child inherit the shared FD.
+ 	int current_flags = fcntl(fd, F_GETFD);
+diff --git a/fossilize_external_replayer_windows.hpp b/fossilize_external_replayer_windows.hpp
+index cc81c07..bee9003 100644
+--- a/fossilize_external_replayer_windows.hpp
++++ b/fossilize_external_replayer_windows.hpp
+@@ -77,6 +77,7 @@ struct ExternalReplayer::Impl
+ 	                unsigned *indices, Hash *hashes) const;
+ 	bool poll_memory_usage(uint32_t *num_processes, ProcessStats *stats) const;
+ 	bool poll_global_resource_usage(GlobalResourceUsage &usage) const;
++	std::string get_worker_log();
+ 	bool send_message(const char *msg);
+ };
+ 
+@@ -99,6 +100,11 @@ bool ExternalReplayer::Impl::poll_memory_usage(uint32_t *, ProcessStats *) const
+ 	return false;
+ }
+ 
++std::string ExternalReplayer::Impl::get_worker_log()
++{
++	return {};
++}
++
+ bool ExternalReplayer::Impl::poll_global_resource_usage(GlobalResourceUsage &) const
+ {
+ 	return false;
+@@ -438,7 +444,7 @@ static char *create_modified_environment(unsigned num_environment_variables, con
+ bool ExternalReplayer::Impl::start(const ExternalReplayer::Options &options)
+ {
+ 	// Reserve 4 kB for control data, and 64 kB for a cross-process SHMEM ring buffer.
+-	shm_block_size = 64 * 1024 + 4 * 1024;
++	shm_block_size = 64 * 1024 + 8 * 1024;
+ 
+ 	char shm_name[256];
+ 	char shm_mutex_name[256];
+@@ -466,7 +472,7 @@ bool ExternalReplayer::Impl::start(const ExternalReplayer::Options &options)
+ 	memset(static_cast<void *>(shm_block), 0, shm_block_size);
+ 	shm_block->version_cookie = ControlBlockMagic;
+ 	shm_block->ring_buffer_size = 64 * 1024;
+-	shm_block->ring_buffer_offset = 4 * 1024;
++	shm_block->ring_buffer_offset = 8 * 1024;
+ 
+ 	mutex = CreateMutexA(nullptr, FALSE, shm_mutex_name);
+ 	if (!mutex)

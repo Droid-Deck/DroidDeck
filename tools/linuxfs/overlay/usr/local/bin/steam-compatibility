@@ -146,6 +146,29 @@ dd_desktop_gpu() {
 dd_desktop_gpu "$@"
 """
 DD_COMPONENTS_SETUP = """
+dd_trial_receipts() {
+  local observed request token log="${HOME:-/root}/.local/share/Steam/logs/console_log.txt"
+  # Only a live fallback with an outstanding Steam start needs a receipt.
+  [ -f "$log" ] && [ ! -L "$log" ] || return 0
+  observed=$(tail -c 65536 -- "$log" 2>/dev/null | LC_ALL=C awk -v app="$cm_app" '
+    $0 ~ ("^\\\\[.*] Game process (added|removed)[[:space:]]*: AppID " app " ") {
+      start = ""
+      if ($5 == "added" && match($0, /", ProcID [0-9]+(, IP [^"]*)?[[:space:]]*$/)) {
+        split(substr($0, RSTART), fields, /[,[:space:]]+/)
+        start = substr($0, 2, 19) " " fields[3]
+      }
+    }
+    END { print start }
+  ') || return 0
+  for request in "$@"; do
+    token=${request##* }
+    [[ -n "$observed" && "${request% *}" == "$observed" && $token =~ ^[0-9a-f]{32}$ ]] || continue
+    mkdir -- "$cm_dir/.trial-$token" 2>/dev/null || [ -d "$cm_dir/.trial-$token" ] ||
+      echo "droiddeck-proton: could not record fallback choice" >&2
+  done
+  return 0
+}
+
 dd_components() {
   base=$1
   cm_dir="${HOME:-/root}/.local/share/droiddeck-components"
@@ -190,6 +213,7 @@ dd_components() {
   cm_fixed=0
   cm_checked=0
   cm_selected=$(awk -F '\\t' -v app="$cm_app" -v tool="$cm_tool" -v build="$cm_build" '
+    $1 == "@trial" && $2 == tool && $4 == app && NF == 6 { ticket[$3] = $5 " " $6; next }
     $2 == tool && $3 == build {
       rows[++count] = $0
       scopes[count] = $1
@@ -197,12 +221,14 @@ dd_components() {
       if ($1 == app) specific[$4] = 1
     }
     END {
-      for (i = 1; i <= count; i++)
+      for (i = 1; i <= count; i++) {
+        if (scopes[i] == "*" && comps[i] in ticket) sub(/^[*]/, "@" ticket[comps[i]], rows[i])
         if (scopes[i] == app || (scopes[i] == "*" && !specific[comps[i]])) print rows[i]
+      }
     }
   ' "$cm_list")
   local cm_rows=() cm_files=() row h p
-  local -A cm_sums=()
+  local -A cm_sums=() cm_receipts=()
   while IFS=$'\\t' read -r scope t want comp rel sum src; do
     [ -n "$scope" ] || continue
     # The selected system PowerVR runtime supplies DXVK at launch. Keep saved selections
@@ -211,9 +237,11 @@ dd_components() {
     # DroidDeck-Bionic loads only Android-built FEX unix libraries: -bionic packages or its own saved copy.
     # A row without such a source (a glibc package, or a removal) is skipped and the tool keeps its FEX files.
     if [ "$comp" = fex ] && [[ "$cm_tool" == DroidDeck-Bionic* ]] && [[ "${src,,}" != *bionic* ]]; then continue; fi
+    if [[ $scope == @* ]]; then cm_receipts["$comp"]=${scope#@}; fi
     cm_rows+=("$comp"$'\\t'"$rel"$'\\t'"$sum"$'\\t'"$src")
     [ "$src" != "-" ] && [ -f "$base/$rel" ] && cm_files+=("$base/$rel")
   done <<< "$cm_selected"
+  if [ ${#cm_receipts[@]} -gt 0 ]; then dd_trial_receipts "${cm_receipts[@]}"; fi
   if [ ${#cm_files[@]} -gt 0 ]; then
     while read -r h p; do cm_sums["$p"]=$h; done < <(sha256sum -- "${cm_files[@]}" 2>/dev/null)
   fi
@@ -339,17 +367,22 @@ dd_x86_64_proton() {
   [ -d "$1/files/lib/wine/x86_64-unix" ] && [ ! -d "$1/files/bin-arm64" ]
 }
 
-dd_anticheat_find() {
-  if [ -n "${3:-}" ]; then
-    local prefix
-    prefix=$(printf '%s' "$1" | sed 's/[][\\*?]/\\\\&/g')
-    find "$1" -maxdepth "$2" \\( -ipath "$prefix/easyanticheat/settings.json" -o -ipath "$prefix/easyanticheat/easyanticheat_x64.so" \\
-      -o -ipath "$prefix/battleye/beclient_x64.so" -o -ipath "$prefix/battleye/beservice_x64.exe" \\
-      -o -not -path "$prefix/*/*" \\( -iname 'easyanticheat_x64.so' -o -iname 'beclient_x64.so' -o -iname 'beservice_x64.exe' \\) \\) -print 2>/dev/null
-    return
-  fi
-  find "$1" -maxdepth "$2" \\( -ipath '*/easyanticheat/settings.json' -o -iname 'easyanticheat_x64.so' \\
-    -o -iname 'beclient_x64.so' -o -iname 'beservice_x64.exe' \\) -print 2>/dev/null
+dd_anticheat_root_files() {
+  local prefix
+  prefix=$(printf '%s' "$1" | sed 's/[][\\*?]/\\\\&/g')
+  find "$1" -maxdepth 2 \\( -ipath "$prefix/easyanticheat/settings.json" -o -ipath "$prefix/easyanticheat/easyanticheat_x64.so" \\
+    -o -ipath "$prefix/battleye/beclient_x64.so" -o -ipath "$prefix/battleye/beservice_x64.exe" \\
+    -o -not -path "$prefix/*/*" \\( -iname 'easyanticheat_x64.so' -o -iname 'beclient_x64.so' -o -iname 'beservice_x64.exe' \\) \\) -print 2>/dev/null
+}
+
+dd_anticheat_files() {
+  local markers
+  markers=$(/usr/local/bin/droiddeck-anticheat-scan "$1") || {
+    echo "droiddeck-proton: anti-cheat scan failed with status $?; searching with find" >&2
+    markers=$(find "$1" -maxdepth 5 \\( -ipath '*/easyanticheat/settings.json' -o -iname 'easyanticheat_x64.so' \\
+      -o -iname 'beclient_x64.so' -o -iname 'beservice_x64.exe' \\) -print 2>/dev/null)
+  }
+  printf '%s' "$markers"
 }
 
 dd_anticheat() {
@@ -360,22 +393,17 @@ dd_anticheat() {
     game=$(dirname -- "${1:-}")
     [ -d "$game" ] && [ "$game" != / ] || return 0
     game=$(CDPATH= cd -P -- "$game" 2>/dev/null && pwd -P) || return 0
-    case $game in
-      / | "$HOME" | */steamapps | */steamapps/common | */drive_c) markers=$(dd_anticheat_find "$game" 2 root) ;;
-      *)
-        markers=$(dd_anticheat_find "$game" 5)
-        while [ -z "$markers" ] && [ "$up" -lt 3 ]; do
-          game=$(dirname -- "$game")
-          case $game in
-            / | "$HOME" | */steamapps | */steamapps/common | */drive_c) break ;;
-          esac
-          up=$((up + 1))
-          markers=$(dd_anticheat_find "$game" 2 root)
-        done
-        ;;
-    esac
+    while :; do
+      if [ -f "$game/.droiddeck-store.json" ]; then markers=$(dd_anticheat_files "$game"); break; fi
+      markers=$(dd_anticheat_root_files "$game")
+      [ -z "$markers" ] && [ "$up" -lt 3 ] || break
+      case $game in / | "$HOME" | */steamapps | */steamapps/common | */drive_c) break ;; esac
+      case ${game%/*} in '' | "$HOME" | */steamapps | */steamapps/common | */drive_c) break ;; esac
+      game=${game%/*}
+      up=$((up + 1))
+    done
   else
-    markers=$(dd_anticheat_find "$game" 5)
+    markers=$(dd_anticheat_files "$game")
   fi
   eac=$(printf '%s\\n' "$markers" | grep -i easyanticheat | head -n 1)
   battleye=$(printf '%s\\n' "$markers" | grep -iv easyanticheat | grep . | head -n 1)
@@ -417,7 +445,14 @@ dd_anticheat() {
   fi
   dd_game_cpus
   declare -F dd_components >/dev/null && dd_components "$tool"
+  if declare -F dd_store_launch >/dev/null; then
+    dd_store_launch "$@"
+    DD_STORE_ARGS=("$@")
+  fi
   echo "droiddeck-proton: anti-cheat files in ${found#$game/}; running ${tool##*/} under FEX" >&2
+  if declare -F dd_run >/dev/null; then
+    dd_run "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-fex proton "$tool/proton" "$verb" "$@"
+  fi
   exec "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-fex proton "$tool/proton" "$verb" "$@"
 }
 """
@@ -575,6 +610,7 @@ for name in %s; do
  [ -n "$depot" ] && break
 done
 if [ -n "$depot" ]; then
+  DD_STORE_PROTON="$depot/proton"; export DD_STORE_PROTON
   dd_anticheat "$@"
   dd_components "$depot"
   dd_directaudio "$depot" "$@"
@@ -582,7 +618,6 @@ if [ -n "$depot" ]; then
   dd_idtech3 "$@"
   dd_vacdiag "$@"
   dd_libpath
-  DD_STORE_PROTON="$depot/proton"; export DD_STORE_PROTON
   dd_store_launch "$@"
   DD_STORE_ARGS=("$@")
   dd_run "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-game-env "$depot/proton" "$verb" "$@" "${DD_EXTRA_ARGS[@]}"
@@ -632,9 +667,13 @@ if [ -n "${PROOT_FP_KEY:-}" ] && [ -f "$audit" ]; then
   esac
 fi
 if dd_x86_64_proton "$here"; then
+  dd_arm64_store_proton "$here"
   dd_game_cpus
-  exec "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-fex proton "$here/%s" "$verb" "$@"
+  dd_store_launch "$@"
+  DD_STORE_ARGS=("$@")
+  dd_run "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-fex proton "$here/%s" "$verb" "$@"
 fi
+DD_STORE_PROTON="$here/%s"; export DD_STORE_PROTON
 DD_AC_TOOL=$(basename "$(cd "$here" && pwd -P)") dd_anticheat "$@"
 dd_components "$here"
 dd_directaudio "$here" "$@"
@@ -642,17 +681,56 @@ dd_game_cpus
 dd_idtech3 "$@"
 dd_vacdiag "$@"
 dd_libpath
-DD_STORE_PROTON="$here/%s"; export DD_STORE_PROTON
 dd_store_launch "$@"
 DD_STORE_ARGS=("$@")
 dd_run "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-game-env "$DD_STORE_PROTON" "$verb" "$@" "${DD_EXTRA_ARGS[@]}"
 """
 
 
+DD_ARM64_STORE_PROTON_TEMPLATE = """
+dd_arm64_store_proton() {
+  [ -n "${DD_STORE_PROTON:-}" ] && return 0
+  local base=$1 steam_root d v depot= libraries name best library candidate build
+  depot=$(cd "$base/.." 2>/dev/null && for d in DroidDeck-Proton*; do
+    [ -x "$d/proton" ] && [ -d "$d/files/bin-arm64" ] && [ ! -e "$d/bionic/launch.sh" ] && ! dd_x86_64_proton "$d" || continue
+    v=${d#DroidDeck-Proton}; printf '%%s\\t%%s/%%s/proton\\n' "${v#[ -]}" "$PWD" "$d"
+  done | sort -V | tail -n 1 | cut -f 2-)
+  if [ -z "$depot" ]; then
+    steam_root=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-${XDG_DATA_HOME:-$HOME/.local/share}/Steam}
+    libraries=$(printf '%%s\\n' "$steam_root" /mnt/droiddeck-sd; sed -n 's/^[[:space:]]*"path"[[:space:]]*"\\(.*\\)"[[:space:]]*$/\\1/p' "$steam_root/steamapps/libraryfolders.vdf" 2>/dev/null)
+    for name in %s; do
+      best=0
+      while IFS= read -r library; do
+        candidate="$library/steamapps/common/$name"
+        [ -d "$candidate/files/bin-arm64" ] && [ -x "$candidate/proton" ] || continue
+        build=0
+        read -r build _ 2>/dev/null < "$candidate/version"
+        case $build in "" | *[!0-9]*) build=0 ;; esac
+        if [ -z "$depot" ] || [ "$build" -gt "$best" ]; then
+          depot="$candidate/proton"
+          best=$build
+        fi
+      done <<< "$libraries"
+      [ -n "$depot" ] && break
+    done
+  fi
+  if [ -z "$depot" ]; then
+    depot=$(cd "$base/.." 2>/dev/null && for d in *; do
+      [ -x "$d/proton" ] && [ -d "$d/files/bin-arm64" ] && [ ! -e "$d/bionic/launch.sh" ] && ! dd_x86_64_proton "$d" || continue
+      printf '%%s/%%s/proton\\n' "$PWD" "$d"
+    done | sort -V | tail -n 1)
+  fi
+  [ -n "$depot" ] && { DD_STORE_PROTON="$depot"; export DD_STORE_PROTON; }
+  return 0
+}
+"""
+DD_ARM64_STORE_PROTON_SETUP = DD_ARM64_STORE_PROTON_TEMPLATE % " ".join('"%s"' % n for n in SOURCES)
+
+
 def extra_wrapper_sh(entry_point):
     return (EXTRA_WRAPPER_SH % (entry_point, entry_point)).replace(
         'here=$(dirname "$0")',
-        'here=$(dirname "$0")\n' + DD_UNPACK_GAME + DD_ANTICHEAT_SETUP + DD_BIONIC_PROOT_FALLBACK + DD_DRIVER_QUERY_SKIP + DD_DESKTOP_GPU_SETUP + DD_DIRECTAUDIO_SETUP + DD_GAME_CPUS_SETUP
+        'here=$(dirname "$0")\n' + DD_UNPACK_GAME + DD_ANTICHEAT_SETUP + DD_ARM64_STORE_PROTON_SETUP + DD_BIONIC_PROOT_FALLBACK + DD_DRIVER_QUERY_SKIP + DD_DESKTOP_GPU_SETUP + DD_DIRECTAUDIO_SETUP + DD_GAME_CPUS_SETUP
         + DD_IDTECH3_SETUP + DD_VACDIAG_SETUP + DD_COMPONENTS_SETUP + DD_LIBPATH_SETUP + DD_STORE_SETUP, 1)
 
 

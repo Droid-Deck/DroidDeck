@@ -2646,6 +2646,8 @@
     <string name="cmgr_nightly_replaced">Pobieranie nie powiodło się: ta wersja nightly mogła zostać zastąpiona nowszą. Odśwież listę i spróbuj ponownie.</string>
     <string name="cmgr_list_predates_checksums">Ta lista pakietów jest starsza niż sumy kontrolne – odśwież ją i spróbuj ponownie</string>
     <string name="cmgr_checksum_mismatch">Niezgodna suma kontrolna</string>
+    <string name="cmgr_recovery_mismatch">Nie można potwierdzić, że pobrany plik odpowiada wybranemu pakietowi. Przed pobraniem zamiennika usuń ustawienie dla gry lub przywróć oryginalny składnik.</string>
+    <string name="cmgr_saved_session">Zapisany stan może nadal korzystać z tych plików. Wczytaj każdy zapisany stan, zapisz grę i zakończ sesję. Następnie spróbuj ponownie.</string>
     <string name="sprefs_upscaler_linear">Liniowy</string>
     <string name="sprefs_upscaler_nearest">Najbliższy sąsiad</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (jakość)</string>
@@ -4395,6 +4397,7 @@
     <string name="wow_chat_voice">Pisanie głosowe</string>
     <string name="wow_chat_remember">Zapamiętaj ten wybór</string>
     <string name="wow_chat_ask">Pytaj za każdym razem</string>
+    <string name="wow_chat_game">Pisanie w grze</string>
     <string name="wow_chat_send">Wyślij</string>
     <string name="wow_chat_listening">Słucham…</string>
     <string name="wow_chat_voice_unavailable">Pisanie głosowe nie jest dostępne na tym urządzeniu.</string>

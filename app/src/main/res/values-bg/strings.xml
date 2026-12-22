@@ -2592,6 +2592,8 @@
     <string name="cmgr_nightly_replaced">Изтеглянето не бе успешно: тази нощна версия може да е заменена с по-нова. Обновете списъка и опитайте отново.</string>
     <string name="cmgr_list_predates_checksums">Този списък с пакети е отпреди въвеждането на контролни суми - обнови го и опитай отново</string>
     <string name="cmgr_checksum_mismatch">Несъответствие в контролната сума</string>
+    <string name="cmgr_recovery_mismatch">Не може да се потвърди, че това изтегляне съответства на избрания пакет. Изчистете настройката за играта или възстановете оригиналния компонент, преди да изтеглите заместител.</string>
+    <string name="cmgr_saved_session">Запазено състояние може все още да използва тези файлове. Заредете всяко запазено състояние, запазете в играта и затворете сесията. След това опитайте отново.</string>
     <string name="sprefs_upscaler_linear">Линейно</string>
     <string name="sprefs_upscaler_nearest">Най-близко</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (качество)</string>
@@ -4313,6 +4315,7 @@
     <string name="wow_chat_voice">Гласово въвеждане</string>
     <string name="wow_chat_remember">Запомни този избор</string>
     <string name="wow_chat_ask">Питай всеки път</string>
+    <string name="wow_chat_game">Въвеждане в играта</string>
     <string name="wow_chat_send">Изпрати</string>
     <string name="wow_chat_listening">Слушане…</string>
     <string name="wow_chat_voice_unavailable">Гласовото въвеждане не е налично на това устройство.</string>

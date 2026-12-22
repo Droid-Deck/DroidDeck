@@ -12,6 +12,13 @@ object SessionState {
 
     @Volatile
     var sessionId: String? = null
+        set(value) {
+            field = value
+            sessionIdListener?.invoke()
+        }
+
+    @Volatile
+    var sessionIdListener: (() -> Unit)? = null
 
     @Volatile
     var lastTransitionAt = 0L
@@ -43,7 +50,14 @@ object SessionState {
     @Volatile
     var stopRequested = false
 
+    @Volatile
+    var gameLaunchPending = false
+
+    val closing: Boolean
+        get() = running && stopRequested
+
     val startLock = Any()
+    val launchLock = Any()
 
     @Volatile
     var running = false
@@ -203,6 +217,8 @@ object SessionState {
 
     @Volatile
     var endListener: ((Int) -> Unit)? = null
+
+    var closeEndedScreen: (() -> Unit)? = null
 
     fun notifyEnded(status: Int) {
         endListener?.invoke(status)
