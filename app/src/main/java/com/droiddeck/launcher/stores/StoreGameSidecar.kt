@@ -61,9 +61,9 @@ class StoreGameSidecar(
         if (extra.isNotEmpty()) put("extra", JSONObject(extra as Map<*, *>))
     }
 
-    fun write(folder: File) {
+    fun write(folder: File, create: Boolean = true) {
         synchronized(lock) {
-            folder.mkdirs()
+            if (create) folder.mkdirs()
             val file = File(folder, FILE_NAME)
             val tmp = File(folder, "$FILE_NAME.tmp")
             tmp.writeText(toJson().toString(2))
@@ -90,8 +90,12 @@ class StoreGameSidecar(
 
         private val lock = Any()
 
+        fun <T> withoutUpdates(block: () -> T): T = synchronized(lock, block)
+
         fun update(folder: File, change: (StoreGameSidecar) -> StoreGameSidecar?): StoreGameSidecar? = synchronized(lock) {
-            read(folder)?.let(change)?.also { it.write(folder) }?.let { read(folder) }
+            read(folder)?.let(change)?.also { next ->
+                runCatching { next.write(folder, create = false) }.onFailure { if (folder.isDirectory) throw it }
+            }?.let { read(folder) }
         }
 
         fun updateEpic(folder: File, change: (EpicOptions) -> EpicOptions): StoreGameSidecar? {
@@ -125,7 +129,7 @@ class StoreGameSidecar(
             val workdir = if (!o.has("workdir")) null else o.optString("workdir", "")
                 .replace('\\', '/').removePrefix("./").trimEnd('/')
                 .let { if (it.isEmpty() || it == ".") "" else it.takeIf(::relativeInside) }
-            val args = o.optJSONArray("args")?.let { a -> List(a.length()) { a.optString(it) }.filter { it.isNotEmpty() } } ?: emptyList()
+            val args = o.optJSONArray("args")?.let { a -> List(a.length()) { a.optString(it) }.filter { store == Store.GOG || it.isNotEmpty() } } ?: emptyList()
             val env = LinkedHashMap<String, String>()
             o.optJSONObject("env")?.let { e -> e.keys().forEach { k -> env[k] = e.optString(k) } }
             val extra = LinkedHashMap<String, String>()

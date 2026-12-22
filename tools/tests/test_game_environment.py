@@ -1384,6 +1384,17 @@ class GameDebugLoggingTest(unittest.TestCase):
         self.assertLessEqual(len(MODULE["game_debug_channels"](oversized, other)), 8192)
         self.assertTrue(MODULE["game_debug_channels"](oversized, other).endswith("+loaddll,+mscoree"))
 
+    def test_class_qualified_seh_and_unwind_selectors_replace_the_forced_trace_channels(self):
+        formatted = MODULE["game_debug_channels"]("warn+seh,warn+unwind,+relay")
+        self.assertEqual(formatted, "-all,err+all,warn+seh,warn+unwind,+relay," +
+                         "+timestamp,+pid,+tid,+threadname,+debugstr,+loaddll,+mscoree")
+        self.assertEqual(MODULE["game_debug_channels"](formatted, "1"), formatted)
+        self.assertIn("+seh", MODULE["game_debug_channels"]("warn+seh,+seh").split(","))
+        self.assertIn("+unwind", MODULE["game_debug_channels"]("warn+seh").split(","))
+        negative = MODULE["game_debug_channels"]("warn-seh").split(",")
+        self.assertIn("warn-seh", negative)
+        self.assertIn("+seh", negative)
+
     def test_wine_debug_defaults_keep_fixme_off_and_respect_explicit_all_selectors(self):
         tail = "+timestamp,+pid,+tid,+seh,+unwind,+threadname,+debugstr,+loaddll,+mscoree"
         self.assertEqual(MODULE["game_debug_channels"](), "-all,err+all," + tail)
@@ -1476,6 +1487,36 @@ class ReadConfigMappingTest(unittest.TestCase):
             self.assertEqual(COMPAT["read_config_mapping"](str(config)), {})
 
 
+def launch_stubs(changes):
+    return {
+        "game_gpu": lambda env: env,
+        "install_scripts_done": lambda scripts, env: False,
+        "scripts_digest": lambda scripts: None,
+        "restore_compatible_system_dlls": lambda *args: [],
+        "gl_vsync": lambda env: False,
+        "game_images": lambda env: None,
+        "skip_red_launcher": lambda command: command,
+        "ubisoft_overlay_off": lambda env: None,
+        "project_zomboid_jvm": lambda command: None,
+        "engine_fixes": lambda *args: ({}, [], []),
+        "dirt_ws2_wanted": lambda *args: None,
+        "apply_game_debug_logs": lambda env, config, debug_dir: env,
+        "offline_without_anticheat": lambda command, env: command,
+        "game_logs": lambda command, env, app_id: env,
+        "directaudio_settings": lambda env: env,
+        "render_path_defaults": lambda *args: None,
+        "bridge_feature_level": lambda env: None,
+        "force_ssbs": lambda command, env: env,
+        "game_cores": lambda env: None,
+        "cpu_topology": lambda env, command: None,
+        "ego_core_plan": lambda *args: None,
+        "runpy": mock.Mock(run_path=lambda *args: {"launch": lambda command, env: None}),
+        "load_sync": lambda: {},
+        "select_sync": lambda command, env, sync: (command, env),
+        **changes,
+    }
+
+
 class GameEnvironmentTest(unittest.TestCase):
     def test_component_filter_and_prefix_repair_use_per_game_proton_architecture(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1486,36 +1527,12 @@ class GameEnvironmentTest(unittest.TestCase):
                                           "games": {"42": {"PROTON_USE_ARM64": "0"}}}))
             seen_components, seen_repair, seen_start, seen_mark = [], [], [], []
             globals = MODULE["main"].__globals__
-            stubs = {
-                "game_gpu": lambda env: env,
+            stubs = launch_stubs({
                 "mark_install_scripts": lambda command, env: seen_mark.append(env.copy()) or [],
-                "install_scripts_done": lambda scripts, env: False,
-                "scripts_digest": lambda scripts: None,
                 "win_components": lambda *args: seen_components.append(args[3]) or "",
-                "restore_compatible_system_dlls": lambda *args: [],
                 "repair_foreign_system_dlls": lambda *args: seen_repair.append(args[2]) or [],
-                "gl_vsync": lambda env: False,
-                "game_images": lambda env: None,
-                "skip_red_launcher": lambda command: command,
-                "ubisoft_overlay_off": lambda env: None,
-                "project_zomboid_jvm": lambda command: None,
-                "engine_fixes": lambda *args: ({}, [], []),
-                "dirt_ws2_wanted": lambda *args: None,
-                "apply_game_debug_logs": lambda env, config, debug_dir: env,
-                "offline_without_anticheat": lambda command, env: command,
-                "game_logs": lambda command, env, app_id: env,
-                "directaudio_settings": lambda env: env,
-                "render_path_defaults": lambda *args: None,
-                "bridge_feature_level": lambda env: None,
-                "force_ssbs": lambda command, env: env,
-                "game_cores": lambda env: None,
-                "cpu_topology": lambda env, command: None,
-                "ego_core_plan": lambda *args: None,
-                "runpy": mock.Mock(run_path=lambda *args: {"launch": lambda command, env: None}),
-                "load_sync": lambda: {},
-                "select_sync": lambda command, env, sync: (command, env),
                 "start": lambda command, env, *args: seen_start.append(env) or 7,
-            }
+            })
             environment = {"HOME": tmp, "STEAM_COMPAT_DATA_PATH": "/compatdata/42", "PROTON_USE_ARM64": "1"}
             command = ["/stock/proton", "waitforexitandrun", "/game/game.exe"]
             with patch.dict(os.environ, environment, clear=True), patch.object(sys, "argv", ["game-env", *command]), \
@@ -1533,6 +1550,44 @@ class GameEnvironmentTest(unittest.TestCase):
                 self.assertEqual(MODULE["main"](), 7)
             self.assertEqual(["1"], [env["PROTON_USE_ARM64"] for env in seen_mark])
             self.assertEqual(["1"], [env["PROTON_USE_ARM64"] for env in seen_start])
+
+    def test_a_users_mscoree_override_beats_the_component_choice(self):
+        for saved, shared, inherited, expected in (
+            ({}, {}, {}, "b"),
+            ({"WINEDLLOVERRIDES": "mscoree=n"}, {}, {}, "n"),
+            ({}, {"WINEDLLOVERRIDES": "mscoree=n"}, {}, "n"),
+            ({}, {}, {"WINEDLLOVERRIDES": "d3d9,mscoree=n"}, "n"),
+            ({}, {}, {"WINEDLLOVERRIDES": "d3d9=n"}, "b"),
+        ):
+            with self.subTest(saved=saved, shared=shared, inherited=inherited), tempfile.TemporaryDirectory() as tmp:
+                home = Path(tmp)
+                config = home / ".config/droiddeck/game-environment.json"
+                config.parent.mkdir(parents=True)
+                config.write_text(json.dumps({"version": 1, "shared": shared, "games": {"42": saved}}))
+                loader = home / "store/dotnet35/drive_c/windows/syswow64/mscoree.dll"
+                loader.parent.mkdir(parents=True)
+                loader.write_bytes(b"MZ" + b"\0" * 62 + b"\xbd\x04\xef\xfe\0\0\1\0\0\0\2\0")
+                (home / "store/dotnet35/component.json").write_text(json.dumps({"id": "dotnet35", "overrides": ["mscoree"]}))
+                selection = home / "wincomponents.json"
+                selection.write_text(json.dumps({"version": 1, "games": {"42": ["dotnet35"]}}))
+                components = runpy.run_path(str(BIN / "droiddeck-wincomponents"))
+                components["apply"].__defaults__ = (selection, home / "store", home / "none.json", None, None, None, None)
+                components["apply"].__globals__["program_clr_version"] = lambda path: 4
+                seen_start = []
+                stubs = launch_stubs({
+                    "win_components": MODULE["win_components"],
+                    "runpy": mock.Mock(run_path=lambda path, **_: components if path.endswith("droiddeck-wincomponents")
+                                       else {"launch": lambda command, env: None}),
+                    "start": lambda command, env, *args: seen_start.append(env) or 7,
+                })
+                environment = {"HOME": tmp, "SteamGameId": "42", "STEAM_COMPAT_DATA_PATH": tmp + "/compatdata/42", **inherited}
+                command = ["/stock/proton", "waitforexitandrun", "/game/game.exe"]
+                with patch.dict(os.environ, environment, clear=True), patch.object(sys, "argv", ["game-env", *command]), \
+                        patch.dict(MODULE["main"].__globals__, stubs):
+                    self.assertEqual(MODULE["main"](), 7)
+                modes = [mode for names, _, mode in (entry.partition("=") for entry in seen_start[0]["WINEDLLOVERRIDES"].split(";"))
+                         if "mscoree" in names.split(",")]
+                self.assertEqual(modes[-1], expected)
 
     def test_keyboard_helper_is_off_unless_steam_keyboard_or_the_user_wants_it(self):
         cases = (
@@ -2889,6 +2944,28 @@ class GameEnvironmentTest(unittest.TestCase):
         self.assertTrue(notes)
         self.assertEqual(MODULE["engine_fixes"]("/game/Little Nightmares II/Moonlight/Binaries/Win64/LittleNightmaresII.exe", []), ({}, [], []))
 
+    def test_detroit_become_human_spoofs_amd_vk_vendor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "Detroit Become Human" / "DetroitBecomeHuman.exe"
+            exe.parent.mkdir(parents=True)
+            exe.touch()
+            other = Path(tmp) / "Other" / "OtherGame.exe"
+            other.parent.mkdir(parents=True)
+            other.touch()
+
+            env, extra, notes = MODULE["engine_fixes"](str(exe), [], "1222140")
+            self.assertEqual((env, extra), ({"force_vk_vendor": "0x1002"}, []))
+            self.assertTrue(any("Detroit: Become Human" in note for note in notes))
+
+            env_stem, extra_stem, _ = MODULE["engine_fixes"](str(exe), [], "")
+            self.assertEqual((env_stem, extra_stem), ({"force_vk_vendor": "0x1002"}, []))
+
+            env_id, extra_id, _ = MODULE["engine_fixes"](str(other), [], "1222140")
+            self.assertEqual((env_id, extra_id), ({"force_vk_vendor": "0x1002"}, []))
+
+            env_other, extra_other, _ = MODULE["engine_fixes"](str(other), [], "999999")
+            self.assertEqual((env_other, extra_other), ({}, []))
+
     def test_non_steam_redacted_spoofs_steaminput_vidpid(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "REDACTED"
@@ -4002,17 +4079,19 @@ class ProtonDefaultTest(unittest.TestCase):
         platforms = {
             "427520": ({"linux", "macos", "windows"}, "", "game"),
             "4385780": ({"linux", "windows"}, "64", "game"),
+            "4415500": ({"linux", "windows"}, "64", "demo"),
             "42": ({"linux", "windows"}, "64", "game"),
         }
         globals_["appinfo_platforms"] = lambda _path, wanted: {
             app: meta for app, meta in platforms.items() if app in wanted
         }
         try:
-            native = COMPAT["native_targets"]("/nonexistent", ["427520", "4385780", "42"])
+            native = COMPAT["native_targets"]("/nonexistent", ["427520", "4385780", "4415500", "42"])
         finally:
             globals_["appinfo_platforms"] = original_platforms
         self.assertEqual(native["427520"], COMPAT["FEX_TOOL"])
         self.assertEqual(native["4385780"], COMPAT["FEX_TOOL"])
+        self.assertEqual(native["4415500"], COMPAT["FEX_TOOL"])
         self.assertIs(native["42"], COMPAT["NATIVE_CHOICE"])
 
         for app in ("427520", "4385780"):
