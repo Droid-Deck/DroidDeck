@@ -782,9 +782,9 @@ int main() {
         uint64_t alone = monotonic_us();
         nanosleep(&brief, nullptr);
         shortest = std::min(shortest, monotonic_us() - alone);
+        turns(2200);
     }
     assert(shortest < 12000);
-    turns(2200);
 
     send_vibration(1, 1, 1, 0);
     assert(turns(500) > 100);
