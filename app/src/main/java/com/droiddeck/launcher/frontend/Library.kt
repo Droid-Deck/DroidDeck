@@ -21,12 +21,13 @@ object Library {
         val logo: File? = null,
         val installedAt: Long = 0L,
         val soundtrack: Boolean = false,
+        val isAlternateProgram: Boolean = false,
         internal val addedShortcutOrigin: String? = null,
         val shortcutDirect: Boolean = false,
         val manifest: File? = null,
     ) {
         fun withArt(art: File?, hero: File?, icon: File?, logo: File? = this.logo) =
-            SteamGame(appId, name, art, library, gameId, hero, lastPlayed, gameFiles, protonPrefix, icon, source, storeId, logo, installedAt, soundtrack, addedShortcutOrigin, shortcutDirect, manifest)
+            SteamGame(appId, name, art, library, gameId, hero, lastPlayed, gameFiles, protonPrefix, icon, source, storeId, logo, installedAt, soundtrack, isAlternateProgram, addedShortcutOrigin, shortcutDirect, manifest)
 
         val gameIdString: String get() = java.lang.Long.toUnsignedString(gameId)
         val launchKey: String get() = if (storeId != null) "$source:$storeId" else gameIdString
@@ -270,7 +271,7 @@ object Library {
         }
         val claimed = claimedFolders(steam)
         val own = list.filter { g ->
-            g.steamAppId != null || claimed.isEmpty() ||
+            g.steamAppId != null || !g.steamProgram || claimed.isEmpty() ||
                 (runCatching { g.folder.canonicalPath }.getOrDefault(g.folder.absolutePath) !in claimed &&
                     AddedGames.guestPath(context, g.folder).let { it == null || it !in claimed })
         }
@@ -304,6 +305,13 @@ object Library {
         }?.toMap()
     }.getOrNull().orEmpty()
 
+    internal fun mergeQuickSteamGames(
+        quick: List<SteamGame>, previous: List<SteamGame>, claimed: Set<String>,
+    ): List<SteamGame> = (quick + previous.filter { game ->
+        game.library == STEAM_SHORTCUT || game.library == ADDED && (game.isAlternateProgram ||
+            game.gameFiles?.absolutePath.let { it == null || it !in claimed })
+    }).distinctBy { it.gameId }
+
     fun claimedFolders(steam: List<SteamGame>): Set<String> = steam.filter(::fromSteamClient).flatMap { g ->
         val dir = g.gameFiles ?: return@flatMap emptyList()
         listOfNotNull(
@@ -327,6 +335,7 @@ object Library {
                 source = g.source, storeId = g.storeId,
                 logo = art.logo,
                 installedAt = g.folder.lastModified(),
+                isAlternateProgram = !g.steamProgram,
             )
         }
 
