@@ -329,25 +329,36 @@ class FrontEndIntentSupersedeTest {
     }
 
     @Test
-    fun aMigrationIsNotAskedAboutAgainOnlyOnceItIsOver() = withMigratableApp("asked") { key ->
-        val asked = File(LinuxRuntime.rootDir(activity), "opt/appimages/user/asked/migrate-asked")
+    fun aMigrationThatFailedIsAskedAboutAgain() = withMigratableApp("asked") { key ->
         val migration = UserAppsState.migration
-        var during: Boolean? = null
-        UserAppsState.migration = { _, _, _ ->
-            Thread.sleep(200)
-            during = asked.exists()
-            "stopped"
-        }
+        UserAppsState.migration = { _, _, _ -> "no network" }
         try {
-            open(activity, key)
-            waitFor { UserAppsState.migrationAsk != null }
-            UserAppsState.answerMigration(activity, true)
-            waitFor { UserAppsState.working == null }
-            assertEquals(false, during)
-            assertTrue(asked.exists())
+            repeat(2) {
+                open(activity, key)
+                waitFor { UserAppsState.migrationAsk != null }
+                UserAppsState.answerMigration(activity, true)
+                waitFor { UserAppsState.working == null }
+                assertEquals(SessionService.MODE_RUN, shadowOf(activity).nextStartedActivity?.getStringExtra(SessionService.EXTRA_MODE))
+            }
+            assertFalse(File(LinuxRuntime.rootDir(activity), "opt/appimages/user/asked/migrate-asked").exists())
         } finally {
             UserAppsState.migration = migration
         }
+    }
+
+    @Test
+    fun aQuestionThatIsOpenIsNotReplacedByAnotherLaunchers() = withMigratableApp("open") { key ->
+        open(activity, key)
+        waitFor { UserAppsState.migrationAsk != null }
+        val asked = UserAppsState.migrationAsk
+        val other = Robolectric.buildActivity(FrontEndActivity::class.java).get()
+        open(other, key)
+        waitFor { Thread.getAllStackTraces().keys.none { it.name == "user-app-link" } }
+        assertTrue(asked === UserAppsState.migrationAsk)
+        assertNull(shadowOf(other).nextStartedActivity)
+        UserAppsState.answerMigration(activity, false)
+        assertEquals(SessionService.MODE_RUN, shadowOf(activity).nextStartedActivity?.getStringExtra(SessionService.EXTRA_MODE))
+        waitFor { Thread.getAllStackTraces().keys.none { it.name == "user-apps-asked" } }
     }
 
     @Test

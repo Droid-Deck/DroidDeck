@@ -227,10 +227,11 @@ object UserApps {
         }.distinct()
     }
 
-    fun desktopImport(context: Context, key: String, path: String, file: File): String? {
-        root(context).listFiles()?.firstOrNull { dir ->
+    /** What the desktop was given for [key]: a copied folder, or an AppImage, whose earlier imports are then removed. */
+    fun desktopImport(context: Context, key: String, path: String, file: File, folder: Boolean): String? {
+        if (folder) return root(context).listFiles()?.firstOrNull { dir ->
             File(dir, "entry").isFile && FileUtils.readString(File(dir, DESKTOP_IMPORT))?.lineSequence()?.firstOrNull() == key
-        }?.let { return "$GUEST_DIR/${it.name}" }
+        }?.let { "$GUEST_DIR/${it.name}" }
         return AppImageManager.desktopImport(context, key, path, file)?.let { "${AppImageManager.GUEST_DIR}/$it" }
     }
 

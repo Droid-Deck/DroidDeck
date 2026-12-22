@@ -329,13 +329,33 @@ class AppImageManagerTest {
     @Test fun anAppFromBeforeVersionsBecomesOne() {
         File(dir, "app").mkdirs()
         File(dir, "app/AppRun").writeText("old")
+        // nothing changes until another version takes its place: an earlier DroidDeck starts app/AppRun
         AppImageManager.settle(dir)
-        assertEquals(versions(dir), listOf(link(dir)))
-        assertEquals("old", File(dir, "app/AppRun").readText())
+        assertEquals(emptyList<String>(), versions(dir))
+        val work = File(dir, ".import-1")
+        File(work, "app").mkdirs()
+        File(work, "app/AppRun").writeText("new")
+        File(work, "image.AppImage").writeText("new")
+        assertTrue(AppImageManager.putInPlace(work, dir))
+        assertEquals(2, versions(dir).size)
+        assertEquals("new", File(dir, "app/AppRun").readText())
         // stopped between the two moves
         assertTrue(File(dir, "app").renameTo(File(dir, ".app.new")))
         AppImageManager.settle(dir)
-        assertEquals("old", File(dir, "app/AppRun").readText())
+        assertEquals("new", File(dir, "app/AppRun").readText())
+    }
+
+    @Test fun aCopiedFolderIsNotAnsweredWithAnAppImage() = inRuntime { context ->
+        val path = "/root/Tool.AppImage"
+        val file = File(dir, "Tool.AppImage").apply { writeText("old") }
+        val key = AppImageManager.importKey(path, file)!!
+        val earlier = imported(context, "earlier")
+        File(earlier, "desktop-import").writeText("before\n$path")
+        assertTrue(File(earlier, ".instance").setLastModified(1_000_000))
+        File(imported(context, "tool"), "desktop-import").writeText("$key\n$path")
+        assertNull(UserApps.desktopImport(context, key, path, file, folder = true))
+        assertTrue(!File(earlier, ".removed").exists() && File(earlier, "app").exists())
+        assertEquals("/opt/appimages/user/tool", UserApps.desktopImport(context, key, path, file, folder = false))
     }
 
     @Test fun theDesktopsImportOfAnOlderFileGoesOnceTheNewOneIsThere() = inRuntime { context ->

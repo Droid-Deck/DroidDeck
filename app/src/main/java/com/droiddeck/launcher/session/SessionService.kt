@@ -2611,7 +2611,7 @@ class SessionService : Service() {
         val context = applicationContext
         val lock = desktopImports.computeIfAbsent(key) { Any() }
         Thread({
-            fun imported() = UserApps.desktopImport(context, key, guestPath, file)?.let { "ok $it" }
+            fun imported() = UserApps.desktopImport(context, key, guestPath, file, folder)?.let { "ok $it" }
             val adding = UserApps.Request(
                 if (folder) UserApps.Source.Script(file) else UserApps.Source.AppImage(file),
                 if (folder) file.parentFile?.name else null, null, mapOf(UserApps.DESKTOP_IMPORT to "$key\n$guestPath"),

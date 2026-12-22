@@ -88,8 +88,14 @@ object UserAppsState {
             waitingLaunch = launch
             return true
         }
+        val asks = target.migratable && !target.migrateAsked && !SessionState.running
+        val asking = migrationAsk?.first
+        if (asks && asking != null) {
+            Toast.makeText(context, context.getString(R.string.add_app_busy, asking.name), Toast.LENGTH_LONG).show()
+            return false
+        }
         // a migration unpacks the app again, which a running session may still be loading files from
-        if (!target.migratable || target.migrateAsked || SessionState.running || !migrationAsked.add(target.key)) {
+        if (!asks || !migrationAsked.add(target.key)) {
             launch()
             return false
         }
@@ -117,8 +123,8 @@ object UserAppsState {
             return
         }
         if (migrate) {
-            // written when it is over: one that the end of the process stops is asked about again
-            migrate(context, target, over = { app -> UserApps.markMigrationAsked(app, target) }, then = launch)
+            // not marked: one that fails, or that the end of the process stops, is asked about again
+            migrate(context, target, launch)
             return
         }
         val app = context.applicationContext
@@ -128,12 +134,13 @@ object UserAppsState {
 
     internal var migration: (Context, UserApps.App, (String, Int) -> Unit) -> String? = UserApps::migrate
 
-    fun migrate(context: Context, target: UserApps.App, over: (Context) -> Unit = {}, then: (() -> Unit)? = null) =
+    fun migrate(context: Context, target: UserApps.App, then: (() -> Unit)? = null) =
         run(context, target.name, R.string.user_apps_migrated, then, target.key) { app, progress ->
+            var problem: String? = ""
             try {
-                migration(app, target, progress).also { if (it == null) main.post { forgetCheck(target.key) } }
+                migration(app, target, progress).also { problem = it }
             } finally {
-                over(app)
+                main.post { if (problem == null) forgetCheck(target.key) else migrationAsked.remove(target.key) }
             }
         }
 
