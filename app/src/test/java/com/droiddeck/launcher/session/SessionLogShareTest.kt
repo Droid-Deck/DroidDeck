@@ -50,10 +50,14 @@ class SessionLogShareTest {
         val base = "interrupted-test-${java.util.UUID.randomUUID()}"
         val source = File(directory, ".$base.recording")
         source.writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
+        val recordingModified = 1_600_000_000_000L
+        source.setLastModified(recordingModified)
         try {
             SessionPerformanceLog.recoverInterrupted(context)
             assertFalse(source.exists())
-            assertTrue(directory.listFiles { file -> file.name.startsWith("$base-") && file.extension == "csv" }?.isNotEmpty() == true)
+            val recovered = directory.listFiles { file -> file.name.startsWith("$base-") && file.extension == "csv" }?.singleOrNull()
+            assertTrue(recovered != null)
+            assertEquals(recordingModified, recovered!!.lastModified())
         } finally {
             source.delete()
             directory.listFiles { file -> file.name.startsWith("$base-") && file.extension == "csv" }?.forEach { it.delete() }
