@@ -3461,6 +3461,7 @@
     <string name="storage_other_apps">Aplikasi Android lain</string>
     <string name="storage_safe_now">Boleh dikosongkan sekarang</string>
     <string name="storage_safe_hint">Runtime tidak digunakan, sisa, log lama</string>
+    <string name="storage_safe_hint_protected">Anggaran tidak termasuk awalan permainan tertinggal yang dilindungi; dialog pembersihan menunjukkan ruang yang boleh dibebaskan apabila perlindungan dihidupkan.</string>
     <string name="storage_clean_up">Membersihkan…</string>
     <string name="storage_session_running">Hentikan sesi untuk membersihkan atau memadam apa-apa. Saiz kekal kelihatan.</string>
     <string name="storage_default_group">Lokasi pemasangan</string>
@@ -3508,6 +3509,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Bersihkan</string>
     <string name="storage_clean_up_lede">Tiada apa di sini yang menyentuh permainan yang dipasang atau muat turun yang sedang berjalan.</string>
+    <string name="storage_keep_game_files">Kekalkan fail permainan setempat</string>
+    <string name="storage_keep_game_files_detail">Langkau awalan permainan tertinggal dan cache shader. Matikan untuk memasukkannya dalam pembersihan.</string>
     <string name="storage_nothing_to_clean">Tiada apa untuk dibersihkan sekarang.</string>
     <string name="storage_selected">Dipilih: %1$s · %2$s → %3$s akan kosong</string>
     <string name="storage_cleaning">Membersihkan…</string>
