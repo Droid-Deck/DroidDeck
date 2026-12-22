@@ -27,7 +27,7 @@ import java.util.concurrent.TimeUnit
  */
 internal object GuestNameService {
     private const val TAG = "GuestNameService"
-    private const val DIR = "run/nscd"
+    internal const val DIR = "run/nscd"
     private const val TIMEOUT_MS = 1500
     private val servers = mutableMapOf<String, Listener>()
     private val workers = ThreadPoolExecutor(4, 4, 30, TimeUnit.SECONDS, ArrayBlockingQueue(16),

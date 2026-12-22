@@ -197,6 +197,9 @@ object BattleNetInstall {
         }.getOrNull()
     }
 
+    internal fun agentInstallUid(item: CatalogItem, title: BattleNet.Title? = BattleNet.title(item.id)): String? =
+        item.extra[INSTALL_UID] ?: title?.agentInstallUid
+
     internal fun installUid(context: Context, game: InstalledStoreGame): String =
         registered(context, game.sidecar.id)?.installUid ?: game.sidecar.id
 
@@ -348,7 +351,8 @@ internal class BattleNetInstaller(
         val registered = (if (update) null else BattleNetInstall.registered(app, title.uid)).also { this.registered = it }
         val updating = update || registered != null
         val target = registered?.folder ?: folder
-        val requested = item.extra[BattleNetInstall.INSTALL_UID] ?: title.uid
+        val requested = BattleNetInstall.agentInstallUid(item, title)
+            ?: throw IllegalStateException(app.getString(R.string.bnet_dl_failed, item.id))
         val uid = registered?.installUid ?: requested
         val args = if (updating) listOf("agent-update", uid)
         else {
@@ -399,7 +403,7 @@ internal class BattleNetInstaller(
     override fun cancel(deleteFiles: Boolean) {
         cancelled.set(true)
         if (!deleteFiles || update) return
-        val uid = item.extra[BattleNetInstall.INSTALL_UID] ?: BattleNet.title(item.id)?.uid ?: return
+        val uid = BattleNetInstall.agentInstallUid(item) ?: return
         Thread({
             if (started.get() && !ended.await(END_WAIT_S, TimeUnit.SECONDS)) Log.w("BattleNetInstall", "the cancelled install of $uid is still stopping")
             val existing = registered
