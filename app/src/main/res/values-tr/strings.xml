@@ -2584,6 +2584,8 @@
     <string name="cmgr_nightly_replaced">İndirme başarısız: bu nightly derleme daha yenisiyle değiştirilmiş olabilir. Listeyi yenileyip tekrar deneyin.</string>
     <string name="cmgr_list_predates_checksums">Bu paket listesi sağlama toplamlarından önceki bir tarihe ait - yenileyip yeniden deneyin</string>
     <string name="cmgr_checksum_mismatch">Sağlama toplamı uyuşmuyor</string>
+    <string name="cmgr_recovery_mismatch">Bu indirmenin seçilen paketle eşleştiği doğrulanamıyor. Yerine yenisini indirmeden önce oyuna özel ayarı temizleyin veya özgün bileşeni geri yükleyin.</string>
+    <string name="cmgr_saved_session">Kayıtlı bir durum bu dosyaları hâlâ kullanabilir. Her kayıtlı durumu yükleyin, oyun içinde kaydedin ve oturumu kapatın. Ardından yeniden deneyin.</string>
     <string name="sprefs_upscaler_linear">Doğrusal</string>
     <string name="sprefs_upscaler_nearest">En yakın</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (kalite)</string>

@@ -2566,6 +2566,8 @@
     <string name="cmgr_nightly_replaced">Tải xuống thất bại: bản nightly này có thể đã được thay bằng bản mới hơn. Hãy làm mới danh sách và thử lại.</string>
     <string name="cmgr_list_predates_checksums">Danh sách gói này có trước checksum - hãy làm mới và thử lại</string>
     <string name="cmgr_checksum_mismatch">Checksum không khớp</string>
+    <string name="cmgr_recovery_mismatch">Không thể xác nhận bản tải xuống này khớp với gói đã chọn. Hãy xóa thiết lập riêng của trò chơi hoặc khôi phục thành phần gốc trước khi tải bản thay thế.</string>
+    <string name="cmgr_saved_session">Một trạng thái đã lưu có thể vẫn đang dùng các tệp này. Hãy tải từng trạng thái đã lưu, lưu trong trò chơi rồi thoát phiên. Sau đó thử lại.</string>
     <string name="sprefs_upscaler_linear">Tuyến tính</string>
     <string name="sprefs_upscaler_nearest">Gần nhất</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (chất lượng)</string>
