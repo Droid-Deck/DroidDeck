@@ -1529,7 +1529,7 @@ def _guard_satisfied_in_view(values, view_lower, val_lower, expected):
     return isinstance(actual, int) and not isinstance(actual, bool) and actual >= expected
 
 
-def seed_ea_install_guards(prefix, guards):
+def seed_ea_install_guards(prefix, guards, env=None):
     reg = Path(prefix) / "system.reg"
     if not reg.is_file():
         return False
@@ -1576,7 +1576,7 @@ def seed_ea_install_guards(prefix, guards):
         kept = [entry for entry in seeded_ea_guards(prefix) if entry[:2] not in [new[:2] for new in seeded]]
         write_ea_guards(prefix, json.dumps(kept + seeded).encode("utf-8"))
         try:
-            swap_registry(reg, staged, seen)
+            swap_registry(reg, staged, seen, env)
         except OSError:
             if before is None:
                 forget_ea_guards(prefix)
@@ -1596,14 +1596,20 @@ def registry_state(reg):
     return st.st_ino, st.st_size, st.st_mtime_ns
 
 
-def swap_registry(reg, staged, seen):
+def swap_registry(reg, staged, seen, env=None):
+    lock = prefix_lock(reg.parent.parent)
     try:
+        if _wineserver_running(reg.parent, env):
+            raise OSError("wineserver is running")
         if registry_state(reg) != seen:
             raise OSError("registry changed meanwhile")
         staged.replace(reg)
     except OSError:
         staged.unlink(missing_ok=True)
         raise
+    finally:
+        if lock is not None:
+            os.close(lock)
 
 
 def stage_registry(reg, lines):
@@ -1635,7 +1641,7 @@ def seeded_ea_guards(prefix):
     return [entry for entry in entries if isinstance(entry, list) and len(entry) == 3] if isinstance(entries, list) else []
 
 
-def drop_ea_install_guards(prefix):
+def drop_ea_install_guards(prefix, env=None):
     seeded = {(key, name): value for key, name, value in seeded_ea_guards(prefix)}
     if not seeded:
         return False
@@ -1657,7 +1663,7 @@ def drop_ea_install_guards(prefix):
         if not dropped:
             forget_ea_guards(prefix)
             return False
-        swap_registry(reg, stage_registry(reg, kept), seen)
+        swap_registry(reg, stage_registry(reg, kept), seen, env)
         forget_ea_guards(prefix)
         return True
     except OSError as error:
@@ -1687,7 +1693,7 @@ def mark_install_scripts(command, env):
     skip_ea = can_skip_ea_install_script(env, ea_paths) if ea_guards else None
     need_ea = skip_ea is True
     data = env.get("STEAM_COMPAT_DATA_PATH")
-    if skip_ea is False and data and drop_ea_install_guards(os.path.join(data, "pfx")):
+    if skip_ea is False and data and drop_ea_install_guards(os.path.join(data, "pfx"), env):
         print("droiddeck-game-env: EA app install script offered again", file=sys.stderr)
     tool = os.path.dirname(command[0])
     new_prefix = data and not os.path.isfile(os.path.join(data, "pfx", "system.reg"))
@@ -1713,7 +1719,7 @@ def mark_install_scripts(command, env):
                        stdout=sys.stderr, timeout=60, check=False)
     except (OSError, subprocess.SubprocessError) as error:
         print("droiddeck-game-env: install scripts not marked (%s)" % error, file=sys.stderr)
-    if need_ea and data and seed_ea_install_guards(os.path.join(data, "pfx"), ea_guards):
+    if need_ea and data and seed_ea_install_guards(os.path.join(data, "pfx"), ea_guards, env):
         print("droiddeck-game-env: marked EA app install script for native EA launch", file=sys.stderr)
     return scripts
 
@@ -2647,7 +2653,13 @@ def _wineserver_running(pfx, env=None):
         return False
     source = env if env is not None else os.environ
     base = source.get("DD_WINE_SERVER_BASE") or "/tmp/.wine-%d" % os.getuid()
-    return (Path(base) / ("server-%x-%x" % (st.st_dev, st.st_ino)) / "socket").exists()
+    server = Path(base) / ("server-%x-%x" % (st.st_dev, st.st_ino))
+    try:
+        with (server / "lock").open("rb") as lock:
+            held = fcntl.fcntl(lock, fcntl.F_GETLK, struct.pack("hhqqi4x", fcntl.F_WRLCK, os.SEEK_SET, 0, 1, 0))
+        return struct.unpack("hhqqi4x", held)[0] != fcntl.F_UNLCK
+    except OSError:
+        return (server / "socket").exists()
 
 
 def heal_steam_registry(prefix_path, env=None):

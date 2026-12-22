@@ -2518,6 +2518,73 @@ class GameEnvironmentTest(unittest.TestCase):
                     self.assertEqual(record.read_bytes() if record.exists() else None, before)
                     self.assertFalse((Path(tmp) / "system.reg.droiddeck-tmp").exists())
 
+    def test_ea_markers_leave_the_registry_to_a_running_wineserver(self):
+        guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
+        with tempfile.TemporaryDirectory() as tmp:
+            pfx = Path(tmp) / "pfx"
+            pfx.mkdir()
+            reg = pfx / "system.reg"
+            reg.write_bytes(b"WINE REGISTRY Version 2\n")
+            record = pfx / MODULE["EA_GUARDS"]
+            env = {"DD_WINE_SERVER_BASE": str(Path(tmp) / "wine")}
+            st = pfx.stat()
+            server = Path(tmp) / "wine" / ("server-%x-%x" % (st.st_dev, st.st_ino)) / "socket"
+            server.parent.mkdir(parents=True)
+            for action in ("seed", "drop"):
+                with self.subTest(action=action):
+                    edit = (lambda: MODULE["seed_ea_install_guards"](pfx, guards, env)) if action == "seed" else (lambda: MODULE["drop_ea_install_guards"](pfx, env))
+                    before = (reg.read_bytes(), record.read_bytes() if record.exists() else None)
+                    server.write_text("")
+                    with contextlib.redirect_stderr(io.StringIO()) as log:
+                        self.assertFalse(edit())
+                    self.assertIn("wineserver is running", log.getvalue())
+                    self.assertEqual((reg.read_bytes(), record.read_bytes() if record.exists() else None), before)
+                    self.assertFalse((pfx / "system.reg.droiddeck-tmp").exists())
+                    server.unlink()
+                    self.assertTrue(edit())
+
+    def test_a_left_over_wineserver_socket_does_not_count_as_running(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pfx = Path(tmp) / "pfx"
+            pfx.mkdir()
+            env = {"DD_WINE_SERVER_BASE": str(Path(tmp) / "wine")}
+            st = pfx.stat()
+            server = Path(tmp) / "wine" / ("server-%x-%x" % (st.st_dev, st.st_ino))
+            server.mkdir(parents=True)
+            (server / "socket").write_text("")
+            (server / "lock").write_text("")
+            self.assertFalse(MODULE["_wineserver_running"](pfx, env))
+            code = "import fcntl, sys; lock = open(sys.argv[1], 'w'); fcntl.lockf(lock, fcntl.LOCK_EX, 1); print('held', flush=True); sys.stdin.read()"
+            with subprocess.Popen([sys.executable, "-c", code, str(server / "lock")], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as holder:
+                self.assertEqual(holder.stdout.readline().strip(), b"held")
+                self.assertTrue(MODULE["_wineserver_running"](pfx, env))
+                holder.stdin.close()
+                holder.wait(10)
+            self.assertFalse(MODULE["_wineserver_running"](pfx, env))
+
+    def test_ea_marker_swap_waits_for_the_prefix_lock(self):
+        guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
+        with tempfile.TemporaryDirectory() as tmp:
+            pfx = Path(tmp) / "pfx"
+            pfx.mkdir()
+            reg = pfx / "system.reg"
+            reg.write_bytes(b"WINE REGISTRY Version 2\n")
+            env = {"DD_WINE_SERVER_BASE": str(Path(tmp) / "wine")}
+            for edit in (lambda: MODULE["seed_ea_install_guards"](pfx, guards, env), lambda: MODULE["drop_ea_install_guards"](pfx, env)):
+                before, done = reg.read_bytes(), []
+                lock = MODULE["prefix_lock"](tmp)
+                worker = threading.Thread(target=lambda: done.append(edit()))
+                try:
+                    worker.start()
+                    worker.join(0.3)
+                    self.assertTrue(worker.is_alive())
+                    self.assertEqual(reg.read_bytes(), before)
+                finally:
+                    os.close(lock)
+                    worker.join(10)
+                self.assertEqual(done, [True])
+                self.assertNotEqual(reg.read_bytes(), before)
+
     def test_ea_markers_keep_the_rest_of_the_registry_byte_for_byte(self):
         guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
         with tempfile.TemporaryDirectory() as tmp:
