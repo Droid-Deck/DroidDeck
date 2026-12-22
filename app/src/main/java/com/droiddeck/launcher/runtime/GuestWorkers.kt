@@ -37,6 +37,10 @@ import java.util.concurrent.TimeUnit
 open class GuestWorker : Service() {
     private val binder = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+            if (code == QUIT && Binder.getCallingUid() == Process.myUid()) {
+                Process.killProcess(Process.myPid())
+                return true
+            }
             if (code != RUN) return super.onTransact(code, data, reply, flags)
             val argv = data.createStringArray() ?: return false
             val env = data.createStringArray() ?: return false
@@ -190,6 +194,8 @@ open class GuestWorker : Service() {
 
     companion object {
         const val RUN = IBinder.FIRST_CALL_TRANSACTION
+        /** Ends a worker that was given no program: only unbound, Android keeps it as a cached process. */
+        const val QUIT = IBinder.FIRST_CALL_TRANSACTION + 1
         /** An argument, or a variable's whole value, in an app launch: replaced by the number of its kept binder fd. */
         const val BINDER_FD_TOKEN = "@DDH_WORKER_BINDER_FD@"
         /** "target:fd ...": fds a guest's spawn shell moves into place after the exec. */
@@ -488,6 +494,25 @@ object GuestWorkers {
         // as bash's own startup: a file that is not there is skipped, and errexit does not end the shell in it
         "unset ${GuestWorker.BASH_ENV_VAR}; if [ -r \"\$BASH_ENV\" ]; then . \"\$BASH_ENV\" || :; fi; fi;"
 
+    /**
+     * A program that clears LD_PRELOAD still gets the hook back on a local exec (hook/env.c); without it
+     * the worker's shell resolves guest paths against Android's root and the exec fails with 127.
+     */
+    internal fun prepareHandoffEnvironment(
+        env: MutableMap<String, String>, root: File, file: String, argv: List<String>,
+    ) {
+        // Bionic's handoff.c moves loader variables into Android env's argv so the worker's glibc shell
+        // does not load them or translate the already-host-side program and working directory.
+        if (file == "/system/bin/env" && argv.firstOrNull() == file &&
+            argv.getOrNull(1)?.let { it.startsWith("LD_PRELOAD=") || it.startsWith("LD_LIBRARY_PATH=") } == true) return
+        val current = env["LD_PRELOAD"].orEmpty().split(':', ' ').filter { it.isNotEmpty() }
+        val hook = NativeGuest.HOOK.substringAfterLast('/')
+        if (current.any { it == hook || it.endsWith("/$hook") }) return
+        val session = NativeGuest.sessionEnvironment(root, emptyList(), "/usr/bin/bash", lseEmu = env["LSE_EMU"])
+        env["LD_PRELOAD"] = (listOfNotNull(session["LD_PRELOAD"]) + current).joinToString(":")
+        session["DDNATV_PRELOAD"]?.let { env.putIfAbsent("DDNATV_PRELOAD", it) }
+    }
+
     // Belt-and-suspenders alongside GuestWorker.exec ignoring signal 36 before execve; placed
     // before PLACE_FDS so deferred BASH_ENV also runs with signal 36 ignored.
     internal fun spawnArgs(cwd: String, file: String, argv: List<String>): List<String> =
@@ -743,7 +768,7 @@ object GuestWorkers {
                         val kept = synchronized(slots) {
                             (slots[slot.index] === slot && warmTarget > 0).also { if (it) warm.addLast(slot) }
                         }
-                        if (!kept) release(app, slot)
+                        if (!kept) dismiss(app, slot)
                     }
                 }
             } finally {
@@ -774,9 +799,25 @@ object GuestWorkers {
                     List((warm.size - WARM_WORKERS).coerceAtLeast(0)) { warm.removeLast() }
                 }
             }
-            extra.forEach { release(app, it) }
+            extra.forEach { dismiss(app, it) }
             refill(app)
         }, "guest-worker-launch").apply { isDaemon = true; start() }
+    }
+
+    /** Ends a worker no program was given to. Its death then releases the slot, as a program's end does. */
+    private fun dismiss(app: Context, slot: Slot) {
+        if (!quit(slot.service)) release(app, slot)
+    }
+
+    internal fun quit(worker: IBinder?): Boolean {
+        val data = Parcel.obtain()
+        return try {
+            worker?.transact(GuestWorker.QUIT, data, null, IBinder.FLAG_ONEWAY) == true
+        } catch (e: android.os.RemoteException) {
+            false
+        } finally {
+            data.recycle()
+        }
     }
 
     private fun release(app: Context, slot: Slot) {
@@ -881,7 +922,7 @@ object GuestWorkers {
                 if (of != session) emptyList() else { warmTarget = 0; warm.toList().also { warm.clear() } }
             }
         }
-        context?.let { app -> drained.forEach { release(app, it) } }
+        context?.let { app -> drained.forEach { dismiss(app, it) } }
         FrameAcquireWorkerProbe.revoke(of)
         val pids = guestPids(of)
         if (pids.isNotEmpty()) {
@@ -1067,6 +1108,7 @@ object GuestWorkers {
                 out.write("error no guest root or program\n".toByteArray())
                 return
             }
+            prepareHandoffEnvironment(env, root, file, argv)
             val shell = listOf("/usr/bin/bash", "/bin/bash").first { File(root, it.removePrefix("/")).isFile }
             val args = spawnArgs(cwd, file, argv)
             val command = NativeGuest.command(root, shell, args)

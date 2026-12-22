@@ -573,10 +573,18 @@ class InputSurfaceView(
                     gestureX = 0f; gestureY = 0f; mouse.place(0f, 0f)
                     source.gestureContact(true)
                 }
+                val cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL || event.flags and MotionEvent.FLAG_CANCELED != 0
                 touching = event.actionMasked != MotionEvent.ACTION_UP && event.actionMasked != MotionEvent.ACTION_CANCEL
                 fingerX = event.x; fingerY = event.y
                 mouse.onTouch(event)
-                if (!touching) source.gestureContact(false)
+                if (!touching) {
+                    if (cancelled) {
+                        clicked = false
+                        source.release()
+                    } else {
+                        source.gestureContact(false)
+                    }
+                }
                 invalidate()
                 return true
             }
@@ -598,7 +606,8 @@ class InputSurfaceView(
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     click(false)
                     touching = false
-                    source?.update(0f, 0f, false)
+                    val cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL || event.flags and MotionEvent.FLAG_CANCELED != 0
+                    if (cancelled) source?.release() else source?.update(0f, 0f, false)
                     invalidate()
                 }
             }

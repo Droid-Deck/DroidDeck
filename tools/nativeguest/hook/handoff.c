@@ -2216,13 +2216,14 @@ static pid_t ddh_reap_exited(ddh_wait4_f real, pid_t pid, int *status, int keep,
 // first, doubled every second pause up to 20 ms (*naps counts this wait's pauses). A shell that has one
 // handed-off child running waits for every other child here, and most of those end within a few
 // milliseconds: a fixed 20 ms made each command of the session's scripts last 20 ms or a multiple.
+// After about a second of 20 ms pauses, 100 ms: the shells and reapers above a game wait here for the
+// whole session, and at 20 ms each woke 50 times a second for nothing.
 // The read of a timerfd restarts, as a wait does, after a handler installed with SA_RESTART;
 // nanosleep() never does.
 static int ddh_nap(int *naps) {
     pthread_testcancel();  // as the wait it stands for would be: nothing is held here
     int step = *naps / 2;
-    long ns = step >= 5 ? 20L * 1000 * 1000 : (1L << step) * 1000 * 1000;
-    if (ns > 20L * 1000 * 1000) ns = 20L * 1000 * 1000;
+    long ns = *naps >= 60 ? 100L * 1000 * 1000 : step >= 5 ? 20L * 1000 * 1000 : (1L << step) * 1000 * 1000;
     if (*naps < 64) (*naps)++;
     int fd = (int)syscall(SYS_timerfd_create, CLOCK_MONOTONIC, O_CLOEXEC);
     if (fd < 0) {
