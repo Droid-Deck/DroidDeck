@@ -32,7 +32,8 @@ class GameGpuLaunchersTest(unittest.TestCase):
         flatpak = self.tools / "flatpak"
         flatpak.write_text("#!/bin/sh\n"
                            "if [ \"$1\" = info ]; then [ \"$3\" = org.example.App ] && echo %s; exit 0; fi\n"
-                           "exec %s\n" % (self.app, self.report))
+                           "printf %%s \"$XDG_DATA_DIRS\" > %s\n"
+                           "exec %s\n" % (self.app, self.tmp / "xdg", self.report))
         flatpak.chmod(0o755)
 
     def chromium(self):
@@ -40,7 +41,10 @@ class GameGpuLaunchersTest(unittest.TestCase):
         (self.app / "files/lib/browser/chrome_100_percent.pak").write_bytes(b"")
 
     def run_env(self, command, session):
-        env = {k: v for k, v in os.environ.items() if k not in KEYS + ("DBUS_SESSION_BUS_ADDRESS", "GAMESCOPE_WAYLAND_DISPLAY")}
+        session_keys = KEYS + ("DBUS_SESSION_BUS_ADDRESS", "GAMESCOPE_WAYLAND_DISPLAY", "ELECTRON_RUN_AS_NODE",
+                               "WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "DD_MALI_RENDER_STANDIN", "DD_INSIDE",
+                               "DD_DESKTOP_GPU_CHILD")
+        env = {k: v for k, v in os.environ.items() if k not in session_keys}
         env.update(session, PATH="%s:%s" % (self.tools, env.get("PATH", "/usr/bin:/bin")),
                    DBUS_SESSION_BUS_ADDRESS="unix:path=/dev/null")
         result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30)
@@ -52,6 +56,68 @@ class GameGpuLaunchersTest(unittest.TestCase):
 
     def flatpak(self, session=SESSION):
         return self.run_env(["bash", str(BIN / "droiddeck-flatpak-run"), "--command=app", "org.example.App"], session)
+
+    def test_missing_helper_preserves_flatpak_command_and_arguments(self):
+        self.chromium()
+        runner = self.tools / "droiddeck-flatpak-run"
+        shutil.copyfile(BIN / runner.name, runner)
+        gpu = self.tools / "droiddeck-game-gpu"
+        gpu.write_text('#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done\nshift\nprintf "%s\\n" "$@"\n')
+        gpu.chmod(0o755)
+        args = ["org.example.App", "first document"]
+        result = subprocess.run(["bash", str(runner), *args], capture_output=True, text=True, timeout=10,
+                                env=dict(HOME=str(self.tmp), PATH=str(self.tools) + ":/usr/bin:/bin",
+                                         WAYLAND_DISPLAY="wayland-1",
+                                         XDG_SESSION_TYPE="wayland", DD_MALI_RENDER_STANDIN="1",
+                                         DBUS_SESSION_BUS_ADDRESS="unix:path=/dev/null"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-4:], ["flatpak", "run", *args])
+
+    def test_flatpak_graphics_flags_follow_the_ref_only_for_the_approved_browser_command(self):
+        self.chromium()
+        (self.app / "metadata").write_text("[Application]\ncommand=browser\n")
+        permissions = self.tmp / "permissions"
+        args_file = self.tmp / "argv"
+        commit = "a" * 64
+        current = self.tmp / "observed-deployment"
+        current.write_text(commit + " " + str(self.app) + "\n")
+        (self.tools / "flatpak").write_text(
+            '#!/bin/sh\ncase " $* " in\n'
+            '  *" --show-commit "*) cat "%s" "%s";;\n'
+            '  *" --show-location "*) echo "%s";;\n'
+            '  *" --show-permissions "*) cat "%s";;\n'
+            '  *) printf "%%s\\n" "$@" > "%s"; exec "%s";;\nesac\n' %
+            (current, permissions, self.app, permissions, args_file, self.report))
+        desktop = {"DD_MALI_RENDER_STANDIN": "1", "WAYLAND_DISPLAY": "wayland-1", "XDG_SESSION_TYPE": "wayland"}
+        before = ["--user", "--branch=stable", "--arch=aarch64", "--file-forwarding"]
+        ref = "org.example.App"
+        files = ["@@u", "file:///a b", "@@"]
+        defaults = ["--ozone-platform=wayland", "--render-node-override="]
+        for sockets, opts, args, added in [
+            ("x11;wayland;", ["--command=browser"], files, defaults),
+            ("wayland;", ["--command", "browser", "--branch", "stable"], files, defaults),
+            ("x11;", [], files, []),
+            ("!wayland;x11;", [], files, []),
+            ("wayland;", ["--command=sh"], ["-c", "true"], []),
+            ("wayland;", ["--nosocket=wayland"], files, []),
+            ("wayland;", [], ["--ozone-platform=x11"], []),
+            ("wayland;", [], [defaults[0], "--render-node-override=/dev/other"], []),
+        ]:
+            with self.subTest(sockets=sockets, opts=opts, args=args):
+                permissions.write_text("[Context]\nsockets=%s\n" % sockets)
+                self.run_env(["bash", str(BIN / "droiddeck-flatpak-run"), *before, *opts, ref, *args], desktop)
+                pinned = ["--commit=" + commit] if added else []
+                self.assertEqual(["run", *pinned, *before, *opts, ref, *added, *args], args_file.read_text().splitlines())
+        for changed in (commit + " /another/deployment", "invalid " + str(self.app), ""):
+            with self.subTest(observed=changed):
+                current.write_text(changed + "\n")
+                permissions.write_text("[Context]\nsockets=wayland;\n")
+                self.run_env(["bash", str(BIN / "droiddeck-flatpak-run"), ref, *files], desktop)
+                self.assertEqual(["run", ref, *files], args_file.read_text().splitlines())
+        current.write_text(commit + " " + str(self.app) + "\n")
+        (self.app / "files/lib/browser/chrome_100_percent.pak").unlink()
+        self.run_env(["bash", str(BIN / "droiddeck-flatpak-run"), ref, *files], desktop)
+        self.assertEqual(["run", ref, *files], args_file.read_text().splitlines())
 
     def test_the_wrapper_gives_a_program_the_game_setting(self):
         self.assertEqual({key: "unset" for key in KEYS}, self.wrapper())
@@ -99,6 +165,17 @@ class GameGpuLaunchersTest(unittest.TestCase):
 
     def test_a_flatpak_without_the_game_setting_is_unchanged(self):
         self.assertEqual("sysmem", self.flatpak({"TU_DEBUG": "sysmem"})["TU_DEBUG"])
+
+    def test_a_flatpak_runs_without_home(self):
+        env = {k: v for k, v in os.environ.items() if k not in KEYS + ("DBUS_SESSION_BUS_ADDRESS", "GAMESCOPE_WAYLAND_DISPLAY", "HOME", "XDG_DATA_DIRS")}
+        env.update({"TU_DEBUG": "sysmem"}, PATH="%s:%s" % (self.tools, env.get("PATH", "/usr/bin:/bin")),
+                   DBUS_SESSION_BUS_ADDRESS="unix:path=/dev/null")
+        result = subprocess.run(["bash", str(BIN / "droiddeck-flatpak-run"), "--command=app", "org.example.App"],
+                                env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("sysmem", dict(line.split("=", 1) for line in self.out.read_text().splitlines())["TU_DEBUG"])
+        self.assertEqual("/root/.local/share/flatpak/exports/share:/usr/local/share:/usr/share",
+                         (self.tmp / "xdg").read_text())
 
     def test_a_snap_gets_the_game_setting_unless_it_is_chromium(self):
         try:

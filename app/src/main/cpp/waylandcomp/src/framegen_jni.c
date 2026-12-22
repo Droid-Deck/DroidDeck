@@ -45,6 +45,13 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetLsfgNpu(JNIEnv *e
 }
 
 JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetLsfgNpuHudHold(JNIEnv *env, jclass clazz,
+                                                                               jboolean on) {
+    (void)env; (void)clazz;
+    vkp_framegen_set_lsfg_npu_hud_hold(on ? 1 : 0);
+}
+
+JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetFrameGenTuning(JNIEnv *env, jclass clazz,
                                                                          jfloat flowScale, jfloat refreshHz) {
     (void)env; (void)clazz;
@@ -56,6 +63,13 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetDdFgTuning(JNIEnv
                                                                       jint model, jint perfPreset) {
     (void)env; (void)clazz;
     vkp_framegen_set_ddfg_tuning((int)model, (int)perfPreset);
+}
+
+JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetLsfgModel(JNIEnv *env, jclass clazz,
+                                                                     jint model) {
+    (void)env; (void)clazz;
+    vkp_framegen_set_lsfg_model((int)model);
 }
 
 JNIEXPORT jint JNICALL
