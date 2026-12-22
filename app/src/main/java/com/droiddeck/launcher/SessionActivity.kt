@@ -414,7 +414,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         requestOverlayPlanes()
     }
     private val appTextFocus get() = wowChat.request != null
-    private val wowChat by lazy { com.droiddeck.launcher.ui.WowChat(this, ::sendWowChat, ::cancelWowChat, ::readGameField) }
+    private val wowChat by lazy { com.droiddeck.launcher.ui.WowChat(this, ::sendWowChat, ::cancelWowChat, ::readGameField, ::returnGameField) }
     private var wowChatBottom: SecondScreenPresentation? = null
     private var wowChatOnTop by mutableStateOf(false)
     private var recognizedGesture by mutableStateOf<TouchscreenGestures.Gesture?>(null)
@@ -6136,7 +6136,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun onGameTextField(focused: Boolean) {
         if (!focused || !com.droiddeck.launcher.ui.WowChat.isWow(AgentGuest.gameProgram)) wowChat.chatClosed()
-        else if (resumed && !pipUi && !pcKeyboardOpen &&
+        else if (resumed && !pipUi && !pcKeyboardOpen && wowChat.takesGameField &&
             resources.configuration.hardKeyboardHidden != android.content.res.Configuration.HARDKEYBOARDHIDDEN_NO) {
             hidePrimaryKeyboard()
             wowChat.chatOpened()
@@ -6203,6 +6203,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             done(text)
         }
         selectGameField(copy = true)
+    }
+
+    private fun returnGameField() {
+        if (AgentGuest.gameTextField && com.droiddeck.launcher.ui.WowChat.isWow(AgentGuest.gameProgram)) endGameField()
     }
 
     private fun cancelWowChat() {

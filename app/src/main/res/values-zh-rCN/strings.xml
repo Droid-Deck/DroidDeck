@@ -4286,6 +4286,7 @@
     <string name="wow_chat_voice">语音输入</string>
     <string name="wow_chat_remember">记住此选择</string>
     <string name="wow_chat_ask">每次询问</string>
+    <string name="wow_chat_game">在游戏内输入</string>
     <string name="wow_chat_send">发送</string>
     <string name="wow_chat_listening">正在聆听…</string>
     <string name="wow_chat_voice_unavailable">此设备不支持语音输入。</string>

@@ -4282,6 +4282,7 @@
     <string name="wow_chat_voice">พิมพ์ด้วยเสียง</string>
     <string name="wow_chat_remember">จดจำตัวเลือกนี้</string>
     <string name="wow_chat_ask">ถามทุกครั้ง</string>
+    <string name="wow_chat_game">พิมพ์ในเกม</string>
     <string name="wow_chat_send">ส่ง</string>
     <string name="wow_chat_listening">กำลังฟัง…</string>
     <string name="wow_chat_voice_unavailable">อุปกรณ์นี้ไม่รองรับการพิมพ์ด้วยเสียง</string>
