@@ -132,6 +132,17 @@ class WowChatModeTest {
         assertNull(chat.request)
     }
 
+    @Test fun aLineBreakInTheDraftIsMovedAsASpace() {
+        for ((typed, expected) in listOf("hi\r\nall\n" to "hi all ", "\n" to " ")) {
+            moved.clear()
+            val chat = openTextBox()
+            fieldRead(null)
+            chat.type(typed)
+            chat.choose(SessionPrefs.WOW_CHAT_GAME)
+            assertEquals(listOf(expected to false), moved)
+        }
+    }
+
     @Test fun switchingToTheGameWithNoTextBoxOpenLeavesTheGameFieldAlone() {
         val chat = chat()
         chat.choose(SessionPrefs.WOW_CHAT_GAME)

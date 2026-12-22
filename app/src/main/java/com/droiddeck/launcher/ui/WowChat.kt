@@ -98,7 +98,8 @@ class WowChat(
         val replace = fieldRead
         val reading = readingField
         finish()
-        if (edited) moveDraft(draft, replace) else if (reading) returnField()
+        // The guest types a line break as Enter, which would send the draft.
+        if (edited) moveDraft(draft.replace(LINE_BREAKS, " "), replace) else if (reading) returnField()
     }
 
     fun dismissChoice() {
@@ -186,6 +187,7 @@ class WowChat(
     }
 
     companion object {
+        private val LINE_BREAKS = Regex("[\\r\\n]+")
         private val PROGRAM = Regex("wow[\\w-]*\\.exe", RegexOption.IGNORE_CASE)
 
         fun isWow(program: String?): Boolean = program != null && PROGRAM.matches(program)
