@@ -92,6 +92,13 @@ class PortsTest {
         shadowOf(android.os.Looper.getMainLooper()).idle()
         assertFalse(PortsState.deliveredAny("folder-only", listOf(need), apk))
         assertFalse(PortMatch.holdsGame(target, need) { PortPartial.isTreePartial(PortsState.partial, it) })
+        val unrelated = tmp.newFolder("unrelated")
+        PortsState.markPartial(app, unrelated.path)
+        PortsState.markDelivered(app, key, target.path, wholeFolder = true)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertTrue(PortsState.deliveredAny("folder-only", listOf(need), apk))
+        assertTrue(PortMatch.holdsGame(target, need) { PortPartial.isTreePartial(PortsState.partial, it) })
+        assertTrue(PortsState.isPartial(unrelated.path))
     }
 
     @get:Rule val tmp = TemporaryFolder()

@@ -126,8 +126,8 @@ object PortsState {
     private var marks = 0L
     private val markedAt = mutableMapOf<String, Long>()
 
-    internal fun markDelivered(app: Context, key: String, path: String) {
-        editPartial(app) { PortPartial.finish(it, path, folder = File(path).isDirectory) }
+    internal fun markDelivered(app: Context, key: String, path: String, wholeFolder: Boolean = false) {
+        editPartial(app) { PortPartial.finish(it, path, folder = File(path).isDirectory, clearDescendants = wholeFolder) }
         main.post {
             markedAt[key] = ++marks
             delivered = delivered + (key to path)
@@ -503,7 +503,8 @@ object PortsState {
                         finish(port.id, message, app)
                         throw IllegalStateException(message)
                     }
-                    markDelivered(app, deliveryKey(port.id, need), out.absolutePath)
+                    markDelivered(app, deliveryKey(port.id, need), out.absolutePath,
+                        wholeFolder = need?.wholeFolder == true && shape == PortData.Shape.FOLDER && named.isEmpty())
                     origin?.takeIf { it.exact }?.let { o ->
                         Log.i(TAG, "moved ${o.title} into ${out.path}; uninstalling what is left of it")
                         main.post { o.remove(app) }
