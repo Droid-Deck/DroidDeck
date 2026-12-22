@@ -1269,11 +1269,17 @@ class ExtractTest(FexTestCase):
         self.ran = self.tmp / "dwarfsextract-ran"
         return str(self.write(self.tmp / "dwarfsextract", "#!/bin/sh\ntouch %s\n%s" % (self.ran, body), 0o755))
 
+    PACK = "mkdir %s && cd %s && touch AppRun && tar -c --format=pax .\n"
+
+    def packed(self):
+        folder = self.tmp / "packed"
+        return self.PACK % (folder, folder)
+
     def test_a_dwarfs_image_the_runtime_cannot_unpack_is_read_through_its_open_descriptor(self):
         reader = self.dwarfs(
-            '[ "$1 $3 $4 $5" = "--input --image-offset=64 --output squashfs-root" ] || exit 9\n'
+            '[ "$1 $3 $4" = "--input --image-offset=64 --format=pax" ] || exit 9\n'
             'case $2 in /proc/self/fd/*) ;; *) exit 8 ;; esac\n'
-            'cmp -s "$2" "%s" || exit 7\ntouch squashfs-root/AppRun\n' % self.image)
+            'cmp -s "$2" "%s" || exit 7\n' % self.image + self.packed())
         tool = self.uruntime("echo 'Failed to execute dwarfsextract: EACCES: Permission denied' >&2\nexit 1\n")
         with mock.patch.dict(os.environ, {"DDNATV_ROOT": str(self.tmp / "rootfs")}), \
                 mock.patch.dict(G, {"URUNTIME": tool, "DWARFSEXTRACT": reader}), \
@@ -1286,7 +1292,7 @@ class ExtractTest(FexTestCase):
         self.assertFalse((self.home / ".config/droiddeck/fex-wanted").exists())
 
     def test_a_dwarfs_image_the_runtime_unpacks_never_runs_dwarfsextract(self):
-        reader = self.dwarfs("touch squashfs-root/AppRun\n")
+        reader = self.dwarfs(self.packed())
         tool = self.uruntime("mkdir -p AppDir && touch AppDir/AppRun\n")
         with mock.patch.dict(G, {"URUNTIME": tool, "DWARFSEXTRACT": reader}):
             status, said = self.quiet(FEX["extract"], "image.AppImage")
@@ -1294,7 +1300,7 @@ class ExtractTest(FexTestCase):
         self.assertFalse(self.ran.exists())
 
     def test_a_dwarfsextract_failure_leaves_nothing_unpacked(self):
-        reader = self.dwarfs("mkdir -p squashfs-root/usr\nexit 3\n")
+        reader = self.dwarfs(self.packed() + "exit 3\n")
         tool = self.uruntime("exit 1\n")
         with mock.patch.dict(G, {"URUNTIME": tool, "DWARFSEXTRACT": reader}), \
                 mock.patch("shutil.which", return_value=None):
@@ -1304,13 +1310,35 @@ class ExtractTest(FexTestCase):
         self.assertIn("dwarfsextract could not extract it (status 3)", said)
         self.assertFalse(os.path.lexists("squashfs-root"))
 
+    def test_hard_links_are_made_here_and_not_by_dwarfsextract(self):
+        folder = self.tmp / "packed"
+        reader = self.dwarfs('case "$*" in *--output*) exit 1 ;; esac\n'
+                             "mkdir -p %s/bin && cd %s && echo program > sharun && ln sharun bin/app && ln -s sharun AppRun && "
+                             "tar -c --format=pax .\n" % (folder, folder))
+        with mock.patch.dict(G, {"URUNTIME": self.uruntime("exit 1\n"), "DWARFSEXTRACT": reader}), \
+                mock.patch("os.link", side_effect=shutil.copy2) as link:
+            status, said = self.quiet(FEX["extract"], "image.AppImage")
+        self.assertEqual(status, 0, said)
+        self.assertEqual(link.call_count, 1)
+        for name in ("sharun", "bin/app", "AppRun"):
+            self.assertEqual(Path("squashfs-root", name).read_text(), "program\n")
+
+    def test_what_is_no_archive_is_a_failure(self):
+        reader = self.dwarfs("echo broken\n")
+        with mock.patch.dict(G, {"URUNTIME": self.uruntime("exit 1\n"), "DWARFSEXTRACT": reader}), \
+                mock.patch("shutil.which", return_value=None):
+            status, said = self.quiet(FEX["extract"], "image.AppImage")
+        self.assertEqual(status, 1)
+        self.assertIn("dwarfsextract could not extract it (status 0): ", said)
+        self.assertFalse(os.path.lexists("squashfs-root"))
+
     def with_metadata_slot(self, used=200, padding=b"\0", payload=b"DWARFS\x02\x05payload"):
         slot = bytearray(b"hsqs" + bytes(92) + b"m" * (used - 96)) + padding * (128 * 1024 - used)
         struct.pack_into("<Q", slot, 40, used)
         self.write(self.image, self.runtime_elf() + bytes(slot) + payload, 0o755)
 
     def test_a_dwarfs_image_behind_a_metadata_slot_is_the_one_unpacked(self):
-        reader = self.dwarfs('[ "$3" = --image-offset=%d ] || exit 9\ntouch squashfs-root/AppRun\n' % (64 + 128 * 1024))
+        reader = self.dwarfs('[ "$3" = --image-offset=%d ] || exit 9\n' % (64 + 128 * 1024) + self.packed())
         self.with_metadata_slot()
         with mock.patch.dict(G, {"URUNTIME": self.uruntime("exit 1\n"), "DWARFSEXTRACT": reader}):
             status, said = self.quiet(FEX["extract"], "image.AppImage")
@@ -1324,7 +1352,8 @@ class ExtractTest(FexTestCase):
             status, said, commands = self.seven_zip(self.uruntime("exit 1\n"), {"unsquashfs": "/usr/bin/unsquashfs", "7z": "/usr/bin/7z"})
         self.assertEqual(status, 1)
         self.assertIn("this DwarFS AppImage could not be unpacked", said)
-        self.assertEqual([reader], [c[0] for c in commands])
+        self.assertTrue(self.ran.exists())
+        self.assertEqual([], commands)
         self.assertFalse(os.path.lexists("squashfs-root"))
 
     def test_only_a_whole_metadata_slot_before_a_dwarfs_image_is_skipped(self):

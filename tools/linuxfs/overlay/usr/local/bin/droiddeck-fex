@@ -12,6 +12,7 @@ import stat
 import struct
 import subprocess
 import sys
+import tarfile
 import time
 
 HOME = os.environ.get("HOME") or "/root"
@@ -932,16 +933,32 @@ def dwarfs_image(image):
         return False
 
 
+def unpacked_member(member, folder):
+    if member.ischr() or member.isblk():
+        return None
+    return tarfile.tar_filter(member, folder).replace(uid=None, gid=None, uname=None, gname=None, deep=False)
+
+
 def dwarfs_extract(image):
     clear_extracted()
     os.mkdir("squashfs-root")
+    error = None
     with open(image, "rb") as source:
-        status = subprocess.call([DWARFSEXTRACT, "--input", "/proc/self/fd/%d" % source.fileno(),
-                                  "--image-offset=%d" % image_offset(image), "--output", "squashfs-root",
-                                  "--log-level=error"], stdout=subprocess.DEVNULL, pass_fds=(source.fileno(),))
-    if status == 0 and extracted():
+        # Android refuses the hard links dwarfsextract would make; the hook gives this program copies for them
+        reader = subprocess.Popen([DWARFSEXTRACT, "--input", "/proc/self/fd/%d" % source.fileno(),
+                                   "--image-offset=%d" % image_offset(image), "--format=pax", "--log-level=error"],
+                                  stdout=subprocess.PIPE, pass_fds=(source.fileno(),))
+        with reader:
+            try:
+                with tarfile.open(fileobj=reader.stdout, mode="r|") as files:
+                    files.extractall("squashfs-root", filter=unpacked_member)
+                while reader.stdout.read(1 << 16):
+                    pass
+            except (OSError, tarfile.TarError) as failed:
+                error = failed
+    if reader.returncode == 0 and not error:
         return True
-    say("dwarfsextract could not extract it (status %d)" % status)
+    say("dwarfsextract could not extract it (status %d)%s" % (reader.returncode, ": %s" % error if error else ""))
     clear_extracted()
     return False
 
