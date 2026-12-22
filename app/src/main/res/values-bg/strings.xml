@@ -1396,7 +1396,6 @@
     <string name="redmagic_perf_title">Режим на производителност</string>
     <string name="redmagic_perf_leave">Оставяне на RedMagic</string>
     <string name="redmagic_perf_default">Използване на стандартния (%1$s)</string>
-    <string name="redmagic_perf_selected">%1$s (избран)</string>
     <string name="redmagic_perf_hint">Режимът на производителност на RedMagic, докато работи игра. Връща се, когато сесията приключи. Diablo остава в наслагването на RedMagic.</string>
     <string name="redmagic_perf_unpaired">Изисква сдвояване на безжичното отстраняване на грешки. Дотогава режимът се оставя на RedMagic.</string>
     <string name="redmagic_perf_needs_pairing">Изисква сдвояване</string>

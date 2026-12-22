@@ -1396,7 +1396,6 @@
     <string name="redmagic_perf_title">परफ़ॉर्मेंस मोड</string>
     <string name="redmagic_perf_leave">RedMagic पर छोड़ें</string>
     <string name="redmagic_perf_default">डिफ़ॉल्ट का उपयोग करें (%1$s)</string>
-    <string name="redmagic_perf_selected">%1$s (चुना गया)</string>
     <string name="redmagic_perf_hint">गेम चलने के दौरान RedMagic का परफ़ॉर्मेंस मोड। सेशन खत्म होने पर वापस कर दिया जाता है। Diablo, RedMagic ओवरले में ही रहता है।</string>
     <string name="redmagic_perf_unpaired">इसके लिए वायरलेस डीबगिंग का पेयर होना ज़रूरी है। तब तक मोड RedMagic पर छोड़ा जाता है।</string>
     <string name="redmagic_perf_needs_pairing">पेयरिंग ज़रूरी है</string>

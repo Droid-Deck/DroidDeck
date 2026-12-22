@@ -1389,7 +1389,6 @@
     <string name="redmagic_perf_title">성능 모드</string>
     <string name="redmagic_perf_leave">RedMagic에 맡기기</string>
     <string name="redmagic_perf_default">기본값 사용(%1$s)</string>
-    <string name="redmagic_perf_selected">%1$s(선택됨)</string>
     <string name="redmagic_perf_hint">게임이 실행되는 동안 사용할 RedMagic 성능 모드입니다. 세션이 끝나면 원래대로 돌아갑니다. Diablo는 계속 RedMagic 오버레이에서 설정합니다.</string>
     <string name="redmagic_perf_unpaired">무선 디버깅 페어링이 필요합니다. 그때까지는 모드를 RedMagic에 맡깁니다.</string>
     <string name="redmagic_perf_needs_pairing">페어링 필요</string>

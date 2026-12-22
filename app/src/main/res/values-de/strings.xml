@@ -1388,7 +1388,6 @@
     <string name="redmagic_perf_title">Leistungsmodus</string>
     <string name="redmagic_perf_leave">RedMagic überlassen</string>
     <string name="redmagic_perf_default">Standard verwenden (%1$s)</string>
-    <string name="redmagic_perf_selected">%1$s (ausgewählt)</string>
     <string name="redmagic_perf_hint">Der Leistungsmodus von RedMagic, solange ein Spiel läuft. Wird beim Ende der Sitzung zurückgestellt. Diablo bleibt im RedMagic-Overlay.</string>
     <string name="redmagic_perf_unpaired">Dafür muss „Debugging über WLAN“ gekoppelt sein. Bis dahin bleibt der Modus RedMagic überlassen.</string>
     <string name="redmagic_perf_needs_pairing">Kopplung erforderlich</string>

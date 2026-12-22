@@ -1403,7 +1403,6 @@
     <string name="redmagic_perf_title">Mode de performance</string>
     <string name="redmagic_perf_leave">Laisser faire RedMagic</string>
     <string name="redmagic_perf_default">Utiliser la valeur par défaut (%1$s)</string>
-    <string name="redmagic_perf_selected">%1$s (sélectionné)</string>
     <string name="redmagic_perf_hint">Le mode de performance de RedMagic pendant qu\'un jeu tourne. Il est rétabli à la fin de la session. Diablo reste dans la surcouche RedMagic.</string>
     <string name="redmagic_perf_unpaired">Nécessite que le débogage sans fil soit appairé. D\'ici là, le mode est laissé à RedMagic.</string>
     <string name="redmagic_perf_needs_pairing">Appairage requis</string>

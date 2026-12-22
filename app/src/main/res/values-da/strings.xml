@@ -1396,7 +1396,6 @@
     <string name="redmagic_perf_title">Ydelsestilstand</string>
     <string name="redmagic_perf_leave">Overlad til RedMagic</string>
     <string name="redmagic_perf_default">Brug standarden (%1$s)</string>
-    <string name="redmagic_perf_selected">%1$s (valgt)</string>
     <string name="redmagic_perf_hint">RedMagics ydelsestilstand, mens et spil kører. Sættes tilbage, når sessionen slutter. Diablo forbliver i RedMagic-overlayet.</string>
     <string name="redmagic_perf_unpaired">Kræver, at Trådløs fejlretning er parret. Indtil da overlades tilstanden til RedMagic.</string>
     <string name="redmagic_perf_needs_pairing">Kræver parring</string>

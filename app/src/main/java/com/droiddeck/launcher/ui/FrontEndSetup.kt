@@ -1104,7 +1104,7 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
             }
         }
         if (com.droiddeck.launcher.core.RedmagicPerformance.supported(context)) add { m ->
-            RedmagicPerformanceCard(frameGenProfileKey, s.adbPaired, m) { value, onClick ->
+            RedmagicPerformanceCard(host, frameGenProfileKey, s.adbPaired, m) { value, onClick ->
                 SettingCard(stringResource(R.string.redmagic_perf_title), value, "card:redmagic-perf", Modifier.fillMaxSize(), onClick)
             }
         }

@@ -1430,7 +1430,6 @@
     <string name="redmagic_perf_title">Modo de rendimiento</string>
     <string name="redmagic_perf_leave">Dejarlo a RedMagic</string>
     <string name="redmagic_perf_default">Usar el predeterminado (%1$s)</string>
-    <string name="redmagic_perf_selected">%1$s (seleccionado)</string>
     <string name="redmagic_perf_hint">El modo de rendimiento de RedMagic mientras un juego está en ejecución. Se restablece al terminar la sesión. Diablo se queda en la superposición de RedMagic.</string>
     <string name="redmagic_perf_unpaired">Requiere que la Depuración inalámbrica esté vinculada. Hasta entonces, el modo se deja a RedMagic.</string>
     <string name="redmagic_perf_needs_pairing">Requiere vinculación</string>

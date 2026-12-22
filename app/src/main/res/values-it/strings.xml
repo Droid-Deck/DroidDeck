@@ -1395,7 +1395,6 @@
     <string name="redmagic_perf_title">Modalità prestazioni</string>
     <string name="redmagic_perf_leave">Lascia a RedMagic</string>
     <string name="redmagic_perf_default">Usa il valore predefinito (%1$s)</string>
-    <string name="redmagic_perf_selected">%1$s (selezionato)</string>
     <string name="redmagic_perf_hint">La modalità prestazioni di RedMagic mentre un gioco è in esecuzione. Viene ripristinata al termine della sessione. Diablo resta nell\'overlay di RedMagic.</string>
     <string name="redmagic_perf_unpaired">Richiede che il debug wireless sia accoppiato. Fino ad allora la modalità è lasciata a RedMagic.</string>
     <string name="redmagic_perf_needs_pairing">Richiede l\'accoppiamento</string>

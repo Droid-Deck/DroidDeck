@@ -1396,7 +1396,6 @@
     <string name="redmagic_perf_title">Prestandaläge</string>
     <string name="redmagic_perf_leave">Överlåt till RedMagic</string>
     <string name="redmagic_perf_default">Använd standard (%1$s)</string>
-    <string name="redmagic_perf_selected">%1$s (valt)</string>
     <string name="redmagic_perf_hint">RedMagics prestandaläge medan ett spel körs. Återställs när sessionen avslutas. Diablo finns kvar i RedMagic-överlägget.</string>
     <string name="redmagic_perf_unpaired">Kräver att trådlös felsökning är parkopplad. Tills dess överlåts läget till RedMagic.</string>
     <string name="redmagic_perf_needs_pairing">Kräver parkoppling</string>

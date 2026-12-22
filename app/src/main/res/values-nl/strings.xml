@@ -1396,7 +1396,6 @@
     <string name="redmagic_perf_title">Prestatiemodus</string>
     <string name="redmagic_perf_leave">Aan RedMagic overlaten</string>
     <string name="redmagic_perf_default">Standaard gebruiken (%1$s)</string>
-    <string name="redmagic_perf_selected">%1$s (geselecteerd)</string>
     <string name="redmagic_perf_hint">De prestatiemodus van RedMagic terwijl een game draait. Wordt teruggezet wanneer de sessie eindigt. Diablo blijft in de RedMagic-overlay.</string>
     <string name="redmagic_perf_unpaired">Hiervoor moet draadloze foutopsporing gekoppeld zijn. Tot die tijd wordt de modus aan RedMagic overgelaten.</string>
     <string name="redmagic_perf_needs_pairing">Koppeling vereist</string>

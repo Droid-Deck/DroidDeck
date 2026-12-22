@@ -1403,7 +1403,6 @@
     <string name="redmagic_perf_title">Modo de desempenho</string>
     <string name="redmagic_perf_leave">Deixar com o RedMagic</string>
     <string name="redmagic_perf_default">Usar o padrão (%1$s)</string>
-    <string name="redmagic_perf_selected">%1$s (selecionado)</string>
     <string name="redmagic_perf_hint">O modo de desempenho do RedMagic enquanto um jogo está em execução. É restaurado quando a sessão termina. O Diablo continua na sobreposição do RedMagic.</string>
     <string name="redmagic_perf_unpaired">Requer que a depuração por Wi-Fi esteja pareada. Até lá, o modo fica por conta do RedMagic.</string>
     <string name="redmagic_perf_needs_pairing">Requer pareamento</string>

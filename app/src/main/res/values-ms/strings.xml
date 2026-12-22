@@ -1389,7 +1389,6 @@
     <string name="redmagic_perf_title">Mod prestasi</string>
     <string name="redmagic_perf_leave">Serahkan kepada RedMagic</string>
     <string name="redmagic_perf_default">Guna lalai (%1$s)</string>
-    <string name="redmagic_perf_selected">%1$s (dipilih)</string>
     <string name="redmagic_perf_hint">Mod prestasi RedMagic semasa permainan berjalan. Dikembalikan apabila sesi tamat. Diablo kekal dalam tindanan RedMagic.</string>
     <string name="redmagic_perf_unpaired">Memerlukan Debugging Wayarles digandingkan. Sehingga itu, mod diserahkan kepada RedMagic.</string>
     <string name="redmagic_perf_needs_pairing">Perlu digandingkan</string>
