@@ -1,0 +1,144 @@
+package com.droiddeck.launcher.session
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GuestRefreshTargetTest {
+    private var nowMs = 1_000L
+    private fun target() = GuestRefreshTarget { nowMs }
+
+    @Test
+    fun cadenceDropEchoDoesNotOverwriteGuestRefreshAndRecoversOnRelease() {
+        val t = target()
+        assertTrue(t.update(120, 0))
+        assertEquals(120, t.refresh)
+        assertEquals(0, t.frameRate)
+
+        // ContentCadence temporarily lowers the panel from 120 -> 90 Hz.
+        t.notePanelTarget(cadenceActive = true, selectedHz = 90, baseHz = 120)
+
+        // Gamescope follows the host to 90 Hz and Steam echoes 0 Hz then 90 Hz.
+        assertFalse(t.update(0, 0))
+        assertFalse(t.update(90, 0))
+        assertEquals(120, t.refresh)
+        assertEquals(0, t.frameRate)
+
+        // Cadence clears; panel restores to 120 Hz.
+        t.notePanelTarget(cadenceActive = false, selectedHz = 120, baseHz = 120)
+        nowMs += 400L
+        assertFalse(t.update(0, 0))
+        assertFalse(t.update(120, 0))
+        assertEquals(120, t.refresh)
+        assertEquals(0, t.frameRate)
+    }
+
+    @Test
+    fun unifiedLimiterEchoAtCadenceRateDoesNotClampGuestTarget() {
+        val t = target()
+        assertTrue(t.update(120, 120))
+        t.notePanelTarget(cadenceActive = true, selectedHz = 90, baseHz = 120)
+
+        // Steam echoes 0hz/120fps then 90hz/90fps when the host drops to 90 Hz.
+        assertFalse(t.update(0, 120))
+        assertFalse(t.update(90, 90))
+        assertEquals(120, t.refresh)
+        assertEquals(120, t.frameRate)
+    }
+
+    @Test
+    fun delayedEchoAfterCadenceReleaseIsIgnoredWithinGraceWindowOnly() {
+        val t = target()
+        assertTrue(t.update(165, 0))
+        t.notePanelTarget(cadenceActive = true, selectedHz = 120, baseHz = 165)
+        nowMs += 300L
+        t.notePanelTarget(cadenceActive = false, selectedHz = 165, baseHz = 165)
+
+        // In-flight echo arrives 500 ms after release.
+        nowMs += 500L
+        assertFalse(t.update(0, 0))
+        assertFalse(t.update(120, 0))
+        assertEquals(165, t.refresh)
+
+        // After the grace window expires, an explicit user request for 120 Hz is accepted.
+        nowMs += GuestRefreshTarget.ECHO_GRACE_MS
+        assertTrue(t.update(120, 0))
+        assertEquals(120, t.refresh)
+    }
+
+    @Test
+    fun genuineUserChangeDuringCadenceIsAcceptedImmediately() {
+        val t = target()
+        assertTrue(t.update(120, 0))
+        t.notePanelTarget(cadenceActive = true, selectedHz = 90, baseHz = 120)
+
+        // User opens Steam QAM and picks 60 Hz / 60 fps.
+        assertTrue(t.update(60, 60))
+        assertEquals(60, t.refresh)
+        assertEquals(60, t.frameRate)
+    }
+
+    @Test
+    fun genuineFrameCapAtSameRefreshDuringCadenceIsAcceptedImmediately() {
+        val t = target()
+        assertTrue(t.update(120, 0))
+        t.notePanelTarget(cadenceActive = true, selectedHz = 90, baseHz = 120)
+
+        // User explicitly caps at 45 fps at 90 Hz.
+        assertTrue(t.update(90, 45))
+        assertEquals(90, t.refresh)
+        assertEquals(45, t.frameRate)
+    }
+
+    @Test
+    fun userRaisingSliderBackToPreCadenceRateAfterEchoReleasesCadence() {
+        val t = target()
+        assertTrue(t.update(120, 0))
+        t.notePanelTarget(cadenceActive = true, selectedHz = 90, baseHz = 120)
+
+        // Steam echoes 90 Hz, then user manually moves Steam QAM back up to 120 Hz.
+        assertFalse(t.update(0, 0))
+        assertFalse(t.update(90, 0))
+        assertTrue(t.update(120, 0))
+        assertEquals(120, t.refresh)
+        assertEquals(0, t.frameRate)
+    }
+
+    @Test
+    fun cadenceWithUnchangedPanelRateDoesNotSuppressGuestUpdates() {
+        val t = target()
+        assertTrue(t.update(120, 0))
+        // Steady 60 fps on a 120 Hz panel keeps 120 Hz (selectedHz == baseHz).
+        t.notePanelTarget(cadenceActive = true, selectedHz = 120, baseHz = 120)
+        assertTrue(t.update(90, 0))
+        assertEquals(90, t.refresh)
+    }
+
+    @Test
+    fun switchingBetweenCadenceRatesProtectsBothEchoes() {
+        val t = target()
+        assertTrue(t.update(165, 0))
+        t.notePanelTarget(cadenceActive = true, selectedHz = 144, baseHz = 165)
+        nowMs += 200L
+        t.notePanelTarget(cadenceActive = true, selectedHz = 90, baseHz = 165)
+
+        // Delayed 144 Hz echo and current 90 Hz echo are both ignored.
+        nowMs += 300L
+        assertFalse(t.update(144, 0))
+        assertFalse(t.update(90, 0))
+        assertEquals(165, t.refresh)
+    }
+
+    @Test
+    fun disconnectResetClearsUnifiedLimiterTarget() {
+        val t = target()
+        assertTrue(t.update(120, 120))
+        t.notePanelTarget(cadenceActive = true, selectedHz = 90, baseHz = 120)
+
+        // Gamescope teardown sends (0, 0), which does not match frameRate=120 or cadenceHz=90.
+        assertTrue(t.update(0, 0))
+        assertEquals(0, t.refresh)
+        assertEquals(0, t.frameRate)
+    }
+}
