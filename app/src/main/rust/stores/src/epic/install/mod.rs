@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde_json::{json, Value};
 
 use super::build_info::{self, BuildInfo};
+use super::launch;
 use super::locale;
 use super::manifest::{self, Manifest};
 use super::net;
@@ -85,6 +86,7 @@ impl Request {
 pub struct Finished {
     pub build_version: String,
     pub launch_exe: String,
+    pub launch_args: Vec<String>,
     pub prereq_name: String,
     pub prereq_path: String,
     pub prereq_read: bool,
@@ -99,6 +101,7 @@ impl Finished {
         json!({
             "buildVersion": self.build_version,
             "launchExe": self.launch_exe,
+            "args": self.launch_args,
             "prereqName": self.prereq_name,
             "prereqPath": self.prereq_path,
             "prereqRead": self.prereq_read,
@@ -327,6 +330,7 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
     let mut finished = Finished {
         build_version: manifest.build_version.clone(),
         launch_exe: manifest.launch_exe.clone(),
+        launch_args: launch::split_command(&manifest.launch_command),
         prereq_name: manifest.prereq_name.clone(),
         prereq_path: manifest.prereq_path.clone(),
         prereq_read: manifest.prereq_read,

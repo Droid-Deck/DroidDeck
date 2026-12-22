@@ -188,6 +188,9 @@ Steam client and not the game. The resume watcher's `GAMESCOPE_RESTORE_FOCUS_WIN
 game's display, and only while the game still has the focus: on `:0` it restores Steam's own window,
 which takes the focus off a menu Steam has open.
 
+Steam's desktop interface runs on one server. gamescope starts without `-e` there and keeps the focus on Steam's
+display, so a game on the second server ran hidden behind the Steam window.
+
 Clipboard: gamescope copies a selection made on any of its Xwayland servers to all of them
 (`gamescope_set_selection`), so the Android text `droiddeck-clipboard` puts on `:0` reaches games
 on `:1` without changes here.

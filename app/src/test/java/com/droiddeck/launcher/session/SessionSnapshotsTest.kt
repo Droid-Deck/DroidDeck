@@ -275,4 +275,14 @@ class SessionSnapshotsTest {
         assertTrue(SessionSnapshots.retried(dumpFailed, refused)!!.final)
         assertNull(SessionSnapshots.retried(dumpFailed, null))
     }
+
+    @Test fun aSnapshotKeepsTheKeyboardLayoutItWasSavedWith() {
+        for (layout in listOf("{\"symbols\":\"x\"}", null)) {
+            val staged = SessionSnapshots.beginSave(base, "fA")
+            dumped("fA")
+            assertNull(SessionSnapshots.place(base, staged, "fA", System.currentTimeMillis(), 1, "42", null, File(base, "fA.input"), keyboardLayout = layout))
+            SessionSnapshots.endSave(base, "fA")
+            assertEquals(layout, SessionSnapshots.saved(app, "fA")?.keyboardLayout)
+        }
+    }
 }
