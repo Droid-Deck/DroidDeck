@@ -141,6 +141,11 @@ object PowerManager {
         targetListener = listener
     }
 
+    /** Leaves a listener set since then alone: a relaunched session sets its own before the old one is destroyed. */
+    fun clearTargetListener(listener: (Int) -> Unit) {
+        if (targetListener === listener) targetListener = {}
+    }
+
     /** The game with focus inside a Steam session, as the session screen sees it; null on the Steam menu. */
     fun setSteamGame(id: String?) {
         steamGame = id
