@@ -645,7 +645,7 @@
     <string name="perf_client_ui">واجهة العميل</string>
     <string name="perf_steam_ui">واجهة Steam</string>
     <string name="perf_steam_ui_lite">واجهة Steam أخف</string>
-    <string name="perf_steam_ui_lite_hint">يعطّل التمويه والرسوم المتحركة الزخرفية الطويلة في Steam عندما تُركّب الواجهة برمجيًا، لتخفيف الحمل على Big Picture. يفعّل الخيار التلقائي ذلك فقط عند التأكد من التركيب البرمجي، ويبقى متوقفًا عند استخدام تركيب GPU. يُطبَّق عند تشغيل Steam.</string>
+    <string name="perf_steam_ui_lite_hint">undefined</string>
     <string name="perf_steam_download_pause">إيقاف التنزيلات مؤقتًا أثناء استخدام أزرار التحكم</string>
     <string name="perf_steam_download_pause_hint">تتوقف تنزيلات Steam مؤقتًا عند الضغط على زر وتستأنف بعد 30 ثانية من آخر ضغطة، كي يبقى Big Picture سريع الاستجابة. لا يحدث ذلك وصفحة التنزيلات مفتوحة. الخيار تلقائي يفعل ذلك حين يرسم Steam دون وحدة الرسوميات. يُطبَّق عند تشغيل Steam.</string>
     <string name="perf_glthread">GL متعدد مؤشرات الترابط</string>
