@@ -69,7 +69,8 @@ object GameStorage {
         return options.firstOrNull { option ->
             val path = File(option.path)
             val host = SteamLibraries.canonical(path)
-            libraries.none { SteamLibraries.overlaps(it, host) } || SteamLibraries.gameCount(path) > 0
+            libraries.none { SteamLibraries.overlaps(it, host) } ||
+                listOf(path, File(path, X64_CARD_DIR)).any { SteamLibraries.gameCount(it) > 0 }
         }
     }
 
