@@ -249,15 +249,7 @@ class SessionService : Service() {
             }
             ACTION_STOP -> {
                 Log.i(TAG, "stop requested from the notification")
-                if (waitingStart != null) {
-                    dropWaitingStart()
-                    // for its screen, which closes
-                    SessionState.stopRequested = true
-                    SessionEvents.transition(SessionPhase.IDLE, "session.cancelled")
-                    stopSelf()
-                    return START_NOT_STICKY
-                }
-                stopSession(0)
+                if (!cancelWaitingStart()) stopSession(0)
                 return START_NOT_STICKY
             }
             ACTION_CANCEL_THAW -> {
@@ -3116,7 +3108,7 @@ class SessionService : Service() {
             return
         }
         Log.i(TAG, "task removed - ending the session")
-        stopSession(0)
+        if (!cancelWaitingStart()) stopSession(0)
         super.onTaskRemoved(rootIntent)
     }
 
@@ -3129,6 +3121,16 @@ class SessionService : Service() {
     private fun dropWaitingStart(supersededBy: Intent? = null) {
         waitingStart?.userAppLaunch?.takeIf { it != userAppLaunch(supersededBy) }?.let { FrontEndActivity.SavedUserAppLaunches.finish(this, it) }
         waitingStart = null
+    }
+
+    private fun cancelWaitingStart(): Boolean {
+        if (waitingStart == null) return false
+        dropWaitingStart()
+        // for its screen, which closes
+        SessionState.stopRequested = true
+        SessionEvents.transition(SessionPhase.IDLE, "session.cancelled")
+        stopSelf()
+        return true
     }
 
     private fun startAfterMaintenance(intent: Intent?, flags: Int, startId: Int) {

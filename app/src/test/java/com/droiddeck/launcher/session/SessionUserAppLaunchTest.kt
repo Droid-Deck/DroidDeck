@@ -82,6 +82,14 @@ class SessionUserAppLaunchTest {
         assertTrue(shadowOf(service).isStoppedBySelf)
     }
 
+    @Test fun aStartThatWaitsGoesWithItsTask() {
+        val service = startDuringMaintenance { it.onTaskRemoved(null) }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(SessionState.running)
+        assertFalse(saved())
+        assertTrue(shadowOf(service).isStoppedBySelf)
+    }
+
     @Test fun theLastOfTwoStartsDuringMaintenanceFollowsIt() {
         FrontEndActivity.SavedUserAppLaunches.put(context, "two")
         startDuringMaintenance {

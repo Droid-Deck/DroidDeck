@@ -347,6 +347,37 @@ class AppImageManagerTest {
         assertEquals("new", File(dir, "app/AppRun").readText())
     }
 
+    @Test fun anAppFromBeforeVersionsIsThereAllTheWhileItBecomesOne() {
+        File(dir, "app").mkdirs()
+        File(dir, "app/AppRun").writeText("old")
+        Files.createSymbolicLink(File(dir, "app-left").toPath(), java.nio.file.Paths.get("app-left"))
+        val work = File(dir, ".import-1")
+        File(work, "app").mkdirs()
+        File(work, "app/AppRun").writeText("new")
+        File(work, "image.AppImage").writeText("new")
+        val exchange = FileExchange.exchange
+        var exchanged = 0
+        try {
+            FileExchange.exchange = { a, b ->
+                assertEquals("old", File(dir, "app/AppRun").readText())
+                val done = ProcessBuilder("python3", "-c", "import ctypes, sys, os\n" +
+                    "sys.exit(ctypes.CDLL(None).renameat2(-100, os.fsencode(sys.argv[1]), -100, os.fsencode(sys.argv[2]), 2) != 0)",
+                    a.path, b.path).start().waitFor() == 0
+                assertTrue(done && Files.isSymbolicLink(a.toPath()))
+                assertEquals("old", File(dir, "app/AppRun").readText())
+                exchanged++
+                done
+            }
+            assertTrue(AppImageManager.putInPlace(work, dir))
+        } finally {
+            FileExchange.exchange = exchange
+        }
+        assertEquals(1, exchanged)
+        assertEquals("new", File(dir, "app/AppRun").readText())
+        assertEquals(2, versions(dir).size)
+        assertTrue(versions(dir).all { File(dir, "$it/AppRun").isFile })
+    }
+
     @Test fun aCopiedFolderIsNotAnsweredWithAnAppImage() = inRuntime { context ->
         val path = "/root/Tool.AppImage"
         val file = File(dir, "Tool.AppImage").apply { writeText("old") }

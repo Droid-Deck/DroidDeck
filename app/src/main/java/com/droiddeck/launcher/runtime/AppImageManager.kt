@@ -237,6 +237,16 @@ object AppImageManager {
     private fun convert(dir: File) {
         if (!isUnversioned(dir)) return
         val version = File(dir, "app-${UUID.randomUUID()}")
+        // what a conversion that was stopped left
+        dir.listFiles { f -> VERSION.matches(f.name) && linkOf(f) == f.name }?.forEach { it.delete() }
+        // in one step where Android has it: an earlier DroidDeck starts app/AppRun, and completes nothing
+        try {
+            java.nio.file.Files.createSymbolicLink(version.toPath(), java.nio.file.Paths.get(version.name))
+            if (FileExchange.exchange(File(dir, "app"), version) || !isUnversioned(dir)) return
+            version.delete()
+        } catch (e: java.io.IOException) {
+            Log.w(TAG, "$version for the app in $dir", e)
+        }
         val link = newLink(dir, version.name) ?: return
         if (File(dir, "app").renameTo(version)) link.renameTo(File(dir, "app"))
     }

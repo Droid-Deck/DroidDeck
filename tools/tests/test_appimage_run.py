@@ -132,6 +132,31 @@ class AppImageRunTest(unittest.TestCase):
         self.assertEqual("before\n", self.out.read_text())
         self.assertEqual("app-1", os.readlink(self.dir / "app"))
 
+    def test_an_app_from_before_versions_is_there_all_the_while_it_becomes_one(self):
+        (self.dir / "app-left").symlink_to("app-left")
+        moves = self.tmp / "path"
+        moves.mkdir()
+        # every move is one that may be the last: "app" is there before and after it
+        for name in ("mv", "python3"):
+            (moves / name).write_text(f'#!/bin/bash\n[ "$1" != - ] || exec {shutil.which(name)} "$@"\n{shutil.which(name)} "$@"; code=$?\n'
+                                      f'[ -x "{self.dir}/app/AppRun" ] || echo "{name} $*" >> "{self.tmp}/gone"\nexit $code\n')
+            (moves / name).chmod(0o755)
+        self.refresh("exit 1\n", PATH=f"{moves}:{os.environ['PATH']}")
+        self.assertFalse((self.tmp / "gone").exists())
+        version = os.readlink(self.dir / "app")
+        self.assertEqual([version], [path.name for path in self.dir.glob("app-*")])
+        self.assertTrue((self.dir / version / "AppRun").is_file())
+
+    def test_an_app_from_before_versions_becomes_one_where_names_cannot_be_exchanged(self):
+        path = self.tmp / "path"
+        path.mkdir()
+        (path / "python3").write_text("#!/bin/sh\nexit 1\n")
+        (path / "python3").chmod(0o755)
+        self.refresh("exit 1\n", PATH=f"{path}:{os.environ['PATH']}")
+        version = os.readlink(self.dir / "app")
+        self.assertEqual([version], [path.name for path in self.dir.glob("app-*")])
+        self.assertTrue((self.dir / version / "AppRun").is_file())
+
     def begin(self, *args):
         env = dict(os.environ, HOME=str(self.tmp / "home"), DBUS_SESSION_BUS_ADDRESS="unix:path=/dev/null")
         started = subprocess.Popen(["bash", str(args[0]) if args else str(RUN), str(self.dir)], env=env,

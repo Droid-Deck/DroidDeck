@@ -26,13 +26,25 @@ export ARGV0=$(cat name 2>/dev/null || basename "$dir")
 image_state() { TZ=UTC0 stat -Lc '%s %y %i' -- "$1" 2>/dev/null; }
 # Has "app" lead to version $1, in one step
 switch_to() { rm -f .app.new && ln -s -- "$1" .app.new && mv -T -- .app.new app; }
+# Makes version $1 of the folder "app" in one step, where the kernel has it: an earlier DroidDeck starts app/AppRun, and
+# completes nothing
+exchange() {
+  local link
+  for link in app-*; do [ "$(readlink -- "$link")" != "$link" ] || rm -f -- "$link"; done
+  ln -s -- "$1" "$1" || return
+  python3 -c 'import ctypes, sys
+sys.exit(ctypes.CDLL(None).renameat2(-100, b"app", -100, sys.argv[1].encode(), 2) != 0)' "$1" 2>/dev/null && return
+  [ ! -L "$1" ] || rm -f -- "$1"
+  return 1
+}
 in_use=
 if [ ! -L app ] && [ -d app ] && [ -f image.AppImage ] && ! (exec 8<app && flock -n 8); then
   in_use=1
 elif [ ! -L app ] && [ -d app ] && [ -f image.AppImage ]; then
   # from before versions had folders of their own; one without an image is never unpacked again here
   version=$(mktemp -u app-XXXXXXXXXX)
-  rm -f .app.new && ln -s -- "$version" .app.new && mv -T -- app "$version" && mv -T -- .app.new app
+  exchange "$version" ||
+    { rm -f .app.new && ln -s -- "$version" .app.new && mv -T -- app "$version" && mv -T -- .app.new app; }
 fi
 # stopped between the two moves above
 if [ ! -L app ] && [ ! -e app ] && [ -d .app.new/ ]; then mv -T -- .app.new app; fi
