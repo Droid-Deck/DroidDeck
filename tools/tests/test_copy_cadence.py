@@ -122,10 +122,9 @@ int main(void) {
 #include <stddef.h>
 #include <stdint.h>
 struct copy_cadence { int steady; };
-static int64_t clock_ns, took;
-static int64_t now_ns(void) { return clock_ns; }
+static int64_t took;
 static int measured, dropped;
-static int sc_layer_copied(void) { return !dropped; }
+static int64_t sc_layer_copy_ns(void) { return dropped ? -1 : 7; }
 static void ahb_swapchain_copied(int64_t took_ns) { measured++; took = took_ns; }
 struct surface { struct copy_cadence copy_cadence; };
 struct vkp_draw;
@@ -137,7 +136,7 @@ static struct { struct vkp_draw *d; int n; } dl;
 #define vkp_render_hdr(...) vkp_render(__VA_ARGS__)
 #define VKP_FIFO_DECLINED 1
 #define sc_layer_present_pass(...) (-1)
-#define sc_layer_present(...) (child++, clock_ns += 7, child_result)
+#define sc_layer_present(...) (child++, child_result)
 #define vkp_render(...) (attempted++, fifo_copy ? 0 : result)
 #define vkp_try_fifo_copy(...) (assert(fifo_copy), attempted++, result)
 #define sc_layer_hide() do { assert(attempted == 1 + child); hidden++; } while (0)
