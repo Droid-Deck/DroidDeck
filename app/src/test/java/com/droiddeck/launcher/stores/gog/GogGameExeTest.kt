@@ -473,6 +473,24 @@ class GogGameExeTest {
     }
 
     @Test
+    fun aRecordChangedSinceItWasReadIsLeftAlone() {
+        withFolder { root ->
+            root.exe("RIVA.EXE", 65536)
+            root.exe("dosbox/DOSBOX.EXE", 4096)
+            File(root, "goggame-1207658797.info").writeText(dosboxManifest)
+            StoreGameSidecar(Store.GOG, "1207658797", "Realms of Arkania 3", "RIVA.EXE", installVersion = "1").write(root)
+            val read = StoreGameSidecar.read(root)!!
+            for (newer in listOf(read.copy(installVersion = "2"), read.copy(state = StoreGameSidecar.STATE_UPDATING, installVersion = ""))) {
+                newer.write(root)
+                val before = StoreGameSidecar.file(root).readText()
+                assertTrue(StoreLaunch.adopt(root, read) === read)
+                assertEquals(before, StoreGameSidecar.file(root).readText())
+                assertFalse(File(root, StoreLaunch.LAUNCHER).exists())
+            }
+        }
+    }
+
+    @Test
     fun aFreshInstallIsMarkedReadOnlyWhenItsManifestReads() {
         withFolder { root ->
             val manifest = File(root, "goggame-1207658797.info")
