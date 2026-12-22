@@ -820,4 +820,20 @@ class ProtonExtrasTest {
         assertEquals("a finished download still installs while GitHub refuses", fresh.tag, ProtonExtras.missing(context, own) { false })
         assertNull(ProtonExtras.newestAsset(context, tool("ge")) { null })
     }
+
+    @Test
+    fun aRememberedBuildIsDroppedWhenALaterAnswerContradictsIt() {
+        val context = RuntimeEnvironment.getApplication()
+        val digest = "sha256:" + "a".repeat(64)
+        val own = tool("droiddeck")
+        fun build(n: Int) = JSONArray().put(release("DroidDeck-Proton-11-$n", asset("DroidDeck-Proton-11-$n-aarch64.tar.gz", digest)))
+
+        ProtonExtras.newestAsset(context, own) { build(8) }
+        ProtonExtras.settleLatest(context, own, "DroidDeck-Proton-11-9")
+        assertNull("a newer build is already known", ProtonExtras.newestAsset(context, own) { null })
+        assertEquals("DroidDeck-Proton-11-9", ProtonExtras.newestAsset(context, own) { build(9) }!!.tag)
+        assertEquals("DroidDeck-Proton-11-9", ProtonExtras.newestAsset(context, own) { null }!!.tag)
+        assertNull(ProtonExtras.newestAsset(context, own) { JSONArray() })
+        assertNull("GitHub answered that there is no build", ProtonExtras.newestAsset(context, own) { null })
+    }
 }

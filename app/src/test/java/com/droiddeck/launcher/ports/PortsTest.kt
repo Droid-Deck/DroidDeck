@@ -32,6 +32,27 @@ import java.util.zip.ZipFile
 class PortsTest {
     @get:Rule val tmp = TemporaryFolder()
 
+    @Test fun cancellingAFailedDownloadDeletesWhatItKept() {
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app.packageManager).setCanRequestPackageInstalls(true)
+        val sha256 = "a".repeat(64)
+        val apk = PortCatalog.Apk("a/b", null, "http://127.0.0.1:1/kept.apk", "kept.apk", 4_000_000L, sha256, "1", "", null, emptySet())
+        val port = PortCatalog.Port("kept-port", "Kept", "Kept", emptyList(), "pc", "port", "", null, emptyList(), listOf(apk), emptyList(),
+            emptyList(), 24, false, emptySet(), emptyList(), 0L, "", "")
+        val key = DownloadEntry(Store.STEAM, PortsState.jobId(port.id, PortsState.JobKind.APK), "").key
+        val kept = File(app.cacheDir, "port-downloads/%08x".format(port.id.hashCode()))
+        val part = File(kept, "$sha256-part").apply { parentFile?.mkdirs(); writeText("saved") }
+        fun until(what: String, check: () -> Boolean) {
+            val end = System.nanoTime() + 20_000_000_000L
+            while (!check()) { assertTrue("$what: ${DownloadQueue.entry(key)}", System.nanoTime() < end); Thread.sleep(20) }
+        }
+        PortsState.installApk(app, port, apk)
+        until("fails") { DownloadQueue.entry(key)?.state == DownloadState.FAILED }
+        assertTrue("a failed download is kept for the next try", part.isFile)
+        DownloadQueue.cancel(app, key)
+        until("deleted") { !kept.exists() }
+    }
+
     private val recompa = """
     {"schema_version":1,"ports":[
       {"id":"sonic-cd","name":"Sonic CD RSDKv3","game":"Sonic CD","original_platform":"pc","type":"decomp",

@@ -144,7 +144,7 @@ object ProtonExtras {
     internal fun missing(context: Context, tool: Tool, antiCheat: () -> Boolean): String? = when {
         declined(context, tool.id) || installedAll(context, tool).isNotEmpty() -> null
         tool.id == OWN || tool.id == ANTICHEAT && (queued(context, tool) || antiCheat()) ->
-            cachedLatest(context, tool) ?: remembered(readJson(assetsFile(context)), tool)?.tag
+            cachedLatest(context, tool) ?: lastKnown(context, tool)?.tag
         else -> null
     }
 
@@ -196,11 +196,12 @@ object ProtonExtras {
         synchronized(checkLock) {
             val cache = readJson(file)
             for ((tool, array) in fetched) {
-                if (cache.optJSONObject(tool.id).toString() == seen[tool.id]) updateLatest(cache, tool, array, now)
+                if (array == null || cache.optJSONObject(tool.id).toString() != seen[tool.id]) continue
+                updateLatest(cache, tool, array, now)
+                remember(context, tool, pickAsset(tool, array))
             }
             runCatching { file.writeText(cache.toString()) }
         }
-        for ((tool, array) in fetched) if (array != null) newestAsset(context, tool) { array }
         return true
     }
 
@@ -462,17 +463,27 @@ object ProtonExtras {
 
     /** The newest build, or the last one GitHub named when it does not answer, as when its hourly request limit is used up. */
     internal fun newestAsset(context: Context, tool: Tool, fetch: () -> JSONArray? = { releases(tool) }): Asset? {
-        val array = fetch() ?: return remembered(readJson(assetsFile(context)), tool)
-        val asset = pickAsset(tool, array) ?: return null
-        synchronized(this) {
-            runCatching { assetsFile(context).writeText(remember(readJson(assetsFile(context)), tool, asset).toString()) }
-        }
-        return asset
+        val array = fetch() ?: return lastKnown(context, tool)
+        return pickAsset(tool, array).also { remember(context, tool, it) }
     }
 
-    private fun remember(cache: JSONObject, tool: Tool, asset: Asset): JSONObject = cache.put(tool.id, JSONObject()
-        .put("tag", asset.tag).put("name", asset.name).put("url", asset.url).put("sha512", asset.sha512)
-        .put("size", asset.size).put("sha256", asset.sha256).put("release", asset.releaseName))
+    /** Never a build older than the one the last check settled on. */
+    private fun lastKnown(context: Context, tool: Tool): Asset? = synchronized(checkLock) {
+        val latest = cachedLatest(context, tool)
+        remembered(readJson(assetsFile(context)), tool)?.takeIf { latest == null || compareVersions(it.tag, latest) >= 0 }
+    }
+
+    private fun remember(context: Context, tool: Tool, asset: Asset?) {
+        synchronized(checkLock) {
+            val cache = readJson(assetsFile(context))
+            if (asset == null) cache.remove(tool.id)
+            else cache.put(tool.id, JSONObject()
+                .put("tag", asset.tag).put("name", asset.name).put("url", asset.url).put("sha512", asset.sha512)
+                .put("size", asset.size).put("sha256", asset.sha256).put("release", asset.releaseName))
+            runCatching { com.droiddeck.launcher.runtime.LinuxNetworkLinkComponent.replace(assetsFile(context), cache.toString()) }
+                .onFailure { Log.w(TAG, "remember ${tool.id}", it) }
+        }
+    }
 
     private fun remembered(cache: JSONObject, tool: Tool): Asset? = cache.optJSONObject(tool.id)?.let { a ->
         fun text(key: String) = a.optString(key).ifEmpty { null }

@@ -4324,7 +4324,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     private fun autoUpdateRuntime(again: Boolean = false) {
         val release = available?.takeIf { catalogFresh } ?: return
-        val allowed = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) || again && com.droiddeck.launcher.session.Onboarding.holding()
+        val allowed = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) || again && com.droiddeck.launcher.runtime.RuntimeInstallService.inForeground()
         if (!allowed || runtimeChangesBlocked() || removalPending) return
         if (com.droiddeck.launcher.session.SessionSnapshots.any(this)) return
         if (installed != null) com.droiddeck.launcher.runtime.RuntimeAutoUpdate.seed(this)

@@ -17,6 +17,7 @@ internal object ResumeRetry {
         var failures = 0
         var most = saved()
         while (true) {
+            if (cancelled()) return
             try {
                 return attempt()
             } catch (e: IOException) {

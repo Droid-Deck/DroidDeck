@@ -83,11 +83,17 @@ public final class Downloader {
             new ThreadPoolExecutor.AbortPolicy());
 
     private static final ThreadLocal<String> LAST_FAILURE = new ThreadLocal<>();
+    private static final ThreadLocal<Boolean> LAST_REJECTED = new ThreadLocal<>();
 
     private Downloader() {}
 
     public static String lastFailure() {
         return LAST_FAILURE.get();
+    }
+
+    /** Whether this thread's last download arrived but failed its checksum, with nothing left to resume. */
+    public static boolean lastRejected() {
+        return Boolean.TRUE.equals(LAST_REJECTED.get());
     }
 
     private static void failed(String url, String reason) {
@@ -210,12 +216,15 @@ public final class Downloader {
         List<String> sources = sources(url, expectedSha256);
         long[] waits = recoveryWaitsMs;
         int waited = 0;
+        LAST_REJECTED.remove();
+        MonotonicProgress reporter = new MonotonicProgress(progress, cancelled);
         while (true) {
             long before = resume ? completedBytes(destination, expectedSha256) : 0L;
-            Transfer result = transfer(url, sources, destination, resume, expectedSha256, cancelled, progress);
+            Transfer result = transfer(url, sources, destination, resume, expectedSha256, cancelled, reporter);
             if (result != Transfer.FAILED || !resume) return result == Transfer.DONE;
             long kept = completedBytes(destination, expectedSha256);
             if (kept > before) waited = 0;
+            if (kept > 0L) LAST_REJECTED.remove();
             // Without kept bytes there is nothing to protect, so the caller hears about the failure at once.
             if (kept <= 0L || waited >= waits.length || !resumeFile(destination).isFile()) return false;
             Log.i(TAG, "waiting " + waits[waited] + " ms to resume " + url + " from " + kept);
@@ -235,7 +244,8 @@ public final class Downloader {
     static boolean downloadCandidates(String original, List<String> sources, File destination, boolean resume,
                                       String expectedSha256, java.util.function.BooleanSupplier cancelled,
                                       java.util.function.Consumer<Float> progress) {
-        return transfer(original, sources, destination, resume, expectedSha256, cancelled, progress) == Transfer.DONE;
+        return transfer(original, sources, destination, resume, expectedSha256, cancelled,
+                new MonotonicProgress(progress, cancelled)) == Transfer.DONE;
     }
 
     private enum Transfer { DONE, FAILED, STOPPED }
@@ -247,16 +257,16 @@ public final class Downloader {
 
     private static Transfer transfer(String original, List<String> sources, File destination, boolean resume,
                                      String expectedSha256, java.util.function.BooleanSupplier cancelled,
-                                     java.util.function.Consumer<Float> progress) {
+                                     MonotonicProgress progressReporter) {
         ACTIVE_DOWNLOADS.incrementAndGet();
         try {
             if (resume && finishedEarlier(destination, expectedSha256)) {
+                if (isCancelled(cancelled)) return Transfer.STOPPED;
                 LAST_FAILURE.remove();
-                new MonotonicProgress(progress, cancelled).complete();
+                progressReporter.complete();
                 return Transfer.DONE;
             }
             Identity identity = loadIdentity(destination, resume, expectedSha256);
-            MonotonicProgress progressReporter = new MonotonicProgress(progress, cancelled);
             LAST_FAILURE.remove();
             boolean hadCrawl = false;
             for (int pass = 0; pass < 2; pass++) {
@@ -292,6 +302,7 @@ public final class Downloader {
                                 if (!expectedSha256.equalsIgnoreCase(actualSha256)) {
                                     Log.w(TAG, "checksum mismatch from " + source + "; trying another source");
                                     failed(source, "checksum mismatch");
+                                    LAST_REJECTED.set(true);
                                     if (!discardPartial(destination, identity)) return Transfer.STOPPED;
                                     break;
                                 }

@@ -67,7 +67,7 @@ object SteamClientPrefetch {
     }
 
     /** The guest asks Android to look up hosts, through a service that otherwise only a session starts. */
-    internal fun connect(context: Context, root: File) = LinuxNetworkLinkComponent(context, root).publish()
+    internal fun connect(context: Context, root: File) = LinuxNetworkLinkComponent(context, root).publish(details = false)
 
     private fun run(context: Context, label: (Int) -> String): String? {
         if (isCancelled()) return CANCELLED

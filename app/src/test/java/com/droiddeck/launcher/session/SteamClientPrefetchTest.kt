@@ -1,7 +1,9 @@
 package com.droiddeck.launcher.session
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -19,6 +21,8 @@ class SteamClientPrefetchTest {
         val root = folder.newFolder("root").apply { resolve("etc").mkdirs() }
         SteamClientPrefetch.connect(RuntimeEnvironment.getApplication(), root)
         assertEquals(com.droiddeck.launcher.runtime.LinuxNetworkLinkComponent.GUEST_RESOLVER, root.resolve("etc/resolv.conf").readText())
+        assertTrue(root.resolve("etc/droiddeck-net").isFile)
+        assertFalse("nearby networks are for sessions only", root.resolve("etc/droiddeck-network.json").exists())
     }
 
     @Test fun readsPercentAndTotalFromTheInstallersStepLine() {

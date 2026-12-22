@@ -38,17 +38,22 @@ class RuntimeInstallService : Service() {
         super.onDestroy()
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        synchronized(lock) { latestStart = startId }
+    /** One step under the lock: work that ends meanwhile must not stop the service with this start's id. */
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = synchronized(lock) { begin(intent, startId) }
+
+    private fun begin(intent: Intent?, startId: Int): Int {
+        latestStart = startId
         if (intent?.action == ACTION_PACKAGE) return holdPackage(startId)
         val removal = intent?.action == ACTION_REMOVE
         val release = intent?.let(::releaseFrom)
         val foreground = enterForeground(notification(getString(if (LinuxRuntimeInstaller.isMaintaining()) R.string.desktop_removing else if (removal) R.string.rtinst_removing else R.string.user_apps_starting), -1))
         if (release == null && !removal) {
-            stopSelf(startId)
+            if (works == 0) stopSelf(startId)
             return START_NOT_STICKY
         }
         run(foreground, release)
+        // Setup whose own start was refused in the background is covered from here on.
+        if (foreground && packageHolds.get() > 0) hold()
         return START_NOT_STICKY
     }
 
@@ -113,10 +118,10 @@ class RuntimeInstallService : Service() {
 
     private fun holdPackage(startId: Int): Int {
         if (!enterForeground(notification(packageStage, packagePercent, packageTitle))) {
-            stopSelf(startId)
+            if (works == 0) stopSelf(startId)
             return START_NOT_STICKY
         }
-        synchronized(lock) { hold() }
+        hold()
         return START_NOT_STICKY
     }
 
@@ -203,8 +208,15 @@ class RuntimeInstallService : Service() {
                 .putExtra(EXTRA_URL, release.url)
                 .putExtra(EXTRA_SHA256, release.sha256)
                 .putExtra(EXTRA_SIZE, release.size)
-            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
+            try {
+                if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
+            } catch (e: IllegalStateException) {
+                android.util.Log.w("RuntimeInstallService", "runtime install runs without a foreground service: $e")
+            }
         }
+
+        /** Whether the service runs in the foreground, so more work can join it while the app is in the background. */
+        fun inForeground(): Boolean = instance?.inForeground == true
 
         fun keepRemovalAlive(context: Context) {
             val intent = Intent(context, RuntimeInstallService::class.java).setAction(ACTION_REMOVE)

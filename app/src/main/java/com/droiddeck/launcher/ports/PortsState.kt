@@ -368,8 +368,12 @@ object PortsState {
             object : DownloadQueue.DownloadJob {
                 private val stop = AtomicBoolean(false)
                 private val discard = AtomicBoolean(false)
+                private var running = false
+                // With a known checksum the partial file outlives this attempt, so the next one continues it.
+                private val kept = apk.sha256?.takeIf { it.isNotEmpty() }?.let { sha -> File(File(app.cacheDir, "port-downloads/%08x".format(port.id.hashCode())), sha) }
 
                 override fun run(handle: DownloadQueue.JobHandle): String? {
+                    synchronized(this) { running = true }
                     // A retried row keeps the last attempt's flags: this attempt may be paused until it submits.
                     handle.interruptible(true)
                     handle.stage(DownloadStage.DOWNLOAD)
@@ -381,8 +385,6 @@ object PortsState {
                             ?.forEach { it.deleteRecursively() }
                         File(root, "apk-%08x-%d".format(port.id.hashCode(), System.nanoTime())).apply { mkdirs(); stagingDirs += name }
                     }
-                    // With a known checksum the partial file outlives this attempt, so the next one continues it.
-                    val kept = apk.sha256?.takeIf { it.isNotEmpty() }?.let { sha -> File(File(app.cacheDir, "port-downloads/%08x".format(port.id.hashCode())), sha) }
                     var downloaded = false
                     try {
                         kept?.parentFile?.apply { mkdirs(); listFiles()?.filterNot { it.name.startsWith(kept.name) }?.forEach { it.delete() } }
@@ -430,15 +432,21 @@ object PortsState {
                         return download.path
                     } finally {
                         dir.deleteRecursively()
-                        if (downloaded || discard.get()) kept?.parentFile?.deleteRecursively()
+                        synchronized(this) {
+                            running = false
+                            if (downloaded || discard.get()) dropKept()
+                        }
                         synchronized(stagingDirs) { stagingDirs -= dir.name }
                     }
                 }
 
                 override fun cancel(deleteFiles: Boolean) {
-                    if (deleteFiles) discard.set(true)
                     stop.set(true)
+                    // A running attempt still writes the file, and deletes it as it ends.
+                    if (deleteFiles) synchronized(this) { if (running) discard.set(true) else dropKept() }
                 }
+
+                private fun dropKept() { kept?.parentFile?.deleteRecursively() }
             }
         }
     }

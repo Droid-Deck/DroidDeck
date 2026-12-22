@@ -34,4 +34,15 @@ class ResumeRetryTest {
         run { tries++; stopped = true; throw IOException("reset") }
         assertEquals(1, tries)
     }
+
+    @Test fun cancellingDuringTheWaitStartsNoOtherAttempt() {
+        ResumeRetry.run({ stopped }, { saved }, {}, longArrayOf(1L, 1L), { stopped = true }) { tries++; throw IOException("reset") }
+        assertEquals(1, tries)
+    }
+
+    @Test fun nothingStartsOnceCancelled() {
+        stopped = true
+        run { tries++ }
+        assertEquals(0, tries)
+    }
 }

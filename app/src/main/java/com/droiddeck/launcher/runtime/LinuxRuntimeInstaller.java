@@ -348,20 +348,27 @@ public final class LinuxRuntimeInstaller {
     }
 
     /** Reports one download made of several files as one percent. */
-    private static final class CombinedDownload {
+    static final class CombinedDownload {
         private final ProgressListener listener;
         private final String stage;
         private final long total;
+        private final long kept;
         private long before;
 
-        CombinedDownload(ProgressListener listener, String stage, long total) {
+        /** [kept]: bytes of the last part that an earlier attempt saved; they count from the start. */
+        CombinedDownload(ProgressListener listener, String stage, long total, long kept) {
             this.listener = listener;
             this.stage = stage;
             this.total = Math.max(total, 1L);
+            this.kept = kept;
         }
 
-        void part(long size, float fraction) {
-            if (listener != null) listener.onProgress(Step.DOWNLOADING, stage, percent(before, size, fraction, total));
+        void lastPart(long size, float fraction) { report(before, size, fraction); }
+
+        void part(long size, float fraction) { report(before + kept, size, fraction); }
+
+        private void report(long done, long size, float fraction) {
+            if (listener != null) listener.onProgress(Step.DOWNLOADING, stage, percent(done, size, fraction, total));
         }
 
         void done(long size) { before += size; }
@@ -416,8 +423,9 @@ public final class LinuxRuntimeInstaller {
             RuntimeAutoUpdate.downloading(context, release.version, true);
             long prootSize = LinuxRuntime.patchedProot(context) || AddonPack.PROOT.installed(context) ? 0L : AddonPack.PROOT.getSize();
             long audioSize = AddonPack.DIRECTAUDIO.installed(context) ? 0L : AddonPack.DIRECTAUDIO.getSize();
-            CombinedDownload download = new CombinedDownload(listener, downloading, prootSize + audioSize + release.size);
-            download.part(Downloader.completedBytes(archive, release.sha256), 1f);
+            CombinedDownload download = new CombinedDownload(listener, downloading, prootSize + audioSize + release.size,
+                    Downloader.completedBytes(archive, release.sha256));
+            download.part(0L, 0f);
             if (!LinuxRuntime.patchedProot(context) && !AddonPack.PROOT.await(context, () -> true, download.pack(prootSize))
                     && !LinuxRuntime.stockProotAllowed(context))
                 return fail("Cannot download proot", AddonPack.PROOT.getFailure());
@@ -426,10 +434,10 @@ public final class LinuxRuntimeInstaller {
                 return fail("Cannot download DirectAudio", AddonPack.DIRECTAUDIO.getFailure());
             download.done(audioSize);
             boolean ok = Downloader.downloadFile(release.url, archive, true, release.sha256, (fraction) -> {
-                if (fraction >= 0) download.part(release.size, fraction);
+                if (fraction >= 0) download.lastPart(release.size, fraction);
             });
             if (!ok) {
-                RuntimeAutoUpdate.downloading(context, release.version, true);
+                RuntimeAutoUpdate.downloading(context, release.version, !Downloader.lastRejected());
                 return fail("Cannot download the runtime", Downloader.lastFailure());
             }
 

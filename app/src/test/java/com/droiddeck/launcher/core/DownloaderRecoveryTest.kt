@@ -41,7 +41,7 @@ class DownloaderRecoveryTest {
         Downloader.chunkRetryBackoffMs = chunkBackoff
     }
 
-    private inner class Origin(val etag: String = "\"same\"", @Volatile var status: Int = 200, val pauseMs: Long = 1L, val onRequest: () -> Unit = {}) {
+    private inner class Origin(@Volatile var etag: String = "\"same\"", @Volatile var status: Int = 200, val pauseMs: Long = 1L, val onRequest: () -> Unit = {}) {
         val socket = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
         val url = "http://127.0.0.1:${socket.localPort}/file.tar.zst"
         val requests = CopyOnWriteArrayList<String?>()
@@ -220,6 +220,40 @@ class DownloaderRecoveryTest {
         val started = System.nanoTime()
         assertFalse(Downloader.downloadFile(direct.url, File(dir, "file.tar.zst"), true, sha256, null, null))
         assertTrue(System.nanoTime() - started < 2_000_000_000L)
+    }
+
+    @Test fun startingOverDoesNotMoveProgressBack() {
+        val waits = Downloader.recoveryWaitsMs
+        Downloader.recoveryWaitsMs = longArrayOf(50L, 300L, 300L, 300L)
+        Downloader.parallelWorkers = 1
+        try {
+            val direct = Origin()
+            cutAfter = 5L * MB
+            Thread { while (!offline) Thread.sleep(5); Thread.sleep(20); direct.etag = "\"other\""; cutAfter = Long.MAX_VALUE; offline = false }.apply { isDaemon = true }.start()
+            val progress = CopyOnWriteArrayList<Float>()
+            assertTrue(Downloader.downloadFile(direct.url, File(dir, "file.tar.zst"), true, sha256, null) { progress += it })
+            assertTrue("the file was fetched again", sent.get() >= data.size + 4L * MB)
+            assertEquals(progress.sorted(), progress.toList())
+        } finally {
+            Downloader.recoveryWaitsMs = waits
+        }
+    }
+
+    @Test fun aCancelledDownloadIsNotReportedDoneBecauseTheFileIsThere() {
+        val direct = Origin()
+        val target = File(dir, "file.tar.zst")
+        assertTrue(fetch(target, direct))
+        assertFalse(Downloader.downloadFile(direct.url, target, true, sha256, { true }, null))
+        assertArrayEquals(data, target.readBytes())
+    }
+
+    @Test fun onlyAWholeFileThatFailsItsChecksumCountsAsRejected() {
+        val direct = Origin()
+        assertFalse(Downloader.downloadFile(direct.url, File(dir, "bad.tar.zst"), true, "0".repeat(64), null, null))
+        assertTrue(Downloader.lastRejected())
+        offline = true
+        assertFalse(Downloader.downloadFile(direct.url, File(dir, "file.tar.zst"), true, sha256, null, null))
+        assertFalse(Downloader.lastRejected())
     }
 
     private companion object { const val MB = 1 shl 20 }

@@ -47,9 +47,6 @@ object Onboarding {
         }
     }
 
-    /** Whether the setup already holds the foreground service, so a step may start while the app is in the background. */
-    @Synchronized fun holding(): Boolean = hold != null
-
     fun attach(context: Context) {
         appContext = context.applicationContext
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

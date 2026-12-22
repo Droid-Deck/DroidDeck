@@ -56,4 +56,33 @@ class RuntimeInstallServiceTest {
         assertTrue(shadowOf(context).nextStartedService != null)
         again()
     }
+
+    @Test fun setupIsInTheForegroundOnlyOnceTheServiceIs() {
+        val hold = RuntimeInstallService.holdForPackage(context, "Setup")
+        assertFalse("asking for the service is not enough", RuntimeInstallService.inForeground())
+        val service = Robolectric.buildService(RuntimeInstallService::class.java, startedIntent()).create().startCommand(0, 1)
+        assertTrue(RuntimeInstallService.inForeground())
+        hold()
+        until("service stops") { shadowOf(service.get()).isStoppedBySelf }
+        assertFalse(RuntimeInstallService.inForeground())
+        service.destroy()
+    }
+
+    @Test fun aRefusedStartDoesNotThrow() {
+        val refusing = object : android.content.ContextWrapper(context) {
+            override fun startForegroundService(service: Intent) = throw IllegalStateException("not allowed from the background")
+        }
+        RuntimeInstallService.start(refusing, LinuxRuntimeInstaller.Release("r1", "http://127.0.0.1:1/r1", "a".repeat(64), 1L))
+        RuntimeInstallService.holdForPackage(refusing, "Setup")()
+    }
+
+    @Test fun aStrayStartLeavesRunningWorkAlone() {
+        val hold = RuntimeInstallService.holdForPackage(context, "Setup")
+        val service = Robolectric.buildService(RuntimeInstallService::class.java, startedIntent()).create().startCommand(0, 1)
+        service.get().onStartCommand(Intent(), 0, 2)
+        assertFalse(shadowOf(service.get()).isStoppedBySelf)
+        hold()
+        until("service stops") { shadowOf(service.get()).isStoppedBySelf }
+        service.destroy()
+    }
 }
