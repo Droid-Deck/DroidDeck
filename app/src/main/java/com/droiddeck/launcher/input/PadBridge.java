@@ -86,7 +86,8 @@ public final class PadBridge {
         TouchSource(InputRole role) { this.role = role; }
     }
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final Runnable settledSync = this::syncConnectedControllers;
+    private final Runnable settledSync = this::controllersSettled;
+    private boolean controllersSettling;
     private boolean open;
     private volatile boolean builtinPad = true;
     private TouchRoute touchRoute;
@@ -252,6 +253,7 @@ public final class PadBridge {
     }
 
     public synchronized void stop() {
+        controllersSettling = false;
         mainHandler.removeCallbacks(settledSync);
         guideTapPressed = false;
         guideTapGeneration++;
@@ -422,9 +424,31 @@ public final class PadBridge {
 
     /** Some vendor input services replace a new controller with a copy within 100 ms. Wine loses a
      *  controller that appears, leaves and returns that fast until the game restarts. */
-    public void controllerAdded() {
+    public synchronized void controllerAdded() {
+        controllersSettling = true;
+        resumeDiscovery();
+    }
+
+    /** Removals go unheard while the session is paused, so no controller may become a player then. */
+    public synchronized void pauseDiscovery() {
+        mainHandler.removeCallbacks(settledSync);
+    }
+
+    public synchronized void resumeDiscovery() {
+        if (!controllersSettling) return;
         mainHandler.removeCallbacks(settledSync);
         mainHandler.postDelayed(settledSync, CONTROLLER_SETTLE_MS);
+    }
+
+    private synchronized void controllersSettled() {
+        controllersSettling = false;
+        syncConnectedControllers();
+    }
+
+    /** Pairing two Joy-Cons releases what either one holds, so a waiting pair joins before its input counts. */
+    private int inputSlotFor(InputDevice device) {
+        if (controllersSettling && JoyCon.side(device) >= 0) syncConnectedControllers(other -> JoyCon.side(other) >= 0);
+        return slotFor(device);
     }
 
     public synchronized void syncConnectedControllers() {
@@ -480,7 +504,7 @@ public final class PadBridge {
     public synchronized boolean onKeyEvent(KeyEvent event) {
         InputDevice device = event.getDevice();
         if (!isControllerKeyEvent(event, device) || excluded.test(event.getDeviceId())) return false;
-        int slot = slotFor(device);
+        int slot = inputSlotFor(device);
         if (slot < 0) return false;
         int side = JoyCon.side(device);
         if (side >= 0 && partners[slot] != NO_CONTROLLER && JoyCon.isRail(side, event.getScanCode())) return true;
@@ -740,7 +764,7 @@ public final class PadBridge {
             return false;
         }
         if (event.getAction() != MotionEvent.ACTION_MOVE) return false;
-        int slot = slotFor(device);
+        int slot = inputSlotFor(device);
         if (slot < 0) return false;
         if (event.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD) {
             if (reinjectedDevice != NO_CONTROLLER && reinjectedDevice != device.getId()) releaseMotion(reinjectedDevice);
