@@ -1183,8 +1183,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             override fun onResolvePointerIcon(event: MotionEvent, pointerIndex: Int): android.view.PointerIcon? =
                 if (platformPointerShown == false && PenStream.isPen(event, pointerIndex)) pointerIcon
                 else super.onResolvePointerIcon(event, pointerIndex)
-        }
+        }.apply { defaultFocusHighlightEnabled = false }
         sessionRoot = root
+        window.decorView.defaultFocusHighlightEnabled = false
         window.decorView.setOnApplyWindowInsetsListener { view, insets ->
             applyNotchInset(insets)
             @Suppress("DEPRECATION")
@@ -1192,7 +1193,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (Build.VERSION.SDK_INT >= 30) windowKeyboard = if (fitted) insets.getInsets(android.view.WindowInsets.Type.ime()).bottom else 0
             view.onApplyWindowInsets(insets)
         }
-        surfaceView = SurfaceView(this)
+        surfaceView = SurfaceView(this).apply { defaultFocusHighlightEnabled = false }
         surfaceView.holder.addCallback(this)
         root.addView(surfaceView)
         root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
@@ -1330,7 +1331,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         root.addView(object : FrameLayout(this) {
             override fun onResolvePointerIcon(event: MotionEvent, pointerIndex: Int): android.view.PointerIcon? =
                 if (platformPointerShown == true) super.onResolvePointerIcon(event, pointerIndex) else null
-        }.apply { addView(sessionOverlay) })
+        }.apply {
+            defaultFocusHighlightEnabled = false
+            addView(sessionOverlay)
+        })
         if (airTriggerInput != null) airTriggerGlow = com.droiddeck.launcher.ui.AirTriggerGlow(this).also { root.addView(it) }
         setContentView(root)
         glassesScope.launch { Glasses.state.collect {
@@ -3498,6 +3502,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     override fun surfaceCreated(holder: SurfaceHolder) {
         if (holder !== outputHolder()) return
         if (installingRuntime || SessionState.stopRequested || ended) return
+        if (CompositorHost.unusableForNewSession(SessionState.running)) {
+            restartForUnusableDisplay()
+            return
+        }
         if (!SessionState.running) {
             SessionEvents.transition(SessionPhase.STARTING_COMPOSITOR, "compositor.starting")
         }
@@ -4254,6 +4262,25 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         closeAtOnce = true
         finish()
         startActivity(again)
+    }
+
+    private fun restartForUnusableDisplay() {
+        val fault = WaylandCompositor.compositorFault()
+        val downloading = com.droiddeck.launcher.stores.StoresState.latestDownloads.any { it.isActive }
+        Log.w(TAG, "the compositor's GPU device from an earlier session is unusable ($fault); " +
+            if (downloading) "a store download is running, so DroidDeck is not restarted" else "restarting DroidDeck for this session")
+        SessionEvents.record("compositor.unusable", mapOf("fault" to fault, "restart" to !downloading))
+        if (downloading) {
+            SessionEvents.fail("DISPLAY_DEVICE_UNUSABLE", fault)
+            loading.showEnded(getString(R.string.session_end_present_fault, fault))
+            focusEndedScreen()
+            return
+        }
+        val again = Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        closeAtOnce = true
+        finish()
+        startActivity(again)
+        Runtime.getRuntime().exit(0)
     }
 
     private fun openAppInfo() {

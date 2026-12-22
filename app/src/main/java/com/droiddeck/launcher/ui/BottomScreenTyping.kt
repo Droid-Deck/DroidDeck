@@ -31,6 +31,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.CommitTextCommand
 import androidx.compose.ui.text.input.DeleteAllCommand
@@ -38,12 +39,14 @@ import androidx.compose.ui.text.input.EditCommand
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.ImeOptions
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.PlatformTextInputService
 import androidx.compose.ui.text.input.SetSelectionCommand
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TextInputService
 import androidx.compose.ui.text.input.TextInputSession
+import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -74,6 +77,37 @@ class TypingRequest(
             CommitTextCommand(next.text, 1),
             SetSelectionCommand(next.selection.start, next.selection.end),
         )
+    }
+}
+
+internal data class FieldWindow(
+    private val cursor: Int,
+    private val inner: VisualTransformation = VisualTransformation.None,
+    private val size: Int = SIZE,
+) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        if (text.length <= size) return inner.filter(text)
+        var start = (cursor - size / 2).coerceIn(0, text.length - size)
+        var end = start + size
+        if (Character.isLowSurrogate(text[start])) start++
+        if (end < text.length && Character.isLowSurrogate(text[end])) end--
+        val shown = inner.filter(text.subSequence(start, end))
+        val length = end - start
+        return TransformedText(shown.text, object : OffsetMapping {
+            override fun originalToTransformed(offset: Int): Int =
+                shown.offsetMapping.originalToTransformed((offset - start).coerceIn(0, length))
+
+            override fun transformedToOriginal(offset: Int): Int =
+                start + shown.offsetMapping.transformedToOriginal(offset).coerceIn(0, length)
+        })
+    }
+
+    companion object {
+        const val SIZE = 500
+
+        // Compose treats a field as a password only when its transformation is PasswordVisualTransformation
+        // itself, so secret text is capped rather than windowed.
+        const val SECRET_LIMIT = 2048
     }
 }
 
@@ -161,16 +195,19 @@ internal fun TypingPanel(
             if (onCancel != null) OutlinedButton(onClick = onCancel, modifier = Modifier.testTag("dual-typing-cancel")) { Text(stringResource(R.string.common_cancel)) }
             Button(onClick = onDone, modifier = Modifier.testTag("dual-typing-done")) { Text(done) }
         }
+        val limit = if (secret) FieldWindow.SECRET_LIMIT else FieldWindow.SIZE
+        val mask = if (secret) PasswordVisualTransformation() else VisualTransformation.None
         OutlinedTextField(
             value = field,
-            onValueChange = { next ->
+            onValueChange = { edit ->
+                val next = if (secret && edit.text.length > limit) edit.copy(text = edit.text.take(limit)) else edit
                 field = next
                 request.send(next)
             },
             singleLine = options.singleLine,
             maxLines = if (options.singleLine) 1 else 4,
             textStyle = MaterialTheme.typography.titleLarge,
-            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+            visualTransformation = if (field.text.length <= limit) mask else FieldWindow(field.selection.end, mask),
             keyboardOptions = KeyboardOptions(
                 capitalization = options.capitalization, autoCorrect = options.autoCorrect,
                 keyboardType = options.keyboardType, imeAction = options.imeAction,
