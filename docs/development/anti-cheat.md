@@ -23,6 +23,8 @@ every tool in `compatibilitytools.d`) check each `run` and `waitforexitandrun` b
   keeping the game's own `STEAM_COMPAT_DATA_PATH` prefix.
 
 Without the x86-64 tool or the runtime files the launch stays on ARM64 and the launcher logs why.
+`DROIDDECK_ANTICHEAT=off` in the game's launch options keeps it on ARM64. Picking the x86-64 tool for a
+game in Steam always runs it under FEX.
 
 ## Getting the x86-64 tool
 
@@ -32,8 +34,6 @@ missing adds `anticheat` to that file. The app then installs it the next time it
 it before Steam starts (`droiddeck-proton-extra <steam root> anticheat`). The Proton page shows the request and can
 cancel it. A request made while no release carries an x86-64 build is dropped at the next session start,
 and the next such launch queues it again. When the user removed the last x86-64 build, the app drops the request at session start.
-`DROIDDECK_ANTICHEAT=off` in the game's launch options keeps it on ARM64. Picking the x86-64 tool for a
-game in Steam always runs it under FEX.
 
 ## Why the x86-64 build needs its own Wine patches
 
