@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.ui
 
 import android.content.Context
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.test.core.app.ApplicationProvider
 import com.droiddeck.launcher.session.SessionPrefs
 import org.junit.Assert.assertEquals
@@ -18,13 +19,24 @@ class WowChatModeTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private var cancels = 0
     private var returns = 0
+    private var fieldRead: (String?) -> Unit = {}
+    private val moved = mutableListOf<Pair<String, Boolean>>()
 
-    private fun chat() = WowChat(context, { _, _ -> }, { cancels++ }, returnField = { returns++ })
+    private fun chat() = WowChat(context, { _, _ -> }, { cancels++ }, readField = { fieldRead = it },
+        returnField = { returns++ }, moveDraft = { text, replace -> moved += text to replace })
+
+    private fun openTextBox(): WowChat {
+        SessionPrefs.setWowChatInput(context, SessionPrefs.WOW_CHAT_KEYBOARD)
+        return chat().also { it.chatOpened() }
+    }
+
+    private fun WowChat.type(text: String) { request!!.value = TextFieldValue(text) }
 
     @Before fun clear() {
         SessionPrefs.setWowChatInput(context, null)
         cancels = 0
         returns = 0
+        moved.clear()
     }
 
     @Test fun typingInTheGameIsStoredAndReadBack() {
@@ -73,7 +85,51 @@ class WowChatModeTest {
         assertNull(chat.request)
         assertEquals(0, cancels)
         assertEquals(1, returns)
+        assertTrue(moved.isEmpty())
         assertFalse(chat.takesGameField)
+    }
+
+    @Test fun switchingToTheGameAfterTheFieldWasReadSendsItNothing() {
+        for (text in listOf("/say hi", "", null)) {
+            val chat = openTextBox()
+            fieldRead(text)
+            chat.choose(SessionPrefs.WOW_CHAT_GAME)
+            assertNull(chat.request)
+            assertEquals(0, returns)
+            assertTrue(moved.isEmpty())
+        }
+    }
+
+    @Test fun switchingToTheGameMovesTextTypedInTheTextBox() {
+        val chat = openTextBox()
+        fieldRead(null)
+        chat.type("hello")
+        chat.choose(SessionPrefs.WOW_CHAT_GAME)
+        assertEquals(listOf("hello" to false), moved)
+        assertEquals(0, returns)
+        assertEquals(0, cancels)
+    }
+
+    @Test fun switchingToTheGameReplacesTheFieldWithItsEditedText() {
+        for (edited in listOf("/say hi all", "")) {
+            moved.clear()
+            val chat = openTextBox()
+            fieldRead("/say hi")
+            chat.type(edited)
+            chat.choose(SessionPrefs.WOW_CHAT_GAME)
+            assertEquals(listOf(edited to true), moved)
+            assertEquals(0, returns)
+        }
+    }
+
+    @Test fun switchingToTheGameMovesTextTypedBeforeTheFieldWasRead() {
+        val chat = openTextBox()
+        chat.type("hello")
+        chat.choose(SessionPrefs.WOW_CHAT_GAME)
+        fieldRead("/say hi")
+        assertEquals(listOf("hello" to false), moved)
+        assertEquals(0, returns)
+        assertNull(chat.request)
     }
 
     @Test fun switchingToTheGameWithNoTextBoxOpenLeavesTheGameFieldAlone() {

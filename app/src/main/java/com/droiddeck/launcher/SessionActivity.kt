@@ -422,7 +422,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         gamescopeFrameLimit.restart()
     }
     private val appTextFocus get() = wowChat.request != null
-    private val wowChat by lazy { com.droiddeck.launcher.ui.WowChat(this, ::sendWowChat, ::cancelWowChat, ::readGameField, ::returnGameField) }
+    private val wowChat by lazy { com.droiddeck.launcher.ui.WowChat(this, ::sendWowChat, ::cancelWowChat, ::readGameField, ::returnGameField, ::moveWowChatDraft) }
     private var wowChatBottom: SecondScreenPresentation? = null
     private var wowChatOnTop by mutableStateOf(false)
     private var recognizedGesture by mutableStateOf<TouchscreenGestures.Gesture?>(null)
@@ -6299,6 +6299,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun returnGameField() {
         if (AgentGuest.gameTextField && com.droiddeck.launcher.ui.WowChat.isWow(AgentGuest.gameProgram)) endGameField()
+    }
+
+    private fun moveWowChatDraft(text: String, replace: Boolean) {
+        if (!AgentGuest.gameTextField || !com.droiddeck.launcher.ui.WowChat.isWow(AgentGuest.gameProgram)) return
+        if (replace) selectGameField() else endGameField()
+        if (text.isEmpty()) keyboard?.tap(KeyEvent.KEYCODE_DEL) else WaylandCompositor.textInputCommit(text)
     }
 
     private fun cancelWowChat() {
