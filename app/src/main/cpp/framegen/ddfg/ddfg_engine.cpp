@@ -278,7 +278,7 @@ void Engine::process(VkCommandBuffer cmd, VkImage source, uint32_t w, uint32_t h
     frames_++;
 }
 
-void Engine::generateInto(VkCommandBuffer cmd, uint32_t generation, uint32_t count,
+bool Engine::generateInto(VkCommandBuffer cmd, uint32_t generation, uint32_t count,
                           VkImage targetImage, VkImageView targetView, uint32_t w, uint32_t h) {
     const Slot& curr = ring_[curr_];
     auto fallbackCopy = [&]() {
@@ -319,15 +319,15 @@ void Engine::generateInto(VkCommandBuffer cmd, uint32_t generation, uint32_t cou
     };
 
     if (!valid() || history_ < 2) {
-        (void)fallbackCopy();
+        const bool copied = fallbackCopy();
         finishGeneration();
-        return;
+        return copied;
     }
     const Slot& prev = ring_[1 - curr_];
     if (!prev.valid || !curr.valid) {
-        (void)fallbackCopy();
+        const bool copied = fallbackCopy();
         finishGeneration();
-        return;
+        return copied;
     }
 
     VkImageMemoryBarrier toWrite = bar(targetImage, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
@@ -337,9 +337,12 @@ void Engine::generateInto(VkCommandBuffer cmd, uint32_t generation, uint32_t cou
 
     if (!fg_.record(cmd, prev.view, curr.view, targetView, alphaFor(generation, count), gmSlot_,
                     generation, generation > 0, prev.frameId, curr.frameId)) {
-        (void)fallbackCopy();
+        const bool copied = fallbackCopy();
+        finishGeneration();
+        return copied;
     }
     finishGeneration();
+    return true;
 }
 
 void Engine::commitRecorded() {

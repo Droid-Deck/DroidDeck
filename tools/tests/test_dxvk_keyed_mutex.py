@@ -7,7 +7,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 PATCHES = {
-    'pinned component': ROOT / 'tools/dxvk/patches/0005-keyed-mutex-without-fence.patch',
+    'pinned component': ROOT / 'tools/dxvk/patches/0011-keyed-mutex-without-fence.patch',
 }
 CHECK = ROOT / 'tools/dxvk/check_keyed_mutex_fence.py'
 TARGET = 'src/dxvk/dxvk_image.cpp'

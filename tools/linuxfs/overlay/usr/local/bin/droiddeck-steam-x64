@@ -594,7 +594,7 @@ RUN
   for src in "$arm_tools"/*/; do
     src=${src%/}; name=${src##*/}
     [ -f "$src/compatibilitytool.vdf" ] && [ -f "$src/toolmanifest.vdf" ] || continue
-    case $name in droiddeck-direct|droiddeck-fex) continue ;; esac
+    case $name in droiddeck-direct|droiddeck-fex|machlator) continue ;; esac
     dst=$STEAM_X64/compatibilitytools.d/$name
     mkdir -p "$dst"
     rm -f "$dst/droiddeck-proton-wrap" "$dst/toolmanifest.vdf.droiddeck-orig"
@@ -770,8 +770,14 @@ x64_gpu() {
   [ "${DD_X64_SOFTWARE:-0}" != 1 ] && [ -d /usr/local/share/fex-emu/GuestThunks ] && [ -d /usr/local/lib/fex-emu/HostThunks ]
 }
 
+x64_cef_gpu_failed() {
+  local build
+  build=$(x64_build)
+  [ -n "$build" ] && [ "$(cat "$X64_HOME/cef-gpu-failed" 2>/dev/null)" = "$build" ]
+}
+
 x64_webhelper_gpu() {
-  x64_gpu && [ "${DD_X64_CLIENT_SOFTWARE:-0}" != 1 ] && [ "${DD_X64_CEF_GPU:-1}" != 0 ]
+  x64_gpu && [ "${DD_X64_CLIENT_SOFTWARE:-0}" != 1 ] && [ "${DD_X64_CEF_GPU:-1}" != 0 ] && ! x64_cef_gpu_failed
 }
 
 x64_thunk_appconfigs() {
@@ -830,7 +836,7 @@ x64_env() {
 export -p | grep -v -E '^declare -x (PWD|OLDPWD|SHLVL|_)=' > "$X64_HOME/arm-session.env.new" || true
 mv -f "$X64_HOME/arm-session.env.new" "$X64_HOME/arm-session.env"
 unset LD_LIBRARY_PATH LD_PRELOAD STEAM_RUNTIME STEAM_RUNTIME_PREFER_HOST_LIBRARIES
-gpu_vars="GALLIUM_DRIVER MESA_LOADER_DRIVER_OVERRIDE VK_ICD_FILENAMES VK_DRIVER_FILES LIBGL_KOPPER_DRI2 ZINK_DEBUG ZINK_DESCRIPTORS TU_DEBUG MESA_NO_ERROR mesa_glthread"
+gpu_vars="GALLIUM_DRIVER MESA_LOADER_DRIVER_OVERRIDE VK_ICD_FILENAMES VK_DRIVER_FILES LIBGL_KOPPER_DRI2 ZINK_DEBUG ZINK_DESCRIPTORS TU_DEBUG FD_DEV_FEATURES MESA_NO_ERROR mesa_glthread"
 thunk_cfg='{"ThunksDB": {"GL": 1, "Vulkan": 1}}'
 rm -f "$X64_HOME/game-gpu.env"
 if x64_gpu; then
@@ -894,7 +900,8 @@ x64_gpu_watch() {
   n=$(tail -n +"$from" "$log" | grep -c "GPU process exited unexpectedly" || true)
   codes=$(tail -n +"$from" "$log" | grep -oE "GPU process exited unexpectedly: exit_code=[0-9]+" | sed 's/.*=//' |
     sort | uniq -c | awk '{ printf "%s%s x%s", s, $2, $1; s = ", " }')
-  echo "== x86-64: Steam's menu renderer gave up on the GPU after $n GPU process exits (exit code ${codes:-?}); the menus stay blank. See steam/console-linux.txt and steam/webhelper_gpu.txt"
+  x64_build > "$X64_HOME/cef-gpu-failed.$$" 2>/dev/null && mv -f "$X64_HOME/cef-gpu-failed.$$" "$X64_HOME/cef-gpu-failed" || rm -f "$X64_HOME/cef-gpu-failed.$$"
+  echo "== x86-64: Steam's menu renderer gave up on the GPU after $n GPU process exits (exit code ${codes:-?}); the menus stay blank until the next start, which renders them in software. See steam/console-linux.txt and steam/webhelper_gpu.txt"
   x64_gpu_probe
 }
 
