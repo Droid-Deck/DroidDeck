@@ -112,7 +112,12 @@ if mode == 'unregister':
         sys.exit(0)
     data['runtime'] = [x for x in items('runtime') if x != steamvr]
     data['external_drivers'] = [x for x in items('external_drivers') if x != driver]
-    if not data['runtime']:
+    owned = {'config': [config], 'log': [logs], 'jsonid': 'vrpathreg', 'version': 1}
+    foreign = any(
+        [x for x in value if x not in owned.get(key, [])] if isinstance(value, list) else value != owned.get(key)
+        for key, value in data.items()
+    )
+    if not foreign:
         try:
             os.unlink(path)
         except FileNotFoundError:

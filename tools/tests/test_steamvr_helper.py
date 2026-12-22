@@ -359,6 +359,30 @@ class SteamVrHelperTest(unittest.TestCase):
         self.assertEqual(data['config'], ['/opt/other-config'])
         self.assertEqual(sorted(p.name for p in vrpath.parent.iterdir() if p.name != '.openvrpaths.lock'), [vrpath.name])
 
+    def test_removing_the_last_runtime_keeps_foreign_registry_data(self):
+        registry, xr = self.registration()
+        registry.parent.mkdir(parents=True)
+        (self.driver / 'driver_droiddeck.so').unlink()
+        foreign = {
+            'external_drivers': ['/opt/other-driver'],
+            'config': ['/opt/other-config'],
+            'log': ['/opt/other-log'],
+            'other': {'kept': True},
+        }
+        for key, value in foreign.items():
+            with self.subTest(key=key):
+                registry.write_text(json.dumps({
+                    'runtime': [str(self.steamvr)],
+                    'external_drivers': [str(self.root / 'driver/droiddeck')],
+                    'jsonid': 'vrpathreg',
+                    'version': 1,
+                    key: value,
+                }))
+                self.helper_action('status')
+                data = json.loads(registry.read_text())
+                self.assertEqual(data['runtime'], [])
+                self.assertEqual(data[key], value)
+
     def test_forced_start_puts_steamvr_first_among_runtimes(self):
         vrpath, xr = self.registration()
         vrpath.parent.mkdir(parents=True)
