@@ -447,7 +447,7 @@ object SessionPerformanceLog {
 
     /** Validates a retained candidate without ever mutating the active recording. */
     internal fun validateForSharing(file: File): Boolean? = synchronized(lock) {
-        if (output?.absoluteFile?.normalize() == file.absoluteFile.normalize()) return@synchronized null
+        if (output?.absoluteFile?.toPath()?.normalize() == file.absoluteFile.toPath().normalize()) return@synchronized null
         validateAndRepairCsv(file)
     }
 
