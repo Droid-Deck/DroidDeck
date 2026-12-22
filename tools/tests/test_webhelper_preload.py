@@ -239,6 +239,25 @@ class WebhelperPreloadTest(unittest.TestCase):
                                "--enable-features=PlatformHEVCDecoderSupport,V4L2VideoDecode,"
                                "Vulkan,VulkanFromANGLE,DefaultANGLEVulkan"])
 
+    def gamescope_layer_setting(self, name, *args):
+        folder = Path(tempfile.mkdtemp(dir=self.tmp))
+        source = folder / "layer.c"
+        source.write_text("#include <stdio.h>@#include <stdlib.h>@int main(void) { const char *v = "
+                          "getenv(LAYER); puts(v ? v : EMPTY); return 0; }@".replace("@", chr(10)))
+        program = folder / name
+        subprocess.run(["cc", '-DLAYER="DISABLE_GAMESCOPE_WSI"', '-DEMPTY=""', "-o", str(program), str(source),
+                        str(PRELOAD / "webhelper.c")], check=True)
+        env = {k: v for k, v in os.environ.items() if k != "DISABLE_GAMESCOPE_WSI"}
+        return subprocess.run([str(program), *args], env=env, capture_output=True, text=True, check=True).stdout.strip()
+
+    def test_a_web_helper_on_vulkan_does_without_gamescopes_layer(self):
+        self.assertEqual(self.gamescope_layer_setting("steamwebhelper", "--type=gpu-process", "--use-angle=vulkan"), "1")
+
+    def test_other_web_helpers_and_programs_keep_gamescopes_layer(self):
+        self.assertEqual(self.gamescope_layer_setting("steamwebhelper", "--use-angle=gl"), "")
+        self.assertEqual(self.gamescope_layer_setting("steamwebhelper"), "")
+        self.assertEqual(self.gamescope_layer_setting("game", "--use-angle=vulkan"), "")
+
     def test_an_empty_setting_means_the_default(self):
         self.assertIn("--no-zygote", self.argv(WEBHELPER, spec=""))
 
