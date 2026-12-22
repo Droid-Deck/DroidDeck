@@ -1,6 +1,8 @@
 package com.droiddeck.launcher.input
 
 import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.hypot
 
 interface InputOutput {
     fun key(code: Int, down: Boolean)
@@ -13,7 +15,10 @@ interface InputOutput {
     fun requestMotion()
 }
 
-class InputRouter(private val output: InputOutput) {
+class InputRouter @JvmOverloads constructor(
+    private val output: InputOutput,
+    private val clockNanos: () -> Long = System::nanoTime,
+) {
     private val keys = IntArray(256)
     private val buttons = IntArray(5)
     private val channels = ArrayList<Channel>()
@@ -81,8 +86,25 @@ class InputRouter(private val output: InputOutput) {
         var y = 0f
         var scroll = 0f
         var horizontalScroll = 0f
+        var coastDx = 0f
+        var coastDy = 0f
+        var coasting = false
+        val dt = seconds.coerceIn(0f, 0.05f)
         for (channel in channels) {
-            if (channel.blocked || channel.control.isTrackpad) continue
+            if (channel.blocked) continue
+            if (channel.control.isTrackpad) {
+                if (channel.coasting && channel.action is InputAction.Pointer) {
+                    val decay = exp(-TRACKBALL_FRICTION * dt)
+                    val factor = (1f - decay) / TRACKBALL_FRICTION
+                    coastDx += channel.coastVx * factor
+                    coastDy += channel.coastVy * factor
+                    channel.coastVx *= decay
+                    channel.coastVy *= decay
+                    if (hypot(channel.coastVx, channel.coastVy) < TRACKBALL_STOP_SPEED) channel.stopTrackball()
+                    else coasting = true
+                }
+                continue
+            }
             val cx = if (abs(channel.x) > 0.12f) channel.x else 0f
             val cy = if (abs(channel.y) > 0.12f) channel.y else 0f
             when (val action = channel.action) {
@@ -91,12 +113,13 @@ class InputRouter(private val output: InputOutput) {
                 else -> Unit
             }
         }
-        val dt = seconds.coerceIn(0f, 0.05f)
-        if (x != 0f || y != 0f) output.pointer(x * dt, y * dt)
+        val pointerDx = x * dt + coastDx
+        val pointerDy = y * dt + coastDy
+        if (pointerDx != 0f || pointerDy != 0f) output.pointer(pointerDx, pointerDy)
         wheel += scroll * dt
         horizontalWheel += horizontalScroll * dt
         flushWheel()
-        moving = x != 0f || y != 0f || scroll != 0f || horizontalScroll != 0f
+        moving = x != 0f || y != 0f || scroll != 0f || horizontalScroll != 0f || coasting
         return moving
     }
 
@@ -130,6 +153,13 @@ class InputRouter(private val output: InputOutput) {
         private var held = false
         private val directions = BooleanArray(4)
         private var radialKeys = emptyList<Int>()
+        internal var coasting = false
+        internal var coastVx = 0f
+        internal var coastVy = 0f
+        private var trackballLastNanos = 0L
+        private var trackballPendingDx = 0f
+        private var trackballPendingDy = 0f
+        private var trackballSamples = 0
 
         internal fun actionFrom(profile: InputProfile) = element?.let { if (elementClick) profile.elementClickAction(role, it) else profile.elementAction(role, it.id, control) }
             ?: profile.action(role, control)
@@ -170,7 +200,12 @@ class InputRouter(private val output: InputOutput) {
 
         fun pointerDelta(dx: Float, dy: Float) = synchronized(this@InputRouter) {
             val pointer = action as? InputAction.Pointer
-            if (enabled && !blocked && contact && pointer != null && dx.isFinite() && dy.isFinite()) output.pointer(dx * pointer.speed, dy * pointer.speed)
+            if (enabled && !blocked && contact && pointer != null && dx.isFinite() && dy.isFinite()) {
+                val px = dx * pointer.speed
+                val py = dy * pointer.speed
+                output.pointer(px, py)
+                recordTrackballMove(px, py, pointer.speed)
+            }
         }
 
         fun wheelSteps(steps: Int) = synchronized(this@InputRouter) {
@@ -200,7 +235,17 @@ class InputRouter(private val output: InputOutput) {
                 is InputAction.Disabled -> Unit
                 is InputAction.Pointer -> {
                     if (control.isTrackpad) {
-                        if (contact && oldContact) output.pointer((x - oldX) * a.speed, -(y - oldY) * a.speed)
+                        if (contact) {
+                            if (!oldContact) beginTrackball()
+                            else {
+                                val dx = (x - oldX) * a.speed
+                                val dy = -(y - oldY) * a.speed
+                                output.pointer(dx, dy)
+                                recordTrackballMove(dx, dy, a.speed)
+                            }
+                        } else if (oldContact) {
+                            releaseTrackball()
+                        }
                     } else requestMotion()
                 }
                 is InputAction.Scroll -> {
@@ -252,7 +297,85 @@ class InputRouter(private val output: InputOutput) {
             if (directions[at] != down) { directions[at] = down; if (code != 0) key(code, down) }
         }
 
+        internal fun stopTrackball() {
+            coasting = false
+            coastVx = 0f
+            coastVy = 0f
+            trackballLastNanos = 0L
+            trackballPendingDx = 0f
+            trackballPendingDy = 0f
+            trackballSamples = 0
+        }
+
+        private fun beginTrackball() {
+            stopTrackball()
+            trackballLastNanos = clockNanos()
+        }
+
+        private fun recordTrackballMove(dx: Float, dy: Float, speed: Float) {
+            if (!control.isTrackpad || (dx == 0f && dy == 0f)) return
+            val now = clockNanos()
+            val prev = trackballLastNanos
+            if (prev == 0L || now < prev) {
+                trackballLastNanos = now
+                return
+            }
+            val elapsedNs = now - prev
+            if (elapsedNs > TRACKBALL_GAP_RESET_NS) {
+                coastVx = 0f
+                coastVy = 0f
+                trackballPendingDx = 0f
+                trackballPendingDy = 0f
+                trackballSamples = 0
+                trackballLastNanos = now
+                return
+            }
+            trackballPendingDx += dx
+            trackballPendingDy += dy
+            if (elapsedNs < TRACKBALL_MIN_SAMPLE_NS) return
+            val dt = elapsedNs / 1_000_000_000f
+            val instVx = trackballPendingDx / dt
+            val instVy = trackballPendingDy / dt
+            trackballPendingDx = 0f
+            trackballPendingDy = 0f
+            trackballLastNanos = now
+            if (trackballSamples == 0) {
+                coastVx = instVx
+                coastVy = instVy
+            } else {
+                val alpha = 1f - exp(-dt / TRACKBALL_SMOOTHING_TAU)
+                coastVx += (instVx - coastVx) * alpha
+                coastVy += (instVy - coastVy) * alpha
+            }
+            trackballSamples++
+            val maxSpeed = maxOf(TRACKBALL_MAX_SPEED, speed * 10f)
+            val magnitude = hypot(coastVx, coastVy)
+            if (magnitude > maxSpeed) {
+                val scale = maxSpeed / magnitude
+                coastVx *= scale
+                coastVy *= scale
+            }
+        }
+
+        private fun releaseTrackball() {
+            if (!control.isTrackpad) return
+            val now = clockNanos()
+            val fresh = trackballLastNanos != 0L && now - trackballLastNanos <= TRACKBALL_STALE_NS
+            if (fresh && trackballSamples >= 2 && hypot(coastVx, coastVy) >= TRACKBALL_LAUNCH_SPEED) {
+                coasting = true
+                trackballPendingDx = 0f
+                trackballPendingDy = 0f
+                if (!moving) {
+                    moving = true
+                    output.requestMotion()
+                }
+            } else {
+                stopTrackball()
+            }
+        }
+
         private fun releaseOutputs() {
+            stopTrackball()
             when (val a = action) {
                 is InputAction.Keys -> if (held) a.codes.asReversed().forEach { key(it, false) }
                 is InputAction.MouseButton -> if (held) button(a.code, false)
@@ -322,6 +445,16 @@ class InputRouter(private val output: InputOutput) {
             for (route in routes) route.close()
             pads.remove(this)
         }
+    }
+    companion object {
+        private const val TRACKBALL_FRICTION = 5f
+        private const val TRACKBALL_SMOOTHING_TAU = 0.025f
+        private const val TRACKBALL_LAUNCH_SPEED = 180f
+        private const val TRACKBALL_STOP_SPEED = 25f
+        private const val TRACKBALL_MAX_SPEED = 8000f
+        private const val TRACKBALL_MIN_SAMPLE_NS = 2_000_000L
+        private const val TRACKBALL_GAP_RESET_NS = 100_000_000L
+        private const val TRACKBALL_STALE_NS = 60_000_000L
     }
 }
 

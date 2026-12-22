@@ -294,6 +294,8 @@ class PipeWireHelperTest(unittest.TestCase):
                                 and all(sink != 0 for _, sink in s['inputs']))
         held = [s for s in state['sinks'] if s['name'] == 'steam-streaming-playback']
         self.assertEqual(held[0]['spec'], 'float32le 2ch 48000Hz')
+        mirror = next(m for m in state['modules'] if m['id'] == held[0]['module'])
+        self.assertIn('sink_properties=module-suspend-on-idle.timeout=-1', mirror['args'].split())
         self.assertEqual({sink for _, sink in state['inputs']}, {held[0]['id']})
         self.send("remove: id:0 key:'default.configured.audio.sink'")
         state = self.pulse_when(lambda s: s['default'] == 'DirectAudio'

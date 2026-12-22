@@ -1,6 +1,7 @@
 import argparse
 import importlib.machinery
 import importlib.util
+import itertools
 import subprocess
 import sys
 import unittest
@@ -151,10 +152,183 @@ class SteamSummaryTest(unittest.TestCase):
 
     def test_modes_map_to_offline_mode(self):
         provider = FakeProvider({"steam": lambda request: {"ok": True, "request": request}})
-        with unittest.mock.patch.object(ctl, "provider_call", provider):
+        leases = unittest.mock.patch.multiple(ctl.leases, claim_online=lambda *_: [], guard=lambda *_: None)
+        holder = unittest.mock.patch.object(ctl, "online_record", return_value={})
+        with leases, holder, unittest.mock.patch.object(ctl, "provider_call", provider):
             self.assertEqual(ctl.steam("adb", "s", "online")["request"], {"op": "set", "mode": "off"})
             self.assertEqual(ctl.steam("adb", "s", "offline")["request"], {"op": "set", "mode": "on"})
             self.assertEqual(ctl.steam("adb", "s", "status")["request"], {"op": "status"})
+
+
+class OnlineDeviceTest(unittest.TestCase):
+    CLAIM = {"device": "FIT", "owner": "agent", "purpose": "Demo", "leaseEnded": False}
+
+    def setUp(self):
+        self.status = {"ok": True, "steamRunning": True, "offlineNow": False}
+        self.sign_in("Logged On")
+        self.requests, self.held, self.session, self.record = [], [], {}, {"id": "any"}
+        self.alive = False
+        self.log_after_switch = None
+        self.guard = unittest.mock.Mock(return_value={"status": "available"})
+        self.claim = unittest.mock.Mock(return_value=[])
+        clock = itertools.count(0, 20)
+        for owner, name, value in ((ctl, "provider_call", self.provider), (ctl.leases, "guard", self.guard),
+                                   (ctl.leases, "claim_online", self.claim), (ctl.time, "sleep", lambda _: None),
+                                   (ctl.time, "monotonic", lambda: next(clock)),
+                                   (ctl, "online_record", lambda *_: self.record),
+                                   (ctl, "open_game_link", lambda *_: None),
+                                   (ctl, "steam_alive", lambda *_: self.alive),
+                                   (ctl.leases, "online_elsewhere", lambda *_: (self.held, []))):
+            patcher = unittest.mock.patch.object(owner, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def sign_in(self, state, at="08:38:18"):
+        self.status["connectionLog"] = [f"[2026-12-09 {at}] [{state}, 4, 15] [U:1:1] x"] if state else []
+
+    def provider(self, adb, serial, method, request=None, **_):
+        request = request or {}
+        self.requests.append(request.get("mode") or request.get("op") or method)
+        if method == "state":
+            return {"ok": True, "session": self.session}
+        if method == "library":
+            return {"ok": True, "games": [{"id": "1", "name": "One", "source": "epic", "withoutSteam": False},
+                                          {"id": "2", "name": "Two", "source": "epic", "withoutSteam": True},
+                                          {"id": "3", "name": "Three", "source": "epic"}]}
+        if request.get("mode") and self.log_after_switch:
+            self.sign_in(*self.log_after_switch)
+        return dict(self.status)
+
+    def actions(self):
+        return [call.args[3] if len(call.args) > 3 else "touch" for call in self.guard.call_args_list]
+
+    def run_command(self, command, **options):
+        args = argparse.Namespace(command=command, app_id=None, game=None, wait=False, timeout=1)
+        vars(args).update(options)
+        return ctl.execute(args, "adb", "s")
+
+    def test_online_claims_before_it_switches(self):
+        self.claim.side_effect = ctl.leases.online_refusal([self.CLAIM])
+        with self.assertRaisesRegex(ctl.leases.OnlineBusy, "FIT is the online device"):
+            ctl.steam("adb", "s", "online")
+        self.assertEqual(["status"], self.requests)
+
+    def test_app_that_refuses_steam_commands_is_not_claimed(self):
+        self.status = {"ok": False, "error": {"code": "DISABLED", "message": "developer commands are off"}}
+        with self.assertRaises(ctl.ControlError):
+            ctl.steam("adb", "s", "online")
+        self.claim.assert_not_called()
+
+    def test_failed_switch_keeps_the_claim(self):
+        def connection_drops(*_):
+            self.status = {"ok": False, "error": {"code": "ADB_FAILED", "message": "timed out"}}
+            return []
+        self.claim.side_effect = connection_drops
+        with self.assertRaises(ctl.ControlError):
+            ctl.steam("adb", "s", "online")
+        self.claim.assert_called_once()
+        self.assertEqual([], self.actions())
+
+    def test_auto_claims_only_when_steam_runs(self):
+        ctl.steam("adb", "s", "auto")
+        self.claim.assert_called_once()
+        self.status["steamRunning"] = False
+        ctl.steam("adb", "s", "auto")
+        self.claim.assert_called_once()
+
+    def test_offline_and_release_wait_for_steam_to_confirm_signing_out(self):
+        for state in ("Logged On", "Logging Off", None):
+            self.sign_in(state)
+            for command in (ctl.steam_offline, ctl.release):
+                with self.assertRaisesRegex(ctl.ControlError, "not confirmed signing out"):
+                    command("adb", "s")
+        self.assertLessEqual(set(self.actions()), {"touch", "signing-out"})
+        self.record = {"id": "any"}
+        self.sign_in("Logged On")
+        self.log_after_switch = ("Logged Off", "08:39:00")
+        ctl.steam("adb", "s", "offline")
+        self.assertEqual("offline", self.actions()[-1])
+
+    def test_a_sign_out_from_before_the_switch_counts_only_if_steam_was_offline(self):
+        self.sign_in("Logged Off")
+        with self.assertRaisesRegex(ctl.ControlError, "not confirmed signing out"):
+            ctl.steam_offline("adb", "s")
+        self.record = {"id": "any"}
+        self.status["offlineNow"] = True
+        ctl.steam_offline("adb", "s")
+
+    def test_a_retry_still_needs_a_sign_out_newer_than_the_first_attempt(self):
+        self.sign_in("Logged Off")
+        for _ in range(2):
+            with self.assertRaisesRegex(ctl.ControlError, "not confirmed signing out"):
+                ctl.steam_offline("adb", "s")
+            self.status["offlineNow"] = True
+        self.sign_in("Logged Off", "08:39:00")
+        ctl.steam_offline("adb", "s")
+        self.assertEqual("offline", self.actions()[-1])
+        self.assertEqual(1, self.actions().count("signing-out"))
+        self.status["offlineNow"] = False  # Online again since: the earlier baseline no longer applies.
+        with self.assertRaisesRegex(ctl.ControlError, "not confirmed signing out"):
+            ctl.steam_offline("adb", "s")
+
+    def test_a_steam_client_that_is_still_exiting_is_not_signed_out_yet(self):
+        self.status["steamRunning"] = False
+        self.alive = True
+        for phase in ("STOPPING", "READY", "IDLE", "FAILED"):
+            self.session = {"phase": phase, "mode": "lxqt"}
+            with self.assertRaisesRegex(ctl.ControlError, "not confirmed signing out"):
+                ctl.release("adb", "s")
+        self.alive = False
+        self.session = {"phase": "READY", "mode": "lxqt"}
+        self.assertTrue(ctl.release("adb", "s")["steamOffline"])
+
+    def test_claim_made_in_another_build_is_not_cleared_through_this_one(self):
+        self.record = {"id": "any", "package": "com.droiddeck.other"}
+        with self.assertRaisesRegex(ctl.ControlError, "com.droiddeck.other"):
+            ctl.release("adb", "s")
+        self.assertEqual([], self.requests)
+
+    def test_other_devices_go_offline_without_waiting(self):
+        self.record = {}
+        ctl.steam("adb", "s", "offline")
+        self.assertEqual(["on"], self.requests)
+
+    def test_release_takes_only_the_online_device_offline(self):
+        self.status["steamRunning"] = False
+        self.assertTrue(ctl.release("adb", "s")["steamOffline"])
+        self.assertEqual(["touch", "signing-out", "offline", "release"], self.actions())
+        self.guard.reset_mock()
+        self.record = {}
+        self.assertNotIn("steamOffline", ctl.release("adb", "s"))
+        self.assertEqual(["release"], self.actions())
+
+    def test_only_what_can_sign_steam_in_defers(self):
+        self.held = [self.CLAIM]
+        for options in ({"app_id": 7}, {"game": "1"}, {"game": "3"}):
+            with self.assertRaises(ctl.leases.OnlineBusy):
+                self.run_command("launch", **options)
+        self.run_command("launch", game="2")
+        self.session = {"running": True, "mode": "steam", "suspended": True}
+        with self.assertRaises(ctl.leases.OnlineBusy):
+            self.run_command("resume")
+        for change in ({"suspended": False}, {"mode": "lxqt"}):
+            self.session = {"running": True, "mode": "steam", "suspended": True, **change}
+            self.run_command("resume")
+        self.status["offlineNow"] = True
+        self.run_command("launch", app_id=7)
+
+
+class SteamAliveTest(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux"), "runs the device's script")
+    def test_only_the_client_itself_counts(self):
+        wrapper = "gamescopereaper -- /data/x/bin/droiddeck-session steam"
+        for lines, alive in ((["steam -gamepadui -steamdeck"], True), (["FEX /root/steamrt64/steam -silent"], True),
+                             ([wrapper, "python3 /data/x/steam-compatibility /root/Steam"], False)):
+            def run(adb, serial, script):
+                table = "ps() { cat <<'EOF'" + chr(10) + chr(10).join(lines) + chr(10) + "EOF" + chr(10) + "}" + chr(10)
+                return subprocess.run(["sh", "-c", table + script], capture_output=True, text=True, check=True).stdout.strip()
+            with unittest.mock.patch.object(ctl.leases, "shell", side_effect=run):
+                self.assertEqual(alive, ctl.steam_alive("adb", "s"), lines)
 
 
 DUMP = {"ok": True, "windows": [
@@ -369,5 +543,69 @@ class DeviceTest(unittest.TestCase):
             self.assertEqual(adb_device.resolve_serial("adb", "retroid"), "192.168.0.96:5555")
 
 
+
+class AppFrontTest(unittest.TestCase):
+    RUNNING = {"ok": True, "session": {"running": True, "suspended": False}}
+    FRONT = {"ok": True, "command": "resume", "front": True}
+    SESSION_TOP = b"  topResumedActivity=ActivityRecord{1 u0 com.droiddeck.launcher/.SessionActivity t5}"
+    OTHER_TOP = b"  topResumedActivity=ActivityRecord{1 u0 com.other.app/.Main t9}"
+
+    def run_front(self, answers, tops=()):
+        shell = []
+        tops = list(tops)
+
+        def adb(adb, serial, *a, **k):
+            shell.append(a)
+            if a[-1:] == ("dumpsys activity activities | grep topResumedActivity",):
+                return completed(tops.pop(0) if len(tops) > 1 else (tops[0] if tops else b""))
+            return completed()
+
+        provider = FakeProvider(answers)
+        with unittest.mock.patch.object(ctl, "provider_call", provider), \
+                unittest.mock.patch.object(ctl, "run_adb", adb), \
+                unittest.mock.patch.object(ctl.time, "sleep", lambda s: None), \
+                unittest.mock.patch.object(ctl.time, "monotonic", itertools.count().__next__):
+            ctl.app_control("adb", "s", "front")
+        return provider, [a for a in shell if "am" in a]
+
+    def test_a_running_session_comes_back_instead_of_the_launcher(self):
+        provider, starts = self.run_front({"state": self.RUNNING, "resume": self.FRONT}, [self.SESSION_TOP])
+        self.assertEqual([c[0] for c in provider.calls], ["state", "resume"])
+        self.assertEqual(starts, [])
+
+    def test_a_blocked_start_retries_with_the_launcher_visible(self):
+        provider, starts = self.run_front({"state": self.RUNNING, "resume": self.FRONT},
+                                          [self.OTHER_TOP] * 5 + [self.SESSION_TOP])
+        self.assertEqual([c[0] for c in provider.calls], ["state", "resume", "resume"])
+        self.assertEqual(len(starts), 1)
+
+    def test_a_session_that_never_comes_to_the_front_is_an_error(self):
+        with self.assertRaises(ctl.ControlError) as caught:
+            self.run_front({"state": self.RUNNING, "resume": self.FRONT}, [self.OTHER_TOP])
+        self.assertEqual(caught.exception.code, "SESSION_NOT_FRONT")
+
+    def test_a_package_variant_names_the_session_in_full(self):
+        top = b"  topResumedActivity=ActivityRecord{1 u0 com.example.variant/com.droiddeck.launcher.SessionActivity t5}"
+        with unittest.mock.patch.object(ctl, "PACKAGE", "com.example.variant"):
+            provider, starts = self.run_front({"state": self.RUNNING, "resume": self.FRONT}, [top])
+        self.assertEqual(starts, [])
+
+    def test_a_session_that_stays_behind_exits_with_the_session_code(self):
+        self.assertEqual(ctl.exit_code(ctl.ControlError("x", "SESSION_NOT_FRONT")),
+                         ctl.exit_code(ctl.ControlError("x", "NO_ACTIVE_SESSION")))
+
+    def test_a_suspended_session_is_not_resumed_and_the_launcher_opens(self):
+        provider, starts = self.run_front({"state": {"ok": True, "session": {"running": True, "suspended": True}}})
+        self.assertEqual([c[0] for c in provider.calls], ["state"])
+        self.assertEqual(len(starts), 1)
+        self.assertIn(f"{ctl.PACKAGE}/{ctl.FRONT_END}", starts[0])
+
+    def test_without_a_session_the_launcher_opens(self):
+        provider, starts = self.run_front({"state": {"ok": True, "session": {"running": False}}})
+        self.assertEqual(len(starts), 1)
+        self.assertIn(f"{ctl.PACKAGE}/{ctl.FRONT_END}", starts[0])
+
+
 if __name__ == "__main__":
     unittest.main()
+

@@ -13,6 +13,12 @@ object NoSteamLaunch {
 
     class Command(val program: String, val args: List<String>, val name: String)
 
+    fun running(mode: String, program: String?): Boolean =
+        mode == SessionService.MODE_RUN && program in setOf(PROTON_RUN, EPIC, BATTLENET)
+
+    fun windowsGames(mode: String, program: String?): Boolean =
+        mode == SessionService.MODE_STEAM || mode == SessionService.MODE_DESKTOP || running(mode, program)
+
     fun scope(game: Library.SteamGame): String? = when {
         game.library == Library.EPIC_LAUNCHER -> EpicClient.shortcutAppId.toString()
         game.library == Library.BATTLENET_LAUNCHER -> com.droiddeck.launcher.runtime.BattleNet.APP_ID.toString()
@@ -58,7 +64,7 @@ object NoSteamLaunch {
         game.library == Library.EPIC_LAUNCHER -> Command(EPIC, listOf("run"), game.name)
         viaBattleNet(game) ->
             game.storeId?.let(com.droiddeck.launcher.runtime.BattleNet::title)?.let { Command(BATTLENET, listOf("launch", it.code), game.name) }
-        game.library == Library.ADDED -> added?.let { a -> a.steamAppId?.let { Command(PROTON_RUN, listOf("--app", it.toString()), a.name) } ?: addedCommand(a) }
+        game.library == Library.ADDED -> added?.takeUnless { it.linux }?.let { a -> a.steamAppId?.let { Command(PROTON_RUN, listOf("--app", it.toString()), a.name) } ?: addedCommand(a) }
         game.appId > 0 -> Command(PROTON_RUN, listOf("--app", game.appId.toString()), game.name)
         else -> null
     }
