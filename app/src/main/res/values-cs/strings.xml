@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">Aplikace nemohou používat NPU tohoto zařízení</string>
     <string name="lsfg_npu_dll">Tato verze Lossless Scaling s NPU nefunguje</string>
     <string name="lsfg_npu_failed">Modul NPU se nespustil</string>
+    <string name="lsfg_npu_lower_flow">Nedostatek paměti pro generování snímků na NPU. Zkuste snížit měřítko toku na %1$d %%. Potřebné množství paměti se tím nemusí snížit.</string>
+    <string name="lsfg_npu_lower_resolution">Nedostatek paměti pro generování snímků na NPU. Zkuste snížit rozlišení hry.</string>
     <string name="lsfg_npu_hud_hold_title">Uchování HUD (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Chrání statické prvky HUD před zkreslením pomocí neuronového modelu BacterIA na NPU.</string>
     <string name="lsfg_flow_scale">Měřítko toku %1$d%%</string>
@@ -651,6 +653,9 @@
     <string name="perf_gpuclock">Udržet GPU na nejvyšších taktech</string>
     <string name="perf_menu_fan_off">Ventilátor vypnutý v nabídkách DroidDecku</string>
     <string name="perf_menu_fan_off_hint">Game Space spouští ventilátor, kdykoli je DroidDeck otevřený. Tato volba ho nechá vypnutý na domovské obrazovce a v nabídkách Steamu. Nastavení ventilátoru v Game Space platí znovu, jakmile začne hra.</string>
+    <string name="perf_graphics_memory_limit">Limit grafické paměti</string>
+    <string name="perf_graphics_memory_limit_hint">Každá hra v relaci uvidí nejvýše tolik videopaměti, takže hry, které podle ní volí textury, spotřebují méně RAM. Hry mohou v případě potřeby použít více. Platí od příští relace.</string>
+    <string name="perf_graphics_memory_gb">%1$d GB</string>
     <string name="perf_fixes">Opravy relace</string>
     <string name="perf_sysmem">Turnip: vykreslování sysmem</string>
     <string name="perf_sysmem_hint">Platí pro klienta Steam i hry. Vyžadováno na Adreno 710/720/722.</string>
@@ -2827,6 +2832,7 @@
     <string name="bnet_dl_failed">Stahovač Blizzardu se zastavil: %1$s</string>
     <string name="bnet_dl_stalled">Stahovač Blizzardu přestal postupovat.</string>
     <string name="bnet_dl_agent_error">Chyba Blizzardu %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard nemohl získat přístup ke složce hry (chyba 703). Zkontrolujte její oprávnění nebo vyberte jinou složku.</string>
     <string name="bnet_update">Aktualizovat</string>
     <string name="bnet_store">Hry od Blizzardu</string>
     <string name="stores_resume_install">Pokračovat v instalaci</string>
@@ -4497,14 +4503,14 @@
     <string name="theme_custom_rgb">Režim RGB</string>
     <string name="theme_custom_rgb_hint">Mění hlavní barvu a barvu zvýraznění v celém spektru duhy.</string>
     <string name="theme_custom_rgb_locked">Při zapnutí je řízeno režimem RGB.</string>
-    <string name="shader_prep_title">Připravit shadery</string>
+    <string name="shader_prep_title">Kompilovat shadery</string>
     <string name="shader_prep_complete">Dokončeno</string>
     <string name="shader_prep_waiting">Čeká se</string>
     <string name="shader_prep_failed">Selhalo: %1$s</string>
     <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
-    <string name="shader_prep_manual">Připravit ručně</string>
-    <string name="shader_prep_start">Připravit</string>
-    <string name="shader_prep_preparing">Příprava shaderů</string>
+    <string name="shader_prep_manual">Kompilovat ručně</string>
+    <string name="shader_prep_start">Kompilovat</string>
+    <string name="shader_prep_preparing">Kompilace shaderů</string>
     <string name="shader_prep_clear">Vymazat mezipaměť shaderů</string>
     <string name="display_upscale_order">Pořadí škálování</string>
     <string name="display_upscale_order_before">Před generováním snímků</string>

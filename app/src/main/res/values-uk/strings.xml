@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">Застосунки не можуть використовувати NPU цього пристрою</string>
     <string name="lsfg_npu_dll">Ця версія Lossless Scaling не працює з NPU</string>
     <string name="lsfg_npu_failed">Рушій NPU не запустився</string>
+    <string name="lsfg_npu_lower_flow">Недостатньо пам’яті для генерації кадрів на NPU. Спробуйте зменшити масштаб потоку до %1$d %%. Обсяг потрібної пам’яті може не зменшитися.</string>
+    <string name="lsfg_npu_lower_resolution">Недостатньо пам’яті для генерації кадрів на NPU. Спробуйте знизити роздільну здатність гри.</string>
     <string name="lsfg_npu_hud_hold_title">Фіксація HUD (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Захищає статичні елементи HUD від спотворень за допомогою нейромережевої моделі BacterIA на NPU.</string>
     <string name="lsfg_flow_scale">Масштаб потоку %1$d%%</string>
@@ -651,6 +653,9 @@
     <string name="perf_gpuclock">Тримати GPU на максимальній частоті</string>
     <string name="perf_menu_fan_off">Вентилятор вимкнено в меню DroidDeck</string>
     <string name="perf_menu_fan_off_hint">Game Space вмикає вентилятор, поки відкрито DroidDeck. Цей параметр тримає його вимкненим на головному екрані та в меню Steam. Коли починається гра, знову діє налаштування вентилятора Game Space.</string>
+    <string name="perf_graphics_memory_limit">Обмеження відеопам’яті</string>
+    <string name="perf_graphics_memory_limit_hint">Кожна гра в сеансі бачить не більше цього обсягу відеопам’яті, тож ігри, що добирають текстури за ним, витрачають менше ОЗП. За потреби ігри все одно можуть використати більше. Діє з наступного сеансу.</string>
+    <string name="perf_graphics_memory_gb">%1$d ГБ</string>
     <string name="perf_fixes">Виправлення сеансу</string>
     <string name="perf_sysmem">Turnip: рендеринг через sysmem</string>
     <string name="perf_sysmem_hint">Застосовується до клієнта Steam та ігор. Потрібно для Adreno 710/720/722.</string>
@@ -2827,6 +2832,7 @@
     <string name="bnet_dl_failed">Завантажувач Blizzard зупинився: %1$s</string>
     <string name="bnet_dl_stalled">Завантажувач Blizzard перестав просуватися.</string>
     <string name="bnet_dl_agent_error">Помилка Blizzard %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard не вдалося отримати доступ до папки гри (помилка 703). Перевірте дозволи або виберіть іншу папку.</string>
     <string name="bnet_update">Оновити</string>
     <string name="bnet_store">Ігри Blizzard</string>
     <string name="stores_resume_install">Продовжити встановлення</string>
@@ -4497,14 +4503,14 @@
     <string name="theme_custom_rgb">Режим RGB</string>
     <string name="theme_custom_rgb_hint">Змінює основний колір і колір виділення в усьому спектрі веселки.</string>
     <string name="theme_custom_rgb_locked">Керується режимом RGB, коли його ввімкнено.</string>
-    <string name="shader_prep_title">Підготувати шейдери</string>
+    <string name="shader_prep_title">Компілювати шейдери</string>
     <string name="shader_prep_complete">Завершено</string>
     <string name="shader_prep_waiting">Очікування</string>
     <string name="shader_prep_failed">Помилка: %1$s</string>
     <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
-    <string name="shader_prep_manual">Готувати вручну</string>
-    <string name="shader_prep_start">Підготувати</string>
-    <string name="shader_prep_preparing">Підготовка шейдерів</string>
+    <string name="shader_prep_manual">Компілювати вручну</string>
+    <string name="shader_prep_start">Компілювати</string>
+    <string name="shader_prep_preparing">Компіляція шейдерів</string>
     <string name="shader_prep_clear">Очистити кеш шейдерів</string>
     <string name="display_upscale_order">Порядок масштабування</string>
     <string name="display_upscale_order_before">До генерації кадрів</string>

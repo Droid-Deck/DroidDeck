@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.gpu
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.util.Log
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.wayland.WaylandCompositor
@@ -38,6 +39,18 @@ object FrameGen {
         companion object {
             val OFF = Mode(ENGINE_OFF)
         }
+    }
+
+    data class Profile(val gameId: String?, val mode: Mode, val lsfgModel: Int = LSFG_MODEL_31) {
+        fun matches(id: String?, selected: Mode, model: Int) = gameId == id && mode == selected && lsfgModel == model
+
+        fun canReuse(previous: Profile?) = previous != null && mode == previous.mode &&
+            (mode.engine != ENGINE_LSFG || (lsfgModel == previous.lsfgModel && (!mode.npu || gameId == previous.gameId)))
+    }
+
+    fun profile(context: Context, gameId: String?): Profile {
+        val mode = mode(context, gameId)
+        return Profile(gameId, mode, if (mode.engine == ENGINE_LSFG) lsfgModel(context) else LSFG_MODEL_31)
     }
 
     fun engine(context: Context): String = mode(context).engine
@@ -113,7 +126,9 @@ object FrameGen {
             .takeIf { it in LSFG_FLOW_PERCENTS } ?: DEFAULT_LSFG_FLOW_PERCENT
 
     fun setLsfgFlowPercent(context: Context, percent: Int) {
+        val previous = lsfgFlowPercent(context)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt("lsfg_flow", percent).apply()
+        if (previous != lsfgFlowPercent(context)) LsfgNpu.resetReport()
     }
 
     /** LSFG 4 needs a Lossless.dll from Lossless Scaling 3.3 or later; with an older one LSFG 3.1 runs. */
@@ -125,8 +140,20 @@ object FrameGen {
         }
 
     fun setLsfgModel(context: Context, model: Int) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putInt("lsfg_model", if (model == LSFG_MODEL_4) LSFG_MODEL_4 else LSFG_MODEL_31).apply()
+        val previous = lsfgModel(context)
+        val next = if (model == LSFG_MODEL_4) LSFG_MODEL_4 else LSFG_MODEL_31
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt("lsfg_model", next).apply()
+        if (previous != next) LsfgNpu.resetReport()
+    }
+
+    internal fun watchLsfgSettings(context: Context, onChange: () -> Unit): () -> Unit {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == "lsfg_model" || key == "lsfg_flow") onChange()
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onChange()
+        return { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
     fun label(context: Context): String = label(context, mode(context))
@@ -165,7 +192,13 @@ object FrameGen {
     fun apply(context: Context, mode: Mode, refreshHz: Float): String? =
         applyPrepared(context, prepareApply(context, mode), refreshHz)
 
-    fun applyPrepared(context: Context, prepared: PreparedApply, refreshHz: Float): String? {
+    fun applyPrepared(
+        context: Context,
+        prepared: PreparedApply,
+        refreshHz: Float,
+        profileChanged: Boolean = false,
+        model: Int = lsfgModel(context),
+    ): String? {
         val mode = prepared.mode
         WaylandCompositor.nativeSetFrameGenPacer(pacerEnabled(context))
         when (mode.engine) {
@@ -174,6 +207,7 @@ object FrameGen {
                 val cachePath = prepared.lsfgCachePath
                 if (status != LsfgNative.STATUS_OK || cachePath == null) {
                     WaylandCompositor.nativeSetFrameGenArmed(false, 0, 0)
+                    if (profileChanged) LsfgNpu.resetReport()
                     val problem = context.getString(
                         when {
                             status != LsfgNative.STATUS_NOT_INSTALLED -> R.string.lsfg_problem_failed
@@ -188,9 +222,10 @@ object FrameGen {
                 WaylandCompositor.nativeSetLsfgCachePath(cachePath)
                 WaylandCompositor.nativeSetLsfgNpu(mode.npu, LsfgNpu.dspDir(context).path, LsfgNpu.paramsDir(context).path)
                 WaylandCompositor.nativeSetLsfgNpuHudHold(mode.npu && mode.npuHudHold)
-                WaylandCompositor.nativeSetLsfgModel(lsfgModel(context))
+                WaylandCompositor.nativeSetLsfgModel(model)
                 WaylandCompositor.nativeSetFrameGenTuning(lsfgFlowPercent(context) / 100f, refreshHz)
                 WaylandCompositor.nativeSetFrameGenArmed(true, mode.multiplier, mode.target)
+                if (mode.npu && profileChanged) LsfgNative.nativeNpuGameChanged()
             }
             ENGINE_DDFG -> {
                 WaylandCompositor.nativeSetFrameGenEngine(WaylandCompositor.FG_ENGINE_DDFG)
@@ -205,6 +240,7 @@ object FrameGen {
             }
             else -> WaylandCompositor.nativeSetFrameGenArmed(false, 0, 0)
         }
+        if (profileChanged) LsfgNpu.resetReport()
         Log.i(TAG, "frame generation: $mode at ${refreshHz}Hz")
         return null
     }

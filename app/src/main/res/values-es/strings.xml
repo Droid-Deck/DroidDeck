@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">Las aplicaciones no pueden usar la NPU de este dispositivo</string>
     <string name="lsfg_npu_dll">Esta versión de Lossless Scaling no funciona con la NPU</string>
     <string name="lsfg_npu_failed">El motor de la NPU no se ha iniciado</string>
+    <string name="lsfg_npu_lower_flow">No hay suficiente memoria para generar fotogramas con la NPU. Prueba a reducir la escala de flujo al %1$d %%. Es posible que se siga necesitando la misma cantidad de memoria.</string>
+    <string name="lsfg_npu_lower_resolution">No hay suficiente memoria para generar fotogramas con la NPU. Prueba a bajar la resolución del juego.</string>
     <string name="lsfg_npu_hud_hold_title">Estabilizar HUD (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Protege los elementos estáticos del HUD de deformaciones mediante el modelo neuronal BacterIA en la NPU.</string>
     <string name="lsfg_flow_scale">Escala de flujo %1$d%%</string>
@@ -649,6 +651,9 @@
     <string name="perf_gpuclock">Mantener la GPU a su reloj máximo</string>
     <string name="perf_menu_fan_off">Ventilador apagado en los menús de DroidDeck</string>
     <string name="perf_menu_fan_off_hint">Game Space enciende el ventilador siempre que DroidDeck está abierto. Esto lo mantiene apagado en la pantalla de inicio y los menús de Steam. El ajuste del ventilador de Game Space vuelve a aplicarse al empezar un juego.</string>
+    <string name="perf_graphics_memory_limit">Límite de memoria gráfica</string>
+    <string name="perf_graphics_memory_limit_hint">Cada juego de la sesión ve como máximo esta cantidad de memoria de vídeo, así que los juegos que ajustan sus texturas según ella usan menos RAM. Los juegos aún pueden usar más si lo necesitan. Se aplica desde la próxima sesión.</string>
+    <string name="perf_graphics_memory_gb">%1$d GB</string>
     <string name="perf_fixes">Correcciones de sesión</string>
     <string name="perf_sysmem">Turnip: renderizado sysmem</string>
     <string name="perf_sysmem_hint">Se aplica al cliente de Steam y a los juegos. Obligatorio en Adreno 710/720/722.</string>
@@ -2800,6 +2805,7 @@
     <string name="bnet_dl_failed">El descargador de Blizzard se ha detenido: %1$s</string>
     <string name="bnet_dl_stalled">El descargador de Blizzard ha dejado de avanzar.</string>
     <string name="bnet_dl_agent_error">Error de Blizzard %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard no pudo acceder a la carpeta del juego (error 703). Comprueba sus permisos o elige otra carpeta.</string>
     <string name="bnet_update">Actualizar</string>
     <string name="bnet_store">Juegos de Blizzard</string>
     <string name="stores_resume_install">Reanudar instalación</string>
@@ -4456,14 +4462,14 @@
     <string name="theme_custom_rgb">Modo RGB</string>
     <string name="theme_custom_rgb_hint">Alterna los colores principal y de resaltado por todo el arcoíris.</string>
     <string name="theme_custom_rgb_locked">Controlado por el modo RGB mientras esté activado.</string>
-    <string name="shader_prep_title">Preparar sombreadores</string>
+    <string name="shader_prep_title">Compilar sombreadores</string>
     <string name="shader_prep_complete">Completado</string>
     <string name="shader_prep_waiting">En espera</string>
     <string name="shader_prep_failed">Error: %1$s</string>
     <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
-    <string name="shader_prep_manual">Preparar manualmente</string>
-    <string name="shader_prep_start">Preparar</string>
-    <string name="shader_prep_preparing">Preparando shaders</string>
+    <string name="shader_prep_manual">Compilar manualmente</string>
+    <string name="shader_prep_start">Compilar</string>
+    <string name="shader_prep_preparing">Compilando sombreadores</string>
     <string name="shader_prep_clear">Borrar caché de sombreadores</string>
     <string name="display_upscale_order">Orden de escalado</string>
     <string name="display_upscale_order_before">Antes de generar fotogramas</string>

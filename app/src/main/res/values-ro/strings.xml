@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">Aplicațiile nu pot folosi NPU-ul acestui dispozitiv</string>
     <string name="lsfg_npu_dll">Această versiune de Lossless Scaling nu funcționează cu NPU</string>
     <string name="lsfg_npu_failed">Motorul NPU nu a pornit</string>
+    <string name="lsfg_npu_lower_flow">Memorie insuficientă pentru generarea cadrelor cu NPU. Încearcă să reduci scara fluxului la %1$d%%. Este posibil să fie nevoie de la fel de multă memorie.</string>
+    <string name="lsfg_npu_lower_resolution">Memorie insuficientă pentru generarea cadrelor cu NPU. Încearcă să reduci rezoluția jocului.</string>
     <string name="lsfg_npu_hud_hold_title">Fixare HUD (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Protejează elementele statice ale HUD împotriva distorsionării folosind modelul neuronal BacterIA pe NPU.</string>
     <string name="lsfg_flow_scale">Scara fluxului %1$d%%</string>
@@ -649,6 +651,9 @@
     <string name="perf_gpuclock">Fixează GPU-ul la frecvența maximă</string>
     <string name="perf_menu_fan_off">Ventilator oprit în meniurile DroidDeck</string>
     <string name="perf_menu_fan_off_hint">Game Space pornește ventilatorul cât timp DroidDeck este deschis. Opțiunea îl ține oprit pe ecranul principal și în meniurile Steam. Setarea de ventilator din Game Space se aplică din nou când începe un joc.</string>
+    <string name="perf_graphics_memory_limit">Limită memorie grafică</string>
+    <string name="perf_graphics_memory_limit_hint">Fiecare joc din sesiune vede cel mult atâta memorie video, astfel încât jocurile care își aleg texturile după ea folosesc mai puțină RAM. Jocurile pot folosi totuși mai mult dacă au nevoie. Se aplică de la următoarea sesiune.</string>
+    <string name="perf_graphics_memory_gb">%1$d GB</string>
     <string name="perf_fixes">Remedieri de sesiune</string>
     <string name="perf_sysmem">Turnip: randare sysmem</string>
     <string name="perf_sysmem_hint">Se aplică clientului Steam și jocurilor. Necesară pe Adreno 710/720/722.</string>
@@ -2800,6 +2805,7 @@
     <string name="bnet_dl_failed">Programul de descărcare Blizzard s-a oprit: %1$s</string>
     <string name="bnet_dl_stalled">Programul de descărcare Blizzard nu mai avansează.</string>
     <string name="bnet_dl_agent_error">Eroare Blizzard %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard nu a putut accesa folderul jocului (eroare 703). Verifică permisiunile acestuia sau alege un alt folder.</string>
     <string name="bnet_update">Actualizează</string>
     <string name="bnet_store">Jocuri Blizzard</string>
     <string name="stores_resume_install">Reia instalarea</string>
@@ -4456,14 +4462,14 @@
     <string name="theme_custom_rgb">Mod RGB</string>
     <string name="theme_custom_rgb_hint">Parcurge culorile curcubeului pentru culoarea principală și cea de evidențiere.</string>
     <string name="theme_custom_rgb_locked">Este controlat de modul RGB cât timp este activat.</string>
-    <string name="shader_prep_title">Pregătește shaderele</string>
+    <string name="shader_prep_title">Compilează shaderele</string>
     <string name="shader_prep_complete">Finalizat</string>
     <string name="shader_prep_waiting">În așteptare</string>
     <string name="shader_prep_failed">Eșuat: %1$s</string>
     <string name="shader_prep_running">%1$s · %2$s / %3$s</string>
-    <string name="shader_prep_manual">Pregătire manuală</string>
-    <string name="shader_prep_start">Pregătește</string>
-    <string name="shader_prep_preparing">Se pregătesc shaderele</string>
+    <string name="shader_prep_manual">Compilare manuală</string>
+    <string name="shader_prep_start">Compilează</string>
+    <string name="shader_prep_preparing">Se compilează shaderele</string>
     <string name="shader_prep_clear">Șterge memoria cache a shaderelor</string>
     <string name="display_upscale_order">Ordinea scalării</string>
     <string name="display_upscale_order_before">Înainte de generarea de cadre</string>
