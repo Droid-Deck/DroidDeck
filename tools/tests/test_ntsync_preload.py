@@ -603,6 +603,8 @@ static int mock_sem = -1;
 static int mock_mtx = -1;
 static int mock_ev = -1;
 static int openat_calls;
+static int reenter;
+static int host_present = 1;
 
 static long mock_syscall(long num, ...);
 #define syscall(...) mock_syscall(__VA_ARGS__)
@@ -630,6 +632,7 @@ void dd_nl_after_dup(void *s, int fd) { (void)s; (void)fd; }
 void dd_fsync_fds_closed(unsigned int a, unsigned int b) { (void)a; (void)b; }
 void dd_venc_closed(int fd) { (void)fd; }
 void dd_vdec_closed(int fd) { (void)fd; }
+void dd_webpump_read(int fd) { (void)fd; }
 
 static long mock_syscall(long num, ...) {
   va_list ap;
@@ -642,6 +645,11 @@ static long mock_syscall(long num, ...) {
     va_end(ap);
     if (path && strcmp(path, "/dev/ntsync") == 0) {
       openat_calls++;
+      if (reenter) {
+        reenter = 0;
+        return dd_ntsync_open(path, flags);
+      }
+      if (!host_present) { errno = ENOENT; return -1; }
       mock_dev = open("/dev/null", O_RDONLY | O_CLOEXEC);
       return mock_dev;
     }
@@ -732,6 +740,19 @@ static int verify_emulated(int dev) {
   return ok;
 }
 
+static int verify_shared(int dev) {
+  struct stat st;
+  if (fstat(dev, &st) != 0 || ((uint64_t)st.st_size & ~0xffffull) != NS_DEV_MAGIC) return 0;
+  struct ns_event_args ev = { 1, 1 };
+  int efd = -1;
+  if (!dd_ntsync_ioctl(dev, NS_CREATE_EVENT, &ev, &efd) || efd < 0) return 0;
+  struct itimerspec its;
+  int ok = timerfd_gettime(efd, &its) == 0;
+  uint64_t tok = (uint64_t)its.it_interval.tv_sec * 1000000000ull + (uint64_t)its.it_interval.tv_nsec;
+  close(efd);
+  return ok && ((tok >> 40) & 0xffff) == ((uint64_t)st.st_size & 0xffff);
+}
+
 int main(void) {
   setenv("DD_SYNC", "1", 1);
   unsetenv("PROTON_NO_NTSYNC");
@@ -751,6 +772,25 @@ int main(void) {
   if (dev < 0 || dev != mock_dev) { printf("FAIL passthrough dev=%d mock=%d\n", dev, mock_dev); return 1; }
   int dummy = 0;
   if (dd_ntsync_ioctl(dev, NS_CREATE_EVENT, NULL, &dummy)) { printf("FAIL passthrough tracked as emulated\n"); return 1; }
+  close(dev);
+
+  for (host_present = 0; host_present <= 1; host_present++) {
+    for (mode = 1; mode <= 3; mode++) {
+      reenter = 1;
+      mock_dev = -1;
+      dev = dd_ntsync_open("/dev/ntsync", O_RDWR | O_CLOEXEC);
+      if (dev < 0 || !verify_emulated(dev) || !verify_shared(dev)) {
+        printf("FAIL reentered open host=%d mode=%d\n", host_present, mode);
+        return 1;
+      }
+      close(dev);
+    }
+  }
+  host_present = 1;
+  mode = 4;
+  reenter = 1;
+  dev = dd_ntsync_open("/dev/ntsync", O_RDWR | O_CLOEXEC);
+  if (dev < 0 || dev != mock_dev) { printf("FAIL reentered passthrough dev=%d mock=%d\n", dev, mock_dev); return 1; }
   close(dev);
 
   /* PROTON_NO_NTSYNC=1 hides /dev/ntsync without calling host openat */

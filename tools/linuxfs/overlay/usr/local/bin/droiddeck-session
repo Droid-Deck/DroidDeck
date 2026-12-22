@@ -882,6 +882,13 @@ dd_xprop_set_all() {
   done
   [ "$ok" = 1 ]
 }
+# On Steam's own display this restores Steam's window, which takes the focus off a menu it has open.
+dd_restore_game_window() {
+  local now
+  now=$(xprop -root GAMESCOPE_FOCUSED_APP 2>/dev/null)
+  [ "${now##* }" = "$1" ] || return 1
+  DISPLAY=${STEAM_GAME_DISPLAY_0:-$DISPLAY} xprop -root -f GAMESCOPE_RESTORE_FOCUS_WINDOW 32c -set GAMESCOPE_RESTORE_FOCUS_WINDOW 1 2>/dev/null
+}
 dd_stretch_game_screen() {
   local idx w h super
   IFS=', ' read -r idx w h super <<<"$1"
@@ -1750,7 +1757,7 @@ case $mode in
             case $pv in ''|*[!0-9]*) prev=; continue ;; esac
             if [ "$prev" = 769 ] && [ "$pv" != 769 ]; then
               nap 1
-              dd_xprop_set_all GAMESCOPE_RESTORE_FOCUS_WINDOW 1 \
+              dd_restore_game_window "$pv" \
                 && echo "== resume: asked gamescope to restore the game window (app $pv)"
             fi
             prev=$pv
