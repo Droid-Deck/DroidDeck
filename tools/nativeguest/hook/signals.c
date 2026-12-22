@@ -60,14 +60,124 @@ static long sigsys_id_change(int nr, const unsigned long long *regs, long ret_va
 }
 #endif
 
+#if defined(__aarch64__)
+static int sigsys_path_regs(int nr, int which[2]) {
+    switch (nr) {
+    case 27: case 33: case 34: case 35: case 48: case 53: case 54: case 56:
+    case 78: case 79: case 88: case 291: case 439: case 452:
+        which[0] = 1;
+        return 1;
+    case 37: case 38: case 276:
+        which[0] = 1;
+        which[1] = 3;
+        return 2;
+    case 36:
+        which[0] = 2;
+        return 1;
+    case 45: case 49:
+        which[0] = 0;
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static __thread char g_sigsys_scratch[PATH_MAX];
+
+static int sigsys_read_path(unsigned long long addr, char *out) {
+    int fds[2];
+    int kept_errno = errno;
+    size_t total = 0;
+    int found = 0;
+    if (call_orig_syscall(SYS_pipe2, (unsigned long)fds, O_NONBLOCK | O_CLOEXEC, 0, 0, 0, 0) < 0) {
+        errno = kept_errno;
+        return 0;
+    }
+    while (!found && total < PATH_MAX) {
+        unsigned long long at = addr + total;
+        size_t want = 4096 - (size_t)(at & 4095);
+        if (want > PATH_MAX - total) want = PATH_MAX - total;
+        long wrote = call_orig_syscall(SYS_write, (unsigned long)fds[1], (unsigned long)at, want, 0, 0, 0);
+        if (wrote <= 0) break;
+        long got = call_orig_syscall(SYS_read, (unsigned long)fds[0], (unsigned long)(out + total), (unsigned long)wrote, 0, 0, 0);
+        if (got != wrote) break;
+        found = memchr(out + total, '\0', (size_t)got) != NULL;
+        total += (size_t)got;
+    }
+    call_orig_syscall(SYS_close, (unsigned long)fds[0], 0, 0, 0, 0, 0);
+    call_orig_syscall(SYS_close, (unsigned long)fds[1], 0, 0, 0, 0, 0);
+    errno = kept_errno;
+    return found;
+}
+#endif
+
+static void call_app_sigsys(int sig, siginfo_t *info, void *ctx) {
+#if defined(__aarch64__)
+    unsigned long long *regs = ((ucontext_t *)ctx)->uc_mcontext.regs;
+    int which[2] = {0, 0};
+    unsigned long long saved[2] = {0, 0};
+    unsigned long long placed[2] = {0, 0};
+    size_t placed_len[2] = {0, 0};
+    size_t host_prefix[2] = {0, 0};
+    size_t guest_prefix[2] = {0, 0};
+    int n = info->si_arch == DDNATV_HOST_AUDIT_ARCH ? sigsys_path_regs(info->si_syscall, which) : 0;
+    for (int i = 0; i < n; i++) {
+        char host[PATH_MAX];
+        saved[i] = regs[which[i]];
+        if (!saved[i] || !sigsys_read_path(saved[i], host) || host[0] != '/' ||
+            !guest_path_of_host_dir(host, g_sigsys_scratch, PATH_MAX))
+            continue;
+        size_t len = strlen(g_sigsys_scratch) + 1;
+        char *guest = __builtin_alloca(len);
+        memcpy(guest, g_sigsys_scratch, len);
+        regs[which[i]] = (unsigned long long)guest;
+        placed[i] = (unsigned long long)guest;
+        placed_len[i] = len;
+        size_t host_len = strlen(host) + 1;
+        size_t suffix = 0;
+        while (suffix < host_len && suffix < len && host[host_len - 1 - suffix] == guest[len - 1 - suffix])
+            suffix++;
+        host_prefix[i] = host_len - suffix;
+        guest_prefix[i] = len - suffix;
+    }
+#endif
+    uint64_t sigsys = 1ULL << (SIGSYS - 1);
+    int nodefer = (g_app_sigsys.sa_flags & SA_NODEFER) != 0 && !sigismember(&g_app_sigsys.sa_mask, SIGSYS);
+    int kept_errno = errno;
+    if (nodefer) call_orig_syscall(SYS_rt_sigprocmask, SIG_UNBLOCK, (unsigned long)&sigsys, 0, sizeof(sigsys), 0, 0);
+    errno = kept_errno;
+    if (g_app_sigsys.sa_flags & SA_SIGINFO) g_app_sigsys.sa_sigaction(sig, info, ctx);
+    else g_app_sigsys.sa_handler(sig);
+    kept_errno = errno;
+    if (nodefer) call_orig_syscall(SYS_rt_sigprocmask, SIG_BLOCK, (unsigned long)&sigsys, 0, sizeof(sigsys), 0, 0);
+    errno = kept_errno;
+#if defined(__aarch64__)
+    for (int j = 0; j < n; j++) {
+        unsigned long long now = regs[which[j]];
+        for (int i = 0; i < n; i++) {
+            if (!placed[i]) continue;
+            if (now == placed[i]) {
+                regs[which[j]] = saved[i];
+                break;
+            }
+            if (now > placed[i] && now < placed[i] + placed_len[i]) {
+                size_t offset = now - placed[i];
+                regs[which[j]] = saved[i] + (offset >= guest_prefix[i] ? host_prefix[i] + offset - guest_prefix[i]
+                                                                       : (offset < host_prefix[i] ? offset : host_prefix[i]));
+                break;
+            }
+        }
+    }
+#endif
+}
+
 // Intercept SECCOMP blocked syscalls (SIGSYS), resolve sandbox/landlock gracefully, and advance PC
 static void ddnatv_sigsys_handler(int sig, siginfo_t *info, void *ctx) {
     if (!ctx || !info) return;
     if (clockshift_sigsys(info, (ucontext_t *)ctx)) return;
     int host_trap = info->si_code == SYS_SECCOMP && info->si_errno == 0 && info->si_arch == DDNATV_HOST_AUDIT_ARCH;
     if (!host_trap && g_app_sigsys_set) {
-        if (g_app_sigsys.sa_flags & SA_SIGINFO) g_app_sigsys.sa_sigaction(sig, info, ctx);
-        else g_app_sigsys.sa_handler(sig);
+        call_app_sigsys(sig, info, ctx);
         return;
     }
     if (!host_trap) {

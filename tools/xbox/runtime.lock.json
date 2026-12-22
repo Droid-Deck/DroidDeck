@@ -1,25 +1,25 @@
 {
   "repository": "domsvoboda/nexus-runtime",
-  "tag": "runtime-11.0-20261102-g76c6dd13",
-  "archive": "nexus-runtime-11.0-experimental-g76c6dd13-x86_64.tar.xz",
-  "sha512": "ed6bf55af56128d831ec78ce223770978250d8a4692ea1f24f26258e9d5460c8106e9e6000f554665c91cfcf2abdd235e018d845d8f0cbbed0daaa3d50e61b62",
+  "tag": "runtime-11.0-experimental-g86b2e622",
+  "archive": "nexus-runtime-11.0-experimental-g86b2e622-x86_64.tar.xz",
+  "sha512": "a93d566b68f56e6689d644cc3006bd91515e0ef849898cc9b0603ebceda01be5d5e8c5b21718d0ff073f5f1d6fbc31727f4a92450754465c6b8ef32a14c7e5fd",
   "source": {
-    "name": "nexus-runtime-11.0-experimental-g76c6dd13-source.tar.xz",
-    "sha256": "9fd3ce24d0c9032fc2237df828c69f07e3de67f6c7008c89881ae7b805f953f5"
+    "name": "nexus-runtime-11.0-experimental-g86b2e622-source.tar.xz",
+    "sha256": "ec8c3d0c8b2a9fe37a53bcaec15a43c3ed9c0c001a4531578c73adc23505f050"
   },
-  "xgameruntime": "455b1ba9c59984f9478af062fa1aec496bc58ccc",
+  "xgameruntime": "b25c05f3d74c4574df93b6fa6c33f06847202ee3",
   "dlls": {
-    "twinapi.appcore.dll": "a9e640dee244a900a2d629ea62f2794e8ff973f916871b32b8f3b0f385e70006",
-    "windows.web.dll": "c0b3c78c0d61f0df5387f8bbf6b6b1090d27db07ebdf6f941dce51b02dd28faa",
-    "libnghttp2.dll": "a9c265b965d9af735886eb51e01afde905bc7ea53ed3dcc9ae18e2aebd45d8d0",
-    "xgameruntime.dll": "90b4fd26bd52924a38b720840a3ad1cd9281a9aa64a91c0b52b650d096f1a883",
-    "winhttp.dll": "e8e4e8a91834b481e305a0b6ae83894378ed6a1e83d5a1200605ca7526a46d45",
-    "wintypes.dll": "0583b241fcbf2817a5088373875212f8f2c06bc84d854bc7fc4eb3b5cf75e126"
+    "twinapi.appcore.dll": "aacc1e720dac6cf4192fc6e0f2064499dcda0b339c40601112ab7ceeeb0bdc9e",
+    "windows.web.dll": "e5ae3dc522c5b2502a9d672641f8ffd6c29b93df397b44333c16949d699869de",
+    "libnghttp2.dll": "1001dbbff8b9cb1efa558825b95cbe8efdf5570ad30f5177bdce61b2d102026e",
+    "xgameruntime.dll": "0736131f2c2aeb33866f3f6d1193fc33acd30dd6b3d544dea9830e00e282b3c9",
+    "winhttp.dll": "84c17a9757494af066dd3aea9ce52ed718bcfd3d58739ba6284f83e8eefce8ae",
+    "wintypes.dll": "9542f783f066749ac5e1a5e6e90026eeba575f708e1f4d313caadcfbe51e181d"
   },
   "compat": {
     "files/share/xodus-nexus/compat/PlayFabGameSave.dll": [
       "compat/PlayFabGameSave.dll",
-      "83b4e9985244558b8449a92aafad64681182073d92d60e7bf3536bbac74d7e03"
+      "d73ce4802ed5995375a1ce2b85b7c9b30105442a654679f14b99abea2906c69f"
     ],
     "files/share/doc/nexus-runtime/runtime-compat-LICENSE": [
       "LICENSE.runtime-compat",
