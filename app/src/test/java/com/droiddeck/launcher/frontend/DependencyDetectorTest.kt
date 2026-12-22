@@ -98,6 +98,8 @@ class DependencyDetectorTest {
         assertEquals(both, frameworksIn("DotNet/4.0/dotnetfx35setup.exe", "DotNet/4.0/dotNetFx40_Full_x86_x64.exe"))
         assertEquals(both, frameworksIn("DotNet/4.0/dotnetfx35setup.exe", "Redist/DotNet/4.0/readme.txt"))
         assertEquals(both, frameworksIn("DotNet/4.0/dotnetfx35setup.exe", "DotNet/readme-4.0.txt"))
+        assertEquals(both, frameworksIn("DotNet/4.0/dotnetfx35setup.exe", "DotNet/4.0/dotnetfx40.cab"))
+        assertEquals(both, frameworksIn("DotNet/4.0/dotnetfx35setup.exe", "DotNet/4.0/x86/ndp40-kb.cab"))
     }
 
     @Test fun aBundledDesktopRuntimeFolderIsNotTakenForTheFramework() {

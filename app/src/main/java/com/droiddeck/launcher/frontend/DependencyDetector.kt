@@ -72,7 +72,7 @@ object DependencyDetector {
                 if (comp.startsWith("dotnet")) {
                     val folder = when {
                         isDir -> f
-                        !isInstaller(name) && dotnetComponent(path.substringBeforeLast('/', "")) == comp -> f.parentFile
+                        !isInstaller(name) && dotnetComponent(name) != comp && dotnetComponent(path.substringBeforeLast('/', "")) == comp -> f.parentFile
                         else -> null
                     }
                     if (folder != null) dotnetFolders.getOrPut(comp) { mutableSetOf() } += versionFolder(gameDir, folder, comp)
