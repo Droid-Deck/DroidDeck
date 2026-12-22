@@ -832,6 +832,8 @@
     <string name="drawer_relative_mouse_off">Av</string>
     <string name="drawer_pc_keyboard">PC-tastatur</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Tekstfelt på skrivebordet</string>
+    <string name="drawer_desktop_keyboard_none">Ingenting</string>
     <string name="drawer_second_screen">Andre skjerm</string>
     <string name="drawer_second_screen_shows">Viser</string>
     <string name="drawer_android_apps">Android-apper</string>

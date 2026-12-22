@@ -830,6 +830,8 @@
     <string name="drawer_relative_mouse_off">끄기</string>
     <string name="drawer_pc_keyboard">PC 키보드</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">데스크톱 텍스트 필드</string>
+    <string name="drawer_desktop_keyboard_none">없음</string>
     <string name="drawer_second_screen">보조 화면</string>
     <string name="drawer_second_screen_shows">표시</string>
     <string name="drawer_android_apps">Android 앱</string>

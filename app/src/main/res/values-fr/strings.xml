@@ -834,6 +834,8 @@
     <string name="drawer_relative_mouse_off">Désactivé</string>
     <string name="drawer_pc_keyboard">Clavier PC</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Champs de texte du bureau</string>
+    <string name="drawer_desktop_keyboard_none">Rien</string>
     <string name="drawer_second_screen">Deuxième écran</string>
     <string name="drawer_second_screen_shows">Afficher</string>
     <string name="drawer_android_apps">Applications Android</string>

@@ -830,6 +830,8 @@
     <string name="drawer_relative_mouse_off">Mati</string>
     <string name="drawer_pc_keyboard">Papan kekunci PC</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Medan teks desktop</string>
+    <string name="drawer_desktop_keyboard_none">Tiada</string>
     <string name="drawer_second_screen">Skrin kedua</string>
     <string name="drawer_second_screen_shows">Memaparkan</string>
     <string name="drawer_android_apps">Apl Android</string>

@@ -832,6 +832,8 @@
     <string name="drawer_relative_mouse_off">बंद</string>
     <string name="drawer_pc_keyboard">पीसी कीबोर्ड</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">डेस्कटॉप टेक्स्ट फ़ील्ड</string>
+    <string name="drawer_desktop_keyboard_none">कुछ नहीं</string>
     <string name="drawer_second_screen">दूसरी स्क्रीन</string>
     <string name="drawer_second_screen_shows">दिखाता है</string>
     <string name="drawer_android_apps">Android ऐप</string>

@@ -830,6 +830,8 @@
     <string name="drawer_relative_mouse_off">オフ</string>
     <string name="drawer_pc_keyboard">PCキーボード</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">デスクトップのテキスト欄</string>
+    <string name="drawer_desktop_keyboard_none">何も開かない</string>
     <string name="drawer_second_screen">セカンドスクリーン</string>
     <string name="drawer_second_screen_shows">表示</string>
     <string name="drawer_android_apps">Androidアプリ</string>

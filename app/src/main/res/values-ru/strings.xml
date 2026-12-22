@@ -836,6 +836,8 @@
     <string name="drawer_relative_mouse_off">Выключено</string>
     <string name="drawer_pc_keyboard">Клавиатура ПК</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Текстовые поля рабочего стола</string>
+    <string name="drawer_desktop_keyboard_none">Ничего</string>
     <string name="drawer_second_screen">Второй экран</string>
     <string name="drawer_second_screen_shows">Показывать</string>
     <string name="drawer_android_apps">Приложения Android</string>

@@ -832,6 +832,8 @@
     <string name="drawer_relative_mouse_off">Изключено</string>
     <string name="drawer_pc_keyboard">Клавиатура за компютър</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Текстови полета на работния плот</string>
+    <string name="drawer_desktop_keyboard_none">Нищо</string>
     <string name="drawer_second_screen">Втори екран</string>
     <string name="drawer_second_screen_shows">Показва</string>
     <string name="drawer_android_apps">Приложения за Android</string>

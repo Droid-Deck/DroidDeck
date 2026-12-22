@@ -830,6 +830,8 @@
     <string name="drawer_relative_mouse_off">關</string>
     <string name="drawer_pc_keyboard">電腦鍵盤</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">桌面文字欄預設開啟</string>
+    <string name="drawer_desktop_keyboard_none">不開啟</string>
     <string name="drawer_second_screen">第二螢幕</string>
     <string name="drawer_second_screen_shows">顯示</string>
     <string name="drawer_android_apps">Android 應用程式</string>

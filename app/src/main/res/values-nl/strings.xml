@@ -832,6 +832,8 @@
     <string name="drawer_relative_mouse_off">Uit</string>
     <string name="drawer_pc_keyboard">Pc-toetsenbord</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Tekstvelden op het bureaublad</string>
+    <string name="drawer_desktop_keyboard_none">Niets</string>
     <string name="drawer_second_screen">Tweede scherm</string>
     <string name="drawer_second_screen_shows">Toont</string>
     <string name="drawer_android_apps">Android-apps</string>

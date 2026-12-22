@@ -836,6 +836,8 @@
     <string name="drawer_relative_mouse_off">Vypnuto</string>
     <string name="drawer_pc_keyboard">Klávesnice PC</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Textová pole na ploše</string>
+    <string name="drawer_desktop_keyboard_none">Nic</string>
     <string name="drawer_second_screen">Druhá obrazovka</string>
     <string name="drawer_second_screen_shows">Zobrazuje</string>
     <string name="drawer_android_apps">Aplikace Android</string>
