@@ -236,11 +236,11 @@ class InputSurfaceView(
                 super.dispatchDraw(canvas)
             }
         }
-        canvas.clipChildren = customLayout.none { it.kind == InputElementKind.STICK && (classic(it) || adaptive(it)) }
+        canvas.clipChildren = customLayout.none { it.kind == InputElementKind.STICK && (classic(it) || it.adaptiveStick) }
         for (element in customLayout) {
             val source = pad?.let { InputSurfaceSource(it, inputRole, element).also { s -> elementSources += s } }
             canvas.addView(when (element.kind) {
-                InputElementKind.STICK -> StickView(context, element, source, element.floating, element.hideWhenIdle && pad != null)
+                InputElementKind.STICK -> StickView(context, element, source, element.floating, element.hideStickAtRest && pad != null)
                 InputElementKind.TRACKPAD -> TrackpadView(context, element.control == InputControl.RIGHT_PAD, captioned = element.showLabel,
                     stock = element.id == "legacy:${element.control.id}", source = source)
                 InputElementKind.DPAD -> DirectionPad(context, element, source)
@@ -524,7 +524,8 @@ class InputSurfaceView(
         private var gestureY = 0f
         private val mouse = TouchpadGestures(ViewConfiguration.get(context).scaledTouchSlop.toFloat(), object : PointerGestures.Listener {
             override fun onMove(x: Float, y: Float) {
-                source?.pointerDelta(2 * (x - gestureX) / width.coerceAtLeast(1), 2 * (y - gestureY) / height.coerceAtLeast(1))
+                val span = min(width, height).coerceAtLeast(1)
+                source?.pointerDelta(2 * (x - gestureX) / span, 2 * (y - gestureY) / span)
                 gestureX = x; gestureY = y
             }
             override fun onButton(button: Int, pressed: Boolean, x: Float, y: Float) { source?.gestureButton(button, pressed) }
@@ -572,43 +573,77 @@ class InputSurfaceView(
                     gestureX = 0f; gestureY = 0f; mouse.place(0f, 0f)
                     source.gestureContact(true)
                 }
+                val cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL || event.flags and MotionEvent.FLAG_CANCELED != 0
                 touching = event.actionMasked != MotionEvent.ACTION_UP && event.actionMasked != MotionEvent.ACTION_CANCEL
                 fingerX = event.x; fingerY = event.y
                 mouse.onTouch(event)
-                if (!touching) source.gestureContact(false)
+                if (!touching) {
+                    if (cancelled) {
+                        clicked = false
+                        source.release()
+                    } else {
+                        source.gestureContact(false)
+                    }
+                }
                 invalidate()
                 return true
             }
             when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                MotionEvent.ACTION_DOWN -> {
+                    touch(event.getX(0), event.getY(0), down = true)
+                    click(event.pointerCount > 1)
+                }
+                MotionEvent.ACTION_MOVE -> {
                     touch(event.getX(0), event.getY(0))
                     click(event.pointerCount > 1)
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> click(true)
                 MotionEvent.ACTION_POINTER_UP -> {
                     val stays = if (event.actionIndex == 0) 1 else 0
-                    touch(event.getX(stays), event.getY(stays))
+                    touch(event.getX(stays), event.getY(stays), reanchor = true)
                     click(event.pointerCount - 1 > 1)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     click(false)
                     touching = false
-                    source?.update(0f, 0f, false)
+                    val cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL || event.flags and MotionEvent.FLAG_CANCELED != 0
+                    if (cancelled) source?.release() else source?.update(0f, 0f, false)
                     invalidate()
                 }
             }
             return true
         }
 
-        override fun onDetachedFromWindow() { mouse.cancel(); source?.release(); super.onDetachedFromWindow() }
+        override fun onDetachedFromWindow() {
+            touching = false
+            clicked = false
+            mouse.cancel()
+            source?.release()
+            super.onDetachedFromWindow()
+        }
 
-        private fun touch(x: Float, y: Float) {
+        private fun touch(x: Float, y: Float, down: Boolean = false, reanchor: Boolean = false) {
+            val prevX = fingerX
+            val prevY = fingerY
+            val wasTouching = touching
             fingerX = x.coerceIn(0f, width.toFloat())
             fingerY = y.coerceIn(0f, height.toFloat())
             touching = true
-            val xAxis = (fingerX - width / 2f) / (width / 2f).coerceAtLeast(1f)
-            val yAxis = -(fingerY - height / 2f) / (height / 2f).coerceAtLeast(1f)
-            source?.update(xAxis, yAxis, true)
+            if (source?.pointer == true) {
+                if (down || !wasTouching) source.gestureContact(true)
+                else if (!reanchor) {
+                    val dx = fingerX - prevX
+                    val dy = fingerY - prevY
+                    if (dx != 0f || dy != 0f) {
+                        val span = min(width, height).coerceAtLeast(1)
+                        source.pointerDelta(2 * dx / span, 2 * dy / span)
+                    }
+                }
+            } else {
+                val xAxis = (fingerX - width / 2f) / (width / 2f).coerceAtLeast(1f)
+                val yAxis = -(fingerY - height / 2f) / (height / 2f).coerceAtLeast(1f)
+                source?.update(xAxis, yAxis, true)
+            }
             invalidate()
         }
 
@@ -641,7 +676,7 @@ class InputSurfaceView(
         private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val knob = Paint(Paint.ANTI_ALIAS_FLAG)
 
-        val adaptive get() = adaptive(element)
+        val adaptive get() = element.adaptiveStick
 
         fun reach() = min(width, height) * if (classic(element)) CLASSIC_REACH else PANEL_REACH
 
@@ -858,8 +893,6 @@ class InputSurfaceView(
         internal val TEXT = Color.rgb(0xF2, 0xF4, 0xF7)
         private val TEXT_DIM = Color.rgb(0x7A, 0x80, 0x8A)
         private val KNOB = Color.rgb(0x2A, 0x2D, 0x33)
-
-        private fun adaptive(element: InputSurfaceElement) = element.kind == InputElementKind.STICK && element.floating && element.hideWhenIdle
 
         private fun classic(element: InputSurfaceElement) = (element.id == "legacy:${element.control.id}" || element.id == "builtin:keyboard") &&
             (element.buttonShape == InputButtonShape.CIRCLE || element.buttonShape == InputButtonShape.PILL)

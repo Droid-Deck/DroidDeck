@@ -160,6 +160,110 @@ pub extern "system" fn Java_com_droiddeck_launcher_stores_steam_SteamNative_nati
     answer(&mut env, value)
 }
 
+/// The plan of an export (another OS's build or another branch), with the app's branches so the caller can pick one.
+#[no_mangle]
+pub extern "system" fn Java_com_droiddeck_launcher_stores_steam_SteamNative_nativePlanFor(
+    mut env: JNIEnv,
+    _class: JClass,
+    app_id: jint,
+    language: JString,
+    os: JString,
+    branch: JString,
+) -> jstring {
+    let language = jstring_to_string(&mut env, &language);
+    let os = jstring_to_string(&mut env, &os);
+    let branch = jstring_to_string(&mut env, &branch);
+    let value = guarded(|| {
+        let Some(live) = session::current() else {
+            return error("not_signed_in");
+        };
+        if app_id <= 0 {
+            return error("bad app id");
+        }
+        let branches = live
+            .app_info(app_id as u32)
+            .map(|info| crate::steam::plan::branches_for(crate::steam::plan::appinfo_root(&info), Some(if os.is_empty() { "windows" } else { os.as_str() })))
+            .unwrap_or_default();
+        let mut value = match install::build_plan_for(&live, app_id as u32, &language, &os, &branch, false) {
+            Ok(plan) => plan.to_json(),
+            Err(err) => error(err),
+        };
+        value["branches"] = Value::Array(branches);
+        value["os"] = Value::String(os.clone());
+        value["branch"] = Value::String(if branch.is_empty() { "public".into() } else { branch.clone() });
+        value
+    });
+    answer(&mut env, value)
+}
+
+/// Downloads an owned app's depots for `os` and `branch` into `target_dir` (see `export.rs`).
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_com_droiddeck_launcher_stores_steam_SteamNative_nativeExport(
+    mut env: JNIEnv,
+    _class: JClass,
+    app_id: jint,
+    language: JString,
+    os: JString,
+    branch: JString,
+    target_dir: JString,
+    journal_dir: JString,
+    ca_bundle_path: JString,
+    max_workers: jint,
+    process_workers: jint,
+    listener: JObject,
+) -> jlong {
+    if listener.is_null() || app_id <= 0 {
+        crate::steam::log("nativeExport: null listener or bad app id");
+        return 0;
+    }
+    let Ok(vm) = env.get_java_vm() else {
+        return 0;
+    };
+    let Ok(listener) = env.new_global_ref(&listener) else {
+        return 0;
+    };
+    let request = crate::steam::export::ExportRequest {
+        app_id: app_id as u32,
+        language: jstring_to_string(&mut env, &language),
+        os: jstring_to_string(&mut env, &os),
+        branch: jstring_to_string(&mut env, &branch),
+        target_dir: PathBuf::from(jstring_to_string(&mut env, &target_dir)),
+        journal_dir: PathBuf::from(jstring_to_string(&mut env, &journal_dir)),
+        ca_bundle_path: jstring_to_string(&mut env, &ca_bundle_path),
+        max_workers: max_workers.max(0) as usize,
+        process_workers: process_workers.max(0) as usize,
+    };
+    if request.target_dir.as_os_str().is_empty() || request.journal_dir.as_os_str().is_empty() {
+        crate::steam::log("nativeExport: empty path argument");
+        return 0;
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    let handle = SteamRunHandle { cancel: Arc::clone(&cancel) };
+    let spawned = thread::Builder::new()
+        .name("steam-export".to_string())
+        .spawn(move || {
+            crate::priority::background();
+            let events = JniEvents { vm, listener };
+            let result = if !claim(request.app_id) {
+                error("already_running")
+            } else {
+                let result = guarded(|| match session::current() {
+                    Some(live) => crate::steam::export::run(&live, &request, &cancel, &events),
+                    None => error("not_signed_in"),
+                });
+                release_claim(request.app_id);
+                result
+            };
+            crate::steam::log(&format!("export app={} result={result}", request.app_id));
+            events.complete(&result);
+        });
+    if spawned.is_err() {
+        return 0;
+    }
+    Box::into_raw(Box::new(handle)) as jlong
+}
+
 pub struct SteamRunHandle {
     pub cancel: Arc<AtomicBool>,
 }

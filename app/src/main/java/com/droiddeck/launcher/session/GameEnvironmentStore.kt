@@ -92,8 +92,22 @@ object GameEnvironmentStore {
     }
 
     @Synchronized
+    fun setGameDirectController(context: Context, scope: String, on: Boolean): GameEnvironment.Config {
+        val config = GameEnvironment.withGameDirectController(read(context), scope, on)
+        save(context, config)
+        return config
+    }
+
+    @Synchronized
     fun setGameResolution(context: Context, scope: String, choice: com.droiddeck.launcher.core.GameResolution.Choice?): GameEnvironment.Config {
         val config = GameEnvironment.withGameResolution(read(context), scope, choice)
+        save(context, config)
+        return config
+    }
+
+    @Synchronized
+    fun setGameUpscaler(context: Context, scope: String, choice: com.droiddeck.launcher.core.GameUpscaler.Choice?): GameEnvironment.Config {
+        val config = com.droiddeck.launcher.core.GameUpscaler.withChoice(read(context), scope, choice)
         save(context, config)
         return config
     }

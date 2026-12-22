@@ -41,6 +41,7 @@ PFN_vkDeviceWaitIdle g_DeviceWaitIdle = nullptr;
 VkPhysicalDeviceMemoryProperties g_memory_properties{};
 
 std::unique_ptr<zerofg::Interpolator> g_interpolator;
+zerofg::CreateInfo g_create_info{};  // what the live engine was created with, to recreate it on Compat
 VkImage g_history = VK_NULL_HANDLE;
 VkImageView g_history_view = VK_NULL_HANDLE;
 VkDeviceMemory g_history_memory = VK_NULL_HANDLE;
@@ -432,21 +433,59 @@ int zfg_start(void) {
     info.vulkan.device = g_device;
     info.vulkan.get_instance_proc_addr = g_gipa;
     info.mode = zerofg::Mode::kReallyZero;
-    info.backend = zerofg::Backend::kCompat;
+    info.backend = zerofg::Backend::kAuto;
     info.frame_context_count = 4;
     info.capabilities.effective_api_version = g_api_version;
     info.capabilities.synchronization2_enabled = g_synchronization2;
     info.capabilities.shader_storage_image_extended_formats_enabled = g_extended_formats;
+    /* Auto resolves to Modern, whose subgroup reductions need the device's subgroup facts (core since Vulkan 1.1/1.3). */
+    auto properties2 = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(
+        g_gipa(g_instance, "vkGetPhysicalDeviceProperties2"));
+    if (properties2) {
+        VkPhysicalDeviceVulkan13Properties v13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES};
+        VkPhysicalDeviceSubgroupProperties subgroup{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
+        subgroup.pNext = &v13;
+        VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+        props.pNext = &subgroup;
+        properties2(g_physical, &props);
+        info.capabilities.subgroup_size = subgroup.subgroupSize;
+        info.capabilities.subgroup_supported_stages = subgroup.supportedStages;
+        info.capabilities.subgroup_supported_operations = subgroup.supportedOperations;
+        info.capabilities.subgroup_min_size = v13.minSubgroupSize;
+        info.capabilities.subgroup_max_size = v13.maxSubgroupSize;
+    }
     zerofg::Status status = zerofg::Status::kSuccess;
     g_interpolator = zerofg::Interpolator::Create(info, &status);
+    if (!g_interpolator) {
+        /* ZeroFG's contract: if Auto fails, try once more on Compat, the portable form that uses no optional feature. */
+        ZFG_ERR("interpolator creation on Auto failed (%d); retrying on Compat", (int)status);
+        info.backend = zerofg::Backend::kCompat;
+        g_interpolator = zerofg::Interpolator::Create(info, &status);
+    }
     if (!g_interpolator) {
         std::snprintf(g_reason, sizeof(g_reason), "interpolator creation failed (%d)", (int)status);
         g_failed = true;
         ZFG_ERR("%s", g_reason);
         return 0;
     }
+    g_create_info = info;
     g_failed = false;
-    ZFG_LOG("ReallyZero engine ready (Compat backend)");
+    if (info.backend == zerofg::Backend::kCompat) {
+        ZFG_LOG("ReallyZero engine ready: Compat (fallback after Auto failed)");
+        return 1;
+    }
+    /* The pinned ZeroFG resolves Auto to Modern and picks ReallyZero's patch pass from these facts
+     * (src/df/df_context.cc): quad shuffle (q8), else subgroup arithmetic (sg), else workgroup (wg, Compat's form). */
+    const zerofg::Capabilities &caps = info.capabilities;
+    const bool compute = (caps.subgroup_supported_stages & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
+    const bool quad = compute && caps.subgroup_size >= 8 && (caps.subgroup_min_size == 0 || caps.subgroup_min_size >= 8) &&
+                      (caps.subgroup_supported_operations & VK_SUBGROUP_FEATURE_SHUFFLE_BIT) != 0;
+    const bool sg = compute && caps.subgroup_size >= 64 && (caps.subgroup_min_size == 0 || caps.subgroup_min_size >= 64) &&
+                    (caps.subgroup_supported_operations & VK_SUBGROUP_FEATURE_ARITHMETIC_BIT) != 0;
+    ZFG_LOG("ReallyZero engine ready: Auto -> Modern, patch pass %s (subgroup %u, min %u, ops 0x%x, compute %s)",
+            quad ? "q8 (quad shuffle)" : sg ? "sg (subgroup arithmetic)" : "wg (workgroup, as Compat)",
+            caps.subgroup_size, caps.subgroup_min_size, (unsigned)caps.subgroup_supported_operations,
+            compute ? "yes" : "no");
     return 1;
 }
 
@@ -458,6 +497,10 @@ void zfg_stop(void) {
     g_failed = false;
 }
 int zfg_unavailable(void) { return g_failed || !g_interpolator ? 1 : 0; }
+const char *zfg_backend_name(void) {
+    if (!g_interpolator) return "none";
+    return g_create_info.backend == zerofg::Backend::kCompat ? "Compat" : "Auto";
+}
 
 int zfg_format_ok(VkFormat format) {
     if (!g_supported || !g_GetPhysicalDeviceFormatProperties || format == VK_FORMAT_UNDEFINED) return 0;
@@ -489,7 +532,17 @@ int zfg_prepare(uint32_t width, uint32_t height, VkFormat format) {
     if (width < 64 || height < 64 || width > 16384 || height > 16384) return 0;
     if (g_DeviceWaitIdle) g_DeviceWaitIdle(g_device);
     destroy_history();
-    const zerofg::Status resized = g_interpolator->Resize(width, height, format, format);
+    zerofg::Status resized = g_interpolator->Resize(width, height, format, format);
+    if (resized != zerofg::Status::kSuccess && g_create_info.backend == zerofg::Backend::kAuto) {
+        /* Same contract as at creation: a Resize that fails on Auto gets one more try on a Compat engine. */
+        ZFG_ERR("resize on Auto failed (%d); recreating the engine on Compat", (int)resized);
+        g_interpolator.reset();
+        g_create_info.backend = zerofg::Backend::kCompat;
+        zerofg::Status status = zerofg::Status::kSuccess;
+        g_interpolator = zerofg::Interpolator::Create(g_create_info, &status);
+        resized = g_interpolator ? g_interpolator->Resize(width, height, format, format) : status;
+        if (resized == zerofg::Status::kSuccess) ZFG_LOG("ReallyZero engine on Compat (fallback after Auto's resize failed)");
+    }
     if (resized != zerofg::Status::kSuccess) {
         std::snprintf(g_reason, sizeof(g_reason), "resize failed (%d)", (int)resized);
         g_failed = true;

@@ -32,18 +32,22 @@ import java.util.TimeZone
 object DeviceReport {
     private const val TAG = "DeviceReport"
 
-    internal fun cpuFeaturesSummary(cpuInfo: String): String = cpuInfo.lineSequence()
+    internal fun cpuFeatureLists(cpuInfo: String): List<List<String>> = cpuInfo.lineSequence()
         .filter { it.substringBefore(':').trim() == "Features" }
-        .map { it.substringAfter(':').trim().split(Regex("\\s+")).filter(String::isNotEmpty).joinToString(" ") }
+        .map { it.substringAfter(':').trim().split(Regex("\\s+")).filter(String::isNotEmpty) }
+        .toList()
+
+    internal fun cpuFeaturesSummary(cpuInfo: String): String = cpuFeatureLists(cpuInfo)
+        .map { it.joinToString(" ") }
         .filter(String::isNotEmpty).distinct().joinToString(" | ").ifEmpty { "not reported" }
 
     internal fun buildDate(millis: Long): String? = millis.takeIf { it > 0 }?.let {
         SimpleDateFormat("yyyy-MM-dd HH:mm 'UTC'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(it))
     }
 
-    fun write(context: Context, target: File, mode: String) {
+    fun write(context: Context, target: File, mode: String, active: ActiveSuspend? = null) {
         try {
-            target.writeText(build(context, mode))
+            target.writeText(build(context, mode, active))
         } catch (e: Exception) {
             Log.w(TAG, "could not write $target", e)
         }
@@ -100,13 +104,16 @@ object DeviceReport {
             if (!description.isNullOrBlank()) append("  ").append(description.trim())
         }
 
-    fun build(context: Context, mode: String): String {
+    /** The background behavior a running session took at its start, which a later edit to the saved choice does not change. */
+    data class ActiveSuspend(val policy: String, val keepDownloads: Boolean)
+
+    fun build(context: Context, mode: String, active: ActiveSuspend? = null): String {
         val b = StringBuilder()
         fun h(title: String) {
             b.append('\n').append(title).append('\n').append("-".repeat(title.length)).append('\n')
         }
         fun k(key: String, value: Any?) {
-            b.append(key.padEnd(24)).append(value ?: "unknown").append('\n')
+            b.append(key.padEnd(maxOf(24, key.length + 1))).append(value ?: "unknown").append('\n')
         }
 
         b.append("DroidDeck session report\n")
@@ -234,8 +241,7 @@ object DeviceReport {
         }
         k("Driver mode", SessionPrefs.gpuDriverMode(context) +
             (com.droiddeck.launcher.gpu.DriverPairs.recommendedKey(gpu, com.droiddeck.launcher.gpu.DriverPairs.from(
-                com.droiddeck.launcher.gpu.TurnipReleases.cached(context)), com.droiddeck.launcher.gpu.TurnipReleases.autoPicks(context),
-                com.droiddeck.launcher.gpu.AutoDriverTrial.bad(context))?.let { " (recommended pair: $it)" } ?: ""))
+                com.droiddeck.launcher.gpu.TurnipReleases.cached(context)))?.let { " (recommended pair: $it)" } ?: ""))
         val turnip = TurnipDriver(context)
         val androidChoice = SessionPrefs.androidDriver(context)
         val displayId = androidChoice.ifEmpty { turnip.autoId() }
@@ -282,8 +288,13 @@ object DeviceReport {
         k("Threaded GL (glthread)", SessionPrefs.glThread(context))
         k("No GL error checks", SessionPrefs.noGlError(context))
         k("Steam controller", SessionPrefs.steamController(context))
+        val upscaleOrderTag = when (SessionPrefs.upscaleFrameGenOrder(context)) {
+            SessionPrefs.UPSCALE_ORDER_BEFORE_FRAMEGEN -> ", before FG"
+            SessionPrefs.UPSCALE_ORDER_AFTER_FRAMEGEN -> ", after FG"
+            else -> ""
+        }
         k("Upscaler", (SessionPrefs.upscalerChoices.firstOrNull { it.first == SessionPrefs.upscaler(context) }?.second ?: "Off") +
-            " (sharpness ${SessionPrefs.upscaleSharpness(context)}%)")
+            " (sharpness ${SessionPrefs.upscaleSharpness(context)}%$upscaleOrderTag)")
         k("FEX preset", SessionPrefs.fexPreset(context).ifEmpty { "FEX defaults" })
         k("Skip xalia", SessionPrefs.noXalia(context))
         k("Wine sync", SessionPrefs.syncBackend(context))
@@ -291,15 +302,25 @@ object DeviceReport {
         k("Linux x86 (FEX)", if (com.droiddeck.launcher.runtime.LinuxFex.ready(context)) "ready" else "not set up")
         k("gamescope realtime", SessionPrefs.gamescopeRealtime(context))
         k("pace cores", SessionPrefs.paceCores(context))
-        k("proot without seccomp", SessionPrefs.prootNoSeccomp(context))
-        k("native userland (no proot)", SessionPrefs.nativeUserland(context))
-        k("proot fast path", SessionPrefs.prootFastPath(context))
+        k("graphics memory limit", SessionPrefs.graphicsMemoryLimitMb(context).let { if (it > 0) "$it MB" else "off" })
+        k("guest runtime policy", "native preferred with PRoot fallback")
+        k("guest runtime", when (com.droiddeck.launcher.runtime.NativeGuest.sessionMode) {
+            true -> "native"
+            false -> "PRoot"
+            null -> if (com.droiddeck.launcher.runtime.NativeGuest.enabled(context)) "native available" else "native unavailable"
+        })
         k("proot binary", LinuxRuntime.prootSource(context) + " " + LinuxRuntime.prootBinary(context).path)
         k("proot fast path (eligible)", com.droiddeck.launcher.runtime.ProotFastPath.enabled(context))
         k("Guest host name", SessionPrefs.guestHostname(context))
         k("DirectAudio for games", SessionPrefs.directAudio(context))
         k("Stretch 16:9 to panel", SessionPrefs.stretch16x9(context))
         k("Avoid notch", SessionPrefs.avoidNotch(context))
+        for ((label, m) in listOf("Steam" to SessionService.MODE_STEAM, "Desktop" to SessionService.MODE_DESKTOP)) {
+            k("Background behavior ($label)", active?.takeIf { mode == m }?.policy ?: SessionPrefs.suspendPolicy(context, m))
+        }
+        if (mode == SessionService.MODE_RUN && active != null) k("Background behavior (this program)", active.policy)
+        k("Keep Steam downloads running", active?.takeIf { mode == SessionService.MODE_STEAM }?.keepDownloads
+            ?: SessionPrefs.steamDownloadsInBackground(context))
         k("Return to launcher after a game", SessionPrefs.returnAfterGame(context))
         k("Valve Proton only when needed", SessionPrefs.valveProtonOnDemand(context))
         k("Microphone", SessionPrefs.micEnabled(context))

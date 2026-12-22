@@ -25,5 +25,8 @@ internal class WirelessPairingKeypad {
         const val LENGTH = 6
         const val DELETE = 10
         const val SUBMIT = 11
+
+        fun parseReply(text: CharSequence?): String? =
+            text?.toString()?.trim()?.takeIf { it.length == LENGTH && it.all { digit -> digit in '0'..'9' } }
     }
 }
