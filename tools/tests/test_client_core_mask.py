@@ -1,5 +1,3 @@
-"""Single-core Steam affinity is rechecked even if its thread count stayed the same."""
-import os
 import subprocess
 import tempfile
 import unittest
@@ -15,28 +13,6 @@ class ClientCoreMaskTest(unittest.TestCase):
     def matches(self, wanted, tasks):
         return subprocess.run(['bash', '-c', FUNCTION + '\nclient_single_core_matches "$@"',
                                'test', wanted, *map(str, tasks)], capture_output=True).returncode
-
-    def program_cores(self, freqs):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            for i, freq in enumerate(freqs):
-                cpufreq = root / f'cpu{i}' / 'cpufreq'
-                cpufreq.mkdir(parents=True)
-                (cpufreq / 'cpuinfo_max_freq').write_text(f'{freq}\n')
-            script = (
-                'command() { return 0; }\n'
-                'unset BL_PIN_CORES BL_GAME_CPUS\n'
-                + PROGRAM_CORES
-                + '\nprogram_cores\n'
-            )
-            res = subprocess.run(
-                ['bash', '-c', script],
-                env={**os.environ, 'BL_CPU_SYSFS': str(root)},
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-            return res.stdout.strip()
 
     def test_a_mask_change_without_a_new_thread_needs_repinning(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -58,17 +34,25 @@ class ClientCoreMaskTest(unittest.TestCase):
     def test_multi_core_masks_keep_the_existing_thread_count_policy(self):
         self.assertEqual(self.matches('0,1,2,3', []), 0)
 
-    def test_six_plus_two_oryon_clusters_keep_all_eight_cores(self):
-        fold8_sm8850_ac = [3628800] * 6 + [4742400] * 2
-        fold7_sm8750_ac = [3532800] * 6 + [4470000] * 2
-        self.assertEqual(self.program_cores(fold8_sm8850_ac), '0,1,2,3,4,5,6,7')
-        self.assertEqual(self.program_cores(fold7_sm8750_ac), '0,1,2,3,4,5,6,7')
+    def program_cores(self, freqs):
+        with tempfile.TemporaryDirectory() as tmp:
+            for i, freq in enumerate(freqs):
+                cpufreq = Path(tmp) / f'cpu{i}' / 'cpufreq'
+                cpufreq.mkdir(parents=True)
+                (cpufreq / 'cpuinfo_max_freq').write_text(f'{freq}\n')
+            script = ('command() { return 0; }\nmode=lxqt\nunset DD_PIN_CORES DD_GAME_CPUS\n'
+                      + PROGRAM_CORES + '\nDD_CPU_SYSFS=$1 program_cores\n')
+            return subprocess.run(['bash', '-c', script, 'test', Path(tmp).as_posix()],
+                                  capture_output=True, text=True, check=True).stdout.strip()
+
+    def test_six_plus_two_oryon_clusters_are_left_unpinned(self):
+        self.assertEqual(self.program_cores([3628800] * 6 + [4742400] * 2), '')
+        self.assertEqual(self.program_cores([3532800] * 6 + [4470000] * 2), '')
 
     def test_little_efficiency_clusters_are_still_dropped(self):
-        fold6_sm8650_ac = [2265600] * 2 + [3148800] * 5 + [3398400]
-        sd865_4_3_1 = [1804800] * 4 + [2419200] * 3 + [2841600]
-        self.assertEqual(self.program_cores(fold6_sm8650_ac), '2,3,4,5,6,7')
-        self.assertEqual(self.program_cores(sd865_4_3_1), '4,5,6,7')
+        self.assertEqual(self.program_cores([2265600] * 2 + [3148800] * 5 + [3398400]), '2,3,4,5,6,7')
+        self.assertEqual(self.program_cores([1804800] * 4 + [2419200] * 3 + [2841600]), '4,5,6,7')
+        self.assertEqual(self.program_cores([1804800] * 6 + [2208000] * 2), '6,7')
 
 
 if __name__ == '__main__':

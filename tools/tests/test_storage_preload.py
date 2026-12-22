@@ -81,7 +81,7 @@ class StoragePreloadTest(unittest.TestCase):
         (build / "program.c").write_text(PROGRAM)
         cls.storage = build / "storage.so"
         cls.fake = build / "fake.so"
-        subprocess.run(["cc", "-shared", "-fPIC", "-O2", "-o", str(cls.storage), str(PRELOAD / "storage.c"), "-ldl"], check=True)
+        subprocess.run(["cc", "-shared", "-fPIC", "-O2", "-o", str(cls.storage), str(PRELOAD / "storage.c"), str(PRELOAD / "owner.c"), "-ldl"], check=True)
         subprocess.run(["cc", "-shared", "-fPIC", "-O2", "-o", str(cls.fake), str(build / "fake.c")], check=True)
         cls.steam = cls.dir / "steamrtarm64/steam"
         cls.steam.parent.mkdir()
@@ -104,7 +104,7 @@ class StoragePreloadTest(unittest.TestCase):
 
     def run_program(self, *steps, program=None):
         env = dict(os.environ, LD_PRELOAD="%s:%s" % (self.storage, self.fake), FAKE_LOG=str(self.log))
-        env.pop("BL_STORAGE_DIAGNOSTICS", None)
+        env.pop("DD_STORAGE_DIAGNOSTICS", None)
         args = [str(program or self.steam)]
         for call, path, length in steps:
             args += [call, str(path), str(length)]

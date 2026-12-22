@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drivers_mali_venus_auto">이 휴대전화에서 Mali 브리지가 화면을 표시하지 않아 Mali (Venus)로 전환했습니다.</string>
+</resources>

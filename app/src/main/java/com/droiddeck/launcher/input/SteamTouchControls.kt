@@ -107,12 +107,12 @@ class SteamTouchControls(
     var onTouchMiss: ((MotionEvent) -> Unit)? = null
 
     private var editing = false
+    var onEditingChanged: ((Boolean) -> Unit)? = null
     private var editElements: MutableList<Element> = mutableListOf()
     private var hidden: MutableList<Element> = mutableListOf()
     private var selected = -1
     private var dragOffset = 0f to 0f
     private var pinchStart = 0f
-    private var pinchScale = 1f
     private var saving = false
     private val pendingBindings = HashMap<SteamTouchBindings.Ref, SteamTouchBindings.Binding>()
     private var pendingColor: FloatArray? = null
@@ -125,6 +125,7 @@ class SteamTouchControls(
     private val poll = object : Runnable {
         override fun run() {
             refreshState()
+            refreshFrame()
             val fade = autoFade && !editing && fingers.isEmpty() &&
                 android.os.SystemClock.uptimeMillis() - lastTouchMs > FADE_AFTER_MS
             if (fade != faded) { faded = fade; invalidate() }
@@ -140,6 +141,7 @@ class SteamTouchControls(
 
     override fun onDetachedFromWindow() {
         handler.removeCallbacks(poll)
+        moveRedraw.cancel()
         sensors.unregisterListener(shakeListener)
         releaseAll()
         super.onDetachedFromWindow()
@@ -219,7 +221,20 @@ class SteamTouchControls(
     }
 
 
-    private fun unit() = min(width / 1280f, height / 720f)
+    var frame: () -> RectF? = { null }
+
+    private var frameBox = SteamTouchFrame.Box(0f, 0f, 0f, 0f)
+
+    private fun refreshFrame() {
+        val r = frame()
+        val resolved = SteamTouchFrame.resolve(r?.left, r?.top, r?.right, r?.bottom, width.toFloat(), height.toFloat())
+        if (resolved != frameBox) {
+            frameBox = resolved
+            invalidate()
+        }
+    }
+
+    private fun unit() = min(frameBox.width / 1280f, frameBox.height / 720f)
 
     private fun radius(e: Element): Float = baseRadius(e.type) * e.xScale * unit()
     private fun radiusY(e: Element): Float = baseRadius(e.type) * e.yScale * unit()
@@ -236,19 +251,25 @@ class SteamTouchControls(
         else -> 30f
     }
 
-    private fun cx(e: Element) = e.x * width
-    private fun cy(e: Element) = e.y * height
+    private fun cx(e: Element) = SteamTouchFrame.toX(frameBox, e.x)
+    private fun cy(e: Element) = SteamTouchFrame.toY(frameBox, e.y)
 
     private fun reach(e: Element, x: Float, y: Float) = hypot((x - cx(e)) / radius(e), (y - cy(e)) / radiusY(e))
 
     private fun hit(list: List<Element>, x: Float, y: Float): Element? =
         list.filter { reach(it, x, y) <= 1.15f }.minByOrNull { reach(it, x, y) }
 
+    fun takesTouchAt(x: Float, y: Float): Boolean {
+        refreshFrame()
+        return editing || menuOpen || hit(live(), x, y) != null
+    }
+
     private fun live(): List<Element> =
         if (shakenAway) emptyList() else if (options.inputMode == SteamTouchConfig.INPUT_MOUSE) elements.filter { it.type == SteamTouchConfig.THUMB } else elements
 
 
     override fun onDraw(canvas: Canvas) {
+        refreshFrame()
         val shown = if (editing) editElements else live()
         shown.forEach { e ->
             val x = cx(e)
@@ -345,17 +366,6 @@ class SteamTouchControls(
         canvas.drawPath(markD, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ink })
         canvas.drawCircle(63.98f, 111.86f, 55.98f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent; this.alpha = alpha })
         canvas.restore()
-    }
-
-    private fun drawSteamMark(canvas: Canvas, x: Float, y: Float, r: Float, color: Int) {
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color; style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-        p.strokeWidth = r * 0.16f
-        canvas.drawCircle(x + r * 0.28f, y - r * 0.18f, r * 0.27f, p)
-        canvas.drawCircle(x + r * 0.28f, y - r * 0.18f, r * 0.1f, Paint(p).apply { style = Paint.Style.FILL })
-        canvas.drawCircle(x - r * 0.3f, y + r * 0.3f, r * 0.17f, p)
-        p.strokeWidth = r * 0.2f
-        canvas.drawLine(x + r * 0.1f, y - r * 0.02f, x - r * 0.2f, y + r * 0.22f, p)
-        canvas.drawLine(x - r * 0.45f, y + r * 0.28f, x - r * 0.95f, y + r * 0.1f, p)
     }
 
     private fun drawFace(canvas: Canvas, type: Int, binding: SteamTouchBindings.Binding?, x: Float, y: Float, r: Float,
@@ -556,7 +566,7 @@ class SteamTouchControls(
         return bits
     }
 
-    private fun publish() {
+    private fun publish(moving: Boolean = false) {
         var buttons = 0L
         val sticks = ShortArray(4)
         val pads = ShortArray(6)
@@ -587,7 +597,7 @@ class SteamTouchControls(
             }
         }
         device.setControls(buttons, sticks, pads)
-        invalidate()
+        if (moving) moveRedraw.request() else invalidate()
     }
 
     fun releaseAll() {
@@ -595,6 +605,8 @@ class SteamTouchControls(
         device.setControls(0L, ShortArray(4), ShortArray(6))
         invalidate()
     }
+
+    private val moveRedraw = ThrottledRedraw(this, MOVE_REDRAW_MS)
 
     private fun keepHeldFingers() {
         val moved = SteamTouchConfig.remapHeld(fingers.mapValues { it.value.element?.type }, live())
@@ -606,6 +618,7 @@ class SteamTouchControls(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        refreshFrame()
         if (editing) return onEditTouch(event)
         if (menuOpen) {
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
@@ -624,6 +637,7 @@ class SteamTouchControls(
             }
             return true
         }
+        if (event.getToolType(event.actionIndex) == MotionEvent.TOOL_TYPE_MOUSE) return false
         val index = event.actionIndex
         lastTouchMs = android.os.SystemClock.uptimeMillis()
         if (faded) { faded = false; invalidate() }
@@ -644,7 +658,7 @@ class SteamTouchControls(
                 if (forwardedPointerBits != 0) forwardPointers(event, forwardedPointerBits)
                 fingers[event.getPointerId(index)] = Finger(e, x, y)
                 if (feedback) performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
-                requestUnbufferedDispatch(event)
+                if (com.droiddeck.launcher.session.SessionPrefs.lowLatency(context)) requestUnbufferedDispatch(event)
                 publish()
                 return true
             }
@@ -663,7 +677,7 @@ class SteamTouchControls(
                         }
                     }
                 }
-                publish()
+                publish(moving = true)
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
@@ -712,6 +726,7 @@ class SteamTouchControls(
     fun startEditing() {
         releaseAll()
         editing = true
+        onEditingChanged?.invoke(true)
         editSets.clear()
         selected = -1
         pendingBindings.clear()
@@ -762,8 +777,13 @@ class SteamTouchControls(
         actionSet = saved
     }
 
+    fun cancelEditing() {
+        if (editing) stopEditing()
+    }
+
     private fun stopEditing() {
         editing = false
+        onEditingChanged?.invoke(false)
         trayOpen = false
         trayDrag = null
         selected = -1
@@ -814,8 +834,8 @@ class SteamTouchControls(
                     editElements[selected] = e.copy(xScale = (pinchScales.first * fx).coerceIn(0.4f, 3f),
                         yScale = (pinchScales.second * fy).coerceIn(0.4f, 3f))
                 } else if (event.pointerCount == 1) {
-                    val nx = ((event.getX(0) - dragOffset.first) / width).coerceIn(0f, 1f)
-                    val ny = ((event.getY(0) - dragOffset.second) / height).coerceIn(0f, 1f)
+                    val nx = SteamTouchFrame.normalizeX(frameBox, event.getX(0) - dragOffset.first).coerceIn(0f, 1f)
+                    val ny = SteamTouchFrame.normalizeY(frameBox, event.getY(0) - dragOffset.second).coerceIn(0f, 1f)
                     editElements[selected] = e.copy(x = nx, y = ny)
                 }
                 invalidate()
@@ -850,19 +870,6 @@ class SteamTouchControls(
         hidden.clear()
         selected = -1
         invalidate()
-    }
-
-    private fun controlName(type: Int) = when (type) {
-        SteamTouchConfig.DPAD -> context.getString(R.string.touch_dpad)
-        SteamTouchConfig.JOYSTICK_LEFT -> context.getString(R.string.touch_left_stick)
-        SteamTouchConfig.JOYSTICK_RIGHT -> context.getString(R.string.touch_right_stick)
-        SteamTouchConfig.TRACKPAD_LEFT -> context.getString(R.string.deck_left_trackpad)
-        SteamTouchConfig.TRACKPAD_RIGHT -> context.getString(R.string.deck_right_trackpad)
-        SteamTouchConfig.TRACKPAD_CENTER -> context.getString(R.string.deck_surface_trackpad)
-        SteamTouchConfig.STEAM -> "Steam"
-        SteamTouchConfig.THUMB -> context.getString(R.string.touch_menu)
-        SteamTouchConfig.KEYBOARD -> context.getString(R.string.touch_keyboard)
-        else -> label(type)
     }
 
     private fun moreMenu() {
@@ -1155,7 +1162,7 @@ class SteamTouchControls(
         }
         val available = config.availableFor(editSet, emptyList()) + SteamTouchConfig.OPTIONAL
         fun item(type: Int, cx: Float, cy: Float, r: Float) {
-            val e = Element(type, true, (f.left + cx * s) / width, (f.top + cy * s) / height, r * s / (baseRadius(type) * unit()), r * s / (baseRadius(type) * unit()))
+            val e = Element(type, true, SteamTouchFrame.normalizeX(frameBox, f.left + cx * s), SteamTouchFrame.normalizeY(frameBox, f.top + cy * s), r * s / (baseRadius(type) * unit()), r * s / (baseRadius(type) * unit()))
             val bound = type in available
             val saved = alphaScale
             alphaScale = if (bound) 1f else 0.3f
@@ -1222,11 +1229,12 @@ class SteamTouchControls(
         val base = if (existing >= 0) editElements.removeAt(existing) else
             (hidden.firstOrNull { it.type == type } ?: SteamTouchConfig.defaultElement(type, available) ?: Element(type, true, 0.5f, 0.5f))
         hidden.removeAll { it.type == type }
-        val placed = base.copy(visible = true, x = x / width, y = y / height)
+        val preview = base.copy(visible = true, x = SteamTouchFrame.normalizeX(frameBox, x), y = SteamTouchFrame.normalizeY(frameBox, y))
+        val placed = preview.copy(x = preview.x.coerceIn(0f, 1f), y = preview.y.coerceIn(0f, 1f))
         editElements += placed
         selected = editElements.size - 1
         dragOffset = 0f to 0f
-        trayDrag = placed
+        trayDrag = preview
         trayOpen = false
         invalidate()
     }
@@ -1234,8 +1242,8 @@ class SteamTouchControls(
 
     private fun editMenuButton(): RectF {
         val r = 37f * unit()
-        val x = 75f / 1280f * width
-        val y = 75f / 720f * height
+        val x = SteamTouchFrame.toX(frameBox, 75f / 1280f)
+        val y = SteamTouchFrame.toY(frameBox, 75f / 720f)
         return RectF(x - r, y - r, x + r, y + r)
     }
 
@@ -1492,6 +1500,7 @@ class SteamTouchControls(
     companion object {
         private const val TAG = "SteamTouch"
         private const val POLL_MS = 150L
+        private const val MOVE_REDRAW_MS = 33L
         const val BIG_PICTURE = 769
         private const val ICON_PX = 128
         private const val MARK_D = "M-31.98 0H56.055V40.489A71.81 71.81 0 0 0 56.055 183.231V223.72H-31.98Z" +

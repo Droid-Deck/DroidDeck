@@ -6,13 +6,16 @@ import android.content.res.AssetFileDescriptor
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.graphics.Point
+import android.net.Uri
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
 import android.webkit.MimeTypeMap
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.session.SessionPrefs
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -26,11 +29,13 @@ import java.nio.file.attribute.BasicFileAttributes
 class AppFilesProvider : DocumentsProvider() {
     private lateinit var base: File
     private lateinit var baseCanonical: String
+    private lateinit var privatePaths: List<String>
 
     override fun attachInfo(context: Context, info: ProviderInfo) {
         super.attachInfo(context, info)
         base = context.dataDir
         baseCanonical = base.canonicalPath
+        privatePaths = privatePaths(context)
     }
 
     override fun onCreate() = true
@@ -74,6 +79,7 @@ class AppFilesProvider : DocumentsProvider() {
         var file = File(parent, name)
         var n = 2
         while (file.exists()) file = File(parent, "$name (${n++})")
+        if (isPrivate(file)) throw FileNotFoundException("could not create ${file.path}")
         val made = try {
             if (mimeType == Document.MIME_TYPE_DIR) file.mkdir() else file.createNewFile()
         } catch (e: IOException) {
@@ -85,7 +91,7 @@ class AppFilesProvider : DocumentsProvider() {
 
     override fun deleteDocument(documentId: String) {
         val file = fileFor(documentId)
-        if (file.canonicalPath == baseCanonical) throw FileNotFoundException("the app folder itself is not deleted")
+        if (file.canonicalPath == baseCanonical || holdsPrivate(file)) throw FileNotFoundException("$documentId holds the app's private files")
         try {
             deleteTree(file.toPath())
         } catch (e: IOException) {
@@ -116,17 +122,19 @@ class AppFilesProvider : DocumentsProvider() {
 
     override fun renameDocument(documentId: String, displayName: String): String {
         val file = fileFor(documentId)
+        if (holdsPrivate(file)) throw FileNotFoundException("$documentId holds the app's private files")
         val target = File(file.parentFile, displayName.substringAfterLast('/'))
-        if (target.exists() || !file.renameTo(target)) throw FileNotFoundException("could not rename $documentId")
+        if (target.exists() || isPrivate(target) || !file.renameTo(target)) throw FileNotFoundException("could not rename $documentId")
         return target.absolutePath
     }
 
     override fun moveDocument(sourceDocumentId: String, sourceParentDocumentId: String, targetParentDocumentId: String): String {
         val source = fileFor(sourceDocumentId)
+        if (holdsPrivate(source)) throw FileNotFoundException("$sourceDocumentId holds the app's private files")
         val targetParent = fileFor(targetParentDocumentId)
         if (!targetParent.isDirectory) throw FileNotFoundException("$targetParentDocumentId is not a folder")
         val target = File(targetParent, source.name)
-        if (target.exists() || !source.renameTo(target)) throw FileNotFoundException("could not move $sourceDocumentId")
+        if (target.exists() || isPrivate(target) || !source.renameTo(target)) throw FileNotFoundException("could not move $sourceDocumentId")
         return target.absolutePath
     }
 
@@ -136,6 +144,15 @@ class AppFilesProvider : DocumentsProvider() {
         val parent = runCatching { fileFor(parentDocumentId).absolutePath }.getOrNull() ?: return false
         val child = runCatching { fileFor(documentId).absolutePath }.getOrNull() ?: return false
         return child == parent || child.startsWith("$parent/")
+    }
+
+    override fun findDocumentPath(parentDocumentId: String?, childDocumentId: String): DocumentsContract.Path {
+        val parent = parentDocumentId?.let(::fileFor) ?: base
+        val child = fileFor(childDocumentId)
+        if (!child.toPath().startsWith(parent.toPath())) throw FileNotFoundException("Document is outside the requested folder")
+        val ids = generateSequence(child) { if (it == parent) null else it.parentFile }
+            .map { it.absolutePath }.toList().asReversed()
+        return DocumentsContract.Path(if (parentDocumentId == null) ROOT_ID else null, ids)
     }
 
     override fun querySearchDocuments(rootId: String, query: String, projection: Array<String>?): Cursor {
@@ -163,7 +180,19 @@ class AppFilesProvider : DocumentsProvider() {
         val abs = f.absoluteFile.normalize().path
         if (abs != base.absolutePath && !abs.startsWith(base.absolutePath + "/")) return false
         val real = runCatching { f.canonicalPath }.getOrNull() ?: return false
-        return real == baseCanonical || real.startsWith("$baseCanonical/")
+        if (real != baseCanonical && !real.startsWith("$baseCanonical/")) return false
+        return !isPrivate(f)
+    }
+
+    private fun isPrivate(f: File): Boolean {
+        val real = runCatching { f.canonicalPath }.getOrNull() ?: return true
+        val paths = listOf(f.absoluteFile.normalize().path, real)
+        return privatePaths.any { p -> paths.any { it == p || it.startsWith("$p/") } }
+    }
+
+    private fun holdsPrivate(f: File): Boolean {
+        val paths = listOfNotNull(f.absoluteFile.normalize().path, runCatching { f.canonicalPath }.getOrNull())
+        return privatePaths.any { p -> paths.any { p.startsWith("$it/") } }
     }
 
     private fun addRow(result: MatrixCursor, file: File) {
@@ -173,7 +202,7 @@ class AppFilesProvider : DocumentsProvider() {
         } else if (file.canWrite()) {
             flags = flags or Document.FLAG_SUPPORTS_WRITE
         }
-        if (file.absolutePath != base.absolutePath && file.parentFile?.canWrite() == true) {
+        if (file.absolutePath != base.absolutePath && file.parentFile?.canWrite() == true && !holdsPrivate(file)) {
             flags = flags or Document.FLAG_SUPPORTS_DELETE or Document.FLAG_SUPPORTS_RENAME or
                 Document.FLAG_SUPPORTS_MOVE or Document.FLAG_SUPPORTS_REMOVE
         }
@@ -206,6 +235,29 @@ class AppFilesProvider : DocumentsProvider() {
             Document.COLUMN_DOCUMENT_ID, Document.COLUMN_MIME_TYPE, Document.COLUMN_DISPLAY_NAME,
             Document.COLUMN_LAST_MODIFIED, Document.COLUMN_FLAGS, Document.COLUMN_SIZE,
         )
+
+        private fun privatePaths(context: Context): List<String> {
+            // The pairing identity, preferences, store logins and Steam's saved logins stay app-only.
+            return listOf(
+                context.noBackupFilesDir,
+                File(context.dataDir, "shared_prefs"),
+                context.getDatabasePath("x").parentFile!!,
+                File(context.filesDir, "stores"),
+                File(SessionPrefs.steamRoot(context, "arm64"), "config"),
+                File(SessionPrefs.steamRoot(context, "x86_64"), "config"),
+            ).flatMap { listOf(it.absoluteFile.normalize().path, runCatching { it.canonicalPath }.getOrDefault(it.path)) }.distinct()
+        }
+
+        internal fun gameDirectoryUri(context: Context, directory: File): Uri? {
+            val canonical = runCatching { directory.canonicalFile }.getOrNull() ?: return null
+            val files = runCatching { context.filesDir.canonicalFile }.getOrNull() ?: return null
+            if (!canonical.isDirectory || !canonical.path.startsWith(files.path + "/")) return null
+            if (privatePaths(context).any { p ->
+                    canonical.path == p || canonical.path.startsWith("$p/") || p.startsWith(canonical.path + "/")
+                }) return null
+            val id = File(context.filesDir, canonical.path.removePrefix(files.path + "/")).absolutePath
+            return DocumentsContract.buildDocumentUri("${context.packageName}.documents", id)
+        }
 
         fun titleFor(context: Context): String {
             val name = context.getString(R.string.app_name)

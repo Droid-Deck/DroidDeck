@@ -96,11 +96,11 @@ import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -126,6 +126,8 @@ internal object SheetTab {
     const val LIBRARY = "library"
     const val STEAM = "steam"
     const val FILES = "files"
+    const val DECKY = "decky"
+    const val BOOT_MOVIES = "boot-movies"
 }
 
 internal fun sheetTop(paneH: Float, buttonH: Float, minAbove: Float, ride: Float): Float =
@@ -189,6 +191,7 @@ internal fun LiftHero(
     onOpenChange: (Boolean) -> Unit = {},
     start: Dp = 44.dp,
     bottom: Dp = 44.dp,
+    onTextBounds: (Rect) -> Unit = {},
     drop: DropSheetState? = null,
     overlay: @Composable BoxWithConstraintsScope.(lifted: () -> Float) -> Unit = {},
 ) {
@@ -198,6 +201,8 @@ internal fun LiftHero(
     val pal = LocalPalette.current
     val ff = LocalFrontFocus.current
     val narrow = LocalNarrowPane.current
+    val orientation = LocalConfiguration.current.orientation
+    val tabLayout = rememberLauncherTabLayout()
     val openState = remember { mutableStateOf(false) }
     var open by openState
     var shown by remember { mutableStateOf(false) }
@@ -322,7 +327,7 @@ internal fun LiftHero(
 
     val touchOnly = inputMode.inputMode == InputMode.Touch
     val lipFocus = remember { FocusRequester() }
-    val settingsLabel = stringResource(R.string.drawer_page_settings)
+    val settingsLabel = stringResource(R.string.sheet_lip)
     var lipFocused by remember { mutableStateOf(false) }
     val lipWanted = !open && (!shown || lipBack) && (playFocused || playHovered || touchOnly || lipFocused) && drop?.let { it.open || it.shown } != true
     LaunchedEffect(lipWanted) {
@@ -460,7 +465,7 @@ internal fun LiftHero(
         scrim { sink.value }
         if (shown || open) Box(
             Modifier.fillMaxSize()
-                .graphicsLayer { alpha = sink.value }.background(Color.Black.copy(alpha = 0.42f))
+                .overhang().graphicsLayer { alpha = sink.value }.background(Color.Black.copy(alpha = 0.42f))
                 .focusProperties { canFocus = false }
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = open && !launching) { close() },
         )
@@ -526,7 +531,11 @@ internal fun LiftHero(
                             if (k.keyCode == KeyEvent.KEYCODE_DPAD_UP) { if (k.action == KeyEvent.ACTION_DOWN) close(); true } else false
                         },
                 ) {
-                    SheetChips(tabs.map { it.second }, tab, chipFocus) { i -> travel = if (i > tab) 1 else -1; tab = i }
+                    SheetChips(tabs.map { it.second }, tab, chipFocus, useDropdown = { width ->
+                        tabLayout.usesLiftSheetDropdown(width, tabs.size, orientation)
+                    }) { i ->
+                        travel = if (i > tab) 1 else -1; tab = i
+                    }
                 }
                 Box(
                     Modifier
@@ -573,7 +582,7 @@ internal fun LiftHero(
             }
         }
 
-        Column(Modifier.align(Alignment.BottomStart).padding(start = start, bottom = bottom, end = 20.dp)) {
+        Column(Modifier.align(Alignment.BottomStart).padding(start = start, bottom = bottom, end = 20.dp).onGloballyPositioned { onTextBounds(it.boundsInRoot()) }) {
             Box(Modifier.graphicsLayer { alpha = 1f - wallSink() }) { words() }
             Spacer(Modifier.height(18.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -646,30 +655,30 @@ internal fun Handle(height: Dp, above: Boolean = false) {
     val pal = LocalPalette.current
     val shape = if (above) RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp) else RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp)
     val still = Motion.scale == 0f
-    val bob = androidx.compose.animation.core.rememberInfiniteTransition(label = "handle")
-    val lift by bob.animateFloat(
-        0f, 0f,
-        androidx.compose.animation.core.infiniteRepeatable(
+    val lift = remember { Animatable(0f) }
+    LaunchedEffect(still) {
+        lift.snapTo(0f)
+        if (!still) lift.animateTo(
+            0f,
             androidx.compose.animation.core.keyframes {
-                durationMillis = 2400
+                durationMillis = 620
                 0f at 0
                 1f at 180 using androidx.compose.animation.core.FastOutSlowInEasing
                 -0.25f at 420
                 0f at 620
             },
-        ),
-        label = "handleBob",
-    )
+        )
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier.height(height).clip(shape).background(colors.surface)
             .drawBorderSidesAndFoot(pal.line, 12.dp, flip = above)
             .padding(start = 14.dp, end = 10.dp),
     ) {
-        Text(stringResource(R.string.drawer_page_settings), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurfaceVariant, maxLines = 1)
+        Text(stringResource(R.string.sheet_lip), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurfaceVariant, maxLines = 1)
         Icon(
             if (above) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp, null, tint = colors.onSurfaceVariant,
-            modifier = Modifier.size(16.dp).graphicsLayer { translationY = if (still) 0f else (if (above) 3.dp else -3.dp).toPx() * lift },
+            modifier = Modifier.size(16.dp).graphicsLayer { translationY = if (still) 0f else (if (above) 3.dp else -3.dp).toPx() * lift.value },
         )
     }
 }
@@ -697,6 +706,7 @@ internal fun SheetChips(
     selected: Int,
     focus: List<FocusRequester>? = null,
     width: Dp = Dp.Unspecified,
+    useDropdown: ((Dp) -> Boolean)? = null,
     onPick: (Int) -> Unit,
 ) {
     val pal = LocalPalette.current
@@ -709,6 +719,19 @@ internal fun SheetChips(
         Modifier.fillMaxWidth().onFocusChanged { within = it.hasFocus },
         contentAlignment = Alignment.CenterStart,
     ) {
+        val dropdown = useDropdown?.invoke(maxWidth) ?: tabsAsMenu(maxWidth, labels.size)
+        // Capture focus ownership before the old row or trigger leaves composition.
+        val restoreFocus = remember(dropdown) { within }
+        LaunchedEffect(dropdown) {
+            if (restoreFocus) {
+                androidx.compose.runtime.withFrameNanos { }
+                chips.getOrNull(selected)?.requestFocus()
+            }
+        }
+        if (dropdown) {
+            TabMenu(labels, selected, onPick, focus = chips)
+            return@BoxWithConstraints
+        }
         val equal = !width.isSpecified && maxWidth / labels.size.coerceAtLeast(1) >= 96.dp
         val least = if (width.isSpecified) maxOf(width, 64.dp) else 64.dp
         val scroll = rememberScrollState()

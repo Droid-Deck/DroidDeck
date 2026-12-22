@@ -113,4 +113,50 @@ class SteamTouchConfigFilesTest {
         assertEquals(1, entries.findAll(File(dir, "configset_controller_mobile_touch.vdf").readText()).count())
         assertEquals(0, entries.findAll(File(dir, "configset_MT-DROIDDECK0001.vdf").readText()).count())
     }
+
+    @Test fun aLabelChangeWithNoTouchConfigOnDiskStillSavesTheLayout() {
+        val config = SteamTouchConfig.load(context, 769)
+        val relabel = mapOf(SteamTouchBindings.Ref("1", "button_a") to { b: SteamTouchBindings.Binding -> b.copy(label = "Jump") })
+        val saved = SteamTouchConfig.saveLayouts(context, 769, config, mapOf(1 to emptyList()), bindings = relabel)
+        assertEquals(File(dir, "769/controller_mobile_touch.vdf"), saved)
+    }
+
+    @Test fun aConfigSteamLoggedWithItsAndroidPathIsRead() {
+        template.apply { parentFile!!.mkdirs(); writeText(touch("Steam home")) }
+        File(steam, "logs/console_log.txt").apply { parentFile!!.mkdirs() }.writeText(
+            "!! Controller 0 attributes:\n  Type: 43\n" +
+                "Loaded Config for Last Resort Path for App ID 769, Controller 0: /data/data/com.droiddeck.launcher/files/linuxfs/root/.local/share/Steam//controller_base/templates/controller_mobile_touch_gamepad_joystick.vdf\n",
+        )
+        assertEquals(template.canonicalFile, SteamTouchConfig.load(context, 769).file?.canonicalFile)
+    }
+
+    @Test fun savesLayoutWhenNoTouchConfigExistsOnDisk() {
+        val config = SteamTouchConfig.load(context, 413150)
+        assertEquals(null, config.file)
+        assertEquals(null, config.text)
+        val elements = listOf(SteamTouchConfig.Element(SteamTouchConfig.A, true, 0.5f, 0.6f))
+        val saved = SteamTouchConfig.saveLayouts(context, 413150, config, mapOf(1 to elements))
+        assertEquals(File(dir, "413150/controller_mobile_touch.vdf"), saved)
+        assertTrue(saved!!.readText().contains("\"touch_layout\""))
+        val loaded = SteamTouchConfig.load(context, 413150)
+        assertEquals(saved, loaded.file)
+        val a = SteamTouchConfig.elementsFor(loaded, 1, emptyList()).first { it.type == SteamTouchConfig.A }
+        assertEquals(0.5f, a.x, 0.002f)
+        assertEquals(0.6f, a.y, 0.002f)
+    }
+
+    @Test fun savingDoesNotOverwriteUnreadableExistingTouchConfig() {
+        configset("configset_controller_mobile_touch.vdf", "413150" to "\"autosave\"\t\t\"1\"")
+        val file = File(dir, "413150/controller_mobile_touch.vdf").apply {
+            parentFile!!.mkdirs()
+            writeText("\"controller_mappings\"\n{\n\t\"controller_type\"\t\t\"controller_mobile_touch\"\n\t\"touch_layout\"\t\t\"zz\"\n}\n")
+        }
+        val original = file.readBytes()
+        val config = SteamTouchConfig.load(context, 413150)
+        assertEquals(file, config.file)
+        assertEquals(null, config.text)
+        val saved = SteamTouchConfig.saveLayouts(context, 413150, config, emptyMap())
+        assertEquals(null, saved)
+        assertTrue(original.contentEquals(file.readBytes()))
+    }
 }

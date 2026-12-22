@@ -18,7 +18,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import com.droiddeck.launcher.frontend.Library
 import com.droiddeck.launcher.session.LoadingState
-import com.droiddeck.launcher.session.PerfHud
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -78,95 +77,7 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
-
-
-@Composable
-fun HudText(text: String, graph: FloatArray = FloatArray(0), color: String = "mint", opacity: Int = 70) {
-    if (text.isEmpty() && graph.size < 2) return
-    val accent = hudInk(color)
-    val wash = (opacity.coerceIn(30, 100) / 100f)
-    val ink = accent.copy(alpha = (0.5f + wash * 0.5f).coerceIn(0.62f, 1f))
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopEnd) {
-        Column(
-            horizontalAlignment = Alignment.End,
-            modifier = Modifier
-                .padding(12.dp)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(accent.copy(alpha = wash * 0.28f), Color.Black.copy(alpha = wash * 0.72f)),
-                    ),
-                    RoundedCornerShape(8.dp),
-                )
-                .padding(horizontal = 8.dp, vertical = 5.dp),
-        ) {
-            if (text.isNotEmpty()) Text(
-                text,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 12.sp,
-                color = ink,
-                textAlign = TextAlign.End,
-            )
-            if (graph.size >= 2) {
-                if (text.isNotEmpty()) Spacer(Modifier.height(4.dp))
-                HudGraph(graph, accent, wash)
-            }
-        }
-    }
-}
-
-@Composable
-private fun HudGraph(samples: FloatArray, accent: Color, wash: Float) {
-    Canvas(Modifier.width(148.dp).height(44.dp)) {
-        val maxMs = PerfHud.GRAPH_MAX_MS
-        val step = size.width / (samples.size - 1)
-        fun yOf(ms: Float) = size.height * (1f - (ms / maxMs).coerceIn(0f, 1f))
-        val fillAlpha = wash * 0.5f
-        val fill = Path().apply {
-            moveTo(0f, size.height)
-            samples.forEachIndexed { i, ms -> lineTo(i * step, yOf(ms)) }
-            lineTo(size.width, size.height)
-            close()
-        }
-        drawPath(
-            fill,
-            Brush.verticalGradient(listOf(HUD_SLOW.copy(alpha = fillAlpha), accent.copy(alpha = fillAlpha * 0.45f))),
-        )
-        val guide = yOf(16.7f)
-        drawLine(Color.White.copy(alpha = 0.32f), Offset(0f, guide), Offset(size.width, guide), strokeWidth = 1f)
-        for (i in 0 until samples.lastIndex) {
-            val tone = ((samples[i] - 8f) / 25f).coerceIn(0f, 1f)
-            drawLine(
-                mix(accent, HUD_SLOW, tone).copy(alpha = 0.55f + wash * 0.4f),
-                Offset(i * step, yOf(samples[i])),
-                Offset((i + 1) * step, yOf(samples[i + 1])),
-                strokeWidth = 2.5f,
-                cap = StrokeCap.Round,
-            )
-        }
-    }
-}
-
-private fun hudInk(color: String): Color = Color(
-    when (color) {
-        "white" -> 0xFFF2F5F8
-        "sky" -> 0xFF66C0F4
-        "amber" -> 0xFFFFB74D
-        "violet" -> 0xFFD0A2FF
-        else -> 0xFF3DDC84
-    }.toInt(),
-)
-
-private fun mix(from: Color, to: Color, t: Float): Color {
-    val u = t.coerceIn(0f, 1f)
-    return Color(
-        red = from.red + (to.red - from.red) * u,
-        green = from.green + (to.green - from.green) * u,
-        blue = from.blue + (to.blue - from.blue) * u,
-        alpha = 1f,
-    )
-}
-
-private val HUD_SLOW = Color(0xFFFF5C6C.toInt())
+import androidx.compose.ui.platform.testTag
 
 private class LoadStage(@androidx.annotation.StringRes val label: Int, @androidx.annotation.StringRes val detail: Int)
 
@@ -271,6 +182,9 @@ fun LoadingOverlay(
             modifier = Modifier.align(Alignment.BottomCenter).padding(start = 120.dp, end = 120.dp, bottom = 28.dp),
         )
         if (!ended && onCancel != null) CancelHint(onCancel, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp))
+        if (!ended && onShareLogs != null) androidx.compose.material3.TextButton(
+            onClick = onShareLogs, modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, bottom = 12.dp).testTag("loading-report"),
+        ) { Text(stringResource(R.string.report_problem), fontSize = 13.sp, color = colors.onSurfaceVariant) }
         if (flood != null) FloodGather(flood, ball, onFlooded)
     }
 }
@@ -290,7 +204,7 @@ private fun EndedActions(onRetry: (() -> Unit)?, onRepair: (() -> Unit)?, onShar
             if (onRepair != null) SecondaryButton(stringResource(R.string.store_try_again), modifier = claim(), onClick = onRetry)
             else PrimaryButton(stringResource(R.string.store_try_again), modifier = claim(), onClick = onRetry)
         }
-        if (onShareLogs != null) SecondaryButton(stringResource(R.string.drawer_share_logs), modifier = claim(),
+        if (onShareLogs != null) SecondaryButton(stringResource(R.string.report_problem), modifier = claim(),
             progress = com.droiddeck.launcher.session.SessionLogShare.progress, onClick = onShareLogs)
         if (onClose != null) SecondaryButton(stringResource(R.string.mode_back), modifier = claim(), onClick = onClose)
     }
