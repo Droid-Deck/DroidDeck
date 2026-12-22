@@ -10,7 +10,7 @@ the next value.
 
 Load the value, store it, and write the stack pointer once at the end. A
 destination based on the stack pointer uses its incremented value, so add the
-increment to the address offset instead.
+increment to that base instead.
 ---
  .../Interface/Core/OpcodeDispatcher.cpp       | 26 +++++++++++++++++--
  1 file changed, 24 insertions(+), 2 deletions(-)
@@ -44,7 +44,7 @@ index 518992f..2cc5acc 100644
 +
 +  AddressMode Address = DecodeAddress(Op, Dest, MemoryAccessType::DEFAULT, false);
 +  if (BaseIsSP) {
-+    Address.Offset += Increment;
++    Address.Base = Add(GPRSize, Address.Base, Increment);
 +  }
 +
 +  _StoreMemGPRAutoTSO(Size, Address, Value, Size);

@@ -16,7 +16,7 @@ def body(number):
 
 
 def after(text):
-    return " ".join(line[1:].strip() for line in text.splitlines() if line[:1] in ("+", " ") and not line.startswith("+++"))
+    return " ".join(" ".join(line[1:] for line in text.splitlines() if line[:1] in ("+", " ") and not line.startswith("+++")).split())
 
 
 class MemoryPopTest(unittest.TestCase):
@@ -31,7 +31,7 @@ class MemoryPopTest(unittest.TestCase):
         self.assertTrue(self.pop.rstrip().endswith(f"_StoreMemGPRAutoTSO(Size, Address, Value, Size); {MOVE_STACK} }}"), self.pop)
 
     def test_stack_relative_destination_uses_the_incremented_stack_pointer(self):
-        self.assertIn("if (BaseIsSP) { Address.Offset += Increment; }", self.pop)
+        self.assertIn("if (BaseIsSP) { Address.Base = Add(GPRSize, Address.Base, Increment); }", self.pop)
         for base in ("Dest.Data.GPR.GPR", "Dest.Data.GPRIndirect.GPR", "Dest.Data.SIB.Base"):
             self.assertIn(f"{base} == X86State::REG_RSP", self.pop)
 
@@ -44,8 +44,11 @@ class CarryTest(unittest.TestCase):
     def test_add_and_subtract_with_carry_store_to_plain_memory_first(self):
         text = after(body("0061"))
         self.assertEqual(text.count("!DestRAX && !Op->Dest.IsGPR() && !DestIsLockedMem(Op);"), 2)
-        for operation in ("Add", "Sub"):
-            self.assertIn(f"StoreResultGPR(Op, {operation}(OpSize, Before, IncrementByCarry(OpSize, Src)));", text)
+        for operation, flags in (("Add", "Ref Result; if (!DestIsLockedMem(Op) && Op->Src[SrcIndex].IsLiteral() "
+                                         "&& Op->Src[SrcIndex].Literal() == 0 && Size >= OpSize::i32Bit) { HandleNZCV_RMW();"),
+                                 ("Sub", "Result = CalculateFlags_SBB(Size, Before, Src);")):
+            self.assertIn("if (StoresBeforeFlags) { StoreResultGPR(Op, "
+                          f"{operation}(OpSize, Before, IncrementByCarry(OpSize, Src))); }} {flags}", text)
 
     def test_rotates_store_to_memory_before_the_carry(self):
         text = after(body("0061"))
