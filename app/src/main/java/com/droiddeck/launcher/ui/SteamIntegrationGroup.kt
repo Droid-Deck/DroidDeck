@@ -1,12 +1,8 @@
 package com.droiddeck.launcher.ui
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,11 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Bluetooth
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.KeyboardCommandKey
@@ -37,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,9 +38,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -67,20 +58,48 @@ internal fun SteamIntegration.State.enabled(feature: Feature) = when (feature) {
 
 internal fun SteamIntegration.State.enabledCount() = Feature.entries.count { enabled(it) }
 
+class SteamIntegrationFocusRequest(val feature: Feature?) {
+    private var pending = true
+
+    internal fun consume(): Boolean {
+        if (!pending) return false
+        pending = false
+        return true
+    }
+}
+
 @Composable
 internal fun SteamIntegrationGroup(
     state: SteamIntegration.State,
-    focus: Feature? = null,
+    focus: SteamIntegrationFocusRequest? = null,
     onFeature: (Feature) -> Unit,
     onAppInfo: () -> Unit,
     onLocation: () -> Unit = {},
+    collapsible: Boolean = false,
 ) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var revealRequest by remember { mutableStateOf<SteamIntegrationFocusRequest?>(null) }
+    LaunchedEffect(focus) {
+        revealRequest = focus?.takeIf { it.consume() }
+        if (revealRequest != null) expanded = true
+    }
+    val count = stringResource(R.string.integration_count, state.enabledCount(), Feature.entries.size)
     SettingsGroup(
         stringResource(R.string.integration_title),
-        detail = stringResource(R.string.integration_count, state.enabledCount(), Feature.entries.size),
+        detail = count.takeUnless { collapsible },
     ) {
-        Feature.entries.forEachIndexed { i, feature ->
-            IntegrationRow(state, feature, focus == feature, i < Feature.entries.lastIndex, onFeature, onAppInfo, onLocation)
+        if (collapsible) ActionRow(
+            count, stringResource(R.string.integration_manage_hint),
+            stringResource(if (expanded) R.string.common_close else R.string.setup_manage),
+            onClick = {
+                revealRequest = null
+                expanded = !expanded
+            }, sideBySide = true,
+        )
+        if (!collapsible || expanded) {
+            Feature.entries.forEachIndexed { i, feature ->
+                IntegrationRow(state, feature, revealRequest?.takeIf { it.feature == feature }, i < Feature.entries.lastIndex, onFeature, onAppInfo, onLocation)
+            }
         }
     }
 }
@@ -90,7 +109,7 @@ internal fun SteamIntegrationGroup(
 private fun IntegrationRow(
     state: SteamIntegration.State,
     feature: Feature,
-    focused: Boolean,
+    focus: SteamIntegrationFocusRequest?,
     divider: Boolean,
     onFeature: (Feature) -> Unit,
     onAppInfo: () -> Unit,
@@ -101,8 +120,8 @@ private fun IntegrationRow(
     val on = state.enabled(feature)
     var flash by remember { mutableStateOf(false) }
     val reveal = remember { BringIntoViewRequester() }
-    LaunchedEffect(focused) {
-        if (focused) try { flash = true; reveal.bringIntoView(); kotlinx.coroutines.delay(1600) } finally { flash = false }
+    LaunchedEffect(focus) {
+        if (focus != null) try { flash = true; reveal.bringIntoView(); kotlinx.coroutines.delay(1600) } finally { flash = false }
     }
     val bg by animateColorAsState(if (flash) pal.signal.copy(alpha = 0.12f) else Color.Transparent, Motion.tw(400), label = "integrationFlash")
     val wifiLocationOff = feature == Feature.WIFI && state.wifi && state.locationPermission && !state.locationOn
@@ -176,43 +195,4 @@ private fun featureTitle(feature: Feature) = when (feature) {
     Feature.HOME -> R.string.integration_home
     Feature.SHORTCUTS -> R.string.integration_shortcuts
     Feature.BLUETOOTH -> R.string.integration_bluetooth
-}
-
-@Composable
-internal fun IntegrationSuggestion(state: SteamIntegration.State, onOpen: () -> Unit, onLater: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val pal = LocalPalette.current
-    val pill = RoundedCornerShape(99.dp)
-    val src = remember { MutableInteractionSource() }
-    val hot = rememberHot(src)
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.clip(pill).background(colors.surfaceVariant.copy(alpha = 0.85f))
-            .border(1.dp, pal.signal.copy(alpha = 0.3f), pill).testTag("integration-suggestion"),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.heightIn(min = 40.dp).clip(pill).glideBorder(hot, pill, pal.signal, Color.Transparent)
-                .hoverable(src).clickable(role = Role.Button, interactionSource = src, indication = LocalIndication.current, onClick = onOpen)
-                .controllerConfirm(onClick = onOpen)
-                .padding(start = 12.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
-        ) {
-            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = pal.signal, modifier = Modifier.size(16.dp))
-            Text(stringResource(R.string.integration_title), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, maxLines = 1)
-            Text(stringResource(R.string.integration_count, state.enabledCount(), Feature.entries.size), fontSize = 12.sp,
-                color = colors.onSurfaceVariant, maxLines = 1)
-        }
-        val closeSrc = remember { MutableInteractionSource() }
-        val closeHot = rememberHot(closeSrc)
-        val later = stringResource(R.string.common_close)
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(end = 4.dp).size(32.dp).clip(CircleShape)
-                .background(if (closeHot) pal.signal.copy(alpha = 0.16f) else Color.Transparent)
-                .glideBorder(closeHot, CircleShape, pal.signal, Color.Transparent)
-                .hoverable(closeSrc).clickable(role = Role.Button, interactionSource = closeSrc, indication = LocalIndication.current, onClick = onLater)
-                .controllerConfirm(onClick = onLater)
-                .semantics { contentDescription = later },
-        ) { Icon(Icons.Outlined.Close, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(16.dp)) }
-    }
 }

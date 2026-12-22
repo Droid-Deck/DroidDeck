@@ -12,6 +12,7 @@ import com.droiddeck.launcher.gpu.SystemVulkanDriver
 import com.droiddeck.launcher.gpu.TurnipReleases
 import com.droiddeck.launcher.gpu.VulkanInfo
 import java.io.File
+import java.io.RandomAccessFile
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -27,7 +28,6 @@ object GraphicsReport {
     const val FILE = "graphics-report.txt"
     const val GAMES_DIR = "games"
 
-    /** One file in games/ past this is cut to its first part at the session's end. */
     private const val GAME_FILE_MAX = 20L * 1024 * 1024
     /** All of games/ past this loses its oldest launches. */
     private const val GAMES_TOTAL_MAX = 120L * 1024 * 1024
@@ -35,7 +35,7 @@ object GraphicsReport {
     /** The guest keys the report repeats: everything that decides which Vulkan driver loads. */
     private val ENV_PREFIXES = listOf(
         "VK_", "DD_VK", "DD_DRM", "DD_VKBRIDGE", "VKBRIDGE", "MESA_", "GALLIUM_", "ZINK", "TU_", "PANVK",
-        "DROIDDECK_POWERVR", "DROIDDECK_HYBRIS", "DD_GAME_LOGS", "LIBGL_", "GAMESCOPE_DISABLE", "XWAYLAND",
+        "DROIDDECK_POWERVR", "DROIDDECK_HYBRIS", "DD_GAME_LOGS", "LIBGL_", "GAMESCOPE_DISABLE", "XWAYLAND", "DD_XWAYLAND_",
     )
 
     /** Per-game graphics logs and the guest's Vulkan summary: on for a non-Adreno GPU, or by Setup's switch. */
@@ -71,8 +71,12 @@ object GraphicsReport {
             else -> "user (picked on its own)"
         })
         val linux = SessionPrefs.linuxDriver(context)
-        appendLine("runtime driver: " + (com.droiddeck.launcher.gpu.DeviceInfo.hostRoute(context)
-            ?.let { "$it (picked ${linux.ifEmpty { "runtime default" }}, not used)" } ?: linux.ifEmpty { "(runtime default)" }))
+        if (SessionState.mode == SessionService.MODE_DESKTOP && "DD_VKBRIDGE=1" in guest && guest.any { it.startsWith("DD_VKBRIDGE_FALLBACK_ICD=") }) {
+            appendLine("runtime driver at session start: the Mali bridge")
+        } else {
+            appendLine("runtime driver: " + (com.droiddeck.launcher.gpu.DeviceInfo.hostRoute(context)
+                ?.let { "$it (picked ${linux.ifEmpty { "runtime default" }}, not used)" } ?: linux.ifEmpty { "(runtime default)" }))
+        }
         if (linux.isNotEmpty()) {
             val dir = com.droiddeck.launcher.gpu.LinuxVulkanDriverManager(context).getDriverDir(linux)
             appendLine("runtime driver dir: ${dir.path} (" + (dir.listFiles()?.filter { it.name.endsWith(".so") }?.joinToString { it.name } ?: "missing") + ")")
@@ -92,6 +96,7 @@ object GraphicsReport {
         }
         appendLine("frame generation: " + runCatching { com.droiddeck.launcher.gpu.FrameGen.mode(context).toString() }.getOrDefault("?") +
             " (engine=off means it is switched off in Play settings; a driver that fails LSFG's gates logs \"device gates\" below)")
+        appendLine("lsfg on the npu: " + runCatching { com.droiddeck.launcher.gpu.LsfgNpu.report(context) }.getOrDefault("?"))
         appendLine("mali bridge setting: " + SessionPrefs.vkBridge(context) + ", in use: " + DeviceSupport.vkBridge(context))
         val standIn = runCatching { com.droiddeck.launcher.runtime.LinuxRuntime.gpuStandIn(context) }.getOrNull()
         appendLine("render node for the guest: " + (standIn?.let { node ->
@@ -162,6 +167,13 @@ object GraphicsReport {
 
     private fun read(path: String): String? = FileUtils.readString(File(path))?.trim()?.takeIf { it.isNotEmpty() }
 
+    internal fun desktopDriverRoute(log: File): String? = runCatching {
+        val prefix = "== droiddeck-desktop: "
+        log.takeIf { it.isFile }?.useLines { lines ->
+            lines.firstOrNull { it.startsWith("${prefix}KWin uses MaliBridge") }?.removePrefix(prefix)
+        }
+    }.getOrNull()
+
     /** The compositor's driver lines from the app's own log. */
     internal val COMPOSITOR = Regex(
         """vk_present|waylandcomp|vk_loader|compositor|vkCreateDevice|extension|adrenotools|hook_impl|TurnipDriver|""" +
@@ -173,27 +185,47 @@ object GraphicsReport {
     /** The session script's driver lines: what it exported, the bridge's self-test, vulkaninfo, gamescope's Vulkan errors. */
     private val GUEST = Regex("""== vulkan driver|== vkbridge|== vulkaninfo|vulkan:|panvk|PanVK|radv|primary node|No compatible|DRM format|kbase|AAUDIO|client sink|Xwayland|\(EE\)|glamor|XWAYLAND_NO_GLAMOR""", RegexOption.IGNORE_CASE)
 
+    private fun bridgeFallbackLines(dir: File): List<String> =
+        File(dir, "vkbridge-fallback").takeIf { it.isFile }?.useLines { lines ->
+            lines.map { it.trim() }.filter { it.isNotEmpty() }.take(2).toList()
+        }.orEmpty()
+
+    // This is session state, not log output. Keep it current even if the user clears logs.
+    fun recordBridgeFallback(context: Context, dir: File) {
+        runCatching {
+            if (!File(dir, FILE).isFile) return
+            val lines = bridgeFallbackLines(dir)
+            SessionPrefs.setBridgeFellBack(context, lines.isNotEmpty(), lines.getOrNull(1).orEmpty())
+        }
+    }
+
     /**
      * The end of the report, from the finished folder: the compositor's driver lines out of
      * app.log, and games/ held to its size limits. Never throws.
      */
-    fun finish(dir: File) {
+    fun finish(dir: File, shouldStop: () -> Boolean = { false }) {
         runCatching {
+            if (shouldStop()) return
             val report = File(dir, FILE)
             if (!report.isFile) return
-            val lines = File(dir, "app.log").takeIf { it.isFile }?.useLines { seq -> seq.filter { COMPOSITOR.containsMatchIn(it) }.take(400).toList() }.orEmpty()
+            val lines = File(dir, "app.log").takeIf { it.isFile }?.useLines { seq ->
+                seq.takeWhile { !shouldStop() }.filter { COMPOSITOR.containsMatchIn(it) }.take(400).toList()
+            }.orEmpty()
+            if (shouldStop()) return
             val games = File(dir, GAMES_DIR).listFiles()?.filter { it.isDirectory }?.sortedBy { it.name }.orEmpty()
             val guestLines = File(dir, "session.log").takeIf { it.isFile }?.useLines { seq ->
-                seq.filter { GUEST.containsMatchIn(it) }.take(200).toList()
+                seq.takeWhile { !shouldStop() }.filter { GUEST.containsMatchIn(it) }.take(200).toList()
             }.orEmpty()
-            val fallbackLines = File(dir, "vkbridge-fallback").takeIf { it.isFile }?.readLines()?.map { it.trim() }?.filter { it.isNotEmpty() }
-            val fellBack = fallbackLines?.firstOrNull()
-            val fallbackReason = fallbackLines?.getOrNull(1).orEmpty()
-            runCatching { SessionPrefs.setBridgeFellBack(appContext ?: return@runCatching, fellBack != null, fallbackReason) }
+            if (shouldStop()) return
+            val fallbackLines = bridgeFallbackLines(dir)
+            val fellBack = fallbackLines.firstOrNull()
+            val fallbackReason = fallbackLines.getOrNull(1).orEmpty()
             val limits = File(dir, "limits.txt").takeIf { it.isFile }?.readText()?.trim()
             val audio = File(dir, "audio.log").takeIf { it.isFile }?.readText().orEmpty()
+            if (shouldStop() || !report.isFile) return
             report.appendText(buildString {
                 limits?.let { appendLine("open files limit: $it") }
+                desktopDriverRoute(File(dir, "desktop.log"))?.let { appendLine(it) }
                 fellBack?.let {
                     if (fallbackReason == "memory") appendLine("!! MALI BRIDGE FELL BACK: memory sharing = none (no method passed the server's self-test); the session ran on $it")
                     else appendLine("!! MALI BRIDGE FELL BACK: the self-test failed images or draws; the session ran on $it")
@@ -238,7 +270,7 @@ object GraphicsReport {
     internal fun capGames(games: File, fileMax: Long = GAME_FILE_MAX, totalMax: Long = GAMES_TOTAL_MAX) {
         if (!games.isDirectory) return
         games.walkTopDown().filter { it.isFile && it.length() > fileMax }.forEach { f ->
-            runCatching { java.io.RandomAccessFile(f, "rw").use { it.setLength(fileMax) } }
+            runCatching { keepHeadAndTail(f, fileMax) }
         }
         val launches = games.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name }.orEmpty().toMutableList()
         fun size(d: File) = d.walkTopDown().filter { it.isFile }.sumOf { it.length() }
@@ -248,5 +280,69 @@ object GraphicsReport {
             total -= size(oldest)
             FileUtils.delete(oldest)
         }
+    }
+
+    internal fun keepHeadAndTail(f: File, max: Long) {
+        RandomAccessFile(f, "rw").use { file ->
+            val size = file.length()
+            if (size <= max) return
+            val marker = EnhancedSessionLogShare.TRUNCATION_MARKER.toByteArray()
+            val content = max - marker.size
+            if (content <= 0) {
+                file.setLength(max)
+                return
+            }
+            var headEnd = lastLineEnd(file, 0, content / 2) ?: firstLineEnd(file, 0, content) ?: (content / 2)
+            val nearTail = firstLineEnd(file, size - (content - headEnd) - 1, size - 1)
+            val lastLine = if (nearTail == null) lastLineEnd(file, size - content - 1, size - 1) else null
+            if (lastLine != null) headEnd = lastLineEnd(file, 0, content - (size - lastLine)) ?: 0
+            val tailStart = nearTail ?: lastLine ?: (size - (content - headEnd))
+            file.seek(headEnd)
+            file.write(marker)
+            var dest = headEnd + marker.size
+            var src = tailStart
+            val buffer = ByteArray(LINE_SCAN)
+            while (src < size) {
+                file.seek(src)
+                val read = file.read(buffer, 0, minOf(buffer.size.toLong(), size - src).toInt())
+                if (read <= 0) break
+                file.seek(dest)
+                file.write(buffer, 0, read)
+                src += read
+                dest += read
+            }
+            file.setLength(dest)
+        }
+    }
+
+    private const val LINE_SCAN = 64 * 1024
+
+    private fun lastLineEnd(file: RandomAccessFile, from: Long, until: Long): Long? {
+        val buffer = ByteArray(LINE_SCAN)
+        var end = until
+        while (end > from) {
+            val start = maxOf(end - LINE_SCAN, from)
+            val count = (end - start).toInt()
+            file.seek(start)
+            file.readFully(buffer, 0, count)
+            val last = (count - 1 downTo 0).firstOrNull { buffer[it] == '\n'.code.toByte() }
+            if (last != null) return start + last + 1
+            end = start
+        }
+        return null
+    }
+
+    private fun firstLineEnd(file: RandomAccessFile, from: Long, until: Long): Long? {
+        val buffer = ByteArray(LINE_SCAN)
+        var start = from
+        while (start < until) {
+            val count = minOf(LINE_SCAN.toLong(), until - start).toInt()
+            file.seek(start)
+            file.readFully(buffer, 0, count)
+            val first = (0 until count).firstOrNull { buffer[it] == '\n'.code.toByte() }
+            if (first != null) return start + first + 1
+            start += count
+        }
+        return null
     }
 }

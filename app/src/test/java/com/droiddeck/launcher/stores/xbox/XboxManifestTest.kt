@@ -16,6 +16,34 @@ class XboxManifestTest {
         java.io.File(root, "MicrosoftGame.Config").writeText("<Game><ExecutableList><Executable Name=\"bin\\GAME.EXE\" TargetDeviceFamily=\"PC\"/></ExecutableList></Game>")
         assertEquals("Bin/Game.exe", XboxInstaller.executable(root))
     }
+    @Test fun aListedExecutableThePackageDoesNotShipFallsThroughToTheNextOne() {
+        val root = temporary.newFolder()
+        java.io.File(root, "bin/x64_dx12").mkdirs()
+        java.io.File(root, "bin/x64_dx12/game.exe").writeText("encrypted")
+        java.io.File(root, "MicrosoftGame.config").writeText("<Game><ExecutableList>" +
+            "<Executable Name=\"bin\\x64\\game.exe\" TargetDeviceFamily=\"PC\"/>" +
+            "<Executable Name=\"Launcher\\start.exe\" TargetDeviceFamily=\"PC\"/>" +
+            "<Executable Name=\"bin\\x64_dx12\\game.exe\" TargetDeviceFamily=\"PC\"/></ExecutableList></Game>")
+        assertEquals("bin/x64_dx12/game.exe", XboxInstaller.executable(root))
+    }
+    @Test fun anAmbiguouslyCasedExecutableFallsThroughToTheNextOne() {
+        val root = temporary.newFolder()
+        java.io.File(root, "Game.exe").writeText("one")
+        java.io.File(root, "GAME.exe").writeText("two")
+        java.io.File(root, "Other.exe").writeText("three")
+        org.junit.Assume.assumeTrue(root.listFiles().orEmpty().count { it.name.equals("game.exe", true) } == 2)
+        java.io.File(root, "MicrosoftGame.config").writeText("<Game><ExecutableList>" +
+            "<Executable Name=\"game.exe\"/><Executable Name=\"Other.exe\"/></ExecutableList></Game>")
+        assertEquals("Other.exe", XboxInstaller.executable(root))
+    }
+    @Test fun aPackageWithNoneOfItsListedExecutablesStillFails() {
+        val root = temporary.newFolder()
+        java.io.File(root, "Unlisted.exe").writeText("encrypted")
+        java.io.File(root, "MicrosoftGame.config").writeText("<Game><ExecutableList>" +
+            "<Executable Name=\"bin\\Game.exe\"/><Executable Name=\"Game.exe\"/></ExecutableList></Game>")
+        val failure = assertThrows(IllegalArgumentException::class.java) { XboxInstaller.executable(root) }
+        assertEquals("Missing or ambiguous Xbox launch path.", failure.message)
+    }
     @Test fun aLauncherMenuIsSkippedForTheProgramItNames() {
         val root = temporary.newFolder()
         java.io.File(root, "EmuMenu").mkdir()

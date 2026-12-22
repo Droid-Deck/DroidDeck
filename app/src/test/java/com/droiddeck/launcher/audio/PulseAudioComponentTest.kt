@@ -176,4 +176,68 @@ class PulseAudioComponentTest {
             pool.shutdownNow()
         }
     }
+
+    @Test
+    fun startupCrashDowngradesToStandardModeAndCapsRestartLoop() {
+        val host = PulseAudioComponent.HostLifecycle { }
+        val generation = host.begin()
+        assertFalse(host.preferStandardPerformanceMode())
+
+        var pid = 31500
+        for (i in 0 until PulseAudioComponent.HostLifecycle.MAX_STARTUP_CRASH_RESTARTS) {
+            assertTrue(host.launch(generation) { pid++ })
+            assertTrue(host.exited(generation))
+            val delay = host.nextRestartDelayMs(generation)
+            assertTrue("expected positive backoff on startup crash #$i, got $delay", delay > 0L)
+            assertTrue(host.preferStandardPerformanceMode())
+        }
+
+        // One more crash before any sink comes up must stop the hot crash-restart loop.
+        assertTrue(host.launch(generation) { pid++ })
+        assertTrue(host.exited(generation))
+        assertEquals(-1L, host.nextRestartDelayMs(generation))
+
+        // A fresh session resets both the fallback preference and the crash counter.
+        val next = host.begin()
+        assertFalse(host.preferStandardPerformanceMode())
+        assertTrue(host.launch(next) { pid++ })
+        assertTrue(host.exited(next))
+        assertTrue(host.nextRestartDelayMs(next) > 0L)
+    }
+
+    @Test
+    fun healthySinkResetsCrashCounterAndRestartsImmediately() {
+        val host = PulseAudioComponent.HostLifecycle { }
+        val generation = host.begin()
+
+        // First startup crashes -> switches to standard mode with backoff.
+        assertTrue(host.launch(generation) { 31600 })
+        assertTrue(host.exited(generation))
+        assertTrue(host.nextRestartDelayMs(generation) > 0L)
+        assertTrue(host.preferStandardPerformanceMode())
+
+        // Replacement host brings up a working sink -> later runtime exit restarts immediately.
+        assertTrue(host.launch(generation) { 31601 })
+        host.markSinkReady(host.token())
+        assertTrue(host.exited(generation))
+        assertEquals(0L, host.nextRestartDelayMs(generation))
+        assertTrue(host.preferStandardPerformanceMode())
+    }
+
+    @Test
+    fun markLowLatencyFailedIgnoresStaleTokens() {
+        val host = PulseAudioComponent.HostLifecycle { }
+        val generation = host.begin()
+        assertTrue(host.launch(generation) { 31700 })
+        val first = host.token()
+        val next = host.begin()
+        // Before the replacement launches, token still equals launches, but pid is stopped.
+        host.markLowLatencyFailed(first)
+        assertFalse(host.preferStandardPerformanceMode())
+        assertTrue(host.launch(next) { 31701 })
+        host.markLowLatencyFailed(first)
+        assertFalse(host.preferStandardPerformanceMode())
+        host.markLowLatencyFailed(host.token())
+        assertTrue(host.preferStandardPerformanceMode())
+    }
 }

@@ -88,6 +88,7 @@ public class FakeInputWriter {
     private static final int LATENCY_OFFSET = IMU_OFFSET + 48;
     private static final int REMOTE_IMU_MODE_OFFSET = IMU_OFFSET + 52;
     private static final int REMOTE_IMU_PID_OFFSET = IMU_OFFSET + 56;
+    private static final int REPORT_SIGNAL_OFFSET = IMU_OFFSET + 60;
     public static final int LATENCY_CONTROLLER = 1;
     public static final int LATENCY_TOUCH = 2;
     private static volatile int latency = 0;
@@ -96,6 +97,7 @@ public class FakeInputWriter {
     public static final int PAD_TYPE_XBOX = 2;
     public static final int PAD_TYPE_DS4 = 3;
     public static final int PAD_TYPE_DUALSENSE = 4;
+    public static final int PAD_TYPE_SWITCH_PRO = 6;
     public static final int PAD_TYPE_MOUSE = 5;
 
     public static final short REL_X = 0x00;
@@ -148,6 +150,8 @@ public class FakeInputWriter {
     }
 
     private static native void nativeStoreFence();
+
+    private static native void nativeWake(ByteBuffer ring, int offset);
 
     public static void storeFence() {
         nativeStoreFence();
@@ -252,6 +256,7 @@ public class FakeInputWriter {
         data.putInt(IMU_MODE_OFFSET, 0);
         data.putInt(REMOTE_IMU_MODE_OFFSET, 0);
         data.putInt(REMOTE_IMU_PID_OFFSET, 0);
+        data.putInt(REPORT_SIGNAL_OFFSET, slot == 0 ? 1 : 0);
         data.putLong(IMU_SEQ_OFFSET, 0L);
         for (int i = 0; i < 12; i++) {
             data.putShort(IMU_ACCEL_OFFSET + (i * 2), (short) 0);
@@ -400,6 +405,7 @@ public class FakeInputWriter {
                 ringSlot.data.putLong(RING_WRITE_SEQ_OFFSET, 0L);
                 clearSnapshotLocked(ringSlot.data);
                 ringSlot.data.putLong(RING_GENERATION_OFFSET, ringSlot.generation);
+                signalReport(ringSlot.data);
                 ringSlot.active = true;
                 Log.d(TAG, "Activated fake input ring for slot " + this.slot
                         + " generation=" + ringSlot.generation);
@@ -422,6 +428,7 @@ public class FakeInputWriter {
                 ringSlot.data.putLong(RING_WRITE_SEQ_OFFSET, 0L);
                 clearSnapshotLocked(ringSlot.data);
                 ringSlot.data.putLong(RING_GENERATION_OFFSET, ringSlot.generation);
+                signalReport(ringSlot.data);
                 Log.i(TAG, "Deactivated fake input ring for slot " + this.slot
                         + " generation=" + ringSlot.generation);
             }
@@ -455,6 +462,8 @@ public class FakeInputWriter {
             writeSnapshotLocked(ring);
             nativeStoreFence();
             ring.putLong(RING_WRITE_SEQ_OFFSET, writeSeq);
+            nativeWake(ring, RING_WRITE_SEQ_OFFSET);
+            if (slot == 0 && ReportSignal.deck(ring.getInt(PAD_TYPE_OFFSET))) signalReport(ring);
         }
         return true;
     }
@@ -485,7 +494,32 @@ public class FakeInputWriter {
         ring.putLong(RING_SNAPSHOT_SEQ_OFFSET, seq + 2);
     }
 
-    public static void writeMotion(int slot, short[] accel, short[] gyro) {
+    static final class ReportSignal {
+        static boolean deck(int type) {
+            return (type & PAD_TYPE_SET) == 0 || (type & 0xff) == PAD_TYPE_DECK;
+        }
+
+        // Zero excludes other slots and older rings. A streaming sensor keeps readers on the active cadence.
+        static int next(int last, boolean sampling) {
+            if (last == 0) return 0;
+            if (sampling) return -Math.abs(last);
+            int previous = Math.abs(last);
+            return previous == Integer.MAX_VALUE ? 1 : previous + 1;
+        }
+    }
+
+    private static void signalReport(ByteBuffer ring) {
+        int last = ring.getInt(REPORT_SIGNAL_OFFSET);
+        if (last > 0) publishSignal(ring, ReportSignal.next(last, false));
+    }
+
+    private static void publishSignal(ByteBuffer ring, int value) {
+        nativeStoreFence();
+        ring.putInt(REPORT_SIGNAL_OFFSET, value);
+        nativeWake(ring, REPORT_SIGNAL_OFFSET);
+    }
+
+    public static void writeMotion(int slot, short[] accel, short[] gyro, boolean sampling) {
         RingSlot ringSlot;
         synchronized (RING_LOCK) {
             ringSlot = slot >= 0 && slot < RING_SLOTS.length ? RING_SLOTS[slot] : null;
@@ -504,22 +538,29 @@ public class FakeInputWriter {
             ring.putInt(IMU_OFFSET, IMU_MAGIC);
             nativeStoreFence();
             ring.putLong(IMU_SEQ_OFFSET, seq + 2);
+            int signal = ring.getInt(REPORT_SIGNAL_OFFSET);
+            int next = ReportSignal.next(signal, sampling);
+            if (signal != next) publishSignal(ring, next);
         }
     }
 
     public static int readImuMode(int slot) {
+        return readImuRequest(slot).mode;
+    }
+
+    static ImuModes.Request readImuRequest(int slot) {
         RingSlot ringSlot;
         synchronized (RING_LOCK) {
             ringSlot = slot >= 0 && slot < RING_SLOTS.length ? RING_SLOTS[slot] : null;
         }
-        if (ringSlot == null) return -1;
+        if (ringSlot == null) return ImuModes.Request.NONE;
         synchronized (ringSlot) {
             ByteBuffer ring = ringSlot.data;
-            if (ring == null) return 0;
+            if (ring == null) return ImuModes.Request.NONE;
             int remote = ring.getInt(REMOTE_IMU_MODE_OFFSET);
             int pid = ring.getInt(REMOTE_IMU_PID_OFFSET);
-            return ImuModes.combine(ring.getInt(IMU_MODE_OFFSET), remote,
-                    remote < 0 && pid > 0 && new File("/proc/" + pid).exists());
+            boolean remoteRunning = remote < 0 && pid > 0 && new File("/proc/" + pid).exists();
+            return ImuModes.inspect(ring.getInt(IMU_MODE_OFFSET), remote, remoteRunning);
         }
     }
 
@@ -541,6 +582,7 @@ public class FakeInputWriter {
             ring.putInt(IMU_OFFSET, IMU_MAGIC);
             nativeStoreFence();
             ring.putLong(IMU_SEQ_OFFSET, seq + 2);
+            signalReport(ring);
         }
     }
 
@@ -561,6 +603,7 @@ public class FakeInputWriter {
             if (ring == null) return;
             nativeStoreFence();
             ring.putInt(PAD_TYPE_OFFSET, PAD_TYPE_SET | type);
+            signalReport(ring);
         }
     }
 
@@ -577,6 +620,7 @@ public class FakeInputWriter {
             if (ring == null) return;
             nativeStoreFence();
             ring.putInt(LATENCY_OFFSET, flags);
+            signalReport(ring);
         }
     }
 
@@ -708,15 +752,21 @@ public class FakeInputWriter {
 
         try {
             eventFile.getParentFile().mkdirs();
-            if (!eventFile.exists()) {
-                eventFile.createNewFile();
-            }
+            boolean existed = eventFile.exists();
             if (!activateRingSlot()) {
                 if (eventFile.exists()) {
                     eventFile.delete();
                 }
                 Log.e(TAG, "Failed to open fake input mmap ring: " + eventFile.getAbsolutePath());
                 return false;
+            }
+            if (!existed) {
+                try {
+                    eventFile.createNewFile();
+                } catch (IOException e) {
+                    deactivateRingSlot();
+                    throw e;
+                }
             }
             isOpen = true;
             Log.i(TAG, "Opened fake input: " + eventFile.getAbsolutePath());
@@ -811,6 +861,10 @@ public class FakeInputWriter {
 
     public synchronized void destroy() {
         destroyed = true;
+        release();
+    }
+
+    public synchronized void release() {
         reset();
         close();
         deactivateRingSlot();

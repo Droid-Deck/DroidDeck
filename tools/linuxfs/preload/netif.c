@@ -16,6 +16,7 @@
 #include <limits.h>
 #include <net/if.h>
 #include <net/if_arp.h>
+#include <net/route.h>
 #include <netpacket/packet.h>
 #include <netinet/in.h>
 #include <pthread.h>
@@ -418,12 +419,18 @@ int dd_kgsl_poll(int (*real)(int, unsigned long, void *), int fd, unsigned long 
                  void *arg, int *rc) __attribute__((visibility("hidden")));
 void dd_kgsl_track(int (*real)(int, unsigned long, void *), int fd, unsigned long request,
                    void *arg, int *rc) __attribute__((visibility("hidden")));
+void dd_kgsl_pace(int (*real)(int, unsigned long, void *), int fd, unsigned long request, void *arg)
+    __attribute__((visibility("hidden")));
 int dd_ntsync_ioctl(int fd, unsigned long request, void *arg, int *rc) __attribute__((visibility("hidden")));
+int dd_clock_ntsync_wait(int (*real)(int, unsigned long, void *), int fd, unsigned long request, void *arg,
+                         int *rc) __attribute__((visibility("hidden")));
 int dd_drm_gem_close(int fd, unsigned long request, void *arg, int *rc) __attribute__((visibility("hidden")));
 int dd_venc_ioctl(int fd, unsigned long request, void *arg, int *rc) __attribute__((visibility("hidden")));
 int dd_vdec_ioctl(int fd, unsigned long request, void *arg, int *rc) __attribute__((visibility("hidden")));
 int dd_winebus_rumble_ioctl(int (*real)(int, unsigned long, void *), int fd, unsigned long request,
                             void *arg, void *caller, int *rc) __attribute__((visibility("hidden")));
+void dd_ring_pad_sdl_id(int fd, unsigned long request, void *arg, void *caller, int rc)
+    __attribute__((visibility("hidden")));
 int dd_writewatch_ioctl(int (*real)(int, unsigned long, void *), int fd, unsigned long request, void *arg,
                         int *rc) __attribute__((visibility("hidden")));
 
@@ -441,9 +448,12 @@ int ioctl(int fd, unsigned long request, ...) {
     if (dd_vdec_ioctl(fd, request, arg, &rc)) return rc;
     if (dd_drm_gem_close(fd, request, arg, &rc)) return rc;
     if (real == NULL) real = (ioctl_fn) dlsym(RTLD_NEXT, "ioctl");
+    if (dd_clock_ntsync_wait(real, fd, request, arg, &rc)) return rc;
     if (dd_winebus_rumble_ioctl(real, fd, request, arg, __builtin_return_address(0), &rc)) return rc;
     if (dd_writewatch_ioctl(real, fd, request, arg, &rc)) return rc;
+    dd_kgsl_pace(real, fd, request, arg);
     if (!dd_kgsl_poll(real, fd, request, arg, &rc)) rc = quest_kgsl_ioctl(real, fd, request, arg);
+    dd_ring_pad_sdl_id(fd, request, arg, __builtin_return_address(0), rc);
     dd_kgsl_track(real, fd, request, arg, &rc);
     dd_kgsl_chip_id_fixup(request, arg, rc);
     if (arg == NULL || !is_link_query(request)) return rc;
@@ -533,6 +543,8 @@ static void write_table(FILE *out, const char *table, const struct link *link) {
     }
 }
 
+#define ROUTE_TABLE 0
+#define IPV6_ROUTE_TABLE 1
 #define CARRIER_TABLE 5
 
 #define SOCKET_TABLES 6
@@ -606,6 +618,59 @@ static FILE *synthesize(int table) {
     return out;
 }
 
+static int read_only_copy(FILE *f, int cloexec) {
+    char self[32];
+    snprintf(self, sizeof(self), "/proc/self/fd/%d", fileno(f));
+    int copy = open(self, O_RDONLY | cloexec);
+    if (copy < 0 && fcntl(fileno(f), F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL) == 0) {
+        copy = fcntl(fileno(f), cloexec ? F_DUPFD_CLOEXEC : F_DUPFD, 0);
+    }
+    fclose(f);
+    return copy;
+}
+
+static int link_has_gateway(int family) {
+    struct link link;
+    if (!load_link(&link)) return 0;
+    for (int i = 0; i < link.gateway_count; i++) {
+        if (link.gateways[i].family == family) return 1;
+    }
+    return 0;
+}
+
+static int default_route_line(const char *line, int table) {
+    unsigned flags, prefix;
+    if (table == ROUTE_TABLE) {
+        unsigned destination, gateway, mask;
+        return sscanf(line, "%*s %x %x %x %*d %*d %*d %x", &destination, &gateway, &flags, &mask) == 4
+                && destination == 0 && mask == 0 && (flags & RTF_UP) && !(flags & RTF_REJECT);
+    }
+    char destination[33];
+    return sscanf(line, "%32s %x %*s %*x %*s %*x %*x %*x %x", destination, &prefix, &flags) == 3
+            && prefix == 0 && strspn(destination, "0") == 32 && (flags & RTF_UP) && !(flags & RTF_REJECT);
+}
+
+static int misses_default_route(int fd, int table) {
+    if (table != ROUTE_TABLE && table != IPV6_ROUTE_TABLE) return 0;
+    if (!link_has_gateway(table == ROUTE_TABLE ? AF_INET : AF_INET6)) return 0;
+    size_t capacity = 65536, size = 0;
+    char *text = malloc(capacity + 1);
+    if (text == NULL) return 0;
+    ssize_t got = 1;
+    while (size < capacity && (got = pread(fd, text + size, capacity - size, (off_t) size)) > 0) size += (size_t) got;
+    int misses = got == 0;
+    text[size] = '\0';
+    for (char *line = text; misses && *line;) {
+        char *end = strchr(line, '\n');
+        if (end) *end = '\0';
+        if (default_route_line(line, table)) misses = 0;
+        if (end == NULL) break;
+        line = end + 1;
+    }
+    free(text);
+    return misses;
+}
+
 int dd_status_without_tracer(const char *path, int flags, const void *caller) __attribute__((visibility("hidden")));
 
 const char *dd_oom_adj_redirect(const char *path, int writing) __attribute__((visibility("hidden")));
@@ -623,6 +688,17 @@ static FILE *open_stream(fopen_fn real, const char *path, const char *mode, cons
     FILE *f;
     if (table >= 0 && denied_recently(table, path) && (f = synthesize(table)) != NULL) return f;
     f = real(path, mode);
+    if (f && table >= 0 && misses_default_route(fileno(f), table)) {
+        FILE *link_table = synthesize(table);
+        int copy = link_table ? read_only_copy(link_table, strchr(mode, 'e') ? O_CLOEXEC : 0) : -1;
+        FILE *stream = copy >= 0 ? fdopen(copy, "r") : NULL;
+        if (stream == NULL) {
+            if (copy >= 0) close(copy);
+            return f;
+        }
+        fclose(f);
+        return stream;
+    }
     if (f || table < 0) return f;
     int saved = errno;
     if ((f = synthesize(table)) != NULL) {
@@ -636,27 +712,22 @@ static FILE *open_stream(fopen_fn real, const char *path, const char *mode, cons
 int dd_net_open(const char *path, int flags, int fd) __attribute__((visibility("hidden")));
 
 int dd_net_open(const char *path, int flags, int fd) {
-    if (fd >= 0 || path == NULL || (flags & O_ACCMODE) != O_RDONLY || (flags & O_DIRECTORY)) return fd;
+    if (path == NULL || (flags & O_ACCMODE) != O_RDONLY || (flags & O_DIRECTORY)) return fd;
     int table = denied_table(path);
-    if (table < 0) return fd;
+    if (table < 0 || (fd >= 0 && !misses_default_route(fd, table))) return fd;
     int saved = errno;
     FILE *f = synthesize(table);
     if (f == NULL) {
         errno = saved;
         return fd;
     }
-    char self[32];
-    snprintf(self, sizeof(self), "/proc/self/fd/%d", fileno(f));
-    int copy = open(self, O_RDONLY | (flags & O_CLOEXEC));
-    if (copy < 0 && fcntl(fileno(f), F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL) == 0) {
-        copy = fcntl(fileno(f), flags & O_CLOEXEC ? F_DUPFD_CLOEXEC : F_DUPFD, 0);
-    }
-    fclose(f);
+    int copy = read_only_copy(f, flags & O_CLOEXEC);
     if (copy < 0) {
         errno = saved;
         return fd;
     }
-    if (saved == EACCES) remember_denial(table, path);
+    if (fd >= 0) close(fd);
+    else if (saved == EACCES) remember_denial(table, path);
     return copy;
 }
 
@@ -2242,28 +2313,15 @@ ssize_t send(int fd, const void *buffer, size_t length, int flags) {
     return real(fd, buffer, length, flags);
 }
 
-ssize_t write(int fd, const void *buffer, size_t length) {
-    static ssize_t (*real)(int, const void *, size_t);
-    ssize_t rc;
-    if (dd_nl_owns(fd) && deliver(fd, buffer, length, 0, &rc)) return rc;
-    if (real == NULL) real = (ssize_t (*)(int, const void *, size_t)) dlsym(RTLD_NEXT, "write");
-    if (real == NULL) {
-        errno = ENOSYS;
-        return -1;
-    }
-    return real(fd, buffer, length);
+__attribute__((visibility("hidden"))) int dd_nl_write(int fd, const void *buffer, size_t length, ssize_t *rc) {
+    return dd_nl_owns(fd) && deliver(fd, buffer, length, 0, rc);
 }
 
-ssize_t writev(int fd, const struct iovec *iov, int iovcnt) {
-    static ssize_t (*real)(int, const struct iovec *, int);
-    if (iovcnt >= 0 && dd_nl_owns(fd)) {
-        struct msghdr msg = { .msg_iov = (struct iovec *) iov, .msg_iovlen = (size_t) iovcnt };
-        return sendmsg_request(fd, &msg, 0);
-    }
-    if (real == NULL) real = (ssize_t (*)(int, const struct iovec *, int)) dlsym(RTLD_NEXT, "writev");
-    if (real == NULL) {
-        errno = ENOSYS;
-        return -1;
-    }
-    return real(fd, iov, iovcnt);
+__attribute__((visibility("hidden"))) int dd_nl_writev(int fd, const struct iovec *iov, int iovcnt, ssize_t *rc) {
+    if (iovcnt < 0 || !dd_nl_owns(fd)) return 0;
+    struct msghdr msg = { .msg_iov = (struct iovec *) iov, .msg_iovlen = (size_t) iovcnt };
+    *rc = sendmsg_request(fd, &msg, 0);
+    return 1;
 }
+
+

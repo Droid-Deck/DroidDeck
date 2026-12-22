@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.ui
 
+import android.view.InputDevice
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
@@ -28,6 +29,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import com.droiddeck.launcher.core.FexPreset
+import com.droiddeck.launcher.gpu.FrameGen
+import com.droiddeck.launcher.input.JoyCon
+import com.droiddeck.launcher.input.PadBridge
+import com.droiddeck.launcher.input.PhysicalInputKey
 import com.droiddeck.launcher.runtime.DeckyManager
 import com.droiddeck.launcher.session.BootMovie
 import com.droiddeck.launcher.session.SessionPrefs
@@ -53,6 +58,26 @@ internal fun driverTagLabel(tag: String): String = when (tag) {
 
 class DownloadRow(val key: String, val label: String, val detail: String, val progress: Int? = null)
 
+@Composable
+internal fun SwitchProInputRow(host: MenuHost, modifier: Modifier = Modifier, onChange: () -> Unit = {}) {
+    val context = LocalContext.current
+    var selected by remember(context) { mutableStateOf(SessionPrefs.switchProInputDevice(context)) }
+    val pads = remember(host.open == "switch-pro-input") {
+        InputDevice.getDeviceIds().asList().mapNotNull { InputDevice.getDevice(it) }
+            .filter { PadBridge.isFromController(it) && JoyCon.side(it) < 0 }
+            .map { PhysicalInputKey.identity(it) to it.name }.distinctBy { it.first }
+    }
+    val options = listOf("" to stringResource(R.string.widgets_off)) + pads
+    val choices = if (options.any { it.first == selected }) options
+        else options + (selected to stringResource(R.string.spatial_disconnected))
+    ChoiceRow(host, "switch-pro-input", stringResource(R.string.switch_pro_input), stringResource(R.string.switch_pro_input_hint),
+        choices, selected, chipModifier = modifier) { device ->
+        SessionPrefs.setSwitchProInputDevice(context, device)
+        selected = device
+        onChange()
+    }
+}
+
 class ModeSettings(
     val mode: String,
     val resolution: String,
@@ -62,13 +87,17 @@ class ModeSettings(
     val hdrReason: String?,
     val hdrDisplay: Boolean = true,
     val zeroCopy: Boolean = true,
+    val producerAcquireFences: Boolean? = null,
     val gpuDrivers: String? = null,
     val upscaler: Int = 0,
     val upscaleSharpness: Int = 75,
+    val upscaleFrameGenOrder: Int = SessionPrefs.UPSCALE_ORDER_AUTO,
+    val frameGen: FrameGen.Mode = FrameGen.Mode.OFF,
     val touchMode: String,
     val pen: SessionPrefs.Pen? = null,
     val suspendPolicy: String,
     val steamDownloadsInBackground: Boolean = false,
+    val diskSpill: Boolean = false,
     val pipSupported: Boolean = false,
     val pipAutoEnter: Boolean = false,
     val oscMode: String?,
@@ -86,13 +115,17 @@ class ModeSettings(
     val fexPreset: String? = null,
     val forceSsbs: Boolean = false,
     val syncBackend: String? = null,
-    val picturePosition: String? = null,
+    val picturePositionLandscape: String? = null,
+    val picturePositionPortrait: String? = null,
     val integerScaling: Boolean? = null,
     val stretch16x9: Boolean? = null,
     val avoidNotch: Boolean? = null,
+    val forceSoftwareRendering: Boolean? = null,
+    val forceSoftwareRenderingConflicted: Boolean = false,
     val steamClientArch: String? = null,
     val returnAfterGame: Boolean? = null,
     val shaderPrecache: Boolean? = null,
+    val valveProtonOnDemand: Boolean? = null,
     val steamRepairQueued: Boolean = false,
     val mangoapp: Boolean = true,
     val steamController: String? = null,
@@ -124,13 +157,17 @@ class ModeSettingsActions(
     val onResolutionPortrait: (String) -> Unit = {},
     val onHdr: (Boolean) -> Unit,
     val onZeroCopy: (Boolean) -> Unit = {},
+    val onProducerAcquireFences: (Boolean) -> Unit = {},
     val onGpuDrivers: () -> Unit = {},
     val onUpscaler: (Int) -> Unit = {},
     val onUpscaleSharpness: (Int) -> Unit = {},
+    val onUpscaleFrameGenOrder: (Int) -> Unit = {},
     val onTouch: (String) -> Unit,
     val onPen: (key: String, value: String) -> Unit = { _, _ -> },
+    val onPenPalm: (Boolean) -> Unit = {},
     val onSuspendPolicy: (String) -> Unit,
     val onSteamDownloadsInBackground: (Boolean) -> Unit = {},
+    val onDiskSpill: (Boolean) -> Unit = {},
     val onPipAutoEnter: (Boolean) -> Unit = {},
     val onOsc: (String) -> Unit,
     val onInputSettings: () -> Unit,
@@ -149,15 +186,17 @@ class ModeSettingsActions(
     val onFexPreset: (String) -> Unit = {},
     val onForceSsbs: (Boolean) -> Unit = {},
     val onSyncBackend: (String) -> Unit = {},
-    val onPicturePosition: (String) -> Unit = {},
+    val onPicturePosition: (Boolean, String) -> Unit = { _, _ -> },
     val onIntegerScaling: (Boolean) -> Unit = {},
     val onStretch16x9: (Boolean) -> Unit = {},
     val onAvoidNotch: (Boolean) -> Unit = {},
+    val onForceSoftwareRendering: (Boolean) -> Unit = {},
     val onSteamRepair: () -> Unit = {},
     val onSteamClientArch: (String) -> Unit = {},
     val onMangoapp: (Boolean) -> Unit = {},
     val onReturnAfterGame: (Boolean) -> Unit = {},
     val onShaderPrecache: (Boolean) -> Unit = {},
+    val onValveProtonOnDemand: (Boolean) -> Unit = {},
     val onSteamController: (String) -> Unit = {},
     val onUnfoldedControls: (Boolean) -> Unit = {},
     val onUnfoldedControlsWithController: (Boolean) -> Unit = {},
@@ -191,7 +230,7 @@ internal fun fexVersionOfTag(tag: String): String? =
 private fun x64FexVersion(context: android.content.Context): String? = remember {
     val root = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context)
     runCatching { java.io.File(root, "usr/local/share/fex-emu/.droiddeck-tag").readText() }.getOrNull()?.let(::fexVersionOfTag)
-        ?: com.droiddeck.launcher.session.FexCatalog.cached(context)?.tag?.let(::fexVersionOfTag)
+        ?: com.droiddeck.launcher.session.ComponentUpdater.fexLinux(context)?.build?.tag?.let(::fexVersionOfTag)
         ?: runCatching {
             context.assets.open("linuxfs/usr/local/bin/droiddeck-fex-update").bufferedReader().use { fexVersionOf(it.readText()) }
         }.getOrNull()
@@ -249,7 +288,9 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
         val landscapeChoice = sessionDisplay.effectiveChoice(s.resolution, s.resolutionPortrait, false)
         val portraitChoice = sessionDisplay.effectiveChoice(s.resolution, s.resolutionPortrait, true)
         val activeChoice = if (portraitWindow) portraitChoice else landscapeChoice
-        val displaySize = sessionDisplay.resolveChoice(s.panelSize, activeChoice, portrait)
+        val displaySize = if (controlsBelow && s.mode == SessionService.MODE_STEAM && activeChoice == sessionDisplay.MATCH_SCREEN)
+            sessionDisplay.steamControlsSize(if (portraitWindow) shortSide else longSide, if (portraitWindow) longSide else shortSide)
+        else sessionDisplay.resolveChoice(s.panelSize, activeChoice, portrait)
         SettingsGroup(stringResource(R.string.display_session)) {
             ResolutionRow(host, "resolution", stringResource(R.string.display_resolution_landscape), s.resolution, landscapeChoice,
                 com.droiddeck.launcher.session.SessionDisplay.LINK_PORTRAIT,
@@ -259,14 +300,13 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 com.droiddeck.launcher.session.SessionDisplay.LINK_LANDSCAPE,
                 if (sessionDisplay.isLink(s.resolution)) portraitChoice else sessionDisplay.orientCustom(s.resolution, true),
                 s.panelSize, a.onResolutionPortrait, portrait = true)
-            s.picturePosition?.let { position ->
-                ChoiceRow(host, "picture-position", stringResource(R.string.display_picture_position), null,
-                    listOf("top" to stringResource(R.string.display_position_top),
-                        "bottom" to stringResource(R.string.display_position_bottom),
-                        "left" to stringResource(R.string.display_position_left),
-                        "right" to stringResource(R.string.display_position_right),
-                        "center" to stringResource(R.string.display_position_center)),
-                    position, onPick = a.onPicturePosition)
+            s.picturePositionLandscape?.let { position ->
+                PicturePositionRow(host, position, key = "picture-position-landscape",
+                    labelRes = R.string.display_picture_position_landscape) { a.onPicturePosition(false, it) }
+            }
+            s.picturePositionPortrait?.let { position ->
+                PicturePositionRow(host, position, key = "picture-position-portrait",
+                    labelRes = R.string.display_picture_position_portrait) { a.onPicturePosition(true, it) }
             }
             if (s.stretch16x9 != null && (com.droiddeck.launcher.session.SessionDisplay.canStretch16x9(s.panelSize) ||
                     com.droiddeck.launcher.session.SessionDisplay.canStretch16x9(displaySize))) {
@@ -282,6 +322,11 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                     stringResource(R.string.display_avoid_notch_hint), checked = enabled, onChange = a.onAvoidNotch)
             }
             ToggleRow(host, "zero-copy", stringResource(R.string.display_zero_copy), null, checked = s.zeroCopy, onChange = a.onZeroCopy)
+            s.producerAcquireFences?.let { enabled ->
+                ToggleRow(host, "producer-acquire-fences", stringResource(R.string.producer_acquire_fences),
+                    stringResource(R.string.producer_acquire_fences_summary), checked = enabled,
+                    onChange = a.onProducerAcquireFences)
+            }
         }
         SettingsGroup(stringResource(R.string.display_image_scaling)) {
             s.integerScaling?.let { enabled ->
@@ -305,6 +350,21 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 stringResource(R.string.display_sharpness), null, s.upscaleSharpness, 0..100, step = 5,
                 format = { "$it%" }, onChange = a.onUpscaleSharpness,
             )
+            if (SessionPrefs.upscalerIsSpatial(s.upscaler) && s.frameGen.engine != FrameGen.ENGINE_OFF) {
+                // This dialog reads no session's state, so the line states Auto's rule and names no order in use.
+                val orderHint = if (s.upscaleFrameGenOrder == SessionPrefs.UPSCALE_ORDER_AUTO) {
+                    stringResource(SessionPrefs.autoUpscaleOrderRule(
+                        s.upscaler, s.frameGen,
+                        lsfg4 = FrameGen.lsfgModel(LocalContext.current) == FrameGen.LSFG_MODEL_4,
+                    ))
+                } else null
+                ChoiceRow(
+                    host, "upscale-framegen-order", stringResource(R.string.display_upscale_order), orderHint,
+                    SessionPrefs.upscaleOrderChoices(LocalContext.current), s.upscaleFrameGenOrder,
+                    note = stringResource(R.string.display_upscale_order_note),
+                    onPick = a.onUpscaleFrameGenOrder,
+                )
+            }
         }
         SettingsGroup(stringResource(R.string.mode_hdr)) {
             ToggleRow(
@@ -312,6 +372,23 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 s.hdrReason?.let { stringResource(R.string.mode_hdr_unavailable, it) },
                 checked = s.hdr && s.hdrReason == null, enabled = s.hdrReason == null, onChange = a.onHdr,
             )
+        }
+        if (!steam && s.forceSoftwareRendering != null) {
+            SettingsGroup(
+                stringResource(R.string.display_desktop_compositor),
+                detail = stringResource(R.string.common_applies_next_session),
+            ) {
+                if (s.forceSoftwareRenderingConflicted) LockedToggleRow(
+                    host, "software-rendering", stringResource(R.string.display_software_rendering),
+                    stringResource(R.string.display_software_rendering_hint),
+                    checked = s.forceSoftwareRendering,
+                    note = stringResource(R.string.display_software_rendering_locked),
+                ) else ToggleRow(
+                    host, "software-rendering", stringResource(R.string.display_software_rendering),
+                    stringResource(R.string.display_software_rendering_hint),
+                    checked = s.forceSoftwareRendering, onChange = a.onForceSoftwareRendering,
+                )
+            }
         }
         extras.frameGen()
         extras.drivers(s.gpuDrivers)
@@ -325,17 +402,20 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 note = stringResource(R.string.mode_touch_note),
                 onPick = a.onTouch,
             )
-            if (steam && s.oscMode != null) ChoiceRow(
-                host, "osc", stringResource(R.string.mode_osc), null,
-                listOf(
-                    SessionPrefs.OSC_AUTO to stringResource(R.string.common_auto),
-                    SessionPrefs.OSC_ALWAYS to stringResource(R.string.common_always),
-                    SessionPrefs.OSC_STEAM_TOUCH to stringResource(R.string.osc_steam_touch),
-                    SessionPrefs.OSC_STEAM_QAM to stringResource(R.string.mode_osc_qam),
-                    SessionPrefs.OSC_NEVER to stringResource(R.string.common_never),
-                ), s.oscMode,
-                note = stringResource(R.string.mode_osc_note), onPick = a.onOsc,
-            )
+            if (steam && s.oscMode != null) {
+                val source = touchSource(s.oscMode)
+                ChoiceRow(
+                    host, "osc", stringResource(R.string.flow_touch_controls), null,
+                    listOf(TOUCH_STEAM to stringResource(R.string.osc_steam_touch), TOUCH_DROIDDECK to stringResource(R.string.flow_touch_droiddeck),
+                        TOUCH_OFF to stringResource(R.string.widgets_off)), source,
+                    note = stringResource(R.string.mode_osc_note),
+                ) { picked -> if (picked != source) a.onOsc(touchMode(picked)) }
+                if (source == TOUCH_DROIDDECK) ChoiceRow(
+                    host, "osc-show", stringResource(R.string.flow_show), null,
+                    listOf(SessionPrefs.OSC_AUTO to stringResource(R.string.common_auto), SessionPrefs.OSC_ALWAYS to stringResource(R.string.common_always),
+                        SessionPrefs.OSC_STEAM_QAM to stringResource(R.string.flow_show_steam_qam)), s.oscMode, onPick = a.onOsc,
+                )
+            }
             if (steam && s.steamController != null) ChoiceRow(
                 host, "controller", stringResource(R.string.mode_controller), stringResource(R.string.mode_controller_hint),
                 listOf(
@@ -343,6 +423,7 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                     SessionPrefs.CONTROLLER_STEAM to stringResource(R.string.mode_controller_steam),
                     SessionPrefs.CONTROLLER_DS4 to stringResource(R.string.mode_controller_ds4),
                     SessionPrefs.CONTROLLER_DUALSENSE to stringResource(R.string.mode_controller_dualsense),
+                    SessionPrefs.CONTROLLER_SWITCH_PRO to stringResource(R.string.mode_controller_switch_pro),
                     SessionPrefs.CONTROLLER_XBOX360 to stringResource(R.string.mode_controller_x360),
                     SessionPrefs.CONTROLLER_NONE to stringResource(R.string.second_mode_none),
                 ), s.steamController,
@@ -350,6 +431,7 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 else stringResource(R.string.mode_controller_note),
                 onPick = a.onSteamController,
             )
+            if (steam && s.steamController == SessionPrefs.CONTROLLER_SWITCH_PRO) SwitchProInputRow(host)
             if (steam && s.unfoldedControls != null) ToggleRow(
                 host, "unfolded-controls", stringResource(R.string.unfolded_controls),
                 stringResource(R.string.unfolded_controls_hint),
@@ -376,7 +458,7 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
             }
             PhysicalShortcutRows()
         }
-        s.pen?.let { PenSettingsGroup(host, it, onPick = a.onPen) }
+        s.pen?.let { PenSettingsGroup(host, it, onPick = a.onPen, onPalm = a.onPenPalm) }
     }
     if (tab == SheetTab.AUDIO && steam) {
         if (s.directAudio != null && s.mic != null) SettingsGroup(stringResource(R.string.mode_audio)) {
@@ -386,8 +468,8 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
     }
     if (tab == SheetTab.SESSION) {
         SettingsGroup(stringResource(R.string.mode_session)) {
-            ChoiceRow(
-                host, "suspend", stringResource(R.string.mode_suspend),
+            SuspendPolicyRow(
+                host, stringResource(R.string.mode_suspend),
                 stringResource(R.string.mode_suspend_hint),
                 listOf(
                     SessionPrefs.SUSPEND_AUTO to stringResource(R.string.common_auto),
@@ -398,12 +480,16 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 ) else emptyList(),
                 s.suspendPolicy,
                 note = stringResource(if (steam) R.string.mode_suspend_steam_note else R.string.mode_suspend_note),
-                onPick = a.onSuspendPolicy,
+                steam = steam, onPick = a.onSuspendPolicy,
             )
             if (steam && s.suspendPolicy != SessionPrefs.SUSPEND_NEVER) ToggleRow(
                 host, "background-downloads", stringResource(R.string.mode_background_downloads),
                 stringResource(R.string.mode_background_downloads_hint),
                 s.steamDownloadsInBackground, onChange = a.onSteamDownloadsInBackground,
+            )
+            if (SessionPrefs.DISK_SPILL_AVAILABLE && (s.suspendPolicy != SessionPrefs.SUSPEND_NEVER || s.diskSpill)) ToggleRow(
+                host, "disk-spill", stringResource(R.string.mode_disk_spill),
+                stringResource(R.string.mode_disk_spill_hint), s.diskSpill, onChange = a.onDiskSpill,
             )
             if (s.syncBackend != null) ChoiceRow(
                 host, "sync", stringResource(R.string.sync_backend_title), stringResource(R.string.sync_backend_hint),
@@ -533,6 +619,10 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 host, "shaderprecache", stringResource(R.string.mode_shader_precache),
                 stringResource(R.string.mode_shader_precache_hint),
                 s.shaderPrecache, onChange = a.onShaderPrecache,
+            )
+            if (s.valveProtonOnDemand != null) ToggleRow(
+                host, "valveprotonondemand", stringResource(R.string.mode_valve_proton_on_demand), null,
+                s.valveProtonOnDemand, onChange = a.onValveProtonOnDemand,
             )
             SettingsRow(
                 stringResource(R.string.mode_steam_repair),
@@ -728,4 +818,23 @@ internal fun CustomFollowScaleDialog(initial: Float?, onSave: (Float) -> Unit, o
         confirmButton = { androidx.compose.material3.TextButton(enabled = parsed != null, onClick = { parsed?.let(onSave) }, modifier = Modifier.focusGlide(CircleShape)) { Text(stringResource(R.string.common_use)) } },
         dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss, modifier = Modifier.focusGlide(CircleShape)) { Text(stringResource(R.string.common_cancel)) } },
     )
+}
+
+@Composable
+internal fun PicturePositionRow(
+    host: MenuHost, position: String,
+    chipModifier: Modifier = Modifier,
+    key: String = "picture-position",
+    @androidx.annotation.StringRes labelRes: Int = R.string.display_picture_position,
+    onPick: (String) -> Unit,
+) {
+    ChoiceRow(host, key, stringResource(labelRes), null,
+        listOf(
+            "center" to stringResource(R.string.display_position_center),
+            "top" to stringResource(R.string.display_position_top),
+            "bottom" to stringResource(R.string.display_position_bottom),
+            "left" to stringResource(R.string.display_position_left),
+            "right" to stringResource(R.string.display_position_right),
+        ),
+        position, chipModifier = chipModifier, onPick = onPick)
 }

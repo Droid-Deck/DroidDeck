@@ -15,6 +15,18 @@ class MangoReadingsTest {
 
     private fun readings() = MangoReadings(tmp.root, tmp.root)
 
+    @Test fun chipTemperatureUsesWarmerHudReading() {
+        assertEquals(58, hotterHudTemperature(58, 43))
+        assertEquals(68, hotterHudTemperature(58, 68))
+        assertEquals(105, hotterHudTemperature(105, 68))
+    }
+
+    @Test fun chipTemperatureDoesNotInventMissingSensorReadings() {
+        assertEquals(58, hotterHudTemperature(58, null))
+        assertEquals(43, hotterHudTemperature(null, 43))
+        assertNull(hotterHudTemperature(null, null))
+    }
+
     @Test fun cpuLoadFollowsMangoHudsFormulaAndTruncates() {
         val stat = File(tmp.root, "stat")
         val m = readings()
@@ -25,6 +37,18 @@ class MangoReadingsTest {
         assertEquals((740 * 100f / 1440).toInt(), cpu.percent)
         assertEquals(51, cpu.percent)
         assertArrayEquals(intArrayOf(((300 + 165 + 10 + 100) * 100f / (300 + 165 + 10 + 100 + 150)).toInt(), ((100 + 65) * 100f / (100 + 65 + 550)).toInt()), cpu.perCore)
+    }
+
+    @Test fun resumedCpuSkipsTheGapAndUsesOnlyTheNewInterval() {
+        val stat = File(tmp.root, "stat")
+        val m = readings()
+        stat.writeText("cpu  100 0 0 100 0 0 0 0 0 0\n")
+        m.cpu(stat)
+        m.pauseCpu()
+        stat.writeText("cpu  900 0 0 100 0 0 0 0 0 0\n")
+        assertNull(m.cpu(stat))
+        stat.writeText("cpu  925 0 0 175 0 0 0 0 0 0\n")
+        assertEquals(25, m.cpu(stat)!!.percent)
     }
 
     @Test fun anUnchangedCounterKeepsTheLastLoad() {
@@ -61,6 +85,15 @@ class MangoReadingsTest {
         assertTrue(charging.charging)
     }
 
+    @Test fun resumedBatteryDropsEstimatesFromBeforeTheGap() {
+        val m = readings()
+        battery("Discharging", 2_000_000, 3_000_000, 4_000_000, 1_000_000)
+        assertEquals("2 hrs", m.battery()!!.runtimeText)
+        m.pauseBattery()
+        battery("Discharging", 2_000_000, 3_000_000, 2_000_000, 500_000)
+        assertEquals("4 hrs", m.battery()!!.runtimeText)
+    }
+
     @Test fun dualBatteryRuntimeSumsBothPacksAndBothCurrents() {
         battery("Discharging", 2_000_000, 3_000_000, 2_000_000, 500_000)
         val second = File(tmp.root, "sys/power_supply/BAT2").apply { mkdirs() }
@@ -92,8 +125,53 @@ class MangoReadingsTest {
         assertNull(readings().battery())
     }
 
+    @Test fun diagnosticsIgnoreAnUnexpiredGpuReadingUntilTheProducerUpdatesIt() {
+        val feed = File(tmp.newFolder("sys", "kgsl-3d0"), "perf_now")
+        feed.writeText("82")
+        val requested = System.currentTimeMillis() - 1000L
+        assertTrue(feed.setLastModified(requested - 1000L))
+        val diagnostics = MangoReadings(tmp.root, tmp.root, gpuSampleAfterMs = requested)
+        assertEquals(82, readings().gpuPercent())
+        assertNull(diagnostics.gpuPercent())
+        assertTrue(feed.setLastModified(requested))
+        assertNull(diagnostics.gpuPercent())
+        feed.writeText("0")
+        assertEquals(0, diagnostics.gpuPercent())
+    }
+
     @Test fun gpuLoadIsTheLeadingNumber() {
         val f = File(tmp.root, "perf_now").apply { writeText("  6 %\n") }
         assertEquals(6.0, MangoReadings.leadingNumber(f)!!, 0.0)
+        f.writeText("  -12.5 MHz\nsecond line\n")
+        assertEquals(-12.5, MangoReadings.leadingNumber(f)!!, 0.0)
+        f.writeText("42. units\n")
+        assertEquals(42.0, MangoReadings.leadingNumber(f)!!, 0.0)
+        f.writeText(" -abc\n")
+        assertNull(MangoReadings.leadingNumber(f))
+    }
+
+    @Test fun memoryReadsFieldsInOnePassAndHandlesMissingSwap() {
+        val meminfo = File(tmp.root, "meminfo")
+        meminfo.writeText(
+            "MemTotal:       1000 kB\n" +
+                "MemFree:         200 kB\n" +
+                "MemAvailable:    400 kB\n" +
+                "SwapTotal:       500 kB\n" +
+                "SwapFree:        300 kB\n" +
+                "HugePages_Total: 0\n",
+        )
+        val m = readings().memory(meminfo)!!
+        assertEquals(600L * 1024, m.usedBytes)
+        assertEquals(1000L * 1024, m.totalBytes)
+        assertEquals(200L * 1024, m.swapUsedBytes)
+        assertEquals(500L * 1024, m.swapTotalBytes)
+
+        meminfo.writeText("MemTotal: 100 kB\nMemAvailable: 25 kB\n")
+        val noSwap = readings().memory(meminfo)!!
+        assertEquals(75L * 1024, noSwap.usedBytes)
+        assertEquals(0L, noSwap.swapTotalBytes)
+
+        meminfo.writeText("MemTotal: 100 kB\n")
+        assertNull(readings().memory(meminfo))
     }
 }

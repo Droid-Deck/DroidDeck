@@ -28,14 +28,14 @@ class ValidateApkTest(unittest.TestCase):
     def git(self, *args):
         return subprocess.check_output(["git", "-C", self.root, *args], text=True).strip()
 
-    def validate(self, message="Source change", body="", result="success", stale=False, completed=False, filename="source.kt", permission="write", role_name="write", fork=False):
+    def validate(self, message="Source change", body="", result="success", stale=False, completed=False, filename="source.kt", permission="write", role_name="write", fork=False, tests="success", build_base="a" * 40, tests_base="a" * 40, draft=False, build_run=None):
         (self.root / filename).parent.mkdir(parents=True, exist_ok=True)
         (self.root / filename).write_text(message)
         self.git("add", filename)
         self.git("commit", "--allow-empty", "-qm", message)
         sha = self.git("rev-parse", "HEAD")
         pr = {"number": 1, "state": "open", "head": {"sha": sha}, "user": {"login": "human", "type": "User"},
-              "title": "Source change", "body": body}
+              "title": "Source change", "body": body, "draft": draft}
         event = {"number": 1, "pull_request": {"head": {"sha": "stale" if stale else sha}}}
         if completed:
             event = {"workflow_run": {"event": "pull_request", "head_sha": "stale" if stale else sha,
@@ -56,7 +56,17 @@ class ValidateApkTest(unittest.TestCase):
             if path.endswith("/pulls?state=open&head=contributor%3Afix%2Fbranch"):
                 return [pr]
             if "workflows/build.yml/runs?" in path:
-                return {"workflow_runs": [{"id": 7, "head_sha": sha, "status": "completed", "html_url": "https://example.org/build"}]}
+                title = f"building pr 1 on {sha}" + (f" against {build_base}" if build_base else "")
+                return {"workflow_runs": [{"id": 7, "head_sha": sha, "status": "in_progress" if result == "pending" else "completed",
+                                           "conclusion": None if result == "pending" else build_run or result,
+                                           "display_title": title, "html_url": "https://example.org/build"}]}
+            if "workflows/unit-tests.yml/runs?" in path:
+                if tests is None:
+                    return {"workflow_runs": []}
+                title = f"unit tests for pr 1 on {sha}" + (f" against {tests_base}" if tests_base else "")
+                return {"workflow_runs": [{"id": 9, "head_sha": sha, "html_url": "https://example.org/tests",
+                                           "display_title": title, "status": "in_progress" if tests == "pending" else "completed",
+                                           "conclusion": None if tests == "pending" else tests}]}
             if path.endswith("/jobs?per_page=100"):
                 return {"jobs": [{"name": "Compile and test APK", "status": "in_progress" if result == "pending" else "completed", "conclusion": result}]}
             raise AssertionError(path)
@@ -84,6 +94,50 @@ class ValidateApkTest(unittest.TestCase):
         for result in ("pending", "failure"):
             self.validate(result=result)
             self.assertEqual(self.statuses[-1]["state"], result)
+
+    def test_a_build_skipped_for_a_draft_is_not_a_failure(self):
+        self.validate(result="skipped", tests="skipped", draft=True, completed=True)
+        self.assertEqual(self.statuses[-1]["state"], "pending")
+        self.assertEqual(self.statuses[-1]["description"], "Draft pull request; APK not built")
+
+    def test_a_draft_still_reports_real_failures(self):
+        for result, build_run in (("failure", "failure"), ("cancelled", "cancelled"), ("skipped", "failure"), ("skipped", "cancelled")):
+            with self.subTest(result=result, build_run=build_run):
+                self.validate(result=result, build_run=build_run, tests="skipped", draft=True)
+                self.assertEqual(self.statuses[-1]["state"], "failure")
+                self.assertEqual(self.statuses[-1]["description"], "APK compilation failed")
+        self.validate(result="skipped", tests="failure", draft=True)
+        self.assertEqual(self.statuses[-1]["state"], "failure")
+        self.assertEqual(self.statuses[-1]["description"], "Unit tests failed")
+
+    def test_a_ready_pull_request_never_passes_without_a_build(self):
+        for result, build_run in (("skipped", "skipped"), ("skipped", "failure"), ("cancelled", "cancelled")):
+            with self.subTest(result=result, build_run=build_run):
+                self.validate(result=result, build_run=build_run)
+                self.assertEqual(self.statuses[-1]["state"], "failure")
+
+    def test_a_draft_never_passes_without_a_build(self):
+        self.validate(result="skipped", tests="success", draft=True)
+        self.assertEqual(self.statuses[-1]["state"], "pending")
+
+    def test_unit_tests_must_pass_too(self):
+        for tests, state in (("pending", "pending"), (None, "pending"), ("failure", "failure"), ("cancelled", "failure")):
+            with self.subTest(tests=tests):
+                self.validate(tests=tests)
+                self.assertEqual(self.statuses[-1]["state"], state)
+        self.assertEqual(self.statuses[-1]["target_url"], "https://example.org/tests")
+
+    def test_successful_runs_must_use_the_same_pr_base(self):
+        for build_base, tests_base in (("a" * 40, "b" * 40), ("a" * 40, None), (None, "a" * 40)):
+            with self.subTest(build_base=build_base, tests_base=tests_base):
+                self.validate(build_base=build_base, tests_base=tests_base)
+                self.assertEqual(self.statuses[-1]["state"], "pending")
+                self.assertIn("same main commit", self.statuses[-1]["description"])
+
+    def test_a_compile_failure_is_reported_before_test_results(self):
+        self.validate(result="failure", tests="failure")
+        self.assertEqual(self.statuses[-1]["description"], "APK compilation failed")
+        self.assertEqual(self.statuses[-1]["target_url"], "https://example.org/build")
 
     def test_superseded_event_cannot_replace_current_status(self):
         self.validate(stale=True)
@@ -121,6 +175,51 @@ class ValidateApkTest(unittest.TestCase):
         self.validate(filename=".github/trusted-test-builds.txt", permission="admin", role_name="admin")
         self.assertEqual(self.statuses[-1]["state"], "success")
 
+    def test_revalidates_pr_metadata_and_recovers_rate_limited_status_post(self):
+        (self.root / "source.kt").write_text("clean")
+        self.git("add", "source.kt")
+        self.git("commit", "--allow-empty", "-qm", "Clean change")
+        sha = self.git("rev-parse", "HEAD")
+        pulls = [
+            {"number": 1, "state": "open", "head": {"sha": sha}, "user": {"login": "human", "type": "User"}, "title": "Clean", "body": ""},
+            {"number": 1, "state": "open", "head": {"sha": sha}, "user": {"login": "human", "type": "User"}, "title": "Clean", "body": ""},
+            {"number": 1, "state": "open", "head": {"sha": sha}, "user": {"login": "human", "type": "User"}, "title": "Clean", "body": "Co-authored-by: Claude <claude@example.org>"},
+        ]
+        event = {"number": 1, "pull_request": {"head": {"sha": sha}}}
+        path = self.root / "event.json"
+        path.write_text(json.dumps(event))
+        status_attempts = 0
+
+        def api(endpoint, *args):
+            nonlocal status_attempts
+            if endpoint.endswith("/pulls/1"):
+                return pulls.pop(0) if len(pulls) > 1 else pulls[0]
+            if "workflows/build.yml/runs?" in endpoint:
+                return {"workflow_runs": [{"id": 7, "head_sha": sha, "status": "completed", "html_url": "https://example.org/build"}]}
+            if "workflows/unit-tests.yml/runs?" in endpoint:
+                return {"workflow_runs": []}
+            if endpoint.endswith("/jobs?per_page=100"):
+                return {"jobs": [{"name": "Compile and test APK", "status": "completed", "conclusion": "success"}]}
+            if "/statuses/" in endpoint:
+                status_attempts += 1
+                if status_attempts == 1:
+                    raise subprocess.CalledProcessError(1, ["gh", "api", endpoint], "", "gh: You have exceeded a secondary rate limit.")
+                self.statuses.append(dict(value.split("=", 1) for value in args if "=" in value))
+                return {}
+            raise AssertionError(endpoint)
+
+        env = {"GITHUB_EVENT_PATH": str(path), "GITHUB_REPOSITORY": "owner/repo",
+               "GITHUB_EVENT_NAME": "pull_request_target", "GITHUB_RUN_ID": "8"}
+        with contextlib.chdir(self.root), patch.dict(os.environ, env), \
+                patch.object(validate_apk, "api", side_effect=api), \
+                patch.object(validate_apk, "fetch_source"), \
+                patch.object(validate_apk, "rate_limit_wait", return_value=7), \
+                patch.object(validate_apk.time, "sleep") as sleep:
+            validate_apk.main()
+        self.assertEqual(status_attempts, 2)
+        sleep.assert_called_once_with(60)
+        self.assertEqual(self.statuses[-1]["state"], "failure")
+
     def test_renaming_code_to_documentation_still_requires_compilation(self):
         (self.root / "source.kt").write_text("source")
         self.git("add", "source.kt")
@@ -156,6 +255,12 @@ class RateLimitTest(unittest.TestCase):
         self.assertEqual(result, {"number": 1})
         self.assertEqual(len(runs), 2)
         sleep.assert_called_once_with(7)
+
+    def test_secondary_rate_limit_waits_at_least_one_minute(self):
+        result, runs, sleep = self.call([(1, "", "gh: You have exceeded a secondary rate limit."), (0, '{"number": 1}', "")])
+        self.assertEqual(result, {"number": 1})
+        self.assertEqual(len(runs), 2)
+        sleep.assert_called_once_with(60)
 
     def test_other_errors_fail_without_waiting(self):
         result, runs, sleep = self.call([(1, "", "gh: Not Found (HTTP 404)")])

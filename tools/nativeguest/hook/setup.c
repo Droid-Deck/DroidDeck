@@ -15,9 +15,11 @@ static char g_exec_loader[PATH_MAX] = {0};
 static char *g_preload_guest = NULL;
 static char *g_preload_host = NULL;
 static int g_initialized = 0;
+static __thread int t_initializing = 0;
 
 static void init_ddnatv_hook(void) {
-    if (g_initialized) return;
+    if (g_initialized || t_initializing) return;
+    t_initializing = 1;
     const char *root = getenv("DDNATV_ROOT");
     if (root && strlen(root) > 0) {
         size_t len = strlen(root);
@@ -36,7 +38,12 @@ static void init_ddnatv_hook(void) {
             }
         }
     }
-    ddnatv_load_binds(getenv("DDNATV_BINDS"));
+    // The SIGSYS handler answers id calls with these and cannot look them up itself
+    if (app_user_mode()) load_app_ids();
+    ddnatv_load_binds(getenv("DDNATV_BINDS"), getenv("DDNATV_BINDS_KERNEL"));
+    const char *mount_table = getenv("DDNATV_MOUNTINFO");
+    if (mount_table && mount_table[0] == '/' && strlen(mount_table) < sizeof(g_mount_table))
+        ddnatv_copy_cstr(g_mount_table, sizeof(g_mount_table), mount_table);
     const char *exec_loader = getenv("DDNATV_EXEC");
     if (exec_loader && exec_loader[0] == '/' && strlen(exec_loader) < sizeof(g_exec_loader))
         ddnatv_copy_cstr(g_exec_loader, sizeof(g_exec_loader), exec_loader);
@@ -128,6 +135,7 @@ static void init_ddnatv_hook(void) {
         }
     }
     g_initialized = 1;
+    t_initializing = 0;
 }
 
 // Before the program runs: init_ddnatv_hook() sets variables, and setenv() may move the block the
@@ -225,6 +233,7 @@ static void adopt_forwarded_fds(void) {
 
 __attribute__((constructor(103))) static void init_ddnatv_hook_early(int argc, char **argv) {
     adopt_forwarded_fds();
+    ddnatv_resolve_libc();
     init_ddnatv_hook();
     compact_loader_args(argc, argv);
     // The kernel names the process after what it executed, the rootfs ld.so: process monitors, and
@@ -301,6 +310,7 @@ static ssize_t copy_guest_exe(const char *real_exe, char *buf, size_t bufsiz) {
     size_t len = strlen(out_path);
     size_t copy_len = (len < bufsiz) ? len : bufsiz;
     memcpy(buf, out_path, copy_len);
+    if (copy_len < bufsiz) buf[copy_len] = '\0';
     return (ssize_t)copy_len;
 }
 
@@ -368,9 +378,12 @@ static int proc_env_value(pid_t pid, const char *key, char *out, size_t outsz) {
     return found;
 }
 
+// "/proc/<pid>/root..." or proc_root_at()'s "/proc/./<pid>/root..."
 static pid_t proc_root_pid(const char *path, const char **rest) {
-    if (!path || strncmp(path, "/proc/", 6) != 0 || path[6] < '1' || path[6] > '9') return 0;
+    if (!path || strncmp(path, "/proc/", 6) != 0) return 0;
     const char *p = path + 6;
+    if (p[0] == '.' && p[1] == '/') p += 2;
+    if (*p < '1' || *p > '9') return 0;
     long pid = 0;
     while (*p >= '0' && *p <= '9') {
         pid = pid * 10 + (*p++ - '0');
@@ -383,7 +396,8 @@ static pid_t proc_root_pid(const char *path, const char **rest) {
 
 static int proc_view_of(pid_t pid, char **root, char **binds) {
     char path[64];
-    snprintf(path, sizeof(path), "/proc/%d/environ", (int)pid);
+    // pid is the kernel's, which the hook's openat (read_proc_file goes through it) leaves alone in this form
+    snprintf(path, sizeof(path), "/proc/./%d/environ", (int)pid);
     size_t used;
     int whole;
     *root = NULL;
@@ -404,6 +418,7 @@ static int proc_view_of(pid_t pid, char **root, char **binds) {
 static const char *proc_view_path(const char *root, char *binds, const char *guest, char *buf, size_t size) {
     const char *best_src = NULL, *best_dst = NULL;
     size_t best_len = 0;
+    int entries = 0, storage_mounted = 0;
     char *save = NULL;
     for (char *entry = binds ? strtok_r(binds, "|", &save) : NULL; entry; entry = strtok_r(NULL, "|", &save)) {
         char *colon = strchr(entry, ':');
@@ -411,6 +426,8 @@ static const char *proc_view_path(const char *root, char *binds, const char *gue
         if (colon) *colon = '\0';
         size_t len = strlen(dst);
         while (len > 1 && dst[len - 1] == '/') len--;
+        entries++;
+        if ((!colon || strcmp(entry, dst) == 0) && is_internal_storage_root(dst, len)) storage_mounted = 1;
         if (entry[0] != '/' || dst[0] != '/' || len < 2 || len <= best_len || !is_path_prefix(guest, dst, len)) continue;
         best_src = entry;
         best_dst = dst;
@@ -423,7 +440,7 @@ static const char *proc_view_path(const char *root, char *binds, const char *gue
             ? ddnatv_copy_cstr(buf, size, best_src)
             : ddnatv_kernel_path(best_src, strlen(best_src), buf, size);
         ddnatv_append(buf, size, n, guest + best_len, strlen(guest + best_len));
-    } else if (is_android_host_path(guest)) {
+    } else if (is_android_host_path_in(guest, entries > 0 && !storage_mounted)) {
         ddnatv_copy_cstr(buf, size, guest);
     } else {
         size_t n = ddnatv_copy_cstr(buf, size, root);
@@ -558,7 +575,8 @@ static const char *proc_root_at(int dirfd, const char *rel, char *buf, size_t si
     pthread_mutex_unlock(&g_proc_root_mutex);
     struct stat st;
     if (pid <= 0 || syscall(SYS_fstat, dirfd, &st) != 0 || (unsigned long)st.st_dev != dev || (unsigned long)st.st_ino != ino) return NULL;
-    if (snprintf(buf, size, "/proc/%d/root/%s", (int)pid, rel) >= (int)size) return NULL;
+    // pid is the kernel's: written as /proc/./<pid>, which proc_pid_path() does not translate a second time
+    if (snprintf(buf, size, "/proc/./%d/root/%s", (int)pid, rel) >= (int)size) return NULL;
     return buf;
 }
 
@@ -738,7 +756,17 @@ static ssize_t handle_proc_exe_at(int dirfd, const char *pathname, char *buf, si
     return handle_proc_other_exe(full, buf, bufsiz);
 }
 
-static const char *rewrite_path(const char *path, char *buffer, size_t bufsize) {
+// A result that points into the caller's [pid, pid + size), copied into buffer: the caller's storage
+// for the translated path ends with it, and two-path calls (rename) need each result in its own buffer.
+static const char *pid_path_result(const char *result, const char *pid, size_t size, char *buffer, size_t bufsize) {
+    if (!result || (uintptr_t)result < (uintptr_t)pid || (uintptr_t)result >= (uintptr_t)pid + size) return result;
+    ddnatv_copy_cstr(buffer, bufsize, result);
+    return buffer;
+}
+
+// rewrite_path() for a path whose /proc ids are real already (open, openat and fopen translate first):
+// translated twice, an old id that is also another process's real one would name that other process.
+static const char *rewrite_real_path(const char *path, char *buffer, size_t bufsize) {
     if (!path) return NULL;
     // Relative paths must NEVER be rewritten to rootfs root
     init_ddnatv_hook();
@@ -749,15 +777,22 @@ static const char *rewrite_path(const char *path, char *buffer, size_t bufsize) 
     return rewrite_path_in_root(path, buffer, bufsize);
 }
 
+static const char *rewrite_path(const char *path, char *buffer, size_t bufsize) {
+    char pid[PATH_MAX];
+    const char *real = proc_pid_path(path, pid, sizeof(pid));
+    if (!real) return rewrite_real_path(path, buffer, bufsize);
+    return pid_path_result(rewrite_real_path(real, buffer, bufsize), pid, sizeof(pid), buffer, bufsize);
+}
+
 // rewrite_path() for calls that follow a symbolic link in the last component. In a mount whose
 // source is elsewhere the kernel would follow the link's absolute guest target on Android's own
 // tree (a Flatpak app's /app/bin/PINBALL.DAT -> /app/extra/Pinball/PINBALL.DAT), so the link is
 // followed in the guest's view first. The rootfs's own links were made relative already.
-static const char *rewrite_path_follow(const char *path, char *buffer, size_t bufsize) {
+static const char *rewrite_real_path_follow(const char *path, char *buffer, size_t bufsize) {
     if (!path) return NULL;
-    if (path[0] != '/') return rewrite_path(path, buffer, bufsize);
+    if (path[0] != '/') return rewrite_real_path(path, buffer, bufsize);
     init_ddnatv_hook();
-    if (path[1] == 'p' && strncmp(path, "/proc/", 6) == 0 && path[6] >= '1' && path[6] <= '9') {
+    if (path[1] == 'p' && strncmp(path, "/proc/", 6) == 0 && (path[6] == '.' || (path[6] >= '1' && path[6] <= '9'))) {
         const char *other = proc_root_host(path, buffer, bufsize, 0, 1);
         if (other) return other;
     }
@@ -776,13 +811,16 @@ static const char *rewrite_path_follow(const char *path, char *buffer, size_t bu
             if (!best || b->src_len > best->src_len) best = b;
         }
         if (!best) {
+#if defined(__aarch64__)
+            t_plain_host = NULL;
+#endif
             const char *host = rewrite_path_in_root(path, buffer, bufsize);
 #if defined(__aarch64__)
             // A link in the rootfs with an absolute guest target that the hook did not write (one made
             // under proot, or copied from Proton's template prefix, as Wine's "z:" -> "/") is followed
             // by the kernel on Android's own tree: Wine found no drive for any path and gave games
             // \\?\unix\ names, which an NW.js game could not load its DLLs from.
-            if (is_android_host_path(path)) return host;
+            if (is_android_host_path(path) || known_plain(host)) return host;
             char target[PATH_MAX];
             long n = raw_readlinkat(AT_FDCWD, host, target, sizeof(target) - 1);
             if (n <= 0 || target[0] != '/') return host;
@@ -805,12 +843,21 @@ static const char *rewrite_path_follow(const char *path, char *buffer, size_t bu
         path = from_source;
     }
     char guest[PATH_MAX];
-    const char *followed = follow_guest_link(path, guest, sizeof(guest));
+    buffer[0] = '\0';
+    const char *followed = follow_guest_link_host(path, guest, sizeof(guest), buffer, bufsize);
+    if (followed == path && buffer[0]) return buffer;
     char mapped[PATH_MAX];
     const char *host = rewrite_path_in_root(followed, mapped, sizeof(mapped));
     // the result may be `followed` or `path` itself, which can live here
     ddnatv_copy_cstr(buffer, bufsize, host);
     return buffer;
+}
+
+static const char *rewrite_path_follow(const char *path, char *buffer, size_t bufsize) {
+    char pid[PATH_MAX];
+    const char *real = proc_pid_path(path, pid, sizeof(pid));
+    if (!real) return rewrite_real_path_follow(path, buffer, bufsize);
+    return pid_path_result(rewrite_real_path_follow(real, buffer, bufsize), pid, sizeof(pid), buffer, bufsize);
 }
 
 // Whether the rootfs keeps bin (pair DDNATV_USRMERGE_BIN) or sbin as a symlink into /usr, as
@@ -849,11 +896,79 @@ static const char *usrmerge_retry_path(const char *target, char *alt, size_t alt
     return alt;
 }
 
-static const char *rewrite_unix_socket_path(const char *sun_path, char *out_buf, size_t out_size) {
+static int ctx_hex(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
+}
+
+static int ctx_sock_alias_hash(const char *path, unsigned long long *hash) {
+    static const char prefix[] = "/proc/self/fd/";
+    static const char mid[] = "/.ctx_sock_";
+    if (!path || strncmp(path, prefix, sizeof(prefix) - 1) != 0) return 0;
+    const char *p = path + (sizeof(prefix) - 1);
+    if (*p < '0' || *p > '9') return 0;
+    while (*p >= '0' && *p <= '9') p++;
+    if (strncmp(p, mid, sizeof(mid) - 1) != 0) return 0;
+    p += sizeof(mid) - 1;
+    unsigned long long value = 0;
+    for (int i = 0; i < 16; i++) {
+        int digit = ctx_hex(p[i]);
+        if (digit < 0) return 0;
+        value = (value << 4) | (unsigned)digit;
+    }
+    if (p[16] != '\0') return 0;
+    if (hash) *hash = value;
+    return 1;
+}
+
+static int open_ctx_tmp(const char *root) {
+    char dir[PATH_MAX];
+    int n = snprintf(dir, sizeof(dir), "%s/tmp", root && root[0] ? root : "");
+    if (n <= 0 || (size_t)n >= sizeof(dir)) return -1;
+    int fd = (int)syscall(SYS_openat, AT_FDCWD, dir, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) {
+        syscall(SYS_mkdirat, AT_FDCWD, dir, 01777);
+        fd = (int)syscall(SYS_openat, AT_FDCWD, dir, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    }
+    return fd;
+}
+
+static int proc_ctx_name(int fd, unsigned long long hash, char *out_buf, size_t out_size, int *dirfd) {
+    int m = snprintf(out_buf, out_size, "/proc/self/fd/%d/.ctx_sock_%016llx", fd, hash);
+    if (m > 0 && (size_t)m < out_size) {
+        if (dirfd) *dirfd = fd;
+        else syscall(SYS_close, fd);
+        return 1;
+    }
+    syscall(SYS_close, fd);
+    return 0;
+}
+
+static int ctx_sock_stable_path(const char *path, char *out, size_t outsz) {
+    unsigned long long hash = 0;
+    if (!ctx_sock_alias_hash(path, &hash) || outsz == 0) return 0;
+    init_ddnatv_hook();
+    int n = g_ddnatv_root[0]
+        ? snprintf(out, outsz, "%s/tmp/.ctx_sock_%016llx", g_ddnatv_root, hash)
+        : snprintf(out, outsz, "/tmp/.ctx_sock_%016llx", hash);
+    return n > 0 && (size_t)n < outsz;
+}
+
+static const char *rewrite_unix_socket_path(const char *sun_path, char *out_buf, size_t out_size, int *dirfd) {
+    if (dirfd) *dirfd = -1;
     if (!sun_path || out_size == 0) return sun_path;
     // Abstract sockets start with null byte (\0); leave untouched
-    if (sun_path[0] == '\0') {
-        return sun_path;
+    if (sun_path[0] == '\0') return sun_path;
+
+    unsigned long long alias_hash = 0;
+    if (ctx_sock_alias_hash(sun_path, &alias_hash)) {
+        init_ddnatv_hook();
+        int fd = open_ctx_tmp(g_ddnatv_root);
+        if (fd >= 0 && proc_ctx_name(fd, alias_hash, out_buf, out_size, dirfd)) return out_buf;
+        strncpy(out_buf, sun_path, out_size - 1);
+        out_buf[out_size - 1] = '\0';
+        return out_buf;
     }
 
     char full[PATH_MAX];
@@ -877,12 +992,12 @@ static const char *rewrite_unix_socket_path(const char *sun_path, char *out_buf,
     }
 
     init_ddnatv_hook();
-    if (g_ddnatv_root[0] != '\0') {
-        snprintf(out_buf, out_size, "%s/tmp/.ctx_sock_%016llx", g_ddnatv_root, hash);
-    } else {
-        snprintf(out_buf, out_size, "/tmp/.ctx_sock_%016llx", hash);
-    }
-    out_buf[out_size - 1] = '\0';
+    const char *root = g_ddnatv_root[0] ? g_ddnatv_root : "";
+    int n = snprintf(out_buf, out_size, "%s/tmp/.ctx_sock_%016llx", root, hash);
+    if (n > 0 && (size_t)n < out_size) return out_buf;
+
+    int fd = open_ctx_tmp(root);
+    if (fd >= 0 && proc_ctx_name(fd, hash, out_buf, out_size, dirfd)) return out_buf;
     return out_buf;
 }
 

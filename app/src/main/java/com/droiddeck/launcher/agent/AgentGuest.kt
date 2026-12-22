@@ -18,8 +18,14 @@ import java.util.UUID
 
 object AgentGuest {
     private val main by lazy { Handler(Looper.getMainLooper()) }
+
     var focusRevision by mutableIntStateOf(0)
-        private set
+        @androidx.annotation.VisibleForTesting internal set
+    @Volatile var focusedApp: Long? = null
+        @androidx.annotation.VisibleForTesting internal set
+
+    /** Called on the observer's thread whenever the window in front of the session changes. */
+    @Volatile var focusChanged: (() -> Unit)? = null
     var steamKeyboard by mutableStateOf(false)
         private set
     var desktopTextField by mutableStateOf(false)
@@ -43,11 +49,17 @@ object AgentGuest {
 
     fun dir(context: Context) = File(LinuxRuntime.sessionRoot(context), "agent")
 
-    fun reset(context: Context) {
+    /**
+     * Starts watching the session's agent. [onGameFocus] is told the app id of the program the Steam client reports
+     * in front, each time that changes; it belongs to this observer alone, so an earlier session's observer, still
+     * reading, cannot reach a later session's.
+     */
+    fun reset(context: Context, onGameFocus: ((Long) -> Unit)? = null) {
         synchronized(lock) {
             observer?.stopWatching()
             observer = null
             lastFocusKey = null
+            focusedApp = null
             main.post { steamKeyboard = false; desktopTextField = false; gameTextField = false; gameProgram = null }
             val dir = dir(context)
             dir.deleteRecursively()
@@ -62,7 +74,7 @@ object AgentGuest {
                             SessionEvents.record("agent.ready", mapOf("pid" to it.optInt("pid"), "focus" to it.optBoolean("focus")))
                             readyListener?.invoke()
                         }
-                        "focus.json" -> readJson(File(dir, path))?.let(::recordFocus)
+                        "focus.json" -> readJson(File(dir, path))?.let { recordFocus(this, it, onGameFocus) }
                         "keyboard.json" -> readJson(File(dir, path))?.let { recordKeyboard(this, it) }
                         "ime.json" -> readJson(File(dir, path))?.let { recordTextField(this, it) }
                         "wine-ime.json" -> readJson(File(dir, path))?.let { recordGameTextField(this, it) }
@@ -78,6 +90,7 @@ object AgentGuest {
         synchronized(lock) {
             observer?.stopWatching()
             observer = null
+            focusedApp = null
             main.post { steamKeyboard = false; desktopTextField = false; gameTextField = false; gameProgram = null }
         }
     }
@@ -146,19 +159,29 @@ object AgentGuest {
         SessionEvents.record("game.ime.changed", mapOf("textField" to focused, "program" to program, "seq" to snapshot.optInt("seq")))
     }
 
-    private fun recordFocus(snapshot: JSONObject) {
+    internal fun nextFocusedApp(current: Long?, hasFocused: Boolean, focused: Long?): Long? =
+        if (hasFocused) focused else current
+
+    private fun recordFocus(source: FileObserver, snapshot: JSONObject, onGameFocus: ((Long) -> Unit)?) {
         val fields = linkedMapOf<String, Any?>(
             "focusedApp" to snapshot.opt("focusedApp"),
             "focusableApps" to snapshot.optJSONArray("focusableApps")?.toString(),
             "baselayerAppIds" to snapshot.optJSONArray("baselayerAppIds")?.toString(),
         )
         val key = fields.values.joinToString("|")
+        val hasFocused = snapshot.has("focusedApp")
+        val focused = snapshot.optLong("focusedApp").takeIf { hasFocused && !snapshot.isNull("focusedApp") }
         synchronized(lock) {
+            // a read that finished after the next session's agent was started is that session's no longer
+            if (source !== observer) return
             if (key == lastFocusKey) return
             lastFocusKey = key
+            focusedApp = nextFocusedApp(focusedApp, hasFocused, focused)
         }
         main.post { focusRevision++ }
+        focusChanged?.invoke()
         SessionEvents.record("focus.changed", fields + ("seq" to snapshot.optInt("seq")))
+        if (snapshot.has("focusedApp")) snapshot.optLong("focusedApp").takeIf { it > 0 }?.let { onGameFocus?.invoke(it) }
     }
 
     fun hello(context: Context): JSONObject? {

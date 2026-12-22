@@ -19,8 +19,9 @@ object ControllerPrefs {
     )
 
     val opacities = listOf(40, 60, 80, 100)
+    val onScreenOpacityRange = 10..100
 
-    val sizes = listOf(80, 90, 100, 110, 125)
+    val sizes = listOf(80, 85, 90, 95, 100, 105, 110, 115, 120, 125)
 
     val deadZones = listOf(0, 5, 8, 12, 15, 20, 25)
     const val DEFAULT_DEAD_ZONE_PERCENT = 12
@@ -45,7 +46,13 @@ object ControllerPrefs {
         val size: Int,
         val stickClick: Boolean,
         val adaptiveSticks: Boolean,
+        val onScreenOpacity: Int,
         val rumble: Boolean,
+        val virtualHaptics: Boolean,
+        val rumbleLeftMin: Int,
+        val rumbleLeftMax: Int,
+        val rumbleRightMin: Int,
+        val rumbleRightMax: Int,
         val steamButton: Boolean,
         val qamButton: Boolean,
         val keyboardButton: Boolean,
@@ -66,8 +73,14 @@ object ControllerPrefs {
             opacity = p.getInt("opacity", 100).takeIf { it in opacities } ?: 100,
             size = p.getInt("size", 100).takeIf { it in sizes } ?: 100,
             stickClick = p.getBoolean("stickClick", true),
-            adaptiveSticks = p.getBoolean("adaptiveSticks", true),
+            adaptiveSticks = p.getBoolean("adaptiveSticks", false),
+            onScreenOpacity = onScreenOpacity(context),
             rumble = rumbleEnabled(context),
+            virtualHaptics = virtualHapticsEnabled(context),
+            rumbleLeftMin = rumbleLeftMin(context),
+            rumbleLeftMax = rumbleLeftMax(context),
+            rumbleRightMin = rumbleRightMin(context),
+            rumbleRightMax = rumbleRightMax(context),
             steamButton = p.getBoolean("steamButton", true),
             qamButton = p.getBoolean("qamButton", true),
             keyboardButton = p.getBoolean("keyboardButton", true),
@@ -103,11 +116,41 @@ object ControllerPrefs {
         prefs(context).edit().putBoolean("stickClick", on).apply()
     }
 
+    fun onScreenOpacity(context: Context): Int =
+        prefs(context).getInt("onScreenOpacity", 100).coerceIn(onScreenOpacityRange)
+
+    fun setOnScreenOpacity(context: Context, percent: Int) {
+        prefs(context).edit().putInt("onScreenOpacity", percent.coerceIn(onScreenOpacityRange)).apply()
+    }
+
     fun setAdaptiveSticks(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("adaptiveSticks", on).apply()
     }
 
     fun rumbleEnabled(context: Context): Boolean = prefs(context).getBoolean("rumble", true)
+
+    fun virtualHapticsEnabled(context: Context): Boolean = prefs(context).getBoolean("virtualHaptics", false)
+
+    fun setVirtualHaptics(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("virtualHaptics", on).apply()
+    }
+
+    fun rumbleLeftMin(context: Context): Int = prefs(context).getInt("rumbleLeftMin", 0).coerceIn(0, 255)
+    fun rumbleLeftMax(context: Context): Int = prefs(context).getInt("rumbleLeftMax", 255).coerceIn(0, 255)
+    fun rumbleRightMin(context: Context): Int = prefs(context).getInt("rumbleRightMin", 0).coerceIn(0, 255)
+    fun rumbleRightMax(context: Context): Int = prefs(context).getInt("rumbleRightMax", 255).coerceIn(0, 255)
+
+    fun setRumbleLeftRange(context: Context, min: Int, max: Int) {
+        val lo = min.coerceIn(0, 255)
+        val hi = max.coerceIn(lo, 255)
+        prefs(context).edit().putInt("rumbleLeftMin", lo).putInt("rumbleLeftMax", hi).apply()
+    }
+
+    fun setRumbleRightRange(context: Context, min: Int, max: Int) {
+        val lo = min.coerceIn(0, 255)
+        val hi = max.coerceIn(lo, 255)
+        prefs(context).edit().putInt("rumbleRightMin", lo).putInt("rumbleRightMax", hi).apply()
+    }
 
     fun deadZone(context: Context): Int =
         prefs(context).getInt("deadZone", DEFAULT_DEAD_ZONE_PERCENT).takeIf { it in deadZones } ?: DEFAULT_DEAD_ZONE_PERCENT
@@ -142,6 +185,15 @@ object ControllerPrefs {
 
     fun setSnap(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("snap", on).apply()
+    }
+
+    /** Layout editor grid cells across the width: 0 (no grid), or one of [editorGrids]. */
+    val editorGrids = listOf(0, 50, 25)
+
+    fun editorGrid(context: Context): Int = prefs(context).getInt("editorGrid", 0).takeIf { it in editorGrids } ?: 0
+
+    fun setEditorGrid(context: Context, cells: Int) {
+        prefs(context).edit().putInt("editorGrid", cells.takeIf { it in editorGrids } ?: 0).apply()
     }
 
     fun layout(context: Context, width: Int, height: Int): Map<String, Pair<Float, Float>> {

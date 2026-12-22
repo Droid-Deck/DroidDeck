@@ -17,6 +17,6 @@ fi
 
 serial=$(python3 "${repo_root}/tools/adb_device.py" --adb "${adb_bin}")
 
-"${adb_bin}" -s "${serial}" install -r --no-incremental "${apk}"
+python3 "${repo_root}/tools/droiddeckctl" --adb "${adb_bin}" --serial "${serial}" install "${apk}"
 installed_path=$("${adb_bin}" -s "${serial}" shell pm path com.droiddeck.launcher | tr -d '\r')
 printf 'Installed on %s: %s\n' "${serial}" "${installed_path}"

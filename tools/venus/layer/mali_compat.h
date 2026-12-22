@@ -34,6 +34,7 @@ enum gap {
      * with the depth test off, so Zink's NEVER discards every fragment. On for every device with
      * gaps; ALWAYS for a disabled test changes nothing on a driver that follows the spec. */
     GAP_DEPTH_OP = 1u << 10,
+    GAP_EMPTY_PASS = 1u << 11,
 };
 
 #define GAPS_SHADER (GAP_CLIP_DISTANCE | GAP_CULL_DISTANCE)
@@ -63,6 +64,7 @@ struct instance {
     void *key;
     VkInstance handle;
     bool active;
+    bool zink; /* the engine is Mesa's Zink */
     PFN_vkGetInstanceProcAddr gipa;
     PFN_vkDestroyInstance DestroyInstance;
     PFN_vkEnumerateDeviceExtensionProperties EnumerateDeviceExtensionProperties;
@@ -129,6 +131,7 @@ struct instance {
     X(DestroyCommandPool) \
     X(CmdDrawIndirect) \
     X(CmdDrawIndexedIndirect) \
+    X(CmdBeginRendering) \
     X(GetImageMemoryRequirements) \
     X(BindImageMemory) \
     X(DestroyImageView) \
@@ -144,7 +147,9 @@ struct instance {
     X(CmdBindVertexBuffers2) \
     X(CmdSetColorBlendEquationEXT) \
     X(CmdSetDepthTestEnable) \
-    X(CmdSetDepthCompareOp)
+    X(CmdSetDepthCompareOp) \
+    X(CmdBindPipeline) \
+    X(DestroyPipeline)
 
 struct staging_block;
 
@@ -168,8 +173,10 @@ struct device {
     struct handle_map memories;        /* VkDeviceMemory -> struct mapped_memory */
     struct handle_map command_buffers; /* VkCommandBuffer -> struct command_buffer */
     struct staging_block *free_staging;
+    struct bc_pool *bc_pool;
     struct handle_map templates;       /* VkDescriptorUpdateTemplate -> struct template_info (draw.c) */
     struct handle_map depth_states;    /* VkCommandBuffer -> packed depth test state (draw.c) */
+    struct handle_map depth_pipelines; /* VkPipeline -> packed depth dynamic-state flags (draw.c) */
     /* nullDescriptor stand-ins (draw.c): 0 not made yet, 1 ready, -1 failed. */
     int null_ready;
     VkBuffer null_buffer;
@@ -309,6 +316,7 @@ void trace_extension_names(const VkExtensionProperties *ext, uint32_t n);
 /* draw.c */
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndirect(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize offset, uint32_t draw_count, uint32_t stride);
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirect(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize offset, uint32_t draw_count, uint32_t stride);
+VKAPI_ATTR void VKAPI_CALL CmdBeginRendering(VkCommandBuffer cmd, const VkRenderingInfo *info);
 VKAPI_ATTR void VKAPI_CALL UpdateDescriptorSets(VkDevice device, uint32_t write_count, const VkWriteDescriptorSet *writes, uint32_t copy_count, const VkCopyDescriptorSet *copies);
 VKAPI_ATTR void VKAPI_CALL CmdPushDescriptorSet(VkCommandBuffer cmd, VkPipelineBindPoint bind_point, VkPipelineLayout layout, uint32_t set, uint32_t write_count, const VkWriteDescriptorSet *writes);
 VKAPI_ATTR VkResult VKAPI_CALL CreateDescriptorUpdateTemplate(VkDevice device, const VkDescriptorUpdateTemplateCreateInfo *info, const VkAllocationCallbacks *allocator, VkDescriptorUpdateTemplate *tmpl);
@@ -320,5 +328,8 @@ VKAPI_ATTR void VKAPI_CALL CmdBindVertexBuffers2(VkCommandBuffer cmd, uint32_t f
 void null_resources_destroy(struct device *dev);
 VKAPI_ATTR void VKAPI_CALL CmdSetDepthTestEnable(VkCommandBuffer cmd, VkBool32 enable);
 VKAPI_ATTR void VKAPI_CALL CmdSetDepthCompareOp(VkCommandBuffer cmd, VkCompareOp op);
+VKAPI_ATTR void VKAPI_CALL CmdBindPipeline(VkCommandBuffer cmd, VkPipelineBindPoint point, VkPipeline pipeline);
+VKAPI_ATTR void VKAPI_CALL DestroyPipeline(VkDevice device, VkPipeline pipeline, const VkAllocationCallbacks *allocator);
 void depth_state_forget(struct device *dev, VkCommandBuffer cmd);
+void depth_pipeline_record(struct device *dev, VkPipeline pipeline, const VkGraphicsPipelineCreateInfo *info);
 #endif

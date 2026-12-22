@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import signal
 import subprocess
 import tempfile
 import unittest
@@ -93,6 +94,8 @@ void *mremap(void *addr, size_t old, size_t size, int flags, ...) {
 void *mmap(void *addr, size_t len, int prot, int flags, int fd, off_t offset) {
   void *(*next)(void *, size_t, int, int, int, off_t) = dlsym(RTLD_NEXT, "mmap");
   if (addr == destination && (flags & MAP_FIXED)) {
+    void (*window)(void) = dlsym(RTLD_DEFAULT, "copy_window");
+    if (window) window();
     fixed_calls++;
     if (fd >= 0 && !getenv("ALLOW_FIXED")) {
       errno = ENOMEM;
@@ -154,6 +157,176 @@ int main(int argc, char **argv) {
 }
 """
 
+SIGNALS = r"""
+#include <signal.h>
+
+int dd_fault_sigaction(const struct sigaction *act, struct sigaction *old);
+int sigaction(int sig, const struct sigaction *act, struct sigaction *old) {
+  if (sig == SIGSEGV) return dd_fault_sigaction(act, old);
+  extern int __sigaction(int, const struct sigaction *, struct sigaction *);
+  return __sigaction(sig, act, old);
+}
+"""
+
+WRITERS = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <sched.h>
+#include <setjmp.h>
+#include <signal.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <stdlib.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define THREADS 4
+static volatile long *slots;
+static long written[THREADS];
+static atomic_long progress[THREADS];
+static atomic_int tids[THREADS];
+static int windows;
+static atomic_int stop, running;
+static sigjmp_buf escape;
+static volatile int faults;
+
+static void *writer(void *arg) {
+  long self = (long)arg, count = 0;
+  atomic_store(&tids[self], (int)syscall(SYS_gettid));
+  atomic_fetch_add(&running, 1);
+  while (!atomic_load(&stop)) {
+    slots[self * 64]++;
+    count++;
+    atomic_store_explicit(&progress[self], count, memory_order_relaxed);
+  }
+  written[self] = count;
+  return NULL;
+}
+
+static atomic_int forked;
+static int stuck;
+
+void copy_window(void) {
+  char path[64], line[32];
+  for (;;) {
+    for (long t = 0; t < THREADS; t++) {
+      snprintf(path, sizeof path, "/proc/self/task/%d/syscall", atomic_load(&tids[t]));
+      int fd = open(path, O_RDONLY);
+      ssize_t got = fd < 0 ? -1 : read(fd, line, sizeof line - 1);
+      if (fd >= 0) close(fd);
+      if (got > 0) {
+        line[got] = 0;
+        if (atol(line) == SYS_futex) {
+          windows++;
+          return;
+        }
+      }
+    }
+    sched_yield();
+  }
+}
+
+static void *forker(void *arg) {
+  while (!atomic_load(&stop)) {
+    int status = 0;
+    pid_t child = fork();
+    if (!child) {
+      struct sigaction current;
+      alarm(5);
+      sigaction(SIGSEGV, NULL, &current);
+      slots[THREADS * 64]++;
+      _exit(0);
+    }
+    if (child < 0 || waitpid(child, &status, 0) != child || status) stuck++;
+    atomic_fetch_add(&forked, 1);
+  }
+  return arg;
+}
+
+static void on_fault(int sig, siginfo_t *info, void *context) {
+  faults++;
+  siglongjmp(escape, 1);
+}
+
+static void once(int sig, siginfo_t *info, void *context) {
+  struct sigaction again = {0};
+  if (!faults) {
+    again.sa_sigaction = once;
+    again.sa_flags = SA_SIGINFO | SA_RESETHAND;
+    sigaction(SIGSEGV, &again, NULL);
+  }
+  faults++;
+  siglongjmp(escape, 1);
+}
+
+int main(int argc, char **argv) {
+  if (argc < 2) return 2;
+  size_t page = (size_t)sysconf(_SC_PAGESIZE);
+  int fd = open(argv[1], O_RDONLY);
+  char *addr = mmap(NULL, page, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+  void (*arm)(void *) = dlsym(RTLD_DEFAULT, "arm");
+  struct sigaction mine = {0}, seen;
+  if (addr == MAP_FAILED || !arm) return 3;
+  mine.sa_sigaction = on_fault;
+  mine.sa_flags = SA_SIGINFO;
+  if (argc > 2) sigaction(SIGSEGV, &mine, NULL);
+  slots = (volatile long *)addr;
+  for (long i = 0; i < THREADS; i++) slots[i * 64] = 0;
+  arm(addr);
+  pthread_t threads[THREADS];
+  for (long i = 0; i < THREADS; i++)
+    if (pthread_create(&threads[i], NULL, writer, (void *)i)) return 4;
+  while (atomic_load(&running) < THREADS) sched_yield();
+  int forking = argc > 2 && !strcmp(argv[2], "fork");
+  pthread_t extra;
+  if (forking && pthread_create(&extra, NULL, forker, NULL)) return 4;
+  int failed = 0;
+  long last[THREADS] = {0};
+  for (int i = 0; i < 3000; i++) {
+    for (long t = 0; t < THREADS; t++) {
+      while (atomic_load(&progress[t]) == last[t]) sched_yield();
+      last[t] = atomic_load(&progress[t]);
+    }
+    failed += mprotect(addr, page, PROT_READ | PROT_WRITE) || mprotect(addr, page, PROT_READ | PROT_WRITE | PROT_EXEC);
+  }
+  while (forking && !atomic_load(&forked)) sched_yield();
+  atomic_store(&stop, 1);
+  long lost = 0;
+  if (forking) pthread_join(extra, NULL);
+  for (long i = 0; i < THREADS; i++) {
+    pthread_join(threads[i], NULL);
+    lost += written[i] - slots[i * 64];
+  }
+  if (argc <= 2) sigaction(SIGSEGV, &mine, NULL);
+  sigaction(SIGSEGV, NULL, &seen);
+  arm(NULL);
+  mprotect(addr, page, PROT_READ);
+  if (!sigsetjmp(escape, 1)) addr[0] = 1;
+  printf("failed %d lost %ld windows %d handler %d faults %d", failed, lost, windows, seen.sa_sigaction == on_fault, faults);
+  if (forking) printf(" forked %d stuck %d", atomic_load(&forked) > 0, stuck);
+  printf("\n");
+  if (argc > 2 && !strcmp(argv[2], "oneshot")) {
+    struct sigaction one = {0}, after;
+    faults = 0;
+    one.sa_sigaction = once;
+    one.sa_flags = SA_SIGINFO | SA_RESETHAND;
+    sigaction(SIGSEGV, &one, NULL);
+    if (!sigsetjmp(escape, 1)) addr[0] = 1;
+    if (!sigsetjmp(escape, 1)) addr[0] = 1;
+    sigaction(SIGSEGV, NULL, &after);
+    printf("oneshot %d reset %d\n", faults, after.sa_handler == SIG_DFL && !(after.sa_flags & SA_SIGINFO));
+    fflush(stdout);
+    addr[0] = 1;
+  }
+  return 0;
+}
+"""
+
 RETURN_42 = {"x86_64": bytes.fromhex("b82a000000c3"), "aarch64": bytes.fromhex("40058052c0035fd6")}
 
 
@@ -173,8 +346,9 @@ class NoexecPreloadTest(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp())
         cls.lib = cls.tmp / "libnoexec.so"
+        (cls.tmp / "signals.c").write_text(SIGNALS)
         subprocess.run(["cc", "-O2", "-Wall", "-Werror", "-fPIC", "-shared", "-pthread", "-DNOEXEC_TEST", "-o", str(cls.lib),
-                        str(PRELOAD / "noexec.c"), str(PRELOAD / "fsync.c"), str(PRELOAD / "robust.c"), str(PRELOAD / "writewatch.c"), str(PRELOAD / "clockpause.c"), "-ldl"], check=True)
+                        str(PRELOAD / "noexec.c"), str(PRELOAD / "fsync.c"), str(PRELOAD / "robust.c"), str(PRELOAD / "writewatch.c"), str(PRELOAD / "clockpause.c"), str(cls.tmp / "signals.c"), "-ldl"], check=True)
         source = cls.tmp / "program.c"
         source.write_text(PROGRAM)
         for name in ("FEX", "game"):
@@ -189,6 +363,9 @@ class NoexecPreloadTest(unittest.TestCase):
         failure_image = cls.tmp / "failure_image.c"
         failure_image.write_text(FAILURE_IMAGE)
         subprocess.run(["cc", "-Wall", "-Werror", "-o", str(cls.tmp / "failure_image"), str(failure_image), "-ldl"], check=True)
+        writers = cls.tmp / "writers.c"
+        writers.write_text(WRITERS)
+        subprocess.run(["cc", "-O1", "-Wall", "-Werror", "-pthread", "-rdynamic", "-o", str(cls.tmp / "writers"), str(writers), "-ldl"], check=True)
         cls.target = Path(tempfile.mkdtemp(dir=noexec_folder())) / "Game.x86_64"
         cls.target.write_bytes(b"\x7fELF" + bytes(4092))
         cls.code = cls.target.parent / "game.exe"
@@ -229,6 +406,25 @@ class NoexecPreloadTest(unittest.TestCase):
                                 capture_output=True, text=True, check=True)
         self.assertIn("preserved 0 0 tail 73 calls 1 0 1", result.stdout)
         self.assertEqual(result.stdout.splitlines()[-1], "execute 42")
+
+    def writers(self, *args):
+        env = dict(os.environ, LD_PRELOAD=f"{self.lib}:{self.failures}", ALLOW_FIXED="1")
+        return subprocess.run([str(self.tmp / "writers"), str(self.code), *args], env=env, capture_output=True, text=True, check=True, timeout=120).stdout.strip()
+
+    def test_stores_from_other_threads_survive_the_replacement(self):
+        self.assertEqual(self.writers(), "failed 0 lost 0 windows 3000 handler 1 faults 1")
+
+    def test_a_handler_installed_before_the_first_copy_keeps_its_faults(self):
+        self.assertEqual(self.writers("early"), "failed 0 lost 0 windows 3000 handler 1 faults 1")
+
+    def test_a_one_shot_handler_that_registers_itself_again_runs_once_per_registration(self):
+        env = dict(os.environ, LD_PRELOAD=f"{self.lib}:{self.failures}", ALLOW_FIXED="1")
+        result = subprocess.run([str(self.tmp / "writers"), str(self.code), "oneshot"], env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.stdout.splitlines()[-1], "oneshot 2 reset 1")
+        self.assertEqual(result.returncode, -signal.SIGSEGV)
+
+    def test_a_child_forked_during_a_replacement_is_not_left_waiting(self):
+        self.assertEqual(self.writers("fork"), "failed 0 lost 0 windows 3000 handler 1 faults 1 forked 1 stuck 0")
 
     @unittest.skipUnless(noexec_folder(), "needs a writable noexec mount")
     def test_fex_maps_a_program_on_noexec_storage(self):

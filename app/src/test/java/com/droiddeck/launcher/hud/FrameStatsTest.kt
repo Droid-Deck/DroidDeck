@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.random.Random
+import kotlin.math.roundToInt
 
 class FrameStatsTest {
     private class Mango {
@@ -155,6 +156,26 @@ class FrameStatsTest {
         assertEquals(3000f, stats.graphMaxMs(), 0.01f)
     }
 
+    @Test fun lowsUseOnlyTheLastWindowAfterWrapAndReset() {
+        val stats = FrameStats()
+        val random = Random(29)
+        var now = 1_000_000_000L
+        for (count in listOf(FrameStats.LOWS_FRAMES + 137, 321)) {
+            stats.reset()
+            val samples = List(count) { random.nextLong(1_000_000, 80_000_000) }
+            for (time in samples) {
+                now += time
+                stats.add(time, now)
+            }
+            val sorted = samples.takeLast(FrameStats.LOWS_FRAMES).sorted()
+            fun fps(p: Double) = (1e9 / sorted[(sorted.lastIndex * p).roundToInt()]).toFloat()
+            val lows = stats.lows(now)
+            assertEquals(fps(0.99), lows.low1Fps, 0f)
+            assertEquals(fps(0.999), lows.low01Fps, 0f)
+            assertEquals(fps(0.9999), lows.low001Fps, 0f)
+        }
+    }
+
     @Test fun resetStartsOver() {
         val stats = FrameStats()
         var now = 1_000_000_000L
@@ -165,10 +186,51 @@ class FrameStatsTest {
         assertEquals(FrameStats.Lows.EMPTY, stats.lows(now))
     }
 
+    @Test fun minHeapLowsMatchFullSortAcrossEdgeSizesAndDistributions() {
+        val stats = FrameStats()
+        val random = Random(99)
+        var now = 1_000_000_000L
+        val cases = listOf(
+            listOf(10_000_000L, 20_000_000L),
+            listOf(30_000_000L, 10_000_000L, 20_000_000L),
+            List(100) { (it + 1) * 1_000_000L },
+            List(101) { (101 - it) * 1_000_000L },
+            List(FrameStats.LOWS_FRAMES) { 16_666_667L },
+            List(FrameStats.LOWS_FRAMES) { random.nextLong(1_000_000L, 120_000_000L) },
+            List(FrameStats.LOWS_FRAMES + 2500) { random.nextLong(2_000_000L, 90_000_000L) },
+        )
+        for (samples in cases) {
+            stats.reset()
+            for (ft in samples) {
+                now += ft
+                stats.add(ft, now)
+            }
+            val sorted = samples.takeLast(FrameStats.LOWS_FRAMES).sorted()
+            fun fps(p: Double) = (1e9 / sorted[(sorted.lastIndex * p).roundToInt()]).toFloat()
+            val lows = stats.lows(now)
+            assertEquals(fps(0.99), lows.low1Fps, 0f)
+            assertEquals(fps(0.999), lows.low01Fps, 0f)
+            assertEquals(fps(0.9999), lows.low001Fps, 0f)
+            assertTrue(stats.lows(now + 10_000_000_000L) === lows)
+
+            val extra = 250_000_000L
+            now += 1_000_000_000L
+            stats.add(extra, now)
+            val updated = stats.lows(now)
+            assertTrue(updated !== lows)
+            val updatedSorted = (samples + extra).takeLast(FrameStats.LOWS_FRAMES).sorted()
+            fun updatedFps(p: Double) = (1e9 / updatedSorted[(updatedSorted.lastIndex * p).roundToInt()]).toFloat()
+            assertEquals(updatedFps(0.99), updated.low1Fps, 0f)
+            assertEquals(updatedFps(0.999), updated.low01Fps, 0f)
+            assertEquals(updatedFps(0.9999), updated.low001Fps, 0f)
+        }
+    }
+
     @Test fun engineNamesFollowMangoHud() {
         assertEquals("DXVK", GameFrameFeed.engineLabel("DXVK"))
         assertEquals("VKD3D", GameFrameFeed.engineLabel("vkd3d"))
         assertEquals("ZINK", GameFrameFeed.engineLabel("mesa zink"))
+        assertEquals("METAL", GameFrameFeed.engineLabel("Machlator"))
         assertEquals("GAMESCOPE", GameFrameFeed.engineLabel("gamescope"))
         assertEquals("GAMESCOPE", GameFrameFeed.engineLabel(""))
         assertEquals("VULKAN", GameFrameFeed.engineLabel("UnityEngine"))

@@ -26,6 +26,7 @@ Library pages are `app:<appId>` for an installed game and `app:<store>:<id>` for
     .droiddeck-store.json      the sidecar (below)
     .droiddeck-launch.bat      only when the game needs arguments or environment (Epic, Amazon)
     .droiddeck-epic-code       one-shot, written right before an Epic launch, read and deleted by the .bat
+    .droiddeck-epic-ovt        Epic ownership token, rewritten with each code for games whose catalog item sets OwnershipToken
 ```
 
 The default root is the app's internal storage - the runtime's tree, `/root/Games/Stores`, no bind
@@ -74,6 +75,14 @@ language's install tags (`EpicInstallTags`) → staging recovery → the delta p
 up to date when it has the manifest size and SHA-1; a file without a manifest hash is always
 rewritten) → space plan → chunk cache preparation → fetch schedule → download and write → the
 installed record (`StoreInstalls.complete`). Resume, update and repair are the same rerun.
+
+When the request names a `fileList`, a run that succeeds also writes the selected files there, one
+path per line, and removes the files the previous run recorded that this build no longer ships. Only
+a recorded path is removed, and only when it is a relative path inside the game folder and a regular
+file; anything else in the folder (saves, mods, the launcher metadata) is never in the list. If a run
+fails or is cancelled during pruning, files already removed stay deleted, but the previous list is
+kept unchanged so the next run can retry idempotently. The first update of an install made before
+the list existed removes nothing.
 
 - **Schedule** (`epic/install/schedule.rs`). The pending files' parts form one timeline. A chunk is
   downloaded at its first use and feeds every later use in the same file directly. If it is used
@@ -180,6 +189,16 @@ An already registered live Steam shortcut is not revoked at each file swap; do n
 in-progress update. The launcher and the finished sidecar are written before the
 art and the Steam registration; a failure writing them fails the download with its message.
 
+An installed Epic game is checked for a newer build by `EpicUpdates`: the Live build version from
+`getManifestApiJson` is compared with the sidecar's `installVersion`, and a difference puts the game
+in `EpicUpdates.available`, which the game page's Update button, the store card and the library
+marker read, like the EA and GOG checks. `StoresState.refresh` starts the check after
+`GogMaintenance.checkInstalled`; a game is re-checked at most every 30 minutes. Update starts the
+rerun through `StoresState.install` with the language the game was installed with, and, while
+signed in, a record in the `updating` state is offered as Update again so the run can be
+finished. When the install completes, the `.egstore` manifest is removed so the Epic client
+fetches the new build's manifest at its next sync.
+
 `StoreGameSidecar.parse` refuses anything whose `exe` or `launcher` would point outside the folder.
 Every store install is a Steam shortcut; an `addToSteam` field in a sidecar from an earlier build is
 read past and ignored.
@@ -216,7 +235,11 @@ game that needs arguments or environment gets `.droiddeck-launch.bat` (`StoreLau
 `.droiddeck-epic-code` when present, deletes it, and passes
 `-AUTH_LOGIN=unused -AUTH_PASSWORD=<code> -AUTH_TYPE=exchangecode` on the game's command line only;
 the variable it read the code into is cleared on that same line, so nothing of it is left in the
-game's environment. A launcher from an earlier build is rewritten before the next Epic launch.
+game's environment. When the game's catalog item sets `OwnershipToken` (usually Denuvo titles),
+`StoreLaunch.epicCode` also fetches the account's ownership token, as the Epic
+client and Legendary do, into `.droiddeck-epic-ovt`, and the signed path adds
+`-epicovt="<that file>"`. Without it these games show "Please use the Epic launcher to start the
+game". A launcher from an earlier build is rewritten before the next Epic launch.
 
 The code is minted for every launch, wherever it starts. The game page calls
 `StoreLaunch.prepare` before they launch; the compat tool (`droiddeck-proton`,
@@ -224,7 +247,8 @@ The code is minted for every launch, wherever it starts. The game page calls
 client's Play button included. It finds the store launcher among Steam's arguments, reads the
 sidecar beside it, and for an Epic game asks the app through `<session>/stores/req` and `resp`
 (`StoreLaunchRequests` → `StoreLaunch.epicCode`), waiting up to 5 s; the app writes the code into
-the game's folder itself. Each attempt logs `epic launch id=… code=yes|no reason=…`, never the code.
+the game's folder itself, then claims the request so the wrapper keeps waiting while it fetches the
+ownership token, which is published by rename so the `.bat` never sees a partial file. Each attempt logs `epic launch id=… code=yes|no ownership=yes|no reason=…`, never the code.
 
 An Epic game's launch choices are the Epic card in its page's Launch tab - "Epic sign-in
 (EOS)" (on) and "Launch offline" (off), stored in the sidecar's `epic` block so both launch paths
@@ -252,13 +276,15 @@ self-extractor stops at "Path not found", so the values it installs are applied 
 `goggame-<id>.info`, and a script's own `setRegistry` entries always win over the built-in table.
 
 The script's `supportData` actions run right after: files and folders from the game folder
-(`{app}`) or its support files (`{supportDir}`, `support/<id>/`) are copied to `{userdocs}` and
-`{localappdata}` in the prefix, and `type: folder` without a source creates the folder. Mods such
-as one-click editions ship their `Plugins.txt` and INI files this way. Paths match without regard
+(`{app}`) or its support files (`{supportDir}`, `support/<id>/`) are copied to `{userdocs}`,
+`{localappdata}` or `{userappdata}` in the prefix, and `type: folder` without a source creates the
+folder. Mods such as one-click editions ship their `Plugins.txt` and INI files this way. The
+`savePath` action's `savePath` folder is created with the same path rules, including the common
+case where a one-click edition names it again as a `supportData` folder. Paths match without regard
 to case, links are copied as links, and a path outside those folders is refused. A file the
-player already has is replaced only when the action says `overwrite`. `.droiddeck-gog-support` in
-the prefix holds the actions' hash, so they run once per script revision and a player's later
-edits stay.
+player already has is replaced only when the action says `overwrite`. `.droiddeck-gog-support` and
+`.droiddeck-gog-save-path` in the prefix hold the actions' hashes, so they run once per script
+revision and a player's later edits stay.
 
 A GOG game's exe comes from its own manifest first: `goggame-<id>.info`'s play task in category
 `game` (`isPrimary` first), or a primary `launcher` task for launcher games, whose `path` stays

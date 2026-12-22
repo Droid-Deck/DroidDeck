@@ -45,6 +45,40 @@ class ElfSeccompPatchTest {
     }
 
     @Test
+    fun terminalRequestsUseTheOnesAndroidAllowsOnAPseudoTerminal() {
+        // glibc 2.43's tcsetattr: TCSETS2 into x0, TCGETS2 into x1, with an unrelated instruction between
+        val data = elfWith(
+            0xd28a8560.toInt(), 0x910123e2.toInt(), 0xf2a80580.toInt(),
+            0xd28a8541.toInt(), 0x93407ea0.toInt(), 0xf2b00581.toInt(),
+            0x528a85a3.toInt(), 0x72a80583.toInt(),
+        )
+        assertEquals(3, ElfSeccompPatch.patch(data))
+        val b = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+        val nop = 0xd503201f.toInt()
+        assertEquals(0xd28a8040.toInt(), b.getInt(0x100)) // mov x0, #0x5402 (TCSETS)
+        assertEquals(nop, b.getInt(0x108))
+        assertEquals(0xd28a8021.toInt(), b.getInt(0x10c)) // mov x1, #0x5401 (TCGETS)
+        assertEquals(nop, b.getInt(0x114))
+        assertEquals(0x528a8083.toInt(), b.getInt(0x118)) // mov w3, #0x5404 (TCSETSF)
+        assertEquals(nop, b.getInt(0x11c))
+        assertEquals(0, ElfSeccompPatch.patch(data))
+    }
+
+    @Test
+    fun aLookalikeConstantIsLeftAlone() {
+        // 0x542a with another high half, and one whose high half goes to another register
+        val data = elfWith(0xd28a8541.toInt(), 0xf2a00021.toInt(), 0xd28a8541.toInt(), 0xf2b00582.toInt())
+        assertEquals(0, ElfSeccompPatch.patch(data))
+    }
+
+    @Test
+    fun aSiteWhoseRegisterIsReadBeforeTheHighHalfIsLeftAlone() {
+        // movz x1, #0x542a; add x2, x1, #1; movk x1, #0x802c, lsl #16; movk x2, #0x402c, lsl #16
+        val data = elfWith(0xd28a8541.toInt(), 0x91000422.toInt(), 0xf2b00581.toInt(), 0xf2a80582.toInt())
+        assertEquals(0, ElfSeccompPatch.patch(data))
+    }
+
+    @Test
     fun otherSystemCallsAreLeftAlone() {
         val svc = 0xd4000001.toInt()
         val data = elfWith(0xd2800ba8.toInt(), svc)

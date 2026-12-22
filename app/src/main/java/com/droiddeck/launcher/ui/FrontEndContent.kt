@@ -251,6 +251,10 @@ private fun Content(
         }
         return
     }
+    if (selected == "frozen") {
+        FrozenTabPage(s, a, modifier.padding(horizontal = padH).padding(top = padV))
+        return
+    }
     if (selected == "downloads") {
         DownloadsPage(s, a, modifier.padding(horizontal = padH).padding(top = padV))
         return
@@ -263,8 +267,20 @@ private fun Content(
         SyncTabPage(s, modifier.padding(horizontal = padH).padding(top = padV))
         return
     }
+    if (selected == "npu") {
+        NpuTabPage(s, a, modifier.padding(horizontal = padH).padding(top = padV))
+        return
+    }
     if (selected == "decky" || selected == "boot-movies") {
         SteamTabPage(selected, a, modifier.padding(horizontal = padH).padding(top = padV))
+        return
+    }
+    if (selected == NEXUS_TAB) {
+        NexusPage(s, modifier.padding(horizontal = padH).padding(top = padV))
+        return
+    }
+    if (selected == COMPANIONS_TAB) {
+        CompanionsPage(modifier.padding(horizontal = padH).padding(top = padV))
         return
     }
     if (selected == "updates") {
@@ -272,7 +288,10 @@ private fun Content(
         return
     }
     if (selected == "steam") {
-        SteamHome(s, a, modifier)
+        Box(modifier) {
+            SteamHome(s, a, Modifier.fillMaxSize())
+            SteamHomePreviewPill(Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(bottom = 20.dp))
+        }
         return
     }
     if (selected == "store") {
@@ -288,7 +307,7 @@ private fun Content(
     }
     if (selected == "games" || selected.startsWith("app:") || selected == "soundtracks" || selected.startsWith("sound:")) {
         Box(modifier) {
-            LibraryPage(s, a, selected, onSelect, Modifier.fillMaxSize())
+            LibraryPage(s, a, selected, onSelect, Modifier.fillMaxSize(), onAndroidAppClick)
             if (selected == "games") LibraryPreviewPill(Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(bottom = 20.dp))
             ManageStoresSheet()
         }
@@ -307,6 +326,10 @@ private fun Content(
     }
     if (selected == "agent") {
         AgentPage(modifier.padding(horizontal = padH).padding(top = padV))
+        return
+    }
+    if (selected == PORTS_TAB) {
+        PortsPage(s, a, modifier.padding(horizontal = padH).padding(top = padV))
         return
     }
     if (selected == "android-apps") {
@@ -532,6 +555,7 @@ private fun UserAppPage(app: UserApps.App, s: FrontEndState, a: FrontEndActions,
             PrimaryButton(stringResource(R.string.user_apps_open, app.name), enabled = !s.busy, main = true) { a.onUserApp(app) }
             BusyChip(s)
             SecondaryButton(stringResource(R.string.user_apps_edit), enabled = UserAppsState.working == null) { editing = true }
+            SecondaryButton(stringResource(R.string.game_shortcut_add)) { a.onUserAppShortcut(app) }
             if (app.updatable) UpdateButton(app, s)
             RemoveAppButton(app, enabled = !s.busy && !s.sessionRunning && UserAppsState.working == null) {
                 UserAppsState.remove(ctx, app); onSelect("desktop")
