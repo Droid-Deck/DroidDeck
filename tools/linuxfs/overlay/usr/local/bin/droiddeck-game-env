@@ -7,6 +7,8 @@ import os
 import platform
 import re
 import runpy
+import shlex
+import shutil
 import signal
 import stat
 import struct
@@ -20,6 +22,7 @@ GAME_PREFIX = "DROIDDECK_GAME_"
 GAME_SPLIT_KEYS = ("TU_DEBUG", "MESA_NO_ERROR", "DROIDDECK_GAME_FRAME_ACQUIRE")
 CHROMIUM_FILES = {"chrome-sandbox", "chrome_100_percent.pak", "v8_context_snapshot.bin"}
 SYNC_KEYS = ("DD_SYNC", "DD_SYNC_FALLBACK", "DD_FSYNC_FIRST", "DD_SYNC_MIN_NOFILE", "PROTON_NO_ESYNC", "PROTON_NO_FSYNC", "PROTON_NO_NTSYNC", "WINEESYNC")
+LOCALE_KEYS = ("LANG", "DROIDDECK_LOCALE")
 SEED_REDISTS = "/usr/local/bin/droiddeck-seed-redists"
 PACK_KEYS = ("WINESERVER", "DD_SYNC_PACK", "WINEESYNC", "PROTON_NO_ESYNC", "PROTON_NO_FSYNC", "DD_SEMPOOL")
 GAME_DEBUG = runpy.run_path(str(Path(__file__).with_name("droiddeck-game-debug")))
@@ -99,28 +102,61 @@ INNO_LOADER_IDS = (b"rDlPtS", b"nS5W7dT\x83\xaa\x1b\x0fj")
 INNO_RESOURCE_LIMIT = 4 << 20
 
 
+def pe_sections(head):
+    pe = int.from_bytes(head[0x3C:0x40], "little")
+    if head[:2] != b"MZ" or head[pe:pe + 4] != b"PE\0\0":
+        return None, []
+    count = int.from_bytes(head[pe + 6:pe + 8], "little")
+    table = pe + 24 + int.from_bytes(head[pe + 20:pe + 22], "little")
+    if len(head) < pe + 24 or len(head) < table + 40 * count:
+        return None, []
+    sections = [(head[entry:entry + 8].rstrip(b"\0"), int.from_bytes(head[entry + 20:entry + 24], "little"),
+                 int.from_bytes(head[entry + 16:entry + 20], "little")) for entry in range(table, table + 40 * count, 40)]
+    return int.from_bytes(head[pe + 4:pe + 6], "little"), sections
+
+
+SECUROM_SECTIONS = {b".cms_d", b".cms_t", b".securom"}
+
+
+def has_securom(path):
+    try:
+        with open(path, "rb") as exe, mmap.mmap(exe.fileno(), 0, access=mmap.ACCESS_READ) as image:
+            return any(name in SECUROM_SECTIONS for name, _, _ in pe_sections(image)[1])
+    except (OSError, ValueError):
+        return False
+
+
 def is_inno_setup(path):
     try:
-        with open(path, "rb") as exe:
-            head = exe.read(4096)
-            if head[:2] != b"MZ":
+        with open(path, "rb") as exe, mmap.mmap(exe.fileno(), 0, access=mmap.ACCESS_READ) as image:
+            if image[:2] != b"MZ":
                 return False
-            if head[0x30:0x34] == b"Inno":
+            if image[0x30:0x34] == b"Inno":
                 return True
-            pe = int.from_bytes(head[0x3C:0x40], "little")
-            if head[pe:pe + 4] != b"PE\0\0" or int.from_bytes(head[pe + 4:pe + 6], "little") != 0x14C:
+            machine, sections = pe_sections(image)
+            if machine != 0x14C:
                 return False
-            count = int.from_bytes(head[pe + 6:pe + 8], "little")
-            table = pe + 24 + int.from_bytes(head[pe + 20:pe + 22], "little")
-            for entry in range(table, table + 40 * count, 40):
-                if head[entry:entry + 8].rstrip(b"\0") == b".rsrc":
-                    exe.seek(int.from_bytes(head[entry + 20:entry + 24], "little"))
-                    size = int.from_bytes(head[entry + 16:entry + 20], "little")
-                    resources = exe.read(min(size, INNO_RESOURCE_LIMIT))
-                    return any(marker in resources for marker in INNO_LOADER_IDS)
-    except OSError:
+            for name, offset, size in sections:
+                if name == b".rsrc":
+                    end = offset + min(size, INNO_RESOURCE_LIMIT)
+                    return any(image.find(marker, offset, end) >= 0 for marker in INNO_LOADER_IDS)
+    except (OSError, ValueError):
         pass
     return False
+
+
+VULKAN_LOADER = b"vulkan-1.dll"
+
+
+def lacks_vulkan_loader(path):
+    try:
+        with open(path, "rb") as exe, mmap.mmap(exe.fileno(), 0, access=mmap.ACCESS_READ) as image:
+            machine, sections = pe_sections(image)
+            if machine is None or not sections:
+                return False
+            return not any(image.find(VULKAN_LOADER, offset, offset + size) >= 0 for _, offset, size in sections if size)
+    except (OSError, ValueError):
+        return False
 
 
 # OpenSSL 1.0.2 to 1.0.2h (fixed in 1.0.2i): the Win64 SHA-1 code for CPUs with SHA extensions restores the stack
@@ -211,24 +247,31 @@ def sha_ni_openssl(exe):
 
 STORE_LAUNCHER = ".droiddeck-launch.bat"
 STORE_SIDECAR = ".droiddeck-store.json"
+EPIC_ARGS = ".droiddeck-epic-args"
 
 
 COMPANION_REPLACED = {}
 
 
-def store_game_exe(exe):
+def store_sidecar(exe):
     exe = COMPANION_REPLACED.get(exe, exe)
     if os.path.basename(exe).lower() != STORE_LAUNCHER:
-        return exe
-    folder = os.path.dirname(exe)
+        return None
     try:
-        with open(os.path.join(folder, STORE_SIDECAR), encoding="utf-8") as source:
+        with open(os.path.join(os.path.dirname(exe), STORE_SIDECAR), encoding="utf-8") as source:
             sidecar = json.load(source)
     except (OSError, ValueError):
-        return exe
-    target = sidecar.get("exe") if isinstance(sidecar, dict) else None
+        return None
+    return sidecar if isinstance(sidecar, dict) else None
+
+
+def store_game_exe(exe):
+    exe = COMPANION_REPLACED.get(exe, exe)
+    sidecar = store_sidecar(exe)
+    target = sidecar.get("exe") if sidecar else None
     if not isinstance(target, str) or not target.strip() or "\0" in target:
         return exe
+    folder = os.path.dirname(exe)
     normalized = target.replace("\\", "/")
     if ":" in normalized or normalized.startswith("/") or ".." in normalized.split("/"):
         return exe
@@ -245,6 +288,39 @@ def store_game_exe(exe):
     except ValueError:
         return exe
     return candidate
+
+
+def split_cmd_args(line):
+    args, token, in_quotes = [], [], False
+    for ch in line:
+        if ch == '"':
+            in_quotes = not in_quotes
+        elif ch.isspace() and not in_quotes:
+            if token:
+                args.append("".join(token))
+                token = []
+        else:
+            token.append(ch)
+    if token:
+        args.append("".join(token))
+    return args
+
+
+def store_game_args(exe):
+    sidecar = store_sidecar(exe)
+    if not sidecar:
+        return []
+    if sidecar.get("store") == "epic":
+        epic_args = os.path.join(os.path.dirname(exe), EPIC_ARGS)
+        if os.path.isfile(epic_args):
+            try:
+                with open(epic_args, encoding="utf-8", errors="replace") as source:
+                    line = source.readline().strip()
+            except OSError:
+                return []
+            return split_cmd_args(line)
+    raw = sidecar.get("args")
+    return [arg for arg in raw if isinstance(arg, str)] if isinstance(raw, list) else []
 
 
 def game_files(exe):
@@ -302,6 +378,7 @@ def xbox_identity(exe):
 class Game:
 
     def __init__(self, exe, args, app_id=""):
+        self.sidecar_args = store_game_args(exe)
         exe = store_game_exe(exe)
         self.exe = exe
         self.args = args
@@ -354,7 +431,7 @@ def bomb_rush_workers(game):
 
 @fix
 def godot_vulkan(game):
-    if is_godot(game) and not game.has_arg("--rendering-driver"):
+    if is_godot(game) and not game.has_arg("--rendering-driver") and not lacks_vulkan_loader(game.exe):
         return {}, ["--rendering-driver", "vulkan"], "Godot: Vulkan renderer"
 
 
@@ -415,15 +492,29 @@ def arkham_city_x87(game):
 
 
 @fix
+def assassins_creed_x87(game):
+    if {"assassinscreed_dx9.exe", "assassinscreed_dx10.exe"} & game.files:
+        return {"FEX_X87REDUCEDPRECISION": "0"}, [], "Assassin's Creed: FEX with full x87 precision (reduced precision doubles stick input and breaks head and cloth animation)"
+
+
+@fix
 def playstation_pc_sdk_x87(game):
     if PSPC_SDK_FILES & (game.files | unreal_binary_files(game.exe)):
         return {"FEX_X87REDUCEDPRECISION": "0"}, [], "PlayStation PC SDK: FEX with full x87 precision"
 
 
 @fix
-def split_second_x87_fip(game):
-    if game.app_id == "297860" or game.stem == "splitsecond":
-        return {"FEX_JITFEATURES": "enablex87fip"}, [], "Split/Second: FEX x87 FIP emulation on (its SecuROM stops with error 8016 without it)"
+def arkham_origins_d3d9(game):
+    if (game.app_id == "209000" or game.stem == "batmanorigins") and not any(
+        re.fullmatch(r"[-/]?d3d(?:9|10|11)", a, re.IGNORECASE) for a in (*game.args, *game.sidecar_args)
+    ):
+        return {}, ["-d3d9"], "Batman: Arkham Origins: DirectX 9 renderer (D3D11 requests an R32G32B32_FLOAT texture unsupported by the driver)"
+
+
+@fix
+def securom_x87_fip(game):
+    if has_securom(game.exe):
+        return {"FEX_JITFEATURES": "enablex87fip"}, [], "SecuROM: FEX x87 FIP emulation on (its integrity check stops with error 8016 without it)"
 
 
 @fix
@@ -474,6 +565,16 @@ def little_nightmares_threads(game):
 
 
 @fix
+def detroit_become_human_vk_vendor(game):
+    if game.app_id == "1222140" or game.stem == "detroitbecomehuman":
+        return (
+            {"force_vk_vendor": "0x1002"},
+            [],
+            "Detroit: Become Human: spoof AMD Vulkan vendor ID (skips the unsupported GPU warning dialog on non-desktop GPUs)",
+        )
+
+
+@fix
 def redacted_spoof_steaminput_vidpid(game):
     if game.app_id != "2229940" and (
         game.stem == "redacted-win64-shipping"
@@ -484,6 +585,55 @@ def redacted_spoof_steaminput_vidpid(game):
             [],
             "[REDACTED]: spoof Steam Input controller VID/PID (non-Steam builds call uninitialized SteamInput on VID 28DE)",
         )
+
+
+def dot_local_dll_dir(exe):
+    if not exe or not exe.startswith("/") or "\0" in exe or ";" in exe:
+        return None
+    base = os.path.basename(exe)
+    if not base.lower().endswith(".exe"):
+        return None
+    target = base.lower() + ".local"
+    local_dir = exe + ".local"
+    if not os.path.isdir(local_dir):
+        local_dir = None
+        try:
+            with os.scandir(os.path.dirname(exe)) as entries:
+                for entry in entries:
+                    if entry.name.lower() == target and entry.is_dir():
+                        local_dir = entry.path
+                        break
+        except OSError:
+            return None
+    if not local_dir or "\0" in local_dir or ";" in local_dir:
+        return None
+    try:
+        with os.scandir(local_dir) as entries:
+            if not any(entry.name.lower().endswith(".dll") and entry.is_file() for entry in entries):
+                return None
+    except OSError:
+        return None
+    resolved = os.path.realpath(local_dir)
+    if not resolved or not resolved.startswith("/") or "\0" in resolved or ";" in resolved:
+        return None
+    return "Z:" + resolved.replace("/", "\\")
+
+
+def merge_winepath(existing, addition):
+    if not existing:
+        return addition
+    if not addition:
+        return existing
+    seen = {part.strip().lower() for part in existing.split(";") if part.strip()}
+    extra = [part for part in addition.split(";") if part.strip() and part.strip().lower() not in seen]
+    return existing + ";" + ";".join(extra) if extra else existing
+
+
+@fix
+def dot_local_dll_redirection(game):
+    local = dot_local_dll_dir(game.exe)
+    if local:
+        return {"WINEPATH": local}, [], "Dot-local DLL redirection: added %s.local to WINEPATH" % os.path.basename(game.exe)
 
 
 def names_module(overrides, names):
@@ -527,6 +677,27 @@ def nvapi_off(env):
     return "NVAPI and nvcuda off (no NVIDIA driver; Proton cannot read /proc/modules to see that)"
 
 
+def slay_the_spire_2_launch(command, app_id):
+    if (app_id != "2868840" or len(command) < 3 or command[1] != "waitforexitandrun"
+            or os.path.basename(command[2].replace("\\", "/")).lower() != "slaythespire2.exe"):
+        return command
+    # Work around the Windows game's Godot accessibility initialization crash.
+    # Edit only engine arguments, not game/mod arguments after Godot's separator.
+    args = command[3:]
+    end = next((i for i, arg in enumerate(args) if arg in ("--", "++")), len(args))
+    engine = []
+    i = 0
+    while i < end:
+        arg = args[i]
+        i += 1
+        if arg == "--accessibility":
+            if i < end and not args[i].startswith("-"):
+                i += 1
+        elif not arg.startswith("--accessibility="):
+            engine.append(arg)
+    return command[:3] + engine + ["--accessibility", "disabled"] + args[end:]
+
+
 def skip_red_launcher(command):
     if len(command) > 2 and os.path.basename(command[2]).lower() == "redprelauncher.exe":
         game = os.path.join(os.path.dirname(command[2]), "bin", "x64", "Cyberpunk2077.exe")
@@ -566,7 +737,8 @@ def companion_launch(command, app_id, home=None):
     args = [arg for arg in entry.get("args", []) if isinstance(arg, str) and arg]
     env = {key: value for key, value in entry.get("env", {}).items() if isinstance(key, str) and isinstance(value, str)}
     if args:
-        print("droiddeck-game-env: %s adds %s" % (name, " ".join(args)), file=sys.stderr)
+        # The arguments can carry the package's link secret, and this log is shared.
+        print("droiddeck-game-env: %s adds %d argument(s)" % (name, len(args)), file=sys.stderr)
     return command + args, env
 
 
@@ -743,28 +915,77 @@ def project_zomboid_jvm(command):
         print("droiddeck-game-env: Project Zomboid JVM settings left as is (%s)" % error, file=sys.stderr)
 
 
+EAC_BOOTSTRAPPER = re.compile(r"start_protected_game(?:_?x64|_?64)?\.exe", re.IGNORECASE)
+EAC_MARKS = tuple(text.encode(encoding) for text in ("EasyAntiCheat", "Easy Anti-Cheat")
+                  for encoding in ("ascii", "utf-16-le"))
+EAC_BOOTSTRAPPER_LIMIT = 32 << 20
+
+
+def child_ignoring_case(folder, name):
+    exact = os.path.join(folder, name)
+    if os.path.lexists(exact):
+        return exact
+    wanted = name.lower()
+    try:
+        with os.scandir(folder) as entries:
+            return next((entry.path for entry in entries if entry.name.lower() == wanted), None)
+    except OSError:
+        return None
+
+
+def path_ignoring_case(folder, relative):
+    path = folder
+    for part in relative.split(os.sep):
+        path = child_ignoring_case(path, part)
+        if path is None:
+            return None
+    return path
+
+
+def is_eac_bootstrapper(path):
+    if EAC_BOOTSTRAPPER.fullmatch(os.path.basename(path)):
+        return True
+    try:
+        if os.path.getsize(path) > EAC_BOOTSTRAPPER_LIMIT:
+            return False
+        with open(path, "rb") as source:
+            data = source.read()
+    except OSError:
+        return False
+    return any(mark in data for mark in EAC_MARKS)
+
+
 def offline_without_anticheat(command, env):
     if (env.get("DROIDDECK_ANTICHEAT_OFFLINE") != "1" or len(command) <= 2
             or command[1] != "waitforexitandrun"
-            or not re.fullmatch(r"start_protected_game(?:_?x64|_?64)?\.exe",
-                                os.path.basename(command[2]), re.IGNORECASE)):
+            or not command[2].lower().endswith(".exe")):
         return command
     folder = os.path.dirname(command[2])
+    settings = path_ignoring_case(folder, os.path.join("EasyAntiCheat", "settings.json"))
+    if settings is None:
+        return command
     try:
-        with open(os.path.join(folder, "EasyAntiCheat", "settings.json"), encoding="utf-8-sig") as source:
+        with open(settings, encoding="utf-8-sig") as source:
             executable = json.load(source).get("executable")
     except (OSError, ValueError, AttributeError):
         return command
     if not isinstance(executable, str) or not executable:
         return command
     relative = os.path.normpath(executable.replace("\\", "/"))
-    game = os.path.join(folder, relative)
-    if os.path.isabs(relative) or relative.startswith("..") or not os.path.isfile(game):
+    if os.path.isabs(relative) or relative.startswith(".."):
+        return command
+    game = path_ignoring_case(folder, relative)
+    if game is None or not os.path.isfile(game):
         return command
     root = os.path.realpath(folder)
     if os.path.commonpath((root, os.path.realpath(game))) != root:
         return command
-    if os.path.normcase(os.path.abspath(game)) == os.path.normcase(os.path.abspath(command[2])):
+    try:
+        if os.path.samefile(game, command[2]):
+            return command
+    except OSError:
+        return command
+    if not is_eac_bootstrapper(command[2]):
         return command
     print("droiddeck-game-env: started without Easy Anti-Cheat (offline only)", file=sys.stderr)
     return command[:2] + [game] + command[3:]
@@ -779,6 +1000,8 @@ def engine_fixes(exe, args, app_id=""):
             for name, value in found[0].items():
                 if name == "WINEDLLOVERRIDES" and env.get(name):
                     value = env[name] + ";" + value
+                elif name == "WINEPATH" and env.get(name):
+                    value = merge_winepath(env[name], value)
                 env[name] = value
             extra += found[1]
             notes.append(found[2])
@@ -815,12 +1038,13 @@ def death_stranding_allocator(app_id, exe):
     return True
 
 
-def win_components(compat, app_id, proton=None, env=None):
+def win_components(compat, app_id, proton=None, env=None, program=None):
     if not compat:
         return ""
     try:
         module = runpy.run_path(str(Path(__file__).resolve().parent / "droiddeck-wincomponents"))
-        names, notes = module["apply"](compat.rstrip("/"), app_id, proton=proton, env=env or os.environ)
+        names, notes = module["apply"](compat.rstrip("/"), app_id, proton=proton, env=env or os.environ,
+                                         program=store_game_exe(program) if program else None)
         for note in notes:
             print("droiddeck-game-env: " + note, file=sys.stderr)
         return module["overrides_value"](names)
@@ -958,6 +1182,22 @@ def proton_cpu_limit(command, env):
     return int(value) if value.isdigit() else value
 
 
+def windows_cores(env, command, cores, online):
+    picked = bool(env.get("DROIDDECK_GAME_CORES", "").strip() or env.get("DD_GAME_CPUS", "").strip())
+    fastest = env.get("DROIDDECK_FASTEST_CORES", "").strip() != "0" and game_id(env) is not None
+    if not (picked or fastest):
+        return None
+    picked = picked and not set(cores) >= online
+    if fastest:
+        limit = None if picked else proton_cpu_limit(command, env)
+        if isinstance(limit, str):
+            return None
+        cores = fastest_first(cores)[:limit or None]
+    elif set(cores) >= online:
+        return None
+    return None if cores == sorted(online) else cores
+
+
 def cpu_topology(env, command=()):
     if "PROTON_CPU_TOPOLOGY" in env:
         return
@@ -965,27 +1205,23 @@ def cpu_topology(env, command=()):
         if env["WINE_CPU_TOPOLOGY"]:
             env["PROTON_CPU_TOPOLOGY"] = env["WINE_CPU_TOPOLOGY"]
         return
-    picked = bool(env.get("DROIDDECK_GAME_CORES", "").strip() or env.get("DD_GAME_CPUS", "").strip())
-    fastest = env.get("DROIDDECK_FASTEST_CORES", "").strip() != "0" and game_id(env) is not None
-    if not (picked or fastest):
-        return
     online = online_cores()
     try:
-        cores = sorted(allowed_cores() & online)
+        allowed = allowed_cores() & online
     except OSError:
         return
-    if not cores or cores[-1] >= len(online):
+    if not allowed or max(allowed) >= len(online):
         return
-    picked = picked and not set(cores) >= online
-    if fastest:
-        limit = None if picked else proton_cpu_limit(command, env)
-        if isinstance(limit, str):
+    cores = windows_cores(env, command, sorted(allowed), online)
+    if cores is None:
+        if proton_cpu_limit(command, env) is not None:
             return
-        cores = fastest_first(cores)[:limit or None]
-    elif set(cores) >= online:
-        return
-    if cores == sorted(online):
-        return
+        try:
+            if set(os.sched_getaffinity(0)) >= allowed:
+                return
+        except OSError:
+            return
+        cores = sorted(allowed)
     env["WINE_CPU_TOPOLOGY"] = env["PROTON_CPU_TOPOLOGY"] = "%d:%s" % (len(cores), ",".join(map(str, cores)))
     print("droiddeck-game-env: Windows sees %d cores (%s)" % (len(cores), env["WINE_CPU_TOPOLOGY"]), file=sys.stderr)
 
@@ -1013,6 +1249,18 @@ def apply_config(env, config, app_id, fixes=None):
     for name, value in (fixes or {}).items():
         if name == "WINEDLLOVERRIDES" and entries.get(name, env.get(name)):
             value = entries.get(name, env.get(name)) + ";" + value
+        elif name == "WINEPATH":
+            if name in entries and not isinstance(entries[name], str):
+                continue
+            own = entries.get(name, env.get(name))
+            if isinstance(own, str) and own:
+                combined = merge_winepath(own, value)
+                if len(combined) > 8192:
+                    print("droiddeck-game-env: WINEPATH too long to add DroidDeck's paths; using the shared value only", file=sys.stderr)
+                    if name not in entries:
+                        continue
+                    combined = own
+                value = combined
         entries[name] = value
     game = split_game_gpu(config.get("games", {}).get(app_id, {}))
     fix = (fixes or {}).get("WINEDLLOVERRIDES")
@@ -1023,6 +1271,14 @@ def apply_config(env, config, app_id, fixes=None):
             print("droiddeck-game-env: game WINEDLLOVERRIDES too long to add DroidDeck's overrides; using the game value only", file=sys.stderr)
             combined = own
         game = dict(game, WINEDLLOVERRIDES=combined)
+    fix_path = (fixes or {}).get("WINEPATH")
+    if fix_path and isinstance(game.get("WINEPATH"), str):
+        own = game["WINEPATH"]
+        combined = merge_winepath(own, fix_path) if own else fix_path
+        if len(combined) > 8192:
+            print("droiddeck-game-env: game WINEPATH too long to add DroidDeck's paths; using the game value only", file=sys.stderr)
+            combined = own
+        game = dict(game, WINEPATH=combined)
     entries.update(game)
     for name, value in entries.items():
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
@@ -1137,6 +1393,55 @@ def without_pack(chosen_env, env):
         else:
             result.pop(name, None)
     return result
+
+
+def locale_present(name, root=Path("/usr/lib/locale")):
+    base, _, encoding = name.partition(".")
+    encoding = encoding.lower().replace("utf-8", "utf8")
+    if (root / (base + ("." + encoding if encoding else "")) / "LC_CTYPE").is_file():
+        return True
+    if not (root / "locale-archive").is_file():
+        return False
+    wanted = base + ("." + encoding if encoding else "")
+    try:
+        listed = subprocess.run(["locale", "-a"], capture_output=True, text=True, timeout=10).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return wanted in listed
+
+
+def configured_lang(config, app_id):
+    try:
+        return "LANG" in (config.get("games", {}).get(str(app_id)) or {})
+    except AttributeError:
+        return False
+
+
+def locale_language(name):
+    full = name.split(".", 1)[0].split("@", 1)[0]
+    short = full.split("_", 1)[0]
+    if short == "en":
+        return full
+    if full == "zh_HK":
+        return "zh_HK:zh_TW:zh"
+    return "%s:%s" % (full, short)
+
+
+def game_locale(env, configured=False, fallback=None):
+    name = env.get("LANG", "") if configured else env.get("DROIDDECK_LOCALE") or ""
+    if not name or name in ("C", "POSIX", "C.UTF-8"):
+        return env
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_-]+)?(?:@[A-Za-z0-9_-]+)?", name):
+        print("droiddeck-game-env: locale %s ignored" % name, file=sys.stderr)
+        return env
+    if not locale_present(name):
+        if configured:
+            print("droiddeck-game-env: the runtime has no %s; the game's LANG stays" % name, file=sys.stderr)
+            return env
+        print("droiddeck-game-env: the runtime has no %s; the session language stays" % name, file=sys.stderr)
+        return dict(env, **fallback) if fallback else env
+    print("droiddeck-game-env: locale %s" % name, file=sys.stderr)
+    return dict(env, LANG=name, LANGUAGE=locale_language(name))
 
 
 SSBS_LIB = "/usr/local/lib/libssbs.so"
@@ -1349,6 +1654,7 @@ def directaudio_settings(env):
 # game's DLSS / FidelityFX / FSR 2/3 / XeSS DLLs and hand each frame to VK_LAYER_DROIDDECK_upscale. The app keeps
 # the game's choice in DROIDDECK_UPSCALE_MODE (fsr, dlss, native) and DROIDDECK_UPSCALE_ENGINE/_SHARPNESS/_NPU_SYNC.
 UPSCALE_ROOT = "/usr/local/lib/droiddeck-upscale"
+DIRECTAUDIO_ROOT = "/usr/local/lib/directaudio"
 UPSCALE_RUN = "/run/droiddeck-hud/upscale"
 UPSCALE_MODES = ("fsr", "dlss", "native")
 UPSCALE_ENGINES = ("fsr4_1_lite_gpu", "fsr4_1_full_gpu", "xess3_gpu", "fsr3_gpu", "sgsr2_gpu", "fsr4_1_full_npu",
@@ -1412,21 +1718,17 @@ def upscale_link(source, target, hard_link=True):
     equal."""
     if upscale_same_file(source, target):
         return
-    staged = target + ".droiddeck-tmp"
-    if os.path.lexists(staged):
-        os.unlink(staged)
-    try:
-        if not hard_link:
-            raise OSError("copy wanted")
-        os.link(source, staged)
-    except OSError:
-        with open(source, "rb") as src, open(staged, "wb") as dst:
-            while True:
-                chunk = src.read(1 << 20)
-                if not chunk:
-                    break
-                dst.write(chunk)
-    os.replace(staged, target)
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(target)) as folder:
+      staged = os.path.join(folder, os.path.basename(target))
+      if hard_link:
+        try:
+          os.link(source, staged)
+        except OSError:
+          hard_link = False
+      if not hard_link:
+        with open(source, "rb") as src, open(staged, "xb") as dst:
+          shutil.copyfileobj(src, dst, 1 << 20)
+      os.replace(staged, target)
 
 
 # DLSS games load nvapi64.dll and NGX's core from system32 only (NGXCore FullPath is C:\windows\system32), which
@@ -1507,6 +1809,9 @@ def upscale_xess(prefix, data):
         return "XeSS runtime not downloaded"
     upscale_link(source, os.path.join(prefix, "pfx", "drive_c", "windows", "system32", UPSCALE_XESS))
     return None
+
+
+UPSCALE_RENDER_SCALES = {"quality": "1.5", "balanced": "1.7", "performance": "2.0", "ultra": "3.0"}
 
 
 def upscale_control(engine, sharpness, npu_sync, run=None):
@@ -1682,8 +1987,13 @@ def upscale_settings(env, prefix, exe=None, app_id=None):
     result["DROIDDECK_UPSCALE_BACKEND"] = engine
     result["DROIDDECK_UPSCALE_ENGINE"] = engine
     result["DROIDDECK_UPSCALE_SHARPNESS"] = "%.2f" % (sharpness / 100.0)
-    result["DROIDDECK_UPSCALE_NPU_SYNC"] = "sync" if env.get("DROIDDECK_UPSCALE_NPU_SYNC") == "1" else "async"
+    # NPU sync is gone (only ever slower; Winlator-NeuralScale v6 dropped it too): a stored "1" is ignored.
+    result["DROIDDECK_UPSCALE_NPU_SYNC"] = "async"
     result["DROIDDECK_UPSCALE_PRESET"] = "auto"
+    # Render size (GameUpscaler.RenderSize): the ratio the bridges answer every quality query with.
+    render = UPSCALE_RENDER_SCALES.get((env.get("DROIDDECK_UPSCALE_RENDER") or "").strip().lower())
+    if render:
+        result["DROIDDECK_UPSCALE_RENDER_SCALE"] = render
     result["DROIDDECK_UPSCALE_POWER"] = env.get("DROIDDECK_UPSCALE_POWER") or "balanced"
     result["DROIDDECK_UPSCALE_CTRL_FILE"] = UPSCALE_RUN + "/ctrl"
     result["DROIDDECK_UPSCALE_STATUS_FILE"] = UPSCALE_RUN + "/status"
@@ -1747,7 +2057,7 @@ def upscale_settings(env, prefix, exe=None, app_id=None):
             notes.append("XeSS: %s; the layer falls back to FSR" % problem)
     upscale_scan_record(app_id, files, True, xess=xess_placed)
     try:
-        upscale_control(engine, sharpness, env.get("DROIDDECK_UPSCALE_NPU_SYNC") == "1")
+        upscale_control(engine, sharpness, False)
     except OSError as error:
         notes.append("upscaler control file not written (%s)" % error)
     notes.append("in-game upscaler: mode %s, engine %s, sharpness %d%%" % (mode, engine, sharpness))
@@ -1795,6 +2105,15 @@ WINE_DLL_DIRS = ("/lib/wine/i386-windows", "/lib/wine/x86_64-windows", "/lib/win
                  "/lib/wine/fakedlls", "/lib64/wine", "/lib64/wine/fakedlls", "/lib64/wine/x86_64-windows")
 
 
+WINE_LIBRARY_SUFFIXES = (".acm", ".ax", ".dll", ".drv", ".ocx")
+PREFIX_SYSTEM_DIRS = ("system32", "syswow64")
+# DroidDeck-Bionic's launch.sh puts these in the prefix, and no Proton ships them.
+CONTROLLER_DLLS = ("xinput1_1.dll", "xinput1_2.dll", "xinput1_3.dll", "xinput1_4.dll", "xinput9_1_0.dll",
+                   "xinputuap.dll", "dinput.dll", "dinput8.dll")
+CONTROLLER_WINE_COPIES = "dd-directcontroller-wine-"
+D7VK_WINE_DDRAW = "syswow64/ddraw_.dll"
+
+
 FOREIGN_SUFFIX = ".foreign-arch"
 WINE_SD = "user.wine.sd"
 SHARED_DATA = "pfx/drive_c/ProgramData"
@@ -1803,16 +2122,12 @@ PE = runpy.run_path(str(Path(__file__).resolve().parent / "droiddeck-wine-pe"))
 pe_machine = PE["pe_machine"]
 
 
-def prefix_system_dlls(prefix, proton, env=None):
+def prefix_system_dlls(prefix, proton, env=None, *, backups_only=False):
     dist = Path(proton).parent / "files/lib/wine"
     windows = Path(prefix) / "pfx/drive_c/windows"
     machines_by_folder = PE["proton_pe_machines"](proton, env or {})
     for folder, (libdir, machines) in (machines_by_folder or {}).items():
         builtins = dist / libdir
-        try:
-            builtin_names = {name.lower(): name for name in os.listdir(builtins)}
-        except OSError:
-            continue
         try:
             names = sorted(os.listdir(windows / folder))
         except OSError:
@@ -1831,6 +2146,14 @@ def prefix_system_dlls(prefix, proton, env=None):
             else:
                 continue
             backups.setdefault(stem, []).append((serial, windows / folder / entry))
+        if backups_only:
+          names = [name for name in names if name in backups]
+          if not names:
+            continue
+        try:
+            builtin_names = {name.lower(): name for name in os.listdir(builtins)}
+        except OSError:
+            continue
         for copies in backups.values():
             copies.sort()
         for name in names:
@@ -1846,7 +2169,7 @@ def newest_foreign_backup(backups):
 
 def restore_compatible_system_dlls(prefix, proton, env=None):
     restored = []
-    for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env):
+    for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env, backups_only=True):
         if not path.is_symlink() or not path.is_file():
             continue
         try:
@@ -1868,33 +2191,309 @@ def restore_compatible_system_dlls(prefix, proton, env=None):
     return restored
 
 
+def relative_link_to(path, source):
+    try:
+        target = os.readlink(path)
+        if target.startswith("/"):
+            return False
+        # The kernel follows a relative link from a mounted library's real folder, so one that dangles here
+        # is judged by its target as written.
+        written = path if path.exists() else os.path.normpath(os.path.join(path.parent, target))
+        return os.path.samefile(written, source)
+    except OSError:
+        return False
+
+
+def zeroed_fex_copy(path, source, machines):
+  if path.name.lower() not in ("libarm64ecfex.dll", "libwow64fex.dll") or source.parent.name != "aarch64-windows":
+    return False
+  if not PE["machine_compatible"](source, machines) or not path.stat().st_size:
+    return False
+  with path.open("rb") as binary:
+    return all(not chunk.strip(b"\0") for chunk in iter(lambda: binary.read(1 << 16), b""))
+
+
 def repair_foreign_system_dlls(prefix, proton, env=None):
     repaired = []
     for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env):
-        if path.is_symlink() or not path.is_file():
-            continue
-        machine = pe_machine(path)
-        if machine is None or PE["machine_compatible"](path, machines, machine, builtins):
+        if path.is_symlink():
+            if not relative_link_to(path, source):
+                continue
+            reason = "relative link"
+        elif path.is_file():
+            machine = pe_machine(path)
+            if machine is None:
+              try:
+                if not zeroed_fex_copy(path, source, machines):
+                  continue
+                # Wine can write through a link into the shared Proton installation.
+                upscale_link(str(source), str(path), hard_link=False)
+                repaired.append(f"{folder}/{name} (zero-filled)")
+              except OSError as error:
+                print(f"droiddeck-game-env: could not repair {folder}/{name}: {error}", file=sys.stderr)
+              continue
+            if PE["machine_compatible"](path, machines, machine, builtins):
+                continue
+            reason = "machine 0x%x" % machine
+        else:
             continue
         link = path.parent / (name + ".dd-new")
         backup = path.parent / (name + FOREIGN_SUFFIX)
         if backups:
             backup = path.parent / (name + FOREIGN_SUFFIX + ".%d" % (backups[-1][0] + 1))
+        backing_up = False
         try:
-            os.symlink(os.path.relpath(source, path.parent), link)
-            os.replace(path, backup)
-            try:
-                os.replace(link, path)
-            except OSError:
-                if not os.path.lexists(path) and os.path.lexists(backup):
-                    os.replace(backup, path)
-                raise
+            if os.path.lexists(link):
+                link.unlink()
+            # Wine under FEX opens files through raw syscalls, which resolve a relative link from a mounted
+            # library's real folder at another depth; the native guest hook stores an absolute target as its real path.
+            os.symlink(os.path.abspath(source), link)
+            if not path.is_symlink():
+                # A copy, so the DLL's name never goes missing if the launch stops before the swap; created
+                # exclusively, so a repair only ever removes a backup it made.
+                private = lambda name, flags: os.open(name, flags, 0o600)
+                with open(path, "rb") as original, open(backup, "xb", opener=private) as copy:
+                    backing_up = True
+                    shutil.copyfileobj(original, copy)
+                shutil.copystat(path, backup)
+            os.replace(link, path)
         except OSError:
             if link.is_symlink():
                 link.unlink()
+            if backing_up and os.path.lexists(backup):
+                backup.unlink()
             continue
-        repaired.append("%s/%s (machine 0x%x)" % (folder, name, machine))
+        repaired.append("%s/%s (%s)" % (folder, name, reason))
     return repaired
+
+
+def is_wine_builtin(path):
+    return is_wine_dll_link(path) or PE["wine_builtin_image"](path)
+
+
+def listed_names(folder):
+    try:
+        return {name.lower() for name in os.listdir(folder)}
+    except OSError:
+        return set()
+
+
+def droiddeck_library_roots():
+    return [Path(UPSCALE_ROOT) / "bridges", *sorted(Path(DIRECTAUDIO_ROOT).glob("*/lib/wine"))]
+
+
+def proton_library_names(proton, env=None):
+    files = Path(proton).parent / "files"
+    prefixes = [pfx / "drive_c/windows" for pfx in sorted((files / "share").glob("default_pfx*"))]
+    if not any((windows / "system32/kernel32.dll").is_file() for windows in prefixes):
+        return None
+    names = set()
+    for windows in prefixes:
+        for folder in PREFIX_SYSTEM_DIRS:
+            names |= listed_names(windows / folder)
+    roots = [files / "lib/wine", *droiddeck_library_roots()]
+    roots.extend(Path(entry) for entry in (env or {}).get("WINEDLLPATH", "").split(":") if entry)
+    for root in roots:
+        for folder in (root, *sorted(root.glob("*-windows"))):
+            for name in listed_names(folder):
+                names.add(name[:-2] if name.endswith("16") else name)
+    return names
+
+
+def has_controller_dlls(folder):
+    for name in CONTROLLER_DLLS:
+        path = folder / name
+        try:
+            if not path.is_symlink() and b"dd-directcontroller" in path.read_bytes():
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def remove_other_wine_builtins(prefix, proton, env=None):
+    names = proton_library_names(proton, env)
+    if names is None:
+        return []
+    windows = Path(prefix) / "pfx/drive_c/windows"
+    removed = []
+    for folder in PREFIX_SYSTEM_DIRS:
+        try:
+            entries = sorted(os.listdir(windows / folder))
+        except OSError:
+            continue
+        controller = has_controller_dlls(windows / folder)
+        for name in entries:
+            path = windows / folder / name
+            lower = name.lower()
+            if not lower.endswith(WINE_LIBRARY_SUFFIXES) or lower in names or not is_wine_builtin(path):
+                continue
+            if "%s/%s" % (folder, lower) == D7VK_WINE_DDRAW or controller and lower.startswith(CONTROLLER_WINE_COPIES):
+                continue
+            try:
+                os.unlink(path)
+            except OSError:
+                continue
+            removed.append("%s/%s" % (folder, name))
+    return removed
+
+
+def prefix_lock(prefix):
+    try:
+        lock = os.open(Path(prefix) / "pfx", os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    except OSError:
+        pass
+    return lock
+
+
+STEAM_STUB_MARKERS = ("steamclient.dll", "steamclient64.dll", "steam.exe")
+STEAM_REG_SECTIONS = frozenset({
+    r"software\\valve\\steam",
+    r"software\\valve\\steam\\activeprocess",
+    r"software\\wow6432node\\valve\\steam",
+    r"software\\wow6432node\\valve\\steam\\activeprocess",
+})
+STEAM_REG_VALUES = frozenset({
+    "steamexe", "steampath", "steamclientdll", "steamclientdll64", "installpath",
+})
+STEAM_REG_PATH_RE = re.compile(
+    r'(C:(?:\\\\|/))Program Files((?:\\\\|/)Steam(?:\\\\|/|\\"|"))',
+    re.IGNORECASE,
+)
+
+
+def _dir_has_any_ci(folder, names):
+    if not folder.is_dir():
+        return False
+    wanted = {n.lower() for n in names}
+    try:
+        return any(entry.name.lower() in wanted and entry.is_file() for entry in folder.iterdir())
+    except OSError:
+        return False
+
+
+def _wineserver_running(pfx, env=None):
+    try:
+        st = os.stat(pfx)
+    except OSError:
+        return False
+    source = env if env is not None else os.environ
+    base = source.get("DD_WINE_SERVER_BASE") or "/tmp/.wine-%d" % os.getuid()
+    return (Path(base) / ("server-%x-%x" % (st.st_dev, st.st_ino)) / "socket").exists()
+
+
+def heal_steam_registry(prefix_path, env=None):
+    """Point Valve\\Steam registry paths at Program Files (x86)\\Steam when Proton's stub lives there
+    and C:\\Program Files\\Steam does not exist."""
+    pfx = Path(prefix_path) / "pfx"
+    if not pfx.is_dir():
+        return 0
+    if not _dir_has_any_ci(pfx / "drive_c/Program Files (x86)/Steam", STEAM_STUB_MARKERS):
+        return 0
+    if (pfx / "drive_c/Program Files/Steam").exists():
+        return 0
+    if _wineserver_running(pfx, env):
+        return 0
+    fixed = 0
+    for name in ("system.reg", "user.reg"):
+        reg = pfx / name
+        if not reg.is_file():
+            continue
+        try:
+            lines = reg.read_text(encoding="utf-8", errors="surrogateescape").splitlines(keepends=True)
+        except OSError:
+            continue
+        section = ""
+        changed = 0
+        out = []
+        for line in lines:
+            if line.startswith("["):
+                end = line.find("]")
+                section = line[1:end].lower() if end > 1 else ""
+                out.append(line)
+                continue
+            if section in STEAM_REG_SECTIONS and line.startswith('"'):
+                eq = line.find('"=')
+                if eq > 1 and line[1:eq].lower() in STEAM_REG_VALUES:
+                    replaced, count = STEAM_REG_PATH_RE.subn(
+                        lambda m: m.group(1) + "Program Files (x86)" + m.group(2),
+                        line[eq + 2:],
+                    )
+                    if count:
+                        line = line[:eq + 2] + replaced
+                        changed += count
+            out.append(line)
+        if changed:
+            tmp = None
+            try:
+                fd, tmp_name = tempfile.mkstemp(dir=reg.parent, prefix=reg.name + ".", suffix=".dd-new")
+                tmp = Path(tmp_name)
+                try:
+                    handle = os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape")
+                except BaseException:
+                    os.close(fd)
+                    raise
+                with handle:
+                    handle.write("".join(out))
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                try:
+                    shutil.copymode(reg, tmp)
+                except OSError:
+                    pass
+                os.replace(tmp, reg)
+                fixed += changed
+            except OSError:
+                if tmp is not None:
+                    try:
+                        tmp.unlink()
+                    except OSError:
+                        pass
+    return fixed
+
+
+def heal_prefix(prefix_path, proton, env):
+    lock = prefix_lock(prefix_path)
+    steam_reg_fixed = 0
+    try:
+        try:
+            restored = restore_compatible_system_dlls(prefix_path, proton, env)
+            fixed = repair_foreign_system_dlls(prefix_path, proton, env)
+            steam_reg_fixed = heal_steam_registry(prefix_path, env)
+        except OSError as error:
+            restored = fixed = []
+            print("droiddeck-game-env: prefix system DLL check skipped (%s)" % error, file=sys.stderr)
+        try:
+            stale = remove_other_wine_builtins(prefix_path, proton, env)
+        except OSError as error:
+            stale = []
+            print("droiddeck-game-env: prefix Wine library check skipped (%s)" % error, file=sys.stderr)
+    finally:
+        if lock is not None:
+            os.close(lock)
+    try:
+        unlocked, cleared = heal_shared_data(prefix_path)
+    except OSError as error:
+        unlocked = cleared = []
+        print("droiddeck-game-env: ProgramData owner check skipped (%s)" % error, file=sys.stderr)
+    if cleared:
+        print("droiddeck-game-env: cleared %d stale Windows owners in ProgramData; unlocked: %s"
+              % (len(cleared), ", ".join(unlocked) or "none"), file=sys.stderr)
+    if restored:
+        print("droiddeck-game-env: restored system DLLs this Proton's own programs do not load: %s" % ", ".join(restored),
+              file=sys.stderr)
+    if fixed:
+        print("droiddeck-game-env: repaired system DLLs from Proton:", ", ".join(fixed), file=sys.stderr)
+    if stale:
+        print("droiddeck-game-env: removed Wine libraries another Proton left that this Proton does not ship: %s"
+              % ", ".join(stale), file=sys.stderr)
+    if steam_reg_fixed:
+        print("droiddeck-game-env: pointed %d Steam registry path(s) to Program Files (x86)" % steam_reg_fixed,
+              file=sys.stderr)
 
 
 def wine_user_sid():
@@ -2151,6 +2750,52 @@ def wait_forwarding_signals(process):
     return 128 - code if code < 0 else code
 
 
+SECRET_NAME = re.compile(r"[\w.-]*(?:password|passwd|pwd|token|secret|ticket|authcode|api[_-]?key)[\w.-]*", re.IGNORECASE)
+REDACTED = "<redacted>"
+ARGUMENT_VALUE = re.compile(r"([^=:]*)([=:]?)(.*)", re.DOTALL)
+URL_USERINFO = re.compile(r"(\b[a-z][\w+.-]*://)[^/?#\s]*@", re.IGNORECASE)
+SECRET_QUERY = re.compile(r"([?&;]%s=)[^&#;\s]*" % SECRET_NAME.pattern, re.IGNORECASE)
+
+
+def scrubbed(text):
+    return SECRET_QUERY.sub(r"\1" + REDACTED, URL_USERINFO.sub(r"\1" + REDACTED + "@", text))
+
+
+def shown_value(name, value):
+    return REDACTED if SECRET_NAME.fullmatch(name) else shlex.quote(scrubbed(str(value)))
+
+
+def shown_arguments(args, hidden=()):
+    shown, hide_next = [], False
+    for arg in args:
+        name, assigned, value = ARGUMENT_VALUE.fullmatch(arg.lstrip("-+/")).groups()
+        if hide_next or arg in hidden:
+            shown.append(REDACTED)
+            hide_next = False
+        elif assigned and SECRET_NAME.fullmatch(name):
+            shown.append(shlex.quote(arg[:len(arg) - len(value)]) + REDACTED)
+        else:
+            shown.append(shlex.quote(scrubbed(arg)))
+            hide_next = arg.startswith(("-", "+", "/")) and SECRET_NAME.fullmatch(name) is not None
+    return " ".join(shown)
+
+
+def launch_settings(app_id, config, command, env, hidden=()):
+    games = config.get("games") if isinstance(config, dict) else None
+    game = games.get(app_id) if isinstance(games, dict) else None
+    own = sorted(game.items()) if isinstance(game, dict) else []
+    settings = " ".join(name + " unset" if value is None else "%s=%s" % (name, shown_value(name, value))
+                        for name, value in own)
+    fex = " ".join("%s=%s" % (name, shown_value(name, value)) for name, value in sorted(env.items())
+                   if name.startswith("FEX_"))
+    return [
+        "game %s settings: %s" % (app_id, settings or "none"),
+        "game %s tool: %s" % (app_id, command[0]),
+        "game %s launch: %s" % (app_id, shown_arguments(command[2:], hidden) or "none"),
+        "game %s FEX: %s" % (app_id, fex or "FEX defaults"),
+    ]
+
+
 def diagnostic_game_event(event, app_id, values=None):
     fields = ["event=" + event, "app_id=" + app_id]
     fields.extend("%s=%s" % item for item in (values or {}).items())
@@ -2186,7 +2831,10 @@ def start_process(launch, launch_env, digest, after=None, diagnostic_app_id=None
         ubisoft_composition_off(launch[0], launch_env)
     launch, launch_env = system_graphics_launch(launch, launch_env)
     if len(launch) > 1 and launch[1] == "waitforexitandrun":
-        record_replay_env(launch_env)
+        cache_env, compiled = compiled_cache_env(launch_env)
+        record_replay_env(cache_env, own_only=cache_env is not launch_env)
+        if compiled:
+            launch_env = cache_env
     if after or diagnostic_app_id is not None or output is not None:
         process = subprocess.Popen(launch, env=launch_env, stderr=output)
         if diagnostic_app_id is not None:
@@ -2214,7 +2862,46 @@ def start_process(launch, launch_env, digest, after=None, diagnostic_app_id=None
     return os.execvpe(launch[0], launch, launch_env)
 
 
+COMPILED_CACHE = "mesa_shader_cache_sf"
+COMPILED_STAMP = "droiddeck-shaders-prepared"
+CACHE_CHOICES = ("MESA_SHADER_CACHE_DIR", "MESA_GLSL_CACHE_DIR", "MESA_DISK_CACHE_SINGLE_FILE")
+CACHE_DISABLES = ("MESA_SHADER_CACHE_DISABLE", "MESA_GLSL_CACHE_DISABLE")
+
+
+STEAM_CACHE_SETTINGS = {
+    "MESA_DISK_CACHE_READ_ONLY_FOZ_DBS": "steam_cache",
+    "MESA_DISK_CACHE_SINGLE_FILE": "1",
+    "MESA_GLSL_CACHE_MAX_SIZE": "5G",
+    "MESA_SHADER_CACHE_MAX_SIZE": "5G",
+}
+
+
+def compiled_cache_env(env):
+    if any(env.get(key) for key in CACHE_CHOICES) or env.get("DROIDDECK_POWERVR_RUNTIME"):
+        return env, False
+    if any(env.get(key, "").strip().lower() in ("1", "true", "yes", "y") for key in CACHE_DISABLES):
+        return env, False
+    shader = env.get("STEAM_COMPAT_SHADER_PATH", "")
+    key = os.path.basename(shader)
+    if not shader.startswith("/") or not re.fullmatch(r"[1-9][0-9]*", key):
+        return env, False
+    folders = [shader]
+    client = env.get("STEAM_COMPAT_CLIENT_INSTALL_PATH", "")
+    if client.startswith("/"):
+        folders.append(os.path.join(client, "steamapps/shadercache", key))
+    folders = [folder for folder in folders if os.path.isdir(folder)]
+    compiled = [folder for folder in folders if os.path.isfile(os.path.join(folder, COMPILED_STAMP))
+                and os.path.isdir(os.path.join(folder, COMPILED_CACHE))]
+    if not folders:
+        return env, False
+    folder = (compiled or folders)[0]
+    chosen = {key: value for key, value in env.items() if value or key not in CACHE_CHOICES}
+    return {**STEAM_CACHE_SETTINGS, **chosen, "MESA_SHADER_CACHE_DIR": folder, "MESA_GLSL_CACHE_DIR": folder}, bool(compiled)
+
+
 REPLAY_ENV_FILE = "droiddeck-replay.env"
+REPLAY_ENV_OWN_FILE = "droiddeck-replay-own.env"
+REPLAY_ENV_OWN_ONLY = "DROIDDECK_REPLAY_OWN_ONLY=1\n"
 REPLAY_ENV_KEYS = ("VK_ICD_FILENAMES", "VK_DRIVER_FILES")
 REPLAY_ENV_PREFIXES = ("TU_", "FD_", "IR3_", "MESA_")
 
@@ -2224,21 +2911,35 @@ def replay_env(env):
             if (key in REPLAY_ENV_KEYS or key.startswith(REPLAY_ENV_PREFIXES)) and "\n" not in value}
 
 
-def record_replay_env(env):
-    shader_dir = env.get("STEAM_COMPAT_SHADER_PATH", "")
-    if not shader_dir.startswith("/") or env.get("DROIDDECK_POWERVR_RUNTIME") or not os.path.isdir(shader_dir):
+def record_replay_env(env, own_only=False):
+    if env.get("DROIDDECK_POWERVR_RUNTIME"):
         return
+    folders = [env.get(key, "") for key in ("MESA_SHADER_CACHE_DIR", "STEAM_COMPAT_SHADER_PATH")]
     text = "".join("%s=%s\n" % item for item in sorted(replay_env(env).items()))
-    path = os.path.join(shader_dir, REPLAY_ENV_FILE)
-    staged = path + ".tmp"
-    try:
-        if os.path.islink(path) or os.path.islink(staged):
-            return
-        with open(staged, "w", encoding="utf-8") as out:
-            out.write(text)
-        os.replace(staged, path)
-    except OSError as error:
-        print("droiddeck-game-env: shader replay settings not saved (%s)" % error, file=sys.stderr)
+    if own_only:
+        text += REPLAY_ENV_OWN_ONLY
+    name, other = (REPLAY_ENV_OWN_FILE, REPLAY_ENV_FILE) if own_only else (REPLAY_ENV_FILE, REPLAY_ENV_OWN_FILE)
+    seen = set()
+    for folder in folders:
+        if not folder.startswith("/") or not os.path.isdir(folder):
+            continue
+        real = os.path.realpath(folder)
+        if real in seen:
+            continue
+        seen.add(real)
+        path = os.path.join(folder, name)
+        staged = path + ".tmp"
+        try:
+            if os.path.islink(path) or os.path.islink(staged):
+                continue
+            with open(staged, "w", encoding="utf-8") as out:
+                out.write(text)
+            os.replace(staged, path)
+            replaced = os.path.join(folder, other)
+            if os.path.isfile(replaced) and not os.path.islink(replaced):
+                os.remove(replaced)
+        except OSError as error:
+            print("droiddeck-game-env: shader replay settings not saved (%s)" % error, file=sys.stderr)
 
 
 class SystemGraphicsError(ValueError):
@@ -2363,6 +3064,7 @@ def main():
     if not command:
         return 2
     env = game_gpu(os.environ.copy())
+    session_env = {name: env[name] for name in ("LANG", "LANGUAGE") if name in env}
     mic_enabled = env.get("DD_MIC_ENABLED")
     debug_dir = session_debug_dir(env)
     prefix_path = env.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
@@ -2376,6 +3078,7 @@ def main():
     launch_config = None
     launch_config_valid = True
     effective_env = env
+    configured = False
     if waiting:
         path = Path.home() / ".config/droiddeck/game-environment.json"
         try:
@@ -2389,34 +3092,16 @@ def main():
         if launch_config_valid:
             try:
                 effective_env = apply_config(env, launch_config, app_id)
+                configured = configured_lang(config, app_id)
             except (OSError, ValueError, TypeError, AttributeError):
                 launch_config_valid = False
         if not launch_config_valid:
             print("droiddeck-game-env: invalid configuration; using inherited environment", file=sys.stderr)
     if waiting:
-        components = win_components(prefix_path, app_id, command[0], effective_env)
+        components = win_components(prefix_path, app_id, command[0], effective_env, command[2] if len(command) > 2 else None)
     if prefix_path and command:
-        try:
-            restored = restore_compatible_system_dlls(prefix_path, command[0], effective_env)
-            fixed = repair_foreign_system_dlls(prefix_path, command[0], effective_env)
-        except OSError as error:
-            restored = fixed = []
-            print("droiddeck-game-env: prefix system DLL check skipped (%s)" % error, file=sys.stderr)
-        try:
-            unlocked, cleared = heal_shared_data(prefix_path)
-        except OSError as error:
-            unlocked = cleared = []
-            print("droiddeck-game-env: ProgramData owner check skipped (%s)" % error, file=sys.stderr)
-        if cleared:
-            print("droiddeck-game-env: cleared %d stale Windows owners in ProgramData; unlocked: %s"
-                  % (len(cleared), ", ".join(unlocked) or "none"), file=sys.stderr)
-        if restored:
-            print("droiddeck-game-env: restored system DLLs this Proton's own programs do not load: %s" % ", ".join(restored),
-                  file=sys.stderr)
-        if fixed:
-            print("droiddeck-game-env: replaced foreign-architecture system DLLs with this Proton's own: %s" % ", ".join(fixed),
-                  file=sys.stderr)
-    scripts = mark_install_scripts(command, effective_env)
+        heal_prefix(prefix_path, command[0], effective_env)
+    scripts = mark_install_scripts(command, game_locale(effective_env, configured, session_env) if configured else effective_env)
     if scripts and install_scripts_done(scripts, env):
         print("droiddeck-game-env: install scripts already run in this prefix; evaluator skipped", file=sys.stderr)
         return 0
@@ -2430,6 +3115,7 @@ def main():
         digest = None
     diagnostic_app_id = app_id if waiting and os.environ.get("DROIDDECK_ENHANCED_DIAGNOSTICS") == "1" else None
     dirt_prefix = None
+    companion_args = []
     if app_id:
         gl_default = gl_vsync(env)
         if waiting:
@@ -2440,7 +3126,9 @@ def main():
             if len(command) > 2:
                 death_stranding_allocator(app_id, command[2])
                 dragon_quest_monsters_4_mesh_detail(command[2], effective_env)
+            own_length = len(command)
             command, companion_env = companion_launch(command, app_id)
+            companion_args = command[own_length:]
             ubisoft_overlay_off(env)
             project_zomboid_jvm(command)
             fixes, extra, notes = engine_fixes(command[2], command[3:], app_id) if len(command) > 2 else ({}, [], [])
@@ -2449,6 +3137,7 @@ def main():
             for note in notes:
                 print("droiddeck-game-env: " + note, file=sys.stderr)
             command += extra
+            command = slay_the_spire_2_launch(command, app_id)
             for key, value in companion_env.items():
                 own = fixes.get(key)
                 fixes[key] = own + ";" + value if key == "WINEDLLOVERRIDES" and own else value
@@ -2484,12 +3173,19 @@ def main():
             try:
                 with path.open(encoding="utf-8") as source:
                     config = json.load(source)
-                synced = sync_config(config, app_id)
+                configured = False
+                selected = sync_config(config, app_id)
+                carry = {name: value for name, value in (config.get("games", {}).get(str(app_id)) or {}).items()
+                         if name in LOCALE_KEYS and isinstance(value, str) and "\0" not in value and len(value) <= 8192}
+                if carry:
+                    games = selected.setdefault("games", {})
+                    games[str(app_id)] = dict(games.get(str(app_id)) or {}, **carry)
                 if installer:
                     # A FEX preset chosen for the game itself still wins, as on every other launch path.
                     game = config.get("games", {}).get(app_id, {})
-                    synced["games"][app_id].update({k: v for k, v in game.items() if k in STABILITY_FEX})
-                env = apply_config(env, synced, app_id, installer)
+                    selected["games"][app_id].update({k: v for k, v in game.items() if k in STABILITY_FEX})
+                env = apply_config(env, selected, app_id, installer)
+                configured = configured_lang(config, app_id)
             except FileNotFoundError:
                 env = dict(env, **installer)
             except (OSError, ValueError, TypeError, AttributeError):
@@ -2507,6 +3203,8 @@ def main():
             print("droiddeck-game-env: OpenGL does not wait for the screen refresh (vblank_mode=0)", file=sys.stderr)
     if app_id and len(command) > 1 and command[1] == "waitforexitandrun":
         command = offline_without_anticheat(command, env)
+        for line in launch_settings(app_id, launch_config if launch_config_valid else None, command, env, companion_args):
+            print("droiddeck-game-env: " + line, file=sys.stderr)
     env = game_logs(command, env, app_id)
     if mic_enabled == "0":
         env["AUDIO_DIRECT_MIC"] = "0"
@@ -2517,6 +3215,7 @@ def main():
     note = bridge_feature_level(env)
     if note:
         print("droiddeck-game-env: " + note, file=sys.stderr)
+    env = game_locale(env, configured, session_env)
     env = force_ssbs(command, env)
     game_cores(env)
     cpu_topology(env, command)

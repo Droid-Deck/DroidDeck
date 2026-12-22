@@ -50,6 +50,18 @@ struct ddh_table {
     struct ddh_entry e[DDH_SLOTS];
 };
 
+// Claims try every slot in order. Even a failed handoff sets gen before freeing its slot,
+// so only a free slot with no generation rules out all later entries.
+static int ddh_scan_limit(const struct ddh_table *t) {
+    if (!t) return 0;
+    for (int i = 0; i < DDH_SLOTS; i = 2 * i + 1) {
+        const struct ddh_entry *e = &t->e[i];
+        if (__atomic_load_n(&e->state, __ATOMIC_ACQUIRE) == DDH_FREE &&
+            __atomic_load_n(&e->gen, __ATOMIC_RELAXED) == 0) return i;
+    }
+    return DDH_SLOTS;
+}
+
 static struct ddh_table *g_ddh;   // this process's table, for the children it forks
 // A table given up while a close from before it was kept may still be under way: open, unkept, and
 // tried again (not another made) until that close is over, so a close that never ends costs one fd.
@@ -720,7 +732,7 @@ static void ddh_register_group(void);
 static void ddh_unregister_group(void);
 static pid_t ddh_logical_pgrp(void);
 static pid_t ddh_logical_group(pid_t real);
-static long ddh_start_time(pid_t pid);
+static long ddh_group_start(pid_t pid);
 static int ddh_parent_lives(pid_t parent, long child_start);
 
 // From exit() (on_exit, arg 1) or _exit() (arg NULL) in a worker's own process.
@@ -1461,7 +1473,7 @@ static void ddh_try_as(const char *filename, char *const argv[], char *const env
     int slot = -1;
     for (int i = 0; i < DDH_SLOTS; i++) {
         int expected = DDH_FREE;
-        if (__atomic_compare_exchange_n(&table->e[i].state, &expected, DDH_CLAIMED, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+        if (__atomic_compare_exchange_n(&table->e[i].state, &expected, DDH_CLAIMED, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
             slot = i;
             break;
         }
@@ -1524,7 +1536,7 @@ static void ddh_try_as(const char *filename, char *const argv[], char *const env
     umask(mask);
     sigset_t blocked;
     pid_t anchor = getenv("DDH_WORKER_PID") ? (pid_t)atoi(getenv("DDH_WORKER_PID")) : parent;
-    long parent_start = ddh_start_time(parent), anchor_start = ddh_start_time(anchor);
+    long parent_start = ddh_group_start(parent), anchor_start = ddh_group_start(anchor);
     pid_t group = ddh_logical_group(real_group);
     unsigned long blocked_bits = 0;
     if (sigprocmask(SIG_BLOCK, NULL, &blocked) == 0) {
@@ -1695,7 +1707,7 @@ static void ddh_try(const char *filename, char *const argv[], char *const envp[]
 static struct ddh_entry *ddh_find(pid_t child) {
     if (!__atomic_load_n(&g_ddh, __ATOMIC_ACQUIRE) || child <= 0) return NULL;
     pid_t me = getpid();
-    for (int i = 0; i < DDH_SLOTS; i++) {
+    for (int i = 0, n = ddh_scan_limit(g_ddh); i < n; i++) {
         struct ddh_entry *e = &g_ddh->e[i];
         int st = __atomic_load_n(&e->state, __ATOMIC_ACQUIRE);
         if ((st == DDH_HANDED || st == DDH_EXITED || st == DDH_TAKEN) && e->parent == me && e->child == child) return e;
@@ -2018,7 +2030,7 @@ static int ddh_take_for(struct ddh_entry *e, pid_t pid) {
 static int ddh_any_live(pid_t pid) {
     if (!__atomic_load_n(&g_ddh, __ATOMIC_ACQUIRE)) return 0;
     pid_t me = getpid();
-    for (int i = 0; i < DDH_SLOTS; i++) {
+    for (int i = 0, n = ddh_scan_limit(g_ddh); i < n; i++) {
         struct ddh_entry *e = &g_ddh->e[i];
         int st = __atomic_load_n(&e->state, __ATOMIC_ACQUIRE);
         if ((st == DDH_HANDED || st == DDH_EXITED || st == DDH_TAKEN || st == DDH_CLAIMED) && e->parent == me && ddh_selects(e, pid)) return 1;
@@ -2030,7 +2042,7 @@ static int ddh_any_live(pid_t pid) {
 static struct ddh_entry *ddh_claiming(pid_t child) {
     if (!__atomic_load_n(&g_ddh, __ATOMIC_ACQUIRE) || child <= 0) return NULL;
     pid_t me = getpid();
-    for (int i = 0; i < DDH_SLOTS; i++) {
+    for (int i = 0, n = ddh_scan_limit(g_ddh); i < n; i++) {
         struct ddh_entry *e = &g_ddh->e[i];
         if (__atomic_load_n(&e->state, __ATOMIC_ACQUIRE) == DDH_CLAIMED && e->parent == me && e->child == child) return e;
     }
@@ -2044,7 +2056,7 @@ static void ddh_check_gone(void) {
     struct ddh_table *t = __atomic_load_n(&g_ddh, __ATOMIC_ACQUIRE);
     if (!t) return;
     pid_t me = getpid();
-    for (int i = 0; i < DDH_SLOTS; i++) {
+    for (int i = 0, n = ddh_scan_limit(t); i < n; i++) {
         struct ddh_entry *e = &t->e[i];
         if (__atomic_load_n(&e->state, __ATOMIC_ACQUIRE) != DDH_HANDED || e->parent != me) continue;
         pid_t child = e->child;
@@ -2180,7 +2192,7 @@ static int ddh_reap_shim(ddh_wait4_f real, struct ddh_entry *e, pid_t child, int
 // later pass does) and the next one may be ready.
 static pid_t ddh_reap_exited(ddh_wait4_f real, pid_t pid, int *status, int keep, int flags) {
     struct ddh_table *t = __atomic_load_n(&g_ddh, __ATOMIC_ACQUIRE);
-    for (int i = 0; t && i < DDH_SLOTS; i++) {
+    for (int i = 0, n = ddh_scan_limit(t); i < n; i++) {
         struct ddh_entry *e = &t->e[i];
         if (__atomic_load_n(&e->state, __ATOMIC_ACQUIRE) != DDH_EXITED || !ddh_take_for(e, pid)) continue;
         pid_t child = e->child;
@@ -2204,13 +2216,14 @@ static pid_t ddh_reap_exited(ddh_wait4_f real, pid_t pid, int *status, int keep,
 // first, doubled every second pause up to 20 ms (*naps counts this wait's pauses). A shell that has one
 // handed-off child running waits for every other child here, and most of those end within a few
 // milliseconds: a fixed 20 ms made each command of the session's scripts last 20 ms or a multiple.
+// After about a second of 20 ms pauses, 100 ms: the shells and reapers above a game wait here for the
+// whole session, and at 20 ms each woke 50 times a second for nothing.
 // The read of a timerfd restarts, as a wait does, after a handler installed with SA_RESTART;
 // nanosleep() never does.
 static int ddh_nap(int *naps) {
     pthread_testcancel();  // as the wait it stands for would be: nothing is held here
     int step = *naps / 2;
-    long ns = step >= 5 ? 20L * 1000 * 1000 : (1L << step) * 1000 * 1000;
-    if (ns > 20L * 1000 * 1000) ns = 20L * 1000 * 1000;
+    long ns = *naps >= 60 ? 100L * 1000 * 1000 : step >= 5 ? 20L * 1000 * 1000 : (1L << step) * 1000 * 1000;
     if (*naps < 64) (*naps)++;
     int fd = (int)syscall(SYS_timerfd_create, CLOCK_MONOTONIC, O_CLOEXEC);
     if (fd < 0) {
@@ -2531,6 +2544,14 @@ static long ddh_start_time(pid_t pid) {
     return p ? atol(p + 1) : -1;
 }
 
+// Group files keep the saved identity across boots. Only live times can order a new child and its parent.
+extern long dd_pid_start(int, long) __attribute__((weak));
+
+static long ddh_group_start(pid_t pid) {
+    long live = ddh_start_time(pid);
+    return dd_pid_start ? dd_pid_start(pid, live) : live;
+}
+
 // The group a process stands for: its worker's (DDH_PGID) while it is in the group its worker leads.
 static pid_t ddh_logical_group(pid_t real) {
     const char *worker = getenv("DDH_WORKER_PID"), *group = getenv("DDH_PGID");
@@ -2631,7 +2652,7 @@ static void ddh_register_group(void) {
     if (getpid() != g_ddh_worker) return;
     int dir = ddh_open_groups(1);
     if (dir < 0) return;
-    long start = ddh_start_time(getpid());
+    long start = ddh_group_start(getpid());
     char name[96], text[96];
     const char *group = getenv("DDH_PGID");
     if (group) {
@@ -2650,8 +2671,8 @@ static void ddh_register_group(void) {
         const char *anchor_env = getenv("DDH_ANCHOR"), *pstart = getenv("DDH_PSTART"), *astart = getenv("DDH_ASTART");
         pid_t anchor = anchor_env ? (pid_t)atoi(anchor_env) : g_ddh_report_parent;
         int len = snprintf(text, sizeof(text), "%ld %d %d %ld %ld\n", start, (int)g_ddh_report_parent, (int)anchor,
-                           pstart ? atol(pstart) : ddh_start_time(g_ddh_report_parent),
-                           astart ? atol(astart) : ddh_start_time(anchor));
+                           pstart ? atol(pstart) : ddh_group_start(g_ddh_report_parent),
+                           astart ? atol(astart) : ddh_group_start(anchor));
         int fd = (int)call_orig_syscall(SYS_openat, (unsigned long)dir, (unsigned long)name,
                                         O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644, 0, 0);
         if (fd >= 0) {
@@ -2696,11 +2717,11 @@ static pid_t ddh_logical_parent(pid_t pid) {
     long start = 0, parent_start = -1, anchor_start = -1;
     int parent = 0, anchor = 0;
     if (sscanf(text, "%ld %d %d %ld %ld", &start, &parent, &anchor, &parent_start, &anchor_start) < 5 ||
-        ddh_start_time(pid) != start)
+        ddh_group_start(pid) != start)
         return 0;
     // -1: it was gone already when the program started (Wine forks through one that exits at once)
-    if (parent > 1 && parent_start >= 0 && ddh_start_time(parent) == parent_start) return (pid_t)parent;
-    if (anchor > 1 && anchor_start >= 0 && ddh_start_time(anchor) == anchor_start) return (pid_t)anchor;
+    if (parent > 1 && parent_start >= 0 && ddh_group_start(parent) == parent_start) return (pid_t)parent;
+    if (anchor > 1 && anchor_start >= 0 && ddh_group_start(anchor) == anchor_start) return (pid_t)anchor;
     return 0;
 }
 
@@ -2724,7 +2745,7 @@ static int ddh_signal_stand_ins(pid_t group, int sig, pid_t done) {
             int real = 0;
             long start = 0;
             if (sscanf(name + plen, "%d.%ld", &real, &start) != 2 || real <= 1) continue;
-            if (ddh_start_time(real) != start) {
+            if (ddh_group_start(real) != start) {
                 call_orig_syscall(SYS_unlinkat, (unsigned long)fd, (unsigned long)name, 0, 0, 0, 0);  // gone, or its pid reused
                 continue;
             }

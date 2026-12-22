@@ -254,6 +254,10 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                         }
                     }
                     SettingsGroup(stringResource(R.string.flow_touch_controls)) {
+                        ToggleRow(host, "corner-tap", stringResource(R.string.input_corner_tap), null, rememberDrawerCornerTap()) {
+                            SessionPrefs.setDrawerCornerTap(context, it)
+                            onChanged()
+                        }
                         var touch by remember { mutableStateOf(ControllerPrefs.read(context)) }
                         SliderRow(stringResource(R.string.flow_size_overall), null, touch.size, ControllerPrefs.sizes.first()..ControllerPrefs.sizes.last(), step = 5,
                             format = { "$it%" }) { ControllerPrefs.setSize(context, it); touch = ControllerPrefs.read(context); onChanged() }
@@ -342,7 +346,7 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                             exporter.launch(InputLayoutFile.fileName(layout))
                         }
                         if (layout.editable) {
-                            if (PadKit.forOverlay(context, layout).let { kit -> role != InputRole.PRIMARY || kit == null || layout.elements.any { !kit.artwork(it) } }) {
+                            if (PadKit.forOverlay(context, layout).let { kit -> role != InputRole.PRIMARY || kit == null || layout.elements.any { !kit.artwork(it) || it.stickShape == InputStickShape.DPAD } }) {
                                 InputColorRow(host, layout.style.tint) { color -> update { it.withLayout(layout.copy(style = layout.style.copy(tint = color))) } }
                             }
                             if (!library.isGameOwnedLayout(layout.id)) {

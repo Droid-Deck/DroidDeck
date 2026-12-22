@@ -29,7 +29,6 @@ object SteamIntegration {
         val shortcutsRestricted: Boolean = false,
         val shortcutsTried: Boolean = false,
         val bluetooth: Boolean = false,
-        val suggested: Boolean = true,
     )
 
     fun read(context: Context) = State(
@@ -41,7 +40,6 @@ object SteamIntegration {
         shortcuts = shortcutsEnabled(context) && shortcutsCurrent(context),
         shortcutsRestricted = restrictedSettings(context),
         bluetooth = bluetoothAllowed(context),
-        suggested = !SessionPrefs.sessionPrefs(context).getBoolean("steam_integration_seen", false),
     )
 
     fun bluetoothAllowed(context: Context): Boolean =
@@ -91,10 +89,6 @@ object SteamIntegration {
         @Suppress("DEPRECATION")
         val shipped = packages.getPackageArchiveInfo(bundled.absolutePath, 0)?.versionCode ?: return true
         return installed >= shipped
-    }
-
-    fun dismissSuggestion(context: Context) {
-        SessionPrefs.sessionPrefs(context).edit().putBoolean("steam_integration_seen", true).apply()
     }
 
     fun shortcutsAppInfo() = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${Relay.PACKAGE}"))

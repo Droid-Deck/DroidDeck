@@ -3,9 +3,18 @@ package com.droiddeck.launcher.hud
 import android.os.Environment
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.session.BatteryRuntimeEstimator
+import java.io.BufferedReader
 import java.io.File
+import java.io.FileReader
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+internal fun hotterHudTemperature(cpuC: Int?, gpuC: Int?): Int? =
+    when {
+        cpuC == null -> gpuC
+        gpuC == null -> cpuC
+        else -> maxOf(cpuC, gpuC)
+    }
 
 internal class MangoReadings(
     private val sessionDir: File,
@@ -19,11 +28,12 @@ internal class MangoReadings(
     private val batteryRuntimeEstimator = BatteryRuntimeEstimator()
     private var lastBatteryDischarging: Boolean? = null
 
+    private val cpuLock = Any()
     private val cpuTimes = HashMap<String, LongArray>()
     private val cpuPercents = HashMap<String, Int>()
     private var primeCpu = false
 
-    fun pauseCpu() {
+    fun pauseCpu() = synchronized(cpuLock) {
         cpuTimes.clear()
         cpuPercents.clear()
         primeCpu = true
@@ -35,23 +45,31 @@ internal class MangoReadings(
     }
 
     @JvmOverloads
-    fun cpu(stat: File = statFile()): Cpu? {
-        val lines = runCatching { stat.readLines() }.getOrNull() ?: return null
+    fun cpu(stat: File = statFile()): Cpu? = synchronized(cpuLock) {
+        val statFields = LongArray(10)
         var total: Int? = null
         val cores = ArrayList<Int>()
-        for (line in lines) {
-            if (!line.startsWith("cpu")) break
-            val parts = line.split(WHITESPACE)
-            if (parts.size < 11) continue
-            val values = LongArray(10) { parts[it + 1].toLongOrNull() ?: 0L }
-            val percent = cpuPercent(parts[0], values)
-            if (parts[0] == "cpu") total = percent else cores.add(percent)
-        }
+        val ok = runCatching {
+            stat.bufferedReader().use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (!line.startsWith("cpu")) break
+                    val keyEnd = line.indexOfFirst { it == ' ' || it == '\t' }
+                    if (keyEnd <= 0) continue
+                    val count = parseLongFields(line, keyEnd, statFields)
+                    if (count < 10) continue
+                    val key = line.substring(0, keyEnd)
+                    val percent = cpuPercent(key, statFields)
+                    if (key == "cpu") total = percent else cores.add(percent)
+                }
+            }
+        }.isSuccess
+        if (!ok) return null
         if (primeCpu && total != null) {
             primeCpu = false
             return null
         }
-        return total?.let { Cpu(it, cores.toIntArray()) }
+        total?.let { Cpu(it, cores.toIntArray()) }
     }
 
     private fun statFile(): File =
@@ -64,18 +82,28 @@ internal class MangoReadings(
         val idleAll = v[3] + v[4]
         val virt = v[8] + v[9]
         val totalTime = user + nice + systemAll + idleAll + v[7] + virt
-        val now = longArrayOf(user, nice, systemAll, v[7], virt, totalTime)
-        val last = cpuTimes.put(key, now) ?: LongArray(6)
-        fun period(i: Int) = if (now[i] > last[i]) now[i] - last[i] else 0L
-        val totalPeriod = period(5).toFloat()
+        val last = cpuTimes.getOrPut(key) { LongArray(6) }
+        val pUser = (user - last[0]).coerceAtLeast(0L)
+        val pNice = (nice - last[1]).coerceAtLeast(0L)
+        val pSys = (systemAll - last[2]).coerceAtLeast(0L)
+        val pSteal = (v[7] - last[3]).coerceAtLeast(0L)
+        val pVirt = (virt - last[4]).coerceAtLeast(0L)
+        val totalPeriod = (totalTime - last[5]).coerceAtLeast(0L).toFloat()
+        last[0] = user
+        last[1] = nice
+        last[2] = systemAll
+        last[3] = v[7]
+        last[4] = virt
+        last[5] = totalTime
         if (totalPeriod == 0f) return cpuPercents[key] ?: 0
-        val busy = period(1) * 100f / totalPeriod + period(0) * 100f / totalPeriod +
-            period(2) * 100f / totalPeriod + (period(3) + period(4)) * 100f / totalPeriod
+        val busy = pNice * 100f / totalPeriod + pUser * 100f / totalPeriod +
+            pSys * 100f / totalPeriod + (pSteal + pVirt) * 100f / totalPeriod
         return busy.coerceIn(0f, 100f).toInt().also { cpuPercents[key] = it }
     }
 
-    fun cpuTempC(): Int? {
-        externalCpuTemp()?.let { return it }
+    fun cpuTempC(): Int? = externalCpuTemp() ?: hardwareCpuTempC()
+
+    private fun hardwareCpuTempC(): Int? {
         var sum = 0f
         var count = 0
         for (zone in LinuxRuntime.cpuTempZones()) {
@@ -111,20 +139,37 @@ internal class MangoReadings(
         return (milli / 1000.0).toInt()
     }
 
-    fun memory(): Memory? {
-        val kb = HashMap<String, Long>()
+    /** Reuse the HUD's hardware sensors, not its optional external ADB file on the power worker. */
+    fun chipTempC(): Int? = hotterHudTemperature(hardwareCpuTempC(), gpuTempC())
+
+    @JvmOverloads
+    fun memory(meminfo: File = File("/proc/meminfo")): Memory? {
+        var total = -1L
+        var available = -1L
+        var swapTotal = -1L
+        var swapFree = -1L
         runCatching {
-            File("/proc/meminfo").forEachLine { line ->
-                val colon = line.indexOf(':')
-                if (colon > 0) line.substring(colon + 1).trim().split(WHITESPACE).firstOrNull()?.toLongOrNull()
-                    ?.let { kb[line.substring(0, colon)] = it }
+            meminfo.bufferedReader().use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    when {
+                        total < 0 && line.startsWith("MemTotal:") ->
+                            total = parseFirstLong(line, 9) ?: -1L
+                        available < 0 && line.startsWith("MemAvailable:") ->
+                            available = parseFirstLong(line, 13) ?: -1L
+                        swapTotal < 0 && line.startsWith("SwapTotal:") ->
+                            swapTotal = parseFirstLong(line, 10) ?: -1L
+                        swapFree < 0 && line.startsWith("SwapFree:") ->
+                            swapFree = parseFirstLong(line, 9) ?: -1L
+                    }
+                    if (total >= 0 && available >= 0 && swapTotal >= 0 && swapFree >= 0) break
+                }
             }
         }
-        val total = kb["MemTotal"] ?: return null
-        val available = kb["MemAvailable"] ?: return null
-        val swapTotal = kb["SwapTotal"] ?: 0L
-        val swapFree = kb["SwapFree"] ?: 0L
-        return Memory((total - available) * 1024, total * 1024, (swapTotal - swapFree) * 1024, swapTotal * 1024)
+        if (total < 0 || available < 0) return null
+        val st = swapTotal.coerceAtLeast(0L)
+        val sf = swapFree.coerceAtLeast(0L)
+        return Memory((total - available) * 1024, total * 1024, (st - sf) * 1024, st * 1024)
     }
 
     /** The KGSL total DroidDeck shares with the session (GpuMemComponent). */
@@ -149,7 +194,7 @@ internal class MangoReadings(
         var suppliedRuntimeSeconds: Long? = null
 
         for (dir in dirs) {
-            val status = runCatching { File(dir, "status").readLines().firstOrNull() }.getOrNull()
+            val status = readFirstLine(File(dir, "status"))
             val isDischarging = status == "Discharging" || status == "Not charging"
             if (isDischarging) anyDischarging = true
             if (status == "Charging" || status == "Unknown") anyChargingStatus = true
@@ -202,18 +247,18 @@ internal class MangoReadings(
             val currentFile = File(dir, "current_now")
             val powerFile = File(dir, "power_now")
             val currentNow = if (currentFile.isFile) readFloat(currentFile)?.toDouble() else null
+            val powerNow = if (powerFile.isFile && (isDischarging || (currentNow == null && voltageUv != null))) {
+                readFloat(powerFile)?.toDouble()
+            } else null
             val currentForEta = when {
                 currentNow != null -> abs(currentNow)
-                powerFile.isFile && voltageUv != null -> readFloat(powerFile)?.toDouble()?.let {
-                    BatteryRuntimeEstimator.currentMicroampsFromPower(it, voltageUv)
-                }
+                powerNow != null && voltageUv != null -> BatteryRuntimeEstimator.currentMicroampsFromPower(powerNow, voltageUv)
                 else -> null
             }
             if (currentForEta == null) currentComplete = false else aggregateCurrentUa += currentForEta
 
             if (isDischarging) {
-                val power = if (powerFile.isFile) readFloat(powerFile)?.toDouble() else null
-                if (power != null) watts += abs(power) / 1_000_000.0
+                if (powerNow != null) watts += abs(powerNow) / 1_000_000.0
                 else if (currentNow != null && voltageUv != null) watts += abs(currentNow * voltageUv) / 1_000_000_000_000.0
             }
         }
@@ -253,13 +298,71 @@ internal class MangoReadings(
         private const val FEED_FRESH_MS = 10_000L
         private const val VRAM_FRESH_MS = 15_000L
         private const val CPU_TEMP_FRESH_MS = 10_000L
-        private val WHITESPACE = Regex("\\s+")
 
-        private fun readLong(file: File): Long? = runCatching { file.readText().trim().toLong() }.getOrNull()
-        private fun readFloat(file: File): Float? = runCatching { file.readLines().first().trim().toFloat() }.getOrNull()
-
-        fun leadingNumber(file: File): Double? = runCatching {
-            Regex("^\\s*-?\\d+(\\.\\d+)?").find(file.readLines().first())?.value?.trim()?.toDouble()
+        private fun readFirstLine(file: File): String? = runCatching {
+            BufferedReader(FileReader(file), 256).use { it.readLine() }
         }.getOrNull()
+
+        private fun readLong(file: File): Long? = readFirstLine(file)?.trim()?.toLongOrNull()
+        private fun readFloat(file: File): Float? = readFirstLine(file)?.trim()?.toFloatOrNull()
+
+        private fun parseFirstLong(line: String, start: Int): Long? {
+            var i = start
+            val len = line.length
+            while (i < len && (line[i] == ' ' || line[i] == '\t')) i++
+            var value = 0L
+            var digits = 0
+            while (i < len && line[i] in '0'..'9') {
+                val d = (line[i] - '0').toLong()
+                if (value > (Long.MAX_VALUE - d) / 10L) return null
+                value = value * 10L + d
+                digits++
+                i++
+            }
+            return if (digits > 0) value else null
+        }
+
+        private fun parseLongFields(line: String, start: Int, out: LongArray): Int {
+            var i = start
+            val len = line.length
+            var count = 0
+            while (count < out.size) {
+                while (i < len && (line[i] == ' ' || line[i] == '\t')) i++
+                if (i >= len) break
+                val tokenStart = i
+                var value = 0L
+                var valid = true
+                while (i < len && line[i] != ' ' && line[i] != '\t') {
+                    val c = line[i]
+                    if (c in '0'..'9') {
+                        val d = (c - '0').toLong()
+                        if (value > (Long.MAX_VALUE - d) / 10L) valid = false
+                        else value = value * 10L + d
+                    } else {
+                        valid = false
+                    }
+                    i++
+                }
+                out[count++] = if (valid && i > tokenStart) value else 0L
+            }
+            return count
+        }
+
+        fun leadingNumber(file: File): Double? {
+            val line = readFirstLine(file) ?: return null
+            var i = 0
+            val len = line.length
+            while (i < len && line[i].isWhitespace()) i++
+            val start = i
+            if (i < len && line[i] == '-') i++
+            val intStart = i
+            while (i < len && line[i] in '0'..'9') i++
+            if (i == intStart) return null
+            if (i + 1 < len && line[i] == '.' && line[i + 1] in '0'..'9') {
+                i++
+                while (i < len && line[i] in '0'..'9') i++
+            }
+            return line.substring(start, i).toDoubleOrNull()
+        }
     }
 }

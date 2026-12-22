@@ -33,7 +33,33 @@ class DesktopFirefoxSoftwareTest(unittest.TestCase):
         self.assertEqual('wayland:1 accelerated:unset', self.firefox_environment('0'))
 
     def test_override_is_set_before_plasma(self):
-        self.assertLess(DESKTOP.index(LINE), DESKTOP.index('dbus-run-session -- startplasma-wayland'))
+        self.assertLess(DESKTOP.index(LINE), DESKTOP.index('droiddeck-session-bus -- startplasma-wayland'))
+
+    def kpad_after_driver_selection(self, model="25079RPDCC", standin="1", driver="1", override=None):
+        start = DESKTOP.index('  export PATH=/run/droiddeck/kwin:$PATH')
+        block = DESKTOP[start:DESKTOP.index('\nfi', start)]
+        env = dict(PATH=os.defpath, DD_DEVICE_NAME=model, DD_MALI_RENDER_STANDIN=standin,
+                   DD_OPEN_DRIVER=driver, MOZ_ENABLE_WAYLAND="1", KWIN_COMPOSE="O2")
+        if override is not None:
+            env["MOZ_ACCELERATED"] = override
+        result = subprocess.run(
+            ["bash", "-eu", "-c", block + "\n/usr/bin/env"], env=env, check=True,
+            text=True, capture_output=True, timeout=5,
+        )
+        settings = dict(line.split("=", 1) for line in result.stdout.splitlines())
+        self.assertEqual("1", settings["MOZ_ENABLE_WAYLAND"])
+        self.assertEqual("O2", settings["KWIN_COMPOSE"])
+        self.assertNotIn("LIBGL_ALWAYS_SOFTWARE", settings)
+        return settings.get("MOZ_ACCELERATED")
+
+    def test_kpad_uses_software_webrender_on_the_open_mali_driver(self):
+        self.assertEqual("0", self.kpad_after_driver_selection())
+
+    def test_keep_other_devices_drivers_and_explicit_firefox_choices(self):
+        self.assertIsNone(self.kpad_after_driver_selection(model="other"))
+        self.assertIsNone(self.kpad_after_driver_selection(standin=""))
+        self.assertIsNone(self.kpad_after_driver_selection(driver="0"))
+        self.assertEqual("1", self.kpad_after_driver_selection(override="1"))
 
 
 if __name__ == '__main__':
