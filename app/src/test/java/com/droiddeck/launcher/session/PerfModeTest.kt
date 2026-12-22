@@ -208,21 +208,17 @@ class PerfModeTest {
         val hold = PerfMode.PanelHold(retryDelayMs = 60_000L, maxRetries = 1)
         assertFalse(hold.isHeld)
 
-        // First refusal schedules a single retry.
         assertEquals(60_000L, hold.noteHeld(60f))
         assertTrue(hold.isHeld)
         assertEquals(60f, hold.heldHz, 0f)
 
-        // Retry releases the hold while retaining refusal history.
         assertTrue(hold.beginRetry())
         assertFalse(hold.isHeld)
 
-        // Second refusal keeps the panel held and stops scheduling further retries.
         assertEquals(null, hold.noteHeld(60f))
         assertTrue(hold.isHeld)
         assertEquals(60f, hold.heldHz, 0f)
 
-        // An external reset (e.g. display setting change or resume) allows trying again.
         assertTrue(hold.reset())
         assertFalse(hold.isHeld)
         assertEquals(60_000L, hold.noteHeld(60f))
@@ -235,7 +231,6 @@ class PerfModeTest {
         assertTrue(hold.beginRetry())
         hold.noteAccepted()
 
-        // A later unrelated hold gets its single retry again.
         assertEquals(60_000L, hold.noteHeld(60f))
         assertTrue(hold.beginRetry())
         assertEquals(null, hold.noteHeld(90f))
@@ -251,7 +246,6 @@ class PerfModeTest {
         assertEquals(90f, hold.heldHz, 0f)
         assertTrue(hold.isHeld)
 
-        // Exhaust retries, then confirm reaching the refused 120 Hz target clears the hold and refusal history.
         assertTrue(hold.beginRetry())
         assertEquals(null, hold.noteHeld(90f, intArrayOf(60, 90, 120), targetHz = 120f))
         assertTrue(hold.updateRunning(120f))
@@ -269,12 +263,10 @@ class PerfModeTest {
         assertEquals(null, hold.noteHeld(60f, initial))
         assertTrue(hold.isHeld)
 
-        // Same available modes or a transient empty snapshot must not clear the hold.
         assertFalse(hold.onAvailableRatesChanged(intArrayOf(60, 120)))
         assertFalse(hold.onAvailableRatesChanged(IntArray(0)))
         assertTrue(hold.isHeld)
 
-        // When the display advertises new refresh choices, the hold clears so pacing can re-advertise.
         assertTrue(hold.onAvailableRatesChanged(intArrayOf(60, 90, 120)))
         assertFalse(hold.isHeld)
         assertEquals(60_000L, hold.noteHeld(60f, intArrayOf(60, 90, 120)))
@@ -288,7 +280,6 @@ class PerfModeTest {
         assertEquals(null, hold.noteHeld(60f, IntArray(0)))
         assertTrue(hold.isHeld)
 
-        // Prior [60, 120] baseline was kept, so unchanged [60, 120] does not reset while a real change does.
         assertFalse(hold.onAvailableRatesChanged(intArrayOf(60, 120)))
         assertTrue(hold.isHeld)
         assertTrue(hold.onAvailableRatesChanged(intArrayOf(60, 90, 120)))
@@ -316,10 +307,8 @@ class PerfModeTest {
         val hold = PerfMode.PanelHold(retryDelayMs = 60_000L, maxRetries = 1)
         assertEquals(60_000L, hold.noteHeld(60f, intArrayOf(60, 120), targetHz = 120f))
         assertTrue(hold.beginRetry())
-        // Mode list changed before the second refusal arrived: grant a fresh retry for the new rate set.
         assertEquals(60_000L, hold.noteHeld(60f, intArrayOf(60, 90, 120), targetHz = 120f))
         assertTrue(hold.beginRetry())
-        // Unchanged rate set on the next refusal exhausts retries.
         assertEquals(null, hold.noteHeld(60f, intArrayOf(60, 90, 120), targetHz = 120f))
     }
 
@@ -332,12 +321,10 @@ class PerfModeTest {
         assertEquals(null, hold.noteHeld(60f, rates, targetHz = 120f))
         assertTrue(hold.isHeld)
 
-        // Same 120 Hz target (or null/unknown query) keeps the hold active.
         assertFalse(hold.onTargetChanged(120f))
         assertFalse(hold.onTargetChanged(null))
         assertTrue(hold.isHeld)
 
-        // Switching to a 90 Hz target (e.g. 45 FPS cap) clears the hold so the new target can be attempted.
         assertTrue(hold.onTargetChanged(90f))
         assertFalse(hold.isHeld)
         assertEquals(60_000L, hold.noteHeld(60f, rates, targetHz = 90f))
