@@ -915,6 +915,27 @@ class KeyboardHostTest {
     }
 
     @Config(sdk = [33])
+    @Test fun hardwareControlRepeatsKeepTheCapturedTargetEpoch() {
+        var epoch = 3
+        val sentEpochs = mutableListOf<Int>()
+        val bound = KeyboardHost(activity, { true }, { text, _, _, _ -> texts += text },
+            { text, _, _, _, value -> texts += text; sentEpochs += value }, { epoch })
+        activity.setContentView(FrameLayout(activity).apply { addView(bound) })
+        bound.show()
+        idle()
+
+        val down = hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)
+        val repeat = hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, repeat = 1)
+        assertTrue(bound.typeHardwareKey(down, recipient = 9, capturedEpoch = 3))
+        epoch = 4
+        assertTrue(bound.typeHardwareKey(repeat, recipient = 9, capturedEpoch = 3))
+        idle()
+
+        assertEquals("a held control must keep the epoch from its initial press",
+            listOf(3, 3), sentEpochs)
+    }
+
+    @Config(sdk = [33])
     @Test fun newInputConnectionStartsWithoutOldComposition() {
         host.show()
         idle()

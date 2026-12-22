@@ -166,7 +166,8 @@ class KeyboardHost(
     }
 
     /** Types a hardware key press through the Android keyboard; false when a deletion cannot be applied. */
-    fun typeHardwareKey(event: KeyEvent, recipient: Int = recipientGeneration()): Boolean = batched {
+    fun typeHardwareKey(event: KeyEvent, recipient: Int = recipientGeneration(),
+                        capturedEpoch: Int = Int.MIN_VALUE): Boolean = batched {
         val control = hardwareControl(event.keyCode)
         if (control != null) {
             if (control == BACKSPACE || control == FORWARD_DELETE) {
@@ -178,7 +179,7 @@ class KeyboardHost(
                     deleteSurroundingInCodePoints(0, 1, recipient, true)
                 }
             }
-            val epoch = emitPendingText(recipient, true) ?: return@batched true
+            val epoch = emitPendingText(recipient, true, capturedEpoch) ?: return@batched true
             emit(control.toString(), recipient, true, epoch, checked = true)
             return@batched true
         }
@@ -252,7 +253,8 @@ class KeyboardHost(
     }
 
     /** Emits pending text before a control; the whole edit is rejected if its target moved. */
-    private fun emitPendingText(recipient: Int, hardware: Boolean): Int? {
+    private fun emitPendingText(recipient: Int, hardware: Boolean,
+                                capturedEpoch: Int = Int.MIN_VALUE): Int? {
         if (composingText.isNotEmpty() && composingTargetEpoch >= 0 &&
             targetEpoch() != composingTargetEpoch) {
             composingText = ""
@@ -264,7 +266,7 @@ class KeyboardHost(
             return null
         }
         val epoch = if (composingText.isNotEmpty() && composingTargetEpoch >= 0)
-            composingTargetEpoch else targetEpoch()
+            composingTargetEpoch else if (capturedEpoch != Int.MIN_VALUE) capturedEpoch else targetEpoch()
         flushDeadAccent(recipient, hardware, epoch)
         if (!finishComposing(recipient, hardware, epoch)) return null
         return epoch

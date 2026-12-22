@@ -528,12 +528,10 @@ class SecondScreenPresentation(
                 handled
             },
             sendText = { text, recipient, hardware, batch ->
-                WaylandCompositor.textInputCommit(text, recipient, batch, hardware)
-                if (!hardware && fieldKeyboard && text == "\r") root.post { closeFieldKeyboard() }
+                sessionActivity.sendImeText(text, recipient, hardware, batch)
             },
             sendTextAtEpoch = { text, recipient, hardware, batch, epoch ->
-                WaylandCompositor.textInputCommit(text, recipient, epoch, batch, hardware)
-                if (!hardware && fieldKeyboard && text == "\r") root.post { closeFieldKeyboard() }
+                sessionActivity.sendImeText(text, recipient, hardware, batch, epoch)
             },
             targetEpoch = { WaylandCompositor.textInputTargetEpoch() },
             recipientGeneration = { WaylandCompositor.textInputGeneration() },
