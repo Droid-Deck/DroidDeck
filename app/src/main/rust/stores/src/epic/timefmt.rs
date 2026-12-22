@@ -71,12 +71,13 @@ fn valid_calendar_date(year: i64, month: i64, day: i64) -> bool {
 }
 
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAYS: [&str; 7] = ["Mon,", "Tue,", "Wed,", "Thu,", "Fri,", "Sat,", "Sun,"];
 
 /// RFC 7231 IMF-fixdate, the HTTP `Date` header ("Sun, 06 Nov 1994 08:49:37 GMT").
 pub fn http_date_seconds(text: &str) -> Option<i64> {
     let mut parts = text.trim().split(' ');
     let weekday = parts.next()?;
-    if !weekday.ends_with(',') {
+    if !WEEKDAYS.iter().any(|w| w.eq_ignore_ascii_case(weekday)) {
         return None;
     }
     let day_text = parts.next()?;
@@ -102,29 +103,17 @@ pub fn http_date_seconds(text: &str) -> Option<i64> {
     if !zone.eq_ignore_ascii_case("GMT") || parts.next().is_some() {
         return None;
     }
-    if h > 23 || mi > 59 || se > 60 || !valid_calendar_date(year, month, day) {
+    let leap_second_ok = se == 60 && h == 23 && mi == 59;
+    if h > 23 || mi > 59 || (se > 59 && !leap_second_ok) || !valid_calendar_date(year, month, day) {
         return None;
     }
     Some(days_from_civil(year, month, day) * 86_400 + h * 3600 + mi * 60 + se)
 }
 
-fn civil_from_days(days: i64) -> (i64, i64, i64) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let year = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    (if month <= 2 { year + 1 } else { year }, month, day)
-}
-
 /// EGL names save manifests by a UTC timestamp in this exact shape, and the name order is
 /// the time order, so uploads stamp with `save_stamp(server_time)` and compare names.
 pub fn save_stamp(secs: i64) -> String {
-    let (year, month, day) = civil_from_days(secs.div_euclid(86_400));
+    let (year, month, day) = super::shop::civil_from_days(secs.div_euclid(86_400));
     let clock = secs.rem_euclid(86_400);
     let (h, mi, s) = (clock / 3600, clock % 3600 / 60, clock % 60);
     format!("{year:04}.{month:02}.{day:02}-{h:02}.{mi:02}.{s:02}")
@@ -185,6 +174,11 @@ mod tests {
         assert_eq!(http_date_seconds("Tue, 31 Feb 2026 00:00:00 GMT"), None);
         assert_eq!(http_date_seconds("Thu, 29 Feb 2026 00:00:00 GMT"), None);
         assert!(http_date_seconds("Thu, 29 Feb 2024 00:00:00 GMT").is_some());
+        assert!(http_date_seconds("Sat, 29 Feb 2000 00:00:00 GMT").is_some());
+        assert_eq!(http_date_seconds("Mon, 29 Feb 1900 00:00:00 GMT"), None);
+        assert_eq!(http_date_seconds("Bad, 01 Jan 2024 10:00:00 GMT"), None);
+        assert_eq!(http_date_seconds("Mon, 01 Jan 2024 10:00:60 GMT"), None);
+        assert!(http_date_seconds("Wed, 31 Dec 2025 23:59:60 GMT").is_some());
         assert_eq!(http_date_seconds("garbage"), None);
         assert_eq!(http_date_seconds(""), None);
     }

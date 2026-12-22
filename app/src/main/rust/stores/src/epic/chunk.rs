@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::io::Write;
 
 use flate2::{Compression, Decompress, FlushDecompress, Status};
@@ -7,6 +8,7 @@ use super::manifest::{ChunkInfo, Guid};
 
 pub const CHUNK_MAGIC: u32 = 0xB1FE_3AA2;
 const MIN_HEADER: usize = 41;
+const MAX_CHUNK_WINDOW: usize = 16 * 1024 * 1024;
 
 fn le_u32(b: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
@@ -26,6 +28,9 @@ pub fn decode(body: &[u8], info: &ChunkInfo) -> Result<Vec<u8>, String> {
         return Err("chunk header runs past the body".into());
     }
     let limit = info.window as usize;
+    if limit > MAX_CHUNK_WINDOW {
+        return Err(format!("chunk window {limit} exceeds maximum {MAX_CHUNK_WINDOW}"));
+    }
     let data = if flags & 1 != 0 {
         let end = header.saturating_add(stored).min(body.len());
         inflate(&body[header..end], limit)?
@@ -111,31 +116,8 @@ pub fn rolling_hash(data: &[u8]) -> u64 {
     state
 }
 
-const fn crc32_table() -> [u32; 256] {
-    let mut table = [0u32; 256];
-    let mut i = 0usize;
-    while i < 256 {
-        let mut v = i as u32;
-        let mut bit = 0;
-        while bit < 8 {
-            v = if v & 1 != 0 { (v >> 1) ^ 0xEDB8_8320 } else { v >> 1 };
-            bit += 1;
-        }
-        table[i] = v;
-        i += 1;
-    }
-    table
-}
-
-static CRC32_TABLE: [u32; 256] = crc32_table();
-
-/// CRC-32 (IEEE), identical to `zlib.crc32`, so chunk group numbers match EGL's without a dependency.
 pub fn crc32(data: &[u8]) -> u32 {
-    let mut state = 0xFFFF_FFFFu32;
-    for &byte in data {
-        state = CRC32_TABLE[((state ^ byte as u32) & 0xFF) as usize] ^ (state >> 8);
-    }
-    !state
+    crc32fast::hash(data)
 }
 
 /// The two-digit `ChunksV4` folder EGL stores a chunk under: crc32 of the 16 GUID bytes mod 100.
@@ -183,9 +165,17 @@ impl BuiltChunk {
 /// bytes than EGL's zlib (so `stored` and the CDN size differ); nothing else in the file
 /// depends on the compressor.
 pub fn encode(data: &[u8], guid: &Guid) -> Result<BuiltChunk, String> {
-    let mut block = vec![0u8; CHUNK_WINDOW];
-    block[..data.len()].copy_from_slice(data);
-    let sha1: [u8; 20] = Sha1::digest(&block).into();
+    if data.len() > CHUNK_WINDOW {
+        return Err(format!("chunk input {} bytes exceeds window {CHUNK_WINDOW}", data.len()));
+    }
+    let block: Cow<'_, [u8]> = if data.len() == CHUNK_WINDOW {
+        Cow::Borrowed(data)
+    } else {
+        let mut padded = vec![0u8; CHUNK_WINDOW];
+        padded[..data.len()].copy_from_slice(data);
+        Cow::Owned(padded)
+    };
+    let sha1: [u8; 20] = Sha1::digest(&*block).into();
     let rolling = rolling_hash(&block);
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), Compression::new(6));
     encoder.write_all(&block).map_err(|e| format!("chunk does not compress: {e}"))?;
@@ -271,6 +261,9 @@ mod tests {
         let mut longer = info.clone();
         longer.window = 4097;
         assert!(decode(&good, &longer).is_err());
+        let mut huge = info.clone();
+        huge.window = u32::MAX;
+        assert!(decode(&good, &huge).is_err());
         let stored = encode(&data, false);
         assert!(decode(&stored[..stored.len() - 1], &info).is_err());
         assert!(decode(&good[..40], &info).is_err());
@@ -285,6 +278,12 @@ mod tests {
         assert_eq!(decode(&encode(&data, true), &info).unwrap().len(), 100);
         info.window = 50;
         assert!(decode(&encode(&data, true), &info).is_err());
+    }
+
+    #[test]
+    fn encode_rejects_oversized_input() {
+        let huge = vec![0u8; CHUNK_WINDOW + 1];
+        assert!(super::encode(&huge, &[1, 2, 3, 4]).is_err());
     }
 }
 

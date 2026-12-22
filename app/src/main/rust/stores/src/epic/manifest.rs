@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::io::Read;
 
+use flate2::{Decompress, FlushDecompress, Status};
+
 use sha1::{Digest, Sha1 as Sha1Hasher};
 use crate::amazon::net::base64url;
 
@@ -146,6 +148,9 @@ fn parse_with_digest(bytes: &[u8], verify_digest: bool) -> Result<Manifest, Stri
     if u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) == BINARY_MAGIC {
         parse_binary(bytes, verify_digest)
     } else {
+        if verify_digest {
+            return Err("JSON manifests cannot be verified".into());
+        }
         parse_json(bytes)
     }
 }
@@ -260,6 +265,40 @@ fn section<'a>(body: &'a [u8], start: usize) -> Result<(&'a [u8], usize), String
     Ok((&body[start + 4..end], end))
 }
 
+pub(super) fn inflate_exact(stored: &[u8], want: usize) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(want.min(1024 * 1024));
+    let mut z = Decompress::new(true);
+    loop {
+        let (in_before, out_before) = (z.total_in(), out.len());
+        let consumed = in_before as usize;
+        let status = z
+            .decompress_vec(&stored[consumed..], &mut out, FlushDecompress::Finish)
+            .map_err(|e| format!("manifest body does not inflate: {e}"))?;
+        if out.len() > want {
+            return Err(format!("manifest body inflated past {want} bytes"));
+        }
+        if status == Status::StreamEnd {
+            if out.len() != want {
+                return Err(format!("manifest body inflated to {} bytes, header says {want}", out.len()));
+            }
+            if z.total_in() as usize != stored.len() {
+                return Err(format!(
+                    "manifest body has {} trailing compressed bytes",
+                    stored.len() - z.total_in() as usize
+                ));
+            }
+            return Ok(out);
+        }
+        if out.len() == out.capacity() {
+            out.reserve((want - out.len()).min(1024 * 1024).max(1));
+            continue;
+        }
+        if z.total_in() == in_before && out.len() == out_before {
+            return Err("manifest zlib stream is truncated".into());
+        }
+    }
+}
+
 fn parse_binary(bytes: &[u8], verify_digest: bool) -> Result<Manifest, String> {
     if bytes.len() < MIN_HEADER {
         return Err("binary manifest header too short".into());
@@ -288,15 +327,19 @@ fn parse_binary(bytes: &[u8], verify_digest: bool) -> Result<Manifest, String> {
     let inflated;
     let body: &[u8] = if flags & 1 != 0 {
         let want = raw_size as usize;
-        let mut out = Vec::with_capacity(want);
-        flate2::read::ZlibDecoder::new(stored)
-            .take(want as u64 + 1)
-            .read_to_end(&mut out)
-            .map_err(|e| format!("manifest body does not inflate: {e}"))?;
-        if out.len() != want {
-            return Err(format!("manifest body inflated to {} bytes, header says {want}", out.len()));
+        if verify_digest {
+            inflated = inflate_exact(stored, want)?;
+        } else {
+            let mut out = Vec::with_capacity(want);
+            flate2::read::ZlibDecoder::new(stored)
+                .take(want as u64 + 1)
+                .read_to_end(&mut out)
+                .map_err(|e| format!("manifest body does not inflate: {e}"))?;
+            if out.len() != want {
+                return Err(format!("manifest body inflated to {} bytes, header says {want}", out.len()));
+            }
+            inflated = out;
         }
-        inflated = out;
         &inflated
     } else {
         if verify_digest && stored.len() != raw_size as usize {
@@ -998,5 +1041,25 @@ mod tests {
         let doc = r#"{"ChunkHashList": {"ZZZZZZZZ000000000000000000000000": "001"}, "FileManifestList": []}"#;
         assert!(parse(doc.as_bytes()).is_err());
         assert!(parse(br#"{"FileManifestList": []}"#).is_err());
+    }
+
+    #[test]
+    fn parse_verified_rejects_json_and_trailing_compressed_bytes() {
+        assert!(parse_verified(br#"{"FileManifestList": []}"#).is_err());
+        let mut bytes = testing::build(&testing::TestManifest {
+            version: 17,
+            build: "2026.01.01-00.00.00".into(),
+            exe: "Game.exe".into(),
+            prereq: None,
+            chunks: Vec::new(),
+            files: Vec::new(),
+            compress: true,
+            meta_tail: Vec::new(),
+        });
+        assert!(parse_verified(&bytes).is_ok());
+        bytes.push(0xAA);
+        let stored = (bytes.len() - MIN_HEADER) as i32;
+        bytes[12..16].copy_from_slice(&stored.to_le_bytes());
+        assert!(parse_verified(&bytes).unwrap_err().contains("trailing"));
     }
 }

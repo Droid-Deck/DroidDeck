@@ -11,7 +11,6 @@
 //! which was verified byte for byte against real EGL captures.
 
 use std::collections::HashSet;
-use std::io::Read;
 
 use sha1::{Digest, Sha1 as Sha1Hasher};
 
@@ -21,7 +20,7 @@ use super::manifest::{self, ChunkInfo, FileEntry, Guid, PartRef, Reader, Sha1};
 /// The only save-manifest format this module reads or writes.
 pub const FORMAT_VERSION: u32 = 17;
 const HEADER_SIZE: usize = 41;
-const MAX_BODY: usize = 1 << 30;
+const MAX_BODY: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Meta {
@@ -67,12 +66,128 @@ pub struct SaveManifest {
 /// mirror or packed into chunks: no absolute path, no backslashes (the format separates
 /// with `/`), no empty or `.`/`..` segments.
 pub fn safe_save_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    let has_drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
     !path.is_empty()
         && !path.starts_with('/')
+        && !has_drive
         && !path.contains('\\')
+        && !path.contains('\0')
         && path.split('/').all(|seg| !seg.is_empty() && seg != "." && seg != "..")
 }
 
+fn validate_ascii(text: &str, what: &str) -> Result<(), String> {
+    if !text.is_ascii() {
+        return Err(format!("{what} is not ASCII: {text}"));
+    }
+    if text.contains('\0') {
+        return Err(format!("{what} contains a NUL byte"));
+    }
+    if i32::try_from(text.len().saturating_add(1)).is_err() {
+        return Err(format!("{what} is too long"));
+    }
+    Ok(())
+}
+
+fn validate_manifest(m: &SaveManifest) -> Result<(), String> {
+    if m.version != FORMAT_VERSION {
+        return Err(format!("unsupported save manifest version {}", m.version));
+    }
+    if m.links.len() != m.files.len() {
+        return Err("links length must match files length".into());
+    }
+    if m.file_flags.len() != m.files.len() {
+        return Err("file_flags length must match files length".into());
+    }
+    if m.custom.keys.len() != m.custom.values.len() {
+        return Err("custom fields keys and values lengths must match".into());
+    }
+    i32::try_from(m.meta.prereq_ids.len()).map_err(|_| "too many prereq ids".to_string())?;
+    i32::try_from(m.chunks.len()).map_err(|_| "too many chunks".to_string())?;
+    i32::try_from(m.files.len()).map_err(|_| "too many files".to_string())?;
+    i32::try_from(m.custom.keys.len()).map_err(|_| "too many custom fields".to_string())?;
+
+    validate_ascii(&m.meta.app_name, "meta.app_name")?;
+    validate_ascii(&m.meta.build_version, "meta.build_version")?;
+    validate_ascii(&m.meta.launch_exe, "meta.launch_exe")?;
+    validate_ascii(&m.meta.launch_command, "meta.launch_command")?;
+    for id in &m.meta.prereq_ids {
+        validate_ascii(id, "meta.prereq_ids")?;
+    }
+    for item in &m.meta.tail {
+        validate_ascii(item, "meta.tail")?;
+    }
+
+    let window = chunk::CHUNK_WINDOW as u32;
+    let mut chunk_guids = HashSet::with_capacity(m.chunks.len());
+    for c in &m.chunks {
+        if !chunk_guids.insert(c.guid) {
+            return Err(format!("chunk list repeats GUID {}", manifest::guid_text(&c.guid)));
+        }
+        if c.window != window {
+            return Err(format!("chunk {} has window {}, expected {window}", manifest::guid_text(&c.guid), c.window));
+        }
+        if c.group > u8::MAX as u64 {
+            return Err(format!("chunk {} group {} out of range", manifest::guid_text(&c.guid), c.group));
+        }
+        if i64::try_from(c.cdn_size).is_err() {
+            return Err(format!("chunk {} cdn_size {} out of range", manifest::guid_text(&c.guid), c.cdn_size));
+        }
+        if c.sha1.is_none() {
+            return Err(format!("chunk {} is missing SHA-1", manifest::guid_text(&c.guid)));
+        }
+    }
+
+    let mut seen_paths = HashSet::with_capacity(m.files.len());
+    for (file, link) in m.files.iter().zip(&m.links) {
+        validate_save_name(&file.path)?;
+        if !seen_paths.insert(file.path.as_str()) {
+            return Err(format!("manifest repeats save path: {}", file.path));
+        }
+        validate_ascii(link, "file link")?;
+        if file.sha1.is_none() {
+            return Err(format!("save file {} is missing SHA-1", file.path));
+        }
+        i32::try_from(file.tags.len()).map_err(|_| format!("save file {} has too many tags", file.path))?;
+        for tag in &file.tags {
+            validate_ascii(tag, "file tag")?;
+        }
+        i32::try_from(file.parts.len()).map_err(|_| format!("save file {} has too many parts", file.path))?;
+        let mut total = 0u64;
+        for part in &file.parts {
+            if !chunk_guids.contains(&part.guid) {
+                return Err(format!(
+                    "save file {} references unknown chunk {}",
+                    file.path,
+                    manifest::guid_text(&part.guid)
+                ));
+            }
+            let end = part
+                .offset
+                .checked_add(part.size)
+                .ok_or_else(|| format!("save file {} part range overflows", file.path))?;
+            if end > window {
+                return Err(format!("save file {} part range {}..{} exceeds window {window}", file.path, part.offset, end));
+            }
+            total = total
+                .checked_add(part.size as u64)
+                .ok_or_else(|| format!("save file {} size overflows", file.path))?;
+        }
+        if total != file.size {
+            return Err(format!("save file {} declares size {}, parts total {total}", file.path, file.size));
+        }
+    }
+
+    for key in &m.custom.keys {
+        validate_ascii(key, "custom key")?;
+    }
+    for value in &m.custom.values {
+        validate_ascii(value, "custom value")?;
+    }
+    Ok(())
+}
+
+/// Cloud key of a chunk kept by the save machinery: `ChunksV4/<two-digit group>/<rolling
 /// Cloud key of a chunk kept by the save machinery: `ChunksV4/<two-digit group>/<rolling
 /// hash>_<guid>.chunk`. The save counterpart of `Manifest::chunk_path`.
 pub fn chunk_cloud_path(info: &ChunkInfo) -> String {
@@ -126,6 +241,9 @@ pub struct BlockPacker {
     /// (path, sha1, size, part start, part count) per fed file, sealed into `FileEntry`s
     /// on `finish` once every part carries its block's GUID.
     pending: Vec<(String, Sha1, u64, usize, usize)>,
+    seen: HashSet<String>,
+    last_key: Option<String>,
+    poisoned: bool,
 }
 
 impl Default for BlockPacker {
@@ -142,6 +260,9 @@ impl BlockPacker {
             block_start: 0,
             blocks: 0,
             pending: Vec::new(),
+            seen: HashSet::new(),
+            last_key: None,
+            poisoned: false,
         }
     }
 
@@ -153,7 +274,19 @@ impl BlockPacker {
         content: &[u8],
         on_block: &mut dyn FnMut(usize, &[u8]) -> Result<Guid, String>,
     ) -> Result<Sha1, String> {
+        if self.poisoned {
+            return Err("block packer failed earlier and cannot be reused".into());
+        }
         validate_save_name(path)?;
+        if self.seen.contains(path) {
+            return Err(format!("duplicate save path: {path}"));
+        }
+        let sort_key = path.to_ascii_lowercase();
+        if let Some(prev) = &self.last_key {
+            if &sort_key < prev {
+                return Err(format!("save path {path} is out of packing order"));
+            }
+        }
         let start = self.parts.len();
         let mut pos = 0usize;
         while pos < content.len() {
@@ -163,11 +296,15 @@ impl BlockPacker {
             self.prefix.extend_from_slice(&content[pos..pos + take as usize]);
             pos += take as usize;
             if self.prefix.len() == chunk::CHUNK_WINDOW {
+                self.poisoned = true;
                 let guid = on_block(self.blocks, &self.prefix)?;
+                self.poisoned = false;
                 self.stamp_block(guid);
             }
         }
         let sha: Sha1 = Sha1Hasher::digest(content).into();
+        self.seen.insert(path.to_string());
+        self.last_key = Some(sort_key);
         self.pending
             .push((path.to_string(), sha, content.len() as u64, start, self.parts.len() - start));
         Ok(sha)
@@ -179,10 +316,15 @@ impl BlockPacker {
         mut self,
         on_block: &mut dyn FnMut(usize, &[u8]) -> Result<Guid, String>,
     ) -> Result<Vec<FileEntry>, String> {
+        if self.poisoned {
+            return Err("block packer failed earlier and cannot be reused".into());
+        }
         if !self.prefix.is_empty() {
             let mut block = std::mem::take(&mut self.prefix);
             block.resize(chunk::CHUNK_WINDOW, 0);
+            self.poisoned = true;
             let guid = on_block(self.blocks, &block)?;
+            self.poisoned = false;
             self.stamp_block(guid);
         }
         Ok(self
@@ -256,8 +398,11 @@ pub fn read(bytes: &[u8]) -> Result<SaveManifest, String> {
     }
     let stored = &bytes[HEADER_SIZE..];
     let body = if flags & 1 != 0 {
-        inflate_body(stored, raw_size as usize)?
+        manifest::inflate_exact(stored, raw_size as usize)?
     } else {
+        if stored.len() != raw_size as usize {
+            return Err(format!("manifest body of {} bytes, header says {raw_size}", stored.len()));
+        }
         stored.to_vec()
     };
     if body.len() != raw_size as usize {
@@ -272,23 +417,21 @@ pub fn read(bytes: &[u8]) -> Result<SaveManifest, String> {
     let meta = read_meta(r.section()?)?;
     let chunks = read_chunk_list(r.section()?)?;
     let (files, links, file_flags) = read_file_list(r.section()?)?;
-    for file in &files {
-        if !safe_save_path(&file.path) {
-            return Err(format!("manifest lists an unsafe save path: {}", file.path));
-        }
-    }
     let custom = read_custom(r.section()?)?;
     if r.pos != body.len() {
         return Err(format!("manifest body has {} trailing bytes", body.len() - r.pos));
     }
-    Ok(SaveManifest { version, meta, chunks, files, links, file_flags, custom })
+    let manifest = SaveManifest { version, meta, chunks, files, links, file_flags, custom };
+    validate_manifest(&manifest)?;
+    Ok(manifest)
 }
 
 /// Serialises a save manifest exactly the way EGL lays it out, always with an uncompressed
 /// body (`flags = 0`), which is what EGL itself uploads. Reading accepts compressed
 /// manifests, but writing normalises them: `read(write(read(x))) == read(x)` holds for
 /// every readable manifest, and `write(read(x)) == x` holds whenever `x` was uncompressed.
-pub fn write(m: &SaveManifest) -> Vec<u8> {
+pub fn write(m: &SaveManifest) -> Result<Vec<u8>, String> {
+    validate_manifest(m)?;
     let mut meta = Vec::new();
     meta.push(m.meta.data_version);
     meta.extend_from_slice(&m.meta.feature_level.to_le_bytes());
@@ -331,13 +474,6 @@ pub fn write(m: &SaveManifest) -> Vec<u8> {
 
     let mut fml = vec![0u8];
     fml.extend_from_slice(&(m.files.len() as i32).to_le_bytes());
-    // `links` and `file_flags` are parallel to `files`: the layout writes one per file.
-    debug_assert_eq!(m.links.len(), m.files.len(), "links must match files");
-    debug_assert_eq!(m.file_flags.len(), m.files.len(), "file_flags must match files");
-    debug_assert!(
-        m.files.iter().all(|f| safe_save_path(&f.path)),
-        "write must only be fed screened save paths"
-    );
     for f in &m.files {
         fstr(&mut fml, &f.path);
     }
@@ -382,6 +518,9 @@ pub fn write(m: &SaveManifest) -> Vec<u8> {
     section(&mut body, &cdl);
     section(&mut body, &fml);
     section(&mut body, &custom);
+    if body.len() > MAX_BODY || i32::try_from(body.len()).is_err() {
+        return Err(format!("save manifest body of {} bytes exceeds limit", body.len()));
+    }
 
     let mut out = Vec::with_capacity(HEADER_SIZE + body.len());
     out.extend_from_slice(&manifest::BINARY_MAGIC.to_le_bytes());
@@ -393,7 +532,7 @@ pub fn write(m: &SaveManifest) -> Vec<u8> {
     out.push(0u8); // flags: never compressed
     out.extend_from_slice(&m.version.to_le_bytes());
     out.extend_from_slice(&body);
-    out
+    Ok(out)
 }
 
 fn fstr(out: &mut Vec<u8>, s: &str) {
@@ -410,18 +549,6 @@ fn fstr(out: &mut Vec<u8>, s: &str) {
 fn section(out: &mut Vec<u8>, payload: &[u8]) {
     out.extend_from_slice(&((payload.len() + 4) as i32).to_le_bytes());
     out.extend_from_slice(payload);
-}
-
-fn inflate_body(stored: &[u8], want: usize) -> Result<Vec<u8>, String> {
-    let mut out = Vec::with_capacity(want);
-    flate2::read::ZlibDecoder::new(stored)
-        .take(want as u64 + 1)
-        .read_to_end(&mut out)
-        .map_err(|e| format!("save manifest body does not inflate: {e}"))?;
-    if out.len() != want {
-        return Err(format!("save manifest body inflated to {} bytes, header says {want}", out.len()));
-    }
-    Ok(out)
 }
 
 /// What [`read`] needs beyond the shared little-endian `Reader`: the strict string slot and
@@ -453,8 +580,10 @@ impl<'a> SaveReader<'a> for Reader<'a> {
         if raw[raw.len() - 1] != 0 {
             return Err("manifest string is not NUL terminated".into());
         }
-        String::from_utf8(raw[..raw.len() - 1].to_vec())
-            .map_err(|_| "manifest string is not UTF-8".into())
+        let text = String::from_utf8(raw[..raw.len() - 1].to_vec())
+            .map_err(|_| "manifest string is not UTF-8".to_string())?;
+        validate_ascii(&text, "manifest string")?;
+        Ok(text)
     }
 
     /// The length prefix covers itself: size bytes total, size-4 of payload.
@@ -530,11 +659,19 @@ fn read_chunk_list(data: &[u8]) -> Result<Vec<ChunkInfo>, String> {
     }
     let mut windows = Vec::with_capacity(count);
     for _ in 0..count {
-        windows.push(r.i32()?);
+        let window = r.i32()?;
+        if window != chunk::CHUNK_WINDOW as i32 {
+            return Err(format!("unsupported chunk window {window}"));
+        }
+        windows.push(window);
     }
     let mut sizes = Vec::with_capacity(count);
     for _ in 0..count {
-        sizes.push(r.i64()?);
+        let size = r.i64()?;
+        if size < 0 {
+            return Err(format!("negative chunk cdn_size {size}"));
+        }
+        sizes.push(size);
     }
     if r.pos != data.len() {
         return Err("chunk list has unrecognised bytes".into());
@@ -690,7 +827,7 @@ mod tests {
             file_flags: vec![0; count],
             custom: CustomFields { version: 0, keys: vec!["BackupLimit".into()], values: vec!["3".into()] },
         };
-        let bytes = write(&m);
+        let bytes = write(&m).unwrap();
         (m, bytes, chunk_bytes)
     }
 
@@ -712,7 +849,7 @@ mod tests {
 
         let back = read(&bytes).unwrap();
         assert_eq!(back, m);
-        assert_eq!(write(&back), bytes);
+        assert_eq!(write(&back).unwrap(), bytes);
         assert_eq!(back.version, 17);
         assert_eq!(back.chunks.len(), 2);
         assert_eq!(back.meta.tail, vec!["", "", ""]);
@@ -772,7 +909,7 @@ mod tests {
         assert_eq!(x[36], 1);
         // Reading keeps the model; writing normalises to EGL's own uncompressed layout.
         assert_eq!(read(&x).unwrap(), m);
-        let again = write(&read(&x).unwrap());
+        let again = write(&read(&x).unwrap()).unwrap();
         assert_eq!(again, uncompressed);
         // Everything but storedSize and the flags byte matches the compressed original.
         assert_eq!(&again[0..12], &x[0..12]);
@@ -889,13 +1026,13 @@ mod tests {
             assert_eq!(validate_save_name(good), Ok(()), "{good}");
         }
         // Not a clean relative path, or not ASCII.
-        for bad in ["", "/abs", "../up", "a/../b", "a//b", "./x", "back\\slash", ".", "caf\u{e9}.sav"] {
+        for bad in ["", "/abs", "../up", "a/../b", "a//b", "./x", "back\\slash", ".", "caf\u{e9}.sav", "a\0b.sav", "C:save.dat"] {
             assert!(validate_save_name(bad).is_err(), "{bad:?}");
         }
         // The packer screens every name it is fed.
         assert!(BlockPacker::new().push("../x.sav", b"", &mut |_, _| Ok([0; 4])).is_err());
         // A manifest that lists an unsafe path does not survive a read either. Built by
-        // hand: write() debug-asserts it is only fed screened paths.
+        // hand: write() refuses unscreened paths.
         let mut fml = vec![0u8];
         fml.extend_from_slice(&1i32.to_le_bytes());
         fstr(&mut fml, "../evil.sav");
@@ -943,13 +1080,112 @@ mod tests {
         cdl.extend_from_slice(&[2u8; 20]);
         cdl.extend_from_slice(&[0u8; 2]);
         for _ in 0..2 {
-            cdl.extend_from_slice(&0i32.to_le_bytes());
+            cdl.extend_from_slice(&(chunk::CHUNK_WINDOW as i32).to_le_bytes());
         }
         for _ in 0..2 {
             cdl.extend_from_slice(&0i64.to_le_bytes());
         }
         let err = read(&wrap_body(&body_with_sections(&[], &cdl, &[0, 0, 0, 0, 0], &[0, 0, 0, 0, 0]))).unwrap_err();
         assert!(err.contains("repeats GUID"), "{err}");
+    }
+
+    #[test]
+    fn packer_poisoned_and_order_checks_and_write_validation() {
+        let mut packer = BlockPacker::new();
+        packer.push("b.sav", b"1", &mut |_, _| Ok(guid_of(0))).unwrap();
+        assert!(packer.push("a.sav", b"2", &mut |_, _| Ok(guid_of(0))).is_err());
+        assert!(packer.push("b.sav", b"2", &mut |_, _| Ok(guid_of(0))).is_err());
+        let big = vec![0u8; chunk::CHUNK_WINDOW];
+        assert!(packer.push("c.sav", &big, &mut |_, _| Err("upload failed".into())).is_err());
+        assert!(packer.push("d.sav", b"3", &mut |_, _| Ok(guid_of(0))).is_err());
+        assert!(packer.finish(&mut |_, _| Ok(guid_of(0))).is_err());
+
+        let (m, _, _) = build_manifest(&[("slot0.sav", b"hi".to_vec())]);
+        let mut bad = m.clone();
+        bad.links.clear();
+        assert!(write(&bad).is_err());
+        let mut bad = m.clone();
+        bad.chunks[0].window = 1;
+        assert!(write(&bad).is_err());
+        let mut bad = m.clone();
+        bad.files[0].parts[0].guid = [9, 9, 9, 9];
+        assert!(write(&bad).is_err());
+        let mut bad = m.clone();
+        bad.files[0].size += 1;
+        assert!(write(&bad).is_err());
+        let mut bad = m;
+        bad.meta.app_name = "caf\u{e9}".into();
+        assert!(write(&bad).is_err());
+    }
+
+    #[test]
+    fn read_rejects_bad_window_unknown_part_duplicate_file_and_trailing_zlib() {
+        use flate2::{write::ZlibEncoder, Compression};
+        use std::io::Write;
+
+        let mut cdl = vec![0u8];
+        cdl.extend_from_slice(&1i32.to_le_bytes());
+        for word in [1u32, 2, 3, 4] {
+            cdl.extend_from_slice(&word.to_le_bytes());
+        }
+        cdl.extend_from_slice(&0u64.to_le_bytes());
+        cdl.extend_from_slice(&[1u8; 20]);
+        cdl.push(0);
+        cdl.extend_from_slice(&1i32.to_le_bytes());
+        cdl.extend_from_slice(&0i64.to_le_bytes());
+        assert!(read(&wrap_body(&body_with_sections(&[], &cdl, &[0, 0, 0, 0, 0], &[0, 0, 0, 0, 0]))).is_err());
+
+        let mut fml = vec![0u8];
+        fml.extend_from_slice(&1i32.to_le_bytes());
+        fstr(&mut fml, "a.sav");
+        fstr(&mut fml, "");
+        fml.extend_from_slice(&[0u8; 20]);
+        fml.push(0);
+        fml.extend_from_slice(&0i32.to_le_bytes());
+        fml.extend_from_slice(&1i32.to_le_bytes());
+        fml.extend_from_slice(&28i32.to_le_bytes());
+        for word in [9u32, 9, 9, 9] {
+            fml.extend_from_slice(&word.to_le_bytes());
+        }
+        fml.extend_from_slice(&0u32.to_le_bytes());
+        fml.extend_from_slice(&1u32.to_le_bytes());
+        assert!(read(&wrap_body(&body_with(&[], &fml, &[0, 0, 0, 0, 0]))).is_err());
+
+        let mut dup_fml = vec![0u8];
+        dup_fml.extend_from_slice(&2i32.to_le_bytes());
+        for _ in 0..2 {
+            fstr(&mut dup_fml, "dup.sav");
+        }
+        for _ in 0..2 {
+            fstr(&mut dup_fml, "");
+        }
+        dup_fml.extend_from_slice(&[0u8; 40]);
+        dup_fml.extend_from_slice(&[0u8; 2]);
+        for _ in 0..2 {
+            dup_fml.extend_from_slice(&0i32.to_le_bytes());
+        }
+        for _ in 0..2 {
+            dup_fml.extend_from_slice(&0i32.to_le_bytes());
+        }
+        assert!(read(&wrap_body(&body_with(&[], &dup_fml, &[0, 0, 0, 0, 0]))).is_err());
+
+        let plain = one_file_bytes();
+        let body = &plain[HEADER_SIZE..];
+        let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(body).unwrap();
+        let mut compressed = enc.finish().unwrap();
+        compressed.push(0xAA);
+        let mut trailing = Vec::new();
+        trailing.extend_from_slice(&manifest::BINARY_MAGIC.to_le_bytes());
+        trailing.extend_from_slice(&(HEADER_SIZE as i32).to_le_bytes());
+        trailing.extend_from_slice(&(body.len() as i32).to_le_bytes());
+        trailing.extend_from_slice(&(compressed.len() as i32).to_le_bytes());
+        let sha: Sha1 = Sha1Hasher::digest(body).into();
+        trailing.extend_from_slice(&sha);
+        trailing.push(1u8);
+        trailing.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
+        trailing.extend_from_slice(&compressed);
+        assert!(read(&trailing).unwrap_err().contains("trailing"));
     }
 
     /// A fixed synthetic model whose every byte — down to the chunk's CDN size, which is
@@ -1001,13 +1237,13 @@ mod tests {
             file_flags: vec![0],
             custom: CustomFields { version: 0, keys: Vec::new(), values: Vec::new() },
         };
-        let bytes = write(&m);
+        let bytes = write(&m).unwrap();
         let hex: String = sha2::Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
         assert_eq!(hex, "5e9a356001b3f87f84b943a882a014f12437fa17292ef68475c6c1acc7a95e33");
         assert_eq!(bytes.len(), 266);
         // The model survives its own bytes, and the re-encode is stable.
         assert_eq!(read(&bytes).unwrap(), m);
-        assert_eq!(write(&read(&bytes).unwrap()), bytes);
+        assert_eq!(write(&read(&bytes).unwrap()).unwrap(), bytes);
     }
 
     /// Second golden model, exercising the non-empty shapes the first one leaves at their
@@ -1102,12 +1338,12 @@ mod tests {
         // proving this model feeds the reference the very bytes the constants describe.
         let sha_a: Sha1 = Sha1Hasher::digest(&content_a).into();
         assert_eq!(sha_a, m.files[0].sha1.unwrap());
-        let bytes = write(&m);
+        let bytes = write(&m).unwrap();
         let hex: String = sha2::Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
         assert_eq!(hex, "11914966740b60d51a7fc30260ccb0013910cbc96644b7e1c246ef936639aee6");
         assert_eq!(bytes.len(), 506);
         assert_eq!(read(&bytes).unwrap(), m);
-        assert_eq!(write(&read(&bytes).unwrap()), bytes);
+        assert_eq!(write(&read(&bytes).unwrap()).unwrap(), bytes);
     }
 
     // ---- real EGL captures, opt-in via DD_EPIC_SAVE_SAMPLES ----
@@ -1150,6 +1386,7 @@ mod tests {
     }
 
     fn inflate_block(stored: &[u8]) -> Result<Vec<u8>, String> {
+        use std::io::Read;
         let mut out = Vec::new();
         flate2::read::ZlibDecoder::new(stored)
             .read_to_end(&mut out)
@@ -1187,7 +1424,7 @@ mod tests {
             for path in paths {
                 let bytes = fs::read(path).unwrap();
                 let m = read(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-                let again = write(&m);
+                let again = write(&m).unwrap();
                 assert_round_trip(path, &bytes, &again, &m);
                 manifests += 1;
             }
@@ -1326,10 +1563,10 @@ mod tests {
                 // Everything but the file list stays the original's, chunk CDN sizes
                 // included. Compare against the canonical (uncompressed) form of the
                 // original, since write always normalises compressed originals to flags=0.
-                let canonical = write(&m);
+                let canonical = write(&m).unwrap();
                 let mut rebuilt = m.clone();
                 rebuilt.files = packed_files;
-                assert_eq!(write(&rebuilt), canonical, "{} does not rebuild", path.display());
+                assert_eq!(write(&rebuilt).unwrap(), canonical, "{} does not rebuild", path.display());
                 rebuildable += 1;
             }
         }

@@ -104,13 +104,24 @@ pub struct AssembledFile {
     pub sha1: String,
 }
 
+const MAX_ASSEMBLED_BYTES: u64 = 512 * 1024 * 1024;
+
 /// Builds save files from per-chunk contents supplied by `chunk_of`, joining each file's
 /// parts in manifest order and checking its SHA-1 when the manifest carries one.
 pub fn assemble(
     files: &[FileEntry],
     mut chunk_of: impl FnMut(&PartRef) -> Result<Vec<u8>, String>,
 ) -> Result<Vec<AssembledFile>, String> {
+    assemble_limited(files, MAX_ASSEMBLED_BYTES, &mut chunk_of)
+}
+
+pub fn assemble_limited(
+    files: &[FileEntry],
+    max_total_bytes: u64,
+    mut chunk_of: impl FnMut(&PartRef) -> Result<Vec<u8>, String>,
+) -> Result<Vec<AssembledFile>, String> {
     let mut out = Vec::with_capacity(files.len());
+    let mut total = 0u64;
     for file in files {
         if !safe_save_path(&file.path) {
             return Err(format!("manifest lists an unsafe save path: {}", file.path));
@@ -119,18 +130,32 @@ pub fn assemble(
         for part in &file.parts {
             let data = chunk_of(part)?;
             let start = part.offset as usize;
-            let end = start + part.size as usize;
-            if end > data.len() {
-                return Err(format!(
+            let end = start
+                .checked_add(part.size as usize)
+                .ok_or_else(|| format!("save file {} part range overflows", file.path))?;
+            let slice = data.get(start..end).ok_or_else(|| {
+                format!(
                     "save file {} needs bytes {}..{} but chunk {} holds {}",
                     file.path,
                     start,
                     end,
                     manifest::guid_text(&part.guid),
                     data.len()
-                ));
-            }
-            content.extend_from_slice(&data[start..end]);
+                )
+            })?;
+            total = total
+                .checked_add(slice.len() as u64)
+                .filter(|&n| n <= max_total_bytes)
+                .ok_or_else(|| format!("assembled saves exceed {max_total_bytes} bytes"))?;
+            content.extend_from_slice(slice);
+        }
+        if content.len() as u64 != file.size {
+            return Err(format!(
+                "save file {} assembled to {} bytes, manifest says {}",
+                file.path,
+                content.len(),
+                file.size
+            ));
         }
         let sha1 = match file.sha1 {
             Some(expected) => {
@@ -169,5 +194,30 @@ mod tests {
         assert_eq!(files[0]["name"], "a.sav");
         assert_eq!(files[0]["modified"], 1_714_557_600_000i64);
         assert!(read_listing(&json!({}), "Fig").is_empty());
+    }
+
+    #[test]
+    fn assemble_checks_bounds_size_budget_and_sha1() {
+        let entry = FileEntry {
+            path: "slot0.sav".into(),
+            sha1: Some(Sha1Hasher::digest(b"hello").into()),
+            tags: Vec::new(),
+            parts: vec![PartRef { guid: [1, 2, 3, 4], offset: 0, size: 5 }],
+            size: 5,
+        };
+        assert!(assemble(&[entry.clone()], |_| Err("missing".into())).is_err());
+        assert!(assemble(&[entry.clone()], |_| Ok(b"hi".to_vec())).is_err());
+        let mut wrong_sha = entry.clone();
+        wrong_sha.sha1 = Some([0; 20]);
+        assert!(assemble(&[wrong_sha], |_| Ok(b"hello".to_vec())).is_err());
+        let mut wrong_size = entry.clone();
+        wrong_size.size = 6;
+        assert!(assemble(&[wrong_size], |_| Ok(b"hello".to_vec())).is_err());
+        assert!(assemble_limited(&[entry.clone()], 4, |_| Ok(b"hello".to_vec())).is_err());
+        let mut no_sha = entry;
+        no_sha.sha1 = None;
+        let got = assemble(&[no_sha], |_| Ok(b"hello".to_vec())).unwrap();
+        assert_eq!(got[0].content, b"hello");
+        assert!(got[0].sha1.is_empty());
     }
 }
