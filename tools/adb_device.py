@@ -36,6 +36,16 @@ def _device_lines(adb: str) -> list[tuple[str, dict[str, str]]]:
     return devices
 
 
+def unavailable(adb: str) -> list[str]:
+    """Transports ADB still lists but cannot use. They may be stale entries of a device it reaches another way."""
+    result = _run(adb, "devices")
+    found = []
+    for words in map(str.split, result.stdout.splitlines()[1:]):
+        if len(words) > 1 and words[-1] in ("offline", "unauthorized", "authorizing", "connecting"):
+            found.append(" ".join(words[:-1]))
+    return found
+
+
 def _device_list(adb: str) -> list[str]:
     return [serial for serial, _ in _device_lines(adb)]
 

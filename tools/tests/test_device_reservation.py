@@ -225,7 +225,8 @@ class OnlineClaimTest(unittest.TestCase):
         self.unreachable = set()
         self.real_snapshot, self.real_commit = lease.snapshot, lease.commit
         self.after_commit = None
-        for name, value in (("devices", self.devices), ("snapshot", self.snapshot), ("commit", self.commit)):
+        for name, value in (("devices", self.devices), ("snapshot", self.snapshot), ("commit", self.commit),
+                            ("unavailable", lambda adb: [])):
             patcher = patch.object(lease, name, side_effect=value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -337,13 +338,56 @@ class OnlineClaimTest(unittest.TestCase):
 
     def test_commands_sharing_a_lease_do_not_withdraw_a_confirmed_claim(self):
         def sibling_confirms_then_thor_claims():
-            self.act("fit", "confirm-online")
+            self.act("fit", "confirm-online", attempt=self.stored["fit"]["online"]["attempt"])
             lease.change(self.stored["thor"], 100, 1000, self.key("thor"), "online")
         self.after_commit = sibling_confirms_then_thor_claims
         self.assertEqual([], self.claim("fit"))
         self.assertNotIn("pending", self.stored["fit"]["online"])
         with self.assertRaises(lease.OnlineBusy):
             self.claim("thor")
+
+    def test_only_the_attempt_that_checked_the_others_confirms_or_withdraws(self):
+        self.act("fit", "online", attempt="old")
+        self.act("fit", "online", attempt="new")
+        with self.assertRaisesRegex(lease.LeaseError, "expired before it was confirmed"):
+            self.act("fit", "confirm-online", attempt="old")
+        self.act("fit", "withdraw-online", attempt="old")
+        self.act("fit", "confirm-online", attempt="new")
+        self.assertNotIn("pending", self.stored["fit"]["online"])
+
+    def test_inherited_claim_that_ended_meanwhile_is_claimed_again(self):
+        self.claim("fit")
+        real, calls = self.snapshot, []
+
+        def session_ends_after_the_first_look(adb, serial):
+            calls.append(serial)
+            if len(calls) == 2:
+                self.stored["fit"].pop("online")
+            return real(adb, serial)
+        with patch.object(lease, "snapshot", side_effect=session_ends_after_the_first_look):
+            self.claim("fit")
+        self.assertNotIn("pending", self.stored["fit"]["online"])
+
+    def test_second_build_cannot_reuse_a_confirmed_claim(self):
+        self.claim("fit")
+        with patch.dict(lease.os.environ, DD_LEASE="fit"):
+            with self.assertRaisesRegex(lease.LeaseError, "already online in package"):
+                lease.claim_online("adb", "fit", "other")
+
+    def test_unidentified_transport_of_the_same_device_is_not_another_holder(self):
+        alias = [{"model": "FIT", "transports": ["fit"]}, {"model": None, "transports": ["fit-alias"]}]
+        real = self.snapshot
+        with patch.object(lease, "devices", return_value=alias):
+            with patch.object(lease, "snapshot", side_effect=lambda adb, serial: real(adb, "fit")):
+                self.assertEqual([], self.claim("fit"))
+
+    def test_offline_transports_are_named(self):
+        with patch.object(lease, "unavailable", return_value=["192.0.2.1:5555"]):
+            self.assertEqual(["192.0.2.1:5555"], self.claim("fit"))
+        listing = subprocess.CompletedProcess([], 0, chr(10).join(
+            ("List of devices attached", "a (2)._adb" + chr(9) + "offline", "b" + chr(9) + "device", "")), "")
+        with patch("adb_device._run", return_value=listing):
+            self.assertEqual(["a (2)._adb"], lease.sys.modules["adb_device"].unavailable("adb"))
 
     def test_adopting_an_online_device_takes_its_claim_over(self):
         self.claim("fit")
@@ -369,7 +413,8 @@ class OnlineClaimTest(unittest.TestCase):
         self.claim("fit")
         state = self.stored["fit"]
         shown = lease.public(state, 100, 1000)["online"]
-        self.assertEqual({"owner": "fit-agent", "purpose": "Test fit", "since": 1000, "leaseEnded": False}, shown)
+        self.assertEqual({"owner": "fit-agent", "purpose": "Test fit", "since": 1000, "leaseEnded": False,
+                          "confirmed": True}, shown)
         state.pop("lease")
         self.assertNotIn("online", lease.public(state, 100, 1000))
         state["workers"] = ["session"]

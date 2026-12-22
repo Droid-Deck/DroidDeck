@@ -67,16 +67,18 @@ Steam runs a game on one signed-in device per account. A second one gets the "pl
 
 ```sh
 "$ctl" steam online --wait 600 || exit 1   # claim it, waiting for the current online device to finish
-"$ctl" launch 4474710 --wait
-"$ctl" steam offline                       # sign out, then give the claim up
+"$ctl" start steam --reuse --wait || exit 1
+"$ctl" launch 4474710 --wait || exit 1     # returns when the game has focus
+# ... run the test here ...
+"$ctl" steam offline                       # when the test is over: sign out, then give the claim up
 ```
 
 - The claim is part of your reservation, so reserve the device first. `devices` and `reservation` show it as `online`, with its owner, purpose and start.
 - While another device holds the claim, `steam online`, `start steam`, launching a Steam game and resuming a suspended Steam session stop with `ONLINE_ELSEWHERE` on a device that would sign in. Offline devices, games set to start without Steam and desktop sessions are not affected. `launch --game` needs an app build whose `library` reports `withoutSteam` to tell those games apart, otherwise it stops too. Offline mode `auto` signs in whenever there is a network, so use `steam offline` on devices that do not need Steam's servers.
-- `steam auto` claims too when Steam is running.
+- `steam auto` claims too when Steam is running. `start steam` and `launch` only check for a claim and never make one, so a device that is online without a claim is not protected.
 - On the online device `steam offline` waits until Steam's log says it signed out. `release` does the same first, and leaves the device in offline mode. If Steam does not confirm within 30 seconds, both fail with `TIMEOUT` and you keep the reservation and the claim: retry, or `stop` the session and release again. Keep the lease until `release` succeeds. Whoever adopts a device that is still online takes the claim over with it. If the lease expires instead, other devices defer until that device's session ends, shown as `leaseEnded`.
 - Two devices that claim at the same moment both step back. `--wait` retries at random intervals. A claim interrupted halfway expires after a minute.
-- The claim covers every device connected to the host, whichever account it uses. If a connected device does not answer, `steam online` stops with `ONLINE_UNCHECKED` and names it, because it could be the online one. After checking it yourself, `--ignore-unreachable` goes ahead.
+- The claim covers every device connected to the host, whichever account it uses. If a connected device does not answer, `steam online` stops with `ONLINE_UNCHECKED` and names it, because it could be the online one. After checking it yourself, `--ignore-unreachable` goes ahead. Transports that ADB lists as offline are only named in `warnings`, because they are often old entries of a device it still reaches.
 - Steam's own interface, direct ADB, tools from before this change and other apps that sign in to the same Steam account are not checked. Sign those apps out, or treat their device as the online one. Never accept the "playing on another device" prompt.
 
 The lease and bounded queue are in `/data/local/tmp/droiddeck-reservations/state`. Android flock protects a revision check and atomic rename. The build watermark consumes a separate best-effort display copy in app external files. It never grants access. Device uptime and boot ID decide expiry independently of host clocks.
