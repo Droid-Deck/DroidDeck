@@ -48,8 +48,9 @@ It enables `run`, `guest`, `cdp`, all `env` operations, `override`, `prefs`, `se
 `companion` ([companion packages](development/bottom-screen-companion-api.md#companion-packages)),
 and `glasses raw`. On a VITURE SDK link, `glasses set headTracking on` and
 `glasses set 3dof on` require opt-in if built-in tracking is active or its state is unknown.
-When built-in tracking is confirmed off and commands are disabled, these requests only save
-app preferences, even if the glasses change before the request runs. Other links and
+When built-in tracking is confirmed off and commands are disabled, these requests and the
+corresponding UI clicks only save app preferences. A queued UI click expires if the glasses
+change, while a structured command can still save the preference. Other links and
 disconnected head-tracking settings also only update app preferences.
 A `pending` response acknowledges the request. Check `glasses status` for the applied settings
 and any device error. Agent UI clicks require the same opt-in for hardware tracking changes,

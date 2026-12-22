@@ -808,7 +808,8 @@ object Glasses {
             if (pause && _state.value.viture?.nativeTrackingKnown == false)
                 retryHostTrackingReadback(sdk, 2, allowHandoff, unknownOnly = true)
         }
-        if (pause && sdk.trackingEnabled) {
+        val pausePoll = pause && sdk.trackingEnabled
+        if (pausePoll) {
             val paused = sdk.send(VitureProtocol.MSG_IMU, byteArrayOf(0))
             publish { it.copy(tracking = sdk.trackingEnabled) }
             if (!paused) {
@@ -817,9 +818,13 @@ object Glasses {
                 return false
             }
         }
-        if (dofAction == DofAction.SUSPEND || dofAction == DofAction.RESTORE || hostKey != null) {
+        var linkOnlyRestore: NativeRestore? = null
+        if (dofAction != DofAction.USER) {
             val mode = sdk.deviceValue(VitureSdk.VALUE_NATIVE_MODE)
-            val dof = if (mode == 1f) sdk.deviceValue(VitureSdk.VALUE_NATIVE_DOF) else null
+            val liveDof = if (mode == 1f) sdk.deviceValue(VitureSdk.VALUE_NATIVE_DOF) else null
+            val anonymousHost = dofAction == DofAction.HOST && hostKey == null
+            val dof = if (anonymousHost && !pausePoll && old.nativeTracking && liveDof != null && liveDof < 0f)
+                old.nativeDof?.toFloat() else liveDof
             val active = dof == 1f || dof == 2f
             val suspendNative = dofAction != DofAction.RESTORE
             if (mode == 0f || (suspendNative && dof == 0f) || (!suspendNative && active)) {
@@ -830,16 +835,18 @@ object Glasses {
             }
             if (suspendNative && active) {
                 // Stopping the IMU may have changed the mode since the last notification.
-                val pending = NativeRestore(checkNotNull(dof).toInt(), linkGeneration, hostKey ?: nativeRestoreKey(),
+                val key = if (dofAction == DofAction.HOST) hostKey else nativeRestoreKey()
+                val pending = NativeRestore(checkNotNull(dof).toInt(), linkGeneration, key,
                     temporary = dofAction == DofAction.SUSPEND,
                     server = if (dofAction == DofAction.SUSPEND) SteamVr.sceneServer(
                         File(app.filesDir, ".wayland-rt/droiddeck-steamvr/scene-focus.json")) else null)
-                if (!saveNativeRestore(pending)) {
+                if (anonymousHost) linkOnlyRestore = pending
+                else if (saveNativeRestore(pending)) vrNativeDof = pending
+                else {
                     readAfterFailure()
                     vitureError(-10)
                     return false
                 }
-                vrNativeDof = pending
             } else if (dof != 0f) {
                 readAfterFailure()
                 vitureError(-10)
@@ -856,7 +863,11 @@ object Glasses {
         val rc = if (explicitOff) explicitNativeOff(sdk) else sdk.deviceControl(command, value, extra)
         val handoff = command == VitureSdk.CONTROL_NATIVE_MODE && value == 1f && !old.nativeTracking
         if (rc == 0) {
-            if (dofAction == DofAction.HOST) nativeFallback = false
+            if (dofAction == DofAction.HOST) {
+                nativeFallback = false
+                // Without a serial the trial can roll back only on this connection.
+                linkOnlyRestore?.let { vrNativeDof = it }
+            }
             if (explicitTracking) nativeChoiceWithoutSerial = vrNativeDof == null && nativeRestoreKey() == null
             val choiceSaved = !explicitTracking || explicitOff || clearNativeRestore(accepted = true)
             if (command == VitureSdk.CONTROL_NATIVE_MODE || command == VitureSdk.CONTROL_NATIVE_DOF) trackingChoice++
@@ -1210,15 +1221,16 @@ object Glasses {
             )
         }
     }
-    private fun postTrackingChoice(on: Boolean, generation: Long, block: () -> Unit) {
+    private fun postTrackingChoice(on: Boolean, generation: Long, block: (preferenceOnly: Boolean) -> Unit) {
         val target = link
-        post(requiresCommands = on && target is VitureDeviceLink, generation = generation) {
-            if (link === target) block()
+        val preferenceOnly = on && agentPreferenceOnly(target)
+        post(requiresCommands = on && target is VitureDeviceLink && !preferenceOnly, generation = generation) {
+            if (link === target) block(preferenceOnly)
         }
     }
 
-    fun set3dof(on: Boolean, generation: Long = linkGeneration) = postTrackingChoice(on, generation) {
-        applyScreenTracking(on, sameLink = true)
+    fun set3dof(on: Boolean, generation: Long = linkGeneration) = postTrackingChoice(on, generation) { preferenceOnly ->
+        applyScreenTracking(on, allowHandoff = !preferenceOnly)
     }
 
     private fun agentPreferenceOnly(target: GlassesLink?): Boolean {
@@ -1236,10 +1248,10 @@ object Glasses {
         }
     }
 
-    private fun applyScreenTracking(on: Boolean, sameLink: Boolean) {
+    private fun applyScreenTracking(on: Boolean, allowHandoff: Boolean) {
         if (!_state.value.supportsScreen3dof) return
         screenChoice++
-        if (on && !sameLink) saveHostPreference(screen = true)
+        if (on && !allowHandoff) saveHostPreference(screen = true)
         else if (on) enableHostTracking(screen = true)
         else update { it.copy(picture3d = if (it.picture3d == GlassesSettings.PICTURE_SCREEN)
             GlassesSettings.PICTURE_AUTO else it.picture3d) }
@@ -1292,8 +1304,9 @@ object Glasses {
             picture3d = if (screen) GlassesSettings.PICTURE_SCREEN else it.picture3d) }
     }
 
-    fun setHeadTracking(on: Boolean, generation: Long = linkGeneration) = postTrackingChoice(on, generation) {
-        if (on) enableHostTracking() else disableHostTracking(updatePolling = true)
+    fun setHeadTracking(on: Boolean, generation: Long = linkGeneration) = postTrackingChoice(on, generation) { preferenceOnly ->
+        if (preferenceOnly) saveHostPreference(screen = false)
+        else if (on) enableHostTracking() else disableHostTracking(updatePolling = true)
     }
 
     private fun disableHostTracking(updatePolling: Boolean) {
