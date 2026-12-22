@@ -267,8 +267,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val inputMotion = InputMotion { inputRouter }
     private val heldKeys = HeldInput { code, down -> WaylandCompositor.nativeSendKey(code, if (down) 1 else 0) }
     private val heldButtons = HeldInput(::sendSceneButton)
-    private val boundKeys = com.droiddeck.launcher.input.LabelKeys { code, down -> heldKeys.set(4, code, down, layoutKeySender) }
-    private val gestureKeys = com.droiddeck.launcher.input.LabelKeys { code, down -> heldKeys.set(2, code, down, layoutKeySender) }
+    private val boundKeys = com.droiddeck.launcher.input.LabelKeys { code, down -> heldKeys.set(4, code, down) }
+    private val gestureKeys = com.droiddeck.launcher.input.LabelKeys { code, down -> heldKeys.set(2, code, down) }
     private val inputOutput = object : InputOutput {
         override fun key(code: Int, down: Boolean) = boundKeys.key(code, down)
         override fun button(code: Int, down: Boolean) { heldButtons.set(4, code, down) }
@@ -5024,9 +5024,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             return true
         }
         override fun onZoom(steps: Int) {
-            heldKeys.set(128, KEY_LEFTCTRL, true, layoutKeySender)
+            heldKeys.set(128, KEY_LEFTCTRL, true)
             sendSceneWheel(steps)
-            heldKeys.set(128, KEY_LEFTCTRL, false, layoutKeySender)
+            heldKeys.set(128, KEY_LEFTCTRL, false)
         }
         override fun onLongPress() {
             @Suppress("DEPRECATION")
@@ -7097,11 +7097,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (down && pipUi) return
         val code = if (key == KEY_RIGHTCTRL && SessionState.mode == SessionService.MODE_DESKTOP) KEY_LEFTCTRL else key
         if (owner == 1) { if (down) guestKeysDown.add(code) else guestKeysDown.remove(code) }
-        heldKeys.set(owner, code, down, if (orderedImeKey) orderedImeKeySender else layoutKeySender)
+        val orderedSender = if (orderedImeKey || com.droiddeck.launcher.input.GuestLayout.active != null) orderedImeKeySender else null
+        heldKeys.set(owner, code, down, orderedSender)
     }
-
-    private val layoutKeySender: ((Int, Boolean) -> Unit)?
-        get() = if (com.droiddeck.launcher.input.GuestLayout.active != null) orderedImeKeySender else null
 
     private val orderedImeKeySender: (Int, Boolean) -> Unit = { code, down ->
         WaylandCompositor.nativeSendKeyOrdered(code, if (down) 1 else 0)
