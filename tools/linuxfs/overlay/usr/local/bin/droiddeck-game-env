@@ -247,24 +247,31 @@ def sha_ni_openssl(exe):
 
 STORE_LAUNCHER = ".droiddeck-launch.bat"
 STORE_SIDECAR = ".droiddeck-store.json"
+EPIC_ARGS = ".droiddeck-epic-args"
 
 
 COMPANION_REPLACED = {}
 
 
-def store_game_exe(exe):
+def store_sidecar(exe):
     exe = COMPANION_REPLACED.get(exe, exe)
     if os.path.basename(exe).lower() != STORE_LAUNCHER:
-        return exe
-    folder = os.path.dirname(exe)
+        return None
     try:
-        with open(os.path.join(folder, STORE_SIDECAR), encoding="utf-8") as source:
+        with open(os.path.join(os.path.dirname(exe), STORE_SIDECAR), encoding="utf-8") as source:
             sidecar = json.load(source)
     except (OSError, ValueError):
-        return exe
-    target = sidecar.get("exe") if isinstance(sidecar, dict) else None
+        return None
+    return sidecar if isinstance(sidecar, dict) else None
+
+
+def store_game_exe(exe):
+    exe = COMPANION_REPLACED.get(exe, exe)
+    sidecar = store_sidecar(exe)
+    target = sidecar.get("exe") if sidecar else None
     if not isinstance(target, str) or not target.strip() or "\0" in target:
         return exe
+    folder = os.path.dirname(exe)
     normalized = target.replace("\\", "/")
     if ":" in normalized or normalized.startswith("/") or ".." in normalized.split("/"):
         return exe
@@ -281,6 +288,39 @@ def store_game_exe(exe):
     except ValueError:
         return exe
     return candidate
+
+
+def split_cmd_args(line):
+    args, token, in_quotes = [], [], False
+    for ch in line:
+        if ch == '"':
+            in_quotes = not in_quotes
+        elif ch.isspace() and not in_quotes:
+            if token:
+                args.append("".join(token))
+                token = []
+        else:
+            token.append(ch)
+    if token:
+        args.append("".join(token))
+    return args
+
+
+def store_game_args(exe):
+    sidecar = store_sidecar(exe)
+    if not sidecar:
+        return []
+    if sidecar.get("store") == "epic":
+        epic_args = os.path.join(os.path.dirname(exe), EPIC_ARGS)
+        if os.path.isfile(epic_args):
+            try:
+                with open(epic_args, encoding="utf-8", errors="replace") as source:
+                    line = source.readline().strip()
+            except OSError:
+                return []
+            return split_cmd_args(line)
+    raw = sidecar.get("args")
+    return [arg for arg in raw if isinstance(arg, str)] if isinstance(raw, list) else []
 
 
 def game_files(exe):
@@ -338,6 +378,7 @@ def xbox_identity(exe):
 class Game:
 
     def __init__(self, exe, args, app_id=""):
+        self.sidecar_args = store_game_args(exe)
         exe = store_game_exe(exe)
         self.exe = exe
         self.args = args
@@ -460,6 +501,14 @@ def assassins_creed_x87(game):
 def playstation_pc_sdk_x87(game):
     if PSPC_SDK_FILES & (game.files | unreal_binary_files(game.exe)):
         return {"FEX_X87REDUCEDPRECISION": "0"}, [], "PlayStation PC SDK: FEX with full x87 precision"
+
+
+@fix
+def arkham_origins_d3d9(game):
+    if (game.app_id == "209000" or game.stem == "batmanorigins") and not any(
+        re.fullmatch(r"[-/]?d3d(?:9|10|11)", a, re.IGNORECASE) for a in (*game.args, *game.sidecar_args)
+    ):
+        return {}, ["-d3d9"], "Batman: Arkham Origins: DirectX 9 renderer (D3D11 requests an R32G32B32_FLOAT texture unsupported by the driver)"
 
 
 @fix
@@ -1657,21 +1706,17 @@ def upscale_link(source, target, hard_link=True):
     equal."""
     if upscale_same_file(source, target):
         return
-    staged = target + ".droiddeck-tmp"
-    if os.path.lexists(staged):
-        os.unlink(staged)
-    try:
-        if not hard_link:
-            raise OSError("copy wanted")
-        os.link(source, staged)
-    except OSError:
-        with open(source, "rb") as src, open(staged, "wb") as dst:
-            while True:
-                chunk = src.read(1 << 20)
-                if not chunk:
-                    break
-                dst.write(chunk)
-    os.replace(staged, target)
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(target)) as folder:
+      staged = os.path.join(folder, os.path.basename(target))
+      if hard_link:
+        try:
+          os.link(source, staged)
+        except OSError:
+          hard_link = False
+      if not hard_link:
+        with open(source, "rb") as src, open(staged, "xb") as dst:
+          shutil.copyfileobj(src, dst, 1 << 20)
+      os.replace(staged, target)
 
 
 # DLSS games load nvapi64.dll and NGX's core from system32 only (NGXCore FullPath is C:\windows\system32), which
@@ -2147,6 +2192,15 @@ def relative_link_to(path, source):
         return False
 
 
+def zeroed_fex_copy(path, source, machines):
+  if path.name.lower() not in ("libarm64ecfex.dll", "libwow64fex.dll") or source.parent.name != "aarch64-windows":
+    return False
+  if not PE["machine_compatible"](source, machines) or not path.stat().st_size:
+    return False
+  with path.open("rb") as binary:
+    return all(not chunk.strip(b"\0") for chunk in iter(lambda: binary.read(1 << 16), b""))
+
+
 def repair_foreign_system_dlls(prefix, proton, env=None):
     repaired = []
     for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env):
@@ -2156,7 +2210,17 @@ def repair_foreign_system_dlls(prefix, proton, env=None):
             reason = "relative link"
         elif path.is_file():
             machine = pe_machine(path)
-            if machine is None or PE["machine_compatible"](path, machines, machine, builtins):
+            if machine is None:
+              try:
+                if not zeroed_fex_copy(path, source, machines):
+                  continue
+                # Wine can write through a link into the shared Proton installation.
+                upscale_link(str(source), str(path), hard_link=False)
+                repaired.append(f"{folder}/{name} (zero-filled)")
+              except OSError as error:
+                print(f"droiddeck-game-env: could not repair {folder}/{name}: {error}", file=sys.stderr)
+              continue
+            if PE["machine_compatible"](path, machines, machine, builtins):
                 continue
             reason = "machine 0x%x" % machine
         else:
@@ -2411,8 +2475,7 @@ def heal_prefix(prefix_path, proton, env):
         print("droiddeck-game-env: restored system DLLs this Proton's own programs do not load: %s" % ", ".join(restored),
               file=sys.stderr)
     if fixed:
-        print("droiddeck-game-env: replaced foreign-architecture system DLLs with this Proton's own: %s" % ", ".join(fixed),
-              file=sys.stderr)
+        print("droiddeck-game-env: repaired system DLLs from Proton:", ", ".join(fixed), file=sys.stderr)
     if stale:
         print("droiddeck-game-env: removed Wine libraries another Proton left that this Proton does not ship: %s"
               % ", ".join(stale), file=sys.stderr)

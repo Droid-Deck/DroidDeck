@@ -35,6 +35,67 @@ selection, and restores Default component choices for the next game. **Use
 Default** removes the game override. Component packages must first be downloaded
 or imported on the Default Components page.
 
+At session start, DroidDeck rebuilds a component cache if its completion record
+is invalid, a file in the saved hash list is missing, or a cached library
+contains only zeros. Files that the package never supplied are optional.
+If the package also contains only zeros, the game inherits the default.
+For a damaged default, DroidDeck uses that Proton build's saved original.
+The selection stays in place for the next successful download. An import cannot
+replace a package that is in use.
+
+Auto and Downloads can fetch different packages at the same time. A second
+download for the same file waits until the first transfer, checksum check
+and installation finish. A failed transfer can still resume.
+
+Recovery checks the archive digest saved when you selected the package.
+For an older default, it can also check the installed file hashes. An
+unreadable archive needs the same evidence as a zero-filled one. Auto checks
+the required ARM64X format before it publishes a graphics repair. A matching
+filename is not sufficient. If the package does not match or the checksums
+are missing, clear the override or restore the original component before
+you download a replacement.
+
+If a game needs the companion FEX build for a different Proton type,
+DroidDeck records that archive's digest when it first uses the companion.
+An import cannot replace a companion while it is selected indirectly.
+For an older selection, DroidDeck can use the hashes from the last published
+companion files when no archive digest is available.
+If the companion and its cache are damaged, the game uses the tool's default
+until a matching download restores the override. The game choice stays set.
+
+If a guest can still read the published file list, DroidDeck keeps its
+sources. A repair can replace only the archive if the active cache is intact.
+Stop the session before a repair that must rebuild those files. Save states
+for other games can also use those files. Load each save state, save your
+progress in-game, then quit without creating a new save state. Retry when no
+saved sessions remain. If publication fails, the download stays available for
+retry.
+
+Auto excludes launches that Steam logged during a fallback, even if the
+repair finishes before Auto reads the result. To distinguish starts in the
+same second, it uses Steam's start process ID and counts repeated entries.
+The exit process ID can differ.
+
+If a live fallback begins with a launch in progress, the table can include
+a receipt request for that game, tool and component. Only a wrapper that
+selects the fallback checks the last 64 KiB of Steam's console log. It
+records a receipt only if the latest open start matches the expected game,
+time and process ID. The receipt excludes that launch from the trial.
+Auto removes receipts when it retires the fallback history.
+
+With no matching receipt, Auto uses the log boundary. A missing process ID,
+log rotation or a start between table preparation and publication can make
+that estimate inaccurate. Avoid changing components during launch.
+
+Xbox compatibility setup checks the game's choice again after the transfer
+and before it installs or publishes a shared component. If you changed the
+choice during the transfer, setup keeps your choice and skips installation.
+
+Wine can keep a separate copy of each FEX loader DLL in a game's Windows
+prefix. Before launch, DroidDeck replaces a copy that contains only zeros with
+a compatible DLL from the selected Proton. If the copy fails, it removes the
+partial file and leaves the original in place.
+
 FEX, DXVK and VKD3D-Proton each have an **Auto** or **Manual** mode on the Default
 Components page. Auto is the default unless a component already uses a package the
 user picked, which keeps it on Manual. In Auto, DroidDeck checks the
