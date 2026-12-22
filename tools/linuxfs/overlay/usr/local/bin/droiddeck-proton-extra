@@ -74,7 +74,7 @@ def release_asset(source, tag):
 
 def sources(url):
     """The tarball may come through a mirror; the release metadata it was picked from may not."""
-    if not url.startswith("https://github.com/"):
+    if not url.startswith("https://github.com/") or os.environ.get("DD_DIRECT_DOWNLOADS"):
         return [url]
     return [url] + [mirror + url for mirror in MIRRORS]
 
@@ -91,9 +91,9 @@ def measure(url, seconds=8):
         return 0.0
 
 
-def ranked(url):
+def ranked(url, mirrors):
     """A tarball this size is worth measuring for: the first source to answer is not the fastest."""
-    candidates = sources(url)
+    candidates = sources(url) if mirrors else [url]
     if len(candidates) == 1:
         return candidates
     rates = sorted(((measure(candidate), candidate) for candidate in candidates), reverse=True)
@@ -101,13 +101,15 @@ def ranked(url):
     return [candidate for _, candidate in rates]
 
 
-def download(url, path):
+def download(url, path, mirrors=False):
     """Resumable, because this is hundreds of megabytes over a phone's connection. curl is used
     rather than urllib so a retry continues rather than starting again, and a source that stops
     moving hands its bytes to the next one."""
     log("downloading %s" % os.path.basename(path))
-    for candidate in ranked(url):
+    mirrored = False
+    for candidate in ranked(url, mirrors):
         if candidate != url:
+            mirrored = True
             log("source %s" % candidate.split("/")[2])
         rc = subprocess.call([
             "curl", "-fL", "--retry", "3", "--retry-delay", "3", "--retry-connrefused",
@@ -115,11 +117,11 @@ def download(url, path):
             "-C", "-", "-A", USER_AGENT, "-o", path, candidate])
         if rc == 0:
             log("downloaded %.0f MB" % (os.path.getsize(path) / 1048576.0))
-            return
+            return mirrored
     raise SystemExit("droiddeck-proton-extra: download failed on every source")
 
 
-def verify(path, sums_url):
+def verify(path, sums_url, required=False):
     if not sums_url:
         log("no checksum published; skipping verification")
         return
@@ -128,6 +130,10 @@ def verify(path, sums_url):
         with urllib.request.urlopen(req, timeout=60) as r:
             want = r.read().decode("utf-8", "replace").split()[0].lower()
     except (urllib.error.URLError, IndexError, OSError) as e:
+        if required:
+            os.unlink(path)
+            raise SystemExit("droiddeck-proton-extra: could not read the checksum (%s); "
+                             "a mirrored download is not installed unchecked" % e)
         log("could not read the checksum (%s); skipping verification" % e)
         return
     h = hashlib.sha512()
@@ -213,8 +219,8 @@ def main():
         tarball = local
     else:
         tarball = os.path.join(staging, os.path.basename(url.split("?")[0]))
-        download(url, tarball)
-        verify(tarball, sums)
+        mirrored = download(url, tarball, mirrors=bool(sums))
+        verify(tarball, sums, required=mirrored)
 
     unpacked = os.path.join(staging, "unpacked")
     shutil.rmtree(unpacked, ignore_errors=True)

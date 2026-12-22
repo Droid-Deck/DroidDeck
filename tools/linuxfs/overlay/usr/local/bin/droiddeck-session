@@ -2513,7 +2513,11 @@ case $mode in
       fi
       steam_started=$SECONDS
       package_source=()
-      [ "${steam_x64:-0}" = 0 ] && [ -s "$steam_root/package/droiddeck-cdn" ] && package_source=(-overridepackageurl "https://$(cat "$steam_root/package/droiddeck-cdn")")
+      # Used for one start only: a source that was fastest at install time must not pin every later client update.
+      if [ "${steam_x64:-0}" = 0 ] && [ -s "$steam_root/package/droiddeck-cdn" ]; then
+        package_source=(-overridepackageurl "https://$(cat "$steam_root/package/droiddeck-cdn")")
+        rm -f "$steam_root/package/droiddeck-cdn"
+      fi
       PATH="$dd_steam_path" \
       TMPDIR="$dd_steam_tmpdir" \
       DD_STEAM_WEBHELPER="$steam_root/steamrtarm64/steamwebhelper" \

@@ -8,6 +8,7 @@ GITHUB_MIRRORS="https://gh-proxy.com https://gh-proxy.org https://ghproxy.net ht
 github_sources() {
   local url=$1 mirror
   echo "$url"
+  [ -z "${DD_DIRECT_DOWNLOADS:-}" ] || return 0
   case $url in
     https://github.com/*)
       for mirror in $GITHUB_MIRRORS; do echo "$mirror/$url"; done

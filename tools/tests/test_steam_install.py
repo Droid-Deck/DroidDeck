@@ -53,6 +53,9 @@ def done(status, code='200'):
 host_fail = os.environ.get('TEST_FAIL_HOST')
 if host_fail and host_fail in url:
     done(22, '000')
+fast = os.environ.get('TEST_FAST_HOST')
+if probe and fast and fast in url:
+    done(28, '5000000')
 action = []
 plan = os.environ.get('TEST_PLAN')
 if plan and os.path.exists(plan) and '-r' not in args:
@@ -456,6 +459,36 @@ done(28 if end < len(data) else 0)
         self.assertEqual(b'plain-package', (package / 'a.zip.1111').read_bytes())
         self.assertFalse(list(package.glob('*.installed')))
         self.assertFalse(list(package.glob('*.manifest')))
+
+    def test_a_plain_install_uses_the_fastest_cdn_and_records_it_for_the_first_start(self):
+        for parallel in ('1', '4'):
+            with self.subTest(parallel=parallel):
+                shutil.rmtree(self.data, ignore_errors=True)
+                self.requests.write_text('')
+                result = self.install(TEST_FAST_HOST='fastly', DD_STEAM_PARALLEL=parallel)
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual(CDNS[2] + '/steamdeck_publicbeta.zip', self.requests.read_text().splitlines()[-1])
+                self.assertEqual('client-update.fastly.steamstatic.com/\n',
+                                 (self.steam / 'package/droiddeck-cdn').read_text())
+
+    def test_the_cache_pass_downloads_from_the_fastest_cdn(self):
+        self.cache_manifest()
+        result = self.install(None, '--cache', TEST_FAST_HOST='fastly')
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual([CDNS[2] + '/a.zip.1111', CDNS[2] + '/b.zip.vz.2222_14'],
+                         sorted(self.requests.read_text().splitlines()[1:]))
+        self.assertFalse((self.steam / 'package/droiddeck-cdn').exists())
+
+    def test_the_recorded_cdn_is_passed_to_one_start_only(self):
+        session = SCRIPT.with_name('droiddeck-session').read_text()
+        start = session.index('      package_source=()')
+        snippet = session[start:session.index('\n      fi\n', start) + len('\n      fi\n')]
+        package = self.steam / 'package'
+        package.mkdir(parents=True)
+        (package / 'droiddeck-cdn').write_text('host.example/\n')
+        run = 'steam_root=$1\n' + (snippet + 'echo "${package_source[@]}"\n') * 2
+        result = subprocess.run(['bash', '-c', run, 'sh', str(self.steam)], text=True, capture_output=True)
+        self.assertEqual(['-overridepackageurl https://host.example/', ''], result.stdout.splitlines(), result.stderr)
 
     def test_the_cache_pass_is_not_repeated_for_the_same_client_version(self):
         self.cache_manifest()
