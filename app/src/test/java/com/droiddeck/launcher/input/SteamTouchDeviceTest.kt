@@ -26,7 +26,6 @@ class SteamTouchDeviceTest {
         }
 
         dev.plugged = true
-        // Enable gyro requested flag (OFF_SETTING30 = 132).
         map.putInt(132, 1)
 
         val sticks = shortArrayOf(100, -200, 300, -400)
@@ -39,11 +38,9 @@ class SteamTouchDeviceTest {
         assertEquals((-400).toShort(), map.getShort(16 + 14))
         assertEquals(66.toShort(), map.getShort(16 + 26))
 
-        // Duplicate controls report is a no-op (seq unchanged).
         dev.setControls(0x0102030405060708L, sticks, pads)
         assertEquals(2L, map.getLong(8))
 
-        // Motion preserves existing controls and clamps 2x gyro.
         dev.setMotion(shortArrayOf(10, -20, 30), shortArrayOf(500, 20_000, -20_000))
         assertEquals(4L, map.getLong(8))
         assertEquals(0x0102030405060708L, map.getLong(16))

@@ -14,11 +14,7 @@ import com.droiddeck.launcher.session.SessionEvents
 import com.droiddeck.launcher.session.SessionState
 import org.json.JSONObject
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.attribute.BasicFileAttributes
-import java.nio.file.attribute.FileTime
 import java.util.UUID
-import kotlin.math.abs
 
 object AgentGuest {
     private val main by lazy { Handler(Looper.getMainLooper()) }
@@ -47,19 +43,9 @@ object AgentGuest {
     @Volatile private var routeDir: File? = null
     private const val TAG = "AgentGuest"
     private const val POLL_MS = 50L
-    private const val MAX_JSON_BYTES = 1024L * 1024L
-    private const val RACY_MTIME_MS = 50L
     private val lock = Any()
     private var observer: FileObserver? = null
     private var lastFocusKey: String? = null
-    private data class CachedFocus(
-        val path: String,
-        val lastModified: FileTime,
-        val length: Long,
-        val fileKey: Any?,
-        val snapshot: JSONObject,
-    )
-    private var cachedFocus: CachedFocus? = null
 
     fun dir(context: Context) = File(LinuxRuntime.sessionRoot(context), "agent")
 
@@ -73,7 +59,6 @@ object AgentGuest {
             observer?.stopWatching()
             observer = null
             lastFocusKey = null
-            cachedFocus = null
             focusedApp = null
             main.post { steamKeyboard = false; desktopTextField = false; gameTextField = false; gameProgram = null }
             val dir = dir(context)
@@ -89,7 +74,7 @@ object AgentGuest {
                             SessionEvents.record("agent.ready", mapOf("pid" to it.optInt("pid"), "focus" to it.optBoolean("focus")))
                             readyListener?.invoke()
                         }
-                        "focus.json" -> readFocusFresh(this, File(dir, path))?.let { recordFocus(this, it, onGameFocus) }
+                        "focus.json" -> readJson(File(dir, path))?.let { recordFocus(this, it, onGameFocus) }
                         "keyboard.json" -> readJson(File(dir, path))?.let { recordKeyboard(this, it) }
                         "ime.json" -> readJson(File(dir, path))?.let { recordTextField(this, it) }
                         "wine-ime.json" -> readJson(File(dir, path))?.let { recordGameTextField(this, it) }
@@ -105,7 +90,6 @@ object AgentGuest {
         synchronized(lock) {
             observer?.stopWatching()
             observer = null
-            cachedFocus = null
             focusedApp = null
             main.post { steamKeyboard = false; desktopTextField = false; gameTextField = false; gameProgram = null }
         }
@@ -208,96 +192,7 @@ object AgentGuest {
     }
 
     fun focus(context: Context): JSONObject? =
-        if (SessionState.running) readFocus(File(dir(context), "focus.json")) else null
-
-    internal fun readFocus(file: File, nowMs: Long = System.currentTimeMillis()): JSONObject? {
-        val attrs = statFile(file)
-        if (attrs == null || !attrs.isRegularFile) {
-            synchronized(lock) {
-                if (cachedFocus?.path == file.path) cachedFocus = null
-            }
-            return null
-        }
-        val len = attrs.size()
-        if (len > MAX_JSON_BYTES) return null
-        val mtime = attrs.lastModifiedTime()
-        val key = attrs.fileKey()
-        val stable = abs(nowMs - mtime.toMillis()) >= RACY_MTIME_MS
-        if (stable) {
-            synchronized(lock) {
-                cachedFocus?.let { cached ->
-                    if (cached.path == file.path
-                        && cached.lastModified == mtime
-                        && cached.length == len
-                        && cached.fileKey == key
-                    ) {
-                        return cached.snapshot
-                    }
-                }
-            }
-        }
-        val parsed = readJson(file)
-        if (parsed == null) {
-            synchronized(lock) {
-                if (cachedFocus?.path == file.path) cachedFocus = null
-            }
-            return null
-        }
-        val after = statFile(file)
-        val afterStable = stable && after != null && after.isRegularFile
-            && after.lastModifiedTime() == mtime
-            && after.size() == len
-            && after.fileKey() == key
-        synchronized(lock) {
-            if (afterStable) {
-                cachedFocus = CachedFocus(file.path, mtime, len, key, parsed)
-            } else if (cachedFocus?.path == file.path) {
-                cachedFocus = null
-            }
-        }
-        return parsed
-    }
-
-    internal fun clearFocusCache() {
-        synchronized(lock) { cachedFocus = null }
-    }
-
-    private fun readFocusFresh(source: FileObserver, file: File): JSONObject? =
-        readFocusFresh(file, isCurrent = { source === observer })
-
-    internal fun readFocusFresh(
-        file: File,
-        isCurrent: () -> Boolean = { true },
-        nowMs: () -> Long = System::currentTimeMillis,
-        read: (File) -> JSONObject? = ::readJson,
-    ): JSONObject? {
-        val attrs = statFile(file) ?: return null
-        if (!attrs.isRegularFile || attrs.size() > MAX_JSON_BYTES) return null
-        val beforeStable = abs(nowMs() - attrs.lastModifiedTime().toMillis()) >= RACY_MTIME_MS
-        val parsed = read(file) ?: return null
-        val after = statFile(file)
-        val afterStable = beforeStable && after != null && after.isRegularFile
-            && after.lastModifiedTime() == attrs.lastModifiedTime()
-            && after.size() == attrs.size()
-            && after.fileKey() == attrs.fileKey()
-            && abs(nowMs() - after.lastModifiedTime().toMillis()) >= RACY_MTIME_MS
-        synchronized(lock) {
-            if (isCurrent()) {
-                if (afterStable) {
-                    cachedFocus = CachedFocus(file.path, after!!.lastModifiedTime(), after.size(), after.fileKey(), parsed)
-                } else if (cachedFocus?.path == file.path) {
-                    cachedFocus = null
-                }
-            }
-        }
-        return parsed
-    }
-
-    private fun statFile(file: File): BasicFileAttributes? = try {
-        Files.readAttributes(file.toPath(), BasicFileAttributes::class.java)
-    } catch (_: Exception) {
-        null
-    }
+        if (SessionState.running) readJson(File(dir(context), "focus.json")) else null
 
     fun selectedSteamAppId(context: Context): Long? {
         val result = call(context, JSONObject().put("kind", "steam-selection"), 6_000)
