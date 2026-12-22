@@ -1249,37 +1249,76 @@ def legacy_helper_holds_lock(pid, lock):
     entry = Path("/proc") / str(pid)
     try:
         for fd in (entry / "fd").iterdir():
-            if fd.samefile(lock.name):
+            try:
+                if not fd.samefile(lock.name):
+                    continue
                 info = (entry / "fdinfo" / fd.name).read_text()
-                if any(line.startswith("lock:") and line.split()[2:5] == ["FLOCK", "ADVISORY", "WRITE"]
-                       for line in info.splitlines()):
-                    return True
+            except OSError:
+                continue
+            if any(line.startswith("lock:") and line.split()[2:5] == ["FLOCK", "ADVISORY", "WRITE"]
+                   for line in info.splitlines()):
+                return True
     except OSError:
         pass
+    return False
+
+
+def legacy_launch_holds_lock(leader, lock):
+    if legacy_helper_holds_lock(leader, lock):
+        return True
+    # Workers may create their own session or outlive the original shell.
+    children = {}
+    pending = [leader]
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            fields = (entry / "stat").read_bytes().rpartition(b")")[2].split()
+            parent, session = int(fields[1]), int(fields[3])
+        except (OSError, IndexError, ValueError):
+            continue
+        pid = int(entry.name)
+        if session == leader:
+            pending.append(pid)
+        children.setdefault(parent, []).append(pid)
+    seen = set()
+    while pending:
+        pid = pending.pop()
+        if pid in seen:
+            continue
+        seen.add(pid)
+        if pid != leader and legacy_helper_holds_lock(pid, lock):
+            return True
+        pending.extend(children.get(pid, ()))
     return False
 
 
 def legacy_menu_action(helper, action, requested, timeout):
     import fcntl
 
+    def acquire(handle, until):
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return True
+            except BlockingIOError:
+                remaining = until - time.monotonic()
+                if remaining <= 0:
+                    return False
+                time.sleep(min(0.05, remaining))
+
+    deadline = time.monotonic() + timeout
     state = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "droiddeck-steamvr"
     state.mkdir(parents=True, exist_ok=True)
     with (state / "menu.lock").open("a") as menu, (state / "start.lock").open("a") as lock, \
             (state / "menu-start.lock").open("a") as start_lock:
-        deadline = time.monotonic() + min(2, timeout / 2)
+        lock_deadline = min(deadline, time.monotonic() + min(2, timeout / 2))
         custom = helper != VR_HELPER
         # A legacy override may need Stop to cancel a launch that still owns start.lock.
         handles = (menu,) if custom and action == "stop-before" else (menu, lock)
         for handle in handles:
-            while True:
-                try:
-                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except BlockingIOError:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        return None, ""
-                    time.sleep(min(0.05, remaining))
+            if not acquire(handle, lock_deadline):
+                return None, ""
         pending = state / "menu-starting"
         starting = None
         try:
@@ -1312,13 +1351,14 @@ def legacy_menu_action(helper, action, requested, timeout):
                         # Stop must be able to cancel a blocking Start. Keep other Starts serialized.
                         write_json(pending, [helper, requested, child.pid])
                         fcntl.flock(menu, fcntl.LOCK_UN)
-                    stdout, stderr = child.communicate(timeout=timeout)
+                    stdout, stderr = child.communicate(timeout=max(0, deadline - time.monotonic()))
                 except (OSError, subprocess.TimeoutExpired):
                     child.kill()
                     raise
                 done = subprocess.CompletedProcess(args, child.returncode, stdout, stderr)
             if custom:
-                fcntl.flock(menu, fcntl.LOCK_EX)
+                if not acquire(menu, deadline):
+                    return None, ""
                 if (stopped.exists() and requested <= int(stopped.read_text())) or (
                         started.exists() and requested < int(started.read_text())):
                     return 75, ""
@@ -1352,7 +1392,7 @@ def legacy_menu_action(helper, action, requested, timeout):
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                if not starting or not legacy_helper_holds_lock(starting[2], lock):
+                if not starting or not legacy_launch_holds_lock(starting[2], lock):
                     return None, ""
                 require_server = False
             else:
@@ -1371,7 +1411,7 @@ def legacy_menu_action(helper, action, requested, timeout):
         if not predates:
             return 75, ""
         done = subprocess.run(["sh", helper, "stop"], stdin=subprocess.DEVNULL, capture_output=True,
-                              timeout=timeout, pass_fds=() if custom else (lock.fileno(),))
+                              timeout=max(0, deadline - time.monotonic()), pass_fds=() if custom else (lock.fileno(),))
         if custom and done.returncode == 0 and requested > latest_stop:
             write_json(stopped, requested)
         return done.returncode, ""

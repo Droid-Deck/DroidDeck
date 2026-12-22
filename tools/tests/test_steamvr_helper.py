@@ -322,6 +322,27 @@ class SteamVrHelperTest(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline, 'Library launch did not reach its launch lock')
             time.sleep(0.01)
 
+    def test_library_start_waits_for_the_entire_legacy_stop(self):
+        state = self.runtime / 'droiddeck-steamvr'
+        state.mkdir(parents=True)
+        self.helper.chmod(0o755)
+        flock = shutil.which('flock')
+        self.executable(self.commands / 'flock',
+                        f'case "$*" in "-s "*6) "{flock}" -s -n 6 || touch "$XDG_RUNTIME_DIR/waiting" ;; esac\n'
+                        f'exec "{flock}" "$@"')
+        with (state / 'menu.lock').open('w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with subprocess.Popen(['sh', str(self.helper), 'launch'], env=self.environment) as launch:
+                try:
+                    self.wait_for_start_lock_attempt(launch)
+                    self.assertFalse((state / 'active').exists())
+                    self.assertFalse((state / 'started-ns').exists())
+                    (state / 'stopped-ns').write_text(str(time.clock_gettime_ns(time.CLOCK_BOOTTIME)))
+                finally:
+                    fcntl.flock(lock, fcntl.LOCK_UN)
+                self.assertEqual(75, launch.wait(timeout=8))
+        self.assertFalse((state / 'active').exists())
+
     def test_library_request_keeps_its_time_before_lock_wait_and_quest_handoff(self):
         state = self.runtime / 'droiddeck-steamvr'
         state.mkdir(parents=True)

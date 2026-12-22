@@ -298,6 +298,13 @@ start|start-quest|start-android-xr)
         '') started=$(boot_time) || exit 1 ;;
         *[!0-9]*) exit 2 ;;
     esac
+    # Legacy Stop holds menu.lock through delegation because the override may need start.lock itself.
+    exec 6>"$state/menu.lock"
+    if [ "$1" = start ]; then
+        flock -s -w 5 6 || exit 75
+    else
+        flock -s -w 5 -E 76 6 || exit $?
+    fi
     exec 9>"$state/start.lock"
     if [ "$1" = start-android-xr ] || [ "$1" = start-quest ]; then
         flock -w 20 -E 76 9 || exit $?
@@ -538,7 +545,7 @@ JSON
     rm -f "$state/preparing" || exit 1
     # Keep the start lock until exec makes vrstartup visible to stop.
     python3 -I -c 'import subprocess
-subprocess.Popen(["./vrstartup"], start_new_session=True)' 8>&- > "$startup_log" 2>&1 < /dev/null || exit 1
+subprocess.Popen(["./vrstartup"], start_new_session=True)' 6>&- 8>&- > "$startup_log" 2>&1 < /dev/null || exit 1
     trap - EXIT
     echo "SteamVR starting; logs in $logs and $state/vrstartup.log"
     ;;
