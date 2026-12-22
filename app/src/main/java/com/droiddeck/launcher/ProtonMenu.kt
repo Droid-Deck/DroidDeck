@@ -27,7 +27,6 @@ internal class ProtonMenu(
 ) {
     private object Operation {
         val rows = mutableStateOf<List<ProtonRow>>(emptyList())
-        val busyId = mutableStateOf<String?>(null)
         val stage = mutableStateOf<String?>(null)
         val percent = mutableIntStateOf(-1)
         val problem = mutableStateOf<String?>(null)
@@ -39,7 +38,7 @@ internal class ProtonMenu(
         var automaticId: String? = null
     }
     var protonRows by Operation.rows
-    var protonBusyId by Operation.busyId
+    var protonBusyId by LauncherJobs::protonBusyId
     var protonStage by Operation.stage
     var protonPercent by Operation.percent
     var protonProblem by Operation.problem
@@ -61,7 +60,7 @@ internal class ProtonMenu(
     fun installProton(id: String, automatic: Boolean = false) {
         val tool = ProtonExtras.tools.firstOrNull { it.id == id } ?: return
         if (protonBusyId != null || ProtonExtras.installInProgress || SessionState.running) return
-        ProtonExtras.unqueue(activity, tool)
+        if (!automatic) ProtonExtras.unqueue(activity, tool)
         Operation.yielding = false
         Operation.automaticId = if (automatic) id else null
         protonBusyId = id
