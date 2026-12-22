@@ -637,7 +637,7 @@
     <string name="perf_client_ui">Clientinterface</string>
     <string name="perf_steam_ui">Steam-interface</string>
     <string name="perf_steam_ui_lite">Lichtere Steam-interface</string>
-    <string name="perf_steam_ui_lite_hint">Schakelt de vervaging en lange decoratieve animaties van Steam uit, die Big Picture vertragen wanneer Steam zonder de GPU tekent (de meeste Mali-apparaten). Automatisch schakelt ze daar uit. Geldt vanaf de volgende start van Steam.</string>
+    <string name="perf_steam_ui_lite_hint">Schakelt Steam-vervaging en lange decoratieve animaties uit wanneer de interface softwarematig wordt samengesteld, om de belasting van Big Picture te verminderen. In de automatische modus wordt deze instelling alleen ingeschakeld nadat softwarematige compositie is bevestigd; bij compositie door de GPU blijft de instelling uitgeschakeld. Geldt vanaf het starten van Steam.</string>
     <string name="perf_steam_download_pause">Downloads pauzeren terwijl je de knoppen gebruikt</string>
     <string name="perf_steam_download_pause_hint">Steam-downloads pauzeren als je op een knop drukt en gaan 30 seconden na je laatste druk verder, zodat Big Picture vlot blijft. Niet terwijl de pagina Downloads open is. Automatisch doet dit wanneer Steam zonder de GPU tekent. Geldt vanaf de volgende start van Steam.</string>
     <string name="perf_glthread">GL-threading</string>
