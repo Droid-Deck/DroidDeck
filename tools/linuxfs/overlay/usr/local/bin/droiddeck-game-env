@@ -1534,6 +1534,7 @@ def seed_ea_install_guards(prefix, guards):
     if not reg.is_file():
         return False
     try:
+        seen = registry_state(reg)
         existing = registry_values(reg)
     except OSError:
         return False
@@ -1570,15 +1571,39 @@ def seed_ea_install_guards(prefix, guards):
     try:
         with reg.open(encoding="utf-8", errors="surrogateescape", newline="") as source:
             staged = stage_registry(reg, [*source, *blocks])
+        record = Path(prefix) / EA_GUARDS
+        before = record.read_bytes() if record.is_file() else None
         kept = [entry for entry in seeded_ea_guards(prefix) if entry[:2] not in [new[:2] for new in seeded]]
         write_ea_guards(prefix, json.dumps(kept + seeded).encode("utf-8"))
-        staged.replace(reg)
+        try:
+            swap_registry(reg, staged, seen)
+        except OSError:
+            if before is None:
+                forget_ea_guards(prefix)
+            else:
+                write_ea_guards(prefix, before)
+            raise
         return True
     except OSError as error:
         if staged:
             staged.unlink(missing_ok=True)
         print("droiddeck-game-env: EA install script markers not written (%s)" % error, file=sys.stderr)
         return False
+
+
+def registry_state(reg):
+    st = reg.stat()
+    return st.st_ino, st.st_size, st.st_mtime_ns
+
+
+def swap_registry(reg, staged, seen):
+    try:
+        if registry_state(reg) != seen:
+            raise OSError("registry changed meanwhile")
+        staged.replace(reg)
+    except OSError:
+        staged.unlink(missing_ok=True)
+        raise
 
 
 def stage_registry(reg, lines):
@@ -1617,6 +1642,7 @@ def drop_ea_install_guards(prefix):
     reg = Path(prefix) / "system.reg"
     try:
         kept, section, dropped = [], None, False
+        seen = registry_state(reg)
         with reg.open(encoding="utf-8", errors="surrogateescape", newline="") as source:
             lines = source.readlines()
         for line in lines:
@@ -1631,7 +1657,7 @@ def drop_ea_install_guards(prefix):
         if not dropped:
             forget_ea_guards(prefix)
             return False
-        stage_registry(reg, kept).replace(reg)
+        swap_registry(reg, stage_registry(reg, kept), seen)
         forget_ea_guards(prefix)
         return True
     except OSError as error:

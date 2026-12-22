@@ -2460,7 +2460,7 @@ class GameEnvironmentTest(unittest.TestCase):
         earlier = json.dumps([["software\\other", "value", "1"]]).encode()
         real_open, real_replace = Path.open, Path.replace
         for before in (None, earlier):
-            for failure in ("registry copy", "registry time", "record"):
+            for failure in ("registry copy", "registry time", "record", "registry swap"):
                 with self.subTest(before=before, failure=failure), tempfile.TemporaryDirectory() as tmp:
                     reg = Path(tmp) / "system.reg"
                     reg.write_bytes(b"WINE REGISTRY Version 2\n")
@@ -2476,7 +2476,7 @@ class GameEnvironmentTest(unittest.TestCase):
                         return real_open(path, mode, *args, **kwargs)
 
                     def failing_replace(path, target):
-                        if failure == "record" and Path(target) == record:
+                        if Path(target) == {"record": record, "registry swap": reg}.get(failure):
                             raise OSError("disk full")
                         return real_replace(path, target)
 
@@ -2487,6 +2487,34 @@ class GameEnvironmentTest(unittest.TestCase):
                     self.assertIn("markers not written", log.getvalue())
                     self.assertEqual(reg.read_bytes(), b"WINE REGISTRY Version 2\n")
                     self.assertEqual(int(reg.stat().st_mtime), 1_700_000_000)
+                    self.assertEqual(record.read_bytes() if record.exists() else None, before)
+                    self.assertFalse((Path(tmp) / "system.reg.droiddeck-tmp").exists())
+
+    def test_ea_markers_do_not_replace_a_registry_that_was_written_meanwhile(self):
+        guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
+        stage = MODULE["stage_registry"]
+        written = b'WINE REGISTRY Version 2\n\n[Software\\\\New] 1\n"x"="1"\n'
+
+        def written_meanwhile(reg, lines):
+            staged = stage(reg, lines)
+            reg.write_bytes(written)
+            return staged
+
+        with tempfile.TemporaryDirectory() as tmp:
+            reg = Path(tmp) / "system.reg"
+            record = Path(tmp) / MODULE["EA_GUARDS"]
+            scope = MODULE["seed_ea_install_guards"].__globals__
+            for action in ("seed", "drop"):
+                with self.subTest(action=action):
+                    reg.write_bytes(b"WINE REGISTRY Version 2\n")
+                    if action == "drop":
+                        self.assertTrue(MODULE["seed_ea_install_guards"](tmp, guards))
+                    before = record.read_bytes() if record.exists() else None
+                    with patch.dict(scope, {"stage_registry": written_meanwhile}), contextlib.redirect_stderr(io.StringIO()) as log:
+                        done = MODULE["seed_ea_install_guards"](tmp, guards) if action == "seed" else MODULE["drop_ea_install_guards"](tmp)
+                    self.assertFalse(done)
+                    self.assertIn("registry changed meanwhile", log.getvalue())
+                    self.assertEqual(reg.read_bytes(), written)
                     self.assertEqual(record.read_bytes() if record.exists() else None, before)
                     self.assertFalse((Path(tmp) / "system.reg.droiddeck-tmp").exists())
 
