@@ -2124,6 +2124,9 @@ object SessionPrefs {
     fun hostFrameCap(overrideHz: Float, panelHz: Float): Int =
         if (overrideHz > 1f && panelHz - overrideHz > 1f) Math.round(overrideHz) else 0
 
+    fun gamescopeFrameLimit(noSteamSession: Boolean, sessionLimit: Int): Int? =
+        if (noSteamSession) sessionLimit.coerceAtLeast(0) else null
+
     val upscalerChoices = listOf(
         2 to "Nearest", 0 to "Linear", 4 to "AMD FSR 1", 3 to "Snapdragon GSR",
         8 to "Snapdragon GSR (quality)", 7 to "NVIDIA NIS", 6 to "Sharpen only",
