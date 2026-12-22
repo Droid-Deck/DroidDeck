@@ -124,7 +124,9 @@ internal fun StatsHudView(style: StatsHud, d: HudData, modifier: Modifier, onTap
     val accent = LocalPalette.current.primary
     val night = style == StatsHud.NIGHT
     Box(modifier.clickable(onClick = onTap)) {
-        HudPanel(d.clock, if (style == StatsHud.GRAPHS) stringResource(R.string.stats_hud_last_seconds, d.historySeconds) else null, night, accent) {
+        val window = if (style == StatsHud.GRAPHS) stringResource(R.string.stats_hud_last_seconds, d.historySeconds) else null
+        val right = listOfNotNull(window, powerHudLabel()).joinToString(" · ").ifEmpty { null }
+        HudPanel(d.clock, right, night, accent) {
             when (style) {
                 StatsHud.BIG_FPS -> BigFps(d, accent)
                 StatsHud.FULL -> Full(d, accent)

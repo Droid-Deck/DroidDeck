@@ -53,6 +53,22 @@ pub fn prepare_depot(
     manifest_id: u64,
     cancel: &AtomicBool,
 ) -> Result<PreparedDepot, DepotError> {
+    prepare_depot_on_branch(session, servers, journal, ca_bundle_path, app_id, depot_id, manifest_id, "public", cancel)
+}
+
+/// [`prepare_depot`] for a manifest of another unencrypted branch: its request code is asked for that branch.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_depot_on_branch(
+    session: &Session,
+    servers: &[CContentServerDirectoryServerInfo],
+    journal: Option<&DepotConfigStore>,
+    ca_bundle_path: &str,
+    app_id: u32,
+    depot_id: u32,
+    manifest_id: u64,
+    branch: &str,
+    cancel: &AtomicBool,
+) -> Result<PreparedDepot, DepotError> {
     let key = match session.depot_key(app_id, depot_id, cancel) {
         KeyResolution::Granted(key) => key,
         KeyResolution::AccessDenied => return Err(DepotError::AccessDenied(depot_id)),
@@ -67,7 +83,7 @@ pub fn prepare_depot(
         Some(raw) => raw,
         None => {
             let servers = cdn::usable_servers(servers);
-            let code = match session.manifest_code(app_id, depot_id, manifest_id, cancel) {
+            let code = match session.manifest_code_on_branch(app_id, depot_id, manifest_id, branch, cancel) {
                 CodeResolution::Code(code) => code,
                 CodeResolution::AccessDenied => return Err(DepotError::AccessDenied(depot_id)),
                 CodeResolution::Cancelled => return Err(DepotError::Cancelled),
@@ -82,7 +98,7 @@ pub fn prepare_depot(
                 cdn::fetch_manifest_with_retry(&servers, depot_id, manifest_id, code, ca, cancel);
             if !fetched.ok() && fetched.error != "cancelled" {
                 // Request codes rotate every few minutes: one more pass with a fresh one.
-                match session.manifest_code(app_id, depot_id, manifest_id, cancel) {
+                match session.manifest_code_on_branch(app_id, depot_id, manifest_id, branch, cancel) {
                     CodeResolution::Code(fresh) if fresh != code => {
                         fetched = cdn::fetch_manifest_with_retry(
                             &servers,
@@ -149,6 +165,24 @@ pub fn download_prepared(
     progress: &(dyn Fn(u64) + Sync),
     log: &(dyn Fn(&str) + Sync),
 ) -> DepotWriteOutcome {
+    download_prepared_with(prepared, servers, target_dir, ca_bundle_path, max_workers, process_workers, false, cancel, progress, log)
+}
+
+/// [`download_prepared`], leaving the manifest's symlinks out when `skip_symlinks` (shared storage
+/// can't hold them; the export writes them as copies afterwards).
+#[allow(clippy::too_many_arguments)]
+pub fn download_prepared_with(
+    prepared: &PreparedDepot,
+    servers: &[CContentServerDirectoryServerInfo],
+    target_dir: &Path,
+    ca_bundle_path: &str,
+    max_workers: usize,
+    process_workers: usize,
+    skip_symlinks: bool,
+    cancel: &AtomicBool,
+    progress: &(dyn Fn(u64) + Sync),
+    log: &(dyn Fn(&str) + Sync),
+) -> DepotWriteOutcome {
     let request = DepotWriteRequest {
         manifest: &prepared.manifest,
         depot_key: &prepared.key,
@@ -157,6 +191,7 @@ pub fn download_prepared(
         ca_bundle_path,
         max_workers,
         process_workers,
+        skip_symlinks,
     };
     write_depot(&request, cancel, progress, log)
 }

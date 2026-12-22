@@ -1,0 +1,64 @@
+#!/bin/bash
+# Restores a game the Storage page compressed (GamePack.kt) before its compat tool starts it. Files that exist are kept
+# when Steam changed the build since the pack (an update wrote them) and replaced otherwise.
+set -o pipefail
+dir=${1:-${STEAM_COMPAT_INSTALL_PATH:-}}
+archive="$dir/.droiddeck-packed.tar.zst"
+info="$dir/.droiddeck-packed.json"
+[ -n "$dir" ] && [ -f "$archive" ] || exit 0
+app=${SteamAppId:-${STEAM_COMPAT_APP_ID:-0}}
+packed=$(sed -n 's/.*"build" *: *"\([0-9]*\)".*/\1/p' "$info" 2>/dev/null)
+now=$(sed -n 's/^[[:space:]]*"buildid"[[:space:]]*"\([0-9]*\)".*/\1/p' "$dir/../../appmanifest_$app.acf" 2>/dev/null | head -n 1)
+keep=1
+[ -n "$packed" ] && [ "$packed" = "$now" ] && keep=0
+# Files land here first and are renamed into place whole, so a cut-short run leaves no partial file to be kept later.
+tmp="$dir/.droiddeck-unpack.tmp"
+echo "droiddeck: unpacking the compressed game in $dir" >&2
+rm -rf -- "$tmp"
+if ! mkdir -p -- "$tmp" || ! zstd -dcq -- "$archive" | tar -xf - -C "$tmp" --no-same-owner; then
+  rm -rf -- "$tmp"
+  echo "droiddeck: unpacking $dir failed; its archive stays for the next start or the Storage page" >&2
+  exit 1
+fi
+# One process renames every file: a process per file takes minutes for a large game on a memory card.
+python3 - "$tmp" "$dir" "$keep" <<'PY'
+import os
+import sys
+
+tmp, dst, keep = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+failed = False
+
+
+def unlisted(error):
+    raise error
+
+
+for root, _, files in os.walk(tmp, onerror=unlisted):
+    rel = os.path.relpath(root, tmp)
+    out = dst if rel == "." else os.path.join(dst, rel)
+    for name in files:
+        target = os.path.join(out, name)
+        if keep and os.path.lexists(target):
+            continue
+        try:
+            os.makedirs(out, exist_ok=True)
+            os.replace(os.path.join(root, name), target)
+        except OSError as error:
+            print(f"droiddeck: {error}", file=sys.stderr)
+            failed = True
+sys.exit(1 if failed else 0)
+PY
+failed=$?
+rm -rf -- "$tmp"
+if [ "$failed" != 0 ]; then
+  echo "droiddeck: some files of $dir could not be put back; its archive stays for the next start or the Storage page" >&2
+  exit 1
+fi
+rm -f -- "$archive" "$info"
+# A remaining archive would unpack again at the next start, over files the game has changed since.
+if [ -e "$archive" ]; then
+  echo "droiddeck: $archive could not be removed after unpacking" >&2
+  exit 1
+fi
+echo "droiddeck: unpacked $dir" >&2
+exit 0

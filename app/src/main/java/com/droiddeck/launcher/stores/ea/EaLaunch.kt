@@ -97,9 +97,9 @@ object EaLaunch {
     /** Steam's copy of an EA game, which Steam would hand to the EA app; the env comes back in the reply. */
     private fun prepareSteam(app: Context, request: JSONObject, steam: JSONObject): JSONObject {
         val failed = JSONObject().put("ok", false)
-        val root = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app).canonicalFile
-        val folder = File(root, steam.optString("folder").removePrefix("/")).canonicalFile
-        if (!folder.path.startsWith(root.path + File.separator) || !folder.isDirectory) return failed.put("reason", "no-folder")
+        val rootfs = com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app)
+        val folder = steamFolder(rootfs, com.droiddeck.launcher.frontend.AddedGames.hostPath(app, steam.optString("folder")))
+            ?: return failed.put("reason", "no-folder")
         fun strings(name: String, pattern: Regex) = steam.optJSONArray(name)?.let { a -> (0 until a.length()).map { a.optString(it) } }
             .orEmpty().filter { pattern.matches(it) }.distinct()
         val offers = strings("offers", OFFER)
@@ -110,6 +110,20 @@ object EaLaunch {
         val (reply, env) = start(app, game, request)
         if (env != null) reply.put("id", game.offerId).put("env", JSONObject(env.toMap()))
         return reply
+    }
+
+    /**
+     * The host folder of Steam's install path, mapped through the session's binds ([host]): inside the rootfs
+     * (the internal library) or in a library DroidDeck binds in, like the card or an added one. A folder in the
+     * rootfs must not leave it through a link.
+     */
+    internal fun steamFolder(rootfs: File, host: File?): File? {
+        if (host == null) return null
+        val folder = runCatching { host.canonicalFile }.getOrNull() ?: return null
+        val root = runCatching { rootfs.canonicalFile }.getOrNull() ?: return null
+        val inRootfs = host.absolutePath == rootfs.absolutePath || host.absolutePath.startsWith(rootfs.absolutePath + File.separator)
+        if (inRootfs && !folder.path.startsWith(root.path + File.separator)) return null
+        return folder.takeIf { it.isDirectory }
     }
 
     private class Started(

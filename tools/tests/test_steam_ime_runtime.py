@@ -20,7 +20,8 @@ class SteamImeRuntimeTest(unittest.TestCase):
     def test_steam_start_only_exports_address_after_success(self):
         source = SESSION.read_text()
         start = source.index('    unset IBUS_ADDRESS\n    ime_ibus_pid=')
-        fragment = source[start:source.index('    while :; do', start)]
+        ready = source.index('    if [ -n "$ime_ibus_pid" ]; then\n      export IBUS_ADDRESS', start)
+        fragment = source[start:source.index('    if ! pgrep', start)] + source[ready:source.index('    while :; do', ready)]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             commands = {

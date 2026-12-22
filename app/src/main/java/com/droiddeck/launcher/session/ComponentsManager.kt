@@ -26,8 +26,7 @@ import java.io.FileOutputStream
 
 object ComponentsManager {
     private const val TAG = "Components"
-    private const val NIGHTLIES = "The412Banner/Nightlies"
-    private const val DD_COMPONENTS = "Droid-Deck/DroidDeck-Components"
+    internal const val DD_COMPONENTS = "Droid-Deck/DroidDeck-Components"
     internal const val DD_NIGHTLY = "linux-nightly"
     internal const val DD_BIONIC = "bionic-stable"
     /** FEX for original Xbox games on DroidDeck-Bionic: kept apart from [DD_BIONIC] so automatic FEX updates never pick it. */
@@ -40,9 +39,8 @@ object ComponentsManager {
         "Vkd3d-proton-Linux" to "vkd3d",
     )
     private val NIGHTLY_PREFIXES = linkedMapOf("DD-dxvk-" to "dxvk", "DD-vkd3d-proton-" to "vkd3d", "DD-FEXCore-" to "fex")
-    private val SOURCES = RELEASES.keys.map { NIGHTLIES to it } + (DD_COMPONENTS to DD_NIGHTLY) + (DD_COMPONENTS to DD_BIONIC) +
+    private val SOURCES = RELEASES.keys.map { DD_COMPONENTS to it } + (DD_COMPONENTS to DD_NIGHTLY) + (DD_COMPONENTS to DD_BIONIC) +
         (DD_COMPONENTS to DD_XBOX)
-    private val DOWNLOAD_REPOS = listOf(NIGHTLIES, DD_COMPONENTS)
     private val TYPES = mapOf("FEXCore-Linux" to "fex", "FEXCore-Bionic" to "fex", "DXVK-Linux" to "dxvk", "VKD3D-Linux" to "vkd3d")
     private val TYPE_OF = mapOf("fex" to "FEXCore-Linux", "dxvk" to "DXVK-Linux", "vkd3d" to "VKD3D-Linux")
     val COMPONENTS = listOf("fex", "dxvk", "vkd3d")
@@ -371,8 +369,12 @@ object ComponentsManager {
     private fun proton(context: Context, id: String) = protons(context).firstOrNull { it.id == id }
         ?: throw IllegalStateException("No Proton with id $id")
 
+    // A frozen session's programs have these files mapped by path and find them again when it is thawed:
+    // while one is saved, every tool counts as in use. A save ends the session's programs before its slot is
+    // in place.
     fun inUse(context: Context, proton: Proton): Boolean =
-        anyProcess(context, proton) { paths, text -> processUsesProton(paths, text, gameOnly = false) }
+        SessionState.savingSnapshot || SessionSnapshots.any(context) ||
+            anyProcess(context, proton) { paths, text -> processUsesProton(paths, text, gameOnly = false) }
 
     fun gameRunning(context: Context, proton: Proton): Boolean =
         anyProcess(context, proton) { paths, text -> processUsesProton(paths, text, gameOnly = true) }
@@ -615,12 +617,52 @@ object ComponentsManager {
 
     private data class PreparedLaunchState(val text: String, val keep: Set<String>)
 
+    /**
+     * The sha256 of an unpacked bundle's files, kept beside them. A bundle is unpacked once and never edited, so a
+     * session start reads these instead of every file of every bundle; a file whose size or time changed is read again.
+     */
+    internal class StoreHashes(base: File) {
+        private val file = File(base, ".sha256")
+        private val known = HashMap<String, Triple<Long, Long, String>>()
+        private var changed = false
+
+        init {
+            FileUtils.readString(file)?.lineSequence()?.forEach { line ->
+                val part = line.split('\t')
+                val length = part.getOrNull(1)?.toLongOrNull()
+                val modified = part.getOrNull(2)?.toLongOrNull()
+                if (part.size == 4 && length != null && modified != null && part[3].length == 64) {
+                    known[part[0]] = Triple(length, modified, part[3])
+                }
+            }
+        }
+
+        fun of(rel: String, src: File): String {
+            val length = src.length()
+            val modified = src.lastModified()
+            known[rel]?.takeIf { it.first == length && it.second == modified && modified != 0L }?.let { return it.third }
+            val hash = Hashes.sha256(src)
+            known[rel] = Triple(length, modified, hash)
+            changed = true
+            return hash
+        }
+
+        fun save() {
+            if (!changed) return
+            val text = known.entries.sortedBy { it.key }
+                .joinToString("") { (rel, mark) -> "$rel\t${mark.first}\t${mark.second}\t${mark.third}\n" }
+            val staged = File(file.parentFile, file.name + ".staged")
+            if (FileUtils.writeString(staged, text) && staged.renameTo(file)) changed = false else staged.delete()
+        }
+    }
+
     private fun prepareLaunchState(context: Context, state: JSONObject): PreparedLaunchState {
         val dir = launchDir(context)
         val store = File(dir, "store").apply { mkdirs() }
         val all = protons(context)
         val lines = StringBuilder()
         val keep = HashSet<String>()
+        val storeHashes = HashMap<String, StoreHashes>()
 
         fun unpack(key: String, wcp: File, comp: String): File {
             check(wcp.isFile) { context.getString(R.string.cmgr_not_stored) }
@@ -651,6 +693,7 @@ object ComponentsManager {
 
         fun append(scope: String, p: Proton, comp: String, key: String, wcp: File) {
             val unpacked = unpack(key, wcp, comp)
+            val hashes = storeHashes.getOrPut(key) { StoreHashes(unpacked) }
             val files = unpacked.let { base ->
                 File(base, "files").walkTopDown().filter { it.isFile }.map { it.relativeTo(base).invariantSeparatorsPath }
                     .filter { owned(comp, it) }.associateWith { File(base, it) }
@@ -664,7 +707,7 @@ object ComponentsManager {
             for ((rel, src) in files) {
                 val guestSrc = "/" + src.relativeTo(root(context)).invariantSeparatorsPath
                 lines.append(scope).append('\t').append(p.dir.name).append('\t').append(p.version).append('\t').append(comp)
-                    .append('\t').append(rel).append('\t').append(Hashes.sha256(src)).append('\t').append(guestSrc).append('\n')
+                    .append('\t').append(rel).append('\t').append(hashes.of(rel, src)).append('\t').append(guestSrc).append('\n')
             }
         }
 
@@ -716,6 +759,7 @@ object ComponentsManager {
                 }
             }
         }
+        storeHashes.values.forEach { it.save() }
         return PreparedLaunchState(lines.toString(), keep)
     }
 
@@ -1104,13 +1148,14 @@ object ComponentsManager {
 
     fun catalog(context: Context, force: Boolean): Catalog {
         val cache = catalogFile(context)
-        if (!force && cache.isFile) runCatching { return parseCatalog(JSONObject(cache.readText())) }
-        if (!force) return Catalog(emptyList(), 0)
+        val cached = if (cache.isFile) runCatching { JSONObject(cache.readText()) }.getOrNull() else null
+        if (!force && cached != null && !hasForeignItems(cached)) return parseCatalog(cached)
+        if (!force && cached == null) return Catalog(emptyList(), 0)
         val items = JSONArray()
-        val previous = if (cache.isFile) runCatching { JSONObject(cache.readText()).optJSONArray("items") }.getOrNull() else null
+        val previous = cached?.optJSONArray("items")
         var fetched = 0
         for ((repo, tag) in SOURCES) {
-            val body = Downloader.downloadString("https://api.github.com/repos/$repo/releases/tags/$tag")
+            val body = releaseListing("https://api.github.com/repos/$repo/releases/tags/$tag")
             val assets = body?.let { runCatching { JSONObject(it).optJSONArray("assets") }.getOrNull() }
             if (assets == null) {
                 keepSource(previous, tag, items)
@@ -1127,21 +1172,35 @@ object ComponentsManager {
                     .put("url", a.optString("browser_download_url")).put("size", a.optLong("size")).put("digest", a.optString("digest")))
             }
         }
-        if (fetched == 0 && cache.isFile) runCatching { return parseCatalog(JSONObject(cache.readText())) }
-        val out = JSONObject().put("items", items).put("fetchedAt", System.currentTimeMillis() / 1000)
+        val fetchedAt = if (fetched == 0 && cache.isFile) runCatching { JSONObject(cache.readText()).optLong("fetchedAt") }.getOrDefault(0L)
+        else System.currentTimeMillis() / 1000
+        runCatching { FexCatalog.refresh(context) }
+        for (item in FexCatalog.windowsItems(FexCatalog.cachedBuilds(context))) {
+            items.put(JSONObject().put("file", item.file).put("comp", item.comp).put("release", item.release)
+                .put("url", item.url).put("size", item.size).put("digest", item.digest))
+        }
+        val out = JSONObject().put("items", items).put("fetchedAt", fetchedAt)
         val tmp = File(cache.parentFile, cache.name + ".tmp")
         tmp.writeText(out.toString()); tmp.renameTo(cache)
         return parseCatalog(out)
     }
 
+    internal var releaseListing: (String) -> String? = { Downloader.downloadString(it) }
+
     internal fun keepSource(previous: JSONArray?, tag: String, into: JSONArray) {
         previous ?: return
-        for (i in 0 until previous.length()) previous.optJSONObject(i)?.takeIf { it.optString("release") == tag }?.let(into::put)
+        for (i in 0 until previous.length()) previous.optJSONObject(i)
+            ?.takeIf { it.optString("release") == tag }?.let(into::put)
+    }
+
+    internal fun hasForeignItems(listing: JSONObject): Boolean {
+        val arr = listing.optJSONArray("items") ?: return false
+        return (0 until arr.length()).any { arr.optJSONObject(it)?.let { o -> !allowedDownload(o.optString("url")) } ?: false }
     }
 
     private fun parseCatalog(o: JSONObject): Catalog {
         val arr = o.optJSONArray("items") ?: JSONArray()
-        val items = (0 until arr.length()).map { arr.getJSONObject(it) }.map {
+        val items = (0 until arr.length()).map { arr.getJSONObject(it) }.filter { allowedDownload(it.optString("url")) }.map {
             CatalogItem(it.optString("file"), it.optString("comp"), it.optString("release"), it.optString("url"), it.optLong("size"), it.optString("digest"))
         }.sortedWith(CATALOG_ORDER)
         return Catalog(items, o.optLong("fetchedAt"))
@@ -1167,7 +1226,7 @@ object ComponentsManager {
             .mapValues { (_, ns) -> ns.maxWith { a, b -> ProtonExtras.compareVersions(a.file, b.file) } }
     }
 
-    internal fun allowedDownload(url: String) = DOWNLOAD_REPOS.any { url.startsWith("https://github.com/$it/releases/download/") }
+    internal fun allowedDownload(url: String) = url.startsWith("https://github.com/$DD_COMPONENTS/releases/download/")
 
     private fun <T> newestFirst(of: (T) -> String): Comparator<T> =
         Comparator { a, b -> ProtonExtras.compareVersions(of(b), of(a)) }
@@ -1188,8 +1247,8 @@ object ComponentsManager {
     }
 
     internal val FORCED_PACKAGES = listOf(
-        ForcedPackage(setOf(GpuInfo.Family.A6XX), "dxvk", "dxvk-2.7.1-linux.wcp", "Dxvk-Linux",
-            autoFile = "dxvk-gplasync-2.7.1-1-linux.wcp", autoRelease = "Dxvk-gplasync-Linux"),
+        ForcedPackage(setOf(GpuInfo.Family.A6XX), "dxvk", "dxvk-gplasync-3.2.1-a6xx-1-linux.wcp", "Dxvk-gplasync-Linux",
+            autoFile = "dxvk-gplasync-arm64ec-3.2.1-a6xx-1-linux.wcp", autoRelease = "Dxvk-gplasync-Linux"),
     )
 
     internal fun autoDxvk(gpu: GpuInfo): ForcedPackage? = forcedDxvk(gpu)?.autoRule()
@@ -1320,7 +1379,7 @@ object ComponentsManager {
         val pkg: ForcedPackage,
         val auto: Boolean,
         val covers: (Proton) -> Boolean,
-        val replaces: String? = null,
+        val replaces: Set<String> = emptySet(),
         val label: String? = null,
     )
 
@@ -1404,7 +1463,7 @@ object ComponentsManager {
         val family = FORCED_PACKAGES.filter { it.matches(gpu) }
         val pinned = if (dxvkAuto) family.mapNotNull { base -> base.autoRule()?.let { base to it } } else emptyList()
         val rules = family.map { base -> ForcedRule(base, false, if (pinned.any { it.first == base }) { p -> !follows(p) } else { _ -> true }) } +
-            pinned.map { (base, rule) -> ForcedRule(rule, true, follows, replaces = base.file) } +
+            pinned.map { (base, rule) -> ForcedRule(rule, true, follows, replaces = setOf("dxvk-2.7.1-linux.wcp", base.file)) } +
             listOfNotNull(bridgeRule?.let { ForcedRule(it, true, { true }, label = "${vulkan?.label}: DXVK ${it.file}") })
         if (rules.isEmpty() && !autoPossible) return null
         val installed = protons(context)
@@ -1425,7 +1484,7 @@ object ComponentsManager {
                 val active = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
                 val current = active?.optString("protonVersion") == p.version
                 covers(p) && (forcedPackageWanted(active?.optString("file"), current) ||
-                    (auto && autoChoiceStale(active, rule.file)) || (replaces != null && current && active?.optString("file") == replaces))
+                    (auto && autoChoiceStale(active, rule.file)) || (replaces.isNotEmpty() && current && active?.optString("file").orEmpty() in replaces))
             }
             if (targets.isEmpty()) continue
             val missing = missingPackage(context, rule, lookup, fetch)
@@ -1449,7 +1508,7 @@ object ComponentsManager {
         if (wcp.isFile && runCatching { packageInfo(context, wcp) }.isSuccess) return null
         wcp.delete()
         val item = lookup(rule.file, rule.release)
-            ?: return "${rule.file} is not in the Nightlies listing; ${LABEL.getValue(rule.comp)} stays on the Proton's copy"
+            ?: return "${rule.file} is not in the package listing; ${LABEL.getValue(rule.comp)} stays on the Proton's copy"
         fetch(item)
         return null
     }
