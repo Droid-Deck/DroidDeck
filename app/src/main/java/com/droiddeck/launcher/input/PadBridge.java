@@ -42,6 +42,7 @@ public final class PadBridge {
     private static final long QAM_GUIDE_LEAD_MAX_MS = 1500;
     private static final int QAM_GUIDE_LEAD_FRAMES = 8;
     private static final long QAM_A_HOLD_MS = 200;
+    static final long CONTROLLER_SETTLE_MS = 300;
     private static final long QAM_GUIDE_TAIL_MS = 200;
     private static final Handler chordHandler;
     static {
@@ -85,6 +86,7 @@ public final class PadBridge {
         TouchSource(InputRole role) { this.role = role; }
     }
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable settledSync = this::syncConnectedControllers;
     private boolean open;
     private volatile boolean builtinPad = true;
     private TouchRoute touchRoute;
@@ -250,6 +252,7 @@ public final class PadBridge {
     }
 
     public synchronized void stop() {
+        mainHandler.removeCallbacks(settledSync);
         guideTapPressed = false;
         guideTapGeneration++;
         vrStickTapPressed = false;
@@ -415,6 +418,13 @@ public final class PadBridge {
             if (isFromController(InputDevice.getDevice(id))) return true;
         }
         return false;
+    }
+
+    /** Some vendor input services replace a new controller with a copy within 100 ms. Wine loses a
+     *  controller that appears, leaves and returns that fast until the game restarts. */
+    public void controllerAdded() {
+        mainHandler.removeCallbacks(settledSync);
+        mainHandler.postDelayed(settledSync, CONTROLLER_SETTLE_MS);
     }
 
     public synchronized void syncConnectedControllers() {

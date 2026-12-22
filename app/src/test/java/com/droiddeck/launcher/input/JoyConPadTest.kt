@@ -319,6 +319,24 @@ class JoyConPadTest {
         assertEquals(right.id, PadBridge.joyConForSlot(0, JoyCon.RIGHT))
     }
 
+    @Test fun aNewControllerBecomesAPlayerOnlyOnceNoOtherReplacedIt() {
+        val main = shadowOf(android.os.Looper.getMainLooper())
+        bridge.controllerAdded()
+        main.idleFor(java.time.Duration.ofMillis(PadBridge.CONTROLLER_SETTLE_MS - 1))
+        assertEquals(PadBridge.NO_CONTROLLER, PadBridge.joyConForSlot(0, JoyCon.LEFT))
+        bridge.controllerAdded()
+        main.idleFor(java.time.Duration.ofMillis(PadBridge.CONTROLLER_SETTLE_MS - 1))
+        assertEquals(PadBridge.NO_CONTROLLER, PadBridge.joyConForSlot(0, JoyCon.LEFT))
+        main.idleFor(java.time.Duration.ofMillis(1))
+        assertEquals(left.id, PadBridge.joyConForSlot(0, JoyCon.LEFT))
+    }
+
+    @Test fun aPressOnANewControllerDoesNotWait() {
+        bridge.controllerAdded()
+        assertTrue(press(right, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH))
+        assertEquals(right.id, PadBridge.controllerForSlot(0))
+    }
+
     @Test fun reinjectedMotionMovingToTheOtherJoyConReleasesOnlyTheFirstStick() {
         pair()
         tap(left, KeyEvent.KEYCODE_UNKNOWN, 0x220)
