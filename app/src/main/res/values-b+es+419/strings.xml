@@ -5224,6 +5224,7 @@
     <string name="npu_reset_title">¿Restablecer el escalado de %1$s?</string>
     <string name="npu_reset_body">Se desactivará el escalado de este juego.</string>
     <string name="npu_recheck">Volver a revisar la NPU</string>
+    <string name="game_locale_title">Región</string>
     <string name="apps_add_to_steam">Añadir a Steam</string>
     <string name="apps_remove_from_steam">Quitar de Steam</string>
     <string name="apps_steam_pairing_required">Vincula la depuración inalámbrica en Ajustes de DroidDeck → Rendimiento → Memoria y luego reinicia Steam.</string>
