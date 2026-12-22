@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.agent.AgentAccess
+import com.droiddeck.launcher.agent.withSdkLink
 import com.droiddeck.launcher.agent.AgentException
 import com.droiddeck.launcher.agent.AgentUi
 import com.droiddeck.launcher.glasses.GlassesSettings
@@ -377,7 +378,7 @@ class GlassesPanelTest {
         compose.onNodeWithText(text(R.string.cardboard_recenter_button)).assertDoesNotExist()
     }
 
-    @Test fun hostTrackingClickRequiresOptInOnlyForAgentActions() {
+    @Test fun hostTrackingClickRequiresOptInOnlyForAgentActions() = withSdkLink {
         val context = RuntimeEnvironment.getApplication()
         show(settings = GlassesSettings(headTracking = false), tab = GlassesTab.TRACKING)
         val toggle = compose.onNodeWithTag("setting-glasses-tracking").performScrollTo()

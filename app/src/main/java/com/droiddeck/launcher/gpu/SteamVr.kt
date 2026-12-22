@@ -23,6 +23,33 @@ object SteamVr {
         focus.takeIf { server > 0 && File(proc, "$server/comm").readText().trim() == "vrserver" }
     }.getOrNull()
 
+    internal fun serverRunning(proc: File = File("/proc"), ours: (File) -> Boolean = {
+        android.system.Os.stat(it.path).st_uid == android.os.Process.myUid()
+    }): Boolean? {
+        val entries = proc.listFiles() ?: return null
+        var inspected = false
+        var incomplete = false
+        for (entry in entries) {
+            if (entry.name.toIntOrNull() == null) continue
+            val stat = runCatching {
+                if (!ours(entry)) return@runCatching null
+                File(entry, "stat").readText()
+            }.getOrElse {
+                if (entry.exists()) incomplete = true
+                null
+            } ?: continue
+            val end = stat.lastIndexOf(')')
+            val state = stat.getOrNull(end + 2)
+            if (end < 0 || state == null) {
+                incomplete = true
+                continue
+            }
+            inspected = true
+            if (stat.substringBeforeLast(')').substringAfter('(') == "vrserver" && state != 'Z' && state != 'X') return true
+        }
+        return if (inspected && !incomplete) false else null
+    }
+
     internal fun shouldPoll(status: Status?, cardboardEnabled: Boolean, pictureSwitched: Boolean,
                             glassesControl: Boolean, requested: Boolean): Boolean =
         requested || cardboardEnabled || pictureSwitched || glassesControl ||

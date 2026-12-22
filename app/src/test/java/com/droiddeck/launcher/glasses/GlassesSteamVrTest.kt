@@ -39,7 +39,7 @@ class GlassesSteamVrTest {
 
     @Before fun prepare() {
         spatialGate.cancel()
-        val fields = listOf("handler", "app", "model").associateWith { field(it).get(null) }
+        val fields = listOf("handler", "app", "model", "vrStereoRequested", "vrUnavailableSince").associateWith { field(it).get(null) }
         @Suppress("UNCHECKED_CAST")
         val flows = listOf("_state", "_settings").map { field(it).get(null) as MutableStateFlow<Any> }
         val values = flows.map { it.value }
@@ -50,6 +50,8 @@ class GlassesSteamVrTest {
             SessionState.mode = mode
         }
         field("handler").set(null, handler)
+        field("vrStereoRequested").set(null, false)
+        field("vrUnavailableSince").set(null, null)
         field("app").set(null, RuntimeEnvironment.getApplication())
         field("model").set(null, VitureProtocol.model(0x1019, null))
         field("link").set(null, object : GlassesLink {

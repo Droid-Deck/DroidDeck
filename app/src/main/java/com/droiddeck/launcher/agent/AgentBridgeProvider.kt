@@ -143,9 +143,14 @@ class AgentBridgeProvider : ContentProvider() {
                     "volume" -> g.setVolume(number!!)
                     "sunblock" -> g.setSunblock(on())
                     "3d" -> g.set3d(on())
-                    "3dof" -> AgentAccess.dispatchUiAction(context) { g.set3dof(on()) }
+                    "3dof", "headTracking" -> {
+                        AgentAccess.dispatchUiAction(context) {
+                            if (key == "3dof") g.set3dof(on()) else g.setHeadTracking(on())
+                        }
+                        return g.status().put("ok", true).put("command", "glasses").put("pending", true)
+                            .put("frames", g.recentFrames())
+                    }
                     "gameOnGlasses" -> g.setGameOnGlasses(on())
-                    "headTracking" -> AgentAccess.dispatchUiAction(context) { g.setHeadTracking(on()) }
                     "auto3d" -> g.setAuto3d(on())
                     "picture3d" -> g.setPicture3d(number!!)
                     "screenWidthDm" -> g.setScreenWidthDm(number!!)

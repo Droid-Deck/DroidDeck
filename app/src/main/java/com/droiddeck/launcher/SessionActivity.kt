@@ -903,7 +903,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var trackingRecovery by mutableStateOf<TrackingRecovery?>(null)
     private var recoveryInput by mutableStateOf<TrackingRecoveryView?>(null)
     private val activeRecoveryInput get() = if (achievementsOpen) null else recoveryInput
-    private var glasses3dForVr = false
     private var ended = false
     private var glassesPresent = false
     private var steamVrAutoTried = false
@@ -8256,10 +8255,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun onSteamVrStatus(now: SteamVr.Status) {
         if (ended || isDestroyed) return
         if (now == SteamVr.Status.UNAVAILABLE) {
-            Glasses.steamVrUnavailable(SessionState.suspended || SessionState.manualPause)
+            Glasses.steamVrUnavailable()
         } else {
-            if (steamVrStatus == SteamVr.Status.UNAVAILABLE && !Glasses.state.value.vrActive) glasses3dForVr = false
-            Glasses.setVrActive(now == SteamVr.Status.RUNNING)
+            Glasses.setVrActive(now == SteamVr.Status.RUNNING, auto3d = glasses.present && glassesSettings.auto3d)
         }
         val was = steamVrStatus
         steamVrStatus = now
@@ -8272,7 +8270,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (now == SteamVr.Status.RUNNING) steamVrAction("start")
         }
         if ((was == SteamVr.Status.RUNNING) != (now == SteamVr.Status.RUNNING)) applyCardboard(cardboard)
-        if (glasses.present) onGlassesSteamVr(now)
         if (GlassesRendering.usesGlasses(glasses, glassesScreen != null, now == SteamVr.Status.RUNNING)) {
             return
         }
@@ -8623,7 +8620,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun onGlassesUnplugged() {
         val hadVr = steamVrAutoTried
         steamVrAutoTried = false
-        glasses3dForVr = false
         if (hadVr && !cardboard.enabled) steamVrAction("stop")
     }
 
@@ -8681,19 +8677,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         refreshSecondScreenDisplays()
         applyCardboard(cardboard)
         if (target == null) updateBottomGame()
-    }
-
-    private fun onGlassesSteamVr(now: SteamVr.Status) {
-        val g = glasses
-        if (now == SteamVr.Status.RUNNING) {
-            if (glassesSettings.auto3d && g.can3d && !glasses3dForVr) {
-                glasses3dForVr = true
-                Glasses.set3dForVr(true)
-            }
-        } else if (glasses3dForVr && now != SteamVr.Status.UNAVAILABLE) {
-            glasses3dForVr = false
-            Glasses.set3dForVr(false)
-        }
     }
 
     private fun panelSizeMm(): Pair<Float, Float> {

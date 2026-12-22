@@ -180,8 +180,11 @@ object Glasses {
     private var nativeHostTracking: Boolean? = null
     private data class NativeRestore(val dof: Int, val generation: Long, val key: String?, val temporary: Boolean = true)
     private var vrNativeDof: NativeRestore? = null
+    private data class HostTrial(val restore: NativeRestore, val previous: GlassesSettings, val screen: Long?)
+    private var hostTrial: HostTrial? = null
     private var nativeFallback = false
     private var vrUnavailableSince: Long? = null
+    private var vrStereoRequested = false
     private var trackingChoice = 0L
     private var hostRequest = 0L
     private var screenChoice = 0L
@@ -414,30 +417,33 @@ object Glasses {
     // A deferred restore may already be ahead of RUNNING in the glasses handler queue.
     private val queuedVrStarts = java.util.concurrent.atomic.AtomicInteger()
 
-    fun setVrActive(on: Boolean) {
+    fun setVrActive(on: Boolean, auto3d: Boolean = false) {
         if (!::handler.isInitialized) return
         if (on) queuedVrStarts.incrementAndGet()
         val posted = handler.post {
             if (on) queuedVrStarts.decrementAndGet()
             updateVrActive(on)
+            if (on && auto3d && !vrStereoRequested && _state.value.can3d) {
+                vrStereoRequested = true
+                requestVrStereo()
+            }
         }
         if (!posted && on) queuedVrStarts.decrementAndGet()
     }
 
-    internal fun steamVrUnavailable(paused: Boolean, serverAlive: () -> Boolean = {
-        val focus = File(app.filesDir, ".wayland-rt/droiddeck-steamvr/scene-focus.json")
-        com.droiddeck.launcher.gpu.SteamVr.liveSceneFocus(focus) != null
+    internal fun steamVrUnavailable(now: Long = SystemClock.uptimeMillis(), serverAlive: () -> Boolean? = {
+        com.droiddeck.launcher.gpu.SteamVr.serverRunning()
     }) = post {
         val current = _state.value
-        if (paused || !current.vrActive || current.viture?.supportsNative != true || queuedVrStarts.get() != 0) {
+        if (!current.vrActive || current.viture?.supportsNative != true || queuedVrStarts.get() != 0) {
             vrUnavailableSince = null
             return@post
         }
-        val now = SystemClock.uptimeMillis()
         val since = vrUnavailableSince ?: now.also { vrUnavailableSince = it }
-        // Guest status can time out while vrserver is still rendering.
+        // Frozen guests cannot answer polls, but their processes remain visible.
         if (now - since >= 30_000L) {
-            if (serverAlive()) vrUnavailableSince = null else updateVrActive(false)
+            vrUnavailableSince = null
+            if (serverAlive() == false && queuedVrStarts.get() == 0) updateVrActive(false)
         }
     }
 
@@ -457,8 +463,9 @@ object Glasses {
         if (s.vrActive != on) publish { it.copy(vrActive = on) }
         if (on && s.viture?.nativeTracking == true) syncVitureTracking(s.viture)
         if (!on) {
+            vrStereoRequested = false
             nativeFallback = false
-            vrNativeDof?.let { restoreNativeTracking(it) }
+            vrNativeDof?.takeUnless { it === hostTrial?.restore }?.let { restoreNativeTracking(it) }
         }
         if (s.vrActive == on) {
             if (trackingChanged) updateSpatialMode()
@@ -495,12 +502,16 @@ object Glasses {
         val s = _state.value
         if (on) {
             if (!s.can3d) return@post
-            val request = VrDisplayRequest(linkGeneration, SystemClock.uptimeMillis() + SBS_CONFIRM_MS)
-            vrDisplayRequest = request
-            startVrDisplay(request, 3)
+            requestVrStereo()
         } else if (stopVrDisplay() && s.canControl) {
             sendMode(false)
         }
+    }
+
+    private fun requestVrStereo() {
+        val request = VrDisplayRequest(linkGeneration, SystemClock.uptimeMillis() + SBS_CONFIRM_MS)
+        vrDisplayRequest = request
+        startVrDisplay(request, 3)
     }
 
     private fun startVrDisplay(request: VrDisplayRequest, retries: Int) {
@@ -966,6 +977,7 @@ object Glasses {
                 // SharedPreferences updates its memory cache even when the disk write fails.
                 if (accepted) {
                     vrNativeDof = null
+                    hostTrial = null
                     prefs.edit().remove(key).remove("$key.replacing").apply()
                 } else {
                     prefs.edit().remove("$key.replacing").putInt(key, saved).apply()
@@ -975,6 +987,7 @@ object Glasses {
             }
         }
         vrNativeDof = null
+        hostTrial = null
         return true
     }
 
@@ -1026,6 +1039,11 @@ object Glasses {
 
     private fun enableHostTracking(screen: Boolean = false, readsLeft: Int = 3) {
         val request = ++hostRequest
+        if (link !is VitureDeviceLink) {
+            update { it.copy(headTracking = true, gameOnGlasses = screen || it.gameOnGlasses,
+                picture3d = if (screen) GlassesSettings.PICTURE_SCREEN else it.picture3d) }
+            return
+        }
         if (_state.value.viture?.nativeTrackingKnown == false) {
             val sdk = link as? VitureDeviceLink ?: return
             val screenRequest = screenChoice
@@ -1067,10 +1085,14 @@ object Glasses {
             if (!controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f, dofAction = DofAction.HOST, hostKey = key)) return
         }
         val saved = key?.let(::savedNativeRestore)
+        val disabled = vrNativeDof?.takeIf { it !== previousRestore }
+        val trial = disabled?.let {
+            HostTrial(it, previous.copy(headTracking = savedHeadTracking), screenChoice.takeIf { screen })
+        } ?: hostTrial?.takeIf { it.restore === vrNativeDof }
         if (key != null && saved != null && saved in 1..2) {
-            val disabled = vrNativeDof?.takeIf { it !== previousRestore }
-            val imuMissing = disabled != null && hasPoseConsumer() && (link as? VitureDeviceLink)?.trackingEnabled != true
-            if (imuMissing || !settingsEditor(next).remove(key).remove("$key.replacing").commit()) {
+            val editor = settingsEditor(next).remove("$key.replacing")
+            if (trial == null) editor.remove(key)
+            if (!editor.commit()) {
                 settingsEditor(previous.copy(headTracking = savedHeadTracking))
                     .remove("$key.replacing").putInt(key, saved).apply()
                 disabled?.let { pending ->
@@ -1089,7 +1111,8 @@ object Glasses {
             }
             editor.apply()
         }
-        vrNativeDof = null
+        hostTrial = trial
+        vrNativeDof = trial?.restore
         if (nativeHostTracking != null) nativeHostTracking = true
         _settings.value = next
         updateImu()
@@ -1119,7 +1142,7 @@ object Glasses {
     }
     private fun postTrackingChoice(on: Boolean, generation: Long, block: () -> Unit) {
         val target = link
-        post(requiresCommands = on && (target == null || target is VitureDeviceLink), generation = generation) {
+        post(requiresCommands = on && target is VitureDeviceLink, generation = generation) {
             if (link === target) block()
         }
     }
@@ -1162,6 +1185,7 @@ object Glasses {
     fun setHeadTracking(on: Boolean, generation: Long = linkGeneration) = postTrackingChoice(on, generation) {
         if (on) return@postTrackingChoice enableHostTracking()
         hostRequest++
+        hostTrial = hostTrial?.let { it.copy(previous = it.previous.copy(headTracking = false)) }
         if (nativeHostTracking != null) nativeHostTracking = false
         update { it.copy(headTracking = false) }
         updateImu()
@@ -1410,9 +1434,11 @@ object Glasses {
             if (noSignal) markSbsFailed(device?.productId, true)
             rememberSbs(GlassesState.SBS_FAILS)
         }
+        val present = device != null || display != null || namedViture != null
+        if (!present) vrStereoRequested = false
         publish {
             it.copy(
-                present = device != null || display != null || namedViture != null,
+                present = present,
                 vitureDetected = namedViture != null || known.any { it.first.vendorId == VitureProtocol.VENDOR_ID } ||
                     display?.let { output -> output.name.contains("VITURE", ignoreCase = true) ||
                         displayName(output)?.contains("VITURE", ignoreCase = true) == true } == true,
@@ -2013,6 +2039,7 @@ object Glasses {
         nativeHostTracking?.let { saved -> update { it.copy(headTracking = saved) } }
         nativeHostTracking = null
         vrNativeDof = null
+        hostTrial = null
         nativeFallback = false
         publish { it.copy(connected = false, tracking = false, supportsScreen3dof = false, supportsSpatial = false, viture = null, vitureUsbName = null) }
         Log.i(TAG, "link closed")
@@ -2169,7 +2196,27 @@ object Glasses {
         val want = hasPoseConsumer() && l.hasImu && _state.value.viture?.nativeTracking != true
         if (l !is VitureV2Link && want == _state.value.tracking) return
         if (want && nativeFallback && vrNativeDof != null) return
+        val trial = hostTrial?.takeIf { it.restore === vrNativeDof && it.restore.generation == linkGeneration }
+        // Readback can request polling before the host preference commit has finished.
+        if (want && vrNativeDof?.temporary == false && trial == null) return
         val accepted = l.send(VitureProtocol.MSG_IMU, byteArrayOf(if (want) 1 else 0))
+        if (want && trial != null && l is VitureDeviceLink) {
+            if (!l.trackingEnabled) {
+                hostTrial = null
+                if (_state.value.vrActive) nativeFallback = true
+                val previous = trial.previous
+                if (nativeHostTracking != null) nativeHostTracking = previous.headTracking
+                update {
+                    if (trial.screen == screenChoice) it.copy(headTracking = previous.headTracking,
+                        gameOnGlasses = previous.gameOnGlasses, picture3d = previous.picture3d)
+                    else it.copy(headTracking = previous.headTracking)
+                }
+                restoreNativeTracking(trial.restore)
+                vitureError(-10)
+                return
+            }
+            if (!clearNativeRestore(accepted = true)) vitureError(-10)
+        }
         if (want && !accepted) {
             val pending = vrNativeDof
             if (_state.value.vrActive && l is VitureDeviceLink && !l.trackingEnabled &&

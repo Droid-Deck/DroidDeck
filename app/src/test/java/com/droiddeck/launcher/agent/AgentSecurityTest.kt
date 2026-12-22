@@ -29,6 +29,16 @@ import org.robolectric.shadows.ShadowLog
 import java.io.File
 import java.nio.file.Files
 
+internal fun withSdkLink(test: () -> Unit) {
+    val link = Glasses::class.java.getDeclaredField("link").apply { isAccessible = true }
+    val original = link.get(null)
+    val sdk = com.droiddeck.launcher.glasses.VitureDeviceLink::class.java
+    link.set(null, java.lang.reflect.Proxy.newProxyInstance(sdk.classLoader, arrayOf(sdk)) { _, _, _ ->
+        error("A refused request cannot touch the device")
+    })
+    try { test() } finally { link.set(null, original) }
+}
+
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class AgentSecurityTest {
@@ -97,7 +107,15 @@ class AgentSecurityTest {
         assertEquals("/usr/bin/sh", shadowOf(allowed).nextStartedActivity.getStringExtra("program"))
     }
 
-    @Test fun selectingHostTrackingThroughTheBridgeRequiresCommandAccess() {
+    @Test fun disconnectedHeadTrackingIsAnAsynchronousPreferenceOnly() {
+        val provider = Robolectric.buildContentProvider(AgentBridgeProvider::class.java).create().get()
+        val request = JSONObject().put("op", "set").put("key", "headTracking").put("value", "on")
+        val reply = call(provider, "glasses", request)
+        assertTrue(reply.getBoolean("ok"))
+        assertTrue(reply.getBoolean("pending"))
+    }
+
+    @Test fun selectingHostTrackingThroughTheBridgeRequiresCommandAccess() = withSdkLink {
         val provider = Robolectric.buildContentProvider(AgentBridgeProvider::class.java).create().get()
         for (key in listOf("3dof", "headTracking")) {
             for (value in listOf("1", "True", "ON")) {
@@ -107,7 +125,7 @@ class AgentSecurityTest {
         }
     }
 
-    @Test fun agentClicksCheckTrackingAuthorityBeforePostingAndLeaveWearerControlsAlone() {
+    @Test fun agentClicksCheckTrackingAuthorityBeforePostingAndLeaveWearerControlsAlone() = withSdkLink {
         val actions = listOf<() -> Unit>(
             { Glasses.setHeadTracking(true) },
             { Glasses.set3dof(true) },
