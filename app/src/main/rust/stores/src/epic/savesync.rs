@@ -1,8 +1,11 @@
 use std::time::Duration;
 
 use serde_json::{json, Value};
+use sha1::{Digest, Sha1 as Sha1Hasher};
 
+use super::manifest::{self, FileEntry, PartRef};
 use super::net::{self, Body, Request};
+use super::saveformat::safe_save_path;
 
 const STORAGE_HOST: &str = "https://datastorage-public-service-liveegs.live.use1a.on.epicgames.com";
 
@@ -91,6 +94,57 @@ pub fn write(link: &str, data: Vec<u8>) -> Result<(), String> {
         return Err(format!("Epic cloud upload HTTP {}", reply.status));
     }
     Ok(())
+}
+
+#[derive(Debug)]
+pub struct AssembledFile {
+    pub name: String,
+    pub content: Vec<u8>,
+    /// Lowercase hex of the manifest hash, empty when the manifest carried none.
+    pub sha1: String,
+}
+
+/// Builds save files from per-chunk contents supplied by `chunk_of`, joining each file's
+/// parts in manifest order and checking its SHA-1 when the manifest carries one.
+pub fn assemble(
+    files: &[FileEntry],
+    mut chunk_of: impl FnMut(&PartRef) -> Result<Vec<u8>, String>,
+) -> Result<Vec<AssembledFile>, String> {
+    let mut out = Vec::with_capacity(files.len());
+    for file in files {
+        if !safe_save_path(&file.path) {
+            return Err(format!("manifest lists an unsafe save path: {}", file.path));
+        }
+        let mut content = Vec::new();
+        for part in &file.parts {
+            let data = chunk_of(part)?;
+            let start = part.offset as usize;
+            let end = start + part.size as usize;
+            if end > data.len() {
+                return Err(format!(
+                    "save file {} needs bytes {}..{} but chunk {} holds {}",
+                    file.path,
+                    start,
+                    end,
+                    manifest::guid_text(&part.guid),
+                    data.len()
+                ));
+            }
+            content.extend_from_slice(&data[start..end]);
+        }
+        let sha1 = match file.sha1 {
+            Some(expected) => {
+                let got: [u8; 20] = Sha1Hasher::digest(&content).into();
+                if got != expected {
+                    return Err(format!("save file {} does not match its SHA-1", file.path));
+                }
+                manifest::sha1_hex(&expected)
+            }
+            None => String::new(),
+        };
+        out.push(AssembledFile { name: file.path.clone(), content, sha1 });
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
