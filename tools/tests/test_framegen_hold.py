@@ -91,6 +91,7 @@ static void decisions(void) {
 
     expect_generating(30, 60000);
     expect_generating(45, 60000);
+    expect_generating(52, 60000);
     expect_generating(60, 120000);
 
     /* At 83% of the panel a few frames can look like the panel rate, since frames land on whole refreshes. The
@@ -136,9 +137,9 @@ static void decisions(void) {
     run(3, 50, 60000);
     for (int i = 0; i < 100; i++) run(0.3, i & 1 ? 45 : 40, 60000);
     assert(generating() && !held_events);
-    /* One that a probe finds fast enough is held once, and stays. */
-    for (int i = 0; i < 400; i++) run(0.3, i & 1 ? 56 : 50, 60000);
-    assert(held && held_events == 1 && !resume_events);
+    /* Fast enough for a probe, but never a whole window at the panel rate. */
+    for (int i = 0; i < 400; i++) run(0.3, i & 1 ? 53 : 49, 60000);
+    assert(!held_events && !resume_events);
 
     /* The panel rate changes under a game. */
     arm();

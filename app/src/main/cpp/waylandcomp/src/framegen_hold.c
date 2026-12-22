@@ -76,8 +76,9 @@ static void probe(struct fg_hold *h, int64_t now_ns, uint64_t game_frames, int n
                 (uint32_t)(FG_HOLD_PROBE_FRAMES * 1000000000000ULL / (uint64_t)(now_ns - *slot));
             if (rate > h->rate_mhz) h->rate_mhz = rate;
             if ((uint64_t)rate * 100 >= (uint64_t)h->refresh_mhz * LOW_PERCENT) {
+                /* A few quick frames are not the panel rate yet: the next whole window decides. */
+                h->phase = MEASURE;
                 restart_window(h, now_ns, game_frames);
-                enter_full(h, event);
                 return;
             }
         }
