@@ -33,6 +33,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.lifecycle.ViewModelProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -381,7 +382,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var pressMoved = false
     private var controllerSettings by mutableStateOf<ControllerPrefs.Settings?>(null)
     private val sessionClipboard by lazy {
-        SessionClipboard(this) {
+        val queueState = ViewModelProvider(this)[SessionClipboard.DesktopQueueState::class.java]
+        SessionClipboard(this, queueState = queueState) {
             window.decorView.hasWindowFocus() || secondScreenPresentation?.window?.decorView?.hasWindowFocus() == true
         }
     }
@@ -416,7 +418,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         requestOverlayPlanes()
     }
     private val appTextFocus get() = wowChat.request != null
-    private val wowChat by lazy { com.droiddeck.launcher.ui.WowChat(this, ::sendWowChat, ::cancelWowChat, ::readGameField) }
+    private val wowChat by lazy { com.droiddeck.launcher.ui.WowChat(this, ::sendWowChat, ::cancelWowChat, ::readGameField, ::returnGameField) }
     private var wowChatBottom: SecondScreenPresentation? = null
     private var wowChatOnTop by mutableStateOf(false)
     private var recognizedGesture by mutableStateOf<TouchscreenGestures.Gesture?>(null)
@@ -3857,6 +3859,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (::directTouchHold.isInitialized) directTouchHold.cancel()
         if (::twoFingerGestures.isInitialized) twoFingerGestures.cancel()
         if (::scrollTouch.isInitialized) scrollTouch.cancel()
+        trackpadTwoFingerScroll.cancel()
+        mouseHScrollRest.clear()
         if (sessionTouchDown || penDown) dismissTouch = true
         cancelPen()
         scrollTouchGesture = false
@@ -4297,6 +4301,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun onSessionEnded(status: Int) {
         recordFexKernelRejection(SessionState.logFile)
         ended = true
+        SessionState.closeEndedScreen = closeEndedScreen
         runOnUiThread { com.droiddeck.launcher.session.KeepTopActivity.end() }
         runOnUiThread { refreshAirTriggers() }
         ++steamVrRequestGeneration
@@ -6145,7 +6150,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun onGameTextField(focused: Boolean) {
         if (!focused || !com.droiddeck.launcher.ui.WowChat.isWow(AgentGuest.gameProgram)) wowChat.chatClosed()
-        else if (resumed && !pipUi && !pcKeyboardOpen &&
+        else if (resumed && !pipUi && !pcKeyboardOpen && wowChat.takesGameField &&
             resources.configuration.hardKeyboardHidden != android.content.res.Configuration.HARDKEYBOARDHIDDEN_NO) {
             hidePrimaryKeyboard()
             wowChat.chatOpened()
@@ -6212,6 +6217,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             done(text)
         }
         selectGameField(copy = true)
+    }
+
+    private fun returnGameField() {
+        if (AgentGuest.gameTextField && com.droiddeck.launcher.ui.WowChat.isWow(AgentGuest.gameProgram)) endGameField()
     }
 
     private fun cancelWowChat() {
@@ -6563,8 +6572,30 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
 
+    private val mouseHScrollRest = HashMap<Int, Float>()
+
+    private fun sendHorizontalScroll(deviceId: Int, axis: Float) {
+        if (axis == 0f) return
+        val total = (mouseHScrollRest[deviceId] ?: 0f) + axis
+        val steps = total.toInt()
+        val rem = total - steps
+        if (rem == 0f) mouseHScrollRest.remove(deviceId) else mouseHScrollRest[deviceId] = rem
+        if (steps != 0) sendSceneWheel(steps, horizontal = true)
+    }
+
+    private val trackpadTwoFingerScroll = com.droiddeck.launcher.input.TrackpadTwoFingerScroll(
+        object : com.droiddeck.launcher.input.TrackpadTwoFingerScroll.Listener {
+            override fun onScroll(dx: Float, dy: Float) = fingerScroll(dx, dy)
+            override fun onScrollEnd() = fingerScrollEnd()
+            override fun onWheel(steps: Int, horizontal: Boolean) = sendSceneWheel(steps, horizontal)
+        }
+    )
+
     private fun touchFromMouse(event: MotionEvent): Boolean {
-        if (event.isFromSource(InputDevice.SOURCE_MOUSE) || event.isFromSource(InputDevice.SOURCE_TOUCHPAD)) return true
+        if (event.isFromSource(InputDevice.SOURCE_MOUSE) || event.isFromSource(InputDevice.SOURCE_TOUCHPAD) ||
+            com.droiddeck.launcher.input.TrackpadTwoFingerScroll.isTwoFingerSwipe(event)) return true
+        if (trackpadTwoFingerScroll.ownsStream(event) &&
+            (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL)) return true
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             val origin = com.droiddeck.launcher.input.MousePress.origin(event)
             mouseTouchStream = origin != com.droiddeck.launcher.input.MousePress.Origin.NONE
@@ -6736,6 +6767,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun onMouse(event: MotionEvent): Boolean {
+        if (!trackpadTwoFingerScroll.active) {
+            trackpadTwoFingerScroll.desktop = SessionState.mode == SessionService.MODE_DESKTOP
+        }
+        if (trackpadTwoFingerScroll.onMotion(event)) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_HOVER_ENTER ->
                 if (evdevMouseActive) sendMouseDelta(event.x, event.y) else movePointer(event.x, event.y, fromMouse = true)
@@ -6747,6 +6782,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             MotionEvent.ACTION_SCROLL -> {
                 val v = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
                 if (v != 0f) sendSceneWheel(-Math.round(v))
+                sendHorizontalScroll(event.deviceId, event.getAxisValue(MotionEvent.AXIS_HSCROLL))
             }
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP -> {}
             else -> return false
@@ -7006,6 +7042,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             MotionEvent.ACTION_SCROLL -> {
                 val v = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
                 if (v != 0f) sendSceneWheel(-Math.round(v))
+                sendHorizontalScroll(event.deviceId, event.getAxisValue(MotionEvent.AXIS_HSCROLL))
             }
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP -> {}
             else -> return false
@@ -8583,6 +8620,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private val endListener: (Int) -> Unit = { status -> onSessionEnded(status) }
+    private val closeEndedScreen: () -> Unit = {
+        closeAtOnce = true
+        finish()
+    }
     private val firstFrameListener = Runnable {
         // A thawed session that is up has begun to use its slot's staged GPU memory. First, and in place: nothing
         // here may delay the mark past a save that replaces the slot, which the generation read now stands for.
@@ -8664,6 +8705,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         padMotion?.stop()
         if (SessionState.deckPadListener === deckPadListener) SessionState.deckPadListener = null
         if (SessionState.endListener === endListener) SessionState.endListener = null
+        if (SessionState.closeEndedScreen === closeEndedScreen) SessionState.closeEndedScreen = null
         WaylandCompositor.clearFirstFrameListener(firstFrameListener)
         WaylandCompositor.clearPointerLockListener(pointerLockListener)
         WaylandCompositor.clearOverlayPlanesListener(overlayPlanesListener)
