@@ -38,7 +38,7 @@ ARM64_TOOL_DEPENDENCIES = (("1826330", "Proton EasyAntiCheat Runtime"),
 VALVE_PROTON_ENV = "DD_VALVE_PROTON"
 # Linux builds that bundle an arm64 binary their launcher starts; Steamworks offers no arm64
 # launch-option architecture, so appinfo cannot say so (#1774, #2785).
-FEX_DEFAULT_APPS = frozenset({"427520", "4385780"})
+FEX_DEFAULT_APPS = frozenset({"427520", "4385780", "4415500"})
 FULLY_INSTALLED = 4
 UPDATE_REQUIRED = 2
 REQUEST_HANDOFF_SECONDS = 30
@@ -255,7 +255,7 @@ dd_game_cpus() {
   fi
   [ -n "${DD_GAME_CPUS:-}" ] || return 0
   command -v taskset >/dev/null 2>&1 || return 0
-  DD_TASKSET="taskset -c $DD_GAME_CPUS"
+  DD_TASKSET=(bash -c 'taskset -cp "$1" "$$" >/dev/null 2>&1 || printf "droiddeck-proton: CPU affinity refused; using inherited cores\n" >&2; shift; exec "$@"' -- "$DD_GAME_CPUS")
   echo "droiddeck-proton: game cores $DD_GAME_CPUS" >&2
 }
 """
@@ -339,42 +339,10 @@ dd_x86_64_proton() {
   [ -d "$1/files/lib/wine/x86_64-unix" ] && [ ! -d "$1/files/bin-arm64" ]
 }
 
-dd_anticheat_dir() {
-  local d=${STEAM_COMPAT_INSTALL_PATH:-} arg cur i
-  if [ -n "$d" ]; then
-    [ -d "$d" ] && printf '%s\\n' "$d"
-    return
-  fi
-  for arg in "$@"; do
-    if [ -f "$arg" ]; then
-      cur=$(dirname "$arg")
-    elif [ -d "$arg" ]; then
-      cur=$arg
-    else
-      continue
-    fi
-    cur=$(cd "$cur" 2>/dev/null && pwd) || continue
-    d=$cur
-    i=0
-    while [ "$i" -lt 6 ]; do
-      if [ -f "$d/.droiddeck-store.json" ]; then
-        printf '%s\\n' "$d"
-        return 0
-      fi
-      [ "$d" = "/" ] && break
-      d=$(dirname "$d")
-      i=$((i + 1))
-    done
-  done
-  [ -f "$PWD/.droiddeck-store.json" ] && { printf '%s\\n' "$PWD"; return 0; }
-  return 1
-}
-
 dd_anticheat() {
   case ${verb:-} in waitforexitandrun | run) ;; *) return 0 ;; esac
   case ${DROIDDECK_ANTICHEAT:-auto} in off | 0 | false) return 0 ;; esac
-  local game found markers eac battleye tool runtime=
-  game=$(dd_anticheat_dir "$@") || true
+  local game=${STEAM_COMPAT_INSTALL_PATH:-} found markers eac battleye tool runtime=
   [ -d "$game" ] || return 0
   markers=$(find "$game" -maxdepth 5 \\( -ipath '*/easyanticheat/settings.json' -o -iname 'easyanticheat_x64.so' \\
     -o -iname 'beclient_x64.so' -o -iname 'beservice_x64.exe' \\) -print 2>/dev/null)
@@ -415,7 +383,6 @@ dd_anticheat() {
     echo "droiddeck-proton: anti-cheat files in ${found#$game/}; its Proton runtime is not installed, so this launch stays on ARM64" >&2
     return 0
   fi
-  [ -n "${STEAM_COMPAT_INSTALL_PATH:-}" ] || { STEAM_COMPAT_INSTALL_PATH="$game"; export STEAM_COMPAT_INSTALL_PATH; }
   dd_game_cpus
   declare -F dd_components >/dev/null && dd_components "$tool"
   if declare -F dd_store_launch >/dev/null; then
@@ -424,9 +391,9 @@ dd_anticheat() {
   fi
   echo "droiddeck-proton: anti-cheat files in ${found#$game/}; running ${tool##*/} under FEX" >&2
   if declare -F dd_run >/dev/null; then
-    dd_run ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex proton "$tool/proton" "$verb" "$@"
+    dd_run "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-fex proton "$tool/proton" "$verb" "$@"
   fi
-  exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex proton "$tool/proton" "$verb" "$@"
+  exec "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-fex proton "$tool/proton" "$verb" "$@"
 }
 """
 
@@ -593,7 +560,7 @@ if [ -n "$depot" ]; then
   dd_libpath
   dd_store_launch "$@"
   DD_STORE_ARGS=("$@")
-  dd_run ${DD_TASKSET:-} /usr/local/bin/droiddeck-game-env "$depot/proton" "$verb" "$@" "${DD_EXTRA_ARGS[@]}"
+  dd_run "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-game-env "$depot/proton" "$verb" "$@" "${DD_EXTRA_ARGS[@]}"
 fi
 echo "droiddeck-proton: no ARM64 Proton depot yet - the client downloads one as this tool's dependency; retry the launch once it has" >&2
 exit 1
@@ -644,7 +611,7 @@ if dd_x86_64_proton "$here"; then
   dd_game_cpus
   dd_store_launch "$@"
   DD_STORE_ARGS=("$@")
-  dd_run ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex proton "$here/%s" "$verb" "$@"
+  dd_run "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-fex proton "$here/%s" "$verb" "$@"
 fi
 DD_STORE_PROTON="$here/%s"; export DD_STORE_PROTON
 DD_AC_TOOL=$(basename "$(cd "$here" && pwd -P)") dd_anticheat "$@"
@@ -656,7 +623,7 @@ dd_vacdiag "$@"
 dd_libpath
 dd_store_launch "$@"
 DD_STORE_ARGS=("$@")
-dd_run ${DD_TASKSET:-} /usr/local/bin/droiddeck-game-env "$DD_STORE_PROTON" "$verb" "$@" "${DD_EXTRA_ARGS[@]}"
+dd_run "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-game-env "$DD_STORE_PROTON" "$verb" "$@" "${DD_EXTRA_ARGS[@]}"
 """
 
 
@@ -752,9 +719,9 @@ esac
 """ + DD_UNPACK_GAME + DD_DESKTOP_GPU_SETUP + DD_GAME_CPUS_SETUP + """
 dd_game_cpus
 if [ -x /usr/local/bin/droiddeck-steamvr-flat ] && /usr/local/bin/droiddeck-steamvr-flat "$verb"; then
-  exec /usr/local/bin/droiddeck-steamvr-game ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex steam "$verb" "$@"
+  exec /usr/local/bin/droiddeck-steamvr-game "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-fex steam "$verb" "$@"
 fi
-exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex steam "$verb" "$@"
+exec "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-fex steam "$verb" "$@"
 """
 
 # Machlator runs a game's macOS arm64 build: "from_oslist" "macos" makes Steam install the title's macOS depot when the
@@ -829,7 +796,7 @@ fi
 if [ -z "$account" ]; then
   [ -z "${SteamAppId:-}" ] ||
     echo "$SteamAppId $$ $(sed 's/.*) //' /proc/$$/stat | cut -d' ' -f20)" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
-  exec ${DD_TASKSET:-} @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1
+  exec "${DD_TASKSET[@]}" @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1
 fi
 # A stop reaches whichever of the sync, the game or the sync after it is running.
 child=
@@ -878,7 +845,7 @@ playing=$(sed 's/.*) //' "/proc/$$/stat" 2>/dev/null | cut -d' ' -f20)
 if [ -n "${DD_LAUNCH_DIR:-}" ] && [ -s "$data/windows-cloud/account" ]; then
   printf %s "$data" > "$DD_LAUNCH_DIR/machlator-cloud-pending"
 fi
-${DD_TASKSET:-} @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1 9>&- &
+"${DD_TASKSET[@]}" @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1 9>&- &
 started $!
 # droiddeck-session passes touches through to the games listed here while their process lives (Machlator makes a
 # finger the mouse). The game's pid and its start time (/proc/<pid>/stat field 22) tell it from a later process given
@@ -2270,6 +2237,13 @@ def own_proton_moves(state, catalog):
     return newest, known - names
 
 
+def replacement_build(catalog, directory=None, fallback=None):
+    dirs = read_json(state_path("builds.json", directory)).get("dirs")
+    dirs = dirs if isinstance(dirs, list) else []
+    builds = [t for t in own_builds(catalog) if t["dir"] in dirs]
+    return max(builds, key=lambda t: (build_key(t["dir"]), t["dir"]))["name"] if builds else fallback
+
+
 def now_ms():
     import time
     return int(time.time() * 1000)
@@ -2526,11 +2500,13 @@ def register_default(config_path, apps=(), protect=(), default=None, catalog=Non
                 state.update(default=newest, seq=now_ms(), source="update")
         state.pop("own_proton", None)
         if newest:
-            replacements = {app: newest for app, name in current.items() if app != "0" and name in gone}
+            replacement = replacement_build(catalog, directory, newest)
+            replacements = {app: replacement for app, name in current.items() if app != "0" and name in gone}
             set_mappings(tokens, mapping, replacements)
-            current.update(replacements)
             if isinstance(state.get("auto"), dict):
-                state["auto"] = {app: newest if name in gone else name for app, name in state["auto"].items()}
+                state["auto"] = {app: replacement if name in gone and current.get(app, name) == name else name
+                                 for app, name in state["auto"].items()}
+            current.update(replacements)
         following = followers(state, current)
         following = following if isinstance(following, dict) else {}
         moved = rebuilt_picks(current, catalog, set(following) | picked_apps(state))

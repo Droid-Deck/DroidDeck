@@ -230,7 +230,7 @@ prepare_locale() {
 
 clear_stale_tmp() {
   local running names=() n
-  running=$(pgrep -af 'steamwebhelper|steamrtarm64/steam|steamrt64/steam|--type=|droiddeck-appimage-run|dbus-run-session|dbus-daemon.*--session|dbus-launch|kwin|plasmashell' 2>/dev/null)
+  running=$(pgrep -af 'steamwebhelper|steamrtarm64/steam|steamrt64/steam|--type=|droiddeck-appimage-run|dbus-run-session|dbus-daemon.*--session|dbus-launch|kwin|plasmashell|Xwayland|Xorg|Xvfb|Xvnc|gamescope' 2>/dev/null)
   case $running in
     *steamwebhelper* | *steamrtarm64/steam* | *steamrt64/steam*) ;;
     *) names+=(-o -name 'mangohud.????????' -o -name '.com.valvesoftware.Steam.??????'
@@ -245,6 +245,10 @@ clear_stale_tmp() {
   case $running in
     *kwin* | *plasmashell*) ;;
     *) names+=(-o \( -type d -empty -name 'plasma-csd-generator.??????' \)) ;;
+  esac
+  case $running in
+    *kwin* | *Xwayland* | *Xorg* | *Xvfb* | *Xvnc* | *gamescope*) ;;
+    *) names+=(-o \( -type f -name '.X[0-9]*-lock' ! -name '.X*[!0-9]*-lock' \)) ;;
   esac
   [ ${#names[@]} -gt 0 ] || return 0
   n=$(find /tmp -mindepth 1 -maxdepth 1 \( "${names[@]:1}" \) -print -exec rm -rf {} + 2>/dev/null | wc -l)
@@ -647,15 +651,17 @@ program_cores() {
   command -v taskset >/dev/null 2>&1 || return 0
   if [ -n "${DD_GAME_CPUS:-}" ]; then echo "$DD_GAME_CPUS"; return 0; fi
   [ "$mode" = run ] && return 0
+  local root=${DD_CPU_SYSFS:-/sys/devices/system/cpu}
   local f n max min= list=
-  for f in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/cpuinfo_max_freq; do
+  for f in "$root"/cpu[0-9]*/cpufreq/cpuinfo_max_freq; do
     max=$(cat "$f" 2>/dev/null) || continue
     [ -z "$min" ] || [ "$max" -lt "$min" ] && min=$max
   done
-  [ -n "$min" ] || return 0
-  for f in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/cpuinfo_max_freq; do
+  # A slowest cluster at 3 GHz or more is not an efficiency cluster (6+2 Oryon).
+  [ -n "$min" ] && [ "$min" -lt 3000000 ] || return 0
+  for f in "$root"/cpu[0-9]*/cpufreq/cpuinfo_max_freq; do
     max=$(cat "$f" 2>/dev/null) || continue
-    n=${f#/sys/devices/system/cpu/cpu}; n=${n%%/*}
+    n=${f#"$root"/cpu}; n=${n%%/*}
     [ "$max" -gt "$min" ] && list="$list${list:+,}$n"
   done
   echo "$list"

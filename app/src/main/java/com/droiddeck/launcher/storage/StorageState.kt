@@ -297,6 +297,7 @@ object StorageState {
                     }.getOrNull()
                     if (fresh != null && !SessionState.running) {
                         for (item in items) runCatching { cleanItem(app, fresh, item) }.onFailure { Log.w(TAG, "could not clean $item", it) }
+                        ProtonExtras.forgetDeleted(app)
                     }
                     freed = if (fresh == null) null else (freeBytes(app) - before).coerceAtLeast(0)
                     Log.i(TAG, "cleaned ${items.joinToString()} and freed $freed bytes")
@@ -328,6 +329,7 @@ object StorageState {
                     val current = runCatching { scanner(app) }.getOrNull()?.tools?.firstOrNull { it.key == tool.key }
                     freed = if (current?.state == ToolState.UNUSED && !SessionState.running) {
                         runCatching { deleteTool(current) }.onFailure { Log.w(TAG, "could not remove ${tool.key}", it) }
+                        ProtonExtras.forgetDeleted(app)
                         (freeBytes(app) - before).coerceAtLeast(0)
                     } else {
                         Log.w(TAG, "kept ${tool.key}: it is in use now or could not be checked")

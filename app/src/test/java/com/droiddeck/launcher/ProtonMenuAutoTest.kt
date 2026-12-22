@@ -100,6 +100,9 @@ class ProtonMenuAutoTest {
         File(this, "toolmanifest.vdf").writeText("\"manifest\" { \"commandline\" \"/proton %verb%\" }")
         File(this, "compatibilitytool.vdf").writeText("\"from_oslist\" \"windows\"")
         File(this, "proton").apply { writeText(""); setExecutable(true) }
+        val installs = File(activity.filesDir, "proton-extras.json")
+        val recorded = if (installs.isFile) JSONObject(installs.readText()) else JSONObject()
+        installs.writeText(recorded.put(name, name).toString())
     }
 
     private fun prerelease(tag: String) = ExperimentalProtons.Release(tag, "$tag.tar.xz", "https://github.com/o/r/releases/download/$tag/$tag.tar.xz", null, 1L)
@@ -179,12 +182,11 @@ class ProtonMenuAutoTest {
             parentFile!!.mkdirs()
             writeText("{\"seq\":1,\"dir\":\"DroidDeck-Proton-11-11.1\",\"valve\":false}")
         }
-        val before = request.readText()
         assertFalse(ProtonExtras.checkLatest(activity))
         menu.checkUpdates()
         waitUntil { menu.protonRows.singleOrNull { it.id == "droiddeck" }?.installed == "DroidDeck-Proton-11-12" && menu.protonBusyId == null && !older.exists() }
         assertEquals(listOf("DroidDeck-Proton-11-12"), ProtonExtras.installedAll(activity, ProtonExtras.tools.first { it.id == "droiddeck" }))
-        assertEquals(before, request.readText())
+        assertEquals("DroidDeck-Proton-11-12", JSONObject(request.readText()).getString("dir"))
         assertTrue(ProtonExtras.installedAll(activity, ProtonExtras.tools.first { it.id == "ge" }).isEmpty())
         assertTrue(ProtonExtras.installedAll(activity, ProtonExtras.tools.first { it.id == "cachyos" }).isEmpty())
     }
