@@ -13,6 +13,7 @@
 // through the rootfs's dynamic linker and env, which then go through the hook.
 
 #include "gosys_abi.h"
+#include "../root_alias.h"
 
 typedef int64_t i64;
 typedef uint64_t u64;
@@ -37,7 +38,10 @@ enum {
     NR_CHDIR = 49, NR_CHROOT = 51, NR_FCHMODAT = 53, NR_FCHOWNAT = 54, NR_OPENAT = 56,
     NR_READLINKAT = 78, NR_NEWFSTATAT = 79, NR_UTIMENSAT = 88, NR_BIND = 200, NR_CONNECT = 203,
     NR_EXECVE = 221, NR_NAME_TO_HANDLE_AT = 264, NR_RENAMEAT2 = 276, NR_STATX = 291,
-    NR_OPENAT2 = 437, NR_FACCESSAT2 = 439, NR_FCHMODAT2 = 452,
+    NR_OPENAT2 = 437, NR_FACCESSAT2 = 439, NR_FCHMODAT2 = 452, NR_SETREGID = 143, NR_SETGID = 144,
+    NR_SETREUID = 145, NR_SETUID = 146, NR_SETRESUID = 147, NR_GETRESUID = 148, NR_SETRESGID = 149,
+    NR_GETRESGID = 150, NR_SETGROUPS = 159, NR_GETUID = 174, NR_GETEUID = 175, NR_GETGID = 176,
+    NR_GETEGID = 177,
 };
 
 __attribute__((section(".hdr"), used))
@@ -136,6 +140,14 @@ static const char *rw_path(const struct gosys_hdr *h, const char *path, char *bu
         return buf;
     }
     if (in_root(h, path)) return path;
+    const char *alias = ddnatv_root_alias_suffix(path, h->root);
+    if (alias) {
+        u64 rest = slen(alias);
+        if (rl + rest + 1 > cap) return path;
+        mcopy(buf, h->root, rl);
+        mcopy(buf + rl, alias, rest + 1);
+        return buf;
+    }
     if (pre(path, "/dev/shm", 8)) {
         u64 rest = slen(path + 8);
         if (rl + 8 + rest + 1 > cap) return path;
@@ -420,7 +432,8 @@ static i64 with_execve(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64
     } else {
         v[n++] = (char *)"--";
     }
-    v[n++] = (char *)path;
+    // Pass the same rooted file we checked, not the suffix of an Android alias.
+    v[n++] = (char *)(ddnatv_root_alias_suffix(path, h->root) ? p : path);
     for (u32 i = 1; i < argc; i++) v[n++] = argv[i];
     v[n] = 0;
     return sc(NR_EXECVE, (i64)h->ldso, (i64)v, (i64)env, 0, 0, 0);
@@ -459,6 +472,9 @@ static i64 handle(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i64 a1, 
     case NR_SETXATTR: case NR_LSETXATTR: case NR_GETXATTR: case NR_LGETXATTR: case NR_LISTXATTR:
     case NR_LLISTXATTR: case NR_REMOVEXATTR: case NR_LREMOVEXATTR: case NR_RENAMEAT: case NR_RENAMEAT2:
     case NR_LINKAT: case NR_SYMLINKAT: case NR_GETCWD: case NR_BIND: case NR_CONNECT: case NR_EXECVE:
+    case NR_GETUID: case NR_GETEUID: case NR_GETGID: case NR_GETEGID: case NR_GETRESUID: case NR_GETRESGID:
+    case NR_SETUID: case NR_SETGID: case NR_SETREUID: case NR_SETREGID: case NR_SETRESUID: case NR_SETRESGID:
+    case NR_SETGROUPS:
         // The calls that carry paths: not mapped where the rootfs is not in its own place (above)
         if (!rewriting(h)) return sc(nr, a0, a1, a2, a3, a4, a5);
         break;
@@ -482,6 +498,14 @@ static i64 handle(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i64 a1, 
     case NR_GETCWD: {
         i64 r = sc(nr, a0, a1, 0, 0, 0, 0);
         return r > 0 ? unmap_prefix(h, (char *)a0, r, 1) : r;
+    }
+    case NR_GETUID: case NR_GETEUID: case NR_GETGID: case NR_GETEGID: case NR_SETUID: case NR_SETGID:
+    case NR_SETREUID: case NR_SETREGID: case NR_SETRESUID: case NR_SETRESGID: case NR_SETGROUPS:
+        return 0;
+    case NR_GETRESUID: case NR_GETRESGID: {
+        i64 r = sc(nr, a0, a1, a2, 0, 0, 0);
+        if (r == 0) *(u32 *)a0 = *(u32 *)a1 = *(u32 *)a2 = 0;
+        return r;
     }
     case NR_BIND: case NR_CONNECT:
         return with_sockaddr(h, held, nr, a0, a1, a2);

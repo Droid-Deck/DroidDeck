@@ -115,7 +115,7 @@ def installed_snap(name, entry):
     return snap
 
 
-def find(query, section=None, name_exact=False):
+def find(query, section=None, name_exact=False, common_id=None):
     if name_exact:
         try:
             info = store_get(f"/snaps/info/{query}", {"architecture": ARCH, "fields": INFO_FIELDS})
@@ -131,7 +131,9 @@ def find(query, section=None, name_exact=False):
         params["q"] = query
     if section:
         params["category"] = section
-    if not query and not section:
+    if common_id:
+        params["common-id"] = common_id
+    if not query and not section and not common_id:
         params["featured"] = "true"
     result = store_get("/snaps/find", params)
     out = []
@@ -436,7 +438,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.ok([])
                 if select == "private":
                     return self.ok([])
-                return self.ok(find(query, section, bool(name)))
+                return self.ok(find(query, section, bool(name), q.get("common-id", [None])[0]))
             if path in ("/v2/sections",):
                 return self.ok(SECTIONS)
             if path == "/v2/categories":

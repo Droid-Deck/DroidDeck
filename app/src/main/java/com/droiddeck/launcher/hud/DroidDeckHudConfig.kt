@@ -5,16 +5,16 @@ import com.droiddeck.launcher.session.SessionPrefs
 
 internal object DroidDeckHudConfig {
     val DEFAULTS: Map<String, String> = linkedMapOf(
-        "hudSize" to "minimal", "hudLocked" to "1", "hudHold" to "collapse", "hudSnap" to "1", "hudScale" to "100", "hudDock" to "none", "hudOpacity" to "80", "hudColor" to "mid",
+        "hudSize" to "minimal", "hudLocked" to "0", "hudHold" to "collapse", "hudSnap" to "1", "hudScale" to "100", "hudDock" to "none", "hudOpacity" to "80", "hudColor" to "mid",
         "hudOutline" to "40", "hudOutlineAccent" to "1",
         "showGpuModel" to "1", "showGPULoad" to "1", "showCPUUsage" to "1", "showCPULoad" to "1",
         "showPerCore" to "1", "showTemp" to "1", "showBatteryTemp" to "1", "showGpuTemp" to "0",
         "showVram" to "1", "showRAM" to "1", "showSwap" to "1", "showBattery" to "0", "showBatteryTime" to "0", "showPower" to "1",
         "showFPS" to "1", "showFPSGraph" to "1", "fpsDecimal" to "1",
-        "showLatency" to "1", "showAvg" to "1", "showLow1" to "1", "showLow01" to "1", "showLow001" to "1",
+        "showLatency" to "1", "showAvg" to "1", "showLow1" to "1", "showLow01" to "0", "showLow001" to "0",
         "showEngine" to "1", "showRenderer" to "1",
-        "showDisplay" to "1", "showHdr" to "1", "showNet" to "1", "showResolution" to "1",
-        "showProton" to "1", "showSession" to "1", "showClock" to "1", "hudOrder" to "",
+        "showDisplayServer" to "0", "showHdr" to "1", "showNet" to "1", "showResolution" to "1",
+        "showProton" to "1", "showUpscale" to "1", "showSession" to "1", "showClock" to "1", "hudOrder" to "",
         "tempUnit" to "c", "tempBands" to "1", "tempAuto" to "1", "tempRedCpu" to "90", "tempRedGpu" to "90", "tempRedBat" to "48",
     )
 
@@ -23,7 +23,9 @@ internal object DroidDeckHudConfig {
     private val NOT_READINGS = setOf("showCPULoad", "showRenderer", "fpsDecimal")
 
     /** Orders saved before the GPU switch was named after the alias the HUD actually reads. */
-    private val RENAMED = mapOf("showGPU" to "showGPULoad")
+    // Old configs persisted showDisplay=1 even when the user never chose it.
+    // Preserve its place in custom orders but require opt-in to the working row.
+    private val RENAMED = mapOf("showGPU" to "showGPULoad", "showDisplay" to "showDisplayServer")
 
     fun load(context: Context): MutableMap<String, String> {
         val values = LinkedHashMap(DEFAULTS)

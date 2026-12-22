@@ -1,0 +1,48 @@
+package com.droiddeck.launcher.input
+
+import android.view.InputDevice
+import android.view.MotionEvent
+import kotlin.math.abs
+
+object PointerCapture {
+    fun accepts(event: MotionEvent): Boolean =
+        event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE) ||
+            event.isFromSource(InputDevice.SOURCE_TOUCHPAD)
+
+    fun isTouchpad(event: MotionEvent): Boolean = event.isFromSource(InputDevice.SOURCE_TOUCHPAD)
+
+    /**
+     * Whether the session may capture the mouse for relative motion. A split-screen window on the phone shares the
+     * screen with another app; a window on a desktop display (DeX, Android desktop windowing) is driven by the mouse
+     * alone, and uncaptured the pointer reaches the screen edges, where the desktop shows its bars.
+     */
+    fun relativeAllowed(multiWindow: Boolean, desktopDisplay: Boolean): Boolean = !multiWindow || desktopDisplay
+
+    fun delta(event: MotionEvent): FloatArray {
+        var dx = event.x
+        var dy = event.y
+        for (i in 0 until event.historySize) {
+            dx += event.getHistoricalX(i)
+            dy += event.getHistoricalY(i)
+        }
+        return floatArrayOf(dx, dy)
+    }
+
+    /** How far a captured mouse moved over all of the event's samples, unlike [delta], which nets them out. */
+    fun travel(event: MotionEvent): Float {
+        var distance = abs(event.x) + abs(event.y)
+        for (i in 0 until event.historySize) distance += abs(event.getHistoricalX(i)) + abs(event.getHistoricalY(i))
+        return distance
+    }
+
+    fun touchpadScale(unitsPerMm: Float, padWidth: Float, pixelsPerMm: Float, screenWidth: Int): Float = when {
+        unitsPerMm > 0f && pixelsPerMm > 0f -> pixelsPerMm / unitsPerMm
+        padWidth > 0f && screenWidth > 0 -> screenWidth / padWidth
+        else -> 1f
+    }
+
+    fun touchpadScale(event: MotionEvent, pixelsPerMm: Float, screenWidth: Int): Float {
+        val range = event.device?.getMotionRange(MotionEvent.AXIS_X, InputDevice.SOURCE_TOUCHPAD)
+        return touchpadScale(range?.resolution ?: 0f, range?.range ?: 0f, pixelsPerMm, screenWidth)
+    }
+}

@@ -52,6 +52,7 @@ class FexTestCase(unittest.TestCase):
             "FONT_RULES": str(self.tmp / "66-droiddeck-device-fonts.conf"),
             "OWN_FEX": str(self.tmp / "own"),
             "OWN_FEX_TAG": str(self.tmp / "own/share/fex-emu/.droiddeck-tag"),
+            "CPUINFO": str(self.tmp / "cpuinfo"),
         }
         patcher = mock.patch.dict(G, patches)
         patcher.start()
@@ -331,6 +332,16 @@ class PrepareTest(FexTestCase):
         FEX["install_preloads"](str(root))
         self.assertEqual((root / "etc/ld.so.preload").read_text(), "/usr/$LIB/droiddeck/libddsession.so\n")
 
+    def test_proot_name_service_resolves_to_each_guest_preload(self):
+        root = self.tmp / "root"
+        for arch, _ in FEX["GUEST_LIBDIRS"]:
+            self.write(self.tmp / "preloads" / arch / "libddsession.so", arch)
+        FEX["install_preloads"](str(root))
+        for arch, directory in FEX["GUEST_LIBDIRS"]:
+            module = root / directory / "libnss_droiddeck_proot.so.2"
+            self.assertEqual("droiddeck/libddsession.so", os.readlink(module))
+            self.assertEqual(arch, module.read_text())
+
     def test_only_x86_loaders_preload_the_fault_report(self):
         root = self.tmp / "root"
         self.write(self.tmp / "preloads/x86_64/libfaultreport.so", b"report64")
@@ -375,6 +386,34 @@ class PrepareTest(FexTestCase):
         self.assertTrue((self.home / ".config/droiddeck/fex-wanted").is_file())
         status = json.loads((self.home / ".local/share/droiddeck-fex/status.json").read_text())
         self.assertFalse(status["ready"])
+
+    def test_a_kernel_without_cpuid_stops_before_fex_is_installed(self):
+        self.write(self.tmp / "cpuinfo", "processor : 0\nFeatures : fp asimd evtstrm aes pmull sha1 sha2 crc32\n")
+        installs = []
+        with mock.patch.dict(G, {"fex_install": lambda: installs.append(1), "update_own_fex": lambda: installs.append(1)}):
+            fex, said = self.quiet(FEX["prepare"])
+        self.assertIsNone(fex)
+        self.assertEqual(installs, [])
+        self.assertTrue(said.startswith("droiddeck-fex: DROIDDECK_FEX_KERNEL_REJECTED: x86 Linux programs require kernel support for reading CPU ID registers"))
+        self.assertIn("no cpuid", said)
+
+    def test_every_core_must_report_the_exact_cpuid_flag(self):
+        for features in ("Features : fp asimd cpuid\nFeatures : fp asimd\n", "Features : fp nocpuid cpuid_x\n",
+                         "Features :\n"):
+            self.write(self.tmp / "cpuinfo", features)
+            self.assertTrue(FEX["kernel_hides_cpu_features"](), features)
+
+    def test_cpuid_or_no_feature_data_prepares_as_before(self):
+        tool = self.fex_tool()
+        self.runtime()
+        for cpuinfo in ("Features : fp asimd evtstrm aes pmull sha1 sha2 crc32 cpuid\n", "processor : 0\n", None):
+            with contextlib.suppress(FileNotFoundError):
+                (self.tmp / "cpuinfo").unlink()
+            if cpuinfo is not None:
+                self.write(self.tmp / "cpuinfo", cpuinfo)
+            fex, said = self.quiet(FEX["prepare"])
+            self.assertEqual(fex["bin"], str(tool / "usr/bin/FEX"), cpuinfo)
+            self.assertNotIn("4.11", said)
 
     def test_a_missing_steam_runtime_4_is_named(self):
         self.fex_tool()
@@ -640,6 +679,74 @@ class PrepareTest(FexTestCase):
         fixed = subprocess.run(command, env=env, capture_output=True, text=True)
         self.assertEqual(fixed.returncode, 0, fixed.stderr)
 
+    def test_harfbuzz_uses_the_newer_runtime_with_its_freetype_and_falls_back_per_architecture(self):
+        self.fex_tool()
+        sniper = self.runtime()
+        FEX["materialize"](str(sniper))
+        provider = self.graphics(sniper)
+        for arch in ("x86_64-linux-gnu", "i386-linux-gnu"):
+            for name in ("libharfbuzz.so.0", "libfreetype.so.6", "libgraphite2.so.3"):
+                self.write(sniper / "files/lib" / arch / name, b"base")
+            self.write(provider / "files/lib" / arch / "libfreetype.so.6", b"new")
+        self.write(provider / "files/lib/x86_64-linux-gnu/libharfbuzz.so.0.61020.0", b"new harfbuzz")
+        os.symlink("libharfbuzz.so.0.61020.0", provider / "files/lib/x86_64-linux-gnu/libharfbuzz.so.0")
+        fex, _ = self.quiet(FEX["prepare"])
+        x86 = Path(fex["rootfs"]) / "lib/x86_64-linux-gnu"
+        i386 = Path(fex["rootfs"]) / "lib/i386-linux-gnu"
+        self.assertEqual((x86 / "libharfbuzz.so.0").read_bytes(), b"new harfbuzz")
+        self.assertEqual((x86 / "libgraphite2.so.3").read_bytes(), b"base")
+        self.assertEqual((i386 / "libharfbuzz.so.0").read_bytes(), b"base")
+        self.assertEqual((i386 / "libfreetype.so.6").read_bytes(), b"new")
+        self.assertEqual((sniper / "files/lib/x86_64-linux-gnu/libharfbuzz.so.0").read_bytes(), b"base")
+
+    def test_harfbuzz_requires_a_usable_provider_freetype_on_both_architectures(self):
+        self.fex_tool()
+        sniper = self.runtime()
+        FEX["materialize"](str(sniper))
+        provider = self.graphics(sniper)
+        for arch in ("x86_64-linux-gnu", "i386-linux-gnu"):
+            for name in ("libharfbuzz.so.0", "libfreetype.so.6"):
+                self.write(sniper / "files/lib" / arch / name, b"base")
+            self.write(provider / "files/lib" / arch / "libharfbuzz.so.0", b"provider")
+            os.symlink("missing-freetype.so", provider / "files/lib" / arch / "libfreetype.so.6")
+        fex, _ = self.quiet(FEX["prepare"])
+        for arch in ("x86_64-linux-gnu", "i386-linux-gnu"):
+            root = Path(fex["rootfs"]) / "lib" / arch
+            self.assertEqual((root / "libharfbuzz.so.0").read_bytes(), b"base")
+            self.assertEqual((root / "libfreetype.so.6").read_bytes(), b"base")
+
+    @unittest.skipUnless(shutil.which("cc"), "C compiler unavailable")
+    def test_bundled_library_resolves_the_new_harfbuzz_symbol(self):
+        self.fex_tool()
+        sniper = self.runtime()
+        FEX["materialize"](str(sniper))
+        provider = self.graphics(sniper)
+        base = sniper / "files/lib/x86_64-linux-gnu"
+        newer = provider / "files/lib/x86_64-linux-gnu"
+        source = self.tmp / "harfbuzz.c"
+        self.write(newer / "libfreetype.so.6", b"freetype")
+        for folder, symbol in ((base, "hb_ot_color_has_png"), (newer, "hb_ot_color_has_paint")):
+            source.write_text("int %s(void *face) { return 0; }\n" % symbol)
+            subprocess.run(["cc", "-shared", "-fPIC", "-nostdlib", "-Wl,-soname,libharfbuzz.so.0",
+                            "-o", str(folder / "libharfbuzz.so.0"), str(source)], check=True, capture_output=True)
+        fex, _ = self.quiet(FEX["prepare"])
+        root = Path(fex["rootfs"]) / "lib/x86_64-linux-gnu"
+        source.write_text("extern int hb_ot_color_has_paint(void *face);\nint probe(void) { return hb_ot_color_has_paint(0); }\n")
+        probe = self.tmp / "libpangoprobe.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-nostdlib", "-o", str(probe), str(source),
+                        "-L" + str(newer), "-l:libharfbuzz.so.0", "-Wl,-rpath," + str(root)],
+                       check=True, capture_output=True)
+        command = [sys.executable, "-c",
+                   "import ctypes,sys; "
+                   "ctypes.CDLL(sys.argv[2], mode=ctypes.RTLD_GLOBAL) if len(sys.argv) > 2 else None; "
+                   "ctypes.CDLL(sys.argv[1]).probe()", str(probe)]
+        env = {k: v for k, v in os.environ.items() if not k.startswith("LD_")}
+        broken = subprocess.run(command + [str(base / "libharfbuzz.so.0")], env=env, capture_output=True, text=True)
+        self.assertNotEqual(broken.returncode, 0)
+        self.assertIn("undefined symbol: hb_ot_color_has_paint", broken.stderr)
+        fixed = subprocess.run(command, env=env, capture_output=True, text=True)
+        self.assertEqual(fixed.returncode, 0, fixed.stderr)
+
     def test_missing_freetype_provider_keeps_base_on_both_architectures(self):
         self.fex_tool()
         sniper = self.runtime()
@@ -813,6 +920,30 @@ class PrepareTest(FexTestCase):
         self.assertEqual((root / "bin/[").read_bytes(), b"blob")
         self.assertEqual((root / "share/ca/real.crt").read_bytes(), b"cert")
         self.assertFalse(os.path.lexists(root / "ab"))
+
+    def test_library_paths_to_one_runtime_file_are_stored_once(self):
+        self.fex_tool()
+        sniper = self.runtime(lines=[
+            "#mtree",
+            ". type=dir",
+            "./lib64 type=dir",
+            "./lib64/ld-linux-x86-64.so.2 type=link link=/usr/lib/x86_64-linux-gnu/ld-2.31.so",
+            "./lib/x86_64-linux-gnu/libc.so.6 type=file mode=644 size=64",
+            "./lib/x86_64-linux-gnu/libsame.so.1 type=file mode=644 size=6 contents=./ab/same.bin",
+            "./lib/i386-linux-gnu/libsame.so.1 type=file mode=644 size=6 contents=./ab/same.bin",
+            "./lib64/libsame.so.1 type=file mode=644 size=6 contents=./ab/same.bin",
+        ])
+        self.write(sniper / "files/ab/same.bin", b"shared")
+        FEX["materialize"](str(sniper))
+        self.graphics(sniper)
+        self.quiet(FEX["prepare"])
+        root = (self.home / ".local/share/droiddeck-fex/rootfs").resolve()
+        paths = [root / "lib/i386-linux-gnu/libsame.so.1", root / "lib/x86_64-linux-gnu/libsame.so.1", root / "lib64/libsame.so.1"]
+        self.assertEqual([path.read_bytes() for path in paths], [b"shared"] * 3)
+        self.assertEqual([path.is_symlink() for path in paths], [False, True, True])
+        for path in paths[1:]:
+            self.assertFalse(os.path.isabs(os.readlink(path)), path)
+            self.assertEqual(path.resolve(), paths[0])
 
     def test_guest_writes_do_not_mutate_runtime_blob_files(self):
         self.fex_tool()
@@ -1023,6 +1154,128 @@ class ExtractTest(FexTestCase):
         self.assertIn("-no-xattrs", commands[-1])
         self.assertTrue(Path("squashfs-root/AppRun").is_file())
 
+    def seven_zip(self, tool, which, works=True):
+        commands = []
+
+        def call(argv, **kwargs):
+            commands.append(argv)
+            if argv[0] != "/usr/bin/7z" or not works:
+                return 2
+            (self.work / "squashfs-root").mkdir()
+            (self.work / "squashfs-root/AppRun").touch()
+            return 0
+
+        with mock.patch.dict(G, {
+            "URUNTIME": tool,
+            "prepare": lambda: None,
+            "fex_install": lambda: None,
+            "steam_running": lambda: False,
+            "want_fex": lambda: None,
+        }), mock.patch("shutil.which", side_effect=lambda name: which.get(name)), \
+                mock.patch("subprocess.call", side_effect=call):
+            status, said = self.quiet(FEX["extract"], "image.AppImage")
+        return status, said, commands
+
+    def test_without_proot_the_shipped_runtime_reads_the_open_image(self):
+        self.write(self.image, elf(183) + b"payload", 0o755)
+        tool = self.uruntime('cmp "$TARGET_APPIMAGE" "%s" || exit 9\nmkdir -p AppDir && touch AppDir/AppRun\n' % self.image)
+        with mock.patch.dict(os.environ, {"DDNATV_ROOT": str(self.tmp / "rootfs")}):
+            status, said, commands = self.seven_zip(tool, {"7z": "/usr/bin/7z"})
+        self.assertEqual((status, said), (0, ""))
+        self.assertEqual([], commands)
+        self.assertTrue(Path("squashfs-root/AppRun").is_file())
+
+    def test_without_proot_runtime_failure_falls_back_to_7zip(self):
+        self.write(self.image, elf(183) + b"payload", 0o755)
+        tool = self.uruntime("exit 1\n")
+        with mock.patch.dict(os.environ, {"DDNATV_ROOT": str(self.tmp / "rootfs")}):
+            status, said, commands = self.seven_zip(tool, {"7z": "/usr/bin/7z"})
+        self.assertEqual(status, 0)
+        self.assertIn("uruntime could not extract it (status 1)", said)
+        self.assertEqual("/usr/bin/7z", commands[-1][0])
+        self.assertTrue(Path("squashfs-root/AppRun").is_file())
+
+    def test_with_proot_the_shipped_runtime_is_still_tried_first(self):
+        ran = self.tmp / "uruntime-ran"
+        tool = self.uruntime("touch %s\nexit 1\n" % ran)
+        env = {k: v for k, v in os.environ.items() if k != "DDNATV_ROOT"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            status, said, commands = self.seven_zip(tool, {"7z": "/usr/bin/7z"})
+        self.assertEqual(status, 0)
+        self.assertTrue(ran.exists())
+        self.assertIn("uruntime could not extract it (status 1)", said)
+        self.assertEqual("/usr/bin/7z", commands[-1][0])
+
+    def test_unsquashfs_is_preferred_over_7zip(self):
+        tool = self.uruntime("exit 1\n")
+        status, said, commands = self.seven_zip(tool, {"unsquashfs": "/usr/bin/unsquashfs", "7z": "/usr/bin/7z"})
+        self.assertEqual(status, 0)
+        self.assertIn("unsquashfs could not extract it (status 2)", said)
+        self.assertEqual(["/usr/bin/unsquashfs", "/usr/bin/7z"], [c[0] for c in commands])
+
+    def test_a_7zip_failure_leaves_nothing_unpacked(self):
+        tool = self.uruntime("exit 1\n")
+        status, said, _ = self.seven_zip(tool, {"7z": "/usr/bin/7z"}, works=False)
+        self.assertEqual(status, 1)
+        self.assertIn("7-Zip could not extract it (status 2)", said)
+        self.assertNotIn("no unsquashfs", said)
+        self.assertFalse(os.path.lexists("squashfs-root"))
+
+    def runtime_elf(self):
+        head = bytearray(elf(183))
+        struct.pack_into("<Q", head, 0x28, len(head))
+        return bytes(head)
+
+    def dwarfs(self, body):
+        self.write(self.image, self.runtime_elf() + b"DWARFS\x02\x05payload", 0o755)
+        self.ran = self.tmp / "dwarfsextract-ran"
+        return str(self.write(self.tmp / "dwarfsextract", "#!/bin/sh\ntouch %s\n%s" % (self.ran, body), 0o755))
+
+    def test_a_dwarfs_image_the_runtime_cannot_unpack_is_read_through_its_open_descriptor(self):
+        reader = self.dwarfs(
+            '[ "$1 $3 $4 $5" = "--input --image-offset=64 --output squashfs-root" ] || exit 9\n'
+            'case $2 in /proc/self/fd/*) ;; *) exit 8 ;; esac\n'
+            'cmp -s "$2" "%s" || exit 7\ntouch squashfs-root/AppRun\n' % self.image)
+        tool = self.uruntime("echo 'Failed to execute dwarfsextract: EACCES: Permission denied' >&2\nexit 1\n")
+        with mock.patch.dict(os.environ, {"DDNATV_ROOT": str(self.tmp / "rootfs")}), \
+                mock.patch.dict(G, {"URUNTIME": tool, "DWARFSEXTRACT": reader}), \
+                mock.patch("shutil.which", return_value=None):
+            status, said = self.quiet(FEX["extract"], "image.AppImage")
+        self.assertEqual(status, 0)
+        self.assertIn("uruntime could not extract it (status 1)", said)
+        self.assertNotIn("dwarfsextract could not", said)
+        self.assertTrue(Path("squashfs-root/AppRun").is_file())
+        self.assertFalse((self.home / ".config/droiddeck/fex-wanted").exists())
+
+    def test_a_dwarfs_image_the_runtime_unpacks_never_runs_dwarfsextract(self):
+        reader = self.dwarfs("touch squashfs-root/AppRun\n")
+        tool = self.uruntime("mkdir -p AppDir && touch AppDir/AppRun\n")
+        with mock.patch.dict(G, {"URUNTIME": tool, "DWARFSEXTRACT": reader}):
+            status, said = self.quiet(FEX["extract"], "image.AppImage")
+        self.assertEqual((status, said), (0, ""))
+        self.assertFalse(self.ran.exists())
+
+    def test_a_dwarfsextract_failure_leaves_nothing_unpacked(self):
+        reader = self.dwarfs("mkdir -p squashfs-root/usr\nexit 3\n")
+        tool = self.uruntime("exit 1\n")
+        with mock.patch.dict(G, {"URUNTIME": tool, "DWARFSEXTRACT": reader}), \
+                mock.patch("shutil.which", return_value=None):
+            status, said = self.quiet(FEX["extract"], "image.AppImage")
+        self.assertEqual(status, 1)
+        self.assertTrue(self.ran.exists())
+        self.assertIn("dwarfsextract could not extract it (status 3)", said)
+        self.assertFalse(os.path.lexists("squashfs-root"))
+
+    def test_a_squashfs_image_still_goes_to_unsquashfs(self):
+        reader = self.dwarfs("exit 0\n")
+        self.write(self.image, self.runtime_elf() + b"hsqs" + b"payload", 0o755)
+        tool = self.uruntime("exit 1\n")
+        with mock.patch.dict(G, {"DWARFSEXTRACT": reader}):
+            status, said, commands = self.seven_zip(tool, {"unsquashfs": "/usr/bin/unsquashfs", "7z": "/usr/bin/7z"})
+        self.assertEqual(status, 0)
+        self.assertNotIn("dwarfsextract", said)
+        self.assertEqual(["/usr/bin/unsquashfs", "/usr/bin/7z"], [c[0] for c in commands])
+
 
 class LaunchTest(FexTestCase):
     def test_the_guest_environment(self):
@@ -1039,9 +1292,20 @@ class LaunchTest(FexTestCase):
         self.assertTrue(guest["FEX_APP_CONFIG_LOCATION"].endswith("/config/"))
         self.assertEqual((guest["FEX_SILENTLOG"], guest["FEX_OUTPUTLOG"]), ("0", "stderr"))
         self.assertEqual(guest["GC_DISABLE_INCREMENTAL"], "1")
+        self.assertEqual(guest["DOTNET_INTERNAL_ThreadSuspendInjection"], "0")
+        self.assertEqual(guest["COMPlus_INTERNAL_ThreadSuspendInjection"], "0")
+        legacy = FEX["guest_environment"]({"portable": False}, {"COMPlus_INTERNAL_ThreadSuspendInjection": "1"})
+        self.assertEqual(legacy["COMPlus_INTERNAL_ThreadSuspendInjection"], "1")
+        self.assertNotIn("DOTNET_INTERNAL_ThreadSuspendInjection", legacy)
+        blank = FEX["guest_environment"]({"portable": False}, {"COMPlus_INTERNAL_ThreadSuspendInjection": "",
+                                                               "DOTNET_INTERNAL_ThreadSuspendInjection": ""})
+        self.assertEqual(blank["DOTNET_INTERNAL_ThreadSuspendInjection"], "0")
+        self.assertEqual(blank["COMPlus_INTERNAL_ThreadSuspendInjection"], "0")
         guest = FEX["guest_environment"]({"portable": False}, {"LD_PRELOAD": str(arm), "FEX_PORTABLE": "1", "FEX_OUTPUTLOG": "/tmp/fex.log",
-                                                               "GC_DISABLE_INCREMENTAL": "0"})
+                                                               "GC_DISABLE_INCREMENTAL": "0", "DOTNET_INTERNAL_ThreadSuspendInjection": "1"})
         self.assertEqual((guest["FEX_OUTPUTLOG"], guest["GC_DISABLE_INCREMENTAL"]), ("/tmp/fex.log", "0"))
+        self.assertEqual(guest["DOTNET_INTERNAL_ThreadSuspendInjection"], "1")
+        self.assertEqual(guest["COMPlus_INTERNAL_ThreadSuspendInjection"], "1")
         self.assertNotIn("LD_PRELOAD", guest)
         self.assertNotIn("FEX_PORTABLE", guest)
 
@@ -1066,6 +1330,22 @@ class LaunchTest(FexTestCase):
         thunks = json.loads((self.home / ".local/share/droiddeck-fex/config/ThunksConfig.json").read_text())
         self.assertEqual(thunks, {"ThunksDB": {"GL": 1, "Vulkan": 1}})
 
+    def test_wayland_and_egl_thunks_turn_on_only_when_the_build_ships_all_of_them(self):
+        guest = self.tmp / "guest-thunks"
+        guest.mkdir()
+        fex = {"host_thunks": "/h", "guest_thunks": str(guest), "thunks_db": "/db"}
+        thunks_file = self.home / ".local/share/droiddeck-fex/config/ThunksConfig.json"
+        for name in ("libwayland-client-guest.so", "libEGL-guest.so"):
+            (guest / name).write_bytes(b"")
+        FEX["write_config"](fex, "/root")
+        self.assertEqual({"GL": 1, "Vulkan": 1}, json.loads(thunks_file.read_text())["ThunksDB"])
+        (guest / "libwayland-egl-guest.so").write_bytes(b"")
+        FEX["write_config"](fex, "/root")
+        expected = {"GL": 1, "Vulkan": 1, "WaylandClient": 1, "EGL": 1, "WaylandEGL": 1}
+        self.assertEqual(expected, json.loads(thunks_file.read_text())["ThunksDB"])
+        config = json.loads((self.home / ".local/share/droiddeck-fex/config/Config.json").read_text())
+        self.assertEqual(expected, config["ThunksDB"])
+
     def test_host_libc_tunables_stay_on_the_host(self):
         guest = FEX["guest_environment"]({"portable": True}, {"GLIBC_TUNABLES": "glibc.pthread.rseq=0"})
         self.assertNotIn("GLIBC_TUNABLES", guest)
@@ -1085,6 +1365,29 @@ class LaunchTest(FexTestCase):
             self.quiet(FEX["launch"], [str(proton), "waitforexitandrun", "game.exe"], {}, "on")
         self.assertEqual(emulated.call_args[0][2]["FEX_ROOTFS"], str(platform / "files"))
         self.assertEqual(FEX["required_runtime"](str(self.proton("1391110"))), "1628350")
+
+    def test_an_adopted_proton_keeps_the_runtime_of_its_original_manifest(self):
+        proton = self.proton("4183110")
+        folder = proton.parent
+        os.rename(folder / "toolmanifest.vdf", folder / "toolmanifest.vdf.droiddeck-orig")
+        self.write(folder / "toolmanifest.vdf", '"manifest"\n{\n  "commandline" "/droiddeck-proton-wrap %verb%"\n}\n')
+        self.assertEqual(FEX["required_runtime"](str(proton)), "4183110")
+        os.unlink(folder / "toolmanifest.vdf.droiddeck-orig")
+        self.assertEqual(FEX["required_runtime"](str(proton)), "1628350")
+
+    def test_proton_action_keeps_the_prefix_and_runs_under_fex(self):
+        self.fex_tool()
+        self.runtime()
+        proton = self.proton("1628350")
+        prefix = str(self.tmp / "compatdata" / "730")
+        env = {"STEAM_COMPAT_DATA_PATH": prefix}
+        with mock.patch.dict(os.environ, env, clear=False), mock.patch("os.execve") as emulated:
+            self.quiet(FEX["main"], ["proton", str(proton), "waitforexitandrun", "game.exe"])
+        command, guest = emulated.call_args[0][1], emulated.call_args[0][2]
+        self.assertEqual(command[1:], [str(proton), "waitforexitandrun", "game.exe"])
+        self.assertEqual(guest["STEAM_COMPAT_DATA_PATH"], prefix)
+        self.assertNotEqual(FEX["guest_environment"]({"portable": True}, env)["STEAM_COMPAT_DATA_PATH"], prefix)
+        self.assertEqual(FEX["main"](["proton", str(proton)]), 2)
 
     def test_native_programs_run_directly(self):
         program = self.write(self.tmp / "native", elf(183), 0o755)
@@ -1202,6 +1505,48 @@ class LaunchTest(FexTestCase):
         self.assertEqual(started(unity, "10")[:2], ("1", None))
         self.assertEqual(started(other, "10")[:2], (None, None))
 
+    def test_x86_64_proton_launches_keep_the_game_debug_and_graphics_logs(self):
+        config = self.home / ".config/droiddeck/game-environment.json"
+        session = self.tmp / "session"
+        session.mkdir()
+        proton = str(self.tmp / "Proton x86-64/proton")
+
+        def started(verb, debug, extra=None):
+            self.write(config, json.dumps({"version": 1, "gameDebugLogs": debug,
+                                           "games": {"976730": {"DXVK_HUD": "fps"}}}))
+            env = {"SteamAppId": "976730", "SteamGameId": "976730", "DD_DEBUG_DIR": str(session), **(extra or {})}
+            with mock.patch.dict(G, {"launch": mock.Mock(return_value=0), "GAME_ENVIRONMENT": str(config)}), \
+                    mock.patch.dict(os.environ, env, clear=True), mock.patch("subprocess.Popen") as capped:
+                _, said = self.quiet(FEX["main"], ["proton", proton, verb, "C:/game/game.exe"])
+                command, guest, mode = G["launch"].call_args[0]
+            self.assertEqual((command, mode), ([proton, verb, "C:/game/game.exe"], "on"))
+            return guest, said, capped
+
+        guest, said, capped = started("waitforexitandrun", True)
+        self.assertEqual((guest["PROTON_LOG"], guest["PROTON_LOG_DIR"]), ("1", str(session)))
+        self.assertIn("+seh", guest["WINEDEBUG"])
+        self.assertEqual(guest["DXVK_HUD"], "fps")
+        self.assertIn("game debug logs enabled for this launch", said)
+        self.assertIn(str(session / "steam-976730.log"), capped.call_args[0][0])
+
+        guest, said, _ = started("waitforexitandrun", False, {"DD_GAME_LOGS": "1"})
+        folder = Path(guest["PROTON_LOG_DIR"])
+        self.assertEqual((guest["PROTON_LOG"], folder.parent), ("1", session / "games"))
+        self.assertTrue(folder.name.endswith("-976730"))
+        self.assertNotIn("game debug logs enabled", said)
+
+        guest, _, capped = started("waitforexitandrun", False)
+        self.assertNotIn("PROTON_LOG", guest)
+        self.assertEqual(guest["DXVK_HUD"], "fps")
+        capped.assert_not_called()
+
+        guest, _, capped = started("run", True)
+        self.assertNotIn("PROTON_LOG", guest)
+        capped.assert_not_called()
+
+        guest, _, _ = started("waitforexitandrun", True, {"PROTON_LOG": "1", "PROTON_LOG_DIR": "/mine"})
+        self.assertEqual(guest["PROTON_LOG_DIR"], str(session))
+
 
 class AppInfoTest(unittest.TestCase):
     COMPAT = runpy.run_path(str(BIN / "steam-compatibility"))
@@ -1292,6 +1637,97 @@ class AppInfoTest(unittest.TestCase):
             self.assertEqual(self.COMPAT["read_config_mapping"](str(config)),
                              {"0": tool, "10": tool, "20": tool, "30": fex, "40": fex})
 
+    def test_a_native_choice_runs_its_x86_linux_build_through_fex(self):
+        def dual(installdir, linux, generic=False):
+            entry = {"executable": linux} if generic else {"executable": linux, "config": {"oslist": "linux"}}
+            return {"common": {"type": "game", "oslist": "windows,linux"},
+                    "config": {"installdir": installdir, "launch": {
+                        "0": {"executable": "game.exe", "config": {"oslist": "windows"}}, "1": entry}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = Path(tmp) / "Steam"
+            (steam / "appcache").mkdir(parents=True)
+            (steam / "appcache/appinfo.vdf").write_bytes(self.appinfo({
+                30: dual("X86", "game.x86_64"), 31: dual("Arm", "bin/game"), 32: dual("Script", "Start"),
+                33: dual("Fresh", "game.x86_64"), 34: dual("Missing", "game.x86_64"),
+                35: dual("Generic", "game.x86_64", generic=True),
+            }))
+            self.COMPAT["APPINFO_CACHE"].clear()
+            common = steam / "steamapps/common"
+            for folder, name, data in (("X86", "game.x86_64", elf(62)), ("Arm", "bin/game", elf(183)),
+                                       ("Script", "Start", b"#!/bin/sh\n"), ("Script", "lib/libgame.so", elf(62)),
+                                       ("Fresh", "game.x86_64", elf(62)), ("Generic", "game.x86_64", elf(62))):
+                (common / folder / name).parent.mkdir(parents=True, exist_ok=True)
+                (common / folder / name).write_bytes(data)
+            for app in ("30", "31", "32", "33", "34", "35"):
+                self.manifest(steam, app)
+            tool, fex = self.COMPAT["TOOL"], self.COMPAT["FEX_TOOL"]
+            state = Path(tmp) / "state"
+            state.mkdir()
+            (state / "state.json").write_text(json.dumps({"native_choices": ["30", "31", "32", "34", "35"]}))
+            catalog = [{"name": tool, "display": "Proton Experimental ARM64", "dir": "Proton Experimental (ARM64)", "valve": True}]
+            config = steam / "config/config.vdf"
+            config.parent.mkdir()
+            config.write_text('"InstallConfigStore" { "Software" { "Valve" { "Steam" { "CompatToolMapping" { '
+                              '"0" { "name" "%s" "config" "" "priority" "75" } } } } } }' % tool)
+            for _ in range(2):
+                self.COMPAT["register_default"](str(config), ["30", "31", "32", "33", "34", "35"], catalog=catalog, directory=str(state))
+                self.assertEqual(self.COMPAT["read_config_mapping"](str(config)),
+                                 {"0": tool, "30": fex, "32": fex, "33": tool, "35": fex})
+                self.assertEqual(json.loads((state / "state.json").read_text())["native_choices"], ["30", "31", "32", "34", "35"])
+
+    def linux_shortcut_mapping(self, **options):
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = Path(tmp) / "Steam"
+            (steam / "appcache").mkdir(parents=True)
+            (steam / "appcache/appinfo.vdf").write_bytes(self.appinfo({}))
+            self.COMPAT["APPINFO_CACHE"].clear()
+            tool = self.COMPAT["TOOL"]
+            state = Path(tmp) / "state"
+            state.mkdir()
+            catalog = [{"name": tool, "display": "Proton Experimental ARM64", "dir": "Proton Experimental (ARM64)", "valve": True}]
+            config = steam / "config/config.vdf"
+            config.parent.mkdir()
+            config.write_text('"InstallConfigStore" { "Software" { "Valve" { "Steam" { "CompatToolMapping" { '
+                              '"0" { "name" "%s" "config" "" "priority" "75" } } } } } }' % tool)
+            self.COMPAT["register_default"](str(config), ["3141378902", "2147483650", "2147483651"], catalog=catalog, directory=str(state), **options)
+            return self.COMPAT["read_config_mapping"](str(config)), tool
+
+    def test_a_linux_shortcut_goes_to_fex_and_the_other_shortcuts_keep_the_default(self):
+        mapping, tool = self.linux_shortcut_mapping(linux=["3141378902"], owned=["3141378902", "2147483650", "2147483651"])
+        self.assertEqual(mapping.get("3141378902"), "droiddeck-fex")
+        self.assertEqual(mapping.get("2147483650", tool), tool)
+        self.assertEqual(mapping.get("2147483651", tool), tool)
+
+    def test_a_linux_shortcut_goes_to_the_given_linux_tool_in_the_x64_client(self):
+        mapping, tool = self.linux_shortcut_mapping(linux=["3141378902"], linux_tool="droiddeck-direct")
+        self.assertEqual(mapping.get("3141378902"), "droiddeck-direct")
+        self.assertEqual(mapping.get("2147483650", tool), tool)
+
+    def test_a_shortcut_no_longer_linux_returns_to_the_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = Path(tmp) / "Steam"
+            (steam / "appcache").mkdir(parents=True)
+            (steam / "appcache/appinfo.vdf").write_bytes(self.appinfo({}))
+            self.COMPAT["APPINFO_CACHE"].clear()
+            tool = self.COMPAT["TOOL"]
+            state = Path(tmp) / "state"
+            state.mkdir()
+            catalog = [{"name": tool, "display": "Proton Experimental ARM64", "dir": "Proton Experimental (ARM64)", "valve": True}]
+            config = steam / "config/config.vdf"
+            config.parent.mkdir()
+            config.write_text('"InstallConfigStore" { "Software" { "Valve" { "Steam" { "CompatToolMapping" { '
+                              '"0" { "name" "%s" "config" "" "priority" "75" } '
+                              '"3141378902" { "name" "droiddeck-fex" "config" "" "priority" "250" } } } } } }' % tool)
+            apps = ["3141378902", "2147483650"]
+            self.COMPAT["register_default"](str(config), apps, catalog=catalog, directory=str(state), owned=apps, linux=["3141378902"])
+            self.assertEqual(self.COMPAT["read_config_mapping"](str(config)).get("3141378902"), "droiddeck-fex")
+            self.COMPAT["register_default"](str(config), apps, catalog=catalog, directory=str(state), owned=apps, linux=[])
+            self.assertEqual(self.COMPAT["read_config_mapping"](str(config)).get("3141378902"), tool)
+
+    def test_without_the_linux_list_nothing_changes(self):
+        mapping, tool = self.linux_shortcut_mapping()
+        self.assertEqual(mapping.get("3141378902", tool), tool)
+
     def test_tools_are_fetched_until_fully_installed_and_up_to_date(self):
         with tempfile.TemporaryDirectory() as tmp:
             steam = Path(tmp)
@@ -1307,6 +1743,59 @@ class AppInfoTest(unittest.TestCase):
             for app in ("4427310", "3127680", "4183110"):
                 self.manifest(steam, app)
             self.assertEqual(downloads(str(steam)), [])
+
+    def test_valve_proton_on_demand_waits_for_a_title_that_uses_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = Path(tmp)
+            for app in ("3127680", "1628350", "4183110"):
+                self.manifest(steam, app)
+            downloads, needed, tool = self.COMPAT["tool_downloads"], self.COMPAT["valve_proton_needed"], self.COMPAT["TOOL"]
+            own = steam / "compatibilitytools.d/DroidDeck-Proton 11-14.1"
+            with mock.patch.dict(os.environ, {"DD_VALVE_PROTON": "0"}):
+                self.assertEqual(downloads(str(steam)), [("4427310", "install")])
+                ge = steam / "compatibilitytools.d/GE-Proton10-25"
+                ge.mkdir(parents=True)
+                (ge / "droiddeck-proton-wrap").write_text("")
+                (ge / "compatibilitytool.vdf").write_text(
+                    '"compatibilitytools" { "compat_tools" { "GE-Proton10-25" { "install_path" "." } } }')
+                self.assertEqual(downloads(str(steam)), [("4427310", "install")])
+                own.mkdir(parents=True)
+                (own / "droiddeck-proton-wrap").write_text("")
+                (own / "compatibilitytool.vdf").write_text(
+                    '"compatibilitytools" { "compat_tools" { "DroidDeck-Proton-11-14.1" { "install_path" "." } } }')
+                self.assertEqual(downloads(str(steam)), [])
+                self.assertFalse(needed(str(steam), {"DroidDeck-Proton-11-14.1", None}))
+                self.assertTrue(needed(str(steam), {"DroidDeck-Proton-11-14.1", tool}))
+                self.assertTrue(needed(str(steam), {"proton-experimental-arm64"}))
+                self.assertEqual(downloads(str(steam), True), [("4427310", "install")])
+                config = steam / "config/config.vdf"
+                config.parent.mkdir()
+                config.write_text('"InstallConfigStore" { "Software" { "Valve" { "Steam" { "CompatToolMapping" { '
+                                  '"0" { "name" "DroidDeck-Proton-11-14.1" "config" "" "priority" "75" } '
+                                  '"10" { "name" "%s" "config" "" "priority" "250" } } } } } }' % tool)
+                self.assertEqual(downloads(str(steam)), [("4427310", "install")])
+                config.unlink()
+                self.manifest(steam, "4427310", flags="6")
+                self.assertEqual(downloads(str(steam), False), [("4427310", "update")])
+            with mock.patch.dict(os.environ, {"DD_VALVE_PROTON": "1"}):
+                (steam / "steamapps/appmanifest_4427310.acf").unlink()
+                self.assertEqual(downloads(str(steam)), [("4427310", "install")])
+
+    def test_droiddeck_bionic_counts_as_own_proton_only_without_proot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = Path(tmp)
+            needed = self.COMPAT["valve_proton_needed"]
+            bionic = steam / "compatibilitytools.d/DroidDeck-Bionic-14.1-r223"
+            bionic.mkdir(parents=True)
+            (bionic / "droiddeck-proton-wrap").write_text("")
+            (bionic / "compatibilitytool.vdf").write_text(
+                '"compatibilitytools" { "compat_tools" { "DroidDeck-Bionic-14.1-r223" { "install_path" "." } } }')
+            with mock.patch.dict(os.environ, {"DD_VALVE_PROTON": "0"}):
+                os.environ.pop("DDNATV_ROOT", None)
+                self.assertTrue(needed(str(steam), {"DroidDeck-Bionic-14.1-r223"}))
+                os.environ["DDNATV_ROOT"] = "/data/rootfs"
+                self.assertFalse(needed(str(steam), {"DroidDeck-Bionic-14.1-r223"}))
+                self.assertTrue(needed(str(steam), {self.COMPAT["TOOL"]}))
 
     def test_titles_with_a_valve_pick_are_found_installed_or_not(self):
         def deck(oslist, runtime, kind="game"):
@@ -1327,6 +1816,70 @@ class AppInfoTest(unittest.TestCase):
                 }, magic))
                 self.COMPAT["APPINFO_CACHE"].clear()
                 self.assertEqual(self.COMPAT["valve_picks"](str(steam)), ["10", "11", "12", "16"], hex(magic))
+
+    def test_valve_proton_picks_are_titles_whose_steam_default_is_a_proton(self):
+        def deck(oslist, runtime):
+            return {"common": {"type": "game", "oslist": oslist,
+                               "steam_deck_compatibility": {"configuration": {"recommended_runtime": runtime}}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = Path(tmp)
+            (steam / "appcache").mkdir()
+            (steam / "appcache/appinfo.vdf").write_bytes(self.appinfo({
+                10: deck("windows", "proton-stable"), 11: deck("windows,linux", "native"),
+                12: deck("windows,linux", "proton-stable"), 13: deck("windows,linux", "native"),
+                14: deck("windows,linux", "Proton-Experimental"), 15: deck("linux", "proton-stable"),
+                891390: {"common": {"type": "Config"}, "extended": {"app_mappings": {
+                    "13": {"appid": "13", "tool": "proton_9"}, "14": {"appid": "14", "tool": "steamlinuxruntime"}}}},
+            }))
+            self.COMPAT["APPINFO_CACHE"].clear()
+            self.assertEqual(self.COMPAT["valve_picks"](str(steam)), ["10", "11", "12", "13", "14"])
+            self.assertEqual(self.COMPAT["valve_proton_picks"](str(steam)), ["10", "12", "13"])
+
+    def test_a_native_choice_whose_steam_default_is_valve_proton_gets_the_default(self):
+        tool, fex = self.COMPAT["TOOL"], self.COMPAT["FEX_TOOL"]
+        native = {app: self.COMPAT["NATIVE_CHOICE"] for app in ("30", "31", "32", "33")}
+        changes, auto = self.COMPAT["plan_mapping"](
+            {"0": tool, "30": "", "31": "", "33": fex}, ["30", "31", "32", "33"], [tool, fex], tool, {}, native,
+            ["30", "31", "33"], managed=(), native_choices=["30", "31", "33"], proton_picks=["30", "32", "33"])
+        self.assertEqual(changes, {"30": tool, "32": tool})
+        self.assertEqual(auto, {"30": tool, "31": self.COMPAT["NATIVE_CHOICE"], "32": tool})
+
+    def test_a_valve_proton_pick_whose_installed_linux_build_is_x86_runs_through_fex(self):
+        tool, fex = self.COMPAT["TOOL"], self.COMPAT["FEX_TOOL"]
+        native = {app: self.COMPAT["NATIVE_CHOICE"] for app in ("30", "31", "32")}
+        changes, auto = self.COMPAT["plan_mapping"](
+            {"0": tool, "30": "", "31": "", "32": fex}, ["30", "31", "32"], [tool, fex], tool, {}, native,
+            ["30", "31", "32"], managed=(), native_choices=["30", "31", "32"], proton_picks=["30", "31", "32"],
+            needs_fex=lambda app: app in ("30", "32"))
+        self.assertEqual(changes, {"30": fex, "31": tool})
+        self.assertEqual(auto, {"30": self.COMPAT["NATIVE_CHOICE"], "31": tool, "32": self.COMPAT["NATIVE_CHOICE"]})
+
+    def test_a_native_choice_with_a_valve_proton_pick_is_mapped_before_the_client_starts(self):
+        def dual(runtime):
+            return {"common": {"type": "game", "oslist": "windows,linux",
+                               "steam_deck_compatibility": {"configuration": {"recommended_runtime": runtime}}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = Path(tmp) / "Steam"
+            (steam / "appcache").mkdir(parents=True)
+            (steam / "appcache/appinfo.vdf").write_bytes(self.appinfo({30: dual("proton-stable"), 31: dual("native")}))
+            self.COMPAT["APPINFO_CACHE"].clear()
+            for app in ("30", "31"):
+                self.manifest(steam, app)
+            tool = self.COMPAT["TOOL"]
+            state = Path(tmp) / "state"
+            state.mkdir()
+            (state / "state.json").write_text(json.dumps({"native_choices": ["30", "31"]}))
+            catalog = [{"name": tool, "display": "Proton Experimental ARM64", "dir": "Proton Experimental (ARM64)", "valve": True}]
+            config = steam / "config/config.vdf"
+            config.parent.mkdir()
+            config.write_text('"InstallConfigStore" { "Software" { "Valve" { "Steam" { "CompatToolMapping" { '
+                              '"0" { "name" "%s" "config" "" "priority" "75" } } } } } }' % tool)
+            for _ in range(2):
+                self.COMPAT["register_default"](str(config), ["30", "31"], catalog=catalog, directory=str(state))
+                self.assertEqual(self.COMPAT["read_config_mapping"](str(config)), {"0": tool, "30": tool})
+                saved = json.loads((state / "state.json").read_text())
+                self.assertEqual(saved["native_choices"], ["31"])
+                self.assertEqual(saved["auto"], {"30": tool})
 
     def test_titles_with_a_valve_pick_follow_the_default_until_the_user_picks(self):
         tool = self.COMPAT["TOOL"]
@@ -1395,6 +1948,107 @@ class AppInfoTest(unittest.TestCase):
             self.assertIn("game cores 2-7", run.stderr)
             self.assertIn('exec /usr/local/bin/droiddeck-steamvr-game ${DD_TASKSET:-} '
                           '/usr/local/bin/droiddeck-fex steam "$verb" "$@"', self.COMPAT["FEX_LAUNCHER_SH"])
+
+
+class GameEnvironmentTest(FexTestCase):
+    def test_a_mono_game_under_an_x86_64_proton_keeps_code_tracking(self):
+        game = self.write(self.tmp / "ULTRAKILL/ULTRAKILL.exe")
+        self.write(game.parent / "MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll")
+        config = self.write(self.tmp / "game-environment.json",
+                            json.dumps({"version": 1, "games": {"1229490": {"FEX_SMCCHECKS": "none"}}}))
+        proton = ["/tool/proton", "waitforexitandrun", str(game)]
+        with mock.patch.dict(G, {"GAME_ENVIRONMENT": str(config)}), contextlib.redirect_stderr(io.StringIO()):
+            launched = G["game_environment"]({"SteamAppId": "1229490"}, proton[2:], proton)
+            started = G["game_environment"]({"SteamAppId": "1229490"}, proton[2:], proton[:1] + ["run"] + proton[2:])
+        self.assertEqual(launched["FEX_SMCCHECKS"], "mtrack")
+        self.assertEqual(started["FEX_SMCCHECKS"], "none")
+
+    def pe(self, machine):
+        image = bytearray(0x48)
+        image[0:2] = b"MZ"
+        struct.pack_into("<I", image, 60, 0x40)
+        image[0x40:0x44] = b"PE\0\0"
+        struct.pack_into("<H", image, 0x44, machine)
+        return bytes(image)
+
+    def x86_64_proton_and_prefix(self):
+        proton = self.write(self.tmp / "DroidDeck-Proton x86-64/proton", "#!/usr/bin/python3\n", 0o755)
+        wine = proton.parent / "files/lib/wine"
+        (wine / "x86_64-unix").mkdir(parents=True)
+        (wine / "i386-windows").mkdir(parents=True)
+        builtin = self.write(wine / "x86_64-windows/dinput8.dll", self.pe(0x8664))
+        compat = self.tmp / "compatdata/553850"
+        dll = self.write(compat / "pfx/drive_c/windows/system32/dinput8.dll", self.pe(0xAA64))
+        game = self.write(self.tmp / "Helldivers 2/bin/helldivers2.exe")
+        config = self.write(self.tmp / "game-environment.json", json.dumps({"version": 1}))
+        env = {"SteamAppId": "553850", "STEAM_COMPAT_DATA_PATH": str(compat) + "/"}
+        return [str(proton), "waitforexitandrun", str(game)], env, config, builtin, dll
+
+    def start_proton(self, proton, env, config):
+        log = io.StringIO()
+        with mock.patch.dict(G, {"launch": mock.Mock(return_value=0), "GAME_ENVIRONMENT": str(config)}), \
+                mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stderr(log):
+            FEX["main"](["proton"] + proton)
+            args, kwargs = G["launch"].call_args
+            kwargs["ready"]()
+        return args[1], log.getvalue()
+
+    def test_the_proton_route_puts_this_protons_system_dlls_back_in_the_prefix(self):
+        proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()
+        _, log = self.start_proton(proton, env, config)
+        self.assertTrue(dll.is_symlink())
+        self.assertTrue(os.path.samefile(dll, builtin))
+        self.assertEqual(dll.with_name("dinput8.dll.foreign-arch").read_bytes(), self.pe(0xAA64))
+        self.assertIn("system32/dinput8.dll (machine 0xaa64)", log)
+
+    def test_the_prefix_the_game_settings_choose_is_the_one_repaired(self):
+        proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()
+        chosen = self.tmp / "profile/553850"
+        chosen_dll = self.write(chosen / "pfx/drive_c/windows/system32/dinput8.dll", self.pe(0xAA64))
+        config.write_text(json.dumps({"version": 1, "games": {"553850": {"STEAM_COMPAT_DATA_PATH": str(chosen)}}}))
+        started, _ = self.start_proton(proton, env, config)
+        self.assertEqual(str(chosen), started["STEAM_COMPAT_DATA_PATH"])
+        self.assertTrue(os.path.samefile(chosen_dll, builtin))
+        self.assertFalse(dll.is_symlink())
+        self.assertEqual(dll.read_bytes(), self.pe(0xAA64))
+
+    def test_unreadable_game_settings_still_repair_the_prefix(self):
+        proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()
+        config.write_text("{")
+        _, log = self.start_proton(proton, env, config)
+        self.assertIn("game settings were not applied", log)
+        self.assertTrue(os.path.samefile(dll, builtin))
+
+    def test_the_prefix_is_repaired_only_once_fex_is_ready(self):
+        proton = self.write(self.tmp / "Proton x86-64/proton", "#!/usr/bin/python3\n", 0o755)
+        ready = mock.Mock()
+        with mock.patch.dict(G, {"prepare": mock.Mock(return_value=None)}), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(126, G["launch"]([str(proton), "waitforexitandrun"], {}, "on", keep_compat=True, ready=ready))
+        ready.assert_not_called()
+        with mock.patch.dict(G, {"prepare": mock.Mock(return_value={"bin": "/fex"}),
+                                 "guest_environment": mock.Mock(return_value={}), "elf_arch": mock.Mock(return_value="x86_64")}), \
+                mock.patch("os.execve", side_effect=lambda *a: ready.started()) as execve, \
+                contextlib.redirect_stderr(io.StringIO()):
+            G["launch"]([str(proton), "waitforexitandrun"], {}, "on", keep_compat=True, ready=ready)
+        self.assertEqual(["call()", "call.started()"], [str(c) for c in ready.mock_calls])
+        execve.assert_called_once()
+
+    def test_a_path_query_through_proton_leaves_the_prefix_alone(self):
+        proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()
+        with mock.patch.dict(G, {"launch": mock.Mock(return_value=0), "GAME_ENVIRONMENT": str(config)}), \
+                mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stderr(io.StringIO()):
+            FEX["main"](["proton", proton[0], "getcompatpath", "C:\\"])
+            self.assertIsNone(G["launch"].call_args[1]["ready"])
+
+    def test_a_steam_launch_leaves_the_prefix_alone(self):
+        proton, env, config, builtin, dll = self.x86_64_proton_and_prefix()
+        with mock.patch.dict(G, {"launch": mock.Mock(return_value=0), "GAME_ENVIRONMENT": str(config)}), \
+                mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stderr(io.StringIO()):
+            FEX["main"](["steam", "waitforexitandrun"] + proton[2:])
+            self.assertNotIn("ready", G["launch"].call_args[1])
+        self.assertFalse(dll.is_symlink())
+        self.assertEqual(dll.read_bytes(), self.pe(0xAA64))
+
 
 
 if __name__ == "__main__":
