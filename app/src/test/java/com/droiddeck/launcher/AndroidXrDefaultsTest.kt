@@ -98,18 +98,18 @@ class AndroidXrDefaultsTest {
         val dir = Files.createTempDirectory("quest-handoff").toFile()
         try {
             File(dir, "xr-request").writeText("100")
-            assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir))
+            assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir, now = 500))
             assertFalse(QuestSteamVrLaunch.receiverChecked(99, ready = false))
-            assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir))
+            assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, now = 500))
             assertTrue(QuestSteamVrLaunch.receiverChecked(100, ready = false))
-            assertEquals(null, QuestSteamVrLaunch.claimRequest(dir))
-            val retry = QuestSteamVrLaunch.pendingRetry(dir)
+            assertEquals(null, QuestSteamVrLaunch.claimRequest(dir, now = 500))
+            val retry = QuestSteamVrLaunch.pendingRetry(dir, now = 500)
             assertEquals(100L, retry)
-            assertEquals(retry, QuestSteamVrLaunch.pendingRetry(dir))
-            assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir, retry))
+            assertEquals(retry, QuestSteamVrLaunch.pendingRetry(dir, now = 500))
+            assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir, retry, now = 500))
             assertTrue(QuestSteamVrLaunch.receiverChecked(100, ready = true))
             assertFalse(QuestSteamVrLaunch.receiverChecked(100, ready = false))
-            assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir))
+            assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, now = 500))
         } finally {
             dir.deleteRecursively()
         }
@@ -119,15 +119,15 @@ class AndroidXrDefaultsTest {
         val dir = Files.createTempDirectory("quest-destroy").toFile()
         try {
             File(dir, "xr-request").writeText("100")
-            assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir))
+            assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir, now = 500))
             assertTrue(QuestSteamVrLaunch.receiverChecked(100, ready = false))
             assertFalse(QuestSteamVrLaunch.receiverChecked(100, ready = true))
-            assertEquals(100L, QuestSteamVrLaunch.pendingRetry(dir))
-            assertEquals(100L, QuestSteamVrLaunch.pendingRetry(dir))
-            assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir, 100))
+            assertEquals(100L, QuestSteamVrLaunch.pendingRetry(dir, now = 500))
+            assertEquals(100L, QuestSteamVrLaunch.pendingRetry(dir, now = 500))
+            assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir, 100, now = 500))
             assertTrue(QuestSteamVrLaunch.receiverChecked(100, ready = true))
             assertFalse(QuestSteamVrLaunch.receiverChecked(100, ready = false))
-            assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir))
+            assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, now = 500))
         } finally {
             dir.deleteRecursively()
         }
@@ -194,21 +194,21 @@ class AndroidXrDefaultsTest {
         try {
             QuestSteamVrLaunch.beginSession(dir, 9, true, 50)
             File(dir, "xr-request").writeText("100")
-            assertEquals(null, QuestSteamVrLaunch.claimRequest(dir, ready = { false }))
-            assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir, 100))
+            assertEquals(null, QuestSteamVrLaunch.claimRequest(dir, now = 150, ready = { false }))
+            assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir, 100, now = 500))
             assertTrue(QuestSteamVrLaunch.receiverChecked(100, ready = true))
             File(dir, "quest-request-ns").writeText("100")
             File(dir, "started-ns").writeText("100")
             QuestSteamVrLaunch.beginSession(dir, 9, true, 200)
-            assertEquals(100L, QuestSteamVrLaunch.pendingRetry(dir))
-            assertEquals(null, QuestSteamVrLaunch.claimRequest(dir))
-            assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir, 100))
+            assertEquals(100L, QuestSteamVrLaunch.pendingRetry(dir, now = 500))
+            assertEquals(null, QuestSteamVrLaunch.claimRequest(dir, now = 500))
+            assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir, 100, now = 500))
             assertTrue(QuestSteamVrLaunch.receiverChecked(100, ready = true))
             QuestSteamVrLaunch.beginSession(dir, 9, true, 300)
             QuestSteamVrLaunch.guestResult(100, SteamVr.XrStart.STARTED)
-            assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir))
+            assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, now = 500))
             File(dir, "xr-request").writeText("100")
-            assertEquals(null, QuestSteamVrLaunch.claimRequest(dir))
+            assertEquals(null, QuestSteamVrLaunch.claimRequest(dir, now = 500))
         } finally {
             dir.deleteRecursively()
         }
@@ -225,6 +225,55 @@ class AndroidXrDefaultsTest {
             request.writeText("200")
             assertEquals(200L, QuestSteamVrLaunch.claimRequest(dir, now = 300_000_000_200L))
             assertTrue(QuestSteamVrLaunch.receiverChecked(200, ready = true))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun inSessionRefusalsRemainRetryableOnlyWithinTheOriginalWindow() {
+        val dir = Files.createTempDirectory("quest-session-retry").toFile()
+        try {
+            QuestSteamVrLaunch.beginSession(dir, 9, true, 50)
+            File(dir, "xr-request").writeText("100")
+            assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir, now = 120))
+            assertTrue(QuestSteamVrLaunch.receiverChecked(100, ready = false))
+            assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir, 100, now = 150))
+            assertTrue(QuestSteamVrLaunch.receiverChecked(100, ready = true))
+            QuestSteamVrLaunch.guestResult(100, SteamVr.XrStart.LOCK_TIMEOUT)
+            assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, 200))
+            QuestSteamVrLaunch.guestResult(100, SteamVr.XrStart.FAILED)
+            assertFalse(File(dir, "xr-retry-ns").exists())
+            assertEquals(100L, QuestSteamVrLaunch.pendingRetry(dir, 300_000_000_100L))
+            assertEquals(null, QuestSteamVrLaunch.claimRequest(dir, 100, now = 300_000_000_101L))
+            assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, 300_000_000_102L))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun stopAndNewerClaimsBlockLateReceiverAndGuestRefusals() {
+        val dir = Files.createTempDirectory("quest-stop").toFile()
+        try {
+            QuestSteamVrLaunch.beginSession(dir, 9, true, 50)
+            fun claim(stamp: Long) {
+                File(dir, "xr-request").writeText(stamp.toString())
+                assertEquals(stamp, QuestSteamVrLaunch.claimRequest(dir, now = stamp))
+                assertTrue(QuestSteamVrLaunch.receiverChecked(stamp, ready = false))
+                assertEquals(stamp, QuestSteamVrLaunch.claimRequest(dir, stamp, now = stamp + 1))
+            }
+            claim(100)
+            QuestSteamVrLaunch.menuRequest(150, starting = false)
+            assertFalse(QuestSteamVrLaunch.receiverChecked(100, ready = false, restartable = true))
+            assertFalse(File(dir, "xr-retry-ns").exists())
+            claim(200)
+            assertTrue(QuestSteamVrLaunch.receiverChecked(200, ready = true))
+            claim(300)
+            assertTrue(QuestSteamVrLaunch.receiverChecked(300, ready = true))
+            QuestSteamVrLaunch.guestResult(200, SteamVr.XrStart.REJECTED)
+            assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, 350))
+            QuestSteamVrLaunch.menuRequest(400, starting = false)
+            QuestSteamVrLaunch.guestResult(300, SteamVr.XrStart.FAILED)
+            assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, 450))
         } finally {
             dir.deleteRecursively()
         }

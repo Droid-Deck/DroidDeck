@@ -90,6 +90,10 @@ record_time() {
     printf '%s\n' "$2" > "$state/$1.tmp" && mv -f "$state/$1.tmp" "$state/$1"
 }
 
+restore_time() {
+    if [ -n "$2" ]; then record_time "$1" "$2"; else rm -f "$state/$1"; fi
+}
+
 record_latest() {
     if [ -f "$state/$1" ]; then
         previous=$(cat "$state/$1") || return 1
@@ -317,9 +321,10 @@ start|start-quest|start-android-xr)
         claimed=${4:-}
         case "$claimed" in ''|*[!0-9]*) exit 2 ;; esac
         [ "$claimed" -ge "$started" ] || exit 2
+        prior_quest=
         if [ -f "$state/quest-request-ns" ]; then
-            previous=$(cat "$state/quest-request-ns") || exit 1
-            [ "$started" -ge "$previous" ] || exit 75
+            prior_quest=$(cat "$state/quest-request-ns") || exit 1
+            [ "$started" -ge "$prior_quest" ] || exit 75
         fi
         if [ -f "$state/quest-claimed-ns" ]; then
             latest=$(cat "$state/quest-claimed-ns") || exit 1
@@ -348,7 +353,10 @@ start|start-quest|start-android-xr)
                 fi
                 record_time quest-claimed-ns "$claimed" || exit 1
                 record_latest quest-request-ns "$started" || exit 1
-                claim_display "$owner" || exit 1
+                if ! claim_display "$owner"; then
+                    restore_time quest-request-ns "$prior_quest"
+                    exit 1
+                fi
             fi
             record_latest started-ns "$started" || exit 1
             echo "DroidDeck SteamVR is already running"
@@ -359,12 +367,18 @@ start|start-quest|start-android-xr)
         sleep 1
     fi
     if [ "$1" = start-quest ]; then
-        record_latest quest-request-ns "$started" || exit 1
+        prior_started=
+        if [ -f "$state/started-ns" ]; then prior_started=$(cat "$state/started-ns") || exit 1; fi
     else
         rm -f "$state/quest-request-ns" || exit 1
     fi
     if [ -n "$owner" ]; then claim_display "$owner" || exit 1; fi
     rollback_start() {
+        if [ "$1" = start-quest ]; then
+            # A failed launch must reject older activity claims while preserving the previous Library request.
+            restore_time quest-request-ns "$prior_quest" || echo "Could not restore Quest request time" >&2
+            restore_time started-ns "$prior_started" || echo "Could not restore SteamVR start time" >&2
+        fi
         retire_display || return 1
         unregister
         if [ "${DROIDDECK_VR_PRESENT:-}" = questwsi ]; then
@@ -372,7 +386,8 @@ start|start-quest|start-android-xr)
             restore_settings || return 1
         fi
     }
-    trap rollback_start EXIT
+    trap 'rollback_start "$1"' EXIT
+    if [ "$1" = start-quest ]; then record_latest quest-request-ns "$started" || exit 1; fi
     if [ "$settings_applied" = 1 ]; then rm -f "$state/restore-owner" || exit 1; fi
     : > "$state/preparing" || exit 1
     record_time started-ns "$started" || exit 1

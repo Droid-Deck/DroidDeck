@@ -24,6 +24,7 @@ object QuestSteamVrLaunch {
     private var interruptedStart: Long? = null
     private var inFlight: Long? = null
     private var retryOffer: Long? = null
+    private var confirmedRetry: Long? = null
     private var refusal = SteamVr.QuestHelper.UNAVAILABLE
 
     fun publish(context: Context) {
@@ -50,6 +51,7 @@ object QuestSteamVrLaunch {
         interruptedStart = null
         inFlight = null
         retryOffer = null
+        confirmedRetry = null
         retryMarker = null
         refusal = SteamVr.QuestHelper.UNAVAILABLE
         val marker = File(dir, RETRY)
@@ -117,14 +119,12 @@ object QuestSteamVrLaunch {
         when (result) {
             SteamVr.XrStart.STARTED -> supersedeRetry(stamp)
             SteamVr.XrStart.LOCK_TIMEOUT -> Unit
-            else -> {
-                val marker = retryMarker ?: return
-                if (inFlight == null && retryOffer == null && readClock(marker) == stamp) retryOffer = stamp
-            }
+            else -> if (confirmedRetry == stamp && inFlight == null) offerRetry(stamp, restartable = false)
         }
     }
 
     private fun offerRetry(stamp: Long, restartable: Boolean) {
+        confirmedRetry = null
         retryOffer = stamp
         if (!restartable) return
         val marker = retryMarker ?: return
@@ -137,14 +137,16 @@ object QuestSteamVrLaunch {
     @Synchronized
     internal fun pendingRetry(dir: File, now: Long = SystemClock.elapsedRealtimeNanos()): Long? {
         val stamp = retryOffer ?: return null
-        if (currentClaim(dir, stamp) && (retryMarker?.exists() != true || recent(stamp, now))) return stamp
+        if (recent(stamp, now) && currentClaim(dir, stamp)) return stamp
         cancelRetry(stamp)
         return null
     }
 
     @Synchronized
     internal fun cancelRetry(stamp: Long) {
-        if (retryOffer != stamp) return
+        if (retryOffer != stamp && confirmedRetry != stamp) return
+        if (inFlight == stamp) inFlight = null
+        confirmedRetry = null
         retryOffer = null
         retryMarker?.delete()
     }
@@ -160,6 +162,8 @@ object QuestSteamVrLaunch {
     }
 
     private fun supersedeRetry(stamp: Long) {
+        inFlight = inFlight?.takeIf { it > stamp }
+        confirmedRetry = confirmedRetry?.takeIf { it > stamp }
         retryOffer?.takeIf { it <= stamp }?.let { cancelRetry(it) }
         val marker = retryMarker ?: return
         val saved = readClock(marker) ?: return
@@ -210,6 +214,7 @@ object QuestSteamVrLaunch {
             }
         }
         retryOffer = null
+        confirmedRetry = null
         if (retry == null) retryMarker = File(dir, RETRY).also { it.delete() }
         refusal = SteamVr.QuestHelper.UNAVAILABLE
         inFlight = null
@@ -231,6 +236,7 @@ object QuestSteamVrLaunch {
             offerRetry(stamp, restartable = true)
             return null
         }
+        confirmedRetry = retry
         inFlight = stamp
         return stamp
     }

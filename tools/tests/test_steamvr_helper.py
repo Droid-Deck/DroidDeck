@@ -579,6 +579,40 @@ class SteamVrHelperTest(unittest.TestCase):
         self.assertEqual(0, self.xr('stop', 'next').returncode)
         self.assertFalse(backup.exists())
 
+    def test_refused_quest_takeover_preserves_the_running_owners_request(self):
+        self.assertEqual(0, self.timed_action('start-quest', 'old', '100', '110'))
+        state = self.runtime / 'droiddeck-steamvr'
+        self.executable(self.commands / 'pgrep', 'if [ "$2" = vrserver ]; then echo "$PPID"; fi')
+        (state / 'active.tmp').mkdir()
+        self.assertEqual(1, self.timed_action('start-quest', 'new', '200', '210'))
+        self.assertEqual('old', (state / 'active').read_text())
+        self.assertEqual('100', (state / 'quest-request-ns').read_text().strip())
+        self.assertEqual('100', (state / 'started-ns').read_text().strip())
+
+    def test_failed_quest_menu_exec_preserves_library_retry_and_rejects_stale_claims(self):
+        state = self.runtime / 'droiddeck-steamvr'
+        state.mkdir(parents=True)
+        startup = self.steamvr / 'bin/linuxarm64/vrstartup'
+        for prior in (None, '100'):
+            with self.subTest(prior=prior):
+                clocks = [state / name for name in ('quest-request-ns', 'started-ns')]
+                if prior:
+                    for clock in clocks:
+                        clock.write_text(prior)
+                (state / 'xr-retry-ns').write_text('100')
+                startup.write_text('#!/missing/interpreter\n')
+                claim = 310 if prior is None else 410
+                self.assertEqual(1, self.timed_action('start-quest', 'menu', '300', str(claim)))
+                for clock in clocks:
+                    self.assertEqual(prior, clock.read_text().strip() if clock.exists() else None)
+                self.assertEqual('100', (state / 'xr-retry-ns').read_text())
+                self.assertFalse((state / 'active').exists())
+                self.executable(startup, 'exit 0')
+                self.assertEqual(75, self.timed_action('start-quest', 'stale', '100', str(claim - 1)))
+                self.assertEqual(0, self.timed_action('start-quest', 'retry', '100', str(claim + 1)))
+                self.assertEqual('retry', (state / 'active').read_text())
+                self.assertEqual(0, self.timed_action('stop-quest', 'retry'))
+
     def test_launch_waits_for_exec(self):
         (self.steamvr / 'bin/linuxarm64/vrstartup').write_text('#!/missing/interpreter\n')
         ordinary = subprocess.run(['sh', str(self.helper), 'start'], env=self.environment,
