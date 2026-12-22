@@ -104,6 +104,10 @@ internal data class FieldWindow(
 
     companion object {
         const val SIZE = 500
+
+        // Compose treats a field as a password only when its transformation is PasswordVisualTransformation
+        // itself, so secret text is capped rather than windowed.
+        const val SECRET_LIMIT = 2048
     }
 }
 
@@ -191,16 +195,19 @@ internal fun TypingPanel(
             if (onCancel != null) OutlinedButton(onClick = onCancel, modifier = Modifier.testTag("dual-typing-cancel")) { Text(stringResource(R.string.common_cancel)) }
             Button(onClick = onDone, modifier = Modifier.testTag("dual-typing-done")) { Text(done) }
         }
+        val limit = if (secret) FieldWindow.SECRET_LIMIT else FieldWindow.SIZE
+        val mask = if (secret) PasswordVisualTransformation() else VisualTransformation.None
         OutlinedTextField(
             value = field,
-            onValueChange = { next ->
+            onValueChange = { edit ->
+                val next = if (secret && edit.text.length > limit) edit.copy(text = edit.text.take(limit)) else edit
                 field = next
                 request.send(next)
             },
             singleLine = options.singleLine,
             maxLines = if (options.singleLine) 1 else 4,
             textStyle = MaterialTheme.typography.titleLarge,
-            visualTransformation = FieldWindow(field.selection.end, if (secret) PasswordVisualTransformation() else VisualTransformation.None),
+            visualTransformation = if (field.text.length <= limit) mask else FieldWindow(field.selection.end, mask),
             keyboardOptions = KeyboardOptions(
                 capitalization = options.capitalization, autoCorrect = options.autoCorrect,
                 keyboardType = options.keyboardType, imeAction = options.imeAction,

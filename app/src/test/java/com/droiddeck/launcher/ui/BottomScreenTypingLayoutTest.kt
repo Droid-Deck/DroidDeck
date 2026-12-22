@@ -1,5 +1,8 @@
 package com.droiddeck.launcher.ui
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
@@ -72,11 +75,24 @@ class BottomScreenTypingLayoutTest {
         longPasteLaysOutAndSendsWhole(ImeOptions(singleLine = false))
     }
 
-    @Test fun longPasteIntoASecretFieldLaysOut() {
-        longPasteLaysOutAndSendsWhole(ImeOptions(singleLine = true, keyboardType = KeyboardType.Password))
+    @Test fun longPasteIntoASecretFieldIsCapped() {
+        longPasteLaysOutAndSendsWhole(
+            ImeOptions(singleLine = true, keyboardType = KeyboardType.Password),
+            "W".repeat(FieldWindow.SECRET_LIMIT),
+        )
     }
 
-    private fun longPasteLaysOutAndSendsWhole(options: ImeOptions) {
+    @Test fun shortSecretFieldIsAPasswordNode() {
+        val options = ImeOptions(singleLine = true, keyboardType = KeyboardType.Password)
+        val request = TypingRequest(TextFieldValue("hunter2"), options, {}, {})
+        compose.setContent {
+            DroidDeckTheme { TypingPanel(request, showKeyboard = false, onDone = {}) }
+        }
+        compose.onNodeWithTag("dual-typing-field")
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password))
+    }
+
+    private fun longPasteLaysOutAndSendsWhole(options: ImeOptions, expected: String = "W".repeat(40_000)) {
         val pasted = "W".repeat(40_000)
         var captured: TextFieldValue? = null
         val request = TypingRequest(TextFieldValue(), options, { captured = it }, {})
@@ -91,8 +107,8 @@ class BottomScreenTypingLayoutTest {
         compose.waitForIdle()
         compose.onNodeWithTag("dual-typing-done").performClick()
         compose.waitForIdle()
-        assertEquals(pasted, captured?.text)
-        assertEquals(pasted, request.value.text)
-        assertEquals(pasted, sent)
+        assertEquals(expected, captured?.text)
+        assertEquals(expected, request.value.text)
+        assertEquals(expected, sent)
     }
 }
