@@ -286,4 +286,19 @@ class RuntimeUserDataCarryTest {
         assertEquals("staged user data", File(staging, "root/staged.dat").readText())
         assertTrue("inaccessible data must abort recovery", failure is IOException)
     }
+
+    @Test fun homebrewIsPreservedAcrossRuntimeUpdates() {
+        val old = tmp.newFolder("old").also {
+            put(it, "root/save.dat", "mine")
+            put(it, "home/linuxbrew/.linuxbrew/bin/brew", "brew")
+        }
+        val staging = tmp.newFolder("new").also {
+            put(it, "root/.bashrc", "shipped")
+        }
+
+        val moved = RuntimeFileTree.carryUserData(old, staging, false)
+
+        assertTrue("home/linuxbrew" in moved)
+        assertEquals("brew", File(staging, "home/linuxbrew/.linuxbrew/bin/brew").readText())
+    }
 }

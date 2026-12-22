@@ -12,9 +12,26 @@ if [ -n "${DD_INSIDE:-}" ] || [ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ]; then
   export XDG_SESSION_TYPE=x11
   socket=(--nosocket=wayland --socket=x11)
 fi
+[ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" ] && export DISABLE_GAMESCOPE_WSI=1 vk_xwayland_wait_ready=true
 helper="${BASH_SOURCE[0]%/*}/droiddeck-chromium-desktop"
 gpu=("${BASH_SOURCE[0]%/*}/droiddeck-game-gpu")
+home_path() {
+  local path=${1#!}
+  case $path in *:ro|*:rw|*:create|*:reset) path=${path%:*} ;; esac
+  case $path in home|"~"|"~/"|"${HOME:-/root}"|"${HOME:-/root}/") return 0 ;; esac
+  return 1
+}
+names_home() {
+  local entry
+  local -a entries
+  IFS=';' read -ra entries <<< "$1"
+  for entry in "${entries[@]}"; do
+    home_path "$entry" && return 0
+  done
+  return 1
+}
 options=() installation=() branch=() command= inspect=1
+own_home= launch_home= stored=1 launch_commit=
 while (($#)); do
   arg=$1
   case $arg in
@@ -35,12 +52,27 @@ while (($#)); do
     --file-forwarding) ;;
     *) inspect=0 ;;
   esac
+  case $arg in
+    --nofilesystem=host|--nofilesystem=host:*) own_home=1 ;;
+    --filesystem=host:ro) launch_home=home:ro ;;
+    --filesystem=host|--filesystem=host:*) launch_home=home ;;
+    --filesystem=*|--nofilesystem=*) home_path "${arg#*=}" && own_home=1 ;;
+    --sandbox) stored= ;;
+    --commit=*) launch_commit=${arg#*=} ;;
+  esac
 done
 app=${1:-}
 location=
 if [[ -n $app ]]; then
   shift
   location=$(flatpak info "${installation[@]}" --show-location "$app" "${branch[@]}" 2>/dev/null)
+fi
+if [[ -n $location && -n $launch_commit ]]; then
+  ref=${location%/*}
+  deployed=$ref/$launch_commit
+  id=${ref%/*/*}
+  [[ -d $deployed ]] || deployed=${id%/*/*}/.removed/${id##*/}-$launch_commit
+  location=$deployed
 fi
 graphics=()
 if [[ -n $location ]]; then
@@ -63,13 +95,31 @@ if [[ -n $location ]]; then
     fi
   fi
 fi
+filesystems=
+[[ -n $location && -n $stored ]] &&
+  filesystems=$(flatpak info "${installation[@]}" --show-permissions "$app" "${branch[@]}" 2>/dev/null | sed -n 's/^filesystems=//p')
+home=
+case ";$filesystems" in
+  *";host:ro;"*) home=home:ro ;;
+  *";host;"*|*";host:"*) home=home ;;
+esac
+[[ -n $launch_home ]] && home=$launch_home
+[[ -n $launch_commit ]] && home=
+if [[ -n $home && -z $own_home ]] && ! names_home "$filesystems"; then
+  overrides=
+  [[ -n $stored ]] && overrides=$(for scope in --system --user; do
+    flatpak override "$scope" --show
+    flatpak override "$scope" --show "$app"
+  done 2>/dev/null | sed -n 's/^filesystems=//p' | tr '\n' ';')
+  names_home "$overrides" || socket+=(--filesystem=$home)
+fi
 if [[ -n $app ]]; then
   set -- "${options[@]}" "$app" "${graphics[@]}" "$@"
 else
   set -- "${options[@]}" "$@"
 fi
 echo "== flatpak run ${socket[*]} $*"
-if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
-  exec "${gpu[@]}" -- dbus-run-session -- flatpak run "${socket[@]}" "$@"
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+  exec "${gpu[@]}" -- "${BASH_SOURCE[0]%/*}/droiddeck-session-bus" -- flatpak run "${socket[@]}" "$@"
 fi
 exec "${gpu[@]}" -- flatpak run "${socket[@]}" "$@"

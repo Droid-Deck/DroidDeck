@@ -29,7 +29,7 @@ scan still runs at most every five seconds; reclaim thresholds and process selec
 
 | Level | Value | Meaning |
 | --- | --- | --- |
-| Floor | one eighth of RAM, bounded to 640–1280 MiB | Below this the system is close to killing the session. `lmkd` ended a session on a 7.5 GiB device with 490 MiB available. |
+| Floor | one eighth of RAM, bounded to 640–2048 MiB | Below this the system is close to killing the session. `lmkd` ended a session on a 7.5 GiB device with 490 MiB available. |
 | Target | floor + ten seconds of the fall rate | Where the monitor wants available memory to stay. |
 | Burst | two seconds of the fall rate, when that is at least 64 MiB and less than two fifths of RAM is available | Memory that will be taken before the next passes can react. |
 
@@ -56,8 +56,10 @@ but the game and its helpers only need to cover what remains of 96 MiB after the
    read from its current command line, so a program that came to the front since the last scan
    is left out. If the focused process cannot be read, none of them is asked in that pass. The client group is trimmed largest first.
 2. Processes of the session that loaded `libddsession.so` (the game, Wine and its services),
-   largest first, only for the hard part that the client did not cover. One pass moves at
-   most 256 MiB.
+   largest first, for the hard part that the client did not cover. When projected need remains
+   unmet, available memory is within 1.5x the floor, and the client is not in front, the same
+   pass also trims session processes for the remaining projected need. One pass moves at most
+   256 MiB.
 
 Both use the preload's cold-only request (`2 <kB>`): each process pages out only memory it has
 not touched recently and stops at the budget, so memory in use stays in RAM and is not read

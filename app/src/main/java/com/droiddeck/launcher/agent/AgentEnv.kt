@@ -217,7 +217,6 @@ object AgentPrefs {
         AgentAccess.requireCommands(context)
         validateFile(file)
         if (file == AgentAccess.PROTECTED_PREFS) throw AgentException("PROTECTED_PREFS", "The agent preferences are set on the device only")
-        if (file == "storage-cleanup") throw AgentException("PROTECTED_PREFS", "The storage cleanup policy is managed by the launcher")
         if (file.isBlank() || key.isBlank()) throw AgentException("INVALID_PREF", "file and key are required")
         val prefs = context.getSharedPreferences(file, Context.MODE_PRIVATE)
         val previous = prefs.all[key]
@@ -235,6 +234,10 @@ object AgentPrefs {
         } catch (e: RuntimeException) {
             if (e is AgentException) throw e
             throw AgentException("INVALID_PREF", "The value is not a $type")
+        }
+        val stored = previous?.let(::typeName)
+        if (type != "remove" && stored != null && stored != type) {
+            throw AgentException("INVALID_PREF", "$file/$key is stored as $stored; set it with type $stored, or remove it first")
         }
         if (!editor.commit()) throw AgentException("PREF_WRITE_FAILED", "Could not write $file/$key")
         return JSONObject().put("file", file).put("key", key).put("type", type)

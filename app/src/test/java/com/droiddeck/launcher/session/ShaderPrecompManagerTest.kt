@@ -34,6 +34,44 @@ class ShaderPrecompManagerTest {
         assertEquals(emptyList<File>(), ShaderPrecompManager.findArchives(linkedGame))
     }
 
+    private fun foz(name: String, vararg entries: Pair<Int, Int>, version: Byte = 6, reserved: Byte = 0): File {
+        val out = java.io.ByteArrayOutputStream()
+        out.write(byteArrayOf(0x81.toByte()) + "FOSSILIZEDB".toByteArray() + byteArrayOf(reserved, 0, 0, version))
+        entries.forEachIndexed { index, (tag, size) ->
+            out.write(("%016x%08x%016x".format(index, tag, index)).toByteArray())
+            val sizes = java.nio.ByteBuffer.allocate(16).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            sizes.putInt(size).putInt(0).putInt(0).putInt(size)
+            out.write(sizes.array())
+            out.write(ByteArray(size))
+        }
+        return temp.newFile(name).apply { writeBytes(out.toByteArray()) }
+    }
+
+    @Test fun archivesWithoutPipelineDataAreNotOffered() {
+        assertFalse(ShaderPrecompManager.hasPipelines(foz("meta.foz", 0 to 12, 1 to 8, 2 to 20, 3 to 16, 8 to 4)))
+        assertFalse(ShaderPrecompManager.hasPipelines(foz("hashes.foz", 6 to 0, 7 to 0)))
+        assertFalse(ShaderPrecompManager.hasPipelines(foz("header.foz")))
+        assertTrue(ShaderPrecompManager.hasPipelines(foz("graphics.foz", 4 to 32, 6 to 24)))
+        assertTrue(ShaderPrecompManager.hasPipelines(foz("compute.foz", 1 to 8, 7 to 10)))
+        assertTrue(ShaderPrecompManager.hasPipelines(temp.newFile("other.foz").apply { writeBytes(byteArrayOf(1, 2, 3)) }))
+        assertTrue(ShaderPrecompManager.hasPipelines(foz("future.foz", version = 0xff.toByte())))
+        assertTrue(ShaderPrecompManager.hasPipelines(foz("reserved.foz", reserved = 1)))
+        assertTrue(ShaderPrecompManager.hasPipelines(foz("tail.foz").apply { appendBytes(byteArrayOf(1, 2, 3)) }))
+        val cut = foz("cut.foz", 0 to 12, 2 to 20)
+        assertTrue(ShaderPrecompManager.hasPipelines(cut.apply { writeBytes(readBytes().copyOf(length().toInt() - 5)) }))
+        val layouts = foz("layouts.foz", 2 to 20, 3 to 16)
+        val pipelines = foz("pipelines.foz", 4 to 32, 6 to 24)
+        assertEquals(listOf(layouts, pipelines), ShaderPrecompManager.replayInputs(listOf(layouts, pipelines)))
+        val replayed = foz("replayed.foz", 6 to 0, 6 to 0, 7 to 0)
+        assertEquals(listOf(layouts, pipelines), ShaderPrecompManager.replayInputs(listOf(layouts, replayed, pipelines)))
+        assertEquals(emptyList<File>(), ShaderPrecompManager.replayInputs(listOf(layouts, replayed)))
+        assertEquals(listOf(layouts, pipelines), ShaderPrecompManager.replayInputs(listOf(pipelines), listOf(layouts, replayed, pipelines)))
+        assertEquals(emptyList<File>(), ShaderPrecompManager.replayInputs(listOf(layouts, replayed), listOf(layouts, replayed, pipelines)))
+        val dir = temp.newFolder("442")
+        val meta = foz("meta-only.foz", 0 to 12, 2 to 20).copyTo(File(dir, "fozpipelinesv6/meta-only.foz"))
+        assertEquals(listOf(meta), ShaderPrecompManager.findArchives(dir))
+    }
+
     @Test fun recordedEnvKeepsDriverAndCacheModeKeysAndDropsTheCacheLocation() {
         val file = temp.newFile("env").apply {
             writeText("MESA_SHADER_CACHE_DIR=/old\nTU_DEBUG=sysmem\nVK_DRIVER_FILES=/d/icd.json\nPATH=/bin\nMESA_DISK_CACHE_SINGLE_FILE=1\nMESA_DISK_CACHE_DATABASE=1\nbroken\n")
@@ -257,6 +295,11 @@ class ShaderPrecompManagerTest {
         val a = ShaderPrecompManager.Driver(emptyMap(), "a")
         val first = ShaderPrecompManager.stamp(a, env, shader, listOf(archive))
         assertEquals(first, ShaderPrecompManager.stamp(a, env + ("VK_DRIVER_FILES" to "/x"), shader, listOf(archive)))
+        val storage = mapOf(
+            "MESA_DISK_CACHE_READ_ONLY_FOZ_DBS" to "steam_cache,steam_precompiled", "MESA_GLSL_CACHE_DIR" to "/other",
+            "MESA_GLSL_CACHE_MAX_SIZE" to "5G", "MESA_SHADER_CACHE_MAX_SIZE" to "5G",
+        )
+        assertEquals(first, ShaderPrecompManager.stamp(a, env + storage, shader, listOf(archive)))
         assertTrue(first != ShaderPrecompManager.stamp(ShaderPrecompManager.Driver(emptyMap(), "b"), env, shader, listOf(archive)))
         archive.writeBytes(byteArrayOf(1, 2))
         assertTrue(first != ShaderPrecompManager.stamp(a, env, shader, listOf(archive)))
@@ -269,6 +312,28 @@ class ShaderPrecompManagerTest {
         assertEquals("", ShaderPrecompManager.readStamp(other))
         ShaderPrecompManager.writeStamp(other, first)
         assertEquals("keep", outside.readText())
+    }
+
+    @Test fun onlyMixedRecordingsNeedTheProfileSelectionRetry() {
+        val shader = temp.newFolder("mixed")
+        val foz = File(shader, "fozpipelinesv6").apply { mkdirs() }
+        val download = File(foz, "steam_pipeline_cache.foz")
+        val layouts = File(foz, "layouts.foz")
+        val flat = File(foz, "steamapprun_pipeline_cache.abc.1.foz")
+        val bucket = File(foz, "steamapprun_pipeline_cache.abc").apply { mkdirs() }
+        val nested = File(bucket, "steamapp_pipeline_cache.foz")
+        val driver = ShaderPrecompManager.Driver(emptyMap(), "driver")
+        fun stamp(vararg files: File) = ShaderPrecompManager.stamp(driver, emptyMap(), shader, files.toList())
+        val original = stamp(download).lineSequence().first()
+        assertEquals(original, stamp(download, layouts).lineSequence().first())
+        for (recording in listOf(flat, nested)) {
+            assertEquals(original, stamp(recording).lineSequence().first())
+            val mixed = stamp(download, recording)
+            val old = original + mixed.substring(mixed.indexOf('\n'))
+            val both = listOf(download, recording)
+            assertEquals(both, ShaderPrecompManager.pendingArchives(old, mixed, shader, both))
+            assertTrue(ShaderPrecompManager.pendingArchives(mixed, mixed, shader, both).isEmpty())
+        }
     }
 
     @Test fun playingAddsOnlyItsNewRecordingsAndDriverChangesPrepareEverything() {
@@ -294,11 +359,60 @@ class ShaderPrecompManagerTest {
         assertEquals(now, ShaderPrecompManager.pendingArchives(done, tuned, shader, now))
     }
 
+    @Test fun repeatedRecordingsKeepTheGameComplete() {
+        val shader = temp.newFolder("700")
+        val foz = File(shader, "fozpipelinesv6").apply { mkdirs() }
+        fun put(dir: File, name: String, vararg entries: Pair<Int, Int>) =
+            File(dir, name).also { foz("source-${dir.name}-$name", *entries).copyTo(it) }
+        val env = mapOf("MESA_DISK_CACHE_SINGLE_FILE" to "1")
+        val driver = ShaderPrecompManager.Driver(emptyMap(), "driver")
+        val steam = put(foz, "steam_pipeline_cache.foz", 5 to 24, 6 to 24, 7 to 10)
+        val run1 = put(foz, "steamapprun_pipeline_cache.abc.1.foz", 5 to 24, 6 to 24)
+        val hashes = put(foz, "replay_cache.foz", 5 to 24, 6 to 24, 7 to 10, 7 to 0)
+        val done = ShaderPrecompManager.stamp(driver, env, shader, listOf(steam, run1))
+        fun pending(vararg files: File, on: ShaderPrecompManager.Driver = driver, with: Map<String, String> = env): List<File> = listOf(steam, run1, *files).let {
+            ShaderPrecompManager.pendingArchives(done, ShaderPrecompManager.stamp(on, with, shader, it), shader, it)
+        }
+        val repeat = put(foz, "steamapprun_pipeline_cache.abc.2.foz", 5 to 24, 6 to 24, 7 to 10)
+        assertEquals(listOf(repeat), pending(repeat))
+        val tried = ShaderPrecompManager.attempted(done, listOf(steam, run1, hashes))
+        fun keep(list: String) = ShaderPrecompManager.writeStamp(shader, list, ShaderPrecompManager.ATTEMPTED_FILE)
+        keep(tried)
+        assertTrue(pending(repeat).isEmpty())
+        val merged = put(File(foz, "steamapprun_pipeline_cache.def").apply { mkdirs() }, "steamapp_pipeline_cache.foz", 5 to 24, 6 to 24, 7 to 10)
+        assertTrue(pending(merged).isEmpty())
+        val fresh = put(foz, "steamapprun_pipeline_cache.abc.3.foz", 5 to 24, 6 to 24, 7 to 10, 7 to 10)
+        assertEquals(listOf(repeat, fresh), pending(repeat, fresh))
+        val dependency = put(foz, "steamapprun_pipeline_cache.abc.6.foz", 5 to 24, 6 to 24, 7 to 10, 5 to 24)
+        assertEquals(listOf(dependency), pending(dependency))
+        val cut = File(foz, "steamapprun_pipeline_cache.abc.4.foz").apply { writeBytes(repeat.readBytes().dropLast(1).toByteArray()) }
+        assertEquals(listOf(cut), pending(cut))
+        val download = put(foz, "steam_pipeline_cache_new.foz", 6 to 24)
+        assertEquals(listOf(download), pending(download))
+        assertEquals(listOf(steam, run1, repeat), pending(repeat, on = ShaderPrecompManager.Driver(emptyMap(), "other")))
+        assertEquals(listOf(steam, run1, repeat), pending(repeat, with = env + ("TU_DEBUG" to "sysmem")))
+        keep(tried.lines().dropLast(1).joinToString("\n"))
+        assertEquals(listOf(repeat), pending(repeat))
+        keep(tried.dropLast(1))
+        assertEquals(listOf(repeat), pending(repeat))
+        val otherDriver = ShaderPrecompManager.stamp(ShaderPrecompManager.Driver(emptyMap(), "other"), env, shader, listOf(steam, run1))
+        keep(ShaderPrecompManager.attempted(otherDriver, listOf(steam, run1)))
+        assertEquals(listOf(repeat), pending(repeat))
+        keep(tried)
+        assertTrue(pending(repeat).isEmpty())
+        assertTrue(File(shader, ShaderPrecompManager.ATTEMPTED_FILE).delete())
+        assertEquals(listOf(repeat), pending(repeat))
+    }
+
     @Test fun gamesWithoutTheirOwnLaunchBorrowTheNewestSingleFileLaunch() {
         val old = temp.newFile("old.env").apply { writeText("MESA_DISK_CACHE_SINGLE_FILE=1\nTU_DEBUG=old\n"); setLastModified(1_000L) }
         val newer = temp.newFile("new.env").apply { writeText("MESA_DISK_CACHE_SINGLE_FILE=1\nTU_DEBUG=new\n"); setLastModified(2_000L) }
         val other = temp.newFile("other.env").apply { writeText("MESA_DISK_CACHE_DATABASE=1\n"); setLastModified(3_000L) }
         assertEquals("new", ShaderPrecompManager.fallbackEnv(listOf(old, other, newer, File(temp.root, "missing")))["TU_DEBUG"])
         assertTrue(ShaderPrecompManager.fallbackEnv(listOf(other)).isEmpty())
+        val own = temp.newFile("own.env").apply { writeText("MESA_DISK_CACHE_SINGLE_FILE=1\nTU_DEBUG=own\nDROIDDECK_REPLAY_OWN_ONLY=1\n"); setLastModified(4_000L) }
+        assertEquals("new", ShaderPrecompManager.fallbackEnv(listOf(old, newer, own))["TU_DEBUG"])
+        assertTrue(ShaderPrecompManager.usesSingleFileCache(ShaderPrecompManager.readEnv(own)))
+        assertEquals(setOf("MESA_DISK_CACHE_SINGLE_FILE", "TU_DEBUG"), ShaderPrecompManager.readEnv(own).keys)
     }
 }

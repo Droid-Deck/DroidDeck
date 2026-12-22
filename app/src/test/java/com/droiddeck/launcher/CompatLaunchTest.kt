@@ -218,6 +218,87 @@ class CompatLaunchTest {
         assertNull(com.droiddeck.launcher.session.Onboarding.failed.value[com.droiddeck.launcher.session.Onboarding.Step.PROTON])
     }
 
+    @Test fun aDesktopLaunchCancelsAnAutomaticFirstTimeProtonInstallAndStartsAtOnce() {
+        protons.protonBusyId = null
+        protons.installer = { _, cancelled, progress ->
+            progress("Downloading", 10)
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!cancelled.asBoolean && System.nanoTime() < deadline) Thread.sleep(10)
+            if (cancelled.asBoolean) activity.getString(R.string.pextra_interrupted) else "not cancelled"
+        }
+        protons.installProton(ProtonExtras.OWN, automatic = true)
+        activity.startActivity(Intent(activity, SessionActivity::class.java).putExtra(SessionService.EXTRA_MODE, SessionService.MODE_DESKTOP))
+        waitForInstall()
+        advance()
+        assertEquals(SessionService.MODE_DESKTOP, shadowOf(activity).nextStartedActivity.getStringExtra(SessionService.EXTRA_MODE))
+        assertNull(protons.protonProblem)
+    }
+
+    @Test fun aSteamLaunchWaitsForAnAutomaticFirstTimeAntiCheatInstallWhenOwnProtonIsInstalled() {
+        val tools = java.io.File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(activity), "root/.local/share/Steam/compatibilitytools.d")
+        java.io.File(tools, "DroidDeck-Proton-11-11").apply {
+            mkdirs()
+            java.io.File(this, "toolmanifest.vdf").writeText("\"manifest\" { \"commandline\" \"/proton %verb%\" }")
+            java.io.File(this, "compatibilitytool.vdf").writeText("\"from_oslist\" \"windows\"")
+            java.io.File(this, "proton").apply { writeText(""); setExecutable(true) }
+        }
+        val entered = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        var sawCancel = false
+        protons.protonBusyId = null
+        protons.installer = { _, cancelled, progress ->
+            progress("Downloading", 10)
+            entered.countDown()
+            finish.await(5, TimeUnit.SECONDS)
+            sawCancel = cancelled.asBoolean
+            null
+        }
+        try {
+            protons.installProton(ProtonExtras.ANTICHEAT, automatic = true)
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            activity.startActivity(request("first"))
+            advance()
+            assertNull(shadowOf(activity).nextStartedActivity)
+            finish.countDown()
+            waitForInstall()
+            advance()
+            assertFalse(sawCancel)
+            assertEquals("first", shadowOf(activity).nextStartedActivity.getStringExtra(SessionService.EXTRA_STEAM_URL))
+        } finally {
+            finish.countDown()
+            waitForInstall()
+        }
+    }
+
+    @Test fun aSteamLaunchWaitsForFirstTimeOwnProtonWhenNoFallbackIsInstalled() {
+        val entered = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        var sawCancel = false
+        protons.protonBusyId = null
+        protons.installer = { _, cancelled, progress ->
+            progress("Downloading", 10)
+            entered.countDown()
+            finish.await(5, TimeUnit.SECONDS)
+            sawCancel = cancelled.asBoolean
+            null
+        }
+        try {
+            protons.installProton(ProtonExtras.OWN, automatic = true)
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            activity.startActivity(request("first"))
+            advance()
+            assertNull(shadowOf(activity).nextStartedActivity)
+            finish.countDown()
+            waitForInstall()
+            advance()
+            assertFalse(sawCancel)
+            assertEquals("first", shadowOf(activity).nextStartedActivity.getStringExtra(SessionService.EXTRA_STEAM_URL))
+        } finally {
+            finish.countDown()
+            waitForInstall()
+        }
+    }
+
     @Test fun aFailedInstallAfterRecreationKeepsItsProgressAndError() = recreationFailure(false)
 
     @Test fun aFailedInstallBeforeRestorationStillShowsItsError() = recreationFailure(true)

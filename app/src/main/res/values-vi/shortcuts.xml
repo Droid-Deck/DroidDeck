@@ -2,6 +2,7 @@
 <resources>
     <string name="shortcuts_title">Phím tắt nút vật lý</string>
     <string name="shortcuts_dd_menu">Menu DroidDeck</string>
+    <string name="input_corner_tap">Nhấn đúp vào góc trên bên phải để mở trình đơn trong trò chơi</string>
     <string name="shortcuts_capture">Gán: %1$s</string>
     <string name="shortcuts_press">Nhấn và thả một nút. Gán nút được lưu tự động.</string>
     <string name="shortcuts_release">Thả nút để tiếp tục.</string>

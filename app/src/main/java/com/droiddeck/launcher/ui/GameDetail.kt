@@ -209,7 +209,8 @@ internal fun GameDetail(
     val scored = scores != null && (scores.metacritic != Lookup.None || scores.hltb != Lookup.None)
     val prefix = game?.protonPrefix?.takeIf { it.isDirectory }
     val addonTargets = remember(game?.gameId, game?.gameFiles) { game?.let(WowAddons::targets).orEmpty() }
-    val storeLink = storePageLink(game, store, id, item, listed, installed)
+    val resolvedStoreUrl = rememberResolvedStoreUrl(game, store, id, item, listed, installed)
+    val storeLink = storePageLink(game, store, id, item, listed, installed, resolvedStoreUrl)
     val tabs = buildList {
         if (description.isNotBlank() || developer.isNotBlank() || publisher.isNotBlank() || releaseDate.isNotBlank() || scored || (!s.shortcutPicker && ((title.isNotBlank() && title != id) || storeLink != null))) add(GameTab.ABOUT)
         if (achievementState != null) add(GameTab.ACHIEVEMENTS)
@@ -337,7 +338,7 @@ internal fun GameDetail(
                         CompositionLocalProvider(LocalRevealChecked provides false) {
                             when (tab) {
                                 GameTab.ABOUT -> AboutTab(developer, publisher, releaseDate, description, scores, stacked) {
-                                    if (!s.shortcutPicker) GameResourcesRow(title.takeUnless { it == id }.orEmpty(), game, store, id, item, listed, installed)
+                                    if (!s.shortcutPicker) GameResourcesRow(title.takeUnless { it == id }.orEmpty(), game, store, id, item, listed, installed, resolvedStoreUrl)
                                 }
                                 GameTab.ACHIEVEMENTS -> achievementState?.let { st -> AchievementsTab(StoreAchievements.forSource(store?.id)?.label.orEmpty(), st) }
                                 GameTab.LAUNCH -> if (game != null) LaunchTab(game, s, a, hopRail)
@@ -614,6 +615,7 @@ internal fun GameActions(
                         }
                     }
                     if (store == Store.EA && installed != null) EaUpdateButton(installed, download == null && StoresState.uninstalling[installed.key] == null)
+                    if (store == Store.EPIC && installed != null) EpicUpdateButton(installed, download == null && StoresState.uninstalling[installed.key] == null)
                     if (store == Store.GOG && installed != null) GogMaintenanceActions(installed)
                     if (store == Store.XBOX && id != null) XboxInstalledStream(id, game?.name ?: item?.title.orEmpty(), item)
                     if (store == Store.XBOX && installed != null && id != null) {
@@ -961,7 +963,8 @@ internal fun RemoveButton(title: String, game: Library.SteamGame?, installed: In
     }
     val g = game ?: return
     val kind = GameRemoval.kind(g)
-    if (kind == GameRemoval.Kind.LAUNCHER || g.gameFiles?.isDirectory != true) return
+    val leftover = remember(g) { g.gameFiles == null && GameRemoval.steamFiles(g) != null }
+    if (kind == GameRemoval.Kind.LAUNCHER || (g.gameFiles?.isDirectory != true && !leftover)) return
     var asking by remember(g.gameId) { mutableStateOf(false) }
     val shortcut = kind == GameRemoval.Kind.SHORTCUT
     val label = stringResource(if (shortcut) R.string.edit_remove else R.string.common_uninstall)
