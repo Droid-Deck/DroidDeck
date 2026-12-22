@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">應用程式無法使用此裝置的 NPU</string>
     <string name="lsfg_npu_dll">這個版本的 Lossless Scaling 無法搭配 NPU 使用</string>
     <string name="lsfg_npu_failed">NPU 引擎無法啟動</string>
+    <string name="lsfg_npu_lower_flow">啟動 NPU 補幀時記憶體不足。可嘗試將光流比例降至 %1$d%%，但所需記憶體可能不會減少。</string>
+    <string name="lsfg_npu_lower_resolution">可用記憶體不足，無法啟動 NPU 補幀。建議嘗試降低遊戲解析度。</string>
     <string name="lsfg_npu_hud_hold_title">HUD 鎖定（BacterIA）</string>
     <string name="lsfg_npu_hud_hold_hint">使用 NPU 上的 BacterIA 神經網路模型保護靜態 HUD 元素免於變形。</string>
     <string name="lsfg_flow_scale">光流比例 %1$d%%</string>
@@ -645,6 +647,9 @@
     <string name="perf_gpuclock">讓 GPU 保持最高頻率</string>
     <string name="perf_menu_fan_off">在 DroidDeck 選單中關閉風扇</string>
     <string name="perf_menu_fan_off_hint">只要 DroidDeck 處於開啟狀態，遊戲空間就會開啟風扇。開啟此項後，主畫面和 Steam 選單中風扇保持關閉。遊戲開始後，遊戲空間的風扇設定重新生效。</string>
+    <string name="perf_graphics_memory_limit">顯示記憶體上限</string>
+    <string name="perf_graphics_memory_limit_hint">工作階段中的每個遊戲最多只會看到這麼多顯示記憶體，依顯示記憶體決定材質的遊戲會因此少用 RAM。遊戲在需要時仍可使用更多。從下一次工作階段開始生效。</string>
+    <string name="perf_graphics_memory_gb">%1$d GB</string>
     <string name="perf_fixes">工作階段修復</string>
     <string name="perf_sysmem">Turnip：sysmem 渲染</string>
     <string name="perf_sysmem_hint">適用於 Steam 用戶端和遊戲。Adreno 710/720/722 必需。</string>
@@ -2744,6 +2749,7 @@
     <string name="bnet_dl_failed">暴雪下載器已停止：%1$s</string>
     <string name="bnet_dl_stalled">暴雪下載器已停止進度。</string>
     <string name="bnet_dl_agent_error">暴雪錯誤 %1$s</string>
+    <string name="bnet_dl_folder_access">暴雪無法存取遊戲資料夾（錯誤 703）。請檢查其權限或選擇其他資料夾。</string>
     <string name="bnet_update">更新</string>
     <string name="bnet_store">Blizzard 遊戲</string>
     <string name="stores_resume_install">繼續安裝</string>

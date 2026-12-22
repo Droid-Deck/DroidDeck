@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">Sovellukset eivät voi käyttää tämän laitteen NPU:ta</string>
     <string name="lsfg_npu_dll">Tämä Lossless Scaling -versio ei toimi NPU:n kanssa</string>
     <string name="lsfg_npu_failed">NPU-moottori ei käynnistynyt</string>
+    <string name="lsfg_npu_lower_flow">Muisti ei riitä kuvien luomiseen NPU:lla. Kokeile pienentää vuon skaalausta arvoon %1$d %%. Muistin tarve ei välttämättä vähene.</string>
+    <string name="lsfg_npu_lower_resolution">Muisti ei riitä kuvien luomiseen NPU:lla. Kokeile pienentää pelin resoluutiota.</string>
     <string name="lsfg_npu_hud_hold_title">HUD-vakautus (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Suojaa staattisia HUD-elementtejä vääristymiseltä NPU:lla ajettavalla BacterIA-neuroverkolla.</string>
     <string name="lsfg_flow_scale">Vuon skaalaus %1$d%%</string>
@@ -647,6 +649,9 @@
     <string name="perf_gpuclock">Pidä GPU huippukellotaajuudessaan</string>
     <string name="perf_menu_fan_off">Tuuletin pois DroidDeckin valikoissa</string>
     <string name="perf_menu_fan_off_hint">Game Space pitää tuulettimen käynnissä aina, kun DroidDeck on auki. Tämä pitää sen pois päältä aloitusnäytössä ja Steamin valikoissa. Game Spacen tuuletinasetus on taas käytössä, kun peli alkaa.</string>
+    <string name="perf_graphics_memory_limit">Grafiikkamuistin raja</string>
+    <string name="perf_graphics_memory_limit_hint">Jokainen istunnon peli näkee enintään näin paljon videomuistia, joten pelit, jotka mitoittavat tekstuurinsa sen mukaan, käyttävät vähemmän RAM-muistia. Pelit voivat silti käyttää enemmän tarvittaessa. Tulee voimaan seuraavasta istunnosta.</string>
+    <string name="perf_graphics_memory_gb">%1$d Gt</string>
     <string name="perf_fixes">Istunnon korjaukset</string>
     <string name="perf_sysmem">Turnip: sysmem-renderöinti</string>
     <string name="perf_sysmem_hint">Koskee Steam-asiakasohjelmaa ja pelejä. Pakollinen Adreno 710/720/722:lla.</string>
@@ -2773,6 +2778,7 @@
     <string name="bnet_dl_failed">Blizzardin latausohjelma pysähtyi: %1$s</string>
     <string name="bnet_dl_stalled">Blizzardin latausohjelma lakkasi etenemästä.</string>
     <string name="bnet_dl_agent_error">Blizzard-virhe %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard ei voinut käyttää pelikansiota (virhe 703). Tarkista sen käyttöoikeudet tai valitse toinen kansio.</string>
     <string name="bnet_update">Päivitä</string>
     <string name="bnet_store">Blizzardin pelit</string>
     <string name="stores_resume_install">Jatka asennusta</string>

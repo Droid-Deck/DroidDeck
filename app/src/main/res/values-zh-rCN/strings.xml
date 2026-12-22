@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">应用无法使用此设备的 NPU</string>
     <string name="lsfg_npu_dll">此版本的 Lossless Scaling 不支持 NPU</string>
     <string name="lsfg_npu_failed">NPU 引擎未能启动</string>
+    <string name="lsfg_npu_lower_flow">NPU 补帧启动时内存不足。可尝试将光流比例降至 %1$d%%，但所需内存可能不会减少。</string>
+    <string name="lsfg_npu_lower_resolution">可用内存不足，NPU 补帧未启动。建议尝试降低游戏分辨率。</string>
     <string name="lsfg_npu_hud_hold_title">HUD 保持（BacterIA）</string>
     <string name="lsfg_npu_hud_hold_hint">使用 NPU 上的 BacterIA 神经网络模型保护静态 HUD 元素免受扭曲。</string>
     <string name="lsfg_flow_scale">光流比例 %1$d%%</string>
@@ -645,6 +647,9 @@
     <string name="perf_gpuclock">把 GPU 锁定在最高频率</string>
     <string name="perf_menu_fan_off">在 DroidDeck 菜单中关闭风扇</string>
     <string name="perf_menu_fan_off_hint">只要 DroidDeck 处于打开状态，游戏空间就会开启风扇。开启此项后，主屏幕和 Steam 菜单中风扇保持关闭。游戏开始后，游戏空间的风扇设置重新生效。</string>
+    <string name="perf_graphics_memory_limit">显存上限</string>
+    <string name="perf_graphics_memory_limit_hint">会话中的每个游戏最多只能看到这么多显存，按显存决定纹理的游戏会因此少占内存。游戏在需要时仍可使用更多。从下一次会话开始生效。</string>
+    <string name="perf_graphics_memory_gb">%1$d GB</string>
     <string name="perf_fixes">会话修复</string>
     <string name="perf_sysmem">Turnip：sysmem 渲染</string>
     <string name="perf_sysmem_hint">适用于 Steam 客户端和游戏。Adreno 710/720/722 必需。</string>
@@ -2837,6 +2842,7 @@
     <string name="bnet_dl_failed">暴雪下载器已停止：%1$s</string>
     <string name="bnet_dl_stalled">暴雪下载器已停止进展。</string>
     <string name="bnet_dl_agent_error">暴雪错误 %1$s</string>
+    <string name="bnet_dl_folder_access">暴雪无法访问游戏文件夹（错误 703）。请检查其权限或选择其他文件夹。</string>
     <string name="bnet_update">更新</string>
     <string name="bnet_store">暴雪游戏</string>
     <string name="stores_resume_install">继续安装</string>

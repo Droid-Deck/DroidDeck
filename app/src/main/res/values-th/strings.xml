@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">แอปไม่สามารถใช้ NPU ของอุปกรณ์นี้ได้</string>
     <string name="lsfg_npu_dll">Lossless Scaling เวอร์ชันนี้ใช้กับ NPU ไม่ได้</string>
     <string name="lsfg_npu_failed">เอนจิน NPU ไม่เริ่มทำงาน</string>
+    <string name="lsfg_npu_lower_flow">หน่วยความจำไม่เพียงพอสำหรับการสร้างเฟรมด้วย NPU ลองลดสเกลโฟลว์เป็น %1$d%% แต่อาจยังต้องใช้หน่วยความจำเท่าเดิม</string>
+    <string name="lsfg_npu_lower_resolution">หน่วยความจำไม่เพียงพอสำหรับการสร้างเฟรมด้วย NPU ลองลดความละเอียดของเกม</string>
     <string name="lsfg_npu_hud_hold_title">ตรึง HUD (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">ป้องกันองค์ประกอบ HUD แบบคงที่จากการบิดเบี้ยวด้วยโมเดลประสาทเทียม BacterIA บน NPU</string>
     <string name="lsfg_flow_scale">สเกลโฟลว์ %1$d%%</string>
@@ -645,6 +647,9 @@
     <string name="perf_gpuclock">ตรึง GPU ไว้ที่ความเร็วสัญญาณนาฬิกาสูงสุด</string>
     <string name="perf_menu_fan_off">ปิดพัดลมในเมนูของ DroidDeck</string>
     <string name="perf_menu_fan_off_hint">Game Space เปิดพัดลมทุกครั้งที่ DroidDeck เปิดอยู่ ตัวเลือกนี้จะปิดพัดลมไว้ที่หน้าจอหลักและเมนูของ Steam การตั้งค่าพัดลมของ Game Space จะกลับมาใช้เมื่อเริ่มเกม</string>
+    <string name="perf_graphics_memory_limit">ขีดจำกัดหน่วยความจำกราฟิก</string>
+    <string name="perf_graphics_memory_limit_hint">ทุกเกมในเซสชันจะเห็นหน่วยความจำวิดีโอไม่เกินค่านี้ เกมที่ปรับเท็กซ์เจอร์ตามค่านี้จึงใช้ RAM น้อยลง เกมยังใช้มากกว่านี้ได้หากจำเป็น มีผลตั้งแต่เซสชันถัดไป</string>
+    <string name="perf_graphics_memory_gb">%1$d GB</string>
     <string name="perf_fixes">การแก้ไขเซสชัน</string>
     <string name="perf_sysmem">Turnip: การเรนเดอร์ sysmem</string>
     <string name="perf_sysmem_hint">ใช้กับไคลเอนต์ Steam และเกม จำเป็นสำหรับ Adreno 710/720/722</string>
@@ -2747,6 +2752,7 @@
     <string name="bnet_dl_failed">ตัวดาวน์โหลดของ Blizzard หยุดทำงาน: %1$s</string>
     <string name="bnet_dl_stalled">ตัวดาวน์โหลดของ Blizzard ไม่คืบหน้า</string>
     <string name="bnet_dl_agent_error">ข้อผิดพลาดของ Blizzard %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard ไม่สามารถเข้าถึงโฟลเดอร์เกมได้ (ข้อผิดพลาด 703) ตรวจสอบสิทธิ์หรือเลือกโฟลเดอร์อื่น</string>
     <string name="bnet_update">อัปเดต</string>
     <string name="bnet_store">เกมของ Blizzard</string>
     <string name="stores_resume_install">ดำเนินการติดตั้งต่อ</string>

@@ -2,6 +2,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 
@@ -23,10 +24,41 @@ class SessionAssetsTest(unittest.TestCase):
         self.apk = self.root / 'app.apk'
         self.name = 'assets/linuxfs/usr/local/bin/droiddeck-login1'
 
+    def test_generated_component_is_not_an_input_for_an_older_checkout(self):
+        target = self.root / "app/src/main"
+        overlay = self.root / "tools/linuxfs/overlay"
+        source = self.root / "build/mali-xwayland/pin/unpacked/linuxfs/Xwayland"
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b"private server")
+        asset = "assets/linuxfs/Xwayland"
+        with patch.object(assets, "source_assets", return_value={source: asset, self.helper: self.name}):
+            assets.stage(target, overlay)
+            self.assertFalse((target / asset).exists())
+            self.assertEqual((target / self.name).read_bytes(), self.helper.read_bytes())
+            (target / asset).write_bytes(source.read_bytes())
+            assets.stage(target, overlay)
+            self.assertFalse((target / asset).exists())
+            (target / asset).write_bytes(b"unrelated content")
+            with self.assertRaisesRegex(ValueError, "obsolete"):
+                assets.stage(target, overlay)
+            self.assertEqual((target / asset).read_bytes(), b"unrelated content")
+
     def test_missing_required_helper_rejects_cached_bundle(self):
         with ZipFile(self.apk, 'w') as package:
             package.writestr('classes.dex', b'classes')
         self.assertEqual(['missing ' + self.name], assets.check(self.apk, self.overlay))
+
+    def test_apk_stage_and_check_still_require_the_component(self):
+        with ZipFile(self.apk, 'w') as package:
+            package.writestr(self.name, self.helper.read_bytes())
+        with patch.object(assets, 'source_assets', side_effect=ValueError('bad component')) as inventory:
+            with self.assertRaisesRegex(ValueError, 'bad component'):
+                assets.stage(self.root / 'main', self.overlay)
+            inventory.assert_called_once_with(self.overlay, materialize=True)
+            inventory.reset_mock()
+            with self.assertRaisesRegex(ValueError, 'bad component'):
+                assets.check(self.apk, self.overlay)
+            inventory.assert_called_once_with(self.overlay, materialize=True)
 
     def test_stale_helper_rejects_cached_bundle(self):
         with ZipFile(self.apk, 'w') as package:

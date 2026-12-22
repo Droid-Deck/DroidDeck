@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">Apper kan ikke bruke NPU-en på denne enheten</string>
     <string name="lsfg_npu_dll">Denne versjonen av Lossless Scaling fungerer ikke med NPU-en</string>
     <string name="lsfg_npu_failed">NPU-motoren startet ikke</string>
+    <string name="lsfg_npu_lower_flow">Ikke nok minne til å generere bilder med NPU-en. Prøv å senke flytskalaen til %1$d %%. Det kan fortsatt være behov for like mye minne.</string>
+    <string name="lsfg_npu_lower_resolution">Ikke nok minne til å generere bilder med NPU-en. Prøv å senke spilloppløsningen.</string>
     <string name="lsfg_npu_hud_hold_title">HUD-holding (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Beskytter statiske HUD-elementer mot forvrengning med den nevrale BacterIA-modellen på NPU-en.</string>
     <string name="lsfg_flow_scale">Flytskala %1$d%%</string>
@@ -647,6 +649,9 @@
     <string name="perf_gpuclock">Hold GPU-en på toppfrekvens</string>
     <string name="perf_menu_fan_off">Vifte av i DroidDecks menyer</string>
     <string name="perf_menu_fan_off_hint">Game Space kjører viften når DroidDeck er åpen. Dette holder den av på startskjermen og i Steams menyer. Viftevalget i Game Space gjelder igjen når et spill starter.</string>
+    <string name="perf_graphics_memory_limit">Grense for grafikkminne</string>
+    <string name="perf_graphics_memory_limit_hint">Hvert spill i økten ser høyst så mye videominne, så spill som tilpasser teksturene etter det, bruker mindre RAM. Spill kan fortsatt bruke mer om de trenger det. Gjelder fra neste økt.</string>
+    <string name="perf_graphics_memory_gb">%1$d GB</string>
     <string name="perf_fixes">Sesjonsfikser</string>
     <string name="perf_sysmem">Turnip: sysmem-rendering</string>
     <string name="perf_sysmem_hint">Gjelder Steam-klienten og spill. Påkrevd på Adreno 710/720/722.</string>
@@ -2773,6 +2778,7 @@
     <string name="bnet_dl_failed">Blizzards nedlaster stoppet: %1$s</string>
     <string name="bnet_dl_stalled">Blizzards nedlaster sluttet å gjøre fremgang.</string>
     <string name="bnet_dl_agent_error">Blizzard-feil %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard fikk ikke tilgang til spillmappen (feil 703). Sjekk tillatelsene eller velg en annen mappe.</string>
     <string name="bnet_update">Oppdater</string>
     <string name="bnet_store">Blizzard-spill</string>
     <string name="stores_resume_install">Gjenoppta installasjon</string>
