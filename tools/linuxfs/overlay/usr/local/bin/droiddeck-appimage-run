@@ -3,6 +3,8 @@ set -u
 dir=${1:?usage: droiddeck-appimage-run <imported AppImage directory> [args...]}
 shift
 case $dir in /*) ;; *) dir=$PWD/$dir ;; esac
+[ "$dir" != "/" ] && dir=${dir%/}
+export DROIDDECK_APP_DIR=$dir
 fail() { echo "droiddeck-appimage-run: $*" >&2; exit 127; }
 FEX_TOOL=/usr/local/bin/droiddeck-fex
 STATE=.droiddeck-image
@@ -147,11 +149,7 @@ started=$(mktemp "${TMPDIR:-/tmp}/droiddeck-appimage.XXXXXX")
 case ${DBUS_SESSION_BUS_ADDRESS:-} in
   unix:*) "${run[@]}" "${flags[@]}" "$@" ;;
   *) unset DBUS_SESSION_BUS_ADDRESS
-     if command -v dbus-run-session >/dev/null 2>&1; then
-       dbus-run-session -- "${run[@]}" "${flags[@]}" "$@"
-     else
-       "${run[@]}" "${flags[@]}" "$@"
-     fi ;;
+     "${BASH_SOURCE[0]%/*}/droiddeck-session-bus" -- "${run[@]}" "${flags[@]}" "$@" ;;
 esac
 rc=$?
 exec 6<&-

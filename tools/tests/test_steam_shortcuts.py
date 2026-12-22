@@ -368,6 +368,141 @@ class ShortcutsTest(unittest.TestCase):
         entry = self.run_writer(dict(self.game(), launch='-safe'))[APPID]
         self.assertEqual('-safe', entry['LaunchOptions'])
 
+    def make_appimage_entry(self, name='obsidianlauncher', executable=True):
+        root = self.root / 'appimages-user'
+        entry_dir = root / name
+        apprun = entry_dir / 'app' / 'AppRun'
+        apprun.parent.mkdir(parents=True, exist_ok=True)
+        apprun.write_text('#!/bin/sh\n')
+        apprun.chmod(0o755 if executable else 0o644)
+        (entry_dir / 'app' / (name + '.desktop')).write_text('[Desktop Entry]\nName=Obsidian\nExec=Obsidian %U\n')
+        for program in ('usr/bin/Obsidian', 'usr/bin/helper', 'obsidian-bin'):
+            path = entry_dir / 'app' / program
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('')
+        self.patched(APPIMAGE_USER_ROOT=str(root))
+        return entry_dir
+
+    def test_user_shortcut_pointing_into_imported_appimage_is_routed_through_runner(self):
+        entry_dir = self.make_appimage_entry()
+        binary = entry_dir / 'app/usr/bin/Obsidian'
+        existing = {
+            '0': {
+                'appid': 12345,
+                'AppName': 'Obsidian',
+                'Exe': f'"{binary}"',
+                'StartDir': f'"{binary.parent}"',
+                'LaunchOptions': '',
+                'tags': {},
+            },
+        }
+        kept, _, _ = shortcuts.reconcile(existing, {}, {}, {'games': {}, 'away': {}})
+        self.assertEqual(1, len(kept))
+        self.assertEqual(12345, kept[0]['appid'])
+        self.assertEqual(f'"{shortcuts.APPIMAGE_LAUNCHER}"', kept[0]['Exe'])
+        self.assertEqual(f'"{entry_dir}"', kept[0]['StartDir'])
+        self.assertEqual(str(entry_dir), kept[0]['LaunchOptions'])
+
+        # Running reconcile again leaves the rewritten shortcut unchanged.
+        kept_again, _, _ = shortcuts.reconcile({'0': kept[0]}, {}, {}, {'games': {}, 'away': {}})
+        self.assertEqual(kept[0], kept_again[0])
+
+    def test_appimage_shortcut_rewrite_preserves_launch_options_command_and_external_start_dir(self):
+        entry_dir = self.make_appimage_entry()
+        binary = entry_dir / 'app/usr/bin/Obsidian'
+
+        with_args = shortcuts.rewrite_appimage_shortcut({
+            'AppName': 'Obsidian',
+            'Exe': f'"{binary}"',
+            'StartDir': '"/root/Documents"',
+            'LaunchOptions': '--vault notes',
+        })
+        self.assertEqual('"/root/Documents"', with_args['StartDir'])
+        self.assertEqual(f'{entry_dir} --vault notes', with_args['LaunchOptions'])
+
+        with_command = shortcuts.rewrite_appimage_shortcut({
+            'appname': 'Obsidian',
+            'exe': f'"{binary}"',
+            'startdir': f'"{binary.parent}"',
+            'launchoptions': 'FOO=1 %command% --vault notes',
+        })
+        self.assertEqual(f'"{shortcuts.APPIMAGE_LAUNCHER}"', with_command['exe'])
+        self.assertEqual(f'"{entry_dir}"', with_command['startdir'])
+        self.assertEqual(f'FOO=1 %command% {entry_dir} --vault notes', with_command['launchoptions'])
+        self.assertNotIn('Exe', with_command)
+        self.assertNotIn('LaunchOptions', with_command)
+
+    def test_appimage_shortcut_rewrite_skips_missing_apprun_and_non_app_paths(self):
+        entry_dir = self.make_appimage_entry(executable=False)
+        no_apprun = {
+            'AppName': 'Broken',
+            'Exe': f'"{entry_dir}/app/usr/bin/Broken"',
+            'StartDir': f'"{entry_dir}/app/usr/bin"',
+            'LaunchOptions': '',
+        }
+        self.assertEqual(no_apprun, shortcuts.rewrite_appimage_shortcut(no_apprun))
+
+        outside = {
+            'AppName': 'Other',
+            'Exe': '"/usr/bin/firefox"',
+            'StartDir': '"/usr/bin"',
+            'LaunchOptions': '',
+        }
+        self.assertEqual(outside, shortcuts.rewrite_appimage_shortcut(outside))
+
+    def test_shortcut_to_a_bundled_helper_is_left_alone(self):
+        entry_dir = self.make_appimage_entry()
+        helper = entry_dir / 'app/usr/bin/helper'
+        entry = {'AppName': 'Helper', 'Exe': f'"{helper}"', 'StartDir': f'"{helper.parent}"', 'LaunchOptions': ''}
+        self.assertEqual(entry, shortcuts.rewrite_appimage_shortcut(entry))
+
+    def test_the_binary_apprun_starts_is_routed_through_runner(self):
+        entry_dir = self.make_appimage_entry()
+        (entry_dir / 'app/AppRun').write_text('#!/bin/bash\nBIN="$APPDIR/obsidian-bin"\nexec "$BIN" "$@"\n')
+        entry = {'AppName': 'Obsidian', 'Exe': f'"{entry_dir}/app/obsidian-bin"', 'LaunchOptions': ''}
+        self.assertEqual(f'"{shortcuts.APPIMAGE_LAUNCHER}"', shortcuts.rewrite_appimage_shortcut(entry)['Exe'])
+
+    def test_a_shortcut_into_an_unpacked_version_is_routed_after_an_update_too(self):
+        entry_dir = self.make_appimage_entry()
+        (entry_dir / 'app').rename(entry_dir / 'app-2b')
+        (entry_dir / 'app').symlink_to('app-2b')
+        for version in ('app', 'app-2b', 'app-1a'):
+            entry = {'AppName': 'Obsidian', 'Exe': f'"{entry_dir}/{version}/usr/bin/Obsidian"', 'LaunchOptions': ''}
+            routed = shortcuts.rewrite_appimage_shortcut(entry)
+            self.assertEqual(f'"{shortcuts.APPIMAGE_LAUNCHER}"', routed['Exe'])
+            self.assertEqual(str(entry_dir), routed['LaunchOptions'])
+        helper = {'AppName': 'Helper', 'Exe': f'"{entry_dir}/app-2b/usr/bin/helper"', 'LaunchOptions': ''}
+        self.assertEqual(helper, shortcuts.rewrite_appimage_shortcut(helper))
+
+    def test_untagged_appimage_shortcut_claimed_by_wanted_is_not_duplicated(self):
+        entry_dir = self.make_appimage_entry()
+        binary = entry_dir / 'app/usr/bin/Obsidian'
+        existing = {
+            '0': {
+                'appid': 12345,
+                'AppName': 'Obsidian',
+                'Exe': f'"{binary}"',
+                'StartDir': f'"{binary.parent}"',
+                'icon': '',
+                'LaunchOptions': '',
+                'tags': {},
+            },
+        }
+        wanted = {
+            99999: {
+                'appid': 99999,
+                'AppName': 'Obsidian',
+                'Exe': f'"{binary}"',
+                'StartDir': f'"{binary.parent}"',
+                'icon': '',
+                'LaunchOptions': '',
+                'tags': {'0': shortcuts.TAG},
+            },
+        }
+        kept, ours, _ = shortcuts.reconcile(existing, wanted, {}, {'games': {}, 'away': {}})
+        self.assertEqual([], kept)
+        self.assertEqual(1, len(ours))
+
 
 if __name__ == '__main__':
     unittest.main()

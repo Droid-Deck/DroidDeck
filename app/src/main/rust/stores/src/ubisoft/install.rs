@@ -44,6 +44,7 @@ pub struct Done {
     pub bytes: u64,
     pub chunks: Vec<manifest::Chunk>,
     pub setup: Json,
+    pub language: String,
 }
 
 pub fn chunks_json(chunks: &[manifest::Chunk]) -> Json {
@@ -59,16 +60,28 @@ pub fn setup_json(m: &manifest::Manifest) -> Json {
 
 impl Done {
     pub fn to_json(&self) -> Json {
-        json!({ "files": self.files, "bytes": self.bytes, "chunks": chunks_json(&self.chunks), "setup": self.setup.clone() })
+        json!({ "files": self.files, "bytes": self.bytes, "chunks": chunks_json(&self.chunks), "setup": self.setup.clone(), "language": self.language })
     }
 }
 
 pub fn safe_path(root: &Path, name: &str) -> Result<PathBuf, String> {
-    let rel = Path::new(name.trim_start_matches('/'));
-    if rel.components().any(|c| !matches!(c, Component::Normal(_))) {
-        return Err(format!("The manifest names an unsafe path: {name}"));
+    let unsafe_path = || format!("The manifest names an unsafe path: {name}");
+    let mut out = root.to_path_buf();
+    for component in Path::new(name.trim_start_matches('/')).components() {
+        match component {
+            Component::Normal(part) => out.push(part),
+            Component::CurDir => {}
+            _ => return Err(unsafe_path()),
+        }
     }
-    Ok(root.join(rel))
+    if out == root {
+        return Err(unsafe_path());
+    }
+    Ok(out)
+}
+
+fn names_the_folder(name: &str) -> bool {
+    Path::new(name.trim_start_matches('/')).components().all(|c| c == Component::CurDir)
 }
 
 fn sha1(b: &[u8]) -> Vec<u8> {
@@ -268,6 +281,10 @@ async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Res
     let mut done_bytes = 0u64;
     let mut done_files = 0u32;
     for (i, f) in m.files.iter().enumerate() {
+        if f.dir && names_the_folder(&f.name) {
+            done_files += 1;
+            continue;
+        }
         let path = safe_path(&req.folder, &f.name).map_err(fail)?;
         if f.dir {
             std::fs::create_dir_all(&path).map_err(|e| Stop::Failed(e.to_string()))?;
@@ -380,7 +397,7 @@ async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Res
         finished_files += 1;
     }
     events.progress(total, total, finished_files, files_total);
-    Ok(Done { files: m.files.len(), bytes: total, chunks: m.chunks.clone(), setup: setup_json(&m) })
+    Ok(Done { files: m.files.len(), bytes: total, chunks: m.chunks.clone(), setup: setup_json(&m), language: m.language.clone() })
 }
 
 #[cfg(test)]
@@ -393,6 +410,33 @@ mod tests {
         assert!(safe_path(root, "../evil").is_err());
         assert!(safe_path(root, "a/../../evil").is_err());
         assert_eq!(safe_path(root, "/bin/game.exe").unwrap(), root.join("bin/game.exe"));
+        assert!(safe_path(root, "./../evil").is_err());
+    }
+
+    #[test]
+    fn accepts_names_that_start_in_the_current_folder() {
+        let root = Path::new("/games/x");
+        assert_eq!(safe_path(root, "./alut.dll").unwrap(), root.join("alut.dll"));
+        assert_eq!(safe_path(root, "./bin/./game.exe").unwrap(), root.join("bin/game.exe"));
+        assert_eq!(safe_path(root, "alut.dll").unwrap(), root.join("alut.dll"));
+    }
+
+    #[test]
+    fn refuses_names_without_a_file_name() {
+        let root = Path::new("/games/x");
+        for name in [".", "./", "/./", "", "/"] {
+            assert!(safe_path(root, name).is_err(), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_directory_entry_may_name_the_game_folder_itself() {
+        for name in ["", "/", ".", "./", "/./"] {
+            assert!(names_the_folder(name), "{name:?}");
+        }
+        for name in ["bin", "./bin", "..", "./..", "a/.."] {
+            assert!(!names_the_folder(name), "{name:?}");
+        }
     }
 
     #[test]
