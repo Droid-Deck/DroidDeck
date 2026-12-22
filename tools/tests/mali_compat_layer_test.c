@@ -24,6 +24,7 @@ static struct object mock_instance = {&instance_table};
 static struct object mock_lacking = {&instance_table}, mock_capable = {&instance_table};
 static struct object mock_unreadable = {&instance_table};
 static uint32_t driver_image_format_queries;
+static bool driver_saw_drm_extension, driver_saw_swapchain_extension;
 static struct object mock_device = {&device_table}, mock_command_buffer = {&device_table};
 
 static VkBool32 driver_saw_dual_source;
@@ -240,6 +241,11 @@ static VkResult VKAPI_CALL mock_extensions(VkPhysicalDevice physical, const char
     *count = 0;
     if (physical == (VkPhysicalDevice)&mock_unreadable)
         return VK_ERROR_OUT_OF_HOST_MEMORY;
+    if (physical != (VkPhysicalDevice)&mock_capable)
+        return VK_SUCCESS;
+    *count = 1;
+    if (properties)
+        properties[0] = (VkExtensionProperties){VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME, 1};
     return VK_SUCCESS;
 }
 
@@ -269,14 +275,14 @@ static void VKAPI_CALL mock_properties2(VkPhysicalDevice physical, VkPhysicalDev
 {
     mock_properties(physical, &properties->properties);
     for (VkBaseOutStructure *s = properties->pNext; s; s = s->pNext) {
-        if (s->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT)
+        if (s->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT ||
+            physical != (VkPhysicalDevice)&mock_capable)
             continue;
         VkPhysicalDeviceDrmPropertiesEXT *drm = (VkPhysicalDeviceDrmPropertiesEXT *)s;
-        bool own = physical == (VkPhysicalDevice)&mock_capable;
-        drm->hasPrimary = drm->hasRender = own;
-        drm->primaryMajor = drm->renderMajor = own ? 226 : 0;
+        drm->hasPrimary = drm->hasRender = VK_TRUE;
+        drm->primaryMajor = drm->renderMajor = 226;
         drm->primaryMinor = 0;
-        drm->renderMinor = own ? 128 : 0;
+        drm->renderMinor = 128;
     }
 }
 
@@ -316,9 +322,17 @@ static VkResult VKAPI_CALL mock_create_device(VkPhysicalDevice physical, const V
 {
     driver_saw_dual_source = info->pEnabledFeatures && info->pEnabledFeatures->dualSrcBlend;
     mock_maintenance4_enabled = false;
-    for (uint32_t i = 0; i < info->enabledExtensionCount; i++)
+    driver_saw_drm_extension = driver_saw_swapchain_extension = false;
+    for (uint32_t i = 0; i < info->enabledExtensionCount; i++) {
         if (!strcmp(info->ppEnabledExtensionNames[i], VK_KHR_MAINTENANCE_4_EXTENSION_NAME))
             mock_maintenance4_enabled = true;
+        if (!strcmp(info->ppEnabledExtensionNames[i], VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME))
+            driver_saw_drm_extension = true;
+        if (!strcmp(info->ppEnabledExtensionNames[i], VK_KHR_SWAPCHAIN_EXTENSION_NAME))
+            driver_saw_swapchain_extension = true;
+    }
+    if (driver_saw_drm_extension && physical != (VkPhysicalDevice)&mock_capable)
+        return VK_ERROR_EXTENSION_NOT_PRESENT;
     for (const VkBaseInStructure *p = info->pNext; p; p = p->pNext) {
         if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 &&
             ((const VkPhysicalDeviceFeatures2 *)p)->features.dualSrcBlend)
@@ -990,11 +1004,21 @@ static void test_depth_compare_op(void)
 
 static VkPhysicalDeviceDrmPropertiesEXT query_drm(VkPhysicalDevice physical)
 {
-    VkPhysicalDeviceDrmPropertiesEXT drm = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT};
+    VkPhysicalDeviceDrmPropertiesEXT drm = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT,
+        .hasPrimary = VK_TRUE, .hasRender = VK_TRUE,
+        .primaryMajor = 7, .primaryMinor = 7, .renderMajor = 7, .renderMinor = 7,
+    };
     VkPhysicalDeviceProperties2 properties = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &drm, {0}};
     ((PFN_vkGetPhysicalDeviceProperties2)layer_gipa((VkInstance)&mock_instance, "vkGetPhysicalDeviceProperties2"))(
         physical, &properties);
     return drm;
+}
+
+static bool drm_cleared(const VkPhysicalDeviceDrmPropertiesEXT *drm)
+{
+    return !drm->hasPrimary && !drm->hasRender && !drm->primaryMajor && !drm->primaryMinor && !drm->renderMajor &&
+           !drm->renderMinor;
 }
 
 static void test_render_node(void)
@@ -1005,15 +1029,18 @@ static void test_render_node(void)
 
     unsetenv("DD_DRM_STANDIN");
     VkPhysicalDeviceDrmPropertiesEXT drm = query_drm(lacking);
-    assert(!drm.hasRender && !drm.renderMajor && !drm.renderMinor);
+    assert(drm_cleared(&drm));
+    drm = query_drm(capable);
+    assert(drm.hasRender && drm.hasPrimary && drm.renderMajor == 226 && drm.renderMinor == 128);
 
     setenv("DD_DRM_STANDIN", "/dev/null", 1);
     drm = query_drm(lacking);
-    assert(drm.hasRender && !drm.hasPrimary);
+    assert(drm.hasRender && !drm.hasPrimary && !drm.primaryMajor && !drm.primaryMinor);
     assert(drm.renderMajor == (int64_t)major(node.st_rdev) && drm.renderMinor == (int64_t)minor(node.st_rdev));
 
     drm = query_drm(capable);
-    assert(drm.hasRender && drm.hasPrimary && drm.renderMajor == 226 && drm.renderMinor == 128);
+    assert(drm.hasRender && drm.hasPrimary && drm.primaryMajor == 226 && !drm.primaryMinor);
+    assert(drm.renderMajor == 226 && drm.renderMinor == 128);
 
     VkPhysicalDeviceProperties2 plain = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, NULL, {0}};
     ((PFN_vkGetPhysicalDeviceProperties2)layer_gipa((VkInstance)&mock_instance, "vkGetPhysicalDeviceProperties2"))(
@@ -1023,12 +1050,12 @@ static void test_render_node(void)
     for (size_t i = 0; i < sizeof(not_devices) / sizeof(not_devices[0]); i++) {
         setenv("DD_DRM_STANDIN", not_devices[i], 1);
         drm = query_drm(lacking);
-        assert(!drm.hasRender && !drm.renderMajor && !drm.renderMinor);
+        assert(drm_cleared(&drm));
     }
     unsetenv("DD_DRM_STANDIN");
 }
 
-static bool advertises_drm_extension(VkPhysicalDevice physical)
+static uint32_t advertised_drm_extensions(VkPhysicalDevice physical)
 {
     PFN_vkEnumerateDeviceExtensionProperties list = (PFN_vkEnumerateDeviceExtensionProperties)layer_gipa(
         (VkInstance)&mock_instance, "vkEnumerateDeviceExtensionProperties");
@@ -1036,22 +1063,36 @@ static bool advertises_drm_extension(VkPhysicalDevice physical)
     list(physical, NULL, &count, NULL);
     VkExtensionProperties *all = calloc(count + 1, sizeof(*all));
     list(physical, NULL, &count, all);
-    bool found = false;
+    uint32_t found = 0;
     for (uint32_t i = 0; i < count; i++)
-        found |= strcmp(all[i].extensionName, VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME) == 0;
+        found += strcmp(all[i].extensionName, VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME) == 0;
     free(all);
     return found;
 }
 
+static void check_drm_device_creation(VkPhysicalDevice physical, bool reaches_driver)
+{
+    const char *extensions[] = {VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME, VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    VkDevice device;
+    assert(create_device_with_extensions(physical, NULL, NULL, extensions, 2, &device) == VK_SUCCESS);
+    assert(driver_saw_drm_extension == reaches_driver);
+    assert(driver_saw_swapchain_extension);
+    destroy_device(device);
+}
+
 static void test_drm_extension_standin(void)
 {
-    VkPhysicalDevice lacking = (VkPhysicalDevice)&mock_lacking;
+    VkPhysicalDevice lacking = (VkPhysicalDevice)&mock_lacking, capable = (VkPhysicalDevice)&mock_capable;
     unsetenv("DD_DRM_STANDIN");
-    assert(!advertises_drm_extension(lacking));
+    assert(advertised_drm_extensions(lacking) == 0);
+    assert(advertised_drm_extensions(capable) == 1);
     setenv("DD_DRM_STANDIN", "/dev/null", 1);
-    assert(advertises_drm_extension(lacking));
+    assert(advertised_drm_extensions(lacking) == 1);
+    assert(advertised_drm_extensions(capable) == 1);
+    check_drm_device_creation(lacking, false);
+    check_drm_device_creation(capable, true);
     setenv("DD_DRM_STANDIN", "/nonexistent/renderD128", 1);
-    assert(!advertises_drm_extension(lacking));
+    assert(advertised_drm_extensions(lacking) == 0);
     unsetenv("DD_DRM_STANDIN");
 }
 

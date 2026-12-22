@@ -476,8 +476,10 @@ static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceProperties2(VkPhysicalDevice 
 {
     struct instance *inst = instance_from_handle(physical_device);
     for (VkBaseOutStructure *s = properties->pNext; s; s = s->pNext) {
-        if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT)
-            ((VkPhysicalDeviceDrmPropertiesEXT *)s)->hasRender = VK_FALSE;
+        if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT) {
+            VkPhysicalDeviceDrmPropertiesEXT *drm = (VkPhysicalDeviceDrmPropertiesEXT *)s;
+            *drm = (VkPhysicalDeviceDrmPropertiesEXT){.sType = drm->sType, .pNext = drm->pNext};
+        }
     }
     inst->GetPhysicalDeviceProperties2(physical_device, properties);
     report_limits(&properties->properties, physical_device_gaps(inst, physical_device, NULL));
