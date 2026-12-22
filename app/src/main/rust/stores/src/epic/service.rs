@@ -49,8 +49,8 @@ fn dispatch(op: &str, req: &Value) -> Value {
             Err(library::ListError::Failed(e)) => error(e),
         },
         "catalog.details" => match catalog::details(token, str_of(req, "namespace"), str_of(req, "catalogItemId")) {
-            Some(d) => json!({ "details": d }),
-            None => error("no catalog answer"),
+            Ok(d) => json!({ "details": d.unwrap_or_else(|| json!({})) }),
+            Err(()) => error("no catalog answer"),
         },
         "catalog.attribute" => match catalog::attribute(
             token,
