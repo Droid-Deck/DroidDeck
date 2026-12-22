@@ -235,37 +235,53 @@ internal object EpicClientLibrary {
                 before.optJSONObject(appName)?.let { after.put(appName, it) }
                 return@forEach
             }
-            val existing = StoreGameSidecar.read(folder)
-            if (existing != null && (existing.store != Store.EPIC || existing.id != appName || existing.extra["clientManaged"] != "true")) {
+            val launchArgs = commandArgs(item.optString("LaunchCommand"))
+            val launcher = File(folder, StoreLaunch.LAUNCHER)
+            var existingVersion: String? = null
+            var nextVersion = ""
+            var sidecarChanged = false
+            var movedOldFolder: File? = null
+            val importedHere = synchronized(StoreLaunch.launcherLock) {
+                val existing = StoreGameSidecar.read(folder)
+                if (existing != null && (existing.store != Store.EPIC || existing.id != appName || existing.extra["clientManaged"] != "true")) {
+                    return@synchronized false
+                }
+                val previous = before.optJSONObject(appName)
+                if (previous != null && previous.optString("folder") != folder.path) {
+                    val oldFolder = File(previous.optString("folder"))
+                    StoreGameSidecar.read(oldFolder)?.takeIf { it.store == Store.EPIC && it.extra["clientManaged"] == "true" }?.let {
+                        StoreGameSidecar.file(oldFolder).delete()
+                        File(oldFolder, StoreLaunch.LAUNCHER).delete()
+                    }
+                    movedOldFolder = oldFolder
+                }
+                val next = withLaunchArgs(StoreGameSidecar(
+                    Store.EPIC, appName, item.optString("DisplayName").ifEmpty { appName }, exe,
+                    installVersion = item.optString("AppVersionString"), installedAt = existing?.installedAt?.takeIf { it > 0 } ?: folder.lastModified(),
+                    cover = existing?.cover, hero = existing?.hero,
+                    extra = mapOf("namespace" to namespace, "catalogItemId" to catalogItem,
+                        "deploymentId" to item.optString("SidecarDeploymentId"), "clientManaged" to "true"),
+                    epic = existing?.epic ?: com.droiddeck.launcher.stores.EpicOptions(),
+                    cloud = existing?.cloud ?: true,
+                    launcher = StoreLaunch.LAUNCHER,
+                ), launchArgs)
+                existingVersion = existing?.installVersion
+                nextVersion = next.installVersion
+                sidecarChanged = existing?.toJson()?.toString(2) != next.toJson().toString(2)
+                if (sidecarChanged || runCatching { launcher.readText() }.getOrNull() != StoreLaunch.launcherText(next)) {
+                    StoreLaunch.writeLauncher(folder, next)
+                    next.write(folder)
+                }
+                true
+            }
+            if (!importedHere) {
                 before.optJSONObject(appName)?.let { after.put(appName, it) }
                 return@forEach
             }
-            val previous = before.optJSONObject(appName)
-            if (previous != null && previous.optString("folder") != folder.path) {
-                val oldFolder = File(previous.optString("folder"))
-                StoreGameSidecar.read(oldFolder)?.takeIf { it.store == Store.EPIC && it.extra["clientManaged"] == "true" }?.let {
-                    StoreGameSidecar.file(oldFolder).delete()
-                    File(oldFolder, StoreLaunch.LAUNCHER).delete()
-                }
+            movedOldFolder?.let { oldFolder ->
                 AddedExes.drop(app, oldFolder.path)
                 SessionPrefs.addedGameStoredAppId(app, oldFolder.path)?.let { SteamLiveShortcuts.remove(app, it) }
                 changed = true
-            }
-            val next = withLaunchArgs(StoreGameSidecar(
-                Store.EPIC, appName, item.optString("DisplayName").ifEmpty { appName }, exe,
-                installVersion = item.optString("AppVersionString"), installedAt = existing?.installedAt?.takeIf { it > 0 } ?: folder.lastModified(),
-                cover = existing?.cover, hero = existing?.hero,
-                extra = mapOf("namespace" to namespace, "catalogItemId" to catalogItem,
-                    "deploymentId" to item.optString("SidecarDeploymentId"), "clientManaged" to "true"),
-                epic = existing?.epic ?: com.droiddeck.launcher.stores.EpicOptions(),
-                cloud = existing?.cloud ?: true,
-                launcher = StoreLaunch.LAUNCHER,
-            ), commandArgs(item.optString("LaunchCommand")))
-            val sidecarChanged = existing?.toJson()?.toString(2) != next.toJson().toString(2)
-            val launcher = File(folder, StoreLaunch.LAUNCHER)
-            if (sidecarChanged || runCatching { launcher.readText() }.getOrNull() != StoreLaunch.launcherText(next)) {
-                StoreLaunch.writeLauncher(folder, next)
-                next.write(folder)
             }
             if (addedExes.none { it.folder == folder.path && it.exe == executable.path && !it.picked }) {
                 AddedExes.put(app, AddedExes.Entry(folder.path, executable.path, picked = false))
@@ -276,17 +292,19 @@ internal object EpicClientLibrary {
             after.put(appName, JSONObject().put("folder", folder.path).put("exe", executable.path))
             if (sidecarChanged || before.optJSONObject(appName)?.optString("folder") != folder.path ||
                 before.optJSONObject(appName)?.optString("exe") != executable.path ||
-                existing?.installVersion != next.installVersion) changed = true
+                existingVersion != nextVersion) changed = true
         }
         for (name in before.keys().asSequence().toList()) {
             if (after.has(name)) continue
             if (!scanComplete) { before.optJSONObject(name)?.let { after.put(name, it) }; continue }
             val record = before.optJSONObject(name) ?: continue
             val folder = File(record.optString("folder"))
-            val sidecar = StoreGameSidecar.read(folder)
-            if (sidecar?.store == Store.EPIC && sidecar.extra["clientManaged"] == "true") {
-                StoreGameSidecar.file(folder).delete()
-                File(folder, StoreLaunch.LAUNCHER).delete()
+            synchronized(StoreLaunch.launcherLock) {
+                val sidecar = StoreGameSidecar.read(folder)
+                if (sidecar?.store == Store.EPIC && sidecar.extra["clientManaged"] == "true") {
+                    StoreGameSidecar.file(folder).delete()
+                    File(folder, StoreLaunch.LAUNCHER).delete()
+                }
             }
             AddedExes.drop(app, folder.path)
             SessionPrefs.addedGameStoredAppId(app, folder.path)?.let { SteamLiveShortcuts.remove(app, it) }
@@ -359,10 +377,12 @@ internal object EpicClientLibrary {
                 write(File(manifests, "$guid.item"), item(install, tags, ownership == true).toString(2))
                 runCatching { egstore(install, guid) { token } }.onFailure { Log.w(TAG, "${install.appName}: .egstore not written (${it.javaClass.simpleName})") }
                 after.put(install.appName, JSONObject().put("guid", guid).put("signature", install.signature).apply { if (ownership != null) put("ownership", ownership) })
-                StoreGameSidecar.read(install.folder)?.let { sidecar ->
-                    val next = runCatching { manifestArgs(install, guid) }.getOrNull()?.let { withLaunchArgs(sidecar, it) } ?: sidecar
-                    if (next !== sidecar) next.write(install.folder)
-                    StoreLaunch.refreshLauncher(install.folder, next)
+                synchronized(StoreLaunch.launcherLock) {
+                    StoreGameSidecar.read(install.folder)?.let { sidecar ->
+                        val next = runCatching { manifestArgs(install, guid) }.getOrNull()?.let { withLaunchArgs(sidecar, it) } ?: sidecar
+                        if (next !== sidecar) next.write(install.folder)
+                        StoreLaunch.refreshLauncher(install.folder, next)
+                    }
                 }
             }
             for (name in before.keys().asSequence().toList()) {

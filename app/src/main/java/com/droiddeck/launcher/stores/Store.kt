@@ -19,6 +19,10 @@ enum class Store(val id: String, val label: String, val shortLabel: String) {
     /** The Library tab its games list under: Steam's are the Steam client's own tab. */
     val librarySource: String get() = if (this == STEAM) com.droiddeck.launcher.frontend.Library.SOURCE_STEAM else id
 
+    /** True when the game launches its own executable (or a wrapper forwarding %*) so user launch options reach it. */
+    val supportsLaunchOptions: Boolean
+        get() = this != STEAM && this != UBISOFT && this != ROCKSTAR && this != BATTLENET
+
     companion object {
         fun byId(id: String?): Store? = entries.firstOrNull { it.id == id }
 

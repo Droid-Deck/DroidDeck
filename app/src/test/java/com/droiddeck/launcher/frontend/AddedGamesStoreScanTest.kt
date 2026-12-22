@@ -134,16 +134,50 @@ class AddedGamesStoreScanTest {
         assertTrue(listing.contains("\"store\":\"${Store.EPIC.id}\""))
     }
 
-    @Test fun anEaGamesSavedLaunchOptionsReachTheListingAndOtherStoresIgnoreThem() {
+    @Test fun directLaunchStoreGamesKeepSavedLaunchOptionsAndLauncherBackedStoresIgnoreThem() {
         val ea = install(Store.EA, "Origin.OFR.1", "Burnout Paradise", "bin/Game.exe", launcher = true)
         val gog = install(Store.GOG, "42", "Plain Gog", "Game.exe")
+        val epic = install(Store.EPIC, "epic-1", "Epic Game", "Game.exe", launcher = true)
+        val rockstar = install(Store.ROCKSTAR, "r-1", "Rockstar Game", "Game.exe", launcher = true)
         AddedGames.scan(app)
         AddedGameEdits.setLaunchOptions(app, ea.path, "-dx11")
-        AddedGameEdits.setLaunchOptions(app, gog.path, "-ignored")
+        AddedGameEdits.setLaunchOptions(app, gog.path, "-nointro")
+        AddedGameEdits.setLaunchOptions(app, epic.path, "-windowed")
+        AddedGameEdits.setLaunchOptions(app, rockstar.path, "-ignored")
         val games = AddedGames.scan(app)
         assertEquals("-dx11", games.single { it.folder.absolutePath == ea.absolutePath }.launchOptions)
-        assertEquals("", games.single { it.folder.absolutePath == gog.absolutePath }.launchOptions)
-        assertTrue(AddedGames.writeListing(app, games).readText().contains("\"launch\":\"-dx11\""))
+        assertEquals("-nointro", games.single { it.folder.absolutePath == gog.absolutePath }.launchOptions)
+        assertEquals("-windowed", games.single { it.folder.absolutePath == epic.absolutePath }.launchOptions)
+        assertEquals("", games.single { it.folder.absolutePath == rockstar.absolutePath }.launchOptions)
+        val listing = AddedGames.writeListing(app, games).readText()
+        assertTrue(listing.contains("\"launch\":\"-dx11\""))
+        assertTrue(listing.contains("\"launch\":\"-nointro\""))
+        assertTrue(listing.contains("\"launch\":\"-windowed\""))
+    }
+
+    @Test fun savingLaunchOptionsRefreshesAnOutdatedStoreWrapperKeepingArgsAndEnv() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val amazon = File(StoreInstallRoot.storeDir(StoreInstallRoot.installRoot(app), Store.AMAZON), "Amazon Game")
+        File(amazon, "Game.exe").apply { parentFile!!.mkdirs(); writeText("game") }
+        val sidecar = StoreGameSidecar(
+            Store.AMAZON, "amzn-1", "Amazon Game", "Game.exe",
+            launcher = StoreLaunch.LAUNCHER, args = listOf("-existing"), env = mapOf("FUEL_TOKEN" to "abc"),
+        )
+        sidecar.write(amazon)
+        val launcher = File(amazon, StoreLaunch.LAUNCHER)
+        launcher.writeText("@echo off\r\nsetlocal\r\ncd /d \"%~dp0\"\r\nset \"FUEL_TOKEN=abc\"\r\n\"%~dp0Game.exe\" -existing\r\n")
+
+        AddedGameEdits.setLaunchOptions(app, amazon.path, "-windowed")
+
+        val refreshed = launcher.readText()
+        assertTrue(refreshed.contains("set \"FUEL_TOKEN=abc\"\r\n"))
+        assertTrue(refreshed.contains("\"%~dp0Game.exe\" -existing %*\r\n"))
+        assertEquals(listOf("-existing"), StoreGameSidecar.read(amazon)!!.args)
+        assertEquals(mapOf("FUEL_TOKEN" to "abc"), StoreGameSidecar.read(amazon)!!.env)
+
+        val plainGog = install(Store.GOG, "plain-gog", "Plain GOG", "Game.exe")
+        AddedGameEdits.setLaunchOptions(app, plainGog.path, "-nointro")
+        assertFalse(File(plainGog, StoreLaunch.LAUNCHER).exists())
     }
 
     @Test fun anEaGameWithoutSavedLaunchOptionsHasNone() {

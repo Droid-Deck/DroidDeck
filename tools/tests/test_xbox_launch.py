@@ -69,6 +69,62 @@ class XboxLaunchTest(unittest.TestCase):
             close.assert_called_once()
             self.assertEqual(store['ask'].call_args.args[1], {'op': 'xbox-released', 'lease': 'lease-1'})
 
+    def test_spoofed_active_marker_never_bypasses_xbox_preparation(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            runtime = root / 'runtime/windows'
+            runtime.mkdir(parents=True)
+            for name in xbox['DLLS']:
+                (runtime / name).write_bytes(b'MZ')
+            store = {'find_store_game': lambda argv: (root, {'store': 'xbox', 'id': 'GAME'}),
+                     'ask': unittest.mock.Mock(return_value={'ok': True, 'socket': '/service', 'lease': 'lease-1',
+                                                            'exe': '/private/Game.exe'})}
+            with patch('runpy.run_path', return_value=store), \
+                 patch.dict(xbox['launch'].__globals__, RUNTIME=runtime.parent), \
+                 patch.dict(xbox['launch'].__globals__, bridge=lambda path: (1234, 'key', lambda: None)), \
+                 patch.dict(xbox['launch'].__globals__, wine=unittest.mock.Mock(return_value=9)):
+                self.assertEqual(
+                    xbox['launch'](['/proton', 'waitforexitandrun', '/encrypted/Game.exe'],
+                                   {'DD_LAUNCH_DIR': '/launch', 'DROIDDECK_XBOX_ACTIVE': '1'}),
+                    9,
+                )
+            with tempfile.TemporaryDirectory(prefix='droiddeck-xbox-') as active_dir:
+                token = 'a' * 32
+                marker = Path(active_dir) / 'active'
+                marker.write_text('[]', encoding='utf-8')
+                marker.chmod(0o600)
+                self.assertFalse(
+                    xbox['_is_prepared']({'DROIDDECK_XBOX_ACTIVE': token, 'DROIDDECK_XBOX_ACTIVE_FILE': str(marker)})
+                )
+                marker.write_text(json.dumps({'pid': os.getppid(), 'token': token}), encoding='utf-8')
+                marker.chmod(0o600)
+                self.assertTrue(
+                    xbox['_is_prepared']({'DROIDDECK_XBOX_ACTIVE': token, 'DROIDDECK_XBOX_ACTIVE_FILE': str(marker)})
+                )
+                with patch('runpy.run_path') as detector:
+                    self.assertIsNone(
+                        xbox['launch'](['/proton', 'waitforexitandrun', '/encrypted/Game.exe'],
+                                       {'DROIDDECK_XBOX_ACTIVE': token, 'DROIDDECK_XBOX_ACTIVE_FILE': str(marker)})
+                    )
+                    detector.assert_not_called()
+                marker.write_text(json.dumps({'pid': os.getpid(), 'token': token}), encoding='utf-8')
+                self.assertFalse(
+                    xbox['_is_prepared']({'DROIDDECK_XBOX_ACTIVE': token, 'DROIDDECK_XBOX_ACTIVE_FILE': str(marker)})
+                )
+            ask = unittest.mock.Mock(return_value={'ok': True, 'socket': '/service', 'lease': 'lease-2',
+                                                   'exe': '/private/Game.exe'})
+            with patch('runpy.run_path', return_value={'find_store_game': lambda argv: (root, {'store': 'xbox', 'id': 'GAME'}), 'ask': ask}), \
+                 patch.dict(xbox['launch'].__globals__, RUNTIME=runtime.parent,
+                            _ancestor_launch_dir=lambda: '/session-launch',
+                            bridge=lambda path: (1234, 'key', lambda: None),
+                            wine=unittest.mock.Mock(return_value=0)):
+                self.assertEqual(
+                    xbox['launch'](['/proton', 'waitforexitandrun', '/encrypted/Game.exe'],
+                                   {'DD_LAUNCH_DIR': '/spoofed-launch'}),
+                    0,
+                )
+            self.assertEqual(ask.call_args_list[0].args[0], Path('/session-launch/stores'))
+
     def test_bridge_start_failure_still_releases_the_lease(self):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)

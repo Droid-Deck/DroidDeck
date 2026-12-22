@@ -29,13 +29,20 @@ object StoreLaunch {
     /** A sleeping stand-in that the launch hook installs; older EA SDKs require a running Origin process. */
     const val EA_ORIGIN = "C:\\Program Files (x86)\\Origin\\Origin.exe"
 
-    fun writeLauncher(folder: File, sidecar: StoreGameSidecar): StoreGameSidecar {
+    fun writeLauncher(folder: File, sidecar: StoreGameSidecar): StoreGameSidecar = synchronized(launcherLock) {
         val needs = sidecar.args.isNotEmpty() || sidecar.env.isNotEmpty() || sidecar.store == Store.EPIC || sidecar.store == Store.EA || sidecar.store == Store.UBISOFT || sidecar.store == Store.ROCKSTAR
         val file = File(folder, LAUNCHER)
-        if (sidecar.store == Store.ROCKSTAR && java.nio.file.Files.isSymbolicLink(file.toPath())) return sidecar.copy(launcher = null)
-        if (!needs) { file.delete(); return sidecar.copy(launcher = null) }
-        file.writeText(launcherText(sidecar))
-        return sidecar.copy(launcher = LAUNCHER)
+        if (sidecar.store == Store.ROCKSTAR && java.nio.file.Files.isSymbolicLink(file.toPath())) return@synchronized sidecar.copy(launcher = null)
+        if (!needs) { file.delete(); return@synchronized sidecar.copy(launcher = null) }
+        val tmp = File.createTempFile("$LAUNCHER.", ".tmp", folder)
+        try {
+            tmp.writeText(launcherText(sidecar))
+            atomicMove(tmp, file)
+        } catch (e: Throwable) {
+            tmp.delete()
+            throw e
+        }
+        sidecar.copy(launcher = LAUNCHER)
     }
 
     fun launcherText(sidecar: StoreGameSidecar): String {
@@ -100,7 +107,7 @@ object StoreLaunch {
             lines += "$run %*"
             lines += "taskkill /f /im Origin.exe >nul 2>&1"
         } else {
-            lines += run
+            lines += "$run %*"
         }
         return lines.joinToString("\r\n") + "\r\n"
     }
@@ -131,6 +138,15 @@ object StoreLaunch {
     private const val CODE_VAR = "DD_X"
     private const val CLIENT_VAR = "DD_A"
     private const val PARENT_VAR = "DD_P"
+    internal val launcherLock = Any()
+
+    internal fun atomicMove(from: File, to: File) {
+        try {
+            java.nio.file.Files.move(from.toPath(), to.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+            java.nio.file.Files.move(from.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
 
     fun installedGame(context: Context, store: Store, id: String): Library.SteamGame? {
         val folder = StoreInstallRoot.gameFolders(context).firstOrNull { folder ->
@@ -154,11 +170,31 @@ object StoreLaunch {
 
     fun refreshLauncher(folder: File, sidecar: StoreGameSidecar) {
         if (sidecar.launcher != LAUNCHER) return
-        val file = File(folder, LAUNCHER)
-        val text = launcherText(sidecar)
-        if (runCatching { file.readText() }.getOrNull() != text) {
-            file.writeText(text)
-            Log.i(TAG, "launcher rewritten for ${sidecar.id}")
+        synchronized(launcherLock) {
+            val file = File(folder, LAUNCHER)
+            val text = launcherText(sidecar)
+            if (runCatching { file.readText() }.getOrNull() != text) {
+                val tmp = File.createTempFile("$LAUNCHER.", ".tmp", folder)
+                try {
+                    tmp.writeText(text)
+                    atomicMove(tmp, file)
+                } catch (e: Throwable) {
+                    tmp.delete()
+                    throw e
+                }
+                Log.i(TAG, "launcher rewritten for ${sidecar.id}")
+            }
+        }
+    }
+
+    fun refreshExistingLauncher(folder: File) {
+        synchronized(launcherLock) {
+            val file = File(folder, LAUNCHER)
+            if (!file.isFile || java.nio.file.Files.isSymbolicLink(file.toPath())) return
+            val sidecar = StoreGameSidecar.read(folder) ?: return
+            if (sidecar.isInstalled && sidecar.store.supportsLaunchOptions) {
+                runCatching { refreshLauncher(folder, sidecar) }
+            }
         }
     }
 
@@ -177,8 +213,11 @@ object StoreLaunch {
         val app = context.applicationContext
         val result = try {
             val folder = StoreInstallRoot.gameFolders(app).firstOrNull { f -> StoreGameSidecar.read(f)?.let { it.store == Store.EPIC && it.id == id } == true }
-            val sidecar = folder?.let { StoreGameSidecar.read(it) }
-            sidecar?.let { refreshLauncher(folder, it) }
+            val sidecar = folder?.let {
+                synchronized(launcherLock) {
+                    StoreGameSidecar.read(it)?.also { current -> runCatching { refreshLauncher(it, current) } }
+                }
+            }
             val options = sidecar?.epic
             if (folder == null) CodeResult(false, "not-installed")
             else if (options != null && !options.wantsCode) {
@@ -208,6 +247,16 @@ object StoreLaunch {
         val store = Store.byId(game.source)
         val id = game.storeId
         if (store == null || id == null) { onReady(); return }
+        if (store != Store.EPIC && store.supportsLaunchOptions) {
+            val folder = game.gameFiles
+            if (folder != null) {
+                Thread({
+                    refreshExistingLauncher(folder)
+                    StoresState.post(onReady)
+                }, "stores-launch-prep").start()
+                return
+            }
+        }
         prepare(context, store, id, onReady)
     }
 }
