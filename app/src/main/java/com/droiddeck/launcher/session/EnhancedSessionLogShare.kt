@@ -207,7 +207,7 @@ internal object EnhancedSessionLogShare {
             limits.maxFilesPerArchive < 1 || limits.maxBytesPerFile < 1 || limits.maxBytesTotal < 1) {
             return emptyList()
         }
-        val out = File(SessionLogShare.shareDir(context), "diagnostics-${System.currentTimeMillis()}-${java.util.UUID.randomUUID()}").apply { mkdirs() }
+        val out = File(SessionLogShare.exportDir(context), "diagnostics-${System.currentTimeMillis()}-${java.util.UUID.randomUUID()}").apply { mkdirs() }
         val stageLease = acquireDiagnosticStage(context, out.name)
         val stage = stageLease.directory
         return try {
@@ -260,7 +260,7 @@ internal object EnhancedSessionLogShare {
         context: Context,
         folder: File,
         onProgress: ((Float) -> Unit)? = null,
-        outputDirectory: File = File(SessionLogShare.shareDir(context), "session-${System.currentTimeMillis()}-${java.util.UUID.randomUUID()}"),
+        outputDirectory: File = File(SessionLogShare.exportDir(context), "session-${System.currentTimeMillis()}-${java.util.UUID.randomUUID()}"),
         limits: EnhancedShareLimits = EnhancedShareLimits(maxFilesPerArchive = 512),
     ): File? {
         if (!folder.isDirectory || Files.isSymbolicLink(folder.toPath()) ||
