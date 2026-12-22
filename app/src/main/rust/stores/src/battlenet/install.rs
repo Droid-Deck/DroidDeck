@@ -668,6 +668,7 @@ fn options(req: &Request, label: &str) -> FetchOptions {
         label: label.to_string(),
         stream: false,
         body_limit: None,
+        ..FetchOptions::default()
     }
 }
 
