@@ -60,6 +60,14 @@ class CarryTest(unittest.TestCase):
         self.assertEqual(text.count("if (StoresToGPR) { StoreResultGPR(Op, Res); }"), 3)
 
 
+def cache_version(expression):
+    total = 0
+    for term in expression.split("|"):
+        value, _, shift = term.strip(" ()").partition("<<")
+        total |= int(value, 0) << int(shift or "0", 0)
+    return total
+
+
 class CachedCodeTest(unittest.TestCase):
     def test_code_cached_before_the_change_is_dropped(self):
         header, version = "FEXCore/Source/Interface/Core/DiskCache.h", r"^{}.* FormatVersion = (.+);$"
@@ -70,7 +78,9 @@ class CachedCodeTest(unittest.TestCase):
         earlier = [found for path in sorted(PATCHES.glob("*.patch")) if path.name < patch.name
                    for found in re.findall(version.format(re.escape("+")), path.read_text(), re.M)]
         self.assertEqual(earlier[-1], old)
-        self.assertNotEqual(new, old)
+        before, after_change = (cache_version(value) for value in (old, new))
+        self.assertGreater(after_change, before)
+        self.assertLessEqual(after_change, 0xFFFF)
 
 
 if __name__ == "__main__":
