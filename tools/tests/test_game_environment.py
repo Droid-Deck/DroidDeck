@@ -1231,6 +1231,22 @@ class LaunchSettingsRecordTest(unittest.TestCase):
         self.assertNotIn("s3cr3t", "\n".join(record))
         self.assertEqual(original, command)
 
+    def test_a_companion_packages_arguments_are_hidden(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            companions = home / ".config/droiddeck/companions.json"
+            companions.parent.mkdir(parents=True)
+            companions.write_text(json.dumps({"games": {"42": {"id": "overlay", "args": ["-link", "s3cr3t"]}}}))
+            probe = home / "proton"
+            probe.write_text("#!" + sys.executable + "\nimport sys\nprint(sys.argv[2:])\n")
+            probe.chmod(0o755)
+            env = dict(os.environ, HOME=tmp, STEAM_COMPAT_DATA_PATH=str(home / "compatdata/42"))
+            game = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "waitforexitandrun",
+                                   "/games/game.exe", "-dx11"], env=env, text=True, capture_output=True, check=True)
+        self.assertEqual("['/games/game.exe', '-dx11', '-link', 's3cr3t']", game.stdout.strip())
+        self.assertIn("droiddeck-game-env: game 42 launch: /games/game.exe -dx11 <redacted> <redacted>\n", game.stderr)
+        self.assertNotIn("s3cr3t", game.stderr)
+
     def test_paths_and_ordinary_options_naming_no_credential_stay_visible(self):
         command = ["/proton", "waitforexitandrun", "/games/tokens/game.exe", "-passes", "2", "-skipintro",
                    "-width=1280", "-user", "player"]
