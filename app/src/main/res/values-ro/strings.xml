@@ -892,6 +892,10 @@
     <string name="setup_gpu_untested">GPU netestat</string>
     <string name="setup_gpu_unsupported">GPU neacceptat</string>
     <string name="setup_gpu_bridged">GPU prin puntea Mali</string>
+    <string name="setup_gpu_venus">GPU prin Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s prin virtualizarea Vulkan Venus</string>
+    <string name="setup_gpu_open_driver">GPU prin driver deschis</string>
+    <string name="setup_gpu_open_driver_detail">%s prin driverul GPU deschis selectat</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">Nu este disponibil un backend grafic compatibil pentru %1$s. Steam poate afișa un ecran negru.</string>
@@ -4109,6 +4113,8 @@
     <string name="session_end_steam_try_x64">Poți încerca Setări Steam → Client Steam → x86-64 (experimental). Necesită o descărcare suplimentară și poate rula mai lent.</string>
     <string name="session_end_fex_kernel">Programele x86 și clientul Steam x86-64 rulează prin FEX, care nu poate rula pe nucleul Linux al acestui dispozitiv (%1$s), deoarece nucleul nu expune registrele de identificare ale procesorului (cpuid).</string>
     <string name="session_end_vulkan_device">Driverul grafic Linux nu a găsit un dispozitiv Vulkan utilizabil. Verifică dacă driverul GPU Linux selectat acceptă acest GPU.</string>
+    <string name="session_end_gpu_device_lost">Driverul grafic nu mai răspunde (VK_ERROR_DEVICE_LOST). Încercați să dezactivați prezentarea fără copiere sau să limitați rata cadrelor.</string>
+    <string name="session_end_gpu_device_lost_venus">Driverul grafic nu mai răspunde (VK_ERROR_DEVICE_LOST). Încercați să activați Mali (Venus) în configurare, să dezactivați prezentarea fără copiere sau să limitați rata cadrelor.</string>
     <string name="session_end_gpu_unsupported">Această sesiune nu poate porni deoarece acest GPU nu are un driver Vulkan Linux compatibil în configurația actuală. Driverele Adreno Turnip nu pot activa suportul pentru GPU-uri MediaTek/Mali.</string>
     <string name="session_end_inet_blocked">Android blochează accesul la rețea al DroidDeck, ceea ce oprește și conexiunile locale interne ale Steam. Permite accesul la rețea sau date mobile pentru DroidDeck în Informații despre aplicație, apoi încearcă din nou.</string>
     <string name="setup_group_memory">Memorie</string>

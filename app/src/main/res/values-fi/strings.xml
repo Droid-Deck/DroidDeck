@@ -889,6 +889,10 @@
     <string name="setup_gpu_untested">Testaamaton GPU</string>
     <string name="setup_gpu_unsupported">GPU ei ole tuettu</string>
     <string name="setup_gpu_bridged">GPU Mali-sillan kautta</string>
+    <string name="setup_gpu_venus">GPU Malin kautta (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s Venus-Vulkan-virtualisoinnin kautta</string>
+    <string name="setup_gpu_open_driver">GPU avoimen ajurin kautta</string>
+    <string name="setup_gpu_open_driver_detail">%s valitun avoimen GPU-ajurin kautta</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">GPU:lle %1$s ei ole saatavilla yhteensopivaa grafiikkataustajärjestelmää. Steam saattaa näyttää mustan ruudun.</string>
@@ -4069,6 +4073,8 @@
     <string name="session_end_steam_try_x64">Voit kokeilla Steam-asetukset → Steam-asiakasohjelma → x86-64 (kokeellinen). Se vaatii lisälatauksen ja voi toimia hitaammin.</string>
     <string name="session_end_fex_kernel">x86-ohjelmat ja x86-64-Steam-asiakasohjelma toimivat FEXin kautta, mutta FEX ei toimi tämän laitteen Linux-ytimellä (%1$s), koska ydin ei tarjoa CPU:n tunnisterekistereitä (cpuid).</string>
     <string name="session_end_vulkan_device">Linux-grafiikka-ajuri ei löytänyt käyttökelpoista Vulkan-laitetta. Tarkista, että valittu Linux-GPU-ajuri tukee tätä GPU:ta.</string>
+    <string name="session_end_gpu_device_lost">Näytönohjaimen ajuri lakkasi vastaamasta (VK_ERROR_DEVICE_LOST). Kokeile poistaa kopioimaton esitys käytöstä tai rajoittaa kuvataajuutta.</string>
+    <string name="session_end_gpu_device_lost_venus">Näytönohjaimen ajuri lakkasi vastaamasta (VK_ERROR_DEVICE_LOST). Kokeile ottaa Mali (Venus) käyttöön asetuksissa, poistaa kopioimaton esitys käytöstä tai rajoittaa kuvataajuutta.</string>
     <string name="session_end_gpu_unsupported">Tätä istuntoa ei voi käynnistää, koska tälle GPU:lle ei ole yhteensopivaa Linux Vulkan -ajuria nykyisissä asetuksissa. Adreno Turnip -ajurit eivät voi tuoda tukea MediaTek/Mali-GPU:ille.</string>
     <string name="session_end_inet_blocked">Android estää DroidDeckin verkkoyhteyden, mikä estää myös Steamin sisäiset paikalliset yhteydet. Salli DroidDeckille verkko- tai mobiilidatayhteys kohdassa Sovelluksen tiedot ja yritä uudelleen.</string>
     <string name="setup_group_memory">Muisti</string>

@@ -899,6 +899,10 @@
     <string name="setup_gpu_untested">GPU não testada</string>
     <string name="setup_gpu_unsupported">GPU sem suporte</string>
     <string name="setup_gpu_bridged">GPU via ponte Mali</string>
+    <string name="setup_gpu_venus">GPU via Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s via virtualização Vulkan Venus</string>
+    <string name="setup_gpu_open_driver">GPU via driver aberto</string>
+    <string name="setup_gpu_open_driver_detail">%s via driver de GPU aberto selecionado</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">Nenhum backend gráfico compatível está disponível para %1$s. O Steam pode exibir uma tela preta.</string>
@@ -4132,6 +4136,8 @@
     <string name="session_end_steam_try_x64">Você pode tentar Configurações da Steam → Cliente Steam → x86-64 (experimental). Requer um download adicional e pode rodar mais devagar.</string>
     <string name="session_end_fex_kernel">Os programas x86 e o cliente Steam x86-64 são executados pelo FEX, que não pode iniciar porque o kernel Linux deste dispositivo (%1$s) não expõe os registradores de identificação da CPU (falta cpuid).</string>
     <string name="session_end_vulkan_device">O driver gráfico do Linux não encontrou um dispositivo Vulkan utilizável. Verifique se o driver de GPU Linux selecionado é compatível com esta GPU.</string>
+    <string name="session_end_gpu_device_lost">O driver gráfico parou de responder (VK_ERROR_DEVICE_LOST). Tente desativar a apresentação sem cópia ou limitar a taxa de quadros.</string>
+    <string name="session_end_gpu_device_lost_venus">O driver gráfico parou de responder (VK_ERROR_DEVICE_LOST). Tente ativar Mali (Venus) na configuração, desativar a apresentação sem cópia ou limitar a taxa de quadros.</string>
     <string name="session_end_gpu_unsupported">Esta sessão não pode começar porque esta GPU não tem um driver Vulkan para Linux compatível na configuração atual. Os drivers Adreno Turnip não conseguem habilitar suporte a GPUs MediaTek/Mali.</string>
     <string name="session_end_inet_blocked">O Android está bloqueando o acesso à rede do DroidDeck, o que também impede as conexões locais internas do Steam. Permita o acesso à rede ou aos dados móveis para o DroidDeck em Informações do app e tente novamente.</string>
     <string name="setup_group_memory">Memória</string>

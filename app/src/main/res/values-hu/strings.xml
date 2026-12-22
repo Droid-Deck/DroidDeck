@@ -889,6 +889,10 @@
     <string name="setup_gpu_untested">Nem tesztelt GPU</string>
     <string name="setup_gpu_unsupported">A GPU nem támogatott</string>
     <string name="setup_gpu_bridged">GPU Mali-hídon keresztül</string>
+    <string name="setup_gpu_venus">GPU Mali (Venus) útján</string>
+    <string name="setup_gpu_venus_detail">%s a Venus Vulkan-virtualizáción keresztül</string>
+    <string name="setup_gpu_open_driver">GPU nyílt illesztőprogrammal</string>
+    <string name="setup_gpu_open_driver_detail">%s a kiválasztott nyílt GPU-illesztőprogrammal</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">Nincs kompatibilis grafikus háttérrendszer ehhez: %1$s. A Steam fekete képernyőt jeleníthet meg.</string>
@@ -4067,6 +4071,8 @@
     <string name="session_end_steam_try_x64">Kipróbálhatja a Steam-beállítások → Steam-kliens → x86-64 (kísérleti) lehetőséget. További letöltést igényel, és lassabban futhat.</string>
     <string name="session_end_fex_kernel">Az x86-os programok és az x86-64-es Steam-kliens a FEX-en keresztül futnak, amely nem indítható el, mert az eszköz Linux-kernelje (%1$s) nem teszi elérhetővé a CPU-azonosító regisztereket (hiányzik a cpuid).</string>
     <string name="session_end_vulkan_device">A Linux grafikus illesztőprogram nem talált használható Vulkan-eszközt. Ellenőrizze, hogy a kiválasztott Linux GPU-illesztőprogram támogatja-e ezt a GPU-t.</string>
+    <string name="session_end_gpu_device_lost">A grafikus illesztőprogram nem válaszol (VK_ERROR_DEVICE_LOST). Próbáld kikapcsolni a másolásmentes megjelenítést, vagy korlátozd a képkockasebességet.</string>
+    <string name="session_end_gpu_device_lost_venus">A grafikus illesztőprogram nem válaszol (VK_ERROR_DEVICE_LOST). Próbáld bekapcsolni a Mali (Venus) lehetőséget a beállításban, kikapcsolni a másolásmentes megjelenítést, vagy korlátozni a képkockasebességet.</string>
     <string name="session_end_gpu_unsupported">Ez a munkamenet nem indulhat el, mert ehhez a GPU-hoz nincs kompatibilis Linux Vulkan-illesztőprogram a jelenlegi beállításban. Az Adreno Turnip illesztőprogramok nem tudják engedélyezni a MediaTek/Mali GPU-k támogatását.</string>
     <string name="session_end_inet_blocked">Az Android blokkolja a DroidDeck hálózati hozzáférését, ami a Steam belső helyi kapcsolatait is megakadályozza. Engedélyezze a DroidDeck hálózati vagy mobiladat-hozzáférését az Alkalmazásinformáció menüben, majd próbálja újra.</string>
     <string name="setup_group_memory">Memória</string>

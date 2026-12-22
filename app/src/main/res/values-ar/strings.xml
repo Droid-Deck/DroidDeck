@@ -901,6 +901,10 @@
     <string name="setup_gpu_untested">GPU غير مُختبَر</string>
     <string name="setup_gpu_unsupported">GPU غير مدعوم</string>
     <string name="setup_gpu_bridged">GPU عبر جسر Mali</string>
+    <string name="setup_gpu_venus">معالج الرسوميات عبر Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s عبر محاكاة Vulkan من Venus</string>
+    <string name="setup_gpu_open_driver">معالج الرسوميات عبر برنامج تشغيل مفتوح</string>
+    <string name="setup_gpu_open_driver_detail">%s عبر برنامج تشغيل الرسوميات المفتوح المحدد</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">لا تتوفر واجهة رسومات متوافقة مع %1$s. قد يعرض Steam شاشة سوداء.</string>
@@ -4229,6 +4233,8 @@
     <string name="session_end_steam_try_x64">يمكنك تجربة إعدادات Steam → عميل Steam → x86-64 (تجريبي). يتطلب تنزيلًا إضافيًا وقد يعمل بشكل أبطأ.</string>
     <string name="session_end_fex_kernel">تعمل برامج x86 وعميل Steam بإصدار x86-64 عبر FEX، الذي لا يمكنه العمل على نواة Linux في هذا الجهاز (%1$s).</string>
     <string name="session_end_vulkan_device">تعذّر على برنامج تشغيل رسومات Linux العثور على جهاز Vulkan صالح للاستخدام. تحقّق من أن برنامج تشغيل GPU المحدد لـ Linux يدعم هذا الـ GPU.</string>
+    <string name="session_end_gpu_device_lost">توقف برنامج تشغيل الرسوميات عن الاستجابة (VK_ERROR_DEVICE_LOST). جرّب إيقاف العرض بدون نسخ أو تحديد معدل الإطارات.</string>
+    <string name="session_end_gpu_device_lost_venus">توقف برنامج تشغيل الرسوميات عن الاستجابة (VK_ERROR_DEVICE_LOST). جرّب تفعيل Mali (Venus) في الإعداد، أو إيقاف العرض بدون نسخ، أو تحديد معدل الإطارات.</string>
     <string name="session_end_gpu_unsupported">لا يمكن بدء هذه الجلسة لأن هذا الـ GPU ليس له برنامج تشغيل Vulkan متوافق لـ Linux في الإعداد الحالي. لا يمكن لبرامج تشغيل Adreno Turnip تفعيل دعم وحدات MediaTek/Mali GPU.</string>
     <string name="session_end_inet_blocked">يحظر Android وصول DroidDeck إلى الشبكة، مما يوقف أيضًا اتصالات Steam المحلية الداخلية. اسمح لتطبيق DroidDeck بالوصول إلى الشبكة أو بيانات الجوّال في معلومات التطبيق، ثم حاول مرة أخرى.</string>
     <string name="setup_group_memory">الذاكرة</string>

@@ -892,6 +892,10 @@
     <string name="setup_gpu_untested">GPU non testé</string>
     <string name="setup_gpu_unsupported">GPU non pris en charge</string>
     <string name="setup_gpu_bridged">GPU via le pont Mali</string>
+    <string name="setup_gpu_venus">GPU via Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s via la virtualisation Vulkan Venus</string>
+    <string name="setup_gpu_open_driver">GPU via un pilote libre</string>
+    <string name="setup_gpu_open_driver_detail">%s via le pilote GPU libre sélectionné</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s : %2$s</string>
     <string name="setup_gpu_unsupported_detail">Aucun moteur graphique compatible n’est disponible ; %1$s peut afficher un écran noir.</string>
@@ -4107,6 +4111,8 @@
     <string name="session_end_steam_sigill">Steam s\'est arrêté sur une instruction illégale (SIGILL). Il peut s\'agir d\'un problème de compatibilité des instructions CPU ou d\'un plantage du client. Partagez les journaux avec les détails de votre appareil.</string>
     <string name="session_end_steam_try_x64">Vous pouvez essayer Paramètres Steam → Client Steam → x86-64 (expérimental). Cela nécessite un téléchargement supplémentaire et peut être plus lent.</string>
     <string name="session_end_vulkan_device">Le pilote graphique Linux n\'a trouvé aucun périphérique Vulkan utilisable. Vérifiez que le pilote GPU Linux sélectionné prend en charge ce GPU.</string>
+    <string name="session_end_gpu_device_lost">Le pilote graphique ne répond plus (VK_ERROR_DEVICE_LOST). Essayez de désactiver l’affichage sans copie ou de limiter la fréquence d’images.</string>
+    <string name="session_end_gpu_device_lost_venus">Le pilote graphique ne répond plus (VK_ERROR_DEVICE_LOST). Essayez d’activer Mali (Venus) dans la configuration, de désactiver l’affichage sans copie ou de limiter la fréquence d’images.</string>
     <string name="session_end_gpu_unsupported">Cette session ne peut pas démarrer, car ce GPU n\'a aucun pilote Vulkan Linux compatible dans la configuration actuelle. Les pilotes Adreno Turnip ne peuvent pas prendre en charge les GPU MediaTek/Mali.</string>
     <string name="session_end_inet_blocked">Android bloque l\'accès réseau de DroidDeck, ce qui empêche aussi les connexions locales internes de Steam. Autorisez l\'accès au réseau ou aux données mobiles pour DroidDeck dans Infos sur l\'appli, puis réessayez.</string>
     <string name="setup_group_memory">Mémoire</string>

@@ -886,6 +886,10 @@
     <string name="setup_gpu_untested">GPU chưa được kiểm thử</string>
     <string name="setup_gpu_unsupported">GPU không được hỗ trợ</string>
     <string name="setup_gpu_bridged">GPU qua cầu nối Mali</string>
+    <string name="setup_gpu_venus">GPU qua Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s qua ảo hóa Vulkan Venus</string>
+    <string name="setup_gpu_open_driver">GPU qua trình điều khiển mở</string>
+    <string name="setup_gpu_open_driver_detail">%s qua trình điều khiển GPU mở đã chọn</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">Không có backend đồ họa tương thích cho %1$s. Steam có thể hiển thị màn hình đen.</string>
@@ -4038,6 +4042,8 @@
     <string name="session_end_steam_try_x64">Bạn có thể thử Thiết lập Steam → Client Steam → x86-64 (thử nghiệm). Cần tải thêm và có thể chạy chậm hơn.</string>
     <string name="session_end_fex_kernel">Các chương trình x86 và ứng dụng Steam x86-64 chạy qua FEX, nhưng FEX không thể chạy trên nhân Linux của thiết bị này (%1$s).</string>
     <string name="session_end_vulkan_device">Driver đồ họa Linux không tìm thấy thiết bị Vulkan dùng được. Hãy kiểm tra driver GPU Linux đã chọn có hỗ trợ GPU này không.</string>
+    <string name="session_end_gpu_device_lost">Trình điều khiển đồ họa đã ngừng phản hồi (VK_ERROR_DEVICE_LOST). Hãy thử tắt hiển thị không sao chép hoặc giới hạn tốc độ khung hình.</string>
+    <string name="session_end_gpu_device_lost_venus">Trình điều khiển đồ họa đã ngừng phản hồi (VK_ERROR_DEVICE_LOST). Hãy thử bật Mali (Venus) trong phần Thiết lập, tắt hiển thị không sao chép hoặc giới hạn tốc độ khung hình.</string>
     <string name="session_end_gpu_unsupported">Không thể bắt đầu phiên vì GPU này không có driver Vulkan Linux tương thích trong thiết lập hiện tại. Driver Adreno Turnip không thể bật hỗ trợ cho GPU MediaTek/Mali.</string>
     <string name="session_end_inet_blocked">Android đang chặn quyền truy cập mạng của DroidDeck, điều này cũng ngăn các kết nối nội bộ của Steam. Hãy cho phép DroidDeck truy cập mạng hoặc dữ liệu di động trong Thông tin ứng dụng rồi thử lại.</string>
     <string name="setup_group_memory">Bộ nhớ</string>

@@ -895,6 +895,10 @@
     <string name="setup_gpu_untested">GPU не перевірено</string>
     <string name="setup_gpu_unsupported">GPU не підтримується</string>
     <string name="setup_gpu_bridged">GPU через міст Mali</string>
+    <string name="setup_gpu_venus">GPU через Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s через віртуалізацію Vulkan Venus</string>
+    <string name="setup_gpu_open_driver">GPU через відкритий драйвер</string>
+    <string name="setup_gpu_open_driver_detail">%s через вибраний відкритий драйвер GPU</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">Для %1$s немає сумісного графічного бекенда. Steam може показувати чорний екран.</string>
@@ -4148,6 +4152,8 @@
     <string name="session_end_steam_try_x64">Можна спробувати «Налаштування Steam → Клієнт Steam → x86-64 (експериментально)». Потрібне додаткове завантаження, і робота може бути повільнішою.</string>
     <string name="session_end_fex_kernel">Програми x86 і клієнт Steam x86-64 працюють через FEX, який не може запуститися, оскільки ядро Linux цього пристрою (%1$s) не надає регістри ідентифікації CPU (відсутній cpuid).</string>
     <string name="session_end_vulkan_device">Графічний драйвер Linux не знайшов придатного пристрою Vulkan. Перевірте, чи вибраний драйвер GPU для Linux підтримує цей GPU.</string>
+    <string name="session_end_gpu_device_lost">Графічний драйвер перестав відповідати (VK_ERROR_DEVICE_LOST). Спробуйте вимкнути показ без копіювання або обмежити частоту кадрів.</string>
+    <string name="session_end_gpu_device_lost_venus">Графічний драйвер перестав відповідати (VK_ERROR_DEVICE_LOST). Спробуйте ввімкнути Mali (Venus) у налаштуванні, вимкнути показ без копіювання або обмежити частоту кадрів.</string>
     <string name="session_end_gpu_unsupported">Сеанс не може запуститися: для цього GPU в поточній конфігурації немає сумісного драйвера Vulkan для Linux. Драйвери Adreno Turnip не можуть увімкнути підтримку GPU MediaTek/Mali.</string>
     <string name="session_end_inet_blocked">Android блокує доступ DroidDeck до мережі, через що також зупиняються внутрішні локальні зʼєднання Steam. Дозвольте доступ до мережі або мобільних даних для DroidDeck у розділі «Про додаток» і спробуйте ще раз.</string>
     <string name="setup_group_memory">Пам\'ять</string>

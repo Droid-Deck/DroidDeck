@@ -886,6 +886,10 @@
     <string name="setup_gpu_untested">GPU belum diuji</string>
     <string name="setup_gpu_unsupported">GPU tidak disokong</string>
     <string name="setup_gpu_bridged">GPU melalui jambatan Mali</string>
+    <string name="setup_gpu_venus">GPU melalui Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s melalui pemayaan Vulkan Venus</string>
+    <string name="setup_gpu_open_driver">GPU melalui pemacu terbuka</string>
+    <string name="setup_gpu_open_driver_detail">%s melalui pemacu GPU terbuka yang dipilih</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">Tiada backend grafik yang serasi tersedia untuk %1$s. Steam mungkin memaparkan skrin hitam.</string>
@@ -4037,6 +4041,8 @@
     <string name="session_end_steam_try_x64">Anda boleh cuba Tetapan Steam → Klien Steam → x86-64 (eksperimen). Ia memerlukan muat turun tambahan dan mungkin berjalan lebih perlahan.</string>
     <string name="session_end_fex_kernel">Program x86 dan klien Steam x86-64 berjalan melalui FEX, yang tidak dapat dijalankan kerana kernel Linux peranti ini (%1$s) tidak mendedahkan daftar ID CPU (cpuid tiada).</string>
     <string name="session_end_vulkan_device">Pemacu grafik Linux tidak menemui peranti Vulkan yang boleh digunakan. Pastikan pemacu GPU Linux yang dipilih menyokong GPU ini.</string>
+    <string name="session_end_gpu_device_lost">Pemacu grafik berhenti memberi respons (VK_ERROR_DEVICE_LOST). Cuba matikan paparan tanpa salinan atau hadkan kadar bingkai.</string>
+    <string name="session_end_gpu_device_lost_venus">Pemacu grafik berhenti memberi respons (VK_ERROR_DEVICE_LOST). Cuba dayakan Mali (Venus) dalam Persediaan, matikan paparan tanpa salinan atau hadkan kadar bingkai.</string>
     <string name="session_end_gpu_unsupported">Sesi ini tidak dapat bermula kerana GPU ini tiada pemacu Vulkan Linux yang serasi dalam persediaan semasa. Pemacu Adreno Turnip tidak dapat mendayakan sokongan untuk GPU MediaTek/Mali.</string>
     <string name="session_end_inet_blocked">Android menyekat akses rangkaian DroidDeck, yang turut menghentikan sambungan setempat dalaman Steam. Benarkan akses rangkaian atau data mudah alih untuk DroidDeck dalam Maklumat apl, kemudian cuba lagi.</string>
     <string name="setup_group_memory">Memori</string>
