@@ -41,12 +41,13 @@ these cannot be installed, the Agent tab shows which.
 Player controls and observations work over authorized ADB on any build: `state`, `start`, `stop`,
 `resume`, `wait`, `launch`, `quit`, `focus`, `input`, `android`, `app`, `ui`, `drawer`,
 `settings list|open|get`, `logs`, `screenshot`, `record`, `pacing`, `thermal`, `displays`, `devices`,
-`wake`, `glasses` (except `glasses raw`), and `access`.
+`wake`, ordinary `glasses` controls, and `access`.
 
 **Setup > Developer > droiddeckctl** is off by default in every build, including debug builds.
 It enables `run`, `guest`, `cdp`, all `env` operations, `override`, `prefs`, `settings set`, `steam`,
 `companion` ([companion packages](development/bottom-screen-companion-api.md#companion-packages)),
-and `glasses raw`. The
+`glasses raw`, `glasses set headTracking on` and `glasses set 3dof on`. Selecting host tracking
+can persistently disable built-in tracking on the glasses. The
 toggle switches directly without a confirmation dialog. The bridge refuses to change it through `ui`
 or preference writes. `prefs set` refuses to change the type a key is stored as; remove the key
 first. The existing preference key, `setting-agent-commands` test tag, JSON command names, and

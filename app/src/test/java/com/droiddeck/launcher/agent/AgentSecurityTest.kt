@@ -95,6 +95,16 @@ class AgentSecurityTest {
         assertEquals("/usr/bin/sh", shadowOf(allowed).nextStartedActivity.getStringExtra("program"))
     }
 
+    @Test fun selectingHostTrackingThroughTheBridgeRequiresCommandAccess() {
+        val provider = Robolectric.buildContentProvider(AgentBridgeProvider::class.java).create().get()
+        for (key in listOf("3dof", "headTracking")) {
+            for (value in listOf("1", "True", "ON")) {
+                val request = JSONObject().put("op", "set").put("key", key).put("value", value)
+                assertEquals("AGENT_COMMANDS_DISABLED", call(provider, "glasses", request).getJSONObject("error").getString("code"))
+            }
+        }
+    }
+
     @Test fun providerRefusesPrivilegedMethodsBeforePerformingThem() {
         val provider = Robolectric.buildContentProvider(AgentBridgeProvider::class.java).create().get()
         for (method in listOf("guest", "cdp", "override", "prefs", "env")) {

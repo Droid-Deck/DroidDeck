@@ -130,6 +130,8 @@ class AgentBridgeProvider : ContentProvider() {
                 val key = request.optString("key")
                 val value = request.optString("value")
                 fun on() = value == "1" || value.equals("true", true) || value.equals("on", true)
+                // Selecting host tracking can permanently turn off built-in tracking on the glasses.
+                if ((key == "3dof" || key == "headTracking") && on()) AgentAccess.requireCommands(context)
                 val number = value.toIntOrNull()
                 val numeric = setOf("refreshHz", "sbsHz", "brightness", "volume", "picture3d", "screenWidthDm", "screenDistanceDm", "vrFovDeg", "sbsSupport", "eyeHeightCm")
                 if (key in numeric && number == null) return error("INVALID_VALUE", "'$key' takes a number")

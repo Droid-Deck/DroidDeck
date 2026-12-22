@@ -647,6 +647,36 @@ class GlassesVitureControlsTest {
         })
     }
 
+    @Test fun failedHostChoiceRestoresTheLiveModeInsteadOfTheLastNotification() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        device.nativeDof = 1f
+        finishInitialization()
+        val context = RuntimeEnvironment.getApplication()
+        val prefs = context.getSharedPreferences("glasses", Context.MODE_PRIVATE)
+        device.nativeDof = 2f
+        device.beforeHandoff = { failSettingsCommit(context, prefs) }
+        Glasses.setHeadTracking(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0f, device.nativeDof)
+        assertNotNull(state.value.viture!!.error)
+        field("app").set(null, context)
+        reconnect("serial-a")
+        assertEquals(2f, device.nativeDof)
+    }
+
+    @Test fun choosingHostTrackingCannotOverwriteAnUnreadableModeOnAnIdentifiedPair() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        device.nativeDof = 2f
+        finishInitialization()
+        device.failDofRead = true
+        Glasses.setHeadTracking(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(device.controls.isEmpty())
+        assertEquals(2f, device.nativeDof)
+        assertNotNull(state.value.viture!!.error)
+        assertNull(field("vrNativeDof").get(null))
+    }
+
     @Test fun failedFinalCommitRestoresTheSavedHostPreferenceAfterNativeOff() {
         field("linkDevice").set(null, glasses("serial-a"))
         settings.value = settings.value.copy(headTracking = true)

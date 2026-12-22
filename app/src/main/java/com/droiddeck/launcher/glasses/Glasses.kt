@@ -683,7 +683,8 @@ object Glasses {
 
     private enum class DofAction { USER, HOST, SUSPEND, RESTORE }
 
-    private fun controlViture(command: Int, value: Float, extra: Int = 0, dofAction: DofAction = DofAction.USER): Boolean {
+    private fun controlViture(command: Int, value: Float, extra: Int = 0, dofAction: DofAction = DofAction.USER,
+        hostKey: String? = null): Boolean {
         val sdk = link as? VitureDeviceLink ?: return false
         val old = _state.value.viture ?: return false
         if (!value.isFinite()) return false
@@ -718,11 +719,11 @@ object Glasses {
                 return false
             }
         }
-        if (dofAction == DofAction.SUSPEND || dofAction == DofAction.RESTORE) {
+        if (dofAction == DofAction.SUSPEND || dofAction == DofAction.RESTORE || hostKey != null) {
             val mode = sdk.deviceValue(VitureSdk.VALUE_NATIVE_MODE)
             val dof = if (mode == 1f) sdk.deviceValue(VitureSdk.VALUE_NATIVE_DOF) else null
             val active = dof == 1f || dof == 2f
-            val suspendNative = dofAction == DofAction.SUSPEND
+            val suspendNative = dofAction != DofAction.RESTORE
             if (mode == 0f || (suspendNative && dof == 0f) || (!suspendNative && active)) {
                 val verified = old.copy(nativeMode = mode.toInt(), nativeDof = dof?.toInt(),
                     nativeModePending = false, busy = false, error = null)
@@ -731,7 +732,7 @@ object Glasses {
             }
             if (suspendNative && active) {
                 // Stopping the IMU may have changed the mode since the last notification.
-                val pending = NativeRestore(checkNotNull(dof).toInt(), linkGeneration, nativeRestoreKey())
+                val pending = NativeRestore(checkNotNull(dof).toInt(), linkGeneration, hostKey ?: nativeRestoreKey())
                 if (!saveNativeRestore(pending)) {
                     readAfterFailure()
                     vitureError(-10)
@@ -877,9 +878,14 @@ object Glasses {
         return rc
     }
 
-    private fun saveNativeRestore(pending: NativeRestore): Boolean =
-        pending.key != null && app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().remove("${pending.key}.replacing").putInt(pending.key, pending.dof).commit()
+    private fun saveNativeRestore(pending: NativeRestore): Boolean {
+        val key = pending.key ?: return false
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val previous = savedNativeRestore(key)
+        if (prefs.edit().remove("$key.replacing").putInt(key, pending.dof).commit()) return true
+        prefs.edit().apply { if (previous == 0) remove(key) else putInt(key, previous) }.apply()
+        return false
+    }
 
     private fun savedNativeRestore(key: String): Int {
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -1002,14 +1008,7 @@ object Glasses {
                 return
             }
         } else if (device?.nativeTracking == true && key != null) {
-            // A process exit between USB Off and the settings commit must leave a recoverable mode.
-            if (savedNativeRestore(key) !in 1..2 &&
-                !saveNativeRestore(NativeRestore(checkNotNull(device.nativeDof), linkGeneration, key))) {
-                app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(key).apply()
-                vitureError(-10)
-                return
-            }
-            if (!controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f, dofAction = DofAction.HOST)) return
+            if (!controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f, dofAction = DofAction.HOST, hostKey = key)) return
         }
         val saved = key?.let(::savedNativeRestore)
         if (key != null && saved != null && saved in 1..2) {
