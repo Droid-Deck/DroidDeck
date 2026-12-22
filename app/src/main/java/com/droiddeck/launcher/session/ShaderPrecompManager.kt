@@ -353,7 +353,7 @@ object ShaderPrecompManager {
         val ready = found.mapNotNull { (game, dir) ->
             val archives = findArchives(dir)
             if (archives.isEmpty()) return@mapNotNull null
-            val env = readEnv(File(dir, ENV_FILE)).ifEmpty { fallback }
+            val env = readEnv(File(dir, OWN_ENV_FILE)).ifEmpty { readEnv(File(dir, ENV_FILE)).ifEmpty { fallback } }
             if (!usesSingleFileCache(env)) {
                 val reason = if (env.isEmpty()) "no recorded launch settings" else "recorded launch does not use Mesa's single-file cache"
                 Log.i(TAG, "${game.name}: $reason; skipped")
