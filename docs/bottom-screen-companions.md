@@ -8,7 +8,7 @@ Some games need no mod at all. **Source Console** uses Portal 2's own console po
 
 ![Source Console on the Thor while Portal 2 saves](images/companion-source-console.png)
 
-The catalog also has **Stardew Dual Screen** (the day, hotbar, backpack, crops, friends and bundles; DroidDeck installs SMAPI and the mod), **Thor Pip-Boy** for Fallout 4 and **Skyrim Dual Screen** (hotkeys, items, spells, skills and quests). The last two need the game's script extender (F4SE or SKSE) and its Address Library in the game folder, which may not be redistributed. Their page on the Companions tab lists them under **Needs**, and **Get** installs each one from [Nexus Mods](nexus-mods.md) once you have added your Nexus Mods API key.
+The catalog also has **Stardew Dual Screen** (the day, hotbar, backpack, crops, friends and bundles; DroidDeck installs SMAPI and the mod), **Thor Pip-Boy** for Fallout 4 and **Skyrim Dual Screen** (hotkeys, items, spells, skills and quests). The last two need the game's script extender (F4SE or SKSE) and its Address Library in the game folder, which may not be redistributed. Their page on the Companions tab lists them under **Needs**, and **Get** installs each one from [Nexus Mods](nexus-mods.md) once you have signed in to Nexus Mods. **Install file** installs an archive you downloaded from the mod's page yourself, with no sign-in.
 
 ## Install one
 

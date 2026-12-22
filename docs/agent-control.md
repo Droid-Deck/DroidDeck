@@ -264,6 +264,9 @@ looks the label up in the settings index (`SettingsIndex`, the index the setting
 opens the Setup page that holds it and scrolls to it; a setting of the session drawer is looked for
 on each drawer page in turn, which needs a running session. `--here` only looks at what is on
 screen. The answer has the control's `kind`, `previous` value, new `value` and `changed`.
+A choice the app holds for an on-screen confirmation (Background behavior → Never) fails with
+`NOT_APPLIED` and the old value stays; answer the prompt with `ui click` (`suspend-never-confirm`
+or `suspend-never-cancel`).
 `settings list [words]` lists the index (title, path, place, section) and `settings open <label>`
 opens a page without changing anything. `settings get` reads a value; `settings set` needs
 Setup > Developer > droiddeckctl. Debugging tools' own switch stays device-only.
@@ -317,6 +320,9 @@ compositor has no layer of its own; `--layer <substring>` measures any other lay
 the present-to-present histogram and the share of intervals off the usual cadence. A game's own fps
 counter counts frames handed over, not frames shown, so it can read 60 while one frame in four
 stays on screen for two refreshes.
+
+For paired tests on a rooted lab device, [session efficiency](https://github.com/Droid-Deck/DroidDeck/blob/main/docs/session-efficiency.md) measures displayed
+frames, USB input energy and CPU time outside the game in one capture. Replay works without a device.
 
 `thermal` reports the battery temperature (`dumpsys battery`), the thermal status
 (`dumpsys thermalservice`, 0 NONE to 6 SHUTDOWN) and each CPU policy's `scaling_max_freq` against

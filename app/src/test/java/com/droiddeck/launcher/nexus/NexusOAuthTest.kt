@@ -3,6 +3,7 @@ package com.droiddeck.launcher.nexus
 import android.content.Context
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
+import com.droiddeck.launcher.BuildConfig
 import com.droiddeck.launcher.stores.CredentialCipher
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -71,6 +72,12 @@ class NexusOAuthTest {
         assertTrue(NexusOAuth.isCallback(callback("code=x&state=y")))
         assertFalse(NexusOAuth.isCallback(Uri.parse("nxm://skyrimspecialedition/mods/1/files/2?key=k&expires=1")))
         assertFalse(NexusOAuth.isCallback(Uri.parse("droiddeck://settings/nexus")))
+    }
+
+    @Test fun theBuildUsesTheClientAndRedirectNexusRegistered() {
+        assertEquals("droiddeck", BuildConfig.NEXUS_OAUTH_CLIENT)
+        assertEquals("nxm://oauth/callback", NexusOAuth.REDIRECT)
+        assertNull(NexusInstaller.parseLink(Uri.parse(NexusOAuth.REDIRECT + "?code=x&state=y")))
     }
 
     @Test fun theCallbackSignsIn() {

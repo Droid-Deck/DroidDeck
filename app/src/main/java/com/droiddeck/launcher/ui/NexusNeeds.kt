@@ -43,8 +43,8 @@ internal fun pickNeedFile(files: List<NexusMods.File>, pattern: String?): NexusM
 
 /**
  * The Nexus mods a companion package needs in each of its installed games. Shown in the package's page on the
- * Companions tab. With DroidDeck's own Nexus Mods access each installs with one press; without it, the user downloads
- * the file from the mod's page and DroidDeck installs that file, asking Nexus Mods nothing.
+ * Companions tab. With DroidDeck's own Nexus Mods access each installs with one press; either way the user can instead
+ * download the file from the mod's page and have DroidDeck install that file, asking Nexus Mods nothing.
  */
 @Composable
 internal fun CompanionNeedsGroup(manifest: CompanionManifest, names: Map<Long, String>) {
@@ -113,31 +113,41 @@ internal fun CompanionNeedsGroup(manifest: CompanionManifest, names: Map<Long, S
                 need.file != null -> stringResource(R.string.nexus_need_download_named, need.file)
                 else -> stringResource(R.string.nexus_need_download)
             }
+            val installFile: @Composable (Boolean) -> Unit = { primary ->
+                val chooseFile = {
+                    picking = "$id:$index"
+                    val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).path
+                    pick.launch(InAppFilePicker.buildIntent(context, listOf("zip", "7z", "rar"), context.getString(R.string.nexus_need_pick, need.name), downloads))
+                }
+                val enabled = NexusInstaller.busy == null && NexusInstaller.choosing == null
+                val tag = Modifier.testTag("companion-need-file-${need.modId}-$id")
+                if (primary) PrimaryButton(stringResource(R.string.nexus_need_install_file), enabled = enabled, compact = true, modifier = tag, onClick = chooseFile)
+                else SecondaryButton(stringResource(R.string.nexus_need_install_file), enabled = enabled, compact = true, modifier = tag, onClick = chooseFile)
+            }
             if (!online) SettingsRow(label, state) {
                 if (!have && dir != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SecondaryButton(stringResource(R.string.nexus_need_page), compact = true, modifier = Modifier.testTag("companion-need-page-${need.modId}-$id")) {
                         openUrl(context, "${NexusApi.SITE}/${need.domain}/mods/${need.modId}?tab=files")
                     }
-                    PrimaryButton(stringResource(R.string.nexus_need_install_file), enabled = NexusInstaller.busy == null && NexusInstaller.choosing == null,
-                        compact = true, modifier = Modifier.testTag("companion-need-file-${need.modId}-$id")) {
-                        picking = "$id:$index"
-                        val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).path
-                        pick.launch(InAppFilePicker.buildIntent(context, listOf("zip", "7z", "rar"), context.getString(R.string.nexus_need_pick, need.name), downloads))
-                    }
+                    installFile(true)
                 } else remove()
             } else SettingsRow(label, state) {
-                if (!have && dir != null) PrimaryButton(stringResource(R.string.nexus_need_get), enabled = NexusInstaller.busy == null && signedIn, compact = true,
-                    modifier = Modifier.testTag("companion-need-${need.modId}-$id")) {
-                    failed = null
-                    val target = NexusInstaller.Target(id, names[id] ?: need.name, dir, found[id]?.second)
-                    // The lookup runs inside the installer's job, so a second press cannot slip in before it starts.
-                    val accepted = NexusInstaller.install(context, target) {
-                        val game = NexusGames.byDomain(need.domain) ?: throw IllegalStateException(context.getString(R.string.nexus_offline, need.domain))
-                        val file = pickNeedFile(NexusMods.files(game.id, need.modId), need.file)
-                            ?: throw IllegalStateException(context.getString(R.string.nexus_file_gone))
-                        NexusInstaller.Request(game, need.modId, file.fileId)
+                // A file the user downloaded installs without signing in, so it stays on offer beside the one-press install.
+                if (!have && dir != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    installFile(false)
+                    PrimaryButton(stringResource(R.string.nexus_need_get), enabled = NexusInstaller.busy == null && signedIn, compact = true,
+                        modifier = Modifier.testTag("companion-need-${need.modId}-$id")) {
+                        failed = null
+                        val target = NexusInstaller.Target(id, names[id] ?: need.name, dir, found[id]?.second)
+                        // The lookup runs inside the installer's job, so a second press cannot slip in before it starts.
+                        val accepted = NexusInstaller.install(context, target) {
+                            val game = NexusGames.byDomain(need.domain) ?: throw IllegalStateException(context.getString(R.string.nexus_offline, need.domain))
+                            val file = pickNeedFile(NexusMods.files(game.id, need.modId), need.file)
+                                ?: throw IllegalStateException(context.getString(R.string.nexus_file_gone))
+                            NexusInstaller.Request(game, need.modId, file.fileId)
+                        }
+                        if (!accepted) failed = context.getString(R.string.nexus_busy)
                     }
-                    if (!accepted) failed = context.getString(R.string.nexus_busy)
                 } else remove()
             }
         }
