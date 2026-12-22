@@ -30,26 +30,25 @@ class AppImageManagerTest {
         val stat = ProcessBuilder("stat", "-Lc", "%s %y", "--", file.path).apply { environment()["TZ"] = "UTC0" }.start()
         val printed = stat.inputStream.bufferedReader().readText().trim()
         assertEquals(0, stat.waitFor())
-        assertEquals(printed, AppImageManager.guestState(file))
+        assertEquals(printed, AppImageManager.guestState(1234, java.time.Instant.parse("2026-03-04T05:06:07Z").epochSecond, 123456789))
     }
 
     @Test fun theImageStateDoesNotFollowTheLanguage() {
-        val file = File(dir, "image.AppImage").apply { writeBytes(ByteArray(1234)) }
-        Files.setLastModifiedTime(file.toPath(), java.nio.file.attribute.FileTime.from(java.time.Instant.parse("2026-03-04T05:06:07.123456789Z")))
         val default = java.util.Locale.getDefault()
         try {
             java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-EG"))
-            assertEquals("1234 2026-03-04 05:06:07.123456789 +0000", AppImageManager.guestState(file))
+            assertEquals("1234 2026-03-04 05:06:07.000456789 +0000", AppImageManager.guestState(1234, 1772600767, 456789))
         } finally {
             java.util.Locale.setDefault(default)
         }
     }
 
-    @Test fun theImageStateIsComparedToTheMicrosecond() {
+    @Test fun imageStatesAreComparedAsFarAsBothGo() {
         val guest = "1234 2026-03-04 05:06:07.123456789 +0000"
-        assertTrue(AppImageManager.sameState(guest, "1234 2026-03-04 05:06:07.123456000 +0000"))
-        assertTrue(!AppImageManager.sameState(guest, "1234 2026-03-04 05:06:07.123457000 +0000"))
-        assertTrue(!AppImageManager.sameState(guest, "1235 2026-03-04 05:06:07.123456000 +0000"))
+        assertTrue(AppImageManager.sameState(guest, guest))
+        assertTrue(!AppImageManager.sameState(guest, "1234 2026-03-04 05:06:07.123456000 +0000"))
+        assertTrue(AppImageManager.sameState(guest, AppImageManager.guestState(1234, 1772600767, null)))
+        assertTrue(!AppImageManager.sameState(guest, AppImageManager.guestState(1234, 1772600768, null)))
         assertTrue(!AppImageManager.sameState(null, null))
     }
 

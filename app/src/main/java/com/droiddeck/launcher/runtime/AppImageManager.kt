@@ -2,6 +2,7 @@ package com.droiddeck.launcher.runtime
 
 import android.content.Context
 import android.graphics.BitmapFactory
+import android.os.Build
 import android.os.StatFs
 import android.system.Os
 import android.util.Log
@@ -246,22 +247,28 @@ object AppImageManager {
         }
     }
 
-    /** What `TZ=UTC0 stat -Lc '%s %y'` prints for [file], as droiddeck-appimage-run records the image it unpacked. */
+    /**
+     * What `TZ=UTC0 stat -Lc '%s %y'` prints for [file], as droiddeck-appimage-run records the image it unpacked.
+     * From stat() itself: Android's java.nio gives file times in whole seconds.
+     */
     internal fun guestState(file: File): String? {
-        val attributes = try {
-            java.nio.file.Files.readAttributes(file.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java)
-        } catch (e: java.io.IOException) { return null }
-        val time = attributes.lastModifiedTime().toInstant().atOffset(java.time.ZoneOffset.UTC)
-        return "%d %s.%09d +0000".format(
-            java.util.Locale.ROOT, attributes.size(),
-            time.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT)), time.nano,
-        )
+        val st = try { Os.stat(file.path) } catch (e: android.system.ErrnoException) { return null }
+        // Android before 8.1 has the seconds only
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) guestState(st.st_size, st.st_mtim.tv_sec, st.st_mtim.tv_nsec)
+            else guestState(st.st_size, st.st_mtime, null)
     }
 
-    /** Whether [a] and [b] are of one image: Android's file times have microseconds only, those of the guest's stat nanoseconds. */
+    internal fun guestState(size: Long, seconds: Long, nanos: Long?): String {
+        val time = java.time.Instant.ofEpochSecond(seconds).atOffset(java.time.ZoneOffset.UTC)
+            .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT))
+        return "%d %s%s +0000".format(java.util.Locale.ROOT, size, time, if (nanos == null) "" else ".%09d".format(java.util.Locale.ROOT, nanos))
+    }
+
+    /** Whether [a] and [b] are of one image; to the second when either has no more. */
     internal fun sameState(a: String?, b: String?): Boolean {
-        fun micros(s: String) = s.replace(Regex("(\\.\\d{6})\\d+"), "$1")
-        return a != null && b != null && micros(a) == micros(b)
+        val fraction = Regex("\\.\\d+")
+        if (a == null || b == null) return false
+        return a == b || (fraction !in a || fraction !in b) && a.replace(fraction, "") == b.replace(fraction, "")
     }
 
     private fun copyLinkedFiles(app: File, links: File) {
