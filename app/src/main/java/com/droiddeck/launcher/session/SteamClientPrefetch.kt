@@ -639,6 +639,10 @@ object SteamClientPrefetch {
         val queue = ConcurrentLinkedQueue(todo)
         val failed = AtomicBoolean(false)
         val failureMessage = AtomicReference<String?>(null)
+        fun failDownload(msg: String) {
+            failureMessage.compareAndSet(null, msg)
+            if (failed.compareAndSet(false, true)) disconnectActiveHttp()
+        }
         val workerCount = minOf(workers, todo.size)
         val pool = Executors.newFixedThreadPool(workerCount) { r ->
             Thread(r, "steam-pkg-dl").apply { isDaemon = true }
@@ -649,11 +653,10 @@ object SteamClientPrefetch {
                     try {
                         while (!failed.get() && !isCancelled() && !SessionState.running) {
                             val (idx, block) = queue.poll() ?: break
-                            val err = downloadOnePackage(cache, block, cdns, ::report)
+                            val err = downloadOnePackage(cache, block, cdns, ::report) { failed.get() }
                             if (err != null) {
                                 if (err != CANCELLED) {
-                                    failureMessage.compareAndSet(null, err)
-                                    failed.set(true)
+                                    failDownload(err)
                                 }
                                 break
                             }
@@ -663,14 +666,12 @@ object SteamClientPrefetch {
                             }
                         }
                     } catch (_: InterruptedException) {
-                        if (!isCancelled() && !SessionState.running) {
-                            failureMessage.compareAndSet(null, "Steam package download interrupted")
-                            failed.set(true)
+                        if (!isCancelled() && !SessionState.running && !failed.get()) {
+                            failDownload("Steam package download interrupted")
                         }
                     } catch (t: Throwable) {
-                        if (!isCancelled() && !SessionState.running) {
-                            failureMessage.compareAndSet(null, t.message ?: t.javaClass.simpleName)
-                            failed.set(true)
+                        if (!isCancelled() && !SessionState.running && !failed.get()) {
+                            failDownload(t.message ?: t.javaClass.simpleName)
                         }
                     }
                 }
@@ -682,15 +683,13 @@ object SteamClientPrefetch {
                     Thread.currentThread().interrupt()
                     break
                 } catch (_: CancellationException) {
-                    if (!isCancelled() && !SessionState.running) {
-                        failureMessage.compareAndSet(null, "Steam package download cancelled")
-                        failed.set(true)
+                    if (!isCancelled() && !SessionState.running && !failed.get()) {
+                        failDownload("Steam package download cancelled")
                     }
                 } catch (e: ExecutionException) {
                     val cause = e.cause ?: e
-                    if (cause !is InterruptedException && !isCancelled() && !SessionState.running) {
-                        failureMessage.compareAndSet(null, cause.message ?: cause.javaClass.simpleName)
-                        failed.set(true)
+                    if (cause !is InterruptedException && !isCancelled() && !SessionState.running && !failed.get()) {
+                        failDownload(cause.message ?: cause.javaClass.simpleName)
                     }
                 }
             }
@@ -721,6 +720,7 @@ object SteamClientPrefetch {
         block: SteamClientPreapply.Block,
         cdns: List<String>,
         reportDelta: (Long) -> Unit,
+        abort: () -> Boolean = { false },
     ): String? {
         val target = File(cache, block.preferredFile)
         val part = File(cache, "${block.preferredFile}.part")
@@ -730,11 +730,11 @@ object SteamClientPrefetch {
             val enforceCrawl = pass == 0 && cdns.size > 1
             var hadCrawl = false
             for (cdn in cdns) {
-                if (isCancelled() || SessionState.running) return CANCELLED
+                if (isCancelled() || SessionState.running || abort()) return CANCELLED
                 val url = "$cdn/${block.preferredFile}"
                 var retries = 0
-                while (retries <= 2 && !isCancelled() && !SessionState.running) {
-                    val outcome = fetchPackageOnce(url, part, block, enforceCrawl, reportDelta)
+                while (retries <= 2 && !isCancelled() && !SessionState.running && !abort()) {
+                    val outcome = fetchPackageOnce(url, part, block, enforceCrawl, reportDelta, abort)
                     when (outcome.state) {
                         PkgState.DONE -> {
                             Files.move(part.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
@@ -749,7 +749,7 @@ object SteamClientPrefetch {
                         PkgState.RETRY_SAME -> {
                             retries++
                             lastError = outcome.error ?: lastError
-                            if (retries <= 2 && !cancellableSleep(500L * retries)) return CANCELLED
+                            if (retries <= 2 && (!cancellableSleep(500L * retries) || abort())) return CANCELLED
                         }
                         PkgState.NEXT_CDN -> {
                             lastError = outcome.error ?: lastError
@@ -772,6 +772,7 @@ object SteamClientPrefetch {
         block: SteamClientPreapply.Block,
         enforceCrawl: Boolean,
         reportDelta: (Long) -> Unit,
+        abort: () -> Boolean = { false },
     ): PkgOutcome {
         var conn: HttpURLConnection? = null
         var have = if (part.isFile) part.length() else 0L
@@ -782,11 +783,11 @@ object SteamClientPrefetch {
         var reportedInAttempt = 0L
         try {
             if (have > 0L && block.preferredSize > 0L && have == block.preferredSize) {
-                if (verifySha256(part, block.preferredSha256)) {
+                if (verifySha256(part, block.preferredSha256, abort)) {
                     reportDelta(have)
                     return PkgOutcome(PkgState.DONE)
                 }
-                if (isCancelled() || SessionState.running || Thread.currentThread().isInterrupted) {
+                if (isCancelled() || SessionState.running || Thread.currentThread().isInterrupted || abort()) {
                     return PkgOutcome(PkgState.CANCELLED)
                 }
                 part.delete()
@@ -834,7 +835,7 @@ object SteamClientPrefetch {
                 out = FileOutputStream(part, appending)
                 val buf = ByteArray(BUFFER_SIZE)
                 while (true) {
-                    if (isCancelled() || SessionState.running) {
+                    if (isCancelled() || SessionState.running || abort()) {
                         earlyOutcome = PkgOutcome(PkgState.CANCELLED)
                         break
                     }
@@ -878,7 +879,7 @@ object SteamClientPrefetch {
                 return earlyOutcome
             }
 
-            if (isCancelled() || SessionState.running) {
+            if (isCancelled() || SessionState.running || abort()) {
                 reportDelta(-reportedInAttempt)
                 return PkgOutcome(PkgState.CANCELLED)
             }
@@ -887,10 +888,14 @@ object SteamClientPrefetch {
                 return PkgOutcome(PkgState.RETRY_SAME, "truncated $readTotal/$expectedLen")
             }
             val actualSha = digest?.digest()?.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
-                ?: sha256Cancellable(part)
+                ?: sha256Cancellable(part, abort)
             if (actualSha == null) {
                 reportDelta(-reportedInAttempt)
-                return PkgOutcome(PkgState.CANCELLED)
+                return if (isCancelled() || SessionState.running || Thread.currentThread().isInterrupted || abort()) {
+                    PkgOutcome(PkgState.CANCELLED)
+                } else {
+                    PkgOutcome(PkgState.RETRY_SAME, "checksum read failed for ${block.name}")
+                }
             }
             if (block.preferredSha256.isEmpty() || !actualSha.equals(block.preferredSha256, ignoreCase = true)) {
                 part.delete()
@@ -900,7 +905,7 @@ object SteamClientPrefetch {
             return PkgOutcome(PkgState.DONE)
         } catch (e: Exception) {
             reportDelta(-reportedInAttempt)
-            if (isCancelled() || SessionState.running) return PkgOutcome(PkgState.CANCELLED)
+            if (isCancelled() || SessionState.running || abort()) return PkgOutcome(PkgState.CANCELLED)
             return PkgOutcome(PkgState.RETRY_SAME, e.message ?: e.javaClass.simpleName)
         } finally {
             conn?.let {
@@ -910,19 +915,19 @@ object SteamClientPrefetch {
         }
     }
 
-    private fun verifySha256(file: File, expected: String): Boolean {
+    private fun verifySha256(file: File, expected: String, abort: () -> Boolean = { false }): Boolean {
         if (expected.isEmpty()) return false
-        val actual = sha256Cancellable(file) ?: return false
+        val actual = sha256Cancellable(file, abort) ?: return false
         return actual.equals(expected, ignoreCase = true)
     }
 
-    private fun sha256Cancellable(file: File): String? {
+    private fun sha256Cancellable(file: File, abort: () -> Boolean = { false }): String? {
         val digest = MessageDigest.getInstance("SHA-256")
         val buf = ByteArray(BUFFER_SIZE)
         return try {
             file.inputStream().use { input ->
                 while (true) {
-                    if (isCancelled() || SessionState.running || Thread.currentThread().isInterrupted) return null
+                    if (isCancelled() || SessionState.running || Thread.currentThread().isInterrupted || abort()) return null
                     val n = input.read(buf)
                     if (n <= 0) break
                     digest.update(buf, 0, n)
