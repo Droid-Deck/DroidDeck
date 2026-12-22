@@ -22,6 +22,7 @@ ATTEMPTS = 3
 PROGRAM = r"""
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <linux/input.h>
 #include <pthread.h>
@@ -82,14 +83,18 @@ int connect(int s, const struct sockaddr *addr, socklen_t len) {
   static const char rumble_name[] = "\0droiddeck-rumble";
   if (!real) real = dlsym(RTLD_NEXT, "connect");
   const struct sockaddr_un *unix_addr = (const struct sockaddr_un *)addr;
-  if (!__atomic_load_n(&armed, __ATOMIC_ACQUIRE) || addr->sa_family != AF_UNIX || len != offsetof(struct sockaddr_un, sun_path) + sizeof(rumble_name) - 1 ||
+  if (addr->sa_family != AF_UNIX || len != offsetof(struct sockaddr_un, sun_path) + sizeof(rumble_name) - 1 ||
       memcmp(unix_addr->sun_path, rumble_name, sizeof(rumble_name) - 1) != 0)
     return real(s, addr, len);
-  __atomic_store_n(&sending, 1, __ATOMIC_RELEASE);
-  if (!wait_for_fork()) __atomic_store_n(&missed, 1, __ATOMIC_RELEASE);
-  pthread_mutex_lock(&other);
-  pthread_mutex_unlock(&other);
-  return real(s, addr, len);
+  if (__atomic_load_n(&armed, __ATOMIC_ACQUIRE)) {
+    __atomic_store_n(&sending, 1, __ATOMIC_RELEASE);
+    if (!wait_for_fork()) __atomic_store_n(&missed, 1, __ATOMIC_RELEASE);
+    pthread_mutex_lock(&other);
+    pthread_mutex_unlock(&other);
+  }
+  // CI runs test_fakeinput_rumble_stop beside this test, and it listens on the same abstract name.
+  errno = ECONNREFUSED;
+  return -1;
 }
 
 static void *rumble(void *unused) {
