@@ -74,6 +74,12 @@ object ProtonExtras {
 
     fun installedAll(context: Context, tool: Tool): List<String> = installedIn(toolsDir(context), tool)
 
+    internal fun installedByApp(context: Context, tool: Tool): List<String> {
+        val recorded = readJson(releasesFile(context))
+        val dir = toolsDir(context)
+        return installedIn(dir, tool).filter { recorded.has(it) && !java.nio.file.Files.isSymbolicLink(File(dir, it).toPath()) }
+    }
+
     /** The newest ARM64 DroidDeck-Proton folder: steam-compatibility's pick for its own Proton. */
     fun newestOwn(context: Context): String? = installed(context, tools.first { it.id == OWN })
 
@@ -323,19 +329,21 @@ object ProtonExtras {
 
     private fun replaceOlder(context: Context, tool: Tool) {
         if (heldBySave(context)) return
-        val all = installedAll(context, tool)
+        val all = installedByApp(context, tool)
         val newest = all.lastOrNull() ?: return
         val older = all.dropLast(1)
         if (older.isEmpty()) return
         replacing = true
         try {
+            if (runCatching { ProtonDefault.writeBuilds(context, tools.filter { it.id in REPLACED }.flatMap { installedByApp(context, it) }) }
+                    .onFailure { Log.w(TAG, "installed builds", it) }.isFailure) return
             for (old in older.asReversed()) {
                 if (SessionState.running || heldBySave(context)) break
                 if (runCatching { ComponentsManager.carryOver(context, old, newest) }.onFailure { Log.w(TAG, "components of $old", it) }.isFailure) continue
                 if (runCatching { keepUserSettings(context, old, newest) }.onFailure { Log.w(TAG, "user settings of $old", it) }.isFailure) continue
                 if (runCatching { ProtonDefault.moveGames(context, setOf(old), newest) }.onFailure { Log.w(TAG, "per-game picks of $old", it) }.isFailure) continue
-                // DroidDeck-Bionic and the x86-64 build: the guest finds no default for a deleted build and falls back to DroidDeck-Proton
-                if ((tool.id == BIONIC || tool.id == ANTICHEAT) && runCatching { ProtonDefault.moveDefault(context, setOf(old), newest) }.onFailure { Log.w(TAG, "default pick of $old", it) }.isFailure) continue
+                // the guest finds no default for a deleted build and falls back to DroidDeck-Proton
+                if (runCatching { ProtonDefault.moveDefault(context, setOf(old), newest) }.onFailure { Log.w(TAG, "default pick of $old", it) }.isFailure) continue
                 if (!deleteTool(context, old)) Log.w(TAG, "could not remove $old")
             }
         } finally {
@@ -355,11 +363,11 @@ object ProtonExtras {
 
     /** The older builds an install left in place, which [tidy] removes. */
     fun untidy(context: Context): Set<String> =
-        tools.filter { it.id in REPLACED }.flatMapTo(HashSet()) { installedAll(context, it).dropLast(1) }
+        tools.filter { it.id in REPLACED }.flatMapTo(HashSet()) { installedByApp(context, it).dropLast(1) }
 
     fun tidy(context: Context) {
         cleanRemoved(toolsDir(context))
-        for (tool in tools.filter { it.id in REPLACED }) if (installedAll(context, tool).size > 1) replaceOlder(context, tool)
+        for (tool in tools.filter { it.id in REPLACED }) replaceOlder(context, tool)
     }
 
     fun awaitReplacement(timeoutMs: Long) {

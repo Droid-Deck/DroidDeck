@@ -25,7 +25,7 @@ def config_text(entries):
 
 
 class DroidDeckProtonDefaultTest(unittest.TestCase):
-    def run_default(self, state, mapping, catalog, apps=(), request=None, settle=True, owned=None, games=None):
+    def run_default(self, state, mapping, catalog, apps=(), request=None, settle=True, owned=None, games=None, builds=None):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             (directory / "state.json").write_text(json.dumps(state))
@@ -33,6 +33,8 @@ class DroidDeckProtonDefaultTest(unittest.TestCase):
                 (directory / "request.json").write_text(json.dumps(request))
             if games is not None:
                 (directory / "games.json").write_text(json.dumps({"version": 1, "games": games}))
+            if builds is not None:
+                (directory / "builds.json").write_text(json.dumps(builds))
             config = directory / "config.vdf"
             config.write_text(config_text(mapping))
             with mock.patch.dict(COMPAT["register_default"].__globals__, steam_running=lambda: False):
@@ -200,6 +202,17 @@ class DroidDeckProtonDefaultTest(unittest.TestCase):
         self.assertEqual((default, mapping, state["source"]), (TOOL, {"0": TOOL}, "steam"))
         default, mapping, state = self.run_default(state, [("0", TOOL)], [VALVE, NEW, NEWER])
         self.assertEqual((default, mapping), (TOOL, {"0": TOOL}))
+
+    def test_titles_of_a_replaced_build_move_to_the_apps_build_not_a_newer_custom_one(self):
+        custom = dict(NEW, name="mine", dir="DroidDeck-Proton 11-20.1")
+        state = {"default": TOOL, "source": "app", "tools": [VALVE, OLD, custom], "auto": {"43": OLD["name"]}}
+        picks = [("0", TOOL), ("42", OLD["name"]), ("44", "mine")]
+        _, mapping, after = self.run_default(state, picks, [VALVE, NEW, custom], builds={"dirs": [NEW["dir"]]})
+        self.assertEqual((mapping["42"], mapping["44"]), (NEW["name"], "mine"))
+        self.assertNotIn(OLD["name"], after["auto"].values())
+        for builds in (None, [], {"dirs": "x"}, {"dirs": ["DroidDeck-Proton 11-1.1"]}):
+            _, mapping, _ = self.run_default(state, picks, [VALVE, NEW, custom], builds=builds)
+            self.assertEqual((mapping["42"], mapping["44"]), ("mine", "mine"))
 
     def test_the_newest_build_is_found_by_version(self):
         newest, gone = COMPAT["own_proton_moves"]({"tools": [OLD]}, [dict(NEW, name="a", dir="DroidDeck-Proton 11-9.10"), dict(NEW, name="b", dir="DroidDeck-Proton 11-11.1")])

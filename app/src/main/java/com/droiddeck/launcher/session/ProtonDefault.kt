@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.droiddeck.launcher.core.GameEnvironment
 import com.droiddeck.launcher.runtime.LinuxRuntime
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.RandomAccessFile
@@ -14,6 +15,7 @@ object ProtonDefault {
     private const val TAG = "ProtonDefault"
     private const val DIR = "root/.local/share/droiddeck-compat"
     private const val GAMES = "games.json"
+    private const val BUILDS = "builds.json"
 
     data class Tool(val name: String, val display: String, val dir: String, val valve: Boolean)
     data class Request(val seq: Long, val valve: Boolean, val dir: String)
@@ -133,15 +135,20 @@ object ProtonDefault {
     }
 
     private fun writeRequest(d: File, request: Request) {
-        val body = JSONObject().put("seq", request.seq).put("valve", request.valve).put("dir", request.dir).toString(1) + "\n"
-        val staged = File(d, "request.json.staged")
+        replace(d, "request.json", JSONObject().put("seq", request.seq).put("valve", request.valve).put("dir", request.dir))
+    }
+
+    fun writeBuilds(context: Context, dirs: List<String>) = replace(dir(context), BUILDS, JSONObject().put("dirs", JSONArray(dirs)))
+
+    private fun replace(d: File, name: String, body: JSONObject) {
+        val staged = File(d, "$name.staged")
         try {
             d.mkdirs()
-            staged.writeText(body)
-            Files.move(staged.toPath(), File(d, "request.json").toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            staged.writeText(body.toString(1) + "\n")
+            Files.move(staged.toPath(), File(d, name).toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         } catch (e: Exception) {
             staged.delete()
-            Log.w(TAG, "could not write the Proton request", e)
+            Log.w(TAG, "could not write $name", e)
             throw e
         }
     }
