@@ -324,7 +324,7 @@ object ComponentUpdater {
             .getOrNull()
             ?.also { fits -> if (!fits) ls.put("bad", JSONArray(ls.strings("bad") + file)) }
 
-    private fun apply(context: Context, state: JSONObject,protons: List<ComponentsManager.Proton>, wanted: List<String>, notes: MutableList<String>) {
+    private fun apply(context: Context, state: JSONObject, protons: List<ComponentsManager.Proton>, wanted: List<String>, notes: MutableList<String>) {
         val lines = state.obj("lines")
         val auto = placed(state)
         val choices = ComponentsManager.activeChoices(context)
