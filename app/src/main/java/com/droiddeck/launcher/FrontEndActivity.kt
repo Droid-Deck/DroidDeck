@@ -3263,6 +3263,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 pipAutoEnter = pipAutoEnter,
                 unfoldedControls = if (mode == SessionService.MODE_STEAM) unfoldedControls else null,
                 unfoldedControlsWithController = unfoldedControlsWithController,
+                controlsBelow = controlsBelow.takeIf {
+                    mode == SessionService.MODE_STEAM && com.droiddeck.launcher.session.SessionDisplay.foldable(this)
+                },
                 oscMode = if (mode == SessionService.MODE_STEAM) oscMode else null,
                 backHold = backHold,
                 backActionsInverted = backActionsInverted,
@@ -3349,6 +3352,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 onDiskSpill = { on -> SessionPrefs.setDiskSpill(this, on); diskSpill = on },
                 onPipAutoEnter = { on -> SessionPrefs.setPipAutoEnter(this, on); pipAutoEnter = on },
                 onUnfoldedControls = { on -> SessionPrefs.setUnfoldedControls(this, on); unfoldedControls = on },
+                onControlsBelow = { choice ->
+                    SessionPrefs.setControlsBelow(this, choice)
+                    controlsBelow = choice
+                    unfoldedControls = choice == SessionPrefs.ControlsBelow.ALWAYS
+                },
                 onUnfoldedControlsWithController = { on ->
                     SessionPrefs.setUnfoldedControlsWithController(this, on); unfoldedControlsWithController = on
                 },
@@ -3672,6 +3680,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var pipAutoEnter by mutableStateOf(false)
     private var unfoldedControls by mutableStateOf(false)
     private var unfoldedControlsWithController by mutableStateOf(false)
+    private var controlsBelow by mutableStateOf(SessionPrefs.ControlsBelow.HALF_FOLDED)
     private var shaderPrecacheGeneration = 0
 
     private fun loadShaderPrecache(mode: String) {
@@ -3700,6 +3709,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private fun loadModeSettings(mode: String) {
         pipAutoEnter = SessionPrefs.pipAutoEnter(this)
         unfoldedControls = SessionPrefs.unfoldedControls(this)
+        controlsBelow = SessionPrefs.controlsBelow(this)
         unfoldedControlsWithController = SessionPrefs.unfoldedControlsWithController(this)
         loadResolutions(mode)
         fexPreset = SessionPrefs.fexPreset(this)

@@ -1612,6 +1612,7 @@
     <string name="game_env_eyebrow">Proton-games</string>
     <string name="pip_title">Scherm-in-scherm</string>
     <string name="pip_auto">Automatisch scherm-in-scherm starten</string>
+    <string name="deck_controls_when_half_folded">Half gevouwen</string>
     <string name="unfolded_controls">Bediening op het uitgevouwen scherm</string>
     <string name="unfolded_controls_hint">Uitgevouwen staat de game boven de Steam Deck-trackpads en achtergrepen. Dichtgevouwen is de game schermvullend.</string>
     <string name="unfolded_controls_with_controller">Behouden met een controller</string>

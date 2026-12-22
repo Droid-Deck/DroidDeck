@@ -1648,6 +1648,7 @@
     <string name="game_env_eyebrow">ألعاب Proton</string>
     <string name="pip_title">نافذة ضمن النافذة</string>
     <string name="pip_auto">الدخول تلقائيًا إلى وضع نافذة ضمن النافذة</string>
+    <string name="deck_controls_when_half_folded">عند الطي إلى النصف</string>
     <string name="unfolded_controls">عناصر التحكّم على الشاشة غير المطوية</string>
     <string name="unfolded_controls_hint">عند فتح الجهاز، تظهر اللعبة فوق لوحتَي اللمس والمقابض الخلفية بأسلوب Steam Deck. وعند طيّه، تُعرض اللعبة بملء الشاشة.</string>
     <string name="unfolded_controls_with_controller">إبقاؤها مع وحدة التحكم</string>

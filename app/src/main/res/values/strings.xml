@@ -1990,6 +1990,7 @@
     <string name="game_env_eyebrow">Proton games</string>
     <string name="pip_title">Picture in picture</string>
     <string name="pip_auto">Automatically enter PiP</string>
+    <string name="deck_controls_when_half_folded">When half folded</string>
     <string name="unfolded_controls">Controls below the game</string>
     <string name="unfolded_controls_hint">In portrait or on an unfolded screen, place a landscape game above the touch controls.</string>
     <string name="unfolded_controls_with_controller">Keep them with a controller</string>

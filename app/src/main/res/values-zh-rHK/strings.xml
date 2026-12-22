@@ -1599,6 +1599,7 @@
     <string name="game_env_eyebrow">Proton 遊戲</string>
     <string name="pip_title">畫中畫</string>
     <string name="pip_auto">自動進入畫中畫</string>
+    <string name="deck_controls_when_half_folded">半摺疊時</string>
     <string name="unfolded_controls">展開螢幕時的控制</string>
     <string name="unfolded_controls_hint">展開時，遊戲會顯示在 Steam Deck 觸控板和背面握把上方；摺疊時，遊戲會全螢幕顯示。</string>
     <string name="unfolded_controls_with_controller">連接控制器時亦保留</string>

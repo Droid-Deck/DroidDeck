@@ -29,6 +29,10 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.window.java.layout.WindowInfoTrackerCallbackAdapter
+import androidx.window.layout.FoldingFeature
+import androidx.window.layout.WindowInfoTracker
+import androidx.window.layout.WindowLayoutInfo
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.DarkMode
@@ -194,6 +198,21 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var pipAutoEnter by mutableStateOf(false)
     private var unfoldedControls by mutableStateOf(false)
     private var unfoldedControlsWithController by mutableStateOf(false)
+    private var controlsBelow by mutableStateOf(SessionPrefs.ControlsBelow.HALF_FOLDED)
+
+    /** Window coordinates; set only while a horizontal hinge is half folded. */
+    private var hinge: android.graphics.Rect? = null
+    private val foldTracker by lazy { WindowInfoTrackerCallbackAdapter(WindowInfoTracker.getOrCreate(this)) }
+    private val foldListener = androidx.core.util.Consumer<WindowLayoutInfo> { info ->
+        val bounds = info.displayFeatures.filterIsInstance<FoldingFeature>().firstOrNull {
+            it.state == FoldingFeature.State.HALF_OPENED && it.orientation == FoldingFeature.Orientation.HORIZONTAL
+        }?.bounds
+        if (bounds != hinge) {
+            hinge = bounds
+            Log.i(TAG, if (bounds != null) "fold: half folded, hinge at $bounds" else "fold: not half folded")
+            applyUnfoldedControls()
+        }
+    }
     private var adaptiveSticks by mutableStateOf<Boolean?>(null)
     private var directController by mutableStateOf<Boolean?>(null)
     private var quickButtons by mutableStateOf<Map<InputCommand, Boolean>>(emptyMap())
@@ -2444,6 +2463,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onPipAutoEnter = menuOnPipAutoEnter,
             unfoldedControls = unfoldedControls,
             onUnfoldedControls = ::chooseUnfoldedControls,
+            controlsBelow = controlsBelow.takeIf { SessionDisplay.foldable(this) },
+            onControlsBelow = ::chooseControlsBelow,
             deckPanel = unfoldedDeckPanel,
             onDeckPanel = ::selectDeckPanel,
             adaptiveSticks = adaptiveSticks.takeIf {
@@ -3356,6 +3377,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun readPrefs() {
         pipAutoEnter = SessionPrefs.pipAutoEnter(this)
         unfoldedControls = SessionPrefs.unfoldedControls(this)
+        controlsBelow = SessionPrefs.controlsBelow(this)
         unfoldedControlsWithController = SessionPrefs.unfoldedControlsWithController(this)
         picturePosition = SessionPrefs.picturePosition(this, picturePortrait())
         integerScaling = SessionPrefs.integerScaling(this)
@@ -3940,6 +3962,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val choice = resolutionChoice()
         if (steamMatchesPanel(choice)) {
             bottomGame?.display?.let { return SessionDisplay.Output(SessionDisplay.orientedPanelSize(it)) }
+            halfFold()?.let { return SessionDisplay.Output((rootContentWidth() and 1.inv()) to it.gameHeight) }
             if (controlsBelowWanted()) return SessionDisplay.Output(SessionDisplay.steamControlsSize(rootContentWidth(), rootContentHeight()))
         }
         return SessionDisplay.resolveOutput(SessionDisplay.panelSize(this), choice, portraitOutput())
@@ -6091,6 +6114,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         applyUnfoldedControls()
     }
 
+    private fun chooseControlsBelow(choice: SessionPrefs.ControlsBelow) {
+        SessionPrefs.setControlsBelow(this, choice)
+        controlsBelow = choice
+        unfoldedControls = choice == SessionPrefs.ControlsBelow.ALWAYS
+        applyUnfoldedControls()
+    }
+
     private fun chooseUnfoldedControlsWithController(on: Boolean) {
         SessionPrefs.setUnfoldedControlsWithController(this, on)
         unfoldedControlsWithController = on
@@ -6103,9 +6133,20 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         updateOnScreenControls()
     }
 
+    private fun controlsBelowPossible(): Boolean =
+        ::sessionRoot.isInitialized && glassesScreen == null && bottomGame == null && !cardboard.enabled
+
+    private fun halfFold(): SessionDisplay.HalfFold? {
+        val hinge = hinge ?: return null
+        if (!controlsBelowPossible() || !SessionPrefs.halfFoldControlsWanted(this, SessionState.mode,
+                pipUi || isInPictureInPictureMode)) return null
+        val top = IntArray(2).also(sessionRoot::getLocationInWindow)[1] + sessionRoot.paddingTop
+        return SessionDisplay.halfFold(rootContentHeight(), hinge.top - top, hinge.bottom - top)
+    }
+
     private fun controlsBelowWanted(): Boolean {
-        if (!::sessionRoot.isInitialized || glassesScreen != null || bottomGame != null || cardboard.enabled) return false
-        return SessionPrefs.controlsBelowWanted(this, SessionState.mode, rootContentWidth(), rootContentHeight(),
+        if (!controlsBelowPossible()) return false
+        return halfFold() != null || SessionPrefs.controlsBelowWanted(this, SessionState.mode, rootContentWidth(), rootContentHeight(),
             pipUi || isInPictureInPictureMode)
     }
 
@@ -6114,17 +6155,19 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val width = rootContentWidth()
         val height = rootContentHeight()
         val wanted = controlsBelowWanted()
+        val halfFold = halfFold()
         val outputAspect = when {
             !wanted || SessionState.followScreen -> 0f
             steamMatchesPanel() -> SessionDisplay.STEAM_CONTROLS_ASPECT
             else -> resolvedOutput().size.let { it.first.toFloat() / it.second.coerceAtLeast(1) }
         }
-        val gameHeight = if (wanted) com.droiddeck.launcher.session.SessionDisplay.unfoldedGameHeight(width, height, aspect = outputAspect)
+        val gameHeight = halfFold?.gameHeight ?: if (wanted) com.droiddeck.launcher.session.SessionDisplay.unfoldedGameHeight(width, height, aspect = outputAspect)
             else FrameLayout.LayoutParams.MATCH_PARENT
+        val controlsHeight = halfFold?.controlsHeight ?: (height - gameHeight)
         val params = surfaceView.layoutParams as FrameLayout.LayoutParams
         if (params.height != gameHeight) {
             surfaceView.layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, gameHeight, Gravity.TOP)
-            Log.i(TAG, if (wanted) "unfolded controls: game ${width}x$gameHeight, controls ${width}x${height - gameHeight}"
+            Log.i(TAG, if (wanted) "unfolded controls: game ${width}x$gameHeight, controls ${width}x$controlsHeight"
                 else "unfolded controls: game full screen")
         }
         val portrait = !com.droiddeck.launcher.session.SessionDisplay.foldable(this)
@@ -6164,7 +6207,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             showUnfoldedDeckPanel()
             updateOnScreenControls()
         }
-        unfoldedColumn?.layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, height - gameHeight, Gravity.BOTTOM)
+        unfoldedColumn?.layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, controlsHeight, Gravity.BOTTOM)
     }
 
     private fun showUnfoldedDeckPanel() {
@@ -7743,6 +7786,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (::hud.isInitialized) hud.setBackgrounded(false)
         refreshActivityDisplayId()
         displayManager.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
+        foldTracker.addWindowLayoutInfoListener(this, mainExecutor, foldListener)
         com.droiddeck.launcher.input.DualScreen.watchTaken(bottomScreenListener)
         for (name in arrayOf("peak_refresh_rate", "min_refresh_rate")) {
             contentResolver.registerContentObserver(android.provider.Settings.System.getUriFor(name), false, refreshSettingObserver)
@@ -7777,6 +7821,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (::hud.isInitialized) hud.setBackgrounded(true)
         updateHandCamera()
         displayManager.unregisterDisplayListener(displayListener)
+        foldTracker.removeWindowLayoutInfoListener(foldListener)
         com.droiddeck.launcher.input.DualScreen.unwatchTaken(bottomScreenListener)
         contentResolver.unregisterContentObserver(refreshSettingObserver)
         // Closing the presentation removes the docked Agent page and unregisters its picker.

@@ -1604,6 +1604,7 @@
     <string name="game_env_eyebrow">Proton oyunları</string>
     <string name="pip_title">Pencere içinde pencere</string>
     <string name="pip_auto">Otomatik olarak PiP moduna geç</string>
+    <string name="deck_controls_when_half_folded">Yarı katlıyken</string>
     <string name="unfolded_controls">Açılmış ekrandaki kontroller</string>
     <string name="unfolded_controls_hint">Cihaz açıkken oyun, Steam Deck dokunmatik yüzeylerinin ve arka tutamaklarının üstünde durur. Katlıyken oyun tam ekran olur.</string>
     <string name="unfolded_controls_with_controller">Kumanda bağlıyken de göster</string>

@@ -1612,6 +1612,7 @@
     <string name="game_env_eyebrow">Παιχνίδια Proton</string>
     <string name="pip_title">Εικόνα εντός εικόνας</string>
     <string name="pip_auto">Αυτόματη είσοδος σε λειτουργία εικόνας εντός εικόνας</string>
+    <string name="deck_controls_when_half_folded">Μισοδιπλωμένη</string>
     <string name="unfolded_controls">Χειριστήρια στην ξεδιπλωμένη οθόνη</string>
     <string name="unfolded_controls_hint">Ξεδιπλωμένη, το παιχνίδι βρίσκεται πάνω από τις πινακίδες αφής και τις πίσω λαβές του Steam Deck. Διπλωμένη, το παιχνίδι καταλαμβάνει όλη την οθόνη.</string>
     <string name="unfolded_controls_with_controller">Διατήρηση με χειριστήριο</string>

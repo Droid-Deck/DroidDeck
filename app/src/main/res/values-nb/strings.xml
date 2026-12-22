@@ -1612,6 +1612,7 @@
     <string name="game_env_eyebrow">Proton-spill</string>
     <string name="pip_title">Bilde-i-bilde</string>
     <string name="pip_auto">Gå automatisk inn i PiP</string>
+    <string name="deck_controls_when_half_folded">Halvveis brettet</string>
     <string name="unfolded_controls">Kontroller på den utbrettede skjermen</string>
     <string name="unfolded_controls_hint">Utbrettet sitter spillet over Steam Deck-styreflatene og bakgrepene. Sammenslått er spillet i fullskjerm.</string>
     <string name="unfolded_controls_with_controller">Behold dem med kontroller</string>

@@ -2664,13 +2664,37 @@ object SessionPrefs {
         SessionDisplay.unfoldedControlsWanted(
             enabled = unfoldedControls(context),
             foldable = SessionDisplay.foldable(context),
-            controllerConnected = com.droiddeck.launcher.input.PadBridge.anyControllerConnected() ||
-                com.droiddeck.launcher.input.SteamControllerBle.connected,
+            controllerConnected = controllerConnected(),
             keepWithController = unfoldedControlsWithController(context),
             gamepadAvailable = mode == SessionService.MODE_STEAM && builtinPad(context),
             pip = pip, width = width, height = height,
             smallestWidthDp = context.resources.configuration.smallestScreenWidthDp,
         )
+
+    private fun controllerConnected(): Boolean =
+        com.droiddeck.launcher.input.PadBridge.anyControllerConnected() ||
+            com.droiddeck.launcher.input.SteamControllerBle.connected
+
+    enum class ControlsBelow(val label: Int) {
+        OFF(R.string.widgets_off), HALF_FOLDED(R.string.deck_controls_when_half_folded), ALWAYS(R.string.common_always)
+    }
+
+    fun controlsBelow(context: Context): ControlsBelow = when {
+        unfoldedControls(context) -> ControlsBelow.ALWAYS
+        prefs(context).getBoolean("halfFoldControls", true) -> ControlsBelow.HALF_FOLDED
+        else -> ControlsBelow.OFF
+    }
+
+    fun setControlsBelow(context: Context, choice: ControlsBelow) {
+        prefs(context).edit()
+            .putBoolean("unfoldedControls", choice == ControlsBelow.ALWAYS)
+            .putBoolean("halfFoldControls", choice != ControlsBelow.OFF)
+            .apply()
+    }
+
+    fun halfFoldControlsWanted(context: Context, mode: String, pip: Boolean): Boolean =
+        controlsBelow(context) != ControlsBelow.OFF && !pip && mode == SessionService.MODE_STEAM && builtinPad(context) &&
+            (unfoldedControlsWithController(context) || !controllerConnected())
 
     fun setUnfoldedControls(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean("unfoldedControls", enabled).apply()

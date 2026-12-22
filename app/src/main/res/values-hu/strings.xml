@@ -1612,6 +1612,7 @@
     <string name="game_env_eyebrow">Proton-játékok</string>
     <string name="pip_title">Kép a képben</string>
     <string name="pip_auto">Automatikus belépés a kép a képben módba</string>
+    <string name="deck_controls_when_half_folded">Félig összehajtva</string>
     <string name="unfolded_controls">Vezérlők a kinyitott képernyőn</string>
     <string name="unfolded_controls_hint">Kinyitva a játék a Steam Deck érintőpadjai és hátsó fogói fölött jelenik meg. Összecsukva a játék teljes képernyős.</string>
     <string name="unfolded_controls_with_controller">Megtartás kontrollerrel is</string>
