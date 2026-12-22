@@ -5151,6 +5151,9 @@
     <string name="npu_reset_title">%1$s의 업스케일러를 초기화하시겠습니까?</string>
     <string name="npu_reset_body">이 게임의 업스케일러가 꺼집니다.</string>
     <string name="npu_recheck">NPU 다시 확인</string>
+    <string name="library_non_steam_games">비 Steam 게임</string>
+    <string name="library_non_steam_game">비 Steam 게임</string>
+    <string name="edit_launch_options_shortcut_hint">이 옵션은 Steam이 자체 바로 가기용으로 보관합니다. Steam에서 변경하세요.</string>
     <string name="apps_add_to_steam">Steam에 추가</string>
     <string name="apps_remove_from_steam">Steam에서 제거</string>
     <string name="apps_steam_pairing_required">DroidDeck 설정 → 성능 → 메모리에서 무선 디버깅을 페어링한 다음 Steam을 다시 시작하세요.</string>
