@@ -186,7 +186,6 @@ object SessionPerformanceLog {
                         pending.delete()
                     }
                 }
-                published.setLastModified(System.currentTimeMillis())
             }.onFailure {
                 // Keep a validated source if publication failed for an I/O reason; a later
                 // start or share can retry. Invalid CSVs are deleted by validation above.
@@ -444,8 +443,15 @@ object SessionPerformanceLog {
         }
     }
 
-    /** Trims an interrupted final row and rejects malformed complete rows before publication. */
-    private fun validateAndRepairCsv(file: File): Boolean {
+    /** Repairs interrupted rows without changing the recording's age for latest-file ordering. */
+    internal fun validateAndRepairCsv(file: File): Boolean {
+        val modified = file.lastModified()
+        val valid = validateAndRepairCsvContents(file)
+        if (file.isFile) file.setLastModified(modified)
+        return valid
+    }
+
+    private fun validateAndRepairCsvContents(file: File): Boolean {
         if (!file.isFile || file.length() <= 0L) return false
         val columns = file.bufferedReader().use { reader ->
             reader.readLine()?.takeIf { it.startsWith("elapsed_ms,interval_seconds,") }?.split(',')?.size
