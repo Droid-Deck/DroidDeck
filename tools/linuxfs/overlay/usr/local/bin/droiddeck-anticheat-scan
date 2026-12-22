@@ -142,13 +142,36 @@ def read_folder(folder, relative, known, now):
     return [stamp if max(stamp) < now - SETTLED_NS else None, folders, markers]
 
 
-def scan(folder, known, shipped):
+def unsearched(known):
+    children = (os.path.join(relative, name) for relative, entry in known.items() if usable(entry) for name in entry[1])
+    return sorted((child for child in children if child not in known and child.count("/") + 2 <= LEVELS), key=lambda child: child.count("/"))
+
+
+def scan(folder, known, shipped, limit=None):
     now = time.time_ns()
-    found = {}
+    deadline = None if limit is None else time.monotonic() + limit
+    found, expired, finished = {}, False, True
     with ThreadPoolExecutor(WORKERS) as pool:
-        pending = {pool.submit(read_folder, folder, "", known.get(""), now): ("", 1)}
+        pending, queued = {}, set()
+
+        def search(relative, level):
+            if relative not in queued:
+                queued.add(relative)
+                pending[pool.submit(read_folder, folder, relative, known.get(relative), now)] = (relative, level)
+
+        search("", 1)
+        for relative in unsearched(known):
+            if relative.casefold() not in shipped:
+                search(relative, relative.count("/") + 2)
         while pending:
-            for job in wait(pending, return_when=FIRST_COMPLETED).done:
+            waiting = None if deadline is None or expired else max(0, deadline - time.monotonic())
+            done = wait(pending, timeout=waiting, return_when=FIRST_COMPLETED).done
+            if waiting is not None and time.monotonic() >= deadline:
+                expired = True
+                for job in [job for job, (_, level) in pending.items() if level > TOP_LEVELS and job.cancel()]:
+                    del pending[job]
+                    finished = False
+            for job in done:
                 relative, level = pending.pop(job)
                 try:
                     found[relative] = job.result()
@@ -162,8 +185,11 @@ def scan(folder, known, shipped):
                 for name in found[relative][1]:
                     child = os.path.join(relative, name)
                     if level < TOP_LEVELS or child.casefold() not in shipped or names[name.casefold()] > 1:
-                        pending[pool.submit(read_folder, folder, child, known.get(child), now)] = (child, level + 1)
-    return found
+                        if expired and level >= TOP_LEVELS:
+                            finished = False
+                            continue
+                        search(child, level + 1)
+    return found, finished
 
 
 def load(path, folder, build):
@@ -197,7 +223,7 @@ def save(path, folder, build, folders):
     forget_removed_games()
 
 
-def anticheat_files(folder):
+def anticheat_files(folder, limit=None):
     if os.path.islink(folder):
         return []
     manifests, found, shipped = [], set(), set()
@@ -208,7 +234,13 @@ def anticheat_files(folder):
         found, shipped = set(), set()
     path = CACHE / (hashlib.sha256(os.fsencode(folder)).hexdigest() + ".json")
     known = load(path, folder, manifests)
-    folders = scan(folder, known, shipped)
+    folders, finished = scan(folder, known, shipped, limit)
+    if not finished:
+        for relative, entry in {**known, **load(path, folder, manifests)}.items():
+            if relative not in folders and usable(entry):
+                markers = [name for name in entry[2] if os.path.lexists(os.path.join(folder, relative, name))]
+                folders[relative] = [entry[0], entry[1], markers]
+        print("droiddeck-anticheat-scan: search unfinished after %g s and %d folders so far; the next launch continues it" % (limit, len(folders)), file=sys.stderr)
     if folders != known:
         save(path, folder, manifests, folders)
     found.update(os.path.join(folder, relative, name) for relative, entry in folders.items() for name in entry[2])
@@ -216,5 +248,5 @@ def anticheat_files(folder):
 
 
 if __name__ == "__main__":
-    for marker in anticheat_files(sys.argv[1]):
+    for marker in anticheat_files(sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else None):
         sys.stdout.buffer.write(os.fsencode(marker) + b"\n")
