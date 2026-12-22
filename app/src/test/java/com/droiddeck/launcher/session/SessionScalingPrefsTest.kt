@@ -53,7 +53,9 @@ class SessionScalingPrefsTest {
     @Test fun userAppsTakeTheDesktopResolutionOnceItIsChosen() {
         val context = RuntimeEnvironment.getApplication()
         val script = com.droiddeck.launcher.runtime.UserApps.SCRIPT_LAUNCHER
-        assertEquals("steam", SessionPrefs.displayMode(context, "run", script))
+        val defaultMode = SessionPrefs.displayMode(context, "run", script)
+        assertEquals("steam", defaultMode)
+        assertEquals("720p", SessionPrefs.resolutionChoice(context, defaultMode, 1920 to 1080, nativeSteamDefault = false))
         SessionPrefs.setResolutionChoice(context, "lxqt", SessionDisplay.MATCH_SCREEN)
         assertEquals("lxqt", SessionPrefs.displayMode(context, "run", script))
         assertEquals("lxqt", SessionPrefs.displayMode(context, "run", com.droiddeck.launcher.runtime.AppImageManager.LAUNCHER))
@@ -63,9 +65,12 @@ class SessionScalingPrefsTest {
         assertEquals("steam", SessionPrefs.displayMode(context, "steam", script))
     }
 
-    @Test fun freshSettingsUseTheConcreteDefaultAndCustomSizesAreNormalized() {
+    @Test fun freshSteamUsesThePanelAndCustomSizesAreNormalized() {
         val context = RuntimeEnvironment.getApplication()
-        assertEquals(SessionDisplay.DEFAULT_RESOLUTION, SessionPrefs.resolutionChoice(context, "steam", 2400 to 1080))
+        val panel = 2400 to 1080
+        val choice = SessionPrefs.resolutionChoice(context, "steam", panel)
+        assertEquals(SessionDisplay.MATCH_SCREEN, choice)
+        assertEquals(panel, SessionDisplay.resolveChoice(panel, choice))
         SessionPrefs.setResolutionChoice(context, "steam", "900p")
         assertEquals("900p", SessionPrefs.resolutionChoice(context, "steam", 2400 to 1080))
         SessionPrefs.setResolutionChoice(context, "steam", "1025×769")

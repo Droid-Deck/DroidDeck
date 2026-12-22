@@ -25,6 +25,7 @@ RUNNER_ARCHITECTURES = ('X64', 'ARM64')
 # The components job builds these outside the recipe registry.
 UNREGISTERED_INPUTS = ['.github/workflows/build.yml', 'tools/linuxfs/xclipse-layer', 'tools/linuxfs/lse-emu',
                        'tools/venus/glprobe.c', 'tools/quest', 'tools/snapshot',
+                       'tools/venus/layer', 'tools/venus/build-layer.sh',
                        'app/src/main/cpp/waylandcomp/protocols']
 
 
