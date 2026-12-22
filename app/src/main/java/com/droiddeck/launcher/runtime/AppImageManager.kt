@@ -96,24 +96,33 @@ object AppImageManager {
         if (StatFs(base.path).availableBytes < file.length() * 3) {
             return context.getString(R.string.appimg_no_space_import, FileUtils.sizeToString(file.length() * 3))
         }
+        val instance = UUID.randomUUID().toString()
         val dir = synchronized(lock) {
             File(base, idFor(name ?: file.name, base.list()?.toSet() ?: emptySet())).also {
                 it.mkdirs()
-                FileUtils.writeString(File(it, INSTANCE), UUID.randomUUID().toString())
+                if (!FileUtils.writeString(File(it, INSTANCE), instance)) {
+                    FileUtils.delete(it)
+                    return context.getString(R.string.appimg_import_failed)
+                }
             }
         }
+        // another import may have been made there since, after this one was removed
+        fun discard() = synchronized(lock) { if (isInstance(dir, instance)) FileUtils.delete(dir) }
         try {
-            extract(context, dir, file, onProgress)?.let { FileUtils.delete(dir); return it }
-            LinuxFex.writeArch(dir, LinuxFex.elfMachine(file))
-            describe(dir, file)
-            if (name != null) FileUtils.writeString(File(dir, "name"), name)
-            if (icon != null && !UserApps.saveIcon(icon, File(dir, "icon.png"))) Log.w(TAG, "icon ${icon.path} could not be read")
-            meta.forEach { (k, v) -> FileUtils.writeString(File(dir, k), v) }
-            writeMenuEntry(context, dir)
+            extract(context, dir, instance, file, onProgress)?.let { discard(); return it }
+            synchronized(lock) {
+                if (!isInstance(dir, instance)) return context.getString(R.string.appimg_gone)
+                LinuxFex.writeArch(dir, LinuxFex.elfMachine(file))
+                describe(dir, file)
+                if (name != null) FileUtils.writeString(File(dir, "name"), name)
+                if (icon != null && !UserApps.saveIcon(icon, File(dir, "icon.png"))) Log.w(TAG, "icon ${icon.path} could not be read")
+                meta.forEach { (k, v) -> FileUtils.writeString(File(dir, k), v) }
+                writeMenuEntry(context, dir)
+            }
             return null
         } catch (e: Exception) {
             Log.e(TAG, "import ${file.name}", e)
-            FileUtils.delete(dir)
+            discard()
             return e.message ?: context.getString(R.string.appimg_import_failed)
         }
     }
@@ -128,7 +137,7 @@ object AppImageManager {
             return context.getString(R.string.appimg_no_space_update, FileUtils.sizeToString(file.length() * 3))
         }
         return try {
-            extract(context, dir, file, onProgress) ?: run {
+            extract(context, dir, instance, file, onProgress) ?: run {
                 synchronized(lock) {
                     if (!isInstance(dir, instance)) return context.getString(R.string.appimg_gone)
                     LinuxFex.writeArch(dir, LinuxFex.elfMachine(file))
@@ -142,39 +151,63 @@ object AppImageManager {
         }
     }
 
-    private fun extract(context: Context, dir: File, file: File, onProgress: (String) -> Unit): String? {
-        val image = File(dir, "$IMAGE.new")
-        val links = File(dir, ".links").apply { mkdirs() }
+    /**
+     * Unpacks [file] beside the import [instance] in [dir], and puts it in its place when that is still the import
+     * there: another may have been made under the id while this one was unpacked.
+     */
+    private fun extract(context: Context, dir: File, instance: String?, file: File, onProgress: (String) -> Unit): String? {
+        val work = File(dir, ".import-" + UUID.randomUUID())
+        val gone = context.getString(R.string.appimg_gone)
+        if (!work.mkdir()) return gone
+        val image = File(work, IMAGE)
+        val links = File(work, ".links").apply { mkdirs() }
         try {
-            dir.mkdirs()
             onProgress(context.getString(R.string.user_apps_copying, file.name))
             file.inputStream().use { input -> image.outputStream().use { FileUtils.copy(input, it) } }
             image.setExecutable(true, false)
             onProgress(context.getString(R.string.appimg_extracting, file.name))
-            val unpack = if (LinuxFex.isX86(LinuxFex.elfMachine(image))) "${LinuxFex.TOOL} extract ./$IMAGE.new"
-                else "./$IMAGE.new --appimage-extract || { rm -rf squashfs-root AppDir; ${LinuxFex.TOOL} extract ./$IMAGE.new; }"
+            val unpack = if (LinuxFex.isX86(LinuxFex.elfMachine(image))) "${LinuxFex.TOOL} extract ./$IMAGE"
+                else "./$IMAGE --appimage-extract || { rm -rf squashfs-root AppDir; ${LinuxFex.TOOL} extract ./$IMAGE; }"
             val out = StringBuilder()
             // image.state is what droiddeck-appimage-run compares the image with to tell that the app updated it.
             val status = GuestCommand.run(context, listOf(
                 "/bin/bash", "-c",
-                "cd \"$1\" && rm -rf squashfs-root AppDir && { $unpack; } >/dev/null && " +
+                "cd \"$1\" && { $unpack; } >/dev/null && " +
                     "tree=$(readlink -f squashfs-root) && { [ -x \"\$tree/AppRun\" ] || { echo \"AppRun is missing or cannot run\"; false; }; } && " +
-                    "rm -rf app bundled-gl && mv \"\$tree\" app && rm -f squashfs-root && " +
-                    "mv -f $IMAGE.new $IMAGE && TZ=UTC0 stat -Lc '%s %y' -- $IMAGE > image.state",
-                "extract", "$GUEST_DIR/${dir.name}",
+                    "mv \"\$tree\" app && TZ=UTC0 stat -Lc '%s %y' -- $IMAGE > $IMAGE_STATE",
+                "extract", "$GUEST_DIR/${dir.name}/${work.name}",
             ), logName = "appimage-import", linkDir = links) { line -> if (out.length < 2000) out.appendLine(line) }
-            if (status != 0 || !File(dir, "app").isDirectory) {
-                listOf("squashfs-root", "AppDir").forEach { FileUtils.delete(File(dir, it)) }
+            if (status != 0 || !File(work, "app").isDirectory) {
                 return out.lines().lastOrNull { it.isNotBlank() }?.let { context.getString(R.string.appimg_extract_failed_detail, it) }
                     ?: context.getString(R.string.appimg_extract_failed)
             }
-            copyLinkedFiles(File(dir, "app"), links)
-            File(dir, IMAGE).let { FileUtils.writeString(File(dir, INSTALLED), stamp(it)) }
-            return null
+            copyLinkedFiles(File(work, "app"), links)
+            return synchronized(lock) {
+                when {
+                    !isInstance(dir, instance) -> gone
+                    !putInPlace(work, dir) -> context.getString(R.string.appimg_extract_failed)
+                    else -> null
+                }
+            }
         } finally {
-            image.delete()
-            FileUtils.delete(links)
+            FileUtils.delete(work)
         }
+    }
+
+    /** Moves the app and image unpacked in [work] into [dir]; false, with what was there before still there, when it cannot. */
+    internal fun putInPlace(work: File, dir: File): Boolean {
+        val app = File(dir, "app")
+        val old = File(work, "old")
+        if (app.exists() && !app.renameTo(old)) return false
+        if (!File(work, "app").renameTo(app) || !File(work, IMAGE).renameTo(File(dir, IMAGE))) {
+            FileUtils.delete(app)
+            if (old.exists() && !old.renameTo(app)) Log.e(TAG, "the app in $dir could not be put back")
+            return false
+        }
+        FileUtils.delete(File(dir, "bundled-gl"))
+        if (!File(work, IMAGE_STATE).renameTo(File(dir, IMAGE_STATE))) Log.w(TAG, "$dir is unpacked again when it starts")
+        FileUtils.writeString(File(dir, INSTALLED), stamp(File(dir, IMAGE)))
+        return true
     }
 
     private fun stamp(image: File) = "${image.length()} ${image.lastModified()}"
@@ -206,7 +239,7 @@ object AppImageManager {
             synchronized(lock) {
                 if (!isInstance(dir, instance)) return false
                 if (!same(current(), opened) || !same(opened(), opened) || stamp(image) != stamp || guestState(image) != state) return false
-                if (FileUtils.readString(File(dir, IMAGE_STATE))?.trim() != state) return false
+                if (!sameState(FileUtils.readString(File(dir, IMAGE_STATE))?.trim(), state)) return false
                 return meta.map { (k, v) -> FileUtils.writeString(File(dir, k), v) }.all { ok -> ok } &&
                     FileUtils.writeString(File(dir, INSTALLED), stamp)
             }
@@ -223,6 +256,12 @@ object AppImageManager {
             java.util.Locale.ROOT, attributes.size(),
             time.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT)), time.nano,
         )
+    }
+
+    /** Whether [a] and [b] are of one image: Android's file times have microseconds only, those of the guest's stat nanoseconds. */
+    internal fun sameState(a: String?, b: String?): Boolean {
+        fun micros(s: String) = s.replace(Regex("(\\.\\d{6})\\d+"), "$1")
+        return a != null && b != null && micros(a) == micros(b)
     }
 
     private fun copyLinkedFiles(app: File, links: File) {

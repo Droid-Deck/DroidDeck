@@ -45,6 +45,40 @@ class AppImageManagerTest {
         }
     }
 
+    @Test fun theImageStateIsComparedToTheMicrosecond() {
+        val guest = "1234 2026-03-04 05:06:07.123456789 +0000"
+        assertTrue(AppImageManager.sameState(guest, "1234 2026-03-04 05:06:07.123456000 +0000"))
+        assertTrue(!AppImageManager.sameState(guest, "1234 2026-03-04 05:06:07.123457000 +0000"))
+        assertTrue(!AppImageManager.sameState(guest, "1235 2026-03-04 05:06:07.123456000 +0000"))
+        assertTrue(!AppImageManager.sameState(null, null))
+    }
+
+    @Test fun anUnpackedImageTakesThePlaceOfTheOneBefore() {
+        val work = File(dir, ".import-1")
+        File(dir, "app").mkdirs()
+        File(dir, "app/old").createNewFile()
+        File(work, "app").mkdirs()
+        File(work, "app/new").createNewFile()
+        File(work, "image.AppImage").writeText("new")
+        File(work, "image.state").writeText("state")
+        assertTrue(AppImageManager.putInPlace(work, dir))
+        assertEquals(listOf("new"), File(dir, "app").list()!!.toList())
+        assertEquals("new", File(dir, "image.AppImage").readText())
+        assertEquals("state", File(dir, "image.state").readText())
+        assertNull(AppImageManager.replacedImage(dir))
+    }
+
+    @Test fun anImageThatCannotBePutInPlaceLeavesTheOneBefore() {
+        val work = File(dir, ".import-1")
+        File(dir, "app").mkdirs()
+        File(dir, "app/old").createNewFile()
+        File(dir, "image.AppImage").writeText("old")
+        File(work, "app").mkdirs()
+        assertTrue(!AppImageManager.putInPlace(work, dir))
+        assertEquals(listOf("old"), File(dir, "app").list()!!.toList())
+        assertEquals("old", File(dir, "image.AppImage").readText())
+    }
+
     @Test fun anImportKeepsTheInstanceItWasGiven() {
         val first = AppImageManager.instance(dir)
         assertTrue(first != null)

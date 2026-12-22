@@ -56,6 +56,25 @@ class AppImageRunTest(unittest.TestCase):
         self.assertEqual(127, result.returncode)
         self.assertTrue((self.dir / "app/AppRun").is_file())
 
+    def test_a_new_copy_that_cannot_be_put_in_place_leaves_the_one_before(self):
+        (self.dir / "image.AppImage").write_bytes(b"\x7fELF")
+        tools = self.tmp / "tools"
+        tools.mkdir()
+        (tools / "droiddeck-fex").write_text("#!/bin/bash\nmkdir squashfs-root && install -m755 /dev/null squashfs-root/AppRun\n")
+        (tools / "mv").write_text('#!/bin/bash\ncase "$*" in *.unpack.*) exit 1 ;; esac\nexec /bin/mv "$@"\n')
+        for tool in tools.iterdir():
+            tool.chmod(0o755)
+        (self.dir / "app/AppRun").write_text("#!/bin/bash\necho the one before\n")
+        (self.dir / "app/AppRun").chmod(0o755)
+        local = self.tmp / "run-local"
+        local.write_text(RUN.read_text().replace("FEX_TOOL=/usr/local/bin/droiddeck-fex", f"FEX_TOOL={tools}/droiddeck-fex"))
+        result = subprocess.run(["bash", str(local), str(self.dir)], capture_output=True, text=True, timeout=30,
+                                env=dict(os.environ, HOME=str(self.tmp / "home"), PATH=f"{tools}:{os.environ['PATH']}"))
+        self.assertIn("could not be put in place", result.stdout, result)
+        self.assertTrue((self.dir / "app/AppRun").is_file(), result)
+        self.assertFalse((self.dir / "image.state").exists())
+        self.assertEqual([], list(self.dir.glob(".old.*")) + list(self.dir.glob(".unpack.*")))
+
     def test_desktop_without_the_optional_helper_clears_the_marker_and_continues(self):
         script = (RUN.parents[4] / "desktop/droiddeck-desktop").read_text()
         block = script.split("export DD_DESKTOP=1", 1)[1].split("sh /usr/local/bin/droiddeck-diversion-stub", 1)[0]

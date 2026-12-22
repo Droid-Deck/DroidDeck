@@ -39,6 +39,9 @@ refresh_image() {
         esac
         printf '%s\n' "$state" > "$dir/image.state"
         [ -e "$old" ] && ! in_use "$old" && rm -rf -- "$old"
+      else
+        echo "== appimage $ARGV0: the new copy could not be put in place; starting the one unpacked before"
+        [ ! -e "$APPDIR" ] && [ -e "$old" ] && mv -- "$old" "$APPDIR"
       fi
     else
       echo "== appimage $ARGV0: $image could not be unpacked; starting the copy unpacked before"
