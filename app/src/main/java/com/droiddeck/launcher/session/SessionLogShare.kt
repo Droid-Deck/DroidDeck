@@ -41,13 +41,17 @@ object SessionLogShare {
         progress = 0f
         Thread({
             val csv = runCatching { performanceCsv(context) }
-                .onFailure { Log.w("SessionLogShare", "could not find performance benchmark CSV", it) }
+                .onFailure { Log.w("SessionLogShare", "could not prepare performance benchmark CSV", it) }
                 .getOrNull()
             main.post { progress = null; done(csv) }
         }, "share-performance-csv").start()
     }
 
-    internal fun performanceCsv(context: Context): File? {
+    internal fun performanceCsv(context: Context): File? = SessionPerformanceLog.withRecorderLock {
+        performanceCsvLocked(context)
+    }
+
+    private fun performanceCsvLocked(context: Context): File? {
         SessionPerformanceLog.recoverInterrupted(context)
         fun validCandidate(csv: File): File? {
             if (!csv.isFile) return null
@@ -68,13 +72,15 @@ object SessionLogShare {
         val standaloneDir = File(SessionFiles.logDirectory(context), SessionPerformanceLog.BENCHMARKS_DIR)
         val standaloneCsvs = standaloneDir.listFiles { file -> file.isFile && file.extension == "csv" }
             ?.mapNotNull(::validCandidate).orEmpty()
-        return (sessionCsvs + standaloneCsvs).maxByOrNull { it.lastModified() }
+        val source = (sessionCsvs + standaloneCsvs).maxByOrNull { it.lastModified() } ?: return null
+        val directory = exportDir(context).apply { mkdirs() }
+        val snapshot = File(directory, "performance-benchmark-${System.currentTimeMillis()}-${UUID.randomUUID()}.csv")
+        source.copyTo(snapshot, overwrite = false)
+        snapshot
     }
 
     fun shareCsvIntent(context: Context, csv: File): Intent {
-        val directory = shareDir(context).apply { mkdirs() }
-        val shared = File(directory, "performance-benchmark-${System.currentTimeMillis()}-${UUID.randomUUID()}.csv")
-        csv.copyTo(shared, overwrite = false)
+        val shared = csv
         val uri = FileProvider.getUriForFile(context, context.packageName + ".logs", shared)
         val send = Intent(Intent.ACTION_SEND)
             .setType("text/csv")
