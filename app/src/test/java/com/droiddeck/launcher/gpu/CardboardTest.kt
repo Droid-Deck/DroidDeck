@@ -122,6 +122,29 @@ class CardboardTest {
         }
     }
 
+    @Test fun androidXrPersistsOwnershipBeforeDispatchAndRecoversOnlyAbandonedLaunches() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val prefs = context.getSharedPreferences("android_xr_cleanup", android.content.Context.MODE_PRIVATE)
+        for (result in SteamVr.XrStart.values()) {
+            val owner = java.util.UUID.randomUUID().toString()
+            var recorded = false
+            assertEquals(result, SteamVr.launchAndroidXr(context, owner) {
+                recorded = !prefs.getString(owner, null).isNullOrBlank()
+                result
+            })
+            assertTrue(recorded)
+            assertEquals(result.needsCleanup, prefs.contains(owner))
+            SteamVr.recoverAndroidXrStops(context) { error("live or unclaimed launch") }
+            if (result.needsCleanup) {
+                prefs.edit().putString(owner, "previous-process").commit()
+                val stopped = mutableListOf<String>()
+                SteamVr.recoverAndroidXrStops(context) { stopped.add(it) }
+                assertEquals(listOf(owner), stopped)
+                assertFalse(prefs.contains(owner))
+            }
+        }
+    }
+
     @Test fun androidXrReentryRetriesOnlyPendingOwnersAndKeepsUnconfirmedStops() {
         val context = org.robolectric.RuntimeEnvironment.getApplication()
         val original = java.util.UUID.randomUUID().toString()

@@ -171,8 +171,22 @@ object SteamVr {
         else -> XrStart.FAILED
     }
 
+    private val xrProcess = java.util.UUID.randomUUID().toString()
+
     internal fun startAndroidXr(context: Context, owner: String, requestedAtNs: Long): XrStart =
-        startXr(context, "start-android-xr", requestedAtNs, owner)
+        launchAndroidXr(context, owner) { startXr(context, "start-android-xr", requestedAtNs, owner) }
+
+    internal fun launchAndroidXr(context: Context, owner: String, start: () -> XrStart): XrStart {
+        val pending = pendingStops(context)
+        // The guest can outlive the Android process even before the Start reply arrives.
+        if (!pending.edit().putString(owner, xrProcess).commit()) {
+            pending.edit().remove(owner).apply()
+            return XrStart.REJECTED
+        }
+        val result = runCatching(start).getOrDefault(XrStart.FAILED)
+        if (!result.needsCleanup) pending.edit().remove(owner).commit()
+        return result
+    }
 
     internal fun startQuest(context: Context, owner: String, requestedAtNs: Long): XrStart =
         startXr(context, "start-quest", requestedAtNs, owner)
@@ -195,8 +209,8 @@ object SteamVr {
         stopOwner(context, "stop-android-xr", it)
     }) {
         val pending = pendingStops(context)
-        for (owner in pending.all.keys) {
-            if (stop(owner)) pending.edit().remove(owner).commit()
+        for ((owner, process) in pending.all) {
+            if (process != xrProcess && stop(owner)) pending.edit().remove(owner).commit()
         }
     }
 

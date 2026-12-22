@@ -154,12 +154,12 @@ stop() {
         fi
         if [ "$attempts" -ge 20 ]; then
             echo 'SteamVR did not stop completely' >&2
-            if alive 'vrserver|vrcompositor'; then return 1; fi
-            if [ "$1" = stop-android-xr ] && alive vrstartup; then
-                # Keep the launch owner so a later scoped Stop can retry the surviving launcher.
-                quest_settings restore
+            if [ "$1" = stop-android-xr ] && alive "$runtime_processes"; then
+                # vrstartup can hand off to vrserver during shutdown. Keep the owner for either process.
+                if ! alive 'vrserver|vrcompositor'; then quest_settings restore; fi
                 return 1
             fi
+            if alive 'vrserver|vrcompositor'; then return 1; fi
             break
         fi
         sleep 0.1
@@ -393,6 +393,10 @@ start|start-quest|start-android-xr)
             record_latest started-ns "$started" || exit 1
             echo "DroidDeck SteamVR is already running"
             exit 0
+        fi
+        if [ "$1" = start ] && [ -f "$state/started-ns" ]; then
+            previous=$(cat "$state/started-ns") || exit 1
+            [ "$started" -ge "$previous" ] || exit 75
         fi
         if [ "$1" = start-quest ]; then record_time quest-claimed-ns "$claimed" || exit 1; fi
         stop start || exit 1

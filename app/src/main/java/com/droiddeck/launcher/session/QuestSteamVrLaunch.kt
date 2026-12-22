@@ -80,7 +80,8 @@ object QuestSteamVrLaunch {
         val marker = File(dir, "clock-boot")
         if (boot != null && readClock(marker) == boot.toLong()) return
         for (name in listOf(RETRY, FALLBACK, "started-ns", "non-quest-started-ns", "menu-launch-ns", "stopped-ns",
-            "quest-claimed-ns", "quest-request-ns", "xr-request-ns", "clock-boot")) {
+            "menu-accepted", "menu-starting", "menu-override", "quest-claimed-ns", "quest-request-ns",
+            "xr-request-ns", "clock-boot")) {
             val file = File(dir, name)
             check(!file.exists() || file.delete()) { "Cannot reset $name" }
         }

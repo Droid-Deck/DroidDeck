@@ -135,6 +135,16 @@ class SteamVrHelperTest(unittest.TestCase):
         self.menu_stop(250)
         self.assertEqual('next', active.read_text().strip())
 
+    def test_idle_ordinary_start_preserves_the_last_accepted_time(self):
+        state = self.runtime / 'droiddeck-steamvr'
+        self.assertEqual(0, self.timed_action('start', '300'))
+        self.assertEqual(0, self.timed_action('stop'))
+        self.assertFalse((state / 'stopped-ns').exists())
+        self.assertEqual(75, self.timed_action('start', '100'))
+        self.assertFalse((state / 'active').exists())
+        self.assertEqual('300', (state / 'started-ns').read_text().strip())
+        self.assertEqual(0, self.timed_action('start', '300'))
+
     def test_android_xr_rejects_a_stale_start_after_an_owner_scoped_stop(self):
         state = self.runtime / 'droiddeck-steamvr'
         self.assertEqual(0, self.timed_action('start-android-xr', 'first', '300'))
@@ -530,6 +540,18 @@ class SteamVrHelperTest(unittest.TestCase):
         self.executable(self.commands / 'pgrep', 'case "$2" in *vrdashboard*) echo "$PPID";; esac')
         self.start()
         self.assertEqual(75, self.xr('start', 'blocked').returncode)
+
+    def test_shutdown_keeps_owner_when_startup_hands_off_to_server_at_deadline(self):
+        self.assertEqual(0, self.xr('start', 'owner').returncode)
+        self.helper.write_text(self.helper.read_text().replace('kill ', 'true '))
+        self.executable(self.commands / 'pgrep',
+                        'case "$2" in *vrstartup*vrserver*|*vrserver*vrstartup*) echo "$PPID";; esac')
+        self.assertNotEqual(0, self.xr('stop', 'owner').returncode)
+        active = self.runtime / 'droiddeck-steamvr/active'
+        self.assertEqual('owner', active.read_text())
+        self.executable(self.commands / 'pgrep', 'exit 1')
+        self.assertEqual(0, self.xr('stop', 'owner').returncode)
+        self.assertFalse(active.exists())
 
     def test_lingering_startup_allows_preference_restore_but_not_a_fresh_launch(self):
         self.environment['DROIDDECK_VR_PRESENT'] = 'questwsi'
