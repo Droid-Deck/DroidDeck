@@ -3,7 +3,9 @@
 
 #include <stdint.h>
 
-enum fg_hold_event { FG_HOLD_UNCHANGED, FG_HOLD_HELD, FG_HOLD_RESUMED };
+#define FG_HOLD_PROBE_FRAMES 3
+
+enum fg_hold_event { FG_HOLD_UNCHANGED, FG_HOLD_HELD, FG_HOLD_RESUMED, FG_HOLD_PROBE_FAILED };
 
 struct fg_hold {
     int phase;
@@ -13,11 +15,16 @@ struct fg_hold {
     uint32_t rate_mhz;
     uint64_t frames, window_frames;
     int64_t frame_ns, window_ns;
+    int64_t gap_ns, probe_due_ns, probe_start_ns;
+    int64_t probe_ns[FG_HOLD_PROBE_FRAMES];
+    int probe_seen;
 };
 
 void fg_hold_reset(struct fg_hold *h);
-/* 1 while a fixed multiplier must not generate. The game's rate can only be judged while nothing is generated. */
+/* 1 while a fixed multiplier must not generate. Generation paces the game to refresh / multiplier, so a game
+ * sitting there is held for a few frames now and then to see what it delivers on its own. */
 int fg_hold_update(struct fg_hold *h, int64_t now_ns, uint64_t game_frames, uint32_t refresh_mhz,
-                   enum fg_hold_event *event);
+                   uint32_t multiplier, enum fg_hold_event *event);
+int fg_hold_probing(const struct fg_hold *h);
 
 #endif

@@ -15,6 +15,7 @@ SOURCE = Path(__file__).resolve().parents[2] / 'app/src/main/cpp/waylandcomp/src
 GAME = r'''
 #include <assert.h>
 #include <stdint.h>
+#include <string.h>
 #include "framegen_hold.h"
 
 static int64_t now = 1000000000LL;
@@ -25,19 +26,27 @@ static double owed;
 MODULE = GAME + r'''
 static struct fg_hold h;
 static int held, last = -1, switches, held_events, resume_events;
+static int probes, probe_refreshes, longest_probe;
+/* Refreshes for which the game is still paced after generation stops. */
+static int lag, pace_left;
 
 /* One panel refresh per step. While generation runs the game gets every other refresh, unless unthrottled. */
 static void run_at(double seconds, double fps, uint32_t mhz, int throttled) {
     const double hz = mhz ? mhz / 1000.0 : 60.0;
     for (int i = 0; i < (int)(seconds * hz + 0.5); i++) {
         double rate = fps;
-        if (!held && throttled && rate > hz / 2) rate = hz / 2;
+        if (!held) pace_left = lag;
+        if ((!held || pace_left-- > 0) && throttled && rate > hz / 2) rate = hz / 2;
         now += (int64_t)(1e9 / hz);
         for (owed += rate / hz; owed >= 1.0 - 1e-9; owed -= 1.0) frames++;
         enum fg_hold_event event;
-        held = fg_hold_update(&h, now, frames, mhz, &event);
+        held = fg_hold_update(&h, now, frames, mhz, 2, &event);
         held_events += event == FG_HOLD_HELD;
         resume_events += event == FG_HOLD_RESUMED;
+        probes += event == FG_HOLD_PROBE_FAILED;
+        if (fg_hold_probing(&h)) {
+            if (++probe_refreshes > longest_probe) longest_probe = probe_refreshes;
+        } else probe_refreshes = 0;
         if (last >= 0 && held != last) switches++;
         last = held;
     }
@@ -49,10 +58,13 @@ static void stall(double seconds, uint32_t mhz) { run(seconds, 0, mhz); }
 
 static void arm(void) {
     fg_hold_reset(&h);
-    held = held_events = resume_events = switches = 0;
+    held = held_events = resume_events = switches = probes = probe_refreshes = longest_probe = 0;
     last = -1;
     owed = 0;
 }
+
+/* Generating, apart from the probes. */
+static int generating(void) { return !held || fg_hold_probing(&h); }
 
 static void expect_generating(double fps, uint32_t mhz) {
     arm();
@@ -61,10 +73,10 @@ static void expect_generating(double fps, uint32_t mhz) {
     run(0.25, fps, mhz);
     assert(!held);
     run(30, fps, mhz);
-    assert(!held && switches == 1 && !held_events && !resume_events);
+    assert(generating() && !held_events && !resume_events);
 }
 
-int main(void) {
+static void decisions(void) {
     run(1, 60, 60000);
 
     arm();
@@ -80,7 +92,17 @@ int main(void) {
     expect_generating(30, 60000);
     expect_generating(45, 60000);
     expect_generating(60, 120000);
-    expect_generating(52, 60000);
+
+    /* At 83% of the panel a few frames can look like the panel rate, since frames land on whole refreshes. The
+     * window that follows says otherwise, and each such try comes later. */
+    arm();
+    int held_refreshes = 0;
+    for (int i = 0; i < 600 * 60; i++) {
+        run(1.0 / 60, 50, 60000);
+        held_refreshes += held;
+    }
+    assert(held_events <= 9 && held_events - resume_events <= 1);
+    assert(held_refreshes <= 15 * 60);
 
     /* A held game slows down: a second clearly under the panel rate before generation starts. */
     arm();
@@ -90,7 +112,7 @@ int main(void) {
     run(1.0, 45, 60000);
     assert(!held && resume_events == 1);
     run(30, 45, 60000);
-    assert(!held && switches == 1);
+    assert(generating() && resume_events == 1 && held_events == 1);
 
     /* A heavy scene, a loading stall, a light scene, and back. */
     arm();
@@ -112,21 +134,25 @@ int main(void) {
     assert(held && switches == 0);
     arm();
     run(3, 50, 60000);
-    for (int i = 0; i < 100; i++) run(0.3, i & 1 ? 56 : 50, 60000);
-    assert(!held && switches == 1);
+    for (int i = 0; i < 100; i++) run(0.3, i & 1 ? 45 : 40, 60000);
+    assert(generating() && !held_events);
+    /* One that a probe finds fast enough is held once, and stays. */
+    for (int i = 0; i < 400; i++) run(0.3, i & 1 ? 56 : 50, 60000);
+    assert(held && held_events == 1 && !resume_events);
 
     /* The panel rate changes under a game. */
     arm();
     run(5, 60, 120000);
-    assert(!held);
+    assert(generating() && !held_events);
     run(5, 60, 60000);
     assert(held);
     run(5, 60, 120000);
-    assert(!held);
+    assert(generating() && resume_events == 1);
 
     /* A game that generation does not slow down shows its rate while generating. */
     arm();
-    run(3, 30, 60000);
+    run(2, 30, 60000);
+    assert(!held);
     run_at(2, 60, 60000, 0);
     assert(held);
 
@@ -150,6 +176,55 @@ int main(void) {
     arm();
     run(10, 60, 0);
     assert(!held && switches == 0);
+}
+
+static void dip(void) {
+    lag = 2;
+    arm();
+    run(3, 60, 60000);
+    run(1.2, 40, 60000);
+    assert(!held && resume_events == 1);
+    run(4, 60, 60000);
+    assert(held && held_events == 2 && !probes);
+}
+
+static void raised_limit(void) {
+    lag = 2;
+    arm();
+    run(10, 30, 60000);
+    assert(!held);
+    /* The probes so far were at about 3 and 9 s, so the next is due within 12 s. */
+    run(13, 60, 60000);
+    assert(held && held_events == 1);
+    run(30, 60, 60000);
+    assert(held && held_events == 1 && !resume_events);
+}
+
+static void capped_at_30(void) {
+    arm();
+    run(600, 30, 60000);
+    assert(probes >= 5 && probes <= 9);
+    assert(longest_probe <= 7);
+    assert(!held_events);
+}
+
+static void slow_game(void) {
+    arm();
+    run(600, 20, 60000);
+    assert(!probes && !longest_probe && !held_events && switches <= 2);
+    /* The same game once its scene lets it fill the panel again. */
+    run(2, 60, 60000);
+    assert(held && held_events == 1);
+}
+
+int main(int argc, char **argv) {
+    assert(argc == 2);
+    if (!strcmp(argv[1], "decisions")) decisions();
+    else if (!strcmp(argv[1], "dip")) dip();
+    else if (!strcmp(argv[1], "raised_limit")) raised_limit();
+    else if (!strcmp(argv[1], "capped_at_30")) capped_at_30();
+    else if (!strcmp(argv[1], "slow_game")) slow_game();
+    else return 2;
     return 0;
 }
 '''
@@ -166,11 +241,13 @@ static _Atomic int g_armed = 1, g_mult = 2, g_target, g_held, g_hold_restart = 1
 static struct fg_hold g_hold;
 static float g_presented_rate, g_source_rate;
 static int64_t g_window_start_ns;
+static int pacer_resets, engine_idles;
 static int engine_usable(void) { return 1; }
 static int64_t now_ns(void) { return now; }
 static uint64_t droiddeck_game_frames(void) { return frames; }
 static uint32_t droiddeck_output_refresh_mhz(void) { return 60000; }
-static void fge_pacer_reset(void) {}
+static void fge_pacer_reset(void) { pacer_resets++; }
+static void fge_idle(void) { engine_idles++; }
 '''
 
 BRIDGE_CHECKS = r'''
@@ -215,8 +292,23 @@ int main(void) {
     run(1, 60);
     assert(!vkp_framegen_active() && !vkp_framegen_extra_images());
     g_armed = 1;
-    run(600, 30);
+    run(60, 30);
     assert(vkp_framegen_active() && vkp_framegen_extra_images() == 1);
+
+    /* A probe neither releases the engine nor restarts the pacer when it fails. */
+    const int resets = pacer_resets;
+    int probing = 0;
+    for (int i = 0; i < 600; i++) {
+        run(1, 30);
+        if (!fg_hold_probing(&g_hold)) continue;
+        probing++;
+        const int idles = engine_idles;
+        vkp_framegen_idle();
+        assert(engine_idles == idles);
+    }
+    assert(probing && vkp_framegen_active() && pacer_resets == resets);
+    vkp_framegen_idle();
+    assert(engine_idles == 1);
     return 0;
 }
 '''
@@ -224,7 +316,7 @@ int main(void) {
 
 @unittest.skipUnless(shutil.which(os.environ.get('CC', 'cc')), 'needs a host C compiler')
 class FramegenHoldTest(unittest.TestCase):
-    def compile_and_run(self, code):
+    def compile_and_run(self, code, *arguments):
         compiler = shutil.which(os.environ.get('CC', 'cc'))
         with tempfile.TemporaryDirectory(prefix='droiddeck-framegen-hold-') as folder:
             probe = Path(folder) / 'hold.c'
@@ -234,16 +326,28 @@ class FramegenHoldTest(unittest.TestCase):
                                     str(SOURCE / 'framegen_hold.c'), '-o', str(binary)],
                                    capture_output=True, text=True)
             self.assertEqual(0, built.returncode, built.stderr)
-            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10)
+            ran = subprocess.run([str(binary), *arguments], capture_output=True, text=True, timeout=10)
             self.assertEqual(0, ran.returncode, ran.stderr)
 
     def test_a_fixed_multiplier_waits_while_the_game_alone_fills_the_panel(self):
-        self.compile_and_run(MODULE)
+        self.compile_and_run(MODULE, 'decisions')
+
+    def test_a_one_second_dip_recovers_within_the_first_gap(self):
+        self.compile_and_run(MODULE, 'dip')
+
+    def test_a_raised_limit_recovers(self):
+        self.compile_and_run(MODULE, 'raised_limit')
+
+    def test_a_game_limited_to_30_is_probed_rarely_and_briefly(self):
+        self.compile_and_run(MODULE, 'capped_at_30')
+
+    def test_a_slow_game_is_never_probed(self):
+        self.compile_and_run(MODULE, 'slow_game')
 
     def test_the_bridge_reports_inactive_while_held_and_keeps_its_swapchain_images(self):
         source = (SOURCE / 'framegen_bridge.c').read_text()
         names = ('vkp_framegen_armed', 'vkp_framegen_active', 'vkp_framegen_extra_images', 'engine_built',
-                 'vkp_framegen_pace')
+                 'vkp_framegen_idle', 'vkp_framegen_pace')
         self.compile_and_run(BRIDGE + '\n'.join(function(source, name) for name in names) + BRIDGE_CHECKS)
 
 

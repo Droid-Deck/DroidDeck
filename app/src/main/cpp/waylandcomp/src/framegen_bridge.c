@@ -970,7 +970,8 @@ int vkp_framegen_answer_fd(void) { return fge_lsfg_npu_answer_fd(); }
 int vkp_framegen_late_real(void) { return g_engine_ok && fge_lsfg_npu_active(); }
 
 void vkp_framegen_idle(void) {
-    if (g_engine_ok) fge_idle();
+    /* A probe is over before releasing and reopening the engine would pay off. */
+    if (g_engine_ok && !fg_hold_probing(&g_hold)) fge_idle();
 }
 
 /* Holding before the chain is built would move that build, seconds long, to the middle of the game. */
@@ -986,11 +987,16 @@ void vkp_framegen_pace(void) {
     enum fg_hold_event event = FG_HOLD_UNCHANGED;
     if (atomic_exchange(&g_hold_restart, 0) || !fixed) fg_hold_reset(&g_hold);
     if (fixed)
-        held = fg_hold_update(&g_hold, now_ns(), droiddeck_game_frames(), droiddeck_output_refresh_mhz(), &event);
-    if (event != FG_HOLD_UNCHANGED)
+        held = fg_hold_update(&g_hold, now_ns(), droiddeck_game_frames(), droiddeck_output_refresh_mhz(),
+                              (uint32_t)atomic_load(&g_mult), &event);
+    if (event == FG_HOLD_PROBE_FAILED)
+        FGLOG("frame generation stays on: the game delivered %.1f fps in a probe; next probe in %d s or later",
+              g_hold.rate_mhz / 1000.0, (int)((g_hold.probe_due_ns - now_ns()) / 1000000000LL));
+    else if (event != FG_HOLD_UNCHANGED)
         FGLOG("frame generation %s: the game delivers %.1f fps on a %.1f Hz panel",
               event == FG_HOLD_HELD ? "held" : "resumes", g_hold.rate_mhz / 1000.0, g_hold.refresh_mhz / 1000.0);
-    if (atomic_exchange(&g_held, held) && !held) {
+    /* A failed probe is too short to disturb the rates and the pacer. */
+    if (atomic_exchange(&g_held, held) && !held && event != FG_HOLD_PROBE_FAILED) {
         g_window_start_ns = 0;
         g_presented_rate = g_source_rate = 0.0f;
         fge_pacer_reset();
