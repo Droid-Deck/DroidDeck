@@ -37,12 +37,12 @@ internal object PortPartial {
         } + file.path
     }
 
-    fun finish(paths: Set<String>, path: String, folder: Boolean = false, clearDescendants: Boolean = false): Set<String> {
+    fun finish(paths: Set<String>, path: String, folder: Boolean = false, repaired: Collection<File> = emptyList()): Set<String> {
         val file = File(path).absoluteFile
-        val cleared = if (folder && clearDescendants) {
-            paths.filterNotTo(HashSet()) { mark -> beneath(readyPath(mark) ?: File(mark), file) }
-        } else {
-            paths - file.path - (FILE_READY + file.path) - (FOLDER_READY + file.path)
+        val roots = if (folder) repaired.map { it.absoluteFile } else emptyList()
+        val cleared = paths.filterNotTo(HashSet()) { mark ->
+            val target = readyPath(mark) ?: File(mark)
+            target == file || roots.any { beneath(target, it) }
         }
         return if (isPartial(cleared, file.path)) {
             cleared + ((if (folder) FOLDER_READY else FILE_READY) + file.path)

@@ -126,8 +126,8 @@ object PortsState {
     private var marks = 0L
     private val markedAt = mutableMapOf<String, Long>()
 
-    internal fun markDelivered(app: Context, key: String, path: String, wholeFolder: Boolean = false) {
-        editPartial(app) { PortPartial.finish(it, path, folder = File(path).isDirectory, clearDescendants = wholeFolder) }
+    internal fun markDelivered(app: Context, key: String, path: String, repaired: Collection<File> = emptyList()) {
+        editPartial(app) { PortPartial.finish(it, path, folder = File(path).isDirectory, repaired = repaired) }
         main.post {
             markedAt[key] = ++marks
             delivered = delivered + (key to path)
@@ -503,8 +503,10 @@ object PortsState {
                         finish(port.id, message, app)
                         throw IllegalStateException(message)
                     }
-                    markDelivered(app, deliveryKey(port.id, need), out.absolutePath,
-                        wholeFolder = need?.wholeFolder == true && shape == PortData.Shape.FOLDER && named.isEmpty())
+                    val repaired = if (need?.wholeFolder == true && shape == PortData.Shape.FOLDER && named.isEmpty()) {
+                        source.listFiles().orEmpty().map { File(out, it.name) }
+                    } else emptyList()
+                    markDelivered(app, deliveryKey(port.id, need), out.absolutePath, repaired)
                     origin?.takeIf { it.exact }?.let { o ->
                         Log.i(TAG, "moved ${o.title} into ${out.path}; uninstalling what is left of it")
                         main.post { o.remove(app) }
@@ -564,7 +566,7 @@ object PortsState {
 
     internal fun storeJob(port: PortCatalog.Port, need: PortCatalog.DataNeed?, target: File, label: String, bytes: Long): org.json.JSONObject =
         org.json.JSONObject().put("port", port.id).put("cover", port.cover.orEmpty()).put("delivery", deliveryKey(port.id, need))
-            .put("target", target.path).put("label", label).put("bytes", bytes)
+            .put("target", target.path).put("label", label).put("bytes", bytes).put("wholeFolder", need?.wholeFolder == true)
 
     internal fun resumeStore(context: Context, job: org.json.JSONObject) = storeDownload(context.applicationContext, job)
 
@@ -587,7 +589,7 @@ object PortsState {
                         finish(portId, e.message ?: e.toString(), app)
                         throw e
                     } ?: run { finish(portId, null, app); return null }
-                    markDelivered(app, key, out)
+                    markDelivered(app, key, out, if (job.optBoolean("wholeFolder")) listOf(File(out)) else emptyList())
                     finish(portId, null, app)
                     return out
                 }
