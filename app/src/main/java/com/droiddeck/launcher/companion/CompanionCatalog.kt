@@ -77,7 +77,7 @@ object CompanionCatalog {
 
     /** Downloads [entry], checks it against the catalog's hash, installs it and marks it verified. */
     fun install(context: Context, entry: Entry, progress: (Float) -> Unit = {}): CompanionStore.Installed {
-        val dir = File(context.cacheDir, "companion-downloads").apply { mkdirs() }
+        val dir = File(context.cacheDir, "companion-packages").apply { mkdirs(); Downloader.sweepAbandoned(this) }
         val file = File(dir, "${entry.sha256}.ddcompanion")
         var downloaded = false
         try {

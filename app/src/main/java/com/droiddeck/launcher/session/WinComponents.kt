@@ -397,7 +397,7 @@ object WinComponents {
             val sha = archive.optString("sha256").takeIf { it.matches(Regex("(?i)[0-9a-f]{64}")) }
             // With a known checksum the partial file outlives this attempt, so the next one continues it.
             val file = if (sha == null) File(work, "${c.name}.files.tar.xz")
-                else File(File(context.cacheDir, "wincomponents-partial").apply { mkdirs() }, "$sha.files.tar.xz")
+                else File(File(context.cacheDir, "wincomponents-partial").apply { mkdirs(); Downloader.sweepAbandoned(this) }, "$sha.files.tar.xz")
             if (!Downloader.downloadFile(url, file, sha != null, sha) { f -> onProgress(Progress(c.name, archiveName, Phase.DOWNLOAD, if (f < 0) -1 else Math.round(f * 100f))) }) {
                 return null to "download failed: $archiveName"
             }

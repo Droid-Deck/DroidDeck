@@ -357,7 +357,7 @@ object UserApps {
     }
 
     private fun withDownload(context: Context, release: Release, onProgress: (String, Int) -> Unit, use: (File) -> String?): String? {
-        val download = File(File(context.cacheDir, "user-apps").apply { mkdirs() }, release.asset)
+        val download = File(File(context.cacheDir, "user-apps").apply { mkdirs(); Downloader.sweepAbandoned(this) }, release.asset)
         // With a known checksum an interrupted download continues from its partial file next time.
         var keep = release.sha256 != null
         try {

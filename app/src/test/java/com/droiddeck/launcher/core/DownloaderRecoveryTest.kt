@@ -41,7 +41,7 @@ class DownloaderRecoveryTest {
         Downloader.chunkRetryBackoffMs = chunkBackoff
     }
 
-    private inner class Origin(@Volatile var etag: String = "\"same\"", @Volatile var status: Int = 200, val pauseMs: Long = 1L, val onRequest: () -> Unit = {}) {
+    private inner class Origin(@Volatile var etag: String = "\"same\"", @Volatile var status: Int = 200, @Volatile var pauseMs: Long = 1L, val onRequest: () -> Unit = {}) {
         /** Bytes each answer sends before it breaks off, in turn; every answer then starts from the first byte. */
         @Volatile var breaksAfter: List<Int> = emptyList()
         val socket = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
@@ -202,6 +202,56 @@ class DownloaderRecoveryTest {
         }
     }
 
+    @Test fun aSlowMirrorKeepsThePartialItBegan() {
+        val saved = listOf(Downloader.crawlWarmupMs, Downloader.crawlWindowMs, Downloader.crawlMinBytesPerSec)
+        Downloader.crawlWarmupMs = 100L
+        Downloader.crawlWindowMs = 300L
+        Downloader.crawlMinBytesPerSec = 2L * MB
+        try {
+            for (workerCount in listOf(1, 8)) {
+                Downloader.parallelWorkers = workerCount
+                sent.set(0)
+                offline = false
+                cutAfter = 5L * MB
+                val direct = Origin(etag = "\"other\"", status = 503)
+                val mirror = Origin()
+                val target = File(dir, "began-$workerCount.tar.zst")
+                assertFalse(fetch(target, direct, mirror))
+                val kept = Downloader.completedBytes(target, sha256)
+                assertTrue("kept $kept", kept > 2L * MB)
+                cutAfter = Long.MAX_VALUE
+                offline = false
+                direct.status = 200
+                mirror.pauseMs = 400L
+                val stop = System.nanoTime() + 3_000_000_000L
+                assertFalse(Downloader.downloadCandidates(direct.url, listOf(direct.url, mirror.url), target, true, sha256, { System.nanoTime() > stop }, null))
+                assertTrue("kept ${Downloader.completedBytes(target, sha256)} of $kept", Downloader.completedBytes(target, sha256) >= kept)
+            }
+        } finally {
+            Downloader.crawlWarmupMs = saved[0]
+            Downloader.crawlWindowMs = saved[1]
+            Downloader.crawlMinBytesPerSec = saved[2]
+        }
+    }
+
+    @Test fun onlyLeftoversNobodyContinuesAreSwept() {
+        val old = System.currentTimeMillis() - Downloader.ABANDONED_MS - 60_000L
+        val stale = File(dir, "stale.part").apply { writeText("x"); setLastModified(old) }
+        val recent = File(dir, "recent.part").apply { writeText("x") }
+        val staleFolder = File(dir, "stale").apply { mkdirs(); File(this, "a").apply { writeText("x"); setLastModified(old) }; setLastModified(old) }
+        val usedFolder = File(dir, "used").apply { mkdirs(); File(this, "a").writeText("x"); setLastModified(old) }
+        Downloader.sweepAbandoned(dir)
+        assertEquals(listOf(false, true, false, true), listOf(stale, recent, staleFolder, usedFolder).map { it.exists() })
+    }
+
+    @Test fun aFullDiskIsNotACutOffDownload() {
+        val target = File(dir, "file.tar.zst")
+        offline = true
+        assertFalse(Downloader.downloadFile(Origin().url, target, true, sha256, null))
+        assertTrue(Downloader.canContinue(target, 1L, sha256))
+        assertFalse(Downloader.canContinue(target, Long.MAX_VALUE, sha256))
+    }
+
     @Test fun aDownloadRecoversByItselfOnceTheNetworkIsBack() {
         val waits = Downloader.recoveryWaitsMs
         Downloader.recoveryWaitsMs = longArrayOf(50L, 300L, 300L, 300L)
@@ -266,13 +316,23 @@ class DownloaderRecoveryTest {
         assertArrayEquals(data, target.readBytes())
     }
 
-    @Test fun onlyAWholeFileThatFailsItsChecksumCountsAsRejected() {
+    @Test fun onlyABadOrMissingFileCountsAsRejected() {
         val direct = Origin()
         assertFalse(Downloader.downloadFile(direct.url, File(dir, "bad.tar.zst"), true, "0".repeat(64), null, null))
         assertTrue(Downloader.lastRejected())
+        direct.status = 503
+        assertFalse(Downloader.downloadFile(direct.url, File(dir, "none.tar.zst"), true, sha256, null, null))
+        assertFalse(Downloader.downloadCandidates(direct.url, listOf(direct.url, Origin().url), File(dir, "mirror.tar.zst"), true, "0".repeat(64), null))
+        assertFalse("a bad mirror says nothing about the original", Downloader.lastRejected())
+        direct.status = 200
         offline = true
         assertFalse(Downloader.downloadFile(direct.url, File(dir, "file.tar.zst"), true, sha256, null, null))
         assertFalse(Downloader.lastRejected())
+        offline = false
+        direct.status = 404
+        val gone = File(dir, "gone.tar.zst")
+        assertFalse(Downloader.downloadFile(direct.url, gone, true, sha256, null, null))
+        assertFalse("a missing file does not come back by asking again", Downloader.canContinue(gone, 1L, sha256))
     }
 
     private companion object { const val MB = 1 shl 20 }

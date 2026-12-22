@@ -19,7 +19,8 @@ class SetupRetryTest {
     private var task: Pair<Long, Runnable>? = null
     private val started = ArrayList<Pair<Step, Long>>()
     private var gaveUp = 0
-    private val retry = SetupRetry({ now }, { delay, run -> task = now + delay to run }, { task = null }, { started += it to now }, { gaveUp++ })
+    private var held = false
+    private val retry = SetupRetry({ now }, { delay, run -> task = now + delay to run }, { task = null }, { started += it to now }, { gaveUp++ }, { held })
 
     private fun advance(ms: Long) {
         val end = now + ms
@@ -93,5 +94,58 @@ class SetupRetryTest {
         assertFalse(retry.waiting())
         assertEquals(null, task)
         assertTrue("${started.size}", started.size < 15)
+    }
+
+    @Test fun setupHeldBackWaitsAndGoesOnWhenThatEnds() {
+        held = true
+        retry.failed(context, Step.RUNTIME)
+        advance(10 * 60_000L)
+        assertTrue(started.isEmpty())
+        assertTrue(retry.waiting())
+        assertTrue(retry.heldBack())
+        held = false
+        retry.networkBack()
+        assertFalse("awake before the next start", retry.heldBack())
+        advance(SetupRetry.NETWORK_SETTLE_MS)
+        assertEquals(1, started.size)
+        assertEquals(0, gaveUp)
+    }
+
+    @Test fun batterySaverEndingAfterALongSleepStartsSetupAgain() {
+        held = true
+        retry.failed(context, Step.STEAM)
+        advance(10_000L)
+        now += 2 * SetupRetry.GIVE_UP_MS
+        held = false
+        advance(1L)
+        assertEquals(0, gaveUp)
+        assertEquals(1, started.size)
+    }
+
+    @Test fun setupHeldBackForHalfAnHourGivesUp() {
+        held = true
+        retry.failed(context, Step.RUNTIME)
+        advance(SetupRetry.GIVE_UP_MS + 30_000)
+        assertFalse(retry.waiting())
+        assertEquals(1, gaveUp)
+    }
+
+    @Test fun aStepThatFailedForGoodIsNotStartedAgain() {
+        retry.failed(context, Step.PROTON)
+        retry.drop(Step.PROTON)
+        advance(SetupRetry.GIVE_UP_MS)
+        assertTrue(started.isEmpty())
+        assertFalse(retry.waiting())
+    }
+
+    @Test fun aBriefSwitchToMobileDataDoesNotEndSetup() {
+        held = true
+        retry.failed(context, Step.RUNTIME)
+        advance(2 * 60_000L)
+        assertTrue(started.isEmpty())
+        held = false
+        advance(SetupRetry.HELD_CHECK_MS)
+        assertEquals(1, started.size)
+        assertEquals(0, gaveUp)
     }
 }

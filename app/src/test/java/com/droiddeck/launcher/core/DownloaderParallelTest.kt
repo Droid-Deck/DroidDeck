@@ -997,15 +997,8 @@ class DownloaderParallelTest {
                 File(dest.path + ".resume.properties").outputStream().use { props.store(it, "test") }
                 assertTrue(Downloader.downloadCandidates(urls[0], urls, dest, true, sha, null))
                 assertArrayEquals(data, dest.readBytes())
-                assertEquals("bytes=$kept-", ranges[holder].first())
-                if (holder == 0) {
-                    assertEquals(1, ranges[0].size)
-                    assertEquals(emptyList<String?>(), ranges[1].toList())
-                } else {
-                    // A slow fallback gives the partial back to the first source, which continues it.
-                    assertEquals(1, ranges[1].size)
-                    assertTrue(ranges[0].single()!!.removePrefix("bytes=").removeSuffix("-").toInt() > kept)
-                }
+                assertEquals(listOf<String?>("bytes=$kept-"), ranges[holder].toList())
+                assertEquals(emptyList<String?>(), ranges[1 - holder].toList())
             } finally {
                 servers.forEach { it.second() }
             }

@@ -836,4 +836,18 @@ class ProtonExtrasTest {
         assertNull(ProtonExtras.newestAsset(context, own) { JSONArray() })
         assertNull("GitHub answered that there is no build", ProtonExtras.newestAsset(context, own) { null })
     }
+
+    @Test
+    fun onlyAPartialOfTheWantedBuildIsResumedSoon() {
+        val context = RuntimeEnvironment.getApplication()
+        val own = tool("droiddeck")
+        val name = "DroidDeck-Proton-11-8-aarch64.tar.gz"
+        ProtonExtras.newestAsset(context, own) { JSONArray().put(release("DroidDeck-Proton-11-8", asset(name, "sha256:" + "a".repeat(64)))) }
+        val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
+        File(downloads, "droiddeck-DroidDeck-Proton-11-7-aarch64.tar.gz.resume.properties").writeText("x")
+        assertFalse(ProtonExtras.partlyDownloaded(context, own, "DroidDeck-Proton-11-8"))
+        File(downloads, "droiddeck-$name.resume.properties").writeText("x")
+        assertTrue(ProtonExtras.partlyDownloaded(context, own, "DroidDeck-Proton-11-8"))
+        assertFalse(ProtonExtras.partlyDownloaded(context, own, "DroidDeck-Proton-11-9"))
+    }
 }

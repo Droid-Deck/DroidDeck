@@ -427,17 +427,21 @@ public final class LinuxRuntimeInstaller {
                     Downloader.completedBytes(archive, release.sha256));
             download.part(0L, 0f);
             if (!LinuxRuntime.patchedProot(context) && !AddonPack.PROOT.await(context, () -> true, download.pack(prootSize))
-                    && !LinuxRuntime.stockProotAllowed(context))
+                    && !LinuxRuntime.stockProotAllowed(context)) {
+                RuntimeAutoUpdate.downloading(context, release.version, AddonPack.PROOT.getCutOff());
                 return fail("Cannot download proot", AddonPack.PROOT.getFailure());
+            }
             download.done(prootSize);
-            if (!AddonPack.DIRECTAUDIO.await(context, () -> true, download.pack(audioSize)))
+            if (!AddonPack.DIRECTAUDIO.await(context, () -> true, download.pack(audioSize))) {
+                RuntimeAutoUpdate.downloading(context, release.version, AddonPack.DIRECTAUDIO.getCutOff());
                 return fail("Cannot download DirectAudio", AddonPack.DIRECTAUDIO.getFailure());
+            }
             download.done(audioSize);
             boolean ok = Downloader.downloadFile(release.url, archive, true, release.sha256, (fraction) -> {
                 if (fraction >= 0) download.lastPart(release.size, fraction);
             });
             if (!ok) {
-                RuntimeAutoUpdate.downloading(context, release.version, !Downloader.lastRejected());
+                RuntimeAutoUpdate.downloading(context, release.version, Downloader.canContinue(archive, release.size, release.sha256));
                 return fail("Cannot download the runtime", Downloader.lastFailure());
             }
 

@@ -76,6 +76,46 @@ class RuntimeInstallServiceTest {
         RuntimeInstallService.holdForPackage(refusing, "Setup")()
     }
 
+    @Test fun aRefusedHoldIsCoveredOnceTheAppIsBack() {
+        val refusing = object : android.content.ContextWrapper(context) {
+            override fun startForegroundService(service: Intent) = throw IllegalStateException("not allowed from the background")
+        }
+        val hold = RuntimeInstallService.holdForPackage(refusing, "Setup")
+        assertEquals(null, shadowOf(context).nextStartedService)
+        RuntimeInstallService.cover(context)
+        val service = Robolectric.buildService(RuntimeInstallService::class.java, startedIntent()).create().startCommand(0, 1)
+        assertTrue(RuntimeInstallService.inForeground())
+        RuntimeInstallService.cover(context)
+        assertEquals("a covered hold asks for nothing", null, shadowOf(context).nextStartedService)
+        hold()
+        until("service stops") { shadowOf(service.get()).isStoppedBySelf }
+        RuntimeInstallService.cover(context)
+        assertEquals(null, shadowOf(context).nextStartedService)
+        service.destroy()
+    }
+
+    @Test fun aHoldThatOnlyWaitsLetsThePhoneSleep() {
+        val hold = RuntimeInstallService.holdForPackage(context, "Setup")
+        val service = Robolectric.buildService(RuntimeInstallService::class.java, startedIntent()).create().startCommand(0, 1)
+        until("awake") { ShadowPowerManager.getLatestWakeLock()?.isHeld == true }
+        val lock = ShadowPowerManager.getLatestWakeLock()
+        RuntimeInstallService.packageIdle(true)
+        assertFalse(lock.isHeld)
+        Thread.sleep(700)
+        assertFalse(ShadowPowerManager.getLatestWakeLock().isHeld)
+        assertTrue("still able to start work", RuntimeInstallService.inForeground())
+        RuntimeInstallService.packageIdle(false)
+        assertTrue(ShadowPowerManager.getLatestWakeLock().isHeld)
+        val other = RuntimeInstallService.holdForPackage(context, "Desktop")
+        RuntimeInstallService.packageIdle(true)
+        assertTrue("another install keeps the phone awake", ShadowPowerManager.getLatestWakeLock().isHeld)
+        other()
+        hold()
+        until("service stops") { shadowOf(service.get()).isStoppedBySelf }
+        assertFalse(ShadowPowerManager.getLatestWakeLock().isHeld)
+        service.destroy()
+    }
+
     @Test fun aStrayStartLeavesRunningWorkAlone() {
         val hold = RuntimeInstallService.holdForPackage(context, "Setup")
         val service = Robolectric.buildService(RuntimeInstallService::class.java, startedIntent()).create().startCommand(0, 1)

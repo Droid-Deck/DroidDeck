@@ -82,6 +82,7 @@ public final class Downloader {
             },
             new ThreadPoolExecutor.AbortPolicy());
 
+    static final long ABANDONED_MS = 7L * 24 * 3600_000L;
     private static final ThreadLocal<String> LAST_FAILURE = new ThreadLocal<>();
     private static final ThreadLocal<Boolean> LAST_REJECTED = new ThreadLocal<>();
 
@@ -91,9 +92,28 @@ public final class Downloader {
         return LAST_FAILURE.get();
     }
 
-    /** Whether this thread's last download arrived but failed its checksum, with nothing left to resume. */
+    /** Whether this thread's last download failed because the original server has no such file or sent one that failed its checksum. */
     public static boolean lastRejected() {
         return Boolean.TRUE.equals(LAST_REJECTED.get());
+    }
+
+    /** Whether this thread's last download failed in a way that trying again can fix: not by a bad or missing file or a full disk. */
+    public static boolean canContinue(File destination, long size, String expectedSha256) {
+        File folder = destination.getParentFile();
+        return !lastRejected() && folder != null && folder.getUsableSpace() >= size - completedBytes(destination, expectedSha256);
+    }
+
+    /** Deletes what interrupted downloads left in [folder] and nobody continued for a week. */
+    public static void sweepAbandoned(File folder) {
+        File[] entries = folder.listFiles();
+        if (entries == null) return;
+        long limit = System.currentTimeMillis() - ABANDONED_MS;
+        for (File entry : entries) {
+            long touched = entry.lastModified();
+            File[] inside = entry.listFiles();
+            if (inside != null) for (File file : inside) touched = Math.max(touched, file.lastModified());
+            if (touched < limit) FileUtils.delete(entry);
+        }
     }
 
     private static void failed(String url, String reason) {
@@ -211,10 +231,19 @@ public final class Downloader {
     public static boolean downloadFile(String url, File destination, boolean resume, String expectedSha256,
                                        java.util.function.BooleanSupplier cancelled,
                                        java.util.function.Consumer<Float> progress) {
+        return downloadFile(url, destination, resume, expectedSha256, cancelled, progress, () -> true);
+    }
+
+    /** Once [patient] is false a dropped download fails without waiting for the network, keeping its partial. */
+    public static boolean downloadFile(String url, File destination, boolean resume, String expectedSha256,
+                                       java.util.function.BooleanSupplier cancelled,
+                                       java.util.function.Consumer<Float> progress,
+                                       java.util.function.BooleanSupplier patient) {
         if (expectedSha256 != null && !expectedSha256.matches("(?i)[0-9a-f]{64}"))
             throw new IllegalArgumentException("Expected SHA-256 must be 64 hex characters");
         List<String> sources = sources(url, expectedSha256);
         long[] waits = recoveryWaitsMs;
+        java.util.function.BooleanSupplier stopWaiting = () -> isCancelled(cancelled) || !patient.getAsBoolean();
         int waited = 0;
         LAST_REJECTED.remove();
         MonotonicProgress reporter = new MonotonicProgress(progress, cancelled);
@@ -229,9 +258,9 @@ public final class Downloader {
             }
             if (kept > 0L) LAST_REJECTED.remove();
             // Without kept bytes there is nothing to protect, so the caller hears about the failure at once.
-            if (kept <= 0L || waited >= waits.length || !resumeFile(destination).isFile()) return false;
+            if (kept <= 0L || !patient.getAsBoolean() || waited >= waits.length || !resumeFile(destination).isFile()) return false;
             Log.i(TAG, "waiting " + waits[waited] + " ms to resume " + url + " from " + kept);
-            if (!awaitBackoff(waits[waited++], new CountDownLatch(1), new AtomicBoolean(), cancelled)) return false;
+            if (!awaitBackoff(waits[waited++], new CountDownLatch(1), new AtomicBoolean(), stopWaiting)) return false;
         }
     }
 
@@ -290,10 +319,12 @@ public final class Downloader {
                     while (true) {
                         // A source that holds a partial is kept even when slow.
                         boolean holdsPartial = source.equals(identity.source) && strongETag(identity.etag);
-                        // A fallback that took a partial over must keep up: leaving it costs nothing, and the first source may be back.
-                        boolean tookOver = resume && expectedSha256 != null && strongETag(identity.etag) && !source.equals(sources.get(0));
+                        // A fallback that took a partial over must keep up: the source that began it has the same file and may be back.
+                        boolean tookOver = resume && expectedSha256 != null && strongETag(identity.etag) && !source.equals(sources.get(0))
+                                && sources.contains(identity.begunBy) && !source.equals(identity.begunBy);
                         boolean enforceCrawl = pass == 0 && (tookOver || i < passSources.size() - 1 && !holdsPartial
                                 && ACTIVE_DOWNLOADS.get() <= 1);
+                        boolean whole = !resume || destination.length() == 0L;
                         AttemptResult result = attempt(source, destination, resume, identity, expectedSha256,
                                 enforceCrawl, cancelled, progressReporter);
                         if (result.outcome == Outcome.CANCELLED) return Transfer.STOPPED;
@@ -305,7 +336,7 @@ public final class Downloader {
                                 if (!expectedSha256.equalsIgnoreCase(actualSha256)) {
                                     Log.w(TAG, "checksum mismatch from " + source + "; trying another source");
                                     failed(source, "checksum mismatch");
-                                    LAST_REJECTED.set(true);
+                                    if (whole && source.equals(original)) LAST_REJECTED.set(true);
                                     if (!discardPartial(destination, identity)) return Transfer.STOPPED;
                                     break;
                                 }
@@ -321,12 +352,15 @@ public final class Downloader {
                         if (result.outcome == Outcome.CRAWLING) {
                             hadCrawl = true;
                             if (tookOver) {
-                                identity.source = sources.get(0);
+                                identity.source = identity.begunBy;
                                 saveIdentity(destination, identity, expectedSha256);
                             }
                             break;
                         }
-                        if (result.outcome == Outcome.FATAL && source.equals(original)) return Transfer.STOPPED;
+                        if (result.outcome == Outcome.FATAL && source.equals(original)) {
+                            LAST_REJECTED.set(true);
+                            return Transfer.STOPPED;
+                        }
                         if (result.outcome == Outcome.RETRY && sources.size() > 1 && resume
                                 && result.progressMade && strongETag(identity.etag)
                                 && sameSourceRetries < SAME_SOURCE_RETRIES) {
@@ -368,6 +402,8 @@ public final class Downloader {
 
     private static final class Identity {
         String source;
+        /** The source whose ETag the partial carries. */
+        String begunBy;
         String etag;
         long total = -1L;
         long chunkSize = -1L;
@@ -457,6 +493,7 @@ public final class Downloader {
                             BitSet bits = decodeBitSet(doneHex, (int) chunksLong);
                             if (bits != null) {
                                 identity.source = source;
+                                identity.begunBy = p.getProperty("begunBy", source);
                                 identity.etag = etag;
                                 identity.total = total;
                                 identity.chunkSize = chunkSize;
@@ -468,6 +505,7 @@ public final class Downloader {
                     }
                 } else if (total < 0 || dest.length() <= total) {
                     identity.source = source;
+                    identity.begunBy = p.getProperty("begunBy", source);
                     identity.etag = etag;
                     if (total > 0) identity.total = total;
                     return identity;
@@ -545,6 +583,7 @@ public final class Downloader {
 
     private static boolean discardPartial(File dest, Identity identity) {
         identity.source = null;
+        identity.begunBy = null;
         identity.etag = null;
         identity.total = -1L;
         identity.chunkSize = -1L;
@@ -566,6 +605,7 @@ public final class Downloader {
         Properties p = new Properties();
         p.setProperty("source", identity.source);
         p.setProperty("etag", identity.etag);
+        if (identity.begunBy != null) p.setProperty("begunBy", identity.begunBy);
         p.setProperty("sha256", expectedSha256 == null ? "" : expectedSha256.toLowerCase(Locale.ROOT));
         if (identity.total > 0) p.setProperty("total", Long.toString(identity.total));
         if (doneSnapshot != null && identity.chunkSize > 0 && identity.total > 0) {
@@ -786,6 +826,7 @@ public final class Downloader {
                 if (chunksLong > 1 && chunksLong <= maxParallelChunks) {
                     identity.source = url;
                     identity.etag = etag;
+                    identity.begunBy = url;
                     identity.total = total;
                     identity.chunkSize = chunkSize;
                     identity.doneChunks = new BitSet((int) chunksLong);
@@ -805,6 +846,7 @@ public final class Downloader {
 
             identity.source = url;
             identity.etag = strongETag(etag) ? etag : null;
+            if (have == 0 || identity.begunBy == null) identity.begunBy = url;
             identity.total = total;
             identity.chunkSize = -1L;
             identity.doneChunks = null;
@@ -852,6 +894,7 @@ public final class Downloader {
             if (parent != null && !parent.isDirectory()) parent.mkdirs();
             identity.source = url;
             identity.etag = strongETag(etag) ? etag : null;
+            identity.begunBy = url;
             identity.total = total;
             identity.chunkSize = -1L;
             identity.doneChunks = null;

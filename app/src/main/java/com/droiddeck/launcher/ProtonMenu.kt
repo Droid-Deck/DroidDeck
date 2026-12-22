@@ -78,7 +78,7 @@ internal class ProtonMenu(
             val yielded = automatic && Operation.yielding && problem == activity.getString(R.string.pextra_interrupted)
             if (problem == null && !automatic && tool.id in REMEMBERED) ProtonExtras.setDeclined(activity, false, tool.id)
             if (tool.id == ProtonExtras.OWN) {
-                if (problem == null || yielded) Onboarding.finish(Onboarding.Step.PROTON) else Onboarding.fail(Onboarding.Step.PROTON, problem)
+                if (problem == null || yielded) Onboarding.finish(Onboarding.Step.PROTON) else Onboarding.fail(Onboarding.Step.PROTON, problem, again = !ProtonExtras.archiveRejected)
                 Onboarding.recheck(activity)
             } else if (tool.id == ProtonExtras.BIONIC && problem == null && ProtonExtras.ownProtonInstalled(activity)) {
                 Onboarding.finish(Onboarding.Step.PROTON)
@@ -210,7 +210,7 @@ internal class ProtonMenu(
             val problem = runCatching {
                 ProtonExtras.prefetch(activity, tool) { label, value -> Onboarding.report(Onboarding.Step.PROTON, label, value) }
             }.getOrElse { it.message ?: it.javaClass.simpleName }
-            if (problem == null) Onboarding.finish(Onboarding.Step.PROTON) else Onboarding.fail(Onboarding.Step.PROTON, problem)
+            if (problem == null) Onboarding.finish(Onboarding.Step.PROTON) else Onboarding.fail(Onboarding.Step.PROTON, problem, again = !ProtonExtras.archiveRejected)
             Onboarding.recheck(activity)
             ui.post { ensureAutoUpdates() }
         }, "proton-prefetch").start()
@@ -274,7 +274,7 @@ internal class ProtonMenu(
         val (tool, update) = ProtonExtras.tools.firstNotNullOfOrNull { tool ->
             val update = ProtonExtras.update(activity, tool) ?: ProtonExtras.missing(activity, tool) ?: return@firstNotNullOfOrNull null
             val previous = attempts.getLong("${tool.id}.at", 0L)
-            if (attempts.getString("${tool.id}.tag", null) != update || now - previous !in 0 until (if (ProtonExtras.partlyDownloaded(activity, tool)) RESUME_GAP_MS else 15L * 60 * 1000)) tool to update else null
+            if (attempts.getString("${tool.id}.tag", null) != update || now - previous !in 0 until (if (ProtonExtras.partlyDownloaded(activity, tool, update)) RESUME_GAP_MS else 15L * 60 * 1000)) tool to update else null
         } ?: run {
             if (autoUpdatePending()) retryAutoUpdatesLater()
             return

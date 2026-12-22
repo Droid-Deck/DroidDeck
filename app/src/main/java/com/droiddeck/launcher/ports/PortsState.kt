@@ -389,6 +389,7 @@ object PortsState {
                     }
                     var downloaded = false
                     try {
+                        Downloader.sweepAbandoned(File(app.cacheDir, "port-downloads"))
                         kept?.parentFile?.apply { mkdirs(); listFiles()?.filterNot { it.name.startsWith(kept.name) }?.forEach { it.delete() } }
                         val download = kept?.let { File(it.path + "-" + apk.fileName.replace('/', '_')) } ?: File(dir, apk.fileName.replace('/', '_'))
                         var session = -1

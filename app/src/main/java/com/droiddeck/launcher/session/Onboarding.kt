@@ -2,6 +2,7 @@ package com.droiddeck.launcher.session
 
 import android.content.Context
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.frontend.AutoComponents
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.runtime.RuntimeInstallService
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,7 +35,7 @@ object Onboarding {
 
     /** Starts a failed step again; set by the screen that owns the steps. */
     @Volatile var onRetry: ((Step) -> Unit)? = null
-    private val retry: SetupRetry = SetupRetry(start = ::again, onGiveUp = { keepAlive() })
+    private val retry: SetupRetry = SetupRetry(start = ::again, onGiveUp = { keepAlive() }, held = ::heldBack, onHeld = { keepAlive() })
     private val reached = HashMap<Step, Int>()
     private val main by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
     private val letGo = Runnable { release() }
@@ -45,6 +46,14 @@ object Onboarding {
             retry.clear()
             keepAlive()
         }
+    }
+
+    /** Without a network Android calls it metered, but then setup waits for one instead. */
+    private fun heldBack(): Boolean = appContext?.let { AutoComponents.online(it) && AutoComponents.firstRunHeldBack(it) } == true
+
+    /** The app is in front again, where Android allows the foreground start it refused in the background. */
+    @Synchronized fun resumed() {
+        if (hold != null) appContext?.let { RuntimeInstallService.cover(it) }
     }
 
     fun attach(context: Context) {
@@ -83,6 +92,7 @@ object Onboarding {
             if (lettingGo) main.removeCallbacks(letGo)
             lettingGo = false
             if (hold == null) hold = RuntimeInstallService.holdForPackage(context, context.getString(R.string.onboarding_title))
+            RuntimeInstallService.packageIdle(running.isEmpty() && retry.heldBack())
             val rows = rows(running, failed.value, facts.value)
             RuntimeInstallService.packageProgress(running.values.firstOrNull()?.label ?: context.getString(R.string.onboarding_failed), overall(rows))
         } else if (hold != null && firstRun.value && worked && pending(rows(running, failed.value, facts.value))) {
@@ -95,6 +105,7 @@ object Onboarding {
     @Synchronized private fun release() {
         if (lettingGo) main.removeCallbacks(letGo)
         lettingGo = false
+        if (hold != null) RuntimeInstallService.packageIdle(false)
         hold?.invoke()
         hold = null
     }
@@ -144,10 +155,10 @@ object Onboarding {
         fail(step, "")
     }
 
-    fun fail(step: Step, message: String) {
+    fun fail(step: Step, message: String, again: Boolean = true) {
         active.value = active.value - step
         failed.value = failed.value + (step to message)
-        appContext?.takeIf { firstRun.value && worked }?.let { retry.failed(it, step) }
+        if (!again) retry.drop(step) else appContext?.takeIf { firstRun.value && worked }?.let { retry.failed(it, step) }
         keepAlive()
     }
 

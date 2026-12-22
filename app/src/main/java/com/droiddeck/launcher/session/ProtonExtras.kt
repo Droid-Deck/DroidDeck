@@ -430,6 +430,10 @@ object ProtonExtras {
         }
     }
 
+    /** The last archive fetched was missing or not the published file, so fetching it again soon would not help. */
+    @Volatile var archiveRejected = false
+        private set
+
     private fun fetchArchive(context: Context, tool: Tool, asset: Asset, archive: File, onProgress: (String, Int) -> Unit,
                              cancelled: java.util.function.BooleanSupplier? = null): String? {
         val downloading = context.getString(R.string.pextra_downloading, tool.name, asset.tag)
@@ -443,6 +447,8 @@ object ProtonExtras {
             }
             if (downloaded) break
             if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
+            archiveRejected = Downloader.lastRejected()
+            if (archiveRejected) break
             if (attempt < 4) {
                 onProgress(context.getString(R.string.pextra_retrying, attempt + 2, 5), percent)
                 try { Thread.sleep(3_000) } catch (_: InterruptedException) {
@@ -455,9 +461,10 @@ object ProtonExtras {
         return null
     }
 
-    /** Whether an interrupted download of [tool] is waiting to be resumed. */
-    fun partlyDownloaded(context: Context, tool: Tool): Boolean =
-        File(context.filesDir, "proton-downloads").list().orEmpty().any { it.startsWith("${tool.id}-") && it.endsWith(".resume.properties") }
+    /** Whether an interrupted download of build [tag] is waiting to be resumed. */
+    fun partlyDownloaded(context: Context, tool: Tool, tag: String): Boolean =
+        lastKnown(context, tool)?.takeIf { it.tag == tag }
+            ?.let { File(context.filesDir, "proton-downloads/${tool.id}-${it.name}.resume.properties").isFile } == true
 
     private fun assetsFile(context: Context) = File(context.filesDir, "proton-assets.json")
 
@@ -504,6 +511,7 @@ object ProtonExtras {
     }
 
     private fun prefetchNow(context: Context, tool: Tool, onProgress: (String, Int) -> Unit): String? {
+        archiveRejected = false
         val asset = newestAsset(context, tool) ?: return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
         val archive = File(downloads, "${tool.id}-${asset.name}")
@@ -518,6 +526,7 @@ object ProtonExtras {
 
     private fun installNow(context: Context, tool: Tool, cancelled: java.util.function.BooleanSupplier?,
                            startingSession: Boolean, onProgress: (String, Int) -> Unit): String? {
+        archiveRejected = false
         if (SessionState.running) return context.getString(R.string.pextra_stop_session)
         if (!LinuxRuntime.isInstalled(context)) return context.getString(R.string.user_apps_runtime_required)
         cleanRemoved(toolsDir(context), cancelled)

@@ -83,6 +83,14 @@ class RuntimeInstallService : Service() {
         held?.acquire(WAKE_LIMIT_MS)
     }
 
+    /** A hold that only waits for a better network lets the phone sleep; the network's return wakes it. */
+    private fun settleWake() = synchronized(lock) {
+        if (packageIdle && works == 1 && packageHolds.get() <= 1) {
+            releaseWake()
+            awakeAt = 0L
+        } else if (works > 0) keepAwake()
+    }
+
     private fun releaseWake() {
         wake?.let { if (it.isHeld) it.release() }
         wake = null
@@ -139,7 +147,7 @@ class RuntimeInstallService : Service() {
                         end()
                         return@Thread
                     }
-                    keepAwake()
+                    settleWake()
                 }
                 val now = "$packageStage:$packagePercent"
                 if (now != shown) {
@@ -196,6 +204,7 @@ class RuntimeInstallService : Service() {
         @Volatile private var packageTitle = ""
         @Volatile private var packageStage = ""
         @Volatile private var packagePercent = -1
+        @Volatile private var packageIdle = false
         private const val EXTRA_VERSION = "version"
         private const val EXTRA_URL = "url"
         private const val EXTRA_SHA256 = "sha256"
@@ -227,12 +236,28 @@ class RuntimeInstallService : Service() {
             packageTitle = title
             packageStage = title
             packagePercent = -1
+            packageIdle = false
             packageHolds.incrementAndGet()
+            startHold(context)
+            val released = java.util.concurrent.atomic.AtomicBoolean()
+            return { if (released.compareAndSet(false, true)) packageHolds.decrementAndGet() }
+        }
+
+        /** Asks again for a foreground service that Android refused to work under way. */
+        fun cover(context: Context) {
+            if (packageHolds.get() > 0 && !inForeground()) startHold(context)
+        }
+
+        private fun startHold(context: Context) {
             val intent = Intent(context, RuntimeInstallService::class.java).setAction(ACTION_PACKAGE)
             if (instance?.join(null) != true) runCatching { if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent) }
                 .onFailure { android.util.Log.w("RuntimeInstallService", "package install runs without a foreground service: $it") }
-            val released = java.util.concurrent.atomic.AtomicBoolean()
-            return { if (released.compareAndSet(false, true)) packageHolds.decrementAndGet() }
+        }
+
+        fun packageIdle(idle: Boolean) {
+            if (idle == packageIdle) return
+            packageIdle = idle
+            instance?.takeIf { it.holding }?.settleWake()
         }
 
         fun packageProgress(stage: String, percent: Int) {
