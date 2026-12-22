@@ -3418,6 +3418,7 @@
     <string name="cardboard_steamvr_stop">Durdur</string>
     <string name="cardboard_steamvr_unavailable">Bu oturumda kullanılamaz.</string>
     <string name="steamvr_restart_and_retry">Steam’i yeniden başlatın ve SteamVR’ı tekrar açın.</string>
+    <string name="steamvr_launch_not_ready">SteamVR hazır değil. Tekrar denediğinizde de çalışmazsa Steam’i yeniden başlatın.</string>
     <string name="steamvr_retry_stop">SteamVR hâlâ çalışıyor olabilir. Tekrar durdurmayı deneyin.</string>
     <string name="steamvr_cleanup_unconfirmed">SteamVR temizliğinin tamamlandığı doğrulanamadı. Oturum günlüğünü kontrol edin.</string>
     <string name="steamvr_stop_after_start">SteamVR hâlâ başlatılıyor olabilir. Başlarsa Durdur seçeneğini seçin.</string>

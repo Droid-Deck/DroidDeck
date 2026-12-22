@@ -3429,6 +3429,7 @@
     <string name="cardboard_steamvr_stop">Διακοπή</string>
     <string name="cardboard_steamvr_unavailable">Δεν είναι διαθέσιμο σε αυτή τη συνεδρία.</string>
     <string name="steamvr_restart_and_retry">Επανεκκινήστε το Steam και ανοίξτε ξανά το SteamVR.</string>
+    <string name="steamvr_launch_not_ready">Το SteamVR δεν είναι έτοιμο. Αν αποτύχει και η επόμενη προσπάθεια, επανεκκινήστε το Steam.</string>
     <string name="steamvr_retry_stop">Το SteamVR ίσως εκτελείται ακόμα. Δοκιμάστε να το σταματήσετε ξανά.</string>
     <string name="steamvr_cleanup_unconfirmed">Δεν ήταν δυνατή η επιβεβαίωση της ολοκλήρωσης της εκκαθάρισης του SteamVR. Ελέγξτε το αρχείο καταγραφής της συνεδρίας.</string>
     <string name="steamvr_stop_after_start">Το SteamVR μπορεί να ξεκινά ακόμη. Αν ξεκινήσει, επιλέξτε Διακοπή.</string>

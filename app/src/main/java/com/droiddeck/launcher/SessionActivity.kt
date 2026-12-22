@@ -7805,6 +7805,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     override fun onPause() {
         SessionState.freezeScreen = null
         uiHandler.removeCallbacks(questSteamVrRequest)
+        questRetryDialog?.dismiss()
         uiHandler.removeCallbacks(topBackRetry)
         cancelFocusReclaim()
         departureCleanup()
@@ -7812,7 +7813,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         super.onPause()
     }
 
+    private var questRetryDialog: android.app.AlertDialog? = null
     private val questSteamVrRequest = object : Runnable {
+        private val mailbox = com.droiddeck.launcher.session.QuestSteamVrLaunch
         private var checking = false
 
         private fun eligible() = resumed && !ended && !isFinishing && !isDestroyed && SessionState.running &&
@@ -7821,8 +7824,22 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         override fun run() {
             uiHandler.postDelayed(this, 1000)
             val session = SessionState.sessionId ?: return
-            val mailbox = com.droiddeck.launcher.session.QuestSteamVrLaunch
-            if (checking || !eligible() || !mailbox.hasRequest(this@SessionActivity)) return
+            if (checking || !eligible() || questRetryDialog != null) return
+            val retry = mailbox.takeRetryOffer(this@SessionActivity)
+            if (retry != null) {
+                questRetryDialog = android.app.AlertDialog.Builder(this@SessionActivity)
+                    .setTitle(R.string.steamvr_title)
+                    .setMessage(R.string.steamvr_launch_not_ready)
+                    .setPositiveButton(R.string.store_try_again) { _, _ ->
+                        if (session == SessionState.sessionId && eligible()) checkRequest(session, retry)
+                    }
+                    .setNegativeButton(R.string.common_cancel, null)
+                    .setOnDismissListener { questRetryDialog = null }
+                    .show()
+            } else if (mailbox.hasRequest(this@SessionActivity)) checkRequest(session, null)
+        }
+
+        private fun checkRequest(session: String, retry: Long?) {
             checking = true
             val app = applicationContext
             steamVrWorker.execute {
@@ -7832,9 +7849,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 uiHandler.post {
                     checking = false
                     if (session != SessionState.sessionId || !eligible()) return@post
-                    mailbox.takeRequest(this@SessionActivity, staged)?.let {
+                    mailbox.takeRequest(this@SessionActivity, staged, retry)?.let { stamp ->
                         auraMenuPresentation?.close()
-                        launchQuestXr(it)
+                        try {
+                            launchQuestXr(stamp)
+                        } catch (e: android.content.ActivityNotFoundException) {
+                            Log.w(TAG, "Quest activity unavailable", e)
+                            mailbox.receiverChecked(stamp, ready = false)
+                        }
                     }
                 }
             }

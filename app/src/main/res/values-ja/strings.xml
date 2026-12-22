@@ -3407,6 +3407,7 @@
     <string name="cardboard_steamvr_stop">停止</string>
     <string name="cardboard_steamvr_unavailable">このセッションでは利用できません。</string>
     <string name="steamvr_restart_and_retry">Steam を再起動してから、SteamVR をもう一度起動してください。</string>
+    <string name="steamvr_launch_not_ready">SteamVR の準備ができていません。もう一度試しても失敗する場合は、Steam を再起動してください。</string>
     <string name="steamvr_retry_stop">SteamVR がまだ実行中の可能性があります。もう一度停止してください。</string>
     <string name="steamvr_cleanup_unconfirmed">SteamVR の終了処理が完了したか確認できませんでした。セッションログを確認してください。</string>
     <string name="steamvr_stop_after_start">SteamVR はまだ起動中の可能性があります。起動したら「停止」を選択してください。</string>

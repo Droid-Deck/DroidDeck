@@ -3429,6 +3429,7 @@
     <string name="cardboard_steamvr_stop">Stopp</string>
     <string name="cardboard_steamvr_unavailable">Ikke tilgjengelig i denne økten.</string>
     <string name="steamvr_restart_and_retry">Start Steam på nytt og åpne SteamVR igjen.</string>
+    <string name="steamvr_launch_not_ready">SteamVR er ikke klar. Start Steam på nytt hvis neste forsøk også mislykkes.</string>
     <string name="steamvr_retry_stop">SteamVR kjører kanskje fortsatt. Prøv å stoppe det igjen.</string>
     <string name="steamvr_cleanup_unconfirmed">Kunne ikke bekrefte at oppryddingen etter SteamVR er fullført. Sjekk øktloggen.</string>
     <string name="steamvr_stop_after_start">SteamVR holder kanskje fortsatt på å starte. Velg Stopp hvis det starter.</string>

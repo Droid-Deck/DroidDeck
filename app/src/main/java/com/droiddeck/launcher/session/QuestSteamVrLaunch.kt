@@ -18,7 +18,8 @@ object QuestSteamVrLaunch {
     private const val DIR = ".wayland-rt/droiddeck-steamvr"
     private const val MARKER = "quest-immersive"
     private const val REQUEST = "xr-request"
-    private var notifiedRequest: Long? = null
+    private var inFlight: Long? = null
+    private var retryOffer: Long? = null
 
     fun publish(context: Context) {
         val dir = File(context.filesDir, DIR)
@@ -35,7 +36,8 @@ object QuestSteamVrLaunch {
 
     @Synchronized
     fun beginSession(context: Context) {
-        notifiedRequest = null
+        inFlight = null
+        retryOffer = null
         val dir = File(context.filesDir, DIR)
         File(dir, REQUEST).delete()
         val boot = runCatching { Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT) }.getOrNull()
@@ -68,9 +70,9 @@ object QuestSteamVrLaunch {
 
     fun hasRequest(context: Context) = File(File(context.filesDir, DIR), REQUEST).isFile
 
-    fun takeRequest(context: Context, staged: Boolean): Long? {
+    fun takeRequest(context: Context, staged: Boolean, retry: Long?): Long? {
         if (!QuestExperimental.isSupported()) return null
-        return claimRequest(File(context.filesDir, DIR), ready = {
+        return claimRequest(File(context.filesDir, DIR), retry, ready = {
             staged && SteamVr.supportsOwnedXr(AgentGuest.hello(context))
         }) {
             android.widget.Toast.makeText(context, com.droiddeck.launcher.R.string.steamvr_restart_and_retry,
@@ -79,25 +81,43 @@ object QuestSteamVrLaunch {
     }
 
     @Synchronized
-    internal fun claimRequest(dir: File, ready: () -> Boolean = { true }, rejected: () -> Unit = {}): Long? {
+    internal fun receiverChecked(stamp: Long, ready: Boolean): Boolean {
+        if (inFlight != stamp) return false
+        inFlight = null
+        if (!ready) retryOffer = stamp
+        return true
+    }
+
+    @Synchronized
+    internal fun takeRetryOffer(dir: File): Long? {
+        val stamp = retryOffer ?: return null
+        retryOffer = null
+        return stamp.takeIf { currentClaim(dir, it) }
+    }
+
+    fun takeRetryOffer(context: Context) = takeRetryOffer(File(context.filesDir, DIR))
+
+    private fun currentClaim(dir: File, stamp: Long) = !File(dir, REQUEST).exists() &&
+        readClock(File(dir, "xr-request-ns")) == stamp &&
+        stamp > (readClock(File(dir, "stopped-ns")) ?: 0L) && stamp > (readClock(File(dir, "started-ns")) ?: 0L)
+
+    @Synchronized
+    internal fun claimRequest(dir: File, retry: Long? = null, ready: () -> Boolean = { true }, rejected: () -> Unit = {}): Long? {
         val request = File(dir, REQUEST)
-        if (!request.isFile) return null
-        if (!ready()) {
-            val pending = readClock(request) ?: 0L
-            if (pending != notifiedRequest) {
-                notifiedRequest = pending
-                rejected()
-            }
-            return null
-        }
-        notifiedRequest = null
         val claimed = File(dir, "xr-request-ns")
-        try {
-            Files.move(request.toPath(), claimed.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (e: java.io.IOException) {
-            Log.w("DroidDeckXR", "Could not claim SteamVR request", e)
-            return null
+        if (retry != null) {
+            if (inFlight != null || !currentClaim(dir, retry)) return null
+        } else {
+            if (!request.isFile) return null
+            try {
+                Files.move(request.toPath(), claimed.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (e: java.io.IOException) {
+                Log.w("DroidDeckXR", "Could not claim SteamVR request", e)
+                return null
+            }
         }
+        retryOffer = null
+        inFlight = null
         val now = SystemClock.elapsedRealtimeNanos()
         val stamp = readClock(claimed)?.takeIf { it in 1..now }
         if (stamp == null) {
@@ -107,6 +127,12 @@ object QuestSteamVrLaunch {
             rejected()
             return null
         }
-        return stamp.takeIf { it > (readClock(File(dir, "stopped-ns")) ?: 0L) }
+        if (stamp <= (readClock(File(dir, "stopped-ns")) ?: 0L)) return null
+        if (!ready()) {
+            retryOffer = stamp
+            return null
+        }
+        inFlight = stamp
+        return stamp
     }
 }

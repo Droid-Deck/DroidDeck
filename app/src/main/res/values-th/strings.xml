@@ -3399,6 +3399,7 @@
     <string name="cardboard_steamvr_stop">หยุด</string>
     <string name="cardboard_steamvr_unavailable">ใช้ไม่ได้ในเซสชันนี้</string>
     <string name="steamvr_restart_and_retry">รีสตาร์ท Steam แล้วเปิด SteamVR อีกครั้ง</string>
+    <string name="steamvr_launch_not_ready">SteamVR ยังไม่พร้อม หากลองอีกครั้งแล้วยังไม่ได้ ให้รีสตาร์ท Steam</string>
     <string name="steamvr_retry_stop">SteamVR อาจยังทำงานอยู่ ลองหยุดอีกครั้ง</string>
     <string name="steamvr_cleanup_unconfirmed">ไม่สามารถยืนยันได้ว่า SteamVR ล้างข้อมูลชั่วคราวเสร็จแล้ว โปรดตรวจสอบบันทึกเซสชัน</string>
     <string name="steamvr_stop_after_start">SteamVR อาจยังอยู่ระหว่างเริ่มทำงาน หากเริ่มทำงานแล้ว ให้เลือกหยุด</string>

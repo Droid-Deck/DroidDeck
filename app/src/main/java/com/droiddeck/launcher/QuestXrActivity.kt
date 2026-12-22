@@ -7,6 +7,7 @@ import android.util.Log
 import android.view.Surface
 import android.widget.Toast
 import com.droiddeck.launcher.gpu.SteamVr
+import com.droiddeck.launcher.session.QuestSteamVrLaunch as QuestMailbox
 import com.droiddeck.launcher.session.SessionFiles
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
@@ -25,6 +26,10 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         val requestedAtNs = SteamVr.xrRequestTime(intent)
+        if (closing) {
+            QuestMailbox.receiverChecked(requestedAtNs, ready = false)
+            return
+        }
         if (requestedAtNs > launchRequestedAtNs) {
             setIntent(intent)
             launchRequestedAtNs = requestedAtNs
@@ -38,6 +43,7 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
         System.loadLibrary("droiddeckxr")
         sessionId = SessionState.sessionId
         closing = !SteamVr.xrAgentReady(this)
+        if (closing) QuestMailbox.receiverChecked(launchRequestedAtNs, ready = false)
         if (!closing) SessionService.setXrActivityVisible(this, true)
         super.onCreate(savedInstanceState)
         if (closing) finish()
@@ -67,8 +73,10 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
             Thread({
                 val launch = QuestSteamVrLaunch()
                 try {
-                    if (!SessionFiles.xrGuestReady(this, requireClockReaders = false)) {
-                        if (!closing) leaveXr("SteamVR guest scripts were not updated", sessionAlive())
+                    val staged = runCatching { SessionFiles.xrGuestReady(this, requireClockReaders = false) }.getOrDefault(false)
+                    if (!staged) {
+                        val offered = QuestMailbox.receiverChecked(launchRequestedAtNs, ready = false)
+                        if (!closing) leaveXr("SteamVR guest scripts were not updated", !offered && sessionAlive())
                         return@Thread
                     }
                     var watch = XrSteamVrWatch(SystemClock.elapsedRealtime())
@@ -81,6 +89,7 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
                             val result = launch.publish({ launchRequestedAtNs }) { requestedAtNs ->
                                 synchronized(steamVrLock) {
                                     if (closing || !sessionAlive()) return@publish SteamVr.XrStart.REJECTED
+                                    QuestMailbox.receiverChecked(requestedAtNs, ready = true)
                                     SteamVr.startQuest(this, owner, requestedAtNs)
                                 }
                             }

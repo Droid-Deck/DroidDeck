@@ -3399,6 +3399,7 @@
     <string name="cardboard_steamvr_stop">Henti</string>
     <string name="cardboard_steamvr_unavailable">Tidak tersedia dalam sesi ini.</string>
     <string name="steamvr_restart_and_retry">Mulakan semula Steam, kemudian lancarkan SteamVR sekali lagi.</string>
+    <string name="steamvr_launch_not_ready">SteamVR belum bersedia. Jika percubaan seterusnya gagal, mulakan semula Steam.</string>
     <string name="steamvr_retry_stop">SteamVR mungkin masih berjalan. Cuba hentikannya sekali lagi.</string>
     <string name="steamvr_cleanup_unconfirmed">Tidak dapat mengesahkan bahawa pembersihan SteamVR telah selesai. Semak log sesi.</string>
     <string name="steamvr_stop_after_start">SteamVR mungkin masih dalam proses permulaan. Jika SteamVR bermula, pilih Henti.</string>

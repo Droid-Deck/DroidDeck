@@ -3462,6 +3462,7 @@
     <string name="cardboard_steamvr_stop">Parar</string>
     <string name="cardboard_steamvr_unavailable">Indisponível nesta sessão.</string>
     <string name="steamvr_restart_and_retry">Reinicia o Steam e volta a abrir o SteamVR.</string>
+    <string name="steamvr_launch_not_ready">O SteamVR ainda não está pronto. Se a nova tentativa falhar, reinicia o Steam.</string>
     <string name="steamvr_retry_stop">O SteamVR poderá ainda estar em execução. Tenta pará-lo novamente.</string>
     <string name="steamvr_cleanup_unconfirmed">Não foi possível confirmar a conclusão da limpeza do SteamVR. Consulta o registo da sessão.</string>
     <string name="steamvr_stop_after_start">O SteamVR pode ainda estar a iniciar. Se iniciar, seleciona Parar.</string>
