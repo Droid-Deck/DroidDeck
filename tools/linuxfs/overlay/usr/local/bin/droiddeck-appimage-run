@@ -151,7 +151,7 @@ echo "== appimage $ARGV0 ($APPDIR) ${flags[*]} FEX $fex Qt $qt${QT_QPA_PLATFORM:
 cd "$APPDIR" || exit 1
 started=$(mktemp "${TMPDIR:-/tmp}/droiddeck-appimage.XXXXXX")
 # what the app starts has it open too and is told its name, however far it detaches itself
-[ -n "$started" ] && exec 6<"$started" && export DD_APPIMAGE_RUN=$started
+[ -n "$started" ] && exec 6<"$started" && export DD_APPIMAGE_STARTED=$started
 case ${DBUS_SESSION_BUS_ADDRESS:-} in
   unix:*) "${run[@]}" "${flags[@]}" "$@" ;;
   *) unset DBUS_SESSION_BUS_ADDRESS
@@ -159,7 +159,7 @@ case ${DBUS_SESSION_BUS_ADDRESS:-} in
 esac
 rc=$?
 exec 6<&-
-unset DD_APPIMAGE_RUN
+unset DD_APPIMAGE_STARTED
 if [ "$rc" -gt 128 ]; then
   echo "== appimage $ARGV0: ended by signal $((rc - 128)) ($(kill -l $((rc - 128)) 2>/dev/null))"
 else
@@ -198,7 +198,7 @@ def works_on_it(pdir):
         if started == "":
             return False
         with open(os.path.join(pdir, "environ"), "rb") as f:
-            if b"DD_APPIMAGE_RUN=" + os.fsencode(started) in f.read().split(b"\0"):
+            if b"DD_APPIMAGE_STARTED=" + os.fsencode(started) in f.read().split(b"\0"):
                 return True
         return any(os.readlink(e.path).removesuffix(" (deleted)") == started
                                      for e in os.scandir(os.path.join(pdir, "fd")))
@@ -306,7 +306,7 @@ if [ "$wait_rc" -ne 0 ]; then
       esac
       if [ -n "$started" ] && { tr '\0' '\n' < "$p/cmdline" 2>/dev/null | grep -qF -- "$dir/" ||
            case $(readlink "$p/cwd" 2>/dev/null)/ in "$dir"/*) ;; *) false ;; esac; } &&
-         [ "${p##*/}" != "$$" ] && [ "${p##*/}" != "$BASHPID" ] && { grep -qzxF -- "DD_APPIMAGE_RUN=$started" "$p/environ" 2>/dev/null ||
+         [ "${p##*/}" != "$$" ] && [ "${p##*/}" != "$BASHPID" ] && { grep -qzxF -- "DD_APPIMAGE_STARTED=$started" "$p/environ" 2>/dev/null ||
            [ -n "$(find "$p/fd" -lname "$started*" -print -quit 2>/dev/null)" ]; }; then
         return 0
       fi

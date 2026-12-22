@@ -174,6 +174,13 @@ class AppImageRunTest(unittest.TestCase):
                 self.assertIn("was removed", output)
                 self.assertFalse(self.out.exists())
 
+    def test_the_curseforge_helpers_launcher_is_not_changed_for_what_the_app_starts(self):
+        (self.dir / "app/AppRun").write_text(f"#!/bin/bash\necho \"${{DD_APPIMAGE_RUN-unset}}\" > {self.out}\n")
+        env = {k: v for k, v in os.environ.items() if k != "DD_APPIMAGE_RUN"}
+        env.update(HOME=str(self.tmp / "home"), DBUS_SESSION_BUS_ADDRESS="unix:path=/dev/null")
+        subprocess.run(["bash", str(RUN), str(self.dir)], env=env, capture_output=True, timeout=30)
+        self.assertEqual("unset\n", self.out.read_text())
+
     def test_an_updater_that_detached_itself_is_waited_for(self):
         done = self.tmp / "done"
         updater = self.tmp / "updater.py"

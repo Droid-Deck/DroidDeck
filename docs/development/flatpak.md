@@ -105,7 +105,8 @@ itself in place. The name, comment and icon come from the image's own desktop en
 - `APPIMAGE` is the kept `image.AppImage`. For an image opened from the desktop it is the opened file,
   unless that is on noexec storage, where it stays unset.
 - When `image.AppImage` no longer matches `app/.droiddeck-image`, the app has updated it, and it is unpacked again
-  before the start. The copy unpacked before stays until nothing runs from it.
+  before the start. The copy unpacked before stays until nothing runs from it and no frozen
+  session may need it.
 - `DD_APPIMAGE_EXEC=1` makes the preload hand an exec of an AppImage to `droiddeck-appimage-exec`, which
   sends an imported `image.AppImage` back to its own import. On the desktop, `droiddeck-open` does the
   same. An app that relaunches itself after an update therefore runs the new version.
