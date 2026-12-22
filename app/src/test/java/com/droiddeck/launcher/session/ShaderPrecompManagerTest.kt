@@ -416,32 +416,104 @@ class ShaderPrecompManagerTest {
         assertEquals(setOf("MESA_DISK_CACHE_SINGLE_FILE", "TU_DEBUG"), ShaderPrecompManager.readEnv(own).keys)
     }
 
-    @Test fun recordingsMadeWithOtherDeviceFeaturesAreReplayedOnTheirOwn() {
-        val foz = File(temp.newFolder("901"), "fozpipelinesv6").apply { mkdirs() }
-        fun put(path: String, profile: Int, vararg entries: Pair<Int, Int>) = File(foz, path).also {
-            foz("profile-${path.replace('/', '-')}", *Array(profile) { 5 to 8 }, 0 to 12, *entries).copyTo(it)
+    private class Profile(val name: Int, val apiVersion: Int? = null, val deflate: Boolean = true)
+
+    private val vulkan13 = (1 shl 22) or (3 shl 12)
+    private val vulkan14 = (1 shl 22) or (4 shl 12) or 341
+
+    private fun recordings(id: String) = File(temp.newFolder(id), "fozpipelinesv6").apply { mkdirs() }
+
+    private fun File.put(path: String, profiles: List<Profile>, vararg entries: Pair<Int, Int>): File {
+        val body = foz("$name-${parentFile!!.name}-${path.replace('/', '-')}", *entries)
+        val out = java.io.ByteArrayOutputStream()
+        out.write(body.readBytes().copyOf(16))
+        for (profile in profiles) {
+            val info = profile.apiVersion?.let { """"applicationInfo":{"applicationName":"game","apiVersion":$it},""" }.orEmpty()
+            val json = """{"version":6,$info"physicalDeviceFeatures":{}}""".toByteArray()
+            val data = if (profile.deflate) java.io.ByteArrayOutputStream().also { raw -> java.util.zip.DeflaterOutputStream(raw).use { it.write(json) } }.toByteArray() else json
+            out.write("%016x%08x%016x".format(0, 0, profile.name).toByteArray())
+            out.write(java.nio.ByteBuffer.allocate(16).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(data.size).putInt(if (profile.deflate) 2 else 1).putInt(0).putInt(json.size).array())
+            out.write(data)
         }
-        val download = put("steam_pipeline_cache.foz", 7, 2 to 20, 7 to 10)
-        val layouts = put("steamapprun_pipeline_cache.ccc/steamapp_pipeline_cache.foz", 3, 2 to 20)
-        val optionOn = put("steamapprun_pipeline_cache.aaa/steamapp_pipeline_cache.foz", 1, 6 to 24)
-        val optionOff = put("steamapprun_pipeline_cache.bbb/steamapp_pipeline_cache.foz", 2, 6 to 24, 6 to 24, 6 to 24)
-        val optionOffAgain = put("steamapprun_pipeline_cache.bbb/steamapprun_pipeline_cache.bbb.1.foz", 2, 7 to 10)
+        out.write(body.readBytes().drop(16).toByteArray())
+        return File(this, path).apply { parentFile!!.mkdirs(); writeBytes(out.toByteArray()) }
+    }
+
+    @Test fun recordingsMadeWithOtherDeviceFeaturesAreReplayedOnTheirOwn() {
+        val foz = recordings("901")
+        val download = foz.put("steam_pipeline_cache.foz", listOf(Profile(5, vulkan13)), 2 to 20, 7 to 10)
+        val optionOn = foz.put("steamapprun_pipeline_cache.aaa/steamapp_pipeline_cache.foz", listOf(Profile(10, vulkan13)), 6 to 24)
+        val optionOff = foz.put("steamapprun_pipeline_cache.bbb/steamapp_pipeline_cache.foz", listOf(Profile(11, vulkan13)), 6 to 24, 6 to 24, 6 to 24)
+        val optionOffAgain = foz.put("steamapprun_pipeline_cache.bbb/steamapprun_pipeline_cache.bbb.1.foz", emptyList(), 7 to 10)
+        val layouts = foz.put("steamapprun_pipeline_cache.ccc/steamapp_pipeline_cache.foz", listOf(Profile(12, vulkan13)), 2 to 20)
 
         assertEquals(
-            listOf(listOf(download, layouts, optionOn), listOf(download, layouts, optionOff, optionOffAgain)),
+            listOf(listOf(download, optionOn, layouts), listOf(download, optionOff, optionOffAgain, layouts)),
             ShaderPrecompManager.replayPasses(listOf(download, optionOn, optionOff, optionOffAgain, layouts)),
         )
     }
 
     @Test fun recordingsWithOneDeviceProfileStayInOnePass() {
-        val foz = File(temp.newFolder("902"), "fozpipelinesv6").apply { mkdirs() }
-        fun put(name: String, vararg entries: Pair<Int, Int>) = File(foz, name).also { foz("one-$name", *entries).copyTo(it) }
-        val download = put("steam_pipeline_cache.foz", 5 to 8, 0 to 12, 7 to 10)
-        val first = put("steamapprun_pipeline_cache.aaa.1.foz", 0 to 12, 6 to 24)
-        val second = put("steamapprun_pipeline_cache.aaa.2.foz", 0 to 12, 6 to 24, 7 to 10)
+        val foz = recordings("902")
+        val download = foz.put("steam_pipeline_cache.foz", listOf(Profile(5, vulkan13), Profile(90, vulkan14)), 7 to 10)
+        val first = foz.put("steamapprun_pipeline_cache.aaa.1.foz", listOf(Profile(10, vulkan13)), 6 to 24)
+        val second = foz.put("steamapprun_pipeline_cache.aaa.2.foz", listOf(Profile(10, vulkan13)), 6 to 24, 7 to 10)
         for (inputs in listOf(listOf(download), listOf(first), listOf(download, first), listOf(download, first, second)))
             assertEquals(listOf(inputs), ShaderPrecompManager.replayPasses(inputs))
         assertEquals(listOf(emptyList<File>()), ShaderPrecompManager.replayPasses(emptyList()))
+    }
+
+    @Test fun aRecordingIsAlsoReplayedAloneWhenTheDownloadSelectsTheDevice() {
+        val downloads = listOf(Profile(5, vulkan14), Profile(5, vulkan14, deflate = false), Profile(5), Profile(5, vulkan13 or (1 shl 29)))
+        for ((index, selects) in downloads.withIndex()) {
+            val foz = recordings("${910 + index}")
+            val recording = foz.put("steamapprun_pipeline_cache.aaa.1.foz", listOf(Profile(10, vulkan13)), 6 to 24)
+            val plain = foz.put("other.foz", listOf(Profile(11, vulkan13)), 7 to 10)
+            val download = foz.put("steam_pipeline_cache.foz", listOf(selects), 7 to 10)
+            assertEquals(
+                listOf(listOf(download, plain, recording), listOf(plain, recording)),
+                ShaderPrecompManager.replayPasses(listOf(download, plain, recording)),
+            )
+        }
+    }
+
+    @Test fun onlyGamesNeedingMorePassesArePreparedAgain() {
+        val foz = recordings("904")
+        val shader = foz.parentFile!!
+        val driver = ShaderPrecompManager.Driver(emptyMap(), "driver")
+        val env = mapOf("TU_DEBUG" to "sysmem")
+        fun header(vararg recorded: File) = ShaderPrecompManager.stamp(driver, env, shader, recorded.toList()).lines().first()
+        fun released(format: String) = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(format.toByteArray()).joinToString("") { "%02x".format(it) }
+        val single = released("replay-inputs-2\ndriver\nTU_DEBUG=sysmem\n")
+        val mixed = released("replay-inputs-2\nrecorded-profile-3\ndriver\nTU_DEBUG=sysmem\n")
+        val download = foz.put("steam_pipeline_cache.foz", listOf(Profile(5, vulkan13)), 7 to 10)
+        val first = foz.put("steamapprun_pipeline_cache.aaa.1.foz", listOf(Profile(10, vulkan13)), 6 to 24)
+        val again = foz.put("steamapprun_pipeline_cache.aaa.2.foz", listOf(Profile(10, vulkan13)), 6 to 24)
+        val other = foz.put("steamapprun_pipeline_cache.bbb.1.foz", listOf(Profile(11, vulkan13)), 6 to 24)
+
+        assertEquals(single, header(first))
+        assertEquals(mixed, header(download, first))
+        assertEquals(mixed, header(download, first, again))
+        assertFalse(mixed == header(download, first, other))
+        val recorded = listOf(download, first, other)
+        val stamp = ShaderPrecompManager.stamp(driver, env, shader, recorded)
+        val old = (listOf(mixed) + stamp.lines().drop(1)).joinToString("\n")
+        assertEquals(recorded, ShaderPrecompManager.pendingArchives(old, stamp, shader, recorded))
+        assertEquals(emptyList<File>(), ShaderPrecompManager.pendingArchives(stamp, stamp, shader, recorded))
+    }
+
+    @Test fun pipelinesOfEveryPassAreCountedUpFront() {
+        val foz = recordings("905")
+        val one = foz.put("a.foz", listOf(Profile(1, vulkan13)), 6 to 24, 7 to 10, 2 to 20)
+        val two = foz.put("b.foz", listOf(Profile(1, vulkan13)), 6 to 30, 7 to 10, 7 to 11)
+        assertEquals(2, ShaderPrecompManager.pipelineTotal(listOf(one)))
+        assertEquals(3, ShaderPrecompManager.pipelineTotal(listOf(one, two)))
+    }
+
+    @Test fun aPassWhoseUnsupportedPipelinesWereSkippedIsComplete() {
+        assertTrue(ShaderPrecompManager.replayDone(ShaderPrecompManager.passesResult(listOf(0, 0)), "", "stamp"))
+        assertFalse(ShaderPrecompManager.replayDone(ShaderPrecompManager.passesResult(listOf(0, 1)), "", "stamp"))
     }
 
     @Test fun aGameIsCompleteOnlyWhenEveryPassIs() {
