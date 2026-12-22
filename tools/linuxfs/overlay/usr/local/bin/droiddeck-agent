@@ -1356,6 +1356,8 @@ def steamvr(req):
             key, _, value = part.partition("=")
             if key in ("installed", "running", "installing", "driver"):
                 result[key] = value == "1"
+            elif key in ("downloaded", "size") and value.isdigit():
+                result[key] = int(value)
     return result
 
 
@@ -1499,6 +1501,9 @@ def answer(agent_dir, path):
         req = json.loads(data)
         if not isinstance(req, dict):
             raise ValueError("The request must be a JSON object")
+    except FileNotFoundError:
+        # A scan can list a request that another thread answers before this one opens it.
+        return
     except (OSError, ValueError) as e:
         req = None
         result = {"ok": False, "error": {"code": "INVALID_REQUEST", "message": str(e)}}

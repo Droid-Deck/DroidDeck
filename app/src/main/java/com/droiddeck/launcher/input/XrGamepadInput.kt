@@ -233,31 +233,31 @@ internal class XrGamepadInput(
     }
 
     @Synchronized fun motion(event: MotionEvent): Boolean {
-        val device = event.device
+        val device = PadBridge.motionDevice(event) ?: return false
         val side = hybridSide(device)
         if (side >= 0) {
             if (!resumed || !event.isFromSource(InputDevice.SOURCE_JOYSTICK) ||
                 event.actionMasked != MotionEvent.ACTION_MOVE) return true
-            val hand = joyCon(event.deviceId, side) ?: return true
-            val axes = JoyCon.stickAxes(side, device!!, event.source)
+            val hand = joyCon(device.id, side) ?: return true
+            val axes = JoyCon.stickAxes(side, device, event.source)
             val rawX = event.getAxisValue(axes[0])
             val rawY = -event.getAxisValue(axes[1])
             val stick = JoyConControls.stick(rawX, rawY)
             val x = stickValue(stick.x)
             val y = stickValue(stick.y)
             val deadZone = bridge()?.joyConCaptureDeadZone() ?: JoyConControls.STICK_DEADZONE
-            captureFor(event.deviceId).suppressStick(PadBridge.LEFT_STICK, rawX, rawY, deadZone, menuOpen)
+            captureFor(device.id).suppressStick(PadBridge.LEFT_STICK, rawX, rawY, deadZone, menuOpen)
             if (focused) {
                 hand.stickX = x
                 hand.stickY = y
             }
             return true
         }
-        if (!PadBridge.isControllerMotionEvent(event) || !isController(event.device)) return false
+        if (!PadBridge.isControllerMotionEvent(event, device) || !isController(device)) return false
         if (!resumed || (!auraPuck && !focused)) return true
         val pad = bridge() ?: return true
         if (!auraPuck) return pad.onMotionEvent(event)
-        return pad.onMotionEvent(event, captureFor(event.deviceId), menuOpen, focused)
+        return pad.onMotionEvent(event, captureFor(device.id), menuOpen, focused)
     }
 
     @Synchronized override fun onInputDeviceAdded(deviceId: Int) {

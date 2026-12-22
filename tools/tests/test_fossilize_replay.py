@@ -82,10 +82,28 @@ void main() { result = value; }
         self.local.rename(flat)
         self.assertEqual(self.replay(flat, self.download), (11, 11, 0, 0))
 
-    def test_ambiguous_local_profiles_keep_the_original_order(self):
+    def test_recording_with_the_most_pipelines_selects_the_profile(self):
         other = self.root / "steamapprun_pipeline_cache.def.1.foz"
         shutil.copyfile(self.download, other)
-        self.assertEqual(self.replay(self.local, self.download, other), (3, 11, 8, 0))
+        self.assertEqual(self.replay(self.local, self.download, other), (11, 11, 0, 0))
+
+    def test_recording_without_pipelines_does_not_select_the_profile(self):
+        helper = self.root / "steamapprun_pipeline_cache.def.1.foz"
+        data = self.local.read_bytes()
+        helper.write_bytes(data[:72 + struct.unpack_from("<I", data, 56)[0]])
+        set_profile(helper, 4, 2, application=5)
+        set_profile(self.local, 3, (1 << 64) - 1, application=9)
+        self.assertEqual(self.application(self.download, helper, self.local), 9)
+        self.assertEqual(self.replay(self.download, helper, self.local), (11, 11, 0, 0))
+
+    def test_recording_with_two_profiles_uses_the_newest(self):
+        data = self.download.read_bytes()
+        record = data[16:72 + struct.unpack_from("<I", data, 56)[0]]
+        set_profile(self.local, 3, (1 << 64) - 1, application=9)
+        local = self.local.read_bytes()
+        self.local.write_bytes(local[:16] + record.replace(b"0" * 39 + b"1", b"0" * 39 + b"2", 1) + local[16:])
+        self.assertEqual(self.application(self.download, self.local), 9)
+        self.assertEqual(self.replay(self.download, self.local), (11, 11, 0, 0))
 
     def test_download_by_itself(self):
         self.assertEqual(self.replay(self.download), (3, 3, 0, 0))

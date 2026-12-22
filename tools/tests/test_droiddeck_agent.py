@@ -223,6 +223,11 @@ class AgentTest(unittest.TestCase):
         self.assertEqual((True, False, False, True),
                          (answer["installed"], answer["running"], answer["installing"], answer["driver"]))
 
+    def test_vr_status_reports_download_progress(self):
+        self.vr_helper('echo "installed=0 running=0 installing=1 driver=1 downloaded=1234 size=571309057"\n')
+        answer = self.ask({"kind": "vr", "action": "status"})
+        self.assertEqual((True, 1234, 571309057), (answer["installing"], answer["downloaded"], answer["size"]))
+
     def test_vr_runs_only_its_own_actions(self):
         log = self.dir / "args"
         self.vr_helper('echo "$@" > %s\n' % log)
@@ -680,6 +685,11 @@ class AgentTest(unittest.TestCase):
         (self.dir / "req.json").write_text("{not json")
         agent.answer(self.dir, self.dir / "req.json")
         self.assertEqual("INVALID_REQUEST", json.loads((self.dir / "resp" / "req.json").read_text())["error"]["code"])
+
+    def test_a_request_listed_twice_keeps_its_first_answer(self):
+        self.assertTrue(self.ask({"kind": "ping"})["ok"])
+        agent.answer(self.dir, self.dir / "req.json")
+        self.assertTrue(json.loads((self.dir / "resp" / "req.json").read_text())["ok"])
 
     def test_request_shape_and_size_are_bounded(self):
         self.assertEqual("INVALID_REQUEST", self.ask([])["error"]["code"])

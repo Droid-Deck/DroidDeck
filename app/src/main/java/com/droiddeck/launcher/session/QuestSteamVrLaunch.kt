@@ -177,4 +177,7 @@ object QuestSteamVrLaunch {
         inFlight = stamp
         return stamp
     }
+
+    fun opensDirectly(status: SteamVr.Status?): Boolean =
+        status == SteamVr.Status.READY || status == SteamVr.Status.RUNNING
 }

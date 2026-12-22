@@ -347,6 +347,19 @@ class XrGamepadInputTest {
         assertTrue(pad().up)
     }
 
+    @Test fun reinjectedMotionKeepsThePhysicalControllersMenuCapture() {
+        val virtual = InputDeviceBuilder.newBuilder().setId(KeyCharacterMap.VIRTUAL_KEYBOARD).setName("Virtual")
+            .setKeyCharacterMap(KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)).build()
+        input.setMenuOpen(true)
+        assertTrue(joyMotion(virtual, MotionEvent.AXIS_X to .8f))
+        input.setMenuOpen(false)
+        assertTrue(joyMotion(device, MotionEvent.AXIS_X to .7f))
+        assertEquals(0f, pad().leftX)
+        assertTrue(joyMotion(virtual, MotionEvent.AXIS_X to 0f))
+        assertTrue(joyMotion(device, MotionEvent.AXIS_X to .7f))
+        assertEquals(.7f, pad().leftX)
+    }
+
     @Test fun stickFirstMovedInsideTheMenuMustReturnToCenterBeforeGameplay() {
         input.setMenuOpen(true)
         assertTrue(joyMotion(device, MotionEvent.AXIS_X to .8f))

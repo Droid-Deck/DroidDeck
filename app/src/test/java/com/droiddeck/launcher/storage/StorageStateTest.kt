@@ -2,6 +2,8 @@ package com.droiddeck.launcher.storage
 
 import android.app.Application
 import android.os.Looper
+import com.droiddeck.launcher.runtime.LinuxRuntime
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -15,6 +17,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -23,7 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class StorageStateTest {
     private val app get() = RuntimeEnvironment.getApplication()
 
-    private fun sampleReport(at: Long = System.currentTimeMillis()) = StorageReport(
+    private fun sampleReport(at: Long = System.currentTimeMillis(), tools: List<ToolUsage> = emptyList()) = StorageReport(
         at = at,
         total = 64L shl 30,
         free = 32L shl 30,
@@ -33,7 +36,7 @@ class StorageStateTest {
         workshop = 0L,
         flatpak = 0L,
         games = emptyList(),
-        tools = emptyList(),
+        tools = tools,
         leftovers = emptyList(),
         logs = emptyList(),
         logBytes = 0L,
@@ -83,6 +86,25 @@ class StorageStateTest {
 
         assertNotNull(StorageState.report)
         assertNull(StorageState.scanError)
+    }
+
+    @Test fun removingUnusedBuildsForgetsTheirInstallRecords() {
+        val steam = File(LinuxRuntime.rootDir(app), "root/.local/share/Steam")
+        val build = File(steam, "compatibilitytools.d/DroidDeck-Proton 11-11.4")
+        val records = File(app.filesDir, "proton-extras.json")
+        for ((item, reason) in listOf(CleanItem.OLD_TOOLS to ToolReason.OLD_RUNTIME, CleanItem.UNUSED_CUSTOM to ToolReason.CUSTOM)) {
+            build.mkdirs()
+            records.writeText(JSONObject().put(build.name, "DroidDeck-Proton-11-11.4").toString())
+            val report = sampleReport(tools = listOf(ToolUsage(build.name, build.name, 1L, ToolState.UNUSED, reason, 0, false, emptyList(), listOf(build))))
+            StorageState.setTestSnapshot(report = report, saved = StorageSummary.of(report))
+            StorageState.scanner = { report }
+            val done = AtomicBoolean(false)
+            StorageState.clean(app, setOf(item)) { done.set(true) }
+            awaitMain { done.get() && !StorageState.cleaning }
+            assertFalse(build.exists())
+            assertFalse(JSONObject(records.readText()).has(build.name))
+        }
+        records.delete()
     }
 
     @Test fun cleanClearsCleaningAndReportsErrorWhenPreScanThrows() {

@@ -31,6 +31,8 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -103,6 +105,8 @@ import com.droiddeck.launcher.input.PadState
 import com.droiddeck.launcher.input.SteamControllerBle
 import com.droiddeck.launcher.input.DirectTouchHold
 import com.droiddeck.launcher.input.GestureTouchStreamGate
+import com.droiddeck.launcher.input.PalmFilter
+import com.droiddeck.launcher.input.PalmGate
 import com.droiddeck.launcher.input.PenRouter
 import com.droiddeck.launcher.input.AirTrigger
 import com.droiddeck.launcher.input.AirTriggerButtons
@@ -132,6 +136,7 @@ import com.droiddeck.launcher.session.GpuClockPin
 import com.droiddeck.launcher.session.GameProfileFollowState
 import com.droiddeck.launcher.session.GameProfileInventoryCache
 import com.droiddeck.launcher.session.GameProfileRefreshState
+import com.droiddeck.launcher.session.DesktopKeyboard
 import com.droiddeck.launcher.session.FullscreenMode
 import com.droiddeck.launcher.session.SessionDisplay
 import com.droiddeck.launcher.session.SessionPrefs
@@ -360,6 +365,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var penRoute: PenRouter.Route? = null
     private var penDown = false
     private val penStream = PenStream(WaylandCompositor::nativeSendPen)
+    private val palmGate = PalmGate { Log.i(TAG, it) }
+    private val palmFilter = PalmFilter(palmGate, ::deliverTouch)
+    private val bottomPalmFilter = PalmFilter(palmGate) { bottomGame?.deliverTouch(it) ?: false }
     private var keyboard: KeyboardHost? = null
     private var desktopKeyboardButton: com.droiddeck.launcher.input.DesktopKeyboardButton? = null
     private var lastUserPressMs = 0L
@@ -802,6 +810,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     @Volatile private var drawerGameInventoryRevision = 0L
     private var drawerGameFexPresetSaving by mutableStateOf(false)
     private var drawerGameNoSteamSaving by mutableStateOf(false)
+    private var drawerGameLocaleSaving by mutableStateOf(localeSaveInFlight)
     private val drawerGameProfileFollowState = GameProfileFollowState()
     private data class DrawerGameProfileRefresh(
         val followsSteam: Boolean,
@@ -834,6 +843,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var lastMouseY = Float.NaN
     private var padType by mutableStateOf(SessionPrefs.CONTROLLER_DECK)
     private var pcKeyboardOpen by mutableStateOf(false)
+    private var pcKeyboardForField = false
     private var fieldKeyboardOnPrimary = false
     private var pendingFieldKeyboard = false
     private var fieldKeyboardImeShown = false
@@ -853,6 +863,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var cardboard by mutableStateOf(Cardboard.OFF)
     private var headTracker: HeadTracker? = null
     private var steamVrStatus by mutableStateOf<SteamVr.Status?>(null)
+    private var steamVrPercent by mutableStateOf<Int?>(null)
     private var steamVrSwitchedPicture by mutableStateOf(false)
     private var steamVrSeenRunning = false
     private val steamVrRecovery by lazy { com.droiddeck.launcher.gpu.SteamVrRecovery(this) {
@@ -865,6 +876,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var glassesOutputActive by mutableStateOf(false)
     private var bottomGame: com.droiddeck.launcher.ui.BottomGameScreen? = null
     private var bottomOutputActive by mutableStateOf(false)
+    private var phoneOffRequested by mutableStateOf(false)
+    private var phoneOff by mutableStateOf(false)
+    private var phonePeeking = false
+    private val phonePeekEnd = Runnable {
+        phonePeeking = false
+        updatePhoneScreen()
+    }
     private val topDesktopKeys = mutableSetOf<Pair<Int, Int>>()
     private var bottomRecoveries = 0
     private var gameOnBottom by mutableStateOf(SessionState.gameOnBottom)
@@ -882,6 +900,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var glassesPresent = false
     private var steamVrAutoTried = false
     private var steamVrInstallTried = false
+    private var questInstallingFor: Long? = null
     @Volatile private var steamVrRequestGeneration = 0L
     private var headTracking by mutableStateOf(false)
     private var glassesSlot by mutableStateOf(0)
@@ -1035,6 +1054,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private val refreshSettingObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
+            uiHandler.removeCallbacks(panelHeldRetry)
+            panelHold.reset()
             applyOutputPacing()
         }
     }
@@ -1066,6 +1087,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (deviceId == drawerDirectionDeviceId) releaseDrawerDirection()
             physicalShortcuts.onDeviceRemoved(deviceId)
             penStream.deviceRemoved(deviceId)
+            palmGate.deviceRemoved(deviceId, SystemClock.uptimeMillis())
             Log.i(TAG, "input device $deviceId disconnected")
             dropMouseCursor()
             backQamInput.onDeviceRemoved(deviceId)
@@ -1173,6 +1195,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 }
             }
         }
+        phoneOffRequested = SessionPrefs.monitorPhoneOff(this)
         applyOutputPacing()
         if (!SessionState.running) {
             SessionState.followScales = SessionPrefs.followScales(this, displayMode(),
@@ -1211,8 +1234,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             override fun onResolvePointerIcon(event: MotionEvent, pointerIndex: Int): android.view.PointerIcon? =
                 if (platformPointerShown == false && PenStream.isPen(event, pointerIndex)) pointerIcon
                 else super.onResolvePointerIcon(event, pointerIndex)
-        }
+        }.apply { defaultFocusHighlightEnabled = false }
         sessionRoot = root
+        window.decorView.defaultFocusHighlightEnabled = false
         window.decorView.setOnApplyWindowInsetsListener { view, insets ->
             applyNotchInset(insets)
             @Suppress("DEPRECATION")
@@ -1220,7 +1244,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (Build.VERSION.SDK_INT >= 30) windowKeyboard = if (fitted) insets.getInsets(android.view.WindowInsets.Type.ime()).bottom else 0
             view.onApplyWindowInsets(insets)
         }
-        surfaceView = SurfaceView(this)
+        surfaceView = SurfaceView(this).apply { defaultFocusHighlightEnabled = false }
         surfaceView.holder.addCallback(this)
         root.addView(surfaceView)
         root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
@@ -1273,7 +1297,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             host.onImeChanged = ::onPrimaryImeChanged
             root.addView(host)
         }
-        desktopKeyboardButton = com.droiddeck.launcher.input.DesktopKeyboardButton(this) { showPrimaryKeyboard() }
+        desktopKeyboardButton = com.droiddeck.launcher.input.DesktopKeyboardButton(this) { openDesktopKeyboardFromButton() }
             .also { root.addView(it) }
         touchpad = TouchpadGestures(PointerGestures.slop(this), pointerListener)
         directTouchHold = DirectTouchHold(PointerGestures.slop(this), pointerListener, directTouchSink)
@@ -1359,7 +1383,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         root.addView(object : FrameLayout(this) {
             override fun onResolvePointerIcon(event: MotionEvent, pointerIndex: Int): android.view.PointerIcon? =
                 if (platformPointerShown == true) super.onResolvePointerIcon(event, pointerIndex) else null
-        }.apply { addView(sessionOverlay) })
+        }.apply {
+            defaultFocusHighlightEnabled = false
+            addView(sessionOverlay)
+        })
         if (airTriggerInput != null) airTriggerGlow = com.droiddeck.launcher.ui.AirTriggerGlow(this).also { root.addView(it) }
         setContentView(root)
         glassesScope.launch { Glasses.state.collect {
@@ -1478,6 +1505,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun closePcKeyboard() {
+        pcKeyboardForField = false
         pcKeyboardOpen = false
         reopenAuraSessionMenu()
     }
@@ -1515,6 +1543,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     if (inputSettingsOpen) closeInputEditor()
                     gestureSettingsOpen = false
                     achievementsOpen = false
+                    pcKeyboardForField = false
                     pcKeyboardOpen = false
                     padBridge?.setInputEnabled(AuraXrMenu.matchesSession(auraMenuSessionId) && !SessionState.suspended)
                 }
@@ -1632,6 +1661,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             }
             androidx.compose.runtime.LaunchedEffect(drawerOpen, pcKeyboardOpen, achievementsOpen, inputSettingsOpen, pipUi, bottomOutputActive, secondScreenMode, wowChatOnTop) { updatePointerCapture() }
             androidx.compose.runtime.LaunchedEffect(bottomOutputActive) { hud.setHidden(pipUi || bottomOutputActive) }
+            androidx.compose.runtime.LaunchedEffect(drawerOpen, bottomOutputActive, phoneOffRequested) { updatePhoneScreen() }
             androidx.compose.runtime.LaunchedEffect(pipUi) {
                 hud.setHidden(pipUi || bottomOutputActive)
                 applyOutputPacing()
@@ -1686,7 +1716,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     openDrawer(com.droiddeck.launcher.ui.SessionDrawerPage.VR)
                 }
                 if (!drawerOpen && !pcKeyboardOpen && !loading.visible) {
-                    com.droiddeck.launcher.ui.DrawerEntryHint(SessionState.mode == SessionService.MODE_STEAM, backActionsInverted) { drawerOpen = true }
                     if (rememberDrawerCornerTap()) com.droiddeck.launcher.ui.DrawerCornerTap { drawerOpen = true }
                     if (com.droiddeck.launcher.session.QuestExperimental.isSupported())
                         com.droiddeck.launcher.ui.DrawerEdgeSwipe { onBackPressedDispatcher.onBackPressed() }
@@ -1889,9 +1918,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         val request = steamVrRequestGeneration
                         val session = SessionState.sessionId
                         val now = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            SteamVr.status(this@SessionActivity)
+                            SteamVr.report(this@SessionActivity)
                         }
-                        if (request == steamVrRequestGeneration && session == SessionState.sessionId) onSteamVrStatus(now)
+                        if (request == steamVrRequestGeneration && session == SessionState.sessionId) {
+                            steamVrPercent = now.percent
+                            onSteamVrStatus(now.status)
+                        }
                         kotlinx.coroutines.delay(3000)
                     }
                 }
@@ -1915,7 +1947,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 LaunchedEffect(panelShown) { boostGpuClock(panelShown && resumed) }
                 if (pcKeyboardOpen) com.droiddeck.launcher.ui.PcKeyboard(
                     sendKey = { code, down -> if (CompositorHost.isStarted) sendGuestKey(code, down, 32) },
-                    onAndroidKeyboard = { if (presentationMode) closePcKeyboard() else { pcKeyboardOpen = false; togglePrimaryKeyboard() } },
+                    onAndroidKeyboard = { if (presentationMode) closePcKeyboard() else { pcKeyboardForField = false; pcKeyboardOpen = false; togglePrimaryKeyboard() } },
                     onClose = ::closePcKeyboard,
                 )
                 if (!drawerDocked && !drawerXr) SessionMenu(
@@ -1954,6 +1986,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         pauseAnimated = false
                     },
                 )
+                if (phoneOff) com.droiddeck.launcher.ui.PhoneScreenCover(::peekPhoneScreen)
                 if (leaving) com.droiddeck.launcher.ui.FloodSpread(
                     com.droiddeck.launcher.ui.LocalPalette.current.signal,
                     ball = if (loading.visible) com.droiddeck.launcher.ui.ThrobberSpot.ball else null,
@@ -2180,6 +2213,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
     private val menuOnPadType: (String) -> Unit = { id ->
         SessionPrefs.setSteamController(this@SessionActivity, id)
+        updateSwitchProInput(id)
         com.droiddeck.launcher.session.SteamDeckPad.showPad(SessionPrefs.padType(id))
         com.droiddeck.launcher.input.FakeInputWriter.setPadType(SessionPrefs.padType(id))
         com.droiddeck.launcher.session.InputSysfsComponent.padTypeChanged(SessionPrefs.padType(id))
@@ -2285,6 +2319,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 com.droiddeck.launcher.glasses.GlassesMenuMirror.recenter()
             },
             steamVr = steamVrStatus,
+            steamVrPercent = steamVrPercent,
             immersiveSteamVr = com.droiddeck.launcher.xr.XrPlatform.current(this@SessionActivity) !=
                 com.droiddeck.xr.XrPlatform.NONE,
             onSteamVr = { action -> steamVrAction(action) },
@@ -2314,6 +2349,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             touchAuto = getString(if (usingTouchpad()) R.string.session_touch_auto_touchpad else R.string.session_touch_auto_direct),
             pen = penSettings.takeIf { penSeen },
             onPen = { key, value -> SessionPrefs.setPenSetting(this@SessionActivity, key, value); readPrefs() },
+            onPenPalm = { on -> SessionPrefs.setPenPalm(this@SessionActivity, on); readPrefs() },
             fexPreset = fexPreset,
             secondScreenMode = secondScreenMode,
             secondScreenNone = !bottomOutputActive && !dockDrawer(),
@@ -2386,9 +2422,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onLsfgFlowScale = menuOnLsfgFlowScale,
             onKeyboard = {
                 if (auraMenuPresentation != null) togglePcKeyboard()
-                else { drawerOpen = false; pcKeyboardOpen = false; togglePrimaryKeyboard() }
+                else { drawerOpen = false; pcKeyboardForField = false; pcKeyboardOpen = false; togglePrimaryKeyboard() }
             },
             onHardwareKeyboard = ::togglePcKeyboard,
+            onDesktopKeyboard = { SessionPrefs.setDesktopKeyboard(this, it) },
             wowChatShown = com.droiddeck.launcher.ui.WowChat.isWow(AgentGuest.gameProgram),
             wowChat = wowChat.remembered,
             onWowChat = wowChat::choose,
@@ -2412,6 +2449,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             achievementsProgress = achievementsInFront?.progress,
             padType = if (SessionState.mode == SessionService.MODE_STEAM && SessionState.deckPad) padType else null,
             onPadType = menuOnPadType,
+            onSwitchProInput = { updateSwitchProInput(padType) },
             backHold = backHold,
             onBackHold = menuOnBackHold,
             dockedMenuController = dockedMenuController,
@@ -2599,6 +2637,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onGameFexPreset = ::setDrawerGameFexPreset,
             gameNoSteamSaving = drawerGameNoSteamSaving,
             onGameNoSteam = ::setDrawerGameNoSteam,
+            gameLocaleSaving = drawerGameLocaleSaving,
+            onGameLocale = ::setDrawerGameLocale,
             onComponentSwap = { pid, comp, value -> swapDrawerComponent(pid, comp, value) },
             onGameComponent = ::setDrawerGameComponent,
             defaultProtonId = drawerDefaultProton,
@@ -2813,12 +2853,28 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun togglePcKeyboard() {
+        pcKeyboardForField = false
         drawerOpen = false
         if (com.droiddeck.launcher.session.xr.XrPanels.toggleGameKeyboard(pc = true)) return
-        hidePrimaryKeyboard()
-        onScreenControls?.releaseAll()
-        bottomInputControls?.releaseAll()
-        pcKeyboardOpen = !pcKeyboardOpen
+        setPcKeyboardVisible(!pcKeyboardOpen)
+    }
+
+    private fun setPcKeyboardVisible(open: Boolean) {
+        if (open == pcKeyboardOpen) return
+        if (open) {
+            drawerOpen = false
+            if (com.droiddeck.launcher.session.xr.XrPanels.showGameKeyboard(pc = true)) return
+            hidePrimaryKeyboard()
+            onScreenControls?.releaseAll()
+            bottomInputControls?.releaseAll()
+        }
+        pcKeyboardOpen = open
+    }
+
+    private fun openDesktopKeyboardFromButton() {
+        pcKeyboardForField = false
+        if (SessionPrefs.desktopKeyboard(this) == DesktopKeyboard.ANDROID) showPrimaryKeyboard()
+        else setPcKeyboardVisible(true)
     }
 
     private fun showPrimaryKeyboard() {
@@ -3301,6 +3357,39 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             intent.getStringExtra(SessionService.EXTRA_PROGRAM),
         )
     }
+    private fun setDrawerGameLocale(appId: Long, locale: String?) {
+        if (drawerGameLocaleSaving) return
+        drawerGameLocaleSaving = true
+        localeSaveInFlight = true
+        val name = drawerGameProfileRefresh.data?.profiles?.firstOrNull { it.first == appId }?.second ?: appId.toString()
+        Thread({
+            val message = try {
+                GameEnvironmentStore.setGameLocale(this, appId.toString(), locale)
+                getString(R.string.comp_game_saved_next, name)
+            } catch (error: Exception) {
+                Log.w(TAG, "Could not save the locale for $appId", error)
+                getString(R.string.session_profile_save_failed, error.message ?: error.javaClass.simpleName)
+            }
+            uiHandler.post {
+                localeSaveInFlight = false
+                localeSaveResult = message
+                drawerGameLocaleSaving = false
+                liveInstance?.get()?.let {
+                    it.drawerGameLocaleSaving = false
+                    it.deliverLocaleSaveResult()
+                }
+                deliverLocaleSaveResult()
+            }
+        }, "drawer-game-locale").start()
+    }
+
+    private fun deliverLocaleSaveResult() {
+        if (isFinishing || isDestroyed || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return
+        val message = localeSaveResult ?: return
+        localeSaveResult = null
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        refreshDrawerGameProfile()
+    }
 
     private fun activeSessionMode(): String =
         if (SessionState.running) SessionState.mode
@@ -3441,6 +3530,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (penSettings != nextPen) cancelPen()
         penSettings = nextPen
         penStream.sideButton = nextPen.button
+        palmGate.enabled = nextPen.palm
         if (!penSeen && (SessionPrefs.penSeen(this) || PenStream.penConnected())) notePenSeen()
         val nextRoutedTouchMode = effectiveTouchMode()
         if (routedTouchMode != nextRoutedTouchMode) gestureTouchStreamGate.reset()
@@ -3466,6 +3556,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (!evdevMouseOn) releaseEvdevMouse()
         directCursorOn = SessionPrefs.directCursor(this)
         padType = SessionPrefs.steamController(this)
+        updateSwitchProInput(padType)
+    }
+
+    private fun updateSwitchProInput(type: String) {
+        val device = if (steamSession() && type == SessionPrefs.CONTROLLER_SWITCH_PRO) SessionPrefs.switchProInputDevice(this) else ""
+        padBridge?.setSwitchProInputDevice(device)
     }
 
 
@@ -3673,6 +3769,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     override fun surfaceCreated(holder: SurfaceHolder) {
         if (holder !== outputHolder()) return
         if (installingRuntime || SessionState.stopRequested || ended) return
+        if (CompositorHost.unusableForNewSession(SessionState.running)) {
+            restartForUnusableDisplay()
+            return
+        }
         if (!SessionState.running) {
             SessionEvents.transition(SessionPhase.STARTING_COMPOSITOR, "compositor.starting")
         }
@@ -3937,6 +4037,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun cancelPen(releaseKey: Boolean = false) {
         penStream.cancel(releaseKey)
         penDown = false
+        palmGate.forceOut(SystemClock.uptimeMillis())
     }
 
     private fun notePenSeen() {
@@ -4032,20 +4133,24 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun outputFpsLimit(): Int =
         SessionPrefs.compositorFpsLimit(mirrorRefreshLimit(), if (noSteamSession()) SessionState.fpsLimit else 0)
 
-    private var panelHeldHz = 0f
-    private val panelHeld get() = panelHeldHz > 1f
+    private val panelHold = PerfMode.PanelHold(PANEL_HELD_RETRY_MS)
+    private val panelHeldHz get() = panelHold.heldHz
+    private val panelHeld get() = panelHold.isHeld
     private val panelHeldCheck = Runnable {
-        val held = if (!panelHeld && hasWindowFocus()) PerfMode.panelHeldRate(this) else 0f
+        if (panelHeld || !hasWindowFocus()) return@Runnable
+        val held = PerfMode.panelHeldRate(this) ?: return@Runnable
         if (held > 1f) {
-            panelHeldHz = held
             uiHandler.removeCallbacks(panelHeldRetry)
-            uiHandler.postDelayed(panelHeldRetry, PANEL_HELD_RETRY_MS)
+            val available = PerfMode.panelRates(this, mirrorRefreshLimit())
+            val target = PerfMode.preferredModeRefreshHz(this)
+            panelHold.noteHeld(held, available, target)?.let { delay -> uiHandler.postDelayed(panelHeldRetry, delay) }
             applyOutputPacing()
+        } else if (PerfMode.preferredModeRefreshHz(this) > 1f) {
+            panelHold.noteAccepted(PerfMode.preferredModeRefreshHz(this))
         }
     }
     private val panelHeldRetry = Runnable {
-        if (panelHeld && !isDestroyed) {
-            panelHeldHz = 0f
+        if (!isDestroyed && panelHold.beginRetry()) {
             applyOutputPacing()
         }
     }
@@ -4056,7 +4161,6 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (glassesScreen == null && !(if (holder != null) bottomGame?.holder === holder else bottomOutputActive) && !panelHeld) minOf(PerfMode.frameRateVote(this, hz), PerfMode.peakRefreshCap(this), mirrorRefreshCap()) else hz
 
     private fun applyOutputPacing() {
-        if (panelHeld) panelHeldHz = PerfMode.heldRate(this, panelHeldHz)
         val frameGen = appliedFrameGenMode
         pacedFrameGenMode = frameGen
         val ownLimit = outputFpsLimit()
@@ -4067,6 +4171,19 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             frameGenFactor, frameGenTarget,
         )
         val requested = PerfMode.requestedRefresh(ownLimit, guestRefresh, frameGenFactor, frameGenTarget)
+        if (glassesScreen == null && !bottomOutputActive && panelHold.hasHoldState) {
+            val ratesChanged = panelHold.onAvailableRatesChanged(PerfMode.panelRates(this, mirrorRefreshLimit()))
+            val targetChanged = !ratesChanged &&
+                panelHold.onTargetChanged(PerfMode.selectedRefreshHz(this, content, mirrorRefreshLimit(), requested),
+                    PerfMode.activeRefreshHz(this))
+            val reachedTarget = !ratesChanged && !targetChanged && panelHold.updateRunning(PerfMode.activeRefreshHz(this))
+            if (ratesChanged || targetChanged || reachedTarget) {
+                uiHandler.removeCallbacks(panelHeldRetry)
+            }
+            panelHold.armRetry()?.let { delay -> uiHandler.postDelayed(panelHeldRetry, delay) }
+        } else if (panelHeld && panelHold.updateRunning(PerfMode.activeRefreshHz(this))) {
+            uiHandler.removeCallbacks(panelHeldRetry)
+        }
         Log.i(TAG, "perf: " + PerfMode.apply(this, content, mirrorRefreshLimit(), requested, panelHeld))
         uiHandler.removeCallbacks(panelHeldCheck)
         if (!panelHeld) uiHandler.postDelayed(panelHeldCheck, PANEL_HELD_CHECK_MS)
@@ -4432,6 +4549,25 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         startActivity(again)
     }
 
+    private fun restartForUnusableDisplay() {
+        val fault = WaylandCompositor.compositorFault()
+        val downloading = com.droiddeck.launcher.stores.StoresState.latestDownloads.any { it.isActive }
+        Log.w(TAG, "the compositor's GPU device from an earlier session is unusable ($fault); " +
+            if (downloading) "a store download is running, so DroidDeck is not restarted" else "restarting DroidDeck for this session")
+        SessionEvents.record("compositor.unusable", mapOf("fault" to fault, "restart" to !downloading))
+        if (downloading) {
+            SessionEvents.fail("DISPLAY_DEVICE_UNUSABLE", fault)
+            loading.showEnded(getString(R.string.session_end_present_fault, fault))
+            focusEndedScreen()
+            return
+        }
+        val again = Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        closeAtOnce = true
+        finish()
+        startActivity(again)
+        Runtime.getRuntime().exit(0)
+    }
+
     private fun openAppInfo() {
         runCatching { startActivity(com.droiddeck.launcher.core.SteamIntegration.appInfo(this).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
@@ -4559,6 +4695,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 String(bytes, Charsets.ISO_8859_1)
             }
             text.lineSequence().forEach { line ->
+                if (line.startsWith("== droiddeck-session ")) fexMissing = false
                 if (line.contains(FEX_MISSING)) fexMissing = true
             }
             val steamSetup = com.droiddeck.launcher.session.SteamClientSetupFailure.find(text.lineSequence())
@@ -4594,6 +4731,19 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             } else if (fexMissing && !(com.droiddeck.launcher.runtime.LinuxFex.installed(this) && com.droiddeck.launcher.runtime.LinuxFex.ready(this))) {
                 val what = com.droiddeck.launcher.frontend.Library.nameForProgram(SessionState.program) ?: getString(R.string.session_end_program)
                 EndHint(fexKernel ?: getString(R.string.session_end_fex_missing, what), evenOnSuccess = true)
+            } else if (launchFailure == com.droiddeck.launcher.session.SessionLaunchFailure.GPU_DEVICE_LOST) {
+                val gpu = com.droiddeck.launcher.gpu.GpuInfo.detect()
+                val msgRes = if (!com.droiddeck.launcher.core.DeviceSupport.adreno() &&
+                    !com.droiddeck.launcher.gpu.SystemVulkanDriver.isAvailable() &&
+                    !com.droiddeck.launcher.session.SessionPrefs.venus(this) &&
+                    com.droiddeck.launcher.session.VenusComponent.available(this) &&
+                    com.droiddeck.launcher.session.VenusComponent.hostVulkanTooOld(this) == null
+                ) {
+                    R.string.session_end_gpu_device_lost_venus
+                } else {
+                    R.string.session_end_gpu_device_lost
+                }
+                EndHint("${gpu.name}\n${getString(msgRes)}")
             } else null
         } catch (e: Exception) {
             fexKernelRejectionHint()
@@ -4787,6 +4937,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if ((pcKeyboardOpen || achievementsOpen || inputSettingsOpen) && fromController) return super.dispatchKeyEvent(event)
         if (!fromController && event.keyCode != KeyEvent.KEYCODE_BACK && sendToTopDesktop(event)) return true
         if (joyConVr?.onKeyEvent(event) == true) return true
+        if (fromController && padMouseMode()) PadBridge.noteControllerKey(event)
         if (fromController && event.keyCode != KeyEvent.KEYCODE_BACK && padMouseMode() && padMouse.onKey(event)) return true
         if (event.keyCode != KeyEvent.KEYCODE_BACK && padBridge?.onKeyEvent(event) == true) return true
         val keyboardKey = event.keyCode != KeyEvent.KEYCODE_BACK ||
@@ -4819,6 +4970,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        notePalmPen(event)
         if (pipUi) return true
         notePress(event)
         if (event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) recaptureOnClick(event)
@@ -4886,9 +5038,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             unfoldedKeys?.let { takes(it) { _, _ -> true } } == true
     }
 
-    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean = palmFilter.dispatch(event)
+
+    private fun deliverTouch(event: MotionEvent): Boolean {
         if (pipUi) return true
         notePress(event)
+        if (phoneOffRequested && !phoneOff && gameOnMonitor()) peekPhoneScreen()
         if (event.actionMasked == MotionEvent.ACTION_DOWN &&
             (event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) || PenStream.penIndex(event) >= 0)) {
             drawerControllerActive = false
@@ -4896,6 +5051,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         if (event.actionMasked == MotionEvent.ACTION_DOWN) recaptureOnClick(event)
         return super.dispatchTouchEvent(event)
+    }
+
+    private fun notePalmPen(event: MotionEvent) {
+        val pen = PenStream.penIndex(event)
+        if (pen < 0 || !PalmFilter.armsGate(event, pen)) return
+        when (event.actionMasked) {
+            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE ->
+                palmGate.onPen(event.eventTime, PalmGate.Pen.HOVER, event.deviceId)
+            MotionEvent.ACTION_HOVER_EXIT -> palmGate.leave(event.eventTime)
+        }
     }
 
     private fun dispatchDrawerDirection(event: MotionEvent) {
@@ -5068,7 +5233,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val contentRateListener = WaylandCompositor.ContentRateListener { fps ->
         runOnUiThread {
             if (isDestroyed) return@runOnUiThread
-            val changed = if (fps > 0) contentCadence.note(fps, PerfMode.panelRates(this, mirrorRefreshLimit(), panelHeldHz))
+            val changed = if (fps > 0) contentCadence.note(fps, PerfMode.panelRates(this, mirrorRefreshLimit()))
                           else contentCadence.reset()
             if (changed) {
                 Log.i(TAG, "perf: steady content rate " + contentCadence.rate + " fps")
@@ -6466,6 +6631,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var lockedSwipeX = 0f
     private var lockedSwipeY = 0f
     private var dismissTouch = false
+    private var fingersCancelled = false
     private var sessionTouchDown = false
     private var mouseTouchStream = false
     private var mouseTouchLogged = false
@@ -6496,6 +6662,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             MotionEvent.ACTION_DOWN -> {
                 sessionTouchDown = true
                 dismissTouch = false
+                fingersCancelled = false
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> sessionTouchDown = false
         }
@@ -6511,6 +6678,21 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             return true
         }
         if (penRouted != null) return onPenTouch(event, pen, penRouted)
+        if (fingersCancelled) {
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) fingersCancelled = false
+            return true
+        }
+        if (event.flags and MotionEvent.FLAG_CANCELED != 0 &&
+            (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_POINTER_UP)) {
+            val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+            try { routeFingers(cancel) } finally { cancel.recycle() }
+            fingersCancelled = event.actionMasked == MotionEvent.ACTION_POINTER_UP
+            return true
+        }
+        return routeFingers(event)
+    }
+
+    private fun routeFingers(event: MotionEvent): Boolean {
         val uiBlocking = uiBlocksTouch()
         if (event.actionMasked == MotionEvent.ACTION_DOWN && !uiBlocking && routedTouchMode != SessionPrefs.TOUCH_GESTURES) {
             scrollTouchGesture = scrollTouchMode()
@@ -6639,12 +6821,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             PenRouter.Route.PEN -> penSample(event, pen)
             PenRouter.Route.RELATIVE -> {
                 val split = if (event.pointerCount == 1) MotionEvent.obtain(event) else event.pointerSubset(1 shl event.getPointerId(pen))
-                split?.let {
-                    try {
-                        if (it.actionMasked == MotionEvent.ACTION_UP && it.flags and MotionEvent.FLAG_CANCELED != 0) it.action = MotionEvent.ACTION_CANCEL
-                        touchpadTouch(it)
-                    } finally { it.recycle() }
-                }
+                split?.let { try { touchpadTouch(it) } finally { it.recycle() } }
             }
             else -> {}
         }
@@ -6802,6 +6979,39 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun panelOwnsInput(): Boolean = com.droiddeck.launcher.ui.GameScreenSwap.panelOwnsInput(
         bottomOutputActive, !gameOnMonitor(),
         secondScreenMode == SecondScreenMode.DESKTOP && com.droiddeck.launcher.session.BottomDesktop.available())
+
+    private fun updatePhoneScreen() {
+        val off = com.droiddeck.launcher.ui.PhoneScreenOff.off(phoneOffRequested, gameOnMonitor(), drawerOpen, phonePeeking)
+        if (off == phoneOff) return
+        phoneOff = off
+        window.attributes = window.attributes.apply {
+            screenBrightness = if (off) WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_OFF else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        }
+        Log.i(TAG, "phone screen " + if (off) "off while the game is on the monitor" else "on")
+    }
+
+    private fun peekPhoneScreen() {
+        phonePeeking = true
+        uiHandler.removeCallbacks(phonePeekEnd)
+        uiHandler.postDelayed(phonePeekEnd, com.droiddeck.launcher.ui.PhoneScreenOff.PEEK_MS)
+        updatePhoneScreen()
+    }
+
+    private fun phoneScreenExtra(): com.droiddeck.launcher.ui.BarExtra? = when {
+        !gameOnMonitor() -> null
+        phoneOffRequested -> com.droiddeck.launcher.ui.BarExtra(getString(R.string.phone_screen_keep_on),
+            vector = androidx.compose.material.icons.Icons.Outlined.LightMode, tag = "phone-screen-keep-on") { requestPhoneOff(false) }
+        else -> com.droiddeck.launcher.ui.BarExtra(getString(R.string.phone_screen_off),
+            vector = androidx.compose.material.icons.Icons.Filled.DarkMode, tag = "phone-screen-off") { requestPhoneOff(true) }
+    }
+
+    private fun requestPhoneOff(on: Boolean) {
+        SessionPrefs.setMonitorPhoneOff(this, on)
+        phoneOffRequested = on
+        phonePeeking = false
+        uiHandler.removeCallbacks(phonePeekEnd)
+        updatePhoneScreen()
+    }
 
     private fun updatePointerCapture() {
         if (!::surfaceView.isInitialized) return
@@ -7191,10 +7401,22 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun onDesktopTextField(focused: Boolean) {
         val host = keyboard
         if (host != null && desktopTextInput()) {
-            val tapped = android.os.SystemClock.uptimeMillis() - lastUserPressMs < TEXT_FIELD_TAP_MS
-            if (focused && tapped && resumed && !pcKeyboardOpen &&
-                resources.configuration.hardKeyboardHidden != android.content.res.Configuration.HARDKEYBOARDHIDDEN_NO) host.show()
-            else if (!focused && host.shown) host.hide()
+            if (!focused) {
+                if (pcKeyboardForField) { pcKeyboardForField = false; setPcKeyboardVisible(false) }
+                else if (host.shown) host.hide()
+            } else {
+                val tapped = android.os.SystemClock.uptimeMillis() - lastUserPressMs < TEXT_FIELD_TAP_MS && resumed
+                val hardwareKeyboard = resources.configuration.hardKeyboardHidden == android.content.res.Configuration.HARDKEYBOARDHIDDEN_NO
+                when (DesktopKeyboard.decide(SessionPrefs.desktopKeyboard(this), focused, tapped, hardwareKeyboard, pcKeyboardOpen)) {
+                    DesktopKeyboard.Action.OPEN_PC -> {
+                        if (host.shown) host.hide()
+                        pcKeyboardForField = true
+                        setPcKeyboardVisible(true)
+                    }
+                    DesktopKeyboard.Action.OPEN_ANDROID -> host.show()
+                    DesktopKeyboard.Action.NOTHING -> Unit
+                }
+            }
         }
         updateDesktopKeyboardButton()
     }
@@ -7500,6 +7722,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (show) {
             if (::hud.isInitialized) hud.setHidden(true)
             drawerOpen = false
+            pcKeyboardForField = false
             pcKeyboardOpen = false
             achievementsOpen = false
             backTaps.cancel()
@@ -7575,6 +7798,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         for (name in arrayOf("peak_refresh_rate", "min_refresh_rate")) {
             contentResolver.registerContentObserver(android.provider.Settings.System.getUriFor(name), false, refreshSettingObserver)
         }
+        if (panelHold.reset()) {
+            uiHandler.removeCallbacks(panelHeldRetry)
+            applyOutputPacing()
+        }
         reconcileDock(shownOnDisplayId)
         settleDualScreenControls()
         refreshSecondScreenDisplays()
@@ -7632,10 +7859,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (!intent.hasExtra(EXTRA_LINK_TASK)) intent.putExtra(EXTRA_LINK_TASK, this.intent.getIntExtra(EXTRA_LINK_TASK, -1))
         setIntent(intent)
         if (::pip.isInitialized) pip.refresh(true)
-        if (intent.getBooleanExtra(EXTRA_STEAMVR, false) && SessionState.mode == SessionService.MODE_STEAM) {
-            SessionState.steamVr = true
-            steamVrAutoTried = false
-        }
+        if (intent.getBooleanExtra(EXTRA_STEAMVR, false) && SessionState.mode == SessionService.MODE_STEAM) requestSteamVr()
         if (intent.action == SessionService.ACTION_HOME_GUIDE) {
             handleHomeGuideIntent(intent)
         } else if (intent.action == SessionService.ACTION_RESUME) {
@@ -7646,6 +7870,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     override fun onResume() {
         super.onResume()
+        uiHandler.post { deliverLocaleSaveResult() }
         com.droiddeck.launcher.agent.AgentDrawer.attach(agentDrawerHost)
         SessionState.freezeScreen = { uiHandler.post { freezeSession() } }
         com.droiddeck.launcher.agent.AgentAttachments.picking = false
@@ -7665,6 +7890,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (!pipUi && !isInPictureInPictureMode) applySessionFullscreen()
         if (!SessionState.suspended) pausedFrame = null
         com.droiddeck.launcher.ui.Motion.refresh(this)
+        liveInstance = java.lang.ref.WeakReference(this)
+        drawerGameLocaleSaving = localeSaveInFlight
         refreshHomeApp()
         if (intent?.action == SessionService.ACTION_RESUME) {
             intent.action = null
@@ -7826,8 +8053,17 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             val session = SessionState.sessionId ?: return
             if (checking || !eligible() || questRetryDialog != null) return
             val offer = mailbox.pendingRetry(this@SessionActivity)
+            if (questInstallingFor != offer?.first) questInstallingFor = null
             if (offer != null) {
                 val (retry, message) = offer
+                if (questInstallingFor == retry) {
+                    if (steamVrStatus == SteamVr.Status.INSTALLING) return
+                    questInstallingFor = null
+                    if (mailbox.opensDirectly(steamVrStatus)) {
+                        checkRequest(session, retry)
+                        return
+                    }
+                }
                 questRetryDialog = android.app.AlertDialog.Builder(this@SessionActivity)
                     .setTitle(R.string.steamvr_title)
                     .setMessage(message)
@@ -7844,10 +8080,22 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         private fun checkRequest(session: String, retry: Long?) {
             checking = true
             val generation = steamVrRequestGeneration
-            checkQuestHelper { helper ->
+            checkQuestHelper(library = true) { helper, status ->
                 checking = false
                 if (session != SessionState.sessionId || generation != steamVrRequestGeneration || !eligible()) return@checkQuestHelper
                 mailbox.takeRequest(this@SessionActivity, helper, retry)?.let { stamp ->
+                    if (!mailbox.opensDirectly(status)) {
+                        mailbox.receiverChecked(stamp, ready = false)
+                        if (status == SteamVr.Status.NOT_INSTALLED || status == SteamVr.Status.INSTALLING) {
+                            questInstallingFor = stamp
+                            steamVrStatus = SteamVr.Status.INSTALLING
+                            if (status == SteamVr.Status.NOT_INSTALLED) {
+                                Toast.makeText(this@SessionActivity, R.string.cardboard_steamvr_installing, Toast.LENGTH_LONG).show()
+                                steamVrAction("install")
+                            }
+                        }
+                        return@checkQuestHelper
+                    }
                     auraMenuPresentation?.close()
                     try {
                         launchQuestXr(stamp)
@@ -7860,11 +8108,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
 
-    private fun checkQuestHelper(done: (SteamVr.QuestHelper) -> Unit) {
+    private fun checkQuestHelper(library: Boolean = false, done: (SteamVr.QuestHelper, SteamVr.Status?) -> Unit) {
         val app = applicationContext
         steamVrWorker.execute {
             val helper = SteamVr.questHelper(app)
-            uiHandler.post { done(helper) }
+            val status = if (library && helper == SteamVr.QuestHelper.READY) SteamVr.status(app) else null
+            uiHandler.post { done(helper, status) }
         }
     }
 
@@ -7898,6 +8147,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             val menuUp = menuShownOnBottom()
             if (!com.droiddeck.launcher.agent.AgentAttachments.picking) drawerOpen = false
             if (menuUp) SessionState.bottomMenu = true
+            pcKeyboardForField = false
             pcKeyboardOpen = false
             achievementsOpen = false
         }
@@ -7924,17 +8174,27 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         updateHeadTracker()
     }
 
+    private fun requestSteamVr() {
+        SessionState.steamVr = true
+        steamVrAutoTried = false
+        steamVrInstallTried = false
+    }
+
     private fun launchQuestXr(requestedAtNs: Long) {
         startActivity(android.content.Intent(this, QuestXrActivity::class.java).putExtra(SteamVr.XR_REQUEST_NS, requestedAtNs))
     }
 
     private fun steamVrAction(action: String, requestedAtNs: Long = SystemClock.elapsedRealtimeNanos()) {
-        if (action == "stop") pendingXrStartNs = 0L
+        if (action == "stop") {
+            pendingXrStartNs = 0L
+            questInstallingFor?.let { com.droiddeck.launcher.session.QuestSteamVrLaunch.cancelRetry(it) }
+            questInstallingFor = null
+        }
         if (action == "start" || action == "stop") auraMenuPresentation?.close()
         if (action == "start" && com.droiddeck.launcher.session.QuestExperimental.isSupported()) {
             val session = SessionState.sessionId ?: return
             val generation = ++steamVrRequestGeneration
-            checkQuestHelper { helper ->
+            checkQuestHelper { helper, _ ->
                 if (session != SessionState.sessionId || generation != steamVrRequestGeneration ||
                     ended || isFinishing || isDestroyed || !SessionState.running || SessionState.stopRequested) return@checkQuestHelper
                 if (!resumed) {
@@ -8244,7 +8504,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         if (shown != null) {
             closeSecondScreen(reset = false)
-            val screen = com.droiddeck.launcher.ui.BottomGameScreen(this, shown, this, ::onBottomGameTouch, ::onBottomGameHover)
+            bottomPalmFilter.reset()
+            val screen = com.droiddeck.launcher.ui.BottomGameScreen(this, shown, this, ::onBottomGameTouch, ::onBottomGameHover,
+                bottomPalmFilter::dispatch)
             bottomGame = screen
             surfaceW = 0
             surfaceH = 0
@@ -8301,6 +8563,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun onBottomGameHover(event: MotionEvent): Boolean {
+        notePalmPen(event)
         val pen = PenStream.penIndex(event)
         if (pipUi || pen < 0) return false
         return when (routePen(event, pen)) {
@@ -8334,7 +8597,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         fun bar(title: String?, extras: List<com.droiddeck.launcher.ui.BarExtra> = emptyList(), tabs: com.droiddeck.launcher.ui.BarTabs? = null) =
             com.droiddeck.launcher.ui.BottomBarModel(
                 title, openMenu, openMenu, if (steam) ({ tapSteamButton() }) else null, if (steam) ({ tapQam() }) else null,
-                extras + com.droiddeck.launcher.ui.BarExtra(getString(R.string.swap_screens), icon = R.drawable.ic_bottom_swap, onClick = swapBack),
+                extras + listOfNotNull(phoneScreenExtra()) + com.droiddeck.launcher.ui.BarExtra(getString(R.string.swap_screens), icon = R.drawable.ic_bottom_swap, onClick = swapBack),
                 tabs = tabs,
             )
         val keyboardExtra = com.droiddeck.launcher.ui.BarExtra(getString(R.string.second_show_keyboard), icon = R.drawable.ic_bottom_keyboard) {
@@ -8350,7 +8613,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     androidx.compose.ui.viewinterop.AndroidView(
                         factory = { context ->
                             com.droiddeck.launcher.ui.BottomDesktopPanel(context, openMenu, openMenu,
-                                (({ tapSteamButton() }) to ({ tapQam() })).takeIf { steam }, swapBack, fullResolution = true)
+                                (({ tapSteamButton() }) to ({ tapQam() })).takeIf { steam }, swapBack, fullResolution = true,
+                                extras = { listOfNotNull(phoneScreenExtra()) })
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -8430,12 +8694,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun autoStartSteamVr(now: SteamVr.Status) {
-        if (auraMenuPresentation != null) return
+        if (auraMenuPresentation != null || questInstallingFor != null) return
         if (now == SteamVr.Status.RUNNING) steamVrAutoTried = true
         val action = SteamVr.autoAction(now, SessionState.steamVr, loading.visible,
             SessionState.mode == SessionService.MODE_STEAM, steamVrAutoTried, steamVrInstallTried) ?: return
         if (action == "start") steamVrAutoTried = true else steamVrInstallTried = true
         Log.i(TAG, "requested SteamVR $action (glasses=${glasses.model}, output=$glassesOutputActive, control=${glasses.canControl})")
+        if (action == "install") Toast.makeText(this, R.string.cardboard_steamvr_installing, Toast.LENGTH_LONG).show()
         steamVrAction(action)
     }
 
@@ -8550,6 +8815,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             retryFieldKeyboard(true)
             applySessionFullscreen()
             refreshClipboard()
+        }
+        if (hasFocus && !isDestroyed && !panelHeld && PerfMode.preferredModeRefreshHz(this) > 1f) {
+            uiHandler.removeCallbacks(panelHeldCheck)
+            uiHandler.postDelayed(panelHeldCheck, PANEL_HELD_CHECK_MS)
         }
         updatePointerCapture()
     }
@@ -8752,6 +9021,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             return auraMenuHost?.get()?.showAuraMenu(context, surface, width, height, onClose)
         }
 
+        @Volatile private var localeSaveInFlight = false
+        @Volatile private var localeSaveResult: String? = null
+        @Volatile private var liveInstance: java.lang.ref.WeakReference<SessionActivity>? = null
         const val EXTRA_RETURN_HOME = "returnHome"
         private const val BLUETOOTH_CONNECT = "android.permission.BLUETOOTH_CONNECT"
         private const val REQUEST_BLUETOOTH = 31

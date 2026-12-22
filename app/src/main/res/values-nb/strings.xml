@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Mus</string>
     <string name="mode_pen_touch">Berøring</string>
     <string name="mode_pen_button">Sideknapp</string>
+    <string name="mode_pen_palm">Håndflateavvisning</string>
     <string name="mode_osc">Skjermkontroller</string>
     <string name="mode_osc_note">Auto viser kontrollene når ingen kontroller er tilkoblet.</string>
     <string name="osc_steam_touch">Steam-berøring (beta)</string>
@@ -312,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">Bytt A/B og X/Y</string>
+    <string name="switch_pro_input_hint">For spiller 1: velg kontrolleren som sender A fra høyre og X fra toppen. La være av for Xbox-knapperekkefølgen.</string>
     <string name="mode_controller_x360">Xbox 360-kontroller</string>
     <string name="mode_controller_note">Deck: Hurtigmeny-knapp og gyro. Steam Controller: det samme, med gripesensor på bakknappene. DualShock 4 og DualSense: gyro, og styreflatene som styreflate. Xbox 360: åpne Hurtigmenyen med Guide+A.</string>
     <string name="mode_back">Tilbake</string>
@@ -546,6 +549,7 @@
     <string name="game_settings_default">Standard</string>
     <string name="game_settings_default_detail">Setter alt som er endret for dette spillet, tilbake til appens innstillinger.</string>
     <string name="game_sync_custom">Egendefinerte synkroniseringsvariabler</string>
+    <string name="game_locale_title">Område</string>
     <string name="comp_game_proton_live">Proton-valget til %1$s er lagret og tilgjengelig i Steam nå.</string>
     <string name="comp_game_proton_next">Proton-valget til %1$s er lagret. Start Steam på nytt før du starter spillet.</string>
     <string name="comp_game_proton_not_runnable">%1$s kan ikke bruke den valgte Protonen på denne enheten.</string>
@@ -831,6 +835,8 @@
     <string name="drawer_relative_mouse_off">Av</string>
     <string name="drawer_pc_keyboard">PC-tastatur</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Tekstfelt på skrivebordet</string>
+    <string name="drawer_desktop_keyboard_none">Ingenting</string>
     <string name="drawer_second_screen">Andre skjerm</string>
     <string name="drawer_second_screen_shows">Viser</string>
     <string name="drawer_android_apps">Android-apper</string>
@@ -886,6 +892,10 @@
     <string name="setup_gpu_untested">Utestet GPU</string>
     <string name="setup_gpu_unsupported">GPU ikke støttet</string>
     <string name="setup_gpu_bridged">GPU via Mali-bro</string>
+    <string name="setup_gpu_venus">GPU via Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s via Venus Vulkan-virtualisering</string>
+    <string name="setup_gpu_open_driver">GPU via åpen driver</string>
+    <string name="setup_gpu_open_driver_detail">%s via valgt åpen GPU-driver</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">Ingen kompatibel grafikkbackend er tilgjengelig for %1$s. Steam kan vise en svart skjerm.</string>
@@ -978,6 +988,9 @@
     <string name="setup_home_game_space_first">I Legg til spill setter du DroidDeck til Inkluder</string>
     <string name="setup_orientation">Retning</string>
     <string name="setup_launcher_orientation">Retning for launcheren</string>
+    <string name="setup_android_app_display">Skjerm for Android-apper</string>
+    <string name="setup_android_app_display_hint">Bruker hovedskjermen hvis ingen sekundær skjerm er tilgjengelig.</string>
+    <string name="setup_android_app_display_ask">Spør</string>
     <string name="setup_launcher_orientation_auto">Følg enhetens rotasjon</string>
     <string name="setup_orientation_portrait">Stående</string>
     <string name="setup_session_orientation">Retning for sesjonen</string>
@@ -2174,6 +2187,8 @@
     <string name="bottom_bar_show">Vis linjen</string>
     <string name="bottom_brightness">Lysstyrke på nedre skjerm</string>
     <string name="bottom_screen_off">Slå av den nederste skjermen</string>
+    <string name="phone_screen_off">Slå av denne skjermen</string>
+    <string name="phone_screen_keep_on">Hold denne skjermen på</string>
     <string name="bottom_page_guides">Guider</string>
     <string name="bottom_guides_no_game">Start et spill for å se Steam-guidene her.</string>
     <string name="bottom_guides_continue">Fortsett å lese</string>
@@ -2722,6 +2737,11 @@
     <string name="display_filter_live">Gjelder live. Delt av Steam og Skrivebord.</string>
     <string name="display_filter_note">FSR, GSR og NIS gjelder ved forstørring av sesjonsbildet. Bare skarphet fungerer også uten forstørring.</string>
     <string name="display_sharpness">Filterskarphet</string>
+    <string name="display_desktop_compositor">Skrivebordskompositor</string>
+    <string name="display_software_rendering">Tving programvaregjengivelse</string>
+    <string name="display_software_rendering_hint">Å slå dette på kan fikse svart skjerm eller gjengivelsesfeil i skrivebordsmodus på enkelte enheter, men det kan redusere ytelsen.</string>
+    <string name="display_software_rendering_locked">Konflikt i konfigurasjonen; kan ikke endres</string>
+    <string name="display_software_rendering_failed">Kunne ikke endre programvaregjengivelsen</string>
     <string name="display_look_filter">%1$s Setter skalering til %2$s.</string>
     <string name="display_match_screen">Tilpass skjerm (%1$d×%2$d)</string>
     <string name="display_follow_screen">Følg skjermen (endrer størrelse ved sammenslåing eller utbretting)</string>
@@ -4073,6 +4093,8 @@
     <string name="session_end_steam_try_x64">Du kan prøve Steam-innstillinger → Steam-klient → x86-64 (eksperimentell). Det krever en ekstra nedlasting og kan kjøre tregere.</string>
     <string name="session_end_fex_kernel">x86-programmer og x86-64-Steam-klienten kjører gjennom FEX, som ikke kan kjøre fordi denne enhetens Linux-kjerne (%1$s) ikke eksponerer CPU-ID-registre (cpuid mangler).</string>
     <string name="session_end_vulkan_device">Linux-grafikkdriveren fant ingen brukbar Vulkan-enhet. Sjekk at den valgte Linux-GPU-driveren støtter denne GPU-en.</string>
+    <string name="session_end_gpu_device_lost">Grafikkdriveren sluttet å svare (VK_ERROR_DEVICE_LOST). Prøv å slå av presentasjon uten kopiering eller begrense bildefrekvensen.</string>
+    <string name="session_end_gpu_device_lost_venus">Grafikkdriveren sluttet å svare (VK_ERROR_DEVICE_LOST). Prøv å slå på Mali (Venus) i oppsettet, slå av presentasjon uten kopiering eller begrense bildefrekvensen.</string>
     <string name="session_end_gpu_unsupported">Denne sesjonen kan ikke starte fordi denne GPU-en ikke har noen kompatibel Linux Vulkan-driver i det nåværende oppsettet. Adreno Turnip-drivere kan ikke gi støtte for MediaTek/Mali-GPU-er.</string>
     <string name="session_end_inet_blocked">Android blokkerer DroidDecks nettverkstilgang, noe som også stopper Steams interne lokale tilkoblinger. Tillat nettverks- eller mobildatatilgang for DroidDeck i Appinfo, og prøv igjen.</string>
     <string name="setup_group_memory">Minne</string>
@@ -4720,14 +4742,9 @@
     <string name="drawer_open_steam_qam">Åpne</string>
     <string name="report_problem">Rapporter et problem</string>
     <string name="report_problem_hint">Deler denne sesjonens logger for en feilrapport</string>
-    <string name="drawer_hint_steam">Tilbake åpner denne menyen · Tilbake to ganger åpner Steams meny</string>
-    <string name="drawer_hint">Tilbake åpner denne menyen</string>
-    <string name="drawer_hint_button">%1$s åpner denne menyen</string>
-    <string name="drawer_hint_steam_inverted">Tilbake to ganger åpner denne menyen · Tilbake én gang åpner Steams meny</string>
     <string name="drawer_corner_tap">Et trykk på hjørnet åpner denne menyen</string>
     <string name="drawer_docked_menu_controller">Fysiske kontroller kan bruke den nederste skjermen</string>
     <string name="drawer_corner_tap_hint">Dobbelttrykk på hjørnet øverst til høyre, for enheter uten tilbakeknapp</string>
-    <string name="drawer_handle">Åpne sesjonsmenyen</string>
     <string name="play_needs_you">Innstillinger trenger deg</string>
     <string name="library_accounts">Butikkontoer</string>
     <string name="library_account_sign_in">Logg inn</string>
