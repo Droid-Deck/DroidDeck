@@ -52,6 +52,9 @@ object BattleNetInstall {
 
     val updates = mutableStateMapOf<String, Boolean>()
 
+    /** Uids of installs DroidDeck asked the Agent for that have not finished; only those may be removed on cancel. */
+    internal val agentInstalls: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     fun product(id: String): String? = BattleNet.title(id)?.product
 
     fun headless(item: CatalogItem): Boolean = item.store == Store.BATTLENET && product(item.id) != null
@@ -313,6 +316,7 @@ internal class BattleNetInstaller(
     private val item: CatalogItem,
     private val folder: File,
     private val update: Boolean,
+    private val agentUninstall: (Context, String) -> Boolean = BattleNetInstall::agentUninstall,
 ) : DownloadQueue.DownloadJob {
     private val cancelled = AtomicBoolean(false)
     private val started = AtomicBoolean(false)
@@ -345,6 +349,7 @@ internal class BattleNetInstaller(
             folder.mkdirs()
             val guest = AddedGames.guestPath(app, folder) ?: throw IllegalStateException(app.getString(R.string.bnet_dl_failed, folder.path))
             val (country, region) = BattleNetInstall.country(Locale.getDefault())
+            BattleNetInstall.agentInstalls.add(uid)
             listOf("agent-install", uid, product, guest, BattleNetInstall.localeTag(app), country, region)
         }
         var done: JSONObject? = null
@@ -362,6 +367,7 @@ internal class BattleNetInstaller(
         }
         if (cancelled.get()) return null
         if (done == null) throw IllegalStateException(BattleNetInstall.failure(app, reason, code))
+        BattleNetInstall.agentInstalls.remove(uid)
         handle.log("Battle.net: ${item.title} ${if (updating) "updated" else "installed"} ${done?.optString("version").orEmpty()}".trimEnd())
         StoresState.post {
             BattleNetInstall.updates.remove(item.id)
@@ -391,12 +397,15 @@ internal class BattleNetInstaller(
         Thread({
             if (started.get() && !ended.await(END_WAIT_S, TimeUnit.SECONDS)) Log.w("BattleNetInstall", "the cancelled install of $uid is still stopping")
             val existing = registered
-            val gone = existing == null && BattleNetInstall.agentUninstall(app, uid)
+            val ours = uid in BattleNetInstall.agentInstalls
+            val gone = ours && agentUninstall(app, uid)
+            if (gone) BattleNetInstall.agentInstalls.remove(uid)
             if (folder.isDirectory && (gone || folder.list().isNullOrEmpty())) com.droiddeck.launcher.core.FileUtils.delete(folder)
             Log.i("BattleNetInstall", "cancelled install of $uid: " + when {
-                existing != null -> "Battle.net already had it in ${existing.folder}"
                 gone -> "removed"
-                else -> "left for Battle.net to remove"
+                ours -> "left for Battle.net to remove"
+                existing != null -> "Battle.net already had it in ${existing.folder}"
+                else -> "Battle.net was never asked to install it"
             })
         }, "battlenet-cancel").start()
     }

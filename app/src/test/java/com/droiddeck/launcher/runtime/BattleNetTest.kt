@@ -330,6 +330,29 @@ class BattleNetTest {
         assertNull(install.registered(context, "wow_classic_anniversary"))
     }
 
+    @Test fun cancellingAJobThatNeverStartedDoesNotUninstallTheGame() {
+        assertEquals(emptyList<String>(), uninstalledByCancel(asked = false))
+    }
+
+    @Test fun cancellingAnInstallTheAgentWasAskedForUninstallsIt() {
+        assertEquals(listOf("s1"), uninstalledByCancel(asked = true))
+    }
+
+    private fun uninstalledByCancel(asked: Boolean): List<String> {
+        val install = com.droiddeck.launcher.stores.battlenet.BattleNetInstall
+        if (asked) install.agentInstalls.add("s1") else install.agentInstalls.remove("s1")
+        val folder = File(context.filesDir, "cancelled-$asked").apply { mkdirs() }
+        val calls = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val item = com.droiddeck.launcher.stores.CatalogItem(
+            com.droiddeck.launcher.stores.Store.BATTLENET, "s1", "StarCraft", null, extra = mapOf(install.INSTALL_UID to "s1"),
+        )
+        com.droiddeck.launcher.stores.battlenet.BattleNetInstaller(context, item, folder, false) { _, uid -> calls.add(uid) }.cancel(true)
+        val deadline = System.currentTimeMillis() + 5_000
+        while (folder.exists() && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        assertFalse(folder.exists())
+        return calls.toList()
+    }
+
     @Test fun aGameKeepsTheFolderItWasListedWithWhenAnotherVersionComesOrGoes() {
         val root = File(context.filesDir, "World of Warcraft").apply { mkdirs() }
         val retailDir = File(root, "_retail_").apply { mkdirs() }
