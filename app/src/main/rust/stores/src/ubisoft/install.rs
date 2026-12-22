@@ -12,7 +12,7 @@ use sha1::{Digest, Sha1};
 use super::demux::Demux;
 use super::manifest::{self, File};
 use super::service::{Downloads, Ownership};
-use crate::amazon::install::{Events, Stop};
+use crate::amazon::install::{cancelled, until_cancelled, Events, Stop};
 
 const SIGN_BATCH: usize = 200;
 const WINDOW: usize = 16;
@@ -131,6 +131,15 @@ struct Job {
     path: String,
 }
 
+fn client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(20))
+        .read_timeout(Duration::from_secs(30))
+        .timeout(Duration::from_secs(120))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
 async fn fetch(client: &reqwest::Client, urls: &[String]) -> Result<Vec<u8>, String> {
     let mut last = String::from("no URL");
     for attempt in 0..TRIES {
@@ -219,7 +228,7 @@ pub fn chunks(req: &Request) -> Result<manifest::Manifest, String> {
         if manifest_id.is_empty() {
             return Err("Ubisoft lists no download for this game".to_string());
         }
-        let client = reqwest::Client::builder().timeout(Duration::from_secs(120)).build().map_err(|e| e.to_string())?;
+        let client = client()?;
         struct Quiet;
         impl Events for Quiet {
             fn log(&self, _: &str) {}
@@ -240,7 +249,9 @@ pub fn chunks(req: &Request) -> Result<manifest::Manifest, String> {
 
 pub fn run(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Result<Done, Stop> {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| Stop::Failed(e.to_string()))?;
-    rt.block_on(install(req, cancel, events))
+    let done = rt.block_on(until_cancelled(cancel, install(req, cancel, events)));
+    rt.shutdown_background();
+    done
 }
 
 async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Result<Done, Stop> {
@@ -255,7 +266,7 @@ async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Res
     if manifest_id.is_empty() {
         return Err(Stop::Failed("Ubisoft lists no download for this game".into()));
     }
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(120)).build().map_err(|e| Stop::Failed(e.to_string()))?;
+    let client = client().map_err(fail)?;
 
     events.status("Reading the game's file list");
     let urls = sess.sign(req, &[format!("manifests/{manifest_id}.manifest")], events).await.map_err(fail)?;
@@ -281,6 +292,7 @@ async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Res
     let mut done_bytes = 0u64;
     let mut done_files = 0u32;
     for (i, f) in m.files.iter().enumerate() {
+        cancelled(cancel)?;
         if f.dir && names_the_folder(&f.name) {
             done_files += 1;
             continue;
@@ -344,9 +356,7 @@ async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Res
     let mut last_report = Instant::now();
     events.status("Downloading");
     for batch in jobs.chunks(SIGN_BATCH) {
-        if cancel.load(Ordering::SeqCst) {
-            return Err(Stop::Cancelled);
-        }
+        cancelled(cancel)?;
         let paths: Vec<String> = batch.iter().map(|j| j.path.clone()).collect();
         let signed = sess.sign(req, &paths, events).await.map_err(fail)?;
         let mut slices = stream::iter(batch.iter().zip(signed.into_iter()))
@@ -362,9 +372,7 @@ async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Res
             })
             .buffer_unordered(WINDOW);
         while let Some(r) = slices.next().await {
-            if cancel.load(Ordering::SeqCst) {
-                return Err(Stop::Cancelled);
-            }
+            cancelled(cancel)?;
             let (fi, si, data) = r.map_err(fail)?;
             let s = &m.files[fi].slices[si];
             {
@@ -437,6 +445,36 @@ mod tests {
         for name in ["bin", "./bin", "..", "./..", "a/.."] {
             assert!(!names_the_folder(name), "{name:?}");
         }
+    }
+
+    #[test]
+    fn a_cancel_stops_a_download_that_stopped_moving() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/slice", server.local_addr().unwrap());
+        let cancel = AtomicBool::new(false);
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let started = Instant::now();
+        let result = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let _quiet = server.accept().unwrap();
+                cancel.store(true, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_secs(2));
+            });
+            let http = client().unwrap();
+            rt.block_on(until_cancelled(&cancel, async { fetch(&http, &[url]).await.map_err(Stop::Failed) })).map(|_| started.elapsed())
+                .map_err(|stop| (stop, started.elapsed()))
+        });
+        let (stop, took) = result.unwrap_err();
+        assert_eq!(stop, Stop::Cancelled);
+        assert!(took < Duration::from_secs(2), "{took:?}");
+    }
+
+    #[test]
+    fn work_that_finishes_is_not_reported_as_cancelled() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let cancel = AtomicBool::new(false);
+        assert_eq!(rt.block_on(until_cancelled(&cancel, async { Ok(7) })), Ok(7));
+        assert_eq!(rt.block_on(until_cancelled::<u8>(&cancel, async { Err(Stop::Failed("x".into())) })), Err(Stop::Failed("x".into())));
     }
 
     #[test]
