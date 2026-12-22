@@ -211,8 +211,18 @@ class FrameStatsTest {
             assertEquals(fps(0.99), lows.low1Fps, 0f)
             assertEquals(fps(0.999), lows.low01Fps, 0f)
             assertEquals(fps(0.9999), lows.low001Fps, 0f)
-            // Without new frames, a later read returns the exact cached instance.
             assertTrue(stats.lows(now + 10_000_000_000L) === lows)
+
+            val extra = 250_000_000L
+            now += 1_000_000_000L
+            stats.add(extra, now)
+            val updated = stats.lows(now)
+            assertTrue(updated !== lows)
+            val updatedSorted = (samples + extra).takeLast(FrameStats.LOWS_FRAMES).sorted()
+            fun updatedFps(p: Double) = (1e9 / updatedSorted[(updatedSorted.lastIndex * p).roundToInt()]).toFloat()
+            assertEquals(updatedFps(0.99), updated.low1Fps, 0f)
+            assertEquals(updatedFps(0.999), updated.low01Fps, 0f)
+            assertEquals(updatedFps(0.9999), updated.low001Fps, 0f)
         }
     }
 
