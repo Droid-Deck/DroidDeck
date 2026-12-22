@@ -245,7 +245,7 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.assertIn('dd_arm64_store_proton "$here"', branch)
         self.assertIn('dd_store_launch "$@"', branch)
         self.assertLess(branch.index('dd_arm64_store_proton "$here"'), branch.index('dd_store_launch "$@"'))
-        self.assertIn('dd_run ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex proton "$here/proton"', branch)
+        self.assertIn('dd_run "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-fex proton "$here/proton"', branch)
 
     def test_routed_store_shortcut_runs_store_launch_and_exit_callback(self):
         store_game = self.root / "Stores" / "Epic" / "Rocket League"
