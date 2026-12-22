@@ -17,7 +17,7 @@ class DesktopDisplayBuffersTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             runtime = Path(directory) / "runtime"
             (runtime / "dbus-1").mkdir(parents=True)
-            kept = ["wayland-0", "wayland-0.lock", "keymap.xkb", socket]
+            kept = ["wayland-0", "wayland-0.lock", "keymap.xkb", "xkb", socket]
             for name in kept + ["wayland-1", "pipewire-0", "dbus-1/session"]:
                 (runtime / name).write_text("")
             subprocess.run(["bash", "-c", lines[0]], env={"XDG_RUNTIME_DIR": str(runtime), "PATH": "/usr/bin:/bin"},
