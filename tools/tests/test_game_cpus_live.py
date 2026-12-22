@@ -65,6 +65,15 @@ class LiveGameCpusTest(unittest.TestCase):
                                  [inherited if refused else [inherited[0]], ["first argument", "", "*; second"]])
                 self.assertEqual("CPU affinity refused" in result.stderr, refused)
 
+    def test_every_launcher_expands_the_affinity_command_as_an_array(self):
+        self.assertNotIn("${DD_TASKSET:-}", (BIN / "steam-compatibility").read_text())
+        through_fex = 'exec "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-fex proton '
+        self.assertIn(through_fex + '"$tool/proton"', COMPAT["DD_ANTICHEAT_SETUP"])
+        self.assertIn(through_fex + '"$here/', COMPAT["EXTRA_WRAPPER_SH"])
+        machlator = COMPAT["MAC_LAUNCHER_SH"]
+        self.assertEqual(machlator.count('"${DD_TASKSET[@]}" ' + COMPAT["MAC_RUNTIME"]), 2)
+        subprocess.run(["bash", "-n"], input=machlator, text=True, check=True)
+
     def test_a_change_made_during_the_session_wins_over_the_session_value(self):
         self.assertEqual(self.run_setup("6,7\n", DD_GAME_CPUS="3,4,5,6,7"),
                          ["taskset=taskset -c 6,7", "cpus=6,7"])
