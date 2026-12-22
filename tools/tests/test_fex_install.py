@@ -77,6 +77,29 @@ class FexInstallTest(unittest.TestCase):
         self.assertTrue((self.root / "usr/local/lib/libxxhash.so.0").is_file())
         self.assertEqual("fex-2610-r6", self.tag())
 
+    def test_an_installed_build_is_recorded_with_its_time(self):
+        history = self.root / "usr/local/share/fex-emu/.droiddeck-history"
+        history.write_text("2026-12-01 09:00:00 fex-2610-r5\n")
+        result, _ = self.install(installed_loads=True)
+        self.assertEqual("OK", result)
+        lines = history.read_text().splitlines()
+        self.assertEqual("2026-12-01 09:00:00 fex-2610-r5", lines[0])
+        self.assertRegex(lines[1], r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d fex-2610-r6$")
+
+    def test_a_history_that_cannot_be_updated_is_dropped(self):
+        history = self.root / "usr/local/share/fex-emu/.droiddeck-history"
+        history.write_text("2026-12-01 09:00:00 fex-2610-r5\n")
+        (self.root / "usr/local/share/fex-emu/.droiddeck-history.new").mkdir()
+        result, _ = self.install(installed_loads=True)
+        self.assertEqual("OK", result)
+        self.assertFalse(history.exists())
+        self.assertEqual("fex-2610-r6", self.tag())
+
+    def test_a_failed_install_records_nothing(self):
+        result, _ = self.install(installed_loads=False)
+        self.assertEqual("FAILED", result)
+        self.assertFalse((self.root / "usr/local/share/fex-emu/.droiddeck-history").exists())
+
     def test_an_installed_copy_that_does_not_load_puts_the_old_files_back(self):
         result, err = self.install(installed_loads=False)
         self.assertEqual("FAILED", result)
@@ -116,6 +139,28 @@ class FexInstallTest(unittest.TestCase):
             with self.subTest(side=side):
                 self.assertEqual("old thunk\n", (self.root / "usr/local" / side / name).read_text())
                 self.assertEqual("stale\n", (self.root / "usr/local" / side / "libwayland-client-thunk.so").read_text())
+
+    def test_a_build_without_a_patch_list_drops_the_old_one(self):
+        marker = self.root / "usr/local/share/fex-emu/.droiddeck-patches"
+        marker.write_text("fixed-guest-memory-above-host-address-limit\n")
+        self.assertEqual("OK", self.install(installed_loads=True)[0])
+        self.assertFalse(marker.exists())
+
+    def test_a_failed_install_keeps_the_old_patch_list(self):
+        marker = self.root / "usr/local/share/fex-emu/.droiddeck-patches"
+        marker.write_text("fixed-guest-memory-above-host-address-limit\n")
+        self.assertEqual("FAILED", self.install(installed_loads=False)[0])
+        self.assertEqual("fixed-guest-memory-above-host-address-limit\n", marker.read_text())
+
+    def test_a_build_with_a_patch_list_installs_it(self):
+        (self.root / "usr/local/share/fex-emu/.droiddeck-patches").write_text("openat2-enosys-fallback\n")
+        shipped = Path(self.temp.name) / "pkg/usr/local/share/fex-emu"
+        shipped.mkdir(parents=True)
+        (shipped / ".droiddeck-patches").write_text("fixed-guest-memory-above-host-address-limit\n")
+        self.pack()
+        self.assertEqual("OK", self.install(installed_loads=True)[0])
+        self.assertEqual("fixed-guest-memory-above-host-address-limit\n",
+                         (self.root / "usr/local/share/fex-emu/.droiddeck-patches").read_text())
 
     def test_an_archive_that_does_not_match_installs_nothing(self):
         result, err = self.install(installed_loads=True, sha="0" * 64)

@@ -11,7 +11,7 @@ internal fun PenSettingsGroup(
     host: MenuHost, pen: SessionPrefs.Pen, track: (String) -> Modifier = { Modifier },
     onPick: (key: String, value: String) -> Unit,
 ) {
-    SettingsGroup(stringResource(R.string.mode_pen)) {
+    SettingsGroup(stringResource(R.string.mode_pen), key = "controller-pen") {
         ChoiceRow(host, "pen", stringResource(R.string.mode_pen), null,
             listOf(SessionPrefs.PEN_MOUSE to stringResource(R.string.mode_pen_mouse),
                 SessionPrefs.PEN_TOUCH to stringResource(R.string.mode_pen_touch)),

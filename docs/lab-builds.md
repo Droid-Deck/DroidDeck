@@ -14,7 +14,8 @@ after restarting. If no complete copy exists, the pack uses the checkout's pin.
 - `tools/agent/dd-lab-build` builds the checkout with Gradle on the device (`processReleaseResources`
   and `mergeDexRelease`), packs the linked resources and dex files into `overlay.apk`, writes
   `overlay.json`, and stages both in the app's `files/lab/next`. It then recompiles the app without
-  an app image and restarts DroidDeck.
+  an app image and restarts DroidDeck. The resource linker uses IDs from the installed APK so
+  base and overlay code resolve the same resource names.
 - Run by the app's own agent (`DD_AGENT` set), it writes `files/agent/lab-request` instead, and the
   app runs the build in a process of its own, logging to `~/.cache/dd-lab-build.log`; the agent's
   copy follows that log and exits with the build. A turn's processes end with the turn, so a build

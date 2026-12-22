@@ -186,6 +186,19 @@ ssize_t sendto(int sockfd, const void *buf, size_t len, int flags,
 #define DDNATV_NR_REAL_GETGID __NR_getgid
 #endif
 
+// The kernel's pid, not the one a process restored from a session snapshot is shown (getpid() and the
+// hook's own system calls translate to that).
+static pid_t kernel_pid(void) {
+#if defined(__aarch64__)
+    register long x8 __asm__("x8") = __NR_getpid;
+    register long x0 __asm__("x0");
+    __asm__ volatile("svc #0" : "=r"(x0) : "r"(x8) : "memory");
+    return (pid_t)x0;
+#else
+    return (pid_t)syscall(__NR_getpid);
+#endif
+}
+
 // Credentials sent over a Unix socket (SCM_CREDENTIALS) have to be the process's own: the kernel
 // refuses others with EPERM, and programs fill them in with getuid(), which is root's 0 here.
 // PulseAudio's clients send them on every connection, which then failed ("Connection terminated").
@@ -206,7 +219,7 @@ static int real_scm_credentials(const struct msghdr *msg, struct msghdr *mod, ch
         if (c->cmsg_len > mod->msg_controllen - (size_t)((char *)c - ctrl)) break;
         struct ucred cred;
         memcpy(&cred, CMSG_DATA(c), sizeof(cred));
-        cred.pid = getpid();
+        cred.pid = kernel_pid();
         cred.uid = (uid_t)call_orig_syscall(DDNATV_NR_REAL_GETUID, 0, 0, 0, 0, 0, 0);
         cred.gid = (gid_t)call_orig_syscall(DDNATV_NR_REAL_GETGID, 0, 0, 0, 0, 0, 0);
         memcpy(CMSG_DATA(c), &cred, sizeof(cred));
@@ -234,9 +247,31 @@ ssize_t sendmsg(int sockfd, const struct msghdr *msg, int flags) {
     return orig_sendmsg ? orig_sendmsg(sockfd, msg, flags) : -1;
 }
 
+// Whether process pid runs as the app's user (DDNATV_USER=app, which env.c puts first in the
+// environment of every program it starts that way)
+static int peer_runs_as_app(pid_t pid) {
+    if (pid <= 0) return 0;
+    if (pid == getpid()) return app_user_mode();
+    char path[48];
+    snprintf(path, sizeof(path), "/proc/%d/environ", (int)pid);
+    int fd = (int)call_orig_syscall(__NR_openat, AT_FDCWD, (unsigned long)path, O_RDONLY | O_CLOEXEC, 0, 0, 0);
+    if (fd < 0) return 0;
+    // Servers that pass credentials get them with every message, so only the first entry is read
+    static const char k_var[] = "DDNATV_USER=app";
+    char buf[sizeof(k_var)];
+    long n = call_orig_syscall(__NR_read, fd, (unsigned long)buf, sizeof(buf), 0, 0, 0);
+    call_orig_syscall(__NR_close, fd, 0, 0, 0, 0, 0);
+    return n == (long)sizeof(buf) && memcmp(buf, k_var, sizeof(buf)) == 0;
+}
+
+// The app's ids are root's for a peer that runs as root, and its own for one that runs as the
+// app's user, whichever this process is: a server compares them with what the peer says it is.
 static void present_peer_as_root(struct ucred *cred) {
-    if (cred->uid == (uid_t)call_orig_syscall(DDNATV_NR_REAL_GETUID, 0, 0, 0, 0, 0, 0)) cred->uid = 0;
-    if (cred->gid == (gid_t)call_orig_syscall(DDNATV_NR_REAL_GETGID, 0, 0, 0, 0, 0, 0)) cred->gid = 0;
+    uid_t app_uid = (uid_t)call_orig_syscall(DDNATV_NR_REAL_GETUID, 0, 0, 0, 0, 0, 0);
+    gid_t app_gid = (gid_t)call_orig_syscall(DDNATV_NR_REAL_GETGID, 0, 0, 0, 0, 0, 0);
+    if ((cred->uid != app_uid && cred->gid != app_gid) || peer_runs_as_app(cred->pid)) return;
+    if (cred->uid == app_uid) cred->uid = 0;
+    if (cred->gid == app_gid) cred->gid = 0;
 }
 
 // A server compares a peer's credentials with the user the peer claims, which is getuid()'s 0

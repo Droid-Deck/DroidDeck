@@ -9,6 +9,17 @@ pub mod sdk;
 pub const MAX_FRAME_BYTES: usize = 64 * 1024;
 const OVERHEAD: usize = 4 + 4 + 1;
 
+pub fn sdk_connection<T>(
+    connection: io::Result<T>,
+    legacy_authenticated: bool,
+) -> io::Result<Option<T>> {
+    match connection {
+        Ok(pipe) => Ok(Some(pipe)),
+        Err(error) if legacy_authenticated && error.kind() == io::ErrorKind::TimedOut => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 pub fn wait_for_game(
     child: &mut std::process::Child,
     handshake: std::sync::mpsc::Receiver<io::Result<()>>,
@@ -160,6 +171,26 @@ mod tests {
         );
         assert!(start.elapsed() < std::time::Duration::from_secs(3));
         assert!(child.try_wait().unwrap().is_some());
+    }
+
+    #[test]
+    fn an_unused_sdk_connection_is_optional_only_after_legacy_authentication() {
+        for authenticated in [false, true] {
+            assert_eq!(sdk_connection(Ok(42), authenticated).unwrap(), Some(42));
+            for kind in [
+                io::ErrorKind::TimedOut,
+                io::ErrorKind::PermissionDenied,
+                io::ErrorKind::InvalidData,
+                io::ErrorKind::BrokenPipe,
+            ] {
+                let result = sdk_connection::<()>(Err(io::Error::from(kind)), authenticated);
+                if authenticated && kind == io::ErrorKind::TimedOut {
+                    assert_eq!(result.unwrap(), None);
+                } else {
+                    assert_eq!(result.unwrap_err().kind(), kind);
+                }
+            }
+        }
     }
 
     #[test]

@@ -74,7 +74,7 @@ index 0000000..d7c21da
 +
 +    constexpr bool CursorShouldBeForwardedToHost( int cursorCompositeMode, bool useHostCursorFallback )
 +    {
-+        return cursorCompositeMode != 2 || useHostCursorFallback;
++        return cursorCompositeMode != 2;
 +    }
 +
 +    constexpr bool CursorImageShouldBePainted( bool imageEmpty, bool cursorHidden )
@@ -176,10 +176,10 @@ index 0000000..9c622db
 +    REQUIRE( CursorShouldBeComposited( 2, false, false, true, false ) );
 +}
 +
-+TEST_CASE("manual composition retains only the no-focus default cursor fallback", "[cursor_routing]")
++TEST_CASE("manual composition never forwards a cursor to the host", "[cursor_routing]")
 +{
 +    REQUIRE_FALSE( CursorShouldBeForwardedToHost( 2, false ) );
-+    REQUIRE( CursorShouldBeForwardedToHost( 2, true ) );
++    REQUIRE_FALSE( CursorShouldBeForwardedToHost( 2, true ) );
 +    REQUIRE( CursorShouldBeForwardedToHost( 1, false ) );
 +    REQUIRE( CursorShouldBeForwardedToHost( 0, false ) );
 +}

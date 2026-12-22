@@ -35,8 +35,39 @@ object LegacyNames {
     @Synchronized
     fun migrateEtc(root: File) {
         for ((old, new) in LINKED_DIRS) moveAndLink(File(root, old), File(root, new))
-        File(root, "etc/droiddeck/empty").mkdirs()
+        clearEmptyStandIn(root)
+        File(root, NO_THERMAL).mkdirs()
     }
+
+    /**
+     * It stands in for /sys/bus/pci/devices, and libpci exits the whole process on an entry it cannot
+     * parse; older builds let thermal bind mount points leak into it. The guest can write here, so a
+     * link is never followed: one in place of the folder is removed, and one above it stops the cleanup.
+     */
+    private fun clearEmptyStandIn(root: File) {
+        val linkedAbove = listOf("etc", "etc/droiddeck").firstOrNull { Files.isSymbolicLink(File(root, it).toPath()) }
+        if (linkedAbove != null) {
+            Log.w(TAG, "not clearing the empty stand-in: $linkedAbove is a link")
+            return
+        }
+        val empty = File(root, "etc/droiddeck/empty")
+        if (Files.isSymbolicLink(empty.toPath())) runCatching { Files.delete(empty.toPath()) }
+            .onFailure { Log.w(TAG, "could not remove the link at $empty", it); return }
+        empty.mkdirs()
+        empty.listFiles()?.forEach { entry ->
+            runCatching { deleteWithoutFollowing(entry.toPath()) }.onFailure { Log.w(TAG, "could not clear $entry", it) }
+        }
+    }
+
+    private fun deleteWithoutFollowing(path: java.nio.file.Path) {
+        if (Files.isDirectory(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            Files.newDirectoryStream(path).use { entries -> entries.forEach(::deleteWithoutFollowing) }
+        }
+        Files.deleteIfExists(path)
+    }
+
+    /** Stands in for a /sys/class/thermal the kernel won't list; proot adds the bound zones' mount points to it. */
+    const val NO_THERMAL = "etc/droiddeck/no-thermal"
 
     @Synchronized
     fun migrateRootfs(root: File) {
