@@ -15,6 +15,7 @@ import com.droiddeck.launcher.session.GameSaves
 import com.droiddeck.launcher.session.SessionPhase
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.ui.LaunchOrigin
+import com.droiddeck.launcher.ui.Motion
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -161,6 +162,7 @@ class LauncherJobsTest {
     @Test fun anAnimatedLaunchRechecksSaveAndPackageWorkBeforeStarting() {
         for (job in listOf("save", "proton", "package")) {
             val activity = screen()
+            Motion.refresh(activity)
             LaunchOrigin.mark(Rect(0f, 0f, 40f, 40f), Any())
             activity.startActivity(Intent(activity, SessionActivity::class.java))
             val flood = state<Any?>(activity, "flood").value
