@@ -313,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">Đổi A/B và X/Y</string>
+    <string name="switch_pro_input_hint">Dành cho người chơi 1: chọn tay cầm gửi A từ bên phải và X từ phía trên. Để tắt nếu dùng thứ tự nút Xbox.</string>
     <string name="mode_controller_x360">Tay cầm Xbox 360</string>
     <string name="mode_controller_note">Deck: nút Quick Access và con quay hồi chuyển. Steam Controller: tương tự, cộng với cảm biến nắm ở các nút phía sau. DualShock 4 và DualSense: con quay hồi chuyển, và touchpad dùng làm bàn di chuột. Xbox 360: mở Quick Access bằng Guide+A.</string>
     <string name="mode_back">Quay lại</string>

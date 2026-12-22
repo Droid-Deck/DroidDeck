@@ -313,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">Prohodit A/B a X/Y</string>
+    <string name="switch_pro_input_hint">Pro hráče 1: zvolte ovladač, který posílá A zprava a X shora. Pro pořadí tlačítek Xbox nechte vypnuté.</string>
     <string name="mode_controller_x360">Ovladač Xbox 360</string>
     <string name="mode_controller_note">Deck: tlačítko Quick Access a gyroskop. Steam Controller: totéž, navíc snímání úchopu na zadních tlačítkách. DualShock 4 a DualSense: gyroskop, trackpad slouží jako touchpad. Xbox 360: Quick Access otevřete kombinací Guide+A.</string>
     <string name="mode_back">Zpět</string>

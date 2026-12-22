@@ -313,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">A/B और X/Y आपस में बदलें</string>
+    <string name="switch_pro_input_hint">खिलाड़ी 1 के लिए: वह कंट्रोलर चुनें जो दाईं ओर से A और ऊपर से X भेजता है। Xbox बटन क्रम के लिए बंद रखें।</string>
     <string name="mode_controller_x360">Xbox 360 कंट्रोलर</string>
     <string name="mode_controller_note">Deck: Quick Access बटन और gyro। Steam Controller: वही, साथ में पीछे के बटन पर ग्रिप सेंस। DualShock 4 और DualSense: gyro, और ट्रैकपैड उनके टचपैड के तौर पर। Xbox 360: Guide+A से Quick Access खोलें।</string>
     <string name="mode_back">बैक</string>

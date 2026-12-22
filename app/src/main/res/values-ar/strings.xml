@@ -313,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">تبديل A/B و X/Y</string>
+    <string name="switch_pro_input_hint">للاعب 1: اختر وحدة التحكم التي ترسل A من اليمين وX من الأعلى. اتركه متوقفًا لترتيب أزرار Xbox.</string>
     <string name="mode_controller_x360">وحدة تحكم Xbox 360</string>
     <string name="mode_controller_note">Deck: زر «الوصول السريع» والجيروسكوب. Steam Controller: الشيء نفسه، مع استشعار القبضة على الأزرار الخلفية. DualShock 4 وDualSense: الجيروسكوب، ولوحتا التتبع كلوحة اللمس الخاصة بها. Xbox 360: افتح «الوصول السريع» باستخدام Guide+A.</string>
     <string name="mode_back">زر الرجوع</string>
