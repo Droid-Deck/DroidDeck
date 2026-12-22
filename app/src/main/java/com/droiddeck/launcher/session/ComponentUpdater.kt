@@ -79,8 +79,11 @@ object ComponentUpdater {
         }
     }
 
-    private fun fexChosen(context: Context, comp: String): Boolean =
-        comp == "fex" && SessionPrefs.fexChoice(context).mode != FexCatalog.AUTO
+    internal fun fexWindowsChosen(choice: FexCatalog.Choice): Boolean =
+        choice.mode == FexCatalog.PAIR || choice.mode == FexCatalog.MIX && choice.windows.isNotEmpty()
+
+    internal fun fexLinuxChosen(choice: FexCatalog.Choice): Boolean =
+        choice.mode == FexCatalog.PAIR || choice.mode == FexCatalog.MIX && choice.linux.isNotEmpty()
 
     private fun managed(context: Context, comp: String): Boolean =
         comp == "fex" || SessionPrefs.componentMode(context, comp) == ComponentUpdates.AUTO && !(comp == "dxvk" && ComponentsManager.hardwareDxvk(context))
@@ -102,7 +105,7 @@ object ComponentUpdater {
             it.comp == "fex" && it.repository == ComponentsManager.DD_COMPONENTS && it.release == build.tag &&
                 it.file == windows.file && it.digest == "sha256:${windows.sha256}"
         } ?: return null
-        if (choice.mode != FexCatalog.AUTO) return target
+        if (choice.mode == FexCatalog.PAIR) return target
         val line = ComponentUpdates.line("fex", false).copy(release = build.tag)
         return ComponentUpdates.pick(listOf(target), line, bad, rejectedThrough)
     }
@@ -298,7 +301,7 @@ object ComponentUpdater {
                 ComponentUpdates.needsArm64x(line, stocks)
             }
             val choice = if (line.key == FEX_WINDOWS) SessionPrefs.fexChoice(context) else null
-            val manualWindows = choice?.mode == FexCatalog.PAIR || choice?.mode == FexCatalog.MIX && choice.windows.isNotEmpty()
+            val manualWindows = choice?.let(::fexWindowsChosen) == true
             val relisted = if (missing && !manualWindows) {
                 ComponentUpdates.relist(catalog, line, current)?.takeUnless { it.localFile in ls.strings("bad") }
             } else null
@@ -527,7 +530,10 @@ object ComponentUpdater {
                 ), list)
                 ls.put("booted", JSONObject(verdict.booted.entries.toList().takeLast(BOOTED_KEPT).associate { it.key to it.value } as Map<*, *>))
                 ls.put("failed", JSONObject(verdict.failed as Map<*, *>))
-                if (verdict.rollBack && managed(context, comp) && !(key == FEX_WINDOWS && fexChosen(context, comp))) rollBack(context, state, protons, comp, key, notes)
+                if (verdict.rollBack && managed(context, comp) &&
+                    !(key == FEX_WINDOWS && fexWindowsChosen(SessionPrefs.fexChoice(context)))) {
+                    rollBack(context, state, protons, comp, key, notes)
+                }
             }
         }
     }
@@ -621,7 +627,7 @@ object ComponentUpdater {
         val choiceAt = SessionPrefs.fexChoiceAt(context)
         if (runs.isNotEmpty()) {
             ls.put("logMark", runs.maxOf { it.start })
-            if (choice.mode != FexCatalog.AUTO) return
+            if (fexLinuxChosen(choice)) return
         }
         val format = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
         val autoRuns = runs.filter { run -> (runCatching { format.parse(run.start)?.time }.getOrNull() ?: Long.MAX_VALUE) >= choiceAt / 1000 * 1000 }
@@ -648,7 +654,7 @@ object ComponentUpdater {
                 notes += note
             }
         }
-        if (choice.mode != FexCatalog.AUTO) return
+        if (fexLinuxChosen(choice)) return
         val target = FexCatalog.autoLinux(builds, ls.strings("bad")) ?: return
         val current = ls.optString("current")
         if (target.tag == current) return

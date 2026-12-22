@@ -685,17 +685,18 @@ fi
 
 DD_ARM64_STORE_PROTON_TEMPLATE = """
 dd_store_candidate() {
-  local d
+  local selector=$1 d
+  shift
   for d in "$@"; do
-    [ -x "$d/proton" ] && [ -d "$d/files/bin-arm64" ] && [ ! -e "$d/bionic/launch.sh" ] && ! dd_x86_64_proton "$d" || continue
-    dd_auto_proton "$d" --is-builtin-own || continue
+    [ -f "$d/proton" ] && [ -x "$d/proton" ] && [ -d "$d/files/bin-arm64" ] && [ ! -e "$d/bionic/launch.sh" ] && ! dd_x86_64_proton "$d" || continue
+    dd_auto_proton "$d" "$selector" || continue
   done | sort -V | tail -n 1 | cut -f 2- | sed 's,$,/proton,'
 }
 
 dd_arm64_store_proton() {
   [ -n "${DD_STORE_PROTON:-}" ] && return 0
   local base=$1 steam_root depot= libraries name best library candidate build
-  depot=$(cd "$base/.." 2>/dev/null && dd_store_candidate DroidDeck-Proton*)
+  depot=$(cd "$base/.." 2>/dev/null && dd_store_candidate --is-builtin-own DroidDeck-Proton*)
   if [ -z "$depot" ]; then
     steam_root=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-${XDG_DATA_HOME:-$HOME/.local/share}/Steam}
     libraries=$(printf '%%s\\n' "$steam_root" /mnt/droiddeck-sd; sed -n 's/^[[:space:]]*"path"[[:space:]]*"\\(.*\\)"[[:space:]]*$/\\1/p' "$steam_root/steamapps/libraryfolders.vdf" 2>/dev/null)
@@ -716,7 +717,7 @@ dd_arm64_store_proton() {
     done
   fi
   if [ -z "$depot" ]; then
-    depot=$(cd "$base/.." 2>/dev/null && dd_store_candidate *)
+    depot=$(cd "$base/.." 2>/dev/null && dd_store_candidate --is-store-fallback *)
   fi
   [ -n "$depot" ] && { DD_STORE_PROTON="$depot"; export DD_STORE_PROTON; }
   return 0
@@ -2511,6 +2512,22 @@ def arm64_own_builds(tools):
             yield version.removeprefix(OWN_PROTON).lstrip(" -"), path
 
 
+def qualified_receipt(path):
+    identity = QUALIFIED_PROTON.search(os.path.basename(path))
+    receipt = os.path.join(path, ".droiddeck-source.json")
+    if not identity or os.path.islink(path) or os.path.islink(receipt) or not os.path.isfile(receipt):
+        return None
+    try:
+        with open(receipt, encoding="utf-8") as f:
+            data = json.loads(f.read(16385))
+        if (isinstance(data, dict) and data.get("schema") == 1
+                and (data.get("sourceId"), data.get("sha256")) == identity.groups()):
+            return data
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 def runnable_ge_builds(tools):
     try:
         entries = os.listdir(tools)
@@ -2539,20 +2556,11 @@ def runnable_ge_builds(tools):
             if target in (EXTRA_WRAPPER, LEGACY_EXTRA_WRAPPER) or not runnable_entry(path, target):
                 continue
         version = root_name
-        identity = QUALIFIED_PROTON.search(name)
-        if identity:
-            receipt = os.path.join(path, ".droiddeck-source.json")
-            try:
-                if os.path.islink(receipt) or not os.path.isfile(receipt):
-                    continue
-                with open(receipt, encoding="utf-8") as f:
-                    data = json.loads(f.read(16385))
-                if (not isinstance(data, dict) or data.get("schema") != 1
-                        or (data.get("sourceId"), data.get("sha256")) != identity.groups()):
-                    continue
-                version = data.get("tag")
-            except (OSError, ValueError):
+        if root_name != name:
+            receipt = qualified_receipt(path)
+            if receipt is None:
                 continue
+            version = receipt.get("tag")
         if isinstance(version, str) and version and all(c.isprintable() for c in version + name):
             yield version, path
 
@@ -3104,10 +3112,19 @@ def main():
         for version, path in builds(sys.argv[2]):
             print(version, path, sep="\t")
         return
-    if len(sys.argv) in (3, 4) and sys.argv[1] in ("--is-builtin-own", "--is-builtin-anticheat"):
+    if len(sys.argv) in (3, 4) and sys.argv[1] in ("--is-builtin-own", "--is-builtin-anticheat", "--is-store-fallback"):
         if any(os.path.lexists(os.path.join(sys.argv[2], m)) for m in (REGISTRATION_PENDING, PUBLICATION_PENDING)):
             sys.exit(1)
-        receipt = builtin_own_receipt(sys.argv[2], anticheat=sys.argv[1] == "--is-builtin-anticheat")
+        if sys.argv[1] == "--is-store-fallback":
+            # A rejected DroidDeck fork must not re-enter through the final wildcard search.
+            path = sys.argv[2]
+            receipt = qualified_receipt(path)
+            if (not receipt or receipt.get("baseId") in ("droiddeck", "anticheat", "bionic")
+                    or os.path.basename(path).startswith((OWN_PROTON, BIONIC_PROTON))
+                    or x86_64_layout(path) or not runnable_entry(path, "proton")):
+                sys.exit(1)
+        else:
+            receipt = builtin_own_receipt(sys.argv[2], anticheat=sys.argv[1] == "--is-builtin-anticheat")
         if receipt is None:
             sys.exit(1)
         if len(sys.argv) == 4:

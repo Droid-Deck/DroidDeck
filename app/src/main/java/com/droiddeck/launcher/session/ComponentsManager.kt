@@ -2008,8 +2008,7 @@ object ComponentsManager {
             val identity = runCatching { fileIdentity(file) }.getOrNull() ?: continue
             if (!matchesCatalogPackage(context, file, item)) continue
             synchronized(lock) {
-                if (unchangedFile(file, identity)) {
-                    writeProvenance(file, item)
+                if (unchangedFile(file, identity) && writeProvenance(file, item)) {
                     return item.copy(localFile = file.name)
                 }
             }
@@ -2017,11 +2016,12 @@ object ComponentsManager {
         return item.copy(localFile = if (preferred.isFile) remote.name else preferred.name)
     }
 
-    private fun writeProvenance(file: File, item: CatalogItem) {
+    // A legacy digest-only name cannot identify the ABI without a readable receipt.
+    private fun writeProvenance(file: File, item: CatalogItem): Boolean =
         runCatching {
             packageReceiptWriter(provenanceFile(file), provenance(item).toString().toByteArray(Charsets.UTF_8))
-        }.onFailure { Log.w(TAG, "component provenance ${file.name}", it) }
-    }
+            receiptMatches(file, item)
+        }.onFailure { Log.w(TAG, "component provenance ${file.name}", it) }.getOrDefault(false)
 
     private fun matchesCatalogPackage(context: Context, file: File, item: CatalogItem): Boolean = runCatching {
         file.length() == item.size && packageHasher(file).equals(item.digest.substringAfter(':'), true) &&

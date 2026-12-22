@@ -147,6 +147,9 @@ pubg com.tencent.ig -pubg
         self.assertEqual("DroidDeck-PR.7-2222222.apk", asset_for_suffix(assets, "", suffixes, "2222222abc")["name"])
         self.assertEqual("DroidDeck-PR.7-2222222-pubg.apk", asset_for_suffix(assets, "-pubg", suffixes, "2222222abc")["name"])
         self.assertEqual("DroidDeck-PR.7-1111111.apk", asset_for_suffix(assets, "", suffixes)["name"])
+        self.assertIsNone(asset_for_suffix(assets, "", suffixes, "3333333abc"))
+        assets[-1]["digest"] = None
+        self.assertIsNone(asset_for_suffix(assets, "-pubg", suffixes, "2222222abc"))
 
     def test_a_preview_counts_only_with_every_package_and_digest(self):
         variants = [("com.droiddeck.launcher", ""), ("com.tencent.ig", "-pubg")]

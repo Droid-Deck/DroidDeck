@@ -1294,6 +1294,32 @@ class ComponentsCatalogSourcesTest {
     }
 
     @Test
+    fun digestOnlyBionicPackageNeedsAReadableReceiptBeforeAdoption() {
+        val repo = ComponentsManager.DD_COMPONENTS
+        val release = ComponentsManager.DD_BIONIC
+        val name = "FEXCore-2611.1-bionic.wcp"
+        val payload = File(context.cacheDir, "legacy.wcp").also { writeWcp(it, "Bionic", type = "FEXCore-Bionic") }
+        val digest = Hashes.sha256(payload)
+        val old = File(context.filesDir, "components/packages/$digest-${RepositorySources.source(repo).id}.wcp")
+        payload.copyTo(old)
+        writeLegacyCatalog(listOf(legacyItem("fex", name, payload.length(), digest)
+            .put("release", release).put("url", GitHubArtifacts.releaseAssetUrl(repo, release, name))))
+        fun listed() = ComponentsManager.catalog(context, false, setOf("fex")).items.single()
+
+        ComponentsManager.packageReceiptWriter = { _, _ -> throw IOException("read-only storage") }
+        assertEquals(name, listed().localFile)
+        ComponentsManager.packageReceiptWriter = { _, _ -> }
+        assertEquals(name, listed().localFile)
+        assertEquals(digest, Hashes.sha256(old))
+
+        ComponentsManager.packageReceiptWriter = productionReceiptWriter
+        assertEquals(old.name, listed().localFile)
+        val stored = ComponentsManager.forStoredTool("fex", "DroidDeck-Bionic-11", ComponentsManager.packages(context))
+        assertEquals(old.name, stored.single().file)
+        assertEquals(name, stored.single().releaseName)
+    }
+
+    @Test
     fun aZeroedQualifiedSelectionIsRepairedUnderItsOriginalLocalName() {
         val payload = File(context.cacheDir, "original.wcp").also { writeWcp(it, "chosen build") }
         val digest = Hashes.sha256(payload)

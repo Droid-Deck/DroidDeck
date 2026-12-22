@@ -187,13 +187,15 @@ def source_meta(source: GitHub, repo: str, ref: str):
 
 def asset_for_suffix(assets: list[dict], suffix: str, all_suffixes: list[str], commit: str = ""):
     others = [s for s in all_suffixes if s and s != suffix]
-    # A test build's release briefly holds the previous push's APKs too; the one named for this commit wins.
+    # Alternate catalogs can keep several pushes' APKs on one test release.
     current = f"-{commit[:7].lower()}{suffix}.apk" if len(commit) >= 7 else None
     if current:
         assets = sorted(assets, key=lambda a: not (a.get("name") or "").lower().endswith(current))
     for asset in assets:
         name = asset.get("name", "")
         if not name.endswith(f"{suffix}.apk"):
+            continue
+        if current and name.startswith("DroidDeck-PR.") and not name.lower().endswith(current):
             continue
         if any(name.endswith(f"{other}.apk") for other in others):
             continue

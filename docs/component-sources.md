@@ -125,6 +125,16 @@ removed the tool’s source, open **Sources**, add the same GitHub
 Choose **Retry** for the interrupted install, wait for it to finish, and
 repeat all three steps.
 
+If the log says `steam-compatibility: cannot confirm the Steam catalog`,
+check `$APP_FILES/linuxfs/root/.local/share/Steam/config/config.vdf`.
+With Steam stopped, **Retry** can create a missing file but cannot repair an
+existing file that is unreadable or lacks the `InstallConfigStore → Software → Valve → Steam`
+section. Follow steps 1 and 2 again. From the independent shell, back up the
+current file separately, then restore a known-good copy from this installation
+with its original ownership and permissions. Reopen the current build, choose
+**Retry**, and repeat all three checks. If you have no trusted backup, keep
+the current build and leave the configuration and pending markers intact.
+
 If the app restarts during the check or before the downgrade, repeat the
 steps. If **Retry** is unavailable or you cannot verify the stopped tree,
 restore your pre-upgrade Steam tree before running an older guest or stay
@@ -154,6 +164,11 @@ branch in the app’s Sources editor. Preview tags use `main-<commit>` regardles
 of the branch containing `catalog.json`.
 
 ## Retiring shared test builds
+
+When `main` is the only branch in the CI repository, a new PR build can
+prune older assets after five minutes once the release and catalog agree.
+If another branch exists or the branch check fails, earlier APKs and their
+PR-specific add-on packs remain on the release so older catalogs keep working.
 
 Test releases and tags are shared across all catalog branches. Cleanup keeps
 them while the PR is open and for three full days after a merge. After that,

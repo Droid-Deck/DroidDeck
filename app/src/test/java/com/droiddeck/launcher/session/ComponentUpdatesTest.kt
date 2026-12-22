@@ -602,8 +602,25 @@ class ComponentUpdatesTest {
         assertNull(preferred(FexCatalog.Choice(), "DD-FEXCore-2612.1-r25.wcp"))
         assertEquals(republished, preferred(FexCatalog.Choice(), "DD-FEXCore-2612.1-r23.wcp"))
         assertEquals(republished, preferred(FexCatalog.Choice(), file, "other/repo"))
+        assertNull(preferred(FexCatalog.Choice(FexCatalog.MIX), file))
+        assertNull(preferred(FexCatalog.Choice(FexCatalog.MIX, linux = tag), file))
+        assertNull(ComponentUpdater.requestedWindows(listOf(republished), builds, FexCatalog.Choice(FexCatalog.MIX), setOf(republished.localFile)))
         assertEquals(republished, preferred(FexCatalog.Choice(FexCatalog.PAIR, pair = tag), file))
         assertEquals(republished, preferred(FexCatalog.Choice(FexCatalog.MIX, windows = republished.localFile), file))
+    }
+
+    @Test fun aMixChoiceOnlyPinsItsExplicitFexSides() {
+        val linux = FexCatalog.Choice(FexCatalog.MIX, linux = "fex-2612-r24")
+        assertTrue(ComponentUpdater.fexLinuxChosen(linux))
+        assertFalse(ComponentUpdater.fexWindowsChosen(linux))
+
+        val windows = FexCatalog.Choice(FexCatalog.MIX, windows = "windows.wcp")
+        assertFalse(ComponentUpdater.fexLinuxChosen(windows))
+        assertTrue(ComponentUpdater.fexWindowsChosen(windows))
+
+        val pair = FexCatalog.Choice(FexCatalog.PAIR, pair = "fex-2612-r24")
+        assertTrue(ComponentUpdater.fexLinuxChosen(pair))
+        assertTrue(ComponentUpdater.fexWindowsChosen(pair))
     }
 
     @Test fun anExactMixSelectionCanDownloadFromAnOtherwiseNonNightlyCatalog() {

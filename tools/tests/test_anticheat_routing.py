@@ -463,26 +463,40 @@ class AntiCheatRoutingTest(unittest.TestCase):
         lines = trace.read_text().splitlines()
         self.assertEqual(lines[0], f"store:{valve_depot / 'proton'}:/game/run.bat")
 
-        def qualified(repo, tag, byte):
+        def qualified(repo, tag, byte, family="droiddeck"):
             source = hashlib.sha256(repo.encode()).hexdigest()
             digest = byte * 64
-            path = self.tool(f"DroidDeck-Proton-arm64--dd-{source}-{digest}", x86_64=False)
+            prefix = "GE-Proton-aarch64" if family == "ge" else "DroidDeck-Proton-arm64"
+            path = self.tool(f"{prefix}--dd-{source}-{digest}", x86_64=False)
             (path / ".droiddeck-source.json").write_text(json.dumps({
                 "sourceId": source, "repository": repo, "sha256": digest, "tag": tag,
-                "baseId": "droiddeck", "toolId": "droiddeck", "schema": 1,
+                "baseId": family, "toolId": family, "schema": 1,
             }))
             return path
+
+        def check_store(expected):
+            trace.unlink()
+            subprocess.run([str(wrapper_path), "waitforexitandrun", "/game/run.bat"],
+                           env=env, capture_output=True, text=True, timeout=30, check=True)
+            proton = expected.resolve() / "proton" if expected else ""
+            self.assertEqual(trace.read_text().splitlines()[0], f"store:{proton}:/game/run.bat")
 
         qualified("example/proton", "99-1", "a")
         older = qualified(COMPAT["OWN_PROTON_REPO"], "11-9", "f")
         newer = qualified(COMPAT["OWN_PROTON_REPO"], "11-10", "0")
-        for expected in (newer, older, valve_depot):
-            trace.unlink()
-            subprocess.run([str(wrapper_path), "waitforexitandrun", "/game/run.bat"],
-                           env=env, capture_output=True, text=True, timeout=30, check=True)
-            self.assertEqual(trace.read_text().splitlines()[0], f"store:{expected.resolve() / 'proton'}:/game/run.bat")
-            if expected != valve_depot:
-                (expected / COMPAT["PUBLICATION_PENDING"]).touch()
+        ge_repo = "gloriouseggroll/proton-ge-custom"
+        ge_older = qualified(ge_repo, "GE-Proton11-9", "f", "ge")
+        ge_newer = qualified(ge_repo, "GE-Proton11-10", "0", "ge")
+        for expected in (newer, older):
+            check_store(expected)
+            (expected / COMPAT["PUBLICATION_PENDING"]).touch()
+        check_store(valve_depot)
+        shutil.rmtree(valve_depot)
+        check_store(ge_newer)
+        (ge_newer / COMPAT["REGISTRATION_PENDING"]).touch()
+        check_store(ge_older)
+        (ge_older / COMPAT["PUBLICATION_PENDING"]).touch()
+        check_store(None)
 
 
 if __name__ == "__main__":
