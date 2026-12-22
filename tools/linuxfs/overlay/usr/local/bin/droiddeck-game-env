@@ -1574,20 +1574,29 @@ def seed_ea_install_guards(prefix, guards):
         try:
             with reg.open("a", encoding="utf-8") as out:
                 out.write("".join(blocks))
-            os.utime(reg, ns=(st.st_atime_ns, st.st_mtime_ns))
         except OSError:
-            if reg.stat().st_size != st.st_size:
+            grown = reg.stat().st_size != st.st_size
+            if grown:
                 os.truncate(reg, st.st_size)
-                os.utime(reg, ns=(st.st_atime_ns, st.st_mtime_ns))
             if before is None:
                 forget_ea_guards(prefix)
             else:
                 write_ea_guards(prefix, before)
+            if grown:
+                restore_reg_times(reg, st)
             raise
+        restore_reg_times(reg, st)
         return True
     except OSError as error:
         print("droiddeck-game-env: EA install script markers not written (%s)" % error, file=sys.stderr)
         return False
+
+
+def restore_reg_times(reg, st):
+    try:
+        os.utime(reg, ns=(st.st_atime_ns, st.st_mtime_ns))
+    except OSError as error:
+        print("droiddeck-game-env: EA install script: registry time not restored (%s)" % error, file=sys.stderr)
 
 
 def read_ea_guards(prefix):

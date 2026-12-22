@@ -2490,6 +2490,30 @@ class GameEnvironmentTest(unittest.TestCase):
                         self.assertEqual(int(reg.stat().st_mtime), 1_700_000_000)
                         self.assertEqual(record.read_bytes() if record.exists() else None, before)
 
+    def test_a_registry_time_that_cannot_be_restored_keeps_the_ea_record_true(self):
+        entry = ["software\\electronic arts\\ea desktop", "installsuccessful", "true"]
+        guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
+        real_open = Path.open
+        for appended in (True, False):
+            with self.subTest(appended=appended), tempfile.TemporaryDirectory() as tmp:
+                reg = Path(tmp) / "system.reg"
+                reg.write_bytes(b"WINE REGISTRY Version 2\n")
+
+                def partial_open(path, mode="r", *args, **kwargs):
+                    if path == reg and mode == "a" and not appended:
+                        with real_open(reg, "ab") as out:
+                            out.write(b"x" * 40)
+                        raise OSError("disk full")
+                    return real_open(path, mode, *args, **kwargs)
+
+                with patch.object(Path, "open", partial_open), patch.object(os, "utime", side_effect=PermissionError("not the owner")), \
+                     contextlib.redirect_stderr(io.StringIO()) as log:
+                    self.assertEqual(MODULE["seed_ea_install_guards"](tmp, guards), appended)
+                self.assertIn("registry time not restored", log.getvalue())
+                self.assertEqual(entry in MODULE["seeded_ea_guards"](tmp), appended)
+                self.assertEqual((Path(tmp) / MODULE["EA_GUARDS"]).exists(), appended)
+                self.assertEqual(MODULE["registry_values"](reg).get(tuple(entry[:2])), "true" if appended else None)
+
     def test_an_ea_marker_record_without_its_markers_is_removed(self):
         entry = json.dumps([["software\\electronic arts\\ea desktop", "installsuccessful", "true"]])
         with tempfile.TemporaryDirectory() as tmp:
