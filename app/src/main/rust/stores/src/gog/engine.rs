@@ -849,6 +849,7 @@ fn run_gen2(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Go
         label: req.label.clone(),
         body_limit: None,
         stream: true,
+        ..FetchOptions::default()
     };
     let log = |line: &str| events.on_log(line);
     let progress = |_bytes: u64, _items_ok: u64| {};
@@ -1147,6 +1148,7 @@ fn run_gen1(req: &GogRequest, cancel: &AtomicBool, events: &dyn GogEvents) -> Go
         label: req.label.clone(),
         body_limit: None,
         stream: true,
+        ..FetchOptions::default()
     };
     let log = |line: &str| events.on_log(line);
     let progress = |_bytes: u64, _items_ok: u64| {};
