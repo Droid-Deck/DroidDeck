@@ -17,10 +17,10 @@ object GameRemoval {
         else -> Kind.STORE
     }
 
-    class SteamFiles(val dir: File, val manifest: File, val partial: File?)
+    class SteamFiles(val dir: File?, val manifest: File, val partial: File?)
 
     fun steamFiles(game: Library.SteamGame): SteamFiles? {
-        val dir = game.gameFiles ?: return null
+        val dir = game.gameFiles ?: return leftover(game)
         val common = dir.parentFile ?: return null
         if (common.name != (if (game.soundtrack) "music" else "common")) return null
         val steamapps = common.parentFile ?: return null
@@ -32,8 +32,10 @@ object GameRemoval {
     }
 
     fun delete(target: SteamFiles): Boolean {
-        StoreInstalls.deleteTree(target.dir)
-        if (target.dir.exists()) return false
+        target.dir?.let { dir ->
+            StoreInstalls.deleteTree(dir)
+            if (dir.exists()) return false
+        }
         target.partial?.let { StoreInstalls.deleteTree(it) }
         target.manifest.delete()
         return !target.manifest.exists()
@@ -48,6 +50,17 @@ object GameRemoval {
         return InstalledStoreGame(sidecar, folder)
     }
 
+    private fun leftover(game: Library.SteamGame): SteamFiles? {
+        val manifest = game.manifest?.takeIf(File::isFile) ?: return null
+        val text = runCatching { manifest.readText() }.getOrNull() ?: return null
+        if (!declares(text, game.appId) || Library.installDir(text) == Library.seededInstallDir(game.appId)) return null
+        val steamapps = manifest.parentFile ?: return null
+        return SteamFiles(null, manifest, File(steamapps, "downloading/${game.appId}"))
+    }
+
     private fun declares(manifest: File, appId: Int): Boolean =
-        runCatching { manifest.readText() }.getOrNull()?.let { Regex("\"appid\"\\s+\"$appId\"").containsMatchIn(it) } == true
+        runCatching { manifest.readText() }.getOrNull()?.let { declares(it, appId) } == true
+
+    private fun declares(manifestText: String, appId: Int): Boolean =
+        Regex("\"appid\"\\s+\"$appId\"").containsMatchIn(manifestText)
 }

@@ -143,6 +143,15 @@ class SteamShortcutsTest {
         assertEquals(listOf("Kept"), SteamShortcuts.filter(list, known).map { it.name })
     }
 
+    @Test fun anEntryWithoutAStartFolderIsDroppedByItsExesFolder() {
+        val list = all(
+            "a" to shortcut(43L, "Inside", "/root/Games/Celeste/bin/a", dir = ""),
+            "b" to shortcut(44L, "Outside", "/root/Games/Celeste2/a", dir = ""),
+        )
+        val known = SteamShortcuts.Known(addedFolders = setOf("/root/Games/Celeste"))
+        assertEquals(listOf("Outside"), SteamShortcuts.filter(list, known).map { it.name })
+    }
+
     @Test fun duplicateIdsAppearOnce() {
         val list = all("a" to shortcut(50L, "First", "/x"), "b" to shortcut(50L, "Second", "/x"))
         assertEquals(listOf("First"), SteamShortcuts.filter(list, SteamShortcuts.Known()).map { it.name })

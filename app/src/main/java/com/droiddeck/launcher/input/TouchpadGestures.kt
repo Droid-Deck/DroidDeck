@@ -111,7 +111,7 @@ class TouchpadGestures(
         val dy = py - lastY
         lastX = px; lastY = py
         travelled += abs(dx) + abs(dy)
-        if (travelled > slopPx) {
+        if ((!clicks && (dx != 0f || dy != 0f)) || travelled > slopPx) {
             handler.removeCallbacks(longPress)
             val speed = abs(dx) + abs(dy)
             val gain = sensitivity * (1f + minOf(speed / 40f, 1.5f))

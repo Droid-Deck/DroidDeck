@@ -89,12 +89,16 @@ object SteamShortcuts {
             eligible(e) &&
                 e.id !in known.ids && e.exe != AndroidSteamApps.LAUNCHER &&
                 ((guestOf(e.exe) ?: e.exe) to e.name) !in known.addedExes &&
-                known.addedFolders.none { dir -> inside(guestOf(e.startDir) ?: e.startDir, dir) } &&
+                known.addedFolders.none { dir -> inside(guestStartDir(e) ?: e.startDir, dir) } &&
                 seen.add(e.id)
         }
     }
 
     private fun eligible(e: Entry): Boolean = !e.hidden && APP_TAG !in e.tags
+
+    /** The guest start folder; a shortcut without a StartDir starts in its exe's folder. */
+    private fun guestStartDir(e: Entry): String? =
+        if (e.startDir.isNotEmpty()) guestOf(e.startDir) else guestOf(e.exe)?.substringBeforeLast('/', "")?.takeIf { it.isNotEmpty() }
 
     private fun inside(path: String, folder: String): Boolean {
         if (path.isEmpty() || folder.isEmpty()) return false
@@ -155,7 +159,7 @@ object SteamShortcuts {
         val prefix = Library.protonPrefix(context, e.id, libraries = listOf(SessionPrefs.steamRoot(context, arch)))
         val exeGuest = guestOf(e.exe)
         val explicit = e.startDir.isNotEmpty()
-        val dirGuest = if (explicit) guestOf(e.startDir) else exeGuest?.substringBeforeLast('/', "")?.takeIf { it.isNotEmpty() }
+        val dirGuest = guestStartDir(e)
         var hostExe = exeGuest?.let { AddedGames.hostPath(context, it) } ?: driveFile(prefix, e.exe)
         var hostDir = dirGuest?.let { AddedGames.hostPath(context, it) } ?: if (explicit) driveFile(prefix, e.startDir) else null
         if (hostDir == null && !explicit) hostDir = hostExe?.parentFile

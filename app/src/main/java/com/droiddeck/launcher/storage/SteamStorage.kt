@@ -17,6 +17,11 @@ object SteamStorage {
     const val ARM_TOOL = "droiddeck-proton-arm64"
     const val ARM_11_TOOL = "droiddeck-proton-11-arm64"
 
+    const val EXPERIMENTAL_DIR = "Proton Experimental (ARM64)"
+
+    /** Every compat tool name that runs Valve's Proton Experimental (ARM64) while it is installed, as steam-compatibility reads them. */
+    val EXPERIMENTAL_NAMES = setOf(ARM_TOOL, "bannerlator-proton-arm64", "proton_experimental", "proton-experimental-arm64")
+
     private val VALVE_TOOLS = setOf(
         858280, 961940, 1054830, 1113280, 1245040, 1420170, 1493710, 1580130, 1887720, 2180100, 2348590,
         2805730, 3029110, 3658110, 4183110, 4628710, 4690330,

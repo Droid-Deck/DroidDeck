@@ -67,6 +67,17 @@ class ToolArguments(unittest.TestCase):
     def test_wine_keeps_the_guest_root(self):
         self.assertIn('DROIDDECK_GUEST_ROOT) ;;', LAUNCH.read_text())
 
+    def test_wine_keeps_the_zone_and_its_wine_host_form(self):
+        text = LAUNCH.read_text()
+        start = text.index('KEEP=" ')
+        loop = text[start:text.index('export PATH=/system/bin', start)]
+        env = {'PATH': os.environ['PATH'], 'DROIDDECK_BIONIC_KEEP': 'PATH',
+               'TZ': 'Asia/Yekaterinburg', 'WINE_HOST_TZ': 'Asia/Yekaterinburg',
+               'STALE_HOST': '1'}
+        result = subprocess.run(['bash', '-c', loop + 'echo "${TZ-}|${WINE_HOST_TZ-}|${STALE_HOST-unset}"'],
+                                env=env, capture_output=True, text=True, check=True)
+        self.assertEqual('Asia/Yekaterinburg|Asia/Yekaterinburg|unset', result.stdout.strip())
+
     def test_only_upscaler_wine_on_npu_devices_searches_for_fastrpc(self):
         text = LAUNCH.read_text()
         block = text[text.index('LIBS=$PACK/egl:'):text.index('is_builtin()')]
@@ -516,8 +527,17 @@ class LaunchLog(unittest.TestCase):
 
     def test_graphics_logs_follow_the_launch(self):
         text = LAUNCH.read_text()
-        self.assertIn('DXVK_LOG_PATH|VKD3D_LOG_FILE|MESA_LOG_FILE) ;;', text)
+        self.assertIn('DXVK_LOG_PATH|VKD3D_LOG_FILE|MESA_LOG_FILE|WINEDEBUG) ;;', text)
         self.assertIn('DXVK_LOG_PATH=${DXVK_LOG_PATH:-$COMPAT}', text)
+
+    def test_wine_debug_channels_follow_the_launch_and_default_to_errors(self):
+        text = LAUNCH.read_text()
+        line = next(l for l in text.splitlines() if l.startswith('export HODLL='))
+        run = lambda env: subprocess.run(['sh', '-c', line + '; printf %s "$WINEDEBUG"'],
+                                         capture_output=True, text=True, check=True, env=env).stdout
+        base = {k: v for k, v in os.environ.items() if k != 'WINEDEBUG'}
+        self.assertEqual('err+all,fixme-all', run(base))
+        self.assertEqual('+loaddll,+seh', run(dict(base, WINEDEBUG='+loaddll,+seh')))
 
 
 class PrefixFromProton(unittest.TestCase):

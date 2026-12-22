@@ -712,7 +712,7 @@ KEYBOARD_JS = r"""
   };
   self.check = () => {
     let showing = false;
-    for (const win of Array.from(globalThis.SteamUIStore?.WindowStore?.SteamUIWindows || [])) {
+    for (const win of globalThis.SteamUIStore?.WindowStore?.SteamUIWindows || []) {
       self.wrap(win?.VirtualKeyboardManager);
       const value = win?.VirtualKeyboardManager?.IsShowingVirtualKeyboard;
       if (!value) continue;
