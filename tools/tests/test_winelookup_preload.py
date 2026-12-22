@@ -1,0 +1,415 @@
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+PRELOAD = Path(__file__).resolve().parents[1] / "linuxfs/preload"
+
+# Counts the questions that reach the file system and presents everything below /fuse/ as shared storage.
+FAKE = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <stdint.h>
+#include <string.h>
+#include <sys/inotify.h>
+#include <sys/stat.h>
+#include <sys/statfs.h>
+
+int asked;
+
+/* As the native userland hook does: a folder watch creates a missing folder, a drive link is not resolved. */
+int inotify_add_watch(int fd, const char *path, uint32_t mask) {
+  int (*next)(int, const char *, uint32_t) = dlsym(RTLD_NEXT, "inotify_add_watch");
+  size_t n = strlen(path);
+  if (n > 2 && !strcmp(path + n - 2, "s:")) {
+    errno = ENOENT;
+    return -1;
+  }
+  int wd = next(fd, path, mask);
+  if (wd < 0 && errno == ENOENT && (mask & IN_ONLYDIR) && mkdir(path, 0755) == 0) wd = next(fd, path, mask);
+  return wd;
+}
+
+int stat(const char *path, struct stat *st) {
+  int (*next)(const char *, struct stat *) = dlsym(RTLD_NEXT, "stat");
+  if (strstr(path, "/dosdevices/")) asked++;
+  return next(path, st);
+}
+
+int lstat(const char *path, struct stat *st) {
+  int (*next)(const char *, struct stat *) = dlsym(RTLD_NEXT, "lstat");
+  if (strstr(path, "/dosdevices/")) asked++;
+  return next(path, st);
+}
+
+int fstatat(int dirfd, const char *path, struct stat *st, int flags) {
+  int (*next)(int, const char *, struct stat *, int) = dlsym(RTLD_NEXT, "fstatat");
+  if (path[0] != '/' || strstr(path, "/dosdevices/")) asked++;
+  return next(dirfd, path, st, flags);
+}
+
+int statfs(const char *path, struct statfs *out) {
+  int (*next)(const char *, struct statfs *) = dlsym(RTLD_NEXT, "statfs");
+  int r = next(path, out);
+  if (r == 0 && strstr(path, "/dosdevices/s:")) out->f_type = 0x65735546;
+  return r;
+}
+"""
+
+OPEN = """
+#define _GNU_SOURCE
+int dd_winelookup_open(const char *, int) __attribute__((visibility("hidden")));
+int try_open(const char *path, int flags) { return dd_winelookup_open(path, flags); }
+
+#include <dlfcn.h>
+#include <stdlib.h>
+char *dd_winelookup_realpath(const char *, char *, char *(*)(const char *, char *))
+    __attribute__((visibility("hidden")));
+int resolved;
+static char *counted(const char *path, char *out) {
+  resolved++;
+  return ((char *(*)(const char *, char *))dlsym(RTLD_NEXT, "realpath"))(path, out);
+}
+char *try_realpath(const char *path) { return dd_winelookup_realpath(path, 0, counted); }
+"""
+
+# One command per line on stdin, one answer per line on stdout.
+PROGRAM = r"""
+#define _GNU_SOURCE
+#include <dirent.h>
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static int ask(const char *path, struct stat *st) {
+  return fstatat(AT_FDCWD, path, st, 0);
+}
+
+static const char *busy_dir;
+static int stop, wrong;
+
+static void *asker(void *arg) {
+  char path[4096];
+  struct stat st;
+  (void)arg;
+  while (!__atomic_load_n(&stop, __ATOMIC_ACQUIRE)) {
+    snprintf(path, sizeof(path), "%s/never", busy_dir);
+    if (ask(path, &st) == 0) __atomic_store_n(&wrong, 1, __ATOMIC_RELEASE);
+    if (ask(busy_dir, &st) != 0) __atomic_store_n(&wrong, 1, __ATOMIC_RELEASE);
+  }
+  return NULL;
+}
+
+int main(void) {
+  int *asked = dlsym(RTLD_DEFAULT, "asked");
+  char line[8192];
+  struct stat st;
+  setvbuf(stdout, NULL, _IOLBF, 0);
+  while (fgets(line, sizeof(line), stdin)) {
+    char *path = line + 2;
+    line[strcspn(line, "\n")] = 0;
+    int before = *asked;
+    if (line[0] == 'a' || line[0] == 's') {
+      errno = 0;
+      int r = line[0] == 'a' ? ask(path, &st) : stat64(path, (struct stat64 *)&st);
+      if (r == 0) printf("%s %lu %d\n", S_ISDIR(st.st_mode) ? "dir" : "file", (unsigned long)st.st_ino, *asked - before);
+      else printf("%s - %d\n", errno == ENOENT ? "missing" : "error", *asked - before);
+    } else if (line[0] == 'o') {
+      int (*folder)(const char *, int) = dlsym(RTLD_DEFAULT, "try_open");
+      int fd = folder(path, O_RDONLY | O_NONBLOCK), again = folder(path, O_RDONLY);
+      if (fd < 0) {
+        printf("no - %d\n", *asked - before);
+      } else {
+        struct dirent *e;
+        DIR *d = fdopendir(again);
+        int entries[2] = {0, 0};
+        fstat(fd, &st);
+        printf("open %lu %d", (unsigned long)st.st_ino, *asked - before);
+        for (int i = 0; i < 2; i++) {
+          while ((e = readdir(d))) entries[i]++;
+          closedir(d);
+          if (i == 0) d = fdopendir(fd);
+        }
+        printf(" %d %d\n", entries[0], entries[1]);
+      }
+    } else if (line[0] == 'r') {
+      char *(*real)(const char *) = dlsym(RTLD_DEFAULT, "try_realpath");
+      int *resolved = dlsym(RTLD_DEFAULT, "resolved"), asked_real = *resolved;
+      char *out = real(path);
+      printf("%s %d\n", out ? out : "-", *resolved - asked_real);
+      free(out);
+    } else if (line[0] == 'w') {
+      int (*opener)(const char *, int) = dlsym(RTLD_DEFAULT, "try_open");
+      int fd = opener(path, O_RDWR);
+      char byte = 0;
+      int fine = fd >= 0 && read(fd, &byte, 1) == 1 && write(fd, "y", 1) == 1;
+      if (fd < 0) printf("%s\n", fd == -1 && errno == ENOENT ? "missing" : "no");
+      else printf("%s %c\n", fine ? "both" : "broken", byte);
+      if (fd >= 0) close(fd);
+    } else if (line[0] == 'x') {
+      int closed = 0;
+      for (int fd = 3; fd < 200; fd++) {
+        char name[64], target[4096];
+        snprintf(name, sizeof(name), "/proc/self/fd/%d", fd);
+        ssize_t n = readlink(name, target, sizeof(target) - 1);
+        if (n <= 0) continue;
+        target[n] = 0;
+        if (strstr(target, "steamapps") == NULL) continue;
+        close(fd);
+        dup2(open(path, O_RDONLY | O_DIRECTORY), fd);
+        closed++;
+      }
+      printf("%d\n", closed);
+    } else if (line[0] == 'c') {
+      close(open(path, O_CREAT | O_WRONLY, 0644));
+      printf("%s\n", ask(path, &st) == 0 ? "seen" : "unseen");
+    } else if (line[0] == 'f') {
+      pid_t pid = fork();
+      if (pid == 0) _exit(ask(path, &st) == 0 ? 0 : 1);
+      int status;
+      waitpid(pid, &status, 0);
+      printf("%d\n", WEXITSTATUS(status));
+    } else if (line[0] == 't') {
+      pthread_t t[4];
+      busy_dir = path;
+      for (int i = 0; i < 4; i++) pthread_create(&t[i], NULL, asker, NULL);
+      for (int i = 0; i < 500; i++) {
+        char name[4096];
+        snprintf(name, sizeof(name), "%s/t%d", path, i);
+        close(open(name, O_CREAT | O_WRONLY, 0644));
+        if (ask(name, &st) != 0) wrong = 1;
+        unlink(name);
+        if (ask(name, &st) == 0) wrong = 1;
+      }
+      __atomic_store_n(&stop, 1, __ATOMIC_RELEASE);
+      for (int i = 0; i < 4; i++) pthread_join(t[i], NULL);
+      printf("%s\n", wrong ? "wrong" : "right");
+    }
+  }
+  return 0;
+}
+"""
+
+
+@unittest.skipUnless(sys.platform == "linux" and shutil.which("cc"), "needs Linux and a C compiler")
+class WineLookupTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.build = tempfile.TemporaryDirectory()
+        at = Path(cls.build.name)
+        (at / "fake.c").write_text(FAKE)
+        (at / "program.c").write_text(PROGRAM)
+        (at / "open.c").write_text(OPEN)
+        shared = ["cc", "-shared", "-fPIC", "-O2", "-Wall", "-Werror"]
+        subprocess.run([*shared, "-o", at / "fake.so", at / "fake.c", "-ldl"], check=True)
+        subprocess.run([*shared, "-o", at / "lookup.so", PRELOAD / "winelookup.c", at / "open.c",
+                        "-ldl", "-lpthread"], check=True)
+        subprocess.run(["cc", "-O1", "-o", at / "program", at / "program.c", "-ldl", "-lpthread"], check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.build.cleanup()
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        root = Path(self.temporary.name).resolve()
+        self.library = root / "library"
+        self.game = self.library / "steamapps/common/Game"
+        (self.game / "hl2/materials").mkdir(parents=True)
+        (self.game / "hl2/Pak.vpk").write_text("x")
+        self.devices = root / "pfx/dosdevices"
+        self.devices.mkdir(parents=True)
+        (self.devices / "s:").symlink_to(self.library)
+        (self.devices / "c:").symlink_to(self.library)
+        self.drive = f"{self.devices}/s:/steamapps/common/Game"
+
+    def start(self, **env):
+        at = Path(self.build.name)
+        self.process = subprocess.Popen(
+            [at / "program"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+            env={**os.environ, "LD_PRELOAD": f"{at / 'lookup.so'} {at / 'fake.so'}", **env},
+        )
+        self.addCleanup(self.process.stdout.close)
+        self.addCleanup(self.process.wait)
+        self.addCleanup(self.process.stdin.close)
+
+    def tell(self, command, path):
+        self.process.stdin.write(f"{command} {path}\n")
+        self.process.stdin.flush()
+        return self.process.stdout.readline().split()
+
+    def ask(self, path, command="a"):
+        kind, inode, asked = self.tell(command, path)
+        return kind, inode, int(asked)
+
+    def warm(self, drive=None):
+        drive = drive or self.drive
+        for i in range(70):
+            self.assertEqual(self.ask(f"{drive}/hl2/none{i}")[0], "missing")
+
+    def test_absent_files_and_known_folders_cost_nothing(self):
+        self.start()
+        self.warm()
+        self.assertEqual(self.ask(f"{self.drive}/hl2/other.vmt"), ("missing", "-", 0))
+        self.assertEqual(self.ask(f"{self.drive}/hl2/other/deeper/file.vmt"), ("missing", "-", 0))
+        self.assertEqual(self.ask(f"{self.drive}/hl2/materials?"), ("missing", "-", 0))
+        kind, inode, asked = self.ask(f"{self.drive}/hl2")
+        self.assertEqual((kind, int(inode), asked), ("dir", (self.game / "hl2").stat().st_ino, 0))
+        self.assertEqual(self.ask(f"{self.drive}/hl2", "s")[2], 0)
+
+    def test_a_known_folder_opens_without_its_path(self):
+        self.start()
+        self.warm()
+        inode = str((self.game / "hl2").stat().st_ino)
+        self.assertEqual(self.tell("o", f"{self.drive}/hl2"), ["open", inode, "0", "4", "4"])
+        self.assertEqual(self.tell("o", f"{self.drive}/hl2/")[:2], ["open", inode])
+        self.assertEqual(self.tell("o", f"{self.drive}/hl2/other")[0], "no")
+        (self.game / "hl2").rename(self.game / "gone")
+        self.assertEqual(self.tell("o", f"{self.drive}/hl2")[0], "no")
+
+    def test_an_existing_file_opens_from_its_folder(self):
+        self.start()
+        self.warm()
+        self.assertEqual(self.tell("w", f"{self.drive}/hl2/Pak.vpk"), ["both", "x"])
+        self.assertEqual((self.game / "hl2/Pak.vpk").read_text(), "xy")
+        self.assertEqual(self.tell("w", f"{self.drive}/hl2/other"), ["missing"])
+        self.assertEqual(self.tell("w", f"{self.drive}/hl2"), ["no"])
+        self.assertEqual(self.tell("w", f"{self.drive}/hl2/materials/Pak.vpk"), ["no"])
+
+    def test_a_folder_the_program_closed_is_opened_again(self):
+        self.start()
+        self.warm()
+        (self.library / "steamapps/common/Other").mkdir()
+        self.assertEqual(self.ask(f"{self.drive}/hl2/Pak.vpk")[0], "file")
+        self.assertEqual(self.tell("x", str(self.library / "steamapps/common/Other")), ["1"])
+        self.assertEqual(self.ask(f"{self.drive}/hl2/Pak.vpk")[0], "file")
+        self.assertEqual(self.tell("w", f"{self.drive}/hl2/Pak.vpk"), ["both", "x"])
+
+    def test_real_paths_match_the_system(self):
+        self.start()
+        self.warm()
+        (self.game / "hl2/link").symlink_to(self.game / "hl2/Pak.vpk")
+        (self.game / "hl2/linked").symlink_to(self.game / "hl2/materials")
+        (self.game / "hl2/materials/a.vmt").write_text("x")
+        self.assertEqual(self.tell("r", f"{self.drive}/hl2/Pak.vpk"), [str(self.game / "hl2/Pak.vpk"), "1"])
+        for name, asked in (("Pak.vpk", "0"), ("materials", "0"), ("materials/", "0"), ("materials/a.vmt", "0"),
+                            ("link", "1"), ("linked", "1"), ("linked/a.vmt", "1")):
+            want = str((self.game / "hl2" / name).resolve())
+            self.assertEqual(self.tell("r", f"{self.drive}/hl2/{name}"), [want, asked], name)
+        self.assertEqual(self.tell("r", f"{self.drive}/hl2/other")[0], "-")
+
+    def test_a_trailing_slash_means_the_folder(self):
+        self.start()
+        self.warm()
+        self.assertEqual(self.ask(f"{self.drive}/hl2/other/"), ("missing", "-", 0))
+        self.assertEqual(self.ask(f"{self.drive}/hl2/")[::2], ("dir", 0))
+        self.assertEqual(self.ask(f"{self.drive}/hl2/Pak.vpk/")[0], "error")
+        self.assertEqual(self.ask(f"{self.drive}/hl2//Pak.vpk")[0], "file")
+
+    def test_looking_for_missing_folders_creates_none(self):
+        self.start()
+        self.warm()
+        for i in range(5):
+            self.assertEqual(self.ask(f"{self.drive}/hl2/materials/gone/deeper{i}/file")[0], "missing")
+        self.assertEqual(list((self.game / "hl2/materials").iterdir()), [])
+
+    def test_an_existing_file_is_always_asked_for(self):
+        self.start()
+        self.warm()
+        for name in ("Pak.vpk", "Pak.vpk"):
+            kind, _, asked = self.ask(f"{self.drive}/hl2/{name}")
+            self.assertEqual((kind, asked), ("file", 1))
+        # Another spelling may exist on storage that folds case.
+        self.assertEqual(self.ask(f"{self.drive}/hl2/PAK.VPK")[2], 1)
+
+    def test_names_storage_may_match_differently_are_asked_for(self):
+        self.start()
+        self.warm()
+        for name in ("PAKFIL~1.VPK", "other.", "other ", "\u00e9t\u00e9"):
+            self.assertGreaterEqual(self.ask(f"{self.drive}/hl2/{name}")[2], 1, name)
+
+    def test_changes_by_this_and_other_processes_are_seen_at_once(self):
+        self.start()
+        self.warm()
+        self.assertEqual(self.tell("c", f"{self.drive}/hl2/save.sav"), ["seen"])
+        self.assertEqual(self.ask(f"{self.drive}/hl2/late.txt")[0], "missing")
+        (self.game / "hl2/late.txt").write_text("x")
+        self.assertEqual(self.ask(f"{self.drive}/hl2/late.txt")[0], "file")
+        (self.game / "hl2/late.txt").unlink()
+        self.assertEqual(self.ask(f"{self.drive}/hl2/late.txt")[0], "missing")
+        (self.game / "hl2/new/inner").mkdir(parents=True)
+        self.assertEqual(self.ask(f"{self.drive}/hl2/new/inner")[0], "dir")
+
+    def test_a_renamed_or_deleted_folder_is_gone_with_all_below(self):
+        self.start()
+        self.warm()
+        self.assertEqual(self.ask(f"{self.drive}/hl2/materials")[0], "dir")
+        self.assertEqual(self.ask(f"{self.drive}/hl2/materials")[2], 0)
+        self.game.rename(self.game.with_name("Moved"))
+        self.assertEqual(self.ask(f"{self.drive}/hl2/materials")[0], "missing")
+        self.game.with_name("Moved").rename(self.game)
+        self.assertEqual(self.ask(f"{self.drive}/hl2/materials")[0], "dir")
+        self.assertEqual(self.ask(f"{self.drive}/hl2/materials")[0], "dir")
+        (self.game / "hl2/materials").rmdir()
+        self.assertEqual(self.ask(f"{self.drive}/hl2/materials")[0], "missing")
+
+    def test_a_folder_replaced_by_another_answers_for_the_new_one(self):
+        self.start()
+        self.warm()
+        self.ask(f"{self.drive}/hl2/materials")
+        (self.game / "fresh").mkdir()
+        (self.game / "fresh/only-here").write_text("x")
+        (self.game / "hl2/materials").rename(self.game / "old")
+        (self.game / "fresh").rename(self.game / "hl2/materials")
+        self.assertEqual(int(self.ask(f"{self.drive}/hl2/materials")[1]), (self.game / "hl2/materials").stat().st_ino)
+        self.assertEqual(self.ask(f"{self.drive}/hl2/materials/only-here")[0], "file")
+
+    def test_other_drives_and_other_paths_are_left_alone(self):
+        self.start()
+        self.warm()
+        drive = f"{self.devices}/c:/steamapps/common/Game"
+        self.warm(drive)
+        self.assertEqual(self.ask(f"{drive}/hl2/other"), ("missing", "-", 1))
+        self.assertEqual(self.ask(f"{drive}/hl2")[2], 1)
+        self.assertEqual(self.ask(f"{self.drive}/hl2/../hl2/materials")[0], "dir")
+
+    def test_a_child_process_asks_the_disk(self):
+        self.start()
+        self.warm()
+        self.assertEqual(self.tell("f", f"{self.drive}/hl2/Pak.vpk"), ["0"])
+        self.assertEqual(self.ask(f"{self.drive}/hl2/other"), ("missing", "-", 0))
+
+    def test_threads_never_get_a_stale_answer(self):
+        self.start()
+        self.warm()
+        self.assertEqual(self.tell("t", f"{self.drive}/hl2"), ["right"])
+
+    def test_a_folder_the_game_keeps_writing_to_is_not_listed_forever(self):
+        self.start()
+        self.warm()
+        for i in range(20):
+            self.assertEqual(self.tell("c", f"{self.drive}/hl2/log{i}"), ["seen"])
+        for _ in range(4):
+            result = self.ask(f"{self.drive}/hl2/other")
+        self.assertEqual(result, ("missing", "-", 1))
+
+    def test_it_can_be_switched_off(self):
+        self.start(DD_NO_WINE_LOOKUP_CACHE="1")
+        self.warm()
+        self.assertEqual(self.ask(f"{self.drive}/hl2/other"), ("missing", "-", 1))
+
+
+if __name__ == "__main__":
+    unittest.main()
