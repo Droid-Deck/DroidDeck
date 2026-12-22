@@ -1095,6 +1095,7 @@ struct hostent *gethostbyname(const char *name) {
 static void fill_fallback_servers(res_state statp) {
     ddnatv_dns_server_t servers[DDNATV_DNS_MAX_SERVERS];
     int n = get_dns_servers(servers, DDNATV_DNS_MAX_SERVERS);
+    if (n == 0) return;
     for (int i = 0; i < MAXNS; i++) {
         free(statp->_u._ext.nsaddrs[i]);
         statp->_u._ext.nsaddrs[i] = NULL;
