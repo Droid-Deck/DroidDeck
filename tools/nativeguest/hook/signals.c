@@ -338,6 +338,57 @@ static int ddnatv_apply_sigchld(int (*real_sig)(int, const struct sigaction *, s
     return real_sig(SIGCHLD, &k, NULL);
 }
 
+#ifndef MADV_WIPEONFORK
+#define MADV_WIPEONFORK 18
+#endif
+
+static pid_t *g_memory_owner;
+static __thread int t_borrowed_handlers;
+
+static void ddnatv_claim_memory(void) {
+    if (g_memory_owner) __atomic_store_n(g_memory_owner, (pid_t)syscall(SYS_getpid), __ATOMIC_RELEASE);
+}
+
+static void ddnatv_track_memory_owner(void) {
+    size_t size = (size_t)sysconf(_SC_PAGESIZE);
+    void *page = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (page == MAP_FAILED) return;
+    if (madvise(page, size, MADV_WIPEONFORK) != 0 || pthread_atfork(NULL, NULL, ddnatv_claim_memory) != 0) {
+        munmap(page, size);
+        return;
+    }
+    g_memory_owner = page;
+    ddnatv_claim_memory();
+}
+
+static int ddnatv_borrows_memory(void) {
+    pid_t owner = g_memory_owner ? __atomic_load_n(g_memory_owner, __ATOMIC_ACQUIRE) : 0;
+    return owner && owner != (pid_t)syscall(SYS_getpid) && owner == (pid_t)syscall(SYS_getppid);
+}
+
+int pthread_once(pthread_once_t *control, void (*init)(void)) {
+    static int (*real_once)(pthread_once_t *, void (*)(void)) = NULL;
+    int (*once)(pthread_once_t *, void (*)(void)) = __atomic_load_n(&real_once, __ATOMIC_RELAXED);
+    if (!once) {
+        once = (int (*)(pthread_once_t *, void (*)(void)))dlsym(RTLD_NEXT, "pthread_once");
+        if (!once) return ENOSYS;
+        __atomic_store_n(&real_once, once, __ATOMIC_RELAXED);
+    }
+    int before = t_borrowed_handlers;
+    int result = once(control, init);
+    if (t_borrowed_handlers != before) __atomic_store_n(control, PTHREAD_ONCE_INIT, __ATOMIC_RELEASE);
+    return result;
+}
+
+static int ddnatv_borrowed_sigchld_action(int (*real_sig)(int, const struct sigaction *, struct sigaction *),
+                                          const struct sigaction *act, struct sigaction *oldact) {
+    struct sigaction prev;
+    if (real_sig(SIGCHLD, act, &prev) != 0) return -1;
+    if (act && act->sa_handler != SIG_DFL && act->sa_handler != SIG_IGN) t_borrowed_handlers++;
+    if (oldact) *oldact = prev.sa_sigaction == ddnatv_sigchld_handler ? g_app_sigchld : prev;
+    return 0;
+}
+
 static int ddnatv_sigchld_action(int (*real_sig)(int, const struct sigaction *, struct sigaction *),
                                  const struct sigaction *act, struct sigaction *oldact) {
     struct sigaction prev = g_app_sigchld;
@@ -356,6 +407,7 @@ static int ddnatv_sigchld_action(int (*real_sig)(int, const struct sigaction *, 
 
 // From the hook's start (handoff.c), once the parents file is open
 static void ddnatv_manage_sigchld(void) {
+    ddnatv_track_memory_owner();
     if (!getenv("DD_PARENTS")) return;
     int (*real_sig)(int, const struct sigaction *, struct sigaction *) = get_real_sigaction();
     if (!real_sig || real_sig(SIGCHLD, NULL, &g_app_sigchld) != 0) return;
@@ -368,6 +420,7 @@ int sigaction(int signum, const struct sigaction *act, struct sigaction *oldact)
     int (*real_sig)(int, const struct sigaction *, struct sigaction *) = get_real_sigaction();
     if (!real_sig) return -1;
 
+    if (signum == SIGCHLD && ddnatv_borrows_memory()) return ddnatv_borrowed_sigchld_action(real_sig, act, oldact);
     if (signum == SIGCHLD && g_sigchld_managed) return ddnatv_sigchld_action(real_sig, act, oldact);
     if (signum == SIGSYS) {
         if (act && act->sa_sigaction == ddnatv_sigsys_handler) {

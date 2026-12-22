@@ -1305,6 +1305,82 @@ int main(void) {
 }
 """
 
+VFORK_HANDLER = r"""
+#define _GNU_SOURCE
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static pthread_once_t once = PTHREAD_ONCE_INIT;
+static struct sigaction before;
+static volatile sig_atomic_t calls;
+static volatile int runs, shared;
+
+static void on_child(int sig) { calls++; }
+
+static void install(void) {
+  struct sigaction act;
+  memset(&act, 0, sizeof(act));
+  act.sa_handler = on_child;
+  sigaction(SIGCHLD, &act, &before);
+  runs++;
+}
+
+static int calls_for_a_child(void) {
+  int seen = calls;
+  pid_t pid = fork();
+  if (pid == 0) _exit(0);
+  while (waitpid(pid, NULL, 0) < 0) {}
+  return calls - seen;
+}
+
+static int runs_in_a_copy(int raw) {
+  int status = 0;
+  pthread_once_t own = PTHREAD_ONCE_INIT;
+  pid_t pid = raw ? (pid_t)syscall(SYS_clone, SIGCHLD, NULL, NULL, NULL, 0) : fork();
+  if (pid == 0) {
+    int seen = runs;
+    pthread_once(&own, install);
+    pthread_once(&own, install);
+    _exit(runs - seen);
+  }
+  while (waitpid(pid, &status, 0) < 0) {}
+  return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+int main(void) {
+  pid_t pid = vfork();
+  if (pid == 0) {
+    shared = 1;
+    pthread_once(&once, install);
+    _exit(0);
+  }
+  waitpid(pid, NULL, 0);
+  printf("shared\t%d\n", shared);
+  pthread_once(&once, install);
+  pthread_once(&once, install);
+  printf("default\t%d\n", before.sa_handler == SIG_DFL);
+  printf("handled\t%d\n", calls_for_a_child());
+  pid = vfork();
+  if (pid == 0) {
+    struct sigaction act;
+    memset(&act, 0, sizeof(act));
+    sigaction(SIGCHLD, &act, NULL);
+    _exit(0);
+  }
+  while (waitpid(pid, NULL, 0) < 0) {}
+  printf("kept\t%d\n", calls_for_a_child());
+  printf("copy\t%d\n", runs_in_a_copy(0));
+  printf("raw\t%d\n", runs_in_a_copy(1));
+  return 0;
+}
+"""
+
 # A child subreaper, as every session process is (preload/subreaper.c), that never waits for a child
 # it did not fork. adopt: a child that exits at once leaves a grandchild, which exits once the child is
 # gone; own: its own child, which it waits for only later; vfork: one vfork() made, its program static
@@ -2617,7 +2693,7 @@ long dd_pid_start(int pid, long live) {
     def test_any_other_program_has_its_real_parent(self):
         self.assertEqual(str(os.getpid()), self.ppid_in_worker(None))
 
-    def run_worker_program(self, name, source, table_fd=None, parent=None, cflags=()):
+    def run_worker_program(self, name, source, table_fd=None, parent=None, cflags=(), extra_env=None):
         # As a worker's program with a table of its own: slot 0 for a child that started after any
         # parent, which is a live process here. Returns the parent's pid, what the program printed
         # and the run.
@@ -2639,7 +2715,8 @@ long dd_pid_start(int pid, long live) {
             self.addCleanup(forker.wait)
             self.addCleanup(forker.kill)
             parent = forker.pid
-        env = {"LD_PRELOAD": str(self.hook), "DDNATV_ROOT": str(self.root), "DDH_TABLE": "%d:0:%d:0" % (table, parent)}
+        env = {"LD_PRELOAD": str(self.hook), "DDNATV_ROOT": str(self.root), "DDH_TABLE": "%d:0:%d:0" % (table, parent),
+               **(extra_env or {})}
         settings = " ".join("-E %s=%s" % item for item in env.items()) if self.prefix else \
             " ".join("%s=%s" % item for item in env.items())
         worker = "-E DDH_WORKER_PID=$$" if self.prefix else "DDH_WORKER_PID=$$"
@@ -2753,6 +2830,15 @@ long dd_pid_start(int pid, long live) {
         self.assertEqual("-1 %d" % errno.EINVAL, result.get("waitid"), out.stdout + out.stderr)
         self.assertEqual("-1 %d -1" % errno.EINVAL, result.get("clone"), out.stdout)
         self.assertEqual("7", result.get("fork"), out.stdout)
+
+    def test_a_child_exit_handler_set_up_in_a_vfork_child_reaches_the_parent(self):
+        (self.root / "run").mkdir(exist_ok=True)
+        for name, extra in (("plain", {}), ("managed", {"DD_PARENTS": "/run/parents-vfork"})):
+            with self.subTest(name):
+                parent, result, out = self.run_worker_program("vforkhandler", VFORK_HANDLER, extra_env=extra)
+                self.assertEqual(0, out.returncode, out.stderr)
+                for step in ("default", "handled", "kept", "copy", "raw"):
+                    self.assertEqual("1", result.get(step), step + "\n" + out.stdout)
 
     def test_a_dup2_onto_the_parents_pidfd_while_a_close_range_runs_closes_no_kept_fd(self):
         parent, result, out = self.run_worker_program("duprace", DUPRACE, table_fd=1000)
