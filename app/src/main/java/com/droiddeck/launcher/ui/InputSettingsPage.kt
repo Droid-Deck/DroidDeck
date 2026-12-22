@@ -83,6 +83,7 @@ fun InputSettingsPage(onBack: () -> Unit, onChanged: () -> Unit = {}, embedded: 
 private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embedded: Boolean, onSurfaceEditing: (Boolean) -> Unit) {
     val context = LocalContext.current
     val host = rememberMenuHost()
+    var cursorSizePercent by remember { mutableIntStateOf(SessionPrefs.cursorSizePercent(context)) }
     var library by remember { mutableStateOf(InputLibraries.read(context)) }
     var page by remember { mutableStateOf(InputPage.HOME) }
     var bindingsTab by remember { mutableIntStateOf(0) }
