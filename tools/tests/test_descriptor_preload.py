@@ -14,6 +14,7 @@ FAKE = r"""
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
@@ -53,6 +54,18 @@ ssize_t fgetxattr(int fd, const char *name, void *value, size_t size) {
   return -1;
 }
 
+ssize_t read(int fd, void *value, size_t size) {
+  char path[4096];
+  path_of(fd, path, sizeof(path));
+  if (getenv("SHORT_MACHINE_ID") && !strcmp(path, "/etc/machine-id")) return 0;
+  return syscall(SYS_read, fd, value, size);
+}
+
+ssize_t __read_chk(int fd, void *value, size_t size, size_t room) {
+  (void)room;
+  return read(fd, value, size);
+}
+
 int fsetxattr(int fd, const char *name, const void *value, size_t size, int flags) {
   (void)name; (void)value; (void)size; (void)flags;
   int error = answer(fd);
@@ -73,6 +86,7 @@ PROGRAM = r"""
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
 #include <sys/xattr.h>
@@ -112,6 +126,10 @@ int main(int argc, char **argv) {
       setrlimit(RLIMIT_NOFILE, &limit);
       printf("%s\n", f ? "opened" : "missing");
       if (f) fclose(f);
+      continue;
+    }
+    if (!strcmp(op, "short-machine-id")) {
+      setenv("SHORT_MACHINE_ID", "1", 1);
       continue;
     }
     if (!strcmp(op, "rename")) {
@@ -359,6 +377,8 @@ class DescriptorPreloadTest(unittest.TestCase):
         out = self.server("machine-id", "gethex", native)
         self.assertEqual(["opened", "=" + written.replace(DEFAULT_USER, current).hex()], out)
         out = self.server("machine-id", "machine-id-last-descriptor", "gethex", native)
+        self.assertEqual(["opened", "opened", "=" + written.replace(DEFAULT_USER, current).hex()], out)
+        out = self.server("machine-id", "short-machine-id", "machine-id", "gethex", native)
         self.assertEqual(["opened", "opened", "=" + written.replace(DEFAULT_USER, current).hex()], out)
 
     def test_other_accounts_groups_and_unknown_entries_are_kept(self):
