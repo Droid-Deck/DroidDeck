@@ -612,10 +612,10 @@ object WinComponents {
     fun selection(context: Context, appKey: String): Selection = selections(context)[appKey] ?: Selection(emptyMap(), emptyMap())
 
     @Synchronized
-    fun carryOff(context: Context, appKey: String, moved: Map<String, String>) {
+    fun carryOff(context: Context, appKey: String, replaced: Map<String, Set<String>>) {
         val all = selections(context).toMutableMap()
         val now = all[appKey] ?: return
-        val carried = moved.filter { (was, to) -> now.user[was] == false && to !in now.user }.values
+        val carried = replaced.filter { (to, was) -> to !in now.user && was.all { now.user[it] == false } }.keys
         if (carried.isEmpty()) return
         all[appKey] = Selection(now.auto, now.user + carried.associateWith { false })
         save(context, all)
@@ -669,7 +669,8 @@ object WinComponents {
     fun publish(context: Context, text: String? = null) {
         val body = text ?: runCatching { AtomicFile(File(context.filesDir, SELECTION)).readFully().toString(Charsets.UTF_8) }.getOrNull() ?: return
         val root = LinuxRuntime.rootDir(context)
-        if (root.isDirectory) write(File(root, GUEST_SELECTION), body)
+        val guest = File(root, GUEST_SELECTION)
+        if (root.isDirectory && runCatching { guest.readText() }.getOrNull() != body) write(guest, body)
     }
 
     private fun write(file: File, text: String) {

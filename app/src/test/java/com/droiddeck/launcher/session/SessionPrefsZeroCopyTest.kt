@@ -26,6 +26,18 @@ class SessionPrefsZeroCopyTest {
         assertTrue(SessionPrefs.zeroCopy(app, SessionService.MODE_RUN))
     }
 
+    @Test fun producerFencesDefaultOnOnlyWhereTheKernelCannotExportThem() {
+        assertTrue(SessionPrefs.producerAcquireFences(app, "5.15.123-android13-8-gafd857749d1f"))
+        assertFalse(SessionPrefs.producerAcquireFences(app, "6.1.75-android14-11"))
+        assertFalse(SessionPrefs.producerAcquireFences(app, "6.6.82-android15-8"))
+
+        SessionPrefs.setProducerAcquireFences(app, false)
+        assertFalse(SessionPrefs.producerAcquireFences(app, "5.15.123-android13-8-gafd857749d1f"))
+
+        SessionPrefs.setProducerAcquireFences(app, true)
+        assertTrue(SessionPrefs.producerAcquireFences(app, "6.6.82-android15-8"))
+    }
+
     @Test fun aRawRunKeyCannotDisagreeWithTheSteamSetting() {
         app.getSharedPreferences("session", Context.MODE_PRIVATE)
             .edit().putBoolean("zeroCopy.run", false).commit()

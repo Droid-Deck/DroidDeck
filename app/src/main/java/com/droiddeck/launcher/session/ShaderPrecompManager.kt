@@ -25,10 +25,14 @@ import java.util.concurrent.atomic.AtomicInteger
 object ShaderPrecompManager {
     private const val TAG = "ShaderPrecomp"
     internal const val REPLAY = "usr/local/bin/droiddeck-fossilize-replay"
+    private const val OWN_ONLY = "DROIDDECK_REPLAY_OWN_ONLY=1"
     internal const val ENV_FILE = "droiddeck-replay.env"
+    internal const val OWN_ENV_FILE = "droiddeck-replay-own.env"
     internal const val CACHE_DIR = "mesa_shader_cache_sf"
     internal const val REPLAYED_FILE = "droiddeck-replayed"
     internal const val STAMP_FILE = "droiddeck-shaders-prepared"
+    internal const val ATTEMPTED_FILE = "droiddeck-shaders-attempted"
+    private const val RECORDING = "steamapprun_pipeline_cache."
     private const val STAMP_FORMAT = "replay-inputs-2"
     internal const val PARTIAL_FILE = "droiddeck-shaders-partial"
     internal const val RUNTIME_ICD = "usr/share/vulkan/icd.d/freedreno_icd.json"
@@ -101,34 +105,166 @@ object ShaderPrecompManager {
     internal fun replayInputs(unprepared: List<File>, archives: List<File> = unprepared): List<File> =
         if (unprepared.any { archiveKind(it) == ArchiveKind.PIPELINES }) archives.filter { archiveKind(it) != ArchiveKind.HASHES } else emptyList()
 
+    internal data class Application(val name: String, val version: Int)
+
+    internal fun replayPasses(inputs: List<File>): List<List<File>> {
+        val recordings = inputs.filter { isRecording(it) && archiveKind(it) == ArchiveKind.PIPELINES }
+        if (recordings.isEmpty()) return listOf(inputs)
+        return recordings.groupBy { recordingName(it) }.values
+            .groupBy { bucket -> bucket.flatMap { applications(it) }.toSet() }
+            .flatMap { (own, buckets) -> profilePasses(inputs, recordings, buckets.flatten().toSet(), own) }
+    }
+
+    private fun profilePasses(inputs: List<File>, recordings: List<File>, group: Set<File>, own: Set<Application>): List<List<File>> {
+        val pass = inputs.filter { it in group || it !in recordings }
+        if (own.isEmpty()) return listOf(pass)
+        val first = firstApplication(pass)
+        if (first == null || usable(first, own)) return listOf(pass)
+        val alone = pass.filter { it in group || applications(it).all { app -> usable(app, own) } }
+        return if (pass.all { it in alone || isRecording(it) }) listOf(alone) else listOf(pass, alone)
+    }
+
+    private fun usable(app: Application, own: Set<Application>): Boolean = app in own || app.version in 1..own.maxOf { it.version }
+
+    private fun firstApplication(pass: List<File>): Application? = pass.flatMap { applications(it) }.minByOrNull { it.name }
+
+    internal fun passProfile(pass: List<File>): String {
+        val own = pass.filter { isRecording(it) && archiveKind(it) == ArchiveKind.PIPELINES }.flatMap { applications(it) }.toSet()
+        val first = firstApplication(pass)
+        val selected = if (own.isNotEmpty() && (first == null || usable(first, own))) own.map { it.name }.sorted() else listOfNotNull(first?.name)
+        return sha256(selected.joinToString("\n")).take(PROFILE_LENGTH)
+    }
+
+    internal fun replayedFile(pass: List<File>): String = "$REPLAYED_FILE-${passProfile(pass)}"
+
+    internal fun adoptReplayed(cache: File, passes: List<List<File>>, inputs: List<File>) {
+        val shared = cache.listFiles { file -> file.name.startsWith("$REPLAYED_FILE.") }.orEmpty()
+        for (file in shared) runCatching {
+            if (passes == listOf(inputs)) Files.move(file.toPath(), File(cache, replayedFile(inputs) + file.name.removePrefix(REPLAYED_FILE)).toPath())
+            else Files.delete(file.toPath())
+        }.onFailure { runCatching { Files.deleteIfExists(file.toPath()) } }
+    }
+
+    internal fun passProgress(before: Int, done: Int, total: Int, later: Int, bytes: Long): (UiState) -> UiState =
+        { it.copy(pipelinesDone = before + done, pipelinesTotal = before + total + later, cacheBytes = bytes) }
+
+    private fun sha256(text: String): String =
+        MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    internal fun applications(archive: File): Set<Application> {
+        val key = fileKey(archive)
+        synchronized(archiveApplications) { archiveApplications[key]?.let { return it } }
+        val found = LinkedHashSet<Application>()
+        readEntries(archive, { name, flags, data -> found.add(Application(name, apiVersion(flags, data))) }) { _, _, _ -> true }
+        synchronized(archiveApplications) { archiveApplications[key] = found }
+        return found
+    }
+
+    private fun apiVersion(flags: Int, data: ByteArray): Int {
+        val text = runCatching {
+            if (flags == FOZ_DEFLATE) java.util.zip.InflaterInputStream(data.inputStream()).use(::readApplication) else data
+        }.getOrNull()?.toString(Charsets.UTF_8) ?: return 0
+        val version = API_VERSION.find(text)?.groupValues?.get(1)?.toLongOrNull() ?: return 0
+        return if (version ushr 29 != 0L) 0 else (version ushr 12).toInt()
+    }
+
+    private fun readApplication(input: java.io.InputStream): ByteArray? {
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (out.size() <= FOZ_APPLICATION_LIMIT) {
+            val count = input.read(buffer)
+            if (count < 0) return out.toByteArray()
+            out.write(buffer, 0, count)
+        }
+        return null
+    }
+
+    private fun recordingName(archive: File): String =
+        (archive.parentFile?.name?.takeIf { it.startsWith(RECORDING) } ?: archive.name).split('.').take(2).joinToString(".")
+
+    internal fun pipelineTotal(archives: List<File>): Int {
+        val names = HashSet<String>()
+        archives.forEach { archive -> readEntries(archive) { name, tag, _ -> if (tag in PIPELINE_TAGS) names.add("$tag:$name"); true } }
+        return names.size
+    }
+
+    internal fun passesResult(results: List<Int>): Int =
+        results.firstOrNull { replayFailed(it) } ?: results.firstOrNull { it == PARTIAL_EXIT } ?: 0
+
     internal fun hasPipelines(archive: File): Boolean = archiveKind(archive) == ArchiveKind.PIPELINES
 
     internal fun archiveKind(archive: File): ArchiveKind {
-        val key = "${archive.path}:${archive.length()}:${archive.lastModified()}"
+        val key = fileKey(archive)
         synchronized(pipelineArchives) { pipelineArchives[key]?.let { return it } }
-        val found = runCatching {
-            java.io.RandomAccessFile(archive, "r").use { file ->
-                val magic = ByteArray(FOZ_HEADER)
-                if (file.read(magic) != FOZ_HEADER || !magic.copyOf(FOZ_MAGIC.size).contentEquals(FOZ_MAGIC) || magic[FOZ_HEADER - 1].toInt() !in FOZ_VERSIONS) return@use ArchiveKind.PIPELINES
-                val name = ByteArray(FOZ_NAME)
-                val sizes = ByteArray(FOZ_PAYLOAD_HEADER)
-                val length = file.length()
-                var hashes = false
-                while (file.filePointer < length) {
-                    if (file.filePointer + FOZ_NAME + FOZ_PAYLOAD_HEADER > length) return@use ArchiveKind.PIPELINES
-                    file.readFully(name)
-                    file.readFully(sizes)
-                    val stored = java.nio.ByteBuffer.wrap(sizes).order(java.nio.ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xffffffffL
-                    val tag = String(name, FOZ_TAG_START, FOZ_TAG_LENGTH, Charsets.US_ASCII).toIntOrNull(16) ?: return@use ArchiveKind.PIPELINES
-                    if ((tag in PIPELINE_TAGS && stored > 0L) || file.filePointer + stored > length) return@use ArchiveKind.PIPELINES
-                    if (tag in PIPELINE_TAGS) hashes = true
-                    file.seek(file.filePointer + stored)
-                }
-                if (hashes) ArchiveKind.HASHES else ArchiveKind.LAYOUTS
-            }
-        }.getOrDefault(ArchiveKind.PIPELINES)
+        var hashes = false
+        val dataFree = readEntries(archive) { _, tag, stored ->
+            if (tag in PIPELINE_TAGS) hashes = true
+            tag !in PIPELINE_TAGS || stored == 0L
+        }
+        val found = if (!dataFree) ArchiveKind.PIPELINES else if (hashes) ArchiveKind.HASHES else ArchiveKind.LAYOUTS
         synchronized(pipelineArchives) { pipelineArchives[key] = found }
         return found
+    }
+
+    private fun fileKey(archive: File): String = "${archive.path}:${archive.length()}:${archive.lastModified()}"
+
+    private fun readEntries(
+        archive: File,
+        application: ((String, Int, ByteArray) -> Unit)? = null,
+        visit: (String, Int, Long) -> Boolean,
+    ): Boolean = runCatching {
+        java.io.RandomAccessFile(archive, "r").use { file ->
+            val magic = ByteArray(FOZ_HEADER)
+            if (file.read(magic) != FOZ_HEADER || !magic.copyOf(FOZ_MAGIC.size).contentEquals(FOZ_MAGIC) || magic[FOZ_HEADER - 1].toInt() !in FOZ_VERSIONS) return@use false
+            val name = ByteArray(FOZ_NAME)
+            val sizes = ByteArray(FOZ_PAYLOAD_HEADER)
+            val length = file.length()
+            while (file.filePointer < length) {
+                if (file.filePointer + FOZ_NAME + FOZ_PAYLOAD_HEADER > length) return@use false
+                file.readFully(name)
+                file.readFully(sizes)
+                val stored = java.nio.ByteBuffer.wrap(sizes).order(java.nio.ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xffffffffL
+                val tag = String(name, FOZ_TAG_START, FOZ_TAG_LENGTH, Charsets.US_ASCII).toIntOrNull(16) ?: return@use false
+                if (file.filePointer + stored > length) return@use false
+                if (!visit(String(name, FOZ_TAG_START, FOZ_NAME - FOZ_TAG_START, Charsets.US_ASCII), tag, stored)) return@use false
+                val next = file.filePointer + stored
+                if (application != null && tag == APPLICATION_TAG && stored in 1L..FOZ_APPLICATION_LIMIT) {
+                    val flags = java.nio.ByteBuffer.wrap(sizes).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt(4)
+                    application(String(name, FOZ_TAG_START + FOZ_TAG_LENGTH, FOZ_NAME - FOZ_TAG_START - FOZ_TAG_LENGTH, Charsets.US_ASCII), flags, ByteArray(stored.toInt()).also(file::readFully))
+                }
+                file.seek(next)
+            }
+            true
+        }
+    }.getOrDefault(false)
+
+    private fun isRecording(archive: File): Boolean =
+        archive.name.startsWith(RECORDING) || archive.parentFile?.name?.startsWith(RECORDING) == true
+
+    internal fun attempted(stamp: String, archives: List<File>): String {
+        val passes = replayPasses(archives.filter { archiveKind(it) != ArchiveKind.HASHES }).groupBy({ passProfile(it) }, { it })
+        val lists = passes.flatMap { (profile, inputs) ->
+            val names = LinkedHashSet<String>()
+            inputs.flatten().distinct().forEach { archive -> readEntries(archive) { name, tag, stored -> if (tag !in APP_TAGS && stored > 0L) names.add(name); true } }
+            listOf(PROFILE_MARK + profile) + names
+        }
+        return (listOf(stamp.lines().first()) + lists).joinToString("\n")
+    }
+
+    private fun onlyRepeats(recordings: List<File>, stamp: String, shaderDir: File, passes: List<List<File>>): Boolean {
+        if (!recordings.all { isRecording(it) }) return false
+        if (recordings.isEmpty()) return true
+        val list = readStamp(shaderDir, ATTEMPTED_FILE).lines()
+        if (list.first() != stamp.lines().first()) return false
+        val attempted = HashMap<String, HashSet<String>>()
+        var names = attempted.getOrPut("") { HashSet() }
+        list.drop(1).forEach { line -> if (line.startsWith(PROFILE_MARK)) names = attempted.getOrPut(line.removePrefix(PROFILE_MARK)) { HashSet() } else names.add(line) }
+        fun known(name: String, profile: String) = name in attempted[profile].orEmpty() || (passes.size == 1 && name in attempted.getValue(""))
+        val profiled = passes.map { it.toSet() to passProfile(it) }
+        return recordings.all { recording ->
+            val profiles = profiled.filter { recording in it.first }.map { it.second }
+            profiles.isNotEmpty() && readEntries(recording) { name, tag, _ -> tag in APP_TAGS || profiles.all { known(name, it) } }
+        }
     }
 
     internal fun readEnv(file: File): Map<String, String> {
@@ -142,6 +278,9 @@ object ShaderPrecompManager {
     private val ENV_KEY = Regex("""(VK_ICD_FILENAMES|VK_DRIVER_FILES|(TU|FD|IR3|MESA)_[A-Z0-9_]+)""")
     private val OWN_KEYS = setOf("MESA_SHADER_CACHE_DIR", "MESA_SHADER_CACHE_DISABLE")
     private val DRIVER_KEYS = setOf("VK_ICD_FILENAMES", "VK_DRIVER_FILES")
+    private val STORAGE_KEYS = setOf(
+        "MESA_DISK_CACHE_READ_ONLY_FOZ_DBS", "MESA_GLSL_CACHE_DIR", "MESA_GLSL_CACHE_MAX_SIZE", "MESA_SHADER_CACHE_MAX_SIZE",
+    )
     private val PIPELINES = Regex("""Pipelines (\d+) / (\d+)""")
     private val LIBRARY_PATH = Regex(""""library_path"\s*:\s*"([^"]*)"""")
     private val LIBRARY_DIRS = listOf("usr/lib/aarch64-linux-gnu", "usr/lib64", "usr/lib")
@@ -154,9 +293,20 @@ object ShaderPrecompManager {
     private const val FOZ_TAG_START = 16
     private const val FOZ_TAG_LENGTH = 8
     private val PIPELINE_TAGS = setOf(6, 7, 9)
+    private const val PASSES = "replay-passes-1"
+    private const val PROFILE_MARK = "@"
+    private const val PROFILE_LENGTH = 16
+    private const val APPLICATION_TAG = 0
+    private const val FOZ_APPLICATION_LIMIT = 1L shl 20
+    private const val FOZ_DEFLATE = 2
+    private val API_VERSION = Regex(""""apiVersion"\s*:\s*(\d+)""")
+    private val APP_TAGS = setOf(APPLICATION_TAG, 8)
     private const val PIPELINE_ARCHIVE_CACHE_LIMIT = 256
-    private val pipelineArchives = object : LinkedHashMap<String, ArchiveKind>(PIPELINE_ARCHIVE_CACHE_LIMIT, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ArchiveKind>?): Boolean =
+    private val pipelineArchives = archiveCache<ArchiveKind>()
+    private val archiveApplications = archiveCache<Set<Application>>()
+
+    private fun <T> archiveCache() = object : LinkedHashMap<String, T>(PIPELINE_ARCHIVE_CACHE_LIMIT, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, T>?): Boolean =
             size > PIPELINE_ARCHIVE_CACHE_LIMIT
     }
 
@@ -254,18 +404,14 @@ object ShaderPrecompManager {
     )
 
     internal fun stamp(driver: Driver, env: Map<String, String>, shaderDir: File, archives: List<File>): String {
-        val recording = "steamapprun_pipeline_cache."
-        val mixed = archives.size > 1 && archives.any {
-            it.name.startsWith(recording) || it.parentFile?.name?.startsWith(recording) == true
-        }
+        val mixed = archives.size > 1 && archives.any { isRecording(it) }
         val text = buildString {
             append(STAMP_FORMAT).append('\n')
-            if (mixed) append("recorded-profile-2\n")
+            if (mixed) append("recorded-profile-3\n")
             append(driver.id).append('\n')
-            env.filterKeys { it !in DRIVER_KEYS }.toSortedMap().forEach { (k, v) -> append(k).append('=').append(v).append('\n') }
+            env.filterKeys { it !in DRIVER_KEYS && it !in STORAGE_KEYS }.toSortedMap().forEach { (k, v) -> append(k).append('=').append(v).append('\n') }
         }
-        val header = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
-        return (listOf(header) + archives.map { archiveEntry(shaderDir, it) }).joinToString("\n")
+        return (listOf(sha256(text)) + archives.map { archiveEntry(shaderDir, it) } + PASSES).joinToString("\n")
     }
 
     private fun archiveEntry(shaderDir: File, archive: File): String = "${archive.relativeTo(shaderDir).path}:${archive.length()}"
@@ -274,7 +420,11 @@ object ShaderPrecompManager {
         val done = stored.lines()
         if (done.first() != stamp.lines().first()) return archives
         val entries = done.drop(1).toHashSet()
-        return archives.filter { archiveEntry(shaderDir, it) !in entries }
+        val inputs = archives.filter { archiveKind(it) != ArchiveKind.HASHES }
+        val passes = replayPasses(inputs)
+        if (PASSES !in entries && passes != listOf(inputs)) return archives
+        val added = archives.filter { archiveEntry(shaderDir, it) !in entries }
+        return if (onlyRepeats(added, stamp, shaderDir, passes)) emptyList() else added
     }
 
     internal fun readStamp(shaderDir: File, name: String = STAMP_FILE): String {
@@ -295,6 +445,7 @@ object ShaderPrecompManager {
 
     internal fun fallbackEnv(recorded: List<File>): Map<String, String> =
         recorded.filter { Files.isRegularFile(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
+            .filterNot { file -> runCatching { OWN_ONLY in file.readLines() }.getOrDefault(true) }
             .sortedByDescending { it.lastModified() }
             .map { readEnv(it) }.firstOrNull { usesSingleFileCache(it) }.orEmpty()
 
@@ -318,7 +469,8 @@ object ShaderPrecompManager {
             .distinctBy { runCatching { it.canonicalPath }.getOrDefault(it.path) }
 
     private fun recordedEnvs(roots: List<File>): List<File> =
-        realDirs(roots).flatMap { root -> realDirs(root.listFiles()?.toList().orEmpty()) }.map { File(it, ENV_FILE) }
+        realDirs(roots).flatMap { root -> realDirs(root.listFiles()?.toList().orEmpty()) }
+            .flatMap { listOf(File(it, ENV_FILE), File(it, OWN_ENV_FILE)) }
 
     internal fun shaderKey(appId: Int, gameId: Long): String =
         if (gameId and SHORTCUT_FLAG != 0L && gameId ushr 32 != 0L) (gameId ushr 32).toString() else Integer.toUnsignedString(appId)
@@ -336,7 +488,7 @@ object ShaderPrecompManager {
         val ready = found.mapNotNull { (game, dir) ->
             val archives = findArchives(dir)
             if (archives.isEmpty()) return@mapNotNull null
-            val env = readEnv(File(dir, ENV_FILE)).ifEmpty { fallback }
+            val env = readEnv(File(dir, OWN_ENV_FILE)).ifEmpty { readEnv(File(dir, ENV_FILE)).ifEmpty { fallback } }
             if (!usesSingleFileCache(env)) {
                 val reason = if (env.isEmpty()) "no recorded launch settings" else "recorded launch does not use Mesa's single-file cache"
                 Log.i(TAG, "${game.name}: $reason; skipped")
@@ -542,31 +694,49 @@ object ShaderPrecompManager {
                 post { it.copy(running = game.name, runningKey = game.key, done = index, total = todo.size, pipelinesDone = 0, pipelinesTotal = 0, failed = null) }
                 val binds = ArrayList<String>()
                 val shaderDir = guestPath(context, rootfs, game.shaderDir, "/mnt/dd-shader-cache/${game.key}", binds)
-                val archives = game.pending.map { "$shaderDir/${it.relativeTo(game.shaderDir).path}" }
+                val passes = replayPasses(game.pending)
                 val cache = File(game.shaderDir, CACHE_DIR).apply { mkdirs() }
+                adoptReplayed(cache, passes, game.pending)
                 val otherBytes = knownBytes - dirBytes(cache)
+                val attempted = attempted(game.stamp, game.archives)
                 var last = ""
-                val rc = try {
-                    GuestCommand.run(
-                        context = context,
-                        argv = replayCommand(replayEnv(game.env, shaderDir, driver), archives, threads(auto = auto), backgroundCpus(), "$shaderDir/$CACHE_DIR/$REPLAYED_FILE"),
-                        logName = "shader-precomp-${game.key}",
-                        extraBinds = binds.takeIf { it.isNotEmpty() },
-                        cancelled = cancelled,
-                    ) { line ->
-                        if (line.isNotBlank()) last = line.trim()
-                        pipelineCount(line)?.let { (done, total) ->
-                            val bytes = otherBytes + dirBytes(cache)
-                            post { it.copy(pipelinesDone = done, pipelinesTotal = total, cacheBytes = bytes) }
+                val results = ArrayList<Int>()
+                val expected = if (passes.size > 1) passes.map { pipelineTotal(it) } else listOf(0)
+                var finished = 0
+                for ((number, pass) in passes.withIndex()) {
+                    if (cancelled.get()) break
+                    val archives = pass.map { "$shaderDir/${it.relativeTo(game.shaderDir).path}" }
+                    val later = expected.drop(number + 1).sum()
+                    var passTotal = expected[number]
+                    results += try {
+                        GuestCommand.run(
+                            context = context,
+                            argv = replayCommand(replayEnv(game.env, shaderDir, driver), archives, threads(auto = auto), backgroundCpus(), "$shaderDir/$CACHE_DIR/${replayedFile(pass)}"),
+                            logName = "shader-precomp-${game.key}",
+                            appendLog = number > 0,
+                            extraBinds = binds.takeIf { it.isNotEmpty() },
+                            cancelled = cancelled,
+                        ) { line ->
+                            if (line.isNotBlank()) last = line.trim()
+                            pipelineCount(line)?.let { (done, total) ->
+                                passTotal = total
+                                val bytes = otherBytes + dirBytes(cache)
+                                post(passProgress(finished, done, total, later, bytes))
+                            }
                         }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "${game.name}: replay could not start", e)
+                        -1
                     }
-                } catch (e: Exception) {
-                    Log.w(TAG, "${game.name}: replay could not start", e)
-                    -1
+                    finished += passTotal
                 }
                 knownBytes = otherBytes + dirBytes(cache)
                 if (cancelled.get()) break
-                if (replayDone(rc, readStamp(game.shaderDir, PARTIAL_FILE), game.stamp)) writeStamp(game.shaderDir, game.stamp) else if (replayFailed(rc)) {
+                val rc = passesResult(results)
+                if (replayDone(rc, readStamp(game.shaderDir, PARTIAL_FILE), game.stamp)) {
+                    writeStamp(game.shaderDir, attempted, ATTEMPTED_FILE)
+                    writeStamp(game.shaderDir, game.stamp)
+                } else if (replayFailed(rc)) {
                     failures.add(game.name)
                     Log.w(TAG, "${game.name}: replay exited $rc: $last")
                 } else {
@@ -594,7 +764,7 @@ object ShaderPrecompManager {
             try {
                 runCatching { scan(app, games) }.getOrNull()?.ready?.forEach {
                     ExperimentalProtons.deleteTree(File(it.shaderDir, CACHE_DIR))
-                    runCatching { listOf(STAMP_FILE, PARTIAL_FILE).forEach { name -> Files.deleteIfExists(File(it.shaderDir, name).toPath()) } }
+                    runCatching { listOf(STAMP_FILE, PARTIAL_FILE, ATTEMPTED_FILE).forEach { name -> Files.deleteIfExists(File(it.shaderDir, name).toPath()) } }
                         .onFailure { e -> Log.w(TAG, "${it.name}: preparation record not removed", e) }
                 }
             } finally {

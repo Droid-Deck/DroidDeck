@@ -159,6 +159,23 @@ class JoyConPadTest {
         assertNull(RecordingWriter.pads[1])
     }
 
+    @Test fun thePlayerOnePadVanishesWithItsControllerWhenTheBuiltInPadIsOff() {
+        RecordingWriter.releases = 0
+        bridge.setBuiltinPad(false)
+        val first = controller(0x045e, 0x0b13)
+        tap(first, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH)
+        bridge.onDeviceRemoved(first.id)
+        assertEquals(1, RecordingWriter.releases)
+    }
+
+    @Test fun thePlayerOnePadStaysWhenTheBuiltInPadIsOn() {
+        RecordingWriter.releases = 0
+        val first = controller(0x045e, 0x0b13)
+        tap(first, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH)
+        bridge.onDeviceRemoved(first.id)
+        assertEquals(0, RecordingWriter.releases)
+    }
+
     @Test fun aSecondPlayerCanBeAJoyConPair() {
         val xbox = InputDeviceBuilder.newBuilder().setId(90).setName("pad").setDescriptor("pad-90").setExternal(true)
             .setVendorId(0x045e).setProductId(0x0b13).setSources(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK)
@@ -244,6 +261,49 @@ class JoyConPadTest {
         assertEquals(1f, pad(0).rightTrigger)
     }
 
+    @Test fun switchProRemapsOnlyTheSelectedPhysicalPadInSlotZero() {
+        val odin = controller(0x2020, 0x0111)
+        val other = controller(0x045e, 0x0b13)
+        bridge.setSwitchProInputDevice(PhysicalInputKey.identity(odin))
+        assertTrue(bridge.usesSwitchProButtons(odin))
+        assertTrue(press(odin, KeyEvent.KEYCODE_BUTTON_A, 304))
+        assertTrue(pad(0).isDown(PadState.B))
+        assertFalse(pad(0).isDown(PadState.A))
+        bridge.applyTouch { it.press(PadState.A, true) }
+        assertTrue(pad(0).isDown(PadState.A))
+        assertTrue(press(other, KeyEvent.KEYCODE_BUTTON_X, 307))
+        assertTrue(pad(1).isDown(PadState.X))
+        bridge.setSwitchProInputDevice(PhysicalInputKey.identity(other))
+        assertTrue(bridge.onKeyEvent(key(odin, KeyEvent.KEYCODE_BUTTON_A, 304, KeyEvent.ACTION_UP)))
+        assertFalse(pad(0).isDown(PadState.B))
+        assertTrue(pad(0).isDown(PadState.A))
+        bridge.onDeviceRemoved(odin.id)
+        assertFalse(bridge.usesSwitchProButtons(other))
+        assertTrue(press(other, KeyEvent.KEYCODE_BUTTON_Y, 308))
+        assertTrue(pad(1).isDown(PadState.Y))
+    }
+
+    @Test fun switchProCaptureFollowsTheHeldLayoutUntilTheLastFaceButtonIsReleased() {
+        val odin = controller(0x2020, 0x0111)
+        val device = PhysicalInputKey.identity(odin)
+        bridge.setSwitchProInputDevice(device)
+        assertTrue(press(odin, KeyEvent.KEYCODE_BUTTON_X, 307))
+        bridge.setSwitchProInputDevice("")
+        assertTrue(bridge.usesSwitchProButtons(odin))
+        assertTrue(press(odin, KeyEvent.KEYCODE_BUTTON_A, 304))
+        assertTrue(pad(0).isDown(PadState.B))
+        assertTrue(bridge.onKeyEvent(key(odin, KeyEvent.KEYCODE_BUTTON_X, 307, KeyEvent.ACTION_UP)))
+        assertTrue(bridge.usesSwitchProButtons(odin))
+        assertTrue(bridge.onKeyEvent(key(odin, KeyEvent.KEYCODE_BUTTON_A, 304, KeyEvent.ACTION_UP)))
+        assertFalse(bridge.usesSwitchProButtons(odin))
+
+        assertTrue(press(odin, KeyEvent.KEYCODE_BUTTON_X, 307))
+        bridge.setSwitchProInputDevice(device)
+        assertFalse(bridge.usesSwitchProButtons(odin))
+        assertTrue(bridge.onKeyEvent(key(odin, KeyEvent.KEYCODE_BUTTON_X, 307, KeyEvent.ACTION_UP)))
+        assertTrue(bridge.usesSwitchProButtons(odin))
+    }
+
     @Test fun joyConsHeldForVrAreLeftAlone() {
         bridge.setExcluded { it == left.id }
         assertFalse(bridge.onKeyEvent(key(left, KeyEvent.KEYCODE_BUTTON_L1, BTN_TL)))
@@ -257,6 +317,131 @@ class JoyConPadTest {
         bridge.syncConnectedControllers()
         assertEquals(left.id, PadBridge.joyConForSlot(0, JoyCon.LEFT))
         assertEquals(right.id, PadBridge.joyConForSlot(0, JoyCon.RIGHT))
+    }
+
+    @Test fun aNewControllerBecomesAPlayerOnlyOnceNoOtherReplacedIt() {
+        val main = shadowOf(android.os.Looper.getMainLooper())
+        bridge.controllerAdded()
+        main.idleFor(java.time.Duration.ofMillis(PadBridge.CONTROLLER_SETTLE_MS - 1))
+        assertEquals(PadBridge.NO_CONTROLLER, PadBridge.joyConForSlot(0, JoyCon.LEFT))
+        bridge.controllerAdded()
+        main.idleFor(java.time.Duration.ofMillis(PadBridge.CONTROLLER_SETTLE_MS - 1))
+        assertEquals(PadBridge.NO_CONTROLLER, PadBridge.joyConForSlot(0, JoyCon.LEFT))
+        main.idleFor(java.time.Duration.ofMillis(1))
+        assertEquals(left.id, PadBridge.joyConForSlot(0, JoyCon.LEFT))
+    }
+
+    @Test fun aPressOnANewControllerDoesNotWait() {
+        bridge.controllerAdded()
+        assertTrue(press(right, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH))
+        assertEquals(right.id, PadBridge.controllerForSlot(0))
+    }
+
+    @Test fun aButtonHeldWhileJoyConsSettleStaysDown() {
+        bridge.controllerAdded()
+        assertTrue(press(right, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH))
+        settle()
+        assertEquals(left.id, PadBridge.joyConForSlot(0, JoyCon.LEFT))
+        assertEquals(right.id, PadBridge.joyConForSlot(0, JoyCon.RIGHT))
+        assertTrue(pad(0).isDown(PadState.A))
+    }
+
+    @Test fun aLoneJoyConKeepsItsHeldButtonWhenAPartnerSettles() {
+        tap(left, KeyEvent.KEYCODE_BUTTON_L1, BTN_TL)
+        bridge.controllerAdded()
+        assertTrue(bridge.onMotionEvent(motion(left, MotionEvent.AXIS_X to 0.75f)))
+        assertTrue(press(left, KeyEvent.KEYCODE_UNKNOWN, 0x220))
+        settle()
+        assertEquals(right.id, PadBridge.joyConForSlot(0, JoyCon.RIGHT))
+        assertTrue(pad(0).up)
+        assertEquals(0.75f, pad(0).leftX)
+    }
+
+    @Test fun noControllerBecomesAPlayerWhilePaused() {
+        bridge.controllerAdded()
+        bridge.pauseDiscovery()
+        settle()
+        assertEquals(PadBridge.NO_CONTROLLER, PadBridge.joyConForSlot(0, JoyCon.LEFT))
+        assertTrue(bridge.resumeDiscovery())
+        assertNull(RecordingWriter.pads[0])
+        settle()
+        assertEquals(left.id, PadBridge.joyConForSlot(0, JoyCon.LEFT))
+        assertFalse(bridge.resumeDiscovery())
+    }
+
+    @Test fun aSettlingJoyConPairSharesTheLastPlayerSlot() {
+        repeat(3) { tap(controller(0x045e, 0x0b13), KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH) }
+        bridge.controllerAdded()
+        assertTrue(press(right, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH))
+        assertEquals(left.id, PadBridge.joyConForSlot(3, JoyCon.LEFT))
+        assertEquals(right.id, PadBridge.joyConForSlot(3, JoyCon.RIGHT))
+        settle()
+        assertTrue(pad(3).isDown(PadState.A))
+    }
+
+    @Test fun aSettlingJoyConPairDoesNotTakeTheLastSlotFromAnEarlierController() {
+        repeat(3) { tap(controller(0x045e, 0x0b13), KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH) }
+        bridge.setExcluded { it == left.id || it == right.id }
+        val first = controller(0x045e, 0x0b13)
+        joyCon(LEFT_PRODUCT, MotionEvent.AXIS_X, MotionEvent.AXIS_Y)
+        val laterRight = joyCon(RIGHT_PRODUCT, MotionEvent.AXIS_RX, MotionEvent.AXIS_RY)
+        bridge.controllerAdded()
+        assertFalse(press(laterRight, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH))
+        settle()
+        assertTrue(press(first, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH))
+        assertEquals(first.id, PadBridge.controllerForSlot(3))
+        assertFalse(press(laterRight, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH))
+    }
+
+    @Test fun aSettlingJoyConPairLeavesTheOtherFreeSlotToTheNextController() {
+        repeat(2) { tap(controller(0x045e, 0x0b13), KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH) }
+        val next = controller(0x045e, 0x0b13)
+        val last = controller(0x045e, 0x0b13)
+        bridge.controllerAdded()
+        assertFalse(press(last, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH))
+        assertTrue(press(next, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH))
+        settle()
+        assertEquals(left.id, PadBridge.joyConForSlot(3, JoyCon.LEFT))
+        assertEquals(right.id, PadBridge.joyConForSlot(3, JoyCon.RIGHT))
+        assertTrue(pad(2).isDown(PadState.A))
+    }
+
+    @Test fun inputFromACompletePairDoesNotSeatAThirdJoyConEarly() {
+        pair()
+        joyCon(LEFT_PRODUCT, MotionEvent.AXIS_X, MotionEvent.AXIS_Y)
+        bridge.controllerAdded()
+        assertTrue(press(right, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH))
+        assertNull(RecordingWriter.pads[1])
+        settle()
+        assertNotNull(RecordingWriter.pads[1])
+        assertTrue(pad(0).isDown(PadState.A))
+    }
+
+    private fun settle() =
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(PadBridge.CONTROLLER_SETTLE_MS))
+
+    @Test fun reinjectedMotionMovingToTheOtherJoyConReleasesOnlyTheFirstStick() {
+        pair()
+        tap(left, KeyEvent.KEYCODE_UNKNOWN, 0x220)
+        assertTrue(bridge.onMotionEvent(reinjected(MotionEvent.AXIS_X to 0.75f)))
+        assertEquals(0.75f, pad(0).leftX)
+        tap(right, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH)
+        assertTrue(bridge.onMotionEvent(reinjected(MotionEvent.AXIS_RX to -0.6f)))
+        assertEquals(0f, pad(0).leftX)
+        assertEquals(-0.6f, pad(0).rightX)
+    }
+
+    @Test fun releasingAReinjectedJoyConKeepsItsPartnersOwnMotion() {
+        pair()
+        assertTrue(bridge.onMotionEvent(motion(left, MotionEvent.AXIS_X to 0.6f)))
+        tap(right, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH)
+        assertTrue(bridge.onMotionEvent(reinjected(MotionEvent.AXIS_RX to -0.5f)))
+        assertEquals(-0.5f, pad(0).rightX)
+        val other = controller(0x045e, 0x0b13, MotionEvent.AXIS_X, MotionEvent.AXIS_Y)
+        tap(other, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH)
+        assertTrue(bridge.onMotionEvent(reinjected(MotionEvent.AXIS_X to 0f)))
+        assertEquals(0.6f, pad(0).leftX)
+        assertEquals(0f, pad(0).rightX)
     }
 
     private fun pair() {
@@ -295,6 +480,12 @@ class JoyConPadTest {
         val coords = MotionEvent.PointerCoords().apply { for ((axis, value) in values) setAxisValue(axis, value) }
         return MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_MOVE, 1, arrayOf(MotionEvent.PointerProperties().apply { id = 0 }),
             arrayOf(coords), 0, 0, 1f, 1f, device.id, 0, InputDevice.SOURCE_JOYSTICK, 0)
+    }
+
+    private fun reinjected(vararg values: Pair<Int, Float>): MotionEvent {
+        val coords = MotionEvent.PointerCoords().apply { for ((axis, value) in values) setAxisValue(axis, value) }
+        return MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_MOVE, 1, arrayOf(MotionEvent.PointerProperties().apply { id = 0 }),
+            arrayOf(coords), 0, 0, 1f, 1f, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, InputDevice.SOURCE_JOYSTICK, 0)
     }
 
     private var nextId = 60
@@ -337,6 +528,7 @@ class JoyConPadTest {
         @Implementation fun open(): Boolean = true
         @Implementation fun close() = Unit
         @Implementation fun destroy() = Unit
+        @Implementation fun release() { releases++ }
         @Implementation fun writePad(state: PadState) {
             pads[slot] = PadState().apply { copyFrom(state) }
             padWrites++
@@ -345,6 +537,7 @@ class JoyConPadTest {
         companion object {
             val pads = HashMap<Int, PadState>()
             var padWrites = 0
+            var releases = 0
             var deckWrites = 0
             var grips = 0
             var deckPads = ShortArray(4)

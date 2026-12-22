@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 use super::casc::Writer;
 use super::tact::{self, hex, key_from_hex, Config, DownloadManifest, InstallManifest, Key};
 use crate::md5_small::md5;
-use crate::amazon::install::{Events, Stop};
+use crate::amazon::install::{cancel_requested, Events, Stop};
 use crate::fetch_core::{run_fetch, FetchItem, FetchOptions, FetchSink, SinkError};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
@@ -147,12 +147,6 @@ async fn request(http: &reqwest::Client, url: &str, limit: u64) -> Result<Vec<u8
         body.extend_from_slice(&piece);
     }
     Ok(body)
-}
-
-async fn cancel_requested(cancel: &AtomicBool) {
-    while !cancel.load(Ordering::SeqCst) {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
 }
 
 /// GETs the first of `urls` that answers, trying each a few times.
