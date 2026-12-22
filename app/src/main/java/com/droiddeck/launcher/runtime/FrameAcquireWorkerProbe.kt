@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
+import com.droiddeck.launcher.session.NoSteamLaunch
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import java.io.File
 import java.io.InputStream
@@ -27,7 +28,7 @@ internal object FrameAcquireWorkerProbe {
 
     internal data class Ticket(
         val owner: Int, val root: File, val configuredRoot: File, val binary: File,
-        val expected: ByteArray, val expires: Long, val steamGameUrl: String?,
+        val expected: ByteArray, val expires: Long, val command: List<String>,
     )
     internal data class Qualified(val ticket: Ticket, val dev: Long, val ino: Long, val mtime: Long, val ctime: Long)
     private var intent: Ticket? = null
@@ -80,23 +81,47 @@ internal object FrameAcquireWorkerProbe {
         if (url == null) !frontendGame else frontendGame && url.startsWith(STEAM_RUN_PREFIX) &&
             com.droiddeck.launcher.frontend.GameLaunchLink.validId(url.removePrefix(STEAM_RUN_PREFIX))
 
-    internal fun prepare(context: Context, steamGameUrl: String?, frontendGame: Boolean): Ticket? {
-        if (!permittedLaunch(steamGameUrl, frontendGame) ||
-            !available(context) || !WaylandCompositor.frameWorkerProbeEnabled()) return null
+    internal fun directProtonCommand(gameId: String?, program: String?, args: List<String>): List<String>? {
+        if (program != NoSteamLaunch.PROTON_RUN ||
+            gameId?.toUIntOrNull()?.let { it != 0U && it.toString() == gameId } != true ||
+            args.getOrNull(0) != "--app" || args.getOrNull(1) != gameId) return null
+        if (args.size != 2) {
+            if ((args.size != 6 && args.size != 8) || args[2] != "--dir" || !args[3].startsWith('/') ||
+                (args.size == 8 && args[4] != "--options") || args[args.lastIndex - 1] != "--" ||
+                !args.last().startsWith('/') || !args.last().endsWith(".exe", ignoreCase = true)) return null
+        }
+        return listOf("run", NoSteamLaunch.PROTON_RUN) + args
+    }
+
+    private fun prepare(context: Context, command: List<String>): Ticket? {
+        if (!available(context) || !WaylandCompositor.frameWorkerProbeEnabled()) return null
         return runCatching {
             val configuredRoot = LinuxRuntime.rootDir(context).absoluteFile
             val root = configuredRoot.canonicalFile
             val file = File(root.path + PATH)
             require(file.canonicalFile == file && Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS))
             val script = File(root.path + SESSION_SCRIPT)
-            require(exactSteamScript(SESSION_SCRIPT, root, configuredRoot))
+            require(exactSessionScript(SESSION_SCRIPT, root, configuredRoot))
             val stagedScript = script.inputStream().use { digest(it, 1024L * 1024L) }
             val signedScript = context.assets.open("linuxfs" + SESSION_SCRIPT).use { digest(it, 1024L * 1024L) }
             require(MessageDigest.isEqual(stagedScript, signedScript))
+            if (command.first() == "run") {
+                val launcher = File(root.path + NoSteamLaunch.PROTON_RUN)
+                require(launcher.canonicalFile == launcher && Files.isRegularFile(launcher.toPath(), NOFOLLOW_LINKS))
+                val staged = launcher.inputStream().use { digest(it, 1024L * 1024L) }
+                val signed = context.assets.open("linuxfs" + NoSteamLaunch.PROTON_RUN).use { digest(it, 1024L * 1024L) }
+                require(MessageDigest.isEqual(staged, signed))
+            }
             val expected = context.assets.open("linuxfs" + PATH).use { digest(it, MAX_BINARY_BYTES) }
-            Ticket(0, root, configuredRoot, file, expected, SystemClock.elapsedRealtime() + TTL_MS, steamGameUrl)
+            Ticket(0, root, configuredRoot, file, expected, SystemClock.elapsedRealtime() + TTL_MS, command)
         }.getOrNull()
     }
+
+    internal fun prepare(context: Context, steamGameUrl: String?, frontendGame: Boolean): Ticket? =
+        if (permittedLaunch(steamGameUrl, frontendGame)) prepare(context, listOf("steam") + listOfNotNull(steamGameUrl)) else null
+
+    internal fun prepareDirect(context: Context, gameId: String?, program: String?, args: List<String>): Ticket? =
+        directProtonCommand(gameId, program, args)?.let { prepare(context, it) }
 
     @Synchronized fun arm(owner: Int, prepared: Ticket): Boolean {
         if (owner <= 0 || SystemClock.elapsedRealtime() >= prepared.expires) return false
@@ -107,7 +132,7 @@ internal object FrameAcquireWorkerProbe {
     }
 
     /** Native shebang handling can give Bash the staged host filename as its $0. */
-    internal fun exactSteamScript(token: String, root: File, configuredRoot: File): Boolean {
+    internal fun exactSessionScript(token: String, root: File, configuredRoot: File): Boolean {
         if (token != SESSION_SCRIPT && token != root.path + SESSION_SCRIPT &&
             token != configuredRoot.path + SESSION_SCRIPT) return false
         return runCatching {
@@ -124,14 +149,12 @@ internal object FrameAcquireWorkerProbe {
     }
 
     internal fun exactGamescopeArgs(
-        argv: List<String>, steamGameUrl: String? = null, script: (String) -> Boolean,
+        argv: List<String>, command: List<String> = listOf("steam"), script: (String) -> Boolean,
     ): Boolean {
         if (argv.firstOrNull() !in listOf("gamescope", PATH)) return false
         val delimiter = argv.indexOf("--")
-        val tailSize = if (steamGameUrl == null) 3 else 4
-        if (delimiter < 4 || argv.size != delimiter + tailSize || argv[delimiter + 2] != "steam" ||
-            !script(argv[delimiter + 1]) ||
-            (steamGameUrl != null && (!permittedLaunch(steamGameUrl, true) || argv.last() != steamGameUrl))) return false
+        if (delimiter < 4 || argv.size != delimiter + 2 + command.size ||
+            !script(argv[delimiter + 1]) || argv.subList(delimiter + 2, argv.size) != command) return false
         val opts = argv.subList(1, delimiter)
         if (opts.take(4) != listOf("--backend", "wayland", "--expose-wayland", "-f")) return false
         val dimensions = setOf("-W", "-H", "-w", "-h")
@@ -166,7 +189,7 @@ internal object FrameAcquireWorkerProbe {
             SystemClock.elapsedRealtime() >= t.expires -> Reason.MATCH_EXPIRED
             file != PATH -> Reason.MATCH_PATH
             runCatching { root.canonicalFile }.getOrNull() != t.root -> Reason.MATCH_ROOT
-            !exactGamescopeArgs(argv, t.steamGameUrl) { exactSteamScript(it, t.root, t.configuredRoot) } -> Reason.MATCH_ARGV
+            !exactGamescopeArgs(argv, t.command) { exactSessionScript(it, t.root, t.configuredRoot) } -> Reason.MATCH_ARGV
             else -> null
         }
         if (rejection != null) {
