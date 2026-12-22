@@ -276,6 +276,10 @@ stop|stop-quest|stop-android-xr|stop-before|stop-if-started)
     fi
     if [ "$1" = stop-android-xr ] || [ "$1" = stop-quest ]; then
         [ -n "${2:-}" ] || exit 0
+        if [ "$1" = stop-android-xr ]; then
+            # Independent guest workers can reach Stop before an already accepted Start.
+            printf '\n%s\n' "$2" >> "$state/android-xr-cancelled" || exit 1
+        fi
         if [ "$(cat "$state/active" 2>/dev/null)" != "$2" ]; then
             [ "$(cat "$state/restore-owner" 2>/dev/null)" = "$2" ] || exit 0
             if [ -f "$state/active" ] || alive "$runtime_processes"; then exit 75; fi
@@ -313,6 +317,10 @@ start|start-quest|start-android-xr)
     exec 9>"$state/start.lock"
     if [ "$1" = start-android-xr ] || [ "$1" = start-quest ]; then
         flock -w 20 -E 76 9 || exit $?
+        if [ "$1" = start-android-xr ] && [ -e "$state/android-xr-cancelled" ]; then
+            grep -Fxq -- "$owner" "$state/android-xr-cancelled" && exit 75
+            [ "$?" -eq 1 ] || exit 1
+        fi
         # An existing server can still have the previous APK's clock readers mapped.
         if [ "$1" = start-android-xr ] && alive "$steamvr_processes"; then exit 75; fi
     elif [ "${2:-}" = --wait ]; then

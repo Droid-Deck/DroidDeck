@@ -145,6 +145,28 @@ class SteamVrHelperTest(unittest.TestCase):
         self.assertEqual('300', (state / 'started-ns').read_text().strip())
         self.assertEqual(0, self.timed_action('start', '300'))
 
+    def test_recovery_cancels_queued_android_xr_starts_by_owner(self):
+        state = self.runtime / 'droiddeck-steamvr'
+        for owner in ('one', 'two', 'two'):
+            self.assertEqual(0, self.xr('stop', owner).returncode)
+        for owner in ('two', 'one'):
+            self.assertEqual(75, self.timed_action('start-android-xr', owner, '300'))
+        self.assertFalse((state / 'active').exists())
+        self.assertFalse((state / 'started-ns').exists())
+        self.assertFalse((state / 'stopped-ns').exists())
+        self.assertEqual(0, self.timed_action('start-android-xr', 'one-more', '300'))
+        self.assertEqual(0, self.xr('stop', 'other').returncode)
+        self.assertEqual('one-more', (state / 'active').read_text().strip())
+        self.assertEqual(0, self.xr('stop', 'one-more').returncode)
+        self.assertEqual(75, self.timed_action('start-android-xr', 'other', '400'))
+        self.assertEqual(75, self.timed_action('start-android-xr', 'one-more', '400'))
+        self.assertEqual(0, self.timed_action('start', '400'))
+
+    def test_android_xr_stop_does_not_acknowledge_a_failed_cancellation(self):
+        (self.runtime / 'droiddeck-steamvr/android-xr-cancelled').mkdir(parents=True)
+        self.assertNotEqual(0, self.xr('stop', 'lost').returncode)
+        self.assertNotEqual(0, self.xr('start', 'lost').returncode)
+
     def test_android_xr_rejects_a_stale_start_after_an_owner_scoped_stop(self):
         state = self.runtime / 'droiddeck-steamvr'
         self.assertEqual(0, self.timed_action('start-android-xr', 'first', '300'))

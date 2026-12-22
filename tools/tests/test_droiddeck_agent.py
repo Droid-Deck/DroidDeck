@@ -424,6 +424,33 @@ class AgentTest(unittest.TestCase):
         self.assertFalse((state / "started-ns").exists())
         self.assertEqual("300", (state / "stopped-ns").read_text())
 
+    def test_completed_override_can_cancel_its_locked_worker(self):
+        for mode in ("unset DROIDDECK_VR_MENU_START_NS;", "setsid"):
+            self.vr_helper('state="$XDG_RUNTIME_DIR/droiddeck-steamvr"\n'
+                           'case "$1" in lifecycle) exit 2 ;; stop) touch "$state/cancel" ;; start)\n'
+                           + mode + ' sh -c \'exec 9>"$1/start.lock"; flock -n 9 || exit 1; touch "$1/ready"; '
+                           'for i in $(seq 1 200); do test ! -e "$1/cancel" || break; sleep 0.02; done; '
+                           'touch "$1/done"\' worker "$state" >/dev/null 2>&1 &\n;; esac\n')
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as runtime, patch.dict(
+                    os.environ, {"XDG_RUNTIME_DIR": runtime}):
+                state = Path(runtime) / "droiddeck-steamvr"
+                self.assertEqual(0, agent.main(["--steamvr-start", "200"]))
+                try:
+                    deadline = time.monotonic() + 3
+                    while not (state / "ready").exists() and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    self.assertTrue((state / "ready").exists())
+                    self.assertEqual(0, agent.main(["--steamvr-stop-before", "100"]))
+                    self.assertFalse((state / "cancel").exists())
+                    self.assertEqual(0, agent.main(["--steamvr-stop-before", "300"]))
+                    self.assertTrue((state / "cancel").exists())
+                finally:
+                    (state / "cancel").touch()
+                    deadline = time.monotonic() + 3
+                    while not (state / "done").exists() and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                self.assertTrue((state / "done").exists())
+
     def test_legacy_start_reacquire_shares_the_request_deadline(self):
         import fcntl
         runtime = self.dir / "runtime"

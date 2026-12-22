@@ -74,7 +74,7 @@ object QuestSteamVrLaunch {
         }
     }
 
-    // The guest runtime directory persists across device reboots. Only the ordering records use uptime.
+    // The guest directory persists across reboots. Uptime records and queued launches do not.
     internal fun prepareClock(dir: File, boot: Int?) {
         dir.mkdirs()
         val marker = File(dir, "clock-boot")
@@ -85,7 +85,11 @@ object QuestSteamVrLaunch {
             val file = File(dir, name)
             check(!file.exists() || file.delete()) { "Cannot reset $name" }
         }
-        if (boot != null) marker.writeText(boot.toString())
+        if (boot != null) {
+            val cancelled = File(dir, "android-xr-cancelled")
+            check(!cancelled.exists() || cancelled.delete()) { "Cannot reset Android XR cancellations" }
+            marker.writeText(boot.toString())
+        }
     }
 
     internal fun readClock(file: File): Long? = runCatching {
