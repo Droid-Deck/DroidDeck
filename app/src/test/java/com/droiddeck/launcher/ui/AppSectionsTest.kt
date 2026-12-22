@@ -64,4 +64,18 @@ class AppSectionsTest {
         assertNull(s.above(3, 4))
         assertNull(s.entryAt(3))
     }
+
+    @Test fun anEntryBelongsToTheFavoritesOrToTheRest() {
+        assertEquals(0..2, AppSections(3, 8).sectionOf(2))
+        assertEquals(3..7, AppSections(3, 8).sectionOf(3))
+        assertEquals(0..9, AppSections(0, 10).sectionOf(4))
+        assertEquals(0..5, AppSections(6, 6).sectionOf(5))
+    }
+
+    @Test fun arrangingASectionLeavesTheOtherEntriesInPlace() {
+        val all = listOf("a", "FAV1", "b", "FAV2", "c")
+        assertEquals(listOf("a", "FAV2", "b", "FAV1", "c"), arrangeSection(all, listOf("FAV2", "FAV1")))
+        assertEquals(listOf("c", "FAV1", "a", "FAV2", "b"), arrangeSection(all, listOf("c", "a", "b")))
+        assertEquals(listOf("b", "a"), arrangeSection(listOf("a", "b"), listOf("b", "a")))
+    }
 }
