@@ -189,13 +189,26 @@ class SteamOverlayLayer(unittest.TestCase):
         self.assertTrue(self.target.exists())
         for changes in ({"name": None}, {"type": None}, {"type": "DEVICE"}, {"api_version": None}, {"api_version": 1},
                         {"implementation_version": None}, {"description": None}, {"disable_environment": None},
-                        {"disable_environment": {}}, {"disable_environment": {"NAME": 1}}, {"component_layers": []}):
+                        {"disable_environment": {}}, {"disable_environment": {"NAME": 1}}, {"disable_environment": ["NAME"]},
+                        {"component_layers": []}, {"library_arch": "32"}, {"api_version": "1.1.3.207"},
+                        {"name": "N" * 256}, {"description": "D" * 256}):
             with self.subTest(changes=changes):
                 self.steam_file("own.json", self.library)
                 self.assertFalse(self.register())
                 self.steam_file("own.json", self.library, **changes)
                 self.assertTrue(self.register())
                 self.assertTrue(self.target.exists())
+
+    def test_a_manifest_the_loader_accepts_counts_as_steams_own_registration(self):
+        self.library.write_bytes(elf(64, 183))
+        for changes in ({}, {"library_arch": "64"}, {"library_arch": None}, {"library_arch": 32}, {"type": "INSTANCE"},
+                        {"api_version": "0.1.3.207"}, {"api_version": "1.3"}, {"name": "N" * 255},
+                        {"enable_environment": {"ENABLE_VK_LAYER_VALVE_steam_overlay_1": "1"}},
+                        {"enable_environment": {}}, {"functions": {}}, {"unknown": 1}):
+            with self.subTest(changes=changes):
+                self.steam_file("own.json", self.library, **changes)
+                self.assertFalse(self.register())
+                self.assertFalse(self.target.exists())
 
     def test_unreadable_layer_files_are_skipped(self):
         self.library.write_bytes(elf(64, 183))

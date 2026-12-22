@@ -2798,6 +2798,15 @@ def loader_accepts_layer(layer):
     fields = ("name", "type", "api_version", "implementation_version", "description", "library_path")
     if any(not isinstance(layer.get(field), str) for field in fields):
         return False
+    if any(len(layer[field].encode("utf-8", "surrogatepass")) >= 256 for field in ("name", "description")):
+        return False
+    version = [part for part in re.split(r'[."\n\r]', layer["api_version"]) if part]
+    variant = re.match(r"\s*[+-]?[0-9]+", version[0]) if len(version) > 3 else None
+    if variant and int(variant.group()) % 8:
+        return False
+    arch = layer.get("library_arch")
+    if isinstance(arch, str) and arch.startswith("32"):
+        return False
     disable = layer.get("disable_environment")
     return (layer["type"] in ("GLOBAL", "INSTANCE") and "component_layers" not in layer and
             isinstance(disable, dict) and isinstance(next(iter(disable.values()), None), str))
