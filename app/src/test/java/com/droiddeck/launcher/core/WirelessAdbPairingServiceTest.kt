@@ -5,11 +5,14 @@ import android.content.Intent
 import android.net.nsd.NsdServiceInfo
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -73,6 +76,18 @@ class WirelessAdbPairingServiceTest {
 
         resolver.enqueue(service("fresh"))
         assertEquals(listOf("stale", "throwing", "fresh", "fresh"), started)
+    }
+
+    @Test
+    fun pairAgainPreservesExistingProcessLimitSetting() {
+        val app = RuntimeEnvironment.getApplication()
+        WirelessAdbPairingService.start(app, enableLimit = null)
+        val repairIntent = shadowOf(app).nextStartedService
+        assertFalse(repairIntent.getBooleanExtra(WirelessAdbPairingService.EXTRA_APPLY_LIMIT, true))
+
+        WirelessAdbPairingService.start(app, enableLimit = false)
+        val applyIntent = shadowOf(app).nextStartedService
+        assertTrue(applyIntent.getBooleanExtra(WirelessAdbPairingService.EXTRA_APPLY_LIMIT, false))
     }
 
     private fun service(name: String) = NsdServiceInfo().apply { serviceName = name }

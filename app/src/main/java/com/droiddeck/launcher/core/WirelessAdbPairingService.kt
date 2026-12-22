@@ -48,6 +48,7 @@ class WirelessAdbPairingService : Service() {
     private var keypadToken = UUID.randomUUID().toString()
     @Volatile private var working = false
     @Volatile private var limitEnabled = false
+    @Volatile private var applyLimit = true
     @Volatile private var session = 0
     private val timeout = Runnable {
         Log.w(TAG, "Pairing timed out in ${current.value.javaClass.simpleName}")
@@ -82,18 +83,22 @@ class WirelessAdbPairingService : Service() {
                 }
             }
             ACTION_CANCEL -> finish(Stage.Idle)
-            null -> begin(intent?.getBooleanExtra(EXTRA_ENABLE_LIMIT, false) == true)
+            null -> begin(
+                enableLimit = intent?.getBooleanExtra(EXTRA_ENABLE_LIMIT, false) == true,
+                shouldApplyLimit = intent?.getBooleanExtra(EXTRA_APPLY_LIMIT, true) != false,
+            )
             else -> if (discovery == null && !working) stopSelf(startId)
         }
         return START_NOT_STICKY
     }
 
-    private fun begin(enableLimit: Boolean) {
+    private fun begin(enableLimit: Boolean, shouldApplyLimit: Boolean) {
         if (working) return
         activeInstance = this
         session++
         resetKeypad()
         limitEnabled = enableLimit
+        applyLimit = shouldApplyLimit
         pairingServiceName = null
         pairingHost = null
         pairingPort = null
@@ -218,6 +223,7 @@ class WirelessAdbPairingService : Service() {
         resetKeypad()
         val owner = session
         val enable = limitEnabled
+        val shouldApplyLimit = applyLimit
         show(Stage.Working(getString(R.string.adbpair_pairing)))
         Thread({
             val paired = runCatching { kotlinx.coroutines.runBlocking { WirelessAdbFix.pair(this@WirelessAdbPairingService, WirelessAdbFix.LOOPBACK, port, code) } }
@@ -238,8 +244,12 @@ class WirelessAdbPairingService : Service() {
             val result = runCatching {
                 val connectPort = WirelessAdbFix.localConnectPort(this)
                     ?: error(getString(R.string.adbpair_port_not_found))
-                main.post { if (owner == session) show(Stage.Working(getString(R.string.adbpair_applying))) }
-                WirelessAdbFix.setChildProcessLimit(this, WirelessAdbFix.LOOPBACK, connectPort, enable)
+                if (shouldApplyLimit) {
+                    main.post { if (owner == session) show(Stage.Working(getString(R.string.adbpair_applying))) }
+                    WirelessAdbFix.setChildProcessLimit(this, WirelessAdbFix.LOOPBACK, connectPort, enable)
+                } else {
+                    WirelessAdbFix.verifyConnection(this, WirelessAdbFix.LOOPBACK, connectPort)
+                }
             }
             main.post {
                 working = false
@@ -449,6 +459,7 @@ class WirelessAdbPairingService : Service() {
         private const val KEY_REPLY = "pairing_code"
         private const val ACTION_CANCEL = "com.droiddeck.launcher.action.WIRELESS_ADB_CANCEL"
         private const val EXTRA_ENABLE_LIMIT = "enable_limit"
+        internal const val EXTRA_APPLY_LIMIT = "apply_limit"
         private const val TIMEOUT_MS = 5 * 60_000L
 
         @Volatile private var activeInstance: WirelessAdbPairingService? = null
@@ -457,11 +468,13 @@ class WirelessAdbPairingService : Service() {
 
         private fun publish(stage: Stage) { current.value = stage }
 
-        fun start(context: Context, enableLimit: Boolean = false) {
+        fun start(context: Context, enableLimit: Boolean? = false) {
             activeInstance = null
             context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
             publish(Stage.Waiting)
-            val intent = Intent(context, WirelessAdbPairingService::class.java).putExtra(EXTRA_ENABLE_LIMIT, enableLimit)
+            val intent = Intent(context, WirelessAdbPairingService::class.java)
+                .putExtra(EXTRA_APPLY_LIMIT, enableLimit != null)
+                .putExtra(EXTRA_ENABLE_LIMIT, enableLimit == true)
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
         }
 

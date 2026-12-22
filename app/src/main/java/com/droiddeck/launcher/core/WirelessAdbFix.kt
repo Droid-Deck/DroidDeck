@@ -416,6 +416,15 @@ object WirelessAdbFix {
         saveConnection(context, host, port)
     }
 
+    fun verifyConnection(context: Context, host: String, port: Int) {
+        loadOrCreateIdentity(context.applicationContext)
+        Kadb.create(host, port).use { adb ->
+            val result = adb.shell("true")
+            check(result.exitCode == 0) { result.allOutput.ifBlank { context.getString(R.string.adbfix_command_failed, result.exitCode) } }
+        }
+        saveConnection(context, host, port)
+    }
+
     fun setUsingSavedPairing(context: Context, enabled: Boolean) {
         withSavedPairing(context) { appContext, host, port -> setChildProcessLimit(appContext, host, port, enabled) }
     }
