@@ -235,6 +235,10 @@ object AgentPrefs {
             if (e is AgentException) throw e
             throw AgentException("INVALID_PREF", "The value is not a $type")
         }
+        val stored = previous?.let(::typeName)
+        if (type != "remove" && stored != null && stored != type) {
+            throw AgentException("INVALID_PREF", "$file/$key is stored as $stored; set it with type $stored, or remove it first")
+        }
         if (!editor.commit()) throw AgentException("PREF_WRITE_FAILED", "Could not write $file/$key")
         return JSONObject().put("file", file).put("key", key).put("type", type)
             .put("previous", previous ?: JSONObject.NULL).put("value", prefs.all[key] ?: JSONObject.NULL)
