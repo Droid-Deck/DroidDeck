@@ -235,6 +235,23 @@ class FrontEndIntentSupersedeTest {
         waitFor { Thread.getAllStackTraces().keys.none { it.name == "user-apps-asked" } }
     }
 
+    @Test
+    fun aLaunchThatWentAheadIsNotRestoredFromAnEarlierState() = withMigratableApp("once") { key ->
+        open(activity, key)
+        waitFor { UserAppsState.migrationAsk != null }
+        val state = Bundle()
+        ReflectionHelpers.callInstanceMethod<Void>(activity, "saveLauncherState", ReflectionHelpers.ClassParameter.from(Bundle::class.java, state))
+        UserAppsState.answerMigration(activity, false)
+        assertEquals(SessionService.MODE_RUN, shadowOf(activity).nextStartedActivity?.getStringExtra(SessionService.EXTRA_MODE))
+        val next = Robolectric.buildActivity(FrontEndActivity::class.java).get()
+
+        ReflectionHelpers.callInstanceMethod<Void>(next, "restoreUserAppLaunch", ReflectionHelpers.ClassParameter.from(Bundle::class.java, state))
+
+        waitFor { Thread.getAllStackTraces().keys.none { it.name == "user-app-link" || it.name == "user-apps-asked" } }
+        assertNull(UserAppsState.migrationAsk)
+        assertNull(shadowOf(next).nextStartedActivity)
+    }
+
     private fun open(on: FrontEndActivity, key: String) {
         ReflectionHelpers.callInstanceMethod<Void>(on, "handleUserAppLink", ReflectionHelpers.ClassParameter.from(String::class.java, key))
     }
