@@ -3,6 +3,7 @@ package com.droiddeck.launcher.session
 import android.content.Context
 import android.util.Log
 import com.droiddeck.launcher.agent.AgentGuest
+import com.droiddeck.launcher.frontend.SteamAppInfo
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import java.io.File
 
@@ -99,6 +100,9 @@ object OfflineMode {
     @Synchronized
     fun active(context: Context): Boolean =
         offline(enabled(context), isOnline(context), auto(context))
+
+    fun lacksAppInfo(context: Context, appId: Int): Boolean =
+        active(context) && SteamAppInfo.cached(SteamAppInfo.appinfoFile(context), appId) == false
 
     @Synchronized
     fun setMode(context: Context, mode: Mode) {
