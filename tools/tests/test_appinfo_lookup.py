@@ -1,4 +1,6 @@
 import contextlib
+import gc
+import io
 import os
 from pathlib import Path
 import runpy
@@ -7,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+import weakref
 
 
 BIN = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin"
@@ -58,6 +61,34 @@ class AppInfoLookupTest(unittest.TestCase):
 
     def lookup(self, wanted=None):
         return COMPAT["appinfo_entries"](str(self.path), wanted=wanted)
+
+    def test_full_lookup_releases_the_input_without_cyclic_collection(self):
+        class Buffer(bytearray):
+            pass
+
+        class Reader(io.BytesIO):
+            def read(self):
+                data = Buffer(super().read())
+                self.buffer_ref = weakref.ref(data)
+                return data
+
+        self.write({1: entry("One"), 2: entry("Two")})
+        for partial in (False, True):
+            with self.subTest(partial=partial):
+                COMPAT["APPINFO_CACHE"].clear()
+                source = Reader(self.path.read_bytes())
+                enabled = gc.isenabled()
+                gc.disable()
+                try:
+                    with mock.patch("builtins.open", return_value=source):
+                        if partial:
+                            self.lookup({"1"})
+                            self.assertIsNotNone(source.buffer_ref())
+                        self.assertEqual(set(self.lookup()), {"1", "2"})
+                        self.assertIsNone(source.buffer_ref())
+                finally:
+                    if enabled:
+                        gc.enable()
 
     def test_requested_metadata_matches_complete_results_in_each_format(self):
         for magic in FORMATS:

@@ -4,12 +4,17 @@
 #include <stdint.h>
 #include <android/hardware_buffer.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 struct vkp_image;
 struct vkp_draw;
 struct droiddeck_color;
 struct vkp_hdr_frame;
 
 enum sc_layer_id { SC_LAYER_GAME = 0, SC_LAYER_OVERLAY = 1, SC_LAYER_COUNT = 2 };
+enum sc_overlay_result { SC_OVERLAY_FAILED = -1, SC_OVERLAY_NONE, SC_OVERLAY_SHOWN, SC_OVERLAY_DROPPED };
 
 int sc_layer_available(void);
 #define SC_LAYER_AHB_USAGE_VENDOR_UBWC (1ULL << 28)
@@ -22,7 +27,7 @@ void sc_layer_hdr_symbols(char *out, size_t size);
 
 
 int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const struct vkp_draw *draw,
-                     const struct droiddeck_color *color);
+                     const struct droiddeck_color *color, const struct vkp_draw *over, int *over_shown);
 
 int sc_layer_present_pass(const struct vkp_draw *draws, int n, int scene_w, int scene_h);
 int sc_layer_present_generated(const struct vkp_draw *draws, int n_draws, const struct vkp_hdr_frame *hf,
@@ -42,7 +47,17 @@ int sc_layer_queues(void);
 
 int sc_layer_present_overlay(struct vkp_image *src, const int geo[8], int translucent);
 
+/* Shows the queued frames (vk_present.h) that can be shown. With make_room the engine's answer for the oldest one is waited
+ * for when the queue is full. Pictures that the display has no place for yet hold it up for 100 ms at most. queue_fd is
+ * readable when the pictures that go to the display next are finished (-1: there are none). */
+void sc_layer_queue_pump(int make_room);
+int sc_layer_queue_fd(void);
+
 void sc_layer_hide(void);
+int sc_layer_prepare_fifo(void);
+void sc_layer_begin_scene(void);
+int sc_layer_needs_backdrop(void);
+int sc_layer_scene_queued(void);
 int sc_layer_base_black(int width, int height);
 void sc_layer_hide_base(void);
 void sc_layer_hide_overlay(void);
@@ -51,7 +66,16 @@ void sc_layer_window_gone(void);
 
 void sc_layer_frame_timeline(int64_t present_ns, int64_t deadline_ns, int64_t period_ns);
 void sc_layer_aim_take(unsigned *next, unsigned *later, unsigned *even);
+/* The refresh the next game-layer frame is timed for, instead of the layer's own spacing (0: the layer's). */
+void sc_layer_set_planned(int64_t present_ns);
+/* The display's frame timeline: the next expected present and the refresh period (0 until known). */
+void sc_layer_timeline(int64_t *present_ns, int64_t *period_ns);
+void sc_layer_cadence_info(int64_t *gap_ns, int *group_frames);
 unsigned sc_layer_frames_take(void);
 unsigned sc_layer_drops_take(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
 
 #define LAYER_NAME "VK_LAYER_DROIDDECK_mali_compat"
 
@@ -329,8 +331,14 @@ static uint32_t take_features(VkPhysicalDeviceFeatures *features, uint32_t gaps)
     return requested;
 }
 
-static void report_limits(VkPhysicalDeviceLimits *limits, uint32_t gaps)
+#define ARM_VENDOR_ID 0x13b5u
+#define ARM_PIPELINE_LAYOUT_MAX_SETS 8u
+
+static void report_limits(VkPhysicalDeviceProperties *properties, uint32_t gaps)
 {
+    VkPhysicalDeviceLimits *limits = &properties->limits;
+    if (properties->vendorID == ARM_VENDOR_ID && limits->maxBoundDescriptorSets > ARM_PIPELINE_LAYOUT_MAX_SETS)
+        limits->maxBoundDescriptorSets = ARM_PIPELINE_LAYOUT_MAX_SETS;
     if (gaps & GAP_MULTI_VIEWPORT)
         limits->maxViewports = 16;
     if ((gaps & GAP_MULTI_DRAW) && limits->maxDrawIndirectCount < (1u << 30))
@@ -407,7 +415,23 @@ static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceProperties(VkPhysicalDevice p
 {
     struct instance *inst = instance_from_handle(physical_device);
     inst->GetPhysicalDeviceProperties(physical_device, properties);
-    report_limits(&properties->limits, physical_device_gaps(inst, physical_device));
+    report_limits(properties, physical_device_gaps(inst, physical_device));
+}
+
+static void report_render_node(VkPhysicalDeviceProperties2 *properties)
+{
+    VkPhysicalDeviceDrmPropertiesEXT *drm = NULL;
+    for (VkBaseOutStructure *s = properties->pNext; s && !drm; s = s->pNext) {
+        if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT)
+            drm = (VkPhysicalDeviceDrmPropertiesEXT *)s;
+    }
+    const char *node = getenv("DD_DRM_STANDIN");
+    struct stat st;
+    if (!drm || drm->hasRender || !node || !*node || stat(node, &st) != 0 || !S_ISCHR(st.st_mode))
+        return;
+    drm->hasRender = VK_TRUE;
+    drm->renderMajor = major(st.st_rdev);
+    drm->renderMinor = minor(st.st_rdev);
 }
 
 static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceProperties2(VkPhysicalDevice physical_device,
@@ -415,7 +439,8 @@ static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceProperties2(VkPhysicalDevice 
 {
     struct instance *inst = instance_from_handle(physical_device);
     inst->GetPhysicalDeviceProperties2(physical_device, properties);
-    report_limits(&properties->properties.limits, physical_device_gaps(inst, physical_device));
+    report_limits(&properties->properties, physical_device_gaps(inst, physical_device));
+    report_render_node(properties);
     if (tracing())
         layer_log("trace: vkGetPhysicalDeviceProperties2: %s, Vulkan %u.%u.%u, type %d", properties->properties.deviceName,
                   VK_API_VERSION_MAJOR(properties->properties.apiVersion), VK_API_VERSION_MINOR(properties->properties.apiVersion),
@@ -700,6 +725,7 @@ static VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocat
     }
     map_free(&dev->shader_modules);
     map_free(&dev->depth_states);
+    map_free(&dev->depth_pipelines);
     pthread_mutex_destroy(&dev->lock);
     free(dev);
 }
@@ -731,6 +757,8 @@ static const struct hook device_hooks[] = {
     HOOK_ALIAS(CmdSetDepthTestEnable, CmdSetDepthTestEnableEXT, GAP_DEPTH_OP),
     HOOK(CmdSetDepthCompareOp, GAP_DEPTH_OP),
     HOOK_ALIAS(CmdSetDepthCompareOp, CmdSetDepthCompareOpEXT, GAP_DEPTH_OP),
+    HOOK(CmdBindPipeline, GAP_DEPTH_OP),
+    HOOK(DestroyPipeline, GAP_DEPTH_OP),
     HOOK(CreateImage, GAP_BC),
     HOOK(DestroyImage, GAP_BC),
     HOOK(CreateImageView, GAP_BC),
@@ -788,6 +816,14 @@ static const struct hook device_hooks[] = {
 
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice device, const char *name);
 
+static PFN_vkVoidFunction next_device_proc(const struct device *dev, VkDevice device, const char *name)
+{
+    PFN_vkVoidFunction next = dev->gdpa(device, name);
+    if (!next && dev->active && !strcmp(name, "vkGetDeviceBufferMemoryRequirements"))
+        next = dev->gdpa(device, "vkGetDeviceBufferMemoryRequirementsKHR");
+    return next;
+}
+
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice device, const char *name)
 {
     if (!strcmp(name, "vkGetDeviceProcAddr"))
@@ -797,7 +833,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice devic
         return NULL;
     if (!strcmp(name, "vkDestroyDevice"))
         return (PFN_vkVoidFunction)DestroyDevice;
-    PFN_vkVoidFunction next = dev->gdpa(device, name);
+    PFN_vkVoidFunction next = next_device_proc(dev, device, name);
     if (!next)
         return NULL;
     for (size_t i = 0; i < sizeof(device_hooks) / sizeof(device_hooks[0]); i++) {

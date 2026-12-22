@@ -15,6 +15,8 @@ SRC = TESTS.parents[1] / "app/src/main/cpp/waylandcomp/src"
 LAYER_HARNESS = r'''
 #include <assert.h>
 #include <stdint.h>
+#include <string.h>
+#include <stdarg.h>
 #include <vulkan/vulkan.h>
 #include "vk_external_image_sync.h"
 #include "vk_linear_dmabuf.h"
@@ -42,6 +44,11 @@ static const uint32_t g_qfam = 2;
 %(width)s
 %(height)s
 static int black_fill_below(const struct draw_list *dl, int n) { (void)dl; (void)n; return 0; }
+#define LAYER_CANDIDATE_DIAGNOSTICS 32u
+static unsigned g_layer_candidate_diag_count;
+static int g_layer_candidate_diag_limit;
+static void droiddeck_log(const char *tag, const char *fmt, ...) { (void)tag; (void)fmt; }
+%(candidate_skip)s
 %(candidate)s
 
 static int candidate(struct vkp_image *img) {
@@ -124,6 +131,19 @@ class VkLinearDmabufTest(unittest.TestCase):
         self.assertIn("!as_blit_dst", terms)
         self.assertIn("g_vk.GetPhysicalDeviceImageFormatProperties2", terms)
 
+    def test_client_imports_are_not_refused_by_the_layer_guard(self):
+        body = function((SRC / "vk_present.c").read_text(), "vkp_image_import_dmabuf")
+        self.assertEqual(body.count("vkp_dmabuf_layout_describable("), 1)
+        self.assertIn("as_blit_dst && !vkp_dmabuf_layout_describable(", body)
+
+    def test_undescribable_layout_is_refused_before_any_image_is_made(self):
+        body = function((SRC / "vk_present.c").read_text(), "vkp_image_import_dmabuf")
+        guard = body.index("if (as_blit_dst && !vkp_dmabuf_layout_describable(g_drm_modifiers, modifier))")
+        self.assertLess(body.index("dev_init()"), guard)
+        self.assertIn("return NULL;", body[guard:body.index("drm_to_vk(drm_format)")])
+        self.assertLess(guard, body.index("calloc(1, sizeof(*img))"))
+        self.assertLess(guard, body.index("VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT"))
+
     def test_staged_client_image_stays_layer_candidate(self):
         vk = (SRC / "vk_present.c").read_text()
         comp = (SRC / "compositor.c").read_text()
@@ -135,6 +155,7 @@ class VkLinearDmabufTest(unittest.TestCase):
             "is_dmabuf": function(vk, "vkp_image_is_dmabuf"),
             "width": function(vk, "vkp_image_width"),
             "height": function(vk, "vkp_image_height"),
+            "candidate_skip": function(comp, "note_layer_candidate_skip"),
             "candidate": function(comp, "layer_candidate"),
         }
         with tempfile.TemporaryDirectory(prefix="droiddeck-vk-linear-layer-") as tmp:
@@ -144,10 +165,11 @@ class VkLinearDmabufTest(unittest.TestCase):
 
     def test_layer_import_failure_requests_compositor_fallback(self):
         source = (SRC / "sc_layer.c").read_text()
-        for name in ("sc_layer_present", "sc_layer_present_overlay"):
-            with self.subTest(layer=name):
-                body = function(source, name)
-                self.assertRegex(body, r"if \(idx < 0\) \{ log_drop\(l\); return g_alloc_failed \? -1 : 0; \}")
+        game = function(source, "sc_layer_present")
+        self.assertRegex(game, r"if \(idx < 0\) \{\s*log_drop\(l\);\s*if \(g_alloc_failed\) return -1;")
+        self.assertRegex(function(source, "overlay_slot"),
+                         r"if \(\*idx < 0\) \{ log_drop\(l\); return g_alloc_failed \? -1 : 0; \}")
+        self.assertIn("overlay_slot(", function(source, "sc_layer_present_overlay"))
 
     def test_layer_blits_use_the_imported_output_row_pitch(self):
         source = (SRC / "vk_present.c").read_text()
@@ -156,7 +178,7 @@ class VkLinearDmabufTest(unittest.TestCase):
         self.assertLess(blit.index("VkBufferImageCopy copy = dst->linear_copy"), copy)
         self.assertLess(blit.index("VK_ACCESS_TRANSFER_WRITE_BIT, 1"), copy)
         self.assertGreater(blit.index("VK_ACCESS_TRANSFER_WRITE_BIT, 0"), copy)
-        for name in ("vkp_blit_image", "pass_finish"):
+        for name in ("vkp_blit_images", "pass_finish"):
             self.assertIn("blit_to_layer(", function(source, name))
 
 

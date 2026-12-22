@@ -29,6 +29,19 @@ int main(int argc, char **argv) {
       printf("%s\t%s\n", argv[i], value ? value : "-");
       continue;
     }
+    if (strcmp(argv[i], "sibling-policy") == 0) {
+      int fd = open("/mnt/card/bin", O_RDONLY | O_DIRECTORY);
+      int can_run = fd >= 0 && faccessat(fd, "tool", X_OK, 0) == 0;
+      int removed = fd >= 0 && unlinkat(fd, "discard", 0) == 0;
+      int moved = rename("/mnt/card/bin", "/mnt/card/old") == 0 &&
+                  rename("/mnt/card/new", "/mnt/card/bin") == 0;
+      int replacement = moved && fstatat(fd, "replacement", &st, 0) == 0;
+      int child = moved ? openat(fd, "replacement", O_RDONLY) : -1;
+      printf("%s\t%d\t%d\t%d\t%d\n", argv[i], can_run, removed, replacement, child >= 0);
+      if (child >= 0) close(child);
+      if (fd >= 0) close(fd);
+      continue;
+    }
     if (strncmp(argv[i], "parent:", 7) == 0) {
       char dir[4096];
       snprintf(dir, sizeof(dir), "%s", argv[i] + 7);
@@ -86,6 +99,18 @@ int main(int argc, char **argv) {
     if (strncmp(argv[i], "cd:", 3) == 0) {
       int ok = chdir(argv[i] + 3) == 0 && getcwd(cwd, sizeof(cwd)) != NULL;
       printf("%s\t%s\n", argv[i], ok ? cwd : "-");
+      continue;
+    }
+    if (strncmp(argv[i], "cdnull:", 7) == 0) {
+      char *got = chdir(argv[i] + 7) == 0 ? getcwd(NULL, 0) : NULL;
+      printf("%s\t%s\n", argv[i], got ? got : "-");
+      free(got);
+      continue;
+    }
+    if (strncmp(argv[i], "realnull:", 9) == 0) {
+      char *got = realpath(argv[i] + 9, NULL);
+      printf("%s\t%s\n", argv[i], got ? got : "-");
+      free(got);
       continue;
     }
     if (strncmp(argv[i], "lstat:", 6) == 0) {
@@ -220,7 +245,7 @@ class NativeHookMountTest(unittest.TestCase):
             if syscalls and not shutil.which("strace"):
                 self.skipTest("no strace")
             if syscalls:
-                cmd = ["strace", "-f", "-qq", "-e", "trace=openat,readlinkat,newfstatat,fstatat64,statx"]
+                cmd = ["strace", "-f", "-qq", "-e", "trace=openat,readlinkat,newfstatat,fstatat64,statx,unlinkat"]
                 cmd += [arg for key, value in hook_env.items() for arg in ("-E", f"{key}={value}")]
             else:
                 cmd = []
@@ -316,12 +341,32 @@ class NativeHookMountTest(unittest.TestCase):
         arg = "cd:/mnt/sys/kernel/"
         self.assertEqual(self.run_probe(arg, binds="/proc/self/root/proc/sys:/mnt/sys")[arg], ["/mnt/sys/kernel"])
 
+    def test_private_and_virtual_binds_do_not_read_the_mount_table(self):
+        paths = ["/mnt/private/missing", "/mnt/procs/kernel", "/mnt/device/null", "/mnt/system/class"]
+        binds = "/data/user/0:/mnt/private|/proc/sys:/mnt/procs|/dev:/mnt/device|/sys:/mnt/system"
+        result, trace = self.run_probe(*paths, binds=binds, mounts=[], syscalls=True)
+        self.assertEqual(set(paths), set(result))
+        self.assertNotIn("mountinfo-", trace)
+
     def test_drive_link_stored_as_rootfs_path_reaches_the_mount(self):
         path = f"/pfx/native/dosdevices/z:{GAME}/game.txt"
         self.assertEqual(self.run_probe(path)[path], ["1", "library"])
 
     def test_working_directory_through_a_drive_link_is_the_mount(self):
         arg = f"cd:/pfx/native/dosdevices/z:{GAME}/"
+        self.assertEqual(self.run_probe(arg)[arg], [GAME])
+
+    def test_allocated_working_directory_and_real_path_name_a_longer_guest_mount(self):
+        guest = "/root/Games/" + "g" * len(str(self.library))
+        binds = f"{self.library}:{guest}"
+        args = [f"cd:{guest}/Some Game", f"cdnull:{guest}/Some Game", f"realnull:{guest}/Some Game/game.txt"]
+        result = self.run_probe(*args, binds=binds)
+        self.assertEqual(result[args[0]], [f"{guest}/Some Game"])
+        self.assertEqual(result[args[1]], [f"{guest}/Some Game"])
+        self.assertEqual(result[args[2]], [f"{guest}/Some Game/game.txt"])
+
+    def test_allocated_working_directory_names_a_shorter_guest_mount(self):
+        arg = f"cdnull:{GAME}"
         self.assertEqual(self.run_probe(arg)[arg], [GAME])
 
     def test_rootfs_path_under_a_mount_point_reaches_the_mount(self):
@@ -568,6 +613,39 @@ class NativeHookMountTest(unittest.TestCase):
                 self.assertEqual(result[path], want, (path, table))
             self.assertNotEqual(self.readlinks_of(log, f"{self.links}/guest"), [], table)
             self.assertNotEqual(self.readlinks_of(log, f"{self.root}/etc/hostname"), [], table)
+
+    def test_relative_lookups_beside_a_nested_mount_keep_their_directory(self):
+        real, _, name = self.links_volume()
+        base = "/mnt/links/real"
+        binds = f"{self.links}:/mnt/links|{self.library}:{base}/runtime"
+        sibling = f"parent:{base}|sub/file.txt|{base}/sub/file.txt"
+        nested = f"parent:{base}|runtime/Some Game/game.txt|{base}/runtime/Some Game/game.txt"
+        missing = f"parent:{base}|sub/no-such-file|{base}/sub/file.txt"
+        tables = [([(real, "exfat", "/dev/sdb1")], True),
+                  ([(real, "ext4", "/dev/sdb1")], False),
+                  ([(real, "fuse", "/dev/fuse")], False),
+                  ([(f"/mnt/media_rw/{name}", "exfat", "/dev/sdb1"), (real, "fuse", "/dev/fuse")], False)]
+        for mounts, relative in tables:
+            table = [("/", "ext4", "/dev/root"), *mounts]
+            result, log = self.run_probe(sibling, nested, missing, binds=binds, mounts=table, syscalls=True)
+            self.assertEqual(result, {sibling: ["1"], nested: ["1"], missing: ["0"]})
+            stats = re.findall(r'(?:fstatat|statx)\([^,"]*,\s*"([^"]*)"', log)
+            for path in ("sub/file.txt", "sub/no-such-file"):
+                self.assertEqual(path in stats, relative, table)
+            self.assertNotIn("runtime/Some Game/game.txt", stats)
+
+    def test_sibling_lookup_keeps_policy_paths_and_rechecks_a_moved_directory(self):
+        card = Path(self.tmp.name) / "policy-card"
+        (card / "bin").mkdir(parents=True)
+        (card / "new").mkdir()
+        (card / "bin/tool").write_text("tool")
+        (card / "bin/discard").touch()
+        (card / "new/replacement").touch()
+        binds = f"{card}:/mnt/card|{self.library}:/mnt/card/bin/runtime"
+        table = [("/", "ext4", "/dev/root"), (str(card.resolve()), "exfat", "/dev/sdb1")]
+        result, log = self.run_probe("sibling-policy", binds=binds, mounts=table, syscalls=True)
+        self.assertEqual(result["sibling-policy"], ["1", "1", "1", "1"])
+        self.assertIn(f'"{card.resolve()}/bin/discard"', log)
 
     def test_relative_parent_walks_inside_mounts_without_links_stay_relative(self):
         real, _, _ = self.links_volume()

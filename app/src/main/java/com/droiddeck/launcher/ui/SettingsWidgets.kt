@@ -87,6 +87,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.node.currentValueOf
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -152,14 +153,43 @@ internal fun Modifier.blockTouches(): Modifier = pointerInput(Unit) { detectTapG
 internal fun Modifier.tapOutside(onTap: () -> Unit): Modifier =
     pointerInput(onTap) { detectTapGestures(onTap = { onTap() }) }
 
-internal fun Modifier.bumpers(onPrevious: () -> Unit, onNext: () -> Unit): Modifier = onPreviewKeyEvent { event ->
-    val keyEvent = event.nativeKeyEvent
-    val previous = keyEvent.keyCode == KeyEvent.KEYCODE_BUTTON_L1
-    if (!previous && keyEvent.keyCode != KeyEvent.KEYCODE_BUTTON_R1) {
-        false
-    } else {
-        if (keyEvent.action == KeyEvent.ACTION_DOWN && keyEvent.repeatCount == 0) { if (previous) onPrevious() else onNext() }
-        true
+internal fun Modifier.bumpers(onPrevious: () -> Unit, onNext: () -> Unit): Modifier = this then BumpersElement(onPrevious, onNext)
+
+private data class BumpersElement(val onPrevious: () -> Unit, val onNext: () -> Unit) :
+    androidx.compose.ui.node.ModifierNodeElement<BumpersNode>() {
+    override fun create() = BumpersNode(onPrevious, onNext)
+    override fun update(node: BumpersNode) {
+        node.onPrevious = onPrevious
+        node.onNext = onNext
+    }
+}
+
+internal class BumpersNode(var onPrevious: () -> Unit, var onNext: () -> Unit) :
+    Modifier.Node(), androidx.compose.ui.input.key.KeyInputModifierNode, androidx.compose.ui.node.CompositionLocalConsumerModifierNode {
+    override fun onAttach() { PageBumpers.attached += this }
+    override fun onDetach() { PageBumpers.attached -= this }
+    override fun onPreKeyEvent(event: androidx.compose.ui.input.key.KeyEvent): Boolean = PageBumpers.handle(event.nativeKeyEvent, this)
+    override fun onKeyEvent(event: androidx.compose.ui.input.key.KeyEvent): Boolean = false
+
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+    fun step(previous: Boolean) {
+        releaseFocusedTextField(currentValueOf(androidx.compose.ui.platform.LocalView))
+        OpenMenus.leaveAll(withPage = false)
+        if (previous) onPrevious() else onNext()
+        // Android keeps touch mode through gamepad buttons, and the pages move the focus only outside it.
+        val input = currentValueOf(LocalInputModeManager)
+        if (input.inputMode != InputMode.Keyboard) input.requestInputMode(InputMode.Keyboard)
+    }
+}
+
+internal object PageBumpers {
+    val attached = ArrayList<BumpersNode>()
+
+    fun handle(event: KeyEvent, node: BumpersNode? = attached.lastOrNull()): Boolean {
+        val previous = event.keyCode == KeyEvent.KEYCODE_BUTTON_L1
+        if (node == null || (!previous && event.keyCode != KeyEvent.KEYCODE_BUTTON_R1)) return false
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) node.step(previous)
+        return true
     }
 }
 
@@ -182,7 +212,8 @@ internal fun TabStrip(
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = modifier) {
         if (bumpers) BumperKey("LB", stringResource(R.string.widgets_prev_tab)) { onSelect((selected + tabs.size - 1) % tabs.size) }
         // Centred, the bumpers sit at the edges and the tabs in the middle, as in the bottom bar.
-        Box(if (centered) Modifier.weight(1f) else Modifier.weight(1f, fill = false), contentAlignment = Alignment.Center) { Row(
+        Box(if (centered) Modifier.weight(1f) else Modifier.weight(1f, fill = false), contentAlignment = Alignment.Center) { androidx.compose.foundation.layout.BoxWithConstraints {
+        if (tabsAsMenu(maxWidth, tabs.size)) TabMenu(tabs, selected, onSelect, focus = focusRequesters) else Row(
             modifier = Modifier.clip(shape).background(colors.surfaceVariant).border(1.dp, pal.line2, shape)
                 .horizontalScroll(scroll).selectableGroup().padding(3.dp),
         ) {
@@ -209,7 +240,7 @@ internal fun TabStrip(
                         .padding(horizontal = tabPadding, vertical = if (compact) 6.dp else 12.dp),
                 )
             }
-        } }
+        } } }
         if (bumpers) BumperKey("RB", stringResource(R.string.widgets_next_tab)) { onSelect((selected + 1) % tabs.size) }
     }
 }
@@ -267,6 +298,25 @@ private class BelowEndProvider(private val gap: Int) : PopupPositionProvider {
     }
 }
 
+private val StepKeys = setOf(KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_R2)
+
+private fun launcherOf(view: android.view.View) = view.context.findActivity() as? com.droiddeck.launcher.FrontEndActivity
+
+// A popup is a window of its own, so controller input sent to it never reaches the launcher's.
+private fun Modifier.passSteps(host: android.view.View): Modifier = onPreviewKeyEvent { event ->
+    event.nativeKeyEvent.keyCode in StepKeys && launcherOf(host) != null && host.rootView.dispatchKeyEvent(event.nativeKeyEvent)
+}
+
+@Composable
+private fun PassTriggerMotion(host: android.view.View) {
+    val popup = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(popup, host) {
+        val launcher = launcherOf(host)?.takeIf { it.window.decorView === host.rootView }
+        if (launcher != null) popup.setOnGenericMotionListener { _, event -> launcher.onMenuMotion(event); false }
+        onDispose { popup.setOnGenericMotionListener(null) }
+    }
+}
+
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun AnchoredMenu(
@@ -277,6 +327,13 @@ fun AnchoredMenu(
     val state = remember { MutableTransitionState(false) }
     state.targetState = open
     if (!state.currentState && !state.targetState && state.isIdle) return
+    val dismissNow = rememberUpdatedState(onDismiss)
+    if (open) androidx.compose.runtime.DisposableEffect(Unit) {
+        val leave = { _: Boolean -> dismissNow.value() }
+        OpenMenus.leave += leave
+        onDispose { OpenMenus.leave -= leave }
+    }
+    val hostView = androidx.compose.ui.platform.LocalView.current
     val firstItemFocus = remember { FocusRequester() }
     val inputMode = LocalInputModeManager.current.inputMode
     LaunchedEffect(open, inputMode) {
@@ -294,6 +351,7 @@ fun AnchoredMenu(
     val pal = LocalPalette.current
     Popup(popupPositionProvider = provider, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
       TrackKeyWindow()
+      PassTriggerMotion(hostView)
       val popupInput = LocalInputModeManager.current
       LaunchedEffect(open, inputMode) {
           if (!open || inputMode != InputMode.Keyboard) return@LaunchedEffect
@@ -307,7 +365,7 @@ fun AnchoredMenu(
               runCatching { firstItemFocus.requestFocus() }
           }
       }
-      CompositionLocalProvider(LocalDensity provides density, LocalConfiguration provides configuration) {
+      SolidSurfaces { CompositionLocalProvider(LocalDensity provides density, LocalConfiguration provides configuration) {
         AnimatedVisibility(
             visibleState = state,
             enter = fadeIn(Motion.tw(180)) + scaleIn(Motion.sp(0.7f), initialScale = 0.94f, transformOrigin = TransformOrigin(if (compact) 0f else 1f, 0f)),
@@ -323,6 +381,7 @@ fun AnchoredMenu(
                     .clip(RowShape)
                     .background(pal.surfaceVariant.copy(alpha = 0.95f))
                     .border(1.dp, pal.signal.copy(alpha = 0.22f), RowShape)
+                    .passSteps(hostView)
                     .controllerBack(onDismiss)
                     .padding(6.dp),
             ) {
@@ -363,7 +422,7 @@ fun AnchoredMenu(
                 }
             }
         }
-      }
+      } }
     }
 }
 
@@ -397,12 +456,13 @@ fun MenuItem(
             .padding(horizontal = 10.dp, vertical = 9.dp),
     ) {
         Text("✓", fontSize = 12.sp, color = pal.signal, modifier = Modifier.width(18.dp).alpha(if (checked) 1f else 0f).clearAndSetSemantics {})
+        val ink = if (checked) pal.signal else colors.onBackground
         if (leading != null) {
-            leading()
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides ink) { leading() }
             Spacer(Modifier.width(8.dp))
         }
         Column(modifier = Modifier.weight(1f)) {
-            Text(label, fontSize = 13.5.sp, color = if (checked) pal.signal else colors.onBackground, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(label, fontSize = 13.5.sp, color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (detail != null) Text(detail, fontSize = 12.sp, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (trailing != null) { Spacer(Modifier.width(8.dp)); trailing() }
@@ -443,7 +503,11 @@ fun ValueChip(text: String, open: Boolean, enabled: Boolean = true, modifier: Mo
 }
 
 @Composable
-fun SettingsGroup(title: String, compact: Boolean = false, detail: String? = null, content: @Composable ColumnScope.() -> Unit) {
+fun SettingsGroup(title: String, compact: Boolean = false, detail: String? = null, key: String? = null, tag: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    LocalDrawerSections.current?.let { sections ->
+        DrawerSection(sections, key ?: title, title, detail, tag, content)
+        return
+    }
     val tight = compact || LocalCompactSettings.current
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
@@ -462,7 +526,7 @@ fun SettingsGroup(title: String, compact: Boolean = false, detail: String? = nul
 }
 
 @Composable
-fun SettingsRow(label: String, hint: String?, highlighted: Boolean = false, hintLines: Int? = null, stacked: Boolean = false, control: @Composable () -> Unit) {
+fun SettingsRow(label: String, hint: String?, highlighted: Boolean = false, hintLines: Int? = null, stacked: Boolean = false, tightControlSpacing: Boolean = false, sideBySide: Boolean = false, control: @Composable () -> Unit) {
     val compact = LocalCompactSettings.current
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
@@ -472,8 +536,8 @@ fun SettingsRow(label: String, hint: String?, highlighted: Boolean = false, hint
             lineHeight = if (compact) 14.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
             minLines = hintLines ?: 1, maxLines = hintLines ?: Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
     }
-    if (compact && !stacked) Column(
-        modifier = Modifier.fillMaxWidth().background(bg).padding(horizontal = 10.dp, vertical = 6.dp),
+    if (compact && !stacked && !sideBySide) Column(
+        modifier = Modifier.searchTarget(label).fillMaxWidth().background(bg).padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(label, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground,
@@ -481,19 +545,19 @@ fun SettingsRow(label: String, hint: String?, highlighted: Boolean = false, hint
             control()
         }
         if (hint != null || hintLines != null) hintText(11.sp)
-    } else if (stacked || LocalNarrowPane.current) Column(
-        modifier = Modifier.fillMaxWidth().background(bg).padding(
+    } else if (stacked || (LocalNarrowPane.current && !sideBySide)) Column(
+        modifier = Modifier.searchTarget(label).fillMaxWidth().background(bg).padding(
             horizontal = if (compact) 10.dp else 14.dp,
-            vertical = if (compact) 6.dp else 12.dp),
+            vertical = if (tightControlSpacing) 2.dp else if (compact) 6.dp else 12.dp),
     ) {
         Text(label, fontSize = if (compact) 13.sp else 15.sp,
             lineHeight = if (compact) 16.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
             fontWeight = FontWeight.SemiBold, color = colors.onBackground)
         if (hint != null || hintLines != null) hintText(if (compact) 11.sp else 13.sp)
-        Box(Modifier.padding(top = if (compact) 6.dp else 8.dp)) { control() }
+        Box(Modifier.padding(top = if (tightControlSpacing) 2.dp else if (compact) 6.dp else 8.dp)) { control() }
     } else Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().background(bg).padding(horizontal = 14.dp, vertical = 11.dp),
+        modifier = Modifier.searchTarget(label).fillMaxWidth().background(bg).padding(horizontal = 14.dp, vertical = 11.dp),
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
             Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground)
@@ -511,9 +575,10 @@ fun <T> ChoiceRow(
     chipModifier: Modifier = Modifier,
     hintLines: Int? = null,
     stacked: Boolean = false,
+    sideBySide: Boolean = false,
     onPick: (T) -> Unit,
 ) {
-    SettingsRow(label, hint, highlighted = host.open == key, hintLines = hintLines, stacked = stacked) {
+    SettingsRow(label, hint, highlighted = host.open == key, hintLines = hintLines, stacked = stacked, sideBySide = sideBySide) {
         ChoiceChip(host, key, label, options, selected, enabled, note, chipModifier, onPick)
     }
 }
@@ -549,8 +614,8 @@ fun UncertainMark(description: String) {
 }
 
 @Composable
-fun ToggleRow(host: MenuHost, key: String, label: String, hint: String?, checked: Boolean, enabled: Boolean = true, chipModifier: Modifier = Modifier, onChange: (Boolean) -> Unit) =
-    SettingsRow(label, hint) {
+fun ToggleRow(host: MenuHost, key: String, label: String, hint: String?, checked: Boolean, enabled: Boolean = true, chipModifier: Modifier = Modifier, sideBySide: Boolean = false, onChange: (Boolean) -> Unit) =
+    SettingsRow(label, hint, sideBySide = sideBySide) {
         ToggleSwitch(checked, enabled, label, chipModifier.testTag("setting-$key")) { host.open = null; onChange(it) }
     }
 
@@ -597,7 +662,7 @@ fun SliderRow(
 ) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
-    Column(Modifier.fillMaxWidth()) {
+    Column(Modifier.searchTarget(label).fillMaxWidth()) {
         ValueSlider(value, range, step, enabled, label, format,
             modifier = modifier.padding(horizontal = 6.dp, vertical = 3.dp), onChange = onChange)
         if (hint != null) Text(hint, fontSize = 12.5.sp, color = colors.onSurfaceVariant,
@@ -688,6 +753,7 @@ fun ValueSlider(
 fun MultiRow(
     host: MenuHost, key: String, label: String, hint: String?,
     items: List<Pair<Int, String>>, selected: Set<Int>, enabled: Boolean = true, note: String? = null,
+    sideBySide: Boolean = false,
     onToggle: (Int, Boolean) -> Unit,
 ) {
     val open = host.open == key
@@ -696,7 +762,7 @@ fun MultiRow(
         selected.isEmpty() -> stringResource(R.string.widgets_none)
         else -> stringResource(R.string.widgets_n_of_m, selected.size, items.size)
     }
-    SettingsRow(label, hint, highlighted = open) {
+    SettingsRow(label, hint, highlighted = open, sideBySide = sideBySide) {
         Box {
             ValueChip(summary, open, enabled) { host.open = if (open) null else key }
             AnchoredMenu(open, onDismiss = { if (host.open == key) host.open = null }, title = label, note = note) { firstItemFocus ->
@@ -710,8 +776,10 @@ fun MultiRow(
 }
 
 @Composable
-fun ActionRow(label: String, hint: String?, button: String, onClick: () -> Unit, progress: Float? = null, modifier: Modifier = Modifier) {
-    SettingsRow(label, hint) { SecondaryButton(button, modifier = modifier, progress = progress, onClick = onClick) }
+fun ActionRow(label: String, hint: String?, button: String, onClick: () -> Unit, progress: Float? = null, modifier: Modifier = Modifier, sideBySide: Boolean = false, fill: Float? = null, enabled: Boolean = true) {
+    SettingsRow(label, hint, sideBySide = sideBySide) {
+        SecondaryButton(button, enabled = enabled, compact = sideBySide, modifier = modifier, progress = progress, fillLevel = fill, onClick = onClick)
+    }
 }
 
 @Composable
@@ -825,7 +893,7 @@ fun SettingsPage(
 
 @Composable
 fun <T> SegmentedTabs(options: List<Pair<T, String>>, selected: T?, modifier: Modifier = Modifier,
-    tabModifier: (T) -> Modifier = { Modifier }, onPick: (T) -> Unit) {
+    tabModifier: (T) -> Modifier = { Modifier }, enabled: Boolean = true, onPick: (T) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     val index = options.indexOfFirst { it.first == selected }
@@ -838,6 +906,7 @@ fun <T> SegmentedTabs(options: List<Pair<T, String>>, selected: T?, modifier: Mo
         Box(
             modifier = Modifier
                 .height(48.dp).width(segment * options.size + 8.dp)
+                .alpha(if (enabled) 1f else 0.5f)
                 .clip(shape).background(colors.surfaceVariant).border(1.dp, pal.line2, shape)
                 .padding(4.dp),
         ) {
@@ -866,8 +935,8 @@ fun <T> SegmentedTabs(options: List<Pair<T, String>>, selected: T?, modifier: Mo
                             .clip(pillShape)
                             .glideBorder(hot, pillShape, if (chosen) pal.onSignal else pal.signal)
                             .hoverable(src)
-                            .selectable(selected = chosen, role = Role.Tab, interactionSource = src, indication = LocalIndication.current, onClick = pick)
-                            .controllerConfirm(onClick = pick),
+                            .selectable(selected = chosen, enabled = enabled, role = Role.Tab, interactionSource = src, indication = LocalIndication.current, onClick = pick)
+                            .controllerConfirm(enabled = enabled, onClick = pick),
                     ) {
                         Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1, softWrap = false)
                     }

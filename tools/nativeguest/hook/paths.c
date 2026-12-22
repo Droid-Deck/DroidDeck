@@ -234,6 +234,13 @@ static int is_mapped_guest_path(const char *path) {
     return 0;
 }
 
+static int is_identity_bound_path(const char *path) {
+    if (!path || path[0] != '/') return 0;
+    for (int i = 0; i < g_nbinds; i++)
+        if (g_binds[i].identity && is_path_prefix(path, g_binds[i].dst, g_binds[i].dst_len)) return 1;
+    return 0;
+}
+
 // Android's own mounts and files, which must never be redirected into the rootfs.
 // `path` starts with '/'; a prefix can only match when its second character does.
 static int is_android_host_path(const char *path) {
@@ -344,6 +351,11 @@ static const char *guest_path_of_host_dir(const char *dir, char *out, size_t siz
         }
     }
     return NULL;
+}
+
+__attribute__((visibility("default"))) const char *ddnatv_guest_path(const char *host, char *out, size_t size) {
+    if (!host || !out || size == 0 || strlen(host) >= size) return NULL;
+    return guest_path_of_host_dir(host, out, size);
 }
 
 static int join_into_bind(const char *dir, const char *target, const char *rest, char *out, size_t size) {
@@ -560,6 +572,10 @@ static long raw_read_fd(long fd, char *buf, size_t size) {
 }
 
 static int mount_holds_no_links(const char *src, size_t src_len) {
+    // Android's private data and virtual filesystems support links. Walk them normally
+    // instead of reading the entire mount table in every short-lived guest process.
+    if (is_path_prefix(src, "/data", 5) || is_path_prefix(src, "/proc", 5) ||
+        is_path_prefix(src, "/sys", 4) || is_path_prefix(src, "/dev", 4)) return 0;
     if (src_len == 0 || src_len >= PATH_MAX || strpbrk(src, " \t\n\\")) return 0;
     long fd = raw_open_read(g_mount_table);
     if (fd < 0) return 0;
@@ -670,7 +686,7 @@ static const char *rewrite_normalized_in_root(const char *path, char *buffer, si
     return buffer;
 }
 
-static const char *rewrite_path_in_root(const char *path, char *buffer, size_t bufsize) {
+static const char *rewrite_at_in_root(const char *path, char *buffer, size_t bufsize, int fd, size_t base_len) {
     if (!path) return NULL;
     if (path[0] != '/' || g_ddnatv_root_len == 0) return path;
 
@@ -698,7 +714,7 @@ static const char *rewrite_path_in_root(const char *path, char *buffer, size_t b
     }
 
 #ifndef DDNATV_HOST_TEST
-    if (path[1] == 'p' && strncmp(path, "/proc/", 6) == 0 && path[6] >= '1' && path[6] <= '9') {
+    if (path[1] == 'p' && strncmp(path, "/proc/", 6) == 0 && (path[6] == '.' || (path[6] >= '1' && path[6] <= '9'))) {
         const char *other = proc_root_host(path, buffer, bufsize, 0, 0);
         if (other) return other;
     }
@@ -714,6 +730,10 @@ static const char *rewrite_path_in_root(const char *path, char *buffer, size_t b
             n = ddnatv_append(buffer, bufsize, n, path + b->dst_len, strlen(path + b->dst_len));
 #if defined(__aarch64__)
             if (bind_holds_no_links(&g_binds[i])) {
+                // A recorded mount ancestor can be renamed while its descriptor is still open.
+                if (fd >= 0 && b->dst_len <= base_len && n + 1 < bufsize &&
+                    !strstr(path, "/.") && !strstr(path, "//") && !is_path_prefix(path, "/proc", 5) &&
+                    fd_is_at(fd, buffer, b->src_len + base_len - b->dst_len)) return NULL;
                 t_plain_host = buffer;
                 t_plain_len = n;
                 return buffer;
@@ -767,6 +787,10 @@ static const char *rewrite_path_in_root(const char *path, char *buffer, size_t b
     size_t n = ddnatv_append(buffer, bufsize, 0, g_ddnatv_root, g_ddnatv_root_len);
     ddnatv_append(buffer, bufsize, n, path, strlen(path));
     return resolve_drive_links(buffer, buffer, bufsize);
+}
+
+static const char *rewrite_path_in_root(const char *path, char *buffer, size_t bufsize) {
+    return rewrite_at_in_root(path, buffer, bufsize, -1, 0);
 }
 
 // A link target the session's hook stored as a path in its rootfs, given back as the guest path it
@@ -945,6 +969,30 @@ static int is_proc_fd_link(const char *path) {
     return *p == '\0';
 }
 
+static int is_proc_cwd_link(const char *path) {
+    if (!path || strncmp(path, "/proc/", 6) != 0) return 0;
+    const char *p = path + 6;
+    if (strncmp(p, "self/", 5) == 0) {
+        p += 5;
+    } else if (strncmp(p, "thread-self/", 12) == 0) {
+        p += 12;
+    } else {
+        if (*p < '0' || *p > '9') return 0;
+        while (*p >= '0' && *p <= '9') p++;
+        if (*p != '/') return 0;
+        p++;
+    }
+    return strcmp(p, "cwd") == 0;
+}
+
+static int is_rootfs_real_path(const char *path) {
+    return path && g_ddnatv_root_len > 0 && is_path_prefix(path, g_ddnatv_root, g_ddnatv_root_len);
+}
+
+static int link_answers_in_kernel_form(const char *linkpath, const char *named) {
+    return is_proc_fd_link(linkpath) || is_proc_cwd_link(linkpath) || is_rootfs_real_path(named);
+}
+
 // The guest path of a folder that a session mount puts outside the rootfs, for what the kernel
 // reports as its real place (getcwd(), /proc/self/cwd and fd links). Wine found no DOS drive for
 // Sekiro's folder on the SD card library ("starting in the Windows directory"), and the game quit.
@@ -968,7 +1016,21 @@ static size_t guest_path_of_mount_source(char *buf, size_t len, size_t cap, int 
     return best->dst_len + rest;
 }
 
-static ssize_t postprocess_readlink(const char *linkpath, char *buf, ssize_t ret, size_t bufsiz) {
+static char *guest_path_of_allocated_mount_source(char *res) {
+    size_t len = strlen(res);
+    char tmp[PATH_MAX];
+    if (len >= sizeof(tmp)) return res;
+    memcpy(tmp, res, len + 1);
+    int converted = 0;
+    size_t n = guest_path_of_mount_source(tmp, len, sizeof(tmp), &converted);
+    if (!converted) return res;
+    char *grown = realloc(res, n + 1);
+    if (!grown) return res;
+    memcpy(grown, tmp, n + 1);
+    return grown;
+}
+
+static ssize_t postprocess_named_readlink(const char *linkpath, const char *named, char *buf, ssize_t ret, size_t bufsiz) {
     if (ret <= 0) return ret;
     if ((size_t)ret < bufsiz) {
         buf[ret] = '\0';
@@ -977,7 +1039,7 @@ static ssize_t postprocess_readlink(const char *linkpath, char *buf, ssize_t ret
     ret = (ssize_t)guest_path_of_mount_source(buf, (size_t)ret, bufsiz, NULL);
 
     // 1. Strip g_ddnatv_root if target starts with it
-    if (g_ddnatv_root_len > 0 && !is_proc_fd_link(linkpath)) {
+    if (g_ddnatv_root_len > 0 && !link_answers_in_kernel_form(linkpath, named)) {
         size_t rlen = g_ddnatv_root_len;
         if ((size_t)ret >= rlen && memcmp(buf, g_ddnatv_root, rlen) == 0 &&
             ((size_t)ret == rlen || buf[rlen] == '/')) {
@@ -1030,6 +1092,10 @@ static ssize_t postprocess_readlink(const char *linkpath, char *buf, ssize_t ret
     }
 
     return ret;
+}
+
+static ssize_t postprocess_readlink(const char *linkpath, char *buf, ssize_t ret, size_t bufsiz) {
+    return postprocess_named_readlink(linkpath, linkpath, buf, ret, bufsiz);
 }
 
 // Android's SELinux label, which the xattr hooks keep away from Ubuntu programs.
@@ -1206,7 +1272,7 @@ static const char *map_parent_walk(int dirfd, const char *rel, char *buf, size_t
 #endif
 
 // The absolute host path for `rel` given relative to `dirfd`, or NULL when the call needs no change.
-static const char *map_at(int dirfd, const char *rel, char *buf, size_t size) {
+static const char *map_at_impl(int dirfd, const char *rel, char *buf, size_t size, int lookup) {
 #if defined(__aarch64__)
     if (!rel || rel[0] == '\0' || rel[0] == '/') return NULL;
 #ifndef DDNATV_HOST_TEST
@@ -1227,24 +1293,34 @@ static const char *map_at(int dirfd, const char *rel, char *buf, size_t size) {
         char guest[PATH_MAX];
         const char *base = g_at_dirs[i].guest;
         if (base[1] && climbs_past_root(base, rel)) return NULL;
-        size_t used = ddnatv_append(guest, sizeof(guest), 0, base, strlen(base));
+        size_t base_len = strlen(base);
+        size_t used = ddnatv_append(guest, sizeof(guest), 0, base, base_len);
         if (used > 1) used = ddnatv_append(guest, sizeof(guest), used, "/", 1);
-        ddnatv_append(guest, sizeof(guest), used, rel, strlen(rel));
-        const char *mapped = rewrite_path_in_root(guest, buf, size);
+        size_t len = strlen(rel);
+        ddnatv_append(guest, sizeof(guest), used, rel, len);
+        int fd = lookup && used + len < sizeof(guest) ? dirfd : -1;
+        const char *mapped = rewrite_at_in_root(guest, buf, size, fd, base_len);
+        if (!mapped) return NULL;
         if (mapped != buf) ddnatv_copy_cstr(buf, size, mapped);
         return buf;
     }
 #else
-    (void)dirfd; (void)rel; (void)buf; (void)size;
+    (void)dirfd; (void)rel; (void)buf; (void)size; (void)lookup;
 #endif
     return NULL;
 }
 
-#define DDNATV_AT_REMAP_NAMED(dirfd, pathname, buf)                               \
+static const char *map_at(int dirfd, const char *rel, char *buf, size_t size) {
+    return map_at_impl(dirfd, rel, buf, size, 0);
+}
+
+#define DDNATV_AT_REMAP_IMPL(dirfd, pathname, buf, lookup)                        \
     char buf[PATH_MAX];                                                           \
-    if (map_at((dirfd), (pathname), buf, sizeof(buf))) {                          \
+    if (map_at_impl((dirfd), (pathname), buf, sizeof(buf), (lookup))) {           \
         (dirfd) = AT_FDCWD;                                                       \
         (pathname) = buf;                                                         \
     }
+#define DDNATV_AT_REMAP_NAMED(dirfd, pathname, buf) DDNATV_AT_REMAP_IMPL(dirfd, pathname, buf, 0)
+#define DDNATV_AT_LOOKUP(dirfd, pathname, lookup) DDNATV_AT_REMAP_IMPL(dirfd, pathname, ddnatv_at_buf, lookup)
 #define DDNATV_AT_REMAP(dirfd, pathname) DDNATV_AT_REMAP_NAMED(dirfd, pathname, ddnatv_at_buf)
 #endif /* !DDNATV_HOST_TEST */
