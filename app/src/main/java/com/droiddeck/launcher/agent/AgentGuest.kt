@@ -252,18 +252,27 @@ object AgentGuest {
         synchronized(lock) { cachedFocus = null }
     }
 
-    private fun readFocusFresh(source: FileObserver, file: File): JSONObject? {
+    private fun readFocusFresh(source: FileObserver, file: File): JSONObject? =
+        readFocusFresh(file, isCurrent = { source === observer })
+
+    internal fun readFocusFresh(
+        file: File,
+        isCurrent: () -> Boolean = { true },
+        nowMs: () -> Long = System::currentTimeMillis,
+        read: (File) -> JSONObject? = ::readJson,
+    ): JSONObject? {
         val attrs = statFile(file) ?: return null
         if (!attrs.isRegularFile || attrs.size() > MAX_JSON_BYTES) return null
-        val parsed = readJson(file) ?: return null
+        val beforeStable = abs(nowMs() - attrs.lastModifiedTime().toMillis()) >= RACY_MTIME_MS
+        val parsed = read(file) ?: return null
         val after = statFile(file)
-        val afterStable = after != null && after.isRegularFile
+        val afterStable = beforeStable && after != null && after.isRegularFile
             && after.lastModifiedTime() == attrs.lastModifiedTime()
             && after.size() == attrs.size()
             && after.fileKey() == attrs.fileKey()
-            && abs(System.currentTimeMillis() - after.lastModifiedTime().toMillis()) >= RACY_MTIME_MS
+            && abs(nowMs() - after.lastModifiedTime().toMillis()) >= RACY_MTIME_MS
         synchronized(lock) {
-            if (source === observer) {
+            if (isCurrent()) {
                 if (afterStable) {
                     cachedFocus = CachedFocus(file.path, after!!.lastModifiedTime(), after.size(), after.fileKey(), parsed)
                 } else if (cachedFocus?.path == file.path) {

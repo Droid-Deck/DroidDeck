@@ -81,6 +81,32 @@ class AgentGuestFocusCacheTest {
         assertSame(third, fourth)
     }
 
+    @Test fun observerReadCrossingStabilityWindowDoesNotCacheStaleSnapshot() {
+        val file = File(tmp.root, "focus.json").apply {
+            writeText("""{"focusedApp":100,"seq":1}""")
+            setLastModified(2_000_000L)
+        }
+        var now = 2_000_010L
+        val observed = AgentGuest.readFocusFresh(
+            file = file,
+            nowMs = { now },
+            read = { target ->
+                val json = org.json.JSONObject(target.readText())
+                target.writeText("""{"focusedApp":200,"seq":2}""")
+                target.setLastModified(2_000_000L)
+                now = 2_000_060L
+                json
+            },
+        )
+        assertNotNull(observed)
+        assertEquals(100L, observed!!.optLong("focusedApp"))
+
+        val polled = AgentGuest.readFocus(file, nowMs = 2_000_070L)
+        assertNotNull(polled)
+        assertNotSame(observed, polled)
+        assertEquals(200L, polled!!.optLong("focusedApp"))
+    }
+
     @Test fun deletedFocusFileClearsCacheAndReturnsNull() {
         val file = File(tmp.root, "focus.json").apply {
             writeText("""{"focusedApp":42,"seq":1}""")
