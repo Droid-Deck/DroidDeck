@@ -40,7 +40,7 @@ object SteamAppInfo {
 
     private class LoadedCache(val json: JSONObject, val writable: Boolean)
 
-    private class ScanResult(val infos: Map<Int, Info>, val complete: Boolean)
+    private class ScanResult(val infos: Map<Int, Info>, val complete: Boolean, val present: Set<Int>? = null)
 
     private val cacheLock = Any()
     private val picsLock = Any()
@@ -207,7 +207,17 @@ object SteamAppInfo {
 
     internal fun readAll(file: File, appIds: Set<Int>): Map<Int, Info> = scanAll(file, appIds).infos
 
-    private fun scanAll(file: File, appIds: Set<Int>): ScanResult {
+    fun cached(file: File, appId: Int): Boolean? {
+        val scan = scanAll(file, setOf(appId), bodies = false)
+        val present = scan.present ?: return null
+        return when {
+            appId in present -> true
+            scan.complete -> false
+            else -> null
+        }
+    }
+
+    private fun scanAll(file: File, appIds: Set<Int>, bodies: Boolean = true): ScanResult {
         val wanted = appIds.filterTo(HashSet(appIds.size)) { it > 0 }
         if (wanted.isEmpty() || !file.isFile) return ScanResult(emptyMap(), complete = true)
         return try {
@@ -243,7 +253,7 @@ object SteamAppInfo {
                             break
                         }
                         if (id in wanted && seen.add(id)) {
-                            if (size in fixed.toLong()..MAX_ENTRY_BYTES) {
+                            if (bodies && size in fixed.toLong()..MAX_ENTRY_BYTES) {
                                 reader.skip(fixed.toLong())
                                 rawBodies[id] = reader.readBytes((size - fixed).toInt())
                             } else {
@@ -257,7 +267,7 @@ object SteamAppInfo {
                     Log.w(TAG, "appinfo: ${e.javaClass.simpleName}")
                     complete = false
                 }
-                if (rawBodies.isEmpty()) return ScanResult(emptyMap(), complete = complete)
+                if (rawBodies.isEmpty()) return ScanResult(emptyMap(), complete = complete, present = seen)
                 val keyAt: ((Int) -> String)? = if (version >= 0x29) {
                     val table = runCatching { readStringTable(channel, fileLen, tableAt) }
                         .onFailure { Log.w(TAG, "appinfo: ${it.javaClass.simpleName}") }
@@ -275,7 +285,7 @@ object SteamAppInfo {
                         out[id] = infoOf(app)
                     }.onFailure { Log.w(TAG, "appinfo: ${it.javaClass.simpleName}") }
                 }
-                ScanResult(out, complete = complete)
+                ScanResult(out, complete = complete, present = seen)
             }
         } catch (e: Exception) {
             Log.w(TAG, "appinfo: ${e.javaClass.simpleName}")
@@ -410,24 +420,26 @@ object SteamAppInfo {
         return String(bytes, Charsets.UTF_8)
     }
 
-    internal fun readMap(b: ByteBuffer, strings: List<String>?): Map<String, Any> =
-        readMapWithKeys(b, if (strings != null) { i -> strings.getOrElse(i) { "" } } else null)
+    /** With [strict], a map that runs out of bytes or holds an unknown type throws instead of returning what was read. */
+    internal fun readMap(b: ByteBuffer, strings: List<String>?, strict: Boolean = false): Map<String, Any> =
+        readMapWithKeys(b, if (strings != null) { i -> strings.getOrElse(i) { "" } } else null, strict)
 
-    private fun readMapWithKeys(b: ByteBuffer, keyAt: ((Int) -> String)?): Map<String, Any> {
+    private fun readMapWithKeys(b: ByteBuffer, keyAt: ((Int) -> String)?, strict: Boolean = false): Map<String, Any> {
         val out = LinkedHashMap<String, Any>()
         while (b.hasRemaining()) {
             val type = b.get().toInt() and 0xFF
             if (type == 0x08) return out
             val key = if (keyAt != null) keyAt(b.int) else cstring(b)
             when (type) {
-                0x00 -> out[key] = readMapWithKeys(b, keyAt)
+                0x00 -> out[key] = readMapWithKeys(b, keyAt, strict)
                 0x01 -> out[key] = cstring(b)
                 0x02 -> out[key] = b.int.toString()
                 0x03 -> out[key] = b.float.toString()
                 0x07, 0x0A -> out[key] = b.long.toString()
-                else -> return out
+                else -> if (strict) throw IllegalArgumentException("unknown VDF type $type") else return out
             }
         }
+        if (strict) throw IllegalArgumentException("unterminated VDF map")
         return out
     }
 }

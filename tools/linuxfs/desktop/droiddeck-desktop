@@ -25,7 +25,7 @@ if [ -n "${DD_DEBUG_DIR:-}" ]; then
   exec >>"$DD_DEBUG_DIR/desktop.log" 2>&1
   echo "== droiddeck-desktop $(date -u '+%Y-%m-%d %H:%M:%S UTC') ${DD_WIDTH:-1280}x${DD_HEIGHT:-720}"
 fi
-find "$XDG_RUNTIME_DIR" -mindepth 1 -maxdepth 1 ! -name 'wayland-0*' ! -name 'keymap.xkb' ! -name 'droiddeck-display-buffers' -exec rm -rf {} + 2>/dev/null
+find "$XDG_RUNTIME_DIR" -mindepth 1 -maxdepth 1 ! -name 'wayland-0*' ! -name 'keymap.xkb' ! -name 'xkb' ! -name 'droiddeck-display-buffers' -exec rm -rf {} + 2>/dev/null
 chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null
 mkdir -p /tmp/.X11-unix /tmp/.ICE-unix && chmod 1777 /tmp/.X11-unix /tmp/.ICE-unix 2>/dev/null
 export DD_DESKTOP=1
@@ -273,6 +273,11 @@ KWIN
   fi
   chmod 755 /run/droiddeck/kwin/kwin_wayland
   export PATH=/run/droiddeck/kwin:$PATH
+  # On the Redmi K Pad, Wayland Firefox loses glyphs with PanVK behind zink.
+  if [[ ${DD_DEVICE_NAME:-} == 25079RPDCC && ${DD_MALI_RENDER_STANDIN:-} == 1 &&
+        ${DD_OPEN_DRIVER:-} == 1 && ! -v MOZ_ACCELERATED ]]; then
+    export MOZ_ACCELERATED=0
+  fi
 fi
 # Plasma uses the rootfs libpipewire; the bundle's module and plugin paths leave it without a shell.
 if ! /usr/local/bin/droiddeck-pipewire start; then
@@ -287,7 +292,7 @@ if [ "${DD_DESKTOP_USER:-}" = 1 ] && [ -n "${DDNATV_ROOT:-}" ]; then
   as_user=/usr/local/bin/droiddeck-user
   echo "== droiddeck-desktop: Plasma runs as an ordinary user"
 fi
-$as_user dbus-run-session -- startplasma-wayland
+$as_user droiddeck-session-bus -- startplasma-wayland
 rc=$?
 /usr/local/bin/droiddeck-pipewire stop
 echo "== droiddeck-desktop: Plasma ended ($rc)"

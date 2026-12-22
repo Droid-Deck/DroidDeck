@@ -97,6 +97,7 @@ public class FakeInputWriter {
     public static final int PAD_TYPE_XBOX = 2;
     public static final int PAD_TYPE_DS4 = 3;
     public static final int PAD_TYPE_DUALSENSE = 4;
+    public static final int PAD_TYPE_SWITCH_PRO = 6;
     public static final int PAD_TYPE_MOUSE = 5;
 
     public static final short REL_X = 0x00;
@@ -544,18 +545,22 @@ public class FakeInputWriter {
     }
 
     public static int readImuMode(int slot) {
+        return readImuRequest(slot).mode;
+    }
+
+    static ImuModes.Request readImuRequest(int slot) {
         RingSlot ringSlot;
         synchronized (RING_LOCK) {
             ringSlot = slot >= 0 && slot < RING_SLOTS.length ? RING_SLOTS[slot] : null;
         }
-        if (ringSlot == null) return -1;
+        if (ringSlot == null) return ImuModes.Request.NONE;
         synchronized (ringSlot) {
             ByteBuffer ring = ringSlot.data;
-            if (ring == null) return 0;
+            if (ring == null) return ImuModes.Request.NONE;
             int remote = ring.getInt(REMOTE_IMU_MODE_OFFSET);
             int pid = ring.getInt(REMOTE_IMU_PID_OFFSET);
-            return ImuModes.combine(ring.getInt(IMU_MODE_OFFSET), remote,
-                    remote < 0 && pid > 0 && new File("/proc/" + pid).exists());
+            boolean remoteRunning = remote < 0 && pid > 0 && new File("/proc/" + pid).exists();
+            return ImuModes.inspect(ring.getInt(IMU_MODE_OFFSET), remote, remoteRunning);
         }
     }
 
@@ -747,15 +752,21 @@ public class FakeInputWriter {
 
         try {
             eventFile.getParentFile().mkdirs();
-            if (!eventFile.exists()) {
-                eventFile.createNewFile();
-            }
+            boolean existed = eventFile.exists();
             if (!activateRingSlot()) {
                 if (eventFile.exists()) {
                     eventFile.delete();
                 }
                 Log.e(TAG, "Failed to open fake input mmap ring: " + eventFile.getAbsolutePath());
                 return false;
+            }
+            if (!existed) {
+                try {
+                    eventFile.createNewFile();
+                } catch (IOException e) {
+                    deactivateRingSlot();
+                    throw e;
+                }
             }
             isOpen = true;
             Log.i(TAG, "Opened fake input: " + eventFile.getAbsolutePath());
@@ -850,6 +861,10 @@ public class FakeInputWriter {
 
     public synchronized void destroy() {
         destroyed = true;
+        release();
+    }
+
+    public synchronized void release() {
         reset();
         close();
         deactivateRingSlot();

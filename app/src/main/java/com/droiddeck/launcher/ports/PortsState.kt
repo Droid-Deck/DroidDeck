@@ -472,11 +472,18 @@ object PortsState {
                             }) throw Refused(app.getString(R.string.ports_zip_source_incomplete))
                         val record = File(app.filesDir, "ports/copies/%08x.json".format(target.absolutePath.hashCode()))
                         val plan = PortData.plan(port, need, source, target, shape, named, record, move, origin?.keep.orEmpty())
-                        PortData.copy(plan, { stop.get() || handle.isCancelled },
+                        val copied = PortData.copy(plan, { stop.get() || handle.isCancelled },
                             starting = { if (plan.result == plan.target) markPartial(app, plan.target.path) },
                             keepExistingZip = keepExistingZip) { p ->
                             handle.progress(p.done, p.total, p.file)
                         }
+                        if (shape == PortData.Shape.FOLDER && copied.isDirectory) {
+                            if (stop.get() || handle.isCancelled) throw InterruptedException()
+                            runCatching { PortRedistDlls.supplyMissing(app, need, source, copied, stop) }
+                                .onFailure { Log.w(TAG, "redist DLL lookup failed for ${port.id}", it) }
+                            if (stop.get() || handle.isCancelled) throw InterruptedException()
+                        }
+                        copied
                     } catch (e: InterruptedException) {
                         finish(port.id, null, app)
                         return null
@@ -531,9 +538,9 @@ object PortsState {
             val manifest = File(game.library.host, "steamapps/appmanifest_$appId.acf")
             return Origin(com.droiddeck.launcher.stores.steam.SteamStore.key(appId), game.name, emptySet(), steam = true, exact = exact) { c ->
                 com.droiddeck.launcher.stores.steam.SteamStore.uninstall(c, appId, manifest, fallback = {
-                    com.droiddeck.launcher.stores.StoreInstalls.deleteTree(folder)
-                    manifest.delete()
-                    !folder.exists() && !manifest.exists()
+                    com.droiddeck.launcher.frontend.GameRemoval.delete(
+                        com.droiddeck.launcher.frontend.GameRemoval.SteamFiles(folder, manifest, null)
+                    )
                 }) { StoresState.notifyLibraryChanged(c); refresh(c, offline = true) }
             }
         }

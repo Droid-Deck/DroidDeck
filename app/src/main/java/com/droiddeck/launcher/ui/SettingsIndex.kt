@@ -105,8 +105,15 @@ internal object SettingsIndex {
         s(SettingsSection.PERFORMANCE, R.string.perf_hostname, "name"),
         s(SettingsSection.PERFORMANCE, R.string.perf_desktop_as_user, "root", "user", "sudo", "fakeroot"),
 
-        s(SettingsSection.CONTROLLER, R.string.setup_tab_controller, "gamepad", "buttons", "mapping", "profile", "remap"),
+        s(SettingsSection.CONTROLLER, R.string.setup_tab_controller, "gamepad", "buttons", "mapping", "profile", "remap", "default profile", "desktop mode", "game mode"),
         s(SettingsSection.CONTROLLER, R.string.input_corner_tap, "double tap", "corner", "in-game menu", "drawer", "shortcut"),
+        s(SettingsSection.CONTROLLER, R.string.ctrl_rumble, "rumble", "haptics"),
+        s(SettingsSection.CONTROLLER, R.string.ctrl_dead_zone, "deadzone", "drift", "stick"),
+        s(SettingsSection.CONTROLLER, R.string.ctrl_joycon_vr, "joycon", "joy-con", "vr"),
+        s(SettingsSection.CONTROLLER, R.string.drawer_steam_menu, "physical button shortcuts", "shortcut", "home button", "guide button"),
+        s(SettingsSection.CONTROLLER, R.string.drawer_open_qam, "physical button shortcuts", "shortcut", "qam"),
+        s(SettingsSection.CONTROLLER, R.string.shortcuts_dd_menu, "physical button shortcuts", "shortcut"),
+        s(SettingsSection.CONTROLLER, R.string.input_measure, "input lag", "latency", "diagnostics"),
         SettingsEntry(SettingsPlace.TAB, R.string.rail_storage, tab = "storage", words = listOf("sd card", "space", "uninstall", "disk")),
         SettingsEntry(SettingsPlace.TAB, R.string.storage_shared_mount, tab = "storage", words = listOf("sdcard", "mount", "privacy", "files")),
         SettingsEntry(SettingsPlace.TAB, R.string.rail_sync, tab = "sync", words = listOf("syncthing", "saves")),
@@ -138,6 +145,7 @@ internal object SettingsIndex {
         s(SettingsSection.LAUNCHER, R.string.setup_page_swipe, "gesture"),
         s(SettingsSection.LAUNCHER, R.string.setup_controller_haptics, "vibration", "rumble"),
         s(SettingsSection.LAUNCHER, R.string.setup_dual_screen_launcher, "thor", "second screen", "bottom screen"),
+        s(SettingsSection.LAUNCHER, R.string.setup_android_app_display, "android apps", "primary screen", "secondary screen", "ask", "launch"),
         s(SettingsSection.LAUNCHER, R.string.setup_low_storage_warning),
         SettingsEntry(
             SettingsPlace.SETTINGS, R.string.setup_discord_presence, section = SettingsSection.LAUNCHER,
@@ -177,6 +185,7 @@ internal object SettingsIndex {
         d(R.string.drawer_page_controller, R.string.flow_layout, "touch layout", "edit layout", "on-screen", "osc"),
         d(R.string.drawer_page_controller, R.string.flow_buttons, "remap", "mapping", "bindings", "buttons", "per game", "profile"),
         d(R.string.drawer_page_controller, R.string.drawer_pc_keyboard, "keyboard", "typing"),
+        d(R.string.drawer_page_controller, R.string.drawer_desktop_keyboard, "desktop", "keyboard", "pc", "android", "default", "ime"),
         d(R.string.mode_session, R.string.report_problem, "logs", "log", "bug", "crash", "share", "zip"),
         d(R.string.mode_session, R.string.mode_suspend, "sleep", "background", "native", "resume"),
 
