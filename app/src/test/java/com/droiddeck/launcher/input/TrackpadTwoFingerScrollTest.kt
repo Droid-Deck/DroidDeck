@@ -300,7 +300,6 @@ class TrackpadTwoFingerScrollTest {
             assertFalse("continuation move after cancel must not reactivate scrolling", scroll.active)
             assertEquals(listOf(0f to 20f), recorder.scrolls)
 
-            // Another device starting and also being cancelled must not overwrite device 7's retired stream.
             val otherDown = motionEvent(MotionEvent.ACTION_DOWN, 100f, 100f, MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE, deviceId = 8, downTime = 150L)
             val otherMove = motionEvent(MotionEvent.ACTION_MOVE, 100f, 80f, MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE, axisScrollY = 15f, deviceId = 8, downTime = 150L)
             val otherUp = motionEvent(MotionEvent.ACTION_UP, 100f, 80f, MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE, deviceId = 8, downTime = 150L)

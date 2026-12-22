@@ -3,11 +3,6 @@ package com.droiddeck.launcher.input
 import android.os.Build
 import android.view.MotionEvent
 
-/**
- * Translates Android 14+ hardware trackpad two-finger swipe streams
- * ([MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE]) into guest scroll/wheel input instead of
- * letting `ACTION_MOVE` fall through as cursor motion.
- */
 class TrackpadTwoFingerScroll(private val listener: Listener) {
     interface Listener {
         fun onScroll(dx: Float, dy: Float)
@@ -121,8 +116,6 @@ class TrackpadTwoFingerScroll(private val listener: Listener) {
                     dx = axisScrollX
                     dy = axisScrollY
                 } else if (!lastX.isNaN() && !lastY.isNaN()) {
-                    // Android synthesizes a fake single-finger drag for two-finger swipes, so
-                    // upward motion (decreasing Y) scrolls down, matching TouchpadGestures.
                     dx = lastX - x
                     dy = lastY - y
                 } else {
