@@ -66,6 +66,14 @@ int main()
 	assert( out2[ 1 ].surfaceFormat.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 && out2[ 1 ].pNext == &compression[ 1 ] );
 	assert( compression[ 0 ].imageCompressionFlags == 10 && compression[ 1 ].imageCompressionFlags == 12 && compression[ 2 ].imageCompressionFlags == 0 );
 
+	const auto grown = [&]( uint32_t *pCount, VkSurfaceFormatKHR *pFormats )
+	{
+		const VkResult result = query( pCount, pFormats );
+		return pFormats ? VK_INCOMPLETE : result;
+	};
+	count = out.size();
+	assert( SurfaceFormatList::list( grown, true, {}, &count, out.data() ) == VK_INCOMPLETE && count == 2 );
+
 	const auto lost = []( uint32_t *, VkSurfaceFormatKHR * ) { return VK_ERROR_SURFACE_LOST_KHR; };
 	count = out.size();
 	assert( SurfaceFormatList::list( lost, true, s_Hdr, &count, out.data() ) == VK_ERROR_SURFACE_LOST_KHR );

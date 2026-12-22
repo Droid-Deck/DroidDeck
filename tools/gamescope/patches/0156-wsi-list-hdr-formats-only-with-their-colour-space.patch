@@ -163,7 +163,7 @@ index 0000000..08d5de7
 +    for (uint32_t i = 0; i < written; i++)
 +      surfaceFormat(pEntries[i]) = i < kept.size() ? surfaceFormat(base[kept[i]]) : extras[i - kept.size()];
 +    *pCount = written;
-+    return written < total ? VK_INCOMPLETE : VK_SUCCESS;
++    return written < total || result == VK_INCOMPLETE ? VK_INCOMPLETE : VK_SUCCESS;
 +  }
 +
 +}
