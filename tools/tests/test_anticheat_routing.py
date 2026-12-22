@@ -354,6 +354,27 @@ class AntiCheatRoutingTest(unittest.TestCase):
         routed = json.loads(self.record.read_text())
         self.assertEqual(routed["argv"][1], str(tool / "proton"))
 
+    def test_loose_program_beside_another_games_anti_cheat_stays_on_arm64(self):
+        folder = self.root / "Games"
+        (folder / "Other" / "EasyAntiCheat").mkdir(parents=True)
+        (folder / "Other" / "EasyAntiCheat" / "Settings.json").write_text("{}")
+        loose = folder / "tool.exe"
+        loose.write_text("")
+        self.tool("DroidDeck-Proton-11.0-1-x86_64")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        script = SETUP.replace("/usr/local/bin/droiddeck-fex", str(self.fex)).replace(
+            "/usr/local/share/fex-emu/.droiddeck-patches", str(self.patches)) + (
+            "dd_game_cpus() { :; }\n"
+            "verb=$1; shift\n"
+            "dd_anticheat \"$@\"\n"
+            "echo stayed\n")
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.root), "DD_RECORD": str(self.record),
+               "STEAM_COMPAT_INSTALL_PATH": "", "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(self.steam)}
+        result = subprocess.run(["bash", "-c", script, "launcher", "waitforexitandrun", str(loose)],
+                                env=env, capture_output=True, text=True, timeout=30)
+        self.assertIn("stayed", result.stdout, result.stderr)
+        self.assertFalse(self.record.exists())
+
     def test_direct_x86_64_wrapper_exports_arm64_store_proton_before_store_hook(self):
         x64_tool = self.tool("DroidDeck-Proton-11.0-1-x86_64")
         bionic = self.steam / "compatibilitytools.d" / "DroidDeck-Proton-12.0-bionic"

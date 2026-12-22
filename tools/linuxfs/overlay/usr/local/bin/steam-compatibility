@@ -336,7 +336,7 @@ dd_x86_64_proton() {
 }
 
 dd_anticheat_dir() {
-  local d=${STEAM_COMPAT_INSTALL_PATH:-} arg cur i first=
+  local d=${STEAM_COMPAT_INSTALL_PATH:-} arg cur i
   if [ -n "$d" ]; then
     [ -d "$d" ] && printf '%s\\n' "$d"
     return
@@ -350,7 +350,6 @@ dd_anticheat_dir() {
       continue
     fi
     cur=$(cd "$cur" 2>/dev/null && pwd) || continue
-    [ -n "$first" ] || first=$cur
     d=$cur
     i=0
     while [ "$i" -lt 6 ]; do
@@ -364,7 +363,6 @@ dd_anticheat_dir() {
     done
   done
   [ -f "$PWD/.droiddeck-store.json" ] && { printf '%s\\n' "$PWD"; return 0; }
-  [ -n "$first" ] && { printf '%s\\n' "$first"; return 0; }
   return 1
 }
 
