@@ -3933,17 +3933,19 @@ class ProtonDefaultTest(unittest.TestCase):
         platforms = {
             "427520": ({"linux", "macos", "windows"}, "", "game"),
             "4385780": ({"linux", "windows"}, "64", "game"),
+            "4415500": ({"linux", "windows"}, "64", "demo"),
             "42": ({"linux", "windows"}, "64", "game"),
         }
         globals_["appinfo_platforms"] = lambda _path, wanted: {
             app: meta for app, meta in platforms.items() if app in wanted
         }
         try:
-            native = COMPAT["native_targets"]("/nonexistent", ["427520", "4385780", "42"])
+            native = COMPAT["native_targets"]("/nonexistent", ["427520", "4385780", "4415500", "42"])
         finally:
             globals_["appinfo_platforms"] = original_platforms
         self.assertEqual(native["427520"], COMPAT["FEX_TOOL"])
         self.assertEqual(native["4385780"], COMPAT["FEX_TOOL"])
+        self.assertEqual(native["4415500"], COMPAT["FEX_TOOL"])
         self.assertIs(native["42"], COMPAT["NATIVE_CHOICE"])
 
         for app in ("427520", "4385780"):
