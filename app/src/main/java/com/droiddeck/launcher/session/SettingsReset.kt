@@ -53,6 +53,7 @@ object SettingsReset {
         context.getSharedPreferences("steam_touch", Context.MODE_PRIVATE).edit()
             .apply { STEAM_TOUCH_KEYS.forEach { remove(it) } }.commit()
         DownloadSource.reset(context)
+        com.droiddeck.launcher.storage.StorageState.setKeepGameFiles(context, true)
         com.droiddeck.launcher.agent.AgentAccess.setCommandsEnabled(context, false)
 
         if (gameProfiles) {
