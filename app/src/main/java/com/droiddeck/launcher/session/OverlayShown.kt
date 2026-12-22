@@ -11,7 +11,7 @@ object OverlayShown {
 
     private data class CachedState(
         val tmpPath: String,
-        val dirMtime: FileTime,
+        val dirMtime: FileTime?,
         val dirKey: Any?,
         val candidates: List<File>,
         val configPath: String?,
@@ -35,9 +35,7 @@ object OverlayShown {
         val tmpDir = File(root, "tmp")
         val dirAttrs = stat(tmpDir)
         if (dirAttrs == null || !dirAttrs.isDirectory) {
-            synchronized(lock) {
-                if (cached?.tmpPath == tmpDir.path) cached = null
-            }
+            clearFor(tmpDir.path)
             return false
         }
         val dirMtime = dirAttrs.lastModifiedTime()
@@ -45,13 +43,17 @@ object OverlayShown {
         val prev = synchronized(lock) { cached?.takeIf { it.tmpPath == tmpDir.path } }
 
         val dirStable = abs(nowMs - dirMtime.toMillis()) >= RACY_MTIME_MS
-        val candidates = if (prev != null && dirStable && prev.dirMtime == dirMtime && prev.dirKey == dirKey) {
-            prev.candidates
+        val reusedDir = prev != null && dirStable && prev.dirMtime == dirMtime && prev.dirKey == dirKey
+        val candidates = if (reusedDir) {
+            prev!!.candidates
         } else {
             onDirScan?.invoke()
-            tmpDir.listFiles { f -> f.name.startsWith("mangohud.") || f.name == "droiddeck-mangohud.conf" }
-                ?.asList()
-                .orEmpty()
+            val listed = tmpDir.listFiles { f -> f.name.startsWith("mangohud.") || f.name == "droiddeck-mangohud.conf" }
+            if (listed == null) {
+                clearFor(tmpDir.path)
+                return false
+            }
+            listed.asList()
         }
 
         var newest: File? = null
@@ -64,15 +66,18 @@ object OverlayShown {
             }
         }
 
+        val afterDir = if (dirStable) stat(tmpDir) else null
+        val cacheDir = dirStable && afterDir != null && afterDir.isDirectory
+            && afterDir.lastModifiedTime() == dirMtime
+            && afterDir.fileKey() == dirKey
+
         if (newest == null || newestAttrs == null) {
-            val afterDir = stat(tmpDir)
-            if (afterDir != null && afterDir.isDirectory
-                && afterDir.lastModifiedTime() == dirMtime
-                && afterDir.fileKey() == dirKey
-            ) {
+            if (cacheDir) {
                 synchronized(lock) {
                     cached = CachedState(tmpDir.path, dirMtime, dirKey, candidates, null, null, -1L, null, false)
                 }
+            } else {
+                clearFor(tmpDir.path)
             }
             return false
         }
@@ -87,10 +92,13 @@ object OverlayShown {
             && prev.fileLength == fileLen
             && prev.fileKey == fileKey
         ) {
-            if (prev.dirMtime != dirMtime || prev.dirKey != dirKey || prev.candidates !== candidates) {
+            if (!reusedDir) {
                 synchronized(lock) {
                     cached = CachedState(
-                        tmpDir.path, dirMtime, dirKey, candidates,
+                        tmpDir.path,
+                        if (cacheDir) dirMtime else null,
+                        if (cacheDir) dirKey else null,
+                        if (cacheDir) candidates else emptyList(),
                         newest.path, fileMtime, fileLen, fileKey, prev.shown,
                     )
                 }
@@ -99,21 +107,41 @@ object OverlayShown {
         }
 
         onFileRead?.invoke()
-        val shown = runCatching { !newest.readText().contains("no_display") }.getOrDefault(false)
-        val afterFile = stat(newest)
-        if (afterFile != null && afterFile.isRegularFile
+        val text = runCatching { newest.readText() }.getOrNull()
+        if (text == null) {
+            clearFor(tmpDir.path)
+            return false
+        }
+        val shown = !text.contains("no_display")
+        val afterFile = if (fileStable) stat(newest) else null
+        val cacheFile = fileStable && afterFile != null && afterFile.isRegularFile
             && afterFile.lastModifiedTime() == fileMtime
             && afterFile.size() == fileLen
             && afterFile.fileKey() == fileKey
-        ) {
+        if (cacheDir || cacheFile) {
             synchronized(lock) {
                 cached = CachedState(
-                    tmpDir.path, dirMtime, dirKey, candidates,
-                    newest.path, fileMtime, fileLen, fileKey, shown,
+                    tmpDir.path,
+                    if (cacheDir) dirMtime else null,
+                    if (cacheDir) dirKey else null,
+                    if (cacheDir) candidates else emptyList(),
+                    if (cacheFile) newest.path else null,
+                    if (cacheFile) fileMtime else null,
+                    if (cacheFile) fileLen else -1L,
+                    if (cacheFile) fileKey else null,
+                    shown,
                 )
             }
+        } else {
+            clearFor(tmpDir.path)
         }
         return shown
+    }
+
+    private fun clearFor(tmpPath: String) {
+        synchronized(lock) {
+            if (cached?.tmpPath == tmpPath) cached = null
+        }
     }
 
     internal fun clearCache() {
