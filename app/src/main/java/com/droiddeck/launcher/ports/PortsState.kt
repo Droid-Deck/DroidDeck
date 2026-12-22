@@ -126,8 +126,8 @@ object PortsState {
     private var marks = 0L
     private val markedAt = mutableMapOf<String, Long>()
 
-    internal fun markDelivered(app: Context, key: String, path: String, repaired: Collection<File> = emptyList()) {
-        editPartial(app) { PortPartial.finish(it, path, folder = File(path).isDirectory, repaired = repaired) }
+    internal fun markDelivered(app: Context, key: String, path: String, repaired: Set<File> = emptySet(), clearSubtree: Boolean = false) {
+        editPartial(app) { PortPartial.finish(it, path, folder = File(path).isDirectory, repaired = repaired, clearSubtree = clearSubtree) }
         main.post {
             markedAt[key] = ++marks
             delivered = delivered + (key to path)
@@ -463,6 +463,7 @@ object PortsState {
                 private fun transfer(handle: DownloadQueue.JobHandle, reserve: (String) -> Unit): String? {
                     handle.stage(DownloadStage.MANIFEST)
                     var origin: Origin? = null
+                    var repaired: Set<File> = emptySet()
                     val out = try {
                         origin = if (move) originOf(app, source) else null
                         origin?.let { o ->
@@ -478,6 +479,12 @@ object PortsState {
                             }) throw Refused(app.getString(R.string.ports_zip_source_incomplete))
                         val record = File(app.filesDir, "ports/copies/%08x.json".format(target.absolutePath.hashCode()))
                         val plan = PortData.plan(port, need, source, target, shape, named, record, move, origin?.keep.orEmpty())
+                        if (need?.wholeFolder == true && shape == PortData.Shape.FOLDER && named.isEmpty() && source.exists()) {
+                            val root = target.absoluteFile
+                            repaired = PortData.files(plan).flatMapTo(HashSet()) { f ->
+                                generateSequence(File(root, f.rel)) { it.parentFile }.takeWhile { it != root }
+                            }
+                        }
                         val copied = PortData.copy(plan, { stop.get() || handle.isCancelled },
                             starting = { if (plan.result == plan.target) markPartial(app, plan.target.path) },
                             keepExistingZip = keepExistingZip) { p ->
@@ -503,9 +510,6 @@ object PortsState {
                         finish(port.id, message, app)
                         throw IllegalStateException(message)
                     }
-                    val repaired = if (need?.wholeFolder == true && shape == PortData.Shape.FOLDER && named.isEmpty()) {
-                        source.listFiles().orEmpty().map { File(out, it.name) }
-                    } else emptyList()
                     markDelivered(app, deliveryKey(port.id, need), out.absolutePath, repaired)
                     origin?.takeIf { it.exact }?.let { o ->
                         Log.i(TAG, "moved ${o.title} into ${out.path}; uninstalling what is left of it")
@@ -583,13 +587,14 @@ object PortsState {
                 ?: com.droiddeck.launcher.stores.steam.SteamExportJob(app, job.getInt("appId"), job.getString("os"), job.getString("branch"), target, starting)
             object : DownloadQueue.DownloadJob {
                 override fun run(handle: DownloadQueue.JobHandle): String? {
+                    var repaired: Set<File> = emptySet()
                     val out = try {
                         inner.run(handle)
                     } catch (e: Exception) {
                         finish(portId, e.message ?: e.toString(), app)
                         throw e
                     } ?: run { finish(portId, null, app); return null }
-                    markDelivered(app, key, out, if (job.optBoolean("wholeFolder")) listOf(File(out)) else emptyList())
+                    markDelivered(app, key, out, clearSubtree = job.optBoolean("wholeFolder"))
                     finish(portId, null, app)
                     return out
                 }

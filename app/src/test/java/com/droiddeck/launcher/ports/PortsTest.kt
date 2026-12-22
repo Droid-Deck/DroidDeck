@@ -92,13 +92,13 @@ class PortsTest {
         shadowOf(android.os.Looper.getMainLooper()).idle()
         assertFalse(PortsState.deliveredAny("folder-only", listOf(need), apk))
         assertFalse(PortMatch.holdsGame(target, need) { PortPartial.isTreePartial(PortsState.partial, it) })
-        val untouched = target.resolve("other").apply { mkdirs() }
+        val untouched = target.resolve("GameData/other").apply { mkdirs() }
         PortsState.markPartial(app, untouched.path)
-        PortsState.markDelivered(app, key, target.path, listOf(target.resolve("GameData")))
+        PortsState.markDelivered(app, key, target.path, setOf(target.resolve("GameData"), nested))
         shadowOf(android.os.Looper.getMainLooper()).idle()
         assertFalse(PortsState.isPartial(nested.path))
         assertTrue(PortsState.isPartial(untouched.path))
-        PortsState.markDelivered(app, key, target.path, listOf(target))
+        PortsState.markDelivered(app, key, target.path, clearSubtree = true)
         shadowOf(android.os.Looper.getMainLooper()).idle()
         assertTrue(PortsState.deliveredAny("folder-only", listOf(need), apk))
         assertTrue(PortMatch.holdsGame(target, need) { PortPartial.isTreePartial(PortsState.partial, it) })
