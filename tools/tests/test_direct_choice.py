@@ -17,10 +17,12 @@ static struct dd_direct_choice c;
 static int64_t now = 1000000000LL;
 static int copies, directs, slow_copies, turns;
 
-/* 60 frames a second; every nth copy is slow (0: none). */
+static double copy_fps = 60, direct_fps = 60;
+
+/* Every nth copy is slow (0: none). */
 static void run(double seconds, int slow_every) {
-    for (int i = 0; i < (int)(seconds * 60); i++) {
-        now += 16666667;
+    for (const int64_t end = now + (int64_t)(seconds * 1e9); now < end;) {
+        now += (int64_t)(1e9 / (c.direct ? direct_fps : copy_fps));
         if (dd_direct_wanted(&c, now)) { directs++; continue; }
         const int slow = slow_every && ++copies % slow_every == 0;
         if (!slow_every) copies++;
@@ -45,7 +47,7 @@ int main(int argc, char **argv) {
         count_from_here();
         run(600, 1);
         assert(turns >= 6 && turns <= 10);
-        assert(slow_copies == turns * DD_TRY_SLOW_MAX);
+        assert(slow_copies <= turns * (DD_PACE_SKIP + DD_PACE_SEEN + 2));
         break;
     case 2: /* heavy, then light for good: back to copies at the next try */
         run(100, 1);
@@ -63,6 +65,31 @@ int main(int argc, char **argv) {
     case 4: /* half of the copies wait: that is enough */
         run(5, 2);
         assert(turns >= 1 && directs > copies);
+        break;
+    case 5: /* slow copies, but the display holds the buffers: copies, and ever fewer tries */
+        copy_fps = 55;
+        direct_fps = 40;
+        run(600, 1);
+        assert(turns >= 4 && turns <= 10);
+        assert(directs < copies / 40);
+        break;
+    case 6: /* direct frames win again later: they are found again and kept */
+        copy_fps = 55;
+        direct_fps = 40;
+        run(100, 1);
+        copy_fps = 35;
+        direct_fps = 47;
+        run(130, 1);
+        count_from_here();
+        run(300, 1);
+        assert(directs > copies * 20);
+        break;
+    case 7: /* a pause is no slow frame */
+        copy_fps = direct_fps = 30;
+        run(0.8, 1);
+        now += 1000000000LL;
+        run(1, 1);
+        assert(c.direct && turns == 1);
         break;
     }
     return 0;
@@ -104,6 +131,15 @@ class DirectChoiceTest(unittest.TestCase):
 
     def test_copies_that_wait_now_and_then_are_enough(self):
         self.case_passes(4)
+
+    def test_direct_frames_that_are_the_slower_way_are_left(self):
+        self.case_passes(5)
+
+    def test_direct_frames_are_found_again_once_they_are_faster(self):
+        self.case_passes(6)
+
+    def test_a_pause_is_not_counted_as_a_slow_frame(self):
+        self.case_passes(7)
 
 
 if __name__ == '__main__':

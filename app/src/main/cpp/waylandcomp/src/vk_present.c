@@ -3670,9 +3670,10 @@ static int merge_wait_fds(int a, int b) {
 
 int vkp_blit_images(const struct vkp_blit *blits, int n) {
     int wait_fd = -1;
-    for (int i = 0; i < n; i++) {
-        if (wait_fd == -2) { if (blits[i].wait_fd >= 0) close(blits[i].wait_fd); continue; }
-        wait_fd = merge_wait_fds(wait_fd, blits[i].wait_fd);
+    for (int i = 0; i < 2 * n; i++) {
+        const int fd = i % 2 ? blits[i / 2].src_fd : blits[i / 2].wait_fd;
+        if (wait_fd == -2) { if (fd >= 0) close(fd); continue; }
+        wait_fd = merge_wait_fds(wait_fd, fd);
     }
     int valid = n > 0 && wait_fd != -2;
     for (int i = 0; valid && i < n; i++) {
