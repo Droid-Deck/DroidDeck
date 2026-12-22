@@ -9,7 +9,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "vramcap_budget.h"
+#include "vramcap.h"
 
 #define EXPORT __attribute__((visibility("default")))
 
@@ -24,6 +24,7 @@ struct inst {
     VkInstance handle;
     PFN_vkGetInstanceProcAddr gipa;
     PFN_vkDestroyInstance destroy;
+    PFN_vkGetPhysicalDeviceMemoryProperties mem;
     PFN_vkGetPhysicalDeviceMemoryProperties2 mem2;
     PFN_vkGetPhysicalDeviceMemoryProperties2 mem2_khr;
 };
@@ -58,35 +59,49 @@ static struct dev *dev_for(const void *obj) {
     return r;
 }
 
-static void say(const char *what) {
-    fprintf(stderr, "[droiddeck-vram-cap] pid %d: %s\n", (int)getpid(), what);
-}
-
-static void announce(void) {
+static void announce(const VkPhysicalDeviceMemoryProperties *before) {
     if (__atomic_exchange_n(&g_announced, 1, __ATOMIC_RELAXED)) return;
-    char line[96];
-    snprintf(line, sizeof(line), "reported device memory budget %llu MB", (unsigned long long)(g_cap >> 20));
-    say(line);
+    VkDeviceSize driver = 0, reported = 0;
+    for (uint32_t i = 0; i < before->memoryHeapCount && i < VK_MAX_MEMORY_HEAPS; i++)
+        if (before->memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
+            driver += before->memoryHeaps[i].size;
+            reported += vramcap_clamp(before->memoryHeaps[i].size, g_cap);
+        }
+    fprintf(stderr, "[droiddeck-vram-cap] pid %d: device-local memory reported as %llu MB (driver %llu MB)\n",
+            (int)getpid(), (unsigned long long)(reported >> 20), (unsigned long long)(driver >> 20));
 }
 
-static void clamp_properties2(PFN_vkGetPhysicalDeviceMemoryProperties2 next, VkPhysicalDevice pd,
-                              VkPhysicalDeviceMemoryProperties2 *out) {
-    next(pd, out);
+static void clamp(VkPhysicalDeviceMemoryProperties *p) {
+    announce(p);
+    vramcap_heaps(p, g_cap);
+}
+
+static void clamp2(VkPhysicalDeviceMemoryProperties2 *out) {
+    clamp(&out->memoryProperties);
     for (VkBaseOutStructure *s = out->pNext; s; s = s->pNext)
-        if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT) {
+        if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT)
             vramcap_budget(&out->memoryProperties, (VkPhysicalDeviceMemoryBudgetPropertiesEXT *)s, g_cap);
-            if (g_cap) announce();
-        }
+}
+
+static void VKAPI_CALL GetMemoryProperties(VkPhysicalDevice pd, VkPhysicalDeviceMemoryProperties *out) {
+    struct inst *in = inst_for(pd);
+    if (!in) return;
+    in->mem(pd, out);
+    clamp(out);
 }
 
 static void VKAPI_CALL GetMemoryProperties2(VkPhysicalDevice pd, VkPhysicalDeviceMemoryProperties2 *out) {
     struct inst *in = inst_for(pd);
-    if (in) clamp_properties2(in->mem2, pd, out);
+    if (!in) return;
+    in->mem2(pd, out);
+    clamp2(out);
 }
 
 static void VKAPI_CALL GetMemoryProperties2KHR(VkPhysicalDevice pd, VkPhysicalDeviceMemoryProperties2 *out) {
     struct inst *in = inst_for(pd);
-    if (in) clamp_properties2(in->mem2_khr, pd, out);
+    if (!in) return;
+    in->mem2_khr(pd, out);
+    clamp2(out);
 }
 
 static VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo *ci, const VkAllocationCallbacks *alloc, VkInstance *out) {
@@ -105,6 +120,7 @@ static VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo *ci, const 
     in->handle = *out;
     in->gipa = next_gipa;
     in->destroy = (PFN_vkDestroyInstance)next_gipa(*out, "vkDestroyInstance");
+    in->mem = (PFN_vkGetPhysicalDeviceMemoryProperties)next_gipa(*out, "vkGetPhysicalDeviceMemoryProperties");
     in->mem2 = (PFN_vkGetPhysicalDeviceMemoryProperties2)next_gipa(*out, "vkGetPhysicalDeviceMemoryProperties2");
     in->mem2_khr = (PFN_vkGetPhysicalDeviceMemoryProperties2)next_gipa(*out, "vkGetPhysicalDeviceMemoryProperties2KHR");
     pthread_mutex_lock(&g_lock);
@@ -126,16 +142,11 @@ static void VKAPI_CALL DestroyInstance(VkInstance instance, const VkAllocationCa
     if (destroy) destroy(instance, alloc);
 }
 
-static VkLayerDeviceCreateInfo *device_chain(const VkDeviceCreateInfo *ci, VkLayerFunction function) {
-    VkLayerDeviceCreateInfo *c = (VkLayerDeviceCreateInfo *)ci->pNext;
-    while (c && !(c->sType == VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO && c->function == function))
-        c = (VkLayerDeviceCreateInfo *)c->pNext;
-    return c;
-}
-
 static VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice pd, const VkDeviceCreateInfo *ci, const VkAllocationCallbacks *alloc,
                                         VkDevice *out) {
-    VkLayerDeviceCreateInfo *link = device_chain(ci, VK_LAYER_LINK_INFO);
+    VkLayerDeviceCreateInfo *link = (VkLayerDeviceCreateInfo *)ci->pNext;
+    while (link && !(link->sType == VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO && link->function == VK_LAYER_LINK_INFO))
+        link = (VkLayerDeviceCreateInfo *)link->pNext;
     if (!link) return VK_ERROR_INITIALIZATION_FAILED;
     PFN_vkGetInstanceProcAddr next_gipa = link->u.pLayerInfo->pfnNextGetInstanceProcAddr;
     PFN_vkGetDeviceProcAddr next_gdpa = link->u.pLayerInfo->pfnNextGetDeviceProcAddr;
@@ -182,6 +193,7 @@ EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL DroidDeckVramCap_GetInstanceProc
     struct inst *in = inst_for(instance);
     if (!in) return NULL;
     if (g_cap) {
+        if (!strcmp(name, "vkGetPhysicalDeviceMemoryProperties") && in->mem) return (PFN_vkVoidFunction)GetMemoryProperties;
         if (!strcmp(name, "vkGetPhysicalDeviceMemoryProperties2") && in->mem2) return (PFN_vkVoidFunction)GetMemoryProperties2;
         if (!strcmp(name, "vkGetPhysicalDeviceMemoryProperties2KHR") && in->mem2_khr)
             return (PFN_vkVoidFunction)GetMemoryProperties2KHR;

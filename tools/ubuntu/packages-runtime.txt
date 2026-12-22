@@ -1,4 +1,5 @@
 7zip
+adb
 apt
 base-files
 base-passwd
@@ -28,12 +29,14 @@ gamescope
 gir1.2-flatpak-1.0
 gir1.2-glib-2.0
 gir1.2-gtk-3.0
+gir1.2-ibus-1.0
 gnu-coreutils
 gnupg-agent
 gpgv
 grep
 gzip
 hostname
+ibus
 iproute2
 iputils-ping
 less
@@ -179,6 +182,7 @@ libxcb-res0
 libxcb-shm0
 libxcb-xfixes0
 libxcb-xinput0
+libxcb-xkb1
 libxcb1
 libxcomposite1
 libxcursor1
@@ -188,6 +192,7 @@ libxext6
 libxfixes3
 libxi6
 libxinerama1
+libxkbcommon-x11-0
 libxkbcommon0
 libxml2-16
 libxmu6
@@ -218,7 +223,9 @@ psmisc
 pulseaudio-utils
 python3
 python3-gi
+python3-ibus-1.0
 python3-zstandard
+scrcpy
 sed
 sensible-utils
 strace

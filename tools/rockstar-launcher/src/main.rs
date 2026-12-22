@@ -26,7 +26,7 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
     use droiddeck_rockstar_launcher::{
         pipe::Listener,
         sdk::{Message, Session},
-        wait_for_game, Frame, Length,
+        sdk_connection, wait_for_game, Frame, Length,
     };
     use std::io::{Read, Write};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -146,14 +146,21 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
         None
     };
     let mut identity_listeners = Vec::new();
+    let mut identity_names = Vec::new();
     if session.is_some() {
-        for name in
-            droiddeck_rockstar_launcher::identity::pipe_names(&mut std::fs::File::open(&exe)?)?
-        {
-            identity_listeners.push(Listener::new(&name, Duration::from_secs(90))?);
+        identity_names = droiddeck_rockstar_launcher::identity::title_pipe_names(&exe)?;
+        for name in &identity_names {
+            identity_listeners.push(Listener::new(name, Duration::from_secs(90))?);
         }
     }
-    log("launcher pipes created");
+    log(&format!(
+        "launcher pipes created, identity: {}",
+        if identity_names.is_empty() {
+            "none".to_owned()
+        } else {
+            identity_names.join(", ")
+        }
+    ));
     let mut command = std::process::Command::new(exe);
     command.current_dir(workdir).args(args?);
     if session.is_some() {
@@ -188,6 +195,7 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
     let (result, handshake) = std::sync::mpsc::sync_channel(1);
     std::thread::spawn(move || {
         let serve = || -> std::io::Result<()> {
+            let mut legacy_authenticated = false;
             if let Some((listener, material, terminated)) = legacy {
                 let mut pipe = listener.accept()?;
                 log("legacy launcher pipe connected");
@@ -218,9 +226,14 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
                     },
                 )?;
                 log("legacy launcher handshake complete");
+                legacy_authenticated = true;
             }
             if let (Some(listener), Some(session)) = (sdk_listener, session) {
-                let mut pipe = listener.accept()?.with_deadline(Duration::from_secs(90));
+                let Some(pipe) = sdk_connection(listener.accept(), legacy_authenticated)? else {
+                    log("SDK pipe unused after legacy launcher handshake");
+                    return Ok(());
+                };
+                let mut pipe = pipe.with_deadline(Duration::from_secs(90));
                 if pipe.client_pid()? != pid {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::PermissionDenied,
@@ -256,7 +269,9 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
         }
         let _ = result.send(outcome);
     });
-    Ok(wait_for_game(&mut child, handshake)?.code().unwrap_or(1))
+    let code = wait_for_game(&mut child, handshake)?.code().unwrap_or(1);
+    log(&format!("game exited with code {code}"));
+    Ok(code)
 }
 
 fn main() {

@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import android.content.Context
+import android.view.Display
 import android.view.WindowManager
 
 object SessionDisplay {
@@ -12,7 +13,12 @@ object SessionDisplay {
     const val FOLLOW_SCALE_MAX = 8f
     private const val FOLLOW_SCALED_PREFIX = "follow/"
 
+    const val LINK_LANDSCAPE = "link/landscape"
+    const val LINK_PORTRAIT = "link/portrait"
+
     const val DEFAULT_RESOLUTION = "720p"
+    const val LEGACY_STEAM_PORTRAIT_RESOLUTION = "1280x800"
+    const val STEAM_CONTROLS_ASPECT = 16f / 10f
     private val PRESET_HEIGHTS = listOf(720, 900, 1080)
 
     fun presetHeight(choice: String): Int? =
@@ -33,6 +39,23 @@ object SessionDisplay {
         choice == FOLLOW_SCREEN -> 1f
         choice.startsWith(FOLLOW_SCALED_PREFIX) -> parseFollowScale(choice.removePrefix(FOLLOW_SCALED_PREFIX))
         else -> null
+    }
+
+    fun isLink(choice: String): Boolean = choice == LINK_LANDSCAPE || choice == LINK_PORTRAIT
+
+    fun orientCustom(choice: String, portrait: Boolean): String {
+        val parts = choice.split('x').map { it.toIntOrNull() }
+        if (parts.size != 2 || parts.any { it == null || it <= 0 }) return choice
+        val width = parts[0]!!
+        val height = parts[1]!!
+        return if ((portrait && width > height) || (!portrait && height > width)) "${height}x$width" else choice
+    }
+
+    fun effectiveChoice(landscape: String, portrait: String, forPortrait: Boolean): String {
+        val own = if (forPortrait) portrait else landscape
+        if (!isLink(own)) return own
+        val other = if (forPortrait) landscape else portrait
+        return if (isLink(other)) DEFAULT_RESOLUTION else orientCustom(other, forPortrait)
     }
 
     fun screenSize(panel: Pair<Int, Int>): Pair<Int, Int> =
@@ -69,8 +92,12 @@ object SessionDisplay {
 
     const val UNFOLDED_MIN_DP = 600
 
-    fun unfoldedGameHeight(width: Int, height: Int, tabRow: Int = 0): Int =
-        (minOf(width * 9 / 16, (height * UNFOLDED_MAX_GAME_SHARE).toInt()) - tabRow.coerceAtLeast(0)).coerceAtLeast(0) and 1.inv()
+    fun unfoldedGameHeight(width: Int, height: Int, tabRow: Int = 0, aspect: Float = 0f): Int {
+        val row = tabRow.coerceAtLeast(0)
+        val cap = (height * UNFOLDED_MAX_GAME_SHARE).toInt()
+        if (aspect > 0f && aspect < 16f / 9f) return minOf((width / aspect).toInt(), cap - row).coerceAtLeast(0) and 1.inv()
+        return (minOf(width * 9 / 16, cap) - row).coerceAtLeast(0) and 1.inv()
+    }
 
     fun unfoldedControlsWanted(
         enabled: Boolean,
@@ -90,9 +117,21 @@ object SessionDisplay {
     fun panelSize(context: Context): Pair<Int, Int> {
         val manager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         @Suppress("DEPRECATION")
-        val mode = manager.defaultDisplay.mode
-        return maxOf(mode.physicalWidth, mode.physicalHeight) to minOf(mode.physicalWidth, mode.physicalHeight)
+        return panelSize(manager.defaultDisplay)
     }
+
+    fun panelSize(display: Display, portrait: Boolean = false): Pair<Int, Int> = display.mode.let {
+        resolveChoice(it.physicalWidth to it.physicalHeight, MATCH_SCREEN, portrait)
+    }
+
+    @Suppress("DEPRECATION")
+    fun orientedPanelSize(display: Display): Pair<Int, Int> {
+        val size = android.graphics.Point().also(display::getRealSize)
+        return panelSize(display, portrait = size.y > size.x)
+    }
+
+    fun steamControlsSize(width: Int, height: Int): Pair<Int, Int> =
+        (width and 1.inv()) to unfoldedGameHeight(width, height, aspect = STEAM_CONTROLS_ASPECT)
 
     fun resolve(panel: Pair<Int, Int>, cap: Int, shape: String, custom: Pair<Int, Int>? = null): Pair<Int, Int> {
         custom?.let { return it }

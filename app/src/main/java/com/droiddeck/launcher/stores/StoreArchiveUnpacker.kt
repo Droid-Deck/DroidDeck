@@ -28,20 +28,38 @@ internal class StoreArchiveUnpacker(
     private val logName: String,
 ) {
     var work: File = File("")
+    var limit = Long.MAX_VALUE
 
-    fun unpack(archive: File, filename: String, handle: DownloadQueue.JobHandle) {
+    class TooLarge : java.io.IOException()
+
+    fun unpack(archive: File, filename: String, handle: DownloadQueue.JobHandle) =
+        unpack(archive, filename, { done, total -> handle.stageProgress(done, total) }, handle::log)
+
+    fun unpack(archive: File, filename: String, progress: (Long, Long) -> Unit, log: (String) -> Unit) {
         when (val kind = ItchArchives.kind(archive, filename)) {
-            "zip" -> unzip(archive, handle)
-            "7z" -> try {
-                sevenZip(archive, handle)
-            } catch (e: MemoryLimitException) {
-                handle.log("$label: ${archive.name} needs more memory than the app has, unpacking it in the runtime")
-                unrar(archive, handle, kind)
+            "zip" -> unzip(archive, progress, log)
+            "7z" -> {
+                val created = mutableListOf<File>()
+                try {
+                    sevenZip(archive, progress, log, created)
+                } catch (e: MemoryLimitException) {
+                    log("$label: ${archive.name} needs more memory than the app has, unpacking it in the runtime")
+                    discard(created, log)
+                    unrar(archive, progress, log, kind)
+                } catch (e: TooLarge) {
+                    throw e
+                } catch (e: java.io.IOException) {
+                    // Commons Compress lacks some 7-Zip coders, such as the BCJ2 filter F4SE's archives use; libarchive has them.
+                    if (!LinuxRuntime.isInstalled(app)) throw e
+                    log("$label: ${archive.name} could not be read here (${e.message}), unpacking it in the runtime")
+                    discard(created, log)
+                    unrar(archive, progress, log, kind)
+                }
             }
-            "rar" -> unrar(archive, handle, kind)
+            "rar" -> unrar(archive, progress, log, kind)
             "exe" -> copy(archive, File(work, filename.ifBlank { "game.exe" }))
-            "tar" -> untar(archive, null, handle)
-            "gz", "bz2", "xz" -> untar(archive, kind, handle) ?: single(archive, kind, handle)
+            "tar" -> untar(archive, null, progress, log)
+            "gz", "bz2", "xz" -> untar(archive, kind, progress, log) ?: single(archive, kind, progress, log)
             else -> copy(archive, File(work, filename.ifBlank { "game" }))
         }
     }
@@ -53,7 +71,7 @@ internal class StoreArchiveUnpacker(
         return if (path == root || path.startsWith(root + File.separator)) file else null
     }
 
-    private fun unrar(archive: File, handle: DownloadQueue.JobHandle, kind: String) {
+    private fun unrar(archive: File, progress: (Long, Long) -> Unit, log: (String) -> Unit, kind: String) {
         if (!LinuxRuntime.isInstalled(app)) throw IllegalStateException(app.getString(unsupported, kind))
         val binds = if (listOf(app.filesDir, app.cacheDir).any { work.absolutePath.startsWith(it.absolutePath + "/") }) null
             else listOf(work.absolutePath)
@@ -62,23 +80,52 @@ internal class StoreArchiveUnpacker(
                 if (!line.startsWith("proot ")) onLine(line)
             }
         var entries = 0L
-        bsdtar(listOf("-tf", archive.absolutePath)) { entries++ }
-        var done = 0L
-        val tail = ArrayDeque<String>()
-        val code = bsdtar(listOf("-xvf", archive.absolutePath, "-C", work.absolutePath)) { line ->
-            if (line.startsWith("x ")) handle.stageProgress(++done, entries) else {
-                if (tail.size == 5) tail.removeFirst()
-                tail.addLast(line)
-            }
+        var size = 0L
+        var unsized = 0
+        val listed = bsdtar(listOf("-tvf", archive.absolutePath)) { line ->
+            entries++
+            val bytes = LISTED_SIZE.find(line)?.groupValues?.get(1)?.toLongOrNull()
+            if (bytes == null) unsized++ else size += bytes
         }
         if (cancelled.get()) return
-        if (code != 0) {
-            handle.log("$label: bsdtar exited $code: ${tail.joinToString(" | ")}")
-            throw IllegalStateException(app.getString(extractFailed, code))
+        // A budget is only as good as the listing it is checked against.
+        if (limit != Long.MAX_VALUE && (listed != 0 || unsized > 0)) {
+            log("$label: could not size ${archive.name} (listing exited $listed, $unsized entries without a size)")
+            throw IllegalStateException(app.getString(extractFailed, listed))
+        }
+        if (size > limit) throw TooLarge()
+        var done = 0L
+        val tail = ArrayDeque<String>()
+        // A folder of its own, so only what the archive wrote is swept, and [work] may already hold a game's files.
+        val out = File(work, ".unpack-${System.nanoTime()}")
+        out.mkdirs()
+        try {
+            val code = bsdtar(listOf("-xvf", archive.absolutePath, "-C", out.absolutePath)) { line ->
+                if (line.startsWith("x ")) progress(++done, entries) else {
+                    if (tail.size == 5) tail.removeFirst()
+                    tail.addLast(line)
+                }
+            }
+            val links = dropLinks(out)
+            if (links > 0) log("$label: removed $links symbolic links or special files ${archive.name} unpacked")
+            if (cancelled.get()) return
+            if (code != 0) {
+                log("$label: bsdtar exited $code: ${tail.joinToString(" | ")}")
+                throw IllegalStateException(app.getString(extractFailed, code))
+            }
+            mergeInto(out, work)
+        } finally {
+            deleteTree(out)
         }
     }
 
-    private fun sevenZip(archive: File, handle: DownloadQueue.JobHandle) {
+    /** Deletes the files [created] lists, so a retry in the runtime does not sit beside a partial first pass. */
+    private fun discard(created: List<File>, log: (String) -> Unit) {
+        val gone = created.count { it.delete() }
+        if (gone > 0) log("$label: removed $gone files from the first attempt")
+    }
+
+    private fun sevenZip(archive: File, progress: (Long, Long) -> Unit, log: (String) -> Unit, created: MutableList<File>) {
         val total = archive.length()
         var written = 0L
         val buffer = ByteArray(64 * 1024)
@@ -90,7 +137,7 @@ internal class StoreArchiveUnpacker(
                     val entry = seven.nextEntry ?: break
                     val file = target(entry.name)
                     if (file == null) {
-                        handle.log("$label: skipped an entry outside the game folder")
+                        log("$label: skipped an entry outside the game folder")
                         continue
                     }
                     if (entry.isDirectory) {
@@ -98,6 +145,7 @@ internal class StoreArchiveUnpacker(
                         continue
                     }
                     file.parentFile?.mkdirs()
+                    if (!file.exists()) created += file
                     FileOutputStream(file).use { out ->
                         while (true) {
                             if (cancelled.get()) return
@@ -105,7 +153,8 @@ internal class StoreArchiveUnpacker(
                             if (read < 0) break
                             out.write(buffer, 0, read)
                             written += read
-                            handle.stageProgress(written, total)
+                            if (written > limit) throw TooLarge()
+                            progress(written, total)
                         }
                     }
                 }
@@ -113,7 +162,7 @@ internal class StoreArchiveUnpacker(
         }
     }
 
-    private fun untar(archive: File, codec: String?, handle: DownloadQueue.JobHandle): Unit? {
+    private fun untar(archive: File, codec: String?, progress: (Long, Long) -> Unit, log: (String) -> Unit): Unit? {
         val total = archive.length()
         var written = 0L
         var entries = 0
@@ -134,7 +183,7 @@ internal class StoreArchiveUnpacker(
                             entries++
                             val file = target(entry.name)
                             if (file == null) {
-                                handle.log("$label: skipped an entry outside the game folder")
+                                log("$label: skipped an entry outside the game folder")
                                 continue
                             }
                             if (entry.isDirectory) {
@@ -149,7 +198,8 @@ internal class StoreArchiveUnpacker(
                                     if (read < 0) break
                                     out.write(buffer, 0, read)
                                     written += read
-                                    handle.stageProgress(written, total)
+                                    if (written > limit) throw TooLarge()
+                                    progress(written, total)
                                 }
                             }
                         }
@@ -163,7 +213,7 @@ internal class StoreArchiveUnpacker(
         return null
     }
 
-    private fun single(archive: File, codec: String, handle: DownloadQueue.JobHandle) {
+    private fun single(archive: File, codec: String, progress: (Long, Long) -> Unit, log: (String) -> Unit) {
         val name = archive.name.substringBeforeLast('.')
         val file = target(name.ifBlank { "game" }) ?: throw IllegalStateException("archive")
         file.parentFile?.mkdirs()
@@ -184,7 +234,8 @@ internal class StoreArchiveUnpacker(
                         if (read < 0) break
                         out.write(buffer, 0, read)
                         written += read
-                        handle.stageProgress(written, total)
+                        if (written > limit) throw TooLarge()
+                        progress(written, total)
                     }
                 }
             }
@@ -196,7 +247,7 @@ internal class StoreArchiveUnpacker(
         FileInputStream(source).use { input -> FileOutputStream(target).use { out -> input.copyTo(out, 128 * 1024) } }
     }
 
-    private fun unzip(archive: File, handle: DownloadQueue.JobHandle) {
+    private fun unzip(archive: File, progress: (Long, Long) -> Unit, log: (String) -> Unit) {
         val total = archive.length()
         var written = 0L
         val buffer = ByteArray(64 * 1024)
@@ -205,7 +256,7 @@ internal class StoreArchiveUnpacker(
                 if (cancelled.get()) return
                 val target = target(entry.name)
                 if (target == null) {
-                    handle.log("$label: skipped an entry outside the game folder")
+                    log("$label: skipped an entry outside the game folder")
                     continue
                 }
                 if (entry.isDirectory) {
@@ -221,11 +272,65 @@ internal class StoreArchiveUnpacker(
                             if (read < 0) break
                             out.write(buffer, 0, read)
                             written += read
-                            handle.stageProgress(written, total)
+                            if (written > limit) throw TooLarge()
+                            progress(written, total)
                         }
                     }
                 }
             }
+        }
+    }
+
+    internal companion object {
+        private val LISTED_SIZE = Regex("""^\S+\s+\d+\s+\S+\s+\S+\s+(\d+)\s""")
+
+        /** Moves everything in [from] into [to], merging folders and replacing files and links of the same name. */
+        fun mergeInto(from: File, to: File) {
+            to.mkdirs()
+            for (child in from.listFiles() ?: throw java.io.IOException("cannot list ${from.path}")) {
+                val target = File(to, child.name)
+                val folder = child.isDirectory && !Files.isSymbolicLink(child.toPath())
+                if (folder && target.isDirectory && !Files.isSymbolicLink(target.toPath())) mergeInto(child, target)
+                else Files.move(child.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
+
+        /**
+         * Deletes the symbolic links and special files under [root] without following any, and makes every folder in it
+         * writable so it can be emptied. Returns how many were deleted.
+         */
+        fun dropLinks(root: File): Int {
+            if (!root.isDirectory) return 0
+            var dropped = 0
+            Files.walkFileTree(root.toPath(), object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+                override fun preVisitDirectory(dir: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
+                    dir.toFile().run { setReadable(true, true); setWritable(true, true); setExecutable(true, true) }
+                    return java.nio.file.FileVisitResult.CONTINUE
+                }
+
+                override fun visitFile(file: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
+                    if (attrs.isOther || attrs.isSymbolicLink) {
+                        Files.deleteIfExists(file)
+                        dropped++
+                    }
+                    return java.nio.file.FileVisitResult.CONTINUE
+                }
+
+                override fun visitFileFailed(file: java.nio.file.Path, exc: java.io.IOException): java.nio.file.FileVisitResult {
+                    if (Files.isSymbolicLink(file)) {
+                        Files.deleteIfExists(file)
+                        dropped++
+                    }
+                    return java.nio.file.FileVisitResult.CONTINUE
+                }
+            })
+            return dropped
+        }
+
+        /** Deletes [root] and everything in it without following a link out of it. */
+        fun deleteTree(root: File) {
+            dropLinks(root)
+            root.deleteRecursively()
         }
     }
 }

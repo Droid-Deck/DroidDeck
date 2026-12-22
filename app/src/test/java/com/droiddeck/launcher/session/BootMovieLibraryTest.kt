@@ -119,7 +119,7 @@ class BootMovieLibraryTest {
         BootMovie.select(app, "file:$name")
         assertEquals("file:$name", BootMovie.choice(app))
         assertTrue(BootMovieLibrary.remove(app, "file:$name"))
-        assertEquals(BootMovie.DROIDDECK_30, BootMovie.choice(app))
+        assertEquals(BootMovie.DROIDDECK_60, BootMovie.choice(app))
         assertFalse(File(movies, name).exists())
         assertFalse(File(BootMovieLibrary.libraryDir(app), name).exists())
     }
@@ -207,7 +207,7 @@ class BootMovieLibraryTest {
         File(BootMovieLibrary.steamRoot(app), "steamui/movies/steam_os_startup.webm").also { it.parentFile!!.mkdirs(); it.writeText("movie") }
         steamPicksAt("")
         assertFalse(BootMovie.syncFromSteam(app))
-        assertEquals(BootMovie.DROIDDECK_30, BootMovie.choice(app))
+        assertEquals(BootMovie.DROIDDECK_60, BootMovie.choice(app))
     }
 
     @Test fun aMovieBoughtInThePointsShopIsListedAndAdopted() {
@@ -315,7 +315,7 @@ class BootMovieLibraryTest {
     @Test fun steamPointingAtAMovieThatIsNotThereChangesNothing() {
         steamPicks("gone.webm")
         assertFalse(BootMovie.syncFromSteam(app))
-        assertEquals(BootMovie.DROIDDECK_30, BootMovie.choice(app))
+        assertEquals(BootMovie.DROIDDECK_60, BootMovie.choice(app))
     }
 
     @Test fun volumeAndLengthDefaultToTheWholeMovieAtFullVolume() {
