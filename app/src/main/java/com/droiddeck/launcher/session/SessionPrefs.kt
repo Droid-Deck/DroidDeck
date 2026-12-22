@@ -51,7 +51,7 @@ object SessionPrefs {
     fun backActionsOrder(inverted: Boolean): Int =
         if (inverted) BACK_QAM_THEN_MENU else BACK_MENU_THEN_QAM
 
-    private fun prefs(context: Context) = context.getSharedPreferences("session", Context.MODE_PRIVATE)
+    private fun prefs(context: Context) = TolerantPrefs.session(context)
 
     enum class XwaylandRedraw(val value: String, @StringRes val label: Int) {
         AUTO("auto", R.string.setup_dual_screen_auto),
