@@ -61,7 +61,7 @@ class KeyboardHost(
         val visible = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             insets.isVisible(WindowInsets.Type.ime())
         } else {
-            insets.systemWindowInsetBottom > 0
+            insets.systemWindowInsetBottom > insets.stableInsetBottom
         }
         if (visible != imeShowing) {
             imeShowing = visible
