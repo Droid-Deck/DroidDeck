@@ -7,6 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.GZIPInputStream
 import java.util.zip.InflaterInputStream
 
@@ -95,17 +96,22 @@ internal object GogContent {
     fun snapshot(old: GogInstallRecord, build: GogBuild, token: String,
         ownership: (String) -> Set<String>? = { ownedProductIds(it) },
         metadata: (String, String?) -> JSONObject = ::json,
-        onManifest: (JSONObject) -> Unit = {}): GogInstallRecord {
+        onManifest: (JSONObject) -> Unit = {},
+        cancelled: AtomicBoolean? = null): GogInstallRecord {
+        if (cancelled?.get() == true) return old
         check(build.link.isNotBlank()) { "GOG build manifest is unavailable" }
         val manifest = metadata(build.link, token)
+        if (cancelled?.get() == true) return old
         onManifest(manifest)
         val files = JSONArray()
+        val overlayPositions = HashMap<String, Int>()
         val depots = if (build.generation == 1) manifest.optJSONObject("product")?.optJSONArray("depots") ?: manifest.optJSONArray("depot") else manifest.optJSONArray("depots")
         check(depots != null) { "GOG build has no depot list" }
         val resolvedLanguage = StoreLanguage.pick(StoreLanguage.codesFromDepots(depots), old.language)
         val selectedBitness = if (depots.objects().any { it.optJSONArray("osBitness")?.strings()?.contains("64") == true }) "64" else "32"
         val products = installProducts(old.id, depots, old.products, token, ownership)
         for (depot in depots.objects()) {
+            if (cancelled?.get() == true) return old
             if (depot.has("redist")) continue
             val product = depotProducts(depot, old.id).firstOrNull { it in products } ?: continue
             val languages = depot.optJSONArray("languages")?.strings().orEmpty()
@@ -122,8 +128,10 @@ internal object GogContent {
                 depot.has("files") -> JSONObject().put("depot", depot)
                 else -> error("GOG depot manifest is missing")
             }
+            if (cancelled?.get() == true) return old
             val entries = content.getJSONObject("depot").optJSONArray(if (build.generation == 2) "items" else "files") ?: error("GOG depot files are missing")
             for (entry in entries.objects()) {
+                if (cancelled?.get() == true) return old
                 val type = entry.optString("type")
                 check(type != "DepotLink") { "This GOG build contains unsupported file links" }
                 val support = depot.optBoolean("support") || entry.optBoolean("support") || entry.optJSONArray("flags")?.strings()?.contains("support") == true
@@ -132,15 +140,24 @@ internal object GogContent {
                 val directory = type == "DepotDirectory" || entry.has("directory")
                 val chunks = entry.optJSONArray("chunks") ?: JSONArray()
                 val size = if (build.generation == 2) chunks.objects().sumOf { it.optLong("size") } else entry.optLong("size")
-                files.put(JSONObject().put("path", path).put("size", size).put("directory", directory)
-                    .put("md5", entry.optString("md5").ifBlank { entry.optString("hash") }.takeIf { it.matches(Regex("[a-fA-F0-9]{32}")) }.orEmpty())
+                val file = JSONObject().put("path", path).put("size", size).put("directory", directory)
+                    .put("md5", entry.optString("md5").ifBlank { entry.optString("hash") }.takeIf(GogFiles::isMd5Hex).orEmpty())
                     .put("sha256", entry.optString("sha256")).put("chunks", chunks).put("product", product)
-                    .put("offset", entry.optLong("offset")).put("remotePath", entry.optString("url").substringBefore('?')))
+                    .put("offset", entry.optLong("offset")).put("remotePath", remotePath(entry.optString("url"), build.generation))
+                val position = if (build.generation == 2) overlayPositions.putIfAbsent(path, files.length()) else null
+                if (position == null) files.put(file) else {
+                    require(files.getJSONObject(position).getBoolean("directory") == directory)
+                    files.put(position, file)
+                }
             }
         }
         check(files.length() > 0) { "GOG build contains no matching files" }
         return old.copy(source = "depot", generation = build.generation, build = build.id, version = build.version,
             branch = build.branch, language = resolvedLanguage, manifest = sanitize(manifest), files = files, products = products.toList(), verified = true)
+    }
+
+    fun remotePath(url: String, generation: Int): String = url.substringBefore('?').let {
+        if (generation == 1 && !it.startsWith("https://")) it.substringAfterLast('/') else it
     }
 
     fun languageSelected(list: List<String>, selected: String): Boolean = list.any { it.equals("Neutral", true) } || StoreLanguage.depotMatchesResolved(list.toTypedArray(), selected)
@@ -150,9 +167,10 @@ internal object GogContent {
         return "${hash.take(2)}/${hash.substring(2, 4)}/$hash"
     }
 
-    fun links(record: GogInstallRecord, token: String, patches: Boolean = false): JSONObject {
+    fun links(record: GogInstallRecord, token: String, patches: Boolean = false, cancelled: AtomicBoolean? = null): JSONObject {
         val out = JSONObject()
         for (id in record.products) {
+            if (cancelled?.get() == true) return out
             val path = if (record.generation == 1) "/windows/${record.manifest.optJSONObject("product")?.optString("timestamp")}/" else "/"
             val query = "_version=2&" + (if (record.generation == 1) "type=depot" else "generation=2") + "&path=${java.net.URLEncoder.encode(path, "UTF-8")}" + if (patches) "&root=%2Fpatches%2Fstore" else ""
             val response = json("$SYSTEM/products/$id/secure_link?$query", token)

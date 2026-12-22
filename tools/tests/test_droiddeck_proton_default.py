@@ -15,6 +15,8 @@ VALVE_11 = {"name": COMPAT["TOOL_11"], "display": "Proton 11.0 ARM64", "dir": CO
 GE = {"name": "GE-Proton11-7", "display": "GE-Proton11-7", "dir": "GE-Proton11-7", "valve": False}
 GE10 = {"name": "GE-Proton10-3", "display": "GE-Proton10-3", "dir": "GE-Proton10-3", "valve": False}
 NEWER = {"name": "DroidDeck-Proton-11-12.1", "display": "DroidDeck-Proton 11-12.1", "dir": "DroidDeck-Proton 11-12.1", "valve": False}
+X86 = {"name": "DroidDeck-Proton-11-14.2-x86_64", "display": "DroidDeck-Proton 11-14.2 x86-64", "dir": "DroidDeck-Proton 11-14.2 x86-64",
+       "valve": False, "x86_64": True}
 
 
 def config_text(entries):
@@ -23,7 +25,7 @@ def config_text(entries):
 
 
 class DroidDeckProtonDefaultTest(unittest.TestCase):
-    def run_default(self, state, mapping, catalog, apps=(), request=None, settle=True, owned=None, games=None):
+    def run_default(self, state, mapping, catalog, apps=(), request=None, settle=True, owned=None, games=None, builds=None):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             (directory / "state.json").write_text(json.dumps(state))
@@ -31,6 +33,8 @@ class DroidDeckProtonDefaultTest(unittest.TestCase):
                 (directory / "request.json").write_text(json.dumps(request))
             if games is not None:
                 (directory / "games.json").write_text(json.dumps({"version": 1, "games": games}))
+            if builds is not None:
+                (directory / "builds.json").write_text(json.dumps(builds))
             config = directory / "config.vdf"
             config.write_text(config_text(mapping))
             with mock.patch.dict(COMPAT["register_default"].__globals__, steam_running=lambda: False):
@@ -199,10 +203,87 @@ class DroidDeckProtonDefaultTest(unittest.TestCase):
         default, mapping, state = self.run_default(state, [("0", TOOL)], [VALVE, NEW, NEWER])
         self.assertEqual((default, mapping), (TOOL, {"0": TOOL}))
 
+    def test_titles_of_a_replaced_build_move_to_the_apps_build_not_a_newer_custom_one(self):
+        custom = dict(NEW, name="mine", dir="DroidDeck-Proton 11-20.1")
+        state = {"default": TOOL, "source": "app", "tools": [VALVE, OLD, custom], "auto": {"43": OLD["name"]}}
+        picks = [("0", TOOL), ("42", OLD["name"]), ("44", "mine")]
+        _, mapping, after = self.run_default(state, picks, [VALVE, NEW, custom], builds={"dirs": [NEW["dir"]]})
+        self.assertEqual((mapping["42"], mapping["44"]), (NEW["name"], "mine"))
+        self.assertNotIn(OLD["name"], after["auto"].values())
+        for builds in (None, [], {"dirs": "x"}, {"dirs": ["DroidDeck-Proton 11-1.1"]}):
+            _, mapping, _ = self.run_default(state, picks, [VALVE, NEW, custom], builds=builds)
+            self.assertEqual((mapping["42"], mapping["44"]), ("mine", "mine"))
+
+    def test_a_pick_made_after_the_automatic_one_survives_the_replacement(self):
+        state = {"default": TOOL, "source": "app", "tools": [VALVE, OLD, NEW], "auto": {"42": OLD["name"], "43": OLD["name"]}}
+        picks = [("0", TOOL), ("42", NEW["name"]), ("43", OLD["name"])]
+        _, mapping, _ = self.run_default(state, picks, [VALVE, NEW], apps=("42", "43"), builds={"dirs": [NEW["dir"]]})
+        self.assertEqual(mapping["42"], NEW["name"])
+        self.assertNotEqual(mapping.get("43"), OLD["name"])
+
     def test_the_newest_build_is_found_by_version(self):
         newest, gone = COMPAT["own_proton_moves"]({"tools": [OLD]}, [dict(NEW, name="a", dir="DroidDeck-Proton 11-9.10"), dict(NEW, name="b", dir="DroidDeck-Proton 11-11.1")])
         self.assertEqual(newest, "b")
         self.assertEqual(gone, {OLD["name"]})
+
+    def test_an_x86_64_build_never_becomes_the_automatic_default(self):
+        default, mapping, state = self.run_default(
+            {"default": TOOL, "auto": {"42": TOOL}}, [("0", TOOL), ("42", TOOL)], [VALVE, NEW, X86], ["42"])
+        self.assertEqual((default, mapping["0"]), (NEW["name"], NEW["name"]))
+        default, mapping, _ = self.run_default({"default": TOOL}, [("0", TOOL)], [VALVE, X86])
+        self.assertEqual((default, mapping), (TOOL, {"0": TOOL}))
+
+    def test_an_automatic_x86_64_default_moves_back_to_arm64(self):
+        default, mapping, state = self.run_default(
+            {"default": X86["name"], "written": X86["name"], "source": "update"}, [("0", X86["name"])], [VALVE, NEW, X86])
+        self.assertEqual((default, mapping, state["source"]), (NEW["name"], {"0": NEW["name"]}, "update"))
+        default, mapping, _ = self.run_default(
+            {"default": X86["name"], "written": X86["name"], "source": "update"}, [("0", X86["name"])], [VALVE, X86])
+        self.assertEqual((default, mapping), (TOOL, {"0": TOOL}))
+
+    def test_titles_an_older_app_moved_to_the_x86_64_build_return_to_arm64(self):
+        arm = dict(NEW, name="DroidDeck-Proton-11-14.2", display="DroidDeck-Proton 11-14.2", dir="DroidDeck-Proton 11-14.2")
+        unflagged = {k: v for k, v in X86.items() if k != "x86_64"}
+        left = {"default": X86["name"], "written": X86["name"], "source": "update", "owned": ["2596113170"],
+                "own_builds": [arm["name"], X86["name"]], "tools": [VALVE, unflagged],
+                "auto": {"42": X86["name"], "2596113170": X86["name"]}}
+        mapping = [("0", X86["name"]), ("42", X86["name"]), ("2596113170", X86["name"]), ("44", X86["name"]), ("45", GE["name"])]
+        default, mapping, state = self.run_default(left, mapping, [VALVE, X86, GE], ["42", "44", "45"])
+        self.assertEqual(default, TOOL)
+        self.assertEqual(mapping, {"0": TOOL, "42": TOOL, "2596113170": TOOL, "44": X86["name"], "45": GE["name"]})
+        default, mapping, state = self.run_default(state, [(app, name) for app, name in mapping.items()], [VALVE, arm, X86, GE],
+                                                   ["42", "44", "45"])
+        self.assertEqual(default, arm["name"])
+        self.assertEqual(mapping, {"0": arm["name"], "42": arm["name"], "2596113170": arm["name"], "44": X86["name"], "45": GE["name"]})
+
+    def test_an_x86_64_default_the_user_picked_is_kept(self):
+        for source in ("app", "steam"):
+            default, mapping, _ = self.run_default(
+                {"default": X86["name"], "written": X86["name"], "source": source}, [("0", X86["name"])], [VALVE, NEW, X86])
+            self.assertEqual((default, mapping), (X86["name"], {"0": X86["name"]}))
+
+    def test_a_request_for_the_automatic_x86_64_default_keeps_it(self):
+        default, mapping, state = self.run_default(
+            {"default": X86["name"], "written": X86["name"], "source": "update", "applied": 1}, [("0", X86["name"])],
+            [VALVE, NEW, X86], request={"seq": 2, "name": X86["name"]})
+        self.assertEqual((default, mapping, state["source"]), (X86["name"], {"0": X86["name"]}, "app"))
+        default, mapping, state = self.run_default(state, [("0", X86["name"])], [VALVE, NEW, X86],
+                                                   request={"seq": 2, "name": X86["name"]})
+        self.assertEqual((default, mapping, state["source"]), (X86["name"], {"0": X86["name"]}, "app"))
+
+    def test_x86_64_layouts_are_marked_in_the_catalog(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tools = Path(tmp) / "compatibilitytools.d"
+            for entry, arm in (("DroidDeck-Proton 11-14.2 x86-64", False), ("DroidDeck-Proton 11-14.2", True)):
+                (tools / entry / "files" / "lib" / "wine" / ("aarch64-unix" if arm else "x86_64-unix")).mkdir(parents=True)
+                if arm:
+                    (tools / entry / "files" / "bin-arm64").mkdir()
+                (tools / entry / COMPAT["EXTRA_WRAPPER"]).write_text("")
+            catalog = {t["dir"]: t for t in COMPAT["tool_catalog"](tmp) if not t["valve"]}
+            self.assertTrue(catalog["DroidDeck-Proton 11-14.2 x86-64"].get("x86_64"))
+            self.assertNotIn("x86_64", catalog["DroidDeck-Proton 11-14.2"])
+            newest, _ = COMPAT["own_proton_moves"]({}, list(catalog.values()))
+            self.assertEqual(newest, catalog["DroidDeck-Proton 11-14.2"]["name"])
 
 
 if __name__ == "__main__":

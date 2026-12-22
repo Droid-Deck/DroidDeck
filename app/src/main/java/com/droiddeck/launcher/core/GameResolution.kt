@@ -43,8 +43,13 @@ object GameResolution {
 
     fun resolve(choice: Choice, output: Pair<Int, Int>): Pair<Int, Int> = when (choice) {
         is Fixed -> choice.width to choice.height
-        is Scaled -> (Math.round(output.first / choice.scale).coerceAtLeast(MIN_WIDTH) and 1.inv()) to
-            (Math.round(output.second / choice.scale).coerceAtLeast(MIN_HEIGHT) and 1.inv())
+        is Scaled -> {
+            val width = output.first / choice.scale
+            val height = output.second / choice.scale
+            val grow = if (width > 0f && height > 0f) maxOf(1f, MIN_WIDTH / width, MIN_HEIGHT / height) else 1f
+            (Math.round(width * grow).coerceIn(MIN_WIDTH, MAX_SIDE) and 1.inv()) to
+                (Math.round(height * grow).coerceIn(MIN_HEIGHT, MAX_SIDE) and 1.inv())
+        }
     }
 
     fun aspectLabel(width: Int, height: Int): String {

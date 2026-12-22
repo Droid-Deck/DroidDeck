@@ -4,9 +4,9 @@ import android.content.Context;
 import android.util.Log;
 
 import com.droiddeck.launcher.frontend.AddedGames;
-import com.droiddeck.launcher.runtime.GuestCommand;
 import com.droiddeck.launcher.stores.StoreLanguage;
 import com.droiddeck.launcher.stores.StoreLog;
+import com.droiddeck.launcher.stores.ea.EaPaths;
 import com.droiddeck.launcher.stores.download.StoreDownloadTier;
 
 import org.json.JSONArray;
@@ -69,6 +69,7 @@ public final class GogDownloadManager {
         public String language;
         /** GOG's working directory for the exe: "" is the install root, null when no task declared it. */
         public String workDir;
+        public List<String> args = new ArrayList<>();
         Result(String exeRelative, String buildId, long bytes) { this.exeRelative = exeRelative; this.buildId = buildId; this.bytes = bytes; }
     }
 
@@ -97,7 +98,9 @@ public final class GogDownloadManager {
 
         String buildsUrl = "https://content-system.gog.com/products/" + game.gameId + "/os/windows/builds?generation=2";
         String buildsJson = httpGet(buildsUrl, null);
+        if (cancelled.get()) return null;
         if (buildsJson == null) buildsJson = httpGet(buildsUrl, token);
+        if (cancelled.get()) return null;
         if (buildsJson != null) {
             Gen2Outcome out = runGen2(ctx, game, token, buildsJson, installPath, cb, cancelled, lang);
             if (out.result != null || cancelled.get()) return out.result;
@@ -108,7 +111,9 @@ public final class GogDownloadManager {
         cb.onProgress("Trying the older build format…", 10);
         String builds1Url = "https://content-system.gog.com/products/" + game.gameId + "/os/windows/builds?generation=1";
         String builds1Json = httpGet(builds1Url, null);
+        if (cancelled.get()) return null;
         if (builds1Json == null) builds1Json = httpGet(builds1Url, token);
+        if (cancelled.get()) return null;
         if (builds1Json == null) throw new InstallException("No builds available for this game");
         Gen1Outcome one = runGen1(ctx, game, token, builds1Json, installPath, cb, cancelled, lang);
         if (one.result != null || cancelled.get()) return one.result;
@@ -163,6 +168,7 @@ public final class GogDownloadManager {
             if (manifestUrl == null || manifestUrl.isEmpty()) { out.error = "no windows manifest"; return out; }
             cb.onProgress("Fetching manifest…", 12);
             byte[] raw = fetchBytes(manifestUrl, token);
+            if (cancelled.get()) return out;
             if (raw == null) { out.error = "manifest fetch failed"; return out; }
             String manifestStr = decompressBytes(raw);
             if (manifestStr == null) { out.error = "manifest decompress failed"; return out; }
@@ -251,7 +257,7 @@ public final class GogDownloadManager {
             writeFile(new File(installPath, MARKER), ("{\"gameId\":\"" + game.gameId + "\",\"generation\":1}").getBytes("UTF-8"));
             GameTask task = pickTask(installPath, game.gameId, null, game.title);
             out.result = new Result(task == null ? "" : task.path, "", planned);
-            if (task != null) out.result.workDir = task.workDir;
+            if (task != null) { out.result.workDir = task.workDir; out.result.args = task.args; }
             return out;
         } catch (Exception e) {
             out.error = "exception: " + e.getClass().getSimpleName();
@@ -271,11 +277,10 @@ public final class GogDownloadManager {
             long planned = 0;
             boolean sized = true;
             for (InstallerPart part : parts) { planned += part.size; if (part.size <= 0) sized = false; }
-            if (sized) {
-                long usable = com.droiddeck.launcher.stores.StoreInstallRoot.availableBytes(installPath);
-                if (com.droiddeck.launcher.stores.StoreInstallRoot.insufficientSpace(planned, usable)) {
-                    throw new InstallException("Not enough free space: need " + formatBytes(planned) + ", only " + formatBytes(usable) + " free");
-                }
+            long needed = installerBytesNeeded(knownPartBytes(parts), GogLibrary.INSTANCE.sizeOf(ctx, game.gameId));
+            long usable = com.droiddeck.launcher.stores.StoreInstallRoot.availableBytes(installPath);
+            if (com.droiddeck.launcher.stores.StoreInstallRoot.insufficientSpace(needed, usable)) {
+                throw new InstallException("Not enough free space: need " + formatBytes(needed) + ", only " + formatBytes(usable) + " free");
             }
             long total = 0;
             for (InstallerPart part : parts) {
@@ -308,6 +313,7 @@ public final class GogDownloadManager {
             GogMaintenance.captureOffline(game.gameId, installPath, downloads);
             Result result = new Result(exe, "", total);
             result.workDir = task.workDir;
+            result.args = task.args;
             return result;
         } catch (InstallerException e) {
             throw e;
@@ -327,16 +333,23 @@ public final class GogDownloadManager {
         cb.onProgress("Extracting installer…", 95);
         int rc;
         try {
-            rc = GuestCommand.INSTANCE.run(ctx, Arrays.asList(
-                    "/usr/local/bin/droiddeck-innoextract", "--gog", "--silent",
-                    "-d", guestDir, guestSetup),
-                    false, "gog-innoextract", null, null, false, cancelled,
+            rc = GogInnoextract.extract(ctx, guestSetup, guestDir, "gog-innoextract", cancelled,
                     line -> { cb.onLog("gog innoextract: " + line); return kotlin.Unit.INSTANCE; });
         } catch (Exception e) {
             throw new InstallException("The installer could not be extracted: " + e.getClass().getSimpleName());
         }
         if (cancelled.get()) return;
         if (rc != 0) throw new InstallException("The installer could not be extracted (innoextract exit " + rc + ")");
+    }
+
+    static long knownPartBytes(List<InstallerPart> parts) {
+        long known = 0;
+        for (InstallerPart part : parts) if (part.size > 0) known += part.size;
+        return known;
+    }
+
+    static long installerBytesNeeded(long downloadBytes, long installedBytes) {
+        return Math.max(0, downloadBytes) + Math.max(0, installedBytes);
     }
 
     static final class InstallerPart {
@@ -751,7 +764,7 @@ public final class GogDownloadManager {
      * one; any other {@code goggame-*.info} in the folder is only the fallback. Builds without a
      * manifest fall through to the hint and search below.
      */
-    private static GameTask declaredGameTask(File installPath, String gameId) {
+    static GameTask declaredGameTask(File installPath, String gameId) {
         File own = gameId == null || gameId.isEmpty() ? null : new File(installPath, "goggame-" + gameId + ".info");
         if (own != null && !own.isFile()) own = null;
         List<File> others = new ArrayList<>();
@@ -775,12 +788,28 @@ public final class GogDownloadManager {
         return best;
     }
 
+    static boolean manifestsReadable(File installPath) {
+        File[] files = installPath.listFiles();
+        if (files == null) return false;
+        for (File f : files) {
+            if (!f.isFile() || !f.getName().startsWith("goggame-") || !f.getName().endsWith(".info")) continue;
+            try {
+                new JSONObject(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
+            } catch (Exception e) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     static final class GameTask {
         final String path;
         /** GOG's working directory for the task: "" is the install root, null when no task declared it. */
         final String workDir;
         final int rank;
-        GameTask(String path, String workDir, int rank) { this.path = path; this.workDir = workDir; this.rank = rank; }
+        final List<String> args;
+        GameTask(String path, String workDir, int rank) { this(path, workDir, rank, Collections.<String>emptyList()); }
+        GameTask(String path, String workDir, int rank, List<String> args) { this.path = path; this.workDir = workDir; this.rank = rank; this.args = args; }
     }
 
     /** The task this manifest would be played from, or null when it names none that exists. */
@@ -801,9 +830,11 @@ public final class GogDownloadManager {
             if (rank == 0 || (best != null && rank <= best.rank)) continue;
             String path = task.optString("path", "").replace('\\', '/').replaceAll("/+", "/").replaceFirst("^(\\.?/)+", "");
             if (path.isEmpty()) continue;
+            if (!new File(installPath, path).isFile()) path = EaPaths.INSTANCE.relativeOnDisk(installPath, path);
+            if (path == null) continue;
             File exe = new File(installPath, path);
             if (!exe.isFile() || gogSupportExe(exe.getName()) || !inside(installPath, exe)) continue;
-            best = new GameTask(path, taskWorkDir(installPath, task), rank);
+            best = new GameTask(path, taskWorkDir(installPath, task), rank, EaPaths.INSTANCE.splitArgs(task.optString("arguments", "")));
         }
         return best;
     }
@@ -820,6 +851,10 @@ public final class GogDownloadManager {
         while (dir.startsWith("./")) dir = dir.substring(2);
         dir = dir.replaceAll("^/+", "").replaceAll("/+$", "");
         if (dir.isEmpty() || dir.equals(".")) return "";
+        if (!new File(installPath, dir).isDirectory()) {
+            dir = EaPaths.INSTANCE.relativeOnDisk(installPath, dir);
+            if (dir == null) return "";
+        }
         File folder = new File(installPath, dir);
         return folder.isDirectory() && inside(installPath, folder) ? dir : "";
     }

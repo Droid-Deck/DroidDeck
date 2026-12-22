@@ -215,13 +215,13 @@ class InputSurfaceComboTest {
     }
 
     @Test fun theCentreOfATightDiamondPressesNothingButItsGapsStillPair() {
-        relayout(round(InputControl.UP, .45f, 178f / 600f), round(InputControl.RIGHT, .522f, 250f / 600f),
-            round(InputControl.DOWN, .45f, 322f / 600f), round(InputControl.LEFT, .378f, 250f / 600f))
+        relayout(round(InputControl.Y, .45f, 178f / 600f), round(InputControl.B, .522f, 250f / 600f),
+            round(InputControl.A, .45f, 322f / 600f), round(InputControl.X, .378f, 250f / 600f))
         press(1, 500f to 300f)
         assertEquals("", held())
         lift(1)
         press(1, 536f to 264f)
-        assertEquals("up right", held())
+        assertEquals("B Y", held())
         lift(1)
     }
 

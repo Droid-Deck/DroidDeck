@@ -1,0 +1,160 @@
+From a378a7e8b27862942d8072d125de373fd2342bb4 Mon Sep 17 00:00:00 2001
+From: K11MCH1 <81425424+K11MCH1@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 17:34:27 +0900
+Subject: [PATCH] Fix up ptrace wait statuses in waitid and 32-bit wait calls
+
+The anti-cheat ptrace emulation reports a guest fault in a traced thread
+to the tracer as a stop, and rewrites that stop to the guest signal or
+continues FEX's own signals in FixupWaitStatus. Only the x86-64 wait4
+handler called it.
+
+EasyAntiCheat's 32-bit bootstrapper traces the game with waitid and
+continues it with the signal it read. It got FEX's raw SIGSTOP and sent it
+back, which group-stopped the game: the traced thread kept running, every
+other thread stayed stopped and each new thread stopped on creation, so
+Lords of the Fallen hung at "INITIALIZING".
+
+waitid on x86-64 and waitpid, wait4 and waitid on i386 now go through the
+same fixup. waitid converts the siginfo to a wait status for it and back.
+---
+ .../LinuxSyscalls/PtraceEmu.cpp               | 21 +++++++++++++++++++
+ .../LinuxEmulation/LinuxSyscalls/PtraceEmu.h  |  3 +++
+ .../LinuxSyscalls/Syscalls/Passthrough.cpp    | 11 +++++++++-
+ .../LinuxSyscalls/x32/Thread.cpp              | 21 ++++++++++++-------
+ 4 files changed, 47 insertions(+), 9 deletions(-)
+
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp
+index 62acdb0..6c850d6 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp
+@@ -676,6 +676,27 @@ bool FixupWaitStatus(pid_t Pid, int* Status) {
+   return false;
+ }
+ 
++bool FixupWaitInfo(siginfo_t* Info) {
++  if (!Info || Info->si_pid <= 0) {
++    return false;
++  }
++  int Status;
++  switch (Info->si_code) {
++  case CLD_EXITED: Status = (Info->si_status & 0xff) << 8; break;
++  case CLD_KILLED: Status = Info->si_status & 0x7f; break;
++  case CLD_DUMPED: Status = (Info->si_status & 0x7f) | 0x80; break;
++  case CLD_TRAPPED: Status = (Info->si_status << 8) | 0x7f; break;
++  default: return false;
++  }
++  if (FixupWaitStatus(Info->si_pid, &Status)) {
++    return true;
++  }
++  if (Info->si_code == CLD_TRAPPED) {
++    Info->si_status = Status >> 8;
++  }
++  return false;
++}
++
+ bool HandleRequest(int Request, pid_t Pid, void* Addr, void* Data, uint64_t* Result) {
+   switch (Request) {
+   case PTRACE_TRACEME:
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.h
+index 5919497..6930944 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.h
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.h
+@@ -3,6 +3,7 @@
+ 
+ #include <cstdint>
+ #include <optional>
++#include <signal.h>
+ #include <string>
+ #include <sys/types.h>
+ 
+@@ -58,6 +59,8 @@ bool HandleRequest(int Request, pid_t Pid, void* Addr, void* Data, uint64_t* Res
+ 
+ bool FixupWaitStatus(pid_t Pid, int* Status);
+ 
++bool FixupWaitInfo(siginfo_t* Info);
++
+ std::optional<std::string> TraceeExePath(pid_t Pid);
+ 
+ }
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Passthrough.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Passthrough.cpp
+index 602e175..3af501a 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Passthrough.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Passthrough.cpp
+@@ -560,7 +560,16 @@ namespace x64 {
+     REGISTER_SYSCALL_IMPL_X64(mq_timedreceive, SyscallPassthrough5<SYSCALL_DEF(mq_timedreceive)>);
+     REGISTER_SYSCALL_IMPL_X64(mq_notify, SyscallPassthrough2<SYSCALL_DEF(mq_notify)>);
+     REGISTER_SYSCALL_IMPL_X64(mq_getsetattr, SyscallPassthrough3<SYSCALL_DEF(mq_getsetattr)>);
+-    REGISTER_SYSCALL_IMPL_X64(waitid, SyscallPassthrough5<SYSCALL_DEF(waitid)>);
++    REGISTER_SYSCALL_IMPL_X64(waitid, [](FEXCore::Core::CpuStateFrame* Frame, int which, pid_t upid, siginfo_t* info, int options, struct rusage* ru) -> uint64_t {
++      siginfo_t Local {};
++      siginfo_t* Info = info ? info : &Local;
++      uint64_t Result;
++      do {
++        Result = ::syscall(SYSCALL_DEF(waitid), which, upid, Info, options, ru);
++        Result = Result == -1 ? -errno : Result;
++      } while (Result == 0 && PtraceEmu::FixupWaitInfo(Info));
++      SYSCALL_ERRNO();
++    });
+     REGISTER_SYSCALL_IMPL_X64(pselect6, SyscallPassthrough6<SYSCALL_DEF(pselect6)>);
+     REGISTER_SYSCALL_IMPL_X64(ppoll, SyscallPassthrough5<SYSCALL_DEF(ppoll)>);
+     REGISTER_SYSCALL_IMPL_X64(set_robust_list, SyscallPassthrough2<SYSCALL_DEF(set_robust_list)>);
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/x32/Thread.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/x32/Thread.cpp
+index 096a623..bef32bb 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/x32/Thread.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/x32/Thread.cpp
+@@ -6,6 +6,7 @@ $end_info$
+ */
+ 
+ #include "ArchHelpers/UContext.h"
++#include "LinuxSyscalls/PtraceEmu.h"
+ #include "LinuxSyscalls/SignalDelegator.h"
+ #include "LinuxSyscalls/Syscalls.h"
+ #include "LinuxSyscalls/x32/Syscalls.h"
+@@ -139,7 +140,10 @@ void RegisterThread(FEX::HLE::SyscallHandler* Handler) {
+ 
+   REGISTER_SYSCALL_IMPL_X32(waitpid, [](FEXCore::Core::CpuStateFrame* Frame, pid_t pid, int32_t* status, int32_t options) -> uint64_t {
+     FaultSafeUserMemAccess::VerifyIsWritableOrNull(status, sizeof(*status));
+-    uint64_t Result = ::waitpid(pid, status, options);
++    uint64_t Result;
++    do {
++      Result = ::waitpid(pid, status, options);
++    } while (static_cast<int64_t>(Result) > 0 && FEX::HLE::PtraceEmu::FixupWaitStatus(static_cast<pid_t>(Result), status));
+     SYSCALL_ERRNO();
+   });
+ 
+@@ -320,7 +324,10 @@ void RegisterThread(FEX::HLE::SyscallHandler* Handler) {
+       usage64 = *rusage;
+       usage64_p = &usage64;
+     }
+-    uint64_t Result = ::wait4(pid, wstatus, options, usage64_p);
++    uint64_t Result;
++    do {
++      Result = ::wait4(pid, wstatus, options, usage64_p);
++    } while (static_cast<int64_t>(Result) > 0 && FEX::HLE::PtraceEmu::FixupWaitStatus(static_cast<pid_t>(Result), wstatus));
+     if (rusage) {
+       FaultSafeUserMemAccess::VerifyIsWritable(rusage, sizeof(*rusage));
+       *rusage = usage64;
+@@ -335,7 +342,6 @@ void RegisterThread(FEX::HLE::SyscallHandler* Handler) {
+                               struct rusage* usage64_p {};
+ 
+                               siginfo_t info64 {};
+-                              siginfo_t* info64_p {};
+ 
+                               if (rusage) {
+                                 FaultSafeUserMemAccess::VerifyIsReadable(rusage, sizeof(*rusage));
+@@ -343,11 +349,10 @@ void RegisterThread(FEX::HLE::SyscallHandler* Handler) {
+                                 usage64_p = &usage64;
+                               }
+ 
+-                              if (info) {
+-                                info64_p = &info64;
+-                              }
+-
+-                              uint64_t Result = ::syscall(SYSCALL_DEF(waitid), which, upid, info64_p, options, usage64_p);
++                              uint64_t Result;
++                              do {
++                                Result = ::syscall(SYSCALL_DEF(waitid), which, upid, &info64, options, usage64_p);
++                              } while (Result == 0 && FEX::HLE::PtraceEmu::FixupWaitInfo(&info64));
+ 
+                               if (Result != -1) {
+                                 if (rusage) {

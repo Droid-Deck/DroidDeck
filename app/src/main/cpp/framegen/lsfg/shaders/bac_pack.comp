@@ -1,0 +1,77 @@
+#version 450
+// SPDX-License-Identifier: MIT
+// BacterIA V2.1 Tier 1 GPU 4x4 pool -> split-planar 5 B/qpx [cur_R, cur_G, cur_B, max_g] + [max_d].
+// Matches tf_bac::bac_v2_pool_qrow / bac_v2_unpack_tier1_split_qrow byte-for-byte.
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std140) uniform Params {
+    uint img_w;
+    uint img_h;
+    uint qw;
+    uint qh;
+} u;
+
+layout(set = 0, binding = 1) uniform sampler u_samp;
+layout(set = 0, binding = 2) uniform texture2D u_prev;
+layout(set = 0, binding = 3) uniform texture2D u_cur;
+layout(set = 0, binding = 4, std430) writeonly buffer BacOut {
+    uint data[];
+} dst;
+
+uint luma_u8(uvec3 c) {
+    return (77u * c.r + 150u * c.g + 29u * c.b + 128u) >> 8u;
+}
+
+void main() {
+    uint gid = gl_GlobalInvocationID.x;
+    uint total = u.qw * u.qh;
+    uint base = gid * 4u;
+    if (base >= total) return;
+
+    uint packed_maxd = 0u;
+    for (uint i = 0u; i < 4u; ++i) {
+        uint idx = base + i;
+        if (idx >= total) break;
+        uint qy = idx / u.qw;
+        uint qx = idx - qy * u.qw;
+
+        uvec3 b_sum = uvec3(0u);
+        uint dm = 0u;
+        uint gm = 0u;
+        int x0 = int(qx * 4u);
+        int y0 = int(qy * 4u);
+
+        for (int dy = 0; dy < 4; ++dy) {
+            int y = y0 + dy;
+            uint l_prev_px = 0u;
+            for (int dx = 0; dx < 4; ++dx) {
+                int x = x0 + dx;
+                uvec3 a = uvec3(round(clamp(texelFetch(sampler2D(u_prev, u_samp), ivec2(x, y), 0).rgb, 0.0, 1.0) * 255.0));
+                uvec3 b = uvec3(round(clamp(texelFetch(sampler2D(u_cur,  u_samp), ivec2(x, y), 0).rgb, 0.0, 1.0) * 255.0));
+                b_sum += b;
+
+                uvec3 d3 = uvec3(abs(ivec3(a) - ivec3(b)));
+                dm = max(dm, max(d3.r, max(d3.g, d3.b)));
+
+                uint l_cur_px = luma_u8(a);
+                if (dx > 0) {
+                    uint g = uint(abs(int(l_cur_px) - int(l_prev_px)));
+                    gm = max(gm, g);
+                }
+                l_prev_px = l_cur_px;
+            }
+            if (x0 + 4 < int(u.img_w)) {
+                uvec3 a_nx = uvec3(round(clamp(texelFetch(sampler2D(u_prev, u_samp), ivec2(x0 + 4, y), 0).rgb, 0.0, 1.0) * 255.0));
+                uint l_nx = luma_u8(a_nx);
+                uint g = uint(abs(int(l_nx) - int(l_prev_px)));
+                gm = max(gm, g);
+            }
+        }
+
+        uvec3 b_avg = (b_sum + 8u) >> 4u;
+        dst.data[idx] = (b_avg.r & 255u) | ((b_avg.g & 255u) << 8u) | ((b_avg.b & 255u) << 16u) | ((gm & 255u) << 24u);
+        packed_maxd |= (dm & 255u) << (i * 8u);
+    }
+    dst.data[total + gid] = packed_maxd;
+}

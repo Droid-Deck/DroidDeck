@@ -7,6 +7,300 @@ the timeline, then lessons and backlog. Companion to the README (what the app *d
 
 ---
 
+## 2026-12-09 - `feat/neural-upscaler`: Bionic upscaler + Plague Tale fixes, NPU test on the Odin 3 Portal (done)
+
+- **Why:** user 12-09: test the NPU upscaler in DroidDeck like the Bannerlator A/B/C test (Cyberpunk 2077, then also
+  A Plague Tale: Requiem), HTML report with in-game screenshots and metrics per run; "keep going until everything works".
+- **Fix 1 `0d0b0c53`:** published Bionic tools (r192) drop every `DROIDDECK_UPSCALE*` variable; the branch tool
+  passed them, but the layer read glibc-root paths (`/usr/local/lib/droiddeck-upscale/...`) and never found its data
+  ("Missing or invalid FSR 4.1.2 Lite weights.bin"). launch.sh now puts `$ROOTFS` in front of the upscaler's data,
+  native lib, status/ctrl files and the upscaler entries of `WINEDLLPATH` / `ADSP_LIBRARY_PATH`.
+- **Fix 2 `f030be5b`:** A Plague Tale: Requiem died on every save load in Bionic (`nettle_cbc_decrypt ... "!(length %
+  block_size)"`): the pack's imagefs GnuTLS is a Termux build without hardware acceleration (same bug as Bannerlator
+  12-07). build.sh now lays Bannerlator's gnutls-accel.tzst (f56f75cb, sha256 da742371, libgnutls.so 22817f98) over the
+  imagefs copy; NOTICE + manifest line added.
+- **CI:** Build bionic runtime pack runs 48412391503 (0d0b0c53) and 48460144243 (f030be5b) GREEN; r222 checked: MANIFEST
+  lists libgnutls.so 22817f98, bionic/launch.sh md5 a4bfa81c == the file tested on the Odin.
+- **Device test (Odin 3 Portal, app code `836d5e620` signed, r192 + both fixes swapped in, DD-Turnip v1.4.2, no Steam,
+  1280x720, DLSS Quality through the NVIDIA spoof):** NPU upscaling DEVICE-PROVEN in both games (852x479/480 -> 1280x720,
+  NPU ~5.6 ms, GPU share 3.8-3.9 ms vs 5.8-6.5 ms all on the GPU).
+  - Cyberpunk (benchmark, 2 runs each): A 26.1 / B 23.5 / C 24.9 / Turbo 25.1 / Burst 25.1 fps.
+  - Plague Tale (same save, 64 s standing, fps from the HUD frame ring): A 23.1 / B 25.7 / C 26.9 / Turbo 26.9 /
+    Burst 26.8 fps -> NPU +16 % vs native. Save loads after fix 2 (crashed ~25 s in before).
+  - Bannerlator on the same Odin, Cyberpunk: A 26.0 / B 28.0 / C 30.7. Difference measured: with DroidDeck in front the
+    CPU sits at 2.40/3.28 GHz (AYN's default profile steps clocks by case temperature: <38.6 C 2.92/3.51, >=39 C
+    2.40/3.28), Bannerlator's pubg package (com.tencent.ig) gets AYN's game profile 2.92/4.20 GHz. Not DroidDeck:
+    game-thread hints off and Android game mode Performance changed nothing; root writes get reset by the power HAL.
+  - Menu: game Settings upscaler rows + Prepare NPU fill (button fills 13 -> 95 %, ~7 s, graphs rebuilt) and in-game
+    drawer Lite -> Full switch captured.
+- **Open:** one Cyberpunk run lost the GPU at benchmark end (1 of 15, `vr -4`, no upscaler); one Plague Tale launch
+  black picture (once); first Lite -> Full switch froze 7 s once (clean repeat: 125 ms, later switches none). Bionic
+  pack with both fixes not published (r222 = CI artifact). Report: Download/DroidDeck-NPU-upscaler-test-Odin-20261209.html
+  on the Odin.
+
+## 2026-12-09 - `feat/neural-upscaler`: Bannerlator's 12-09 NPU work ported (Odin chip, Auto mode, graph caches, Prepare NPU)
+
+- **Why:** user 12-09: port today's Bannerlator NeuralScale/NPU work (device-proven on the AYN Odin 3 Portal) into this
+  branch and build it in CI; no PR, no merge, no install.
+- **Sync:** main merged twice today: `1a0508fa4` (14:22 EST, Build APK 48382690737 green) and `c33ee9626` (main
+  `50afc5ecb`, #3983 + #3984, no conflicts).
+- **Ported (Bannerlator `da4a0fe7`, `b9c9800c`, `175591cf`), by meaning into DroidDeck's structure:**
+  - `87aff7c65` chip + NPU off: CQ8725S (Dragonwing Q-8750, platform `sun`) uses the v79 QNN files; FastRPC
+    (`/dev/fastrpc-cdsp` node + `libcdsprpc.so`) checked on every call, also for the phone's own QNN runtime; a
+    switched-off NPU shows its engines greyed out with "NPU switched off"; droiddeck-game-env re-checks FastRPC at
+    each launch.
+  - `aee0f4adb` Auto mode: nothing stored = Auto, Off stored as `off`, fsr/dlss/native unchanged. droiddeck-game-env
+    scans the game folder at launch (DLSS / XeSS / FSR DLLs, EXE folder + Unreal Plugins, 800 folders / 1.5 s cap)
+    and runs DLSS mode only with DLSS files; the result goes to `/run/droiddeck-hud/upscale/game`, which the in-game
+    drawer uses to show the upscaler for games that have those files (new Mode row). "Waiting for the game" in the
+    engine row's status line. Session start now fetches the core files (5.8 MB) + bridges for everyone, because
+    unset games are Auto.
+  - `405ef8967` NPU graph caches in `files/upscale/npu-cache/<arch>_<qnn runtime>_<data>`, linked from
+    `<data>/fsr4/<arch>`; `UpscaleNpuPrepService` (process `:upscale_prep`) + `wl_fsr4_qnn_precompile` +
+    `upscale_prep_jni.c` build missing graphs at session start (NPU engine games), after a download, or from the
+    button. Shipped graphs: mechanism only, no files (Bannerlator's key names NPU pack `qairt-2.48.40.260702-1` +
+    data `neuralscale-v6-6d102e33-2`; DroidDeck has no pack version and pins NeuralScale `71c140d9`; the QNN files
+    and both S8 .wpack files are byte-identical by sha256, so shipping them would technically fit, but the version
+    keys differ).
+  - `168e3cee9` Prepare NPU row (game menu + in-game drawer): the button fills behind "Preparing… 37%", stays full
+    as "Ready · 100%".
+- **Adapted / skipped:** no "Takes effect at the next launch" hints and no Odin script instructions (Kurt's rule);
+  no launch-time prep of "the graph the session does not start with" (the engine is decided in the guest; session
+  start builds both instead); no container level (DroidDeck's upscaler is per game only); strings English-only like
+  the rest of this feature.
+- **Coexists with main's Vela NPU bridge** (#3896, `npu.NpuUpscalerService`, `:npu`, `libdd_vela_npu`): different
+  package, process, library, files; nothing of it touched.
+- **Tests:** Python (isolated env) `test_game_environment` 248 OK incl. 9 new upscaler tests; glibc layer build OK;
+  Android-target syntax check of `fsr4_qnn.c` + `upscale_prep_jni.c` shows only the 5 pre-existing API-level
+  header notes. Kotlin: GameUpscalerTest, UpscaleComponentNpuTest, new UpscaleNpuCacheTest (run in CI).
+- **CI (head `836d5e620`, dispatched 15:01 EST):** Build APK 48392699917 success (headSha `836d5e620d48`; Pin source
+  tree, Xbox ARM64 backend, Store engines host tests, Python and native regression tests, Prepare verified components,
+  Compile APK, Compile and test APK all success; sign/scan/packs/announce/retire-tests/catalog skipped as on every
+  branch dispatch), artifact `droiddeck-apk` (app-release.apk 111 MB). Unit tests 48392707411 success: 5813 tests,
+  0 failures (GameUpscalerTest 12, UpscaleComponentNpuTest 7, UpscaleNpuCacheTest 6). APK checked: the layer exports
+  `Java_com_droiddeck_launcher_session_UpscaleNpuPrepNative_nativePrecompile` / `_nativeLastError`, the manifest
+  has both `npu.NpuUpscalerService` (`:npu`) and `session.UpscaleNpuPrepService` (`:upscale_prep`).
+- **Proof level:** CI-green; NOT device-tested.
+- **Open / next:** device test on the Odin 3 Portal (Auto on a DLSS game, Prepare NPU, cache kept across a runtime
+  reinstall); whether to ship the BL graphs under DroidDeck's own key (user's call).
+
+---
+
+## 2026-12-05 - `feat/neural-upscaler`: brought up to main, stall fix device-proven in Hellblade (+10-12 %)
+
+- **Why:** user 12-05 ~17:4x EST: "bring our npu upscaling branch up to main and install it". The branch was 56
+  commits behind main. The phone's DroidDeck had been moved to the Preview build of main `423f600d` at 17:45 EST
+  through DroidDeck's own Updates screen, so the earlier test build (`97188d37`) was no longer installed.
+- **Built:** backup ref `refs/backup/20261205/feat-neural-upscaler-before-main-sync` (= `18102ef5`); merge of main
+  `423f600d` = `898b6376`, no conflicts. Files changed on both sides: SessionService.kt, FrontEndSetup.kt,
+  SessionOverlay.kt, strings.xml, droiddeck-game-env, test_game_environment.py (234 tests OK locally, isolated
+  env). Main did not touch `tools/bionic-runtime/tool`, so the bionic patch script still applies. Test branch
+  `test/neural-upscaler-rm12` = `f80d581e` (merge + the debuggable commit, never merge).
+- **CI:** Build APK 47579062115 (headSha `f80d581e`) green, all jobs (skips = the usual cached / PR-only steps);
+  Unit tests 47579064807 (headSha `898b6376`) green.
+- **Installed (Red Magic, 12-05 18:02 EST):** `/sdcard/Download/DroidDeck-upscale-rm12-f80d581e-pubg.apk`, sha256
+  `79242728...`, signer b241ea7d, debuggable; installed base.apk hash == staged; `run-as` works; crash buffer empty
+  after install. DroidDeck-Bionic r104 `proton` + `bionic/launch.sh` on the phone == branch (`edb9c6c6` /
+  `e8890a4f`), 24 bridge DLLs present. Proof level: installed, app not opened, no game run yet.
+- **Stall fix:** committed `69f4d4ad` (GPU waits on a host-set event in the next frame; Full + Lite NPU paths;
+  `DROIDDECK_UPSCALE_NPU_CPU_WAIT=1` = old wait). Compiles clean (glibc build + Android-target clang syntax check).
+  Test branch `test/neural-upscaler-rm12-gpuwait` = `9aa10e10`, Build APK 47579674322 green (both layer copies carry
+  the change). Installed on the Red Magic 12-05 18:30 EST (user: "install it"): `DroidDeck-upscale-rm12-9aa10e10-pubg.apk`,
+  sha256 `26d315a4...`, installed hash == staged, debuggable, crash buffer empty. No game run yet (user: "no
+  cyberpunk yet"). Proof level: installed, not device-tested.
+- **Test games + engine round (user 12-05 ~19:5x EST: "test each upscale, record metrics and acquire screenshots"):**
+  user installed Hi-Fi RUSH (DLSS + XeSS files) and Hellblade: Senua's Sacrifice (DLSS file) from DroidDeck's Xbox
+  store and ran both on DroidDeck-Bionic r104 (upscaler was off then). Set: Hellblade (game id 3789431815) mode
+  `dlss`, Hi-Fi RUSH (3167215550) mode `fsr` (XeSS route), engine `fsr4_1_full_npu`, log on; settings backup
+  `/root/src/npu-rm/game-environment.json.bak-1205e`. Plan per game: enable DLSS/XeSS in the game's options, then
+  `engine-round.sh` (live switch: off, fsr3_gpu, xess3_gpu, sgsr2_gpu, Lite GPU/NPU, Full GPU/NPU, NPU sync) with fps,
+  GPU/NPU ms, GPU load, temperatures and 2 screenshots per engine (phone Download/upscaler-test-20261205), then a
+  relaunch with `DROIDDECK_UPSCALE_NPU_CPU_WAIT=1` for the NPU engines. Resume: rerun the round on a running game;
+  restore settings from the backup at the end.
+- **Hi-Fi RUSH round 1 (20:00-20:09 EST, build `9aa10e10`, XeSS Performance 795x360 -> 1590x720, main-menu scene, GPU
+  96-99 %):** fps / GPU ms / NPU ms: stretch ~108; FSR 3.1 ~87 / 3.0; XeSS 3 ~58 / 11.0; SGSR 2 ~88 / 1.4; Lite GPU
+  ~51-57 / 9.8; Lite NPU async ~57 / 6.6 / 5.9, sync ~52; Full GPU ~21 / 36.1; Full NPU async ~53-56 / 6.3 / 6.4, sync
+  ~49. Stretch at the end 81 fps (battery 48 C, thermal drift). Game input stopped reaching the game after the round;
+  closed by ending the process (no leftovers, no crash). Next: same scene with `DROIDDECK_UPSCALE_NPU_CPU_WAIT=1`.
+- **Hi-Fi RUSH old vs new NPU wait (20:13-20:25 EST, same scene, 2 cycles each, phone hot 48-50 C):** old
+  (`NPU_CPU_WAIT=1`): stretch 56-58, Full NPU 41-42, Lite NPU 40-43; new (default): stretch 60-61, Full NPU 40-41,
+  Lite NPU 42-44. No measurable difference: this scene is GPU-bound (GPU ~96 % in both modes), and FSR 4.1 NPU costs
+  6.3-7.6 ms of GPU passes here (FSR 3.1: 3.0 ms, SGSR 2: 1.4 ms). The stall seen in Cyberpunk (GPU 90-93 % with FSR
+  4.1) is not tested with the fix yet. No crash or GPU hang in 3 launches. Next: Hellblade (DLSS route).
+- **Hellblade (DLSS route, DX12, DLSS Performance 640x360 -> 1280x720), 20:30-21:21 EST:** DLSS selectable with the RTX
+  spoof; round 1 on the menu face scene, GPU 99 %, no drift: stretch ~104; FSR 3.1 ~90 / 1.4 ms; XeSS 3 ~61.5 / 6.8;
+  SGSR 2 ~94 / 1.1; Lite GPU ~53 / 9.7; Lite NPU async ~57, sync ~52; Full GPU ~22 / 35.6; Full NPU async ~53.7, sync ~48.
+  **Old vs new NPU wait, paired, same main-menu scene, stretch ~122 in both:** old: Full NPU 53-55 fps at GPU 84-87 %,
+  Lite NPU 59-61 at GPU 88-90 %; new: Full NPU 60.6-61.3 at GPU 98-99 %, Lite NPU ~66 at GPU 98-99 %. **The fix works
+  here: +12 % Full, +10 % Lite, GPU no longer idles.** (Hi-Fi RUSH showed no change: its GPU was already ~96 % busy.)
+  Device-proven on the Red Magic, build `9aa10e10`. Two Hellblade starts failed right after a killed session (guest
+  exits after 2 s, Xwayland "Broken pipe"); a later start worked (transient, cause unproven). In both games the game
+  stopped taking pad input after a while (Steam re-sets the virtual Deck controller features; cause unproven), so
+  games were closed by ending the process. Game settings changed for the tests: Hi-Fi RUSH V-Sync off, frame limit
+  120, Intel XeSS Performance; Hellblade V-Sync off, DLSS Performance. DroidDeck HUD went to the strip layout by an
+  on-screen Menu-button tap.
+- **Resume point:** if the session dies, check the two runs above; `bash /root/src/npu-rm/sign-stage.sh <build run>
+  f80d581e` (temp key dir must exist; delete it after signing). Rollback = `/sdcard/Download/DroidDeck-0.7.11-pubg-rollback.apk`
+  or the pulled Preview APK `/root/src/npu-rm/installed/now-1745.apk` (`adb install -r`).
+- **Also 12-05:** frame-stall cause found in code (not fixed yet): in the default async NPU mode the layer's
+  recording thread waits on the CPU for the previous frame's NPU result (`fsr411_full_gpu.c` and `fsr412_lite.c`,
+  up to 200 ms), and that result needs the GPU to finish the previous frame first, so CPU and GPU take turns.
+  Planned fix: the next frame's command buffer waits on the GPU for a host-set event instead (switch to go back:
+  `DROIDDECK_UPSCALE_NPU_CPU_WAIT=1`).
+
+---
+
+## 2026-12-04 - `feat/neural-upscaler`: Winlator-NeuralScale r5 ported, non-root parts only (CI running)
+
+- **Why:** upstream r5 (`71c140d9`) adds full FSR 4.1 on the NPU, a ghosting fix, S8/U8 Lite graphs, Snapdragon GSR 2
+  and D3D11 DLSS. The user asked for those five and nothing that needs root.
+- **Built:** `74ece6c8` = three-way merge of layer + bridges (base `a0ab6b0f`), new `sgsr2_gpu.c` + shaders,
+  `wl_dxvk_interop.h`; data files re-pinned to `71c140d9` (89 files, sha256); new engine `sgsr2_gpu`, NPU engine id
+  `fsr4_1_full_npu` (saved `fsr4_0_npu` maps to it: FSR 4.0 is gone upstream); XeSS 3 kept (upstream maps `xess` to
+  FSR 3 and dropped Intel's runtime in `cb3ae04e`; we still fetch it from `a0ab6b0f`); NPU detection stays ours
+  (`DROIDDECK_UPSCALE_NPU`), upstream's SoC list removed; full-FSR-4-on-Turnip guard now opt-in
+  (`DROIDDECK_UPSCALE_FULL_OFF_ON_TURNIP=1`). Not ported: RootPerfManager, RootThermal*, GPU clock floor, bypass charging.
+- **Checked locally:** all 8 layer files compile and link for Android (clang, Khronos headers, -Wall clean); the
+  glibc stub variant compiles; `tools/tests/test_game_environment.py` 231 OK (isolated HOME). Bridge DLLs: CI only.
+- **CI:** Build APK 47450218949 (`d6f8736e`) FAILED in "Prepare verified components": the glibc layer build has no
+  `sys/system_properties.h` (upstream r5 include; my local check compiled with Android headers, so it missed it).
+  Fix `1a621bcf` (include dropped, heartbeat write checked); `build-glibc.sh` now run locally with the container's gcc
+  = builds, 0 warnings. Rerun Build APK 47450693166 (`23621838`) FAILED at the bridges: `nvngx.dll` did not link
+  (merge kept our old D3D11 `PopulateParameters` line calling the removed "DLSS unavailable" helper). I had wrongly
+  read a cache-hash line in run 1 as "bridges built". Fix in the next commit; all six DLLs now built locally with
+  mingw-w64 13.2 (`tools/upscale/bridges/build.sh`), exports match.
+- **CI run 3:** Build APK 47451847785 GREEN on `e67bd76e` (= `379198e4` code + the debuggable-only commit): layer glibc
+  built, 6 bridges match their exports, APK compiled. App unit tests (separate workflow) 47452868772 on `379198e4`:
+  5512 tests, 0 failures (GameUpscalerTest 8, UpscaleComponentNpuTest 4).
+- **Installed (user yes, 19:23 EST):** Red Magic 12 Pro, pubg variant signed b241ea7d, installed sha256 `65e09d96`;
+  the 24 new bridge DLLs copied to the app's external `droiddeck-upscale/bridges`.
+- **Bug found while staging:** the local-copy bridge stamp is `local-<libxess size>-<mtime>`; CI DLLs have mtime 0 and
+  libxess.dll kept its size (31232), so the app would keep the old DLLs. Test worked around by removing the staged
+  `.pack` (backup `.pack.bak-r5`); fix = stamp from the files' contents.
+- **First run (XeSS DX12 demo, 19:27 EST):** menu lists Snapdragon GSR 2 and FSR 4 on NPU; Full FSR 4.1 S8 graph compiled
+  on the phone's V85 NPU in 2.65 s and ran zero-copy (GPU 6.5 ms + NPU 5.4 ms, 960x540 to 1080p); the depth stand-in
+  for depth-less games logged. Most status rows were junk: the game still loaded the OLD bridge DLLs, because
+  `ensure()` staged only when no DLLs were staged. Fix `aabacc10` (re-stage when present, content-hash stamp, test).
+  For this test the 24 new DLLs were copied into the rootfs by hand (run-as), hashes == CI.
+- **CI:** Build APK 47455548997 (`50864970` = `aabacc10` + debuggable commit), unit tests 47455552638.
+- **Device results (19:37-19:58 EST, new DLLs):** XeSS DX12 round: every engine runs (Full NPU sync 4.6+3.3 ms,
+  Full GPU 27.1 ms, Lite NPU 5.0+4.9, Lite GPU 7.2, SGSR 2 1.8, FSR 3 3.3, XeSS 11.6), BUT Full FSR 4.1 shows a black
+  picture in DX12: 0 coloured pixels in 9/9 shots (`/root/src/npu-rm/tools/pngstat.py`), others 28-32k. XeSS Vulkan
+  sample: Full shows the picture (GPU and NPU). DLSS sample with `-d3d11`: same NGX GetFeatureRequirements
+  PlatformError as D3D12, raised before our bridge (D3D11 DLSS untested).
+- **Fixes:** `83de9e38` guard at dispatch: D3D12 frames on Turnip -> Lite (`FULL_ON_TURNIP=1` forces Full);
+  `2446d48e` test switches `FULL_DIRECT_OUT=0` / `FULL_AUTO_EXPOSURE=0`. Prime suspect: the Tier 1.1 direct write
+  into the game's output, which only D3D12 frames take (exactly 1920x1080 output). Upstream validated DX12 only with
+  Cyberpunk 2077 (README).
+- **CI:** 47457143185 failed (flaky test_dircache_preload + IME download reset), cancelled; 47459802031 (`2446d48e`)
+  green after a rerun of the IME download step. Staged APK sha256 `6f267e61`; user said "device is yours".
+- **Picture tests on `2446d48e` (installed 20:36 EST, `/root/src/npu-rm/fulltest.sh`):** A direct write off -> black
+  0/6; C direct write + exposure pass off -> black 0/6 (hdr=1); E `VKD3D_DISABLE_EXTENSIONS=VK_EXT_descriptor_buffer`
+  with the direct write on -> picture 5/6. Root cause: vkd3d-proton's own descriptor buffers in the command buffers
+  the upscaler records into break Full's descriptor-buffer passes on Turnip.
+- **Fix `7aa54ab9`:** the layer hides `VK_EXT_descriptor_buffer` from games (still uses it itself;
+  `APP_DESCRIPTOR_BUFFER=1` shows it); Lite fallback only when a game enables it anyway; test switches removed.
+  CI Build APK 47463181144 (`26811a77`).
+- **12-05 device results (builds `26811a77`, then `3bd1d6f9`):** fix device-proven: XeSS DX12 sample Full GPU/NPU show the
+  picture; measured all-engine rounds (4 shots each) DX12 + Vulkan: every engine shows the picture. Staging fix
+  `0750f2d0` proven ("upscaler bridges staged from local-<hash>: 24/24", and again after a real DLL change).
+- **Cyberpunk 2077 (DX12, XeSS route):** Full FSR 4.1 NPU runs on the title scene, 795x360 -> 1590x720, GPU 6.0 ms +
+  NPU 5.8 ms, picture correct. Gotcha: UserSettings.json options are read by `index`, not `value`.
+- **vkd3d descriptor buffers hidden vs shown (Cyberpunk title, Lite NPU):** ~135 vs ~126 fps (noise) -> the fix costs
+  nothing.
+- **DLSS:** the NGX "PlatformError" was NGX's signature check; with `DROIDDECK_UPSCALE_SIGFIX=1` the DLSS sample passes it.
+  D3D11 then failed in EvaluateFeature: upstream's `extract_ngx_dx11_res` zeroed VkImageCreateInfo, DXVK returns
+  E_INVALIDARG unless sType is IMAGE_CREATE_INFO. Fix `ffe46fe5`. DLSS sample now runs Full FSR 4.1 NPU in D3D11
+  (1280x720 -> 2560x1440, GPU 5.1 + NPU 4.6 ms, ~52 fps) and in D3D12 (GPU 5.1 + NPU 4.4-6.0 ms, ~49 fps).
+  SIGFIX stays opt-in (default = user decision).
+- **CI:** Build APK 47488918399 (`5546b35e` = `ffe46fe5` + the debuggable-only commit), green; installed on the phone
+  12-05 02:1x EST (sha256 `cfbc4be0`) with its CI-built bridge DLLs. Final device check with exactly these files is
+  still owed (phone screen locked at 02:03 EST).
+- **Real-game DLSS still open:** Bright Memory: Infinite (UE4, D3D12) never loads the bridge's nvapi64.dll ("Failed to
+  initialize NVAPI", no bridge log), so the signature-fix hooks do not run and NGX's own loader rejects the core
+  ("failed to load C:\windows\system32\_nvngx.dll", D3D12_Init FeatureNotSupported). Putting the DLLs into system32
+  did not help (`73442ad3`, reverted in `bb5c53a7`). The game also picks its upscaler from its own menu.
+- **Not used:** a Deep Rock Galactic copy that carries a DRM-bypass DLL.
+- **Real-game DLSS (Bright Memory: Infinite), 12-05 02:2x-03:0x EST:** with nvapi64.dll + NGX DLLs in its system32
+  (`04a67aa7` now does this in DLSS mode) the signature-fix hooks install and NGX reports "DLSS supported 1"; the game
+  creates DLSS features (795x360 -> 1590x720, title 5 -> 20 fps). The bridge's new log shows attach ok, seam ready,
+  images found, dispatch 1, yet the layer upscaled nothing (status reason ok, api None, 0x0). `e5d7bddf` guessed a
+  full buffer table (not confirmed); cause found after: the layer read doorbells from the last mailbox (the XeSS
+  bridge's), fixed by pairing markers with their mailbox (`e422ab68`).
+- **Device-proven 12-05 03:09-03:31 EST, Red Magic 12 Pro, signed test build 97188d37 (= feat 0cb6afbf + test
+  marker, CI 47496699289 green; unit tests 47495215764: 5515 tests, 0 failures):**
+  - Bright Memory: Infinite (D3D12, Unreal, Streamline): status `api=DLSS (DX12) 640x360 -> 1280x720`,
+    FSR 4.1 Full on the NPU, GPU 4.7 ms + NPU 4-6 ms, HUD "FSR4.1-Full-NPU 4.4ms", picture correct, no crash.
+    Its system32 holds the CI copies of nvapi64/_nvngx (placed by game-env `04a67aa7`).
+  - DLSS demo with NO signature-fix entry in its settings (default on, `d47ed325`): bridge log shows the hooks
+    (WinVerifyTrust/CryptQueryObject/nvngx redirect); D3D12 46.8-48.7 fps, D3D11 38.5-50.0 fps,
+    1280x720 -> 2560x1440, no crash.
+  - All-engine rounds (XeSS samples DX12 + Vulkan, 9 engine/sync specs each): every engine active with its own
+    tag, picture present, same flicker pattern as the rounds before this change, no crash.
+  - Open: Deep Rock Galactic not tested (the installed copy is a cracked build; not worked around).
+- **Cyberpunk A/B on the phone (12-05 04:33-05:06 EST, unplugged, build 97188d37):** game's own benchmark via launch
+  option `-benchmark -skipStartScreen` (writes summary.json + frames.csv, exits); window 1590x720, upscaler runs on the
+  game's XeSS Performance (795x360). One run each, native repeated last (same 11.41 avg = no heat drift).
+  | setup | avg | 1% low | W (battery, benchmark only) | fps/W | GPU load (HUD) |
+  |---|---|---|---|---|---|
+  | native | 11.41 | 7.9 | 10.09 (repeat 9.67) | 1.13 | 99 % |
+  | FSR 4.1 Full NPU | 12.25 | 8.5 | 9.71 | 1.26 | 92-93 % |
+  | SGSR 2 | 15.89 | 10.0 | 12.79 | 1.24 | 99 % |
+  | plain stretch (upscaler off live) | 15.67 | 9.6 | 10.39 | 1.51 | 99 % |
+  Findings: (1) FSR 4.1 Full NPU costs ~18 ms per frame vs the plain stretch (81.6 vs 63.8 ms) while the status reports
+  GPU 8.2 + NPU 6.2 ms and the GPU sits partly idle: the async NPU path still stalls each frame (same pattern as Bright
+  Memory: 15 vs 20 fps). Open, not investigated. (2) With FSR 4.1 Full NPU on, Cyberpunk hangs on exit after the
+  benchmark (black, GPU 0 %, process alive 6+ min); SGSR 2, stretch, native exit normally. Open. (3) Picture (zoomed
+  crops at the same spot): FSR 4.1 close to native; SGSR 2 looks nearly as blocky as the plain stretch.
+  The benchmark moves its camera at most 66 ms per frame: every run = 64.2 s of path (used to match screenshots).
+  Report: /sdcard/Download/Cyberpunk-upscaler-test-RM12-20261205.html (phone).
+  - **Correction (12-05 13:0x EST):** the report's "same spot" screenshot rows were NOT the same spot (e.g. native = a
+    close-up of a woman, FSR 4.1 = the pool table, SGSR 2 = a man in smoke, stretch = the bar), and the zoomed crops
+    were taken at different distances. The 66 ms route model itself holds (64.15-64.19 s in all five runs); the error
+    was mapping screenshot clock times onto the benchmark. Finding (3) above is therefore not reliable.
+  - **Fair test (12-05 13:2x EST, running):** same DroidDeck 720p (1590x720) and game settings for every setup; 7
+    numbers runs (native, FSR 4.1 NPU and SGSR 2 at XeSS Performance 795x360 and Quality 1060x480, plain stretch,
+    native repeat), then 6 picture runs with back-to-back raw screenshots, matched across runs by image. Phone on
+    the charger: no watts this round. Scripts: npu-rm `cp-ab3.sh` / `cp-ab3-all.sh` (local test kit).
+    Result at 1590x720 (one run each): native 11.25 fps, FSR 4.1 NPU Quality 10.33 (-8 %), Performance 11.67 (+4 %),
+    SGSR 2 Quality 12.91 (+15 %), Performance 14.28 (+27 %), plain stretch 15.01 (+33 %); GPU load (HUD) 89-93 % with
+    FSR 4.1, 98-99 % otherwise. Same-spot pictures: FSR 4.1 close to native at both settings; SGSR 2 shows a blocky
+    mosaic on moving people and edges (our shader uses Qualcomm's 9-tap filter, so this looks like a setup problem;
+    not checked yet); plain stretch is soft, not blocky. FSR 4.1 exit hang seen again in all 4 FSR 4.1 runs.
+  - **Rerun at 1280x720 (user, 12-05 14:34-15:24 EST, done):** same plan with the game at 1280x720
+    (`DROIDDECK_GAME_RESOLUTION`) on DroidDeck's 720p output; XeSS Quality 853x480, Performance 640x360. Phone
+    unplugged. Warm native (battery 41-42 C) 13.23 / 13.44 fps (the first native run started at 36 C: 16.02, not
+    used). FSR 4.1 NPU Quality 11.83 (-12 %), Performance 13.54 (+1 %); SGSR 2 Quality 14.91 (+11 %), Performance
+    17.16 (+28 %); plain stretch 17.45 (+30 %). GPU load (HUD) 90-93 % with FSR 4.1, 98-99 % otherwise. Pictures at
+    the same spots: same verdict as at 1590x720. Report replaced in the phone's Download
+    (Cyberpunk-upscaler-test-RM12-20261205.html, 8 MB). Test-kit fixes: close Wine services left after the game
+    (they kept a session open once), route start = after the last run of 5+ black frames. Cyberpunk restored
+    (no DroidDeck entry, original UserSettings, launch option empty).
+  - Lesson: phone temperature moves fps by ~20 % here (cool start 16.0 vs warm 13.4 fps, same setup); every
+    numbers run must start at the same warmth, and a native repeat at the end is needed to see it.
+- **User decisions 12-05:** (1) signature fix ON by default in DLSS mode (switch stays, off is stored as `0`);
+  (2) no PR yet: keep testing and fixing on the branch.
+
+---
+
+## 2026-12-04 - `feat/neural-upscaler`: NPU engines on the phone's own QNN runtime (Red Magic 12 Pro, no root)
+
+- **Why:** the upscaler's NPU engines only knew the bundled QNN files for HTP v79/v81. The Red Magic 12 Pro (SM8975,
+  HTP V85) ships Qualcomm's QNN runtime and lists it for apps in `/vendor/etc/public.libraries.txt`.
+- **Built:** main merged in (`94bcfca5`); `c18aa23a` + `94754fea`: the app takes the HTP generation from the vendor's
+  `libQnnHtpV<NN>Stub.so` and passes `DROIDDECK_UPSCALE_HTP_ARCH`; the layer uses the bundled QNN files only for an
+  arch whose skel came with them, else the vendor libraries by name; no NPU download group on such phones.
+- **CI:** Build APK 47341155158 green (test branch `test/neural-upscaler-rm12` = this + a debuggable-only commit,
+  never merged; 47338667435 failed on a Maven 429 and on my `this.npu()` inside `buildSet`).
+- **Device test (Red Magic 12 Pro, DroidDeck-Bionic r104 with this branch's tool lines):** the NPU engines are offered
+  in the game menu; XeSS SDK demos (DX12, Vulkan), 960x540 to 1080p: FSR 4 Lite on the NPU = NPU 1.3-1.6 ms per frame
+  and 2-2.5 ms less GPU time than FSR 4 Lite on the GPU, picture correct; FSR 4.0 on the NPU (3.5-3.7 ms), XeSS 3
+  (10 ms) and the basic upscaler run; the NPU graph compiles on the phone in about 2 s and loads from cache after.
+- **Open:** XeSS runtime missing on a game's first launch (staged before the prefix exists); DLSS demo stops at NGX
+  GetFeatureRequirements (PlatformError) after the VC++ 14 component; FSR 4.1.2 log text names v81 on every arch.
+
+---
+
 ## 2026-10-16/17 - `feat/x86-64-steam-client`: web helper on the GPU, org main, review rounds
 
 - **x86-64 web helper on the GPU** (`f603a085`): the client's own steamwebhelper runs ANGLE's GL backend
@@ -1444,6 +1738,11 @@ State: **main = `90c7574`** (PR #14 merge), main build run 35895701784. No tag, 
 - `app/src/main/cpp/waylandcomp/` - the compositor (shared lineage with Bannerlator).
 
 ## Lessons learned (don't repeat these)
+
+- Check the PRoot layer with `tools/upscale/layer/build-glibc.sh` and a real glibc gcc (`CC=/usr/bin/gcc` in the
+  container), not clang with an Android target: Android headers hide glibc-only breaks (2026-12-04, r5 port).
+- Build the bridge DLLs locally (`apt install gcc-mingw-w64-x86-64`, `tools/upscale/bridges/build.sh <dir>`) before CI
+  after any merge touching them; read the CI step's own output lines, not a hash line, before saying a step passed.
 - Nothing in teardown may do bulk filesystem work on the main thread (0.1.1's ANR).
 - A CI closure check on a multi-line variable must flatten it first (`libaaudio.so` refusal).
 - A runtime script must be named `bannerlator-*` or CI never packages it.
