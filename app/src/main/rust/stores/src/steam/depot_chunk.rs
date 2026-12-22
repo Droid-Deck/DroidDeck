@@ -157,13 +157,10 @@ fn lzma_params_from_steam_props(props: &[u8], expected_size: u64) -> Option<Lzma
 }
 
 pub fn steam_adler_hash(data: &[u8]) -> u32 {
-    let mut a = 0u32;
-    let mut b = 0u32;
-    for byte in data {
-        a = (a + *byte as u32) % 65_521;
-        b = (b + a) % 65_521;
-    }
-    a | (b << 16)
+    // Steam depot checksums start at zero, unlike standard Adler-32.
+    let mut adler = simd_adler32::Adler32::from_checksum(0);
+    adler.write(data);
+    adler.finish()
 }
 
 fn fail(msg: impl Into<String>) -> DepotChunkResult {
@@ -182,6 +179,20 @@ mod tests {
     fn steam_adler_hash_uses_zero_seed() {
         assert_eq!(steam_adler_hash(b""), 0);
         assert_eq!(steam_adler_hash(b"abc"), 0x024a_0126);
+    }
+
+    #[test]
+    fn steam_adler_hash_matches_reference_across_block_boundaries() {
+        let data: Vec<u8> = (0..=255).cycle().take(1_048_577).collect();
+        for len in [31, 32, 33, 5535, 5536, 5537, 5552, 1_048_576, 1_048_577] {
+            let mut a = 0u32;
+            let mut b = 0u32;
+            for &byte in &data[..len] {
+                a = (a + u32::from(byte)) % 65_521;
+                b = (b + a) % 65_521;
+            }
+            assert_eq!(steam_adler_hash(&data[..len]), a | (b << 16), "len={len}");
+        }
     }
 
     #[test]

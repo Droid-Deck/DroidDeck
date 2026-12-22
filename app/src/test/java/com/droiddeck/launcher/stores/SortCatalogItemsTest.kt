@@ -47,6 +47,20 @@ class SortCatalogItemsTest {
         assertEquals(listOf("alpha", "Zelda", "Beta"), sortCatalogItems(items, "releaseDateDesc").map { it.title })
     }
 
+    @Test fun ratingSortsPutTheBestFirstAndUnratedGamesLast() {
+        val items = listOf(item("1", "Zelda"), item("2", "alpha"), item("3", "Beta"), item("4", "Gamma"))
+        val metacritic = mapOf("gog:2" to 71, "gog:3" to 94)
+        assertEquals(
+            listOf("Beta", "alpha", "Gamma", "Zelda"),
+            sortGames(items, "metacriticDesc", { it.title }, { "" }, metacritic = { metacritic[it.key] ?: 0 }).map { it.title },
+        )
+        val reviews = mapOf("gog:1" to LibraryScores.steamRating(100, 8), "gog:4" to LibraryScores.steamRating(95, 40_000))
+        assertEquals(
+            listOf("Gamma", "Zelda", "alpha", "Beta"),
+            sortGames(items, "steamRatingDesc", { it.title }, { "" }, steamRating = { reviews[it.key] ?: -1.0 }).map { it.title },
+        )
+    }
+
     @Test fun unknownSortKeepsTheCatalogsOwnOrder() {
         val items = listOf(item("1", "Zelda"), item("2", "alpha"))
         assertEquals(listOf("Zelda", "alpha"), sortCatalogItems(items, "whatever").map { it.title })

@@ -1,6 +1,7 @@
 import argparse
 import importlib.machinery
 import importlib.util
+import itertools
 import subprocess
 import sys
 import unittest
@@ -369,5 +370,69 @@ class DeviceTest(unittest.TestCase):
             self.assertEqual(adb_device.resolve_serial("adb", "retroid"), "192.168.0.96:5555")
 
 
+
+class AppFrontTest(unittest.TestCase):
+    RUNNING = {"ok": True, "session": {"running": True, "suspended": False}}
+    FRONT = {"ok": True, "command": "resume", "front": True}
+    SESSION_TOP = b"  topResumedActivity=ActivityRecord{1 u0 com.droiddeck.launcher/.SessionActivity t5}"
+    OTHER_TOP = b"  topResumedActivity=ActivityRecord{1 u0 com.other.app/.Main t9}"
+
+    def run_front(self, answers, tops=()):
+        shell = []
+        tops = list(tops)
+
+        def adb(adb, serial, *a, **k):
+            shell.append(a)
+            if a[-1:] == ("dumpsys activity activities | grep topResumedActivity",):
+                return completed(tops.pop(0) if len(tops) > 1 else (tops[0] if tops else b""))
+            return completed()
+
+        provider = FakeProvider(answers)
+        with unittest.mock.patch.object(ctl, "provider_call", provider), \
+                unittest.mock.patch.object(ctl, "run_adb", adb), \
+                unittest.mock.patch.object(ctl.time, "sleep", lambda s: None), \
+                unittest.mock.patch.object(ctl.time, "monotonic", itertools.count().__next__):
+            ctl.app_control("adb", "s", "front")
+        return provider, [a for a in shell if "am" in a]
+
+    def test_a_running_session_comes_back_instead_of_the_launcher(self):
+        provider, starts = self.run_front({"state": self.RUNNING, "resume": self.FRONT}, [self.SESSION_TOP])
+        self.assertEqual([c[0] for c in provider.calls], ["state", "resume"])
+        self.assertEqual(starts, [])
+
+    def test_a_blocked_start_retries_with_the_launcher_visible(self):
+        provider, starts = self.run_front({"state": self.RUNNING, "resume": self.FRONT},
+                                          [self.OTHER_TOP] * 5 + [self.SESSION_TOP])
+        self.assertEqual([c[0] for c in provider.calls], ["state", "resume", "resume"])
+        self.assertEqual(len(starts), 1)
+
+    def test_a_session_that_never_comes_to_the_front_is_an_error(self):
+        with self.assertRaises(ctl.ControlError) as caught:
+            self.run_front({"state": self.RUNNING, "resume": self.FRONT}, [self.OTHER_TOP])
+        self.assertEqual(caught.exception.code, "SESSION_NOT_FRONT")
+
+    def test_a_package_variant_names_the_session_in_full(self):
+        top = b"  topResumedActivity=ActivityRecord{1 u0 com.example.variant/com.droiddeck.launcher.SessionActivity t5}"
+        with unittest.mock.patch.object(ctl, "PACKAGE", "com.example.variant"):
+            provider, starts = self.run_front({"state": self.RUNNING, "resume": self.FRONT}, [top])
+        self.assertEqual(starts, [])
+
+    def test_a_session_that_stays_behind_exits_with_the_session_code(self):
+        self.assertEqual(ctl.exit_code(ctl.ControlError("x", "SESSION_NOT_FRONT")),
+                         ctl.exit_code(ctl.ControlError("x", "NO_ACTIVE_SESSION")))
+
+    def test_a_suspended_session_is_not_resumed_and_the_launcher_opens(self):
+        provider, starts = self.run_front({"state": {"ok": True, "session": {"running": True, "suspended": True}}})
+        self.assertEqual([c[0] for c in provider.calls], ["state"])
+        self.assertEqual(len(starts), 1)
+        self.assertIn(f"{ctl.PACKAGE}/{ctl.FRONT_END}", starts[0])
+
+    def test_without_a_session_the_launcher_opens(self):
+        provider, starts = self.run_front({"state": {"ok": True, "session": {"running": False}}})
+        self.assertEqual(len(starts), 1)
+        self.assertIn(f"{ctl.PACKAGE}/{ctl.FRONT_END}", starts[0])
+
+
 if __name__ == "__main__":
     unittest.main()
+
