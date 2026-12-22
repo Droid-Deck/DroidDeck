@@ -262,21 +262,23 @@ object ComponentUpdater {
               ComponentUpdates.needsArm64x(line, stocks)
             }
             val missing = current.isNotEmpty() && !ComponentsManager.isStored(context, current)
-            val relisted = if (missing) catalog.firstOrNull { it.file == current } else null
-            if (relisted != null) {
+            val listed = if (missing && current !in ls.strings("bad")) catalog.firstOrNull { it.file == current } else null
+            var relisted = listed
+            if (listed != null) {
                 if (holdBack) {
                     state.put("note", context.getString(R.string.comp_auto_waits_unmetered))
                     complete = false
                     continue
                 }
-                val got = runCatching { ComponentsManager.downloadCandidate(context, relisted, requireArm64x) }
-                if (got.getOrNull() != true) {
-                    Log.w(TAG, "download ${relisted.file} again", got.exceptionOrNull())
-                    state.put("note", context.getString(R.string.comp_auto_check_failed))
-                    complete = false
-                    continue
+                when (redownload(ls, current) { ComponentsManager.downloadCandidate(context, listed, requireArm64x) }) {
+                    true -> own(state, ls, current)
+                    false -> relisted = null
+                    null -> {
+                        state.put("note", context.getString(R.string.comp_auto_check_failed))
+                        complete = false
+                        continue
+                    }
                 }
-                own(state, ls, current)
             }
             if (line.key == FEX_WINDOWS && pinned(fexWindowsChoice(context, ls)) { ComponentsManager.isStored(context, it) } != null) continue
             val target = (if (line.key == FEX_WINDOWS) FexCatalog.windows(FexCatalog.cachedBuilds(context), SessionPrefs.fexChoice(context), ls.strings("bad"))
@@ -315,7 +317,14 @@ object ComponentUpdater {
         return complete
     }
 
-    private fun apply(context: Context, state: JSONObject, protons: List<ComponentsManager.Proton>, wanted: List<String>, notes: MutableList<String>) {
+    /** Null when the download failed; false rejects a listed package that no longer fits. */
+    internal fun redownload(ls: JSONObject, file: String, download: () -> Boolean): Boolean? =
+        runCatching(download)
+            .onFailure { Log.w(TAG, "download $file again", it) }
+            .getOrNull()
+            ?.also { fits -> if (!fits) ls.put("bad", JSONArray(ls.strings("bad") + file)) }
+
+    private fun apply(context: Context, state: JSONObject,protons: List<ComponentsManager.Proton>, wanted: List<String>, notes: MutableList<String>) {
         val lines = state.obj("lines")
         val auto = placed(state)
         val choices = ComponentsManager.activeChoices(context)

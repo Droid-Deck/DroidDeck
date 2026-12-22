@@ -2577,6 +2577,8 @@
     <string name="cmgr_nightly_replaced">डाउनलोड विफल: हो सकता है यह नाइटली बिल्ड किसी नए बिल्ड से बदल दिया गया हो। सूची रीफ़्रेश करें और फिर से कोशिश करें।</string>
     <string name="cmgr_list_predates_checksums">यह पैकेज लिस्ट चेकसम से पुरानी है - इसे रीफ़्रेश करें और फिर कोशिश करें</string>
     <string name="cmgr_checksum_mismatch">चेकसम मेल नहीं खाया</string>
+    <string name="cmgr_recovery_mismatch">यह पुष्टि नहीं हो सकती कि यह डाउनलोड चुने गए पैकेज से मेल खाता है। बदला हुआ पैकेज डाउनलोड करने से पहले गेम का ओवरराइड हटाएँ या मूल कंपोनेंट बहाल करें।</string>
+    <string name="cmgr_saved_session">कोई सेव स्टेट अब भी इन फ़ाइलों का उपयोग कर सकता है। हर सेव स्टेट लोड करें, गेम के अंदर सेव करें और सेशन बंद करें। फिर दोबारा कोशिश करें।</string>
     <string name="sprefs_upscaler_linear">लीनियर</string>
     <string name="sprefs_upscaler_nearest">निअरेस्ट</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (क्वालिटी)</string>

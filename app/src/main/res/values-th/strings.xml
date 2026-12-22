@@ -2551,6 +2551,8 @@
     <string name="cmgr_nightly_replaced">ดาวน์โหลดไม่สำเร็จ: บิลด์ nightly นี้อาจถูกแทนที่ด้วยบิลด์ที่ใหม่กว่า รีเฟรชรายการแล้วลองอีกครั้ง</string>
     <string name="cmgr_list_predates_checksums">รายการแพ็กเกจนี้เก่ากว่าระบบค่าตรวจสอบ - รีเฟรชแล้วลองใหม่</string>
     <string name="cmgr_checksum_mismatch">ค่าตรวจสอบไม่ตรงกัน</string>
+    <string name="cmgr_recovery_mismatch">ยืนยันไม่ได้ว่าไฟล์ที่ดาวน์โหลดนี้ตรงกับแพ็กเกจที่เลือก ให้ล้างการตั้งค่าเฉพาะเกมหรือกู้คืนคอมโพเนนต์เดิมก่อนดาวน์โหลดไฟล์ทดแทน</string>
+    <string name="cmgr_saved_session">อาจมีเซฟสเตทที่ยังใช้ไฟล์เหล่านี้อยู่ โหลดเซฟสเตทแต่ละรายการ บันทึกในเกม แล้วออกจากเซสชัน จากนั้นลองอีกครั้ง</string>
     <string name="sprefs_upscaler_linear">เชิงเส้น</string>
     <string name="sprefs_upscaler_nearest">ใกล้ที่สุด</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (คุณภาพ)</string>

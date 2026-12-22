@@ -2618,6 +2618,8 @@
     <string name="cmgr_nightly_replaced">Falha no download: esta versão nightly pode ter sido substituída por uma mais nova. Atualize a lista e tente de novo.</string>
     <string name="cmgr_list_predates_checksums">Esta lista de pacotes é anterior às somas de verificação - atualize-a e tente de novo</string>
     <string name="cmgr_checksum_mismatch">A soma de verificação não confere</string>
+    <string name="cmgr_recovery_mismatch">Não é possível confirmar que este download corresponde ao pacote selecionado. Remova a configuração específica do jogo ou restaure o componente original antes de baixar um substituto.</string>
+    <string name="cmgr_saved_session">Um estado salvo ainda pode usar estes arquivos. Carregue cada estado salvo, salve dentro do jogo e encerre a sessão. Depois tente novamente.</string>
     <string name="sprefs_upscaler_linear">Linear</string>
     <string name="sprefs_upscaler_nearest">Vizinho mais próximo</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (qualidade)</string>

@@ -2550,6 +2550,8 @@
     <string name="cmgr_nightly_replaced">下載失敗：此每夜版本可能已被較新的版本取代。請重新整理清單後再試。</string>
     <string name="cmgr_list_predates_checksums">此軟件包清單早於校驗和推出 - 請重新整理後再試一次</string>
     <string name="cmgr_checksum_mismatch">校驗和不符</string>
+    <string name="cmgr_recovery_mismatch">無法確認此下載內容與所選套件相符。請先清除該遊戲的個別設定或還原原始組件，再下載替換檔案。</string>
+    <string name="cmgr_saved_session">即時存檔可能仍在使用這些檔案。請載入每個即時存檔，在遊戲內存檔後結束工作階段，然後重試。</string>
     <string name="sprefs_upscaler_linear">線性</string>
     <string name="sprefs_upscaler_nearest">最近鄰</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR（品質）</string>

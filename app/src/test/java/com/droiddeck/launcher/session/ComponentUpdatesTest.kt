@@ -235,6 +235,18 @@ class ComponentUpdatesTest {
         assertNull(ComponentsManager.arm64ec(context, proton, "dxvk"))
     }
 
+    @Test fun anIncompatibleRedownloadIsRejectedAndAFailedOneIsNot() {
+        val ls = JSONObject()
+        val old = "DD-dxvk-3.1.1+188-nightly.wcp"
+        assertNull(ComponentUpdater.redownload(ls, old) { throw java.io.IOException("offline") })
+        assertNull(ls.optJSONArray("bad"))
+
+        assertEquals(false, ComponentUpdater.redownload(ls, old) { false })
+        assertEquals(old, ls.getJSONArray("bad").getString(0))
+        val next = ComponentUpdates.pick(catalog, ComponentUpdates.line("dxvk", false), setOf(old))
+        assertEquals("DD-dxvk-3.1.1+190-nightly.wcp", next?.file)
+    }
+
     @Test fun aFailedSaveKeepsTheLastGoodStateAndTheNextSaveReplacesItWhole() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val dir = File(context.filesDir, "components").apply { mkdirs() }

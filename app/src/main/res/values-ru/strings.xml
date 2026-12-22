@@ -2632,6 +2632,8 @@
     <string name="cmgr_nightly_replaced">Не удалось загрузить: возможно, эта ночная сборка заменена более новой. Обновите список и повторите попытку.</string>
     <string name="cmgr_list_predates_checksums">Этот список пакетов создан до появления контрольных сумм — обновите его и повторите попытку</string>
     <string name="cmgr_checksum_mismatch">Контрольная сумма не совпадает</string>
+    <string name="cmgr_recovery_mismatch">Невозможно подтвердить, что эта загрузка соответствует выбранному пакету. Перед загрузкой замены сбросьте настройку для игры или восстановите исходный компонент.</string>
+    <string name="cmgr_saved_session">Эти файлы всё ещё может использовать сохранённое состояние. Загрузите каждое сохранённое состояние, сохранитесь в игре и завершите сеанс. Затем повторите попытку.</string>
     <string name="sprefs_upscaler_linear">Линейный</string>
     <string name="sprefs_upscaler_nearest">Ближайший</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (качество)</string>

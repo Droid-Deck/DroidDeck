@@ -2685,6 +2685,8 @@
     <string name="cmgr_nightly_replaced">فشل التنزيل: ربما استُبدل هذا الإصدار الليلي بإصدار أحدث. حدّث القائمة وحاول مرة أخرى.</string>
     <string name="cmgr_list_predates_checksums">قائمة الحزم هذه أقدم من إضافة المجاميع الاختبارية - حدِّثها وحاوِل مرة أخرى</string>
     <string name="cmgr_checksum_mismatch">عدم تطابق المجموع الاختباري</string>
+    <string name="cmgr_recovery_mismatch">يتعذّر التأكد من أن هذا التنزيل يطابق الحزمة المحددة. امسح التجاوز الخاص باللعبة أو استعد المكوّن الأصلي قبل تنزيل بديل.</string>
+    <string name="cmgr_saved_session">لا تزال هناك حالة محفوظة قد تستخدم هذه الملفات. حمّل كل حالة محفوظة، واحفظ داخل اللعبة ثم أنهِ الجلسة. بعد ذلك أعد المحاولة.</string>
     <string name="sprefs_upscaler_linear">خطي</string>
     <string name="sprefs_upscaler_nearest">الأقرب</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (جودة)</string>
