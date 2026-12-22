@@ -2,16 +2,15 @@
 import json
 import os
 import re
+import runpy
 import sys
 
-LIBRARIES = (("/mnt/droiddeck-sd", os.environ.get("BL_LIBRARY_LABEL", "SD Card")),)
+BIN_DIR = os.path.dirname(os.path.abspath(__file__))
+LIBRARIES = (("/mnt/droiddeck-sd", os.environ.get("DD_LIBRARY_LABEL", "SD Card")),)
 MAIN_LABEL = "Internal Storage"
 
 
 def register(steam_root, library, label):
-    """Adds one library folder to the client's list; the client then offers it as an install
-    location as well as reading the games already in it. Registered even when empty: a new user
-    should be able to install straight into it."""
     steamapps = os.path.join(library, "steamapps")
     if not os.path.isdir(steamapps):
         return 0
@@ -53,13 +52,98 @@ def register(steam_root, library, label):
     return len(apps)
 
 
+def installdirs(libraries):
+    found = set()
+    for library in libraries:
+        steamapps = os.path.join(library, "steamapps")
+        try:
+            names = os.listdir(steamapps)
+        except OSError:
+            continue
+        for name in names:
+            if not re.fullmatch(r"appmanifest_\d+\.acf", name):
+                continue
+            try:
+                with open(os.path.join(steamapps, name), encoding="utf-8", errors="replace") as f:
+                    m = re.search(r'"installdir"\s+"((?:\\.|[^"\\])*)"', f.read(), re.I)
+            except OSError:
+                continue
+            if m:
+                raw = m.group(1)
+                found.add(raw)
+                unescaped = raw.replace('\\"', '"').replace("\\\\", "\\")
+                if unescaped != raw and os.path.isdir(os.path.join(library, "steamapps", "common", unescaped)) and not os.path.isdir(os.path.join(library, "steamapps", "common", raw)):
+                    found.add(unescaped)
+    return found
+
+
+def populated(path):
+    pending = [path]
+    while pending:
+        try:
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            pending.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_size > 0:
+                            return True
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return False
+
+
+def adoptable(library, known):
+    common = os.path.join(library, "steamapps", "common")
+    try:
+        names = sorted(os.listdir(common))
+    except OSError:
+        return []
+    return [n for n in names if n not in known and not n.startswith(".") and "\n" not in n and "\r" not in n
+            and os.path.isdir(os.path.join(common, n)) and populated(os.path.join(common, n))]
+
+
+def adopt(steam_root, library):
+    compat = runpy.run_path(os.path.join(BIN_DIR, "steam-compatibility"))
+    known = compat["libraries"](steam_root)
+    folders = adoptable(library, installdirs(known + [library]))
+    if not folders:
+        return 0
+    entries = compat["appinfo_entries"](os.path.join(steam_root, "appcache", "appinfo.vdf"))
+    by_dir = {}
+    for app, info in entries.items():
+        if app not in compat["NOT_GAMES"] and info["type"] in compat["PLAYABLE_TYPES"] and info["installdir"]:
+            by_dir.setdefault(info["installdir"], []).append((app, info))
+    steamapps = os.path.join(library, "steamapps")
+    adopted = 0
+    for folder in folders:
+        matches = by_dir.get(folder, [])
+        games = [m for m in matches if m[1]["type"] == "game"] or matches
+        if len(games) != 1:
+            continue
+        app, info = games[0]
+        if any(os.path.isfile(os.path.join(root, "steamapps", "appmanifest_%s.acf" % app))
+               for root in known + [library]):
+            continue
+        try:
+            with open(os.path.join(steamapps, "appmanifest_%s.acf" % app), "x", encoding="utf-8") as f:
+                f.write(compat["manifest_text"](app, info["name"] or folder, folder, True))
+        except OSError:
+            continue
+        adopted += 1
+        print("droiddeck-steam-library: adopted %s as app %s in %s" % (folder, app, library))
+    return adopted
+
+
 RETIRED = ("/mnt/bannerlator",)
 RENAMED = (("/mnt/bannerlator-sd", "/mnt/droiddeck-sd"),)
 
 
 def rename(steam_root, old, new):
-    """Moves a library registered under an earlier mount point to the current one, keeping its
-    entry (content id, app sizes) rather than registering it anew."""
     path = os.path.join(steam_root, "steamapps", "libraryfolders.vdf")
     if not os.path.isfile(path):
         return
@@ -77,8 +161,6 @@ def rename(steam_root, old, new):
 
 
 def forget(steam_root, library):
-    """Removes a library folder earlier builds registered and this one no longer binds, so the
-    client does not keep offering a location that is not there."""
     path = os.path.join(steam_root, "steamapps", "libraryfolders.vdf")
     if not os.path.isfile(path):
         return
@@ -107,10 +189,6 @@ def forget(steam_root, library):
 
 
 def relabel(steam_root, target, label):
-    """Names a library for what it is. The client writes its own entry with an empty label and
-    falls back to showing the mount point - "Local Drive (/)" - so the install dialog gives no
-    clue which of the two places is the phone and which is the card. A library registered on an
-    earlier run keeps whatever label it was given then, so both are named here every time.""" 
     path = os.path.join(steam_root, "steamapps", "libraryfolders.vdf")
     if not os.path.isfile(path):
         return
@@ -153,10 +231,11 @@ def relabel(steam_root, target, label):
 
 
 GAMES_DIR = "/root/Games/"
+ADDED_DIR = "/mnt/droiddeck-lib/"
 
 
 def wanted():
-    listing = os.environ.get("BL_STEAM_LIBRARIES")
+    listing = os.environ.get("DD_STEAM_LIBRARIES")
     if not listing:
         return None
     try:
@@ -177,23 +256,28 @@ def registered(steam_root):
 
 def main():
     steam_root = sys.argv[1]
-    for library in RETIRED:
-        forget(steam_root, library)
-    for old, new in RENAMED:
-        rename(steam_root, old, new)
+    x64 = sys.argv[2:] == ["--x64"]
+    if not x64:
+        for library in RETIRED:
+            forget(steam_root, library)
+        for old, new in RENAMED:
+            rename(steam_root, old, new)
     relabel(steam_root, steam_root, MAIN_LABEL)
     libraries = wanted()
     managed = libraries is not None
     for library, label in libraries if managed else LIBRARIES:
         if os.path.isdir(os.path.join(library, "steamapps")):
+            adopt(steam_root, library)
             register(steam_root, library, label)
             relabel(steam_root, library, label)
         else:
             forget(steam_root, library)
-    if managed:
+    # The x64 startup script already prunes its own mounts in both registry copies.
+    # Do not apply ARM's broader namespace rules to libraries Steam created in x64.
+    if managed and not x64:
         keep = {library for library, _ in libraries}
         for library in registered(steam_root):
-            if library not in keep and (library == LIBRARIES[0][0] or library.startswith(GAMES_DIR)):
+            if library not in keep and (library == LIBRARIES[0][0] or library.startswith((GAMES_DIR, ADDED_DIR))):
                 forget(steam_root, library)
 
 

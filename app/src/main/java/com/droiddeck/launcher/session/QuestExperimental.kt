@@ -42,7 +42,7 @@ object QuestExperimental {
 
     fun initialize(context: Context) {
         if (!isSupported()) return
-        val prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE)
+        val prefs = TolerantPrefs.session(context)
         val defaultsKey = if (isQuest2()) "quest2DefaultsV1" else "questDefaultsV1"
         if (!prefs.getBoolean(defaultsKey, false)) {
             prefs.edit()
@@ -68,7 +68,7 @@ object QuestExperimental {
             appendLine("driverMode=${SessionPrefs.gpuDriverMode(context)}")
             appendLine("androidDriver=${SessionPrefs.androidDriver(context)}")
             appendLine("steamSurfaceControlWorkaround=${SessionPrefs.hdr(context, "steam")}")
-            appendLine("GPUOBJ fallback installed in Android driver and ARM64 libblsession")
+            appendLine("GPUOBJ fallback installed in Android driver and ARM64 libddsession")
             appendLine("Experimental Quest 2/3/3S compatibility; 2D panel application")
         }
         Log.i(TAG, report)

@@ -36,7 +36,13 @@ class RumbleComponentTest {
         vibrator = if (Build.VERSION.SDK_INT >= 31) context.getSystemService(VibratorManager::class.java).defaultVibrator
             else context.getSystemService(Vibrator::class.java)
         shadowOf(vibrator).setHasVibrator(true)
-        rumble = RumbleComponent().also { it.motorLooper = Looper.getMainLooper(); it.attach(context); it.start() }
+        rumble = RumbleComponent().also {
+            it.motorLooper = Looper.getMainLooper()
+            it.gameRunning = { false }
+            it.deviceConnected = { true }
+            it.attach(context)
+            it.start()
+        }
     }
 
     @After fun stopListener() { rumble.stop() }
@@ -115,6 +121,159 @@ class RumbleComponentTest {
         assertFalse(pad.vibrating)
     }
 
+    @Test fun aHeldEffectStopsWhenTheProcessThatStartedItIsGone() {
+        val pad = FakeMotors()
+        var alive = true
+        rumble.controllerMotors = { pad }
+        rumble.processStart = { pid -> if (pid == SENDER && alive) "1234" else null }
+        rumble.gameRunning = { false }
+        activeController(PAD_ID)
+        effectFrom(SENDER, ms = RumbleComponent.HOLD_MS)
+        idle(RumbleComponent.KEEPALIVE_MS * 2 + 100)
+        assertTrue(pad.vibrating)
+        alive = false
+        idle(RumbleComponent.KEEPALIVE_MS * 2 + 100)
+        assertFalse("a crashed game's rumble kept going", pad.vibrating)
+        val played = pad.played.size
+        idle(RumbleComponent.KEEPALIVE_MS * 4)
+        assertEquals("the keepalive restarted the motors", played, pad.played.size)
+    }
+
+    @Test fun aHeldEffectStopsWhenTheGameItStartedInExits() {
+        val pad = FakeMotors()
+        var game = true
+        rumble.controllerMotors = { pad }
+        rumble.processStart = { "1234" }
+        rumble.gameRunning = { game }
+        activeController(PAD_ID)
+        effectFrom(SENDER, ms = RumbleComponent.HOLD_MS)
+        idle(RumbleComponent.KEEPALIVE_MS * 2 + 100)
+        assertTrue(pad.vibrating)
+        game = false
+        idle(RumbleComponent.KEEPALIVE_MS + 100)
+        assertFalse("rumble outlived the game", pad.vibrating)
+        game = true
+        effectFrom(SENDER, ms = RumbleComponent.HOLD_MS)
+        assertTrue("the next game's rumble was dropped", pad.vibrating)
+    }
+
+    @Test fun aProcessStartTimeIsReadForALiveProcessOnly() {
+        val self = java.io.File("/proc/self").canonicalFile.name.toInt()
+        val start = RumbleComponent.readProcessStart(self)
+        assertNotNull(start)
+        assertNotEquals(RumbleComponent.UNKNOWN_START, start)
+        assertEquals("the start time changed for the same process", start, RumbleComponent.readProcessStart(self))
+        assertNull(RumbleComponent.readProcessStart(Int.MAX_VALUE))
+    }
+
+    @Test fun aGameThatExitsBeforeTheFirstKeepaliveStillStopsItsRumble() {
+        val pad = FakeMotors()
+        var game = true
+        rumble.controllerMotors = { pad }
+        rumble.processStart = { "1234" }
+        rumble.gameRunning = { game }
+        activeController(PAD_ID)
+        effectFrom(SENDER, ms = RumbleComponent.HOLD_MS)
+        game = false
+        idle(RumbleComponent.KEEPALIVE_MS + 100)
+        assertFalse("rumble outlived a game that exited right away", pad.vibrating)
+    }
+
+    @Test fun aGameStartingRightAfterAnotherHoldIsStillWatched() {
+        val pad = FakeMotors()
+        var game = false
+        rumble.controllerMotors = { pad }
+        rumble.processStart = { "1234" }
+        rumble.gameRunning = { game }
+        activeController(PAD_ID)
+        effectFrom(SENDER, ms = RumbleComponent.HOLD_MS)
+        effectFrom(SENDER, strong = 0, weak = 0)
+        game = true
+        idle(RumbleComponent.MIN_GAP_MS)
+        effectFrom(SENDER, ms = RumbleComponent.HOLD_MS)
+        assertTrue(pad.vibrating)
+        game = false
+        idle(RumbleComponent.KEEPALIVE_MS + 100)
+        assertFalse("a stale no-game result left the hold unwatched", pad.vibrating)
+    }
+
+    @Test fun anotherProcessClosingItsOlderRumbleLeavesTheNewerOneOnTheSlot() {
+        val pad = FakeMotors()
+        rumble.controllerMotors = { pad }
+        rumble.processStart = { "1234" }
+        activeController(PAD_ID)
+        effectFrom(SENDER, ms = RumbleComponent.HOLD_MS)
+        idle(RumbleComponent.MIN_GAP_MS)
+        effectFrom(OTHER_SENDER, strong = 30000, ms = RumbleComponent.HOLD_MS)
+        effectFrom(SENDER, strong = 0, weak = 0)
+        assertTrue("an older process's stop cancelled newer rumble", pad.vibrating)
+        effectFrom(OTHER_SENDER, strong = 0, weak = 0)
+        assertFalse(pad.vibrating)
+    }
+
+    @Test fun aSenderOfOurOwnUserThatExitedBeforeItsFirstLookupStopsItsRumble() {
+        val pad = FakeMotors()
+        rumble.controllerMotors = { pad }
+        rumble.processStart = { null }
+        activeController(PAD_ID)
+        effectFrom(SENDER, ms = RumbleComponent.HOLD_MS, ownUser = true)
+        assertTrue(pad.vibrating)
+        idle(RumbleComponent.KEEPALIVE_MS + 100)
+        assertFalse("rumble outlived a sender that was already gone", pad.vibrating)
+    }
+
+    @Test fun anUnseenSenderOfAnotherUserKeepsItsRumble() {
+        val pad = FakeMotors()
+        rumble.controllerMotors = { pad }
+        rumble.processStart = { null }
+        activeController(PAD_ID)
+        effectFrom(SENDER, ms = RumbleComponent.HOLD_MS, ownUser = false)
+        idle(RumbleComponent.KEEPALIVE_MS * 3 + 100)
+        assertTrue("a sender the app can't see lost its rumble", pad.vibrating)
+    }
+
+    @Test fun aSenderFirstReadAsUnknownStillStopsItsRumbleWhenItExits() {
+        val pad = FakeMotors()
+        var start: String? = RumbleComponent.UNKNOWN_START
+        rumble.controllerMotors = { pad }
+        rumble.processStart = { start }
+        activeController(PAD_ID)
+        effectFrom(SENDER, ms = RumbleComponent.HOLD_MS)
+        idle(RumbleComponent.KEEPALIVE_MS * 2 + 100)
+        assertTrue(pad.vibrating)
+        start = null
+        idle(RumbleComponent.KEEPALIVE_MS + 100)
+        assertFalse("rumble outlived its sender", pad.vibrating)
+    }
+
+    @Test fun anUnreadableButLiveProcessKeepsItsRumble() {
+        val pad = FakeMotors()
+        var start: String? = "1234"
+        rumble.controllerMotors = { pad }
+        rumble.processStart = { start }
+        activeController(PAD_ID)
+        effectFrom(SENDER, ms = RumbleComponent.HOLD_MS)
+        start = RumbleComponent.UNKNOWN_START
+        idle(RumbleComponent.KEEPALIVE_MS * 3 + 100)
+        assertTrue("a passing /proc read error cut the rumble", pad.vibrating)
+    }
+
+    @Test fun quietingStopsAHeldEffectAndDropsEffectsUntilLifted() {
+        val pad = FakeMotors()
+        rumble.controllerMotors = { pad }
+        activeController(PAD_ID)
+        effect(strong = 40000, weak = 20000, ms = RumbleComponent.HOLD_MS)
+        rumble.quiet(true)
+        assertFalse(pad.vibrating)
+        idle(RumbleComponent.KEEPALIVE_MS * 4 + 100)
+        assertEquals("the keepalive restarted the motors while quiet", 1, pad.played.size)
+        effect(strong = 40000, weak = 20000)
+        assertFalse("an effect played while quiet", pad.vibrating)
+        rumble.quiet(false)
+        effect(strong = 40000, weak = 20000)
+        assertTrue(pad.vibrating)
+    }
+
     @Test fun aHeldEffectFollowsTheGamesNewStrength() {
         val pad = FakeMotors()
         rumble.controllerMotors = { pad }
@@ -150,6 +309,210 @@ class RumbleComponentTest {
         rumble.controllerMotors = { null }
         activeController(PAD_ID)
         effect()
+        assertTrue(shadowOf(vibrator).isVibrating)
+    }
+
+    @Test fun aSlotWhoseControllerHasNoMotorsUsesTheActiveController() {
+        val external = FakeMotors()
+        rumble.controllerMotors = { id -> if (id == SECOND_PAD_ID) external else null }
+        rumble.deviceConnected = { true }
+        activeController(PAD_ID, slot = 0)
+        activeController(SECOND_PAD_ID, slot = 1)
+        effect(strong = 40000, weak = 1000, slot = 0)
+        assertEquals(listOf(Triple(40000, 1000, 5000L)), external.played)
+        assertFalse(shadowOf(vibrator).isVibrating)
+    }
+
+    @Test fun aSlotWhoseCachedControllerWasRemovedUsesThePhone() {
+        val gone = FakeMotors()
+        rumble.controllerMotors = { gone }
+        activeController(PAD_ID, slot = 0)
+        effect(strong = 40000, weak = 1000, slot = 0)
+        gone.played.clear()
+        rumble.deviceConnected = { false }
+        effect(strong = 30000, weak = 500, slot = 0)
+        assertTrue(gone.played.isEmpty())
+        assertTrue(shadowOf(vibrator).isVibrating)
+    }
+
+    @Test fun aSlotFallingBackToAnActiveControllerThatIsGoneUsesThePhone() {
+        val external = FakeMotors()
+        rumble.controllerMotors = { id -> if (id == SECOND_PAD_ID) external else null }
+        rumble.deviceConnected = { false }
+        activeController(PAD_ID, slot = 0)
+        activeController(SECOND_PAD_ID, slot = 1)
+        effect(strong = 40000, weak = 1000, slot = 0)
+        assertTrue(external.played.isEmpty())
+        assertTrue(shadowOf(vibrator).isVibrating)
+    }
+
+    @Test fun aFallbackSlotStoppingKeepsTheOtherSlotsEffectOnTheSharedController() {
+        val external = FakeMotors()
+        rumble.controllerMotors = { id -> if (id == SECOND_PAD_ID) external else null }
+        rumble.deviceConnected = { true }
+        activeController(PAD_ID, slot = 0)
+        activeController(SECOND_PAD_ID, slot = 1)
+        effect(strong = 40000, weak = 1000, slot = 0)
+        effect(strong = 20000, weak = 500, slot = 1)
+        effect(strong = 0, weak = 0, slot = 0)
+        assertTrue(external.vibrating)
+    }
+
+    @Test fun aFailedHoldRenewalIsNotReplayedWhenAnotherSlotOnTheSharedControllerStops() {
+        val external = FakeMotors()
+        rumble.controllerMotors = { id -> if (id == SECOND_PAD_ID) external else null }
+        activeController(PAD_ID, slot = 0)
+        activeController(SECOND_PAD_ID, slot = 1)
+        effect(strong = 40000, weak = 1000, slot = 0, ms = RumbleComponent.HOLD_MS)
+        effect(strong = 20000, weak = 500, slot = 1, ms = RumbleComponent.HOLD_MS)
+        external.failing = true
+        idle(RumbleComponent.KEEPALIVE_MS + 100)
+        external.failing = false
+        val before = external.played.size
+        effect(strong = 0, weak = 0, slot = 1)
+        idle(RumbleComponent.KEEPALIVE_MS * 3)
+        assertEquals("a slot whose renewal failed was replayed", before, external.played.size)
+    }
+
+    @Test fun aFailedTimedUpdateKeepsTheEffectStillPlayingWhenAnotherSlotStops() {
+        val external = FakeMotors()
+        rumble.controllerMotors = { id -> if (id == SECOND_PAD_ID) external else null }
+        activeController(PAD_ID, slot = 0)
+        activeController(SECOND_PAD_ID, slot = 1)
+        effect(strong = 20000, weak = 500, slot = 1, ms = 3000)
+        effect(strong = 40000, weak = 1000, slot = 0, ms = 3000)
+        effect(strong = 30000, weak = 1000, slot = 0, ms = 3000)
+        external.failing = true
+        idle(RumbleComponent.MIN_GAP_MS + 10)
+        external.failing = false
+        effect(strong = 0, weak = 0, slot = 1)
+        assertTrue(external.vibrating)
+        assertEquals(40000, external.played.last().first)
+    }
+
+    @Test fun aFailedHoldRenewalGivesTheSharedControllerBackToTheOtherSlot() {
+        val external = FakeMotors()
+        rumble.controllerMotors = { id -> if (id == SECOND_PAD_ID) external else null }
+        activeController(PAD_ID, slot = 0)
+        activeController(SECOND_PAD_ID, slot = 1)
+        effect(strong = 20000, weak = 500, slot = 1, ms = 5000)
+        effect(strong = 40000, weak = 1000, slot = 0, ms = RumbleComponent.HOLD_MS)
+        external.failing = true
+        idle(RumbleComponent.KEEPALIVE_MS + 10)
+        external.failing = false
+        idle(RumbleComponent.HOLD_EFFECT_MS)
+        assertEquals(20000, external.played.last().first)
+    }
+
+    @Test fun aFailedHoldDoesNotReviveAnExpiredTimedEffect() {
+        val external = FakeMotors()
+        rumble.controllerMotors = { id -> if (id == SECOND_PAD_ID) external else null }
+        activeController(PAD_ID, slot = 0)
+        activeController(SECOND_PAD_ID, slot = 1)
+        effect(strong = 40000, weak = 1000, slot = 0, ms = 200)
+        idle(RumbleComponent.MIN_GAP_MS + 1)
+        external.failing = true
+        effect(strong = 40000, weak = 1000, slot = 0, ms = RumbleComponent.HOLD_MS)
+        external.failing = false
+        idle(300)
+        effect(strong = 20000, weak = 500, slot = 1, ms = 1000)
+        val before = external.played.size
+        effect(strong = 0, weak = 0, slot = 1)
+        idle(RumbleComponent.HOLD_EFFECT_MS)
+        assertEquals(before, external.played.size)
+        assertFalse(external.vibrating)
+    }
+
+    @Test fun aShorterEffectOnASharedControllerDoesNotCutTheLongerSlotShort() {
+        val external = FakeMotors()
+        rumble.controllerMotors = { id -> if (id == SECOND_PAD_ID) external else null }
+        activeController(PAD_ID, slot = 0)
+        activeController(SECOND_PAD_ID, slot = 1)
+        effect(strong = 40000, weak = 1000, slot = 1, ms = 5000)
+        idle(RumbleComponent.MIN_GAP_MS + 1)
+        effect(strong = 40000, weak = 1000, slot = 0, ms = 200)
+        idle(300)
+        assertTrue(external.played.last().third > 200L)
+    }
+
+    @Test fun stoppingBothSlotsSharingAControllerCancelsItOnTheLastStop() {
+        val external = FakeMotors()
+        rumble.controllerMotors = { id -> if (id == SECOND_PAD_ID) external else null }
+        rumble.deviceConnected = { true }
+        activeController(PAD_ID, slot = 0)
+        activeController(SECOND_PAD_ID, slot = 1)
+        effect(strong = 40000, weak = 1000, slot = 0)
+        effect(strong = 20000, weak = 500, slot = 1)
+        effect(strong = 0, weak = 0, slot = 0)
+        effect(strong = 0, weak = 0, slot = 1)
+        assertFalse(external.vibrating)
+    }
+
+    @Test fun aFallbackSlotStoppingKeepsAJoyConPairsRightHandRumbling() {
+        val left = FakeMotors()
+        val right = FakeMotors()
+        rumble.controllerMotors = { id -> if (id == PAD_ID) left else if (id == SECOND_PAD_ID) right else null }
+        rumble.deviceConnected = { true }
+        activeController(THIRD_PAD_ID, slot = 1)
+        activeController(SECOND_PAD_ID, slot = 2)
+        joyCons(0, PAD_ID, SECOND_PAD_ID)
+        effect(strong = 40000, weak = 1000, slot = 0)
+        effect(strong = 20000, weak = 500, slot = 1)
+        effect(strong = 0, weak = 0, slot = 1)
+        assertTrue(right.vibrating)
+    }
+
+    @Test fun stoppingAJoyConPairCancelsItsUnsharedSideWhenTheOtherSideIsShared() {
+        val left = FakeMotors()
+        val right = FakeMotors()
+        rumble.controllerMotors = { id -> if (id == PAD_ID) left else if (id == SECOND_PAD_ID) right else null }
+        rumble.deviceConnected = { true }
+        activeController(THIRD_PAD_ID, slot = 1)
+        activeController(SECOND_PAD_ID, slot = 2)
+        joyCons(0, PAD_ID, SECOND_PAD_ID)
+        effect(strong = 40000, weak = 1000, slot = 0)
+        effect(strong = 20000, weak = 500, slot = 1)
+        effect(strong = 0, weak = 0, slot = 0)
+        assertFalse(left.vibrating)
+        assertTrue(right.vibrating)
+    }
+
+    @Test fun aZeroStrengthPairComponentDoesNotBlockStoppingAFallbackSlotOnThatMotor() {
+        val left = FakeMotors()
+        val right = FakeMotors()
+        rumble.controllerMotors = { id -> if (id == PAD_ID) left else if (id == SECOND_PAD_ID) right else null }
+        rumble.deviceConnected = { true }
+        activeController(THIRD_PAD_ID, slot = 1)
+        activeController(SECOND_PAD_ID, slot = 2)
+        joyCons(0, PAD_ID, SECOND_PAD_ID)
+        effect(strong = 40000, weak = 0, slot = 0)
+        effect(strong = 20000, weak = 500, slot = 1)
+        effect(strong = 0, weak = 0, slot = 1)
+        assertTrue(left.vibrating)
+        assertFalse(right.vibrating)
+    }
+
+    @Test fun playingAZeroStrengthPairComponentKeepsAnotherSlotsRumbleOnThatMotor() {
+        val left = FakeMotors()
+        val right = FakeMotors()
+        rumble.controllerMotors = { id -> if (id == PAD_ID) left else if (id == SECOND_PAD_ID) right else null }
+        rumble.deviceConnected = { true }
+        activeController(THIRD_PAD_ID, slot = 1)
+        activeController(SECOND_PAD_ID, slot = 2)
+        joyCons(0, PAD_ID, SECOND_PAD_ID)
+        effect(strong = 40000, weak = 1000, slot = 0)
+        effect(strong = 20000, weak = 500, slot = 1)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(RumbleComponent.MIN_GAP_MS))
+        effect(strong = 30000, weak = 0, slot = 0)
+        assertTrue(left.vibrating)
+        assertTrue(right.vibrating)
+    }
+
+    @Test fun aSlotWithNoMotorsAndNoActiveMotorsFallsBackToThePhone() {
+        rumble.controllerMotors = { null }
+        activeController(PAD_ID, slot = 0)
+        activeController(SECOND_PAD_ID, slot = 1)
+        effect(strong = 40000, weak = 1000, slot = 0)
         assertTrue(shadowOf(vibrator).isVibrating)
     }
 
@@ -238,6 +601,51 @@ class RumbleComponentTest {
         assertFalse(shadowOf(vibrator).isVibrating)
     }
 
+    @Test fun aRangeChangeReplaysALiveEffectForItsRemainingTimeOnly() {
+        val pad = FakeMotors()
+        rumble.controllerMotors = { pad }
+        activeController(PAD_ID)
+        effect(strong = 40000, weak = 1000)
+        idle(1000)
+        changeRange()
+        assertEquals(2, pad.played.size)
+        assertEquals(40000, pad.played.last().first)
+        assertTrue("the replay restarted the full duration", pad.played.last().third <= 4000L)
+    }
+
+    @Test fun aRangeChangeDoesNotReviveAnExpiredOrStoppedEffect() {
+        val pad = FakeMotors()
+        rumble.controllerMotors = { pad }
+        activeController(PAD_ID)
+        effect(strong = 40000, weak = 1000, ms = 10)
+        idle(100)
+        changeRange()
+        assertEquals(1, pad.played.size)
+        effect(strong = 40000, weak = 1000)
+        effect(strong = 0, weak = 0)
+        val played = pad.played.size
+        changeRange(60)
+        assertEquals(played, pad.played.size)
+        assertFalse(pad.vibrating)
+    }
+
+    @Test fun aRangeChangeKeepsAQueuedEffect() {
+        val pad = FakeMotors()
+        rumble.controllerMotors = { pad }
+        activeController(PAD_ID)
+        effect(strong = 40000, weak = 1000, ms = 10)
+        idle(20)
+        effect(strong = 20000, weak = 1000, ms = 1000)
+        changeRange()
+        idle(RumbleComponent.MIN_GAP_MS)
+        assertEquals(Triple(20000, 1000, 1000L), pad.played.last())
+    }
+
+    private fun changeRange(leftMin: Int = 40) {
+        ControllerPrefs.setRumbleLeftRange(context, leftMin, 200)
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
     @After fun clearActiveController() {
         for (slot in 0 until PadBridge.SLOTS) {
             activeController(PadBridge.NO_CONTROLLER, slot)
@@ -264,19 +672,29 @@ class RumbleComponentTest {
             .apply { isAccessible = true }.invoke(rumble, strong, weak, ms, slot)
     }
 
+    private fun effectFrom(sender: Int, strong: Int = 40000, weak: Int = 20000, slot: Int = 0, ms: Int = 5000, ownUser: Boolean = false) {
+        val int = Int::class.javaPrimitiveType
+        RumbleComponent::class.java.getDeclaredMethod("buzz", int, int, int, int, int, Boolean::class.javaPrimitiveType)
+            .apply { isAccessible = true }.invoke(rumble, strong, weak, ms, slot, sender, ownUser)
+    }
+
     private fun idle(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(ms))
 
     private class FakeMotors : RumbleComponent.Motors {
         override val name = "fake pad"
         val played = mutableListOf<Triple<Int, Int, Long>>()
         var vibrating = false
-        override fun play(strong: Int, weak: Int, ms: Long) { played += Triple(strong, weak, ms); vibrating = true }
+        var failing = false
+        override fun play(strong: Int, weak: Int, ms: Long) { if (failing) throw IOException("play failed"); played += Triple(strong, weak, ms); vibrating = true }
         override fun cancel() { vibrating = false }
     }
 
     private companion object {
         const val PAD_ID = 7
         const val SECOND_PAD_ID = 8
+        const val THIRD_PAD_ID = 9
+        const val SENDER = 4242
+        const val OTHER_SENDER = 4343
     }
 
     @Implements(LocalServerSocket::class)

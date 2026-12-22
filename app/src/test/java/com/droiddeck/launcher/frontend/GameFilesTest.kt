@@ -6,6 +6,7 @@ import android.content.Intent
 import android.database.Cursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -33,27 +34,64 @@ class GameFilesTest {
         assertEquals("18446744073709551615", file.readText())
         val context = RuntimeEnvironment.getApplication()
         listOf(Uri.fromFile(file), Uri.parse(file.path)).forEach { uri ->
-            assertEquals("18446744073709551615", GameFiles.readIntent(context, Intent(Intent.ACTION_VIEW, uri)))
+            assertEquals("18446744073709551615", GameFiles.readIntent(context, Intent(Intent.ACTION_VIEW, uri))?.id)
         }
         val provider = LaunchFileProvider(file)
         provider.attachInfo(context, android.content.pm.ProviderInfo().apply { authority = "frontend" })
         ShadowContentResolver.registerProviderInternal("frontend", provider)
         val uri = Uri.parse("content://frontend/document/opaque%3A42")
-        assertEquals("18446744073709551615", GameFiles.readIntent(context, Intent(Intent.ACTION_VIEW, uri)))
+        assertEquals("18446744073709551615", GameFiles.readIntent(context, Intent(Intent.ACTION_VIEW, uri))?.id)
+    }
+
+    @Test fun readsIdsFromEveryFrontendFileFormat() {
+        listOf("8400\n", "steam://rungameid/8400", "droiddeck://game/8400",
+            "# Daijishou Player Template\n[steamappid] 8400\n", "# DST\n[steamappid] 8400\n",
+            "[InternetShortcut]\r\nIconIndex=0\r\nURL=steam://rungameid/8400\r\nIconFile=C:\\steam.ico\r\n").forEach { value ->
+            assertEquals(value, "8400", GameFiles.read(ByteArrayInputStream(value.toByteArray())))
+        }
     }
 
     @Test fun rejectsCommandsMalformedIdsLargeFilesAndUnsupportedIntents() {
-        listOf("", "0", "01", "-1", "18446744073709551616", "steam://rungameid/8400",
-            "8400\n8401", "droiddeck://game/8400", "droiddeck://game/8400?command=quit", "x".repeat(129)).forEach { value ->
+        listOf("", "0", "01", "-1", "18446744073709551616", "steam://rungameid/8400?x=1", "steam://run/8400",
+            "8400\n8401", "droiddeck://game/8400?command=quit", "x".repeat(4097),
+            "[InternetShortcut]\nURL=https://example.com/8400", "[InternetShortcut]\nURL=8400",
+            "# Daijishou Player Template\n[epicappid] 8400").forEach { value ->
             assertNull(value, GameFiles.read(ByteArrayInputStream(value.toByteArray())))
         }
-        assertEquals("8400", GameFiles.read(ByteArrayInputStream("8400\n".toByteArray())))
         val context = RuntimeEnvironment.getApplication()
         assertNull(GameFiles.readIntent(context, Intent(Intent.ACTION_SEND, Uri.parse("droiddeck://game/8400"))))
         assertNull(GameFiles.readIntent(context, Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com/8400.steam"))))
         assertNull(GameFiles.readIntent(context, Intent(Intent.ACTION_VIEW, Uri.parse("file://remote/game.steam"))))
         assertNull(GameFiles.readIntent(context, Intent(Intent.ACTION_VIEW, Uri.fromFile(File(tmp.root, "missing.steam")))))
-        assertEquals("8400", GameFiles.readIntent(context, Intent(Intent.ACTION_VIEW, Uri.parse("droiddeck://game/8400"))))
+        assertEquals("8400", GameFiles.readIntent(context, Intent(Intent.ACTION_VIEW, Uri.parse("droiddeck://game/8400")))?.id)
+        assertEquals("8400", GameFiles.readIntent(context, Intent(Intent.ACTION_VIEW, Uri.parse("8400")))?.id)
+        assertEquals("8400", GameFiles.readIntent(context, Intent(Intent.ACTION_VIEW, Uri.parse("steam://rungameid/8400")))?.id)
+    }
+
+    @Test fun storeFilesCarryTheirSourceAndTitle() {
+        val context = RuntimeEnvironment.getApplication()
+        val epic = File(tmp.root, "Hades II.epic").apply { writeText("17") }
+        val request = GameFiles.readIntent(context, Intent(Intent.ACTION_VIEW, Uri.fromFile(epic)))!!
+        assertEquals("epic", request.source)
+        assertEquals("Hades II", request.title)
+        val daijishou = File(tmp.root, "Portal.steamappid").apply { writeText("# Daijishou Player Template\n[steamappid] 400\n") }
+        val steam = GameFiles.readIntent(context, Intent(Intent.ACTION_VIEW, Uri.fromFile(daijishou)))!!
+        assertEquals(Library.SOURCE_STEAM, steam.source)
+        assertEquals("400", steam.id)
+    }
+
+    @Test fun programFilesArriveAsPathsNotContents() {
+        val context = RuntimeEnvironment.getApplication()
+        val exe = File(tmp.newFolder("Game"), "Game.exe").apply { writeBytes(byteArrayOf(0x4d, 0x5a)) }
+        val request = GameFiles.readIntent(context, Intent(Intent.ACTION_VIEW, Uri.fromFile(exe)))!!
+        assertEquals(exe.canonicalFile, request.program)
+        assertNull(request.id)
+        val provider = LaunchFileProvider(exe)
+        provider.attachInfo(context, android.content.pm.ProviderInfo().apply { authority = "frontend.files" })
+        ShadowContentResolver.registerProviderInternal("frontend.files", provider)
+        val shared = Uri.parse("content://frontend.files/root" + exe.canonicalPath)
+        assertEquals(exe.canonicalFile, GameFiles.readIntent(context, Intent(Intent.ACTION_VIEW, shared))?.program)
+        assertNull(GameFiles.readIntent(context, Intent(Intent.ACTION_VIEW, Uri.fromFile(File(exe.parentFile, "Missing.exe")))))
     }
 
     @Test fun exportsGameIconBeforeCapsuleAndPreservesCustomArtwork() {
@@ -103,6 +141,64 @@ class GameFilesTest {
         assertTrue(unrelated.isFile)
         assertEquals("Keep me", note.readText())
         assertEquals("user edit", modified.readText())
+    }
+
+    @Test fun legacyInventoryKeepsOnlyVanishedGamesItIsAskedToKeep() {
+        val folder = tmp.newFolder()
+        val steam = game()
+        val second = game("620", "Portal 2")
+        val shortcut = game(java.lang.Long.toUnsignedString((0xC0FFEE01L shl 32) or 0x02000000L), "Card Game")
+        val dropped = game(java.lang.Long.toUnsignedString((0xC0FFEE03L shl 32) or 0x02000000L), "Card Removed")
+        val moved = game(java.lang.Long.toUnsignedString((0xC0FFEE02L shl 32) or 0x02000000L), "Card Tool")
+        GameFiles.sync(app, folder, listOf(steam, second, shortcut, dropped, moved))
+        val inventory = File(folder, ".droiddeck-sync.json")
+        inventory.writeText(JSONObject(inventory.readText()).apply { remove("origins") }.toString())
+        val renamed = game("620", "Portal 2 Remastered")
+        val third = game("1", "New install")
+        val movedRenamed = game(moved.gameIdString, "Card Tool Deluxe")
+        val keep = setOf(shortcut.gameIdString, moved.gameIdString)
+        GameFiles.sync(app, folder, listOf(renamed, third, movedRenamed), unmounted = keep)
+        assertFalse(File(folder, GameFiles.filename(steam)).exists())
+        assertEquals(shortcut.gameIdString, File(folder, GameFiles.filename(shortcut)).readText())
+        assertFalse(File(folder, GameFiles.filename(dropped)).exists())
+        assertFalse(File(folder, GameFiles.filename(second)).exists())
+        assertFalse(File(folder, GameFiles.filename(moved)).exists())
+        assertEquals("620", File(folder, GameFiles.filename(renamed)).readText())
+        assertEquals("1", File(folder, GameFiles.filename(third)).readText())
+        assertEquals(moved.gameIdString, File(folder, GameFiles.filename(movedRenamed)).readText())
+        GameFiles.sync(app, folder, listOf(renamed, third, movedRenamed))
+        assertFalse(File(folder, GameFiles.filename(steam)).exists())
+        assertFalse(File(folder, GameFiles.filename(shortcut)).exists())
+        assertTrue(File(folder, GameFiles.filename(renamed)).isFile)
+        assertTrue(File(folder, GameFiles.filename(third)).isFile)
+        assertTrue(File(folder, GameFiles.filename(movedRenamed)).isFile)
+    }
+
+    @Test fun currentSteamImportReplacesTheShortcutEvenWhenItsBindCannotBeListed() {
+        val folder = tmp.newFolder()
+        val install = tmp.newFolder()
+        val originalId = 0xC0FFEE01L
+        val encodedId = (originalId shl 32) or 0x02000000L
+        val origin = java.lang.Long.toUnsignedString(encodedId)
+        com.droiddeck.launcher.session.SessionPrefs.addedGameAppId(app, install.path, originalId)
+        val shortcut = Library.SteamGame(0, "Old Shortcut", null, Library.ADDED, encodedId, gameFiles = install)
+        val seeded = Library.SteamGame(620, "Steam Import", null, "internal", addedShortcutOrigin = origin)
+        val oldFile = File(folder, GameFiles.filename(shortcut))
+        val newFile = File(folder, GameFiles.filename(seeded))
+
+        GameFiles.sync(app, folder, listOf(shortcut))
+        assertEquals(origin, oldFile.readText())
+
+        // Neither a lingering old export nor an old shortcut still in the scan should appear beside the import.
+        GameFiles.sync(app, folder, listOf(seeded), unmounted = setOf(origin))
+        assertFalse(oldFile.exists())
+        assertEquals("620", newFile.readText())
+        GameFiles.sync(app, folder, listOf(seeded, shortcut), unmounted = setOf(origin))
+        assertFalse(oldFile.exists())
+        assertEquals("620", newFile.readText())
+
+        GameFiles.sync(app, folder, emptyList(), unmounted = setOf(origin))
+        assertEquals("620", newFile.readText())
     }
 
     @Test fun failedExportDoesNotPruneOldInventoryAndNeverOverwritesCollisions() {
@@ -185,11 +281,30 @@ class GameFilesTest {
         val file = GameFiles.export(app, folder, game("620", "Portal 2"))
         assertEquals("Portal 2.steam", file.name)
         assertEquals("620", file.readText())
-        assertEquals("620", GameFiles.readIntent(RuntimeEnvironment.getApplication(), Intent(Intent.ACTION_VIEW, Uri.fromFile(file))))
+        assertEquals("620", GameFiles.readIntent(RuntimeEnvironment.getApplication(), Intent(Intent.ACTION_VIEW, Uri.fromFile(file)))?.id)
         val added = Library.SteamGame(1, "Added Game", null, Library.ADDED, -1L)
         val addedFile = GameFiles.export(app, folder, added)
         assertEquals("Added Game.steam", addedFile.name)
         assertEquals("18446744073709551615", addedFile.readText())
+    }
+
+    @Test fun storeGamesExportUnderTheirStoreExtensionAndLaunchBack() {
+        val folder = tmp.newFolder()
+        val forza = Library.SteamGame(1, "Forza Horizon 5", null, Library.ADDED, -7L, source = "xbox", storeId = "9NKX70BBCDRN")
+        val steam = File(folder, "Forza Horizon 5.steam").apply { writeText(forza.gameIdString) }
+        File(folder, ".droiddeck-sync.json").writeText(
+            """{"format":"droiddeck-game-files-v1","games":{"Forza Horizon 5.steam":"${forza.gameIdString}"}}""")
+        GameFiles.sync(app, folder, listOf(forza))
+        val file = File(folder, "Forza Horizon 5.xbox")
+        assertEquals(forza.gameIdString, file.readText())
+        assertFalse(steam.exists())
+        val request = GameFiles.readIntent(RuntimeEnvironment.getApplication(), Intent(Intent.ACTION_VIEW, Uri.fromFile(file)))!!
+        assertEquals("xbox", request.source)
+        assertSame(forza, request.find(listOf(game("620", "Portal 2"), forza)))
+        listOf("ubisoft", "ea", "rockstar", "battlenet", "itch", "gamejolt", "epic", "gog", "amazon").forEach { store ->
+            val game = Library.SteamGame(1, "Game", null, Library.ADDED, -8L, source = store)
+            assertEquals("Game.$store", GameFiles.filename(game))
+        }
     }
 
     @Test fun steamSyncDisambiguatesTitlesAndPreservesEditedAndForeignFiles() {

@@ -47,6 +47,13 @@ jobs:
             echo "::error::main ${GITHUB_SHA::7} has no successful Build APK run yet: wait for it, then release"
             exit 1
           fi
+          tests=$(gh run list -R "$GITHUB_REPOSITORY" --workflow unit-tests.yml --branch main --commit "$GITHUB_SHA" \
+                    --json conclusion,event,headSha -L 20 |
+                  jq -r --arg sha "$GITHUB_SHA" '[.[] | select(.headSha == $sha and (.event == "push" or .event == "workflow_dispatch"))][0].conclusion // empty')
+          if [ "$tests" != success ]; then
+            echo "::error::main ${GITHUB_SHA::7} has no passing Unit tests run (${tests:-none yet}): fix or wait for it, then release"
+            exit 1
+          fi
           variants=$(awk '!/^#/ && NF { print $1 }' tools/release/variants.txt | jq -R . | jq -sc .)
           echo "run_id=$id" >> "$GITHUB_OUTPUT"
           echo "variants=$variants" >> "$GITHUB_OUTPUT"
@@ -60,6 +67,15 @@ jobs:
       variants: ${{ needs.find.outputs.variants }}
       run_id: ${{ needs.find.outputs.run_id }}
       label: ${{ inputs.version }}
+      artifact: droiddeck-release
+    secrets: inherit
+
+  scan:
+    needs: sign
+    permissions:
+      contents: read
+    uses: ./.github/workflows/scan.yml
+    with:
       artifact: droiddeck-release
     secrets: inherit
 
@@ -110,6 +126,8 @@ jobs:
             sed '1{/^# /d;}' "$notes" | sed -E "s#(\]\(|src=\")media/#\1$raw#g"
             echo
             echo "---"
+            echo
+            echo "Already have DroidDeck? **[Install in DroidDeck](https://droid-deck.dev/install/?build=stable)** opens its Updates tab on your Android device and installs the latest Stable release."
             echo
             echo "Built by [Build APK run $BUILD_RUN]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN) from \`$GITHUB_SHA\`, signed and published by [Release APKs run $GITHUB_RUN_ID]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)."
           } > "$RUNNER_TEMP/body.md"

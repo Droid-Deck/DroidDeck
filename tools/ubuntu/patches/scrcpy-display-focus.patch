@@ -1,0 +1,21 @@
+--- a/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java
++++ b/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java
+@@ -38,6 +38,8 @@
+     private static final int VIRTUAL_DISPLAY_FLAG_OWN_FOCUS = 1 << 14;
+     private static final int VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP = 1 << 15;
+
++    private static final int VIRTUAL_DISPLAY_FLAG_STEAL_TOP_FOCUS_DISABLED = 1 << 16;
++
+     private final VirtualDisplayListener vdListener;
+     private final NewDisplay newDisplay;
+
+@@ -187,7 +189,8 @@
+                         | VIRTUAL_DISPLAY_FLAG_TOUCH_FEEDBACK_DISABLED;
+                 if (Build.VERSION.SDK_INT >= AndroidVersions.API_34_ANDROID_14) {
+                     flags |= VIRTUAL_DISPLAY_FLAG_OWN_FOCUS
+-                            | VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP;
++                            | VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP
++                            | VIRTUAL_DISPLAY_FLAG_STEAL_TOP_FOCUS_DISABLED;
+                 }
+             }
+             virtualDisplay = ServiceManager.getDisplayManager()

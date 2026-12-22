@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.stores
 
+import android.app.Application
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -18,7 +19,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.SecretKeySpec
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33])
+@Config(sdk = [33], application = Application::class)
 class StoreAccountsCipherTest {
     private val app get() = RuntimeEnvironment.getApplication()
     private fun newKey(): SecretKey = SecretKeySpec(ByteArray(32).also { SecureRandom().nextBytes(it) }, "AES")
@@ -131,6 +132,17 @@ class StoreAccountsCipherTest {
         assertEquals("test@example.test", StoreAccounts.signedInAs(app, Store.XBOX))
     }
 
+    @Test fun rockstarNeverFallsBackToPlaintextWhenKeystoreFails() {
+        StoreAccounts.keys = broken
+        org.junit.Assert.assertThrows(IllegalStateException::class.java) {
+            StoreAccounts.write(app, Store.ROCKSTAR, JSONObject().put("access_token", "synthetic-secret"))
+        }
+        assertFalse(file(Store.ROCKSTAR).exists())
+        StoreAccounts.keys = fake
+        StoreAccounts.write(app, Store.ROCKSTAR, creds)
+        assertTrue(CredentialCipher.isEnvelope(JSONObject(file(Store.ROCKSTAR).readText())))
+    }
+
     @Test fun xboxShowsTheGamertagElseAMaskedEmail() {
         StoreAccounts.write(app, Store.XBOX, JSONObject().put("username", "player@example.test"))
         assertEquals("p•••@example.test", StoreAccounts.displayName(app, Store.XBOX))
@@ -200,5 +212,21 @@ class StoreAccountsCipherTest {
         assertNull(StoreAccounts.read(app, Store.AMAZON))
         assertFalse(StoreAccounts.isUnavailable(Store.AMAZON))
         assertFalse(file(Store.AMAZON).exists())
+    }
+
+    @Test
+    fun teeEnvelopesUseTheCurrentKeyAndOlderOnesTheLegacyKey() {
+        val legacy = SecretKeySpec(ByteArray(32) { 7 }, "AES")
+        val keys = object : CredentialCipher.KeyProvider {
+            override fun key(): SecretKey = key
+            override fun legacy(): SecretKey = legacy
+            override val version: Int get() = CredentialCipher.VERSION_TEE
+        }
+        val old = CredentialCipher.seal("old", CredentialCipher.KeyProvider { legacy })
+        assertEquals(CredentialCipher.VERSION, old.getInt("v"))
+        assertEquals("old", CredentialCipher.open(old, keys))
+        val new = CredentialCipher.seal("new", keys)
+        assertEquals(CredentialCipher.VERSION_TEE, new.getInt("v"))
+        assertEquals("new", CredentialCipher.open(new, keys))
     }
 }

@@ -45,8 +45,6 @@ int main(void) {
     cardboard_push_constants(&q, pose, 0, 0, 0, 0, pc);
     CHECK(isfinite(pc[17]) && isfinite(pc[19]));
 
-    // Narrow optical profiles and the lower SteamVR slider values must reach
-    // the projection unchanged, rather than all becoming a 30-degree view.
     const float glasses_fovs[] = {22.0f, 23.3f, 24.0f, 25.8f, 29.0f};
     for (unsigned i = 0; i < sizeof(glasses_fovs) / sizeof(glasses_fovs[0]); i++) {
         q.fov_deg = glasses_fovs[i];
@@ -87,6 +85,25 @@ int main(void) {
             CHECK(near(pc[20], 0.0f));
         }
     }
+    CHECK(cardboard_resolve_source(CARDBOARD_SOURCE_VR, 1) == CARDBOARD_SOURCE_SBS);
+    CHECK(cardboard_resolve_source(CARDBOARD_SOURCE_VR, 0) == CARDBOARD_SOURCE_FLAT);
+    CHECK(cardboard_resolve_source(CARDBOARD_SOURCE_SBS, 0) == CARDBOARD_SOURCE_SBS);
+    CHECK(cardboard_resolve_source(CARDBOARD_SOURCE_SCREEN, 1) == CARDBOARD_SOURCE_SCREEN);
+    CHECK(cardboard_resolve_source(CARDBOARD_SOURCE_FLAT, 1) == CARDBOARD_SOURCE_FLAT);
+    struct cardboard_params vr = q;
+    vr.source = CARDBOARD_SOURCE_VR;
+    cardboard_clamp(&vr);
+    CHECK(vr.source == CARDBOARD_SOURCE_VR);
+    struct cardboard_params split = vr;
+    split.source = CARDBOARD_SOURCE_SBS;
+    cardboard_push_constants(&split, pose, 1920, 1200, 3840, 1200, pc);
+    CHECK(near(pc[19] / pc[17], 2.0f));
+    vr.source = cardboard_resolve_source(CARDBOARD_SOURCE_VR, 0);
+    cardboard_push_constants(&vr, pose, 1920, 1200, 3840, 1200, pc);
+    CHECK(near(pc[18], CARDBOARD_SOURCE_FLAT) && near(pc[17], pc[19]));
+    vr.source = cardboard_resolve_source(CARDBOARD_SOURCE_VR, 1);
+    cardboard_push_constants(&vr, pose, 3840, 1200, 3840, 1200, pc);
+    CHECK(near(pc[18], CARDBOARD_SOURCE_SBS) && near(pc[17], pc[19]));
     q.fov_deg = 0.0f;
     cardboard_clamp(&q);
     CHECK(q.fov_deg > 0.0f && q.fov_deg < glasses_fovs[0]);

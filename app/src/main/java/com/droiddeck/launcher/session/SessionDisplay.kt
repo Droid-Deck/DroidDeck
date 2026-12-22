@@ -1,83 +1,112 @@
 package com.droiddeck.launcher.session
 
 import android.content.Context
+import android.view.Display
 import android.view.WindowManager
-import com.droiddeck.launcher.R
 
 object SessionDisplay {
     const val MATCH_SCREEN = "screen"
     const val FOLLOW_SCREEN = "follow"
     const val FOLLOW_MIN_SIDE = 480
+    val FOLLOW_SCALES = listOf(1.5f, 2f, 2.5f, 3f, 4f)
+    const val FOLLOW_CUSTOM = "follow/custom"
+    const val FOLLOW_SCALE_MAX = 8f
+    private const val FOLLOW_SCALED_PREFIX = "follow/"
 
-    val FOLLOW_DIVISORS = listOf(1f, 1.5f, 2f, 3f, 4f)
-
-    fun divisorLabel(divisor: Float): Int = when (divisor) {
-        1.5f -> R.string.display_follow_two_thirds
-        2f -> R.string.display_follow_half
-        3f -> R.string.display_follow_third
-        4f -> R.string.display_follow_quarter
-        else -> R.string.display_follow_full
-    }
+    const val LINK_LANDSCAPE = "link/landscape"
+    const val LINK_PORTRAIT = "link/portrait"
 
     const val DEFAULT_RESOLUTION = "720p"
+    const val LEGACY_STEAM_PORTRAIT_RESOLUTION = "1280x800"
+    const val STEAM_CONTROLS_ASPECT = 16f / 10f
     private val PRESET_HEIGHTS = listOf(720, 900, 1080)
 
     fun presetHeight(choice: String): Int? =
         if (choice.endsWith("p")) choice.dropLast(1).toIntOrNull()?.takeIf { it > 0 } else null
 
+    fun followScaled(scale: Float): String = FOLLOW_SCALED_PREFIX + formatScale(scale)
+
+    fun formatScale(scale: Float): String =
+        (Math.round(scale * 10) / 10f).let { if (it % 1f == 0f) it.toInt().toString() else it.toString() }
+
+    fun parseFollowScale(text: String): Float? =
+        text.trim().replace(',', '.').toFloatOrNull()
+            ?.let { Math.round(it * 10) / 10f }?.takeIf { it > 1f && it <= FOLLOW_SCALE_MAX }
+
+    fun isFollow(choice: String): Boolean = followScale(choice) != null
+
+    fun followScale(choice: String): Float? = when {
+        choice == FOLLOW_SCREEN -> 1f
+        choice.startsWith(FOLLOW_SCALED_PREFIX) -> parseFollowScale(choice.removePrefix(FOLLOW_SCALED_PREFIX))
+        else -> null
+    }
+
+    fun isLink(choice: String): Boolean = choice == LINK_LANDSCAPE || choice == LINK_PORTRAIT
+
+    fun orientCustom(choice: String, portrait: Boolean): String {
+        val parts = choice.split('x').map { it.toIntOrNull() }
+        if (parts.size != 2 || parts.any { it == null || it <= 0 }) return choice
+        val width = parts[0]!!
+        val height = parts[1]!!
+        return if ((portrait && width > height) || (!portrait && height > width)) "${height}x$width" else choice
+    }
+
+    fun effectiveChoice(landscape: String, portrait: String, forPortrait: Boolean): String {
+        val own = if (forPortrait) portrait else landscape
+        if (!isLink(own)) return own
+        val other = if (forPortrait) landscape else portrait
+        return if (isLink(other)) DEFAULT_RESOLUTION else orientCustom(other, forPortrait)
+    }
+
+    data class Output(val size: Pair<Int, Int>, val unscaled: Pair<Int, Int> = size)
+
     fun screenSize(panel: Pair<Int, Int>): Pair<Int, Int> =
         (maxOf(panel.first, panel.second) and 1.inv()) to (minOf(panel.first, panel.second) and 1.inv())
 
-    fun resolveChoice(panel: Pair<Int, Int>, choice: String): Pair<Int, Int> {
-        if (choice == MATCH_SCREEN || choice == FOLLOW_SCREEN) return screenSize(panel)
-        presetHeight(choice)?.let { return resolve(panel, it, SessionPrefs.SHAPE_AUTO) }
+    fun resolveChoice(panel: Pair<Int, Int>, choice: String, portrait: Boolean = false): Pair<Int, Int> {
+        fun orient(size: Pair<Int, Int>) = if (portrait) size.second to size.first else size
+        if (choice == MATCH_SCREEN) return orient(screenSize(panel))
+        followScale(choice)?.let { return orient(scaledDown(screenSize(panel), it)) }
+        presetHeight(choice)?.let { return orient(resolve(panel, it, SessionPrefs.SHAPE_AUTO)) }
         val parts = choice.split('x').map { it.toIntOrNull() }
         return if (parts.size == 2 && parts.all { it != null && it > 0 }) parts[0]!! to parts[1]!!
-        else resolve(panel, 720, SessionPrefs.SHAPE_AUTO)
+        else orient(resolve(panel, 720, SessionPrefs.SHAPE_AUTO))
+    }
+
+    fun resolveOutput(panel: Pair<Int, Int>, choice: String, portrait: Boolean = false): Output {
+        val size = resolveChoice(panel, choice, portrait)
+        return if (isFollow(choice)) Output(size, resolveChoice(panel, MATCH_SCREEN, portrait)) else Output(size)
     }
 
     fun resolutionOptions(panel: Pair<Int, Int>): List<String> {
         val panelHeight = minOf(panel.first, panel.second)
         return PRESET_HEIGHTS.filter { it <= panelHeight }.map { "${it}p" }
-            .filter { resolveChoice(panel, it) != screenSize(panel) } + MATCH_SCREEN + FOLLOW_SCREEN
+            .filter { resolveChoice(panel, it) != screenSize(panel) } + MATCH_SCREEN + FOLLOW_SCREEN + FOLLOW_SCALES.map(::followScaled)
     }
 
-    fun followSize(width: Int, height: Int, divisor: Float = 1f): Pair<Int, Int>? {
-        if (minOf(width, height) < FOLLOW_MIN_SIDE) return null
-        val d = divisor.coerceAtLeast(1f)
-        return ((width / d).toInt() and 1.inv()) to ((height / d).toInt() and 1.inv())
-    }
+    fun followSize(width: Int, height: Int, controlsBelow: Boolean = false, scale: Float = 1f): Pair<Int, Int>? =
+        if (width <= 0 || height <= 0 ||
+            (if (controlsBelow) width else minOf(width, height)) < FOLLOW_MIN_SIDE) null
+        else scaledDown(width to height, scale)
+
+    fun followOutput(width: Int, height: Int, controlsBelow: Boolean = false, scale: Float = 1f): Output? =
+        followSize(width, height, controlsBelow, scale)?.let { Output(it, width to height) }
+
+    private fun scaledDown(size: Pair<Int, Int>, scale: Float): Pair<Int, Int> =
+        (Math.round(size.first / scale) and 1.inv()) to (Math.round(size.second / scale) and 1.inv())
+
+    const val UNFOLDED_MAX_GAME_SHARE = 0.8f
 
     fun foldable(context: Context): Boolean =
         context.packageManager.hasSystemFeature("android.hardware.sensor.hinge_angle")
 
-    const val FOLDED_FILL = "fill"
-    const val FOLDED_16X9 = "16:9"
-    const val FOLDED_16X10 = "16:10"
-    const val FOLDED_SCOPE = "2.39:1"
-    val FOLDED_ASPECTS = listOf(FOLDED_FILL, FOLDED_16X9, FOLDED_16X10, FOLDED_SCOPE)
-
-    const val FOLDED_MIN_SIDE = 240
-
-    const val CONTROLS_UNFOLDED = "unfolded"
-    const val CONTROLS_HALF_FOLDED = "halfFolded"
-
     const val UNFOLDED_MIN_DP = 600
-    const val UNFOLDED_MAX_GAME_SHARE = 0.8f
 
-    fun unfoldedGameSize(width: Int, height: Int, aspect: String): Pair<Int, Int> =
-        if (aspect == FOLDED_FILL) (width and 1.inv()) to (height / 2 and 1.inv())
-        else foldedGameSize(width, (height * UNFOLDED_MAX_GAME_SHARE).toInt(), aspect)
-
-    fun foldedGameSize(width: Int, aboveFold: Int, aspect: String): Pair<Int, Int> {
-        val ratio = when (aspect) {
-            FOLDED_16X9 -> 16f / 9f
-            FOLDED_16X10 -> 16f / 10f
-            FOLDED_SCOPE -> 2.39f
-            else -> return (width and 1.inv()) to (aboveFold and 1.inv())
-        }
-        val gameWidth = minOf(width.toFloat(), aboveFold * ratio)
-        return (gameWidth.toInt() and 1.inv()) to ((gameWidth / ratio).toInt() and 1.inv())
+    fun unfoldedGameHeight(width: Int, height: Int, tabRow: Int = 0, aspect: Float = 0f): Int {
+        val row = tabRow.coerceAtLeast(0)
+        val cap = (height * UNFOLDED_MAX_GAME_SHARE).toInt()
+        if (aspect > 0f && aspect < 16f / 9f) return minOf((width / aspect).toInt(), cap - row).coerceAtLeast(0) and 1.inv()
+        return (minOf(width * 9 / 16, cap) - row).coerceAtLeast(0) and 1.inv()
     }
 
     fun unfoldedControlsWanted(
@@ -85,21 +114,38 @@ object SessionDisplay {
         foldable: Boolean,
         controllerConnected: Boolean,
         keepWithController: Boolean,
-        steamDeckPad: Boolean,
+        gamepadAvailable: Boolean,
         pip: Boolean,
         width: Int,
         height: Int,
         smallestWidthDp: Int,
-    ): Boolean = enabled && foldable && (keepWithController || !controllerConnected) && steamDeckPad &&
-        !pip && width > 0 && height > 0 && smallestWidthDp >= UNFOLDED_MIN_DP
+    ): Boolean = enabled && (keepWithController || !controllerConnected) && gamepadAvailable &&
+        !pip && width > 0 && height > 0 &&
+        (height > width || (foldable && smallestWidthDp >= UNFOLDED_MIN_DP))
 
 
     fun panelSize(context: Context): Pair<Int, Int> {
         val manager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         @Suppress("DEPRECATION")
-        val mode = manager.defaultDisplay.mode
-        return maxOf(mode.physicalWidth, mode.physicalHeight) to minOf(mode.physicalWidth, mode.physicalHeight)
+        return panelSize(manager.defaultDisplay)
     }
+
+    fun panelSize(display: Display, portrait: Boolean = false): Pair<Int, Int> =
+        resolveChoice(displaySize(display), MATCH_SCREEN, portrait)
+
+    fun orientedPanelSize(display: Display): Pair<Int, Int> = displaySize(display).let {
+        resolveChoice(it, MATCH_SCREEN, portrait = it.second > it.first)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun displaySize(display: Display): Pair<Int, Int> {
+        val size = android.graphics.Point().also(display::getRealSize)
+        return if (size.x > 0 && size.y > 0) size.x to size.y
+        else display.mode.let { it.physicalWidth to it.physicalHeight }
+    }
+
+    fun steamControlsSize(width: Int, height: Int): Pair<Int, Int> =
+        (width and 1.inv()) to unfoldedGameHeight(width, height, aspect = STEAM_CONTROLS_ASPECT)
 
     fun resolve(panel: Pair<Int, Int>, cap: Int, shape: String, custom: Pair<Int, Int>? = null): Pair<Int, Int> {
         custom?.let { return it }
@@ -115,5 +161,5 @@ object SessionDisplay {
     }
 
     fun canStretch16x9(size: Pair<Int, Int>): Boolean =
-        (size.second * 16 + 4) / 9 / 2 * 2 > size.first
+        (size.second * 16 + 4) / 9 / 2 * 2 > size.first || (size.first * 9 + 8) / 16 / 2 * 2 > size.second
 }

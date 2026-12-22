@@ -8,6 +8,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,6 +35,14 @@ class WinCompSourcesTest {
 
     private fun auto(findings: List<WinCompSources.Finding>) = findings.filter { it.auto }.map { it.component to it.origin }
 
+    @Test fun battleNetRepairKeysMatchRuntimeProfileKeys() {
+        val battlenet = game(null, Store.BATTLENET.id, 4242, library = "battlenet")
+        val steam = game(null, Library.SOURCE_STEAM, 4242, library = "steam")
+
+        assertEquals(battlenet.profileKey, AutoComponents.appKey(battlenet))
+        assertEquals("4242", AutoComponents.appKey(steam))
+    }
+
 
     @Test fun gogDependencyIdsMapToComponents() {
         assertEquals(listOf("vcredist2015"), WinCompSources.gog("MSVC2017_x64"))
@@ -56,8 +65,324 @@ class WinCompSourcesTest {
         assertEquals(emptyList<String>(), WinCompSources.epic("Installers/LauncherHelper.exe", "Launcher Helper"))
     }
 
+    @Test fun xboxGamesAlwaysGetVisualCppAndTheirDeclaredRuntimes() {
+        val folder = tmp.newFolder("xbox")
+        val vc = listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14")
+        assertEquals(vc, WinCompSources.xbox(folder))
+        File(folder, "MicrosoftGame.Config").writeText("""<Game><DesktopRegistration><DependencyList><KnownDependency Name="VC14"/></DependencyList></DesktopRegistration></Game>""")
+        assertEquals(vc, WinCompSources.xbox(folder))
+        sidecar(folder, Store.XBOX, emptyMap())
+        assertEquals(listOf("vcredist2022" to WinCompSources.Origin.XBOX, "vcredist2022_arm64" to WinCompSources.Origin.XBOX),
+            auto(WinCompSources.forGame(app, game(folder, Store.XBOX.id))).distinct())
+    }
+
+    @Test fun xboxInstallActionsTurnOnTheRuntimesTheyInstall() {
+        val folder = tmp.newFolder("xbox-actions")
+        val vc = listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><DesktopRegistration><CustomInstallActions>
+              |<Folder>Installers</Folder>
+              |<InstallActionList>
+              |<InstallAction File="DirectX\DXSETUP.exe" Name="DX9Install" Arguments="/silent"/>
+              |<InstallAction Arguments="/quiet" File="GameInputRedist.msi" Name="InstallGameInput"/>
+              |<InstallAction File="vcredist_2010_x86.exe" Name="VC2010"/>
+              |</InstallActionList>
+              |<RepairActionList><RepairAction File="oalinst.exe" Name="OpenAL"/></RepairActionList>
+              |</CustomInstallActions></DesktopRegistration></Game>""".trimMargin())
+        assertEquals(vc + listOf("d3dx9" to "DX9Install", "vcredist2010" to "VC2010"), WinCompSources.xbox(folder))
+        sidecar(folder, Store.XBOX, emptyMap())
+        assertEquals(listOf("vcredist2022", "vcredist2022_arm64", "d3dx9", "vcredist2010").map { it to WinCompSources.Origin.XBOX },
+            auto(WinCompSources.forGame(app, game(folder, Store.XBOX.id))).distinct())
+    }
+
+    @Test fun xboxInstallActionsFallBackToTheActionNameAndIgnoreUnknownInstallers() {
+        assertEquals(listOf("DX9Install" to "Redist/setup.exe", "Setup" to "GameInputRedist.msi"),
+            WinCompSources.xboxInstallActions("""<CustomInstallActions><Folder>Redist</Folder><InstallActionList>
+              |<InstallAction File="setup.exe" Name="DX9Install"/><InstallAction Name="NoFile"/>
+              |</InstallActionList></CustomInstallActions>
+              |<CustomInstallActions><InstallActionList><InstallAction File="GameInputRedist.msi" Name="Setup"/>
+              |</InstallActionList></CustomInstallActions>""".trimMargin()))
+        val folder = tmp.newFolder("xbox-unknown")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder>Installers</Folder><InstallActionList>
+              |<InstallAction File="GameInputRedist.msi" Name="InstallGameInput"/>
+              |<InstallAction File="setup.exe" Name="DX9Install"/>
+              |<InstallAction File="AntiCheat\Setup_AntiCheat.exe" Name="AC_1"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14", "d3dx9" to "DX9Install"), WinCompSources.xbox(folder))
+    }
+
+    @Test fun xboxInstallActionsAcceptSingleQuotesAndSkipCommentedOutDeclarations() {
+        assertEquals(listOf("DX9Install" to "Installers/DirectX\\DXSETUP.exe", "VC2010" to "Installers/vcredist_2010_x86.exe"),
+            WinCompSources.xboxInstallActions("""<CustomInstallActions><Folder>Installers</Folder><InstallActionList>
+              |<InstallAction File='DirectX\DXSETUP.exe' Name='DX9Install'/>
+              |<!-- <InstallAction File="oalinst.exe" Name="OpenAL"/> -->
+              |<!--
+              |<InstallAction File="PhysX.msi" Name="PhysX"/>
+              |-->
+              |<InstallAction Name="VC2010" File="vcredist_2010_x86.exe"/>
+              |</InstallActionList></CustomInstallActions>""".trimMargin()))
+        val folder = tmp.newFolder("xbox-comments")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><DesktopRegistration>
+              |<!-- <CustomInstallActions><InstallActionList><InstallAction File="oalinst.exe" Name="OpenAL"/></InstallActionList></CustomInstallActions> -->
+              |<CustomInstallActions><InstallActionList>
+              |<!-- <InstallAction File="xnafx40_redist.msi" Name="XNA"/> -->
+              |<InstallAction File='DXSETUP.exe' Name='DX9Install'/>
+              |</InstallActionList></CustomInstallActions></DesktopRegistration></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14", "d3dx9" to "DX9Install"), WinCompSources.xbox(folder))
+    }
+
+    @Test fun xboxActionNamesDoNotTurnOnRuntimesForSkippedInstallers() {
+        val folder = tmp.newFolder("xbox-skipped")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder>Installers</Folder><InstallActionList>
+              |<InstallAction File="Agility\D3D12Redist.exe" Name="DirectX12"/>
+              |<InstallAction File="EasyAntiCheat\EasyAntiCheat_Setup.exe" Name="DX9Install"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14"), WinCompSources.xbox(folder))
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder>Installers</Folder><InstallActionList>
+              |<InstallAction File="Redist\setup.exe" Name="DirectX9"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14", "d3dx9" to "DirectX9"), WinCompSources.xbox(folder))
+    }
+
+    @Test fun xboxInstallActionsReadAttributesAfterAQuotedGreaterThan() {
+        assertEquals(listOf("DX9Install" to "Installers/DXSETUP.exe", "VC2010" to "Installers/vcredist_2010_x86.exe"),
+            WinCompSources.xboxInstallActions("""<CustomInstallActions><Folder>Installers</Folder><InstallActionList>
+              |<InstallAction Arguments="/quiet > install.log" File="DXSETUP.exe" Name="DX9Install"/>
+              |<InstallAction Arguments='/q >> vc.log' Name="VC2010" File="vcredist_2010_x86.exe"/>
+              |</InstallActionList></CustomInstallActions>""".trimMargin()))
+    }
+
+    @Test fun xboxInstallActionsIgnoreAttributeNamesInsideOtherValues() {
+        assertEquals(listOf("InstallGameInput" to "GameInputRedist.msi", "VC2010" to "vcredist_2010_x86.exe"),
+            WinCompSources.xboxInstallActions("""<CustomInstallActions><InstallActionList>
+              |<InstallAction Arguments="/quiet File='DXSETUP.exe'" File="GameInputRedist.msi" Name="InstallGameInput"/>
+              |<InstallAction Arguments='/q Name="DX9Install"' File="vcredist_2010_x86.exe" Name="VC2010"/>
+              |<InstallAction Arguments="/q File='DXSETUP.exe'" Name="NoFile"/>
+              |</InstallActionList></CustomInstallActions>""".trimMargin()))
+        val folder = tmp.newFolder("xbox-nested")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><InstallActionList>
+              |<InstallAction Arguments="/quiet File='DXSETUP.exe'" File="GameInputRedist.msi" Name="InstallGameInput"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14"), WinCompSources.xbox(folder))
+    }
+
+    @Test fun xboxDirectXActionInAVcredistFolderStillTurnsOnD3dx9() {
+        val folder = tmp.newFolder("xbox-vcredist-folder")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder>vcredist</Folder><InstallActionList>
+              |<InstallAction File="DXSETUP.exe" Name="DX9Install"/>
+              |<InstallAction File="vcredist_2010_x86.exe" Name="VC2010"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14", "d3dx9" to "DX9Install", "vcredist2010" to "VC2010"),
+            WinCompSources.xbox(folder))
+    }
+
+    @Test fun xboxDirectXActionNestedInAVcredistFolderTurnsOnD3dx9() {
+        val folder = tmp.newFolder("xbox-nested-directx")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder>vcredist</Folder><InstallActionList>
+              |<InstallAction File="DirectX\install.exe" Name="DX9Install"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14", "d3dx9" to "DX9Install"),
+            WinCompSources.xbox(folder))
+    }
+
+    @Test fun xboxVcActionInsideADirectXFolderTurnsOnItsVcYear() {
+        val folder = tmp.newFolder("xbox-vc-in-directx")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder>vcredist</Folder><InstallActionList>
+              |<InstallAction File="2010\DirectX\vc2010.exe" Name="VC2010"/>
+              |<InstallAction File="2010\DirectX\install.exe" Name="DX9Install"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14", "vcredist2010" to "VC2010", "d3dx9" to "DX9Install"),
+            WinCompSources.xbox(folder))
+    }
+
+    @Test fun xboxVcActionNotNamedVcFirstInsideADirectXFolderTurnsOnItsVcYear() {
+        val folder = tmp.newFolder("xbox-setup-vc")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder>vcredist</Folder><InstallActionList>
+              |<InstallAction File="2010\DirectX\setup_vc.exe" Name="VC2010"/>
+              |<InstallAction File="2010\DirectX\install.exe" Name="DX9Install"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14", "vcredist2010" to "VC2010", "d3dx9" to "DX9Install"),
+            WinCompSources.xbox(folder))
+    }
+
+    @Test fun xboxDirectXActionWhoseNameEndsInSvcTurnsOnD3dx9() {
+        val folder = tmp.newFolder("xbox-svc")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder>vcredist</Folder><InstallActionList>
+              |<InstallAction File="2010\DirectX\DX9Install_svc.exe" Name="DX9Install"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14", "d3dx9" to "DX9Install"),
+            WinCompSources.xbox(folder))
+    }
+
+    @Test fun xboxVcActionKeepsItsOwnYearUnderAFolderOfAnotherYear() {
+        val folder = tmp.newFolder("xbox-vc-year")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder>vcredist</Folder><InstallActionList>
+              |<InstallAction File="DirectX\Jun2010\setup_vc2013.exe" Name="VC2013"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14", "vcredist2013" to "VC2013"),
+            WinCompSources.xbox(folder))
+    }
+
+    @Test fun xboxInstallActionsDecodeCharacterReferences() {
+        assertEquals(listOf("InstallDX" to "Redist/DXSETUP.exe", "VC&2010" to "Redist/vcredist_2010_x86.exe", "\"Bad'" to "Redist/&#0;<x>.exe"),
+            WinCompSources.xboxInstallActions("""<CustomInstallActions><Folder>Re&#x64;ist</Folder><InstallActionList>
+              |<InstallAction File="&#68;XSETUP.exe" Name="InstallDX"/>
+              |<InstallAction File='vcredist_2010_x86&#46;exe' Name="VC&amp;2010"/>
+              |<InstallAction File="&#0;&lt;x&gt;.exe" Name="&quot;Bad&apos;"/>
+              |</InstallActionList></CustomInstallActions>""".trimMargin()))
+        val encoded = tmp.newFolder("xbox-encoded")
+        File(encoded, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><InstallActionList>
+              |<InstallAction File="&#68;XSETUP.exe" Name="InstallDX"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        val literal = tmp.newFolder("xbox-literal")
+        File(literal, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><InstallActionList>
+              |<InstallAction File="DXSETUP.exe" Name="InstallDX"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14", "d3dx9" to "InstallDX"), WinCompSources.xbox(encoded))
+        assertEquals(WinCompSources.xbox(literal), WinCompSources.xbox(encoded))
+    }
+
+    @Test fun xboxPrerequisiteActionsInExcludedFoldersTurnOnNothing() {
+        val folder = tmp.newFolder("xbox-excluded-prereq")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder>Agility</Folder><InstallActionList>
+              |<InstallAction File="UE4PrereqSetup_x64.exe" Name="UE4Prereq"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14"), WinCompSources.xbox(folder))
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder>Installers</Folder><InstallActionList>
+              |<InstallAction File="UE4PrereqSetup_x64.exe" Name="UE4Prereq"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14", "d3dx9" to "UE4Prereq"), WinCompSources.xbox(folder))
+    }
+
+    @Test fun xboxInstallActionsReadACdataFolder() {
+        assertEquals(listOf("UE4Prereq" to "Agility/UE4PrereqSetup_x64.exe"),
+            WinCompSources.xboxInstallActions("""<CustomInstallActions><Folder><![CDATA[Agility]]></Folder><InstallActionList>
+              |<InstallAction File="UE4PrereqSetup_x64.exe" Name="UE4Prereq"/>
+              |</InstallActionList></CustomInstallActions>""".trimMargin()))
+        val folder = tmp.newFolder("xbox-cdata-folder")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder> <![CDATA[Agility]]> </Folder><InstallActionList>
+              |<InstallAction File="UE4PrereqSetup_x64.exe" Name="UE4Prereq"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14"), WinCompSources.xbox(folder))
+    }
+
+    @Test fun unterminatedXboxConfigMarkupIsReadInOnePass() {
+        val valid = """<CustomInstallActions><InstallActionList><InstallAction File="DXSETUP.exe" Name="DX9Install"/></InstallActionList></CustomInstallActions>"""
+        val configs = listOf(
+            "<CustomInstallActions><InstallActionList>" + "<InstallAction ".repeat(60_000) + "\"" +
+                """<InstallAction File="DXSETUP.exe" Name="DX9Install"/></InstallActionList></CustomInstallActions>""",
+            valid + "<CustomInstallActions>".repeat(60_000),
+            valid + "<!--".repeat(60_000),
+            "<CustomInstallActions><InstallActionList><InstallAction " + "a".repeat(60_000) + "/>" +
+                """<InstallAction File="DXSETUP.exe" Name="DX9Install"/></InstallActionList></CustomInstallActions>""",
+        )
+        for (config in configs) {
+            val start = System.nanoTime()
+            assertEquals(listOf("DX9Install" to "DXSETUP.exe"), WinCompSources.xboxInstallActions(config))
+            assertTrue((System.nanoTime() - start) / 1_000_000 < 5_000)
+        }
+    }
+
+    @Test fun xboxVcActionInADirectXFolderTurnsOnItsVcYearNotD3dx9() {
+        val folder = tmp.newFolder("xbox-vc-directx-folder")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder>DirectX</Folder><InstallActionList>
+              |<InstallAction File="vc2010.exe" Name="VC2010"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14", "vcredist2010" to "VC2010"), WinCompSources.xbox(folder))
+    }
+
+    @Test fun xboxInstallActionsAcceptWhitespaceInTheirTags() {
+        assertEquals(listOf("DX9Install" to "Installers/DXSETUP.exe"),
+            WinCompSources.xboxInstallActions("""<CustomInstallActions><Folder >Installers</Folder ><InstallActionList>
+              |<InstallAction File="DXSETUP.exe" Name="DX9Install"/>
+              |</InstallActionList></CustomInstallActions >""".trimMargin()))
+        val folder = tmp.newFolder("xbox-folder-spacing")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder >Agility</Folder><InstallActionList>
+              |<InstallAction File="UE4PrereqSetup_x64.exe" Name="UE4Prereq"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14"), WinCompSources.xbox(folder))
+    }
+
+    @Test fun xboxFolderWhitespaceIsReadInOnePass() {
+        val config = "<CustomInstallActions><Folder>" + " ".repeat(60_000) +
+            """<InstallActionList><InstallAction File="DXSETUP.exe" Name="DX9Install"/></InstallActionList></CustomInstallActions>"""
+        val start = System.nanoTime()
+        assertEquals(listOf("DX9Install" to "DXSETUP.exe"), WinCompSources.xboxInstallActions(config))
+        assertTrue((System.nanoTime() - start) / 1_000_000 < 5_000)
+    }
+
+    @Test fun anXboxConfigRewrittenInPlaceIsReadAgain() {
+        val folder = tmp.newFolder("xbox-rewritten")
+        val config = File(folder, "MicrosoftGame.config")
+        config.writeText(
+            """<Game><CustomInstallActions><InstallActionList>
+              |<InstallAction File="Unknown.exe" Name="Unknown"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        sidecar(folder, Store.XBOX, emptyMap())
+        val game = game(folder, Store.XBOX.id)
+        assertFalse(auto(AutoComponents.findings(app, game)).contains("d3dx9" to WinCompSources.Origin.XBOX))
+        val folderTime = folder.lastModified()
+        val configTime = config.lastModified()
+        config.writeText(
+            """<Game><CustomInstallActions><InstallActionList>
+              |<InstallAction File="DXSETUP.exe" Name="DX9Install"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        config.setLastModified(configTime + 2_000)
+        folder.setLastModified(folderTime)
+        assertTrue(auto(AutoComponents.findings(app, game)).contains("d3dx9" to WinCompSources.Origin.XBOX))
+    }
+
+    @Test fun otherStoresIgnoreAMicrosoftGameConfigInTheirFindingsSignature() {
+        val folder = tmp.newFolder("gog-with-config")
+        sidecar(folder, Store.GOG, emptyMap())
+        val config = File(folder, "MicrosoftGame.config")
+        config.writeText("<Game/>")
+        val folderTime = folder.lastModified()
+        val game = game(folder, Store.GOG.id)
+        val before = AutoComponents.signature(app, game)
+        config.writeText("<Game><CustomInstallActions/></Game>")
+        config.setLastModified(config.lastModified() + 2_000)
+        folder.setLastModified(folderTime)
+        assertEquals(before, AutoComponents.signature(app, game))
+    }
+
+    @Test fun findingsCachedByTheEarlierDetectorsAreRecomputed() {
+        val folder = tmp.newFolder("xbox-cached")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><InstallActionList>
+              |<InstallAction File="DXSETUP.exe" Name="DX9Install"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        sidecar(folder, Store.XBOX, emptyMap())
+        val game = game(folder, Store.XBOX.id)
+        val stale = AutoComponents.signature(app, game).replaceFirst(Regex("^[^|]*"), "d4")
+        File(app.filesDir, "wincomp-findings.json").writeText(
+            JSONObject().put(AutoComponents.appKey(game)!!, JSONObject().put("sig", stale).put("findings", JSONArray())).toString())
+        assertTrue(auto(AutoComponents.findings(app, game)).contains("d3dx9" to WinCompSources.Origin.XBOX))
+        assertEquals(AutoComponents.findings(app, game), AutoComponents.cachedFindings(app, AutoComponents.appKey(game)!!))
+    }
+
     @Test fun steamworksSharedDepotsMapToComponents() {
         assertEquals(listOf("vcredist2015_dll" to "VC++ 2015", "d3dx9" to "DirectX (June 2010)"), WinCompSources.steamDepots(listOf("228986", "228990", "999")))
+        // Hotline Miami's OpenAL depot: the DLL-copy entry, which installs without running anything.
+        assertEquals(listOf("oalinst_dll" to "OpenAL"), WinCompSources.steamDepots(listOf("229020")))
     }
 
 
@@ -184,6 +509,36 @@ class WinCompSourcesTest {
         assertEquals("GOG", picks.getValue("vcredist2015_dll").kind)
     }
 
+    @Test fun nativeD3dxSelectsItsEffectCompilersForEveryAutomaticSource() {
+        val catalog = listOf(ready("d3dx9"), ready("d3dcompiler_42"), ready("d3dcompiler_43")).associateBy { it.name }
+        for (origin in WinCompSources.Origin.values()) {
+            val finding = WinCompSources.Finding("d3dx9", "DirectX", origin, true)
+            val picks = AutoComponents.autoPicks(listOf(finding), catalog)
+            assertEquals(setOf("d3dx9", "d3dcompiler_42", "d3dcompiler_43"), picks.keys)
+            assertEquals(origin.name, picks.getValue("d3dcompiler_43").kind)
+            assertEquals(picks.getValue("d3dx9").args, picks.getValue("d3dcompiler_43").args)
+            assertEquals(setOf("d3dx9"), AutoComponents.autoPicks(listOf(finding), catalog, mapOf("d3dx9" to false)).keys)
+            assertTrue(AutoComponents.autoPicks(listOf(finding.copy(auto = false)), catalog).isEmpty())
+        }
+        assertEquals(setOf("d3dcompiler_42", "d3dcompiler_43"),
+            AutoComponents.autoPicks(emptyList(), catalog, mapOf("d3dx9" to true)).keys)
+        assertTrue(AutoComponents.autoPicks(emptyList(), catalog, mapOf("xact" to true)).isEmpty())
+    }
+
+    @Test fun effectCompilerSelectionKeepsIndependentFindingsAndSkipsUnavailableComponents() {
+        val catalog = listOf(ready("d3dx9"), ready("d3dcompiler_43"),
+            WinComponents.Component("d3dcompiler_42", "", "", "broken", emptyList(), emptyList())).associateBy { it.name }
+        val findings = listOf(
+            WinCompSources.Finding("d3dx9", "DirectX", WinCompSources.Origin.GOG, true),
+            WinCompSources.Finding("d3dcompiler_43", "Compiler", WinCompSources.Origin.STEAM, true),
+        )
+        val picks = AutoComponents.autoPicks(findings, catalog)
+        assertEquals(setOf("d3dx9", "d3dcompiler_43"), picks.keys)
+        assertEquals("STEAM", picks.getValue("d3dcompiler_43").kind)
+        assertEquals(picks.keys, AutoComponents.autoPicks(findings, catalog, mapOf("d3dx9" to false)).keys)
+        assertEquals(setOf("d3dx9"), AutoComponents.autoPicks(findings.take(1), catalog - "d3dcompiler_43").keys)
+    }
+
     @Test fun theUsersSwitchWinsOverAnAutoPickEitherWay() {
         val key = "12345"
         WinComponents.setAuto(app, key, mapOf("d3dx9" to WinComponents.AutoReason("GOG", listOf("DirectX")), "xact" to WinComponents.AutoReason("GOG", listOf("XACT"))))
@@ -222,16 +577,19 @@ class WinCompSourcesTest {
     private var session = false
     private var gameUp = false
 
-    private fun payback(): Library.SteamGame {
+    private fun payback(appId: Int = 1262580): Library.SteamGame {
         val steamapps = tmp.newFolder("steamapps")
         val folder = File(steamapps, "common/Payback").apply { mkdirs() }
-        File(steamapps, "appmanifest_1262580.acf").writeText(
+        File(steamapps, "appmanifest_$appId.acf").writeText(
             "\"AppState\"\n{\n\t\"SharedDepots\"\n\t{\n\t\t\"228985\"\t\t\"228980\"\n\t\t\"228988\"\t\t\"228980\"\n\t\t\"228990\"\t\t\"228980\"\n\t}\n}\n",
         )
-        return game(folder, Library.SOURCE_STEAM, 1262580, library = "steam", name = "Need for Speed Payback")
+        return game(folder, Library.SOURCE_STEAM, appId, library = "steam", name = "Need for Speed Payback")
     }
 
     private fun <T> withFakeWorker(block: () -> T): T {
+        val steamPics = SteamAppInfo.pics
+        SteamAppInfo.pics = { null }
+        AutoComponents.repairFailures.value = emptyMap()
         AutoComponents.catalogOf = { _, _ -> catalog3 }
         AutoComponents.installedOf = { installedNow.toSet() }
         AutoComponents.installer = { _, c, _, _ -> downloaded.add(c.name); installedNow.add(c.name); null }
@@ -244,6 +602,8 @@ class WinCompSourcesTest {
             return block()
         } finally {
             AutoComponents.runNow = false
+            SteamAppInfo.pics = steamPics
+            AutoComponents.repairFailures.value = emptyMap()
             AutoComponents.catalogOf = { c, network -> if (network) WinComponents.fetch(c) else WinComponents.cached(c) }
             AutoComponents.installedOf = { WinComponents.installedIds(it).toSet() }
             AutoComponents.installer = { c, comp, all, progress -> WinComponents.install(c, comp, all, progress) }
@@ -251,6 +611,73 @@ class WinCompSourcesTest {
             AutoComponents.online = { c -> AutoComponents.isOnline(c) }
             AutoComponents.gameRunning = { false }
         }
+    }
+
+    @Test fun installedD3dxGainsCompilersWithoutReplacingUserChoices() = withFakeWorker {
+        AutoComponents.catalogOf = { _, _ -> catalog3 + ready("d3dcompiler_42") + ready("d3dcompiler_43") }
+        installedNow.addAll(catalog3.map { it.name })
+        val game = payback()
+        WinComponents.setUser(app, "1262580", "d3dcompiler_42", false)
+        AutoComponents.queueGame(app, game, asked = true)
+        assertEquals(listOf("d3dcompiler_43"), downloaded)
+        assertEquals(setOf("d3dx9", "vcredist2013_dll", "vcredist2019_dll", "d3dcompiler_43"), WinComponents.picks(app, "1262580").toSet())
+        assertEquals(mapOf("d3dcompiler_42" to false), WinComponents.selection(app, "1262580").user)
+        assertTrue(AutoComponents.Pending.ids(app, "1262580").isEmpty())
+        AutoComponents.queueGame(app, game, asked = true)
+        assertEquals(listOf("d3dcompiler_43"), downloaded)
+        WinComponents.setUser(app, "1262580", "d3dx9", false)
+        AutoComponents.queueGame(app, game, asked = true)
+        assertEquals(setOf("vcredist2013_dll", "vcredist2019_dll"), WinComponents.picks(app, "1262580").toSet())
+    }
+
+    @Test fun manuallySelectedD3dxQueuesCompilersBeforeLaunch() = withFakeWorker {
+        AutoComponents.catalogOf = { _, _ -> catalog3 + ready("d3dcompiler_42") + ready("d3dcompiler_43") }
+        installedNow.add("d3dx9")
+        val game = game(tmp.newFolder("ManualEffects"), Library.ADDED)
+        val key = AutoComponents.appKey(game)!!
+        WinComponents.setUser(app, key, "d3dx9", true)
+        WinComponents.setUser(app, key, "d3dcompiler_42", false)
+        session = true
+        gameUp = true
+        assertTrue(AutoComponents.prepareLaunch(app, game))
+        assertEquals(listOf("d3dcompiler_43"), AutoComponents.Pending.ids(app, key))
+        assertTrue(downloaded.isEmpty())
+        gameUp = false
+        AutoComponents.drain(app)
+        assertEquals(listOf("d3dcompiler_43"), downloaded)
+        assertEquals(setOf("d3dx9", "d3dcompiler_43"), WinComponents.picks(app, key).toSet())
+        assertTrue(AutoComponents.Pending.ids(app, key).isEmpty())
+    }
+
+    @Test fun anExplicitCheckRefreshesTheCatalogAndAnOfflineCheckUsesTheCache() = withFakeWorker {
+        installedNow.addAll(catalog3.map { it.name })
+        val requests = ArrayList<Boolean>()
+        AutoComponents.catalogOf = { _, network -> requests.add(network); catalog3 }
+        val game = payback()
+        AutoComponents.queueGame(app, game, asked = true)
+        assertTrue(requests.first())
+        requests.clear()
+        AutoComponents.online = { false }
+        AutoComponents.queueGame(app, game, asked = true)
+        assertFalse(requests.first())
+    }
+
+    @Test fun aSweepRefreshesTheCatalogOnlyOnAFavourableConnection() = withFakeWorker {
+        installedNow.addAll(catalog3.map { it.name })
+        val requests = ArrayList<Boolean>()
+        AutoComponents.catalogOf = { _, network -> requests.add(network); catalog3 }
+        val games = listOf(payback())
+        AutoComponents.sweep(app, games)
+        assertTrue(requests.first())
+        requests.clear()
+        AutoComponents.unfavourable = { true }
+        AutoComponents.sweep(app, games)
+        assertFalse(requests.contains(true))
+        requests.clear()
+        AutoComponents.unfavourable = { false }
+        AutoComponents.online = { false }
+        AutoComponents.sweep(app, games)
+        assertFalse(requests.contains(true))
     }
 
     @Test fun aSteamListedComponentNotYetDownloadedTurnsOnWhenItLands() = withFakeWorker {
@@ -264,6 +691,274 @@ class WinCompSourcesTest {
         assertEquals(setOf("d3dx9", "vcredist2013_dll"), WinComponents.picks(app, "1262580").toSet())
         assertEquals("STEAM", sel.auto.getValue("vcredist2013_dll").kind)
         assertEquals(3, AutoComponents.cachedFindings(app, "1262580")!!.count { it.auto })
+    }
+
+    @Test fun downloadCallbacksReuseTheCatalogInsteadOfRefreshingAgain() = withFakeWorker {
+        val requests = ArrayList<Boolean>()
+        AutoComponents.catalogOf = { _, network -> requests.add(network); catalog3 }
+        AutoComponents.queueGame(app, payback(), asked = true)
+        assertEquals(3, downloaded.size)
+        assertEquals(1 + downloaded.size, requests.count { it })
+    }
+
+    @Test fun normalLaunchRecordsPendingComponentsBeforeQueueingTheirRepairs() = withFakeWorker {
+        AutoComponents.installer = { _, c, _, _ ->
+            assertTrue(c.name in AutoComponents.Pending.ids(app, "1262580"))
+            assertEquals(c.revision, AutoComponents.Pending.revision(app, c.name))
+            downloaded.add(c.name)
+            installedNow.add(c.name)
+            null
+        }
+
+        AutoComponents.queueGame(app, payback(), asked = true)
+
+        assertTrue(AutoComponents.Pending.ids(app, "1262580").isEmpty())
+    }
+
+    @Test fun launchDropsAStaleAutomaticPickAndKeepsTheUsersOwn() = withFakeWorker {
+        AutoComponents.catalogOf = { _, _ -> catalog3 + ready("dotnet48") + ready("dotnet40") }
+        installedNow.addAll(catalog3.map { it.name } + "dotnet48" + "dotnet40")
+        val game = payback()
+        val reason = WinComponents.AutoReason("STEAM", listOf("old"))
+        WinComponents.setAuto(app, "1262580", mapOf("d3dx9" to reason, "dotnet48" to reason))
+        WinComponents.setUser(app, "1262580", "dotnet40", true)
+        session = true
+        gameUp = true
+
+        assertTrue(AutoComponents.prepareLaunch(app, game))
+
+        assertEquals(setOf("d3dx9", "vcredist2013_dll", "vcredist2019_dll", "dotnet40"), WinComponents.picks(app, "1262580").toSet())
+        assertTrue(downloaded.isEmpty())
+    }
+
+    @Test fun aLaunchWithUnchangedPicksRepairsAStaleGuestCopy() = withFakeWorker {
+        AutoComponents.catalogOf = { _, _ -> catalog3 }
+        installedNow.addAll(catalog3.map { it.name })
+        val game = payback()
+        val guest = File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app).apply { mkdirs() }, "root/.config/droiddeck/wincomponents.json")
+        assertTrue(AutoComponents.prepareLaunch(app, game))
+        val published = guest.readText()
+        guest.writeText("{}")
+
+        assertTrue(AutoComponents.prepareLaunch(app, game))
+
+        assertEquals(published, guest.readText())
+    }
+
+    @Test fun launchDiscoveryPersistsMissingComponentsWhileAWorkerWaitsForTheSession() = withFakeWorker {
+        session = true
+        gameUp = true
+        val appId = 9876543
+
+        assertTrue(AutoComponents.prepareLaunch(app, payback(appId)))
+
+        assertEquals(setOf("d3dx9", "vcredist2013_dll", "vcredist2019_dll"), AutoComponents.Pending.ids(app, appId.toString()).toSet())
+        session = false
+        gameUp = false
+        AutoComponents.drain(app)
+    }
+
+    @Test fun launchDiscoveryUsesFreshCatalogAndIncludesManualDependencies() = withFakeWorker {
+        session = true
+        gameUp = true
+        val appId = 9876544
+        val manual = WinComponents.Component("manual_component", "", "", "ready", listOf("d3dx9"), emptyList(), revision = 3)
+        val catalog = catalog3 + manual
+        val requests = ArrayList<Boolean>()
+        AutoComponents.catalogOf = { _, network -> requests.add(network); catalog }
+        WinComponents.setUser(app, appId.toString(), manual.name, true)
+
+        assertTrue(AutoComponents.prepareLaunch(app, game(null, Library.SOURCE_STEAM, appId, library = "steam")))
+
+        assertTrue(requests.contains(true))
+        assertEquals(setOf("manual_component", "d3dx9"), AutoComponents.Pending.ids(app, appId.toString()).toSet())
+        session = false
+        gameUp = false
+        AutoComponents.drain(app)
+    }
+
+    @Test fun pendingRepairsSurviveTemporaryCatalogFetchFailure() = withFakeWorker {
+        val id = "vcredist2010_dll"
+        AutoComponents.catalogOf = { _, _ -> null }
+
+        AutoComponents.queueRepair(app, id, "4242", revision = 2)
+
+        assertEquals(listOf(id), AutoComponents.Pending.ids(app, "4242"))
+        assertEquals(2, AutoComponents.Pending.revision(app, id))
+    }
+
+    @Test fun launchCanProceedWithoutCatalogOnlyWhenNoRepairIsPending() = withFakeWorker {
+        AutoComponents.catalogOf = { _, _ -> null }
+        val noPending = game(null, Library.SOURCE_STEAM, 9876545, library = "steam")
+        assertTrue(AutoComponents.prepareLaunch(app, noPending))
+
+        AutoComponents.Pending.add(app, "9876546", listOf("vcredist2010_dll"), mapOf("vcredist2010_dll" to 2))
+        val pending = game(null, Library.SOURCE_STEAM, 9876546, library = "steam")
+        assertFalse(AutoComponents.prepareLaunch(app, pending))
+        assertEquals(listOf("vcredist2010_dll"), AutoComponents.Pending.ids(app, "9876546"))
+    }
+
+    @Test fun offlineLaunchPersistsMissingSelectedComponentsWithoutACatalog() = withFakeWorker {
+        AutoComponents.catalogOf = { _, _ -> null }
+        AutoComponents.online = { false }
+        val appId = 9876547
+        val id = "vcredist2010_dll"
+        WinComponents.setUser(app, appId.toString(), id, true)
+
+        assertFalse(AutoComponents.prepareLaunch(app, game(null, Library.SOURCE_STEAM, appId, library = "steam")))
+        assertEquals(listOf(id), AutoComponents.Pending.ids(app, appId.toString()))
+        AutoComponents.catalogOf = { _, _ -> catalog3 + ready(id) }
+        AutoComponents.online = { true }
+        AutoComponents.drain(app)
+    }
+
+    @Test fun pendingRepairsKeepTheirRequiredRevisionUntilTheyFinish() = withFakeWorker {
+        val repair = WinComponents.Component("vcredist2010_dll", "", "", "ready", emptyList(), emptyList(), revision = 2)
+        AutoComponents.catalogOf = { _, _ -> catalog3 + repair }
+        WinComponents.setUser(app, "4242", repair.name, true)
+        session = true
+        gameUp = true
+        AutoComponents.restoreMissing(app)
+        val pending = File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app), "root/.config/droiddeck/wincomponents-pending.json")
+        fun revision() = JSONObject(pending.readText()).getJSONObject("revisions").getInt(repair.name)
+        assertEquals(2, revision())
+        AutoComponents.Pending.add(app, "other", listOf(repair.name), mapOf(repair.name to 1))
+        AutoComponents.Pending.set(app, "4242", listOf(repair.name))
+        assertEquals(2, revision())
+        gameUp = false
+        AutoComponents.drain(app)
+        assertFalse(JSONObject(pending.readText()).getJSONObject("revisions").has(repair.name))
+    }
+
+    @Test fun manualRepairKeepsPendingWhenCatalogIsOlderThanRequestedRevision() = withFakeWorker {
+        val repair = WinComponents.Component("vcredist2010_dll", "", "", "ready", emptyList(), emptyList(), revision = 1)
+        AutoComponents.catalogOf = { _, _ -> catalog3 + repair }
+        installedNow.add(repair.name)
+        AutoComponents.Pending.add(app, "4242", listOf(repair.name), mapOf(repair.name to 2))
+        AutoComponents.queueRepair(app, repair.name, "4242", revision = 1)
+        AutoComponents.drain(app)
+        assertEquals("The component catalog is older than the requested revision", AutoComponents.repairFailures.value[repair.name])
+        assertEquals(listOf(repair.name), AutoComponents.Pending.ids(app, "4242"))
+        val pendingFile = File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app), "root/.config/droiddeck/wincomponents-pending.json")
+        assertEquals(2, JSONObject(pendingFile.readText()).getJSONObject("revisions").getInt(repair.name))
+    }
+
+    @Test fun restoreRequeuesPersistedRevisionEvenWhenOlderComponentIsInstalled() = withFakeWorker {
+        val repair = WinComponents.Component("vcredist2010_dll", "", "", "ready", emptyList(), emptyList(), revision = 1)
+        AutoComponents.catalogOf = { _, _ -> catalog3 + repair }
+        installedNow.add(repair.name)
+        AutoComponents.Pending.add(app, "4242", listOf(repair.name), mapOf(repair.name to 2))
+        assertTrue(WinComponents.selections(app).isEmpty())
+        assertTrue(AutoComponents.restoreMissing(app).isEmpty())
+        assertEquals("The component catalog is older than the requested revision", AutoComponents.repairFailures.value[repair.name])
+        assertEquals(listOf(repair.name), AutoComponents.Pending.ids(app, "4242"))
+        assertEquals(2, AutoComponents.Pending.revision(app, repair.name))
+        WinComponents.setUser(app, "4242", repair.name, false)
+        AutoComponents.queueInSession(app, game(null, Library.SOURCE_STEAM, 4242, library = "steam"))
+        assertTrue(AutoComponents.Pending.ids(app, "4242").isEmpty())
+    }
+
+    @Test fun missingCatalogComponentCannotDropANewerPendingRepair() = withFakeWorker {
+        val id = "vcredist2010_dll"
+        AutoComponents.catalogOf = { _, _ -> catalog3 }
+        session = true
+        gameUp = true
+        AutoComponents.queueRepair(app, id, "4242", revision = 1)
+        AutoComponents.Pending.add(app, "other", listOf(id), mapOf(id to 2))
+        gameUp = false
+        AutoComponents.drain(app)
+        assertEquals(listOf(id), AutoComponents.Pending.ids(app, "4242"))
+        assertEquals(listOf(id), AutoComponents.Pending.ids(app, "other"))
+        assertEquals(2, AutoComponents.Pending.revision(app, id))
+    }
+
+    @Test fun restoredLegacyPendingRepairUsesThePersistedRevision() = withFakeWorker {
+        val id = "vcredist2010_dll"
+        val repair = WinComponents.Component(id, "", "", "ready", emptyList(), emptyList(), revision = 1)
+        AutoComponents.catalogOf = { _, _ -> catalog3 + repair }
+        var attempts = 0
+        AutoComponents.installer = { _, _, _, _ -> attempts++; null }
+        val pendingFile = File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app), "root/.config/droiddeck/wincomponents-pending.json")
+        pendingFile.parentFile?.mkdirs()
+        pendingFile.writeText(JSONObject().put("games", JSONObject().put("4242", org.json.JSONArray(listOf(id)))).toString())
+        session = true
+        gameUp = true
+        AutoComponents.queueInSession(app, game(null, Library.SOURCE_STEAM, 4242, library = "steam"))
+        AutoComponents.Pending.add(app, "other", listOf(id), mapOf(id to 2))
+        gameUp = false
+        AutoComponents.drain(app)
+        assertEquals("The component catalog is older than the requested revision", AutoComponents.repairFailures.value[id])
+        assertEquals(0, attempts)
+        assertEquals(2, AutoComponents.Pending.revision(app, id))
+    }
+
+    @Test fun catalogLoadFailureCannotDropANewerPendingRepair() = withFakeWorker {
+        val id = "vcredist2010_dll"
+        AutoComponents.catalogOf = { _, _ -> null }
+        session = true
+        gameUp = true
+        AutoComponents.queueRepair(app, id, "4242", revision = 1)
+        AutoComponents.Pending.add(app, "other", listOf(id), mapOf(id to 2))
+        gameUp = false
+        AutoComponents.drain(app)
+        assertEquals("Could not load the component catalog", AutoComponents.repairFailures.value[id])
+        assertEquals(listOf(id), AutoComponents.Pending.ids(app, "4242"))
+        assertEquals(listOf(id), AutoComponents.Pending.ids(app, "other"))
+        assertEquals(2, AutoComponents.Pending.revision(app, id))
+    }
+
+    @Test fun manualRepairsRecordTheirRevisionAndExposeFailuresForRetry() = withFakeWorker {
+        val repair = WinComponents.Component("vcredist2010_dll", "", "", "ready", emptyList(), emptyList(), revision = 2)
+        AutoComponents.catalogOf = { _, _ -> catalog3 + repair }
+        var attempts = 0
+        AutoComponents.installer = { _, c, _, _ ->
+            attempts++
+            if (attempts == 1) throw IllegalStateException("network unavailable") else { installedNow.add(c.name); null }
+        }
+        session = true
+        gameUp = true
+        AutoComponents.queueRepair(app, repair.name, "4242", repair.revision)
+        val pending = File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app), "root/.config/droiddeck/wincomponents-pending.json")
+        assertEquals(2, JSONObject(pending.readText()).getJSONObject("revisions").getInt(repair.name))
+        gameUp = false
+        AutoComponents.drain(app)
+        assertEquals("network unavailable", AutoComponents.repairFailures.value[repair.name])
+        assertEquals(1, attempts)
+        assertFalse(JSONObject(pending.readText()).getJSONObject("games").has("4242"))
+        session = false
+        AutoComponents.queueRepair(app, repair.name, "4242", repair.revision)
+        assertEquals(2, attempts)
+        assertEquals(null, AutoComponents.repairFailures.value[repair.name])
+        assertTrue(repair.name in installedNow)
+        assertFalse(JSONObject(pending.readText()).getJSONObject("revisions").has(repair.name))
+    }
+
+    @Test fun anEarlierRepairCannotDropANewerGamesPendingRevision() = withFakeWorker {
+        session = false
+        gameUp = false
+        val first = WinComponents.Component("vcredist2010_dll", "", "", "ready", emptyList(), emptyList(), revision = 2)
+        val newer = WinComponents.Component("vcredist2010_dll", "", "", "ready", emptyList(), emptyList(), revision = 3)
+        AutoComponents.catalogOf = { _, _ -> catalog3 + first }
+        var attempts = 0
+        AutoComponents.installer = { _, c, _, _ ->
+            attempts++
+            if (attempts == 1) {
+                AutoComponents.catalogOf = { _, _ -> catalog3 + newer }
+                session = true
+                gameUp = true
+                AutoComponents.queueRepair(app, c.name, "other", newer.revision)
+            } else installedNow.add(c.name)
+            null
+        }
+        AutoComponents.queueRepair(app, first.name, "first", first.revision)
+        val pending = File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app), "root/.config/droiddeck/wincomponents-pending.json")
+        assertEquals(3, JSONObject(pending.readText()).getJSONObject("revisions").getInt(first.name))
+        assertEquals(listOf(first.name), AutoComponents.Pending.ids(app, "other"))
+        gameUp = false
+        session = false
+        AutoComponents.drain(app)
+        assertEquals(2, attempts)
+        assertFalse(JSONObject(pending.readText()).getJSONObject("revisions").has(first.name))
     }
 
     @Test fun theQueueWaitsWhileASessionRunsAndResumesAfter() = withFakeWorker {
@@ -297,6 +992,21 @@ class WinCompSourcesTest {
         session = false
         AutoComponents.drain(app)
         assertEquals(downloaded.distinct(), downloaded)
+    }
+
+    @Test fun queuedPicsLookupsMergeAppIdsFromLaterSweeps() = withFakeWorker {
+        val lookedUp = ArrayList<List<Int>>()
+        SteamAppInfo.pics = { ids -> lookedUp.add(ids); ids.associateWith { null } }
+        session = true
+        val first = game(null, Library.SOURCE_STEAM, 810001, library = "steam")
+        val second = game(null, Library.SOURCE_STEAM, 810002, library = "steam")
+
+        AutoComponents.sweep(app, listOf(first))
+        AutoComponents.sweep(app, listOf(second))
+        session = false
+        AutoComponents.drain(app)
+
+        assertEquals(listOf(listOf(810001, 810002)), lookedUp)
     }
 
     @Test fun aDownloadWaitsForANetwork() = withFakeWorker {
@@ -396,9 +1106,10 @@ class WinCompSourcesTest {
     }
 
 
-    private fun manifest(dir: File, appId: Int, state: Int, time: Long) =
+    private fun manifest(dir: File, appId: Int, state: Int, time: Long, build: String? = null) =
         File(dir, "appmanifest_$appId.acf").apply {
-            writeText("\"AppState\"\n{\n\t\"appid\"\t\t\"$appId\"\n\t\"name\"\t\t\"Audiosurf\"\n\t\"installdir\"\t\t\"Audiosurf\"\n\t\"StateFlags\"\t\t\"$state\"\n}\n")
+            val buildLine = build?.let { "\t\"buildid\"\t\t\"$it\"\n" }.orEmpty()
+            writeText("\"AppState\"\n{\n\t\"appid\"\t\t\"$appId\"\n\t\"name\"\t\t\"Audiosurf\"\n\t\"installdir\"\t\t\"Audiosurf\"\n\t\"StateFlags\"\t\t\"$state\"\n$buildLine}\n")
             setLastModified(time)
         }
 
@@ -407,14 +1118,47 @@ class WinCompSourcesTest {
         manifest(steamapps, 12900, 1026, 1_000_000L)
         manifest(steamapps, 570, 4, 1_000_000L)
         val watch = SessionInstalls.Watch { listOf(steamapps) }
-        assertTrue(watch.poll().isEmpty())
-        assertTrue(watch.poll().isEmpty())
+        assertTrue(watch.poll().installed.isEmpty())
+        assertTrue(watch.poll().installed.isEmpty())
         manifest(steamapps, 12900, 4, 2_000_000L)
         manifest(steamapps, 440, 4, 2_000_000L)
-        val done = watch.poll()
+        val done = watch.poll().installed
         assertEquals(setOf(12900, 440), done.map { it.appId }.toSet())
         assertEquals(File(steamapps, "common/Audiosurf"), SessionInstalls.gameOf(done.first { it.appId == 12900 }).gameFiles)
-        assertTrue(watch.poll().isEmpty())
+        assertTrue(watch.poll().installed.isEmpty())
+    }
+
+    @Test fun aNewBuildFinishedBetweenPollsIsAnUpdateAndARewriteIsNothing() {
+        val steamapps = tmp.newFolder("steamapps")
+        manifest(steamapps, 4427310, 4, 1_000_000L, build = "100")
+        manifest(steamapps, 570, 4, 1_000_000L)
+        val watch = SessionInstalls.Watch { listOf(steamapps) }
+        watch.poll()
+        manifest(steamapps, 4427310, 4, 2_000_000L, build = "100")
+        manifest(steamapps, 570, 4, 2_000_000L)
+        watch.poll().let { assertTrue(it.installed.isEmpty()); assertTrue(it.updated.isEmpty()) }
+        manifest(steamapps, 4427310, 4, 3_000_000L, build = "200")
+        manifest(steamapps, 570, 4, 3_000_000L, build = "7")
+        watch.poll().let {
+            assertTrue(it.installed.isEmpty())
+            assertEquals(listOf(4427310), it.updated.map { m -> m.appId })
+            assertEquals("200", it.updated.single().buildId)
+        }
+        manifest(steamapps, 4427310, 6, 4_000_000L, build = "300")
+        watch.poll().let { assertTrue(it.installed.isEmpty()); assertTrue(it.updated.isEmpty()) }
+        manifest(steamapps, 4427310, 4, 5_000_000L, build = "300")
+        watch.poll().let { assertEquals(listOf(4427310), it.installed.map { m -> m.appId }); assertTrue(it.updated.isEmpty()) }
+    }
+
+    @Test fun aProtonFinishingInTheSessionIsToldApartFromAGame() {
+        val steamapps = tmp.newFolder("steamapps")
+        File(steamapps, "common/Proton Experimental (ARM64)/files/lib/wine").mkdirs()
+        File(steamapps, "common/Proton Experimental (ARM64)/proton").writeText("#!/bin/sh\n")
+        File(steamapps, "common/Audiosurf").mkdirs()
+        val proton = SessionInstalls.Manifest(4427310, "Proton Experimental (ARM64)", "Proton Experimental (ARM64)", true, steamapps)
+        assertTrue(SessionInstalls.isProton(proton))
+        assertFalse(SessionInstalls.isProton(SessionInstalls.Manifest(12900, "Audiosurf", "Audiosurf", true, steamapps)))
+        assertFalse(SessionInstalls.isProton(SessionInstalls.Manifest(1, "Gone", "Gone", true, steamapps)))
     }
 
     @Test fun anInSessionJobWaitsWhileAGameRunsThenReadiesItsComponents() = withFakeWorker {
@@ -434,5 +1178,56 @@ class WinCompSourcesTest {
         session = false
         AutoComponents.drain(app)
         assertTrue(AutoComponents.queued().isEmpty())
+    }
+
+    @Test fun aLostPartOfAnInstalledBundleIsReinstalledAndTheGameWaitsForIt() = withFakeWorker {
+        val bundle = WinComponents.Component("directmusic", "", "", "ready", listOf("dmband"), emptyList())
+        AutoComponents.catalogOf = { _, _ -> catalog3 + ready("dmband") + bundle }
+        installedNow.addAll(listOf("directmusic", "d3dx9"))
+        WinComponents.setUser(app, "4242", "directmusic", true)
+        WinComponents.setUser(app, "4242", "d3dx9", true)
+        session = true
+        gameUp = true
+        assertEquals(listOf("dmband"), AutoComponents.restoreMissing(app))
+        assertTrue(downloaded.isEmpty())
+        assertEquals("[\"dmband\"]", AutoComponents.Pending.read(app).optJSONArray("4242").toString())
+        gameUp = false
+        AutoComponents.drain(app)
+        assertEquals(listOf("dmband"), downloaded)
+        assertEquals(0, AutoComponents.Pending.read(app).length())
+        assertTrue(AutoComponents.restoreMissing(app).isEmpty())
+    }
+
+    @Test fun aRestoreRunsADownloadQueuedBeforeTheSessionWithoutWaitingForItToEnd() = withFakeWorker {
+        WinComponents.setUser(app, "4243", "vcredist2019_dll", true)
+        session = true
+        AutoComponents.queueGame(app, game(tmp.newFolder("Wait"), Library.ADDED), asked = true)
+        AutoComponents.restoreMissing(app)
+        AutoComponents.restoreMissing(app)
+        assertEquals(listOf("vcredist2019_dll"), downloaded)
+        session = false
+        AutoComponents.drain(app)
+    }
+
+    @Test fun aGameJobThatRunsFirstKeepsARestoredComponentPending() = withFakeWorker {
+        AutoComponents.catalogOf = { _, _ -> catalog3 + ready("dmband") }
+        val seen = ArrayList<List<String>>()
+        AutoComponents.installer = { _, c, _, _ ->
+            if (c.name == "dmband") seen.add(AutoComponents.Pending.ids(app, "1262580"))
+            downloaded.add(c.name); installedNow.add(c.name); null
+        }
+        val game = payback()
+        WinComponents.setUser(app, "1262580", "dmband", true)
+        session = true
+        gameUp = true
+        AutoComponents.queueInSession(app, game)
+        AutoComponents.restoreMissing(app)
+        gameUp = false
+        AutoComponents.drain(app)
+        assertEquals(1, seen.size)
+        assertTrue("dmband" in seen.single())
+        assertEquals(0, AutoComponents.Pending.read(app).length())
+        session = false
+        AutoComponents.drain(app)
     }
 }

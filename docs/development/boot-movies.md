@@ -4,7 +4,9 @@ Settings → Boot movie has four tabs.
 
 - **Installed**: "Browse" lists every movie Steam can play: DroidDeck's two, plus every `.webm` in Steam's
   `config/uioverrides/movies` folder (imported, installed from SteamDeckRepo, or put there by Steam). The list is re-read
-  every two seconds, so a movie picked or removed inside Steam shows up, and a movie picked inside Steam becomes the choice.
+  every two seconds, so a movie picked or removed inside Steam shows up, and a movie picked inside Steam becomes the choice. The Shuffle switch is Steam's own `Shuffle` setting (`startup_movie_shuffle` in
+  Steam's client settings, `Shuffle` next to `MovieID` and `LocalPath`): it is written at the next session start, a change made in Steam is
+  taken over, and with it off the selected movie plays as before.
 - **Import**: the same importer as before (copy, remux or on-device transcode to VP8/Opus). The result is written into
   Steam's movies folder, so Steam lists it as well.
 - **SteamDeckRepo**: browses `https://steamdeckrepo.com/api/posts` (`sort`, `device`, `search`, `page`; 12 posts a page).
@@ -33,6 +35,6 @@ plays without sound rather than louder, and plays nothing if that fails too. Cov
 Selecting a movie here sets `bootMovieApplyNext`, so the next session stages the movie as `bigpicture_startup.webm` and
 points both sections at it, over a movie Steam had picked; otherwise a movie picked in Steam is left alone and taken over as
 the choice here without being staged over Steam's own setting. Settings > Boot movie > Installed has a report button that
-writes what Steam and DroidDeck know to `Download/DroidDeck/boot-movie-report.txt`; it only shows while Debugging tools is on.
+writes what Steam and DroidDeck know to `Download/DroidDeck/boot-movie-report.txt`; it only shows while droiddeckctl is on.
 A movie larger than 1920x1080 (4K and the like) is never copied or remuxed as it is: import and staging always convert it
 (the converter scales to at most 1280x720), because such movies have made Steam crash while it starts.

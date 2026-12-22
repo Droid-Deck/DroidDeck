@@ -7,10 +7,25 @@ class SortCatalogItemsTest {
     private fun item(id: String, title: String, size: Long = 0, releaseDate: String = "") =
         CatalogItem(Store.GOG, id, title, imageUrl = null, sizeBytes = size, releaseDate = releaseDate, owned = true)
 
+    private fun sortCatalogItems(
+        items: List<CatalogItem>, sort: String,
+        lastPlayed: (CatalogItem) -> Long = { 0L }, installedAt: (CatalogItem) -> Long = { 0L },
+    ) = sortGames(items, sort, { it.title }, { it.releaseDate }, lastPlayed, installedAt, { it.sizeBytes })
+
+    private fun retainCatalogOrder(items: List<CatalogItem>, previous: List<CatalogItem>) = retainOrder(items, previous) { it.key }
+
     @Test fun titleOrderIsCaseInsensitiveAndDescendingIsItsMirror() {
         val items = listOf(item("1", "Zelda"), item("2", "alpha"), item("3", "Beta"))
         assertEquals(listOf("alpha", "Beta", "Zelda"), sortCatalogItems(items, "titleAsc").map { it.title })
         assertEquals(listOf("Zelda", "Beta", "alpha"), sortCatalogItems(items, "titleDesc").map { it.title })
+    }
+
+    @Test fun anEntryTimeFallsBackWhenTheFirstSourceHasNone() {
+        assertEquals(30L, entryTime(30L, 20L))
+        assertEquals(20L, entryTime(0L, 20L))
+        assertEquals(20L, entryTime(null, 20L))
+        assertEquals(0L, entryTime(0L, null))
+        assertEquals(0L, entryTime(null, 0L))
     }
 
     @Test fun playedAndInstalledComeFirstWithTitlesBreakingTies() {
@@ -30,6 +45,20 @@ class SortCatalogItemsTest {
     @Test fun releaseDatesSortNewestFirstAndUnparsableOnesLast() {
         val items = listOf(item("1", "Zelda", releaseDate = "1986-02-21"), item("2", "alpha", releaseDate = "2023-05-12"), item("3", "Beta", releaseDate = "TBA"))
         assertEquals(listOf("alpha", "Zelda", "Beta"), sortCatalogItems(items, "releaseDateDesc").map { it.title })
+    }
+
+    @Test fun ratingSortsPutTheBestFirstAndUnratedGamesLast() {
+        val items = listOf(item("1", "Zelda"), item("2", "alpha"), item("3", "Beta"), item("4", "Gamma"))
+        val metacritic = mapOf("gog:2" to 71, "gog:3" to 94)
+        assertEquals(
+            listOf("Beta", "alpha", "Gamma", "Zelda"),
+            sortGames(items, "metacriticDesc", { it.title }, { "" }, metacritic = { metacritic[it.key] ?: 0 }).map { it.title },
+        )
+        val reviews = mapOf("gog:1" to LibraryScores.steamRating(100, 8), "gog:4" to LibraryScores.steamRating(95, 40_000))
+        assertEquals(
+            listOf("Gamma", "Zelda", "alpha", "Beta"),
+            sortGames(items, "steamRatingDesc", { it.title }, { "" }, steamRating = { reviews[it.key] ?: -1.0 }).map { it.title },
+        )
     }
 
     @Test fun unknownSortKeepsTheCatalogsOwnOrder() {

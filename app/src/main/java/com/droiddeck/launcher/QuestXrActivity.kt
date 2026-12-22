@@ -4,25 +4,32 @@ import android.app.NativeActivity
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
+import android.view.Surface
 import android.widget.Toast
 import com.droiddeck.launcher.gpu.SteamVr
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
+import com.droiddeck.launcher.session.xr.XrLayerSource
+import com.droiddeck.launcher.session.xr.XrPanels
 import com.droiddeck.launcher.wayland.CompositorHost
 import com.droiddeck.launcher.wayland.WaylandCompositor
 
-class QuestXrActivity : NativeActivity() {
+class QuestXrActivity : NativeActivity(), XrLayerSource {
     private var steamVrStarted = false
     @Volatile private var closing = false
     @Volatile private var steamVrStatus = SteamVr.Status.UNAVAILABLE
     private var sessionId: String? = null
     override fun onCreate(savedInstanceState: Bundle?) {
+        // NativeActivity opens the library itself, but the layer host's JNI methods resolve only
+        // through a System.loadLibrary.
+        System.loadLibrary("droiddeckxr")
         sessionId = SessionState.sessionId
         SessionService.setXrActivityVisible(this, true)
         super.onCreate(savedInstanceState)
     }
 
     fun onXrActive(active: Boolean) {
+        XrPanels.setDrawing(active)
         if (active) {
             check(CompositorHost.isStarted) { "DroidDeck compositor is not running" }
             SessionService.resume(this)
@@ -52,18 +59,17 @@ class QuestXrActivity : NativeActivity() {
                         if (!closing) leaveXr("SteamVR start failed", sessionAlive())
                         return@Thread
                     }
-                    val startupDeadline = SystemClock.elapsedRealtime() + 30_000
-                    var lastRunning: Long? = null
+                    val watch = QuestSteamVrWatch(SystemClock.elapsedRealtime())
                     while (!closing) {
                         if (!sessionAlive()) {
                             leaveXr("Steam session ended", false)
                             break
                         }
-                        steamVrStatus = SteamVr.status(this)
-                        val now = SystemClock.elapsedRealtime()
-                        if (steamVrStatus == SteamVr.Status.RUNNING) lastRunning = now
-                        val deadline = lastRunning?.plus(5_000) ?: startupDeadline
-                        if (steamVrStatus != SteamVr.Status.RUNNING && now >= deadline) {
+                        val pausedBefore = guestPaused()
+                        val status = SteamVr.status(this)
+                        val paused = pausedBefore || guestPaused()
+                        if (!paused) steamVrStatus = status
+                        if (watch.stopped(SystemClock.elapsedRealtime(), status, paused)) {
                             leaveXr("SteamVR stopped or did not finish starting", true)
                             break
                         }
@@ -71,7 +77,6 @@ class QuestXrActivity : NativeActivity() {
                     }
                 } finally {
                     synchronized(steamVrLock) {
-                        // A retiring activity must not stop a replacement's SteamVR session.
                         if (steamVrOwner === this) {
                             if (sessionAlive()) SteamVr.run(this, "stop")
                             steamVrOwner = null
@@ -81,6 +86,8 @@ class QuestXrActivity : NativeActivity() {
             }, "quest-steamvr-start").start()
         }
     }
+
+    private fun guestPaused() = SessionState.suspending || SessionState.suspended || SessionState.resuming
 
     private fun sessionAlive() = SessionState.running && !SessionState.stopRequested &&
         sessionId != null && SessionState.sessionId == sessionId
@@ -100,8 +107,30 @@ class QuestXrActivity : NativeActivity() {
 
     fun onXrStatus(): Int = steamVrStatus.ordinal
 
+    fun onXrHostBuffers(state: java.nio.ByteBuffer, control: java.nio.ByteBuffer) {
+        runOnUiThread { if (!closing) XrPanels.attach(this, state, control) }
+    }
+
+    fun onXrHostFrame() = XrPanels.frame()
+
+    override val context: android.content.Context get() = this
+    override fun createLayer(width: Int, height: Int) = nativeCreateLayer(width, height)
+    override fun layerSurface(id: Int) = nativeLayerSurface(id)
+    override fun destroyLayer(id: Int) = nativeDestroyLayer(id)
+    override fun setOrbImage(image: android.graphics.Bitmap) = nativeSetOrbImage(image)
+    override fun leave() {
+        closing = true
+        finish()
+    }
+
+    private external fun nativeCreateLayer(width: Int, height: Int): Int
+    private external fun nativeLayerSurface(id: Int): Surface?
+    private external fun nativeDestroyLayer(id: Int)
+    private external fun nativeSetOrbImage(image: android.graphics.Bitmap)
+
     override fun onDestroy() {
         closing = true
+        XrPanels.detach()
         SessionService.setXrActivityVisible(this, false)
         super.onDestroy()
     }

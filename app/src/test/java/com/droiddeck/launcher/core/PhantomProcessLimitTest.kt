@@ -42,10 +42,11 @@ class PhantomProcessLimitTest {
         assertTrue(PhantomProcessLimit.verified("2147483647\n", enabled = false, sdk = 31))
         assertFalse(PhantomProcessLimit.verified("null", enabled = false, sdk = 31))
         assertEquals(PhantomProcessStatus.DISABLED, PhantomProcessLimit.android12Status(true, null, null))
+        assertEquals(PhantomProcessStatus.ENABLED, PhantomProcessLimit.android12Status(true, "true", null))
         assertEquals(PhantomProcessStatus.DISABLED, PhantomProcessLimit.android12Status(false, "false", null))
         assertEquals(PhantomProcessStatus.DISABLED, PhantomProcessLimit.android12Status(false, null, "0"))
         assertEquals(PhantomProcessStatus.UNREADABLE, PhantomProcessLimit.android12Status(false, null, null))
-        assertEquals(PhantomProcessStatus.UNREADABLE, PhantomProcessLimit.android12Status(false, "true", null))
+        assertEquals(PhantomProcessStatus.ENABLED, PhantomProcessLimit.android12Status(false, "true", null))
     }
 
     @Test
@@ -59,8 +60,32 @@ class PhantomProcessLimitTest {
     }
 
     @Test
+    fun android12LKeepsTheFlagAndNotTheCountLimit() {
+        assertFalse(PhantomProcessLimit.usesDeviceConfig(32))
+        assertEquals(
+            listOf("settings put global settings_enable_monitor_phantom_procs false"),
+            PhantomProcessLimit.shellCommands(enabled = false, sdk = 32),
+        )
+    }
+
+    @Test
+    fun android12KeepsTheCountLimitBecauseItHasNoFlag() {
+        assertTrue(PhantomProcessLimit.usesDeviceConfig(31))
+        assertTrue(
+            PhantomProcessLimit.shellCommands(enabled = false, sdk = 31)
+                .any { it.startsWith("device_config put activity_manager max_phantom_processes") }
+        )
+    }
+
+    @Test
     fun developerToggleStartsAtAndroid14() {
         assertFalse(PhantomProcessLimit.hasDeveloperToggle(33))
         assertTrue(PhantomProcessLimit.hasDeveloperToggle(34))
+    }
+
+    @Test
+    fun theLimitOnDoesNotBlockSteamWhenTheSessionStaysOutOfItsCount() {
+        assertFalse(PhantomProcessLimit.blocksSteam(PhantomProcessStatus.UNCOUNTED))
+        assertTrue(PhantomProcessLimit.blocksSteam(PhantomProcessStatus.ENABLED))
     }
 }
