@@ -1,23 +1,22 @@
 #define _GNU_SOURCE
-#include <dirent.h>
 #include <dlfcn.h>
 #include <elf.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
-#include <sched.h>
 #include <signal.h>
 #include <spawn.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/resource.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
-#include <sys/wait.h>
 #include <sys/xattr.h>
+#include <time.h>
 #include <unistd.h>
 
 #ifndef BINFMT_HANDLER
@@ -58,7 +57,6 @@ __attribute__((visibility("hidden"))) int dd_program_lookup(const char *file, ch
 #if defined(__aarch64__) || defined(BINFMT_TEST)
 
 typedef int (*exec_fn)(const char *, char *const[], char *const[]);
-int close_range(unsigned int first, unsigned int last, int flags);  // ntsync.c; in glibc's headers only since 2.34
 
 static int flag(const char *name) {
   const char *value = getenv(name);
@@ -86,11 +84,16 @@ static int appimage(int fd, const unsigned char *head, ssize_t n) {
   return pread(fd, magic, sizeof magic, at) == (ssize_t)sizeof magic && (!memcmp(magic, "hsqs", 4) || !memcmp(magic, "DWARFS", 6));
 }
 
-// access(X_OK) as it is now: this library's own access() may answer from before (pathcache.c)
+// Whether the caller may execute `path` now: this library's own access() may answer from before (pathcache.c), and
+// access() judges the real user, where the kernel starts a program for the effective one
 static int access_now(const char *path) {
-  static int (*real)(const char *, int);
-  if (!real) real = (int (*)(const char *, int))dlsym(RTLD_NEXT, "access");
-  return real(path, X_OK);
+  static int (*real)(const char *, int), (*real_at)(int, const char *, int, int);
+  if (getuid() == geteuid() && getgid() == getegid()) {
+    if (!real) real = (int (*)(const char *, int))dlsym(RTLD_NEXT, "access");
+    return real(path, X_OK);
+  }
+  if (!real_at) real_at = (int (*)(int, const char *, int, int))dlsym(RTLD_NEXT, "faccessat");
+  return real_at(AT_FDCWD, path, X_OK, AT_EACCESS);
 }
 
 struct acl_entry {
@@ -135,16 +138,18 @@ static int may_execute(int fd, const struct stat *st) {
   if (geteuid() == 0) return (st->st_mode & 0111) != 0;
   if (st->st_uid == geteuid()) return (st->st_mode & S_IXUSR) != 0;
   int allowed = 0;
-  gid_t *groups = malloc(NGROUPS_MAX * sizeof *groups);
-  char *acl = malloc(XATTR_SIZE_MAX);
-  int n = groups && acl ? getgroups(NGROUPS_MAX, groups) : -1;
+  // not malloc(): execve() may be called where another thread holds its lock for good
+  size_t room = NGROUPS_MAX * sizeof(gid_t) + XATTR_SIZE_MAX;
+  gid_t *groups = mmap(NULL, room, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (groups == MAP_FAILED) return 0;
+  char *acl = (char *)(groups + NGROUPS_MAX);
+  int n = getgroups(NGROUPS_MAX, groups);
   if (n >= 0) {
     ssize_t size = fgetxattr(fd, "system.posix_acl_access", acl, XATTR_SIZE_MAX);
     if (size >= 4) allowed = list_allows(st, (const struct acl_entry *)(acl + 4), (int)((size - 4) / (ssize_t)sizeof(struct acl_entry)), groups, n);
     else if (size < 0 && (errno == ENODATA || errno == EOPNOTSUPP)) allowed = (st->st_mode & (has_group(st->st_gid, groups, n) ? S_IXGRP : S_IXOTH)) != 0;
   }
-  free(groups);
-  free(acl);
+  munmap(groups, room);
   return allowed;
 }
 
@@ -157,17 +162,59 @@ static int being_written(int fd) {
   return 0;
 }
 
-// An AppImage at `path`, open; -1 when there is none. executable: only one the caller may execute.
-static int open_appimage(const char *path, int executable) {
-  if (!path || !routing_appimages() || !strcmp(path, APPIMAGE_HANDLER)) return -1;
+// Closing any descriptor of a file drops the locks (F_SETLK) this process holds on it, so one of a locked file stays open
+// and is used again. A slot is never given up: another thread may be reading through it. pid: a vfork() child writes here too.
+static struct { int fd; pid_t pid; } kept[4096];
+static unsigned keeps;
+
+static int open_file(int at, const char *path) {
+  struct stat st, had;
+  unsigned n = __atomic_load_n(&keeps, __ATOMIC_ACQUIRE), slots = sizeof kept / sizeof *kept;
+  if (n && fstatat(at, path, &st, 0) == 0) {
+    for (unsigned i = 0; i < n && i < slots; i++) {
+      if (__atomic_load_n(&kept[i].pid, __ATOMIC_ACQUIRE) != getpid()) continue;
+      int fd = kept[i].fd, flags = fcntl(fd, F_GETFL);
+      // O_NONBLOCK on a regular file: still this library's, not one the program opened after closing everything
+      if (flags >= 0 && (flags & O_NONBLOCK) && fstat(fd, &had) == 0 && st.st_dev == had.st_dev && st.st_ino == had.st_ino) return fd;
+    }
+  }
   // nonblocking: a FIFO would wait for a writer before fstat could turn it away
-  int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+  return openat(at, path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+}
+
+static int is_kept(int fd) {
+  unsigned n = __atomic_load_n(&keeps, __ATOMIC_ACQUIRE), slots = sizeof kept / sizeof *kept;
+  for (unsigned i = 0; i < n && i < slots; i++)
+    if (__atomic_load_n(&kept[i].pid, __ATOMIC_ACQUIRE) == getpid() && kept[i].fd == fd) return 1;
+  return 0;
+}
+
+// starting: the program is replaced next, and keeps its locks as long as the descriptor
+static void close_file(int fd, int starting) {
+  struct flock lock = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
+  if (!is_kept(fd)) {
+    if (fcntl(fd, F_OFD_GETLK, &lock) != 0 || lock.l_type == F_UNLCK) {
+      close(fd);
+      return;
+    }
+    unsigned slot = __atomic_fetch_add(&keeps, 1, __ATOMIC_ACQ_REL);
+    if (slot < sizeof kept / sizeof *kept) {
+      kept[slot].fd = fd;
+      __atomic_store_n(&kept[slot].pid, getpid(), __ATOMIC_RELEASE);
+    }
+  }
+  if (starting) fcntl(fd, F_SETFD, 0);
+}
+
+// An AppImage at `path` from the folder `at`, open; -1 when there is none. executable: only one the caller may execute.
+static int open_appimage(int at, const char *path, int executable, int starting) {
+  int fd = open_file(at, path);
   if (fd < 0) return -1;
   struct stat st;
   unsigned char head[sizeof(Elf64_Ehdr)];
-  ssize_t n = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (!executable || may_execute(fd, &st)) ? read(fd, head, sizeof head) : -1;
-  if (n >= (ssize_t)sizeof head && !memcmp(head, ELFMAG, SELFMAG) && appimage(fd, head, n)) return fd;
-  close(fd);
+  ssize_t n = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) ? pread(fd, head, sizeof head, 0) : -1;
+  if (n >= (ssize_t)sizeof head && !memcmp(head, ELFMAG, SELFMAG) && appimage(fd, head, n) && (!executable || may_execute(fd, &st))) return fd;
+  close_file(fd, starting);
   return -1;
 }
 
@@ -188,32 +235,36 @@ static int is_incomplete(int fd) {
   return super.bytes_used > (uint64_t)st.st_size - at;
 }
 
-static int is_appimage(const char *path) {
-  int fd = open_appimage(path, 0);
-  if (fd >= 0) close(fd);
-  return fd >= 0;
-}
-
 // Tells the app (SessionService's launch directory watch) that an AppImage may not run, by a link that leads to its path;
 // the caller keeps its process and gets its error.
-static void report_denied(const char *path) {
-  int saved = errno;
+static void report_denied(int at, const char *path) {
+  int saved = errno, fd = open_appimage(at, path, 0, 0);
   const char *dir = getenv("DD_LAUNCH_DIR");
   static int seq;
-  char notice[PATH_MAX], tmp[PATH_MAX];
-  if (dir && dir[0] == '/' &&
-      snprintf(notice, sizeof notice, "%s/appimage-denied-%d-%d.notice", dir, (int)getpid(), __atomic_add_fetch(&seq, 1, __ATOMIC_RELAXED)) < (int)sizeof notice &&
-      snprintf(tmp, sizeof tmp, "%s.tmp", notice) < (int)sizeof tmp) {
-    unlink(tmp);
-    if (symlink(path, tmp) == 0 && rename(tmp, notice) != 0) unlink(tmp);
+  struct timespec now;
+  char notice[PATH_MAX], tmp[PATH_MAX + 4], named[PATH_MAX];
+  if (fd >= 0 && dir && dir[0] == '/' && clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
+    if (!strncmp(path, "/proc/", 6) || !strncmp(path, "/dev/", 5)) {
+      char link[32];
+      snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+      ssize_t n = readlink(link, named, sizeof named - 1);
+      if (n > 0) named[n] = 0, path = named;
+    }
+    // a process has the same number after an exec, which starts seq anew
+    if (snprintf(notice, sizeof notice, "%s/appimage-denied-%d-%lld%09ld-%d.notice", dir, (int)getpid(), (long long)now.tv_sec, now.tv_nsec,
+                 __atomic_add_fetch(&seq, 1, __ATOMIC_RELAXED)) < (int)sizeof notice) {
+      snprintf(tmp, sizeof tmp, "%s.tmp", notice);
+      if (symlink(path, tmp) == 0 && rename(tmp, notice) != 0) unlink(tmp);
+    }
   }
+  if (fd >= 0) close_file(fd, 0);
   errno = saved;
 }
 
-static int foreign(const char *path, int error) {
+static int foreign(int at, const char *path, int error) {
   if (!path || !strcmp(path, BINFMT_HANDLER)) return 0;
   // nonblocking: a FIFO would wait for a writer before fstat could turn it away
-  int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+  int fd = openat(at, path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
   if (fd < 0) return 0;
   struct stat st;
   unsigned char head[sizeof(Elf64_Ehdr)];
@@ -233,8 +284,8 @@ static int foreign(const char *path, int error) {
   return allowed ? kind : 0;
 }
 
-static int wanted(const char *path, int error) {
-  return (error == ENOEXEC || error == ENOENT || error == EACCES) && handing_off() && foreign(path, error);
+static int wanted(int at, const char *path, int error) {
+  return (error == ENOEXEC || error == ENOENT || error == EACCES) && handing_off() && foreign(at, path, error);
 }
 
 static int count(char *const argv[]) {
@@ -249,72 +300,148 @@ static exec_fn real_execve(void) {
   return real;
 }
 
-// Both return only when the handler could not be started
-
-static void open_foreign(const char *path, char *const argv[], char *const envp[]) {
-  int n = count(argv);
-  char *args[n + 4];
+static void foreign_args(char **args, const char *path, char *const argv[], int n) {
   args[0] = "droiddeck-open";
   args[1] = "--exec";
   args[2] = (char *)path;
   int i = 3;
   for (int k = 1; k < n; k++) args[i++] = argv[k];
   args[i] = NULL;
+}
+
+// Returns only when the handler could not be started
+static void open_foreign(const char *path, char *const argv[], char *const envp[]) {
+  int n = count(argv);
+  char *args[n + 4];
+  foreign_args(args, path, argv, n);
   real_execve()(BINFMT_HANDLER, args, envp);
 }
 
-// The handler is given the file that was checked, open: `path` may lead to another by then, or be closed by the start
-static void start_appimage(int image, const char *path, char *const argv[], char *const envp[]) {
-  int held = fcntl(image, F_DUPFD, 10);  // above those a shell script uses by number
-  if (held < 0) return;
-  int n = count(argv), vars = count(envp);
-  char *args[n + 3], *env[vars + 2], number[32];
+static int spawn_foreign(pid_t *pid, const char *path, const posix_spawn_file_actions_t *fa, const posix_spawnattr_t *attr,
+                         char *const argv[], char *const envp[], spawn_fn real) {
+  int n = count(argv);
+  char *args[n + 4];
+  foreign_args(args, path, argv, n);
+  return real(pid, BINFMT_HANDLER, fa, attr, args, envp);
+}
+
+struct spawn {
+  pid_t *pid;
+  const posix_spawn_file_actions_t *fa;
+  const posix_spawnattr_t *attr;
+  spawn_fn real;
+};
+
+static int ignored(int sig, const struct spawn *spawn) {
+  struct sigaction now;
+  short flags = 0;
+  sigset_t defaults;
+  if (sigaction(sig, NULL, &now) != 0 || now.sa_handler != SIG_IGN) return 0;
+  return !spawn || !spawn->attr || posix_spawnattr_getflags(spawn->attr, &flags) != 0 || !(flags & POSIX_SPAWN_SETSIGDEF) ||
+         posix_spawnattr_getsigdefault(spawn->attr, &defaults) != 0 || !sigismember(&defaults, sig);
+}
+
+// Starts the AppImage launcher for `path`. checked: the file this library looked at, which the launcher compares with the
+// one it opens. Without it the launcher starts `path` itself, along `search` when it is a bare name, as only the new
+// process sees what that leads to. Returns an errno.
+static int start_launcher(const char *path, const struct stat *checked, const char *search, char *const argv[], char *const envp[],
+                          const struct spawn *spawn) {
+  int n = count(argv), vars = count(envp), i = 2;
+  const char *name = n ? argv[0] : path;
+  char *args[n + 3], *env[vars + 4];
+  char own_name[strlen(name) + 32], look[(checked ? 128 : strlen(search)) + 32], signals[48];
   args[0] = "droiddeck-appimage-exec";
   args[1] = (char *)path;
-  int i = 2;
   for (int k = 1; k < n; k++) args[i++] = argv[k];
   args[i] = NULL;
-  snprintf(number, sizeof number, "DD_APPIMAGE_FD=%d", held);
   i = 0;
   for (int k = 0; k < vars; k++)
-    if (strncmp(envp[k], "DD_APPIMAGE_FD=", 15)) env[i++] = envp[k];
-  env[i++] = number;
+    if (strncmp(envp[k], "DD_APPIMAGE_ARGV0=", 18) && strncmp(envp[k], "DD_APPIMAGE_CHECKED=", 20) && strncmp(envp[k], "DD_APPIMAGE_SEARCH=", 19) &&
+        strncmp(envp[k], "DD_APPIMAGE_IGNORED=", 20)) env[i++] = envp[k];
+  snprintf(own_name, sizeof own_name, "DD_APPIMAGE_ARGV0=%s", name);
+  if (checked)
+    snprintf(look, sizeof look, "DD_APPIMAGE_CHECKED=%llx:%llx:%lld:%lld:%lld", (unsigned long long)checked->st_dev, (unsigned long long)checked->st_ino,
+             (long long)checked->st_size, checked->st_mtim.tv_sec * 1000000000LL + checked->st_mtim.tv_nsec,
+             checked->st_ctim.tv_sec * 1000000000LL + checked->st_ctim.tv_nsec);
+  else
+    snprintf(look, sizeof look, "DD_APPIMAGE_SEARCH=%s", search);
+  snprintf(signals, sizeof signals, "DD_APPIMAGE_IGNORED=%s%s", ignored(SIGPIPE, spawn) ? "SIGPIPE " : "", ignored(SIGXFSZ, spawn) ? "SIGXFSZ" : "");
+  env[i++] = own_name;
+  env[i++] = look;
+  env[i++] = signals;
   env[i] = NULL;
+  if (spawn) return spawn->real(spawn->pid, APPIMAGE_HANDLER, spawn->fa, spawn->attr, args, env);
   real_execve()(APPIMAGE_HANDLER, args, env);
-  close(held);
+  return errno;
+}
+
+// The descriptor of this process that `path` names or leads through; -1 when there is none
+static int descriptor_in(const char *path) {
+  char own[32];
+  snprintf(own, sizeof own, "/proc/%d/fd/", (int)getpid());
+  const char *folders[] = {"/proc/self/fd/", "/proc/thread-self/fd/", "/dev/fd/", own};
+  for (int i = 0; i < 4; i++) {
+    size_t n = strlen(folders[i]);
+    char *end;
+    if (strncmp(path, folders[i], n) || path[n] < '0' || path[n] > '9') continue;
+    long fd = strtol(path + n, &end, 10);
+    return (*end && *end != '/') || fd > INT_MAX ? -1 : (int)fd;
+  }
+  return -1;
+}
+
+static int quietly(void) {
+  int cancel;
+  pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cancel);  // the looks at a file are no reason for execve() to be a cancellation point
+  return cancel;
+}
+
+// Starts the AppImage at `path`. Returns 0 when there is none, or an errno.
+static int exec_appimage(const char *path, char *const argv[], char *const envp[]) {
+  int image = routing_appimages() && path ? open_appimage(AT_FDCWD, path, 1, 1) : -1;
+  if (image < 0) return 0;
+  struct stat st;
+  int error = fstat(image, &st) != 0 ? errno : being_written(image) || is_incomplete(image) ? ETXTBSY : 0;
+  close_file(image, !error);
+  if (error) return error;
+  int named = descriptor_in(path), flags = named >= 0 ? fcntl(named, F_GETFD) : -1;
+  if (flags >= 0) fcntl(named, F_SETFD, flags & ~FD_CLOEXEC);
+  error = start_launcher(path, &st, NULL, argv, envp, NULL);
+  if (flags >= 0) fcntl(named, F_SETFD, flags);
+  return error;
 }
 
 // -1 with errno when the program at `path` may not start, 0 when it is to start as it is
 __attribute__((visibility("hidden"))) int dd_binfmt_before(const char *path, char *const argv[], char *const envp[]) {
-  int image = open_appimage(path, 1);
-  if (image >= 0) {
-    int busy = being_written(image) || is_incomplete(image);
-    if (!busy) start_appimage(image, path, argv, envp);
-    close(image);
-    if (busy) errno = ETXTBSY;
-    return busy ? -1 : 0;
-  }
-  if (handing_off() && foreign(path, ENOEXEC)) open_foreign(path, argv, envp);
-  return 0;
+  int cancel = quietly(), error = exec_appimage(path, argv, envp);
+  if (!error && handing_off() && foreign(AT_FDCWD, path, ENOEXEC)) open_foreign(path, argv, envp);
+  pthread_setcancelstate(cancel, NULL);
+  if (error) errno = error;
+  return error ? -1 : 0;
 }
 
 __attribute__((visibility("hidden"))) int dd_binfmt_retry(const char *path, char *const argv[], char *const envp[], int error) {
-  if (wanted(path, error)) open_foreign(path, argv, envp);
-  else if (error == EACCES && is_appimage(path)) report_denied(path);
+  int cancel = quietly();
+  if (wanted(AT_FDCWD, path, error)) open_foreign(path, argv, envp);
+  else if (error == EACCES && routing_appimages()) report_denied(AT_FDCWD, path);
+  pthread_setcancelstate(cancel, NULL);
   errno = error;
   return -1;
 }
 
+static const char *search_path(void) {
+  const char *paths = getenv("PATH");
+  return paths ? paths : "/bin:/usr/bin";
+}
+
 // Calls `each` on the candidates for `file` along PATH, in order, until it returns nonzero; that value, or 0
 static int along_path(const char *file, int (*each)(const char *candidate, void *data), void *data) {
-  const char *paths = getenv("PATH");
-  if (!paths) paths = "/bin:/usr/bin";
-  char candidate[PATH_MAX];
-  for (const char *p = paths;; ) {
+  char candidate[PATH_MAX + NAME_MAX + 2];  // as execvp: a name too long for the kernel ends the search with its error
+  for (const char *p = search_path();; ) {
     const char *end = strchrnul(p, ':');
-    int n = end > p ? snprintf(candidate, sizeof candidate, "%.*s/%s", (int)(end - p), p, file)
-                    : snprintf(candidate, sizeof candidate, "%s", file);
-    if (n > 0 && n < (int)sizeof candidate) {
+    if (end - p < PATH_MAX) {
+      if (end > p) snprintf(candidate, sizeof candidate, "%.*s/%s", (int)(end - p), p, file);
+      else snprintf(candidate, sizeof candidate, "%s", file);
       int r = each(candidate, data);
       if (r) return r;
     }
@@ -323,15 +450,18 @@ static int along_path(const char *file, int (*each)(const char *candidate, void 
   }
 }
 
+static int goes_on(int error) {
+  return error == EACCES || error == ENOENT || error == ESTALE || error == ENOTDIR || error == ENODEV || error == ETIMEDOUT;
+}
+
 struct search {
   char *const *argv, *const *envp;
-  int shell;     // a file that is no program is given to the shell, as execvp does and posix_spawnp does not
   int error;     // of the last candidate
   int refused;   // one was, for its permission
   char *denied;  // PATH_MAX: the first AppImage that was
 };
 
-// Starts a candidate as execvp and posix_spawnp do: returns 0 when the search goes on after its error
+// Starts a candidate as execvp does: returns 0 when the search goes on after its error
 static int try_candidate(const char *candidate, void *data) {
   struct search *search = data;
   if (dd_binfmt_before(candidate, search->argv, search->envp)) {
@@ -339,7 +469,7 @@ static int try_candidate(const char *candidate, void *data) {
     return 1;
   }
   real_execve()(candidate, search->argv, search->envp);
-  if (errno == ENOEXEC && search->shell) {
+  if (errno == ENOEXEC) {
     int n = count(search->argv);
     char *args[n + 3];
     args[0] = "/bin/sh";
@@ -350,23 +480,25 @@ static int try_candidate(const char *candidate, void *data) {
     real_execve()(args[0], args, search->envp);
   }
   search->error = errno;
-  switch (search->error) {
-    case EACCES:
-      search->refused = 1;
-      if (!*search->denied && is_appimage(candidate)) snprintf(search->denied, PATH_MAX, "%s", candidate);
-      return 0;
-    case ENOENT: case ESTALE: case ENOTDIR: case ENODEV: case ETIMEDOUT: return 0;
-    default: return 1;
+  if (search->error == EACCES) {
+    int cancel = quietly(), image = *search->denied ? -1 : open_appimage(AT_FDCWD, candidate, 0, 0);
+    if (image >= 0) {
+      snprintf(search->denied, PATH_MAX, "%s", candidate);
+      close_file(image, 0);
+    }
+    pthread_setcancelstate(cancel, NULL);
+    search->refused = 1;
   }
+  return !goes_on(search->error);
 }
 
 // execvp's search with every candidate really tried, so that an AppImage is routed when it is its turn
-static int start_along_path(const char *file, char *const argv[], char *const envp[], int shell) {
+static int start_along_path(const char *file, char *const argv[], char *const envp[]) {
   char denied[PATH_MAX] = "";
-  struct search search = {argv, envp, shell, ENOENT, 0, denied};
+  struct search search = {argv, envp, ENOENT, 0, denied};
   if (!along_path(file, try_candidate, &search) && search.refused) {
     search.error = EACCES;
-    if (*denied) report_denied(denied);
+    if (*denied) report_denied(AT_FDCWD, denied);
   }
   errno = search.error;
   return -1;
@@ -377,7 +509,7 @@ static int searched(const char *file) {
 }
 
 __attribute__((visibility("hidden"))) int dd_binfmt_before_search(const char *file, char *const argv[], char *const envp[]) {
-  if (searched(file) && routing_appimages()) return start_along_path(file, argv, envp, 1);
+  if (searched(file) && routing_appimages()) return start_along_path(file, argv, envp);
   char path[PATH_MAX];
   return watching() && dd_program_lookup(file, path, sizeof path) ? dd_binfmt_before(path, argv, envp) : 0;
 }
@@ -391,7 +523,7 @@ __attribute__((visibility("hidden"))) int dd_binfmt_after_search(const char *fil
 
 __attribute__((visibility("hidden"))) int dd_binfmt_runnable(const char *path, int mode) {
   if (mode != X_OK || !handing_off()) return 0;
-  int runs = foreign(path, EACCES) != 0;
+  int runs = foreign(AT_FDCWD, path, EACCES) != 0;
   errno = EACCES;
   return runs;
 }
@@ -407,6 +539,31 @@ int execvpe(const char *file, char *const argv[], char *const envp[]) {
   return dd_binfmt_after_search(file, (char *const *)adjusted, envp, errno);
 }
 
+// glibc's own reach its execve() directly
+#define WITH_ARGUMENTS(call)                      \
+  va_list list;                                   \
+  int n = 1;                                      \
+  va_start(list, arg);                            \
+  while (n < INT_MAX && va_arg(list, char *)) n++; \
+  va_end(list);                                   \
+  char *argv[n + 1];                              \
+  argv[0] = (char *)arg;                          \
+  va_start(list, arg);                            \
+  for (int i = 1; i <= n; i++) argv[i] = va_arg(list, char *); \
+  call
+
+int execl(const char *path, const char *arg, ...) {
+  WITH_ARGUMENTS(va_end(list); return execv(path, argv);)
+}
+
+int execlp(const char *file, const char *arg, ...) {
+  WITH_ARGUMENTS(va_end(list); return execvp(file, argv);)
+}
+
+int execle(const char *path, const char *arg, ...) {
+  WITH_ARGUMENTS(char *const *envp = va_arg(list, char *const *); va_end(list); return execve(path, argv, envp);)
+}
+
 // glibc's file actions (posix/spawn_int.h), as in tools/nativeguest/hook/exec.c
 struct action {
   enum { DO_CLOSE, DO_DUP2, DO_OPEN, DO_CHDIR, DO_FCHDIR, DO_CLOSEFROM, DO_TCSETPGRP } tag;
@@ -417,207 +574,166 @@ struct action {
   };
 };
 
-#ifndef POSIX_SPAWN_SETSID
-#define POSIX_SPAWN_SETSID 0x80
-#endif
-#define KNOWN_FLAGS (POSIX_SPAWN_RESETIDS | POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK | \
-                     POSIX_SPAWN_SETSCHEDPARAM | POSIX_SPAWN_SETSCHEDULER | POSIX_SPAWN_USEVFORK | POSIX_SPAWN_SETSID)
-
 static int actions_of(const posix_spawn_file_actions_t *fa, const struct action **actions) {
   *actions = fa ? (const struct action *)fa->__actions : NULL;
   return fa ? fa->__used : 0;
 }
 
-static int known_spawn(const posix_spawn_file_actions_t *fa, const posix_spawnattr_t *attr) {
-  const struct action *a;
-  int n = actions_of(fa, &a);
+enum { UNSEEN = -2, MISSING = -3 };
+
+// What `fd` is after the actions: itself, UNSEEN when they put another file there, or MISSING when they close it
+static int descriptor_of_child(const struct action *a, int n, int fd) {
+  int now = fd;
+  for (int i = 0; i < n; i++) {
+    if (a[i].tag == DO_CLOSEFROM ? fd >= a[i].dup2.fd : a[i].tag == DO_CLOSE && fd == a[i].dup2.fd) now = MISSING;
+    else if (a[i].tag == DO_DUP2 ? fd == a[i].dup2.newfd && a[i].dup2.fd != fd : a[i].tag == DO_OPEN && fd == a[i].open.fd) now = UNSEEN;
+  }
+  return now;
+}
+
+static int changes_folder(const struct action *a, int n) {
   for (int i = 0; i < n; i++)
-    if ((unsigned)a[i].tag > DO_TCSETPGRP) return 0;
-  short flags = 0;
-  return !attr || (posix_spawnattr_getflags(attr, &flags) == 0 && !(flags & ~KNOWN_FLAGS));
+    if (a[i].tag == DO_CHDIR || a[i].tag == DO_FCHDIR) return 1;
+  return 0;
 }
 
-static int names_descriptor(const struct action *a, int n, int fd) {
+// The folder the child will be in, open or AT_FDCWD. UNSEEN: one that only the child knows, MISSING: it will fail to change to it.
+static int folder_of_child(const struct action *a, int n) {
+  int at = AT_FDCWD;
   for (int i = 0; i < n; i++) {
-    if (a[i].tag == DO_CHDIR || a[i].tag == DO_CLOSEFROM) continue;
-    if (a[i].dup2.fd == fd || (a[i].tag == DO_DUP2 && a[i].dup2.newfd == fd)) return 1;
+    if (a[i].tag != DO_CHDIR && a[i].tag != DO_FCHDIR) continue;
+    int from = a[i].tag == DO_FCHDIR ? descriptor_of_child(a, i, a[i].dup2.fd) : 0;
+    int next = from < 0 ? from : a[i].tag == DO_CHDIR ? openat(at, a[i].chdir.path, O_PATH | O_DIRECTORY | O_CLOEXEC)
+                                                      : openat(a[i].dup2.fd, ".", O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (at >= 0) close(at);
+    if (next < 0) return next == UNSEEN ? UNSEEN : MISSING;
+    at = next;
   }
-  return 0;
+  return at;
 }
 
-// Moves the pipe's end to a descriptor that no file action names; -1 when there is none
-static int out_of_the_way(int fd, const struct action *a, int n) {
-  int moved = -1;
-  for (int from = 1000; from >= 0 && moved < 0; from = from == 1000 ? 3 : -1) {
-    moved = fcntl(fd, F_DUPFD_CLOEXEC, from);
-    while (moved >= 0 && names_descriptor(a, n, moved)) {
-      int next = fcntl(fd, F_DUPFD_CLOEXEC, moved + 1), error = errno;
-      close(moved);
-      errno = error;
-      moved = next;
-    }
-  }
-  if (moved < 0 && !names_descriptor(a, n, fd)) return fd;
-  if (moved >= 0) close(fd);
-  return moved;
-}
-
-// close_range() where the system may refuse it: what is open is closed one by one then
-static int close_between(unsigned first, unsigned last) {
-  if (first > last || close_range(first, last, 0) == 0) return 0;
-  DIR *open_now = opendir("/proc/self/fd");
-  struct rlimit limit;
-  if (!open_now && errno == EMFILE && getrlimit(RLIMIT_NOFILE, &limit) == 0) {
-    unsigned fd = first;
-    while (fd <= last && fd < limit.rlim_cur && close((int)fd) != 0) fd++;
-    open_now = opendir("/proc/self/fd");
-  }
-  if (!open_now) return -1;
-  int closed;
-  do {
-    closed = 0;
-    rewinddir(open_now);
-    for (struct dirent *entry; (entry = readdir(open_now));) {
-      char *end;
-      unsigned long fd = strtoul(entry->d_name, &end, 10);
-      if (end == entry->d_name || *end || fd < first || fd > last || fd == (unsigned long)dirfd(open_now)) continue;
-      close((int)fd);
-      closed = 1;
-    }
-  } while (closed);
-  closedir(open_now);
-  return 0;
-}
-
-// What glibc's child does before its exec (posix/spawni.c); the errno of what failed, or 0
-static int prepare_child(const struct action *a, int n, const posix_spawnattr_t *attr, const sigset_t *caller, int report) {
-  short flags = 0;
-  if (attr) posix_spawnattr_getflags(attr, &flags);
-  sigset_t defaults, mask = *caller;
-  sigemptyset(&defaults);
-  if (flags & POSIX_SPAWN_SETSIGDEF) posix_spawnattr_getsigdefault(attr, &defaults);
-  if (flags & POSIX_SPAWN_SETSIGMASK) posix_spawnattr_getsigmask(attr, &mask);
-  for (int sig = 1; sig < _NSIG; sig++) {
-    struct sigaction now, reset = {.sa_handler = SIG_DFL};
-    if (sig == SIGKILL || sig == SIGSTOP || sigaction(sig, NULL, &now) != 0) continue;
-    // SIGSYS keeps the handler that carries out system calls Android refuses, until the exec
-    int caught = now.sa_handler != SIG_IGN && now.sa_handler != SIG_DFL && sig != SIGSYS;
-    if (caught || (now.sa_handler == SIG_IGN && sigismember(&defaults, sig) == 1)) sigaction(sig, &reset, NULL);
-  }
-  struct sched_param param;
-  int policy;
-  if (flags & (POSIX_SPAWN_SETSCHEDPARAM | POSIX_SPAWN_SETSCHEDULER)) {
-    posix_spawnattr_getschedparam(attr, &param);
-    posix_spawnattr_getschedpolicy(attr, &policy);
-    if (((flags & POSIX_SPAWN_SETSCHEDULER) ? sched_setscheduler(0, policy, &param) : sched_setparam(0, &param)) == -1) return errno;
-  }
-  if ((flags & POSIX_SPAWN_SETSID) && setsid() < 0) return errno;
-  pid_t group = 0;
-  if (flags & POSIX_SPAWN_SETPGROUP) posix_spawnattr_getpgroup(attr, &group);
-  if ((flags & POSIX_SPAWN_SETPGROUP) && setpgid(0, group) != 0) return errno;
-  if ((flags & POSIX_SPAWN_RESETIDS) && (seteuid(getuid()) != 0 || setegid(getgid()) != 0)) return errno;
+// Whether the child may write to the file at `path`, or put another in its place, before it is started
+static int may_write(const struct action *a, int n, const struct stat *st, const char *path) {
+  const char *name = strrchr(path, '/');
+  name = name ? name + 1 : path;
   for (int i = 0; i < n; i++) {
-    int fd = a[i].dup2.fd, done = 0;
-    switch (a[i].tag) {
-      case DO_CLOSE: close(fd); break;
-      case DO_DUP2:
-        // onto itself: it stays open in the program
-        done = fd != a[i].dup2.newfd ? dup2(fd, a[i].dup2.newfd) : fcntl(fd, F_GETFD);
-        if (done >= 0 && fd == a[i].dup2.newfd) done = fcntl(fd, F_SETFD, done & ~FD_CLOEXEC);
-        break;
-      case DO_OPEN: {
-        close(fd);
-        int opened = done = open(a[i].open.path, a[i].open.flags, a[i].open.mode);
-        if (opened >= 0 && opened != fd) {
-          done = dup2(opened, fd);
-          int error = errno;
-          close(opened);
-          errno = error;
-        }
-        break;
-      }
-      case DO_CHDIR: done = chdir(a[i].chdir.path); break;
-      case DO_FCHDIR: done = fchdir(fd); break;
-      case DO_CLOSEFROM:
-        if (fd < report) done = close_between((unsigned)fd, (unsigned)report - 1);
-        if (done == 0) done = close_between((unsigned)(fd > report ? fd : report + 1), ~0u);
-        break;
-      case DO_TCSETPGRP: done = tcsetpgrp(fd, getpgrp()); break;
-    }
-    if (done < 0) return errno;
+    if (a[i].tag != DO_OPEN || ((a[i].open.flags & O_ACCMODE) == O_RDONLY && !(a[i].open.flags & (O_TRUNC | O_CREAT)))) continue;
+    const char *opened = strrchr(a[i].open.path, '/');
+    struct stat other;
+    if (!strcmp(opened ? opened + 1 : a[i].open.path, name) || (a[i].open.path[0] != '/' && changes_folder(a, i)) || !strncmp(a[i].open.path, "/proc/", 6) ||
+        !strncmp(a[i].open.path, "/dev/fd/", 8) || (stat(a[i].open.path, &other) == 0 && other.st_dev == st->st_dev && other.st_ino == st->st_ino))
+      return 1;
   }
-  sigprocmask(SIG_SETMASK, &mask, NULL);
   return 0;
 }
 
-// posix_spawn with the start carried out by this library in the child, once its file actions are done: what a path leads
-// to there, and whether it may start, is only known there
-static int spawn_here(pid_t *pid, const char *file, int search, const posix_spawn_file_actions_t *fa, const posix_spawnattr_t *attr,
-                      char *const argv[], char *const envp[]) {
+// Starts the AppImage `image`, which it closes. -1 when only the child sees what `path` leads to.
+static int spawn_appimage(int image, const char *path, char *const argv[], char *const envp[], const struct spawn *spawn) {
   const struct action *a;
-  int n = actions_of(fa, &a), cancel, ends[2], error = 0;
-  sigset_t all, caller;
-  real_execve();
-  pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cancel);
-  if (pipe2(ends, O_CLOEXEC) != 0) {
-    error = errno;
-    pthread_setcancelstate(cancel, NULL);
-    return error;
-  }
-  sigfillset(&all);
-  pthread_sigmask(SIG_SETMASK, &all, &caller);
-  pid_t child = fork();
-  if (child == 0) {
-    close(ends[0]);
-    int report = out_of_the_way(ends[1], a, n);
-    if (report < 0) {
-      error = errno;
-      report = ends[1];
-    } else {
-      error = prepare_child(a, n, attr, &caller, report);
-    }
-    if (!error) {
-      if (search) {
-        start_along_path(file, argv, envp, 0);
-      } else if (!dd_binfmt_before(file, argv, envp)) {
-        real_execve()(file, argv, envp);
-        dd_binfmt_retry(file, argv, envp, errno);
-      }
-      error = errno;
-    }
-    while (write(report, &error, sizeof error) < 0 && errno == EINTR) {}
-    _exit(127);
-  }
-  if (child < 0) error = errno;
-  pthread_sigmask(SIG_SETMASK, &caller, NULL);
-  close(ends[1]);
-  ssize_t got = 0;
-  if (child > 0) {
-    while ((got = read(ends[0], &error, sizeof error)) < 0 && errno == EINTR) {}
-    if (got > 0) while (waitpid(child, NULL, 0) < 0 && errno == EINTR) {}
-  }
-  close(ends[0]);
-  if (!error && pid) *pid = child;
-  pthread_setcancelstate(cancel, NULL);
+  struct stat st;
+  int n = actions_of(spawn->fa, &a), error = fstat(image, &st) != 0 ? errno : 0;
+  int unseen = !error && may_write(a, n, &st, path);
+  if (!error && !unseen && (being_written(image) || is_incomplete(image))) error = ETXTBSY;
+  close_file(image, 0);
+  if (error || unseen) return error ? error : -1;
+  int named = descriptor_in(path);
+  if (named < 0) return start_launcher(path, &st, NULL, argv, envp, spawn);
+  posix_spawn_file_actions_t with = {0};
+  with.__actions = malloc(((size_t)n + 1) * sizeof *a);
+  if (!with.__actions) return ENOMEM;
+  if (n) memcpy(with.__actions, a, (size_t)n * sizeof *a);
+  with.__used = with.__allocated = n;
+  error = posix_spawn_file_actions_adddup2(&with, named, named);  // onto itself: it stays open in the program
+  struct spawn inheriting = {spawn->pid, &with, spawn->attr, spawn->real};
+  if (!error) error = start_launcher(path, &st, NULL, argv, envp, &inheriting);
+  free(with.__actions);
   return error;
 }
 
-static int ours(const char *path, void *unused) {
-  (void)unused;
-  return is_appimage(path) || (handing_off() && (foreign(path, ENOEXEC) || foreign(path, EACCES)));
+struct candidates {
+  int at;
+  int before;            // there is something before the first AppImage, which may start instead
+  int image;             // that AppImage, open
+  int denied, after;     // it may not run; there is something after it
+  char path[PATH_MAX];
+};
+
+static int look_at_candidate(const char *candidate, void *data) {
+  struct candidates *found = data;
+  struct stat st;
+  if (fstatat(found->at, candidate, &st, 0) != 0 && goes_on(errno) && errno != EACCES) return 0;
+  if (found->denied) return found->after = 1;
+  int image = open_appimage(found->at, candidate, 0, 0);
+  if (image < 0) {
+    found->before = 1;
+    return 0;
+  }
+  snprintf(found->path, sizeof found->path, "%s", candidate);
+  close_file(image, 0);
+  found->image = open_appimage(found->at, candidate, 1, 0);
+  found->denied = found->image < 0;
+  return !found->denied || found->before;
 }
 
-// Whether a spawn may start a file this library starts. File actions can change what a path leads to: only the child sees it.
-static int may_be_ours(const char *file, int search, const posix_spawn_file_actions_t *fa, const posix_spawnattr_t *attr) {
+static int relative_search(void) {
+  for (const char *p = search_path();; p = strchrnul(p, ':') + 1) {
+    if (*p != '/') return 1;
+    if (!*strchrnul(p, ':')) return 0;
+  }
+}
+
+static int route_spawn(const char *file, int search, char *const argv[], char *const envp[], const struct spawn *spawn) {
   const struct action *a;
-  if (!watching() || !file || !known_spawn(fa, attr)) return 0;
-  return actions_of(fa, &a) > 0 || (search ? along_path(file, ours, NULL) : ours(file, NULL));
+  int n = actions_of(spawn->fa, &a), at = AT_FDCWD, error = -1;
+  int through = search ? -1 : descriptor_in(file);
+  if (through >= 0 && descriptor_of_child(a, n, through) < 0) at = descriptor_of_child(a, n, through);
+  else if (!search && changes_folder(a, n) && (!strncmp(file, "/proc/self/cwd/", 15) || !strncmp(file, "/proc/thread-self/cwd/", 22))) at = UNSEEN;
+  else if (search ? relative_search() : file[0] != '/') at = folder_of_child(a, n);
+  struct candidates found = {.at = at, .image = -1};
+  if (at == AT_FDCWD || at >= 0) {
+    if (search) {
+      along_path(file, look_at_candidate, &found);
+    } else {
+      found.image = open_appimage(at, file, 1, 0);
+      if (found.image < 0) found.denied = 1;
+    }
+  }
+  int unseen = at == UNSEEN || (search && *found.path && (found.before || found.after));
+  if (!unseen && found.image >= 0) {
+    error = spawn_appimage(found.image, search ? found.path : file, argv, envp, spawn);
+    unseen = error < 0;
+  } else {
+    if (found.image >= 0) close_file(found.image, 0);
+    if (!unseen) {
+      error = spawn->real(spawn->pid, file, spawn->fa, spawn->attr, argv, envp);
+      if (error == EACCES && found.denied) report_denied(at, search ? found.path : file);
+    }
+  }
+  if (unseen) error = start_launcher(file, NULL, search_path(), argv, envp, spawn);
+  if (at >= 0) close(at);
+  return error;
 }
 
 __attribute__((visibility("hidden"))) int dd_binfmt_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *fa,
                                                           const posix_spawnattr_t *attr, char *const argv[], char *const envp[],
                                                           spawn_fn real) {
-  return may_be_ours(path, 0, fa, attr) ? spawn_here(pid, path, 0, fa, attr, argv, envp) : real(pid, path, fa, attr, argv, envp);
+  if (routing_appimages() && path) {
+    struct spawn spawn = {pid, fa, attr, real};
+    int cancel = quietly(), error = route_spawn(path, 0, argv, envp, &spawn);
+    pthread_setcancelstate(cancel, NULL);
+    return error;
+  }
+  if (!handing_off() || !path) return real(pid, path, fa, attr, argv, envp);
+  const struct action *a;
+  int n = actions_of(fa, &a), cancel = quietly(), error;
+  int at = path[0] == '/' ? AT_FDCWD : folder_of_child(a, n);
+  if (at == UNSEEN) at = AT_FDCWD;
+  if (at == MISSING || !foreign(at, path, ENOEXEC)) error = real(pid, path, fa, attr, argv, envp);
+  else error = -1;
+  if (error < 0 || (error && at != MISSING && wanted(at, path, error))) error = spawn_foreign(pid, path, fa, attr, argv, envp, real);
+  if (at >= 0) close(at);
+  pthread_setcancelstate(cancel, NULL);
+  return error;
 }
 
 int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t *fa, const posix_spawnattr_t *attr,
@@ -630,9 +746,11 @@ int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t 
   if (!spawn) spawn = (spawn_fn)dlsym(RTLD_NEXT, "posix_spawn");
   if (handing_off() && found) return dd_binfmt_spawn(pid, path, fa, attr, (char *const *)adjusted, envp, spawn);
   int search = searched(file);
-  if (routing_appimages() && (search || strchr(file, '/')) && may_be_ours(file, search, fa, attr))
-    return spawn_here(pid, file, search, fa, attr, (char *const *)adjusted, envp);
-  return real(pid, file, fa, attr, (char *const *)adjusted, envp);
+  if (!routing_appimages() || (!search && !strchr(file, '/'))) return real(pid, file, fa, attr, (char *const *)adjusted, envp);
+  struct spawn how = {pid, fa, attr, real};
+  int cancel = quietly(), error = route_spawn(file, search, (char *const *)adjusted, envp, &how);
+  pthread_setcancelstate(cancel, NULL);
+  return error;
 }
 
 #else

@@ -87,8 +87,17 @@ FONT_RULES = "/etc/fonts/conf.d/66-droiddeck-device-fonts.conf"
 CPUINFO = "/proc/cpuinfo"
 
 
+def tell(text):
+    try:
+        if sys.stderr:
+            sys.stderr.write(text)
+            sys.stderr.flush()
+    except OSError:
+        sys.stderr = open(os.devnull, "w")  # no one reads it any more, which is no reason to fail
+
+
 def say(message):
-    print("droiddeck-fex: %s" % message, file=sys.stderr, flush=True)
+    tell("droiddeck-fex: %s\n" % message)
 
 
 def read_text(path):
@@ -929,13 +938,14 @@ def want_fex():
             write_if_changed(STATUS_FILE, json.dumps(status, indent=2) + "\n")
 
 
+DEVICE_REFUSED = re.compile(r"create_inode: failed to create (character|block) device .*Operation not permitted")
 XATTR_ONLY_NOISE = re.compile(r"^(proot (error|warning)|Failed to exec memfd|Further error messages of this type are suppressed)")
 
 
-def only_xattrs_failed(errors):
+def only_details_failed(errors):
     seen = False
     for line in errors.splitlines():
-        if "write_xattr" in line:
+        if "write_xattr" in line or DEVICE_REFUSED.search(line):
             seen = True
         elif re.search(r"fail|could not|cannot|error", line, re.I) and not XATTR_ONLY_NOISE.match(line):
             return False
@@ -961,10 +971,10 @@ def extract(image):
                                  env=dict(os.environ, TARGET_APPIMAGE=target),
                                  pass_fds=(source.fileno(),) if native else fds)
         errors = run.stderr.decode("utf-8", "replace")
-        sys.stderr.write(errors)
+        tell(errors)
         status = run.returncode
-        if status == 2 and only_xattrs_failed(errors) and extracted() and os.path.lexists("squashfs-root/AppRun"):
-            say("uruntime could not keep the image's extended attributes; the files are unpacked")
+        if status == 2 and only_details_failed(errors) and extracted() and os.path.lexists("squashfs-root/AppRun"):
+            say("uruntime could not keep every attribute or device of the image; the files are unpacked")
             status = 0
         if status == 0 and extracted():
             if x86:
