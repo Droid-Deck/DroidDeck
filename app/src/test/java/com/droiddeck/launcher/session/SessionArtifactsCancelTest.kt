@@ -173,7 +173,7 @@ class SessionArtifactsCancelTest {
         assertFalse(SessionArtifacts.isCancelled(dir))
     }
 
-    @Test fun benchmarkCsvDoesNotBlockScrubCompletion() {
+    @Test fun benchmarkCsvDoesNotBlockScrubMarker() {
         val dir = tmp.newFolder("2026-12-22-06-steam")
         File(dir, "session.log").writeText("ordinary diagnostic\n")
         val csv = File(dir, SessionPerformanceLog.FILE)
@@ -183,7 +183,7 @@ class SessionArtifactsCancelTest {
         assertTrue(SessionArtifacts.scrubAndMark(dir))
         assertEquals(contents, csv.readText())
         assertFalse(SessionArtifacts.scrubbedFiles(dir).contains(SessionPerformanceLog.FILE))
-        assertTrue(File(dir, SessionArtifacts.COMPLETE_MARKER).apply { writeText("collected\n") }.exists())
+        assertTrue(File(dir, SessionArtifacts.SCRUBBED_TREE_MARKER).isFile)
     }
 
     @Test fun bridgeFallbackStateUpdatesEvenWithoutFinishingTheReport() {
