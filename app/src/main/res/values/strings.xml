@@ -4618,6 +4618,7 @@
     <string name="stores_itch_update_replaced">The developer replaced this build with %1$s. Update to it?</string>
     <string name="xbox_filter_cloud">Cloud</string>
     <string name="stores_xbox_cloud_settings">Cloud settings</string>
+    <string name="xbox_cloud_settings_save_failed">Could not save Xbox Cloud settings</string>
     <string name="xbox_cloud_gaming" translatable="false">Xbox Cloud Gaming</string>
     <string name="xbox_filter_game_pass" translatable="false">Game Pass</string>
     <string name="setup_bridge_dxvk">DXVK</string>

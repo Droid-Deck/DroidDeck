@@ -4073,6 +4073,7 @@
     <string name="stores_itch_update_replaced">開発者がこのビルドを %1$s に置き換えました。更新しますか？</string>
     <string name="xbox_filter_cloud">クラウド</string>
     <string name="stores_xbox_cloud_settings">クラウド設定</string>
+    <string name="xbox_cloud_settings_save_failed">Xbox Cloudの設定を保存できませんでした</string>
     <string name="integration_title">Steam連携</string>
     <string name="integration_count">%2$d件中%1$d件がオン</string>
     <string name="integration_set_up">セットアップ</string>

@@ -4103,6 +4103,7 @@
     <string name="stores_itch_update_replaced">डेवलपर ने इस बिल्ड को %1$s से बदल दिया है। क्या उस पर अपडेट करें?</string>
     <string name="xbox_filter_cloud">क्लाउड</string>
     <string name="stores_xbox_cloud_settings">क्लाउड सेटिंग्स</string>
+    <string name="xbox_cloud_settings_save_failed">Xbox Cloud सेटिंग्स सहेजी नहीं जा सकीं</string>
     <string name="integration_title">Steam इंटीग्रेशन</string>
     <string name="integration_count">%2$d में से %1$d चालू</string>
     <string name="integration_set_up">सेट अप करें</string>

@@ -4103,6 +4103,7 @@
     <string name="stores_itch_update_replaced">Geliştirici bu sürümü %1$s ile değiştirdi. Ona güncellensin mi?</string>
     <string name="xbox_filter_cloud">Bulut</string>
     <string name="stores_xbox_cloud_settings">Bulut ayarları</string>
+    <string name="xbox_cloud_settings_save_failed">Xbox Cloud ayarları kaydedilemedi</string>
     <string name="integration_title">Steam entegrasyonu</string>
     <string name="integration_count">%2$d içinden %1$d açık</string>
     <string name="integration_set_up">Ayarla</string>

@@ -4103,6 +4103,7 @@
     <string name="stores_itch_update_replaced">De ontwikkelaar heeft deze build vervangen door %1$s. Bijwerken naar die build?</string>
     <string name="xbox_filter_cloud">Cloud</string>
     <string name="stores_xbox_cloud_settings">Cloudinstellingen</string>
+    <string name="xbox_cloud_settings_save_failed">Kan Xbox Cloud-instellingen niet opslaan</string>
     <string name="integration_title">Steam-integratie</string>
     <string name="integration_count">%1$d van %2$d aan</string>
     <string name="integration_set_up">Instellen</string>

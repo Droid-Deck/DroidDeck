@@ -32,7 +32,6 @@ class XboxCloudTest {
         prefs.edit().putString("settings", XboxCloudSettings(resolution = "1080p").toJson()).commit()
 
         XboxCloudSettings.save(context, XboxCloudSettings(resolution = "1080p_hq", bitrateMbps = 15))
-        // Simulate another process holding a stale SharedPreferences cache from before save().
         prefs.edit().putString("settings", XboxCloudSettings(resolution = "1080p", bitrateMbps = 0).toJson()).commit()
 
         val loaded = XboxCloudSettings.load(context)
@@ -87,6 +86,28 @@ class XboxCloudTest {
             "failed save must clean up temp files",
             context.filesDir.listFiles { _, name -> name.startsWith("xbox_cloud_settings.json.") && name.endsWith(".tmp") }.orEmpty().isEmpty(),
         )
+    }
+
+    @Test fun withChangesFromPreservesUnchangedFieldsFromFreshSettings() {
+        val started = XboxCloudSettings(resolution = "1080p", bitrateMbps = 0, brightness = 10, fxaa = true, frameGen = "ddfg")
+        val freshOnDisk = started.copy(resolution = "1080p_hq", bitrateMbps = 25, playerEngine = "native", zeroCopy = true)
+        val menuEdit = started.copy(brightness = 20, statsLevel = 2)
+
+        val merged = freshOnDisk.withChangesFrom(started, menuEdit)
+        assertEquals("1080p_hq", merged.resolution)
+        assertEquals(25, merged.bitrateMbps)
+        assertEquals("native", merged.playerEngine)
+        assertTrue(merged.zeroCopy)
+        assertEquals(20, merged.brightness)
+        assertEquals(2, merged.statsLevel)
+        assertTrue(merged.fxaa)
+        assertEquals("ddfg", merged.frameGen)
+
+        val resetEffects = freshOnDisk.withChangesFrom(started, started.withoutEffects())
+        assertEquals("1080p_hq", resetEffects.resolution)
+        assertEquals(25, resetEffects.bitrateMbps)
+        assertEquals(0, resetEffects.brightness)
+        assertFalse(resetEffects.fxaa)
     }
 
     @Test fun addedCloudGamesKeepValidRowsOnly() {

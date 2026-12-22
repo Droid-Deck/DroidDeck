@@ -115,11 +115,9 @@ class XboxNativeVideoTest {
         assertEquals(1, Shadow.extract<TrackingImageReaderShadow>(opened[0]).closeCount)
         assertEquals(1, Shadow.extract<TrackingImageReaderShadow>(opened[1]).closeCount)
 
-        // Late callback after release must not close the reader a second time.
         pendingReleases.removeAt(0).run()
         assertEquals(1, Shadow.extract<TrackingImageReaderShadow>(opened[0]).closeCount)
 
-        // Late frame after release must not allocate a new reader.
         video.onFrame(frame(1920, 1080))
         assertEquals(2, opened.size)
     }

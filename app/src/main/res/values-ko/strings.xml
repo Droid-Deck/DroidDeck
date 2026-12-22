@@ -4073,6 +4073,7 @@
     <string name="stores_itch_update_replaced">개발자가 이 빌드를 %1$s(으)로 교체했습니다. 업데이트할까요?</string>
     <string name="xbox_filter_cloud">클라우드</string>
     <string name="stores_xbox_cloud_settings">클라우드 설정</string>
+    <string name="xbox_cloud_settings_save_failed">Xbox Cloud 설정을 저장할 수 없습니다</string>
     <string name="integration_title">Steam 연동</string>
     <string name="integration_count">%2$d개 중 %1$d개 켜짐</string>
     <string name="integration_set_up">설정</string>

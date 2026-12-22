@@ -4103,6 +4103,7 @@
     <string name="stores_itch_update_replaced">Utvecklaren har ersatt den här versionen med %1$s. Uppdatera till den?</string>
     <string name="xbox_filter_cloud">Moln</string>
     <string name="stores_xbox_cloud_settings">Molninställningar</string>
+    <string name="xbox_cloud_settings_save_failed">Kunde inte spara inställningarna för Xbox Cloud</string>
     <string name="integration_title">Steam-integration</string>
     <string name="integration_count">%1$d av %2$d på</string>
     <string name="integration_set_up">Konfigurera</string>

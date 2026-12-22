@@ -4103,6 +4103,7 @@
     <string name="stores_itch_update_replaced">Разработчикът замени тази версия с %1$s. Да се актуализира ли до нея?</string>
     <string name="xbox_filter_cloud">Облак</string>
     <string name="stores_xbox_cloud_settings">Настройки на облака</string>
+    <string name="xbox_cloud_settings_save_failed">Настройките на Xbox Cloud не можаха да бъдат запазени</string>
     <string name="integration_title">Интеграция със Steam</string>
     <string name="integration_count">%1$d от %2$d включени</string>
     <string name="integration_set_up">Настройване</string>

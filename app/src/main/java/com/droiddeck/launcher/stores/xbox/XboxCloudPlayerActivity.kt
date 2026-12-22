@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.stores.xbox
 
 import android.annotation.SuppressLint
+import com.droiddeck.launcher.R
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -361,12 +362,13 @@ class XboxCloudPlayerActivity : ComponentActivity() {
                             val page = menuPage
                             XboxCloudSettingsPanel(current, regions, live = true, section = page, restoreRow = lastRow[page] ?: 0,
                                 onRowFocused = { lastRow[page] = it }, startedWith = startedWith) { changed ->
-                                if (XboxCloudSettings.save(this@XboxCloudPlayerActivity, changed)) {
-                                    current = changed
-                                    settings = changed
-                                    web?.evaluateJavascript("window.__ddApply && window.__ddApply(${JSONObject.quote(pageSettings(changed))})", null)
+                                val merged = XboxCloudSettings.load(this@XboxCloudPlayerActivity).withChangesFrom(current, changed)
+                                if (XboxCloudSettings.save(this@XboxCloudPlayerActivity, merged)) {
+                                    current = merged
+                                    settings = merged
+                                    web?.evaluateJavascript("window.__ddApply && window.__ddApply(${JSONObject.quote(pageSettings(merged))})", null)
                                 } else {
-                                    android.widget.Toast.makeText(this@XboxCloudPlayerActivity, "Could not save Xbox Cloud settings", android.widget.Toast.LENGTH_SHORT).show()
+                                    android.widget.Toast.makeText(this@XboxCloudPlayerActivity, R.string.xbox_cloud_settings_save_failed, android.widget.Toast.LENGTH_SHORT).show()
                                 }
                             }
                         }

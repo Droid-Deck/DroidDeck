@@ -4074,6 +4074,7 @@
     <string name="stores_itch_update_replaced">Pengembang mengganti build ini dengan %1$s. Perbarui ke build itu?</string>
     <string name="xbox_filter_cloud">Cloud</string>
     <string name="stores_xbox_cloud_settings">Pengaturan cloud</string>
+    <string name="xbox_cloud_settings_save_failed">Tidak dapat menyimpan pengaturan Xbox Cloud</string>
     <string name="integration_title">Integrasi Steam</string>
     <string name="integration_count">%1$d dari %2$d aktif</string>
     <string name="integration_set_up">Siapkan</string>

@@ -4263,6 +4263,7 @@
     <string name="stores_itch_update_replaced">استبدل المطوّر هذا الإصدار بـ %1$s. هل تريد التحديث إليه؟</string>
     <string name="xbox_filter_cloud">سحابية</string>
     <string name="stores_xbox_cloud_settings">إعدادات السحابة</string>
+    <string name="xbox_cloud_settings_save_failed">تعذر حفظ إعدادات Xbox Cloud</string>
     <string name="integration_title">تكامل Steam</string>
     <string name="integration_count">%1$d من %2$d مفعّلة</string>
     <string name="integration_set_up">إعداد</string>

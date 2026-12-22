@@ -4103,6 +4103,7 @@
     <string name="stores_itch_update_replaced">Ο προγραμματιστής αντικατέστησε αυτήν την έκδοση με %1$s. Να γίνει ενημέρωση σε αυτήν;</string>
     <string name="xbox_filter_cloud">Cloud</string>
     <string name="stores_xbox_cloud_settings">Ρυθμίσεις cloud</string>
+    <string name="xbox_cloud_settings_save_failed">Δεν ήταν δυνατή η αποθήκευση των ρυθμίσεων του Xbox Cloud</string>
     <string name="integration_title">Ενσωμάτωση Steam</string>
     <string name="integration_count">%1$d από %2$d ενεργά</string>
     <string name="integration_set_up">Ρύθμιση</string>

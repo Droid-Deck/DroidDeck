@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.stores.xbox
 
 import androidx.compose.foundation.shape.CircleShape
+import com.droiddeck.launcher.R
 import com.droiddeck.launcher.ui.focusGlide
 import android.content.Context
 import android.content.Intent
@@ -627,7 +628,7 @@ class XboxNativePlayerActivity : ComponentActivity() {
                                     XboxNativeVideo.FG_LSFG, XboxNativeVideo.FG_LSFG3, XboxNativeVideo.FG_LSFG4 ->
                                         "Lossless Scaling frame generation from the Steam installation; the frame-rate target caps the output"
                                     else -> "Show the stream's own frames only"
-                                }, choices[i]) { if (setFrameGen(mode)) current = current.copy(frameGen = mode) }
+                                }, choices[i]) { setFrameGen(mode)?.let { current = it } }
                             }
                             if (!lsfg) androidx.compose.material3.Text("LSFG appears here once Lossless Scaling is installed through Steam.",
                                 style = androidx.compose.material3.MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
@@ -639,7 +640,7 @@ class XboxNativePlayerActivity : ComponentActivity() {
                             XboxCloudSettingsPanel(current, regionNames, live = true, section = "latency", restoreRow = null,
                                 startedWith = startedWith) { changed ->
                                 val before = current
-                                if (applyLive(before, changed)) current = changed
+                                applyLive(before, changed)?.let { current = it }
                             }
                             XboxMenuEntry("Restart the stream with these settings",
                                 "Ends this cloud session and starts a new one; the game restarts, unsaved progress is lost.") { restartStream() }
@@ -652,7 +653,7 @@ class XboxNativePlayerActivity : ComponentActivity() {
                             XboxCloudSettingsPanel(current, regions, live = true, section = page, restoreRow = lastRow[page] ?: 0,
                                 onRowFocused = { lastRow[page] = it }, startedWith = startedWith) { changed ->
                                 val before = current
-                                if (applyLive(before, changed)) current = changed
+                                applyLive(before, changed)?.let { current = it }
                             }
                         }
                     }
@@ -665,17 +666,18 @@ class XboxNativePlayerActivity : ComponentActivity() {
         view.requestFocus()
     }
 
-    private fun applyLive(before: XboxCloudSettings, changed: XboxCloudSettings): Boolean {
-        if (!XboxCloudSettings.save(this, changed)) {
-            android.widget.Toast.makeText(this, "Could not save Xbox Cloud settings", android.widget.Toast.LENGTH_SHORT).show()
-            return false
+    private fun applyLive(before: XboxCloudSettings, changed: XboxCloudSettings): XboxCloudSettings? {
+        val merged = XboxCloudSettings.load(this).withChangesFrom(before, changed)
+        if (!XboxCloudSettings.save(this, merged)) {
+            android.widget.Toast.makeText(this, R.string.xbox_cloud_settings_save_failed, android.widget.Toast.LENGTH_SHORT).show()
+            return null
         }
-        settings = changed
-        if (changed.frameGen != before.frameGen) applyFrameGen()
-        else if (changed.zeroCopy != before.zeroCopy) applyRoute()
-        if (changed.fpsTarget != before.fpsTarget) { applyDisplayRate(changed.fpsTarget); video?.setFpsTarget(changed.fpsTarget); applyRoute() }
+        settings = merged
+        if (merged.frameGen != before.frameGen) applyFrameGen()
+        else if (merged.zeroCopy != before.zeroCopy) applyRoute()
+        if (merged.fpsTarget != before.fpsTarget) { applyDisplayRate(merged.fpsTarget); video?.setFpsTarget(merged.fpsTarget); applyRoute() }
         applyOverlay()
-        return true
+        return merged
     }
 
     private fun zeroCopyWanted(s: XboxCloudSettings) =
@@ -712,15 +714,15 @@ class XboxNativePlayerActivity : ComponentActivity() {
         pad.reset()
     }
 
-    private fun setFrameGen(mode: String): Boolean {
-        val next = settings.copy(frameGen = mode)
+    private fun setFrameGen(mode: String): XboxCloudSettings? {
+        val next = XboxCloudSettings.load(this).copy(frameGen = mode)
         if (!XboxCloudSettings.save(this, next)) {
-            android.widget.Toast.makeText(this, "Could not save Xbox Cloud settings", android.widget.Toast.LENGTH_SHORT).show()
-            return false
+            android.widget.Toast.makeText(this, R.string.xbox_cloud_settings_save_failed, android.widget.Toast.LENGTH_SHORT).show()
+            return null
         }
         settings = next
         applyFrameGen()
-        return true
+        return next
     }
 
     private fun applyFrameGen() {

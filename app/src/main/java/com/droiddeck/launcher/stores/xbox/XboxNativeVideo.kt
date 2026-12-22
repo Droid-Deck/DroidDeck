@@ -157,8 +157,6 @@ internal class XboxNativeVideo internal constructor(
             old.setOnImageAvailableListener(null, null)
             val retired = RetiredReader(old, oldHeld)
             retiring.add(retired)
-            // EglRenderer releases the old surface asynchronously on its render thread; closing the
-            // ImageReader before that callback runs frees the native window underneath EGL.
             releaseEglSurface(Runnable { closeRetired(retired) })
         } else {
             oldHeld.forEach { runCatching { it.close() } }

@@ -4073,6 +4073,7 @@
     <string name="stores_itch_update_replaced">Nhà phát triển đã thay bản dựng này bằng %1$s. Cập nhật lên bản đó?</string>
     <string name="xbox_filter_cloud">Đám mây</string>
     <string name="stores_xbox_cloud_settings">Cài đặt đám mây</string>
+    <string name="xbox_cloud_settings_save_failed">Không thể lưu cài đặt Xbox Cloud</string>
     <string name="integration_title">Tích hợp Steam</string>
     <string name="integration_count">Bật %1$d/%2$d</string>
     <string name="integration_set_up">Thiết lập</string>

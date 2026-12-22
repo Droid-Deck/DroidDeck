@@ -4183,6 +4183,7 @@
     <string name="stores_itch_update_replaced">Розробник замінив цю збірку на %1$s. Оновити до неї?</string>
     <string name="xbox_filter_cloud">Хмара</string>
     <string name="stores_xbox_cloud_settings">Налаштування хмари</string>
+    <string name="xbox_cloud_settings_save_failed">Не вдалося зберегти налаштування Xbox Cloud</string>
     <string name="integration_title">Інтеграція зі Steam</string>
     <string name="integration_count">Увімкнено %1$d з %2$d</string>
     <string name="integration_set_up">Налаштувати</string>
