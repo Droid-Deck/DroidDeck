@@ -1,9 +1,11 @@
 package com.droiddeck.launcher.hud
 
 import android.content.Context
+import android.graphics.Rect
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.animation.ValueAnimator
 import android.view.Choreographer
 import android.view.View
@@ -18,6 +20,7 @@ import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.ui.Motion
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import java.io.File
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 class DroidDeckHudHost(context: Context) {
@@ -26,6 +29,10 @@ class DroidDeckHudHost(context: Context) {
     private val feed = GameFrameFeed.forRoot(LinuxRuntime.rootDir(this.context))
     private val readings = MangoReadings(File(this.context.filesDir, "session"), LinuxRuntime.rootDir(this.context))
     private var view: DroidDeckHudView? = null
+    private var graph: HudGraphSurface? = null
+    private var controlArea: Rect? = null
+    private var controlCheckedMs = 0L
+    private var controlFound = false
     private var parent: ViewGroup? = null
     private var running = false
     private var hidden = false
@@ -119,7 +126,11 @@ class DroidDeckHudHost(context: Context) {
             if (!running || !polling) return
             val added = feed.poll(System.nanoTime())
             reconcileGameActivity()
-            if (added && view?.visibility == View.VISIBLE) view?.onFrames()
+            view?.let { hud ->
+                val nowMs = SystemClock.uptimeMillis()
+                graph?.place(hud.graphArea()?.takeUnless { controlUnder(it, nowMs) }, nowMs, hud::graphLook)
+                if (added && hud.visibility == View.VISIBLE) hud.onFrames()
+            }
             Choreographer.getInstance().postFrameCallback(this)
         }
     }
@@ -186,6 +197,11 @@ class DroidDeckHudHost(context: Context) {
             leftMargin = margin
             topMargin = margin
         })
+        graph = HudGraphSurface(root.context).also {
+            root.addView(it, index + 1, FrameLayout.LayoutParams(0, 0))
+            hud.graphSurface = it
+            it.onLost = hud::invalidate
+        }
         SessionPrefs.droidDeckHudPosition(context)?.let { (x, y) -> wantX = x; wantY = y; hud.post { keepOnScreen(hud) } }
         view = hud
         parent = root
@@ -220,6 +236,25 @@ class DroidDeckHudHost(context: Context) {
         WaylandCompositor.clearGameListener(listener)
         feed.close()
         view?.visibility = View.GONE
+        graph?.hide()
+    }
+
+    /** Whether an on-screen control lies under [area]: it shows through the HUD's panel, but not through the graph's surface. */
+    internal fun controlUnder(area: Rect, nowMs: Long): Boolean {
+        val takes = passesTouchAt ?: return false
+        if (area == controlArea && nowMs - controlCheckedMs < CONTROL_CHECK_MS) return controlFound
+        controlArea = Rect(area)
+        controlCheckedMs = nowMs
+        val at = IntArray(2)
+        parent?.getLocationOnScreen(at)
+        val step = CONTROL_STEP_DP * context.resources.displayMetrics.density
+        val rows = 2 + ceil(area.height() / step).toInt()
+        val columns = 2 + ceil(area.width() / step).toInt()
+        controlFound = (0..rows).any { row ->
+            val y = at[1] + area.top + (row - 1) * step
+            (0..columns).any { column -> takes(at[0] + area.left + (column - 1) * step, y) }
+        }
+        return controlFound
     }
 
     fun setHidden(hide: Boolean) {
@@ -246,6 +281,7 @@ class DroidDeckHudHost(context: Context) {
         val gameActive = isGameActive()
         val show = !hidden && !backgrounded && (!onlyDuringGame || gameActive)
         view?.visibility = if (show) View.VISIBLE else View.GONE
+        if (!show) graph?.hide()
         visibleRows = if (show) view?.enabledRows.orEmpty() else emptyList()
         lastVisibilityGameActive = gameActive
         val shouldPoll = !hidden && !backgrounded && (show || onlyDuringGame)
@@ -627,6 +663,8 @@ class DroidDeckHudHost(context: Context) {
     companion object {
         private const val GAME_ACTIVITY_STABLE_NS = 350_000_000L
         private const val DOCK_OVERHANG = 0.4f
+        private const val CONTROL_CHECK_MS = 500L
+        private const val CONTROL_STEP_DP = 10f
         private const val PREVIEW_FROM = 0.55f
         private const val STRIP_PULL_ACROSS_DP = 360f
         private const val STRIP_PULL_OFF_DP = 100f
