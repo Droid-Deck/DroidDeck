@@ -1333,10 +1333,15 @@ unavailable:
     return -1;
 }
 
+static int g_copied;
+
+int sc_layer_copied(void) { return g_copied; }
+
 int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const struct vkp_draw *draw,
                      const struct droiddeck_color *color, const struct vkp_draw *over, int *over_shown) {
     struct layer *l = layer_of(SC_LAYER_GAME);
     *over_shown = 0;
+    g_copied = 0;
     queue_drop(l);
     if (!src || ensure_sc(l) != 0) return -1;
     int sw = vkp_image_width(src), sh = vkp_image_height(src);
@@ -1369,6 +1374,7 @@ int sc_layer_present(struct vkp_image *src, int scene_w, int scene_h, const stru
         if (taken > 0) blits[1].dst = ol->slots[over_idx].img;
     }
     if (vkp_blit_images(blits, over_idx >= 0 ? 2 : 1) != 0) return -1;
+    g_copied = 1;
     if (present_slot(l, idx, r, color, 0) != 0) return -1;
     if (color && color->dataspace) droiddeck_color_frame_shown(color, DROIDDECK_HDR_LAYER_COPY, AHB_RGBA8);
     if (!l->first_logged) {

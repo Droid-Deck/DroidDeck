@@ -122,9 +122,11 @@ int main(void) {
 #include <stddef.h>
 #include <stdint.h>
 struct copy_cadence { int steady; };
-static int64_t now_ns(void) { return 0; }
-static int measured;
-static void ahb_swapchain_copied(int64_t took_ns) { measured += took_ns == 0; }
+static int64_t clock_ns, took;
+static int64_t now_ns(void) { return clock_ns; }
+static int measured, dropped;
+static int sc_layer_copied(void) { return !dropped; }
+static void ahb_swapchain_copied(int64_t took_ns) { measured++; took = took_ns; }
 struct surface { struct copy_cadence copy_cadence; };
 struct vkp_draw;
 struct vkp_hdr_frame;
@@ -135,7 +137,7 @@ static struct { struct vkp_draw *d; int n; } dl;
 #define vkp_render_hdr(...) vkp_render(__VA_ARGS__)
 #define VKP_FIFO_DECLINED 1
 #define sc_layer_present_pass(...) (-1)
-#define sc_layer_present(...) (child++, child_result)
+#define sc_layer_present(...) (child++, clock_ns += 7, child_result)
 #define vkp_render(...) (attempted++, fifo_copy ? 0 : result)
 #define vkp_try_fifo_copy(...) (assert(fifo_copy), attempted++, result)
 #define sc_layer_hide() do { assert(attempted == 1 + child); hidden++; } while (0)
@@ -147,9 +149,9 @@ static void run(int fifo, int outcome, int child_result) {
     int rendered, copy = 0;
     int fg_pass = 0, generated = 0, r = -1, li = fifo_copy ? 0 : -1, fx_on = 0, ov_done = 0, copy_chosen = 1;
     const char *hdr_copy = 0;
-    hidden = attempted = child = measured = 0;
+    hidden = attempted = child = measured = took = 0;
 """ + attempt + """
-    assert(measured == (child && !child_result));
+    assert(measured == (child && !child_result && !dropped) && took == 7 * measured);
     if (fifo_copy && result == VKP_FIFO_DECLINED) {
         assert(child == 1 && r == child_result && ov_done && !hidden && !s.copy_cadence.steady);
         if (!r) return;
@@ -166,6 +168,8 @@ int main(void) {
     run(1, -1, 0); run(1, 0, 0);
     run(1, VKP_FIFO_DECLINED, 0); run(1, VKP_FIFO_DECLINED, -1);
     run(0, -1, 0); run(0, 0, 0);
+    dropped = 1;
+    run(1, VKP_FIFO_DECLINED, 0);
 }
 """
         self.compile_and_run(program)
