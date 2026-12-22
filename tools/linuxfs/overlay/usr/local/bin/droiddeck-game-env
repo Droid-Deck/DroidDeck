@@ -2040,6 +2040,7 @@ def newest_foreign_backup(backups):
 
 def restore_compatible_system_dlls(prefix, proton, env=None):
     restored = []
+    game = (env or {}).get("STEAM_COMPAT_INSTALL_PATH")
     for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env, backups_only=True):
         if not path.is_symlink() or not path.is_file():
             continue
@@ -2052,7 +2053,7 @@ def restore_compatible_system_dlls(prefix, proton, env=None):
         if backup is None or backup.is_symlink() or not backup.is_file():
             continue
         machine = pe_machine(backup)
-        if machine is None or not PE["machine_compatible"](backup, machines, machine, builtins, name):
+        if machine is None or not PE["machine_compatible"](backup, machines, machine, builtins, name, game):
             continue
         try:
             os.replace(backup, path)
@@ -2077,6 +2078,7 @@ def relative_link_to(path, source):
 
 def repair_foreign_system_dlls(prefix, proton, env=None):
     repaired = []
+    game = (env or {}).get("STEAM_COMPAT_INSTALL_PATH")
     for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env):
         if path.is_symlink():
             if not relative_link_to(path, source):
@@ -2084,7 +2086,7 @@ def repair_foreign_system_dlls(prefix, proton, env=None):
             reason = "relative link"
         elif path.is_file():
             machine = pe_machine(path)
-            if machine is None or PE["machine_compatible"](path, machines, machine, builtins):
+            if machine is None or PE["machine_compatible"](path, machines, machine, builtins, game=game):
                 continue
             reason = "machine 0x%x" % machine
         else:
