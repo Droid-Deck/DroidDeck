@@ -1988,6 +1988,8 @@ def add_change_arguments(op: argparse.ArgumentParser) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, epilog=EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--new-work-seconds", type=int, metavar="N",
+                        help="require time for a bounded state or adb shell command and decline handoffs")
     parser.add_argument("--adb", help="adb executable (defaults to ADB, PATH, or the Android SDK)")
     parser.add_argument("--serial", help="ADB serial, or part of a model name such as Retroid; defaults to ADB_SERIAL "
                                          "or ANDROID_SERIAL, else the only connected device (see devices)")
@@ -2379,6 +2381,13 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     serial = None
     try:
+        budget = args.new_work_seconds
+        if budget is not None:
+            if budget < 1 or (args.command == "state" and budget < 60):
+                raise ControlError("Expected a positive time budget (at least 60 s for state)", "INVALID_ARGUMENTS")
+            if args.command != "state" and not (args.command == "adb" and args.arguments[:1] == ["shell"]
+                                                and len(args.arguments) > 1):
+                raise ControlError("Time budgets support state and noninteractive adb shell", "INVALID_ARGUMENTS")
         if not PACKAGE_NAME.fullmatch(PACKAGE):
             raise ControlError(f"DROIDDECK_PACKAGE is not an Android package name: {PACKAGE!r}", "INVALID_REQUEST")
         if args.command == "proot-profile" and args.profile_op == "report":
@@ -2397,7 +2406,16 @@ def main(argv: list[str] | None = None) -> int:
             result = {"ok": True, **leases.reserve(adb, args, PACKAGE)}
         else:
             serial = resolve_serial(adb, args.serial, log=True)
-            if args.command in ("reservation", "release", "hold", "hide", "displays", "thermal", "screenshot"):
+            if budget is not None:
+                if args.command == "adb":
+                    return leases.bounded_shell(adb, serial, " ".join(args.arguments[1:]), budget).returncode
+                command = f"content call --uri {AUTHORITY} --method state"
+                reply = leases.bounded_shell(adb, serial, command, budget, capture=True)
+                if reply.returncode:
+                    raise ControlError("Bounded state query failed", "ADB_FAILED")
+                response = _content_result(reply.stdout.decode(errors="replace"))
+                result = add_serial(checked(response, "STATE_FAILED"), serial)
+            elif args.command in ("reservation", "release", "hold", "hide", "displays", "thermal", "screenshot"):
                 result = execute(args, adb, serial)
             else:
                 with leases.working(adb, serial, PACKAGE):

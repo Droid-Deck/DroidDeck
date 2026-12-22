@@ -46,6 +46,8 @@ class StoreLoginActivity : ComponentActivity() {
         private const val TAG = "StoreLogin"
         const val EXTRA_STORE = "store"
         const val EXTRA_CLIENT_URL = "client_url"
+        const val EXTRA_BNET_CODE = "bnet_code"
+        const val EXTRA_BNET_REGION = "bnet_region"
         private const val KEY_STATE = "oauth_state"
         private const val KEY_SIGN_IN_CLEARED = "sign_in_cleared"
         @Volatile internal var floodColor: Int? = null
@@ -152,16 +154,25 @@ class StoreLoginActivity : ComponentActivity() {
         })
         val start = flow!!.startUrl
         signInCleared = savedInstanceState?.getBoolean(KEY_SIGN_IN_CLEARED) == true
+        val opening = flow
         if (signInCleared) webView.loadUrl(start)
-        else flow!!.forgetSignIn {
+        else opening!!.forgetSignIn {
             signInCleared = true
-            if (!isDestroyed) webView.loadUrl(start)
+            // Only the attempt this clear was for may start navigation: a Reload asked for meanwhile waited for it.
+            if (reloadWhenCleared) { reloadWhenCleared = false; if (!isDestroyed) reloadLogin() }
+            else if (!isDestroyed && flow === opening) webView.loadUrl(start)
         }
     }
 
     private fun newFlow(state: String): Flow? {
         val url = clientUrl
         if (url != null) return com.droiddeck.launcher.stores.epic.EpicClient.loginFlow(url, chromeUa)
+        if (store == Store.BATTLENET) {
+            // The game and region come with the Intent, so a screen Android restores opens the same sign-in.
+            return com.droiddeck.launcher.stores.battlenet.BattleNetBackend.loginFlow(
+                intent.getStringExtra(EXTRA_BNET_CODE), intent.getStringExtra(EXTRA_BNET_REGION), chromeUa,
+            )
+        }
         return store?.let { LoginFlows.forStore(it, state, chromeUa) }
     }
 
@@ -240,13 +251,22 @@ class StoreLoginActivity : ComponentActivity() {
         retryButton.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) }
     }
 
+    /** Whether [f] is still this screen's sign-in attempt and the screen is still open. */
+    internal fun isCurrent(f: Flow): Boolean = !isFinishing && !isDestroyed && flow === f
+
+    /** For a flow that finds, from the page it was sent to, that its sign-in cannot finish. */
+    internal fun reportProblem(message: String) = showError(message)
+
     private fun showError(message: String) {
         runOnUiThread { errorText.text = message; errorPanel.visibility = View.VISIBLE; errorPanel.bringToFront(); progressBar.visibility = View.GONE }
     }
 
     private fun clearError() { runOnUiThread { errorPanel.visibility = View.GONE } }
 
+    private var reloadWhenCleared = false
+
     private fun reloadLogin() {
+        if (!signInCleared) { reloadWhenCleared = true; return }
         dismissPopup(); clearError()
         pendingBrowserStep = null
         captured.set(false)

@@ -1361,6 +1361,7 @@ static constexpr uint32_t SNAPSHOT_QAM_BIT = 1u << 11;
 
 struct DeckHidraw {
   int peer = -1;
+  unsigned full_reports = 0;
   FakeInputRingHeader *ring = nullptr;
   size_t mapping_size = 0;
   uint8_t pending_feature = 0;
@@ -1393,7 +1394,9 @@ struct DeckImu {
   uint32_t latency;
   uint32_t remote_imu_mode;
   uint32_t remote_imu_pid;
+  int32_t report_signal;
 };
+static_assert(offsetof(DeckImu, report_signal) == 60, "DeckImu::report_signal matches FakeInputWriter");
 static_assert(offsetof(DeckImu, pad_type) == FAKE_INPUT_RING_PAD_TYPE_OFFSET,
                 "DeckImu::pad_type matches FakeInputWriter and the ring reader");
 static_assert(offsetof(DeckImu, latency) == 48, "DeckImu::latency matches FakeInputWriter");
@@ -1472,10 +1475,14 @@ static const uint8_t kTritonReportDescriptor[] = {
     0x85, 0x84, 0x09, 0x08, 0x95, 0x08, 0x91, 0x02, 0x85, 0x85, 0x09, 0x09, 0x95, 0x03, 0x91, 0x02,
     0x85, 0x01, 0x09, 0x0a, 0x95, 0x3f, 0xb1, 0x02, 0xc0};
 
+static const DeckImu *deck_imu(const DeckHidraw &deck) {
+  if (deck.mapping_size < FAKE_INPUT_RING_SIZE + DECK_IMU_BLOCK_SIZE) return nullptr;
+  return reinterpret_cast<const DeckImu *>(reinterpret_cast<const uint8_t *>(deck.ring) + FAKE_INPUT_RING_SIZE);
+}
+
 __attribute__((visibility("hidden"))) static bool read_deck_extras(const DeckHidraw &deck, DeckExtras &out) {
-  if (deck.mapping_size < FAKE_INPUT_RING_SIZE + DECK_IMU_BLOCK_SIZE) return false;
-  const auto *imu = reinterpret_cast<const DeckImu *>(reinterpret_cast<const uint8_t *>(deck.ring) +
-                                                      FAKE_INPUT_RING_SIZE);
+  const auto *imu = deck_imu(deck);
+  if (!imu) return false;
   for (int attempt = 0; attempt < 4; attempt++) {
     uint64_t seq = __atomic_load_n(&imu->seq, __ATOMIC_ACQUIRE);
     if (seq & 1) continue;
@@ -1522,6 +1529,11 @@ __attribute__((visibility("hidden"))) static uint32_t session_pad_type() {
   return static_cast<uint32_t>(type);
 }
 
+__attribute__((visibility("hidden"))) static std::string triton_ring_path() {
+  const char *path = getenv("FAKE_EVDEV_TRITON_RING");
+  return path && *path ? path : get_ring_path_for_slot(0);
+}
+
 __attribute__((visibility("hidden"))) static const uint8_t *ring_blocks() {
   static std::atomic<const uint8_t *> block{nullptr};
   static std::atomic<int> tries{0};
@@ -1532,7 +1544,7 @@ __attribute__((visibility("hidden"))) static const uint8_t *ring_blocks() {
   if ((mapped = block.load(std::memory_order_acquire))) return mapped;
   tries.fetch_add(1, std::memory_order_relaxed);
   const auto my_open = next_symbol<int (*)(const char *, int, ...)>(Next::open);
-  std::string path = get_ring_path_for_slot(0);
+  std::string path = triton_ring_path();
   int fd = path.empty() ? -1 : my_open(path.c_str(), O_RDONLY | O_CLOEXEC);
   if (fd < 0) return nullptr;
   struct stat st;
@@ -1583,18 +1595,134 @@ report_wait(const FakeInputRingHeader *ring, bool fresh, uint64_t seen, int us) 
   else sleep_us(us);
 }
 
+enum class ReportWait { Ready, Timeout, Fallback, Closed };
+
+static ReportWait wait_for_report_space(int fd) {
+  int limit;
+  socklen_t len = sizeof(limit);
+  if (getsockopt(fd, SOL_SOCKET, SO_SNDBUF, &limit, &len) < 0 ||
+      limit <= 0 || limit > INT_MAX / 4 || (limit & 1))
+    return ReportWait::Fallback;
+
+  // Linux AF_UNIX signals POLLOUT at a quarter of SO_SNDBUF and doubles the
+  // requested size. Move the threshold to the normal send limit only while
+  // the sole writer waits, so even a single read can wake it.
+  int waiting = limit * 2, original = limit / 2;
+  if (setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &waiting, sizeof(waiting)) < 0)
+    return ReportWait::Fallback;
+  int actual;
+  struct pollfd p = {fd, POLLOUT, 0};
+  int ready = -1;
+  if (getsockopt(fd, SOL_SOCKET, SO_SNDBUF, &actual, &len) == 0 && actual == limit * 4)
+    ready = next_symbol<decltype(&::poll)>(Next::poll)(&p, 1, 32);
+  if (setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &original, sizeof(original)) < 0)
+    return ReportWait::Closed;
+  if (ready < 0) return ReportWait::Fallback;
+  if (p.revents & (POLLHUP | POLLERR | POLLNVAL)) return ReportWait::Closed;
+  return ready ? ReportWait::Ready : ReportWait::Timeout;
+}
+
+static bool send_pad_report(DeckHidraw &pad, const uint8_t *report, size_t size,
+                            bool fresh, uint64_t seen, int interval_us) {
+  constexpr unsigned stall_threshold = 32;
+  if (send(pad.peer, report, size, MSG_DONTWAIT | MSG_NOSIGNAL) >= 0) {
+    pad.full_reports = 0;
+  } else {
+    if (errno != EAGAIN && errno != EWOULDBLOCK) return false;
+    if (++pad.full_reports >= stall_threshold) {
+      auto result = wait_for_report_space(pad.peer);
+      pad.full_reports = result == ReportWait::Timeout ? stall_threshold - 1 : 0;
+      if (result == ReportWait::Closed) return false;
+      if (result != ReportWait::Fallback) return true;
+    }
+  }
+  report_wait(pad.ring, fresh, seen, controller_report_interval_us(interval_us));
+  return true;
+}
+
 __attribute__((visibility("hidden"))) static uint64_t monotonic_us() {
   struct timespec now;
   clock_gettime(CLOCK_MONOTONIC, &now);
   return static_cast<uint64_t>(now.tv_sec) * 1000000ULL + static_cast<uint64_t>(now.tv_nsec) / 1000ULL;
 }
 
+// Steam parses every report. A pad nobody touches repeats the same controls 125 to 250 times a second, so after
+// a second at rest only a keepalive goes out; anything held or moving keeps the full rate. A still device's IMU
+// never reads exactly zero, so its noise counts as rest. A turn is activity once any sample passes 2 degrees/s
+// or the rotation since the pad came to rest adds up to a quarter of a degree, which noise never does.
+struct QuietReports {
+  static constexpr uint64_t IDLE_AFTER_US = 1000000, KEEPALIVE_US = 100000;
+  static constexpr size_t MAX_BYTES = 64;
+  // Accelerometer within 0.02 g of the last active report: about a degree of tilt.
+  static constexpr int ACCEL_STILL = 16384 / 50;
+  size_t compare_from, accel_at, gyro_at, motion_end;
+  int gyro_still;
+  int64_t gyro_turn, turned[3] = {};
+  uint8_t last[MAX_BYTES] = {};
+  uint64_t active_us = 0, sent_us = 0, seen_us = 0;
+
+  QuietReports(size_t compare_from, size_t accel_at, size_t gyro_at, size_t motion_end, int gyro_counts_per_dps)
+      : compare_from(compare_from), accel_at(accel_at), gyro_at(gyro_at), motion_end(motion_end),
+        gyro_still(gyro_counts_per_dps * 2), gyro_turn(gyro_counts_per_dps * 250000LL) {}
+
+  static int axis(const uint8_t *at) { return static_cast<int16_t>(at[0] | at[1] << 8); }
+
+  bool still(const uint8_t *report, uint64_t elapsed_us) {
+    for (size_t i = 0; i < 3; i++) {
+      int gyro = axis(report + gyro_at + i * 2);
+      turned[i] += gyro * static_cast<int64_t>(elapsed_us);
+      if (abs(gyro) > gyro_still || llabs(turned[i]) > gyro_turn ||
+          abs(axis(report + accel_at + i * 2) - axis(last + accel_at + i * 2)) > ACCEL_STILL)
+        return false;
+    }
+    return true;
+  }
+
+  bool skip(const uint8_t *report, size_t size, bool controls_at_rest, uint64_t now) {
+    size = std::min(size, MAX_BYTES);
+    size_t motion_at = std::min(accel_at, gyro_at);
+    uint64_t elapsed_us = now - seen_us;
+    seen_us = now;
+    if (!active_us || !controls_at_rest || !still(report, elapsed_us) ||
+        memcmp(report + compare_from, last + compare_from, motion_at - compare_from) ||
+        memcmp(report + motion_end, last + motion_end, size - motion_end)) {
+      memcpy(last, report, size);
+      memset(turned, 0, sizeof turned);
+      active_us = now;
+    }
+    if (now - active_us < IDLE_AFTER_US || now - sent_us >= KEEPALIVE_US) {
+      sent_us = now;
+      return false;
+    }
+    return true;
+  }
+};
+
+static bool wait_quiet_report(const DeckImu *imu, int32_t signal, const QuietReports &quiet) {
+  if (signal <= 0) return false;
+  auto elapsed = monotonic_us() - quiet.sent_us;
+  if (elapsed >= QuietReports::KEEPALIVE_US) return true;
+  timespec wait{0, static_cast<long>(QuietReports::KEEPALIVE_US - elapsed) * 1000L};
+  return syscall(SYS_futex, &imu->report_signal, FUTEX_WAIT, signal, &wait, nullptr, 0) == 0 ||
+         errno == EAGAIN || errno == ETIMEDOUT || errno == EINTR;
+}
+
+__attribute__((visibility("hidden"))) static bool zero_bytes(const uint8_t *at, size_t size) {
+  for (size_t i = 0; i < size; i++)
+    if (at[i]) return false;
+  return true;
+}
+
 static bool fake_triton_enabled() {
   static int enabled = -1;
   if (enabled < 0 && !env_ready()) return false;
   if (enabled < 0)
-    enabled = fake_deck_enabled() && getenv("FAKE_EVDEV_TRITON") && atoi(getenv("FAKE_EVDEV_TRITON")) ? 1 : 0;
+    enabled = getenv("FAKE_EVDEV_TRITON") && atoi(getenv("FAKE_EVDEV_TRITON")) ? 1 : 0;
   return enabled == 1;
+}
+
+static bool fake_hid_enabled() {
+  return fake_deck_enabled() || fake_triton_enabled();
 }
 
 __attribute__((visibility("hidden"))) static bool process_is_steam_client() {
@@ -1745,6 +1873,10 @@ build_deck_report(uint8_t *report, uint32_t packet, uint32_t buttons, const int3
   put16(report + 54, stick(-axes[3]));
 }
 
+__attribute__((visibility("hidden"))) static bool deck_report_at_rest(const uint8_t *report) {
+  return zero_bytes(report + 8, 16) && zero_bytes(report + 44, 16);
+}
+
 __attribute__((visibility("hidden"))) static void *deck_report_thread(void *arg) {
   auto *deck = static_cast<std::shared_ptr<DeckHidraw> *>(arg);
   std::shared_ptr<DeckHidraw> self = *deck;
@@ -1754,7 +1886,13 @@ __attribute__((visibility("hidden"))) static void *deck_report_thread(void *arg)
   uint32_t buttons = 0;
   int32_t axes[8] = {};
   DeckExtras extras;
-  while (live_pad_type() == PAD_TYPE_DECK) {
+  // Gyro at 16.4 counts per degree/s; motion runs through the unused quaternion bytes.
+  QuietReports quiet(8, 24, 30, 44, 16);
+  const auto *imu = deck_imu(*self);
+  for (;;) {
+    // Read before the controls so a change between sampling and FUTEX_WAIT cannot be missed.
+    int32_t signal = imu ? __atomic_load_n(&imu->report_signal, __ATOMIC_ACQUIRE) : 0;
+    if (live_pad_type() != PAD_TYPE_DECK) break;
     bool fresh = read_snapshot(self->ring, snap);
     if (fresh && snap.generation == ring_generation(self->ring)) {
       buttons = snap.buttons;
@@ -1762,11 +1900,14 @@ __attribute__((visibility("hidden"))) static void *deck_report_thread(void *arg)
     }
     read_deck_extras(*self, extras);
     uint8_t report[DECK_REPORT_BYTES];
-    build_deck_report(report, ++packet, buttons, axes, extras);
-    if (send(self->peer, report, sizeof(report), MSG_DONTWAIT | MSG_NOSIGNAL) < 0 &&
-        errno != EAGAIN && errno != EWOULDBLOCK)
-      break;
-    report_wait(self->ring, fresh, snap.write_seq, controller_report_interval_us(DECK_REPORT_INTERVAL_US));
+    build_deck_report(report, packet + 1, buttons, axes, extras);
+    if (quiet.skip(report, sizeof(report), deck_report_at_rest(report), monotonic_us())) {
+      if (fresh && wait_quiet_report(imu, signal, quiet)) continue;
+      report_wait(self->ring, fresh, snap.write_seq, controller_report_interval_us(DECK_REPORT_INTERVAL_US));
+      continue;
+    }
+    packet++;
+    if (!send_pad_report(*self, report, sizeof(report), fresh, snap.write_seq, DECK_REPORT_INTERVAL_US)) break;
   }
   self->close_peer();
   return nullptr;
@@ -1879,10 +2020,7 @@ __attribute__((visibility("hidden"))) static void *sony_report_thread(void *arg)
     read_deck_extras(*self, extras);
     uint8_t report[SONY_REPORT_BYTES];
     build_sony_report(report, self->sony, ++packet, monotonic_us() - start_us, buttons, axes, extras, touch);
-    if (send(self->peer, report, sizeof(report), MSG_DONTWAIT | MSG_NOSIGNAL) < 0 &&
-        errno != EAGAIN && errno != EWOULDBLOCK)
-      break;
-    report_wait(self->ring, fresh, snap.write_seq, controller_report_interval_us(DECK_REPORT_INTERVAL_US));
+    if (!send_pad_report(*self, report, sizeof(report), fresh, snap.write_seq, DECK_REPORT_INTERVAL_US)) break;
   }
   self->close_peer();
   return nullptr;
@@ -2086,10 +2224,7 @@ __attribute__((visibility("hidden"))) static void *triton_pad_thread(void *arg) 
     uint8_t report[TRITON_REPORT_ID_BYTES + TRITON_STATE_BYTES];
     report[0] = TRITON_STATE_WIRED;
     build_triton_report(report + 1, ++packet, monotonic_us() - start_us, buttons, axes, extras);
-    if (send(self->peer, report, sizeof(report), MSG_DONTWAIT | MSG_NOSIGNAL) < 0 &&
-        errno != EAGAIN && errno != EWOULDBLOCK)
-      break;
-    report_wait(self->ring, fresh, snap.write_seq, controller_report_interval_us(TRITON_REPORT_INTERVAL_US));
+    if (!send_pad_report(*self, report, sizeof(report), fresh, snap.write_seq, TRITON_REPORT_INTERVAL_US)) break;
   }
   self->close_peer();
   return nullptr;
@@ -2101,7 +2236,7 @@ __attribute__((visibility("hidden"))) static int open_triton_hidraw(int flags, b
     errno = ENOENT;
     return -1;
   }
-  std::string ring_path = get_ring_path_for_slot(0);
+  std::string ring_path = emulated ? get_ring_path_for_slot(0) : triton_ring_path();
   int ring_fd = ring_path.empty() ? -1 : my_open(ring_path.c_str(), O_RDWR | O_CLOEXEC);
   if (ring_fd < 0) {
     Logger::log("triton: %s refused: ring %s not openable (%s)\n", TRITON_HIDRAW_PATH,
@@ -2324,9 +2459,12 @@ __attribute__((visibility("hidden"))) static void *touch_report_thread(void *arg
   delete holder;
   TouchRingFile *ring = touch_ring();
   uint8_t report[TOUCH_REPORT_BYTES] = {};
+  // Gyro at 32.8 counts per degree/s.
+  QuietReports quiet(0, 28, 34, 40, 33);
   while (touch_plugged()) {
     read_touch_report(ring, report);
-    if (send(self->peer, report, sizeof(report), MSG_DONTWAIT | MSG_NOSIGNAL) < 0 &&
+    if (!quiet.skip(report, sizeof(report), zero_bytes(report, 28), monotonic_us()) &&
+        send(self->peer, report, sizeof(report), MSG_DONTWAIT | MSG_NOSIGNAL) < 0 &&
         errno != EAGAIN && errno != EWOULDBLOCK)
       break;
     sleep_us(low_latency(LATENCY_TOUCH) ? LOW_LATENCY_REPORT_INTERVAL_US : TOUCH_REPORT_INTERVAL_US);
@@ -2483,7 +2621,10 @@ __attribute__((visibility("hidden"))) static void *pad_type_thread(void *) {
                                  "DualShock 4", "DualSense"};
   uint32_t was = live_pad_type();
   bool paired = fake_triton_enabled() && triton_connected();
-  Logger::log("pad: a %s at start%s\n", kNames[was % 5], paired ? ", the paired Steam Controller connected" : "");
+  if (fake_deck_enabled())
+    Logger::log("pad: a %s at start%s\n", kNames[was % 5], paired ? ", the paired Steam Controller connected" : "");
+  else
+    Logger::log("pad: built-in pad off, paired Steam Controller %s at start\n", paired ? "connected" : "disconnected");
   for (;;) {
     struct timespec interval = {0, 50 * 1000 * 1000};
     nanosleep(&interval, nullptr);
@@ -2495,6 +2636,7 @@ __attribute__((visibility("hidden"))) static void *pad_type_thread(void *) {
       Logger::log("pad: the paired Steam Controller %s (udev event to %d monitors)\n",
                   connected ? "connected" : "disconnected", sent);
     }
+    if (!fake_deck_enabled()) continue;
     uint32_t now = live_pad_type();
     if (now == was || now > PAD_TYPE_LAST) continue;
     int removed = pad_type_uevent(was, "remove");
@@ -2523,7 +2665,7 @@ __attribute__((visibility("hidden"))) static void *pad_type_thread(void *) {
 
 __attribute__((constructor)) static void start_pad_type_watch() {
   config();
-  if (!process_reads_pads() || !fake_deck_enabled()) return;
+  if (!process_reads_pads() || !fake_hid_enabled()) return;
   pthread_t thread;
   if (pthread_create(&thread, nullptr, pad_type_thread, nullptr) == 0) pthread_detach(thread);
 }
@@ -2590,7 +2732,7 @@ __attribute__((visibility("hidden"))) static void note_deck_sysfs(const char *ho
 EXPORT int fstatfs(int fd, struct statfs *buf) {
   const auto real = next_symbol<int (*)(int, struct statfs *)>(Next::fstatfs);
   int result = real(fd, buf);
-  if (fake_deck_enabled() && is_deck_sysfs_fd(fd)) {
+  if (fake_hid_enabled() && is_deck_sysfs_fd(fd)) {
     note_deck_sysfs("fstatfs", result);
     if (result == 0) buf->f_type = SYSFS_FS_MAGIC;
   }
@@ -2600,7 +2742,7 @@ EXPORT int fstatfs(int fd, struct statfs *buf) {
 EXPORT int statfs(const char *path, struct statfs *buf) {
   const auto real = next_symbol<int (*)(const char *, struct statfs *)>(Next::statfs);
   int result = real(path, buf);
-  if (fake_deck_enabled() && is_deck_sysfs_path(path)) {
+  if (fake_hid_enabled() && is_deck_sysfs_path(path)) {
     note_deck_sysfs(path, result);
     if (result == 0) buf->f_type = SYSFS_FS_MAGIC;
   }
@@ -3131,7 +3273,7 @@ __attribute__((visibility("hidden"))) static std::string note_sys_failure(int di
 
 __attribute__((visibility("hidden"))) static std::string deck_listing_for(const char *path) {
   const char *listing = deck_listing_dir();
-  if (!path || !listing || errno != EACCES || !fake_deck_enabled() || !process_reads_pads()) return {};
+  if (!path || !listing || errno != EACCES || !fake_hid_enabled() || !process_reads_pads()) return {};
   std::string p(path);
   while (p.size() > 1 && p.back() == '/') p.pop_back();
   int which = p == "/sys" ? 0 : p == "/sys/class" ? 1 : p == "/sys/bus" ? 2 : -1;
@@ -3199,7 +3341,7 @@ EXPORT int statx(int dirfd, const char *path, int flags, unsigned mask, struct s
   int saved_errno = errno;
   constexpr unsigned unique_mount_id = 0x4000;
   if (result == 0 && (mask & STATX_MNT_ID) &&
-      !(buf->stx_mask & (STATX_MNT_ID | unique_mount_id)) && fake_deck_enabled() &&
+      !(buf->stx_mask & (STATX_MNT_ID | unique_mount_id)) && fake_hid_enabled() &&
       process_reads_pads() && deck_device_library(__builtin_return_address(0))) {
     bool recovered = deck_mount_id_from_fdinfo(dirfd, path, flags, buf);
     static std::atomic<bool> noted_success{false}, noted_failure{false};
@@ -3624,7 +3766,7 @@ EXPORT int inotify_add_watch(int fd, const char *pathname, uint32_t mask) {
       pathname = fake_path;
     } else if (!strcmp(pathname, "/dev/input")) {
       pathname = fake_hook_dir();
-    } else if (!strcmp(pathname, "/dev") && fake_deck_enabled() && process_reads_pads()) {
+    } else if (!strcmp(pathname, "/dev") && fake_hid_enabled() && process_reads_pads()) {
       std::string events = hidraw_event_dir();
       mkdir(events.c_str(), 0700);
       my_inotify_add_watch(fd, events.c_str(), mask);
@@ -4289,26 +4431,26 @@ static int poll_fake(struct pollfd *fds, nfds_t nfds, int timeout,
 
   nfds_t first = any_watched() ? 0 : nfds;
   while (first < nfds && !watched(fds[first].fd)) first++;
-  bool has_fake_fds = false;
   std::vector<struct pollfd> real_fds;
   std::vector<std::shared_ptr<FakeController>> fake_fds;
   if (first < nfds) {
-    real_fds.reserve(nfds);
-    fake_fds.resize(nfds);
     std::lock_guard<std::recursive_mutex> guard(controller_mutex());
     for (nfds_t i = 0; i < nfds; i++) {
-      real_fds.push_back(fds[i]);
       auto it = controller_map().find(fds[i].fd);
       if (it != controller_map().end()) {
+        // Watched HID sockets can go straight to poll. Only ring readers need a shadow set.
+        if (fake_fds.empty()) {
+          real_fds.assign(fds, fds + nfds);
+          fake_fds.resize(nfds);
+        }
         fake_fds[i] = it->second;
-        has_fake_fds = true;
         real_fds[i].fd = -1;
         real_fds[i].revents = 0;
       }
     }
   }
 
-  if (!has_fake_fds) {
+  if (fake_fds.empty()) {
     if (sigmask) {
       struct timespec wait = {timeout / 1000, (timeout % 1000) * 1000000L};
       return my_ppoll(fds, nfds, timeout < 0 ? nullptr : &wait, sigmask);

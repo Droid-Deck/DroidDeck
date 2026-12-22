@@ -63,6 +63,11 @@ class SessionDrawerPageTest {
         assertTrue(DrawerPages.hideable(SessionDrawerPage.HUD))
     }
 
+    @Test fun defaultDrawerPageMatchesFirstTabOnStrip() {
+        val pages = sessionDrawerPages(hasAgent = false)
+        assertEquals(pages.strip().first(), defaultDrawerPage(hasAgent = false))
+    }
+
     @Test fun arrangeKeepsSavedOrderAndSlotsNewPagesAfterTheirNeighbour() {
         val saved = listOf("SESSION", "HUD", "CONTROLLER")
         val out = DrawerPages.arrange(saved)

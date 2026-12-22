@@ -22,9 +22,10 @@ const fire = async () => {
 };
 let rates = [36, 48, 72, 144];
 const notify = [];
+let stateCalls = 0;
 const service = {
-  GetState: async () => ({ BSuccess: () => true,
-    Body: () => ({ toObject: () => ({ state: { active_display_info: { supported_frame_rates: rates } } }) }) }),
+  GetState: async () => { stateCalls++; return { BSuccess: () => true,
+    Body: () => ({ toObject: () => ({ state: { active_display_info: { supported_frame_rates: rates } } }) }) }; },
   RegisterForNotifyStateChanged(callback) { notify.push(callback); return {}; },
   SetBlurParams() {},
 };
@@ -54,7 +55,14 @@ const change = async next => { rates = next; notify.forEach(callback => callback
 (async () => {
   assert.strictEqual(eval(script), 'installed');
   assert.strictEqual(eval(script), 'present');
+  settingsStore.clientSettings.gamescope_enable_app_target_framerate = false;
   await fire();
+  assert.strictEqual(stateCalls, 0, 'disabled frame limiting does not query Gamescope');
+  assert.deepStrictEqual(writes, []);
+  settingsStore.clientSettings.gamescope_enable_app_target_framerate = true;
+  window.__droiddeckFrameLimit.schedule();
+  await fire();
+  assert.strictEqual(stateCalls, 1);
   assert.deepStrictEqual(writes, [144], 'a remembered limit the panel does not offer moves to the highest value');
   await fire();
   assert.deepStrictEqual(writes, [144], 'unchanged choices are not written again');
