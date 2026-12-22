@@ -270,11 +270,14 @@ internal class ProtonMenu(
         installProton(tool.id, automatic = true)
     }
 
-    fun yieldToLaunch() {
+    fun yieldToLaunch(desktop: Boolean = false) {
         val id = Operation.automaticId ?: return
         if (protonBusyId != id) return
         val tool = ProtonExtras.tools.firstOrNull { it.id == id } ?: return
-        if (ProtonExtras.installedAll(activity, tool).isNotEmpty()) Operation.yielding = true
+        val canYield = desktop ||
+            ProtonExtras.installedAll(activity, tool).isNotEmpty() ||
+            tool.id == ProtonExtras.OWN && ProtonExtras.ownProtonInstalled(activity)
+        if (canYield) Operation.yielding = true
     }
 
     private fun retryAutoUpdatesLater() {

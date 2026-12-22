@@ -110,7 +110,7 @@ dd_job() {
 # window's app by walking its process's parents) or its utility processes (the client only accepts
 # its transport from its own children).
 if [ "${DD_SPAWN_DAEMONS:-1}" = 1 ] && [ -n "${DD_SPAWN:-}" ]; then
-  export DD_HANDOFF=${DD_HANDOFF-xdg-desktop-portal:xdg-permission-store:xdg-desktop-portal-gtk:at-spi-bus-launcher:at-spi2-registryd:plasma_waitforname:bash+dd-job:droiddeck-log-writer:gamescope:gamescopereaper:droiddeck-session+steam:Xwayland:dbus-launch:droiddeck-agent:droiddeck-launcher-cores:droiddeck-pace-cores:droiddeck-documents:droiddeck-steam-games+watch:droiddeck-steam-compat:dbus-daemon+--nofork:proton:pipewire:wireplumber:PluginLoader:PluginLoader.real:xprop+-spy:gnudd:steamwebhelper+--type=renderer:wine:wine-preloader:wine64:wine64-preloader:wineserver:droiddeck-login1:droiddeck-snapd:droiddeck-polkitd:droiddeck-root+/usr/libexec/packagekitd:droiddeck-desktop-clipboard:droiddeck-ime:droiddeck-pad-defaults+--every:droiddeck-library-perms:droiddeck-clipboard:dbus-run-session:startplasma-wayland:plasma_session:kwin_wayland_wrapper:kwin_wayland:kded6:ksmserver:kglobalacceld:plasmashell:krunner:org_kde_powerdevil:xembedsniproxy:kaccess:xsettingsd:kdeconnectd:kunifiedpush-distributor:kactivitymanagerd:xdg-desktop-portal-kde:dconf-service:polkit-kde-authentication-agent-1:plasma-welcome:kioworker}
+  export DD_HANDOFF=${DD_HANDOFF-xdg-desktop-portal:xdg-permission-store:xdg-desktop-portal-gtk:at-spi-bus-launcher:at-spi2-registryd:plasma_waitforname:bash+dd-job:droiddeck-log-writer:gamescope:gamescopereaper:droiddeck-session+steam:Xwayland:dbus-launch:droiddeck-agent:droiddeck-launcher-cores:droiddeck-pace-cores:droiddeck-documents:droiddeck-steam-games+watch:droiddeck-steam-compat:dbus-daemon+--nofork:proton:pipewire:wireplumber:PluginLoader:PluginLoader.real:xprop+-spy:gnudd:steamwebhelper+--type=renderer:wine:wine-preloader:wine64:wine64-preloader:wineserver:droiddeck-login1:droiddeck-snapd:droiddeck-polkitd:droiddeck-root+/usr/libexec/packagekitd:droiddeck-desktop-clipboard:droiddeck-ime:droiddeck-pad-defaults+--every:droiddeck-library-perms:droiddeck-clipboard:dbus-run-session:droiddeck-session-bus:startplasma-wayland:plasma_session:kwin_wayland_wrapper:kwin_wayland:kded6:ksmserver:kglobalacceld:plasmashell:krunner:org_kde_powerdevil:xembedsniproxy:kaccess:xsettingsd:kdeconnectd:kunifiedpush-distributor:kactivitymanagerd:xdg-desktop-portal-kde:dconf-service:polkit-kde-authentication-agent-1:plasma-welcome:kioworker}
   # The programs these start for the user (an app from the panel, a file opened in Dolphin)
   export DD_HANDOFF_LAUNCHERS=${DD_HANDOFF_LAUNCHERS-plasmashell:krunner:dolphin}
   # Each process's first parent, so that a process can reap the zombies it adopts as a subreaper, and
@@ -230,7 +230,7 @@ prepare_locale() {
 
 clear_stale_tmp() {
   local running names=() n
-  running=$(pgrep -af 'steamwebhelper|steamrtarm64/steam|steamrt64/steam|--type=|droiddeck-appimage-run|dbus-run-session|dbus-daemon.*--session|dbus-launch|kwin|plasmashell' 2>/dev/null)
+  running=$(pgrep -af 'steamwebhelper|steamrtarm64/steam|steamrt64/steam|--type=|droiddeck-appimage-run|dbus-run-session|dbus-daemon.*--session|dbus-launch|kwin|plasmashell|Xwayland|Xorg|Xvfb|Xvnc|gamescope' 2>/dev/null)
   case $running in
     *steamwebhelper* | *steamrtarm64/steam* | *steamrt64/steam*) ;;
     *) names+=(-o -name 'mangohud.????????' -o -name '.com.valvesoftware.Steam.??????'
@@ -245,6 +245,10 @@ clear_stale_tmp() {
   case $running in
     *kwin* | *plasmashell*) ;;
     *) names+=(-o \( -type d -empty -name 'plasma-csd-generator.??????' \)) ;;
+  esac
+  case $running in
+    *kwin* | *Xwayland* | *Xorg* | *Xvfb* | *Xvnc* | *gamescope*) ;;
+    *) names+=(-o \( -type f -name '.X[0-9]*-lock' ! -name '.X*[!0-9]*-lock' \)) ;;
   esac
   [ ${#names[@]} -gt 0 ] || return 0
   n=$(find /tmp -mindepth 1 -maxdepth 1 \( "${names[@]:1}" \) -print -exec rm -rf {} + 2>/dev/null | wc -l)
@@ -427,7 +431,10 @@ if [ "${DD_VKBRIDGE:-0}" = 1 ]; then
     unset TU_DEBUG
     if [ -z "${DD_INSIDE:-}" ]; then
       step "vkbridge self-test"
-      dd_vkb_smoke=$(timeout 60 /usr/local/bin/droiddeck-vkbridge-smoke 2>&1)
+      [ -z "${DD_DEBUG_DIR:-}" ] || rm -f -- "$DD_DEBUG_DIR/vkbridge-smoke-passed"
+      if dd_vkb_smoke=$(timeout 60 /usr/local/bin/droiddeck-vkbridge-smoke 2>&1) && [ -n "${DD_DEBUG_DIR:-}" ]; then
+        : > "$DD_DEBUG_DIR/vkbridge-smoke-passed"
+      fi
       printf '%s\n' "$dd_vkb_smoke" | sed 's/^/== vkbridge: /'
       dd_vkb_why=
       if printf '%s\n' "$dd_vkb_smoke" | grep -qE '^FAIL memory sharing'; then
@@ -559,7 +566,7 @@ nap() {
 # line count at that moment, so an error's line number in session.log points at what had just
 # started. Pure bash over /proc (no execs: see nap).
 watch_processes() {
-  local out=$DD_DEBUG_DIR/processes.txt log=$DD_DEBUG_DIR/session.log i p pid comm lines
+  local out=$DD_DEBUG_DIR/processes.txt log=$DD_DEBUG_DIR/session.log i p pid comm lines=0 log_fd= partial=0 _chunk
   local -a argv new
   local -A seen=()
   echo "# seconds  session.log-lines  pid  name  command line" > "$out" 2>/dev/null || return 0
@@ -575,12 +582,34 @@ watch_processes() {
       new+=("$pid"$'\t'"$comm"$'\t'"${argv[*]:0:8}")
     done
     if [ ${#new[@]} -gt 0 ]; then
-      lines=0
-      [ -r "$log" ] && { mapfile -t argv < "$log"; lines=${#argv[@]}; argv=(); }
-      for p in "${new[@]}"; do printf '%s\t%s\t%.200s\n' "$SECONDS" "$lines" "$p"; done >> "$out"
+      if [ -n "$log_fd" ] && [ -e "$log" ] && ! [ "$log" -ef "/proc/$BASHPID/fd/$log_fd" ]; then
+        exec {log_fd}<&-
+        log_fd= lines=0 partial=0
+      fi
+      if [ -z "$log_fd" ] && [ -r "$log" ]; then
+        { exec {log_fd}<"$log"; } 2>/dev/null || log_fd=
+      fi
+      if [ -n "$log_fd" ]; then
+        _chunk=
+        while IFS= read -r -d '' _chunk; do
+          if [ -n "$_chunk" ]; then
+            mapfile -t argv <<< "$_chunk"
+            lines=$((lines + ${#argv[@]} - 1))
+          fi
+          partial=1
+        done <&"$log_fd"
+        if [ -n "$_chunk" ]; then
+          mapfile -t argv <<< "$_chunk"
+          lines=$((lines + ${#argv[@]} - 1))
+          case $_chunk in *$'\n') partial=0 ;; *) partial=1 ;; esac
+        fi
+        argv=() _chunk=
+      fi
+      for p in "${new[@]}"; do printf '%s\t%s\t%.200s\n' "$SECONDS" "$((lines + partial))" "$p"; done >> "$out"
     fi
     nap 0.5
   done
+  [ -z "$log_fd" ] || exec {log_fd}<&-
 }
 if [ "${DD_OPEN_DRIVER:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ] && [ -n "${DD_DEBUG_DIR:-}" ]; then
   watch_processes &
@@ -879,6 +908,13 @@ dd_xprop_set_all() {
   done
   [ "$ok" = 1 ]
 }
+# On Steam's own display this restores Steam's window, which takes the focus off a menu it has open.
+dd_restore_game_window() {
+  local now
+  now=$(xprop -root GAMESCOPE_FOCUSED_APP 2>/dev/null)
+  [ "${now##* }" = "$1" ] || return 1
+  DISPLAY=${STEAM_GAME_DISPLAY_0:-$DISPLAY} xprop -root -f GAMESCOPE_RESTORE_FOCUS_WINDOW 32c -set GAMESCOPE_RESTORE_FOCUS_WINDOW 1 2>/dev/null
+}
 dd_stretch_game_screen() {
   local idx w h super
   IFS=', ' read -r idx w h super <<<"$1"
@@ -1115,7 +1151,7 @@ case $mode in
         }
         dd_zram_scan() {
           _dd_game=0 _dd_pids=() _dd_client=() _dd_others=() _dd_apps= _dd_reaper=
-          local _d _c _args _name _a _id _fex _lower _p _bnet=() _bnet_game=0 _rest=()
+          local _d _c _args _name _a _id _fex _lower _p _e _epic _bnet=() _bnet_game=0 _rest=()
           unset _dd_image
           declare -gA _dd_image=()
           for _d in /proc/[0-9]*; do
@@ -1139,7 +1175,15 @@ case $mode in
               steam|steamwebhelper) _dd_pids+=("${_d##*/}") ;;
               *)
                 _lower=${_name,,}
-                if [ "$_fex" = 1 ] && grep -qz '^DROIDDECK_EPIC_HIDDEN=1$' "$_d/environ" 2>/dev/null; then
+                _epic=0
+                if [ "$_fex" = 1 ]; then
+                  {
+                    while IFS= read -r -d '' _e || [ -n "${_e:-}" ]; do
+                      if [ "$_e" = DROIDDECK_EPIC_HIDDEN=1 ]; then _epic=1; break; fi
+                    done < "$_d/environ"
+                  } 2>/dev/null
+                fi
+                if [ "$_epic" = 1 ]; then
                   _dd_pids+=("${_d##*/}")
                 elif [[ $_lower == [a-z]:[\\/]'program files (x86)'[\\/]battle.net[\\/]* ||
                         $_lower == [a-z]:[\\/]programdata[\\/]battle.net[\\/]* ]]; then
@@ -1747,7 +1791,7 @@ case $mode in
             case $pv in ''|*[!0-9]*) prev=; continue ;; esac
             if [ "$prev" = 769 ] && [ "$pv" != 769 ]; then
               nap 1
-              dd_xprop_set_all GAMESCOPE_RESTORE_FOCUS_WINDOW 1 \
+              dd_restore_game_window "$pv" \
                 && echo "== resume: asked gamescope to restore the game window (app $pv)"
             fi
             prev=$pv
@@ -1898,6 +1942,12 @@ case $mode in
     export LD_LIBRARY_PATH=$steam_root/steamrtarm64:$steam_root/steamrtarm64/panorama${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
     export SDL_VIDEO_X11_DGAMOUSE=0
     dd_steam_path="/usr/local/libexec/droiddeck-steam:$PATH"
+    # CEF appends a private directory and SingletonSocket to TMPDIR. The Android
+    # path to the guest's /tmp can fill sockaddr_un.sun_path before the first frame.
+    dd_steam_tmpdir=${TMPDIR:-/tmp}
+    if [[ "$dd_steam_tmpdir" -ef /tmp ]]; then
+      dd_steam_tmpdir=/tmp
+    fi
     dd_steam_angle=vulkan
     dd_steam_presentation=()
     if [ "${DD_STEAM_GL_PRESENT:-}" = 1 ]; then
@@ -2451,6 +2501,7 @@ case $mode in
       fi
       steam_started=$SECONDS
       PATH="$dd_steam_path" \
+      TMPDIR="$dd_steam_tmpdir" \
       DD_STEAM_WEBHELPER="$steam_root/steamrtarm64/steamwebhelper" \
       "${steam_client[@]}" "${_dd_ui[@]}" "${_dd_cdp[@]}" "${_dd_lang[@]}" -clientbeta "$steam_channel" \
         -no-cef-sandbox -cef-ozone-platform=x11 "${_dd_cef[@]}" "$@"
