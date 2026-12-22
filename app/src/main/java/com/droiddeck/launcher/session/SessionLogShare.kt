@@ -128,13 +128,15 @@ object SessionLogShare {
     }
 
 
-    fun zipFolder(context: Context, folder: File, out: File = File(shareDir(context), "session-${System.currentTimeMillis()}-${UUID.randomUUID()}"), onProgress: ((Float) -> Unit)? = null): File? {
+    fun zipFolder(context: Context, folder: File, out: File = File(exportDir(context), "session-${System.currentTimeMillis()}-${UUID.randomUUID()}"), onProgress: ((Float) -> Unit)? = null): File? {
         return SessionArtifacts.keeping(folder) { EnhancedSessionLogShare.createLegacy(context, folder, onProgress, out) }
     }
 
     const val STORES_DIR = "stores"
 
     internal fun shareDir(context: Context): File = File(context.cacheDir, "share")
+
+    internal fun exportDir(context: Context): File = File(context.cacheDir, "diagnostic-exports")
 
     fun clear(context: Context) {
         shareDir(context).deleteRecursively()
