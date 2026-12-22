@@ -375,6 +375,11 @@ class ShortcutsTest(unittest.TestCase):
         apprun.parent.mkdir(parents=True, exist_ok=True)
         apprun.write_text('#!/bin/sh\n')
         apprun.chmod(0o755 if executable else 0o644)
+        (entry_dir / 'app' / (name + '.desktop')).write_text('[Desktop Entry]\nName=Obsidian\nExec=Obsidian %U\n')
+        for program in ('usr/bin/Obsidian', 'usr/bin/helper', 'obsidian-bin'):
+            path = entry_dir / 'app' / program
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('')
         self.patched(APPIMAGE_USER_ROOT=str(root))
         return entry_dir
 
@@ -444,6 +449,18 @@ class ShortcutsTest(unittest.TestCase):
             'LaunchOptions': '',
         }
         self.assertEqual(outside, shortcuts.rewrite_appimage_shortcut(outside))
+
+    def test_shortcut_to_a_bundled_helper_is_left_alone(self):
+        entry_dir = self.make_appimage_entry()
+        helper = entry_dir / 'app/usr/bin/helper'
+        entry = {'AppName': 'Helper', 'Exe': f'"{helper}"', 'StartDir': f'"{helper.parent}"', 'LaunchOptions': ''}
+        self.assertEqual(entry, shortcuts.rewrite_appimage_shortcut(entry))
+
+    def test_the_binary_apprun_starts_is_routed_through_runner(self):
+        entry_dir = self.make_appimage_entry()
+        (entry_dir / 'app/AppRun').write_text('#!/bin/bash\nBIN="$APPDIR/obsidian-bin"\nexec "$BIN" "$@"\n')
+        entry = {'AppName': 'Obsidian', 'Exe': f'"{entry_dir}/app/obsidian-bin"', 'LaunchOptions': ''}
+        self.assertEqual(f'"{shortcuts.APPIMAGE_LAUNCHER}"', shortcuts.rewrite_appimage_shortcut(entry)['Exe'])
 
     def test_untagged_appimage_shortcut_claimed_by_wanted_is_not_duplicated(self):
         entry_dir = self.make_appimage_entry()
