@@ -68,7 +68,7 @@ class SessionLogShareTest {
         val context = RuntimeEnvironment.getApplication()
         val session = File(SessionFiles.logDirectory(context), "2026-12-21-99-malformed-benchmark").apply { mkdirs() }
         val csv = File(session, SessionPerformanceLog.FILE)
-        csv.writeText("elapsed_ms,interval_seconds,fps_current\\n1000,1\\n")
+        csv.writeText("elapsed_ms,interval_seconds,fps_current\n1000,1\n")
         try {
             val shared = SessionLogShare.performanceCsv(context)
             assertFalse(csv.exists())
