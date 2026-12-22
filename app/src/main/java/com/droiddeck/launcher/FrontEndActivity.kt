@@ -368,7 +368,6 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         .copy(locationBlocked = wifiDiscoveryBlocked, shortcutsTried = shortcutsTried)
 
     private fun openIntegration(feature: SteamIntegration.Feature? = null) {
-        SteamIntegration.dismissSuggestion(this)
         refreshWifiDiscovery()
         integrationState = readIntegration()
         integrationFocus = SteamIntegrationFocusRequest(feature)
@@ -2010,14 +2009,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                             downloadProxy = DownloadSource.proxyHostPort(this)
                         },
                         onHomeApp = { manageHomeApp() },
-                        onSteamIntegration = ::openIntegration,
                         onIntegration = { integrationFocus = null; configureIntegration(it) },
                         onIntegrationAppInfo = ::openAppInfo,
                         onIntegrationLocation = ::openWifiDiscoverySettings,
-                        onDismissIntegration = {
-                            SteamIntegration.dismissSuggestion(this)
-                            integrationState = readIntegration()
-                        },
                         onHomeScreen = { on ->
                             if (on && HomeApp.hasGameSpace(this)) offerHomeScreen()
                             else {
@@ -2393,6 +2387,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        com.droiddeck.launcher.input.PadBridge.noteControllerKey(event)
         if (com.droiddeck.launcher.ui.AgentPet.handleBack(this, event)) return true
         if (compatLaunch != null) {
             if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_BUTTON_B) {
@@ -2439,6 +2434,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private val rightStickLayouts = HashMap<Int, Boolean>()
     private val rightStickScrollHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var rightStickScrollDeviceId = -1
+    private var rightStickScrollReinjected = false
     private var rightStickScrollDeflection = 0f
     private var rightStickScrollScheduled = false
     private var rightStickNextDispatchAt = 0L
@@ -2493,21 +2489,27 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     private fun scrollPageWithRightStick(event: android.view.MotionEvent) {
-        if (event.actionMasked != android.view.MotionEvent.ACTION_MOVE ||
-            !com.droiddeck.launcher.input.PadBridge.isControllerMotionEvent(event)) return
-        val device = event.device ?: return
+        if (event.actionMasked != android.view.MotionEvent.ACTION_MOVE) return
+        val reinjected = event.deviceId == android.view.KeyCharacterMap.VIRTUAL_KEYBOARD &&
+            event.isFromSource(android.view.InputDevice.SOURCE_JOYSTICK)
+        if (!com.droiddeck.launcher.input.PadBridge.isControllerMotionEvent(event)) {
+            if (reinjected && rightStickScrollReinjected) stopRightStickScroll()
+            return
+        }
+        val device = com.droiddeck.launcher.input.PadBridge.motionDevice(event) ?: return
         val rxRy = com.droiddeck.launcher.input.PadBridge.rightStickUsesRxRy(event, device, rightStickLayouts)
             ?: run {
-                if (rightStickScrollDeviceId == event.deviceId) stopRightStickScroll()
+                if (rightStickScrollDeviceId == device.id) stopRightStickScroll()
                 return
             }
         val axis = if (rxRy) android.view.MotionEvent.AXIS_RY else android.view.MotionEvent.AXIS_RZ
         val value = event.getAxisValue(axis)
         if (kotlin.math.abs(value) < 0.55f) {
-            if (rightStickScrollDeviceId == event.deviceId) stopRightStickScroll()
+            if (rightStickScrollDeviceId == device.id) stopRightStickScroll()
             return
         }
-        rightStickScrollDeviceId = event.deviceId
+        rightStickScrollDeviceId = device.id
+        rightStickScrollReinjected = reinjected
         rightStickScrollDeflection = value
         if (!rightStickScrollScheduled) {
             val delay = (rightStickNextDispatchAt - android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L)

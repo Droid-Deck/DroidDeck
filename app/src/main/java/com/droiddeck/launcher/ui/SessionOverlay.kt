@@ -179,6 +179,7 @@ import com.droiddeck.launcher.gpu.ScreenEffectLooks
 import com.droiddeck.launcher.gpu.Cardboard
 import com.droiddeck.launcher.gpu.SteamVr
 import com.droiddeck.launcher.gpu.ScreenEffects
+import com.droiddeck.launcher.session.DesktopKeyboard
 import com.droiddeck.launcher.session.FullscreenMode
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.ComponentsManager
@@ -287,6 +288,7 @@ class DrawerActions(
     val onBackDoubleTapMs: (Int) -> Unit = {},
     val padType: String? = null,
     val onPadType: (String) -> Unit = {},
+    val onSwitchProInput: () -> Unit = {},
     val touchMode: String,
     val touchAuto: String,
     val pen: SessionPrefs.Pen? = null,
@@ -311,6 +313,7 @@ class DrawerActions(
     val cardboard: Cardboard = Cardboard.OFF,
     val cardboardSensor: Boolean = false,
     val steamVr: SteamVr.Status? = null,
+    val steamVrPercent: Int? = null,
     val glassesPresent: Boolean = false,
     val glassesOutput: Boolean = false,
     val immersiveSteamVr: Boolean = false,
@@ -351,6 +354,7 @@ class DrawerActions(
     val onHdr: (Boolean) -> Unit = {},
     val onKeyboard: () -> Unit,
     val onHardwareKeyboard: () -> Unit,
+    val onDesktopKeyboard: (String) -> Unit = {},
     val wowChatShown: Boolean = false,
     val wowChat: String? = null,
     val onWowChat: (String?) -> Unit = {},
@@ -482,6 +486,8 @@ class DrawerActions(
     val onGameFexPreset: (Long, String?) -> Unit = { _, _ -> },
     val gameNoSteamSaving: Boolean = false,
     val onGameNoSteam: (Long, Boolean) -> Unit = { _, _ -> },
+    val gameLocaleSaving: Boolean = false,
+    val onGameLocale: (Long, String?) -> Unit = { _, _ -> },
     val onComponentSwap: (protonId: String, comp: String, value: String) -> Unit = { _, _, _ -> },
     val onGameComponent: (appId: Long, comp: String, file: String?) -> Unit = { _, _, _ -> },
     val defaultProtonId: String? = null,
@@ -563,7 +569,7 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
         }
     }
     LaunchedEffect(a.selectedGameProfileId) {
-        if (host.open == "fex") host.open = null
+        if (host.open == "fex" || host.open == "locale") host.open = null
     }
     LaunchedEffect(open, page, a.componentDownloadRevision) {
         if (open && page == SessionDrawerPage.GAMES) {
@@ -820,6 +826,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         SessionPrefs.CONTROLLER_STEAM to stringResource(R.string.mode_controller_steam),
         SessionPrefs.CONTROLLER_DS4 to stringResource(R.string.mode_controller_ds4),
         SessionPrefs.CONTROLLER_DUALSENSE to stringResource(R.string.mode_controller_dualsense),
+        SessionPrefs.CONTROLLER_SWITCH_PRO to stringResource(R.string.mode_controller_switch_pro),
         SessionPrefs.CONTROLLER_XBOX360 to stringResource(R.string.mode_controller_x360))
     val rumbleLabel = stringResource(R.string.ctrl_rumble)
     val airTriggers = a.airTriggers
@@ -834,6 +841,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         a.padType?.let { type ->
             ChoiceRow(host, "pad-type", stringResource(R.string.input_virtual_controller), stringResource(R.string.input_virtual_controller_hint),
                 padTypes, type, chipModifier = track("pad-type"), onPick = a.onPadType)
+            if (type == SessionPrefs.CONTROLLER_SWITCH_PRO) SwitchProInputRow(host, track("switch-pro-input"), a.onSwitchProInput)
         }
         c?.let {
             ToggleRow(host, "rumble", rumbleLabel, null, it.rumble, chipModifier = track("rumble"), onChange = a.onRumble)
@@ -949,6 +957,17 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
     remember { PcKeyboardPrefs.load(keyboardContext) }
     SettingsGroup(stringResource(R.string.drawer_section_keyboard_layout), key = "controller-keyboard",
         detail = summary("${PcKeyboardPrefs.size}%", "${PcKeyboardPrefs.opacity}%")) {
+        var desktopKeyboardDefault by remember { mutableStateOf(SessionPrefs.desktopKeyboard(keyboardContext)) }
+        ChoiceRow(host, "desktop-keyboard", stringResource(R.string.drawer_desktop_keyboard), null,
+            listOf(
+                DesktopKeyboard.PC to stringResource(R.string.drawer_pc_keyboard),
+                DesktopKeyboard.ANDROID to stringResource(R.string.drawer_android_keyboard),
+                DesktopKeyboard.NONE to stringResource(R.string.drawer_desktop_keyboard_none),
+            ),
+            desktopKeyboardDefault, chipModifier = track("desktop-keyboard")) {
+            desktopKeyboardDefault = it
+            a.onDesktopKeyboard(it)
+        }
         if (a.wowChatShown) ChoiceRow(
             host, "wow-chat", stringResource(R.string.wow_chat_title), null,
             listOf(
@@ -1176,6 +1195,7 @@ private fun DrawerGamePage(host: MenuHost, a: DrawerActions, track: (String) -> 
     if (a.steam || a.direct) SettingsGroup(stringResource(R.string.drawer_section_compat), key = "game-compat") {
         DrawerFexPresetRow(host, a, track("fex"))
         DrawerNoSteamRow(host, a, track("no-steam"))
+        DrawerLocaleRow(host, a, track("locale"))
         GameEnvironmentRow(
             modifier = track("game-env"),
             showHint = false,
@@ -1775,7 +1795,7 @@ private fun SteamVrGroup(a: DrawerActions, track: (String) -> Modifier) {
         }
         when (a.steamVr) {
             SteamVr.Status.NOT_INSTALLED -> button(vrLabel, stringResource(R.string.cardboard_steamvr_install), "install")
-            SteamVr.Status.INSTALLING -> SettingsRow(vrLabel, stringResource(R.string.cardboard_steamvr_installing)) {}
+            SteamVr.Status.INSTALLING -> SteamVrInstalling(vrLabel, a.steamVrPercent)
             SteamVr.Status.READY -> button(vrLabel, enterLabel, "start")
             SteamVr.Status.RUNNING -> {
                 if (a.immersiveSteamVr) button(vrLabel, enterLabel, "start")
@@ -1791,11 +1811,18 @@ private fun SteamVrGroup(a: DrawerActions, track: (String) -> Modifier) {
 }
 
 @Composable
+private fun SteamVrInstalling(label: String, percent: Int?) {
+    SettingsRow(label, stringResource(R.string.cardboard_steamvr_installing)) {
+        if (percent != null) Text(stringResource(R.string.ctrl_percent, percent), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
 private fun SteamVrRow(a: DrawerActions) {
     val vrLabel = stringResource(R.string.cardboard_steamvr)
     when (a.steamVr) {
         SteamVr.Status.NOT_INSTALLED -> ActionRow(vrLabel, null, stringResource(R.string.cardboard_steamvr_install), { a.onSteamVr("install") })
-        SteamVr.Status.INSTALLING -> SettingsRow(vrLabel, stringResource(R.string.cardboard_steamvr_installing)) {}
+        SteamVr.Status.INSTALLING -> SteamVrInstalling(vrLabel, a.steamVrPercent)
         SteamVr.Status.READY -> ActionRow(vrLabel, null, stringResource(R.string.cardboard_steamvr_start), { a.onSteamVr("start") })
         SteamVr.Status.RUNNING -> ActionRow(vrLabel, null, stringResource(R.string.cardboard_steamvr_stop), { a.onSteamVr("stop") })
         SteamVr.Status.UNAVAILABLE -> SettingsRow(vrLabel, stringResource(R.string.cardboard_steamvr_unavailable)) {}
@@ -2007,6 +2034,19 @@ private fun DrawerNoSteamRow(host: MenuHost, a: DrawerActions, modifier: Modifie
         host, "no-steam", stringResource(R.string.game_no_steam_title), stringResource(R.string.game_no_steam_detail),
         profile.startWithoutSteam, enabled = !a.gameNoSteamSaving, chipModifier = modifier,
     ) { on -> a.onGameNoSteam(appId, on) }
+}
+
+@Composable
+private fun DrawerLocaleRow(host: MenuHost, a: DrawerActions, modifier: Modifier) {
+    val appId = a.selectedGameProfileId ?: return
+    val profile = a.selectedGameProfile?.takeIf { it.appId == appId } ?: return
+    val options: List<Pair<String?, String>> = listOf(null to stringResource(R.string.comp_game_use_general)) +
+        GameEnvironment.locales.map { it to localeLabel(it) } +
+        listOfNotNull(profile.locale?.takeIf { it !in GameEnvironment.locales }?.let { it to it })
+    ChoiceRow(
+        host, "locale", stringResource(R.string.game_locale_title), null, options, profile.locale,
+        enabled = !a.gameLocaleSaving, chipModifier = modifier,
+    ) { locale -> if (locale != profile.locale) a.onGameLocale(appId, locale) }
 }
 
 @Composable
@@ -2275,6 +2315,7 @@ private fun SelectedGameProfileGroup(host: MenuHost, a: DrawerActions, track: (S
             if (profile.startWithoutSteam) {
                 ProfileSummaryRow(stringResource(R.string.game_no_steam_title), stringResource(R.string.game_no_steam_on))
             }
+            profile.locale?.let { ProfileSummaryRow(stringResource(R.string.game_locale_title), localeLabel(it)) }
             if (profile.environmentOverrides > 0) {
                 ProfileSummaryRow(
                     stringResource(R.string.game_env_title),

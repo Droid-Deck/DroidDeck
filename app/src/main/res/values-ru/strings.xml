@@ -313,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">Поменять местами A/B и X/Y</string>
+    <string name="switch_pro_input_hint">Для игрока 1: выберите контроллер, который отправляет A справа и X сверху. Для раскладки кнопок Xbox оставьте выключенным.</string>
     <string name="mode_controller_x360">Контроллер Xbox 360</string>
     <string name="mode_controller_note">Deck: кнопка быстрого доступа и гироскоп. Steam Controller: то же самое, с датчиком хвата на задних кнопках. DualShock 4 и DualSense: гироскоп, а трекпады работают как их тачпад. Xbox 360: используйте Guide+A для быстрого доступа.</string>
     <string name="mode_back">Назад</string>
@@ -551,6 +553,7 @@
     <string name="game_settings_default">По умолчанию</string>
     <string name="game_settings_default_detail">Возвращает всё, что изменено для этой игры, к настройкам приложения.</string>
     <string name="game_sync_custom">Свои переменные синхронизации</string>
+    <string name="game_locale_title">Регион</string>
     <string name="comp_game_proton_live">Выбор Proton для %1$s сохранен и уже доступен в Steam.</string>
     <string name="comp_game_proton_next">Выбор Proton для %1$s сохранен. Перезапустите Steam перед запуском игры.</string>
     <string name="comp_game_proton_not_runnable">%1$s не может использовать выбранный Proton на этом устройстве.</string>
@@ -836,6 +839,8 @@
     <string name="drawer_relative_mouse_off">Выключено</string>
     <string name="drawer_pc_keyboard">Клавиатура ПК</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Текстовые поля рабочего стола</string>
+    <string name="drawer_desktop_keyboard_none">Ничего</string>
     <string name="drawer_second_screen">Второй экран</string>
     <string name="drawer_second_screen_shows">Показывать</string>
     <string name="drawer_android_apps">Приложения Android</string>
@@ -893,6 +898,10 @@
     <string name="setup_gpu_untested">Непроверенный GPU</string>
     <string name="setup_gpu_unsupported">GPU не поддерживается</string>
     <string name="setup_gpu_bridged">GPU через мост Mali</string>
+    <string name="setup_gpu_venus">GPU через Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s через виртуализацию Vulkan Venus</string>
+    <string name="setup_gpu_open_driver">GPU через открытый драйвер</string>
+    <string name="setup_gpu_open_driver_detail">%s через выбранный открытый драйвер GPU</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">Совместимый графический бэкенд недоступен; на %1$s возможен черный экран.</string>
@@ -2231,6 +2240,8 @@
     <string name="bottom_bar_show">Показать панель</string>
     <string name="bottom_brightness">Яркость нижнего экрана</string>
     <string name="bottom_screen_off">Выключить нижний экран</string>
+    <string name="phone_screen_off">Выключить этот экран</string>
+    <string name="phone_screen_keep_on">Не выключать этот экран</string>
     <string name="bottom_page_guides">Руководства</string>
     <string name="bottom_guides_no_game">Запустите игру, чтобы увидеть здесь её руководства Steam.</string>
     <string name="bottom_guides_continue">Продолжить чтение</string>
@@ -4142,6 +4153,8 @@
     <string name="session_end_steam_try_x64">Можно попробовать «Настройки Steam → Клиент Steam → x86-64 (экспериментально)». Потребуется дополнительная загрузка, и работа может быть медленнее.</string>
     <string name="session_end_fex_kernel">Программы x86 и клиент Steam x86-64 работают через FEX, который не может работать с ядром Linux этого устройства (%1$s), поскольку ядро не предоставляет регистры идентификации CPU (cpuid).</string>
     <string name="session_end_vulkan_device">Графический драйвер Linux не нашёл подходящее устройство Vulkan. Проверьте, что выбранный драйвер GPU для Linux поддерживает этот GPU.</string>
+    <string name="session_end_gpu_device_lost">Графический драйвер перестал отвечать (VK_ERROR_DEVICE_LOST). Попробуйте отключить вывод без копирования или ограничить частоту кадров.</string>
+    <string name="session_end_gpu_device_lost_venus">Графический драйвер перестал отвечать (VK_ERROR_DEVICE_LOST). Попробуйте включить Mali (Venus) в настройке, отключить вывод без копирования или ограничить частоту кадров.</string>
     <string name="session_end_gpu_unsupported">Сессия не может запуститься: для этого GPU в текущей конфигурации нет совместимого драйвера Vulkan для Linux. Драйверы Adreno Turnip не могут включить поддержку GPU MediaTek/Mali.</string>
     <string name="session_end_inet_blocked">Android блокирует доступ DroidDeck к сети, что также останавливает внутренние локальные подключения Steam. Разрешите доступ к сети или мобильным данным для DroidDeck в разделе «О приложении» и повторите попытку.</string>
     <string name="glasses_6dof">Виртуальный экран 6DoF</string>
@@ -4794,14 +4807,9 @@
     <string name="drawer_open_steam_qam">Открыть</string>
     <string name="report_problem">Сообщить о проблеме</string>
     <string name="report_problem_hint">Отправляет журналы этой сессии для отчёта об ошибке</string>
-    <string name="drawer_hint_steam">Назад открывает это меню · Двойное «Назад» открывает меню Steam</string>
-    <string name="drawer_hint">Назад открывает это меню</string>
-    <string name="drawer_hint_button">%1$s открывает это меню</string>
-    <string name="drawer_hint_steam_inverted">Двойное «Назад» открывает это меню · Одно «Назад» открывает меню Steam</string>
     <string name="drawer_corner_tap">Касание угла открывает это меню</string>
     <string name="drawer_docked_menu_controller">Физическое управление может задействовать нижний экран</string>
     <string name="drawer_corner_tap_hint">Двойное касание правого верхнего угла — для устройств без кнопки «Назад»</string>
-    <string name="drawer_handle">Открыть меню сессии</string>
     <string name="play_needs_you">Настройки ждут вас</string>
     <string name="library_accounts">Аккаунты магазинов</string>
     <string name="library_account_sign_in">Войти</string>
