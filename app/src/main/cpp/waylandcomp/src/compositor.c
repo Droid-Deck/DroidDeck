@@ -1656,6 +1656,7 @@ static int state_unfinished_fd(const struct surface *s, const struct surface_sta
         do { r = poll(&p, 1, 0); } while (r < 0 && errno == EINTR);
         if (r == 0) fd = db->fd[i];
     }
+    if (db && fd < 0 && dd_frame_acquire_pending(&st->frame_acquire)) fd = dd_frame_acquire_fd(&st->frame_acquire);
     if (fd >= 0 && s == g_zero_copy_shown && ahb_swapchain_has_ahb(db)) {
         *unwaited = 1;
         return -1;
@@ -1669,9 +1670,10 @@ static void settle_unwaited(void) {
     g_unwaited = NULL;
     struct dmabuf_buffer *db = s->dmabuf_buf;
     const int64_t deadline = now_ns() + 100000000LL;
-    for (int i = 0; db && i < db->n_planes; i++) {
-        if (db->fd[i] < 0) continue;
-        struct pollfd p = {.fd = db->fd[i], .events = POLLIN};
+    for (int i = -1; db && i < db->n_planes; i++) {
+        const int fd = i < 0 ? dd_frame_acquire_fd(&s->frame_acquire) : db->fd[i];
+        if (fd < 0) continue;
+        struct pollfd p = {.fd = fd, .events = POLLIN};
         for (;;) {
             const int64_t left = deadline - now_ns();
             const int r = poll(&p, 1, left > 0 ? (int)((left + 999999) / 1000000) : 0);
@@ -2020,13 +2022,14 @@ static void frame_acquire_set(struct wl_client *client, struct wl_resource *reso
                                "fence does not match pending DMA-BUF attachment");
         return;
     }
-    enum dd_frame_acquire_result result = dd_frame_acquire_set(&s->pending_frame_acquire, fd);
+    enum dd_frame_acquire_result result = dd_frame_acquire_set(&s->pending_frame_acquire, fd,
+                                                                wl_resource_get_version(resource) >= 2);
     if (result == DD_ACQUIRE_DUPLICATE)
         wl_resource_post_error(resource, DROIDDECK_FRAME_ACQUIRE_V1_ERROR_DUPLICATE_FENCE,
                                "pending attachment already has a fence");
     else if (result == DD_ACQUIRE_INVALID)
         wl_resource_post_error(resource, DROIDDECK_FRAME_ACQUIRE_V1_ERROR_INVALID_FENCE,
-                               "expected an already signaled Linux sync_file");
+                               "expected a Linux sync_file that did not fail");
 }
 
 static const struct droiddeck_frame_acquire_v1_interface frame_acquire_impl = {
@@ -2040,7 +2043,7 @@ static void bind_frame_acquire(struct wl_client *client, void *data, uint32_t ve
         return;
     }
     struct wl_resource *resource =
-        wl_resource_create(client, &droiddeck_frame_acquire_v1_interface, 1, id);
+        wl_resource_create(client, &droiddeck_frame_acquire_v1_interface, (int)version, id);
     if (!resource) {
         wl_client_post_no_memory(client);
         return;
@@ -3525,7 +3528,8 @@ static void render_scene(int64_t scene_clock_ns) {
             r = generated >= 0 ? 0 : -1;
         else if (generated >= 0 && !(fx_on && li >= 0) && ls && ls->dmabuf_buf && ahb_swapchain_has_ahb(ls->dmabuf_buf))
             r = ahb_swapchain_present(ls->dmabuf_buf, ls, w, h, ld);
-        if (!fg_pass && generated >= 0 && !fx_on && !framegen && r != 0) {
+        const int copy_chosen = r == AHB_COPY_CHOSEN;
+        if (!fg_pass && generated >= 0 && !fx_on && !framegen && r != 0 && !copy_chosen) {
             if (!ls || !ls->dmabuf_buf)
                 note_zero_copy_fallback(ls, NULL, ZERO_COPY_NO_SURFACE_BUFFER, w, h, r);
             else if (!ahb_swapchain_has_ahb(ls->dmabuf_buf))
@@ -3533,7 +3537,8 @@ static void render_scene(int64_t scene_clock_ns) {
             else
                 note_zero_copy_fallback(ls, ls->dmabuf_buf, ZERO_COPY_AHB_PRESENT_FAILED, w, h, r);
         }
-        if (r == 0 && !fg_pass) g_zero_copy_shown = ls;
+        /* A copy that was chosen waits for the game's fence on the GPU. */
+        if ((r == 0 || copy_chosen) && !fg_pass) g_zero_copy_shown = ls;
         else settle_unwaited();
         int ov = 0, ov_done = 0;
         /* At half refresh an independently latched copy can alternate between one
@@ -3542,14 +3547,17 @@ static void render_scene(int64_t scene_clock_ns) {
                               vkp_fifo_available() && ls && ls == g_hud_surface &&
                               ls->copy_cadence.steady && ls->copy_cadence.period == nominal_refresh_ns() &&
                               t_scene - ls->copy_cadence.last < 250000000LL && sc_layer_prepare_fifo();
+        if (fifo_copy) settle_unwaited();
         const int fifo_result = fifo_copy ? vkp_try_fifo_copy(w, h, dl.d, dl.n) : VKP_FIFO_DECLINED;
         if (fifo_copy && fifo_result != 0) ls->copy_cadence = (struct copy_cadence){0};
         if (!fg_pass && generated >= 0 && r != 0 && li >= 0 && fifo_result == VKP_FIFO_DECLINED) {
             if (fx_on) {
                 r = sc_layer_present_pass(&dl.d[li], 1, w, h);
             } else {
-                r = sc_layer_present(dl.d[li].img, w, h, ld, ls ? droiddeck_surface_color(ls) : NULL,
+                r = sc_layer_present(dl.d[li].img, copy_chosen ? dd_frame_acquire_fd(&ls->frame_acquire) : -1, w, h, ld,
+                                     ls ? droiddeck_surface_color(ls) : NULL,
                                      over == 1 ? &dl.d[li + 1] : NULL, &ov);
+                if (copy_chosen && r == 0 && sc_layer_copy_ns() >= 0) ahb_swapchain_copied(sc_layer_copy_ns());
                 ov_done = 1;
             }
         }
@@ -5475,7 +5483,7 @@ int droiddeck_wayland_run(void) {
 #ifdef DROIDDECK_FRAME_ACQUIRE_PROBE
     if (ahb_swapchain_advertised()) {
         wl_display_set_global_filter(display, frame_acquire_global_filter, NULL);
-        wl_global_create(display, &droiddeck_frame_acquire_v1_interface, 1, NULL, bind_frame_acquire);
+        wl_global_create(display, &droiddeck_frame_acquire_v1_interface, 2, NULL, bind_frame_acquire);
     }
 #endif
     display_buffers_init(display);

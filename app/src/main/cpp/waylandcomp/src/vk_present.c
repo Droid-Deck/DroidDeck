@@ -3668,12 +3668,30 @@ static int merge_wait_fds(int a, int b) {
     return -2;
 }
 
+/* A fence that cannot be merged is waited for here: a game's frame is finished soon, and the display's fence stays. */
+static int add_source_fd(int wait_fd, int src_fd) {
+    if (src_fd < 0 || wait_fd == -1) return src_fd < 0 ? wait_fd : src_fd;
+    struct sync_merge_data m = {.name = "droiddeck-layer-copy", .fd2 = src_fd};
+    struct pollfd p = {.fd = src_fd, .events = POLLIN};
+    int r = wait_fd == -2;
+    if (!r && ioctl(wait_fd, SYNC_IOC_MERGE, &m) == 0) {
+        close(wait_fd);
+        wait_fd = m.fence;
+    } else if (!r) {
+        do { r = poll(&p, 1, 1000); } while (r < 0 && errno == EINTR);
+        if (r <= 0) { close(wait_fd); wait_fd = -2; }
+    }
+    close(src_fd);
+    return wait_fd;
+}
+
 int vkp_blit_images(const struct vkp_blit *blits, int n) {
     int wait_fd = -1;
     for (int i = 0; i < n; i++) {
         if (wait_fd == -2) { if (blits[i].wait_fd >= 0) close(blits[i].wait_fd); continue; }
         wait_fd = merge_wait_fds(wait_fd, blits[i].wait_fd);
     }
+    for (int i = 0; i < n; i++) wait_fd = add_source_fd(wait_fd, blits[i].src_fd);
     int valid = n > 0 && wait_fd != -2;
     for (int i = 0; valid && i < n; i++) {
         const struct vkp_image *src = blits[i].src, *dst = blits[i].dst;
