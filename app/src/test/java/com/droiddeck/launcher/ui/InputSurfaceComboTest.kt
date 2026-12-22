@@ -142,6 +142,45 @@ class InputSurfaceComboTest {
         assertEquals("", held())
     }
 
+    @Test fun aFourWayPadGivesOneDirectionPerFinger() {
+        val between = 450f to 400f
+        press(1, between)
+        assertEquals("up right", held())
+        lift(1)
+        relayout(dpad.copy(dpadWays = InputDpadWays.FOUR))
+        press(1, 445f to 400f)
+        assertEquals("up", held())
+        move(1, 455f to 410f)
+        assertEquals("right", held())
+        press(2, padUp)
+        assertEquals("up right", held())
+        lift(1)
+        assertEquals("up", held())
+        lift(2)
+        assertEquals("", held())
+    }
+
+    @Test fun aStickShownAsAPadClicksOnADoubleTapAndLeavesNothingHeld() {
+        relayout(dpad.copy(id = "legacy:ls", kind = InputElementKind.STICK, stickShape = InputStickShape.DPAD))
+        press(1, padUp)
+        assertEquals(-1f, state().leftY, .01f)
+        lift(1)
+        assertEquals(0f, state().leftY, .01f)
+        press(1, padUp)
+        assertTrue(state().isDown(PadState.L3))
+        press(2, padRight)
+        assertTrue(state().leftX > .5f && state().leftY < -.5f)
+        lift(1)
+        assertFalse(state().isDown(PadState.L3))
+        assertEquals(1f, state().leftX, .01f)
+        assertEquals(0f, state().leftY, .01f)
+        lift(2)
+        assertEquals(0f, state().leftX, .01f)
+        press(1, padUp)
+        assertFalse(state().isDown(PadState.L3))
+        lift(1)
+    }
+
     @Test fun theDirectionPadStaysHeldWhileFaceButtonsAreTapped() {
         press(1, padLeft)
         press(2, aAt)
