@@ -3724,6 +3724,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 restoreSlot = intent.getStringExtra(SessionService.EXTRA_SNAPSHOT_SLOT),
                 programInstance = intent.getStringExtra(SessionService.EXTRA_PROGRAM_INSTANCE),
             )
+            intent.getStringExtra(EXTRA_USER_APP_LAUNCH)?.let { FrontEndActivity.SavedUserAppLaunches.finish(this, it) }
             intent.getStringExtra(EXTRA_PLAYED_GAME)?.let { com.droiddeck.launcher.frontend.Library.recordPlayed(this, it) }
         }
         applyFrameGen()
@@ -8626,6 +8627,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     override fun onDestroy() {
+        if (isFinishing) intent.getStringExtra(EXTRA_USER_APP_LAUNCH)?.let { FrontEndActivity.SavedUserAppLaunches.finish(this, it) }
         com.droiddeck.launcher.session.KeepTopActivity.end()
         com.droiddeck.launcher.agent.AgentDrawer.detach(agentDrawerHost)
         com.droiddeck.launcher.power.PowerManager.setTargetListener {}
@@ -8784,6 +8786,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         private const val VR_OUTPUT_HEIGHT = 1080
         const val EXTRA_LINK_TASK = "linkTask"
         const val EXTRA_STEAMVR = "steamVr"
+        const val EXTRA_USER_APP_LAUNCH = "com.droiddeck.launcher.USER_APP_LAUNCH"
         const val EXTRA_PLAYED_GAME = "com.droiddeck.launcher.PLAYED_GAME"
         const val EXTRA_REPAIR_RUNTIME = "repairRuntime"
         private const val PANEL_HELD_CHECK_MS = 2_500L

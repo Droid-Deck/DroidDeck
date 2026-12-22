@@ -2442,6 +2442,7 @@
     <string name="appimg_import_failed">Η εισαγωγή απέτυχε</string>
     <string name="appimg_gone">Αυτό το AppImage δεν υπάρχει πλέον</string>
     <string name="appimg_update_failed">Η ενημέρωση απέτυχε</string>
+    <string name="appimg_update_unfinished">Η ενημέρωση αποθηκεύτηκε, αλλά δεν χρησιμοποιείται ακόμα. Το DroidDeck θα την ολοκληρώσει αργότερα.</string>
     <string name="appimg_in_use">Η εφαρμογή χρησιμοποιείται. Σταματήστε τη συνεδρία και δοκιμάστε ξανά.</string>
     <string name="appimg_extracting">Εξαγωγή %1$s</string>
     <string name="appimg_extract_failed">Δεν ήταν δυνατή η εξαγωγή του AppImage</string>

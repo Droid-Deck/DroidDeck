@@ -2496,6 +2496,7 @@
     <string name="appimg_import_failed">Import nie powiódł się</string>
     <string name="appimg_gone">Tego AppImage już nie ma</string>
     <string name="appimg_update_failed">Aktualizacja nie powiodła się</string>
+    <string name="appimg_update_unfinished">Aktualizacja jest zapisana, ale jeszcze nieużywana. DroidDeck dokończy ją później.</string>
     <string name="appimg_in_use">Aplikacja jest używana. Zatrzymaj sesję i spróbuj ponownie.</string>
     <string name="appimg_extracting">Wypakowywanie %1$s</string>
     <string name="appimg_extract_failed">Nie udało się wypakować AppImage</string>

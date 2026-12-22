@@ -458,14 +458,14 @@ class AppImageManagerTest {
         val meta = linkedMapOf("github-tag" to "2", "github-published" to "later")
         fun recorded() = meta.keys.map { name -> File(dir, name).takeIf { it.isFile }?.readText() }
         val image = File(dir, "image.AppImage")
-        val before = AppImageManager.stamp(image)
+        val before = AppImageManager.stamp(image)!!
         image.writeText("newer yet")
         assertTrue(!AppImageManager.recordRelease(dir, before, meta))
         assertEquals(listOf(null, null), recorded())
         assertTrue(!File(dir, ".pending").exists())
 
         val blocked = File(dir, "github-published/x").apply { mkdirs() }
-        assertTrue(!AppImageManager.recordRelease(dir, AppImageManager.stamp(image), meta))
+        assertTrue(!AppImageManager.recordRelease(dir, AppImageManager.stamp(image)!!, meta))
         blocked.parentFile!!.deleteRecursively()
         File(dir, "github-published").writeText("earlier")
         AppImageManager.settle(dir)
@@ -479,7 +479,7 @@ class AppImageManagerTest {
         val image = File(dir, "image.AppImage")
         File(dir, "github-tag").writeText("1")
         val blocked = File(dir, "github-published/x").apply { mkdirs() }
-        assertTrue(!AppImageManager.recordRelease(dir, AppImageManager.stamp(image), linkedMapOf("github-tag" to "2", "github-published" to "later")))
+        assertTrue(!AppImageManager.recordRelease(dir, AppImageManager.stamp(image)!!, linkedMapOf("github-tag" to "2", "github-published" to "later")))
         assertEquals("1", AppImageManager.recorded(dir, "github-tag")["github-tag"])
         assertEquals("1", UserApps.list(context).single { it.key == "appimage:tool" }.version)
         // the app puts another image there before it is completed
@@ -490,12 +490,61 @@ class AppImageManagerTest {
         assertTrue(blocked.exists())
     }
 
+    @Test fun anImageOfTheSameSizeAndTimeIsStillAnother() = inRuntime { context ->
+        val dir = imported(context, "tool")
+        val image = File(dir, "image.AppImage")
+        assertTrue(AppImageManager.recordRelease(dir, AppImageManager.stamp(image)!!, mapOf("github-tag" to "1")))
+        assertNull(AppImageManager.replacedImage(dir))
+        val other = File(dir, "other").apply { writeText("new"); setLastModified(image.lastModified()) }
+        // as recorded before the number of the file was
+        File(dir, "image.installed").writeText("${image.length()} ${image.lastModified()}")
+        assertNull(AppImageManager.replacedImage(dir))
+        assertTrue(AppImageManager.recordRelease(dir, AppImageManager.stamp(image)!!, mapOf("github-tag" to "1")))
+        assertTrue(other.renameTo(image))
+        assertEquals(image, AppImageManager.replacedImage(dir))
+    }
+
+    @Test fun anUpdateThatIsOnlySavedIsNotSaidToHaveFailed() = inRuntime { context ->
+        val dir = imported(context, "tool")
+        org.robolectric.shadows.ShadowStatFs.registerStats(dir.path, 1000, 1000, 1000)
+        // in the way of the link to the new version
+        File(dir, ".app.new/x").mkdirs()
+        val problem = AppImageManager.replace(context, "tool", "instance-tool", image(183), mapOf("github-tag" to "2"), AppImageManager.imageState(dir),
+            unpack = { into ->
+                File(into, "app").mkdirs()
+                File(into, "app/AppRun").writeText("new")
+                File(into, "image.AppImage").writeText("new")
+                null
+            }) {}
+        assertEquals(context.getString(R.string.appimg_update_unfinished), problem)
+        assertEquals("old", File(dir, "app/AppRun").readText())
+        assertTrue(File(dir, ".app.new").deleteRecursively())
+        AppImageManager.list(context)
+        assertEquals("new", File(dir, "app/AppRun").readText())
+        assertEquals("2", File(dir, "github-tag").readText())
+    }
+
+    @Test fun aMigrationInstallsNoOtherReleaseThanTheAppHas() = inRuntime { context ->
+        val dir = imported(context, "tool")
+        fun release(tag: String) = UserApps.Release(tag, "", "a.AppImage", "https://example.com/a.AppImage")
+        fun other(tag: String) = try {
+            UserApps.requireInstalled(UserApps.list(context).single { it.key == "appimage:tool" }, release(tag))
+            null
+        } catch (e: UserApps.OtherRelease) {
+            e.found.release.tag
+        }
+        assertEquals("1", other("1"))
+        File(dir, "github-tag").writeText("1")
+        assertNull(other("1"))
+        assertEquals("2", other("2"))
+    }
+
     @Test fun aReleaseIsNotRecordedOverOneThatCannotBeRead() = inRuntime { context ->
         val dir = imported(context, "tool")
         // a link to itself: neither read nor known to be missing
         val tag = File(dir, "github-tag").toPath()
         Files.createSymbolicLink(tag, java.nio.file.Paths.get("github-tag"))
-        assertTrue(!AppImageManager.recordRelease(dir, AppImageManager.stamp(File(dir, "image.AppImage")), mapOf("github-tag" to "2")))
+        assertTrue(!AppImageManager.recordRelease(dir, AppImageManager.stamp(File(dir, "image.AppImage"))!!, mapOf("github-tag" to "2")))
         val work = File(dir, ".import-1")
         File(work, "app").mkdirs()
         File(work, "image.AppImage").writeText("new")

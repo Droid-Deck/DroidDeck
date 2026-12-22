@@ -550,7 +550,10 @@ object UserApps {
         AppImageManager.mark(AppImageManager.dir(context, app.key.substringAfter(':')), app.instance, MIGRATE_ASKED)
     }
 
-    /** Imports from before images were kept: download the release again so the app can update itself in place. */
+    /**
+     * Imports from before images were kept: download the release again so the app can update itself in place. Throws
+     * [OtherRelease] when only another one than it has can be downloaded.
+     */
     fun migrate(context: Context, app: App, onProgress: (String, Int) -> Unit): String? {
         val dir = AppImageManager.dir(context, app.key.substringAfter(':'))
         val asset = AppImageManager.recorded(dir, GITHUB_ASSET)[GITHUB_ASSET]
@@ -566,6 +569,7 @@ object UserApps {
             }
             pick to githubMeta(repo, pick)
         }
+        requireInstalled(app, release)
         return withDownload(context, release, onProgress) { file ->
             try {
                 AppImageManager.replace(context, app.key.substringAfter(':'), app.instance, file, meta, null) { onProgress(it, -1) }
@@ -574,6 +578,10 @@ object UserApps {
                 null
             }
         }
+    }
+
+    internal fun requireInstalled(app: App, release: Release) {
+        if (release.tag != app.version) throw OtherRelease(UpdateCheck.Available(release))
     }
 
     private fun taggedRelease(context: Context, repo: String, tag: String, wanted: String?): Pair<Release?, String?> {

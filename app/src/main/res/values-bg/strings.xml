@@ -2442,6 +2442,7 @@
     <string name="appimg_import_failed">Импортирането се провали</string>
     <string name="appimg_gone">Този AppImage вече не съществува</string>
     <string name="appimg_update_failed">Актуализирането се провали</string>
+    <string name="appimg_update_unfinished">Актуализацията е запазена, но още не се използва. DroidDeck ще я завърши по-късно.</string>
     <string name="appimg_in_use">Приложението се използва. Спрете сесията и опитайте отново.</string>
     <string name="appimg_extracting">Разопаковане на %1$s</string>
     <string name="appimg_extract_failed">AppImage не можа да бъде разопакован</string>

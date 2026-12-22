@@ -307,8 +307,9 @@ private fun migrationSource(app: UserApps.App): String =
 @Composable
 internal fun MigrateAppDialog() {
     val ctx = LocalContext.current
-    val app = UserAppsState.migrationAsk?.first ?: return
-    var migrate by remember(app.key) { mutableStateOf(false) }
+    val ask = UserAppsState.migrationAsk ?: return
+    val app = ask.app
+    var migrate by remember(ask) { mutableStateOf(false) }
     val shown = rememberShown { UserAppsState.answerMigration(ctx, migrate) }
     val close = { shown.targetState = false }
     AppDialog(shown, close, "migrateApp", wide = false) {
@@ -318,7 +319,7 @@ internal fun MigrateAppDialog() {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f))
                 SecondaryButton(stringResource(R.string.upd_not_now), onClick = close)
-                PrimaryButton(stringResource(R.string.common_download)) { migrate = true; close() }
+                PrimaryButton(ask.release?.let { stringResource(R.string.user_apps_update_to, it.tag) } ?: stringResource(R.string.common_download)) { migrate = true; close() }
             }
         }
     }

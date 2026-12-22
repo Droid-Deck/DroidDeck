@@ -388,6 +388,51 @@ class FrontEndIntentSupersedeTest {
     }
 
     @Test
+    fun aMigrationToAnotherReleaseIsAskedAboutWithThatRelease() = withMigratableApp("newer") { key ->
+        val migration = UserAppsState.migration
+        val updating = UserAppsState.updating
+        val release = com.droiddeck.launcher.runtime.UserApps.Release("2", "", "a.AppImage", "https://example.com/a.AppImage")
+        val installed = mutableListOf<String>()
+        UserAppsState.migration = { _, _, _ -> throw com.droiddeck.launcher.runtime.UserApps.OtherRelease(com.droiddeck.launcher.runtime.UserApps.UpdateCheck.Available(release)) }
+        UserAppsState.updating = { _, _, agreed, _ -> installed += agreed.tag; null }
+        try {
+            open(activity, key)
+            waitFor { UserAppsState.migrationAsk != null }
+            assertNull(UserAppsState.migrationAsk?.release)
+            UserAppsState.answerMigration(activity, true)
+            waitFor { UserAppsState.migrationAsk != null }
+            assertEquals("2", UserAppsState.migrationAsk?.release?.tag)
+            assertEquals(emptyList<String>(), installed)
+            assertNull(shadowOf(activity).nextStartedActivity)
+            UserAppsState.answerMigration(activity, true)
+            waitFor { UserAppsState.working == null }
+            assertEquals(listOf("2"), installed)
+            assertEquals(SessionService.MODE_RUN, shadowOf(activity).nextStartedActivity?.getStringExtra(SessionService.EXTRA_MODE))
+        } finally {
+            UserAppsState.migration = migration
+            UserAppsState.updating = updating
+            UserAppsState.forgetCheck(key)
+        }
+    }
+
+    @Test
+    fun aLaunchStaysSavedUntilItsSessionHasBegun() = withMigratableApp("begun") { key ->
+        open(activity, key)
+        waitFor { UserAppsState.migrationAsk != null }
+        val id = Bundle().also {
+            ReflectionHelpers.callInstanceMethod<Void>(activity, "saveLauncherState", ReflectionHelpers.ClassParameter.from(Bundle::class.java, it))
+        }.getString("user_app_launch_id")!!
+        val onDisk = { activity.getSharedPreferences("user_app_launches", 0).contains(id) }
+        UserAppsState.answerMigration(activity, false)
+        waitFor { Thread.getAllStackTraces().keys.none { it.name == "user-apps-asked" } }
+        assertEquals(id, shadowOf(activity).nextStartedActivity?.getStringExtra(SessionActivity.EXTRA_USER_APP_LAUNCH))
+        assertTrue(onDisk())
+        assertFalse(FrontEndActivity.SavedUserAppLaunches.has(activity, id))
+        FrontEndActivity.SavedUserAppLaunches.finish(activity, id)
+        assertFalse(onDisk())
+    }
+
+    @Test
     fun aQuestionThatIsOpenIsNotReplacedByAnotherLaunchers() = withMigratableApp("open") { key ->
         open(activity, key)
         waitFor { UserAppsState.migrationAsk != null }

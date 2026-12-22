@@ -2497,6 +2497,7 @@
     <string name="appimg_import_failed">Ошибка импорта</string>
     <string name="appimg_gone">Этот AppImage больше недоступен</string>
     <string name="appimg_update_failed">Ошибка обновления</string>
+    <string name="appimg_update_unfinished">Обновление сохранено, но пока не используется. DroidDeck завершит его позже.</string>
     <string name="appimg_in_use">Приложение используется. Остановите сеанс и повторите попытку.</string>
     <string name="appimg_extracting">Распаковка %1$s</string>
     <string name="appimg_extract_failed">Не удалось распаковать AppImage</string>

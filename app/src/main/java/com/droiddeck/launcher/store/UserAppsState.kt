@@ -32,12 +32,17 @@ object UserAppsState {
         private set
     var updates by mutableStateOf<Map<String, UserApps.UpdateCheck>>(emptyMap())
         private set
-    var migrationAsk by mutableStateOf<Pair<UserApps.App, () -> Unit>?>(null)
+    /** Whether to migrate [app] before [launch], by installing [release] when what it has can no longer be downloaded. */
+    data class MigrationAsk(val app: UserApps.App, val launch: () -> Unit, val release: UserApps.Release? = null)
+
+    var migrationAsk by mutableStateOf<MigrationAsk?>(null)
         private set
     // the activity whose launch [migrationAsk] continues
     private var askOwner: Any? = null
     // the launch that waits for [working] to end
     private var waitingLaunch: (() -> Unit)? = null
+    // whose launch that is, while it can still be asked something
+    private var waitingOwner: Context? = null
     private var listing = 0
     // the check whose result is still wanted
     private var check: Any? = null
@@ -86,10 +91,11 @@ object UserAppsState {
                 return false
             }
             waitingLaunch = launch
+            waitingOwner = context
             return true
         }
         val asks = target.migratable && !target.migrateAsked && !SessionState.running
-        val asking = migrationAsk?.first
+        val asking = migrationAsk?.app
         if (asks && asking != null) {
             Toast.makeText(context, context.getString(R.string.add_app_busy, asking.name), Toast.LENGTH_LONG).show()
             return false
@@ -100,20 +106,22 @@ object UserAppsState {
             return false
         }
         askOwner = context
-        migrationAsk = target to launch
+        migrationAsk = MigrationAsk(target, launch)
         return true
     }
 
     /** [owner] is going away with the launch the question would continue: it is asked again at the next launch. */
     fun dropMigrationAsk(owner: Any) {
+        if (waitingOwner === owner) waitingOwner = null
         if (askOwner !== owner) return
-        migrationAsk?.let { migrationAsked.remove(it.first.key) }
+        migrationAsk?.let { migrationAsked.remove(it.app.key) }
         migrationAsk = null
         askOwner = null
     }
 
     fun answerMigration(context: Context, migrate: Boolean) {
-        val (target, launch) = migrationAsk ?: return
+        val ask = migrationAsk ?: return
+        val (target, launch) = ask
         migrationAsk = null
         askOwner = null
         if (migrate && (working != null || SessionState.running)) {
@@ -124,7 +132,7 @@ object UserAppsState {
         }
         if (migrate) {
             // not marked: one that fails, or that the end of the process stops, is asked about again
-            migrate(context, target, launch)
+            if (ask.release != null) update(context, target, ask.release, launch) else migrate(context, target, launch)
             return
         }
         val app = context.applicationContext
@@ -136,13 +144,45 @@ object UserAppsState {
 
     fun migrate(context: Context, target: UserApps.App, then: (() -> Unit)? = null) =
         run(context, target.name, R.string.user_apps_migrated, then, target.key) { app, progress ->
-            var problem: String? = ""
-            try {
-                migration(app, target, progress).also { problem = it }
-            } finally {
-                main.post { if (problem == null) forgetCheck(target.key) else migrationAsked.remove(target.key) }
+            installed(app, target) { migration(app, target, progress) }
+        }
+
+    /** Runs [install]; when that finds another release than was agreed to, it is asked about: with the launch that waits, or in the app's own dialog. */
+    private fun installed(app: Context, target: UserApps.App, install: () -> String?): String? {
+        var other: UserApps.UpdateCheck.Available? = null
+        var problem: String? = ""
+        try {
+            problem = install()
+        } catch (e: UserApps.OtherRelease) {
+            other = e.found
+        } finally {
+            main.post {
+                val found = other
+                when {
+                    problem == null -> forgetCheck(target.key)
+                    found == null -> migrationAsked.remove(target.key)
+                    else -> {
+                        updates = updates + (target.key to found)
+                        askAboutRelease(target, found.release)
+                    }
+                }
             }
         }
+        return other?.let { app.getString(R.string.store_update_available_prefix, it.release.tag) } ?: problem
+    }
+
+    private fun askAboutRelease(target: UserApps.App, release: UserApps.Release) {
+        val launch = waitingLaunch
+        val owner = waitingOwner
+        if (launch == null || owner == null || migrationAsk != null) {
+            migrationAsked.remove(target.key)
+            return
+        }
+        waitingLaunch = null
+        waitingOwner = null
+        askOwner = owner
+        migrationAsk = MigrationAsk(target, launch, release)
+    }
 
     fun checkUpdate(context: Context, target: UserApps.App) {
         if (checking != null || workingKey == target.key) return
@@ -168,14 +208,12 @@ object UserAppsState {
         }, "user-apps-check").start()
     }
 
-    fun update(context: Context, target: UserApps.App, release: UserApps.Release) =
-        run(context, target.name, R.string.user_apps_updated, key = target.key) { app, progress ->
-            try {
-                UserApps.update(app, target, release, onProgress = progress).also { if (it == null) main.post { forgetCheck(target.key) } }
-            } catch (e: UserApps.OtherRelease) {
-                main.post { updates = updates + (target.key to e.found) }
-                app.getString(R.string.store_update_available_prefix, e.found.release.tag)
-            }
+    internal var updating: (Context, UserApps.App, UserApps.Release, (String, Int) -> Unit) -> String? =
+        { app, target, release, progress -> UserApps.update(app, target, release, onProgress = progress) }
+
+    fun update(context: Context, target: UserApps.App, release: UserApps.Release, then: (() -> Unit)? = null) =
+        run(context, target.name, R.string.user_apps_updated, then, target.key) { app, progress ->
+            installed(app, target) { updating(app, target, release, progress) }
         }
 
     private fun run(
@@ -186,6 +224,7 @@ object UserAppsState {
         val app = context.applicationContext
         working = label; workingKey = key; stage = null; percent = -1; lastError = null
         waitingLaunch = then
+        waitingOwner = context.takeIf { then != null }
         Thread({
             val problem = try {
                 work(app) { s, p -> main.post { stage = s; percent = p } }
@@ -196,6 +235,7 @@ object UserAppsState {
                 working = null; workingKey = null; stage = null; percent = -1
                 lastError = problem?.let { "$label: $it" }
                 if (problem == null) Toast.makeText(app, app.getString(done, label), Toast.LENGTH_SHORT).show()
+                waitingOwner = null
                 waitingLaunch.also { waitingLaunch = null }?.invoke()
                 refresh(app)
                 StoreState.refresh(app)

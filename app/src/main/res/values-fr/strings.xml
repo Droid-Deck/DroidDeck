@@ -2468,6 +2468,7 @@
     <string name="appimg_import_failed">Échec de l\'importation</string>
     <string name="appimg_gone">Cet AppImage n\'existe plus</string>
     <string name="appimg_update_failed">Échec de la mise à jour</string>
+    <string name="appimg_update_unfinished">La mise à jour est enregistrée, mais pas encore utilisée. DroidDeck la terminera plus tard.</string>
     <string name="appimg_in_use">L\'application est en cours d\'utilisation. Arrêtez la session et réessayez.</string>
     <string name="appimg_extracting">Extraction de %1$s</string>
     <string name="appimg_extract_failed">Impossible d\'extraire l\'AppImage</string>

@@ -1437,14 +1437,17 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         val waits = com.droiddeck.launcher.store.UserAppsState.launch(this, app) {
             // one of a launcher that is gone still waits, for the one recreated from its state
             if (userAppLaunch !== waiting || isFinishing || isDestroyed) return@launch
+            val current = launchCoordinator.isCurrent(waiting.ticket)
+            val saved = current && SavedUserAppLaunches.handOver(this, waiting.id)
             userAppLaunch = null
-            if (!launchCoordinator.isCurrent(waiting.ticket)) return@launch
+            if (!current) return@launch
             app.args.firstOrNull()?.let { Library.flatpakNames[it] = app.name }
             startActivity(Intent(this, SessionActivity::class.java)
                 .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_RUN)
                 .putExtra(SessionService.EXTRA_PROGRAM, app.program)
                 .putExtra(SessionService.EXTRA_PROGRAM_ARGS, app.args.toTypedArray())
-                .putExtra(SessionService.EXTRA_PROGRAM_INSTANCE, app.instance))
+                .putExtra(SessionService.EXTRA_PROGRAM_INSTANCE, app.instance)
+                .putExtra(SessionActivity.EXTRA_USER_APP_LAUNCH, waiting.id.takeIf { saved }))
         }
         if (!waits) userAppLaunch = null
     }
@@ -1464,10 +1467,20 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     /** The waiting launches that saved states hold, on disk: a process that ends must neither lose one nor start it twice. */
-    private object SavedUserAppLaunches {
+    internal object SavedUserAppLaunches {
         private fun prefs(context: android.content.Context) = context.getSharedPreferences("user_app_launches", MODE_PRIVATE)
 
-        fun has(context: android.content.Context, id: String) = prefs(context).contains(id)
+        // on their way to a session of this process: saved until it has begun, but no launcher's any more
+        private val handedOver = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+        fun has(context: android.content.Context, id: String) = id !in handedOver && prefs(context).contains(id)
+
+        fun handOver(context: android.content.Context, id: String): Boolean = has(context, id) && handedOver.add(id)
+
+        /** The session that [handOver] was for has begun, or will not. */
+        fun finish(context: android.content.Context, id: String) {
+            prefs(context).edit().remove(id).commit()
+        }
 
         fun put(context: android.content.Context, id: String) {
             val now = System.currentTimeMillis()

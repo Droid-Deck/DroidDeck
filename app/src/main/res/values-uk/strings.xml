@@ -2496,6 +2496,7 @@
     <string name="appimg_import_failed">Не вдалося імпортувати</string>
     <string name="appimg_gone">Цього AppImage більше немає</string>
     <string name="appimg_update_failed">Не вдалося оновити</string>
+    <string name="appimg_update_unfinished">Оновлення збережено, але воно ще не використовується. DroidDeck завершить його пізніше.</string>
     <string name="appimg_in_use">Застосунок використовується. Зупиніть сеанс і спробуйте ще раз.</string>
     <string name="appimg_extracting">Розпакування %1$s</string>
     <string name="appimg_extract_failed">Не вдалося розпакувати AppImage</string>

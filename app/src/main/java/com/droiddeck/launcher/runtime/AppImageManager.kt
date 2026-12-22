@@ -377,6 +377,8 @@ object AppImageManager {
                         put = putInPlace(work, dir, meta)
                     } -> context.getString(R.string.appimg_in_use)
                     put -> null
+                    // the image is in its place: settle() has the app follow
+                    pendingWork(dir) == work.name -> context.getString(R.string.appimg_update_unfinished)
                     else -> context.getString(R.string.appimg_extract_failed)
                 }
                 if (put && !File(dir, PENDING).exists()) dropUnusedVersions(context, dir)
@@ -463,7 +465,7 @@ object AppImageManager {
     internal fun putInPlace(work: File, dir: File, meta: Map<String, String> = emptyMap()): Boolean {
         val image = File(work, IMAGE)
         val version = File(dir, "app-${UUID.randomUUID()}")
-        val record = releaseRecord(dir, stamp(image), meta)?.put("work", work.name)?.put("version", version.name) ?: return false
+        val record = releaseRecord(dir, stamp(image) ?: return false, meta)?.put("work", work.name)?.put("version", version.name) ?: return false
         if (!image.isFile || !File(work, "app").renameTo(version)) return false
         if (!FileUtils.replaceString(File(dir, PENDING), record.toString()) || !image.renameTo(File(dir, IMAGE))) {
             File(dir, PENDING).delete()
@@ -484,7 +486,7 @@ object AppImageManager {
         val app = File(dir, "app")
         val work = File(dir, File(record.optString("work")).name).takeIf { it.name.startsWith(WORK_PREFIX) }
         val version = record.optString("version").takeIf { VERSION.matches(it) && File(dir, it).isDirectory }
-        fun isRecorded(file: File) = file.isFile && stamp(file) == record.optString("image")
+        fun isRecorded(file: File) = file.isFile && isStamped(file, record.optString("image"))
         // a first import has nothing before it to go back to: it is completed
         if (work != null && version != null && !app.exists() && !image.exists() && isRecorded(File(work, IMAGE))) File(work, IMAGE).renameTo(image)
         if (isRecorded(image)) {
@@ -512,12 +514,26 @@ object AppImageManager {
         work?.let(FileUtils::delete)
     }
 
-    internal fun stamp(image: File) = "${image.length()} ${image.lastModified()}"
+    /** What tells an image from another put in its place, of the same size and time too; a move within the import keeps it. */
+    internal fun stamp(image: File): String? = try {
+        // "(dev=…,ino=…)", of which a restart may change the device
+        val file = java.nio.file.Files.readAttributes(image.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java).fileKey()
+        val number = Regex("ino=(\\d+)").find(file?.toString().orEmpty())?.groupValues?.get(1)
+        listOfNotNull(image.length(), image.lastModified(), number).joinToString(" ")
+    } catch (e: java.io.IOException) {
+        null
+    }
+
+    /** Whether [image] is the one with [stamp], which has no number of the file when it was made before those were kept. */
+    private fun isStamped(image: File, stamp: String?): Boolean {
+        val now = stamp(image) ?: return false
+        return stamp == now || stamp?.count { it == ' ' } == 1 && now.startsWith("$stamp ")
+    }
 
     /** The kept image, when the app has replaced it since DroidDeck installed it. */
     fun replacedImage(dir: File): File? {
         val image = File(dir, IMAGE).takeIf { it.isFile } ?: return null
-        return image.takeIf { FileUtils.readString(File(dir, INSTALLED))?.trim() != stamp(it) }
+        return image.takeIf { !isStamped(it, FileUtils.readString(File(dir, INSTALLED))?.trim()) }
     }
 
     /**
@@ -535,8 +551,8 @@ object AppImageManager {
                 a != null && a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_size == b.st_size && a.st_mtime == b.st_mtime
             fun current() = try { Os.stat(image.path) } catch (e: android.system.ErrnoException) { null }
             val state = guestState(image) ?: return false
-            val stamp = stamp(image)
-            if (!same(current(), opened) || FileUtils.readString(File(dir, INSTALLED))?.trim() == stamp) return false
+            val stamp = stamp(image) ?: return false
+            if (!same(current(), opened) || isStamped(image, FileUtils.readString(File(dir, INSTALLED))?.trim())) return false
             if (!matches(it.buffered(1 shl 16))) return false
             synchronized(lock) {
                 if (!isInstance(dir, instance) || isRemoved(dir)) return false

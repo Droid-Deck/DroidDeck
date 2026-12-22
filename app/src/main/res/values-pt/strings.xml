@@ -2483,6 +2483,7 @@
     <string name="appimg_import_failed">Falha na importação</string>
     <string name="appimg_gone">Esse AppImage não existe mais</string>
     <string name="appimg_update_failed">Falha na atualização</string>
+    <string name="appimg_update_unfinished">A atualização foi salva, mas ainda não está em uso. O DroidDeck vai concluí-la mais tarde.</string>
     <string name="appimg_in_use">O app está em uso. Pare a sessão e tente de novo.</string>
     <string name="appimg_extracting">Extraindo %1$s</string>
     <string name="appimg_extract_failed">Não foi possível extrair o AppImage</string>
