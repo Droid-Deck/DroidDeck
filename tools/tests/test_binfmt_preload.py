@@ -278,15 +278,17 @@ class BinfmtPreloadTest(unittest.TestCase):
         self.assertEqual(self.run_program("execve", program), (3, "errno %d" % errno.ENOEXEC, None))
 
     def arm64_appimage(self, name, filesystem, interpreter=None):
-        image = bytearray(128)
+        image = bytearray(160)
         image[0:4], image[4], image[5], image[8:11], image[18] = b"\x7fELF", 2, 1, b"AI\x02", 183
         image[0x28:0x30] = (64).to_bytes(8, "little")
         image[0x3A:0x3C], image[0x3C:0x3E] = (32).to_bytes(2, "little"), (1).to_bytes(2, "little")
         image[96:102] = filesystem
+        if filesystem.startswith(b"hsqs"):
+            image[136:144] = (64).to_bytes(8, "little")  # bytes_used
         if interpreter:
-            # a PT_INTERP after the filesystem's start
-            name_at = 128 + 56
-            image[0x20:0x28] = (128).to_bytes(8, "little")
+            # a PT_INTERP after the filesystem
+            name_at = 160 + 56
+            image[0x20:0x28] = (160).to_bytes(8, "little")
             image[0x36:0x38], image[0x38:0x3A] = (56).to_bytes(2, "little"), (1).to_bytes(2, "little")
             header = bytearray(56)
             header[0:4] = (3).to_bytes(4, "little")
@@ -326,6 +328,31 @@ class BinfmtPreloadTest(unittest.TestCase):
                 target = program.name if how in ("execvp", "execvpe", "spawnp") else program
                 self.assertEqual(self.run_program(how, target, desktop=False, DD_APPIMAGE_EXEC="1"),
                                  (3, "errno %d" % errno.ETXTBSY, None))
+
+    def test_an_appimage_that_is_still_being_copied_is_refused_whoever_owns_it(self):
+        complete = self.arm64_appimage("App.AppImage", b"hsqs\0\0").read_bytes()
+        busy = (3, "errno %d" % errno.ETXTBSY, None)
+        for size, started in ((len(complete), True), (len(complete) + 4096, True), (len(complete) - 1, False), (120, False)):
+            for how in ("execve", "execvp", "spawn", "spawnp"):
+                with self.subTest(size=size, how=how):
+                    self.log.unlink(missing_ok=True)
+                    program = self.file("App.AppImage", complete[:size].ljust(size, b"\0"))
+                    target = program.name if how in ("execvp", "spawnp") else program
+                    ran = self.run_program(how, target, desktop=False, DD_APPIMAGE_EXEC="1")
+                    self.assertEqual(["appimage", str(program)] if started else None, ran[2])
+                    if not started:
+                        self.assertEqual(busy, ran)
+
+    def test_a_dwarfs_appimage_is_not_measured_as_squashfs(self):
+        program = self.arm64_appimage("App.AppImage", b"DWARFS")
+        data = bytearray(program.read_bytes())
+        data[102:] = b"\xff" * (len(data) - 102)
+        for size in (len(data), 110):
+            with self.subTest(size=size):
+                self.log.unlink(missing_ok=True)
+                self.file("App.AppImage", bytes(data[:size]))
+                self.assertEqual((7, "", ["appimage", str(program)]),
+                                 self.run_program("execve", program, desktop=False, DD_APPIMAGE_EXEC="1"))
 
     def test_the_file_actions_are_carried_out_before_a_busy_appimage_is_refused(self):
         program = self.arm64_appimage("App.AppImage", b"hsqs\0\0")

@@ -167,6 +167,23 @@ static int open_appimage(const char *path, int executable) {
   return -1;
 }
 
+// Whether a squashfs image ends before its filesystem does: it is still being copied. DwarFS states no size.
+static int is_incomplete(int fd) {
+  struct {
+    char magic[4];
+    unsigned char fields[36];
+    uint64_t bytes_used;
+  } super;
+  Elf64_Ehdr eh;
+  struct stat st;
+  if (pread(fd, &eh, sizeof eh, 0) != (ssize_t)sizeof eh) return 1;
+  uint64_t at = eh.e_shoff + (uint64_t)eh.e_shentsize * eh.e_shnum;
+  ssize_t n = pread(fd, &super, sizeof super, (off_t)at);
+  if (n < (ssize_t)sizeof super.magic || memcmp(super.magic, "hsqs", 4)) return 0;
+  if (n < (ssize_t)sizeof super || fstat(fd, &st) != 0) return 1;
+  return super.bytes_used > (uint64_t)st.st_size - at;
+}
+
 static int is_appimage(const char *path) {
   int fd = open_appimage(path, 0);
   if (fd >= 0) close(fd);
@@ -268,7 +285,7 @@ static void start_appimage(int image, const char *path, char *const argv[], char
 __attribute__((visibility("hidden"))) int dd_binfmt_before(const char *path, char *const argv[], char *const envp[]) {
   int image = open_appimage(path, 1);
   if (image >= 0) {
-    int busy = being_written(image);
+    int busy = being_written(image) || is_incomplete(image);
     if (!busy) start_appimage(image, path, argv, envp);
     close(image);
     if (busy) errno = ETXTBSY;
