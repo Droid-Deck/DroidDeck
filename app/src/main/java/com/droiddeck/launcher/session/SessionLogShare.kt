@@ -39,10 +39,14 @@ object SessionLogShare {
     fun performanceCsv(context: Context): File? {
         SessionPerformanceLog.recoverInterrupted(context)
         val sessionCsvs = sessions(context).mapNotNull { folder ->
-            File(folder, SessionPerformanceLog.FILE).takeIf { it.isFile }
+            File(folder, SessionPerformanceLog.FILE).takeIf { csv ->
+                csv.isFile && SessionPerformanceLog.validateAndRepairCsv(csv).also { if (!it) csv.delete() }
+            }
         }
         val standaloneDir = File(SessionFiles.logDirectory(context), SessionPerformanceLog.BENCHMARKS_DIR)
-        val standaloneCsvs = standaloneDir.listFiles { file -> file.isFile && file.extension == "csv" }?.toList().orEmpty()
+        val standaloneCsvs = standaloneDir.listFiles { file -> file.isFile && file.extension == "csv" }?.filter { csv ->
+            SessionPerformanceLog.validateAndRepairCsv(csv).also { if (!it) csv.delete() }
+        }.orEmpty()
         return (sessionCsvs + standaloneCsvs).maxByOrNull { it.lastModified() }
     }
 
