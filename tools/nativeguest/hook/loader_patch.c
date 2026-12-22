@@ -264,7 +264,7 @@ static int loader_repatch_file(const char *path, const struct loader_sig *expect
     link[sizeof(fd_dir) - 1 + n] = 0;
     long target_len = syscall(SYS_readlinkat, AT_FDCWD, link, target, sizeof(target) - 32);
     struct stat st;
-    if (target_len <= 0 || syscall(SYS_fstat, fd, &st) != 0) {
+    if (target_len <= 0 || syscall(SYS_fstat, fd, &st) != 0 || lent_present_stat(&st, fd, NULL, 0) != 0) {
         syscall(SYS_close, fd);
         return 0;
     }

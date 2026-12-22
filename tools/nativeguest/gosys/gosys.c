@@ -25,6 +25,7 @@ typedef uint16_t u16;
 #define SLOT_PATH_B 4096u
 #define SLOT_ARGV 8192u
 #define SLOT_ENV 16384u
+#define SLOT_STACK_END 40960u
 #define SLOT_PATH_CAP 4096u
 #define ARGV_CAP 1000u   // entries of the argv array that starts a program
 #define ENV_CAP 2000u
@@ -42,7 +43,7 @@ enum {
     NR_SETREUID = 145, NR_SETUID = 146, NR_SETRESUID = 147, NR_GETRESUID = 148, NR_SETRESGID = 149,
     NR_GETRESGID = 150, NR_SETGROUPS = 159, NR_GETUID = 174, NR_GETEUID = 175, NR_GETGID = 176,
     NR_GETEGID = 177, NR_FSTAT = 80, NR_GETDENTS64 = 61, NR_SOCKET = 198, NR_SENDTO = 206, NR_SENDMSG = 211, NR_GETSOCKOPT = 209, NR_RECVMSG = 212, NR_CLOSE = 57,
-    NR_READ = 63, NR_MMAP = 222, NR_FTRUNCATE = 46, NR_FCNTL = 25, NR_CLOCK_GETTIME = 113,
+    NR_READ = 63, NR_MMAP = 222, NR_FTRUNCATE = 46, NR_FCNTL = 25, NR_FCHMOD = 52, NR_FLOCK = 32, NR_PREAD64 = 67, NR_PWRITE64 = 68, NR_CLOCK_GETTIME = 113,
 };
 
 __attribute__((section(".hdr"), used))
@@ -229,7 +230,7 @@ static char *take_slot(const struct gosys_hdr *h, u32 *held) {
     u64 *owner = (u64 *)(base + 64);
     u64 me = thread_tag() | 1; // never 0
     u32 mine = NO_SLOT;
-    // A slot of this goroutine that is still taken now (cxgo_entry gives back those of its vfork
+    // A slot of this goroutine that is still taken now (reclaim_left_slots gives back those of its vfork
     // children) is its own again
     for (u32 i = 0; i < GOSYS_SLOTS; i++) {
         if (__atomic_load_n(&owner[i], __ATOMIC_RELAXED) != me) continue;
@@ -1488,6 +1489,263 @@ static int self_exe_link(const char *p) {
     return d > p && same_str(d, "/exe") && (i64)pid == sc(172 /* getpid */, 0, 0, 0, 0, 0, 0);
 }
 
+// ---- Given rights ------------------------------------------------------------------------
+// The mode a file or folder is shown with that was given its owner's rights: hook/lend.c, whose files, order and
+// lock these keep to.
+
+#define LENT_TEXT 4096u  // LENT_MAX of hook/lend.c, in the slot's environment area
+// What is too large for a goroutine's stack is where these calls, which have one path, need no second one
+#define LENT_SB(text, i) ((u64 *)((text) - SLOT_ENV + SLOT_PATH_B) + 16 * (i))
+#define S_ISUID_ 04000u
+#define S_ISVTX_ 01000u
+#define E_INTR 4
+#define E_NOSPC 28
+#define E_NODATA 61
+#define E_OPNOTSUPP 95
+
+static const char k_lent_xattr[] = "user.droiddeck.mode";
+
+static u32 lent_mark(u32 mode) {
+    return (mode & S_IFMT_) == S_IFDIR_ ? S_ISUID_ : (mode & S_IFMT_) == S_IFREG_ ? S_ISVTX_ : 0;
+}
+
+static u32 lent_mode_of(const u64 *sb) { return ((const u32 *)sb)[4]; }
+
+static u64 lent_put(char *out, u64 v, u32 base) {
+    char d[24];
+    u64 k = 0;
+    do { d[k++] = (char)('0' + v % base); v /= base; } while (v);
+    for (u64 j = 0; j < k; j++) out[j] = d[k - 1 - j];
+    return k;
+}
+
+// A number and the space or end after it; 0 when there is none
+static int lent_num(const char **p, const char *end, u32 base, u64 *v) {
+    const char *s = *p;
+    *v = 0;
+    while (s < end && *s >= '0' && (u32)(*s - '0') < base) *v = *v * base + (u64)(*s++ - '0');
+    if (s == *p) return 0;
+    if (s < end && *s == ' ') s++;
+    *p = s;
+    return 1;
+}
+
+static void lent_notes_path(const struct gosys_hdr *h, char *text) {
+    static const char name[] = "/var/lib/droiddeck-lent";
+    mcopy(text, h->root, h->root_len);
+    mcopy(text + h->root_len, name, sizeof(name));
+}
+
+// The notes' file; its path is in `text`
+static i64 lent_open_notes(const struct gosys_hdr *h, char *text) {
+    static const char dirs[] = "/var/lib";
+    const i64 flags = 2 /* O_RDWR */ | O_CREAT_;
+    if (h->root_len == 0) return -E_NOENT;
+    lent_notes_path(h, text);
+    i64 fd = sc(NR_OPENAT, AT_FDCWD, (i64)text, flags | O_CLOEXEC_ | O_NOFOLLOW_, 0600, 0, 0);
+    if (fd != -E_NOENT) return fd;
+    for (u64 n = 4; n <= sizeof(dirs) - 1; n += 4) {
+        text[h->root_len + n] = '\0';
+        sc(NR_MKDIRAT, AT_FDCWD, (i64)text, 0755, 0, 0, 0);
+        text[h->root_len + n] = '/';
+    }
+    return sc(NR_OPENAT, AT_FDCWD, (i64)text, flags | O_CLOEXEC_ | O_NOFOLLOW_, 0600, 0, 0);
+}
+
+static i64 lent_lock(const struct gosys_hdr *h, char *text, int how) {
+    i64 fd = lent_open_notes(h, text);
+    if (fd < 0) return fd;
+    i64 r;
+    while ((r = sc(NR_FLOCK, fd, how, 0, 0, 0, 0)) == -E_INTR) {}
+    if (r == 0) return fd;
+    sc(NR_CLOSE, fd, 0, 0, 0, 0, 0);
+    return r;
+}
+
+static void lent_unlock(i64 fd) {
+    if (fd < 0) return;
+    sc(NR_FLOCK, fd, 8 /* LOCK_UN */, 0, 0, 0, 0);
+    sc(NR_CLOSE, fd, 0, 0, 0, 0, 0);
+}
+
+static void lent_link(char *out, i64 fd) {
+    static const char dir[] = "/proc/self/fd/";
+    mcopy(out, dir, sizeof(dir) - 1);
+    out[sizeof(dir) - 1 + lent_put(out + sizeof(dir) - 1, (u64)fd, 10)] = '\0';
+}
+
+// 1, 0 when nothing is kept, -1 when it cannot be read
+static int lent_kept(i64 fd, u32 *mode, u32 *given) {
+    char link[40], text[32];
+    lent_link(link, fd);
+    i64 n = sc(NR_GETXATTR, (i64)link, (i64)k_lent_xattr, (i64)text, sizeof(text), 0, 0);
+    if (n < 0) return n == -E_NODATA || n == -E_OPNOTSUPP ? 0 : -1;
+    const char *p = text;
+    u64 m, g;
+    if (!lent_num(&p, text + n, 8, &m) || !lent_num(&p, text + n, 8, &g)) return 0;
+    *mode = (u32)m;
+    *given = (u32)g;
+    return 1;
+}
+
+// The last note of the file `sb` is, that has the mode it was given. With `older`, its notes before there go.
+static int lent_noted(i64 notes, char *text, const u64 *sb, u32 *mode, i64 older) {
+    i64 n = sc(NR_PREAD64, notes, (i64)text, LENT_TEXT, 0, 0, 0);
+    int found = 0;
+    const char *end = text + (n > 0 ? n : 0);
+    for (const char *p = text; p < end;) {
+        const char *e = p;
+        while (e < end && *e != '\n') e++;
+        u64 dev, ino, m, given;
+        i64 line = p - text;
+        if (e < end && lent_num(&p, e, 10, &dev) && lent_num(&p, e, 10, &ino) && lent_num(&p, e, 8, &m) && lent_num(&p, e, 8, &given) &&
+            dev == sb[0] && ino == sb[1]) {
+            if (line < older) sc(NR_PWRITE64, notes, (i64)"x", 1, line, 0, 0);
+            if (given == (lent_mode_of(sb) & 07777u)) {
+                *mode = (u32)m;
+                found = 1;
+            }
+        }
+        p = e + 1;
+    }
+    return found;
+}
+
+static i64 lent_open(i64 dirfd, const char *path, i64 flags) {
+    if (path && !path[0] && dirfd == AT_FDCWD) path = ".";
+    if (!path || !path[0]) return dirfd;
+    return sc(NR_OPENAT, dirfd, (i64)path, O_PATH_ | O_CLOEXEC_ | ((flags & AT_SYMLINK_NOFOLLOW_) ? O_NOFOLLOW_ : 0), 0, 0, 0);
+}
+
+static int lent_exhausted(i64 err) { return err == -12 /* ENOMEM */ || err == -23 /* ENFILE */ || err == -24 /* EMFILE */; }
+
+static void lent_close(i64 fd, i64 dirfd) {
+    if (fd >= 0 && fd != dirfd) sc(NR_CLOSE, fd, 0, 0, 0, 0, 0);
+}
+
+// hook/lend.c lent_present(), with -errno
+static i64 lent_present(const struct gosys_hdr *h, char *text, u64 dev, u64 ino, u32 *mode, i64 dirfd, const char *path, i64 flags) {
+    i64 fd = lent_open(dirfd, path, flags);
+    u64 *sb = LENT_SB(text, 0), *size = LENT_SB(text, 1);
+    i64 same = 0;
+    if (fd < 0 && lent_exhausted(fd)) return fd;
+    if (fd >= 0 && sc(NR_FSTAT, fd, (i64)sb, 0, 0, 0, 0) == 0 && sb[0] == dev && sb[1] == ino && lent_mode_of(sb) == *mode) {
+        same = 1;
+        u32 shown = 0, given = 0;
+        lent_notes_path(h, text);
+        int quiet = sc(NR_NEWFSTATAT, AT_FDCWD, (i64)text, (i64)size, AT_SYMLINK_NOFOLLOW_, 0, 0) == 0 && size[6] == 0;
+        if (!quiet || lent_kept(fd, &shown, &given) != 1 || given != (*mode & 07777u)) {
+            shown = *mode & 07777u;
+            i64 notes = lent_lock(h, text, 2 /* LOCK_EX */);
+            if (notes >= 0) {
+                same = sc(NR_FSTAT, fd, (i64)sb, 0, 0, 0, 0) == 0 && lent_mode_of(sb) == *mode;
+                u32 kept;
+                if (same && (lent_noted(notes, text, sb, &kept, 0) || (lent_kept(fd, &kept, &given) == 1 && given == shown))) shown = kept;
+            } else if (lent_exhausted(notes)) {
+                same = notes;
+            }
+            lent_unlock(notes);
+        }
+        if (same > 0) *mode = (*mode & S_IFMT_) | shown;
+    }
+    lent_close(fd, dirfd);
+    return same;
+}
+
+// What newfstatat(), fstat() or statx() gave, with the mode to show; the call is made again when the file changed
+static i64 lent_shown(const struct gosys_hdr *h, char *text, i64 nr, const i64 *a, i64 r) {
+    while (r == 0) {
+        u32 mode;
+        u64 dev, ino;
+        if (nr == NR_STATX) {
+            const u32 *sx = (const u32 *)a[4];
+            if ((sx[0] & 0x103u) != 0x103u /* STATX_TYPE, STATX_MODE, STATX_INO */) return r;
+            mode = ((const u16 *)sx)[14];
+            dev = (sx[35] & 0xffu) | ((u64)sx[34] << 8) | ((u64)(sx[35] & ~0xffu) << 12);
+            ino = ((const u64 *)sx)[4];
+        } else {
+            const u64 *sb = (const u64 *)(nr == NR_FSTAT ? a[1] : a[2]);
+            mode = lent_mode_of(sb);
+            dev = sb[0];
+            ino = sb[1];
+        }
+        if (!(mode & lent_mark(mode))) return r;
+        i64 told = lent_present(h, text, dev, ino, &mode, a[0], nr == NR_FSTAT ? 0 : (const char *)a[1], nr == NR_STATX ? a[2] : nr == NR_NEWFSTATAT ? a[3] : 0);
+        if (told < 0) return told;
+        if (told) {
+            if (nr == NR_STATX) ((u16 *)a[4])[14] = (u16)mode;
+            else ((u32 *)(nr == NR_FSTAT ? a[1] : a[2]))[4] = mode;
+            return r;
+        }
+        r = sc(nr, a[0], a[1], a[2], a[3], a[4], a[5]);
+    }
+    return r;
+}
+
+// Whether a stat has a mode that lent_shown() has to look at
+static int lent_asks(i64 nr, const i64 *a) {
+    u32 mode = nr == NR_STATX ? ((const u16 *)a[4])[14] : lent_mode_of((const u64 *)(nr == NR_FSTAT ? a[1] : a[2]));
+    return (mode & lent_mark(mode)) != 0;
+}
+
+// hook/lend.c lent_chmod_marked(): 1 when nothing is kept, and the call is made as any other
+static i64 lent_chmod_marked(i64 notes, char *text, i64 dirfd, const char *path, u32 mode, i64 flags) {
+    i64 fd = lent_open(dirfd, path, flags), r = 1;
+    u64 *sb = LENT_SB(text, 0), *then = LENT_SB(text, 1), *at = LENT_SB(text, 2);
+    char link[40];
+    if (fd < 0 && lent_exhausted(fd)) return fd;
+    if (fd < 0 || sc(NR_FSTAT, fd, (i64)sb, 0, 0, 0, 0) != 0 || !(mode & lent_mark(lent_mode_of(sb)))) {
+        lent_close(fd, dirfd);
+        return r;
+    }
+    for (int i = 0; i < 16; i++) then[i] = sb[i];
+    ((u32 *)then)[4] = (lent_mode_of(sb) & S_IFMT_) | mode;
+    u32 was = 0, given = 0;
+    int kept = lent_kept(fd, &was, &given), noted = lent_noted(notes, text, then, &was, 0);
+    if (noted || kept < 0 || (kept == 1 && given == mode)) {
+        lent_link(link, fd);
+        u64 n = lent_put(text, sb[0], 10);
+        text[n++] = ' ';
+        n += lent_put(text + n, sb[1], 10);
+        for (int i = 0; i < 2; i++) {
+            text[n++] = ' ';
+            n += lent_put(text + n, mode, 8);
+        }
+        text[n++] = ' ';
+        i64 l = sc(NR_READLINKAT, AT_FDCWD, (i64)link, (i64)(text + n), 4095, 0, 0);
+        for (i64 i = 0; i < l; i++)
+            if (text[n + (u64)i] == '\n') l = 0;
+        r = -E_NOSPC;
+        if (sc(NR_FSTAT, notes, (i64)at, 0, 0, 0, 0) == 0) {
+            if (l > 0 && at[6] + n + (u64)l + 1 < LENT_TEXT) n += (u64)l;
+            text[n++] = '\n';
+            if (at[6] + n < LENT_TEXT && sc(NR_PWRITE64, notes, (i64)text, (i64)n, (i64)at[6], 0, 0) == (i64)n) {
+                lent_noted(notes, text, then, &was, (i64)at[6]);
+                r = sc(NR_FCHMODAT, AT_FDCWD, (i64)link, mode, 0, 0, 0);
+            }
+            i64 gone = r == 0 ? sc(NR_REMOVEXATTR, (i64)link, (i64)k_lent_xattr, 0, 0, 0, 0) : 0;
+            if (gone == 0 || gone == -E_NODATA) sc(NR_FTRUNCATE, notes, (i64)at[6], 0, 0, 0, 0);
+        }
+    }
+    lent_close(fd, dirfd);
+    return r;
+}
+
+static i64 lent_chmod(const struct gosys_hdr *h, char *text, i64 nr, const i64 *a) {
+    u32 mode = (u32)(nr == NR_FCHMOD ? a[1] : a[2]) & 07777u;
+    i64 flags = nr == NR_FCHMODAT2 ? a[3] : 0, r = 1;
+    const char *path = nr == NR_FCHMOD ? 0 : (const char *)a[1];
+    int marked = (mode & (S_ISUID_ | S_ISVTX_)) != 0;
+    i64 notes = lent_lock(h, text, marked ? 2 /* LOCK_EX */ : 1 /* LOCK_SH */);
+    if (lent_exhausted(notes)) return notes;
+    int whole = nr == NR_FCHMOD || (path && (path[0] || (flags & AT_EMPTY_PATH_)));
+    if (marked && notes >= 0 && whole && !(flags & ~(i64)(AT_SYMLINK_NOFOLLOW_ | AT_EMPTY_PATH_)))
+        r = lent_chmod_marked(notes, text, a[0], path, mode, flags);
+    if (r == 1) r = sc(nr, a[0], a[1], a[2], a[3], a[4], a[5]);
+    lent_unlock(notes);
+    return r;
+}
+
 static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int i1, int i2) {
     char *slot = take_slot(h, held);
     // the program runs from a patched copy: its own path is the one it was started by
@@ -1568,7 +1826,8 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
             return r < 0 ? ph_after(st, slot, NR_OPENAT, b, r) : r;
         }
     }
-    i64 r = sc(nr, a[0], a[1], a[2], a[3], a[4], a[5]);
+    i64 r = nr == NR_FCHMODAT || nr == NR_FCHMODAT2 ? lent_chmod(h, slot + SLOT_ENV, nr, a) : sc(nr, a[0], a[1], a[2], a[3], a[4], a[5]);
+    if (r == 0 && (nr == NR_NEWFSTATAT || nr == NR_STATX) && lent_asks(nr, a)) r = lent_shown(h, slot + SLOT_ENV, nr, a, r);
     if (proc_link && r > 0) r = unmap_prefix(h, (char *)a[2], r, 0);
     if (st && r == 0 && nr == NR_CHDIR) ph_moved(st, in_tree ? via : 0);
     if (in_tree && nr == NR_OPENAT && r >= 0 && r < (i64)PH_VIA_FDS) __atomic_store_n(&st->fd_via[r], (unsigned char)via, __ATOMIC_RELAXED);
@@ -1622,47 +1881,15 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
     return r;
 }
 
-// The call itself; a slot that it takes is given back by cxgo_entry
-static i64 handle(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i64 a1, i64 a2, i64 a3, i64 a4, i64 a5) {
-    i64 a[6] = { a0, a1, a2, a3, a4, a5 };
-    switch (nr) {
-    case NR_OPENAT: case NR_FACCESSAT: case NR_FACCESSAT2: case NR_FCHMODAT: case NR_FCHMODAT2:
-    case NR_FCHOWNAT: case NR_NEWFSTATAT: case NR_STATX: case NR_READLINKAT: case NR_MKDIRAT:
-    case NR_MKNODAT: case NR_UNLINKAT: case NR_UTIMENSAT: case NR_OPENAT2: case NR_NAME_TO_HANDLE_AT:
-    case NR_INOTIFY_ADD_WATCH: case NR_CHDIR: case NR_CHROOT: case NR_STATFS: case NR_TRUNCATE:
-    case NR_SETXATTR: case NR_LSETXATTR: case NR_GETXATTR: case NR_LGETXATTR: case NR_LISTXATTR:
-    case NR_LLISTXATTR: case NR_REMOVEXATTR: case NR_LREMOVEXATTR: case NR_RENAMEAT: case NR_RENAMEAT2:
-    case NR_LINKAT: case NR_SYMLINKAT: case NR_GETCWD: case NR_BIND: case NR_CONNECT: case NR_EXECVE: case NR_FSTAT: case NR_GETDENTS64:
-    case NR_GETUID: case NR_GETEUID: case NR_GETGID: case NR_GETEGID: case NR_GETRESUID: case NR_GETRESGID:
-    case NR_SETUID: case NR_SETGID: case NR_SETREUID: case NR_SETREGID: case NR_SETRESUID: case NR_SETRESGID:
-    case NR_SETGROUPS: case NR_FCHDIR: case NR_CLOSE: case NR_DUP: case NR_DUP3: case NR_FCNTL:
-        // The calls that carry paths: not mapped where the rootfs is not in its own place (above)
-        if (!rewriting(h)) return sc(nr, a0, a1, a2, a3, a4, a5);
-        break;
-    default:
-        return sc(nr, a0, a1, a2, a3, a4, a5);
-    }
+// The calls that need more than the program's stack is sure to have, on the slot's (see cxgo_entry)
+static i64 handle(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a) {
+    const i64 a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3], a4 = a[4], a5 = a[5];
     switch (nr) {
     case NR_OPENAT: case NR_FACCESSAT: case NR_FACCESSAT2: case NR_FCHMODAT: case NR_FCHMODAT2:
     case NR_FCHOWNAT: case NR_NEWFSTATAT: case NR_STATX: case NR_READLINKAT: case NR_MKDIRAT:
     case NR_MKNODAT: case NR_UNLINKAT: case NR_UTIMENSAT: case NR_OPENAT2: case NR_NAME_TO_HANDLE_AT:
     case NR_INOTIFY_ADD_WATCH:
         return with_paths(h, held, nr, a, 1, -1);
-    case NR_CLOSE: case NR_DUP: case NR_DUP3: case NR_FCNTL: {
-        struct ph_state *st = ph(h);
-        if (nr == NR_FCNTL && a1 != 0 /* F_DUPFD */ && a1 != 1030 /* F_DUPFD_CLOEXEC */) return sc(nr, a0, a1, a2, a3, a4, a5);
-        // not a child's on its way to execve(), as in ph_moved(): its descriptors are its own
-        if (!st || __atomic_load_n(&st->known, __ATOMIC_ACQUIRE) != 2 || st->pid != (u32)sc(NR_GETPID, 0, 0, 0, 0, 0, 0))
-            return sc(nr, a0, a1, a2, a3, a4, a5);
-        int moving = nr == NR_DUP3 && ph_moving(st);
-        unsigned char via = (u64)a0 < PH_VIA_FDS ? __atomic_load_n(&st->fd_via[a0], __ATOMIC_RELAXED) : 0;
-        // before the close: the number may be another file's right after it
-        if (nr == NR_CLOSE && via) __atomic_store_n(&st->fd_via[a0], (unsigned char)0, __ATOMIC_RELAXED);
-        i64 r = sc(nr, a0, a1, a2, a3, a4, a5);
-        if (nr != NR_CLOSE && r >= 0 && r < (i64)PH_VIA_FDS) __atomic_store_n(&st->fd_via[r], via, __ATOMIC_RELAXED);
-        ph_moving_end(st, moving);
-        return r;
-    }
     case NR_FCHDIR: {
         struct ph_state *st = ph(h);
         int moving = ph_moving(st);
@@ -1694,6 +1921,7 @@ static i64 handle(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i64 a1, 
     }
     case NR_FSTAT: {
         i64 r = sc(nr, a0, a1, 0, 0, 0, 0);
+        if (r == 0 && lent_asks(nr, a)) r = lent_shown(h, take_slot(h, held) + SLOT_ENV, nr, a, r);
         struct ph_state *st = ph(h);
         if (r != 0 || __atomic_load_n(&st->known, __ATOMIC_ACQUIRE) != 2) return r;
         ph_present_identity(st, (u64 *)a1);
@@ -1707,17 +1935,11 @@ static i64 handle(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i64 a1, 
         }
         return r;
     }
+    case NR_FCHMOD:
+        return lent_chmod(h, take_slot(h, held) + SLOT_ENV, nr, a);
     case NR_GETCWD: {
         i64 r = sc(nr, a0, a1, 0, 0, 0, 0);
         return r > 0 ? unmap_prefix(h, (char *)a0, r, 1) : r;
-    }
-    case NR_GETUID: case NR_GETEUID: case NR_GETGID: case NR_GETEGID: case NR_SETUID: case NR_SETGID:
-    case NR_SETREUID: case NR_SETREGID: case NR_SETRESUID: case NR_SETRESGID: case NR_SETGROUPS:
-        return 0;
-    case NR_GETRESUID: case NR_GETRESGID: {
-        i64 r = sc(nr, a0, a1, a2, 0, 0, 0);
-        if (r == 0) *(u32 *)a0 = *(u32 *)a1 = *(u32 *)a2 = 0;
-        return r;
     }
     case NR_BIND: case NR_CONNECT:
         return with_sockaddr(h, held, nr, a0, a1, a2);
@@ -1726,7 +1948,7 @@ static i64 handle(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i64 a1, 
         u32 *count = execs_on_their_way(h);
         __atomic_fetch_add(count, 1, __ATOMIC_RELAXED);
         i64 r = with_execve(h, held, a0, a1, a2);
-        count_down(count); // it did return: it failed, and cxgo_entry gives its slot back
+        count_down(count); // it did return: it failed, and with_slot gives its slot back
         return r;
     }
     default:
@@ -1734,13 +1956,85 @@ static i64 handle(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i64 a1, 
     }
 }
 
+struct on_slot {
+    const struct gosys_hdr *h;
+    i64 nr, a[6];
+    u32 held;
+};
+
+__attribute__((noinline)) static i64 handle_on_slot(struct on_slot *c) { return handle(c->h, &c->held, c->nr, c->a); }
+
+// Go calls Syscall6 with no more than some hundred bytes of stack to be sure of (its nosplit limit is 800, callers
+// included), and what is below may be another's: only a small part runs there. The signals have their own stack.
+__attribute__((noinline)) static i64 with_slot(const struct gosys_hdr *h, i64 nr, i64 a0, i64 a1, i64 a2, i64 a3, i64 a4, i64 a5) {
+    u32 held;
+    char *end = take_slot(h, &held) + SLOT_STACK_END;
+    struct on_slot *c = (struct on_slot *)(end - 128);
+    _Static_assert(sizeof(*c) <= 128, "the arguments fit");
+    c->h = h;
+    c->nr = nr;
+    c->a[0] = a0; c->a[1] = a1; c->a[2] = a2; c->a[3] = a3; c->a[4] = a4; c->a[5] = a5;
+    c->held = held;
+    register i64 x0 __asm__("x0") = (i64)c;
+    register i64 x1 __asm__("x1") = (i64)handle_on_slot;
+    __asm__ volatile("mov x19, sp\n\tmov sp, x0\n\tblr x1\n\tmov sp, x19"
+                     : "+r"(x0), "+r"(x1)
+                     :
+                     : "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17",
+                       "x19", "x30", "memory", "cc");
+    put_slot(h, held);
+    return x0;
+}
+
+static i64 dispatch(const struct gosys_hdr *h, i64 nr, i64 a0, i64 a1, i64 a2, i64 a3, i64 a4, i64 a5) {
+    switch (nr) {
+    case NR_OPENAT: case NR_FACCESSAT: case NR_FACCESSAT2: case NR_FCHMODAT: case NR_FCHMODAT2:
+    case NR_FCHOWNAT: case NR_NEWFSTATAT: case NR_STATX: case NR_READLINKAT: case NR_MKDIRAT:
+    case NR_MKNODAT: case NR_UNLINKAT: case NR_UTIMENSAT: case NR_OPENAT2: case NR_NAME_TO_HANDLE_AT:
+    case NR_INOTIFY_ADD_WATCH: case NR_CHDIR: case NR_CHROOT: case NR_STATFS: case NR_TRUNCATE:
+    case NR_SETXATTR: case NR_LSETXATTR: case NR_GETXATTR: case NR_LGETXATTR: case NR_LISTXATTR:
+    case NR_LLISTXATTR: case NR_REMOVEXATTR: case NR_LREMOVEXATTR: case NR_RENAMEAT: case NR_RENAMEAT2:
+    case NR_LINKAT: case NR_SYMLINKAT: case NR_GETCWD: case NR_BIND: case NR_CONNECT: case NR_EXECVE: case NR_FSTAT: case NR_GETDENTS64:
+    case NR_FCHDIR: case NR_FCHMOD:
+        // The calls that carry paths: not mapped where the rootfs is not in its own place (above)
+        if (!rewriting(h)) break;
+        return with_slot(h, nr, a0, a1, a2, a3, a4, a5);
+    case NR_CLOSE: case NR_DUP: case NR_DUP3: case NR_FCNTL: {
+        if (!rewriting(h)) break;
+        struct ph_state *st = ph(h);
+        if (nr == NR_FCNTL && a1 != 0 /* F_DUPFD */ && a1 != 1030 /* F_DUPFD_CLOEXEC */) return sc(nr, a0, a1, a2, a3, a4, a5);
+        // not a child's on its way to execve(), as in ph_moved(): its descriptors are its own
+        if (!st || __atomic_load_n(&st->known, __ATOMIC_ACQUIRE) != 2 || st->pid != (u32)sc(NR_GETPID, 0, 0, 0, 0, 0, 0))
+            return sc(nr, a0, a1, a2, a3, a4, a5);
+        int moving = nr == NR_DUP3 && ph_moving(st);
+        unsigned char via = (u64)a0 < PH_VIA_FDS ? __atomic_load_n(&st->fd_via[a0], __ATOMIC_RELAXED) : 0;
+        // before the close: the number may be another file's right after it
+        if (nr == NR_CLOSE && via) __atomic_store_n(&st->fd_via[a0], (unsigned char)0, __ATOMIC_RELAXED);
+        i64 r = sc(nr, a0, a1, a2, a3, a4, a5);
+        if (nr != NR_CLOSE && r >= 0 && r < (i64)PH_VIA_FDS) __atomic_store_n(&st->fd_via[r], via, __ATOMIC_RELAXED);
+        ph_moving_end(st, moving);
+        return r;
+    }
+    case NR_GETUID: case NR_GETEUID: case NR_GETGID: case NR_GETEGID: case NR_SETUID: case NR_SETGID:
+    case NR_SETREUID: case NR_SETREGID: case NR_SETRESUID: case NR_SETRESGID: case NR_SETGROUPS:
+        if (!rewriting(h)) break;
+        return 0;
+    case NR_GETRESUID: case NR_GETRESGID: {
+        if (!rewriting(h)) break;
+        i64 r = sc(nr, a0, a1, a2, 0, 0, 0);
+        if (r == 0) *(u32 *)a0 = *(u32 *)a1 = *(u32 *)a2 = 0;
+        return r;
+    }
+    default:
+        break;
+    }
+    return sc(nr, a0, a1, a2, a3, a4, a5);
+}
+
 __attribute__((section(".text.cxgo_entry"), used, noinline))
 i64 cxgo_entry(i64 a0, i64 a1, i64 a2, i64 a3, i64 a4, i64 a5, i64 unused, i64 nr) {
     (void)unused;
     const struct gosys_hdr *h = hdr();
-    u32 held = NO_SLOT;
     reclaim_left_slots(h);
-    i64 r = handle(h, &held, nr, a0, a1, a2, a3, a4, a5);
-    put_slot(h, held);
-    return r;
+    return dispatch(h, nr, a0, a1, a2, a3, a4, a5);
 }

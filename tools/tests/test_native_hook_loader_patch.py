@@ -26,6 +26,7 @@ HARNESS = r"""
 static char g_ddnatv_root[PATH_MAX];
 static size_t g_ddnatv_root_len;
 static void init_ddnatv_hook(void) {}
+static int lent_present_stat(struct stat *st, int dirfd, const char *path, int flags) { (void)st, (void)dirfd, (void)path, (void)flags; return 0; }
 #include "loader_patch.c"
 
 int main(int argc, char **argv) {

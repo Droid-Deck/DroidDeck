@@ -516,11 +516,12 @@ static void present_owner_as_root(uid_t *uid, gid_t *gid) {
 }
 
 // What the stat() family returns: emulated hard links as real ones, the app's files as root's. The
-// file is `path` relative to `dirfd`, or the file dirfd when path is NULL (-1 and NULL: not known). 0, or -1 and errno.
-static int apply_stat_emulation(struct stat *st, int dirfd, const char *path) {
+// file is `path` relative to `dirfd`, or the file dirfd when path is NULL (-1 and NULL: not known), asked for with
+// `flags`. 0, or -1 and errno.
+static int apply_stat_emulation(struct stat *st, int dirfd, const char *path, int flags) {
     if (!st) return 0;
+    if (lent_present_stat(st, dirfd, path, flags) != 0) return -1;
     struct stat kernel = *st;
-    lent_present_mode(st->st_dev, st->st_ino, &st->st_mode, dirfd, path);
     apply_emulated_hardlink(st);
     present_owner_as_root(&st->st_uid, &st->st_gid);
     owner_recorded(&kernel, dirfd, path, &st->st_uid, &st->st_gid);
@@ -580,6 +581,7 @@ static int ddnatv_emulate_hardlinkat(int olddirfd, const char *rold, int newdirf
         errno = EPERM;
         return -1;
     }
+    if (lent_present_stat(&st, olddirfd, rold, 0) != 0) return -1;
 
     // a name already there stays: link() gives EEXIST for it (O_EXCL below), whatever it is
 #ifdef DDNATV_HOST_TEST

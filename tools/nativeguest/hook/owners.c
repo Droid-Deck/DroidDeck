@@ -14,7 +14,7 @@
 // 1: some are kept in this rootfs. Until then it is looked at each time, as another process may keep one since.
 static int g_owner_records;
 
-static int is_owner_xattr(const char *name) { return name != NULL && strcmp(name, k_owner_xattr) == 0; }
+static int is_hook_xattr(const char *name) { return name != NULL && (strcmp(name, k_owner_xattr) == 0 || strcmp(name, k_lent_xattr) == 0); }
 
 static int owner_links_dir(char *out, size_t size) {
     if (!g_ddnatv_root_len) return 0;
@@ -177,9 +177,8 @@ static int owner_recorded(const struct stat *st, int dirfd, const char *path, ui
     return found;
 }
 
-// setxattr() or removexattr() of the owner on the file `name`; one the kernel refuses for want of the
-// owner's write right (a read-only file or folder) is made with that right lent for the call, through a
-// descriptor of the file, so that its mode goes back on it and not on another that took its name
+// setxattr() or removexattr() of the owner on the file `name`; a file or folder without its owner's rights is given
+// them for it (lend.c)
 static int owner_xattr_change(const char *name, const char *text, int len) {
     long r = text ? call_orig_syscall(SYS_setxattr, (unsigned long)name, (unsigned long)k_owner_xattr, (unsigned long)text, (unsigned long)len, 0, 0)
                   : call_orig_syscall(SYS_removexattr, (unsigned long)name, (unsigned long)k_owner_xattr, 0, 0, 0, 0);
@@ -192,20 +191,13 @@ static int owner_xattr_change(const char *name, const char *text, int len) {
     char link[64];
     snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
     struct stat st;
-    mode_t mode, lent;
     r = -1;
     int err = EACCES;
     lend_lock();
-    int given = call_orig_syscall(SYS_fstat, (unsigned long)fd, (unsigned long)&st, 0, 0, 0, 0) == 0
-                    ? lend_begin(fd, S_ISDIR(st.st_mode) ? 0700 : 0600, &mode, &lent) : 0;
-    if (given) {
+    if (lent_stat(fd, &st) && lend_rights(fd, S_ISDIR(st.st_mode) ? 0700 : 0600)) {
         r = text ? call_orig_syscall(SYS_setxattr, (unsigned long)link, (unsigned long)k_owner_xattr, (unsigned long)text, (unsigned long)len, 0, 0)
                  : call_orig_syscall(SYS_removexattr, (unsigned long)link, (unsigned long)k_owner_xattr, 0, 0, 0, 0);
         err = errno;
-        if (given == 1) {
-            lend_end(fd, mode, lent);
-            lend_done();
-        }
     }
     lend_unlock();
     call_orig_syscall(SYS_close, (unsigned long)fd, 0, 0, 0, 0, 0);

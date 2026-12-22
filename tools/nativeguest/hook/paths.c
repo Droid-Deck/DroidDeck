@@ -1163,12 +1163,14 @@ static ssize_t postprocess_readlink(const char *linkpath, char *buf, ssize_t ret
 static const char k_selinux_xattr[] = "security.selinux";
 // owners.c
 static const char k_owner_xattr[] = "user.droiddeck.owner";
+// lend.c
+static const char k_lent_xattr[] = "user.droiddeck.mode";
 
 static int is_selinux_xattr(const char *name) {
     return name != NULL && strcmp(name, k_selinux_xattr) == 0;
 }
 
-// Removes "security.selinux" and the hook's own owner (owners.c) from a listxattr() result (NUL-separated names); returns the new length.
+// Removes "security.selinux" and the hook's own (owners.c, lend.c) from a listxattr() result (NUL-separated names); returns the new length.
 static ssize_t drop_selinux_xattr(char *list, ssize_t len) {
     if (!list || len <= 0) return len;
     ssize_t out = 0;
@@ -1178,7 +1180,8 @@ static ssize_t drop_selinux_xattr(char *list, ssize_t len) {
         ssize_t entry = (ssize_t)name_len + 1;
         if (entry > len - i) entry = len - i;
         int hidden = (name_len == sizeof(k_selinux_xattr) - 1 && memcmp(list + i, k_selinux_xattr, name_len) == 0) ||
-                     (name_len == sizeof(k_owner_xattr) - 1 && memcmp(list + i, k_owner_xattr, name_len) == 0);
+                     (name_len == sizeof(k_owner_xattr) - 1 && memcmp(list + i, k_owner_xattr, name_len) == 0) ||
+                     (name_len == sizeof(k_lent_xattr) - 1 && memcmp(list + i, k_lent_xattr, name_len) == 0);
         if (!hidden) {
             memmove(list + out, list + i, (size_t)entry);
             out += entry;

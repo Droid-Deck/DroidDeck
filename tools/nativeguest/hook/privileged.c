@@ -130,8 +130,8 @@ static int chown_once(int dirfd, const char *pathname, uid_t owner, gid_t group,
 static int chown_at(int dirfd, const char *pathname, uid_t owner, gid_t group, int flags) {
     int ret = chown_once(dirfd, pathname, owner, group, flags, 0);
     if (ret != -2) return ret;
-    lend_lock();
-    ret = chown_once(dirfd, pathname, owner, group, flags, 1);
+    // not without the lock for want of descriptors: another's change could be lost
+    ret = lend_lock() || !lent_exhausted(errno) ? chown_once(dirfd, pathname, owner, group, flags, 1) : -1;
     lend_unlock();
     return ret;
 }
@@ -658,6 +658,14 @@ long syscall(long number, ...) {
 #endif
 
     if (number == SYS_getdents64) return (long)getdents64((int)arg1, (void *)arg2, (size_t)arg3);
+
+    if (number == SYS_fchmod) return (long)fchmod((int)arg1, (mode_t)arg2);
+    if (number == SYS_fstat || number == SYS_newfstatat) {
+        long ret = call_orig_syscall(number, arg1, arg2, arg3, arg4, 0, 0);
+        if (ret == 0 && number == SYS_fstat) ret = lent_present_stat((struct stat *)arg2, (int)arg1, NULL, 0);
+        else if (ret == 0) ret = lent_present_stat((struct stat *)arg3, (int)arg1, (const char *)arg2, (int)arg4);
+        return ret;
+    }
 
 #ifdef __NR_landlock_create_ruleset
     if (number == __NR_landlock_create_ruleset) {

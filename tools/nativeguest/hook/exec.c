@@ -54,7 +54,7 @@ static void resolve_symlinks(const char *path, char *out, size_t out_size, int d
             if (used >= sizeof(done) - 1) return;
             if (!follow_link(done, link_target, sizeof(link_target))) {
                 struct stat st;
-                if (*rest && (syscall(SYS_newfstatat, AT_FDCWD, done, &st, 0) != 0 || !S_ISDIR(st.st_mode))) return;
+                if (*rest && (call_orig_syscall(SYS_newfstatat, AT_FDCWD, (unsigned long)done, (unsigned long)&st, 0, 0, 0) != 0 || !S_ISDIR(st.st_mode))) return;
                 continue;
             }
             if (++links > 40) return;
@@ -255,7 +255,7 @@ static int exec_preflight(const char *path) {
     struct stat st;
     int err = 0;
     unsigned char magic[4];
-    if (syscall(SYS_fstat, fd, &st) != 0) err = errno;
+    if (call_orig_syscall(SYS_fstat, (unsigned long)fd, (unsigned long)&st, 0, 0, 0, 0) != 0) err = errno;
     else if (!S_ISREG(st.st_mode)) err = EACCES;
     else if (syscall(SYS_faccessat, AT_FDCWD, path, X_OK, 0) != 0) err = EACCES;
     else if (syscall(SYS_read, fd, magic, 2) == 2 && magic[0] == '#' && magic[1] == '!') err = -1;
