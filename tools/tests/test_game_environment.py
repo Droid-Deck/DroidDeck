@@ -2455,67 +2455,56 @@ class GameEnvironmentTest(unittest.TestCase):
                         MODULE["mark_install_scripts"](evaluator, env)
                     self.assertEqual(reg.read_bytes(), rewritten)
 
-    def test_a_failed_ea_marker_append_leaves_the_registry_as_it_was(self):
-        seed = MODULE["seed_ea_install_guards"]
+    def test_a_failed_ea_marker_write_leaves_the_registry_and_the_record_as_they_were(self):
         guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
         earlier = json.dumps([["software\\other", "value", "1"]]).encode()
-        real_open = Path.open
+        real_open, real_replace = Path.open, Path.replace
         for before in (None, earlier):
-            for written in (0, 40):
-                for truncates in (True, False):
-                    with self.subTest(before=before, written=written, truncates=truncates), tempfile.TemporaryDirectory() as tmp:
-                        reg = Path(tmp) / "system.reg"
-                        reg.write_bytes(b"WINE REGISTRY Version 2\n")
-                        os.utime(reg, (1_700_000_000, 1_700_000_000))
-                        record = Path(tmp) / MODULE["EA_GUARDS"]
-                        if before is not None:
-                            record.write_bytes(before)
+            for failure in ("registry copy", "registry time", "record"):
+                with self.subTest(before=before, failure=failure), tempfile.TemporaryDirectory() as tmp:
+                    reg = Path(tmp) / "system.reg"
+                    reg.write_bytes(b"WINE REGISTRY Version 2\n")
+                    os.utime(reg, (1_700_000_000, 1_700_000_000))
+                    record = Path(tmp) / MODULE["EA_GUARDS"]
+                    if before is not None:
+                        record.write_bytes(before)
 
-                        def failing_open(path, mode="r", *args, **kwargs):
-                            if path == reg and mode == "a":
-                                with real_open(reg, "ab") as out:
-                                    out.write(b"x" * written)
-                                raise OSError("disk full")
-                            return real_open(path, mode, *args, **kwargs)
+                    def failing_open(path, mode="r", *args, **kwargs):
+                        if failure == "registry copy" and path.name == "system.reg.droiddeck-tmp":
+                            real_open(path, "wb").close()
+                            raise OSError("disk full")
+                        return real_open(path, mode, *args, **kwargs)
 
-                        truncate = os.truncate if truncates else unittest.mock.Mock(side_effect=OSError("read only"))
-                        with patch.object(Path, "open", failing_open), patch.object(os, "truncate", truncate), \
-                             contextlib.redirect_stderr(io.StringIO()):
-                            self.assertFalse(seed(tmp, guards))
-                        owned = json.loads(record.read_text())
-                        self.assertIn(["software\\electronic arts\\ea desktop", "installsuccessful", "true"], owned)
-                        self.assertEqual(["software\\other", "value", "1"] in owned, before is not None)
-                        if written and not truncates:
-                            continue
-                        self.assertEqual(reg.read_bytes(), b"WINE REGISTRY Version 2\n")
-                        self.assertEqual(int(reg.stat().st_mtime), 1_700_000_000)
-                        self.assertFalse(MODULE["drop_ea_install_guards"](tmp))
-                        self.assertFalse(record.exists())
-                        self.assertEqual(reg.read_bytes(), b"WINE REGISTRY Version 2\n")
-                        self.assertEqual(int(reg.stat().st_mtime), 1_700_000_000)
+                    def failing_replace(path, target):
+                        if failure == "record" and Path(target) == record:
+                            raise OSError("disk full")
+                        return real_replace(path, target)
 
-    def test_a_registry_time_that_cannot_be_restored_keeps_the_ea_record_true(self):
-        entry = ["software\\electronic arts\\ea desktop", "installsuccessful", "true"]
+                    utime = unittest.mock.Mock(side_effect=PermissionError("not the owner")) if failure == "registry time" else os.utime
+                    with patch.object(Path, "open", failing_open), patch.object(Path, "replace", failing_replace), \
+                         patch.object(os, "utime", utime), contextlib.redirect_stderr(io.StringIO()) as log:
+                        self.assertFalse(MODULE["seed_ea_install_guards"](tmp, guards))
+                    self.assertIn("markers not written", log.getvalue())
+                    self.assertEqual(reg.read_bytes(), b"WINE REGISTRY Version 2\n")
+                    self.assertEqual(int(reg.stat().st_mtime), 1_700_000_000)
+                    self.assertEqual(record.read_bytes() if record.exists() else None, before)
+                    self.assertFalse((Path(tmp) / "system.reg.droiddeck-tmp").exists())
+
+    def test_ea_markers_keep_the_rest_of_the_registry_byte_for_byte(self):
         guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
-        real_open = Path.open
-        for appended in (True, False):
-            with self.subTest(appended=appended), tempfile.TemporaryDirectory() as tmp:
-                reg = Path(tmp) / "system.reg"
-                reg.write_bytes(b"WINE REGISTRY Version 2\n")
-
-                def partial_open(path, mode="r", *args, **kwargs):
-                    if path == reg and mode == "a" and not appended:
-                        with real_open(reg, "ab") as out:
-                            out.write(b"x" * 40)
-                        raise OSError("disk full")
-                    return real_open(path, mode, *args, **kwargs)
-
-                with patch.object(Path, "open", partial_open), patch.object(os, "utime", side_effect=PermissionError("not the owner")), \
-                     contextlib.redirect_stderr(io.StringIO()) as log:
-                    self.assertEqual(MODULE["seed_ea_install_guards"](tmp, guards), appended)
-                self.assertIn("registry time not restored", log.getvalue())
-                self.assertIn(entry, MODULE["seeded_ea_guards"](tmp))
-                self.assertEqual(MODULE["registry_values"](reg).get(tuple(entry[:2])), "true" if appended else None)
+        with tempfile.TemporaryDirectory() as tmp:
+            reg = Path(tmp) / "system.reg"
+            original = b'WINE REGISTRY Version 2\r\n\n[Software\\\\A] 1\n"x"="\xff\xe9"\n'
+            reg.write_bytes(original)
+            os.chmod(reg, 0o600)
+            os.utime(reg, (1_700_000_000, 1_700_000_000))
+            self.assertTrue(MODULE["seed_ea_install_guards"](tmp, guards))
+            self.assertTrue(reg.read_bytes().startswith(original))
+            self.assertEqual(reg.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(int(reg.stat().st_mtime), 1_700_000_000)
+            self.assertTrue(MODULE["drop_ea_install_guards"](tmp))
+            self.assertNotIn(b"InstallSuccessful", reg.read_bytes())
+            self.assertTrue(reg.read_bytes().startswith(original))
 
     def test_an_ea_marker_record_without_its_markers_is_removed(self):
         entry = json.dumps([["software\\electronic arts\\ea desktop", "installsuccessful", "true"]])

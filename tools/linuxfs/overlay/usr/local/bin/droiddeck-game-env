@@ -1566,29 +1566,33 @@ def seed_ea_install_guards(prefix, guards):
         blocks.append('\n[%s] %d\n"%s"=%s\n' % (view.replace("\\", "\\\\"), now, _reg_escape(val_name), encoded))
     if not blocks:
         return False
+    staged = None
     try:
-        st = reg.stat()
+        with reg.open(encoding="utf-8", errors="surrogateescape", newline="") as source:
+            staged = stage_registry(reg, [*source, *blocks])
         kept = [entry for entry in seeded_ea_guards(prefix) if entry[:2] not in [new[:2] for new in seeded]]
         write_ea_guards(prefix, json.dumps(kept + seeded).encode("utf-8"))
-        try:
-            with reg.open("a", encoding="utf-8") as out:
-                out.write("".join(blocks))
-        except OSError:
-            os.truncate(reg, st.st_size)
-            restore_reg_times(reg, st)
-            raise
-        restore_reg_times(reg, st)
+        staged.replace(reg)
         return True
     except OSError as error:
+        if staged:
+            staged.unlink(missing_ok=True)
         print("droiddeck-game-env: EA install script markers not written (%s)" % error, file=sys.stderr)
         return False
 
 
-def restore_reg_times(reg, st):
+def stage_registry(reg, lines):
+    st = reg.stat()
+    staged = reg.with_name(reg.name + ".droiddeck-tmp")
     try:
-        os.utime(reg, ns=(st.st_atime_ns, st.st_mtime_ns))
-    except OSError as error:
-        print("droiddeck-game-env: EA install script: registry time not restored (%s)" % error, file=sys.stderr)
+        with staged.open("w", encoding="utf-8", errors="surrogateescape", newline="") as out:
+            out.writelines(lines)
+        os.chmod(staged, st.st_mode & 0o7777)
+        os.utime(staged, ns=(st.st_atime_ns, st.st_mtime_ns))
+    except OSError:
+        staged.unlink(missing_ok=True)
+        raise
+    return staged
 
 
 def write_ea_guards(prefix, data):
@@ -1627,13 +1631,7 @@ def drop_ea_install_guards(prefix):
         if not dropped:
             forget_ea_guards(prefix)
             return False
-        st = reg.stat()
-        staged = reg.with_name(reg.name + ".droiddeck-tmp")
-        with staged.open("w", encoding="utf-8", errors="surrogateescape", newline="") as out:
-            out.writelines(kept)
-        os.chmod(staged, st.st_mode & 0o7777)
-        os.utime(staged, ns=(st.st_atime_ns, st.st_mtime_ns))
-        staged.replace(reg)
+        stage_registry(reg, kept).replace(reg)
         forget_ea_guards(prefix)
         return True
     except OSError as error:
