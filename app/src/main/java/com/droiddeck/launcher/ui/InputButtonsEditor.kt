@@ -30,23 +30,19 @@ import androidx.compose.ui.window.DialogProperties
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.input.*
 
-/** A game edit reads its effective part until a real change needs a private copy. */
+/**
+ * A game edit reads what the game uses now. Button changes become the game's overrides on top of the shared bindings; an
+ * on-screen part is copied for the game when the editor saves a real change.
+ */
 internal data class GameInputEdit(val desktop: Boolean, val game: String, val name: String, val role: InputRole) {
     fun part(library: InputLibrary) = library.activePart(desktop, role, game)
     fun inheritedPart(library: InputLibrary) = library.inheritedGamePart(desktop, role, game)
+    /** The bindings the game uses now, with its own button overrides on top. */
+    fun effective(library: InputLibrary) = library.activeBindings(desktop, role, game)
 
     fun setPhysicalAction(library: InputLibrary, control: InputControl, action: InputAction): InputLibrary {
         require(role == InputRole.PHYSICAL)
-        val current = library.preset(part(library).bindings)
-        if ((current.controls[control] ?: InputAction.Native()) == action) return library
-        val base = library.preset(inheritedPart(library).bindings)
-        val next = current.controls + (control to action)
-        if (current.keys == base.keys && (next.keys + base.controls.keys).all {
-                (next[it] ?: InputAction.Native()) == (base.controls[it] ?: InputAction.Native())
-            }) return library.resetGame(game, role)
-        return apply(library) { editable, part ->
-            editable.withPreset(editable.preset(part.bindings).copy(controls = next))
-        }
+        return library.withGameControl(desktop, game, name, control, action)
     }
 
     fun apply(library: InputLibrary, change: (InputLibrary, InputPart) -> InputLibrary): InputLibrary {
@@ -100,7 +96,8 @@ object ButtonCapture {
 
 /**
  * Buttons and sticks: tap a control on a drawing of the controller, or press it, then set what it does. Saves into the
- * bindings [bindingsId]; [baseId] is the profile's own bindings when these are a game's copy, so a control can go back.
+ * bindings [bindingsId], or as the game's overrides on top of the bindings it uses ([gameEdit]); [baseId] is the bindings a
+ * control can go back to.
  */
 @Composable
 internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?, onBack: () -> Unit, onChanged: () -> Unit,
@@ -108,8 +105,7 @@ internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?
     val context = LocalContext.current
     val host = rememberMenuHost()
     val library by rememberInputLibrary()
-    val activeBindings = gameEdit?.part(library)?.bindings ?: bindingsId
-    val preset = library.bindings.firstOrNull { it.id == activeBindings } ?: return
+    val preset = gameEdit?.effective(library) ?: library.bindings.firstOrNull { it.id == bindingsId } ?: return
     val base = (gameEdit?.inheritedPart(library)?.bindings ?: baseId)
         ?.let { id -> library.bindings.firstOrNull { it.id == id } }
     var selected by remember { mutableStateOf(InputControl.A) }
@@ -119,13 +115,9 @@ internal fun InputButtonsPane(bindingsId: String, scope: String, baseId: String?
     val current = preset.controls[selected] ?: InputAction.Native()
     val draft = remember(selected) { InputActionDraft(current) }
     fun save(action: InputAction) {
-        fun change(library: InputLibrary, id: String): InputLibrary {
-            val current = library.preset(id)
-            return library.withPreset(current.copy(controls = current.controls + (selected to action)))
-        }
         runCatching {
             InputLibraries.update(context) { latest ->
-                if (gameEdit == null) change(latest, bindingsId)
+                if (gameEdit == null) latest.withPreset(latest.preset(bindingsId).let { it.copy(controls = it.controls + (selected to action)) })
                 else gameEdit.setPhysicalAction(latest, selected, action)
             }
         }

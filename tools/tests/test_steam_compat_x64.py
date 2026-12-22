@@ -90,6 +90,61 @@ class X64RepointTest(unittest.TestCase):
         self.assertIn("880", COMPAT["x64_repoint"](str(self.root), "GE-Proton11-7-a64"))
         self.assertEqual(self.mapping()["880"], "GE-Proton11-7-a64")
 
+    def arm_root_with(self, *depots):
+        arm = Path(self.home.name) / "arm" / "Steam"
+        for depot in depots:
+            files = arm / "steamapps" / "common" / depot
+            (files / "files" / "bin-arm64").mkdir(parents=True)
+            (files / "proton").write_text("#!/bin/sh\n")
+            (files / "proton").chmod(0o755)
+        (arm / "steamapps").mkdir(parents=True, exist_ok=True)
+        return str(arm)
+
+    def map_own_wrappers(self):
+        config = self.root / "config" / "config.vdf"
+        tokens = COMPAT["tokenize"](config.read_text())
+        mapping = COMPAT["mapping_block"](tokens)
+        COMPAT["set_mappings"](tokens, mapping, {"3405340": "droiddeck-proton-a64", "13210": "droiddeck-proton-11-a64"})
+        config.write_text(COMPAT["serialize"](tokens))
+        for name in ("droiddeck-proton-a64", "droiddeck-proton-11-a64"):
+            wrapper = self.root / "compatibilitytools.d" / name.replace("a64", "arm64")
+            wrapper.mkdir(parents=True)
+            (wrapper / "compatibilitytool.vdf").write_text(
+                '"compatibilitytools"\n{\n\t"compat_tools"\n\t{\n\t\t"%s"\n\t\t{\n\t\t}\n\t}\n}\n' % name)
+
+    def test_own_arm64_wrapper_without_its_depot_moves_to_the_default(self):
+        self.map_own_wrappers()
+        moved = COMPAT["x64_repoint"](str(self.root), "DroidDeck-Proton-11-14.8", arm_root=self.arm_root_with())
+        self.assertIn("3405340", moved)
+        self.assertIn("13210", moved)
+        m = self.mapping()
+        self.assertEqual(m["3405340"], "DroidDeck-Proton-11-14.8")
+        self.assertEqual(m["13210"], "DroidDeck-Proton-11-14.8")
+        self.assertEqual(m["620"], "proton-cachyos-a64")
+        self.assertEqual(m["730"], "steamlinuxruntime")
+
+    def test_own_arm64_wrapper_with_its_depot_stays(self):
+        self.map_own_wrappers()
+        moved = COMPAT["x64_repoint"](str(self.root), "DroidDeck-Proton-11-14.8",
+                                      arm_root=self.arm_root_with("Proton Experimental (ARM64)"))
+        self.assertNotIn("3405340", moved)
+        self.assertIn("13210", moved)
+        m = self.mapping()
+        self.assertEqual(m["3405340"], "droiddeck-proton-a64")
+        self.assertEqual(m["13210"], "DroidDeck-Proton-11-14.8")
+
+    def test_depot_without_a_runnable_proton_counts_as_missing(self):
+        self.map_own_wrappers()
+        arm = self.arm_root_with("Proton Experimental (ARM64)")
+        (Path(arm) / "steamapps" / "common" / "Proton Experimental (ARM64)" / "proton").chmod(0o644)
+        COMPAT["x64_repoint"](str(self.root), "DroidDeck-Proton-11-14.8", arm_root=arm)
+        self.assertEqual(self.mapping()["3405340"], "DroidDeck-Proton-11-14.8")
+
+    def test_default_on_the_own_wrapper_stays_when_it_is_the_x64_default(self):
+        self.map_own_wrappers()
+        COMPAT["x64_repoint"](str(self.root), "droiddeck-proton-a64", arm_root=self.arm_root_with())
+        self.assertEqual(self.mapping()["3405340"], "droiddeck-proton-a64")
+
     def test_live_notes_pending_restart(self):
         COMPAT["x64_repoint"](str(self.root), "GE-Proton11-7-a64", live=True)
         self.assertEqual((Path(self.home.name) / ".dd-compat-pending").read_text(), "550\n880\n")

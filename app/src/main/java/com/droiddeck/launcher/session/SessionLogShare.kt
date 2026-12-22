@@ -55,7 +55,7 @@ object SessionLogShare {
     fun deleteSession(context: Context, folder: File): Boolean {
         if (runCatching { SessionPaths.current()?.canonicalFile == folder.canonicalFile }.getOrDefault(false)) return false
         val knownSession = runCatching { folder.canonicalFile }.getOrNull() in sessions(context).mapNotNull { runCatching { it.canonicalFile }.getOrNull() }
-        return knownSession && folder.isDirectory && folder.deleteRecursively()
+        return knownSession && folder.isDirectory && SessionArtifacts.deleteFolder(folder) { it.deleteRecursively() }
     }
 
     fun prepareEnhanced(context: Context, folder: () -> File?, done: (List<File>) -> Unit) {
@@ -64,9 +64,11 @@ object SessionLogShare {
         Thread({
             val zips = runCatching {
                 folder()?.let { dir ->
-                    EnhancedSessionLogShare.create(context, dir, onProgress = { p ->
-                        main.post { if (progress != null) progress = p }
-                    })
+                    SessionArtifacts.keeping(dir) {
+                        EnhancedSessionLogShare.create(context, dir, onProgress = { p ->
+                            main.post { if (progress != null) progress = p }
+                        })
+                    }
                 }.orEmpty()
             }.onFailure { Log.w("SessionLogShare", "could not package enhanced diagnostics", it) }
                 .getOrDefault(emptyList())
@@ -76,7 +78,7 @@ object SessionLogShare {
 
 
     fun zipFolder(context: Context, folder: File, out: File = shareDir(context), onProgress: ((Float) -> Unit)? = null): File? {
-        return EnhancedSessionLogShare.createLegacy(context, folder, onProgress, out)
+        return SessionArtifacts.keeping(folder) { EnhancedSessionLogShare.createLegacy(context, folder, onProgress, out) }
     }
 
     const val STORES_DIR = "stores"

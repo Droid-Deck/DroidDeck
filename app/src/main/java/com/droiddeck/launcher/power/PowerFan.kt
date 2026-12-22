@@ -14,6 +14,13 @@ internal class FanInfo(val period: Int?)
 internal object PowerFan {
     private const val BASE = "/sys/class/gpio5_pwm2"
     private const val CUSTOM_MODE = 6
+    private const val SMART_MODE = 4
+
+    /**
+     * The mode handed back at the end. A custom (manual) fan is never handed back: nothing would drive its duty any more
+     * and the vendor curve would stay off, so it goes back to the device's Smart profile instead.
+     */
+    fun handBackMode(saved: FanSaved): String = if (saved.mode.trim().toIntOrNull() == CUSTOM_MODE) SMART_MODE.toString() else saved.mode
 
     fun detect(writer: PowerWriter): FanInfo? {
         val values = writer.readMany(listOf("$BASE/period", "$BASE/duty"))
@@ -44,7 +51,7 @@ internal object PowerFan {
 
     fun restore(writer: PowerWriter, saved: FanSaved): Boolean {
         val speed = if (saved.speed == null) "settings delete system fan_speed" else "settings put system fan_speed ${saved.speed}"
-        return writer.run("settings put system fan_mode ${saved.mode}\n$speed")
+        return writer.run("settings put system fan_mode ${handBackMode(saved)}\n$speed")
     }
 
     /** What a profile may ask for, given how hot the chip is: a hot chip is never left with a quiet fan. */

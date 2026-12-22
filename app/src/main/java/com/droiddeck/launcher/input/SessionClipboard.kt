@@ -97,6 +97,11 @@ class SessionClipboard(
             try {
                 clipboard.setPrimaryClip(ClipData.newPlainText("DroidDeck", text))
                 observeAndroidSelection()
+            } catch (e: RuntimeException) {
+                // Text within the queue's limits can still exceed the Binder transaction limit.
+                Log.w("SessionClipboard", "Could not copy the desktop's text to Android", e)
+                echo = null
+                shared = selection.text
             } finally {
                 guestWrite = null
             }
@@ -135,6 +140,7 @@ class SessionClipboard(
         }
         synchronized(guestObserverLock) {
             if (!active) return
+            val backlog = readyGuestFiles(guestFile).toSet()
             val executor = Executors.newSingleThreadExecutor { Thread(it, "SessionClipboard") }
             guestQueueExecutor = executor
             executor.execute {
@@ -144,7 +150,10 @@ class SessionClipboard(
                     guestObserver = observer
                     observer.startWatching()
                     val ready = readyGuestFiles(guestFile)
-                    ready.forEach { queueState.admittedGenerations.putIfAbsent(it, initialGeneration) }
+                    ready.forEach {
+                        val generation = if (it in backlog) initialGeneration else queueState.generation
+                        queueState.admittedGenerations.putIfAbsent(it, generation)
+                    }
                     executor.execute {
                         ready.forEach { consumeGuestFile(observer, it) }
                     }

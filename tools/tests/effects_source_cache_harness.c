@@ -179,6 +179,13 @@ static void check_generated_settings_and_layout(void) {
         t->img = (VkImage)(uintptr_t)(30 + k); t->w = 1920; t->h = 1080;
     }
     vkp_effects_set_scaling(3);
+    assert(vkp_effects_framegen_order() == VKP_FX_FG_ORDER_AUTO);
+    vkp_effects_set_framegen_order(VKP_FX_FG_ORDER_BEFORE);
+    assert(vkp_effects_framegen_order() == VKP_FX_FG_ORDER_BEFORE);
+    vkp_effects_set_framegen_order(VKP_FX_FG_ORDER_AFTER);
+    assert(vkp_effects_framegen_order() == VKP_FX_FG_ORDER_AFTER);
+    vkp_effects_set_framegen_order(99);
+    assert(vkp_effects_framegen_order() == VKP_FX_FG_ORDER_AUTO);
     assert(vkp_effects_prepare_generated(1280, 720, 1920, 1080));
     vkp_effects_set_scaling(0);
     vkp_effects_set_cas(1, 75);

@@ -141,7 +141,7 @@ class SessionClipboardTest {
             if (androidChangesWhileAway) away.manager.setPrimaryClip(android.content.ClipData.newPlainText("t", "newer"))
             away.focus = true
             away.clipboard.refresh()
-            assertTrue(away.dir.listFiles()!!.none { it.name.endsWith(".claimed") })
+            awaitQueueDrained(away.dir)
             return androidText(away.manager)
         } finally {
             away.clipboard.stop()

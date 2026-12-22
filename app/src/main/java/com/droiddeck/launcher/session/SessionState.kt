@@ -172,7 +172,11 @@ object SessionState {
     var mode = "steam"
 
     @Volatile
-    var outputSize: Pair<Int, Int> = Pair(1920, 1080)
+    var output = SessionDisplay.Output(Pair(1920, 1080))
+
+    var outputSize: Pair<Int, Int>
+        get() = output.size
+        set(value) { output = SessionDisplay.Output(value) }
 
     @Volatile
     var followScales: Pair<Float?, Float?> = null to null
@@ -189,6 +193,11 @@ object SessionState {
 
     @Volatile
     var fpsLimit: Int = 0
+
+    val noSteam: Boolean
+        get() = (mode == SessionService.MODE_RUN &&
+            program in setOf(NoSteamLaunch.PROTON_RUN, NoSteamLaunch.EPIC, NoSteamLaunch.BATTLENET)) ||
+            mode == SessionService.MODE_DESKTOP
 
     @Volatile
     var firstFrameSeen = false
