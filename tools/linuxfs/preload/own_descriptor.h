@@ -5,6 +5,7 @@
 
 #define FOLDER_SIGNAL 63
 #define WATCH_SIGNAL 62
+#define LISTING_SIGNAL 61
 
 /* A program may close descriptors it did not open, and the number then names something else. */
 static inline int still(int fd, int mark) { return fcntl(fd, F_GETSIG) == mark && fcntl(fd, F_GETOWN) == 0; }

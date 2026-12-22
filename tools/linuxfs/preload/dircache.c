@@ -226,7 +226,7 @@ static void release(int wd) {
     if (table[i] && (table[i]->wd == wd || under(table[i]->up, table[i]->nup, wd))) return;
   for (int i = 0; i < high_water; i++)
     if (handles[i] && (handles[i]->wd == wd || under(handles[i]->up, handles[i]->nup, wd))) return;
-  if (still(notify, WATCH_SIGNAL)) inotify_rm_watch(notify, wd);
+  if (still(notify, LISTING_SIGNAL)) inotify_rm_watch(notify, wd);
 }
 
 static void let_go(int wd, const int *up, int nup) {
@@ -277,7 +277,7 @@ static void pump(struct expect *x, int nx) {
   if (notify < 0 || forked) return;
   int saved = errno;
   for (;;) {
-    int ours = still(notify, WATCH_SIGNAL);
+    int ours = still(notify, LISTING_SIGNAL);
     ssize_t n = ours ? read(notify, buf, sizeof(buf)) : -1;
     if (n <= 0) {
       if (!ours || (n < 0 && errno != EAGAIN && errno != EINTR)) {
@@ -309,13 +309,13 @@ static void pump(struct expect *x, int nx) {
 }
 
 static int watch(const char *path, uint32_t mask) {
-  if (notify == -1) notify = out_of_the_way(inotify_init1(IN_NONBLOCK | IN_CLOEXEC), WATCH_SIGNAL);
+  if (notify == -1) notify = out_of_the_way(inotify_init1(IN_NONBLOCK | IN_CLOEXEC), LISTING_SIGNAL);
   if (notify < 0) {
     notify = -2;
     return -1;
   }
   int saved = errno;
-  int wd = still(notify, WATCH_SIGNAL) ? inotify_add_watch(notify, path, mask) : -1;
+  int wd = still(notify, LISTING_SIGNAL) ? inotify_add_watch(notify, path, mask) : -1;
   errno = saved;
   return wd;
 }
