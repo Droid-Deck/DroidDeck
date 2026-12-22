@@ -311,6 +311,33 @@ class WinComponentsTest(unittest.TestCase):
         self.apply()
         self.assertEqual((self.pfx / "system32/shared.dll").read_bytes(), b"the game's own")
 
+    def test_a_file_two_components_spell_differently_is_one_file(self):
+        folder = self.pfx / "Microsoft.NET"
+        folder.mkdir(parents=True)
+        (folder / "System.Configuration.dll").write_bytes(b"the game's own")
+        self.component("dotnet40", [], {"drive_c/windows/Microsoft.NET/System.configuration.dll": b"older"})
+        self.component("dotnet48", [], {"drive_c/windows/Microsoft.NET/System.Configuration.dll": b"newer one"})
+        for picks, data in ((("dotnet40", "dotnet48"), b"newer one"), (("dotnet40",), b"older"),
+                            (("dotnet40", "dotnet48"), b"newer one"), (("dotnet48",), b"newer one"), ((), b"the game's own")):
+            with self.subTest(picks=picks):
+                self.pick(*picks)
+                self.apply()
+                self.assertEqual([(f.name, f.read_bytes()) for f in folder.iterdir()], [("System.Configuration.dll", data)])
+                self.assertNotIn("placed", " ".join(self.apply()[1]))
+
+    def test_a_file_recorded_under_two_spellings_survives_removing_one_component(self):
+        folder = self.pfx / "Microsoft.NET"
+        folder.mkdir(parents=True)
+        (folder / "System.configuration.dll").write_bytes(b"newer one")
+        self.component("dotnet40", [], {"drive_c/windows/Microsoft.NET/System.configuration.dll": b"older"})
+        self.component("dotnet48", [], {"drive_c/windows/Microsoft.NET/System.Configuration.dll": b"newer one"})
+        MODULE["save_state"](self.compat, {"files": {
+            "drive_c/windows/Microsoft.NET/System.configuration.dll": "dotnet40",
+            "drive_c/windows/Microsoft.NET/System.Configuration.dll": "dotnet48"}, "components": ["dotnet40", "dotnet48"]})
+        self.pick("dotnet40")
+        self.apply()
+        self.assertEqual([(f.name, f.read_bytes()) for f in folder.iterdir()], [("System.configuration.dll", b"older")])
+
     def test_replaces_a_proton_builtin_symlink_and_keeps_the_prefix_spelling(self):
         self.component("xaudio", ["xaudio2_7"], {"syswow64/xaudio2_7.dll": b"native"})
         builtin = Path(self.tmp.name) / "proton/lib/wine/i386-windows/xaudio2_7.dll"

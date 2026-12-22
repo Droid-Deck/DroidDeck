@@ -557,6 +557,9 @@ def apply(compat_path, app_id, selection=SELECTION, store=STORE, pending=PENDING
     skipped = set()
     placed_stems = set()
     chosen = {}
+    spellings = {}
+    for rel in state["files"]:
+        spellings.setdefault(rel.lower(), rel)
     machines = PE["proton_pe_machines"](proton, env) if proton else None
     dist = Path(proton).parent / "files/lib/wine" if proton else None
     saved_overrides = state.get("overrides") if isinstance(state.get("overrides"), dict) else {}
@@ -603,6 +606,7 @@ def apply(compat_path, app_id, selection=SELECTION, store=STORE, pending=PENDING
             if foreign:
                 skipped.add(Path(rel).stem.lower())
             else:
+                rel = spellings.setdefault(rel.lower(), rel)
                 chosen.pop(rel, None)
                 chosen[rel] = src
                 placed_stems.add(Path(rel).stem.lower())
@@ -611,7 +615,7 @@ def apply(compat_path, app_id, selection=SELECTION, store=STORE, pending=PENDING
         copied += place(src, pfx / rel, None if rel in state["files"] else compat / BACKUP / rel)
     removed = restored = 0
     for rel, cid in state["files"].items():
-        if rel in keep:
+        if spellings[rel.lower()] in keep:
             continue
         if cid in held:
             keep[rel] = cid
