@@ -338,6 +338,42 @@ public final class Downloader {
         return value != null && value.toLowerCase(Locale.ROOT).contains("bytes");
     }
 
+    public static long completedBytes(File destination) {
+        return completedBytes(destination, null);
+    }
+
+    public static long completedBytes(File destination, String expectedSha256) {
+        if (destination == null || !destination.isFile()) return 0L;
+        long fileLen = destination.length();
+        if (fileLen <= 0L) return 0L;
+        File marker = resumeFile(destination);
+        if (!marker.isFile()) return fileLen;
+        try (FileInputStream in = new FileInputStream(marker)) {
+            Properties p = new Properties();
+            p.load(in);
+            String expected = p.getProperty("sha256", "");
+            if (!expected.equals(expectedSha256 == null ? "" : expectedSha256.toLowerCase(Locale.ROOT))) return 0L;
+            String doneHex = p.getProperty("done");
+            if (doneHex == null) return fileLen;
+            long total = parseLongOr(p.getProperty("total"), -1L);
+            long chunkSize = parseLongOr(p.getProperty("chunkSize"), -1L);
+            if (total <= 0L || fileLen != total || chunkSize < MIN_CHUNK_BYTES || chunkSize > MAX_CHUNK_BYTES) {
+                return 0L;
+            }
+            long chunksLong = (total - 1L) / chunkSize + 1L;
+            if (chunksLong <= 0L || chunksLong > maxParallelChunks) return 0L;
+            BitSet bits = decodeBitSet(doneHex, (int) chunksLong);
+            if (bits == null) return 0L;
+            long completed = 0L;
+            for (int i = bits.nextSetBit(0); i >= 0 && i < (int) chunksLong; i = bits.nextSetBit(i + 1)) {
+                completed += chunkLength(i, total, chunkSize);
+            }
+            return Math.min(completed, fileLen);
+        } catch (IOException | IllegalArgumentException e) {
+            return 0L;
+        }
+    }
+
     private static Identity loadIdentity(File dest, boolean resume, String expectedSha256) {
         Identity identity = new Identity();
         File marker = resumeFile(dest);
@@ -389,31 +425,6 @@ public final class Downloader {
     private static long parseLongOr(String value, long fallback) {
         if (value == null || value.isEmpty()) return fallback;
         try { return Long.parseLong(value); } catch (NumberFormatException e) { return fallback; }
-    }
-
-    /** Bytes of [dest] already fetched: a ranged partial has its full length before it is complete. */
-    public static long downloadedBytes(File dest) {
-        long length = dest.isFile() ? dest.length() : 0L;
-        Properties p = new Properties();
-        try (FileInputStream in = new FileInputStream(resumeFile(dest))) {
-            p.load(in);
-        } catch (IOException | IllegalArgumentException e) {
-            return length;
-        }
-        String doneHex = p.getProperty("done");
-        if (doneHex == null) return length;
-        long total = parseLongOr(p.getProperty("total"), -1L);
-        long chunkSize = parseLongOr(p.getProperty("chunkSize"), -1L);
-        if (total <= 0 || length != total || chunkSize < MIN_CHUNK_BYTES || chunkSize > MAX_CHUNK_BYTES) return 0L;
-        long chunks = (total - 1L) / chunkSize + 1L;
-        if (chunks > maxParallelChunks) return 0L;
-        BitSet done = decodeBitSet(doneHex, (int) chunks);
-        if (done == null) return 0L;
-        long bytes = 0L;
-        for (int i = done.nextSetBit(0); i >= 0; i = done.nextSetBit(i + 1)) {
-            bytes += chunkLength(i, total, chunkSize);
-        }
-        return bytes;
     }
 
     private static int chunkCount(long total, long chunkSize) {
@@ -857,6 +868,7 @@ public final class Downloader {
         final AtomicLong lastReported = new AtomicLong(initialDoneBytes);
         final AtomicBoolean abort = new AtomicBoolean(false);
         final AtomicBoolean rangeUnsupported = new AtomicBoolean(false);
+        final AtomicBoolean anyRangeChunkCompleted = new AtomicBoolean(false);
         final AtomicBoolean crawling = new AtomicBoolean(false);
         final AtomicBoolean throttled = new AtomicBoolean(false);
         final AtomicReference<String> firstError = new AtomicReference<>();
@@ -902,7 +914,7 @@ public final class Downloader {
                         }
                         runRangeWorker(sourceUrl, activeUrl, channel, destination, identity, expectedSha256,
                                 state, queueLock, downloaded, lastReported, crawl, abort,
-                                abortLatch, rangeUnsupported, crawling, throttled, firstError, activeConns,
+                                abortLatch, rangeUnsupported, anyRangeChunkCompleted, crawling, throttled, firstError, activeConns,
                                 activeStreams, abortAll, cancelled, progress);
                     }));
                 } catch (RejectedExecutionException e) {
@@ -955,6 +967,7 @@ public final class Downloader {
         synchronized (queueLock) {
             for (int s : state) {
                 if (s != CHUNK_DONE) {
+                    if (initialDoneBytes == 0L && !anyRangeChunkCompleted.get()) return null;
                     failed(sourceUrl, firstError.get() != null ? firstError.get() : "incomplete ranged transfer");
                     return new AttemptResult(Outcome.RETRY, madeProgress);
                 }
@@ -1050,8 +1063,9 @@ public final class Downloader {
                                        AtomicLong downloaded,
                                        AtomicLong lastReported, CrawlWatch crawl,
                                        AtomicBoolean abort, CountDownLatch abortLatch,
-                                       AtomicBoolean rangeUnsupported, AtomicBoolean crawling,
-                                       AtomicBoolean throttled, AtomicReference<String> firstError,
+                                       AtomicBoolean rangeUnsupported, AtomicBoolean anyRangeChunkCompleted,
+                                       AtomicBoolean crawling, AtomicBoolean throttled,
+                                       AtomicReference<String> firstError,
                                        Set<HttpURLConnection> activeConns, Set<InputStream> activeStreams,
                                        Runnable abortAll, java.util.function.BooleanSupplier cancelled,
                                        MonotonicProgress progress) {
@@ -1190,6 +1204,7 @@ public final class Downloader {
 
             if (ok && markChunkDone(chunk, state, identity, destination, expectedSha256,
                     queueLock, abort, cancelled)) {
+                anyRangeChunkCompleted.set(true);
                 continue;
             }
             if (ok) {
