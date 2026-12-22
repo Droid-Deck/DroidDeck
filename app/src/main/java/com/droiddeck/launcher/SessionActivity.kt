@@ -4206,7 +4206,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             this, cachedIds + (ids ?: emptySet())
         )
         if (activeAppId == null) {
-            val focusedAppId = AgentGuest.focus(this)?.optLong("focusedApp", 0L) ?: 0L
+            val focus = AgentGuest.focus(this)
+            val focusedAppId = focus?.optLong("focusedApp", 0L) ?: 0L
             val rescan = !scannedNow && focusedAppId > 0 && synchronized(frameGenInventoryLock) {
                 val retained = frameGenInventoryIds
                 if (retained != null && focusedAppId !in retained &&
@@ -4221,9 +4222,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 }
             }
             if (rescan) uiHandler.post { if (!isFinishing && !isDestroyed) applyFrameGen() }
-            // 769 is Steam's own screen, which is what the guest reports once a game has ended.
+            // 769 is Steam's own screen, which is what the guest reports once a game has ended. A report that
+            // could not be read says nothing either way.
             return FrameGenTarget(
-                FrameGen.Profile(null, FrameGen.Mode.OFF), null, gameKnown = focusedAppId <= 0 || focusedAppId == 769L
+                FrameGen.Profile(null, FrameGen.Mode.OFF), null,
+                gameKnown = focus != null && (focusedAppId <= 0 || focusedAppId == 769L),
             )
         }
         val gameId = activeAppId.toString()

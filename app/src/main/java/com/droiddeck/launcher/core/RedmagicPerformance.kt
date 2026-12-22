@@ -200,6 +200,12 @@ object RedmagicPerformance {
             activeGame = game?.takeIf { it.isNotBlank() }
             if (!supported(app)) return
             inSession = true
+            if (starts) {
+                // A session that starts before the last one's put-back ran still holds that one's mode as wanted.
+                wanted = null
+                retryAfter = 0L
+                failures = 0
+            }
             watchDiablo(app)
             val want = pick(activeGame?.let { forGame(app, it) }, default(app))
             if (want == wanted || System.currentTimeMillis() < retryAfter) return
