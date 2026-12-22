@@ -14,6 +14,12 @@ internal interface VitureDeviceLink : GlassesLink {
     fun deviceValue(key: Int): Float
     fun deviceDisplayMode(): Int
     fun deviceControl(command: Int, value: Float = 0f, extra: Int = 0): Int
+
+    fun writeDisplay(code: Int, nativeMode: Boolean, allowed: () -> Boolean): Int? {
+        if (!allowed()) return null
+        if (nativeMode) return deviceControl(VitureSdk.CONTROL_NATIVE_DISPLAY, code.toFloat())
+        return if (send(VitureProtocol.MSG_DISPLAY, byteArrayOf(code.toByte()))) 0 else -1
+    }
 }
 
 internal class VitureSdkLink private constructor(
@@ -68,6 +74,10 @@ internal class VitureSdkLink private constructor(
 
     override fun deviceDisplayMode(): Int = synchronized(lock) {
         if (running) VitureSdk.nativeCommand(token, VitureSdk.GET_DISPLAY, 0) else -10
+    }
+
+    override fun writeDisplay(code: Int, nativeMode: Boolean, allowed: () -> Boolean): Int? = synchronized(lock) {
+        super<VitureDeviceLink>.writeDisplay(code, nativeMode, allowed)
     }
 
     override fun deviceControl(command: Int, value: Float, extra: Int): Int = synchronized(lock) {

@@ -83,6 +83,30 @@ class GlassesSteamVrTest {
         assertFalse(Glasses.state.value.switching3d)
     }
 
+    @Test fun automaticStereoUsesTheHandlerStateAfterAnInFlightRestoreCompletes() {
+        @Suppress("UNCHECKED_CAST")
+        val state = field("_state").get(null) as MutableStateFlow<GlassesState>
+        state.value = state.value.copy(sbs = true)
+        withLaunch(auto3d = true) { activity ->
+            handler.post { state.value = state.value.copy(sbs = false) }
+            status(activity, SteamVr.Status.RUNNING)
+            assertEquals(listOf(0x32), commands)
+            status(activity, SteamVr.Status.READY)
+            assertEquals(listOf(0x32, 0x34), commands)
+        }
+    }
+
+    @Test fun automaticStereoLeavesAnExistingManualStereoModeAlone() {
+        @Suppress("UNCHECKED_CAST")
+        val state = field("_state").get(null) as MutableStateFlow<GlassesState>
+        state.value = state.value.copy(sbs = true)
+        withLaunch(auto3d = true) { activity ->
+            status(activity, SteamVr.Status.RUNNING)
+            status(activity, SteamVr.Status.READY)
+            assertTrue(commands.isEmpty())
+        }
+    }
+
     @Test fun optedInLaunchWaitsForRunningAndRestoresOnlyAfterStopping() = withLaunch(auto3d = true) { activity ->
         status(activity, SteamVr.Status.READY)
         status(activity, SteamVr.Status.READY)

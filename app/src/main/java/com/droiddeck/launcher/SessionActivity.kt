@@ -8294,7 +8294,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun onGlassesSteamVr(now: SteamVr.Status) {
         val g = glasses
         if (now == SteamVr.Status.RUNNING) {
-            if (glassesSettings.auto3d && g.can3d && !g.sbs && !glasses3dForVr) {
+            if (glassesSettings.auto3d && g.can3d && !glasses3dForVr) {
                 glasses3dForVr = true
                 Glasses.set3dForVr(true)
             }

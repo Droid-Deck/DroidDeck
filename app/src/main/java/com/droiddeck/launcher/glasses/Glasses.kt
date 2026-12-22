@@ -1953,7 +1953,7 @@ object Glasses {
         val device = _state.value.viture
         val sdk = link as? VitureDeviceLink
         if (forVr && sdk != null && vrOwner == null) return
-        fun restoreSuperseded() = !manual && !sbs && modeState.restorePending && queuedVrStarts.get() > 0
+        fun allowed() = manual || sbs || !modeState.restorePending || queuedVrStarts.get() == 0
         val accepted = if (device?.supportsNative == true && sdk != null) {
             val current = if (preserveDisplayShape) device.selectedDisplayMode ?: return else null
             val candidates = device.displayModes.filter { it.stereo == sbs && it.ultrawide == (current?.ultrawide == true) }
@@ -1962,9 +1962,7 @@ object Glasses {
             val requestedHz = if (sbs) g.sbsHz else g.refreshHz
             val selected = sized.filter { it.hz <= requestedHz }.maxByOrNull { it.hz } ?: sized.minByOrNull { it.hz }
             if (selected == null) false else {
-                if (restoreSuperseded()) return
-                val result = if (device.nativeMode == 1) sdk.deviceControl(VitureSdk.CONTROL_NATIVE_DISPLAY, selected.code.toFloat())
-                    else if (sdk.send(VitureProtocol.MSG_DISPLAY, byteArrayOf(selected.code.toByte()))) 0 else -1
+                val result = sdk.writeDisplay(selected.code, device.nativeMode == 1, ::allowed) ?: return
                 when (result) {
                     VitureSdk.NATIVE_DISPLAY_UNCONFIRMED -> {
                         // A stereo write can take effect before readback or a USB reconnect.
@@ -1983,9 +1981,10 @@ object Glasses {
                     else -> false
                 }
             }
+        } else if (sdk != null) {
+            sdk.writeDisplay(mode, false, ::allowed) == 0
         } else {
-            if (restoreSuperseded()) return
-            link?.send(VitureProtocol.MSG_DISPLAY, byteArrayOf(mode.toByte())) == true
+            allowed() && link?.send(VitureProtocol.MSG_DISPLAY, byteArrayOf(mode.toByte())) == true
         }
         if (accepted) {
             pendingDisplay = null

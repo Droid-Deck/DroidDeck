@@ -1281,6 +1281,27 @@ class GlassesVitureControlsTest {
         assertEquals(listOf(0x37, 0x3d, 0x33), device.controls.map { it.second.toInt() })
     }
 
+    @Test fun runningWhileTheRestoreWaitsForThePoseLockCancelsTheWrite() {
+        stopWithUnconfirmedManualChoice()
+        val main = shadowOf(Looper.getMainLooper())
+        main.idleFor(Duration.ofSeconds(8))
+        device.displayResult = 0
+        device.nativeDisplay = 0x37
+        device.beforeDisplayLock = {
+            device.beforeDisplayLock = null
+            Glasses.setVrActive(true)
+        }
+        Glasses.retryVitureDisplayVerification(state.value.viture!!)
+        main.idle()
+        assertTrue(state.value.vrActive)
+        assertTrue(state.value.sbs)
+        assertTrue((field("modeState").get(null) as GlassesModeState).restorePending)
+        assertEquals(listOf(0x37, 0x3d), device.controls.map { it.second.toInt() })
+        Glasses.setVrActive(false)
+        main.idle()
+        assertEquals(listOf(0x37, 0x3d, 0x33), device.controls.map { it.second.toInt() })
+    }
+
     private fun stopAfterManualReadbacksExpire(display: Int) {
         startUnconfirmedVrStereo()
         device.displayResult = VitureSdk.NATIVE_DISPLAY_UNCONFIRMED
@@ -2221,6 +2242,7 @@ class GlassesVitureControlsTest {
         var failBypass = false
         var failHandoff = false
         var beforeHandoff: (() -> Unit)? = null
+        var beforeDisplayLock: (() -> Unit)? = null
         var failDofRead = false
         var failAfterNextDof = false
         var failRecenter = false
@@ -2252,6 +2274,11 @@ class GlassesVitureControlsTest {
         }
 
         override fun deviceDisplayMode() = displays.lastOrNull() ?: 0x41
+
+        override fun writeDisplay(code: Int, nativeMode: Boolean, allowed: () -> Boolean): Int? {
+            beforeDisplayLock?.invoke()
+            return super<VitureDeviceLink>.writeDisplay(code, nativeMode, allowed)
+        }
 
         override fun deviceControl(command: Int, value: Float, extra: Int): Int {
             controls += command to value
