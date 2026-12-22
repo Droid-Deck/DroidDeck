@@ -22,7 +22,7 @@ class BottomGameScreen(
     private val onHover: (MotionEvent) -> Boolean,
     private val touchFilter: (MotionEvent) -> Boolean,
 ) : Presentation(activity, display) {
-    val surfaceView = SurfaceView(getContext())
+    val surfaceView = SurfaceView(getContext()).apply { defaultFocusHighlightEnabled = false }
     val holder: SurfaceHolder get() = surfaceView.holder
 
     val hz: Float get() = display.mode.refreshRate
@@ -34,9 +34,13 @@ class BottomGameScreen(
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val root = FrameLayout(context).apply { setBackgroundColor(Color.BLACK) }
+        val root = FrameLayout(context).apply {
+            setBackgroundColor(Color.BLACK)
+            defaultFocusHighlightEnabled = false
+        }
         root.addView(surfaceView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         setContentView(root)
+        window?.decorView?.defaultFocusHighlightEnabled = false
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
         @Suppress("DEPRECATION")
         window?.decorView?.systemUiVisibility = (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
@@ -68,5 +72,14 @@ object GameScreenSwap {
         inPip: Boolean,
         glassesOutput: Boolean,
         bottomScreenFree: Boolean,
-    ): Boolean = requested && activityStarted && !sessionEnded && !inPip && !glassesOutput && bottomScreenFree
+        gameOnMonitor: Boolean = false,
+    ): Boolean = requested && (activityStarted || gameOnMonitor) && !sessionEnded && !inPip && !glassesOutput && bottomScreenFree
+
+    /**
+     * Whether the panel left on the session's own screen takes the mouse and keyboard shortcuts from the game.
+     * A built-in second screen is held in the hands with the panel, so its pointer stays with Android; a monitor is
+     * driven only by the mouse, so the game captures it there, unless the panel is a desktop the mouse also works.
+     */
+    fun panelOwnsInput(gameOnOtherScreen: Boolean, otherScreenBuiltIn: Boolean, panelIsDesktop: Boolean = false): Boolean =
+        gameOnOtherScreen && (otherScreenBuiltIn || panelIsDesktop)
 }

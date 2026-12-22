@@ -6,10 +6,17 @@
 struct vkp_image;
 struct vkp_image *test_image(uintptr_t image, int dmabuf);
 void test_game_size(struct vkp_image *game, int size);
+void test_game_rect(struct vkp_image *game, int w, int h);
+void present_set_surface_rot(int deg);
+void present_set_zoom(float zoom);
+void present_set_extent(int w, int h);
+void layer_last_geometry(int src[4], int dst[4], int *xform);
+void layer_test_rotate_t2_crop(int out_rot, int t2_w, int t2_h, const int r[8], int rr[8]);
 void test_blittable(struct vkp_image *img, int yes);
 void test_storage_ok(struct vkp_image *img, int yes);
 void present_setup(void);
 void layer_setup(void);
+void ordinary_targets(void);
 int layer_pool(void);
 void layer_blittable(int yes);
 void layer_storage_ok(int yes);
@@ -18,6 +25,8 @@ int layer_t2_live_ahbs(void);
 int layer_t2_in_refs(int idx);
 int layer_t2_in_sf_busy(int idx);
 int layer_t2_out_busy_count(void);
+int layer_waiting(void);
+int layer_queue_reserve(void);
 struct vkp_draw;
 int present_render(int w, int h, const struct vkp_draw *draw);
 int present_quarantined(void);
@@ -36,6 +45,15 @@ struct vkp_image *test_image(uintptr_t image, int dmabuf) {
 }
 
 void test_game_size(struct vkp_image *game, int size) { game->w = game->h = g_scene.w = g_scene.h = size; }
+void test_game_rect(struct vkp_image *game, int w, int h) { game->w = g_scene.w = w; game->h = g_scene.h = h; }
+void present_set_surface_rot(int deg) {
+    g_surface_transform_known = 1;
+    if (deg == 90) g_surface_transform = VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR;
+    else if (deg == 270) g_surface_transform = VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR;
+    else g_surface_transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+}
+void present_set_zoom(float zoom) { g_zoom = zoom; g_map.valid = 0; }
+void present_set_extent(int w, int h) { g_extent = g_caps_extent = (VkExtent2D){(uint32_t)w, (uint32_t)h}; g_map.valid = 0; }
 void test_blittable(struct vkp_image *img, int yes) { img->blit_dst = yes; }
 void test_storage_ok(struct vkp_image *img, int yes) { img->storage_ok = yes; }
 
@@ -56,7 +74,6 @@ void present_setup(void) {
     g_vk.AllocateCommandBuffers(g_dev, &ai, g_cmds);
 }
 
-/* A frame through the screen swapchain (render_impl) */
 static VkResult acquire(VkDevice d, VkSwapchainKHR s, uint64_t t, VkSemaphore sem, VkFence f, uint32_t *i) { *i = 0; return VK_SUCCESS; }
 int present_render(int w, int h, const struct vkp_draw *draw) {
     g_vk.AcquireNextImageKHR = acquire;
@@ -71,6 +88,23 @@ int present_quarantined(void) { return vkp_completion_unknown(); }
 int test_clock(clockid_t id, struct timespec *t);
 #define clock_gettime test_clock
 #include "sc_layer.c"
+#include <assert.h>
+
+void ordinary_targets(void) {
+    const int64_t p = 8333333, gap = 3 * p / 2;
+    for (int i = 1; i <= 300; i++) {
+        int64_t t = i * 3 * p;
+        assert(separate_present_target(t, p, gap, 1) == t);
+        assert(separate_present_target(t, p, gap, 1) == t + p);
+        assert(separate_present_target(t, p, gap, 1) == t + p);
+    }
+    int64_t t = 1000 * p;
+    assert(separate_present_target(t, p, gap, 1) == t);
+    assert(separate_present_target(t, p, p, 1) == t);
+    assert(separate_present_target(t, 2 * p, 3 * p, 1) == t);
+    assert(separate_present_target(t, 2 * p, 3 * p, 0) == t);
+    assert(separate_present_target(t, 2 * p, 3 * p, 1) == t);
+}
 
 ASurfaceTransaction *display_begin(void);
 void display_buffer(uintptr_t img, int t2_fd);
@@ -121,7 +155,20 @@ static void set_buffer(ASurfaceTransaction *t, ASurfaceControl *s, AHardwareBuff
 }
 static void set_z(ASurfaceTransaction *t, ASurfaceControl *s, int32_t z) {}
 static void set_visible(ASurfaceTransaction *t, ASurfaceControl *s, int8_t v) {}
-static void set_geometry(ASurfaceTransaction *t, ASurfaceControl *s, const ARect *a, const ARect *b, int32_t r) {}
+static int g_geo_src[4], g_geo_dst[4], g_geo_xform;
+static void set_geometry(ASurfaceTransaction *t, ASurfaceControl *s, const ARect *a, const ARect *b, int32_t r) {
+    if (a) { g_geo_src[0] = a->left; g_geo_src[1] = a->top; g_geo_src[2] = a->right; g_geo_src[3] = a->bottom; }
+    if (b) { g_geo_dst[0] = b->left; g_geo_dst[1] = b->top; g_geo_dst[2] = b->right; g_geo_dst[3] = b->bottom; }
+    g_geo_xform = (int)r;
+}
+void layer_last_geometry(int src[4], int dst[4], int *xform) {
+    memcpy(src, g_geo_src, sizeof(g_geo_src));
+    memcpy(dst, g_geo_dst, sizeof(g_geo_dst));
+    *xform = g_geo_xform;
+}
+void layer_test_rotate_t2_crop(int out_rot, int t2_w, int t2_h, const int r[8], int rr[8]) {
+    rotate_t2_crop(out_rot, t2_w, t2_h, r, rr);
+}
 static void set_parent(ASurfaceTransaction *t, ASurfaceControl *s, ASurfaceControl *p) {}
 static sc_complete_fn on_shown;
 static void shown_adapter(void *ctx, void *stats) { on_shown(ctx, stats); }
@@ -213,6 +260,8 @@ int layer_t2_out_busy_count(void) {
     for (int i = 0; i < l->pool_n; i++) if (l->slots[i].busy) n++;
     return n;
 }
+int layer_waiting(void) { return layer_of(SC_LAYER_GAME)->pending_callbacks; }
+int layer_queue_reserve(void) { return QUEUE_RESERVE; }
 
 #else
 #include "vk_loader.h"
@@ -389,14 +438,22 @@ static uintptr_t pending_img;
 static int t2_fd_tags[1024];
 enum { PERIOD = 8333333 };
 static int64_t now = 1000000000LL, pending_ns, last_ns, close_presents;
+/* For each picture: the refresh it was asked for, when it was handed over, and how many presents were not reported back. */
+static int64_t shown_at[4096], shown_asked[4096];
+static int shown_waiting[4096];
+/* At or above 0 the display reports a picture this many refreshes after the refresh it was asked for, as a panel does;
+ * below 0 it reports one picture a refresh, whenever it was asked for. For the next `deaf` refreshes it reports nothing. */
+static int timed = -1, deaf;
 int test_clock(clockid_t id, struct timespec *t) {
     *t = (struct timespec){now / 1000000000LL, now % 1000000000LL};
     return 0;
 }
-static struct { void *ctx; void (*fn)(void *, void *); } completions[64];
+static struct { void *ctx; void (*fn)(void *, void *); int64_t due; } completions[64];
 static int ncompletions;
 void display_buffer(uintptr_t img, int t2_fd) { pending_img = img; pending_t2_fd = t2_fd; }
-void display_complete(void *ctx, void (*fn)(void *, void *)) { completions[ncompletions].ctx = ctx; completions[ncompletions++].fn = fn; }
+void display_complete(void *ctx, void (*fn)(void *, void *)) {
+    completions[ncompletions].ctx = ctx; completions[ncompletions].due = -1; completions[ncompletions++].fn = fn;
+}
 void display_time(int64_t ns) { pending_ns = ns; }
 static void drain_completions_now(void) {
     while (ncompletions) {
@@ -406,16 +463,22 @@ static void drain_completions_now(void) {
         fn(ctx, NULL);
     }
 }
+static void note_shown(int tag) {
+    shown_at[nshown] = pending_ns + PERIOD / 2;
+    shown_asked[nshown] = now;
+    shown_waiting[nshown] = layer_waiting() - 1;
+    shown[nshown++] = tag;
+    close_presents += pending_ns - last_ns < PERIOD * 3 / 4;
+    last_ns = pending_ns;
+}
 void display_apply(void) {
+    if (ncompletions && completions[ncompletions - 1].due < 0)
+        completions[ncompletions - 1].due = pending_ns + PERIOD / 2 + (timed > 0 ? timed : 0) * (int64_t)PERIOD;
     if (pending_img >= T2_IMG && pending_img < IMAGES) {
         assert(last_use[pending_img] <= completed);   /* a finished picture */
-        shown[nshown++] = tags[pending_img];
-        close_presents += pending_ns - last_ns < PERIOD * 3 / 4;
-        last_ns = pending_ns;
+        note_shown(tags[pending_img]);
     } else if (pending_t2_fd >= 0 && pending_t2_fd < 1024) {
-        shown[nshown++] = t2_fd_tags[pending_t2_fd];
-        close_presents += pending_ns - last_ns < PERIOD * 3 / 4;
-        last_ns = pending_ns;
+        note_shown(t2_fd_tags[pending_t2_fd]);
     }
     pending_img = 0;
     pending_t2_fd = -1;
@@ -425,11 +488,14 @@ void display_apply(void) {
 static void refresh(void) {
     now += PERIOD;
     sc_layer_frame_timeline(now + 2 * PERIOD, now + PERIOD, PERIOD);
-    if (!ncompletions) return;
-    void *ctx = completions[0].ctx;
-    void (*fn)(void *, void *) = completions[0].fn;
-    memmove(completions, completions + 1, sizeof(completions[0]) * (size_t)--ncompletions);
-    fn(ctx, NULL);
+    if (deaf > 0) { deaf--; return; }
+    while (ncompletions && (timed < 0 || completions[0].due <= now)) {
+        void *ctx = completions[0].ctx;
+        void (*fn)(void *, void *) = completions[0].fn;
+        memmove(completions, completions + 1, sizeof(completions[0]) * (size_t)--ncompletions);
+        fn(ctx, NULL);
+        if (timed < 0) break;
+    }
 }
 
 /* ---------- the engine: the order and the limit of lsfg_npu_host.cpp ---------- */
@@ -473,6 +539,8 @@ int vkp_framegen_run(VkCommandBuffer c, VkImage s, VkImageView v, int w, int h, 
     return 0;
 }
 int vkp_framegen_queues(void) { return engine_on || t2_on; }
+void adrenotools_set_context_priority(uint32_t priority) { (void)priority; }
+uint32_t adrenotools_context_priority_raised(void) { return 0; }
 int vkp_framegen_queue_ready(int make_room) {
     if (!nflights) return 0;
     return bare || fences[(uintptr_t)flights[0].inputs].signalled || (make_room && nflights == VKP_QUEUE_FRAMES - 1);
@@ -518,6 +586,8 @@ void vkp_framegen_set_t2_callbacks(const fge_t2_callbacks *cb) {
     if (cb) t2_cb = *cb;
     else memset(&t2_cb, 0, sizeof(t2_cb));
 }
+static int t2_rot_cur;
+void vkp_framegen_t2_set_rot(int rot) { t2_rot_cur = (rot == 1 || rot == 3) ? rot : 0; }
 int vkp_framegen_t2_supported(int w, int h) { return t2_on && engine_on && w > 0 && h > 0; }
 int vkp_framegen_t2_submit(const fge_t2_buf *in, VkFence gpu_fence, int w, int h) {
     if (!t2_on || t2_decline_submit || t2_qn >= VKP_QUEUE_FRAMES - 1) return 0;
@@ -544,6 +614,8 @@ int vkp_framegen_t2_take(int make_room, fge_t2_done *out) {
     out->w = (uint32_t)w; out->h = (uint32_t)h;
     out->real_ready = 1;
     out->real = in;
+    out->real_rot.fd = -1;
+    out->real_rot.slot_id = -1;
     if (in.fd >= 0 && in.fd < 1024) t2_fd_tags[in.fd] = n * 10 + 9;
     if (t2_not_ready_next) {
         t2_not_ready_next = 0;
@@ -552,13 +624,27 @@ int vkp_framegen_t2_take(int make_room, fge_t2_done *out) {
         t2_takes++;
         return 1;
     }
-    if (generations > 0 && t2_cb.acquire_out) {
-        fge_t2_buf outs_buf[VKP_FG_MAX_GENERATIONS];
-        const int got = t2_cb.acquire_out(t2_cb.ctx, (uint32_t)w, (uint32_t)h, generations, outs_buf);
+    const int want_total = generations + (t2_rot_cur ? 1 : 0);
+    if (want_total > 0 && t2_cb.acquire_out) {
+        const uint32_t dw = t2_rot_cur ? (uint32_t)h : (uint32_t)w;
+        const uint32_t dh = t2_rot_cur ? (uint32_t)w : (uint32_t)h;
+        fge_t2_buf outs_buf[VKP_FG_MAX_GENERATIONS + 1];
+        const int got = t2_cb.acquire_out(t2_cb.ctx, dw, dh, want_total, outs_buf);
         if (t2_abort_next) {
             t2_abort_next = 0;
             if (got > 0 && t2_cb.abort_out) { t2_cb.abort_out(t2_cb.ctx, outs_buf, got); t2_aborts++; }
             out->ngen = 0;
+        } else if (t2_rot_cur && got > 0) {
+            out->out_rot = t2_rot_cur;
+            out->real_rot = outs_buf[got - 1];
+            if (out->real_rot.fd >= 0 && out->real_rot.fd < 1024)
+                t2_fd_tags[out->real_rot.fd] = n * 10 + 9;
+            out->ngen = got - 1;
+            for (int g = 0; g < out->ngen; g++) {
+                out->gen[g] = outs_buf[g];
+                if (outs_buf[g].fd >= 0 && outs_buf[g].fd < 1024)
+                    t2_fd_tags[outs_buf[g].fd] = n * 10 + g + 1;
+            }
         } else {
             out->ngen = got;
             for (int g = 0; g < got; g++) {
@@ -580,8 +666,9 @@ void vkp_framegen_presented(int n) {}
 int __android_log_print(int p, const char *t, const char *f, ...) { return 0; }
 void droiddeck_log(const char *t, const char *f, ...) {}
 void droiddeck_on_first_frame(void) {}
-int32_t ANativeWindow_getWidth(ANativeWindow *w) { return 64; }
-int32_t ANativeWindow_getHeight(ANativeWindow *w) { return 64; }
+static int win_w = 64, win_h = 64;
+int32_t ANativeWindow_getWidth(ANativeWindow *w) { (void)w; return win_w; }
+int32_t ANativeWindow_getHeight(ANativeWindow *w) { (void)w; return win_h; }
 void ANativeWindow_release(ANativeWindow *w) {}
 int vk_loader_open(const char *a, const char *b, const char *c) { return -1; }
 void vk_loader_close(void) {}
@@ -596,10 +683,11 @@ VkImage vkp_cardboard_run(VkCommandBuffer c, VkImage s, int sw, int sh, int ow, 
 void vkp_effects_bind_device(VkDevice d, VkPhysicalDevice p, const VkPhysicalDeviceMemoryProperties *m) {}
 void vkp_effects_destroy(void) {}
 enum { NO_FILTER, LIGHT, HEAVY };
-static int filter, upscaled, upscaled_real;
+static int filter, fg_order, upscaled, upscaled_real;
 int vkp_effects_active(void) { return filter; }
 int vkp_effects_upscaling(void) { return filter; }
 int vkp_effects_light_upscaler(void) { return filter == LIGHT; }
+int vkp_effects_framegen_order(void) { return fg_order; }
 int vkp_effects_sharpening(void) { return 0; }
 int vkp_effects_postprocessing(void) { return 0; }
 void vkp_effects_release_generated_sources(void) {}
@@ -629,6 +717,9 @@ int vkp_framegen_lsfg_npu(void) { return 1; }
 void vkp_framegen_set_layer_timing(int layer) {}
 void vkp_framegen_set_paced_route(int composed) {}
 void vkp_framegen_completed(void) {}
+void vkp_framegen_timing_submitted(void) {}
+void vkp_framegen_timing_completed(void) {}
+void vkp_framegen_timing_aborted(void) {}
 void vkp_framegen_pacer_abort(void) {}
 void vkp_framegen_output_planned(int k, int gens, int64_t *planned) { *planned = 0; }
 void zfg_discard_history_update(void) {}
@@ -800,6 +891,80 @@ static void tier2(void) {
     assert(layer_t2_out_busy_count() == 0);
 }
 
+/* Tier 2 portrait pre-rotation preserves mapped source crops (zoom=1, zoom=2, and asymmetric crops for 90/270 deg). */
+static void tier2_rot_crop(void) {
+    /* Asymmetric crop check: distinguishes out_rot=1 (90 CW -> ROT_270) from out_rot=3 (270 CW -> ROT_90). */
+    const int asym[8] = {100, 40, 500, 240, 10, 20, 1910, 1060};
+    int rr[8];
+    layer_test_rotate_t2_crop(1, 1280, 720, asym, rr);
+    assert(rr[0] == 480 && rr[1] == 100 && rr[2] == 680 && rr[3] == 500);
+    assert(rr[4] == 10 && rr[5] == 20 && rr[6] == 1910 && rr[7] == 1060);
+    layer_test_rotate_t2_crop(3, 1280, 720, asym, rr);
+    assert(rr[0] == 40 && rr[1] == 780 && rr[2] == 240 && rr[3] == 1180);
+    assert(rr[4] == 10 && rr[5] == 20 && rr[6] == 1910 && rr[7] == 1060);
+
+    /* End-to-end presenter + display layer check at 1280x720 -> 1920x1080 with zoom=1 and zoom=2 on 90/270 panels. */
+    layer_enable_t2_alloc(1);
+    t2_on = 1;
+    win_w = 1920; win_h = 1080;
+    present_set_extent(1920, 1080);
+    test_game_rect(draw.img, 1280, 720);
+    draw.sw = draw.dw = 1280;
+    draw.sh = draw.dh = 720;
+
+    int src[4], dst[4], xform = -1;
+    const struct { int deg; float zoom; int want_xform; int want_src[4]; } cases[] = {
+        { 90, 1.0f, 7, {  0,   0, 720, 1280}},
+        { 90, 2.0f, 7, {180, 320, 540,  960}},
+        {270, 2.0f, 4, {180, 320, 540,  960}},
+        {270, 1.0f, 4, {  0,   0, 720, 1280}},
+    };
+    for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        present_set_surface_rot(cases[c].deg);
+        present_set_zoom(cases[c].zoom);
+        for (int i = 0; i < 4; i++) {
+            frame_number++;
+            assert(sc_layer_present_generated(&draw, 1, NULL, 1280, 720, 1, NULL) >= 0);
+            for (int e = 0; e < 3; e++) { finish(1); sc_layer_queue_pump(0); refresh(); }
+        }
+        drain();
+        layer_last_geometry(src, dst, &xform);
+        assert(xform == cases[c].want_xform);
+        assert(src[0] == cases[c].want_src[0] && src[1] == cases[c].want_src[1] &&
+               src[2] == cases[c].want_src[2] && src[3] == cases[c].want_src[3]);
+        assert(dst[0] == 0 && dst[1] == 0 && dst[2] == 1920 && dst[3] == 1080);
+        /* 1280x720 -> 1920x1080 is genuinely scaled, so overlay_affordable must reject it. */
+        assert(sc_layer_overlay_affordable() == 0);
+    }
+
+    /* Unscaled 1280x720 -> 1280x720 on 90/270 panels: buffer is rotated 720x1280, but logical source matches
+     * destination so overlay_affordable must allow a separate overlay layer; zoom=2 still counts as scaling. */
+    win_w = 1280; win_h = 720;
+    present_set_extent(1280, 720);
+    const struct { int deg; float zoom; int want_affordable; } ov_cases[] = {
+        { 90, 1.0f, 1},
+        {270, 1.0f, 1},
+        { 90, 2.0f, 0},
+        {270, 2.0f, 0},
+    };
+    for (size_t c = 0; c < sizeof(ov_cases) / sizeof(ov_cases[0]); c++) {
+        present_set_surface_rot(ov_cases[c].deg);
+        present_set_zoom(ov_cases[c].zoom);
+        for (int i = 0; i < 4; i++) {
+            frame_number++;
+            assert(sc_layer_present_generated(&draw, 1, NULL, 1280, 720, 1, NULL) >= 0);
+            for (int e = 0; e < 3; e++) { finish(1); sc_layer_queue_pump(0); refresh(); }
+        }
+        drain();
+        assert(sc_layer_overlay_affordable() == ov_cases[c].want_affordable);
+    }
+    auto_complete = 1;
+    drain_completions_now();
+    sc_layer_window_gone();
+    auto_complete = 0;
+    assert(layer_t2_live_ahbs() == 0);
+}
+
 /* Tier 2 fallback: declining submit or enabling post-upscale falls seamlessly back to Tier 1 without drops or reorder. */
 static void tier2_fallback(void) {
     layer_enable_t2_alloc(1);
@@ -825,13 +990,34 @@ static void tier2_fallback(void) {
     test_game_size(draw.img, 32);
     draw.sw = draw.sh = 32;
     filter = LIGHT;
+    fg_order = VKP_FX_FG_ORDER_AUTO;
     for (int i = 0; i < 10; i++) {
         frame();
         for (int e = 0; e < 3; e++) { finish(2); sc_layer_queue_pump(0); refresh(); }
     }
     drain();
     assert(t2_submits == 20 && outs == 25 && upscaled == 30 && upscaled_real == 10);
-    assert(in_order() == 45);
+
+    /* Explicit BEFORE moves GSR before frame generation -> Tier 2 becomes eligible again at the upscaled size! */
+    fg_order = VKP_FX_FG_ORDER_BEFORE;
+    for (int i = 0; i < 6; i++) {
+        frame();
+        for (int e = 0; e < 3; e++) { finish(2); sc_layer_queue_pump(0); refresh(); }
+    }
+    drain();
+    assert(t2_submits == 26 && outs == 25 && upscaled == 30);
+
+    /* Explicit AFTER moves heavy upscaler (FSR/NIS) after frame generation -> Tier 2 declines for post-upscale! */
+    filter = HEAVY;
+    fg_order = VKP_FX_FG_ORDER_AFTER;
+    for (int i = 0; i < 6; i++) {
+        frame();
+        for (int e = 0; e < 3; e++) { finish(2); sc_layer_queue_pump(0); refresh(); }
+    }
+    drain();
+    assert(t2_submits == 26 && outs == 31 && upscaled == 48 && upscaled_real == 16);
+    fg_order = VKP_FX_FG_ORDER_AUTO;
+    assert(in_order() == 57);
     auto_complete = 1;
     drain_completions_now();
     sc_layer_window_gone();
@@ -983,6 +1169,201 @@ static void framegen_resize_quarantine(void) {
     assert(present_render(64, 64, &draw) == -1 && submitted == before);
 }
 
+/* ---------- the queue rule: a game frame that leaves a generated image out ---------- */
+/* A game frame every `gap` refreshes with `gens` generated images. Frame `late_at` comes `late` refreshes late and the
+   one after it on time; after frame `extra_at` the game sends one more a refresh later, and the next one on time. Before
+   frame `stall_at` the game sends nothing for `stall` refreshes while the queue goes on being shown. */
+static int stall_at = -1, stall;
+static void play(int t2, int gens, int gap, int frames, int late_at, int late, int extra_at) {
+    if (t2) { layer_enable_t2_alloc(1); t2_on = 1; }
+    generations = gens;
+    for (int i = 0; i < frames; i++) {
+        const int k = i == late_at ? late : 0;
+        if (i == stall_at) for (int e = 0; e < stall; e++) { finish(2); sc_layer_queue_pump(0); refresh(); }
+        for (int e = 0; e < k; e++) refresh();
+        frame();
+        int left = gap - k;
+        if (i == extra_at) { finish(2); sc_layer_queue_pump(0); refresh(); frame(); left--; }
+        for (int e = 0; e < left; e++) { finish(2); sc_layer_queue_pump(0); refresh(); }
+    }
+    drain();
+}
+static int64_t refresh_of(int i) { return (shown_at[i] - 1000000000LL) / PERIOD; }
+/* The pictures of one game frame are shown[i] up to shown[frame_end(i) - 1]. */
+static int frame_end(int i) {
+    int j = i;
+    while (j < nshown && shown[j] / 10 == shown[i] / 10) j++;
+    return j;
+}
+
+/* Where no image is left out: a frame's pictures at these refreshes from its first, the next frame `gap` after it. */
+static const int *plain_schedule(int gens, int gap) {
+    static const struct { int gens, gap, at[4]; } schedules[] = {
+        {1, 4, {0, 2}}, {2, 4, {0, 1, 3}}, {3, 4, {0, 1, 2, 3}}, {1, 2, {0, 1}}, {2, 3, {0, 1, 2}},
+    };
+    for (size_t s = 0; s < sizeof(schedules) / sizeof(schedules[0]); s++)
+        if (schedules[s].gens == gens && schedules[s].gap == gap) return schedules[s].at;
+    assert(0);
+    return NULL;
+}
+
+/* A game frame every `gap` refreshes with `gens` generated images (x4 and x3 at 30 fps, x3 at 40, x2 at 60), on a
+   display that reports a picture `delay` refreshes after its refresh. One frame `late` refreshes late with the next one
+   on time, or with `extra` one game frame more a refresh after another (frames one and three refreshes apart, as seen
+   on the device when a stretch began), can leave the queue deeper than the rule allows. While it is, a frame leaves an
+   image out, shows its other pictures back to back, and the next frame starts exactly one refresh before its even step,
+   whichever sets that start: the even cadence (after a late frame) or the picture before it (after the extra frame).
+   From the deepest such frame on, a take a step later finds fewer waiting: one fewer where each refresh shows a picture
+   (x4 at 30 fps, x3 at 40, x2 at 60), one or two fewer at x3 and 30 fps; before the deepest, at report delays of 3 and
+   4, it can find as many, or more. With every such frame's earlier start used, how many frames leave an image out
+   depends on the report delay: steady + rise - QUEUE_RESERVE (sc_layer.c), or none, where steady is `waiting` at a take
+   with the frames on time and rise is `late` (`late` * 3 / 4, rounded down, at x3 and 30 fps) or, for the extra frame,
+   a frame's pictures. After the last of them every frame is on its plain schedule again. */
+static void cut(int t2, int gens, int gap, int delay, int late, int extra) {
+    const int *at = plain_schedule(gens, gap);
+    timed = delay;
+    play(t2, gens, gap, 40, 5, late, extra ? 10 : -1);
+    in_order();
+    assert(close_presents == 0);
+    /* The queue with the frames on time: `waiting` at the take of frame 4, before any frame is late or extra. */
+    int steady = -1;
+    for (int i = 0; i < nshown && steady < 0; i++)
+        if (shown[i] / 10 == 4) steady = shown_waiting[i];
+    assert(steady >= 0);
+    const int rise = extra ? gens + 1 : late * (gens + 1) / gap;
+    const int past = steady + rise - layer_queue_reserve(), want = past > 0 ? past : 0;
+    int cuts = 0, last = 0, at_cut[64], deepest = 0;
+    for (int i = 0, j; i < nshown; i = j) {
+        j = frame_end(i);
+        if (j - i == gens + 1) continue;
+        assert(j - i == gens && shown[j - 1] % 10 == 9);
+        for (int k = 0; k < gens - 1; k++) assert(shown[i + k] % 10 == k + 1);
+        for (int k = 1; k < gens; k++) assert(refresh_of(i + k) == refresh_of(i) + k);
+        assert(j < nshown && refresh_of(j) == refresh_of(i) + gap - 1);
+        assert(cuts < 64);
+        if (!cuts || shown_waiting[i] >= shown_waiting[at_cut[deepest]]) deepest = cuts;
+        at_cut[cuts++] = i;
+        last = j;
+    }
+    assert(cuts == want);
+    for (int c = deepest; c < cuts; c++) {
+        const int i = at_cut[c], j = frame_end(i);
+        if (shown_asked[j] - shown_asked[i] != gap * PERIOD) continue;
+        const int most = gens + 1 == gap ? 1 : 2;   /* one fewer, or at x3 and 30 fps one or two */
+        assert(shown_waiting[j] < shown_waiting[i] && shown_waiting[j] >= shown_waiting[i] - most);
+    }
+    if (!cuts)   /* nothing left out: from frame 14, well after the late or extra frame */
+        while (last < nshown && shown[last] / 10 < 14) last++;
+    int plain = 0;
+    for (int i = last, j; i < nshown; i = j) {
+        j = frame_end(i);
+        assert(j - i == gens + 1);
+        for (int k = 0; k <= gens; k++) assert(refresh_of(i + k) == refresh_of(i) + at[k]);
+        if (j < nshown) assert(refresh_of(j) == refresh_of(i) + gap);
+        plain++;
+    }
+    assert(plain >= 15);
+}
+
+/* x4 at 30 fps: a frame leaves an image out, and the game's next frame comes `n` refreshes late. While the refresh one
+   before the even step can still be made the next frame starts there; from the first stall that is too long for it, it
+   starts on the first refresh it can make and is not asked for one that has passed. No picture is asked for a refresh
+   before the next one it can make, or for one that another picture already has. */
+static void cut_stall(int t2, int n) {
+    timed = 1;
+    stall_at = 8;
+    stall = n;
+    play(t2, 3, 4, 40, 5, 4, -1);
+    in_order();
+    assert(close_presents == 0);
+    int cuts = 0;
+    for (int i = 0, j; i < nshown; i = j) {
+        j = frame_end(i);
+        if (j - i == 4) continue;
+        assert(j - i == 3 && j < nshown && shown[i] / 10 == 8);
+        const int64_t sooner = refresh_of(i) + 3, can = (shown_asked[j] - 1000000000LL) / PERIOD + 2;
+        assert(refresh_of(j) == (sooner > can ? sooner : can));
+        cuts++;
+    }
+    assert(cuts == 1);
+    for (int i = 0; i < nshown; i++) {
+        assert(shown_at[i] >= shown_asked[i] + 2 * PERIOD);
+        assert(i == 0 || shown_at[i] >= shown_at[i - 1] + PERIOD);
+    }
+}
+
+/* x4 at 30 fps: frame 8 leaves an image out, and frame 9 is shown without the queue (the engine gave no generated images
+   for it). The start kept for the next queued frame is not for such a picture: it is asked for the first refresh it can
+   make, as it was before frames that leave an image out kept a start. */
+static void cut_then_direct(void) {
+    timed = 1;
+    direct_every = 9;
+    play(0, 3, 4, 40, 5, 4, -1);
+    in_order();
+    int seen = 0;
+    for (int i = 0, j; i < nshown; i = j) {
+        j = frame_end(i);
+        if (shown[i] / 10 != 8) continue;
+        assert(j - i == 3 && j < nshown && shown[j] / 10 == 9 && frame_end(j) - j == 1);
+        assert(refresh_of(j) == (shown_asked[j] - 1000000000LL) / PERIOD + 2);
+        seen = 1;
+    }
+    assert(seen);
+}
+
+/* The rule counts presents the display has not reported, not how far ahead they were asked for: while the display
+   reports nothing, frames leave an image out although their refreshes are near. Then x4 at 40 fps, more pictures than
+   refreshes, where the rule acts at every frame and the next frame cannot start a refresh sooner. No picture is asked
+   for a refresh before the next one it can make, or for one that another picture already has. */
+static void cut_floor(int t2) {
+    timed = 1;
+    if (t2) { layer_enable_t2_alloc(1); t2_on = 1; }
+    generations = 3;
+    for (int i = 0; i < 30; i++) {
+        if (i == 10) deaf = 8;
+        frame();
+        for (int e = 0; e < 4; e++) { finish(2); sc_layer_queue_pump(0); refresh(); }
+    }
+    const int near = nshown;
+    for (int i = 0; i < 30; i++) {
+        frame();
+        for (int e = 0; e < 3; e++) { finish(2); sc_layer_queue_pump(0); refresh(); }
+    }
+    drain();
+    in_order();
+    assert(close_presents == 0);
+    int cuts[2] = {0, 0};
+    for (int i = 0, j; i < nshown; i = j) {
+        j = frame_end(i);
+        if (j - i < 4) cuts[i >= near]++;
+    }
+    assert(cuts[0] >= 1 && cuts[1] >= 10);
+    for (int i = 0; i < nshown; i++) {
+        assert(shown_at[i] >= shown_asked[i] + 2 * PERIOD);
+        assert(i == 0 || shown_at[i] >= shown_at[i - 1] + PERIOD);
+    }
+}
+
+/* Where the rule does not act the schedule is what it was before frames that leave an image out started the next one
+   sooner: a frame's pictures at these refreshes from its first, and the next frame `gap` refreshes after the first. */
+static void unchanged(int t2, int gens, int gap) {
+    const int *at = plain_schedule(gens, gap);
+    timed = 1;
+    play(t2, gens, gap, 40, 5, 2, -1);
+    in_order();
+    assert(close_presents == 0);
+    int checked = 0;
+    for (int i = 0, j; i < nshown; i = j) {
+        j = frame_end(i);
+        assert(j - i == gens + 1);
+        if (shown[i] / 10 < 13 || j == nshown) continue;
+        for (int k = 0; k <= gens; k++) assert(refresh_of(i + k) == refresh_of(i) + at[k]);
+        assert(refresh_of(j) == refresh_of(i) + gap);
+        checked++;
+    }
+    assert(checked >= 25);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     const char *name = argv[1];
@@ -1005,10 +1386,12 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "stopped")) stopped();
     else if (!strcmp(name, "off")) off();
     else if (!strcmp(name, "marks")) marks();
+    else if (!strcmp(name, "ordinary-targets")) ordinary_targets();
     else if (!strcmp(name, "uneven")) uneven();
     else if (!strcmp(name, "upscale")) upscale();
     else if (!strcmp(name, "direct-tier1")) direct_tier1();
     else if (!strcmp(name, "tier2")) tier2();
+    else if (!strcmp(name, "tier2-rot-crop")) tier2_rot_crop();
     else if (!strcmp(name, "tier2-fallback")) tier2_fallback();
     else if (!strcmp(name, "no-engine")) no_engine();
     else if (!strncmp(name, "refused-", 8)) refused(name + 8);
@@ -1016,7 +1399,25 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "framegen-resize-quarantine")) framegen_resize_quarantine();
     else if (!strcmp(name, "recording-refused")) recording_refused();
     else if (!strcmp(name, "undrawable")) undrawable();
-    else return 2;
+    else if (!strcmp(name, "cut-floor-1") || !strcmp(name, "cut-floor-2")) cut_floor(name[10] == '2');
+    else if (!strcmp(name, "cut-direct")) cut_then_direct();
+    else if (!strncmp(name, "cut-stall-", 10)) {
+        int tier, n;
+        const int got = sscanf(name, "cut-stall-%d-%d", &tier, &n);
+        assert(got == 2);
+        cut_stall(tier == 2, n);
+    }
+    else if (!strncmp(name, "cut-", 4)) {
+        int tier, gens, gap, delay, late, extra;
+        const int got = sscanf(name, "cut-%d-%d-%d-%d-%d-%d", &tier, &gens, &gap, &delay, &late, &extra);
+        assert(got == 6);
+        cut(tier == 2, gens, gap, delay, late, extra);
+    } else if (!strncmp(name, "unchanged-", 10)) {
+        int tier, gens, gap;
+        const int got = sscanf(name, "unchanged-%d-%d-%d", &tier, &gens, &gap);
+        assert(got == 3);
+        unchanged(tier == 2, gens, gap);
+    } else return 2;
     return 0;
 }
 #endif

@@ -29,22 +29,22 @@ class GameInputEditTest {
     @Test
     fun firstRealEditForksOnlyItsGameAndRole() {
         val library = InputLibraries.read(RuntimeEnvironment.getApplication())
-        val editor = GameInputEdit(false, "game:edit", "Edit", InputRole.PHYSICAL)
-        val original = library.activePart(false, InputRole.PHYSICAL)
+        val editor = GameInputEdit(false, "game:edit", "Edit", InputRole.PRIMARY)
+        val original = library.activePart(false, InputRole.PRIMARY)
         val updated = editor.apply(library) { editable, part ->
             val preset = editable.preset(part.bindings)
-            editable.withPreset(preset.copy(controls = preset.controls + (InputControl.A to InputAction.Native(InputControl.B))))
+            editable.withPreset(preset.copy(elements = preset.elements + ("test" to InputAction.Native(InputControl.B))))
         }
 
         val gamePart = editor.part(updated)
         assertNotEquals(original.bindings, gamePart.bindings)
-        assertEquals(InputAction.Native(InputControl.B), updated.preset(gamePart.bindings).controls[InputControl.A])
-        assertEquals(original, updated.activePart(false, InputRole.PHYSICAL, "game:other"))
-        assertEquals(library.activePart(false, InputRole.PRIMARY), updated.activePart(false, InputRole.PRIMARY, "game:edit"))
+        assertEquals(original, updated.activePart(false, InputRole.PRIMARY, "game:other"))
+        assertEquals(library.activePart(false, InputRole.SECONDARY), updated.activePart(false, InputRole.SECONDARY, "game:edit"))
         assertEquals(library.preset(original.bindings), updated.preset(original.bindings))
     }
+
     @Test
-    fun resettingToSharedMixDropsOnlyTheRedundantGameCopy() {
+    fun physicalEditsBecomeOverridesWithoutACopy() {
         val library = InputLibraries.read(RuntimeEnvironment.getApplication())
         val editor = GameInputEdit(false, "game:mixed", "Mixed", InputRole.PHYSICAL)
         val stock = library.preset(library.activePart(false, InputRole.PHYSICAL).bindings)
@@ -56,14 +56,16 @@ class GameInputEditTest {
 
         val other = InputAction.Native(InputControl.X)
         val custom = editor.setPhysicalAction(mixed, InputControl.A, other).validate()
-        assertEquals(mixedPreset.id, editor.inheritedPart(custom).bindings)
+        assertEquals(mixed.bindings, custom.bindings)
+        assertEquals(mixedPreset.id, editor.part(custom).bindings)
+        assertEquals(other, editor.effective(custom).controls[InputControl.A])
+        assertEquals(mapOf(InputControl.A to other), custom.games.getValue("game:mixed").controls)
         val reset = editor.setPhysicalAction(custom, InputControl.A, sharedAction).validate()
         assertEquals(mixed, reset)
         assertEquals(mixed, editor.setPhysicalAction(mixed, InputControl.A, sharedAction))
 
         val more = editor.setPhysicalAction(custom, InputControl.B, other)
         val partial = editor.setPhysicalAction(more, InputControl.A, sharedAction).validate()
-        assertEquals(other, partial.preset(editor.part(partial).bindings).controls[InputControl.B])
+        assertEquals(mapOf(InputControl.B to other), partial.games.getValue("game:mixed").controls)
     }
-
 }

@@ -337,6 +337,34 @@ class TouchpadGesturesTest {
         assertFalse(events.any { it.endsWith(" down") })
     }
 
+    @Test fun fineMovementWithinSlopMovesImmediatelyWhileClicksAreOff() {
+        touchpad.clicks = false
+        touch(MotionEvent.ACTION_DOWN, 0, 1 to (400f to 300f))
+        advance(10)
+        touch(MotionEvent.ACTION_MOVE, 0, 1 to (400f to 300f))
+        assertFalse(events.contains("move"))
+        advance(10)
+        touch(MotionEvent.ACTION_MOVE, 0, 1 to (402f to 301f))
+        assertEquals(listOf("move"), events)
+        assertTrue(touchpad.x > 960f)
+        assertTrue(touchpad.y > 540f)
+        advance(10)
+        touch(MotionEvent.ACTION_UP, 0, 1 to (402f to 301f))
+        assertFalse(events.any { it.endsWith(" down") })
+    }
+
+    @Test fun fineMovementWithinSlopStillStaysATapWhileClicksAreOn() {
+        touchpad.clicks = true
+        touch(MotionEvent.ACTION_DOWN, 0, 1 to (400f to 300f))
+        advance(10)
+        touch(MotionEvent.ACTION_MOVE, 0, 1 to (402f to 301f))
+        assertFalse(events.contains("move"))
+        advance(10)
+        touch(MotionEvent.ACTION_UP, 0, 1 to (402f to 301f))
+        advance(200)
+        assertEquals(listOf("left down", "left up"), events)
+    }
+
     @Test fun tapsClickAgainOnceClicksAreBackOn() {
         touchpad.clicks = false
         tap()

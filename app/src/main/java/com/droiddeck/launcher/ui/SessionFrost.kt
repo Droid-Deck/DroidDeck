@@ -28,7 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AcUnit
+import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -272,7 +272,7 @@ private fun BoxScope.FrostCaption(text: String, alpha: Float, action: String? = 
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 9.dp).height(46.dp).graphicsLayer { this.alpha = alpha },
     ) {
-        Icon(Icons.Outlined.AcUnit, contentDescription = null, tint = Ice, modifier = Modifier.size(18.dp))
+        Icon(Icons.Outlined.Save, contentDescription = null, tint = Ice, modifier = Modifier.size(18.dp))
         Text(text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
         // the caption's own way out: it slides in beside the words, so the line stays one centred piece
         AnimatedVisibility(action != null, enter = fadeIn(Motion.tw(320)) + expandHorizontally(Motion.sp(0.8f, 300f))) {
