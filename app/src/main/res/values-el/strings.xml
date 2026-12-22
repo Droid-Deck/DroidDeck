@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">Οι εφαρμογές δεν μπορούν να χρησιμοποιήσουν την NPU αυτής της συσκευής</string>
     <string name="lsfg_npu_dll">Αυτή η έκδοση του Lossless Scaling δεν λειτουργεί με την NPU</string>
     <string name="lsfg_npu_failed">Η μηχανή της NPU δεν ξεκίνησε</string>
+    <string name="lsfg_npu_lower_flow">Ανεπαρκής μνήμη για τη δημιουργία καρέ με τη NPU. Δοκιμάστε να μειώσετε την κλίμακα ροής στο %1$d%%. Η απαιτούμενη μνήμη ενδέχεται να παραμείνει ίδια.</string>
+    <string name="lsfg_npu_lower_resolution">Ανεπαρκής μνήμη για τη δημιουργία καρέ με τη NPU. Δοκιμάστε να μειώσετε την ανάλυση του παιχνιδιού.</string>
     <string name="lsfg_npu_hud_hold_title">Σταθεροποίηση HUD (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Προστατεύει τα στατικά στοιχεία του HUD από παραμόρφωση με το νευρωνικό μοντέλο BacterIA στην NPU.</string>
     <string name="lsfg_flow_scale">Κλίμακα ροής %1$d%%</string>
@@ -647,6 +649,9 @@
     <string name="perf_gpuclock">Διατήρηση της GPU στη μέγιστη συχνότητά της</string>
     <string name="perf_menu_fan_off">Ανεμιστήρας κλειστός στα μενού του DroidDeck</string>
     <string name="perf_menu_fan_off_hint">Το Game Space ενεργοποιεί τον ανεμιστήρα όσο το DroidDeck είναι ανοιχτό. Αυτό τον κρατά κλειστό στην αρχική οθόνη και στα μενού του Steam. Η ρύθμιση ανεμιστήρα του Game Space ισχύει ξανά μόλις ξεκινήσει ένα παιχνίδι.</string>
+    <string name="perf_graphics_memory_limit">Όριο μνήμης γραφικών</string>
+    <string name="perf_graphics_memory_limit_hint">Κάθε παιχνίδι στη συνεδρία βλέπει το πολύ τόση μνήμη βίντεο, ώστε τα παιχνίδια που προσαρμόζουν τις υφές τους σε αυτήν να χρησιμοποιούν λιγότερη RAM. Τα παιχνίδια μπορούν να χρησιμοποιήσουν περισσότερη αν χρειαστεί. Ισχύει από την επόμενη συνεδρία.</string>
+    <string name="perf_graphics_memory_gb">%1$d GB</string>
     <string name="perf_fixes">Διορθώσεις συνεδρίας</string>
     <string name="perf_sysmem">Turnip: απόδοση sysmem</string>
     <string name="perf_sysmem_hint">Ισχύει για το πρόγραμμα-πελάτη Steam και τα παιχνίδια. Απαιτείται σε Adreno 710/720/722.</string>
@@ -2773,6 +2778,7 @@
     <string name="bnet_dl_failed">Το πρόγραμμα λήψης της Blizzard σταμάτησε: %1$s</string>
     <string name="bnet_dl_stalled">Το πρόγραμμα λήψης της Blizzard σταμάτησε να προχωρά.</string>
     <string name="bnet_dl_agent_error">Σφάλμα Blizzard %1$s</string>
+    <string name="bnet_dl_folder_access">Το Blizzard δεν μπόρεσε να αποκτήσει πρόσβαση στον φάκελο του παιχνιδιού (σφάλμα 703). Ελέγξτε τα δικαιώματά του ή επιλέξτε διαφορετικό φάκελο.</string>
     <string name="bnet_update">Ενημέρωση</string>
     <string name="bnet_store">Παιχνίδια της Blizzard</string>
     <string name="stores_resume_install">Συνέχιση εγκατάστασης</string>

@@ -307,6 +307,7 @@ static void plan_clock_shift(int64_t saved_mono, int64_t saved_boot) {
 
 struct barrier {
   int32_t ready, go, failed, pad;
+  int32_t children[MAX_PROCS];
 };
 
 static struct snap_set set;
@@ -759,12 +760,17 @@ static int seized_has(pid_t tid) {
   return 0;
 }
 
-static int process_alive(pid_t pid) {
+static int process_state(pid_t pid) {
   char path[64], text[512];
   snprintf(path, sizeof(path), "/proc/%d/stat", pid);
   if (read_text(path, text, sizeof(text)) <= 0) return 0;
   char *s = strrchr(text, ')');
-  return s && s[2] != 'Z' && s[2] != 'X';
+  return s && s[1] == ' ' ? s[2] : 0;
+}
+
+static int process_alive(pid_t pid) {
+  int state = process_state(pid);
+  return state && state != 'Z' && state != 'X';
 }
 
 static int task_alive(pid_t pid, pid_t tid) {
@@ -2788,6 +2794,7 @@ static void load_set(void) {
   int in = open_in(snapdir, "set");
   read_all(in, &set, sizeof(set), 0);
   if (set.magic != SNAP_MAGIC) die("%s is not a snapshot", snapdir);
+  if (set.nprocs < 1 || set.nprocs > MAX_PROCS) die("invalid snapshot process count %d", set.nprocs);
   procs = xcalloc((size_t)set.nprocs, sizeof(*procs));
   objs = xcalloc((size_t)set.nobjs + 1, sizeof(*objs));
   epolls = xcalloc((size_t)set.nepoll + 1, sizeof(*epolls));
@@ -4015,6 +4022,19 @@ static void spawn_process(int index) {
     execv(self_path, args);
     die("exec: %s", strerror(errno));
   }
+  __atomic_store_n(&bar->children[index], (int32_t)pid, __ATOMIC_RELEASE);
+}
+
+// A restored parent waits for go and cannot reap a child that died before ready.
+// The coordinator cannot waitpid that child, and kill(pid, 0) succeeds for a zombie.
+static int failed_restore_child(void) {
+  for (int i = 0; i < set.nprocs; i++) {
+    pid_t pid = __atomic_load_n(&bar->children[i], __ATOMIC_ACQUIRE);
+    if (pid <= 0) continue;
+    int state = process_state(pid);
+    if (state == 'Z' || state == 'X' || (!state && kill(pid, 0) < 0 && errno == ESRCH)) return i;
+  }
+  return -1;
 }
 
 /* ------------------------------------------------------ dma-buf broker */
@@ -4585,10 +4605,13 @@ static int cmd_restore(void) {
   syscall(SYS_dup3, pmfd, PIDMAP_FD, 0);
   syscall(SYS_close, pmfd);
   int bfd = (int)syscall(SYS_memfd_create, "ddsnap-barrier", 0);
-  syscall(SYS_ftruncate, bfd, (long)sizeof(struct barrier));
-  syscall(SYS_dup3, bfd, BARRIER_FD, 0);
-  syscall(SYS_close, bfd);
+  if (bfd < 0 || syscall(SYS_ftruncate, bfd, (long)sizeof(struct barrier)) != 0) die("create the barrier");
+  if (bfd != BARRIER_FD) {
+    if (syscall(SYS_dup3, bfd, BARRIER_FD, 0) < 0) die("set the barrier fd");
+    syscall(SYS_close, bfd);
+  }
   bar = mmap(NULL, sizeof(struct barrier), PROT_READ | PROT_WRITE, MAP_SHARED, BARRIER_FD, 0);
+  if (bar == MAP_FAILED) die("map the barrier");
   create_objects();
   resume_directaudio();
   int broker = broker_listen();
@@ -4617,9 +4640,13 @@ static int cmd_restore(void) {
     if (ready >= set.nprocs) break;
     if (__atomic_load_n(&bar->failed, __ATOMIC_ACQUIRE)) die("a process could not be restored (its reason is above)");
     struct pollfd pfd = {service, POLLIN, 0};
-    if (poll(&pfd, 1, 200) > 0) {
+    int activity = poll(&pfd, 1, 200);
+    if (activity > 0) {
       int conn = accept4(service, NULL, NULL, SOCK_CLOEXEC);
       if (conn >= 0) serve_objects(conn);
+    } else if (!activity && ready == __atomic_load_n(&bar->ready, __ATOMIC_ACQUIRE)) {
+      int child = failed_restore_child();
+      if (child >= 0) die("child %d (%s) died while being restored", procs[child].vpid, procs[child].comm);
     }
     int status;
     if (waitpid(-1, &status, WNOHANG) > 0) die("a process died while being restored (status %x)", status);

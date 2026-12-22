@@ -1394,7 +1394,9 @@ struct DeckImu {
   uint32_t latency;
   uint32_t remote_imu_mode;
   uint32_t remote_imu_pid;
+  int32_t report_signal;
 };
+static_assert(offsetof(DeckImu, report_signal) == 60, "DeckImu::report_signal matches FakeInputWriter");
 static_assert(offsetof(DeckImu, pad_type) == FAKE_INPUT_RING_PAD_TYPE_OFFSET,
                 "DeckImu::pad_type matches FakeInputWriter and the ring reader");
 static_assert(offsetof(DeckImu, latency) == 48, "DeckImu::latency matches FakeInputWriter");
@@ -1473,10 +1475,14 @@ static const uint8_t kTritonReportDescriptor[] = {
     0x85, 0x84, 0x09, 0x08, 0x95, 0x08, 0x91, 0x02, 0x85, 0x85, 0x09, 0x09, 0x95, 0x03, 0x91, 0x02,
     0x85, 0x01, 0x09, 0x0a, 0x95, 0x3f, 0xb1, 0x02, 0xc0};
 
+static const DeckImu *deck_imu(const DeckHidraw &deck) {
+  if (deck.mapping_size < FAKE_INPUT_RING_SIZE + DECK_IMU_BLOCK_SIZE) return nullptr;
+  return reinterpret_cast<const DeckImu *>(reinterpret_cast<const uint8_t *>(deck.ring) + FAKE_INPUT_RING_SIZE);
+}
+
 __attribute__((visibility("hidden"))) static bool read_deck_extras(const DeckHidraw &deck, DeckExtras &out) {
-  if (deck.mapping_size < FAKE_INPUT_RING_SIZE + DECK_IMU_BLOCK_SIZE) return false;
-  const auto *imu = reinterpret_cast<const DeckImu *>(reinterpret_cast<const uint8_t *>(deck.ring) +
-                                                      FAKE_INPUT_RING_SIZE);
+  const auto *imu = deck_imu(deck);
+  if (!imu) return false;
   for (int attempt = 0; attempt < 4; attempt++) {
     uint64_t seq = __atomic_load_n(&imu->seq, __ATOMIC_ACQUIRE);
     if (seq & 1) continue;
@@ -1523,6 +1529,11 @@ __attribute__((visibility("hidden"))) static uint32_t session_pad_type() {
   return static_cast<uint32_t>(type);
 }
 
+__attribute__((visibility("hidden"))) static std::string triton_ring_path() {
+  const char *path = getenv("FAKE_EVDEV_TRITON_RING");
+  return path && *path ? path : get_ring_path_for_slot(0);
+}
+
 __attribute__((visibility("hidden"))) static const uint8_t *ring_blocks() {
   static std::atomic<const uint8_t *> block{nullptr};
   static std::atomic<int> tries{0};
@@ -1533,7 +1544,7 @@ __attribute__((visibility("hidden"))) static const uint8_t *ring_blocks() {
   if ((mapped = block.load(std::memory_order_acquire))) return mapped;
   tries.fetch_add(1, std::memory_order_relaxed);
   const auto my_open = next_symbol<int (*)(const char *, int, ...)>(Next::open);
-  std::string path = get_ring_path_for_slot(0);
+  std::string path = triton_ring_path();
   int fd = path.empty() ? -1 : my_open(path.c_str(), O_RDONLY | O_CLOEXEC);
   if (fd < 0) return nullptr;
   struct stat st;
@@ -1687,6 +1698,15 @@ struct QuietReports {
   }
 };
 
+static bool wait_quiet_report(const DeckImu *imu, int32_t signal, const QuietReports &quiet) {
+  if (signal <= 0) return false;
+  auto elapsed = monotonic_us() - quiet.sent_us;
+  if (elapsed >= QuietReports::KEEPALIVE_US) return true;
+  timespec wait{0, static_cast<long>(QuietReports::KEEPALIVE_US - elapsed) * 1000L};
+  return syscall(SYS_futex, &imu->report_signal, FUTEX_WAIT, signal, &wait, nullptr, 0) == 0 ||
+         errno == EAGAIN || errno == ETIMEDOUT || errno == EINTR;
+}
+
 __attribute__((visibility("hidden"))) static bool zero_bytes(const uint8_t *at, size_t size) {
   for (size_t i = 0; i < size; i++)
     if (at[i]) return false;
@@ -1697,8 +1717,12 @@ static bool fake_triton_enabled() {
   static int enabled = -1;
   if (enabled < 0 && !env_ready()) return false;
   if (enabled < 0)
-    enabled = fake_deck_enabled() && getenv("FAKE_EVDEV_TRITON") && atoi(getenv("FAKE_EVDEV_TRITON")) ? 1 : 0;
+    enabled = getenv("FAKE_EVDEV_TRITON") && atoi(getenv("FAKE_EVDEV_TRITON")) ? 1 : 0;
   return enabled == 1;
+}
+
+static bool fake_hid_enabled() {
+  return fake_deck_enabled() || fake_triton_enabled();
 }
 
 __attribute__((visibility("hidden"))) static bool process_is_steam_client() {
@@ -1864,7 +1888,11 @@ __attribute__((visibility("hidden"))) static void *deck_report_thread(void *arg)
   DeckExtras extras;
   // Gyro at 16.4 counts per degree/s; motion runs through the unused quaternion bytes.
   QuietReports quiet(8, 24, 30, 44, 16);
-  while (live_pad_type() == PAD_TYPE_DECK) {
+  const auto *imu = deck_imu(*self);
+  for (;;) {
+    // Read before the controls so a change between sampling and FUTEX_WAIT cannot be missed.
+    int32_t signal = imu ? __atomic_load_n(&imu->report_signal, __ATOMIC_ACQUIRE) : 0;
+    if (live_pad_type() != PAD_TYPE_DECK) break;
     bool fresh = read_snapshot(self->ring, snap);
     if (fresh && snap.generation == ring_generation(self->ring)) {
       buttons = snap.buttons;
@@ -1874,6 +1902,7 @@ __attribute__((visibility("hidden"))) static void *deck_report_thread(void *arg)
     uint8_t report[DECK_REPORT_BYTES];
     build_deck_report(report, packet + 1, buttons, axes, extras);
     if (quiet.skip(report, sizeof(report), deck_report_at_rest(report), monotonic_us())) {
+      if (fresh && wait_quiet_report(imu, signal, quiet)) continue;
       report_wait(self->ring, fresh, snap.write_seq, controller_report_interval_us(DECK_REPORT_INTERVAL_US));
       continue;
     }
@@ -2207,7 +2236,7 @@ __attribute__((visibility("hidden"))) static int open_triton_hidraw(int flags, b
     errno = ENOENT;
     return -1;
   }
-  std::string ring_path = get_ring_path_for_slot(0);
+  std::string ring_path = emulated ? get_ring_path_for_slot(0) : triton_ring_path();
   int ring_fd = ring_path.empty() ? -1 : my_open(ring_path.c_str(), O_RDWR | O_CLOEXEC);
   if (ring_fd < 0) {
     Logger::log("triton: %s refused: ring %s not openable (%s)\n", TRITON_HIDRAW_PATH,
@@ -2592,7 +2621,10 @@ __attribute__((visibility("hidden"))) static void *pad_type_thread(void *) {
                                  "DualShock 4", "DualSense"};
   uint32_t was = live_pad_type();
   bool paired = fake_triton_enabled() && triton_connected();
-  Logger::log("pad: a %s at start%s\n", kNames[was % 5], paired ? ", the paired Steam Controller connected" : "");
+  if (fake_deck_enabled())
+    Logger::log("pad: a %s at start%s\n", kNames[was % 5], paired ? ", the paired Steam Controller connected" : "");
+  else
+    Logger::log("pad: built-in pad off, paired Steam Controller %s at start\n", paired ? "connected" : "disconnected");
   for (;;) {
     struct timespec interval = {0, 50 * 1000 * 1000};
     nanosleep(&interval, nullptr);
@@ -2604,6 +2636,7 @@ __attribute__((visibility("hidden"))) static void *pad_type_thread(void *) {
       Logger::log("pad: the paired Steam Controller %s (udev event to %d monitors)\n",
                   connected ? "connected" : "disconnected", sent);
     }
+    if (!fake_deck_enabled()) continue;
     uint32_t now = live_pad_type();
     if (now == was || now > PAD_TYPE_LAST) continue;
     int removed = pad_type_uevent(was, "remove");
@@ -2632,7 +2665,7 @@ __attribute__((visibility("hidden"))) static void *pad_type_thread(void *) {
 
 __attribute__((constructor)) static void start_pad_type_watch() {
   config();
-  if (!process_reads_pads() || !fake_deck_enabled()) return;
+  if (!process_reads_pads() || !fake_hid_enabled()) return;
   pthread_t thread;
   if (pthread_create(&thread, nullptr, pad_type_thread, nullptr) == 0) pthread_detach(thread);
 }
@@ -2699,7 +2732,7 @@ __attribute__((visibility("hidden"))) static void note_deck_sysfs(const char *ho
 EXPORT int fstatfs(int fd, struct statfs *buf) {
   const auto real = next_symbol<int (*)(int, struct statfs *)>(Next::fstatfs);
   int result = real(fd, buf);
-  if (fake_deck_enabled() && is_deck_sysfs_fd(fd)) {
+  if (fake_hid_enabled() && is_deck_sysfs_fd(fd)) {
     note_deck_sysfs("fstatfs", result);
     if (result == 0) buf->f_type = SYSFS_FS_MAGIC;
   }
@@ -2709,7 +2742,7 @@ EXPORT int fstatfs(int fd, struct statfs *buf) {
 EXPORT int statfs(const char *path, struct statfs *buf) {
   const auto real = next_symbol<int (*)(const char *, struct statfs *)>(Next::statfs);
   int result = real(path, buf);
-  if (fake_deck_enabled() && is_deck_sysfs_path(path)) {
+  if (fake_hid_enabled() && is_deck_sysfs_path(path)) {
     note_deck_sysfs(path, result);
     if (result == 0) buf->f_type = SYSFS_FS_MAGIC;
   }
@@ -3240,7 +3273,7 @@ __attribute__((visibility("hidden"))) static std::string note_sys_failure(int di
 
 __attribute__((visibility("hidden"))) static std::string deck_listing_for(const char *path) {
   const char *listing = deck_listing_dir();
-  if (!path || !listing || errno != EACCES || !fake_deck_enabled() || !process_reads_pads()) return {};
+  if (!path || !listing || errno != EACCES || !fake_hid_enabled() || !process_reads_pads()) return {};
   std::string p(path);
   while (p.size() > 1 && p.back() == '/') p.pop_back();
   int which = p == "/sys" ? 0 : p == "/sys/class" ? 1 : p == "/sys/bus" ? 2 : -1;
@@ -3308,7 +3341,7 @@ EXPORT int statx(int dirfd, const char *path, int flags, unsigned mask, struct s
   int saved_errno = errno;
   constexpr unsigned unique_mount_id = 0x4000;
   if (result == 0 && (mask & STATX_MNT_ID) &&
-      !(buf->stx_mask & (STATX_MNT_ID | unique_mount_id)) && fake_deck_enabled() &&
+      !(buf->stx_mask & (STATX_MNT_ID | unique_mount_id)) && fake_hid_enabled() &&
       process_reads_pads() && deck_device_library(__builtin_return_address(0))) {
     bool recovered = deck_mount_id_from_fdinfo(dirfd, path, flags, buf);
     static std::atomic<bool> noted_success{false}, noted_failure{false};
@@ -3733,7 +3766,7 @@ EXPORT int inotify_add_watch(int fd, const char *pathname, uint32_t mask) {
       pathname = fake_path;
     } else if (!strcmp(pathname, "/dev/input")) {
       pathname = fake_hook_dir();
-    } else if (!strcmp(pathname, "/dev") && fake_deck_enabled() && process_reads_pads()) {
+    } else if (!strcmp(pathname, "/dev") && fake_hid_enabled() && process_reads_pads()) {
       std::string events = hidraw_event_dir();
       mkdir(events.c_str(), 0700);
       my_inotify_add_watch(fd, events.c_str(), mask);
