@@ -54,6 +54,9 @@ fi
 
 # Steam and its helpers share one session bus per session; an existing desktop bus is inherited.
 if [ "$mode" = steam ] && [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+  case $(pgrep -af 'dbus-run-session|dbus-daemon.*--session|dbus-launch' 2>/dev/null) in
+    '') find /tmp -mindepth 1 -maxdepth 1 -name '.ctx_sock_*' -exec rm -f {} + 2>/dev/null ;;
+  esac
   exec dbus-run-session -- "$0" "$mode" "$@"
 fi
 
@@ -240,7 +243,7 @@ clear_stale_tmp() {
   case $running in *droiddeck-appimage-run*) ;; *) names+=(-o -name 'droiddeck-appimage.??????') ;; esac
   case $running in
     *dbus-run-session* | *dbus-daemon*--session* | *dbus-launch*) ;;
-    *) names+=(-o \( -type s -name 'dbus-??????????' \)) ;;
+    *) names+=(-o \( -type s -name 'dbus-??????????' \) -o -name '.ctx_sock_*') ;;
   esac
   case $running in
     *kwin* | *plasmashell*) ;;
@@ -373,6 +376,18 @@ dd_webhelper_layout() {
     layout="$layout --use-gl=angle --use-angle=$DD_VKBRIDGE_CEF_ANGLE"
   fi
   printf '%s\n' "$layout"
+}
+# On Turnip, Chromium composites Steam's UI with Vulkan, which it only does in a GPU process of its own.
+# Through OpenGL on Zink the UI kept about 280 MB of GPU memory behind a running game, and neither Android
+# nor zram can take GPU memory back. The Purge, Prune and Reclaim features drop what it has not used lately.
+dd_webhelper_turnip_layout() {
+  [ "${DD_STEAM_UI_VULKAN:-1}" != 0 ] || return 1
+  [ "$1" = vulkan ] || return 1
+  case "${2:-}" in *freedreno*) ;; *) return 1 ;; esac
+  echo "--no-zygote -AudioServiceOutOfProcess --use-gl=angle --use-angle=vulkan" \
+    "+Vulkan +VulkanFromANGLE +DefaultANGLEVulkan" \
+    "+PurgeOldCacheEntriesOnTimer +PruneOldTransferCacheEntries" \
+    "+ReclaimPrepaintTilesWhenIdle +ReclaimOldPrepaintTiles +ReclaimResourcesDelayedFlushInBackground"
 }
 dd_now_ms() {
   if [ -n "${EPOCHREALTIME:-}" ]; then
@@ -2070,6 +2085,16 @@ case $mode in
       DD_WEBHELPER_ARGS=$(dd_webhelper_layout)
       export DD_WEBHELPER_ARGS
       echo "== steam: web helper process layout: $DD_WEBHELPER_ARGS (Mali bridge)"
+    elif [ -z "${DD_WEBHELPER_ARGS:-}" ] && [ "$steam_x64" = 0 ] && [ "${DD_STEAM_UI:-}" != desktop ] &&
+         [ "${_dd_cef[0]}" = -cef-force-gpu ] && [ ${#dd_steam_presentation[@]} = 0 ]; then
+      _dd_icd=${VK_ICD_FILENAMES:-}
+      _dd_driver=${DD_VKSHIM_DRIVER:-$(grep -o '"library_path"[^,}]*' "${_dd_icd%%:*}" 2>/dev/null)}
+      if DD_WEBHELPER_ARGS=$(dd_webhelper_turnip_layout "$dd_steam_angle" "$_dd_driver"); then
+        export DD_WEBHELPER_ARGS
+        echo "== steam: web helper process layout: $DD_WEBHELPER_ARGS (Turnip)"
+      else
+        unset DD_WEBHELPER_ARGS
+      fi
     fi
     if [ "${DD_STEAM_UI:-}" != desktop ]; then
       if [ "$steam_x64" = 0 ] || [ "${DD_X64_DECK:-1}" != 0 ]; then
@@ -2522,10 +2547,16 @@ case $mode in
         desktop_ui_pid=$!
       fi
       steam_started=$SECONDS
+      package_source=()
+      # Used for one start only: a source that was fastest at install time must not pin every later client update.
+      if [ "${steam_x64:-0}" = 0 ] && [ -s "$steam_root/package/droiddeck-cdn" ]; then
+        package_source=(-overridepackageurl "https://$(cat "$steam_root/package/droiddeck-cdn")")
+        rm -f "$steam_root/package/droiddeck-cdn"
+      fi
       PATH="$dd_steam_path" \
       TMPDIR="$dd_steam_tmpdir" \
       DD_STEAM_WEBHELPER="$steam_root/steamrtarm64/steamwebhelper" \
-      "${steam_client[@]}" "${_dd_ui[@]}" "${_dd_cdp[@]}" "${_dd_lang[@]}" -clientbeta "$steam_channel" \
+      "${steam_client[@]}" ${package_source[@]+"${package_source[@]}"} "${_dd_ui[@]}" "${_dd_cdp[@]}" "${_dd_lang[@]}" -clientbeta "$steam_channel" \
         -no-cef-sandbox -cef-ozone-platform=x11 "${_dd_cef[@]}" "$@"
       rc=$?
       steam_ran=$((SECONDS - steam_started))

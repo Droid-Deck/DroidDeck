@@ -415,4 +415,217 @@ class ShaderPrecompManagerTest {
         assertTrue(ShaderPrecompManager.usesSingleFileCache(ShaderPrecompManager.readEnv(own)))
         assertEquals(setOf("MESA_DISK_CACHE_SINGLE_FILE", "TU_DEBUG"), ShaderPrecompManager.readEnv(own).keys)
     }
+
+    private class Profile(val name: Int, val apiVersion: Int? = null, val deflate: Boolean = true, val padding: Int = 0)
+
+    private val vulkan13 = (1 shl 22) or (3 shl 12)
+    private val vulkan14 = (1 shl 22) or (4 shl 12) or 341
+
+    private fun recordings(id: String) = File(temp.newFolder(id), "fozpipelinesv6").apply { mkdirs() }
+
+    private fun File.put(path: String, profiles: List<Profile>, vararg entries: Pair<Int, Int>): File {
+        val body = foz("$name-${parentFile!!.name}-${path.replace('/', '-')}", *entries)
+        val out = java.io.ByteArrayOutputStream()
+        out.write(body.readBytes().copyOf(16))
+        for (profile in profiles) {
+            val info = profile.apiVersion?.let { """"applicationInfo":{"applicationName":"game","apiVersion":$it},""" }.orEmpty()
+            val json = """{"version":6,$info"physicalDeviceFeatures":{}${" ".repeat(profile.padding)}}""".toByteArray()
+            val data = if (profile.deflate) java.io.ByteArrayOutputStream().also { raw -> java.util.zip.DeflaterOutputStream(raw).use { it.write(json) } }.toByteArray() else json
+            out.write("%016x%08x%016x".format(0, 0, profile.name).toByteArray())
+            out.write(java.nio.ByteBuffer.allocate(16).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(data.size).putInt(if (profile.deflate) 2 else 1).putInt(0).putInt(json.size).array())
+            out.write(data)
+        }
+        out.write(body.readBytes().drop(16).toByteArray())
+        return File(this, path).apply { parentFile!!.mkdirs(); writeBytes(out.toByteArray()) }
+    }
+
+    @Test fun recordingsMadeWithOtherDeviceFeaturesAreReplayedOnTheirOwn() {
+        val foz = recordings("901")
+        val download = foz.put("steam_pipeline_cache.foz", listOf(Profile(5, vulkan13)), 2 to 20, 7 to 10)
+        val optionOn = foz.put("steamapprun_pipeline_cache.aaa/steamapp_pipeline_cache.foz", listOf(Profile(10, vulkan13)), 6 to 24)
+        val optionOff = foz.put("steamapprun_pipeline_cache.bbb/steamapp_pipeline_cache.foz", listOf(Profile(11, vulkan13)), 6 to 24, 6 to 24, 6 to 24)
+        val optionOffAgain = foz.put("steamapprun_pipeline_cache.bbb/steamapprun_pipeline_cache.bbb.1.foz", emptyList(), 7 to 10)
+        val layouts = foz.put("steamapprun_pipeline_cache.ccc/steamapp_pipeline_cache.foz", listOf(Profile(12, vulkan13)), 2 to 20)
+
+        assertEquals(
+            listOf(listOf(download, optionOn, layouts), listOf(download, optionOff, optionOffAgain, layouts)),
+            ShaderPrecompManager.replayPasses(listOf(download, optionOn, optionOff, optionOffAgain, layouts)),
+        )
+    }
+
+    @Test fun recordingsWithOneDeviceProfileStayInOnePass() {
+        val foz = recordings("902")
+        val download = foz.put("steam_pipeline_cache.foz", listOf(Profile(5, vulkan13), Profile(90, vulkan14)), 7 to 10)
+        val first = foz.put("steamapprun_pipeline_cache.aaa.1.foz", listOf(Profile(10, vulkan13)), 6 to 24)
+        val second = foz.put("steamapprun_pipeline_cache.aaa.2.foz", listOf(Profile(10, vulkan13)), 6 to 24, 7 to 10)
+        for (inputs in listOf(listOf(download), listOf(first), listOf(download, first), listOf(download, first, second)))
+            assertEquals(listOf(inputs), ShaderPrecompManager.replayPasses(inputs))
+        assertEquals(listOf(emptyList<File>()), ShaderPrecompManager.replayPasses(emptyList()))
+    }
+
+    @Test fun aRecordingIsAlsoReplayedAloneWhenTheDownloadSelectsTheDevice() {
+        val downloads = listOf(Profile(5, vulkan14), Profile(5, vulkan14, deflate = false), Profile(5), Profile(5, vulkan13 or (1 shl 29)))
+        for ((index, selects) in downloads.withIndex()) {
+            val foz = recordings("${910 + index}")
+            val recording = foz.put("steamapprun_pipeline_cache.aaa.1.foz", listOf(Profile(10, vulkan13)), 6 to 24)
+            val plain = foz.put("other.foz", listOf(Profile(11, vulkan13)), 7 to 10)
+            val download = foz.put("steam_pipeline_cache.foz", listOf(selects), 7 to 10)
+            assertEquals(
+                listOf(listOf(download, plain, recording), listOf(plain, recording)),
+                ShaderPrecompManager.replayPasses(listOf(download, plain, recording)),
+            )
+        }
+    }
+
+    @Test fun applicationDataThatUnpacksToTooMuchHasNoVersion() {
+        val foz = recordings("905")
+        fun versions(name: String, padding: Int) =
+            ShaderPrecompManager.applications(foz.put(name, listOf(Profile(10, vulkan13, padding = padding)), 6 to 24)).map { it.version }
+        assertEquals(listOf(vulkan13 ushr 12), versions("large.foz", 512 shl 10))
+        assertEquals(listOf(0), versions("huge.foz", 2 shl 20))
+    }
+
+    @Test fun aRecordingWithoutPipelinesNeverSelectsTheDevice() {
+        val foz = recordings("904")
+        val desktop = foz.put("steamapprun_pipeline_cache.ddd.1.foz", listOf(Profile(1, vulkan14)), 3 to 16)
+        val download = foz.put("steam_pipeline_cache.foz", listOf(Profile(5, vulkan13)), 7 to 10)
+        val recording = foz.put("steamapprun_pipeline_cache.aaa/steamapp_pipeline_cache.foz", listOf(Profile(10, vulkan13)), 6 to 24)
+
+        assertEquals(listOf(listOf(recording)), ShaderPrecompManager.replayPasses(listOf(recording, desktop)))
+        assertEquals(listOf(listOf(download, recording)), ShaderPrecompManager.replayPasses(listOf(download, recording, desktop)))
+    }
+
+    private fun released(stamp: String) = stamp.lines().filter { it != "replay-passes-1" }.joinToString("\n")
+
+    @Test fun onlyGamesReplayedOnTheWrongDeviceArePreparedAgain() {
+        val foz = recordings("906")
+        val shader = foz.parentFile!!
+        val download = foz.put("steam_pipeline_cache.foz", listOf(Profile(5, vulkan13)), 7 to 10)
+        val first = foz.put("steamapprun_pipeline_cache.aaa.1.foz", listOf(Profile(10, vulkan13)), 6 to 24)
+        val again = foz.put("steamapprun_pipeline_cache.aaa.2.foz", listOf(Profile(10, vulkan13)), 6 to 24)
+        val other = foz.put("steamapprun_pipeline_cache.bbb.1.foz", listOf(Profile(11, vulkan13)), 6 to 24)
+        val desktop = foz.put("steamapprun_pipeline_cache.ddd.1.foz", listOf(Profile(1, vulkan14)), 3 to 16)
+        fun pending(archives: List<File>, old: Boolean): List<File> {
+            val stamp = ShaderPrecompManager.stamp(ShaderPrecompManager.Driver(emptyMap(), "driver"), emptyMap(), shader, archives)
+            return ShaderPrecompManager.pendingArchives(if (old) released(stamp) else stamp, stamp, shader, archives)
+        }
+
+        for (archives in listOf(listOf(download), listOf(first), listOf(download, first), listOf(download, first, again)))
+            assertEquals(emptyList<File>(), pending(archives, old = true))
+        for (archives in listOf(listOf(download, first, other), listOf(first, desktop))) {
+            assertEquals(archives, pending(archives, old = true))
+            assertEquals(emptyList<File>(), pending(archives, old = false))
+        }
+    }
+
+    @Test fun knownPipelinesRecordedForAnotherDeviceArePreparedAgain() {
+        val foz = recordings("907")
+        val shader = foz.parentFile!!
+        val driver = ShaderPrecompManager.Driver(emptyMap(), "driver")
+        fun stamp(archives: List<File>) = ShaderPrecompManager.stamp(driver, emptyMap(), shader, archives)
+        val download = foz.put("steam_pipeline_cache.foz", listOf(Profile(5, vulkan13)), 7 to 10)
+        val first = foz.put("steamapprun_pipeline_cache.aaa.1.foz", listOf(Profile(10, vulkan13)), 6 to 24)
+        val done = stamp(listOf(download, first))
+        ShaderPrecompManager.writeStamp(shader, ShaderPrecompManager.attempted(done, listOf(download, first)), ShaderPrecompManager.ATTEMPTED_FILE)
+        val again = foz.put("steamapprun_pipeline_cache.aaa.2.foz", listOf(Profile(10, vulkan13)), 6 to 24)
+        val other = foz.put("steamapprun_pipeline_cache.bbb.1.foz", listOf(Profile(11, vulkan13)), 6 to 24)
+
+        assertEquals(emptyList<File>(), ShaderPrecompManager.pendingArchives(done, stamp(listOf(download, first, again)), shader, listOf(download, first, again)))
+        assertEquals(listOf(other), ShaderPrecompManager.pendingArchives(done, stamp(listOf(download, first, other)), shader, listOf(download, first, other)))
+    }
+
+    @Test fun knownPipelinesAndDevicesInANewCombinationArePreparedAgain() {
+        val foz = recordings("908")
+        val shader = foz.parentFile!!
+        val driver = ShaderPrecompManager.Driver(emptyMap(), "driver")
+        fun stamp(archives: List<File>) = ShaderPrecompManager.stamp(driver, emptyMap(), shader, archives)
+        val first = foz.put("steamapprun_pipeline_cache.aaa.1.foz", listOf(Profile(10, vulkan13)), 6 to 24)
+        val second = foz.put("steamapprun_pipeline_cache.bbb.1.foz", listOf(Profile(11, vulkan13)), 6 to 24, 7 to 10)
+        val done = stamp(listOf(first, second))
+        ShaderPrecompManager.writeStamp(shader, ShaderPrecompManager.attempted(done, listOf(first, second)), ShaderPrecompManager.ATTEMPTED_FILE)
+        fun pending(added: File) = listOf(first, second, added).let { ShaderPrecompManager.pendingArchives(done, stamp(it), shader, it) }
+
+        val crossed = foz.put("steamapprun_pipeline_cache.aaa.2.foz", listOf(Profile(10, vulkan13)), 6 to 24, 7 to 10)
+        assertEquals(listOf(crossed), pending(crossed))
+        val repeated = foz.put("steamapprun_pipeline_cache.bbb.2.foz", listOf(Profile(11, vulkan13)), 6 to 24, 7 to 10)
+        assertEquals(emptyList<File>(), pending(repeated))
+        val all = listOf(first, second, crossed)
+        val tried = stamp(all)
+        ShaderPrecompManager.writeStamp(shader, ShaderPrecompManager.attempted(tried, all), ShaderPrecompManager.ATTEMPTED_FILE)
+        val crossedAgain = foz.put("steamapprun_pipeline_cache.aaa.3.foz", listOf(Profile(10, vulkan13)), 6 to 24, 7 to 10)
+        assertEquals(emptyList<File>(), (all + crossedAgain).let { ShaderPrecompManager.pendingArchives(tried, stamp(it), shader, it) })
+    }
+
+    @Test fun everyDeviceProfileKeepsItsOwnListOfReplayedPipelines() {
+        val foz = recordings("909")
+        val download = foz.put("steam_pipeline_cache.foz", listOf(Profile(5, vulkan14)), 7 to 10)
+        val first = foz.put("steamapprun_pipeline_cache.aaa.1.foz", listOf(Profile(10, vulkan13)), 6 to 24)
+        val again = foz.put("steamapprun_pipeline_cache.aaa.2.foz", listOf(Profile(10, vulkan13)), 7 to 10)
+        val second = foz.put("steamapprun_pipeline_cache.bbb.1.foz", listOf(Profile(11, vulkan13)), 6 to 24)
+        val profile = ShaderPrecompManager.passProfile(listOf(first))
+
+        assertEquals(profile, ShaderPrecompManager.passProfile(listOf(first, again)))
+        assertEquals(3, setOf(profile, ShaderPrecompManager.passProfile(listOf(second)), ShaderPrecompManager.passProfile(listOf(download, first))).size)
+        assertEquals(ShaderPrecompManager.passProfile(listOf(download)), ShaderPrecompManager.passProfile(listOf(download, first)))
+    }
+
+    @Test fun theSamePipelineUnderTwoDevicesIsReplayedAgainstTwoLists() {
+        val foz = recordings("920")
+        val first = foz.put("steamapprun_pipeline_cache.aaa.1.foz", listOf(Profile(10, vulkan13)), 6 to 24)
+        val second = foz.put("steamapprun_pipeline_cache.bbb.1.foz", listOf(Profile(11, vulkan13)), 6 to 24)
+        val passes = ShaderPrecompManager.replayPasses(listOf(first, second))
+        assertEquals(listOf(listOf(first), listOf(second)), passes)
+        assertEquals(2, passes.map { ShaderPrecompManager.replayedFile(it) }.toSet().size)
+    }
+
+    @Test fun theOldSharedListIsKeptOnlyWhenNothingChanges() {
+        val foz = recordings("921")
+        val first = foz.put("steamapprun_pipeline_cache.aaa.1.foz", listOf(Profile(10, vulkan13)), 6 to 24)
+        val second = foz.put("steamapprun_pipeline_cache.bbb.1.foz", listOf(Profile(11, vulkan13)), 6 to 24)
+        fun adopt(cache: File, inputs: List<File>): List<String> {
+            File(cache, "droiddeck-replayed.0123.foz").writeText("old")
+            File(cache, "foz_cache.foz").writeText("compiled")
+            ShaderPrecompManager.adoptReplayed(cache, ShaderPrecompManager.replayPasses(inputs), inputs)
+            return cache.list()!!.sorted()
+        }
+
+        val own = ShaderPrecompManager.replayedFile(listOf(first))
+        val one = temp.newFolder("one")
+        assertEquals(listOf("$own.0123.foz", "foz_cache.foz"), adopt(one, listOf(first)))
+        assertEquals("old", File(one, "$own.0123.foz").readText())
+        File(one, "$own.0123.foz").writeText("newer")
+        assertEquals(listOf("$own.0123.foz", "foz_cache.foz"), adopt(one, listOf(first)))
+        assertEquals("newer", File(one, "$own.0123.foz").readText())
+        assertEquals(listOf("foz_cache.foz"), adopt(temp.newFolder("two"), listOf(first, second)))
+    }
+
+    @Test fun progressKeepsTheOffsetOfItsOwnPass() {
+        var finished = 0
+        val first = ShaderPrecompManager.passProgress(finished, 100, 100, 100, 7L)
+        finished += 100
+        val second = ShaderPrecompManager.passProgress(finished, 40, 100, 0, 8L)
+        val state = ShaderPrecompManager.UiState()
+        assertEquals(100 to 200, first(state).let { it.pipelinesDone to it.pipelinesTotal })
+        assertEquals(140 to 200, second(state).let { it.pipelinesDone to it.pipelinesTotal })
+    }
+
+    @Test fun pipelinesOfEveryPassAreCountedUpFront() {
+        val foz = recordings("905")
+        val one = foz.put("a.foz", listOf(Profile(1, vulkan13)), 6 to 24, 7 to 10, 2 to 20)
+        val two = foz.put("b.foz", listOf(Profile(1, vulkan13)), 6 to 30, 7 to 10, 7 to 11)
+        assertEquals(2, ShaderPrecompManager.pipelineTotal(listOf(one)))
+        assertEquals(3, ShaderPrecompManager.pipelineTotal(listOf(one, two)))
+    }
+
+    @Test fun aPassWhoseUnsupportedPipelinesWereSkippedIsComplete() {
+        assertTrue(ShaderPrecompManager.replayDone(ShaderPrecompManager.passesResult(listOf(0, 0)), "", "stamp"))
+        assertFalse(ShaderPrecompManager.replayDone(ShaderPrecompManager.passesResult(listOf(0, 1)), "", "stamp"))
+    }
+
+    @Test fun aGameIsCompleteOnlyWhenEveryPassIs() {
+        val partial = ShaderPrecompManager.PARTIAL_EXIT
+        assertEquals(0, ShaderPrecompManager.passesResult(listOf(0, 0)))
+        assertEquals(partial, ShaderPrecompManager.passesResult(listOf(0, partial)))
+        assertEquals(1, ShaderPrecompManager.passesResult(listOf(partial, 1, 0)))
+    }
 }

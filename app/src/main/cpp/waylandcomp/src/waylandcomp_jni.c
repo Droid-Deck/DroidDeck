@@ -657,6 +657,13 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeLogDisplay(JNIEnv *e
 }
 
 JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetLogFile(JNIEnv *env, jclass clazz, jstring path) {
+    char *s = dup_jstr(env, path);
+    if (s) droiddeck_log_switch(s);
+    free(s);
+}
+
+JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeLogPerf(JNIEnv *env, jclass clazz, jstring message) {
     char *s = dup_jstr(env, message);
     if (s) droiddeck_log("perf", "%s", s);

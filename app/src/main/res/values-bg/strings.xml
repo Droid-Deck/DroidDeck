@@ -1393,6 +1393,20 @@
     <string name="air_trigger_rate_low">Ниска</string>
     <string name="air_trigger_rate_normal">Нормална</string>
     <string name="air_trigger_rate_high">Висока</string>
+    <string name="redmagic_perf_title">Режим на производителност</string>
+    <string name="redmagic_perf_leave">Оставяне на RedMagic</string>
+    <string name="redmagic_perf_default">Използване на стандартния (%1$s)</string>
+    <string name="redmagic_perf_hint">Режимът на производителност на RedMagic, докато работи игра. Връща се, когато сесията приключи. Diablo остава в наслагването на RedMagic.</string>
+    <string name="redmagic_perf_unpaired">Изисква сдвояване на безжичното отстраняване на грешки. Дотогава режимът се оставя на RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Изисква сдвояване</string>
+    <string name="redmagic_app_reading">Четене на режима на RedMagic…</string>
+    <string name="redmagic_app_held">RedMagic има: %1$s</string>
+    <string name="redmagic_app_other">Собствена стойност на RedMagic (%1$s)</string>
+    <string name="redmagic_app_failed">Режимът на RedMagic не можа да бъде прочетен или зададен: %1$s</string>
+    <string name="redmagic_live_hint_game">Запазва се за тази игра, така че се променя и настройката ѝ за стартиране. Прилага се сега и се връща, когато сесията приключи.</string>
+    <string name="redmagic_live_hint_default">Няма работеща игра, така че това променя стандартната стойност за всички игри. Прилага се сега.</string>
+    <string name="redmagic_live_diablo">Diablo е включен за DroidDeck, така че режимът се задава в наслагването на RedMagic.</string>
+    <string name="redmagic_live_not_listed">RedMagic няма посочен режим за DroidDeck, така че няма какво да се променя.</string>
     <string name="ctrl_dead_zone">Мъртва зона на стика</string>
     <string name="ctrl_steam_button">Бутон Steam</string>
     <string name="ctrl_qam_button">Бутон QAM</string>
@@ -5242,4 +5256,21 @@
         <item quantity="one">Това инсталиране може да изтрие %d запазено състояние. За да запазите напредъка си, отменете, заредете състоянието и запишете в играта. Обикновените запазвания в играта не се засягат.</item>
         <item quantity="other">Това инсталиране може да изтрие %d запазени състояния. За да запазите напредъка си, отменете, заредете всяко състояние и запишете в играта. Обикновените запазвания в играта не се засягат.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Вибрация на виртуалните контроли</string>
+    <string name="ctrl_virtual_haptics_hint">Вибрира и при екранните контроли върху играта със силата на всеки бутон от редактора на оформления. Контролите на втория екран винаги вибрират.</string>
+    <string name="ctrl_rumble_left_min">Минимум на левия мотор</string>
+    <string name="ctrl_rumble_left_max">Максимум на левия мотор</string>
+    <string name="ctrl_rumble_right_min">Минимум на десния мотор</string>
+    <string name="ctrl_rumble_right_max">Максимум на десния мотор</string>
+    <string name="ctrl_rumble_min_hint">Усилва слабата вибрация, за да се усеща. Диапазон от %1$d до %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Ограничава най-силната вибрация. 0 изключва този мотор.</string>
+    <string name="input_haptics_title">Вибрация на бутона (по подразбиране %1$d, %2$d мс)</string>
+    <string name="input_haptics_strength">Сила на вибрацията</string>
+    <string name="input_haptics_strength_hint">0 изключва вибрацията за този бутон</string>
+    <string name="input_haptics_duration">Продължителност на вибрацията</string>
+    <string name="input_haptics_off">Изкл.</string>
+    <string name="input_haptics_light">Лека</string>
+    <string name="input_haptics_crisp">Отчетлива</string>
+    <string name="input_haptics_heavy">Силна</string>
+    <string name="input_haptics_reset">По подразбиране</string>
 </resources>

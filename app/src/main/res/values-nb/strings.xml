@@ -1393,6 +1393,20 @@
     <string name="air_trigger_rate_low">Lav</string>
     <string name="air_trigger_rate_normal">Normal</string>
     <string name="air_trigger_rate_high">Høy</string>
+    <string name="redmagic_perf_title">Ytelsesmodus</string>
+    <string name="redmagic_perf_leave">Overlat til RedMagic</string>
+    <string name="redmagic_perf_default">Bruk standarden (%1$s)</string>
+    <string name="redmagic_perf_hint">RedMagics ytelsesmodus mens et spill kjører. Tilbakestilles når økten avsluttes. Diablo blir værende i RedMagic-overlegget.</string>
+    <string name="redmagic_perf_unpaired">Krever at trådløs feilsøking er sammenkoblet. Inntil da overlates modusen til RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Krever sammenkobling</string>
+    <string name="redmagic_app_reading">Leser RedMagics modus…</string>
+    <string name="redmagic_app_held">RedMagic har: %1$s</string>
+    <string name="redmagic_app_other">RedMagics egen verdi (%1$s)</string>
+    <string name="redmagic_app_failed">Kunne ikke lese eller angi RedMagics modus: %1$s</string>
+    <string name="redmagic_live_hint_game">Lagret for dette spillet, så startinnstillingen endres også. Gjelder nå og tilbakestilles når økten avsluttes.</string>
+    <string name="redmagic_live_hint_default">Ingen spill kjører, så dette endrer standarden for alle spill. Gjelder nå.</string>
+    <string name="redmagic_live_diablo">Diablo er på for DroidDeck, så modusen angis i RedMagic-overlegget.</string>
+    <string name="redmagic_live_not_listed">RedMagic har ingen modus oppført for DroidDeck, så det er ingenting å endre.</string>
     <string name="ctrl_dead_zone">Dødsone for styrespak</string>
     <string name="ctrl_steam_button">Steam-knapp</string>
     <string name="ctrl_qam_button">QAM-knapp</string>
@@ -5242,4 +5256,21 @@
         <item quantity="one">Denne installasjonen kan slette %d lagret tilstand. For å beholde fremgangen din, avbryt, last inn tilstanden og lagre i spillet. Vanlige lagringer i spillet påvirkes ikke.</item>
         <item quantity="other">Denne installasjonen kan slette %d lagrede tilstander. For å beholde fremgangen din, avbryt, last inn hver tilstand og lagre i spillet. Vanlige lagringer i spillet påvirkes ikke.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Vibrasjon for virtuell kontroller</string>
+    <string name="ctrl_virtual_haptics_hint">Vibrer også for skjermkontroller over spillet, med styrken til hver knapp fra oppsettredigereren. Kontroller på den andre skjermen vibrerer alltid.</string>
+    <string name="ctrl_rumble_left_min">Venstre motor, minimum</string>
+    <string name="ctrl_rumble_left_max">Venstre motor, maksimum</string>
+    <string name="ctrl_rumble_right_min">Høyre motor, minimum</string>
+    <string name="ctrl_rumble_right_max">Høyre motor, maksimum</string>
+    <string name="ctrl_rumble_min_hint">Forsterker svak vibrasjon så den kan kjennes. Område %1$d til %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Begrenser den kraftigste vibrasjonen. 0 slår av denne motoren.</string>
+    <string name="input_haptics_title">Knappevibrasjon (standard %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Vibrasjonsstyrke</string>
+    <string name="input_haptics_strength_hint">0 slår av vibrasjon for denne knappen</string>
+    <string name="input_haptics_duration">Vibrasjonsvarighet</string>
+    <string name="input_haptics_off">Av</string>
+    <string name="input_haptics_light">Lett</string>
+    <string name="input_haptics_crisp">Skarp</string>
+    <string name="input_haptics_heavy">Kraftig</string>
+    <string name="input_haptics_reset">Standard</string>
 </resources>

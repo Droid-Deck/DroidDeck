@@ -1704,6 +1704,23 @@
     <string name="air_trigger_rate_low">Low</string>
     <string name="air_trigger_rate_normal">Normal</string>
     <string name="air_trigger_rate_high">High</string>
+    <string name="redmagic_perf_title">Performance mode</string>
+    <string name="redmagic_perf_leave">Leave to RedMagic</string>
+    <string name="redmagic_perf_eco" translatable="false">Eco (60 Hz)</string>
+    <string name="redmagic_perf_balance" translatable="false">Balance</string>
+    <string name="redmagic_perf_rise" translatable="false">Rise</string>
+    <string name="redmagic_perf_default">Use the default (%1$s)</string>
+    <string name="redmagic_perf_hint">RedMagic\'s performance mode while a game runs. It is put back when the session ends. Diablo stays in the RedMagic overlay.</string>
+    <string name="redmagic_perf_unpaired">Needs Wireless debugging to be paired. Until then the mode is left to RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Needs pairing</string>
+    <string name="redmagic_app_reading">Reading RedMagic\'s mode…</string>
+    <string name="redmagic_app_held">RedMagic has: %1$s</string>
+    <string name="redmagic_app_other">RedMagic\'s own value (%1$s)</string>
+    <string name="redmagic_app_failed">Couldn\'t read or set RedMagic\'s mode: %1$s</string>
+    <string name="redmagic_live_hint_game">Saved for this game, so its launch setting changes too. Applies now and is put back when the session ends.</string>
+    <string name="redmagic_live_hint_default">No game is running, so this changes the default for every game. Applies now.</string>
+    <string name="redmagic_live_diablo">Diablo is on for DroidDeck, so the mode is set in the RedMagic overlay.</string>
+    <string name="redmagic_live_not_listed">RedMagic has no mode listed for DroidDeck, so there is nothing to change.</string>
     <string name="ctrl_dead_zone">Stick dead zone</string>
     <string name="ctrl_steam_button">Steam button</string>
     <string name="ctrl_qam_button">QAM button</string>
@@ -1798,6 +1815,10 @@
     <string name="apps_sort_name_desc">Name Z–A</string>
     <string name="apps_sort_installed">Recently installed</string>
     <string name="apps_sort_updated">Recently updated</string>
+    <string name="apps_sort_custom">Custom</string>
+    <string name="apps_move">Move</string>
+    <string name="apps_move_hint">Drag tiles, or A to pick one up and the D-pad to move it</string>
+    <string name="apps_move_done">Done</string>
     <string name="content_desktop_installed">● Desktop installed</string>
     <string name="content_desktop_first_open">Installs on first open</string>
     <string name="content_available">Available to install</string>
@@ -5332,4 +5353,21 @@
     <string name="library_non_steam_games">Non-Steam games</string>
     <string name="library_non_steam_game">Non-Steam game</string>
     <string name="edit_launch_options_shortcut_hint">Steam keeps these for its own shortcuts. Change them in Steam.</string>
+    <string name="ctrl_virtual_haptics">Virtual controller haptics</string>
+    <string name="ctrl_virtual_haptics_hint">Also vibrate for on-screen controls over the game, using each button\'s strength from the layout editor. Second-screen controls always vibrate.</string>
+    <string name="ctrl_rumble_left_min">Left motor minimum</string>
+    <string name="ctrl_rumble_left_max">Left motor maximum</string>
+    <string name="ctrl_rumble_right_min">Right motor minimum</string>
+    <string name="ctrl_rumble_right_max">Right motor maximum</string>
+    <string name="ctrl_rumble_min_hint">Raises weak rumble so it can be felt. Range %1$d to %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Limits the strongest rumble. 0 turns this motor off.</string>
+    <string name="input_haptics_title">Button vibration (default %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Vibration strength</string>
+    <string name="input_haptics_strength_hint">0 turns vibration off for this button</string>
+    <string name="input_haptics_duration">Vibration duration</string>
+    <string name="input_haptics_off">Off</string>
+    <string name="input_haptics_light">Light</string>
+    <string name="input_haptics_crisp">Crisp</string>
+    <string name="input_haptics_heavy">Heavy</string>
+    <string name="input_haptics_reset">Default</string>
 </resources>

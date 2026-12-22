@@ -1425,6 +1425,20 @@
     <string name="air_trigger_rate_low">منخفض</string>
     <string name="air_trigger_rate_normal">عادي</string>
     <string name="air_trigger_rate_high">مرتفع</string>
+    <string name="redmagic_perf_title">وضع الأداء</string>
+    <string name="redmagic_perf_leave">ترك الأمر لـ RedMagic</string>
+    <string name="redmagic_perf_default">استخدام الافتراضي (%1$s)</string>
+    <string name="redmagic_perf_hint">وضع الأداء من RedMagic أثناء تشغيل اللعبة. يُعاد عند انتهاء الجلسة. يبقى Diablo في واجهة RedMagic العائمة.</string>
+    <string name="redmagic_perf_unpaired">يتطلب إقران تصحيح الأخطاء اللاسلكي. حتى ذلك الحين يُترك الوضع لـ RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">يتطلب الإقران</string>
+    <string name="redmagic_app_reading">جارٍ قراءة وضع RedMagic…</string>
+    <string name="redmagic_app_held">لدى RedMagic: %1$s</string>
+    <string name="redmagic_app_other">قيمة RedMagic الخاصة (%1$s)</string>
+    <string name="redmagic_app_failed">تعذّرت قراءة وضع RedMagic أو ضبطه: %1$s</string>
+    <string name="redmagic_live_hint_game">محفوظ لهذه اللعبة، لذا يتغير إعداد تشغيلها أيضًا. يُطبَّق الآن ويُعاد عند انتهاء الجلسة.</string>
+    <string name="redmagic_live_hint_default">لا توجد لعبة قيد التشغيل، لذا يغيّر هذا الإعداد الافتراضي لكل الألعاب. يُطبَّق الآن.</string>
+    <string name="redmagic_live_diablo">Diablo مفعّل لـ DroidDeck، لذا يُضبط الوضع من واجهة RedMagic العائمة.</string>
+    <string name="redmagic_live_not_listed">لا يوجد وضع مُدرج لـ DroidDeck لدى RedMagic، لذا لا يوجد ما يمكن تغييره.</string>
     <string name="ctrl_dead_zone">المنطقة الميتة لعصا التحكم</string>
     <string name="ctrl_steam_button">زر Steam</string>
     <string name="ctrl_qam_button">زر QAM</string>
@@ -5414,4 +5428,21 @@
         <item quantity="many">قد يؤدي هذا التثبيت إلى حذف %d من الحالات المحفوظة. للحفاظ على تقدمك، ألغِ وحمّل الحالة واحفظ في اللعبة. لا تتأثر عمليات الحفظ العادية داخل اللعبة.</item>
         <item quantity="other">قد يؤدي هذا التثبيت إلى حذف %d من الحالات المحفوظة. للحفاظ على تقدمك، ألغِ وحمّل الحالة واحفظ في اللعبة. لا تتأثر عمليات الحفظ العادية داخل اللعبة.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">اهتزاز أدوات التحكم الافتراضية</string>
+    <string name="ctrl_virtual_haptics_hint">الاهتزاز أيضًا عند استخدام أزرار الشاشة فوق اللعبة، بقوة كل زر المحددة في محرر التخطيط. أزرار الشاشة الثانية تهتز دائمًا.</string>
+    <string name="ctrl_rumble_left_min">الحد الأدنى للمحرك الأيسر</string>
+    <string name="ctrl_rumble_left_max">الحد الأقصى للمحرك الأيسر</string>
+    <string name="ctrl_rumble_right_min">الحد الأدنى للمحرك الأيمن</string>
+    <string name="ctrl_rumble_right_max">الحد الأقصى للمحرك الأيمن</string>
+    <string name="ctrl_rumble_min_hint">يقوّي الاهتزاز الضعيف حتى يمكن الإحساس به. النطاق من %1$d إلى %2$d.</string>
+    <string name="ctrl_rumble_max_hint">يحدّ من أقوى اهتزاز. القيمة 0 توقف هذا المحرك.</string>
+    <string name="input_haptics_title">اهتزاز الزر (الافتراضي %1$d، %2$d مللي ثانية)</string>
+    <string name="input_haptics_strength">قوة الاهتزاز</string>
+    <string name="input_haptics_strength_hint">القيمة 0 توقف الاهتزاز لهذا الزر</string>
+    <string name="input_haptics_duration">مدة الاهتزاز</string>
+    <string name="input_haptics_off">إيقاف</string>
+    <string name="input_haptics_light">خفيف</string>
+    <string name="input_haptics_crisp">حاد</string>
+    <string name="input_haptics_heavy">قوي</string>
+    <string name="input_haptics_reset">افتراضي</string>
 </resources>

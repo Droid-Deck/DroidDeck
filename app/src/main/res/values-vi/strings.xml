@@ -1386,6 +1386,20 @@
     <string name="air_trigger_rate_low">Thấp</string>
     <string name="air_trigger_rate_normal">Bình thường</string>
     <string name="air_trigger_rate_high">Cao</string>
+    <string name="redmagic_perf_title">Chế độ hiệu năng</string>
+    <string name="redmagic_perf_leave">Để RedMagic quyết định</string>
+    <string name="redmagic_perf_default">Dùng mặc định (%1$s)</string>
+    <string name="redmagic_perf_hint">Chế độ hiệu năng của RedMagic khi trò chơi đang chạy. Được trả lại khi phiên kết thúc. Diablo vẫn nằm trong lớp phủ của RedMagic.</string>
+    <string name="redmagic_perf_unpaired">Cần ghép nối Gỡ lỗi qua mạng không dây. Cho đến lúc đó, chế độ được để cho RedMagic quyết định.</string>
+    <string name="redmagic_perf_needs_pairing">Cần ghép nối</string>
+    <string name="redmagic_app_reading">Đang đọc chế độ của RedMagic…</string>
+    <string name="redmagic_app_held">RedMagic đang đặt: %1$s</string>
+    <string name="redmagic_app_other">Giá trị riêng của RedMagic (%1$s)</string>
+    <string name="redmagic_app_failed">Không thể đọc hoặc đặt chế độ của RedMagic: %1$s</string>
+    <string name="redmagic_live_hint_game">Được lưu cho trò chơi này nên cài đặt khởi chạy của nó cũng thay đổi. Áp dụng ngay và được trả lại khi phiên kết thúc.</string>
+    <string name="redmagic_live_hint_default">Không có trò chơi nào đang chạy nên thao tác này thay đổi mặc định cho mọi trò chơi. Áp dụng ngay.</string>
+    <string name="redmagic_live_diablo">Diablo đang bật cho DroidDeck nên chế độ được đặt trong lớp phủ của RedMagic.</string>
+    <string name="redmagic_live_not_listed">RedMagic không liệt kê chế độ nào cho DroidDeck nên không có gì để thay đổi.</string>
     <string name="ctrl_dead_zone">Vùng chết của cần điều khiển</string>
     <string name="ctrl_steam_button">Nút Steam</string>
     <string name="ctrl_qam_button">Nút QAM</string>
@@ -5209,4 +5223,21 @@
     <plurals name="upd_save_states_warning">
         <item quantity="other">Lần cài đặt này có thể bỏ %d trạng thái đã lưu. Để giữ tiến trình, hãy hủy, tải trạng thái và lưu trong trò chơi. Các lần lưu trong trò chơi thông thường không bị ảnh hưởng.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Rung tay cầm ảo</string>
+    <string name="ctrl_virtual_haptics_hint">Rung cả khi dùng các nút trên màn hình phủ lên trò chơi, theo độ mạnh của từng nút trong trình chỉnh bố cục. Nút trên màn hình thứ hai luôn rung.</string>
+    <string name="ctrl_rumble_left_min">Mức tối thiểu mô-tơ trái</string>
+    <string name="ctrl_rumble_left_max">Mức tối đa mô-tơ trái</string>
+    <string name="ctrl_rumble_right_min">Mức tối thiểu mô-tơ phải</string>
+    <string name="ctrl_rumble_right_max">Mức tối đa mô-tơ phải</string>
+    <string name="ctrl_rumble_min_hint">Tăng rung yếu để bạn cảm nhận được. Khoảng %1$d đến %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Giới hạn độ rung mạnh nhất. 0 sẽ tắt mô-tơ này.</string>
+    <string name="input_haptics_title">Rung nút (mặc định %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Độ mạnh rung</string>
+    <string name="input_haptics_strength_hint">0 sẽ tắt rung cho nút này</string>
+    <string name="input_haptics_duration">Thời lượng rung</string>
+    <string name="input_haptics_off">Tắt</string>
+    <string name="input_haptics_light">Nhẹ</string>
+    <string name="input_haptics_crisp">Gọn</string>
+    <string name="input_haptics_heavy">Mạnh</string>
+    <string name="input_haptics_reset">Mặc định</string>
 </resources>

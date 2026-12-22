@@ -1400,6 +1400,20 @@
     <string name="air_trigger_rate_low">Faible</string>
     <string name="air_trigger_rate_normal">Normale</string>
     <string name="air_trigger_rate_high">Élevée</string>
+    <string name="redmagic_perf_title">Mode de performance</string>
+    <string name="redmagic_perf_leave">Laisser faire RedMagic</string>
+    <string name="redmagic_perf_default">Utiliser la valeur par défaut (%1$s)</string>
+    <string name="redmagic_perf_hint">Le mode de performance de RedMagic pendant qu\'un jeu tourne. Il est rétabli à la fin de la session. Diablo reste dans la surcouche RedMagic.</string>
+    <string name="redmagic_perf_unpaired">Nécessite que le débogage sans fil soit appairé. D\'ici là, le mode est laissé à RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Appairage requis</string>
+    <string name="redmagic_app_reading">Lecture du mode de RedMagic…</string>
+    <string name="redmagic_app_held">RedMagic a : %1$s</string>
+    <string name="redmagic_app_other">Valeur propre à RedMagic (%1$s)</string>
+    <string name="redmagic_app_failed">Impossible de lire ou de définir le mode de RedMagic : %1$s</string>
+    <string name="redmagic_live_hint_game">Enregistré pour ce jeu, donc son réglage de lancement change aussi. S\'applique maintenant et est rétabli à la fin de la session.</string>
+    <string name="redmagic_live_hint_default">Aucun jeu n\'est en cours, donc ceci change la valeur par défaut de tous les jeux. S\'applique maintenant.</string>
+    <string name="redmagic_live_diablo">Diablo est activé pour DroidDeck, donc le mode se règle dans la surcouche RedMagic.</string>
+    <string name="redmagic_live_not_listed">RedMagic ne répertorie aucun mode pour DroidDeck, il n\'y a donc rien à changer.</string>
     <string name="ctrl_dead_zone">Zone morte du stick</string>
     <string name="ctrl_steam_button">Bouton Steam</string>
     <string name="ctrl_qam_button">Bouton QAM</string>
@@ -5282,4 +5296,21 @@
         <item quantity="one">Cette installation peut supprimer %d sauvegarde d\'état. Pour conserver votre progression, annulez, chargez la sauvegarde et enregistrez dans le jeu. Les sauvegardes habituelles dans le jeu ne sont pas affectées.</item>
         <item quantity="other">Cette installation peut supprimer %d sauvegardes d\'état. Pour conserver votre progression, annulez, chargez chaque sauvegarde et enregistrez dans le jeu. Les sauvegardes habituelles dans le jeu ne sont pas affectées.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Vibration de la manette virtuelle</string>
+    <string name="ctrl_virtual_haptics_hint">Vibre aussi pour les commandes à l\'écran superposées au jeu, avec l\'intensité de chaque bouton définie dans l\'éditeur de disposition. Les commandes du second écran vibrent toujours.</string>
+    <string name="ctrl_rumble_left_min">Minimum du moteur gauche</string>
+    <string name="ctrl_rumble_left_max">Maximum du moteur gauche</string>
+    <string name="ctrl_rumble_right_min">Minimum du moteur droit</string>
+    <string name="ctrl_rumble_right_max">Maximum du moteur droit</string>
+    <string name="ctrl_rumble_min_hint">Renforce les faibles vibrations pour qu\'elles soient perceptibles. Plage de %1$d à %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Limite la vibration la plus forte. 0 désactive ce moteur.</string>
+    <string name="input_haptics_title">Vibration du bouton (par défaut %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Intensité de la vibration</string>
+    <string name="input_haptics_strength_hint">0 désactive la vibration de ce bouton</string>
+    <string name="input_haptics_duration">Durée de la vibration</string>
+    <string name="input_haptics_off">Désactivée</string>
+    <string name="input_haptics_light">Légère</string>
+    <string name="input_haptics_crisp">Nette</string>
+    <string name="input_haptics_heavy">Forte</string>
+    <string name="input_haptics_reset">Par défaut</string>
 </resources>

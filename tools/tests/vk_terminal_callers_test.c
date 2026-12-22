@@ -70,10 +70,11 @@ void ANativeWindow_release(ANativeWindow *w) {}
 void sc_layer_window_gone(void) {}
 int sc_layer_present_pass(const struct vkp_draw *d, int n, int w, int h) { return 0; }
 void sc_layer_hide(void) {}
-static int child_shown;
+static int child_shown, child_arriving;
 static int queued_child;
 int sc_layer_scene_queued(void) { return queued_child; }
 int sc_layer_needs_backdrop(void) { return child_shown; }
+int sc_layer_game_arriving(void) { return child_arriving; }
 static int cover_failure, covers;
 int sc_layer_base_black(int w, int h) { covers++; return cover_failure ? -1 : 0; }
 void sc_layer_hide_base(void) {}
@@ -396,6 +397,28 @@ int main(int argc, char **argv) {
         assert(vkp_try_fifo_copy(64, 64, NULL, 0) == VKP_FIFO_DECLINED && acquires == 2);
         assert(render_impl(64, 64, NULL, 0, NULL, NULL, 1) == 0);
         assert(acquires == 3 && submits == 2 && !last_timeout && !presented_notifications);
+        free(g_images);
+    } else if (!strcmp(name, "backdrop-wait")) {
+        setup(0);
+        child_shown = child_arriving = 1;
+        assert(vkp_child_backdrop(64, 64) == 0 && !submits && !g_base_black && vkp_backdrop_pending());
+        vkp_retry_backdrop(g_backdrop_retry_ns);
+        assert(!submits && vkp_backdrop_pending());
+        child_arriving = 0;
+        vkp_retry_backdrop(g_backdrop_retry_ns);
+        assert(submits == 1 && g_base_black && !vkp_backdrop_pending());
+        child_arriving = 1;
+        assert(vkp_child_backdrop(64, 64) == 0 && submits == 1 && !vkp_backdrop_pending());
+        g_base_black = 0;
+        assert(vkp_child_backdrop(64, 64) == 0 && submits == 1);
+        g_backdrop_wait_ns -= 100000000LL;
+        vkp_retry_backdrop(g_backdrop_retry_ns);
+        assert(submits == 2 && g_base_black && !vkp_backdrop_pending());
+        g_base_black = 0;
+        assert(vkp_child_backdrop(64, 64) == 0 && submits == 2);
+        child_shown = child_arriving = 0;
+        vkp_retry_backdrop(g_backdrop_retry_ns);
+        assert(submits == 2 && !vkp_backdrop_pending());
         free(g_images);
     } else if (!strcmp(name, "fifo-submit-error") || !strcmp(name, "fifo-layout")) {
         setup(0);

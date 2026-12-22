@@ -38,6 +38,7 @@ import com.droiddeck.launcher.core.CpuCores
 import com.droiddeck.launcher.core.DeviceReport
 import com.droiddeck.launcher.core.HostEnvironment
 import com.droiddeck.launcher.core.DeviceSupport
+import com.droiddeck.launcher.core.DownloadSource
 import com.droiddeck.launcher.core.SessionLogCapture
 import com.droiddeck.launcher.core.NetworkReport
 import com.droiddeck.launcher.core.SessionPart
@@ -519,6 +520,9 @@ class SessionService : Service() {
         com.droiddeck.launcher.wayland.CompositorHost.newSession()
         SessionPrefs.backgroundAppLimit(this).takeIf { it != com.droiddeck.launcher.core.BackgroundAppLimit.OFF }
             ?.let { com.droiddeck.launcher.core.BackgroundAppLimit.applyAsync(this, it) }
+        com.droiddeck.launcher.core.RedmagicPerformance.onActiveGame(
+            this, resolvedGameId?.takeIf { SessionState.mode == MODE_RUN && it.toLongOrNull() != null },
+        )
         if (SessionPrefs.clearCachedApps(this)) clearCachedApps()
         cancelQueuedSteamGame(clearMailbox = false)
         clearSteamGameMailbox()
@@ -1120,7 +1124,7 @@ class SessionService : Service() {
                     else stopSession(if (snapshotSaved) 0 else code, gen)
                 }
             } else stopSession(if (saved) 0 else code, gen)
-        }, null, sessionLog.takeIf { "PROOT_PROFILE=1" in hostEnv.asArray() }) }
+        }, null, sessionLog) }
         Log.i(TAG, "session pid $pid, log ${sessionLog.path}")
         if (gen != sessionGen || !SessionState.running) {
             Log.i(TAG, "session stopped while its guest was starting; taking it down")
@@ -1464,6 +1468,7 @@ class SessionService : Service() {
             }
         }
         ComponentUpdater.fexLinux(this)?.let { guest.addAll(FexCatalog.environment(it)) }
+        if (DownloadSource.mode(this) == DownloadSource.MODE_DIRECT) guest.add("DD_DIRECT_DOWNLOADS=1")
         if (SessionState.mode == MODE_STEAM) {
             guest.add("DD_GAMESCOPE_STRETCH_16X9=" + (if (SessionPrefs.stretch16x9(this)) "1" else "0"))
         }
@@ -2904,6 +2909,7 @@ class SessionService : Service() {
                 releaseLocks()
                 MemoryLog.stop()
                 com.droiddeck.launcher.core.BackgroundAppLimit.restoreAsync(applicationContext)
+                com.droiddeck.launcher.core.RedmagicPerformance.restoreAsync(applicationContext)
                 if (status == 0) {
                     SessionEvents.transition(SessionPhase.IDLE, "session.stopped", mapOf("status" to status))
                 } else {

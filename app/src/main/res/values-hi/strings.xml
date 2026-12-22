@@ -1393,6 +1393,20 @@
     <string name="air_trigger_rate_low">कम</string>
     <string name="air_trigger_rate_normal">सामान्य</string>
     <string name="air_trigger_rate_high">ज़्यादा</string>
+    <string name="redmagic_perf_title">परफ़ॉर्मेंस मोड</string>
+    <string name="redmagic_perf_leave">RedMagic पर छोड़ें</string>
+    <string name="redmagic_perf_default">डिफ़ॉल्ट का उपयोग करें (%1$s)</string>
+    <string name="redmagic_perf_hint">गेम चलने के दौरान RedMagic का परफ़ॉर्मेंस मोड। सेशन खत्म होने पर वापस कर दिया जाता है। Diablo, RedMagic ओवरले में ही रहता है।</string>
+    <string name="redmagic_perf_unpaired">इसके लिए वायरलेस डीबगिंग का पेयर होना ज़रूरी है। तब तक मोड RedMagic पर छोड़ा जाता है।</string>
+    <string name="redmagic_perf_needs_pairing">पेयरिंग ज़रूरी है</string>
+    <string name="redmagic_app_reading">RedMagic का मोड पढ़ा जा रहा है…</string>
+    <string name="redmagic_app_held">RedMagic में है: %1$s</string>
+    <string name="redmagic_app_other">RedMagic का अपना मान (%1$s)</string>
+    <string name="redmagic_app_failed">RedMagic का मोड पढ़ा या सेट नहीं किया जा सका: %1$s</string>
+    <string name="redmagic_live_hint_game">इस गेम के लिए सेव किया गया, इसलिए इसकी लॉन्च सेटिंग भी बदलती है। अभी लागू होता है और सेशन खत्म होने पर वापस कर दिया जाता है।</string>
+    <string name="redmagic_live_hint_default">कोई गेम नहीं चल रहा है, इसलिए यह हर गेम का डिफ़ॉल्ट बदलता है। अभी लागू होता है।</string>
+    <string name="redmagic_live_diablo">DroidDeck के लिए Diablo चालू है, इसलिए मोड RedMagic ओवरले में सेट किया जाता है।</string>
+    <string name="redmagic_live_not_listed">RedMagic में DroidDeck के लिए कोई मोड सूचीबद्ध नहीं है, इसलिए बदलने के लिए कुछ नहीं है।</string>
     <string name="ctrl_dead_zone">स्टिक का डेड ज़ोन</string>
     <string name="ctrl_steam_button">Steam बटन</string>
     <string name="ctrl_qam_button">QAM बटन</string>
@@ -5242,4 +5256,21 @@
         <item quantity="one">यह इंस्टॉल %d सेव स्टेट को फेंक सकता है। अपनी प्रगति बनाए रखने के लिए रद्द करें, स्टेट लोड करें और गेम में सेव करें। नियमित इन-गेम सेव प्रभावित नहीं होतीं।</item>
         <item quantity="other">यह इंस्टॉल %d सेव स्टेट फेंक सकता है। अपनी प्रगति बनाए रखने के लिए रद्द करें, हर स्टेट लोड करें और गेम में सेव करें। नियमित इन-गेम सेव प्रभावित नहीं होतीं।</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">वर्चुअल कंट्रोलर वाइब्रेशन</string>
+    <string name="ctrl_virtual_haptics_hint">गेम के ऊपर दिखने वाले ऑन-स्क्रीन कंट्रोल पर भी वाइब्रेट करें, हर बटन की लेआउट एडिटर में तय तीव्रता के साथ। दूसरी स्क्रीन के कंट्रोल हमेशा वाइब्रेट करते हैं।</string>
+    <string name="ctrl_rumble_left_min">बाईं मोटर का न्यूनतम</string>
+    <string name="ctrl_rumble_left_max">बाईं मोटर का अधिकतम</string>
+    <string name="ctrl_rumble_right_min">दाईं मोटर का न्यूनतम</string>
+    <string name="ctrl_rumble_right_max">दाईं मोटर का अधिकतम</string>
+    <string name="ctrl_rumble_min_hint">कमज़ोर वाइब्रेशन को बढ़ाता है ताकि वह महसूस हो। सीमा %1$d से %2$d।</string>
+    <string name="ctrl_rumble_max_hint">सबसे तेज़ वाइब्रेशन को सीमित करता है। 0 इस मोटर को बंद करता है।</string>
+    <string name="input_haptics_title">बटन वाइब्रेशन (डिफ़ॉल्ट %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">वाइब्रेशन की तीव्रता</string>
+    <string name="input_haptics_strength_hint">0 इस बटन का वाइब्रेशन बंद करता है</string>
+    <string name="input_haptics_duration">वाइब्रेशन की अवधि</string>
+    <string name="input_haptics_off">बंद</string>
+    <string name="input_haptics_light">हल्का</string>
+    <string name="input_haptics_crisp">तीखा</string>
+    <string name="input_haptics_heavy">तेज़</string>
+    <string name="input_haptics_reset">डिफ़ॉल्ट</string>
 </resources>

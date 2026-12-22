@@ -1482,6 +1482,20 @@
     <string name="air_trigger_rate_low">低</string>
     <string name="air_trigger_rate_normal">正常</string>
     <string name="air_trigger_rate_high">高</string>
+    <string name="redmagic_perf_title">性能模式</string>
+    <string name="redmagic_perf_leave">交给红魔</string>
+    <string name="redmagic_perf_default">使用默认值（%1$s）</string>
+    <string name="redmagic_perf_hint">游戏运行时使用的红魔性能模式。会话结束后恢复。Diablo 仍在红魔悬浮窗中设置。</string>
+    <string name="redmagic_perf_unpaired">需要先完成无线调试配对。在此之前，模式交由红魔决定。</string>
+    <string name="redmagic_perf_needs_pairing">需要配对</string>
+    <string name="redmagic_app_reading">正在读取红魔的模式…</string>
+    <string name="redmagic_app_held">红魔当前为：%1$s</string>
+    <string name="redmagic_app_other">红魔自己的值（%1$s）</string>
+    <string name="redmagic_app_failed">无法读取或设置红魔的模式：%1$s</string>
+    <string name="redmagic_live_hint_game">已为此游戏保存，因此其启动设置也会改变。立即生效，会话结束后恢复。</string>
+    <string name="redmagic_live_hint_default">当前没有游戏在运行，因此这会更改所有游戏的默认值。立即生效。</string>
+    <string name="redmagic_live_diablo">DroidDeck 的 Diablo 模式已开启，因此模式需在红魔悬浮窗中设置。</string>
+    <string name="redmagic_live_not_listed">红魔没有为 DroidDeck 列出模式，因此没有可更改的内容。</string>
     <string name="ctrl_dead_zone">摇杆死区</string>
     <string name="ctrl_steam_button">Steam 按钮</string>
     <string name="ctrl_qam_button">QAM 按钮</string>
@@ -5209,4 +5223,21 @@
     <plurals name="upd_save_states_warning">
         <item quantity="other">本次安装可能会丢弃 %d 个即时存档。若要保留进度，请取消安装，读取每个存档并在游戏内保存。常规游戏内存档不受影响。</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">虚拟手柄震动</string>
+    <string name="ctrl_virtual_haptics_hint">游戏画面上的屏幕按键也会震动，力度采用布局编辑器中每个按键的设置。第二屏幕上的按键始终震动。</string>
+    <string name="ctrl_rumble_left_min">左马达最小值</string>
+    <string name="ctrl_rumble_left_max">左马达最大值</string>
+    <string name="ctrl_rumble_right_min">右马达最小值</string>
+    <string name="ctrl_rumble_right_max">右马达最大值</string>
+    <string name="ctrl_rumble_min_hint">增强微弱震动，使其可被感知。范围 %1$d 至 %2$d。</string>
+    <string name="ctrl_rumble_max_hint">限制最强震动。设为 0 可关闭此马达。</string>
+    <string name="input_haptics_title">按键震动（默认 %1$d，%2$d 毫秒）</string>
+    <string name="input_haptics_strength">震动强度</string>
+    <string name="input_haptics_strength_hint">设为 0 可关闭此按键的震动</string>
+    <string name="input_haptics_duration">震动时长</string>
+    <string name="input_haptics_off">关闭</string>
+    <string name="input_haptics_light">轻</string>
+    <string name="input_haptics_crisp">清脆</string>
+    <string name="input_haptics_heavy">重</string>
+    <string name="input_haptics_reset">默认</string>
 </resources>

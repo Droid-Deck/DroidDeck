@@ -1409,6 +1409,20 @@
     <string name="air_trigger_rate_low">Niska</string>
     <string name="air_trigger_rate_normal">Normalna</string>
     <string name="air_trigger_rate_high">Wysoka</string>
+    <string name="redmagic_perf_title">Tryb wydajności</string>
+    <string name="redmagic_perf_leave">Pozwól RedMagic wybrać</string>
+    <string name="redmagic_perf_default">Użyj domyślnego (%1$s)</string>
+    <string name="redmagic_perf_hint">Tryb wydajności RedMagic na czas działania gry. Przywracany po zakończeniu sesji. Diablo pozostaje w nakładce RedMagic.</string>
+    <string name="redmagic_perf_unpaired">Wymaga sparowania debugowania bezprzewodowego. Do tego czasu tryb pozostaje w gestii RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Wymaga sparowania</string>
+    <string name="redmagic_app_reading">Odczytywanie trybu RedMagic…</string>
+    <string name="redmagic_app_held">RedMagic ma: %1$s</string>
+    <string name="redmagic_app_other">Własna wartość RedMagic (%1$s)</string>
+    <string name="redmagic_app_failed">Nie udało się odczytać ani ustawić trybu RedMagic: %1$s</string>
+    <string name="redmagic_live_hint_game">Zapisano dla tej gry, więc zmienia się też jej ustawienie uruchamiania. Działa od razu i jest przywracane po zakończeniu sesji.</string>
+    <string name="redmagic_live_hint_default">Żadna gra nie jest uruchomiona, więc zmienia to wartość domyślną dla wszystkich gier. Działa od razu.</string>
+    <string name="redmagic_live_diablo">Diablo jest włączony dla DroidDeck, więc tryb ustawia się w nakładce RedMagic.</string>
+    <string name="redmagic_live_not_listed">RedMagic nie ma trybu dla DroidDeck na liście, więc nie ma czego zmieniać.</string>
     <string name="ctrl_dead_zone">Martwa strefa drążka</string>
     <string name="ctrl_steam_button">Przycisk Steam</string>
     <string name="ctrl_qam_button">Przycisk QAM</string>
@@ -5328,4 +5342,21 @@
         <item quantity="few">Ta instalacja może usunąć %d zapisane stany. Aby zachować postęp, anuluj, wczytaj każdy stan i zapisz w grze. Zwykłe zapisy w grze nie są zagrożone.</item>
         <item quantity="many">Ta instalacja może usunąć %d zapisanych stanów. Aby zachować postęp, anuluj, wczytaj każdy stan i zapisz w grze. Zwykłe zapisy w grze nie są zagrożone.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Wibracje wirtualnego kontrolera</string>
+    <string name="ctrl_virtual_haptics_hint">Wibruje także przy przyciskach ekranowych nad grą, z siłą każdego przycisku ustawioną w edytorze układu. Przyciski na drugim ekranie wibrują zawsze.</string>
+    <string name="ctrl_rumble_left_min">Minimum lewego silnika</string>
+    <string name="ctrl_rumble_left_max">Maksimum lewego silnika</string>
+    <string name="ctrl_rumble_right_min">Minimum prawego silnika</string>
+    <string name="ctrl_rumble_right_max">Maksimum prawego silnika</string>
+    <string name="ctrl_rumble_min_hint">Wzmacnia słabe wibracje, aby były wyczuwalne. Zakres od %1$d do %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Ogranicza najsilniejsze wibracje. 0 wyłącza ten silnik.</string>
+    <string name="input_haptics_title">Wibracje przycisku (domyślnie %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Siła wibracji</string>
+    <string name="input_haptics_strength_hint">0 wyłącza wibracje tego przycisku</string>
+    <string name="input_haptics_duration">Czas wibracji</string>
+    <string name="input_haptics_off">Wyłączone</string>
+    <string name="input_haptics_light">Lekkie</string>
+    <string name="input_haptics_crisp">Wyraźne</string>
+    <string name="input_haptics_heavy">Mocne</string>
+    <string name="input_haptics_reset">Domyślne</string>
 </resources>

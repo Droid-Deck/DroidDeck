@@ -26,6 +26,7 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.tools.mkdir(parents=True)
         self.record = self.root / "record.json"
         self.scanner = BIN / "droiddeck-anticheat-scan"
+        self.limit = 45
         self.fex = self.root / "droiddeck-fex"
         self.fex.write_text("#!/bin/bash\nif [ \"$1\" = update ]; then echo \"$1\" >> \"$DD_RECORD.update\"; "
                             "[ -n \"${DD_UPDATED_PATCHES:-}\" ] && printf '%s\\n' \"$DD_UPDATED_PATCHES\" > \"$DD_PATCHES\"; exit 0; fi\n"
@@ -61,7 +62,7 @@ class AntiCheatRoutingTest(unittest.TestCase):
         script = SETUP.replace("/usr/local/bin/droiddeck-fex", str(self.fex)).replace(
             "/usr/local/bin/droiddeck-anticheat-scan", str(self.scanner)).replace(
             "/usr/local/share/fex-emu/.droiddeck-patches", str(self.patches)).replace(
-            "/root/.dd-proton-extra", str(self.requests)) + (
+            "/root/.dd-proton-extra", str(self.requests)).replace('dd_anticheat_files "$game" 45', 'dd_anticheat_files "$game" %d' % self.limit) + (
             "dd_game_cpus() { :; }\n"
             "verb=$1; shift\n"
             "dd_anticheat \"$@\"\n"
@@ -116,6 +117,62 @@ class AntiCheatRoutingTest(unittest.TestCase):
                 result, routed = self.launch(extra={"STEAM_COMPAT_INSTALL_PATH": ""}, program=program)
                 self.assertEqual(routed["argv"][1], str(tool / "proton"))
                 self.assertIn("anti-cheat files in Binaries/Win64/EasyAntiCheat/Settings.json", result.stderr)
+
+    def test_an_unfinished_search_only_affects_shortcuts_and_stays_on_arm64(self):
+        self.file("Data/Bin/x64/EasyAntiCheat/Settings.json")
+        (self.game / ".droiddeck-store.json").write_text("{}")
+        self.tool("DroidDeck-Proton-11.0-1-x86_64")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        self.limit = 0
+        result, routed = self.launch(extra={"STEAM_COMPAT_INSTALL_PATH": ""})
+        self.assertIsNone(routed)
+        self.assertIn("stayed", result.stdout)
+        self.assertIn("search unfinished", result.stderr)
+        result, routed = self.launch()
+        self.assertIsNotNone(routed)
+        self.assertNotIn("search unfinished", result.stderr)
+
+    def test_an_unfinished_search_still_finds_files_near_the_program(self):
+        self.file("Data/Bin/x64/BattlEye/BEClient_x64.so")
+        (self.game / ".droiddeck-store.json").write_text("{}")
+        self.tool("DroidDeck-Proton-11.0-1-x86_64")
+        self.runtime("Proton BattlEye Runtime", "beclient_x64.so")
+        self.limit = 0
+        result, routed = self.launch(extra={"STEAM_COMPAT_INSTALL_PATH": ""}, program=self.game / "Data/Bin/x64/game.exe")
+        self.assertIsNotNone(routed)
+        self.assertIn("search unfinished", result.stderr)
+
+    def test_an_unfinished_search_adds_to_the_files_near_the_program(self):
+        self.file("Data/Bin/x64/EasyAntiCheat/Settings.json")
+        self.file("BattlEye/BEClient_x64.so")
+        (self.game / ".droiddeck-store.json").write_text("{}")
+        self.tool("DroidDeck-Proton-11.0-1-x86_64")
+        runtime = self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        self.limit = 0
+        result, routed = self.launch(extra={"STEAM_COMPAT_INSTALL_PATH": ""}, program=self.game / "Data/Bin/x64/game.exe")
+        self.assertIn("search unfinished", result.stderr)
+        self.assertIsNotNone(routed)
+        self.assertEqual(routed["eac"], str(runtime))
+
+    def test_a_store_game_folder_reached_through_a_link_is_searched(self):
+        self.file("Data/Bin/x64/EasyAntiCheat/Settings.json")
+        (self.game / ".droiddeck-store.json").write_text("{}")
+        self.tool("DroidDeck-Proton-11.0-1-x86_64")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        link = self.root / "moved"
+        link.symlink_to(self.game)
+        _, routed = self.launch(extra={"STEAM_COMPAT_INSTALL_PATH": ""}, program=link / ".droiddeck-launch.bat")
+        self.assertIsNotNone(routed)
+
+    @unittest.skipIf(os.geteuid() == 0, "root can list every folder")
+    def test_the_search_near_the_program_does_not_list_other_folders(self):
+        self.file("BattlEye/BEClient_x64.so")
+        closed = self.game / "Data"
+        closed.mkdir()
+        closed.chmod(0)
+        self.addCleanup(closed.chmod, 0o755)
+        result = subprocess.run(["bash", "-c", SETUP + 'dd_anticheat_root_files "$1"', "bash", str(self.game)], capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stdout.split("\n")[0]), (0, str(self.game / "BattlEye/BEClient_x64.so")))
 
     def test_files_beside_the_program_do_not_hide_the_store_root(self):
         self.file("Binaries/Win64/BEClient_x64.so")

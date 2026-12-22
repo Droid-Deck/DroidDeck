@@ -1386,6 +1386,20 @@
     <string name="air_trigger_rate_low">ต่ำ</string>
     <string name="air_trigger_rate_normal">ปกติ</string>
     <string name="air_trigger_rate_high">สูง</string>
+    <string name="redmagic_perf_title">โหมดประสิทธิภาพ</string>
+    <string name="redmagic_perf_leave">ปล่อยให้ RedMagic จัดการ</string>
+    <string name="redmagic_perf_default">ใช้ค่าเริ่มต้น (%1$s)</string>
+    <string name="redmagic_perf_hint">โหมดประสิทธิภาพของ RedMagic ขณะเกมทำงาน คืนค่าเดิมเมื่อเซสชันจบ ส่วน Diablo ยังอยู่ในโอเวอร์เลย์ของ RedMagic</string>
+    <string name="redmagic_perf_unpaired">ต้องจับคู่ Wireless debugging ก่อน ระหว่างนี้จะปล่อยให้ RedMagic จัดการโหมด</string>
+    <string name="redmagic_perf_needs_pairing">ต้องจับคู่ก่อน</string>
+    <string name="redmagic_app_reading">กำลังอ่านโหมดของ RedMagic…</string>
+    <string name="redmagic_app_held">RedMagic ตั้งไว้: %1$s</string>
+    <string name="redmagic_app_other">ค่าของ RedMagic เอง (%1$s)</string>
+    <string name="redmagic_app_failed">อ่านหรือตั้งค่าโหมดของ RedMagic ไม่ได้: %1$s</string>
+    <string name="redmagic_live_hint_game">บันทึกไว้สำหรับเกมนี้ การตั้งค่าตอนเปิดเกมจึงเปลี่ยนด้วย มีผลทันทีและคืนค่าเดิมเมื่อเซสชันจบ</string>
+    <string name="redmagic_live_hint_default">ไม่มีเกมกำลังทำงาน จึงเป็นการเปลี่ยนค่าเริ่มต้นของทุกเกม มีผลทันที</string>
+    <string name="redmagic_live_diablo">Diablo เปิดอยู่สำหรับ DroidDeck จึงต้องตั้งโหมดในโอเวอร์เลย์ของ RedMagic</string>
+    <string name="redmagic_live_not_listed">RedMagic ไม่มีโหมดที่ระบุไว้สำหรับ DroidDeck จึงไม่มีอะไรให้เปลี่ยน</string>
     <string name="ctrl_dead_zone">เดดโซนของแอนะล็อกสติ๊ก</string>
     <string name="ctrl_steam_button">ปุ่ม Steam</string>
     <string name="ctrl_qam_button">ปุ่ม QAM</string>
@@ -5209,4 +5223,21 @@
     <plurals name="upd_save_states_warning">
         <item quantity="other">การติดตั้งนี้อาจทิ้งเซฟสเตท %d อัน เพื่อรักษาความคืบหน้า ยกเลิก โหลดสเตท แล้วเซฟในเกม เซฟในเกมปกติไม่ได้รับผลกระทบ</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">การสั่นของคอนโทรลเลอร์เสมือน</string>
+    <string name="ctrl_virtual_haptics_hint">สั่นเมื่อใช้ปุ่มบนหน้าจอที่ซ้อนบนเกมด้วย ตามความแรงของแต่ละปุ่มในตัวแก้ไขเลย์เอาต์ ปุ่มบนหน้าจอที่สองจะสั่นเสมอ</string>
+    <string name="ctrl_rumble_left_min">ค่าต่ำสุดของมอเตอร์ซ้าย</string>
+    <string name="ctrl_rumble_left_max">ค่าสูงสุดของมอเตอร์ซ้าย</string>
+    <string name="ctrl_rumble_right_min">ค่าต่ำสุดของมอเตอร์ขวา</string>
+    <string name="ctrl_rumble_right_max">ค่าสูงสุดของมอเตอร์ขวา</string>
+    <string name="ctrl_rumble_min_hint">เพิ่มการสั่นที่เบาให้รู้สึกได้ ช่วง %1$d ถึง %2$d</string>
+    <string name="ctrl_rumble_max_hint">จำกัดการสั่นที่แรงที่สุด ค่า 0 จะปิดมอเตอร์นี้</string>
+    <string name="input_haptics_title">การสั่นของปุ่ม (ค่าเริ่มต้น %1$d, %2$d มิลลิวินาที)</string>
+    <string name="input_haptics_strength">ความแรงของการสั่น</string>
+    <string name="input_haptics_strength_hint">ค่า 0 จะปิดการสั่นของปุ่มนี้</string>
+    <string name="input_haptics_duration">ระยะเวลาการสั่น</string>
+    <string name="input_haptics_off">ปิด</string>
+    <string name="input_haptics_light">เบา</string>
+    <string name="input_haptics_crisp">คมชัด</string>
+    <string name="input_haptics_heavy">แรง</string>
+    <string name="input_haptics_reset">ค่าเริ่มต้น</string>
 </resources>

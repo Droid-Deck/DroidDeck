@@ -85,7 +85,7 @@ class SteamrtShimTest(unittest.TestCase):
 
     def test_both_clients_are_told_they_already_run_inside_the_container(self):
         guard = SESSION.index('export STEAM_STEAMRT_RECURSION_GUARD=1')
-        self.assertLess(guard, SESSION.index('"${steam_client[@]}" "${_dd_ui[@]}"'))
+        self.assertLess(guard, SESSION.index('"${steam_client[@]}" ${package_source[@]+"${package_source[@]}"} "${_dd_ui[@]}"'))
         self.assertIn('-u STEAM_STEAMRT_RECURSION_GUARD', SESSION[:guard])
         self.assertIn('export STEAM_STEAMRT_RECURSION_GUARD=1', X64)
         self.assertIn('droiddeck-steamrt-shim "$STEAM_X64/steamrt64" "$X64_HOME/steamrt-shim" || rm -rf "$X64_HOME/steamrt-shim"', X64)

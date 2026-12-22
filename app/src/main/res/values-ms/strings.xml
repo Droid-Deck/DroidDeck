@@ -1386,6 +1386,20 @@
     <string name="air_trigger_rate_low">Rendah</string>
     <string name="air_trigger_rate_normal">Biasa</string>
     <string name="air_trigger_rate_high">Tinggi</string>
+    <string name="redmagic_perf_title">Mod prestasi</string>
+    <string name="redmagic_perf_leave">Serahkan kepada RedMagic</string>
+    <string name="redmagic_perf_default">Guna lalai (%1$s)</string>
+    <string name="redmagic_perf_hint">Mod prestasi RedMagic semasa permainan berjalan. Dikembalikan apabila sesi tamat. Diablo kekal dalam tindanan RedMagic.</string>
+    <string name="redmagic_perf_unpaired">Memerlukan Debugging Wayarles digandingkan. Sehingga itu, mod diserahkan kepada RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Perlu digandingkan</string>
+    <string name="redmagic_app_reading">Membaca mod RedMagic…</string>
+    <string name="redmagic_app_held">RedMagic mempunyai: %1$s</string>
+    <string name="redmagic_app_other">Nilai RedMagic sendiri (%1$s)</string>
+    <string name="redmagic_app_failed">Tidak dapat membaca atau menetapkan mod RedMagic: %1$s</string>
+    <string name="redmagic_live_hint_game">Disimpan untuk permainan ini, jadi tetapan pelancarannya turut berubah. Digunakan sekarang dan dikembalikan apabila sesi tamat.</string>
+    <string name="redmagic_live_hint_default">Tiada permainan sedang berjalan, jadi ini mengubah lalai untuk semua permainan. Digunakan sekarang.</string>
+    <string name="redmagic_live_diablo">Diablo dihidupkan untuk DroidDeck, jadi mod ditetapkan dalam tindanan RedMagic.</string>
+    <string name="redmagic_live_not_listed">RedMagic tidak menyenaraikan mod untuk DroidDeck, jadi tiada apa-apa untuk diubah.</string>
     <string name="ctrl_dead_zone">Zon mati kayu bedik</string>
     <string name="ctrl_steam_button">Butang Steam</string>
     <string name="ctrl_qam_button">Butang QAM</string>
@@ -5211,4 +5225,21 @@
         <item quantity="one">Pemasangan ini boleh membuang %d keadaan disimpan. Untuk mengekalkan kemajuan anda, batal, muat keadaan tersebut dan simpan dalam permainan. Simpanan dalam permainan biasa tidak terjejas.</item>
         <item quantity="other">Pemasangan ini boleh membuang %d keadaan disimpan. Untuk mengekalkan kemajuan anda, batal, muat setiap keadaan dan simpan dalam permainan. Simpanan dalam permainan biasa tidak terjejas.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Getaran pengawal maya</string>
+    <string name="ctrl_virtual_haptics_hint">Turut bergetar untuk kawalan pada skrin di atas permainan, dengan kekuatan setiap butang daripada editor susun atur. Kawalan skrin kedua sentiasa bergetar.</string>
+    <string name="ctrl_rumble_left_min">Minimum motor kiri</string>
+    <string name="ctrl_rumble_left_max">Maksimum motor kiri</string>
+    <string name="ctrl_rumble_right_min">Minimum motor kanan</string>
+    <string name="ctrl_rumble_right_max">Maksimum motor kanan</string>
+    <string name="ctrl_rumble_min_hint">Menaikkan getaran lemah supaya dapat dirasai. Julat %1$d hingga %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Mengehadkan getaran paling kuat. 0 mematikan motor ini.</string>
+    <string name="input_haptics_title">Getaran butang (lalai %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Kekuatan getaran</string>
+    <string name="input_haptics_strength_hint">0 mematikan getaran untuk butang ini</string>
+    <string name="input_haptics_duration">Tempoh getaran</string>
+    <string name="input_haptics_off">Mati</string>
+    <string name="input_haptics_light">Ringan</string>
+    <string name="input_haptics_crisp">Tajam</string>
+    <string name="input_haptics_heavy">Kuat</string>
+    <string name="input_haptics_reset">Lalai</string>
 </resources>
