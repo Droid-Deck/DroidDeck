@@ -605,6 +605,166 @@ int main() {
                         str(SOURCE), str(probe), "-ldl", "-o", str(binary)], check=True)
         subprocess.run([str(binary)], check=True, timeout=5)
 
+    def test_quiet_wait_detects_publication_before_sleep_and_wakes_all_readers(self):
+        probe = self.tmp / "wait.cpp"
+        probe.write_text(r"""
+#include <cassert>
+#include <thread>
+int main() {
+    DeckHidraw pad;
+    QuietReports quiet(8, 24, 30, 44, 16);
+    quiet.sent_us = monotonic_us();
+    assert(!deck_imu(pad));
+    assert(!wait_quiet_report(nullptr, 0, quiet));
+    DeckImu imu{};
+    assert(!wait_quiet_report(&imu, -1, quiet));
+    imu.report_signal = 2;
+    assert(wait_quiet_report(&imu, 1, quiet) && errno == EAGAIN);
+    std::atomic<int> parked{0};
+    auto reader = [&] {
+        for (;;) {
+            QuietReports cycle = quiet;
+            cycle.sent_us = monotonic_us();
+            int signal = __atomic_load_n(&imu.report_signal, __ATOMIC_ACQUIRE);
+            if (signal < 0) break;
+            ++parked;
+            assert(wait_quiet_report(&imu, signal, cycle));
+        }
+    };
+    std::thread first(reader), second(reader);
+    while (parked < 2) std::this_thread::yield();
+    int woken = 0;
+    for (int i = 0; i < 2000 && woken != 2; ++i) {
+        usleep(1000);
+        woken = syscall(SYS_futex, &imu.report_signal, FUTEX_WAKE, INT_MAX, nullptr, nullptr, 0);
+    }
+    assert(woken == 2);
+    __atomic_store_n(&imu.report_signal, -2, __ATOMIC_RELEASE);
+    syscall(SYS_futex, &imu.report_signal, FUTEX_WAKE, INT_MAX, nullptr, nullptr, 0);
+    first.join();
+    second.join();
+    quiet.sent_us = monotonic_us() - QuietReports::KEEPALIVE_US;
+    assert(wait_quiet_report(&imu, 2, quiet));
+}
+""")
+        binary = self.tmp / "wait"
+        subprocess.run(["g++", "-std=c++17", "-O2", "-Wno-attributes", "-pthread", "-include",
+                        str(SOURCE), str(probe), "-ldl", "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True, timeout=5)
+
+    def test_a_pad_at_rest_sends_only_keepalives_and_anything_held_keeps_the_full_rate(self):
+        probe = self.tmp / "quiet.cpp"
+        probe.write_text(r"""
+#include <cassert>
+static QuietReports deck_quiet() { return QuietReports(8, 24, 30, 44, 16); }
+static QuietReports touch_quiet() { return QuietReports(0, 28, 34, 40, 33); }
+
+static int sends(QuietReports &quiet, const uint8_t *report, size_t size, bool rest, uint64_t &now, uint64_t until,
+                 uint32_t *packet = nullptr, size_t noise_at = 0, int noise = 0) {
+    int sent = 0, tick = 0;
+    uint8_t copy[64];
+    memcpy(copy, report, size);
+    for (; now < until; now += 4000, tick++) {
+        if (packet) put32(copy + 4, ++*packet);
+        if (noise)
+            for (int i = 0; i < 3; i++)
+                put16(copy + noise_at + i * 2, static_cast<int16_t>(QuietReports::axis(report + noise_at + i * 2) +
+                                                                    ((tick + i) % 3 - 1) * noise));
+        if (!quiet.skip(copy, size, rest, now)) sent++;
+    }
+    return sent;
+}
+
+int main() {
+    int32_t axes[8] = {};
+    DeckExtras extras;
+    uint8_t rest[DECK_REPORT_BYTES];
+    build_deck_report(rest, 1, 0, axes, extras);
+    assert(deck_report_at_rest(rest));
+
+    QuietReports quiet = deck_quiet();
+    uint64_t now = 10000000;
+    uint32_t packet = 0;
+    assert(sends(quiet, rest, sizeof(rest), true, now, now + 1000000, &packet) == 250);
+    int idle = sends(quiet, rest, sizeof(rest), true, now, now + 1000000, &packet);
+    assert(idle >= 9 && idle <= 11);
+
+    uint8_t pressed[DECK_REPORT_BYTES];
+    build_deck_report(pressed, 1, 1, axes, extras);
+    assert(!deck_report_at_rest(pressed));
+    assert(!quiet.skip(pressed, sizeof(pressed), false, now + 4000));
+    now += 4000;
+    assert(sends(quiet, pressed, sizeof(pressed), false, now, now + 3000000) == 750);
+
+    // A still device on a desk: gyro jittering 5 counts around zero, accelerometer 16 counts around gravity.
+    extras.accel[1] = 16384;
+    uint8_t desk[DECK_REPORT_BYTES];
+    build_deck_report(desk, 1, 0, axes, extras);
+    QuietReports noisy = deck_quiet();
+    now = 10000000;
+    assert(sends(noisy, desk, sizeof(desk), true, now, now + 1000000, nullptr, 30, 5) == 250);
+    idle = sends(noisy, desk, sizeof(desk), true, now, now + 1000000, nullptr, 30, 5);
+    assert(idle >= 9 && idle <= 11);
+    idle = sends(noisy, desk, sizeof(desk), true, now, now + 1000000, nullptr, 24, 16);
+    assert(idle >= 9 && idle <= 11);
+
+    uint8_t turning[DECK_REPORT_BYTES];
+    extras.gyro[2] = 20;
+    build_deck_report(turning, 1, 0, axes, extras);
+    assert(deck_report_at_rest(turning));
+    noisy.skip(turning, sizeof(turning), true, now += 4000);
+    idle = sends(noisy, desk, sizeof(desk), true, now, now + 1000000);
+    assert(idle >= 9 && idle <= 11);
+
+    // Half a degree a second stays under the per-sample limit but adds up to a quarter degree within half a second.
+    extras.gyro[2] = 9;
+    build_deck_report(turning, 1, 0, axes, extras);
+    assert(sends(noisy, turning, sizeof(turning), true, now, now + 500000) > 5);
+    assert(sends(noisy, turning, sizeof(turning), true, now, now + 1000000) == 250);
+    extras.gyro[2] = 0;
+    sends(noisy, desk, sizeof(desk), true, now, now + 2000000);
+    extras.gyro[2] = 40;
+    build_deck_report(turning, 1, 0, axes, extras);
+    assert(!noisy.skip(turning, sizeof(turning), true, now += 4000));
+    extras.gyro[2] = 0;
+    sends(noisy, desk, sizeof(desk), true, now, now + 2000000);
+    extras.accel[0] = 400;
+    uint8_t tilted[DECK_REPORT_BYTES];
+    build_deck_report(tilted, 1, 0, axes, extras);
+    assert(!noisy.skip(tilted, sizeof(tilted), true, now += 4000));
+    extras.accel[0] = 0;
+    extras.accel[1] = 0;
+
+    axes[2] = 1;
+    uint8_t stick[DECK_REPORT_BYTES];
+    build_deck_report(stick, 1, 0, axes, extras);
+    assert(!deck_report_at_rest(stick));
+    axes[2] = 0;
+    axes[4] = 255;
+    build_deck_report(stick, 1, 0, axes, extras);
+    assert(!deck_report_at_rest(stick));
+    axes[4] = 0;
+    extras.pads[1] = 7;
+    build_deck_report(stick, 1, 0, axes, extras);
+    assert(!deck_report_at_rest(stick));
+    extras.pads[1] = 0;
+
+    uint8_t touch[TOUCH_REPORT_BYTES] = {};
+    QuietReports fingers = touch_quiet();
+    now = 10000000;
+    sends(fingers, touch, sizeof(touch), zero_bytes(touch, 28), now, now + 1000000);
+    idle = sends(fingers, touch, sizeof(touch), zero_bytes(touch, 28), now, now + 1000000, nullptr, 34, 10);
+    assert(idle >= 9 && idle <= 11);
+    touch[17] = 3;
+    assert(!zero_bytes(touch, 28));
+    assert(sends(fingers, touch, sizeof(touch), zero_bytes(touch, 28), now, now + 2000000) == 500);
+}
+""")
+        binary = self.tmp / "quiet"
+        subprocess.run(["g++", "-std=c++17", "-O2", "-Wno-attributes", "-pthread", "-include",
+                        str(SOURCE), str(probe), "-ldl", "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True, timeout=5)
+
     def test_the_deck_pad_opens_in_steam_and_its_remote_play_client_only(self):
         _, env = self.pad_ring(PAD_TYPE_DECK)
         self.assert_opened_by_steam_and_remote_play_only("/dev/hidraw16", "28de:1205 report 01\n", env)
@@ -612,6 +772,29 @@ int main() {
     def test_the_steam_controller_pad_opens_in_steam_and_its_remote_play_client_only(self):
         _, env = self.pad_ring(PAD_TYPE_STEAM)
         self.assert_opened_by_steam_and_remote_play_only("/dev/hidraw19", "28de:1302 report 42\n", env)
+
+    def test_paired_steam_controller_with_builtin_pad_and_slot_zero_hidden(self):
+        ring, env = self.pad_ring(PAD_TYPE_DECK, triton_connected=True)
+        env.pop("FAKE_EVDEV_DECK")
+        env.pop("FAKE_EVDEV_MEMFD_PATHS")
+        env["FAKE_EVDEV_TRITON_RING"] = str(ring)
+        (Path(env["FAKE_EVDEV_DIR"]) / "event0").unlink()
+        self.assert_opened_by_steam_and_remote_play_only("/dev/hidraw18", "28de:1303 report 45\n", env)
+        library, probe = self.build("-m64", HIDRAW_PROBE, "no-builtin-probe")
+        env["LD_PRELOAD"] = str(library)
+        for path in ("/dev/hidraw16", "/dev/hidraw19", "/dev/hidraw20", "/dev/hidraw21"):
+            with self.subTest(path=path):
+                run = subprocess.run([self.as_process(probe, "steam"), path], capture_output=True,
+                                     text=True, timeout=10, env=env)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(run.stdout, "refused\n")
+        data = bytearray(ring.read_bytes())
+        struct.pack_into("<I", data, RING_SIZE + DECK_IMU + 4, 0)
+        ring.write_bytes(data)
+        run = subprocess.run([self.as_process(probe, "steam"), "/dev/hidraw18"], capture_output=True,
+                             text=True, timeout=10, env=env)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout, "refused\n")
 
     def test_the_touch_controller_opens_in_steam_and_its_remote_play_client_only(self):
         _, env = self.pad_ring(PAD_TYPE_DECK)

@@ -56,7 +56,10 @@ extern "C" int clock_gettime(clockid_t, struct timespec* t) noexcept {
 static void gpu(int n) {
     for (; n > 0 && finished < sent; n--) signalled[finished++ % kPlaces + 1] = 1;
 }
+static unsigned requestedGame, appliedGame;
 extern "C" {
+void vkp_framegen_set_lsfg_game(unsigned game) { requestedGame = game; }
+unsigned vkp_framegen_applied_lsfg_game(void) { return appliedGame; }
 int vkp_queue_supported(void) { supportedAsked++; return supported; }
 int vkp_pass_can_queue(void) { return canQueue; }
 void vkp_queue_settle(void) { settles++; gpu(1000); }
@@ -206,7 +209,8 @@ lsfg_npu* lsfg_npu_local_open(void*, uint32_t w, uint32_t h) {
     opened++;
     return n;
 }
-int lsfg_npu_ready(lsfg_npu*) { return 1; }
+static int helloResult = 1;
+int lsfg_npu_ready(lsfg_npu*) { return helloResult; }
 void lsfg_npu_offer(const lsfg_npu*, uint32_t* w, uint32_t* h) { *w = *h = 0; }
 const lsfg_npu_msg* lsfg_npu_layout(const lsfg_npu* n) { return &n->layout; }
 uint8_t* lsfg_npu_mem(const lsfg_npu* n) { return n->mem; }
@@ -405,7 +409,7 @@ static void motion() {
             x[k].mot[0][i] = images[k][i].data();
         }
     }
-    assert(lsfg_npu_pipe_service(p, &x[0], 1, nullptr, nullptr) && lsfg_npu_pipe_start(p));
+    assert(lsfg_npu_pipe_service(p, &x[0], 1, nullptr, nullptr, nullptr) && lsfg_npu_pipe_start(p));
     lsfg_npu_pipe_post(p, 0, 1, &x[1], 0, 1000, 0, 1);
     for (uint32_t n = 1; n <= 300; n++) {
         while (!lsfg_npu_pipe_room(p)) usleep(20);
@@ -478,6 +482,50 @@ static void between() {
 /* An engine that does not open: the switch's row is told so once it has had the time to, and asks again later. */
 static void unopened() {
     char why[192];
+    host.setFlowPercent(80);
+    helloResult = 0;
+    assert(!frame());
+    NpuHost::gameChanged();
+    appliedGame = requestedGame;
+    helloResult = LSFG_NPU_READY_FLOW_MEMORY;
+    assert(!frame());
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 80) == NpuHost::kBusy);
+    host.release();
+    assert(!frame());
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 80) == LSFG_NPU_FAIL_FLOW_MEMORY);
+    clockMs += 11000;
+    NpuHost::gameChanged();
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 80) == NpuHost::kBusy);
+    host.release();
+    assert(!frame());  // The old game retries before the compositor applies the new profile.
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 80) == NpuHost::kBusy);
+    appliedGame = requestedGame;
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 80) == NpuHost::kBusy);
+    host.release();
+    assert(!frame());
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 80) == LSFG_NPU_FAIL_FLOW_MEMORY);
+    assert(std::strstr(why, "80%") && std::strstr(why, "0x7f02"));
+    assert(!frame());   // still in backoff
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 80) == LSFG_NPU_FAIL_FLOW_MEMORY);
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 60) == NpuHost::kBusy);
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why) == NpuHost::kBusy);
+    clockMs += 11000;
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why) == LSFG_NPU_LOCAL_FAILED);
+    assert(std::strstr(why, "not opened") && !std::strstr(why, "0x7f02"));
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 60) == NpuHost::kBusy);
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 80) == LSFG_NPU_FAIL_FLOW_MEMORY);
+    host.setFlowPercent(60);
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 60) == NpuHost::kBusy);
+    clockMs += 11000;
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 60) == LSFG_NPU_LOCAL_FAILED);
+    host.release();
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, NpuHost::kCapabilityOnly) == LSFG_NPU_LOCAL_OK);
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 60) == NpuHost::kIdle);
+    helloResult = -1;
+    assert(!frame());
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, 60) == NpuHost::kBusy);
+    host.release();
+    helloResult = 1;
     openable = 0;
     assert(!frame());
     assert(NpuHost::probe("/dsp", "/params", why, sizeof why) == NpuHost::kBusy);
@@ -490,6 +538,7 @@ static void unopened() {
     assert(NpuHost::probe("/dsp", "/params", why, sizeof why) == LSFG_NPU_LOCAL_OK);
     run(10);
     drain();
+    assert(NpuHost::probe("/dsp", "/params", why, sizeof why, NpuHost::kCapabilityOnly) == NpuHost::kBusy);
     assert(NpuHost::probe("/dsp", "/params", why, sizeof why) == LSFG_NPU_LOCAL_OK);
 }
 

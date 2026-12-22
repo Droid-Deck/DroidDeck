@@ -853,6 +853,30 @@ class PrepareTest(FexTestCase):
         self.assertEqual((root / "share/ca/real.crt").read_bytes(), b"cert")
         self.assertFalse(os.path.lexists(root / "ab"))
 
+    def test_library_paths_to_one_runtime_file_are_stored_once(self):
+        self.fex_tool()
+        sniper = self.runtime(lines=[
+            "#mtree",
+            ". type=dir",
+            "./lib64 type=dir",
+            "./lib64/ld-linux-x86-64.so.2 type=link link=/usr/lib/x86_64-linux-gnu/ld-2.31.so",
+            "./lib/x86_64-linux-gnu/libc.so.6 type=file mode=644 size=64",
+            "./lib/x86_64-linux-gnu/libsame.so.1 type=file mode=644 size=6 contents=./ab/same.bin",
+            "./lib/i386-linux-gnu/libsame.so.1 type=file mode=644 size=6 contents=./ab/same.bin",
+            "./lib64/libsame.so.1 type=file mode=644 size=6 contents=./ab/same.bin",
+        ])
+        self.write(sniper / "files/ab/same.bin", b"shared")
+        FEX["materialize"](str(sniper))
+        self.graphics(sniper)
+        self.quiet(FEX["prepare"])
+        root = (self.home / ".local/share/droiddeck-fex/rootfs").resolve()
+        paths = [root / "lib/i386-linux-gnu/libsame.so.1", root / "lib/x86_64-linux-gnu/libsame.so.1", root / "lib64/libsame.so.1"]
+        self.assertEqual([path.read_bytes() for path in paths], [b"shared"] * 3)
+        self.assertEqual([path.is_symlink() for path in paths], [False, True, True])
+        for path in paths[1:]:
+            self.assertFalse(os.path.isabs(os.readlink(path)), path)
+            self.assertEqual(path.resolve(), paths[0])
+
     def test_guest_writes_do_not_mutate_runtime_blob_files(self):
         self.fex_tool()
         sniper = self.runtime()

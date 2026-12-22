@@ -153,7 +153,7 @@ static unsigned char *read_params(const char *path, long *len, int *err_no) {
 static uint32_t u32_at(const unsigned char *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 
 static int open_frame(const lsfg_npu_rpc *p, lsfg_npu_engine **out, int flow_w, int flow_h, const char *params_path, const lsfg_npu_engine_options *opt,
-                      int (*gate)(void *ctx, int at), void *ctx, char *err, size_t errlen) {
+                      int (*gate)(void *ctx, int at), void *ctx, int *pipeline_rc, char *err, size_t errlen) {
     // every mip level must hold at least one pixel; the deepest sleep vote loses the pipeline's history between calls
     if (opt && opt->sleep_latency == 2) {
         say(err, errlen, "sleep_latency 2 (65535 us) loses the frame engine's VTCM history between calls: refused (%d)", 2);
@@ -240,6 +240,7 @@ static int open_frame(const lsfg_npu_rpc *p, lsfg_npu_engine **out, int flow_w, 
     int64_t info[12];
     memset(info, 0, sizeof info);
     rc = lsfg_npu_thorflow_eopen(p, t->h, cfg, TFE_CFG_N, blob, (int)n, info, 12);
+    if (pipeline_rc) *pipeline_rc = rc;
     free(blob);
     if (rc) {
         if (rc == 0x7f04) say(err, errlen, "engine open failed (0x%x): could not acquire VTCM", rc);
@@ -258,15 +259,15 @@ int lsfg_npu_engine_open_frame(const lsfg_npu_rpc *p, lsfg_npu_engine **out, int
     if (!out) return LSFG_NPU_AEE_EBADPARM;
     *out = NULL;
     if (!p || !params_path) return LSFG_NPU_AEE_EBADPARM;
-    return open_frame(p, out, flow_w, flow_h, params_path, opt, NULL, NULL, err, errlen);
+    return open_frame(p, out, flow_w, flow_h, params_path, opt, NULL, NULL, NULL, err, errlen);
 }
 int lsfg_npu_engine_open_frame_gated(const lsfg_npu_rpc *p, lsfg_npu_engine **out, int flow_w, int flow_h, const char *params_path,
-                                     const lsfg_npu_engine_options *opt, int (*gate)(void *ctx, int at), void *ctx, char *err,
-                                     size_t errlen) {
+                                     const lsfg_npu_engine_options *opt, int (*gate)(void *ctx, int at), void *ctx,
+                                     int *pipeline_rc, char *err, size_t errlen) {
     if (!out) return LSFG_NPU_AEE_EBADPARM;
     *out = NULL;
     if (!p || !params_path) return LSFG_NPU_AEE_EBADPARM;
-    return open_frame(p, out, flow_w, flow_h, params_path, opt, gate, ctx, err, errlen);
+    return open_frame(p, out, flow_w, flow_h, params_path, opt, gate, ctx, pipeline_rc, err, errlen);
 }
 
 // [lo, hi) grown to hold [b, b + n)

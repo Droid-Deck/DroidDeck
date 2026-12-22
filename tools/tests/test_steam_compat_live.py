@@ -1079,6 +1079,44 @@ class ReconcileTest(unittest.TestCase):
         finally:
             COMPAT["native_targets"] = original_native_targets
 
+    def test_factorio_defaults_to_fex_live_and_migrates_auto_proton(self):
+        app = "427520"
+        fex = COMPAT["FEX_TOOL"]
+        (self.steam / ("steamapps/appmanifest_%s.acf" % app)).write_text("")
+        config = self.steam / "config/config.vdf"
+        config.parent.mkdir(parents=True)
+        config.write_text(
+            '"InstallConfigStore" { "Software" { "Valve" { "Steam" { '
+            '"CompatToolMapping" { "0" { "name" "%s" } } } } } }' % TOOL)
+        (self.state / "state.json").write_text(json.dumps({"default": TOOL, "auto": {}}))
+
+        platforms = {app: ({"linux", "macos", "windows"}, "", "game")}
+        with mock.patch.dict(COMPAT["native_targets"].__globals__, {
+            "appinfo_platforms": lambda _path, wanted: {a: m for a, m in platforms.items() if a in wanted},
+        }):
+            page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL, app: "proton"}, [TOOL, TOOL_11, fex])
+            state = self.reconcile(page)
+            self.assertEqual(page.sets, [(app, fex)])
+            self.assertEqual(state["auto"][app], fex)
+
+            config.write_text(
+                '"InstallConfigStore" { "Software" { "Valve" { "Steam" { '
+                '"CompatToolMapping" { "0" { "name" "%s" } "%s" { "name" "%s" } } } } } }' % (TOOL, app, TOOL))
+            (self.state / "state.json").write_text(json.dumps({"default": TOOL, "auto": {app: TOOL}}))
+            page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL, app: TOOL}, [TOOL, TOOL_11, fex])
+            state = self.reconcile(page)
+            self.assertEqual(page.sets, [(app, fex)])
+            self.assertEqual(state["auto"][app], fex)
+
+            config.write_text(
+                '"InstallConfigStore" { "Software" { "Valve" { "Steam" { '
+                '"CompatToolMapping" { "0" { "name" "%s" } "%s" { "name" "GE-Proton11-7" } } } } } }' % (TOOL, app))
+            (self.state / "state.json").write_text(json.dumps({"default": TOOL, "auto": {}}))
+            page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL, app: "GE-Proton11-7"}, [TOOL, TOOL_11, fex])
+            state = self.reconcile(page)
+            self.assertEqual(page.sets, [])
+            self.assertEqual(page.mapping[app], "GE-Proton11-7")
+
     def test_missing_per_game_proton_stays_deferred_live(self):
         page = FakePage({"0": TOOL, "10": "GE-Proton9-1", "11": TOOL_11}, [TOOL, TOOL_11])
         (self.state / "games.json").write_text(json.dumps({
