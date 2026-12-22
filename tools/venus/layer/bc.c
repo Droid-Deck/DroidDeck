@@ -81,10 +81,13 @@ static const struct bc_format *physical_bc(VkPhysicalDevice physical_device, VkF
 {
     *inst = instance_from_handle(physical_device);
     *failed = false;
+    const struct bc_format *bc = find_bc(format);
+    if (!bc)
+        return NULL;
     uint32_t gaps = physical_device_gaps(*inst, physical_device, failed);
     if (*failed || !(gaps & GAP_BC))
         return NULL;
-    return find_bc(format);
+    return bc;
 }
 
 VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceFormatProperties(VkPhysicalDevice physical_device, VkFormat format,

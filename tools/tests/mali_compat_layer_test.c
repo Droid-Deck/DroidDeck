@@ -22,6 +22,8 @@ struct object { void *dispatch; };
 static int instance_table, device_table;
 static struct object mock_instance = {&instance_table};
 static struct object mock_lacking = {&instance_table}, mock_capable = {&instance_table};
+static struct object mock_unreadable = {&instance_table};
+static uint32_t driver_image_format_queries;
 static struct object mock_device = {&device_table}, mock_command_buffer = {&device_table};
 
 static VkBool32 driver_saw_dual_source;
@@ -236,6 +238,8 @@ static VkResult VKAPI_CALL mock_extensions(VkPhysicalDevice physical, const char
                                            VkExtensionProperties *properties)
 {
     *count = 0;
+    if (physical == (VkPhysicalDevice)&mock_unreadable)
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
     return VK_SUCCESS;
 }
 
@@ -295,6 +299,15 @@ static VkResult VKAPI_CALL mock_image_format_properties2(VkPhysicalDevice physic
                                                          const VkPhysicalDeviceImageFormatInfo2 *info,
                                                          VkImageFormatProperties2 *properties)
 {
+    driver_image_format_queries++;
+    return VK_ERROR_FORMAT_NOT_SUPPORTED;
+}
+
+static VkResult VKAPI_CALL mock_image_format_properties(VkPhysicalDevice physical, VkFormat format, VkImageType type,
+                                                        VkImageTiling tiling, VkImageUsageFlags usage,
+                                                        VkImageCreateFlags flags, VkImageFormatProperties *properties)
+{
+    driver_image_format_queries++;
     return VK_ERROR_FORMAT_NOT_SUPPORTED;
 }
 
@@ -533,6 +546,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL mock_gipa(VkInstance instance, c
     MOCK("vkGetPhysicalDeviceProperties2", mock_properties2);
     MOCK("vkGetPhysicalDeviceMemoryProperties", mock_memory_properties);
     MOCK("vkGetPhysicalDeviceFormatProperties2", mock_format_properties2);
+    MOCK("vkGetPhysicalDeviceImageFormatProperties", mock_image_format_properties);
     MOCK("vkGetPhysicalDeviceImageFormatProperties2", mock_image_format_properties2);
     return NULL;
 }
@@ -1041,6 +1055,36 @@ static void test_drm_extension_standin(void)
     unsetenv("DD_DRM_STANDIN");
 }
 
+static void test_unreadable_extensions(void)
+{
+    VkPhysicalDevice unreadable = (VkPhysicalDevice)&mock_unreadable;
+    PFN_vkGetPhysicalDeviceImageFormatProperties query = (PFN_vkGetPhysicalDeviceImageFormatProperties)layer_gipa(
+        (VkInstance)&mock_instance, "vkGetPhysicalDeviceImageFormatProperties");
+    PFN_vkGetPhysicalDeviceImageFormatProperties2 query2 = (PFN_vkGetPhysicalDeviceImageFormatProperties2)layer_gipa(
+        (VkInstance)&mock_instance, "vkGetPhysicalDeviceImageFormatProperties2");
+    VkImageFormatProperties limits;
+    VkImageFormatProperties2 limits2 = {.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2};
+    VkPhysicalDeviceImageFormatInfo2 info = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2,
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .type = VK_IMAGE_TYPE_2D,
+        .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = VK_IMAGE_USAGE_SAMPLED_BIT,
+    };
+
+    driver_image_format_queries = 0;
+    assert(query(unreadable, info.format, info.type, info.tiling, info.usage, 0, &limits) ==
+           VK_ERROR_FORMAT_NOT_SUPPORTED);
+    assert(query2(unreadable, &info, &limits2) == VK_ERROR_FORMAT_NOT_SUPPORTED);
+    assert(driver_image_format_queries == 2);
+
+    info.format = VK_FORMAT_BC7_UNORM_BLOCK;
+    assert(query(unreadable, info.format, info.type, info.tiling, info.usage, 0, &limits) ==
+           VK_ERROR_OUT_OF_HOST_MEMORY);
+    assert(query2(unreadable, &info, &limits2) == VK_ERROR_OUT_OF_HOST_MEMORY);
+    assert(driver_image_format_queries == 2);
+}
+
 static void ref_decode_block(VkFormat fmt, const uint8_t *block, uint8_t *texels)
 {
     switch (fmt) {
@@ -1277,6 +1321,7 @@ int main(int argc, char **argv)
     test_depth_compare_op();
     test_render_node();
     test_drm_extension_standin();
+    test_unreadable_extensions();
     test_promoted_command_aliases();
     test_bc_decode();
 
