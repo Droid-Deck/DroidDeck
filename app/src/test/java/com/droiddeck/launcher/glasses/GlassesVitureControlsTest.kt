@@ -1661,18 +1661,17 @@ class GlassesVitureControlsTest {
         assertTrue(device.controls.isEmpty())
     }
 
-    @Test fun missingOriginalIdentityPreventsAutomaticStereoButAllowsManualSwitch() {
-        field("linkDevice").set(null, glasses(null))
-        ultrawideOutput()
-        Glasses.setVrActive(true)
-        Glasses.set3dForVr(true)
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
-        assertTrue(device.controls.isEmpty())
-        assertEquals(RuntimeEnvironment.getApplication().getString(R.string.viture_display_identity_unknown),
-            state.value.viture!!.error)
+    @Test fun manualStereoTakesOwnershipAfterAutomaticStereoOnTheSameUnidentifiedLink() {
+        waitForStereoOwner()
+        val main = shadowOf(Looper.getMainLooper())
+        main.idleFor(Duration.ofSeconds(2))
+        assertEquals(listOf(0x37), device.controls.map { it.second.toInt() })
         Glasses.set3d(true)
-        shadowOf(Looper.getMainLooper()).idle()
+        Glasses.setVrActive(false)
+        Glasses.set3dForVr(false)
+        main.idle()
         assertTrue(state.value.sbs)
+        assertEquals(listOf(0x37, 0x37), device.controls.map { it.second.toInt() })
         assertNull(state.value.viture!!.error)
     }
 
@@ -1829,6 +1828,31 @@ class GlassesVitureControlsTest {
         assertEquals(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x37.toFloat(), device.controls.last())
     }
 
+    @Test fun manualStereoConfirmedBeforeTheWidthChangeIsNotOwnedByVr() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        device.displayResult = VitureSdk.NATIVE_DISPLAY_UNCONFIRMED
+        device.nativeDisplay = -7
+        Glasses.setVitureDisplayMode(0x37)
+        Glasses.setVrActive(true)
+        Glasses.set3dForVr(true)
+        val main = shadowOf(Looper.getMainLooper())
+        main.idle()
+        device.displayResult = 0
+        device.nativeDisplay = 0x37
+        main.idleFor(Duration.ofSeconds(1))
+        assertEquals(1920, state.value.width)
+        assertTrue(state.value.viture!!.displaySelected)
+        assertNull(field("vrDisplayRequest").get(null))
+        Glasses.set3dForVr(true)
+        main.idle()
+        state.value = state.value.copy(sbs = true, width = 3840)
+        Glasses.setVrActive(false)
+        Glasses.set3dForVr(false)
+        main.idle()
+        assertTrue(state.value.sbs)
+        assertEquals(listOf(0x37), device.controls.map { it.second.toInt() })
+    }
+
     @Test fun delayedConfirmationOfAnEarlierFlatChoicePreservesTheNewVrRequest() {
         field("linkDevice").set(null, glasses("serial-a"))
         ultrawideOutput()
@@ -1871,6 +1895,43 @@ class GlassesVitureControlsTest {
         field("linkDevice").set(null, glasses("serial-a"))
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
         assertEquals(listOf(0x37), device.controls.map { it.second.toInt() })
+    }
+
+    @Test fun stereoWithoutASerialRestoresOnTheSameOpenLink() {
+        waitForStereoOwner()
+        val main = shadowOf(Looper.getMainLooper())
+        main.idleFor(Duration.ofSeconds(1))
+        assertTrue(state.value.sbs)
+        assertTrue((field("modeState").get(null) as GlassesModeState).missingVrOwner)
+        Glasses.setVrActive(false)
+        Glasses.set3dForVr(false)
+        main.idle()
+        assertEquals(listOf(0x37, 0x33), device.controls.map { it.second.toInt() })
+    }
+
+    @Test fun confirmedSeriallessStereoCannotRestoreOnAReplacementLink() {
+        waitForStereoOwner()
+        val main = shadowOf(Looper.getMainLooper())
+        main.idleFor(Duration.ofSeconds(1))
+        assertTrue(state.value.sbs)
+        reopenWithDisplay("serial-b", 0x37)
+        Glasses.setVrActive(false)
+        Glasses.set3dForVr(false)
+        main.idleFor(Duration.ofSeconds(1))
+        assertTrue(device.controls.isEmpty())
+    }
+
+    @Test fun unconfirmedSeriallessStereoCannotRestoreOnAReplacementLink() {
+        waitForStereoOwner()
+        device.displayResult = VitureSdk.NATIVE_DISPLAY_UNCONFIRMED
+        device.nativeDisplay = -7
+        val main = shadowOf(Looper.getMainLooper())
+        main.idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(0x37), device.controls.map { it.second.toInt() })
+        reopenWithDisplay(null, 0x37)
+        Glasses.setVrActive(false)
+        main.idleFor(Duration.ofSeconds(1))
+        assertTrue(device.controls.isEmpty())
     }
 
     @Test fun unidentifiedOriginalCannotAuthorizeStereoOnAnotherPair() {

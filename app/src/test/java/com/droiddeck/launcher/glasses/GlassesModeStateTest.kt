@@ -181,6 +181,15 @@ class GlassesModeStateTest {
         }
     }
 
+    @Test fun manualIdentityWaitCannotAdoptAnUnidentifiedVrOwnerFromAPreviousLink() {
+        state.startVitureVr(null)
+        state.linkOpened(null, 0, manualOwner = "manual-a")
+        state.captureVrOwner("replacement")
+        state.linkOpened("replacement", 300)
+        assertNull(state.vrOwnerKey)
+        assertFalse(state.stopVr())
+    }
+
     @Test fun missingIdentitySuspendsRestoreWithinTheOriginalReconnectWindow() {
         state.startVitureVr("a")
         state.updateDevice(null, 1000)

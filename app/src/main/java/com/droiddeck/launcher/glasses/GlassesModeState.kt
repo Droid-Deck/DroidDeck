@@ -44,6 +44,8 @@ internal class GlassesModeState(private val timeoutMs: Long) {
     fun linkOpened(key: String?, now: Long, manualOwner: String? = null) {
         val expires = reconnectedUntil ?: (now + timeoutMs)
         reconnectedUntil = null
+        // An unidentified SDK link owns its display only until that link closes.
+        if (missingVrOwner) abandon()
         if (key == null && (manualOwner != null || vrOwnerKey != null)) {
             identityDeadline = identityDeadline ?: expires
             return

@@ -455,7 +455,8 @@ object Glasses {
             handler.postDelayed({ startVrDisplay(request, remaining) }, 300)
         }
         val now = SystemClock.uptimeMillis()
-        if (pendingDisplay?.manual != true && (modeState.pendingStereo || state.sbs)) {
+        val selectedStereo = state.viture?.let { it.displaySelected && it.selectedDisplayMode?.stereo == true } == true
+        if (pendingDisplay?.manual != true && (modeState.pendingStereo || state.sbs || selectedStereo)) {
             // Android can still report the old stereo width after a flat write succeeded.
             if (now < request.deadline && modeState.awaitingFlat(now)) retry(retries)
             return
@@ -468,12 +469,9 @@ object Glasses {
         if (pendingDisplay?.manual == true || (reopened && (link == null || !state.can3d))) return retry(retries)
         if (!state.can3d) return
         val owner = if (expected != null) lookupDisplayOwner(expected) else displayOwnerKey()
-        if ((reopened || link is VitureDeviceLink) && owner == null) {
-            if (reopened) return retry(retries)
-            if (retries > 0) return retry(retries - 1)
-            return reportMissingVrOwner()
-        }
+        if (reopened && owner == null) return retry(retries)
         if (reopened && owner != expected) return reportMissingVrOwner()
+        if (!reopened && link is VitureDeviceLink && owner == null && retries > 0) return retry(retries - 1)
         sendMode(true, forVr = true, vrOwner = owner)
     }
 
@@ -634,6 +632,7 @@ object Glasses {
             if (pending.manual) resumePendingRestore()
             return device
         }
+        if (pending.manual && device.selectedDisplayMode?.stereo == true) vrDisplayRequest = null
         pending.onApplied()
         return device.copy(displaySelected = true, error = app.getString(R.string.viture_display_confirmed_tracking_failed))
     }
@@ -1962,7 +1961,6 @@ object Glasses {
         val mode = m.mode(if (sbs) g.sbsHz else g.refreshHz, sbs, resolution)
         val device = _state.value.viture
         val sdk = link as? VitureDeviceLink
-        if (forVr && sdk != null && vrOwner == null) return
         fun allowed() = manual || sbs || !modeState.restorePending ||
             (!steamVrSpatialGate.waiting && queuedVrStarts.get() == 0)
         val accepted = if (device?.supportsNative == true && sdk != null) {
@@ -2001,7 +1999,7 @@ object Glasses {
         if (accepted) {
             pendingDisplay = null
             if (forVr) {
-                if (vrOwner != null) modeState.startVitureVr(vrOwner)
+                if (sdk != null || vrOwner != null) modeState.startVitureVr(vrOwner)
                 else modeState.startVr()
             }
             recordModeSent(mode, sbs, manual)
