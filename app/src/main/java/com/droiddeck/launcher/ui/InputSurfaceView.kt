@@ -78,8 +78,8 @@ class InputSurfaceView(
 
     val shownElements: List<InputSurfaceElement> get() = customLayout
     var onTouchMiss: ((MotionEvent) -> Unit)? = null
-    /** Input of a surface that has no pad behind it. */
-    var onInput: ((InputSurfaceElement, Float, Float) -> Unit)? = null
+    /** Sees input before the pad does; true keeps it from the pad. */
+    var onInput: ((InputSurfaceElement, Float, Float) -> Boolean)? = null
     private var forwardedPointers = 0
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -586,8 +586,8 @@ class InputSurfaceView(
             if (down == pressed) return
             down = pressed
             if (pressed && touch) feedback(this, HapticFeedbackConstants.VIRTUAL_KEY)
-            if (!pressed && cancelled) source?.cancel() else source?.update(if (pressed) 1f else 0f)
-            onInput?.invoke(element, if (pressed) 1f else 0f, 0f)
+            val taken = onInput?.invoke(element, if (pressed) 1f else 0f, 0f) == true
+            if (!pressed && cancelled) source?.cancel() else if (!taken) source?.update(if (pressed) 1f else 0f)
             invalidate()
             if (artwork != null && this in artworkDpad) customCanvas?.invalidate()
         }
@@ -857,8 +857,7 @@ class InputSurfaceView(
         private fun move(dx: Float, dy: Float, r: Float, throttled: Boolean = false, rim: Boolean = false) {
             knobX = dx
             knobY = dy
-            source?.update(dx / r, dy / r)
-            onInput?.invoke(element, dx / r, dy / r)
+            if (onInput?.invoke(element, dx / r, dy / r) != true) source?.update(dx / r, dy / r)
             if (!throttled) {
                 redraw.cancel()
                 drawnX = dx
@@ -1116,10 +1115,9 @@ class InputSurfaceView(
             if (bits == held) return
             if (bits and held.inv() != 0) feedback(this, HapticFeedbackConstants.VIRTUAL_KEY)
             held = bits
-            source?.update((if (bits and 2 != 0) 1f else 0f) - (if (bits and 8 != 0) 1f else 0f),
-                (if (bits and 4 != 0) 1f else 0f) - (if (bits and 1 != 0) 1f else 0f))
-            onInput?.invoke(element, (if (bits and 2 != 0) 1f else 0f) - (if (bits and 8 != 0) 1f else 0f),
-                (if (bits and 4 != 0) 1f else 0f) - (if (bits and 1 != 0) 1f else 0f))
+            val x = (if (bits and 2 != 0) 1f else 0f) - (if (bits and 8 != 0) 1f else 0f)
+            val y = (if (bits and 4 != 0) 1f else 0f) - (if (bits and 1 != 0) 1f else 0f)
+            if (onInput?.invoke(element, x, y) != true) source?.update(x, y)
             invalidate()
         }
 

@@ -195,6 +195,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var unfoldedControls by mutableStateOf(false)
     private var unfoldedControlsWithController by mutableStateOf(false)
     private var controlsBelow by mutableStateOf(SessionPrefs.ControlsBelow.HALF_FOLDED)
+    private var overlayHeight by mutableIntStateOf(0)
 
     private val hingeWatcher = com.droiddeck.launcher.session.HingeWatcher(this) { applyUnfoldedControls() }
     private var adaptiveSticks by mutableStateOf<Boolean?>(null)
@@ -1509,6 +1510,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             androidx.compose.runtime.LaunchedEffect(AgentGuest.gameTextField, AgentGuest.gameProgram) { onGameTextField(AgentGuest.gameTextField) }
             androidx.compose.runtime.LaunchedEffect(wowChat.request) { placeWowChat() }
             androidx.compose.runtime.LaunchedEffect(pipUi, pcKeyboardOpen) { updateDesktopKeyboardButton() }
+            androidx.compose.runtime.LaunchedEffect(pcKeyboardOpen) { placeOverlay() }
             val keyboardRequestsSeen = androidx.compose.runtime.remember { intArrayOf(AgentGuest.keyboardRequests) }
             androidx.compose.runtime.LaunchedEffect(AgentGuest.keyboardRequests) {
                 if (AgentGuest.keyboardRequests != keyboardRequestsSeen[0]) {
@@ -1525,7 +1527,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 }
             }
             androidx.compose.runtime.LaunchedEffect(picturePosition, integerScaling, SessionState.running, pipUi, cardboard.enabled) { applyGameAlignment() }
-            DroidDeckTheme {
+            DroidDeckTheme(height = overlayHeight) {
             if (pipUi) {
                 if (SessionState.suspended) androidx.compose.foundation.layout.Box(
                     Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center,
@@ -4740,7 +4742,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         val pad = com.droiddeck.launcher.input.JoyCon.normalize(event)
         if (pad !== event) return dispatchKeyEvent(pad, orderedImeKey)
-        val fromController = PadBridge.isControllerKeyEvent(event)
+        val fromController = menuPadKey || PadBridge.isControllerKeyEvent(event)
         if (fromController && (menuOwnsController || pcKeyboardOpen || achievementsOpen || inputSettingsOpen || gestureSettingsOpen || SessionState.suspended)) {
             padBridge?.setInputEnabled(false)
             padBridge?.onKeyEvent(event)
@@ -4974,7 +4976,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (phoneOffRequested && !phoneOff && gameOnMonitor()) peekPhoneScreen()
         if (event.actionMasked == MotionEvent.ACTION_DOWN &&
             (event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) || PenStream.penIndex(event) >= 0)) {
-            drawerControllerActive = false
+            if (!menuTakesPad() || event.y < overlayHeight) drawerControllerActive = false
             gestureTouchStreamGate.reset()
         }
         if (event.actionMasked == MotionEvent.ACTION_DOWN) recaptureOnClick(event)
@@ -6128,6 +6130,25 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         return SessionDisplay.halfFold(rootContentHeight(), hinge.top - top, hinge.bottom - top)
     }
 
+    private fun menuTakesPad() = drawerOpen && !drawerDocked && halfFold() != null
+
+    private var menuPadKey = false
+    private val padMenuKeys = com.droiddeck.launcher.ui.PadMenuKeys({ sessionOverlay }, { _, event ->
+        menuPadKey = true
+        try { dispatchKeyEvent(event) } finally { menuPadKey = false }
+    })
+
+    private fun placeOverlay() {
+        if (!::sessionOverlay.isInitialized) return
+        val fold = halfFold().takeIf { !pcKeyboardOpen }
+        overlayHeight = fold?.gameHeight ?: 0
+        val below = if (fold == null) 0 else rootContentHeight() - fold.gameHeight
+        val params = sessionOverlay.layoutParams as? android.view.ViewGroup.MarginLayoutParams ?: return
+        if (params.bottomMargin == below) return
+        params.bottomMargin = below
+        sessionOverlay.layoutParams = params
+    }
+
     private fun controlsBelowWanted(): Boolean {
         if (!controlsBelowPossible()) return false
         return halfFold() != null || SessionPrefs.controlsBelowWanted(this, SessionState.mode, rootContentWidth(), rootContentHeight(),
@@ -6138,6 +6159,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (!::sessionRoot.isInitialized) return
         val width = rootContentWidth()
         val height = rootContentHeight()
+        placeOverlay()
         val wanted = controlsBelowWanted()
         val halfFold = halfFold()
         val outputAspect = when {
@@ -6172,14 +6194,26 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         if (!wanted) return
         if (panel == null) {
-            panel = OnScreenControls(this, padBridge, dock).also { it.updateLayout(primaryInputLayout) }
-            val column = android.widget.LinearLayout(this).apply {
+            panel = OnScreenControls(this, padBridge, dock).also {
+                it.updateLayout(primaryInputLayout)
+                it.inputSurface.onInput = { element, x, y ->
+                    val menu = menuTakesPad()
+                    if (menu || x == 0f && y == 0f) padMenuKeys.input(element, x, y)
+                    menu
+                }
+            }
+            val column = object : android.widget.LinearLayout(this) {
+                override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                    if (event.actionMasked == MotionEvent.ACTION_DOWN && menuTakesPad()) padMenuKeys.keepFocus()
+                    return super.dispatchTouchEvent(event)
+                }
+            }.apply {
                 alpha = onScreenOpacityAlpha()
                 orientation = android.widget.LinearLayout.VERTICAL
                 addView(panel, android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
                 unfoldedKeys = com.droiddeck.launcher.ui.padKeysView(
                     this@SessionActivity, SessionState.mode == SessionService.MODE_STEAM,
-                    { releasePads(); drawerOpen = true }, ::tapSteamButton, ::tapQam,
+                    { releasePads(); drawerOpen = !drawerOpen }, ::tapSteamButton, ::tapQam,
                 ).also {
                     addView(it, android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
                         android.widget.LinearLayout.LayoutParams.WRAP_CONTENT))
