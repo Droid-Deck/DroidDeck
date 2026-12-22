@@ -748,7 +748,7 @@ class SessionService : Service() {
                 .onFailure { Log.w(TAG, "forced components", it) }
         }
         try {
-            SessionEvents.step("client-environment") { addClientEnvironment(guest, gen, steamHere, agentEnvironment, customEnvironment) }
+            SessionEvents.step("client-environment") { addClientEnvironment(guest, gen, steamHere, agentEnvironment, customEnvironment, runtimeDir) }
             if (SessionState.mode == MODE_DESKTOP && DeviceSupport.mali()) {
                 SessionFiles.guardMaliRedraw(this, root, guest)
             }
@@ -1326,7 +1326,7 @@ class SessionService : Service() {
     }
 
     private fun addClientEnvironment(guest: MutableList<String>, gen: Int, steamHere: Boolean,
-                                     agentEnvironment: List<String>, customEnvironment: List<String>) {
+                                     agentEnvironment: List<String>, customEnvironment: List<String>, runtimeDir: File) {
         guest.add("/usr/bin/env")
         guest.add("-i")
         guest.add("DROIDDECK_BWRAP_SOCKET=" + com.droiddeck.launcher.runtime.BwrapSpawner.socket(this))
@@ -1354,6 +1354,21 @@ class SessionService : Service() {
         guest.add("XDG_RUNTIME_DIR=" + LinuxRuntime.GUEST_RUNTIME_DIR)
         guest.add("XDG_SESSION_TYPE=wayland")
         guest.add("WAYLAND_DISPLAY=wayland-0")
+        val restoring = restoreFrom
+        val builtLayout = if (restoring != null) null
+            else com.droiddeck.launcher.input.GuestLayout.forSession(this, customEnvironment + agentEnvironment,
+                com.droiddeck.launcher.input.GuestLayout.guestSettings(LinuxRuntime.rootDir(this)).takeIf { SessionState.mode == MODE_DESKTOP })
+        val keyboardLayout = synchronized(stopLock) {
+            when {
+                gen != sessionGen || !SessionState.running -> null
+                restoring != null -> com.droiddeck.launcher.input.GuestLayout.restore(restoring.keyboardLayout, runtimeDir)
+                else -> com.droiddeck.launcher.input.GuestLayout.publish(builtLayout, runtimeDir)
+            }
+        }
+        keyboardLayout?.let {
+            guest.add("XKB_CONFIG_EXTRA_PATH=${LinuxRuntime.GUEST_RUNTIME_DIR}/xkb")
+            guest.add("XKB_DEFAULT_LAYOUT=" + com.droiddeck.launcher.input.GuestLayout.NAME)
+        }
         guest.add("DD_ANDROID_CLIPBOARD=" + File(filesDir, "session/android-clipboard").path)
         if (SessionState.mode == MODE_DESKTOP) {
             synchronized(stopLock) {
@@ -2000,6 +2015,7 @@ class SessionService : Service() {
         // the picture taken for this save, and only for it: a save that fails leaves none behind for the next
         val frame = SessionSnapshots.pendingFrame
         SessionSnapshots.pendingFrame = null
+        val keyboardLayout = com.droiddeck.launcher.input.GuestLayout.active?.save()
         // the processes end before the save is in place: the activity waits for it, then leaves as the card
         com.droiddeck.launcher.ui.FrozenHandoff.freezing(slot)
         snapshotSaving = true
@@ -2030,9 +2046,9 @@ class SessionService : Service() {
                 else -> {
                     snapshotSaved = true
                     runCatching {
-                        SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame)?.let { first ->
+                        SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame, keyboardLayout)?.let { first ->
                             if (first.final || gen != sessionGen || !SessionState.running) first
-                            else SessionSnapshots.retried(first, SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame))
+                            else SessionSnapshots.retried(first, SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame, keyboardLayout))
                         }
                     }.getOrElse { e ->
                         Log.w(TAG, "saving the session failed", e)
@@ -2991,6 +3007,7 @@ class SessionService : Service() {
         }
         SessionState.micAvailable = false
         SessionState.micEnabled = false
+        com.droiddeck.launcher.agent.AgentInput.clear()
         com.droiddeck.launcher.discord.DiscordPresence.stop()
         xrActivityVisible = false
         updateDownloadMonitoring()

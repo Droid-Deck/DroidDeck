@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 import runpy
+import shutil
 import tempfile
 import unittest
 from unittest import mock
@@ -119,6 +120,26 @@ class NoSteamLaunchTest(unittest.TestCase):
                 with mock.patch.dict(os.environ, {"DROIDDECK_ANTICHEAT": "auto"}):
                     args, exe = self.launch(tmp, ("files/bin-arm64",))
                 self.assertEqual(args, [str(exe), "-own"])
+
+    def test_a_failing_anticheat_scanner_still_keeps_the_game_itself(self):
+        for scanner in (None, "#!/usr/bin/python3\nnot python\n", "#!/usr/bin/python3\nraise ValueError\n"):
+            for marker in ("Engine/Binaries/Win64/EasyAntiCheat/Settings.json", None):
+                with self.subTest(scanner=scanner, marker=marker), tempfile.TemporaryDirectory() as tmp:
+                    scripts = Path(tmp) / "bin"
+                    scripts.mkdir()
+                    for name in ("steam-compatibility", "droiddeck-store-launch"):
+                        shutil.copy2(BIN / name, scripts / name)
+                    if scanner:
+                        (scripts / "droiddeck-anticheat-scan").write_text(scanner)
+                        (scripts / "droiddeck-anticheat-scan").chmod(0o755)
+                    if marker:
+                        file = Path(tmp) / "steamapps/common/Test Game" / marker
+                        file.parent.mkdir(parents=True)
+                        file.write_bytes(b"")
+                    with mock.patch.dict(RUN, {"BIN_DIR": str(scripts)}), \
+                            mock.patch.dict(os.environ, {"DROIDDECK_ANTICHEAT": "auto"}):
+                        args, exe = self.launch(tmp, ("files/bin-arm64",))
+                    self.assertEqual(args, [str(exe), "-own"] if marker else ["steam2ea://launchgame/1774580?platform=steam"])
 
     def test_anticheat_files_in_an_install_path_from_the_launch_options_count(self):
         with tempfile.TemporaryDirectory() as tmp:
