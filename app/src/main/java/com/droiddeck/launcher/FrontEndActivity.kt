@@ -3984,8 +3984,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     private fun startSession(intent: Intent, steamSession: Boolean = false, queueIfBlocked: Boolean = false): Boolean {
         if (busy || LinuxRuntimeInstaller.isBusy()) return false
-        if (SessionState.closing ||
-            (!SessionState.running && SessionState.phase in SESSION_ENDED && SessionState.closeEndedScreen != null)) {
+        val screenLeft = SessionState.phase in SESSION_ENDED && SessionState.closeEndedScreen != null
+        if (SessionState.closing || (!SessionState.running && (SessionState.phase == SessionPhase.STOPPING || screenLeft))) {
             awaitSessionEnd(intent, android.os.SystemClock.uptimeMillis() + SESSION_CLOSE_WAIT_MS)
             return true
         }

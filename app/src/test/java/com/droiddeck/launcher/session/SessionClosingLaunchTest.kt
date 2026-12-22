@@ -165,6 +165,20 @@ class SessionClosingLaunchTest {
         assertNull(shadowOf(activity).nextStartedActivity)
     }
 
+    @Test fun playWhileTheEndedSessionIsTornDownWaits() {
+        val activity = screen()
+        SessionState.running = false
+        SessionState.stopRequested = false
+        SessionState.phase = SessionPhase.STOPPING
+        assertTrue(play(activity, 42))
+        pass(5)
+        assertNull(shadowOf(activity).nextStartedActivity)
+        endSession()
+        pass(1)
+        assertEquals("steam://rungameid/42", started(activity)?.getStringExtra(SessionService.EXTRA_STEAM_URL))
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
     @Test fun playWaitsUntilTheEndedScreenIsGone() {
         val activity = screen()
         var closes = 0
