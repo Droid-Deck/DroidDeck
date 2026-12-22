@@ -3543,6 +3543,7 @@
     <string name="storage_other_apps">Ostatní aplikace pro Android</string>
     <string name="storage_safe_now">Lze uvolnit hned</string>
     <string name="storage_safe_hint">Nevyužitá prostředí, zbytky, staré logy</string>
+    <string name="storage_safe_hint_protected">Odhad nezahrnuje chráněné zbytkové prefixy; dialog čištění ukazuje, co lze uvolnit při zapnuté ochraně.</string>
     <string name="storage_clean_up">Čištění…</string>
     <string name="storage_session_running">Zastav relaci, ať můžeš uklidit nebo něco smazat. Velikosti zůstávají vidět.</string>
     <string name="storage_default_group">Umístění instalace</string>
@@ -3590,6 +3591,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Uklidit</string>
     <string name="storage_clean_up_lede">Nic tady se nedotkne nainstalovaných her ani probíhajících stahování.</string>
+    <string name="storage_keep_game_files">Ponechat místní soubory her</string>
+    <string name="storage_keep_game_files_detail">Přeskočí zbytkové herní prefixy a mezipaměti shaderů. Vypnutím je zahrnete do čištění.</string>
     <string name="storage_nothing_to_clean">Teď není co uklidit.</string>
     <string name="storage_selected">Vybráno: %1$s · %2$s → uvolní se %3$s</string>
     <string name="storage_cleaning">Čištění…</string>
@@ -5264,6 +5267,9 @@
     <string name="npu_reset_title">Resetovat škálování %1$s?</string>
     <string name="npu_reset_body">Škálování pro tuto hru bude vypnuto.</string>
     <string name="npu_recheck">Znovu zkontrolovat NPU</string>
+    <string name="library_non_steam_games">Hry mimo Steam</string>
+    <string name="library_non_steam_game">Hra mimo Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Tyto možnosti spravuje Steam pro vlastní zástupce. Změňte je ve Steamu.</string>
     <string name="apps_add_to_steam">Přidat do Steamu</string>
     <string name="apps_remove_from_steam">Odebrat ze Steamu</string>
     <string name="apps_steam_pairing_required">Spárujte bezdrátové ladění v Nastavení DroidDeck → Výkon → Paměť a poté restartujte Steam.</string>
