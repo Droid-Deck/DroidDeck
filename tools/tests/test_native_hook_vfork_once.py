@@ -14,6 +14,9 @@ def between(text, start, end):
     return text[begin:text.index(end, begin)]
 
 
+RESET = "__atomic_store_n(control, PTHREAD_ONCE_INIT, __ATOMIC_SEQ_CST);"
+
+
 def shim():
     signals = (HOOK / "signals.c").read_text()
     lookup = "static int (*get_real_sigaction(void))(int, const struct sigaction *, struct sigaction *) {"
@@ -32,6 +35,7 @@ SHIM_HEAD = r"""
 #include <errno.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -140,6 +144,93 @@ int main() {
 }
 """
 
+COPIES = COMMON + r"""
+#include <sched.h>
+#include <stdlib.h>
+
+static pthread_once_t once = PTHREAD_ONCE_INIT;
+static volatile int runs;
+static volatile sig_atomic_t calls;
+static char stack[65536] __attribute__((aligned(16)));
+
+static void on_child(int) { calls = calls + 1; }
+
+static void install() {
+  struct sigaction act;
+  memset(&act, 0, sizeof(act));
+  act.sa_handler = on_child;
+  sigaction(SIGCHLD, &act, NULL);
+  runs = runs + 1;
+}
+
+static int has_handler() {
+  struct sigaction own;
+  return sigaction(SIGCHLD, NULL, &own) == 0 && own.sa_handler == on_child;
+}
+
+static pid_t copied(int raw) { return raw ? (pid_t)syscall(SYS_clone, SIGCHLD, NULL, NULL, NULL, 0) : fork(); }
+
+static int result(pid_t pid) {
+  int status = 0;
+  while (waitpid(pid, &status, 0) < 0) {}
+  return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+static int in_a_copy(int raw, int once_first) {
+  pid_t pid = copied(raw);
+  if (pid == 0) {
+    int seen = runs;
+    if (once_first) pthread_once(&once, install);
+    int handler = has_handler();
+    pthread_once(&once, install);
+    int before = calls;
+    pid_t child = fork();
+    if (child == 0) _exit(0);
+    result(child);
+    _exit((runs - seen) * 100 + handler * 10 + (calls - before));
+  }
+  return result(pid);
+}
+
+static int shares_signals(void *) {
+  install();
+  return 0;
+}
+
+int main() {
+  static volatile int from_child[4], reset;
+  pid_t pid = vfork();
+  if (pid == 0) {
+    pthread_once(&once, install);
+    for (int i = 0; i < 4; i++) from_child[i] = in_a_copy(i & 1, i >> 1);
+    _exit(0);
+  }
+  result(pid);
+  printf("child\t%d %d %d %d\n", from_child[0], from_child[1], from_child[2], from_child[3]);
+  printf("untouched\t%d\n", has_handler());
+  printf("parent\t%d %d\n", in_a_copy(0, 1), in_a_copy(1, 1));
+  pid = vfork();
+  if (pid == 0) {
+    struct sigaction act;
+    memset(&act, 0, sizeof(act));
+    sigaction(SIGCHLD, &act, NULL);
+    pid_t copy = fork();
+    if (copy == 0) _exit(has_handler());
+    reset = result(copy);
+    _exit(0);
+  }
+  result(pid);
+  pid = clone(shares_signals, stack + sizeof(stack), CLONE_VM | CLONE_SIGHAND | SIGCHLD, NULL);
+  result(pid);
+  int before = calls, shared = has_handler();
+  pid = fork();
+  if (pid == 0) _exit(0);
+  result(pid);
+  printf("reset\t%d\nsignals\t%d %d\n", reset, shared, calls - before);
+  return 0;
+}
+"""
+
 LEAVING = COMMON + r"""
 #include <mutex>
 #include <stdexcept>
@@ -243,8 +334,9 @@ static void install() {
   __atomic_sub_fetch(&busy, 1, __ATOMIC_SEQ_CST);
 }
 
-static void *starter(void *) {
+static void *starter(void *delay) {
   pthread_barrier_wait(&gate);
+  usleep((unsigned)(size_t)delay);
   pid_t pid = vfork();
   if (pid == 0) {
     pthread_once(once, install);
@@ -273,7 +365,7 @@ int main(int, char **argv) {
     pthread_t threads[6];
     pthread_barrier_init(&gate, NULL, 6);
     for (int t = 0; t < 6; t++)
-      pthread_create(&threads[t], NULL, t < 2 ? starter : caller, (void *)(size_t)(t * (i % 100)));
+      pthread_create(&threads[t], NULL, t < 2 ? starter : caller, (void *)(size_t)(t * (i % 100) * (t == 1 ? 8 : 1)));
     for (int t = 0; t < 6; t++) pthread_join(threads[t], NULL);
     pthread_once(once, install);
     wrong += parent_runs != 1;
@@ -298,7 +390,12 @@ class NativeHookVforkOnceTest(unittest.TestCase):
         cls.dir = Path(cls.tmp.name)
         (cls.dir / "shim.c").write_text(shim())
         cls.hook = cls.dir / "shim.so"
-        subprocess.run([cls.cc, *cls.flags, "-o", str(cls.hook), str(cls.dir / "shim.c"), "-ldl"], check=True)
+        cls.slow_hook = cls.dir / "slow.so"
+        slow = shim().replace(RESET, "{ " + RESET + " usleep(400); }")
+        assert slow != shim()
+        (cls.dir / "slow.c").write_text(slow)
+        for out, source in ((cls.hook, "shim.c"), (cls.slow_hook, "slow.c")):
+            subprocess.run([cls.cc, *cls.flags, "-o", str(out), str(cls.dir / source), "-ldl"], check=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -311,9 +408,9 @@ class NativeHookVforkOnceTest(unittest.TestCase):
                         "-ldl"], check=True)
         return out
 
-    def run_probe(self, program, *args, preload=(), parents=True):
+    def run_probe(self, program, *args, preload=(), parents=True, hook=None):
         env = {k: v for k, v in os.environ.items() if k != "DD_PARENTS"}
-        env["LD_PRELOAD"] = ":".join(map(str, (self.hook, *preload)))
+        env["LD_PRELOAD"] = ":".join(map(str, (hook or self.hook, *preload)))
         if parents:
             env["DD_PARENTS"] = "/none"
         out = subprocess.run([str(program), *map(str, args)], env=env, capture_output=True, text=True, timeout=120)
@@ -327,6 +424,13 @@ class NativeHookVforkOnceTest(unittest.TestCase):
                 self.assertEqual({"shared": "1", "inherited": "0", "runs": "2", "default": "1", "handled": "1", "kept": "1",
                                   "copy": "1", "raw": "1"}, self.run_probe(program, parents=parents))
 
+    def test_a_copy_of_the_child_keeps_its_handler_and_a_copy_of_the_parent_sets_it_up(self):
+        program = self.build("copies", COPIES)
+        for parents in (True, False):
+            with self.subTest(parents=parents):
+                self.assertEqual({"child": "11 11 11 11", "untouched": "0", "parent": "111 111", "reset": "0", "signals": "1 1"},
+                                 self.run_probe(program, parents=parents))
+
     def test_setup_left_by_an_exception_or_a_cancelled_thread_can_be_tried_again(self):
         self.assertEqual({"caught": "2", "tries": "3", "cancelled": "1", "after": "1"},
                          self.run_probe(self.build("leaving", LEAVING)))
@@ -338,8 +442,11 @@ class NativeHookVforkOnceTest(unittest.TestCase):
                          self.run_probe(self.build("early", EARLY), late, preload=(early,)))
 
     def test_threads_never_run_setup_together_or_return_before_the_parent_has_it(self):
-        self.assertEqual({"overlaps": "0", "early": "0", "wrong": "0", "borrowed": "1"},
-                         self.run_probe(self.build("threads", THREADS), 2000))
+        program = self.build("threads", THREADS)
+        for hook in (self.hook, self.slow_hook):
+            with self.subTest(hook=hook.name):
+                self.assertEqual({"overlaps": "0", "early": "0", "wrong": "0", "borrowed": "1"},
+                                 self.run_probe(program, 2000, hook=hook))
 
 
 if __name__ == "__main__":
