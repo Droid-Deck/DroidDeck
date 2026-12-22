@@ -67,7 +67,7 @@ class InputSysfsComponent(
         if (shownSwitchPro != switchPro && 0 in shown) hide(0)
         shownSwitchPro = switchPro
         val wanted = (0 until NODE_LIMIT).filter { node ->
-            File(nodes, "event$node").exists() && if (node >= FIRST_VIRTUAL) virtualUevent(nodes, node).isFile
+            File(nodes, "event$node").exists() && if (node >= FIRST_VIRTUAL) File(nodes, ".uinput-event$node.uevent").isFile
             else !ringWithdrawn(deckPad, padType)
         }.toSet()
         for (node in shown - wanted) hide(node)
@@ -75,7 +75,7 @@ class InputSysfsComponent(
     }
 
     private fun show(node: Int) {
-        val pad = (if (node >= FIRST_VIRTUAL) readVirtualPad(nodes, node)
+        val pad = (if (node >= FIRST_VIRTUAL) runCatching { File(nodes, ".uinput-event$node.uevent").readText() }.getOrNull()?.let(::virtualPad)
         else ringPad(node, steamVirtual, shownSwitchPro)) ?: return
         try {
             val input = File(devices, "input$node")
@@ -144,9 +144,8 @@ class InputSysfsComponent(
         const val GUEST_CLASS = "/sys/class/input"
         private const val MAJOR = 13
         private const val MINOR_BASE = 64
-        internal const val FIRST_VIRTUAL = 16
-        internal const val NODE_LIMIT = 64
-        private const val STEAM_PAD_NAME = "Microsoft X-Box 360 pad "
+        private const val FIRST_VIRTUAL = 16
+        private const val NODE_LIMIT = 64
         private val NODE_FILE = Regex("(\\.uinput-)?event\\d+(\\.uevent)?")
         private val CAPABILITIES = listOf("ev", "key", "rel", "abs", "msc", "sw", "led", "snd", "ff")
 
@@ -170,19 +169,10 @@ class InputSysfsComponent(
         internal fun ringPad(node: Int, steamVirtual: Boolean, switchPro: Boolean = false) = if (switchPro && node == 0) {
             Pad(3, 0x057e, 0x2009, 0x110, "Nintendo Switch Pro Controller", "usb-fakeinput/input0", "000000000000")
         } else if (steamVirtual) {
-            Pad(3, 0x28de, 0x11ff, 0x110, "$STEAM_PAD_NAME$node", "usb-fakeinput/input$node", "0000000000%02d".format(node))
+            Pad(3, 0x28de, 0x11ff, 0x110, "Microsoft X-Box 360 pad $node", "usb-fakeinput/input$node", "0000000000%02d".format(node))
         } else {
             Pad(3, 0x045e, 0x028e, 0x110, "Xbox 360 Controller ($node)", "usb-fakeinput/input$node", "0000000000%02d".format(node))
         }
-
-        private fun virtualUevent(nodes: File, node: Int) = File(nodes, ".uinput-event$node.uevent")
-
-        private fun readVirtualPad(nodes: File, node: Int) =
-            runCatching { virtualUevent(nodes, node).readText() }.getOrNull()?.let(::virtualPad)
-
-        internal fun steamPadPlayer(nodes: File, node: Int): Int? = readVirtualPad(nodes, node)
-            ?.takeIf { it.vendor == 0x28de && it.product == 0x11ff && it.name.startsWith(STEAM_PAD_NAME) }
-            ?.name?.removePrefix(STEAM_PAD_NAME)?.toIntOrNull()
 
         internal fun virtualPad(uevent: String): Pad? {
             val values = uevent.lines().mapNotNull { line ->

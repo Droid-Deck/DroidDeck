@@ -44,9 +44,6 @@ class RumbleComponent : SessionPart() {
     }
 
     internal var controllerMotors: (Int) -> Motors? = ::lookupController
-    internal var steamPadPlayer: (Int) -> Int? = { node ->
-        SessionState.fakeInputDir?.let { InputSysfsComponent.steamPadPlayer(it, node) }
-    }
     internal var deviceConnected: (Int) -> Boolean = { InputDevice.getDevice(it) != null }
     internal var motorLooper: Looper? = null
     internal var processStart: (Int) -> String? = ::readProcessStart
@@ -204,9 +201,8 @@ class RumbleComponent : SessionPart() {
 
     private fun target(slot: Int): Motors? {
         JoyCon.vrRumbleDevice(slot)?.let { hand -> return if (hand == PadBridge.NO_CONTROLLER) null else motors(hand) }
-        val player = playerFor(slot)
-        val left = PadBridge.joyConForSlot(player, JoyCon.LEFT)
-        val right = PadBridge.joyConForSlot(player, JoyCon.RIGHT)
+        val left = PadBridge.joyConForSlot(slot, JoyCon.LEFT)
+        val right = PadBridge.joyConForSlot(slot, JoyCon.RIGHT)
         if (left != PadBridge.NO_CONTROLLER && right != PadBridge.NO_CONTROLLER) {
             val key = (left.toLong() shl 32) or (right.toLong() and 0xFFFFFFFFL)
             joyConPairs[key]?.let { return it }
@@ -214,14 +210,10 @@ class RumbleComponent : SessionPart() {
             val r = motors(right)
             if (l != null && r != null) return JoyConPairMotors(l, r) { part, owner -> partOwnedByOther(part, owner) }.also { joyConPairs[key] = it }
         }
-        val id = PadBridge.controllerForSlot(player)
+        val id = PadBridge.controllerForSlot(slot)
         if (id != PadBridge.NO_CONTROLLER && deviceConnected(id)) motors(id)?.let { return it }
         return activeMotors(id) ?: phone
     }
-
-    private fun playerFor(slot: Int): Int =
-        if (slot in InputSysfsComponent.FIRST_VIRTUAL until InputSysfsComponent.NODE_LIMIT) steamPadPlayer(slot) ?: slot
-        else slot
 
     private fun activeMotors(except: Int): Motors? {
         val active = PadBridge.activeControllerId()

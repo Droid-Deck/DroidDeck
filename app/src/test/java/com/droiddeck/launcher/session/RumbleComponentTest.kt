@@ -566,26 +566,21 @@ class RumbleComponentTest {
         assertFalse(shadowOf(vibrator).isVibrating)
     }
 
-    @Test fun aSteamVirtualPadRumblesThePlayerItStandsFor() {
-        val first = FakeMotors()
-        val second = FakeMotors()
-        rumble.controllerMotors = { id -> if (id == PAD_ID) first else if (id == SECOND_PAD_ID) second else null }
-        rumble.steamPadPlayer = { node -> node - InputSysfsComponent.FIRST_VIRTUAL }
+    @Test fun aReseatedSteamVirtualPadRumblesTheControllerInUse() {
+        val idle = FakeMotors()
+        val inUse = FakeMotors()
+        rumble.controllerMotors = { id -> if (id == PAD_ID) idle else if (id == SECOND_PAD_ID) inUse else null }
         activeController(PAD_ID)
         activeController(SECOND_PAD_ID, slot = 1)
-        activeController(PAD_ID)
-        effect(strong = 100, weak = 0, slot = 17)
-        assertEquals(listOf(Triple(100, 0, 5000L)), second.played)
-        assertTrue("player 2's rumble reached the last active pad", first.played.isEmpty())
-        effect(strong = 200, weak = 0, slot = 16)
-        assertEquals(listOf(Triple(200, 0, 5000L)), first.played)
+        effect(strong = 100, weak = 0, slot = 16)
+        assertEquals(listOf(Triple(100, 0, 5000L)), inUse.played)
+        assertTrue("rumble went to the controller nobody is holding", idle.played.isEmpty())
         assertFalse(shadowOf(vibrator).isVibrating)
     }
 
     @Test fun aSteamVirtualPadForAPlayerWithoutMotorsStillUsesTheActiveController() {
         val external = FakeMotors()
         rumble.controllerMotors = { id -> if (id == SECOND_PAD_ID) external else null }
-        rumble.steamPadPlayer = { node -> node - InputSysfsComponent.FIRST_VIRTUAL }
         activeController(PAD_ID)
         activeController(SECOND_PAD_ID, slot = 1)
         effect(strong = 100, weak = 0, slot = 16)
