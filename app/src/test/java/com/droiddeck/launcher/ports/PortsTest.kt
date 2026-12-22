@@ -30,6 +30,25 @@ import java.util.zip.ZipFile
 
 @RunWith(RobolectricTestRunner::class)
 class PortsTest {
+    @Test fun zandatsuUsesTheSteamFolderOnlyForPcCapableReleases() {
+        fun parse(tag: String, repo: String = "dfdx047/Zandatsu") = PortCatalog.fromRecompa(JSONObject("""
+            {"ports":[{"id":"zandatsu","original_platform":"xbox360","assets":[{"id":"disc"}],
+              "forks":[{"repo":"$repo","release":{"tag":"$tag","asset":{"name":"game.apk","url":"https://example.org/game.apk","abis":["arm64-v8a"]}}}]}]}
+        """), listOf("arm64-v8a"))
+
+        assertTrue(parse("v1.4.1").isEmpty())
+        assertTrue(parse("v1.5", "other/fork").isEmpty())
+        val port = parse("v1.5").single()
+        assertEquals(setOf("235460"), port.steamAppIds)
+        assertEquals("pc", port.origin)
+        val need = port.needs.single()
+        assertEquals(Store.STEAM, PortCatalog.storeOnly(port, need))
+        assertEquals(PortCatalog.Delivery.IN_APP_PICKER, need.delivery)
+        assertNull(need.fileName)
+        assertFalse(need.zipOk)
+        assertEquals("steam", parse("v1.10").single().needs.single().id)
+    }
+
     @get:Rule val tmp = TemporaryFolder()
 
     private val recompa = """
