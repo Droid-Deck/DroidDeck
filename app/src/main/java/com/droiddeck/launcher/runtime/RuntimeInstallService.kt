@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import com.droiddeck.launcher.FrontEndActivity
 import com.droiddeck.launcher.R
 
@@ -18,7 +19,27 @@ class RuntimeInstallService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private val lock = Any()
+    private var works = 0
+    private var latestStart = 0
+    private var holding = false
+    @Volatile private var inForeground = false
+    private var wake: PowerManager.WakeLock? = null
+    private var awakeAt = 0L
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        synchronized(lock) { releaseWake() }
+        super.onDestroy()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        synchronized(lock) { latestStart = startId }
         if (intent?.action == ACTION_PACKAGE) return holdPackage(startId)
         val removal = intent?.action == ACTION_REMOVE
         val release = intent?.let(::releaseFrom)
@@ -27,22 +48,67 @@ class RuntimeInstallService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        run(foreground, release)
+        return START_NOT_STICKY
+    }
+
+    /** Foreground status stays until the last work ends: Android refuses to give it back once the app is in the background. */
+    private fun begin() = synchronized(lock) {
+        works++
+        awakeAt = 0L
+        keepAwake()
+    }
+
+    private fun end() = synchronized(lock) {
+        works--
+        if (works > 0) return@synchronized
+        releaseWake()
+        inForeground = false
+        @Suppress("DEPRECATION")
+        stopForeground(true)
+        stopSelf(latestStart)
+    }
+
+    private fun keepAwake() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (awakeAt != 0L && now - awakeAt < WAKE_LIMIT_MS / 2) return
+        awakeAt = now
+        val held = wake ?: getSystemService(PowerManager::class.java)?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DroidDeck:setup")
+            ?.apply { setReferenceCounted(false) }?.also { wake = it }
+        held?.acquire(WAKE_LIMIT_MS)
+    }
+
+    private fun releaseWake() {
+        wake?.let { if (it.isHeld) it.release() }
+        wake = null
+    }
+
+    private fun run(foreground: Boolean, release: LinuxRuntimeInstaller.Release?) {
+        begin()
         Thread({
             val manager = getSystemService(NotificationManager::class.java)
             var shown = ""
             val progress = LinuxRuntimeInstaller.ProgressListener { stage, percent ->
-                if (foreground && "$stage:$percent" != shown) {
+                synchronized(lock) { if (works > 0) keepAwake() }
+                if (foreground && packageHolds.get() == 0 && "$stage:$percent" != shown) {
                     shown = "$stage:$percent"
                     manager?.notify(NOTIFICATION_ID, notification(stage, percent))
                 }
             }
-            if (removal) LinuxRuntimeInstaller.attach(progress)
-            else LinuxRuntimeInstaller.install(applicationContext, release!!, progress)
-            @Suppress("DEPRECATION")
-            stopForeground(true)
-            stopSelf(startId)
+            try {
+                if (release == null) LinuxRuntimeInstaller.attach(progress)
+                else LinuxRuntimeInstaller.install(applicationContext, release, progress)
+            } finally {
+                end()
+            }
         }, "runtime-install").start()
-        return START_NOT_STICKY
+    }
+
+    /** Adds to the work of a service that is already in the foreground, which needs no new start. */
+    private fun join(release: LinuxRuntimeInstaller.Release?): Boolean = synchronized(lock) {
+        if (works == 0 || !inForeground) return@synchronized false
+        if (release == null) hold() else run(true, release)
+        true
     }
 
     private fun holdPackage(startId: Int): Int {
@@ -50,10 +116,26 @@ class RuntimeInstallService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        synchronized(lock) { hold() }
+        return START_NOT_STICKY
+    }
+
+    private fun hold() {
+        if (holding) return
+        holding = true
+        begin()
         Thread({
             val manager = getSystemService(NotificationManager::class.java)
             var shown = ""
-            while (packageHolds.get() > 0) {
+            while (true) {
+                synchronized(lock) {
+                    if (packageHolds.get() == 0) {
+                        holding = false
+                        end()
+                        return@Thread
+                    }
+                    keepAwake()
+                }
                 val now = "$packageStage:$packagePercent"
                 if (now != shown) {
                     shown = now
@@ -61,16 +143,13 @@ class RuntimeInstallService : Service() {
                 }
                 Thread.sleep(500)
             }
-            @Suppress("DEPRECATION")
-            stopForeground(true)
-            stopSelf(startId)
         }, "package-install").start()
-        return START_NOT_STICKY
     }
 
     /** Android 12+ refuses a foreground start while the app is in the background; the work then goes on without the notification. */
     private fun enterForeground(notification: Notification): Boolean = try {
         startForeground(NOTIFICATION_ID, notification)
+        inForeground = true
         true
     } catch (e: IllegalStateException) {
         android.util.Log.w("RuntimeInstallService", "running without a foreground service: $e")
@@ -106,6 +185,8 @@ class RuntimeInstallService : Service() {
         private const val NOTIFICATION_ID = 2
         private const val ACTION_REMOVE = "com.droiddeck.launcher.REMOVE_RUNTIME"
         private const val ACTION_PACKAGE = "com.droiddeck.launcher.INSTALL_PACKAGE"
+        private const val WAKE_LIMIT_MS = 10 * 60_000L
+        @Volatile private var instance: RuntimeInstallService? = null
         private val packageHolds = java.util.concurrent.atomic.AtomicInteger()
         @Volatile private var packageTitle = ""
         @Volatile private var packageStage = ""
@@ -116,6 +197,7 @@ class RuntimeInstallService : Service() {
         private const val EXTRA_SIZE = "size"
 
         fun start(context: Context, release: LinuxRuntimeInstaller.Release) {
+            if (instance?.join(release) == true) return
             val intent = Intent(context, RuntimeInstallService::class.java)
                 .putExtra(EXTRA_VERSION, release.version)
                 .putExtra(EXTRA_URL, release.url)
@@ -135,7 +217,7 @@ class RuntimeInstallService : Service() {
             packagePercent = -1
             packageHolds.incrementAndGet()
             val intent = Intent(context, RuntimeInstallService::class.java).setAction(ACTION_PACKAGE)
-            runCatching { if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent) }
+            if (instance?.join(null) != true) runCatching { if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent) }
                 .onFailure { android.util.Log.w("RuntimeInstallService", "package install runs without a foreground service: $it") }
             val released = java.util.concurrent.atomic.AtomicBoolean()
             return { if (released.compareAndSet(false, true)) packageHolds.decrementAndGet() }

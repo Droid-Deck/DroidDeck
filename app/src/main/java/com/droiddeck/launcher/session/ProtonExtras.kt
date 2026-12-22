@@ -143,7 +143,8 @@ object ProtonExtras {
 
     internal fun missing(context: Context, tool: Tool, antiCheat: () -> Boolean): String? = when {
         declined(context, tool.id) || installedAll(context, tool).isNotEmpty() -> null
-        tool.id == OWN || tool.id == ANTICHEAT && (queued(context, tool) || antiCheat()) -> cachedLatest(context, tool)
+        tool.id == OWN || tool.id == ANTICHEAT && (queued(context, tool) || antiCheat()) ->
+            cachedLatest(context, tool) ?: remembered(readJson(assetsFile(context)), tool)?.tag
         else -> null
     }
 
@@ -199,6 +200,7 @@ object ProtonExtras {
             }
             runCatching { file.writeText(cache.toString()) }
         }
+        for ((tool, array) in fetched) if (array != null) newestAsset(context, tool) { array }
         return true
     }
 
@@ -430,16 +432,18 @@ object ProtonExtras {
     private fun fetchArchive(context: Context, tool: Tool, asset: Asset, archive: File, onProgress: (String, Int) -> Unit,
                              cancelled: java.util.function.BooleanSupplier? = null): String? {
         val downloading = context.getString(R.string.pextra_downloading, tool.name, asset.tag)
-        onProgress(downloading, 0)
+        var percent = if (asset.size > 0) (Downloader.completedBytes(archive, asset.sha256) * 100 / asset.size).toInt().coerceIn(0, 100) else 0
+        onProgress(downloading, percent)
         var downloaded = false
         for (attempt in 0 until 5) {
             downloaded = Downloader.downloadFile(asset.url, archive, true, asset.sha256, cancelled) { fraction ->
-                onProgress(downloading, if (fraction < 0) -1 else (fraction * 100f).toInt().coerceIn(0, 100))
+                if (fraction >= 0) percent = (fraction * 100f).toInt().coerceIn(0, 100)
+                onProgress(downloading, if (fraction < 0) -1 else percent)
             }
             if (downloaded) break
             if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
             if (attempt < 4) {
-                onProgress(context.getString(R.string.pextra_retrying, attempt + 2, 5), -1)
+                onProgress(context.getString(R.string.pextra_retrying, attempt + 2, 5), percent)
                 try { Thread.sleep(3_000) } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     return context.getString(R.string.pextra_interrupted)
@@ -448,6 +452,32 @@ object ProtonExtras {
         }
         if (!downloaded) return context.getString(R.string.pextra_download_failed)
         return null
+    }
+
+    /** Whether an interrupted download of [tool] is waiting to be resumed. */
+    fun partlyDownloaded(context: Context, tool: Tool): Boolean =
+        File(context.filesDir, "proton-downloads").list().orEmpty().any { it.startsWith("${tool.id}-") && it.endsWith(".resume.properties") }
+
+    private fun assetsFile(context: Context) = File(context.filesDir, "proton-assets.json")
+
+    /** The newest build, or the last one GitHub named when it does not answer, as when its hourly request limit is used up. */
+    internal fun newestAsset(context: Context, tool: Tool, fetch: () -> JSONArray? = { releases(tool) }): Asset? {
+        val array = fetch() ?: return remembered(readJson(assetsFile(context)), tool)
+        val asset = pickAsset(tool, array) ?: return null
+        synchronized(this) {
+            runCatching { assetsFile(context).writeText(remember(readJson(assetsFile(context)), tool, asset).toString()) }
+        }
+        return asset
+    }
+
+    private fun remember(cache: JSONObject, tool: Tool, asset: Asset): JSONObject = cache.put(tool.id, JSONObject()
+        .put("tag", asset.tag).put("name", asset.name).put("url", asset.url).put("sha512", asset.sha512)
+        .put("size", asset.size).put("sha256", asset.sha256).put("release", asset.releaseName))
+
+    private fun remembered(cache: JSONObject, tool: Tool): Asset? = cache.optJSONObject(tool.id)?.let { a ->
+        fun text(key: String) = a.optString(key).ifEmpty { null }
+        Asset(text("tag") ?: return null, text("name") ?: return null, text("url") ?: return null, text("sha512"),
+            a.optLong("size"), text("sha256"), a.optString("release"))
     }
 
     /** Downloads the newest build of [tool] ahead of the runtime it installs into; [install] verifies and unpacks it later. */
@@ -463,7 +493,7 @@ object ProtonExtras {
     }
 
     private fun prefetchNow(context: Context, tool: Tool, onProgress: (String, Int) -> Unit): String? {
-        val asset = releases(tool)?.let { pickAsset(tool, it) } ?: return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
+        val asset = newestAsset(context, tool) ?: return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
         val archive = File(downloads, "${tool.id}-${asset.name}")
         if (asset.size > 0 && archive.length() > asset.size) archive.delete()
@@ -482,7 +512,7 @@ object ProtonExtras {
         cleanRemoved(toolsDir(context), cancelled)
         if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
 
-        val asset = releases(tool, cancelled)?.let { pickAsset(tool, it) }
+        val asset = newestAsset(context, tool) { releases(tool, cancelled) }
         if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
         if (asset == null) return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
         if (installedAlready(context, tool, asset.tag)) {

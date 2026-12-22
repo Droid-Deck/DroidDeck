@@ -367,6 +367,7 @@ object PortsState {
         enqueue(app, port, JobKind.APK, app.getString(R.string.ports_job_apk, port.name), apk.size) {
             object : DownloadQueue.DownloadJob {
                 private val stop = AtomicBoolean(false)
+                private val discard = AtomicBoolean(false)
 
                 override fun run(handle: DownloadQueue.JobHandle): String? {
                     // A retried row keeps the last attempt's flags: this attempt may be paused until it submits.
@@ -380,11 +381,15 @@ object PortsState {
                             ?.forEach { it.deleteRecursively() }
                         File(root, "apk-%08x-%d".format(port.id.hashCode(), System.nanoTime())).apply { mkdirs(); stagingDirs += name }
                     }
+                    // With a known checksum the partial file outlives this attempt, so the next one continues it.
+                    val kept = apk.sha256?.takeIf { it.isNotEmpty() }?.let { sha -> File(File(app.cacheDir, "port-downloads/%08x".format(port.id.hashCode())), sha) }
+                    var downloaded = false
                     try {
-                        val download = File(dir, apk.fileName.replace('/', '_'))
+                        kept?.parentFile?.apply { mkdirs(); listFiles()?.filterNot { it.name.startsWith(kept.name) }?.forEach { it.delete() } }
+                        val download = kept?.let { File(it.path + "-" + apk.fileName.replace('/', '_')) } ?: File(dir, apk.fileName.replace('/', '_'))
                         var session = -1
                         val error = runCatching {
-                            val ok = Downloader.downloadFile(apk.url, download, false, apk.sha256, { stop.get() || handle.isCancelled }) { f ->
+                            val ok = Downloader.downloadFile(apk.url, download, kept != null, apk.sha256, { stop.get() || handle.isCancelled }) { f ->
                                 if (f >= 0) {
                                     if (apk.size > 0) handle.progress((f * apk.size).toLong(), apk.size)
                                     else handle.stageProgress((f * 1000).toLong(), 1000)
@@ -392,6 +397,7 @@ object PortsState {
                             }
                             if (stop.get() || handle.isCancelled) { finish(port.id, null, app); return null }
                             if (!ok) return@runCatching app.getString(R.string.ports_download_failed)
+                            downloaded = true
                             handle.stage(DownloadStage.INSTALL)
                             val file = if (download.name.endsWith(".zip", ignoreCase = true))
                                 PortApk.unzipApk(download, apk.zipEntry, File(dir, "port.apk"), apk.entryPath, apk.entrySha256) else download
@@ -424,11 +430,15 @@ object PortsState {
                         return download.path
                     } finally {
                         dir.deleteRecursively()
+                        if (downloaded || discard.get()) kept?.parentFile?.deleteRecursively()
                         synchronized(stagingDirs) { stagingDirs -= dir.name }
                     }
                 }
 
-                override fun cancel(deleteFiles: Boolean) { stop.set(true) }
+                override fun cancel(deleteFiles: Boolean) {
+                    if (deleteFiles) discard.set(true)
+                    stop.set(true)
+                }
             }
         }
     }

@@ -79,10 +79,12 @@ object CompanionCatalog {
     fun install(context: Context, entry: Entry, progress: (Float) -> Unit = {}): CompanionStore.Installed {
         val dir = File(context.cacheDir, "companion-downloads").apply { mkdirs() }
         val file = File(dir, "${entry.sha256}.ddcompanion")
+        var downloaded = false
         try {
-            check(Downloader.downloadFile(entry.url, file, false, entry.sha256, null) { progress(it) }) {
+            check(Downloader.downloadFile(entry.url, file, true, entry.sha256, null) { progress(it) }) {
                 Downloader.lastFailure() ?: "Could not download ${entry.name}"
             }
+            downloaded = true
             check(file.length() == entry.size) { "${entry.name} is not the size the catalog lists" }
             return file.inputStream().use { input ->
                 CompanionStore.import(context, input, expect = { manifest ->
@@ -90,7 +92,7 @@ object CompanionCatalog {
                 }, catalogSha = entry.sha256)
             }
         } finally {
-            file.delete()
+            if (downloaded) file.delete()
         }
     }
 

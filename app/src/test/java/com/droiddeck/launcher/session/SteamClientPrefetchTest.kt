@@ -2,9 +2,25 @@ package com.droiddeck.launcher.session
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], manifest = Config.NONE, application = android.app.Application::class)
 class SteamClientPrefetchTest {
+    @get:Rule val folder = TemporaryFolder()
+
+    @Test fun theGuestCanLookUpHostsBeforeTheFirstSession() {
+        val root = folder.newFolder("root").apply { resolve("etc").mkdirs() }
+        SteamClientPrefetch.connect(RuntimeEnvironment.getApplication(), root)
+        assertEquals(com.droiddeck.launcher.runtime.LinuxNetworkLinkComponent.GUEST_RESOLVER, root.resolve("etc/resolv.conf").readText())
+    }
+
     @Test fun readsPercentAndTotalFromTheInstallersStepLine() {
         val line = "== STEP 14:21:07 downloading Steam: bins_linuxarm64.zip (2/5), 120 of 480 MB"
         assertEquals(25 to 480, SteamClientPrefetch.parse(line))

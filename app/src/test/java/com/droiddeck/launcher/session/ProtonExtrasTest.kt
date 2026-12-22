@@ -805,4 +805,19 @@ class ProtonExtrasTest {
         ProtonExtras.cleanRemoved(tools)
         assertFalse(File(tools, ProtonExtras.REMOVED).exists())
     }
+
+    @Test
+    fun theLastKnownBuildIsUsedWhileGitHubRefusesToAnswer() {
+        val context = RuntimeEnvironment.getApplication()
+        val digest = "sha256:" + "a".repeat(64)
+        val releases = JSONArray().put(release("DroidDeck-Proton-11-8", asset("DroidDeck-Proton-11-8-aarch64.tar.gz", digest)))
+        val own = tool("droiddeck")
+
+        assertNull(ProtonExtras.newestAsset(context, own) { null })
+        val fresh = ProtonExtras.newestAsset(context, own) { releases }!!
+        assertEquals("a".repeat(64), fresh.sha256)
+        assertEquals(fresh, ProtonExtras.newestAsset(context, own) { null })
+        assertEquals("a finished download still installs while GitHub refuses", fresh.tag, ProtonExtras.missing(context, own) { false })
+        assertNull(ProtonExtras.newestAsset(context, tool("ge")) { null })
+    }
 }

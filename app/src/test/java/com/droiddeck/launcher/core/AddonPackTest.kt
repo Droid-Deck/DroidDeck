@@ -100,6 +100,14 @@ class AddonPackTest {
         assertFalse(copy.exists())
     }
 
+    @Test fun aPartialDownloadOutlivesAMissingBundle() {
+        val partial = File(context.cacheDir, "partial.tar.zst").apply { writeText("half") }
+        val pack = AddonPack("sample", "a".repeat(64), 1L, listOf("tool"), bundle = { throw java.io.FileNotFoundException() })
+
+        assertFalse(pack.bundled(context, partial))
+        assertEquals("half", partial.readText())
+    }
+
     private fun tarZst(vararg files: Pair<String, String>): File =
         File(context.cacheDir, "sample-${System.nanoTime()}.tar.zst").apply {
             TarArchiveOutputStream(ZstdOutputStream(outputStream())).use { tar ->

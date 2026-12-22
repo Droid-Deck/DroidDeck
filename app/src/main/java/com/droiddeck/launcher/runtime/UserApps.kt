@@ -358,16 +358,19 @@ object UserApps {
 
     private fun withDownload(context: Context, release: Release, onProgress: (String, Int) -> Unit, use: (File) -> String?): String? {
         val download = File(File(context.cacheDir, "user-apps").apply { mkdirs() }, release.asset)
+        // With a known checksum an interrupted download continues from its partial file next time.
+        var keep = release.sha256 != null
         try {
             val label = context.getString(R.string.user_apps_downloading, release.asset)
-            val ok = Downloader.downloadFile(release.url, download, false, release.sha256) { f -> onProgress(label, if (f < 0) -1 else Math.round(f * 100f)) }
+            val ok = Downloader.downloadFile(release.url, download, keep, release.sha256) { f -> onProgress(label, if (f < 0) -1 else Math.round(f * 100f)) }
             if (!ok) return context.getString(R.string.user_apps_download_failed)
+            keep = false
             if (release.sha512 != null && !Hashes.sha512(download).equals(release.sha512, ignoreCase = true)) {
                 return context.getString(R.string.selfinst_checksum_mismatch)
             }
             return use(download)
         } finally {
-            download.delete()
+            if (!keep) download.delete()
         }
     }
 

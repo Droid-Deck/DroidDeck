@@ -109,7 +109,7 @@ internal class AddonPack(
         val problems = mutableListOf<String>()
         val downloaded = bundled(context, archive) || urls.any { url ->
             Downloader.downloadFile(url, archive, true, sha256) { p -> mutableState.value = State.Downloading(p.coerceIn(0f, 1f)) }
-                .also { if (!it) { archive.delete(); Downloader.lastFailure()?.let(problems::add) } }
+                .also { if (!it) Downloader.lastFailure()?.let(problems::add) }
         }
         if (!downloaded) {
             failure = problems.joinToString("; ").ifEmpty { "download failed" }
@@ -136,8 +136,10 @@ internal class AddonPack(
     }
 
     internal fun bundled(context: Context, archive: File): Boolean {
+        // Without a bundled pack the archive may be a partial download, which stays.
+        val packed = runCatching { bundle(context) }.getOrNull() ?: return false
         val copied = runCatching {
-            bundle(context).use { input -> archive.outputStream().use { input.copyTo(it) } }
+            packed.use { input -> archive.outputStream().use { input.copyTo(it) } }
         }.isSuccess
         if (copied && Hashes.sha256(archive).equals(sha256, ignoreCase = true)) return true
         if (copied) Log.w(TAG, "$name: the bundled pack does not match the pinned digest")
