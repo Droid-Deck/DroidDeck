@@ -513,7 +513,8 @@ class DroidDeckHudView(context: Context) : View(context) {
         val dx = x - area.left
         val dy = y - area.top
         drawContent(Canvas(background).apply { translate(dx, dy) }, withGraph = false)
-        return HudGraphSurface.Look(background, RectF(rect).apply { offset(dx / fit, dy / fit) }, fit, graphStyle())
+        val frametimes = FloatArray(FrameStats.GRAPH_FRAMES).also { frames?.graph(it) }
+        return HudGraphSurface.Look(background, RectF(rect).apply { offset(dx / fit, dy / fit) }, fit, graphStyle(), frametimes)
     }
 
     private fun graphStyle() = HudGraphLine.Style(blend(colGraph), sp(1.6f), if (dPanel != null) sp(GRAPH_GLOW_SP) else 0f)

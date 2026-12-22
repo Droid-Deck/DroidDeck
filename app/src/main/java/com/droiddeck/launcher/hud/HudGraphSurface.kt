@@ -14,6 +14,7 @@ import android.graphics.RectF
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.view.Surface
 import android.view.SurfaceControl
 import android.view.SurfaceHolder
@@ -64,7 +65,9 @@ internal class HudGraphLine {
  */
 @SuppressLint("ViewConstructor")
 internal class HudGraphSurface(context: Context) : SurfaceView(context), SurfaceHolder.Callback2 {
-    class Look(val background: Bitmap, val graph: RectF, val scale: Float, val style: HudGraphLine.Style)
+    class Look(
+        val background: Bitmap, val graph: RectF, val scale: Float, val style: HudGraphLine.Style, val frametimes: FloatArray,
+    )
 
     private val lock = Any()
     private var look: Look? = null
@@ -82,6 +85,7 @@ internal class HudGraphSurface(context: Context) : SurfaceView(context), Surface
 
     private var area: Rect? = null
     private var steadySinceMs = 0L
+    private var generation = 0
 
     /** Whether the graph is shown here, so that the window need not redraw for it. */
     var live = false
@@ -119,7 +123,10 @@ internal class HudGraphSurface(context: Context) : SurfaceView(context), Surface
     }
 
     fun setLook(next: Look) {
-        synchronized(lock) { look = next }
+        synchronized(lock) {
+            look = next
+            next.frametimes.copyInto(frametimes)
+        }
         if (live) redraw()
     }
 
@@ -145,7 +152,10 @@ internal class HudGraphSurface(context: Context) : SurfaceView(context), Surface
         thread = null
     }
 
-    override fun surfaceCreated(holder: SurfaceHolder) = synchronized(lock) { ready = true; buffers = null }
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        generation++
+        synchronized(lock) { ready = true; buffers = null }
+    }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         val turned = displayTurn()
@@ -154,6 +164,7 @@ internal class HudGraphSurface(context: Context) : SurfaceView(context), Surface
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         live = false
+        generation++
         synchronized(lock) { ready = false }
     }
 
@@ -162,11 +173,19 @@ internal class HudGraphSurface(context: Context) : SurfaceView(context), Surface
     override fun surfaceRedrawNeededAsync(holder: SurfaceHolder, drawingFinished: Runnable) {
         val queue = handler
         if (queue == null) { drawingFinished.run(); return }
+        val drawnFor = generation
         queue.post {
             val shown = drawFrame()
             drawingFinished.run()
-            if (shown) post { if (visibility == View.VISIBLE) live = true }
+            post { if (generation == drawnFor) onDrawn(shown) }
         }
+    }
+
+    private fun onDrawn(shown: Boolean) {
+        if (visibility != View.VISIBLE) return
+        if (shown) { live = true; return }
+        hide()
+        steadySinceMs = SystemClock.uptimeMillis() + RETRY_MS
     }
 
     private fun drawFrame(): Boolean = synchronized(lock) {
@@ -218,6 +237,7 @@ internal class HudGraphSurface(context: Context) : SurfaceView(context), Surface
 
     internal companion object {
         private const val STEADY_MS = 300L
+        private const val RETRY_MS = 2000L
 
         /** Turns [canvas] clockwise, so that what is drawn at [width] x [height] fills the turned buffer. */
         fun turnCanvas(canvas: Canvas, degrees: Int, width: Int, height: Int) {

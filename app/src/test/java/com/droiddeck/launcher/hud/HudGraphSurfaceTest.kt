@@ -6,8 +6,11 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
+import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.widget.FrameLayout
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -17,8 +20,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], qualifiers = "xhdpi")
@@ -102,6 +108,69 @@ class HudGraphSurfaceTest {
         assertEquals(View.VISIBLE, surface.visibility)
         surface.place(null, 1800L, hud::graphLook)
         assertEquals(View.GONE, surface.visibility)
+    }
+
+    @Test fun theFirstPictureHasTheFramesSoFar() {
+        val hud = hud("hudSize" to "pill")
+        val stats = FrameStats()
+        for (i in 1..200) stats.add(20_000_000L, i * 20_000_000L)
+        hud.setFrameStats(stats)
+        val expected = FloatArray(FrameStats.GRAPH_FRAMES).also { stats.graph(it) }
+        assertTrue(expected.any { it > 0f })
+        assertArrayEquals(expected, hud.graphLook()!!.frametimes, 0f)
+    }
+
+    private fun shownSurface(): HudGraphSurface {
+        val hud = hud("hudSize" to "pill")
+        val surface = HudGraphSurface(activity)
+        root.addView(surface, FrameLayout.LayoutParams(0, 0))
+        val area = hud.graphArea()!!
+        surface.place(area, 1000L, hud::graphLook)
+        surface.place(area, 1300L, hud::graphLook)
+        assertEquals(View.VISIBLE, surface.visibility)
+        return surface
+    }
+
+    private fun failDraw(surface: HudGraphSurface, between: () -> Unit) {
+        surface.surfaceDestroyed(surface.holder)
+        val drawn = CountDownLatch(1)
+        surface.surfaceRedrawNeededAsync(surface.holder) { drawn.countDown() }
+        assertTrue(drawn.await(5, TimeUnit.SECONDS))
+        between()
+        repeat(20) { Thread.sleep(10); shadowOf(Looper.getMainLooper()).idle() }
+        assertFalse(surface.live)
+    }
+
+    @Test fun aFailedPictureLeavesTheGraphToTheWindowAndIsTriedAgain() {
+        val surface = shownSurface()
+        val area = Rect(0, 0, surface.layoutParams.width, surface.layoutParams.height).apply { offset(surface.x.toInt(), surface.y.toInt()) }
+        failDraw(surface) {}
+        assertEquals(View.GONE, surface.visibility)
+        val now = SystemClock.uptimeMillis()
+        surface.place(area, now, { null })
+        assertEquals(View.GONE, surface.visibility)
+        var asked = false
+        surface.place(area, now + 5000L, { asked = true; null })
+        assertTrue(asked)
+    }
+
+    @Test fun aPictureOfAnEarlierSurfaceDoesNotCount() {
+        val surface = shownSurface()
+        failDraw(surface) { surface.surfaceDestroyed(surface.holder) }
+        assertEquals(View.VISIBLE, surface.visibility)
+    }
+
+    @Test fun aControlUnderTheGraphIsFound() {
+        val host = DroidDeckHudHost(activity)
+        host.attach(root, 0)
+        lay()
+        assertFalse(host.controlUnder(Rect(100, 100, 400, 150), 0L))
+        host.passesTouchAt = { x, y -> x in 380f..460f && y in 120f..200f }
+        assertTrue(host.controlUnder(Rect(100, 100, 400, 150), 0L))
+        assertFalse(host.controlUnder(Rect(500, 100, 800, 150), 10L))
+        host.passesTouchAt = { _, _ -> true }
+        assertFalse(host.controlUnder(Rect(500, 100, 800, 150), 20L))
+        assertTrue(host.controlUnder(Rect(500, 100, 800, 150), 600L))
     }
 
     @Test fun aTurnedPictureComesBackAsItWasDrawn() {

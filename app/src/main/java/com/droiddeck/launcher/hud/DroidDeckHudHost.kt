@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.hud
 
 import android.content.Context
+import android.graphics.Rect
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
@@ -28,6 +29,9 @@ class DroidDeckHudHost(context: Context) {
     private val readings = MangoReadings(File(this.context.filesDir, "session"), LinuxRuntime.rootDir(this.context))
     private var view: DroidDeckHudView? = null
     private var graph: HudGraphSurface? = null
+    private var controlArea: Rect? = null
+    private var controlCheckedMs = 0L
+    private var controlFound = false
     private var parent: ViewGroup? = null
     private var running = false
     private var hidden = false
@@ -122,7 +126,8 @@ class DroidDeckHudHost(context: Context) {
             val added = feed.poll(System.nanoTime())
             reconcileGameActivity()
             view?.let { hud ->
-                graph?.place(hud.graphArea(), SystemClock.uptimeMillis(), hud::graphLook)
+                val nowMs = SystemClock.uptimeMillis()
+                graph?.place(hud.graphArea()?.takeUnless { controlUnder(it, nowMs) }, nowMs, hud::graphLook)
                 if (added && hud.visibility == View.VISIBLE) hud.onFrames()
             }
             Choreographer.getInstance().postFrameCallback(this)
@@ -230,6 +235,21 @@ class DroidDeckHudHost(context: Context) {
         feed.close()
         view?.visibility = View.GONE
         graph?.hide()
+    }
+
+    /** Whether an on-screen control lies under [area]: it shows through the HUD's panel, but not through the graph's surface. */
+    internal fun controlUnder(area: Rect, nowMs: Long): Boolean {
+        val takes = passesTouchAt ?: return false
+        if (area == controlArea && nowMs - controlCheckedMs < CONTROL_CHECK_MS) return controlFound
+        controlArea = Rect(area)
+        controlCheckedMs = nowMs
+        val at = IntArray(2)
+        parent?.getLocationOnScreen(at)
+        controlFound = (0..CONTROL_ROWS).any { row ->
+            val y = at[1] + area.top + area.height() * row / CONTROL_ROWS.toFloat()
+            (0..CONTROL_COLUMNS).any { column -> takes(at[0] + area.left + area.width() * column / CONTROL_COLUMNS.toFloat(), y) }
+        }
+        return controlFound
     }
 
     fun setHidden(hide: Boolean) {
@@ -638,6 +658,9 @@ class DroidDeckHudHost(context: Context) {
     companion object {
         private const val GAME_ACTIVITY_STABLE_NS = 350_000_000L
         private const val DOCK_OVERHANG = 0.4f
+        private const val CONTROL_CHECK_MS = 500L
+        private const val CONTROL_ROWS = 4
+        private const val CONTROL_COLUMNS = 16
         private const val PREVIEW_FROM = 0.55f
         private const val STRIP_PULL_ACROSS_DP = 360f
         private const val STRIP_PULL_OFF_DP = 100f
