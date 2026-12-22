@@ -1433,7 +1433,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private fun beginUserAppLaunch() = UserAppLaunch(beginUiLaunch()).also { userAppLaunch = it }
 
     private fun launchUserApp(app: com.droiddeck.launcher.runtime.UserApps.App, waiting: UserAppLaunch = beginUserAppLaunch()) {
-        com.droiddeck.launcher.store.UserAppsState.launch(this, app) {
+        val waits = com.droiddeck.launcher.store.UserAppsState.launch(this, app) {
             if (userAppLaunch !== waiting) return@launch
             userAppLaunch = null
             if (!launchCoordinator.isCurrent(waiting.ticket) || isFinishing || isDestroyed) return@launch
@@ -1443,7 +1443,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 .putExtra(SessionService.EXTRA_PROGRAM, app.program)
                 .putExtra(SessionService.EXTRA_PROGRAM_ARGS, app.args.toTypedArray()))
         }
-        if (com.droiddeck.launcher.store.UserAppsState.migrationAsk == null) userAppLaunch = null
+        if (!waits) userAppLaunch = null
     }
 
     private fun handleUserAppLink(key: String) {

@@ -36,6 +36,8 @@ object UserAppsState {
         private set
     // the activity whose launch [migrationAsk] continues
     private var askOwner: Any? = null
+    // the launch that waits for [working] to end
+    private var waitingLaunch: (() -> Unit)? = null
     private var listing = 0
     // the check whose result is still wanted
     private var check: Any? = null
@@ -74,14 +76,23 @@ object UserAppsState {
 
     /**
      * Runs [launch] at once, or after asking a single time whether to migrate an import from before images
-     * were kept. Not while the app's own files are being changed.
+     * were kept. Not while the app's own files are being changed: a launch that waits for that is replaced by this one.
+     * True when [launch] is still to come.
      */
-    fun launch(context: Context, target: UserApps.App, launch: () -> Unit) {
-        if (workingKey == target.key) return
+    fun launch(context: Context, target: UserApps.App, launch: () -> Unit): Boolean {
+        if (workingKey == target.key) {
+            if (waitingLaunch == null) return false
+            waitingLaunch = launch
+            return true
+        }
         // a migration unpacks the app again, which a running session may still be loading files from
-        if (!target.migratable || target.migrateAsked || SessionState.running || !migrationAsked.add(target.key)) return launch()
+        if (!target.migratable || target.migrateAsked || SessionState.running || !migrationAsked.add(target.key)) {
+            launch()
+            return false
+        }
         askOwner = context
         migrationAsk = target to launch
+        return true
     }
 
     /** [owner] is going away with the launch the question would continue: it is asked again at the next launch. */
@@ -148,6 +159,7 @@ object UserAppsState {
         if (working != null) return
         val app = context.applicationContext
         working = label; workingKey = key; stage = null; percent = -1; lastError = null
+        waitingLaunch = then
         Thread({
             val problem = try {
                 work(app) { s, p -> main.post { stage = s; percent = p } }
@@ -158,7 +170,7 @@ object UserAppsState {
                 working = null; workingKey = null; stage = null; percent = -1
                 lastError = problem?.let { "$label: $it" }
                 if (problem == null) Toast.makeText(app, app.getString(done, label), Toast.LENGTH_SHORT).show()
-                then?.invoke()
+                waitingLaunch.also { waitingLaunch = null }?.invoke()
                 refresh(app)
                 StoreState.refresh(app)
             }
