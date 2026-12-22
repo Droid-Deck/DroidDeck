@@ -2558,7 +2558,10 @@ def start_process(launch, launch_env, digest, after=None, diagnostic_app_id=None
         ubisoft_composition_off(launch[0], launch_env)
     launch, launch_env = system_graphics_launch(launch, launch_env)
     if len(launch) > 1 and launch[1] == "waitforexitandrun":
-        record_replay_env(launch_env)
+        cache_env, compiled = compiled_cache_env(launch_env)
+        record_replay_env(cache_env, own_only=cache_env is not launch_env)
+        if compiled:
+            launch_env = cache_env
     if after or diagnostic_app_id is not None or output is not None:
         process = subprocess.Popen(launch, env=launch_env, stderr=output)
         if diagnostic_app_id is not None:
@@ -2586,7 +2589,46 @@ def start_process(launch, launch_env, digest, after=None, diagnostic_app_id=None
     return os.execvpe(launch[0], launch, launch_env)
 
 
+COMPILED_CACHE = "mesa_shader_cache_sf"
+COMPILED_STAMP = "droiddeck-shaders-prepared"
+CACHE_CHOICES = ("MESA_SHADER_CACHE_DIR", "MESA_GLSL_CACHE_DIR", "MESA_DISK_CACHE_SINGLE_FILE")
+CACHE_DISABLES = ("MESA_SHADER_CACHE_DISABLE", "MESA_GLSL_CACHE_DISABLE")
+
+
+STEAM_CACHE_SETTINGS = {
+    "MESA_DISK_CACHE_READ_ONLY_FOZ_DBS": "steam_cache",
+    "MESA_DISK_CACHE_SINGLE_FILE": "1",
+    "MESA_GLSL_CACHE_MAX_SIZE": "5G",
+    "MESA_SHADER_CACHE_MAX_SIZE": "5G",
+}
+
+
+def compiled_cache_env(env):
+    if any(env.get(key) for key in CACHE_CHOICES) or env.get("DROIDDECK_POWERVR_RUNTIME"):
+        return env, False
+    if any(env.get(key, "").strip().lower() in ("1", "true", "yes", "y") for key in CACHE_DISABLES):
+        return env, False
+    shader = env.get("STEAM_COMPAT_SHADER_PATH", "")
+    key = os.path.basename(shader)
+    if not shader.startswith("/") or not re.fullmatch(r"[1-9][0-9]*", key):
+        return env, False
+    folders = [shader]
+    client = env.get("STEAM_COMPAT_CLIENT_INSTALL_PATH", "")
+    if client.startswith("/"):
+        folders.append(os.path.join(client, "steamapps/shadercache", key))
+    folders = [folder for folder in folders if os.path.isdir(folder)]
+    compiled = [folder for folder in folders if os.path.isfile(os.path.join(folder, COMPILED_STAMP))
+                and os.path.isdir(os.path.join(folder, COMPILED_CACHE))]
+    if not folders:
+        return env, False
+    folder = (compiled or folders)[0]
+    chosen = {key: value for key, value in env.items() if value or key not in CACHE_CHOICES}
+    return {**STEAM_CACHE_SETTINGS, **chosen, "MESA_SHADER_CACHE_DIR": folder, "MESA_GLSL_CACHE_DIR": folder}, bool(compiled)
+
+
 REPLAY_ENV_FILE = "droiddeck-replay.env"
+REPLAY_ENV_OWN_FILE = "droiddeck-replay-own.env"
+REPLAY_ENV_OWN_ONLY = "DROIDDECK_REPLAY_OWN_ONLY=1\n"
 REPLAY_ENV_KEYS = ("VK_ICD_FILENAMES", "VK_DRIVER_FILES")
 REPLAY_ENV_PREFIXES = ("TU_", "FD_", "IR3_", "MESA_")
 
@@ -2596,11 +2638,14 @@ def replay_env(env):
             if (key in REPLAY_ENV_KEYS or key.startswith(REPLAY_ENV_PREFIXES)) and "\n" not in value}
 
 
-def record_replay_env(env):
+def record_replay_env(env, own_only=False):
     if env.get("DROIDDECK_POWERVR_RUNTIME"):
         return
     folders = [env.get(key, "") for key in ("MESA_SHADER_CACHE_DIR", "STEAM_COMPAT_SHADER_PATH")]
     text = "".join("%s=%s\n" % item for item in sorted(replay_env(env).items()))
+    if own_only:
+        text += REPLAY_ENV_OWN_ONLY
+    name, other = (REPLAY_ENV_OWN_FILE, REPLAY_ENV_FILE) if own_only else (REPLAY_ENV_FILE, REPLAY_ENV_OWN_FILE)
     seen = set()
     for folder in folders:
         if not folder.startswith("/") or not os.path.isdir(folder):
@@ -2609,7 +2654,7 @@ def record_replay_env(env):
         if real in seen:
             continue
         seen.add(real)
-        path = os.path.join(folder, REPLAY_ENV_FILE)
+        path = os.path.join(folder, name)
         staged = path + ".tmp"
         try:
             if os.path.islink(path) or os.path.islink(staged):
@@ -2617,6 +2662,9 @@ def record_replay_env(env):
             with open(staged, "w", encoding="utf-8") as out:
                 out.write(text)
             os.replace(staged, path)
+            replaced = os.path.join(folder, other)
+            if os.path.isfile(replaced) and not os.path.islink(replaced):
+                os.remove(replaced)
         except OSError as error:
             print("droiddeck-game-env: shader replay settings not saved (%s)" % error, file=sys.stderr)
 
