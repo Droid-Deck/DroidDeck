@@ -65,6 +65,13 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetDdFgTuning(JNIEnv
     vkp_framegen_set_ddfg_tuning((int)model, (int)perfPreset);
 }
 
+JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetLsfgModel(JNIEnv *env, jclass clazz,
+                                                                     jint model) {
+    (void)env; (void)clazz;
+    vkp_framegen_set_lsfg_model((int)model);
+}
+
 JNIEXPORT jint JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeFrameGenProblem(JNIEnv *env, jclass clazz) {
     (void)env; (void)clazz;

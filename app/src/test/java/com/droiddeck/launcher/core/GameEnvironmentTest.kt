@@ -115,6 +115,12 @@ class GameEnvironmentTest {
         assertEquals("fps", GameEnvironmentOptions.toggle("", "fps"))
     }
 
+    @Test fun turnipExperimentalFeaturesAreOfferedButNotDefault() {
+        assertEquals(listOf("descriptor_heap"), GameEnvironmentOptions.find("TU_EXPERIMENTAL")?.choices)
+        assertFalse("TU_EXPERIMENTAL" in GameEnvironment.defaults(""))
+        assertFalse("TU_EXPERIMENTAL" in GameEnvironment.effective(GameEnvironment.Config(), "", "43"))
+    }
+
     @Test fun switchingPresetDropsOldPresetOnlyVariables() {
         val config = GameEnvironment.Config()
         assertEquals("none", GameEnvironment.effective(config, "EXTREME", "")["FEX_SMCCHECKS"])

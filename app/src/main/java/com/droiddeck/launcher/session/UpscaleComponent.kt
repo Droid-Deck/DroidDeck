@@ -624,18 +624,23 @@ object UpscaleComponent {
      */
     fun gameOutputGuess(context: Context, config: GameEnvironment.Config?, scope: String): Pair<Int, Int> {
         val noSteam = config?.let { GameEnvironment.gameNoSteam(it, scope) } == true
-        val output = if (SessionState.running) SessionState.outputSize else launchOutput(context, noSteam)
+        return gameOutputGuess(config, scope, if (SessionState.running) SessionState.output else launchOutput(context, noSteam))
+    }
+
+    internal fun gameOutputGuess(config: GameEnvironment.Config?, scope: String, output: SessionDisplay.Output): Pair<Int, Int> {
+        val noSteam = config?.let { GameEnvironment.gameNoSteam(it, scope) } == true
         val resolution = config?.let { runCatching { GameEnvironment.gameResolution(it, scope) }.getOrNull() }
-        return if (noSteam && resolution != null) com.droiddeck.launcher.core.GameResolution.resolve(resolution, output) else output
+        return if (noSteam && resolution != null) com.droiddeck.launcher.core.GameResolution.resolve(resolution, output.unscaled)
+            else output.size
     }
 
     /** The output a new session gets from the display settings (SessionActivity.outputSize, landscape). */
-    private fun launchOutput(context: Context, noSteam: Boolean): Pair<Int, Int> = runCatching {
+    private fun launchOutput(context: Context, noSteam: Boolean): SessionDisplay.Output = runCatching {
         val panel = SessionDisplay.panelSize(context)
         val mode = SessionPrefs.displayMode(context, if (noSteam) SessionService.MODE_RUN else SessionService.MODE_STEAM,
             if (noSteam) NoSteamLaunch.PROTON_RUN else null)
-        SessionDisplay.resolveChoice(panel, SessionPrefs.resolutionChoice(context, mode, panel, nativeSteamDefault = !noSteam))
-    }.getOrElse { SessionDisplay.screenSize(SessionDisplay.panelSize(context)) }
+        SessionDisplay.resolveOutput(panel, SessionPrefs.resolutionChoice(context, mode, panel, nativeSteamDefault = !noSteam))
+    }.getOrElse { SessionDisplay.Output(SessionDisplay.screenSize(SessionDisplay.panelSize(context))) }
 
     /** What the layer reports, if it wrote in the last few seconds and since the last launch scan. */
     fun status(context: Context, nowMs: Long = System.currentTimeMillis()): GameUpscaler.Status? =

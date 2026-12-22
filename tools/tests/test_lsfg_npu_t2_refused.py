@@ -62,6 +62,9 @@ class Tier2RefusedTest(unittest.TestCase):
         self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
         return dict(line.split(': ', 1) for line in ran.stdout.splitlines())
 
+    def test_only_a_successfully_applied_game_owns_retries_in_either_tier(self):
+        self.counts('game-switch')
+
     def test_a_refused_size_costs_three_engine_calls_a_frame_and_builds_and_says_nothing(self):
         self.assertEqual(REFUSED, self.counts('refused')['refused check'])
 
