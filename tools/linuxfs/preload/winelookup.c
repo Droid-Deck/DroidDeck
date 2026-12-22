@@ -154,6 +154,14 @@ static int still(const struct dir *d) {
   return x.stx_ino == d->st.st_ino && makedev(x.stx_dev_major, x.stx_dev_minor) == d->st.st_dev;
 }
 
+/* The next file a program opens gets the lowest free number, so a number up here is not soon its own. */
+static int out_of_the_way(int fd) {
+  int high = fd < 0 ? -1 : fcntl(fd, F_DUPFD_CLOEXEC, 512);
+  if (high < 0) return fd;
+  close(fd);
+  return high;
+}
+
 static int still_notify(void) {
   char name[32], target[32];
   ssize_t n;
@@ -255,7 +263,7 @@ static struct dir *add(const char *path, size_t len, struct dir *parent, long lo
     reset();
     return NULL;
   }
-  if (notify == -1 && (notify = inotify_init1(IN_NONBLOCK | IN_CLOEXEC)) < 0) {
+  if (notify == -1 && (notify = out_of_the_way(inotify_init1(IN_NONBLOCK | IN_CLOEXEC))) < 0) {
     __atomic_store_n(&off, 1, __ATOMIC_RELAXED);
     return NULL;
   }
@@ -352,7 +360,7 @@ static int folder(struct dir *d) {
     nopen--;
   }
   if (nopen >= MAX_OPEN) return -1;
-  fd = next_openat(AT_FDCWD, d->path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  fd = out_of_the_way(next_openat(AT_FDCWD, d->path, O_RDONLY | O_DIRECTORY | O_CLOEXEC));
   if (fd < 0) return -1;
   if (fstat(fd, &st) != 0 || st.st_dev != d->st.st_dev || st.st_ino != d->st.st_ino) {
     close(fd);

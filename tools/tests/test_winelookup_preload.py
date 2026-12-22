@@ -161,7 +161,7 @@ int main(void) {
       if (fd >= 0) close(fd);
     } else if (line[0] == 'x') {
       int closed = 0;
-      for (int fd = 3; fd < 200; fd++) {
+      for (int fd = 3; fd < 700; fd++) {
         char name[64], target[4096];
         snprintf(name, sizeof(name), "/proc/self/fd/%d", fd);
         ssize_t n = readlink(name, target, sizeof(target) - 1);
@@ -175,7 +175,7 @@ int main(void) {
       printf("%d\n", closed);
     } else if (line[0] == 'n') {
       int fd = -1;
-      for (int i = 3; i < 200; i++) {
+      for (int i = 3; i < 700; i++) {
         char name[64], target[64];
         snprintf(name, sizeof(name), "/proc/self/fd/%d", i);
         ssize_t n = readlink(name, target, sizeof(target) - 1);
@@ -186,7 +186,7 @@ int main(void) {
     } else if (line[0] == 'v') {
       char name[64], text[256];
       int watches = 0;
-      for (int i = 3; i < 200; i++) {
+      for (int i = 3; i < 700; i++) {
         snprintf(name, sizeof(name), "/proc/self/fdinfo/%d", i);
         FILE *info = fopen(name, "r");
         while (info && fgets(text, sizeof(text), info)) watches += strncmp(text, "inotify wd", 10) == 0;
@@ -356,7 +356,7 @@ class WineLookupTest(unittest.TestCase):
         self.warm()
         (self.game / "own").write_text("")
         fd = self.tell("n", str(self.game / "own"))[0]
-        self.assertNotEqual(fd, "-1")
+        self.assertGreaterEqual(int(fd), 512, "a number the program is not given next")
         self.assertEqual(self.ask(f"{self.drive}/hl2/Pak.vpk")[0], "file")
         self.assertEqual(self.ask(f"{self.drive}/hl2/other")[0], "missing")
         self.assertEqual(os.readlink(f"/proc/{self.process.pid}/fd/{fd}"), str(self.game / "own"))
