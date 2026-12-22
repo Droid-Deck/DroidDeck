@@ -1043,7 +1043,7 @@ jobs:
 
   catalog:
     needs: announce
-    if: ${{ always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.announce.result != 'skipped' }}
+    if: ${{ always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.announce.result != 'skipped' && needs.announce.result != 'cancelled' }}
     uses: ./.github/workflows/update-catalog.yml
     secrets: inherit
 
