@@ -931,7 +931,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private val soundtrackRemovals = HashMap<String, SoundtrackRemoval>()
     private var soundtrackOp = 0
     private var soundtrackAddScan = -1
-    private val soundtrackWork = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "soundtrack-work").apply { isDaemon = true } }
+    private val soundtrackWork = java.util.concurrent.ThreadPoolExecutor(
+        // One at a time, in order. No core thread: an idle one stays behind each recreated activity until the executor is collected.
+        0, 1, 10, java.util.concurrent.TimeUnit.SECONDS, java.util.concurrent.LinkedBlockingQueue(),
+    ) { r -> Thread(r, "soundtrack-work").apply { isDaemon = true } }
     @Volatile private var lastComponentRestore = 0L
     @Volatile private var componentRestoreRetry = false
     private val componentRestoreLock = Any()

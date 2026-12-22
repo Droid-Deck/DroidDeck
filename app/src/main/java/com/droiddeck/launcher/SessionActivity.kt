@@ -887,6 +887,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var bottomRecoveries = 0
     private var gameOnBottom by mutableStateOf(SessionState.gameOnBottom)
     private var bottomSwapAvailable by mutableStateOf(false)
+    private var selectedDisplayLabel: String? = null
     private var pausedFrame by mutableStateOf<com.droiddeck.launcher.ui.PausedFrame?>(null)
     private var pausedFrameWanted = false
     private var pauseAnimated by mutableStateOf(false)
@@ -1063,7 +1064,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             logInputDevice("connected", deviceId)
             if (!penSeen && InputDevice.getDevice(deviceId)?.let { PenStream.isPenDevice(it.sources) } == true) notePenSeen()
             joyConVr?.refresh()
-            padBridge?.syncConnectedControllers()
+            if (InputDevice.getDevice(deviceId)?.let(PadBridge::isFromController) != false) padBridge?.controllerAdded()
             refreshControls()
             updatePointerCapture()
             requestRelativeMouse()
@@ -1165,17 +1166,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             SessionState.fpsLimit = SessionPrefs.savedFpsLimit(this, fpsLimitKey())
         }
         fpsLimit = SessionState.fpsLimit
-        com.droiddeck.launcher.power.PowerManager.setTargetListener { fps ->
-            runOnUiThread {
-                val value = if (fps > 0) fps else SessionPrefs.savedFpsLimit(this, fpsLimitKey())
-                if (SessionState.fpsLimit != value) {
-                    SessionState.fpsLimit = value
-                    fpsLimit = value
-                    applyOutputPacing()
-                    gamescopeFrameLimit.restart()
-                }
-            }
-        }
+        com.droiddeck.launcher.power.PowerManager.setTargetListener(fpsTargetListener)
         phoneOffRequested = SessionPrefs.monitorPhoneOff(this)
         applyOutputPacing()
         if (!SessionState.running) {
@@ -1257,7 +1248,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             bridge.setExcluded(vr::owns)
             joyConVr = vr
         }
-        SteamControllerBle.listener = { uiHandler.post { updatePadMotion(); refreshControls() } }
+        SteamControllerBle.listener = steamControllerListener
         steamController = SteamControllerBle(this, inputRouter).also { it.start() }
         padMotion = com.droiddeck.launcher.input.PadMotion(this) {
             @Suppress("DEPRECATION")
@@ -5495,6 +5486,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val oldIds = secondScreenDisplays.map { it.id }.toSet()
         val oldSelectedDisplay = selectedSecondScreenDisplay
         secondScreenDisplays = candidates
+        selectedSecondScreenDisplay = SecondScreenDisplays.replugged(oldSelectedDisplay, selectedDisplayLabel, candidates, gameOnBottom)
+        if (selectedSecondScreenDisplay != oldSelectedDisplay) SessionState.secondScreenDisplay = selectedSecondScreenDisplay
         reconcileDock(primaryId)
         val newIds = candidates.map { it.id }.toSet()
         if (secondScreenMode != SecondScreenMode.NONE && oldIds.isNotEmpty() && selectedSecondScreenDisplay !in newIds) {
@@ -5506,10 +5499,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         selectedSecondScreenDisplay = SecondScreenDisplays.selection(selectedSecondScreenDisplay, candidates.map { it.id }, gameOnBottom) {
             SessionState.secondScreenDisplay = it
         }
+        candidates.firstOrNull { it.id == selectedSecondScreenDisplay }?.let { selectedDisplayLabel = it.label }
         if (selectedSecondScreenDisplay != oldSelectedDisplay) {
             updateBottomGame()
         }
-        bottomSwapAvailable = bottomGame != null || bottomGameDisplay() != null
+        bottomSwapAvailable = bottomGame != null || swapDisplay() != null
         if (secondScreenMode != SecondScreenMode.NONE && candidates.isEmpty()) {
             closeSecondScreen(reset = true)
             SessionState.secondScreenAutoOpened = false
@@ -7850,7 +7844,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         padConnected = controllerConnected()
         padBridge?.setStickDeadZone(stickDeadZone())
         refreshSecondScreenDisplays()
-        if (SessionState.guestPid > 1) padBridge?.syncConnectedControllers()
+        if (padBridge?.resumeDiscovery() == false && SessionState.guestPid > 1) padBridge?.syncConnectedControllers()
         joyConVr?.refresh()
         onScreenControls?.reload()
         controllerSettings = ControllerPrefs.read(this)
@@ -8035,6 +8029,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             achievementsOpen = false
         }
         (getSystemService(INPUT_SERVICE) as? InputManager)?.unregisterInputDeviceListener(deviceListener)
+        padBridge?.pauseDiscovery()
         releaseDrawerDirection()
         onScreenControls?.releaseAll()
         bottomInputControls?.releaseAll()
@@ -8321,17 +8316,29 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (surfaceView.holder.surface?.isValid == true) surfaceCreated(surfaceView.holder)
     }
 
-    private fun bottomGameDisplay(): Display? {
+    private fun bottomGameDisplay(displayId: Int = selectedSecondScreenDisplay): Display? {
         if (!::displayManager.isInitialized || SessionPrefs.dualScreenSessionMode(this) == com.droiddeck.launcher.input.DualScreen.MODE_OFF) return null
         return com.droiddeck.launcher.input.DualScreen.selectedSessionDisplay(
-            this, displayManager, shownOnDisplayId, selectedSecondScreenDisplay,
+            this, displayManager, shownOnDisplayId, displayId,
         )
     }
 
+    /** The screen the game can move to: the selected one, or another attached one when that is gone. */
+    private fun swapDisplay(): Display? = bottomGameDisplay()
+        ?: if (secondScreenDisplays.any { it.id == selectedSecondScreenDisplay }) null
+        else secondScreenDisplays.firstNotNullOfOrNull { bottomGameDisplay(it.id) }
+
     private fun putGameOnBottom(on: Boolean) {
-        if (on && bottomGame == null && bottomGameDisplay() == null) {
-            android.widget.Toast.makeText(this, R.string.swap_screens_unavailable, android.widget.Toast.LENGTH_SHORT).show()
-            return
+        if (on && bottomGame == null) {
+            val target = swapDisplay()
+            if (target == null) {
+                android.widget.Toast.makeText(this, R.string.swap_screens_unavailable, android.widget.Toast.LENGTH_SHORT).show()
+                return
+            }
+            if (target.displayId != selectedSecondScreenDisplay) {
+                selectedSecondScreenDisplay = target.displayId
+                SessionState.secondScreenDisplay = target.displayId
+            }
         }
         SessionState.gameOnBottom = on
         gameOnBottom = on
@@ -8705,6 +8712,18 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         closeAtOnce = true
         finish()
     }
+    private val steamControllerListener: () -> Unit = { uiHandler.post { updatePadMotion(); refreshControls() } }
+    private val fpsTargetListener: (Int) -> Unit = { fps ->
+        runOnUiThread {
+            val value = if (fps > 0) fps else SessionPrefs.savedFpsLimit(this, fpsLimitKey())
+            if (SessionState.fpsLimit != value) {
+                SessionState.fpsLimit = value
+                fpsLimit = value
+                applyOutputPacing()
+                gamescopeFrameLimit.restart()
+            }
+        }
+    }
     private val firstFrameListener = Runnable {
         // A thawed session that is up has begun to use its slot's staged GPU memory. First, and in place: nothing
         // here may delay the mark past a save that replaces the slot, which the generation read now stands for.
@@ -8726,7 +8745,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (!SessionState.running && isFinishing) SessionState.launchAvailRamBytes = 0L
         com.droiddeck.launcher.session.KeepTopActivity.end()
         com.droiddeck.launcher.agent.AgentDrawer.detach(agentDrawerHost)
-        com.droiddeck.launcher.power.PowerManager.setTargetListener {}
+        com.droiddeck.launcher.power.PowerManager.clearTargetListener(fpsTargetListener)
+        if (SteamControllerBle.listener === steamControllerListener) SteamControllerBle.listener = null
         releaseFreezeHold()
         com.droiddeck.launcher.session.xr.XrPanels.clearMenuHost(this)
         if (drawerXr) com.droiddeck.launcher.session.xr.XrPanels.hideMenu()

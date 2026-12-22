@@ -957,7 +957,8 @@ static void state_drop(uint64_t h, struct obj_state *st) {
 }
 
 // Descriptor updates in the order they were made (through cb_next). One update may write several sets,
-// which die at different times: an update is kept while any set it wrote lives, and replayed for those.
+// which die at different times: an update is kept while any set it wrote lives and still holds something
+// from it, and replayed for those.
 static struct shim_rec *updates_head, *updates_tail;
 static size_t updates_count, updates_prune_at = 1024;
 
@@ -975,23 +976,106 @@ static int update_lives(const struct shim_rec *r) {
   return 0;
 }
 
+// The elements of live sets that newer updates write, while updates_prune goes from the newest to the oldest.
+// An entry of another round is empty.
+struct written { uint64_t set, round; uint32_t binding, element; };
+static struct written *written;
+static size_t written_cap, written_count;
+static uint64_t written_round = 1;
+
+static struct written *written_slot(uint64_t set, uint32_t binding, uint32_t element) {
+  uint64_t h = (set ^ ((uint64_t)binding << 32 | element)) * 0x9E3779B97F4A7C15ull;
+  size_t i = (h ^ h >> 32) & (written_cap - 1);
+  while (written[i].round == written_round &&
+         (written[i].set != set || written[i].binding != binding || written[i].element != element))
+    i = (i + 1) & (written_cap - 1);
+  return &written[i];
+}
+
+static int written_room(size_t more) {
+  if ((written_count + more) * 2 <= written_cap) return 1;
+  size_t cap = written_cap ? written_cap : 1024;
+  while ((written_count + more) * 2 > cap) cap *= 2;
+  struct written *old = written, *grown = calloc(cap, sizeof(*grown));
+  if (!grown) return 0;
+  size_t old_cap = written_cap;
+  written = grown;
+  written_cap = cap;
+  for (size_t i = 0; i < old_cap; i++)
+    if (old[i].round == written_round) *written_slot(old[i].set, old[i].binding, old[i].element) = old[i];
+  free(old);
+  return 1;
+}
+
+static void written_forget(void) {
+  written_round++;
+  written_count = 0;
+}
+
+// Large arrays and types that keep their contents elsewhere (inline uniforms count bytes) are not compared.
+static int write_comparable(const VkWriteDescriptorSet *w) {
+  return w->descriptorType <= VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT && w->descriptorCount <= 256;
+}
+
+static int write_replaced(const VkWriteDescriptorSet *w) {
+  if (!write_comparable(w) || !written_cap) return 0;
+  for (uint32_t j = 0; j < w->descriptorCount; j++)
+    if (written_slot((uint64_t)(uintptr_t)w->dstSet, w->dstBinding, w->dstArrayElement + j)->round != written_round)
+      return 0;
+  return 1;
+}
+
+static int update_needed(const struct shim_rec *r) {
+  const struct rec_vkUpdateDescriptorSets *u = (const struct rec_vkUpdateDescriptorSets *)r;
+  if (!update_lives(r)) return 0;
+  if (u->descriptorCopyCount) {
+    // A copy reads what its source held then, whatever was written since.
+    written_forget();
+    return 1;
+  }
+  for (uint32_t i = 0; i < u->descriptorWriteCount; i++) {
+    const VkWriteDescriptorSet *w = &u->pDescriptorWrites[i];
+    if (set_written_before((uint64_t)(uintptr_t)w->dstSet, r) && !write_replaced(w)) return 1;
+  }
+  return 0;
+}
+
+static void update_note_writes(const struct shim_rec *r) {
+  const struct rec_vkUpdateDescriptorSets *u = (const struct rec_vkUpdateDescriptorSets *)r;
+  for (uint32_t i = 0; i < u->descriptorWriteCount; i++) {
+    const VkWriteDescriptorSet *w = &u->pDescriptorWrites[i];
+    uint64_t set = (uint64_t)(uintptr_t)w->dstSet;
+    if (!set_written_before(set, r) || !write_comparable(w) || !written_room(w->descriptorCount)) continue;
+    for (uint32_t j = 0; j < w->descriptorCount; j++) {
+      struct written *e = written_slot(set, w->dstBinding, w->dstArrayElement + j);
+      if (e->round != written_round) written_count++;
+      *e = (struct written){set, written_round, w->dstBinding, w->dstArrayElement + j};
+    }
+  }
+}
+
 static void updates_prune(void) {
-  struct shim_rec *kept = NULL, **tail = &kept;
-  updates_tail = NULL;
-  updates_count = 0;
+  struct shim_rec *newest = NULL;
   for (struct shim_rec *r = updates_head, *n; r; r = n) {
     n = r->cb_next;
-    if (!update_lives(r)) {
+    r->cb_next = newest;
+    newest = r;
+  }
+  updates_head = updates_tail = NULL;
+  updates_count = 0;
+  for (struct shim_rec *r = newest, *n; r; r = n) {
+    n = r->cb_next;
+    if (!update_needed(r)) {
       rec_free(r);
       continue;
     }
-    r->cb_next = NULL;
-    *tail = r;
-    tail = &r->cb_next;
-    updates_tail = r;
+    update_note_writes(r);
+    r->cb_next = updates_head;
+    updates_head = r;
+    if (!updates_tail) updates_tail = r;
     updates_count++;
   }
-  updates_head = kept;
+  written_forget();
   updates_prune_at = updates_count * 2 + 1024;
 }
 

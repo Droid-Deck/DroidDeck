@@ -5212,4 +5212,21 @@
         <item quantity="one">Instalasi ini dapat membuang %d status tersimpan. Untuk mempertahankan progres, batalkan, muat status, lalu simpan di dalam game. Simpanan dalam game biasa tidak terpengaruh.</item>
         <item quantity="other">Instalasi ini dapat membuang %d status tersimpan. Untuk mempertahankan progres, batalkan, muat setiap status, lalu simpan di dalam game. Simpanan dalam game biasa tidak terpengaruh.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Getaran pengontrol virtual</string>
+    <string name="ctrl_virtual_haptics_hint">Getarkan juga untuk kontrol layar di atas gim, dengan kekuatan tiap tombol dari editor tata letak. Kontrol di layar kedua selalu bergetar.</string>
+    <string name="ctrl_rumble_left_min">Minimum motor kiri</string>
+    <string name="ctrl_rumble_left_max">Maksimum motor kiri</string>
+    <string name="ctrl_rumble_right_min">Minimum motor kanan</string>
+    <string name="ctrl_rumble_right_max">Maksimum motor kanan</string>
+    <string name="ctrl_rumble_min_hint">Menaikkan getaran lemah agar terasa. Rentang %1$d sampai %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Membatasi getaran terkuat. 0 mematikan motor ini.</string>
+    <string name="input_haptics_title">Getaran tombol (bawaan %1$d, %2$d md)</string>
+    <string name="input_haptics_strength">Kekuatan getaran</string>
+    <string name="input_haptics_strength_hint">0 mematikan getaran untuk tombol ini</string>
+    <string name="input_haptics_duration">Durasi getaran</string>
+    <string name="input_haptics_off">Mati</string>
+    <string name="input_haptics_light">Ringan</string>
+    <string name="input_haptics_crisp">Tajam</string>
+    <string name="input_haptics_heavy">Kuat</string>
+    <string name="input_haptics_reset">Bawaan</string>
 </resources>

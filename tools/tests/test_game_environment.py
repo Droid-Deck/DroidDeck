@@ -68,13 +68,19 @@ class UpscalerSettingsTest(unittest.TestCase):
             path.write_bytes(b"MZ")
         return str(exe_dir / "Game-Win64-Shipping.exe")
 
+    def recorded(self):
+        deadline = time.monotonic() + 10
+        while not Path(self.run, "game").exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return Path(self.run, "game").read_text()
+
     def test_nothing_stored_leaves_the_upscaler_off_even_with_upscaler_files(self):
         exe = self.game("Plugins/DLSS/Binaries/ThirdParty/Win64/nvngx_dlss.dll", "Binaries/Win64/libxess.dll")
         env = {"WINEDLLOVERRIDES": "dxgi=n"}
         result, notes = MODULE["upscale_settings"](env, None, exe, "42")
         self.assertEqual(env, result)
         self.assertEqual([], notes)
-        self.assertEqual("app=42\nfiles=libxess.dll,nvngx_dlss.dll\nupscaler=0\nxess=0\n", Path(self.run, "game").read_text())
+        self.assertEqual("app=42\nfiles=libxess.dll,nvngx_dlss.dll\nupscaler=0\nxess=0\n", self.recorded())
 
     def test_auto_turns_dlss_mode_on_for_a_game_with_dlss_files(self):
         exe = self.game("Plugins/DLSS/Binaries/ThirdParty/Win64/nvngx_dlss.dll", "Binaries/Win64/libxess.dll")
@@ -103,7 +109,7 @@ class UpscalerSettingsTest(unittest.TestCase):
         exe = self.game("Binaries/Win64/nvngx_dlss.dll")
         env = {"DROIDDECK_UPSCALE_MODE": "off"}
         self.assertEqual((env, []), MODULE["upscale_settings"](env, None, exe, "42"))
-        self.assertEqual("app=42\nfiles=nvngx_dlss.dll\nupscaler=0\nxess=0\n", Path(self.run, "game").read_text())
+        self.assertEqual("app=42\nfiles=nvngx_dlss.dll\nupscaler=0\nxess=0\n", self.recorded())
 
     def test_auto_finds_unreal_plugins_from_the_root_launcher(self):
         self.game("Plugins/Runtime/Nvidia/DLSS/Binaries/ThirdParty/Win64/nvngx_dlss.dll")
@@ -2223,6 +2229,424 @@ class GameEnvironmentTest(unittest.TestCase):
             self.assertEqual(evaluate("changed"), (0, 3))
             # only marked "run process" entries, all set: skipped even though the file differs from the recorded one
             self.assertEqual(evaluate(text=self.SCRIPT.replace("x64.cmd", "x64-update.cmd")), (0, 3))
+
+    EA_SCRIPT = (
+        '"evaluatorscript" { "0" { "appid" "1328660" "install_path" "%s" "installscript" { "Run Process" { '
+        '"EADesktopSetup" { '
+        '"process 1" "%%INSTALLDIR%%\\\\__Installer\\\\Origin\\\\redist\\\\internal\\\\EAappInstaller.exe" '
+        '"command 1" "EAX_LAUNCH_CLIENT=0 IGNORE_INSTALLED=1" '
+        '"HasRunStringKey" "HKEY_LOCAL_MACHINE\\\\SOFTWARE\\\\Electronic Arts\\\\EA Desktop\\\\InstallSuccessful" '
+        '"HasRunStringValue" "true" '
+        '"RunType" "1" } '
+        '"Windows6.1-KB2670838-x64.msu" { '
+        '"process 1" "%%INSTALLDIR%%\\\\__Installer\\\\patch.msu" '
+        '"command 1" "/quiet" } } } } }'
+    )
+
+    def ea_game(self, root, manifest=True, offer=True):
+        folder = Path(root) / "steamapps/common/Need for Speed Heat"
+        (folder / "NeedForSpeedHeat.exe").parent.mkdir(parents=True, exist_ok=True)
+        (folder / "NeedForSpeedHeat.exe").write_bytes(b"MZ")
+        if manifest:
+            xml = folder / "__Installer/installerdata.xml"
+            xml.parent.mkdir(parents=True, exist_ok=True)
+            xml.write_text(
+                '<DiPManifest version="4.0"><contentIDs><contentID>196394</contentID></contentIDs>'
+                '<gameTitles><gameTitle locale="en_US">Need for Speed Heat</gameTitle></gameTitles>'
+                '<runtime><launcher><filePath>[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\Install Dir]NeedForSpeedHeat.exe</filePath>'
+                '<parameters></parameters><trial>0</trial></launcher></runtime></DiPManifest>'
+            )
+        if offer:
+            loc = folder / "__Installer/LOC/Origin.OFR.50.0003711.dat"
+            loc.parent.mkdir(parents=True, exist_ok=True)
+            loc.write_bytes(b"offer")
+        return folder
+
+    def test_install_script_string_guards_are_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "evaluatorscript_1328660.vdf"
+            script.write_text(self.EA_SCRIPT % tmp)
+            keys = MODULE["run_keys"](MODULE["read_vdf"](script.read_text()))
+            self.assertEqual(keys, {
+                ("hkey_local_machine\\software\\electronic arts\\ea desktop", "installsuccessful", "true"),
+                ("hkey_local_machine\\software\\valve\\steam\\apps\\1328660", "windows6.1-kb2670838-x64.msu", 1),
+            })
+            prefix = Path(tmp) / "compat/pfx"
+            prefix.mkdir(parents=True)
+            env = {"STEAM_COMPAT_DATA_PATH": str(prefix.parent)}
+            done = MODULE["install_scripts_done"]
+            msu = '[Software\\\\Valve\\\\Steam\\\\Apps\\\\1328660] 1\n"Windows6.1-KB2670838-x64.msu"=dword:00000001\n'
+            (prefix / "system.reg").write_text(msu)
+            self.assertFalse(done([str(script)], env))
+            (prefix / "system.reg").write_text(msu + '[Software\\\\Electronic Arts\\\\EA Desktop] 1\n"InstallSuccessful"=dword:00000001\n')
+            self.assertFalse(done([str(script)], env))
+            (prefix / "system.reg").write_text(msu + '[Software\\\\Electronic Arts\\\\EA Desktop] 1\n"InstallSuccessful"="false"\n')
+            self.assertFalse(done([str(script)], env))
+            (prefix / "system.reg").write_text(msu + '[Software\\\\Wow6432Node\\\\Electronic Arts\\\\EA Desktop] 1\n"InstallSuccessful"="True"\n')
+            self.assertTrue(done([str(script)], env))
+            broken = Path(tmp) / "evaluatorscript_1328661.vdf"
+            broken.write_text(script.read_text().replace('"HasRunStringValue" "true"', ''))
+            self.assertFalse(done([str(broken)], env))
+
+    def test_ea_install_script_is_seeded_for_supported_signed_in_steam_ea_title(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = self.ea_game(root)
+            script = root / "legacycompat/evaluatorscript_1328660.vdf"
+            script.parent.mkdir(parents=True)
+            win_folder = ("Z:" + str(folder).replace("/", "\\")).replace("\\", "\\\\")
+            script.write_text(self.EA_SCRIPT % win_folder)
+            prefix = root / "compatdata/1328660/pfx"
+            prefix.mkdir(parents=True)
+            reg = prefix / "system.reg"
+            reg.write_text('WINE REGISTRY Version 2\n\n[Software\\\\Valve\\\\Steam\\\\Apps\\\\1328660] 1\n"Windows6.1-KB2670838-x64.msu"=dword:00000001\n')
+            os.utime(reg, (1_700_000_000, 1_700_000_000))
+            launch_dir = root / "session"
+            env = {
+                "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(root),
+                "STEAM_COMPAT_DATA_PATH": str(prefix.parent),
+                "DD_LAUNCH_DIR": str(launch_dir),
+            }
+            store = MODULE["load_store_launch"]()
+            asked = []
+            store["ask"] = lambda channel, req, timeout=5.0: asked.append((channel, req)) or {"ok": True, "signedIn": True}
+            evaluator = [str(root / "proton"), "run", str(root / "legacycompat/iscriptevaluator.exe"), "legacycompat\\evaluatorscript_1328660.vdf"]
+            with patch.dict(MODULE["mark_install_scripts"].__globals__, {"load_store_launch": lambda: store}), \
+                 patch.object(MODULE["mark_install_scripts"].__globals__["subprocess"], "run"):
+                scripts = MODULE["mark_install_scripts"](evaluator, env)
+            self.assertEqual(scripts, [str(script)])
+            self.assertEqual(asked, [(launch_dir / "stores", {"op": "ea-signed-in"})])
+            text = reg.read_text()
+            self.assertIn('[SOFTWARE\\\\Electronic Arts\\\\EA Desktop]', text)
+            self.assertIn('[Software\\\\Wow6432Node\\\\Electronic Arts\\\\EA Desktop]', text)
+            self.assertEqual(text.count('"InstallSuccessful"="true"'), 2)
+            self.assertEqual(int(reg.stat().st_mtime), 1_700_000_000)
+            self.assertTrue(MODULE["install_scripts_done"](scripts, env))
+            self.assertFalse(MODULE["seed_ea_install_guards"](prefix, [
+                ("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true"),
+            ]))
+            self.assertEqual(reg.read_text(), text)
+
+    def test_ea_install_script_initializes_new_prefix_without_touching_default_pfx(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = self.ea_game(root)
+            (root / "files/bin-arm64").mkdir(parents=True)
+            (root / "files/bin-arm64/wineserver").write_text("")
+            (root / "files/bin-arm64/wineserver").chmod(0o755)
+            default_reg = root / "files/share/default_pfx_arm64/system.reg"
+            default_reg.parent.mkdir(parents=True)
+            default_reg.write_text("WINE REGISTRY Version 2\n")
+            script = root / "legacycompat/evaluatorscript_1328660.vdf"
+            script.parent.mkdir(parents=True)
+            win_folder = ("Z:" + str(folder).replace("/", "\\")).replace("\\", "\\\\")
+            script.write_text(self.EA_SCRIPT % win_folder)
+            compat = root / "compatdata/1328660"
+            env = {
+                "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(root),
+                "STEAM_COMPAT_DATA_PATH": str(compat),
+                "STEAM_COMPAT_INSTALL_PATH": str(folder),
+                "DD_LAUNCH_DIR": str(root / "session"),
+            }
+            store = MODULE["load_store_launch"]()
+            store["ask"] = lambda channel, req, timeout=5.0: {"ok": True, "signedIn": True}
+            calls = []
+
+            def fake_run(args, **kw):
+                calls.append(args)
+                if args[:3] == [str(root / "proton"), "run", "cmd.exe"]:
+                    (compat / "pfx").mkdir(parents=True, exist_ok=True)
+                    (compat / "pfx/system.reg").write_text(default_reg.read_text())
+
+            evaluator = [str(root / "proton"), "run", str(root / "legacycompat/iscriptevaluator.exe"), "legacycompat\\evaluatorscript_1328660.vdf"]
+            with patch("platform.machine", return_value="aarch64"), \
+                 patch.dict(MODULE["mark_install_scripts"].__globals__, {"load_store_launch": lambda: store}), \
+                 patch.object(MODULE["mark_install_scripts"].__globals__["subprocess"], "run", side_effect=fake_run):
+                MODULE["mark_install_scripts"](evaluator, env)
+            self.assertEqual([c[0] for c in calls], [str(root / "proton"), str(root / "files/bin-arm64/wineserver"), MODULE["SEED_REDISTS"]])
+            self.assertIn('"InstallSuccessful"="true"', (compat / "pfx/system.reg").read_text())
+            self.assertNotIn("InstallSuccessful", default_reg.read_text())
+
+    def test_ea_install_script_is_left_alone_when_signed_out_unsupported_or_client_installed(self):
+        for case in ("signed_out", "no_manifest", "no_offer", "client_installed"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                folder = self.ea_game(root, manifest=case != "no_manifest", offer=case != "no_offer")
+                script = root / "legacycompat/evaluatorscript_1328660.vdf"
+                script.parent.mkdir(parents=True)
+                script.write_text(self.EA_SCRIPT % str(folder))
+                prefix = root / "compatdata/1328660/pfx"
+                prefix.mkdir(parents=True)
+                reg = prefix / "system.reg"
+                reg.write_text('WINE REGISTRY Version 2\n')
+                store = MODULE["load_store_launch"]()
+                if case == "client_installed":
+                    client = prefix / store["STEAM_EA_CLIENT"]
+                    client.parent.mkdir(parents=True)
+                    client.write_bytes(b"MZ")
+                store["ask"] = lambda channel, req, timeout=5.0: {"ok": True, "signedIn": case != "signed_out"}
+                env = {
+                    "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(root),
+                    "STEAM_COMPAT_DATA_PATH": str(prefix.parent),
+                    "STEAM_COMPAT_INSTALL_PATH": str(folder),
+                    "DD_LAUNCH_DIR": str(root / "session"),
+                }
+                evaluator = [str(root / "proton"), "run", str(root / "legacycompat/iscriptevaluator.exe"), "legacycompat\\evaluatorscript_1328660.vdf"]
+                with patch.dict(MODULE["mark_install_scripts"].__globals__, {"load_store_launch": lambda: store}), \
+                     patch.object(MODULE["mark_install_scripts"].__globals__["subprocess"], "run"):
+                    scripts = MODULE["mark_install_scripts"](evaluator, env)
+                self.assertNotIn("InstallSuccessful", reg.read_text())
+                self.assertFalse(MODULE["install_scripts_done"](scripts, env))
+
+    def test_ea_install_script_is_offered_again_after_signing_out(self):
+        rewritten = (
+            'WINE REGISTRY Version 2\r\n\r\n[Software\\\\Electronic Arts\\\\EA Desktop] 2\r\n#time=1\r\n'
+            '"InstallSuccessful"="true"\r\n"Kept"="caf\\xe9"\r\n\r\n'
+            '[Software\\\\Wow6432Node\\\\Electronic Arts\\\\EA Desktop] 2\r\n"InstallSuccessful"="true"\r\n\r\n'
+            '[Software\\\\Electronic Arts\\\\Origin] 2\r\n"InstallSuccessful"="true"\r\n'
+        ).encode()
+        dropped = rewritten.replace(b'"InstallSuccessful"="true"\r\n', b"", 2)
+        cases = {
+            "signed_out": ({"ok": True, "signedIn": False}, dropped),
+            "unsupported": ({"ok": True, "signedIn": True}, dropped),
+            "no_answer": (None, rewritten),
+            "older_app": ({"ok": False, "reason": "unknown-op"}, rewritten),
+            "client_installed": ({"ok": True, "signedIn": False}, rewritten),
+            "not_ours": ({"ok": True, "signedIn": False}, rewritten),
+        }
+        for case, (answer, expected) in cases.items():
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                folder = self.ea_game(root)
+                script = root / "legacycompat/evaluatorscript_1328660.vdf"
+                script.parent.mkdir(parents=True)
+                script.write_text(self.EA_SCRIPT % str(folder))
+                prefix = root / "compatdata/1328660/pfx"
+                prefix.mkdir(parents=True)
+                reg = prefix / "system.reg"
+                reg.write_text("WINE REGISTRY Version 2\n")
+                store = MODULE["load_store_launch"]()
+                env = {
+                    "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(root),
+                    "STEAM_COMPAT_DATA_PATH": str(prefix.parent),
+                    "STEAM_COMPAT_INSTALL_PATH": str(folder),
+                    "DD_LAUNCH_DIR": str(root / "session"),
+                }
+                evaluator = [str(root / "proton"), "run", str(root / "legacycompat/iscriptevaluator.exe"), "legacycompat\\evaluatorscript_1328660.vdf"]
+                with patch.dict(MODULE["mark_install_scripts"].__globals__, {"load_store_launch": lambda: store}), \
+                     patch.object(MODULE["mark_install_scripts"].__globals__["subprocess"], "run"):
+                    if case != "not_ours":
+                        store["ask"] = lambda channel, req, timeout=5.0: {"ok": True, "signedIn": True}
+                        MODULE["mark_install_scripts"](evaluator, env)
+                        self.assertIn("InstallSuccessful", reg.read_text())
+                    reg.write_bytes(rewritten)
+                    os.utime(reg, (1_700_000_000, 1_700_000_000))
+                    if case == "unsupported":
+                        (folder / "__Installer/installerdata.xml").unlink()
+                    if case == "client_installed":
+                        client = prefix / store["STEAM_EA_CLIENT"]
+                        client.parent.mkdir(parents=True)
+                        client.write_bytes(b"MZ")
+                    store["ask"] = lambda channel, req, timeout=5.0: answer
+                    scripts = MODULE["mark_install_scripts"](evaluator, env)
+                self.assertEqual(reg.read_bytes(), expected)
+                self.assertEqual(int(reg.stat().st_mtime), 1_700_000_000)
+                self.assertFalse(MODULE["install_scripts_done"](scripts, env))
+                record = prefix / MODULE["EA_GUARDS"]
+                self.assertEqual(record.exists(), case in ("no_answer", "older_app"))
+                if case == "signed_out":
+                    reg.write_bytes(rewritten)
+                    with patch.dict(MODULE["mark_install_scripts"].__globals__, {"load_store_launch": lambda: store}), \
+                         patch.object(MODULE["mark_install_scripts"].__globals__["subprocess"], "run"):
+                        MODULE["mark_install_scripts"](evaluator, env)
+                    self.assertEqual(reg.read_bytes(), rewritten)
+
+    def test_a_failed_ea_marker_write_leaves_the_registry_and_the_record_as_they_were(self):
+        guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
+        earlier = json.dumps([["software\\other", "value", "1"]]).encode()
+        real_open, real_replace = Path.open, Path.replace
+        for before in (None, earlier):
+            for failure in ("registry copy", "registry time", "record", "registry swap"):
+                with self.subTest(before=before, failure=failure), tempfile.TemporaryDirectory() as tmp:
+                    reg = Path(tmp) / "system.reg"
+                    reg.write_bytes(b"WINE REGISTRY Version 2\n")
+                    os.utime(reg, (1_700_000_000, 1_700_000_000))
+                    record = Path(tmp) / MODULE["EA_GUARDS"]
+                    if before is not None:
+                        record.write_bytes(before)
+
+                    def failing_open(path, mode="r", *args, **kwargs):
+                        if failure == "registry copy" and path.name == "system.reg.droiddeck-tmp":
+                            real_open(path, "wb").close()
+                            raise OSError("disk full")
+                        return real_open(path, mode, *args, **kwargs)
+
+                    def failing_replace(path, target):
+                        if Path(target) == {"record": record, "registry swap": reg}.get(failure):
+                            raise OSError("disk full")
+                        return real_replace(path, target)
+
+                    utime = unittest.mock.Mock(side_effect=PermissionError("not the owner")) if failure == "registry time" else os.utime
+                    with patch.object(Path, "open", failing_open), patch.object(Path, "replace", failing_replace), \
+                         patch.object(os, "utime", utime), contextlib.redirect_stderr(io.StringIO()) as log:
+                        self.assertFalse(MODULE["seed_ea_install_guards"](tmp, guards))
+                    self.assertIn("markers not written", log.getvalue())
+                    self.assertEqual(reg.read_bytes(), b"WINE REGISTRY Version 2\n")
+                    self.assertEqual(int(reg.stat().st_mtime), 1_700_000_000)
+                    self.assertEqual(record.read_bytes() if record.exists() else None, before)
+                    self.assertFalse((Path(tmp) / "system.reg.droiddeck-tmp").exists())
+
+    def test_ea_markers_do_not_replace_a_registry_that_was_written_meanwhile(self):
+        guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
+        stage = MODULE["stage_registry"]
+        written = b'WINE REGISTRY Version 2\n\n[Software\\\\New] 1\n"x"="1"\n'
+
+        def written_meanwhile(reg, lines):
+            staged = stage(reg, lines)
+            reg.write_bytes(written)
+            return staged
+
+        with tempfile.TemporaryDirectory() as tmp:
+            reg = Path(tmp) / "system.reg"
+            record = Path(tmp) / MODULE["EA_GUARDS"]
+            scope = MODULE["seed_ea_install_guards"].__globals__
+            for action in ("seed", "drop"):
+                with self.subTest(action=action):
+                    reg.write_bytes(b"WINE REGISTRY Version 2\n")
+                    if action == "drop":
+                        self.assertTrue(MODULE["seed_ea_install_guards"](tmp, guards))
+                    before = record.read_bytes() if record.exists() else None
+                    with patch.dict(scope, {"stage_registry": written_meanwhile}), contextlib.redirect_stderr(io.StringIO()) as log:
+                        done = MODULE["seed_ea_install_guards"](tmp, guards) if action == "seed" else MODULE["drop_ea_install_guards"](tmp)
+                    self.assertFalse(done)
+                    self.assertIn("registry changed meanwhile", log.getvalue())
+                    self.assertEqual(reg.read_bytes(), written)
+                    self.assertEqual(record.read_bytes() if record.exists() else None, before)
+                    self.assertFalse((Path(tmp) / "system.reg.droiddeck-tmp").exists())
+
+    def test_ea_markers_leave_the_registry_to_a_running_wineserver(self):
+        guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
+        with tempfile.TemporaryDirectory() as tmp:
+            pfx = Path(tmp) / "pfx"
+            pfx.mkdir()
+            reg = pfx / "system.reg"
+            reg.write_bytes(b"WINE REGISTRY Version 2\n")
+            record = pfx / MODULE["EA_GUARDS"]
+            env = {"DD_WINE_SERVER_BASE": str(Path(tmp) / "wine")}
+            st = pfx.stat()
+            server = Path(tmp) / "wine" / ("server-%x-%x" % (st.st_dev, st.st_ino)) / "socket"
+            server.parent.mkdir(parents=True)
+            for action in ("seed", "drop"):
+                with self.subTest(action=action):
+                    edit = (lambda: MODULE["seed_ea_install_guards"](pfx, guards, env)) if action == "seed" else (lambda: MODULE["drop_ea_install_guards"](pfx, env))
+                    before = (reg.read_bytes(), record.read_bytes() if record.exists() else None)
+                    server.write_text("")
+                    with contextlib.redirect_stderr(io.StringIO()) as log:
+                        self.assertFalse(edit())
+                    self.assertIn("wineserver is running", log.getvalue())
+                    self.assertEqual((reg.read_bytes(), record.read_bytes() if record.exists() else None), before)
+                    self.assertFalse((pfx / "system.reg.droiddeck-tmp").exists())
+                    server.unlink()
+                    self.assertTrue(edit())
+
+    def test_a_left_over_wineserver_socket_does_not_count_as_running(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pfx = Path(tmp) / "pfx"
+            pfx.mkdir()
+            env = {"DD_WINE_SERVER_BASE": str(Path(tmp) / "wine")}
+            st = pfx.stat()
+            server = Path(tmp) / "wine" / ("server-%x-%x" % (st.st_dev, st.st_ino))
+            server.mkdir(parents=True)
+            (server / "socket").write_text("")
+            (server / "lock").write_text("")
+            self.assertFalse(MODULE["_wineserver_running"](pfx, env))
+            code = "import fcntl, sys; lock = open(sys.argv[1], 'w'); fcntl.lockf(lock, fcntl.LOCK_EX, 1); print('held', flush=True); sys.stdin.read()"
+            with subprocess.Popen([sys.executable, "-c", code, str(server / "lock")], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as holder:
+                self.assertEqual(holder.stdout.readline().strip(), b"held")
+                self.assertTrue(MODULE["_wineserver_running"](pfx, env))
+                holder.stdin.close()
+                holder.wait(10)
+            self.assertFalse(MODULE["_wineserver_running"](pfx, env))
+
+    def test_ea_marker_swap_waits_for_the_prefix_lock(self):
+        guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
+        with tempfile.TemporaryDirectory() as tmp:
+            pfx = Path(tmp) / "pfx"
+            pfx.mkdir()
+            reg = pfx / "system.reg"
+            reg.write_bytes(b"WINE REGISTRY Version 2\n")
+            env = {"DD_WINE_SERVER_BASE": str(Path(tmp) / "wine")}
+            for edit in (lambda: MODULE["seed_ea_install_guards"](pfx, guards, env), lambda: MODULE["drop_ea_install_guards"](pfx, env)):
+                before, done = reg.read_bytes(), []
+                lock = MODULE["prefix_lock"](tmp)
+                worker = threading.Thread(target=lambda: done.append(edit()))
+                try:
+                    worker.start()
+                    worker.join(0.3)
+                    self.assertTrue(worker.is_alive())
+                    self.assertEqual(reg.read_bytes(), before)
+                finally:
+                    os.close(lock)
+                    worker.join(10)
+                self.assertEqual(done, [True])
+                self.assertNotEqual(reg.read_bytes(), before)
+
+    def test_ea_markers_keep_the_rest_of_the_registry_byte_for_byte(self):
+        guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
+        with tempfile.TemporaryDirectory() as tmp:
+            reg = Path(tmp) / "system.reg"
+            original = b'WINE REGISTRY Version 2\r\n\n[Software\\\\A] 1\n"x"="\xff\xe9"\n'
+            reg.write_bytes(original)
+            os.chmod(reg, 0o600)
+            os.utime(reg, (1_700_000_000, 1_700_000_000))
+            self.assertTrue(MODULE["seed_ea_install_guards"](tmp, guards))
+            self.assertTrue(reg.read_bytes().startswith(original))
+            self.assertEqual(reg.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(int(reg.stat().st_mtime), 1_700_000_000)
+            self.assertTrue(MODULE["drop_ea_install_guards"](tmp))
+            self.assertNotIn(b"InstallSuccessful", reg.read_bytes())
+            self.assertTrue(reg.read_bytes().startswith(original))
+
+    def test_an_ea_marker_record_without_its_markers_is_removed(self):
+        entry = json.dumps([["software\\electronic arts\\ea desktop", "installsuccessful", "true"]])
+        with tempfile.TemporaryDirectory() as tmp:
+            reg = Path(tmp) / "system.reg"
+            record = Path(tmp) / MODULE["EA_GUARDS"]
+            record.write_text(entry)
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertFalse(MODULE["drop_ea_install_guards"](tmp))
+            self.assertEqual(record.read_text(), entry)
+            reg.write_bytes(b"WINE REGISTRY Version 2\n")
+            os.utime(reg, (1_700_000_000, 1_700_000_000))
+            self.assertFalse(MODULE["drop_ea_install_guards"](tmp))
+            self.assertFalse(record.exists())
+            self.assertEqual(reg.read_bytes(), b"WINE REGISTRY Version 2\n")
+            self.assertEqual(int(reg.stat().st_mtime), 1_700_000_000)
+
+    def test_an_ea_marker_record_that_cannot_be_removed_does_not_stop_the_launch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            record = Path(tmp) / MODULE["EA_GUARDS"]
+            record.mkdir()
+            with contextlib.redirect_stderr(io.StringIO()) as log:
+                MODULE["forget_ea_guards"](tmp)
+            self.assertTrue(record.is_dir())
+            self.assertIn("EA app install script record not removed", log.getvalue())
+
+    def test_seed_ea_install_guards_combines_duplicate_dword_minima(self):
+        for order in ((1, 2), (2, 1)):
+            with self.subTest(order=order), tempfile.TemporaryDirectory() as tmp:
+                prefix = Path(tmp) / "compat/pfx"
+                prefix.mkdir(parents=True)
+                reg = prefix / "system.reg"
+                reg.write_text("WINE REGISTRY Version 2\n")
+                guards = [
+                    ("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "Version", order[0]),
+                    ("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "Version", order[1]),
+                ]
+                self.assertTrue(MODULE["seed_ea_install_guards"](str(prefix), guards))
+                values = MODULE["registry_values"](reg)
+                self.assertEqual(values.get(("software\\electronic arts\\ea desktop", "version")), 2)
+                self.assertEqual(values.get(("software\\wow6432node\\electronic arts\\ea desktop", "version")), 2)
 
     def test_the_mali_bridge_caps_the_vkd3d_feature_level(self):
         bridge = {"DD_VKBRIDGE": "1", "VKD3D_FEATURE_LEVEL": "12_2"}
@@ -5186,6 +5610,33 @@ class ForeignSystemDllTest(unittest.TestCase):
           self.assertEqual(image, target.read_bytes())
           self.assertFalse(target.samefile(builtins / name))
         self.assertEqual([], self.run_repair(compat, proton))
+
+    def test_a_zeroed_fex_copy_that_still_matches_the_record_is_repaired(self):
+      for name, image in (("libarm64ecfex.dll", arm64ec_pe_image()), ("libwow64fex.dll", pe_image(0xAA64))):
+        with self.subTest(name=name), tempfile.TemporaryDirectory() as root:
+          proton, compat, windows = self.prefix(root)
+          builtins = proton.parent / "files/lib/wine/aarch64-windows"
+          (builtins / name).write_bytes(image)
+          target = windows / "system32" / name
+          target.write_bytes(image)
+          other = windows / "system32/ucrtbase.dll"
+          other.write_bytes((builtins / other.name).read_bytes())
+          self.assertEqual([], self.run_repair(compat, proton))
+
+          target.write_bytes(bytes(len(image)))
+          stat = target.stat()
+          store = compat / MODULE["SEEN_MACHINES"]
+          record = json.loads(store.read_text())
+          record["system32/" + name][:4] = [stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
+          store.write_text(json.dumps(record))
+
+          reads = []
+          scope = MODULE["SeenMachines"].machine.__globals__
+          real = scope["pe_machine"]
+          with patch.dict(scope, {"pe_machine": lambda path: reads.append(Path(path).name) or real(path)}):
+            self.assertEqual(["system32/%s (zero-filled)" % name], self.run_repair(compat, proton))
+          self.assertEqual(image, target.read_bytes())
+          self.assertNotIn(other.name, reads)
 
     def test_disk_full_removes_the_partial_fex_copy_but_not_the_original(self):
       with tempfile.TemporaryDirectory() as root:

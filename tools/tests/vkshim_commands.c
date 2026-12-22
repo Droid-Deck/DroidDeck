@@ -134,6 +134,75 @@ static void swapchain_replay(int reuse) {
   if (reuse) handle_died((uintptr_t)old);
 }
 
+static uint64_t next_set = 1000;
+
+static VkResult allocate_sets(VkDevice dev, const VkDescriptorSetAllocateInfo *info, VkDescriptorSet *out) {
+  for (uint32_t i = 0; i < info->descriptorSetCount; i++) out[i] = (VkDescriptorSet)next_set++;
+  return VK_SUCCESS;
+}
+
+static void write_sets(VkDevice dev, uint32_t writes, const VkWriteDescriptorSet *w, uint32_t copies,
+                       const VkCopyDescriptorSet *c) {}
+
+static void write_buffers(VkDescriptorSet set, uint32_t binding, uint32_t element, uint32_t count, uint64_t buffer) {
+  VkDescriptorBufferInfo info[4];
+  for (uint32_t i = 0; i < count; i++) info[i] = (VkDescriptorBufferInfo){(VkBuffer)(buffer + i), 0, VK_WHOLE_SIZE};
+  VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = binding,
+                            .dstArrayElement = element, .descriptorCount = count,
+                            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = info};
+  CALL(vkUpdateDescriptorSets)((VkDevice)4, 1, &w, 0, NULL);
+}
+
+// The first buffer of each update that is kept, oldest first; 0 for a copy.
+static void kept(uint32_t count, const uint64_t *buffers) {
+  updates_prune();
+  assert(updates_count == count);
+  uint32_t i = 0;
+  for (struct shim_rec *r = updates_head; r; r = r->cb_next, i++) {
+    const struct rec_vkUpdateDescriptorSets *u = (const struct rec_vkUpdateDescriptorSets *)r;
+    assert(i < count);
+    assert(buffers[i] == (u->descriptorCopyCount ? 0 : (uint64_t)(uintptr_t)u->pDescriptorWrites[0].pBufferInfo[0].buffer));
+    if (!r->cb_next) assert(r == updates_tail);
+  }
+  assert(i == count);
+}
+
+static void descriptor_updates(void) {
+  VkDevice dev = (VkDevice)4;
+  VkDescriptorSet set[2];
+  VkDescriptorSetLayout layouts[2] = {(VkDescriptorSetLayout)7, (VkDescriptorSetLayout)7};
+  VkDescriptorSetAllocateInfo info = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+                                      .descriptorPool = (VkDescriptorPool)6, .descriptorSetCount = 2, .pSetLayouts = layouts};
+  down.vkAllocateDescriptorSets = allocate_sets;
+  down.vkUpdateDescriptorSets = write_sets;
+  assert(CALL(vkAllocateDescriptorSets)(dev, &info, set) == VK_SUCCESS);
+
+  // The same sets written every frame.
+  for (uint64_t frame = 0; frame < 20000; frame++) {
+    write_buffers(set[frame & 1], 0, 0, 2, 100000 + frame);
+    assert(updates_count <= 1028);
+  }
+  kept(2, (uint64_t[]){119998, 119999});
+
+  // Written in part: the rest of the older update still counts.
+  write_buffers(set[0], 0, 1, 1, 200);
+  kept(3, (uint64_t[]){119998, 119999, 200});
+  write_buffers(set[0], 0, 0, 1, 300);
+  kept(3, (uint64_t[]){119999, 200, 300});
+
+  // A copy reads what its source held before the newer write.
+  VkCopyDescriptorSet copy = {.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = set[0], .dstSet = set[1],
+                              .dstBinding = 1, .descriptorCount = 2};
+  CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &copy);
+  write_buffers(set[0], 0, 0, 2, 400);
+  kept(5, (uint64_t[]){119999, 200, 300, 0, 400});
+
+  // Sets that die take their updates with them.
+  handle_died((uintptr_t)set[0]);
+  handle_died((uintptr_t)set[1]);
+  kept(0, NULL);
+}
+
 static int pair[2], replacement;
 
 int __wrap_connect(int fd, const struct sockaddr *addr, socklen_t size) {
@@ -196,6 +265,7 @@ int main(void) {
   shared_memory();
   swapchain_replay(0);
   swapchain_replay(1);
+  descriptor_updates();
   VkCommandBuffer a = (VkCommandBuffer)1, b = (VkCommandBuffer)2;
   VkCommandBufferBeginInfo start = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   down.vkBeginCommandBuffer = begin;

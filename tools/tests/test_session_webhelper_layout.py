@@ -142,6 +142,31 @@ class WebhelperLayoutTest(unittest.TestCase):
         self.assertEqual(self.bridge_layout(DD_VKBRIDGE_MALI_ARCH="14", DD_VKBRIDGE_CEF_ANGLE=""), "stock")
         self.assertEqual(self.bridge_layout(DD_VKBRIDGE_MALI_ARCH="14", DD_VKBRIDGE_WEBHELPER_ARGS="--x"), "--x")
 
+    def turnip_layout(self, angle, driver, **settings):
+        match = re.search(r"^dd_webhelper_turnip_layout[(][)] [{]$.*?^[}]$", SESSION.read_text(), re.M | re.S)
+        self.assertIsNotNone(match, "droiddeck-session lacks dd_webhelper_turnip_layout()")
+        env = {k: v for k, v in os.environ.items() if k != "DD_STEAM_UI_VULKAN"}
+        env.update(settings)
+        script = "set -u;" + match.group(0) + ";dd_webhelper_turnip_layout " + chr(34) + "$1" + chr(34) + " " + chr(34) + "$2" + chr(34)
+        return subprocess.run(["bash", "-c", script, "bash", angle, driver], env=env, capture_output=True, text=True)
+
+    def test_turnip_draws_steams_ui_with_vulkan_in_its_own_gpu_process(self):
+        for driver in ("/drivers/DD-Turnip_v1.8.0/libvulkan_freedreno.so",
+                       '"library_path": "/usr/lib/aarch64-linux-gnu/libvulkan_freedreno.so"'):
+            layout = self.turnip_layout("vulkan", driver).stdout.split()
+            self.assertIn("--use-angle=vulkan", layout)
+            self.assertIn("+DefaultANGLEVulkan", layout)
+            self.assertIn("+PurgeOldCacheEntriesOnTimer", layout)
+            self.assertIn("--no-zygote", layout)
+            self.assertNotIn("--in-process-gpu", layout, "Chromium has no Vulkan in the browser process")
+
+    def test_other_drivers_and_the_off_switch_keep_the_default_layout(self):
+        turnip = "/usr/lib/libvulkan_freedreno.so"
+        for angle, driver, settings in (("vulkan", "/usr/lib/libvulkan_panfrost.so", {}), ("vulkan", "", {}),
+                                        ("gl", turnip, {}), ("vulkan", turnip, {"DD_STEAM_UI_VULKAN": "0"})):
+            result = self.turnip_layout(angle, driver, **settings)
+            self.assertEqual((result.returncode, result.stdout), (1, ""), (angle, driver, settings))
+
 
 if __name__ == "__main__":
     unittest.main()

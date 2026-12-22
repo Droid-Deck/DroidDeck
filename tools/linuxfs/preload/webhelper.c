@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -6,6 +7,28 @@
 #ifndef WEBHELPER_DEFAULT
 #define WEBHELPER_DEFAULT "--no-zygote --in-process-gpu -AudioServiceOutOfProcess"
 #endif
+
+// gamescope's layer answers VK_ERROR_OUT_OF_DATE_KHR when a window starts to bypass Xwayland.
+// Chromium ends its GPU process on that and leaves the window black.
+__attribute__((constructor)) static void webhelper_without_gamescope_layer(void) {
+  char exe[4096], cmdline[16384];
+  ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+  if (n <= 0) return;
+  exe[n] = 0;
+  const char *base = strrchr(exe, '/');
+  if (!base || strcmp(base + 1, "steamwebhelper")) return;
+  int fd = open("/proc/self/cmdline", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return;
+  n = read(fd, cmdline, sizeof cmdline - 1);
+  close(fd);
+  if (n <= 0) return;
+  cmdline[n] = 0;
+  for (ssize_t at = 0; at < n; at += (ssize_t)strlen(cmdline + at) + 1)
+    if (!strcmp(cmdline + at, "--use-angle=vulkan")) {
+      setenv("DISABLE_GAMESCOPE_WSI", "1", 1);
+      return;
+    }
+}
 
 static int is_webhelper_browser(const char *path, char *const argv[]) {
   if (!path || !argv) return 0;

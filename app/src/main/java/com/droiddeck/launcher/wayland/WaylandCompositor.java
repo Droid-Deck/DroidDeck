@@ -378,7 +378,10 @@ public final class WaylandCompositor {
 
     public static void setSessionLogFile(java.io.File file) {
         sessionLogFile = file;
+        nativeSetLogFile(file.getPath());
     }
+
+    private static native void nativeSetLogFile(String path);
 
     public static java.io.File currentLogFile() {
         return sessionLogFile;
