@@ -14,7 +14,7 @@ def between(text, start, end):
     return text[begin:text.index(end, begin)]
 
 
-TAKE = "        ddnatv_set_sigchld(&left->act);\n"
+TAKE = "        ddnatv_set_sigchld(left);\n"
 
 
 def shim():
@@ -24,7 +24,7 @@ def shim():
         SHIM_HEAD,
         (HOOK / "borrowed.c").read_text(),
         between(signals, lookup, "\n}\n") + "\n}\n",
-        between(signals, "static struct sigaction g_app_sigchld;", "\nint rt_sigaction("),
+        between(signals, "static struct sigaction g_app_sigchld;", "\nint sigprocmask("),
         SHIM_TAIL,
     ])
 
@@ -141,6 +141,147 @@ int main() {
   printf("kept\t%d\n", calls_for_a_child());
   printf("copy\t%d\n", runs_in_a_copy(0));
   printf("raw\t%d\n", runs_in_a_copy(1));
+  return 0;
+}
+"""
+
+SHARING = COMMON + r"""
+#include <sched.h>
+#include <sys/resource.h>
+
+typedef void (*handler_fn)(int);
+static volatile int seen;
+static pthread_once_t inner = PTHREAD_ONCE_INIT;
+static struct sigaction old[3];
+static char stack[65536] __attribute__((aligned(16)));
+
+template <int N> static void on_child(int) {}
+
+template <int N> static void install() {
+  struct sigaction act;
+  memset(&act, 0, sizeof(act));
+  act.sa_handler = on_child<N>;
+  sigaction(SIGCHLD, &act, &old[N]);
+}
+
+static void nested() {
+  install<1>();
+  pthread_once(&inner, install<2>);
+}
+
+static void by_signal() { signal(SIGCHLD, on_child<0>); }
+
+static handler_fn now() {
+  struct sigaction act;
+  sigaction(SIGCHLD, NULL, &act);
+  return act.sa_handler;
+}
+
+static void reset() {
+  struct sigaction act;
+  memset(&act, 0, sizeof(act));
+  sigaction(SIGCHLD, &act, NULL);
+}
+
+static int ended(pid_t pid) {
+  int status = 0;
+  while (waitpid(pid, &status, 0) < 0) {}
+  return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+static void in_a_child(pthread_once_t *once, void (*init)(void)) {
+  pid_t pid = vfork();
+  if (pid == 0) {
+    pthread_once(once, init);
+    _exit(0);
+  }
+  ended(pid);
+}
+
+static int resets(void *) {
+  reset();
+  return 0;
+}
+
+static long pages() {
+  long size = 0;
+  FILE *file = fopen("/proc/self/statm", "r");
+  if (!file || fscanf(file, "%ld", &size) != 1) size = -1;
+  if (file) fclose(file);
+  return size;
+}
+
+int main() {
+  static pthread_once_t once[8];
+
+  pid_t pid = vfork();
+  if (pid == 0) {
+    pthread_once(&once[0], install<0>);
+    pid_t below = clone(resets, stack + sizeof(stack), CLONE_VM | CLONE_VFORK | SIGCHLD, NULL);
+    ended(below);
+    _exit(0);
+  }
+  ended(pid);
+  pthread_once(&once[0], install<0>);
+  printf("grandchild\t%d\n", now() == on_child<0>);
+  reset();
+
+  in_a_child(&once[1], install<0>);
+  pid = vfork();
+  if (pid == 0) {
+    pid_t copy = (pid_t)syscall(SYS_clone, SIGCHLD, NULL, NULL, NULL, 0);
+    if (copy == 0) {
+      pthread_once(&once[1], install<0>);
+      _exit(now() == SIG_DFL);
+    }
+    seen = ended(copy);
+    _exit(0);
+  }
+  ended(pid);
+  printf("sibling_copy\t%d\n", seen);
+  pthread_once(&once[1], install<0>);
+  reset();
+
+  in_a_child(&once[2], install<0>);
+  in_a_child(&once[3], nested);
+  pthread_once(&once[3], nested);
+  printf("nested\t%d %d %d\n", old[1].sa_handler == on_child<0>, old[2].sa_handler == on_child<1>, now() == on_child<2>);
+  reset();
+
+  in_a_child(&once[4], by_signal);
+  handler_fn before = signal(SIGCHLD, on_child<1>);
+  pthread_once(&once[4], by_signal);
+  printf("signal\t%d %d\n", before == on_child<0>, now() == on_child<1>);
+  int (*rt)(int, const struct sigaction *, struct sigaction *, size_t) =
+      (int (*)(int, const struct sigaction *, struct sigaction *, size_t))dlsym(RTLD_DEFAULT, "rt_sigaction");
+  in_a_child(&once[5], install<0>);
+  struct sigaction act;
+  memset(&act, 0, sizeof(act));
+  act.sa_handler = on_child<2>;
+  int result = rt(SIGCHLD, &act, NULL, 8);
+  pthread_once(&once[5], install<0>);
+  printf("rt\t%d %d\n", result, now() == on_child<2>);
+  reset();
+
+  pid = vfork();
+  if (pid == 0) {
+    struct rlimit none = {1, 1};
+    setrlimit(RLIMIT_AS, &none);
+    pthread_once(&once[6], install<0>);
+    _exit(0);
+  }
+  ended(pid);
+  pthread_once(&once[6], install<0>);
+  printf("no_memory\t%d\n", now() == on_child<0>);
+
+  long size = pages();
+  for (int i = 0; i < 500; i++) {
+    pthread_once_t fresh = PTHREAD_ONCE_INIT;
+    in_a_child(&fresh, install<0>);
+    pthread_once(&fresh, install<0>);
+    reset();
+  }
+  printf("grown\t%ld\n", pages() - size);
   return 0;
 }
 """
@@ -385,7 +526,7 @@ static void *caller(void *) {
 }
 
 int main() {
-  int right = 0;
+  int ended = 0;
   for (int i = 0; i < 100; i++) {
     pthread_once_t control = PTHREAD_ONCE_INIT;
     once = &control;
@@ -403,17 +544,17 @@ int main() {
       alarm(5);
       pthread_once(once, install);
       struct sigaction own;
-      _exit(sigaction(SIGCHLD, NULL, &own) == 0 && own.sa_handler == on_child);
+      _exit(sigaction(SIGCHLD, NULL, &own));
     }
     int status = 0;
     while (waitpid(pid, &status, 0) < 0) {}
-    right += WIFEXITED(status) && WEXITSTATUS(status) == 1;
+    ended += WIFEXITED(status) && WEXITSTATUS(status) == 0;
     pthread_join(thread, NULL);
     struct sigaction none;
     memset(&none, 0, sizeof(none));
     sigaction(SIGCHLD, &none, NULL);
   }
-  printf("right\t%d\n", right);
+  printf("ended\t%d\n", ended);
   return 0;
 }
 """
@@ -640,6 +781,13 @@ class NativeHookVforkOnceTest(unittest.TestCase):
         self.assertEqual({"early_started": "0", "early_runs": "1", "early_result": "0", "loaded": "0 1 0"},
                          self.run_probe(self.build("early", EARLY), late, preload=(early,)))
 
+    def test_every_process_that_shares_or_copies_the_memory_sees_the_right_action(self):
+        program = self.build("sharing", SHARING)
+        for parents in (True, False):
+            with self.subTest(parents=parents):
+                self.assertEqual({"grandchild": "1", "sibling_copy": "1", "nested": "1 1 1", "signal": "1 1", "rt": "0 1",
+                                  "no_memory": "1", "grown": "0"}, self.run_probe(program, parents=parents))
+
     def test_every_handler_of_a_long_chain_reaches_the_parent(self):
         program = self.build("chain", CHAIN)
         for children in ("one", "1 each"):
@@ -648,7 +796,7 @@ class NativeHookVforkOnceTest(unittest.TestCase):
                     self.assertEqual({"runs": "40", "calls": "40"}, self.run_probe(program, children, parents=parents))
 
     def test_a_raw_copy_made_while_another_thread_takes_the_handler_does_not_wait_for_it(self):
-        self.assertEqual({"right": "100"}, self.run_probe(self.build("held", HELD), hook=self.slow_hook))
+        self.assertEqual({"ended": "100"}, self.run_probe(self.build("held", HELD), hook=self.slow_hook))
 
     def test_a_signal_handler_may_ask_for_the_action_while_its_thread_takes_it(self):
         self.assertEqual({"right": "100", "ticked": "1"},

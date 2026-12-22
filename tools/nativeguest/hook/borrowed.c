@@ -4,13 +4,19 @@
 
 typedef int (*ddnatv_once_fn)(pthread_once_t *, void (*)(void));
 
-struct ddnatv_left_sigchld { struct sigaction act; pid_t from; };
+#define DDNATV_LEFT_SLOTS 20
+
+struct ddnatv_shared {
+    pid_t owner;
+    int taking;
+    unsigned claimed, latest, taken;
+    struct sigaction left[DDNATV_LEFT_SLOTS];
+};
+_Static_assert(sizeof(struct ddnatv_shared) <= 4096, "one page");
 
 enum { DDNATV_SETUP_NONE, DDNATV_SETUP_RUNS, DDNATV_SETUP_SET_SIGCHLD };
 
-static pid_t *g_memory_owner;
-static struct ddnatv_left_sigchld *g_left_sigchld;
-static pid_t g_sigchld_taker;
+static struct ddnatv_shared *g_shared;
 static int g_borrowed_action;
 static pthread_once_t g_once_done = PTHREAD_ONCE_INIT;
 static __thread int t_borrowed_setup;
@@ -20,24 +26,38 @@ static int (*get_real_sigaction(void))(int, const struct sigaction *, struct sig
 static void ddnatv_adopt_sigchld(int alone);
 static void ddnatv_set_sigchld(const struct sigaction *act);
 
+static pid_t ddnatv_memory_owner(void) {
+    return g_shared ? __atomic_load_n(&g_shared->owner, __ATOMIC_ACQUIRE) : 0;
+}
+
 static int ddnatv_borrows_memory(void) {
-    pid_t owner = g_memory_owner ? __atomic_load_n(g_memory_owner, __ATOMIC_ACQUIRE) : 0;
-    return owner && owner != (pid_t)syscall(SYS_getpid) && owner == (pid_t)syscall(SYS_getppid);
+    pid_t owner = ddnatv_memory_owner();
+    return owner && owner != (pid_t)syscall(SYS_getpid);
 }
 
-static void ddnatv_own_memory(void) {
-    if (__atomic_load_n(&g_borrowed_action, __ATOMIC_ACQUIRE)) ddnatv_adopt_sigchld(1);
-    struct ddnatv_left_sigchld *left = __atomic_load_n(&g_left_sigchld, __ATOMIC_ACQUIRE);
-    if (left && left->from == (pid_t)syscall(SYS_getppid)) __atomic_store_n(&g_left_sigchld, NULL, __ATOMIC_RELEASE);
-    __atomic_store_n(g_memory_owner, (pid_t)syscall(SYS_getpid), __ATOMIC_RELEASE);
+static const struct sigaction *ddnatv_left_sigchld(unsigned *latest) {
+    *latest = g_shared ? __atomic_load_n(&g_shared->latest, __ATOMIC_ACQUIRE) : 0;
+    if (!g_shared || *latest == __atomic_load_n(&g_shared->taken, __ATOMIC_ACQUIRE)) return NULL;
+    return &g_shared->left[*latest % DDNATV_LEFT_SLOTS];
 }
 
-static int ddnatv_unowned_copy(void) {
-    return g_memory_owner && !__atomic_load_n(g_memory_owner, __ATOMIC_ACQUIRE);
+static void ddnatv_take_sigchld(void) {
+    unsigned latest;
+    if (!ddnatv_left_sigchld(&latest) || ddnatv_borrows_memory()) return;
+    uint64_t block = ~(1ull << (SIGSYS - 1)), mask = 0;
+    syscall(SYS_rt_sigprocmask, SIG_SETMASK, &block, &mask, sizeof(mask));
+    while (__atomic_exchange_n(&g_shared->taking, 1, __ATOMIC_ACQUIRE)) sched_yield();
+    for (const struct sigaction *left; (left = ddnatv_left_sigchld(&latest));) {
+        ddnatv_set_sigchld(left);
+        __atomic_store_n(&g_shared->taken, latest, __ATOMIC_RELEASE);
+    }
+    __atomic_store_n(&g_shared->taking, 0, __ATOMIC_RELEASE);
+    syscall(SYS_rt_sigprocmask, SIG_SETMASK, &mask, NULL, sizeof(mask));
 }
 
 static void ddnatv_forked(void) {
-    if (g_memory_owner) ddnatv_own_memory();
+    if (g_borrowed_action) ddnatv_adopt_sigchld(1);
+    __atomic_store_n(&g_shared->owner, (pid_t)syscall(SYS_getpid), __ATOMIC_RELEASE);
 }
 
 static void ddnatv_once_nothing(void) {}
@@ -58,47 +78,25 @@ static void ddnatv_track_memory_owner(void) {
     size_t size = (size_t)sysconf(_SC_PAGESIZE);
     void *page = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (page == MAP_FAILED) return;
-    if (madvise(page, size, MADV_WIPEONFORK) != 0 || pthread_atfork(NULL, NULL, ddnatv_forked) != 0) {
+    if (madvise(page, size, MADV_WIPEONFORK) != 0) {
         munmap(page, size);
         return;
     }
-    *(pid_t *)page = (pid_t)syscall(SYS_getpid);
-    __atomic_store_n(&g_memory_owner, page, __ATOMIC_RELEASE);
-}
-
-static void ddnatv_take_sigchld(void) {
-    if (ddnatv_borrows_memory()) return;
-    if (ddnatv_unowned_copy()) ddnatv_own_memory();
-    const pid_t me = (pid_t)syscall(SYS_getpid);
-    uint64_t block = ~(1ull << (SIGSYS - 1)), mask = 0;
-    syscall(SYS_rt_sigprocmask, SIG_SETMASK, &block, &mask, sizeof(mask));
-    for (;;) {
-        pid_t taker = __atomic_load_n(&g_sigchld_taker, __ATOMIC_ACQUIRE);
-        if (taker != me && __atomic_compare_exchange_n(&g_sigchld_taker, &taker, me, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) break;
-        sched_yield();
-    }
-    struct ddnatv_left_sigchld *left;
-    while ((left = __atomic_load_n(&g_left_sigchld, __ATOMIC_ACQUIRE))) {
-        ddnatv_set_sigchld(&left->act);
-        __atomic_compare_exchange_n(&g_left_sigchld, &left, NULL, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
-    }
-    __atomic_store_n(&g_sigchld_taker, 0, __ATOMIC_RELEASE);
-    syscall(SYS_rt_sigprocmask, SIG_SETMASK, &mask, NULL, sizeof(mask));
+    g_shared = page;
+    g_shared->owner = (pid_t)syscall(SYS_getpid);
+    if (pthread_atfork(ddnatv_take_sigchld, NULL, ddnatv_forked) != 0) g_shared = NULL;
 }
 
 static void ddnatv_borrowed_init(void) {
-    int (*real_sig)(int, const struct sigaction *, struct sigaction *) = get_real_sigaction();
-    const int before = t_borrowed_setup;
-    t_borrowed_setup = DDNATV_SETUP_RUNS;
+    const int nested = t_borrowed_setup != DDNATV_SETUP_NONE;
+    if (!nested) t_borrowed_setup = DDNATV_SETUP_RUNS;
     t_once_init();
     if (t_borrowed_setup == DDNATV_SETUP_SET_SIGCHLD) {
-        struct ddnatv_left_sigchld *left = mmap(NULL, sizeof(*left), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        if (left != MAP_FAILED && real_sig(SIGCHLD, NULL, &left->act) == 0) {
-            left->from = (pid_t)syscall(SYS_getpid);
-            __atomic_store_n(&g_left_sigchld, left, __ATOMIC_RELEASE);
-        }
+        unsigned mine = __atomic_add_fetch(&g_shared->claimed, 1, __ATOMIC_RELAXED);
+        get_real_sigaction()(SIGCHLD, NULL, &g_shared->left[mine % DDNATV_LEFT_SLOTS]);
+        __atomic_store_n(&g_shared->latest, mine, __ATOMIC_RELEASE);
     }
-    t_borrowed_setup = before;
+    if (!nested) t_borrowed_setup = DDNATV_SETUP_NONE;
 }
 
 int pthread_once(pthread_once_t *control, void (*init)(void)) {
@@ -109,6 +107,6 @@ int pthread_once(pthread_once_t *control, void (*init)(void)) {
         return once(control, ddnatv_borrowed_init);
     }
     int result = once(control, init);
-    if (__atomic_load_n(&g_left_sigchld, __ATOMIC_ACQUIRE)) ddnatv_take_sigchld();
+    ddnatv_take_sigchld();
     return result;
 }
