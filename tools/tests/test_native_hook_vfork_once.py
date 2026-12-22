@@ -14,7 +14,15 @@ def between(text, start, end):
     return text[begin:text.index(end, begin)]
 
 
-TAKE = "        ddnatv_set_sigchld(left);\n"
+TAKE = "        if (ddnatv_memory_owner() || ddnatv_keeps_sigchld()) ddnatv_set_sigchld(&left);\n"
+LEAVE = "            get_real_sigaction()(SIGCHLD, NULL, &slot->act);\n"
+LEAVE_IN_HALVES = """    struct sigaction act;
+    get_real_sigaction()(SIGCHLD, NULL, &act);
+    slot->act.sa_handler = act.sa_handler;
+    ddnatv_test_halfway();
+    slot->act.sa_mask = act.sa_mask;
+    slot->act.sa_flags = act.sa_flags;
+"""
 
 
 def shim():
@@ -49,6 +57,9 @@ static void remember_app_sigsys(const struct sigaction *act, struct sigaction *o
 
 SHIM_TAIL = r"""
 int ddnatv_test_started;
+void ddnatv_test_fill(int busy) {
+  for (int i = 0; i < DDNATV_LEFT_SLOTS; i++) g_left[i].busy = busy;
+}
 static void ddh_reap_unclaimed(void) {}
 static int ddh_listed(const char *list, const char *name, char *const argv[]) { (void)list; (void)name; (void)argv; return 0; }
 __attribute__((constructor)) static void start(void) {
@@ -60,128 +71,32 @@ __attribute__((constructor)) static void start(void) {
 COMMON = r"""
 #include <dlfcn.h>
 #include <pthread.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
-"""
-
-PARENT = COMMON + r"""
-static pthread_once_t once = PTHREAD_ONCE_INIT;
-static struct sigaction before;
-static volatile sig_atomic_t calls;
-static volatile int runs, shared;
-
-static void on_child(int) { calls = calls + 1; }
-
-static void install() {
-  struct sigaction act;
-  memset(&act, 0, sizeof(act));
-  act.sa_handler = on_child;
-  sigaction(SIGCHLD, &act, &before);
-  runs = runs + 1;
-}
-
-static int calls_for_a_child() {
-  int seen = calls;
-  pid_t pid = fork();
-  if (pid == 0) _exit(0);
-  while (waitpid(pid, NULL, 0) < 0) {}
-  return calls - seen;
-}
-
-static int runs_in_a_copy(int raw) {
-  int status = 0;
-  pthread_once_t own = PTHREAD_ONCE_INIT;
-  pid_t pid = raw ? (pid_t)syscall(SYS_clone, SIGCHLD, NULL, NULL, NULL, 0) : fork();
-  if (pid == 0) {
-    int seen = runs;
-    pthread_once(&own, install);
-    pthread_once(&own, install);
-    _exit(runs - seen);
-  }
-  while (waitpid(pid, &status, 0) < 0) {}
-  return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-}
-
-int main() {
-  pid_t pid = vfork();
-  if (pid == 0) {
-    shared = 1;
-    pthread_once(&once, install);
-    int status = 0;
-    pid_t copy = fork();
-    if (copy == 0) {
-      int seen = runs;
-      pthread_once(&once, install);
-      _exit(runs - seen);
-    }
-    while (waitpid(copy, &status, 0) < 0) {}
-    _exit(status ? 1 : 0);
-  }
-  int status = -1;
-  waitpid(pid, &status, 0);
-  printf("shared\t%d\n", shared);
-  printf("inherited\t%d\n", status);
-  pthread_once(&once, install);
-  pthread_once(&once, install);
-  printf("runs\t%d\n", runs);
-  printf("default\t%d\n", before.sa_handler == SIG_DFL);
-  printf("handled\t%d\n", calls_for_a_child());
-  pid = vfork();
-  if (pid == 0) {
-    struct sigaction act;
-    memset(&act, 0, sizeof(act));
-    sigaction(SIGCHLD, &act, NULL);
-    _exit(0);
-  }
-  while (waitpid(pid, NULL, 0) < 0) {}
-  printf("kept\t%d\n", calls_for_a_child());
-  printf("copy\t%d\n", runs_in_a_copy(0));
-  printf("raw\t%d\n", runs_in_a_copy(1));
-  return 0;
-}
-"""
-
-SHARING = COMMON + r"""
-#include <sched.h>
-#include <sys/resource.h>
 
 typedef void (*handler_fn)(int);
-static volatile int seen;
-static pthread_once_t inner = PTHREAD_ONCE_INIT;
-static struct sigaction old[3];
 static char stack[65536] __attribute__((aligned(16)));
 
-template <int N> static void on_child(int) {}
-
-template <int N> static void install() {
-  struct sigaction act;
+static handler_fn handle(handler_fn handler, int flags = 0) {
+  struct sigaction act, old;
   memset(&act, 0, sizeof(act));
-  act.sa_handler = on_child<N>;
-  sigaction(SIGCHLD, &act, &old[N]);
+  act.sa_handler = handler;
+  act.sa_flags = flags;
+  return sigaction(SIGCHLD, &act, &old) == 0 ? old.sa_handler : SIG_ERR;
 }
-
-static void nested() {
-  install<1>();
-  pthread_once(&inner, install<2>);
-}
-
-static void by_signal() { signal(SIGCHLD, on_child<0>); }
 
 static handler_fn now() {
   struct sigaction act;
-  sigaction(SIGCHLD, NULL, &act);
-  return act.sa_handler;
+  return sigaction(SIGCHLD, NULL, &act) == 0 ? act.sa_handler : SIG_ERR;
 }
 
-static void reset() {
-  struct sigaction act;
-  memset(&act, 0, sizeof(act));
-  sigaction(SIGCHLD, &act, NULL);
-}
+static pid_t copied(int raw) { return raw ? (pid_t)syscall(SYS_clone, SIGCHLD, NULL, NULL, NULL, 0) : fork(); }
 
 static int ended(pid_t pid) {
   int status = 0;
@@ -197,9 +112,89 @@ static void in_a_child(pthread_once_t *once, void (*init)(void)) {
   }
   ended(pid);
 }
+"""
+
+PARENT = COMMON + r"""
+static pthread_once_t once = PTHREAD_ONCE_INIT;
+static handler_fn before;
+static volatile sig_atomic_t calls;
+static volatile int runs, shared, inherited;
+
+static void on_child(int) { calls = calls + 1; }
+
+static void install() {
+  before = handle(on_child);
+  runs = runs + 1;
+}
+
+static int calls_for_a_child() {
+  int seen = calls;
+  pid_t pid = fork();
+  if (pid == 0) _exit(0);
+  ended(pid);
+  return calls - seen;
+}
+
+static int runs_in_a_copy(int raw, pthread_once_t *control) {
+  pid_t pid = copied(raw);
+  if (pid == 0) {
+    int seen = runs;
+    pthread_once(control, install);
+    pthread_once(control, install);
+    _exit(runs - seen);
+  }
+  return ended(pid);
+}
+
+int main() {
+  pid_t pid = vfork();
+  if (pid == 0) {
+    shared = 1;
+    pthread_once(&once, install);
+    inherited = runs_in_a_copy(0, &once);
+    _exit(0);
+  }
+  ended(pid);
+  pthread_once(&once, install);
+  pthread_once(&once, install);
+  printf("shared\t%d\ninherited\t%d\nruns\t%d\n", shared, inherited, runs);
+  printf("default\t%d\nhandled\t%d\n", before == SIG_DFL, calls_for_a_child());
+  pid = vfork();
+  if (pid == 0) {
+    handle(SIG_DFL);
+    _exit(0);
+  }
+  ended(pid);
+  printf("kept\t%d\n", calls_for_a_child());
+  pthread_once_t fresh = PTHREAD_ONCE_INIT;
+  printf("copy\t%d\n", runs_in_a_copy(0, &fresh));
+  printf("raw\t%d\n", runs_in_a_copy(1, &fresh));
+  return 0;
+}
+"""
+
+SHARING = COMMON + r"""
+#include <sys/resource.h>
+
+static volatile int seen, kept;
+static pthread_once_t inner = PTHREAD_ONCE_INIT;
+static handler_fn old[3];
+
+template <int N> static void on_child(int) {}
+
+template <int N> static void install() { old[N] = handle(on_child<N>); }
+
+static void nothing() {}
+
+static void nested() {
+  install<1>();
+  pthread_once(&inner, install<2>);
+}
+
+static void by_signal() { signal(SIGCHLD, on_child<0>); }
 
 static int resets(void *) {
-  reset();
+  handle(SIG_DFL);
   return 0;
 }
 
@@ -212,7 +207,7 @@ static long pages() {
 }
 
 int main() {
-  static pthread_once_t once[8];
+  static pthread_once_t once[9];
 
   pid_t pid = vfork();
   if (pid == 0) {
@@ -224,12 +219,12 @@ int main() {
   ended(pid);
   pthread_once(&once[0], install<0>);
   printf("grandchild\t%d\n", now() == on_child<0>);
-  reset();
+  handle(SIG_DFL);
 
   in_a_child(&once[1], install<0>);
   pid = vfork();
   if (pid == 0) {
-    pid_t copy = (pid_t)syscall(SYS_clone, SIGCHLD, NULL, NULL, NULL, 0);
+    pid_t copy = copied(1);
     if (copy == 0) {
       pthread_once(&once[1], install<0>);
       _exit(now() == SIG_DFL);
@@ -240,13 +235,26 @@ int main() {
   ended(pid);
   printf("sibling_copy\t%d\n", seen);
   pthread_once(&once[1], install<0>);
-  reset();
+  handle(SIG_DFL);
 
   in_a_child(&once[2], install<0>);
   in_a_child(&once[3], nested);
   pthread_once(&once[3], nested);
-  printf("nested\t%d %d %d\n", old[1].sa_handler == on_child<0>, old[2].sa_handler == on_child<1>, now() == on_child<2>);
-  reset();
+  printf("nested\t%d %d %d\n", old[1] == on_child<0>, old[2] == on_child<1>, now() == on_child<2>);
+  handle(SIG_DFL);
+
+  in_a_child(&once[7], install<0>);
+  pid = vfork();
+  if (pid == 0) {
+    handle(SIG_IGN);
+    pthread_once(&once[8], nothing);
+    kept = now() == SIG_IGN;
+    _exit(0);
+  }
+  ended(pid);
+  pthread_once(&once[7], install<0>);
+  printf("unrelated\t%d %d\n", kept, now() == on_child<0>);
+  handle(SIG_DFL);
 
   in_a_child(&once[4], by_signal);
   handler_fn before = signal(SIGCHLD, on_child<1>);
@@ -261,7 +269,7 @@ int main() {
   int result = rt(SIGCHLD, &act, NULL, 8);
   pthread_once(&once[5], install<0>);
   printf("rt\t%d %d\n", result, now() == on_child<2>);
-  reset();
+  handle(SIG_DFL);
 
   pid = vfork();
   if (pid == 0) {
@@ -279,7 +287,7 @@ int main() {
     pthread_once_t fresh = PTHREAD_ONCE_INIT;
     in_a_child(&fresh, install<0>);
     pthread_once(&fresh, install<0>);
-    reset();
+    handle(SIG_DFL);
   }
   printf("grown\t%ld\n", pages() - size);
   return 0;
@@ -287,36 +295,19 @@ int main() {
 """
 
 COPIES = COMMON + r"""
-#include <sched.h>
-#include <stdlib.h>
 
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 static volatile int runs;
 static volatile sig_atomic_t calls;
-static char stack[65536] __attribute__((aligned(16)));
 
 static void on_child(int) { calls = calls + 1; }
 
 static void install() {
-  struct sigaction act;
-  memset(&act, 0, sizeof(act));
-  act.sa_handler = on_child;
-  sigaction(SIGCHLD, &act, NULL);
+  handle(on_child);
   runs = runs + 1;
 }
 
-static int has_handler() {
-  struct sigaction own;
-  return sigaction(SIGCHLD, NULL, &own) == 0 && own.sa_handler == on_child;
-}
-
-static pid_t copied(int raw) { return raw ? (pid_t)syscall(SYS_clone, SIGCHLD, NULL, NULL, NULL, 0) : fork(); }
-
-static int result(pid_t pid) {
-  int status = 0;
-  while (waitpid(pid, &status, 0) < 0) {}
-  return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-}
+static int has_handler() { return now() == on_child; }
 
 static int in_a_copy(int raw, int once_first) {
   pid_t pid = copied(raw);
@@ -328,10 +319,10 @@ static int in_a_copy(int raw, int once_first) {
     int before = calls;
     pid_t child = fork();
     if (child == 0) _exit(0);
-    result(child);
+    ended(child);
     _exit((runs - seen) * 100 + handler * 10 + (calls - before));
   }
-  return result(pid);
+  return ended(pid);
 }
 
 static int shares_signals(void *) {
@@ -347,39 +338,37 @@ int main() {
     for (int i = 0; i < 4; i++) from_child[i] = in_a_copy(i & 1, i >> 1);
     _exit(0);
   }
-  result(pid);
+  ended(pid);
   printf("child\t%d %d %d %d\n", from_child[0], from_child[1], from_child[2], from_child[3]);
   int by_fork = in_a_copy(0, 1), by_clone = in_a_copy(1, 1);
   printf("parent\t%d %d\n", by_fork, by_clone);
   printf("asked\t%d\n", has_handler());
   pid = vfork();
   if (pid == 0) {
-    struct sigaction act;
-    memset(&act, 0, sizeof(act));
-    sigaction(SIGCHLD, &act, NULL);
+    handle(SIG_DFL);
     pid_t copy = fork();
     if (copy == 0) _exit(has_handler());
-    reset = result(copy);
+    reset = ended(copy);
     static pthread_once_t second = PTHREAD_ONCE_INIT;
     pthread_once(&second, install);
-    sigaction(SIGCHLD, &act, NULL);
+    handle(SIG_DFL);
     for (int raw = 0; raw < 2; raw++) {
       copy = copied(raw);
       if (copy == 0) {
         pthread_once(&second, install);
         _exit(has_handler());
       }
-      reset = reset * 10 + result(copy);
+      reset = reset * 10 + ended(copy);
     }
     _exit(0);
   }
-  result(pid);
+  ended(pid);
   pid = clone(shares_signals, stack + sizeof(stack), CLONE_VM | CLONE_SIGHAND | SIGCHLD, NULL);
-  result(pid);
+  ended(pid);
   int before = calls, shared = has_handler();
   pid = fork();
   if (pid == 0) _exit(0);
-  result(pid);
+  ended(pid);
   printf("reset\t%d\nsignals\t%d %d\n", reset, shared, calls - before);
   return 0;
 }
@@ -469,20 +458,17 @@ CHAIN = COMMON + r"""
 
 static const int count = 40;
 static pthread_once_t controls[count];
-static struct sigaction old[count];
+static handler_fn old[count];
 static volatile sig_atomic_t calls;
 static volatile int runs;
 
 template <int N> static void handler(int sig) {
   calls = calls + 1;
-  if (old[N].sa_handler != SIG_DFL && old[N].sa_handler != SIG_IGN) old[N].sa_handler(sig);
+  if (old[N] != SIG_DFL && old[N] != SIG_IGN) old[N](sig);
 }
 
 template <int N> static void install() {
-  struct sigaction act;
-  memset(&act, 0, sizeof(act));
-  act.sa_handler = handler<N>;
-  sigaction(SIGCHLD, &act, &old[N]);
+  old[N] = handle(handler<N>);
   runs = runs + 1;
 }
 
@@ -494,7 +480,7 @@ template <int... N> static void set_up(int each, std::integer_sequence<int, N...
       for (int k = i; k < i + each; k++) pthread_once(&controls[k], all[k]);
       _exit(0);
     }
-    while (waitpid(pid, NULL, 0) < 0) {}
+    ended(pid);
   }
   pthread_once(&controls[0], all[0]);
 }
@@ -512,13 +498,7 @@ HELD = COMMON + r"""
 static pthread_once_t *once;
 
 static void on_child(int) {}
-
-static void install() {
-  struct sigaction act;
-  memset(&act, 0, sizeof(act));
-  act.sa_handler = on_child;
-  sigaction(SIGCHLD, &act, NULL);
-}
+static void install() { handle(on_child); }
 
 static void *caller(void *) {
   pthread_once(once, install);
@@ -526,35 +506,26 @@ static void *caller(void *) {
 }
 
 int main() {
-  int ended = 0;
+  int right = 0;
   for (int i = 0; i < 100; i++) {
     pthread_once_t control = PTHREAD_ONCE_INIT;
     once = &control;
-    pid_t pid = vfork();
-    if (pid == 0) {
-      pthread_once(once, install);
-      _exit(0);
-    }
-    while (waitpid(pid, NULL, 0) < 0) {}
+    in_a_child(once, install);
     pthread_t thread;
     pthread_create(&thread, NULL, caller, NULL);
     usleep((unsigned)(i * 10));
-    pid = (pid_t)syscall(SYS_clone, SIGCHLD, NULL, NULL, NULL, 0);
+    pid_t pid = copied(1);
     if (pid == 0) {
       alarm(5);
       pthread_once(once, install);
-      struct sigaction own;
-      _exit(sigaction(SIGCHLD, NULL, &own));
+      handler_fn own = now();
+      _exit(own == on_child || own == SIG_DFL ? 0 : 1);
     }
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0) {}
-    ended += WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    right += ended(pid) == 0;
     pthread_join(thread, NULL);
-    struct sigaction none;
-    memset(&none, 0, sizeof(none));
-    sigaction(SIGCHLD, &none, NULL);
+    handle(SIG_DFL);
   }
-  printf("ended\t%d\n", ended);
+  printf("right\t%d\n", right);
   return 0;
 }
 """
@@ -565,22 +536,15 @@ INTERRUPTED = COMMON + r"""
 static volatile sig_atomic_t ticks;
 
 static void on_child(int) {}
+static void install() { handle(on_child); }
 
 static void on_tick(int) {
-  struct sigaction now;
-  sigaction(SIGCHLD, NULL, &now);
+  now();
   ticks = ticks + 1;
 }
 
-static void install() {
-  struct sigaction act;
-  memset(&act, 0, sizeof(act));
-  act.sa_handler = on_child;
-  sigaction(SIGCHLD, &act, NULL);
-}
-
 int main() {
-  struct sigaction act, now;
+  struct sigaction act;
   memset(&act, 0, sizeof(act));
   act.sa_handler = on_tick;
   act.sa_flags = SA_RESTART;
@@ -590,68 +554,116 @@ int main() {
   int right = 0;
   for (int i = 0; i < 100; i++) {
     pthread_once_t control = PTHREAD_ONCE_INIT;
-    pid_t pid = vfork();
-    if (pid == 0) {
-      pthread_once(&control, install);
-      _exit(0);
-    }
-    while (waitpid(pid, NULL, 0) < 0) {}
+    in_a_child(&control, install);
     pthread_once(&control, install);
-    right += sigaction(SIGCHLD, NULL, &now) == 0 && now.sa_handler == on_child;
-    memset(&now, 0, sizeof(now));
-    sigaction(SIGCHLD, &now, NULL);
+    right += now() == on_child;
+    handle(SIG_DFL);
   }
   printf("right\t%d\nticked\t%d\n", right, ticks > 0);
   return 0;
 }
 """
+RAW = COMMON + r"""
+static pthread_once_t first = PTHREAD_ONCE_INIT, second = PTHREAD_ONCE_INIT;
+static volatile int ran, inherited;
 
-UNRELATED = COMMON + r"""
-static volatile int kept, set;
+template <int N> static void on_child(int) { ran = N; }
+template <int N> static void install() { handle(on_child<N>); }
 
-static void on_child(int) {}
+static int runs_now() {
+  ran = 9;
+  raise(SIGCHLD);
+  return ran;
+}
 
-static void install() {
+int main() {
+  handle(on_child<0>);
+  in_a_child(&first, install<1>);
+  pid_t pid = copied(1);
+  if (pid == 0) {
+    pthread_once(&first, install<1>);
+    _exit(runs_now());
+  }
+  printf("waiting\t%d\n", ended(pid));
+  pthread_once(&first, install<1>);
+  pid = vfork();
+  if (pid == 0) {
+    pid_t copy = copied(1);
+    if (copy == 0) {
+      in_a_child(&second, install<2>);
+      pthread_once(&second, install<2>);
+      _exit(runs_now());
+    }
+    inherited = ended(copy);
+    _exit(0);
+  }
+  ended(pid);
+  printf("own_child\t%d\n", inherited);
+  return 0;
+}
+"""
+
+LAPPED = COMMON + r"""
+static pthread_once_t held = PTHREAD_ONCE_INIT, full = PTHREAD_ONCE_INIT, others[40];
+static volatile int paused, go, runs;
+static volatile pid_t writer;
+
+template <int N> static void on_child(int) {}
+
+template <int N> static void install() {
   struct sigaction act;
   memset(&act, 0, sizeof(act));
-  act.sa_handler = on_child;
+  act.sa_handler = on_child<N>;
+  sigaddset(&act.sa_mask, N);
   sigaction(SIGCHLD, &act, NULL);
 }
 
-static void nothing() {}
+extern "C" void ddnatv_test_halfway() {
+  if ((pid_t)syscall(SYS_getpid) != writer) return;
+  paused = 1;
+  while (!go) usleep(200);
+}
 
-int main() {
-  static pthread_once_t first = PTHREAD_ONCE_INIT, second = PTHREAD_ONCE_INIT;
+static void *starter(void *) {
   pid_t pid = vfork();
   if (pid == 0) {
-    pthread_once(&first, install);
+    writer = (pid_t)syscall(SYS_getpid);
+    pthread_once(&held, install<SIGUSR1>);
     _exit(0);
   }
-  while (waitpid(pid, NULL, 0) < 0) {}
-  pid = vfork();
-  if (pid == 0) {
-    struct sigaction none, now;
-    memset(&none, 0, sizeof(none));
-    none.sa_handler = SIG_IGN;
-    sigaction(SIGCHLD, &none, NULL);
-    pthread_once(&second, nothing);
-    sigaction(SIGCHLD, NULL, &now);
-    kept = now.sa_handler == SIG_IGN;
-    _exit(0);
-  }
-  while (waitpid(pid, NULL, 0) < 0) {}
-  pthread_once(&first, install);
-  struct sigaction now;
-  sigaction(SIGCHLD, NULL, &now);
-  set = now.sa_handler == on_child;
-  printf("kept\t%d\nset\t%d\n", kept, set);
+  ended(pid);
+  return NULL;
+}
+
+static void counted() {
+  install<SIGUSR1>();
+  runs = runs + 1;
+}
+
+int main() {
+  void (*fill)(int) = (void (*)(int))dlsym(RTLD_DEFAULT, "ddnatv_test_fill");
+  alarm(20);
+  fill(1);
+  in_a_child(&full, counted);
+  pthread_once(&full, counted);
+  printf("full\t%d %d\n", runs, now() == SIG_DFL);
+  fill(0);
+  pthread_t thread;
+  pthread_create(&thread, NULL, starter, NULL);
+  while (!paused) usleep(200);
+  for (auto &other : others) in_a_child(&other, install<SIGUSR2>);
+  go = 1;
+  pthread_join(thread, NULL);
+  struct sigaction act;
+  sigaction(SIGCHLD, NULL, &act);
+  int first = act.sa_handler == on_child<SIGUSR1>;
+  printf("whole\t%d\n", (first || act.sa_handler == on_child<SIGUSR2>) &&
+         sigismember(&act.sa_mask, first ? SIGUSR1 : SIGUSR2) && !sigismember(&act.sa_mask, first ? SIGUSR2 : SIGUSR1));
   return 0;
 }
 """
 
 THREADS = COMMON + r"""
-#include <stdlib.h>
-
 static pthread_once_t *once;
 static volatile int runs, child_runs, early;
 static __thread volatile sig_atomic_t calls;
@@ -660,11 +672,7 @@ static pthread_barrier_t gate;
 static void on_child(int) { calls = calls + 1; }
 
 static void install() {
-  struct sigaction act;
-  memset(&act, 0, sizeof(act));
-  act.sa_handler = on_child;
-  act.sa_flags = SA_RESTART;
-  sigaction(SIGCHLD, &act, NULL);
+  handle(on_child, SA_RESTART);
   usleep((unsigned)(rand() & 127));
   __atomic_add_fetch(&runs, 1, __ATOMIC_SEQ_CST);
   if ((pid_t)syscall(SYS_getpid) != getpgrp()) __atomic_add_fetch(&child_runs, 1, __ATOMIC_SEQ_CST);
@@ -673,12 +681,7 @@ static void install() {
 static void *starter(void *delay) {
   pthread_barrier_wait(&gate);
   if (delay) usleep((unsigned)(size_t)delay);
-  pid_t pid = vfork();
-  if (pid == 0) {
-    pthread_once(once, install);
-    _exit(0);
-  }
-  while (waitpid(pid, NULL, 0) < 0) {}
+  in_a_child(once, install);
   return NULL;
 }
 
@@ -707,9 +710,7 @@ int main(int, char **argv) {
     wrong += runs != 1;
     borrowed += child_runs;
     pthread_barrier_destroy(&gate);
-    struct sigaction none;
-    memset(&none, 0, sizeof(none));
-    sigaction(SIGCHLD, &none, NULL);
+    handle(SIG_DFL);
   }
   printf("early\t%d\nwrong\t%d\n", early, wrong);
   fprintf(stderr, "%d of %d in a child\n", borrowed, rounds);
@@ -728,14 +729,18 @@ class NativeHookVforkOnceTest(unittest.TestCase):
         cls.flags = flags.replace("\\\n", " ").split()
         cls.tmp = tempfile.TemporaryDirectory()
         cls.dir = Path(cls.tmp.name)
-        (cls.dir / "shim.c").write_text(shim())
-        cls.hook = cls.dir / "shim.so"
-        cls.slow_hook = cls.dir / "slow.so"
-        slow = shim().replace(TAKE, "        usleep(400);\n" + TAKE + "        usleep(400);\n")
-        assert slow != shim()
-        (cls.dir / "slow.c").write_text(slow)
-        for out, source in ((cls.hook, "shim.c"), (cls.slow_hook, "slow.c")):
-            subprocess.run([cls.cc, *cls.flags, "-o", str(out), str(cls.dir / source), "-ldl"], check=True)
+        source = shim()
+        assert source.count(TAKE) == source.count(LEAVE) == 1
+        cls.hook = cls.build_hook("shim", source)
+        cls.slow_hook = cls.build_hook("slow", source.replace(TAKE, "        usleep(400);\n" + TAKE + "        usleep(400);\n"))
+        cls.halfway_hook = cls.build_hook("halfway", "void ddnatv_test_halfway(void);\n" + source.replace(LEAVE, LEAVE_IN_HALVES))
+
+    @classmethod
+    def build_hook(cls, name, source):
+        (cls.dir / (name + ".c")).write_text(source)
+        out = cls.dir / (name + ".so")
+        subprocess.run([cls.cc, *cls.flags, "-o", str(out), str(cls.dir / (name + ".c")), "-ldl"], check=True)
+        return out
 
     @classmethod
     def tearDownClass(cls):
@@ -786,7 +791,7 @@ class NativeHookVforkOnceTest(unittest.TestCase):
         for parents in (True, False):
             with self.subTest(parents=parents):
                 self.assertEqual({"grandchild": "1", "sibling_copy": "1", "nested": "1 1 1", "signal": "1 1", "rt": "0 1",
-                                  "no_memory": "1", "grown": "0"}, self.run_probe(program, parents=parents))
+                                  "unrelated": "1 1", "no_memory": "1", "grown": "0"}, self.run_probe(program, parents=parents))
 
     def test_every_handler_of_a_long_chain_reaches_the_parent(self):
         program = self.build("chain", CHAIN)
@@ -795,18 +800,24 @@ class NativeHookVforkOnceTest(unittest.TestCase):
                 with self.subTest(children=children, parents=parents):
                     self.assertEqual({"runs": "40", "calls": "40"}, self.run_probe(program, children, parents=parents))
 
-    def test_a_raw_copy_made_while_another_thread_takes_the_handler_does_not_wait_for_it(self):
-        self.assertEqual({"ended": "100"}, self.run_probe(self.build("held", HELD), hook=self.slow_hook))
+    def test_a_raw_copy_made_during_a_hand_over_finishes_with_the_new_or_the_default_action(self):
+        self.assertEqual({"right": "100"}, self.run_probe(self.build("held", HELD), hook=self.slow_hook))
 
     def test_a_signal_handler_may_ask_for_the_action_while_its_thread_takes_it(self):
         self.assertEqual({"right": "100", "ticked": "1"},
                          self.run_probe(self.build("interrupted", INTERRUPTED), hook=self.slow_hook))
 
-    def test_an_unrelated_setup_leaves_the_childs_own_action_alone(self):
-        program = self.build("unrelated", UNRELATED)
+    def test_a_raw_copy_ends_with_the_action_it_would_have_without_the_hand_over(self):
+        program = self.build("raw", RAW)
+        for parents, waiting, own_child in ((True, "1", "2"), (False, "0", "1")):
+            with self.subTest(parents=parents):
+                self.assertEqual({"waiting": waiting, "own_child": own_child}, self.run_probe(program, parents=parents))
+
+    def test_paused_and_lost_writers_neither_mix_actions_nor_block_a_setup(self):
+        program = self.build("lapped", LAPPED, "-rdynamic")
         for parents in (True, False):
             with self.subTest(parents=parents):
-                self.assertEqual({"kept": "1", "set": "1"}, self.run_probe(program, parents=parents))
+                self.assertEqual({"full": "1 1", "whole": "1"}, self.run_probe(program, hook=self.halfway_hook, parents=parents))
 
     def test_no_thread_returns_before_the_parent_has_the_handler_and_setup_runs_once(self):
         program = self.build("threads", THREADS)

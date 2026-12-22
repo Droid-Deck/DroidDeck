@@ -343,14 +343,19 @@ static int ddnatv_borrowed_sigchld_action(int (*real_sig)(int, const struct siga
     struct sigaction prev;
     if (t_borrowed_setup == DDNATV_SETUP_RUNS) {
         unsigned latest;
-        const struct sigaction *left = ddnatv_left_sigchld(&latest);
-        if (left) real_sig(SIGCHLD, left, NULL);
+        struct sigaction left;
+        if (ddnatv_left_sigchld(&left, &latest)) real_sig(SIGCHLD, &left, NULL);
     }
     if (real_sig(SIGCHLD, act, &prev) != 0) return -1;
     if (act) __atomic_store_n(&g_borrowed_action, 1, __ATOMIC_RELEASE);
     if (act && t_borrowed_setup) t_borrowed_setup = DDNATV_SETUP_SET_SIGCHLD;
     if (oldact) *oldact = prev.sa_sigaction == ddnatv_sigchld_handler ? g_app_sigchld : prev;
     return 0;
+}
+
+static int ddnatv_keeps_sigchld(void) {
+    struct sigaction k;
+    return g_sigchld_managed && get_real_sigaction()(SIGCHLD, NULL, &k) == 0 && k.sa_sigaction == ddnatv_sigchld_handler;
 }
 
 static void ddnatv_adopt_sigchld(int alone) {
