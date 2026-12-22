@@ -493,11 +493,12 @@ public final class PadBridge {
                 lone[1 - side]--;
                 continue;
             }
+            if (free == 0) continue;
             free--;
             if (side >= 0) lone[side]++;
         }
         int side = JoyCon.side(device);
-        return free <= 0 && (side < 0 || lone[1 - side] == 0);
+        return free == 0 && (side < 0 || lone[1 - side] == 0);
     }
 
     private static boolean pressesHat(MotionEvent event) {

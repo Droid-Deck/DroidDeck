@@ -379,6 +379,20 @@ class JoyConPadTest {
         assertTrue(pad(3).isDown(PadState.A))
     }
 
+    @Test fun aSettlingJoyConPairDoesNotTakeTheLastSlotFromAnEarlierController() {
+        repeat(3) { tap(controller(0x045e, 0x0b13), KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH) }
+        bridge.setExcluded { it == left.id || it == right.id }
+        val first = controller(0x045e, 0x0b13)
+        joyCon(LEFT_PRODUCT, MotionEvent.AXIS_X, MotionEvent.AXIS_Y)
+        val laterRight = joyCon(RIGHT_PRODUCT, MotionEvent.AXIS_RX, MotionEvent.AXIS_RY)
+        bridge.controllerAdded()
+        assertFalse(press(laterRight, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH))
+        settle()
+        assertTrue(press(first, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH))
+        assertEquals(first.id, PadBridge.controllerForSlot(3))
+        assertFalse(press(laterRight, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH))
+    }
+
     @Test fun aSettlingJoyConPairLeavesTheOtherFreeSlotToTheNextController() {
         repeat(2) { tap(controller(0x045e, 0x0b13), KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH) }
         val next = controller(0x045e, 0x0b13)
