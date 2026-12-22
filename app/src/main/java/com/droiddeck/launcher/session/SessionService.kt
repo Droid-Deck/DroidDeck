@@ -214,6 +214,7 @@ class SessionService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = maxOf(lastStartId, startId)
         when (intent?.action) {
             ACTION_LAUNCH_GAME -> {
                 queueSteamGame(intent.getStringExtra(EXTRA_GAME_ID))
@@ -3113,8 +3114,13 @@ class SessionService : Service() {
     }
 
     /** The last start that maintenance keeps waiting; of the main thread. */
-    private class WaitingStart(val userAppLaunch: String?)
+    private class WaitingStart(val userAppLaunch: String?, val session: String?)
     private var waitingStart: WaitingStart? = null
+        set(value) {
+            field = value
+            startWaits = value != null
+        }
+    private var lastStartId = 0
 
     private fun userAppLaunch(intent: Intent?) = intent?.getStringExtra(SessionActivity.EXTRA_USER_APP_LAUNCH)
 
@@ -3124,19 +3130,22 @@ class SessionService : Service() {
     }
 
     private fun cancelWaitingStart(): Boolean {
-        if (waitingStart == null) return false
+        val waiting = waitingStart ?: return false
         dropWaitingStart()
-        // for its screen, which closes
-        SessionState.stopRequested = true
-        SessionEvents.transition(SessionPhase.IDLE, "session.cancelled")
-        stopSelf()
+        if (SessionState.sessionId == waiting.session) {
+            // for its screen, which closes
+            SessionState.stopRequested = true
+            SessionEvents.transition(SessionPhase.IDLE, "session.cancelled")
+        }
+        // not when another start is on its way
+        stopSelf(lastStartId)
         return true
     }
 
     private fun startAfterMaintenance(intent: Intent?, flags: Int, startId: Int) {
         val session = SessionState.sessionId
         val phase = SessionState.phase
-        val waiting = WaitingStart(userAppLaunch(intent)).also { waitingStart = it }
+        val waiting = WaitingStart(userAppLaunch(intent), session).also { waitingStart = it }
         Thread({
             com.droiddeck.launcher.runtime.LinuxRuntimeInstaller.attach(null)
             mainHandler.post {
@@ -3146,7 +3155,7 @@ class SessionService : Service() {
                     onStartCommand(intent, flags, startId)
                 } else {
                     dropWaitingStart()
-                    stopSelf(startId)
+                    stopSelf(lastStartId)
                 }
             }
         }, "session-after-maintenance").start()
@@ -3156,6 +3165,7 @@ class SessionService : Service() {
 
     override fun onDestroy() {
         destroyed = true
+        dropWaitingStart()
         stopSession(0)
         GameThreadHints.stop()
         runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStop(this) }
@@ -3523,10 +3533,13 @@ class SessionService : Service() {
             if (SessionState.running) context.startService(Intent(context, SessionService::class.java).setAction(ACTION_SAVE_SNAPSHOT))
         }
 
+        @Volatile private var startWaits = false
+
         fun stop(context: Context) {
             if (!SessionState.running) {
                 SessionState.stopRequested = true
                 SessionState.installCancellation?.cancel()
+                if (startWaits) context.startService(Intent(context, SessionService::class.java).setAction(ACTION_STOP))
                 return
             }
             context.startService(Intent(context, SessionService::class.java).setAction(ACTION_STOP))

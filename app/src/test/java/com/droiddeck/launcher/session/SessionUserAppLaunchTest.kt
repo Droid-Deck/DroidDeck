@@ -8,6 +8,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -29,6 +30,7 @@ class SessionUserAppLaunchTest {
         SessionState.running = false
         SessionState.phase = SessionPhase.IDLE
         SessionState.stopRequested = false
+        SessionState.sessionId = null
         SessionState.program = null
         SessionState.mode = SessionService.MODE_STEAM
     }
@@ -80,6 +82,33 @@ class SessionUserAppLaunchTest {
         assertFalse(saved())
         assertTrue(SessionState.stopRequested)
         assertTrue(shadowOf(service).isStoppedBySelf)
+    }
+
+    @Test fun stopInTheAppGivesUpAStartThatWaits() {
+        val service = startDuringMaintenance {
+            SessionService.stop(context)
+            it.onStartCommand(shadowOf(context).nextStartedService, 0, 2)
+            assertTrue(shadowOf(it).isStoppedBySelf)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(SessionState.running)
+        assertFalse(saved())
+        // there is nothing to stop any more
+        SessionService.stop(context)
+        assertNull(shadowOf(context).nextStartedService)
+        service.onDestroy()
+    }
+
+    @Test fun aLateStopLeavesANewerSessionAlone() {
+        startDuringMaintenance {
+            SessionState.sessionId = "newer"
+            SessionState.phase = SessionPhase.PREPARING
+            it.onStartCommand(Intent(context, SessionService::class.java).setAction(SessionService.ACTION_STOP), 0, 2)
+            assertFalse(SessionState.stopRequested)
+            assertEquals(SessionPhase.PREPARING, SessionState.phase)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(SessionState.running)
     }
 
     @Test fun aStartThatWaitsGoesWithItsTask() {
