@@ -43,6 +43,12 @@ object SessionState {
     @Volatile
     var stopRequested = false
 
+    @Volatile
+    var gameLaunchPending = false
+
+    val closing: Boolean
+        get() = running && stopRequested
+
     val startLock = Any()
 
     @Volatile
