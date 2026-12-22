@@ -5,6 +5,12 @@
 #include <stdio.h>
 #include <string.h>
 
+static size_t bounded_strlen(const char *s, size_t max) {
+    size_t n = 0;
+    while (n < max && s[n]) n++;
+    return n;
+}
+
 static size_t base_offset(const char *arg, size_t len) {
     size_t base = 0;
     for (size_t i = 0; i < len; i++)
@@ -65,7 +71,7 @@ static int droiddeck_shell_identity(const char *exe_path, const char *cmdline, s
     int first = 1;
     while (off < n) {
         const char *arg = cmdline + off;
-        size_t alen = strnlen(arg, n - off);
+        size_t alen = bounded_strlen(arg, n - off);
         if (alen) {
             if (first && name && name_size) {
                 size_t base = base_offset(arg, alen);
