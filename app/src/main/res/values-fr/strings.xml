@@ -4352,6 +4352,7 @@
     <string name="wow_chat_voice">Saisie vocale</string>
     <string name="wow_chat_remember">Mémoriser ce choix</string>
     <string name="wow_chat_ask">Demander à chaque fois</string>
+    <string name="wow_chat_game">Saisie dans le jeu</string>
     <string name="wow_chat_send">Envoyer</string>
     <string name="wow_chat_listening">Écoute…</string>
     <string name="wow_chat_voice_unavailable">La saisie vocale n\'est pas disponible sur cet appareil.</string>

@@ -4755,6 +4755,7 @@
     <string name="wow_chat_voice">Voice type</string>
     <string name="wow_chat_remember">Remember this selection</string>
     <string name="wow_chat_ask">Ask each time</string>
+    <string name="wow_chat_game">Type in the game</string>
     <string name="wow_chat_send">Send</string>
     <string name="wow_chat_listening">Listening…</string>
     <string name="wow_chat_voice_unavailable">Voice typing is not available on this device.</string>

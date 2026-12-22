@@ -13,7 +13,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
@@ -45,6 +46,7 @@ class WowChat(
     private val onSend: (String, Boolean) -> Unit,
     private val onCancel: () -> Unit,
     private val readField: ((String?) -> Unit) -> Unit = {},
+    private val returnField: () -> Unit = {},
 ) {
     var request by mutableStateOf<TypingRequest?>(null)
         private set
@@ -62,10 +64,13 @@ class WowChat(
 
     val open: Boolean get() = request != null || asking
 
+    val takesGameField: Boolean get() = remembered != SessionPrefs.WOW_CHAT_GAME
+
     fun chatOpened() {
         if (open) return
         when (val mode = remembered) {
             null -> asking = true
+            SessionPrefs.WOW_CHAT_GAME -> Unit
             else -> start(mode)
         }
     }
@@ -78,12 +83,16 @@ class WowChat(
     fun pick(mode: String, remember: Boolean) {
         asking = false
         if (remember) choose(mode)
-        start(mode)
+        if (mode != SessionPrefs.WOW_CHAT_GAME) start(mode)
     }
 
     fun choose(mode: String?) {
         SessionPrefs.setWowChatInput(context, mode)
         remembered = SessionPrefs.wowChatInput(context)
+        if (mode != SessionPrefs.WOW_CHAT_GAME) return
+        val wasOpen = request != null
+        finish()
+        if (wasOpen) returnField()
     }
 
     fun dismissChoice() {
@@ -206,6 +215,7 @@ internal fun WowChatPanel(chat: WowChat, modifier: Modifier = Modifier.fillMaxWi
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun WowChatChoiceDialog(chat: WowChat) {
     var remember by remember { mutableStateOf(true) }
@@ -221,7 +231,12 @@ internal fun WowChatChoiceDialog(chat: WowChat) {
     AppDialog(shown, close, "wowChat", wide = false, maxWidth = 520.dp) {
         DialogTitleRow(stringResource(R.string.wow_chat_title), close)
         DialogToggleRow(stringResource(R.string.wow_chat_remember), remember) { remember = it }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp, androidx.compose.ui.Alignment.End), modifier = Modifier.fillMaxWidth()) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp, androidx.compose.ui.Alignment.End),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            SecondaryButton(stringResource(R.string.wow_chat_game), modifier = Modifier.testTag("wow-chat-game")) { choose(SessionPrefs.WOW_CHAT_GAME) }
             SecondaryButton(stringResource(R.string.pckb_android), modifier = Modifier.testTag("wow-chat-keyboard")) { choose(SessionPrefs.WOW_CHAT_KEYBOARD) }
             PrimaryButton(stringResource(R.string.wow_chat_voice), icon = Icons.Filled.Mic,
                 modifier = Modifier.focusRequester(focus).testTag("wow-chat-voice")) { choose(SessionPrefs.WOW_CHAT_VOICE) }
