@@ -4694,14 +4694,9 @@
     <string name="drawer_open_steam_qam">Mở</string>
     <string name="report_problem">Báo cáo sự cố</string>
     <string name="report_problem_hint">Chia sẻ nhật ký của phiên này để báo lỗi</string>
-    <string name="drawer_hint_steam">Quay lại mở menu này · Quay lại hai lần mở menu của Steam</string>
-    <string name="drawer_hint">Nhấn Quay lại để mở menu này</string>
-    <string name="drawer_hint_button">%1$s mở menu này</string>
-    <string name="drawer_hint_steam_inverted">Quay lại hai lần mở menu này · Quay lại một lần mở menu của Steam</string>
     <string name="drawer_corner_tap">Chạm góc để mở menu này</string>
     <string name="drawer_docked_menu_controller">Tay cầm thật dùng được màn hình dưới</string>
     <string name="drawer_corner_tap_hint">Chạm hai lần vào góc trên bên phải, dành cho thiết bị không có nút Quay lại</string>
-    <string name="drawer_handle">Mở menu phiên</string>
     <string name="play_needs_you">Cài đặt cần bạn xử lý</string>
     <string name="library_accounts">Tài khoản cửa hàng</string>
     <string name="library_account_sign_in">Đăng nhập</string>

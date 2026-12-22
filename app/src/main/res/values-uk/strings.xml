@@ -4807,14 +4807,9 @@
     <string name="drawer_open_steam_qam">Відкрити</string>
     <string name="report_problem">Повідомити про проблему</string>
     <string name="report_problem_hint">Надсилає журнали цієї сесії для звіту про помилку</string>
-    <string name="drawer_hint_steam">Назад відкриває це меню · Подвійне «Назад» відкриває меню Steam</string>
-    <string name="drawer_hint">Назад відкриває це меню</string>
-    <string name="drawer_hint_button">%1$s відкриває це меню</string>
-    <string name="drawer_hint_steam_inverted">Подвійне «Назад» відкриває це меню · Одне «Назад» відкриває меню Steam</string>
     <string name="drawer_corner_tap">Торкання кута відкриває це меню</string>
     <string name="drawer_docked_menu_controller">Фізичне керування може використовувати нижній екран</string>
     <string name="drawer_corner_tap_hint">Подвійне торкання правого верхнього кута — для пристроїв без кнопки «Назад»</string>
-    <string name="drawer_handle">Відкрити меню сесії</string>
     <string name="play_needs_you">Налаштування чекають на вас</string>
     <string name="library_accounts">Акаунти магазинів</string>
     <string name="library_account_sign_in">Увійти</string>

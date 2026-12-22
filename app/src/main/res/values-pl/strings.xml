@@ -4807,14 +4807,9 @@
     <string name="drawer_open_steam_qam">Otwórz</string>
     <string name="report_problem">Zgłoś problem</string>
     <string name="report_problem_hint">Udostępnia dzienniki tej sesji do zgłoszenia błędu</string>
-    <string name="drawer_hint_steam">Wstecz otwiera to menu · Dwa razy Wstecz otwiera menu Steam</string>
-    <string name="drawer_hint">Wstecz otwiera to menu</string>
-    <string name="drawer_hint_button">%1$s otwiera to menu</string>
-    <string name="drawer_hint_steam_inverted">Dwa razy Wstecz otwiera to menu · Jedno Wstecz otwiera menu Steam</string>
     <string name="drawer_corner_tap">Dotknięcie narożnika otwiera to menu</string>
     <string name="drawer_docked_menu_controller">Sterowanie fizyczne może użyć dolnego ekranu</string>
     <string name="drawer_corner_tap_hint">Dotknij dwukrotnie prawego górnego narożnika; dla urządzeń bez przycisku Wstecz</string>
-    <string name="drawer_handle">Otwórz menu sesji</string>
     <string name="play_needs_you">Ustawienia czekają na Ciebie</string>
     <string name="library_accounts">Konta sklepów</string>
     <string name="library_account_sign_in">Zaloguj się</string>

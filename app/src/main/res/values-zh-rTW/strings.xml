@@ -4698,14 +4698,9 @@
     <string name="drawer_open_steam_qam">開啟</string>
     <string name="report_problem">回報問題</string>
     <string name="report_problem_hint">分享此次工作階段的日誌以回報問題</string>
-    <string name="drawer_hint_steam">按返回開啟此選單 · 按兩次返回開啟 Steam 選單</string>
-    <string name="drawer_hint">按返回開啟此選單</string>
-    <string name="drawer_hint_button">%1$s 開啟此選單</string>
-    <string name="drawer_hint_steam_inverted">按兩次返回開啟此選單 · 按一次返回開啟 Steam 選單</string>
     <string name="drawer_corner_tap">點按角落開啟此選單</string>
     <string name="drawer_docked_menu_controller">實體控制器可使用下螢幕</string>
     <string name="drawer_corner_tap_hint">連按兩下右上角，適用於沒有返回鍵的裝置</string>
-    <string name="drawer_handle">開啟工作階段選單</string>
     <string name="play_needs_you">設定需要你處理</string>
     <string name="library_accounts">商店帳戶</string>
     <string name="library_account_sign_in">登入</string>

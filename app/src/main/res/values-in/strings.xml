@@ -4695,14 +4695,9 @@
     <string name="drawer_open_steam_qam">Buka</string>
     <string name="report_problem">Laporkan masalah</string>
     <string name="report_problem_hint">Membagikan log sesi ini untuk laporan bug</string>
-    <string name="drawer_hint_steam">Kembali membuka menu ini · Kembali dua kali membuka menu Steam</string>
-    <string name="drawer_hint">Kembali membuka menu ini</string>
-    <string name="drawer_hint_button">%1$s membuka menu ini</string>
-    <string name="drawer_hint_steam_inverted">Kembali dua kali membuka menu ini · Kembali sekali membuka menu Steam</string>
     <string name="drawer_corner_tap">Ketukan sudut membuka menu ini</string>
     <string name="drawer_docked_menu_controller">Kontrol fisik dapat memakai layar bawah</string>
     <string name="drawer_corner_tap_hint">Ketuk dua kali sudut kanan atas, untuk perangkat tanpa tombol Kembali</string>
-    <string name="drawer_handle">Buka menu sesi</string>
     <string name="play_needs_you">Setelan menunggu Anda</string>
     <string name="library_accounts">Akun toko</string>
     <string name="library_account_sign_in">Masuk</string>

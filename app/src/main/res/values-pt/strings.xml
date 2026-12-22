@@ -4766,14 +4766,9 @@
     <string name="drawer_open_steam_qam">Abrir</string>
     <string name="report_problem">Informar um problema</string>
     <string name="report_problem_hint">Compartilha os logs desta sessão para um relatório de bug</string>
-    <string name="drawer_hint_steam">Voltar abre este menu · Voltar duas vezes abre o menu da Steam</string>
-    <string name="drawer_hint">Voltar abre este menu</string>
-    <string name="drawer_hint_button">%1$s abre este menu</string>
-    <string name="drawer_hint_steam_inverted">Voltar duas vezes abre este menu · Voltar uma vez abre o menu da Steam</string>
     <string name="drawer_corner_tap">Um toque no canto abre este menu</string>
     <string name="drawer_docked_menu_controller">Os controles físicos podem usar a tela de baixo</string>
     <string name="drawer_corner_tap_hint">Toque duas vezes no canto superior direito, para dispositivos sem botão Voltar</string>
-    <string name="drawer_handle">Abrir o menu da sessão</string>
     <string name="play_needs_you">As configurações precisam de você</string>
     <string name="library_accounts">Contas de lojas</string>
     <string name="library_account_sign_in">Iniciar sessão</string>

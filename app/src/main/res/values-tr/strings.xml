@@ -4725,14 +4725,9 @@
     <string name="drawer_open_steam_qam">Aç</string>
     <string name="report_problem">Sorun bildir</string>
     <string name="report_problem_hint">Hata bildirimi için bu oturumun günlüklerini paylaşır</string>
-    <string name="drawer_hint_steam">Geri bu menüyü açar · İki kez Geri, Steam menüsünü açar</string>
-    <string name="drawer_hint">Geri bu menüyü açar</string>
-    <string name="drawer_hint_button">%1$s bu menüyü açar</string>
-    <string name="drawer_hint_steam_inverted">İki kez Geri bu menüyü açar · Bir kez Geri, Steam menüsünü açar</string>
     <string name="drawer_corner_tap">Köşeye dokununca bu menü açılır</string>
     <string name="drawer_docked_menu_controller">Fiziksel kontroller alt ekranı kullanabilir</string>
     <string name="drawer_corner_tap_hint">Sağ üst köşeye çift dokunun; Geri düğmesi olmayan cihazlar için</string>
-    <string name="drawer_handle">Oturum menüsünü aç</string>
     <string name="play_needs_you">Ayarlar ilginizi bekliyor</string>
     <string name="library_accounts">Mağaza hesapları</string>
     <string name="library_account_sign_in">Oturum aç</string>
