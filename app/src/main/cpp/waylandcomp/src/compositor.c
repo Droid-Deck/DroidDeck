@@ -195,9 +195,9 @@ static void log_protocol_error(void *data, enum wl_protocol_logger_type type,
 static void on_client_created(struct wl_listener *l, void *data) {
     struct wl_client *client = data;
     struct client_info *ci = calloc(1, sizeof(*ci));
-    char path[64], buf[256];
+    char path[64], buf[1024], exe[256];
     uid_t uid; gid_t gid;
-    int fd;
+    int fd, shell_name = 0, desktop_arg = 0, wine_exe = 0;
     ssize_t n;
 
     if (!ci) return;
@@ -207,18 +207,47 @@ static void on_client_created(struct wl_listener *l, void *data) {
     snprintf(path, sizeof(path), "/proc/%d/cmdline", (int)ci->pid);
     if ((fd = open(path, O_RDONLY | O_CLOEXEC)) >= 0) {
         if ((n = read(fd, buf, sizeof(buf) - 1)) > 0) {
-            char *base = buf, *p;
             buf[n] = 0;
-            for (p = buf; *p; p++) if (*p == '\\' || *p == '/') base = p + 1;
-            if (*base) snprintf(ci->name, sizeof(ci->name), "%s", base);
+            size_t off = 0;
+            int first = 1;
+            while (off < (size_t)n) {
+                const char *arg = buf + off;
+                size_t alen = strnlen(arg, (size_t)n - off);
+                if (alen) {
+                    if (first) {
+                        const char *base = arg;
+                        for (const char *p = arg; p < arg + alen; p++)
+                            if (*p == '\\' || *p == '/') base = p + 1;
+                        if (base < arg + alen) {
+                            snprintf(ci->name, sizeof(ci->name), "%.*s", (int)(arg + alen - base), base);
+                            shell_name = strcmp(ci->name, "explorer.exe") == 0;
+                        }
+                    }
+                    if (alen >= 19 && strncmp(arg, "/desktop=droiddeck,", 19) == 0)
+                        desktop_arg = 1;
+                }
+                first = 0;
+                off += alen;
+                if (off < (size_t)n) off++;
+            }
         }
         close(fd);
     }
+    snprintf(path, sizeof(path), "/proc/%d/exe", (int)ci->pid);
+    ssize_t en = readlink(path, exe, sizeof(exe) - 1);
+    if (en > 0) {
+        exe[en] = 0;
+        const char *base = strrchr(exe, '/');
+        base = base ? base + 1 : exe;
+        wine_exe = strncmp(base, "wine", 4) == 0;
+    }
+    ci->trusted_shell = shell_name && desktop_arg && wine_exe;
     ci->destroy.notify = on_client_destroyed;
     wl_client_add_destroy_listener(client, &ci->destroy);
     ci->next = g_clients;
     g_clients = ci;
-    droiddeck_log("program", "connected over Wayland: %s (pid %d)", ci->name, (int)ci->pid);
+    droiddeck_log("program", "connected over Wayland: %s (pid %d)%s", ci->name, (int)ci->pid,
+                  ci->trusted_shell ? " [desktop shell]" : "");
 }
 
 
@@ -284,6 +313,7 @@ struct surface {
 
     int mapped;
     struct wl_list toplevel_link;
+    struct wl_list input_link;
     int keep_on_top;
     int x, y, placed;
     uint32_t hwnd;
@@ -305,9 +335,12 @@ struct surface {
 
 static struct wl_list g_surfaces;
 static struct wl_list g_toplevels;
+static struct wl_list g_input_toplevels;
 static struct surface *g_desktop;
 static uint32_t *g_zorder;
 static size_t g_zorder_count;
+static uint32_t *g_owner_zorder;
+static size_t g_owner_zorder_count;
 static struct wl_event_source *g_render_idle, *g_frame_timer;
 
 
@@ -667,6 +700,64 @@ static int g_nkbs;
 static uint32_t g_mods_depressed, g_mods_locked;
 static uint32_t g_mod_keys_held;
 static uint8_t g_keys_down[0x300 / 8];
+
+#define MAX_KEY_CLIENT_HOLDS 32
+struct key_client_hold {
+    struct wl_client *client;
+    struct wl_listener destroy;
+    uint8_t down[sizeof(g_keys_down)];
+};
+static struct key_client_hold g_key_client_holds[MAX_KEY_CLIENT_HOLDS];
+
+static void on_key_client_destroyed(struct wl_listener *l, void *data) {
+    (void)data;
+    struct key_client_hold *hold = wl_container_of(l, hold, destroy);
+    hold->client = NULL;
+    memset(hold->down, 0, sizeof(hold->down));
+}
+
+static void note_key_owner(struct wl_client *client, uint32_t evdev, int pressed) {
+    if (evdev >= sizeof(g_keys_down) * 8) return;
+    uint8_t bit = (uint8_t)(1u << (evdev & 7));
+    if (!pressed) {
+        for (int i = 0; i < MAX_KEY_CLIENT_HOLDS; i++) {
+            if (g_key_client_holds[i].client)
+                g_key_client_holds[i].down[evdev >> 3] &= (uint8_t)~bit;
+        }
+        return;
+    }
+    if (!client) return;
+    struct key_client_hold *free_slot = NULL;
+    for (int i = 0; i < MAX_KEY_CLIENT_HOLDS; i++) {
+        if (g_key_client_holds[i].client == client) {
+            g_key_client_holds[i].down[evdev >> 3] |= bit;
+            return;
+        }
+        if (!g_key_client_holds[i].client && !free_slot) free_slot = &g_key_client_holds[i];
+    }
+    if (!free_slot) {
+        for (int i = 0; i < MAX_KEY_CLIENT_HOLDS; i++) {
+            struct key_client_hold *hold = &g_key_client_holds[i];
+            if (!hold->client) continue;
+            int empty = 1;
+            for (size_t b = 0; b < sizeof(hold->down); b++) {
+                if (hold->down[b]) { empty = 0; break; }
+            }
+            if (!empty) continue;
+            wl_list_remove(&hold->destroy.link);
+            hold->client = NULL;
+            free_slot = hold;
+            break;
+        }
+    }
+    if (!free_slot) return;
+    free_slot->client = client;
+    memset(free_slot->down, 0, sizeof(free_slot->down));
+    free_slot->destroy.notify = on_key_client_destroyed;
+    wl_client_add_destroy_listener(client, &free_slot->destroy);
+    free_slot->down[evdev >> 3] |= bit;
+}
+
 static struct seat_touch g_touches[MAX_PTRS];
 static int g_ntouches;
 
@@ -755,6 +846,14 @@ static struct surface *g_grab;
 static void publish_query_state(void);
 static struct surface *g_key_target;
 static struct surface *g_ime_click;
+static struct wl_resource *g_ime_target_seen;
+static uint32_t g_ime_target_epoch;
+static struct wl_resource *g_key_target_seen;
+static uint32_t g_key_target_serial;
+
+static void note_ime_target(void);
+static void note_key_target(void);
+uint32_t droiddeck_ime_target_serial(void);
 static int g_input_pipe[2] = {-1, -1};
 struct input_msg { int type; int p1; int p2; int p3; int p4; };
 static atomic_int g_zoom_request_percent = 100;
@@ -829,10 +928,21 @@ static int is_steam_client_surface(const struct surface *s) {
 }
 
 static struct surface *toplevel_by_hwnd(uint32_t hwnd) {
-    struct surface *s;
-    wl_list_for_each(s, &g_toplevels, toplevel_link)
-        if (s->hwnd == hwnd) return s;
-    return NULL;
+    struct surface *s, *found = NULL;
+    wl_list_for_each(s, &g_toplevels, toplevel_link) {
+        if (s->hwnd != hwnd) continue;
+        if (found) return NULL; /* ambiguous handle: never redirect an action to either surface */
+        found = s;
+    }
+    return found;
+}
+
+static int hwnd_claimed_elsewhere(const struct surface *s, uint32_t hwnd) {
+    if (!hwnd) return 0;
+    struct surface *other;
+    wl_list_for_each(other, &g_surfaces, link)
+        if (other != s && other->hwnd == hwnd) return 1;
+    return 0;
 }
 
 static void raise_kept_on_top(void);
@@ -856,6 +966,78 @@ static void raise_kept_on_top(void) {
     for (int i = 0; i < n; i++) wl_list_insert(g_toplevels.prev, &kept[i]->toplevel_link);
 }
 
+/* Input targeting follows owner-authorized order; non-owner visual stacking cannot move it. */
+static void sync_input_toplevels(void) {
+    struct surface *s;
+    wl_list_for_each(s, &g_surfaces, link) {
+        wl_list_remove(&s->input_link);
+        wl_list_init(&s->input_link);
+    }
+    wl_list_for_each(s, &g_toplevels, toplevel_link)
+        wl_list_insert(g_input_toplevels.prev, &s->input_link);
+}
+
+static void clear_owner_zorder(void) {
+    free(g_owner_zorder);
+    g_owner_zorder = NULL;
+    g_owner_zorder_count = 0;
+    /* Until a successor reports, input follows the current visual stack as in the base. */
+    sync_input_toplevels();
+}
+
+static void revoke_owner_hwnd(uint32_t hwnd) {
+    if (!hwnd || !g_owner_zorder_count) return;
+    size_t kept = 0;
+    for (size_t i = 0; i < g_owner_zorder_count; i++)
+        if (g_owner_zorder[i] != hwnd) g_owner_zorder[kept++] = g_owner_zorder[i];
+    g_owner_zorder_count = kept;
+}
+
+static int zorder_rank(uint32_t hwnd, size_t *rank) {
+    if (!hwnd) return 0;
+    for (size_t i = 0; i < g_owner_zorder_count; i++) {
+        if (g_owner_zorder[i] != hwnd) continue;
+        *rank = i;
+        return 1;
+    }
+    return 0;
+}
+
+static void rebuild_input_order(void);
+
+/* A newly mapped window joins the owner-ranked order without outranking ranked peers. */
+static void insert_mapped_input(struct surface *s) {
+    wl_list_remove(&s->input_link);
+    wl_list_init(&s->input_link);
+    wl_list_insert(g_input_toplevels.prev, &s->input_link);
+    rebuild_input_order();
+}
+
+/* Rebuild input order from the owner snapshot, keeping unordered peers in prior order. */
+static void rebuild_input_order(void) {
+    struct wl_list unranked;
+    struct surface *s, *tmp;
+    wl_list_init(&unranked);
+    wl_list_for_each_safe(s, tmp, &g_input_toplevels, input_link) {
+        wl_list_remove(&s->input_link);
+        wl_list_init(&s->input_link);
+        size_t rank;
+        if (zorder_rank(s->hwnd, &rank) && toplevel_by_hwnd(s->hwnd) == s) continue;
+        wl_list_insert(unranked.prev, &s->input_link);
+    }
+    /* Unordered windows stay below owner-ranked windows, preserving their prior relative order. */
+    while (!wl_list_empty(&unranked)) {
+        s = wl_container_of(unranked.next, s, input_link);
+        wl_list_remove(&s->input_link);
+        wl_list_insert(g_input_toplevels.prev, &s->input_link);
+    }
+    for (size_t i = g_owner_zorder_count; i-- > 0;) {
+        s = toplevel_by_hwnd(g_owner_zorder[i]);
+        if (!s || !s->mapped || !wl_list_empty(&s->input_link)) continue;
+        wl_list_insert(g_input_toplevels.prev, &s->input_link);
+    }
+}
+
 static void map_toplevel(struct surface *s) {
     int w, h;
     if (s->mapped) return;
@@ -871,6 +1053,12 @@ static void map_toplevel(struct surface *s) {
     raise_kept_on_top();
     if (!g_desktop) g_key_target = s;
     apply_zorder();
+    insert_mapped_input(s);
+    text_input_begin_state_transition();
+    note_key_target();
+    /* A new window changes the live raw target; the text recipient stays where it was. */
+    text_input_refresh_live_target();
+    text_input_end_state_transition();
     publish_query_state();
 }
 
@@ -882,10 +1070,20 @@ static void unmap_toplevel(struct surface *s) {
         describe(s, name, sizeof(name));
         droiddeck_log("window", "closed %s", name);
     }
+    uint32_t released_hwnd = s->hwnd;
+    int unique_owner = released_hwnd && toplevel_by_hwnd(released_hwnd) == s;
+    if (unique_owner) revoke_owner_hwnd(released_hwnd);
     wl_list_remove(&s->toplevel_link);
     wl_list_init(&s->toplevel_link);
+    wl_list_remove(&s->input_link);
+    wl_list_init(&s->input_link);
     if (g_ime_click == s) g_ime_click = NULL;
+    text_input_begin_state_transition();
+    rebuild_input_order();
+    note_key_target();
     droiddeck_text_input_refocus();
+    note_ime_target();
+    text_input_end_state_transition();
 }
 
 static void drop_dmabuf(struct surface *s, int paced) {
@@ -2035,12 +2233,23 @@ static void surface_resource_destroy(struct wl_resource *r) {
     if (g_ime_click == s) g_ime_click = NULL;
     if (g_pen.grab == s) g_pen.grab = NULL;
     droiddeck_text_input_surface_gone(r);
-    if (g_desktop == s) { g_desktop = NULL; droiddeck_log("desktop", "the desktop closed"); }
+    int desktop_handoff = 0;
+    if (g_desktop == s) {
+        text_input_begin_state_transition();
+        desktop_handoff = 1;
+        g_desktop = NULL;
+        clear_owner_zorder();
+        note_key_target();
+        droiddeck_log("desktop", "the desktop closed");
+    }
     if (g_hud_surface == s) { g_hud_surface = NULL; droiddeck_on_game_surface(NULL, NULL); }
     if (g_hud_shm == s) g_hud_shm = NULL;
     constraints_surface_gone(s);
 
     unmap_toplevel(s);
+    text_input_refresh_live_target();
+    if (desktop_handoff) text_input_end_state_transition();
+    else text_input_publish_state();
     detach_from_parent(s);
     wl_list_for_each_safe(child, tmp, &s->children, child_link) {
         wl_list_remove(&child->child_link);
@@ -2117,6 +2326,7 @@ static void compositor_create_surface(struct wl_client *c, struct wl_resource *r
     wl_list_init(&s->children);
     wl_list_init(&s->child_link);
     wl_list_init(&s->toplevel_link);
+    wl_list_init(&s->input_link);
     wl_list_init(&s->pending_buffer_destroy.link);
     s->waiting_fd = -1;
     wl_list_init(&s->idle_buffer_destroy.link);
@@ -2451,29 +2661,70 @@ static void bind_xdg_wm_base(struct wl_client *c, void *data, uint32_t ver, uint
 }
 
 
+static int caller_owns_desktop(struct wl_client *c) {
+    return g_desktop && wl_resource_get_client(g_desktop->resource) == c;
+}
+
+static int caller_owns_window(struct wl_client *c, const struct surface *s) {
+    return s && wl_resource_get_client(s->resource) == c;
+}
+
 static void desktop_destroy_req(struct wl_client *c, struct wl_resource *r) { wl_resource_destroy(r); }
+static int caller_is_designated_shell(struct wl_client *c) {
+    const struct client_info *ci = client_info_of(c);
+    return ci && ci->trusted_shell && strcmp(ci->name, "explorer.exe") == 0;
+}
+
 static void desktop_set_desktop(struct wl_client *c, struct wl_resource *r, struct wl_resource *surface) {
     struct surface *s = wl_resource_get_user_data(surface);
     if (!s || (s->role != ROLE_NONE && s->role != ROLE_DESKTOP)) return;
+    if (!caller_owns_window(c, s)) return;
+    if (!g_desktop && !caller_is_designated_shell(c)) return;
+    if (g_desktop && g_desktop != s && !caller_owns_desktop(c)) return;
     s->role = ROLE_DESKTOP;
+    text_input_begin_state_transition();
+    if (g_desktop != s) clear_owner_zorder();
     g_desktop = s;
     droiddeck_log("desktop", "Windows virtual desktop created by %s", client_name(c));
+    note_key_target();
+    text_input_refresh_live_target();
+    text_input_end_state_transition();
     schedule_render();
 }
 static void desktop_set_window(struct wl_client *c, struct wl_resource *r, struct wl_resource *surface,
                                uint32_t hwnd, int32_t x, int32_t y) {
     struct surface *s = wl_resource_get_user_data(surface);
     if (!s) return;
+    if (!caller_owns_desktop(c) && !caller_owns_window(c, s)) return;
+    if (hwnd_claimed_elsewhere(s, hwnd)) {
+        droiddeck_log("window", "%s reported a conflicting HWND %#x; keeping it ambiguous",
+                   client_name(c), hwnd);
+    }
     if (s->placed && (s->x != x || s->y != y) && s->mapped && log_budget()) {
         char name[160];
         describe(s, name, sizeof(name));
         droiddeck_log("window", "moved %s to %d,%d", name, x, y);
     }
+    uint32_t old_hwnd = s->hwnd;
+    if (old_hwnd && old_hwnd != hwnd && toplevel_by_hwnd(old_hwnd) == s)
+        revoke_owner_hwnd(old_hwnd);
     s->hwnd = hwnd;
     s->x = x;
     s->y = y;
     s->placed = 1;
-    if (s->mapped) apply_zorder();
+    if (s->mapped) {
+        apply_zorder();
+        if (old_hwnd != hwnd) {
+            rebuild_input_order();
+            text_input_begin_state_transition();
+            note_key_target();
+            text_input_refresh_live_target();
+            text_input_end_state_transition();
+        } else {
+            text_input_refresh_live_target();
+            text_input_publish_state();
+        }
+    }
     schedule_render();
 }
 static void desktop_set_zorder(struct wl_client *c, struct wl_resource *r, struct wl_array *hwnds) {
@@ -2481,10 +2732,35 @@ static void desktop_set_zorder(struct wl_client *c, struct wl_resource *r, struc
     uint32_t *copy = count ? malloc(count * sizeof(uint32_t)) : NULL;
     if (count && !copy) return;
     if (count) memcpy(copy, hwnds->data, count * sizeof(uint32_t));
+    int owns_desktop = caller_owns_desktop(c);
+    uint32_t *owner_copy = NULL;
+    if (owns_desktop && count) {
+        owner_copy = malloc(count * sizeof(uint32_t));
+        if (!owner_copy) { free(copy); return; }
+        memcpy(owner_copy, copy, count * sizeof(uint32_t));
+    }
     free(g_zorder);
     g_zorder = copy;
     g_zorder_count = count;
+    if (owns_desktop) {
+        free(g_owner_zorder);
+        g_owner_zorder = owner_copy;
+        g_owner_zorder_count = count;
+    }
+    if (owns_desktop) text_input_begin_state_transition();
     apply_zorder();
+    /* Only the desktop owner may redirect typed text via a global stacking report. */
+    if (owns_desktop) {
+        rebuild_input_order();
+        note_key_target();
+        droiddeck_text_input_refocus();
+        note_ime_target();
+        text_input_end_state_transition();
+    } else {
+        note_ime_target();
+        text_input_refresh_live_target();
+        text_input_publish_state();
+    }
     schedule_render();
 }
 static const struct droiddeck_desktop_v1_interface desktop_impl = {
@@ -3891,7 +4167,7 @@ static void pointer_focus(struct wl_resource *target, wl_fixed_t fx, wl_fixed_t 
     if (entered) constraints_focus_entered(target, client);
 }
 
-static void keyboard_focus(struct wl_resource *target) {
+static void keyboard_focus_impl(struct wl_resource *target, int notify_clipboard, int include_held) {
     struct wl_client *client = wl_resource_get_client(target);
     struct seat_keyboard *sk;
     int need = 0;
@@ -3904,6 +4180,17 @@ static void keyboard_focus(struct wl_resource *target) {
     }
     struct wl_array keys;
     wl_array_init(&keys);
+    if (include_held) {
+        for (int i = 0; i < MAX_KEY_CLIENT_HOLDS; i++) {
+            if (g_key_client_holds[i].client != client) continue;
+            for (uint32_t code = 0; code < (uint32_t)(sizeof(g_keys_down) * 8); code++) {
+                if (!(g_key_client_holds[i].down[code >> 3] & (1u << (code & 7)))) continue;
+                uint32_t *held = wl_array_add(&keys, sizeof(*held));
+                if (held) *held = code;
+            }
+            break;
+        }
+    }
     for_each_keyboard_of(client, sk) {
         if (sk->focus == target) continue;
         sk->focus = target;
@@ -3912,7 +4199,11 @@ static void keyboard_focus(struct wl_resource *target) {
                                    g_mods_depressed, 0, g_mods_locked, 0);
     }
     wl_array_release(&keys);
-    droiddeck_clipboard_keyboard_focus(client);
+    if (notify_clipboard) droiddeck_clipboard_keyboard_focus(client);
+}
+
+static void keyboard_focus(struct wl_resource *target) {
+    keyboard_focus_impl(target, 1, 0);
 }
 
 
@@ -4441,7 +4732,11 @@ static void pointer_input(double x, double y, int relative, uint32_t button, int
     if (button && pressed && !(k && k->is_lock)) {
         struct surface *clicked = toplevel_at(g_ptr_x, g_ptr_y);
         if (clicked) g_ime_click = clicked;
+        text_input_begin_state_transition();
+        note_key_target();
         droiddeck_text_input_refocus();
+        note_ime_target();
+        text_input_end_state_transition();
     }
     wl_display_flush_clients(g_display);
 }
@@ -4937,27 +5232,34 @@ static int update_modifiers(uint32_t evdev, int pressed) {
     return 1;
 }
 
-static void key_event(uint32_t evdev, int pressed) {
+static void key_event_on(struct wl_resource *forced_surface, uint32_t evdev, int pressed,
+                         int notify_clipboard) {
     if (evdev < 0x300) {
         uint8_t bit = (uint8_t)(1u << (evdev & 7));
         if (pressed && (g_keys_down[evdev >> 3] & bit)) return;
         if (pressed) g_keys_down[evdev >> 3] |= bit; else g_keys_down[evdev >> 3] &= (uint8_t)~bit;
     }
+    if (!pressed) note_key_owner(NULL, evdev, 0);
     int mods_changed = update_modifiers(evdev, pressed);
     struct surface *target = NULL;
-    struct wl_resource *ime = droiddeck_ime_target();
-    if (ime) target = wl_resource_get_user_data(ime);
+    if (forced_surface) target = wl_resource_get_user_data(forced_surface);
+    if (!target) {
+        struct wl_resource *ime = droiddeck_ime_target();
+        if (ime) target = wl_resource_get_user_data(ime);
+    }
     if (!target && g_key_target && g_key_target->mapped && g_key_target != g_desktop) target = g_key_target;
     if (!target) target = g_desktop;
     if (!target) {
         struct surface *s;
-        wl_list_for_each_reverse(s, &g_toplevels, toplevel_link) { target = s; break; }
+        wl_list_for_each_reverse(s, &g_input_toplevels, input_link) { target = s; break; }
     }
     if (!target) return;
     struct wl_client *client = wl_resource_get_client(target->resource);
-    struct seat_keyboard *sk;
-    if (!keyboard_for(client)) return;
-    keyboard_focus(target->resource);
+    struct seat_keyboard *sk = keyboard_for(client);
+    if (pressed && sk) note_key_owner(client, evdev, 1);
+    if (!sk) return;
+    if (notify_clipboard) keyboard_focus(target->resource);
+    else keyboard_focus_impl(target->resource, 0, 0);
     for_each_keyboard_of(client, sk) {
         wl_keyboard_send_key(sk->kb, wl_display_next_serial(g_display), now_ms(), evdev,
                              pressed ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED);
@@ -5188,9 +5490,44 @@ struct wl_resource *droiddeck_ime_target(void) {
     struct surface *s;
     if (g_ime_click && g_ime_click->mapped) return g_ime_click->resource;
     struct wl_client *shell = g_desktop ? wl_resource_get_client(g_desktop->resource) : NULL;
-    wl_list_for_each_reverse(s, &g_toplevels, toplevel_link)
+    wl_list_for_each_reverse(s, &g_input_toplevels, input_link)
         if (!shell || wl_resource_get_client(s->resource) != shell) return s->resource;
     return NULL;
+}
+
+/* Identifies the surface raw keys currently reach, independent of text recipient epochs. */
+static void note_key_target(void) {
+    struct wl_resource *ime = droiddeck_ime_target();
+    struct wl_resource *t = ime;
+    if (!t && g_key_target && g_key_target->mapped && g_key_target != g_desktop) t = g_key_target->resource;
+    if (!t && g_desktop) t = g_desktop->resource;
+    if (!t) {
+        struct surface *s;
+        wl_list_for_each_reverse(s, &g_input_toplevels, input_link) { t = s->resource; break; }
+    }
+    if (t == g_key_target_seen) return;
+    g_key_target_seen = t;
+    g_ime_target_seen = ime;
+    __atomic_add_fetch(&g_key_target_serial, 1, __ATOMIC_RELEASE);
+    uint32_t epoch = __atomic_add_fetch(&g_ime_target_epoch, 1, __ATOMIC_RELEASE);
+    text_input_publish_target_epoch(epoch);
+}
+
+uint32_t droiddeck_ime_target_serial(void) {
+    return __atomic_load_n(&g_key_target_serial, __ATOMIC_ACQUIRE);
+}
+
+static void note_ime_target(void) {
+    struct wl_resource *t = droiddeck_ime_target();
+    text_input_refresh_live_target();
+    if (t == g_ime_target_seen) return;
+    g_ime_target_seen = t;
+    uint32_t epoch = __atomic_add_fetch(&g_ime_target_epoch, 1, __ATOMIC_RELEASE);
+    text_input_publish_target_epoch(epoch);
+}
+
+uint32_t droiddeck_ime_target_epoch(void) {
+    return __atomic_load_n(&g_ime_target_epoch, __ATOMIC_ACQUIRE);
 }
 
 void droiddeck_surface_scene_origin(struct wl_resource *surface, int *x, int *y) {
@@ -5199,7 +5536,28 @@ void droiddeck_surface_scene_origin(struct wl_resource *surface, int *x, int *y)
     if (s && s->placed) { *x = s->x; *y = s->y; }
 }
 
-void droiddeck_inject_key(uint32_t evdev, int pressed) { key_event(evdev, pressed); }
+static void key_event(uint32_t evdev, int pressed) { key_event_on(NULL, evdev, pressed, 1); }
+void droiddeck_inject_key(uint32_t evdev, int pressed) { key_event_on(NULL, evdev, pressed, 1); }
+/* Delivers a tap to a specific text receiver without transferring clipboard focus or leaving it focused. */
+void droiddeck_inject_key_tap_on(struct wl_resource *surface, uint32_t evdev) {
+    if (!surface) return;
+    struct wl_resource *previous = NULL;
+    for (int i = 0; i < g_nkbs; i++) {
+        if (g_kbs[i].focus) { previous = g_kbs[i].focus; break; }
+    }
+    key_event_on(surface, evdev, 1, 0);
+    key_event_on(surface, evdev, 0, 0);
+    if (previous) {
+        keyboard_focus_impl(previous, 0, 1);
+    } else {
+        for (int i = 0; i < g_nkbs; i++) {
+            if (!g_kbs[i].focus) continue;
+            wl_keyboard_send_leave(g_kbs[i].kb, wl_display_next_serial(g_display), g_kbs[i].focus);
+            g_kbs[i].focus = NULL;
+        }
+    }
+    wl_display_flush_clients(g_display);
+}
 
 int droiddeck_key_is_down(uint32_t evdev) {
     return evdev < sizeof(g_keys_down) * 8 &&
@@ -5377,6 +5735,7 @@ static struct wl_listener g_client_created = { .notify = on_client_created };
 int droiddeck_wayland_run(void) {
     wl_list_init(&g_surfaces);
     wl_list_init(&g_toplevels);
+    wl_list_init(&g_input_toplevels);
     wl_list_init(&g_outputs);
     wl_list_init(&g_refresh_clients);
     wl_list_init(&g_constraints);
