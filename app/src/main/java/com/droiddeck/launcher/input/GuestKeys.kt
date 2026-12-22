@@ -41,6 +41,11 @@ object GuestKeys {
         return true
     }
 
+    fun repeatText(event: KeyEvent, layout: GuestLayout? = GuestLayout.active, sendText: (String) -> Unit) {
+        val text = layout?.takeIf { it.typingText(event) }?.untypable(event) ?: 0
+        if (text > 0) sendText(String(Character.toChars(text)))
+    }
+
     fun isKeyboardEscape(keyCode: Int, scanCode: Int): Boolean =
         keyCode == KeyEvent.KEYCODE_BACK && scanCode == KEY_ESC
 

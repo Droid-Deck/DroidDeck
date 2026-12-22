@@ -177,6 +177,24 @@ class GuestLayoutTest {
         return Layout(emptyMap(), chars)
     }
 
+    @Test fun aHeldKeyRepeatsOnlyWhatItSentAsText() {
+        GuestLayout.active = russian().build(deviceId = 7)!!
+        val text = mutableListOf<String>()
+        fun repeat(keyCode: Int, meta: Int = 0) = GuestKeys.repeatText(
+            KeyEvent(10, 30, KeyEvent.ACTION_DOWN, keyCode, 1, meta, 9, 0, 0, InputDevice.SOURCE_KEYBOARD)) { text += it }
+        repeat(KeyEvent.KEYCODE_A)
+        assertTrue(text.isEmpty())
+        GuestKeys.send(event(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 9), sendText = { text += it }) { _, _ -> }
+        repeat(KeyEvent.KEYCODE_A)
+        repeat(KeyEvent.KEYCODE_A, KeyEvent.META_CTRL_ON)
+        assertEquals(listOf("a", "a"), text)
+        GuestKeys.send(event(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, 9), sendText = { text += it }) { _, _ -> }
+        repeat(KeyEvent.KEYCODE_A)
+        GuestKeys.send(event(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, 9), sendText = { text += it }) { _, _ -> }
+        repeat(KeyEvent.KEYCODE_ENTER)
+        assertEquals(listOf("a", "a"), text)
+    }
+
     @Test fun charactersTheLayoutCannotTypeGoAsText() {
         GuestLayout.active = russian().build(deviceId = 7)!!
         val sent = mutableListOf<Pair<Int, Boolean>>()

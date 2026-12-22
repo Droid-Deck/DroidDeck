@@ -258,6 +258,9 @@ class GuestLayout private constructor(
 
     private val heldText = HashSet<Long>()
 
+    internal fun typingText(event: KeyEvent): Boolean =
+        synchronized(held) { event.deviceId.toLong() shl 32 or event.keyCode.toLong() in heldText }
+
     fun untypable(event: KeyEvent): Int {
         if (fromLayoutKeyboard(event)) return 0
         val id = event.deviceId.toLong() shl 32 or event.keyCode.toLong()

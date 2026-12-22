@@ -158,7 +158,10 @@ class BottomDesktopPanel(
         else super.dispatchKeyEvent(event)
 
     private fun sendKey(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0) return true
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0) {
+            GuestKeys.repeatText(event, BottomDesktop.layout, BottomDesktop::sendText)
+            return true
+        }
         if (GuestKeys.send(event, BottomDesktop.layout, BottomDesktop::sendText, BottomDesktop::sendKey)) return true
         val ch = event.unicodeChar
         if (event.action == KeyEvent.ACTION_DOWN && ch > 0) {
