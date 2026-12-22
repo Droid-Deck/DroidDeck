@@ -5210,4 +5210,23 @@
     <plurals name="upd_save_states_warning">
         <item quantity="other">このインストールでは %d 個のステートセーブが失われる可能性があります。進捗を維持するには、キャンセルして各ステートを読み込み、ゲーム内でセーブしてください。通常のゲーム内セーブには影響しません。</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">仮想コントローラーの振動</string>
+    <string name="ctrl_virtual_haptics_hint">ゲーム上の画面コントロールでも振動します。強さはレイアウトエディターのボタンごとの設定に従います。2画面目のコントロールは常に振動します。</string>
+    <string name="ctrl_rumble_left_min">左モーターの最小値</string>
+    <string name="ctrl_rumble_left_max">左モーターの最大値</string>
+    <string name="ctrl_rumble_right_min">右モーターの最小値</string>
+    <string name="ctrl_rumble_right_max">右モーターの最大値</string>
+    <string name="ctrl_rumble_min_hint">弱い振動を体感できる強さに引き上げます。範囲は%1$d～%2$dです。</string>
+    <string name="ctrl_rumble_max_hint">最も強い振動を制限します。0でこのモーターはオフになります。</string>
+    <string name="input_haptics_title">ボタンの振動（既定値 %1$d、%2$d ms）</string>
+    <string name="input_haptics_strength">振動の強さ</string>
+    <string name="input_haptics_strength_hint">0でこのボタンの振動はオフになります</string>
+    <string name="input_haptics_duration">振動の長さ</string>
+    <string name="input_haptics_off">オフ</string>
+    <string name="input_haptics_light">弱</string>
+    <string name="input_haptics_crisp">キレ重視</string>
+    <string name="input_haptics_heavy">強</string>
+    <string name="input_haptics_lighter">弱く</string>
+    <string name="input_haptics_heavier">強く</string>
+    <string name="input_haptics_reset">既定値</string>
 </resources>

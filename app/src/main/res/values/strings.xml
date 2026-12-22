@@ -5333,4 +5333,23 @@
     <string name="library_non_steam_games">Non-Steam games</string>
     <string name="library_non_steam_game">Non-Steam game</string>
     <string name="edit_launch_options_shortcut_hint">Steam keeps these for its own shortcuts. Change them in Steam.</string>
+    <string name="ctrl_virtual_haptics">Virtual controller haptics</string>
+    <string name="ctrl_virtual_haptics_hint">Also vibrate for on-screen controls over the game, using each button\'s strength from the layout editor. Second-screen controls always vibrate.</string>
+    <string name="ctrl_rumble_left_min">Left motor minimum</string>
+    <string name="ctrl_rumble_left_max">Left motor maximum</string>
+    <string name="ctrl_rumble_right_min">Right motor minimum</string>
+    <string name="ctrl_rumble_right_max">Right motor maximum</string>
+    <string name="ctrl_rumble_min_hint">Raises weak rumble so it can be felt. Range %1$d to %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Limits the strongest rumble. 0 turns this motor off.</string>
+    <string name="input_haptics_title">Button vibration (default %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Vibration strength</string>
+    <string name="input_haptics_strength_hint">0 turns vibration off for this button</string>
+    <string name="input_haptics_duration">Vibration duration</string>
+    <string name="input_haptics_off">Off</string>
+    <string name="input_haptics_light">Light</string>
+    <string name="input_haptics_crisp">Crisp</string>
+    <string name="input_haptics_heavy">Heavy</string>
+    <string name="input_haptics_lighter">Lighter</string>
+    <string name="input_haptics_heavier">Heavier</string>
+    <string name="input_haptics_reset">Default</string>
 </resources>

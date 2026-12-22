@@ -5243,4 +5243,23 @@
         <item quantity="one">Това инсталиране може да изтрие %d запазено състояние. За да запазите напредъка си, отменете, заредете състоянието и запишете в играта. Обикновените запазвания в играта не се засягат.</item>
         <item quantity="other">Това инсталиране може да изтрие %d запазени състояния. За да запазите напредъка си, отменете, заредете всяко състояние и запишете в играта. Обикновените запазвания в играта не се засягат.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Вибрация на виртуалните контроли</string>
+    <string name="ctrl_virtual_haptics_hint">Вибрира и при екранните контроли върху играта със силата на всеки бутон от редактора на оформления. Контролите на втория екран винаги вибрират.</string>
+    <string name="ctrl_rumble_left_min">Минимум на левия мотор</string>
+    <string name="ctrl_rumble_left_max">Максимум на левия мотор</string>
+    <string name="ctrl_rumble_right_min">Минимум на десния мотор</string>
+    <string name="ctrl_rumble_right_max">Максимум на десния мотор</string>
+    <string name="ctrl_rumble_min_hint">Усилва слабата вибрация, за да се усеща. Диапазон от %1$d до %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Ограничава най-силната вибрация. 0 изключва този мотор.</string>
+    <string name="input_haptics_title">Вибрация на бутона (по подразбиране %1$d, %2$d мс)</string>
+    <string name="input_haptics_strength">Сила на вибрацията</string>
+    <string name="input_haptics_strength_hint">0 изключва вибрацията за този бутон</string>
+    <string name="input_haptics_duration">Продължителност на вибрацията</string>
+    <string name="input_haptics_off">Изкл.</string>
+    <string name="input_haptics_light">Лека</string>
+    <string name="input_haptics_crisp">Отчетлива</string>
+    <string name="input_haptics_heavy">Силна</string>
+    <string name="input_haptics_lighter">По-слаба</string>
+    <string name="input_haptics_heavier">По-силна</string>
+    <string name="input_haptics_reset">По подразбиране</string>
 </resources>

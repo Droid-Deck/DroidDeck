@@ -5243,4 +5243,23 @@
         <item quantity="one">Bu yükleme %d kayıtlı durumu silebilir. İlerlemenizi korumak için iptal edin, durumu yükleyin ve oyunda kaydedin. Normal oyun kayıtları etkilenmez.</item>
         <item quantity="other">Bu yükleme %d kayıtlı durumu silebilir. İlerlemenizi korumak için iptal edin, her durumu yükleyin ve oyunda kaydedin. Normal oyun kayıtları etkilenmez.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Sanal kumanda titreşimi</string>
+    <string name="ctrl_virtual_haptics_hint">Oyunun üzerindeki ekran kontrollerinde de, düzen düzenleyicisinde her düğme için belirlenen güçle titrer. İkinci ekran kontrolleri her zaman titrer.</string>
+    <string name="ctrl_rumble_left_min">Sol motor alt sınırı</string>
+    <string name="ctrl_rumble_left_max">Sol motor üst sınırı</string>
+    <string name="ctrl_rumble_right_min">Sağ motor alt sınırı</string>
+    <string name="ctrl_rumble_right_max">Sağ motor üst sınırı</string>
+    <string name="ctrl_rumble_min_hint">Zayıf titreşimi hissedilecek düzeye yükseltir. Aralık %1$d - %2$d.</string>
+    <string name="ctrl_rumble_max_hint">En güçlü titreşimi sınırlar. 0 bu motoru kapatır.</string>
+    <string name="input_haptics_title">Düğme titreşimi (varsayılan %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Titreşim gücü</string>
+    <string name="input_haptics_strength_hint">0 bu düğmenin titreşimini kapatır</string>
+    <string name="input_haptics_duration">Titreşim süresi</string>
+    <string name="input_haptics_off">Kapalı</string>
+    <string name="input_haptics_light">Hafif</string>
+    <string name="input_haptics_crisp">Keskin</string>
+    <string name="input_haptics_heavy">Güçlü</string>
+    <string name="input_haptics_lighter">Daha hafif</string>
+    <string name="input_haptics_heavier">Daha güçlü</string>
+    <string name="input_haptics_reset">Varsayılan</string>
 </resources>

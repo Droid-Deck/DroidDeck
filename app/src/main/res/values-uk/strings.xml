@@ -5329,4 +5329,23 @@
         <item quantity="few">Ця установка може вилучити %d збережені стани. Щоб зберегти прогрес, скасуйте, завантажте кожен стан і збережіться у грі. Звичайні внутрішньоігрові збереження не постраждають.</item>
         <item quantity="many">Ця установка може вилучити %d збережених станів. Щоб зберегти прогрес, скасуйте, завантажте кожен стан і збережіться у грі. Звичайні внутрішньоігрові збереження не постраждають.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Вібрація віртуального контролера</string>
+    <string name="ctrl_virtual_haptics_hint">Вібрувати й для екранних кнопок поверх гри з силою, заданою для кожної кнопки в редакторі розкладки. Кнопки на другому екрані вібрують завжди.</string>
+    <string name="ctrl_rumble_left_min">Мінімум лівого мотора</string>
+    <string name="ctrl_rumble_left_max">Максимум лівого мотора</string>
+    <string name="ctrl_rumble_right_min">Мінімум правого мотора</string>
+    <string name="ctrl_rumble_right_max">Максимум правого мотора</string>
+    <string name="ctrl_rumble_min_hint">Підсилює слабку вібрацію, щоб вона відчувалася. Діапазон від %1$d до %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Обмежує найсильнішу вібрацію. 0 вимикає цей мотор.</string>
+    <string name="input_haptics_title">Вібрація кнопки (типово %1$d, %2$d мс)</string>
+    <string name="input_haptics_strength">Сила вібрації</string>
+    <string name="input_haptics_strength_hint">0 вимикає вібрацію цієї кнопки</string>
+    <string name="input_haptics_duration">Тривалість вібрації</string>
+    <string name="input_haptics_off">Вимк.</string>
+    <string name="input_haptics_light">Легка</string>
+    <string name="input_haptics_crisp">Чітка</string>
+    <string name="input_haptics_heavy">Сильна</string>
+    <string name="input_haptics_lighter">Слабше</string>
+    <string name="input_haptics_heavier">Сильніше</string>
+    <string name="input_haptics_reset">Типово</string>
 </resources>
