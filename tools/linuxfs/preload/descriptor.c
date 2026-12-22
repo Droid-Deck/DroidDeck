@@ -37,12 +37,14 @@ void dd_descriptor_opened(const char *path) {
     errno = saved;
     return;
   }
-  memset(user_sub, 0, sizeof(user_sub));
   fd = open(path, O_RDONLY | O_CLOEXEC);
-  if (fd >= 0) {
-    while (n < 16 && (got = read(fd, id + n, (size_t)(16 - n))) > 0) n += got;
-    close(fd);
+  if (fd < 0) {
+    errno = saved;
+    return;
   }
+  while (n < 16 && (got = read(fd, id + n, (size_t)(16 - n))) > 0) n += got;
+  close(fd);
+  memset(user_sub, 0, sizeof(user_sub));
   if (n == 16) {
     id[16] = '\0';
     value = strtoull(id, NULL, 16);
