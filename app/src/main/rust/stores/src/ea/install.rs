@@ -762,6 +762,7 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
         label: "ea".to_string(),
         stream: true,
         body_limit: None,
+        ..FetchOptions::default()
     };
     let items: Vec<FetchItem> = works
         .iter()
