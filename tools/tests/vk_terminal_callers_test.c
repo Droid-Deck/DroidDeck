@@ -71,10 +71,11 @@ void sc_layer_window_gone(void) {}
 int sc_layer_present_pass(const struct vkp_draw *d, int n, int w, int h) { return 0; }
 int sc_layer_present_generated(const struct vkp_draw *d, int n, const struct vkp_hdr_frame *hf, int w, int h, int composed, const struct droiddeck_color *color) { return -1; }
 void sc_layer_hide(void) {}
-static int child_shown;
+static int child_shown, child_arriving;
 static int queued_child;
 int sc_layer_scene_queued(void) { return queued_child; }
 int sc_layer_needs_backdrop(void) { return child_shown; }
+int sc_layer_game_arriving(void) { return child_arriving; }
 static int cover_failure, covers;
 int sc_layer_base_black(int w, int h) { covers++; return cover_failure ? -1 : 0; }
 void sc_layer_hide_base(void) {}
@@ -398,6 +399,28 @@ int main(int argc, char **argv) {
         assert(render_impl(64, 64, NULL, 0, NULL, NULL, 1) == 0);
         assert(acquires == 3 && submits == 2 && !last_timeout && !presented_notifications);
         free(g_images);
+    } else if (!strcmp(name, "backdrop-wait")) {
+        setup(0);
+        child_shown = child_arriving = 1;
+        assert(vkp_child_backdrop(64, 64) == 0 && !submits && !g_base_black && vkp_backdrop_pending());
+        vkp_retry_backdrop(g_backdrop_retry_ns);
+        assert(!submits && vkp_backdrop_pending());
+        child_arriving = 0;
+        vkp_retry_backdrop(g_backdrop_retry_ns);
+        assert(submits == 1 && g_base_black && !vkp_backdrop_pending());
+        child_arriving = 1;
+        assert(vkp_child_backdrop(64, 64) == 0 && submits == 1 && !vkp_backdrop_pending());
+        g_base_black = 0;
+        assert(vkp_child_backdrop(64, 64) == 0 && submits == 1);
+        g_backdrop_wait_ns -= 100000000LL;
+        vkp_retry_backdrop(g_backdrop_retry_ns);
+        assert(submits == 2 && g_base_black && !vkp_backdrop_pending());
+        g_base_black = 0;
+        assert(vkp_child_backdrop(64, 64) == 0 && submits == 2);
+        child_shown = child_arriving = 0;
+        vkp_retry_backdrop(g_backdrop_retry_ns);
+        assert(submits == 2 && !vkp_backdrop_pending());
+        free(g_images);
     } else if (!strcmp(name, "fifo-submit-error") || !strcmp(name, "fifo-layout")) {
         setup(0);
         struct vkp_image overlay = {.image = (VkImage)(uintptr_t)99, .w = 16, .h = 16};
@@ -466,6 +489,7 @@ int main(int argc, char **argv) {
         else present_answer = VK_ERROR_DEVICE_LOST;
         assert(vkp_render(64, 64, NULL, 0) == -1 && vkp_device_lost());
         assert(!vkp_completion_unknown());
+        assert(!g_recovery_attempted && !vkp_device_unusable());
         assert(g_dev_state == -2 && lost_notifications == 1 && markers == 0 && waits == 0);
         assert(!g_images && !g_swapchain && !g_surface && destroys == 2);
         if (!strcmp(name, "present-device-lost")) {
@@ -479,7 +503,7 @@ int main(int argc, char **argv) {
         }
         assert(vkp_ready() == -1);
         assert(!g_rnds && g_rnd_count == 0);
-        assert(g_dev_state == -2 && g_recovery_attempted);
+        assert(g_dev_state == -2 && g_recovery_attempted && vkp_device_unusable());
         assert_stopped();
     } else if (!strcmp(name, "lost-device-no-swapchain")) {
         setup(0);
@@ -504,6 +528,13 @@ int main(int argc, char **argv) {
         assert(sem_destroys == (unsigned)MAX_PRESENTS + count && !g_rnds && g_rnd_count == 0);
         assert(g_dev_state == -2 && g_recovery_attempted);
         assert_stopped();
+    } else if (!strcmp(name, "device-unusable")) {
+        g_dev_state = 0; assert(!vkp_device_unusable());
+        g_dev_state = 1; assert(!vkp_device_unusable());
+        g_dev_state = -1; assert(vkp_device_unusable());
+        g_dev_state = -3; assert(vkp_device_unusable());
+        g_dev_state = -2; g_recovery_attempted = 0; assert(!vkp_device_unusable());
+        g_recovery_attempted = 1; assert(vkp_device_unusable());
     } else assert(0 && "unknown scenario");
     return 0;
 }

@@ -11,6 +11,11 @@ SOURCE = SCRIPT.read_text()
 START = SOURCE.index("fex_install() {")
 END = SOURCE.index("\n}\n", START) + 3
 FEX_INSTALL = SOURCE[START:END]
+MIRRORS_START = SOURCE.index("GITHUB_MIRRORS=")
+MIRRORS_LINE = SOURCE[MIRRORS_START:SOURCE.index("\n", MIRRORS_START) + 1]
+GITHUB_START = SOURCE.index("github_sources() {")
+GITHUB_END = SOURCE.index("\n}\n", GITHUB_START) + 3
+GITHUB_SOURCES = SOURCE[GITHUB_START:GITHUB_END]
 THUNK_DIRS = (("share/fex-emu/GuestThunks_32", "libGL-guest.so"), ("lib/fex-emu/HostThunks_32", "libGL-host.so"))
 
 HARNESS = textwrap.dedent("""\
@@ -60,7 +65,7 @@ class FexInstallTest(unittest.TestCase):
     def install(self, installed_loads, sha=None):
         body = FEX_INSTALL.replace("local tag=$1 sha=$2 urls=$3 dst=/ ", "local tag=$1 sha=$2 urls=$3 dst=$ROOT/ ")
         self.assertNotEqual(body, FEX_INSTALL)
-        script = HARNESS + body + 'if fex_install fex-2610-r6 "$SHA" u; then echo OK; else echo FAILED; fi\n'
+        script = HARNESS + MIRRORS_LINE + GITHUB_SOURCES + body + 'if fex_install fex-2610-r6 "$SHA" u; then echo OK; else echo FAILED; fi\n'
         env = dict(os.environ, ROOT=str(self.root), PKG=str(self.pkg), SHA=sha or self.sha,
                    INSTALLED_LOADS="1" if installed_loads else "0")
         out = subprocess.run(["bash", "-c", script], env=env, text=True, capture_output=True, timeout=30)

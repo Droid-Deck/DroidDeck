@@ -68,13 +68,19 @@ class UpscalerSettingsTest(unittest.TestCase):
             path.write_bytes(b"MZ")
         return str(exe_dir / "Game-Win64-Shipping.exe")
 
+    def recorded(self):
+        deadline = time.monotonic() + 10
+        while not Path(self.run, "game").exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return Path(self.run, "game").read_text()
+
     def test_nothing_stored_leaves_the_upscaler_off_even_with_upscaler_files(self):
         exe = self.game("Plugins/DLSS/Binaries/ThirdParty/Win64/nvngx_dlss.dll", "Binaries/Win64/libxess.dll")
         env = {"WINEDLLOVERRIDES": "dxgi=n"}
         result, notes = MODULE["upscale_settings"](env, None, exe, "42")
         self.assertEqual(env, result)
         self.assertEqual([], notes)
-        self.assertEqual("app=42\nfiles=libxess.dll,nvngx_dlss.dll\nupscaler=0\nxess=0\n", Path(self.run, "game").read_text())
+        self.assertEqual("app=42\nfiles=libxess.dll,nvngx_dlss.dll\nupscaler=0\nxess=0\n", self.recorded())
 
     def test_auto_turns_dlss_mode_on_for_a_game_with_dlss_files(self):
         exe = self.game("Plugins/DLSS/Binaries/ThirdParty/Win64/nvngx_dlss.dll", "Binaries/Win64/libxess.dll")
@@ -103,7 +109,7 @@ class UpscalerSettingsTest(unittest.TestCase):
         exe = self.game("Binaries/Win64/nvngx_dlss.dll")
         env = {"DROIDDECK_UPSCALE_MODE": "off"}
         self.assertEqual((env, []), MODULE["upscale_settings"](env, None, exe, "42"))
-        self.assertEqual("app=42\nfiles=nvngx_dlss.dll\nupscaler=0\nxess=0\n", Path(self.run, "game").read_text())
+        self.assertEqual("app=42\nfiles=nvngx_dlss.dll\nupscaler=0\nxess=0\n", self.recorded())
 
     def test_auto_finds_unreal_plugins_from_the_root_launcher(self):
         self.game("Plugins/Runtime/Nvidia/DLSS/Binaries/ThirdParty/Win64/nvngx_dlss.dll")
@@ -439,6 +445,57 @@ class OpenSslShaNiTest(unittest.TestCase):
         self.binary(self.root / "cached/Other.exe")
         MODULE["sha_ni_openssl"](str(self.root / "cached/Other.exe"))
         self.assertNotIn(key, json.loads(self.cache.read_text()))
+
+
+class GameLocaleTest(unittest.TestCase):
+    def setUp(self):
+        self.locale = MODULE["game_locale"]
+        self.configured = MODULE["configured_lang"]
+        self.root = tempfile.TemporaryDirectory()
+        self.addCleanup(self.root.cleanup)
+        for name in ("de_DE.utf8", "ja_JP.utf8"):
+            directory = Path(self.root.name) / name
+            directory.mkdir()
+            (directory / "LC_CTYPE").write_bytes(b"")
+        self.patch = patch.dict(self.locale.__globals__, {"locale_present": lambda name, root=Path(self.root.name): MODULE["locale_present"](name, root)})
+        self.patch.start()
+        self.addCleanup(self.patch.stop)
+
+    def test_game_lang_wins_when_the_runtime_has_it(self):
+        env = self.locale({"LANG": "ja_JP.UTF-8", "DROIDDECK_LOCALE": "de_DE.UTF-8"}, True)
+        self.assertEqual(env["LANG"], "ja_JP.UTF-8")
+        self.assertEqual(env["LANGUAGE"], "ja_JP:ja")
+
+    def test_locale_stored_in_the_archive_is_recognised(self):
+        root = Path(self.root.name)
+        (root / "locale-archive").write_bytes(b"")
+        present = MODULE["locale_present"]
+        done = type("Done", (), {"stdout": "C\nfr_FR.utf8\n"})()
+        with patch.dict(present.__globals__, {"subprocess": type("S", (), {"run": staticmethod(lambda *a, **k: done), "SubprocessError": Exception})}):
+            self.assertTrue(present("fr_FR.UTF-8", root))
+            self.assertFalse(present("it_IT.UTF-8", root))
+
+    def test_missing_game_lang_keeps_the_environment(self):
+        env = {"LANG": "fr_FR.UTF-8"}
+        self.assertEqual(self.locale(env, True), env)
+
+    def test_unconfigured_game_follows_the_session_locale(self):
+        env = self.locale({"LANG": "C", "DROIDDECK_LOCALE": "de_DE.UTF-8"})
+        self.assertEqual(env["LANG"], "de_DE.UTF-8")
+
+    def test_unconfigured_game_without_session_locale_is_untouched(self):
+        env = {"LANG": "en_US.UTF-8"}
+        self.assertEqual(self.locale(env), env)
+
+    def test_invalid_names_are_ignored(self):
+        env = {"LANG": "de_DE; rm -rf /"}
+        self.assertEqual(self.locale(env, True), env)
+
+    def test_configured_lang_reads_only_the_games_own_entry(self):
+        config = {"games": {"1": {"LANG": "de_DE.UTF-8"}, "2": {}}}
+        self.assertTrue(self.configured(config, "1"))
+        self.assertFalse(self.configured(config, "2"))
+        self.assertFalse(self.configured(config, "3"))
 
 
 class ProducerAcquireGameEnvironmentTest(unittest.TestCase):
@@ -945,6 +1002,25 @@ class ReplayEnvRecordTest(unittest.TestCase):
                              "MESA_SHADER_CACHE_DIR=%s\nTU_DEBUG=sysmem\nVK_DRIVER_FILES=/drivers/icd.json\n" % tmp)
             self.assertEqual(execute.call_args.args[2], env)
 
+    def test_steam_cache_folder_wins_when_the_library_folder_is_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "internal"
+            cache.mkdir()
+            self.launch(Path(tmp) / "card", MESA_SHADER_CACHE_DIR=str(cache))
+            self.assertTrue((cache / "droiddeck-replay.env").is_file())
+            self.assertFalse((Path(tmp) / "card").exists())
+
+    def test_custom_shader_cache_dir_still_records_settings_in_the_steam_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            steam = Path(tmp) / "steam"
+            steam.mkdir()
+            custom = Path(tmp) / "custom"
+            custom.mkdir()
+            self.launch(steam, MESA_SHADER_CACHE_DIR=str(custom))
+            text = "MESA_SHADER_CACHE_DIR=%s\nTU_DEBUG=sysmem\nVK_DRIVER_FILES=/drivers/icd.json\n" % custom
+            self.assertEqual((steam / "droiddeck-replay.env").read_text(), text)
+            self.assertEqual((custom / "droiddeck-replay.env").read_text(), text)
+
     def test_other_calls_powervr_and_missing_folders_record_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.launch(Path(tmp), ["/proton", "run", "setup.exe"])
@@ -955,6 +1031,75 @@ class ReplayEnvRecordTest(unittest.TestCase):
                                  {"system_graphics_launch": lambda command, env: (command, env)}):
                 self.launch(Path(tmp), DROIDDECK_POWERVR_RUNTIME="/runtime")
             self.assertFalse((Path(tmp) / "droiddeck-replay.env").exists())
+
+    def test_a_compiled_cache_is_used_when_steam_names_no_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            client = Path(tmp) / "Steam"
+            shader = client / "steamapps/shadercache/42"
+            (shader / "mesa_shader_cache_sf").mkdir(parents=True)
+            missing = Path(tmp) / "card/steamapps/shadercache/42"
+            select = MODULE["compiled_cache_env"]
+            env = {"STEAM_COMPAT_SHADER_PATH": str(missing), "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(client),
+                   "MESA_SHADER_CACHE_DISABLE": "false"}
+            used = {**env, **MODULE["STEAM_CACHE_SETTINGS"],
+                    "MESA_SHADER_CACHE_DIR": str(shader), "MESA_GLSL_CACHE_DIR": str(shader)}
+            self.assertEqual(select(env), (used, False))
+            (shader / "droiddeck-shaders-prepared").write_text("x")
+            self.assertEqual(select(env), (used, True))
+            self.assertEqual(select({**env, "STEAM_COMPAT_SHADER_PATH": str(shader)}),
+                             ({**used, "STEAM_COMPAT_SHADER_PATH": str(shader)}, True))
+            self.assertEqual(select({**env, "MESA_SHADER_CACHE_MAX_SIZE": "1G"}),
+                             ({**used, "MESA_SHADER_CACHE_MAX_SIZE": "1G"}, True))
+            for name, value in (("MESA_SHADER_CACHE_DIR", "/chosen"), ("MESA_DISK_CACHE_SINGLE_FILE", "0"),
+                                ("MESA_SHADER_CACHE_DISABLE", "true"), ("DROIDDECK_POWERVR_RUNTIME", "/runtime"),
+                                ("STEAM_COMPAT_SHADER_PATH", str(missing.with_name("..")))):
+                changed = {**env, name: value}
+                self.assertEqual(select(changed), (changed, False))
+
+    def test_a_launch_without_steam_caching_stays_offered_but_lends_its_settings_to_no_other_game(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shader = Path(tmp) / "42"
+            shader.mkdir()
+            recorded = shader / "droiddeck-replay.env"
+            self.launch(shader, MESA_GLSL_CACHE_DIR=str(shader), **MODULE["STEAM_CACHE_SETTINGS"])
+            steam = recorded.read_text()
+            launched = self.launch(shader, MESA_SHADER_CACHE_DIR="")[1].call_args.args[2]
+            own_recorded = shader / "droiddeck-replay-own.env"
+            own_only = steam + "DROIDDECK_REPLAY_OWN_ONLY=1\n"
+            self.assertNotIn("DROIDDECK_REPLAY_OWN_ONLY", steam)
+            self.assertFalse(recorded.exists())
+            self.assertEqual(own_recorded.read_text(), own_only)
+            self.assertNotIn("MESA_DISK_CACHE_SINGLE_FILE", launched)
+            (shader / "mesa_shader_cache_sf").mkdir()
+            (shader / "droiddeck-shaders-prepared").write_text("x")
+            launched = self.launch(shader, MESA_SHADER_CACHE_DIR="")[1].call_args.args[2]
+            self.assertFalse(recorded.exists())
+            self.assertEqual(own_recorded.read_text(), own_only)
+            self.assertEqual(launched["MESA_DISK_CACHE_SINGLE_FILE"], "1")
+
+    def test_only_the_latest_launch_keeps_its_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shader = Path(tmp) / "42"
+            shader.mkdir()
+            recorded, own_recorded = shader / "droiddeck-replay.env", shader / "droiddeck-replay-own.env"
+            steam = {"MESA_GLSL_CACHE_DIR": str(shader), **MODULE["STEAM_CACHE_SETTINGS"]}
+            self.launch(shader, MESA_SHADER_CACHE_DIR="", TU_DEBUG="gmem")
+            self.assertFalse(recorded.exists())
+            self.assertIn("TU_DEBUG=gmem\n", own_recorded.read_text())
+            self.launch(shader, TU_DEBUG="sysmem", **steam)
+            self.assertFalse(own_recorded.exists())
+            self.assertIn("TU_DEBUG=sysmem\n", recorded.read_text())
+            self.assertNotIn("DROIDDECK_REPLAY_OWN_ONLY", recorded.read_text())
+            self.launch(shader, MESA_SHADER_CACHE_DIR="", TU_DEBUG="gmem")
+            self.assertFalse(recorded.exists())
+            self.assertIn("TU_DEBUG=gmem\n", own_recorded.read_text())
+            target = Path(tmp) / "target"
+            target.write_text("kept")
+            own_recorded.unlink()
+            own_recorded.symlink_to(target)
+            self.launch(shader, **steam)
+            self.assertTrue(own_recorded.is_symlink())
+            self.assertEqual(target.read_text(), "kept")
 
     def test_a_linked_settings_file_is_left_alone(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1115,6 +1260,163 @@ class SystemGraphicsLaunchTest(unittest.TestCase):
             self.assertEqual(actual_env["DD_SYNC_PACK"], "selected")
 
 
+class LaunchSettingsRecordTest(unittest.TestCase):
+    def test_names_only_the_launched_game_settings_tool_arguments_and_effective_fex(self):
+        config = {"version": 1, "shared": {"DXVK_HUD": "fps"},
+                  "games": {"42": {"FEX_MULTIBLOCK": "0", "WINEDLLOVERRIDES": "a b", "PROTON_LOG": None},
+                            "43": {"FEX_TSOENABLED": "0"}}}
+        command = ["/compat/DroidDeck-Proton/proton", "waitforexitandrun", "/games/My Game/game.exe", "-dx11"]
+        env = {"FEX_MULTIBLOCK": "0", "FEX_TSOENABLED": "1", "DXVK_HUD": "fps"}
+        self.assertEqual([
+            "game 42 settings: FEX_MULTIBLOCK=0 PROTON_LOG unset WINEDLLOVERRIDES='a b'",
+            "game 42 tool: /compat/DroidDeck-Proton/proton",
+            "game 42 launch: '/games/My Game/game.exe' -dx11",
+            "game 42 FEX: FEX_MULTIBLOCK=0 FEX_TSOENABLED=1",
+        ], MODULE["launch_settings"]("42", config, command, env))
+
+    def test_credential_values_are_redacted_and_the_command_is_unchanged(self):
+        config = {"version": 1, "games": {"42": {"STEAM_PASSWORD": "hunter2", "FEX_MULTIBLOCK": "0"}}}
+        command = ["/proton", "waitforexitandrun", "/games/game.exe", "+password", "hunter2", "-dx11",
+                   "--auth-token=abc123", "/secret", "s3cr3t", "-windowed", "+connect", "1.2.3.4"]
+        original = list(command)
+        record = MODULE["launch_settings"]("42", config, command, {})
+        self.assertEqual("game 42 settings: FEX_MULTIBLOCK=0 STEAM_PASSWORD=<redacted>", record[0])
+        self.assertEqual("game 42 launch: /games/game.exe +password <redacted> -dx11 --auth-token=<redacted> "
+                         "/secret <redacted> -windowed +connect 1.2.3.4", record[2])
+        self.assertNotIn("hunter2", "\n".join(record))
+        self.assertNotIn("abc123", "\n".join(record))
+        self.assertNotIn("s3cr3t", "\n".join(record))
+        self.assertEqual(original, command)
+
+    def test_a_companion_packages_arguments_are_hidden(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            companions = home / ".config/droiddeck/companions.json"
+            companions.parent.mkdir(parents=True)
+            companions.write_text(json.dumps({"games": {"42": {"id": "overlay", "args": ["-link", "s3cr3t"]}}}))
+            probe = home / "proton"
+            probe.write_text("#!" + sys.executable + "\nimport sys\nprint(sys.argv[2:])\n")
+            probe.chmod(0o755)
+            env = dict(os.environ, HOME=tmp, STEAM_COMPAT_DATA_PATH=str(home / "compatdata/42"))
+            game = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "waitforexitandrun",
+                                   "/games/game.exe", "-dx11"], env=env, text=True, capture_output=True, check=True)
+        self.assertEqual("['/games/game.exe', '-dx11', '-link', 's3cr3t']", game.stdout.strip())
+        self.assertIn("droiddeck-game-env: game 42 launch: /games/game.exe -dx11 <redacted> <redacted>\n", game.stderr)
+        self.assertNotIn("s3cr3t", game.stderr)
+
+    def test_paths_and_ordinary_options_naming_no_credential_stay_visible(self):
+        command = ["/proton", "waitforexitandrun", "/games/tokens/game.exe", "-passes", "2", "-skipintro",
+                   "-width=1280", "-user", "player"]
+        self.assertEqual("game 42 launch: /games/tokens/game.exe -passes 2 -skipintro -width=1280 -user player",
+                         MODULE["launch_settings"]("42", None, command, {})[2])
+
+    def test_colon_form_credential_values_are_redacted(self):
+        command = ["/proton", "waitforexitandrun", "/games/game.exe", "/password:hunter2", "-token:xyz",
+                   "-res:1280x720", "C:\\Games\\game.exe"]
+        record = MODULE["launch_settings"]("42", None, command, {})
+        self.assertEqual("game 42 launch: /games/game.exe /password:<redacted> -token:<redacted> -res:1280x720 "
+                         "'C:\\Games\\game.exe'", record[2])
+        self.assertNotIn("hunter2", "\n".join(record))
+        self.assertNotIn("xyz", "\n".join(record))
+
+    def test_url_credentials_inside_values_are_redacted_and_the_rest_stays_visible(self):
+        config = {"version": 1, "games": {"42": {
+            "DATABASE_URL": "https://user:hunter2@db.example/app?mode=ro&access_token=abc123&lang=en",
+            "PROXY": "socks5://proxy.example:1080", "MAIL": "me@example.org"}}}
+        command = ["/proton", "waitforexitandrun", "/games/game.exe", "-connect=wss://bob:s3cr3t@host:9000/play",
+                   "https://host/join?ticket=xyz&room=7", "-res:1280x720"]
+        original = list(command)
+        record = MODULE["launch_settings"]("42", config, command, {})
+        self.assertEqual("game 42 settings: DATABASE_URL='https://<redacted>@db.example/app?mode=ro"
+                         "&access_token=<redacted>&lang=en' MAIL=me@example.org PROXY=socks5://proxy.example:1080",
+                         record[0])
+        self.assertEqual("game 42 launch: /games/game.exe '-connect=wss://<redacted>@host:9000/play' "
+                         "'https://host/join?ticket=<redacted>&room=7' -res:1280x720", record[2])
+        for secret in ("user", "hunter2", "abc123", "bob", "s3cr3t", "xyz"):
+            self.assertNotIn(secret, "\n".join(record))
+        self.assertEqual(original, command)
+
+    def test_credential_named_fex_values_are_redacted_on_the_fex_line(self):
+        config = {"version": 1, "games": {"42": {"FEX_TOKEN": "abc", "FEX_MULTIBLOCK": "0"}}}
+        record = MODULE["launch_settings"]("42", config, ["/proton", "waitforexitandrun"],
+                                           {"FEX_TOKEN": "abc", "FEX_MULTIBLOCK": "0"})
+        self.assertEqual("game 42 settings: FEX_MULTIBLOCK=0 FEX_TOKEN=<redacted>", record[0])
+        self.assertEqual("game 42 FEX: FEX_MULTIBLOCK=0 FEX_TOKEN=<redacted>", record[3])
+        self.assertNotIn("abc", "\n".join(record))
+
+    def test_a_game_without_own_settings_or_valid_configuration_says_so(self):
+        for config in (None, {"version": 1}, {"version": 1, "games": []}, [], {"version": 1, "games": {"42": "x"}}):
+            with self.subTest(config=config):
+                self.assertEqual([
+                    "game 42 settings: none",
+                    "game 42 tool: /proton",
+                    "game 42 launch: none",
+                    "game 42 FEX: FEX defaults",
+                ], MODULE["launch_settings"]("42", config, ["/proton", "waitforexitandrun"], {}))
+
+    def test_game_launch_writes_the_record_and_installer_runs_do_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            config = home / ".config/droiddeck/game-environment.json"
+            config.parent.mkdir(parents=True)
+            config.write_text(json.dumps({"version": 1, "shared": {"FEX_MULTIBLOCK": "1", "FEX_TSOENABLED": "0"},
+                                          "games": {"42": {"FEX_MULTIBLOCK": "0", "FEX_TSOENABLED": "1"},
+                                                    "43": {"FEX_X87REDUCEDPRECISION": "1"}}}))
+            probe = home / "proton"
+            probe.write_text("#!" + sys.executable + "\nimport os\nprint(os.environ.get('FEX_MULTIBLOCK', ''))\n")
+            probe.chmod(0o755)
+            env = {key: value for key, value in os.environ.items() if not key.startswith("FEX_")}
+            env.update(HOME=tmp, STEAM_COMPAT_DATA_PATH=str(home / "compatdata/42"))
+            game = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "waitforexitandrun"],
+                                  env=env, text=True, capture_output=True, check=True)
+            installer = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "run"],
+                                       env=env, text=True, capture_output=True, check=True)
+        self.assertEqual("0", game.stdout.strip())
+        self.assertIn("droiddeck-game-env: game 42 settings: FEX_MULTIBLOCK=0 FEX_TSOENABLED=1\n", game.stderr)
+        self.assertIn("droiddeck-game-env: game 42 tool: %s\n" % probe, game.stderr)
+        self.assertIn("droiddeck-game-env: game 42 launch: none\n", game.stderr)
+        self.assertIn("droiddeck-game-env: game 42 FEX: FEX_MULTIBLOCK=0 FEX_TSOENABLED=1\n", game.stderr)
+        self.assertNotIn("FEX_X87REDUCEDPRECISION", game.stderr)
+        self.assertNotIn("game 42 settings", installer.stderr)
+
+
+class SlayTheSpire2LaunchTest(unittest.TestCase):
+    def test_automatic_flag_reaches_the_real_proton_launch_entry_point(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            proton = home / "proton"
+            proton.write_text("#!" + sys.executable + "\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+            proton.chmod(0o755)
+            cases = (
+                ("2868840", "waitforexitandrun", r"C:\Games\Slay the Spire 2\SlayTheSpire2.exe",
+                 [], ["--accessibility", "disabled"]),
+                ("2868840", "waitforexitandrun", "/games/Slay the Spire 2/SlayTheSpire2.exe",
+                 ["--accessibility", "always", "--rendering-driver", "vulkan", "--accessibility=auto",
+                  "--", "--accessibility", "mod value"],
+                 ["--rendering-driver", "vulkan", "--accessibility", "disabled", "--", "--accessibility", "mod value"]),
+                ("2868840", "waitforexitandrun", "SlayTheSpire2.exe",
+                 ["--accessibility", "disabled", "++", "a b"],
+                 ["--accessibility", "disabled", "++", "a b"]),
+                ("2868840", "waitforexitandrun", "SlayTheSpire2.exe",
+                 ["--accessibility", "--no-vsync"],
+                 ["--no-vsync", "--accessibility", "disabled"]),
+                ("42", "waitforexitandrun", "SlayTheSpire2.exe", [], []),
+                ("2868840", "waitforexitandrun", "setup.exe", [], []),
+                ("2868840", "waitforexitandrun", "SlayTheSpire2.x86_64", [], []),
+                ("2868840", "run", "SlayTheSpire2.exe", [], []),
+            )
+            for app_id, verb, exe, args, expected in cases:
+                with self.subTest(app_id=app_id, verb=verb, exe=exe, args=args):
+                    result = subprocess.run(
+                        [sys.executable, str(BIN / "droiddeck-game-env"), str(proton), verb, exe, *args],
+                        env={"HOME": tmp, "PATH": os.defpath, "DROIDDECK_FASTEST_CORES": "0",
+                             "STEAM_COMPAT_DATA_PATH": str(home / "compatdata" / app_id)},
+                        text=True, capture_output=True,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(json.loads(result.stdout), [verb, exe, *expected])
+
+
 class GameDebugLoggingTest(unittest.TestCase):
     def test_maintenance_precision_survives_run_with_performance_game_settings(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1175,6 +1477,74 @@ class GameDebugLoggingTest(unittest.TestCase):
             self.assertIs(MODULE["apply_game_debug_logs"](normal, {**config, "gameDebugLogs": False}, debug_dir), normal)
             self.assertEqual(MODULE["apply_game_debug_logs"](debug, config, debug_dir), debug)
 
+    @staticmethod
+    def proton_log_like_proton(env):
+        path = os.path.join(env["PROTON_LOG_DIR"], "steam-" + env["SteamGameId"] + ".log")
+        if os.path.lexists(path):
+            os.remove(path)
+        os.makedirs(env["PROTON_LOG_DIR"], exist_ok=True)
+        return open(path, "a")
+
+    def test_second_proton_run_of_a_game_keeps_the_first_runs_log(self):
+        config = {"version": 1, "gameDebugLogs": True}
+        with tempfile.TemporaryDirectory() as debug_dir:
+            base = {"DD_DEBUG_DIR": debug_dir, "SteamGameId": "11150221161898442752"}
+            first = MODULE["apply_game_debug_logs"](base, config, debug_dir)
+            self.assertEqual(first["PROTON_LOG_DIR"], debug_dir)
+            self.assertEqual(MODULE["apply_game_debug_logs"](first, config, debug_dir), first)
+            with self.proton_log_like_proton(first) as launcher:
+                launcher.write("launcher\n")
+                launcher.flush()
+                second = MODULE["apply_game_debug_logs"](base, config, debug_dir)
+                runs = os.path.join(debug_dir, "proton-runs")
+                self.assertEqual(os.path.dirname(second["PROTON_LOG_DIR"]), runs)
+                for key in ("PROTON_CRASH_REPORT_DIR", "DXVK_LOG_PATH"):
+                    self.assertEqual(second[key], second["PROTON_LOG_DIR"])
+                self.assertEqual(MODULE["apply_game_debug_logs"](second, config, debug_dir), second)
+                with self.proton_log_like_proton(second) as handoff:
+                    handoff.write("handoff\n")
+                launcher.write("game child\n")
+            log = Path(debug_dir, "steam-11150221161898442752.log")
+            self.assertEqual(log.read_text(), "launcher\ngame child\n")
+            self.assertEqual(Path(second["PROTON_LOG_DIR"], log.name).read_text(), "handoff\n")
+            third = MODULE["apply_game_debug_logs"](base, config, debug_dir)
+            self.assertNotIn(third["PROTON_LOG_DIR"], (debug_dir, second["PROTON_LOG_DIR"]))
+            self.assertEqual(len(os.listdir(runs)), 2)
+
+    def test_proton_log_folder_stays_the_session_folder_for_other_games(self):
+        config = {"version": 1, "gameDebugLogs": True}
+        with tempfile.TemporaryDirectory() as debug_dir:
+            Path(debug_dir, "steam-42.log").write_text("other game\n")
+            Path(debug_dir, "Wow-arm64_d3d11.log").write_text("dxvk\n")
+            env = MODULE["apply_game_debug_logs"]({"SteamGameId": "7"}, config, debug_dir)
+            self.assertEqual(env["PROTON_LOG_DIR"], debug_dir)
+            self.assertFalse(os.path.exists(os.path.join(debug_dir, "proton-runs")))
+            unknown = MODULE["apply_game_debug_logs"]({}, config, debug_dir)
+            self.assertEqual(os.path.dirname(unknown["PROTON_LOG_DIR"]), os.path.join(debug_dir, "proton-runs"))
+            outside = MODULE["apply_game_debug_logs"]({"SteamGameId": "42", "PROTON_LOG_DIR": "/elsewhere"},
+                                                     config, debug_dir)
+            self.assertEqual(os.path.dirname(outside["PROTON_LOG_DIR"]), os.path.join(debug_dir, "proton-runs"))
+            self.assertEqual(Path(debug_dir, "steam-42.log").read_text(), "other game\n")
+
+    def test_proton_log_is_skipped_when_no_free_log_folder_can_be_made(self):
+        config = {"version": 1, "gameDebugLogs": True}
+        with tempfile.TemporaryDirectory() as debug_dir:
+            Path(debug_dir, "steam-42.log").write_text("first run\n")
+            Path(debug_dir, "proton-runs").write_text("not a folder\n")
+            inherited = {"SteamGameId": "42", "PROTON_LOG": "1", "PROTON_LOG_DIR": debug_dir, "WINEDEBUG": "+relay"}
+            with patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                env = MODULE["apply_game_debug_logs"](inherited, config, debug_dir)
+            self.assertNotIn("PROTON_LOG", env)
+            self.assertNotIn("PROTON_LOG_DIR", env)
+            self.assertEqual(env["DXVK_LOG_PATH"], debug_dir)
+            self.assertEqual(env["PROTON_CRASH_REPORT_DIR"], debug_dir)
+            self.assertIn("+relay", env["WINEDEBUG"])
+            self.assertIn("+seh", env["WINEDEBUG"])
+            self.assertIn("Proton log skipped", stderr.getvalue())
+            self.assertEqual(Path(debug_dir, "steam-42.log").read_text(), "first run\n")
+            other = MODULE["apply_game_debug_logs"]({"SteamGameId": "7"}, config, debug_dir)
+            self.assertEqual(other["PROTON_LOG_DIR"], debug_dir)
+
     def test_wine_debug_channels_are_formatted_deduplicated_and_diagnostics_win(self):
         formatted = MODULE["game_debug_channels"](
             " +relay, trace-vulkan, -all, -seh, +relay, trace+vulkan, garbage, $(touch never) ",
@@ -1190,6 +1560,35 @@ class GameDebugLoggingTest(unittest.TestCase):
         other = ",".join("+other_" + str(i) for i in range(550))
         self.assertLessEqual(len(MODULE["game_debug_channels"](oversized, other)), 8192)
         self.assertTrue(MODULE["game_debug_channels"](oversized, other).endswith("+loaddll,+mscoree"))
+
+    def test_class_qualified_seh_and_unwind_selectors_replace_the_forced_trace_channels(self):
+        formatted = MODULE["game_debug_channels"]("warn+seh,warn+unwind,+relay")
+        self.assertEqual(formatted, "-all,err+all,warn+seh,warn+unwind,+relay," +
+                         "+timestamp,+pid,+tid,+threadname,+debugstr,+loaddll,+mscoree")
+        self.assertEqual(MODULE["game_debug_channels"](formatted, "1"), formatted)
+        self.assertIn("+seh", MODULE["game_debug_channels"]("warn+seh,+seh").split(","))
+        self.assertIn("+unwind", MODULE["game_debug_channels"]("warn+seh").split(","))
+        negative = MODULE["game_debug_channels"]("warn-seh").split(",")
+        self.assertIn("warn-seh", negative)
+        self.assertIn("+seh", negative)
+
+    def test_wine_debug_defaults_keep_fixme_off_and_respect_explicit_all_selectors(self):
+        tail = "+timestamp,+pid,+tid,+seh,+unwind,+threadname,+debugstr,+loaddll,+mscoree"
+        self.assertEqual(MODULE["game_debug_channels"](), "-all,err+all," + tail)
+        self.assertEqual(MODULE["game_debug_channels"]("+relay"), "-all,err+all,+relay," + tail)
+        self.assertEqual(MODULE["game_debug_channels"]("+all"), "+all," + tail)
+        self.assertEqual(MODULE["game_debug_channels"]("fixme+all"), "fixme+all," + tail)
+        boundary = "+relay," + ",".join("+channel_%d" % n for n in range(632))
+        kept = MODULE["game_debug_channels"](boundary)
+        self.assertTrue(kept.startswith("-all,err+all,"))
+        self.assertTrue(kept.endswith(tail))
+        self.assertLessEqual(len(kept), 8192)
+        explicit = "fixme+all," + ",".join("+channel_%d" % n for n in range(634))
+        self.assertLessEqual(len(explicit), 8192)
+        kept = MODULE["game_debug_channels"](explicit)
+        self.assertTrue(kept.startswith("fixme+all,"))
+        self.assertTrue(kept.endswith(tail))
+        self.assertLessEqual(len(kept), 8192)
 
     def test_game_debug_logs_require_opt_in_and_a_real_session_log_directory(self):
         env = {"PROTON_LOG": "user", "CUSTOM": "keep"}
@@ -1265,6 +1664,36 @@ class ReadConfigMappingTest(unittest.TestCase):
             self.assertEqual(COMPAT["read_config_mapping"](str(config)), {})
 
 
+def launch_stubs(changes):
+    return {
+        "game_gpu": lambda env: env,
+        "install_scripts_done": lambda scripts, env: False,
+        "scripts_digest": lambda scripts: None,
+        "restore_compatible_system_dlls": lambda *args: [],
+        "gl_vsync": lambda env: False,
+        "game_images": lambda env: None,
+        "skip_red_launcher": lambda command: command,
+        "ubisoft_overlay_off": lambda env: None,
+        "project_zomboid_jvm": lambda command: None,
+        "engine_fixes": lambda *args: ({}, [], []),
+        "dirt_ws2_wanted": lambda *args: None,
+        "apply_game_debug_logs": lambda env, config, debug_dir: env,
+        "offline_without_anticheat": lambda command, env: command,
+        "game_logs": lambda command, env, app_id: env,
+        "directaudio_settings": lambda env: env,
+        "render_path_defaults": lambda *args: None,
+        "bridge_feature_level": lambda env: None,
+        "force_ssbs": lambda command, env: env,
+        "game_cores": lambda env: None,
+        "cpu_topology": lambda env, command: None,
+        "ego_core_plan": lambda *args: None,
+        "runpy": mock.Mock(run_path=lambda *args: {"launch": lambda command, env: None}),
+        "load_sync": lambda: {},
+        "select_sync": lambda command, env, sync: (command, env),
+        **changes,
+    }
+
+
 class GameEnvironmentTest(unittest.TestCase):
     def test_component_filter_and_prefix_repair_use_per_game_proton_architecture(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1275,36 +1704,12 @@ class GameEnvironmentTest(unittest.TestCase):
                                           "games": {"42": {"PROTON_USE_ARM64": "0"}}}))
             seen_components, seen_repair, seen_start, seen_mark = [], [], [], []
             globals = MODULE["main"].__globals__
-            stubs = {
-                "game_gpu": lambda env: env,
+            stubs = launch_stubs({
                 "mark_install_scripts": lambda command, env: seen_mark.append(env.copy()) or [],
-                "install_scripts_done": lambda scripts, env: False,
-                "scripts_digest": lambda scripts: None,
                 "win_components": lambda *args: seen_components.append(args[3]) or "",
-                "restore_compatible_system_dlls": lambda *args: [],
                 "repair_foreign_system_dlls": lambda *args: seen_repair.append(args[2]) or [],
-                "gl_vsync": lambda env: False,
-                "game_images": lambda env: None,
-                "skip_red_launcher": lambda command: command,
-                "ubisoft_overlay_off": lambda env: None,
-                "project_zomboid_jvm": lambda command: None,
-                "engine_fixes": lambda *args: ({}, [], []),
-                "dirt_ws2_wanted": lambda *args: None,
-                "apply_game_debug_logs": lambda env, config, debug_dir: env,
-                "offline_without_anticheat": lambda command, env: command,
-                "game_logs": lambda command, env, app_id: env,
-                "directaudio_settings": lambda env: env,
-                "render_path_defaults": lambda *args: None,
-                "bridge_feature_level": lambda env: None,
-                "force_ssbs": lambda command, env: env,
-                "game_cores": lambda env: None,
-                "cpu_topology": lambda env, command: None,
-                "ego_core_plan": lambda *args: None,
-                "runpy": mock.Mock(run_path=lambda *args: {"launch": lambda command, env: None}),
-                "load_sync": lambda: {},
-                "select_sync": lambda command, env, sync: (command, env),
                 "start": lambda command, env, *args: seen_start.append(env) or 7,
-            }
+            })
             environment = {"HOME": tmp, "STEAM_COMPAT_DATA_PATH": "/compatdata/42", "PROTON_USE_ARM64": "1"}
             command = ["/stock/proton", "waitforexitandrun", "/game/game.exe"]
             with patch.dict(os.environ, environment, clear=True), patch.object(sys, "argv", ["game-env", *command]), \
@@ -1322,6 +1727,44 @@ class GameEnvironmentTest(unittest.TestCase):
                 self.assertEqual(MODULE["main"](), 7)
             self.assertEqual(["1"], [env["PROTON_USE_ARM64"] for env in seen_mark])
             self.assertEqual(["1"], [env["PROTON_USE_ARM64"] for env in seen_start])
+
+    def test_a_users_mscoree_override_beats_the_component_choice(self):
+        for saved, shared, inherited, expected in (
+            ({}, {}, {}, "b"),
+            ({"WINEDLLOVERRIDES": "mscoree=n"}, {}, {}, "n"),
+            ({}, {"WINEDLLOVERRIDES": "mscoree=n"}, {}, "n"),
+            ({}, {}, {"WINEDLLOVERRIDES": "d3d9,mscoree=n"}, "n"),
+            ({}, {}, {"WINEDLLOVERRIDES": "d3d9=n"}, "b"),
+        ):
+            with self.subTest(saved=saved, shared=shared, inherited=inherited), tempfile.TemporaryDirectory() as tmp:
+                home = Path(tmp)
+                config = home / ".config/droiddeck/game-environment.json"
+                config.parent.mkdir(parents=True)
+                config.write_text(json.dumps({"version": 1, "shared": shared, "games": {"42": saved}}))
+                loader = home / "store/dotnet35/drive_c/windows/syswow64/mscoree.dll"
+                loader.parent.mkdir(parents=True)
+                loader.write_bytes(b"MZ" + b"\0" * 62 + b"\xbd\x04\xef\xfe\0\0\1\0\0\0\2\0")
+                (home / "store/dotnet35/component.json").write_text(json.dumps({"id": "dotnet35", "overrides": ["mscoree"]}))
+                selection = home / "wincomponents.json"
+                selection.write_text(json.dumps({"version": 1, "games": {"42": ["dotnet35"]}}))
+                components = runpy.run_path(str(BIN / "droiddeck-wincomponents"))
+                components["apply"].__defaults__ = (selection, home / "store", home / "none.json", None, None, None, None)
+                components["apply"].__globals__["program_clr_version"] = lambda path: 4
+                seen_start = []
+                stubs = launch_stubs({
+                    "win_components": MODULE["win_components"],
+                    "runpy": mock.Mock(run_path=lambda path, **_: components if path.endswith("droiddeck-wincomponents")
+                                       else {"launch": lambda command, env: None}),
+                    "start": lambda command, env, *args: seen_start.append(env) or 7,
+                })
+                environment = {"HOME": tmp, "SteamGameId": "42", "STEAM_COMPAT_DATA_PATH": tmp + "/compatdata/42", **inherited}
+                command = ["/stock/proton", "waitforexitandrun", "/game/game.exe"]
+                with patch.dict(os.environ, environment, clear=True), patch.object(sys, "argv", ["game-env", *command]), \
+                        patch.dict(MODULE["main"].__globals__, stubs):
+                    self.assertEqual(MODULE["main"](), 7)
+                modes = [mode for names, _, mode in (entry.partition("=") for entry in seen_start[0]["WINEDLLOVERRIDES"].split(";"))
+                         if "mscoree" in names.split(",")]
+                self.assertEqual(modes[-1], expected)
 
     def test_keyboard_helper_is_off_unless_steam_keyboard_or_the_user_wants_it(self):
         cases = (
@@ -1498,6 +1941,23 @@ class GameEnvironmentTest(unittest.TestCase):
                     result = subprocess.run([str(launcher)] + args, env=dict(base, **extra),
                                             text=True, capture_output=True, check=True)
                     self.assertEqual(result.stdout.splitlines(), expected)
+
+    def test_inside_a_gamescope_session_desktop_games_hand_off_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gpu = Path(tmp) / "droiddeck-gpu"
+            shutil.copyfile(BIN.parents[3] / "desktop/droiddeck-gpu", gpu)
+            gpu.chmod(0o755)
+            launcher = Path(tmp) / "launcher"
+            setup = COMPAT["DD_DESKTOP_GPU_SETUP"].replace("/usr/local/bin/droiddeck-gpu", str(gpu))
+            launcher.write_text("#!/bin/bash\nverb=$1; shift\n" + setup + "echo \"game $verb $* LD_PRELOAD=${LD_PRELOAD-unset} saved=${DD_GPU_SAVED_LD_PRELOAD-unset}\"\n")
+            launcher.chmod(0o755)
+            env = {key: value for key, value in os.environ.items() if not key.startswith("DD_")}
+            env.update(LD_PRELOAD="overlay.so", DD_DESKTOP="1", GAMESCOPE_WAYLAND_DISPLAY="gamescope-0")
+            result = subprocess.run([str(launcher), "waitforexitandrun", "game.exe"], env=env,
+                                    text=True, capture_output=True, check=True, timeout=30)
+            lines = result.stdout.splitlines()
+            self.assertEqual(sum("already in gamescope" in line for line in lines), 1)
+            self.assertEqual(lines[-1], "game waitforexitandrun game.exe LD_PRELOAD=overlay.so saved=unset")
 
     def test_the_install_script_evaluator_gets_its_scripts_marked_first(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1769,6 +2229,424 @@ class GameEnvironmentTest(unittest.TestCase):
             self.assertEqual(evaluate("changed"), (0, 3))
             # only marked "run process" entries, all set: skipped even though the file differs from the recorded one
             self.assertEqual(evaluate(text=self.SCRIPT.replace("x64.cmd", "x64-update.cmd")), (0, 3))
+
+    EA_SCRIPT = (
+        '"evaluatorscript" { "0" { "appid" "1328660" "install_path" "%s" "installscript" { "Run Process" { '
+        '"EADesktopSetup" { '
+        '"process 1" "%%INSTALLDIR%%\\\\__Installer\\\\Origin\\\\redist\\\\internal\\\\EAappInstaller.exe" '
+        '"command 1" "EAX_LAUNCH_CLIENT=0 IGNORE_INSTALLED=1" '
+        '"HasRunStringKey" "HKEY_LOCAL_MACHINE\\\\SOFTWARE\\\\Electronic Arts\\\\EA Desktop\\\\InstallSuccessful" '
+        '"HasRunStringValue" "true" '
+        '"RunType" "1" } '
+        '"Windows6.1-KB2670838-x64.msu" { '
+        '"process 1" "%%INSTALLDIR%%\\\\__Installer\\\\patch.msu" '
+        '"command 1" "/quiet" } } } } }'
+    )
+
+    def ea_game(self, root, manifest=True, offer=True):
+        folder = Path(root) / "steamapps/common/Need for Speed Heat"
+        (folder / "NeedForSpeedHeat.exe").parent.mkdir(parents=True, exist_ok=True)
+        (folder / "NeedForSpeedHeat.exe").write_bytes(b"MZ")
+        if manifest:
+            xml = folder / "__Installer/installerdata.xml"
+            xml.parent.mkdir(parents=True, exist_ok=True)
+            xml.write_text(
+                '<DiPManifest version="4.0"><contentIDs><contentID>196394</contentID></contentIDs>'
+                '<gameTitles><gameTitle locale="en_US">Need for Speed Heat</gameTitle></gameTitles>'
+                '<runtime><launcher><filePath>[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\Install Dir]NeedForSpeedHeat.exe</filePath>'
+                '<parameters></parameters><trial>0</trial></launcher></runtime></DiPManifest>'
+            )
+        if offer:
+            loc = folder / "__Installer/LOC/Origin.OFR.50.0003711.dat"
+            loc.parent.mkdir(parents=True, exist_ok=True)
+            loc.write_bytes(b"offer")
+        return folder
+
+    def test_install_script_string_guards_are_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "evaluatorscript_1328660.vdf"
+            script.write_text(self.EA_SCRIPT % tmp)
+            keys = MODULE["run_keys"](MODULE["read_vdf"](script.read_text()))
+            self.assertEqual(keys, {
+                ("hkey_local_machine\\software\\electronic arts\\ea desktop", "installsuccessful", "true"),
+                ("hkey_local_machine\\software\\valve\\steam\\apps\\1328660", "windows6.1-kb2670838-x64.msu", 1),
+            })
+            prefix = Path(tmp) / "compat/pfx"
+            prefix.mkdir(parents=True)
+            env = {"STEAM_COMPAT_DATA_PATH": str(prefix.parent)}
+            done = MODULE["install_scripts_done"]
+            msu = '[Software\\\\Valve\\\\Steam\\\\Apps\\\\1328660] 1\n"Windows6.1-KB2670838-x64.msu"=dword:00000001\n'
+            (prefix / "system.reg").write_text(msu)
+            self.assertFalse(done([str(script)], env))
+            (prefix / "system.reg").write_text(msu + '[Software\\\\Electronic Arts\\\\EA Desktop] 1\n"InstallSuccessful"=dword:00000001\n')
+            self.assertFalse(done([str(script)], env))
+            (prefix / "system.reg").write_text(msu + '[Software\\\\Electronic Arts\\\\EA Desktop] 1\n"InstallSuccessful"="false"\n')
+            self.assertFalse(done([str(script)], env))
+            (prefix / "system.reg").write_text(msu + '[Software\\\\Wow6432Node\\\\Electronic Arts\\\\EA Desktop] 1\n"InstallSuccessful"="True"\n')
+            self.assertTrue(done([str(script)], env))
+            broken = Path(tmp) / "evaluatorscript_1328661.vdf"
+            broken.write_text(script.read_text().replace('"HasRunStringValue" "true"', ''))
+            self.assertFalse(done([str(broken)], env))
+
+    def test_ea_install_script_is_seeded_for_supported_signed_in_steam_ea_title(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = self.ea_game(root)
+            script = root / "legacycompat/evaluatorscript_1328660.vdf"
+            script.parent.mkdir(parents=True)
+            win_folder = ("Z:" + str(folder).replace("/", "\\")).replace("\\", "\\\\")
+            script.write_text(self.EA_SCRIPT % win_folder)
+            prefix = root / "compatdata/1328660/pfx"
+            prefix.mkdir(parents=True)
+            reg = prefix / "system.reg"
+            reg.write_text('WINE REGISTRY Version 2\n\n[Software\\\\Valve\\\\Steam\\\\Apps\\\\1328660] 1\n"Windows6.1-KB2670838-x64.msu"=dword:00000001\n')
+            os.utime(reg, (1_700_000_000, 1_700_000_000))
+            launch_dir = root / "session"
+            env = {
+                "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(root),
+                "STEAM_COMPAT_DATA_PATH": str(prefix.parent),
+                "DD_LAUNCH_DIR": str(launch_dir),
+            }
+            store = MODULE["load_store_launch"]()
+            asked = []
+            store["ask"] = lambda channel, req, timeout=5.0: asked.append((channel, req)) or {"ok": True, "signedIn": True}
+            evaluator = [str(root / "proton"), "run", str(root / "legacycompat/iscriptevaluator.exe"), "legacycompat\\evaluatorscript_1328660.vdf"]
+            with patch.dict(MODULE["mark_install_scripts"].__globals__, {"load_store_launch": lambda: store}), \
+                 patch.object(MODULE["mark_install_scripts"].__globals__["subprocess"], "run"):
+                scripts = MODULE["mark_install_scripts"](evaluator, env)
+            self.assertEqual(scripts, [str(script)])
+            self.assertEqual(asked, [(launch_dir / "stores", {"op": "ea-signed-in"})])
+            text = reg.read_text()
+            self.assertIn('[SOFTWARE\\\\Electronic Arts\\\\EA Desktop]', text)
+            self.assertIn('[Software\\\\Wow6432Node\\\\Electronic Arts\\\\EA Desktop]', text)
+            self.assertEqual(text.count('"InstallSuccessful"="true"'), 2)
+            self.assertEqual(int(reg.stat().st_mtime), 1_700_000_000)
+            self.assertTrue(MODULE["install_scripts_done"](scripts, env))
+            self.assertFalse(MODULE["seed_ea_install_guards"](prefix, [
+                ("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true"),
+            ]))
+            self.assertEqual(reg.read_text(), text)
+
+    def test_ea_install_script_initializes_new_prefix_without_touching_default_pfx(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = self.ea_game(root)
+            (root / "files/bin-arm64").mkdir(parents=True)
+            (root / "files/bin-arm64/wineserver").write_text("")
+            (root / "files/bin-arm64/wineserver").chmod(0o755)
+            default_reg = root / "files/share/default_pfx_arm64/system.reg"
+            default_reg.parent.mkdir(parents=True)
+            default_reg.write_text("WINE REGISTRY Version 2\n")
+            script = root / "legacycompat/evaluatorscript_1328660.vdf"
+            script.parent.mkdir(parents=True)
+            win_folder = ("Z:" + str(folder).replace("/", "\\")).replace("\\", "\\\\")
+            script.write_text(self.EA_SCRIPT % win_folder)
+            compat = root / "compatdata/1328660"
+            env = {
+                "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(root),
+                "STEAM_COMPAT_DATA_PATH": str(compat),
+                "STEAM_COMPAT_INSTALL_PATH": str(folder),
+                "DD_LAUNCH_DIR": str(root / "session"),
+            }
+            store = MODULE["load_store_launch"]()
+            store["ask"] = lambda channel, req, timeout=5.0: {"ok": True, "signedIn": True}
+            calls = []
+
+            def fake_run(args, **kw):
+                calls.append(args)
+                if args[:3] == [str(root / "proton"), "run", "cmd.exe"]:
+                    (compat / "pfx").mkdir(parents=True, exist_ok=True)
+                    (compat / "pfx/system.reg").write_text(default_reg.read_text())
+
+            evaluator = [str(root / "proton"), "run", str(root / "legacycompat/iscriptevaluator.exe"), "legacycompat\\evaluatorscript_1328660.vdf"]
+            with patch("platform.machine", return_value="aarch64"), \
+                 patch.dict(MODULE["mark_install_scripts"].__globals__, {"load_store_launch": lambda: store}), \
+                 patch.object(MODULE["mark_install_scripts"].__globals__["subprocess"], "run", side_effect=fake_run):
+                MODULE["mark_install_scripts"](evaluator, env)
+            self.assertEqual([c[0] for c in calls], [str(root / "proton"), str(root / "files/bin-arm64/wineserver"), MODULE["SEED_REDISTS"]])
+            self.assertIn('"InstallSuccessful"="true"', (compat / "pfx/system.reg").read_text())
+            self.assertNotIn("InstallSuccessful", default_reg.read_text())
+
+    def test_ea_install_script_is_left_alone_when_signed_out_unsupported_or_client_installed(self):
+        for case in ("signed_out", "no_manifest", "no_offer", "client_installed"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                folder = self.ea_game(root, manifest=case != "no_manifest", offer=case != "no_offer")
+                script = root / "legacycompat/evaluatorscript_1328660.vdf"
+                script.parent.mkdir(parents=True)
+                script.write_text(self.EA_SCRIPT % str(folder))
+                prefix = root / "compatdata/1328660/pfx"
+                prefix.mkdir(parents=True)
+                reg = prefix / "system.reg"
+                reg.write_text('WINE REGISTRY Version 2\n')
+                store = MODULE["load_store_launch"]()
+                if case == "client_installed":
+                    client = prefix / store["STEAM_EA_CLIENT"]
+                    client.parent.mkdir(parents=True)
+                    client.write_bytes(b"MZ")
+                store["ask"] = lambda channel, req, timeout=5.0: {"ok": True, "signedIn": case != "signed_out"}
+                env = {
+                    "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(root),
+                    "STEAM_COMPAT_DATA_PATH": str(prefix.parent),
+                    "STEAM_COMPAT_INSTALL_PATH": str(folder),
+                    "DD_LAUNCH_DIR": str(root / "session"),
+                }
+                evaluator = [str(root / "proton"), "run", str(root / "legacycompat/iscriptevaluator.exe"), "legacycompat\\evaluatorscript_1328660.vdf"]
+                with patch.dict(MODULE["mark_install_scripts"].__globals__, {"load_store_launch": lambda: store}), \
+                     patch.object(MODULE["mark_install_scripts"].__globals__["subprocess"], "run"):
+                    scripts = MODULE["mark_install_scripts"](evaluator, env)
+                self.assertNotIn("InstallSuccessful", reg.read_text())
+                self.assertFalse(MODULE["install_scripts_done"](scripts, env))
+
+    def test_ea_install_script_is_offered_again_after_signing_out(self):
+        rewritten = (
+            'WINE REGISTRY Version 2\r\n\r\n[Software\\\\Electronic Arts\\\\EA Desktop] 2\r\n#time=1\r\n'
+            '"InstallSuccessful"="true"\r\n"Kept"="caf\\xe9"\r\n\r\n'
+            '[Software\\\\Wow6432Node\\\\Electronic Arts\\\\EA Desktop] 2\r\n"InstallSuccessful"="true"\r\n\r\n'
+            '[Software\\\\Electronic Arts\\\\Origin] 2\r\n"InstallSuccessful"="true"\r\n'
+        ).encode()
+        dropped = rewritten.replace(b'"InstallSuccessful"="true"\r\n', b"", 2)
+        cases = {
+            "signed_out": ({"ok": True, "signedIn": False}, dropped),
+            "unsupported": ({"ok": True, "signedIn": True}, dropped),
+            "no_answer": (None, rewritten),
+            "older_app": ({"ok": False, "reason": "unknown-op"}, rewritten),
+            "client_installed": ({"ok": True, "signedIn": False}, rewritten),
+            "not_ours": ({"ok": True, "signedIn": False}, rewritten),
+        }
+        for case, (answer, expected) in cases.items():
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                folder = self.ea_game(root)
+                script = root / "legacycompat/evaluatorscript_1328660.vdf"
+                script.parent.mkdir(parents=True)
+                script.write_text(self.EA_SCRIPT % str(folder))
+                prefix = root / "compatdata/1328660/pfx"
+                prefix.mkdir(parents=True)
+                reg = prefix / "system.reg"
+                reg.write_text("WINE REGISTRY Version 2\n")
+                store = MODULE["load_store_launch"]()
+                env = {
+                    "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(root),
+                    "STEAM_COMPAT_DATA_PATH": str(prefix.parent),
+                    "STEAM_COMPAT_INSTALL_PATH": str(folder),
+                    "DD_LAUNCH_DIR": str(root / "session"),
+                }
+                evaluator = [str(root / "proton"), "run", str(root / "legacycompat/iscriptevaluator.exe"), "legacycompat\\evaluatorscript_1328660.vdf"]
+                with patch.dict(MODULE["mark_install_scripts"].__globals__, {"load_store_launch": lambda: store}), \
+                     patch.object(MODULE["mark_install_scripts"].__globals__["subprocess"], "run"):
+                    if case != "not_ours":
+                        store["ask"] = lambda channel, req, timeout=5.0: {"ok": True, "signedIn": True}
+                        MODULE["mark_install_scripts"](evaluator, env)
+                        self.assertIn("InstallSuccessful", reg.read_text())
+                    reg.write_bytes(rewritten)
+                    os.utime(reg, (1_700_000_000, 1_700_000_000))
+                    if case == "unsupported":
+                        (folder / "__Installer/installerdata.xml").unlink()
+                    if case == "client_installed":
+                        client = prefix / store["STEAM_EA_CLIENT"]
+                        client.parent.mkdir(parents=True)
+                        client.write_bytes(b"MZ")
+                    store["ask"] = lambda channel, req, timeout=5.0: answer
+                    scripts = MODULE["mark_install_scripts"](evaluator, env)
+                self.assertEqual(reg.read_bytes(), expected)
+                self.assertEqual(int(reg.stat().st_mtime), 1_700_000_000)
+                self.assertFalse(MODULE["install_scripts_done"](scripts, env))
+                record = prefix / MODULE["EA_GUARDS"]
+                self.assertEqual(record.exists(), case in ("no_answer", "older_app"))
+                if case == "signed_out":
+                    reg.write_bytes(rewritten)
+                    with patch.dict(MODULE["mark_install_scripts"].__globals__, {"load_store_launch": lambda: store}), \
+                         patch.object(MODULE["mark_install_scripts"].__globals__["subprocess"], "run"):
+                        MODULE["mark_install_scripts"](evaluator, env)
+                    self.assertEqual(reg.read_bytes(), rewritten)
+
+    def test_a_failed_ea_marker_write_leaves_the_registry_and_the_record_as_they_were(self):
+        guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
+        earlier = json.dumps([["software\\other", "value", "1"]]).encode()
+        real_open, real_replace = Path.open, Path.replace
+        for before in (None, earlier):
+            for failure in ("registry copy", "registry time", "record", "registry swap"):
+                with self.subTest(before=before, failure=failure), tempfile.TemporaryDirectory() as tmp:
+                    reg = Path(tmp) / "system.reg"
+                    reg.write_bytes(b"WINE REGISTRY Version 2\n")
+                    os.utime(reg, (1_700_000_000, 1_700_000_000))
+                    record = Path(tmp) / MODULE["EA_GUARDS"]
+                    if before is not None:
+                        record.write_bytes(before)
+
+                    def failing_open(path, mode="r", *args, **kwargs):
+                        if failure == "registry copy" and path.name == "system.reg.droiddeck-tmp":
+                            real_open(path, "wb").close()
+                            raise OSError("disk full")
+                        return real_open(path, mode, *args, **kwargs)
+
+                    def failing_replace(path, target):
+                        if Path(target) == {"record": record, "registry swap": reg}.get(failure):
+                            raise OSError("disk full")
+                        return real_replace(path, target)
+
+                    utime = unittest.mock.Mock(side_effect=PermissionError("not the owner")) if failure == "registry time" else os.utime
+                    with patch.object(Path, "open", failing_open), patch.object(Path, "replace", failing_replace), \
+                         patch.object(os, "utime", utime), contextlib.redirect_stderr(io.StringIO()) as log:
+                        self.assertFalse(MODULE["seed_ea_install_guards"](tmp, guards))
+                    self.assertIn("markers not written", log.getvalue())
+                    self.assertEqual(reg.read_bytes(), b"WINE REGISTRY Version 2\n")
+                    self.assertEqual(int(reg.stat().st_mtime), 1_700_000_000)
+                    self.assertEqual(record.read_bytes() if record.exists() else None, before)
+                    self.assertFalse((Path(tmp) / "system.reg.droiddeck-tmp").exists())
+
+    def test_ea_markers_do_not_replace_a_registry_that_was_written_meanwhile(self):
+        guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
+        stage = MODULE["stage_registry"]
+        written = b'WINE REGISTRY Version 2\n\n[Software\\\\New] 1\n"x"="1"\n'
+
+        def written_meanwhile(reg, lines):
+            staged = stage(reg, lines)
+            reg.write_bytes(written)
+            return staged
+
+        with tempfile.TemporaryDirectory() as tmp:
+            reg = Path(tmp) / "system.reg"
+            record = Path(tmp) / MODULE["EA_GUARDS"]
+            scope = MODULE["seed_ea_install_guards"].__globals__
+            for action in ("seed", "drop"):
+                with self.subTest(action=action):
+                    reg.write_bytes(b"WINE REGISTRY Version 2\n")
+                    if action == "drop":
+                        self.assertTrue(MODULE["seed_ea_install_guards"](tmp, guards))
+                    before = record.read_bytes() if record.exists() else None
+                    with patch.dict(scope, {"stage_registry": written_meanwhile}), contextlib.redirect_stderr(io.StringIO()) as log:
+                        done = MODULE["seed_ea_install_guards"](tmp, guards) if action == "seed" else MODULE["drop_ea_install_guards"](tmp)
+                    self.assertFalse(done)
+                    self.assertIn("registry changed meanwhile", log.getvalue())
+                    self.assertEqual(reg.read_bytes(), written)
+                    self.assertEqual(record.read_bytes() if record.exists() else None, before)
+                    self.assertFalse((Path(tmp) / "system.reg.droiddeck-tmp").exists())
+
+    def test_ea_markers_leave_the_registry_to_a_running_wineserver(self):
+        guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
+        with tempfile.TemporaryDirectory() as tmp:
+            pfx = Path(tmp) / "pfx"
+            pfx.mkdir()
+            reg = pfx / "system.reg"
+            reg.write_bytes(b"WINE REGISTRY Version 2\n")
+            record = pfx / MODULE["EA_GUARDS"]
+            env = {"DD_WINE_SERVER_BASE": str(Path(tmp) / "wine")}
+            st = pfx.stat()
+            server = Path(tmp) / "wine" / ("server-%x-%x" % (st.st_dev, st.st_ino)) / "socket"
+            server.parent.mkdir(parents=True)
+            for action in ("seed", "drop"):
+                with self.subTest(action=action):
+                    edit = (lambda: MODULE["seed_ea_install_guards"](pfx, guards, env)) if action == "seed" else (lambda: MODULE["drop_ea_install_guards"](pfx, env))
+                    before = (reg.read_bytes(), record.read_bytes() if record.exists() else None)
+                    server.write_text("")
+                    with contextlib.redirect_stderr(io.StringIO()) as log:
+                        self.assertFalse(edit())
+                    self.assertIn("wineserver is running", log.getvalue())
+                    self.assertEqual((reg.read_bytes(), record.read_bytes() if record.exists() else None), before)
+                    self.assertFalse((pfx / "system.reg.droiddeck-tmp").exists())
+                    server.unlink()
+                    self.assertTrue(edit())
+
+    def test_a_left_over_wineserver_socket_does_not_count_as_running(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pfx = Path(tmp) / "pfx"
+            pfx.mkdir()
+            env = {"DD_WINE_SERVER_BASE": str(Path(tmp) / "wine")}
+            st = pfx.stat()
+            server = Path(tmp) / "wine" / ("server-%x-%x" % (st.st_dev, st.st_ino))
+            server.mkdir(parents=True)
+            (server / "socket").write_text("")
+            (server / "lock").write_text("")
+            self.assertFalse(MODULE["_wineserver_running"](pfx, env))
+            code = "import fcntl, sys; lock = open(sys.argv[1], 'w'); fcntl.lockf(lock, fcntl.LOCK_EX, 1); print('held', flush=True); sys.stdin.read()"
+            with subprocess.Popen([sys.executable, "-c", code, str(server / "lock")], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as holder:
+                self.assertEqual(holder.stdout.readline().strip(), b"held")
+                self.assertTrue(MODULE["_wineserver_running"](pfx, env))
+                holder.stdin.close()
+                holder.wait(10)
+            self.assertFalse(MODULE["_wineserver_running"](pfx, env))
+
+    def test_ea_marker_swap_waits_for_the_prefix_lock(self):
+        guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
+        with tempfile.TemporaryDirectory() as tmp:
+            pfx = Path(tmp) / "pfx"
+            pfx.mkdir()
+            reg = pfx / "system.reg"
+            reg.write_bytes(b"WINE REGISTRY Version 2\n")
+            env = {"DD_WINE_SERVER_BASE": str(Path(tmp) / "wine")}
+            for edit in (lambda: MODULE["seed_ea_install_guards"](pfx, guards, env), lambda: MODULE["drop_ea_install_guards"](pfx, env)):
+                before, done = reg.read_bytes(), []
+                lock = MODULE["prefix_lock"](tmp)
+                worker = threading.Thread(target=lambda: done.append(edit()))
+                try:
+                    worker.start()
+                    worker.join(0.3)
+                    self.assertTrue(worker.is_alive())
+                    self.assertEqual(reg.read_bytes(), before)
+                finally:
+                    os.close(lock)
+                    worker.join(10)
+                self.assertEqual(done, [True])
+                self.assertNotEqual(reg.read_bytes(), before)
+
+    def test_ea_markers_keep_the_rest_of_the_registry_byte_for_byte(self):
+        guards = [("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true")]
+        with tempfile.TemporaryDirectory() as tmp:
+            reg = Path(tmp) / "system.reg"
+            original = b'WINE REGISTRY Version 2\r\n\n[Software\\\\A] 1\n"x"="\xff\xe9"\n'
+            reg.write_bytes(original)
+            os.chmod(reg, 0o600)
+            os.utime(reg, (1_700_000_000, 1_700_000_000))
+            self.assertTrue(MODULE["seed_ea_install_guards"](tmp, guards))
+            self.assertTrue(reg.read_bytes().startswith(original))
+            self.assertEqual(reg.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(int(reg.stat().st_mtime), 1_700_000_000)
+            self.assertTrue(MODULE["drop_ea_install_guards"](tmp))
+            self.assertNotIn(b"InstallSuccessful", reg.read_bytes())
+            self.assertTrue(reg.read_bytes().startswith(original))
+
+    def test_an_ea_marker_record_without_its_markers_is_removed(self):
+        entry = json.dumps([["software\\electronic arts\\ea desktop", "installsuccessful", "true"]])
+        with tempfile.TemporaryDirectory() as tmp:
+            reg = Path(tmp) / "system.reg"
+            record = Path(tmp) / MODULE["EA_GUARDS"]
+            record.write_text(entry)
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertFalse(MODULE["drop_ea_install_guards"](tmp))
+            self.assertEqual(record.read_text(), entry)
+            reg.write_bytes(b"WINE REGISTRY Version 2\n")
+            os.utime(reg, (1_700_000_000, 1_700_000_000))
+            self.assertFalse(MODULE["drop_ea_install_guards"](tmp))
+            self.assertFalse(record.exists())
+            self.assertEqual(reg.read_bytes(), b"WINE REGISTRY Version 2\n")
+            self.assertEqual(int(reg.stat().st_mtime), 1_700_000_000)
+
+    def test_an_ea_marker_record_that_cannot_be_removed_does_not_stop_the_launch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            record = Path(tmp) / MODULE["EA_GUARDS"]
+            record.mkdir()
+            with contextlib.redirect_stderr(io.StringIO()) as log:
+                MODULE["forget_ea_guards"](tmp)
+            self.assertTrue(record.is_dir())
+            self.assertIn("EA app install script record not removed", log.getvalue())
+
+    def test_seed_ea_install_guards_combines_duplicate_dword_minima(self):
+        for order in ((1, 2), (2, 1)):
+            with self.subTest(order=order), tempfile.TemporaryDirectory() as tmp:
+                prefix = Path(tmp) / "compat/pfx"
+                prefix.mkdir(parents=True)
+                reg = prefix / "system.reg"
+                reg.write_text("WINE REGISTRY Version 2\n")
+                guards = [
+                    ("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "Version", order[0]),
+                    ("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "Version", order[1]),
+                ]
+                self.assertTrue(MODULE["seed_ea_install_guards"](str(prefix), guards))
+                values = MODULE["registry_values"](reg)
+                self.assertEqual(values.get(("software\\electronic arts\\ea desktop", "version")), 2)
+                self.assertEqual(values.get(("software\\wow6432node\\electronic arts\\ea desktop", "version")), 2)
 
     def test_the_mali_bridge_caps_the_vkd3d_feature_level(self):
         bridge = {"DD_VKBRIDGE": "1", "VKD3D_FEATURE_LEVEL": "12_2"}
@@ -2195,6 +3073,42 @@ class GameEnvironmentTest(unittest.TestCase):
                                      {"DROIDDECK_ANTICHEAT_OFFLINE": "1"}),
                              ["proton", "run", command[2]])
 
+    def test_renamed_easy_anti_cheat_bootstrapper_starts_the_game_offline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "Game/GameData"
+            (folder / "EasyAntiCheat").mkdir(parents=True)
+            (folder / "Binaries").mkdir()
+            game = folder / "Binaries/Game.exe"
+            game.write_bytes(b"MZ" + "EasyAntiCheat".encode("utf-16-le"))
+            (folder / "EasyAntiCheat/Settings.json").write_text('{ "executable" : "binaries\\\\game.exe" }')
+            on = {"DROIDDECK_ANTICHEAT_OFFLINE": "1"}
+            offline = MODULE["offline_without_anticheat"]
+            for mark in ("EasyAntiCheat\\EasyAntiCheat_x86.dll".encode("utf-16-le"),
+                         "Easy Anti-Cheat Bootstrapper (EOS)".encode("utf-16-le"), b"EasyAntiCheat_x64.dll"):
+                with self.subTest(mark=mark):
+                    launcher = folder / "rename.exe"
+                    launcher.write_bytes(b"MZ\0" + mark + b"\0")
+                    command = ["proton", "waitforexitandrun", str(launcher), "-arg"]
+                    self.assertEqual(offline(command, on), ["proton", "waitforexitandrun", str(game), "-arg"])
+                    self.assertEqual(offline(command, {"DROIDDECK_ANTICHEAT_OFFLINE": "0"}), command)
+                    self.assertEqual(offline(command, {}), command)
+                    self.assertEqual(offline(["proton", "run", str(launcher)], on), ["proton", "run", str(launcher)])
+            direct = ["proton", "waitforexitandrun", str(game)]
+            self.assertEqual(offline(direct, on), direct)
+            tool = folder / "Config.exe"
+            tool.write_bytes(b"MZ\0config tool\0")
+            self.assertEqual(offline(["proton", "waitforexitandrun", str(tool)], on),
+                             ["proton", "waitforexitandrun", str(tool)])
+            large = folder / "Large.exe"
+            with large.open("wb") as target:
+                target.write(b"MZ" + "Easy Anti-Cheat".encode("utf-16-le"))
+                target.truncate(MODULE["EAC_BOOTSTRAPPER_LIMIT"] + 1)
+            self.assertEqual(offline(["proton", "waitforexitandrun", str(large)], on),
+                             ["proton", "waitforexitandrun", str(large)])
+            (folder / "EasyAntiCheat/Settings.json").write_text('{ "executable" : "Binaries/Missing.exe" }')
+            command = ["proton", "waitforexitandrun", str(folder / "rename.exe")]
+            self.assertEqual(offline(command, on), command)
+
     def test_easy_anti_cheat_forwarding_through_entrypoint(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
@@ -2221,6 +3135,9 @@ class GameEnvironmentTest(unittest.TestCase):
                                             env=env, text=True, capture_output=True, check=True)
                     self.assertEqual(json.loads(result.stdout.strip()),
                                      ["waitforexitandrun", str(expected), "-arg"])
+                    self.assertIn("droiddeck-game-env: game 42 tool: %s\n" % proton, result.stderr)
+                    self.assertIn("droiddeck-game-env: game 42 launch: %s -arg\n" % shlex.quote(str(expected)),
+                                  result.stderr)
 
     def test_deep_rock_gdk_avoids_the_raytracing_pipeline_crash(self):
         game = "/game/FSD/Binaries/WinGDK/FSD-WinGDK-Shipping.exe"
@@ -2384,6 +3301,56 @@ class GameEnvironmentTest(unittest.TestCase):
             for exe in (other / "Other.exe", other_binaries / "Other-Win64-Shipping.exe"):
                 self.assertEqual(MODULE["engine_fixes"](str(exe), []), ({}, [], []))
 
+    def test_arkham_origins_uses_directx_9_unless_a_renderer_is_chosen(self):
+        exe = "/game/Batman Arkham Origins/SinglePlayer/Binaries/Win32/BatmanOrigins.exe"
+        for app_id in ("209000", ""):
+            env, extra, notes = MODULE["engine_fixes"](exe, [], app_id)
+            self.assertEqual((env, extra), ({}, ["-d3d9"]))
+            self.assertTrue(notes)
+        self.assertEqual(MODULE["engine_fixes"]("/game/Other/Game.exe", [], "209000")[1], ["-d3d9"])
+        self.assertEqual(MODULE["engine_fixes"](exe, ["-windowed"], "209000")[1], ["-d3d9"])
+        for choice in ("-d3d9", "-d3d10", "-d3d11", "-D3D11", "/d3d11", "d3d11"):
+            self.assertEqual(MODULE["engine_fixes"](exe, [choice], "209000"), ({}, [], []))
+        self.assertEqual(MODULE["engine_fixes"]("/game/Other/Game.exe", [], "42"), ({}, [], []))
+        self.assertEqual(MODULE["engine_fixes"]("/game/Batman Arkham Knight/Binaries/Win64/BatmanAK.exe", []), ({}, [], []))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "BatmanArkhamOrigins"
+            gog_exe = root / "SinglePlayer/Binaries/Win32/BatmanOrigins.exe"
+            gog_exe.parent.mkdir(parents=True)
+            gog_exe.touch()
+            launcher = root / ".droiddeck-launch.bat"
+            launcher.touch()
+            (root / ".droiddeck-store.json").write_text(json.dumps({
+                "store": "gog", "id": "123", "title": "Batman: Arkham Origins",
+                "exe": "SinglePlayer/Binaries/Win32/BatmanOrigins.exe", "launcher": ".droiddeck-launch.bat",
+            }))
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350")[1], ["-d3d9"])
+            (root / ".droiddeck-store.json").write_text(json.dumps({
+                "store": "gog", "id": "123", "title": "Batman: Arkham Origins",
+                "exe": "SinglePlayer/Binaries/Win32/BatmanOrigins.exe", "launcher": ".droiddeck-launch.bat",
+                "args": ["-windowed", "-d3d11"],
+            }))
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350"), ({}, [], []))
+            (root / ".droiddeck-store.json").write_text(json.dumps({
+                "store": "epic", "id": "123", "title": "Batman: Arkham Origins",
+                "exe": "SinglePlayer/Binaries/Win32/BatmanOrigins.exe", "launcher": ".droiddeck-launch.bat",
+                "args": ["-d3d11"],
+            }))
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350"), ({}, [], []))
+            (root / ".droiddeck-epic-args").write_bytes(b"-epicapp=Fig -windowed\r\n")
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350")[1], ["-d3d9"])
+            (root / ".droiddeck-epic-args").write_bytes(b'-epicusername="Some -d3d11" -windowed\r\n')
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350")[1], ["-d3d9"])
+            self.assertEqual((root / ".droiddeck-epic-args").read_bytes(), b'-epicusername="Some -d3d11" -windowed\r\n')
+            (root / ".droiddeck-epic-args").write_bytes(b'-epicusername="Some One" -d3d11\r\n')
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350"), ({}, [], []))
+            self.assertEqual((root / ".droiddeck-epic-args").read_bytes(), b'-epicusername="Some One" -d3d11\r\n')
+            (root / ".droiddeck-epic-args").write_bytes(b'-epicusername="Some One" "-d3d11"\r\n')
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350"), ({}, [], []))
+            self.assertEqual((root / ".droiddeck-epic-args").read_bytes(), b'-epicusername="Some One" "-d3d11"\r\n')
+            (root / ".droiddeck-epic-args").write_bytes(b"-epicusername=O'Brien -d3d11\r\n")
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350"), ({}, [], []))
+
     def test_store_launcher_resolves_the_game_executable_from_the_sidecar(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "BatmanArkhamCity"
@@ -2472,26 +3439,37 @@ class GameEnvironmentTest(unittest.TestCase):
             other_bat.touch()
             self.assertEqual(resolve(str(other_bat)), str(other_bat))
 
-    def test_split_second_gets_x87_fip_unless_the_game_sets_jit_features(self):
+    def test_securom_executables_get_x87_fip_unless_the_game_sets_jit_features(self):
         with tempfile.TemporaryDirectory() as tmp:
-            game = Path(tmp) / "SplitSecond"
-            game.mkdir()
-            exe = game / "SplitSecond.exe"
-            exe.touch()
-            for app_id in ("297860", ""):
-                env, extra, notes = MODULE["engine_fixes"](str(exe), [], app_id)
-                self.assertEqual((env, extra), ({"FEX_JITFEATURES": "enablex87fip"}, []))
-                self.assertTrue(notes)
-            other = Path(tmp) / "Other/Game.exe"
-            other.parent.mkdir()
-            other.touch()
-            self.assertEqual(MODULE["engine_fixes"](str(other), [], "297860")[0], {"FEX_JITFEATURES": "enablex87fip"})
-            self.assertEqual(MODULE["engine_fixes"](str(other), [], "42"), ({}, [], []))
+            fip = {"FEX_JITFEATURES": "enablex87fip"}
+            exes = []
+            for index, section in enumerate((b".cms_t", b".cms_d", b".securom")):
+                game = Path(tmp) / ("Protected%d" % index)
+                game.mkdir()
+                exes.append(loader(game / "Game.exe", section=section))
+            for exe in exes:
+                for app_id in ("", "42"):
+                    env, extra, notes = MODULE["engine_fixes"](exe, [], app_id)
+                    self.assertEqual((env, extra), (fip, []))
+                    self.assertTrue(notes)
+            late = Path(tmp) / "Late"
+            late.mkdir()
+            self.assertEqual(MODULE["engine_fixes"](loader(late / "Game.exe", section=b".cms_t", pe=0xF00, data=0x1200),
+                                                    [], ""), (fip, [], mock.ANY))
+            plain = Path(tmp) / "Plain"
+            plain.mkdir()
+            for name, section in (("Game.exe", b".text"), ("Rsrc.exe", b".rsrc")):
+                self.assertEqual(MODULE["engine_fixes"](loader(plain / name, section=section), [], "297860"),
+                                 ({}, [], []))
+            (plain / "Stub.exe").write_bytes(b"MZ")
+            self.assertEqual(MODULE["engine_fixes"](str(plain / "Stub.exe"), [], ""), ({}, [], []))
+            self.assertEqual(MODULE["engine_fixes"](str(plain / "Missing.exe"), [], ""), ({}, [], []))
             config = {"version": 1, "shared": {"FEX_X87REDUCEDPRECISION": "1"}}
-            self.assertEqual(MODULE["apply_config"]({}, config, "297860", env),
+            env = MODULE["engine_fixes"](exes[0], [], "")[0]
+            self.assertEqual(MODULE["apply_config"]({}, config, "42", env),
                              {"FEX_X87REDUCEDPRECISION": "1", "FEX_JITFEATURES": "enablex87fip"})
-            config["games"] = {"297860": {"FEX_JITFEATURES": "off"}}
-            self.assertEqual(MODULE["apply_config"]({}, config, "297860", env)["FEX_JITFEATURES"], "off")
+            config["games"] = {"42": {"FEX_JITFEATURES": "off"}}
+            self.assertEqual(MODULE["apply_config"]({}, config, "42", env)["FEX_JITFEATURES"], "off")
 
     def test_inno_setup_installers_get_the_stability_preset_over_the_default(self):
         stability = {"FEX_TSOENABLED": "1", "FEX_VECTORTSOENABLED": "1", "FEX_MEMCPYSETTSOENABLED": "1",
@@ -2630,6 +3608,28 @@ class GameEnvironmentTest(unittest.TestCase):
         self.assertEqual((env, extra), ({"PROTONFIXES_DISABLE": "1"}, []))
         self.assertTrue(notes)
         self.assertEqual(MODULE["engine_fixes"]("/game/Little Nightmares II/Moonlight/Binaries/Win64/LittleNightmaresII.exe", []), ({}, [], []))
+
+    def test_detroit_become_human_spoofs_amd_vk_vendor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "Detroit Become Human" / "DetroitBecomeHuman.exe"
+            exe.parent.mkdir(parents=True)
+            exe.touch()
+            other = Path(tmp) / "Other" / "OtherGame.exe"
+            other.parent.mkdir(parents=True)
+            other.touch()
+
+            env, extra, notes = MODULE["engine_fixes"](str(exe), [], "1222140")
+            self.assertEqual((env, extra), ({"force_vk_vendor": "0x1002"}, []))
+            self.assertTrue(any("Detroit: Become Human" in note for note in notes))
+
+            env_stem, extra_stem, _ = MODULE["engine_fixes"](str(exe), [], "")
+            self.assertEqual((env_stem, extra_stem), ({"force_vk_vendor": "0x1002"}, []))
+
+            env_id, extra_id, _ = MODULE["engine_fixes"](str(other), [], "1222140")
+            self.assertEqual((env_id, extra_id), ({"force_vk_vendor": "0x1002"}, []))
+
+            env_other, extra_other, _ = MODULE["engine_fixes"](str(other), [], "999999")
+            self.assertEqual((env_other, extra_other), ({}, []))
 
     def test_non_steam_redacted_spoofs_steaminput_vidpid(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2841,8 +3841,8 @@ class GameEnvironmentTest(unittest.TestCase):
             ({"DD_GAME_CPUS": "6,7"}, "6-7", {6}, "2:7,6"),
             ({"DROIDDECK_GAME_CORES": "3-7"}, "3-7", {3, 4, 5}, "5:7,3,4,5,6"),
             ({}, "0-9", {3, 4}, "8:7,3,4,5,6,0,1,2"),
-            ({"DROIDDECK_FASTEST_CORES": "0"}, "0-7", {3, 4, 5, 6}, None),
-            ({"STEAM_COMPAT_DATA_PATH": "/steam/compatdata/0"}, "0-7", {3, 4, 5, 6}, None),
+            ({"DROIDDECK_FASTEST_CORES": "0"}, "0-7", {3, 4, 5, 6}, "8:0,1,2,3,4,5,6,7"),
+            ({"STEAM_COMPAT_DATA_PATH": "/steam/compatdata/0"}, "0-7", {3, 4, 5, 6}, "8:0,1,2,3,4,5,6,7"),
         ]
         with tempfile.TemporaryDirectory() as tmp:
             status = Path(tmp) / "status"
@@ -2869,6 +3869,67 @@ class GameEnvironmentTest(unittest.TestCase):
                     status.write_text(text)
                     self.assertEqual(allowed(str(status)), {3, 4}, text)
                 self.assertEqual(allowed(str(Path(tmp) / "missing")), {3, 4})
+
+    def test_cores_the_kernel_halts_for_now_stay_visible_to_windows(self):
+        os_mod = MODULE["os"]
+        thor = {0: 325, 1: 325, 2: 325, 3: 870, 4: 870, 5: 870, 6: 870, 7: 1024}
+        every = set(range(8))
+        halted = every - {5, 7}
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = Path(tmp) / "proton"
+            proton.write_text('default_cpu_limit = {\n    "11440"     :  "4",\n    "1038250"   :  "P",\n}\n')
+            command = [str(proton), "waitforexitandrun", "/game/game.exe"]
+            cases = [
+                ({}, every, halted, "8:7,3,4,5,6,0,1,2"),
+                ({"DD_GAME_CPUS": "0-7"}, every, halted, "8:7,3,4,5,6,0,1,2"),
+                ({"DD_GAME_CPUS": "0-7", "DROIDDECK_FASTEST_CORES": "0"}, every, halted, "8:0,1,2,3,4,5,6,7"),
+                ({"DROIDDECK_FASTEST_CORES": "0"}, every, halted, "8:0,1,2,3,4,5,6,7"),
+                ({"STEAM_COMPAT_DATA_PATH": "/steam/compatdata/0"}, every, halted, "8:0,1,2,3,4,5,6,7"),
+                ({"SteamGameId": "11440"}, every, halted, "4:7,3,4,5"),
+                ({"DD_GAME_CPUS": "6,7", "DROIDDECK_FASTEST_CORES": "0"}, {6, 7}, {6}, "2:6,7"),
+                ({"SteamGameId": "1038250"}, every, halted, None),
+                ({"DROIDDECK_FASTEST_CORES": "0"}, {0, 1, 2, 3}, {0, 1, 2}, "4:0,1,2,3"),
+                ({"DROIDDECK_FASTEST_CORES": "0"}, {0, 1, 2, 3}, {0, 1, 2, 3}, None),
+                ({"DROIDDECK_FASTEST_CORES": "0"}, {9}, set(), None),
+                ({"DROIDDECK_FASTEST_CORES": "0"}, every, every, None),
+                ({"WINE_CPU_TOPOLOGY": "2:0,1"}, every, halted, "2:0,1"),
+                ({"WINE_CPU_TOPOLOGY": ""}, every, halted, ""),
+            ]
+            for env, allowed, visible, expected in cases:
+                env.setdefault("STEAM_COMPAT_DATA_PATH", "/steam/compatdata/3608888694")
+                with mock.patch.dict(MODULE["cpu_topology"].__globals__, {"online_cores": lambda: every,
+                                                                          "allowed_cores": lambda allowed=allowed: allowed}), \
+                        mock.patch.dict(MODULE["fastest_first"].__globals__, {"core_speeds": lambda cores: thor}), \
+                        mock.patch.object(os_mod, "sched_getaffinity", return_value=visible, create=True):
+                    MODULE["cpu_topology"](env, command)
+                self.assertEqual(env.get("WINE_CPU_TOPOLOGY"), expected, env)
+
+    def test_offline_cores_stay_out_of_the_windows_cpu_topology(self):
+        os_mod = MODULE["os"]
+        thor = {0: 325, 1: 325, 2: 325, 3: 870, 4: 870, 5: 870, 6: 870, 7: 1024}
+        every = set(range(8))
+        online = every - {7}
+        halted = online - {5}
+        gap = every - {6}
+        cases = [
+            ({}, online, every, online, "7:3,4,5,6,0,1,2"),
+            ({}, online, every, halted, "7:3,4,5,6,0,1,2"),
+            ({"DROIDDECK_FASTEST_CORES": "0"}, online, every, online, None),
+            ({"DROIDDECK_FASTEST_CORES": "0"}, online, every, halted, "7:0,1,2,3,4,5,6"),
+            ({"DROIDDECK_FASTEST_CORES": "0"}, online, {7}, set(), None),
+            ({}, gap, every, gap, None),
+            ({}, gap, every, gap - {7}, None),
+            ({"DROIDDECK_FASTEST_CORES": "0"}, gap, every, gap - {7}, None),
+            ({"DD_GAME_CPUS": "0-3", "DROIDDECK_FASTEST_CORES": "0"}, gap, {0, 1, 2, 3}, {0, 1, 2}, "4:0,1,2,3"),
+        ]
+        for env, online, allowed, visible, expected in cases:
+            env.setdefault("STEAM_COMPAT_DATA_PATH", "/steam/compatdata/3608888694")
+            with mock.patch.dict(MODULE["cpu_topology"].__globals__, {"online_cores": lambda online=online: online,
+                                                                      "allowed_cores": lambda allowed=allowed: allowed}), \
+                    mock.patch.dict(MODULE["fastest_first"].__globals__, {"core_speeds": lambda cores: thor}), \
+                    mock.patch.object(os_mod, "sched_getaffinity", return_value=visible, create=True):
+                MODULE["cpu_topology"](env)
+            self.assertEqual(env.get("WINE_CPU_TOPOLOGY"), expected, env)
 
     def test_core_speeds_read_capacity_then_top_clock(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -3415,7 +4476,7 @@ class GameEnvironmentTest(unittest.TestCase):
         self.assertIn('dd_directaudio "$here" "$@"', COMPAT["extra_wrapper_sh"]("proton"))
         for script in (COMPAT["LAUNCHER_SH"], COMPAT["extra_wrapper_sh"]("proton")):
             subprocess.run(["bash", "-n"], input=script, text=True, check=True)
-            self.assertIn('dd_run ${DD_TASKSET:-} /usr/local/bin/droiddeck-game-env', script)
+            self.assertIn('dd_run "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-game-env', script)
 
     def test_both_proton_wrappers_answer_steams_driver_query_without_wine(self):
         scripts = (COMPAT["launcher_sh"](), COMPAT["extra_wrapper_sh"]("proton"))
@@ -3744,17 +4805,19 @@ class ProtonDefaultTest(unittest.TestCase):
         platforms = {
             "427520": ({"linux", "macos", "windows"}, "", "game"),
             "4385780": ({"linux", "windows"}, "64", "game"),
+            "4415500": ({"linux", "windows"}, "64", "demo"),
             "42": ({"linux", "windows"}, "64", "game"),
         }
         globals_["appinfo_platforms"] = lambda _path, wanted: {
             app: meta for app, meta in platforms.items() if app in wanted
         }
         try:
-            native = COMPAT["native_targets"]("/nonexistent", ["427520", "4385780", "42"])
+            native = COMPAT["native_targets"]("/nonexistent", ["427520", "4385780", "4415500", "42"])
         finally:
             globals_["appinfo_platforms"] = original_platforms
         self.assertEqual(native["427520"], COMPAT["FEX_TOOL"])
         self.assertEqual(native["4385780"], COMPAT["FEX_TOOL"])
+        self.assertEqual(native["4415500"], COMPAT["FEX_TOOL"])
         self.assertIs(native["42"], COMPAT["NATIVE_CHOICE"])
 
         for app in ("427520", "4385780"):
@@ -4532,6 +5595,103 @@ class ForeignSystemDllTest(unittest.TestCase):
     def run_repair(self, compat, proton):
         return MODULE["repair_foreign_system_dlls"](str(compat), str(proton))
 
+    def test_zeroed_fex_copies_recover_from_this_proton_without_linking_back_to_it(self):
+      with tempfile.TemporaryDirectory() as root:
+        proton, compat, windows = self.prefix(root)
+        builtins = proton.parent / "files/lib/wine/aarch64-windows"
+        images = {"libarm64ecfex.dll": arm64ec_pe_image(), "libwow64fex.dll": pe_image(0xAA64)}
+        for name, image in images.items():
+          (builtins / name).write_bytes(image)
+          (windows / "system32" / name).write_bytes(bytes(len(image) + 1))
+
+        self.assertEqual(2, len(self.run_repair(compat, proton)))
+        for name, image in images.items():
+          target = windows / "system32" / name
+          self.assertEqual(image, target.read_bytes())
+          self.assertFalse(target.samefile(builtins / name))
+        self.assertEqual([], self.run_repair(compat, proton))
+
+    def test_a_zeroed_fex_copy_that_still_matches_the_record_is_repaired(self):
+      for name, image in (("libarm64ecfex.dll", arm64ec_pe_image()), ("libwow64fex.dll", pe_image(0xAA64))):
+        with self.subTest(name=name), tempfile.TemporaryDirectory() as root:
+          proton, compat, windows = self.prefix(root)
+          builtins = proton.parent / "files/lib/wine/aarch64-windows"
+          (builtins / name).write_bytes(image)
+          target = windows / "system32" / name
+          target.write_bytes(image)
+          other = windows / "system32/ucrtbase.dll"
+          other.write_bytes((builtins / other.name).read_bytes())
+          self.assertEqual([], self.run_repair(compat, proton))
+
+          target.write_bytes(bytes(len(image)))
+          stat = target.stat()
+          store = compat / MODULE["SEEN_MACHINES"]
+          record = json.loads(store.read_text())
+          record["system32/" + name][:4] = [stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
+          store.write_text(json.dumps(record))
+
+          reads = []
+          scope = MODULE["SeenMachines"].machine.__globals__
+          real = scope["pe_machine"]
+          with patch.dict(scope, {"pe_machine": lambda path: reads.append(Path(path).name) or real(path)}):
+            self.assertEqual(["system32/%s (zero-filled)" % name], self.run_repair(compat, proton))
+          self.assertEqual(image, target.read_bytes())
+          self.assertNotIn(other.name, reads)
+
+    def test_disk_full_removes_the_partial_fex_copy_but_not_the_original(self):
+      with tempfile.TemporaryDirectory() as root:
+        proton, compat, windows = self.prefix(root)
+        target = windows / "system32/libwow64fex.dll"
+        target.write_bytes(bytes(64))
+        source = proton.parent / "files/lib/wine/aarch64-windows" / target.name
+        source.write_bytes(pe_image(0xAA64))
+        original = open
+
+        def partial_write(path, mode="r", *args, **kwargs):
+          stream = original(path, mode, *args, **kwargs)
+          if mode in ("wb", "xb"):
+            stream.write(b"MZ")
+            stream.write = mock.Mock(side_effect=OSError("disk full"))
+          return stream
+
+        with patch("builtins.open", side_effect=partial_write):
+          self.assertEqual([], self.run_repair(compat, proton))
+        self.assertEqual(bytes(64), target.read_bytes())
+        self.assertEqual([target], list(target.parent.iterdir()))
+        self.assertEqual(["system32/libwow64fex.dll (zero-filled)"], self.run_repair(compat, proton))
+
+    def test_an_unreadable_or_unwritable_fex_copy_does_not_block_later_repairs(self):
+      for operation in ("zeroed_fex_copy", "upscale_link"):
+        with self.subTest(operation=operation), tempfile.TemporaryDirectory() as root:
+          proton, compat, windows = self.prefix(root)
+          name = "libarm64ecfex.dll"
+          (proton.parent / "files/lib/wine/aarch64-windows" / name).write_bytes(arm64ec_pe_image())
+          broken = windows / "system32" / name
+          broken.write_bytes(bytes(128))
+          later = windows / "system32/rpcrt4.dll"
+          later.write_bytes(pe_image(0x8664))
+          failure = mock.Mock(side_effect=PermissionError("access denied"))
+          with patch.dict(MODULE["repair_foreign_system_dlls"].__globals__, {operation: failure}):
+            self.assertEqual(["system32/rpcrt4.dll (machine 0x8664)"], self.run_repair(compat, proton))
+          failure.assert_called_once()
+          self.assertEqual(bytes(128), broken.read_bytes())
+          self.assertEqual(0xAA64, MODULE["pe_machine"](later))
+
+    def test_fex_repair_requires_only_zeros_and_a_compatible_source(self):
+      with tempfile.TemporaryDirectory() as root:
+        proton, compat, windows = self.prefix(root)
+        builtins = proton.parent / "files/lib/wine/aarch64-windows"
+        system = windows / "system32"
+        (builtins / "libarm64ecfex.dll").write_bytes(pe_image(0x8664))
+        (builtins / "libwow64fex.dll").write_bytes(pe_image(0xAA64))
+        files = {"libarm64ecfex.dll": bytes(128), "libwow64fex.dll": bytes(65536) + b"user", "ucrtbase.dll": bytes(128)}
+        for name, content in files.items():
+          (system / name).write_bytes(content)
+
+        self.assertEqual([], self.run_repair(compat, proton))
+        for name, content in files.items():
+          self.assertEqual(content, (system / name).read_bytes())
+
     def test_x64_dll_in_arm64_system32_is_replaced_by_the_builtin(self):
         with tempfile.TemporaryDirectory() as tmp:
             proton, compat, windows = self.prefix(tmp)
@@ -4966,6 +6126,165 @@ class ForeignSystemDllTest(unittest.TestCase):
             self.assertEqual([], self.run_repair(Path(tmp) / "missing", proton))
 
 
+def wine_image(mark=b"Wine builtin DLL"):
+    return pe_image(0xAA64)[:64] + mark + pe_image(0xAA64)[64 + len(mark):]
+
+
+class OtherWineBuiltinTest(unittest.TestCase):
+    def tool(self, root, name, libraries=("kernel32.dll", "winedmo.dll"), default_pfx=True):
+        proton = Path(root) / name / "proton"
+        lib = proton.parent / "files/lib/wine"
+        for libdir in ("aarch64-windows", "i386-windows"):
+            (lib / libdir).mkdir(parents=True)
+            for library in libraries:
+                (lib / libdir / library).write_bytes(wine_image())
+        if default_pfx:
+            for folder in ("system32", "syswow64"):
+                system = proton.parent / "files/share/default_pfx_arm64/drive_c/windows" / folder
+                system.mkdir(parents=True)
+                for library in libraries:
+                    (system / library).write_bytes(wine_image())
+        return proton
+
+    def prefix(self, tmp):
+        compat = Path(tmp) / "compat"
+        windows = compat / "pfx/drive_c/windows"
+        for folder in ("system32", "syswow64"):
+            (windows / folder).mkdir(parents=True)
+        return compat, windows
+
+    def run_removal(self, compat, proton, env=None):
+        return MODULE["remove_other_wine_builtins"](str(compat), str(proton), env)
+
+    def test_libraries_another_proton_left_are_removed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = self.tool(tmp, "DroidDeck-Proton")
+            other = self.tool(tmp, "GE-Proton", ("kernel32.dll", "winedmo.dll", "mpg4c32.dll", "ir50_32.dll"))
+            compat, windows = self.prefix(tmp)
+            other_lib = other.parent / "files/lib/wine"
+            (windows / "system32/mpg4c32.dll").write_bytes(wine_image())
+            (windows / "syswow64/mpg4c32.dll").symlink_to(other_lib / "i386-windows/mpg4c32.dll")
+            (windows / "system32/IR50_32.DLL").symlink_to(Path(tmp) / "removed/files/lib/wine/aarch64-windows/ir50_32.dll")
+            (windows / "syswow64/ir50_32.dll").write_bytes(wine_image(b"Wine placeholder DLL"))
+            self.assertEqual(["system32/IR50_32.DLL", "system32/mpg4c32.dll", "syswow64/ir50_32.dll", "syswow64/mpg4c32.dll"],
+                             self.run_removal(compat, proton))
+            for folder in ("system32", "syswow64"):
+                self.assertEqual([], os.listdir(windows / folder))
+            self.assertTrue((other_lib / "i386-windows/mpg4c32.dll").is_file())
+            self.assertEqual([], self.run_removal(compat, proton))
+
+    def test_own_native_and_unrelated_files_are_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = self.tool(tmp, "DroidDeck-Proton")
+            files = proton.parent / "files"
+            (files / "lib/wine/i386-windows/winsock.dll16").write_bytes(wine_image())
+            (files / "share/default_pfx_arm64/drive_c/windows/syswow64/libvkd3d-1.dll").write_bytes(wine_image())
+            compat, windows = self.prefix(tmp)
+            kept = {
+                "system32/winedmo.dll": wine_image(),
+                "system32/KERNEL32.DLL": wine_image(),
+                "syswow64/winsock.dll": wine_image(b"Wine placeholder DLL"),
+                "syswow64/libvkd3d-1.dll": wine_image(),
+                "system32/xgameruntime.dll": wine_image(b"DroidDeck native"),
+                "system32/game_plugin.dll": pe_image(0x8664),
+                "system32/mpg4c32.dll.foreign-arch": wine_image(),
+                "system32/helper.exe": wine_image(),
+                "system32/notes.txt": b"Wine builtin DLL",
+            }
+            for name, data in kept.items():
+                (windows / name).write_bytes(data)
+            (windows / "system32/d3d11.dll").symlink_to(Path(tmp) / "dxvk/x64/d3d11.dll")
+            self.assertEqual([], self.run_removal(compat, proton))
+            for name, data in kept.items():
+                self.assertEqual(data, (windows / name).read_bytes())
+            self.assertTrue((windows / "system32/d3d11.dll").is_symlink())
+
+    def test_libraries_on_the_wine_dll_path_are_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = self.tool(tmp, "DroidDeck-Proton")
+            audio = Path(tmp) / "directaudio/lib/wine"
+            (audio / "aarch64-windows").mkdir(parents=True)
+            (audio / "aarch64-windows/winedirectaudio.drv").write_bytes(wine_image())
+            compat, windows = self.prefix(tmp)
+            link = windows / "system32/winedirectaudio.drv"
+            link.symlink_to(audio / "aarch64-windows/winedirectaudio.drv")
+            self.assertEqual([], self.run_removal(compat, proton, {"WINEDLLPATH": "%s:/missing" % audio}))
+            self.assertTrue(link.is_symlink())
+
+    def test_upscaler_bridges_and_directaudio_drivers_are_kept_whether_on_or_off(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = self.tool(tmp, "DroidDeck-Proton")
+            upscale = Path(tmp) / "droiddeck-upscale"
+            bridges = upscale / "bridges/x86_64-windows"
+            bridges.mkdir(parents=True)
+            audio = Path(tmp) / "directaudio"
+            drivers = audio / "linux-wine11/lib/wine/aarch64-windows"
+            drivers.mkdir(parents=True)
+            (drivers / "winedirectaudio.drv").write_bytes(wine_image())
+            compat, windows = self.prefix(tmp)
+            names = ("libxess.dll", "amd_fidelityfx_dx12.dll", "nvapi64.dll", "_nvngx.dll", "nvngx.dll", "nvngx_dlss.dll")
+            for name in names:
+                (bridges / name).write_bytes(wine_image())
+                (windows / "system32" / name).write_bytes(wine_image())
+            link = windows / "system32/winedirectaudio.drv"
+            link.symlink_to(drivers / "winedirectaudio.drv")
+            (windows / "system32/mpg4c32.dll").write_bytes(wine_image())
+            on = {"WINEDLLPATH": "%s:%s" % (upscale / "bridges", audio / "linux-wine11/lib/wine"),
+                  "DD_DIRECTAUDIO": str(audio)}
+            roots = {"UPSCALE_ROOT": str(upscale), "DIRECTAUDIO_ROOT": str(audio)}
+            with patch.dict(MODULE["remove_other_wine_builtins"].__globals__, roots):
+                self.assertEqual(["system32/mpg4c32.dll"], self.run_removal(compat, proton, on))
+                self.assertEqual([], self.run_removal(compat, proton, {}))
+            for name in names:
+                self.assertEqual(wine_image(), (windows / "system32" / name).read_bytes())
+            self.assertTrue(link.is_symlink())
+
+    def test_proton_without_a_default_prefix_leaves_the_prefix_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = self.tool(tmp, "Unbuilt-Proton", default_pfx=False)
+            compat, windows = self.prefix(tmp)
+            (windows / "system32/mpg4c32.dll").write_bytes(wine_image())
+            self.assertEqual([], self.run_removal(compat, proton))
+            self.assertTrue((windows / "system32/mpg4c32.dll").is_file())
+            self.assertEqual([], self.run_removal(Path(tmp) / "missing", self.tool(tmp, "DroidDeck-Proton")))
+
+    def test_wine_copies_beside_the_controller_dlls_are_kept(self):
+        copies = ("dd-directcontroller-wine-dinput.dll", "dd-directcontroller-wine-dinput8.dll",
+                  "dd-directcontroller-wine-xinput.dll")
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = self.tool(tmp, "DroidDeck-Proton")
+            compat, windows = self.prefix(tmp)
+            for folder in ("system32", "syswow64"):
+                (windows / folder / "dinput8.dll").write_bytes(pe_image(0x8664) + b"dd-directcontroller")
+                for name in copies:
+                    (windows / folder / name).write_bytes(wine_image())
+            self.assertEqual([], self.run_removal(compat, proton))
+            (windows / "syswow64/dinput8.dll").write_bytes(pe_image(0x8664))
+            self.assertEqual(["syswow64/%s" % name for name in copies], self.run_removal(compat, proton))
+            self.assertEqual(sorted(("dinput8.dll", *copies)), sorted(os.listdir(windows / "system32")))
+
+    def test_wine_ddraw_beside_d7vk_is_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = self.tool(tmp, "DroidDeck-Proton")
+            compat, windows = self.prefix(tmp)
+            (windows / "syswow64/ddraw_.dll").write_bytes(wine_image())
+            (windows / "system32/ddraw_.dll").write_bytes(wine_image())
+            self.assertEqual(["system32/ddraw_.dll"], self.run_removal(compat, proton))
+            self.assertTrue((windows / "syswow64/ddraw_.dll").is_file())
+
+    def test_prefix_heal_removes_libraries_another_proton_left(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = self.tool(tmp, "DroidDeck-Proton")
+            compat, windows = self.prefix(tmp)
+            (windows / "system32/mpg4c32.dll").write_bytes(wine_image())
+            (windows / "system32/winedmo.dll").write_bytes(wine_image())
+            log = io.StringIO()
+            with contextlib.redirect_stderr(log):
+                MODULE["heal_prefix"](str(compat), str(proton), {})
+            self.assertEqual(["winedmo.dll"], os.listdir(windows / "system32"))
+            self.assertIn("this Proton does not ship: system32/mpg4c32.dll", log.getvalue())
+
+
 class SharedDataHealTest(unittest.TestCase):
     CURRENT = (21, 0x1234abcd, 0x5678ef01, os.getuid(), 1000)
     STALE = (21, 0x0badf00d, 0x0ddba11, 10122, 1000)
@@ -5298,3 +6617,89 @@ class ForceSsbsTest(unittest.TestCase):
                 self.assertEqual(MODULE["force_ssbs"]([str(x86 / "proton")], on), on)
             finally:
                 g["SSBS_LIB"] = old
+
+
+class SteamRegistryHealTest(unittest.TestCase):
+    def make_prefix(self, tmp, with_x86=True, with_x64=False):
+        compat = Path(tmp) / "compat"
+        pfx = compat / "pfx"
+        pfx.mkdir(parents=True)
+        if with_x86:
+            steam = pfx / "drive_c/Program Files (x86)/Steam"
+            steam.mkdir(parents=True)
+            (steam / "steamclient.dll").write_bytes(b"MZ")
+        if with_x64:
+            steam64 = pfx / "drive_c/Program Files/Steam"
+            steam64.mkdir(parents=True)
+            (steam64 / "steamclient.dll").write_bytes(b"MZ")
+        return compat, pfx
+
+    def test_rewrites_mismatched_valve_steam_registry_paths_to_program_files_x86(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compat, pfx = self.make_prefix(tmp)
+            (pfx / "system.reg").write_text(
+                '[Software\\\\Wow6432Node\\\\Valve\\\\Steam] 1\n'
+                '"InstallPath"="C:\\\\Program Files\\\\Steam"\n'
+                '[Software\\\\Other\\\\App] 1\n'
+                '"InstallPath"="C:\\\\Program Files\\\\Steam"\n'
+            )
+            (pfx / "user.reg").write_text(
+                '[Software\\\\Valve\\\\Steam] 1\n'
+                '"SteamExe"="C:\\\\Program Files\\\\Steam\\\\Steam.exe"\n'
+                '"SteamPath"="c:/program files/steam"\n'
+                '[Software\\\\Valve\\\\Steam\\\\ActiveProcess] 1\n'
+                '"SteamClientDll"="C:\\\\Program Files\\\\Steam\\\\steamclient.dll"\n'
+                '"SteamClientDll64"="C:\\\\Program Files (x86)\\\\Steam\\\\steamclient64.dll"\n'
+                '"SteamPath"="C:\\\\Program Files\\\\Steam"\n'
+                '"OtherKey"="C:\\\\Program Files\\\\Steam"\n'
+            )
+            env = {"DD_WINE_SERVER_BASE": str(Path(tmp) / "wine")}
+            self.assertEqual(5, MODULE["heal_steam_registry"](str(compat), env))
+            sys_reg = (pfx / "system.reg").read_text()
+            self.assertIn('[Software\\\\Wow6432Node\\\\Valve\\\\Steam] 1\n"InstallPath"="C:\\\\Program Files (x86)\\\\Steam"\n', sys_reg)
+            self.assertIn('[Software\\\\Other\\\\App] 1\n"InstallPath"="C:\\\\Program Files\\\\Steam"\n', sys_reg)
+            user_reg = (pfx / "user.reg").read_text()
+            self.assertIn('"SteamExe"="C:\\\\Program Files (x86)\\\\Steam\\\\Steam.exe"\n', user_reg)
+            self.assertIn('"SteamPath"="c:/Program Files (x86)/steam"\n', user_reg)
+            self.assertIn('"SteamClientDll"="C:\\\\Program Files (x86)\\\\Steam\\\\steamclient.dll"\n', user_reg)
+            self.assertIn('"SteamClientDll64"="C:\\\\Program Files (x86)\\\\Steam\\\\steamclient64.dll"\n', user_reg)
+            self.assertIn('"SteamPath"="C:\\\\Program Files (x86)\\\\Steam"\n', user_reg)
+            self.assertIn('"OtherKey"="C:\\\\Program Files\\\\Steam"\n', user_reg)
+            # Second pass is a no-op.
+            self.assertEqual(0, MODULE["heal_steam_registry"](str(compat), env))
+
+    def test_skips_when_program_files_steam_exists_or_x86_stub_missing_or_wineserver_running(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compat1, pfx1 = self.make_prefix(Path(tmp) / "a", with_x86=True, with_x64=True)
+            (pfx1 / "system.reg").write_text('[Software\\\\Wow6432Node\\\\Valve\\\\Steam] 1\n"InstallPath"="C:\\\\Program Files\\\\Steam"\n')
+            env = {"DD_WINE_SERVER_BASE": str(Path(tmp) / "wine")}
+            self.assertEqual(0, MODULE["heal_steam_registry"](str(compat1), env))
+
+            compat1b, pfx1b = self.make_prefix(Path(tmp) / "a-empty", with_x86=True, with_x64=False)
+            (pfx1b / "drive_c/Program Files/Steam").mkdir(parents=True)
+            (pfx1b / "system.reg").write_text('[Software\\\\Wow6432Node\\\\Valve\\\\Steam] 1\n"InstallPath"="C:\\\\Program Files\\\\Steam"\n')
+            self.assertEqual(0, MODULE["heal_steam_registry"](str(compat1b), env))
+
+            compat2, pfx2 = self.make_prefix(Path(tmp) / "b", with_x86=False, with_x64=False)
+            (pfx2 / "system.reg").write_text('[Software\\\\Wow6432Node\\\\Valve\\\\Steam] 1\n"InstallPath"="C:\\\\Program Files\\\\Steam"\n')
+            self.assertEqual(0, MODULE["heal_steam_registry"](str(compat2), env))
+
+            compat3, pfx3 = self.make_prefix(Path(tmp) / "c", with_x86=True, with_x64=False)
+            (pfx3 / "system.reg").write_text('[Software\\\\Wow6432Node\\\\Valve\\\\Steam] 1\n"InstallPath"="C:\\\\Program Files\\\\Steam"\n')
+            st = os.stat(pfx3)
+            sock = Path(tmp) / "wine" / ("server-%x-%x" % (st.st_dev, st.st_ino)) / "socket"
+            sock.parent.mkdir(parents=True)
+            sock.write_text("")
+            self.assertEqual(0, MODULE["heal_steam_registry"](str(compat3), env))
+
+    def test_heal_prefix_runs_steam_registry_repair_and_logs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compat, pfx = self.make_prefix(tmp)
+            (pfx / "system.reg").write_text('[Software\\\\Wow6432Node\\\\Valve\\\\Steam] 1\n"InstallPath"="C:\\\\Program Files\\\\Steam"\n')
+            proton = Path(tmp) / "proton"
+            proton.write_text("")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                MODULE["heal_prefix"](str(compat), str(proton), {"DD_WINE_SERVER_BASE": str(Path(tmp) / "wine")})
+            self.assertIn("pointed 1 Steam registry path(s) to Program Files (x86)", err.getvalue())
+            self.assertIn('"InstallPath"="C:\\\\Program Files (x86)\\\\Steam"', (pfx / "system.reg").read_text())

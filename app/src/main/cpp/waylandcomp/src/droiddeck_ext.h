@@ -3,6 +3,7 @@
 #include <wayland-server.h>
 
 void droiddeck_log(const char *tag, const char *fmt, ...);
+void droiddeck_log_switch(const char *path);
 
 
 void droiddeck_ext_init(struct wl_display *display);

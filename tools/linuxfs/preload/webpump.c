@@ -276,14 +276,20 @@ static int post_delayed(int thread, dd_cef_task *task, int64_t delay_ms) {
   if (thread != CEF_UI_THREAD || delay_ms < 1 || delay_ms > 17 || pacing < 0)
     return real_post_delayed(thread, task, delay_ms);
   uintptr_t site = (uintptr_t)__builtin_return_address(0);
-  pthread_mutex_lock(&learn_lock);
-  if (!pump_site) {
-    if (site != candidate_site) candidate_site = site, candidate_posts = 0;
-    if (++candidate_posts >= LEARN_POSTS) pump_site = site;
+  uintptr_t learned = __atomic_load_n(&pump_site, __ATOMIC_ACQUIRE);
+  if (!learned) {
+    pthread_mutex_lock(&learn_lock);
+    learned = __atomic_load_n(&pump_site, __ATOMIC_RELAXED);
+    if (!learned) {
+      if (site != candidate_site) candidate_site = site, candidate_posts = 0;
+      if (++candidate_posts >= LEARN_POSTS) {
+        __atomic_store_n(&pump_site, site, __ATOMIC_RELEASE);
+        learned = site;
+      }
+    }
+    pthread_mutex_unlock(&learn_lock);
   }
-  int learned_site = site == pump_site;
-  pthread_mutex_unlock(&learn_lock);
-  if (!learned_site) return real_post_delayed(thread, task, delay_ms);
+  if (site != learned) return real_post_delayed(thread, task, delay_ms);
   if (!pacing) {
     /* One caller claims the start; any other passes its task through until the pacer is up. */
     if (__atomic_compare_exchange_n(&state, &pacing, 2, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
@@ -298,7 +304,7 @@ static int post_delayed(int thread, dd_cef_task *task, int64_t delay_ms) {
   int64_t now = now_ns();
   pthread_mutex_lock(&lock);
   st_ticks++;
-  if (!held) {
+  if (!held && now - __atomic_load_n(&last_activity_ns, __ATOMIC_SEQ_CST) >= idle_after_ns) {
     __atomic_store_n(&holding, 1, __ATOMIC_SEQ_CST);
     if (now - __atomic_load_n(&last_activity_ns, __ATOMIC_SEQ_CST) >= idle_after_ns) {
       held = task;

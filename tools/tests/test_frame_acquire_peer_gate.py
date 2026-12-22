@@ -63,7 +63,7 @@ class FrameAcquirePeerGateTest(unittest.TestCase):
         self.assertIn('SessionPrefs.producerAcquireFences(this)',svc)
         self.assertIn('nextAgentEnvironment.isSuccess && fenceWorker.validEnvironment',svc)
         prefs=(JAVA/'session/SessionPrefs.kt').read_text()
-        self.assertIn('getBoolean("producerAcquireFences", false)',prefs)
+        self.assertIn('getBoolean("producerAcquireFences", !ZramSupport.kernelAtLeast(kernel, 6, 0))',prefs)
         self.assertLess(match.index('?: return null'),match.index('breadcrumb('))
         self.assertIn('"--version" !in argv',match)
         self.assertIn('if (reported.add(stage))',kt)

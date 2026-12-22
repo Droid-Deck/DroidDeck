@@ -125,6 +125,15 @@ class QueuedFramesTest(unittest.TestCase):
     def test_nothing_on_its_way_is_shown_after_frame_generation_goes_off(self):
         self.check('stopped')
 
+    def test_the_layer_counts_as_arriving_until_its_own_first_frame_completes(self):
+        self.check('arriving')
+
+    def test_a_replaced_layer_arrives_again_and_a_failed_replacement_keeps_its_state(self):
+        self.check('swapping')
+
+    def test_a_queued_frame_dropped_by_a_hide_is_not_arriving(self):
+        self.check('queued-then-hidden')
+
     def test_nothing_of_it_runs_while_no_frame_is_queued(self):
         self.check('off')
 

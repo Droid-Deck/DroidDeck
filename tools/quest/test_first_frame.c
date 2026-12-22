@@ -9,7 +9,7 @@ struct vkp_hdr_frame;
 struct droiddeck_color;
 static int quest, framegen, g_mirror_capture, cardboard, pass_result, gen_result, base_result, pass_shown, gen_shown;
 static int first_frames, pass_calls, gen_calls, base_calls, fallback_calls;
-static int hides, settled, g_framegen_layer, g_capture_hold;
+static int hides, settled, g_framegen_layer, g_capture_hold, fallback_result;
 static void settle_unwaited(void) { settled++; }
 static int vkp_quest_layer_presentation(void) { return quest; }
 static int vkp_framegen_active(void) { return framegen; }
@@ -38,10 +38,14 @@ static int render_impl(int w, int h, const struct vkp_draw *draws, int n,
                        const void *hdr, int *how, int fifo_copy) {
     assert(!fifo_copy);
     fallback_calls++;
-    return 17;
+    return fallback_result;
 }
 
 #include "vkp_render_under_test.inc"
+static int vkp_render_hdr(int w, int h, const struct vkp_draw *draws, int n,
+                          const struct vkp_hdr_frame *hf, int *how) {
+    return vkp_render(w, h, draws, n);
+}
 #include "hide_under_test.inc"
 
 static struct vkp_image *g_stream_img;
@@ -73,6 +77,7 @@ static void reset(void) {
     settled = hides = 0;
     g_framegen_layer = -1;
     g_capture_hold = 0;
+    fallback_result = 17;
     framegen = cardboard = pass_result = gen_result = base_result = pass_shown = gen_shown = 0;
     first_frames = pass_calls = gen_calls = base_calls = fallback_calls = 0;
     g_stream_img = (struct vkp_image *)&quest;
@@ -195,20 +200,21 @@ int main(void) {
         hide_unless_layered();
         assert(hides == !stays);
     }
-    for (int flags = 0; flags < 16; flags++) {
+    for (int flags = 0; flags < 32; flags++) {
         reset();
         quest = flags & 1;
         framegen = (flags >> 1) & 1;
         cardboard = (flags >> 2) & 1;
         g_capture_hold = (flags >> 3) & 1;
         gen_result = 2;
+        fallback_result = (flags & 16) ? 0 : 17;
         const int stays = quest && !cardboard && !(g_capture_hold && framegen);
         stream_scene();
-        assert(hides == !stays);
+        assert(hides == (!stays && (quest || !fallback_result)));
         assert(gen_calls == (stays && framegen));
         assert(pass_calls == (stays && !framegen));
         assert(fallback_calls == !stays);
-        assert(g_stat_frames == stays);
+        assert(g_stat_frames == (stays || !fallback_result));
         assert(watches == 1 && gen_at_watch == gen_calls);
     }
     puts("PASS: Quest first-frame notification and display-layer frame generation");

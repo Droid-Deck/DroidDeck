@@ -421,8 +421,8 @@ class CloudHooks(unittest.TestCase):
 
     def test_both_launchers_wait_for_proton_only_for_a_store_game(self):
         for sh in (compat.LAUNCHER_SH, compat.EXTRA_WRAPPER_SH):
-            self.assertIn('dd_run ${DD_TASKSET:-} /usr/local/bin/droiddeck-game-env', sh)
-            self.assertNotIn('exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-game-env', sh)
+            self.assertIn('dd_run "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-game-env', sh)
+            self.assertNotIn('exec "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-game-env', sh)
         self.assertIn('[ $rc -eq 10 ] && DD_STORE_EXIT=1', compat.DD_STORE_SETUP)
         self.assertIn('droiddeck-store-launch --exited --code "$rc" "${DD_STORE_ARGS[@]}"', compat.DD_STORE_SETUP)
         self.assertIn('exec "$@"', compat.DD_STORE_SETUP)
@@ -448,7 +448,7 @@ class BattleNet(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=False), patch.object(store.subprocess, 'call', return_value=0) as call:
             os.environ.pop('DD_BATTLENET', None)
             self.assertEqual(store.RAN, store.main([BNET_EXE, '--exec=launch Pro']))
-        call.assert_called_once_with([store.BATTLENET, 'launch', 'Pro'])
+        call.assert_called_once_with([store.BATTLENET, 'launch', 'Pro'], env=store.game_environment())
         with patch.dict(os.environ, {}, clear=False), patch.object(store.subprocess, 'call', return_value=1):
             os.environ.pop('DD_BATTLENET', None)
             self.assertEqual(store.RAN_FAILED, store.main([BNET_EXE, '--exec=launch Pro']))
@@ -561,6 +561,7 @@ class SteamEa(unittest.TestCase):
             cloud = {'appId': 1237970, 'folder': str(folder)}
             self.assertEqual([({'op': 'cloud-down', 'store': 'ea', 'id': 'Origin.OFR.50.0001452', 'steam': cloud}, True)], requests)
             steam = asked[0][4]
+            self.assertEqual('en_US', steam['locale'])
             self.assertEqual(['Origin.OFR.50.0001452', 'Origin.OFR.50.0001456'], steam['offers'])
             self.assertEqual(['1039093'], steam['contentIds'])
             self.assertEqual('Titanfall2.exe', steam['exe'])
@@ -578,6 +579,47 @@ class SteamEa(unittest.TestCase):
                 self.assertEqual(0, store.main(['--exited', 'steam2ea://launchgame/1237970']))
             self.assertEqual([{'op': 'ea-exited', 'store': 'ea', 'id': 'Origin.OFR.50.0001452'},
                               {'op': 'cloud-up', 'store': 'ea', 'id': 'Origin.OFR.50.0001452', 'steam': cloud}], asked)
+
+    def launch_locale(self, root, locales, appmanifest=None, steam_language=None):
+        folder, data = self.steam_copy(root)
+        if locales is not None:
+            text = MANIFEST.replace('<runtime>', '<installMetaData><locales>%s</locales></installMetaData>\n  <runtime>' % locales)
+            (folder / '__Installer/installerdata.xml').write_bytes(b'\xff\xfe' + text.encode('utf-16-le'))
+        if appmanifest is not None:
+            (Path(root) / 'steamapps/appmanifest_1237970.acf').write_text(appmanifest)
+        asked = []
+        prepare = lambda *a: asked.append(a) or {'ok': False, 'reason': 'signed-out'}
+        env = {'STEAM_COMPAT_INSTALL_PATH': str(folder), 'STEAM_COMPAT_DATA_PATH': str(data), 'DD_LAUNCH_DIR': str(Path(root) / 'session')}
+        cleared = {k: v for k, v in os.environ.items() if k != 'DD_STEAM_LANGUAGE'}
+        if steam_language is not None:
+            cleared['DD_STEAM_LANGUAGE'] = steam_language
+        with patch.dict(os.environ, dict(cleared, **env), clear=True), patch.object(store, 'prepare_ea', side_effect=prepare):
+            store.main(['steam2ea://launchgame/1237970?platform=steam'])
+        self.assertEqual(asked[0][1]['extra']['locale'], asked[0][4]['locale'])
+        return asked[0][4]['locale']
+
+    def test_the_game_starts_in_the_language_steam_set_for_it(self):
+        acf = '"AppState"\n{\n\t"appid"\t\t"1237970"\n\t"UserConfig"\n\t{\n\t\t"language"\t\t"french"\n\t}\n}\n'
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual('fr_FR', self.launch_locale(root, 'en_US,de_DE,fr_FR', acf, 'german'))
+
+    def test_without_a_language_for_the_game_steams_own_language_is_used(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual('de_DE', self.launch_locale(root, 'en_US,de_DE,fr_FR', None, 'german'))
+
+    def test_a_language_the_game_lacks_falls_back_to_english(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual('en_GB', self.launch_locale(root, 'en_GB,de_DE', None, 'french'))
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual('en_US', self.launch_locale(root, None, None, 'french'))
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual('en_US', self.launch_locale(root, 'en_US,fr_FR', None, None))
+
+    def test_the_locale_prefers_the_exact_regional_variant_then_the_same_language(self):
+        self.assertEqual('zh_HK', store.steam_ea_locale(['zh_CN', 'zh_HK'], 'tchinese'))
+        self.assertEqual('es_ES', store.steam_ea_locale(['en_US', 'es_ES'], 'latam'))
+        self.assertEqual('pt_BR', store.steam_ea_locale(['pt_PT', 'pt_BR'], 'brazilian'))
+        self.assertEqual('en_US', store.steam_ea_locale(['en_US', 'fr_FR'], 'unknown'))
 
     def test_the_manifests_launch_parameters_keep_their_quotes(self):
         with tempfile.TemporaryDirectory() as root:
@@ -598,6 +640,101 @@ class SteamEa(unittest.TestCase):
             with patch.dict(os.environ, env), patch.object(store, 'prepare_ea', side_effect=AssertionError('the EA app is installed')):
                 self.assertEqual(0, store.main(link))
             self.assertFalse((data / store.STEAM_EA_LAUNCHER).exists())
+
+    def test_missing_unversioned_ea_desktop_folder_links_to_newest_versioned_dir(self):
+        with tempfile.TemporaryDirectory() as root:
+            data = Path(root) / 'compat'
+            ea_parent = data / 'pfx' / 'drive_c' / 'Program Files' / 'Electronic Arts' / 'EA Desktop'
+            old_dir = ea_parent / '13.754.0.6267-1784949191' / 'EA Desktop'
+            new_dir = ea_parent / '13.841.1.6356-1790000000' / 'EA Desktop'
+            old_dir.mkdir(parents=True)
+            new_dir.mkdir(parents=True)
+            (old_dir / 'EABackgroundService.exe').write_bytes(b'MZ')
+            (new_dir / 'EABackgroundService.exe').write_bytes(b'MZ')
+            reg = data / 'pfx' / 'system.reg'
+            reg_content = '[System\\\\CurrentControlSet\\\\Services\\\\EABackgroundService] 1\n"ImagePath"=str(2):"C:\\\\Program Files\\\\Electronic Arts\\\\EA Desktop\\\\EA Desktop\\\\EABackgroundService.exe"\n'
+            reg.write_text(reg_content)
+
+            status = store.repair_ea_desktop_dir(str(data))
+            self.assertEqual('linked EA Desktop -> 13.841.1.6356-1790000000/EA Desktop', status)
+            link = ea_parent / 'EA Desktop'
+            self.assertTrue(link.is_symlink())
+            self.assertEqual('13.841.1.6356-1790000000/EA Desktop', os.readlink(link))
+            self.assertTrue((link / 'EABackgroundService.exe').is_file())
+            self.assertEqual(reg_content, reg.read_text())
+            # Healthy link is a no-op on subsequent launches.
+            self.assertIsNone(store.repair_ea_desktop_dir(str(data)))
+
+    def test_broken_ea_desktop_symlink_is_relinked_to_current_version(self):
+        with tempfile.TemporaryDirectory() as root:
+            data = Path(root) / 'compat'
+            ea_parent = data / 'pfx' / 'drive_c' / 'Program Files' / 'Electronic Arts' / 'EA Desktop'
+            ver_dir = ea_parent / '13.841.1.6356-1790000000' / 'EA Desktop'
+            ver_dir.mkdir(parents=True)
+            (ver_dir / 'EADesktop.exe').write_bytes(b'MZ')
+            os.symlink('13.754.0.6267-1784949191/EA Desktop', ea_parent / 'EA Desktop')
+
+            status = store.repair_ea_desktop_dir(str(data))
+            self.assertEqual('linked EA Desktop -> 13.841.1.6356-1790000000/EA Desktop', status)
+            self.assertEqual('13.841.1.6356-1790000000/EA Desktop', os.readlink(ea_parent / 'EA Desktop'))
+
+    def test_ea_desktop_repair_falls_back_to_registry_rewrite_when_symlinks_fail(self):
+        with tempfile.TemporaryDirectory() as root:
+            data = Path(root) / 'compat'
+            ea_parent = data / 'pfx' / 'drive_c' / 'Program Files' / 'Electronic Arts' / 'EA Desktop'
+            ver_dir = ea_parent / '13.754.0.6267-1784949191' / 'EA Desktop'
+            ver_dir.mkdir(parents=True)
+            (ver_dir / 'EABackgroundService.exe').write_bytes(b'MZ')
+            reg = data / 'pfx' / 'system.reg'
+            reg.write_text(
+                '[Software\\\\Electronic Arts\\\\EA Desktop] 1\n'
+                '"InstallLocation"="C:\\\\Program Files\\\\Electronic Arts\\\\EA Desktop\\\\EA Desktop"\n'
+                '[System\\\\CurrentControlSet\\\\Services\\\\EABackgroundService] 1\n'
+                '"ImagePath"=str(2):"\\"C:\\\\Program Files\\\\Electronic Arts\\\\EA Desktop\\\\EA Desktop\\\\EABackgroundService.exe\\""\n'
+            )
+            os.chmod(reg, 0o640)
+
+            with patch.object(store.os, 'symlink', side_effect=PermissionError('Operation not permitted')), \
+                 patch.object(store, 'wait_for_server', return_value=True):
+                status = store.repair_ea_desktop_dir(str(data))
+            self.assertEqual('rewrote 2 registry reference(s) to 13.754.0.6267-1784949191/EA Desktop', status)
+            self.assertEqual(0o640, reg.stat().st_mode & 0o777)
+            self.assertEqual([], list(reg.parent.glob('*.dd-new')))
+            updated = reg.read_text()
+            self.assertIn('[Software\\\\Electronic Arts\\\\EA Desktop] 1', updated)
+            self.assertIn('"InstallLocation"="C:\\\\Program Files\\\\Electronic Arts\\\\EA Desktop\\\\13.754.0.6267-1784949191\\\\EA Desktop"', updated)
+            self.assertIn('EA Desktop\\\\13.754.0.6267-1784949191\\\\EA Desktop\\\\EABackgroundService.exe', updated)
+
+            # Second pass is idempotent (already versioned paths are not rewritten again).
+            with patch.object(store.os, 'symlink', side_effect=PermissionError('Operation not permitted')), \
+                 patch.object(store, 'wait_for_server', return_value=True):
+                self.assertIsNone(store.repair_ea_desktop_dir(str(data)))
+
+    def test_main_repairs_missing_ea_desktop_dir_for_steam_launches(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder, data = self.steam_copy(root)
+            ea_parent = data / 'pfx' / 'drive_c' / 'Program Files' / 'Electronic Arts' / 'EA Desktop'
+            ver_dir = ea_parent / '13.754.0.6267-1784949191' / 'EA Desktop'
+            ver_dir.mkdir(parents=True)
+            (ver_dir / 'EABackgroundService.exe').write_bytes(b'MZ')
+            env = {'STEAM_COMPAT_INSTALL_PATH': str(folder), 'STEAM_COMPAT_DATA_PATH': str(data), 'DD_LAUNCH_DIR': str(Path(root) / 'session')}
+            with patch.dict(os.environ, env), patch.object(store, 'prepare_ea', return_value={'ok': False, 'reason': 'signed-out'}):
+                self.assertEqual(0, store.main(['steam2ea://launchgame/1328670']))
+            self.assertTrue((ea_parent / 'EA Desktop' / 'EABackgroundService.exe').is_file())
+
+    def test_an_install_script_launch_does_not_hand_the_game_to_the_ea_app(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder, data = self.steam_copy(root)
+            ea_parent = data / 'pfx' / 'drive_c' / 'Program Files' / 'Electronic Arts' / 'EA Desktop'
+            ver_dir = ea_parent / '13.754.0.6267-1784949191' / 'EA Desktop'
+            ver_dir.mkdir(parents=True)
+            (ver_dir / 'EADesktop.exe').write_bytes(b'MZ')
+            env = {'STEAM_COMPAT_INSTALL_PATH': str(folder), 'STEAM_COMPAT_DATA_PATH': str(data), 'DD_LAUNCH_DIR': str(Path(root) / 'session')}
+            answer = {'ok': True, 'id': 'Origin.OFR.50.0001452', 'env': {'EALsxPort': '3216'}}
+            with patch.dict(os.environ, env), patch.object(store, 'prepare_ea', return_value=answer), patch.object(store, 'ask', return_value={'result': 'ok'}):
+                self.assertEqual(0, store.main(['/steam/legacycompat/iscriptevaluator.exe']))
+                self.assertEqual(store.REPLACED, store.main(['steam2ea://launchgame/1237970']))
+            self.assertFalse((ea_parent / 'EA Desktop').exists())
 
 
 if __name__ == '__main__':
@@ -1260,6 +1397,15 @@ class Ubisoft(unittest.TestCase):
             self.assertIn(view, reg)
         self.assertIn('[Software\\\\Wow6432Node\\\\Ubisoft\\\\Launcher\\\\Installs\\\\109]', reg)
         self.assertIn('"InstallDir"="C:\\\\Program Files (x86)\\\\Ubisoft\\\\Ubisoft Game Launcher\\\\"', reg)
+        for view in (
+            '[Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\Uplay]',
+            '[Software\\\\Wow6432Node\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\Uplay]',
+        ):
+            self.assertIn(view, reg)
+        self.assertIn('"DisplayName"="Ubisoft Connect"', reg)
+        self.assertIn('"DisplayVersion"="160.0"', reg)
+        self.assertIn('"InstallLocation"="C:\\\\Program Files (x86)\\\\Ubisoft\\\\Ubisoft Game Launcher\\\\"', reg)
+        self.assertIn('"UninstallString"="C:\\\\Program Files (x86)\\\\Ubisoft\\\\Ubisoft Game Launcher\\\\Uninstall.exe"', reg)
         launch = json.loads((self.folder / store.UBISOFT_LAUNCH).read_text())
         self.assertEqual(109, launch['productId'])
         self.assertEqual('PC', launch['ticket'])
@@ -1267,6 +1413,13 @@ class Ubisoft(unittest.TestCase):
         self.assertEqual(store.windows_path(str(self.folder / 'system/SplinterCell.exe')), launch['exe'])
         self.assertEqual('C:/users/steamuser/Saved Games/Ubisoft/u1/109/', launch['saves'])
         self.assertTrue((self.compat_data / 'pfx/drive_c/users/steamuser/Saved Games/Ubisoft/u1/109').is_dir())
+
+    def test_the_launch_file_keeps_each_products_cd_key(self):
+        self.runtime()
+        products = [{'id': 109, 'type': 0, 'cdKey': 'GAME-KEY'}, {'id': 82, 'type': 1}]
+        self.prepare(lambda *_a, **_k: dict(self.answer(), products=products))
+        launch = json.loads((self.folder / store.UBISOFT_LAUNCH).read_text())
+        self.assertEqual(products, launch['products'])
 
     def test_a_bionic_launch_names_the_android_files(self):
         self.runtime()

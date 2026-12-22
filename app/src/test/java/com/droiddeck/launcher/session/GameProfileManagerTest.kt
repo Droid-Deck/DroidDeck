@@ -2,6 +2,7 @@ package com.droiddeck.launcher.session
 
 import android.content.Context
 import com.droiddeck.launcher.core.GameEnvironment
+import com.droiddeck.launcher.core.RedmagicPerformance
 import com.droiddeck.launcher.input.InputLibraries
 import com.droiddeck.launcher.input.InputProfile
 import com.droiddeck.launcher.runtime.LinuxRuntime
@@ -53,6 +54,8 @@ class GameProfileManagerTest {
         SessionPrefs.setGameTextureAnisotropy(context, other, 8)
         WinComponents.setPicks(context, game, listOf("vcrun2022"))
         WinComponents.setPicks(context, other, listOf("dotnet48"))
+        RedmagicPerformance.setForGame(context, game, RedmagicPerformance.ECO)
+        RedmagicPerformance.setForGame(context, other, RedmagicPerformance.RISE)
 
         GameProfileManager.reset(context, game)
 
@@ -67,6 +70,8 @@ class GameProfileManagerTest {
         assertEquals(8, SessionPrefs.gameTextureFiltering(context, other).anisotropy)
         assertEquals(emptyList<String>(), WinComponents.picks(context, game))
         assertEquals(listOf("dotnet48"), WinComponents.picks(context, other))
+        assertNull(RedmagicPerformance.forGame(context, game))
+        assertEquals(RedmagicPerformance.RISE, RedmagicPerformance.forGame(context, other))
     }
 
     @Test

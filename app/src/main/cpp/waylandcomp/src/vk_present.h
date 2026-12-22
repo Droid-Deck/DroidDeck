@@ -62,6 +62,7 @@ void vkp_image_upload_shm(struct vkp_image *img, const void *data, int stride);
 
 int vkp_image_width(const struct vkp_image *img);
 int vkp_image_height(const struct vkp_image *img);
+int vkp_image_mapped(const struct vkp_image *img);
 VkImageView vkp_image_storage_view(struct vkp_image *img);
 void vkp_image_forget_storage_view(struct vkp_image *img);
 VkImage vkp_image_vk_handle(const struct vkp_image *img);
@@ -84,6 +85,7 @@ int vkp_device_lost(void);
  * buffer references and withhold DMA-BUF releases until the app process exits.
  * This terminal state is distinct from genuine device loss. */
 int vkp_completion_unknown(void);
+int vkp_device_unusable(void);
 /* Only release or replace frame generation resources after confirmed completion. */
 int vkp_framegen_wait_idle(void);
 

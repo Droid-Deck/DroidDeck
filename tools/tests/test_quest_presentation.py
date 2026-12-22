@@ -23,7 +23,10 @@ class QuestBackdropTest(unittest.TestCase):
                 compositor[route_start:route_end] + '    }\n')
             hide_start = compositor.index('static void hide_unless_layered(void) {')
             hide_end = compositor.index('\n}', hide_start) + 2
-            (work / 'hide_under_test.inc').write_text(compositor[hide_start:hide_end])
+            copy_start = compositor.index('static int render_without_layers(')
+            copy_end = compositor.index('\n}', copy_start) + 2
+            (work / 'hide_under_test.inc').write_text(
+                compositor[hide_start:hide_end] + '\n' + compositor[copy_start:copy_end])
             stream_start = compositor.index('static void render_stream(void) {')
             stream_end = compositor.index('\n}', stream_start) + 2
             (work / 'render_stream_under_test.inc').write_text(compositor[stream_start:stream_end])

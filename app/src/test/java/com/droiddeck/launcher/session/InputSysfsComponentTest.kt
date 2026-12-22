@@ -38,6 +38,14 @@ class InputSysfsComponentTest {
         assertTrue(InputSysfsComponent.ringWithdrawn(deckPad = true, type = -1))
     }
 
+    @Test fun switchProIdentifiesOnlyTheBuiltInPad() {
+        val pad = InputSysfsComponent.ringPad(0, steamVirtual = false, switchPro = true)
+        assertEquals("Nintendo Switch Pro Controller", pad.name)
+        assertEquals("PRODUCT=3/57e/2009/110", pad.uevent().lineSequence().first())
+        assertEquals(0x045e, InputSysfsComponent.ringPad(1, false, true).vendor)
+        assertFalse(InputSysfsComponent.ringWithdrawn(true, FakeInputWriter.PAD_TYPE_SWITCH_PRO))
+    }
+
     @Test fun onlyThePadsOwnUdevRecordsAreCleared() {
         assertTrue(InputSysfsComponent.isPadRecord("c13:64"))
         assertTrue(InputSysfsComponent.isPadRecord("c13:80"))

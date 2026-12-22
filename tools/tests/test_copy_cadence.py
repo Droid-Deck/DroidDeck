@@ -1,3 +1,4 @@
+import re
 import shutil
 import subprocess
 import tempfile
@@ -114,21 +115,31 @@ int main(void) {
         source = extract_function(SOURCE.read_text(), "render_scene")
         first = source.index("const int fifo_result =")
         attempt = source[first:source.index("if (r == 0) {", first)]
-        start = source.index("if (!fifo_copy) hide_unless_layered();")
+        start = source.index("rendered = (fifo_result == VKP_FIFO_DECLINED")
         block = source[start:source.index("\n        }", start)]
         program = """
 #include <assert.h>
+#include <stddef.h>
 struct copy_cadence { int steady; };
 struct surface { struct copy_cadence copy_cadence; };
-static int hidden, attempted, child;
+struct vkp_draw;
+struct vkp_hdr_frame;
+static int hidden, attempted, child, fifo_copy, result;
+static const int w = 1280, h = 720;
+static struct { struct vkp_draw *d; int n; } dl;
+#define vkp_quest_layer_presentation() 0
+#define vkp_render_hdr(...) vkp_render(__VA_ARGS__)
+#define hide_unless_layered() sc_layer_hide()
 #define VKP_FIFO_DECLINED 1
 #define sc_layer_present_pass(...) (-1)
 #define sc_layer_present(...) (child++, child_result)
 #define vkp_render(...) (attempted++, fifo_copy ? 0 : result)
 #define vkp_try_fifo_copy(...) (assert(fifo_copy), attempted++, result)
-#define sc_layer_hide() do { assert(attempted == (fifo_copy ? 1 + child : 0)); hidden++; } while (0)
-#define hide_unless_layered() sc_layer_hide()
-static void run(int fifo_copy, int result, int child_result) {
+#define sc_layer_hide() do { assert(attempted == 1 + child); hidden++; } while (0)
+""" + extract_function(SOURCE.read_text(), "render_without_layers") + """
+static void run(int fifo, int outcome, int child_result) {
+    fifo_copy = fifo;
+    result = outcome;
     struct surface s = {{1}}, *ls = &s;
     int rendered, copy = 0;
     int fg_pass = 0, generated = 0, r = -1, li = fifo_copy ? 0 : -1, fx_on = 0, ov_done = 0;
@@ -142,7 +153,8 @@ static void run(int fifo_copy, int result, int child_result) {
     assert(r != 0);
 """ + block + """
     assert(copy && attempted == 1 + child);
-    assert(hidden == (!fifo_copy || result == 0 || child));
+    assert(rendered == (result == 0 || (fifo_copy && result == VKP_FIFO_DECLINED)));
+    assert(hidden == (result == 0 || child));
     assert(s.copy_cadence.steady == (!fifo_copy || result == 0));
     assert(!!hdr_copy == !fifo_copy);
 }
@@ -153,6 +165,52 @@ int main(void) {
 }
 """
         self.compile_and_run(program)
+
+    def test_layers_stay_until_their_replacement_is_presented(self):
+        self.compile_and_run("""
+#include <assert.h>
+#include <stddef.h>
+struct vkp_draw;
+struct vkp_hdr_frame { int unused; };
+static int step, hidden_at, presented_at, outcome, headset, layered;
+static int vkp_quest_layer_presentation(void) { return headset; }
+static void sc_layer_hide(void) { assert(!hidden_at); hidden_at = ++step; }
+static void hide_unless_layered(void) { if (!layered) sc_layer_hide(); }
+static int present(void) { presented_at = ++step; return outcome; }
+static int vkp_render(int w, int h, const struct vkp_draw *d, int n) { return present(); }
+static int vkp_render_hdr(int w, int h, const struct vkp_draw *d, int n,
+                          const struct vkp_hdr_frame *hf, int *how) { *how = 1; return present(); }
+""" + extract_function(SOURCE.read_text(), "render_without_layers") + """
+static void run(int quest, int keeps, int result, const struct vkp_hdr_frame *hf) {
+    int how = 0;
+    headset = quest;
+    layered = keeps;
+    outcome = result;
+    step = hidden_at = presented_at = 0;
+    assert(render_without_layers(1280, 720, NULL, 0, hf, &how) == result);
+    assert(how == (hf != NULL));
+    if (quest && keeps) assert(!hidden_at && presented_at == 1);
+    else if (quest) assert(hidden_at == 1 && presented_at == 2);
+    else assert(presented_at == 1 && hidden_at == (result == 0 ? 2 : 0));
+}
+int main(void) {
+    const struct vkp_hdr_frame hf = {0};
+    for (int quest = 0; quest < 2; quest++)
+        for (int result = -1; result < 1; result++) {
+            for (int keeps = 0; keeps <= quest; keeps++) {
+                run(quest, keeps, result, NULL);
+                run(quest, keeps, result, &hf);
+            }
+        }
+}
+""")
+
+    def test_scenes_never_hide_a_layer_before_presenting_the_copy(self):
+        source = SOURCE.read_text()
+        for name in ("render_scene", "render_stream"):
+            body = extract_function(source, name)
+            self.assertIsNone(re.search(r"(?:sc_layer_hide|hide_unless_layered)\(\);\s*(?:int r|rendered) = vkp_render", body), name)
+            self.assertIn("render_without_layers(", body)
 
     def test_only_sustained_half_refresh_locks_and_a_rate_change_releases_it(self):
         source = SOURCE.read_text()

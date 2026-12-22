@@ -26,6 +26,8 @@ int layer_t2_in_refs(int idx);
 int layer_t2_in_sf_busy(int idx);
 int layer_t2_out_busy_count(void);
 int layer_waiting(void);
+void layer_swap_next(int fails);
+int layer_swap_pending(void);
 int layer_queue_reserve(void);
 struct vkp_draw;
 int present_render(int w, int h, const struct vkp_draw *draw);
@@ -86,6 +88,9 @@ int present_quarantined(void) { return vkp_completion_unknown(); }
 #include <sys/mman.h>
 #include <time.h>
 int test_clock(clockid_t id, struct timespec *t);
+#include <stdlib.h>
+static int fail_calloc;
+#define calloc(n, size) (fail_calloc ? NULL : calloc(n, size))
 #define clock_gettime test_clock
 #include "sc_layer.c"
 #include <assert.h>
@@ -260,6 +265,8 @@ int layer_t2_out_busy_count(void) {
     for (int i = 0; i < l->pool_n; i++) if (l->slots[i].busy) n++;
     return n;
 }
+void layer_swap_next(int fails) { layer_of(SC_LAYER_GAME)->recreate_pending = 1; fail_calloc = fails; }
+int layer_swap_pending(void) { fail_calloc = 0; return layer_of(SC_LAYER_GAME)->recreate_pending; }
 int layer_waiting(void) { return layer_of(SC_LAYER_GAME)->pending_callbacks; }
 int layer_queue_reserve(void) { return QUEUE_RESERVE; }
 
@@ -1067,6 +1074,68 @@ static void stopped(void) {
     in_order();
 }
 
+static void swapping(void) {
+    engine_on = 0;
+    frame();
+    drain_completions_now();
+    assert(!sc_layer_game_arriving());
+    layer_swap_next(1);
+    assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL) < 0);
+    assert(layer_swap_pending() && !ncompletions);
+    assert(!sc_layer_game_arriving());
+    frame();
+    assert(!layer_swap_pending());
+    assert(sc_layer_game_arriving());
+    drain_completions_now();
+    assert(!sc_layer_game_arriving());
+    frame();
+    layer_swap_next(0);
+    frame();
+    assert(!layer_swap_pending() && ncompletions == 2);
+    refresh();
+    assert(ncompletions == 1 && sc_layer_game_arriving());
+    drain_completions_now();
+    assert(!sc_layer_game_arriving());
+    sc_layer_hide();
+    drain_completions_now();
+    frame();
+    layer_swap_next(1);
+    assert(sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL) < 0);
+    assert(layer_swap_pending() && sc_layer_game_arriving());
+    drain_completions_now();
+    assert(!sc_layer_game_arriving());
+}
+
+static void queued_then_hidden(void) {
+    frame();
+    assert(nflights && sc_layer_scene_queued() && sc_layer_game_arriving());
+    sc_layer_hide();
+    assert(!nflights && !sc_layer_scene_queued() && !sc_layer_game_arriving());
+    drain();
+}
+
+static void arriving(void) {
+    engine_on = 0;
+    assert(!sc_layer_game_arriving());
+    frame();
+    assert(sc_layer_game_arriving());
+    refresh();
+    drain_completions_now();
+    assert(!sc_layer_game_arriving());
+    frame();
+    assert(!sc_layer_game_arriving());
+    sc_layer_hide();
+    assert(!sc_layer_game_arriving());
+    frame();
+    assert(sc_layer_game_arriving());
+    ncompletions--;
+    struct { void *ctx; void (*fn)(void *, void *); } newest = {completions[ncompletions].ctx, completions[ncompletions].fn};
+    drain_completions_now();
+    assert(sc_layer_game_arriving());
+    newest.fn(newest.ctx, NULL);
+    assert(!sc_layer_game_arriving());
+}
+
 /* With no frame queued there is nothing of it: no objects, no idle wait, the stock pool, one submission and one wait a frame. */
 static void off(void) {
     engine_on = 0;
@@ -1384,6 +1453,9 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "slow-gpu")) order(0);
     else if (!strcmp(name, "mixed")) mixed();
     else if (!strcmp(name, "stopped")) stopped();
+    else if (!strcmp(name, "arriving")) arriving();
+    else if (!strcmp(name, "swapping")) swapping();
+    else if (!strcmp(name, "queued-then-hidden")) queued_then_hidden();
     else if (!strcmp(name, "off")) off();
     else if (!strcmp(name, "marks")) marks();
     else if (!strcmp(name, "ordinary-targets")) ordinary_targets();
