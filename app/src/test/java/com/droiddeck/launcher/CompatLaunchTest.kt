@@ -194,6 +194,30 @@ class CompatLaunchTest {
         assertNull(shadowOf(activity).nextStartedActivity)
     }
 
+    @Test fun aLaunchCancelsAnAutomaticUpdateOfAnInstalledProtonAndStartsAtOnce() {
+        val tools = java.io.File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(activity), "root/.local/share/Steam/compatibilitytools.d")
+        java.io.File(tools, "DroidDeck-Proton-11-11").apply {
+            mkdirs()
+            java.io.File(this, "toolmanifest.vdf").writeText("\"manifest\" { \"commandline\" \"/proton %verb%\" }")
+            java.io.File(this, "compatibilitytool.vdf").writeText("\"from_oslist\" \"windows\"")
+            java.io.File(this, "proton").apply { writeText(""); setExecutable(true) }
+        }
+        protons.protonBusyId = null
+        protons.installer = { _, cancelled, progress ->
+            progress("Downloading", 10)
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!cancelled.asBoolean && System.nanoTime() < deadline) Thread.sleep(10)
+            if (cancelled.asBoolean) activity.getString(R.string.pextra_interrupted) else null
+        }
+        protons.installProton("droiddeck", automatic = true)
+        activity.startActivity(request("first"))
+        waitForInstall()
+        advance()
+        assertEquals("first", shadowOf(activity).nextStartedActivity.getStringExtra(SessionService.EXTRA_STEAM_URL))
+        assertNull(protons.protonProblem)
+        assertNull(com.droiddeck.launcher.session.Onboarding.failed.value[com.droiddeck.launcher.session.Onboarding.Step.PROTON])
+    }
+
     @Test fun aFailedInstallAfterRecreationKeepsItsProgressAndError() = recreationFailure(false)
 
     @Test fun aFailedInstallBeforeRestorationStillShowsItsError() = recreationFailure(true)
@@ -202,7 +226,7 @@ class CompatLaunchTest {
         val entered = CountDownLatch(1)
         val finish = CountDownLatch(1)
         protons.protonBusyId = null
-        protons.installer = { _, progress ->
+        protons.installer = { _, _, progress ->
             progress("Verifying download", 64)
             entered.countDown()
             check(finish.await(5, TimeUnit.SECONDS))
