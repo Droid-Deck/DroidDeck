@@ -2656,6 +2656,8 @@
     <string name="cmgr_nightly_replaced">下载失败：此每夜版本可能已被更新的版本替换。请刷新列表后重试。</string>
     <string name="cmgr_list_predates_checksums">此软件包列表早于校验和功能 — 请刷新后重试</string>
     <string name="cmgr_checksum_mismatch">校验和不匹配</string>
+    <string name="cmgr_recovery_mismatch">无法确认此下载内容与所选软件包一致。请先清除该游戏的单独设置或还原原始组件，再下载替换文件。</string>
+    <string name="cmgr_saved_session">即时存档可能仍在使用这些文件。请载入每个即时存档，在游戏内存档后退出会话，然后重试。</string>
     <string name="sprefs_upscaler_linear">线性</string>
     <string name="sprefs_upscaler_nearest">最近邻</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR（质量）</string>
@@ -4286,6 +4288,7 @@
     <string name="wow_chat_voice">语音输入</string>
     <string name="wow_chat_remember">记住此选择</string>
     <string name="wow_chat_ask">每次询问</string>
+    <string name="wow_chat_game">在游戏内输入</string>
     <string name="wow_chat_send">发送</string>
     <string name="wow_chat_listening">正在聆听…</string>
     <string name="wow_chat_voice_unavailable">此设备不支持语音输入。</string>
