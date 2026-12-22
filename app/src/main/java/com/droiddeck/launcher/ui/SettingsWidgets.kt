@@ -503,9 +503,12 @@ fun ValueChip(text: String, open: Boolean, enabled: Boolean = true, modifier: Mo
 }
 
 @Composable
-fun SettingsGroup(title: String, compact: Boolean = false, detail: String? = null, key: String? = null, tag: String? = null, content: @Composable ColumnScope.() -> Unit) {
+fun SettingsGroup(
+    title: String, compact: Boolean = false, detail: String? = null, key: String? = null, tag: String? = null,
+    pinnedOpen: Boolean = false, content: @Composable ColumnScope.() -> Unit,
+) {
     LocalDrawerSections.current?.let { sections ->
-        DrawerSection(sections, key ?: title, title, detail, tag, content)
+        DrawerSection(sections, key ?: title, title, detail, tag, pinnedOpen, content)
         return
     }
     val tight = compact || LocalCompactSettings.current
@@ -592,7 +595,7 @@ internal fun <T> ChoiceChip(host: MenuHost, key: String, label: String, options:
             modifier = modifier.testTag("setting-$key")) { host.open = if (open) null else key }
         AnchoredMenu(open, onDismiss = { if (host.open == key) host.open = null }, title = label, note = note) { firstItemFocus ->
             options.forEachIndexed { index, (value, text) ->
-                MenuItem(text, checked = value == selected, focusRequester = if (index == 0) firstItemFocus else null) {
+                MenuItem(text, checked = value == selected, enabled = enabled, focusRequester = if (index == 0) firstItemFocus else null) {
                     onPick(value)
                     host.open = null
                 }
