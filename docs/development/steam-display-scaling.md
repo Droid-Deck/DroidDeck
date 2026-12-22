@@ -182,10 +182,11 @@ game. `--xwayland-count 2` and `STEAM_MULTIPLE_XWAYLANDS=1` went through `Downlo
 
 Steam sessions now start gamescope with `--xwayland-count 2` and `STEAM_MULTIPLE_XWAYLANDS=1`.
 `DD_XWAYLAND_COUNT=1` in `Android/data/com.droiddeck.launcher/files/droiddeck-env` goes back to one. The session script's
-root-window requests that are meant for the game (the drawer's live Force fullscreen,
-`GAMESCOPE_FORCE_WINDOWS_FULLSCREEN`, and the resume watcher's `GAMESCOPE_RESTORE_FOCUS_WINDOW`)
-go to both displays, `$DISPLAY` and `STEAM_GAME_DISPLAY_0`. gamescope reads both per server, so
-writing only to `:0` would have reached the Steam client and not the game.
+live Force fullscreen (`GAMESCOPE_FORCE_WINDOWS_FULLSCREEN`) goes to both displays, `$DISPLAY` and
+`STEAM_GAME_DISPLAY_0`. gamescope reads it per server, so writing only to `:0` would have reached the
+Steam client and not the game. The resume watcher's `GAMESCOPE_RESTORE_FOCUS_WINDOW` goes only to the
+game's display, and only while the game still has the focus: on `:0` it restores Steam's own window,
+which takes the focus off a menu Steam has open.
 
 Clipboard: gamescope copies a selection made on any of its Xwayland servers to all of them
 (`gamescope_set_selection`), so the Android text `droiddeck-clipboard` puts on `:0` reaches games
@@ -245,6 +246,31 @@ The launcher's Execute Steam settings, under Display, offer Picture position: To
 Positioning keeps the selected resolution, fit scale, aspect ratio and full surface intact. It distributes outer letterboxing above or below the picture; it does not crop game-authored black bars inside the surface. A surface that already fills the panel has no vertical space to move. Use a 16:9 resolution for fixed-16:9 games when a separate controls area is desired.
 
 The compositor publishes actual bounds for touch mapping and ignores touches starting outside the picture. The mapping harness covers top, bottom and center across tall, 16:9 and wide surfaces, including inverse input mapping and legacy half-screen mode compatibility.
+
+## 720p games under a native-size client
+
+Steam sessions default to the panel's own size, which keeps Steam's interface sharp but would give
+every game a native-size game screen (run 7). Steam's Settings › Display › Maximum Game Resolution
+is the default size for every game left at Default in its Properties. With no value saved, it reads
+`Native`. The client saves a choice per account in `userdata/<account>/config/localconfig.vdf`:
+
+```
+"Gamescope"
+{
+	"GameResolutionGlobal"		"1280x720"
+}
+```
+
+Before the client starts, `droiddeck-steam-ui-scale` seeds this once for the signed-in account
+(`MostRecent` in `loginusers.vdf`): 720 lines in the session's shape, never narrower than 16:9
+(1280x720 on 1920x1080, 1600x720 on 2400x1080). A marker beside the file
+(`droiddeck-game-resolution-initialized`) keeps any later choice, in Settings or per game. It waits,
+without a marker, while the session is 720 lines or shorter, portrait, or the account has no
+`localconfig.vdf` yet.
+
+Duo check, 2026-12-16 (1920x1080 session): with the block written before start, the client read
+`gamescope_game_resolution_global` as `1280x720`. Sonic Mania, left at Default, ran on a 1280x720
+games Xwayland while the client's stayed at 1920x1080. Without the block it read `Native`.
 
 ## Upscaler input resolution with a native-size session
 

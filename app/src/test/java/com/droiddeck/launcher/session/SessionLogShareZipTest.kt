@@ -194,6 +194,47 @@ class SessionLogShareZipTest {
         }
     }
 
+    @Test fun unityPlayerLogsFromGamePrefixesComeAlong() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val session = File(LinuxRuntime.logDir(app), "2026-12-14-16-steam").apply { mkdirs() }
+        val out = File(app.getExternalFilesDir(null), "shared-logs/unity")
+        val compatdata = File(SessionPrefs.steamRoot(app, SessionPrefs.activeSteamClientArch(app)), "steamapps/compatdata")
+        val prefix = File(compatdata, "4252340")
+        val other = File(compatdata, "4252341")
+        try {
+            File(session, "session.log").writeText("booted\n")
+            val localLow = File(prefix, "pfx/drive_c/users/steamuser/AppData/LocalLow")
+            val product = File(localLow, "OGames/CPM 2").apply { mkdirs() }
+            File(product, "Player.log").writeText("Initialize engine version: 6000.0.0f1\n")
+            File(product, "Player-prev.log").writeText("Crash!!!\n")
+            File(product, "Analytics.log").writeText("not a player log\n")
+            File(localLow, "Unity/Caches").apply { mkdirs() }.resolve("cache.log").writeText("cache\n")
+            File(localLow, "OGames/Player.log").writeText("misplaced\n")
+            val stale = File(other, "pfx/drive_c/users/steamuser/AppData/LocalLow/Studio/Game").apply { mkdirs() }
+            File(stale, "Player.log").apply {
+                writeText("stale\n")
+                setLastModified(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(30))
+            }
+
+            val zip = EnhancedSessionLogShare.createLegacy(app, session, outputDirectory = out)!!
+            ZipFile(zip).use { archive ->
+                val logs = archive.entries().toList().filter { it.name.startsWith("unity/") }
+                assertEquals(logs.map { it.name }.toString(), 2, logs.size)
+                assertTrue(logs.all { it.name.startsWith("unity/4252340/library1/") })
+                assertTrue(logs.none { it.name.contains("OGames") || it.name.contains("CPM 2") })
+                assertEquals(setOf("Player.log", "Player-prev.log"), logs.map { it.name.substringAfterLast('/') }.toSet())
+                val texts = logs.map { archive.getInputStream(it).bufferedReader().readText() }
+                assertTrue(texts.any { it.contains("Initialize engine version") })
+                assertTrue(texts.any { it.contains("Crash!!!") })
+            }
+        } finally {
+            out.deleteRecursively()
+            session.deleteRecursively()
+            prefix.deleteRecursively()
+            other.deleteRecursively()
+        }
+    }
+
     @Test fun theSessionsGameLogComesAlongWhenManyAntiCheatLogsAreFound() {
         SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
         val session = File(LinuxRuntime.logDir(app), "2026-12-05-11-steam").apply { mkdirs() }
@@ -270,6 +311,35 @@ class SessionLogShareZipTest {
             }
         } finally {
             users.setExecutable(true, false)
+            out.deleteRecursively()
+            session.deleteRecursively()
+            prefix.deleteRecursively()
+        }
+    }
+
+    @Test fun aUnityProductFolderThatDeniesSearchIsRecordedAsADiscoveryFailure() {
+        assumeFilePermissionsEnforced()
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        val session = File(LinuxRuntime.logDir(app), "2026-12-14-17-steam").apply { mkdirs() }
+        val out = File(app.getExternalFilesDir(null), "shared-logs/unity-denied")
+        val compatdata = File(SessionPrefs.steamRoot(app, SessionPrefs.activeSteamClientArch(app)), "steamapps/compatdata")
+        val prefix = File(compatdata, "4252342")
+        val product = File(prefix, "pfx/drive_c/users/steamuser/AppData/LocalLow/Studio/Game").apply { mkdirs() }
+        try {
+            File(session, "session.log").writeText("booted\n")
+            File(product, "Player.log").writeText("hidden\n")
+            assertTrue(product.setExecutable(false, false))
+            val zip = EnhancedSessionLogShare.createLegacy(app, session, outputDirectory = out)!!
+            ZipFile(zip).use { archive ->
+                assertTrue(archive.entries().toList().none { it.name.startsWith("unity/") })
+                val manifest = JSONObject(archive.getInputStream(archive.getEntry("diagnostics-manifest.json")).bufferedReader().readText())
+                val entries = manifest.getJSONArray("entries")
+                val reasons = (0 until entries.length()).map { entries.getJSONObject(it) }
+                    .filter { it.optString("origin") == "discovery" }.map { it.optString("reason") }
+                assertTrue(reasons.toString(), "filesystem-error" in reasons)
+            }
+        } finally {
+            product.setExecutable(true, false)
             out.deleteRecursively()
             session.deleteRecursively()
             prefix.deleteRecursively()

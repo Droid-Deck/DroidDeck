@@ -35,7 +35,8 @@
 #define ZR_PRESENT (1ULL << 63)
 #define ZR_BATCH 512
 #define ZR_CHUNK (1UL << 20)
-#define ZR_SLOTS 32768UL
+#define ZR_SLOT_BITS 15
+#define ZR_SLOTS (1UL << ZR_SLOT_BITS)
 #define ZR_PROBES 16
 #define ZR_HEAT_MAX 3
 #define ZR_SKIP 32U
@@ -354,7 +355,8 @@ static unsigned long zr_count(int pagemap, unsigned long start, unsigned long en
 
 static struct zr_slot *zr_slot(unsigned long addr, int create) {
   unsigned long key = addr / zr_page + 1;
-  unsigned long home = key * 2654435761UL % ZR_SLOTS;
+  // MiB-aligned chunks share the low page bits. Use the high bits of the Fibonacci hash.
+  unsigned long home = (key * UINT64_C(11400714819323198485)) >> (64 - ZR_SLOT_BITS);
   for (unsigned long i = 0; i < ZR_PROBES; i++) {
     struct zr_slot *slot = &zr_slots[(home + i) % ZR_SLOTS];
     if (slot->key == key) return slot;

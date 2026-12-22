@@ -139,10 +139,18 @@ class NavTabsTest : NavTabsFixture() {
     }
 
     @Test fun tabsMissingFromASavedOrderSlotInAfterTheirDefaultNeighbour() {
-        assertEquals(listOf("updates", "stores", "recomps", "soundtracks", "components", "storage", "sync", "decky", "boot-movies", "npu", "companions", "android-apps", "agent", "steam", "desktop", "games", "frozen", "downloads", "setup"),
+        assertEquals(listOf("updates", "stores", "recomps", "soundtracks", "components", "storage", "sync", "decky", "boot-movies", "npu", "companions", "nexus", "android-apps", "agent", "steam", "desktop", "games", "frozen", "downloads", "setup"),
             NavTabs.arrange(listOf("updates", "steam")))
-        assertEquals(listOf("games", "frozen", "downloads", "steam", "setup", "stores", "recomps", "soundtracks", "desktop", "components", "storage", "sync", "decky", "boot-movies", "npu", "companions", "android-apps", "agent", "updates"),
+        assertEquals(listOf("games", "frozen", "downloads", "steam", "setup", "stores", "recomps", "soundtracks", "desktop", "components", "storage", "sync", "decky", "boot-movies", "npu", "companions", "nexus", "android-apps", "agent", "updates"),
             NavTabs.arrange(listOf("games", "steam", "setup", "stores", "desktop", "components", "android-apps", "updates", "bogus")))
+    }
+
+    @Test fun nexusIsListedOnlyWithAnOAuthClient() {
+        assertFalse(NEXUS_TAB in NavTabs.listed(state()))
+        assertFalse(NEXUS_TAB in NavTabs.listed(dualScreen()))
+        com.droiddeck.launcher.nexus.NexusOAuth.client = "test-client"
+        assertTrue(NEXUS_TAB in NavTabs.listed(state()))
+        assertTrue(NEXUS_TAB in NavTabs.listed(dualScreen()))
     }
 
     @Test fun companionsSitInMoreOnDualScreenDevicesOnly() {
@@ -185,7 +193,17 @@ class NavTabsTest : NavTabsFixture() {
 abstract class NavTabsFixture {
     protected val ctx: Context = ApplicationProvider.getApplicationContext()
 
-    @Before @After fun reset() {
+    @Before fun reset() {
+        com.droiddeck.launcher.nexus.NexusOAuth.client = ""
+        clear()
+    }
+
+    @After fun restore() {
+        clear()
+        com.droiddeck.launcher.nexus.NexusOAuth.client = com.droiddeck.launcher.BuildConfig.NEXUS_OAUTH_CLIENT
+    }
+
+    private fun clear() {
         ctx.getSharedPreferences("session", Context.MODE_PRIVATE).edit().clear().commit()
         NavTabs.load(ctx)
     }
