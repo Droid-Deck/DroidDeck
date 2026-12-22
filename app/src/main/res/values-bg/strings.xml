@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Мишка</string>
     <string name="mode_pen_touch">Докосване</string>
     <string name="mode_pen_button">Страничен бутон</string>
+    <string name="mode_pen_palm">Игнориране на дланта</string>
     <string name="mode_osc">Екранни контроли</string>
     <string name="mode_osc_note">Автоматично показва контролите, когато няма свързан контролер.</string>
     <string name="osc_steam_touch">Докосване в Steam (бета)</string>
@@ -312,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">Размяна на A/B и X/Y</string>
+    <string name="switch_pro_input_hint">За играч 1: изберете контролера, който изпраща A отдясно и X отгоре. Оставете изключено за подредбата на бутоните на Xbox.</string>
     <string name="mode_controller_x360">Контролер Xbox 360</string>
     <string name="mode_controller_note">Deck: бутон Quick Access и гироскоп. Steam Controller: същото, с усещане за захват на задните бутони. DualShock 4 и DualSense: гироскоп, а тракпадовете служат като тъчпад. Xbox 360: отворете Quick Access с Guide+A.</string>
     <string name="mode_back">Back</string>
@@ -546,6 +549,7 @@
     <string name="game_settings_default">По подразбиране</string>
     <string name="game_settings_default_detail">Връща всичко, променено за тази игра, към настройките на приложението.</string>
     <string name="game_sync_custom">Персонализирани променливи за синхронизация</string>
+    <string name="game_locale_title">Регион</string>
     <string name="comp_game_proton_live">Изборът на Proton за %1$s е запазен и вече е достъпен в Steam.</string>
     <string name="comp_game_proton_next">Изборът на Proton за %1$s е запазен. Рестартирайте Steam, преди да стартирате играта.</string>
     <string name="comp_game_proton_not_runnable">%1$s не може да използва избрания Proton на това устройство.</string>
@@ -831,6 +835,8 @@
     <string name="drawer_relative_mouse_off">Изключено</string>
     <string name="drawer_pc_keyboard">Клавиатура за компютър</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Текстови полета на работния плот</string>
+    <string name="drawer_desktop_keyboard_none">Нищо</string>
     <string name="drawer_second_screen">Втори екран</string>
     <string name="drawer_second_screen_shows">Показва</string>
     <string name="drawer_android_apps">Приложения за Android</string>
@@ -886,6 +892,10 @@
     <string name="setup_gpu_untested">Непроверен GPU</string>
     <string name="setup_gpu_unsupported">GPU не се поддържа</string>
     <string name="setup_gpu_bridged">GPU през Mali мост</string>
+    <string name="setup_gpu_venus">Графичен процесор чрез Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s чрез Vulkan виртуализацията Venus</string>
+    <string name="setup_gpu_open_driver">Графичен процесор чрез отворен драйвер</string>
+    <string name="setup_gpu_open_driver_detail">%s чрез избрания отворен графичен драйвер</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">Няма съвместим графичен бекенд за %1$s. Steam може да показва черен екран.</string>
@@ -978,6 +988,9 @@
     <string name="setup_home_game_space_first">В „Добавяне на игри“ задайте DroidDeck на „Включване“</string>
     <string name="setup_orientation">Ориентация</string>
     <string name="setup_launcher_orientation">Ориентация на стартера</string>
+    <string name="setup_android_app_display">Екран за приложения за Android</string>
+    <string name="setup_android_app_display_hint">Използва основния екран, ако няма наличен втори екран.</string>
+    <string name="setup_android_app_display_ask">Питай</string>
     <string name="setup_launcher_orientation_auto">Следва завъртането на устройството</string>
     <string name="setup_orientation_portrait">Вертикална</string>
     <string name="setup_session_orientation">Ориентация на сесията</string>
@@ -2174,6 +2187,8 @@
     <string name="bottom_bar_show">Показване на лентата</string>
     <string name="bottom_brightness">Яркост на долния екран</string>
     <string name="bottom_screen_off">Изключи долния екран</string>
+    <string name="phone_screen_off">Изключване на този екран</string>
+    <string name="phone_screen_keep_on">Този екран да остане включен</string>
     <string name="bottom_page_guides">Ръководства</string>
     <string name="bottom_guides_no_game">Пуснете игра, за да видите тук нейните ръководства в Steam.</string>
     <string name="bottom_guides_continue">Продължи четенето</string>
@@ -2722,6 +2737,11 @@
     <string name="display_filter_live">Прилага се веднага. Общ за Steam и Desktop.</string>
     <string name="display_filter_note">FSR, GSR и NIS се прилагат при уголемяване на изображението на сесията. „Само изостряне“ работи и без уголемяване.</string>
     <string name="display_sharpness">Острота на филтъра</string>
+    <string name="display_desktop_compositor">Композитор на работния плот</string>
+    <string name="display_software_rendering">Принудително софтуерно рендиране</string>
+    <string name="display_software_rendering_hint">Включването може да отстрани черен екран или грешки при рендирането в режим на работен плот на някои устройства, но може да намали производителността.</string>
+    <string name="display_software_rendering_locked">Конфликт в настройката; не може да се промени</string>
+    <string name="display_software_rendering_failed">Софтуерното рендиране не можа да бъде променено</string>
     <string name="display_look_filter">%1$s Задава мащабиране на %2$s.</string>
     <string name="display_match_screen">Напасване на екрана (%1$d×%2$d)</string>
     <string name="display_follow_screen">Следване на екрана (преоразмерява при сгъване или разгъване)</string>
@@ -4056,6 +4076,8 @@
     <string name="session_end_steam_try_x64">Можете да опитате Настройки на Steam → Клиент на Steam → x86-64 (експериментално). Изисква допълнително изтегляне и може да работи по-бавно.</string>
     <string name="session_end_fex_kernel">Програмите за x86 и клиентът на Steam за x86-64 работят чрез FEX, който не може да се стартира, защото ядрото на Linux на това устройство (%1$s) не предоставя регистрите за идентификация на процесора (липсва cpuid).</string>
     <string name="session_end_vulkan_device">Графичният драйвер на Linux не намери използваемо устройство Vulkan. Проверете дали избраният GPU драйвер за Linux поддържа този GPU.</string>
+    <string name="session_end_gpu_device_lost">Графичният драйвер спря да отговаря (VK_ERROR_DEVICE_LOST). Опитайте да изключите представянето без копиране или да ограничите кадровата честота.</string>
+    <string name="session_end_gpu_device_lost_venus">Графичният драйвер спря да отговаря (VK_ERROR_DEVICE_LOST). Опитайте да включите Mali (Venus) в настройката, да изключите представянето без копиране или да ограничите кадровата честота.</string>
     <string name="session_end_gpu_unsupported">Тази сесия не може да започне, защото този GPU няма съвместим Vulkan драйвер за Linux в текущата настройка. Драйверите Adreno Turnip не могат да добавят поддръжка за GPU на MediaTek/Mali.</string>
     <string name="session_end_inet_blocked">Android блокира достъпа на DroidDeck до мрежата, което спира и вътрешните локални връзки на Steam. Разрешете достъпа до мрежа или мобилни данни за DroidDeck в Информация за приложението и опитайте отново.</string>
     <string name="setup_group_memory">Памет</string>
@@ -4705,14 +4727,9 @@
     <string name="drawer_open_steam_qam">Отвори</string>
     <string name="report_problem">Докладване на проблем</string>
     <string name="report_problem_hint">Споделя дневниците на тази сесия за доклад за грешка</string>
-    <string name="drawer_hint_steam">Назад отваря това меню · Двукратно Назад отваря менюто на Steam</string>
-    <string name="drawer_hint">Назад отваря това меню</string>
-    <string name="drawer_hint_button">%1$s отваря това меню</string>
-    <string name="drawer_hint_steam_inverted">Двукратно Назад отваря това меню · Еднократно Назад отваря менюто на Steam</string>
     <string name="drawer_corner_tap">Докосването в ъгъла отваря това меню</string>
     <string name="drawer_docked_menu_controller">Физическите контроли могат да ползват долния екран</string>
     <string name="drawer_corner_tap_hint">Двойно докосване в горния десен ъгъл, за устройства без бутон Назад</string>
-    <string name="drawer_handle">Отваряне на менюто на сесията</string>
     <string name="play_needs_you">Настройките се нуждаят от вас</string>
     <string name="library_accounts">Профили в магазините</string>
     <string name="library_account_sign_in">Вход</string>

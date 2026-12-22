@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Maus</string>
     <string name="mode_pen_touch">Touch</string>
     <string name="mode_pen_button">Seitentaste</string>
+    <string name="mode_pen_palm">Handballenerkennung</string>
     <string name="mode_osc">Bildschirmsteuerung</string>
     <string name="mode_osc_note">Auto zeigt die Steuerung an, wenn kein Controller verbunden ist.</string>
     <string name="osc_steam_touch">Steam-Touch (Beta)</string>
@@ -312,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">A/B und X/Y tauschen</string>
+    <string name="switch_pro_input_hint">Für Spieler 1: Wähle den Controller, der rechts A und oben X sendet. Für die Xbox-Tastenbelegung ausgeschaltet lassen.</string>
     <string name="mode_controller_x360">Xbox-360-Controller</string>
     <string name="mode_controller_note">Deck: Schnellzugriffstaste und Gyro. Steam Controller: dasselbe, mit Griffsensor an den Rücktasten. DualShock 4 und DualSense: Gyro, die Trackpads dienen als deren Touchpad. Xbox 360: Schnellzugriff mit Guide+A öffnen.</string>
     <string name="mode_back">Zurück</string>
@@ -546,6 +549,7 @@
     <string name="game_settings_default">Standard</string>
     <string name="game_settings_default_detail">Setzt alles, was für dieses Spiel geändert wurde, auf die Einstellungen der App zurück.</string>
     <string name="game_sync_custom">Eigene Sync-Variablen</string>
+    <string name="game_locale_title">Region</string>
     <string name="comp_game_proton_live">Die Proton-Auswahl für %1$s ist gespeichert und jetzt in Steam verfügbar.</string>
     <string name="comp_game_proton_next">Die Proton-Auswahl für %1$s ist gespeichert. Starte Steam neu, bevor du das Spiel startest.</string>
     <string name="comp_game_proton_not_runnable">%1$s kann das gewählte Proton auf diesem Gerät nicht verwenden.</string>
@@ -831,6 +835,8 @@
     <string name="drawer_relative_mouse_off">Aus</string>
     <string name="drawer_pc_keyboard">PC-Tastatur</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Textfelder auf dem Desktop</string>
+    <string name="drawer_desktop_keyboard_none">Nichts</string>
     <string name="drawer_second_screen">Zweiter Bildschirm</string>
     <string name="drawer_second_screen_shows">Zeigt</string>
     <string name="drawer_android_apps">Android-Apps</string>
@@ -886,6 +892,10 @@
     <string name="setup_gpu_untested">Ungetestete GPU</string>
     <string name="setup_gpu_unsupported">GPU nicht unterstützt</string>
     <string name="setup_gpu_bridged">GPU über die Mali-Bridge</string>
+    <string name="setup_gpu_venus">GPU über Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s über die Vulkan-Virtualisierung Venus</string>
+    <string name="setup_gpu_open_driver">GPU über offenen Treiber</string>
+    <string name="setup_gpu_open_driver_detail">%s über den ausgewählten offenen GPU-Treiber</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">Für %1$s ist kein kompatibles Grafik-Backend verfügbar. Steam zeigt möglicherweise einen schwarzen Bildschirm.</string>
@@ -970,6 +980,9 @@
     <string name="setup_home_game_space_first">Stelle DroidDeck unter „Spiele hinzufügen“ auf „Einschließen“</string>
     <string name="setup_orientation">Ausrichtung</string>
     <string name="setup_launcher_orientation">Launcher-Ausrichtung</string>
+    <string name="setup_android_app_display">Bildschirm für Android-Apps</string>
+    <string name="setup_android_app_display_hint">Verwendet den Hauptbildschirm, wenn kein Zweitbildschirm verfügbar ist.</string>
+    <string name="setup_android_app_display_ask">Nachfragen</string>
     <string name="setup_launcher_orientation_auto">Gerätedrehung folgen</string>
     <string name="setup_orientation_portrait">Hochformat</string>
     <string name="setup_session_orientation">Sitzungsausrichtung</string>
@@ -2166,6 +2179,8 @@
     <string name="bottom_bar_show">Leiste einblenden</string>
     <string name="bottom_brightness">Helligkeit des unteren Bildschirms</string>
     <string name="bottom_screen_off">Unteren Bildschirm ausschalten</string>
+    <string name="phone_screen_off">Diesen Bildschirm ausschalten</string>
+    <string name="phone_screen_keep_on">Diesen Bildschirm eingeschaltet lassen</string>
     <string name="bottom_page_guides">Anleitungen</string>
     <string name="bottom_guides_no_game">Starte ein Spiel, um hier seine Steam-Anleitungen zu sehen.</string>
     <string name="bottom_guides_continue">Weiterlesen</string>
@@ -2714,6 +2729,11 @@
     <string name="display_filter_live">Wirkt sofort. Gemeinsam für Steam und Desktop.</string>
     <string name="display_filter_note">FSR, GSR und NIS wirken beim Vergrößern des Sitzungsbilds. „Nur schärfen“ funktioniert auch ohne Vergrößerung.</string>
     <string name="display_sharpness">Filterschärfe</string>
+    <string name="display_desktop_compositor">Desktop-Compositor</string>
+    <string name="display_software_rendering">Software-Rendering erzwingen</string>
+    <string name="display_software_rendering_hint">Wenn diese Option aktiviert ist, können auf manchen Geräten ein schwarzer Bildschirm oder Darstellungsfehler im Desktop-Modus behoben werden, die Leistung kann jedoch sinken.</string>
+    <string name="display_software_rendering_locked">Einstellungskonflikt; kann nicht geändert werden</string>
+    <string name="display_software_rendering_failed">Software-Rendering konnte nicht geändert werden</string>
     <string name="display_look_filter">%1$s Stellt die Skalierung auf %2$s.</string>
     <string name="display_match_screen">An Bildschirm anpassen (%1$d×%2$d)</string>
     <string name="display_follow_screen">Bildschirm folgen (passt sich beim Auf- und Zuklappen an)</string>
@@ -4056,6 +4076,8 @@
     <string name="session_end_steam_try_x64">Du kannst Steam-Einstellungen → Steam-Client → x86-64 (experimentell) ausprobieren. Das erfordert einen zusätzlichen Download und kann langsamer laufen.</string>
     <string name="session_end_fex_kernel">x86-Programme und der x86-64-Steam-Client laufen über FEX, das nicht gestartet werden kann, weil der Linux-Kernel dieses Geräts (%1$s) keine CPU-ID-Register bereitstellt (cpuid fehlt).</string>
     <string name="session_end_vulkan_device">Der Linux-Grafiktreiber hat kein nutzbares Vulkan-Gerät gefunden. Prüfe, ob der ausgewählte Linux-GPU-Treiber diese GPU unterstützt.</string>
+    <string name="session_end_gpu_device_lost">Der Grafiktreiber reagiert nicht mehr (VK_ERROR_DEVICE_LOST). Schalte die kopierfreie Darstellung aus oder begrenze die Bildrate.</string>
+    <string name="session_end_gpu_device_lost_venus">Der Grafiktreiber reagiert nicht mehr (VK_ERROR_DEVICE_LOST). Aktiviere Mali (Venus) in der Einrichtung, schalte die kopierfreie Darstellung aus oder begrenze die Bildrate.</string>
     <string name="session_end_gpu_unsupported">Diese Sitzung kann nicht starten, weil es für diese GPU in der aktuellen Konfiguration keinen kompatiblen Linux-Vulkan-Treiber gibt. Adreno-Turnip-Treiber können keine Unterstützung für MediaTek/Mali-GPUs aktivieren.</string>
     <string name="session_end_inet_blocked">Android blockiert den Netzwerkzugriff von DroidDeck, wodurch auch interne lokale Verbindungen von Steam verhindert werden. Erlaube DroidDeck in App-Info den Netzwerk- oder Mobilfunkzugriff und versuche es erneut.</string>
     <string name="setup_group_memory">Arbeitsspeicher</string>
@@ -4705,14 +4727,9 @@
     <string name="drawer_open_steam_qam">Öffnen</string>
     <string name="report_problem">Problem melden</string>
     <string name="report_problem_hint">Teilt die Logs dieser Sitzung für einen Fehlerbericht</string>
-    <string name="drawer_hint_steam">Zurück öffnet dieses Menü · Zurück zweimal öffnet Steams Menü</string>
-    <string name="drawer_hint">Zurück öffnet dieses Menü</string>
-    <string name="drawer_hint_button">%1$s öffnet dieses Menü</string>
-    <string name="drawer_hint_steam_inverted">Zurück zweimal öffnet dieses Menü · Zurück einmal öffnet Steams Menü</string>
     <string name="drawer_corner_tap">Tippen auf die Ecke öffnet dieses Menü</string>
     <string name="drawer_docked_menu_controller">Physische Steuerungen können den unteren Bildschirm nutzen</string>
     <string name="drawer_corner_tap_hint">Doppeltipp auf die obere rechte Ecke, für Geräte ohne Zurück-Taste</string>
-    <string name="drawer_handle">Sitzungsmenü öffnen</string>
     <string name="play_needs_you">Einstellungen brauchen dich</string>
     <string name="library_accounts">Store-Konten</string>
     <string name="library_account_sign_in">Anmelden</string>

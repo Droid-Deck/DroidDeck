@@ -12,6 +12,10 @@ PE = runpy.run_path(str(Path(__file__).resolve().parent / "droiddeck-wine-pe"))
 PE_MACHINES = PE["PE_MACHINES"]
 pe_machine = PE["pe_machine"]
 machine_compatible = PE["machine_compatible"]
+program_clr_version = PE["program_clr_version"]
+pe_file_version = PE["pe_file_version"]
+spelled = PE["spelled"]
+existing = PE["existing"]
 
 STORE = Path("/opt/droiddeck/wincomponents")
 SELECTION = Path.home() / ".config/droiddeck/wincomponents.json"
@@ -19,11 +23,11 @@ PENDING = Path.home() / ".config/droiddeck/wincomponents-pending.json"
 PENDING_WAIT = 10.0
 STATE = ".droiddeck-wincomponents.json"
 BACKUP = ".droiddeck-wincomponents-backup"
-BUILTIN_MARKS = (b"Wine builtin DLL", b"Wine placeholder DLL")
 ARCH_DIRS = ("system32", "syswow64")
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 HIVES = {"HKLM": "system.reg", "HKCU": "user.reg"}
 PROTON_MONO = ("files/share/wine/mono", "dist/share/wine/mono")
+CLR4_FOLDER = re.compile(r"drive_c/windows/microsoft\.net/framework(64)?/v4\.")
 VALUE_TYPES = {"key", "sz", "expand_sz", "multi_sz", "dword", "binary", "append", "prepend"}
 
 
@@ -135,37 +139,6 @@ def expand(store, ids, saved=None):
     return out
 
 
-def spelled(path):
-    parts = path.parts
-    current = Path(parts[0])
-    for part in parts[1:]:
-        candidate = current / part
-        if not candidate.exists():
-            try:
-                with os.scandir(current) as entries:
-                    for entry in entries:
-                        if entry.name.lower() == part.lower() and entry.is_dir():
-                            candidate = current / entry.name
-                            break
-            except OSError:
-                pass
-        current = candidate
-    return current
-
-
-def existing(path):
-    folder = spelled(path.parent)
-    path = folder / path.name
-    try:
-        with os.scandir(folder) as entries:
-            for entry in entries:
-                if entry.name.lower() == path.name.lower():
-                    return folder / entry.name
-    except OSError:
-        pass
-    return None
-
-
 def same(src, dst):
     try:
         if dst.is_symlink():
@@ -177,14 +150,7 @@ def same(src, dst):
 
 
 def builtin(path):
-    if path.is_symlink():
-        return True
-    try:
-        with open(path, "rb") as source:
-            head = source.read(512)
-    except OSError:
-        return False
-    return any(mark in head for mark in BUILTIN_MARKS)
+    return path.is_symlink() or PE["wine_builtin_image"](path)
 
 
 def place(src, target, backup=None):
@@ -567,7 +533,7 @@ def wait_for_pending(app_id, pending=PENDING, store=STORE, timeout=PENDING_WAIT,
 
 
 def apply(compat_path, app_id, selection=SELECTION, store=STORE, pending=PENDING, wait=wait_for_pending,
-          proton=None, env=None):
+          proton=None, env=None, program=None):
     compat = Path(compat_path)
     pfx = compat / "pfx"
     waited = wait(app_id, pending, store) if wait else None
@@ -660,10 +626,6 @@ def apply(compat_path, app_id, selection=SELECTION, store=STORE, pending=PENDING
             (compat / "config_info").unlink()
         except FileNotFoundError:
             pass
-    def override_name(entry):
-        name = entry.partition("=")[0].strip().lower()
-        return name[:-4] if name.endswith(".dll") else name
-
     dropped = skipped - placed_stems
     overrides = [entry for entry in overrides if override_name(entry) not in dropped]
     for cid in kept_overrides:
@@ -678,6 +640,12 @@ def apply(compat_path, app_id, selection=SELECTION, store=STORE, pending=PENDING
         written, registry_notes = apply_registry(pfx, values, new_state, held)
         notes += registry_notes
     save_state(compat, new_state)
+    if any(override_name(name) == "mscoree" for entry in (env or {}).get("WINEDLLOVERRIDES", "").split(";")
+           for name in entry.partition("=")[0].split(",")):
+        overrides = [entry for entry in overrides if override_name(entry) != "mscoree"]
+    elif old_runtime_loader(pfx, overrides) and needs_clr4(program, keep):
+        overrides = [entry for entry in overrides if override_name(entry) != "mscoree"] + ["mscoree=b"]
+        notes.append("this program needs .NET 4 and the prefix has an older .NET loader; using mscoree=b")
     overrides, fallback = reachable_overrides(pfx, overrides)
     notes += fallback
     if copied or removed or restored or written:
@@ -685,6 +653,37 @@ def apply(compat_path, app_id, selection=SELECTION, store=STORE, pending=PENDING
         note += ", %d put back as they were" % restored if restored else ""
         notes.append(note + (", %d registry value(s) written" % written if written else ""))
     return overrides, notes
+
+
+def override_name(entry):
+    name = entry.partition("=")[0].strip().lower()
+    return name[:-4] if name.endswith(".dll") else name
+
+
+def old_runtime_loader(pfx, overrides):
+    if not any(override_name(entry) == "mscoree" for entry in overrides):
+        return False
+    loader = existing(pfx / "drive_c/windows/syswow64/mscoree.dll")
+    if loader is None or builtin(loader):
+        return False
+    version = pe_file_version(loader)
+    return version is not None and version < 4
+
+
+def needs_clr4(program, files):
+    version = program_clr_version(program) if program else None
+    if version is not None:
+        return version >= 4
+    if any(CLR4_FOLDER.match(rel.lower()) for rel in files):
+        return True
+    if not program or not os.path.isabs(program):
+        return False
+    try:
+        with os.scandir(os.path.dirname(program)) as entries:
+            beside = [entry.path for entry in entries if entry.name.lower().endswith(".exe") and entry.is_file()]
+    except OSError:
+        return False
+    return any((program_clr_version(path) or 0) >= 4 for path in beside)
 
 
 def native_dll(pfx, name):

@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Hiiri</string>
     <string name="mode_pen_touch">Kosketus</string>
     <string name="mode_pen_button">Sivupainike</string>
+    <string name="mode_pen_palm">Kämmenen hylkäys</string>
     <string name="mode_osc">Näytön ohjaimet</string>
     <string name="mode_osc_note">Automaattinen näyttää ohjaimet, kun yhtään ohjainta ei ole kytketty.</string>
     <string name="osc_steam_touch">Steam-kosketus (beta)</string>
@@ -312,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">Vaihda A/B ja X/Y</string>
+    <string name="switch_pro_input_hint">Pelaajalle 1: valitse ohjain, joka lähettää A:n oikealta ja X:n ylhäältä. Jätä pois päältä, jos haluat Xbox-painikejärjestyksen.</string>
     <string name="mode_controller_x360">Xbox 360 -ohjain</string>
     <string name="mode_controller_note">Deck: pikavalikkopainike ja gyroskooppi. Steam Controller: samat, ja takapainikkeissa puristustunnistus. DualShock 4 ja DualSense: gyroskooppi, ja kosketuslevyt toimivat kosketuslevynä. Xbox 360: avaa pikavalikko Guide+A:lla.</string>
     <string name="mode_back">Back</string>
@@ -546,6 +549,7 @@
     <string name="game_settings_default">Oletus</string>
     <string name="game_settings_default_detail">Palauttaa kaiken tälle pelille muutetun sovelluksen asetuksiin.</string>
     <string name="game_sync_custom">Mukautetut synkronointimuuttujat</string>
+    <string name="game_locale_title">Alue</string>
     <string name="comp_game_proton_live">%1$s:n Proton-valinta on tallennettu ja käytettävissä Steamissa nyt.</string>
     <string name="comp_game_proton_next">%1$s:n Proton-valinta on tallennettu. Käynnistä Steam uudelleen ennen pelin käynnistämistä.</string>
     <string name="comp_game_proton_not_runnable">%1$s ei voi käyttää valittua Protonia tällä laitteella.</string>
@@ -831,6 +835,8 @@
     <string name="drawer_relative_mouse_off">Pois</string>
     <string name="drawer_pc_keyboard">PC-näppäimistö</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Työpöydän tekstikentät</string>
+    <string name="drawer_desktop_keyboard_none">Ei mitään</string>
     <string name="drawer_second_screen">Toinen näyttö</string>
     <string name="drawer_second_screen_shows">Näyttää</string>
     <string name="drawer_android_apps">Android-sovellukset</string>
@@ -886,6 +892,10 @@
     <string name="setup_gpu_untested">Testaamaton GPU</string>
     <string name="setup_gpu_unsupported">GPU ei ole tuettu</string>
     <string name="setup_gpu_bridged">GPU Mali-sillan kautta</string>
+    <string name="setup_gpu_venus">GPU Malin kautta (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s Venus-Vulkan-virtualisoinnin kautta</string>
+    <string name="setup_gpu_open_driver">GPU avoimen ajurin kautta</string>
+    <string name="setup_gpu_open_driver_detail">%s valitun avoimen GPU-ajurin kautta</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">GPU:lle %1$s ei ole saatavilla yhteensopivaa grafiikkataustajärjestelmää. Steam saattaa näyttää mustan ruudun.</string>
@@ -978,6 +988,9 @@
     <string name="setup_home_game_space_first">Aseta Lisää pelejä -kohdassa DroidDeck tilaan Sisällytä</string>
     <string name="setup_orientation">Suunta</string>
     <string name="setup_launcher_orientation">Käynnistimen suunta</string>
+    <string name="setup_android_app_display">Android-sovellusten näyttö</string>
+    <string name="setup_android_app_display_hint">Käyttää ensisijaista näyttöä, jos toista näyttöä ei ole saatavilla.</string>
+    <string name="setup_android_app_display_ask">Kysy</string>
     <string name="setup_launcher_orientation_auto">Seuraa laitteen kiertoa</string>
     <string name="setup_orientation_portrait">Pystysuunta</string>
     <string name="setup_session_orientation">Istunnon suunta</string>
@@ -2174,6 +2187,8 @@
     <string name="bottom_bar_show">Näytä palkki</string>
     <string name="bottom_brightness">Alanäytön kirkkaus</string>
     <string name="bottom_screen_off">Sammuta alanäyttö</string>
+    <string name="phone_screen_off">Sammuta tämä näyttö</string>
+    <string name="phone_screen_keep_on">Pidä tämä näyttö päällä</string>
     <string name="bottom_page_guides">Oppaat</string>
     <string name="bottom_guides_no_game">Käynnistä peli nähdäksesi sen Steam-oppaat täällä.</string>
     <string name="bottom_guides_continue">Jatka lukemista</string>
@@ -2722,6 +2737,11 @@
     <string name="display_filter_live">Vaikuttaa välittömästi. Yhteinen Steamille ja Työpöydälle.</string>
     <string name="display_filter_note">FSR, GSR ja NIS vaikuttavat, kun istunnon kuvaa suurennetaan. Vain terävöinti toimii myös suurentamatta.</string>
     <string name="display_sharpness">Suodattimen terävyys</string>
+    <string name="display_desktop_compositor">Työpöytäkomposiittori</string>
+    <string name="display_software_rendering">Pakota ohjelmistopohjainen renderöinti</string>
+    <string name="display_software_rendering_hint">Tämän käyttöönotto voi korjata mustan näytön tai renderöintivirheet työpöytätilassa joillakin laitteilla, mutta se voi heikentää suorituskykyä.</string>
+    <string name="display_software_rendering_locked">Asetusristiriita; ei voi muuttaa</string>
+    <string name="display_software_rendering_failed">Ohjelmistopohjaista renderöintiä ei voitu muuttaa</string>
     <string name="display_look_filter">%1$s Asettaa skaalauksen tilaan %2$s.</string>
     <string name="display_match_screen">Sovita näyttöön (%1$d×%2$d)</string>
     <string name="display_follow_screen">Seuraa näyttöä (koko muuttuu taitettuna tai avattuna)</string>
@@ -4056,6 +4076,8 @@
     <string name="session_end_steam_try_x64">Voit kokeilla Steam-asetukset → Steam-asiakasohjelma → x86-64 (kokeellinen). Se vaatii lisälatauksen ja voi toimia hitaammin.</string>
     <string name="session_end_fex_kernel">x86-ohjelmat ja x86-64-Steam-asiakasohjelma toimivat FEXin kautta, mutta FEX ei toimi tämän laitteen Linux-ytimellä (%1$s), koska ydin ei tarjoa CPU:n tunnisterekistereitä (cpuid).</string>
     <string name="session_end_vulkan_device">Linux-grafiikka-ajuri ei löytänyt käyttökelpoista Vulkan-laitetta. Tarkista, että valittu Linux-GPU-ajuri tukee tätä GPU:ta.</string>
+    <string name="session_end_gpu_device_lost">Näytönohjaimen ajuri lakkasi vastaamasta (VK_ERROR_DEVICE_LOST). Kokeile poistaa kopioimaton esitys käytöstä tai rajoittaa kuvataajuutta.</string>
+    <string name="session_end_gpu_device_lost_venus">Näytönohjaimen ajuri lakkasi vastaamasta (VK_ERROR_DEVICE_LOST). Kokeile ottaa Mali (Venus) käyttöön asetuksissa, poistaa kopioimaton esitys käytöstä tai rajoittaa kuvataajuutta.</string>
     <string name="session_end_gpu_unsupported">Tätä istuntoa ei voi käynnistää, koska tälle GPU:lle ei ole yhteensopivaa Linux Vulkan -ajuria nykyisissä asetuksissa. Adreno Turnip -ajurit eivät voi tuoda tukea MediaTek/Mali-GPU:ille.</string>
     <string name="session_end_inet_blocked">Android estää DroidDeckin verkkoyhteyden, mikä estää myös Steamin sisäiset paikalliset yhteydet. Salli DroidDeckille verkko- tai mobiilidatayhteys kohdassa Sovelluksen tiedot ja yritä uudelleen.</string>
     <string name="setup_group_memory">Muisti</string>
@@ -4705,14 +4727,9 @@
     <string name="drawer_open_steam_qam">Avaa</string>
     <string name="report_problem">Raportoi ongelma</string>
     <string name="report_problem_hint">Jakaa tämän istunnon lokit virheraporttia varten</string>
-    <string name="drawer_hint_steam">Takaisin avaa tämän valikon · kaksi painallusta avaa Steam-valikon</string>
-    <string name="drawer_hint">Takaisin avaa tämän valikon</string>
-    <string name="drawer_hint_button">%1$s avaa tämän valikon</string>
-    <string name="drawer_hint_steam_inverted">Kaksi painallusta avaa tämän valikon · yksi painallus avaa Steam-valikon</string>
     <string name="drawer_corner_tap">Kulman napautus avaa tämän valikon</string>
     <string name="drawer_docked_menu_controller">Fyysiset ohjaimet voivat käyttää alaruutua</string>
     <string name="drawer_corner_tap_hint">Kaksoisnapauta oikeaa yläkulmaa. Laitteille, joissa ei ole Takaisin-painiketta</string>
-    <string name="drawer_handle">Avaa istunnon valikko</string>
     <string name="play_needs_you">Asetukset odottavat sinua</string>
     <string name="library_accounts">Kauppojen tilit</string>
     <string name="library_account_sign_in">Kirjaudu sisään</string>

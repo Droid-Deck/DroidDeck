@@ -200,7 +200,10 @@ internal fun SetupPanel(
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     val gpu = remember { com.droiddeck.launcher.gpu.GpuInfo.detect() }
-    val gpuOk = gpu.support == com.droiddeck.launcher.gpu.GpuInfo.Support.TESTED || s.vkBridge
+    val venusOk = com.droiddeck.launcher.session.VenusComponent.wanted(ctx)
+    val openDriverOk = DeviceSupport.openDriverActive(ctx)
+    val gpuOk = gpu.support == com.droiddeck.launcher.gpu.GpuInfo.Support.TESTED || s.vkBridge ||
+        venusOk || openDriverOk
     val gpuName = remember { DeviceSupport.gpuName(ctx) }
     val limitBlocks = PhantomProcessLimit.blocksSteam(s.phantomProcessStatus)
     val signedIn = s.offlineAccount != null
@@ -297,6 +300,8 @@ internal fun SetupPanel(
                                     gpu.support == com.droiddeck.launcher.gpu.GpuInfo.Support.TESTED -> stringResource(R.string.setup_gpu_supported)
                                     gpu.support == com.droiddeck.launcher.gpu.GpuInfo.Support.UNTESTED -> stringResource(R.string.setup_gpu_untested)
                                     s.vkBridge -> stringResource(R.string.setup_gpu_bridged)
+                                    venusOk -> stringResource(R.string.setup_gpu_venus)
+                                    openDriverOk -> stringResource(R.string.setup_gpu_open_driver)
                                     else -> stringResource(R.string.setup_gpu_unsupported)
                                 },
                                 when (gpu.support) {
@@ -310,6 +315,8 @@ internal fun SetupPanel(
                                     else if (s.vkBridge && !com.droiddeck.launcher.core.DeviceSupport.bridgeUsable()) stringResource(R.string.setup_gpu_bridge_unusable, gpuName)
                                     else if (s.vkBridge && s.bridgeFellBack) stringResource(if (s.bridgeFellBackMemory) R.string.setup_gpu_bridge_no_memory_sharing else R.string.setup_gpu_bridge_fell_back, gpuName)
                                     else if (s.vkBridge) stringResource(R.string.setup_gpu_bridge_detail, gpuName)
+                                    else if (venusOk) stringResource(R.string.setup_gpu_venus_detail, gpuName)
+                                    else if (openDriverOk) stringResource(R.string.setup_gpu_open_driver_detail, gpuName)
                                     else stringResource(R.string.setup_gpu_unsupported_detail, gpuName)
                                 },
                                 divider = divider || bridgeModeRow,
@@ -462,7 +469,7 @@ internal fun SetupPanel(
                                     .takeIf { !limitBlocks && s.phantomProcessStatus != PhantomProcessStatus.UNCOUNTED },
                                 s.offlineAccount?.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.setup_ready_signed_in, it) },
                             ).joinToString(" · "),
-                            open = showChecks, onDetails = { showChecks = !showChecks },
+                            open = showChecks, onDetails = { showChecks = !showChecks }, main = true,
                         ) {
                             val shownChecks = all.filterIndexed { i, _ -> checks[i] }
                             shownChecks.forEachIndexed { i, check -> check(i < shownChecks.lastIndex) }
@@ -647,6 +654,7 @@ internal fun SetupPanel(
                                         dualModes, s.dualScreenMode, onPick = a.onDualScreenMode,
                                     )
                                 }
+                                AndroidAppDisplayRow(host)
                                 ActionRow(
                                     stringResource(R.string.setup_session_display), stringResource(R.string.setup_session_display_hint),
                                     stringResource(if (sessionDisplay) R.string.common_close else R.string.setup_expand_open),
@@ -915,7 +923,7 @@ internal fun MemoryGroup(s: FrontEndState, a: FrontEndActions, host: MenuHost, o
 
 @Composable
 internal fun ReadinessCard(
-    passing: Int, total: Int, line: String, open: Boolean, onDetails: () -> Unit, title: String? = null, ready: Boolean = passing == total,
+    passing: Int, total: Int, line: String, open: Boolean, onDetails: () -> Unit, title: String? = null, ready: Boolean = passing == total, main: Boolean = false,
     checks: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -940,7 +948,7 @@ internal fun ReadinessCard(
                 )
                 if (line.isNotEmpty()) Text(line, fontSize = 13.sp, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            if (passing > 0) SecondaryButton(stringResource(if (open) R.string.common_hide else R.string.setup_details), compact = true, onClick = onDetails)
+            if (passing > 0) SecondaryButton(stringResource(if (open) R.string.common_hide else R.string.setup_details), compact = true, main = main, onClick = onDetails)
         }
         AnimatedVisibility(open, enter = expandVertically(Motion.sp(1f)) + fadeIn(Motion.sp(1f)), exit = shrinkVertically(Motion.sp(1f)) + fadeOut(Motion.sp(1f))) {
             Column(Modifier.fillMaxWidth()) {
@@ -997,10 +1005,12 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     var wincompOpen by remember(wincompKey) { mutableStateOf<Boolean?>(null) }
+    val localeKey = game?.profileKey?.takeIf { it.isNotBlank() && com.droiddeck.launcher.core.GameEnvironment.validScope(it) }
+    val localeState = game?.let { rememberGameLocaleSettings(it) }
     val wincompPicks = remember(wincompKey, wincompOpen) { wincompKey?.let { com.droiddeck.launcher.session.WinComponents.picks(context, it) }.orEmpty() }
     val steamScope = game?.let { com.droiddeck.launcher.session.NoSteamLaunch.scope(it) }
-    val steamCard: (@Composable (Modifier) -> Unit)? = if (game != null && steamScope != null) { m ->
-        Box(m) { GameSettingsCard(host, game, steamScope) }
+    val steamCard: (@Composable (Modifier) -> Unit)? = if (game != null && localeState != null && steamScope != null) { m ->
+        Box(m) { GameSettingsCard(host, game, localeState) }
     } else null
     val frameGenMenuContent: @Composable () -> Unit = {
         FrameGenMenu(
@@ -1099,6 +1109,24 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
                 "card:wincomp", m,
             ) { wincompOpen = inputMode.inputMode == androidx.compose.ui.input.InputMode.Keyboard }
         }
+        if (localeKey != null && localeState != null) add { m ->
+            val localeScope = localeState.scope
+            Box(m) {
+                SettingCard(
+                    stringResource(R.string.game_locale_title),
+                    localeState.config?.let { com.droiddeck.launcher.core.GameEnvironment.gameLocale(it, localeScope) }?.let { localeLabel(it) } ?: stringResource(R.string.comp_game_use_general),
+                    "card:locale", Modifier.fillMaxSize(),
+                ) { host.open = if (host.open == "locale") null else "locale" }
+                AnchoredMenu(host.open == "locale", onDismiss = { if (host.open == "locale") host.open = null }, title = stringResource(R.string.game_locale_title)) { first ->
+                    fun pick(value: String?) {
+                        host.open = null
+                        localeState.save { c -> com.droiddeck.launcher.session.GameEnvironmentStore.setGameLocale(c, localeScope, value) }
+                    }
+                    MenuItem(stringResource(R.string.comp_game_use_general), checked = localeState.config?.let { com.droiddeck.launcher.core.GameEnvironment.gameLocale(it, localeScope) } == null, enabled = !localeState.saving, focusRequester = first) { pick(null) }
+                    for (tag in com.droiddeck.launcher.core.GameEnvironment.locales) MenuItem(localeLabel(tag), checked = localeState.config?.let { com.droiddeck.launcher.core.GameEnvironment.gameLocale(it, localeScope) } == tag, enabled = !localeState.saving) { pick(tag) }
+                }
+            }
+        }
     }
     val opened = wincompOpen
     if (opened != null && wincompKey != null && game != null) WinComponentsDialog(
@@ -1185,7 +1213,7 @@ internal class GameSettingsState(private val appContext: android.content.Context
     fun save(change: (android.content.Context) -> com.droiddeck.launcher.core.GameEnvironment.Config?) {
         if (saving) return
         saving = true
-        Thread({
+        worker.execute {
             val written = runCatching { change(appContext) }
                 .onFailure { android.util.Log.w("GameSettingsCard", "could not save the settings of $scope: ${it.message}") }.getOrNull()
             val next = written ?: runCatching { com.droiddeck.launcher.session.GameEnvironmentStore.read(appContext) }.getOrNull()
@@ -1193,7 +1221,13 @@ internal class GameSettingsState(private val appContext: android.content.Context
                 config = next
                 saving = false
             }
-        }, "game-settings").start()
+        }
+    }
+
+    companion object {
+        private val worker = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
+            Thread(task, "game-settings").apply { isDaemon = true }
+        }
     }
 }
 
@@ -1204,8 +1238,15 @@ internal fun rememberGameSettings(scope: String): GameSettingsState {
 }
 
 @Composable
-private fun GameSettingsCard(host: MenuHost, game: com.droiddeck.launcher.frontend.Library.SteamGame, scope: String) {
-    val state = rememberGameSettings(scope)
+private fun rememberGameLocaleSettings(game: com.droiddeck.launcher.frontend.Library.SteamGame): GameSettingsState {
+    val scope = com.droiddeck.launcher.session.NoSteamLaunch.scope(game)
+        ?: game.profileKey.takeIf { it.isNotBlank() && com.droiddeck.launcher.core.GameEnvironment.validScope(it) }
+        ?: com.droiddeck.launcher.stores.epic.EpicClient.shortcutAppId.toString()
+    return rememberGameSettings(scope)
+}
+
+@Composable
+private fun GameSettingsCard(host: MenuHost, game: com.droiddeck.launcher.frontend.Library.SteamGame, state: GameSettingsState) {
     SettingCard(stringResource(R.string.game_settings_card), stringResource(if (state.noSteam) R.string.game_steam_without else R.string.game_steam_with), "card:$GAME_SETTINGS_MENU", Modifier.fillMaxSize()) {
         host.open = if (host.open == GAME_SETTINGS_MENU) null else GAME_SETTINGS_MENU
     }

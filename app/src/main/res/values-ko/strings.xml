@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">마우스</string>
     <string name="mode_pen_touch">터치</string>
     <string name="mode_pen_button">측면 버튼</string>
+    <string name="mode_pen_palm">손바닥 터치 무시</string>
     <string name="mode_osc">화면 컨트롤</string>
     <string name="mode_osc_note">자동 모드에서는 컨트롤러가 연결되지 않은 경우 화면 컨트롤을 표시합니다.</string>
     <string name="osc_steam_touch">Steam 터치(베타)</string>
@@ -312,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">A/B와 X/Y 바꾸기</string>
+    <string name="switch_pro_input_hint">플레이어 1용: 오른쪽에서 A, 위쪽에서 X를 보내는 컨트롤러를 선택합니다. Xbox 버튼 배열은 끈 상태로 두세요.</string>
     <string name="mode_controller_x360">Xbox 360 컨트롤러</string>
     <string name="mode_controller_note">Deck: 빠른 액세스 버튼과 자이로스코프를 제공합니다. Xbox 360: Guide+A로 빠른 액세스를 엽니다.</string>
     <string name="mode_back">뒤로</string>
@@ -544,6 +547,7 @@
     <string name="game_settings_default">기본값</string>
     <string name="game_settings_default_detail">이 게임에서 변경한 모든 항목을 앱 설정으로 되돌립니다.</string>
     <string name="game_sync_custom">사용자 지정 동기화 변수</string>
+    <string name="game_locale_title">로캘</string>
     <string name="comp_game_proton_live">%1$s의 Proton 선택이 저장되었으며 지금 Steam에서 사용할 수 있습니다.</string>
     <string name="comp_game_proton_next">%1$s의 Proton 선택이 저장되었습니다. 게임을 실행하기 전에 Steam을 다시 시작하세요.</string>
     <string name="comp_game_proton_not_runnable">%1$s은(는) 이 기기에서 선택한 Proton을 사용할 수 없습니다.</string>
@@ -829,6 +833,8 @@
     <string name="drawer_relative_mouse_off">끄기</string>
     <string name="drawer_pc_keyboard">PC 키보드</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">데스크톱 텍스트 필드</string>
+    <string name="drawer_desktop_keyboard_none">없음</string>
     <string name="drawer_second_screen">보조 화면</string>
     <string name="drawer_second_screen_shows">표시</string>
     <string name="drawer_android_apps">Android 앱</string>
@@ -883,6 +889,10 @@
     <string name="setup_gpu_untested">테스트되지 않은 GPU</string>
     <string name="setup_gpu_unsupported">GPU 지원되지 않음</string>
     <string name="setup_gpu_bridged">Mali 브리지를 통한 GPU</string>
+    <string name="setup_gpu_venus">Mali(Venus)를 통한 GPU</string>
+    <string name="setup_gpu_venus_detail">Venus Vulkan 가상화를 통한 %s</string>
+    <string name="setup_gpu_open_driver">오픈 드라이버를 통한 GPU</string>
+    <string name="setup_gpu_open_driver_detail">선택한 오픈 GPU 드라이버를 통한 %s</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">사용할 수 있는 호환 그래픽 백엔드가 없습니다. %1$s에서 화면이 검게 표시될 수 있습니다.</string>
@@ -975,6 +985,9 @@
     <string name="setup_home_game_space_first">게임 추가에서 DroidDeck을 포함으로 설정하세요</string>
     <string name="setup_orientation">화면 방향</string>
     <string name="setup_launcher_orientation">런처 방향</string>
+    <string name="setup_android_app_display">Android 앱 화면</string>
+    <string name="setup_android_app_display_hint">보조 화면을 사용할 수 없으면 메인 화면을 사용합니다.</string>
+    <string name="setup_android_app_display_ask">묻기</string>
     <string name="setup_launcher_orientation_auto">기기 회전 따르기</string>
     <string name="setup_orientation_portrait">세로</string>
     <string name="setup_session_orientation">세션 방향</string>
@@ -2149,6 +2162,8 @@
     <string name="bottom_bar_show">막대 표시</string>
     <string name="bottom_brightness">아래쪽 화면 밝기</string>
     <string name="bottom_screen_off">아래 화면 끄기</string>
+    <string name="phone_screen_off">이 화면 끄기</string>
+    <string name="phone_screen_keep_on">이 화면 켜 두기</string>
     <string name="bottom_page_guides">가이드</string>
     <string name="bottom_guides_no_game">게임을 시작하면 여기에 Steam 가이드가 표시됩니다.</string>
     <string name="bottom_guides_continue">이어서 읽기</string>
@@ -2696,6 +2711,11 @@
     <string name="display_filter_live">즉시 적용됩니다. Steam과 데스크톱에서 공유됩니다.</string>
     <string name="display_filter_note">FSR, GSR, NIS는 세션 이미지를 확대할 때 적용됩니다. 샤프닝 전용은 확대하지 않아도 작동합니다.</string>
     <string name="display_sharpness">필터 선명도</string>
+    <string name="display_desktop_compositor">데스크톱 컴포지터</string>
+    <string name="display_software_rendering">소프트웨어 렌더링 강제</string>
+    <string name="display_software_rendering_hint">이 옵션을 켜면 일부 기기에서 데스크톱 모드의 검은 화면이나 렌더링 오류가 개선될 수 있지만 성능이 저하될 수 있습니다.</string>
+    <string name="display_software_rendering_locked">설정 충돌로 변경할 수 없음</string>
+    <string name="display_software_rendering_failed">소프트웨어 렌더링을 변경할 수 없습니다</string>
     <string name="display_look_filter">%1$s 스케일링을 %2$s(으)로 설정합니다.</string>
     <string name="display_match_screen">화면에 맞춤(%1$d×%2$d)</string>
     <string name="display_follow_screen">화면 따라가기(접거나 펼치면 크기 변경)</string>
@@ -3941,6 +3961,8 @@
     <string name="session_end_steam_try_x64">Steam 설정 → Steam 클라이언트 → x86-64(실험적)를 시도해 볼 수 있습니다. 추가 다운로드가 필요하며 더 느리게 실행될 수 있습니다.</string>
     <string name="session_end_fex_kernel">x86 프로그램과 x86-64 Steam 클라이언트는 FEX로 실행되지만, Linux 커널(%1$s)이 CPU ID 레지스터(cpuid)를 노출하지 않아 이 기기에서 FEX를 실행할 수 없습니다.</string>
     <string name="session_end_vulkan_device">Linux 그래픽 드라이버가 사용 가능한 Vulkan 장치를 찾지 못했습니다. 선택한 Linux GPU 드라이버가 이 GPU를 지원하는지 확인하세요.</string>
+    <string name="session_end_gpu_device_lost">그래픽 드라이버가 응답하지 않습니다 (VK_ERROR_DEVICE_LOST). 제로카피 표시를 끄거나 프레임 속도를 제한해 보세요.</string>
+    <string name="session_end_gpu_device_lost_venus">그래픽 드라이버가 응답하지 않습니다 (VK_ERROR_DEVICE_LOST). 설정에서 Mali(Venus)를 켜거나, 제로카피 표시를 끄거나, 프레임 속도를 제한해 보세요.</string>
     <string name="session_end_gpu_unsupported">현재 설정에 이 GPU와 호환되는 Linux Vulkan 드라이버가 없어 세션을 시작할 수 없습니다. Adreno Turnip 드라이버로는 MediaTek/Mali GPU를 지원할 수 없습니다.</string>
     <string name="session_end_inet_blocked">Android가 DroidDeck의 네트워크 액세스를 차단하여 Steam의 내부 로컬 연결도 중단되었습니다. 앱 정보에서 DroidDeck의 네트워크 또는 모바일 데이터 액세스를 허용한 뒤 다시 시도하세요.</string>
     <string name="glasses_6dof">6DoF 가상 화면</string>
@@ -4674,14 +4696,9 @@
     <string name="drawer_open_steam_qam">열기</string>
     <string name="report_problem">문제 신고</string>
     <string name="report_problem_hint">버그 신고를 위해 이 세션의 로그를 공유합니다</string>
-    <string name="drawer_hint_steam">뒤로로 이 메뉴 · 두 번 누르면 Steam 메뉴가 열립니다</string>
-    <string name="drawer_hint">뒤로를 누르면 이 메뉴가 열립니다</string>
-    <string name="drawer_hint_button">%1$s을(를) 누르면 이 메뉴가 열립니다</string>
-    <string name="drawer_hint_steam_inverted">뒤로 두 번으로 이 메뉴 · 한 번 누르면 Steam 메뉴가 열립니다</string>
     <string name="drawer_corner_tap">모서리를 탭하면 이 메뉴가 열립니다</string>
     <string name="drawer_docked_menu_controller">물리 컨트롤러로 아래 화면을 쓸 수 있습니다</string>
     <string name="drawer_corner_tap_hint">뒤로 버튼이 없는 기기용으로 오른쪽 위 모서리를 두 번 탭합니다</string>
-    <string name="drawer_handle">세션 메뉴 열기</string>
     <string name="play_needs_you">설정 확인이 필요합니다</string>
     <string name="library_accounts">스토어 계정</string>
     <string name="library_account_sign_in">로그인</string>

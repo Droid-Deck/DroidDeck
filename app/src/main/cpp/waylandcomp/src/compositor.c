@@ -810,8 +810,16 @@ static void describe(const struct surface *s, char *out, size_t size) {
     const struct surface *w = s;
     while (w->parent) w = w->parent;
     const char *prog = client_name(wl_resource_get_client(w->resource));
-    if (w->title && *w->title) snprintf(out, size, "\"%s\" (%s)", w->title, prog);
-    else if (w->role == ROLE_DESKTOP) snprintf(out, size, "the desktop (%s)", prog);
+    if (w->title && *w->title) {
+        /* The HUD reads the client from the suffix, so a long title gives way to it. */
+        const size_t fixed = strlen(prog) + sizeof "\"\" ()";
+        size_t n = strlen(w->title);
+        if (n + fixed > size) {
+            n = size > fixed ? size - fixed : 0;
+            while (n > 0 && (w->title[n] & 0xC0) == 0x80) n--;
+        }
+        snprintf(out, size, "\"%.*s\" (%s)", (int)n, w->title, prog);
+    } else if (w->role == ROLE_DESKTOP) snprintf(out, size, "the desktop (%s)", prog);
     else snprintf(out, size, "window %#x (%s)", w->hwnd, prog);
 }
 
@@ -4845,6 +4853,12 @@ static void deliver_pen(const struct input_msg *m) {
 
 static void key_event(uint32_t evdev, int pressed);
 struct wl_resource *droiddeck_ime_target(void);
+static void deliver_scene_pointer(int x, int y) {
+    int w, h;
+    scene_size(&w, &h);
+    pointer_event((double)x * w / INPUT_SPACE_W, (double)y * h / INPUT_SPACE_H, 0, 0);
+}
+
 static void deliver_key(const struct input_msg *m) {
     key_event((uint32_t)m->p1, m->p2);
 }
@@ -5002,6 +5016,7 @@ static void dispatch_input(int fd, int remaining) {
         case 14:
             atomic_store(&g_zoom_request_pending, 1);
             break;
+        case 18: deliver_scene_pointer(m.p1, m.p2); break;
         case 20: stream_take(); break;
         case 21: if (!m.p1) stream_forget_all(); schedule_render(); break;
         case 22: schedule_render(); break;

@@ -147,7 +147,7 @@ class FrontEndState(
     val isHomeApp: Boolean = false,
     val homeScreenEnabled: Boolean = false,
     val defaultHomeLabel: String? = null,
-    val integration: com.droiddeck.launcher.core.SteamIntegration.State = com.droiddeck.launcher.core.SteamIntegration.State(suggested = false),
+    val integration: com.droiddeck.launcher.core.SteamIntegration.State = com.droiddeck.launcher.core.SteamIntegration.State(),
     val integrationFocus: SteamIntegrationFocusRequest? = null,
     val androidApps: List<HomeApp.LaunchableApp> = emptyList(),
     val secondScreenDisplays: List<SecondScreenDisplay> = emptyList(),
@@ -327,8 +327,6 @@ class FrontEndActions(
     val onHomeApp: () -> Unit = {},
     val onHomeScreen: (Boolean) -> Unit = {},
     val onAppIconsChanged: () -> Unit = {},
-    val onSteamIntegration: (com.droiddeck.launcher.core.SteamIntegration.Feature?) -> Unit = {},
-    val onDismissIntegration: () -> Unit = {},
     val onIntegration: (com.droiddeck.launcher.core.SteamIntegration.Feature) -> Unit = {},
     val onIntegrationAppInfo: () -> Unit = {},
     val onIntegrationLocation: () -> Unit = {},
@@ -401,6 +399,8 @@ internal fun Modifier.shine(trigger: Boolean, strength: Float = 0.22f): Modifier
         }
     }
 }
+
+internal val LocalRailPage = androidx.compose.runtime.compositionLocalOf { false }
 
 private class RailTurn(var bottom: Boolean) {
     var focused: String? = null
@@ -685,8 +685,13 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
             }
         }
     }
+    var railComponents by remember { mutableStateOf(false) }
+    LaunchedEffect(s.pageKey) { if (s.pageKey != "components") railComponents = false }
+    val inputModeManager = LocalInputModeManager.current
+    // Touch keeps the page's own Back, and so does the dual-screen launcher, whose rail is on the other display.
+    val railPage = railComponents && !s.dualScreen && s.pageKey == "components" && inputModeManager.inputMode == InputMode.Keyboard
     val pageBack = { if (!Hops.back(a.onPageBack)) a.onPageBack() }
-    BackHandler(enabled = !processSettingsPageVisible && s.pageKey != null && page != null) { pageBack() }
+    BackHandler(enabled = !processSettingsPageVisible && s.pageKey != null && page != null && !railPage) { pageBack() }
     LaunchedEffect(s.pageKey, selected) { Hops.forget(s.pageKey ?: selected) }
     BackHandler(enabled = !processSettingsPageVisible && s.pageKey == null && Hops.origin?.page == selected) {
         val rail = Hops.origin?.rail ?: return@BackHandler
@@ -734,7 +739,11 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
     val railSelectionNow = androidx.compose.runtime.rememberUpdatedState(railSelection)
     var railPicks by remember { mutableStateOf(0) }
     val showRailPage: (String, Boolean) -> Unit = { key, focusContent ->
-        if (key == "components") a.onComponents(focusContent)
+        if (key == "components") {
+            railComponents = true
+            if (focusContent) ComponentsEntry.asks++
+            a.onComponents(focusContent)
+        }
         else {
             if (s.pageKey != null) a.onPageBack()
             Hops.origin = null
@@ -792,7 +801,6 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
         showRailPage(key, true)
         railPicks++
     }
-    val inputModeManager = LocalInputModeManager.current
     val window = LocalWindowInfo.current
     val androidContext = androidx.compose.ui.platform.LocalContext.current
     var anyFocused by remember { mutableStateOf(false) }
@@ -954,7 +962,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
             MainTabSteps.handler = handler
             onDispose { if (MainTabSteps.handler === handler) MainTabSteps.handler = null }
         }
-        CompositionLocalProvider(LocalShowSection provides { key -> selected = key }) {
+        CompositionLocalProvider(LocalShowSection provides { key -> selected = key }, LocalRailPage provides railPage) {
         val swipeContext = androidx.compose.ui.platform.LocalContext.current
         remember { com.droiddeck.launcher.core.AppUiPrefs.pageSwipe(swipeContext).also { PageSwipe.on = it } }
         val agentKeyboardOpen = openTab == "agent" && WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
@@ -985,8 +993,10 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
                     },
                     { selected = it },
                     onAndroidAppClick = { app ->
-                        if (s.secondScreenDisplays.isEmpty() && s.ownScreen == null) a.onAndroidApp(app, null)
-                        else appToChooseDisplay = app
+                        launchAndroidAppOnDisplay(
+                            androidContext, s.secondScreenDisplays.firstOrNull() ?: s.ownScreen,
+                            onLaunch = { a.onAndroidApp(app, it) }, onAsk = { appToChooseDisplay = app },
+                        )
                     },
                     onOpenDeveloperOptions = requestChildProcessToggle,
                     onPairWirelessDebugging = { startGuidedPairing(if (s.adbPaired) null else false) },
@@ -1056,7 +1066,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
             )
         }
     }
-    val hasBackTarget = backToMore || (s.pageKey != null && page != null) ||
+    val hasBackTarget = backToMore || (s.pageKey != null && page != null && !railPage) ||
         (s.pageKey == null && Hops.origin?.page == selected) ||
         ((s.pageKey == null || page == null) &&
             (selected.startsWith("emu:") || selected.startsWith("rom:") || selected.startsWith("user:") || selected == "store"))
@@ -1071,6 +1081,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
             }
             else -> {
                 if (inputModeManager.inputMode != InputMode.Keyboard) inputModeManager.requestInputMode(InputMode.Keyboard)
+                ComponentsEntry.returns++
                 runCatching { frontFocus.railEntry(railSelection).requestFocus() }
             }
         }

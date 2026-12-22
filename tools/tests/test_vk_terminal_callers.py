@@ -174,6 +174,9 @@ int __android_log_print(int, const char *, const char *, ...);
     def test_lost_device_large_swapchain_destroys_all_present_semaphores(self):
         self.run_scenario('lost-device-large-swapchain')
 
+    def test_only_a_device_that_cannot_recover_is_unusable_for_a_new_session(self):
+        self.run_scenario('device-unusable')
+
 
 if __name__ == '__main__':
     unittest.main()
