@@ -27,6 +27,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 object SteamClientPrefetch {
@@ -58,7 +61,8 @@ object SteamClientPrefetch {
     private val lock = Any()
     private var process: Process? = null
     private var cancelled = false
-    private val applyingFlag = AtomicBoolean(false)
+    private val applyingState = MutableStateFlow(false)
+    val applyingFlow: StateFlow<Boolean> = applyingState.asStateFlow()
     private val activeConnections = ConcurrentHashMap.newKeySet<HttpURLConnection>()
     private val activeStreams = ConcurrentHashMap.newKeySet<InputStream>()
     private val cancelExecutor = Executors.newCachedThreadPool { r ->
@@ -75,7 +79,7 @@ object SteamClientPrefetch {
 
     fun running(): Boolean = thread?.isAlive == true
 
-    fun applying(): Boolean = applyingFlag.get()
+    fun applying(): Boolean = applyingState.value
 
     fun installPending(context: Context): Boolean = SteamDownloadMonitor.clientInstallPending(LinuxRuntime.rootDir(context))
 
@@ -250,7 +254,7 @@ object SteamClientPrefetch {
                 val existing = preapplySession
                 if (existing != null) return existing
                 val lease = LinuxRuntimeInstaller.reserveForUse(context) ?: return null
-                applyingFlag.set(true)
+                applyingState.value = true
                 return try {
                     SteamClientPreapply.Session(
                         steamRoot = steamRoot,
@@ -267,7 +271,7 @@ object SteamClientPrefetch {
                         preapplySession = it
                     }
                 } catch (t: Throwable) {
-                    applyingFlag.set(false)
+                    applyingState.value = false
                     runCatching { lease.close() }
                     throw t
                 }
@@ -345,7 +349,7 @@ object SteamClientPrefetch {
                         leaseToRelease = LinuxRuntimeInstaller.reserveForUse(context)
                     }
                     if (leaseToRelease != null) {
-                        applyingFlag.set(true)
+                        applyingState.value = true
                         handoffVerifiedCacheToGuest(
                             cache = cache,
                             steamPackageDir = File(steamRoot, "package"),
@@ -356,7 +360,7 @@ object SteamClientPrefetch {
                     }
                 }
             } finally {
-                applyingFlag.set(false)
+                applyingState.value = false
                 leaseToRelease?.let { runCatching { it.close() } }
             }
         }
