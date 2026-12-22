@@ -105,6 +105,21 @@ object ShaderPrecompManager {
     internal fun replayInputs(unprepared: List<File>, archives: List<File> = unprepared): List<File> =
         if (unprepared.any { archiveKind(it) == ArchiveKind.PIPELINES }) archives.filter { archiveKind(it) != ArchiveKind.HASHES } else emptyList()
 
+    internal fun replayPasses(inputs: List<File>): List<List<File>> {
+        val recordings = inputs.filter { isRecording(it) && archiveKind(it) == ArchiveKind.PIPELINES }
+        val profiles = recordings.groupBy { recordedProfiles(it) }.values
+        return if (profiles.size < 2) listOf(inputs) else profiles.map { inputs - recordings.toSet() + it }
+    }
+
+    private fun recordedProfiles(archive: File): Set<String> {
+        val names = HashSet<String>()
+        readEntries(archive) { name, tag, stored -> if (tag == APPLICATION_TAG && stored > 0L) names.add(name); true }
+        return names
+    }
+
+    internal fun passesResult(results: List<Int>): Int =
+        results.firstOrNull { replayFailed(it) } ?: results.firstOrNull { it == PARTIAL_EXIT } ?: 0
+
     internal fun hasPipelines(archive: File): Boolean = archiveKind(archive) == ArchiveKind.PIPELINES
 
     internal fun archiveKind(archive: File): ArchiveKind {
@@ -185,7 +200,8 @@ object ShaderPrecompManager {
     private const val FOZ_TAG_START = 16
     private const val FOZ_TAG_LENGTH = 8
     private val PIPELINE_TAGS = setOf(6, 7, 9)
-    private val APP_TAGS = setOf(0, 8)
+    private const val APPLICATION_TAG = 0
+    private val APP_TAGS = setOf(APPLICATION_TAG, 8)
     private const val PIPELINE_ARCHIVE_CACHE_LIMIT = 256
     private val pipelineArchives = object : LinkedHashMap<String, ArchiveKind>(PIPELINE_ARCHIVE_CACHE_LIMIT, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ArchiveKind>?): Boolean =
@@ -574,31 +590,41 @@ object ShaderPrecompManager {
                 post { it.copy(running = game.name, runningKey = game.key, done = index, total = todo.size, pipelinesDone = 0, pipelinesTotal = 0, failed = null) }
                 val binds = ArrayList<String>()
                 val shaderDir = guestPath(context, rootfs, game.shaderDir, "/mnt/dd-shader-cache/${game.key}", binds)
-                val archives = game.pending.map { "$shaderDir/${it.relativeTo(game.shaderDir).path}" }
+                val passes = replayPasses(game.pending)
                 val cache = File(game.shaderDir, CACHE_DIR).apply { mkdirs() }
                 val otherBytes = knownBytes - dirBytes(cache)
                 val attempted = attempted(game.stamp, game.archives)
                 var last = ""
-                val rc = try {
-                    GuestCommand.run(
-                        context = context,
-                        argv = replayCommand(replayEnv(game.env, shaderDir, driver), archives, threads(auto = auto), backgroundCpus(), "$shaderDir/$CACHE_DIR/$REPLAYED_FILE"),
-                        logName = "shader-precomp-${game.key}",
-                        extraBinds = binds.takeIf { it.isNotEmpty() },
-                        cancelled = cancelled,
-                    ) { line ->
-                        if (line.isNotBlank()) last = line.trim()
-                        pipelineCount(line)?.let { (done, total) ->
-                            val bytes = otherBytes + dirBytes(cache)
-                            post { it.copy(pipelinesDone = done, pipelinesTotal = total, cacheBytes = bytes) }
+                val results = ArrayList<Int>()
+                var finished = 0
+                for (pass in passes) {
+                    if (cancelled.get()) break
+                    val archives = pass.map { "$shaderDir/${it.relativeTo(game.shaderDir).path}" }
+                    var passTotal = 0
+                    results += try {
+                        GuestCommand.run(
+                            context = context,
+                            argv = replayCommand(replayEnv(game.env, shaderDir, driver), archives, threads(auto = auto), backgroundCpus(), "$shaderDir/$CACHE_DIR/$REPLAYED_FILE"),
+                            logName = "shader-precomp-${game.key}",
+                            extraBinds = binds.takeIf { it.isNotEmpty() },
+                            cancelled = cancelled,
+                        ) { line ->
+                            if (line.isNotBlank()) last = line.trim()
+                            pipelineCount(line)?.let { (done, total) ->
+                                passTotal = total
+                                val bytes = otherBytes + dirBytes(cache)
+                                post { it.copy(pipelinesDone = finished + done, pipelinesTotal = finished + total, cacheBytes = bytes) }
+                            }
                         }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "${game.name}: replay could not start", e)
+                        -1
                     }
-                } catch (e: Exception) {
-                    Log.w(TAG, "${game.name}: replay could not start", e)
-                    -1
+                    finished += passTotal
                 }
                 knownBytes = otherBytes + dirBytes(cache)
                 if (cancelled.get()) break
+                val rc = passesResult(results)
                 if (replayDone(rc, readStamp(game.shaderDir, PARTIAL_FILE), game.stamp)) {
                     writeStamp(game.shaderDir, attempted, ATTEMPTED_FILE)
                     writeStamp(game.shaderDir, game.stamp)

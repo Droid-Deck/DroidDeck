@@ -415,4 +415,39 @@ class ShaderPrecompManagerTest {
         assertTrue(ShaderPrecompManager.usesSingleFileCache(ShaderPrecompManager.readEnv(own)))
         assertEquals(setOf("MESA_DISK_CACHE_SINGLE_FILE", "TU_DEBUG"), ShaderPrecompManager.readEnv(own).keys)
     }
+
+    @Test fun recordingsMadeWithOtherDeviceFeaturesAreReplayedOnTheirOwn() {
+        val foz = File(temp.newFolder("901"), "fozpipelinesv6").apply { mkdirs() }
+        fun put(path: String, profile: Int, vararg entries: Pair<Int, Int>) = File(foz, path).also {
+            foz("profile-${path.replace('/', '-')}", *Array(profile) { 5 to 8 }, 0 to 12, *entries).copyTo(it)
+        }
+        val download = put("steam_pipeline_cache.foz", 7, 2 to 20, 7 to 10)
+        val layouts = put("steamapprun_pipeline_cache.ccc/steamapp_pipeline_cache.foz", 3, 2 to 20)
+        val optionOn = put("steamapprun_pipeline_cache.aaa/steamapp_pipeline_cache.foz", 1, 6 to 24)
+        val optionOff = put("steamapprun_pipeline_cache.bbb/steamapp_pipeline_cache.foz", 2, 6 to 24, 6 to 24, 6 to 24)
+        val optionOffAgain = put("steamapprun_pipeline_cache.bbb/steamapprun_pipeline_cache.bbb.1.foz", 2, 7 to 10)
+
+        assertEquals(
+            listOf(listOf(download, layouts, optionOn), listOf(download, layouts, optionOff, optionOffAgain)),
+            ShaderPrecompManager.replayPasses(listOf(download, optionOn, optionOff, optionOffAgain, layouts)),
+        )
+    }
+
+    @Test fun recordingsWithOneDeviceProfileStayInOnePass() {
+        val foz = File(temp.newFolder("902"), "fozpipelinesv6").apply { mkdirs() }
+        fun put(name: String, vararg entries: Pair<Int, Int>) = File(foz, name).also { foz("one-$name", *entries).copyTo(it) }
+        val download = put("steam_pipeline_cache.foz", 5 to 8, 0 to 12, 7 to 10)
+        val first = put("steamapprun_pipeline_cache.aaa.1.foz", 0 to 12, 6 to 24)
+        val second = put("steamapprun_pipeline_cache.aaa.2.foz", 0 to 12, 6 to 24, 7 to 10)
+        for (inputs in listOf(listOf(download), listOf(first), listOf(download, first), listOf(download, first, second)))
+            assertEquals(listOf(inputs), ShaderPrecompManager.replayPasses(inputs))
+        assertEquals(listOf(emptyList<File>()), ShaderPrecompManager.replayPasses(emptyList()))
+    }
+
+    @Test fun aGameIsCompleteOnlyWhenEveryPassIs() {
+        val partial = ShaderPrecompManager.PARTIAL_EXIT
+        assertEquals(0, ShaderPrecompManager.passesResult(listOf(0, 0)))
+        assertEquals(partial, ShaderPrecompManager.passesResult(listOf(0, partial)))
+        assertEquals(1, ShaderPrecompManager.passesResult(listOf(partial, 1, 0)))
+    }
 }
