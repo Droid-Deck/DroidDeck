@@ -351,8 +351,9 @@ work in every window.
 
 ## 0132 sdl, steamcompmgr: follow a game's window mode
 With `--follow-game-window-mode`, the outer window of a nested SDL gamescope follows the focused game window. A window
-asking for `_NET_WM_STATE_FULLSCREEN`, or a Steam game covering the X screen without minimise or maximise functions or
-decorations in `_MOTIF_WM_HINTS`, makes the outer window fullscreen on the desktop. Anything else makes it a normal window of the
+asking for `_NET_WM_STATE_FULLSCREEN`, or a Steam game covering the X screen without a frame, makes the outer window fullscreen
+on the desktop. A frame is read from the decorations in `_MOTIF_WM_HINTS`; minimise or maximise functions count only when the
+hints carry no decorations field (a functions field with `MWM_FUNC_ALL` offers every function it does not list), since Wine keeps those functions on undecorated borderless and fullscreen windows. Anything else makes it a normal window of the
 game window's size, or a maximised one when that size does not fit the desktop with its title bar and panel. A change is applied only when the wanted mode changes, so a manual resize or Super+F stays.
 
 ## 0133 steamcompmgr, wlserver: a pointer constraint is relative only while the game holds the X pointer
@@ -577,6 +578,44 @@ compiles the size rule and the transient walk from this patch and runs the launc
 On the Odin3 with DroidDeck-Bionic 19.1, stock gamescope's `focus_info` named the close icon (`0x120000e`) as the focus
 window and the screen showed the blurred X. With the patch it named the splash (`0x1200006`), and the splash filled the
 screen in 4 of 4 launches.
+
+## 0152 SDL backend: nested pointer motion always warps the cursor
+
+Like the nested Wayland backend (0111), the SDL backend used by windowed games in Desktop mode (`droiddeck-gpu`) hands
+ungrabbed `SDL_MOUSEMOTION` events to `wlserver_touchmotion` as touch 0, but it left `bAlwaysWarpCursor` at its default
+`false`. Once 0143 gated click-mode warps on `bAlwaysWarpCursor || touch_click_drives(s_TouchClick, touch_id)` (and 0141
+gated Disabled on `bAlwaysWarpCursor`), every mouse or touchpad motion with no finger down was dropped, so touchpad
+input never moved the game pointer while direct touch (`SDL_FINGERDOWN`) still worked. `SDL_MOUSEMOTION` now passes
+`bAlwaysWarpCursor = true`, matching 0111; real finger events stay `false` so 0143 still applies.
+`tools/tests/test_gamescope_sdl_pointer_warp.py` covers the patch and its interaction with 0141 and 0143.
+
+## 0154 The drawn cursor follows windows away from the screen origin
+
+Since upstream a563226 a game window keeps its X11 position while it is composited at the origin. The drawn cursor
+comes from `XQueryPointer` in screen coordinates, so it appeared shifted by the window's position and could not reach
+the window's top and left. `MouseCursor::paint` now works with the pointer's place inside the window. This undoes the
+cursor half of a563226, which took the origin as 0 for both; its other half, leaving the window where the game put it,
+stays. While zoomed, the picture was centred with the same screen coordinates, so the centre was off by the window's
+position; it now uses the place inside the window too, and the arrow and the picture agree. A constraint's cursor hint
+and the position kept while the cursor has no image are already relative to the window and are used as they are.
+`tools/gamescope/tests/cursor-in-window.cpp` covers the rule, zoomed and not.
+
+## 0155 HDR formats the host cannot scan out are composited instead of refused
+
+The WSI layer offers HDR games `R16G16B16A16_SFLOAT` and `A2R10G10B10` next to `A2B10G10R10`, but gamescope only
+offered its clients the formats its own host accepts. The app's compositor takes 10-bit buffers in one channel order
+and no float ones, so the layer refused the swapchain the game had just been offered, on every try. When the host takes
+10-bit output, gamescope now offers those formats too, never hands such a buffer to the host, and composites the frame
+into its 10-bit output. Without 10-bit output nothing changes. `tools/gamescope/tests/composite-only-format.cpp` covers
+the rule. Ship it with 0156, which keeps the formats out of the ordinary colour spaces.
+
+## 0156 WSI layer: HDR formats are listed only with their HDR colour space
+
+The driver lists every format gamescope accepts for a surface that skips Xwayland, so with 0155 float16 and
+`A2R10G10B10` would also appear with the ordinary colour spaces, with HDR switched off too. The layer leaves them out
+of the driver's list and adds them only as the HDR entries it already offered. It also returns the number of entries it
+wrote: before, a program that passed a larger array than needed got its own array size back and read entries nobody had
+filled. `tools/gamescope/tests/surface-format-list.cpp` covers both. The Bionic layer build applies this patch as well.
 
 ## 0998 Wayland backend: verified producer acquire fences for forwarded frames
 

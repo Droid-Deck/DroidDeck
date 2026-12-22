@@ -39,7 +39,7 @@ internal class ComponentsMenu(private val activity: android.app.Activity, privat
     var compComp by mutableStateOf(com.droiddeck.launcher.ui.COMP_OVERVIEW_TAB)
     var compDefault by mutableStateOf<String?>(null)
     var compChecking by mutableStateOf(false)
-    var compBusy by mutableStateOf<String?>(null)
+    var compBusy by LauncherJobs::compBusy
     var compDownloads: Map<String, ComponentsManager.DownloadProgress>
         get() = downloads
         private set(value) { downloads = value }

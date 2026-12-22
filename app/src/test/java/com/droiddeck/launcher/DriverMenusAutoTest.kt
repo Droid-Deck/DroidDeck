@@ -2,18 +2,26 @@ package com.droiddeck.launcher
 
 import android.app.Activity
 import android.content.Context
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import com.droiddeck.launcher.artifact.GitHubArtifacts
 import com.droiddeck.launcher.artifact.RepositorySources
-import com.droiddeck.launcher.session.QuestExperimental
-import com.droiddeck.launcher.session.SessionPrefs
+import com.droiddeck.launcher.gpu.DriverBundle
+import com.droiddeck.launcher.gpu.DriverPairs
+import com.droiddeck.launcher.gpu.GpuInfo
+import com.droiddeck.launcher.gpu.GpuInfo.Family
+import com.droiddeck.launcher.gpu.SystemVulkanDriver
 import com.droiddeck.launcher.gpu.TpUbwcHint
 import com.droiddeck.launcher.gpu.TurnipDriver
 import com.droiddeck.launcher.gpu.TurnipReleases
 import com.droiddeck.launcher.gpu.VulkanInfo
-import com.droiddeck.launcher.gpu.SystemVulkanDriver
+import com.droiddeck.launcher.session.QuestExperimental
+import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.ui.DriverRow
 import com.droiddeck.launcher.wayland.CompositorHost
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -24,17 +32,21 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowBuild
 import org.robolectric.Shadows.shadowOf
-import org.robolectric.shadows.ShadowLooper
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowBuild
+import org.robolectric.shadows.ShadowLooper
 import org.robolectric.util.ReflectionHelpers
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.net.HttpURLConnection
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.concurrent.thread
 
 @RunWith(RobolectricTestRunner::class)
@@ -338,6 +350,134 @@ class DriverMenusAutoTest {
         val menus = DriverMenus(activity, Handler(Looper.getMainLooper()))
         menus.refreshDrivers()
         assertTrue(menus.tpUbwcRestartRequired())
+    }
+
+    private fun library(libc: String) = ByteArray(64).also {
+        byteArrayOf(0x7f, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte(), 2, 1).copyInto(it)
+        it[18] = 0xB7.toByte()
+    } + libc.toByteArray() + ByteArray(1)
+
+    private fun bundleZip(context: Context): Uri {
+        val manifest = JSONObject()
+            .put("package", "PanVK Mali JM").put("version", "1.0").put("tag", "panvk-mali-jm")
+            .put("drivers", JSONObject()
+                .put("android", JSONObject().put("path", "android"))
+                .put("linux", JSONObject().put("path", "linux")))
+        val file = File.createTempFile("bundle", ".zip", context.cacheDir)
+        ZipOutputStream(file.outputStream()).use { z ->
+            fun put(name: String, data: ByteArray) { z.putNextEntry(ZipEntry(name)); z.write(data); z.closeEntry() }
+            put("manifest.json", manifest.toString().toByteArray())
+            put("android/meta.json", JSONObject().put("name", "PanVK Mali JM").put("libraryName", "libvulkan_freedreno.so").toString().toByteArray())
+            put("android/libvulkan_freedreno.so", library("libc.so"))
+            put("linux/meta.json", JSONObject().put("name", "PanVK Mali JM").toString().toByteArray())
+            put("linux/libvulkan_freedreno.so", library("libc.so.6"))
+        }
+        return Uri.fromFile(file)
+    }
+
+    private fun setCachedMaliJmPair(context: Context, assetName: String = "PanVK-JM-Pair.zip") {
+        val asset = JSONObject()
+            .put("source", TurnipReleases.NON_ADRENO_LABEL).put("tag", "panvk-mali-jm")
+            .put("name", assetName).put("url", "https://example/$assetName")
+            .put("size", 1L).put("linux", false).put("label", "Android + Linux · PanVK Mali JM")
+            .put("sha256", "0".repeat(64)).put("pair", DriverPairs.NAD_MALI_JM)
+            .put("bundle", true).put("id", 1L).put("updated_at", "2026-01-01T00:00:00Z")
+        val stored = JSONObject().put("assets", JSONArray().put(asset))
+            .put("latest", JSONArray()).put("failed", JSONArray())
+            .put("checkedAt", System.currentTimeMillis())
+        context.getSharedPreferences("turnip_releases", Context.MODE_PRIVATE)
+            .edit().putString("latest", stored.toString()).commit()
+    }
+
+    private fun prepareActiveMaliJmPair(assetName: String = "PanVK-JM-Pair.zip"): Pair<Activity, DriverMenus> {
+        ShadowBuild.setModel("Generic phone")
+        ShadowBuild.setDevice("generic")
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val bundle = DriverBundle.install(activity, bundleZip(activity))
+        setCachedMaliJmPair(activity, assetName)
+        TurnipReleases.recordDownload(activity, TurnipReleases.cached(activity)!!.assets.first(), bundle.id)
+        SessionPrefs.setGpuDriverMode(activity, SessionPrefs.GPU_DRIVERS_AUTO)
+        SessionPrefs.setAndroidDriver(activity, TurnipDriver.AUTO)
+        SessionPrefs.setLinuxDriver(activity, bundle.linuxId)
+        val menus = DriverMenus(activity, Handler(Looper.getMainLooper()))
+        ReflectionHelpers.setField(menus, "gpu", GpuInfo("Mali-G78", 78, Family.MALI_JM, "", false))
+        menus.refreshDrivers()
+        return activity to menus
+    }
+
+    private fun checkAuto(menus: DriverMenus, force: Boolean = true) {
+        menus.ensureAuto(force)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (menus.releaseChecking && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertFalse(menus.releaseChecking)
+    }
+
+    @Test fun activeRecommendedPairWithNullRefreshFailureShowsCheckFailureStatus() {
+        val (activity, menus) = prepareActiveMaliJmPair()
+        menus.releaseRefresher = { throw java.io.IOException() }
+        checkAuto(menus)
+        assertEquals(activity.getString(R.string.drivers_up_to_date_check_failed, TurnipReleases.NON_ADRENO_LABEL), menus.autoStatus)
+    }
+
+    @Test fun activePairUsesTheRepositoryKeyForCachedFailuresAndTheLabelForDisplay() {
+        val (activity, menus) = prepareActiveMaliJmPair()
+        val prefs = activity.getSharedPreferences("turnip_releases", Context.MODE_PRIVATE)
+        val cached = JSONObject(prefs.getString("latest", null)!!)
+            .put("failed", JSONArray().put(TurnipReleases.NON_ADRENO_REPO))
+        prefs.edit().putString("latest", cached.toString()).commit()
+        checkAuto(menus, force = false)
+        assertEquals(activity.getString(R.string.drivers_up_to_date_check_failed, TurnipReleases.NON_ADRENO_LABEL), menus.autoStatus)
+    }
+
+    @Test fun activeRecommendedPairWithSuccessfulRefreshShowsCurrentStatus() {
+        val (activity, menus) = prepareActiveMaliJmPair()
+        checkAuto(menus, force = false)
+        assertEquals(activity.getString(R.string.upd_current_status), menus.autoStatus)
+    }
+
+    @Test fun activeRecommendedPairWithSuccessfulForcedRefreshShowsCurrentStatus() {
+        val (activity, menus) = prepareActiveMaliJmPair("PanVK-Mali-JM-Pair.zip")
+        val repo = TurnipReleases.NON_ADRENO_REPO
+        TurnipReleases.saveSources(activity, TurnipReleases.sources(activity).map { it.copy(hidden = it.repository != repo) })
+        val asset = TurnipReleases.cached(activity)!!.assets.single()
+        val releases = JSONArray().put(JSONObject().put("id", 2)
+            .put("tag_name", asset.tag)
+            .put("assets", JSONArray().put(JSONObject()
+                .put("name", asset.name).put("browser_download_url", GitHubArtifacts.releaseAssetUrl(repo, asset.tag, asset.name))
+                .put("digest", "sha256:" + asset.sha256).put("size", 1L)
+                .put("id", 1L).put("updated_at", "2026-01-01T00:00:00Z"))))
+        val original = GitHubArtifacts.openConnection
+        val requests = java.util.concurrent.atomic.AtomicInteger()
+        try {
+            GitHubArtifacts.clearRateLimits()
+            GitHubArtifacts.openConnection = { url ->
+                val body = when (url.path) {
+                    "/repos/$repo" -> JSONObject().put("id", 1).put("full_name", repo).toString()
+                    "/repositories/1/releases" -> {
+                        requests.incrementAndGet()
+                        releases.toString()
+                    }
+                    else -> error("Unexpected request: $url")
+                }
+                object : HttpURLConnection(url) {
+                    override fun connect() {}
+                    override fun disconnect() {}
+                    override fun usingProxy() = false
+                    override fun getResponseCode() = 200
+                    override fun getInputStream() = ByteArrayInputStream(body.toByteArray())
+                }
+            }
+            checkAuto(menus)
+            assertEquals(1, requests.get())
+            assertTrue(TurnipReleases.cached(activity)!!.failed.isEmpty())
+            assertEquals(activity.getString(R.string.upd_current_status), menus.autoStatus)
+        } finally {
+            GitHubArtifacts.openConnection = original
+            GitHubArtifacts.clearRateLimits()
+        }
     }
 
     private fun menusRecordingRouteChanges(activity: Activity, seen: MutableList<String>) =

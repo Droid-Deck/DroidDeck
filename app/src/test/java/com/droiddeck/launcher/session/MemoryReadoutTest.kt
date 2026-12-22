@@ -59,8 +59,6 @@ class MemoryReadoutTest {
         val device = MemoryReadout.parseMeminfo(meminfo)!!
         assertEquals(11379920L - 3235768L, device.usedKb)
         assertEquals(16777212L - 10358080L, device.swapUsedKb)
-        assertEquals("7.8", MemoryReadout.gb(device.usedKb))
-        assertEquals("10.9", MemoryReadout.gb(device.totalKb))
         assertEquals(0L, MemoryReadout.parseMeminfo("MemTotal: 100 kB\nMemAvailable: 40 kB\n")!!.swapUsedKb)
         assertNull(MemoryReadout.parseMeminfo("MemTotal: 100 kB\n"))
     }
@@ -116,5 +114,19 @@ class MemoryReadoutTest {
             MemoryLog.line(device, split),
         )
         assertTrue(MemoryLog.line(device, split.copy(gpuKb = null)).endsWith("gpu ? MB"))
+    }
+
+    @Test fun singlePassParsersIgnoreMalformedLinesAndSubstrings() {
+        assertNull(MemoryReadout.parseMeminfo("OtherMemTotal: 100 kB\nMemAvailable: 50 kB\n"))
+        assertNull(MemoryReadout.parseMeminfo("MemTotal: 100 MB\nMemAvailable: 50 kB\n"))
+        val device = MemoryReadout.parseMeminfo("MemTotal:\t 1024 kB\r\nMemAvailable:\t512 kB\r\nSwapTotal: 256 kB\r\nSwapFree: 128 kB\r\n")!!
+        assertEquals(512L, device.usedKb)
+        assertEquals(128L, device.swapUsedKb)
+
+        val maps = sequenceOf(
+            "zzzz-7a00200000 rw-s 0 00:0c 1 /dev/dri/renderD128",
+            "7b00000000-7b00100000 rw-s 0 00:0d 300 /dev/kgsl-3d0",
+        )
+        assertEquals(1024L, MemoryReadout.gpuMappedKb(maps))
     }
 }

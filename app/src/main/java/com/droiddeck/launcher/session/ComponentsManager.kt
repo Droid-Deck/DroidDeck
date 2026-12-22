@@ -965,6 +965,8 @@ object ComponentsManager {
         requireSelectable(context, info.comp)
         requireFits(p, info)
         val state = loadState(context)
+        val waiting = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(info.comp)
+        if (auto && manualQueued(waiting)) return "${LABEL[info.comp]}: ${p.name} keeps ${waiting?.optString("label")}"
         if (inUse(context, p)) {
             state.sub("queued").sub(p.id).put(info.comp, JSONObject().put("kind", "package").put("file", wcp.name).put("label", info.version)
                 .apply { if (auto) put("auto", true) })
@@ -2097,12 +2099,23 @@ object ComponentsManager {
     internal const val DXVK_FOR_VULKAN_1_1 = "dxvk-1.10.3-linux.wcp"
     internal const val DXVK_FOR_VULKAN_1_3_NO_INT64 = "dxvk-2.6.2-linux.wcp"
 
+    internal val FORCED_ASSETS = listOf(
+        nightlyAsset(DXVK_FOR_VULKAN_1_1, "Dxvk-Linux", 2820271, "sha256:215b8b9715f2d51b4c93c166d92e0b68afcdce41ec5c8cbac093f8cc86051a77"),
+        nightlyAsset(DXVK_FOR_VULKAN_1_3_NO_INT64, "Dxvk-Linux", 3880066, "sha256:62f3dcafafd94d1e28776dadb5589a55fb08660a24736200e5f0638f59a84845"),
+        nightlyAsset("dxvk-gplasync-3.2.1-a6xx-1-linux.wcp", "Dxvk-gplasync-Linux", 8724379, "sha256:5cf0f3ddd5d48e704cf43ce0ea8233884f945ae2a6bb8adef2af2aae4cabfaaf"),
+        nightlyAsset("dxvk-gplasync-arm64ec-3.2.1-a6xx-1-linux.wcp", "Dxvk-gplasync-Linux", 6551296, "sha256:6bcdc07c803cc51fee0599db00e40105a8aa13dc418d56c711d959b63080045d"),
+    )
+
+    private fun nightlyAsset(file: String, release: String, size: Long, digest: String) =
+        CatalogItem(file, RELEASES.getValue(release), release, "https://github.com/$DD_COMPONENTS/releases/download/$release/$file", size, digest)
+
     private data class ForcedRule(
         val pkg: ForcedPackage,
         val auto: Boolean,
         val covers: (Proton) -> Boolean,
         val replaces: Set<String> = emptySet(),
         val label: String? = null,
+        val overridesUpdater: Boolean = false,
     )
 
     internal fun autoDxvkUndoWanted(bridgeSession: Boolean, keepProtonDxvk: Boolean, vulkan: AppVulkan?, bridgeRule: ForcedPackage?): Boolean =
@@ -2118,10 +2131,15 @@ object ComponentsManager {
         if (changed) saveState(context, state)
     }
 
+    internal fun manualQueued(entry: JSONObject?): Boolean = entry != null && !entry.optBoolean("auto")
+
     internal fun autoChoiceStale(entry: JSONObject?, wantedFile: String?): Boolean =
         entry != null && entry.optBoolean("auto") && entry.optString("file") != wantedFile
 
     internal fun catalogRepository(@Suppress("UNUSED_PARAMETER") release: String): String = DD_COMPONENTS
+
+    internal fun updaterChoiceStale(entry: JSONObject?, wantedFile: String, updaterFiles: Set<String>): Boolean =
+        entry != null && !entry.optBoolean("auto") && entry.optString("file").let { it != wantedFile && it in updaterFiles }
 
     internal fun catalogMatch(items: List<CatalogItem>, file: String, release: String): CatalogItem? =
         items.firstOrNull { it.file == file && it.release == release && it.repository == catalogRepository(release) }
@@ -2140,6 +2158,7 @@ object ComponentsManager {
         keepProtonDxvk = SessionPrefs.bridgeProtonDxvk(context),
         autoPossible = !com.droiddeck.launcher.core.DeviceSupport.adreno(),
         dxvkAuto = pinnedAutoDxvk(context) != null,
+        updaterApplied = ComponentUpdater.appliedChoices(context),
     ) }
 
     fun settleAutoDxvk(context: Context) {
@@ -2181,6 +2200,7 @@ object ComponentsManager {
         autoPossible: Boolean = true,
         dxvkAuto: Boolean = false,
         follows: (Proton) -> Boolean = ComponentUpdates::follows,
+        updaterApplied: Map<String, Set<String>> = emptyMap(),
     ): String? {
         val chooseDxvk = bridgeSession && !keepProtonDxvk
         val bridgeRule = if (chooseDxvk) bridgeDxvk(vulkan) else null
@@ -2188,7 +2208,7 @@ object ComponentsManager {
         val pinned = if (dxvkAuto) family.mapNotNull { base -> base.autoRule()?.let { base to it } } else emptyList()
         val rules = family.map { base -> ForcedRule(base, false, if (pinned.any { it.first == base }) { p -> !follows(p) } else { _ -> true }) } +
             pinned.map { (base, rule) -> ForcedRule(rule, true, follows, replaces = setOf("dxvk-2.7.1-linux.wcp", base.file)) } +
-            listOfNotNull(bridgeRule?.let { ForcedRule(it, true, { true }, label = "${vulkan?.label}: DXVK ${it.file}") })
+            listOfNotNull(bridgeRule?.let { ForcedRule(it, true, { true }, label = "${vulkan?.label}: DXVK ${it.file}", overridesUpdater = true) })
         if (rules.isEmpty() && !autoPossible) return null
         val installed = protons(context)
         val lines = mutableListOf<String>()
@@ -2202,22 +2222,41 @@ object ComponentsManager {
                 if (autoChoiceStale(entry, null)) lines.add(each(p) { undoAuto(p.id, "dxvk") })
             }
         }
-        for ((rule, auto, covers, replaces, label) in rules) {
-            val state = loadState(context)
-            val targets = installed.filter { p ->
+        for ((rule, auto, covers, replaces, label, overridesUpdater) in rules) {
+            fun wanted(state: JSONObject, p: Proton): Boolean {
                 val active = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
                 val current = active?.optString("protonVersion") == p.version
-                covers(p) && (forcedPackageWanted(active?.optString("file"), current) ||
-                    (auto && autoChoiceStale(active, rule.file)) || (replaces.isNotEmpty() && current && active?.optString("file").orEmpty() in replaces))
+                val queued = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
+                return covers(p) && !manualQueued(queued) && (forcedPackageWanted(active?.optString("file"), current) ||
+                    (auto && autoChoiceStale(active, rule.file)) || (replaces.isNotEmpty() && current && active?.optString("file").orEmpty() in replaces) ||
+                    (overridesUpdater && current && updaterChoiceStale(active, rule.file, updaterApplied[p.id].orEmpty())))
             }
+            val selected = loadState(context)
+            val targets = installed.filter { wanted(selected, it) }
             if (targets.isEmpty()) continue
-            val missing = missingPackage(context, rule, lookup, fetch)
+            val missing = runCatching { missingPackage(context, rule, lookup, fetch) }.getOrElse { e ->
+                Log.w(TAG, "${rule.file}: ${e.message}", e)
+                "${rule.file} could not be downloaded: ${e.message ?: e.javaClass.simpleName}"
+            }
             if (missing != null) {
                 lines.add(missing)
                 continue
             }
             if (label != null) lines.add(label)
-            lines.add(targets.joinToString("; ") { p -> if (auto) each(p) { applyAuto(p.id, rule.file) } else apply(p.id, rule.file) })
+            lines.add(targets.joinToString("; ") { p ->
+                synchronized(lock) {
+                    val state = loadState(context)
+                    when {
+                        !wanted(state, p) -> {
+                            val kept = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.takeIf { manualQueued(it) }
+                                ?: state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
+                            "${LABEL[rule.comp]}: ${p.name} keeps ${kept?.optString("label").orEmpty()}"
+                        }
+                        auto -> each(p) { applyAuto(p.id, rule.file) }
+                        else -> apply(p.id, rule.file)
+                    }
+                }
+            })
         }
         return lines.filter { it.isNotEmpty() }.joinToString("; ").ifEmpty { null }
     }
@@ -2238,15 +2277,23 @@ object ComponentsManager {
         return null
     }
 
-    internal fun catalogItem(context: Context, file: String, release: String): CatalogItem? =
-        resolveCatalogItem(file, release, { catalog(context, false).items }, { catalog(context, true).items })
+    internal fun catalogItem(context: Context, file: String, release: String): CatalogItem? {
+        val components = assetComp(release, file)?.let { setOf(it) } ?: COMPONENTS.toSet()
+        val item = resolveCatalogItem(file, release, { catalog(context, false, components).items },
+            { catalog(context, true, components).items }) ?: return null
+        if (item.sourceId.isNotEmpty()) return item
+        // Pinned fallback assets are subject to the same source policy as the listing.
+        val source = RepositorySources.visible(context, sourceScope(item.comp), sourceBuiltIns(item.comp))
+            .singleOrNull { it.repository == item.repository } ?: return null
+        return item.copy(sourceId = source.id, repositoryId = source.repositoryId ?: 0)
+    }
 
     internal fun resolveCatalogItem(
         file: String,
         release: String,
         cached: () -> List<CatalogItem>,
         refresh: () -> List<CatalogItem>,
-    ): CatalogItem? = catalogMatch(cached(), file, release) ?: catalogMatch(refresh(), file, release)
+    ): CatalogItem? = catalogMatch(cached(), file, release) ?: catalogMatch(refresh(), file, release) ?: catalogMatch(FORCED_ASSETS, file, release)
 
     internal fun commitDownloadedPackage(
         context: Context,

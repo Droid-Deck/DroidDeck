@@ -29,12 +29,18 @@ public:
 
     [[nodiscard]] VkShaderModule Get(uint32_t shader_id) const;
 
+    // The imported DLL was Lossless Scaling 3.3 or later and every LSFG 4 shader translated.
+    [[nodiscard]] bool HasLsfg4() const {
+        return lsfg4;
+    }
+
 private:
     void Release();
 
     VkDevice device{VK_NULL_HANDLE};
     std::map<uint32_t, VkShaderModule> modules;
     bool valid{};
+    bool lsfg4{};
 };
 
 }

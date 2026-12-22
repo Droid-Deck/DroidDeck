@@ -186,6 +186,16 @@ object ProtonExtras {
 
     fun installedAll(context: Context, tool: Tool): List<String> = installedBuilds(context, tool).map { it.directory }
 
+    internal fun installedByApp(context: Context, tool: Tool): List<String> =
+        installedBuilds(toolsDir(context), tool, readJson(releasesFile(context)), managedOnly = true).map { it.directory }
+
+    /** The newest ARM64 DroidDeck-Proton folder: steam-compatibility's pick for its own Proton. */
+    fun newestOwn(context: Context): String? = installed(context, tools.first { it.id == OWN })
+
+    /** Every installed ARM64 DroidDeck-Proton build folder. */
+    fun ownBuildDirs(context: Context): List<File> =
+        installedAll(context, tools.first { it.id == OWN }).map { File(toolsDir(context), it) }
+
     /** DroidDeck-Bionic counts only without proot: with proot its launches fall back to DroidDeck-Proton. */
     fun ownProtonInstalled(context: Context): Boolean =
         installedAll(context, tools.first { it.id == OWN }).isNotEmpty() ||
@@ -196,12 +206,15 @@ object ProtonExtras {
     private fun installedBuilds(context: Context, tool: Tool): List<InstalledBuild> =
         installedBuilds(toolsDir(context), tool, readJson(releasesFile(context)))
 
-    private fun installedBuilds(dir: File, tool: Tool, releases: JSONObject): List<InstalledBuild> {
+    private fun installedBuilds(
+        dir: File, tool: Tool, releases: JSONObject, managedOnly: Boolean = false,
+    ): List<InstalledBuild> {
         val expectedSource = tool.sourceId.ifEmpty { RepositorySources.source(tool.repo).id }
         return dir.listFiles().orEmpty().mapNotNull { directory ->
             if (directory.name == PENDING_DIR || !directory.isDirectory || registrationPending(directory) ||
                 !usable(directory)) return@mapNotNull null
-            val receipt = readJson(File(directory, ".droiddeck-source.json"))
+            val receiptFile = File(directory, ".droiddeck-source.json")
+            val receipt = readJson(receiptFile)
             val source = receipt.optString("sourceId")
             val matches = if (source.isNotEmpty()) {
                 source == expectedSource && receipt.optString("toolId") == tool.id
@@ -209,6 +222,19 @@ object ProtonExtras {
                 directory.name.startsWith(tool.prefix) && tool.repo in sourceBuiltIns() && x86_64Build(directory) == tool.x86_64
             }
             if (!matches) return@mapNotNull null
+            if (managedOnly) {
+                if (Files.isSymbolicLink(directory.toPath())) return@mapNotNull null
+                if (present(receiptFile)) {
+                    if (!Files.isRegularFile(receiptFile.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+                        receipt.optInt("schema") != 1 || source.isEmpty() || receipt.optString("repository") != tool.repo ||
+                        receipt.optString("baseId") != tool.baseId || source != RepositorySources.digest(tool.repo)) return@mapNotNull null
+                    val sha = receipt.optString("sha256")
+                    val prefix = receipt.optString("toolPrefix")
+                    val key = RepositorySources.digest("${tool.id}:$prefix")
+                    if (!sha.matches(Regex("[0-9a-f]{64}")) || prefix.isEmpty() ||
+                        !(directory.name.endsWith("--dd-$source-$sha") || directory.name.endsWith("--dd-$source-$sha-$key"))) return@mapNotNull null
+                } else if (!releases.has(directory.name)) return@mapNotNull null
+            }
             // Older registrations could update only the Android index when a release reused an archive.
             val saved = releases.optString(directory.name)
             val tag = receipt.optString("tag")
@@ -367,7 +393,7 @@ object ProtonExtras {
 
     internal fun missing(context: Context, tool: Tool, antiCheat: () -> Boolean): String? = when {
         declined(context, tool.id) || installedAll(context, tool).isNotEmpty() -> null
-        tool.id == OWN || tool.id == ANTICHEAT && antiCheat() -> cachedLatest(context, tool)
+        tool.id == OWN || tool.id == ANTICHEAT && (queued(context, tool) || antiCheat()) -> cachedLatest(context, tool)
         else -> null
     }
 
@@ -403,6 +429,7 @@ object ProtonExtras {
     fun checkLatest(context: Context, force: Boolean = false, now: Long = System.currentTimeMillis()): Boolean =
         synchronized(refreshLock) {
         cleanRemoved(context)
+        forgetDeleted(context)
         keepBionicCurrent(context)
         val file = latestFile(context)
         val visible = RepositorySources.visible(context, SOURCE_SCOPE, sourceBuiltIns())
@@ -417,6 +444,7 @@ object ProtonExtras {
                     Regex("a^"), source.id, "manifest")
             }
         }
+        val seen: Map<String, String?>
         val due = synchronized(checkLock) {
             val cache = readJson(file)
             val sourceChecks = cache.optJSONObject(SOURCE_CHECKS) ?: JSONObject()
@@ -429,6 +457,7 @@ object ProtonExtras {
             }
             if (result.isEmpty() || !force && (now - lastAttempt) in 0 until RETRY_MS) return false
             lastAttempt = now
+            seen = result.values.flatten().associate { it.id to cache.optJSONObject(it.id)?.toString() }
             result
         }
         var refreshError: Throwable? = null
@@ -454,6 +483,7 @@ object ProtonExtras {
                 RepositorySources.whileCurrent(context, SOURCE_SCOPE, sourceBuiltIns(), sourceId, generation) {
                     mutateLatest(file) { cache ->
                         for ((tool, asset) in selections) {
+                            if (cache.optJSONObject(tool.id)?.toString() != seen[tool.id]) continue
                             if (asset == null) {
                                 if (bound.repository !in sourceBuiltIns()) cache.remove(tool.id)
                                 continue
@@ -483,9 +513,14 @@ object ProtonExtras {
         val entry = latest.optJSONObject(tool.id)
         val known = entry?.optString("tag")
         if (!known.isNullOrEmpty() && compareVersions(tag, known) < 0) return false
-        latest.put(tool.id, JSONObject().put("tag", tag).put("at", now))
+        latest.put(tool.id, latestEntry(tool, tag, now))
         return true
     }
+
+    private fun latestEntry(tool: Tool, tag: String, now: Long) =
+        JSONObject().put("tag", tag).put("at", now)
+            .put("sourceId", tool.sourceId.ifEmpty { RepositorySources.source(tool.repo).id })
+            .put("baseId", tool.baseId).put("name", tool.name).put("prefix", tool.prefix)
 
     internal fun mutateLatest(file: File, mutation: (JSONObject) -> Unit) = synchronized(cacheLock) {
         val latest = readJson(file)
@@ -522,23 +557,57 @@ object ProtonExtras {
                 true
             }
             if (!recorded) return false
+            record(context, tool, dir, tag)
         } catch (error: Exception) {
             Log.w(TAG, "record registered build $dir", error)
             return false
         } finally {
             removeLock.unlock()
         }
-        runCatching {
-            mutateLatest(latestFile(context)) { latest ->
-                val known = latest.optJSONObject(tool.id)?.optString("tag")
-                if (known.isNullOrEmpty() || compareVersions(tag, known) >= 0) {
-                    latest.put(tool.id, JSONObject().put("tag", tag).put("at", System.currentTimeMillis())
-                        .put("sourceId", tool.sourceId).put("baseId", tool.baseId).put("name", tool.name)
-                        .put("prefix", tool.prefix))
-                }
-            }
-        }.onFailure { Log.w(TAG, "record ${tool.id} $tag", it) }
         return true
+    }
+
+    internal fun record(context: Context, tool: Tool, dir: String, tag: String) {
+        runCatching {
+            mutateLatest(latestFile(context)) { recordLatest(it, tool, tag, System.currentTimeMillis()) }
+        }.onFailure { Log.w(TAG, "record ${tool.id} $tag", it) }
+        runCatching {
+            synchronized(releasesLock) {
+                val file = releasesFile(context)
+                val releases = if (file.exists()) JSONObject(file.readText()) else JSONObject()
+                dropMissing(context, releases)
+                if (present(File(toolsDir(context), dir))) releases.put(dir, tag)
+                RepositorySources.atomicWrite(file, releases.toString().toByteArray(Charsets.UTF_8))
+                publishBuilds(context)
+            }
+        }.onFailure { Log.w(TAG, "record installed build $dir", it) }
+    }
+
+    private val releasesLock = Any()
+
+    private fun dropMissing(context: Context, releases: JSONObject): Boolean {
+        val present = toolsDir(context).list()?.toSet() ?: return false
+        val gone = releases.keys().asSequence().filter { it !in present }.toList()
+        gone.forEach { releases.remove(it) }
+        return gone.isNotEmpty()
+    }
+
+    private fun publishBuilds(context: Context) = synchronized(releasesLock) {
+        if (toolsDir(context).list() != null) {
+            val managed = tools.filter { it.id in REPLACED }.flatMap { installedByApp(context, it) }
+            if (managed.isNotEmpty() || ProtonDefault.buildsPublished(context)) ProtonDefault.writeBuilds(context, managed)
+        }
+    }
+
+    internal fun forgetDeleted(context: Context) {
+        runCatching {
+            synchronized(releasesLock) {
+                val file = releasesFile(context)
+                val releases = if (file.exists()) JSONObject(file.readText()) else JSONObject()
+                if (dropMissing(context, releases)) RepositorySources.atomicWrite(file, releases.toString().toByteArray(Charsets.UTF_8))
+                publishBuilds(context)
+            }
+        }.onFailure { Log.w(TAG, "forget deleted builds", it) }
     }
 
     private fun readJson(file: File): JSONObject =
@@ -546,6 +615,10 @@ object ProtonExtras {
 
     fun queued(context: Context, tool: Tool): Boolean =
         requestLines(context).any { it.trim() == tool.id || it.trim().startsWith(tool.id + " ") }
+
+    fun dropDeclinedRequests(context: Context) {
+        tools.filter { declined(context, it.id) && queued(context, it) }.forEach { unqueue(context, it) }
+    }
 
     fun unqueue(context: Context, tool: Tool) = removeQueuedRequest(requests(context), tool.id)
 
@@ -642,6 +715,7 @@ object ProtonExtras {
             } else if (!present(doomed)) {
                 return true
             }
+            forgetDeleted(context)
             if (SessionState.running || !forgetDetached(context, name)) return false
             delete(doomed)
             if (trash.list()?.isEmpty() == true) trash.delete()
@@ -669,17 +743,31 @@ object ProtonExtras {
     // replaced or deleted automatically. The next tidy once the saves are gone removes the older builds.
     fun heldBySave(context: Context): Boolean = SessionState.savingSnapshot || SessionSnapshots.any(context)
 
+    internal fun settleLatest(context: Context, tool: Tool, tag: String) {
+        runCatching {
+            mutateLatest(latestFile(context)) { latest ->
+                latest.put(tool.id, latestEntry(tool, tag, System.currentTimeMillis()))
+            }
+        }.onFailure { Log.w(TAG, "latest ${tool.id}", it) }
+    }
+
+    internal fun installedAlready(context: Context, tool: Tool, tag: String): Boolean =
+        versionKey(tag).let { wanted -> installedTags(context, tool).any { if (wanted.isEmpty()) it == tag else versionKey(it) == wanted } }
+
     private fun replaceOlder(context: Context, tool: Tool) {
         if (heldBySave(context)) return
-        val all = installedAll(context, tool)
+        val all = installedByApp(context, tool)
         val newest = all.lastOrNull() ?: return
         val older = all.dropLast(1)
         if (older.isEmpty()) return
         // Keep automatic official ARM64 defaults guest-managed. Explicit picks move before retirement.
         val guestManaged = tool.id == OWN && tool.baseId == OWN &&
-            tool.sourceId.ifEmpty { RepositorySources.source(tool.repo).id } == ownSourceId
+            tool.sourceId.ifEmpty { RepositorySources.source(tool.repo).id } == ownSourceId &&
+            ProtonDefault.state(context).source != null
         replacing = true
         try {
+            if (runCatching { publishBuilds(context) }
+                    .onFailure { Log.w(TAG, "installed builds", it) }.isFailure) return
             for (old in older.asReversed()) {
                 if (SessionState.running || heldBySave(context)) break
                 if (runCatching { ComponentsManager.carryOver(context, old, newest) }.onFailure { Log.w(TAG, "components of $old", it) }.isFailure) continue
@@ -707,12 +795,12 @@ object ProtonExtras {
     /** The older builds an install left in place, which [tidy] removes. */
     fun untidy(context: Context): Set<String> =
         displayTools(context).filter { it.baseId in REPLACED }
-            .flatMapTo(HashSet()) { installedAll(context, it).dropLast(1) }
+            .flatMapTo(HashSet()) { installedByApp(context, it).dropLast(1) }
 
     fun tidy(context: Context) {
         cleanRemoved(context)
         for (tool in displayTools(context).filter { it.baseId in REPLACED }) {
-            if (installedAll(context, tool).size > 1) replaceOlder(context, tool)
+            replaceOlder(context, tool)
         }
     }
 
@@ -910,7 +998,7 @@ object ProtonExtras {
             onProgress(context.getString(R.string.pextra_installing, pending.selected.name), -1)
             // Like startup, local retries defer optional sync-pack downloads.
             return finishPlacement(
-                context, tool, pending.selected, pending.directory, pending.asset, startingSession || retryDirectory != null, onProgress,
+                context, tool, pending.selected, pending.directory, pending.asset, startingSession || retryDirectory != null,
                 pending.sourceGeneration, pending.source, allowCommittedAdoption = true, cancelled = cancelled,
             )
         }
@@ -920,6 +1008,14 @@ object ProtonExtras {
         val listedAsset = findLatestAsset(context, tool, cancelled)
         if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
         if (listedAsset == null) return context.getString(R.string.pextra_no_release, tool.name, tool.arch)
+        if (installedAlready(context, tool, listedAsset.tag)) {
+            if (!RepositorySources.isCurrent(context, SOURCE_SCOPE, sourceBuiltIns(), listedAsset.sourceId, sourceGeneration)) {
+                return "Proton source changed while checking"
+            }
+            settleLatest(context, selectedTool(tool, listedAsset), listedAsset.tag)
+            unqueue(context, tool)
+            return null
+        }
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
         require(listedAsset.size in 1..(2L * 1024 * 1024 * 1024)) { "Proton archive has an invalid size" }
         val archive = archiveFile(downloads, listedAsset)
@@ -1004,7 +1100,7 @@ object ProtonExtras {
                 val directory = requireNotNull(placed)
                 archive.delete()
                 finishPlacement(
-                    context, tool, selected, directory, asset, startingSession, onProgress, sourceGeneration,
+                    context, tool, selected, directory, asset, startingSession, sourceGeneration,
                     allowCommittedAdoption = !freshPlacement, cancelled = cancelled,
                 )
             }
@@ -1034,7 +1130,6 @@ object ProtonExtras {
         directory: String,
         asset: Asset,
         startingSession: Boolean,
-        onProgress: (String, Int) -> Unit,
         expectedSourceGeneration: Long? = null,
         expectedSource: RepositorySources.Source? = null,
         allowCommittedAdoption: Boolean = false,
@@ -1075,11 +1170,8 @@ object ProtonExtras {
         }
         unqueue(context, tool)
         if (tool.baseId in REPLACED) replaceOlder(context, selected)
-        if (!startingSession && EsyncPacks.enabled(context)) {
-            onProgress(context.getString(R.string.esync_fetching), -1)
-            runCatching { EsyncPacks.fetchWanted(context, LinuxRuntime.rootDir(context), onProgress) }
-                .onFailure { Log.w(TAG, "sync pack for ${selected.name}", it) }
-        }
+        if (tool.id == OWN) ProtonOnCard.follow(context)
+        if (!startingSession && EsyncPacks.enabled(context)) EsyncPacks.fetchInBackground(context, LinuxRuntime.rootDir(context))
         return null
     }
 

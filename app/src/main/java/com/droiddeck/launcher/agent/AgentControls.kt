@@ -232,7 +232,28 @@ object AgentSettings {
                 if (same && attempt > 0) break
             }
         }
-        return result.put("previous", before.opt("value")).put("setting", after).put("changed", changed)
+        val prompt = confirmTagFor(refind)
+        var promptShown = false
+        if (changed && prompt != null) AgentUi.onMain {
+            after = read(context, locate(refind, label))
+            promptShown = flatten().any { it.node.tag() == prompt }
+        }
+        val moved = changed && before.opt("value") != after.opt("value")
+        if (awaitingConfirmation(changed, moved, promptShown)) {
+            throw AgentException("NOT_APPLIED",
+                "The app did not apply '$value'; it is asking on screen to confirm. Answer there with ui click, or leave it")
+        }
+        return result.put("previous", before.opt("value")).put("setting", after).put("changed", moved)
+    }
+
+    /** Some choices, like Never for background behavior, wait for a confirmation the user answers on screen. */
+    internal fun awaitingConfirmation(attempted: Boolean, moved: Boolean, promptShown: Boolean): Boolean =
+        attempted && !moved && promptShown
+
+    /** The confirm button a setting's held choice shows, so another row's open prompt never answers for it. */
+    internal fun confirmTagFor(settingTag: String?): String? = when (settingTag) {
+        "${TAG_PREFIX}suspend" -> com.droiddeck.launcher.ui.SUSPEND_NEVER_CONFIRM_TAG
+        else -> null
     }
 
     /** A choice chip's text without the menu arrow drawn after it. */

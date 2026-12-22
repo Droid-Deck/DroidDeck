@@ -29,6 +29,7 @@ public final class WaylandCompositor {
 
     public interface GameListener {
         void onGameSurface(String window, String gpuName);
+        default void onCurrentGameSurface(String window, String gpuName) { onGameSurface(window, gpuName); }
         void onGameFrame();
         default void onCompositorFrame() {}
         default void onGameProgram(int pid, String program) {}
@@ -36,14 +37,23 @@ public final class WaylandCompositor {
 
     private static volatile GameListener gameListener;
 
-    public static void setGameListener(GameListener l) { gameListener = l; }
+    private static String gameWindow;
+    private static String gameGpuName;
+
+    // The compositor reports a surface only when it changes, so a late listener gets the current one.
+    public static synchronized void setGameListener(GameListener l) {
+        gameListener = l;
+        if (l != null) l.onCurrentGameSurface(gameWindow, gameGpuName);
+    }
 
     public static synchronized void clearGameListener(GameListener l) {
         if (gameListener == l) gameListener = null;
     }
 
     @SuppressWarnings("unused")
-    static void onGameSurface(String window, String gpuName) {
+    static synchronized void onGameSurface(String window, String gpuName) {
+        gameWindow = window;
+        gameGpuName = gpuName;
         GameListener l = gameListener;
         if (l != null) l.onGameSurface(window, gpuName);
     }
@@ -301,6 +311,9 @@ public final class WaylandCompositor {
 
     public static native void nativeVsync(long frameTimeNanos);
 
+    static native boolean nativeStartVsync();
+    static native void nativeStopVsync();
+
     public static native void nativeFrameTimeline(long presentNanos, long deadlineNanos, long periodNanos);
 
     public static native void nativeSetClockControl(String path);
@@ -310,6 +323,16 @@ public final class WaylandCompositor {
     private static native String nativeCompositorFault();
 
     private static native String nativeDisplayDriver();
+
+    private static native boolean nativeDisplayDeviceUnusable();
+
+    public static boolean displayDeviceUnusable() {
+        try {
+            return nativeDisplayDeviceUnusable();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
 
     /** Why the compositor cannot present, or "" while it can (or before the library is loaded). */
     public static String compositorFault() {
@@ -485,6 +508,7 @@ public final class WaylandCompositor {
     public static native void nativeSetFrameGenTuning(float flowScale, float refreshHz);
 
     public static native void nativeSetDdFgTuning(int model, int perfPreset);
+    public static native void nativeSetLsfgModel(int model);
 
     public static native int nativeFrameGenProblem();
     public static native String nativeFrameGenCapsReason();

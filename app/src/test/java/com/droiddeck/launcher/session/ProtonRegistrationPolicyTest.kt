@@ -171,6 +171,7 @@ class ProtonRegistrationPolicyTest {
             resolve("toolmanifest.vdf").writeText(""""manifest" { "commandline" "/proton %verb%" }""")
             resolve("compatibilitytool.vdf").writeText(""""from_oslist" "windows"""")
         }
+        File(context.filesDir, "proton-extras.json").writeText(org.json.JSONObject().put(older.name, "v0").toString())
         var attempts = 0
         assertFalse(ProtonExtras.publishAndRecord(context, tool, published.name, asset, generation, null, null) {
             attempts++
