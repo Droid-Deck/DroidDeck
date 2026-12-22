@@ -92,6 +92,16 @@ class GpuAndHwmonWritesTest {
         assertEquals(busySnap, snapshot(busyFile))
         assertEquals(perfSnap, snapshot(perfFile))
 
+        // Aging perf_now past HEARTBEAT_MS refreshes its mtime on an unchanged tick without rewriting bytes,
+        // while gpu_busy_percentage stays untouched.
+        val staleMs = System.currentTimeMillis() - 6_000L
+        assertTrue(perfFile.setLastModified(staleMs))
+        assertTrue(busyFile.setLastModified(staleMs))
+        gpu.refresh()
+        assertEquals(writesAfterPrepare, gpu.diskWrites)
+        assertTrue("perf_now mtime should refresh for MangoReadings freshness", perfFile.lastModified() > staleMs + 3_000L)
+        assertEquals(staleMs, busyFile.lastModified())
+
         // Out-of-band longer content and deletion are both repaired on an unchanged tick.
         busyFile.writeText("999999999 %\n")
         assertTrue(perfFile.delete())
@@ -128,6 +138,15 @@ class GpuAndHwmonWritesTest {
         gpuMem.write(5120L)
         assertEquals(1, gpuMem.diskWrites)
         assertEquals(snap, snapshot(out))
+
+        // Aging gpu-mem past HEARTBEAT_MS refreshes its mtime without rewriting or renaming a .tmp file.
+        val staleMs = System.currentTimeMillis() - 8_000L
+        assertTrue(out.setLastModified(staleMs))
+        val staleKey = snapshot(out).second
+        gpuMem.write(5120L)
+        assertEquals(1, gpuMem.diskWrites)
+        assertTrue("gpu-mem mtime should refresh for MangoReadings freshness", out.lastModified() > staleMs + 4_000L)
+        assertEquals(staleKey, snapshot(out).second)
 
         out.writeText("999999\n")
         gpuMem.write(5120L)

@@ -93,7 +93,10 @@ class GpuMemComponent(
     internal fun write(bytes: Long) {
         try {
             val payload = "$bytes\n".toByteArray(Charsets.UTF_8)
-            if (GpuStatsComponent.fileMatches(file, payload, readBuf)) return
+            if (GpuStatsComponent.fileMatches(file, payload, readBuf) &&
+                GpuStatsComponent.refreshFreshness(file, HEARTBEAT_MS)) {
+                return
+            }
             file.parentFile?.let { if (!it.isDirectory) it.mkdirs() }
             val tmp = File(file.parentFile, file.name + ".tmp")
             tmp.writeBytes(payload)
@@ -106,6 +109,7 @@ class GpuMemComponent(
         private const val TAG = "SessionService"
         private const val KGSL_ROOT = "/sys/class/kgsl/kgsl"
         private const val PERIOD_MS = 5_000L
+        private const val HEARTBEAT_MS = 5_000L
 
         private fun readLong(file: File): Long? =
             runCatching { file.readText().trim().toLong() }.getOrNull()

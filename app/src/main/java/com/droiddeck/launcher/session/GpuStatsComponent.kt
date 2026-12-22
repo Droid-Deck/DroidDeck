@@ -38,7 +38,12 @@ class GpuStatsComponent(
     private var clockWanted = false
 
     private class Feed(
-        val file: File, val source: String, val read: () -> Long?, val format: String, val percent: Boolean = false,
+        val file: File,
+        val source: String,
+        val read: () -> Long?,
+        val format: String,
+        val percent: Boolean = false,
+        val heartbeat: Boolean = false,
     )
 
     fun binds(): List<String> {
@@ -65,11 +70,11 @@ class GpuStatsComponent(
             }
             ((if (kgsl) loadFeed() else nodeLoadFeed()) ?: blockedLoadFeed())?.let { load ->
                 feeds.add(load)
-                feeds.add(Feed(File(dir, "perf_now"), load.source, load.read, "%-6s\n", percent = true))
+                feeds.add(Feed(File(dir, "perf_now"), load.source, load.read, "%-6s\n", percent = true, heartbeat = true))
             }
             (pick("clock_mhz", clockSources(), "%5d\n") { mhz(it) } ?: (if (kgsl) cycleClockFeed() else null))?.let { clock ->
                 feeds.add(clock)
-                feeds.add(Feed(File(dir, "cur_freq"), clock.source, { clock.read()?.times(1_000_000) }, "%-10d\n"))
+                feeds.add(Feed(File(dir, "cur_freq"), clock.source, { clock.read()?.times(1_000_000) }, "%-10d\n", heartbeat = true))
             }
             if (kgsl) pick("temp", tempSources(), "%6d\n") { milliCelsius(it) }?.let { feeds.add(it) }
             if (!kgsl && feeds.isEmpty()) return false
@@ -354,7 +359,11 @@ class GpuStatsComponent(
                 String.format(Locale.ROOT, feed.format, value)
             }
             val bytes = text.toByteArray(Charsets.UTF_8)
-            if (fileMatches(feed.file, bytes, readBuf)) return
+            if (fileMatches(feed.file, bytes, readBuf)) {
+                if (!feed.heartbeat || refreshFreshness(feed.file, HEARTBEAT_MS, force = DroidDeckHudHost.collectingDiagnostics)) {
+                    return
+                }
+            }
             RandomAccessFile(feed.file, "rw").use { raf ->
                 raf.seek(0)
                 raf.write(bytes)
@@ -372,6 +381,7 @@ class GpuStatsComponent(
         const val MSM_CLOCK = "/sys/devices/platform/soc@0/3d00000.gpu/devfreq/3d00000.gpu/cur_freq"
         private const val GPUBUSY = "$KGSL/gpubusy"
         private const val PERIOD_MS = 500L
+        private const val HEARTBEAT_MS = 4_000L
         private const val LOAD_HOLD_MS = 5_000L
         private val MANGOHUD_FILES = listOf("gpu_busy_percentage", "clock_mhz", "temp")
         private val PASSTHROUGH_FILES = listOf("gpu_model", "gpu_chipid")
@@ -537,6 +547,13 @@ class GpuStatsComponent(
             } catch (_: Throwable) {
                 false
             }
+        }
+
+        internal fun refreshFreshness(target: File, intervalMs: Long, force: Boolean = false): Boolean {
+            val now = System.currentTimeMillis()
+            val lastMod = target.lastModified()
+            if (!force && lastMod in 1L..now && now - lastMod < intervalMs) return true
+            return target.setLastModified(maxOf(now, lastMod + 1L))
         }
 
         private fun mhz(raw: Long): Long? = when {
