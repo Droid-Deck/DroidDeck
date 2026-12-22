@@ -39,6 +39,8 @@ object AgentAccess {
         }
     }
 
+    internal fun commandsAllowedForUiAction(): Boolean = uiCaller.get()?.let(::commandsAllowed) ?: true
+
     internal fun requireCommandsForUiAction() {
         uiCaller.get()?.let(::requireCommands)
     }

@@ -95,10 +95,15 @@ internal object LumaRgbDiagnostic {
             .put("transport",transport).put("workerPid",workerPid))
         val result = try {
             val direct=transport=="uvc"
-            check(if(direct) UvcRgbDiagnostic.available else VitureSdk.available) { "Requested RGB transport is unavailable" }
             val usb = context.getSystemService(Context.USB_SERVICE) as UsbManager
             val device = checkNotNull(usb.deviceList[deviceName]) { "RGB camera disconnected" }
             check(device.vendorId == 0x0c45 && device.productId == 0x636b && usb.hasPermission(device))
+            check(context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                "Grant Android camera permission to capture the RGB camera"
+            }
+            val available = if (direct) UvcRgbDiagnostic.available
+                else VitureSdk.available || VitureSdkImport.loadForDiagnostic(context)
+            check(available) { "Requested RGB transport is unavailable" }
             val connection = checkNotNull(usb.openDevice(device)) { "Could not open RGB camera" }
             val metadata=LongArray(if(direct) 14 else 7)
             val jpeg=try {

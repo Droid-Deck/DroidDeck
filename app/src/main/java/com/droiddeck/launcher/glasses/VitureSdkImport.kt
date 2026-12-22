@@ -144,15 +144,34 @@ internal object VitureSdkImport {
         }
     }
 
-    fun hasSavedSdk(context: Context): Boolean = synchronized(installLock) {
-        val root = root(context)
+    // The RGB diagnostic has its own process and may load current during an import or removal.
+    private fun <T> withInstallLock(root: File, action: () -> T): T = synchronized(installLock) {
+        val path = root.canonicalFile
+        RandomAccessFile(File(path.parentFile, path.name + ".lock"), "rw").use { lock ->
+            lock.channel.lock().use { action() }
+        }
+    }
+
+    fun loadForDiagnostic(context: Context): Boolean = loadForDiagnostic(root(context), VitureSdk::loadImported)
+
+    internal fun loadForDiagnostic(root: File, activate: (File) -> Boolean): Boolean = withInstallLock(root) {
+        val current = File(root, "current")
+        val pending = File(root, "activation.pending")
+        // Recovery belongs to the app process, which knows which staging directories are in use.
+        (Files.notExists(pending.toPath()) || activationCommitted(current, pending)) &&
+            validInstall(current) && activate(current)
+    }
+
+    fun hasSavedSdk(context: Context): Boolean = hasSavedSdk(root(context))
+
+    private fun hasSavedSdk(root: File): Boolean = withInstallLock(root) {
         recover(root)
         File(root, "current").exists()
     }
 
     fun remove(context: Context) = remove(root(context))
 
-    internal fun remove(root: File) = synchronized(installLock) {
+    internal fun remove(root: File) = withInstallLock(root) {
         // Recovery must never promote a backup after the user removes the SDK.
         for (name in listOf("previous", "activation.pending", "current")) {
             val path = File(root, name)
@@ -167,19 +186,22 @@ internal object VitureSdkImport {
 
     fun installedDirectory(context: Context): File? = installedDirectory(root(context))
 
-    internal fun installedDirectory(root: File): File? = synchronized(installLock) {
+    internal fun installedDirectory(root: File): File? = withInstallLock(root) {
         recover(root)
         val current = File(root, "current")
         if (validInstall(current)) current else null
     }
 
+    private fun activationCommitted(current: File, pending: File): Boolean =
+        File(current, "activation.committed").isFile || runCatching {
+            pending.isFile && pending.length() == 1L && pending.inputStream().use { it.read() == 0 }
+        }.getOrDefault(false)
+
     private fun recover(root: File) {
         val current = File(root, "current")
         val backup = File(root, "previous")
         val pending = File(root, "activation.pending")
-        val committed = File(current, "activation.committed").isFile || runCatching {
-            pending.isFile && pending.length() == 1L && pending.inputStream().use { it.read() == 0 }
-        }.getOrDefault(false)
+        val committed = activationCommitted(current, pending)
         val activated = root.canonicalFile in activatedRoots || committed
         if (activated) {
             activatedRoots.add(root.canonicalFile)
@@ -249,7 +271,7 @@ internal object VitureSdkImport {
         var persisted = false
             private set
 
-        fun install(activate: (File) -> Boolean): File = synchronized(installLock) {
+        fun install(activate: (File) -> Boolean): File = withInstallLock(root) {
             check(!consumed) { "This SDK import has already been used." }
             checkInterrupted()
             if (!validInstall(directory)) invalid("The prepared SDK files have changed. Select the archive again.")

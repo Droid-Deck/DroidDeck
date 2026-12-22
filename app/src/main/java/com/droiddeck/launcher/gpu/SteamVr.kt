@@ -23,9 +23,33 @@ object SteamVr {
         focus.takeIf { server > 0 && File(proc, "$server/comm").readText().trim() == "vrserver" }
     }.getOrNull()
 
-    internal fun serverRunning(proc: File = File("/proc"), ours: (File) -> Boolean = {
-        android.system.Os.stat(it.path).st_uid == android.os.Process.myUid()
-    }): Boolean? {
+    internal data class Server(val pid: Int, val startTicks: Long)
+
+    private fun sameUid(entry: File) = android.system.Os.stat(entry.path).st_uid == android.os.Process.myUid()
+
+    private fun server(proc: File, pid: Int, ours: (File) -> Boolean): Server? = runCatching {
+        val entry = File(proc, pid.toString())
+        if (!ours(entry)) return null
+        val stat = File(entry, "stat").readText()
+        if (!stat.startsWith("$pid (vrserver) ")) return null
+        // Field 22 is the start time in clock ticks. A PID can be reused during a status outage.
+        val fields = stat.substringAfterLast(')').trim().split(' ')
+        if (fields.first() in listOf("Z", "X")) return null
+        Server(pid, fields[19].toLong())
+    }.getOrNull()
+
+    internal fun sceneServer(state: File, proc: File = File("/proc"), ours: (File) -> Boolean = ::sameUid): Server? {
+        val pid = liveSceneFocus(state, proc)?.getInt("serverPid") ?: return null
+        return server(proc, pid, ours)
+    }
+
+    internal fun ownerRunning(owner: Server?, proc: File = File("/proc"), ours: (File) -> Boolean = ::sameUid): Boolean? {
+        if (owner != null && server(proc, owner.pid, ours) == owner) return true
+        // Only a conclusive absence of servers permits automatic restore.
+        return if (serverRunning(proc, ours) == false) false else null
+    }
+
+    internal fun serverRunning(proc: File = File("/proc"), ours: (File) -> Boolean = ::sameUid): Boolean? {
         val entries = proc.listFiles() ?: return null
         var inspected = false
         var incomplete = false

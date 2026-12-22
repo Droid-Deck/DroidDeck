@@ -46,9 +46,11 @@ Player controls and observations work over authorized ADB on any build: `state`,
 **Setup > Developer > droiddeckctl** is off by default in every build, including debug builds.
 It enables `run`, `guest`, `cdp`, all `env` operations, `override`, `prefs`, `settings set`, `steam`,
 `companion` ([companion packages](development/bottom-screen-companion-api.md#companion-packages)),
-and `glasses raw`. With a VITURE SDK link, `glasses set headTracking on` and
-`glasses set 3dof on` also require this opt-in because they can disable built-in tracking
-on the glasses. Other links and disconnected head-tracking settings only update app preferences.
+and `glasses raw`. On a VITURE SDK link, `glasses set headTracking on` and
+`glasses set 3dof on` require opt-in if built-in tracking is active or its state is unknown.
+When built-in tracking is confirmed off and commands are disabled, these requests only save
+app preferences, even if the glasses change before the request runs. Other links and
+disconnected head-tracking settings also only update app preferences.
 A `pending` response acknowledges the request. Check `glasses status` for the applied settings
 and any device error. Agent UI clicks require the same opt-in for hardware tracking changes,
 locking the display button, starting a VITURE import, deleting the saved SDK or using the camera preview.

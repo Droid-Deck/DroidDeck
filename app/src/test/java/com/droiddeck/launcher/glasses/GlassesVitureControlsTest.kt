@@ -615,6 +615,33 @@ class GlassesVitureControlsTest {
         assertEquals(true, state.value.viture!!.worn)
     }
 
+    @Test fun bridgeSavesPreferencesWithoutCommandAccessWhenNativeTrackingIsOff() {
+        val context = RuntimeEnvironment.getApplication()
+        settings.value = settings.value.copy(headTracking = false)
+        AgentAccess.dispatchUiAction(context) { Glasses.setAgentHeadTracking(true) }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(settings.value.headTracking)
+        assertTrue(device.controls.isEmpty())
+        assertTrue(device.trackingRequests.isEmpty())
+
+        state.value = state.value.copy(supportsScreen3dof = true)
+        AgentAccess.dispatchUiAction(context) { Glasses.setAgent3dof(true) }
+        device.nativeDof = 2f
+        state.value = state.value.copy(viture = state.value.viture!!.copy(nativeDof = 2))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(GlassesSettings.PICTURE_SCREEN, settings.value.picture3d)
+        assertFalse(settings.value.headTracking)
+        assertTrue(context.getSharedPreferences("glasses", Context.MODE_PRIVATE).getBoolean("headTracking", false))
+        assertTrue(device.controls.isEmpty())
+        assertTrue(device.trackingRequests.isEmpty())
+        assertThrows(AgentException::class.java) {
+            AgentAccess.dispatchUiAction(context) { Glasses.setAgent3dof(true) }
+        }
+        assertThrows(AgentException::class.java) {
+            AgentAccess.dispatchUiAction(context) { Glasses.setAgentHeadTracking(true) }
+        }
+    }
+
     @Test fun bridgeOffSurvivesAReplacementWithoutSendingItACommand() {
         val context = RuntimeEnvironment.getApplication()
         settings.value = settings.value.copy(headTracking = true)
@@ -1062,6 +1089,44 @@ class GlassesVitureControlsTest {
         Glasses.setPoseSink(Glasses.PoseSink { _, _, _, _, _ -> })
         shadowOf(Looper.getMainLooper()).idle()
         assertFalse(settings.value.headTracking)
+        assertTrue(device.controls.isEmpty())
+        assertEquals(2f, device.nativeDof)
+    }
+
+    @Test fun deferredScreenChoiceUsesTheSerialAcquiredOnTheSameLink() {
+        field("linkDevice").set(null, glasses(null))
+        device.nativeDof = 2f
+        finishInitialization()
+        state.value = state.value.copy(supportsScreen3dof = true)
+        Glasses.set3dof(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(device.controls.isEmpty())
+
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("glasses", Context.MODE_PRIVATE)
+        var staged: Any? = null
+        device.beforeHandoff = {
+            staged = prefs.all.filterKeys { it.startsWith("nativeRestore.") }.values.singleOrNull()
+        }
+        field("linkDevice").set(null, glasses("serial-a"))
+        Glasses.setPoseSink(Glasses.PoseSink { _, _, _, _, _ -> })
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(2, staged)
+        assertEquals(0f, device.nativeDof)
+        assertTrue(settings.value.headTracking)
+        assertEquals(GlassesSettings.PICTURE_SCREEN, settings.value.picture3d)
+        firstSdkPose()
+        assertFalse(prefs.all.keys.any { it.startsWith("nativeRestore.") })
+    }
+
+    @Test fun deferredHostChoiceRejectsAChangedKnownSerialEvenOnTheSameGeneration() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        device.nativeDof = 2f
+        finishInitialization()
+        Glasses.setHeadTracking(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        field("linkDevice").set(null, glasses("serial-b"))
+        Glasses.setPoseSink(Glasses.PoseSink { _, _, _, _, _ -> })
+        shadowOf(Looper.getMainLooper()).idle()
         assertTrue(device.controls.isEmpty())
         assertEquals(2f, device.nativeDof)
     }

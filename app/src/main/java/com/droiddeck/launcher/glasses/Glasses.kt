@@ -26,6 +26,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.agent.AgentAccess
+import com.droiddeck.launcher.gpu.SteamVr
 import java.io.File
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -182,7 +183,10 @@ object Glasses {
     private var nativeChoiceWithoutSerial = false
     private data class DeferredHost(val generation: Long, val key: String?, val previous: GlassesSettings, val screen: Long?)
     private var deferredHost: DeferredHost? = null
-    private data class NativeRestore(val dof: Int, val generation: Long, val key: String?, val temporary: Boolean = true) {
+    private data class NativeRestore(
+        val dof: Int, val generation: Long, val key: String?, val temporary: Boolean = true,
+        val server: SteamVr.Server? = null,
+    ) {
         var retryOffered = false
     }
     private var vrNativeDof: NativeRestore? = null
@@ -439,7 +443,7 @@ object Glasses {
     }
 
     internal fun steamVrUnavailable(now: Long = SystemClock.uptimeMillis(), serverAlive: () -> Boolean? = {
-        com.droiddeck.launcher.gpu.SteamVr.serverRunning()
+        SteamVr.ownerRunning(vrNativeDof?.server)
     }) = post {
         val current = _state.value
         if (!current.vrActive || current.viture?.supportsNative != true || queuedVrStarts.get() != 0) {
@@ -827,7 +831,9 @@ object Glasses {
             if (suspendNative && active) {
                 // Stopping the IMU may have changed the mode since the last notification.
                 val pending = NativeRestore(checkNotNull(dof).toInt(), linkGeneration, hostKey ?: nativeRestoreKey(),
-                    temporary = dofAction == DofAction.SUSPEND)
+                    temporary = dofAction == DofAction.SUSPEND,
+                    server = if (dofAction == DofAction.SUSPEND) SteamVr.sceneServer(
+                        File(app.filesDir, ".wayland-rt/droiddeck-steamvr/scene-focus.json")) else null)
                 if (!saveNativeRestore(pending)) {
                     readAfterFailure()
                     vitureError(-10)
@@ -1215,11 +1221,18 @@ object Glasses {
         applyScreenTracking(on, sameLink = true)
     }
 
+    private fun agentPreferenceOnly(target: GlassesLink?): Boolean {
+        if (target !is VitureDeviceLink || AgentAccess.commandsAllowedForUiAction()) return false
+        val device = _state.value.viture ?: return false
+        return device.nativeTrackingKnown && !device.nativeTracking
+    }
+
     internal fun setAgent3dof(on: Boolean) {
         val generation = linkGeneration
         val target = link
-        post(requiresCommands = on && target is VitureDeviceLink) {
-            applyScreenTracking(on, target != null && generation == linkGeneration && link === target)
+        val preferenceOnly = on && agentPreferenceOnly(target)
+        post(requiresCommands = on && target is VitureDeviceLink && !preferenceOnly) {
+            applyScreenTracking(on, !preferenceOnly && target != null && generation == linkGeneration && link === target)
         }
     }
 
@@ -1263,8 +1276,10 @@ object Glasses {
         val generation = linkGeneration
         val target = link
         if (!on) return post { disableHostTracking(generation == linkGeneration && link === target) }
-        post(requiresCommands = target is VitureDeviceLink) {
-            if (target != null && generation == linkGeneration && link === target) return@post enableHostTracking()
+        val preferenceOnly = agentPreferenceOnly(target)
+        post(requiresCommands = target is VitureDeviceLink && !preferenceOnly) {
+            if (!preferenceOnly && target != null && generation == linkGeneration && link === target)
+                return@post enableHostTracking()
             saveHostPreference(screen = false)
         }
     }
@@ -2343,7 +2358,7 @@ object Glasses {
                     picture3d = pending.previous.picture3d)
                 else it.copy(headTracking = false)
             }
-            if (pending.key != nativeRestoreKey()) return vitureError(-10)
+            if (pending.key != null && pending.key != nativeRestoreKey()) return vitureError(-10)
             return enableHostTracking(screen)
         }
         val want = needed && _state.value.viture?.nativeTracking != true

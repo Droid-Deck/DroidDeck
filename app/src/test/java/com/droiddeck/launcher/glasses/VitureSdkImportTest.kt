@@ -50,6 +50,24 @@ class VitureSdkImportTest {
         assertTrue(installed.exists())
     }
 
+    @Test fun diagnosticLoadsOnlyVerifiedCommittedFilesWithoutRunningAppRecovery() {
+        val installed = prepare().use { it.install { true } }
+        val stage = orphanStage().apply { mkdir() }
+        assertTrue(VitureSdkImport.loadForDiagnostic(root) { it == installed })
+        val pending = File(root, "activation.pending")
+        pending.writeBytes(byteArrayOf(1))
+        assertFalse(VitureSdkImport.loadForDiagnostic(root) { error("unapproved SDK") })
+        assertTrue(stage.exists())
+        assertTrue(pending.exists())
+        pending.writeBytes(byteArrayOf(0))
+        assertTrue(VitureSdkImport.loadForDiagnostic(root) { it == installed })
+        assertTrue(pending.exists())
+        File(installed, "libglasses.so").appendText("changed")
+        assertFalse(VitureSdkImport.loadForDiagnostic(root) { error("modified SDK") })
+        VitureSdkImport.remove(root)
+        assertFalse(VitureSdkImport.loadForDiagnostic(root) { error("removed SDK") })
+    }
+
     @Test fun removalDiscardsBothTheSavedSdkAndItsRecoveryCopy() {
         val installed = prepare().use { it.install { true } }
         installed.copyRecursively(File(root, "previous"))
