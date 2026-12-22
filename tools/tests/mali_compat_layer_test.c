@@ -95,11 +95,31 @@ static uint32_t driver_destroy_shader_module_calls;
 static VkShaderModule driver_pipeline_stage_module;
 static VkPipelineCreateFlags driver_pipeline_create_flags[4];
 static VkPipelineCreateFlags2 driver_pipeline_flags2[4];
+static VkGraphicsPipelineLibraryFlagsEXT driver_pipeline_gpl_flags[4];
+static uint32_t driver_pipeline_stage_count[4];
+static VkShaderStageFlagBits driver_pipeline_stage_flags[4][8];
+static VkShaderModule driver_pipeline_stage_modules[4][8];
 static uint32_t driver_pipeline_view_mask[4];
+static VkFormat driver_pipeline_depth_fmt[4];
+static VkFormat driver_pipeline_stencil_fmt[4];
 static uint32_t driver_pipeline_color_att_count[4];
+static VkFormat driver_pipeline_color_formats[4][8];
+static bool driver_pipeline_has_ms[4];
+static VkSampleCountFlagBits driver_pipeline_ms_samples[4];
+static bool driver_pipeline_ms_has_mask[4];
+static VkSampleMask driver_pipeline_ms_mask[4][2];
+static bool driver_pipeline_has_ds[4];
+static VkBool32 driver_pipeline_ds_test[4];
+static VkCompareOp driver_pipeline_ds_op[4];
+static bool driver_pipeline_has_cb[4];
 static bool driver_pipeline_vp_null[4];
 static bool driver_pipeline_sc_null[4];
 static VkPipelineLayout driver_pipeline_layouts[4];
+#define MOCK_MOD_HIST 16
+static VkShaderModule driver_mod_handles[MOCK_MOD_HIST];
+static uint32_t driver_mod_words[MOCK_MOD_HIST][512];
+static size_t driver_mod_counts[MOCK_MOD_HIST];
+static uint32_t driver_mod_hist_next;
 static uint32_t driver_create_pipeline_layout_calls;
 static uint32_t driver_destroy_pipeline_layout_calls;
 static VkPipelineLayout driver_last_destroyed_pipeline_layout;
@@ -411,6 +431,8 @@ static void VKAPI_CALL mock_properties(VkPhysicalDevice physical, VkPhysicalDevi
     properties->limits.maxFragmentDualSrcAttachments =
         physical == (VkPhysicalDevice)&mock_capable || physical == (VkPhysicalDevice)&mock_capable_khr;
     properties->limits.maxBoundDescriptorSets = 15;
+    properties->limits.maxVertexOutputComponents = 64;
+    properties->limits.maxFragmentInputComponents = 64;
 }
 
 static void VKAPI_CALL mock_properties2(VkPhysicalDevice physical, VkPhysicalDeviceProperties2 *properties)
@@ -545,12 +567,31 @@ static void capture_code(const uint32_t *words, size_t size)
     memcpy(driver_code, words, size);
 }
 
+static const uint32_t *find_driver_mod_code(VkShaderModule mod, size_t *out_count)
+{
+    for (uint32_t i = 0; i < MOCK_MOD_HIST; i++) {
+        uint32_t idx = (driver_mod_hist_next - 1u - i) % MOCK_MOD_HIST;
+        if (driver_mod_handles[idx] == mod && driver_mod_counts[idx] > 0) {
+            *out_count = driver_mod_counts[idx];
+            return driver_mod_words[idx];
+        }
+    }
+    *out_count = 0;
+    return NULL;
+}
+
 static VkResult VKAPI_CALL mock_create_shader_module(VkDevice device, const VkShaderModuleCreateInfo *info,
                                                      const VkAllocationCallbacks *allocator, VkShaderModule *module)
 {
     driver_create_shader_module_calls++;
     capture_code(info->pCode, info->codeSize);
     *module = (VkShaderModule)(uintptr_t)(mock_next_handle++);
+    uint32_t slot = driver_mod_hist_next++ % MOCK_MOD_HIST;
+    driver_mod_handles[slot] = *module;
+    size_t wc = info->codeSize / sizeof(uint32_t);
+    driver_mod_counts[slot] = wc <= 512 ? wc : 0;
+    if (driver_mod_counts[slot])
+        memcpy(driver_mod_words[slot], info->pCode, info->codeSize);
     return VK_SUCCESS;
 }
 
@@ -558,6 +599,30 @@ static void VKAPI_CALL mock_destroy_shader_module(VkDevice device, VkShaderModul
                                                   const VkAllocationCallbacks *allocator)
 {
     driver_destroy_shader_module_calls++;
+}
+
+struct mock_rp_entry {
+    VkRenderPass rp;
+    uint32_t subpass_count;
+    uint8_t subpass_flags[4];
+};
+static struct mock_rp_entry mock_rps[64];
+static uint32_t mock_rp_next;
+
+static void mock_rp_lookup(VkRenderPass rp, uint32_t subpass, bool *has_color, bool *has_ds)
+{
+    *has_color = false;
+    *has_ds = false;
+    for (uint32_t i = 0; i < 64; i++) {
+        uint32_t idx = (mock_rp_next - 1u - i) % 64;
+        if (mock_rps[idx].rp == rp) {
+            if (subpass < mock_rps[idx].subpass_count) {
+                *has_color = (mock_rps[idx].subpass_flags[subpass] & 1u) != 0;
+                *has_ds = (mock_rps[idx].subpass_flags[subpass] & 2u) != 0;
+            }
+            return;
+        }
+    }
 }
 
 static VkResult VKAPI_CALL mock_create_graphics_pipelines(VkDevice device, VkPipelineCache cache, uint32_t count,
@@ -572,11 +637,85 @@ static VkResult VKAPI_CALL mock_create_graphics_pipelines(VkDevice device, VkPip
         fail_after_allocations = 0;
         mock_arm_oom_on_call = -1;
     }
+    VkGraphicsPipelineLibraryFlagsEXT info0_gpl = 0;
+    const VkPipelineRenderingCreateInfo *info0_rend = NULL;
+    if (count > 0) {
+        for (const VkBaseInStructure *s = infos[0].pNext; s; s = s->pNext) {
+            if (s->sType == VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT)
+                info0_gpl = ((const VkGraphicsPipelineLibraryCreateInfoEXT *)s)->flags;
+            else if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO &&
+                     infos[0].renderPass == VK_NULL_HANDLE)
+                info0_rend = (const VkPipelineRenderingCreateInfo *)s;
+        }
+    }
+    bool info0_has_pre_rast =
+        (info0_gpl == 0) || (info0_gpl & VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT);
+    bool info0_has_fs = (info0_gpl == 0) || (info0_gpl & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT);
+    bool info0_has_foi =
+        (info0_gpl == 0) || (info0_gpl & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT);
+
+    bool dyn_raster_discard = false;
+    bool dyn_samples = false;
+    bool dyn_sample_mask = false;
+    bool dyn_blend_enable = false;
+    bool dyn_blend_eq = false;
+    bool dyn_color_write_mask = false;
+    if (count > 0 && infos[0].pDynamicState && infos[0].pDynamicState->pDynamicStates) {
+        for (uint32_t i = 0; i < infos[0].pDynamicState->dynamicStateCount; i++) {
+            VkDynamicState st = infos[0].pDynamicState->pDynamicStates[i];
+            if (st == VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE)
+                dyn_raster_discard = true;
+            else if (st == VK_DYNAMIC_STATE_RASTERIZATION_SAMPLES_EXT)
+                dyn_samples = true;
+            else if (st == VK_DYNAMIC_STATE_SAMPLE_MASK_EXT)
+                dyn_sample_mask = true;
+            else if (st == VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT)
+                dyn_blend_enable = true;
+            else if (st == VK_DYNAMIC_STATE_COLOR_BLEND_EQUATION_EXT)
+                dyn_blend_eq = true;
+            else if (st == VK_DYNAMIC_STATE_COLOR_WRITE_MASK_EXT)
+                dyn_color_write_mask = true;
+        }
+    }
+    bool dyn_blend_attachments = dyn_blend_enable && dyn_blend_eq && dyn_color_write_mask;
+    bool active_raster = count > 0 &&
+                         (!(info0_has_pre_rast && infos[0].pRasterizationState &&
+                            infos[0].pRasterizationState->rasterizerDiscardEnable) ||
+                          dyn_raster_discard);
+    bool rp_has_ds = false;
+    bool rp_has_color = false;
+    if (count > 0) {
+        if (infos[0].renderPass != VK_NULL_HANDLE) {
+            mock_rp_lookup(infos[0].renderPass, infos[0].subpass, &rp_has_color, &rp_has_ds);
+        } else if (info0_rend) {
+            rp_has_ds = info0_rend->depthAttachmentFormat != VK_FORMAT_UNDEFINED ||
+                        info0_rend->stencilAttachmentFormat != VK_FORMAT_UNDEFINED;
+            rp_has_color = info0_rend->colorAttachmentCount != 0;
+        } else {
+            rp_has_ds = (info0_gpl == 0);
+            rp_has_color = (info0_gpl == 0);
+        }
+    }
+    bool use_ms = count > 0 && (info0_has_fs || info0_has_foi) && active_raster && infos[0].pMultisampleState != NULL;
+    bool use_ds = count > 0 && info0_has_fs && active_raster && rp_has_ds && infos[0].pDepthStencilState != NULL;
+    bool use_cb =
+        count > 0 && info0_has_foi && active_raster && rp_has_color && infos[0].pColorBlendState != NULL;
+
     if (count > 0 && call_idx < 4) {
         driver_pipeline_create_flags[call_idx] = infos[0].flags;
         driver_pipeline_flags2[call_idx] = 0;
+        driver_pipeline_gpl_flags[call_idx] = info0_gpl;
+        driver_pipeline_stage_count[call_idx] = infos[0].stageCount;
+        uint32_t sc = infos[0].stageCount < 8 ? infos[0].stageCount : 8;
+        for (uint32_t s = 0; s < sc && infos[0].pStages; s++) {
+            driver_pipeline_stage_flags[call_idx][s] = infos[0].pStages[s].stage;
+            driver_pipeline_stage_modules[call_idx][s] = infos[0].pStages[s].module;
+        }
         driver_pipeline_view_mask[call_idx] = 0;
+        driver_pipeline_depth_fmt[call_idx] = VK_FORMAT_UNDEFINED;
+        driver_pipeline_stencil_fmt[call_idx] = VK_FORMAT_UNDEFINED;
         driver_pipeline_color_att_count[call_idx] = 0;
+        memset(driver_pipeline_color_formats[call_idx], 0, sizeof(driver_pipeline_color_formats[call_idx]));
         driver_pipeline_layouts[call_idx] = infos[0].layout;
         driver_pipeline_render_passes[call_idx] = infos[0].renderPass;
         driver_pipeline_vp_null[call_idx] =
@@ -586,12 +725,48 @@ static VkResult VKAPI_CALL mock_create_graphics_pipelines(VkDevice device, VkPip
         for (const VkBaseInStructure *s = infos[0].pNext; s; s = s->pNext) {
             if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO)
                 driver_pipeline_flags2[call_idx] = ((const VkPipelineCreateFlags2CreateInfo *)s)->flags;
-            else if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO) {
+            else if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO &&
+                     infos[0].renderPass == VK_NULL_HANDLE) {
                 const VkPipelineRenderingCreateInfo *r = (const VkPipelineRenderingCreateInfo *)s;
                 driver_pipeline_view_mask[call_idx] = r->viewMask;
-                driver_pipeline_color_att_count[call_idx] = r->colorAttachmentCount;
+                if (info0_has_fs || info0_has_foi) {
+                    driver_pipeline_depth_fmt[call_idx] = r->depthAttachmentFormat;
+                    driver_pipeline_stencil_fmt[call_idx] = r->stencilAttachmentFormat;
+                }
+                if (info0_has_foi) {
+                    driver_pipeline_color_att_count[call_idx] = r->colorAttachmentCount;
+                    uint32_t cn = r->colorAttachmentCount < 8 ? r->colorAttachmentCount : 8;
+                    if (cn && r->pColorAttachmentFormats) {
+                        memcpy(driver_pipeline_color_formats[call_idx], r->pColorAttachmentFormats,
+                               cn * sizeof(VkFormat));
+                    }
+                }
             }
         }
+        driver_pipeline_has_ms[call_idx] = use_ms;
+        driver_pipeline_ms_samples[call_idx] = 0;
+        driver_pipeline_ms_has_mask[call_idx] = false;
+        memset(driver_pipeline_ms_mask[call_idx], 0, sizeof(driver_pipeline_ms_mask[call_idx]));
+        if (use_ms) {
+            driver_pipeline_ms_samples[call_idx] = infos[0].pMultisampleState->rasterizationSamples;
+            if (!dyn_sample_mask && !dyn_samples && infos[0].pMultisampleState->pSampleMask) {
+                uint32_t samples = (uint32_t)infos[0].pMultisampleState->rasterizationSamples;
+                if (samples && samples <= 64 && (samples & (samples - 1)) == 0) {
+                    uint32_t words = (samples + 31u) / 32u;
+                    driver_pipeline_ms_has_mask[call_idx] = true;
+                    memcpy(driver_pipeline_ms_mask[call_idx], infos[0].pMultisampleState->pSampleMask,
+                           words * sizeof(VkSampleMask));
+                }
+            }
+        }
+        driver_pipeline_has_ds[call_idx] = use_ds;
+        driver_pipeline_ds_test[call_idx] = VK_FALSE;
+        driver_pipeline_ds_op[call_idx] = VK_COMPARE_OP_NEVER;
+        if (use_ds) {
+            driver_pipeline_ds_test[call_idx] = infos[0].pDepthStencilState->depthTestEnable;
+            driver_pipeline_ds_op[call_idx] = infos[0].pDepthStencilState->depthCompareOp;
+        }
+        driver_pipeline_has_cb[call_idx] = use_cb;
     }
     bool check_fail_on_compile = mock_fail_on_compile_returns_required;
     if (check_fail_on_compile && mock_fail_on_compile_skip_calls > 0) {
@@ -600,7 +775,7 @@ static VkResult VKAPI_CALL mock_create_graphics_pipelines(VkDevice device, VkPip
     }
     if (count > 0) {
         const VkPipelineColorBlendStateCreateInfo *blend = infos[0].pColorBlendState;
-        if (blend && blend->pAttachments) {
+        if (use_cb && !dyn_blend_attachments && blend->pAttachments) {
             driver_attachment_count = blend->attachmentCount;
             memcpy(driver_attachments, blend->pAttachments, blend->attachmentCount * sizeof(*driver_attachments));
         }
@@ -624,7 +799,7 @@ static VkResult VKAPI_CALL mock_create_graphics_pipelines(VkDevice device, VkPip
                 }
             }
         }
-        if (infos[0].pDepthStencilState)
+        if (use_ds)
             driver_pipeline_depth_op = infos[0].pDepthStencilState->depthCompareOp;
         driver_saw_pipeline_divisor = false;
         driver_pipeline_vi_pnext = infos[0].pVertexInputState ? infos[0].pVertexInputState->pNext : NULL;
@@ -722,6 +897,25 @@ static VkResult VKAPI_CALL mock_create_render_pass(VkDevice device, const VkRend
 {
     driver_create_render_pass_calls++;
     *render_pass = (VkRenderPass)(uintptr_t)(mock_next_handle++);
+    struct mock_rp_entry *e = &mock_rps[mock_rp_next++ % 64];
+    memset(e, 0, sizeof(*e));
+    e->rp = *render_pass;
+    if (info && info->subpassCount && info->pSubpasses) {
+        e->subpass_count = info->subpassCount < 4 ? info->subpassCount : 4;
+        for (uint32_t s = 0; s < e->subpass_count; s++) {
+            const VkSubpassDescription *sub = &info->pSubpasses[s];
+            if (sub->pColorAttachments) {
+                for (uint32_t a = 0; a < sub->colorAttachmentCount; a++) {
+                    if (sub->pColorAttachments[a].attachment != VK_ATTACHMENT_UNUSED) {
+                        e->subpass_flags[s] |= 1u;
+                        break;
+                    }
+                }
+            }
+            if (sub->pDepthStencilAttachment && sub->pDepthStencilAttachment->attachment != VK_ATTACHMENT_UNUSED)
+                e->subpass_flags[s] |= 2u;
+        }
+    }
     return VK_SUCCESS;
 }
 
@@ -731,6 +925,25 @@ static VkResult VKAPI_CALL mock_create_render_pass2(VkDevice device, const VkRen
 {
     driver_create_render_pass_calls++;
     *render_pass = (VkRenderPass)(uintptr_t)(mock_next_handle++);
+    struct mock_rp_entry *e = &mock_rps[mock_rp_next++ % 64];
+    memset(e, 0, sizeof(*e));
+    e->rp = *render_pass;
+    if (info && info->subpassCount && info->pSubpasses) {
+        e->subpass_count = info->subpassCount < 4 ? info->subpassCount : 4;
+        for (uint32_t s = 0; s < e->subpass_count; s++) {
+            const VkSubpassDescription2 *sub = &info->pSubpasses[s];
+            if (sub->pColorAttachments) {
+                for (uint32_t a = 0; a < sub->colorAttachmentCount; a++) {
+                    if (sub->pColorAttachments[a].attachment != VK_ATTACHMENT_UNUSED) {
+                        e->subpass_flags[s] |= 1u;
+                        break;
+                    }
+                }
+            }
+            if (sub->pDepthStencilAttachment && sub->pDepthStencilAttachment->attachment != VK_ATTACHMENT_UNUSED)
+                e->subpass_flags[s] |= 2u;
+        }
+    }
     return VK_SUCCESS;
 }
 
@@ -2388,6 +2601,28 @@ static void test_vertex_divisor_and_a2r_snorm(void)
         fail_after_allocations = -1;
         assert(oom_rp == VK_NULL_HANDLE && driver_create_render_pass_calls == 0 &&
                rb_dev->render_passes.reserved == 0);
+
+        VkSubpassDescription subpass_desc = {.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS};
+        VkSubpassDescription2 subpass2_desc = {
+            .sType = VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_2,
+            .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
+        };
+        rp_ci.subpassCount = 1;
+        rp_ci.pSubpasses = &subpass_desc;
+        rp2_ci.subpassCount = 1;
+        rp2_ci.pSubpasses = &subpass2_desc;
+
+        oom_rp = (VkRenderPass)(uintptr_t)0xdead;
+        fail_after_allocations = 1; /* 0: dep, 1: subpass_flags */
+        assert(create_rp(device, &rp_ci, NULL, &oom_rp) == VK_ERROR_OUT_OF_HOST_MEMORY);
+        fail_after_allocations = -1;
+        assert(oom_rp == VK_NULL_HANDLE && driver_create_render_pass_calls == 0);
+
+        oom_rp = (VkRenderPass)(uintptr_t)0xdead;
+        fail_after_allocations = 1; /* 0: dep, 1: subpass_flags */
+        assert(create_rp2(device, &rp2_ci, NULL, &oom_rp) == VK_ERROR_OUT_OF_HOST_MEMORY);
+        fail_after_allocations = -1;
+        assert(oom_rp == VK_NULL_HANDLE && driver_create_render_pass_calls == 0);
 
         VkPipelineLayout indep_layout = VK_NULL_HANDLE;
         VkRenderPass indep_rp = VK_NULL_HANDLE;
@@ -5678,7 +5913,15 @@ static void test_inherited_pre_rast_snapshot_and_siblings(void)
     fragment_shader(&frag_spv, 0x00010000, false);
 
     VkPipelineLayoutCreateInfo pl_ci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-    VkRenderPassCreateInfo2 rp2_ci = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO_2};
+    VkSubpassDescription2 rp2_subpass = {
+        .sType = VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_2,
+        .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
+    };
+    VkRenderPassCreateInfo2 rp2_ci = {
+        .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO_2,
+        .subpassCount = 1,
+        .pSubpasses = &rp2_subpass,
+    };
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkRenderPass rp = VK_NULL_HANDLE;
     assert(create_pl(device, &pl_ci, NULL, &layout) == VK_SUCCESS);
@@ -5903,7 +6146,8 @@ static void test_inherited_pre_rast_snapshot_and_siblings(void)
     fail_after_allocations = 4;
     assert(create_gfx(device, VK_NULL_HANDLE, 1, &oom_wrap_info, NULL, &oom_wrap) == VK_ERROR_OUT_OF_HOST_MEMORY);
     fail_after_allocations = -1;
-    assert(failed_allocations == 1 && failed_alloc_nmemb == 1 && failed_alloc_size <= 16);
+    assert(failed_allocations == 1 && failed_alloc_nmemb == 1 && failed_alloc_size <= 24);
+    size_t held_dep_alloc_size = failed_alloc_size;
     assert(oom_wrap == VK_NULL_HANDLE && driver_destroyed_pipeline_count == 1);
     assert(map_get(&dev->held_pipelines, (uint64_t)(uintptr_t)sib_oom1) == NULL);
     assert(dev->held_pipelines.count == 0);
@@ -5918,7 +6162,7 @@ static void test_inherited_pre_rast_snapshot_and_siblings(void)
     fail_after_allocations = 5;
     assert(create_gfx(device, VK_NULL_HANDLE, 1, &oom_wrap_info, NULL, &oom_wrap) == VK_ERROR_OUT_OF_HOST_MEMORY);
     fail_after_allocations = -1;
-    assert(failed_allocations == 1 && failed_alloc_size > 16);
+    assert(failed_allocations == 1 && failed_alloc_size > held_dep_alloc_size);
     assert(oom_wrap == VK_NULL_HANDLE && driver_destroyed_pipeline_count == 1);
     assert(map_get(&dev->held_pipelines, (uint64_t)(uintptr_t)sib_oom1) == NULL);
     assert(map_get(&dev->held_pipelines, (uint64_t)(uintptr_t)sib_oom2) == NULL);
@@ -6296,6 +6540,799 @@ static void test_compute_pipeline_inline_rewrite_fallback(void)
     destroy_device(device);
 }
 
+static bool spirv_has_rb_shuffle(const uint32_t *words, size_t count)
+{
+    for (size_t i = 5; i < count;) {
+        uint32_t wc = words[i] >> 16;
+        uint32_t op = words[i] & 0xffffu;
+        assert(wc > 0 && i + wc <= count);
+        if (op == SpvOpVectorShuffle && wc == 9 && words[i + 5] == 2 && words[i + 6] == 1 &&
+            words[i + 7] == 0 && words[i + 8] == 3)
+            return true;
+        i += wc;
+    }
+    return false;
+}
+
+static void test_combined_gpl_pre_rast_libraries(void)
+{
+    VkPhysicalDeviceFeatures enabled = {.dualSrcBlend = VK_TRUE};
+    VkDevice device;
+    assert(create_device((VkPhysicalDevice)&mock_lacking, NULL, &enabled, &device) == VK_SUCCESS);
+    struct device *dev = device_from_handle(device);
+
+    PFN_vkCreatePipelineLayout create_pl =
+        (PFN_vkCreatePipelineLayout)layer_gdpa(device, "vkCreatePipelineLayout");
+    PFN_vkDestroyPipelineLayout destroy_pl =
+        (PFN_vkDestroyPipelineLayout)layer_gdpa(device, "vkDestroyPipelineLayout");
+    PFN_vkCreateRenderPass2 create_rp2 =
+        (PFN_vkCreateRenderPass2)layer_gdpa(device, "vkCreateRenderPass2");
+    PFN_vkDestroyRenderPass destroy_rp =
+        (PFN_vkDestroyRenderPass)layer_gdpa(device, "vkDestroyRenderPass");
+    PFN_vkCreateShaderModule create_sm =
+        (PFN_vkCreateShaderModule)layer_gdpa(device, "vkCreateShaderModule");
+    PFN_vkDestroyShaderModule destroy_sm =
+        (PFN_vkDestroyShaderModule)layer_gdpa(device, "vkDestroyShaderModule");
+    PFN_vkCreateGraphicsPipelines create_gfx =
+        (PFN_vkCreateGraphicsPipelines)layer_gdpa(device, "vkCreateGraphicsPipelines");
+    PFN_vkDestroyPipeline destroy_pipe =
+        (PFN_vkDestroyPipeline)layer_gdpa(device, "vkDestroyPipeline");
+
+    static const uint32_t vert_rb_words[] = {
+        SpvMagicNumber, 0x00010300, 0, 13, 0,
+        (2u << 16) | SpvOpCapability, SpvCapabilityShader,
+        (3u << 16) | SpvOpMemoryModel, SpvAddressingModelLogical, SpvMemoryModelGLSL450,
+        (7u << 16) | SpvOpEntryPoint, SpvExecutionModelVertex, 1, 0x6e69616d, 0, 6, 7,
+        (4u << 16) | SpvOpDecorate, 6, SpvDecorationLocation, 0,
+        (4u << 16) | SpvOpDecorate, 7, SpvDecorationLocation, 0,
+        (2u << 16) | SpvOpTypeVoid, 2,
+        (3u << 16) | SpvOpTypeFloat, 3, 32,
+        (4u << 16) | SpvOpTypeVector, 4, 3, 4,
+        (4u << 16) | SpvOpTypePointer, 5, SpvStorageClassInput, 4,
+        (4u << 16) | SpvOpTypePointer, 8, SpvStorageClassOutput, 4,
+        (4u << 16) | SpvOpVariable, 5, 6, SpvStorageClassInput,
+        (4u << 16) | SpvOpVariable, 8, 7, SpvStorageClassOutput,
+        (3u << 16) | SpvOpTypeFunction, 9, 2,
+        (5u << 16) | SpvOpFunction, 2, 1, 0, 9,
+        (2u << 16) | SpvOpLabel, 10,
+        (4u << 16) | SpvOpLoad, 4, 11, 6,
+        (3u << 16) | SpvOpStore, 7, 11,
+        (1u << 16) | SpvOpReturn,
+        (1u << 16) | SpvOpFunctionEnd,
+    };
+    struct spirv plain_frag, dual_frag;
+    fragment_shader(&plain_frag, 0x00010000, false);
+    fragment_shader(&dual_frag, 0x00010000, true);
+
+    VkVertexInputAttributeDescription rb_attr = {0, 0, VK_FORMAT_A2R10G10B10_SNORM_PACK32, 0};
+    VkPipelineVertexInputStateCreateInfo rb_vi = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+        .vertexAttributeDescriptionCount = 1,
+        .pVertexAttributeDescriptions = &rb_attr,
+    };
+    VkGraphicsPipelineLibraryCreateInfoEXT vi_gpl = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT,
+        .flags = VK_GRAPHICS_PIPELINE_LIBRARY_VERTEX_INPUT_INTERFACE_BIT_EXT,
+    };
+    VkGraphicsPipelineCreateInfo vi_info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &vi_gpl,
+        .flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR,
+        .pVertexInputState = &rb_vi,
+    };
+    VkPipeline vi_lib = VK_NULL_HANDLE;
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &vi_info, NULL, &vi_lib) == VK_SUCCESS);
+
+    /* 1. Combined PRE_RAST | FRAGMENT_SHADER library with multisample, depth-stencil, dynamic rendering,
+     *    and an ignored pColorBlendState / pColorAttachmentFormats (FOI absent). */
+    VkPipelineLayoutCreateInfo pl_ci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    assert(create_pl(device, &pl_ci, NULL, &layout) == VK_SUCCESS);
+
+    VkShaderModule vert_mod = VK_NULL_HANDLE, frag_mod = VK_NULL_HANDLE;
+    VkShaderModuleCreateInfo vert_sm_ci = {
+        .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+        .codeSize = sizeof(vert_rb_words),
+        .pCode = vert_rb_words,
+    };
+    VkShaderModuleCreateInfo frag_sm_ci = {
+        .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+        .codeSize = plain_frag.n * sizeof(uint32_t),
+        .pCode = plain_frag.w,
+    };
+    assert(create_sm(device, &vert_sm_ci, NULL, &vert_mod) == VK_SUCCESS);
+    assert(create_sm(device, &frag_sm_ci, NULL, &frag_mod) == VK_SUCCESS);
+
+    VkPipelineShaderStageCreateInfo comb_stages[2] = {
+        {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .stage = VK_SHADER_STAGE_VERTEX_BIT,
+            .module = vert_mod,
+            .pName = "main",
+        },
+        {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+            .module = frag_mod,
+            .pName = "main",
+        },
+    };
+    VkSampleMask ms_mask = 0x5u;
+    VkPipelineMultisampleStateCreateInfo ms_ci = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+        .rasterizationSamples = VK_SAMPLE_COUNT_4_BIT,
+        .pSampleMask = &ms_mask,
+    };
+    VkPipelineDepthStencilStateCreateInfo ds_ci = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+        .depthTestEnable = VK_FALSE,
+        .depthCompareOp = VK_COMPARE_OP_NEVER,
+    };
+    VkPipelineColorBlendStateCreateInfo ignored_cb = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+        .pNext = (const void *)(uintptr_t)0x1,
+    };
+    VkGraphicsPipelineLibraryCreateInfoEXT comb_gpl = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT,
+        .flags = VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT |
+                 VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT,
+    };
+    VkPipelineRenderingCreateInfo comb_rendering = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
+        .pNext = &comb_gpl,
+        .viewMask = 0x3,
+        .colorAttachmentCount = 2,
+        .pColorAttachmentFormats = (const VkFormat *)(uintptr_t)0x1,
+        .depthAttachmentFormat = VK_FORMAT_D32_SFLOAT,
+        .stencilAttachmentFormat = VK_FORMAT_S8_UINT,
+    };
+    VkGraphicsPipelineCreateInfo comb_info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &comb_rendering,
+        .flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR,
+        .stageCount = 2,
+        .pStages = comb_stages,
+        .pMultisampleState = &ms_ci,
+        .pDepthStencilState = &ds_ci,
+        .pColorBlendState = &ignored_cb,
+        .layout = layout,
+    };
+    VkPipeline comb_lib = VK_NULL_HANDLE;
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &comb_info, NULL, &comb_lib) == VK_SUCCESS);
+
+    destroy_sm(device, vert_mod, NULL);
+    destroy_sm(device, frag_mod, NULL);
+    destroy_pl(device, layout, NULL);
+
+    VkPipeline link1[2] = {vi_lib, comb_lib};
+    VkPipelineLibraryCreateInfoKHR link1_ci = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR,
+        .libraryCount = 2,
+        .pLibraries = link1,
+    };
+    VkGraphicsPipelineCreateInfo exec1_info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &link1_ci,
+    };
+    VkPipeline exec1 = VK_NULL_HANDLE;
+    driver_create_graphics_pipelines_calls = 0;
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &exec1_info, NULL, &exec1) == VK_SUCCESS);
+    assert(driver_create_graphics_pipelines_calls == 2);
+    assert(driver_pipeline_gpl_flags[0] ==
+           (VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT |
+            VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT));
+    assert(driver_pipeline_stage_count[0] == 2);
+    assert(driver_pipeline_stage_flags[0][0] == VK_SHADER_STAGE_VERTEX_BIT);
+    assert(driver_pipeline_stage_flags[0][1] == VK_SHADER_STAGE_FRAGMENT_BIT);
+    size_t vs_wc = 0, fs_wc = 0;
+    const uint32_t *vs_words = find_driver_mod_code(driver_pipeline_stage_modules[0][0], &vs_wc);
+    const uint32_t *fs_words = find_driver_mod_code(driver_pipeline_stage_modules[0][1], &fs_wc);
+    assert(vs_words && spirv_has_rb_shuffle(vs_words, vs_wc));
+    assert(fs_words && fs_wc == plain_frag.n && !memcmp(fs_words, plain_frag.w, fs_wc * sizeof(uint32_t)));
+    assert(driver_pipeline_has_ms[0] && driver_pipeline_ms_samples[0] == VK_SAMPLE_COUNT_4_BIT);
+    assert(driver_pipeline_ms_has_mask[0] && driver_pipeline_ms_mask[0][0] == 0x5u);
+    assert(driver_pipeline_has_ds[0] && driver_pipeline_ds_test[0] == VK_FALSE &&
+           driver_pipeline_ds_op[0] == VK_COMPARE_OP_ALWAYS);
+    assert(!driver_pipeline_has_cb[0]);
+    assert(driver_pipeline_view_mask[0] == 0x3);
+    assert(driver_pipeline_depth_fmt[0] == VK_FORMAT_D32_SFLOAT);
+    assert(driver_pipeline_stencil_fmt[0] == VK_FORMAT_S8_UINT);
+    assert(driver_pipeline_color_att_count[0] == 0);
+
+    driver_destroy_pipeline_layout_calls = 0;
+    destroy_pipe(device, comb_lib, NULL);
+    assert(driver_destroy_pipeline_layout_calls == 1 && driver_last_destroyed_pipeline_layout == layout);
+    destroy_pipe(device, exec1, NULL);
+
+    /* 2. Combined PRE_RAST | FRAGMENT_SHADER | FRAGMENT_OUTPUT_INTERFACE library with 64-sample mask,
+     *    color attachment formats, and dual-source color blend state. */
+    assert(create_sm(device, &vert_sm_ci, NULL, &vert_mod) == VK_SUCCESS);
+    VkShaderModuleCreateInfo dual_sm_ci = {
+        .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+        .codeSize = dual_frag.n * sizeof(uint32_t),
+        .pCode = dual_frag.w,
+    };
+    assert(create_sm(device, &dual_sm_ci, NULL, &frag_mod) == VK_SUCCESS);
+    comb_stages[0].module = vert_mod;
+    comb_stages[1].module = frag_mod;
+
+    VkSampleMask ms64_mask[2] = {0x12345678u, 0x9abcdef0u};
+    VkPipelineMultisampleStateCreateInfo ms64_ci = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+        .rasterizationSamples = VK_SAMPLE_COUNT_64_BIT,
+        .pSampleMask = ms64_mask,
+    };
+    VkPipelineColorBlendAttachmentState dual_att = {
+        .blendEnable = VK_TRUE,
+        .srcColorBlendFactor = VK_BLEND_FACTOR_SRC1_COLOR,
+        .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA,
+        .srcAlphaBlendFactor = VK_BLEND_FACTOR_SRC1_ALPHA,
+        .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC1_COLOR,
+    };
+    VkPipelineColorBlendStateCreateInfo cb_ci = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+        .attachmentCount = 1,
+        .pAttachments = &dual_att,
+    };
+    VkFormat color_fmts[2] = {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_B8G8R8A8_SRGB};
+    VkGraphicsPipelineLibraryCreateInfoEXT all3_gpl = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT,
+        .flags = VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT |
+                 VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT |
+                 VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT,
+    };
+    VkPipelineRenderingCreateInfo all3_rendering = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
+        .pNext = &all3_gpl,
+        .viewMask = 0x5,
+        .colorAttachmentCount = 2,
+        .pColorAttachmentFormats = color_fmts,
+        .depthAttachmentFormat = VK_FORMAT_D24_UNORM_S8_UINT,
+    };
+    VkGraphicsPipelineCreateInfo all3_info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &all3_rendering,
+        .flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR,
+        .stageCount = 2,
+        .pStages = comb_stages,
+        .pMultisampleState = &ms64_ci,
+        .pDepthStencilState = &ds_ci,
+        .pColorBlendState = &cb_ci,
+    };
+    VkPipeline all3_lib = VK_NULL_HANDLE;
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &all3_info, NULL, &all3_lib) == VK_SUCCESS);
+    destroy_sm(device, vert_mod, NULL);
+    destroy_sm(device, frag_mod, NULL);
+
+    VkPipeline link2[2] = {vi_lib, all3_lib};
+    VkPipelineLibraryCreateInfoKHR link2_ci = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR,
+        .libraryCount = 2,
+        .pLibraries = link2,
+    };
+    VkGraphicsPipelineCreateInfo exec2_info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &link2_ci,
+    };
+    VkPipeline exec2 = VK_NULL_HANDLE;
+    driver_create_graphics_pipelines_calls = 0;
+    driver_attachment_count = 0;
+    memset(driver_attachments, 0, sizeof(driver_attachments));
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &exec2_info, NULL, &exec2) == VK_SUCCESS);
+    assert(driver_create_graphics_pipelines_calls == 2);
+    assert(driver_pipeline_gpl_flags[0] == all3_gpl.flags);
+    assert(driver_pipeline_stage_count[0] == 2);
+    vs_words = find_driver_mod_code(driver_pipeline_stage_modules[0][0], &vs_wc);
+    fs_words = find_driver_mod_code(driver_pipeline_stage_modules[0][1], &fs_wc);
+    assert(vs_words && spirv_has_rb_shuffle(vs_words, vs_wc));
+    assert(fs_words && !spirv_uses_dual_source(fs_words, fs_wc));
+    assert(driver_pipeline_has_ms[0] && driver_pipeline_ms_samples[0] == VK_SAMPLE_COUNT_64_BIT);
+    assert(driver_pipeline_ms_has_mask[0] && driver_pipeline_ms_mask[0][0] == 0x12345678u &&
+           driver_pipeline_ms_mask[0][1] == 0x9abcdef0u);
+    assert(driver_pipeline_has_ds[0] && driver_pipeline_ds_test[0] == VK_FALSE &&
+           driver_pipeline_ds_op[0] == VK_COMPARE_OP_ALWAYS);
+    assert(driver_pipeline_view_mask[0] == 0x5);
+    assert(driver_pipeline_depth_fmt[0] == VK_FORMAT_D24_UNORM_S8_UINT);
+    assert(driver_pipeline_stencil_fmt[0] == VK_FORMAT_UNDEFINED);
+    assert(driver_pipeline_color_att_count[0] == 2);
+    assert(driver_pipeline_color_formats[0][0] == VK_FORMAT_R8G8B8A8_UNORM &&
+           driver_pipeline_color_formats[0][1] == VK_FORMAT_B8G8R8A8_SRGB);
+    assert(driver_pipeline_has_cb[0] && driver_attachment_count == 1);
+    assert(driver_attachments[0].srcColorBlendFactor == VK_BLEND_FACTOR_SRC_ALPHA);
+    assert(driver_attachments[0].dstColorBlendFactor == VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA);
+    assert(driver_attachments[0].srcAlphaBlendFactor == VK_BLEND_FACTOR_SRC_ALPHA);
+    assert(driver_attachments[0].dstAlphaBlendFactor == VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA);
+    destroy_pipe(device, exec2, NULL);
+    destroy_pipe(device, all3_lib, NULL);
+
+    /* 3. Combined PRE_RAST | FRAGMENT_SHADER wrapped in a pure-link library L2 ([L_comb, L_foi])
+     *    -> executable E linking [V_a2r, L2] succeeds even after L_comb & L_foi are destroyed. */
+    assert(create_sm(device, &vert_sm_ci, NULL, &vert_mod) == VK_SUCCESS);
+    assert(create_sm(device, &frag_sm_ci, NULL, &frag_mod) == VK_SUCCESS);
+    comb_stages[0].module = vert_mod;
+    comb_stages[1].module = frag_mod;
+    comb_info.layout = VK_NULL_HANDLE;
+    VkPipeline l_comb = VK_NULL_HANDLE;
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &comb_info, NULL, &l_comb) == VK_SUCCESS);
+    destroy_sm(device, vert_mod, NULL);
+    destroy_sm(device, frag_mod, NULL);
+
+    VkGraphicsPipelineLibraryCreateInfoEXT foi_gpl = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT,
+        .flags = VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT,
+    };
+    VkGraphicsPipelineCreateInfo foi_info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &foi_gpl,
+        .flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR,
+        .pColorBlendState = &cb_ci,
+    };
+    VkPipeline l_foi = VK_NULL_HANDLE;
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &foi_info, NULL, &l_foi) == VK_SUCCESS);
+
+    VkPipeline l2_libs[2] = {l_comb, l_foi};
+    VkPipelineLibraryCreateInfoKHR l2_link = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR,
+        .libraryCount = 2,
+        .pLibraries = l2_libs,
+    };
+    VkGraphicsPipelineCreateInfo l2_info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &l2_link,
+        .flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR,
+    };
+    VkPipeline l2 = VK_NULL_HANDLE;
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &l2_info, NULL, &l2) == VK_SUCCESS);
+    destroy_pipe(device, l_comb, NULL);
+    destroy_pipe(device, l_foi, NULL);
+    assert(dev->held_pipelines.count == 1);
+
+    VkPipeline exec3_libs[2] = {vi_lib, l2};
+    VkPipelineLibraryCreateInfoKHR exec3_link = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR,
+        .libraryCount = 2,
+        .pLibraries = exec3_libs,
+    };
+    VkGraphicsPipelineCreateInfo exec3_info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &exec3_link,
+    };
+    VkPipeline exec3 = VK_NULL_HANDLE;
+    driver_create_graphics_pipelines_calls = 0;
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &exec3_info, NULL, &exec3) == VK_SUCCESS);
+    assert(driver_create_graphics_pipelines_calls == 2);
+    assert(driver_pipeline_gpl_flags[0] ==
+           (VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT |
+            VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT));
+    assert(driver_pipeline_stage_count[0] == 2);
+    vs_words = find_driver_mod_code(driver_pipeline_stage_modules[0][0], &vs_wc);
+    fs_words = find_driver_mod_code(driver_pipeline_stage_modules[0][1], &fs_wc);
+    assert(vs_words && spirv_has_rb_shuffle(vs_words, vs_wc));
+    assert(fs_words && fs_wc == plain_frag.n && !memcmp(fs_words, plain_frag.w, fs_wc * sizeof(uint32_t)));
+    assert(driver_pipeline_has_ms[0] && driver_pipeline_ms_samples[0] == VK_SAMPLE_COUNT_4_BIT);
+    assert(driver_pipeline_ms_has_mask[0] && driver_pipeline_ms_mask[0][0] == 0x5u);
+    assert(driver_pipeline_has_ds[0] && driver_pipeline_ds_test[0] == VK_FALSE &&
+           driver_pipeline_ds_op[0] == VK_COMPARE_OP_ALWAYS);
+    assert(!driver_pipeline_has_cb[0]);
+    assert(driver_pipeline_view_mask[0] == 0x3);
+    assert(driver_pipeline_depth_fmt[0] == VK_FORMAT_D32_SFLOAT);
+    assert(driver_pipeline_stencil_fmt[0] == VK_FORMAT_S8_UINT);
+    assert(driver_pipeline_color_att_count[0] == 0);
+    assert(driver_linked_library_count == 3);
+    assert(driver_linked_libraries[0] == vi_lib);
+    assert(driver_linked_libraries[1] != VK_NULL_HANDLE && driver_linked_libraries[1] != l2);
+    assert(driver_linked_libraries[2] == l_foi);
+
+    destroy_pipe(device, l2, NULL);
+    destroy_pipe(device, exec3, NULL);
+    assert(dev->held_pipelines.count == 0 && dev->owned_temp_libs.count == 0);
+
+    /* 4. PRE_RAST | FOI library preserves depthAttachmentFormat / stencilAttachmentFormat on replay. */
+    assert(create_sm(device, &vert_sm_ci, NULL, &vert_mod) == VK_SUCCESS);
+    VkPipelineShaderStageCreateInfo vs_only_stage = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+        .stage = VK_SHADER_STAGE_VERTEX_BIT,
+        .module = vert_mod,
+        .pName = "main",
+    };
+    VkGraphicsPipelineLibraryCreateInfoEXT pr_foi_gpl = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT,
+        .flags = VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT |
+                 VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT,
+    };
+    VkPipelineRenderingCreateInfo pr_foi_rend = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
+        .pNext = &pr_foi_gpl,
+        .viewMask = 0x7,
+        .colorAttachmentCount = 1,
+        .pColorAttachmentFormats = &color_fmts[0],
+        .depthAttachmentFormat = VK_FORMAT_D32_SFLOAT,
+        .stencilAttachmentFormat = VK_FORMAT_S8_UINT,
+    };
+    VkGraphicsPipelineCreateInfo pr_foi_info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &pr_foi_rend,
+        .flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR,
+        .stageCount = 1,
+        .pStages = &vs_only_stage,
+        .pDepthStencilState = (const VkPipelineDepthStencilStateCreateInfo *)(uintptr_t)0x1,
+        .pColorBlendState = &cb_ci,
+    };
+    VkPipeline pr_foi_lib = VK_NULL_HANDLE;
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &pr_foi_info, NULL, &pr_foi_lib) == VK_SUCCESS);
+    destroy_sm(device, vert_mod, NULL);
+
+    VkPipeline link4[2] = {vi_lib, pr_foi_lib};
+    VkPipelineLibraryCreateInfoKHR link4_ci = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR,
+        .libraryCount = 2,
+        .pLibraries = link4,
+    };
+    VkGraphicsPipelineCreateInfo exec4_info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &link4_ci,
+    };
+    VkPipeline exec4 = VK_NULL_HANDLE;
+    driver_create_graphics_pipelines_calls = 0;
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &exec4_info, NULL, &exec4) == VK_SUCCESS);
+    assert(driver_create_graphics_pipelines_calls == 2);
+    assert(driver_pipeline_gpl_flags[0] == pr_foi_gpl.flags);
+    assert(driver_pipeline_view_mask[0] == 0x7);
+    assert(driver_pipeline_depth_fmt[0] == VK_FORMAT_D32_SFLOAT);
+    assert(driver_pipeline_stencil_fmt[0] == VK_FORMAT_S8_UINT);
+    assert(driver_pipeline_color_att_count[0] == 1 &&
+           driver_pipeline_color_formats[0][0] == VK_FORMAT_R8G8B8A8_UNORM);
+    assert(!driver_pipeline_has_ds[0] && driver_pipeline_has_cb[0]);
+    destroy_pipe(device, exec4, NULL);
+    destroy_pipe(device, pr_foi_lib, NULL);
+
+    /* 5. renderPass != VK_NULL_HANDLE (color-only subpass, no DS) + ignored VkPipelineRenderingCreateInfo
+     *    + ignored pDepthStencilState = 0x1 succeeds without dereferencing sentinel pointers. */
+    VkAttachmentDescription2 color_att = {
+        .sType = VK_STRUCTURE_TYPE_ATTACHMENT_DESCRIPTION_2,
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+    };
+    VkAttachmentReference2 color_ref = {
+        .sType = VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2,
+        .attachment = 0,
+    };
+    VkSubpassDescription2 color_subpass = {
+        .sType = VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_2,
+        .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
+        .colorAttachmentCount = 1,
+        .pColorAttachments = &color_ref,
+    };
+    VkRenderPassCreateInfo2 rp_color_ci = {
+        .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO_2,
+        .attachmentCount = 1,
+        .pAttachments = &color_att,
+        .subpassCount = 1,
+        .pSubpasses = &color_subpass,
+    };
+    VkRenderPass rp_color_only = VK_NULL_HANDLE;
+    assert(create_rp2(device, &rp_color_ci, NULL, &rp_color_only) == VK_SUCCESS);
+
+    assert(create_sm(device, &vert_sm_ci, NULL, &vert_mod) == VK_SUCCESS);
+    assert(create_sm(device, &frag_sm_ci, NULL, &frag_mod) == VK_SUCCESS);
+    comb_stages[0].module = vert_mod;
+    comb_stages[1].module = frag_mod;
+    VkPipelineRenderingCreateInfo ignored_rp_rend = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
+        .pNext = &all3_gpl,
+        .viewMask = 0x9,
+        .colorAttachmentCount = 1,
+        .pColorAttachmentFormats = (const VkFormat *)(uintptr_t)0x1,
+        .depthAttachmentFormat = VK_FORMAT_D32_SFLOAT,
+        .stencilAttachmentFormat = VK_FORMAT_S8_UINT,
+    };
+    VkGraphicsPipelineCreateInfo rp_color_lib_info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &ignored_rp_rend,
+        .flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR,
+        .stageCount = 2,
+        .pStages = comb_stages,
+        .pDepthStencilState = (const VkPipelineDepthStencilStateCreateInfo *)(uintptr_t)0x1,
+        .pColorBlendState = &cb_ci,
+        .renderPass = rp_color_only,
+        .subpass = 0,
+    };
+    VkPipeline rp_color_lib = VK_NULL_HANDLE;
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &rp_color_lib_info, NULL, &rp_color_lib) == VK_SUCCESS);
+    destroy_sm(device, vert_mod, NULL);
+    destroy_sm(device, frag_mod, NULL);
+    destroy_rp(device, rp_color_only, NULL);
+
+    VkPipeline link5[2] = {vi_lib, rp_color_lib};
+    VkPipelineLibraryCreateInfoKHR link5_ci = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR,
+        .libraryCount = 2,
+        .pLibraries = link5,
+    };
+    VkGraphicsPipelineCreateInfo exec5_info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &link5_ci,
+    };
+    VkPipeline exec5 = VK_NULL_HANDLE;
+    driver_create_graphics_pipelines_calls = 0;
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &exec5_info, NULL, &exec5) == VK_SUCCESS);
+    assert(driver_create_graphics_pipelines_calls == 2);
+    assert(driver_pipeline_render_passes[0] == rp_color_only);
+    assert(!driver_pipeline_has_ds[0] && driver_pipeline_has_cb[0]);
+    assert(driver_pipeline_view_mask[0] == 0);
+    assert(driver_pipeline_depth_fmt[0] == VK_FORMAT_UNDEFINED &&
+           driver_pipeline_stencil_fmt[0] == VK_FORMAT_UNDEFINED);
+    assert(driver_pipeline_color_att_count[0] == 0);
+    destroy_pipe(device, exec5, NULL);
+    driver_destroy_render_pass_calls = 0;
+    destroy_pipe(device, rp_color_lib, NULL);
+    assert(driver_destroy_render_pass_calls == 1 && driver_last_destroyed_render_pass == rp_color_only);
+
+    /* 6. renderPass == VK_NULL_HANDLE with empty VkPipelineRenderingCreateInfo and sentinel
+     *    pDepthStencilState = 0x1, pColorBlendState = 0x1 succeeds without dereferencing sentinels. */
+    assert(create_sm(device, &vert_sm_ci, NULL, &vert_mod) == VK_SUCCESS);
+    assert(create_sm(device, &frag_sm_ci, NULL, &frag_mod) == VK_SUCCESS);
+    comb_stages[0].module = vert_mod;
+    comb_stages[1].module = frag_mod;
+    VkPipelineRenderingCreateInfo empty_rend = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
+        .pNext = &all3_gpl,
+        .colorAttachmentCount = 0,
+        .pColorAttachmentFormats = (const VkFormat *)(uintptr_t)0x1,
+        .depthAttachmentFormat = VK_FORMAT_UNDEFINED,
+        .stencilAttachmentFormat = VK_FORMAT_UNDEFINED,
+    };
+    VkGraphicsPipelineCreateInfo empty_rend_lib_info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &empty_rend,
+        .flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR,
+        .stageCount = 2,
+        .pStages = comb_stages,
+        .pDepthStencilState = (const VkPipelineDepthStencilStateCreateInfo *)(uintptr_t)0x1,
+        .pColorBlendState = (const VkPipelineColorBlendStateCreateInfo *)(uintptr_t)0x1,
+    };
+    VkPipeline empty_rend_lib = VK_NULL_HANDLE;
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &empty_rend_lib_info, NULL, &empty_rend_lib) == VK_SUCCESS);
+    destroy_sm(device, vert_mod, NULL);
+    destroy_sm(device, frag_mod, NULL);
+
+    VkPipeline link6[2] = {vi_lib, empty_rend_lib};
+    VkPipelineLibraryCreateInfoKHR link6_ci = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR,
+        .libraryCount = 2,
+        .pLibraries = link6,
+    };
+    VkGraphicsPipelineCreateInfo exec6_info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &link6_ci,
+    };
+    VkPipeline exec6 = VK_NULL_HANDLE;
+    driver_create_graphics_pipelines_calls = 0;
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &exec6_info, NULL, &exec6) == VK_SUCCESS);
+    assert(driver_create_graphics_pipelines_calls == 2);
+    assert(!driver_pipeline_has_ds[0] && !driver_pipeline_has_cb[0]);
+    assert(driver_pipeline_color_att_count[0] == 0);
+    assert(driver_pipeline_depth_fmt[0] == VK_FORMAT_UNDEFINED &&
+           driver_pipeline_stencil_fmt[0] == VK_FORMAT_UNDEFINED);
+    destroy_pipe(device, exec6, NULL);
+    destroy_pipe(device, empty_rend_lib, NULL);
+
+    /* 7. EDS3 dynamic states ignore pSampleMask = 0x1 and pColorBlendState->pAttachments = 0x1. */
+    assert(create_sm(device, &vert_sm_ci, NULL, &vert_mod) == VK_SUCCESS);
+    assert(create_sm(device, &frag_sm_ci, NULL, &frag_mod) == VK_SUCCESS);
+    comb_stages[0].module = vert_mod;
+    comb_stages[1].module = frag_mod;
+    static const VkDynamicState eds3_states[] = {
+        VK_DYNAMIC_STATE_SAMPLE_MASK_EXT,
+        VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT,
+        VK_DYNAMIC_STATE_COLOR_BLEND_EQUATION_EXT,
+        VK_DYNAMIC_STATE_COLOR_WRITE_MASK_EXT,
+    };
+    VkPipelineDynamicStateCreateInfo eds3_dyn = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+        .dynamicStateCount = 4,
+        .pDynamicStates = eds3_states,
+    };
+    VkPipelineMultisampleStateCreateInfo eds3_ms = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+        .rasterizationSamples = VK_SAMPLE_COUNT_4_BIT,
+        .pSampleMask = (const VkSampleMask *)(uintptr_t)0x1,
+    };
+    VkPipelineColorBlendStateCreateInfo eds3_cb = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+        .attachmentCount = 1,
+        .pAttachments = (const VkPipelineColorBlendAttachmentState *)(uintptr_t)0x1,
+    };
+    VkGraphicsPipelineCreateInfo eds3_lib_info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &all3_rendering,
+        .flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR,
+        .stageCount = 2,
+        .pStages = comb_stages,
+        .pMultisampleState = &eds3_ms,
+        .pDepthStencilState = &ds_ci,
+        .pColorBlendState = &eds3_cb,
+        .pDynamicState = &eds3_dyn,
+    };
+    VkPipeline eds3_lib = VK_NULL_HANDLE;
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &eds3_lib_info, NULL, &eds3_lib) == VK_SUCCESS);
+    destroy_sm(device, vert_mod, NULL);
+    destroy_sm(device, frag_mod, NULL);
+
+    VkPipeline link7[2] = {vi_lib, eds3_lib};
+    VkPipelineLibraryCreateInfoKHR link7_ci = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR,
+        .libraryCount = 2,
+        .pLibraries = link7,
+    };
+    VkGraphicsPipelineCreateInfo exec7_info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &link7_ci,
+    };
+    VkPipeline exec7 = VK_NULL_HANDLE;
+    driver_create_graphics_pipelines_calls = 0;
+    driver_attachment_count = 0;
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &exec7_info, NULL, &exec7) == VK_SUCCESS);
+    assert(driver_create_graphics_pipelines_calls == 2);
+    assert(driver_pipeline_has_ms[0] && driver_pipeline_ms_samples[0] == VK_SAMPLE_COUNT_4_BIT &&
+           !driver_pipeline_ms_has_mask[0]);
+    assert(driver_pipeline_has_cb[0] && driver_attachment_count == 0);
+    assert(driver_pipeline_has_ds[0]);
+    destroy_pipe(device, exec7, NULL);
+    destroy_pipe(device, eds3_lib, NULL);
+
+    destroy_pipe(device, vi_lib, NULL);
+    destroy_device(device);
+
+    /* 8. Mixed inline + VkShaderModule PRE_RAST | FS library with GAP_CLIP_DISTANCE | GAP_A2R10G10B10_SNORM:
+     *    both (VS-module + FS-inline) and (VS-inline + FS-module) capture consistent post-emulation SPIR-V. */
+    static const uint32_t vert_clip_rb_words[] = {
+        SpvMagicNumber, 0x00010300, 0, 21, 0,
+        (2u << 16) | SpvOpCapability, SpvCapabilityShader,
+        (2u << 16) | SpvOpCapability, SpvCapabilityClipDistance,
+        (3u << 16) | SpvOpMemoryModel, SpvAddressingModelLogical, SpvMemoryModelGLSL450,
+        (8u << 16) | SpvOpEntryPoint, SpvExecutionModelVertex, 1, 0x6e69616d, 0, 6, 7, 15,
+        (4u << 16) | SpvOpDecorate, 6, SpvDecorationLocation, 0,
+        (4u << 16) | SpvOpDecorate, 7, SpvDecorationLocation, 0,
+        (4u << 16) | SpvOpDecorate, 15, SpvDecorationBuiltIn, SpvBuiltInClipDistance,
+        (2u << 16) | SpvOpTypeVoid, 2,
+        (3u << 16) | SpvOpTypeFloat, 3, 32,
+        (4u << 16) | SpvOpTypeVector, 4, 3, 4,
+        (4u << 16) | SpvOpTypeInt, 10, 32, 0,
+        (4u << 16) | SpvOpConstant, 10, 11, 1,
+        (4u << 16) | SpvOpConstant, 10, 12, 0,
+        (4u << 16) | SpvOpConstant, 3, 13, 0x3f800000,
+        (4u << 16) | SpvOpTypeArray, 14, 3, 11,
+        (4u << 16) | SpvOpTypePointer, 5, SpvStorageClassInput, 4,
+        (4u << 16) | SpvOpTypePointer, 8, SpvStorageClassOutput, 4,
+        (4u << 16) | SpvOpTypePointer, 16, SpvStorageClassOutput, 14,
+        (4u << 16) | SpvOpTypePointer, 17, SpvStorageClassOutput, 3,
+        (4u << 16) | SpvOpVariable, 5, 6, SpvStorageClassInput,
+        (4u << 16) | SpvOpVariable, 8, 7, SpvStorageClassOutput,
+        (4u << 16) | SpvOpVariable, 16, 15, SpvStorageClassOutput,
+        (3u << 16) | SpvOpTypeFunction, 9, 2,
+        (5u << 16) | SpvOpFunction, 2, 1, 0, 9,
+        (2u << 16) | SpvOpLabel, 18,
+        (4u << 16) | SpvOpLoad, 4, 19, 6,
+        (3u << 16) | SpvOpStore, 7, 19,
+        (5u << 16) | SpvOpAccessChain, 17, 20, 15, 12,
+        (3u << 16) | SpvOpStore, 20, 13,
+        (1u << 16) | SpvOpReturn,
+        (1u << 16) | SpvOpFunctionEnd,
+    };
+
+    VkPhysicalDeviceFeatures clip_enabled = {.shaderClipDistance = VK_TRUE};
+    VkDevice clip_dev = VK_NULL_HANDLE;
+    assert(create_device((VkPhysicalDevice)&mock_lacking, NULL, &clip_enabled, &clip_dev) == VK_SUCCESS);
+    struct device *cdev = device_from_handle(clip_dev);
+    assert((cdev->emulated & (GAP_CLIP_DISTANCE | GAP_A2R10G10B10_SNORM)) ==
+           (GAP_CLIP_DISTANCE | GAP_A2R10G10B10_SNORM));
+
+    PFN_vkCreateShaderModule c_create_sm =
+        (PFN_vkCreateShaderModule)layer_gdpa(clip_dev, "vkCreateShaderModule");
+    PFN_vkDestroyShaderModule c_destroy_sm =
+        (PFN_vkDestroyShaderModule)layer_gdpa(clip_dev, "vkDestroyShaderModule");
+    PFN_vkCreateGraphicsPipelines c_create_gfx =
+        (PFN_vkCreateGraphicsPipelines)layer_gdpa(clip_dev, "vkCreateGraphicsPipelines");
+    PFN_vkDestroyPipeline c_destroy_pipe =
+        (PFN_vkDestroyPipeline)layer_gdpa(clip_dev, "vkDestroyPipeline");
+
+    VkPipeline c_vi_lib = VK_NULL_HANDLE;
+    assert(c_create_gfx(clip_dev, VK_NULL_HANDLE, 1, &vi_info, NULL, &c_vi_lib) == VK_SUCCESS);
+
+    VkShaderModuleCreateInfo clip_vs_sm_ci = {
+        .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+        .codeSize = sizeof(vert_clip_rb_words),
+        .pCode = vert_clip_rb_words,
+    };
+    VkShaderModule clip_vs_mod = VK_NULL_HANDLE;
+    assert(c_create_sm(clip_dev, &clip_vs_sm_ci, NULL, &clip_vs_mod) == VK_SUCCESS);
+    VkShaderModule clip_fs_mod = VK_NULL_HANDLE;
+    assert(c_create_sm(clip_dev, &frag_sm_ci, NULL, &clip_fs_mod) == VK_SUCCESS);
+
+    for (int mode = 0; mode < 2; mode++) {
+        VkPipelineShaderStageCreateInfo mixed_stages[2] = {
+            {
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                .pNext = mode == 0 ? NULL : &clip_vs_sm_ci,
+                .stage = VK_SHADER_STAGE_VERTEX_BIT,
+                .module = mode == 0 ? clip_vs_mod : VK_NULL_HANDLE,
+                .pName = "main",
+            },
+            {
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                .pNext = mode == 0 ? &frag_sm_ci : NULL,
+                .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+                .module = mode == 0 ? VK_NULL_HANDLE : clip_fs_mod,
+                .pName = "main",
+            },
+        };
+        VkGraphicsPipelineCreateInfo mixed_lib_info = {
+            .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+            .pNext = &comb_rendering,
+            .flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR,
+            .stageCount = 2,
+            .pStages = mixed_stages,
+            .pMultisampleState = &ms_ci,
+            .pDepthStencilState = &ds_ci,
+        };
+        VkPipeline mixed_lib = VK_NULL_HANDLE;
+        assert(c_create_gfx(clip_dev, VK_NULL_HANDLE, 1, &mixed_lib_info, NULL, &mixed_lib) == VK_SUCCESS);
+
+        VkPipeline mixed_link_libs[2] = {c_vi_lib, mixed_lib};
+        VkPipelineLibraryCreateInfoKHR mixed_link_ci = {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR,
+            .libraryCount = 2,
+            .pLibraries = mixed_link_libs,
+        };
+        VkGraphicsPipelineCreateInfo mixed_exec_info = {
+            .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+            .pNext = &mixed_link_ci,
+        };
+        VkPipeline mixed_exec = VK_NULL_HANDLE;
+        driver_create_graphics_pipelines_calls = 0;
+        assert(c_create_gfx(clip_dev, VK_NULL_HANDLE, 1, &mixed_exec_info, NULL, &mixed_exec) == VK_SUCCESS);
+        assert(driver_create_graphics_pipelines_calls == 2);
+        vs_words = find_driver_mod_code(driver_pipeline_stage_modules[0][0], &vs_wc);
+        fs_words = find_driver_mod_code(driver_pipeline_stage_modules[0][1], &fs_wc);
+        assert(vs_words && spirv_has_rb_shuffle(vs_words, vs_wc) && !spirv_uses_distances(vs_words, vs_wc));
+        assert(fs_words && !spirv_uses_distances(fs_words, fs_wc));
+
+        uint32_t kill_count = 0;
+        bool fs_has_clip_in_loc1 = false;
+        for (size_t k = 5; k < fs_wc;) {
+            uint32_t wc = fs_words[k] >> 16;
+            uint32_t op = fs_words[k] & 0xffffu;
+            assert(wc > 0 && k + wc <= fs_wc);
+            if (op == SpvOpKill)
+                kill_count++;
+            if (op == SpvOpDecorate && wc == 4 && fs_words[k + 2] == SpvDecorationLocation &&
+                fs_words[k + 3] == 1)
+                fs_has_clip_in_loc1 = true;
+            k += wc;
+        }
+        bool vs_has_clip_out_loc1 = false;
+        for (size_t k = 5; k < vs_wc;) {
+            uint32_t wc = vs_words[k] >> 16;
+            uint32_t op = vs_words[k] & 0xffffu;
+            assert(wc > 0 && k + wc <= vs_wc);
+            if (op == SpvOpDecorate && wc == 4 && vs_words[k + 1] == 15 &&
+                vs_words[k + 2] == SpvDecorationLocation && vs_words[k + 3] == 1)
+                vs_has_clip_out_loc1 = true;
+            k += wc;
+        }
+        assert(kill_count == 1 && vs_has_clip_out_loc1 && fs_has_clip_in_loc1);
+
+        c_destroy_pipe(clip_dev, mixed_exec, NULL);
+        c_destroy_pipe(clip_dev, mixed_lib, NULL);
+    }
+
+    c_destroy_sm(clip_dev, clip_vs_mod, NULL);
+    c_destroy_sm(clip_dev, clip_fs_mod, NULL);
+    c_destroy_pipe(clip_dev, c_vi_lib, NULL);
+    destroy_device(clip_dev);
+}
+
 int main(int argc, char **argv)
 {
     test_spirv(argc > 1 ? argv[1] : NULL);
@@ -6343,6 +7380,7 @@ int main(int argc, char **argv)
     test_inherited_pre_rast_snapshot_and_siblings();
     test_batch_compaction_base_pipeline_index();
     test_compute_pipeline_inline_rewrite_fallback();
+    test_combined_gpl_pre_rast_libraries();
 
     ((PFN_vkDestroyInstance)layer_gipa(instance, "vkDestroyInstance"))(instance, NULL);
     free(driver_code);

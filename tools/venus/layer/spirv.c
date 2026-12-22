@@ -1411,7 +1411,7 @@ static bool input_location_span(const struct module *m, uint32_t type, int depth
     }
 }
 
-static bool var_decoration(const struct module *m, uint32_t id, uint32_t decoration, uint32_t *value)
+static bool direct_decoration(const struct module *m, uint32_t id, uint32_t decoration, uint32_t *value)
 {
     for (size_t i = 5; i < m->first_declaration; i += LENGTH(m->w[i])) {
         if (OPCODE(m->w[i]) == SpvOpDecorate && LENGTH(m->w[i]) >= 3 &&
@@ -1422,6 +1422,25 @@ static bool var_decoration(const struct module *m, uint32_t id, uint32_t decorat
                 *value = m->w[i + 3];
             }
             return true;
+        }
+    }
+    return false;
+}
+
+static bool var_decoration(const struct module *m, uint32_t id, uint32_t decoration, uint32_t *value)
+{
+    if (direct_decoration(m, id, decoration, value))
+        return true;
+    for (size_t i = 5; i < m->first_declaration; i += LENGTH(m->w[i])) {
+        if (OPCODE(m->w[i]) == SpvOpGroupDecorate && LENGTH(m->w[i]) >= 3) {
+            uint32_t group_id = m->w[i + 1];
+            for (uint32_t k = 2; k < LENGTH(m->w[i]); k++) {
+                if (m->w[i + k] == id) {
+                    if (direct_decoration(m, group_id, decoration, value))
+                        return true;
+                    break;
+                }
+            }
         }
     }
     return false;
@@ -1464,12 +1483,30 @@ static bool location_conflicts(const struct module *m, uint32_t var_id, uint32_t
                 uint32_t mem = m->w[j + 2];
                 uint32_t mloc = m->w[j + 4];
                 uint32_t mspan = 0;
-                if (2 + mem >= LENGTH(m->w[sdef]) ||
+                if (mem >= LENGTH(m->w[sdef]) - 2 ||
                     !input_location_span(m, m->w[sdef + 2 + mem], 0, &mspan)) {
                     if (mloc <= loc)
                         return true;
                 } else if (mloc <= loc && loc - mloc < mspan) {
                     return true;
+                }
+            } else if (OPCODE(m->w[j]) == SpvOpGroupMemberDecorate && LENGTH(m->w[j]) >= 4) {
+                uint32_t mloc = 0;
+                if (!direct_decoration(m, m->w[j + 1], SpvDecorationLocation, &mloc))
+                    continue;
+                for (uint32_t k = 2; k + 1 < LENGTH(m->w[j]); k += 2) {
+                    if (m->w[j + k] != pointee)
+                        continue;
+                    saw_member_loc = true;
+                    uint32_t mem = m->w[j + k + 1];
+                    uint32_t mspan = 0;
+                    if (mem >= LENGTH(m->w[sdef]) - 2 ||
+                        !input_location_span(m, m->w[sdef + 2 + mem], 0, &mspan)) {
+                        if (mloc <= loc)
+                            return true;
+                    } else if (mloc <= loc && loc - mloc < mspan) {
+                        return true;
+                    }
                 }
             }
         }
@@ -1801,12 +1838,29 @@ enum spirv_rb_result spirv_swap_vertex_rb(const uint32_t *words, size_t count, u
                             m.w[j + 1] == pointee && m.w[j + 3] == SpvDecorationLocation) {
                             uint32_t mem = m.w[j + 2];
                             uint32_t mloc = m.w[j + 4];
-                            uint32_t mtype = (2 + mem < LENGTH(m.w[sdef])) ? m.w[sdef + 2 + mem] : 0;
+                            uint32_t mtype = (mem < LENGTH(m.w[sdef]) - 2) ? m.w[sdef + 2 + mem] : 0;
                             bool hits = mtype ? location_range_hits_mask(&m, mloc, mtype, location_mask, max_loc, NULL)
                                               : (mloc <= max_loc);
                             if (hits) {
                                 unload(&m);
                                 return SPIRV_RB_UNSUPPORTED;
+                            }
+                        } else if (OPCODE(m.w[j]) == SpvOpGroupMemberDecorate && LENGTH(m.w[j]) >= 4) {
+                            uint32_t mloc = 0;
+                            if (!direct_decoration(&m, m.w[j + 1], SpvDecorationLocation, &mloc))
+                                continue;
+                            for (uint32_t k = 2; k + 1 < LENGTH(m.w[j]); k += 2) {
+                                if (m.w[j + k] != pointee)
+                                    continue;
+                                uint32_t mem = m.w[j + k + 1];
+                                uint32_t mtype = (mem < LENGTH(m.w[sdef]) - 2) ? m.w[sdef + 2 + mem] : 0;
+                                bool hits = mtype
+                                                ? location_range_hits_mask(&m, mloc, mtype, location_mask, max_loc, NULL)
+                                                : (mloc <= max_loc);
+                                if (hits) {
+                                    unload(&m);
+                                    return SPIRV_RB_UNSUPPORTED;
+                                }
                             }
                         }
                     }

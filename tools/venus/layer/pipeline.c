@@ -538,6 +538,7 @@ struct pre_rast_snapshot {
     VkGraphicsPipelineLibraryFlagsEXT gpl_flags;
     bool has_rendering;
     VkPipelineRenderingCreateInfo rendering;
+    VkFormat *color_formats;
     uint32_t stage_count;
     struct pre_rast_stage_snap *stages;
     bool has_tess;
@@ -550,6 +551,14 @@ struct pre_rast_snapshot {
     VkPipelineRasterizationStateCreateInfo raster;
     bool has_depth_clip;
     VkPipelineRasterizationDepthClipStateCreateInfoEXT depth_clip;
+    bool has_multisample;
+    VkPipelineMultisampleStateCreateInfo multisample;
+    VkSampleMask *sample_mask;
+    bool has_depth_stencil;
+    VkPipelineDepthStencilStateCreateInfo depth_stencil;
+    bool has_color_blend;
+    VkPipelineColorBlendStateCreateInfo color_blend;
+    VkPipelineColorBlendAttachmentState *blend_attachments;
     bool has_dynamic;
     VkPipelineDynamicStateCreateInfo dynamic;
     VkDynamicState *dynamic_states;
@@ -562,10 +571,25 @@ struct pre_rast_snapshot {
     uint32_t refs;
 };
 
+enum {
+    RP_SUBPASS_HAS_COLOR = 1u << 0,
+    RP_SUBPASS_HAS_DS = 1u << 1,
+};
+
 struct held_dep {
     uint32_t refs;
     bool app_destroyed;
+    uint32_t subpass_count;
+    uint8_t *subpass_flags;
 };
+
+static void free_held_dep(struct held_dep *dep)
+{
+    if (dep) {
+        free(dep->subpass_flags);
+        free(dep);
+    }
+}
 
 struct pipeline_library_info {
     uint32_t flags;
@@ -591,7 +615,7 @@ static void release_held_layout(struct device *dev, VkPipelineLayout layout)
     }
     pthread_mutex_unlock(&dev->lock);
     if (free_dep) {
-        free(free_dep);
+        free_held_dep(free_dep);
         if (dev->DestroyPipelineLayout)
             dev->DestroyPipelineLayout(dev->handle, layout, NULL);
     }
@@ -613,7 +637,7 @@ static void release_held_render_pass(struct device *dev, VkRenderPass render_pas
     }
     pthread_mutex_unlock(&dev->lock);
     if (free_dep) {
-        free(free_dep);
+        free_held_dep(free_dep);
         if (dev->DestroyRenderPass)
             dev->DestroyRenderPass(dev->handle, render_pass, NULL);
     }
@@ -639,8 +663,11 @@ static void free_pre_rast_snapshot(struct device *dev, struct pre_rast_snapshot 
         }
         free(snap->stages);
     }
+    free(snap->color_formats);
     free(snap->viewports);
     free(snap->scissors);
+    free(snap->sample_mask);
+    free(snap->blend_attachments);
     free(snap->dynamic_states);
     free(snap);
 }
@@ -681,7 +708,7 @@ static bool hold_pipeline_locked(struct device *dev, VkPipeline lib, bool allow_
     dep->refs = 2;
     dep->app_destroyed = false;
     if (!map_put(&dev->held_pipelines, HANDLE(lib), dep)) {
-        free(dep);
+        free_held_dep(dep);
         return false;
     }
     return true;
@@ -709,7 +736,7 @@ static void release_held_pipeline(struct device *dev, VkPipeline lib)
         }
     }
     pthread_mutex_unlock(&dev->lock);
-    free(free_dep);
+    free_held_dep(free_dep);
     if (destroy_now) {
         if (dev->DestroyPipeline)
             dev->DestroyPipeline(dev->handle, lib, NULL);
@@ -755,7 +782,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreatePipelineLayout(VkDevice device, const VkPip
     pthread_mutex_lock(&dev->lock);
     if (!map_reserve(&dev->pipeline_layouts, 1)) {
         pthread_mutex_unlock(&dev->lock);
-        free(dep);
+        free_held_dep(dep);
         *layout = VK_NULL_HANDLE;
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     }
@@ -767,7 +794,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreatePipelineLayout(VkDevice device, const VkPip
         map_put_reserved(&dev->pipeline_layouts, HANDLE(*layout), dep);
     } else {
         map_unreserve(&dev->pipeline_layouts, 1);
-        free(dep);
+        free_held_dep(dep);
     }
     pthread_mutex_unlock(&dev->lock);
     return result;
@@ -792,7 +819,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyPipelineLayout(VkDevice device, VkPipelineLayo
         if (dep->refs == 0) {
             map_remove(&dev->pipeline_layouts, HANDLE(layout));
             pthread_mutex_unlock(&dev->lock);
-            free(dep);
+            free_held_dep(dep);
             dev->DestroyPipelineLayout(device, layout, NULL);
             return;
         }
@@ -815,10 +842,34 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateRenderPass(VkDevice device, const VkRenderP
     }
     dep->refs = 1;
     dep->app_destroyed = false;
+    if (info->subpassCount && info->pSubpasses) {
+        dep->subpass_flags = calloc(info->subpassCount, 1);
+        if (!dep->subpass_flags) {
+            free_held_dep(dep);
+            *render_pass = VK_NULL_HANDLE;
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
+        dep->subpass_count = info->subpassCount;
+        for (uint32_t s = 0; s < info->subpassCount; s++) {
+            const VkSubpassDescription *sub = &info->pSubpasses[s];
+            uint8_t flags = 0;
+            if (sub->pColorAttachments) {
+                for (uint32_t a = 0; a < sub->colorAttachmentCount; a++) {
+                    if (sub->pColorAttachments[a].attachment != VK_ATTACHMENT_UNUSED) {
+                        flags |= RP_SUBPASS_HAS_COLOR;
+                        break;
+                    }
+                }
+            }
+            if (sub->pDepthStencilAttachment && sub->pDepthStencilAttachment->attachment != VK_ATTACHMENT_UNUSED)
+                flags |= RP_SUBPASS_HAS_DS;
+            dep->subpass_flags[s] = flags;
+        }
+    }
     pthread_mutex_lock(&dev->lock);
     if (!map_reserve(&dev->render_passes, 1)) {
         pthread_mutex_unlock(&dev->lock);
-        free(dep);
+        free_held_dep(dep);
         *render_pass = VK_NULL_HANDLE;
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     }
@@ -830,7 +881,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateRenderPass(VkDevice device, const VkRenderP
         map_put_reserved(&dev->render_passes, HANDLE(*render_pass), dep);
     } else {
         map_unreserve(&dev->render_passes, 1);
-        free(dep);
+        free_held_dep(dep);
     }
     pthread_mutex_unlock(&dev->lock);
     return result;
@@ -848,10 +899,34 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateRenderPass2(VkDevice device, const VkRender
     }
     dep->refs = 1;
     dep->app_destroyed = false;
+    if (info->subpassCount && info->pSubpasses) {
+        dep->subpass_flags = calloc(info->subpassCount, 1);
+        if (!dep->subpass_flags) {
+            free_held_dep(dep);
+            *render_pass = VK_NULL_HANDLE;
+            return VK_ERROR_OUT_OF_HOST_MEMORY;
+        }
+        dep->subpass_count = info->subpassCount;
+        for (uint32_t s = 0; s < info->subpassCount; s++) {
+            const VkSubpassDescription2 *sub = &info->pSubpasses[s];
+            uint8_t flags = 0;
+            if (sub->pColorAttachments) {
+                for (uint32_t a = 0; a < sub->colorAttachmentCount; a++) {
+                    if (sub->pColorAttachments[a].attachment != VK_ATTACHMENT_UNUSED) {
+                        flags |= RP_SUBPASS_HAS_COLOR;
+                        break;
+                    }
+                }
+            }
+            if (sub->pDepthStencilAttachment && sub->pDepthStencilAttachment->attachment != VK_ATTACHMENT_UNUSED)
+                flags |= RP_SUBPASS_HAS_DS;
+            dep->subpass_flags[s] = flags;
+        }
+    }
     pthread_mutex_lock(&dev->lock);
     if (!map_reserve(&dev->render_passes, 1)) {
         pthread_mutex_unlock(&dev->lock);
-        free(dep);
+        free_held_dep(dep);
         *render_pass = VK_NULL_HANDLE;
         return VK_ERROR_OUT_OF_HOST_MEMORY;
     }
@@ -863,7 +938,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateRenderPass2(VkDevice device, const VkRender
         map_put_reserved(&dev->render_passes, HANDLE(*render_pass), dep);
     } else {
         map_unreserve(&dev->render_passes, 1);
-        free(dep);
+        free_held_dep(dep);
     }
     pthread_mutex_unlock(&dev->lock);
     return result;
@@ -888,7 +963,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyRenderPass(VkDevice device, VkRenderPass rende
         if (dep->refs == 0) {
             map_remove(&dev->render_passes, HANDLE(render_pass));
             pthread_mutex_unlock(&dev->lock);
-            free(dep);
+            free_held_dep(dep);
             dev->DestroyRenderPass(device, render_pass, NULL);
             return;
         }
@@ -943,7 +1018,7 @@ void pipeline_destroy_device(struct device *dev)
                 if (dep) {
                     if (dep->app_destroyed && dev->DestroyPipeline)
                         dev->DestroyPipeline(dev->handle, (VkPipeline)(uintptr_t)held_pipes.keys[i], NULL);
-                    free(dep);
+                    free_held_dep(dep);
                 }
             }
         }
@@ -957,7 +1032,7 @@ void pipeline_destroy_device(struct device *dev)
                 if (dep) {
                     if (dep->app_destroyed && dev->DestroyPipelineLayout)
                         dev->DestroyPipelineLayout(dev->handle, (VkPipelineLayout)(uintptr_t)layouts.keys[i], NULL);
-                    free(dep);
+                    free_held_dep(dep);
                 }
             }
         }
@@ -971,7 +1046,7 @@ void pipeline_destroy_device(struct device *dev)
                 if (dep) {
                     if (dep->app_destroyed && dev->DestroyRenderPass)
                         dev->DestroyRenderPass(dev->handle, (VkRenderPass)(uintptr_t)rps.keys[i], NULL);
-                    free(dep);
+                    free_held_dep(dep);
                 }
             }
         }
@@ -991,7 +1066,7 @@ static bool capture_pre_rast_snapshot(struct device *dev, const VkGraphicsPipeli
     bool has_gpl = false;
     VkGraphicsPipelineLibraryFlagsEXT gpl_flags = 0;
     bool has_rendering = false;
-    uint32_t view_mask = 0;
+    const VkPipelineRenderingCreateInfo *src_rendering = NULL;
 
     for (const VkBaseInStructure *s = info->pNext; s; s = s->pNext) {
         switch (s->sType) {
@@ -1011,15 +1086,27 @@ static bool capture_pre_rast_snapshot(struct device *dev, const VkGraphicsPipeli
             if (has_rendering)
                 return true;
             has_rendering = true;
-            view_mask = ((const VkPipelineRenderingCreateInfo *)s)->viewMask;
+            src_rendering = (const VkPipelineRenderingCreateInfo *)s;
             break;
         default:
             return true;
         }
     }
+    if (info->renderPass != VK_NULL_HANDLE) {
+        has_rendering = false;
+        src_rendering = NULL;
+    }
 
-    if (!has_gpl || gpl_flags != VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT)
+    const VkGraphicsPipelineLibraryFlagsEXT allowed_gpl =
+        VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT |
+        VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT |
+        VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT;
+    if (!has_gpl || !(gpl_flags & VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT) ||
+        (gpl_flags & ~allowed_gpl) != 0)
         return true;
+
+    bool has_fs = (gpl_flags & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT) != 0;
+    bool has_foi = (gpl_flags & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT) != 0;
 
     bool has_tess_stage = false;
     for (uint32_t i = 0; i < info->stageCount; i++) {
@@ -1031,6 +1118,11 @@ static bool capture_pre_rast_snapshot(struct device *dev, const VkGraphicsPipeli
     bool dyn_viewport = false;
     bool dyn_scissor = false;
     bool dyn_raster_discard = false;
+    bool dyn_samples = false;
+    bool dyn_sample_mask = false;
+    bool dyn_blend_enable = false;
+    bool dyn_blend_eq = false;
+    bool dyn_color_write_mask = false;
     if (info->pDynamicState) {
         if (info->pDynamicState->pNext)
             return true;
@@ -1043,11 +1135,23 @@ static bool capture_pre_rast_snapshot(struct device *dev, const VkGraphicsPipeli
                     dyn_scissor = true;
                 if (st == VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE)
                     dyn_raster_discard = true;
+                if (st == VK_DYNAMIC_STATE_RASTERIZATION_SAMPLES_EXT)
+                    dyn_samples = true;
+                if (st == VK_DYNAMIC_STATE_SAMPLE_MASK_EXT)
+                    dyn_sample_mask = true;
+                if (st == VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT)
+                    dyn_blend_enable = true;
+                if (st == VK_DYNAMIC_STATE_COLOR_BLEND_EQUATION_EXT)
+                    dyn_blend_eq = true;
+                if (st == VK_DYNAMIC_STATE_COLOR_WRITE_MASK_EXT)
+                    dyn_color_write_mask = true;
             }
         }
     }
+    bool dyn_blend_attachments = dyn_blend_enable && dyn_blend_eq && dyn_color_write_mask;
 
     bool raster_discard = info->pRasterizationState && info->pRasterizationState->rasterizerDiscardEnable;
+    bool active_raster = !raster_discard || dyn_raster_discard;
     bool has_depth_clip = false;
     VkPipelineRasterizationDepthClipStateCreateInfoEXT depth_clip = {0};
     if (info->pRasterizationState) {
@@ -1065,9 +1169,22 @@ static bool capture_pre_rast_snapshot(struct device *dev, const VkGraphicsPipeli
 
     if (has_tess_stage && info->pTessellationState && info->pTessellationState->pNext)
         return true;
-    if ((!raster_discard || dyn_raster_discard) && info->pViewportState && info->pViewportState->pNext)
+    if (active_raster && info->pViewportState && info->pViewportState->pNext)
         return true;
+    if ((has_fs || has_foi) && active_raster && info->pMultisampleState) {
+        if (info->pMultisampleState->pNext != NULL)
+            return true;
+        if (!dyn_sample_mask && info->pMultisampleState->pSampleMask != NULL) {
+            if (dyn_samples)
+                return true;
+            uint32_t samples = (uint32_t)info->pMultisampleState->rasterizationSamples;
+            if (!samples || samples > 64 || (samples & (samples - 1)) != 0)
+                return true;
+        }
+    }
 
+    bool rp_has_ds = false;
+    bool rp_has_color = false;
     if (info->layout != VK_NULL_HANDLE || info->renderPass != VK_NULL_HANDLE) {
         pthread_mutex_lock(&dev->lock);
         bool deps_ok = true;
@@ -1078,13 +1195,29 @@ static bool capture_pre_rast_snapshot(struct device *dev, const VkGraphicsPipeli
         }
         if (deps_ok && info->renderPass != VK_NULL_HANDLE) {
             struct held_dep *rdep = map_get(&dev->render_passes, HANDLE(info->renderPass));
-            if (!rdep || rdep->app_destroyed)
+            if (!rdep || rdep->app_destroyed || info->subpass >= rdep->subpass_count) {
                 deps_ok = false;
+            } else {
+                rp_has_ds = (rdep->subpass_flags[info->subpass] & RP_SUBPASS_HAS_DS) != 0;
+                rp_has_color = (rdep->subpass_flags[info->subpass] & RP_SUBPASS_HAS_COLOR) != 0;
+            }
         }
         pthread_mutex_unlock(&dev->lock);
         if (!deps_ok)
             return true;
     }
+    if (info->renderPass == VK_NULL_HANDLE) {
+        rp_has_ds = has_rendering && (src_rendering->depthAttachmentFormat != VK_FORMAT_UNDEFINED ||
+                                      src_rendering->stencilAttachmentFormat != VK_FORMAT_UNDEFINED);
+        rp_has_color = has_rendering && src_rendering->colorAttachmentCount != 0;
+    }
+
+    bool use_ds = has_fs && active_raster && rp_has_ds && info->pDepthStencilState != NULL;
+    bool use_cb = has_foi && active_raster && rp_has_color && info->pColorBlendState != NULL;
+    if (use_ds && info->pDepthStencilState->pNext != NULL)
+        return true;
+    if (use_cb && info->pColorBlendState->pNext != NULL)
+        return true;
 
     struct pre_rast_snapshot *snap = calloc(1, sizeof(*snap));
     if (!snap)
@@ -1100,8 +1233,23 @@ static bool capture_pre_rast_snapshot(struct device *dev, const VkGraphicsPipeli
     if (has_rendering) {
         snap->rendering = (VkPipelineRenderingCreateInfo){
             .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
-            .viewMask = view_mask,
+            .viewMask = src_rendering->viewMask,
         };
+        if (has_fs || has_foi) {
+            snap->rendering.depthAttachmentFormat = src_rendering->depthAttachmentFormat;
+            snap->rendering.stencilAttachmentFormat = src_rendering->stencilAttachmentFormat;
+        }
+        if (has_foi && src_rendering->colorAttachmentCount && src_rendering->pColorAttachmentFormats) {
+            snap->color_formats = calloc(src_rendering->colorAttachmentCount, sizeof(*snap->color_formats));
+            if (!snap->color_formats) {
+                free_pre_rast_snapshot(dev, snap);
+                return false;
+            }
+            memcpy(snap->color_formats, src_rendering->pColorAttachmentFormats,
+                   src_rendering->colorAttachmentCount * sizeof(*snap->color_formats));
+            snap->rendering.colorAttachmentCount = src_rendering->colorAttachmentCount;
+            snap->rendering.pColorAttachmentFormats = snap->color_formats;
+        }
     }
     snap->layout = info->layout;
     snap->render_pass = info->renderPass;
@@ -1113,7 +1261,7 @@ static bool capture_pre_rast_snapshot(struct device *dev, const VkGraphicsPipeli
         snap->tess.pNext = NULL;
     }
 
-    if ((!raster_discard || dyn_raster_discard) && info->pViewportState) {
+    if (active_raster && info->pViewportState) {
         snap->has_viewport = true;
         snap->viewport = *info->pViewportState;
         snap->viewport.pNext = NULL;
@@ -1149,6 +1297,48 @@ static bool capture_pre_rast_snapshot(struct device *dev, const VkGraphicsPipeli
         snap->raster.pNext = NULL;
         snap->has_depth_clip = has_depth_clip;
         snap->depth_clip = depth_clip;
+    }
+
+    if ((has_fs || has_foi) && active_raster && info->pMultisampleState) {
+        snap->has_multisample = true;
+        snap->multisample = *info->pMultisampleState;
+        snap->multisample.pNext = NULL;
+        snap->multisample.pSampleMask = NULL;
+        if (!dyn_sample_mask && info->pMultisampleState->pSampleMask != NULL) {
+            uint32_t mask_words = ((uint32_t)snap->multisample.rasterizationSamples + 31u) / 32u;
+            snap->sample_mask = calloc(mask_words, sizeof(*snap->sample_mask));
+            if (!snap->sample_mask) {
+                free_pre_rast_snapshot(dev, snap);
+                return false;
+            }
+            memcpy(snap->sample_mask, info->pMultisampleState->pSampleMask,
+                   mask_words * sizeof(*snap->sample_mask));
+            snap->multisample.pSampleMask = snap->sample_mask;
+        }
+    }
+
+    if (use_ds) {
+        snap->has_depth_stencil = true;
+        snap->depth_stencil = *info->pDepthStencilState;
+        snap->depth_stencil.pNext = NULL;
+    }
+
+    if (use_cb) {
+        snap->has_color_blend = true;
+        snap->color_blend = *info->pColorBlendState;
+        snap->color_blend.pNext = NULL;
+        snap->color_blend.pAttachments = NULL;
+        if (!dyn_blend_attachments && snap->color_blend.attachmentCount && info->pColorBlendState->pAttachments) {
+            snap->blend_attachments =
+                calloc(snap->color_blend.attachmentCount, sizeof(*snap->blend_attachments));
+            if (!snap->blend_attachments) {
+                free_pre_rast_snapshot(dev, snap);
+                return false;
+            }
+            memcpy(snap->blend_attachments, info->pColorBlendState->pAttachments,
+                   snap->color_blend.attachmentCount * sizeof(*snap->blend_attachments));
+            snap->color_blend.pAttachments = snap->blend_attachments;
+        }
     }
 
     if (info->pDynamicState) {
@@ -1269,11 +1459,11 @@ static bool capture_pre_rast_snapshot(struct device *dev, const VkGraphicsPipeli
         const uint32_t *w = NULL;
         size_t wc = 0;
         bool stripped = false;
-        if (inline_info) {
-            if (rw->code[i].words) {
-                w = rw->code[i].words;
-                wc = rw->code[i].count;
-            } else if (rw->comp[i].words) {
+        if (rw->code[i].words) {
+            w = rw->code[i].words;
+            wc = rw->code[i].count;
+        } else if (inline_info) {
+            if (rw->comp[i].words) {
                 w = rw->comp[i].words;
                 wc = rw->comp[i].count;
             } else if (rw->single[i].words) {
@@ -1539,7 +1729,7 @@ bool pipeline_detach(struct device *dev, VkPipeline pipeline, struct detached_pi
             defer = true;
         } else {
             map_remove(&dev->held_pipelines, HANDLE(pipeline));
-            free(dep);
+            free_held_dep(dep);
         }
     }
     if (!defer)
@@ -1785,24 +1975,78 @@ static VkResult link_time_swap_pre_rast(struct device *dev, VkPipelineCache cach
     VkPipelineShaderStageCreateInfo stages[MAX_STAGES];
     VkShaderModule temp_mods[MAX_STAGES] = {0};
     struct spirv_code stripped_stages[MAX_STAGES] = {0};
+    VkPipelineColorBlendAttachmentState *blend_attachments = NULL;
     VkResult res = VK_SUCCESS;
 
+    const uint32_t *w[MAX_STAGES] = {0};
+    size_t wc[MAX_STAGES] = {0};
+    bool uses[MAX_STAGES] = {0};
+    bool any_distances = false;
+    int gs_idx = -1;
+    int tes_idx = -1;
+    int consumer = -1;
     for (uint32_t i = 0; i < held_snap->stage_count; i++) {
         stages[i] = held_snap->stages[i].info;
-        const uint32_t *w = (int)i == snap_vs ? swapped_vs.words : held_snap->stages[i].words;
-        size_t wc = (int)i == snap_vs ? swapped_vs.count : held_snap->stages[i].count;
-        if ((dev->emulated & GAPS_SHADER) && spirv_uses_distances(w, wc)) {
-            if (!spirv_strip_distances(w, wc, &stripped_stages[i])) {
+        w[i] = (int)i == snap_vs ? swapped_vs.words : held_snap->stages[i].words;
+        wc[i] = (int)i == snap_vs ? swapped_vs.count : held_snap->stages[i].count;
+        if (stages[i].stage == VK_SHADER_STAGE_GEOMETRY_BIT)
+            gs_idx = (int)i;
+        else if (stages[i].stage == VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT)
+            tes_idx = (int)i;
+        else if (stages[i].stage == VK_SHADER_STAGE_FRAGMENT_BIT)
+            consumer = (int)i;
+        if ((dev->emulated & GAPS_SHADER) && spirv_uses_distances(w[i], wc[i])) {
+            uses[i] = true;
+            any_distances = true;
+        }
+    }
+
+    if (any_distances && (dev->emulated & GAP_CLIP_DISTANCE)) {
+        int producer = gs_idx >= 0 ? gs_idx : (tes_idx >= 0 ? tes_idx : snap_vs);
+        bool emulate = producer >= 0 && consumer >= 0 && uses[producer];
+        for (uint32_t i = 0; i < held_snap->stage_count && emulate; i++) {
+            if ((int)i != producer && (int)i != consumer && uses[i])
+                emulate = false;
+        }
+        if (emulate) {
+            struct clip_info produced, consumed;
+            spirv_clip_info(w[producer], wc[producer], CLIP_PRODUCER, &produced);
+            spirv_clip_info(w[consumer], wc[consumer], CLIP_CONSUMER, &consumed);
+            uint32_t location = produced.locations_used > consumed.locations_used ? produced.locations_used
+                                                                                   : consumed.locations_used;
+            emulate = produced.has_clip && location != UINT32_MAX &&
+                      produced.clip_count <= dev->max_varying_locations &&
+                      location <= dev->max_varying_locations - produced.clip_count &&
+                      spirv_emulate_clip(w[producer], wc[producer], CLIP_PRODUCER, location,
+                                         produced.clip_count, &stripped_stages[producer]) &&
+                      spirv_emulate_clip(w[consumer], wc[consumer], CLIP_CONSUMER, location,
+                                         produced.clip_count, &stripped_stages[consumer]);
+            if (emulate) {
+                w[producer] = stripped_stages[producer].words;
+                wc[producer] = stripped_stages[producer].count;
+                w[consumer] = stripped_stages[consumer].words;
+                wc[consumer] = stripped_stages[consumer].count;
+            } else {
+                free(stripped_stages[producer].words);
+                free(stripped_stages[consumer].words);
+                stripped_stages[producer] = stripped_stages[consumer] = (struct spirv_code){0};
+            }
+        }
+    }
+
+    for (uint32_t i = 0; i < held_snap->stage_count; i++) {
+        if (!stripped_stages[i].words && uses[i]) {
+            if (!spirv_strip_distances(w[i], wc[i], &stripped_stages[i])) {
                 res = VK_ERROR_OUT_OF_HOST_MEMORY;
                 goto cleanup;
             }
-            w = stripped_stages[i].words;
-            wc = stripped_stages[i].count;
+            w[i] = stripped_stages[i].words;
+            wc[i] = stripped_stages[i].count;
         }
         VkShaderModuleCreateInfo mod_ci = {
             .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-            .codeSize = wc * sizeof(uint32_t),
-            .pCode = w,
+            .codeSize = wc[i] * sizeof(uint32_t),
+            .pCode = w[i],
         };
         res = dev->CreateShaderModule(dev->handle, &mod_ci, NULL, &temp_mods[i]);
         if (res != VK_SUCCESS) {
@@ -1836,6 +2080,39 @@ static VkResult link_time_swap_pre_rast(struct device *dev, VkPipelineCache cach
         }
     }
 
+    VkPipelineDepthStencilStateCreateInfo depth_stencil = held_snap->depth_stencil;
+    if (held_snap->has_depth_stencil && (dev->emulated & GAP_DEPTH_OP) && !depth_stencil.depthTestEnable &&
+        depth_stencil.depthCompareOp != VK_COMPARE_OP_ALWAYS) {
+        bool dynamic = false;
+        if (held_snap->has_dynamic && held_snap->dynamic.pDynamicStates) {
+            for (uint32_t i = 0; i < held_snap->dynamic.dynamicStateCount; i++) {
+                VkDynamicState st = held_snap->dynamic.pDynamicStates[i];
+                if (st == VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE || st == VK_DYNAMIC_STATE_DEPTH_COMPARE_OP)
+                    dynamic = true;
+            }
+        }
+        if (!dynamic)
+            depth_stencil.depthCompareOp = VK_COMPARE_OP_ALWAYS;
+    }
+
+    VkPipelineColorBlendStateCreateInfo color_blend = held_snap->color_blend;
+    if (held_snap->has_color_blend && (dev->emulated & GAP_DUAL_SRC_BLEND) && color_blend.attachmentCount &&
+        color_blend.pAttachments) {
+        blend_attachments = calloc(color_blend.attachmentCount, sizeof(*blend_attachments));
+        if (!blend_attachments) {
+            res = VK_ERROR_OUT_OF_HOST_MEMORY;
+            goto cleanup;
+        }
+        memcpy(blend_attachments, color_blend.pAttachments,
+               color_blend.attachmentCount * sizeof(*blend_attachments));
+        for (uint32_t i = 0; i < color_blend.attachmentCount; i++) {
+            VkPipelineColorBlendAttachmentState *a = &blend_attachments[i];
+            single_source_equation(&a->srcColorBlendFactor, &a->dstColorBlendFactor, &a->srcAlphaBlendFactor,
+                                   &a->dstAlphaBlendFactor);
+        }
+        color_blend.pAttachments = blend_attachments;
+    }
+
     bool caller_fail_on_compile =
         (pipeline_create_flags(info) & VK_PIPELINE_CREATE_2_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT) != 0;
     VkPipelineCreateFlags variant_flags =
@@ -1855,6 +2132,9 @@ static VkResult link_time_swap_pre_rast(struct device *dev, VkPipelineCache cach
         .pTessellationState = held_snap->has_tess ? &held_snap->tess : NULL,
         .pViewportState = held_snap->has_viewport ? &viewport : NULL,
         .pRasterizationState = held_snap->has_raster ? &raster : NULL,
+        .pMultisampleState = held_snap->has_multisample ? &held_snap->multisample : NULL,
+        .pDepthStencilState = held_snap->has_depth_stencil ? &depth_stencil : NULL,
+        .pColorBlendState = held_snap->has_color_blend ? &color_blend : NULL,
         .pDynamicState = held_snap->has_dynamic ? &held_snap->dynamic : NULL,
         .layout = held_snap->layout,
         .renderPass = held_snap->render_pass,
@@ -1896,6 +2176,7 @@ static VkResult link_time_swap_pre_rast(struct device *dev, VkPipelineCache cach
     }
 
 cleanup:
+    free(blend_attachments);
     for (uint32_t i = 0; i < held_snap->stage_count; i++) {
         if (temp_mods[i] != VK_NULL_HANDLE)
             dev->DestroyShaderModule(dev->handle, temp_mods[i], NULL);
@@ -1949,17 +2230,112 @@ cleanup:
     return VK_SUCCESS;
 }
 
+static void analyze_pipeline_state(struct device *dev, const VkGraphicsPipelineCreateInfo *info, bool is_library,
+                                   bool *out_has_pre_rast, bool *out_active_raster, bool *out_use_ds,
+                                   bool *out_use_cb_attachments)
+{
+    bool has_gpl = false;
+    VkGraphicsPipelineLibraryFlagsEXT gpl_flags = 0;
+    bool has_lib_ci = false;
+    const VkPipelineRenderingCreateInfo *src_rendering = NULL;
+    for (const VkBaseInStructure *s = info->pNext; s; s = s->pNext) {
+        if (s->sType == VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT && !has_gpl) {
+            has_gpl = true;
+            gpl_flags = ((const VkGraphicsPipelineLibraryCreateInfoEXT *)s)->flags;
+        } else if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR &&
+                   ((const VkPipelineLibraryCreateInfoKHR *)s)->libraryCount) {
+            has_lib_ci = true;
+        } else if (s->sType == VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO && !src_rendering &&
+                   info->renderPass == VK_NULL_HANDLE) {
+            src_rendering = (const VkPipelineRenderingCreateInfo *)s;
+        }
+    }
+
+    bool has_pre_rast = true;
+    bool has_fs = true;
+    bool has_foi = true;
+    if (has_gpl) {
+        has_pre_rast = (gpl_flags & VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT) != 0;
+        has_fs = (gpl_flags & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT) != 0;
+        has_foi = (gpl_flags & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT) != 0;
+    } else if (is_library && has_lib_ci) {
+        has_pre_rast = false;
+        has_fs = false;
+        has_foi = false;
+    }
+
+    bool dyn_raster_discard = false;
+    bool dyn_blend_enable = false;
+    bool dyn_blend_eq = false;
+    bool dyn_color_write_mask = false;
+    if (info->pDynamicState && info->pDynamicState->pDynamicStates) {
+        for (uint32_t i = 0; i < info->pDynamicState->dynamicStateCount; i++) {
+            VkDynamicState st = info->pDynamicState->pDynamicStates[i];
+            if (st == VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE)
+                dyn_raster_discard = true;
+            else if (st == VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT)
+                dyn_blend_enable = true;
+            else if (st == VK_DYNAMIC_STATE_COLOR_BLEND_EQUATION_EXT)
+                dyn_blend_eq = true;
+            else if (st == VK_DYNAMIC_STATE_COLOR_WRITE_MASK_EXT)
+                dyn_color_write_mask = true;
+        }
+    }
+    bool dyn_blend_attachments = dyn_blend_enable && dyn_blend_eq && dyn_color_write_mask;
+
+    bool raster_discard =
+        has_pre_rast && info->pRasterizationState && info->pRasterizationState->rasterizerDiscardEnable;
+    bool active_raster = !raster_discard || dyn_raster_discard;
+
+    bool rp_has_ds = false;
+    bool rp_has_color = false;
+    if (info->renderPass != VK_NULL_HANDLE) {
+        if (dev->emulated & GAP_A2R10G10B10_SNORM) {
+            pthread_mutex_lock(&dev->lock);
+            struct held_dep *rdep = map_get(&dev->render_passes, HANDLE(info->renderPass));
+            if (rdep && !rdep->app_destroyed && info->subpass < rdep->subpass_count) {
+                rp_has_ds = (rdep->subpass_flags[info->subpass] & RP_SUBPASS_HAS_DS) != 0;
+                rp_has_color = (rdep->subpass_flags[info->subpass] & RP_SUBPASS_HAS_COLOR) != 0;
+            }
+            pthread_mutex_unlock(&dev->lock);
+        } else {
+            rp_has_ds = true;
+            rp_has_color = true;
+        }
+    } else if (src_rendering) {
+        rp_has_ds = src_rendering->depthAttachmentFormat != VK_FORMAT_UNDEFINED ||
+                    src_rendering->stencilAttachmentFormat != VK_FORMAT_UNDEFINED;
+        rp_has_color = src_rendering->colorAttachmentCount != 0;
+    } else {
+        rp_has_ds = !has_gpl;
+        rp_has_color = !has_gpl;
+    }
+
+    *out_has_pre_rast = has_pre_rast;
+    *out_active_raster = active_raster;
+    *out_use_ds = has_fs && active_raster && rp_has_ds && info->pDepthStencilState != NULL;
+    *out_use_cb_attachments =
+        has_foi && active_raster && rp_has_color && !dyn_blend_attachments && info->pColorBlendState != NULL;
+}
+
 static VkResult rewrite_pipeline(struct device *dev, VkPipelineCache cache, VkGraphicsPipelineCreateInfo *info,
                                  struct pipeline_rewrite *rw, uint64_t *out_a2r_mask)
 {
-    if ((dev->emulated & GAP_FILL_MODE) && info->pRasterizationState &&
+    bool is_library = (pipeline_create_flags(info) & VK_PIPELINE_CREATE_2_LIBRARY_BIT_KHR) != 0;
+    bool has_pre_rast = true;
+    bool active_raster = true;
+    bool use_ds = false;
+    bool use_cb_attachments = false;
+    analyze_pipeline_state(dev, info, is_library, &has_pre_rast, &active_raster, &use_ds, &use_cb_attachments);
+
+    if ((dev->emulated & GAP_FILL_MODE) && has_pre_rast && info->pRasterizationState &&
         info->pRasterizationState->polygonMode != VK_POLYGON_MODE_FILL) {
         rw->rasterization = *info->pRasterizationState;
         rw->rasterization.polygonMode = VK_POLYGON_MODE_FILL;
         info->pRasterizationState = &rw->rasterization;
     }
     /* No VK_EXT_depth_clip_enable: depth clipping off is the nearest the driver has as depth clamp. */
-    if ((dev->emulated & GAP_DEPTH_CLIP) && info->pRasterizationState) {
+    if ((dev->emulated & GAP_DEPTH_CLIP) && has_pre_rast && info->pRasterizationState) {
         VkBaseOutStructure *prev = (VkBaseOutStructure *)info->pRasterizationState;
         while (prev->pNext && prev->pNext->sType != VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_DEPTH_CLIP_STATE_CREATE_INFO_EXT)
             prev = prev->pNext;
@@ -1981,7 +2357,7 @@ static VkResult rewrite_pipeline(struct device *dev, VkPipelineCache cache, VkGr
             prev->pNext = node->pNext;
         }
     }
-    if ((dev->emulated & GAP_MULTI_VIEWPORT) && info->pViewportState &&
+    if ((dev->emulated & GAP_MULTI_VIEWPORT) && has_pre_rast && active_raster && info->pViewportState &&
         (info->pViewportState->viewportCount > 1 || info->pViewportState->scissorCount > 1)) {
         rw->viewport = *info->pViewportState;
         if (rw->viewport.viewportCount > 1)
@@ -1990,7 +2366,7 @@ static VkResult rewrite_pipeline(struct device *dev, VkPipelineCache cache, VkGr
             rw->viewport.scissorCount = 1;
         info->pViewportState = &rw->viewport;
     }
-    if ((dev->emulated & GAP_DEPTH_OP) && info->pDepthStencilState && !info->pDepthStencilState->depthTestEnable &&
+    if ((dev->emulated & GAP_DEPTH_OP) && use_ds && !info->pDepthStencilState->depthTestEnable &&
         info->pDepthStencilState->depthCompareOp != VK_COMPARE_OP_ALWAYS) {
         bool dynamic = false;
         for (uint32_t i = 0; info->pDynamicState && i < info->pDynamicState->dynamicStateCount; i++) {
@@ -2003,7 +2379,7 @@ static VkResult rewrite_pipeline(struct device *dev, VkPipelineCache cache, VkGr
             info->pDepthStencilState = &rw->depth_stencil;
         }
     }
-    if (dev->emulated & GAP_DUAL_SRC_BLEND) {
+    if ((dev->emulated & GAP_DUAL_SRC_BLEND) && use_cb_attachments) {
         if (!rewrite_blend(info, rw))
             return VK_ERROR_OUT_OF_HOST_MEMORY;
         if (rw->attachments)
@@ -2078,7 +2454,6 @@ static VkResult rewrite_pipeline(struct device *dev, VkPipelineCache cache, VkGr
         }
     }
     uint64_t effective_a2r = local_a2r | linked_a2r;
-    bool is_library = (pipeline_create_flags(info) & VK_PIPELINE_CREATE_2_LIBRARY_BIT_KHR) != 0;
     bool a2r_consumed = false;
     if (effective_a2r != 0 && stage_index(info, VK_SHADER_STAGE_VERTEX_BIT) < 0) {
         VkResult link_res = link_time_swap_pre_rast(dev, cache, info, rw, effective_a2r, &a2r_consumed);
