@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme" parent="AppThemeBaseV27">
+        <!-- Opt out of OEM Force Dark inversion and contrast scrims; the launcher is always dark. -->
+        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+    </style>
+    <style name="SessionTheme" parent="SessionThemeBase">
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>

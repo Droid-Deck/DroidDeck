@@ -16,7 +16,8 @@ class InputSurfaceSource(private val pad: PadBridge, private val role: InputRole
     private val gestureWheel = if (element.mouseGestures) router?.channel(role, InputControl.RIGHT_PAD, fixedAction = InputAction.Scroll()) else null
     private val gestureRight = if (element.mouseGestures) router?.channel(role, InputControl.A, fixedAction = InputAction.MouseButton(273)) else null
     private val gestureMiddle = if (element.mouseGestures) router?.channel(role, InputControl.A, fixedAction = InputAction.MouseButton(274)) else null
-    val mouseGestures get() = element.mouseGestures && route?.action is InputAction.Pointer
+    val pointer get() = route?.action is InputAction.Pointer
+    val mouseGestures get() = element.mouseGestures && pointer
     val directions get() = route?.action as? InputAction.Directions
 
     fun gestureContact(touching: Boolean) { if (!closed) route?.update(0f, 0f, touching) }
