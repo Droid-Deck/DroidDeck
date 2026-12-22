@@ -56,10 +56,39 @@ internal class SessionSuspendController(
     private var frozenSince: Long? = null
     private var pagedOutTargets = emptyList<ProcessRecord>()
     private var spilledTargets = emptyList<ProcessRecord>()
+    // Asked to spill and not yet released by a resume count they saw: acknowledged or not, each may park its process.
+    private var spillAsked = emptyList<ProcessRecord>()
+    private var counterUnpublished = false
+    // Spilled targets whose positive answer was taken (and its acknowledgement removed).
+    private var spillWritten = emptyList<ProcessRecord>()
+    // Taken into the restore wait by this resume: alive then, so one that ends without its memory back is lost.
+    private var adopted = emptyList<ProcessRecord>()
+    // Released by this attempt on a late answer of 0 or a cancellation: not lost if they end afterwards.
+    private var answeredLate = emptyList<ProcessRecord>()
+    // The resume count each target's latest spill was asked under.
+    private val spillCount = HashMap<ProcessRecord, Long>()
+    // Guests a resume or rollback attempt found alive and not yet settled: a later attempt still counts one that
+    // ended without its memory back, even when the earlier attempt never reached its loss check.
+    private var lossWatch = emptyList<ProcessRecord>()
+
+    // A spilled process ended without its memory back since the last suspend began: retrying cannot bring it
+    // back, so no later resume of this suspension reports success.
+    @Volatile var guestLost = false
+        private set
+
+    // Spilled processes still reading back, which a later resume waits for again.
+    @Volatile var restoreOutstanding = false
+        private set
+
+    // A failed freeze that could not return every process to running: only a resume releases them.
+    @Volatile var rollbackPending = false
+        private set
 
     fun freeze(pageOut: Boolean = false, spill: Boolean = false, completion: (Boolean) -> Unit) {
         cancelled = false
         submit({
+            guestLost = false
+            lossWatch = emptyList()
             val records = frozen.associateByTo(LinkedHashMap()) { it.pid to it.started }
             var complete = false
             var interrupted = false
@@ -108,9 +137,14 @@ internal class SessionSuspendController(
                 frozen = records.values.toList()
                 if (complete && frozenSince == null) frozenSince = nowNanos()
                 if (!complete) {
-                    if (restoreSafely(frozen)) frozen = emptyList()
+                    // A spilled process is back only once its helper has read it back: until then a resume retries.
+                    adopted = emptyList()
+                    answeredLate = emptyList()
+                    val running = watchLosses()
+                    if (restoreSafely(frozen) && awaitRestored(running)) frozen = emptyList()
                     runAudio(resumeAudio)
                 }
+                rollbackPending = !complete && frozen.isNotEmpty()
                 if (interrupted) Thread.currentThread().interrupt()
             }
             completion(complete)
@@ -125,12 +159,23 @@ internal class SessionSuspendController(
     fun resume(completion: (Boolean) -> Unit) {
         submit({
             val records = frozen
-            advanceClock()
+            val advancedTo = advanceClock()
+            adopted = emptyList()
+            answeredLate = emptyList()
+            val running = watchLosses()
             runAudio(resumeAudio)
-            val resumed = restoreSafely(records) && spillRestored(records)
-            if (resumed) frozen = emptyList()
-            completion(resumed)
-            if (resumed) readBack()
+            val resumed = restoreSafely(records)
+            if (resumed) {
+                frozen = emptyList()
+                rollbackPending = false
+            }
+            // nothing was continued: the guest clock owes the time from here to the next attempt
+            if (!resumed && counterUnpublished && advancedTo != null) frozenSince = advancedTo
+            // a spilled process runs again only once its helper has read its memory back
+            val restoredAll = resumed && awaitRestored(running)
+            restoreOutstanding = frozen.isNotEmpty() || spilledTargets.isNotEmpty()
+            completion(restoredAll && !guestLost)
+            if (resumed) readBack(waitForRestore = false)
         }, { completion(false) })
     }
 
@@ -138,7 +183,10 @@ internal class SessionSuspendController(
         closing = true
         submit({
             advanceClock()
+            val running = startedAlive()
             if (restoreSafely(frozen)) frozen = emptyList()
+            // the teardown asks the guests to exit, which a process still reading back cannot answer
+            if (frozen.isEmpty()) awaitRestored(running, whileClosing = true)
             completion()
             executor.shutdown()
         }, completion)
@@ -152,22 +200,25 @@ internal class SessionSuspendController(
         }
     }
 
-    private fun advanceClock() {
-        val since = frozenSince ?: return
+    // Returns the moment the guest clock now accounts for, or null when no frozen interval was open.
+    private fun advanceClock(): Long? {
+        val since = frozenSince ?: return null
         frozenSince = null
-        val control = clockControl?.takeIf { it.isFile && it.length() >= Long.SIZE_BYTES } ?: return
+        val now = nowNanos()
+        val control = clockControl?.takeIf { it.isFile && it.length() >= Long.SIZE_BYTES } ?: return now
         try {
             mapClockControl(control)
             RandomAccessFile(control, "rw").use { file ->
                 val bytes = ByteArray(Long.SIZE_BYTES)
                 file.readFully(bytes)
                 val shift = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).long.coerceAtLeast(0L) +
-                    (nowNanos() - since).coerceAtLeast(0L)
+                    (now - since).coerceAtLeast(0L)
                 file.seek(0L)
                 file.write(ByteBuffer.allocate(Long.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN).putLong(shift).array())
             }
         } catch (_: IOException) {
         }
+        return now
     }
 
     private fun runAudio(action: () -> Unit) {
@@ -282,7 +333,9 @@ internal class SessionSuspendController(
         val control = zramControl?.takeIf { it.isFile } ?: return
         val hold = holdFile(control)
         try {
-            hold.writeText(if (spill) SPILL_REQUEST else PAGE_OUT_REQUEST)
+            // A spill names the resume count it was asked under: any later count releases the helper, however
+            // late it starts reading.
+            hold.writeText(if (spill) "$SPILL_REQUEST ${resumeCount(control)}" else PAGE_OUT_REQUEST)
             sleep(PAGE_OUT_POLL_MS)
             if (spill) spill(control, records, root, helpers) else pageOut(control, records, root, helpers)
         } catch (_: IOException) {
@@ -296,12 +349,20 @@ internal class SessionSuspendController(
     private fun ackFile(control: File, kind: String, record: ProcessRecord) =
         File(control.parentFile, "${control.name}.$kind.${record.pid}")
 
+    // A spill helper shares its owner's mappings but is not a guest: it is never asked to spill or tracked.
     private fun preloaded(records: Collection<ProcessRecord>) = records.filter { record ->
         try {
-            File(procRoot, "${record.pid}/maps").useLines { lines -> lines.any { it.endsWith("/libddsession.so") } }
+            !isSpillHelper(record) &&
+                File(procRoot, "${record.pid}/maps").useLines { lines -> lines.any { it.endsWith("/libddsession.so") } }
         } catch (_: IOException) {
             false
         }
+    }
+
+    private fun isSpillHelper(record: ProcessRecord) = try {
+        File(procRoot, "${record.pid}/comm").readText().trim() == SPILL_HELPER_NAME
+    } catch (_: IOException) {
+        false
     }
 
     private fun readAck(ack: File): Long? = try {
@@ -310,80 +371,214 @@ internal class SessionSuspendController(
         null
     }
 
+    // A restore marker names the resume count its spill was asked under, so one from an earlier spill that lands
+    // late does not complete this one.
+    private fun restoredMarker(control: File, record: ProcessRecord): Boolean {
+        val marker = readAck(ackFile(control, "restored", record)) ?: return false
+        return spillCount[record]?.let { it == marker } ?: true
+    }
+
     // Each process parks its threads, writes its private memory to an unlinked file and stays parked until
     // the resume counter changes; its acknowledgement is the kB it wrote, 0 when it paged out to zram instead.
     private fun spill(control: File, records: MutableMap<Pair<Int, Long>, ProcessRecord>, root: Int, helpers: List<Int>) {
         addSnapshot(records, root, helpers)
-        val targets = preloaded(records.values)
+        // A restore that finished after the last resume stopped waiting is counted before its marker goes; one
+        // still reading is not asked to spill again.
+        val (done, still) = spilledTargets.partition { settled(control, it) }
+        release(control, done)
+        spilledTargets = still
+        val targets = preloaded(records.values).filterNot { it in spilledTargets }
         if (targets.isEmpty()) return
         targets.forEach { ackFile(control, "ack", it).delete(); ackFile(control, "restored", it).delete() }
+        val askedUnder = resumeCount(control)
+        targets.forEach { spillCount[it] = askedUnder }
         val start = nowMillis()
+        spillAsked = (spillAsked + targets).distinct()
         for (record in targets) send(record, SIGURG)
         val waiting = targets.toMutableList()
-        while (!closing && nowMillis() - start < SPILL_TIMEOUT_MS) {
+        while (!closing && !cancelled && nowMillis() - start < SPILL_TIMEOUT_MS) {
             val started = nowMillis() - start >= PAGE_OUT_START_MS
-            // -1: the process took the request and is still writing; a cancelled freeze waits for it too, so
-            // that the rollback's resume comes after the point it waits from.
-            waiting.removeAll {
-                val ack = ackFile(control, "ack", it)
-                (readAck(ack) ?: -1L) >= 0L || ((started || cancelled) && !ack.exists()) || isGone(it)
-            }
+            waiting.removeAll { val ack = ackFile(control, "ack", it); readAck(ack) != null || (started && !ack.exists()) || isGone(it) }
             if (waiting.isEmpty()) break
             sleep(PAGE_OUT_POLL_MS)
         }
         var total = 0L
+        val acks = targets.associateWith { readAck(ackFile(control, "ack", it)) }
         val written = targets.filter { record ->
-            val kb = (readAck(ackFile(control, "ack", record)) ?: 0L).coerceAtLeast(0L)
+            val kb = acks[record]?.coerceAtLeast(0L) ?: 0L
             total += kb
             kb > 0L
         }
-        spilledTargets = (spilledTargets + written).distinct()
-        pagedOutTargets = (pagedOutTargets + targets.filterNot { it in written }).distinct()
-        targets.forEach { ackFile(control, "ack", it).delete() }
+        // A process that answered 0 paged out to zram instead and has no spill to release. One whose handler
+        // started (its acknowledgement is there, still empty) may still be writing: it is waited for like a
+        // spilled one, its acknowledgement kept. One with no acknowledgement may have no handler, or one that has
+        // not got that far: it is not waited for, but stays asked, so a resume count that cannot be written still
+        // fails (a late spill waits for any count other than the one it was asked with).
+        val unanswered = targets.filter { acks[it] == null && ackFile(control, "ack", it).exists() && !isGone(it) }
+        spillAsked = spillAsked.filterNot { acks[it] == 0L || acks[it] == SPILL_CANCELLED }
+        spilledTargets = (spilledTargets + written + unanswered).distinct()
+        spillWritten = (spillWritten + written).distinct()
+        pagedOutTargets = (pagedOutTargets + targets.filter { acks[it] == 0L }).distinct()
+        // Only answers are cleared: a start acknowledgement written after the read above stays for adoption.
+        targets.filter { acks[it] != null }.forEach { ackFile(control, "ack", it).delete() }
         spilled(written.size, total, memoryKb(targets).first, nowMillis() - start)
     }
 
+    // Its memory is back, it paged out to zram after all (an answer of 0 that came late), a resume cancelled
+    // it before it wrote anything, or it is gone.
+    private fun settled(control: File, record: ProcessRecord): Boolean {
+        val ack = readAck(ackFile(control, "ack", record))
+        return restoredMarker(control, record) || ack == 0L || ack == SPILL_CANCELLED ||
+            ended(record)
+    }
+
+    // Gone, or every thread has exited and only an unreaped zombie is left.
+    private fun ended(record: ProcessRecord): Boolean {
+        if (isGone(record)) return true
+        val tasks = File(procRoot, "${record.pid}/task").listFiles()?.filter { it.name.toIntOrNull() != null } ?: return false
+        return tasks.all { entry ->
+            try { readStat(File(entry, "stat"))[0].first().let { it == 'Z' || it == 'X' } } catch (_: IOException) { false }
+        }
+    }
+
+    // Settled targets stop being tracked; one that fell back to zram late is read back like any paged-out one.
+    private fun release(control: File, settledTargets: List<ProcessRecord>) {
+        val lateZram = settledTargets.filter { readAck(ackFile(control, "ack", it)) == 0L && !isGone(it) }
+        pagedOutTargets = (pagedOutTargets + lateZram).distinct()
+        spillAsked = spillAsked.filterNot { it in settledTargets }
+        spillWritten = spillWritten.filterNot { it in settledTargets }
+        settledTargets.forEach {
+            ackFile(control, "restored", it).delete()
+            ackFile(control, "ack", it).delete()
+        }
+    }
+
+    private fun resumeFile(control: File) = File(control.parentFile, "${control.name}.resume")
+
+    private fun resumeCount(control: File): Long = try {
+        resumeFile(control).takeIf { it.isFile }?.readText()?.trim()?.toLongOrNull() ?: 0L
+    } catch (_: IOException) {
+        0L
+    }
+
+    // False when a process asked to spill may not have seen the new count: it would stay stopped. The count is
+    // put in place whole, so a failed write leaves the one before.
     private fun bumpResume(): Boolean {
-        val control = zramControl?.takeIf { it.isFile } ?: return true
-        val counter = File(control.parentFile, "${control.name}.resume")
-        return try {
-            val next = (counter.takeIf { it.isFile }?.readText()?.trim()?.toLongOrNull() ?: 0L) + 1
-            counter.writeText(next.toString())
-            true
+        val control = zramControl?.takeIf { it.isFile } ?: return spillAsked.isEmpty()
+        // A late answer of 0 or a cancellation already let its process go: it needs no count.
+        val answered = spillAsked.filter {
+            val ack = readAck(ackFile(control, "ack", it))
+            ack == 0L || ack == SPILL_CANCELLED
+        }
+        if (answered.isNotEmpty()) {
+            answeredLate = (answeredLate + answered).distinct()
+            lossWatch = lossWatch.filterNot { it in answered }
+            spilledTargets = spilledTargets.filterNot { it in answered }
+            release(control, answered)
+        }
+        // A guest that is gone has no handler left to wait for the count; a loss it was watched for stays counted.
+        val gone = spillAsked.filter { ended(it) }
+        if (gone.isNotEmpty()) spillAsked = spillAsked.filterNot { it in gone }
+        val counter = resumeFile(control)
+        val ok = try {
+            // An unreadable counter is no counter: writing 1 over a count the helpers wait on could stay put.
+            val current = resumeFile(control).takeIf { it.isFile }?.let { it.readText().trim().toLongOrNull() ?: throw IOException("unreadable resume count") } ?: 0L
+            val next = current + 1
+            val fresh = File(counter.parentFile, "${counter.name}.new")
+            fresh.writeText(next.toString())
+            java.nio.file.Files.move(fresh.toPath(), counter.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            resumeCount(control) == next
         } catch (_: IOException) {
             false
         }
+        if (ok) spillAsked = emptyList()
+        return ok || spillAsked.isEmpty()
     }
 
-    // A spilled process is still parked by its helper after SIGCONT: it runs again once its memory is back.
-    private fun spillRestored(records: List<ProcessRecord>): Boolean {
-        if (spilledTargets.isEmpty()) return true
-        awaitRestored()
-        repeat(RESTORE_CHECKS) {
-            if (records.all { isRunningOrGone(it) }) return true
-            sleep(25L)
-        }
-        return false
-    }
-
-    private fun awaitRestored() {
+    // True when every spilled process has its memory back (or was gone already). Ones still reading stay
+    // tracked, so a later resume waits for them again. One of [running] that ends without its memory back fails
+    // this resume.
+    private fun awaitRestored(running: Collection<ProcessRecord> = emptyList(), whileClosing: Boolean = false): Boolean {
+        val control = zramControl ?: return true
         val targets = spilledTargets
-        spilledTargets = emptyList()
-        val control = zramControl ?: return
-        if (targets.isEmpty()) return
         val start = nowMillis()
         val waiting = targets.toMutableList()
+        val untraced = HashMap<ProcessRecord, Long>()
+        val releasedWithoutMarker = HashSet<ProcessRecord>()
         try {
-            while (!closing && nowMillis() - start < RESTORE_TIMEOUT_MS) {
-                waiting.removeAll { readAck(ackFile(control, "restored", it)) != null || isGone(it) }
+            while (targets.isNotEmpty() && (whileClosing || !closing) && nowMillis() - start < RESTORE_TIMEOUT_MS) {
+                waiting.removeAll {
+                    settled(control, it) || detached(control, it, untraced).also { done -> if (done) releasedWithoutMarker += it }
+                }
                 if (waiting.isEmpty()) break
                 sleep(PAGE_OUT_POLL_MS)
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }
-        targets.forEach { ackFile(control, "restored", it).delete() }
-        restored(targets.size, waiting.size, memoryKb(targets).first, nowMillis() - start)
+        val lost = (running + adopted).distinct().filterNot { it in answeredLate || it in releasedWithoutMarker }.filter { record ->
+            val ack = readAck(ackFile(control, "ack", record))
+            ended(record) && !restoredMarker(control, record) && ack != 0L && ack != SPILL_CANCELLED
+        }
+        // A watched guest stays watched until it has a result: its memory back, an answer of 0 or a
+        // cancellation, or a loss.
+        val finished = lost + targets.filterNot { it in waiting } + answeredLate + releasedWithoutMarker
+        lossWatch = lossWatch.filterNot { record ->
+            val ack = readAck(ackFile(control, "ack", record))
+            record in finished || ack == 0L || ack == SPILL_CANCELLED || restoredMarker(control, record)
+        }
+        adopted = emptyList()
+        answeredLate = emptyList()
+        if (lost.isNotEmpty()) guestLost = true
+        if (targets.isNotEmpty()) {
+            release(control, targets.filterNot { it in waiting })
+            spilledTargets = waiting.toList()
+            restored(targets.size, waiting.size, memoryKb(targets).first, nowMillis() - start)
+        }
+        return waiting.isEmpty() && lost.isEmpty()
+    }
+
+    // A process that wrote its spill is traced by its helper until the read-back ends; one that stays untraced
+    // and alive for a while has its memory back even if the helper could not write its marker (a helper that
+    // dies first has its owner killed).
+    private fun detached(control: File, record: ProcessRecord, untraced: MutableMap<ProcessRecord, Long>): Boolean {
+        if (record !in spillWritten && (readAck(ackFile(control, "ack", record)) ?: 0L) <= 0L) return false
+        // The helper detaches thread by thread, so every live thread must be out of its trace.
+        val current = try { readProcess(record.pid) } catch (_: IOException) { null }
+        if (current == null || current.started != record.started || ended(record) || anyThreadTraced(record)) {
+            untraced.remove(record)
+            return false
+        }
+        return nowMillis() - untraced.getOrPut(record) { nowMillis() } >= MARKER_GRACE_MS
+    }
+
+    private fun anyThreadTraced(record: ProcessRecord): Boolean {
+        val tasks = File(procRoot, "${record.pid}/task").listFiles() ?: return true
+        return tasks.any { entry ->
+            entry.name.toIntOrNull() != null && try {
+                File(entry, "status").useLines { lines ->
+                    lines.firstOrNull { it.startsWith("TracerPid:") }?.substringAfter(':')?.trim()?.toIntOrNull() != 0
+                }
+            } catch (_: IOException) {
+                File(entry, "stat").exists()
+            }
+        }
+    }
+
+    // Asked, started or written spills of processes alive now: one that ends without its memory back (or a 0 or
+    // cancelled answer) is lost.
+    private fun watchLosses(): List<ProcessRecord> {
+        lossWatch = (lossWatch + startedAlive()).distinct()
+        return lossWatch
+    }
+
+    private fun startedAlive(): List<ProcessRecord> {
+        val control = zramControl ?: return emptyList()
+        return (spilledTargets + spillAsked).distinct().filter {
+            val ack = readAck(ackFile(control, "ack", it))
+            ack != 0L && ack != SPILL_CANCELLED && !ended(it)
+        }
     }
 
     private fun pageOut(control: File, records: MutableMap<Pair<Int, Long>, ProcessRecord>, root: Int, helpers: List<Int>) {
@@ -415,8 +610,8 @@ internal class SessionSuspendController(
         false
     }
 
-    private fun readBack() {
-        awaitRestored()
+    private fun readBack(waitForRestore: Boolean = true) {
+        if (waitForRestore) awaitRestored()
         val targets = pagedOutTargets.filterNot { isGone(it) }
         pagedOutTargets = emptyList()
         val control = zramControl?.takeIf { it.isFile } ?: return
@@ -502,10 +697,12 @@ internal class SessionSuspendController(
     private fun stopThreads(record: ProcessRecord) {
         val current = try { readProcess(record.pid) } catch (_: Exception) { return }
         if (current == null || current.started != record.started) return
+        // A spill helper's tracing stop ends when it detaches after reading back: the pending SIGSTOP holds then.
+        val helperHeld = record in spilledTargets
         for (entry in File(procRoot, "${record.pid}/task").listFiles().orEmpty()) {
             val tid = entry.name.toIntOrNull() ?: continue
             val state = try { readStat(File(entry, "stat"))[0].first() } catch (_: IOException) { continue }
-            if (state == 'T' || state == 't' || state == 'Z' || state == 'X') continue
+            if (state == 'T' || (state == 't' && !helperHeld) || state == 'Z' || state == 'X') continue
             try {
                 threadSignal(record.pid, tid, SIGSTOP)
             } catch (_: Throwable) {
@@ -522,8 +719,10 @@ internal class SessionSuspendController(
                 Role.HELPER_CHILD -> 3
             }
         }
-        // A spill helper waits for the counter to move: without it, SIGCONT leaves its process parked.
-        if (!bumpResume() && spilledTargets.isNotEmpty()) return false
+        val asked = spillAsked
+        counterUnpublished = !bumpResume()
+        if (counterUnpublished) return false
+        adoptStartedSpills(asked)
         for (record in ordered) send(record, SIGCONT)
         val waiting = ordered.toMutableList()
         repeat(RESTORE_CHECKS) { check ->
@@ -533,6 +732,15 @@ internal class SessionSuspendController(
             if (check % 8 == 7) for (record in waiting) send(record, SIGCONT)
         }
         return false
+    }
+
+    // A handler that started after the spill wait ended parks its process until it has read back, like one
+    // that answered in time.
+    private fun adoptStartedSpills(asked: List<ProcessRecord>) {
+        val control = zramControl ?: return
+        val started = asked.filter { it !in spilledTargets && ackFile(control, "ack", it).exists() && !ended(it) }
+        if (started.isNotEmpty()) spilledTargets = spilledTargets + started
+        adopted = started
     }
 
     private fun restoreSafely(records: List<ProcessRecord>): Boolean = try {
@@ -573,8 +781,11 @@ internal class SessionSuspendController(
         const val PAGE_OUT_REQUEST = "1"
         const val READ_BACK_REQUEST = "0"
         const val SPILL_REQUEST = "4"
+        const val SPILL_CANCELLED = -2L
+        const val SPILL_HELPER_NAME = "zr-spill"
         const val SPILL_TIMEOUT_MS = 30_000L
         const val RESTORE_TIMEOUT_MS = 30_000L
+        const val MARKER_GRACE_MS = 1_000L
         const val PAGE_OUT_POLL_MS = 100L
         const val PAGE_OUT_START_MS = 2_000L
         const val PAGE_OUT_TIMEOUT_MS = 12_000L
