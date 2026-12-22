@@ -9,6 +9,8 @@
 #include <stdatomic.h>
 #include <stdint.h>
 #include <string.h>
+#include <stdio.h>
+#include <sys/inotify.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -57,6 +59,54 @@ Java_com_droiddeck_launcher_session_ThreadSignals_ignoreSignal(JNIEnv *env, jcla
 #endif
 }
 
+#define MAX_AFFINITY_BYTES 128
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_droiddeck_launcher_session_ThreadSignals_getAffinity(JNIEnv *env, jclass clazz, jint pid) {
+    (void)clazz;
+    if (pid < 0) return NULL;
+    unsigned long mask[MAX_AFFINITY_BYTES / sizeof(unsigned long)];
+    memset(mask, 0, sizeof(mask));
+    long n = syscall(SYS_sched_getaffinity, (pid_t)pid, sizeof(mask), mask);
+    if (n <= 0 || (size_t)n > sizeof(mask) || ((size_t)n % sizeof(unsigned long)) != 0) return NULL;
+    const unsigned char *bytes = (const unsigned char *)mask;
+    int any = 0;
+    for (long i = 0; i < n; i++) {
+        if (bytes[i] != 0) {
+            any = 1;
+            break;
+        }
+    }
+    if (!any) return NULL;
+    jbyteArray out = (*env)->NewByteArray(env, (jsize)n);
+    if (!out) return NULL;
+    (*env)->SetByteArrayRegion(env, out, 0, (jsize)n, (const jbyte *)bytes);
+    if ((*env)->ExceptionCheck(env)) return NULL;
+    return out;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_droiddeck_launcher_session_ThreadSignals_setAffinity(JNIEnv *env, jclass clazz, jbyteArray affinity) {
+    (void)clazz;
+    if (!affinity) return EINVAL;
+    jsize len = (*env)->GetArrayLength(env, affinity);
+    if (len <= 0 || (size_t)len > MAX_AFFINITY_BYTES || ((size_t)len % sizeof(unsigned long)) != 0) return EINVAL;
+    unsigned long mask[MAX_AFFINITY_BYTES / sizeof(unsigned long)];
+    memset(mask, 0, sizeof(mask));
+    (*env)->GetByteArrayRegion(env, affinity, 0, len, (jbyte *)mask);
+    if ((*env)->ExceptionCheck(env)) return EINVAL;
+    const unsigned char *bytes = (const unsigned char *)mask;
+    int any = 0;
+    for (jsize i = 0; i < len; i++) {
+        if (bytes[i] != 0) {
+            any = 1;
+            break;
+        }
+    }
+    if (!any) return EINVAL;
+    return syscall(SYS_sched_setaffinity, (pid_t)0, (size_t)len, mask) == 0 ? 0 : errno;
+}
+
 static int copy_path(JNIEnv *env, jbyteArray bytes, char *path) {
     jsize size = (*env)->GetArrayLength(env, bytes);
     if (size <= 0 || size >= PATH_MAX) return 0;
@@ -94,10 +144,92 @@ static int append_path(struct scan *s, const char *path, size_t len) {
     return !(*env)->ExceptionCheck(env);
 }
 
+enum { WATCH_FD, WATCH_ROOT, WATCH_APPS, WATCH_LEN };
+#define WATCH_EVENTS (IN_ONLYDIR | IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | \
+                      IN_MOVE_SELF | IN_DELETE_SELF | IN_MODIFY | IN_ATTRIB | IN_CLOSE_WRITE)
+
+struct watches {
+    jint state[WATCH_LEN];
+    unsigned remaining;
+};
+
+static void discard(struct watches *w) {
+    if (w->state[WATCH_FD] >= 0) close(w->state[WATCH_FD]);
+    w->state[WATCH_FD] = -1;
+}
+
+static void subscribe(struct watches *w, int dir, int slot) {
+    if (w->state[WATCH_FD] < 0) return;
+    char name[64];
+    snprintf(name, sizeof name, "/proc/self/fd/%d", dir);
+    int wd = w->remaining ? inotify_add_watch(w->state[WATCH_FD], name, WATCH_EVENTS) : -1;
+    if (wd < 0) {
+        discard(w);
+        return;
+    }
+    --w->remaining;
+    if (slot != 0) w->state[slot] = wd;
+}
+
+static unsigned watch_budget(void) {
+    // Wine and Steam share the same per-UID quota.
+    FILE *file = fopen("/proc/sys/fs/inotify/max_user_watches", "re");
+    // Without the UID quota, avoid consuming watches reserved for Steam and Wine.
+    if (!file) return 0;
+    unsigned limit;
+    int ok = fscanf(file, "%u", &limit);
+    fclose(file);
+    return ok == 1 ? (limit / 8 < 4096 ? limit / 8 : 4096) : 0;
+}
+
+static int unchanged(int fd, int root, int apps, const char *path, jlong minimum) {
+    if (inotify_add_watch(fd, path, WATCH_EVENTS) != root) return 0;
+    union { struct inotify_event event; char bytes[8192]; } buf;
+    ssize_t n = read(fd, buf.bytes, sizeof buf.bytes);
+    if (n < 0) return errno == EAGAIN;
+    for (ssize_t i = 0; i < n; ) {
+        const struct inotify_event *e = (const void *)(buf.bytes + i);
+        i += sizeof *e + e->len;
+        // Steam rewrites small manifests even during play. Only recheck these entries
+        // when no direct child of steamapps qualified in the original walk.
+        if (apps <= 0 || e->wd != apps || !e->len || (e->mask & IN_ISDIR)) return 0;
+        char file[PATH_MAX];
+        int len = snprintf(file, sizeof file, "%s/steamapps/%s", path, e->name);
+        if (len < 0 || (size_t)len >= sizeof file) return 0;
+        struct stat st;
+        if (lstat(file, &st) == 0) {
+            // In-place writes through the backing volume can leave FUSE reporting the old size.
+            if (e->mask != IN_MOVED_TO) return 0;
+            if (!S_ISREG(st.st_mode) || st.st_size >= minimum || st.st_nlink != 1) return 0;
+        } else if (errno != ENOENT) return 0;
+    }
+    // Another batch, overflow, lost watches and read errors all require a walk.
+    return read(fd, buf.bytes, sizeof buf.bytes) < 0 && errno == EAGAIN;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_droiddeck_launcher_session_PageCacheNative_unchanged(JNIEnv *env, jclass clazz, jintArray watch,
+                                                             jbyteArray root, jlong minimum) {
+    (void)clazz;
+    char path[PATH_MAX];
+    jint state[WATCH_LEN];
+    if ((*env)->GetArrayLength(env, watch) != WATCH_LEN || !copy_path(env, root, path)) return JNI_FALSE;
+    (*env)->GetIntArrayRegion(env, watch, 0, WATCH_LEN, state);
+    return !(*env)->ExceptionCheck(env) && state[WATCH_FD] >= 0 &&
+           unchanged(state[WATCH_FD], state[WATCH_ROOT], state[WATCH_APPS], path, minimum);
+}
+
+JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_session_PageCacheNative_closeWatch(JNIEnv *env, jclass clazz, jint fd) {
+    (void)env;
+    (void)clazz;
+    if (fd >= 0) close(fd);
+}
+
 // Resolve each directory once. Bound open descriptors even for a deep tree or a bind-mount loop.
-static jint scan_relative(struct scan *s, char *path) {
+static jint scan_relative(struct scan *s, char *path, struct watches *w) {
     enum { MAX_DIRS = 32 };
-    struct { DIR *dir; size_t len; } stack[MAX_DIRS];
+    struct { DIR *dir; size_t len; int apps; } stack[MAX_DIRS];
     int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (fd < 0) return SCAN_FALLBACK;
     stack[0].dir = fdopendir(fd);
@@ -105,6 +237,8 @@ static jint scan_relative(struct scan *s, char *path) {
         close(fd);
         return SCAN_FALLBACK;
     }
+    subscribe(w, fd, WATCH_ROOT);
+    stack[0].apps = 0;
     stack[0].len = strlen(path);
     unsigned depth = 1;
     jint status = SCAN_COMPLETE;
@@ -139,12 +273,14 @@ static jint scan_relative(struct scan *s, char *path) {
                 status = SCAN_PARTIAL;
                 continue;
             }
+            if (S_ISREG(st.st_mode) && st.st_nlink > 1) discard(w);
             subdir = S_ISDIR(st.st_mode);
             if (!subdir && (!S_ISREG(st.st_mode) || st.st_size < s->minimum)) continue;
         }
         if (slash) path[len++] = '/';
         memcpy(path + len, name, n + 1);
         if (!subdir) {
+            if (stack[depth - 1].apps) w->state[WATCH_APPS] = 0;
             if (!append_path(s, path, len + n)) {
                 status = SCAN_PARTIAL;
                 break;
@@ -170,6 +306,8 @@ static jint scan_relative(struct scan *s, char *path) {
             status = SCAN_FALLBACK;
             break;
         }
+        stack[depth].apps = depth == 1 && !strcmp(name, "steamapps");
+        subscribe(w, fd, stack[depth].apps ? WATCH_APPS : 0);
         stack[depth++].len = len + n;
     }
     while (depth) closedir(stack[--depth].dir);
@@ -179,7 +317,7 @@ static jint scan_relative(struct scan *s, char *path) {
 
 JNIEXPORT jint JNICALL
 Java_com_droiddeck_launcher_session_PageCacheNative_collect(JNIEnv *env, jclass clazz, jbyteArray root,
-                                                           jlong minimum, jobject results, jobject active) {
+                                                           jlong minimum, jobject results, jobject active, jintArray watch) {
     (void)clazz;
     char path[PATH_MAX];
     if (!copy_path(env, root, path)) return SCAN_FALLBACK;
@@ -197,7 +335,16 @@ Java_com_droiddeck_launcher_session_PageCacheNative_collect(JNIEnv *env, jclass 
     jboolean fresh = (*env)->CallBooleanMethod(env, results, empty);
     if ((*env)->ExceptionCheck(env)) return SCAN_PARTIAL;
     if (fresh) {
-        jint result = scan_relative(&scan, path);
+        struct watches w = {{-1, 0, 0}, 0};
+        if (watch && (*env)->GetArrayLength(env, watch) == WATCH_LEN) {
+            w.remaining = watch_budget();
+            if (w.remaining) w.state[WATCH_FD] = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+        }
+        jint result = scan_relative(&scan, path, &w);
+        if (result == SCAN_COMPLETE && w.state[WATCH_FD] >= 0) {
+            (*env)->SetIntArrayRegion(env, watch, 0, WATCH_LEN, w.state);
+            if ((*env)->ExceptionCheck(env)) discard(&w);
+        } else discard(&w);
         if (result != SCAN_FALLBACK) return result;
         // FTS_NOCHDIR can walk deep trees without keeping all ancestors open.
         jmethodID clear = (*env)->GetMethodID(env, list, "clear", "()V");
@@ -238,13 +385,17 @@ Java_com_droiddeck_launcher_session_PageCacheNative_collect(JNIEnv *env, jclass 
 }
 
 JNIEXPORT jint JNICALL
-Java_com_droiddeck_launcher_session_PageCacheNative_fadviseDontNeed(JNIEnv *env, jclass clazz, jbyteArray bytes) {
+Java_com_droiddeck_launcher_session_PageCacheNative_fadviseDontNeed(JNIEnv *env, jclass clazz, jbyteArray bytes, jlong minimum) {
     (void)clazz;
     char path[PATH_MAX];
     if (!copy_path(env, bytes, path)) return EINVAL;
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) return errno;
-    int rc = posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+    struct stat st;
+    int rc;
+    if (fstat(fd, &st) != 0) rc = errno;
+    else if (!S_ISREG(st.st_mode) || st.st_size < minimum) rc = ESTALE;
+    else rc = posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
     close(fd);
     return rc;
 }

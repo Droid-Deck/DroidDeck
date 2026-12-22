@@ -120,6 +120,7 @@ typedef struct {
     char *report; size_t report_n, report_len;   // the self-test also gathers its lines here
     int sock;                                    // the served end (-1: none)
     char dll_bad[200];                           // why the DLL was refused: not asked again on this connection
+    int flow_memory;
     int no_params;                               // the last net_make failed for want of parameters (another size may be offered)
     int keyed;                                   // params_dir is the DLL's own folder inside the one given (dll_dir)
     size_t page;
@@ -474,7 +475,7 @@ static int net_open_gate(void *ctx, int at) {
 // Prepares w x h: the block, the engine, READY's layout
 static int net_make(server *s, uint32_t w, uint32_t h) {
     const double t0 = now_s();
-    s->w = w; s->h = h; s->no_params = 0;
+    s->w = w; s->h = h; s->no_params = s->flow_memory = 0;
     if (s->dll_path && !s->keyed) {   // (once per connection: the DLL may have been replaced since the last one)
         char dir[PATH_MAX], why[200] = "";
         char *d = s->dll_bad[0] ? NULL : dll_dir(s->dll_path, s->params_dir, dir, sizeof dir, why, sizeof why) ? strdup(dir) : NULL;
@@ -548,14 +549,20 @@ static int net_make(server *s, uint32_t w, uint32_t h) {
     fo.sleep_latency = 0; fo.duty_active_ms = 0; fo.duty_period_ms = 0;
     char err[200] = {0};
     open_gate g = {s, 2, 0};
-    int rc = lsfg_npu_engine_open_frame_gated(s->rpc, &s->eng, (int)w, (int)h, params, &fo, net_open_gate, &g, err, sizeof err);
+    int pipeline_rc = 0;
+    int rc = lsfg_npu_engine_open_frame_gated(s->rpc, &s->eng, (int)w, (int)h, params, &fo, net_open_gate, &g, &pipeline_rc, err, sizeof err);
     if (g.entered == 1) { call_end(s); open_done(&s->opening); }
     if (g.entered == 0 || g.entered == -1) {
         say(s, g.entered ? "another DSP open is still under way: %ux%u not prepared" : "the DSP session was killed while %ux%u was being prepared: not opened", w, h);
         return 0;
     }
     if (g.killed || (g.entered == 1 && handle_dead(s->gen))) { say(s, "the DSP session was killed while %ux%u was being opened: not opened", w, h); return 0; }
-    if (rc) { say(s, "the engine's frame pipeline did not open for %ux%u (%d: %s)", w, h, rc, err); s->eng = NULL; return 0; }
+    if (rc) {
+        say(s, "the engine's frame pipeline did not open for %ux%u (%d: %s)", w, h, rc, err);
+        s->flow_memory = pipeline_rc == LSFG_NPU_FAIL_FLOW_MEMORY;
+        s->eng = NULL;
+        return 0;
+    }
     int fw[7], fh[7], bw[6], bh[6];
     lsfg_npu_engine_sizes(s->eng, fw, fh, bw, bh);
     int fits = 1;
@@ -1009,7 +1016,7 @@ static void *serve(void *arg) {
                 if (s->no_params) frame_offer(s, m.w, m.h, &ow, &oh);
                 if (ow && (ow != m.w || oh != m.h)) say(s, "offered a %ux%u flow instead of %ux%u", ow, oh, m.w, m.h); else ow = oh = 0;
                 if (atomic_exchange(&s->hello_until, 0) < 0) break;
-                fail(fd, 0, 2, ow, oh);
+                fail(fd, 0, s->flow_memory ? LSFG_NPU_FAIL_FLOW_MEMORY : 2, ow, oh);
                 continue;
             }
             if (s->counted && handle_dead(s->gen)) {
