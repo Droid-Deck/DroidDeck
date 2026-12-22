@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "framegen_engine.h"
 #include "framegen_bridge.h"
+#include "framegen_hold.h"
 #include "effects_chain.h"
 #include "vk_loader.h"
 #include "vk_present.h"
@@ -16,11 +17,14 @@
 
 void droiddeck_log(const char *tag, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 uint64_t droiddeck_game_frames(void);
+uint32_t droiddeck_output_refresh_mhz(void);
 #define FGLOG(...) droiddeck_log("framegen", __VA_ARGS__)
 #define LOGD(...) __android_log_print(ANDROID_LOG_DEBUG, "DroidDeckWayland", __VA_ARGS__)
 
 static _Atomic int   g_kind = VKP_FG_ENGINE_LSFG;
 static _Atomic int   g_armed;
+static _Atomic int   g_held, g_hold_restart;
+static struct fg_hold g_hold;
 static _Atomic int   g_mult = 2;
 static _Atomic int   g_target;
 static _Atomic int   g_model = 3;
@@ -186,6 +190,7 @@ void vkp_framegen_set_armed(int armed, int multiplier, int target_fps) {
     if (atomic_exchange(&g_mult, multiplier) != multiplier) atomic_store(&g_cfg_dirty, 1);
     if (atomic_exchange(&g_target, target_fps) != target_fps) atomic_store(&g_cfg_dirty, 1);
     if (armed && !atomic_load(&g_armed)) {
+        atomic_store(&g_hold_restart, 1);
         char v[PROP_VALUE_MAX] = "";
         atomic_store(&g_t2_on, !(__system_property_get("debug.droiddeck.lsfg.tier2", v) > 0 && strcmp(v, "0") == 0));
         atomic_store(&g_t2_said, 0);
@@ -490,12 +495,17 @@ static void refuse_format(VkFormat fmt, int kind, int w, int h, const char *what
     g_built_flow_gen = -1;
 }
 
-int vkp_framegen_active(void) {
+int vkp_framegen_armed(void) {
     return atomic_load(&g_armed) && engine_usable();
 }
 
+int vkp_framegen_active(void) {
+    return vkp_framegen_armed() && !atomic_load(&g_held);
+}
+
+/* Armed, not active: the swapchain stays as it is while generation is held. */
 int vkp_framegen_extra_images(void) {
-    if (!vkp_framegen_active()) return 0;
+    if (!vkp_framegen_armed()) return 0;
     int m = atomic_load(&g_mult);
     return m - 1 > VKP_FG_MAX_GENERATIONS ? VKP_FG_MAX_GENERATIONS : m - 1;
 }
@@ -961,6 +971,23 @@ int vkp_framegen_late_real(void) { return g_engine_ok && fge_lsfg_npu_active(); 
 
 void vkp_framegen_idle(void) {
     if (g_engine_ok) fge_idle();
+}
+
+void vkp_framegen_pace(void) {
+    const int fixed = vkp_framegen_armed() && !atomic_load(&g_target);
+    int held = 0;
+    enum fg_hold_event event = FG_HOLD_UNCHANGED;
+    if (atomic_exchange(&g_hold_restart, 0) || !fixed) fg_hold_reset(&g_hold);
+    if (fixed)
+        held = fg_hold_update(&g_hold, now_ns(), droiddeck_game_frames(), droiddeck_output_refresh_mhz(), &event);
+    if (event != FG_HOLD_UNCHANGED)
+        FGLOG("frame generation %s: the game delivers %.1f fps on a %.1f Hz panel",
+              event == FG_HOLD_HELD ? "held" : "resumes", g_hold.rate_mhz / 1000.0, g_hold.refresh_mhz / 1000.0);
+    if (atomic_exchange(&g_held, held) && !held) {
+        g_window_start_ns = 0;
+        g_presented_rate = g_source_rate = 0.0f;
+        fge_pacer_reset();
+    }
 }
 
 void vkp_framegen_presented(int generated) {
