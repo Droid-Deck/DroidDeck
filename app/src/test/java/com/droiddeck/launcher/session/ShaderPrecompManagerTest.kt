@@ -416,7 +416,7 @@ class ShaderPrecompManagerTest {
         assertEquals(setOf("MESA_DISK_CACHE_SINGLE_FILE", "TU_DEBUG"), ShaderPrecompManager.readEnv(own).keys)
     }
 
-    private class Profile(val name: Int, val apiVersion: Int? = null, val deflate: Boolean = true)
+    private class Profile(val name: Int, val apiVersion: Int? = null, val deflate: Boolean = true, val padding: Int = 0)
 
     private val vulkan13 = (1 shl 22) or (3 shl 12)
     private val vulkan14 = (1 shl 22) or (4 shl 12) or 341
@@ -429,7 +429,7 @@ class ShaderPrecompManagerTest {
         out.write(body.readBytes().copyOf(16))
         for (profile in profiles) {
             val info = profile.apiVersion?.let { """"applicationInfo":{"applicationName":"game","apiVersion":$it},""" }.orEmpty()
-            val json = """{"version":6,$info"physicalDeviceFeatures":{}}""".toByteArray()
+            val json = """{"version":6,$info"physicalDeviceFeatures":{}${" ".repeat(profile.padding)}}""".toByteArray()
             val data = if (profile.deflate) java.io.ByteArrayOutputStream().also { raw -> java.util.zip.DeflaterOutputStream(raw).use { it.write(json) } }.toByteArray() else json
             out.write("%016x%08x%016x".format(0, 0, profile.name).toByteArray())
             out.write(java.nio.ByteBuffer.allocate(16).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(data.size).putInt(if (profile.deflate) 2 else 1).putInt(0).putInt(json.size).array())
@@ -475,6 +475,14 @@ class ShaderPrecompManagerTest {
                 ShaderPrecompManager.replayPasses(listOf(download, plain, recording)),
             )
         }
+    }
+
+    @Test fun applicationDataThatUnpacksToTooMuchHasNoVersion() {
+        val foz = recordings("905")
+        fun versions(name: String, padding: Int) =
+            ShaderPrecompManager.applications(foz.put(name, listOf(Profile(10, vulkan13, padding = padding)), 6 to 24)).map { it.version }
+        assertEquals(listOf(vulkan13 ushr 12), versions("large.foz", 512 shl 10))
+        assertEquals(listOf(0), versions("huge.foz", 2 shl 20))
     }
 
     @Test fun aRecordingWithoutPipelinesNeverSelectsTheDevice() {

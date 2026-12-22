@@ -162,10 +162,21 @@ object ShaderPrecompManager {
 
     private fun apiVersion(flags: Int, data: ByteArray): Int {
         val text = runCatching {
-            if (flags == FOZ_DEFLATE) java.util.zip.InflaterInputStream(data.inputStream()).use { it.readBytes() } else data
+            if (flags == FOZ_DEFLATE) java.util.zip.InflaterInputStream(data.inputStream()).use(::readApplication) else data
         }.getOrNull()?.toString(Charsets.UTF_8) ?: return 0
         val version = API_VERSION.find(text)?.groupValues?.get(1)?.toLongOrNull() ?: return 0
         return if (version ushr 29 != 0L) 0 else (version ushr 12).toInt()
+    }
+
+    private fun readApplication(input: java.io.InputStream): ByteArray? {
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (out.size() <= FOZ_APPLICATION_LIMIT) {
+            val count = input.read(buffer)
+            if (count < 0) return out.toByteArray()
+            out.write(buffer, 0, count)
+        }
+        return null
     }
 
     private fun recordingName(archive: File): String =
