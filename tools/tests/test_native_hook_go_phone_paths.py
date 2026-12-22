@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from tools.tests.test_native_hook_phone_folders import FakeBridge
-from tools.tests.test_usr2_preload import runner
+from tools.tests.test_usr2_preload import runner, starts_programs
 
 HOOK_BUILD = Path(__file__).resolve().parents[1] / "nativeguest/build.sh"
 
@@ -114,6 +114,8 @@ class NativeHookGoPhonePathsTest(unittest.TestCase):
             raise unittest.SkipTest("no aarch64 compiler and runner")
         if not shutil.which("go"):
             raise unittest.SkipTest("no Go toolchain")
+        if not starts_programs(cls.cc):
+            raise unittest.SkipTest("the kernel here cannot start an aarch64 program (no binfmt_misc)")
         cls.tmp = tempfile.TemporaryDirectory(dir="/tmp")
         tmp = Path(cls.tmp.name)
         cls.hook = tmp / "hook.so"

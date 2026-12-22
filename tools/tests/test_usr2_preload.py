@@ -1,3 +1,4 @@
+import functools
 import ctypes
 import os
 from pathlib import Path
@@ -238,6 +239,20 @@ def runner():
     if shutil.which("aarch64-linux-gnu-gcc") and shutil.which("qemu-aarch64") and Path("/usr/aarch64-linux-gnu").is_dir():
         return "aarch64-linux-gnu-gcc", ["qemu-aarch64", "-cpu", "neoverse-n1", "-L", "/usr/aarch64-linux-gnu"]
     return None, None
+
+
+@functools.lru_cache
+def starts_programs(cc):
+    """Whether a program can exec one that `cc` builds: on an x86 host only where binfmt_misc has an emulator for it"""
+    with tempfile.TemporaryDirectory() as tmp:
+        source, program = Path(tmp) / "three.c", Path(tmp) / "three"
+        source.write_text("int main(void) { return 3; }\n")
+        if subprocess.run([cc, "-static", "-o", str(program), str(source)], capture_output=True).returncode != 0:
+            return False
+        try:
+            return subprocess.run([str(program)]).returncode == 3
+        except OSError:
+            return False
 
 
 class Usr2PreloadTest(unittest.TestCase):

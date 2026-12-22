@@ -1,3 +1,4 @@
+import contextlib
 import os
 from pathlib import Path
 import shutil
@@ -9,7 +10,7 @@ import threading
 import time
 import unittest
 
-from tools.tests.test_usr2_preload import runner
+from tools.tests.test_usr2_preload import runner, starts_programs
 
 IDS = 32768
 HOOK_BUILD = Path(__file__).resolve().parents[1] / "nativeguest/build.sh"
@@ -168,6 +169,7 @@ class FakeBridge:
         self.refused = []
         self.replace = None  # the file whose placeholder each MKDIR replaces, in place of making a folder
         self.ids, self.held = {}, []
+        self.folders = threading.RLock()
         with open(str(base) + ".ids", "wb") as f:
             f.truncate(IDS * 16)
         os.chmod(str(base) + ".ids", 0o644)
@@ -183,15 +185,20 @@ class FakeBridge:
         rest = rel[1] if len(rel) > 1 else ""
         return self.real / rest, self.base / rel[0] / rest
 
-    def placeholder(self, real, shadow):
+    @contextlib.contextmanager
+    def opened(self, folder):
         # the folder's mode refuses this helper too, unless it runs as root
-        folder = shadow.parent
-        mode = folder.stat().st_mode & 0o7777
-        folder.chmod(mode | 0o700)
-        try:
+        with self.folders:
+            mode = folder.stat().st_mode & 0o7777
+            folder.chmod(mode | 0o700)
+            try:
+                yield
+            finally:
+                folder.chmod(mode)
+
+    def placeholder(self, real, shadow):
+        with self.opened(shadow.parent):
             self.make_placeholder(real, shadow)
-        finally:
-            folder.chmod(mode)
 
     def make_placeholder(self, real, shadow):
         if real.is_dir():
@@ -208,6 +215,10 @@ class FakeBridge:
 
     def replaced(self, shadow):
         """PhoneFolderBridge.putInPlace, with PhoneFolderIds.put"""
+        with self.opened(shadow.parent):
+            self.put_in_place(shadow)
+
+    def put_in_place(self, shadow):
         part = shadow.with_name(".dd-part-new")
         part.touch(mode=0)
         old, new = (os.open(p, os.O_PATH) for p in (shadow, part))
@@ -297,8 +308,8 @@ class NativeHookPhoneFoldersTest(unittest.TestCase):
         cls.cc, cls.prefix = runner()
         if cls.cc is None:
             raise unittest.SkipTest("no aarch64 compiler and runner")
-        if os.getuid() != 0 or not shutil.which("setpriv"):
-            raise unittest.SkipTest("needs root, to run the program as another user")
+        if os.getuid() == 0 and not shutil.which("setpriv"):
+            raise unittest.SkipTest("needs setpriv, to run the program as an ordinary user")
         cls.tmp = tempfile.TemporaryDirectory(dir="/tmp")
         tmp = Path(cls.tmp.name).resolve()
         tmp.chmod(0o755)
@@ -337,6 +348,8 @@ class NativeHookPhoneFoldersTest(unittest.TestCase):
 
     def launch(self, program):
         """`program`, copied into the root, started by a program the hook is in"""
+        if not starts_programs(self.cc):
+            self.skipTest("the kernel here cannot start an aarch64 program (no binfmt_misc)")
         inside = self.root / "usr/bin" / program.name
         inside.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(program, inside)
@@ -368,9 +381,11 @@ class NativeHookPhoneFoldersTest(unittest.TestCase):
                "GOFLAGS": "-buildvcs=false", "GOTOOLCHAIN": "local", "CGO_ENABLED": "0"}
         subprocess.run(["go", "build", "-o", str(src / "go-hello"), "."], cwd=src, check=True, capture_output=True, env=env)
         # no folder for its copy can be made: it starts as it is
+        (self.root / "var").touch()
         inside, result = self.launch(src / "go-hello")
         self.assertEqual(result.stdout, "ran\n", result)
         self.assertEqual(self.bridge.unhooked, [str(inside)])
+        (self.root / "var").unlink()
         (self.root / "var").mkdir()
         (self.root / "var").chmod(0o777)
         self.assertEqual(self.launch(src / "go-hello")[1].stdout, "ran\n")
@@ -391,7 +406,7 @@ class NativeHookPhoneFoldersTest(unittest.TestCase):
     def run_program(self, *args):
         env = {"LD_PRELOAD": str(self.hook), "DDNATV_ROOT": str(self.root),
                "DDNATV_PHONE_BRIDGE": "%s|%s" % (self.name, self.base)}
-        cmd = ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups"]
+        cmd = ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups"] if os.getuid() == 0 else []
         if self.prefix:
             cmd += list(self.prefix) + [a for k, v in env.items() for a in ("-E", "%s=%s" % (k, v))]
         else:

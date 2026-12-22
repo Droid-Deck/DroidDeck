@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tools.tests.test_usr2_preload import runner
+from tools.tests.test_usr2_preload import runner, starts_programs
 
 HOOK_BUILD = Path(__file__).resolve().parents[1] / "nativeguest/build.sh"
 
@@ -307,6 +307,8 @@ class NativeHookProgramCacheTest(unittest.TestCase):
         cls.tmp.cleanup()
 
     def command(self, program, *args):
+        if not starts_programs(self.cc):
+            self.skipTest("the kernel here cannot start an aarch64 program (no binfmt_misc)")
         env = {k: v for k, v in os.environ.items() if k not in ("LD_PRELOAD", "DDNATV_ROOT")}
         hook_env = {"DDNATV_ROOT": str(self.root), "LD_PRELOAD": str(self.hook)}
         if self.prefix:

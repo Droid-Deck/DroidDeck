@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tools.tests.test_usr2_preload import runner
+from tools.tests.test_usr2_preload import runner, starts_programs
 
 HOOK_BUILD = Path(__file__).resolve().parents[1] / "nativeguest/build.sh"
 
@@ -119,6 +119,10 @@ class NativeHookGoIdentityTest(unittest.TestCase):
         result = subprocess.run(cmd + [str(self.launcher), str(program), *args], env=env, capture_output=True, text=True, timeout=120)
         return result.stdout.split()
 
+    def needs_started_programs(self):
+        if not starts_programs(self.cc):
+            self.skipTest("the kernel here cannot start an aarch64 program (no binfmt_misc)")
+
     def copy_of(self, program):
         """The patched copy the hook started in the program's place, or None"""
         st = program.stat()
@@ -182,6 +186,7 @@ class NativeHookGoIdentityTest(unittest.TestCase):
         program.write_bytes(bytes(data))
 
     def test_a_go_program_without_room_for_the_code_runs_from_a_copy(self):
+        self.needs_started_programs()
         program = self.root / "usr/bin/go-roomless"
         shutil.copy2(self.static, program)
         self.fill_padding(program)
@@ -203,6 +208,7 @@ class NativeHookGoIdentityTest(unittest.TestCase):
         self.assertEqual(program.read_bytes(), original)
 
     def test_a_go_program_run_from_its_copy_knows_its_own_path(self):
+        self.needs_started_programs()
         program = self.root / "usr/bin/go-whereami"
         shutil.copy2(self.static, program)
         self.assertEqual(self.start(program, "exe"), ["/usr/bin/go-whereami", "<nil>"])
@@ -213,6 +219,7 @@ class NativeHookGoIdentityTest(unittest.TestCase):
         self.assertEqual(self.start(moved, "exe"), ["/usr/bin/go-whereami-moved", "<nil>"])
 
     def test_a_go_program_an_older_hook_patched_where_it_is_is_left_as_it_is(self):
+        self.needs_started_programs()
         program = self.root / "usr/bin/go-patched-in-place"
         shutil.copy2(self.static, program)
         self.start(program)
