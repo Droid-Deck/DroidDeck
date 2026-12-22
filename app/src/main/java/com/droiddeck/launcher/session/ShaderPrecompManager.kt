@@ -143,23 +143,6 @@ object ShaderPrecompManager {
     private fun isRecording(archive: File): Boolean =
         archive.name.startsWith(RECORDING) || archive.parentFile?.name?.startsWith(RECORDING) == true
 
-    private fun replayedLists(cacheDir: File): List<File> =
-        cacheDir.listFiles().orEmpty()
-            .filter { it.name.startsWith("$REPLAYED_FILE.") && it.name.endsWith(".foz") && Files.isRegularFile(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
-            .groupBy { it.name.removePrefix("$REPLAYED_FILE.").substringBefore('.') }
-            .values.maxByOrNull { files -> files.maxOf { it.lastModified() } }.orEmpty()
-
-    private fun onlyRepeats(recordings: List<File>, cacheDir: File): Boolean {
-        if (!recordings.all { isRecording(it) }) return false
-        val missing = HashSet<String>()
-        if (!recordings.all { readEntries(it) { name, tag, _ -> if (tag in PIPELINE_TAGS) missing.add(name); true } }) return false
-        for (list in replayedLists(cacheDir)) {
-            if (missing.isEmpty()) break
-            readEntries(list) { name, _, _ -> missing.remove(name); missing.isNotEmpty() }
-        }
-        return missing.isEmpty()
-    }
-
     internal fun readEnv(file: File): Map<String, String> {
         if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return emptyMap()
         return runCatching { file.readLines() }.getOrDefault(emptyList()).mapNotNull { line ->
@@ -304,7 +287,9 @@ object ShaderPrecompManager {
         if (done.first() != stamp.lines().first()) return archives
         val entries = done.drop(1).toHashSet()
         val added = archives.filter { archiveEntry(shaderDir, it) !in entries }
-        return if (onlyRepeats(added, File(shaderDir, CACHE_DIR))) emptyList() else added
+        // Replay-list files do not identify the driver generation that produced them.
+        // Keep new recordings pending until coverage can be tied to this stamp and driver.
+        return added
     }
 
     internal fun readStamp(shaderDir: File, name: String = STAMP_FILE): String {
