@@ -300,6 +300,26 @@ class SessionInputPointerTest {
         assertFalse(ReflectionHelpers.callInstanceMethod<Boolean>(mouse, "moving"))
     }
 
+    @Test fun passiveRecoveryCardsBlockMouseAndPadWithoutTakingKeyboardFocus() {
+        state<Boolean>("resumed").value = true
+        for (problem in listOf(TrackingRecovery.LOST, TrackingRecovery.STABILIZING)) {
+            state<TrackingRecovery?>("trackingRecovery").value = problem
+            assertNull(state<TrackingRecoveryView?>("recoveryInput").value)
+            assertFalse(ReflectionHelpers.callInstanceMethod<Boolean>(activity, "physicalInputAccepted"))
+            val event = MotionEvent.obtain(1, 2, MotionEvent.ACTION_BUTTON_PRESS, 120f, 100f, 0)
+            try {
+                event.source = InputDevice.SOURCE_MOUSE
+                ReflectionHelpers.callInstanceMethod<Unit>(event, "setActionButton",
+                    ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType, MotionEvent.BUTTON_PRIMARY))
+                assertTrue(ReflectionHelpers.callInstanceMethod<Boolean>(activity, "onMouse",
+                    ReflectionHelpers.ClassParameter.from(MotionEvent::class.java, event)))
+            } finally {
+                event.recycle()
+            }
+            assertTrue(CompositorShadow.events.isEmpty())
+        }
+    }
+
     @Test fun trackingRecoveryTakesPointerInputUntilDismissed() {
         state<Boolean>("resumed").value = true
         val recovery = state<TrackingRecovery?>("trackingRecovery")

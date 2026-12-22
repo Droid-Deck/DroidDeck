@@ -179,7 +179,9 @@ object Glasses {
     private var glassesMode = 0
     private var autoModeSent = false
     private var nativeHostTracking: Boolean? = null
-    private data class NativeRestore(val dof: Int, val generation: Long, val key: String?, val temporary: Boolean = true)
+    private data class NativeRestore(val dof: Int, val generation: Long, val key: String?, val temporary: Boolean = true) {
+        var retryOffered = false
+    }
     private var vrNativeDof: NativeRestore? = null
     private data class HostTrial(val restore: NativeRestore, val previous: GlassesSettings, val screen: Long?,
                                  val poll: Any? = null)
@@ -632,7 +634,16 @@ object Glasses {
             return@post
         }
         val saved = device.interruptedNativeDof ?: return@post
-        if (nativeRestoreKey()?.let(::savedNativeRestore) != -saved) {
+        if (queuedVrStarts.get() != 0 || device.nativeMode != 1 || device.nativeDof != 0) return@post
+        val key = nativeRestoreKey() ?: return@post vitureError(-10)
+        val recorded = savedNativeRestore(key)
+        val pending = vrNativeDof
+        if (recorded == saved && pending?.retryOffered == true && pending.key == key &&
+            pending.dof == saved && pending.generation == linkGeneration) {
+            restoreNativeTracking(pending)
+            return@post
+        }
+        if (recorded != -saved) {
             vitureError(-10)
             return@post
         }
@@ -848,7 +859,7 @@ object Glasses {
                     exposureMs = value.coerceIn(0.01f, 8f), exposureGain = extra.coerceIn(0, 15))
                 VitureSdk.CONTROL_NATIVE_MODE -> old.copy(nativeMode = value.toInt(), nativeDof = null,
                     nativeModePending = true, displayMode = extra, displaySelected = true)
-                VitureSdk.CONTROL_NATIVE_DISPLAY -> old.copy(displaySelected = true)
+                VitureSdk.CONTROL_NATIVE_DISPLAY -> old.copy(displayMode = null, displaySelected = true)
                 else -> old
             }
             if (command == VitureSdk.CONTROL_CARINA_RECENTER) SpatialTracking.invalidateOrigin(_settings.value.eyeHeightCm / 100f)
@@ -935,8 +946,16 @@ object Glasses {
     }
 
     private fun VitureDeviceState.withTrackingRecovery(): VitureDeviceState {
-        val saved = if (nativeMode == 1 && nativeDof == 0) nativeRestoreKey()?.let(::savedNativeRestore) else null
-        return copy(interruptedNativeDof = saved?.takeIf { it in -2..-1 }?.let { -it })
+        val key = if (nativeMode == 1 && nativeDof == 0) nativeRestoreKey() else null
+        val saved = key?.let(::savedNativeRestore)
+        val pending = vrNativeDof
+        val mode = when {
+            saved == -1 || saved == -2 -> -saved
+            pending?.retryOffered == true && pending.key == key && pending.generation == Glasses.linkGeneration &&
+                saved == pending.dof -> saved
+            else -> null
+        }
+        return copy(interruptedNativeDof = mode)
     }
 
     private fun explicitNativeOff(sdk: VitureDeviceLink): Int {
@@ -1017,11 +1036,18 @@ object Glasses {
     private fun restoreNativeTracking(pending: NativeRestore, retries: Int = 2) {
         if (vrNativeDof !== pending || linkGeneration != pending.generation || (_state.value.vrActive && !nativeFallback)) return
         val choice = trackingChoice
+        pending.retryOffered = false
         if (controlViture(VitureSdk.CONTROL_NATIVE_DOF, pending.dof.toFloat(), dofAction = DofAction.RESTORE)) {
             clearNativeRestore()
             return
         }
-        if (retries == 0) return
+        if (retries == 0) {
+            if (pending === vrNativeDof && pending.temporary && !_state.value.vrActive) {
+                pending.retryOffered = true
+                publish { it.copy(viture = it.viture?.withTrackingRecovery()) }
+            }
+            return
+        }
         handler.postDelayed({
             val device = _state.value.viture
             if (choice == trackingChoice || (device?.nativeMode == 1 && device.nativeDof == 0 && !device.nativeModePending)) {
@@ -1206,7 +1232,10 @@ object Glasses {
     }
 
     internal fun setAgentHeadTracking(on: Boolean) {
-        if (link != null) return setHeadTracking(on)
+        val generation = linkGeneration
+        val target = link
+        if (!on) return post { disableHostTracking(generation == linkGeneration && link === target) }
+        if (target != null) return setHeadTracking(on, generation)
         post {
             // A connection made after this preference request cannot authorize a device write.
             val native = nativeHostTracking != null || _state.value.viture?.nativeTracking == true
@@ -1216,13 +1245,17 @@ object Glasses {
     }
 
     fun setHeadTracking(on: Boolean, generation: Long = linkGeneration) = postTrackingChoice(on, generation) {
-        if (on) return@postTrackingChoice enableHostTracking()
+        if (on) enableHostTracking() else disableHostTracking(updatePolling = true)
+    }
+
+    private fun disableHostTracking(updatePolling: Boolean) {
         hostRequest++
         hostTrial = hostTrial?.let { it.copy(previous = it.previous.copy(headTracking = false)) }
         if (nativeHostTracking != null) nativeHostTracking = false
         update { it.copy(headTracking = false) }
-        updateImu()
+        if (updatePolling) updateImu()
     }
+
     fun setAuto3d(on: Boolean) = post { update { it.copy(auto3d = on) } }
     fun setPicture3d(picture: Int) = post {
         screenChoice++
@@ -1302,7 +1335,7 @@ object Glasses {
                     .put("brightnessMax", device.brightnessMax ?: JSONObject.NULL)
                     .put("volumeMax", device.volumeMax ?: JSONObject.NULL)
                     .put("filmMax", device.filmMax ?: JSONObject.NULL).put("filmLevel", device.filmLevel ?: JSONObject.NULL)
-                    .put("dutyCycle", device.dutyCycle ?: JSONObject.NULL).put("worn", device.worn ?: JSONObject.NULL)
+                    .put("dutyCycle", device.dutyCycle ?: JSONObject.NULL)
                     .put("nativeMode", device.nativeMode ?: JSONObject.NULL).put("nativeDof", device.nativeDof ?: JSONObject.NULL)
                     .put("displayMode", device.displayMode ?: JSONObject.NULL).put("ultrawide", device.ultrawide)
                     .put("displayDistance", device.distance ?: JSONObject.NULL).put("displaySize", device.size ?: JSONObject.NULL)
@@ -1827,9 +1860,9 @@ object Glasses {
                 VitureProtocol.MSG_FILM -> publish { it.copy(sunblock = value != 0) }
             }
         }
-        override fun onPose(q: FloatArray, timeNs: Long) {
+        override fun onPose(q: FloatArray, timeNs: Long, poll: Any?) {
             if (generation != linkGeneration) return
-            hostTrial?.poll?.let { poll ->
+            if (poll != null && hostTrial?.poll === poll) {
                 post(generation = generation) {
                     if (currentHostTrial()?.poll !== poll || (link as? VitureDeviceLink)?.trackingEnabled != true) return@post
                     if (!clearNativeRestore(accepted = true)) vitureError(-10)
@@ -2262,7 +2295,8 @@ object Glasses {
         if (want && vrNativeDof?.temporary == false && trial == null) return
         val poll = if (want && trial != null) Any() else null
         if (trial != null) hostTrial = trial.copy(poll = poll)
-        val accepted = l.send(VitureProtocol.MSG_IMU, byteArrayOf(if (want) 1 else 0))
+        val accepted = if (l is VitureDeviceLink) l.setImu(want, poll)
+            else l.send(VitureProtocol.MSG_IMU, byteArrayOf(if (want) 1 else 0))
         if (poll != null && trial != null && l is VitureDeviceLink) {
             if (!accepted || !l.trackingEnabled) return failHostTrial(trial)
             // An accepted start does not guarantee a usable pose stream.

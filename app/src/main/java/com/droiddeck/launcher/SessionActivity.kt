@@ -904,6 +904,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var trackingRecovery by mutableStateOf<TrackingRecovery?>(null)
     private var recoveryInput by mutableStateOf<TrackingRecoveryView?>(null)
     private val activeRecoveryInput get() = if (achievementsOpen) null else recoveryInput
+    private val recoveryBlocksPointer get() = trackingRecovery != null || recoveryInput != null
     private var ended = false
     private var glassesPresent = false
     private var steamVrAutoTried = false
@@ -1329,9 +1330,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             override fun active(): Boolean = if (Looper.myLooper() == Looper.getMainLooper()) padMouseMode() else padMouseOn
             override fun accept(state: PadState) {
                 if (Looper.myLooper() == Looper.getMainLooper()) {
-                    if (recoveryInput == null) padMouse.onTouchPad(state)
+                    if (!recoveryBlocksPointer) padMouse.onTouchPad(state)
                 } else PadState().also { it.copyFrom(state) }.let { copy ->
-                    uiHandler.post { if (recoveryInput == null) padMouse.onTouchPad(copy) }
+                    uiHandler.post { if (!recoveryBlocksPointer) padMouse.onTouchPad(copy) }
                 }
             }
         })
@@ -1683,10 +1684,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         runCatching { com.droiddeck.launcher.session.TelemetryOutput.applyAutomatic(this@SessionActivity, nextGame) }
                     }
                 }
-                LaunchedEffect(drawerOpen, menuOwnsController, pcKeyboardOpen, achievementsOpen, gestureSettingsOpen, inputSettingsOpen, pipUi, SessionState.suspended, resumed, appTextFocus, recoveryInput) {
+                LaunchedEffect(drawerOpen, menuOwnsController, pcKeyboardOpen, achievementsOpen, gestureSettingsOpen, inputSettingsOpen, pipUi, SessionState.suspended, resumed, appTextFocus, recoveryBlocksPointer) {
                     updateOnScreenControls()
                     refreshAirTriggers()
-                    padBridge?.setInputEnabled(resumed && recoveryInput == null && !menuOwnsController && !pcKeyboardOpen && !achievementsOpen && !gestureSettingsOpen && !inputSettingsOpen && !pipUi && !appTextFocus && !SessionState.suspended)
+                    padBridge?.setInputEnabled(resumed && !recoveryBlocksPointer && !menuOwnsController && !pcKeyboardOpen && !achievementsOpen && !gestureSettingsOpen && !inputSettingsOpen && !pipUi && !appTextFocus && !SessionState.suspended)
                     if (!drawerOpen && backTapOpenedDrawer) {
                         backTaps.cancel()
                         backQamInput.cancelTap()
@@ -4668,17 +4669,23 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         recoveryInput = view
         padMouseCheckedAt = 0L
         if (view != null) {
-            cancelTouchGestures()
-            padMouseOn = false
-            if (::padMouse.isInitialized) padMouse.reset()
+            if (trackingRecovery == null) blockRecoveryPointers()
             com.droiddeck.launcher.input.SystemKeyCapture.releaseHeld(this)
-            releaseHeldGuestInput()
-            releasePads()
-            padBridge?.setInputEnabled(false)
+            releaseHeldKeys()
         }
     }
 
-    private fun physicalInputAccepted() = resumed && recoveryInput == null && !menuOwnsController && !pcKeyboardOpen && !achievementsOpen &&
+    private fun blockRecoveryPointers() {
+        cancelTouchGestures()
+        padMouseCheckedAt = 0L
+        padMouseOn = false
+        if (::padMouse.isInitialized) padMouse.reset()
+        releaseHeldPointerInput()
+        releasePads()
+        padBridge?.setInputEnabled(false)
+    }
+
+    private fun physicalInputAccepted() = resumed && !recoveryBlocksPointer && !menuOwnsController && !pcKeyboardOpen && !achievementsOpen &&
         !inputSettingsOpen && !gestureSettingsOpen && !SessionState.suspended && !loading.visible
 
     private fun handleResumeKey(event: KeyEvent, paused: Boolean): Boolean {
@@ -4761,7 +4768,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             Log.i(TAG, String.format(java.util.Locale.ROOT, "back key device=%d (%s) source=0x%x flags=0x%x",
                 event.deviceId, event.device?.name, event.source, event.flags))
         }
-        val mouseToGuest = recoveryInput == null && !pipUi && !appTextFocus && !drawerOpen && !pcKeyboardOpen && !achievementsOpen && !gestureSettingsOpen && !inputSettingsOpen &&
+        val mouseToGuest = !recoveryBlocksPointer && !pipUi && !appTextFocus && !drawerOpen && !pcKeyboardOpen && !achievementsOpen && !gestureSettingsOpen && !inputSettingsOpen &&
             !SessionState.suspended && !(::loading.isInitialized && (loading.visible || loading.ended))
         if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
             com.droiddeck.launcher.input.MouseBackInput.isInjectedBack(event)) lastExternalMouse = null
@@ -4799,7 +4806,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val pad = com.droiddeck.launcher.input.JoyCon.normalize(event)
         if (pad !== event) return dispatchKeyEvent(pad, orderedImeKey)
         val fromController = PadBridge.isControllerKeyEvent(event)
-        if (fromController && (menuOwnsController || pcKeyboardOpen || achievementsOpen || inputSettingsOpen || gestureSettingsOpen || SessionState.suspended)) {
+        if (fromController && (recoveryBlocksPointer || menuOwnsController || pcKeyboardOpen || achievementsOpen || inputSettingsOpen || gestureSettingsOpen || SessionState.suspended)) {
             padBridge?.setInputEnabled(false)
             padBridge?.onKeyEvent(event)
         }
@@ -4860,6 +4867,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (fromController && handleResumeKey(event, SessionState.suspended)) return true
         if ((pcKeyboardOpen || achievementsOpen || inputSettingsOpen) && fromController) return super.dispatchKeyEvent(event)
         if (!fromController && event.keyCode != KeyEvent.KEYCODE_BACK && sendToTopDesktop(event)) return true
+        if (fromController && recoveryBlocksPointer && event.keyCode != KeyEvent.KEYCODE_BACK) return true
         if (joyConVr?.onKeyEvent(event) == true) return true
         if (fromController && padMouseMode()) PadBridge.noteControllerKey(event)
         if (fromController && event.keyCode != KeyEvent.KEYCODE_BACK && padMouseMode() && padMouse.onKey(event)) return true
@@ -4955,7 +4963,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             return true
         }
         if (event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) recaptureOnClick(event)
-        if (PadBridge.isControllerMotionEvent(event) && (menuOwnsController || pcKeyboardOpen || achievementsOpen || inputSettingsOpen || gestureSettingsOpen || SessionState.suspended)) {
+        if (PadBridge.isControllerMotionEvent(event) && (recoveryBlocksPointer || menuOwnsController || pcKeyboardOpen || achievementsOpen || inputSettingsOpen || gestureSettingsOpen || SessionState.suspended)) {
             padBridge?.setInputEnabled(false)
             padBridge?.onMotionEvent(event)
         }
@@ -4971,6 +4979,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         if (drawerDirectionKey != KeyEvent.KEYCODE_UNKNOWN) releaseDrawerDirection()
         if ((pcKeyboardOpen || achievementsOpen || inputSettingsOpen) && PadBridge.isControllerMotionEvent(event)) return super.dispatchGenericMotionEvent(event)
+        if (recoveryBlocksPointer && PadBridge.isControllerMotionEvent(event)) return true
         if (joyConVr?.onMotionEvent(event) == true) return true
         if (PadBridge.isControllerMotionEvent(event) && padMouseMode() && padMouse.onMotion(event)) return true
         if (padBridge?.onMotionEvent(event) == true) return true
@@ -5384,7 +5393,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun padMouseMode(): Boolean {
         val now = android.os.SystemClock.uptimeMillis()
-        if (recoveryInput != null || inputUsesLocalActions) {
+        if (recoveryBlocksPointer || inputUsesLocalActions) {
             if (padMouseOn) padMouse.reset()
             padMouseOn = false
             return false
@@ -6634,7 +6643,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 sessionTouchDown = true
-                dismissTouch = false
+                dismissTouch = recoveryBlocksPointer
                 fingersCancelled = false
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> sessionTouchDown = false
@@ -6753,7 +6762,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun uiBlocksTouch(): Boolean =
-        recoveryInput != null || drawerOpen || achievementsOpen || gestureSettingsOpen || inputSettingsOpen || pipUi || SessionState.suspended
+        recoveryBlocksPointer || drawerOpen || achievementsOpen || gestureSettingsOpen || inputSettingsOpen || pipUi || SessionState.suspended
 
     private fun fingerTouchSnapshot(uiBlocking: Boolean) = com.droiddeck.launcher.input.TouchRouter.Snapshot(
         uiBlocking = uiBlocking,
@@ -6909,7 +6918,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun onMouse(event: MotionEvent): Boolean {
-        if (recoveryInput != null) return true
+        if (recoveryBlocksPointer) return true
         if (!trackpadTwoFingerScroll.active) {
             trackpadTwoFingerScroll.desktop = SessionState.mode == SessionService.MODE_DESKTOP
         }
@@ -8360,7 +8369,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val active = started && !ended && SessionState.running && !loading.visible && !pipUi &&
             trackingView && (spatial || glasses.poseReadFailed)
         if (active && spatial) SpatialTracking.refreshStatus()
-        trackingRecovery = TrackingRecovery.forSession(active, glasses, SpatialTracking.status.value)
+        val recovery = TrackingRecovery.forSession(active, glasses, SpatialTracking.status.value)
+        if (trackingRecovery == null && recovery != null) blockRecoveryPointers()
+        trackingRecovery = recovery
         glassesScreen?.trackingRecovery?.update(trackingRecovery, glasses.sbs)
     }
 

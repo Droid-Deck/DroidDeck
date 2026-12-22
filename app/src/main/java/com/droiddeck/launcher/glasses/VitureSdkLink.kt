@@ -15,6 +15,9 @@ internal interface VitureDeviceLink : GlassesLink {
     fun deviceDisplayMode(): Int
     fun deviceControl(command: Int, value: Float = 0f, extra: Int = 0): Int
 
+    fun setImu(enabled: Boolean, poll: Any?): Boolean =
+        send(VitureProtocol.MSG_IMU, byteArrayOf(if (enabled) 1 else 0))
+
     fun writeDisplay(code: Int, nativeMode: Boolean, allowed: () -> Boolean): Int? {
         if (!allowed()) return null
         if (nativeMode) return deviceControl(VitureSdk.CONTROL_NATIVE_DISPLAY, code.toFloat())
@@ -32,7 +35,7 @@ internal class VitureSdkLink private constructor(
 ) : VitureDeviceLink {
     interface Listener {
         fun onValue(msgId: Int, value: Int)
-        fun onPose(q: FloatArray, timeNs: Long)
+        fun onPose(q: FloatArray, timeNs: Long, poll: Any? = null)
         fun onSpatial(pose: FloatArray, timeNs: Long, valid: Boolean) {}
         fun onDeviceState(id: Int, value: Int) {}
         fun onLost()
@@ -52,6 +55,7 @@ internal class VitureSdkLink private constructor(
     }
     internal val spatialIdentity = if (isCarina) displayIdentity else null
     @Volatile private var tracking = false
+    private var trackingPoll: Any? = null
     @Volatile private var pollDelayMs = 4L
     private var carinaPollingRate = 3
     override val trackingEnabled: Boolean get() = tracking
@@ -95,6 +99,12 @@ internal class VitureSdkLink private constructor(
         result
     }
 
+    override fun setImu(enabled: Boolean, poll: Any?): Boolean = synchronized(lock) {
+        val accepted = super<VitureDeviceLink>.setImu(enabled, poll)
+        trackingPoll = if (enabled && accepted) poll else null
+        accepted
+    }
+
     override fun send(msgId: Int, payload: ByteArray): Boolean = synchronized(lock) {
         if (!running) return false
         val value = payload.firstOrNull()?.toInt()?.and(0xff) ?: 0
@@ -104,6 +114,7 @@ internal class VitureSdkLink private constructor(
                 if (wanted == tracking) return true
                 val rc = VitureSdk.nativeTracking(token, wanted)
                 if (rc == 0 || !wanted) tracking = wanted
+                if (!wanted) trackingPoll = null
                 return result("tracking", rc)
             }
             VitureProtocol.MSG_IMU_RATE -> return tracking
@@ -142,7 +153,9 @@ internal class VitureSdkLink private constructor(
         val event = IntArray(2)
         val errors = ViturePoseErrors(isCarina)
         while (running) {
+            val samplePoll: Any?
             val timestamp = synchronized(lock) {
+                samplePoll = trackingPoll
                 if (running) repeat(8) {
                     if (VitureSdk.nativeNextState(token, event) == 1) {
                         listener.onDeviceState(event[0], event[1])
@@ -169,7 +182,7 @@ internal class VitureSdkLink private constructor(
                 break
             }
             if (timestamp > 0) {
-                VitureSdkPose.toGlasses(pose, openGlAxes)?.let { listener.onPose(it, timestamp) }
+                VitureSdkPose.toGlasses(pose, openGlAxes)?.let { listener.onPose(it, timestamp, samplePoll) }
             }
             SystemClock.sleep(if (tracking) pollDelayMs else 25)
         }

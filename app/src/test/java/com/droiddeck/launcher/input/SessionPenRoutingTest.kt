@@ -146,6 +146,25 @@ class SessionPenRoutingTest {
         assertTrue(CompositorShadow.touches.all { it.id == 0 && it.x < InputSpace.x(200f, 1000) })
     }
 
+    @Test fun aLowerScreenStreamBlockedAtDownStaysBlockedWhenRecoveryClears() {
+        steamDirect(SessionPrefs.PEN_MOUSE)
+        val recovery = state<TrackingRecoveryView?>("recoveryInput")
+        fun send(action: Int, time: Long) {
+            val touch = event(action, time, finger to 500f, source = InputDevice.SOURCE_TOUCHSCREEN)
+            ReflectionHelpers.callInstanceMethod<Boolean>(activity, "onBottomGameTouch",
+                ReflectionHelpers.ClassParameter.from(MotionEvent::class.java, touch))
+        }
+        recovery.value = TrackingRecoveryView(activity, onSettings = {})
+        send(MotionEvent.ACTION_DOWN, 10)
+        recovery.value = null
+        send(MotionEvent.ACTION_MOVE, 20)
+        send(MotionEvent.ACTION_UP, 30)
+        assertTrue(CompositorShadow.touches.isEmpty())
+        send(MotionEvent.ACTION_DOWN, 40)
+        send(MotionEvent.ACTION_UP, 50)
+        assertTrue(CompositorShadow.touches.isNotEmpty())
+    }
+
     @Test fun recoveryBlocksNewFingerAndPenTouchesOnTheLowerGameScreen() {
         steamDirect(SessionPrefs.PEN_MOUSE)
         val recovery = state<TrackingRecoveryView?>("recoveryInput")

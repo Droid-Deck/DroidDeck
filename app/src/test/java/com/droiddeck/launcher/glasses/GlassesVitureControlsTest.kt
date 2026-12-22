@@ -601,6 +601,27 @@ class GlassesVitureControlsTest {
         assertTrue(device.controls.isEmpty())
     }
 
+    @Test fun bridgeOmitsWearStateFromStatusWhileLocalControlsKeepIt() {
+        state.value = state.value.copy(viture = state.value.viture!!.copy(worn = true))
+        assertFalse(Glasses.status().getJSONObject("viture").has("worn"))
+        assertEquals(true, state.value.viture!!.worn)
+    }
+
+    @Test fun bridgeOffSurvivesAReplacementWithoutSendingItACommand() {
+        val context = RuntimeEnvironment.getApplication()
+        settings.value = settings.value.copy(headTracking = true)
+        AgentAccess.dispatchUiAction(context) { Glasses.setAgentHeadTracking(false) }
+        field("linkGeneration").setLong(null, field("linkGeneration").getLong(null) + 1)
+        val replacement = RecordingDevice()
+        field("link").set(null, replacement)
+        field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(settings.value.headTracking)
+        assertFalse(context.getSharedPreferences("glasses", Context.MODE_PRIVATE).getBoolean("headTracking", true))
+        assertTrue(replacement.controls.isEmpty())
+        assertTrue(replacement.trackingRequests.isEmpty())
+    }
+
     @Test fun disconnectedBridgePreferenceSurvivesAConnectionWithoutChangingNativeTracking() {
         val context = RuntimeEnvironment.getApplication()
         val prefs = context.getSharedPreferences("glasses", Context.MODE_PRIVATE)
@@ -872,6 +893,23 @@ class GlassesVitureControlsTest {
         reconnect(replacement, refuse)
     }
 
+    @Test fun failedSteamVrRestoreOffersTheExactModeAfterRetriesAndRejectsAStaleClick() {
+        rejectTrackingRestore()
+        device.failRestore = true
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        val recovery = state.value.viture!!
+        assertEquals(2, recovery.interruptedNativeDof)
+        device.failRestore = false
+        Glasses.restoreInterruptedTracking(recovery)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(2f, device.nativeDof)
+        assertNull(state.value.viture!!.interruptedNativeDof)
+        val writes = device.controls.size
+        Glasses.restoreInterruptedTracking(recovery)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(writes, device.controls.size)
+    }
+
     @Test fun disablingHostTrackingKeepsThePendingHardwareRestore() {
         rejectTrackingRestore()
         Glasses.setHeadTracking(false)
@@ -952,7 +990,7 @@ class GlassesVitureControlsTest {
             .apply { isAccessible = true }.invoke(Glasses, generation) as VitureSdkLink.Listener
 
     private fun firstSdkPose(listener: VitureSdkLink.Listener = sdkCallbacks()) {
-        listener.onPose(floatArrayOf(0f, 0f, 0f, 1f), 100L)
+        listener.onPose(floatArrayOf(0f, 0f, 0f, 1f), 100L, device.trackingPoll)
         shadowOf(Looper.getMainLooper()).idle()
     }
 
@@ -999,6 +1037,22 @@ class GlassesVitureControlsTest {
         assertTrue(device.controls.isEmpty())
         reconnect("serial-a")
         assertEquals(2f, device.nativeDof)
+    }
+
+    @Test fun delayedPoseFromAnEarlierPollCannotCommitARestartedTrial() {
+        startIdentifiedTrial()
+        val first = checkNotNull(device.trackingPoll)
+        val sink = field("sink").get(null) as Glasses.PoseSink
+        Glasses.clearPoseSink(sink)
+        shadowOf(Looper.getMainLooper()).idle()
+        Glasses.setPoseSink(sink)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(first !== checkNotNull(device.trackingPoll))
+        sdkCallbacks().onPose(floatArrayOf(0f, 0f, 0f, 1f), 100L, first)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNotNull(field("vrNativeDof").get(null))
+        firstSdkPose()
+        assertNull(field("vrNativeDof").get(null))
     }
 
     @Test fun firstValidPoseCommitsOnlyTheCurrentLinksTrial() {
@@ -2829,6 +2883,23 @@ class GlassesVitureControlsTest {
         assertEquals(1, device.controls.size)
     }
 
+    @Test fun acceptedDisplayChangeDiscardsTheOldLayoutUntilFreshReadback() {
+        attachGlasses()
+        ultrawideOutput()
+        device.nativeMode = -7f
+        device.nativeDisplay = 0x37
+        Glasses.setVitureDisplayMode(0x37)
+        shadowOf(Looper.getMainLooper()).idle()
+        state.value = state.value.copy(width = 3840)
+        assertTrue(device.controls.contains(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x37.toFloat()))
+        assertNull(state.value.viture!!.displayMode)
+        assertFalse(state.value.sbs)
+        device.nativeMode = 1f
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(350))
+        assertEquals(0x37, state.value.viture!!.displayMode)
+        assertTrue(state.value.sbs)
+    }
+
     @Test fun rollbackReadbackUpdatesStereoWithoutAWidthChange() {
         state.value = state.value.copy(width = 3840, viture = state.value.viture!!.copy(displayMode = 0x3d))
         device.displayResult = VitureSdk.NATIVE_DISPLAY_UNCONFIRMED
@@ -3190,6 +3261,11 @@ class GlassesVitureControlsTest {
     private class RecordingDevice(override val hasImu: Boolean = true) : VitureDeviceLink {
         var closed = false
         override var trackingEnabled = false
+        var trackingPoll: Any? = null
+        override fun setImu(enabled: Boolean, poll: Any?): Boolean {
+            trackingPoll = poll
+            return super<VitureDeviceLink>.setImu(enabled, poll)
+        }
         var failStop = false
         var failStart = false
         var nativeMode = 1f
