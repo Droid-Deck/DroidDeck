@@ -119,7 +119,7 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
                         val pausedBefore = guestPaused()
                         val status = SteamVr.status(this)
                         val paused = pausedBefore || guestPaused()
-                        if (!paused) steamVrStatus = status
+                        if (!paused && status != SteamVr.Status.UNAVAILABLE) steamVrStatus = status
                         launch.runningRequest(status, paused)?.let(QuestMailbox::runtimeRunning)
                         if (launchRequestedAtNs > launch.attemptedNs) continue
                         if (watch.stopped(SystemClock.elapsedRealtime(), status, paused)) {

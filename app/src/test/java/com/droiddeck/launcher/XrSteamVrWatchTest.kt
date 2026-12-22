@@ -101,7 +101,8 @@ class XrSteamVrWatchTest {
         val watch = XrSteamVrWatch(0)
         assertFalse(watch.stopped(10_000, Status.RUNNING, paused = false))
         assertFalse(watch.stopped(14_999, Status.UNAVAILABLE, paused = false))
-        assertTrue(watch.stopped(15_000, Status.UNAVAILABLE, paused = false))
+        assertFalse(watch.stopped(20_000, Status.UNAVAILABLE, paused = false))
+        assertTrue(watch.stopped(20_001, Status.READY, paused = false))
     }
 
     @Test
@@ -127,7 +128,9 @@ class XrSteamVrWatchTest {
         watch.stopped(300_000, Status.UNAVAILABLE, paused = true)
         assertFalse(watch.stopped(310_000, Status.UNAVAILABLE, paused = false))
         assertFalse(watch.stopped(324_999, Status.UNAVAILABLE, paused = false))
-        assertTrue(watch.stopped(325_000, Status.UNAVAILABLE, paused = false))
+        assertFalse(watch.stopped(325_000, Status.READY, paused = false))
+        assertFalse(watch.stopped(339_999, Status.READY, paused = false))
+        assertTrue(watch.stopped(340_000, Status.READY, paused = false))
     }
 
     @Test
@@ -137,6 +140,8 @@ class XrSteamVrWatchTest {
         watch.stopped(300_000, Status.UNAVAILABLE, paused = true)
         assertFalse(watch.stopped(312_000, Status.RUNNING, paused = false))
         assertFalse(watch.stopped(316_999, Status.UNAVAILABLE, paused = false))
-        assertTrue(watch.stopped(317_000, Status.UNAVAILABLE, paused = false))
+        assertFalse(watch.stopped(322_000, Status.UNAVAILABLE, paused = false))
+        assertFalse(watch.stopped(323_000, Status.RUNNING, paused = false))
+        assertTrue(watch.stopped(328_000, Status.READY, paused = false))
     }
 }

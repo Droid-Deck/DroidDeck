@@ -1168,7 +1168,7 @@ VR_HELPER = "/usr/local/bin/droiddeck-steamvr"
 VR_ACTIONS = ("status", "check-quest", "install", "start", "start-quest", "start-android-xr", "stop", "stop-quest", "stop-android-xr", "stop-before", "stop-if-started")
 
 
-def legacy_runtime_predates(requested, proc=Path("/proc"), require_server=False, started=0):
+def legacy_runtime_predates(requested, proc=Path("/proc"), require_server=False, started=0, unmarked=False):
     ticks = os.sysconf("SC_CLK_TCK")
     older_server = False
     later_compositor = False
@@ -1197,10 +1197,12 @@ def legacy_runtime_predates(requested, proc=Path("/proc"), require_server=False,
                     return None
                 except OSError:
                     return False
-                if env == [b""]:
-                    return None
-                if f"DROIDDECK_VR_MENU_START_NS={started}".encode() not in env:
-                    return False
+                markers = [item for item in env if item.startswith(b"DROIDDECK_VR_MENU_START_NS=")]
+                if markers != [f"DROIDDECK_VR_MENU_START_NS={started}".encode()]:
+                    if env == [b""] and not unmarked:
+                        return None
+                    if markers or not unmarked:
+                        return False
                 older_server = True
             else:
                 later_compositor = True
@@ -1228,36 +1230,39 @@ def legacy_menu_action(helper, action, requested, timeout):
                 except BlockingIOError:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
-                        return None
+                        return None, ""
                     time.sleep(min(0.05, remaining))
         started = state / "started-ns"
         stopped = state / "stopped-ns"
         launch = state / "menu-launch-ns"
+        override = state / "menu-override"
+        custom = helper != VR_HELPER
         latest_start = int(started.read_text()) if started.exists() else 0
         launched_at = int(launch.read_text()) if launch.exists() else latest_start
         latest_stop = int(stopped.read_text()) if stopped.exists() else 0
         if action == "start":
             if requested <= latest_stop or requested < latest_start:
-                return 75
+                return 75, ""
             fcntl.flock(lock, fcntl.LOCK_UN)
             env = dict(os.environ, DROIDDECK_VR_MENU_START_NS=str(requested))
             done = subprocess.run(["sh", helper, "start"], stdin=subprocess.DEVNULL, capture_output=True,
                                   timeout=timeout, env=env)
             # The original helper reports a lost start.lock race as success.
             if done.returncode == 0 and done.stdout.strip() == b"SteamVR start already in progress":
-                return 75
+                return 75, ""
             if done.returncode == 0:
                 # Reusing vrstartup advances click order but its children inherit the original launch marker.
                 reused = done.stdout.strip() == b"DroidDeck SteamVR is already running"
+                if custom and not reused:
+                    write_json(override, [helper, requested])
                 write_json(launch, launched_at if reused else requested)
                 write_json(state / "non-quest-started-ns", requested)
                 write_json(started, requested)
-            return done.returncode
-        custom = helper != VR_HELPER
+            return done.returncode, done.stdout.decode("utf-8", "replace").strip()[-2000:]
         if not custom and requested > latest_stop:
             write_json(stopped, requested)
         if requested < latest_start:
-            return 0
+            return 0, ""
         # The legacy launcher touches active before forking, even when vrstartup is not yet visible.
         require_server = False
         try:
@@ -1268,11 +1273,15 @@ def legacy_menu_action(helper, action, requested, timeout):
             offset = time.time_ns() - time.clock_gettime_ns(time.CLOCK_BOOTTIME)
             # A clock rollback can put an existing marker in the future. Require boot-clock evidence.
             require_server = marked >= requested + offset
-        predates = legacy_runtime_predates(requested, require_server=require_server, started=launched_at)
+        # Some overrides start SteamVR through a service that drops the launch environment.
+        unmarked = (custom and latest_stop < launched_at <= latest_start and override.exists() and
+                    json.loads(override.read_text()) == [helper, launched_at])
+        predates = legacy_runtime_predates(requested, require_server=require_server, started=launched_at,
+                                           unmarked=unmarked)
         if predates is None:
-            return None
+            return None, ""
         if not predates:
-            return 75
+            return 75, ""
         if custom:
             # An override can acquire start.lock itself. Keep menu.lock across the handoff.
             fcntl.flock(lock, fcntl.LOCK_UN)
@@ -1280,7 +1289,7 @@ def legacy_menu_action(helper, action, requested, timeout):
                               timeout=timeout, pass_fds=() if custom else (lock.fileno(),))
         if custom and done.returncode == 0 and requested > latest_stop:
             write_json(stopped, requested)
-        return done.returncode
+        return done.returncode, ""
 
 
 def report_pending_steamvr_restore():
@@ -1331,7 +1340,10 @@ def steamvr(req):
     if not os.path.isfile(helper):
         raise AgentError("UNAVAILABLE", "this runtime has no " + helper)
     xr = action in ("start-quest", "stop-quest", "start-android-xr", "stop-android-xr")
-    if xr or action in ("stop-before", "stop-if-started") or (action == "start" and "requestedAtNs" in req):
+    if action == "start" and "requestedAtNs" not in req and helper != VR_HELPER:
+        requested = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+    if xr or action in ("stop-before", "stop-if-started") or (
+            action == "start" and ("requestedAtNs" in req or helper != VR_HELPER)):
         supported = (b"ordered-v2", b"ordered-v3") if xr else (b"ordered-v1", b"ordered-v2", b"ordered-v3")
         if action == "start-quest":
             supported = (b"ordered-v3",)
@@ -1342,10 +1354,15 @@ def steamvr(req):
         ordered = probe is not None and probe.returncode == 0 and probe.stdout.strip() in supported
         legacy = helper != VR_HELPER or (probe is not None and probe.returncode == 2)
         if not ordered and action in ("start", "stop-before") and legacy:
-            code = legacy_menu_action(helper, action, requested, request_timeout(req, 30))
+            try:
+                code, output = legacy_menu_action(helper, action, requested, request_timeout(req, 30))
+            except subprocess.TimeoutExpired:
+                if action != "start":
+                    raise
+                code, output = 124, "SteamVR start timed out"
             if code is None:
                 return {"action": action, "exitCode": 76, "lockTimedOut": True, "output": ""}
-            return {"action": action, "exitCode": code, "output": ""}
+            return {"action": action, "exitCode": code, "output": output}
         if not ordered:
             raise AgentError("UNAVAILABLE", "SteamVR helper does not support ordered start and stop")
     if action == "install":

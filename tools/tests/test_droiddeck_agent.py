@@ -393,7 +393,7 @@ class AgentTest(unittest.TestCase):
         with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime)}), patch.object(
                 agent, "legacy_runtime_predates", return_value=False) as older:
             self.assertEqual(75, self.ask(req)["exitCode"])
-            older.assert_called_once_with(123, require_server=False, started=0)
+            older.assert_called_once_with(123, require_server=False, started=0, unmarked=False)
             self.assertFalse(stopped.exists())
             older.return_value = True
             with (runtime / "droiddeck-steamvr/start.lock").open("a") as lock:
@@ -480,6 +480,43 @@ class AgentTest(unittest.TestCase):
             self.assertFalse(stopped.exists())
             self.assertEqual(0, agent.main(["--steamvr-stop-before", "400"]))
             self.assertTrue(stopped.exists())
+
+    def test_unstamped_legacy_start_cannot_pass_a_stop_during_lock_handoff(self):
+        runtime = self.dir / "runtime"
+        actions = self.dir / "actions"
+        self.vr_helper('case "$1" in lifecycle) exit 2 ;; *) echo "$1" >> "%s"; echo "$1" ;; esac\n' % actions)
+        original = agent.subprocess.run
+        def handoff(argv, **kwargs):
+            if argv[-1] == "stop":
+                blocked = agent.steamvr({"action": "start", "timeout": 0.1})
+                self.assertTrue(blocked["lockTimedOut"])
+                self.assertFalse(actions.exists())
+            return original(argv, **kwargs)
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime)}), patch.object(
+                agent.subprocess, "run", side_effect=handoff):
+            self.assertEqual(0, agent.steamvr({"action": "stop-before", "requestedAtNs": 100})["exitCode"])
+            self.assertEqual("start", agent.steamvr({"action": "start"})["output"])
+            self.assertEqual(0, agent.steamvr({"action": "stop-before", "requestedAtNs": 200})["exitCode"])
+        self.assertEqual(["stop", "start"], actions.read_text().splitlines())
+
+    def test_legacy_override_can_stop_its_delayed_unmarked_launch_once(self):
+        proc = self.dir / "proc"
+        pid = proc / "100"
+        pid.mkdir(parents=True)
+        stopped = self.dir / "stopped"
+        self.vr_helper('case "$1" in lifecycle) exit 2 ;; stop) touch "%s" ;; esac\n' % stopped)
+        original = agent.legacy_runtime_predates
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.dir / "runtime")}), patch.object(
+                agent, "legacy_runtime_predates", side_effect=lambda stamp, **kw: original(stamp, proc, **kw)):
+            self.assertEqual(0, agent.main(["--steamvr-start", "100"]))
+            (pid / "stat").write_text("100 (vrserver) S " + "0 " * 18 + "1 0")
+            (pid / "environ").write_bytes(b"PATH=/usr/bin\0")
+            self.assertFalse(original(200, proc, started=100))
+            self.assertEqual(0, self.ask({"kind": "vr", "action": "stop-before", "requestedAtNs": 200})["exitCode"])
+            self.assertTrue(stopped.exists())
+            stopped.unlink()
+            self.assertEqual(75, agent.main(["--steamvr-stop-before", "200"]))
+            self.assertFalse(stopped.exists())
 
     def test_legacy_stop_recognizes_a_delayed_launch_but_not_a_replacement(self):
         proc = self.dir / "proc"

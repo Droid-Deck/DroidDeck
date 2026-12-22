@@ -256,7 +256,7 @@ open class AndroidXrActivity : NativeActivity() {
                         val pausedBefore = pollingPaused()
                         val status = if (pausedBefore) SteamVr.Status.UNAVAILABLE else SteamVr.status(this)
                         val paused = pausedBefore || pollingPaused()
-                        if (!paused) steamVrStatus = status
+                        if (!paused && status != SteamVr.Status.UNAVAILABLE) steamVrStatus = status
                         if (watch.stopped(SystemClock.elapsedRealtime(), status, paused)) {
                             leaveXr("SteamVR stopped or did not finish starting", true)
                             break

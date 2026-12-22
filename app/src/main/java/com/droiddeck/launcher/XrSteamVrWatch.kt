@@ -47,6 +47,7 @@ internal class XrSteamVrWatch(start: Long) {
             wasPaused = true
             return false
         }
+        if (status == SteamVr.Status.UNAVAILABLE) return false
         if (wasPaused) {
             wasPaused = false
             graceUntil = now + RESUME_GRACE_MS
