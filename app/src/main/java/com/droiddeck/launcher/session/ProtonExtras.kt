@@ -235,7 +235,7 @@ object ProtonExtras {
     }
 
     private fun publishBuilds(context: Context) = synchronized(releasesLock) {
-        ProtonDefault.writeBuilds(context, tools.filter { it.id in REPLACED }.flatMap { installedByApp(context, it) })
+        if (toolsDir(context).list() != null) ProtonDefault.writeBuilds(context, tools.filter { it.id in REPLACED }.flatMap { installedByApp(context, it) })
     }
 
     internal fun forgetDeleted(context: Context) {
