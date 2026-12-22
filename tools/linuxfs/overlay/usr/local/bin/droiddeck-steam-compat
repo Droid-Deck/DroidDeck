@@ -1676,9 +1676,8 @@ class Helper:
             return
         self.download_pause_next = time.monotonic() + 6
         if not self.wants(self.download_pause):
-            # Off (or Auto on the GPU): still undo a pause an earlier session left behind, once.
-            decided = self.download_pause == "0" or self.software_ui is not None
-            if decided and not self.download_pause_undone:
+            # Recover an owned pause even while Auto is waiting for a compositor answer.
+            if not self.download_pause_undone:
                 try:
                     undo = self.page.evaluate(DOWNLOAD_PAUSE_UNDO_JS)
                     if undo == "resumed":
