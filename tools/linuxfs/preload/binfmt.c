@@ -322,7 +322,14 @@ static const char *from_here(const char *path, const posix_spawn_file_actions_t 
 
 static int spawn_handler(const char *handler, pid_t *pid, const char *path, const char *seen, const posix_spawn_file_actions_t *fa,
                          const posix_spawnattr_t *attr, char *const argv[], char *const envp[], spawn_fn real) {
-  if (handler == busy) return ETXTBSY;
+  if (handler == busy) {
+    // the file actions are carried out as before any start; a name that is too long then never starts
+    char never[PATH_MAX + 1];
+    memset(never, 'x', PATH_MAX);
+    never[PATH_MAX] = 0;
+    int error = real(pid, never, fa, attr, argv, envp);
+    return error == ENAMETOOLONG ? ETXTBSY : error;
+  }
   int n = count(argv);
   char *args[n + 6];
   handler_args(handler, args, path, seen, argv, n);

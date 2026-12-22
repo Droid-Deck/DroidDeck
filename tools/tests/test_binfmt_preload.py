@@ -42,12 +42,12 @@ int main(int argc, char **argv) {
     execve(file, args, environ);
   }
   if (!strcmp(how, "spawn") || !strcmp(how, "spawnp") || !strcmp(how, "spawn-node") ||
-      !strcmp(how, "spawnp-node") || !strcmp(how, "spawnp-excl") || !strcmp(how, "spawnp-chdir") || !strcmp(how, "spawn-chdir") || !strcmp(how, "spawnp-write") ||
+      !strcmp(how, "spawnp-node") || !strcmp(how, "spawnp-excl") || !strcmp(how, "spawn-excl") || !strcmp(how, "spawnp-chdir") || !strcmp(how, "spawn-chdir") || !strcmp(how, "spawnp-write") ||
       !strcmp(how, "spawnp-written-before") || !strcmp(how, "spawnp-chdir-write") || !strncmp(how, "spawn-fchdir", 12)) {
     pid_t pid;
     int spawnp = !strcmp(how, "spawnp") || !strcmp(how, "spawnp-node") || !strncmp(how, "spawnp-", 7);
     posix_spawn_file_actions_t actions, *fa = NULL;
-    if (!strcmp(how, "spawnp-excl")) {
+    if (!strcmp(how, "spawnp-excl") || !strcmp(how, "spawn-excl")) {
       posix_spawn_file_actions_init(&actions);
       posix_spawn_file_actions_addopen(&actions, 9, getenv("EXCL_OUT"), O_WRONLY | O_CREAT | O_EXCL, 0644);
       fa = &actions;
@@ -251,6 +251,20 @@ class BinfmtPreloadTest(unittest.TestCase):
                 target = program.name if how in ("execvp", "execvpe", "spawnp") else program
                 self.assertEqual(self.run_program(how, target, desktop=False, DD_APPIMAGE_EXEC="1"),
                                  (3, "errno %d" % errno.ETXTBSY, None))
+
+    def test_the_file_actions_are_carried_out_before_a_busy_appimage_is_refused(self):
+        program = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
+        out = self.dir / "out"
+        for how, target in (("spawn-excl", program), ("spawnp-excl", program.name)):
+            for extra in ({}, {"DD_APPIMAGE_EXEC": "1"}):
+                with self.subTest(how=how, extra=extra), program.open("ab"):
+                    out.unlink(missing_ok=True)
+                    self.assertEqual(self.run_program(how, target, desktop=False, EXCL_OUT=str(out), **extra),
+                                     (3, "errno %d" % errno.ETXTBSY, None))
+                    self.assertTrue(out.exists())
+                    # an action that fails gives its own error
+                    self.assertEqual(self.run_program(how, target, desktop=False, EXCL_OUT=str(out), **extra),
+                                     (3, "errno %d" % errno.EEXIST, None))
 
     def test_an_appimage_named_like_an_option_is_told_apart(self):
         self.addCleanup(os.chdir, os.getcwd())
