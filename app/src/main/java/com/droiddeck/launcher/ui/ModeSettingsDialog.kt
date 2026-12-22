@@ -421,8 +421,8 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
     }
     if (tab == SheetTab.SESSION) {
         SettingsGroup(stringResource(R.string.mode_session)) {
-            ChoiceRow(
-                host, "suspend", stringResource(R.string.mode_suspend),
+            SuspendPolicyRow(
+                host, stringResource(R.string.mode_suspend),
                 stringResource(R.string.mode_suspend_hint),
                 listOf(
                     SessionPrefs.SUSPEND_AUTO to stringResource(R.string.common_auto),
@@ -433,7 +433,7 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 ) else emptyList(),
                 s.suspendPolicy,
                 note = stringResource(if (steam) R.string.mode_suspend_steam_note else R.string.mode_suspend_note),
-                onPick = a.onSuspendPolicy,
+                steam = steam, onPick = a.onSuspendPolicy,
             )
             if (steam && s.suspendPolicy != SessionPrefs.SUSPEND_NEVER) ToggleRow(
                 host, "background-downloads", stringResource(R.string.mode_background_downloads),
