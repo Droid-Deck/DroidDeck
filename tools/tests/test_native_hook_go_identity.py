@@ -1,6 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import os
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import shutil
 import struct
@@ -229,6 +229,22 @@ class NativeHookGoIdentityTest(unittest.TestCase):
         self.assertTrue(self.prepare(packed))
         self.assertEqual(packed.stat().st_size, len(patched))
         self.assertEqual(self.run_go(packed), ["0", "0", "0", "true"])
+
+    def test_first_starts_at_the_same_time_patch_it_once(self):
+        for name, plain in self.packed.items():
+            packed = plain.with_name(f"go-{name}-together")
+            without_note_or_padding(plain, packed)
+            original = packed.read_bytes()
+            self.assertTrue(self.prepare(packed))
+            patched = packed.read_bytes()
+            for attempt in range(5):
+                with self.subTest(name=name, attempt=attempt):
+                    fresh = plain.with_name(f"go-{name}-together-{attempt}")
+                    fresh.write_bytes(original)
+                    fresh.chmod(0o755)
+                    with ThreadPoolExecutor(8) as pool:
+                        list(pool.map(lambda _: self.prepare(fresh), range(8)))
+                    self.assertEqual(fresh.read_bytes(), patched)
 
     def test_undo_keeps_what_was_added_to_the_file_later(self):
         for name, plain in self.packed.items():
