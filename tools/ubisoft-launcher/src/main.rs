@@ -156,7 +156,8 @@ mod service {
                     pushes += 1;
                     send(&pipe, &state.cfg.session(wants));
                     let asked = wants.map_or("no subsystems named".to_string(), |w| format!("install {}, storage {}", w.install, w.storage));
-                    state.say(&format!("session: init answered ({pushes}; {asked}; {})", hex(&req, 48)));
+                    let key = if state.cfg.cd_key.is_empty() { "no cd key" } else { "cd key" };
+                    state.say(&format!("session: init answered ({pushes}; {asked}; {key}; {})", hex(&req, 48)));
                 }
                 SessionReq::Installer => {
                     send(&pipe, &state.cfg.installer());
