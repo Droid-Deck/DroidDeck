@@ -2900,6 +2900,28 @@ class GameEnvironmentTest(unittest.TestCase):
         self.assertTrue(notes)
         self.assertEqual(MODULE["engine_fixes"]("/game/Little Nightmares II/Moonlight/Binaries/Win64/LittleNightmaresII.exe", []), ({}, [], []))
 
+    def test_detroit_become_human_spoofs_amd_vk_vendor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "Detroit Become Human" / "DetroitBecomeHuman.exe"
+            exe.parent.mkdir(parents=True)
+            exe.touch()
+            other = Path(tmp) / "Other" / "OtherGame.exe"
+            other.parent.mkdir(parents=True)
+            other.touch()
+
+            env, extra, notes = MODULE["engine_fixes"](str(exe), [], "1222140")
+            self.assertEqual((env, extra), ({"force_vk_vendor": "0x1002"}, []))
+            self.assertTrue(any("Detroit: Become Human" in note for note in notes))
+
+            env_stem, extra_stem, _ = MODULE["engine_fixes"](str(exe), [], "")
+            self.assertEqual((env_stem, extra_stem), ({"force_vk_vendor": "0x1002"}, []))
+
+            env_id, extra_id, _ = MODULE["engine_fixes"](str(other), [], "1222140")
+            self.assertEqual((env_id, extra_id), ({"force_vk_vendor": "0x1002"}, []))
+
+            env_other, extra_other, _ = MODULE["engine_fixes"](str(other), [], "999999")
+            self.assertEqual((env_other, extra_other), ({}, []))
+
     def test_non_steam_redacted_spoofs_steaminput_vidpid(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "REDACTED"
