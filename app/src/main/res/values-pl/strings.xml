@@ -5302,4 +5302,6 @@
         <item quantity="few">Ta instalacja może usunąć %d zapisane stany. Aby zachować postęp, anuluj, wczytaj każdy stan i zapisz w grze. Zwykłe zapisy w grze nie są zagrożone.</item>
         <item quantity="many">Ta instalacja może usunąć %d zapisanych stanów. Aby zachować postęp, anuluj, wczytaj każdy stan i zapisz w grze. Zwykłe zapisy w grze nie są zagrożone.</item>
     </plurals>
+    <string name="perf_cursor_size">Rozmiar kursora myszy</string>
+    <string name="perf_cursor_size_hint">Zmienia rozmiar kursora Gamescope w sesjach Steam. Tryb pulpitu używa ustawienia rozmiaru kursora w Plasma. Dotyczy nowych sesji.</string>
 </resources>

@@ -5183,4 +5183,6 @@
     <plurals name="upd_save_states_warning">
         <item quantity="other">Lần cài đặt này có thể bỏ %d trạng thái đã lưu. Để giữ tiến trình, hãy hủy, tải trạng thái và lưu trong trò chơi. Các lần lưu trong trò chơi thông thường không bị ảnh hưởng.</item>
     </plurals>
+    <string name="perf_cursor_size">Kích thước con trỏ chuột</string>
+    <string name="perf_cursor_size_hint">Điều chỉnh kích thước con trỏ Gamescope trong các phiên Steam. Chế độ máy tính để bàn sử dụng cài đặt kích thước con trỏ của Plasma. Áp dụng cho các phiên mới.</string>
 </resources>

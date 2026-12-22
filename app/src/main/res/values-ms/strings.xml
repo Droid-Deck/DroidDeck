@@ -5185,4 +5185,6 @@
         <item quantity="one">Pemasangan ini boleh membuang %d keadaan disimpan. Untuk mengekalkan kemajuan anda, batal, muat keadaan tersebut dan simpan dalam permainan. Simpanan dalam permainan biasa tidak terjejas.</item>
         <item quantity="other">Pemasangan ini boleh membuang %d keadaan disimpan. Untuk mengekalkan kemajuan anda, batal, muat setiap keadaan dan simpan dalam permainan. Simpanan dalam permainan biasa tidak terjejas.</item>
     </plurals>
+    <string name="perf_cursor_size">Saiz kursor tetikus</string>
+    <string name="perf_cursor_size_hint">Mengubah saiz kursor Gamescope dalam sesi Steam. Mod desktop menggunakan tetapan saiz kursor Plasma. Digunakan untuk sesi baharu.</string>
 </resources>

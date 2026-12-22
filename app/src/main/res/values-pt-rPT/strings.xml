@@ -5255,4 +5255,6 @@
         <item quantity="one">Esta instalação pode descartar %d estado guardado. Para manter o seu progresso, cancele, carregue o estado e guarde no jogo. Os salvamentos normais no jogo não são afetados.</item>
         <item quantity="other">Esta instalação pode descartar %d estados guardados. Para manter o seu progresso, cancele, carregue cada estado e guarde no jogo. Os salvamentos normais no jogo não são afetados.</item>
     </plurals>
+    <string name="perf_cursor_size">Tamanho do cursor do rato</string>
+    <string name="perf_cursor_size_hint">Ajusta o tamanho do cursor do Gamescope nas sessões Steam. O modo de ambiente de trabalho utiliza a definição de tamanho do cursor do Plasma. Aplica-se às novas sessões.</string>
 </resources>

@@ -5216,4 +5216,6 @@
         <item quantity="one">Denne installation kan slette %d gemt tilstand. For at beholde din fremgang skal du annullere, indlæse tilstanden og gemme i spillet. Normale gemninger i spillet påvirkes ikke.</item>
         <item quantity="other">Denne installation kan slette %d gemte tilstande. For at beholde din fremgang skal du annullere, indlæse hver tilstand og gemme i spillet. Normale gemninger i spillet påvirkes ikke.</item>
     </plurals>
+    <string name="perf_cursor_size">Musemarkørens størrelse</string>
+    <string name="perf_cursor_size_hint">Ændrer størrelsen på Gamescope-markøren i Steam-sessioner. Skrivebordstilstand bruger Plasma-indstillingen for markørstørrelse. Gælder for nye sessioner.</string>
 </resources>

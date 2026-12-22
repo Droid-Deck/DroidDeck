@@ -5216,4 +5216,6 @@
         <item quantity="one">Denne installasjonen kan slette %d lagret tilstand. For å beholde fremgangen din, avbryt, last inn tilstanden og lagre i spillet. Vanlige lagringer i spillet påvirkes ikke.</item>
         <item quantity="other">Denne installasjonen kan slette %d lagrede tilstander. For å beholde fremgangen din, avbryt, last inn hver tilstand og lagre i spillet. Vanlige lagringer i spillet påvirkes ikke.</item>
     </plurals>
+    <string name="perf_cursor_size">Størrelse på musepeker</string>
+    <string name="perf_cursor_size_hint">Endrer størrelsen på Gamescope-pekeren i Steam-økter. Skrivebordsmodus bruker Plasma-innstillingen for pekerstørrelse. Gjelder nye økter.</string>
 </resources>

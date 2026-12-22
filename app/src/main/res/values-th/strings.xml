@@ -5183,4 +5183,6 @@
     <plurals name="upd_save_states_warning">
         <item quantity="other">การติดตั้งนี้อาจทิ้งเซฟสเตท %d อัน เพื่อรักษาความคืบหน้า ยกเลิก โหลดสเตท แล้วเซฟในเกม เซฟในเกมปกติไม่ได้รับผลกระทบ</item>
     </plurals>
+    <string name="perf_cursor_size">ขนาดเคอร์เซอร์เมาส์</string>
+    <string name="perf_cursor_size_hint">ปรับขนาดเคอร์เซอร์ Gamescope ในเซสชัน Steam โหมดเดสก์ท็อปจะใช้การตั้งค่าขนาดเคอร์เซอร์ของ Plasma มีผลกับเซสชันใหม่</string>
 </resources>

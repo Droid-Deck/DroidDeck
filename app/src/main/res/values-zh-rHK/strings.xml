@@ -5183,4 +5183,6 @@
     <plurals name="upd_save_states_warning">
         <item quantity="other">是次安裝可能會遺失 %d 個即時存檔。若要保留進度，請取消，讀取每個存檔並在遊戲內儲存。遊戲內的常規存檔不受影響。</item>
     </plurals>
+    <string name="perf_cursor_size">滑鼠游標大小</string>
+    <string name="perf_cursor_size_hint">調整 Steam 工作階段中 Gamescope 游標的大小。桌面模式會使用 Plasma 的游標大小設定。只適用於新工作階段。</string>
 </resources>

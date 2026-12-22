@@ -5302,4 +5302,6 @@
         <item quantity="few">Tato instalace může zahodit %d uložené stavy. Chcete-li si postup uchovat, zrušte ji, načtěte každý stav a uložte hru. Běžné uložené pozice nejsou ovlivněny.</item>
         <item quantity="many">Tato instalace může zahodit %d uložených stavů. Chcete-li si postup uchovat, zrušte ji, načtěte každý stav a uložte hru. Běžné uložené pozice nejsou ovlivněny.</item>
     </plurals>
+    <string name="perf_cursor_size">Velikost kurzoru myši</string>
+    <string name="perf_cursor_size_hint">Mění velikost kurzoru Gamescope v relacích Steam. Režim plochy používá nastavení velikosti kurzoru v Plasma. Platí pro nové relace.</string>
 </resources>

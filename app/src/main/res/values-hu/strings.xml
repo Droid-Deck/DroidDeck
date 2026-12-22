@@ -5216,4 +5216,6 @@
         <item quantity="one">Ez a telepítés %d mentett állapotot elvethet. A fejlődés megőrzéséhez szakítsa meg, töltse be az állapotot, és mentse a játékban. A szokásos játékbeli mentések nem érintettek.</item>
         <item quantity="other">Ez a telepítés %d mentett állapotot elvethet. A fejlődés megőrzéséhez szakítsa meg, töltse be az összes állapotot, és mentse a játékban. A szokásos játékbeli mentések nem érintettek.</item>
     </plurals>
+    <string name="perf_cursor_size">Egérkurzor mérete</string>
+    <string name="perf_cursor_size_hint">A Gamescope kurzor méretét módosítja a Steam-munkamenetekben. Az asztali mód a Plasma kurzorméret-beállítását használja. Az új munkamenetekre érvényes.</string>
 </resources>

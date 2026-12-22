@@ -5216,4 +5216,6 @@
         <item quantity="one">Den här installationen kan radera %d sparat tillstånd. För att behålla progressen, avbryt, ladda tillståndet och spara i spelet. Vanliga sparningar i spelet påverkas inte.</item>
         <item quantity="other">Den här installationen kan radera %d sparade tillstånd. För att behålla progressen, avbryt, ladda varje tillstånd och spara i spelet. Vanliga sparningar i spelet påverkas inte.</item>
     </plurals>
+    <string name="perf_cursor_size">Muspekarens storlek</string>
+    <string name="perf_cursor_size_hint">Ändrar storleken på Gamescope-pekaren i Steam-sessioner. Skrivbordsläget använder Plasmas inställning för pekarstorlek. Gäller nya sessioner.</string>
 </resources>

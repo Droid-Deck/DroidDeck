@@ -5183,4 +5183,6 @@
     <plurals name="upd_save_states_warning">
         <item quantity="other">このインストールでは %d 個のステートセーブが失われる可能性があります。進捗を維持するには、キャンセルして各ステートを読み込み、ゲーム内でセーブしてください。通常のゲーム内セーブには影響しません。</item>
     </plurals>
+    <string name="perf_cursor_size">マウスカーソルのサイズ</string>
+    <string name="perf_cursor_size_hint">Steam セッションで Gamescope のカーソルサイズを変更します。デスクトップモードでは Plasma のカーソルサイズ設定を使用します。新しいセッションに適用されます。</string>
 </resources>

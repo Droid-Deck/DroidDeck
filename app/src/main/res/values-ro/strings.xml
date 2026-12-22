@@ -5259,4 +5259,6 @@
         <item quantity="other">Această instalare poate șterge %d de stări salvate. Pentru a-ți păstra progresul, anulează, încarcă fiecare stare și salvează în joc. Salvările normale din joc nu sunt afectate.</item>
         <item quantity="few">Această instalare poate șterge %d stări salvate. Pentru a-ți păstra progresul, anulează, încarcă fiecare stare și salvează în joc. Salvările normale din joc nu sunt afectate.</item>
     </plurals>
+    <string name="perf_cursor_size">Dimensiunea cursorului mouse-ului</string>
+    <string name="perf_cursor_size_hint">Modifică dimensiunea cursorului Gamescope în sesiunile Steam. Modul desktop folosește setarea de dimensiune a cursorului din Plasma. Se aplică sesiunilor noi.</string>
 </resources>

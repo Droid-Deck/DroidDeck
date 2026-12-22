@@ -5216,4 +5216,6 @@
         <item quantity="one">Deze installatie kan %d opgeslagen status wissen. Annuleer om je voortgang te behouden, laad de status en sla in het spel op. Gewone opgeslagen spellen worden niet beïnvloed.</item>
         <item quantity="other">Deze installatie kan %d opgeslagen statussen wissen. Annuleer om je voortgang te behouden, laad elke status en sla in het spel op. Gewone opgeslagen spellen worden niet beïnvloed.</item>
     </plurals>
+    <string name="perf_cursor_size">Grootte van de muiscursor</string>
+    <string name="perf_cursor_size_hint">Past de grootte van de Gamescope-cursor aan in Steam-sessies. De bureaubladmodus gebruikt de cursorinstelling van Plasma. Geldt voor nieuwe sessies.</string>
 </resources>

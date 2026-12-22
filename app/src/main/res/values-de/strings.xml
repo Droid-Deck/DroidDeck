@@ -5216,4 +5216,6 @@
         <item quantity="one">Diese Installation kann %d Spielstand verwerfen. Um deinen Fortschritt zu behalten, brich ab, lade den Stand und speichere im Spiel. Normale Spielstände im Spiel sind nicht betroffen.</item>
         <item quantity="other">Diese Installation kann %d Spielstände verwerfen. Um deinen Fortschritt zu behalten, brich ab, lade jeden Stand und speichere im Spiel. Normale Spielstände im Spiel sind nicht betroffen.</item>
     </plurals>
+    <string name="perf_cursor_size">Größe des Mauszeigers</string>
+    <string name="perf_cursor_size_hint">Skaliert den Gamescope-Zeiger in Steam-Sitzungen. Im Desktopmodus wird die Zeigergröße von Plasma verwendet. Gilt für neue Sitzungen.</string>
 </resources>

@@ -5216,4 +5216,6 @@
         <item quantity="one">Bu yükleme %d kayıtlı durumu silebilir. İlerlemenizi korumak için iptal edin, durumu yükleyin ve oyunda kaydedin. Normal oyun kayıtları etkilenmez.</item>
         <item quantity="other">Bu yükleme %d kayıtlı durumu silebilir. İlerlemenizi korumak için iptal edin, her durumu yükleyin ve oyunda kaydedin. Normal oyun kayıtları etkilenmez.</item>
     </plurals>
+    <string name="perf_cursor_size">Fare imleci boyutu</string>
+    <string name="perf_cursor_size_hint">Steam oturumlarında Gamescope imlecinin boyutunu ayarlar. Masaüstü modu Plasma\'nın imleç boyutu ayarını kullanır. Yeni oturumlarda geçerlidir.</string>
 </resources>

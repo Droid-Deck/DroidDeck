@@ -5256,4 +5256,6 @@
         <item quantity="one">Cette installation peut supprimer %d sauvegarde d\'état. Pour conserver votre progression, annulez, chargez la sauvegarde et enregistrez dans le jeu. Les sauvegardes habituelles dans le jeu ne sont pas affectées.</item>
         <item quantity="other">Cette installation peut supprimer %d sauvegardes d\'état. Pour conserver votre progression, annulez, chargez chaque sauvegarde et enregistrez dans le jeu. Les sauvegardes habituelles dans le jeu ne sont pas affectées.</item>
     </plurals>
+    <string name="perf_cursor_size">Taille du curseur de la souris</string>
+    <string name="perf_cursor_size_hint">Modifie la taille du curseur Gamescope dans les sessions Steam. Le mode Bureau utilise le réglage de taille du curseur de Plasma. S’applique aux nouvelles sessions.</string>
 </resources>

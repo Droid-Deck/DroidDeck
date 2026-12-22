@@ -5186,4 +5186,6 @@
         <item quantity="one">Instalasi ini dapat membuang %d status tersimpan. Untuk mempertahankan progres, batalkan, muat status, lalu simpan di dalam game. Simpanan dalam game biasa tidak terpengaruh.</item>
         <item quantity="other">Instalasi ini dapat membuang %d status tersimpan. Untuk mempertahankan progres, batalkan, muat setiap status, lalu simpan di dalam game. Simpanan dalam game biasa tidak terpengaruh.</item>
     </plurals>
+    <string name="perf_cursor_size">Ukuran kursor mouse</string>
+    <string name="perf_cursor_size_hint">Mengubah ukuran kursor Gamescope dalam sesi Steam. Mode desktop menggunakan pengaturan ukuran kursor Plasma. Berlaku untuk sesi baru.</string>
 </resources>

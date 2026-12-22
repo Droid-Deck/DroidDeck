@@ -5183,4 +5183,6 @@
     <plurals name="upd_save_states_warning">
         <item quantity="other">本次安装可能会丢弃 %d 个即时存档。若要保留进度，请取消安装，读取每个存档并在游戏内保存。常规游戏内存档不受影响。</item>
     </plurals>
+    <string name="perf_cursor_size">鼠标光标大小</string>
+    <string name="perf_cursor_size_hint">调整 Steam 会话中 Gamescope 光标的大小。桌面模式使用 Plasma 的光标大小设置。对新会话生效。</string>
 </resources>
