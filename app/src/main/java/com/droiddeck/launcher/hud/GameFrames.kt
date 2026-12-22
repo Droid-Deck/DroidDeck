@@ -295,6 +295,7 @@ internal class GameFrameFeed(
             "mesa zink" -> "ZINK"
             "Damavand" -> "DAMAVAND"
             "Feral3D" -> "Feral3D"
+            "Machlator" -> "METAL"
             "gamescope", "" -> "GAMESCOPE"
             else -> "VULKAN"
         }

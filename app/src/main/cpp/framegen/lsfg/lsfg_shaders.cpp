@@ -23,10 +23,14 @@ LsfgShaders::LsfgShaders(const Device& device_, const std::string& cache_path,
         return;
     }
 
+    // LSFG 4 is optional: a module of it that fails drops LSFG 4, never the LSFG 3.1 set.
+    bool lsfg4_ok = set.hasLsfg4();
     uint32_t lowered = 0;
     for (Module& module : set.modules) {
+        const bool optional = module.id >= kLsfg4First;
+        if (optional && !lsfg4_ok) continue;
         if (module.words.size() > 1 && module.words[1] > spirv_target) {
-            if (set.variant != Variant::DxbcTranslated) {
+            if (set.variant != Variant::DxbcTranslated && !optional) {
                 SHADER_LOGE("shader %u: precompiled SPIR-V 0x%x is above this device's 0x%x; not lowering",
                             module.id, module.words[1], spirv_target);
                 return;
@@ -34,7 +38,9 @@ LsfgShaders::LsfgShaders(const Device& device_, const std::string& cache_path,
             if (!downgradeSpirv(module.words, spirv_target)) {
                 SHADER_LOGE("shader %u: could not lower SPIR-V 0x%x to 0x%x",
                             module.id, module.words[1], spirv_target);
-                return;
+                if (!optional) return;
+                lsfg4_ok = false;
+                continue;
             }
             lowered++;
         }
@@ -43,6 +49,8 @@ LsfgShaders::LsfgShaders(const Device& device_, const std::string& cache_path,
         SHADER_LOGI("Lowered %u modules to SPIR-V 0x%x for this device", lowered, spirv_target);
 
     for (const Module& module : set.modules) {
+        const bool optional = module.id >= kLsfg4First;
+        if (optional && !lsfg4_ok) continue;
         VkShaderModuleCreateInfo module_ci{};
         module_ci.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
         module_ci.codeSize = module.words.size() * sizeof(uint32_t);
@@ -51,16 +59,32 @@ LsfgShaders::LsfgShaders(const Device& device_, const std::string& cache_path,
         VkShaderModule handle = VK_NULL_HANDLE;
         if (vkd.CreateShaderModule(device, &module_ci, nullptr, &handle) != VK_SUCCESS) {
             SHADER_LOGE("vkCreateShaderModule failed for shader %u", module.id);
-            Release();
-            return;
+            if (!optional) {
+                Release();
+                return;
+            }
+            lsfg4_ok = false;
+            continue;
         }
         modules.emplace(module.id, handle);
     }
+    if (set.hasLsfg4() && !lsfg4_ok) {
+        SHADER_LOGE("LSFG 4 shaders unusable on this device; LSFG 3.1 only");
+        for (auto it = modules.begin(); it != modules.end();) {
+            if (it->first < kLsfg4First) {
+                ++it;
+                continue;
+            }
+            vkd.DestroyShaderModule(device, it->second, nullptr);
+            it = modules.erase(it);
+        }
+    }
 
-    valid = modules.size() == kShaderCount;
+    valid = set.complete();
+    lsfg4 = valid && lsfg4_ok;
     if (valid) {
-        SHADER_LOGI("Created %zu LSFG shader modules, variant=%s", modules.size(),
-                    variantName(set.variant));
+        SHADER_LOGI("Created %zu LSFG shader modules, variant=%s%s", modules.size(),
+                    variantName(set.variant), lsfg4 ? ", LSFG 4 available" : "");
     } else {
         SHADER_LOGE("Expected %u shader modules, got %zu", kShaderCount, modules.size());
         Release();
@@ -79,6 +103,7 @@ void LsfgShaders::Release() {
     }
     modules.clear();
     valid = false;
+    lsfg4 = false;
 }
 
 VkShaderModule LsfgShaders::Get(uint32_t shader_id) const {

@@ -32,14 +32,51 @@ class PackDownloadsTest(unittest.TestCase):
         tool.write_text('#!/usr/bin/env python3\nimport json,os,shutil,sys\n'
                         'args=sys.argv[1:]\n'
                         'with open(os.environ["CURL_LOG"],"a") as f: f.write(json.dumps(args)+"\\n")\n'
+                        'if args[-1] == os.environ.get("FAIL_URL"):\n'
+                        '    if "--write-out" in args: print(os.environ["HTTP_STATUS"], end="")\n'
+                        '    sys.exit(22)\n'
                         'shutil.copyfile(os.environ["REMOTE"],args[args.index("-o")+1])\n')
         tool.chmod(0o755)
         self.env = dict(os.environ, DROIDDECK_PACK_CACHE=str(self.cache), CURL_LOG=str(self.log),
                         REMOTE=str(self.remote), PATH=str(tool.parent) + os.pathsep + os.environ['PATH'])
 
-    def fetch(self, checksum=None, url='https://example.test/pinned', env=None):
-        return subprocess.run(['bash', str(FETCH), url, checksum or self.checksum, str(self.destination)],
-                              env=env or self.env, capture_output=True, text=True)
+    def fetch(self, checksum=None, url='https://example.test/pinned', env=None, mirror=None):
+        args = ['bash', str(FETCH), url, checksum or self.checksum, str(self.destination)]
+        if mirror:
+            args.append(mirror)
+        return subprocess.run(args, env=env or self.env, capture_output=True, text=True)
+
+    def test_rate_limit_uses_mirror_then_reuses_verified_cache(self):
+        url, mirror = 'https://example.test/pinned', 'https://mirror.test/pinned'
+        self.env.update(FAIL_URL=url, HTTP_STATUS='429')
+        for _ in range(2):
+            result = self.fetch(url=url, mirror=mirror)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([json.loads(line)[-1] for line in self.log.read_text().splitlines()], [url, mirror])
+        self.assertEqual(self.destination.read_bytes(), self.remote.read_bytes())
+
+    def test_mirror_must_match_the_same_pin(self):
+        url, mirror = 'https://example.test/pinned', 'https://mirror.test/pinned'
+        self.env.update(FAIL_URL=url, HTTP_STATUS='429')
+        self.remote.write_bytes(b'wrong mirror content')
+        result = self.fetch(url=url, mirror=mirror)
+        self.assertIn('Checksum mismatch for ' + mirror, result.stderr)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.destination.exists())
+        self.assertEqual(list(self.cache.iterdir()), [])
+
+    def test_no_mirror_on_other_errors_or_without_opt_in(self):
+        url, mirror = 'https://example.test/pinned', 'https://mirror.test/pinned'
+        self.env.update(FAIL_URL=url, HTTP_STATUS='404')
+        self.assertEqual(self.fetch(url=url, mirror=mirror).returncode, 22)
+        self.env.update(HTTP_STATUS='429')
+        self.assertEqual(self.fetch(url=url).returncode, 22)
+        self.env.pop('FAIL_URL')
+        self.remote.write_bytes(b'wrong primary content')
+        self.assertNotEqual(self.fetch(url=url, mirror=mirror).returncode, 0)
+        self.assertEqual([json.loads(line)[-1] for line in self.log.read_text().splitlines()], [url] * 3)
+        self.assertFalse(self.destination.exists())
+        self.assertEqual(list(self.cache.iterdir()), [])
 
     def test_cold_download_then_warm_reuse_and_corruption_repair(self):
         self.assertEqual(self.fetch().returncode, 0)

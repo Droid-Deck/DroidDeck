@@ -52,10 +52,10 @@ class ClientZramFocusTest(unittest.TestCase):
             task(5000015, [fex, '/e/usr/bin/EpicGamesLauncher'], ['DROIDDECK_EPIC_HIDDEN=10'])
             task(5000016, ['/s/reaper', 'SteamLaunch', 'AppId=413150', '--', 'game'])
             source = scan_source().replace('/proc/[0-9]*', tmp + '/[0-9]*')
-            result = run_bash(source + '\ndd_zram_scan\necho "${_dd_pids[*]}|${_dd_others[*]}|$_dd_game|$_dd_apps"')
+            result = run_bash(source + '\ndd_zram_scan\necho "${_dd_pids[*]}|${_dd_others[*]}|$_dd_game|$_dd_apps|$_dd_reaper"')
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual('', result.stderr)
-        self.assertEqual('5000010 5000011 5000012|5000013 5000014 5000015|1| 413150', result.stdout.strip())
+        self.assertEqual('5000010 5000011 5000012|5000013 5000014 5000015|1| 413150|5000016', result.stdout.strip())
 
     def scan_fake(self, tasks):
         with tempfile.TemporaryDirectory() as tmp:
@@ -63,6 +63,28 @@ class ClientZramFocusTest(unittest.TestCase):
                 self.write_cmd(Path(tmp), pid, argv)
             source = scan_source().replace('/proc/[0-9]*', tmp + '/[0-9]*')
             return run_bash(source + '\ndd_zram_scan\necho "${_dd_pids[*]}|${_dd_others[*]}|$_dd_game"')
+
+    def test_padded_helper_keeps_only_the_name_arguments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.write_cmd(Path(tmp), 1, ['/bin/FEXInterpreter', '/bin/steamwebhelper'] + [''] * 4096)
+            result = run_bash(function_source('dd_proc_name') + '\ndd_proc_name ' + shlex.quote(tmp + '/1')
+                              + '\necho "$_name|$_fex|${#_args[@]}"')
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual('/bin/steamwebhelper|1|2', result.stdout.strip())
+
+    def test_reaper_and_windows_game_keep_arguments_across_padding(self):
+        launcher = [
+            (6000010, ['/bin/FEX', '/s/reaper', '', 'AppId=769', 'x' * 8192, 'AppId=413150']),
+            (6000011, [r'C:\Program Files (x86)\Battle.net\Battle.net.exe']),
+            (6000012, [r'C:\Windows\System32\services.EXE', '-uid']),
+            (6000013, [r'D:\game.exe', 'text -uid here', '--uid', '-uid-extra']),
+        ]
+        before = self.scan_fake(launcher)
+        after = self.scan_fake(launcher + [(6000014, [r'D:\game.exe', ''] + [''] * 4096 + ['-UiD'])])
+        self.assertEqual(0, before.returncode, before.stderr)
+        self.assertEqual(0, after.returncode, after.stderr)
+        self.assertEqual('|6000012 6000013 6000011|1', before.stdout.strip())
+        self.assertEqual('6000011|6000012 6000013 6000014|1', after.stdout.strip())
 
     def test_battlenet_is_compressed_with_the_client_while_one_of_its_games_runs(self):
         launcher = [
@@ -93,9 +115,17 @@ class ClientZramFocusTest(unittest.TestCase):
         self.assertEqual('|6000021 6000022 6000020|0', result.stdout.strip())
 
     TICK = '''
-dd_zram_scan() { _dd_game=$game _dd_pids=(10) _dd_client=(10) _dd_others=() _dd_apps=" 413150"; }
+dd_zram_scan() {
+    [ -z "${trace_scan:-}" ] || echo "scan:$NOW"
+    available=${after_scan:-$available}
+    _dd_game=$game _dd_pids=(10) _dd_client=(10) _dd_others=() _dd_apps=" 413150"
+}
 dd_game_focused() { return $focus; }
-dd_memory_read() { _dd_available=$((available * 1024)) _dd_mem_total=$((7168 * 1024)) _dd_floor=$((896 * 1024)); _dd_target=$((target * 1024)) _dd_swap_room=$((4096 * 1024)) _dd_saving=500 _dd_rate=0 _dd_psi=0; }
+dd_memory_read() {
+    [ -z "${trace_sample:-}" ] || echo "sample:$NOW"
+    _dd_available=$((available * 1024)) _dd_mem_total=$((7168 * 1024)) _dd_floor=$((896 * 1024))
+    _dd_target=$((target * 1024)) _dd_swap_room=$((4096 * 1024)) _dd_saving=500 _dd_rate=0 _dd_psi=0
+}
 dd_zram_trim() { echo "trim:$NOW"; _dd_trimmed=$((64 * 1024)); }
 dd_zram_usage() { _dd_swap=$((64 * 1024)) _dd_anon=0; }
 dd_session_others() { :; }
@@ -107,7 +137,7 @@ run() { for NOW in $(seq "$1" "$2"); do dd_memory_tick; done; }
 
     def tick(self, body):
         functions = '\n'.join(function_source(name) for name in (
-            'dd_memory_need', 'dd_memory_relieve', 'dd_memory_note', 'dd_client_readback', 'dd_memory_tick',
+            'dd_memory_need', 'dd_memory_relieve', 'dd_memory_note', 'dd_client_readback', 'dd_memory_scan_due', 'dd_memory_tick',
             'dd_largest_first', 'dd_trim_group'))
         with tempfile.TemporaryDirectory() as tmp:
             script = (functions + self.TICK + body).replace('/tmp/.dd-zram', tmp + '/ctl')
@@ -118,6 +148,82 @@ run() { for NOW in $(seq "$1" "$2"); do dd_memory_tick; done; }
 
     def test_the_client_behind_a_game_is_trimmed_while_memory_is_short_of_the_target(self):
         self.assertEqual(['trim:0', 'trim:1', 'trim:2'], self.tick('run 0 2\navailable=1700; run 3 9\n'))
+
+    def test_quiet_ticks_still_detect_a_new_game(self):
+        self.assertEqual(['scan:0', 'scan:5', 'scan:10', 'playing:1'], self.tick(
+            'trace_scan=1 game=0 available=4000; run 0 7\ngame=1; run 8 10\necho "playing:$_dd_game"\n'))
+
+    def test_scans_outside_a_game_continue_after_client_readback(self):
+        self.assertEqual(['scan:0', 'trim:0', 'scan:5', 'scan:10', 'scan:15', 'scan:20',
+                          'scan:25', 'scan:30', 'back:30', 'scan:35', 'scan:40', 'scan:45'],
+                         self.tick('trace_scan=1; run 0 0\ngame=0 available=4000; run 1 45\n'))
+
+    def test_a_hold_does_not_delay_the_first_scan_after_release(self):
+        self.assertEqual(['scan:3', 'trim:3'], self.tick(
+            'trace_scan=1; : > /tmp/.dd-zram.hold; run 0 2\nrm /tmp/.dd-zram.hold; run 3 3\n'))
+
+    def test_a_hold_created_during_a_scan_prevents_readback_until_release(self):
+        self.assertEqual(['trim:0', 'usage:0', 'back:31'], self.tick('''
+run 0 0
+available=4000 usage=0
+dd_zram_scan() { _dd_game=0; : > /tmp/.dd-zram.hold; }
+dd_zram_usage() { usage=1; _dd_swap=$((64 * 1024)); }
+run 30 30
+echo "usage:$usage"
+rm /tmp/.dd-zram.hold
+run 31 31
+'''))
+
+    def test_a_hold_created_while_measuring_client_swap_prevents_readback(self):
+        self.assertEqual(['trim:0'], self.tick('''
+run 0 0
+game=0 available=4000
+dd_zram_usage() { _dd_swap=$((64 * 1024)); : > /tmp/.dd-zram.hold; }
+run 30 30
+'''))
+
+    PLAYING = '''
+DD_LAUNCH_DIR=/launch DD_DESKTOP=0 trace_scan=1 _dd_reaper=42 name=/usr/bin/reaper app=413150
+dd_proc_name() {
+    [ "$1" = /proc/42 ] && [ "$game" = 1 ] || return 1
+    _name=$name _args=("$name" -launch "AppId=$app")
+}
+run 0 0
+available=4000
+'''
+
+    def test_checking_the_focused_game_never_defers_a_pressure_scan(self):
+        self.assertEqual(['scan:0', 'trim:0', 'scan:11', 'trim:11'], self.tick(
+            self.PLAYING + 'run 1 10\navailable=1500; run 11 11\n'))
+
+    def test_a_quiet_focused_game_skips_scans_but_keeps_sampling_and_detects_exit(self):
+        expected = ['sample:0', 'scan:0', 'sample:0'] + [f'sample:{i}' for i in range(1, 16)] + [
+            'scan:15', 'sample:15', 'playing:0']
+        self.assertEqual(expected, self.tick(
+            'available=4000 trace_sample=1\n' + self.PLAYING +
+            'run 1 12\ngame=0; run 13 15\necho "playing:$_dd_game"\n'))
+
+    def test_only_observed_focus_can_defer_a_scan(self):
+        for fallback in ('DD_DESKTOP=1', 'unset DD_LAUNCH_DIR'):
+            with self.subTest(fallback=fallback):
+                self.assertEqual(['scan:0', 'trim:0', 'scan:5', 'scan:10'], self.tick(
+                    self.PLAYING + fallback + '\nrun 1 10\n'))
+
+    def test_reclaim_uses_the_memory_available_after_the_scan(self):
+        self.assertEqual(['scan:0', 'trim:0'], self.tick(
+            'trace_scan=1 available=4000 after_scan=1500; run 0 0\n'))
+        self.assertEqual(['scan:0'], self.tick(
+            'trace_scan=1 available=1500 after_scan=4000; run 0 0\n'))
+
+    def test_a_change_to_the_reaper_refreshes_the_process_list(self):
+        for change in ('app=9', 'name=worker', 'game=0', 'focus=2', '_dd_apps=" 413150 9"', '_dd_reaper=77'):
+            with self.subTest(change=change):
+                self.assertEqual(['scan:0', 'trim:0', 'scan:10'], self.tick(
+                    self.PLAYING + 'run 1 6\n' + change + '; run 7 10\n'))
+
+    def test_readback_after_a_cached_game_loses_focus(self):
+        self.assertEqual(['scan:0', 'trim:0', 'scan:30', 'scan:35', 'back:35', 'scan:40'], self.tick(
+            self.PLAYING + 'run 1 29\nfocus=1; run 30 40\n'))
 
     def test_nothing_is_requested_while_the_app_holds_the_control_file(self):
         self.assertEqual(['trim:3'], self.tick(
@@ -160,6 +266,16 @@ run() { for NOW in $(seq "$1" "$2"); do dd_memory_tick; done; }
         result = run_bash('FAKE=%s\n%s\ndd_zram_scan\necho "game=$_dd_game"\necho "apps=${_dd_apps# }"\necho "pids=${_dd_pids[*]}"\necho "others=${_dd_others[*]}"' % (root, scan))
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(['game=1', 'apps=1245620', 'pids=30 50', 'others=40'], result.stdout.splitlines())
+
+    def test_focus_check_needs_no_external_helpers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / 'agent').mkdir()
+            (Path(tmp) / 'agent/focus.json').write_text('{"focusedApp" : 413150, "focusedWindow":10}\n')
+            command = '\nPATH=/nonexistent DD_DESKTOP=0 DD_LAUNCH_DIR=%s _dd_apps=" %d" dd_game_focused'
+            for app, expected in ((413150, 0), (41315, 1)):
+                result = run_bash(function_source('dd_game_focused') + command % (shlex.quote(tmp), app))
+                self.assertEqual(expected, result.returncode, result.stderr)
+                self.assertEqual('', result.stderr)
 
     def test_focus_must_be_the_running_game(self):
         focus = function_source('dd_game_focused')

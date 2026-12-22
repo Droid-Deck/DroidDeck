@@ -108,11 +108,15 @@ public class HudMetrics {
     }
 
     private List<String> discoverGpuUsagePaths() {
-        if (gpuUsagePathsCache != null) return gpuUsagePathsCache;
+        if (gpuUsagePathsCache == null) gpuUsagePathsCache = gpuUsagePaths();
+        return gpuUsagePathsCache;
+    }
+
+    public static List<String> gpuUsagePaths() {
         LinkedHashSet<String> candidates = new LinkedHashSet<>();
 
         for (String p : GPU_USAGE_STATIC_PATHS) {
-            if (new File(p).canRead()) candidates.add(p);
+            if (new File(p).canRead() && isGpuUsagePathSupported(p)) candidates.add(p);
         }
 
         File platformDir = new File("/sys/devices/platform");
@@ -127,7 +131,7 @@ public class HudMetrics {
                 if (!looksLikeGpu) continue;
                 for (String fileName : GPU_USAGE_FILES) {
                     File f = new File(node, fileName);
-                    if (f.canRead()) candidates.add(f.getPath());
+                    if (f.canRead() && isGpuUsagePathSupported(f.getPath())) candidates.add(f.getPath());
                 }
             }
         }
@@ -149,16 +153,16 @@ public class HudMetrics {
                 for (String fileName : GPU_USAGE_FILES) {
                     File f = new File(node, fileName);
                     if (!f.canRead()) continue;
-                    if (looksLikeGpu || fileName.equals("gpu_busy_percentage")
-                            || fileName.equals("gpu_busy_percent") || fileName.equals("gpuinfo")) {
+                    if ((looksLikeGpu || fileName.equals("gpu_busy_percentage")
+                            || fileName.equals("gpu_busy_percent") || fileName.equals("gpuinfo"))
+                            && isGpuUsagePathSupported(f.getPath())) {
                         candidates.add(f.getPath());
                     }
                 }
             }
         }
 
-        gpuUsagePathsCache = new ArrayList<>(candidates);
-        return gpuUsagePathsCache;
+        return new ArrayList<>(candidates);
     }
 
     private static final String[] GPU_USAGE_STATIC_PATHS = {
@@ -186,6 +190,15 @@ public class HudMetrics {
     private static final String[] GPU_NODE_TOKENS = {
         "gpu", "mali", "g3d", "kgsl", "panfrost", "pvr", "powervr", "xclipse", "sgpu",
     };
+
+    /** Reject identity-only gpuinfo files while retaining cumulative-counter formats. */
+    public static boolean isGpuUsagePathSupported(String path) {
+        if (!path.endsWith("/gpuinfo")) return true;
+        String line = readNthLine(path, 1);
+        if (line == null) return false;
+        String[] tokens = line.trim().split("\\s+");
+        return tokens.length > 0 && parseLong(tokens[tokens.length - 1]) != null;
+    }
 
     private Integer readGpuUsageSample(String path) {
         String fileName = path.substring(path.lastIndexOf('/') + 1);
