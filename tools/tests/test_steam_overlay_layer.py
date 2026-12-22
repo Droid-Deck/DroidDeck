@@ -1,0 +1,91 @@
+import json
+from pathlib import Path
+import runpy
+import struct
+import tempfile
+import unittest
+
+BIN = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin"
+COMPAT = runpy.run_path(str(BIN / "steam-compatibility"))
+
+
+def elf(bits, machine):
+    return b"\x7fELF" + bytes([1 if bits == 32 else 2, 1]) + bytes(12) + struct.pack("<H", machine) + bytes(44)
+
+
+class SteamOverlayLayer(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.home = self.root / "root"
+        self.steam = self.home / ".local/share/Steam"
+        self.library = self.steam / "steamrtarm64/steamoverlayvulkanlayer.so"
+        self.steam_layers = self.home / ".local/share/vulkan/implicit_layer.d"
+        self.target = self.root / COMPAT["OVERLAY_LAYER_FILE"]
+        self.library.parent.mkdir(parents=True)
+        self.steam_layers.mkdir(parents=True)
+
+    def register(self):
+        return COMPAT["register_overlay_layer"](str(self.steam), str(self.home), str(self.root))
+
+    def steam_file(self, name, library):
+        path = self.steam_layers / name
+        path.write_text(json.dumps({"layer": {"name": "VK_LAYER_VALVE_steam_overlay_64", "library_path": str(library)}}))
+        return path
+
+    def test_the_arm64_library_is_registered_and_enabled_only_by_steam(self):
+        self.library.write_bytes(elf(64, 183))
+        other = self.steam_file("steamoverlay_x86_64.json", self.steam / "ubuntu12_64/steamoverlayvulkanlayer.so")
+        before = other.read_bytes()
+        self.assertTrue(self.register())
+        layer = json.loads(self.target.read_text())["layer"]
+        self.assertEqual(layer["library_path"], str(self.library))
+        self.assertEqual(layer["enable_environment"], {"ENABLE_VK_LAYER_VALVE_steam_overlay_1": "1"})
+        self.assertEqual(layer["disable_environment"], {"DISABLE_VK_LAYER_VALVE_steam_overlay_1": "1"})
+        self.assertEqual(other.read_bytes(), before)
+        self.assertEqual([other], list(self.steam_layers.iterdir()))
+
+    def test_a_second_run_leaves_the_file_alone(self):
+        self.library.write_bytes(elf(64, 183))
+        self.register()
+        before = self.target.stat().st_mtime_ns
+        self.assertTrue(self.register())
+        self.assertEqual(self.target.stat().st_mtime_ns, before)
+
+    def test_a_missing_or_foreign_library_registers_nothing(self):
+        self.assertFalse(self.register())
+        self.assertFalse(self.target.exists())
+        for data in (b"", b"\x7fELF", elf(32, 3), elf(32, 40), elf(64, 62)):
+            with self.subTest(size=len(data), data=data[4:20]):
+                self.library.write_bytes(data)
+                self.assertFalse(self.register())
+                self.assertFalse(self.target.exists())
+
+    def test_the_file_goes_when_the_library_goes(self):
+        self.library.write_bytes(elf(64, 183))
+        self.register()
+        self.library.unlink()
+        self.assertFalse(self.register())
+        self.assertFalse(self.target.exists())
+
+    def test_steams_own_registration_wins(self):
+        self.library.write_bytes(elf(64, 183))
+        self.register()
+        own = self.steam_file("steamoverlay_any_name.json", self.library)
+        self.assertFalse(self.register())
+        self.assertFalse(self.target.exists())
+        self.assertTrue(own.exists())
+        own.unlink()
+        self.assertTrue(self.register())
+
+    def test_unreadable_layer_files_are_skipped(self):
+        self.library.write_bytes(elf(64, 183))
+        (self.steam_layers / "broken.json").write_text("{")
+        (self.steam_layers / "list.json").write_text("[]")
+        (self.steam_layers / "null.json").write_text('{"layer": null}')
+        self.assertTrue(self.register())
+
+
+if __name__ == "__main__":
+    unittest.main()
