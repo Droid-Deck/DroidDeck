@@ -448,7 +448,7 @@ public final class PadBridge {
     /** Pairing two Joy-Cons releases what either one holds, so a waiting pair joins before its input counts. */
     private int inputSlotFor(InputDevice device) {
         if (controllersSettling) {
-            if (waitingControllersOutnumberSlots()) syncConnectedControllers();
+            if (playerSlot(device.getId()) < 0 && waitingControllersOutnumberSlots()) syncConnectedControllers();
             else if (JoyCon.side(device) >= 0) syncConnectedControllers(other -> JoyCon.side(other) >= 0);
         }
         return slotFor(device);

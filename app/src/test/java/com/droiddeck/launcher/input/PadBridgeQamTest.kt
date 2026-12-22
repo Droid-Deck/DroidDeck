@@ -413,6 +413,18 @@ class PadBridgeQamTest {
         assertEquals(first.id, PadBridge.controllerForSlot(3))
     }
 
+    @Test fun inputFromAPlayerDoesNotSeatSettlingControllersEarly() {
+        val player = controller(id = 10)
+        bridge.onKeyEvent(key(player, KeyEvent.KEYCODE_BUTTON_X))
+        for (id in 11..12) bridge.onKeyEvent(key(controller(id = id), KeyEvent.KEYCODE_BUTTON_X))
+        for (id in 13..14) controller(id = id)
+        bridge.controllerAdded()
+        assertTrue(bridge.onKeyEvent(key(player, KeyEvent.KEYCODE_BUTTON_Y)))
+        assertNull(JoyConPadTest.RecordingWriter.pads[3])
+        advance(PadBridge.CONTROLLER_SETTLE_MS)
+        assertNotNull(JoyConPadTest.RecordingWriter.pads[3])
+    }
+
     @Test fun aPressDoesNotSeatOtherSettlingControllersWhileSlotsRemain() {
         controller(id = 10)
         val second = controller(id = 11)
