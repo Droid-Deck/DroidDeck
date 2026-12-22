@@ -610,6 +610,42 @@ class WinComponentsTest(unittest.TestCase):
     def test_a_program_config_is_found_whatever_its_case(self):
         self.assertEqual(self.loader_with_config(self.NET4_CONFIG.encode(), "game.EXE.Config"), "b")
 
+    def inside_a_folder(self):
+        folder = Path(self.tmp.name) / "relative"
+        (folder / "bin").mkdir(parents=True)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(folder)
+
+    def test_a_program_given_by_a_relative_path_is_read(self):
+        self.inside_a_folder()
+        for program in ("Game.exe", "./Game.exe", "bin/Game.exe"):
+            with self.subTest(program):
+                Path(program).write_bytes(self.clr_image(b"v2.0.50727"))
+                self.assertEqual(self.loader_for(program), "n,b")
+                config = Path(program).with_name("game.EXE.Config")
+                config.write_text(self.NET4_CONFIG)
+                self.assertEqual(self.loader_for(program), "b")
+                config.unlink()
+
+    def test_a_relative_folder_is_found_whatever_its_case(self):
+        self.inside_a_folder()
+        Path("bin/Data").mkdir()
+        Path("bin/Data/Game.exe.config").write_text(self.NET4_CONFIG)
+        self.assertEqual(MODULE["existing"](Path("BIN/data/game.exe.CONFIG")), Path("bin/Data/Game.exe.config"))
+
+    def test_a_relative_path_keeps_the_other_overrides_of_the_launch(self):
+        self.inside_a_folder()
+        Path("Game.exe").write_bytes(self.clr_image(b"v2.0.50727"))
+        self.component("openal", ["openal32"], {"syswow64/OpenAL32.dll": b"x86"})
+        self.loader_for(None, "dotnet35", "openal")
+        globals_ = GAME_ENV["win_components"].__globals__
+        real = runpy.run_path(str(BIN / "droiddeck-wincomponents"))
+        real["apply"].__defaults__ = (self.selection, self.store, self.selection.parent / "no-pending.json", None, None, None, None)
+        with mock.patch.dict(globals_, {"runpy": mock.Mock(run_path=lambda _path: real)}):
+            for program in ("Game.exe", "./Game.exe"):
+                self.assertEqual(GAME_ENV["win_components"](str(self.compat), "2571976725", program=program),
+                                 "mscoree=n,b;mscorwks=n,b;openal32=n,b")
+
     def test_a_program_config_is_read_in_its_own_encoding(self):
         utf16 = '<?xml version="1.0" encoding="utf-16"?>' + self.NET4_CONFIG
         for data in (utf16.encode("utf-16"), self.NET4_CONFIG.encode("utf-16"), b"\xfe\xff" + utf16.encode("utf-16-be"),

@@ -127,9 +127,8 @@ def pe_clr_version(path):
 
 
 def spelled(path):
-    parts = path.parts
-    current = Path(parts[0])
-    for part in parts[1:]:
+    current = Path(path.anchor)
+    for part in path.parts[len(current.parts):]:
         candidate = current / part
         if not candidate.exists():
             try:
