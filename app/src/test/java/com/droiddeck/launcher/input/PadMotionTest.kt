@@ -17,6 +17,20 @@ class PadMotionTest {
         assertFalse(PadMotion.isNonGameSteamUi(SessionService.MODE_DESKTOP, 0L))
     }
 
+    @Test fun steamDesktopInterfaceKeepsMotionBecauseItReportsNoFocusedApp() {
+        val plan = PadMotion.planFor(
+            imuMode = 0x18,
+            remoteWanted = false,
+            touchWanted = false,
+            sessionMode = SessionService.MODE_STEAM,
+            focusedApp = null,
+            steamUi = "desktop",
+        )
+        assertTrue(plan.wantGyro)
+        assertTrue(plan.wantAccel)
+        assertEquals(PadMotion.SAMPLING_US, plan.samplingUs)
+    }
+
     @Test fun pausesSensorsInIdleSteamUiAndStartup() {
         for (focusedApp in listOf(null, 0L, PadMotion.STEAM_UI_APP)) {
             for (imuMode in listOf(-1, 0, 0x18)) {

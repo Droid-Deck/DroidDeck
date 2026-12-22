@@ -107,6 +107,7 @@ class PadMotion(private val context: Context, private val rotation: () -> Int) {
                 remoteWanted = request.remoteWanted,
                 touchWanted = touchWanted,
                 sessionMode = SessionState.mode,
+                steamUi = SessionState.steamUi,
                 focusedApp = focusedApp,
                 hasGyro = gyroscope != null,
                 hasAccel = accelerometer != null,
@@ -216,8 +217,9 @@ class PadMotion(private val context: Context, private val rotation: () -> Int) {
         private const val GYRO_COUNTS_PER_RAD_S = (32768f / 2000f) * (180f / Math.PI.toFloat())
         private const val KNOWN_SENSOR_BITS = ImuModes.ACCEL_BIT or ImuModes.GYRO_BIT
 
-        internal fun isNonGameSteamUi(sessionMode: String, focusedApp: Long?): Boolean =
-            sessionMode == SessionService.MODE_STEAM &&
+        // gamescope reports no focused app in Steam's desktop interface, not even while a game runs.
+        internal fun isNonGameSteamUi(sessionMode: String, focusedApp: Long?, steamUi: String? = null): Boolean =
+            sessionMode == SessionService.MODE_STEAM && steamUi != "desktop" &&
                 (focusedApp == null || focusedApp == 0L || focusedApp == STEAM_UI_APP)
 
         internal fun planFor(
@@ -228,8 +230,9 @@ class PadMotion(private val context: Context, private val rotation: () -> Int) {
             focusedApp: Long?,
             hasGyro: Boolean = true,
             hasAccel: Boolean = true,
+            steamUi: String? = null,
         ): MotionPlan {
-            val nonGameSteamUi = isNonGameSteamUi(sessionMode, focusedApp)
+            val nonGameSteamUi = isNonGameSteamUi(sessionMode, focusedApp, steamUi)
             if (nonGameSteamUi && !remoteWanted) {
                 if (!touchWanted) return MotionPlan.OFF
                 val wantGyro = hasGyro
