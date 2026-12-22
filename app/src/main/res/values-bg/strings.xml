@@ -5258,7 +5258,5 @@
     <string name="input_haptics_light">Лека</string>
     <string name="input_haptics_crisp">Отчетлива</string>
     <string name="input_haptics_heavy">Силна</string>
-    <string name="input_haptics_lighter">По-слаба</string>
-    <string name="input_haptics_heavier">По-силна</string>
     <string name="input_haptics_reset">По подразбиране</string>
 </resources>

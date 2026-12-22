@@ -5225,7 +5225,5 @@
     <string name="input_haptics_light">Nhẹ</string>
     <string name="input_haptics_crisp">Gọn</string>
     <string name="input_haptics_heavy">Mạnh</string>
-    <string name="input_haptics_lighter">Nhẹ hơn</string>
-    <string name="input_haptics_heavier">Mạnh hơn</string>
     <string name="input_haptics_reset">Mặc định</string>
 </resources>

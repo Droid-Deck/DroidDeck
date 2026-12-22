@@ -5344,7 +5344,5 @@
     <string name="input_haptics_light">Легка</string>
     <string name="input_haptics_crisp">Чітка</string>
     <string name="input_haptics_heavy">Сильна</string>
-    <string name="input_haptics_lighter">Слабше</string>
-    <string name="input_haptics_heavier">Сильніше</string>
     <string name="input_haptics_reset">Типово</string>
 </resources>

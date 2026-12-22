@@ -5348,7 +5348,5 @@
     <string name="input_haptics_light">Light</string>
     <string name="input_haptics_crisp">Crisp</string>
     <string name="input_haptics_heavy">Heavy</string>
-    <string name="input_haptics_lighter">Lighter</string>
-    <string name="input_haptics_heavier">Heavier</string>
     <string name="input_haptics_reset">Default</string>
 </resources>

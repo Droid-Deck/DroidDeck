@@ -5225,7 +5225,5 @@
     <string name="input_haptics_light">轻</string>
     <string name="input_haptics_crisp">清脆</string>
     <string name="input_haptics_heavy">重</string>
-    <string name="input_haptics_lighter">更轻</string>
-    <string name="input_haptics_heavier">更重</string>
     <string name="input_haptics_reset">默认</string>
 </resources>

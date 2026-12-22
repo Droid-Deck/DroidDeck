@@ -5225,7 +5225,5 @@
     <string name="input_haptics_light">เบา</string>
     <string name="input_haptics_crisp">คมชัด</string>
     <string name="input_haptics_heavy">แรง</string>
-    <string name="input_haptics_lighter">เบาลง</string>
-    <string name="input_haptics_heavier">แรงขึ้น</string>
     <string name="input_haptics_reset">ค่าเริ่มต้น</string>
 </resources>

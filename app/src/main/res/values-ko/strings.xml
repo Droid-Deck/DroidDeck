@@ -5225,7 +5225,5 @@
     <string name="input_haptics_light">약하게</string>
     <string name="input_haptics_crisp">또렷하게</string>
     <string name="input_haptics_heavy">강하게</string>
-    <string name="input_haptics_lighter">더 약하게</string>
-    <string name="input_haptics_heavier">더 강하게</string>
     <string name="input_haptics_reset">기본값</string>
 </resources>

@@ -5299,7 +5299,5 @@
     <string name="input_haptics_light">Suave</string>
     <string name="input_haptics_crisp">Nítida</string>
     <string name="input_haptics_heavy">Fuerte</string>
-    <string name="input_haptics_lighter">Más suave</string>
-    <string name="input_haptics_heavier">Más fuerte</string>
     <string name="input_haptics_reset">Predeterminada</string>
 </resources>

@@ -83,18 +83,6 @@ object VirtualHaptics {
     fun tuned(element: InputSurfaceElement, click: Boolean): Boolean =
         (element.hapticAmplitude != null || element.hapticDurationMs != null) && (click || !element.hasClick)
 
-    fun heavier(spec: Spec): Spec {
-        val nextAmp = if (spec.amp == 0) 30 else (spec.amp + AMP_STEP).coerceAtMost(255)
-        val nextMs = (spec.ms + MS_STEP).coerceAtMost(MAX_MS)
-        return Spec(nextAmp, nextMs)
-    }
-
-    fun lighter(spec: Spec): Spec {
-        val nextAmp = (spec.amp - AMP_STEP).coerceAtLeast(0)
-        val nextMs = (spec.ms - MS_STEP).coerceAtLeast(MIN_MS)
-        return Spec(nextAmp, nextMs)
-    }
-
     fun mapRumble(strength16: Int, minAmp: Int, maxAmp: Int): Int {
         if (strength16 <= 0 || maxAmp <= 0) return 0
         val lo = minAmp.coerceIn(0, 255)

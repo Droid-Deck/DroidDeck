@@ -5258,7 +5258,5 @@
     <string name="input_haptics_light">Hafif</string>
     <string name="input_haptics_crisp">Keskin</string>
     <string name="input_haptics_heavy">Güçlü</string>
-    <string name="input_haptics_lighter">Daha hafif</string>
-    <string name="input_haptics_heavier">Daha güçlü</string>
     <string name="input_haptics_reset">Varsayılan</string>
 </resources>

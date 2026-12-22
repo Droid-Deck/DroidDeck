@@ -5228,7 +5228,5 @@
     <string name="input_haptics_light">Ringan</string>
     <string name="input_haptics_crisp">Tajam</string>
     <string name="input_haptics_heavy">Kuat</string>
-    <string name="input_haptics_lighter">Lebih ringan</string>
-    <string name="input_haptics_heavier">Lebih kuat</string>
     <string name="input_haptics_reset">Bawaan</string>
 </resources>

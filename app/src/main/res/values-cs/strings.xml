@@ -5344,7 +5344,5 @@
     <string name="input_haptics_light">Lehká</string>
     <string name="input_haptics_crisp">Ostrá</string>
     <string name="input_haptics_heavy">Silná</string>
-    <string name="input_haptics_lighter">Slabší</string>
-    <string name="input_haptics_heavier">Silnější</string>
     <string name="input_haptics_reset">Výchozí</string>
 </resources>

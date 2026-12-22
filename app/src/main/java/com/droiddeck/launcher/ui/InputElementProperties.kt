@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun InputElementProperties(element: InputSurfaceElement, action: InputAction? = null, onChange: (InputSurfaceElement) -> Unit) {
     val current by rememberUpdatedState(element)
@@ -136,21 +137,12 @@ internal fun InputElementProperties(element: InputSurfaceElement, action: InputA
         modifier = Modifier.testTag("setting-element-haptic-ms")) { ms ->
         applyHaptic(effectiveHaptic.amp, ms)
     }
-    Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    FlowRow(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SecondaryButton(offLabel) { applyHaptic(VirtualHaptics.PRESET_OFF.amp, VirtualHaptics.PRESET_OFF.ms) }
         SecondaryButton(stringResource(R.string.input_haptics_light)) { applyHaptic(VirtualHaptics.PRESET_LIGHT.amp, VirtualHaptics.PRESET_LIGHT.ms) }
         SecondaryButton(stringResource(R.string.input_haptics_crisp)) { applyHaptic(VirtualHaptics.PRESET_CRISP.amp, VirtualHaptics.PRESET_CRISP.ms) }
         SecondaryButton(stringResource(R.string.input_haptics_heavy)) { applyHaptic(VirtualHaptics.PRESET_HEAVY.amp, VirtualHaptics.PRESET_HEAVY.ms) }
-    }
-    Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        SecondaryButton(stringResource(R.string.input_haptics_lighter)) {
-            val next = VirtualHaptics.lighter(effectiveHaptic)
-            applyHaptic(next.amp, next.ms)
-        }
-        SecondaryButton(stringResource(R.string.input_haptics_heavier)) {
-            val next = VirtualHaptics.heavier(effectiveHaptic)
-            applyHaptic(next.amp, next.ms)
-        }
         SecondaryButton(stringResource(R.string.input_haptics_reset)) {
             onChange(element.copy(hapticAmplitude = null, hapticDurationMs = null))
             if (defaultHaptic.amp > 0) VirtualHaptics.play(hapticContext, null, defaultHaptic.amp, defaultHaptic.ms)

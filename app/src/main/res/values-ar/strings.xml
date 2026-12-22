@@ -5430,7 +5430,5 @@
     <string name="input_haptics_light">خفيف</string>
     <string name="input_haptics_crisp">حاد</string>
     <string name="input_haptics_heavy">قوي</string>
-    <string name="input_haptics_lighter">أخف</string>
-    <string name="input_haptics_heavier">أقوى</string>
     <string name="input_haptics_reset">افتراضي</string>
 </resources>

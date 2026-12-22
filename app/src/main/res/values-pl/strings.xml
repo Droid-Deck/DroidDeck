@@ -5344,7 +5344,5 @@
     <string name="input_haptics_light">Lekkie</string>
     <string name="input_haptics_crisp">Wyraźne</string>
     <string name="input_haptics_heavy">Mocne</string>
-    <string name="input_haptics_lighter">Słabsze</string>
-    <string name="input_haptics_heavier">Mocniejsze</string>
     <string name="input_haptics_reset">Domyślne</string>
 </resources>

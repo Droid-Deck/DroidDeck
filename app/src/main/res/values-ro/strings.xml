@@ -5301,7 +5301,5 @@
     <string name="input_haptics_light">Ușoară</string>
     <string name="input_haptics_crisp">Clară</string>
     <string name="input_haptics_heavy">Puternică</string>
-    <string name="input_haptics_lighter">Mai ușoară</string>
-    <string name="input_haptics_heavier">Mai puternică</string>
     <string name="input_haptics_reset">Implicită</string>
 </resources>

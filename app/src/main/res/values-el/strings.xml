@@ -5258,7 +5258,5 @@
     <string name="input_haptics_light">Ελαφριά</string>
     <string name="input_haptics_crisp">Κοφτή</string>
     <string name="input_haptics_heavy">Δυνατή</string>
-    <string name="input_haptics_lighter">Ελαφρύτερη</string>
-    <string name="input_haptics_heavier">Δυνατότερη</string>
     <string name="input_haptics_reset">Προεπιλογή</string>
 </resources>

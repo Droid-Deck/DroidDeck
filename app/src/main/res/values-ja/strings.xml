@@ -5225,7 +5225,5 @@
     <string name="input_haptics_light">弱</string>
     <string name="input_haptics_crisp">キレ重視</string>
     <string name="input_haptics_heavy">強</string>
-    <string name="input_haptics_lighter">弱く</string>
-    <string name="input_haptics_heavier">強く</string>
     <string name="input_haptics_reset">既定値</string>
 </resources>

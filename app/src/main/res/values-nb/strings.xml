@@ -5258,7 +5258,5 @@
     <string name="input_haptics_light">Lett</string>
     <string name="input_haptics_crisp">Skarp</string>
     <string name="input_haptics_heavy">Kraftig</string>
-    <string name="input_haptics_lighter">Lettere</string>
-    <string name="input_haptics_heavier">Kraftigere</string>
     <string name="input_haptics_reset">Standard</string>
 </resources>

@@ -5258,7 +5258,5 @@
     <string name="input_haptics_light">हल्का</string>
     <string name="input_haptics_crisp">तीखा</string>
     <string name="input_haptics_heavy">तेज़</string>
-    <string name="input_haptics_lighter">और हल्का</string>
-    <string name="input_haptics_heavier">और तेज़</string>
     <string name="input_haptics_reset">डिफ़ॉल्ट</string>
 </resources>

@@ -5299,7 +5299,5 @@
     <string name="input_haptics_light">Leve</string>
     <string name="input_haptics_crisp">Nítida</string>
     <string name="input_haptics_heavy">Forte</string>
-    <string name="input_haptics_lighter">Mais leve</string>
-    <string name="input_haptics_heavier">Mais forte</string>
     <string name="input_haptics_reset">Padrão</string>
 </resources>
