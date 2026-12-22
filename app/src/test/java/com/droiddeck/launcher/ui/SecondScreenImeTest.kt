@@ -55,7 +55,7 @@ class SecondScreenImeTest {
         SessionState.deckPad = previousDeckPad
     }
 
-    @Test fun editorActionClosesFieldKeyboardAfterOneCommit() {
+    @Test fun editorActionKeepsFieldKeyboardAvailableForRetry() {
         var closes = 0
         val fixture = keyboard(forField = true) { closes++ }
         try {
@@ -63,15 +63,15 @@ class SecondScreenImeTest {
             idle()
 
             assertEquals(listOf("\r"), CompositorShadow.commits)
-            assertEquals(1, closes)
-            assertFalse(fixture.host.shown)
-            assertFalse(fixture.panel.fieldKeyboardOpen)
+            assertEquals(0, closes)
+            assertTrue(fixture.host.shown)
+            assertTrue(fixture.panel.fieldKeyboardOpen)
         } finally {
             fixture.close()
         }
     }
 
-    @Test fun unmodifiedEnterKeyClosesFieldKeyboard() {
+    @Test fun unmodifiedEnterKeyKeepsFieldKeyboardAvailableForRetry() {
         var closes = 0
         val fixture = keyboard(forField = true) { closes++ }
         try {
@@ -80,9 +80,9 @@ class SecondScreenImeTest {
             idle()
 
             assertEquals(listOf("\r"), CompositorShadow.commits)
-            assertEquals(1, closes)
-            assertFalse(fixture.host.shown)
-            assertFalse(fixture.panel.fieldKeyboardOpen)
+            assertEquals(0, closes)
+            assertTrue(fixture.host.shown)
+            assertTrue(fixture.panel.fieldKeyboardOpen)
         } finally {
             fixture.close()
         }
@@ -235,9 +235,36 @@ class SecondScreenImeTest {
                 keys += evdev to state
             }
 
+            @JvmStatic @Implementation
+            fun nativeSendKeyOrderedFrom(evdev: Int, state: Int, generation: Int,
+                                         targetEpoch: Int, keyToken: Int) {
+                keys += evdev to state
+            }
+
             @JvmStatic @Implementation fun nativeSendKey(evdev: Int, state: Int) {
                 heldKeys += evdev to state
             }
+
+            @JvmStatic @Implementation fun textInputCommit(text: String, generation: Int) {
+                commits += text
+            }
+
+            @JvmStatic @Implementation fun textInputCommit(text: String, generation: Int, batch: Int) {
+                commits += text
+            }
+
+            @JvmStatic @Implementation fun textInputCommit(text: String, generation: Int, batch: Int, hardware: Boolean) {
+                commits += text
+            }
+
+            @JvmStatic @Implementation fun textInputCommit(text: String, generation: Int, targetEpoch: Int,
+                                                           batch: Int, hardware: Boolean) {
+                commits += text
+            }
+
+            @JvmStatic @Implementation fun textInputGeneration(): Int = 0
+
+            @JvmStatic @Implementation fun textInputTargetEpoch(): Int = 0
         }
     }
 }

@@ -150,6 +150,40 @@ class SessionTextInputTest {
     }
 
     @Test
+    fun partialGuestAckCompletesAsPartialEdit() {
+        val input = SessionTextInput(RuntimeEnvironment.getApplication()) { true }
+        try {
+            input.start()
+            ShadowLocalSocket.frameAck.set(2)
+            assertTrue(ShadowWaylandCompositor.submit(86))
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(86 to WaylandCompositor.TEXT_PARTIAL,
+                ShadowWaylandCompositor.completions.poll(5, TimeUnit.SECONDS))
+        } finally {
+            input.stop()
+        }
+    }
+
+    @Test
+    fun recipientChangeBeforeSendCompletesWithoutWriting() {
+        val input = SessionTextInput(RuntimeEnvironment.getApplication()) { true }
+        try {
+            input.start()
+            ShadowWaylandCompositor.recipientGeneration = 1
+            assertTrue(ShadowWaylandCompositor.submit(85, 1))
+            ShadowWaylandCompositor.recipientGeneration = 2
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(85 to WaylandCompositor.TEXT_NOT_DELIVERED,
+                ShadowWaylandCompositor.completions.poll(5, TimeUnit.SECONDS))
+            assertEquals(0, ShadowLocalSocket.frameCount.get())
+        } finally {
+            input.stop()
+        }
+    }
+
+    @Test
     fun successfulProbeDoesNotConvertMissingCommitAckToDelivered() {
         val input = SessionTextInput(RuntimeEnvironment.getApplication()) { true }
         try {
@@ -275,13 +309,34 @@ class SessionTextInputTest {
         companion object {
             val completions = LinkedBlockingQueue<Pair<Int, Int>>()
             @Volatile private var listener: WaylandCompositor.TextInputFallbackListener? = null
+            @Volatile var recipientGeneration = 0
 
             fun reset() {
                 completions.clear()
                 listener = null
+                recipientGeneration = 0
             }
 
-            fun submit(token: Int): Boolean = listener!!.onTextInputFallback("abc", token)
+            fun submit(token: Int, hardware: Boolean = false): Boolean =
+                listener!!.onTextInputFallback("abc", token, recipientGeneration, hardware)
+
+            fun submit(token: Int, generation: Int, hardware: Boolean = false): Boolean =
+                listener!!.onTextInputFallback("abc", token, generation, hardware)
+
+            @Implementation
+            @JvmStatic
+            fun textInputGeneration(): Int = recipientGeneration
+
+            @Implementation
+            @JvmStatic
+            fun textInputTargetEpoch(): Int = 0
+
+            @Implementation
+            @JvmStatic
+            fun textInputCommit(text: String, generation: Int, targetEpoch: Int, batch: Int,
+                                hardware: Boolean) {
+                recipientGeneration = generation
+            }
 
             @Implementation
             @JvmStatic

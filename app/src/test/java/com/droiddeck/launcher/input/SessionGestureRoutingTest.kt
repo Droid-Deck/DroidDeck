@@ -264,6 +264,7 @@ class SessionGestureRoutingTest {
     class CompositorShadow {
         companion object {
             @JvmStatic @Implementation fun __staticInitializer__() {}
+            @JvmStatic @Implementation fun textInputTargetEpoch(): Int = 0
             @JvmStatic @Implementation fun nativeSendTouch(action: Int, id: Int, x: Int, y: Int) {}
             @JvmStatic @Implementation fun nativeSendSceneInput(type: Int, code: Int, value: Int) {}
         }

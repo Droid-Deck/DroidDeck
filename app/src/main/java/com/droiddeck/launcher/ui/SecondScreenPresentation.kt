@@ -10,7 +10,6 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -27,6 +26,7 @@ import com.droiddeck.launcher.input.ControllerPrefs
 import com.droiddeck.launcher.input.DeckPanel
 import com.droiddeck.launcher.input.DualScreen
 import com.droiddeck.launcher.input.KeyboardHost
+import com.droiddeck.launcher.input.imeVisibleIn
 import com.droiddeck.launcher.input.PadBridge
 import com.droiddeck.launcher.input.SecondScreenMode
 import com.droiddeck.launcher.SessionActivity
@@ -113,12 +113,14 @@ class SecondScreenPresentation(
         frame.addView(sleepView, FrameLayout.LayoutParams(-1, -1))
         light(BottomScreenLight.ON)
         setContentView(frame)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            root.setOnApplyWindowInsetsListener { view, insets ->
-                if (insets.isVisible(WindowInsets.Type.ime())) imeSeen = true
+        root.setOnApplyWindowInsetsListener { view, insets ->
+            val imeVisible = imeVisibleIn(insets)
+            keyboardHost?.onImeVisibility(imeVisible)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                if (imeVisible) imeSeen = true
                 else if (imeSeen && chatView == null) keyboardClosed()
-                view.onApplyWindowInsets(insets)
             }
+            view.onApplyWindowInsets(insets)
         }
         applyImmersiveMode()
         renderMode()
@@ -143,6 +145,19 @@ class SecondScreenPresentation(
 
     val fieldKeyboardOpen: Boolean get() = fieldKeyboard
 
+    fun visibleKeyboardHost(): KeyboardHost? = keyboardHost?.takeIf { it.visible }
+
+    fun cancelHardwareTyping() {
+        keyboardHost?.cancelHardwareTyping()
+    }
+
+    /** A hidden keyboard must not keep delivering repeats to a held TEXT press. */
+    private fun invalidateHardwareHost() {
+        val host = keyboardHost ?: return
+        host.cancelHardwareTyping()
+        sessionActivity.forgetHardwareHost(host)
+    }
+
     fun closeFieldKeyboard() {
         if (!fieldKeyboard) return
         keyboardPending = false
@@ -153,6 +168,7 @@ class SecondScreenPresentation(
         fieldKeyboard = false
         imeSeen = false
         keyboardHost?.takeIf { it.shown }?.hide()
+        invalidateHardwareHost()
         keyboardShown.value = false
         onKeyboardClosed()
     }
@@ -173,6 +189,7 @@ class SecondScreenPresentation(
         if (!showsKeyboard || chatView != null) return
         wake()
         keyboardHost?.takeIf { it.shown }?.hide()
+        invalidateHardwareHost()
         keyboardShown.value = false
         keyboardPending = false
         fieldKeyboard = false
@@ -213,6 +230,7 @@ class SecondScreenPresentation(
         if (on) {
             wake()
             keyboardHost?.takeIf { it.shown }?.hide()
+            invalidateHardwareHost()
             keyboardShown.value = false
             ownComposeViews()
             val view = menuView ?: androidx.compose.ui.platform.ComposeView(context).apply {
@@ -256,7 +274,10 @@ class SecondScreenPresentation(
         closePanel()
         closeTerminal()
         dropChat()
-        keyboardHost?.hide()
+        val host = keyboardHost
+        host?.hide()
+        host?.cancelHardwareTyping()
+        if (host != null) sessionActivity.forgetHardwareHost(host)
         keyboardHost = null
         controlsView = null
         dismiss()
@@ -359,6 +380,8 @@ class SecondScreenPresentation(
             applyImmersiveMode()
             sessionActivity.refreshClipboard()
             if (keyboardPending) showPendingKeyboard()
+        } else {
+            invalidateHardwareHost()
         }
     }
 
@@ -366,7 +389,10 @@ class SecondScreenPresentation(
         if (created) wake()
         dropChat()
         fieldKeyboard = false
-        keyboardHost?.hide()
+        val host = keyboardHost
+        host?.hide()
+        host?.cancelHardwareTyping()
+        if (host != null) sessionActivity.forgetHardwareHost(host)
         keyboardHost = null
         keyboardShown.value = false
         keyboardPending = false
@@ -501,13 +527,18 @@ class SecondScreenPresentation(
                     (event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)) root.post { closeFieldKeyboard() }
                 handled
             },
-            sendText = { text ->
-                sessionActivity.sendImeText(text)
-                if (fieldKeyboard && text == "\r") root.post { closeFieldKeyboard() }
+            sendText = { text, recipient, hardware, batch ->
+                sessionActivity.sendImeText(text, recipient, hardware, batch)
             },
+            sendTextAtEpoch = { text, recipient, hardware, batch, epoch ->
+                sessionActivity.sendImeText(text, recipient, hardware, batch, epoch)
+            },
+            targetEpoch = { WaylandCompositor.textInputTargetEpoch() },
+            recipientGeneration = { WaylandCompositor.textInputGeneration() },
         )
         host.onImeChanged = { visible -> if (!visible && keyboardShown.value) keyboardClosed() }
         keyboardHost = host
+        root.rootWindowInsets?.let { host.onImeVisibility(imeVisibleIn(it)) }
         root.addView(host, ViewGroup.LayoutParams(1, 1))
     }
 

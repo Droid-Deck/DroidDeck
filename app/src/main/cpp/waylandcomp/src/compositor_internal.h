@@ -49,6 +49,7 @@ struct client_info {
     char name[64];
     unsigned asked_feedback : 1, shm_gl_said : 1;
     unsigned declares_opaque : 1;
+    unsigned trusted_shell : 1;
     unsigned dmabuf_buffers, shm_frames;
     struct client_info *next;
 };
