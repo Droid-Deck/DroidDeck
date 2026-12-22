@@ -17,10 +17,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-class BottomPageActions(
+internal class BottomPageActions(
+    val companionPickerGame: CompanionPickerGame = CompanionPickerGame(),
     val takeScreenshot: ((onDone: (Boolean) -> Unit) -> Unit)? = null,
     val fps: () -> Float? = { null },
     val runningGame: () -> String? = { null },
+    val companionGame: () -> Long? = { null },
     val gameKey: () -> String? = runningGame,
     val copyRegion: ((android.graphics.RectF?, Int, Int, (android.graphics.Bitmap?) -> Unit) -> Unit)? = null,
     val sourceAspect: () -> Float = { 16f / 9f },
