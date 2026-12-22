@@ -25,6 +25,7 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.game.mkdir(parents=True)
         self.tools.mkdir(parents=True)
         self.record = self.root / "record.json"
+        self.scanner = BIN / "droiddeck-anticheat-scan"
         self.fex = self.root / "droiddeck-fex"
         self.fex.write_text("#!/bin/bash\nif [ \"$1\" = update ]; then echo \"$1\" >> \"$DD_RECORD.update\"; "
                             "[ -n \"${DD_UPDATED_PATCHES:-}\" ] && printf '%s\\n' \"$DD_UPDATED_PATCHES\" > \"$DD_PATCHES\"; exit 0; fi\n"
@@ -58,6 +59,7 @@ class AntiCheatRoutingTest(unittest.TestCase):
 
     def launch(self, verb="waitforexitandrun", extra=None):
         script = SETUP.replace("/usr/local/bin/droiddeck-fex", str(self.fex)).replace(
+            "/usr/local/bin/droiddeck-anticheat-scan", str(self.scanner)).replace(
             "/usr/local/share/fex-emu/.droiddeck-patches", str(self.patches)).replace(
             "/root/.dd-proton-extra", str(self.requests)) + (
             "dd_game_cpus() { :; }\n"
@@ -83,6 +85,23 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.assertEqual(routed["argv"], ["proton", str(newest / "proton"), "waitforexitandrun", str(self.game / "game.exe")])
         self.assertEqual(routed["eac"], str(runtime))
         self.assertIn("running DroidDeck-Proton-11.0-10-x86_64 under FEX", result.stderr)
+
+    def test_a_failing_scanner_falls_back_to_find(self):
+        self.file("Game/Binaries/Win64/EasyAntiCheat/Settings.json")
+        newest = self.tool("DroidDeck-Proton-11.0-10-x86_64")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        self.assertNotIn("scan failed", self.launch()[0].stderr)
+        broken = self.root / "broken"
+        broken.write_text("#!/bin/sh\necho 'OSError: card is gone' >&2\nexit 3\n")
+        broken.chmod(0o755)
+        for scanner, status, reason in ((self.root / "missing", 127, "missing"), (broken, 3, "OSError: card is gone")):
+            with self.subTest(scanner=scanner.name):
+                self.record.unlink(missing_ok=True)
+                self.scanner = scanner
+                result, routed = self.launch()
+                self.assertEqual(routed["argv"][1], str(newest / "proton"))
+                self.assertIn("anti-cheat scan failed with status %d;" % status, result.stderr)
+                self.assertIn(reason, result.stderr)
 
     def test_battleye_sets_its_own_runtime(self):
         self.file("BattlEye/BEClient_x64.so")
