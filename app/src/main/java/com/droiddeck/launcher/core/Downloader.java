@@ -87,7 +87,7 @@ public final class Downloader {
 
         private static void closeAsync(InputStream active) {
             CANCEL_EXECUTOR.execute(() -> {
-                try { active.close(); } catch (IOException ignored) { }
+                try { active.close(); } catch (IOException | IllegalStateException ignored) { }
             });
         }
 
@@ -116,6 +116,7 @@ public final class Downloader {
 
     public static String downloadString(String url, java.util.function.BooleanSupplier cancelled) {
         List<String> sources = DownloadSource.INSTANCE.candidates(url);
+        LAST_FAILURE.remove();
         for (int i = 0; i < sources.size(); i++) {
             if (isCancelled(cancelled)) return null;
             if (i > 0) Log.i(TAG, "retrying " + url + " via " + sources.get(i));
@@ -123,6 +124,7 @@ public final class Downloader {
             // A cancelled fetch says nothing about the source, so it must not count as a failure.
             if (isCancelled(cancelled)) return null;
             if (fetch.body != null) {
+                LAST_FAILURE.remove();
                 DownloadSource.INSTANCE.succeeded(sources.get(i));
                 return fetch.body;
             }
