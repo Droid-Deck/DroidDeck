@@ -115,6 +115,23 @@ class EnhancedSessionLogShareTest {
         SessionLogShare.clear(app)
     }
 
+    @Test fun steamVrLaunchLogsAreSharedUnderTheirNames() {
+        val session = tmp.newFolder("2026-11-29-05-steam")
+        session.resolve("session.log").writeText("startup ok\n")
+        val steam = session.resolve("steam").apply { mkdirs() }
+        steam.resolve("droiddeck-steamvr-launch.log").writeText("downloading SteamVR (571 MB)\n")
+        steam.resolve("droiddeck-vrstartup.log").writeText("vrstartup ok\n")
+        steam.resolve("unknown-tool.log").writeText("other\n")
+
+        val zips = EnhancedSessionLogShare.create(app, session)
+
+        val names = zips.flatMap { zip -> ZipFile(zip).use { archive -> archive.entries().toList().map { it.name } } }
+        assertTrue(names.contains("${session.name}/steam/droiddeck-steamvr-launch.log"))
+        assertTrue(names.contains("${session.name}/steam/droiddeck-vrstartup.log"))
+        assertTrue(names.none { it.endsWith("/unknown-tool.log") })
+        SessionLogShare.clear(app)
+    }
+
     @Test fun oversizedFilesKeepBoundedBeginningAndTailAndDeclareTruncation() {
         val session = tmp.newFolder("2026-11-04-02-game")
         session.resolve("steam-7.log").writeText("begin\n" + "middle\n".repeat(100) + "tail\n")
