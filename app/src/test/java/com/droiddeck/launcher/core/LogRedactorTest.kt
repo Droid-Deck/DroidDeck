@@ -508,6 +508,56 @@ class LogRedactorTest {
         }
     }
 
+    @Test fun anUnclosedQuoteIsMaskedToTheEndOfTheLine() {
+        for ((line, masked) in listOf(
+            "account_name=\"some player" to "account_name=\"<redacted:account>",
+            "accountname='some player" to "accountname='<redacted:account>",
+            "\"AccountName\"\t\t\"some player" to "\"AccountName\"\t\t\"<redacted:account>",
+            "login=\"some <player" to "login=\"<redacted:account>",
+            "serial=\"AB 12 CD" to "serial=\"<redacted:serial>",
+            "android_id: 'ab 12" to "android_id: '<redacted:serial>",
+        )) {
+            assertEquals(masked, LogRedactor.redact(line))
+            assertEquals(masked, LogRedactor.redact(masked))
+        }
+    }
+
+    @Test fun escapedJsonKeysAndValuesAreMasked() {
+        for ((line, masked) in listOf(
+            """body "{\"token\":\"ab\\\"c d\",\"n\":\"kept\"}"""" to """body "{\"token\":\"<redacted:token>\",\"n\":\"kept\"}"""",
+            """{\"account_name\":\"some player\",\"n\":\"kept\"}""" to """{\"account_name\":\"<redacted:account>\",\"n\":\"kept\"}""",
+            """{\\\"login\\\": \\\"some player\\\",\\\"n\\\":1}""" to """{\\\"login\\\": \\\"<redacted:account>\\\",\\\"n\\\":1}""",
+            """{\"serial\":\"AB 12\",\"n\":1}""" to """{\"serial\":\"<redacted:serial>\",\"n\":1}""",
+            """{\"accountid\":123456,\"n\":1}""" to """{\"accountid\":<redacted:account>,\"n\":1}""",
+            """{\"account_name\":\"some player""" to """{\"account_name\":\"<redacted:account>""",
+        )) {
+            assertEquals(masked, LogRedactor.redact(line))
+            assertEquals(masked, LogRedactor.redact(masked))
+        }
+        for (line in listOf("""{\"token\":\"\",\"n\":\"kept\"}""", """{\"account_name\":\"\",\"n\":\"kept\"}""")) {
+            assertEquals(line, LogRedactor.redact(line))
+        }
+    }
+
+    @Test fun closedValuesKeepTheRestOfTheLine() {
+        for ((line, masked) in listOf(
+            "account_name=\"a b\" state=\"on\"" to "account_name=\"<redacted:account>\" state=\"on\"",
+            "login='a b' it's" to "login='<redacted:account>' it's",
+            "serial=\"A 1\" port=\"2" to "serial=\"<redacted:serial>\" port=\"2",
+            "username=bob path=C:\\x" to "username=<redacted:account> path=C:\\x",
+        )) assertEquals(masked, LogRedactor.redact(line))
+    }
+
+    @Test fun repeatedUnclosedAndEscapedKeysStayFast() {
+        for (part in listOf("account_name='", "login=\"<", "serial=\"", "account_name\\\":\\\"<", "token\\\":\\\\\"", "\\", "login\\\\\\\"")) {
+            val line = part.repeat(LogRedactor.MAX_LINE_LENGTH / part.length)
+            val started = System.nanoTime()
+            LogRedactor.redact(line)
+            val millis = (System.nanoTime() - started) / 1_000_000
+            assertTrue("$part took $millis ms", millis < 2_000)
+        }
+    }
+
     @Test fun learnedAccountsComeFromBothClients() {
         val root = java.nio.file.Files.createTempDirectory("redactor").toFile()
         try {
