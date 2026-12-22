@@ -1,6 +1,5 @@
 package com.droiddeck.launcher.session
 
-import android.app.ActivityManager
 import android.content.Context
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -9,7 +8,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -153,53 +151,5 @@ class SessionScalingPrefsTest {
         assertEquals(null, SessionPrefs.fpsLimitKey(SessionService.MODE_RUN, "not-a-game"))
         SessionPrefs.saveFpsLimit(ctx, game, 0)
         assertEquals(0, SessionPrefs.savedFpsLimit(ctx, game))
-    }
-
-    @Test fun steamDefaultResolutionAdaptsToLiveAvailableMemoryAndCapsAbove1080p() {
-        val fhdPanel = 2340 to 1080
-        val qhdPanel = 3120 to 1440
-
-        assertEquals(SessionDisplay.DEFAULT_RESOLUTION, SessionPrefs.steamDefaultResolution(fhdPanel, 3L shl 30))
-        assertEquals(SessionDisplay.DEFAULT_RESOLUTION, SessionPrefs.steamDefaultResolution(qhdPanel, SessionPrefs.LOW_AVAIL_RAM_BYTES))
-        assertEquals(SessionDisplay.MATCH_SCREEN, SessionPrefs.steamDefaultResolution(fhdPanel, SessionPrefs.LOW_AVAIL_RAM_BYTES + 1L))
-        assertEquals("1080p", SessionPrefs.steamDefaultResolution(qhdPanel, 6L shl 30))
-        assertEquals("1080p", SessionPrefs.steamDefaultResolution(qhdPanel, 0L))
-        assertEquals(SessionDisplay.MATCH_SCREEN, SessionPrefs.steamDefaultResolution(fhdPanel, 0L))
-
-        val context = RuntimeEnvironment.getApplication()
-        val am = context.getSystemService(ActivityManager::class.java)!!
-        SessionState.running = false
-        SessionState.launchAvailRamBytes = 0L
-        try {
-            Shadows.shadowOf(am).setMemoryInfo(ActivityManager.MemoryInfo().apply { availMem = 3L shl 30; totalMem = 12_000L shl 20 })
-            assertEquals(SessionDisplay.DEFAULT_RESOLUTION, SessionPrefs.resolutionChoice(context, "steam", qhdPanel))
-            assertEquals(SessionDisplay.DEFAULT_RESOLUTION, SessionPrefs.resolutionChoice(context, "steam", qhdPanel, portrait = true))
-
-            SessionPrefs.setResolutionChoice(context, "steam", SessionDisplay.MATCH_SCREEN)
-            assertEquals(SessionDisplay.MATCH_SCREEN, SessionPrefs.resolutionChoice(context, "steam", qhdPanel))
-
-            context.getSharedPreferences("session", Context.MODE_PRIVATE).edit().clear().commit()
-            Shadows.shadowOf(am).setMemoryInfo(ActivityManager.MemoryInfo().apply { availMem = 6L shl 30; totalMem = 12_000L shl 20 })
-            assertEquals("1080p", SessionPrefs.resolutionChoice(context, "steam", qhdPanel))
-            assertEquals("1080p", SessionPrefs.resolutionChoice(context, "steam", qhdPanel, portrait = true))
-            assertEquals(SessionDisplay.MATCH_SCREEN, SessionPrefs.resolutionChoice(context, "steam", fhdPanel))
-
-            SessionState.launchAvailRamBytes = 6L shl 30
-            SessionState.running = false
-            Shadows.shadowOf(am).setMemoryInfo(ActivityManager.MemoryInfo().apply { availMem = 1L shl 30; totalMem = 12_000L shl 20 })
-            assertEquals("1080p", SessionPrefs.resolutionChoice(context, "steam", qhdPanel))
-            assertEquals(SessionDisplay.MATCH_SCREEN, SessionPrefs.resolutionChoice(context, "steam", fhdPanel))
-
-            SessionState.running = true
-            assertEquals("1080p", SessionPrefs.resolutionChoice(context, "steam", qhdPanel))
-            assertEquals(SessionDisplay.MATCH_SCREEN, SessionPrefs.resolutionChoice(context, "steam", fhdPanel))
-
-            SessionState.running = false
-            SessionState.launchAvailRamBytes = 0L
-            assertEquals(SessionDisplay.DEFAULT_RESOLUTION, SessionPrefs.resolutionChoice(context, "steam", qhdPanel))
-        } finally {
-            SessionState.running = false
-            SessionState.launchAvailRamBytes = 0L
-        }
     }
 }

@@ -189,9 +189,6 @@ object SessionState {
     var followScales: Pair<Float?, Float?> = null to null
 
     @Volatile
-    var launchAvailRamBytes: Long = 0L
-
-    @Volatile
     var followScreen = false
     var followScale = 1f
 
