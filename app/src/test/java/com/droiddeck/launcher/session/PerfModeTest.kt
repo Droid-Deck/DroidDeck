@@ -341,9 +341,13 @@ class PerfModeTest {
         assertFalse(hold.onTargetChanged(120f, 60f))
         assertFalse(hold.onTargetChanged(165f, 60f))
         assertTrue(hold.isHeld)
+        assertEquals(null, hold.armRetry())
         assertTrue(hold.beginRetry())
         assertEquals(null, hold.noteHeld(60f, rates, targetHz = 165f))
+        assertEquals(null, hold.armRetry())
         assertFalse(hold.onTargetChanged(120f, 60f))
+        assertEquals(60_000L, hold.armRetry())
+        assertEquals(null, hold.armRetry())
         assertFalse(hold.onTargetChanged(165f, 60f))
         assertTrue(hold.isHeld)
 
@@ -352,5 +356,9 @@ class PerfModeTest {
         assertTrue(hold.onTargetChanged(120f, 60f))
         assertTrue(hold.isHeld)
         assertEquals(60f, hold.heldHz, 0f)
+        assertEquals(60_000L, hold.armRetry())
+        assertTrue(hold.beginRetry())
+        assertEquals(null, hold.noteHeld(60f, rates, targetHz = 120f))
+        assertEquals(null, hold.armRetry())
     }
 }

@@ -126,6 +126,7 @@ object PerfMode {
         private var heldAvailableRates: IntArray? = null
         private var heldTargetHz: Float = 0f
         private var seenTargetHz: Float = 0f
+        private var retryArmed = false
 
         fun noteHeld(activeHz: Float, availableRates: IntArray = IntArray(0), targetHz: Float = 0f): Long? {
             if (activeHz <= 1f) return null
@@ -141,16 +142,26 @@ object PerfMode {
             }
             val count = (refusals[Math.round(targetHz)] ?: 0) + 1
             refusals[Math.round(targetHz)] = count
-            return if (count <= maxRetries) retryDelayMs else null
+            retryArmed = count <= maxRetries
+            return if (retryArmed) retryDelayMs else null
+        }
+
+        /** The delay for a retry the held target is still owed and that is not scheduled, or null. */
+        fun armRetry(): Long? {
+            if (!isHeld || retryArmed || (refusals[Math.round(heldTargetHz)] ?: 0) !in 1..maxRetries) return null
+            retryArmed = true
+            return retryDelayMs
         }
 
         fun noteAccepted(targetHz: Float = 0f) {
             heldHz = 0f
             heldTargetHz = 0f
+            retryArmed = false
             refusals.remove(Math.round(targetHz))
         }
 
         fun beginRetry(): Boolean {
+            retryArmed = false
             if (!isHeld) return false
             heldHz = 0f
             return true
@@ -189,13 +200,17 @@ object PerfMode {
             if (Math.abs(previous - targetHz) <= 0.5f) return false
             if (Math.round(targetHz) in refusals) {
                 val restore = !isHeld && panelHeld(targetHz, runningHz)
-                if (restore) heldHz = runningHz
+                if (restore) {
+                    heldHz = runningHz
+                    retryArmed = false
+                }
                 if (isHeld) heldTargetHz = targetHz
                 return restore
             }
             if (!isHeld) return false
             heldHz = 0f
             heldTargetHz = 0f
+            retryArmed = false
             return true
         }
 
@@ -206,6 +221,7 @@ object PerfMode {
             heldAvailableRates = null
             heldTargetHz = 0f
             seenTargetHz = 0f
+            retryArmed = false
             return hadState
         }
     }

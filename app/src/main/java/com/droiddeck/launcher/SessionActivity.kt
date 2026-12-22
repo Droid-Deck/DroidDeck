@@ -3910,6 +3910,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (ratesChanged || targetChanged || reachedTarget) {
                 uiHandler.removeCallbacks(panelHeldRetry)
             }
+            panelHold.armRetry()?.let { delay -> uiHandler.postDelayed(panelHeldRetry, delay) }
         } else if (panelHeld && panelHold.updateRunning(PerfMode.activeRefreshHz(this))) {
             uiHandler.removeCallbacks(panelHeldRetry)
         }
