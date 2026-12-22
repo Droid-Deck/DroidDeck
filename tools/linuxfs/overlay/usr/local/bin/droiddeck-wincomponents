@@ -141,14 +141,15 @@ def expand(store, ids, saved=None):
     return out
 
 
-def same(src, dst):
+def same(src, dst, contents=False):
     try:
         if dst.is_symlink():
             return False
         a, b = src.stat(), dst.stat()
     except OSError:
         return False
-    return a.st_size == b.st_size and int(a.st_mtime) == int(b.st_mtime)
+    return a.st_size == b.st_size and int(a.st_mtime) == int(b.st_mtime) and \
+        (not contents or filecmp.cmp(src, dst, shallow=False))
 
 
 def builtin(path):
@@ -172,35 +173,43 @@ def keep_own(target, backup):
     os.replace(temp, backup)
 
 
-def one_spelling(compat, store, files):
+def one_spelling(compat, store, files, order):
     names = {}
-    for rel in files:
+    for rel in sorted(files, key=lambda rel: order.index(files[rel]) if files[rel] in order else len(order)):
         names.setdefault(rel.lower(), []).append(rel)
     if len(names) == len(files):
         return dict(files)
-    shipped = {}
+    shipped, missing = {}, set()
     for cid in set(files.values()):
-        for rel, src in (component(store, cid) or ([], []))[1]:
+        found = component(store, cid)
+        if found is None:
+            missing.add(cid)
+            continue
+        for rel, src in found[1]:
             shipped.setdefault(rel.lower(), []).append(src)
     out = {}
     for name, rels in names.items():
         saved = [compat / BACKUP / rel for rel in rels if (compat / BACKUP / rel).is_file()]
         if len(rels) > 1 and saved:
-            copies = shipped.get(name, [])
-            own = next((b for b in saved if not any(filecmp.cmp(b, src, shallow=False) for src in copies)), saved[0])
-            os.replace(own, compat / BACKUP / rels[0])
-            for backup in saved:
-                if backup not in (own, compat / BACKUP / rels[0]):
+            copies = [b for b in saved if any(filecmp.cmp(b, src, shallow=False) for src in shipped.get(name, []))]
+            known = not any(files[rel] in missing for rel in rels)
+            own = next((b for b in saved if known and b not in copies), saved[0])
+            kept = compat / BACKUP / rels[0]
+            if own != kept:
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(own, kept)
+            for backup in copies:
+                if backup not in (own, kept):
                     backup.unlink()
         out[rels[0]] = files[rels[-1]]
     return out
 
 
-def place(src, target):
+def place(src, target, contents=False):
     target = spelled(target.parent) / target.name
     target.parent.mkdir(parents=True, exist_ok=True)
     found = existing(target)
-    if found is not None and same(src, found):
+    if found is not None and same(src, found, contents):
         return False
     final = found or target
     temp = final.with_name(".%s.droiddeck" % final.name)
@@ -595,7 +604,10 @@ def apply(compat_path, app_id, selection=SELECTION, store=STORE, pending=PENDING
     saved_requires = state.get("requires") if isinstance(state.get("requires"), dict) else {}
     recorded = [c for c in state.get("components", []) if isinstance(c, str) and valid_id(c)]
     owners = set(state["files"].values())
-    state["files"] = one_spelling(compat, store, state["files"])
+    state["files"] = one_spelling(compat, store, state["files"], recorded)
+    for rel in state.pop("restoring", []):
+        if not (compat / BACKUP / rel).is_file():
+            state["files"].pop(rel, None)
     spellings = {rel.lower(): rel for rel in state["files"]}
     registry_owners = {r.get("cid") for r in (state.get("registry") or {}).values() if isinstance(r, dict)}
     inferred = set()
@@ -649,8 +661,12 @@ def apply(compat_path, app_id, selection=SELECTION, store=STORE, pending=PENDING
     if added:
         save_state(compat, dict(state, files={**state["files"], **added}))
     for rel, src in chosen.items():
-        copied += place(src, pfx / rel)
+        copied += place(src, pfx / rel, state["files"].get(rel) != keep[rel])
     removed = restored = 0
+    restoring = [rel for rel, cid in state["files"].items()
+                 if rel not in keep and cid not in held and (compat / BACKUP / rel).is_file()]
+    if restoring:
+        save_state(compat, dict(state, files={**state["files"], **added}, restoring=restoring))
     for rel, cid in state["files"].items():
         if rel in keep:
             continue

@@ -391,6 +391,99 @@ class WinComponentsTest(unittest.TestCase):
                 self.apply()
                 self.assertEqual([(f.name, f.read_bytes()) for f in folder.iterdir()], [("Shared.dll", b"the player's")])
 
+    def earlier_record(self, own, own_name, copy_name, copy=b"older"):
+        net = "drive_c/windows/Net/"
+        folder = self.shared(own, net + own_name, net + copy_name)
+        (folder / "Shared.dll").write_bytes(b"newer one")
+        backup = self.compat / MODULE["BACKUP"] / net
+        backup.mkdir(parents=True)
+        (backup / own_name).write_bytes(own)
+        (backup / copy_name).write_bytes(copy)
+        MODULE["save_state"](self.compat, {"files": {net + own_name: "dotnet40", net + copy_name: "dotnet48"},
+                                           "components": ["dotnet40", "dotnet48"]})
+        return folder
+
+    def test_an_earlier_record_follows_component_order_when_both_backups_are_package_copies(self):
+        for names in (("Shared.dll", "shared.dll"), ("shared.dll", "Shared.dll")):
+            with self.subTest(names=names):
+                self.fresh()
+                folder = self.earlier_record(b"newer one", *names)
+                self.pick()
+                self.apply()
+                self.assertEqual((folder / "Shared.dll").read_bytes(), b"newer one")
+
+    def test_an_earlier_record_keeps_every_backup_it_cannot_identify(self):
+        for gone in (("dotnet40",), ("dotnet48",), ("dotnet40", "dotnet48")):
+            for names in (("Shared.dll", "shared.dll"), ("shared.dll", "Shared.dll")):
+                for own in (b"the player's", b"newer one"):
+                    with self.subTest(gone=gone, names=names, own=own):
+                        self.fresh()
+                        folder = self.earlier_record(own, *names)
+                        for cid in gone:
+                            shutil.rmtree(self.store / cid)
+                        self.pick("dotnet40", "dotnet48")
+                        self.apply()
+                        self.pick()
+                        self.apply()
+                        self.assertEqual((folder / "Shared.dll").read_bytes(), own)
+
+    def test_a_kept_backup_moves_into_a_folder_that_does_not_exist_yet(self):
+        first, second = "drive_c/windows/NET/Shared.dll", "drive_c/windows/net/Shared.dll"
+        self.component("dotnet40", [], {first: b"older"})
+        self.component("dotnet48", [], {second: b"newer one"})
+        folder = self.pfx / "NET"
+        folder.mkdir(parents=True)
+        (folder / "Shared.dll").write_bytes(b"newer one")
+        backup = self.compat / MODULE["BACKUP"] / second
+        backup.parent.mkdir(parents=True)
+        backup.write_bytes(b"older")
+        MODULE["save_state"](self.compat, {"files": {first: "dotnet40", second: "dotnet48"},
+                                           "components": ["dotnet40", "dotnet48"]})
+        self.pick("dotnet40", "dotnet48")
+        self.assertNotIn("Traceback", " ".join(self.apply()[1]))
+        self.assertEqual((folder / "Shared.dll").read_bytes(), b"newer one")
+
+    def test_a_file_of_the_same_size_and_time_is_still_replaced(self):
+        folder = self.shared(b"own bytes")
+        self.pick("dotnet40", "dotnet48")
+        self.apply()
+        self.assertEqual((folder / "Shared.dll").read_bytes(), b"newer one")
+        self.pick()
+        self.apply()
+        self.assertEqual((folder / "Shared.dll").read_bytes(), b"own bytes")
+
+    def test_a_restore_cut_short_at_any_write_loses_nothing(self):
+        replace = os.replace
+        for then in ((), ("dotnet40",)):
+            stop, finished = 0, False
+            while not finished:
+                with self.subTest(then=then, stop=stop):
+                    self.fresh()
+                    folder = self.shared(b"the player's")
+                    self.pick("dotnet40")
+                    self.apply()
+                    self.pick()
+                    calls = []
+
+                    def cut(source, target):
+                        if len(calls) == stop:
+                            raise KeyboardInterrupt
+                        calls.append(target)
+                        return replace(source, target)
+
+                    try:
+                        with mock.patch("os.replace", cut):
+                            self.apply()
+                        finished = True
+                    except KeyboardInterrupt:
+                        pass
+                    for picks in (then, ()):
+                        self.pick(*picks)
+                        self.apply()
+                    self.assertEqual((folder / "Shared.dll").read_bytes(), b"the player's")
+                stop += 1
+            self.assertGreater(stop, 2)
+
     def test_a_launch_cut_short_at_any_write_loses_nothing(self):
         copy, replace = shutil.copy2, os.replace
         for own in (b"the player's", b"newer one", None):
