@@ -623,14 +623,19 @@ object UpscaleComponent {
      * else the one the launch would pick from the display settings), or the game resolution DroidDeck sets on it.
      */
     fun gameOutputGuess(context: Context, config: GameEnvironment.Config?, scope: String): Pair<Int, Int> {
-        val noSteam = config?.let { GameEnvironment.gameNoSteam(it, scope) } == true
-        return gameOutputGuess(config, scope, if (SessionState.running) SessionState.output else launchOutput(context, noSteam))
+        return gameOutputGuess(config, scope, gameSessionOutput(context, config, scope))
     }
 
+    fun gameSessionOutput(context: Context, config: GameEnvironment.Config?, scope: String): SessionDisplay.Output =
+        if (SessionState.running) SessionState.output else launchOutput(context, outsideSteam(config, scope))
+
+    private fun outsideSteam(config: GameEnvironment.Config?, scope: String): Boolean =
+        scope == com.droiddeck.launcher.runtime.BattleNet.APP_ID.toString() ||
+            config?.let { GameEnvironment.gameNoSteam(it, scope) } == true
+
     internal fun gameOutputGuess(config: GameEnvironment.Config?, scope: String, output: SessionDisplay.Output): Pair<Int, Int> {
-        val noSteam = config?.let { GameEnvironment.gameNoSteam(it, scope) } == true
         val resolution = config?.let { runCatching { GameEnvironment.gameResolution(it, scope) }.getOrNull() }
-        return if (noSteam && resolution != null) com.droiddeck.launcher.core.GameResolution.resolve(resolution, output.unscaled)
+        return if (outsideSteam(config, scope) && resolution != null) com.droiddeck.launcher.core.GameResolution.resolve(resolution, output.unscaled)
             else output.size
     }
 

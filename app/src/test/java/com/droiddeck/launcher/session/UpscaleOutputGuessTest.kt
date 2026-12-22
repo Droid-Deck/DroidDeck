@@ -8,9 +8,16 @@ import org.junit.Test
 class UpscaleOutputGuessTest {
     private val followed = SessionDisplay.resolveOutput(2184 to 1968, "follow/2")
 
-    private fun config(noSteam: Boolean, choice: GameResolution.Choice?): GameEnvironment.Config {
-        val withNoSteam = GameEnvironment.withGameNoSteam(GameEnvironment.Config(), "570", noSteam)
-        return GameEnvironment.withGameResolution(withNoSteam, "570", choice)
+    private fun config(noSteam: Boolean, choice: GameResolution.Choice?, scope: String = "570"): GameEnvironment.Config {
+        val withNoSteam = GameEnvironment.withGameNoSteam(GameEnvironment.Config(), scope, noSteam)
+        return GameEnvironment.withGameResolution(withNoSteam, scope, choice)
+    }
+
+    @Test fun battleNetGuessesTheSizeItLaunchesAtWithoutTheNoSteamSwitch() {
+        val scope = com.droiddeck.launcher.runtime.BattleNet.APP_ID.toString()
+        val fixed = SessionDisplay.resolveOutput(1920 to 1080, "1280x720")
+        assertEquals(640 to 360, UpscaleComponent.gameOutputGuess(config(false, GameResolution.Scaled(2f), scope), scope, fixed))
+        assertEquals(1280 to 720, UpscaleComponent.gameOutputGuess(config(false, null, scope), scope, fixed))
     }
 
     @Test fun aScaledNoSteamGameGuessesTheSizeItLaunchesAt() {
