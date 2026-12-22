@@ -30,7 +30,9 @@ int main(int argc, char **argv) {
   char *own = getcwd(NULL, 0);
   printf("%s\n", own ? own : strerror(errno));
   errno = 0;
-  printf("%s %d\n", getcwd(buf, 5) ? buf : "none", errno == ERANGE);
+  own = getcwd(buf, 5);
+  int small = errno == ERANGE;
+  printf("%s %d\n", own ? own : "none", small);
   return 0;
 }
 """
@@ -58,8 +60,8 @@ class NativeHookGetcwdTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def ask(self, *wrap, before="true"):
-        env = {**os.environ, "DDNATV_ROOT": str(self.root), "DDNATV_HOOK": str(self.hook)}
+    def ask(self, *wrap, before="true", **more):
+        env = {**os.environ, "DDNATV_ROOT": str(self.root), "DDNATV_HOOK": str(self.hook), **more}
         fd = os.open(self.game, os.O_RDONLY | os.O_DIRECTORY)
         try:
             preload = f"LD_PRELOAD={self.hook}"
@@ -85,3 +87,17 @@ class NativeHookGetcwdTest(unittest.TestCase):
         raw, *rest = self.ask("unshare", "-Urm", before=f"mount -t tmpfs none {self.game}")
         self.assertEqual(raw, f"(unreachable){self.game}")
         self.assertNotEqual(rest[0], str(self.game))
+
+    @unittest.skipUnless(NAMESPACES, "no user namespaces")
+    def test_a_mounted_folder_gets_its_guest_name(self):
+        card = self.game.parents[2]
+        binds = f"{card}:/mnt/card"
+        self.assertEqual(self.ask("unshare", "-Urm", DDNATV_BINDS=binds)[1:3], ["/mnt/card/steamapps/common/Game"] * 2)
+
+    @unittest.skipUnless(NAMESPACES, "no user namespaces")
+    def test_a_guest_name_that_another_mount_covers_is_not_given(self):
+        card = self.game.parents[2]
+        other = card.parent / "other"
+        other.mkdir()
+        binds = f"{card}:/mnt/card|{other}:/mnt/card/steamapps"
+        self.assertEqual(self.ask("unshare", "-Urm", DDNATV_BINDS=binds)[1:3], [str(self.game)] * 2)
