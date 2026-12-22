@@ -765,6 +765,12 @@ internal object EnhancedSessionLogShare {
             scan.files.forEach {
                 add(it, steam, "${folder.name}/steam/${it.name}", "live-steam")
             }
+            // droiddeck-steamvr logs under the ARM Steam home even while the x86_64 client is active.
+            val vrLogs = File(SessionPrefs.steamRoot(context, "arm64"), "logs")
+            val vrInstall = File(vrLogs, "droiddeck-steamvr-install.log")
+            if (lstat(vrInstall.toPath()) { partial = true }?.isRegularFile == true) {
+                add(vrInstall, vrLogs, "${folder.name}/steam/${vrInstall.name}", "live-steam")
+            }
         }
         return CollectionResult(out.values.toList(), truncated, partial)
     }
@@ -1015,7 +1021,8 @@ internal object EnhancedSessionLogShare {
         "droiddeck", "droiddeck-esync", "session.log", "app.log", "wayland.log", "audio.log",
         "device.txt", "network.txt", "events.jsonl", "memory.csv", "capture.json", "crash.log",
         "frame-trace.log", "process-trace.log", "game-lifecycle.log", "launches.log", "tools.tsv", "wanted.tsv", "prefixes.json",
-        "battlenet.log", "spawned.log", "flatpak-install.log", "cef_log.txt", "cef_log.previous.txt", "droiddeck-bionic.log",
+        "battlenet.log", "spawned.log", "flatpak-install.log", "droiddeck-steamvr-install.log", "cef_log.txt", "cef_log.previous.txt",
+        "droiddeck-bionic.log",
         "console_log.txt", "webhelper_js.txt", "controller_support.txt", "systemperfmanager.txt",
         "rpcs3", "RPCS3.log", "upscaler.log", "unity", "Player.log", "Player-prev.log",
     )
