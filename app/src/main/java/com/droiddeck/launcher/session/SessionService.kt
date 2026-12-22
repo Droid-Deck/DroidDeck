@@ -30,6 +30,7 @@ import android.hardware.display.DisplayManager
 import android.view.Display
 import android.util.Log
 import android.widget.Toast
+import com.droiddeck.launcher.FrontEndActivity
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.SessionActivity
 import com.droiddeck.launcher.audio.DirectAudioRelayComponent
@@ -503,6 +504,8 @@ class SessionService : Service() {
                 ++sessionGen
             }
         }
+        // not before: a start that is declined leaves the launch saved
+        intent?.getStringExtra(SessionActivity.EXTRA_USER_APP_LAUNCH)?.let { FrontEndActivity.SavedUserAppLaunches.finish(this, it) }
         val trimGen = gen
         PageCacheTrim.start(
             localRoot = File(filesDir, "linuxfs"),
@@ -3443,6 +3446,7 @@ class SessionService : Service() {
             restore: Boolean = false,
             restoreSlot: String? = null,
             programInstance: String? = null,
+            userAppLaunch: String? = null,
         ) {
             SteamClientPrefetch.cancel()
             SessionState.activityDisplayId = displayId
@@ -3454,6 +3458,7 @@ class SessionService : Service() {
             if (program != null) intent.putExtra(EXTRA_PROGRAM, program)
             if (programArgs != null) intent.putExtra(EXTRA_PROGRAM_ARGS, programArgs)
             if (programInstance != null) intent.putExtra(EXTRA_PROGRAM_INSTANCE, programInstance)
+            if (userAppLaunch != null) intent.putExtra(SessionActivity.EXTRA_USER_APP_LAUNCH, userAppLaunch)
             if (steamUi != null) intent.putExtra(EXTRA_STEAM_UI, steamUi)
             if (steamUrl != null) intent.putExtra(EXTRA_STEAM_URL, steamUrl)
             if (frontendSteamGame) intent.putExtra(EXTRA_FRONTEND_STEAM_GAME, true)

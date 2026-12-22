@@ -471,6 +471,31 @@ class AppImageManagerTest {
         assertTrue(!dir.exists())
     }
 
+    @Test fun nothingIsDeletedOnceASessionStarts() = inRuntime { context ->
+        for (removed in listOf(false, true)) {
+            val dir = imported(context, "tool$removed")
+            File(dir, "app-0").mkdirs()
+            File(dir, "app-0/helper").writeText("x")
+            if (removed) assertTrue(File(dir, "app").renameTo(File(dir, ".removed")))
+            val listing = Thread { AppImageManager.list(context) }
+            try {
+                synchronized(SessionState.startLock) {
+                    listing.start()
+                    val until = System.currentTimeMillis() + 10_000
+                    while (listing.state != Thread.State.BLOCKED && listing.isAlive && System.currentTimeMillis() < until) Thread.sleep(5)
+                    SessionState.running = true
+                }
+                listing.join(10_000)
+                assertTrue(!Files.isSymbolicLink(File(dir, "app-0").toPath()))
+                assertEquals("x", File(dir, "app-0/helper").readText())
+            } finally {
+                SessionState.running = false
+            }
+            AppImageManager.list(context)
+            assertTrue(!File(dir, "app-0/helper").exists())
+        }
+    }
+
     @Test fun aReleaseTheAppPutThereItselfIsRecordedWholeOrNotAtAll() = inRuntime { context ->
         val dir = imported(context, "tool")
         val meta = linkedMapOf("github-tag" to "2", "github-published" to "later")

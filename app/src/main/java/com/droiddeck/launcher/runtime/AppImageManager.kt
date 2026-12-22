@@ -116,8 +116,8 @@ object AppImageManager {
                 return@synchronized
             }
             settle(dir)
-            if (!mayRun() && !File(dir, PENDING).exists()) {
-                if (!isUnpacked(dir) && !File(dir, IMAGE).exists() && dir.list().orEmpty().all { it.startsWith(".") || VERSION.matches(it) }) {
+            if (!File(dir, PENDING).exists()) {
+                if (!mayRun() && !isUnpacked(dir) && !File(dir, IMAGE).exists() && dir.list().orEmpty().all { it.startsWith(".") || VERSION.matches(it) }) {
                     // a first import that was stopped before its image was in place
                     delete(dir)
                     return@synchronized
@@ -131,23 +131,36 @@ object AppImageManager {
     private fun versions(dir: File) = dir.listFiles { f -> VERSION.matches(f.name) && f.isDirectory && !Files.isLink(f) }.orEmpty().toList()
 
     private fun dropUnusedVersions(context: Context, dir: File) {
+        if (mayRun()) return
         val current = linkOf(File(dir, "app"))
         // without a link there is nothing to tell which one is used
-        if (current != null && !SessionSnapshots.needsFiles(context)) versions(dir).filter { it.name != current }.forEach { version ->
-            FileLock.take(version)?.use { if (keepPrograms(dir, version)) FileUtils.delete(version) }
+        if (current != null) versions(dir).filter { it.name != current }.forEach { version ->
+            FileLock.take(version)?.use {
+                whileNoSession {
+                    val aside = File(dir, "$UNPACK_PREFIX${UUID.randomUUID()}")
+                    if (!SessionSnapshots.needsFiles(context) && keepPrograms(dir, version) && version.renameTo(aside)) linkDeleted(dir)
+                }
+            }
         }
-        // a Steam shortcut names the version its program is in, and gets the current one's from here on
-        if (current != null) File(dir, ".programs").list()?.filter { VERSION.matches(it) }?.map { File(dir, it).toPath() }?.forEach { gone ->
+        if (current != null) linkDeleted(dir)
+        dir.listFiles { f ->
+            f.name.startsWith(UNPACK_PREFIX) || f.name.startsWith(WORK_PREFIX) && f.path !in making || f.name.startsWith(".") && f.name.endsWith(".part")
+        }?.forEach(FileUtils::delete)
+    }
+
+    /** A Steam shortcut names the version its program is in, and gets the current one's once that is deleted. */
+    private fun linkDeleted(dir: File) {
+        File(dir, ".programs").list()?.filter { VERSION.matches(it) }?.map { File(dir, it).toPath() }?.forEach { gone ->
             if (java.nio.file.Files.notExists(gone, java.nio.file.LinkOption.NOFOLLOW_LINKS)) try {
                 java.nio.file.Files.createSymbolicLink(gone, java.nio.file.Paths.get("app"))
             } catch (e: java.io.IOException) {
                 Log.w(TAG, "$gone to the current version", e)
             }
         }
-        dir.listFiles { f ->
-            f.name.startsWith(UNPACK_PREFIX) || f.name.startsWith(WORK_PREFIX) && f.path !in making || f.name.startsWith(".") && f.name.endsWith(".part")
-        }?.forEach(FileUtils::delete)
     }
+
+    /** Runs [work], during which no session starts, which waits for it: null, without running it, when there is one. */
+    private fun <T> whileNoSession(work: () -> T): T? = synchronized(SessionState.startLock) { if (mayRun()) null else work() }
 
     /** Keeps the list of what [version] starts as itself, which a Steam shortcut to one of its files is judged by. */
     private fun keepPrograms(dir: File, version: File): Boolean {
@@ -158,8 +171,9 @@ object AppImageManager {
     private fun linkOf(file: File) = if (Files.isLink(file)) java.nio.file.Files.readSymbolicLink(file.toPath()).toString() else null
 
     /** Runs [work] while no program runs from [dir], whose .lock is held; false, without running it, when one does or may. */
-    private fun whileUnused(dir: File, work: () -> Unit): Boolean {
-        if (mayRun()) return false
+    private fun whileUnused(dir: File, work: () -> Unit): Boolean = whileNoSession { whileNoneRuns(dir, work) } == true
+
+    private fun whileNoneRuns(dir: File, work: () -> Unit): Boolean {
         val held = mutableListOf<java.io.Closeable>()
         try {
             for (version in versions(dir) + listOfNotNull(File(dir, "app").takeIf { it.isDirectory && !Files.isLink(it) })) {
@@ -175,14 +189,21 @@ object AppImageManager {
     private fun deleteUnused(context: Context, dir: File) {
         menuEntry(context, dir.name).delete()
         retire(context, dir)
-        // in this order: a save begins while its session runs
-        if (!mayRun() && !SessionSnapshots.needsFiles(context)) whileUnused(dir) { delete(dir) }
+        var aside: File? = null
+        whileUnused(dir) { if (!SessionSnapshots.needsFiles(context)) aside = setAside(dir) }
+        aside?.let(FileUtils::delete)
     }
 
     /** Takes the name away first: a deletion that is stopped does not leave half an app. */
     private fun delete(dir: File) {
+        setAside(dir)?.let(FileUtils::delete)
+    }
+
+    private fun setAside(dir: File): File? {
         val aside = File(dir.parentFile, "$REMOVED-${UUID.randomUUID()}")
-        if (dir.renameTo(aside)) FileUtils.delete(aside) else Log.e(TAG, "$dir could not be removed")
+        if (dir.renameTo(aside)) return aside
+        Log.e(TAG, "$dir could not be removed")
+        return null
     }
 
     /** Waits until the launcher, which unpacks an image the app put there, is done in [dir]. */
