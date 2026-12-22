@@ -2796,6 +2796,35 @@ def exec_proton(command, env):
     os.execvpe(command[0], command, env)
 
 
+def compatibility_launch(env, app_id, proton, config, fixes=None, overrides=None):
+    tool = Path(proton).parent.name
+    if not app_id.isdecimal() or not tool.startswith(("DroidDeck-Proton", "DroidDeck-Bionic")):
+        return
+    trial = config / ("stability-once-" + app_id)
+    try:
+        trial.unlink()
+    except OSError:
+        preset = ""
+    else:
+        for key in ("FEX_SMCCHECKS", "FEX_DISABLEL2CACHE", "FEX_DYNAMICL1CACHE", "FEX_HIDEHYPERVISORBIT",
+                    "FEX_DYNAMICL1CACHEINCREASECOUNTHEURISTIC", "FEX_DYNAMICL1CACHEDECREASECOUNTHEURISTIC"):
+            env.pop(key, None)
+        env.update(STABILITY_FEX)
+        preset = "STABILITY"
+    if env.get("DD_LAUNCH_DIR"):
+        try:
+            marker = Path(env["DD_LAUNCH_DIR"]) / "compat-current"
+            level = env.get("VKD3D_FEATURE_LEVEL")
+            if fixes and "VKD3D_FEATURE_LEVEL" in fixes and level in ("11_0", "11_1", "12_0", "12_1", "12_2"):
+                source = "override" if overrides and "VKD3D_FEATURE_LEVEL" in overrides else "built-in"
+                if env.get("DD_VKBRIDGE") == "1" and level == "12_0":
+                    source = "effective"
+                preset += "\nD3D12 · " + level + " (" + source + ")"
+            marker.write_text(app_id + "\n" + tool + "\n" + preset, encoding="utf-8")
+        except OSError:
+            pass
+
+
 def main():
     command = sys.argv[1:]
     if not command:
@@ -2937,6 +2966,9 @@ def main():
     note = bridge_feature_level(env)
     if note:
         print("droiddeck-game-env: " + note, file=sys.stderr)
+    if waiting:
+        overrides = config.get("games", {}).get(app_id, {}) if launch_config_valid else {}
+        compatibility_launch(env, app_id, command[0], Path.home() / ".config/droiddeck", fixes, overrides)
     env = force_ssbs(command, env)
     game_cores(env)
     cpu_topology(env, command)

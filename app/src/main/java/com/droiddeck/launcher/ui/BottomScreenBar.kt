@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Image
@@ -252,6 +253,7 @@ internal val SecondScreenMode.icon: ImageVector get() = when (this) {
     SecondScreenMode.COMPANION -> Icons.Outlined.Extension
     SecondScreenMode.STEAM_QAM -> Icons.Outlined.ViewSidebar
     SecondScreenMode.ART -> Icons.Outlined.Wallpaper
+    SecondScreenMode.COMPATIBILITY -> Icons.Outlined.Verified
     SecondScreenMode.DESKTOP -> Icons.Outlined.DesktopWindows
 }
 

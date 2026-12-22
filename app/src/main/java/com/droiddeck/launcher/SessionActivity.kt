@@ -121,6 +121,8 @@ import com.droiddeck.launcher.input.TouchpadGestures
 import com.droiddeck.launcher.input.TouchscreenGestures
 import com.droiddeck.launcher.input.ScrollTouchGestures
 import com.droiddeck.launcher.runtime.LinuxRuntime
+import com.droiddeck.launcher.session.CompatibilityLaunch
+import com.droiddeck.launcher.session.steamVisits
 import com.droiddeck.launcher.session.ContentCadence
 import com.droiddeck.launcher.session.LoadingState
 import com.droiddeck.launcher.hud.DroidDeckHudConfig
@@ -1590,6 +1592,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                             }
                             id to activeGame
                         }
+                        if (target.first != frameGenActiveGameId || steamVisits.awaitingTool(target.first)) {
+                            val steamGame = target.second?.takeIf { Library.fromSteamClient(it) }
+                            val launch = if (steamGame == null || !steamVisits.enabled) null else
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    CompatibilityLaunch.read(this@SessionActivity, steamGame.profileKey)
+                                }
+                            steamVisits.observe(target.first, steamGame?.name,
+                                tool = launch?.tool.orEmpty(), settings = launch?.settings.orEmpty())
+                        }
                         if (target.first != frameGenActiveGameId) {
                             val previousActiveGameId = frameGenActiveGameId
                             frameGenActiveGameId = target.first
@@ -2086,6 +2097,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         SessionDrawer(drawerOpen || (docked && drawerPinned), drawerPage, drawerControllerActive, onPageChange = { drawerPage = it }, docked = docked,
             backRequest = drawerBackRequests, onLayerChange = { drawerLayerOpen = it }, a = DrawerActions(
             steam = SessionState.mode == SessionService.MODE_STEAM,
+            runningGame = { gestureGame },
             desktop = SessionState.mode == SessionService.MODE_DESKTOP,
             systemPowerVr = com.droiddeck.launcher.gpu.SystemVulkanDriver.usesDefault(
                 SessionPrefs.linuxDriver(this@SessionActivity)),
