@@ -1830,7 +1830,10 @@ object SessionPrefs {
             line.split('\t').takeIf { it.size == 2 && it[0].isNotEmpty() && it[1].isNotEmpty() }?.let { it[0] to it[1] }
         }
 
-    fun setGameFolderBinds(context: Context, binds: List<Pair<String, String>>) {
+    fun updateGameFolderBinds(context: Context, change: (List<Pair<String, String>>) -> List<Pair<String, String>>) =
+        synchronized(addedGameLock) { setGameFolderBinds(context, change(gameFolderBinds(context))) }
+
+    fun setGameFolderBinds(context: Context, binds: List<Pair<String, String>>) = synchronized(addedGameLock) {
         prefs(context).edit().putString("gameFolderBinds", binds.distinctBy { it.first }.joinToString("\n") { "${it.first}\t${it.second}" }).apply()
     }
 

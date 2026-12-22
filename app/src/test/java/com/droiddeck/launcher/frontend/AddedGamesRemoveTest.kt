@@ -244,6 +244,50 @@ class AddedGamesRemoveTest {
         assertEquals(listOf("Alpha"), AddedGames.scan(app).map { it.name })
     }
 
+    @Test fun aGameRemovedAfterTheFolderWasChosenStaysRemoved() {
+        val storage = tmp.newFolder("LateStorage")
+        val early = File(storage, "Early").apply { mkdirs() }
+        val late = File(storage, "Late").apply { mkdirs() }
+        SessionPrefs.setAddedGameRemoved(app, early.path, true)
+        val chosen = SessionPrefs.removedAddedGames(app)
+        SessionPrefs.setAddedGameRemoved(app, late.path, true)
+
+        assertEquals(listOf(early.path), AddedGames.restoreFolder(app, storage, chosen))
+        assertEquals(listOf(late.path), SessionPrefs.removedAddedGames(app))
+    }
+
+    @Test fun aGameAddedBackAfterTheFolderWasChosenKeepsItsOwnEntry() {
+        val alpha = tmp.newFolder("PickedAlpha")
+        File(alpha, "Alpha.exe").writeText("game")
+        val other = File(alpha, "Other.exe").apply { writeText("game") }
+        SessionPrefs.setAddedGameRemoved(app, alpha.path, true)
+        val chosen = SessionPrefs.removedAddedGames(app)
+        SessionPrefs.setAddedGameRemoved(app, alpha.path, false)
+        AddedExes.put(app, AddedExes.Entry(alpha.path, other.path))
+
+        assertEquals(emptyList<String>(), AddedGames.restoreFolder(app, alpha, chosen))
+        AddedExes.putIfAbsent(app, AddedExes.Entry(alpha.path, File(alpha, "Alpha.exe").path, picked = false))
+        assertEquals(listOf(other.path to true), AddedExes.list(app).map { it.exe to it.picked })
+    }
+
+    @Test fun aFolderBoundWhileAnotherIsBeingSavedIsKept() {
+        val first = tmp.newFolder("FirstBound")
+        val second = tmp.newFolder("SecondBound")
+        val reading = java.util.concurrent.CountDownLatch(1)
+        val slow = Thread {
+            SessionPrefs.updateGameFolderBinds(app) { binds ->
+                reading.countDown()
+                Thread.sleep(300)
+                binds + (first.path to "/first")
+            }
+        }.apply { start() }
+        reading.await()
+        AddedGames.bindFolder(app, second)
+        slow.join()
+
+        assertEquals(true, SessionPrefs.gameFolderBinds(app).map { it.first }.containsAll(listOf(first.path, second.path)))
+    }
+
     @Test fun temporarilyUnresolvedPendingShortcutStaysPendingUntilStorageReturnsOrUserRemovesIt() {
         val storage = tmp.newFolder("PendingStorage")
         val online = File(storage, "Online").apply { mkdirs() }
