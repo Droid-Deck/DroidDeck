@@ -179,6 +179,7 @@ object Glasses {
     private data class NativeRestore(val dof: Int, val generation: Long, val key: String?)
     private var vrNativeDof: NativeRestore? = null
     private var trackingChoice = 0L
+    private var hostRequest = 0L
     private var screenChoice = 0L
     private data class PendingDisplay(val code: Int, val forVr: Boolean, val manual: Boolean,
         val ownerKey: String? = null, val inherited: Boolean = false,
@@ -680,7 +681,9 @@ object Glasses {
         }, 300)
     }
 
-    private fun controlViture(command: Int, value: Float, extra: Int = 0, automaticDof: Boolean = false): Boolean {
+    private enum class DofAction { USER, HOST, SUSPEND, RESTORE }
+
+    private fun controlViture(command: Int, value: Float, extra: Int = 0, dofAction: DofAction = DofAction.USER): Boolean {
         val sdk = link as? VitureDeviceLink ?: return false
         val old = _state.value.viture ?: return false
         if (!value.isFinite()) return false
@@ -688,7 +691,10 @@ object Glasses {
             vitureError(-10)
             return false
         }
-        val explicitTracking = (command == VitureSdk.CONTROL_NATIVE_DOF && !automaticDof) ||
+        if (dofAction == DofAction.USER && (command == VitureSdk.CONTROL_NATIVE_DOF || command == VitureSdk.CONTROL_NATIVE_MODE)) {
+            hostRequest++
+        }
+        val explicitTracking = (command == VitureSdk.CONTROL_NATIVE_DOF && dofAction == DofAction.USER) ||
             (command == VitureSdk.CONTROL_NATIVE_MODE && value == 0f)
         publish { it.copy(viture = old.copy(busy = true, error = null)) }
         val originReset = command == VitureSdk.CONTROL_CARINA_RESET || command == VitureSdk.CONTROL_CARINA_RECENTER
@@ -712,16 +718,27 @@ object Glasses {
                 return false
             }
         }
-        if (automaticDof && command == VitureSdk.CONTROL_NATIVE_DOF && value > 0f) {
+        if (dofAction == DofAction.SUSPEND || dofAction == DofAction.RESTORE) {
             val mode = sdk.deviceValue(VitureSdk.VALUE_NATIVE_MODE)
             val dof = if (mode == 1f) sdk.deviceValue(VitureSdk.VALUE_NATIVE_DOF) else null
-            if (mode == 0f || dof == 1f || dof == 2f) {
+            val active = dof == 1f || dof == 2f
+            val suspendNative = dofAction == DofAction.SUSPEND
+            if (mode == 0f || (suspendNative && dof == 0f) || (!suspendNative && active)) {
                 val verified = old.copy(nativeMode = mode.toInt(), nativeDof = dof?.toInt(),
                     nativeModePending = false, busy = false, error = null)
                 readVitureDevice(sdk, verified, allowHandoff = false)
                 return true
             }
-            if (dof != 0f) {
+            if (suspendNative && active) {
+                // Stopping the IMU may have changed the mode since the last notification.
+                val pending = NativeRestore(checkNotNull(dof).toInt(), linkGeneration, nativeRestoreKey())
+                if (!saveNativeRestore(pending)) {
+                    readAfterFailure()
+                    vitureError(-10)
+                    return false
+                }
+                vrNativeDof = pending
+            } else if (dof != 0f) {
                 readAfterFailure()
                 vitureError(-10)
                 return false
@@ -906,7 +923,7 @@ object Glasses {
     private fun restoreNativeTracking(pending: NativeRestore, retries: Int = 2) {
         if (vrNativeDof !== pending || linkGeneration != pending.generation || _state.value.vrActive) return
         val choice = trackingChoice
-        if (controlViture(VitureSdk.CONTROL_NATIVE_DOF, pending.dof.toFloat(), automaticDof = true)) {
+        if (controlViture(VitureSdk.CONTROL_NATIVE_DOF, pending.dof.toFloat(), dofAction = DofAction.RESTORE)) {
             clearNativeRestore()
             return
         }
@@ -933,14 +950,8 @@ object Glasses {
             }
         }
         if (allowHandoff && _state.value.vrActive && device.nativeTracking) {
-            val pending = NativeRestore(checkNotNull(device.nativeDof), linkGeneration, nativeRestoreKey())
-            // The glasses can stay in Off across a process restart.
-            if (saveNativeRestore(pending)) {
-                vrNativeDof = pending
-                controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f, automaticDof = true)
-                return
-            }
-            vitureError(-10)
+            controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f, dofAction = DofAction.SUSPEND)
+            return
         }
         if (device.nativeTracking) {
             if (nativeHostTracking == null) nativeHostTracking = _settings.value.headTracking
@@ -953,16 +964,16 @@ object Glasses {
     }
 
     private fun enableHostTracking(screen: Boolean = false, readsLeft: Int = 3) {
+        val request = ++hostRequest
         if (_state.value.viture?.nativeTrackingKnown == false) {
             val sdk = link as? VitureDeviceLink ?: return
-            val choice = ++trackingChoice
             val screenRequest = screenChoice
             readVitureDevice(sdk, _state.value.viture?.copy(error = null), allowHandoff = false)
-            if (link !== sdk || choice != trackingChoice) return
+            if (link !== sdk || request != hostRequest) return
             if (_state.value.viture?.nativeTrackingKnown != true) {
                 if (readsLeft == 1) vitureError(-10)
                 else handler.postDelayed({
-                    if (link === sdk && choice == trackingChoice && (!screen || screenChoice == screenRequest)) {
+                    if (link === sdk && request == hostRequest && (!screen || screenChoice == screenRequest)) {
                         enableHostTracking(screen, readsLeft - 1)
                     }
                 }, 300)
@@ -984,7 +995,7 @@ object Glasses {
             val suspended = nativeHostTracking
             nativeHostTracking = null
             if (!settingsEditor(next).commit() ||
-                !controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f, automaticDof = true)) {
+                !controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f, dofAction = DofAction.HOST)) {
                 nativeHostTracking = suspended
                 settingsEditor(previous.copy(headTracking = suspended ?: previous.headTracking)).apply()
                 vitureError(-10)
@@ -998,7 +1009,7 @@ object Glasses {
                 vitureError(-10)
                 return
             }
-            if (!controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f, automaticDof = true)) return
+            if (!controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f, dofAction = DofAction.HOST)) return
         }
         val saved = key?.let(::savedNativeRestore)
         if (key != null && saved != null && saved in 1..2) {
@@ -1081,6 +1092,7 @@ object Glasses {
 
     fun setHeadTracking(on: Boolean) = post {
         if (on) return@post enableHostTracking()
+        hostRequest++
         trackingChoice++
         if (nativeHostTracking != null) nativeHostTracking = false
         update { it.copy(headTracking = false) }

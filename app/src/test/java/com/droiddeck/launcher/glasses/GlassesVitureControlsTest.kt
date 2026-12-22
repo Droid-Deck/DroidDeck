@@ -39,7 +39,7 @@ class GlassesVitureControlsTest {
     @Before fun prepare() {
         val context = RuntimeEnvironment.getApplication()
         context.getSharedPreferences("glasses", Context.MODE_PRIVATE).edit().clear().commit()
-        for (name in listOf("app", "handler", "model", "link", "linkDevice", "failedSdkDevice", "retriedSdkDevice", "linkGeneration", "sink", "nativeHostTracking", "vrNativeDof", "trackingChoice", "screenChoice", "pendingDisplay", "vrDisplayRequest", "usb", "displays")) {
+        for (name in listOf("app", "handler", "model", "link", "linkDevice", "failedSdkDevice", "retriedSdkDevice", "linkGeneration", "sink", "nativeHostTracking", "vrNativeDof", "trackingChoice", "hostRequest", "screenChoice", "pendingDisplay", "vrDisplayRequest", "usb", "displays")) {
             fieldsBefore[name] = field(name).get(null)
         }
         field("app").set(null, context)
@@ -1000,6 +1000,50 @@ class GlassesVitureControlsTest {
     @Test fun reusedUsbPathDoesNotRestoreTrackingToAnotherPair() {
         reconnectAfterRejectedRestore("serial-a", "serial-b")
         assertTrue(device.controls.isEmpty())
+    }
+
+    @Test fun steamVrRestoresTheLiveModeEvenIfTheChangeNotificationIsStillQueued() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        device.nativeDof = 2f
+        state.value = state.value.copy(viture = state.value.viture!!.copy(nativeDof = 1))
+        Glasses.setVrActive(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0f, device.nativeDof)
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(2f, device.nativeDof)
+    }
+
+    @Test fun steamVrSavesTheModeRestoredWhenPollingStops() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        device.nativeDof = 2f
+        device.trackingEnabled = true
+        device.dofOnPause = 1f
+        state.value = state.value.copy(tracking = true, viture = state.value.viture!!.copy(nativeDof = 2))
+        Glasses.setVrActive(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0f, device.nativeDof)
+        device.dofOnPause = null
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1f, device.nativeDof)
+    }
+
+    @Test fun unreadableOrAlreadyOffModeIsNeverReplacedFromTheCache() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        state.value = state.value.copy(viture = state.value.viture!!.copy(nativeDof = 2))
+        device.failDofRead = true
+        Glasses.setVrActive(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNotNull(state.value.viture!!.error)
+        assertNull(field("vrNativeDof").get(null))
+        device.failDofRead = false
+        state.value = state.value.copy(viture = state.value.viture!!.copy(nativeDof = 2))
+        Glasses.setVrActive(true)
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertTrue(device.controls.isEmpty())
+        assertNull(field("vrNativeDof").get(null))
     }
 
     @Test fun steamVrLeavesNativeTrackingOnUntilThePairCanBeIdentified() {
@@ -2333,6 +2377,25 @@ class GlassesVitureControlsTest {
         assertEquals(listOf(true), device.trackingRequests)
         assertTrue(settings.value.headTracking)
         assertTrue(state.value.tracking)
+    }
+
+    @Test fun recoveryNotificationCompletesThePendingVirtualScreenRequest() {
+        prepareUnknownNativeMode()
+        state.value = state.value.copy(supportsScreen3dof = true)
+        val clock = shadowOf(Looper.getMainLooper())
+        Glasses.setHeadTracking(false)
+        Glasses.set3dof(true)
+        clock.idle()
+        assertFalse(settings.value.screen3dof)
+        device.nativeMode = 1f
+        val listener = Glasses::class.java.getDeclaredMethod("sdkListener", Long::class.javaPrimitiveType)
+            .apply { isAccessible = true }.invoke(Glasses, field("linkGeneration").getLong(null)) as VitureSdkLink.Listener
+        listener.onDeviceState(4, 0)
+        clock.idleFor(Duration.ofSeconds(1))
+        assertTrue(settings.value.screen3dof)
+        assertTrue(settings.value.headTracking)
+        assertTrue(state.value.tracking)
+        assertEquals(listOf(true), device.trackingRequests)
     }
 
     @Test fun explicitTrackingReadsAreBoundedAndCancelledByANewerChoice() {

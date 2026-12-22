@@ -48,7 +48,7 @@ tracking rate, or native display processing simply because the SDK was imported.
 | --- | --- |
 | Brightness, speaker volume, lens tint | SDK 2.4.1+ reports device-specific ranges. Beast/Phantom tint exposes all nine levels; binary film remains a toggle on other supporting models. |
 | Native display processing | Beast/Phantom: bypass/native selection, four documented bypass modes, eight documented native modes including ultrawide. Ultrawide is not interpreted as SBS. Firmware and Android output confirmation still apply. |
-| Built-in tracking | Beast and Phantom support fixed-screen 3DoF, smooth follow, recenter, and turning built-in tracking off. Host tracking pauses while native tracking is active. SteamVR uses host tracking and restores the prior native mode on exit unless the user explicitly selects host tracking. |
+| Built-in tracking | Beast and Phantom support fixed-screen 3DoF, smooth follow, recenter, and turning built-in tracking off. Host tracking pauses while native tracking is active. With a readable USB serial, SteamVR temporarily suspends built-in tracking and restores its prior mode on exit unless the user explicitly selects host tracking. |
 | Native screen controls | Beast/Phantom: five screen sizes, distance steps 1–10, and side mode. |
 | Power-on mode and physical 2D/3D button | Luma/Luma Pro capability: save the current mode in the glasses; enable/lock the physical switch until the next power cycle. |
 | Panel illumination and wear detection | Duty-cycle adjustment and live wear status when the device accepts the relevant getters. |
@@ -119,13 +119,18 @@ The SDK owns USB interface selection and I/O. `UsbDeviceConnection` remains open
 until stop/shutdown/destroy finish. A generation token rejects callbacks from an
 old connection. Device brightness, volume and dimming events update the app.
 Beast native and standard display codes have separate meanings; they are mapped
-explicitly. Host tracking suspends native DOF to prevent applying rotation twice
-and restores the previous native DOF on stop. Before switching tracking off,
-DroidDeck saves the previous mode for glasses with a readable USB serial number.
+explicitly. To avoid applying rotation twice, SteamVR temporarily suspends
+built-in tracking on glasses with a readable USB serial number. DroidDeck pauses
+the IMU, reads the active mode directly from the glasses and saves it before
+switching built-in tracking off. It restores the previous mode when SteamVR stops.
 After a reconnect or app restart it restores only for a matching product and
 serial when the glasses still report native tracking as Off. A failed restore
-gets up to two delayed retries. Without a serial the restore is limited to the
-current connection. If the glasses reconnect during
+gets up to two delayed retries.
+
+Without a readable serial or a confirmed mode, DroidDeck leaves built-in
+tracking unchanged. SteamVR can run without receiving head poses from these
+glasses. Reconnect with a readable serial to retry automatically, or explicitly
+select host tracking to make a lasting change. If the glasses reconnect during
 SteamVR, DroidDeck requests the same handoff when the device reports its
 tracking mode. If the glasses reject it, SteamVR stays active and the glasses
 keep tracking until a successful handoff. Choosing **Off** for host tracking
