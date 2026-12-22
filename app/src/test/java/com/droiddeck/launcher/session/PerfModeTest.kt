@@ -202,4 +202,163 @@ class PerfModeTest {
         assertEquals(120, PerfMode.pacedRate(0, 120, 120, 0))
         assertEquals(60, PerfMode.pacedRate(0, 60, 0, 45))
     }
+
+    @Test
+    fun aPersistentlyHeldPanelRetriesOnceThenStopsUntilReset() {
+        val hold = PerfMode.PanelHold(retryDelayMs = 60_000L, maxRetries = 1)
+        assertFalse(hold.isHeld)
+
+        assertEquals(60_000L, hold.noteHeld(60f))
+        assertTrue(hold.isHeld)
+        assertEquals(60f, hold.heldHz, 0f)
+
+        assertTrue(hold.beginRetry())
+        assertFalse(hold.isHeld)
+
+        assertEquals(null, hold.noteHeld(60f))
+        assertTrue(hold.isHeld)
+        assertEquals(60f, hold.heldHz, 0f)
+
+        assertTrue(hold.reset())
+        assertFalse(hold.isHeld)
+        assertEquals(60_000L, hold.noteHeld(60f))
+    }
+
+    @Test
+    fun aPanelThatAcceptsAfterARetryClearsItsRefusalHistory() {
+        val hold = PerfMode.PanelHold(retryDelayMs = 60_000L, maxRetries = 1)
+        assertEquals(60_000L, hold.noteHeld(60f))
+        assertTrue(hold.beginRetry())
+        hold.noteAccepted()
+
+        assertEquals(60_000L, hold.noteHeld(60f))
+        assertTrue(hold.beginRetry())
+        assertEquals(null, hold.noteHeld(90f))
+    }
+
+    @Test
+    fun updateRunningTracksUpwardRateChangesAndClearsHoldWhenRefusedTargetIsReached() {
+        val hold = PerfMode.PanelHold(retryDelayMs = 60_000L, maxRetries = 1)
+        hold.noteHeld(60f, intArrayOf(60, 90, 120), targetHz = 120f)
+        assertFalse(hold.updateRunning(30f))
+        assertEquals(60f, hold.heldHz, 0f)
+        assertFalse(hold.updateRunning(90f))
+        assertEquals(90f, hold.heldHz, 0f)
+        assertTrue(hold.isHeld)
+
+        assertTrue(hold.beginRetry())
+        assertEquals(null, hold.noteHeld(90f, intArrayOf(60, 90, 120), targetHz = 120f))
+        assertTrue(hold.updateRunning(120f))
+        assertFalse(hold.isHeld)
+        assertFalse(hold.hasHoldState)
+        assertEquals(60_000L, hold.noteHeld(60f, intArrayOf(60, 90, 120), targetHz = 120f))
+    }
+
+    @Test
+    fun availableRateChangesClearHoldWithoutResumingPollingForUnchangedPanel() {
+        val hold = PerfMode.PanelHold(retryDelayMs = 60_000L, maxRetries = 1)
+        val initial = intArrayOf(60, 120)
+        assertEquals(60_000L, hold.noteHeld(60f, initial))
+        assertTrue(hold.beginRetry())
+        assertEquals(null, hold.noteHeld(60f, initial))
+        assertTrue(hold.isHeld)
+
+        assertFalse(hold.onAvailableRatesChanged(intArrayOf(60, 120)))
+        assertFalse(hold.onAvailableRatesChanged(IntArray(0)))
+        assertTrue(hold.isHeld)
+
+        assertTrue(hold.onAvailableRatesChanged(intArrayOf(60, 90, 120)))
+        assertFalse(hold.isHeld)
+        assertEquals(60_000L, hold.noteHeld(60f, intArrayOf(60, 90, 120)))
+    }
+
+    @Test
+    fun emptySnapshotOnSecondRefusalPreservesPriorBaseline() {
+        val hold = PerfMode.PanelHold(retryDelayMs = 60_000L, maxRetries = 1)
+        assertEquals(60_000L, hold.noteHeld(60f, intArrayOf(60, 120)))
+        assertTrue(hold.beginRetry())
+        assertEquals(null, hold.noteHeld(60f, IntArray(0)))
+        assertTrue(hold.isHeld)
+
+        assertFalse(hold.onAvailableRatesChanged(intArrayOf(60, 120)))
+        assertTrue(hold.isHeld)
+        assertTrue(hold.onAvailableRatesChanged(intArrayOf(60, 90, 120)))
+        assertFalse(hold.isHeld)
+    }
+
+    @Test
+    fun missingBaselineIsEstablishedWhenRateQueriesRecover() {
+        val hold = PerfMode.PanelHold(retryDelayMs = 60_000L, maxRetries = 1)
+        assertEquals(60_000L, hold.noteHeld(60f, IntArray(0)))
+        assertTrue(hold.beginRetry())
+        assertEquals(null, hold.noteHeld(60f, IntArray(0)))
+        assertTrue(hold.isHeld)
+
+        assertFalse(hold.onAvailableRatesChanged(intArrayOf(60, 120)))
+        assertTrue(hold.isHeld)
+        assertFalse(hold.onAvailableRatesChanged(IntArray(0)))
+        assertTrue(hold.isHeld)
+        assertTrue(hold.onAvailableRatesChanged(intArrayOf(60, 90, 120)))
+        assertFalse(hold.isHeld)
+    }
+
+    @Test
+    fun rateChangeObservedInNoteHeldResetsConsecutiveHoldCount() {
+        val hold = PerfMode.PanelHold(retryDelayMs = 60_000L, maxRetries = 1)
+        assertEquals(60_000L, hold.noteHeld(60f, intArrayOf(60, 120), targetHz = 120f))
+        assertTrue(hold.beginRetry())
+        assertEquals(60_000L, hold.noteHeld(60f, intArrayOf(60, 90, 120), targetHz = 120f))
+        assertTrue(hold.beginRetry())
+        assertEquals(null, hold.noteHeld(60f, intArrayOf(60, 90, 120), targetHz = 120f))
+    }
+
+    @Test
+    fun selectedRefreshTargetChangeClearsHoldWhileSameTargetKeepsRefusalHistory() {
+        val hold = PerfMode.PanelHold(retryDelayMs = 60_000L, maxRetries = 1)
+        val rates = intArrayOf(60, 90, 120)
+        assertEquals(60_000L, hold.noteHeld(60f, rates, targetHz = 120f))
+        assertTrue(hold.beginRetry())
+        assertEquals(null, hold.noteHeld(60f, rates, targetHz = 120f))
+        assertTrue(hold.isHeld)
+
+        assertFalse(hold.onTargetChanged(120f))
+        assertFalse(hold.onTargetChanged(null))
+        assertTrue(hold.isHeld)
+
+        assertTrue(hold.onTargetChanged(90f))
+        assertFalse(hold.isHeld)
+        assertEquals(60_000L, hold.noteHeld(60f, rates, targetHz = 90f))
+    }
+
+    @Test
+    fun alternatingRefusedTargetsGetOneAttemptAndOneRetryEach() {
+        val hold = PerfMode.PanelHold(retryDelayMs = 60_000L, maxRetries = 1)
+        val rates = intArrayOf(60, 120, 165)
+        assertEquals(60_000L, hold.noteHeld(60f, rates, targetHz = 120f))
+        assertTrue(hold.onTargetChanged(165f, 60f))
+        assertEquals(60_000L, hold.noteHeld(60f, rates, targetHz = 165f))
+
+        assertFalse(hold.onTargetChanged(120f, 60f))
+        assertFalse(hold.onTargetChanged(165f, 60f))
+        assertTrue(hold.isHeld)
+        assertEquals(null, hold.armRetry())
+        assertTrue(hold.beginRetry())
+        assertEquals(null, hold.noteHeld(60f, rates, targetHz = 165f))
+        assertEquals(null, hold.armRetry())
+        assertFalse(hold.onTargetChanged(120f, 60f))
+        assertEquals(60_000L, hold.armRetry())
+        assertEquals(null, hold.armRetry())
+        assertFalse(hold.onTargetChanged(165f, 60f))
+        assertTrue(hold.isHeld)
+
+        assertTrue(hold.onTargetChanged(60f, 60f))
+        hold.noteAccepted(60f)
+        assertTrue(hold.onTargetChanged(120f, 60f))
+        assertTrue(hold.isHeld)
+        assertEquals(60f, hold.heldHz, 0f)
+        assertEquals(60_000L, hold.armRetry())
+        assertTrue(hold.beginRetry())
+        assertEquals(null, hold.noteHeld(60f, rates, targetHz = 120f))
+        assertEquals(null, hold.armRetry())
+    }
 }
