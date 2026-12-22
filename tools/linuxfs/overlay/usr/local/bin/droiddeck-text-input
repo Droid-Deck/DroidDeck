@@ -451,7 +451,7 @@ def paste(bridge, name, text, cancelled=None, deadline=None):
     if handle is None:
         return False
     try:
-        result = subprocess.run(['xclip', '-selection', 'clipboard', '-i'],
+        result = subprocess.run(['xclip', '-display', name, '-selection', 'clipboard', '-i'],
                                 input=text.encode('utf-8'), timeout=5, check=False)
     except (OSError, subprocess.SubprocessError):
         return False

@@ -541,7 +541,8 @@ class TextInputTest(unittest.TestCase):
         # so a shell script could not find cat (or anything else).
         script = self.bin / "xclip"
         script.write_text("#!%s\nimport sys\nopen(%r, 'wb').write(sys.stdin.buffer.read())\n"
-                          % (sys.executable, str(output)))
+                          "open(%r, 'w').write(' '.join(sys.argv[1:]))\n"
+                          % (sys.executable, str(output), str(output) + ".args"))
         script.chmod(0o755)
 
     def test_non_ascii_text_is_pasted_into_an_x11_client(self):
@@ -776,6 +777,26 @@ class TextInputTest(unittest.TestCase):
 
     def test_two_displays_route_to_the_gamescope_format32_property(self):
         self.assert_routing(lambda root, display: root.set_packed_cardinals(FOCUS_PROPERTY, display))
+
+    def test_two_displays_paste_publishes_on_the_focused_display(self):
+        main = self.start_display()
+        game = self.start_display()
+        main_consumer = self.consume(main)
+        game_consumer = self.consume(game)
+        root = XRoot(self.lib, main)
+        self.addCleanup(root.close)
+        root.set_string(FOCUS_PROPERTY, game.encode())
+        clipboard = self.dir / "clipboard.txt"
+        self.provide_xclip(clipboard)
+        socket_path = self.dir / "text-input.sock"
+        self.start_helper(socket_path, main, game_display=game)
+        self.assertEqual(ACK_OK, self.commit(socket_path, SAMPLE))
+        self.assertTrue(game_consumer.wait_for(2), "the focused display saw no Ctrl+V")
+        args = Path(str(clipboard) + ".args").read_text().split()
+        self.assertEqual(game, args[args.index("-display") + 1],
+                         "the selection must be published where Ctrl+V lands")
+        time.sleep(0.3)
+        self.assertEqual(0, main_consumer.press_count(), "Ctrl+V went to both displays")
 
     def test_ambiguous_routing_injects_nothing(self):
         main = self.start_display()
