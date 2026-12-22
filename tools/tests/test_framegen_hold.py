@@ -336,6 +336,76 @@ int main(void) {
 '''
 
 
+REFILL = r'''
+#include <assert.h>
+#include <stdint.h>
+static int g_history_stale, g_run_refilled;
+'''
+
+ABORTED = r'''
+static int g_run_pending;
+static void fge_timing_completed(void) {}
+static void fge_timing_aborted(void) {}
+'''
+
+ABORTED_CHECKS = r'''
+int main(void) {
+    /* The frame after a hold is dropped before it reaches the GPU: the next one still only refills. */
+    g_history_stale = 1;
+    assert(take_history_refill(1) == 0);
+    vkp_framegen_timing_aborted();
+    assert(take_history_refill(1) == 0);
+    vkp_framegen_timing_completed();
+    assert(take_history_refill(1) == 1);
+    /* An abort of a later frame brings nothing back. */
+    vkp_framegen_timing_aborted();
+    assert(take_history_refill(1) == 1);
+    return 0;
+}
+'''
+
+TIER2 = r'''
+#include <stdatomic.h>
+#include <stddef.h>
+#define VKP_FG_MAX_GENERATIONS 3
+#define VK_FORMAT_R8G8B8A8_UNORM 37
+typedef int VkFence;
+typedef struct { int unused; } fge_t2_buf;
+static _Atomic int g_kind, g_mult = 2;
+static int g_engine_ok = 1, g_t2_active, g_submitted_since_ready;
+static uint64_t g_source_frames, g_run_serial;
+static uint32_t g_planned, sent;
+static float g_presented_rate;
+static int accept = 1;
+static void log_arm_transition(int on, int kind, int mult) { (void)on; (void)kind; (void)mult; }
+static void log_generating(int w, int h, int fmt) { (void)w; (void)h; (void)fmt; }
+static uint64_t droiddeck_game_frames(void) { return 0; }
+static uint32_t fge_plan(uint32_t capacity, uint64_t sequence, float rate) {
+    (void)sequence; (void)rate;
+    return capacity;
+}
+static int fge_lsfg_npu_t2_submit(const fge_t2_buf *in, VkFence fence, uint32_t w, uint32_t h, uint32_t gens,
+                                  uint64_t serial) {
+    (void)in; (void)fence; (void)w; (void)h; (void)serial;
+    sent = gens;
+    return accept;
+}
+'''
+
+TIER2_CHECKS = r'''
+int main(void) {
+    const fge_t2_buf in = {0};
+    g_history_stale = 1;
+    accept = 0;
+    assert(!vkp_framegen_t2_submit(&in, 0, 1920, 1080) && sent == 0);
+    accept = 1;
+    assert(vkp_framegen_t2_submit(&in, 0, 1920, 1080) && sent == 0 && g_planned == 0);
+    assert(vkp_framegen_t2_submit(&in, 0, 1920, 1080) && sent == 1);
+    return 0;
+}
+'''
+
+
 @unittest.skipUnless(shutil.which(os.environ.get('CC', 'cc')), 'needs a host C compiler')
 class FramegenHoldTest(unittest.TestCase):
     def compile_and_run(self, code, *arguments):
@@ -371,6 +441,19 @@ class FramegenHoldTest(unittest.TestCase):
         names = ('vkp_framegen_armed', 'vkp_framegen_active', 'vkp_framegen_extra_images', 'engine_built',
                  'vkp_framegen_idle', 'vkp_framegen_pace')
         self.compile_and_run(BRIDGE + '\n'.join(function(source, name) for name in names) + BRIDGE_CHECKS)
+
+    def bridge(self, *names):
+        source = (SOURCE / 'framegen_bridge.c').read_text()
+        return '\n'.join(function(source, name) for name in names)
+
+    def test_an_aborted_frame_after_a_hold_leaves_the_history_to_be_refilled(self):
+        self.compile_and_run(REFILL + ABORTED + self.bridge('take_history_refill', 'restore_history_refill',
+                                                  'vkp_framegen_timing_completed', 'vkp_framegen_timing_aborted')
+                             + ABORTED_CHECKS)
+
+    def test_tier_2_refills_the_history_after_a_hold_before_it_generates(self):
+        self.compile_and_run(REFILL + TIER2 + self.bridge('take_history_refill', 'restore_history_refill',
+                                                          'vkp_framegen_t2_submit') + TIER2_CHECKS)
 
 
 if __name__ == '__main__':

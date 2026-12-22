@@ -26,7 +26,7 @@ static _Atomic int   g_armed;
 static _Atomic int   g_held, g_hold_restart;
 static struct fg_hold g_hold;
 /* Render thread. The engine last saw a frame from before a hold, so the next one only refills its history. */
-static int g_history_stale;
+static int g_history_stale, g_run_refilled;
 static _Atomic int   g_mult = 2;
 static _Atomic int   g_target;
 static _Atomic int   g_model = 3;
@@ -169,9 +169,21 @@ void vkp_framegen_completed(void) {
     g_completion_issue = 0;
 }
 
+static uint32_t take_history_refill(uint32_t n_gen) {
+    g_run_refilled = g_history_stale;
+    g_history_stale = 0;
+    return g_run_refilled ? 0 : n_gen;
+}
+
+/* The frame that was to refill the history never reached the GPU. */
+static void restore_history_refill(void) {
+    if (g_run_refilled) g_history_stale = 1;
+    g_run_refilled = 0;
+}
+
 void vkp_framegen_timing_submitted(void) { fge_timing_submitted(); }
-void vkp_framegen_timing_completed(void) { g_run_pending = 0; fge_timing_completed(); }
-void vkp_framegen_timing_aborted(void) { g_run_pending = 0; fge_timing_aborted(); }
+void vkp_framegen_timing_completed(void) { g_run_pending = g_run_refilled = 0; fge_timing_completed(); }
+void vkp_framegen_timing_aborted(void) { restore_history_refill(); g_run_pending = 0; fge_timing_aborted(); }
 
 void vkp_framegen_real_shown(int64_t planned_ns, int64_t shown_ns) { fge_pacer_shown(planned_ns, shown_ns); }
 
@@ -623,6 +635,7 @@ static int sync_engine_config(int mult) {
 int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view, int w, int h,
                      VkFormat fmt, VkImage gens[VKP_FG_MAX_GENERATIONS]) {
     if (g_run_pending) {
+        restore_history_refill();
         fge_timing_aborted();
         g_run_pending = 0;
     }
@@ -686,8 +699,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
     const uint64_t planning_sequence = game_frames ? game_frames : g_source_frames;
     uint32_t n_gen = fge_plan(g_ring_n, planning_sequence, g_presented_rate);
     if (n_gen > g_ring_n) n_gen = g_ring_n;
-    if (g_history_stale) n_gen = 0;
-    g_history_stale = 0;
+    n_gen = take_history_refill(n_gen);
     if (kind == VKP_FG_ENGINE_ZEROFG && n_gen > 0 && !scene_view) {
         scene_view = vkp_effects_framegen_image_view(scene, w, h, fmt);
         if (!scene_view) {
@@ -941,12 +953,15 @@ int vkp_framegen_t2_submit(const fge_t2_buf *in, VkFence gpu_fence, int w, int h
     if (cap > VKP_FG_MAX_GENERATIONS) cap = VKP_FG_MAX_GENERATIONS;
     uint32_t n_gen = fge_plan(cap, planning_sequence, g_presented_rate);
     if (n_gen > cap) n_gen = cap;
+    n_gen = take_history_refill(n_gen);
     g_planned = n_gen;
     if (n_gen) g_submitted_since_ready = 1;
     const int ok = fge_lsfg_npu_t2_submit(in, gpu_fence, (uint32_t)w, (uint32_t)h, n_gen, ++g_run_serial);
     if (ok) {
         g_t2_active = 1;
         if (n_gen) log_generating(w, h, VK_FORMAT_R8G8B8A8_UNORM);
+    } else {
+        restore_history_refill();
     }
     return ok;
 }
