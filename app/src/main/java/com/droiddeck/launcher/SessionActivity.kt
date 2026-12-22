@@ -1948,6 +1948,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             runOnUiThread { gpuClockPin = gpuClockHeld() }
         }.start()
     }
+    private val menuOnRedmagicMode: (Int?, String?) -> Unit = { mode, game ->
+        com.droiddeck.launcher.core.RedmagicPerformance.chooseNow(this@SessionActivity, mode, game)
+    }
     private val menuOnHudSetting: (String, String) -> Unit = { key, value -> hudConfig = DroidDeckHudConfig.set(this@SessionActivity, key, value); hud.applyConfig() }
     private val menuOnHudOrder: (Map<String, Boolean>, List<String>) -> Unit = { switches, order -> hudConfig = DroidDeckHudConfig.choose(this@SessionActivity, switches, order); hud.applyConfig() }
     private val menuOnHudReset: () -> Unit = { hudConfig = DroidDeckHudConfig.reset(this@SessionActivity); hud.applyConfig() }
@@ -2298,9 +2301,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onHud = menuOnHud,
             onHudOnlyDuringGame = menuOnHudOnlyDuringGame,
             onGpuClockPin = menuOnGpuClockPin,
-            onRedmagicMode = { mode, game ->
-                com.droiddeck.launcher.core.RedmagicPerformance.chooseNow(this@SessionActivity, mode, game)
-            },
+            onRedmagicMode = menuOnRedmagicMode,
             onHudSetting = menuOnHudSetting,
             onHudOrder = menuOnHudOrder,
             onHudReset = menuOnHudReset,

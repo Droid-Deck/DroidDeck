@@ -40,7 +40,7 @@ object RedmagicPerformance {
     @Volatile private var retryAfter = 0L
     @Volatile private var failures = 0
     private val RETRY_MS = longArrayOf(3_000L, 10_000L, 30_000L, 60_000L)
-    private const val RESTORE_TRIES = 6
+    private const val TIMED_TRIES = 6
     /** The one retry that is waiting. Only the worker thread touches it. */
     private var pending: ScheduledFuture<*>? = null
     private val watchLock = Any()
@@ -311,9 +311,10 @@ object RedmagicPerformance {
             if (inSession) {
                 wanted = null
                 retryAfter = System.currentTimeMillis() + wait
-            } else if (failures > RESTORE_TRIES) {
-                return
             }
+            // With Wireless debugging off each try scans for its port, so the timer gives up. The next focus change,
+            // menu pick or Diablo change tries again.
+            if (failures > TIMED_TRIES) return
             wait
         }
         pending?.cancel(false)
