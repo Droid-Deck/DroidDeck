@@ -33,6 +33,7 @@ object SessionPrefs {
     private const val SLOW_USB_DISMISSED = "slowUsbDismissed"
 
     const val CONTROLLER_DECK = "deck"
+    const val CONTROLLER_SWITCH_PRO = "switchpro"
     const val CONTROLLER_XBOX360 = "xbox360"
     const val CONTROLLER_STEAM = "steamcontroller"
     const val CONTROLLER_DS4 = "dualshock4"
@@ -273,6 +274,12 @@ object SessionPrefs {
         prefs(context).edit().putInt("bottomBrightness", percent).apply()
     }
 
+    fun monitorPhoneOff(context: Context): Boolean = prefs(context).getBoolean("monitorPhoneOff", false)
+
+    fun setMonitorPhoneOff(context: Context, off: Boolean) {
+        prefs(context).edit().putBoolean("monitorPhoneOff", off).apply()
+    }
+
     fun mirrorRegion(context: Context, game: String): String? = prefs(context).getString("mirrorRegion.app.$game", null)
 
     fun setMirrorRegion(context: Context, game: String, region: String) {
@@ -494,12 +501,6 @@ object SessionPrefs {
 
     fun setDrawerCornerTap(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean(DRAWER_CORNER_TAP, on).apply()
-    }
-
-    fun drawerHintShown(context: Context): Int = prefs(context).getInt("drawerHintShown", 0)
-
-    fun countDrawerHint(context: Context) {
-        prefs(context).edit().putInt("drawerHintShown", drawerHintShown(context) + 1).apply()
     }
 
     fun libraryShowUninstalled(context: Context): Boolean = prefs(context).getBoolean("libraryShowUninstalled", false)
@@ -749,6 +750,13 @@ object SessionPrefs {
 
     fun pcKeyboardSize(context: Context): Int =
         prefs(context).getInt("pcKeyboardSize", PC_KEYBOARD_SIZE_DEFAULT).takeIf { it in PC_KEYBOARD_SIZE_RANGE } ?: PC_KEYBOARD_SIZE_DEFAULT
+
+    fun desktopKeyboard(context: Context): String =
+        DesktopKeyboard.normalize(prefs(context).getString("desktopKeyboard", DesktopKeyboard.ANDROID))
+
+    fun setDesktopKeyboard(context: Context, value: String) {
+        prefs(context).edit().putString("desktopKeyboard", DesktopKeyboard.normalize(value)).apply()
+    }
 
     fun setPcKeyboardSize(context: Context, percent: Int) {
         prefs(context).edit().putInt("pcKeyboardSize", percent.coerceIn(PC_KEYBOARD_SIZE_RANGE)).apply()
@@ -1351,9 +1359,15 @@ object SessionPrefs {
         prefs(context).getString("steamController", CONTROLLER_DECK) ?: CONTROLLER_DECK
     fun setSteamController(context: Context, id: String) { prefs(context).edit().putString("steamController", id).apply() }
 
+    fun switchProInputDevice(context: Context): String = prefs(context).getString("switchProInputDevice", "").orEmpty()
+    fun setSwitchProInputDevice(context: Context, device: String) {
+        prefs(context).edit().putString("switchProInputDevice", device).apply()
+    }
+
     fun builtinPad(context: Context): Boolean = steamController(context) != CONTROLLER_NONE
     fun padType(id: String): Int = when (id) {
         CONTROLLER_STEAM -> com.droiddeck.launcher.input.FakeInputWriter.PAD_TYPE_STEAM
+        CONTROLLER_SWITCH_PRO -> com.droiddeck.launcher.input.FakeInputWriter.PAD_TYPE_SWITCH_PRO
         CONTROLLER_XBOX360 -> com.droiddeck.launcher.input.FakeInputWriter.PAD_TYPE_XBOX
         CONTROLLER_DS4 -> com.droiddeck.launcher.input.FakeInputWriter.PAD_TYPE_DS4
         CONTROLLER_DUALSENSE -> com.droiddeck.launcher.input.FakeInputWriter.PAD_TYPE_DUALSENSE

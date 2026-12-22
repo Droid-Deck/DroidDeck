@@ -313,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">A/B ile X/Y’yi değiştir</string>
+    <string name="switch_pro_input_hint">1. oyuncu için: A’yı sağdan, X’i üstten gönderen kumandayı seçin. Xbox düğme düzeni için kapalı bırakın.</string>
     <string name="mode_controller_x360">Xbox 360 kumandası</string>
     <string name="mode_controller_note">Deck: Hızlı Erişim düğmesi ve jiroskop. Steam Controller: aynısı, ayrıca arka düğmelerde kavrama algılama. DualShock 4 ve DualSense: jiroskop; dokunmatik yüzeyler kumandanın dokunmatik paneli olur. Xbox 360: Hızlı Erişim\'i Guide+A ile açın.</string>
     <string name="mode_back">Geri</string>
@@ -547,6 +549,7 @@
     <string name="game_settings_default">Varsayılan</string>
     <string name="game_settings_default_detail">Bu oyun için değiştirilen her şeyi uygulamanın ayarlarına döndürür.</string>
     <string name="game_sync_custom">Özel eşitleme değişkenleri</string>
+    <string name="game_locale_title">Bölge</string>
     <string name="comp_game_proton_live">%1$s için Proton seçimi kaydedildi ve şimdi Steam\'de kullanılabilir.</string>
     <string name="comp_game_proton_next">%1$s için Proton seçimi kaydedildi. Oyunu başlatmadan önce Steam\'i yeniden başlatın.</string>
     <string name="comp_game_proton_not_runnable">%1$s bu cihazda seçili Proton\'u kullanamaz.</string>
@@ -832,6 +835,8 @@
     <string name="drawer_relative_mouse_off">Kapalı</string>
     <string name="drawer_pc_keyboard">PC klavyesi</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Masaüstü metin alanları</string>
+    <string name="drawer_desktop_keyboard_none">Hiçbiri</string>
     <string name="drawer_second_screen">İkinci ekran</string>
     <string name="drawer_second_screen_shows">Gösterilen</string>
     <string name="drawer_android_apps">Android uygulamaları</string>
@@ -887,6 +892,10 @@
     <string name="setup_gpu_untested">Test edilmemiş GPU</string>
     <string name="setup_gpu_unsupported">GPU desteklenmiyor</string>
     <string name="setup_gpu_bridged">Mali köprüsü üzerinden GPU</string>
+    <string name="setup_gpu_venus">Mali (Venus) üzerinden GPU</string>
+    <string name="setup_gpu_venus_detail">Venus Vulkan sanallaştırması üzerinden %s</string>
+    <string name="setup_gpu_open_driver">Açık sürücü üzerinden GPU</string>
+    <string name="setup_gpu_open_driver_detail">Seçilen açık GPU sürücüsü üzerinden %s</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">%1$s için uyumlu bir grafik arka ucu yok. Steam siyah ekran gösterebilir.</string>
@@ -2170,6 +2179,8 @@
     <string name="bottom_bar_show">Çubuğu göster</string>
     <string name="bottom_brightness">Alt ekran parlaklığı</string>
     <string name="bottom_screen_off">Alt ekranı kapat</string>
+    <string name="phone_screen_off">Bu ekranı kapat</string>
+    <string name="phone_screen_keep_on">Bu ekranı açık tut</string>
     <string name="bottom_page_guides">Rehberler</string>
     <string name="bottom_guides_no_game">Steam rehberlerini burada görmek için bir oyun başlatın.</string>
     <string name="bottom_guides_continue">Okumaya devam et</string>
@@ -4062,6 +4073,8 @@
     <string name="session_end_steam_try_x64">Steam ayarları → Steam istemcisi → x86-64 (deneysel) seçeneğini deneyebilirsiniz. Ek bir indirme gerektirir ve daha yavaş çalışabilir.</string>
     <string name="session_end_fex_kernel">x86 programları ve x86-64 Steam istemcisi FEX üzerinden çalışır; bu cihazın Linux çekirdeği (%1$s) CPU kimlik kayıtlarını sunmadığı için FEX çalışamaz (cpuid eksik).</string>
     <string name="session_end_vulkan_device">Linux grafik sürücüsü kullanılabilir bir Vulkan cihazı bulamadı. Seçilen Linux GPU sürücüsünün bu GPU\'yu desteklediğini kontrol edin.</string>
+    <string name="session_end_gpu_device_lost">Grafik sürücüsü yanıt vermeyi bıraktı (VK_ERROR_DEVICE_LOST). Kopyasız sunumu kapatmayı veya kare hızını sınırlamayı deneyin.</string>
+    <string name="session_end_gpu_device_lost_venus">Grafik sürücüsü yanıt vermeyi bıraktı (VK_ERROR_DEVICE_LOST). Kurulumda Mali (Venus) seçeneğini açmayı, kopyasız sunumu kapatmayı veya kare hızını sınırlamayı deneyin.</string>
     <string name="session_end_gpu_unsupported">Bu GPU için geçerli kurulumda uyumlu bir Linux Vulkan sürücüsü olmadığından bu oturum başlatılamıyor. Adreno Turnip sürücüleri MediaTek/Mali GPU\'lar için destek sağlayamaz.</string>
     <string name="session_end_inet_blocked">Android, DroidDeck\'in ağ erişimini engelliyor; bu durum Steam\'in dahili yerel bağlantılarını da durduruyor. Uygulama bilgileri içinden DroidDeck için ağ veya mobil veri erişimine izin verip tekrar deneyin.</string>
     <string name="setup_group_memory">Bellek</string>
@@ -4712,14 +4725,9 @@
     <string name="drawer_open_steam_qam">Aç</string>
     <string name="report_problem">Sorun bildir</string>
     <string name="report_problem_hint">Hata bildirimi için bu oturumun günlüklerini paylaşır</string>
-    <string name="drawer_hint_steam">Geri bu menüyü açar · İki kez Geri, Steam menüsünü açar</string>
-    <string name="drawer_hint">Geri bu menüyü açar</string>
-    <string name="drawer_hint_button">%1$s bu menüyü açar</string>
-    <string name="drawer_hint_steam_inverted">İki kez Geri bu menüyü açar · Bir kez Geri, Steam menüsünü açar</string>
     <string name="drawer_corner_tap">Köşeye dokununca bu menü açılır</string>
     <string name="drawer_docked_menu_controller">Fiziksel kontroller alt ekranı kullanabilir</string>
     <string name="drawer_corner_tap_hint">Sağ üst köşeye çift dokunun; Geri düğmesi olmayan cihazlar için</string>
-    <string name="drawer_handle">Oturum menüsünü aç</string>
     <string name="play_needs_you">Ayarlar ilginizi bekliyor</string>
     <string name="library_accounts">Mağaza hesapları</string>
     <string name="library_account_sign_in">Oturum aç</string>

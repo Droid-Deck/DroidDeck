@@ -45,6 +45,21 @@ class SessionLaunchFailureTest {
         ))
     }
 
+    @Test fun aKbaseTimeoutAndDeviceLostHaveAGpuHint() {
+        assertEquals(SessionLaunchFailure.GPU_DEVICE_LOST, find(
+            "MESA: error: kbase: timeout on subqueue 1: seqno 64221, ls_copy 0, target 64222:",
+            "[gamescope] [Error] vulkan: vk.WaitSemaphores( device(), &waitInfo, ~0ull ) failed! (VkResult: -4)",
+        ))
+        assertEquals(SessionLaunchFailure.GPU_DEVICE_LOST, find("MESA: error: kbase: timeout on subqueue 0: seqno 1"))
+    }
+
+    @Test fun aNewSessionDoesNotReuseAGpuDeviceLost() {
+        assertNull(find(
+            "[gamescope] [Error] vulkan: vk.WaitSemaphores( device(), &waitInfo, ~0ull ) failed! (VkResult: -4)",
+            "== droiddeck-session Fri Oct 23 12:01:00 mode=steam",
+        ))
+    }
+
     @Test fun aNewSessionDoesNotReuseAnOldFailure() {
         assertNull(find(
             "== STEP 12:00:00 starting the Steam client", "== steam exited rc=132",
