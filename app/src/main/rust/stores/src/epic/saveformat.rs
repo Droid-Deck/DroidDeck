@@ -430,8 +430,58 @@ pub fn read(bytes: &[u8]) -> Result<SaveManifest, String> {
 /// body (`flags = 0`), which is what EGL itself uploads. Reading accepts compressed
 /// manifests, but writing normalises them: `read(write(read(x))) == read(x)` holds for
 /// every readable manifest, and `write(read(x)) == x` holds whenever `x` was uncompressed.
+fn fstr_encoded_len(text: &str) -> Result<usize, String> {
+    if text.is_empty() {
+        Ok(4)
+    } else {
+        text.len()
+            .checked_add(5)
+            .ok_or_else(|| "manifest string length overflow".to_string())
+    }
+}
+
+fn estimated_body_len(m: &SaveManifest) -> Result<usize, String> {
+    let add = |acc: usize, n: usize| acc.checked_add(n).ok_or_else(|| "save manifest size overflow".to_string());
+    let mut meta = 10usize;
+    for s in [&m.meta.app_name, &m.meta.build_version, &m.meta.launch_exe, &m.meta.launch_command] {
+        meta = add(meta, fstr_encoded_len(s)?)?;
+    }
+    meta = add(meta, 4)?;
+    for s in &m.meta.prereq_ids {
+        meta = add(meta, fstr_encoded_len(s)?)?;
+    }
+    for s in &m.meta.tail {
+        meta = add(meta, fstr_encoded_len(s)?)?;
+    }
+    let cdl = add(5, m.chunks.len().checked_mul(57).ok_or("save manifest size overflow")?)?;
+    let mut fml = add(5, m.files.len().checked_mul(21).ok_or("save manifest size overflow")?)?;
+    for (file, link) in m.files.iter().zip(&m.links) {
+        fml = add(fml, fstr_encoded_len(&file.path)?)?;
+        fml = add(fml, fstr_encoded_len(link)?)?;
+        fml = add(fml, 4)?;
+        for tag in &file.tags {
+            fml = add(fml, fstr_encoded_len(tag)?)?;
+        }
+        fml = add(fml, 4)?;
+        fml = add(fml, file.parts.len().checked_mul(28).ok_or("save manifest size overflow")?)?;
+    }
+    let mut custom = 5usize;
+    for s in m.custom.keys.iter().chain(&m.custom.values) {
+        custom = add(custom, fstr_encoded_len(s)?)?;
+    }
+    let mut total = 0usize;
+    for sec in [meta, cdl, fml, custom] {
+        total = add(total, add(4, sec)?)?;
+    }
+    Ok(total)
+}
+
 pub fn write(m: &SaveManifest) -> Result<Vec<u8>, String> {
     validate_manifest(m)?;
+    let est = estimated_body_len(m)?;
+    if est > MAX_BODY || i32::try_from(est).is_err() {
+        return Err(format!("save manifest body of {est} bytes exceeds limit"));
+    }
     let mut meta = Vec::new();
     meta.push(m.meta.data_version);
     meta.extend_from_slice(&m.meta.feature_level.to_le_bytes());

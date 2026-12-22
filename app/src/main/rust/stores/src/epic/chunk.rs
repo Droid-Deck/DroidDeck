@@ -35,6 +35,9 @@ pub fn decode(body: &[u8], info: &ChunkInfo) -> Result<Vec<u8>, String> {
         let end = header.saturating_add(stored).min(body.len());
         inflate(&body[header..end], limit)?
     } else {
+        if stored > limit {
+            return Err(format!("chunk decodes to {stored} bytes, more than {limit}"));
+        }
         let end = header
             .checked_add(stored)
             .filter(|&e| e <= body.len())

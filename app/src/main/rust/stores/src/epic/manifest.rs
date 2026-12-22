@@ -272,7 +272,7 @@ pub(super) fn inflate_exact(stored: &[u8], want: usize) -> Result<Vec<u8>, Strin
         let (in_before, out_before) = (z.total_in(), out.len());
         let consumed = in_before as usize;
         let status = z
-            .decompress_vec(&stored[consumed..], &mut out, FlushDecompress::Finish)
+            .decompress_vec(&stored[consumed..], &mut out, FlushDecompress::None)
             .map_err(|e| format!("manifest body does not inflate: {e}"))?;
         if out.len() > want {
             return Err(format!("manifest body inflated past {want} bytes"));
@@ -1045,7 +1045,9 @@ mod tests {
 
     #[test]
     fn parse_verified_rejects_json_and_trailing_compressed_bytes() {
-        assert!(parse_verified(br#"{"FileManifestList": []}"#).is_err());
+        let json = br#"{"ChunkHashList": {"0000000A00000000000000000000000F": "001"}, "FileManifestList": []}"#;
+        assert!(parse(json).is_ok());
+        assert!(parse_verified(json).is_err());
         let mut bytes = testing::build(&testing::TestManifest {
             version: 17,
             build: "2026.01.01-00.00.00".into(),
@@ -1057,9 +1059,22 @@ mod tests {
             meta_tail: Vec::new(),
         });
         assert!(parse_verified(&bytes).is_ok());
+        let header_size = i32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
         bytes.push(0xAA);
-        let stored = (bytes.len() - MIN_HEADER) as i32;
+        let stored = (bytes.len() - header_size) as i32;
         bytes[12..16].copy_from_slice(&stored.to_le_bytes());
-        assert!(parse_verified(&bytes).unwrap_err().contains("trailing"));
+        assert!(parse_verified(&bytes).unwrap_err().contains("trailing compressed bytes"));
+    }
+
+    #[test]
+    fn inflate_exact_handles_body_over_one_mib() {
+        use flate2::{write::ZlibEncoder, Compression};
+        use std::io::Write;
+        let raw = vec![0x5Au8; 1024 * 1024 + 17];
+        let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(&raw).unwrap();
+        let compressed = enc.finish().unwrap();
+        let got = inflate_exact(&compressed, raw.len()).unwrap();
+        assert_eq!(got, raw);
     }
 }
