@@ -92,4 +92,23 @@ class WindowsClientTest {
         assertEquals(Nexon.APP_ID.toString() to "Nexon Launcher", Nexon.CLIENT.profile(context))
         assertNull(BattleNet.CLIENT.profile(context))
     }
+
+    @Test fun everyClientEntryUsesItsLaunchScopeAsProfileKey() {
+        Nexon.CLIENT.launcher(context).apply { parentFile!!.mkdirs(); writeText("MZ") }
+        val setup = Nexon.entry(context)!!
+        assertEquals(Nexon.APP_ID.toString(), setup.profileKey)
+        assertEquals(NoSteamLaunch.scope(setup), setup.profileKey)
+        assertEquals(BattleNet.APP_ID.toString(), BattleNet.CLIENT.launcherEntry(true)!!.profileKey)
+    }
+
+    @Test fun anOpenRequestWithoutAFrontEndWaitsForTheNextOpener() {
+        val opened = mutableListOf<List<String>>()
+        Nexon.CLIENT.opener = null
+        Nexon.CLIENT.open(listOf("a"))
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        Nexon.CLIENT.opener = { opened.add(it) }
+        Nexon.CLIENT.opener = { opened.add(it) }
+        assertEquals(listOf(listOf("a")), opened)
+        Nexon.CLIENT.opener = null
+    }
 }

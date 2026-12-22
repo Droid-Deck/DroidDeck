@@ -53,6 +53,7 @@ class Tier2RefusedTest(unittest.TestCase):
         built = subprocess.run([compiler, '-std=gnu11', '-g', '-Wall', '-Wno-unused-function', '-UNDEBUG',
                                 '-I', str(tmp), '-idirafter', str(headers), '-I', str(SRC),
                                 str(Path(__file__).with_name('lsfg_npu_t2_refused_harness.c')),
+                                str(SRC / 'framegen_hold.c'),
                                 '-pthread', '-o', str(cls.binary)], capture_output=True, text=True)
         if built.returncode:
             raise AssertionError(built.stdout + built.stderr)
@@ -61,6 +62,9 @@ class Tier2RefusedTest(unittest.TestCase):
         ran = subprocess.run([str(self.binary), case], capture_output=True, text=True, timeout=30)
         self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
         return dict(line.split(': ', 1) for line in ran.stdout.splitlines())
+
+    def test_only_a_successfully_applied_game_owns_retries_in_either_tier(self):
+        self.counts('game-switch')
 
     def test_a_refused_size_costs_three_engine_calls_a_frame_and_builds_and_says_nothing(self):
         self.assertEqual(REFUSED, self.counts('refused')['refused check'])

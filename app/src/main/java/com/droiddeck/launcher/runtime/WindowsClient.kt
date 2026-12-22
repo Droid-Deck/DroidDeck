@@ -18,7 +18,13 @@ class WindowsClient(
     val downloadId: String get() = "${store.id}-client"
     val downloadKey: String get() = "${store.id}:$downloadId"
 
+    @Volatile private var pendingOpen: List<String>? = null
+
     @Volatile var opener: ((List<String>) -> Unit)? = null
+        set(value) {
+            field = value
+            if (value != null) pendingOpen?.let { args -> pendingOpen = null; value(args) }
+        }
 
     fun prefix(context: Context) = File(LinuxRuntime.rootDir(context), "$COMPATDATA/$appId")
 
@@ -56,7 +62,7 @@ class WindowsClient(
     }
 
     fun open(args: List<String> = emptyList()) {
-        com.droiddeck.launcher.stores.StoresState.post { opener?.invoke(args) }
+        com.droiddeck.launcher.stores.StoresState.post { opener?.invoke(args) ?: run { pendingOpen = args } }
     }
 
     companion object {

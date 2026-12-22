@@ -129,6 +129,12 @@ What it does, per feature:
   - Pipelines and `vkCmdSetColorBlendEquationEXT` both.
   - Why alpha: output 0's color is the paint, its alpha is the usual coverage. Per-channel coverage collapses to one value; blending stays plain alpha blending, not tinted by the paint.
 
+What it changes on every device it looks after, though nothing is missing:
+- Render passes without attachments get at most 4096×4096 and one layer (`draw.c`).
+  - DXVK begins them at the largest framebuffer size: 32768×32768 with 256 layers on a Mali-G610.
+  - The tiler sets up for all of it. In one D3D9 game the render server grew by 1.1 GB within one to two seconds, until the kernel ended the context (`Not allocating new chunk for heap`) and the device was lost.
+  - Such a pass only has side effects (occlusion queries, storage writes). Draws outside 4096×4096 lose them.
+
 Limits the layer lowers:
 - `maxBoundDescriptorSets`: at most 8 on ARM's driver (vendor `0x13B5`), whatever the driver reports.
   - The Mali-G715 driver on a Pixel 9 Pro XL accepts a vkd3d-proton pipeline layout of 10 sets and then crashes the render server in `vkCreatePipelineLayout` (`hal::halp::resource_table_layout::init`, fault address `0x900000018`).
@@ -156,6 +162,14 @@ The SPIR-V version the driver gets:
   only taken out where the layer emulates them. `DROIDDECK_MALI_COMPAT=0` turns both off.
 - This is what Dawn ("Disable SPIR-V 1.4 on Android ARM"), ANGLE (`supportsSPIRV14`) and naga
   (`AVOID_SPIRV_COPY_LOGICAL`) do for a proprietary compiler they cannot trust.
+- Render node: Zink binds a GBM or DRI screen (KWin, Xwayland's glamor) to the Vulkan device
+  whose `VkPhysicalDeviceDrmPropertiesEXT` render node matches the screen's DRM fd. Venus over
+  vtest reports none, so KWin 6.8, which has no QPainter compositor, drew nothing on Desktop.
+  When the driver reports no render node, the layer reports the stand-in node's numbers
+  (`DD_DRM_STANDIN=/dev/mali0`, bound into the guest as `/dev/dri/renderD<minor>`). The
+  extension stays unlisted, and the layer is off in gamescope, so gamescope keeps its no-DRM path.
+  Venus gets the stand-in node only in Desktop sessions. Steam and program sessions keep running
+  without one, so their Xwayland, Zink and gamescope paths stay as they were.
 
 Geometry shaders:
 - The Mali-G610's driver (r38p1) crashes compiling Zink's geometry shaders, always at the same

@@ -54,8 +54,9 @@ class LibraryEntriesTest {
         val game = Library.SteamGame(440, "Game", null, "internal")
         val soundtrack = Library.SteamGame(620, "Soundtrack", null, "internal", soundtrack = true)
         val launcher = Library.SteamGame(-5, "Battle.net", null, Library.BATTLENET_LAUNCHER)
+        val nexon = Library.SteamGame(-6, "Nexon", null, Library.NEXON_LAUNCHER)
         val unowned = CatalogItem(Store.ITCH, "collection", "Not owned", null)
-        val entries = libraryEntries(listOf(game, soundtrack, launcher), mapOf(Store.ITCH to listOf(unowned)), emptySet())
+        val entries = libraryEntries(listOf(game, soundtrack, launcher, nexon), mapOf(Store.ITCH to listOf(unowned)), emptySet())
         assertEquals(listOf("app:440"), randomGameEntries(entries) { false }.map { it.key })
         assertTrue(randomGameEntries(entries) { it.key == "app:440" }.isEmpty())
     }

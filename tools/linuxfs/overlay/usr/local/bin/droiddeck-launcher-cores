@@ -196,8 +196,11 @@ class Governor:
             self.reported = message
             log(message)
 
-    def stop(self, *_):
+    def close(self):
         self.holder.release()
+
+    def stop(self, *_):
+        self.close()
         sys.exit(0)
 
 
