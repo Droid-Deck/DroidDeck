@@ -125,7 +125,7 @@ class StoreGameSidecar(
             val workdir = if (!o.has("workdir")) null else o.optString("workdir", "")
                 .replace('\\', '/').removePrefix("./").trimEnd('/')
                 .let { if (it.isEmpty() || it == ".") "" else it.takeIf(::relativeInside) }
-            val args = o.optJSONArray("args")?.let { a -> List(a.length()) { a.optString(it) }.filter { it.isNotEmpty() } } ?: emptyList()
+            val args = o.optJSONArray("args")?.let { a -> List(a.length()) { a.optString(it) }.filter { store == Store.GOG || it.isNotEmpty() } } ?: emptyList()
             val env = LinkedHashMap<String, String>()
             o.optJSONObject("env")?.let { e -> e.keys().forEach { k -> env[k] = e.optString(k) } }
             val extra = LinkedHashMap<String, String>()
