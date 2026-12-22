@@ -99,5 +99,16 @@ object EpicBackend : StoreBackend, EpicLaunchSupport {
         return EpicApiClient.exchangeCode(token)
     }
 
+    override fun requiresOwnershipToken(context: Context, namespace: String, catalogItemId: String): Boolean? {
+        val token = EpicCredentialStore.getValidAccessToken(context) ?: return null
+        return EpicApiClient.requiresOwnershipToken(token, namespace, catalogItemId)
+    }
+
+    override fun ownershipToken(context: Context, namespace: String, catalogItemId: String): ByteArray? {
+        val token = EpicCredentialStore.getValidAccessToken(context) ?: return null
+        val account = EpicCredentialStore.load(context)?.accountId?.ifEmpty { null } ?: return null
+        return EpicApiClient.ownershipToken(token, account, namespace, catalogItemId)
+    }
+
     override fun signInExpired(context: Context): Boolean = EpicCredentialStore.expired(context)
 }
