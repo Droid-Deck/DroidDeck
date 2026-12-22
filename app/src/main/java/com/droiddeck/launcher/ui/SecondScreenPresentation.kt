@@ -486,6 +486,13 @@ class SecondScreenPresentation(
         root.addView(view, weightParams())
     }
 
+    /** The second-screen keyboard host only while its Android keyboard is actually visible. */
+    fun visibleKeyboardHost(): KeyboardHost? = keyboardHost?.takeIf { it.visible }
+
+    fun cancelHardwareTyping() {
+        keyboardHost?.cancelHardwareTyping()
+    }
+
     private fun closePanel() {
         panelView?.closeGated(panelGate)
         panelGate = null
