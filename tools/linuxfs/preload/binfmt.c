@@ -407,6 +407,14 @@ static const char *from_here(const char *path, const posix_spawn_file_actions_t 
   return n < PATH_MAX ? out : NULL;
 }
 
+// For a file that is not there: the path it would have, links resolved, into `out` (PATH_MAX). glibc's own realpath()
+// leaves that there; this library's (pathcache.c) does not.
+static int missing_path(const char *path, char *out) {
+  static char *(*real)(const char *, char *);
+  if (!real) real = (char *(*)(const char *, char *))dlsym(RTLD_NEXT, "realpath");
+  return !real(path, out) && errno == ENOENT;
+}
+
 static mode_t current_umask(void) {
   unsigned mask = 0;
   char line[256];
@@ -433,15 +441,14 @@ static int child_spoils(const posix_spawn_file_actions_t *fa, const char *here) 
   struct stat file, open;
   char missing[PATH_MAX], made[PATH_MAX];
   int there = child && stat(here, &file) == 0;
-  // for a file that is not there, realpath() leaves the path it would have
-  if (child && !there && (errno != ENOENT || realpath(here, missing) || errno != ENOENT)) return 0;
+  if (child && !there && (errno != ENOENT || !missing_path(here, missing))) return 0;
   for (int i = 0; child && i < child->n; i++) {
     const struct descriptor *change = &child->changes[i];
     if (!change->path) continue;
     if (there) {
       if ((change->empties || (change->writes && changed(child, change->fd) == change)) &&
           stat(change->path, &open) == 0 && open.st_dev == file.st_dev && open.st_ino == file.st_ino) return 1;
-    } else if (change->makes && !realpath(change->path, made) && errno == ENOENT && !strcmp(made, missing) && made_executable(missing, change->makes)) {
+    } else if (change->makes && missing_path(change->path, made) && !strcmp(made, missing) && made_executable(missing, change->makes)) {
       return 1;
     }
   }
@@ -524,7 +531,9 @@ __attribute__((visibility("hidden"))) int dd_binfmt_spawn(pid_t *pid, const char
   const char *here = from_here(path, fa, joined);
   const char *handler = spawn_handler_of(here, fa, seen);
   if (handler) return spawn_handler(handler, pid, path, seen, fa, attr, argv, envp, real);
+  int spoiled = child_spoils(fa, here);
   int error = real(pid, path, fa, attr, argv, envp);
+  if (spoiled) return error;  // refused for that, or by an action: they are not carried out twice
   if (error && wanted(here, error)) return spawn_handler(BINFMT_HANDLER, pid, path, NULL, fa, attr, argv, envp, real);
   if (error && denied_appimage(here, error)) report_denied(here);
   return error;

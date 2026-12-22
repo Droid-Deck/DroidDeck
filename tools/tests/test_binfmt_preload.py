@@ -84,6 +84,13 @@ int main(int argc, char **argv) {
       posix_spawn_file_actions_addfchdir_np(&actions, how[12] ? at : dir);
       fa = &actions;
     }
+    if (!strcmp(how, "spawn-write-failing")) {
+      posix_spawn_file_actions_init(&actions);
+      posix_spawn_file_actions_addopen(&actions, 8, getenv("EXCL_OUT"), O_WRONLY | O_CREAT | O_EXCL, 0644);
+      posix_spawn_file_actions_addopen(&actions, 9, "/nonexistent/file", O_RDONLY, 0);
+      posix_spawn_file_actions_addopen(&actions, 9, file, O_WRONLY | O_APPEND, 0);
+      fa = &actions;
+    }
     if (strstr(how, "-opened")) {
       const char *with = strchr(how, ':');
       int flags = strchr(with, 'w') ? O_WRONLY : O_RDONLY;
@@ -95,7 +102,7 @@ int main(int argc, char **argv) {
       if (!strchr(with, 'k')) posix_spawn_file_actions_addclose(&actions, 9);
       fa = &actions;
     }
-    if (!strncmp(how, "spawn-write", 11)) {
+    if (!strncmp(how, "spawn-write", 11) && !fa) {
       posix_spawn_file_actions_init(&actions);
       posix_spawn_file_actions_addopen(&actions, 9, getenv("WRITTEN"), O_WRONLY | O_APPEND, 0);
       if (!strcmp(how, "spawn-write-dup")) posix_spawn_file_actions_adddup2(&actions, 9, 10);
@@ -346,6 +353,30 @@ class BinfmtPreloadTest(unittest.TestCase):
                     prepare()
                     self.assertEqual(self.run_program(how, "tool", desktop=False, DD_APPIMAGE_EXEC="1", PATH=path, WRITTEN=str(written)),
                                      (3, "errno %d" % error, None) if error else (0, "exit 7", ["appimage", str(image)]))
+
+    def test_the_file_actions_of_a_program_they_write_are_carried_out_once(self):
+        self.assertEqual(self.run_program("spawn-write-failing", self.x86(), EXCL_OUT=str(self.dir / "out")),
+                         (3, "errno %d" % errno.ENOENT, None))
+
+    def test_a_created_file_is_known_without_what_realpath_leaves_on_failure(self):
+        source = self.dir / "realpath.c"
+        source.write_text("""#include <errno.h>
+#include <stdio.h>
+char *realpath(const char *path, char *out) {
+  static int n;
+  (void)path;
+  if (out) sprintf(out, "%d", n++);
+  errno = ENOENT;
+  return NULL;
+}
+""")
+        other = self.dir / "realpath.so"
+        subprocess.run(["gcc", "-shared", "-fPIC", "-o", str(other), str(source)], check=True)
+        first, second = self.path_dirs(2)
+        self.arm64_appimage("tool", b"hsqs\0\0").rename(second / "tool")
+        self.assertEqual(self.run_program("spawnp-opened:cx", "tool", desktop=False, DD_APPIMAGE_EXEC="1", WRITTEN=str(first / "tool"),
+                                          PATH="%s:%s:/usr/bin:/bin" % (first, second), LD_PRELOAD=f"{other} {self.library}"),
+                         (3, "errno %d" % errno.ENOEXEC, None))
 
     def test_an_appimage_the_child_empties_is_refused_as_any_program_is(self):
         program = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
