@@ -49,6 +49,9 @@ pkg/test-nested-swapchain
 g++ -std=c++17 -Wall -Wextra -Werror -UNDEBUG -I pkg/arch/src/gamescope/src \
   tools/gamescope/tests/producer-acquire.cpp -o pkg/test-producer-acquire
 env -u GAMESCOPE_DROIDDECK_PRODUCER_ACQUIRE pkg/test-producer-acquire
+g++ -std=c++17 -Wall -Wextra -Werror -UNDEBUG $(pkg-config --cflags libdrm) -I pkg/arch/src/gamescope/src \
+  tools/gamescope/tests/composite-only-format.cpp -o pkg/test-composite-only-format
+pkg/test-composite-only-format
 rm -rf out && mkdir -p out/usr/local/bin
 PKG=$(ls pkg/arch/gamescope-*.pkg.tar.* | grep -v -- '-debug-' | head -1)
 tar -xf "$PKG" -C out --strip-components=2 usr/bin/gamescope
