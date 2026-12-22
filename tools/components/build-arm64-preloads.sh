@@ -22,3 +22,5 @@ aarch64-linux-gnu-strip --strip-unneeded "$D/libssbs.so"
 mkdir -p "$D/usr/local/bin"
 aarch64-linux-gnu-gcc -O2 -Wall -Wextra -o "$D/usr/local/bin/droiddeck-clipboard" tools/linuxfs/clipboard/clipboard.c -ldl
 aarch64-linux-gnu-strip --strip-unneeded "$D/usr/local/bin/droiddeck-clipboard"
+aarch64-linux-gnu-gcc -O2 -Wall -Wextra -o "$D/usr/local/bin/droiddeck-log-writer" tools/linuxfs/log-writer/log_writer.c
+aarch64-linux-gnu-strip --strip-unneeded "$D/usr/local/bin/droiddeck-log-writer"

@@ -50,7 +50,27 @@ class UpscaleComponentNpuTest {
         assertEquals("v81", UpscaleComponent.packArch("", "canoe"))
         // The Retroid Pocket Duo shares the "sun" platform but has no NPU these files serve.
         assertNull(UpscaleComponent.packArch("CQ7790S", "sun"))
-        assertNull(UpscaleComponent.packArch("SM8650", "pineapple"))
+        assertNull(UpscaleComponent.packArch("SM8450", "taro"))
+    }
+
+    @Test fun adreno740AndNewerChipsGetTheirOwnNpuFiles() {
+        assertEquals("v73", UpscaleComponent.packArch("SM8550", "kalama"))
+        assertEquals("v73", UpscaleComponent.packArch("QCS8550", "kalama"))
+        assertEquals("v73", UpscaleComponent.packArch("SM8635", "cliffs"))
+        assertEquals("v75", UpscaleComponent.packArch("SM8650", "pineapple"))
+        assertEquals("v75", UpscaleComponent.packArch("SM8735", ""))
+        assertEquals("v75", UpscaleComponent.packArch("SG8350P", "pineapple"))
+        assertEquals("v73", UpscaleComponent.packArch("", "kalama"))
+        assertEquals("v75", UpscaleComponent.packArch("", "pineapple"))
+    }
+
+    @Test fun onlyThisNpusStubAndSkelAreFetched() {
+        val npu = setOf(UpscaleComponent.Group.NPU)
+        val v73 = UpscaleComponent.wantedFiles(npu, "v73").map { it.relative.substringAfterLast('/') }
+        assertTrue("libQnnHtpV73Stub.so" in v73 && "libQnnHtpV73Skel.so" in v73 && "libQnnHtp.so" in v73)
+        assertFalse(v73.any { it.startsWith("libQnnHtpV79") || it.startsWith("libQnnHtpV81") || it.startsWith("libQnnHtpV75") })
+        assertEquals(UpscaleComponent.FILES.count { it.group == UpscaleComponent.Group.NPU }, UpscaleComponent.wantedFiles(npu, null).size)
+        assertTrue(UpscaleComponent.wantedFiles(npu, "v79").all { it.url.startsWith(UpscaleComponent.NPU_RELEASE + "/") })
     }
 
     @Test fun fastRpcNeedsTheDeviceNodeAndTheLibrary() {
@@ -67,7 +87,7 @@ class UpscaleComponentNpuTest {
         assertEquals("v79", UpscaleComponent.npuOffArch("CQ8725S", fastRpc = false))
         assertNull(UpscaleComponent.npuOffArch("CQ8725S", fastRpc = true))
         assertEquals(UpscaleComponent.Npu("v79", systemLibs = false), UpscaleComponent.npu("CQ8725S", fastRpc = true))
-        assertNull(UpscaleComponent.npuOffArch("SM8650", fastRpc = false))
+        assertNull(UpscaleComponent.npuOffArch("SM8450", fastRpc = false))
     }
 
     @Test fun statusSizesAreParsed() {
@@ -81,6 +101,6 @@ class UpscaleComponentNpuTest {
         assertTrue(UpscaleComponent.npuSwitchedOff("CQ8725S", fastRpc = false))
         assertFalse(UpscaleComponent.npuSwitchedOff("CQ8725S", fastRpc = true))
         // A chip without an NPU these files serve is never "off".
-        assertFalse(UpscaleComponent.npuSwitchedOff("SM8650", fastRpc = false))
+        assertFalse(UpscaleComponent.npuSwitchedOff("SM8450", fastRpc = false))
     }
 }

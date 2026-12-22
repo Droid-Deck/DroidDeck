@@ -1,4 +1,4 @@
-// Clean-room Qualcomm QNN HTP runtime management (bundled v79/v81 files, or any arch on the device's own QNN runtime) and zero-copy AHardwareBuffer/dmabuf
+// Clean-room Qualcomm QNN HTP runtime management (bundled v73/v75/v79/v81 files, or any arch on the device's own QNN runtime) and zero-copy AHardwareBuffer/dmabuf
 // shared tensor binding for the DroidDeck upscaler layer (ported from Winlator-NeuralScale).
 // Adapted from BananaNative's verified SM8850 (Adreno 840 / Hexagon HTP v81) runtime.
 // DD_UPSCALE_NO_ANDROID builds (glibc) compile only the stubs at the end: every NPU init fails
@@ -57,7 +57,7 @@ typedef struct {
     int refs;
     char power_mode[32];
     void *lib_cdsp, *lib_sys, *lib_htp, *lib_prep;
-    void *lib_stub[2];
+    void *lib_stub[4]; // per k_bundled_arch
     const QnnSystemInterface_ImplV1_11_t *S;
     const QnnInterface_ImplV2_36_t *Q;
     Qnn_LogHandle_t logger;
@@ -181,11 +181,19 @@ static int htp_arch_valid(const char *a) {
 }
 
 static const char *htp_arch_from_soc(void) {
-    // SoCs whose HTP skel ships with the layer's data files (adsp/libQnnHtpV79Skel.so, V81Skel.so).
+    // SoCs whose HTP skel the app downloads (adsp/libQnnHtpV<NN>Skel.so). The app passes the arch it picked as
+    // HTP_ARCH, so this table only matters without it.
     static const struct { const char *model_prefix, *platform, *arch; } k_socs[] = {
-        {"SM8750", "sun", "v79"},   // Snapdragon 8 Elite
-        {"CQ8725", "sun", "v79"},   // Dragonwing Q-8750 (AYN Odin 3 / Odin 3 Portal): an 8 Elite part
-        {"SM8850", "canoe", "v81"}, // Snapdragon 8 Elite Gen 5
+        {"SM8550", "kalama", "v73"},    // Snapdragon 8 Gen 2
+        {"QCS8550", "kalama", "v73"},   // its QCS part (AYN Odin 2 / Odin 2 Portal)
+        {"SM8635", "cliffs", "v73"},    // Snapdragon 8s Gen 3
+        {"SM8650", "pineapple", "v75"}, // Snapdragon 8 Gen 3
+        {"SM8735", NULL, "v75"},        // Snapdragon 8s Gen 4
+        {"SG8350", NULL, "v75"},        // Snapdragon G3 Gen 3 (AYANEO Pocket FIT)
+        {"SM8750", "sun", "v79"},       // Snapdragon 8 Elite
+        {"CQ8725", NULL, "v79"},        // Dragonwing Q-8750 (AYN Odin 3 / Odin 3 Portal): an 8 Elite part
+        {"SM8850", "canoe", "v81"},     // Snapdragon 8 Elite Gen 5
+        {"SM8845", NULL, "v81"},        // Snapdragon 8 Gen 5
     };
     char v[PROP_VALUE_MAX];
     static const char *const model_props[] = {"ro.soc.model", "ro.vendor.qti.soc_model"};
@@ -198,7 +206,7 @@ static const char *htp_arch_from_soc(void) {
     for (size_t p = 0; p < sizeof platform_props / sizeof platform_props[0]; p++) {
         if (__system_property_get(platform_props[p], v) <= 0) continue;
         for (size_t i = 0; i < sizeof k_socs / sizeof k_socs[0]; i++)
-            if (!strcasecmp(v, k_socs[i].platform)) return k_socs[i].arch;
+            if (k_socs[i].platform && !strcasecmp(v, k_socs[i].platform)) return k_socs[i].arch;
     }
     return NULL;
 }
@@ -251,14 +259,21 @@ static int htp_arch_from_maps(char *out, size_t out_sz) {
     return found;
 }
 
+// The HTP generations whose stub and skel the app may download.
+static const char *const k_bundled_arch[] = {"v73", "v75", "v79", "v81"};
+#define BUNDLED_ARCHES (sizeof k_bundled_arch / sizeof k_bundled_arch[0])
+
 static const char *htp_arch_from_skels(const char *fsr4_dir) {
     if (!fsr4_dir) return NULL;
-    char p79[640], p81[640];
-    snprintf(p79, sizeof p79, "%s/adsp/libQnnHtpV79Skel.so", fsr4_dir);
-    snprintf(p81, sizeof p81, "%s/adsp/libQnnHtpV81Skel.so", fsr4_dir);
-    int has79 = access(p79, R_OK) == 0, has81 = access(p81, R_OK) == 0;
-    if (has79 != has81) return has79 ? "v79" : "v81";
-    return NULL;
+    const char *only = NULL;
+    for (size_t i = 0; i < BUNDLED_ARCHES; i++) {
+        char p[640];
+        snprintf(p, sizeof p, "%s/adsp/libQnnHtpV%sSkel.so", fsr4_dir, k_bundled_arch[i] + 1);
+        if (access(p, R_OK) != 0) continue;
+        if (only) return NULL;
+        only = k_bundled_arch[i];
+    }
+    return only;
 }
 
 // Order: HTP_ARCH env, SoC properties, the vendor's own stub, mapped stub (once a QNN device exists), the only skel in
@@ -409,18 +424,20 @@ static void *dlopen_cdsprpc(void) {
 // without LD_LIBRARY_PATH. Unknown arch: every stub that is present gets loaded.
 static void preload_htp_stubs(qnn_rt *rt, const char *fsr4_dir) {
     if (!use_bundled_qnn(fsr4_dir)) return; // the phone's libQnnHtp.so finds its own stub
-    static const char *const k_arch[2] = {"v79", "v81"};
-    static const char *const k_stubs[2] = {"libQnnHtpV79Stub.so", "libQnnHtpV81Stub.so"};
     const char *arch = htp_arch_for_dir(fsr4_dir);
-    int known = !strcmp(arch, k_arch[0]) || !strcmp(arch, k_arch[1]);
-    for (int i = 0; i < 2; i++) {
-        if (known && strcmp(arch, k_arch[i]) != 0) continue;
-        char full[640];
-        if (!resolve_qnn_lib_path(fsr4_dir, k_stubs[i], full, sizeof full)) continue;
-        rt->lib_stub[i] = dlopen_qnn_lib_flags(fsr4_dir, k_stubs[i], RTLD_NOW | RTLD_GLOBAL);
-        if (!rt->lib_stub[i]) F4_LOGW("preload %s failed: %s", full, dlerror());
+    int known = 0;
+    for (size_t i = 0; i < BUNDLED_ARCHES; i++) if (!strcmp(arch, k_bundled_arch[i])) known = 1;
+    int loaded = 0;
+    for (size_t i = 0; i < BUNDLED_ARCHES; i++) {
+        if (known && strcmp(arch, k_bundled_arch[i]) != 0) continue;
+        char stub[48], full[640];
+        snprintf(stub, sizeof stub, "libQnnHtpV%sStub.so", k_bundled_arch[i] + 1);
+        if (!resolve_qnn_lib_path(fsr4_dir, stub, full, sizeof full)) continue;
+        rt->lib_stub[i] = dlopen_qnn_lib_flags(fsr4_dir, stub, RTLD_NOW | RTLD_GLOBAL);
+        if (rt->lib_stub[i]) loaded++;
+        else F4_LOGW("preload %s failed: %s", full, dlerror());
     }
-    if (!known && rt->lib_stub[0] && rt->lib_stub[1]) {
+    if (!known && loaded > 1) {
         pthread_mutex_lock(&g_htp_arch_mu);
         g_htp_stubs_preloaded_all = 1;
         pthread_mutex_unlock(&g_htp_arch_mu);
@@ -898,7 +915,7 @@ static void rt_teardown_locked(void) {
     if (rt->lib_prep) dlclose(rt->lib_prep);
     if (rt->lib_htp) dlclose(rt->lib_htp);
     if (rt->lib_sys) dlclose(rt->lib_sys);
-    for (int i = 0; i < 2; i++) if (rt->lib_stub[i]) dlclose(rt->lib_stub[i]);
+    for (int i = 0; i < 4; i++) if (rt->lib_stub[i]) dlclose(rt->lib_stub[i]);
     if (rt->lib_cdsp) dlclose(rt->lib_cdsp);
     memset(rt, 0, sizeof *rt);
     pthread_mutex_lock(&g_htp_arch_mu);

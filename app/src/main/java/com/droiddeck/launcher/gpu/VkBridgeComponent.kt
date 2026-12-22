@@ -13,6 +13,9 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
     @Volatile private var pid = -1
     @Volatile private var exited = false
     @Volatile private var stopping = false
+    @Volatile private var awaiting = false
+    private val output = java.util.ArrayDeque<String>()
+    @Volatile private var outputDone = false
 
     override fun start() {
         killServer()
@@ -21,6 +24,7 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
         synchronized(owners) {
             latest = this
             killed = null
+            crashed = null
         }
         val binary = File(app().applicationInfo.nativeLibraryDir, BINARY)
         if (!binary.isFile) {
@@ -36,11 +40,15 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
         }
         socket.delete()
         exited = false
+        synchronized(output) { output.clear() }
+        outputDone = false
         val cmd = listOf(binary.absolutePath, "--socket", socket.absolutePath, "--log", logFile.absolutePath,
             "--cache-dir", cacheDir.absolutePath)
             .joinToString(" ") { it.replace("\\", "\\\\").replace(" ", "\\ ") }
         val env = arrayOf("HOME=" + app().filesDir)
-        pid = HostProcess.start(cmd, env, app().filesDir, { status -> noteExit(status) }, { line -> Log.i(TAG, line) })
+        pid = HostProcess.start(cmd, env, app().filesDir, { status -> noteExit(status) },
+            { line -> Log.i(TAG, line); noteOutput(line) }, null, { outputDone = true })
+        awaiting = pid > 0 && !exited
         val began = System.currentTimeMillis()
         val deadline = began + 15_000L
         while (!socket.exists() && !exited && System.currentTimeMillis() < deadline) {
@@ -52,18 +60,42 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
         if (!socket.exists() && VkBridgeNative.start(app(), socket, logFile, cacheDir)) Log.i(TAG, "server ready in the app's process at $socket")
     }
 
+    @VisibleForTesting internal fun noteOutput(line: String) {
+        synchronized(output) {
+            if (output.size >= OUTPUT_LINES) output.removeFirst()
+            output.addLast(line)
+        }
+    }
+
+    private fun crashReasonAfterOutput(): String {
+        val until = System.currentTimeMillis() + OUTPUT_DRAIN_MS
+        while (!outputDone && System.currentTimeMillis() < until) {
+            try { Thread.sleep(10L) } catch (e: InterruptedException) { Thread.currentThread().interrupt(); break }
+        }
+        val lines = synchronized(output) { output.toList() }
+        return crashReason(lines.asSequence()).ifEmpty { crashReason(logTail(logFile)) }
+    }
+
     /** The server process's exit callback. */
     @VisibleForTesting internal fun noteExit(status: Int) {
         val byAndroid = isKilledBySystem(status, stopping)
         val low = byAndroid && runCatching { lowMemoryAtEnd(logTail(logFile)) }.getOrDefault(false)
+        val crash = isCrashStatus(status)
+        val why = if (crash) runCatching { crashReasonAfterOutput() }.getOrDefault("") else ""
         // the check and the write under the lock the resets take: a late callback of an older session never publishes after one
-        synchronized(owners) { if (byAndroid && latest === this) killed = Killed(status, low) }
+        synchronized(owners) {
+            if (byAndroid && latest === this) killed = Killed(status, low)
+            if (crash && latest === this) crashed = Crashed(status, why)
+        }
         exited = true
+        awaiting = false
         Log.w(TAG, "server exited with status $status")
         runCatching {
             logFile.appendText("== vkbridge server exited with status $status\n")
             if (byAndroid) logFile.appendText("== killed by the system while the session ran" +
                 (if (low) ", with memory low" else "") + " (not stopped by the app)\n")
+            if (crash) logFile.appendText("== the server crashed while the session ran" +
+                (if (why.isNotEmpty()) ": $why" else "") + " (not stopped by the app)\n")
         }
     }
 
@@ -71,9 +103,12 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
     @VisibleForTesting internal fun adopt(serverPid: Int) {
         stopping = false
         exited = false
+        awaiting = true
+        outputDone = true
         synchronized(owners) {
             latest = this
             killed = null
+            crashed = null
         }
         pid = serverPid
     }
@@ -116,7 +151,9 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
      *  end a moment before the exit callback runs). */
     internal fun awaitExitNoted(ms: Long) {
         val until = System.currentTimeMillis() + ms
-        while (!exited && !stopping && pid > 0 && !processAlive(pid) && System.currentTimeMillis() < until) {
+        while (!exited && awaiting && System.currentTimeMillis() < until) {
+            val p = pid
+            if (p > 0 && processAlive(p)) return
             try { Thread.sleep(25L) } catch (e: InterruptedException) { Thread.currentThread().interrupt(); return }
         }
     }
@@ -125,14 +162,20 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
      *  whether its log said memory was low at the end. */
     data class Killed(val status: Int, val lowMemory: Boolean)
 
+    data class Crashed(val status: Int, val reason: String)
+
     companion object {
         private const val TAG = "VkBridge"
         private const val CACHE_DIR = "vkbridge-pipelines"
         private const val MODE_FILE = "mode"
         private val owners = ConcurrentHashMap<String, VkBridgeComponent>()
         private const val SIGKILL_STATUS = 128 + 9
+        private const val OUTPUT_LINES = 64
+        private const val OUTPUT_DRAIN_MS = 250L
+        private val CRASH_STATUSES = intArrayOf(128 + 4, 128 + 6, 128 + 7, 128 + 8, 128 + 11)
         @Volatile private var latest: VkBridgeComponent? = null
         @Volatile private var killed: Killed? = null
+        @Volatile private var crashed: Crashed? = null
 
         /** The current session's bridge server, if the system killed it while the session ran (MaliBridge#18:
          *  Android's low-memory killer takes the server, and the game goes with it). Waits briefly for an exit
@@ -143,6 +186,7 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
             synchronized(owners) {
                 latest = null
                 killed = null
+                crashed = null
             }
         }
 
@@ -151,9 +195,31 @@ class VkBridgeComponent(private val socket: File, private val logFile: File) : S
             return killed
         }
 
+        fun crashedDuringSession(waitMs: Long = 1_000L): Crashed? {
+            latest?.awaitExitNoted(waitMs)
+            return crashed
+        }
+
+        fun endedDuringSession(waitMs: Long = 1_000L): Pair<Crashed?, Killed?> {
+            latest?.awaitExitNoted(waitMs)
+            synchronized(owners) { return crashed to killed }
+        }
+
         /** SIGKILL that the app did not send: Android's low-memory killer or its phantom-process limits. A crash
          *  is another signal and has its own reports; the app's own stop kills with SIGKILL too. */
         fun isKilledBySystem(status: Int, stopping: Boolean): Boolean = status == SIGKILL_STATUS && !stopping
+
+        fun isCrashStatus(status: Int): Boolean = CRASH_STATUSES.any { it == status }
+
+        fun crashReason(lines: Sequence<String>): String {
+            var reason = ""
+            for (line in lines) {
+                val llvm = line.indexOf("LLVM ERROR: ")
+                if (llvm >= 0) reason = line.substring(llvm).trim()
+                else if (reason.isEmpty() && line.contains("vkbridge-server E crashed with signal")) reason = line.trim()
+            }
+            return reason.take(160)
+        }
 
         /** True when the server's last word on memory was "low": the last `mem:` line marked `(low)`, or a
          *  "memory low:" warning not followed by the line that says it is back. */

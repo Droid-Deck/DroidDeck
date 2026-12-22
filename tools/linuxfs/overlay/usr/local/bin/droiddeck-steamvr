@@ -242,6 +242,7 @@ JSON
     export VK_LAYER_PATH="$layer${VK_LAYER_PATH:+:$VK_LAYER_PATH}"
     export VK_INSTANCE_LAYERS="VK_LAYER_DROIDDECK_vr${VK_INSTANCE_LAYERS:+:$VK_INSTANCE_LAYERS}"
     export VK_LOADER_LAYERS_DISABLE="${VK_LOADER_LAYERS_DISABLE:-~implicit~}"
+    export VK_LOADER_LAYERS_ALLOW="VK_LAYER_DROIDDECK_vram_cap${VK_LOADER_LAYERS_ALLOW:+,$VK_LOADER_LAYERS_ALLOW}"
     configure_graphics
     export LD_PRELOAD="$layer/libdroiddeck_vr_scheduling.so${LD_PRELOAD:+:$LD_PRELOAD}"
     if [ "${DROIDDECK_VR_PRESENT:-}" = questwsi ]; then
