@@ -44,6 +44,9 @@ class RumbleComponent : SessionPart() {
     }
 
     internal var controllerMotors: (Int) -> Motors? = ::lookupController
+    internal var steamPadPlayer: (Int) -> Int? = { node ->
+        SessionState.fakeInputDir?.let { InputSysfsComponent.steamPadPlayer(it, node) }
+    }
     internal var deviceConnected: (Int) -> Boolean = { InputDevice.getDevice(it) != null }
     internal var motorLooper: Looper? = null
     internal var processStart: (Int) -> String? = ::readProcessStart
@@ -201,8 +204,9 @@ class RumbleComponent : SessionPart() {
 
     private fun target(slot: Int): Motors? {
         JoyCon.vrRumbleDevice(slot)?.let { hand -> return if (hand == PadBridge.NO_CONTROLLER) null else motors(hand) }
-        val left = PadBridge.joyConForSlot(slot, JoyCon.LEFT)
-        val right = PadBridge.joyConForSlot(slot, JoyCon.RIGHT)
+        val player = playerFor(slot)
+        val left = PadBridge.joyConForSlot(player, JoyCon.LEFT)
+        val right = PadBridge.joyConForSlot(player, JoyCon.RIGHT)
         if (left != PadBridge.NO_CONTROLLER && right != PadBridge.NO_CONTROLLER) {
             val key = (left.toLong() shl 32) or (right.toLong() and 0xFFFFFFFFL)
             joyConPairs[key]?.let { return it }
@@ -210,10 +214,14 @@ class RumbleComponent : SessionPart() {
             val r = motors(right)
             if (l != null && r != null) return JoyConPairMotors(l, r) { part, owner -> partOwnedByOther(part, owner) }.also { joyConPairs[key] = it }
         }
-        val id = PadBridge.controllerForSlot(slot)
+        val id = PadBridge.controllerForSlot(player)
         if (id != PadBridge.NO_CONTROLLER && deviceConnected(id)) motors(id)?.let { return it }
         return activeMotors(id) ?: phone
     }
+
+    private fun playerFor(slot: Int): Int =
+        if (slot in InputSysfsComponent.FIRST_VIRTUAL until InputSysfsComponent.NODE_LIMIT) steamPadPlayer(slot) ?: slot
+        else slot
 
     private fun activeMotors(except: Int): Motors? {
         val active = PadBridge.activeControllerId()
@@ -280,6 +288,7 @@ class RumbleComponent : SessionPart() {
         if (Build.VERSION.SDK_INT >= 31) {
             val manager = device.vibratorManager
             val ids = manager.vibratorIds.sortedArray()
+            logController(device, ids.contentToString(), manager.defaultVibrator.hasVibrator())
             if (ids.isNotEmpty()) {
                 return if (JoyCon.side(device) >= 0) JoyConMotors(name, manager) else PadMotors(name, manager, ids)
             }
@@ -288,7 +297,14 @@ class RumbleComponent : SessionPart() {
         }
         @Suppress("DEPRECATION")
         val vibrator = device.vibrator
+        logController(device, "unlisted", vibrator.hasVibrator())
         return if (vibrator.hasVibrator()) LegacyPadMotors(name, vibrator) else null
+    }
+
+    private fun logController(device: InputDevice, vibratorIds: String, defaultVibrator: Boolean) {
+        Log.i(TAG, "rumble: \"%s\" (%04x:%04x, id %d, sources 0x%x, keyboard type %d) vibrators %s, default vibrator %b".format(
+            device.name, device.vendorId, device.productId, device.id, device.sources, device.keyboardType,
+            vibratorIds, defaultVibrator))
     }
 
     private fun motors(id: Int): Motors? {
