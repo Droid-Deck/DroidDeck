@@ -708,6 +708,7 @@ class SessionService : Service() {
         com.droiddeck.launcher.stores.StoreLaunchRequests.start(this)
         com.droiddeck.launcher.discord.DiscordPresence.start(this)
 
+        com.droiddeck.launcher.runtime.HostWatchdog.acquire(this, gen)
         val sessionDir = openSessionFolder()
         try {
             SessionEvents.step("game-environment") {
@@ -747,7 +748,7 @@ class SessionService : Service() {
                 .onFailure { Log.w(TAG, "forced components", it) }
         }
         try {
-            SessionEvents.step("client-environment") { addClientEnvironment(guest, steamHere, agentEnvironment, customEnvironment) }
+            SessionEvents.step("client-environment") { addClientEnvironment(guest, gen, steamHere, agentEnvironment, customEnvironment) }
             if (SessionState.mode == MODE_DESKTOP && DeviceSupport.mali()) {
                 SessionFiles.guardMaliRedraw(this, root, guest)
             }
@@ -1054,6 +1055,12 @@ class SessionService : Service() {
             abandonStart(gen, sessionDir)
             return
         }
+        if (!com.droiddeck.launcher.runtime.HostWatchdog.awaitReady()) {
+            com.droiddeck.launcher.runtime.HostWatchdog.retryStart(this)
+            if (!com.droiddeck.launcher.runtime.HostWatchdog.awaitReady()) {
+                Log.w(TAG, "host watchdog did not become ready before component startup")
+            }
+        }
         val started = ArrayList<SessionPart>()
         try {
             for (part in components.toList()) {
@@ -1129,12 +1136,20 @@ class SessionService : Service() {
             val workers = ownWorkers
             if (pid > 1) {
                 Thread({
-                    teardown(pid, workerSession = workers)
-                    stopLast.forEach { runCatching { it.stop() } }
+                    try {
+                        teardown(pid, workerSession = workers)
+                        stopLast.forEach { runCatching { it.stop() } }
+                    } finally {
+                        com.droiddeck.launcher.runtime.HostWatchdog.release(gen)
+                    }
                 }, "session-teardown").start()
             } else {
-                com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workers)
-                stopLast.forEach { runCatching { it.stop() } }
+                try {
+                    com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workers)
+                    stopLast.forEach { runCatching { it.stop() } }
+                } finally {
+                    com.droiddeck.launcher.runtime.HostWatchdog.release(gen)
+                }
             }
             return
         }
@@ -1168,16 +1183,23 @@ class SessionService : Service() {
                         (if (workers > 0) com.droiddeck.launcher.runtime.GuestWorkers.guestPids(workers) else emptyList())
                 },
                 suspendAudio = {
+                    val relay = components.firstNotNullOfOrNull { it as? DirectAudioRelayComponent }
+                    val relayOutputStopping = relay?.setOutputEnabled(false)
+                    if (relayOutputStopping == false) Log.w(TAG, "could not stop DirectAudio output")
                     if (!pulse.setSinkSuspended(true)) Log.w(TAG, "could not suspend audio sink")
                     if (!pulse.setMicSuspended(true)) Log.w(TAG, "could not suspend microphone source")
-                    val relay = components.firstNotNullOfOrNull { it as? DirectAudioRelayComponent }
                     if (relay != null && !relay.awaitMicReleased(MIC_RELEASE_TIMEOUT_MS)) {
                         Log.w(TAG, "microphone still open after ${MIC_RELEASE_TIMEOUT_MS} ms; suspending anyway")
+                    }
+                    if (relay != null && relayOutputStopping == true && !relay.awaitOutputStopped(OUTPUT_RELEASE_TIMEOUT_MS)) {
+                        Log.w(TAG, "DirectAudio output still started after ${OUTPUT_RELEASE_TIMEOUT_MS} ms; suspending anyway")
                     }
                 },
                 resumeAudio = {
                     if (!pulse.setSinkSuspended(false)) Log.w(TAG, "could not resume audio sink")
                     if (!pulse.setMicSuspended(false)) Log.w(TAG, "could not resume microphone source")
+                    val relay = components.firstNotNullOfOrNull { it as? DirectAudioRelayComponent }
+                    if (relay?.setOutputEnabled(true) == false) Log.w(TAG, "could not resume DirectAudio output")
                 },
                 zramControl = File(filesDir, "${LinuxRuntime.DIR}/tmp/.dd-zram"),
                 clockControl = File(filesDir, "${LinuxRuntime.DIR}/tmp/.dd-clock"),
@@ -1237,18 +1259,23 @@ class SessionService : Service() {
         gen: Int, sessionDir: File, started: List<SessionPart> = emptyList(), bridgeLater: Boolean = false,
     ): List<SessionPart> {
         val (ended, endedArch) = synchronized(stopLock) {
-            if (gen != sessionGen || SessionState.running) return emptyList()
-            components.clear()
-            GpuClockPin.stop(this)
-            GameThreadHints.stop()
-            runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStop(this) }
-            com.droiddeck.launcher.stores.StoreLaunchRequests.stop()
-            MemoryLog.stop()
-            val ended = synchronized(SessionPaths) {
-                if (SessionPaths.current() == sessionDir) SessionPaths.take() else null
+            if (gen != sessionGen || SessionState.running) null
+            else {
+                components.clear()
+                GpuClockPin.stop(this)
+                GameThreadHints.stop()
+                runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStop(this) }
+                com.droiddeck.launcher.stores.StoreLaunchRequests.stop()
+                MemoryLog.stop()
+                val ended = synchronized(SessionPaths) {
+                    if (SessionPaths.current() == sessionDir) SessionPaths.take() else null
+                }
+                if (ended != null) SessionArtifacts.collectionStarted(ended)
+                ended to SessionState.steamClientArch
             }
-            if (ended != null) SessionArtifacts.collectionStarted(ended)
-            ended to SessionState.steamClientArch
+        } ?: run {
+            if (!bridgeLater) com.droiddeck.launcher.runtime.HostWatchdog.release(gen)
+            return emptyList()
         }
         val (stopFirst, bridge) = com.droiddeck.launcher.gpu.VkBridgeComponent.stopOrder(started)
         val stopNow = if (bridgeLater) stopFirst else stopFirst + bridge
@@ -1259,6 +1286,7 @@ class SessionService : Service() {
                 Log.w(TAG, "stopping ${it.javaClass.simpleName}", e)
             }
         }
+        if (!bridgeLater) com.droiddeck.launcher.runtime.HostWatchdog.release(gen)
         if (ended != null) Thread({ collectSessionArtifacts(ended, endedArch) }, "session-collect").start()
         return if (bridgeLater) bridge else emptyList()
     }
@@ -1297,7 +1325,7 @@ class SessionService : Service() {
         return com.droiddeck.launcher.input.GesturePrefs.read(this, game).relativeMouseMode
     }
 
-    private fun addClientEnvironment(guest: MutableList<String>, steamHere: Boolean,
+    private fun addClientEnvironment(guest: MutableList<String>, gen: Int, steamHere: Boolean,
                                      agentEnvironment: List<String>, customEnvironment: List<String>) {
         guest.add("/usr/bin/env")
         guest.add("-i")
@@ -1327,6 +1355,15 @@ class SessionService : Service() {
         guest.add("XDG_SESSION_TYPE=wayland")
         guest.add("WAYLAND_DISPLAY=wayland-0")
         guest.add("DD_ANDROID_CLIPBOARD=" + File(filesDir, "session/android-clipboard").path)
+        if (SessionState.mode == MODE_DESKTOP) {
+            synchronized(stopLock) {
+                SessionState.sessionId?.takeIf { gen == sessionGen }?.also {
+                    com.droiddeck.launcher.input.SessionClipboard.clearGuestQueue(this, it)
+                }
+            }?.let { sessionId ->
+                guest.add("DD_GUEST_CLIPBOARD=" + com.droiddeck.launcher.input.SessionClipboard.guestFile(this, sessionId).path)
+            }
+        }
         guest.add("GAMESCOPE_FORCE_GENERAL_QUEUE=1")
         guest.add("MESA_LOADER_DRIVER_OVERRIDE=zink")
         guest.add("GALLIUM_DRIVER=zink")
@@ -3021,15 +3058,17 @@ class SessionService : Service() {
                     else com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workers)
                     killGuestLeftovers(ended)
                     stopLast.forEach(::stopPart)
+                    com.droiddeck.launcher.runtime.HostWatchdog.release(stoppedGen)
                     pruneSystemVulkanRuntime()
                     finishSessionStop(status, stoppedGen, collectEnded)
                     if (launcherEnded) importLauncherGames()
                 }, "session-teardown").start()
             } else {
-                Thread({ pruneSystemVulkanRuntime() }, "system-vulkan-prune").start()
                 Thread({
                     com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workers)
                     stopLast.forEach(::stopPart)  // after the guest's programs in workers (see above)
+                    com.droiddeck.launcher.runtime.HostWatchdog.release(stoppedGen)
+                    pruneSystemVulkanRuntime()
                     com.droiddeck.launcher.stores.gog.GogComet.end(stoppedSession)
                     finishSessionStop(status, stoppedGen, collectEnded)
                     if (launcherEnded) importLauncherGames()
@@ -3301,6 +3340,7 @@ class SessionService : Service() {
         private const val TAG = "SessionService"
         private const val TRACER_NICE = -6
         private const val MIC_RELEASE_TIMEOUT_MS = 5_000L
+        private const val OUTPUT_RELEASE_TIMEOUT_MS = 2_000L
         private const val TU_DEBUG_SWITCH = "Download/droiddeck-tu-debug"
         private const val GAME_PREFIX = "DROIDDECK_GAME_"
         private const val LEGACY_ENV_SWITCH = "Download/droiddeck-env"
