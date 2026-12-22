@@ -476,6 +476,8 @@ object GuestWorkers {
     // A game's start hands off a burst of programs (Wine's services, the agent's checks) within a few
     // seconds: bound ahead while the client starts it, not forked while the game draws its first frames.
     private const val LAUNCH_WORKERS = 16
+    private const val LOW_RAM_LAUNCH_WORKERS = 4
+    internal const val LOW_RAM_THRESHOLD_MB = 9L * 1024
     private const val LAUNCH_MS = 20_000L
     @Volatile private var launchUntil = 0L
     private val launches = java.util.concurrent.atomic.AtomicInteger()
@@ -775,10 +777,20 @@ object GuestWorkers {
         }, "guest-worker-warm").apply { isDaemon = true; start() }
     }
 
-    /** A game is about to start: [LAUNCH_WORKERS] bound ahead, back to [WARM_WORKERS] once it is up. */
+    internal fun launchWorkersForRamMb(totalRamMb: Long): Int =
+        if (totalRamMb in 1L..LOW_RAM_THRESHOLD_MB) LOW_RAM_LAUNCH_WORKERS else LAUNCH_WORKERS
+
+    private fun totalRamMb(context: Context): Long = runCatching {
+        val info = ActivityManager.MemoryInfo()
+        context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info)
+        info.totalMem shr 20
+    }.getOrDefault(0L)
+
+    /** A game is about to start: workers bound ahead, back to [WARM_WORKERS] once it is up. */
     fun expectLaunch(context: Context) {
         val app = context.applicationContext
-        val raised = synchronized(slots) { (warmTarget > 0).also { if (it) warmTarget = LAUNCH_WORKERS } }
+        val target = launchWorkersForRamMb(totalRamMb(app))
+        val raised = synchronized(slots) { (warmTarget > 0).also { if (it) warmTarget = target } }
         if (!raised) return
         launchUntil = android.os.SystemClock.elapsedRealtime() + LAUNCH_MS
         val launch = launches.incrementAndGet()
@@ -791,7 +803,7 @@ object GuestWorkers {
             }
             if (launches.get() != launch) return@Thread
             val extra = synchronized(slots) {
-                if (warmTarget != LAUNCH_WORKERS) emptyList()
+                if (warmTarget != target) emptyList()
                 else {
                     warmTarget = WARM_WORKERS
                     List((warm.size - WARM_WORKERS).coerceAtLeast(0)) { warm.removeLast() }

@@ -1320,6 +1320,9 @@ case $mode in
           _dd_swap_room=$((_total / 5 * 2))
           [ "$_dd_swap_room" -ge $((128 * 1024)) ] || _dd_swap_room=$((128 * 1024))
           _dd_swap_room=$((_room - _dd_swap_room))
+          _dd_urgent_swap_room=$((_total / 8))
+          [ "$_dd_urgent_swap_room" -ge $((128 * 1024)) ] || _dd_urgent_swap_room=$((128 * 1024))
+          _dd_urgent_swap_room=$((_room - _dd_urgent_swap_room))
           _dd_saving=600
           if [ -r /sys/block/zram0/mm_stat ] && read -r _orig _comp _mem _u 2>/dev/null < /sys/block/zram0/mm_stat; then
             case $_orig$_mem in
@@ -1466,6 +1469,7 @@ case $mode in
         }
         dd_memory_relieve() {
           local _mode=2 _budget _gain=0 _rest _cap=$((256 * 1024)) _all=$((1024 * 1024))
+          local _urgent_room=-1 _rem
           _dd_polls=0 _dd_pass_at=$SECONDS
           if [ "$_dd_need" -le 0 ]; then
             _dd_rest=0
@@ -1473,7 +1477,13 @@ case $mode in
           fi
           [ "$_dd_rest" = 0 ] || [ "$_dd_force" = 1 ] || [ "$SECONDS" -ge "$_dd_rest_until" ] ||
             [ "$_dd_available" -lt $((_dd_rest_available - _dd_floor / 8)) ] || return 0
-          if [ "$_dd_swap_room" -lt $((64 * 1024)) ]; then
+          if [ "$_dd_force" = 1 ] && [ "$_dd_game" = 1 ] && [ "$_dd_focus" = 0 ] &&
+             [ "$_dd_mem_total" -gt 0 ] && [ "$_dd_mem_total" -le $((9 * 1024 * 1024)) ] &&
+             [ "${#_dd_client[@]}" -gt 0 ] &&
+             [ "${_dd_urgent_swap_room:-$_dd_swap_room}" -gt "$_dd_swap_room" ]; then
+            _urgent_room=$_dd_urgent_swap_room
+          fi
+          if [ "$_dd_swap_room" -lt $((64 * 1024)) ] && [ "$_urgent_room" -lt $((64 * 1024)) ]; then
             if [ $((SECONDS - _dd_full_at)) -ge 60 ]; then
               _dd_full_at=$SECONDS
               step "memory: available $((_dd_available / 1024)) MB and zRAM has no room left"
@@ -1485,7 +1495,7 @@ case $mode in
           else
             _cap=$((_cap - _dd_returned)) _all=$((_all - _dd_returned))
           fi
-          if [ "${#_dd_pids[@]}" -gt 0 ] && [ "$_all" -ge 4096 ] &&
+          if [ "${#_dd_pids[@]}" -gt 0 ] && [ "$_all" -ge 4096 ] && [ "$_dd_swap_room" -ge $((64 * 1024)) ] &&
              { [ "$_dd_hard" -gt 0 ] ||
                { [ "$_dd_game" = 1 ] && [ "$_dd_focus" != 1 ] && [ $((SECONDS - _dd_back_at)) -ge 30 ]; }; }; then
             _budget=$((_dd_need * 1000 / _dd_saving))
@@ -1497,6 +1507,23 @@ case $mode in
             dd_zram_trim "$_mode" "$_budget" "${_dd_sorted[@]}"
             _dd_added=()
             _gain=$((_dd_trimmed * _dd_saving / 1000))
+            _dd_swap_room=$((_dd_swap_room - _dd_trimmed)) _all=$((_all - _dd_trimmed))
+            [ "$_urgent_room" -lt 0 ] || _urgent_room=$((_urgent_room - _dd_trimmed))
+            [ "$_cap" -le "$_all" ] || _cap=$_all
+            _dd_client_out=$((_dd_client_out + _dd_trimmed)) _dd_note_client=$((_dd_note_client + _dd_trimmed))
+            [ "$_dd_trimmed" = 0 ] || _dd_trim_at=$SECONDS
+          fi
+          _rem=$((_dd_need - _gain))
+          if [ "$_urgent_room" -ge $((64 * 1024)) ] && [ "$_dd_swap_room" -lt $((64 * 1024)) ] &&
+             [ "$_rem" -ge 4096 ] && [ "$_all" -ge 4096 ]; then
+            _budget=$((_rem * 1000 / _dd_saving))
+            [ "$_budget" -le "$_all" ] || _budget=$_all
+            [ "$_budget" -le "$_urgent_room" ] || _budget=$_urgent_room
+            _dd_goal=$((_dd_available + _dd_need))
+            _dd_added=()
+            dd_largest_first "${_dd_client[@]}"
+            dd_zram_trim "$_mode" "$_budget" "${_dd_sorted[@]}"
+            _gain=$((_gain + _dd_trimmed * _dd_saving / 1000))
             _dd_swap_room=$((_dd_swap_room - _dd_trimmed)) _all=$((_all - _dd_trimmed))
             [ "$_cap" -le "$_all" ] || _cap=$_all
             _dd_client_out=$((_dd_client_out + _dd_trimmed)) _dd_note_client=$((_dd_note_client + _dd_trimmed))

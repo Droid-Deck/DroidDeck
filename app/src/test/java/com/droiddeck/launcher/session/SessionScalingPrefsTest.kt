@@ -1,13 +1,16 @@
 package com.droiddeck.launcher.session
 
+import android.app.ActivityManager
 import android.content.Context
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -151,5 +154,30 @@ class SessionScalingPrefsTest {
         assertEquals(null, SessionPrefs.fpsLimitKey(SessionService.MODE_RUN, "not-a-game"))
         SessionPrefs.saveFpsLimit(ctx, game, 0)
         assertEquals(0, SessionPrefs.savedFpsLimit(ctx, game))
+    }
+
+    @Test fun lowRamDevicesDefaultSteamTo720pWithoutOverridingExplicitChoices() {
+        assertFalse(SessionPrefs.allowNativeSteamDefault(4096))
+        assertFalse(SessionPrefs.allowNativeSteamDefault(7500))
+        assertTrue(SessionPrefs.allowNativeSteamDefault(11_500))
+        assertTrue(SessionPrefs.allowNativeSteamDefault(0))
+
+        val context = RuntimeEnvironment.getApplication()
+        val am = context.getSystemService(ActivityManager::class.java)!!
+        val info = ActivityManager.MemoryInfo().apply { totalMem = 7_500L shl 20 }
+        Shadows.shadowOf(am).setMemoryInfo(info)
+
+        val panel = 2340 to 1080
+        assertEquals(SessionDisplay.DEFAULT_RESOLUTION, SessionPrefs.resolutionChoice(context, "steam", panel))
+        assertEquals(SessionDisplay.LEGACY_STEAM_PORTRAIT_RESOLUTION,
+            SessionPrefs.resolutionChoice(context, "steam", panel, portrait = true))
+
+        SessionPrefs.setResolutionChoice(context, "steam", SessionDisplay.MATCH_SCREEN)
+        assertEquals(SessionDisplay.MATCH_SCREEN, SessionPrefs.resolutionChoice(context, "steam", panel))
+
+        Shadows.shadowOf(am).setMemoryInfo(ActivityManager.MemoryInfo().apply { totalMem = 12_000L shl 20 })
+        context.getSharedPreferences("session", Context.MODE_PRIVATE).edit().clear().commit()
+        assertEquals(SessionDisplay.MATCH_SCREEN, SessionPrefs.resolutionChoice(context, "steam", panel))
+        assertEquals(SessionDisplay.MATCH_SCREEN, SessionPrefs.resolutionChoice(context, "steam", panel, portrait = true))
     }
 }

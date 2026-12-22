@@ -322,6 +322,33 @@ _dd_pids=(10 20) _dd_client=(10 20) _dd_game=1 _dd_focus=0 _dd_saving=500
             self.sample(available=800, zram=(6144, 3586)) + 'relieve 800\n' +
             self.sample(available=800, zram=(6144, 3710)) + 'relieve 800\nNOW=30; relieve 800\n'))
 
+    def test_low_ram_forced_reclaim_can_trim_client_past_two_fifths_reserve(self):
+        self.assertEqual(['trim:3:826:10 20'], self.relieve(
+            self.sample(total=7168, available=400, zram=(6144, 4200)) + f'paged={128 * MB}; relieve 400\n'))
+
+    def test_low_ram_forced_reclaim_excludes_added_background_programs_past_two_fifths_reserve(self):
+        added = '_dd_pids=(10 20 30) _dd_client=(10 20)\n'
+        self.assertEqual(['trim:3:826:10 20'], self.relieve(
+            added + self.sample(total=7168, available=400, zram=(6144, 4200)) + f'paged={128 * MB}; relieve 400\n'))
+        self.assertEqual(['trim:3:100:10 20 30', 'trim:3:726:10 20'], self.relieve(
+            added + 'dd_game_windows() { _dd_front=([99]=1); _dd_blind=0; }\n'
+            'dd_behind_game() { [ "$1" = 30 ]; }\n'
+            + self.sample(total=7168, available=400, zram=(6144, 3586)) + 'relieve 400\n'))
+
+    def test_low_ram_forced_reclaim_requires_confirmed_background_client(self):
+        for state in ('_dd_game=1 _dd_focus=1', '_dd_game=0 _dd_focus=1', '_dd_game=0 _dd_focus=0', '_dd_game=1 _dd_focus=2'):
+            with self.subTest(state=state):
+                self.assertEqual(['step:memory: available 400 MB and zRAM has no room left'], self.relieve(
+                    f'{state}\n' + self.sample(total=7168, available=400, zram=(6144, 4200)) + 'relieve 400\n'))
+
+    def test_low_ram_forced_reclaim_still_stops_at_one_eighth_reserve(self):
+        self.assertEqual(['step:memory: available 400 MB and zRAM has no room left'], self.relieve(
+            self.sample(total=7168, available=400, zram=(6144, 5500)) + 'relieve 400\n'))
+
+    def test_high_ram_devices_keep_two_fifths_reserve_even_when_forced(self):
+        self.assertEqual(['step:memory: available 500 MB and zRAM has no room left'], self.relieve(
+            self.sample(total=11264, available=500, zram=(6144, 4200)) + 'relieve 500\n'))
+
     def test_small_trims_are_not_logged(self):
         self.assertEqual(['step:memory: available 1000 MB, falling 30 MB/s, compressed 20 MB of the client and 0 MB of the session'],
                          [line for line in self.relieve(

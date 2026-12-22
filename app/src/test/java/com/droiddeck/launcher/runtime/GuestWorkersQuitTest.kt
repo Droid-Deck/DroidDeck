@@ -6,6 +6,7 @@ import android.os.DeadObjectException
 import android.os.IBinder
 import android.os.Parcel
 import android.os.Process
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -43,5 +44,15 @@ class GuestWorkersQuitTest {
     fun theQuitCodeIsNotTheRunCode() {
         assertFalse(GuestWorker.QUIT == GuestWorker.RUN)
         assertTrue(GuestWorker.QUIT <= IBinder.LAST_CALL_TRANSACTION)
+    }
+
+    @Test
+    fun launchWorkersScaleDownOnEightGbAndSmallerDevices() {
+        assertEquals(4, GuestWorkers.launchWorkersForRamMb(4096))
+        assertEquals(4, GuestWorkers.launchWorkersForRamMb(7500))
+        assertEquals(4, GuestWorkers.launchWorkersForRamMb(GuestWorkers.LOW_RAM_THRESHOLD_MB))
+        assertEquals(16, GuestWorkers.launchWorkersForRamMb(GuestWorkers.LOW_RAM_THRESHOLD_MB + 1))
+        assertEquals(16, GuestWorkers.launchWorkersForRamMb(12_000))
+        assertEquals(16, GuestWorkers.launchWorkersForRamMb(0))
     }
 }
