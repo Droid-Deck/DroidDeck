@@ -3725,6 +3725,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             driverId?.let { turnip.driverPath(it) }, driverId?.let { turnip.libraryName(it) },
             applicationInfo.nativeLibraryDir, size.first, size.second, refreshHz(holder), compositorFpsLimit(), outputFpsLimit(),
             outputFrameRateVote(refreshHz(holder), holder),
+            publishTextRecipient = true,
         )
         onOutputAttached(holder)
         if (SessionState.running && size != previous.size) {

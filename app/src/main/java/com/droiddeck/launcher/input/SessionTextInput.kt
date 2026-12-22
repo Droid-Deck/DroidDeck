@@ -50,17 +50,13 @@ private class SessionTextDelivery(private val appContext: Context) {
     private val lock = Any()
     private var generation = 0L
     @Volatile private var active = false
-    private var fallbackCheckedAt = 0L
     private var fallbackPresent = false
-    private var fallbackProbeIdentity: SocketIdentity? = null
-    private var fallbackProbePending = false
     /** At most one kernel-blocked connect may stay alive; new probes reuse failure until it returns. */
     private val connectInFlight = AtomicBoolean(false)
     private var fallbackRejectedId: SocketIdentity? = null
     private var owner: Any? = null
     private var focusCheck: (() -> Boolean)? = null
     private var executor: ScheduledThreadPoolExecutor? = null
-    private var probeExecutor: ScheduledThreadPoolExecutor? = null
     private var socket: LocalSocket? = null
     private var pendingToken = 0
     private var runningToken = 0
@@ -93,38 +89,25 @@ private class SessionTextDelivery(private val appContext: Context) {
             Thread(runnable, "session-text-input").apply { isDaemon = true }
         }
         queue.executeExistingDelayedTasksAfterShutdownPolicy = false
-        val probes = ScheduledThreadPoolExecutor(1) { runnable ->
-            Thread(runnable, "session-text-probe").apply { isDaemon = true }
-        }
-        probes.executeExistingDelayedTasksAfterShutdownPolicy = false
         synchronized(lock) {
             this.owner = nextOwner
             focusCheck = hasFocus
             active = true
             executor = queue
-            probeExecutor = probes
-            fallbackCheckedAt = 0L
             fallbackPresent = false
-            fallbackProbeIdentity = null
-            fallbackProbePending = false
             fallbackRejectedId = null
-            scheduleFallbackProbeLocked(0L)
             if (failedToken != 0) scheduleRetryLocked(failedToken, INITIAL_DELAY_MS)
         }
         WaylandCompositor.setTextInputFallbackListener(guestListener)
     }
 
     fun stop(oldOwner: Any) {
-        var probesToStop: ScheduledThreadPoolExecutor? = null
         val detached = synchronized(lock) {
             if (owner !== oldOwner) return
             owner = null
             focusCheck = null
             active = false
-            fallbackCheckedAt = 0L
             fallbackPresent = false
-            fallbackProbeIdentity = null
-            fallbackProbePending = false
             fallbackRejectedId = null
             generation += 1
             val queue = executor
@@ -134,12 +117,9 @@ private class SessionTextDelivery(private val appContext: Context) {
             // barrier until the worker/helper settles; a grace timeout is not proof of non-delivery.
             val inFlight = token != 0 && (runningToken == token || failedToken == token)
             executor = null
-            probesToStop = probeExecutor
-            probeExecutor = null
             socket = null
             Triple(queue, open, if (inFlight) 0 else token)
         }
-        probesToStop?.shutdownNow()
         WaylandCompositor.clearTextInputFallbackListener(guestListener)
         handler.removeCallbacksAndMessages(null)
         detached.second?.let { requestCancel(it) }
@@ -459,80 +439,13 @@ private class SessionTextDelivery(private val appContext: Context) {
     }
 
     fun fallbackAvailable(): Boolean {
-        val now = SystemClock.uptimeMillis()
         synchronized(lock) {
-            // A busy/failed fallback still serializes later text behind the native queue,
-            // so keep the text route to preserve input order instead of switching to raw keys.
             if (!active) return false
-            val identity = socketIdentity()
-            if (identity == null || identity != fallbackProbeIdentity) {
-                fallbackPresent = false
-                scheduleFallbackProbeLocked(0L)
-                return false
-            }
-            val age = now - fallbackCheckedAt
-            if (age >= FALLBACK_CHECK_MS) {
-                fallbackPresent = false
-                scheduleFallbackProbeLocked(0L)
-                return false
-            }
-            // Start refreshing before the cached result expires so a pending probe is not an outage.
-            if (age >= FALLBACK_REFRESH_MS) scheduleFallbackProbeLocked(0L)
-            return fallbackPresent
-        }
-    }
-
-    private fun scheduleFallbackProbeLocked(delayMs: Long) {
-        if (fallbackProbePending) return
-        val queue = probeExecutor ?: return
-        val received = generation
-        fallbackProbePending = true
-        try {
-            queue.schedule({ probeFallback(received) }, delayMs, TimeUnit.MILLISECONDS)
-        } catch (e: RejectedExecutionException) {
-            fallbackProbePending = false
-        }
-    }
-
-    /** Verifies helper liveness off the key-dispatch thread; a stale socket path is not enough. */
-    private fun probeFallback(received: Long) {
-        val current = synchronized(lock) { active && generation == received }
-        if (!current) {
-            synchronized(lock) { fallbackProbePending = false }
-            return
-        }
-        val identity = socketIdentity()
-        val usable = synchronized(lock) {
-            active && generation == received && identity != null && identity != fallbackRejectedId &&
-                fallbackPrerequisites() && fallbackCapabilityMatches(identity)
-        }
-        var outcome = ConnectOutcome.FAILED
-        if (usable && identity != null) {
-            val live = LocalSocket()
-            try {
-                outcome = connectBounded(live, endpoint().path, CONNECT_TIMEOUT_MS)
-            } finally {
-                close(live)
-            }
-        }
-        synchronized(lock) {
-            fallbackProbePending = false
-            if (!active || generation != received) return
-            if (outcome == ConnectOutcome.BUSY) {
-                // Another connector owned the slot: keep the identity-matched result until its
-                // existing expiry instead of turning connector contention into a probe failure.
-                if (identity != fallbackProbeIdentity) {
-                    fallbackPresent = false
-                    fallbackProbeIdentity = null
-                }
-                scheduleFallbackProbeLocked(CONNECT_BUSY_RETRY_MS)
-                return
-            }
-            val alive = outcome == ConnectOutcome.CONNECTED
-            fallbackPresent = usable && alive
-            fallbackProbeIdentity = if (usable && alive) identity else null
-            fallbackCheckedAt = SystemClock.uptimeMillis()
-            scheduleFallbackProbeLocked(FALLBACK_REFRESH_MS)
+            val identity = socketIdentity() ?: return false
+            if (identity == fallbackRejectedId) return false
+            val available = fallbackPrerequisites() && fallbackCapabilityMatches(identity)
+            fallbackPresent = available
+            return available
         }
     }
 
@@ -658,9 +571,6 @@ private class SessionTextDelivery(private val appContext: Context) {
         const val CONNECT_TIMEOUT_MS = 250L
         const val CONNECT_BUSY_WAIT_MS = 1000L
         const val CONNECT_RETRY_MS = 20L
-        const val CONNECT_BUSY_RETRY_MS = 100L
-        const val FALLBACK_CHECK_MS = 500L
-        const val FALLBACK_REFRESH_MS = 250L
         const val RECIPIENT_TAG = 1 shl 30
         const val RECIPIENT_GEN_TAG = 1 shl 29
         const val RECIPIENT_WATCH_MS = 5L

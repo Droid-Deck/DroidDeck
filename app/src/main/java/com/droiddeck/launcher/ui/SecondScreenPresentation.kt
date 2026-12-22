@@ -34,6 +34,7 @@ import com.droiddeck.launcher.session.BottomDesktop
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
+import com.droiddeck.launcher.wayland.WaylandCompositor
 
 class SecondScreenPresentation(
     private val sessionActivity: SessionActivity,
