@@ -1118,7 +1118,6 @@ static bool capture_pre_rast_snapshot(struct device *dev, const VkGraphicsPipeli
     bool dyn_viewport = false;
     bool dyn_scissor = false;
     bool dyn_raster_discard = false;
-    bool dyn_samples = false;
     bool dyn_sample_mask = false;
     bool dyn_blend_enable = false;
     bool dyn_blend_eq = false;
@@ -1135,8 +1134,6 @@ static bool capture_pre_rast_snapshot(struct device *dev, const VkGraphicsPipeli
                     dyn_scissor = true;
                 if (st == VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE)
                     dyn_raster_discard = true;
-                if (st == VK_DYNAMIC_STATE_RASTERIZATION_SAMPLES_EXT)
-                    dyn_samples = true;
                 if (st == VK_DYNAMIC_STATE_SAMPLE_MASK_EXT)
                     dyn_sample_mask = true;
                 if (st == VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT)
@@ -1175,8 +1172,6 @@ static bool capture_pre_rast_snapshot(struct device *dev, const VkGraphicsPipeli
         if (info->pMultisampleState->pNext != NULL)
             return true;
         if (!dyn_sample_mask && info->pMultisampleState->pSampleMask != NULL) {
-            if (dyn_samples)
-                return true;
             uint32_t samples = (uint32_t)info->pMultisampleState->rasterizationSamples;
             if (!samples || samples > 64 || (samples & (samples - 1)) != 0)
                 return true;

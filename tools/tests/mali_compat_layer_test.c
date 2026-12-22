@@ -655,7 +655,6 @@ static VkResult VKAPI_CALL mock_create_graphics_pipelines(VkDevice device, VkPip
         (info0_gpl == 0) || (info0_gpl & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT);
 
     bool dyn_raster_discard = false;
-    bool dyn_samples = false;
     bool dyn_sample_mask = false;
     bool dyn_blend_enable = false;
     bool dyn_blend_eq = false;
@@ -665,8 +664,6 @@ static VkResult VKAPI_CALL mock_create_graphics_pipelines(VkDevice device, VkPip
             VkDynamicState st = infos[0].pDynamicState->pDynamicStates[i];
             if (st == VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE)
                 dyn_raster_discard = true;
-            else if (st == VK_DYNAMIC_STATE_RASTERIZATION_SAMPLES_EXT)
-                dyn_samples = true;
             else if (st == VK_DYNAMIC_STATE_SAMPLE_MASK_EXT)
                 dyn_sample_mask = true;
             else if (st == VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT)
@@ -749,7 +746,7 @@ static VkResult VKAPI_CALL mock_create_graphics_pipelines(VkDevice device, VkPip
         memset(driver_pipeline_ms_mask[call_idx], 0, sizeof(driver_pipeline_ms_mask[call_idx]));
         if (use_ms) {
             driver_pipeline_ms_samples[call_idx] = infos[0].pMultisampleState->rasterizationSamples;
-            if (!dyn_sample_mask && !dyn_samples && infos[0].pMultisampleState->pSampleMask) {
+            if (!dyn_sample_mask && infos[0].pMultisampleState->pSampleMask) {
                 uint32_t samples = (uint32_t)infos[0].pMultisampleState->rasterizationSamples;
                 if (samples && samples <= 64 && (samples & (samples - 1)) == 0) {
                     uint32_t words = (samples + 31u) / 32u;
@@ -7181,10 +7178,63 @@ static void test_combined_gpl_pre_rast_libraries(void)
     destroy_pipe(device, exec7, NULL);
     destroy_pipe(device, eds3_lib, NULL);
 
+    /* 8. Dynamic RASTERIZATION_SAMPLES_EXT without SAMPLE_MASK_EXT still captures static pSampleMask. */
+    assert(create_sm(device, &vert_sm_ci, NULL, &vert_mod) == VK_SUCCESS);
+    assert(create_sm(device, &frag_sm_ci, NULL, &frag_mod) == VK_SUCCESS);
+    comb_stages[0].module = vert_mod;
+    comb_stages[1].module = frag_mod;
+    static const VkDynamicState dyn_samples_state = VK_DYNAMIC_STATE_RASTERIZATION_SAMPLES_EXT;
+    VkPipelineDynamicStateCreateInfo dyn_samples_ci = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+        .dynamicStateCount = 1,
+        .pDynamicStates = &dyn_samples_state,
+    };
+    VkSampleMask dyn_samples_mask = 0xAu;
+    VkPipelineMultisampleStateCreateInfo dyn_samples_ms = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+        .rasterizationSamples = VK_SAMPLE_COUNT_4_BIT,
+        .pSampleMask = &dyn_samples_mask,
+    };
+    VkGraphicsPipelineCreateInfo dyn_samples_lib_info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &comb_rendering,
+        .flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR,
+        .stageCount = 2,
+        .pStages = comb_stages,
+        .pMultisampleState = &dyn_samples_ms,
+        .pDepthStencilState = &ds_ci,
+        .pDynamicState = &dyn_samples_ci,
+    };
+    VkPipeline dyn_samples_lib = VK_NULL_HANDLE;
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &dyn_samples_lib_info, NULL, &dyn_samples_lib) == VK_SUCCESS);
+    destroy_sm(device, vert_mod, NULL);
+    destroy_sm(device, frag_mod, NULL);
+
+    VkPipeline link8[2] = {vi_lib, dyn_samples_lib};
+    VkPipelineLibraryCreateInfoKHR link8_ci = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR,
+        .libraryCount = 2,
+        .pLibraries = link8,
+    };
+    VkGraphicsPipelineCreateInfo exec8_info = {
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = &link8_ci,
+    };
+    VkPipeline exec8 = VK_NULL_HANDLE;
+    driver_create_graphics_pipelines_calls = 0;
+    assert(create_gfx(device, VK_NULL_HANDLE, 1, &exec8_info, NULL, &exec8) == VK_SUCCESS);
+    assert(driver_create_graphics_pipelines_calls == 2);
+    assert(driver_pipeline_has_ms[0] && driver_pipeline_ms_samples[0] == VK_SAMPLE_COUNT_4_BIT);
+    assert(driver_pipeline_ms_has_mask[0] && driver_pipeline_ms_mask[0][0] == 0xAu);
+    vs_words = find_driver_mod_code(driver_pipeline_stage_modules[0][0], &vs_wc);
+    assert(vs_words && spirv_has_rb_shuffle(vs_words, vs_wc));
+    destroy_pipe(device, exec8, NULL);
+    destroy_pipe(device, dyn_samples_lib, NULL);
+
     destroy_pipe(device, vi_lib, NULL);
     destroy_device(device);
 
-    /* 8. Mixed inline + VkShaderModule PRE_RAST | FS library with GAP_CLIP_DISTANCE | GAP_A2R10G10B10_SNORM:
+    /* 9. Mixed inline + VkShaderModule PRE_RAST | FS library with GAP_CLIP_DISTANCE | GAP_A2R10G10B10_SNORM:
      *    both (VS-module + FS-inline) and (VS-inline + FS-module) capture consistent post-emulation SPIR-V. */
     static const uint32_t vert_clip_rb_words[] = {
         SpvMagicNumber, 0x00010300, 0, 21, 0,
