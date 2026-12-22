@@ -1132,6 +1132,18 @@ def queued_requests(launch_dir):
     return sorted(name for name in names if REQUEST_FILE.fullmatch(name))
 
 
+def launch_queued(launch_dir=None):
+    launch_dir = launch_dir or os.environ.get("DD_LAUNCH_DIR")
+    for name in queued_requests(launch_dir) if launch_dir else []:
+        try:
+            with open(os.path.join(launch_dir, name), encoding="utf-8") as f:
+                if f.readline().strip() == "launch":
+                    return True
+        except OSError:
+            continue
+    return False
+
+
 def serve_requests(pfx, processes=None, launch_dir=None):
     launch_dir = launch_dir or os.environ.get("DD_LAUNCH_DIR")
     names = queued_requests(launch_dir) if launch_dir else []
@@ -1156,7 +1168,7 @@ def serve_requests(pfx, processes=None, launch_dir=None):
             continue
         if status == 0:
             say("the app asked for %s" % " ".join(args))
-            served = True
+            served = args[1] if args[0] == "launch" else served or True
     return served
 
 
@@ -1374,7 +1386,7 @@ def wait_ready(pfx, wait=None, poll=None, settle=None):
         time.sleep(POLL if poll is None else poll)
 
 
-def follow(pfx, poll=None, grace=None, tidy=None, ask=None, launch_window=None):
+def follow(pfx, code=None, poll=None, grace=None, tidy=None, ask=None, launch_window=None):
     seen, gone_at = False, None
     started_at, asked = None, None
     grace = GAME_GRACE if grace is None else grace
@@ -1382,9 +1394,10 @@ def follow(pfx, poll=None, grace=None, tidy=None, ask=None, launch_window=None):
     window = LAUNCH_WINDOW if launch_window is None else launch_window
     while True:
         processes = wine_processes(pfx)
-        if serve_requests(pfx, processes):
-            ask = None
+        served = serve_requests(pfx, processes)
         now = time.monotonic()
+        if isinstance(served, str):
+            code, started_at, asked = served, now, now
         if tidy(processes, now):
             processes = wine_processes(pfx)
         games = sorted({program(argv) for _, argv in processes if is_game(argv)})
@@ -1401,9 +1414,9 @@ def follow(pfx, poll=None, grace=None, tidy=None, ask=None, launch_window=None):
             gone_at = None
             if started_at is None:
                 started_at = asked = now
-            if ask is not None and now - started_at <= window and now - asked >= LAUNCH_WAIT:
+            if ask is not None and now - started_at <= window and now - asked >= LAUNCH_WAIT and not launch_queued():
                 say("Battle.net has not started the game yet; asking again")
-                ask()
+                ask(code)
                 asked = now
         time.sleep(POLL if poll is None else poll)
 
@@ -1432,7 +1445,7 @@ def launch(root, code):
             wow_settings(root)
         say("launching %s" % code)
         spawn(client, "run", ["--exec=launch %s" % code])
-        played = follow(pfx, ask=lambda: spawn(client, "run", ["--exec=launch %s" % code]))
+        played = follow(pfx, code, ask=lambda wanted: spawn(client, "run", ["--exec=launch %s" % wanted]))
         if own is not None:
             leftovers = wine_processes(pfx)
             say("stopping what the Battle.net opened for %s left: %d process(es)" % (code, len(leftovers)))
