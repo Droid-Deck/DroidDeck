@@ -60,11 +60,11 @@ class NativeHookGetcwdTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def ask(self, *wrap, before="true", **more):
+    def ask(self, *wrap, before="true", hook=True, **more):
         env = {**os.environ, "DDNATV_ROOT": str(self.root), "DDNATV_HOOK": str(self.hook), **more}
         fd = os.open(self.game, os.O_RDONLY | os.O_DIRECTORY)
         try:
-            preload = f"LD_PRELOAD={self.hook}"
+            preload = f"LD_PRELOAD={self.hook if hook else ''}"
             command = [*self.prefix, *(["-E", preload] if self.prefix else ["env", preload]), str(self.probe), str(fd)]
             out = subprocess.run([*wrap, "sh", "-c", before + ' && exec "$@"', "sh", *command], env=env, pass_fds=[fd],
                                  capture_output=True, text=True, timeout=30)
@@ -100,5 +100,5 @@ class NativeHookGetcwdTest(unittest.TestCase):
         other = card.parent / "other"
         other.mkdir()
         binds = f"{card}:/mnt/card|{other}:/mnt/card/steamapps"
-        for name in self.ask("unshare", "-Urm", DDNATV_BINDS=binds)[1:3]:
-            self.assertFalse(name.endswith("common/Game"), name)
+        plain = self.ask("unshare", "-Urm", hook=False)[1:3]
+        self.assertEqual(self.ask("unshare", "-Urm", DDNATV_BINDS=binds)[1:3], plain)
