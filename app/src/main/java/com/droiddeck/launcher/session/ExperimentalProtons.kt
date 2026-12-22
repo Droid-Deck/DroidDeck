@@ -6,11 +6,14 @@ import android.util.Log
 import com.droiddeck.launcher.core.Downloader
 import com.droiddeck.launcher.core.Hashes
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.artifact.RepositorySources
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.attribute.PosixFilePermission
 import java.security.DigestOutputStream
 import java.security.MessageDigest
@@ -29,6 +32,8 @@ object ExperimentalProtons {
     private const val STAGING = ".droiddeck-experimental"
     private const val BACKUPS = ".droiddeck-experimental-old"
     private const val INCOMING = ".droiddeck-experimental-new"
+    private const val REMOTE_STAGING = ".droiddeck-experimental-remote"
+    private const val SPLIT = ".droiddeck-experimental-split"
     private const val REMOVED = ".droiddeck-experimental-gone"
     private const val GUEST_TOOLS = "/root/.local/share/Steam/compatibilitytools.d"
     private const val NEED_BYTES = 4L * 1024 * 1024 * 1024
@@ -37,8 +42,13 @@ object ExperimentalProtons {
     internal val FOREIGN_ARCH = Regex("(?i)(^|[^a-z0-9])(x86|x64|amd64|i[3-6]86)([^a-z0-9]|$)")
     private val DOWNLOAD_PREFIX = "droiddeck-"
 
+    private val refreshLock = Any()
+    private val downloadLock = Any()
+    private val activeArchives = HashSet<File>()
+
     data class Installed(val dir: String, val label: String, val source: String, val releaseTag: String? = null)
-    data class Release(val tag: String, val asset: String, val url: String, val sha512: String?, val size: Long, val name: String = tag)
+    data class Release(val tag: String, val asset: String, val url: String, val sha512: String?, val size: Long, val name: String = tag,
+                       val sourceGeneration: Long? = null, val source: RepositorySources.Source? = null)
     enum class ArchiveType { ZIP, SEVEN_Z, TAR, UNKNOWN }
 
     private fun toolsDir(context: Context) = File(LinuxRuntime.rootDir(context), GUEST_TOOLS.removePrefix("/"))
@@ -53,19 +63,28 @@ object ExperimentalProtons {
             ?.sortedBy { it.dir }
             ?: emptyList()
 
-    fun remove(context: Context, dir: String): Boolean {
+    fun remove(context: Context, dir: String): Boolean = remove(context, dir, { true }, {})
+
+    @Synchronized
+    private fun remove(context: Context, dir: String, current: () -> Boolean, onRemoved: () -> Unit): Boolean {
+        if (!current()) return false
         val tools = toolsDir(context)
         val target = File(tools, dir)
         if (!File(target, MARKER).isFile) return false
         val doomed = File(File(tools, REMOVED).apply { mkdirs() }, dir)
         if (!deleteTree(doomed)) return false
-        val detached = synchronized(SessionState.startLock) { !SessionState.running && target.renameTo(doomed) }
+        val detached = synchronized(SessionState.startLock) { !SessionState.running && current() && target.renameTo(doomed) }
         if (!detached) return false
-        ComponentsManager.forgetProton(context, dir)
-        deleteTree(doomed)
-        deleteTree(File(File(tools, BACKUPS), dir))
-        deleteTree(File(File(tools, INCOMING), dir))
-        return true
+        try {
+            ComponentsManager.forgetProton(context, dir)
+            deleteTree(doomed)
+            deleteTree(File(File(tools, BACKUPS), dir))
+            deleteTree(File(File(tools, INCOMING), dir))
+            return true
+        } finally {
+            // The directory was detached even if a newer request supersedes this refresh.
+            onRemoved()
+        }
     }
 
     internal fun dirName(tree: String, label: String?): String {
@@ -80,25 +99,43 @@ object ExperimentalProtons {
         return assets.filterNot { bionic.assetPattern.containsMatchIn(it.name) }
     }
 
-    fun refresh(context: Context): List<Release>? {
-        val tool = ProtonExtras.tools.first { it.id == ProtonExtras.OWN }
-        val fetched = ProtonExtras.releasesForRemoval(tool) ?: return null
+    fun refresh(context: Context, requested: () -> Boolean = { true }): List<Release>? =
+        refresh(context, requested, {})
+
+    internal fun refresh(context: Context, requested: () -> Boolean, onRemoved: () -> Unit): List<Release>? = synchronized(refreshLock) {
+        if (!requested()) return@synchronized null
+        val generation = ProtonExtras.sourceGeneration(context)
+        val source = ProtonExtras.ownBoundSource(context, generation) ?: return@synchronized null
+        val repositoryId = source.repositoryId ?: return@synchronized null
+        val tool = ProtonExtras.availableTools(context).firstOrNull { it.id == ProtonExtras.OWN } ?: return@synchronized emptyList()
+        val current = { requested() && ProtonExtras.ownSourceCurrent(context, source) }
+        if (!current()) return@synchronized null
+        val fetched = ProtonExtras.releasesForRemoval(tool, repositoryId) ?: return@synchronized null
+        if (!current()) return@synchronized null
         val assets = listed(ProtonExtras.assets(tool, fetched.releases, prerelease = true))
-        val rows = assets.map { Release(it.tag, it.name, it.url, it.sha512, it.size, it.releaseName) }.distinctBy { it.tag }
+        val rows = assets.map {
+            Release(it.tag, it.name, it.url, it.sha512, it.size, it.releaseName, generation, source)
+        }.distinctBy { it.tag }
         if (!SessionState.running) {
-            reconcile(context, fetched)
-            if (fetched.complete) removeStaleDownloads(context, fetched.releases.tags())
+            reconcile(context, fetched, current = current, onRemoved = onRemoved) { tag -> ProtonExtras.releaseGone(repositoryId, tag) }
+            if (fetched.complete && current()) removeStaleDownloads(context, fetched.releases.tags())
         }
-        return rows
+        rows.takeIf { current() }
     }
 
     private fun JSONArray.tags(): Set<String> = (0 until length()).mapNotNull { optJSONObject(it)?.optString("tag_name")?.takeIf(String::isNotEmpty) }.toSet()
 
-    internal fun removeStaleDownloads(context: Context, availableTags: Set<String>) {
+    internal fun claimArchive(archive: File): Boolean = synchronized(downloadLock) { activeArchives.add(archive) }
+
+    internal fun releaseArchive(archive: File) = synchronized(downloadLock) { activeArchives.remove(archive) }
+
+    internal fun removeStaleDownloads(context: Context, availableTags: Set<String>) = synchronized(downloadLock) {
         val downloads = File(context.filesDir, "proton-downloads")
-        downloads.listFiles()?.filter { file ->
-            file.isFile && file.name.startsWith(DOWNLOAD_PREFIX) && availableTags.none { tag -> file.name.startsWith("$DOWNLOAD_PREFIX${ComponentsManager.safeName(tag)}-") }
-        }?.forEach { it.delete() }
+        val availablePrefixes = availableTags.map { "$DOWNLOAD_PREFIX${ComponentsManager.safeName(it)}-" }
+        downloads.listFiles().orEmpty().asSequence().filter(File::isFile)
+            .map { it.name.removeSuffix(".resume.properties") }.distinct()
+            .filter { name -> name.startsWith(DOWNLOAD_PREFIX) && availablePrefixes.none(name::startsWith) }
+            .map { File(downloads, it) }.filterNot(activeArchives::contains).forEach(Downloader::clearPartial)
     }
 
     internal fun available(releases: List<Release>, installed: List<Installed>): List<Release> =
@@ -115,11 +152,13 @@ object ExperimentalProtons {
     internal fun reconcile(
         context: Context,
         fetched: ProtonExtras.ReleaseFetch,
-        gone: (String) -> Boolean = { tag -> ProtonExtras.releaseGone(ProtonExtras.tools.first { it.id == ProtonExtras.OWN }, tag) },
+        current: () -> Boolean = { true },
+        onRemoved: () -> Unit = {},
+        gone: (String) -> Boolean = { false },
     ) {
         for (build in installed(context)) {
-            if (SessionState.running) return
-            if (shouldRemove(build.releaseTag, fetched, gone)) remove(context, build.dir)
+            if (SessionState.running || !current()) return
+            if (shouldRemove(build.releaseTag, fetched, gone)) remove(context, build.dir, current, onRemoved)
         }
     }
 
@@ -150,28 +189,56 @@ object ExperimentalProtons {
         if (TARBALL.containsMatchIn(name)) name.replace(TARBALL, "") else name.substringBeforeLast('.')
 
     fun installRelease(context: Context, release: Release, onProgress: (String, Int) -> Unit): String? {
+        val generation = release.sourceGeneration ?: ProtonExtras.sourceGeneration(context)
+        val source = release.source ?: ProtonExtras.sources(context).singleOrNull { it.id == ProtonExtras.ownSourceId && !it.hidden }
+            ?: return context.getString(R.string.pextra_no_release, "DroidDeck-Proton", "ARM64")
+        val cancelled = Downloader.Cancellation {
+            !ProtonExtras.ownSourceCurrent(context, source) ||
+                (release.source == null && !ProtonExtras.ownSourceCurrent(context, generation))
+        }
+        if (cancelled.asBoolean) return context.getString(R.string.pextra_no_release, "DroidDeck-Proton", "ARM64")
         preflight(context)?.let { return it }
         val downloads = File(context.filesDir, "proton-downloads").apply { mkdirs() }
         val archive = File(downloads, "droiddeck-${ComponentsManager.safeName(release.tag)}-${release.asset}")
+        if (!claimArchive(archive)) return context.getString(R.string.pextra_busy)
+        return try {
+            installFromReleaseArchive(context, release.copy(source = source), archive, cancelled, onProgress)
+        } finally {
+            releaseArchive(archive)
+        }
+    }
+
+    private fun installFromReleaseArchive(
+        context: Context, release: Release, archive: File, cancelled: Downloader.Cancellation, onProgress: (String, Int) -> Unit,
+    ): String? {
         if (release.size > 0 && archive.length() > release.size) archive.delete()
         val missing = (release.size - archive.length()).coerceAtLeast(0L)
         val copyBytes = if (sameFileStore(archive, toolsDir(context))) 0L else release.size
         if (StatFs(LinuxRuntime.rootDir(context).path).availableBytes < NEED_BYTES + missing + copyBytes) return context.getString(R.string.xproton_no_space)
         val title = context.getString(R.string.pextra_downloading, "Proton", release.tag)
         onProgress(title, 0)
-        if (!Downloader.downloadFile(release.url, archive, true) { fraction ->
+        if (!Downloader.downloadFile(release.url, archive, true, null, cancelled) { fraction ->
                 onProgress(title, if (fraction < 0) -1 else (fraction * 100f).toInt().coerceIn(0, 100))
-            }) return context.getString(R.string.pextra_download_failed)
+            }) {
+            if (cancelled.asBoolean) Downloader.clearPartial(archive)
+            return context.getString(if (cancelled.asBoolean) R.string.pextra_interrupted else R.string.pextra_download_failed)
+        }
         if (release.size > 0 && archive.length() != release.size) return context.getString(R.string.pextra_incomplete)
         if (release.sha512 != null) {
-            val expected = Downloader.downloadDirect(release.sha512)?.let(::checksumIn)
-                ?: return context.getString(R.string.pextra_checksum_unreadable)
+            val expected = Downloader.downloadDirect(release.sha512, cancelled)?.let(::checksumIn)
+                ?: run {
+                    if (cancelled.asBoolean) Downloader.clearPartial(archive)
+                    return context.getString(if (cancelled.asBoolean) R.string.pextra_interrupted else R.string.pextra_checksum_unreadable)
+                }
             if (!expected.equals(Hashes.sha512(archive), true)) {
                 archive.delete()
                 return context.getString(R.string.pextra_checksum_mismatch)
             }
         }
-        return try { install(context, archive, release.tag, release.tag, release.tag, onProgress, true) }
+        return try {
+            if (cancelled.asBoolean) context.getString(R.string.pextra_interrupted)
+            else install(context, archive, release.tag, release.tag, release.tag, onProgress, true, cancelled, release.source)
+        }
         finally { archive.delete() }
     }
 
@@ -186,11 +253,19 @@ object ExperimentalProtons {
         else -> null
     }
 
-    private fun install(context: Context, archive: File, label: String, source: String, releaseTag: String?, onProgress: (String, Int) -> Unit, downloaded: Boolean): String? {
+    @Synchronized
+    private fun install(context: Context, archive: File, label: String, source: String, releaseTag: String?, onProgress: (String, Int) -> Unit, downloaded: Boolean,
+                        cancelled: java.util.function.BooleanSupplier? = null,
+                        remoteSource: RepositorySources.Source? = null): String? {
         val tools = toolsDir(context).apply { mkdirs() }
         val staging = File(tools, STAGING)
-        val forget = { name: String -> ComponentsManager.forgetProton(context, name) }
-        restoreInterrupted(tools, forget)
+        val forget = { name: String -> ComponentsManager.forgetReplacedProton(context, name) }
+        try {
+            restoreInterrupted(context, tools, forget)
+        } catch (error: IOException) {
+            Log.w(TAG, "recover interrupted Proton placements", error)
+            return context.getString(R.string.xproton_place_failed)
+        }
         deleteTree(staging)
         staging.mkdirs()
         try {
@@ -226,17 +301,16 @@ object ExperimentalProtons {
             }
 
             val tree = buildTree(unpacked) ?: return context.getString(R.string.xproton_no_tree)
-            val name = dirName(tree.name, label)
-            ownFile(tree, "compatibilitytool.vdf").writeText(compatVdf(name))
-            ownFile(tree, MARKER).writeText(
-                JSONObject().put("label", name).put("source", source).putOpt("releaseTag", releaseTag).put("at", System.currentTimeMillis() / 1000).toString(),
-            )
+            val name = prepareTree(tree, tools, label, source, releaseTag)
             val final = File(tools, name)
             val settings = File(final, USER_SETTINGS)
-            if (Files.isRegularFile(settings.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            if (!downloaded && Files.isRegularFile(settings.toPath(), LinkOption.NOFOLLOW_LINKS)) {
                 settings.copyTo(ownFile(tree, USER_SETTINGS))
             }
-            if (!placeTree(tree, tools, name, forget)) return context.getString(R.string.xproton_place_failed)
+            if (cancelled?.asBoolean == true) return context.getString(R.string.pextra_interrupted)
+            val placed = placeTreeIfSourceCurrent(context, remoteSource, tree, tools, name, forget)
+                ?: return context.getString(R.string.pextra_no_release, "DroidDeck-Proton", "ARM64")
+            if (!placed) return context.getString(R.string.xproton_place_failed)
 
             onProgress(context.getString(R.string.pextra_installing, name), -1)
             runGuest(context, listOf("steam-compatibility", "/root/.local/share/Steam"))
@@ -268,30 +342,157 @@ object ExperimentalProtons {
         return file
     }
 
+    private fun availableName(tools: File, preferred: String): String {
+        // safeName is ASCII. Leave room for a suffix even when a tag fills the filesystem's name limit.
+        var number = 0
+        while (true) {
+            val suffix = when (number) {
+                0 -> ""
+                1 -> "-download"
+                else -> "-download-$number"
+            }
+            val name = preferred.take(255 - suffix.length) + suffix
+            if (!Files.exists(File(tools, name).toPath(), LinkOption.NOFOLLOW_LINKS) &&
+                !Files.exists(File(File(tools, BACKUPS), name).toPath(), LinkOption.NOFOLLOW_LINKS)) return name
+            number++
+        }
+    }
+
+    internal fun prepareTree(tree: File, tools: File, label: String, source: String, releaseTag: String?): String {
+        val preferred = dirName(tree.name, label)
+        val name = if (releaseTag == null) preferred else availableName(tools, preferred)
+        val info = JSONObject().put("source", source).putOpt("releaseTag", releaseTag).put("at", System.currentTimeMillis() / 1000)
+        writeIdentity(tree, name, info)
+        return name
+    }
+
+    private fun writeIdentity(tree: File, name: String, info: JSONObject) {
+        // Never truncate the marker a retry needs to finish an interrupted legacy split.
+        fun replace(file: String, text: String) {
+            val staged = File.createTempFile(".identity-", ".tmp", tree)
+            try {
+                staged.writeText(text)
+                if (!staged.renameTo(File(tree, file))) throw IOException("Could not write $file for $name")
+            } finally {
+                staged.delete()
+            }
+        }
+        replace("compatibilitytool.vdf", compatVdf(name))
+        replace(MARKER, info.put("label", name).toString())
+    }
+
     internal fun placeTree(tree: File, tools: File, name: String, forget: (String) -> Boolean): Boolean {
-        val incoming = File(File(tools, INCOMING).apply { mkdirs() }, name)
-        if (!deleteTree(incoming) || !tree.renameTo(incoming)) return false
+        if (!stageTree(tree, tools, name)) return false
         return finishPlacing(tools, name, forget)
     }
 
+    private fun stageTree(tree: File, tools: File, name: String): Boolean {
+        val incoming = File(File(tools, INCOMING).apply { mkdirs() }, name)
+        return deleteTree(incoming) && tree.renameTo(incoming)
+    }
+
+    internal fun placeTreeIfSourceCurrent(
+        context: Context,
+        source: RepositorySources.Source?,
+        tree: File,
+        tools: File,
+        name: String,
+        forget: (String) -> Boolean,
+    ): Boolean? {
+        if (source == null) return placeTree(tree, tools, name, forget)
+        // The archive is already inside private staging. Publishing it must never replace another tool.
+        val result = try {
+            ComponentsManager.withLock {
+                ProtonExtras.whileOwnSourceCurrent(context, source) {
+                    val destination = File(tools, name)
+                    try {
+                        Files.move(tree.toPath(), destination.toPath())
+                        true
+                    } catch (error: IOException) {
+                        Log.w(TAG, "publish $name", error)
+                        false
+                    }
+                }
+            }
+        } catch (_: IOException) {
+            null
+        }
+        if (result != true) deleteTree(tree)
+        return result
+    }
+
+    private data class PlacementResult(val placed: Boolean, val cleanup: List<File>)
+
     private fun finishPlacing(tools: File, name: String, forget: (String) -> Boolean): Boolean {
+        val result = commitPlacement(tools, name, forget)
+        result.cleanup.forEach(::deleteTree)
+        return result.placed
+    }
+
+    private fun commitPlacement(tools: File, name: String, forget: (String) -> Boolean): PlacementResult {
         val incoming = File(File(tools, INCOMING), name)
         val final = File(tools, name)
         val backup = File(File(tools, BACKUPS).apply { mkdirs() }, name)
-        val moved = !final.exists() || (deleteTree(backup) && final.renameTo(backup))
-        val placed = moved && (!backup.exists() || forget(name)) && incoming.renameTo(final)
+        if (final.exists() && backup.exists()) return PlacementResult(false, listOf(incoming, backup))
+        val moved = !final.exists() || final.renameTo(backup)
+        val placed = moved && (!backup.exists() || try {
+            forget(name)
+        } catch (error: Exception) {
+            Log.w(TAG, "retire components of $name", error)
+            false
+        }) && incoming.renameTo(final)
         if (!placed) {
             if (!final.exists()) backup.renameTo(final)
-            deleteTree(incoming)
         }
-        if (final.exists()) deleteTree(backup)
-        return placed
+        val cleanup = buildList {
+            if (incoming.exists()) add(incoming)
+            if (final.exists() && backup.exists()) add(backup)
+        }
+        return PlacementResult(placed, cleanup)
     }
 
-    internal fun restoreInterrupted(tools: File, forget: (String) -> Boolean) {
+    internal fun restoreInterrupted(context: Context, tools: File, forget: (String) -> Boolean) {
         deleteTree(File(tools, REMOVED))
-        File(tools, INCOMING).listFiles()?.forEach { finishPlacing(tools, it.name, forget) }
-        File(tools, BACKUPS).listFiles()?.forEach { if (File(tools, it.name).exists()) deleteTree(it) else it.renameTo(File(tools, it.name)) }
+        deleteTree(File(tools, REMOTE_STAGING))
+        File(tools, INCOMING).listFiles()?.forEach { incoming ->
+            val info = runCatching { JSONObject(File(incoming, MARKER).readText()) }.getOrDefault(JSONObject())
+            if (info.optString("releaseTag").isNotEmpty()) deleteTree(incoming)
+            else finishPlacing(tools, incoming.name, forget)
+        }
+        File(tools, BACKUPS).listFiles()?.forEach { backup ->
+            val final = File(tools, backup.name)
+            val cleanup = ComponentsManager.withLock {
+                if (!Files.exists(final.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                    backup.renameTo(final)
+                    return@withLock false
+                }
+                if (!Files.isDirectory(final.toPath(), LinkOption.NOFOLLOW_LINKS)) return@withLock false
+                // Old remote installers published before retiring the previous tool. Only split a
+                // pair when the saved choices demonstrably belong to its predecessor.
+                val marker = File(final, MARKER)
+                val info = runCatching { JSONObject(marker.readText()) }.getOrNull()
+                if (info?.optString("releaseTag").isNullOrEmpty() ||
+                    !ComponentsManager.hasOlderProtonState(context, backup.name, marker.lastModified())) {
+                    return@withLock true
+                }
+                val split = File(File(tools, SPLIT).apply { mkdirs() }, backup.name)
+                if (!Files.exists(split.toPath(), LinkOption.NOFOLLOW_LINKS) && final.renameTo(split)) {
+                    if (!backup.renameTo(final)) split.renameTo(final)
+                }
+                false
+            }
+            // A local replacement retires its predecessor before publication. Retrying cleanup
+            // must never clear selections made for the live tool.
+            if (cleanup) deleteTree(backup)
+        }
+        File(tools, SPLIT).listFiles()?.forEach { split ->
+            if (!Files.isDirectory(split.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+                File(File(tools, BACKUPS), split.name).exists()) return@forEach
+            val info = runCatching { JSONObject(File(split, MARKER).readText()) }.getOrNull() ?: return@forEach
+            val name = availableName(tools, ComponentsManager.safeName(split.name))
+            writeIdentity(split, name, info)
+            Files.move(split.toPath(), File(tools, name).toPath())
+        }
     }
 
     internal fun archiveType(file: File): ArchiveType {

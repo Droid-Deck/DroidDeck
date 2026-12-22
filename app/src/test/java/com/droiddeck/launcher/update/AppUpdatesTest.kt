@@ -1,6 +1,9 @@
 package com.droiddeck.launcher.update
 
 import com.droiddeck.launcher.BuildConfig
+import com.droiddeck.launcher.artifact.RepositorySources
+import com.droiddeck.launcher.artifact.GitHubArtifacts
+import com.droiddeck.launcher.R
 import com.droiddeck.launcher.update.AppUpdates.Channel
 import com.droiddeck.launcher.update.AppUpdates.Follow
 import com.droiddeck.launcher.update.AppUpdates.Installed
@@ -11,6 +14,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertTrue
@@ -18,18 +22,21 @@ import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.net.HttpURLConnection
 
 @RunWith(RobolectricTestRunner::class)
 class AppUpdatesTest {
-    private fun apk(versionCode: Int = 9) = AppUpdates.Apk(
+    private fun apk(versionCode: Int = 9, signer: String = BuildConfig.RELEASE_SIGNER) = AppUpdates.Apk(
         "DroidDeck.apk",
         "https://github.com/Droid-Deck/DroidDeck-CI/releases/download/t/DroidDeck.apk",
         10,
         "a".repeat(64),
         "com.droiddeck.launcher",
         versionCode,
-        BuildConfig.RELEASE_SIGNER,
+        signer,
     )
 
     private fun release(
@@ -38,6 +45,7 @@ class AppUpdatesTest {
         version: String? = null,
         versionCode: Int = 9,
         withApk: Boolean = true,
+        signer: String = BuildConfig.RELEASE_SIGNER,
     ) = AppUpdates.Release(
         "t",
         "title",
@@ -48,7 +56,7 @@ class AppUpdatesTest {
         versionCode,
         0L,
         "",
-        if (withApk) apk(versionCode) else null,
+        if (withApk) apk(versionCode, signer) else null,
     )
 
     private val stable = release(
@@ -68,7 +76,11 @@ class AppUpdatesTest {
         version: String = "0.2.0",
         versionCode: Int = 9,
         ciBuild: Boolean = true,
-    ) = Installed(commit, pr, version, versionCode, updatable = true, ciBuild = ciBuild)
+        updatable: Boolean = true,
+        signers: Set<String> = if (updatable) setOf(BuildConfig.RELEASE_SIGNER) else emptySet(),
+        lineage: Set<String> = emptySet(),
+    ) = Installed(commit, pr, version, versionCode, updatable, ciBuild = ciBuild,
+        signerDigests = signers, signerLineageDigests = lineage)
 
     private fun change(commit: String, title: String, publishedAt: Long) =
         PreviewChange(commit, title, "Summary for $title", publishedAt)
@@ -166,6 +178,53 @@ class AppUpdatesTest {
     fun aMissingVariantIsBlockedBeforeDownload() {
         val missing = release("ddddddd", withApk = false)
         assertNotNull(AppUpdates.installBlock(missing, me("eeeeeee")))
+    }
+
+    @Test
+    fun signerPreflightBlocksLocalBuildsButDefersTrustedRotationToApkVerification() {
+        val rotated = "0".repeat(64)
+        val candidate = release("ddddddd", signer = rotated)
+        val trusted = me("eeeeeee", signers = setOf(BuildConfig.RELEASE_SIGNER))
+        assertEquals(AppUpdates.SignerCompatibility.NEEDS_APK_LINEAGE,
+            AppUpdates.signerCompatibility(candidate.apk!!, trusted))
+        assertNull(AppUpdates.installBlock(candidate, trusted))
+
+        val local = me("eeeeeee", updatable = false, signers = setOf("f".repeat(64)))
+        assertEquals(AppUpdates.SignerCompatibility.INCOMPATIBLE,
+            AppUpdates.signerCompatibility(candidate.apk!!, local))
+        assertNotNull(AppUpdates.installBlock(candidate, local))
+        val localCandidate = release("ddddddd", signer = "f".repeat(64))
+        assertEquals(AppUpdates.SignerCompatibility.INCOMPATIBLE,
+            AppUpdates.signerCompatibility(localCandidate.apk!!, local))
+        assertNotNull(AppUpdates.installBlock(localCandidate, local))
+    }
+
+    @Test
+    fun installedTrustAcceptsTheEmbeddedSignerInLineageButRejectsASibling() {
+        val root = "1".repeat(64)
+        val embedded = "2".repeat(64)
+        val sibling = "3".repeat(64)
+        assertTrue(AppUpdates.trustedInstalledIdentity(
+            SelfInstaller.VerifiedIdentity(setOf(root), setOf(root, embedded)), embedded,
+        ))
+        assertFalse(AppUpdates.trustedInstalledIdentity(
+            SelfInstaller.VerifiedIdentity(setOf(sibling), setOf(root, sibling)), embedded,
+        ))
+    }
+
+    @Test
+    fun completedSignerVerificationPublishesANewInstalledSnapshot() {
+        val before = AppUpdates.signerRevision
+        val identity = SelfInstaller.VerifiedIdentity(setOf(BuildConfig.RELEASE_SIGNER), emptySet())
+        try {
+            AppUpdates.applyInstalledSignerIdentity(identity, true)
+            val installed = AppUpdates.installed()
+            assertEquals(before + 1, installed.signerRevision)
+            assertTrue(installed.updatable)
+            assertEquals(identity.current, installed.signerDigests)
+        } finally {
+            AppUpdates.applyInstalledSignerIdentity(SelfInstaller.VerifiedIdentity(emptySet(), emptySet()), false)
+        }
     }
 
     @Test
@@ -289,6 +348,23 @@ class AppUpdatesTest {
     }
 
     @Test
+    fun apkUrlsAllowGitHubRepositoryCaseDifferencesButRequireTheDeclaredRelease() {
+        val raw = publishedCatalog().put("ciRepo", "droid-deck/droiddeck-ci")
+        val pkg = "com.droiddeck.launcher"
+        val apk = raw.getJSONObject("preview").getJSONObject("apks").getJSONObject(pkg)
+        val url = apk.getString("url")
+        assertEquals(url, AppUpdates.readPublishedCatalog(raw, pkg, 1).preview!!.apk!!.url)
+        for (invalid in listOf(
+            url.replace("https://", "http://"), url.replace("github.com/", "github.com.example/"),
+            url.replace("DroidDeck-CI/", "DroidDeck-CI-other/"), url.replace("/download/", "/tag/"),
+            url.replace("/main-deadbee/", "/other/"), url.replace(".apk", "-other.apk"),
+        )) {
+            apk.put("url", invalid)
+            assertTrue(invalid, runCatching { AppUpdates.readPublishedCatalog(raw, pkg, 1) }.isFailure)
+        }
+    }
+
+    @Test
     fun publishedCatalogReadsOptionalPreviewHistoryAndDeduplicates() {
         val first = "a".repeat(40)
         val newest = "b".repeat(40)
@@ -307,10 +383,10 @@ class AppUpdatesTest {
     }
 
     @Test
-    fun publishedCatalogRejectsAnotherSigner() {
+    fun publishedCatalogRejectsMalformedSigner() {
         try {
             AppUpdates.readPublishedCatalog(
-                publishedCatalog("0".repeat(64)),
+                publishedCatalog("not-a-sha256"),
                 "com.droiddeck.launcher",
                 123L,
             )
@@ -319,6 +395,344 @@ class AppUpdatesTest {
         }
     }
 
+    @Test
+    fun officialCatalogCanDeclareARotatedSignerForApkLineageVerification() {
+        val rotated = "0".repeat(64)
+        val parsed = AppUpdates.readPublishedCatalog(
+            publishedCatalog(rotated),
+            "com.droiddeck.launcher",
+            123L,
+        )
+        val release = parsed.preview!!
+        assertEquals(rotated, release.apk!!.signerSha256)
+        val trusted = me("eeeeeee", signers = setOf(BuildConfig.RELEASE_SIGNER))
+        assertEquals(AppUpdates.SignerCompatibility.NEEDS_APK_LINEAGE,
+            AppUpdates.signerCompatibility(release.apk!!, trusted))
+        assertNull(AppUpdates.installBlock(release, trusted))
+    }
+
+    @Test
+    fun customCatalogIsBoundToTheSelectedRepositoryAndCarriesItsSource() {
+        val raw = publishedCatalog("0".repeat(64))
+            .put("sourceRepo", "example/DroidDeck")
+            .put("ciRepo", "example/DroidDeck-CI")
+        raw.getJSONObject("preview").getJSONObject("apks").getJSONObject("com.droiddeck.launcher")
+            .put("url", "https://github.com/example/DroidDeck-CI/releases/download/main-deadbee/DroidDeck-main-deadbee.apk")
+        val parsed = AppUpdates.readPublishedCatalog(
+            raw, "com.droiddeck.launcher", 123L,
+            expectedSourceRepo = null,
+            expectedCiRepo = "example/DroidDeck-CI",
+            sourceId = "source-1",
+        )
+        assertEquals("source-1", parsed.sourceId)
+        assertEquals("0".repeat(64), parsed.preview!!.apk!!.signerSha256)
+    }
+
+    @Test
+    fun legacyOfficialCacheCannotBecomeACustomSourcesCatalog() {
+        val context = RuntimeEnvironment.getApplication()
+        val official = AppUpdates.sources(context).single()
+        val custom = RepositorySources.source("example/droiddeck-ci")
+        AppUpdates.saveSources(context, listOf(official.copy(hidden = true), custom))
+        context.getSharedPreferences("app_updates", 0).edit()
+            .putString("catalog", AppUpdates.writeCatalog(catalog).toString())
+            .commit()
+        assertNull(AppUpdates.cached(context, custom.id))
+        AppUpdates.saveSources(context, AppUpdates.sources(context).map {
+            if (it.id == official.id) it.copy(hidden = false) else it
+        })
+        assertNotNull(AppUpdates.cached(context, official.id))
+        assertFalse(context.getSharedPreferences("app_updates", 0).contains("catalog"))
+
+        val main = AppUpdates.saveSources(context, AppUpdates.sources(context).map {
+            if (it.id == official.id) it.copy(catalogBranch = "main") else it
+        }).single { it.id == official.id }
+        context.getSharedPreferences("app_updates", 0).edit()
+            .remove(AppUpdates.catalogCacheKey(main))
+            .putString("catalog:${official.id}", AppUpdates.writeCatalog(catalog).toString())
+            .commit()
+        assertNotNull(AppUpdates.cached(context, official.id))
+        assertTrue(context.getSharedPreferences("app_updates", 0).contains(AppUpdates.catalogCacheKey(main)))
+        assertFalse(context.getSharedPreferences("app_updates", 0).contains("catalog:${official.id}"))
+    }
+
+    @Test
+    fun pendingPermissionUsesTheReparsedOfferOnlyWhenTheSourceChannelAndApkStillMatch() {
+        val selected = Follow(Channel.TEST, 93, "source-1")
+        val pending = AppUpdates.PendingInstall(selected, "dev", catalog.tests.single())
+        fun parsed(json: JSONObject = AppUpdates.writeCatalog(catalog)) =
+            AppUpdates.readCachedCatalog(json, selected.sourceId, "dev")
+        val fresh = parsed()
+        assertSame(fresh.tests.single(), pending.resolve(fresh, selected))
+        assertNull(pending.resolve(fresh, selected.copy(channel = Channel.STABLE)))
+        assertNull(pending.resolve(fresh, selected.copy(pr = 94)))
+        assertNull(pending.resolve(fresh, selected.copy(sourceId = "source-2")))
+        assertNull(pending.resolve(AppUpdates.readCachedCatalog(AppUpdates.writeCatalog(catalog), "source-2", "dev"), selected))
+        assertNull(pending.resolve(AppUpdates.readCachedCatalog(AppUpdates.writeCatalog(catalog), selected.sourceId, "other"), selected))
+        assertNull(pending.resolve(parsed(JSONObject()), selected))
+        for ((key, value) in listOf("commit" to "bbbbbbb", "tag" to "replacement", "pr" to 94)) {
+            val json = AppUpdates.writeCatalog(catalog)
+            json.getJSONArray("tests").getJSONObject(0).put(key, value)
+            assertNull(key, pending.resolve(parsed(json), selected))
+        }
+        for ((key, value) in listOf("url" to "https://github.com/other", "sha256" to "b".repeat(64),
+            "signerSha256" to "c".repeat(64), "packageName" to "other", "versionCode" to 10)) {
+            val json = AppUpdates.writeCatalog(catalog)
+            json.getJSONArray("tests").getJSONObject(0).getJSONObject("apk").put(key, value)
+            assertNull(key, pending.resolve(parsed(json), selected))
+        }
+        val history = AppUpdates.Catalog(stable, release("bbbbbbb"), emptyList(), 0L,
+            sourceId = selected.sourceId, previews = listOf(release("bbbbbbb"), release("aaaaaaa")))
+        val follow = Follow(Channel.NIGHTLY, sourceId = selected.sourceId)
+        val older = AppUpdates.PendingInstall(follow, "dev", history.previewBuilds.last())
+        val reparsed = parsed(AppUpdates.writeCatalog(history))
+        assertSame(reparsed.previewBuilds.last(), older.resolve(reparsed, follow))
+    }
+
+    @Test
+    fun checkingAnAlternateBranchDoesNotConsumeTheLegacyCompiledFeed() {
+        val context = RuntimeEnvironment.getApplication()
+        val official = AppUpdates.sources(context).single()
+        val prefs = context.getSharedPreferences("app_updates", 0)
+        val other = if (BuildConfig.UPDATE_CATALOG_BRANCH == "dev") "other" else "dev"
+        prefs.edit().putString("catalog", AppUpdates.writeCatalog(catalog).toString()).commit()
+        AppUpdates.saveSources(context, listOf(official.copy(catalogBranch = other)))
+        assertNull(AppUpdates.cached(context, official.id))
+        assertTrue(prefs.contains("catalog"))
+        AppUpdates.saveSources(context, listOf(official))
+        assertEquals(stable.tag, AppUpdates.cached(context, official.id)?.stable?.tag)
+        assertFalse(prefs.contains("catalog"))
+    }
+
+    @Test
+    fun compiledBranchAppliesOnlyWhenTheOfficialBranchIsBlank() {
+        val official = RepositorySources.source("Droid-Deck/DroidDeck-CI")
+        val fork = RepositorySources.source("example/droiddeck-ci")
+        assertEquals("main", AppUpdates.catalogRef(official, "main"))
+        assertEquals("vendor", AppUpdates.catalogRef(official, "vendor"))
+        assertEquals("main", AppUpdates.catalogRef(official.copy(catalogBranch = "main"), "vendor"))
+        assertEquals("dev", AppUpdates.catalogRef(official.copy(catalogBranch = "dev"), "vendor"))
+        assertNull(AppUpdates.catalogRef(fork, "vendor"))
+        assertEquals("fork-release", AppUpdates.catalogRef(fork.copy(catalogBranch = "fork-release"), "vendor"))
+    }
+
+    @Test
+    fun officialCatalogUsesItsCompiledFeedAndForksUseTheirOwnDefault() {
+        val context = RuntimeEnvironment.getApplication()
+        val official = AppUpdates.sources(context).single()
+        val custom = RepositorySources.source("example/droiddeck-ci")
+        AppUpdates.saveSources(context, listOf(official, custom))
+        val compiled = BuildConfig.UPDATE_CATALOG_BRANCH
+        assertEquals(AppUpdates.catalogCacheKey(official.copy(catalogBranch = compiled)), AppUpdates.catalogCacheKey(official))
+        assertTrue(AppUpdates.catalogCacheKey(custom).endsWith(":default"))
+        val production = GitHubArtifacts.openConnection
+        val queries = mutableListOf<String?>()
+        try {
+            GitHubArtifacts.clearRateLimits()
+            GitHubArtifacts.openConnection = { url ->
+                val repo = if (url.path.startsWith("/repos/")) url.path.removePrefix("/repos/") else
+                    if (url.path.contains("/123/")) official.repository else custom.repository
+                val body = if (url.path.startsWith("/repos/")) {
+                    JSONObject().put("id", if (repo == official.repository) 123 else 456).put("full_name", repo)
+                } else {
+                    queries.add(url.query)
+                    val bytes = JSONObject().put("schema", 1).put("ciRepo", repo)
+                        .put("sourceRepo", "Droid-Deck/DroidDeck").toString().toByteArray()
+                    JSONObject().put("type", "file").put("path", "catalog.json").put("encoding", "base64")
+                        .put("size", bytes.size).put("content", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
+                }.toString().toByteArray()
+                object : HttpURLConnection(url) {
+                    override fun connect() {}
+                    override fun disconnect() {}
+                    override fun usingProxy() = false
+                    override fun getResponseCode() = 200
+                    override fun getInputStream() = ByteArrayInputStream(body)
+                }
+            }
+            AppUpdates.refresh(context, official.id)
+            AppUpdates.refresh(context, custom.id)
+            val rows = AppUpdates.sources(context).map { if (it.id == custom.id) it.copy(catalogBranch = "dev") else it }
+            AppUpdates.saveSources(context, rows)
+            assertEquals("dev", AppUpdates.refresh(context, custom.id).catalogBranch)
+            assertEquals("dev", AppUpdates.cached(context, custom.id)?.catalogBranch)
+            assertEquals(listOf("ref=$compiled", null, "ref=dev"), queries)
+        } finally {
+            GitHubArtifacts.openConnection = production
+            GitHubArtifacts.clearRateLimits()
+        }
+    }
+
+    @Test
+    fun anEmptySavedSourceFallsBackToTheFirstVisibleSource() {
+        val context = RuntimeEnvironment.getApplication()
+        val original = AppUpdates.sources(context)
+        val prefs = context.getSharedPreferences("app_updates", 0)
+        try {
+            val visible = AppUpdates.saveSources(context, original.map { it.copy(hidden = false) }).first()
+            prefs.edit().clear().putString("channel", "nightly").putString("source", "").commit()
+            assertEquals(Follow(Channel.NIGHTLY, sourceId = visible.id), AppUpdates.follow(context, null))
+        } finally {
+            prefs.edit().clear().commit()
+            AppUpdates.saveSources(context, original)
+        }
+    }
+
+    @Test
+    fun anEmptyFollowInputPreservesTheExistingSourceSelection() {
+        val context = RuntimeEnvironment.getApplication()
+        val original = AppUpdates.sources(context)
+        val prefs = context.getSharedPreferences("app_updates", 0)
+        try {
+            val custom = RepositorySources.source("example/updates")
+            AppUpdates.saveSources(context, original + custom)
+            prefs.edit().clear().commit()
+            AppUpdates.setFollow(context, Follow(Channel.STABLE, sourceId = custom.id))
+            AppUpdates.setFollow(context, Follow(Channel.TEST, 93))
+            assertEquals(custom.id, prefs.getString("source", null))
+            assertEquals(Follow(Channel.TEST, 93, custom.id), AppUpdates.follow(context, null))
+        } finally {
+            prefs.edit().clear().commit()
+            AppUpdates.saveSources(context, original)
+        }
+    }
+
+    @Test
+    fun noVisibleSourceStaysEmptyUntilOneBecomesVisible() {
+        val context = RuntimeEnvironment.getApplication()
+        val original = AppUpdates.sources(context)
+        val prefs = context.getSharedPreferences("app_updates", 0)
+        try {
+            AppUpdates.saveSources(context, original.map { it.copy(hidden = true) })
+            prefs.edit().clear().commit()
+            AppUpdates.setFollow(context, Follow(Channel.TEST, 93))
+            assertFalse(prefs.contains("source"))
+            assertEquals(Follow(Channel.TEST, 93), AppUpdates.follow(context, null))
+            val visible = AppUpdates.saveSources(context, original.map { it.copy(hidden = false) }).first()
+            assertEquals(Follow(Channel.TEST, 93, visible.id), AppUpdates.follow(context, null))
+        } finally {
+            prefs.edit().clear().commit()
+            AppUpdates.saveSources(context, original)
+        }
+    }
+
+    @Test
+    fun aSavedHiddenSourceIsNotSilentlyReplacedByAnotherVisibleSource() {
+        val context = RuntimeEnvironment.getApplication()
+        val original = AppUpdates.sources(context)
+        val prefs = context.getSharedPreferences("app_updates", 0)
+        try {
+            val hidden = original.first().copy(hidden = true)
+            val custom = RepositorySources.source("example/updates")
+            AppUpdates.saveSources(context, original.map { it.copy(hidden = true) } + custom)
+            prefs.edit().clear().commit()
+            AppUpdates.setFollow(context, Follow(Channel.STABLE, sourceId = hidden.id))
+            AppUpdates.setFollow(context, Follow(Channel.NIGHTLY))
+            assertEquals(Follow(Channel.NIGHTLY, sourceId = hidden.id), AppUpdates.follow(context, null))
+        } finally {
+            prefs.edit().clear().commit()
+            AppUpdates.saveSources(context, original)
+        }
+    }
+
+    @Test
+    fun catalogCachesAreIsolatedByBranchAndReuseTheSameSelectionWhenReturning() {
+        val context = RuntimeEnvironment.getApplication()
+        val original = AppUpdates.sources(context).single()
+        val preferences = context.getSharedPreferences("app_updates", 0)
+        preferences.edit().putString(
+            AppUpdates.catalogCacheKey(original), AppUpdates.writeCatalog(catalog).toString(),
+        ).commit()
+        AppUpdates.setFollow(context, Follow(Channel.TEST, 93, original.id))
+
+        val alternate = if (BuildConfig.UPDATE_CATALOG_BRANCH == "dev") "other" else "dev"
+        val dev = AppUpdates.saveSources(context, listOf(original.copy(catalogBranch = alternate))).single()
+        assertNull(AppUpdates.cached(context, dev.id))
+        assertEquals(Follow(Channel.TEST, 93, original.id), AppUpdates.follow(context, null))
+        preferences.edit().putString(
+            AppUpdates.catalogCacheKey(dev), AppUpdates.writeCatalog(catalog).toString(),
+        ).commit()
+        assertNotNull(AppUpdates.cached(context, dev.id))
+
+        val restored = AppUpdates.saveSources(context, listOf(dev.copy(catalogBranch = null))).single()
+        assertNotNull(AppUpdates.cached(context, restored.id))
+        assertEquals(Follow(Channel.TEST, 93, original.id), AppUpdates.follow(context, null))
+    }
+
+    @Test
+    fun branchChangeAfterParsingRejectsTheStaleCatalogBeforeCacheCommit() {
+        val context = RuntimeEnvironment.getApplication()
+        val source = AppUpdates.sources(context).single()
+        val preferences = context.getSharedPreferences("app_updates", 0)
+        val previous = AppUpdates.writeCatalog(AppUpdates.Catalog(stable, null, emptyList(), 17L)).toString()
+        preferences.edit().putString(AppUpdates.catalogCacheKey(source), previous).commit()
+        val generation = RepositorySources.generation(context, AppUpdates.SOURCE_SCOPE, AppUpdates.sourceBuiltIns())
+        val alternate = if (BuildConfig.UPDATE_CATALOG_BRANCH == "dev") "other" else "dev"
+        val dev = AppUpdates.saveSources(context, listOf(source.copy(catalogBranch = alternate))).single()
+
+        assertTrue(runCatching { AppUpdates.cacheCatalog(context, source, generation, catalog) }.isFailure)
+        assertEquals(previous, preferences.getString(AppUpdates.catalogCacheKey(source), null))
+        assertFalse(preferences.contains(AppUpdates.catalogCacheKey(dev)))
+    }
+
+    @Test
+    fun missingCatalogDoesNotOverrideAutomaticChannelInference() {
+        val context = RuntimeEnvironment.getApplication()
+        val preferences = context.getSharedPreferences("app_updates", 0)
+        preferences.edit().clear().commit()
+        try {
+            val installed = me("bbbbbbb", version = "0.3.0")
+            val provisional = AppUpdates.follow(context, null, installed)
+            assertEquals(Channel.STABLE, provisional.channel)
+            assertEquals(AppUpdates.sources(context).single().id, provisional.sourceId)
+            assertFalse(preferences.contains("channel"))
+
+            val inferred = AppUpdates.follow(context, catalog, installed)
+            assertEquals(Channel.NIGHTLY, inferred.channel)
+            assertEquals(provisional.sourceId, inferred.sourceId)
+            assertFalse(preferences.contains("channel"))
+            assertEquals(provisional, AppUpdates.follow(context, null, installed))
+            AppUpdates.setFollow(context, inferred)
+            assertEquals(inferred, AppUpdates.follow(context, null, installed))
+        } finally {
+            preferences.edit().clear().commit()
+        }
+    }
+
+    @Test
+    fun missingCatalogAndRateLimitReportDifferentErrorsAndPreserveCachedUpdate() {
+        val context = RuntimeEnvironment.getApplication()
+        val source = AppUpdates.saveSources(
+            context, listOf(AppUpdates.sources(context).single().copy(catalogBranch = "dev")),
+        ).single()
+        val cachedJson = AppUpdates.writeCatalog(catalog).toString()
+        val prefs = context.getSharedPreferences("app_updates", 0)
+        prefs.edit().putString(AppUpdates.catalogCacheKey(source), cachedJson).commit()
+        val production = GitHubArtifacts.openConnection
+        try {
+            for (status in listOf(404, 429)) {
+                GitHubArtifacts.clearRateLimits()
+                GitHubArtifacts.openConnection = { url -> object : HttpURLConnection(url) {
+                    override fun connect() {}
+                    override fun disconnect() {}
+                    override fun usingProxy() = false
+                    override fun getResponseCode() = status
+                } }
+                val error = runCatching { AppUpdates.refresh(context, source.id) }.exceptionOrNull()!!
+                if (status == 404) assertEquals(context.getString(R.string.sources_update_catalog_missing), error.message)
+                else assertTrue(GitHubArtifacts.isRateLimited(error))
+                assertEquals(cachedJson, prefs.getString(AppUpdates.catalogCacheKey(source), null))
+                assertEquals(catalog.stable!!.tag, AppUpdates.cached(context, source.id)!!.stable!!.tag)
+            }
+            GitHubArtifacts.clearRateLimits()
+            GitHubArtifacts.openConnection = { throw IOException("offline") }
+            assertTrue(runCatching { AppUpdates.refresh(context, source.id) }.exceptionOrNull() is IOException)
+            assertEquals(cachedJson, prefs.getString(AppUpdates.catalogCacheKey(source), null))
+            assertEquals(catalog.stable!!.tag, AppUpdates.cached(context, source.id)!!.stable!!.tag)
+        } finally {
+            GitHubArtifacts.openConnection = production
+            GitHubArtifacts.clearRateLimits()
+        }
+    }
     @Test fun anOlderStableIsGuessedStableAndSaved() {
         val g = AppUpdates.guessFollow(catalog, me("eeeeeee999", version = "0.1.9"))
         assertEquals(AppUpdates.Channel.STABLE, g.follow.channel)

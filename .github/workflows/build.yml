@@ -1069,6 +1069,10 @@ jobs:
         run: bash tools/release/announce-preview.sh
 
   retire-tests:
+    concurrency:
+      group: droiddeck-test-release-writes
+      cancel-in-progress: false
+      queue: max
     needs: catalog
     if: ${{ always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.catalog.result == 'success' }}
     runs-on: ubuntu-24.04
@@ -1088,7 +1092,7 @@ jobs:
           private-key: ${{ secrets.DROIDDECK_CI_APP_KEY }}
           owner: Droid-Deck
           repositories: DroidDeck-CI
-      - name: Delete the test builds this Preview build replaces
+      - name: Delete expired test builds
         env:
           SOURCE_GITHUB_TOKEN: ${{ github.token }}
           CI_GITHUB_TOKEN: ${{ steps.ci-token.outputs.token }}

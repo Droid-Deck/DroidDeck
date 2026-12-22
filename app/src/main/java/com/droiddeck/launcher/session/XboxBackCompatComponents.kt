@@ -27,6 +27,9 @@ internal object XboxBackCompatComponents {
             "Dxvk-gplasync-Linux"),
     )
 
+    internal fun fixedPackage(comp: String, file: String, release: String): Boolean =
+        listOf(GpuInfo.Family.A6XX, null).any { family -> wanted(family).any { it.comp == comp && it.file == file && it.release == release } }
+
     /** The file to set for one component of a game, or null to leave it as it is. */
     internal fun decide(current: String?, assigned: String?, wanted: String): String? = when {
         current == null && assigned == null -> wanted

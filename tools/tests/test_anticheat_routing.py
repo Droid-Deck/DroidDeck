@@ -1,9 +1,12 @@
+import hashlib
 import json
 import os
 from pathlib import Path
 import runpy
+import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -58,7 +61,9 @@ class AntiCheatRoutingTest(unittest.TestCase):
         path.write_text("{}")
 
     def launch(self, verb="waitforexitandrun", extra=None, program=None, cwd=None):
-        script = SETUP.replace("/usr/local/bin/droiddeck-fex", str(self.fex)).replace(
+        command = shlex.join([sys.executable, str(BIN / "steam-compatibility")])
+        setup = SETUP.replace("/usr/local/bin/steam-compatibility", command)
+        script = setup.replace("/usr/local/bin/droiddeck-fex", str(self.fex)).replace(
             "/usr/local/bin/droiddeck-anticheat-scan", str(self.scanner)).replace(
             "/usr/local/share/fex-emu/.droiddeck-patches", str(self.patches)).replace(
             "/root/.dd-proton-extra", str(self.requests)) + (
@@ -85,6 +90,53 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.assertEqual(routed["argv"], ["proton", str(newest / "proton"), "waitforexitandrun", str(self.game / "game.exe")])
         self.assertEqual(routed["eac"], str(runtime))
         self.assertIn("running DroidDeck-Proton-11.0-10-x86_64 under FEX", result.stderr)
+
+    def test_pending_builds_do_not_override_the_committed_tool_or_arm64_fallback(self):
+        self.file("EasyAntiCheat/Settings.json")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        (self.tool("DroidDeck-Proton-13-x86_64") / COMPAT["REGISTRATION_PENDING"]).touch()
+        (self.tool("DroidDeck-Proton-14-x86_64") / COMPAT["REGISTRATION_PENDING"]).symlink_to("missing")
+        result, routed = self.launch()
+        self.assertIsNone(routed)
+        self.assertIn("stays on ARM64", result.stderr)
+        committed = self.tool("DroidDeck-Proton-12-x86_64")
+        _, routed = self.launch()
+        self.assertEqual(routed["argv"][1], str(committed / "proton"))
+
+    def test_automatic_routing_uses_the_builtin_x86_build_even_when_a_fork_is_newer(self):
+        self.file("EasyAntiCheat/Settings.json")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+
+        def build(repo, version):
+            source = hashlib.sha256(repo.encode()).hexdigest()
+            digest = "b" * 64
+            directory = self.tool(f"DroidDeck-Proton-{version}--dd-{source}-{digest}")
+            (directory / ".droiddeck-source.json").write_text(json.dumps({
+                "sourceId": source, "repository": repo, "sha256": digest,
+                "baseId": "anticheat", "toolId": "anticheat", "schema": 1,
+            }))
+            return directory
+
+        build("example/proton", 14)
+        awaiting = build(COMPAT["OWN_PROTON_REPO"], 13)
+        (awaiting / COMPAT["PUBLICATION_PENDING"]).touch()
+        self.assertIsNone(self.launch()[1])
+        official = build(COMPAT["OWN_PROTON_REPO"], 12)
+        self.assertEqual(str(official / "proton"), self.launch()[1]["argv"][1])
+
+    def test_qualified_anticheat_builds_use_release_tags_even_with_identical_roots(self):
+        self.file("EasyAntiCheat/Settings.json")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        repo = COMPAT["OWN_PROTON_REPO"]
+        source = hashlib.sha256(repo.encode()).hexdigest()
+        for version, byte in (("11-9", "f"), ("11-10", "0")):
+            digest = byte * 64
+            path = self.tool(f"DroidDeck-Proton-x86_64--dd-{source}-{digest}")
+            (path / ".droiddeck-source.json").write_text(json.dumps({
+                "sourceId": source, "repository": repo, "sha256": digest, "tag": "DroidDeck-Proton-" + version,
+                "baseId": "anticheat", "toolId": "anticheat", "schema": 1,
+            }))
+        self.assertEqual(str(path / "proton"), self.launch()[1]["argv"][1])
 
     def test_a_shortcut_without_an_install_path_is_found_from_its_program(self):
         self.file("EasyAntiCheat/Settings.json")
@@ -413,6 +465,36 @@ class AntiCheatRoutingTest(unittest.TestCase):
             self.assertIn("stayed", result.stdout)
             self.assertIn("%s was chosen for this game, so it runs as chosen" % chosen, result.stderr)
 
+    def test_qualified_arm64_selection_is_checked_before_routing_or_downloading(self):
+        self.file("EasyAntiCheat/Settings.json")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+
+        def build(repo, x86_64=False):
+            source = hashlib.sha256(repo.encode()).hexdigest()
+            digest = ("a" if x86_64 else "b") * 64
+            family = "anticheat" if x86_64 else "droiddeck"
+            path = self.tool(f"DroidDeck-Proton-11--dd-{source}-{digest}", x86_64=x86_64)
+            (path / ".droiddeck-source.json").write_text(json.dumps({
+                "schema": 1, "sourceId": source, "repository": repo, "sha256": digest,
+                "baseId": family, "toolId": family, "tag": "11-10",
+            }))
+            return path
+
+        def check_fork(fork):
+            result, routed = self.launch(extra={"DD_AC_TOOL": fork.name})
+            self.assertIsNone(routed)
+            self.assertIn("runs as chosen", result.stderr)
+            self.assertFalse(self.requests.exists())
+            self.assertFalse((self.root / "record.json.update").exists())
+
+        fork = build("example/proton")
+        official = build(COMPAT["OWN_PROTON_REPO"])
+        check_fork(fork)
+        x86 = build(COMPAT["OWN_PROTON_REPO"], x86_64=True)
+        check_fork(fork)
+        _, routed = self.launch(extra={"DD_AC_TOOL": official.name})
+        self.assertEqual(routed["argv"][1], str(x86 / "proton"))
+
     def test_droiddeck_proton_builds_still_route(self):
         self.file("EasyAntiCheat/Settings.json")
         newest = self.tool("DroidDeck-Proton-11.0-1-x86_64")
@@ -487,14 +569,14 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.assertLess(launcher.index('dd_anticheat "$@"'), launcher.index('dd_components "$depot"'))
         wrapper = COMPAT["extra_wrapper_sh"]("proton")
         self.assertLess(wrapper.index("dd_x86_64_proton() {"), wrapper.index("dd_fallback="))
-        self.assertLess(wrapper.index('droiddeck-fex proton "$here/proton"'), wrapper.index('dd_components "$here"'))
+        self.assertLess(wrapper.index('droiddeck-fex proton "$here"/proton'), wrapper.index('dd_components "$here"'))
         self.assertIn('! dd_x86_64_proton "$d"', wrapper)
         branch = wrapper[wrapper.index('if dd_x86_64_proton "$here"; then'):]
         branch = branch[:branch.index('\nfi\n')]
         self.assertIn('dd_arm64_store_proton "$here"', branch)
         self.assertIn('dd_store_launch "$@"', branch)
         self.assertLess(branch.index('dd_arm64_store_proton "$here"'), branch.index('dd_store_launch "$@"'))
-        self.assertIn('dd_run "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-fex proton "$here/proton"', branch)
+        self.assertIn('dd_run "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-fex proton "$here"/proton', branch)
 
     def test_routed_store_shortcut_runs_store_launch_and_exit_callback(self):
         store_game = self.root / "Stores" / "Epic" / "Rocket League"
@@ -595,6 +677,7 @@ class AntiCheatRoutingTest(unittest.TestCase):
         wrapper_path = x64_tool / "droiddeck-proton-wrap"
         wrapper_text = (
             COMPAT["extra_wrapper_sh"]("proton")
+            .replace("/usr/local/bin/steam-compatibility", shlex.join([sys.executable, str(BIN / "steam-compatibility")]))
             .replace("/usr/local/bin/droiddeck-store-launch", str(hook))
             .replace("/usr/local/bin/droiddeck-fex", str(self.fex))
             .replace("/usr/local/bin/droiddeck-steamvr-flat", str(self.root / "no-steamvr"))
@@ -623,6 +706,41 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = trace.read_text().splitlines()
         self.assertEqual(lines[0], f"store:{valve_depot / 'proton'}:/game/run.bat")
+
+        def qualified(repo, tag, byte, family="droiddeck"):
+            source = hashlib.sha256(repo.encode()).hexdigest()
+            digest = byte * 64
+            prefix = "GE-Proton-aarch64" if family == "ge" else "DroidDeck-Proton-arm64"
+            path = self.tool(f"{prefix}--dd-{source}-{digest}", x86_64=False)
+            (path / ".droiddeck-source.json").write_text(json.dumps({
+                "sourceId": source, "repository": repo, "sha256": digest, "tag": tag,
+                "baseId": family, "toolId": family, "schema": 1,
+            }))
+            return path
+
+        def check_store(expected):
+            trace.unlink()
+            subprocess.run([str(wrapper_path), "waitforexitandrun", "/game/run.bat"],
+                           env=env, capture_output=True, text=True, timeout=30, check=True)
+            proton = expected.resolve() / "proton" if expected else ""
+            self.assertEqual(trace.read_text().splitlines()[0], f"store:{proton}:/game/run.bat")
+
+        qualified("example/proton", "99-1", "a")
+        older = qualified(COMPAT["OWN_PROTON_REPO"], "11-9", "f")
+        newer = qualified(COMPAT["OWN_PROTON_REPO"], "11-10", "0")
+        ge_repo = "gloriouseggroll/proton-ge-custom"
+        ge_older = qualified(ge_repo, "GE-Proton11-9", "f", "ge")
+        ge_newer = qualified(ge_repo, "GE-Proton11-10", "0", "ge")
+        for expected in (newer, older):
+            check_store(expected)
+            (expected / COMPAT["PUBLICATION_PENDING"]).touch()
+        check_store(valve_depot)
+        shutil.rmtree(valve_depot)
+        check_store(ge_newer)
+        (ge_newer / COMPAT["REGISTRATION_PENDING"]).touch()
+        check_store(ge_older)
+        (ge_older / COMPAT["PUBLICATION_PENDING"]).touch()
+        check_store(None)
 
 
 if __name__ == "__main__":

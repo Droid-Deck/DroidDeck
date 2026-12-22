@@ -70,7 +70,7 @@ class LiveGameCpusTest(unittest.TestCase):
         through_fex = '"${DD_TASKSET[@]}" /usr/local/bin/droiddeck-fex proton '
         self.assertIn('dd_run ' + through_fex + '"$tool/proton"', COMPAT["DD_ANTICHEAT_SETUP"])
         self.assertIn('exec ' + through_fex + '"$tool/proton"', COMPAT["DD_ANTICHEAT_SETUP"])
-        self.assertIn('dd_run ' + through_fex + '"$here/', COMPAT["EXTRA_WRAPPER_SH"])
+        self.assertIn('dd_run ' + through_fex + '"$here"/', COMPAT["EXTRA_WRAPPER_SH"])
         machlator = COMPAT["MAC_LAUNCHER_SH"]
         self.assertEqual(machlator.count('"${DD_TASKSET[@]}" ' + COMPAT["MAC_RUNTIME"]), 2)
         subprocess.run(["bash", "-n"], input=machlator, text=True, check=True)

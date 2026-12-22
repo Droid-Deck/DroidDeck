@@ -13,9 +13,11 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.Downloader
 import com.droiddeck.launcher.core.FileUtils
 import com.droiddeck.launcher.core.Hashes
+import com.android.apksig.ApkVerifier
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import java.security.cert.Certificate
 
 object SelfInstaller {
     const val ACTION_STATUS = "com.droiddeck.launcher.update.INSTALL_STATUS"
@@ -36,10 +38,12 @@ object SelfInstaller {
         validate: (Context, File, AppUpdates.Apk) -> Unit,
     ): File {
         val dir = File(context.cacheDir, "updates")
-        val resumeName = "${apk.name}.resume.properties"
-        dir.listFiles()?.forEach { if (it.name != apk.name && it.name != resumeName) FileUtils.delete(it) }
-        dir.mkdirs()
-        val target = File(dir, apk.name)
+        if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Could not create update directory")
+        val target = updateFile(context, apk)
+        val root = dir.canonicalFile
+        if (target.canonicalFile.parentFile != root) throw IOException("Invalid update path")
+        val resumeMarker = File(target.path + ".resume.properties")
+        dir.listFiles()?.forEach { if (it != target && it != resumeMarker) FileUtils.delete(it) }
         if (cachedDownloadValid(context, target, apk, validate)) {
             progress(100)
             return target
@@ -60,6 +64,9 @@ object SelfInstaller {
         }
         return target
     }
+
+    internal fun updateFile(context: Context, apk: AppUpdates.Apk): File =
+        File(File(context.cacheDir, "updates"), "${apk.sha256.lowercase()}.apk")
 
     private fun cachedDownloadValid(
         context: Context,
@@ -82,7 +89,16 @@ object SelfInstaller {
         if (apk.packageName != context.packageName) {
             throw IOException(context.getString(R.string.selfinst_wrong_package, apk.packageName, context.packageName))
         }
-        if (!apk.signerSha256.equals(BuildConfig.RELEASE_SIGNER, ignoreCase = true)) {
+        if (!Regex("^[0-9a-fA-F]{64}$").matches(apk.signerSha256)) throw IOException(context.getString(R.string.selfinst_metadata_signer))
+
+        val downloadedSigners = verifiedApk(file)
+        val installedApk = File(context.applicationInfo.sourceDir)
+        val installedSigners = verifiedApk(installedApk)
+        if (!compatibleUpdate(installedSigners.device, downloadedSigners.device) ||
+            !compatibleUpdate(installedSigners.producer, downloadedSigners.producer)) {
+            throw IOException(context.getString(R.string.selfinst_wrong_signer))
+        }
+        if (downloadedSigners.producer.current.none { it.equals(apk.signerSha256, true) }) {
             throw IOException(context.getString(R.string.selfinst_metadata_signer))
         }
         @Suppress("DEPRECATION")
@@ -105,18 +121,48 @@ object SelfInstaller {
             throw IOException(context.getString(R.string.selfinst_downgrade, code, BuildConfig.VERSION_CODE))
         }
 
-        val digests = archiveSignerDigests(info)
-        if (digests.isEmpty()) throw IOException(context.getString(R.string.selfinst_no_signing))
-        if (digests.none { it.equals(BuildConfig.RELEASE_SIGNER, ignoreCase = true) }) {
-            throw IOException(context.getString(R.string.selfinst_wrong_signer))
+    }
+
+    internal data class VerifiedIdentity(val current: Set<String>, val lineage: Set<String>)
+    internal data class VerifiedApk(val device: VerifiedIdentity, val producer: VerifiedIdentity)
+
+    internal fun compatibleUpdate(installed: VerifiedIdentity, downloaded: VerifiedIdentity): Boolean =
+        downloaded.current.any { it in installed.current } || installed.current.any { it in downloaded.lineage }
+
+    internal fun verifiedApk(file: File): VerifiedApk =
+        verifiedIdentities(Build.VERSION.SDK_INT) { min, max -> verifiedSigners(file, min, max) }
+
+    // SDK-targeted rotation can leave the device on an older signer than the catalog publisher.
+    internal fun verifiedIdentities(sdk: Int, verify: (Int, Int?) -> VerifiedIdentity): VerifiedApk =
+        VerifiedApk(device = verify(sdk, sdk), producer = verify(maxOf(sdk, Build.VERSION_CODES.P), null))
+
+    private fun verifiedSigners(file: File, minSdk: Int, maxSdk: Int?): VerifiedIdentity {
+        val result = try {
+            val verifier = ApkVerifier.Builder(file).setMinCheckedPlatformVersion(minSdk)
+            if (maxSdk != null) verifier.setMaxCheckedPlatformVersion(maxSdk)
+            verifier.build().verify()
+        } catch (e: Exception) {
+            throw IOException("Could not verify APK signatures", e)
         }
+        if (!result.isVerified) throw IOException("APK signature verification failed")
+        if (result.signerCertificates.isEmpty()) throw IOException("APK has no verified signer")
+        fun digests(certificates: Collection<Certificate>): Set<String> = certificates.mapTo(LinkedHashSet()) { certificate ->
+            MessageDigest.getInstance("SHA-256").digest(certificate.encoded)
+                .joinToString("") { "%02x".format(it) }
+        }
+        return VerifiedIdentity(
+            digests(result.signerCertificates),
+            digests(result.signingCertificateLineage?.certificatesInLineage.orEmpty()),
+        )
     }
 
     @Suppress("DEPRECATION")
     internal fun archiveSignerDigests(info: android.content.pm.PackageInfo): List<String> {
-        val certs = (if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners else null) ?: info.signatures
-        return certs.orEmpty().map { cert ->
-            MessageDigest.getInstance("SHA-256").digest(cert.toByteArray()).joinToString("") { "%02x".format(it) }
+        val certificates = (if (Build.VERSION.SDK_INT >= 28) info.signingInfo?.apkContentsSigners else null)
+            ?: info.signatures
+        return certificates.orEmpty().map { certificate ->
+            MessageDigest.getInstance("SHA-256").digest(certificate.toByteArray())
+                .joinToString("") { "%02x".format(it) }
         }
     }
 

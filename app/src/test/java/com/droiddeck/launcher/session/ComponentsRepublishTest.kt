@@ -96,7 +96,7 @@ class ComponentsRepublishTest {
       assertTrue(ComponentsManager.republish(context))
       val archive = File(context.filesDir, "components/packages/$twin")
       val good = archive.copyTo(File(context.cacheDir, "twin.part"), overwrite = true)
-      val item = fexDownload(good).copy(file = twin)
+      val item = fexDownload(good).copy(file = twin, localFile = twin)
       archive.writeBytes(ByteArray(10))
       assertTrue(cachedDll(scope).delete())
       assertTrue(ComponentsManager.republish(context))
@@ -104,7 +104,7 @@ class ComponentsRepublishTest {
       packageFile("different.wcp", "FEXCore-Bionic", "another build")
       val other = File(archive.parentFile, "different.wcp")
       assertThrows(IllegalStateException::class.java) {
-        ComponentsManager.finishDownload(context, fexDownload(other).copy(file = twin), other)
+        ComponentsManager.finishDownload(context, fexDownload(other).copy(file = twin, localFile = twin), other)
       }
       ComponentsManager.finishDownload(context, item, good)
       assertEquals("android wow64", cachedDll(scope).readText())
@@ -189,6 +189,24 @@ class ComponentsRepublishTest {
 
       assertEquals("d2rfix28 wow64", cached.readText())
       assertEquals(published, launchState().readText())
+    }
+
+    @Test fun aMissingSelectedArchiveUsesTheOriginalAndDoesNotCountAsATrial() {
+      val tool = "DroidDeck-Proton-11-14"
+      proton(tool, "build")
+      packageFile()
+      ComponentsManager.swap(context, tool, fex, auto = true)
+      val stored = File(context.filesDir, "components/packages/$fex")
+      val good = stored.copyTo(File(context.cacheDir, fex), overwrite = true)
+      val item = fexDownload(good)
+      assertTrue(stored.delete())
+      assertTrue(ComponentsManager.republish(context))
+      assertEquals("bundled FEX build", cachedDll("*").readText())
+      assertTrue(ComponentsManager.trialFallbacks(context)?.has("$tool/fex") == true)
+
+      ComponentsManager.finishDownload(context, item, good)
+      assertEquals("d2rfix28 wow64", cachedDll("*").readText())
+      assertTrue(ComponentsManager.trialFallbacks(context)?.getJSONArray("$tool/fex")?.getJSONObject(0)?.has("through") == true)
     }
 
     @Test fun aZeroedPackageFallsBackToThisBuildsOriginalUntilTheSameDownloadReturns() {
@@ -289,7 +307,7 @@ class ComponentsRepublishTest {
       packageFile("manual.wcp", text = "chosen by player")
       val item = fexDownload(good)
       val listed = JSONObject().put("file", fex).put("release", item.release).put("comp", item.comp)
-        .put("digest", item.digest).put("url", "https://github.com/${ComponentsManager.DD_COMPONENTS}/releases/download/test/$fex")
+        .put("digest", item.digest).put("size", item.size).put("url", "https://github.com/${ComponentsManager.DD_COMPONENTS}/releases/download/FexCore-Linux/$fex")
       File(context.filesDir, "components/catalog.json").writeText(JSONObject().append("items", listed).toString())
 
       val result = ComponentsManager.assignGameComponent(context, "42", "fex", fex, item.release, null, fetch = { _, part ->
@@ -308,7 +326,7 @@ class ComponentsRepublishTest {
       packageFile()
       val stored = File(context.filesDir, "components/packages/$fex")
       val source = stored.copyTo(File(context.cacheDir, fex), overwrite = true)
-      val item = fexDownload(source).copy(url = "https://github.com/${ComponentsManager.DD_COMPONENTS}/releases/download/test/$fex")
+      val item = fexDownload(source).copy(url = "https://github.com/${ComponentsManager.DD_COMPONENTS}/releases/download/FexCore-Linux/$fex")
       assertTrue(stored.delete())
       val workers = Executors.newFixedThreadPool(2)
       val written = CountDownLatch(1)
@@ -385,7 +403,7 @@ class ComponentsRepublishTest {
       ComponentsManager.importPackage(context, stored, fex)
       val other = stored.copyTo(File(stored.parentFile, "other.wcp"))
       val part = other.copyTo(File(context.cacheDir, "other.part"), overwrite = true)
-      ComponentsManager.finishDownload(context, fexDownload(part).copy(file = other.name), part)
+      ComponentsManager.finishDownload(context, fexDownload(part).copy(file = other.name, localFile = other.name), part)
 
       assertEquals(published, launchState().readText())
       assertFalse(part.exists())

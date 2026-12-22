@@ -5,6 +5,11 @@ on:
   schedule:
     - cron: '17 */6 * * *'
   workflow_dispatch:
+    inputs:
+      resume_tag:
+        description: Optional logged pr-N@SHA for tag-only recovery. Leave blank for a normal sweep.
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -16,6 +21,10 @@ concurrency:
 
 jobs:
   sweep:
+    concurrency:
+      group: droiddeck-test-release-writes
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -30,14 +39,20 @@ jobs:
         with:
           ref: main
           persist-credentials: false
-      - name: Delete test builds of closed PRs, and of merged PRs a Preview build carries
+      - name: Delete test builds for unmerged closed PRs and expired merged PRs
         env:
           SOURCE_GITHUB_TOKEN: ${{ github.token }}
           CI_GITHUB_TOKEN: ${{ steps.ci-token.outputs.token }}
-        run: python3 tools/release/retire_test_builds.py
+          RESUME_TAG: ${{ inputs.resume_tag }}
+        run: |
+          if [[ -n "$RESUME_TAG" ]]; then
+            python3 tools/release/retire_test_builds.py --resume-tag="$RESUME_TAG"
+          else
+            python3 tools/release/retire_test_builds.py
+          fi
 
   catalog:
     needs: sweep
-    if: ${{ always() }}
+    if: ${{ always() && !inputs.resume_tag }}
     uses: ./.github/workflows/update-catalog.yml
     secrets: inherit

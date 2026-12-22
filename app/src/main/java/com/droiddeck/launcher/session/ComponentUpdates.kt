@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.session
 
+import java.io.DataInputStream
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.text.SimpleDateFormat
@@ -58,48 +60,91 @@ object ComponentUpdates {
         it.comp == comp && (comp == "fex" || it.key.endsWith("-arm64ec") == arm64ec)
     }
 
-    fun pick(items: List<ComponentsManager.CatalogItem>, line: Line, bad: Set<String>): ComponentsManager.CatalogItem? {
-        val newestBad = bad.filter { belongs(it, line) }.maxWithOrNull { a, b -> ProtonExtras.compareVersions(a, b) }
-        return items.filter { it.release == line.release && it.comp == line.comp && belongs(it.file, line) }
-            .filter { newestBad == null || ProtonExtras.compareVersions(it.file, newestBad) > 0 }
-            .maxWithOrNull { a, b -> ProtonExtras.compareVersions(a.file, b.file) }
+    fun pick(
+        items: List<ComponentsManager.CatalogItem>, line: Line, bad: Set<String>, rejectedThrough: Map<String, String> = emptyMap(),
+    ): ComponentsManager.CatalogItem? {
+        val legacyCutoff = bad.filter { belongs(it, line) }.maxWithOrNull(ProtonExtras::compareVersions)
+        val official = ComponentsManager.catalogRepository(line.release)
+        return items.asSequence().filter { it.release == line.release && it.comp == line.comp && belongs(it.file, line) }
+            .filter { it.localFile !in bad }
+            .filter { item ->
+                val scopedCutoff = rejectedThrough[item.repository]
+                val oldCutoff = legacyCutoff.takeIf { item.repository == official }
+                (scopedCutoff == null || ProtonExtras.compareVersions(item.file, scopedCutoff) > 0) &&
+                    (oldCutoff == null || ProtonExtras.compareVersions(item.file, oldCutoff) > 0)
+            }.maxWithOrNull { a, b -> ProtonExtras.compareVersions(a.file, b.file) }
+    }
+
+    internal fun relist(items: List<ComponentsManager.CatalogItem>, line: Line, storage: String): ComponentsManager.CatalogItem? {
+        val local = items.filter { it.comp == line.comp && it.localFile == storage }
+        if (local.isNotEmpty()) {
+            if (local.map { Triple(it.repository, it.sourceId, it.digest) }.distinct().size != 1) return null
+            return local.firstOrNull { it.release == line.release } ?: local.first()
+        }
+        if (!belongs(storage, line)) return null
+        val legacy = items.filter { it.comp == line.comp && it.release == line.release && it.file == storage }
+        return ComponentsManager.catalogMatch(legacy, storage, line.release)
     }
 
     fun belongs(file: String, line: Line): Boolean =
         file.startsWith(line.prefix) && file.removePrefix(line.prefix).firstOrNull()?.isDigit() == true &&
             (line.comp != "fex" || ComponentsManager.bionicFex(file) == (line.release == ComponentsManager.DD_BIONIC))
 
-    fun arm64ec(pe: ByteArray): Boolean? = runCatching {
-        val b = ByteBuffer.wrap(pe).order(ByteOrder.LITTLE_ENDIAN)
-        val header = b.getInt(0x3c)
-        if (b.getInt(header) != 0x4550) return null
-        val sections = b.getShort(header + 6).toInt() and 0xffff
-        val optionalSize = b.getShort(header + 20).toInt() and 0xffff
-        val optional = header + 24
-        if ((b.getShort(optional).toInt() and 0xffff) != 0x20b) return false
-        val loadConfigRva = b.getInt(optional + 112 + 10 * 8)
-        if (loadConfigRva == 0) return false
-        val table = optional + optionalSize
-        var offset = -1
-        for (i in 0 until sections) {
-            val s = table + i * 40
-            val size = b.getInt(s + 8)
-            val va = b.getInt(s + 12)
-            if (loadConfigRva >= va && loadConfigRva < va + maxOf(size, 1)) offset = b.getInt(s + 20) + loadConfigRva - va
+    fun arm64ec(pe: ByteArray): Boolean? = hybridImage(pe.inputStream(), arm64Only = false)
+
+    fun arm64x(pe: ByteArray): Boolean = hybridImage(pe.inputStream(), arm64Only = true) == true
+
+    // Read forward through a single DLL. Never buffer a whole archive member or size a
+    // buffer from an offset supplied by the image.
+    internal fun hybridImage(input: InputStream, arm64Only: Boolean): Boolean? = runCatching {
+        val stream = DataInputStream(input)
+        val fields = ByteBuffer.allocate(208).order(ByteOrder.LITTLE_ENDIAN)
+        var position = 0
+        fun readAt(offset: Long, count: Int) {
+            require(offset in position.toLong()..(Int.MAX_VALUE - count).toLong())
+            val distance = offset.toInt() - position
+            require(stream.skipBytes(distance) == distance)
+            stream.readFully(fields.array(), 0, count)
+            position = offset.toInt() + count
         }
-        if (offset < 0) return null
-        b.getInt(offset) >= 0xC8 + 8 && b.getLong(offset + 0xC8) != 0L
+        readAt(0x3c, 4)
+        val header = fields.getInt(0).toLong()
+        readAt(header, 24)
+        if (fields.getInt(0) != 0x4550) return null
+        if (arm64Only && (fields.getShort(4).toInt() and 0xffff) != 0xaa64) return false
+        val sections = fields.getShort(6).toInt() and 0xffff
+        val optionalSize = fields.getShort(20).toInt() and 0xffff
+        val optional = header + 24
+        readAt(optional, 2)
+        if ((fields.getShort(0).toInt() and 0xffff) != 0x20b) return false
+        readAt(optional + 112 + 10 * 8, 4)
+        val config = fields.getInt(0).toLong() and 0xffffffffL
+        if (config == 0L) return false
+        val table = optional + optionalSize
+        var configOffset = -1L
+        for (index in 0 until sections) {
+            readAt(table + index * 40, 40)
+            val size = fields.getInt(8).toLong() and 0xffffffffL
+            val address = fields.getInt(12).toLong() and 0xffffffffL
+            if (config - address in 0 until maxOf(size, 1L)) {
+                configOffset = (fields.getInt(20).toLong() and 0xffffffffL) + config - address
+            }
+        }
+        readAt(configOffset, 208)
+        fields.getInt(0) >= 208 && fields.getLong(0xc8) != 0L
     }.getOrNull()
 
-    fun arm64x(pe: ByteArray): Boolean = runCatching {
-        val b = ByteBuffer.wrap(pe).order(ByteOrder.LITTLE_ENDIAN)
-        val header = b.getInt(0x3c)
-        b.getInt(header) == 0x4550 && (b.getShort(header + 4).toInt() and 0xffff) == 0xaa64 && arm64ec(pe) == true
-    }.getOrDefault(false)
+    fun allArm64x(dlls: Map<String, ByteArray>, owned: Set<String>): Boolean =
+        allArm64x(dlls.asSequence().map { it.key to it.value.inputStream() }, owned)
 
-    fun allArm64x(dlls: Map<String, ByteArray>, owned: Set<String>): Boolean {
-        val graphics = dlls.filterKeys { it.lowercase() in owned }
-        return graphics.isNotEmpty() && graphics.values.all(::arm64x)
+    internal fun allArm64x(dlls: Sequence<Pair<String, InputStream>>, owned: Set<String>): Boolean {
+        var found = false
+        for ((name, stream) in dlls) {
+            if (name.lowercase() !in owned) continue
+            if (hybridImage(stream, arm64Only = true) != true) return false
+            found = true
+        }
+        return found
     }
 
     fun needsArm64x(line: Line, stocks: List<Boolean?>): Boolean =

@@ -135,12 +135,12 @@ public final class Downloader {
             return cancelled.get() || (external != null && external.getAsBoolean());
         }
 
-        private void attach(HttpURLConnection active) {
+        public void attach(HttpURLConnection active) {
             connections.add(active);
             if (getAsBoolean()) disconnectAsync(active);
         }
 
-        private void detach(HttpURLConnection active) { connections.remove(active); }
+        public void detach(HttpURLConnection active) { connections.remove(active); }
 
         private void attach(InputStream active) {
             inputs.add(active);
@@ -329,6 +329,17 @@ public final class Downloader {
         return new File(dest.getPath() + ".resume.properties.tmp");
     }
 
+    static boolean hasResumablePartial(File destination, String expectedSha256) {
+        return destination.isFile() && destination.length() > 0
+                && readIdentity(destination, expectedSha256).etag != null;
+    }
+
+    public static void clearPartial(File destination) {
+        destination.delete();
+        resumeFile(destination).delete();
+        resumeTmpFile(destination).delete();
+    }
+
     private static boolean strongETag(String value) {
         return value != null && !value.isEmpty() && !value.startsWith("W/");
     }
@@ -375,14 +386,21 @@ public final class Downloader {
     }
 
     private static Identity loadIdentity(File dest, boolean resume, String expectedSha256) {
-        Identity identity = new Identity();
-        File marker = resumeFile(dest);
         if (!resume || !dest.isFile() || dest.length() == 0) {
-            marker.delete();
+            resumeFile(dest).delete();
             resumeTmpFile(dest).delete();
-            return identity;
+            return new Identity();
         }
-        try (FileInputStream in = new FileInputStream(marker)) {
+        Identity identity = readIdentity(dest, expectedSha256);
+        if (identity.etag == null && !discardPartial(dest, identity)) {
+            Log.w(TAG, "could not discard unidentified partial " + dest);
+        }
+        return identity;
+    }
+
+    private static Identity readIdentity(File dest, String expectedSha256) {
+        Identity identity = new Identity();
+        try (FileInputStream in = new FileInputStream(resumeFile(dest))) {
             Properties p = new Properties();
             p.load(in);
             String source = p.getProperty("source");
@@ -418,7 +436,6 @@ public final class Downloader {
             }
         } catch (IOException | IllegalArgumentException e) {
         }
-        if (!discardPartial(dest, identity)) Log.w(TAG, "could not discard unidentified partial " + dest);
         return identity;
     }
 

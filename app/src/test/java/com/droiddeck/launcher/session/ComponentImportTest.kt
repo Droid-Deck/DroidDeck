@@ -175,7 +175,7 @@ class ComponentImportTest {
       ComponentsManager.republish(context)
       val table = File(launch, "desired.tsv")
       val fallback = table.readText()
-      val url = "https://github.com/${ComponentsManager.DD_COMPONENTS}/releases/download/test/$name"
+      val url = "https://github.com/${ComponentsManager.DD_COMPONENTS}/releases/download/Dxvk-arm64ec-Linux/$name"
       val item = ComponentsManager.CatalogItem(name, "dxvk", "Dxvk-arm64ec-Linux", url, source.length(), "sha256:" + Hashes.sha256(source))
       fun transfer(part: File): Boolean {
         source.copyTo(part, overwrite = true)

@@ -18,7 +18,7 @@ object ProtonDefault {
     private const val BUILDS = "builds.json"
 
     data class Tool(val name: String, val display: String, val dir: String, val valve: Boolean)
-    data class Request(val seq: Long, val valve: Boolean, val dir: String)
+    data class Request(val seq: Long, val valve: Boolean, val dir: String, val automatic: Boolean = false)
     data class State(val default: String?, val applied: Long, val live: Boolean, val pending: String?, val tools: List<Tool>,
                      val source: String? = null)
     data class GameChoice(val valve: Boolean, val dir: String)
@@ -48,7 +48,7 @@ object ProtonDefault {
         val o = runCatching { JSONObject(text ?: "") }.getOrNull() ?: return null
         val seq = o.optLong("seq", 0)
         val dir = o.optString("dir")
-        return if (seq > 0 && dir.isNotEmpty()) Request(seq, o.optBoolean("valve"), dir) else null
+        return if (seq > 0 && dir.isNotEmpty()) Request(seq, o.optBoolean("valve"), dir, o.optBoolean("automatic")) else null
     }
 
     internal fun chosen(state: State, request: Request?): Pair<Boolean, String>? {
@@ -57,7 +57,8 @@ object ProtonDefault {
         return tool.valve to tool.dir
     }
 
-    internal fun runnable(state: State, proton: ComponentsManager.Proton): Boolean = listed(state, GameChoice(proton.valve, proton.dir.name))
+    internal fun runnable(state: State, proton: ComponentsManager.Proton): Boolean =
+        !ProtonExtras.registrationPending(proton.dir) && listed(state, GameChoice(proton.valve, proton.dir.name))
 
     /** The guest resolves a pick against the tools it lists; before it has listed any, nothing counts as missing. */
     internal fun listed(state: State, choice: GameChoice): Boolean =
@@ -135,7 +136,9 @@ object ProtonDefault {
     }
 
     private fun writeRequest(d: File, request: Request) {
-        replace(d, "request.json", JSONObject().put("seq", request.seq).put("valve", request.valve).put("dir", request.dir))
+        val body = JSONObject().put("seq", request.seq).put("valve", request.valve).put("dir", request.dir)
+        if (request.automatic) body.put("automatic", true)
+        replace(d, "request.json", body)
     }
 
     fun buildsPublished(context: Context): Boolean = File(dir(context), BUILDS).exists()
@@ -161,16 +164,23 @@ object ProtonDefault {
 
     // The default that names a tool an update replaces moves to the new one, as the per-game picks do: otherwise the guest
     // no longer finds it and falls back to DroidDeck-Proton.
-    internal fun movedDefault(state: State, request: Request?, from: Set<String>, to: String, now: Long): Request? {
+    internal fun movedDefault(
+        state: State, request: Request?, from: Set<String>, to: String, now: Long, officialArm64: Boolean = false,
+    ): Request? {
         val (valve, dir) = chosen(state, request) ?: return null
         if (valve || dir !in from) return null
-        return Request(nextSeq(now, state, request), false, to)
+        // Carry the successor across interruption without turning an automatic default into a user pick.
+        val automatic = request?.takeIf { it.seq > state.applied }?.automatic
+            ?: (state.source != "app" && state.source != "steam")
+        return Request(nextSeq(now, state, request), false, to, officialArm64 && automatic)
     }
 
     @Synchronized
-    fun moveDefault(context: Context, from: Set<String>, to: String) {
+    fun moveDefault(context: Context, from: Set<String>, to: String, officialArm64: Boolean = false) {
         val d = dir(context)
-        val moved = movedDefault(state(context), parseRequest(read(File(d, "request.json"))), from, to, System.currentTimeMillis()) ?: return
+        val moved = movedDefault(
+            state(context), parseRequest(read(File(d, "request.json"))), from, to, System.currentTimeMillis(), officialArm64,
+        ) ?: return
         writeRequest(d, moved)
     }
 

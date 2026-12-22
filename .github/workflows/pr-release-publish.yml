@@ -224,10 +224,13 @@ jobs:
     if: ${{ needs.authorize.outputs.skip != 'true' }}
 
   publish:
+    concurrency:
+      group: droiddeck-test-release-writes
+      cancel-in-progress: false
+      queue: max
     needs: [authorize, sign]
     runs-on: ubuntu-24.04
     outputs:
-      keep: ${{ steps.publish.outputs.keep }}
       release: ${{ steps.publish.outputs.release }}
       apk: ${{ steps.publish.outputs.apk }}
       trusted: ${{ steps.trusted-opener.outputs.trusted }}
@@ -325,11 +328,33 @@ jobs:
             first=true
           fi
           echo "first=$first" >> "$GITHUB_OUTPUT"
-          cp pr-packs/* signed/ 2>/dev/null || true
+
+          # An alternate feed may start serving an older catalog at any time.
+          # Leave previous pushes on this release until retire_test_builds.py retires it.
+          # Reuse content-addressed packs without interrupting older APKs that rely on them.
+          shopt -s nullglob
+          packs=(pr-packs/*.tar.zst)
+          if (( ${#packs[@]} )); then
+            existing=$(gh api "repos/$repo/releases/tags/$tag")
+            for file in "${packs[@]}"; do
+              digest=$(sha256sum "$file" | cut -d' ' -f1)
+              asset=$(jq -c --arg name "${file##*/}" '.assets[] | select(.name == $name)' <<<"$existing")
+              if [[ -n "$asset" ]]; then
+                if jq -e --arg digest "sha256:$digest" '.state == "uploaded" and .digest == $digest' <<<"$asset" >/dev/null; then
+                  continue
+                fi
+                # A failed upload can leave an empty placeholder. Never clobber a completed pack.
+                id=$(jq -er 'select(.state == "starter" and .size == 0) | .id | numbers | select(. > 0)' <<<"$asset")
+                endpoint="repos/$repo/releases/assets/$id"
+                gh api "$endpoint" | jq -e --arg name "${file##*/}" --argjson id "$id" \
+                  '.id == $id and .name == $name and .state == "starter" and .size == 0' >/dev/null
+                gh api --method DELETE "$endpoint" >/dev/null
+              fi
+              gh release upload "$tag" "$file" -R "$repo"
+            done
+          fi
           gh release upload "$tag" signed/* -R "$repo" --clobber
           gh release edit "$tag" -R "$repo" --title "PR #$PR_NUMBER" --notes "$notes" --prerelease
-          # The previous push's files stay until the catalog names these (the prune job), so a download started from the old catalog still finds its APK.
-          echo "keep=$(cd signed && ls | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
 
           published=$(gh release view "$tag" -R "$repo" --json tagName,assets)
           jq -e --arg tag "$tag" '.tagName == $tag and (.assets | length) > 0' <<<"$published" >/dev/null
@@ -435,41 +460,3 @@ jobs:
           RELEASE: ${{ needs.publish.outputs.release }}
           APK: ${{ needs.publish.outputs.apk }}
         run: python3 tools/release/pr_discord.py publish
-
-  prune:
-    needs: [authorize, publish, catalog]
-    if: ${{ always() && needs.publish.result == 'success' && needs.catalog.result == 'success' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/create-github-app-token@v2
-        id: ci-token
-        with:
-          app-id: ${{ vars.DROIDDECK_CI_APP_ID }}
-          private-key: ${{ secrets.DROIDDECK_CI_APP_KEY }}
-          owner: Droid-Deck
-          repositories: DroidDeck-CI
-      - name: Remove the previous push's files
-        env:
-          GH_TOKEN: ${{ steps.ci-token.outputs.token }}
-          PR_NUMBER: ${{ needs.authorize.outputs.pr_number }}
-          KEEP: ${{ needs.publish.outputs.keep }}
-        run: |
-          set -euo pipefail
-          repo=Droid-Deck/DroidDeck-CI
-          tag="pr-$PR_NUMBER"
-          # An app that read the catalog just before it changed may still be starting that download.
-          sleep 300
-          # Delete nothing the published catalog still names.
-          named=$(gh api -H "Accept: application/vnd.github.raw+json" "repos/$repo/contents/catalog.json?ref=main" |
-            jq -c --argjson pr "$PR_NUMBER" '[.tests[] | select(.pr == $pr) | .apks[].name]')
-          stale=$(jq -nr --argjson named "$named" --argjson keep "$KEEP" '$named - $keep | join(" ")')
-          if [ -n "$stale" ]; then
-            echo "::warning::The catalog still names $stale; keeping every file of $tag"
-            exit 0
-          fi
-          gh api "repos/$repo/releases/tags/$tag" |
-            jq -r --argjson keep "$KEEP" '.assets[] | select(.name as $n | $keep | index($n) | not) | .id' |
-            while IFS= read -r id; do
-              gh api --method DELETE "repos/$repo/releases/assets/$id" >/dev/null
-            done
