@@ -155,6 +155,11 @@ stop() {
         if [ "$attempts" -ge 20 ]; then
             echo 'SteamVR did not stop completely' >&2
             if alive 'vrserver|vrcompositor'; then return 1; fi
+            if [ "$1" = stop-android-xr ] && alive vrstartup; then
+                # Keep the launch owner so a later scoped Stop can retry the surviving launcher.
+                quest_settings restore
+                return 1
+            fi
             break
         fi
         sleep 0.1
@@ -323,6 +328,10 @@ start|start-quest|start-android-xr)
     if [ -f "$state/stopped-ns" ]; then
         stopped=$(cat "$state/stopped-ns") || exit 1
         [ "$started" -gt "$stopped" ] || exit 75
+    fi
+    if [ "$1" = start-android-xr ] && [ -f "$state/started-ns" ]; then
+        previous=$(cat "$state/started-ns") || exit 1
+        [ "$started" -ge "$previous" ] || exit 75
     fi
     if [ "$1" = start-quest ]; then
         claimed=${4:-}

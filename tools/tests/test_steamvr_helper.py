@@ -135,6 +135,16 @@ class SteamVrHelperTest(unittest.TestCase):
         self.menu_stop(250)
         self.assertEqual('next', active.read_text().strip())
 
+    def test_android_xr_rejects_a_stale_start_after_an_owner_scoped_stop(self):
+        state = self.runtime / 'droiddeck-steamvr'
+        self.assertEqual(0, self.timed_action('start-android-xr', 'first', '300'))
+        self.assertEqual(0, self.xr('stop', 'first').returncode)
+        self.assertFalse((state / 'stopped-ns').exists())
+        self.assertEqual(75, self.timed_action('start-android-xr', 'late', '200'))
+        self.assertFalse((state / 'active').exists())
+        self.assertEqual('300', (state / 'started-ns').read_text().strip())
+        self.assertEqual(0, self.timed_action('start-android-xr', 'retry', '300'))
+
     def test_stop_that_spares_a_newer_owner_still_rejects_delayed_starts(self):
         self.assertEqual(0, self.timed_action('start-android-xr', 'newer', '300'))
         self.menu_stop(200)
@@ -529,6 +539,14 @@ class SteamVrHelperTest(unittest.TestCase):
         self.assertNotEqual(0, self.xr('stop', 'owner').returncode)
         self.assertFalse((self.home / '.local/share/droiddeck/steamvr-quest-settings.json').exists())
         self.assertEqual(75, self.xr('start', 'blocked').returncode)
+        active = self.runtime / 'droiddeck-steamvr/active'
+        self.assertEqual('owner', active.read_text())
+        self.assertEqual(0, self.xr('stop', 'unrelated').returncode)
+        self.assertEqual('owner', active.read_text())
+        self.executable(self.commands / 'pgrep', 'exit 1')
+        self.assertEqual(0, self.xr('stop', 'owner').returncode)
+        self.assertFalse(active.exists())
+        self.assertEqual(0, self.xr('start', 'next').returncode)
 
     def test_lingering_helper_does_not_block_restore_or_lose_stop_owner(self):
         self.environment['DROIDDECK_VR_PRESENT'] = 'questwsi'

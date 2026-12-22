@@ -412,7 +412,7 @@ class AgentTest(unittest.TestCase):
                 with (state / "start.lock").open("a") as lock:
                     leader = json.loads((state / "menu-starting").read_text())[2]
                     self.assertEqual(not worker_lock, agent.legacy_helper_holds_lock(leader, lock))
-                    self.assertTrue(agent.legacy_launch_holds_lock(leader, lock))
+                    self.assertTrue(agent.legacy_launch_holds_lock(leader, lock, os.environ["DROIDDECK_VR_HELPER"], 300))
                 self.assertEqual(0, agent.main(["--steamvr-stop-before", "100"]))
                 self.assertFalse((state / "cancel").exists())
                 self.assertEqual(0, agent.main(["--steamvr-stop-before", "300"]))
@@ -448,6 +448,51 @@ class AgentTest(unittest.TestCase):
                     release.cancel()
                     release.join()
         self.assertFalse((state / "started-ns").exists())
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime)}):
+            self.assertEqual(75, agent.legacy_menu_action(str(helper), "start", 90, 1)[0])
+        self.assertEqual("100", (state / "started-ns").read_text())
+        self.assertEqual("100", (state / "menu-launch-ns").read_text())
+        self.assertEqual([str(helper), 100], json.loads((state / "menu-override").read_text())[:2])
+        self.assertFalse((state / "menu-accepted").exists())
+
+    def test_deferred_start_cannot_override_a_successful_stop_or_newer_start(self):
+        runtime = self.dir / "runtime"
+        state = runtime / "droiddeck-steamvr"
+        state.mkdir(parents=True)
+        helper = self.vr_helper('exit 0\n')
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime)}):
+            for marker in ("stopped-ns", "started-ns"):
+                (state / marker).write_text("200")
+                (state / "menu-accepted").write_text(json.dumps([100, 100, [str(helper), 100, 99]]))
+                self.assertEqual(75, agent.legacy_menu_action(str(helper), "start", 150, 1)[0])
+                self.assertEqual("200", (state / marker).read_text())
+                self.assertFalse((state / "menu-override").exists())
+                self.assertFalse((state / "menu-accepted").exists())
+                (state / marker).unlink()
+
+    def test_bundled_stop_recognizes_the_old_agents_live_lock_holder(self):
+        runtime = self.dir / "runtime"
+        state = runtime / "droiddeck-steamvr"
+        state.mkdir(parents=True)
+        helper = self.vr_helper('state="$XDG_RUNTIME_DIR/droiddeck-steamvr"\n'
+                                'case "$1" in lifecycle) exit 2 ;; stop) touch "$state/cancel" ;; start)\n'
+                                'exec 9>"$state/start.lock"; flock -n 9 || exit 89; touch "$state/active"\n'
+                                'for i in $(seq 1 400); do test ! -e "$state/cancel" || exit 0; sleep 0.02; done\n'
+                                'exit 1 ;; esac\n')
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime)}), subprocess.Popen(
+                ["sh", str(helper), "start"]) as child:
+            try:
+                deadline = time.monotonic() + 4
+                while not (state / "active").exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertTrue((state / "active").exists())
+                self.assertEqual(76, agent.main(["--steamvr-stop-before", "100"]))
+                time.sleep(2 / os.sysconf("SC_CLK_TCK"))
+                requested = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+                self.assertEqual(0, agent.main(["--steamvr-stop-before", str(requested)]))
+                self.assertEqual(0, child.wait(timeout=3))
+            finally:
+                (state / "cancel").touch()
 
     def test_legacy_override_retries_when_an_unidentified_launch_holds_start_lock(self):
         import fcntl
