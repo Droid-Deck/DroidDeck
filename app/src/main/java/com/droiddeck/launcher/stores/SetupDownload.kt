@@ -126,9 +126,12 @@ internal class SetupDownload(
         internal fun settle(app: Context, client: WindowsClient, success: Boolean) {
             if (client.store == Store.NEXON) {
                 if (success) {
-                    if (!StoreAccounts.write(app, client.store, org.json.JSONObject().put("display_name", client.store.label))) {
-                        Log.w(TAG, "${client.store.id} account marker could not be saved")
+                    val saved = try {
+                        StoreAccounts.write(app, client.store, org.json.JSONObject().put("display_name", client.store.label))
+                    } catch (e: IOException) {
+                        false
                     }
+                    if (!saved) StoresState.logLine("${client.store.label}: account marker could not be saved")
                 } else StoreAccounts.clear(app, client.store)
                 StoresState.refresh(app)
             }
