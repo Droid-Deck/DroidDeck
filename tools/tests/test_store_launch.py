@@ -680,6 +680,20 @@ class SteamEa(unittest.TestCase):
                 self.assertEqual(0, store.main(['steam2ea://launchgame/1328670']))
             self.assertTrue((ea_parent / 'EA Desktop' / 'EABackgroundService.exe').is_file())
 
+    def test_an_install_script_launch_does_not_hand_the_game_to_the_ea_app(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder, data = self.steam_copy(root)
+            ea_parent = data / 'pfx' / 'drive_c' / 'Program Files' / 'Electronic Arts' / 'EA Desktop'
+            ver_dir = ea_parent / '13.754.0.6267-1784949191' / 'EA Desktop'
+            ver_dir.mkdir(parents=True)
+            (ver_dir / 'EADesktop.exe').write_bytes(b'MZ')
+            env = {'STEAM_COMPAT_INSTALL_PATH': str(folder), 'STEAM_COMPAT_DATA_PATH': str(data), 'DD_LAUNCH_DIR': str(Path(root) / 'session')}
+            answer = {'ok': True, 'id': 'Origin.OFR.50.0001452', 'env': {'EALsxPort': '3216'}}
+            with patch.dict(os.environ, env), patch.object(store, 'prepare_ea', return_value=answer), patch.object(store, 'ask', return_value={'result': 'ok'}):
+                self.assertEqual(0, store.main(['/steam/legacycompat/iscriptevaluator.exe']))
+                self.assertEqual(store.REPLACED, store.main(['steam2ea://launchgame/1237970']))
+            self.assertFalse((ea_parent / 'EA Desktop').exists())
+
 
 if __name__ == '__main__':
     unittest.main()
