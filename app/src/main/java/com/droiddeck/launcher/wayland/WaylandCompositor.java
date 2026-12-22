@@ -29,6 +29,7 @@ public final class WaylandCompositor {
 
     public interface GameListener {
         void onGameSurface(String window, String gpuName);
+        default void onCurrentGameSurface(String window, String gpuName) { onGameSurface(window, gpuName); }
         void onGameFrame();
         default void onCompositorFrame() {}
         default void onGameProgram(int pid, String program) {}
@@ -42,7 +43,7 @@ public final class WaylandCompositor {
     // The compositor reports a surface only when it changes, so a late listener gets the current one.
     public static synchronized void setGameListener(GameListener l) {
         gameListener = l;
-        if (l != null) l.onGameSurface(gameWindow, gameGpuName);
+        if (l != null) l.onCurrentGameSurface(gameWindow, gameGpuName);
     }
 
     public static synchronized void clearGameListener(GameListener l) {

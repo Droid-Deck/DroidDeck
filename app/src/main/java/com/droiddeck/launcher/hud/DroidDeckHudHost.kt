@@ -45,6 +45,7 @@ class DroidDeckHudHost(context: Context) {
     private var protonPid = 0
     private var proton = ""
     @Volatile private var lastWindow: String? = null
+    @Volatile private var presentingWindow: String? = null
     @Volatile private var lastCompositorFrameNanos = 0L
     @Volatile private var lastVisibilityGameActive = false
     private var candidateGameActive = false
@@ -84,10 +85,16 @@ class DroidDeckHudHost(context: Context) {
     var passesTouchAt: ((rawX: Float, rawY: Float) -> Boolean)? = null
 
     private val listener = object : WaylandCompositor.GameListener {
+        // Already on screen when the HUD starts, so frame generation is not re-armed for it.
+        override fun onCurrentGameSurface(window: String?, gpuName: String?) {
+            if (window != null) lastWindow = window
+            onGameSurface(window, gpuName)
+        }
+
         override fun onGameSurface(window: String?, gpuName: String?) {
             if (!gpuName.isNullOrBlank()) handler.post { this@DroidDeckHudHost.gpuName = cleanGpuName(gpuName) }
-            if (window == null) lastWindow = null
-            else if (window != lastWindow) {
+            presentingWindow = window
+            if (window != null && window != lastWindow) {
                 lastWindow = window
                 handler.post {
                     onPresentingWindowChanged?.invoke()
@@ -301,7 +308,7 @@ class DroidDeckHudHost(context: Context) {
     private fun refreshLabels(hud: DroidDeckHudView) {
         if (feed.engine.isNotBlank() && !feed.steamFocused) engine = feed.engine
         hud.setEngineLabel(engine)
-        hud.setDisplayServer(hudDisplayServer(lastWindow))
+        hud.setDisplayServer(hudDisplayServer(presentingWindow))
         if (gpuName.isNotBlank()) hud.setGpuModel(gpuName)
         val rows = hud.enabledRows
         if ("showResolution" in rows) {
