@@ -75,6 +75,20 @@ static int appimage(int fd, const unsigned char *head, ssize_t n) {
   return pread(fd, magic, sizeof magic, at) == (ssize_t)sizeof magic && (!memcmp(magic, "hsqs", 4) || !memcmp(magic, "DWARFS", 6));
 }
 
+// Whether the caller may execute the file by its mode: storage mounted noexec does not count against it
+static int may_execute(int fd, const char *path, const struct stat *st) {
+  if (access(path, X_OK) == 0) return 1;
+  struct statvfs vfs;
+  if (fstatvfs(fd, &vfs) != 0 || !(vfs.f_flag & ST_NOEXEC)) return 0;
+  if (geteuid() == 0) return (st->st_mode & 0111) != 0;
+  if (st->st_uid == geteuid()) return (st->st_mode & S_IXUSR) != 0;
+  int member = st->st_gid == getegid();
+  gid_t groups[256];
+  int n = getgroups(256, groups);
+  for (int i = 0; i < n && !member; i++) member = groups[i] == st->st_gid;
+  return (st->st_mode & (member ? S_IXGRP : S_IXOTH)) != 0;
+}
+
 static int appimage_file(const char *path, int executable) {
   if (!path || !routing_appimages() || !strcmp(path, APPIMAGE_HANDLER)) return 0;
   // nonblocking: a FIFO would wait for a writer before fstat could turn it away
@@ -82,7 +96,7 @@ static int appimage_file(const char *path, int executable) {
   if (fd < 0) return 0;
   struct stat st;
   unsigned char head[sizeof(Elf64_Ehdr)];
-  ssize_t n = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (!executable || (st.st_mode & 0111)) ? read(fd, head, sizeof head) : -1;
+  ssize_t n = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (!executable || may_execute(fd, path, &st)) ? read(fd, head, sizeof head) : -1;
   int found = n >= (ssize_t)sizeof head && !memcmp(head, ELFMAG, SELFMAG) && appimage(fd, head, n);
   close(fd);
   return found;
@@ -259,10 +273,32 @@ enum { RUN_STARTS, RUN_SKIPPED, RUN_ENDS };
 
 static int how_it_runs(const char *path, int depth);
 
+// What a file that cannot be started for `error` does to the search: glibc's posix_spawnp goes on after these
+static int refused(int error) {
+  switch (error) {
+    case EACCES: case ENOENT: case ESTALE: case ENOTDIR: case ENODEV: case ETIMEDOUT: return RUN_SKIPPED;
+    default: return RUN_ENDS;
+  }
+}
+
+// RUN_STARTS when `path` is a file the caller may execute
+static int executable_file(const char *path) {
+  struct stat st;
+  if (stat(path, &st) != 0) return refused(errno);
+  if (!S_ISREG(st.st_mode)) return RUN_SKIPPED;  // EACCES
+  return access(path, X_OK) == 0 ? RUN_STARTS : refused(errno);
+}
+
+#if defined(__aarch64__)
+#define NATIVE_MACHINE EM_AARCH64
+#else
+#define NATIVE_MACHINE EM_X86_64
+#endif
+
 // The kernel opens a "#!" line's interpreter, or an ELF program's PT_INTERP, and starts it in turn
 static int interpreter_runs(const char *interp, int elf, int depth) {
-  struct stat st;
-  if (stat(interp, &st) != 0 || !S_ISREG(st.st_mode) || access(interp, X_OK) != 0) return RUN_SKIPPED;
+  int found = executable_file(interp);
+  if (found != RUN_STARTS) return found;
   if (!elf) return how_it_runs(interp, depth + 1);
   int fd = open(interp, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
   if (fd < 0) return RUN_STARTS;  // the kernel reads what the caller may not
@@ -274,8 +310,8 @@ static int interpreter_runs(const char *interp, int elf, int depth) {
 
 static int how_it_runs(const char *path, int depth) {
   if (depth > 4) return RUN_ENDS;  // ELOOP, as the kernel counts nested interpreters
-  struct stat st;
-  if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || access(path, X_OK) != 0) return RUN_SKIPPED;
+  int found = executable_file(path);
+  if (found != RUN_STARTS) return found;
   int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
   if (fd < 0) return RUN_STARTS;  // execute-only: the kernel starts it all the same
   unsigned char head[256];
@@ -285,13 +321,17 @@ static int how_it_runs(const char *path, int depth) {
   if (n >= 2 && head[0] == '#' && head[1] == '!') {
     ssize_t at = 2, len = 0;
     while (at < n && (head[at] == ' ' || head[at] == '\t')) at++;
-    while (at < n && head[at] != ' ' && head[at] != '\t' && head[at] != '\n' && len < (ssize_t)sizeof interp - 1)
-      interp[len++] = (char)head[at++];
+    while (at < n && head[at] && head[at] != ' ' && head[at] != '\t' && head[at] != '\n') interp[len++] = (char)head[at++];
     interp[len] = 0;
-    result = len == 0 ? RUN_ENDS : interpreter_runs(interp, 0, depth);  // "#!" alone: ENOEXEC
+    // ENOEXEC: "#!" alone, or a name that goes on past the 256 bytes the kernel reads
+    result = len == 0 || at == (ssize_t)sizeof head ? RUN_ENDS : interpreter_runs(interp, 0, depth);
   } else if (n >= (ssize_t)sizeof(Elf64_Ehdr) && !memcmp(head, ELFMAG, SELFMAG) && head[EI_CLASS] == ELFCLASS64) {
     Elf64_Ehdr eh;
     memcpy(&eh, head, sizeof eh);
+    if (eh.e_machine != NATIVE_MACHINE || (eh.e_type != ET_EXEC && eh.e_type != ET_DYN)) {
+      close(fd);
+      return RUN_ENDS;  // ENOEXEC
+    }
     for (int i = 0; i < eh.e_phnum && i < 64; i++) {
       Elf64_Phdr ph;
       if (pread(fd, &ph, sizeof ph, (off_t)(eh.e_phoff + (uint64_t)i * eh.e_phentsize)) != (ssize_t)sizeof ph) break;
@@ -313,8 +353,6 @@ static int how_it_runs(const char *path, int depth) {
 // may change its folder: the search is left to posix_spawnp (-1).
 static int starts(const char *candidate, void *data) {
   if (candidate[0] != '/') return -1;
-  struct stat st;
-  if (stat(candidate, &st) != 0 || !S_ISREG(st.st_mode) || access(candidate, X_OK) != 0) return 0;
   if (!routed_appimage(candidate) && how_it_runs(candidate, 0) == RUN_SKIPPED) return 0;
   snprintf((char *)data, PATH_MAX, "%s", candidate);
   return 1;
@@ -331,10 +369,10 @@ int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t 
   // the search may reach an AppImage after a program that cannot start: it is routed when it is the one that
   // would start. Looked at, not tried: each try would carry out the file actions again (an O_EXCL open fails).
   char starting[PATH_MAX];
-  if (found && routing_appimages() && !strchr(file, '/') && along_path(file, starts, starting) == 1 && routed_appimage(starting))
-    return dd_binfmt_spawn(pid, starting, fa, attr, (char *const *)adjusted, envp, spawn);
+  int stops = found && routing_appimages() && !strchr(file, '/') && along_path(file, starts, starting) == 1;
+  if (stops && routed_appimage(starting)) return dd_binfmt_spawn(pid, starting, fa, attr, (char *const *)adjusted, envp, spawn);
   // only AppImages are routed: anything else keeps posix_spawnp's own search, which goes on along PATH past a program that fails
-  if (!found || !watching() || (!handing_off() && !routed_appimage(path))) {
+  if (!found || stops || !watching() || (!handing_off() && !routed_appimage(path))) {
     int error = real(pid, file, fa, attr, (char *const *)adjusted, envp);
     if (error && found && denied_appimage(path, error)) report_denied(path);
     return error;

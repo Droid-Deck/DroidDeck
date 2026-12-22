@@ -288,6 +288,52 @@ class BinfmtPreloadTest(unittest.TestCase):
                                           PATH="%s:%s:/usr/bin:/bin" % (first, second)),
                          (3, "errno %d" % errno.ENOEXEC, None))
 
+    def test_the_appimage_launcher_stops_at_what_ends_the_native_search(self):
+        def loop(tool):
+            (tool.parent / "self").symlink_to("self")
+            tool.write_text("#!%s/self\n" % tool.parent)
+
+        def itself(tool):
+            tool.symlink_to(tool.name)
+
+        def long_name(tool):
+            tool.write_text("#!/" + "x" * 260 + "\n")
+
+        def foreign(tool):
+            data = bytearray(Path(shutil.which("true")).resolve().read_bytes())
+            data[18:20] = (43).to_bytes(2, "little")  # SPARC: no emulator is likely to be registered for it
+            tool.write_bytes(data.replace(b"/lib64/ld-linux-x86-64.so.2", b"/lib64/no-linux-x86-64.so.2"))
+
+        for number, (make, error) in enumerate(((loop, errno.ELOOP), (itself, errno.ELOOP), (long_name, errno.ENOEXEC),
+                                                (foreign, errno.ENOEXEC))):
+            with self.subTest(make=make.__name__):
+                self.log.unlink(missing_ok=True)
+                first, second = self.dir / f"first{number}", self.dir / f"second{number}"
+                first.mkdir()
+                second.mkdir()
+                make(first / "tool")
+                if not (first / "tool").is_symlink():
+                    (first / "tool").chmod(0o755)
+                self.arm64_appimage("tool", b"hsqs\0\0").rename(second / "tool")
+                path = "%s:%s:/usr/bin:/bin" % (first, second)
+                native = self.run_program("spawnp", "tool", desktop=False, PATH=path)
+                self.assertEqual(native[2], None)
+                self.assertEqual(self.run_program("spawnp", "tool", desktop=False, DD_APPIMAGE_EXEC="1", PATH=path), native)
+                self.assertIn(str(error), native[1])
+
+    @unittest.skipUnless(os.getuid() == 0 and shutil.which("setpriv"), "needs root, to run the program as another user")
+    def test_an_appimage_its_owner_may_not_execute_is_refused(self):
+        image = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
+        image.chmod(0o641)
+        os.chown(image, 65534, 65534)
+        for d in (self.tmp, self.dir):
+            d.chmod(0o777 if d == self.dir else 0o755)
+        for how in ("execve", "spawn"):
+            done = subprocess.run(["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", str(self.program), how, str(image)],
+                                  env=self.environment(False, DD_APPIMAGE_EXEC="1"), capture_output=True, text=True, timeout=30)
+            self.assertIn(str(errno.EACCES), done.stdout, (how, done))
+            self.assertIsNone(self.handed())
+
     def test_the_appimage_launcher_goes_past_a_program_whose_interpreter_cannot_start(self):
         first, second = self.path_dirs(2)
         interpreter = self.file("interpreter", b"#!/nonexistent/interpreter\n")
