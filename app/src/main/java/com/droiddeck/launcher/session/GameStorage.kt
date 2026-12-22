@@ -58,8 +58,18 @@ object GameStorage {
         val pref = SessionPrefs.gameStorage(context)
         return when {
             pref == SessionPrefs.GAME_STORAGE_OFF -> null
-            pref.isEmpty() -> options(context).firstOrNull()?.let { Option(it.name, it.path) }
+            pref.isEmpty() -> automatic(options(context), SteamLibraries.list(context).map { it.host })?.let { Option(it.name, it.path) }
             else -> reachable(pref).let { path -> Option(SessionPrefs.gameStorageLabel(context), path).takeIf { attached(File(path)) } }
+        }
+    }
+
+    internal fun automatic(options: List<Option>, added: List<File>): Option? {
+        if (added.isEmpty()) return options.firstOrNull()
+        val libraries = added.map(SteamLibraries::canonical)
+        return options.firstOrNull { option ->
+            val path = File(option.path)
+            val host = SteamLibraries.canonical(path)
+            libraries.none { SteamLibraries.overlaps(it, host) } || SteamLibraries.gameCount(path) > 0
         }
     }
 
