@@ -1193,8 +1193,12 @@ def legacy_runtime_predates(requested, proc=Path("/proc"), require_server=False,
                     return False
                 try:
                     env = (entry / "environ").read_bytes().split(b"\0")
+                except (FileNotFoundError, ProcessLookupError):
+                    return None
                 except OSError:
                     return False
+                if env == [b""]:
+                    return None
                 if f"DROIDDECK_VR_MENU_START_NS={started}".encode() not in env:
                     return False
                 older_server = True
@@ -1202,6 +1206,9 @@ def legacy_runtime_predates(requested, proc=Path("/proc"), require_server=False,
                 later_compositor = True
         elif name == b"vrserver":
             older_server = True
+    # vrstartup can exit before vrserver becomes visible. Retry with the original Stop time.
+    if not older_server and (require_server or later_compositor) and 0 < started <= requested:
+        return None
     return older_server or (not require_server and not later_compositor)
 
 
@@ -1259,7 +1266,10 @@ def legacy_menu_action(helper, action, requested, timeout):
             offset = time.time_ns() - time.clock_gettime_ns(time.CLOCK_BOOTTIME)
             # A clock rollback can put an existing marker in the future. Require boot-clock evidence.
             require_server = marked >= requested + offset
-        if not legacy_runtime_predates(requested, require_server=require_server, started=launched_at):
+        predates = legacy_runtime_predates(requested, require_server=require_server, started=launched_at)
+        if predates is None:
+            return None
+        if not predates:
             return 75
         return subprocess.run(["sh", helper, "stop"], stdin=subprocess.DEVNULL, capture_output=True,
                               timeout=timeout, pass_fds=(lock.fileno(),)).returncode

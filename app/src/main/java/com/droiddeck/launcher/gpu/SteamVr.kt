@@ -97,6 +97,16 @@ object SteamVr {
     internal fun supportsOwnedXr(hello: JSONObject?): Boolean =
         hello?.optBoolean("ownedXr", hello.optBoolean("orderedVrMenu")) == true
 
+    internal fun xrAgentReady(context: Context): Boolean {
+        val hello = AgentGuest.hello(context)
+        if (supportsOwnedXr(hello)) return true
+        android.util.Log.w("DroidDeckXR", "Immersive SteamVR requires a running guest agent with XR ownership support")
+        android.widget.Toast.makeText(context,
+            if (hello == null) R.string.cardboard_steamvr_failed else R.string.apps_steam_restart,
+            android.widget.Toast.LENGTH_LONG).show()
+        return false
+    }
+
     internal enum class XrStart {
         STARTED, BUSY, LOCK_TIMEOUT, REJECTED, FAILED;
 

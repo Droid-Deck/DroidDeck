@@ -353,6 +353,31 @@ class AgentTest(unittest.TestCase):
                 self.assertEqual(0, self.ask(req)["exitCode"])
                 self.assertTrue(stopped.exists())
 
+    def test_legacy_stop_retries_transient_handoff_but_refuses_replacement(self):
+        proc = self.dir / "proc"
+        proc.mkdir()
+        runtime = self.dir / "runtime"
+        stopped = self.dir / "stopped"
+        self.vr_helper('case "$1" in lifecycle) exit 2 ;; stop) touch "%s" ;; esac\n' % stopped)
+        original = agent.legacy_runtime_predates
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime)}), patch.object(
+                agent, "legacy_runtime_predates", side_effect=lambda stamp, **kw: original(stamp, proc, **kw)):
+            self.assertEqual(0, agent.main(["--steamvr-start", "100"]))
+            (runtime / "droiddeck-steamvr/active").touch()
+            stop = ["--steamvr-stop-before", "200"]
+            self.assertEqual(76, agent.main(stop))
+            pid = proc / "100"
+            pid.mkdir()
+            (pid / "stat").write_text("100 (vrstartup) S " + "0 " * 18 + "1 0")
+            self.assertEqual(76, agent.main(stop))
+            (pid / "stat").write_text("100 (vrserver) S " + "0 " * 18 + "1 0")
+            (pid / "environ").write_bytes(b"DROIDDECK_VR_MENU_START_NS=300\0")
+            self.assertEqual(75, agent.main(stop))
+            self.assertFalse(stopped.exists())
+            (pid / "environ").write_bytes(b"DROIDDECK_VR_MENU_START_NS=100\0")
+            self.assertEqual(0, agent.main(stop))
+            self.assertTrue(stopped.exists())
+
     def test_reused_legacy_launch_keeps_original_marker_for_late_server(self):
         proc = self.dir / "proc"
         pid = proc / "100"

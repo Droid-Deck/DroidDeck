@@ -929,14 +929,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             launchAndroidXr(requestedAtNs)
     }
 
-    private fun xrAgentReady(): Boolean {
-        val hello = AgentGuest.hello(this)
-        if (SteamVr.supportsOwnedXr(hello)) return true
-        Log.w(TAG, "Immersive SteamVR requires a running guest agent with XR ownership support")
-        Toast.makeText(this, if (hello == null) R.string.cardboard_steamvr_failed else R.string.apps_steam_restart,
-            Toast.LENGTH_LONG).show()
-        return false
-    }
+    private fun xrAgentReady() = SteamVr.xrAgentReady(this)
 
     private fun launchAndroidXr(requestedAtNs: Long) {
         if (!xrAgentReady()) return

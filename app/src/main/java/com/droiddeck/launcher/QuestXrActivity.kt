@@ -37,11 +37,14 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
         // through a System.loadLibrary.
         System.loadLibrary("droiddeckxr")
         sessionId = SessionState.sessionId
-        SessionService.setXrActivityVisible(this, true)
+        closing = !SteamVr.xrAgentReady(this)
+        if (!closing) SessionService.setXrActivityVisible(this, true)
         super.onCreate(savedInstanceState)
+        if (closing) finish()
     }
 
     fun onXrActive(active: Boolean) {
+        if (active && closing) return
         XrPanels.setDrawing(active)
         if (active) {
             check(CompositorHost.isStarted) { "DroidDeck compositor is not running" }

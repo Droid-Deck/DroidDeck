@@ -43,7 +43,7 @@ object QuestSteamVrLaunch {
         dir.mkdirs()
         val marker = File(dir, "clock-boot")
         if (boot != null && readClock(marker) == boot.toLong()) return
-        for (name in listOf("started-ns", "stopped-ns", "quest-claimed-ns", "quest-request-ns", "xr-request-ns", "clock-boot")) {
+        for (name in listOf("started-ns", "menu-launch-ns", "stopped-ns", "quest-claimed-ns", "quest-request-ns", "xr-request-ns", "clock-boot")) {
             val file = File(dir, name)
             check(!file.exists() || file.delete()) { "Cannot reset $name" }
         }
@@ -63,11 +63,14 @@ object QuestSteamVrLaunch {
 
     fun takeRequest(context: Context): Long? {
         if (!QuestExperimental.isSupported()) return null
-        return claimRequest(File(context.filesDir, DIR))
+        return claimRequest(File(context.filesDir, DIR)) {
+            android.widget.Toast.makeText(context, com.droiddeck.launcher.R.string.apps_steam_restart,
+                android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 
     @Synchronized
-    internal fun claimRequest(dir: File): Long? {
+    internal fun claimRequest(dir: File, rejected: () -> Unit = {}): Long? {
         val request = File(dir, REQUEST)
         if (!request.isFile) return null
         val claimed = File(dir, "xr-request-ns")
@@ -79,7 +82,12 @@ object QuestSteamVrLaunch {
         }
         val now = SystemClock.elapsedRealtimeNanos()
         val stamp = readClock(claimed)?.takeIf { it in 1..now }
-        if (stamp == null) claimed.delete()
+        if (stamp == null) {
+            // A legacy empty marker has no click time and must not supersede a later Stop.
+            claimed.delete()
+            Log.w("DroidDeckXR", "Missing or invalid Quest request time. Restart the Steam session.")
+            rejected()
+        }
         return stamp
     }
 }

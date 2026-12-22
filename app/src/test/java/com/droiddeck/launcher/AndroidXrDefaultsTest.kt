@@ -27,6 +27,7 @@ class AndroidXrDefaultsTest {
         try {
             val start = File(dir, "started-ns")
             val stop = File(dir, "stopped-ns")
+            val launch = File(dir, "menu-launch-ns")
             val claim = File(dir, "quest-claimed-ns")
             val mailbox = File(dir, "xr-request-ns")
             val quest = File(dir, "quest-request-ns")
@@ -34,6 +35,7 @@ class AndroidXrDefaultsTest {
             stop.writeText("999")
             QuestSteamVrLaunch.prepareClock(dir, 11)
             assertFalse(stop.exists())
+            launch.writeText("90")
             start.writeText("100")
             claim.writeText("150")
             mailbox.writeText("130")
@@ -45,11 +47,26 @@ class AndroidXrDefaultsTest {
             assertEquals("200", stop.readText())
             QuestSteamVrLaunch.prepareClock(dir, 12)
             assertFalse(start.exists())
+            assertFalse(launch.exists())
             assertFalse(claim.exists())
             assertFalse(mailbox.exists())
             assertFalse(quest.exists())
             assertFalse(stop.exists())
             assertEquals("owner", owner.readText())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun legacyQuestMailboxReportsRejectionOnceWithoutInventingANewerStart() {
+        val dir = Files.createTempDirectory("legacy-mailbox").toFile()
+        try {
+            val request = File(dir, "xr-request").apply { writeText("") }
+            var rejected = 0
+            repeat(2) { assertEquals(null, QuestSteamVrLaunch.claimRequest(dir) { rejected++ }) }
+            assertEquals(1, rejected)
+            assertFalse(request.exists())
+            assertFalse(File(dir, "xr-request-ns").exists())
         } finally {
             dir.deleteRecursively()
         }
