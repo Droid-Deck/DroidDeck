@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Mouse</string>
     <string name="mode_pen_touch">Atingere</string>
     <string name="mode_pen_button">Buton lateral</string>
+    <string name="mode_pen_palm">Respingerea palmei</string>
     <string name="mode_osc">Comenzi pe ecran</string>
     <string name="mode_osc_note">Automat afișează comenzile când niciun controller nu este conectat.</string>
     <string name="osc_steam_touch">Atingere Steam (beta)</string>
@@ -312,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">Inversează A/B și X/Y</string>
+    <string name="switch_pro_input_hint">Pentru jucătorul 1: alege controlerul care trimite A din dreapta și X de sus. Lasă dezactivat pentru ordinea butoanelor Xbox.</string>
     <string name="mode_controller_x360">Controller Xbox 360</string>
     <string name="mode_controller_note">Deck: butonul Acces rapid și giroscopul. Steam Controller: la fel, cu senzori de strângere pe butoanele din spate. DualShock 4 și DualSense: giroscop, și trackpadurile ca touchpad propriu. Xbox 360: deschide Acces rapid cu Guide+A.</string>
     <string name="mode_back">Înapoi</string>
@@ -548,6 +551,7 @@
     <string name="game_settings_default">Implicit</string>
     <string name="game_settings_default_detail">Readuce tot ce s-a schimbat pentru acest joc la setările aplicației.</string>
     <string name="game_sync_custom">Variabile de sincronizare personalizate</string>
+    <string name="game_locale_title">Regiune</string>
     <string name="comp_game_proton_live">Alegerea Proton pentru %1$s este salvată și disponibilă în Steam acum.</string>
     <string name="comp_game_proton_next">Alegerea Proton pentru %1$s este salvată. Repornește Steam înainte de a lansa jocul.</string>
     <string name="comp_game_proton_not_runnable">%1$s nu poate folosi Proton-ul selectat pe acest dispozitiv.</string>
@@ -833,6 +837,8 @@
     <string name="drawer_relative_mouse_off">Oprit</string>
     <string name="drawer_pc_keyboard">Tastatură de PC</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Câmpuri de text de pe desktop</string>
+    <string name="drawer_desktop_keyboard_none">Nimic</string>
     <string name="drawer_second_screen">Al doilea ecran</string>
     <string name="drawer_second_screen_shows">Arată</string>
     <string name="drawer_android_apps">Aplicații Android</string>
@@ -889,6 +895,10 @@
     <string name="setup_gpu_untested">GPU netestat</string>
     <string name="setup_gpu_unsupported">GPU neacceptat</string>
     <string name="setup_gpu_bridged">GPU prin puntea Mali</string>
+    <string name="setup_gpu_venus">GPU prin Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s prin virtualizarea Vulkan Venus</string>
+    <string name="setup_gpu_open_driver">GPU prin driver deschis</string>
+    <string name="setup_gpu_open_driver_detail">%s prin driverul GPU deschis selectat</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">Nu este disponibil un backend grafic compatibil pentru %1$s. Steam poate afișa un ecran negru.</string>
@@ -2203,6 +2213,8 @@
     <string name="bottom_bar_show">Afișează bara</string>
     <string name="bottom_brightness">Luminozitatea ecranului de jos</string>
     <string name="bottom_screen_off">Oprește ecranul de jos</string>
+    <string name="phone_screen_off">Oprește acest ecran</string>
+    <string name="phone_screen_keep_on">Menține acest ecran pornit</string>
     <string name="bottom_page_guides">Ghiduri</string>
     <string name="bottom_guides_no_game">Pornește un joc ca să-i vezi aici ghidurile Steam.</string>
     <string name="bottom_guides_continue">Continuă lectura</string>
@@ -2752,6 +2764,11 @@
     <string name="display_filter_live">Se aplică live. Partajat de Steam și Desktop.</string>
     <string name="display_filter_note">FSR, GSR și NIS se aplică la mărirea imaginii sesiunii. Doar claritate funcționează și fără mărire.</string>
     <string name="display_sharpness">Claritatea filtrului</string>
+    <string name="display_desktop_compositor">Compozitor de desktop</string>
+    <string name="display_software_rendering">Forțează randarea software</string>
+    <string name="display_software_rendering_hint">Activarea acestei opțiuni poate remedia ecranul negru sau erorile de randare în modul desktop pe unele dispozitive, dar poate reduce performanța.</string>
+    <string name="display_software_rendering_locked">Conflict de configurare; nu poate fi modificat</string>
+    <string name="display_software_rendering_failed">Randarea software nu a putut fi modificată</string>
     <string name="display_look_filter">%1$s Setează scalarea la %2$s.</string>
     <string name="display_match_screen">Potrivire ecran (%1$d×%2$d)</string>
     <string name="display_follow_screen">Urmărește ecranul (se redimensionează la împăturire sau desfacere)</string>
@@ -4099,6 +4116,8 @@
     <string name="session_end_steam_try_x64">Poți încerca Setări Steam → Client Steam → x86-64 (experimental). Necesită o descărcare suplimentară și poate rula mai lent.</string>
     <string name="session_end_fex_kernel">Programele x86 și clientul Steam x86-64 rulează prin FEX, care nu poate rula pe nucleul Linux al acestui dispozitiv (%1$s), deoarece nucleul nu expune registrele de identificare ale procesorului (cpuid).</string>
     <string name="session_end_vulkan_device">Driverul grafic Linux nu a găsit un dispozitiv Vulkan utilizabil. Verifică dacă driverul GPU Linux selectat acceptă acest GPU.</string>
+    <string name="session_end_gpu_device_lost">Driverul grafic nu mai răspunde (VK_ERROR_DEVICE_LOST). Încercați să dezactivați prezentarea fără copiere sau să limitați rata cadrelor.</string>
+    <string name="session_end_gpu_device_lost_venus">Driverul grafic nu mai răspunde (VK_ERROR_DEVICE_LOST). Încercați să activați Mali (Venus) în configurare, să dezactivați prezentarea fără copiere sau să limitați rata cadrelor.</string>
     <string name="session_end_gpu_unsupported">Această sesiune nu poate porni deoarece acest GPU nu are un driver Vulkan Linux compatibil în configurația actuală. Driverele Adreno Turnip nu pot activa suportul pentru GPU-uri MediaTek/Mali.</string>
     <string name="session_end_inet_blocked">Android blochează accesul la rețea al DroidDeck, ceea ce oprește și conexiunile locale interne ale Steam. Permite accesul la rețea sau date mobile pentru DroidDeck în Informații despre aplicație, apoi încearcă din nou.</string>
     <string name="setup_group_memory">Memorie</string>
@@ -4747,14 +4766,9 @@
     <string name="drawer_open_steam_qam">Deschide</string>
     <string name="report_problem">Raportează o problemă</string>
     <string name="report_problem_hint">Partajează jurnalele acestei sesiuni pentru un raport de eroare</string>
-    <string name="drawer_hint_steam">Înapoi deschide acest meniu · De două ori Înapoi deschide meniul Steam</string>
-    <string name="drawer_hint">Înapoi deschide acest meniu</string>
-    <string name="drawer_hint_button">%1$s deschide acest meniu</string>
-    <string name="drawer_hint_steam_inverted">De două ori Înapoi deschide acest meniu · O dată Înapoi deschide meniul Steam</string>
     <string name="drawer_corner_tap">Atingerea colțului deschide acest meniu</string>
     <string name="drawer_docked_menu_controller">Comenzile fizice pot folosi ecranul de jos</string>
     <string name="drawer_corner_tap_hint">Atinge de două ori colțul din dreapta sus, pentru dispozitivele fără buton Înapoi</string>
-    <string name="drawer_handle">Deschide meniul sesiunii</string>
     <string name="play_needs_you">Setările au nevoie de tine</string>
     <string name="library_accounts">Conturi de magazin</string>
     <string name="library_account_sign_in">Conectează-te</string>
