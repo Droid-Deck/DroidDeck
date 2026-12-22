@@ -11,6 +11,7 @@
 #include <android/native_window_jni.h>
 #include <android/hardware_buffer_jni.h>
 #include "vk_present.h"
+#include "vsync_idle.h"
 #include "droiddeck_ext.h"
 #include "ahb_swapchain.h"
 #include "sc_layer.h"
@@ -285,6 +286,13 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeCompositorFault(JNIE
     extern const char *vkp_fault(void);
     const char *f = vkp_fault();
     return (*env)->NewStringUTF(env, f ? f : "");
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeDisplayDeviceUnusable(JNIEnv *env, jclass clazz) {
+    (void)env; (void)clazz;
+    extern int vkp_device_unusable(void);
+    return vkp_device_unusable() ? JNI_TRUE : JNI_FALSE;
 }
 
 /* The display driver as the driver itself reports it ("" before the compositor's device exists). */
@@ -588,6 +596,11 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetUpscaleSharpness(
 }
 
 JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetUpscaleFrameGenOrder(JNIEnv *env, jclass clazz, jint order) {
+    vkp_effects_set_framegen_order(order);
+}
+
+JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetCas(JNIEnv *env, jclass clazz, jboolean enabled, jint sharpness) {
     vkp_effects_set_cas(enabled ? 1 : 0, sharpness);
 }
@@ -781,6 +794,7 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetRenderOnCommit(JN
 JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetBlackFrameInsertion(JNIEnv *env, jclass clazz, jboolean on) {
     g_bfi = on ? 1 : 0;
+    droiddeck_vsync_wake();
     __android_log_print(ANDROID_LOG_INFO, TAG, "black frame insertion %s", on ? "requested" : "off");
 }
 

@@ -92,11 +92,12 @@ internal fun ArtPanel(runningGame: () -> String?) {
 private fun ArtScene(game: IdleGame, playing: Boolean) {
     val drift = rememberInfiniteTransition(label = "drift")
     val t by drift.animateFloat(0f, 1f, infiniteRepeatable(tween(DRIFT_MS, easing = LinearEasing), RepeatMode.Reverse), label = "t")
-    val eased = t * t * (3 - 2 * t)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         if (game.art != null) AsyncImage(
             model = game.art, contentDescription = null, contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize().graphicsLayer {
+                val progress = t
+                val eased = progress * progress * (3 - 2 * progress)
                 val scale = 1.08f + 0.14f * eased
                 scaleX = scale
                 scaleY = scale

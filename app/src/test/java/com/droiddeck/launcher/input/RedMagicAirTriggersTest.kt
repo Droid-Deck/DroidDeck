@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.input
 
+import android.content.pm.PackageInfo
+import android.content.pm.ProviderInfo
 import android.hardware.input.InputManager
 import android.os.Looper
 import android.provider.Settings
@@ -53,14 +55,31 @@ class RedMagicAirTriggersTest {
     private fun up(trigger: AirTrigger) = input.onKey(trigger, KeyEvent.ACTION_UP, 0, true)
     private fun idle(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
 
-    private fun keyboard(id: Int, name: String, vararg keys: Int, external: Boolean = false): InputDevice {
+    private fun keyboard(
+        id: Int,
+        name: String,
+        vararg keys: Int,
+        external: Boolean = false,
+        sources: Int = InputDevice.SOURCE_KEYBOARD,
+    ): InputDevice {
         val device = InputDeviceBuilder.newBuilder().setId(id).setName(name).setDescriptor("keyboard-$id")
-            .setExternal(external).setSources(InputDevice.SOURCE_KEYBOARD)
+            .setExternal(external).setSources(sources)
             .setKeyCharacterMap(KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)).build()
         val manager = shadowOf(context.getSystemService(InputManager::class.java))
         manager.addInputDevice(device)
         manager.addInputDeviceKeys(id, keys)
         return device
+    }
+
+    private fun installTgkProvider() {
+        shadowOf(context.packageManager).installPackage(PackageInfo().apply {
+            packageName = "cn.nubia.gamelauncher"
+            providers = arrayOf(ProviderInfo().apply {
+                authority = "cn.nubia.tgk.data.TgkDataProvider"
+                packageName = "cn.nubia.gamelauncher"
+                name = "cn.nubia.tgk.data.TgkDataProvider"
+            })
+        })
     }
 
     @Test fun aGameLayoutCopyKeepsTheTriggerMappingsOfItsSource() {
@@ -93,6 +112,38 @@ class RedMagicAirTriggersTest {
         assertNull(AirTrigger.of(left, keyboard(11, "", left, right, external = true)))
         assertNull(AirTrigger.of(left, keyboard(12, "", left)))
         assertNull(AirTrigger.of(left, keyboard(-1, "", left, right)))
+    }
+
+    @Test fun aNamedBuiltInMergedDeviceCanContainBothTriggers() {
+        val left = KeyEvent.KEYCODE_F7
+        val right = KeyEvent.KEYCODE_F8
+        val goodix = keyboard(3, "goodix_fp", left, right, KeyEvent.KEYCODE_HOME)
+        val gpio = keyboard(4, "gpio-keys", left, right, KeyEvent.KEYCODE_VOLUME_UP)
+        assertEquals(AirTrigger.LEFT, AirTrigger.of(left, goodix))
+        assertEquals(AirTrigger.RIGHT, AirTrigger.of(right, goodix))
+        assertEquals(AirTrigger.LEFT, AirTrigger.of(left, gpio))
+        assertNull(AirTrigger.of(KeyEvent.KEYCODE_HOME, goodix))
+        assertNull(AirTrigger.of(left, keyboard(11, "Keychron K2", left, right, external = true)))
+        assertNull(AirTrigger.of(left, keyboard(12, "goodix_fp", left)))
+        assertNull(AirTrigger.of(left, keyboard(-1, "goodix_fp", left, right)))
+        assertNull(AirTrigger.of(left, keyboard(13, "goodix_fp", left, right, sources = InputDevice.SOURCE_TOUCHSCREEN)))
+    }
+
+    @Test fun supportedRequiresGameSpaceProviderAndATriggerDevice() {
+        val left = KeyEvent.KEYCODE_F7
+        val right = KeyEvent.KEYCODE_F8
+        keyboard(3, "goodix_fp", left, right)
+        assertFalse(RedMagicAirTriggers.supported(context))
+        installTgkProvider()
+        assertTrue(RedMagicAirTriggers.supported(context))
+    }
+
+    @Test fun supportedRejectsExternalOrIncompleteNamedDevicesEvenWithProvider() {
+        installTgkProvider()
+        keyboard(11, "Keychron K2", KeyEvent.KEYCODE_F7, KeyEvent.KEYCODE_F8, external = true)
+        keyboard(12, "goodix_fp", KeyEvent.KEYCODE_F7)
+        keyboard(-1, "goodix_fp", KeyEvent.KEYCODE_F7, KeyEvent.KEYCODE_F8)
+        assertFalse(RedMagicAirTriggers.supported(context))
     }
 
     @Test fun theTriggerLightUsesTheCodeRedMagicsSettingsGiveTheChosenEffect() {

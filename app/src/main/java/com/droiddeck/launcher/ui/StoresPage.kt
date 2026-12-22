@@ -1042,6 +1042,7 @@ internal fun storePalette(base: Palette, store: Store?): Palette {
         Store.XBOX -> Color(0xFF70C850) to Color(0xFF107C10)
         Store.ITCH -> Color(0xFFFF5C5C) to Color(0xFFD93B3B)
         Store.GAMEJOLT -> Color(0xFFCCFF00) to Color(0xFFA3CC00)
+        Store.HUMBLE -> Color(0xFFE8483F) to Color(0xFFCB272C)
         Store.BATTLENET -> Color(0xFF148EFF) to Color(0xFF0B6BD3)
         Store.UBISOFT -> Color(0xFF2E7DFF) to Color(0xFF1A5BD6)
         Store.EA -> Color(0xFFFF4747) to Color(0xFFE03030)
@@ -1204,6 +1205,7 @@ private fun GameCard(
             download != null -> "${download.percent}%"
             item.accessible && StoresState.isUnfinished(item) -> stringResource(R.string.stores_resume)
             item.store == Store.GOG && installed && com.droiddeck.launcher.stores.gog.GogMaintenance.checks[item.id]?.state == com.droiddeck.launcher.stores.gog.GogMaintenance.State.AVAILABLE -> stringResource(R.string.common_update)
+            item.store == Store.EPIC && installed && com.droiddeck.launcher.stores.epic.EpicUpdates.available["${store.id}:${item.id}"] != null -> stringResource(R.string.common_update)
             else -> null
         }
         val priced = installed || item.isFree || item.isDiscounted || item.hasPrice
@@ -1251,6 +1253,8 @@ private fun CardMarker(item: CatalogItem, installed: Boolean, download: com.droi
     when {
         status && item.store == Store.GOG && download != null -> Text("${download.percent}%", fontSize = small, fontWeight = FontWeight.Bold, color = pal.signal, maxLines = 1)
         status && item.store == Store.GOG && installed && com.droiddeck.launcher.stores.gog.GogMaintenance.checks[item.id]?.state == com.droiddeck.launcher.stores.gog.GogMaintenance.State.AVAILABLE ->
+            Text(stringResource(R.string.common_update), fontSize = small, fontWeight = FontWeight.Bold, color = pal.signal, maxLines = 1)
+        status && item.store == Store.EPIC && installed && com.droiddeck.launcher.stores.epic.EpicUpdates.available["${item.store.id}:${item.id}"] != null ->
             Text(stringResource(R.string.common_update), fontSize = small, fontWeight = FontWeight.Bold, color = pal.signal, maxLines = 1)
         installed -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             val ctx = LocalContext.current

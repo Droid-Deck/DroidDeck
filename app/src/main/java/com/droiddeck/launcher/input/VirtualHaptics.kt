@@ -8,7 +8,6 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.HapticFeedbackConstants
 import android.view.View
-import kotlin.math.roundToInt
 
 object VirtualHaptics {
     data class Spec(val amp: Int, val ms: Int)
@@ -23,7 +22,6 @@ object VirtualHaptics {
     val PRESET_CRISP = Spec(60, 8)
     val PRESET_HEAVY = Spec(220, 6)
 
-    // User-tuned reference defaults (MIX Flip 2 LRA verified)
     private val defaultByControl: Map<InputControl, Spec> = mapOf(
         InputControl.LT to Spec(220, 6),
         InputControl.LB to Spec(220, 6),
@@ -75,13 +73,15 @@ object VirtualHaptics {
 
     fun effectiveSpec(element: InputSurfaceElement, click: Boolean = false): Spec {
         val base = defaultFor(element, click)
-        // For click-capable controls (sticks & trackpads), touch stays at its non-click default (silent)
-        // while saved overrides apply to click / committed-gesture feedback.
+        // Sticks and trackpads save their override for the click; their touch keeps the silent default.
         if (element.hasClick && !click) return base
         val amp = (element.hapticAmplitude ?: base.amp).coerceIn(0, 255)
         val ms = (element.hapticDurationMs ?: base.ms).coerceIn(MIN_MS, MAX_MS)
         return Spec(amp, ms)
     }
+
+    fun tuned(element: InputSurfaceElement, click: Boolean): Boolean =
+        (element.hapticAmplitude != null || element.hapticDurationMs != null) && (click || !element.hasClick)
 
     fun heavier(spec: Spec): Spec {
         val nextAmp = if (spec.amp == 0) 30 else (spec.amp + AMP_STEP).coerceAtMost(255)
@@ -99,9 +99,7 @@ object VirtualHaptics {
         if (strength16 <= 0 || maxAmp <= 0) return 0
         val lo = minAmp.coerceIn(0, 255)
         val hi = maxAmp.coerceIn(lo, 255)
-        if (hi <= 0) return 0
-        val x = (strength16 / 65535f).coerceIn(0f, 1f)
-        return (lo + x * (hi - lo)).roundToInt().coerceIn(1, 255)
+        return (lo + strength16.coerceAtMost(65535) * (hi - lo).toLong() / 65535L).toInt().coerceIn(1, 255)
     }
 
     fun play(
@@ -120,18 +118,14 @@ object VirtualHaptics {
         }
         val clampedAmp = amp.coerceIn(1, 255)
         val clampedMs = ms.toLong().coerceIn(1L, 50L)
-        val usePrimitive = preferPrimitive && supportsPrimitiveTick(vibrator)
+        val primitive = (preferPrimitive || !vibrator.hasAmplitudeControl()) && supportsPrimitiveTick(vibrator)
         val effect = when {
-            usePrimitive ->
+            Build.VERSION.SDK_INT >= 31 && primitive ->
                 VibrationEffect.startComposition()
                     .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, clampedAmp / 255f)
                     .compose()
             vibrator.hasAmplitudeControl() ->
                 VibrationEffect.createOneShot(clampedMs, clampedAmp)
-            supportsPrimitiveTick(vibrator) ->
-                VibrationEffect.startComposition()
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, clampedAmp / 255f)
-                    .compose()
             Build.VERSION.SDK_INT >= 29 ->
                 VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
             else -> {
@@ -154,9 +148,7 @@ object VirtualHaptics {
         click: Boolean = false,
         fallbackType: Int = HapticFeedbackConstants.VIRTUAL_KEY,
     ) {
-        if (!ControllerPrefs.virtualHapticsEnabled(context)) return
         val spec = if (element != null) effectiveSpec(element, click) else FALLBACK_DEFAULT
-        // Honor custom duration via duration-aware OneShot when the user explicitly overrides duration.
         val preferPrimitive = element?.hapticDurationMs == null
         play(context, view, spec.amp, spec.ms, fallbackType, preferPrimitive = preferPrimitive)
     }

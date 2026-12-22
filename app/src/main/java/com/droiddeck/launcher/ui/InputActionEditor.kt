@@ -62,6 +62,7 @@ internal fun InputActionEditor(
 internal fun InputActionFields(
     host: MenuHost, control: InputControl, draft: InputActionDraft,
     element: InputSurfaceElement? = null, nativeTargets: Boolean = true, click: Boolean = false,
+    kit: PadKit? = null,
 ) {
     val context = LocalContext.current
     var keys by remember { mutableStateOf(false) }
@@ -82,7 +83,13 @@ internal fun InputActionFields(
     when (route) {
         0 -> SettingsGroup(stringResource(R.string.flow_route_pad)) {
             ChoiceRow(host, "native-target", stringResource(R.string.flow_acts_as), stringResource(R.string.input_controller_route_hint),
-                nativeOptions.map { it to (it.target?.label ?: if (nativeTargets) stringResource(R.string.flow_as_itself, if (element?.dpadPiece == true) stringResource(R.string.input_element_dpad) else control.label) else stringResource(R.string.input_normal_binding)) },
+                nativeOptions.map { option ->
+                    val label = option.target?.let { kit?.label(it) ?: it.label }
+                        ?: if (nativeTargets) stringResource(R.string.flow_as_itself,
+                            if (element?.dpadPiece == true) stringResource(R.string.input_element_dpad) else kit?.label(control) ?: control.label)
+                        else stringResource(R.string.input_normal_binding)
+                    option to label
+                },
                 draft.action as InputAction.Native) { draft.action = it }
         }
         2 -> Text(stringResource(R.string.input_disabled_hint), Modifier.padding(16.dp))

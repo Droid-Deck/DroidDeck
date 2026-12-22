@@ -38,6 +38,7 @@ data class InputSurfaceElement(
     val showLabel: Boolean = true,
     val alwaysShown: Boolean = false,
     val adaptiveCapture: Boolean? = null,
+    val turbo: Boolean = false,
     val hapticAmplitude: Int? = null,
     val hapticDurationMs: Int? = null,
 ) {

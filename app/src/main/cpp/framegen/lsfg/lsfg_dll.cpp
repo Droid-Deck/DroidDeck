@@ -59,7 +59,7 @@ constexpr uint32_t kMaxResourceId = 512u;
 constexpr size_t   kMaxSpirvWords = 16u * 1024u * 1024u;
 
 constexpr uint32_t kCacheMagic   = 0x4C534642u;
-constexpr uint32_t kCacheVersion = 1u;
+constexpr uint32_t kCacheVersion = 2u;
 
 struct CacheHeader {
     uint32_t magic;
@@ -358,6 +358,35 @@ bool hasBaseChain(const ResourceTable& t) {
     return true;
 }
 
+bool isDxbcModule(const uint8_t* blob, uint32_t size) {
+    return blob && size > 32 && memcmp(blob, "DXBC", 4) == 0;
+}
+
+bool hasLsfg4Chain(const ResourceTable& t) {
+    for (uint32_t id = kLsfg4First; id <= kLsfg4Last; id++) {
+        if (!isDxbcModule(t.data[id], t.size[id])) return false;
+    }
+    return true;
+}
+
+// All or nothing, and never fatal: a DLL older than Lossless Scaling 3.3 has no LSFG 4.
+void appendLsfg4(const ResourceTable& t, ModuleSet& set) {
+    if (!hasLsfg4Chain(t)) return;
+    std::vector<Module> lsfg4;
+    lsfg4.reserve(kLsfg4Count);
+    for (uint32_t id = kLsfg4First; id <= kLsfg4Last; id++) {
+        Module m;
+        m.id = id;
+        if (!translateDxbc(t.data[id], t.size[id], m.words, true) ||
+            !renumberBindingsSetOrder(m.words)) {
+            LSFG_LOGE("LSFG 4 shader %u did not translate; LSFG 4 unavailable", id);
+            return;
+        }
+        lsfg4.push_back(std::move(m));
+    }
+    for (Module& m : lsfg4) set.modules.push_back(std::move(m));
+}
+
 Variant selectVariant(const ResourceTable& t, bool preferFp16) {
     if (preferFp16 && hasNativeVariant(t, kVariantFp16Offset)) return Variant::SpirvFp16;
     if (hasNativeVariant(t, kVariantFp32Offset)) return Variant::SpirvFp32;
@@ -422,8 +451,13 @@ const std::vector<uint32_t>* ModuleSet::find(uint32_t id) const {
 }
 
 bool ModuleSet::complete() const {
-    if (modules.size() != kShaderCount) return false;
+    if (modules.size() != kShaderCount && modules.size() != kShaderCount + kLsfg4Count) return false;
     for (uint32_t id : shaderIds()) if (!find(id)) return false;
+    return modules.size() == kShaderCount || hasLsfg4();
+}
+
+bool ModuleSet::hasLsfg4() const {
+    for (uint32_t id = kLsfg4First; id <= kLsfg4Last; id++) if (!find(id)) return false;
     return true;
 }
 
@@ -496,6 +530,7 @@ DllStatus buildCache(const std::string& dllPath, const std::string& cachePath, b
         }
         set.modules.push_back(std::move(m));
     }
+    appendLsfg4(table, set);
 
     CacheHeader header{};
     header.magic       = kCacheMagic;
@@ -512,8 +547,9 @@ DllStatus buildCache(const std::string& dllPath, const std::string& cachePath, b
 
     size_t totalWords = 0;
     for (const Module& m : set.modules) totalWords += m.words.size();
-    LSFG_LOGI("cached %zu LSFG modules, %zu SPIR-V words (%s)",
-              set.modules.size(), totalWords, variantName(set.variant));
+    LSFG_LOGI("cached %zu LSFG modules, %zu SPIR-V words (%s%s)",
+              set.modules.size(), totalWords, variantName(set.variant),
+              set.hasLsfg4() ? ", with LSFG 4" : "");
     return DllStatus::Ok;
 }
 
@@ -526,6 +562,11 @@ DllStatus cacheVariant(const std::string& cachePath, Variant& outVariant) {
     return DllStatus::Ok;
 }
 
+bool cacheHasLsfg4(const std::string& cachePath) {
+    CacheHeader header{};
+    return readCacheHeader(cachePath, header) && header.moduleCount == kShaderCount + kLsfg4Count;
+}
+
 DllStatus loadModules(const std::string& cachePath, ModuleSet& outSet) {
     outSet.modules.clear();
     outSet.variant = Variant::None;
@@ -536,7 +577,8 @@ DllStatus loadModules(const std::string& cachePath, ModuleSet& outSet) {
 
     CacheHeader header{};
     if (fread(&header, sizeof(header), 1, f) != 1 || header.magic != kCacheMagic ||
-        header.version != kCacheVersion || header.moduleCount != kShaderCount) {
+        header.version != kCacheVersion ||
+        (header.moduleCount != kShaderCount && header.moduleCount != kShaderCount + kLsfg4Count)) {
         fclose(f);
         return DllStatus::CacheUnusable;
     }

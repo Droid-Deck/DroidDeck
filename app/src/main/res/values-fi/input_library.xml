@@ -113,6 +113,8 @@
     <string name="input_back_taps_hint">Ensimmäinen toiminto: yksi napautus. Toinen toiminto: kaksoisnapautus.</string>
     <string name="input_toggle_button">Vaihtopainike</string>
     <string name="input_toggle_button_hint">Napauta pitääksesi, napauta uudelleen vapauttaaksesi. Valikon avaaminen tai profiilin vaihto vapauttaa painikkeen.</string>
+    <string name="input_turbo_button">Turbo</string>
+    <string name="input_turbo_button_hint">Painaa painiketta noin kymmenen kertaa sekunnissa, kun pidät sitä pohjassa.</string>
     <string name="input_button_shape">Muoto</string>
     <string name="input_shape_rounded">Pyöristetty</string>
     <string name="input_shape_pill">Kapseli</string>
@@ -126,4 +128,6 @@
     <string name="input_diagonal_neighbors">Viereiset suunnat</string>
     <string name="input_imported_keys_hint">Vanhat näyttönäppäimesi on tallennettu alle tuotuina profiileina. Valitse yksi käyttääksesi tai muokataksesi sitä. Nykyiset profiilivalintasi on säilytetty.</string>
     <string name="input_import_failed">Vanhoja näyttönäppäimiä ei voitu tuoda automaattisesti. Alkuperäiset asetukset on säilytetty.</string>
+    <string name="input_adaptive_capture">Mukautuva kosketusalue</string>
+    <string name="input_library_recovery_saved">Aiemmat ohjainasetukset tallennettiin palautuskopioon. Voit jatkaa nykyisten profiiliesi muokkaamista.</string>
 </resources>

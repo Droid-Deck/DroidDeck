@@ -129,15 +129,15 @@ object ControllerPrefs {
 
     fun rumbleEnabled(context: Context): Boolean = prefs(context).getBoolean("rumble", true)
 
-    fun virtualHapticsEnabled(context: Context): Boolean = prefs(context).getBoolean("virtualHaptics", true)
+    fun virtualHapticsEnabled(context: Context): Boolean = prefs(context).getBoolean("virtualHaptics", false)
 
     fun setVirtualHaptics(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("virtualHaptics", on).apply()
     }
 
-    fun rumbleLeftMin(context: Context): Int = prefs(context).getInt("rumbleLeftMin", 51).coerceIn(0, 255)
+    fun rumbleLeftMin(context: Context): Int = prefs(context).getInt("rumbleLeftMin", 0).coerceIn(0, 255)
     fun rumbleLeftMax(context: Context): Int = prefs(context).getInt("rumbleLeftMax", 255).coerceIn(0, 255)
-    fun rumbleRightMin(context: Context): Int = prefs(context).getInt("rumbleRightMin", 51).coerceIn(0, 255)
+    fun rumbleRightMin(context: Context): Int = prefs(context).getInt("rumbleRightMin", 0).coerceIn(0, 255)
     fun rumbleRightMax(context: Context): Int = prefs(context).getInt("rumbleRightMax", 255).coerceIn(0, 255)
 
     fun setRumbleLeftRange(context: Context, min: Int, max: Int) {

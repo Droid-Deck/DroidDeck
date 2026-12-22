@@ -246,29 +246,38 @@ class InputSurfaceTouchTest {
         } finally { controller.pause().stop().destroy() }
     }
 
-    @Test fun virtualHapticsRespectsGlobalToggleAndPerButtonMute() {
-        val vibrator = context.getSystemService(VibratorManager::class.java).defaultVibrator
-        shadowOf(vibrator).setHasVibrator(true)
-
-        ControllerPrefs.setVirtualHaptics(context, false)
+    @Test fun onlyPanelsVibrateOnPress() {
         touch(MotionEvent.ACTION_DOWN, 1 to (800f to 240f))
         assertTrue(state().isDown(PadState.A))
-        assertFalse(shadowOf(vibrator).isVibrating)
+        assertNotEquals(HapticFeedbackConstants.VIRTUAL_KEY, shadowOf(button(view)).lastHapticFeedbackPerformed())
         touch(MotionEvent.ACTION_UP, 1 to (800f to 240f))
-
-        ControllerPrefs.setVirtualHaptics(context, true)
         val panel = InputSurfaceView(context, bridge, listOf(a))
         measure(panel)
         touch(MotionEvent.ACTION_DOWN, 1 to (800f to 240f), target = panel)
-        assertTrue(shadowOf(vibrator).isVibrating)
+        assertEquals(HapticFeedbackConstants.VIRTUAL_KEY, shadowOf(button(panel)).lastHapticFeedbackPerformed())
         touch(MotionEvent.ACTION_CANCEL, 1 to (800f to 240f), target = panel)
+    }
 
-        vibrator.cancel()
-        val mutedPanel = InputSurfaceView(context, bridge, listOf(a.copy(hapticAmplitude = 0)))
-        measure(mutedPanel)
-        touch(MotionEvent.ACTION_DOWN, 1 to (800f to 240f), target = mutedPanel)
+    @Test fun theHapticsSettingAddsThePrimaryScreenAndHonoursAMutedButton() {
+        val vibrator = context.getSystemService(VibratorManager::class.java).defaultVibrator
+        shadowOf(vibrator).setHasVibrator(true)
+        touch(MotionEvent.ACTION_DOWN, 1 to (800f to 240f))
         assertFalse(shadowOf(vibrator).isVibrating)
-        touch(MotionEvent.ACTION_CANCEL, 1 to (800f to 240f), target = mutedPanel)
+        touch(MotionEvent.ACTION_UP, 1 to (800f to 240f))
+
+        val muted = InputSurfaceView(context, bridge, listOf(a.copy(hapticAmplitude = 0)))
+        measure(muted)
+        touch(MotionEvent.ACTION_DOWN, 1 to (800f to 240f), target = muted)
+        assertNotEquals(HapticFeedbackConstants.VIRTUAL_KEY, shadowOf(button(muted)).lastHapticFeedbackPerformed())
+        assertFalse(shadowOf(vibrator).isVibrating)
+        touch(MotionEvent.ACTION_CANCEL, 1 to (800f to 240f), target = muted)
+
+        ControllerPrefs.setVirtualHaptics(context, true)
+        try {
+            touch(MotionEvent.ACTION_DOWN, 1 to (800f to 240f))
+            assertTrue(shadowOf(vibrator).isVibrating)
+            touch(MotionEvent.ACTION_UP, 1 to (800f to 240f))
+        } finally { ControllerPrefs.setVirtualHaptics(context, false) }
     }
 
     @Test fun classicSticksTravelTheirFullRadius() {

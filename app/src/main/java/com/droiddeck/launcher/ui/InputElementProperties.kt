@@ -39,6 +39,7 @@ internal fun InputElementProperties(element: InputSurfaceElement, action: InputA
             }
         }
         ToggleRow(host, "element-toggle", stringResource(R.string.input_toggle_button), stringResource(R.string.input_toggle_button_hint), element.toggle) { onChange(element.copy(toggle = it)) }
+        ToggleRow(host, "element-turbo", stringResource(R.string.input_turbo_button), stringResource(R.string.input_turbo_button_hint), element.turbo) { onChange(element.copy(turbo = it)) }
         ChoiceRow(host, "element-shape", stringResource(R.string.input_button_shape), null,
             InputButtonShape.entries.map { it to stringResource(when (it) { InputButtonShape.ROUNDED -> R.string.input_shape_rounded; InputButtonShape.PILL -> R.string.input_shape_pill; InputButtonShape.CIRCLE -> R.string.input_shape_circle; InputButtonShape.RECTANGLE -> R.string.input_shape_rectangle }) },
             element.buttonShape) { onChange(element.copy(buttonShape = it)) }
@@ -89,7 +90,6 @@ internal fun InputElementProperties(element: InputSurfaceElement, action: InputA
     SliderRow(stringResource(R.string.ctrl_opacity), null, (element.opacity * 100).roundToInt().coerceIn(20, 100), 20..100, step = 5,
         format = { "$it%" }, modifier = Modifier.testTag("setting-element-opacity")) { onChange(element.copy(opacity = it / 100f)) }
 
-    // Per-button virtual haptics (amplitude step=10, duration step=2ms, presets + heavier/lighter)
     val hapticContext = LocalContext.current
     val editClick = element.hasClick
     val effectiveHaptic = VirtualHaptics.effectiveSpec(element, click = editClick)
@@ -105,13 +105,13 @@ internal fun InputElementProperties(element: InputSurfaceElement, action: InputA
         style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
     val offLabel = stringResource(R.string.input_haptics_off)
     SliderRow(stringResource(R.string.input_haptics_strength),
-        stringResource(if (effectiveHaptic.amp == 0) R.string.input_haptics_strength_off_hint else R.string.input_haptics_strength_hint),
+        stringResource(R.string.input_haptics_strength_hint),
         effectiveHaptic.amp, 0..255, step = VirtualHaptics.AMP_STEP,
         format = { if (it == 0) offLabel else "$it" },
         modifier = Modifier.testTag("setting-element-haptic-amp")) { amp ->
         applyHaptic(amp, effectiveHaptic.ms)
     }
-    SliderRow(stringResource(R.string.input_haptics_duration), stringResource(R.string.input_haptics_duration_hint),
+    SliderRow(stringResource(R.string.input_haptics_duration), null,
         effectiveHaptic.ms, 2..40, step = VirtualHaptics.MS_STEP,
         format = { "${it}ms" },
         modifier = Modifier.testTag("setting-element-haptic-ms")) { ms ->

@@ -247,12 +247,17 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                         for ((key, game) in library.games.entries.sortedBy { it.value.name.lowercase() }) {
                             val pinned = game.profile?.let { id -> library.profiles.firstOrNull { it.id == id }?.let { profileLabel(context, it) } }
                             val changes = library.gameChanges(false, key)
-                            ActionRow(game.name, listOfNotNull(pinned, if (changes > 0) stringResource(R.string.flow_changes_count, changes) else null)
+                            ActionRow(game.name, listOfNotNull(pinned, if (changes > 0) stringResource(R.string.flow_changes_count, changes) else null,
+                                game.deadZone?.let { stringResource(R.string.ctrl_dead_zone) + " " + stringResource(R.string.ctrl_percent, it) })
                                 .joinToString(" · ").ifEmpty { null }, stringResource(R.string.flow_clear), { confirmation = InputConfirmation(context.getString(R.string.flow_clear_title, game.name), context.getString(R.string.flow_clear_body, game.name)) { update { it.resetGame(key) } } },
                                 modifier = Modifier.testTag("input-game-$key"))
                         }
                     }
                     SettingsGroup(stringResource(R.string.flow_touch_controls)) {
+                        ToggleRow(host, "corner-tap", stringResource(R.string.input_corner_tap), null, rememberDrawerCornerTap()) {
+                            SessionPrefs.setDrawerCornerTap(context, it)
+                            onChanged()
+                        }
                         var touch by remember { mutableStateOf(ControllerPrefs.read(context)) }
                         SliderRow(stringResource(R.string.flow_size_overall), null, touch.size, ControllerPrefs.sizes.first()..ControllerPrefs.sizes.last(), step = 5,
                             format = { "$it%" }) { ControllerPrefs.setSize(context, it); touch = ControllerPrefs.read(context); onChanged() }
@@ -268,23 +273,23 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                         if (controller.rumble) {
                             val offLabel = stringResource(R.string.input_haptics_off)
                             SliderRow(stringResource(R.string.ctrl_rumble_left_min),
-                                stringResource(R.string.ctrl_rumble_left_min_hint, controller.rumbleLeftMin, controller.rumbleLeftMax),
+                                stringResource(R.string.ctrl_rumble_min_hint, controller.rumbleLeftMin, controller.rumbleLeftMax),
                                 controller.rumbleLeftMin, 0..255, step = 5, format = { "$it" },
                                 modifier = Modifier.testTag("setting-rumble-left-min")) { v ->
                                 ControllerPrefs.setRumbleLeftRange(context, v, maxOf(v, controller.rumbleLeftMax)); onChanged()
                             }
-                            SliderRow(stringResource(R.string.ctrl_rumble_left_max), stringResource(R.string.ctrl_rumble_left_max_hint),
+                            SliderRow(stringResource(R.string.ctrl_rumble_left_max), stringResource(R.string.ctrl_rumble_max_hint),
                                 controller.rumbleLeftMax, 0..255, step = 5, format = { if (it == 0) offLabel else "$it" },
                                 modifier = Modifier.testTag("setting-rumble-left-max")) { v ->
                                 ControllerPrefs.setRumbleLeftRange(context, minOf(controller.rumbleLeftMin, v), v); onChanged()
                             }
                             SliderRow(stringResource(R.string.ctrl_rumble_right_min),
-                                stringResource(R.string.ctrl_rumble_right_min_hint, controller.rumbleRightMin, controller.rumbleRightMax),
+                                stringResource(R.string.ctrl_rumble_min_hint, controller.rumbleRightMin, controller.rumbleRightMax),
                                 controller.rumbleRightMin, 0..255, step = 5, format = { "$it" },
                                 modifier = Modifier.testTag("setting-rumble-right-min")) { v ->
                                 ControllerPrefs.setRumbleRightRange(context, v, maxOf(v, controller.rumbleRightMax)); onChanged()
                             }
-                            SliderRow(stringResource(R.string.ctrl_rumble_right_max), stringResource(R.string.ctrl_rumble_right_max_hint),
+                            SliderRow(stringResource(R.string.ctrl_rumble_right_max), stringResource(R.string.ctrl_rumble_max_hint),
                                 controller.rumbleRightMax, 0..255, step = 5, format = { if (it == 0) offLabel else "$it" },
                                 modifier = Modifier.testTag("setting-rumble-right-max")) { v ->
                                 ControllerPrefs.setRumbleRightRange(context, minOf(controller.rumbleRightMin, v), v); onChanged()

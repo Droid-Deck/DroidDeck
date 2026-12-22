@@ -17,7 +17,7 @@ object PerfMode {
         val parts = ArrayList<String>(2)
 
         parts += try {
-            val display = if (Build.VERSION.SDK_INT >= 30) a.display else @Suppress("DEPRECATION") a.windowManager.defaultDisplay
+            val display = display(a)
             if (display == null || Build.VERSION.SDK_INT < 23) "display mode unchanged" else if (held) {
                 if (a.window.attributes.preferredDisplayModeId != 0) {
                     a.window.attributes = a.window.attributes.apply { preferredDisplayModeId = 0 }
@@ -26,7 +26,7 @@ object PerfMode {
             } else {
                 val cur = display.mode
                 val best = selectMode(display.supportedModes, cur, fpsLimit, refreshCap(a, refreshLimit), requestedRefresh)
-                if (best != null && needsChange(display.supportedModes, a.window.attributes.preferredDisplayModeId, best)) {
+                if (best != null && needsChange(display.supportedModes, a.window.attributes.preferredDisplayModeId, best, cur.refreshRate)) {
                     a.window.attributes = a.window.attributes.apply { preferredDisplayModeId = best.modeId }
                     "display ${cur.refreshRate.toInt()} → ${best.refreshRate.toInt()} Hz (mode ${best.modeId})"
                 } else "display ${cur.refreshRate.toInt()} Hz"
@@ -62,25 +62,172 @@ object PerfMode {
     private fun refreshCap(context: Context, refreshLimit: Int): Float =
         minOf(peakRefreshCap(context), refreshLimit.takeIf { it > 0 }?.toFloat() ?: Float.POSITIVE_INFINITY)
 
-    fun panelRates(a: Activity, refreshLimit: Int = 0, held: Boolean = false): IntArray = try {
-        val display = if (Build.VERSION.SDK_INT >= 30) a.display else @Suppress("DEPRECATION") a.windowManager.defaultDisplay
+    fun panelRates(a: Activity, refreshLimit: Int = 0, heldHz: Float = 0f): IntArray = try {
+        val display = display(a)
         if (display == null || Build.VERSION.SDK_INT < 23) IntArray(0)
-        else panelRates(display.supportedModes, display.mode, refreshCap(a, refreshLimit), held)
+        else panelRates(display.supportedModes, display.mode, refreshCap(a, refreshLimit), heldHz)
     } catch (t: Throwable) { Log.w(TAG, "panel rates", t); IntArray(0) }
 
-    internal fun panelRates(modes: Array<Display.Mode>, current: Display.Mode, cap: Float, held: Boolean = false): IntArray =
-        if (held) intArrayOf(Math.round(current.refreshRate))
+    internal fun panelRates(modes: Array<Display.Mode>, current: Display.Mode, cap: Float, heldHz: Float = 0f): IntArray =
+        if (heldHz > 1f) intArrayOf(Math.round(heldHz))
         else allowedModes(modes, current, cap).map { Math.round(it.refreshRate) }.distinct().sorted().toIntArray()
 
-    fun panelHeld(a: Activity): Boolean = try {
-        val display = if (Build.VERSION.SDK_INT >= 30) a.display else @Suppress("DEPRECATION") a.windowManager.defaultDisplay
+    fun panelHeldRate(a: Activity): Float? = try {
+        val display = display(a) ?: return null
         val wanted = a.window.attributes.preferredDisplayModeId
-        val requested = display?.supportedModes?.firstOrNull { wanted != 0 && it.modeId == wanted }
-        display != null && requested != null && panelHeld(requested.refreshRate, display.mode.refreshRate)
-    } catch (t: Throwable) { Log.w(TAG, "panel held", t); false }
+        val requested = display.supportedModes.firstOrNull { wanted != 0 && it.modeId == wanted }
+        if (requested != null && panelHeld(requested.refreshRate, display.mode.refreshRate)) display.mode.refreshRate
+        else 0f
+    } catch (t: Throwable) { Log.w(TAG, "panel held", t); null }
 
     internal fun panelHeld(requestedHz: Float, activeHz: Float): Boolean =
         requestedHz > 1f && activeHz > 1f && Math.abs(requestedHz - activeHz) > 0.5f
+
+    fun heldRate(heldHz: Float, runningHz: Float): Float = if (heldHz > 1f) maxOf(heldHz, runningHz) else runningHz
+
+    fun heldRate(a: Activity, heldHz: Float): Float = try {
+        display(a)?.mode?.refreshRate?.let { heldRate(heldHz, it) } ?: heldHz
+    } catch (t: Throwable) { Log.w(TAG, "held rate", t); heldHz }
+
+    fun frameRateVote(a: Activity, activeHz: Float): Float = try {
+        val wanted = a.window.attributes.preferredDisplayModeId
+        val requested = display(a)?.supportedModes?.firstOrNull { wanted != 0 && it.modeId == wanted }
+        frameRateVote(requested?.refreshRate ?: 0f, activeHz)
+    } catch (t: Throwable) { Log.w(TAG, "frame rate vote", t); activeHz }
+
+    internal fun frameRateVote(requestedHz: Float, activeHz: Float): Float =
+        requestedHz.takeIf { it > 1f } ?: activeHz
+
+    fun activeRefreshHz(a: Activity): Float = try {
+        display(a)?.mode?.refreshRate ?: 0f
+    } catch (t: Throwable) { Log.w(TAG, "active refresh", t); 0f }
+
+    fun preferredModeRefreshHz(a: Activity): Float = try {
+        val display = display(a) ?: return 0f
+        val wanted = a.window.attributes.preferredDisplayModeId
+        display.supportedModes.firstOrNull { wanted != 0 && it.modeId == wanted }?.refreshRate ?: 0f
+    } catch (t: Throwable) { Log.w(TAG, "preferred mode", t); 0f }
+
+    fun selectedRefreshHz(a: Activity, fpsLimit: Int = 0, refreshLimit: Int = 0, requestedRefresh: Int = 0): Float? = try {
+        val display = display(a)
+        if (display == null || Build.VERSION.SDK_INT < 23) null
+        else selectMode(display.supportedModes, display.mode, fpsLimit, refreshCap(a, refreshLimit), requestedRefresh)?.refreshRate
+    } catch (t: Throwable) { Log.w(TAG, "selected refresh", t); null }
+
+    internal class PanelHold(
+        private val retryDelayMs: Long = 60_000L,
+        private val maxRetries: Int = 1,
+    ) {
+        var heldHz: Float = 0f
+            private set
+        val isHeld: Boolean get() = heldHz > 1f
+        val hasHoldState: Boolean get() = isHeld || refusals.isNotEmpty()
+        private val refusals = HashMap<Int, Int>()
+        private var heldAvailableRates: IntArray? = null
+        private var heldTargetHz: Float = 0f
+        private var seenTargetHz: Float = 0f
+        private var retryArmed = false
+
+        fun noteHeld(activeHz: Float, availableRates: IntArray = IntArray(0), targetHz: Float = 0f): Long? {
+            if (activeHz <= 1f) return null
+            heldHz = activeHz
+            if (availableRates.isNotEmpty()) {
+                val previous = heldAvailableRates
+                if (previous != null && !previous.contentEquals(availableRates)) refusals.clear()
+                heldAvailableRates = availableRates.copyOf()
+            }
+            if (targetHz > 1f) {
+                heldTargetHz = targetHz
+                seenTargetHz = targetHz
+            }
+            val count = (refusals[Math.round(targetHz)] ?: 0) + 1
+            refusals[Math.round(targetHz)] = count
+            retryArmed = count <= maxRetries
+            return if (retryArmed) retryDelayMs else null
+        }
+
+        /** The delay for a retry the held target is still owed and that is not scheduled, or null. */
+        fun armRetry(): Long? {
+            if (!isHeld || retryArmed || (refusals[Math.round(heldTargetHz)] ?: 0) !in 1..maxRetries) return null
+            retryArmed = true
+            return retryDelayMs
+        }
+
+        fun noteAccepted(targetHz: Float = 0f) {
+            heldHz = 0f
+            heldTargetHz = 0f
+            retryArmed = false
+            refusals.remove(Math.round(targetHz))
+        }
+
+        fun beginRetry(): Boolean {
+            retryArmed = false
+            if (!isHeld) return false
+            heldHz = 0f
+            return true
+        }
+
+        fun updateRunning(runningHz: Float): Boolean {
+            if (!isHeld || runningHz <= 1f) return false
+            if (heldTargetHz > 1f && !panelHeld(heldTargetHz, runningHz)) {
+                noteAccepted(heldTargetHz)
+                return true
+            }
+            heldHz = heldRate(heldHz, runningHz)
+            return false
+        }
+
+        fun onAvailableRatesChanged(availableRates: IntArray): Boolean {
+            if (!hasHoldState || availableRates.isEmpty()) return false
+            val previous = heldAvailableRates
+            if (previous == null) {
+                heldAvailableRates = availableRates.copyOf()
+                return false
+            }
+            if (previous.contentEquals(availableRates)) return false
+            return reset()
+        }
+
+        /** True when the change lifts the hold, or restores it because this target was already refused. */
+        fun onTargetChanged(targetHz: Float?, runningHz: Float = 0f): Boolean {
+            if (!hasHoldState || targetHz == null || targetHz <= 1f) return false
+            val previous = seenTargetHz
+            seenTargetHz = targetHz
+            if (previous <= 1f) {
+                if (isHeld) heldTargetHz = targetHz
+                return false
+            }
+            if (Math.abs(previous - targetHz) <= 0.5f) return false
+            if (Math.round(targetHz) in refusals) {
+                val restore = !isHeld && panelHeld(targetHz, runningHz)
+                if (restore) {
+                    heldHz = runningHz
+                    retryArmed = false
+                }
+                if (isHeld) heldTargetHz = targetHz
+                return restore
+            }
+            if (!isHeld) return false
+            heldHz = 0f
+            heldTargetHz = 0f
+            retryArmed = false
+            return true
+        }
+
+        fun reset(): Boolean {
+            val hadState = hasHoldState
+            heldHz = 0f
+            refusals.clear()
+            heldAvailableRates = null
+            heldTargetHz = 0f
+            seenTargetHz = 0f
+            retryArmed = false
+            return hadState
+        }
+    }
+
+    private fun display(a: Activity): Display? =
+        if (Build.VERSION.SDK_INT >= 30) a.display else @Suppress("DEPRECATION") a.windowManager.defaultDisplay
 
     fun pacedRate(ownLimit: Int, limiterRate: Int, limiterRefresh: Int, steadyRate: Int): Int = when {
         ownLimit > 0 -> ownLimit
@@ -96,11 +243,15 @@ object PerfMode {
         else -> fps * frameGenFactor
     }
 
+    fun requestedRefresh(ownLimit: Int, guestRefresh: Int, frameGenFactor: Int, frameGenTarget: Int): Int =
+        if (ownLimit > 0 || guestRefresh <= 0) 0 else contentRate(guestRefresh, frameGenFactor, frameGenTarget)
+
+    private fun sameResolution(a: Display.Mode, b: Display.Mode): Boolean =
+        (a.physicalWidth == b.physicalWidth && a.physicalHeight == b.physicalHeight) ||
+            (a.physicalWidth == b.physicalHeight && a.physicalHeight == b.physicalWidth)
+
     private fun allowedModes(modes: Array<Display.Mode>, current: Display.Mode, cap: Float): List<Display.Mode> =
-        modes.filter {
-            it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight &&
-                it.refreshRate <= cap + 0.5f
-        }
+        modes.filter { sameResolution(it, current) && it.refreshRate <= cap + 0.5f }
 
     internal fun selectMode(
         modes: Array<Display.Mode>,
@@ -109,9 +260,7 @@ object PerfMode {
         cap: Float,
         requestedRefresh: Int = 0,
     ): Display.Mode? {
-        val sameSize = modes.filter {
-            it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight
-        }
+        val sameSize = modes.filter { sameResolution(it, current) }
         val allowed = allowedModes(modes, current, cap)
         val requested = if (fpsLimit > 0 || requestedRefresh <= 0) null else allowed
             .filter { it.refreshRate >= requestedRefresh - 0.5f }.minByOrNull { it.refreshRate }
@@ -121,7 +270,13 @@ object PerfMode {
             ?: sameSize.minByOrNull { it.refreshRate }
     }
 
-    internal fun needsChange(modes: Array<Display.Mode>, preferredId: Int, best: Display.Mode): Boolean {
+    internal fun needsChange(
+        modes: Array<Display.Mode>,
+        preferredId: Int,
+        best: Display.Mode,
+        currentRate: Float = Float.NaN,
+    ): Boolean {
+        if (currentRate.isFinite() && Math.abs(currentRate - best.refreshRate) > 0.5f) return true
         val preferred = modes.firstOrNull { preferredId != 0 && it.modeId == preferredId } ?: return true
         return Math.abs(preferred.refreshRate - best.refreshRate) > 0.5f
     }
