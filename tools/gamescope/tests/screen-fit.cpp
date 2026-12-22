@@ -184,6 +184,22 @@ static void test_another_screen_size_replaces_the_size_to_go_back_to()
 	assert( s.focus( 2, 800, 600 ) == large );
 }
 
+static void test_a_size_set_elsewhere_during_a_pending_grow_is_kept()
+{
+	const screen_size_t large = { 1920, 1080 };
+	screen s;
+	assert( s.focus( 1, 900, 800 ) == k_Tall );
+	s.state = {};
+	s.configure( k_Tall );
+	assert( s.focus( 2, 800, 600 ) == k_None );
+	s.configure( large );
+	assert( !s.state.pending() && !s.state.base );
+	assert( s.focus( 2, 800, 600 ) == k_None );
+	assert( s.focus( 1, 900, 1200 ) == ( screen_size_t{ 1920, 1200 } ) );
+	s.configure( { 1920, 1200 } );
+	assert( s.focus( 2, 800, 600 ) == large );
+}
+
 static void test_another_change_of_the_screen_does_not_end_the_wait_early()
 {
 	screen s;
@@ -208,6 +224,7 @@ int main()
 	test_a_restore_without_effect_lets_another_window_grow_the_screen();
 	test_a_second_grow_without_effect_keeps_the_size_to_go_back_to();
 	test_another_screen_size_replaces_the_size_to_go_back_to();
+	test_a_size_set_elsewhere_during_a_pending_grow_is_kept();
 	test_another_change_of_the_screen_does_not_end_the_wait_early();
 
 	assert( screen_fit_single_axis( false, true, false ) );

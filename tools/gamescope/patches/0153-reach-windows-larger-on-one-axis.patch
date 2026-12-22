@@ -134,7 +134,7 @@ index 0000000..d18615e
 +	}
 +};
 diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
-index 0bbe9aa..71d9437 100644
+index 0bbe9aa..ab88138 100644
 --- a/src/steamcompmgr.cpp
 +++ b/src/steamcompmgr.cpp
 @@ -87,6 +87,7 @@
@@ -246,7 +246,15 @@ index 0bbe9aa..71d9437 100644
  			ctx->root_width = ce->width;
  			ctx->root_height = ce->height;
  			MakeFocusDirty();
-@@ -10869,6 +10867,15 @@ steamcompmgr_main(int argc, char **argv)
+@@ -7863,6 +7861,7 @@ handle_property_notify(xwayland_ctx_t *ctx, XPropertyEvent *ev)
+ 				wlserver_lock();
+ 				wlserver_set_xwayland_server_mode( server_idx, width, height, g_nOutputRefresh );
+ 				wlserver_unlock();
++				server->ctx->fit = {};
+ 
+ 				if ( root_size_identical )
+ 				{
+@@ -10869,6 +10868,15 @@ steamcompmgr_main(int argc, char **argv)
  
  		g_SteamCompMgrWaiter.PollEvents();
  
@@ -262,6 +270,14 @@ index 0bbe9aa..71d9437 100644
  		bool vblank = false;
  		if ( std::optional<gamescope::VBlankTime> pendingVBlank = GetVBlankTimer().ProcessVBlank() )
  		{
+@@ -11121,6 +11129,7 @@ steamcompmgr_main(int argc, char **argv)
+ 				// Update only Steam, the root ctx, with the new output size for now
+ 				wlserver_set_xwayland_server_mode( 0, g_nOutputWidth, g_nOutputHeight, g_nOutputRefresh );
+ 				wlserver_unlock();
++				root_ctx->fit = {};
+ 			}
+ 
+ 			// XXX(JoshA): Remake this. It sucks.
 diff --git a/src/xwayland_ctx.hpp b/src/xwayland_ctx.hpp
 index 525b155..c7b38b7 100644
 --- a/src/xwayland_ctx.hpp

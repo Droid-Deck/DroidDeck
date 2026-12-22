@@ -602,7 +602,9 @@ that window off the origin does not make the screen flap. A request in flight co
 moves on before the screen has followed asks for the right size again. The wait ends when the screen reports the size
 asked for, or after a second with the size it really has; a size the screen refused is not asked for again until the
 screen changes or another size is needed. The size to go back to is kept until the screen reports it, or until the
-screen changes to a size nobody asked for here. `tests/screen-fit.cpp` covers the sizes and these steps.
+screen changes to a size nobody asked for here. When gamescope itself sets the size for another reason (Steam's mode
+control or a new output size), it forgets both the size to go back to and the request in flight.
+`tests/screen-fit.cpp` covers the sizes and these steps.
 
 ## 0154 The drawn cursor follows windows away from the screen origin
 
