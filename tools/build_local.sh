@@ -241,6 +241,9 @@ else
             for f in tools/linuxfs/overlay/usr/bin/* tools/linuxfs/overlay/usr/bin/steamos-polkit-helpers/*; do
                 [ -f "$f" ] && put "$f" "$d/${f#tools/linuxfs/overlay/}"
             done
+            for f in tools/linuxfs/overlay/usr/share/drirc.d/*; do
+                [ -f "$f" ] && put "$f" "$d/usr/share/drirc.d/$(basename "$f")"
+            done
             put tools/linuxfs/desktop/droiddeck-desktop "$d/usr/local/bin/droiddeck-desktop"
             put tools/linuxfs/desktop/droiddeck-gpu "$d/usr/local/bin/droiddeck-gpu"
             put tools/linuxfs/desktop/droiddeck-desktop-gpu "$d/usr/local/bin/droiddeck-desktop-gpu"

@@ -59,6 +59,54 @@ Java_com_droiddeck_launcher_session_ThreadSignals_ignoreSignal(JNIEnv *env, jcla
 #endif
 }
 
+#define MAX_AFFINITY_BYTES 128
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_droiddeck_launcher_session_ThreadSignals_getAffinity(JNIEnv *env, jclass clazz, jint pid) {
+    (void)clazz;
+    if (pid < 0) return NULL;
+    unsigned long mask[MAX_AFFINITY_BYTES / sizeof(unsigned long)];
+    memset(mask, 0, sizeof(mask));
+    long n = syscall(SYS_sched_getaffinity, (pid_t)pid, sizeof(mask), mask);
+    if (n <= 0 || (size_t)n > sizeof(mask) || ((size_t)n % sizeof(unsigned long)) != 0) return NULL;
+    const unsigned char *bytes = (const unsigned char *)mask;
+    int any = 0;
+    for (long i = 0; i < n; i++) {
+        if (bytes[i] != 0) {
+            any = 1;
+            break;
+        }
+    }
+    if (!any) return NULL;
+    jbyteArray out = (*env)->NewByteArray(env, (jsize)n);
+    if (!out) return NULL;
+    (*env)->SetByteArrayRegion(env, out, 0, (jsize)n, (const jbyte *)bytes);
+    if ((*env)->ExceptionCheck(env)) return NULL;
+    return out;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_droiddeck_launcher_session_ThreadSignals_setAffinity(JNIEnv *env, jclass clazz, jbyteArray affinity) {
+    (void)clazz;
+    if (!affinity) return EINVAL;
+    jsize len = (*env)->GetArrayLength(env, affinity);
+    if (len <= 0 || (size_t)len > MAX_AFFINITY_BYTES || ((size_t)len % sizeof(unsigned long)) != 0) return EINVAL;
+    unsigned long mask[MAX_AFFINITY_BYTES / sizeof(unsigned long)];
+    memset(mask, 0, sizeof(mask));
+    (*env)->GetByteArrayRegion(env, affinity, 0, len, (jbyte *)mask);
+    if ((*env)->ExceptionCheck(env)) return EINVAL;
+    const unsigned char *bytes = (const unsigned char *)mask;
+    int any = 0;
+    for (jsize i = 0; i < len; i++) {
+        if (bytes[i] != 0) {
+            any = 1;
+            break;
+        }
+    }
+    if (!any) return EINVAL;
+    return syscall(SYS_sched_setaffinity, (pid_t)0, (size_t)len, mask) == 0 ? 0 : errno;
+}
+
 static int copy_path(JNIEnv *env, jbyteArray bytes, char *path) {
     jsize size = (*env)->GetArrayLength(env, bytes);
     if (size <= 0 || size >= PATH_MAX) return 0;
@@ -337,13 +385,17 @@ Java_com_droiddeck_launcher_session_PageCacheNative_collect(JNIEnv *env, jclass 
 }
 
 JNIEXPORT jint JNICALL
-Java_com_droiddeck_launcher_session_PageCacheNative_fadviseDontNeed(JNIEnv *env, jclass clazz, jbyteArray bytes) {
+Java_com_droiddeck_launcher_session_PageCacheNative_fadviseDontNeed(JNIEnv *env, jclass clazz, jbyteArray bytes, jlong minimum) {
     (void)clazz;
     char path[PATH_MAX];
     if (!copy_path(env, bytes, path)) return EINVAL;
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) return errno;
-    int rc = posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+    struct stat st;
+    int rc;
+    if (fstat(fd, &st) != 0) rc = errno;
+    else if (!S_ISREG(st.st_mode) || st.st_size < minimum) rc = ESTALE;
+    else rc = posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
     close(fd);
     return rc;
 }
