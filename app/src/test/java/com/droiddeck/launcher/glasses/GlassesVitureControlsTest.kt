@@ -1059,6 +1059,46 @@ class GlassesVitureControlsTest {
         assertEquals(1f, device.nativeDof)
     }
 
+    @Test fun failedSdkRestoreAfterImuCloseKeepsTheSavedModeUntilRecovery() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("glasses", Context.MODE_PRIVATE)
+        device.nativeDof = 2f
+        finishInitialization()
+        Glasses.setVrActive(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0f, device.nativeDof)
+        device.trackingEnabled = true
+        device.dofOnPause = 1f
+        device.failPauseRestore = true
+        device.failRestore = true
+        device.trackingRequests.clear()
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(false), device.trackingRequests)
+        assertFalse(device.trackingEnabled)
+        assertEquals(0f, device.nativeDof)
+        assertEquals(2, prefs.all.filterKeys { it.startsWith("nativeRestore.") }.values.single())
+        reconnect("serial-a")
+        assertEquals(2f, device.nativeDof)
+        assertFalse(prefs.all.keys.any { it.startsWith("nativeRestore.") })
+    }
+
+    @Test fun failedSdkRestoreOnPauseWithoutASnapshotDoesNotInventANativeMode() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("glasses", Context.MODE_PRIVATE)
+        device.trackingEnabled = true
+        device.dofOnPause = 1f
+        device.failPauseRestore = true
+        state.value = state.value.copy(tracking = true, viture = state.value.viture!!.copy(nativeDof = 2))
+        Glasses.setVrActive(true)
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(false), device.trackingRequests)
+        assertEquals(0f, device.nativeDof)
+        assertTrue(device.controls.isEmpty())
+        assertFalse(prefs.all.keys.any { it.startsWith("nativeRestore.") })
+    }
+
     @Test fun unreadableOrAlreadyOffModeIsNeverReplacedFromTheCache() {
         field("linkDevice").set(null, glasses("serial-a"))
         state.value = state.value.copy(viture = state.value.viture!!.copy(nativeDof = 2))
@@ -2582,6 +2622,7 @@ class GlassesVitureControlsTest {
         var nativeMode = 1f
         var nativeDof = 0f
         var dofOnPause: Float? = null
+        var failPauseRestore = false
         var failRestore = false
         var failBypass = false
         var failHandoff = false
@@ -2642,7 +2683,7 @@ class GlassesVitureControlsTest {
             VitureProtocol.MSG_IMU -> {
                 val enabled = payload[0].toInt() != 0
                 trackingRequests += enabled
-                if (!enabled) dofOnPause?.let { nativeDof = it }
+                if (!enabled && !failPauseRestore) dofOnPause?.let { nativeDof = it }
                 if (enabled) {
                     trackingBeforeRestart = Glasses.state.value.tracking
                     originAtRestart = SpatialTracking.session.originGeneration
