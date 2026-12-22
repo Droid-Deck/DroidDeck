@@ -30,16 +30,23 @@ void blendp_bind_device(VkDevice dev) { g_dev = dev; }
 
 void blendp_begin_frame(void) { g_frame++; }
 
-static void src_release(int i) {
+/* 0: the entry is kept, because it is not known whether queued work is done with it. */
+static int src_release(int i) {
+    if (g_src[i].view) vkp_queue_settle();
+    if (g_src[i].view && vkp_completion_unknown()) return 0;
     if (g_src[i].ds) g_vk.FreeDescriptorSets(g_dev, g_dpool, 1, &g_src[i].ds);
     if (g_src[i].view) g_vk.DestroyImageView(g_dev, g_src[i].view, NULL);
     memset(&g_src[i], 0, sizeof(g_src[i]));
+    return 1;
 }
 
-static void dst_release(int i) {
+static int dst_release(int i) {
+    if (g_dst[i].view) vkp_queue_settle();
+    if (g_dst[i].view && vkp_completion_unknown()) return 0;
     if (g_dst[i].fb) g_vk.DestroyFramebuffer(g_dev, g_dst[i].fb, NULL);
     if (g_dst[i].view) g_vk.DestroyImageView(g_dev, g_dst[i].view, NULL);
     memset(&g_dst[i], 0, sizeof(g_dst[i]));
+    return 1;
 }
 
 void blendp_forget_image(VkImage img) {
@@ -225,8 +232,7 @@ static VkDescriptorSet src_ensure(VkImage img, VkFormat fmt, VkImageLayout layou
     for (i = 0; i < NSRC; i++)
         if (g_src[i].img == img) { g_src[i].frame = g_frame; return g_src[i].ds; }
     OLDEST(g_src, NSRC, i);
-    if (i < 0) return VK_NULL_HANDLE;
-    src_release(i);
+    if (i < 0 || !src_release(i)) return VK_NULL_HANDLE;
     if (!(g_src[i].view = make_view(img, fmt))) return VK_NULL_HANDLE;
     VkDescriptorSetAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
                                       .descriptorPool = g_dpool, .descriptorSetCount = 1, .pSetLayouts = &g_dsl};
@@ -253,8 +259,7 @@ static VkFramebuffer dst_ensure(VkImage img, VkFormat fmt, int w, int h, VkRende
         break;
     }
     if (i == NDST) OLDEST(g_dst, NDST, i);
-    if (i < 0) return VK_NULL_HANDLE;
-    dst_release(i);
+    if (i < 0 || !dst_release(i)) return VK_NULL_HANDLE;
     if (!(g_dst[i].view = make_view(img, fmt))) return VK_NULL_HANDLE;
     VkFramebufferCreateInfo fi = {.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = rp,
                                   .attachmentCount = 1, .pAttachments = &g_dst[i].view, .width = (uint32_t)w,

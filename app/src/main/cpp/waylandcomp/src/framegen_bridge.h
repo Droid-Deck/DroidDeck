@@ -53,6 +53,8 @@ void vkp_framegen_completed(void);
 void vkp_framegen_timing_submitted(void);
 void vkp_framegen_timing_completed(void);
 void vkp_framegen_timing_aborted(void);
+/* The frame recorded last was never sent to the GPU: the engine copies a new one before it generates again. */
+void vkp_framegen_history_lost(void);
 /* A real frame the pacer timed for planned_ns was shown at shown_ns. */
 void vkp_framegen_real_shown(int64_t planned_ns, int64_t shown_ns);
 int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view, int w, int h,
@@ -66,6 +68,10 @@ int vkp_framegen_format_ok(VkFormat fmt);
  * queue_out then waits for the engine. queue_out records what is shown for it: the images generated before it, then its own
  * picture. answer_fd is readable when the engine has answered (-1: there is no engine that does). */
 int vkp_framegen_queues(void);
+/* LSFG on the GPU: the pass vkp_framegen_run recorded last is sent without a wait (vk_present.h); only one recorded with LSFG. */
+int vkp_framegen_pass_queues(void);
+/* Refreshes per game frame, zero if unknown. FRAMEGEN_REDRAW keeps the existing LSFG history. */
+void vkp_framegen_set_room(float refreshes);
 int vkp_framegen_queue_ready(int make_room);
 int vkp_framegen_queue_out(VkCommandBuffer cmd, VkImage gens[VKP_FG_MAX_GENERATIONS], VkImage *real, int *w, int *h);
 void vkp_framegen_queue_shown(int generated);
@@ -124,6 +130,8 @@ void vkp_framegen_t2_forget_fd(int fd);
  * signalled when the GPU is through with it (VK_NULL_HANDLE: the GPU did not take it). It belongs to the presenter and
  * serves another frame after VKP_QUEUE_FRAMES more, so fewer than that may be on their way. */
 #define VKP_QUEUE_FRAMES 6
+/* LSFG's own passes on the GPU (vkp_framegen_pass_queues): at most this many on their way, the next one waits for the oldest. */
+#define VKP_GPU_QUEUE_FRAMES 4
 int vkp_queue_supported(void);
 int vkp_pass_can_queue(void);
 VkFence vkp_pass_queue(void);

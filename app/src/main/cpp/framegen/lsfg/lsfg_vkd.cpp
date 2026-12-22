@@ -49,6 +49,7 @@ bool lsfgVkdInit(const VkTable& table) {
     COPY(DestroyPipelineLayout);
     COPY(DestroySampler);
     COPY(DestroyShaderModule);
+    COPY(DeviceWaitIdle);
     COPY(FreeMemory);
     COPY(GetBufferMemoryRequirements);
     COPY(GetImageMemoryRequirements);

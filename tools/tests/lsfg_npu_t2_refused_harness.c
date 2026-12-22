@@ -75,6 +75,7 @@ void fge_forget_targets(void) { n.engine++; n.forget++; }
 void fge_timing_submitted(void) { n.engine++; }
 void fge_timing_completed(void) { n.engine++; }
 void fge_timing_aborted(void) { n.engine++; }
+void fge_history_lost(void) { n.engine++; }
 void fge_set_layer_timing(int layer) { (void)layer; n.engine++; }
 void fge_set_phases(const float *phases, uint32_t count) { (void)phases; (void)count; n.engine++; }
 float fge_phase(uint32_t index, uint32_t count) { (void)index; (void)count; n.engine++; return 0.5f; }

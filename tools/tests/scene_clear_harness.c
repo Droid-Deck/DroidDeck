@@ -219,7 +219,7 @@ int hdrc_encode(VkCommandBuffer cmd, VkImage mixed, VkImage out, VkFormat fmt, i
 }
 static float droiddeck_color_sdr_white(void) { return 203.0f; }
 void droiddeck_log(const char *tag, const char *fmt, ...) { }
-void vkp_pass_abort(void) { record(11); g_pass.active = 0; }
+int vkp_pass_abort(void) { record(11); g_pass.active = 0; return 0; }
 int vkp_update_map(int w, int h) { record(12); record(w); record(h); return map_fail ? -1 : 0; }
 int vkp_effects_active(void) { return effects_on; }
 int vkp_effects_upscaling(void) { return effects_on && upscaling; }
