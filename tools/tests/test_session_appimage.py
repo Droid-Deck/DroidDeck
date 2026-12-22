@@ -38,12 +38,18 @@ class AppImageExecTest(unittest.TestCase):
         path.chmod(0o755)
         return path
 
-    def launch(self, before=(), image=None, **extra):
+    def launch(self, image=None, held=None, **extra):
+        """held: the file the preload holds open"""
         script = self.dir / "exec"
         script.write_text(EXEC.read_text().replace(URUNTIME, str(self.uruntime)).replace(FEX, str(self.fex)))
         env = {k: v for k, v in os.environ.items() if k not in ("TARGET_APPIMAGE", "APPIMAGE_EXTRACT_AND_RUN", "DDNATV_ROOT")}
         env.update(extra)
-        return subprocess.run(["bash", str(script), *before, str(image or self.image), "--no-gui"], env=env,
+        fds = []
+        if held:
+            fds = [fcntl.fcntl(held, fcntl.F_DUPFD, 10)]
+            self.addCleanup(os.close, fds[0])
+            env["DD_APPIMAGE_FD"] = str(fds[0])
+        return subprocess.run(["bash", str(script), str(image or self.image), "--no-gui"], env=env, pass_fds=fds,
                               capture_output=True, text=True, timeout=30).stdout.splitlines()
 
     def native(self, **extra):
@@ -192,29 +198,40 @@ class AppImageExecTest(unittest.TestCase):
         self.cache = self.dir / "cache"
         self.assertEqual(["TARGET= EXTRACT=1", "fex", "run", "--mode", "on", "--", str(self.image), "--no-gui"], self.native())
 
-    def test_a_relative_path_that_is_another_file_here_is_started_as_it_is(self):
+    def test_the_file_the_preload_checked_is_started_wherever_its_path_leads(self):
+        started = ["TARGET=%s EXTRACT=1" % self.image, "uruntime", "--no-gui"]
         other = self.dir / "other"
-        other.write_text("#!/bin/sh\nprintf '%s\\n' other \"$@\"\n")
-        other.chmod(0o755)
-        self.image.chmod(0o755)
-        def seen(path, st):
-            return self.launch(before=("--seen", "%d:%d" % (st.st_dev, st.st_ino)), image=path)
-        self.assertEqual(["other", "--no-gui"], seen(other, self.image.stat()))
-        self.assertEqual(["TARGET=%s EXTRACT=1" % self.image, "uruntime", "--no-gui"], seen(self.image, self.image.stat()))
+        other.write_text("#!/bin/sh\necho other\n")
+        with self.image.open("rb") as held:
+            self.assertEqual(started, self.launch(held=held))
+            self.assertEqual(started, self.launch(image=other, held=held))
+            self.assertEqual(started, self.launch(image="/proc/self/fd/99", held=held))
+            self.image.unlink()
+            [target, *rest] = self.launch(held=held)
+        self.assertRegex(target, r"^TARGET=/proc/self/fd/\d+ EXTRACT=1$")
+        self.assertEqual(["uruntime", "--no-gui"], rest)
+
+    def test_the_held_file_is_not_left_open_in_the_program(self):
+        self.uruntime.write_text("#!/bin/sh\nfor f in /proc/$$/fd/*; do readlink $f; done; echo \"FD=${DD_APPIMAGE_FD:-}\"\n")
+        with self.image.open("rb") as held:
+            out = self.launch(held=held)
+        self.assertNotIn(str(self.image), out)
+        self.assertEqual("FD=", out[-1])
 
     def test_an_image_a_program_starts_is_not_given_permission_to_run(self):
         self.image.chmod(0o644)
-        st = self.image.stat()
-        self.assertEqual([], self.launch(before=("--seen", "%d:%d" % (st.st_dev, st.st_ino))))
+        with self.image.open("rb") as held:
+            self.launch(held=held)
         self.assertEqual(0o644, self.image.stat().st_mode & 0o777)
         # one the user picks is
         self.assertEqual(["TARGET=%s EXTRACT=1" % self.image, "uruntime", "--no-gui"], self.launch())
         self.assertEqual(0o755, self.image.stat().st_mode & 0o777)
 
-    def test_a_file_numbered_anew_each_time_is_looked_at_again_only_once(self):
-        self.image.chmod(0o755)
-        self.assertEqual(["TARGET=%s EXTRACT=1" % self.image, "uruntime", "--no-gui"],
-                         self.launch(before=("--seen", "0:0"), DD_APPIMAGE_AGAIN=str(self.image)))
+    def test_without_proot_a_held_image_whose_file_is_gone_is_unpacked(self):
+        self.unpacker()
+        with self.image.open("rb") as held:
+            self.image.unlink()
+            self.assertEqual("apprun", self.launch(held=held, DDNATV_ROOT=str(self.dir / "rootfs"), XDG_CACHE_HOME=str(self.cache))[2])
 
     def test_a_bare_name_is_the_file_in_the_current_folder(self):
         self.uruntime.unlink()
@@ -226,8 +243,7 @@ class AppImageExecTest(unittest.TestCase):
             tool.chmod(0o755)
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.dir)
-        for before in ((), ("--seen", "0:0")):
-            self.assertEqual([self.dir.name], self.launch(before=before, image="tool", PATH="%s:/usr/bin:/bin" % elsewhere))
+        self.assertEqual([self.dir.name], self.launch(image="tool", PATH="%s:/usr/bin:/bin" % elsewhere))
 
     def test_a_file_named_like_an_option_is_started(self):
         self.uruntime.unlink()
@@ -236,8 +252,7 @@ class AppImageExecTest(unittest.TestCase):
         tool.chmod(0o755)
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.dir)
-        st = tool.stat()
-        self.assertEqual(["started", "--no-gui"], self.launch(before=("--seen", "%d:%d" % (st.st_dev, st.st_ino)), image="--seen"))
+        self.assertEqual(["started", "--no-gui"], self.launch(image="--seen"))
 
     def test_the_session_starts_images_through_the_shared_launcher(self):
         script = ("set -u\n"
@@ -249,16 +264,7 @@ class AppImageExecTest(unittest.TestCase):
     def test_steam_sends_the_appimages_it_starts_to_the_launcher(self):
         source = SESSION.read_text()
         steam = source[source.index("\n  steam)\n"):source.index("\n  *)\n", source.index("\n  steam)\n"))]
-        self.assertIn("\n    export APPIMAGE_EXTRACT_AND_RUN=1\n", steam)
-        # only to one that takes what the preload gives it
-        switch = next(line for line in steam.splitlines() if "export DD_APPIMAGE_EXEC=1" in line)
-        old = self.dir / "old"
-        old.write_text("#!/bin/bash\nimage=$1\n")
-        for launcher, on in ((EXEC, "1"), (old, ""), (self.dir / "missing", "")):
-            with self.subTest(launcher=launcher):
-                script = switch.replace("/usr/local/bin/droiddeck-appimage-exec", str(launcher)) + '\necho "${DD_APPIMAGE_EXEC:-}"\n'
-                self.assertEqual(on + "\n", subprocess.run(["bash", "-c", script], env=dict(os.environ, DD_APPIMAGE_EXEC="1"),
-                                                           capture_output=True, text=True, timeout=30).stdout)
+        self.assertIn("\n    export DD_APPIMAGE_EXEC=1 APPIMAGE_EXTRACT_AND_RUN=1\n", steam)
 
     def test_the_launcher_does_not_send_its_own_image_back_to_itself(self):
         self.uruntime.unlink()

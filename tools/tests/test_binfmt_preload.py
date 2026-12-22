@@ -18,6 +18,7 @@ PROGRAM = r"""
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -36,6 +37,24 @@ int main(int argc, char **argv) {
     printf("access %d %d\n", result, result ? errno : 0);
     return 0;
   }
+  if (!strcmp(how, "report")) {
+    struct sigaction usr1, usr2;
+    sigset_t mask;
+    sigaction(SIGUSR1, NULL, &usr1);
+    sigaction(SIGUSR2, NULL, &usr2);
+    sigprocmask(SIG_SETMASK, NULL, &mask);
+    printf("%d %d %d %d", usr1.sa_handler == SIG_DFL, usr2.sa_handler == SIG_IGN, sigismember(&mask, SIGHUP), getpgrp() == getpid());
+    for (int fd = 3; fd < 2048; fd++) if (fcntl(fd, F_GETFD) >= 0) printf(" %d", fd);
+    printf("\n");
+    return 0;
+  }
+  if (!strcmp(how, "fd-execve")) {
+    char path[64];
+    int fd = open(file, O_RDONLY | O_CLOEXEC);
+    snprintf(path, sizeof path, "/proc/self/fd/%d", fd);
+    if (getenv("UNLINK")) unlink(file);
+    execve(path, args, environ);
+  }
   if (!strcmp(how, "chmod-execve")) {
     printf("access %d\n", access(file, X_OK));
     fflush(stdout);
@@ -44,7 +63,7 @@ int main(int argc, char **argv) {
   }
   if (!strcmp(how, "spawn") || !strcmp(how, "spawnp") || !strcmp(how, "spawn-node") ||
       !strcmp(how, "spawnp-node") || !strcmp(how, "spawnp-excl") || !strcmp(how, "spawn-excl") || !strcmp(how, "spawnp-chdir") || !strcmp(how, "spawn-chdir") || !strcmp(how, "spawnp-write") ||
-      !strcmp(how, "spawnp-written-before") || !strcmp(how, "spawnp-chdir-write") || !strncmp(how, "spawn-fchdir", 12) ||
+      !strcmp(how, "spawn-chdir-twice") || !strcmp(how, "spawn-report") || !strcmp(how, "spawnp-written-before") || !strcmp(how, "spawnp-chdir-write") || !strncmp(how, "spawn-fchdir", 12) ||
       !strncmp(how, "spawn-write", 11) || strstr(how, "-opened")) {
     pid_t pid;
     int spawnp = !strcmp(how, "spawnp") || !strcmp(how, "spawnp-node") || !strncmp(how, "spawnp-", 7);
@@ -110,9 +129,39 @@ int main(int argc, char **argv) {
       if (how[11]) posix_spawn_file_actions_addclose(&actions, 9);
       fa = &actions;
     }
+    if (!strcmp(how, "spawn-chdir-twice")) {
+      posix_spawn_file_actions_init(&actions);
+      posix_spawn_file_actions_addchdir_np(&actions, getenv("CHDIR"));
+      posix_spawn_file_actions_addchdir_np(&actions, "/");
+      fa = &actions;
+    }
+    posix_spawnattr_t attributes, *attr = NULL;
+    if (!strcmp(how, "spawn-report")) {
+      sigset_t none, blocked;
+      signal(SIGUSR1, SIG_IGN);
+      signal(SIGUSR2, SIG_IGN);
+      sigemptyset(&none);
+      sigaddset(&none, SIGUSR1);
+      sigemptyset(&blocked);
+      sigaddset(&blocked, SIGHUP);
+      posix_spawnattr_init(&attributes);
+      posix_spawnattr_setsigdefault(&attributes, &none);
+      posix_spawnattr_setsigmask(&attributes, &blocked);
+      posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETPGROUP);
+      attr = &attributes;
+      int null = open("/dev/null", O_RDONLY | O_CLOEXEC);
+      posix_spawn_file_actions_init(&actions);
+      posix_spawn_file_actions_addopen(&actions, 5, "/dev/null", O_RDONLY, 0);
+      posix_spawn_file_actions_adddup2(&actions, null, null);
+      posix_spawn_file_actions_adddup2(&actions, 5, 1000);
+      posix_spawn_file_actions_addclose(&actions, 5);
+      posix_spawn_file_actions_addopen(&actions, 6, "/dev/null", O_RDONLY, 0);
+      posix_spawn_file_actions_addclosefrom_np(&actions, 1001);
+      fa = &actions;
+    }
     if (getenv("BUSY") && open(getenv("BUSY"), O_WRONLY | O_APPEND | O_CLOEXEC) < 0) return 2;
-    int error = spawnp ? posix_spawnp(&pid, file, fa, NULL, args, child_env)
-                       : posix_spawn(&pid, file, fa, NULL, args, child_env);
+    int error = spawnp ? posix_spawnp(&pid, file, fa, attr, args, child_env)
+                       : posix_spawn(&pid, file, fa, attr, args, child_env);
     if (error) { printf("errno %d\n", error); return 3; }
     int status;
     waitpid(pid, &status, 0);
@@ -130,7 +179,8 @@ int main(int argc, char **argv) {
 """
 
 HANDLER = "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$HANDLER_LOG\"\nexit 7\n"
-APPIMAGE_HANDLER = "#!/bin/sh\nprintf '%s\\n' appimage \"$@\" > \"$HANDLER_LOG\"\nexit 7\n"
+APPIMAGE_HANDLER = ("#!/bin/sh\nprintf '%s\\n' appimage \"$(stat -Lc %d:%i /proc/self/fd/$DD_APPIMAGE_FD)\" \"$@\" > \"$HANDLER_LOG\"\n"
+                    "[ -z \"${THEN:-}\" ] || exec bash \"$THEN\" \"$@\"\nexit 7\n")
 
 
 @unittest.skipUnless(shutil.which("gcc") and os.uname().machine == "x86_64", "needs gcc on an x86-64 host")
@@ -192,13 +242,11 @@ class BinfmtPreloadTest(unittest.TestCase):
         return env
 
     def handed(self):
-        """What the handler was given; the file an AppImage was seen to be is in `seen`"""
+        """What the handler was given; the file it was given open is in `seen`"""
         given = self.log.read_text().splitlines() if self.log.exists() else None
         self.seen = None
         if given and given[0] == "appimage":
-            self.assertEqual("--seen", given[1])
-            self.seen = given[2]
-            del given[1:3]
+            self.seen = given.pop(1)
         return given
 
     def identity(self, path):
@@ -463,6 +511,7 @@ char *realpath(const char *path, char *out) {
         source = self.dir / "groups.c"
         source.write_text("""#define _GNU_SOURCE
 #include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
@@ -475,12 +524,29 @@ int getgroups(int size, gid_t *groups) {
   for (int i = 0; i < size; i++) groups[i] = i == 299 ? (gid_t)atoi(getenv("IMAGE_GROUP")) : 5000000u + i;
   return 300;
 }
+ssize_t fgetxattr(int fd, const char *name, void *value, size_t size) {
+  (void)fd, (void)name, (void)size;
+  const char *list = getenv("ACL");
+  if (!list) { errno = getenv("NO_LIST") ? EIO : ENODATA; return -1; }
+  size_t n = 0;
+  for (unsigned byte; sscanf(list + 2 * n, "%2x", &byte) == 1; n++) ((unsigned char *)value)[n] = (unsigned char)byte;
+  return (ssize_t)n;
+}
 """)
         stubs = self.dir / "groups.so"
         subprocess.run(["gcc", "-shared", "-fPIC", "-o", str(stubs), str(source)], check=True)
         image = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
         extra = {"LD_PRELOAD": "%s:%s" % (self.library, stubs), "IMAGE_GROUP": str(image.stat().st_gid), "DD_APPIMAGE_EXEC": "1"}
-        for mode, more, routed in ((0o650, {}, True), (0o641, {}, False), (0o651, {"NO_GROUPS": "1"}, False)):
+        group = image.stat().st_gid
+        def acl(user=None, owning=0, named=None, mask=None, other=0):
+            entries = [(1, 7, -1)] + ([(2, user, 4000000)] if user is not None else []) + [(4, owning, -1)]
+            entries += [(8, named, group)] if named is not None else []
+            entries += ([(16, mask, -1)] if mask is not None else []) + [(32, other, -1)]
+            return {"ACL": (struct.pack("<I", 2) + b"".join(struct.pack("<HHi", *entry) for entry in entries)).hex()}
+        for mode, more, routed in ((0o650, {}, True), (0o641, {}, False), (0o651, {"NO_GROUPS": "1"}, False), (0o655, {"NO_LIST": "1"}, False),
+                                   (0o755, acl(user=4, owning=5, mask=5, other=5), False), (0o750, acl(user=5, mask=5), True),
+                                   (0o745, acl(user=5, mask=4, other=5), False), (0o750, acl(named=5, mask=5), True),
+                                   (0o755, acl(named=4, owning=4, mask=5, other=5), False)):
             with self.subTest(mode=oct(mode), more=more):
                 self.log.unlink(missing_ok=True)
                 image.chmod(mode)
@@ -501,6 +567,48 @@ int getgroups(int size, gid_t *groups) {
                 self.log.unlink(missing_ok=True)
                 self.assertEqual(self.run_program(how, "tool", "y", desktop=False, DD_APPIMAGE_EXEC="1", PATH=path),
                                  (*result, ["appimage", str(image), "y"]))
+
+    def test_a_search_ends_at_a_32_bit_program_the_kernel_refuses(self):
+        first, second = self.path_dirs(2)
+        name = b"/nonexistent/ld-linux.so.2\0"
+        self.arm64_appimage("tool", b"hsqs\0\0").rename(second / "tool")
+        path = "%s:%s:/usr/bin:/bin" % (first, second)
+        for kind, headers in ((0, 1), (2, 9)):
+            with self.subTest(kind=kind, headers=headers):
+                self.log.unlink(missing_ok=True)
+                program = struct.pack("<16sHHIIIIIHHHHHH", b"\x7fELF\1\1\1", kind, 3, 1, 0x8048000, 52, 0, 0, 52, 32, headers, 0, 0, 0)
+                (first / "tool").write_bytes(program + struct.pack("<8I", 3, 84, 0, 0, len(name), len(name), 4, 1) + name)
+                (first / "tool").chmod(0o755)
+                self.assertEqual(self.run_program("spawnp", "tool", desktop=False, DD_APPIMAGE_EXEC="1", PATH=path),
+                                 (3, "errno %d" % errno.ENOEXEC, None))
+
+    def test_a_file_action_that_fails_before_another_gives_its_own_error(self):
+        program = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
+        for extra in ({}, {"DD_APPIMAGE_EXEC": "1"}):
+            with self.subTest(extra=extra), program.open("ab"):
+                self.assertEqual(self.run_program("spawn-chdir-twice", program, desktop=False, CHDIR="x" * 300, **extra),
+                                 (3, "errno %d" % errno.ENAMETOOLONG, None))
+
+    def test_an_appimage_named_by_a_descriptor_the_start_closes_is_still_started(self):
+        for unlink in (False, True):
+            with self.subTest(unlink=unlink):
+                image = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
+                identity = self.identity(image)
+                then = self.file("then", EXEC.read_bytes().replace(b"/usr/local/lib/droiddeck/uruntime", str(self.dir / "uruntime").encode()))
+                self.file("uruntime", b"#!/bin/sh\necho \"$TARGET_APPIMAGE\"; stat -Lc %d:%i \"$TARGET_APPIMAGE\"\n")
+                code, out, given = self.run_program("fd-execve", image, desktop=False, DD_APPIMAGE_EXEC="1", THEN=str(then),
+                                                    **({"UNLINK": "1"} if unlink else {}))
+                self.assertEqual((0, "appimage", identity), (code, given[0], self.seen))
+                target, found = out.splitlines()
+                self.assertEqual(identity, found)
+                self.assertEqual(unlink, target != str(image))
+
+    def test_a_spawned_program_gets_the_signals_group_and_descriptors_it_was_given(self):
+        launcher = self.file("launcher", b"#!/bin/sh\nexec %s report x\n" % bytes(self.program))
+        native = self.run_program("spawn-report", launcher, desktop=False)
+        self.assertTrue(native[1].startswith("1 1 1 1 "), native)
+        self.assertIn(" 1000", native[1])
+        self.assertEqual(native, self.run_program("spawn-report", launcher, desktop=False, DD_APPIMAGE_EXEC="1"))
 
     def test_the_appimage_launcher_keeps_path_search_for_other_programs(self):
         first, second = self.dir / "a", self.dir / "b"
@@ -736,12 +844,11 @@ int access(const char *path, int mode) {
                 image = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
                 looked_at = self.identity(image)
                 later = self.file("later", b"#!/bin/sh\necho later \"$@\"\n")
-                self.run_program(how, image, "y", desktop=False, DD_APPIMAGE_EXEC="1", LATER=str(later),
-                                 LD_PRELOAD=f"{self.library} {swap}")
+                ran = self.run_program(how, image, "y", desktop=False, DD_APPIMAGE_EXEC="1", LATER=str(later),
+                                       LD_PRELOAD=f"{self.library} {swap}")
                 self.assertEqual(["appimage", str(image), "y"], self.handed())
                 self.assertEqual(looked_at, self.seen)
-                ran = subprocess.run(["bash", str(EXEC), "--seen", self.seen, str(image), "y"], capture_output=True, text=True, timeout=30)
-                self.assertEqual("later y\n", ran.stdout)
+                self.assertNotIn("later", ran[1])
 
     def test_a_relative_path_is_the_file_in_the_folder_the_child_changes_to(self):
         here, there = self.path_dirs(2)
