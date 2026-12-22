@@ -105,9 +105,12 @@ class GpuAndHwmonWritesTest {
         // A future mtime (e.g. after a device clock rollback) is normalized back to current wall time.
         val futureMs = System.currentTimeMillis() + 60_000L
         assertTrue(perfFile.setLastModified(futureMs))
+        val beforeRollbackMs = System.currentTimeMillis()
         gpu.refresh()
         assertEquals(writesAfterPrepare, gpu.diskWrites)
-        assertTrue("future perf_now mtime should reset after clock rollback", perfFile.lastModified() < futureMs - 30_000L)
+        val normalizedMs = perfFile.lastModified()
+        assertTrue("future perf_now mtime should reset near current wall time", normalizedMs >= beforeRollbackMs - 2_000L)
+        assertTrue("future perf_now mtime should reset after clock rollback", normalizedMs < futureMs - 30_000L)
 
         // Out-of-band longer content and deletion are both repaired on an unchanged tick.
         busyFile.writeText("999999999 %\n")
