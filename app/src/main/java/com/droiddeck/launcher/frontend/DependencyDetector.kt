@@ -42,6 +42,7 @@ object DependencyDetector {
         "dotnet45" to ".NET Framework 4.5", "dotnet452" to ".NET Framework 4.5.2",
         "dotnet46" to ".NET Framework 4.6", "dotnet472" to ".NET Framework 4.7.2",
         "dotnet48" to ".NET Framework 4.8", "dotnet35" to ".NET Framework 3.5",
+        "dotnetcoredesktop3" to ".NET Desktop 3", "dotnet50" to ".NET 5",
         "dotnetcoredesktop6" to ".NET Desktop 6", "dotnetcoredesktop7" to ".NET Desktop 7",
         "dotnetcoredesktop8" to ".NET Desktop 8",
     )
@@ -50,7 +51,7 @@ object DependencyDetector {
         "vcredist2005", "vcredist2008", "vcredist2010", "vcredist2012", "vcredist2013",
         "vcredist2015", "vcredist2019", "vcredist2022",
         "dotnet35", "dotnet40", "dotnet45", "dotnet452", "dotnet46", "dotnet472", "dotnet48",
-        "dotnetcoredesktop6", "dotnetcoredesktop7", "dotnetcoredesktop8",
+        "dotnetcoredesktop3", "dotnet50", "dotnetcoredesktop6", "dotnetcoredesktop7", "dotnetcoredesktop8",
         "d3dx9", "d3dx11", "xact", "xact_x64", "xna31", "xna40", "physx", "oalinst", "XLiveRedist",
     )
 
@@ -107,6 +108,10 @@ object DependencyDetector {
         return classify(p, p.substringAfterLast('/'), isDir = false).map { if (it == VCREDIST_LOOSE) "vcredist2022" else it }
     }
 
+    private val EXCLUDED_PATHS = listOf("d3d12", "agility", "battleye", "anticheat", "easyanticheat")
+
+    fun excludedPath(path: String): Boolean = path.replace('\\', '/').lowercase(Locale.US).let { p -> EXCLUDED_PATHS.any { p.contains(it) } }
+
     fun label(name: String): String = LABELS[name] ?: name
 
     private fun resolveLooseVcredist(hits: LinkedHashMap<String, Recommendation>) {
@@ -122,14 +127,24 @@ object DependencyDetector {
     }
 
     private fun classify(path: String, name: String, isDir: Boolean): List<String> {
-        if (path.contains("d3d12") || path.contains("agility") ||
-            path.contains("battleye") || path.contains("anticheat") || path.contains("easyanticheat") ||
+        if (EXCLUDED_PATHS.any { path.contains(it) } ||
             name.contains("socialclub") || name.contains("social-club") ||
             name.contains("rockstar") || name == "setup.exe"
         ) return emptyList()
+        if (D3DX11_RE.matches(name)) return listOf("d3dx11")
+        if (name.startsWith("dxsetup") || name.startsWith("dxwebsetup") || D3DX9_RE.matches(name) || D3DCOMPILER_RE.matches(name)) {
+            return listOf("d3dx9")
+        }
 
-        if (path.contains("vcredist") || path.contains("vc_redist") || name.startsWith("vcredist") || name.startsWith("vc_redist")) {
-            val year = YEAR_TO_VCREDIST.keys.firstOrNull { path.contains(it) }
+        val vcName = name.startsWith("vcredist") || name.startsWith("vc_redist")
+        val folders = path.substringBeforeLast('/', "")
+        val vcFolder = maxOf(folders.lastIndexOf("vcredist"), folders.lastIndexOf("vc_redist"))
+        val vcInstaller = VC_INSTALLER.containsMatchIn(name)
+        if (!vcInstaller && vcFolder >= 0 && folders.lastIndexOf("directx") > vcFolder && name.endsWith(".exe")) return listOf("d3dx9")
+        if (path.contains("vcredist") || path.contains("vc_redist") || vcName ||
+            (vcInstaller && name.endsWith(".exe") && YEAR_TO_VCREDIST.keys.any { name.contains(it) })
+        ) {
+            val year = path.split('/').asReversed().firstNotNullOfOrNull { part -> YEAR_TO_VCREDIST.keys.firstOrNull { part.contains(it) } }
             return when {
                 year != null -> listOf(YEAR_TO_VCREDIST.getValue(year))
                 isDir -> emptyList()
@@ -148,15 +163,11 @@ object DependencyDetector {
             val comp = dotnetComponent("$path $name")
             return when {
                 comp != null -> listOf(comp)
-                isDir -> emptyList()
+                isDir || CORE_RUNTIME.containsMatchIn(path) -> emptyList()
                 else -> listOf("dotnet48")
             }
         }
-        if (D3DX11_RE.matches(name)) return listOf("d3dx11")
-        if (name.startsWith("dxsetup") || name.startsWith("dxwebsetup") ||
-            D3DX9_RE.matches(name) || D3DCOMPILER_RE.matches(name) ||
-            (path.contains("directx") && name.endsWith(".exe"))
-        ) return listOf("d3dx9")
+        if (path.contains("directx") && name.endsWith(".exe")) return listOf("d3dx9")
         return emptyList()
     }
 
@@ -168,14 +179,25 @@ object DependencyDetector {
         "msvcp90" to "vcredist2008", "msvcr90" to "vcredist2008",
         "msvcp80" to "vcredist2005", "msvcr80" to "vcredist2005",
     )
+    private val VC_INSTALLER = Regex("""(?<![a-z])(?:ms)?vc(?:_?redist|run|(?![a-z]))""")
     private val D3DX9_RE = Regex("""d3dx9_\d+\.dll""")
     private val D3DX11_RE = Regex("""d3dx11_\d+\.dll""")
     private val D3DCOMPILER_RE = Regex("""d3dcompiler_\d+\.dll""")
 
-    private fun dotnetComponent(s: String): String? = when {
-        s.contains("desktop-runtime-8") || Regex("""\b8\.\d""").containsMatchIn(s) -> "dotnetcoredesktop8"
-        s.contains("desktop-runtime-7") || Regex("""\b7\.\d""").containsMatchIn(s) -> "dotnetcoredesktop7"
-        s.contains("desktop-runtime-6") || Regex("""\b6\.\d""").containsMatchIn(s) -> "dotnetcoredesktop6"
+    private val CORE_RUNTIME = Regex("""(?:windowsdesktop|dotnet)-runtime-(\d+)\.""")
+    private val CORE_RUNTIMES = mapOf(
+        "3" to "dotnetcoredesktop3", "5" to "dotnet50", "6" to "dotnetcoredesktop6", "7" to "dotnetcoredesktop7", "8" to "dotnetcoredesktop8",
+    )
+
+    private fun dotnetComponent(s: String): String? {
+        CORE_RUNTIME.find(s)?.let { return CORE_RUNTIMES[it.groupValues[1]] }
+        return byVersion(s)
+    }
+
+    private fun byVersion(s: String): String? = when {
+        s.contains("desktop-runtime-8") || Regex("""(?<![\d.])8\.\d""").containsMatchIn(s) -> "dotnetcoredesktop8"
+        s.contains("desktop-runtime-7") || Regex("""(?<![\d.])7\.\d""").containsMatchIn(s) -> "dotnetcoredesktop7"
+        s.contains("desktop-runtime-6") || Regex("""(?<![\d.])6\.\d""").containsMatchIn(s) -> "dotnetcoredesktop6"
         s.contains("ndp48") || s.contains("fx48") || s.contains("4.8") -> "dotnet48"
         s.contains("ndp472") || s.contains("4.7.2") -> "dotnet472"
         s.contains("ndp46") || s.contains("4.6") -> "dotnet46"

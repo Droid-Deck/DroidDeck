@@ -15,4 +15,79 @@ class DependencyDetectorTest {
         File(folder, "_CommonRedist/vcredist/2013/vcredist_x64.exe").writeText("x")
         assertEquals(listOf("vcredist2013"), DependencyDetector.detect(folder).map { it.componentName })
     }
+
+    @Test fun dotNetRuntimeInstallersMapToTheirOwnRuntime() {
+        assertEquals(listOf("dotnetcoredesktop3"), DependencyDetector.componentsFor("%INSTALLDIR%\\DotNetCore\\windowsdesktop-runtime-3.1.8-win-x64.exe"))
+        assertEquals(listOf("dotnetcoredesktop3"), DependencyDetector.componentsFor("_CommonRedist/DotNet/dotnet-runtime-3.1.32-win-x64.exe"))
+        assertEquals(listOf("dotnet50"), DependencyDetector.componentsFor("_CommonRedist/windowsdesktop-runtime-5.0.17-win-x64.exe"))
+        assertEquals(listOf("dotnetcoredesktop6"), DependencyDetector.componentsFor("_CommonRedist/windowsdesktop-runtime-6.0.16-win-x64.exe"))
+        assertEquals(listOf("dotnetcoredesktop8"), DependencyDetector.componentsFor("_CommonRedist/windowsdesktop-runtime-8.0.4-win-x64.exe"))
+        assertEquals(emptyList<String>(), DependencyDetector.componentsFor("_CommonRedist/windowsdesktop-runtime-9.0.0-win-x64.exe"))
+    }
+
+    @Test fun dotNetFrameworkInstallersKeepTheirMapping() {
+        assertEquals(listOf("dotnet48"), DependencyDetector.componentsFor("_CommonRedist/DotNet/4.8/ndp48-x86-x64-allos-enu.exe"))
+        assertEquals(listOf("dotnet472"), DependencyDetector.componentsFor("_CommonRedist/DotNet/4.7.2/NDP472-KB4054530-x86-x64-AllOS-ENU.exe"))
+        assertEquals(listOf("dotnet46"), DependencyDetector.componentsFor("_CommonRedist/DotNet/4.6.2/NDP462-KB3151800-x86-x64-AllOS-ENU.exe"))
+        assertEquals(listOf("dotnet40"), DependencyDetector.componentsFor("_CommonRedist/DotNet/dotNetFx40_Full_x86_x64.exe"))
+        assertEquals(listOf("dotnetcoredesktop6"), DependencyDetector.componentsFor("_CommonRedist/DotNet/6.0/setup_dotnet.exe"))
+        assertEquals(listOf("dotnet48"), DependencyDetector.componentsFor("_CommonRedist/DotNet/setup_dotnet.exe"))
+    }
+
+    @Test fun aBundledDesktopRuntimeFolderIsNotTakenForTheFramework() {
+        val folder = tmp.newFolder("Game")
+        File(folder, "DotNetCore").mkdirs()
+        File(folder, "DotNetCore/windowsdesktop-runtime-3.1.8-win-x64.exe").writeText("x")
+        assertEquals(listOf("dotnetcoredesktop3"), DependencyDetector.detect(folder).map { it.componentName })
+    }
+
+    @Test fun directXFileNamesWinOverTheFolderTheyShipIn() {
+        assertEquals(listOf("d3dx9"), DependencyDetector.componentsFor("vcredist/DXSETUP.exe"))
+        assertEquals(listOf("d3dx9"), DependencyDetector.componentsFor("_CommonRedist/DotNet/d3dx9_43.dll"))
+        assertEquals(listOf("d3dx11"), DependencyDetector.componentsFor("_CommonRedist/vcredist/d3dx11_43.dll"))
+        assertEquals(listOf("vcredist2010"), DependencyDetector.componentsFor("vcredist/2010/vcredist_x86.exe"))
+        assertEquals(listOf("vcredist2022"), DependencyDetector.componentsFor("vcredist/setup_vc.exe"))
+        assertEquals(listOf("d3dx9"), DependencyDetector.componentsFor("_CommonRedist/DirectX/Jun2010/install.exe"))
+        assertEquals(emptyList<String>(), DependencyDetector.componentsFor("Agility/DXSETUP.exe"))
+    }
+
+    @Test fun aDirectXFolderInsideAVcredistFolderWins() {
+        assertEquals(listOf("d3dx9"), DependencyDetector.componentsFor("vcredist/DirectX/install.exe"))
+        assertEquals(listOf("d3dx9"), DependencyDetector.componentsFor("_CommonRedist/vcredist/2010/DirectX/install.exe"))
+        assertEquals(listOf("vcredist2010"), DependencyDetector.componentsFor("vcredist/DirectX/vcredist_2010_x86.exe"))
+        assertEquals(listOf("vcredist2022"), DependencyDetector.componentsFor("DirectX/vcredist/install.exe"))
+        assertEquals(listOf("vcredist2022"), DependencyDetector.componentsFor("vcredist/DirectX/msvcp140.dll"))
+    }
+
+    @Test fun vcInstallerNamesInsideADirectXFolderKeepTheirVcYear() {
+        assertEquals(listOf("vcredist2010"), DependencyDetector.componentsFor("vcredist/2010/DirectX/vc2010.exe"))
+        assertEquals(listOf("vcredist2013"), DependencyDetector.componentsFor("vcredist/DirectX/msvc2013_x64.exe"))
+        assertEquals(listOf("d3dx9"), DependencyDetector.componentsFor("vcredist/2010/DirectX/install.exe"))
+    }
+
+    @Test fun vcInstallerNamesWithAYearOutsideAVcredistFolderKeepTheirVcYear() {
+        assertEquals(listOf("vcredist2010"), DependencyDetector.componentsFor("DirectX/vc2010.exe"))
+        assertEquals(listOf("vcredist2013"), DependencyDetector.componentsFor("DirectX/msvc2013_x64.exe"))
+        assertEquals(listOf("vcredist2013"), DependencyDetector.componentsFor("Redist/setup_vc2013.exe"))
+        assertEquals(listOf("d3dx9"), DependencyDetector.componentsFor("DirectX/vc_x64.exe"))
+        assertEquals(emptyList<String>(), DependencyDetector.componentsFor("Redist/vc2010_config.ini"))
+    }
+
+    @Test fun vcInstallerNamesNotStartingWithVcInsideADirectXFolderKeepTheirVcYear() {
+        assertEquals(listOf("vcredist2010"), DependencyDetector.componentsFor("vcredist/2010/DirectX/setup_vc.exe"))
+        assertEquals(listOf("vcredist2022"), DependencyDetector.componentsFor("vcredist/DirectX/setup_vc.exe"))
+        assertEquals(listOf("d3dx9"), DependencyDetector.componentsFor("vcredist/2010/DirectX/setup.dx.exe"))
+    }
+
+    @Test fun onlyVcTokensMarkAVcInstallerName() {
+        assertEquals(listOf("d3dx9"), DependencyDetector.componentsFor("vcredist/2010/DirectX/DX9Install_svc.exe"))
+        assertEquals(listOf("vcredist2010"), DependencyDetector.componentsFor("vcredist/2010/DirectX/vcrun2010.exe"))
+        assertEquals(listOf("vcredist2013"), DependencyDetector.componentsFor("vcredist/DirectX/setup_vc2013.exe"))
+    }
+
+    @Test fun theInstallerNamesYearWinsOverItsFolders() {
+        assertEquals(listOf("vcredist2013"), DependencyDetector.componentsFor("vcredist/DirectX/Jun2010/setup_vc2013.exe"))
+        assertEquals(listOf("vcredist2013"), DependencyDetector.componentsFor("vcredist/2010/vcredist_2013_x64.exe"))
+        assertEquals(listOf("vcredist2010"), DependencyDetector.componentsFor("_CommonRedist/vcredist/2010/vcredist_x86.exe"))
+    }
 }

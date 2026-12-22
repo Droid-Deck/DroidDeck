@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drivers_mali_venus_auto">El puente Mali no mostró imagen en este teléfono: se cambió a Mali (Venus).</string>
+</resources>

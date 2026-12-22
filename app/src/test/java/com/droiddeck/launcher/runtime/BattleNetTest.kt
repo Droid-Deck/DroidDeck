@@ -216,6 +216,41 @@ class BattleNetTest {
         assertNull(BattleNet.hostFolder(context, "G:\\etc\\passwd"))
     }
 
+    @Test fun aDriveAtTheAppDataFolderHoldingTheRuntimeListsTheGamesInside() {
+        val root = LinuxRuntime.rootDir(context)
+        val data = context.filesDir.parentFile!!
+        val pfx = File(BattleNet.prefix(context), "pfx")
+        val devices = File(pfx, "dosdevices").apply { mkdirs() }
+        java.nio.file.Files.createSymbolicLink(File(devices, "d:").toPath(), data.absoluteFile.toPath())
+        java.nio.file.Files.createSymbolicLink(File(devices, "e:").toPath(), java.nio.file.Paths.get("/root/Games/Card"))
+        val wow = File(root, "root/Games/Stores/Battle.net/World of Warcraft").apply { mkdirs() }
+        File(wow, "_forever_").mkdirs()
+        val drive = "D:/" + data.absoluteFile.toPath().relativize(wow.absoluteFile.toPath()).joinToString("/")
+        File(pfx, "drive_c/ProgramData/Battle.net/Agent").mkdirs()
+        File(pfx, "drive_c/ProgramData/Battle.net/Agent/product.db").writeBytes(message(
+            field(1, message(field(1, "wowf"), field(2, "wowf"), field(3, message(field(1, drive))))),
+        ))
+        assertEquals(wow, BattleNet.hostFolder(context, drive))
+        assertEquals(wow, BattleNet.games(context).single().folder)
+        assertEquals(File(root, "root/Games/Card/Battle.net/X"), BattleNet.hostFolder(context, "E:\\Battle.net\\X"))
+        assertNull(BattleNet.hostFolder(context, "D:\\..\\etc"))
+    }
+
+    @Test fun aDriveAtAnAliasOfTheAppDataFolderListsTheGameUnderTheRuntimePath() {
+        val root = LinuxRuntime.rootDir(context)
+        val data = context.filesDir.parentFile!!
+        val alias = File(data.parentFile, "alias-" + data.name)
+        java.nio.file.Files.createSymbolicLink(alias.toPath(), data.absoluteFile.toPath())
+        try {
+            val devices = File(BattleNet.prefix(context), "pfx/dosdevices").apply { mkdirs() }
+            java.nio.file.Files.createSymbolicLink(File(devices, "d:").toPath(), alias.absoluteFile.toPath())
+            val game = File(root, "root/Games/Stores/Battle.net/StarCraft").apply { mkdirs() }
+            val drive = "D:\\" + data.absoluteFile.toPath().relativize(game.absoluteFile.toPath()).joinToString("\\")
+            assertEquals(game.path, BattleNet.hostFolder(context, drive)?.path)
+        } finally {
+            java.nio.file.Files.delete(alias.toPath())
+        }
+    }
 
     @Test fun wowForeverIsListedBesideRetailInTheSharedWorldOfWarcraftFolder() {
         val pfx = File(BattleNet.prefix(context), "pfx").apply { mkdirs() }
@@ -256,6 +291,68 @@ class BattleNetTest {
                 .map { Triple(it.uid, it.path, it.product) })
     }
 
+    @Test fun aTitleBattleNetAlreadyInstalledIsFoundWithItsOwnUidAndFolder() {
+        val pfx = File(BattleNet.prefix(context), "pfx").apply { mkdirs() }
+        val wow = File(pfx, "drive_c/Games/World of Warcraft").apply { mkdirs() }
+        File(pfx, "drive_c/Games/StarCraft").mkdirs()
+        val db = File(pfx, "drive_c/ProgramData/Battle.net/Agent/product.db").apply { parentFile!!.mkdirs() }
+        db.writeBytes(message(
+            field(1, message(field(1, "wowf_live"), field(2, "wowf"), field(3, message(field(1, "C:/Games/World of Warcraft"))))),
+            field(1, message(field(1, "s1"), field(2, "s1"), field(3, message(field(1, "C:/Games/StarCraft"))),
+                field(4, message(field(1, message(varintField(1, 0))))))),
+        ))
+        val forever = com.droiddeck.launcher.stores.battlenet.BattleNetInstall.registered(context, "wow_forever")!!
+        assertEquals("wowf_live", forever.installUid)
+        assertEquals(wow, forever.folder)
+        assertNull(com.droiddeck.launcher.stores.battlenet.BattleNetInstall.registered(context, "s1"))
+        assertNull(com.droiddeck.launcher.stores.battlenet.BattleNetInstall.registered(context, "wow"))
+        db.delete()
+        assertNull(com.droiddeck.launcher.stores.battlenet.BattleNetInstall.registered(context, "wow_forever"))
+    }
+
+    @Test fun aTitleRegisteredUnderAnotherUidOfTheSameProductIsFoundWithThatUidAndFolder() {
+        val pfx = File(BattleNet.prefix(context), "pfx").apply { mkdirs() }
+        val diablo = File(pfx, "drive_c/Games/Diablo IV").apply { mkdirs() }
+        File(pfx, "drive_c/Games/World of Warcraft").mkdirs()
+        val db = File(pfx, "drive_c/ProgramData/Battle.net/Agent/product.db").apply { parentFile!!.mkdirs() }
+        db.writeBytes(message(
+            field(1, message(field(1, "fen"), field(2, "fenris"), field(3, message(field(1, "C:/Games/Diablo IV"))))),
+            field(1, message(field(1, "wow_classic_era"), field(2, "wow_classic_era"), field(3, message(field(1, "C:/Games/World of Warcraft"))))),
+        ))
+        val install = com.droiddeck.launcher.stores.battlenet.BattleNetInstall
+        for (id in listOf("fenris", "fen")) {
+            val found = install.registered(context, id)!!
+            assertEquals("fen", found.installUid)
+            assertEquals(diablo, found.folder)
+        }
+        assertEquals("wow_classic_era", install.registered(context, "wow_classic_era")!!.installUid)
+        assertNull(install.registered(context, "wow_classic"))
+        assertNull(install.registered(context, "wow_classic_anniversary"))
+    }
+
+    @Test fun cancellingAJobThatNeverStartedDoesNotUninstallTheGame() {
+        assertEquals(emptyList<String>(), uninstalledByCancel(asked = false))
+    }
+
+    @Test fun cancellingAnInstallTheAgentWasAskedForUninstallsIt() {
+        assertEquals(listOf("s1"), uninstalledByCancel(asked = true))
+    }
+
+    private fun uninstalledByCancel(asked: Boolean): List<String> {
+        val install = com.droiddeck.launcher.stores.battlenet.BattleNetInstall
+        install.setAgentInstalling(context, "s1", asked)
+        val folder = File(context.filesDir, "cancelled-$asked").apply { mkdirs() }
+        val calls = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val item = com.droiddeck.launcher.stores.CatalogItem(
+            com.droiddeck.launcher.stores.Store.BATTLENET, "s1", "StarCraft", null, extra = mapOf(install.INSTALL_UID to "s1"),
+        )
+        com.droiddeck.launcher.stores.battlenet.BattleNetInstaller(context, item, folder, false) { _, uid -> calls.add(uid) }.cancel(true)
+        val deadline = System.currentTimeMillis() + 5_000
+        while (folder.exists() && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        assertFalse(folder.exists())
+        return calls.toList()
+    }
+
     @Test fun aGameKeepsTheFolderItWasListedWithWhenAnotherVersionComesOrGoes() {
         val root = File(context.filesDir, "World of Warcraft").apply { mkdirs() }
         val retailDir = File(root, "_retail_").apply { mkdirs() }
@@ -272,6 +369,21 @@ class BattleNetTest {
         assertEquals(mapOf("WoW" to root, "WoWC" to root),
             BattleNet.ownFolders(linkedMapOf("WoW" to (wow to root), "WoWC" to (classic to root)), mapOf("WoW" to null, "WoWC" to null)))
         assertEquals(mapOf("WoWF" to root), BattleNet.ownFolders(mapOf("WoWF" to (forever to root)), mapOf("WoWF" to "/elsewhere")))
+    }
+
+    @Test fun aFolderSavedThroughAnAliasOfTheAppDataFolderIsKept() {
+        val data = context.filesDir.parentFile!!
+        val root = File(context.filesDir, "World of Warcraft").apply { mkdirs() }
+        val foreverDir = File(root, "_forever_").apply { mkdirs() }
+        val forever = BattleNet.title("wow_forever")!!
+        val alias = File(data.parentFile, "alias-" + data.name)
+        java.nio.file.Files.createSymbolicLink(alias.toPath(), data.absoluteFile.toPath())
+        try {
+            val saved = File(alias, data.absoluteFile.toPath().relativize(foreverDir.absoluteFile.toPath()).toString()).path
+            assertEquals(mapOf("WoWF" to foreverDir), BattleNet.ownFolders(mapOf("WoWF" to (forever to root)), mapOf("WoWF" to saved)))
+        } finally {
+            java.nio.file.Files.delete(alias.toPath())
+        }
     }
 
     @Test fun theListedFolderIsRememberedAcrossScans() {

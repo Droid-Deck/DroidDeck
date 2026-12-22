@@ -3,6 +3,7 @@ package com.droiddeck.launcher.frontend
 import com.droiddeck.launcher.assumeFilePermissionsEnforced
 import android.os.Environment
 import com.droiddeck.launcher.session.SessionPrefs
+import com.droiddeck.launcher.stores.StoreInstallRoot
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -84,6 +85,12 @@ class AddedExesTest {
             assertEquals("--custom", scanned.launchOptions)
             assertTrue(AddedGames.scan(app).none { it.folder.name == "Unselected" })
             assertTrue(AddedGames.scan(app).any { it.exe == other })
+            AddedExes.drop(app, game.folder.path)
+            val unmapped = File(tmp.root, "alias-$manifestFirst").toPath()
+            java.nio.file.Files.createSymbolicLink(unmapped, pick.parentFile!!.toPath())
+            val aliased = result(AddedGames.addExe(app, File(unmapped.toFile(), "Example.exe")))
+            assertEquals(pick.path, AddedExes.list(app).single { it.folder == aliased.folder.path }.exe)
+            assertEquals(game.appId, AddedGames.scan(app).single { it.folder == game.folder }.appId)
             AddedGames.remove(app, game.folder)
             assertTrue(AddedGames.scan(app).none { it.folder == game.folder })
             assertTrue(AddedGames.addExe(app, pick) is AddedGames.AddResult.Switched)
@@ -459,6 +466,15 @@ class AddedExesTest {
         assertEquals(3, guests.size)
         assertEquals(3, guests.toSet().size)
         assertEquals("$clash-2", guests.last())
+    }
+
+    @Test fun aFolderNamedStoresIsNotBoundOverTheInternalStoreRoot() {
+        noGamesFolders()
+        val stores = File(tmp.newFolder("card"), "Stores").apply { exe(File(this, "One/One.exe")) }
+        val result = AddedGames.addFolder(app, stores)
+        val guest = SessionPrefs.gameFolderBinds(app).single().second
+        assertTrue(guest != StoreInstallRoot.INTERNAL_GUEST && guest.startsWith("${AddedGames.GUEST_DIR}/Stores-"))
+        assertEquals("$guest/One/One.exe", result.added.single().guestExe)
     }
 
     @Test fun aRemovedSingleExeGameStaysOffUntilPickedAgain() {

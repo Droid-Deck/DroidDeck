@@ -10,12 +10,17 @@ flowchart LR
     Source[Pin source tree] --> Components[Prepare verified components]
     Source --> Xbox[Xbox ARM64 backend]
     Source --> Tests[Python and native tests]
-    Components --> APK[Compile APK and Android tests]
+    Components --> APK[Compile APK]
     Xbox --> APK
     APK --> Gate[Compile and test APK gate]
     Tests --> Gate
     Gate --> Publish[Main only: signing and publishing]
 ```
+
+Kotlin unit tests run in the separate `Unit tests` workflow (`unit-tests.yml`), so a
+PR test build is published as soon as the APK compiles. Build validation folds both
+workflows into the `Build APK` commit status, and Release APKs requires both for the
+released commit.
 
 All workers verify the same source tree. The component artifact records that tree,
 recipe identities and every output hash; the APK worker verifies the inventory
@@ -63,3 +68,16 @@ The workflow dispatch `rebuild_preloads` option forces source compilation even
 when an approved snapshot matches. Use it when refreshing a compiler or system
 header revision. Runner image updates do not silently replace an approved binary;
 the producing run remains the record of its compiler environment.
+
+## DXVK and VKD3D-Proton patch series
+
+`tools/dxvk/patches` and `tools/vkd3d-proton/patches` are the only DroidDeck patch series for
+these two components. Each holds the patches in apply order and a `release` file with the upstream
+tag they are made for. `apply-series.sh <series> <source>` applies a whole series, or only the
+patches named after the source directory. `tools/dxvk/patches/gplasync` is the gplasync series,
+applied on top of the DXVK series for the gplasync packages. The `DXVK and VKD3D-Proton patch series` workflow applies
+both at their release and runs the DXVK checks. `tools/powervr/dxvk.env` records the upstream commit
+and patches the shipped PowerVR pack DLLs were built from.
+
+The `DXVK and VKD3D-Proton releases` workflow checks both upstreams every day. When a newer release
+than `release` is out, it opens one issue for it saying whether each series still applies.

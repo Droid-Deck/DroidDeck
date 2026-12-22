@@ -35,7 +35,7 @@ object GraphicsReport {
     /** The guest keys the report repeats: everything that decides which Vulkan driver loads. */
     private val ENV_PREFIXES = listOf(
         "VK_", "DD_VK", "DD_DRM", "DD_VKBRIDGE", "VKBRIDGE", "MESA_", "GALLIUM_", "ZINK", "TU_", "PANVK",
-        "DROIDDECK_POWERVR", "DROIDDECK_HYBRIS", "DD_GAME_LOGS", "LIBGL_", "GAMESCOPE_DISABLE", "XWAYLAND",
+        "DROIDDECK_POWERVR", "DROIDDECK_HYBRIS", "DD_GAME_LOGS", "LIBGL_", "GAMESCOPE_DISABLE", "XWAYLAND", "DD_XWAYLAND_",
     )
 
     /** Per-game graphics logs and the guest's Vulkan summary: on for a non-Adreno GPU, or by Setup's switch. */
@@ -71,8 +71,12 @@ object GraphicsReport {
             else -> "user (picked on its own)"
         })
         val linux = SessionPrefs.linuxDriver(context)
-        appendLine("runtime driver: " + (com.droiddeck.launcher.gpu.DeviceInfo.hostRoute(context)
-            ?.let { "$it (picked ${linux.ifEmpty { "runtime default" }}, not used)" } ?: linux.ifEmpty { "(runtime default)" }))
+        if (SessionState.mode == SessionService.MODE_DESKTOP && "DD_VKBRIDGE=1" in guest && guest.any { it.startsWith("DD_VKBRIDGE_FALLBACK_ICD=") }) {
+            appendLine("runtime driver at session start: the Mali bridge")
+        } else {
+            appendLine("runtime driver: " + (com.droiddeck.launcher.gpu.DeviceInfo.hostRoute(context)
+                ?.let { "$it (picked ${linux.ifEmpty { "runtime default" }}, not used)" } ?: linux.ifEmpty { "(runtime default)" }))
+        }
         if (linux.isNotEmpty()) {
             val dir = com.droiddeck.launcher.gpu.LinuxVulkanDriverManager(context).getDriverDir(linux)
             appendLine("runtime driver dir: ${dir.path} (" + (dir.listFiles()?.filter { it.name.endsWith(".so") }?.joinToString { it.name } ?: "missing") + ")")
@@ -92,6 +96,7 @@ object GraphicsReport {
         }
         appendLine("frame generation: " + runCatching { com.droiddeck.launcher.gpu.FrameGen.mode(context).toString() }.getOrDefault("?") +
             " (engine=off means it is switched off in Play settings; a driver that fails LSFG's gates logs \"device gates\" below)")
+        appendLine("lsfg on the npu: " + runCatching { com.droiddeck.launcher.gpu.LsfgNpu.report(context) }.getOrDefault("?"))
         appendLine("mali bridge setting: " + SessionPrefs.vkBridge(context) + ", in use: " + DeviceSupport.vkBridge(context))
         val standIn = runCatching { com.droiddeck.launcher.runtime.LinuxRuntime.gpuStandIn(context) }.getOrNull()
         appendLine("render node for the guest: " + (standIn?.let { node ->
@@ -162,6 +167,13 @@ object GraphicsReport {
 
     private fun read(path: String): String? = FileUtils.readString(File(path))?.trim()?.takeIf { it.isNotEmpty() }
 
+    internal fun desktopDriverRoute(log: File): String? = runCatching {
+        val prefix = "== droiddeck-desktop: "
+        log.takeIf { it.isFile }?.useLines { lines ->
+            lines.firstOrNull { it.startsWith("${prefix}KWin uses MaliBridge") }?.removePrefix(prefix)
+        }
+    }.getOrNull()
+
     /** The compositor's driver lines from the app's own log. */
     internal val COMPOSITOR = Regex(
         """vk_present|waylandcomp|vk_loader|compositor|vkCreateDevice|extension|adrenotools|hook_impl|TurnipDriver|""" +
@@ -173,27 +185,47 @@ object GraphicsReport {
     /** The session script's driver lines: what it exported, the bridge's self-test, vulkaninfo, gamescope's Vulkan errors. */
     private val GUEST = Regex("""== vulkan driver|== vkbridge|== vulkaninfo|vulkan:|panvk|PanVK|radv|primary node|No compatible|DRM format|kbase|AAUDIO|client sink|Xwayland|\(EE\)|glamor|XWAYLAND_NO_GLAMOR""", RegexOption.IGNORE_CASE)
 
+    private fun bridgeFallbackLines(dir: File): List<String> =
+        File(dir, "vkbridge-fallback").takeIf { it.isFile }?.useLines { lines ->
+            lines.map { it.trim() }.filter { it.isNotEmpty() }.take(2).toList()
+        }.orEmpty()
+
+    // This is session state, not log output. Keep it current even if the user clears logs.
+    fun recordBridgeFallback(context: Context, dir: File) {
+        runCatching {
+            if (!File(dir, FILE).isFile) return
+            val lines = bridgeFallbackLines(dir)
+            SessionPrefs.setBridgeFellBack(context, lines.isNotEmpty(), lines.getOrNull(1).orEmpty())
+        }
+    }
+
     /**
      * The end of the report, from the finished folder: the compositor's driver lines out of
      * app.log, and games/ held to its size limits. Never throws.
      */
-    fun finish(dir: File) {
+    fun finish(dir: File, shouldStop: () -> Boolean = { false }) {
         runCatching {
+            if (shouldStop()) return
             val report = File(dir, FILE)
             if (!report.isFile) return
-            val lines = File(dir, "app.log").takeIf { it.isFile }?.useLines { seq -> seq.filter { COMPOSITOR.containsMatchIn(it) }.take(400).toList() }.orEmpty()
+            val lines = File(dir, "app.log").takeIf { it.isFile }?.useLines { seq ->
+                seq.takeWhile { !shouldStop() }.filter { COMPOSITOR.containsMatchIn(it) }.take(400).toList()
+            }.orEmpty()
+            if (shouldStop()) return
             val games = File(dir, GAMES_DIR).listFiles()?.filter { it.isDirectory }?.sortedBy { it.name }.orEmpty()
             val guestLines = File(dir, "session.log").takeIf { it.isFile }?.useLines { seq ->
-                seq.filter { GUEST.containsMatchIn(it) }.take(200).toList()
+                seq.takeWhile { !shouldStop() }.filter { GUEST.containsMatchIn(it) }.take(200).toList()
             }.orEmpty()
-            val fallbackLines = File(dir, "vkbridge-fallback").takeIf { it.isFile }?.readLines()?.map { it.trim() }?.filter { it.isNotEmpty() }
-            val fellBack = fallbackLines?.firstOrNull()
-            val fallbackReason = fallbackLines?.getOrNull(1).orEmpty()
-            runCatching { SessionPrefs.setBridgeFellBack(appContext ?: return@runCatching, fellBack != null, fallbackReason) }
+            if (shouldStop()) return
+            val fallbackLines = bridgeFallbackLines(dir)
+            val fellBack = fallbackLines.firstOrNull()
+            val fallbackReason = fallbackLines.getOrNull(1).orEmpty()
             val limits = File(dir, "limits.txt").takeIf { it.isFile }?.readText()?.trim()
             val audio = File(dir, "audio.log").takeIf { it.isFile }?.readText().orEmpty()
+            if (shouldStop() || !report.isFile) return
             report.appendText(buildString {
                 limits?.let { appendLine("open files limit: $it") }
+                desktopDriverRoute(File(dir, "desktop.log"))?.let { appendLine(it) }
                 fellBack?.let {
                     if (fallbackReason == "memory") appendLine("!! MALI BRIDGE FELL BACK: memory sharing = none (no method passed the server's self-test); the session ran on $it")
                     else appendLine("!! MALI BRIDGE FELL BACK: the self-test failed images or draws; the session ran on $it")

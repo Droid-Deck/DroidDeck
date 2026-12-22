@@ -1,0 +1,355 @@
+diff --git a/src/Backends/WaylandBackend.cpp b/src/Backends/WaylandBackend.cpp
+index 12f0f50..d9db2e6 100644
+--- a/src/Backends/WaylandBackend.cpp
++++ b/src/Backends/WaylandBackend.cpp
+@@ -3,24 +3,28 @@
+ #include "wlserver.hpp"
+ #include "vblankmanager.hpp"
+ #include "steamcompmgr.hpp"
+ #include "edid.h"
+ #include "Utils/Defer.h"
+ #include "Utils/Algorithm.h"
+ #include "convar.h"
+ #include "refresh_rate.h"
+ #include "waitable.h"
+ #include "Utils/TempFiles.h"
+ #include "Utils/CursorRouting.h"
+ #include "Utils/WaylandScaling.h"
++#include "output_image_pick.hpp"
++
++#include <fcntl.h>
++#include <mutex>
+ 
+ #include <cstring>
+ #include <unordered_map>
+ #include <unordered_set>
+ #include <csignal>
+ #include <sys/mman.h>
+ #include <poll.h>
+ #include <linux/input-event-codes.h>
+ #include <xkbcommon/xkbcommon.h>
+ #include <libdecor.h>
+ 
+ #include "wlr_begin.hpp"
+@@ -485,44 +489,86 @@ namespace gamescope
+ 
+         // One backing plane plus every layer steamcompmgr can hand us.
+         CWaylandPlane m_Planes[k_nMaxLayers + 1];
+         bool m_bVisible = true;
+         std::atomic<bool> m_bDesiredFullscreenState = { false };
+ 
+         bool m_bHostCompositorIsCurrentlyVRR = false;
+     };
+ 
+     class CWaylandFb final : public CBaseBackendFb
+     {
+     public:
+-        CWaylandFb( CWaylandBackend *pBackend, wl_buffer *pHostBuffer );
++        CWaylandFb( CWaylandBackend *pBackend, wl_buffer *pHostBuffer, int nDmabufFd = -1 );
+         ~CWaylandFb();
+ 
+         void OnCompositorAcquire();
+         void OnCompositorRelease();
++        void OnScanoutDone( uint64_t ulAcquireSerial );
+ 
+         wl_buffer *GetHostBuffer() const { return m_pHostBuffer; }
+         wlr_buffer *GetClientBuffer() const { return m_pClientBuffer; }
+ 
+         bool HeldByHost() const override { return m_bCompositorAcquired; }
+ 
+         void Wayland_Buffer_Release( wl_buffer *pBuffer );
+         static const wl_buffer_listener s_BufferListener;
+ 
+     private:
+         CWaylandBackend *m_pBackend = nullptr;
+         wl_buffer *m_pHostBuffer = nullptr;
+         wlr_buffer *m_pClientBuffer = nullptr;
++        int m_nDmabufFd = -1;
++        std::mutex m_AcquireMutex;
++        uint64_t m_ulAcquireSerial = 0;
+         bool m_bCompositorAcquired = false;
+     };
++
++    class CWaylandScanoutRelease final : public IWaitable
++    {
++    public:
++        CWaylandScanoutRelease( CWaylandFb *pFb, int nFd, uint64_t ulAcquireSerial )
++            : m_pFb{ pFb }
++            , m_nFd{ nFd }
++            , m_ulAcquireSerial{ ulAcquireSerial }
++        {
++            // A later acquire and release can drop the compositor's reference before this wait ends.
++            m_pFb->IncRef();
++        }
++
++        ~CWaylandScanoutRelease() { m_pFb->DecRef(); }
++
++        int GetFD() override { return m_nFd; }
++        void OnPollOut() override { Finish(); }
++        void OnPollHangUp() override { Finish(); }
++
++        static CAsyncWaiter<> &Waiter()
++        {
++            static CAsyncWaiter<> s_Waiter{ "gamescope-scanout" };
++            return s_Waiter;
++        }
++
++    private:
++        void Finish()
++        {
++            Waiter().RemoveWaitable( this );
++            m_pFb->OnScanoutDone( m_ulAcquireSerial );
++            close( m_nFd );
++            delete this;
++        }
++
++        CWaylandFb *m_pFb;
++        int m_nFd;
++        uint64_t m_ulAcquireSerial;
++    };
+     const wl_buffer_listener CWaylandFb::s_BufferListener =
+     {
+         .release = WAYLAND_USERDATA_TO_THIS( CWaylandFb, Wayland_Buffer_Release ),
+     };
+ 
+     class CWaylandInputThread
+     {
+     public:
+         CWaylandInputThread();
+         ~CWaylandInputThread();
+ 
+         bool Init( CWaylandBackend *pBackend );
+@@ -969,73 +1015,108 @@ namespace gamescope
+         .action             = WAYLAND_NULL(),
+     };
+     const zwp_primary_selection_source_v1_listener CWaylandBackend::s_PrimarySelectionSourceListener =
+     {
+         .send      = WAYLAND_USERDATA_TO_THIS( CWaylandBackend, Wayland_PrimarySelectionSource_Send ),
+         .cancelled = WAYLAND_USERDATA_TO_THIS( CWaylandBackend, Wayland_PrimarySelectionSource_Cancelled ),
+     };
+ 
+     //////////////////
+     // CWaylandFb
+     //////////////////
+ 
+-    CWaylandFb::CWaylandFb( CWaylandBackend *pBackend, wl_buffer *pHostBuffer )
++    CWaylandFb::CWaylandFb( CWaylandBackend *pBackend, wl_buffer *pHostBuffer, int nDmabufFd )
+         : CBaseBackendFb()
+         , m_pBackend     { pBackend }
+         , m_pHostBuffer  { pHostBuffer }
++        , m_nDmabufFd    { nDmabufFd }
+     {
+         wl_buffer_add_listener( pHostBuffer, &s_BufferListener, this );
+     }
+ 
+     CWaylandFb::~CWaylandFb()
+     {
+         // I own the pHostBuffer.
+         wl_buffer_destroy( m_pHostBuffer );
+         m_pHostBuffer = nullptr;
++        if ( m_nDmabufFd >= 0 )
++            close( m_nDmabufFd );
+     }
+ 
+     void CWaylandFb::OnCompositorAcquire()
+     {
+-        // If the compositor has acquired us, track that
+-        // and increment the ref count.
+-        if ( !m_bCompositorAcquired )
++        bool bTakeRef = false;
+         {
++            std::scoped_lock lock( m_AcquireMutex );
++            m_ulAcquireSerial++;
++            bTakeRef = !m_bCompositorAcquired;
+             m_bCompositorAcquired = true;
+-            IncRef();
+         }
++
++        if ( bTakeRef )
++            IncRef();
+     }
+ 
+     void CWaylandFb::OnCompositorRelease()
+     {
+-        // Compositor has released us, decrement rc.
+-        //assert( m_bCompositorAcquired );
++        uint64_t ulSerial;
++        {
++            std::scoped_lock lock( m_AcquireMutex );
++            ulSerial = m_ulAcquireSerial;
++        }
++        OnScanoutDone( ulSerial );
++    }
+ 
+-        if ( m_bCompositorAcquired )
++    void CWaylandFb::OnScanoutDone( uint64_t ulAcquireSerial )
++    {
++        bool bDropRef = false;
+         {
++            std::scoped_lock lock( m_AcquireMutex );
++            if ( ulAcquireSerial != m_ulAcquireSerial )
++                return;
++            bDropRef = m_bCompositorAcquired;
+             m_bCompositorAcquired = false;
+-            DecRef();
+         }
++
++        if ( bDropRef )
++            DecRef();
+         else
+-        {
+             xdg_log.errorf( "Compositor released us but we were not acquired. Oh no." );
+-        }
+     }
+ 
+     void CWaylandFb::Wayland_Buffer_Release( wl_buffer *pBuffer )
+     {
+         assert( m_pHostBuffer );
+         assert( m_pHostBuffer == pBuffer );
+ 
+         xdg_log.debugf( "buffer_release: %p", pBuffer );
+ 
++        if ( ShowsClientBuffer() && gamescope::DmabufScanoutPending( m_nDmabufFd ) )
++        {
++            int nFd = fcntl( m_nDmabufFd, F_DUPFD_CLOEXEC, 0 );
++            if ( nFd >= 0 )
++            {
++                uint64_t ulSerial;
++                {
++                    std::scoped_lock lock( m_AcquireMutex );
++                    ulSerial = m_ulAcquireSerial;
++                }
++                auto *pWait = new CWaylandScanoutRelease( this, nFd, ulSerial );
++                if ( CWaylandScanoutRelease::Waiter().AddWaitable( pWait, EPOLLOUT | EPOLLHUP | EPOLLONESHOT ) )
++                    return;
++                delete pWait;
++                close( nFd );
++            }
++        }
++
+         OnCompositorRelease();
+     }
+ 
+     //////////////////
+     // CWaylandConnector
+     //////////////////
+ 
+     CWaylandConnector::CWaylandConnector( CWaylandBackend *pBackend, uint64_t ulVirtualConnectorKey )
+         : CBaseBackendConnector{ ulVirtualConnectorKey }
+         , m_pBackend( pBackend )
+         , m_Planes{ this, this, this, this, this, this, this, this, this }
+     {
+@@ -2349,25 +2430,26 @@ namespace gamescope
+             pDmaBuf->format,
+             0u );
+ 
+         if ( !pImportedBuffer )
+         {
+             xdg_log.errorf( "Failed to import dmabuf" );
+             zwp_linux_buffer_params_v1_destroy( pBufferParams );
+             return nullptr;
+         }
+ 
+         zwp_linux_buffer_params_v1_destroy( pBufferParams );
+ 
+-        return new CWaylandFb{ this, pImportedBuffer };
++        int nDmabufFd = pDmaBuf->n_planes > 0 ? fcntl( pDmaBuf->fd[0], F_DUPFD_CLOEXEC, 0 ) : -1;
++        return new CWaylandFb{ this, pImportedBuffer, nDmabufFd };
+     }
+ 
+     bool CWaylandBackend::UsesModifiers() const
+     {
+         if ( !cv_wayland_use_modifiers )
+             return false;
+ 
+         return m_bCanUseModifiers;
+     }
+     std::span<const uint64_t> CWaylandBackend::GetSupportedModifiers( uint32_t uDrmFormat ) const
+     {
+         auto iter = m_FormatModifiers.find( uDrmFormat );
+diff --git a/src/backend.cpp b/src/backend.cpp
+index cc91853..ec59c8b 100644
+--- a/src/backend.cpp
++++ b/src/backend.cpp
+@@ -109,41 +109,47 @@ namespace gamescope
+                 wlserver_unlock();
+             }
+ 
+             // Potentially release now!
+             DecRefPrivate();
+         }
+ 
+         return uRefCount;
+     }
+ 
+     void CBaseBackendFb::SetBuffer( wlr_buffer *pClientBuffer )
+     {
++        if ( pClientBuffer )
++            m_bShowsClientBuffer = true;
++
+         if ( m_pClientBuffer == pClientBuffer )
+             return;
+             
+         assert( m_pClientBuffer == nullptr );
+         m_pClientBuffer = pClientBuffer;
+         if ( GetRefCount() )
+         {
+             wlserver_lock();
+             wlr_buffer_lock( m_pClientBuffer );
+             wlserver_unlock( false );
+         }
+ 
+         m_pReleasePoint = nullptr;
+     }
+ 
+     void CBaseBackendFb::SetReleasePoint( std::shared_ptr<CReleaseTimelinePoint> pReleasePoint )
+     {
++        if ( pReleasePoint )
++            m_bShowsClientBuffer = true;
++
+         if ( m_pReleasePoint == pReleasePoint )
+             return;
+ 
+         m_pReleasePoint = pReleasePoint;
+ 
+         if ( m_pClientBuffer && GetRefCount() )
+         {
+             wlserver_lock();
+             wlr_buffer_unlock( m_pClientBuffer );
+             wlserver_unlock();
+             m_pClientBuffer = nullptr;
+         }
+diff --git a/src/backend.h b/src/backend.h
+index 30b42ca..9a27711 100644
+--- a/src/backend.h
++++ b/src/backend.h
+@@ -303,26 +303,29 @@ namespace gamescope
+     public:
+         CBaseBackendFb();
+         virtual ~CBaseBackendFb();
+ 
+         uint32_t IncRef() override;
+         uint32_t DecRef() override;
+ 
+         void SetBuffer( wlr_buffer *pClientBuffer ) override;
+         void SetReleasePoint( std::shared_ptr<CReleaseTimelinePoint> pReleasePoint ) override;
+ 
+         virtual IBackendFb *EnsureImported() override { return this; };
+ 
++        bool ShowsClientBuffer() const { return m_bShowsClientBuffer; }
++
+     private:
+         wlr_buffer *m_pClientBuffer = nullptr;
++        std::atomic<bool> m_bShowsClientBuffer = { false };
+         std::shared_ptr<CReleaseTimelinePoint> m_pReleasePoint;
+     };
+ 
+     class IBackend
+     {
+     public:
+         virtual ~IBackend() {}
+ 
+         virtual bool Init() = 0;
+         virtual bool PostInit() = 0;
+         virtual std::span<const char *const> GetInstanceExtensions() const = 0;
+         virtual std::span<const char *const> GetDeviceExtensions( VkPhysicalDevice pVkPhysicalDevice ) const = 0;
