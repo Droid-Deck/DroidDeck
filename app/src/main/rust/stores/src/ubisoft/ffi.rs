@@ -51,7 +51,7 @@ fn launch(ticket: &str, session: &str, product: u32) -> Result<serde_json::Value
         }
         let pc_ticket = ownership.pc_ticket(&mut d, product, ticket, session).await?;
         let owned: Vec<u32> = games.iter().filter(|g| g.in_session()).map(|g| g.product_id).collect();
-        let products: Vec<_> = games.iter().filter(|g| g.in_session()).map(|g| json!({ "id": g.product_id, "type": g.product_type })).collect();
+        let products: Vec<_> = games.iter().filter(|g| g.in_session()).map(|g| g.session_json()).collect();
         Ok(json!({ "ticket": pc_ticket, "owned": owned, "products": products }))
     })
 }

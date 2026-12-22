@@ -55,6 +55,32 @@ class OfflineModeTest {
         shadowOf(cm).setNetworkCapabilities(cm.activeNetwork, caps)
     }
 
+    private fun clientCache(appId: Int) =
+        com.droiddeck.launcher.frontend.WinCompSourcesTest.writeAppinfo(com.droiddeck.launcher.frontend.SteamAppInfo.appinfoFile(context), appId)
+
+    @Test
+    fun offlineSteamReportsAGameMissingFromItsCache() {
+        writeSteam("1")
+        clientCache(220)
+        assertTrue(OfflineMode.active(context))
+        assertTrue(OfflineMode.lacksAppInfo(context, 17470))
+        assertFalse(OfflineMode.lacksAppInfo(context, 220))
+    }
+
+    @Test
+    fun onlineSteamNeverReportsAMissingGame() {
+        clientCache(220)
+        assertFalse(OfflineMode.active(context))
+        assertFalse(OfflineMode.lacksAppInfo(context, 17470))
+    }
+
+    @Test
+    fun offlineSteamWithoutAReadableCacheReportsNothing() {
+        writeSteam("1")
+        com.droiddeck.launcher.frontend.SteamAppInfo.appinfoFile(context).delete()
+        assertFalse(OfflineMode.lacksAppInfo(context, 17470))
+    }
+
     @Test
     fun offlineWhenChosenOrWithoutInternet() {
         assertFalse(OfflineMode.offline(manual = false, online = true))
