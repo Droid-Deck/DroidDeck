@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drivers_mali_venus_auto">A Mali-híd nem jelenített meg képet ezen a telefonon: helyette a Mali (Venus) van használatban.</string>
+</resources>

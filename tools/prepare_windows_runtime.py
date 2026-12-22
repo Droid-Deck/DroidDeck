@@ -37,8 +37,13 @@ DONOR_REVISION = 'cf24c5f2c771633ea426046006c2b977c7bd7d32'
 DONOR_CERT_SHA256 = 'b241ea7d77822d39b89d3227e06f3ecf62adec6cbfd38ad06196787991b5d3f0'
 DONOR_URL = 'https://github.com/Droid-Deck/DroidDeck-CI/releases/download/pr-732/DroidDeck-PR.732-bdf876d.apk'
 AUDITED_SOURCE = '1dc66bf9be64a404c80400049c0803614814461b'
-LOCAL_BUILD_PLUMBING = {'app/build.gradle', 'tools/release/runtime_inputs.py'}
+LOCAL_BUILD_PLUMBING = {'app/build.gradle', 'tools/release/runtime_inputs.py',
+                        'tools/build_local.sh'}
+# These Android-only inputs are compiled by Gradle, never taken from the donor.
+# Keep this list explicit so unrelated native or Linux runtime edits still fail.
 LOCAL_ANDROID_SOURCES = {'app/src/main/cpp/CMakeLists.txt',
+                         'app/src/main/cpp/androidxr/CMakeLists.txt',
+                         'app/src/main/cpp/androidxr/android_xr.cpp',
                          'app/src/main/cpp/viture/sdk_bridge.cpp',
                          'app/src/main/cpp/viture/display_modes.h',
                          'app/src/main/cpp/viture/stereo_frame_gate.h',
@@ -309,8 +314,8 @@ def prepare(apk, rebuilt_dir, gamescope, llvm_strip=None, rebuilt_vr=None, vk_in
     else:
         vr_files, vr_manifest = vr_build.validate(rebuilt_vr, vk_include, root=ROOT)
     ime_files, ime_manifest = prepare_ime(vr_image)
-    helpers = source_assets()
-    helper_assets = set(helpers.values())
+    inventory = source_assets()
+    helpers = {source: asset for source, asset in inventory.items() if source.is_relative_to(ROOT / 'tools')}
     plan = {}
     origins = {}
     with ZipFile(apk) as package:
@@ -320,7 +325,7 @@ def prepare(apk, rebuilt_dir, gamescope, llvm_strip=None, rebuilt_vr=None, vk_in
         tracked = validate_tracked_assets(package, llvm_strip)
         excluded = {'assets/linuxfs/' + name for name in REBUILT}
         excluded.update('assets/linuxfs/' + name for name in gamescope_files)
-        excluded.update(helper_assets)
+        excluded.update(inventory.values())
         for name in names:
             if name.endswith('/') or name in excluded or name.startswith(VR_PREFIX):
                 continue
@@ -359,7 +364,9 @@ def prepare(apk, rebuilt_dir, gamescope, llvm_strip=None, rebuilt_vr=None, vk_in
         checked_output(target)
         plan[target] = data
         origins[target] = 'regenerated from checksum-pinned RPMs; never reused from donor'
-    expected = set(plan) | {'app/src/main/' + name for name in helper_assets}
+    # Leave legacy copies at exact component paths for APK staging to verify and migrate.
+    # They are excluded from the donor plan and never counted as prepared outputs.
+    expected = set(plan) | {'app/src/main/' + name for name in inventory.values()}
     for tree in ('linuxfs', 'directaudio', 'droiddeck-esync'):
         base = ROOT / 'app/src/main/assets' / tree
         for path in base.rglob('*'):
@@ -368,6 +375,8 @@ def prepare(apk, rebuilt_dir, gamescope, llvm_strip=None, rebuilt_vr=None, vk_in
                     raise ValueError('Unexpected existing generated asset: ' + str(path))
     for source in helpers:
         data = source.read_bytes()
+        if b'\0' in data:
+            continue
         normalized = data.replace(b'\r\n', b'\n')
         if data != normalized:
             source.write_bytes(normalized)

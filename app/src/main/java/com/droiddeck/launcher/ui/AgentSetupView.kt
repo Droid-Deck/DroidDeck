@@ -53,6 +53,7 @@ internal fun AgentSetupView(modifier: Modifier, firstControl: Modifier = Modifie
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
+    var signOutTarget by remember { mutableStateOf<AgentHarness?>(null) }
     LaunchedEffect(AgentHost.harness) {
         AgentSetup.check(context)
         AgentStorage.measure(context)
@@ -133,7 +134,18 @@ internal fun AgentSetupView(modifier: Modifier, firstControl: Modifier = Modifie
                         (step == Step.PREPARE && AgentSetup.status[Step.BUILD_TOOLS] != Status.DONE)
                     if (keyed) {
                         if (pending && harness.free) SecondaryButton(stringResource(R.string.agent_action_free), compact = true) { AgentSetup.useFree(context) }
-                        else if (status == Status.DONE) SecondaryButton(stringResource(if (keyOpen) R.string.common_hide else R.string.agent_action_add_key), compact = true) { keyOpen = !keyOpen }
+                        else if (status == Status.DONE) {
+                            val keyAction = when {
+                                keyOpen -> R.string.common_hide
+                                AgentSetup.keys.isNotEmpty() -> R.string.agent_action_manage_keys
+                                else -> R.string.agent_action_add_key
+                            }
+                            SecondaryButton(stringResource(keyAction), compact = true) { keyOpen = !keyOpen }
+                        }
+                    } else if (step == Step.SIGN_IN && status == Status.DONE && harness.signOut != null) {
+                        SecondaryButton(stringResource(R.string.agent_action_sign_out), enabled = AgentSetup.canSignOut(harness), compact = true) {
+                            signOutTarget = harness
+                        }
                     } else if ((status == Status.TODO || status == Status.FAILED) && !blocked) {
                         val label = stringResource(if (status == Status.FAILED) R.string.agent_setup_retry else action(step))
                         val run = { if (step == Step.CONNECTION) pair(context) else AgentSetup.run(context, step) }
@@ -157,6 +169,18 @@ internal fun AgentSetupView(modifier: Modifier, firstControl: Modifier = Modifie
         }
         if (AgentSetup.ready || AgentSetup.completed(context)) PrimaryButton(stringResource(R.string.agent_setup_done), main = true, onClick = onDone)
         StorageCard()
+    }
+    signOutTarget?.let { harness ->
+        ConfirmDialog(
+            title = stringResource(R.string.agent_sign_out_title, harness.name),
+            text = stringResource(R.string.agent_sign_out_message),
+            confirm = stringResource(R.string.agent_action_sign_out),
+            onConfirm = {
+                signOutTarget = null
+                AgentSetup.signOut(context, harness)
+            },
+            onDismiss = { signOutTarget = null },
+        )
     }
 }
 

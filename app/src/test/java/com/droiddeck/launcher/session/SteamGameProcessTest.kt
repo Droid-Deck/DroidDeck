@@ -117,4 +117,12 @@ class SteamGameProcessTest {
         assertTrue(SteamGameProcess.alreadyRunning(shortcutId, "584400", proc))
         assertTrue(SteamGameProcess.alreadyRunning("584400", shortcutId, proc))
     }
+
+    @Test fun aGameIsPlayingButItsInstallScriptsAreNot() {
+        val reaper = "/root/.local/share/Steam/steamrtarm64/reaper"
+        assertTrue(SteamGameProcess.playing(cmdline(reaper, "SteamLaunch", "AppId=424840", "--", "proton", "waitforexitandrun", "game.exe")))
+        assertFalse(SteamGameProcess.playing(cmdline(reaper, "SteamLaunch", "AppId=424840", "Install=1", "--", "proton", "run", "setup.exe")))
+        assertFalse(SteamGameProcess.playing(cmdline("proton", "waitforexitandrun", "setup.exe")))
+        assertFalse(SteamGameProcess.playing(cmdline("pgrep", "-f", "SteamLaunch AppId=[0-9]")))
+    }
 }

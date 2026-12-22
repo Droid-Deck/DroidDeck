@@ -307,6 +307,52 @@ int main(int argc, char **argv)
     return ioctl(fd, HIDIOCSFEATURE(sizeof(report)), report) < 0;
 }
 """
+TRITON_DISCONNECT_PROBE = r"""
+#include <fcntl.h>
+#include <linux/hidraw.h>
+#include <poll.h>
+#include <stdio.h>
+#include <sys/ioctl.h>
+#include <sys/uio.h>
+#include <unistd.h>
+
+int main(void)
+{
+    int fd = open("/dev/hidraw18", O_RDWR | O_NONBLOCK);
+    if (fd < 0)
+        return 1;
+    puts("opened");
+    fflush(stdout);
+    struct pollfd p = {fd, POLLIN, 0};
+    unsigned char buf[64];
+    for (int i = 0; i < 100; i++) {
+        if (poll(&p, 1, 50) > 0) {
+            if (p.revents & POLLHUP)
+                break;
+            if (p.revents & POLLIN)
+                (void)read(fd, buf, sizeof(buf));
+        }
+    }
+    if (!(p.revents & POLLHUP))
+        return 2;
+    usleep(30000);
+    unsigned char out[8] = {0x80, 1, 2, 3, 4, 5, 6, 7};
+    if (write(fd, out, sizeof(out)) != (ssize_t)sizeof(out))
+        return 3;
+    struct iovec vec = {out, sizeof(out)};
+    if (writev(fd, &vec, 1) != (ssize_t)sizeof(out))
+        return 4;
+    unsigned char feat[8] = {0x01, 0x87, 1, 2, 3, 4, 5, 6};
+    if (ioctl(fd, HIDIOCSFEATURE(sizeof(feat)), feat) < 0)
+        return 5;
+    unsigned char get_feat[8] = {0x11};
+    if (ioctl(fd, HIDIOCGFEATURE(sizeof(get_feat)), get_feat) < 0 || get_feat[0] != 0x11 || get_feat[1] != 0x11)
+        return 6;
+    close(fd);
+    puts("ok");
+    return 0;
+}
+"""
 OVERLAY_READ = r"""
 #include <sys/uio.h>
 #include <unistd.h>
@@ -469,6 +515,411 @@ class FakeinputRingTest(unittest.TestCase):
                 self.assertEqual(run.returncode, 0, run.stderr)
                 self.assertEqual(run.stdout, want)
 
+    def test_watched_socket_poll_only_allocates_for_a_mixed_ring_set(self):
+        probe = self.tmp / "socket_poll.cpp"
+        probe.write_text(r"""
+#include <cassert>
+static int allocations;
+void *operator new(size_t n) {
+    ++allocations;
+    if (void *p = malloc(n)) return p;
+    throw std::bad_alloc();
+}
+void operator delete(void *p) noexcept { free(p); }
+void operator delete(void *p, size_t) noexcept { free(p); }
+
+int main() {
+    int pair[2];
+    assert(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) == 0);
+    watch_fd(pair[0]);
+    pollfd fds[] = {{pair[0], POLLIN, 0}, {pair[1], POLLIN, 0}, {pair[0], POLLIN, 0}};
+    assert(poll(fds, 1, 0) == 0);
+    allocations = 0;
+    assert(poll(fds, 1, 0) == 0);
+    assert(allocations == 0);
+    assert(send(pair[1], "x", 1, 0) == 1);
+    assert(poll(fds, 1, 0) == 1 && fds[0].revents == POLLIN);
+
+    auto fake = std::make_shared<FakeController>();
+    fake->closed = true;
+    controller_map()[pair[1]] = fake;
+    watch_fd(pair[1]);
+    assert(poll(fds, 3, 0) == 3);
+    assert(fds[0].revents == POLLIN && fds[1].revents == POLLNVAL && fds[2].revents == POLLIN);
+    controller_map().erase(pair[1]);
+    unwatch_fd(pair[1]);
+    unwatch_fd(pair[0]);
+    close(pair[0]);
+    close(pair[1]);
+}
+""")
+        binary = self.tmp / "socket_poll"
+        subprocess.run(["g++", "-std=c++17", "-O2", "-Wno-attributes", "-pthread", "-include",
+                        str(SOURCE), str(probe), "-ldl", "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True, timeout=5)
+
+    def test_stalled_pad_resumes_after_one_raw_read_without_growing_the_queue(self):
+        probe = self.tmp / "stalled.cpp"
+        probe.write_text(r"""
+#include <cassert>
+int main() {
+    int pair[2];
+    assert(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair) == 0);
+    DeckHidraw pad;
+    pad.peer = pair[1];
+    int requested = DECK_REPORT_BYTES * 4;
+    assert(setsockopt(pad.peer, SOL_SOCKET, SO_SNDBUF, &requested, sizeof(requested)) == 0);
+    auto limit = [&] {
+        int size;
+        socklen_t len = sizeof(size);
+        assert(getsockopt(pad.peer, SOL_SOCKET, SO_SNDBUF, &size, &len) == 0);
+        return size;
+    };
+    int original = limit();
+    uint8_t packet[DECK_REPORT_BYTES] = {};
+    int queued = 0;
+    while (send(pad.peer, packet, sizeof(packet), MSG_DONTWAIT) >= 0) ++queued;
+    assert(errno == EAGAIN && queued > 1);
+    assert(wait_for_report_space(pad.peer) == ReportWait::Timeout);
+    assert(limit() == original);
+
+    int reader = dup(pair[0]);
+    assert(reader >= 0);
+    close(pair[0]);
+    assert(syscall(SYS_read, reader, packet, sizeof(packet)) == sizeof(packet));
+    assert(wait_for_report_space(pad.peer) == ReportWait::Ready);
+    assert(limit() == original);
+    packet[0] = 42;
+    assert(send_pad_report(pad, packet, sizeof(packet), false, 0, 1));
+    assert(send(pad.peer, packet, sizeof(packet), MSG_DONTWAIT) == -1 && errno == EAGAIN);
+    for (int i = 1; i <= queued; ++i) {
+        assert(recv(reader, packet, sizeof(packet), MSG_DONTWAIT) == sizeof(packet));
+        assert(packet[0] == (i == queued ? 42 : 0));
+    }
+    close(reader);
+    assert(wait_for_report_space(pad.peer) == ReportWait::Closed);
+}
+""")
+        binary = self.tmp / "stalled"
+        subprocess.run(["g++", "-std=c++17", "-O2", "-Wno-attributes", "-pthread", "-include",
+                        str(SOURCE), str(probe), "-ldl", "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True, timeout=5)
+
+    def test_quiet_wait_detects_publication_before_sleep_and_wakes_all_readers(self):
+        probe = self.tmp / "wait.cpp"
+        probe.write_text(r"""
+#include <cassert>
+#include <thread>
+int main() {
+    DeckHidraw pad;
+    QuietReports quiet(8, 24, 30, 44, 16);
+    quiet.sent_us = monotonic_us();
+    assert(!deck_imu(pad));
+    assert(!wait_quiet_report(nullptr, 0, quiet));
+    DeckImu imu{};
+    assert(!wait_quiet_report(&imu, -1, quiet));
+    imu.report_signal = 2;
+    assert(wait_quiet_report(&imu, 1, quiet) && errno == EAGAIN);
+    std::atomic<int> parked{0};
+    auto reader = [&] {
+        for (;;) {
+            QuietReports cycle = quiet;
+            cycle.sent_us = monotonic_us();
+            int signal = __atomic_load_n(&imu.report_signal, __ATOMIC_ACQUIRE);
+            if (signal < 0) break;
+            ++parked;
+            assert(wait_quiet_report(&imu, signal, cycle));
+        }
+    };
+    std::thread first(reader), second(reader);
+    while (parked < 2) std::this_thread::yield();
+    int woken = 0;
+    for (int i = 0; i < 2000 && woken != 2; ++i) {
+        usleep(1000);
+        woken = syscall(SYS_futex, &imu.report_signal, FUTEX_WAKE, INT_MAX, nullptr, nullptr, 0);
+    }
+    assert(woken == 2);
+    __atomic_store_n(&imu.report_signal, -2, __ATOMIC_RELEASE);
+    syscall(SYS_futex, &imu.report_signal, FUTEX_WAKE, INT_MAX, nullptr, nullptr, 0);
+    first.join();
+    second.join();
+    quiet.sent_us = monotonic_us() - QuietReports::KEEPALIVE_US;
+    assert(wait_quiet_report(&imu, 2, quiet));
+}
+""")
+        binary = self.tmp / "wait"
+        subprocess.run(["g++", "-std=c++17", "-O2", "-Wno-attributes", "-pthread", "-include",
+                        str(SOURCE), str(probe), "-ldl", "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True, timeout=5)
+
+    def test_the_steam_pad_loop_waits_for_a_report_only_while_every_pad_rests(self):
+        probe = self.tmp / "steam_loop.cpp"
+        probe.write_text(r"""
+#include <cassert>
+#include <thread>
+static int pads[2], peers[2], plain;
+static void check(int fd) {
+    struct pollfd p = {fd, POLLIN, 0};
+    char byte;
+    if (poll(&p, 1, 0) > 0) assert(recv(fd, &byte, 1, 0) >= 0);
+}
+enum Turn { Plain, Scans, SkipsPad, PollsBoth, UsesPpoll };
+static int turns(int ms, Turn turn = Plain, int sleep_us = 2000) {
+    int n = 0;
+    uint64_t scan = 0;
+    for (uint64_t end = monotonic_us() + ms * 1000ull; monotonic_us() < end; n++) {
+        check(pads[0]);
+        if (turn != SkipsPad || n % 2) check(pads[1]);
+        if (turn == Scans && monotonic_us() - scan > 100000) {
+            check(plain);
+            scan = monotonic_us();
+        }
+        if (turn == PollsBoth) {
+            struct pollfd both[2] = {{pads[0], POLLIN, 0}, {pads[1], POLLIN, 0}};
+            poll(both, 2, 0);
+        }
+        if (turn == UsesPpoll) {
+            struct pollfd p = {plain, POLLIN, 0};
+            struct timespec none = {};
+            ppoll(&p, 1, &none, nullptr);
+        }
+        struct timespec wait = {0, sleep_us * 1000L};
+        if (n / 8 % 2) usleep(sleep_us);
+        else nanosleep(&wait, nullptr);
+    }
+    return n;
+}
+int main() {
+    for (int i = 0; i < 2; i++) {
+        int pair[2];
+        assert(!socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair));
+        pads[i] = pair[0];
+        peers[i] = pair[1];
+        deck_map()[pair[0]] = std::make_shared<DeckHidraw>();
+        watch_fd(pair[0]);
+    }
+    int pair[2];
+    assert(!socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair));
+    plain = pair[0];
+
+    assert(turns(500) > 100);
+    turns(1700);
+    int rest = turns(1000);
+    assert(rest > 30 && rest < 90);
+
+    std::thread keepalive([] {
+        for (int i = 0; i < 20; i++) { sleep_us(100000); assert(send(peers[0], "k", 1, 0) == 1); }
+    });
+    int kept = turns(1900);
+    keepalive.join();
+    assert(kept < 220);
+    turns(2300);
+
+    uint64_t fastest = UINT64_MAX;
+    for (int attempt = 0; attempt < 10 && fastest >= 12000; attempt++) {
+        std::thread press([] { sleep_us(5000); assert(send(peers[1], "p", 1, 0) == 1); });
+        check(pads[0]);
+        check(pads[1]);
+        uint64_t began = monotonic_us();
+        usleep(2000);
+        struct pollfd p = {pads[1], POLLIN, 0};
+        bool ready = poll(&p, 1, 0) == 1;
+        uint64_t woke = monotonic_us();
+        press.join();
+        if (ready) fastest = std::min(fastest, woke - began);
+        // Polling this report a second time would count as pad activity and end the rest.
+        char byte;
+        (void)recv(pads[1], &byte, 1, MSG_DONTWAIT);
+        turns(200);
+    }
+    assert(fastest < 12000);
+
+    std::atomic<bool> stop{false};
+    std::thread used([&] { while (!stop) { send(peers[0], "r", 1, MSG_DONTWAIT); sleep_us(4000); } });
+    turns(100);
+    assert(turns(500) > 100);
+    stop = true;
+    used.join();
+    assert(turns(1000) > 200);
+    turns(1200);
+    assert(turns(500) < 50);
+
+    int scans = turns(1000, Scans);
+    assert(scans > 30 && scans < 110);
+    assert(turns(500, PollsBoth) > 100);
+    assert(turns(500, UsesPpoll) > 100);
+    assert(turns(200) < 30);
+
+    signal(SIGUSR1, [](int) {});
+    pthread_t self = pthread_self();
+    for (int call = 0; call < 2; call++) {
+        int result = 0, error = 0;
+        struct timespec left = {9, 9};
+        for (int attempt = 0; attempt < 10 && result == 0; attempt++) {
+            std::atomic<bool> returned{false};
+            std::thread interrupt([&] {
+                for (int i = 0; i < 1000 && !returned; i++) { sleep_us(1000); pthread_kill(self, SIGUSR1); }
+            });
+            check(pads[0]);
+            check(pads[1]);
+            struct timespec wait = {0, 4000000};
+            result = call ? usleep(4000) : nanosleep(&wait, &left);
+            error = errno;
+            returned = true;
+            interrupt.join();
+            turns(50);
+        }
+        assert(result == -1 && error == EINTR);
+        assert(call || (left.tv_sec == 0 && left.tv_nsec <= 4000000));
+    }
+
+    uint64_t shortest = UINT64_MAX;
+    for (int attempt = 0; attempt < 5 && shortest >= 12000; attempt++) {
+        check(pads[0]);
+        check(pads[1]);
+        struct timespec whole = {1, 0}, brief = {0, 2000000};
+        nanosleep(&whole, nullptr);
+        uint64_t alone = monotonic_us();
+        nanosleep(&brief, nullptr);
+        shortest = std::min(shortest, monotonic_us() - alone);
+        turns(2200);
+    }
+    assert(shortest < 12000);
+
+    send_vibration(1, 1, 1, 0);
+    assert(turns(500) > 100);
+    turns(1600);
+    turns(50);
+    uint64_t began = monotonic_us();
+    turns(1, Plain, 30000);
+    assert(monotonic_us() - began >= 30000);
+
+    assert(turns(500, SkipsPad) > 40);
+    turns(2200);
+    close(peers[0]);
+    int closed = turns(500);
+    assert(closed > 50 && closed < 400);
+}
+""")
+        binary = self.tmp / "steam"
+        subprocess.run(["g++", "-std=c++17", "-O2", "-Wno-attributes", "-pthread", "-include",
+                        str(SOURCE), str(probe), "-ldl", "-o", str(binary)], check=True)
+        env = dict(os.environ, FAKE_EVDEV_DECK="1", FAKE_EVDEV_DIR=str(self.tmp), FAKE_EVDEV_IDLE_POLL_MS="16")
+        subprocess.run([str(binary)], check=True, timeout=60, env=env)
+
+    def test_a_pad_at_rest_sends_only_keepalives_and_anything_held_keeps_the_full_rate(self):
+        probe = self.tmp / "quiet.cpp"
+        probe.write_text(r"""
+#include <cassert>
+static QuietReports deck_quiet() { return QuietReports(8, 24, 30, 44, 16); }
+static QuietReports touch_quiet() { return QuietReports(0, 28, 34, 40, 33); }
+
+static int sends(QuietReports &quiet, const uint8_t *report, size_t size, bool rest, uint64_t &now, uint64_t until,
+                 uint32_t *packet = nullptr, size_t noise_at = 0, int noise = 0) {
+    int sent = 0, tick = 0;
+    uint8_t copy[64];
+    memcpy(copy, report, size);
+    for (; now < until; now += 4000, tick++) {
+        if (packet) put32(copy + 4, ++*packet);
+        if (noise)
+            for (int i = 0; i < 3; i++)
+                put16(copy + noise_at + i * 2, static_cast<int16_t>(QuietReports::axis(report + noise_at + i * 2) +
+                                                                    ((tick + i) % 3 - 1) * noise));
+        if (!quiet.skip(copy, size, rest, now)) sent++;
+    }
+    return sent;
+}
+
+int main() {
+    int32_t axes[8] = {};
+    DeckExtras extras;
+    uint8_t rest[DECK_REPORT_BYTES];
+    build_deck_report(rest, 1, 0, axes, extras);
+    assert(deck_report_at_rest(rest));
+
+    QuietReports quiet = deck_quiet();
+    uint64_t now = 10000000;
+    uint32_t packet = 0;
+    assert(sends(quiet, rest, sizeof(rest), true, now, now + 1000000, &packet) == 250);
+    int idle = sends(quiet, rest, sizeof(rest), true, now, now + 1000000, &packet);
+    assert(idle >= 9 && idle <= 11);
+
+    uint8_t pressed[DECK_REPORT_BYTES];
+    build_deck_report(pressed, 1, 1, axes, extras);
+    assert(!deck_report_at_rest(pressed));
+    assert(!quiet.skip(pressed, sizeof(pressed), false, now + 4000));
+    now += 4000;
+    assert(sends(quiet, pressed, sizeof(pressed), false, now, now + 3000000) == 750);
+
+    // A still device on a desk: gyro jittering 5 counts around zero, accelerometer 16 counts around gravity.
+    extras.accel[1] = 16384;
+    uint8_t desk[DECK_REPORT_BYTES];
+    build_deck_report(desk, 1, 0, axes, extras);
+    QuietReports noisy = deck_quiet();
+    now = 10000000;
+    assert(sends(noisy, desk, sizeof(desk), true, now, now + 1000000, nullptr, 30, 5) == 250);
+    idle = sends(noisy, desk, sizeof(desk), true, now, now + 1000000, nullptr, 30, 5);
+    assert(idle >= 9 && idle <= 11);
+    idle = sends(noisy, desk, sizeof(desk), true, now, now + 1000000, nullptr, 24, 16);
+    assert(idle >= 9 && idle <= 11);
+
+    uint8_t turning[DECK_REPORT_BYTES];
+    extras.gyro[2] = 20;
+    build_deck_report(turning, 1, 0, axes, extras);
+    assert(deck_report_at_rest(turning));
+    noisy.skip(turning, sizeof(turning), true, now += 4000);
+    idle = sends(noisy, desk, sizeof(desk), true, now, now + 1000000);
+    assert(idle >= 9 && idle <= 11);
+
+    // Half a degree a second stays under the per-sample limit but adds up to a quarter degree within half a second.
+    extras.gyro[2] = 9;
+    build_deck_report(turning, 1, 0, axes, extras);
+    assert(sends(noisy, turning, sizeof(turning), true, now, now + 500000) > 5);
+    assert(sends(noisy, turning, sizeof(turning), true, now, now + 1000000) == 250);
+    extras.gyro[2] = 0;
+    sends(noisy, desk, sizeof(desk), true, now, now + 2000000);
+    extras.gyro[2] = 40;
+    build_deck_report(turning, 1, 0, axes, extras);
+    assert(!noisy.skip(turning, sizeof(turning), true, now += 4000));
+    extras.gyro[2] = 0;
+    sends(noisy, desk, sizeof(desk), true, now, now + 2000000);
+    extras.accel[0] = 400;
+    uint8_t tilted[DECK_REPORT_BYTES];
+    build_deck_report(tilted, 1, 0, axes, extras);
+    assert(!noisy.skip(tilted, sizeof(tilted), true, now += 4000));
+    extras.accel[0] = 0;
+    extras.accel[1] = 0;
+
+    axes[2] = 1;
+    uint8_t stick[DECK_REPORT_BYTES];
+    build_deck_report(stick, 1, 0, axes, extras);
+    assert(!deck_report_at_rest(stick));
+    axes[2] = 0;
+    axes[4] = 255;
+    build_deck_report(stick, 1, 0, axes, extras);
+    assert(!deck_report_at_rest(stick));
+    axes[4] = 0;
+    extras.pads[1] = 7;
+    build_deck_report(stick, 1, 0, axes, extras);
+    assert(!deck_report_at_rest(stick));
+    extras.pads[1] = 0;
+
+    uint8_t touch[TOUCH_REPORT_BYTES] = {};
+    QuietReports fingers = touch_quiet();
+    now = 10000000;
+    sends(fingers, touch, sizeof(touch), zero_bytes(touch, 28), now, now + 1000000);
+    idle = sends(fingers, touch, sizeof(touch), zero_bytes(touch, 28), now, now + 1000000, nullptr, 34, 10);
+    assert(idle >= 9 && idle <= 11);
+    touch[17] = 3;
+    assert(!zero_bytes(touch, 28));
+    assert(sends(fingers, touch, sizeof(touch), zero_bytes(touch, 28), now, now + 2000000) == 500);
+}
+""")
+        binary = self.tmp / "quiet"
+        subprocess.run(["g++", "-std=c++17", "-O2", "-Wno-attributes", "-pthread", "-include",
+                        str(SOURCE), str(probe), "-ldl", "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True, timeout=5)
+
     def test_the_deck_pad_opens_in_steam_and_its_remote_play_client_only(self):
         _, env = self.pad_ring(PAD_TYPE_DECK)
         self.assert_opened_by_steam_and_remote_play_only("/dev/hidraw16", "28de:1205 report 01\n", env)
@@ -476,6 +927,29 @@ class FakeinputRingTest(unittest.TestCase):
     def test_the_steam_controller_pad_opens_in_steam_and_its_remote_play_client_only(self):
         _, env = self.pad_ring(PAD_TYPE_STEAM)
         self.assert_opened_by_steam_and_remote_play_only("/dev/hidraw19", "28de:1302 report 42\n", env)
+
+    def test_paired_steam_controller_with_builtin_pad_and_slot_zero_hidden(self):
+        ring, env = self.pad_ring(PAD_TYPE_DECK, triton_connected=True)
+        env.pop("FAKE_EVDEV_DECK")
+        env.pop("FAKE_EVDEV_MEMFD_PATHS")
+        env["FAKE_EVDEV_TRITON_RING"] = str(ring)
+        (Path(env["FAKE_EVDEV_DIR"]) / "event0").unlink()
+        self.assert_opened_by_steam_and_remote_play_only("/dev/hidraw18", "28de:1303 report 45\n", env)
+        library, probe = self.build("-m64", HIDRAW_PROBE, "no-builtin-probe")
+        env["LD_PRELOAD"] = str(library)
+        for path in ("/dev/hidraw16", "/dev/hidraw19", "/dev/hidraw20", "/dev/hidraw21"):
+            with self.subTest(path=path):
+                run = subprocess.run([self.as_process(probe, "steam"), path], capture_output=True,
+                                     text=True, timeout=10, env=env)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(run.stdout, "refused\n")
+        data = bytearray(ring.read_bytes())
+        struct.pack_into("<I", data, RING_SIZE + DECK_IMU + 4, 0)
+        ring.write_bytes(data)
+        run = subprocess.run([self.as_process(probe, "steam"), "/dev/hidraw18"], capture_output=True,
+                             text=True, timeout=10, env=env)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout, "refused\n")
 
     def test_the_touch_controller_opens_in_steam_and_its_remote_play_client_only(self):
         _, env = self.pad_ring(PAD_TYPE_DECK)
@@ -554,6 +1028,42 @@ class FakeinputRingTest(unittest.TestCase):
         data = ring.read_bytes()
         self.assertEqual(struct.unpack_from("<I", data, RING_SIZE + 4)[0], 0x80000000)
         self.assertEqual(struct.unpack_from("<II", data, RING_SIZE + 52), (0x80000018, pids["streaming_client"]))
+
+    def test_triton_disconnect_keeps_ring_mapped_until_fd_closes(self):
+        library, probe = self.build("-m64", TRITON_DISCONNECT_PROBE, "triton-disconnect-probe")
+        ring, env = self.pad_ring(PAD_TYPE_DECK, triton_connected=True)
+        env["LD_PRELOAD"] = str(library)
+        block = RING_SIZE + DECK_IMU
+        stop = threading.Event()
+
+        def controller():
+            with open(ring, "r+b") as f, mmap.mmap(f.fileno(), 0) as shared:
+                served = 0
+                while not stop.is_set():
+                    request = struct.unpack_from("<Q", shared, block + 168)[0]
+                    if request == served:
+                        time.sleep(0.0005)
+                        continue
+                    report_id = struct.unpack_from("<I", shared, block + 184)[0]
+                    struct.pack_into("<i", shared, block + 188, 2)
+                    struct.pack_into("<BB", shared, block + 192, report_id, report_id)
+                    struct.pack_into("<Q", shared, block + 176, request)
+                    served = request
+
+        thread = threading.Thread(target=controller)
+        thread.start()
+        try:
+            run = subprocess.Popen([self.as_process(probe, "steam")], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   text=True, env=env)
+            self.assertEqual(run.stdout.readline(), "opened\n")
+            with open(ring, "r+b") as f, mmap.mmap(f.fileno(), 0) as shared:
+                struct.pack_into("<I", shared, block + 4, 0)
+            rest, err = run.communicate(timeout=15)
+        finally:
+            stop.set()
+            thread.join()
+        self.assertEqual(run.returncode, 0, err)
+        self.assertEqual(rest, "ok\n")
 
 
 if __name__ == "__main__":

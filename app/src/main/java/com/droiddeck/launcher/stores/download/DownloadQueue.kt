@@ -194,19 +194,37 @@ object DownloadQueue {
 
     fun anyActive(): Boolean = synchronized(lock) { items.values.any { it.entry.isActive } }
 
-    fun enqueue(context: Context, entry: DownloadEntry, factory: () -> DownloadJob) {
+    fun enqueue(context: Context, entry: DownloadEntry, factory: () -> DownloadJob) = enqueue(context, entry, {}, factory)
+
+    internal fun enqueue(context: Context, entry: DownloadEntry, remember: () -> Unit, factory: () -> DownloadJob) {
         val app = context.applicationContext
         synchronized(lock) {
             if (entry.key in removing) { Log.i(TAG, "${entry.key}: being uninstalled"); return }
             items[entry.key]?.let { if (it.entry.isActive) { Log.i(TAG, "${entry.key}: already queued"); return } }
             items.remove(entry.key)
             val state = if (heldPaused.remove(entry.key)) DownloadState.PAUSED else DownloadState.QUEUED
+            remember()
             items[entry.key] = Item(entry.copy(state = state, stage = DownloadStage.MANIFEST, startedAt = System.currentTimeMillis()), factory)
             renumber()
         }
         StoresState.logLine("${entry.store.label}: queued \"${entry.name}\"" + if (entry.bytesTotal > 0) " (${com.droiddeck.launcher.stores.formatBytes(entry.bytesTotal)})" else "")
         publish(app)
         advance(app)
+    }
+
+    // Wait until the queue snapshot has the start boundary before the native
+    // installer can create a publication receipt. Ordinary snapshots stay async.
+    internal fun checkpointXboxStart() {
+        val saved = synchronized(lock) { SavedQueue.save(savedEntriesLocked()) }
+        check(saved?.get() == true) { "Could not save Xbox install progress." }
+    }
+
+    private fun savedEntriesLocked(): List<DownloadEntry> = items.values.mapNotNull { item ->
+        when {
+            item.entry.state == DownloadState.RUNNING && item.cancelled.get() && !item.pauseRequested -> null
+            item.entry.state == DownloadState.RUNNING && item.cancelled.get() && item.pauseRequested -> item.entry.copy(state = DownloadState.PAUSED)
+            else -> item.entry
+        }
     }
 
     fun recordFailed(context: Context, entry: DownloadEntry, error: String, retry: (() -> Unit)? = null) {
@@ -234,17 +252,19 @@ object DownloadQueue {
         StoreDownloadService.ended(app, entry.copy(state = DownloadState.FAILED, error = error), installed = false, gamesKey = null)
     }
 
-    fun pause(key: String) {
-        val item = synchronized(lock) { items[key] } ?: return
+    fun pause(key: String): Boolean {
+        val item = synchronized(lock) { items[key] } ?: return false
         synchronized(lock) {
-            if (!item.entry.interruptible) return
-            if (item.entry.state == DownloadState.QUEUED) { item.entry = item.entry.copy(state = DownloadState.PAUSED, queuePosition = 0); renumber(); publishLocked(); return }
-            if (item.entry.state != DownloadState.RUNNING) return
+            if (!item.entry.interruptible) return false
+            if (item.entry.state == DownloadState.QUEUED) { item.entry = item.entry.copy(state = DownloadState.PAUSED, queuePosition = 0); renumber(); publishLocked(); return true }
+            if (item.entry.state != DownloadState.RUNNING || item.cancelled.get()) return false
             item.pauseRequested = true
             item.cancelled.set(true)
+            SavedQueue.save(savedEntriesLocked())
             item.job?.cancel(deleteFiles = false)
         }
         StoresState.logLine("paused \"${item.entry.name}\"")
+        return true
     }
 
     fun resume(context: Context, key: String) {
@@ -281,7 +301,9 @@ object DownloadQueue {
             if (!item.entry.interruptible) return
             wasRunning = item.entry.state == DownloadState.RUNNING
             if (wasRunning) {
+                item.pauseRequested = false
                 item.cancelled.set(true)
+                SavedQueue.save(savedEntriesLocked())
                 val deleting = StoreInstalls.collectingDiscards { runCatching { item.job?.cancel(deleteFiles = true) } }
                 if (deleting.isNotEmpty()) { holdCleanup(key); awaitDeletion = deleting }
             }
@@ -365,7 +387,7 @@ object DownloadQueue {
             }
         }
         lastPublishAt = now
-        if (!progressOnly) SavedQueue.save(items.values.map { it.entry })
+        if (!progressOnly) SavedQueue.save(savedEntriesLocked())
         val list = items.values.map { it.entry }.sortedByDescending { it.startedAt }
         StoresState.post { StoresState.publishDownloads(list) }
     }
@@ -393,10 +415,17 @@ object DownloadQueue {
         var error: String? = null
         try {
             val job = checkNotNull(item.factory).invoke()
-            synchronized(lock) { item.job = job }
-            StoresState.logLine("${item.entry.store.label}: fetching manifest for \"${item.entry.name}\"")
+            val earlyCancel = synchronized(lock) {
+                item.job = job
+                item.cancelled.get()
+            }
             val deleting = ArrayList<Thread>()
             try {
+                if (earlyCancel) {
+                    runCatching { job.cancel(deleteFiles = false) }
+                } else {
+                    StoresState.logLine("${item.entry.store.label}: fetching manifest for \"${item.entry.name}\"")
+                }
                 StoreInstalls.collectingDiscards(deleting) { result = job.run(handle) }
             } finally {
                 if (deleting.isNotEmpty()) {
@@ -426,7 +455,8 @@ object DownloadQueue {
             DownloadState.INSTALLED -> {
                 StoresState.logLine("installed \"${item.entry.name}\" → ${result}")
                 StoresState.notifyLibraryChanged(context)
-                val games = runCatching {
+                // A job from another tab (a Recomps copy or download) opens that tab; a store install opens its game.
+                val games = item.entry.origin?.substringBefore(':') ?: runCatching {
                     com.droiddeck.launcher.frontend.LibraryCache.load(context).firstOrNull { it.gameFiles?.absolutePath == result }?.let { "app:${it.appId}" }
                 }.getOrNull()
                 StoreDownloadService.ended(context, item.entry, installed = true, gamesKey = games)

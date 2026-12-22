@@ -21,32 +21,49 @@ IMAGEFS_URL=https://github.com/The412Banner/winlator-contents/releases/download/
 IMAGEFS_SHA256=7838756e6a05c91afff68f4bf12aa2780f815877753f8dd354e203e99b9caf8a   # same pin as Bannerlator app/build.gradle
 BL_COMMIT=410c969dfe37ed0c687d6a5ee3327ea21a53e0f8                                  # The412Banner/Bannerlator
 BL_ASSETS=https://raw.githubusercontent.com/The412Banner/Bannerlator/$BL_COMMIT/app/src/main/assets
-# The Wayland adapter: Bannerlator's (bionic-vulkan-wrapper banner/wayland-wsi-bgra-native f970b6c) plus the placed-
-# mapping fixes 32-bit OpenGL / WineD3D need (branch banner/wayland-wsi-placed-export), from that repository's release.
-ADAPTER_URL=https://github.com/The412Banner/bionic-vulkan-wrapper/releases/download/wayland-adapter-placed-export-r1
-ADAPTER_SHA256=653791c2c2ea904a5122909f01d26689553e91cc4dc7a981478c1303adc96ea5   # libvulkan_wrapper.so
-ADAPTER_JSON_SHA256=5448fd64f15fa13ca3c805967c2b4788eb5f86d29a2d2755e15498130cdef9b3
+# The Wayland adapter: the same build Bannerlator ships (bionic-vulkan-wrapper banner/wayland-wsi-system-placed
+# bbce5d5 = HDR + Qualcomm's own driver + the placed-mapping fixes 32-bit OpenGL / WineD3D need), from that repository's release.
+ADAPTER_URL=https://github.com/The412Banner/bionic-vulkan-wrapper/releases/download/wayland-adapter-system-placed-r1
+ADAPTER_SHA256=57d0651bcedf7b5aac093101c4669ca38fd6e0d31638f2a2813a55c104d2bcee   # libvulkan_wrapper.so
+ADAPTER_JSON_SHA256=f037b843c4c75ca1d4c6a2b0e62090dbf24af8763ee7e0e860e0403d416100e3
 # OpenGL: the Fast OpenGL Mesa set (EGL + GLX + Zink) rebuilt from Mesa main d8cfbe82766 for Zink's kopper readback
 # fixes (Banners-Turnip fix/fastgl-zink-readback e07e94d0, run 44232301491); Bannerlator's copy is the 7cda7850 build.
 FASTGL_URL=https://github.com/The412Banner/Banners-Turnip/releases/download/fastgl-x11egl-mesa-d8cfbe8-r1
 FFMPEG8_SHA256=34ca9076b6b69bc96ee0d53fcb7b9d0d8df869b9f1255dd686bf89cc590b1b08   # ffmpeg8.tzst
+GST_LIBAV_VERSION=1.26.11
+GST_LIBAV_SHA256=9bb3d2681ef0de92d1b1a9d955186236ee22e64f372db9bfc0d22e2d0df19865
+GST_LIBAV_DEB_POOL=https://snapshot.debian.org/archive/debian/20261206T000000Z/pool/main
+GST_LIBAV_HEADER_DEBS="g/glib2.0/libgio-2.0-dev_2.84.4-3~deb13u5_arm64.deb:1fe9975a28332e4606eab301902e8ab445365ee0ad7c3ddeba56cd0f658fadad
+g/gstreamer1.0/libgstreamer1.0-dev_1.26.2-2_arm64.deb:e890c136ee723461aca05c839d78c4ac3fd0256fe3107102ab1b5c7b3245db0c
+g/gst-plugins-base1.0/libgstreamer-plugins-base1.0-dev_1.26.2-1+deb13u2_arm64.deb:f833a80427fd21688676a63f5ae0e8628ad85bb4efcea79c1167fe028007c8f3
+f/ffmpeg/libavcodec-dev_7.1.5-0+deb13u1_arm64.deb:95838ff81565adbb91ba649c51ed77de071438c9a30096c16854d390c32a0d97
+f/ffmpeg/libavformat-dev_7.1.5-0+deb13u1_arm64.deb:2a01ef135054378c818eb150268cb0677c67d983675a63283b0283672e42b34e
+f/ffmpeg/libavfilter-dev_7.1.5-0+deb13u1_arm64.deb:8080e5657d17aa24cb8df7e8c763dd2e73ade772d3224b60a631941293158d6f
+f/ffmpeg/libavutil-dev_7.1.5-0+deb13u1_arm64.deb:928be2dbec3dedb339769622f0600315d6cd51583f08d3480057050a3b4ea25b"
+# GnuTLS 3.8.9 with aarch64 acceleration (Bannerlator tools/gnutls-accel): the imagefs copy is a Termux build without it,
+# and its CBC code aborts the game when Wine's bcrypt gives no IV (every A Plague Tale: Requiem save load).
+GNUTLS_COMMIT=f56f75cb6beca9dbfa165b87313d723ea4e462ed                              # The412Banner/Bannerlator
+GNUTLS_SHA256=da74237147c68996712a394645e4a1362577ba5ac5be9ae9c26858a918df97cd   # gnutls-accel.tzst (libgnutls.so 22817f98)
 GAMESCOPE_TAG=3.16.29
 GAMESCOPE_COMMIT=8f212644c46460549035971ab914421180f61a7c
-GAMESCOPE_PATCHES="0117-wsi-cache-present-bypass-check.patch 0119-wsi-default-images-under-limiter.patch"
+GAMESCOPE_PATCHES="0117-wsi-cache-present-bypass-check.patch 0119-wsi-default-images-under-limiter.patch 0156-wsi-list-hdr-formats-only-with-their-colour-space.patch"
 VULKAN_HEADERS_TAG=v1.4.341
 # The bionic DroidDeck-Proton layer the pack is made for: linked against (libwayland-client) and checked against, not packed.
-# Layer v18: DroidDeck-Proton 11-14.1 (Valve Wine a47c73f52fd7, as GE-Proton11-14), the build Bannerlator ships; it
-# carries the ARM64EC code-map and unwind fixes the 12.8 layer had (5ebfaa6f, 2515a989, e88fab40). This build adds the
-# original Xbox fixes on top of v18 (special APC delivery, boot video aperture, 0 timer resolution: each off unless
-# droiddeck-game-env sets its variable; FileAllocationInfo, MFCreateWaveFormatEx NULL size).
-LAYER_URL=https://github.com/The412Banner/proton-wine/releases/download/build-bionic-layers-20261203-ogxbox/DroidDeck-proton-11.0-14.1-arm64ec.wcp
-LAYER_SHA256=a779747c880c64bacc0171cf26822f3398eaf32f0b214bca3448a95bf4127a90   # proton-wine ee646200 (run 47122517177)
-LAYER_VERSION=14.1
+# Layer 19.1: DroidDeck-Proton 11.0-19.1 (Valve Wine 7f082c6b, as GE-Proton11-19). It is the 14.1 layer's Bionic branch
+# (ARM64EC code-map/unwind fixes, original Xbox fixes, fixed MAC 83b31019, EA/GOG/Epic launcher fixes, 16 KB layout)
+# merged onto that Valve base, plus CachyOS's wineserver memory-view tree, FSR fullscreen fixes and ARM spin-lock series.
+LAYER_URL=https://github.com/The412Banner/proton-wine/releases/download/build-bionic-layers-20261215-ge1119/DroidDeck-Proton-11.0-19.1-arm64ec.wcp
+LAYER_SHA256=8a65241ff3ebf08d3b82dda6bf02a0ae82da4acba9111470efcddd3d1f4ec44a   # proton-wine cab24cd7 (run 49541584989), GE-Proton11-19 Valve base
+# The DroidDeck-Bionic release version, on DroidDeck-Proton's numbering; it can move ahead of the layer file's own.
+LAYER_VERSION=19.6
+# Builds count r1, r2, ... per layer version: the pack run number before the first build of this LAYER_VERSION.
+# Set it again when LAYER_VERSION changes.
+LAYER_REV_BASE=535
 # Packed into the DroidDeck-Bionic tool next to the layer: FEX with Android-built unix libraries, and default
 # DXVK / VKD3D-Proton (DroidDeck components can swap these in files/lib/wine/{dxvk,vkd3d-proton} later).
-FEX_URL=https://github.com/The412Banner/Nightlies/releases/download/FEXCore-2611.1/FEXCore-2611.1-unix.wcp
+FEX_URL=https://github.com/Droid-Deck/DroidDeck-Components/releases/download/FEXCore-2611.1/FEXCore-2611.1-unix.wcp
 FEX_SHA256=caca997e5e077feb5d9b7cf0f2c680cd93b442278903e3f3e7b1bd9cd544770c
-DXVK_URL=https://github.com/The412Banner/Nightlies/releases/download/Dxvk-gplasync-Linux/dxvk-gplasync-2.4.1-1-pre-reg-linux.wcp
+DXVK_URL=https://github.com/Droid-Deck/DroidDeck-Components/releases/download/Dxvk-gplasync-Linux/dxvk-gplasync-2.4.1-1-pre-reg-linux.wcp
 DXVK_SHA256=379b5dcde331de45a5f0ac7775d2c657c9c1510616afb9143ab8cdfbfa8e5342
 # VKD3D-Proton from DroidDeck-Components' stable release: the linux-nightly files are replaced as nightlies land.
 VKD3D_URL=https://github.com/Droid-Deck/DroidDeck-Components/releases/download/linux-stable/DD-vkd3d-proton-arm64ec-3.1.wcp
@@ -100,6 +117,7 @@ fetch "$ADAPTER_URL/libvulkan_wrapper.so" "$ADAPTER_SHA256" "$PACK/adapter/libvu
 fetch "$ADAPTER_URL/adapter.json" "$ADAPTER_JSON_SHA256" "$PACK/adapter/adapter.json"
 echo "== Bannerlator assets (pinned): FFmpeg 8"
 fetch "$BL_ASSETS/ffmpeg8.tzst" "$FFMPEG8_SHA256" "$WORK/ffmpeg8.tzst"
+fetch "https://raw.githubusercontent.com/The412Banner/Bannerlator/$GNUTLS_COMMIT/app/src/main/assets/gnutls-accel.tzst" "$GNUTLS_SHA256" "$WORK/gnutls-accel.tzst"
 
 echo "== D7VK ddraw.dll (DroidDeck-Proton 11-12.8 release, that file only)"
 mkdir -p "$PACK/d7vk"
@@ -132,6 +150,7 @@ copy_lib() { # name: copies the file and every link on the way to it, as links (
   [[ -e "$PACK/lib/$(basename "$src")" ]] || cp "$src" "$PACK/lib/"
 }
 grep -v -e '^#' -e '^$' "$HERE/runtime-libs.txt" | while read -r name; do copy_lib "$name"; done
+rm -f "$PACK/lib/libgnutls.so" && tar --zstd -xf "$WORK/gnutls-accel.tzst" -C "$PACK/lib"   # over the imagefs copy
 [[ -e "$PACK/lib/libSDL2-2.0.so.0" ]] || ln -s libSDL2-2.0.so "$PACK/lib/libSDL2-2.0.so.0"
 mkdir -p "$PACK/lib/gstreamer-1.0"
 grep -v -e '^#' -e '^$' "$HERE/gst-plugins.txt" | while read -r p; do cp "$IMG/gstreamer-1.0/libgst$p.so" "$PACK/lib/gstreamer-1.0/"; done
@@ -141,6 +160,25 @@ for f in "$PACK"/lib/libav*.so.* "$PACK"/lib/libsw*.so.*; do  # soname links for
   so=$("$READELF" -d "$f" | sed -n 's/.*(SONAME).*\[\(.*\)\]/\1/p')
   [[ -n "$so" && ! -e "$PACK/lib/$so" ]] && ln -s "$(basename "$f")" "$PACK/lib/$so"
 done
+echo "== gst-libav $GST_LIBAV_VERSION from source, against the imagefs's GStreamer and FFmpeg 7.1 libraries"
+GL="$WORK/gst-libav"; GLU="$GL/sysroot/usr"
+mkdir -p "$GL/sysroot"
+fetch "https://gstreamer.freedesktop.org/src/gst-libav/gst-libav-$GST_LIBAV_VERSION.tar.xz" "$GST_LIBAV_SHA256" "$GL/src.tar.xz"
+tar -xJf "$GL/src.tar.xz" -C "$GL"
+for d in $GST_LIBAV_HEADER_DEBS; do
+  fetch "$GST_LIBAV_DEB_POOL/${d%%:*}" "${d#*:}" "$GL/pkg.deb"
+  (cd "$GL" && ar x pkg.deb data.tar.xz && tar -xJf data.tar.xz -C sysroot && rm pkg.deb data.tar.xz)
+done
+printf '#define %s\n' 'PACKAGE "gst-libav"' "PACKAGE_VERSION \"$GST_LIBAV_VERSION\"" \
+  'GST_PACKAGE_NAME "GStreamer FFMPEG Plug-ins source release"' 'GST_PACKAGE_ORIGIN "https://github.com/Droid-Deck/DroidDeck"' \
+  'LIBAV_SOURCE "system install"' 'HAVE_UNISTD_H 1' > "$GL/config.h"
+"$CC" -std=gnu99 -O2 -fPIC -shared -fvisibility=hidden -fno-strict-aliasing -Wno-deprecated-declarations -DHAVE_CONFIG_H \
+  -I"$GL" -I"$GLU/include/glib-2.0" -I"$GLU/lib/aarch64-linux-gnu/glib-2.0/include" -I"$GLU/include/gstreamer-1.0" \
+  -I"$GLU/include/aarch64-linux-gnu" "$GL/gst-libav-$GST_LIBAV_VERSION"/ext/libav/*.c -L"$IMG" -Wl,-rpath-link,"$IMG" \
+  -lgstpbutils-1.0 -lgstaudio-1.0 -lgstvideo-1.0 -lgstbase-1.0 -lgstreamer-1.0 -lgobject-2.0 -lglib-2.0 \
+  -lavfilter -lavformat -lavcodec -lavutil -Wl,-z,nodelete -Wl,--no-undefined -o "$PACK/lib/gstreamer-1.0/libgstlibav.so"
+"$STRIP" --strip-unneeded "$PACK/lib/gstreamer-1.0/libgstlibav.so"
+"$READELF" -d "$PACK/lib/gstreamer-1.0/libgstlibav.so" | grep -q 'NEEDED.*\[libavcodec\.so\.61\]'
 # GStreamer plugins: add the libraries they need from the imagefs; drop plugins needing something it lacks
 python3 "$HERE/check-needed.py" "$READELF" "$PACK" --available "$LAYERLIB" --fill "$IMG" --prune lib/gstreamer-1.0
 cp -a "$WORK/imagefs/usr/share/X11" "$PACK/share/"
@@ -170,24 +208,26 @@ LINK=(-L"$PACK/lib" -Wl,-rpath-link,"$PACK/lib" -L"$LAYERLIB" -Wl,-rpath-link,"$
   -o "$PACK/layer/libVkLayer_FROG_gamescope_wsi_aarch64.so"
 cp "$HERE/VkLayer_FROG_gamescope_wsi.aarch64.json" "$PACK/layer/"
 
-echo "== DroidDeck GPU-load layer (tools/gpuload), off unless its DroidDeck variables are set"
-for l in gpuload; do
+echo "== DroidDeck GPU-load and VRAM-cap layers (tools/gpuload), off unless their DroidDeck variables are set"
+for l in gpuload vramcap; do
   "$CC" -std=c11 -shared -fPIC -O2 -Wall -Wno-unused-parameter -Wno-missing-field-initializers -fvisibility=hidden \
     -pthread -Wl,-z,defs -include "$HERE/bionic_compat.h" -I"$INC" -I"$ROOT/tools/gpuload/src" \
     "$ROOT/tools/gpuload/src/vk_layer_droiddeck_$l.c" -o "$PACK/layer/libVkLayer_droiddeck_$l.so"
 done
-for j in gpu_load:gpuload; do
+for j in gpu_load:gpuload vram_cap:vramcap; do
   sed 's#"library_path": *"[^"]*"#"library_path": "./libVkLayer_droiddeck_'"${j#*:}"'.so"#' \
     "$ROOT/tools/gpuload/layer/VK_LAYER_DROIDDECK_${j%%:*}.json" > "$PACK/layer/VK_LAYER_DROIDDECK_${j%%:*}.json"
   grep -q '"library_path": "./libVkLayer_droiddeck_' "$PACK/layer/VK_LAYER_DROIDDECK_${j%%:*}.json"
 done
 
 echo "== DroidDeck fake input (app/src/main/cpp/fakeinput_steam.cpp), heap-tagging off, window tagger"
-"$CXX" -shared -fPIC -O2 -Wall -Wno-attributes -pthread -std=c++17 "$ROOT/app/src/main/cpp/fakeinput_steam.cpp" \
+"$CXX" -shared -fPIC -O2 -Wall -Wno-attributes -pthread -std=c++17 -fno-exceptions "$ROOT/app/src/main/cpp/fakeinput_steam.cpp" \
   -ldl -static-libstdc++ -o "$PACK/preload/libfakeinput.so"
 "$CC" -shared -fPIC -O2 -Wall "$HERE/notag.c" -ldl -o "$PACK/preload/libnotag.so"
 "$CC" -shared -fPIC -O2 -Wall "$HERE/execshim.c" "$HERE/handoff.c" -ldl -o "$PACK/preload/libexecshim.so"
 "$CC" -shared -fPIC -O2 -Wall -Wextra -fvisibility=hidden "$HERE/steamshm.c" -ldl -o "$PACK/preload/libsteamshm.so"
+"$CC" -std=c11 -shared -fPIC -O2 -Wall -Wextra -fvisibility=hidden -pthread \
+  "$ROOT/tools/linuxfs/preload/sempool.c" "$HERE/sempool_helpers.c" -ldl -o "$PACK/preload/libsempool.so"
 "$CC" -O2 -Wall "$HERE/gstag.c" -o "$PACK/bin/gstag"
 "$STRIP" --strip-unneeded "$PACK/layer/"*.so "$PACK/preload/"*.so "$PACK/bin/gstag"
 
@@ -201,6 +241,9 @@ cp "$HERE/NOTICE" "$PACK/NOTICE"
   echo "droiddeck-bionic-runtime $REV ($(date -u +%Y-%m-%dT%H:%M:%SZ), Android API $API, NDK $(basename "$NDK"))"
   echo "imagefs $IMAGEFS_URL sha256 $IMAGEFS_SHA256"
   echo "bannerlator $BL_COMMIT (ffmpeg8.tzst)"
+  echo "gst-libav $GST_LIBAV_VERSION sha256 $GST_LIBAV_SHA256 (lib/gstreamer-1.0/libgstlibav.so); headers: $GST_LIBAV_DEB_POOL" \
+    $GST_LIBAV_HEADER_DEBS
+  echo "gnutls bannerlator $GNUTLS_COMMIT (gnutls-accel.tzst: GnuTLS 3.8.9 with aarch64 acceleration)"
   echo "fastgl $FASTGL_URL (egl/: Mesa EGL + GLX + Zink, Mesa main d8cfbe82766)"
   echo "adapter $ADAPTER_URL (libvulkan_wrapper.so sha256 $ADAPTER_SHA256)"
   echo "layer $LAYER_URL sha256 $LAYER_SHA256 (not packed)"
@@ -214,10 +257,13 @@ tar --zstd -cf "$OUT/droiddeck-bionic-runtime-$REV.tar.zst" -C "$WORK" droiddeck
 du -sh "$PACK" "$OUT"/*.tar.zst
 
 echo "== DroidDeck-Bionic tool: layer + this pack + FEX + DXVK/VKD3D + tool scripts, in Proton's layout"
-NAME="DroidDeck-Bionic-$LAYER_VERSION-r${BUILD_NUMBER:-0}"
+REV_NUMBER=$(( ${BUILD_NUMBER:-0} - LAYER_REV_BASE ))
+[ "$REV_NUMBER" -ge 1 ] || REV_NUMBER=${BUILD_NUMBER:-0}
+NAME="DroidDeck-Bionic-$LAYER_VERSION-r$REV_NUMBER"
 T="$WORK/tool/$NAME"
 mkdir -p "$T/files" "$T/bionic"
 tar --zstd -xf "$WORK/layer.wcp" -C "$T/files" bin lib share prefixPack.txz
+python3 "$HERE/ntdll-47bit.py" "$T/files/lib/wine/aarch64-unix/ntdll.so"
 mkdir -p "$WORK/pfx" && tar -xJf "$T/files/prefixPack.txz" -C "$WORK/pfx" && rm "$T/files/prefixPack.txz"
 mv "$WORK/pfx/.wine" "$T/files/default_pfx"
 # No drives in the template: its links point into Winlator, and a Z: -> / link here once let DroidDeck's tool delete
@@ -245,12 +291,17 @@ cp "$HERE/tool/desktop.reg" "$HERE/tool/Xdefaults" "$T/bionic/"
 "$HERE/dd-directcontroller/build.sh" host "$WORK/dd-directcontroller-host"
 "$WORK/dd-directcontroller-host/host_test"
 "$HERE/dd-directcontroller/build.sh" dlls "$T/bionic/dd-directcontroller"
+# ... and its DirectInput DLLs (dinput.dll / dinput8.dll, Rust, dd-directcontroller/dinput) next to them: the host
+# tests of their ring reader and Wine models, the DLLs, and their exports against this layer's own builtins
+"$HERE/dd-directcontroller/dinput/build.sh" host
+"$HERE/dd-directcontroller/dinput/build.sh" dlls "$T/bionic/dd-directcontroller"
+"$HERE/dd-directcontroller/dinput/build.sh" wine-check "$T/bionic/dd-directcontroller" "$T/files/lib/wine"
 cp "$HERE/tool/toolmanifest.vdf" "$T/"
 # The name Steam registers the tool under ends in -Proton: Steam maps Windows save folders (WinAppDataLocal, WinMyDocuments
 # ...) into compatdata/<app>/pfx only for tools whose name contains "proton" (a case-insensitive search in
 # steamclient.so's compat manager); without it Steam Cloud skipped every such save rule. The folder, the version file and
 # the release keep $NAME, which is what DroidDeck matches on.
-sed -e "s/@NAME@/$NAME-Proton/" -e "s/@DISPLAY@/DroidDeck-Bionic $LAYER_VERSION r${BUILD_NUMBER:-0}/" "$HERE/tool/compatibilitytool.vdf.in" > "$T/compatibilitytool.vdf"
+sed -e "s/@NAME@/$NAME-Proton/" -e "s/@DISPLAY@/DroidDeck-Bionic $LAYER_VERSION r$REV_NUMBER/" "$HERE/tool/compatibilitytool.vdf.in" > "$T/compatibilitytool.vdf"
 echo "$(date -u +%s) $NAME" > "$T/version"
 {
   echo "$NAME: DroidDeck runtime pack $REV + layer + FEX/DXVK/VKD3D"
