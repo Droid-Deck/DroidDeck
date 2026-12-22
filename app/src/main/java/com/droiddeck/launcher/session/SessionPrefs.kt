@@ -6,6 +6,7 @@ import androidx.annotation.StringRes
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.GameEnvironment
 import com.droiddeck.launcher.core.TextureFiltering
+import com.droiddeck.launcher.core.ZramSupport
 import com.droiddeck.launcher.gpu.Cardboard
 import com.droiddeck.launcher.gpu.FrameGen
 import com.droiddeck.launcher.gpu.ScreenEffects
@@ -2096,8 +2097,13 @@ object SessionPrefs {
         prefs(context).edit().putBoolean(hdrKey(mode), on).apply()
     }
 
-    /** Restart-scoped opt-in; not inferred from Zero-copy (which defaults on). */
-    fun producerAcquireFences(context: Context): Boolean = prefs(context).getBoolean("producerAcquireFences", false)
+    /**
+     * Applied at the next session. Linux before 6.0 cannot export a dma-buf's fence, so without this every
+     * game frame there is copied before it is shown.
+     */
+    fun producerAcquireFences(
+        context: Context, kernel: String = System.getProperty("os.version").orEmpty(),
+    ): Boolean = prefs(context).getBoolean("producerAcquireFences", !ZramSupport.kernelAtLeast(kernel, 6, 0))
 
     fun setProducerAcquireFences(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean("producerAcquireFences", on).apply()
