@@ -1277,4 +1277,69 @@ class DownloaderParallelTest {
             stop()
         }
     }
+
+    @Test fun rangeWorkerPersistent503FallsBackToFullGet() {
+        Downloader.parallelMinBytes = 2L shl 20
+        Downloader.parallelWorkers = 2
+        val chunkSize = 1 shl 20
+        val data = ByteArray(4 * chunkSize) { (it * 59 + 11).toByte() }
+        val sha = sha256(data)
+        val fullGets = AtomicInteger(0)
+        val rangeGets = AtomicInteger(0)
+        val rangeExhausted = CountDownLatch(4)
+        val (srv, stop) = startServer(data) { socket, req ->
+            if (req.range != null) {
+                rangeGets.incrementAndGet()
+                rangeExhausted.countDown()
+                val out = socket.getOutputStream()
+                out.write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                out.flush()
+                true
+            } else if (fullGets.incrementAndGet() == 1) {
+                val out = socket.getOutputStream()
+                val headers = "HTTP/1.1 200 OK\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nContent-Length: ${data.size}\r\nConnection: close\r\n\r\n"
+                out.write(headers.toByteArray())
+                out.flush()
+                rangeExhausted.await(5, TimeUnit.SECONDS)
+                runCatching { out.write(data); out.flush() }
+                true
+            } else {
+                false
+            }
+        }
+        try {
+            val url = "http://127.0.0.1:${srv.localPort}/range-503.bin"
+            val dest = File(dir, "range-503.bin")
+            assertTrue(Downloader.downloadCandidates(url, listOf(url), dest, true, sha, null))
+            assertArrayEquals(data, dest.readBytes())
+            assertTrue("expected range retries on 503", rangeGets.get() >= 4)
+            assertEquals("expected initial GET plus full-GET fallback", 2, fullGets.get())
+        } finally {
+            while (rangeExhausted.count > 0) rangeExhausted.countDown()
+            stop()
+        }
+    }
+
+    @Test fun completedBytesAccountsForRangedBitmapAndSingleStreamPartials() {
+        val chunkSize = 1L shl 20
+        val total = 4L * chunkSize
+        val sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        val dest = File(dir, "partial.bin")
+        val marker = File(dest.path + ".resume.properties")
+
+        assertEquals(0L, Downloader.completedBytes(dest, sha))
+
+        java.io.RandomAccessFile(dest, "rw").use { it.setLength(total) }
+        assertEquals(total, Downloader.completedBytes(dest, sha))
+
+        marker.writeText("source=http://example/a\netag=\"v1\"\nsha256=$sha\ntotal=$total\nchunkSize=$chunkSize\ndone=05\n")
+        assertEquals(2L * chunkSize, Downloader.completedBytes(dest, sha))
+        assertEquals(0L, Downloader.completedBytes(dest, "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"))
+
+        marker.writeText("source=http://example/a\netag=\"v1\"\nsha256=$sha\ntotal=$total\n")
+        assertEquals(total, Downloader.completedBytes(dest, sha))
+
+        marker.writeText("source=http://example/a\netag=\"v1\"\nsha256=$sha\ntotal=$total\nchunkSize=$chunkSize\ndone=not-hex\n")
+        assertEquals(0L, Downloader.completedBytes(dest, sha))
+    }
 }
