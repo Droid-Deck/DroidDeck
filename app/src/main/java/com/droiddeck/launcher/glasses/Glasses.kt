@@ -190,6 +190,7 @@ object Glasses {
         var retryOffered = false
     }
     private var vrNativeDof: NativeRestore? = null
+    private var vrServers = emptyMap<String, SteamVr.Server>()
     private data class HostTrial(val restore: NativeRestore, val previous: GlassesSettings, val screen: Long?,
                                  val poll: Any? = null)
     @Volatile private var hostTrial: HostTrial? = null
@@ -442,8 +443,8 @@ object Glasses {
         if (!posted && on) queuedVrStarts.decrementAndGet()
     }
 
-    internal fun steamVrUnavailable(now: Long = SystemClock.uptimeMillis(), serverAlive: () -> Boolean? = {
-        SteamVr.ownerRunning(vrNativeDof?.server)
+    internal fun steamVrUnavailable(now: Long = SystemClock.uptimeMillis(), serverAlive: (SteamVr.Server?) -> Boolean? = {
+        SteamVr.ownerRunning(it)
     }) = post {
         val current = _state.value
         if (!current.vrActive || current.viture?.supportsNative != true || queuedVrStarts.get() != 0) {
@@ -454,7 +455,7 @@ object Glasses {
         // Frozen guests cannot answer polls, but their processes remain visible.
         if (now - since >= 30_000L) {
             vrUnavailableSince = null
-            val alive = serverAlive()
+            val alive = serverAlive(vrNativeDof?.server)
             if (queuedVrStarts.get() != 0) return@post
             if (alive == false) updateVrActive(false)
             else publish { it.copy(vrTrackingRecovery = alive == null && vrNativeDof?.temporary == true) }
@@ -478,6 +479,7 @@ object Glasses {
         if (on && s.viture?.nativeTracking == true) syncVitureTracking(s.viture)
         if (!on) {
             vrStereoRequested = false
+            vrServers = emptyMap()
             nativeFallback = false
             vrNativeDof?.takeUnless { it === hostTrial?.restore }?.let { restoreNativeTracking(it) }
         }
@@ -551,8 +553,14 @@ object Glasses {
         if (pendingDisplay?.manual == true || (reopened && (link == null || !state.can3d))) return retry(retries)
         if (!state.can3d) return
         val owner = if (expected != null) lookupDisplayOwner(expected) else displayOwnerKey()
-        if (reopened && owner == null) return retry(retries)
-        if (reopened && owner != expected) return reportMissingVrOwner()
+        if (expected != null && owner == null) return retry(retries)
+        if (expected != null && owner != expected) return reportMissingVrOwner()
+        val device = state.viture
+        if (link is VitureDeviceLink && (device == null || device.supportsNative &&
+                (device.nativeModePending || device.displayModes.isEmpty()))) {
+            if (expected == null) request.owner = owner
+            return retry(retries)
+        }
         if (!reopened && link is VitureDeviceLink && owner == null && retries > 0) return retry(retries - 1)
         sendMode(true, forVr = true, vrOwner = owner)
     }
@@ -847,7 +855,8 @@ object Glasses {
                     vitureError(-10)
                     return false
                 }
-            } else if (dof != 0f) {
+            } else if (dof != 0f && !(dofAction == DofAction.RESTORE && mode == 1f && dof != null && dof < 0f &&
+                    vrNativeDof?.let { !it.temporary && it.key == null && it.generation == linkGeneration } == true)) {
                 readAfterFailure()
                 vitureError(-10)
                 return false
@@ -1008,7 +1017,10 @@ object Glasses {
         val key = pending.key ?: return false
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val previous = savedNativeRestore(key)
-        if (prefs.edit().remove("$key.replacing").putInt(key, pending.dof).commit()) return true
+        if (prefs.edit().remove("$key.replacing").putInt(key, pending.dof).commit()) {
+            vrServers = if (pending.server != null) vrServers + (key to pending.server) else vrServers - key
+            return true
+        }
         prefs.edit().apply { if (previous == 0) remove(key) else putInt(key, previous) }.apply()
         return false
     }
@@ -1084,7 +1096,7 @@ object Glasses {
             val saved = key?.let(::savedNativeRestore)
             if (saved != null && saved in 1..2) {
                 if (device.nativeMode == 1 && device.nativeDof == 0) {
-                    val pending = NativeRestore(saved, linkGeneration, key)
+                    val pending = NativeRestore(saved, linkGeneration, key, server = vrServers[key])
                     vrNativeDof = pending
                     if (!_state.value.vrActive) {
                         restoreNativeTracking(pending)
@@ -1194,6 +1206,13 @@ object Glasses {
         nativeChoiceWithoutSerial = key == null
         hostTrial = trial
         vrNativeDof = trial?.restore
+        if (disabled != null && disabled.key == null) {
+            // A lost readback can keep the first poll and its timeout from ever starting.
+            handler.postDelayed({
+                val active = currentHostTrial()
+                if (active != null && active.restore === disabled && active.poll == null) failHostTrial(active)
+            }, 10_000L)
+        }
         if (nativeHostTracking != null) nativeHostTracking = true
         _settings.value = next
         updateImu()
@@ -2168,7 +2187,7 @@ object Glasses {
 
     private fun closeLink() {
         val l = link ?: return
-        vrDisplayRequest?.takeIf { it.generation == linkGeneration }?.owner = displayOwnerKey()
+        vrDisplayRequest?.takeIf { it.generation == linkGeneration && it.owner == null }?.owner = displayOwnerKey()
         settleNativeChoice()
         nativeChoiceWithoutSerial = false
         linkGeneration++

@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.agent.AgentAccess
+import com.droiddeck.launcher.gpu.SteamVr
 import com.droiddeck.launcher.agent.AgentException
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
@@ -41,7 +42,7 @@ class GlassesVitureControlsTest {
     @Before fun prepare() {
         val context = RuntimeEnvironment.getApplication()
         context.getSharedPreferences("glasses", Context.MODE_PRIVATE).edit().clear().commit()
-        for (name in listOf("app", "handler", "model", "link", "linkDevice", "failedSdkDevice", "retriedSdkDevice", "linkGeneration", "sink", "latest", "imuPackets", "nativeHostTracking", "nativeChoiceWithoutSerial", "vrNativeDof", "nativeFallback", "vrUnavailableSince", "vrStereoRequested", "hostTrial", "deferredHost", "trackingChoice", "hostRequest", "screenChoice", "pendingDisplay", "vrDisplayRequest", "usb", "displays")) {
+        for (name in listOf("app", "handler", "model", "link", "linkDevice", "failedSdkDevice", "retriedSdkDevice", "linkGeneration", "sink", "latest", "imuPackets", "nativeHostTracking", "nativeChoiceWithoutSerial", "vrNativeDof", "vrServers", "nativeFallback", "vrUnavailableSince", "vrStereoRequested", "hostTrial", "deferredHost", "trackingChoice", "hostRequest", "screenChoice", "pendingDisplay", "vrDisplayRequest", "usb", "displays")) {
             fieldsBefore[name] = field(name).get(null)
         }
         field("app").set(null, context)
@@ -49,6 +50,7 @@ class GlassesVitureControlsTest {
         field("model").set(null, VitureProtocol.sdkModel("Beast"))
         field("nativeHostTracking").set(null, null)
         field("nativeChoiceWithoutSerial").set(null, false)
+        field("vrServers").set(null, emptyMap<String, SteamVr.Server>())
         field("pendingDisplay").set(null, null)
         field("vrNativeDof").set(null, null)
         field("nativeFallback").set(null, false)
@@ -196,6 +198,34 @@ class GlassesVitureControlsTest {
         assertEquals(2f, device.nativeDof)
         assertFalse(state.value.vrTrackingRecovery)
         assertTrue(state.value.vrActive)
+    }
+
+    @Test fun reconnectKeepsTheLiveSteamVrOwnersTrackingSuspension() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        device.nativeDof = 2f
+        finishInitialization()
+        Glasses.setVrActive(true)
+        val clock = shadowOf(Looper.getMainLooper())
+        clock.idle()
+        val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("glasses", Context.MODE_PRIVATE)
+        val key = prefs.all.keys.single { it.startsWith("nativeRestore.") }
+        val server = SteamVr.Server(123, 456)
+        field("vrServers").set(null, mapOf(key to server))
+        reconnect("serial-a")
+        var observed: SteamVr.Server? = null
+        Glasses.steamVrUnavailable(100) { null }
+        Glasses.steamVrUnavailable(30_100) {
+            observed = it
+            if (it == server) true else null
+        }
+        clock.idle()
+        assertEquals(server, observed)
+        assertFalse(state.value.vrTrackingRecovery)
+        assertEquals(0f, device.nativeDof)
+        Glasses.setVrActive(false)
+        clock.idle()
+        assertEquals(2f, device.nativeDof)
+        assertTrue((field("vrServers").get(null) as Map<*, *>).isEmpty())
     }
 
     @Test fun inconclusiveServerScanOffersRecoveryAfterSamePairReconnects() {
@@ -402,6 +432,24 @@ class GlassesVitureControlsTest {
         assertNotNull(state.value.viture!!.error)
         val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("glasses", Context.MODE_PRIVATE)
         assertFalse(prefs.all.keys.any { it.startsWith("nativeRestore.") })
+    }
+
+    @Test fun anonymousTrialRollsBackWhenReadbackNeverLetsPollingStart() {
+        field("linkDevice").set(null, glasses(null))
+        field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
+        device.nativeDof = 2f
+        settings.value = settings.value.copy(headTracking = false)
+        finishInitialization()
+        device.beforeHandoff = { device.failDofRead = true }
+        Glasses.setHeadTracking(true)
+        val clock = shadowOf(Looper.getMainLooper())
+        clock.idle()
+        assertEquals(0f, device.nativeDof)
+        clock.idleFor(Duration.ofSeconds(11))
+        assertEquals(listOf(0f, 2f), device.controls.map { it.second })
+        assertTrue(device.trackingRequests.isEmpty())
+        assertFalse(settings.value.headTracking)
+        assertNull(field("hostTrial").get(null))
     }
 
     @Test fun anAnonymousTrialTimeoutCannotReachAReplacementPair() {
@@ -2043,6 +2091,45 @@ class GlassesVitureControlsTest {
         Glasses.set3d(false)
         shadowOf(Looper.getMainLooper()).idle()
         assertFalse(state.value.sbs)
+    }
+
+    private fun startStereoBeforeNativeModeIsKnown() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        prepareUnknownNativeMode()
+        state.value = state.value.copy(height = 1080)
+        finishInitialization()
+        Glasses.setVrActive(true, auto3d = true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(device.controls.isEmpty())
+        assertNotNull(field("vrDisplayRequest").get(null))
+    }
+
+    @Test fun automaticStereoWaitsForNativeModeAndWritesOnce() {
+        startStereoBeforeNativeModeIsKnown()
+        device.nativeMode = 1f
+        device.nativeDisplay = 0x33
+        Glasses.setVrActive(true, auto3d = true)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x37.toFloat()), device.controls)
+        assertNull(field("vrDisplayRequest").get(null))
+    }
+
+    @Test fun automaticStereoWaitingForNativeModeCannotFollowAReplacement() {
+        startStereoBeforeNativeModeIsKnown()
+        reopenWithDisplay("serial-b", 0x33)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertTrue(device.controls.isEmpty())
+        assertNull(field("vrDisplayRequest").get(null))
+    }
+
+    @Test fun leavingVrCancelsStereoWhileNativeModeIsUnknown() {
+        startStereoBeforeNativeModeIsKnown()
+        Glasses.setVrActive(false)
+        device.nativeMode = 1f
+        device.nativeDisplay = 0x33
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertTrue(device.controls.isEmpty())
+        assertNull(field("vrDisplayRequest").get(null))
     }
 
     @Test fun timeoutAndNewRunningReportRearmStereoOnTheGlassesHandler() {

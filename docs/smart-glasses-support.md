@@ -76,6 +76,13 @@ The One Pro+ uses a verified sensor mounting correction for both gyro and accele
 
 Beast and Phantom Beast can handle fixed-screen or smooth-follow head tracking on the glasses. Their **Advanced** tab exposes native mode and built-in tracking after SDK import. DroidDeck pauses its own head tracking while built-in tracking is active and restores the user's host-tracking preference when it is turned off. SteamVR uses host headset poses. When DroidDeck can read the USB serial and active mode, it temporarily turns off built-in tracking and restores that mode on exit. Otherwise it leaves built-in tracking alone, so SteamVR may receive no head movement. Reconnect the glasses or choose host tracking explicitly. That choice persists after SteamVR closes. Importing the SDK alone does not change these device modes.
 
+If SteamVR stops reporting its status, DroidDeck checks for the server after 30 seconds.
+It restores built-in tracking automatically if it can confirm the server has stopped.
+If the result is uncertain, **Restore** becomes available for the same identified glasses
+when built-in tracking is confirmed off. Use it only after SteamVR has stopped. If DroidDeck
+still sees the original server or cannot verify the glasses, stop SteamVR or end the
+session. Reconnect the same glasses so DroidDeck can read their serial and restore the saved mode.
+
 The phone remains the touch/control surface. DroidDeck mirrors its own visible UI into a tracked glasses presentation; it does not capture Android's entire desktop or other apps. Android 29+ can include app dialogs/popups, while Android 26–28 captures the activity's decor only. System keyboards and permission prompts, secure windows, and separately composed `SurfaceView` content stay on their existing surfaces. Menu recentering does not change the VR floor origin. See [tracked-menu behavior](development/glasses-menu-tracking.md).
 
 ## Luma Ultra tracking qualifications

@@ -50,12 +50,16 @@ and `glasses raw`. On a VITURE SDK link, `glasses set headTracking on` and
 `glasses set 3dof on` require opt-in if built-in tracking is active or its state is unknown.
 When built-in tracking is confirmed off and commands are disabled, these requests and the
 corresponding UI clicks only save app preferences. A queued UI click expires if the glasses
-change, while a structured command can still save the preference. Other links and
-disconnected head-tracking settings also only update app preferences.
+change, while a structured command can still save the preference.
+`headTracking` can save a preference while disconnected. `3dof` requires a connected link
+that supports screen tracking. When disconnected or using a link without an IMU, a `3dof`
+request still returns `pending` but saves nothing.
 A `pending` response acknowledges the request. Check `glasses status` for the applied settings
 and any device error. Agent UI clicks require the same opt-in for hardware tracking changes,
 locking the display button, starting a VITURE import, deleting the saved SDK or using the camera preview.
-Only the wearer can confirm installation of the selected SDK, even with commands enabled.
+The bridge rejects `ui click` on the SDK installation confirmation button even with commands
+enabled. DroidDeck trusts Android input, including `ui tap` from an authorized ADB host.
+Such a host can confirm the installation of the selected SDK.
 
 The developer toggle switches directly without a confirmation dialog. The bridge refuses to change it through `ui`
 or preference writes. `prefs set` refuses to change the type a key is stored as; remove the key
