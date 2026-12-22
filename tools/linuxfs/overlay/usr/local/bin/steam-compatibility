@@ -2795,8 +2795,11 @@ def steam_layer_libraries(home):
         layer = read_json(os.path.join(directory, name)) if name.endswith(".json") else {}
         layer = layer.get("layer") if isinstance(layer, dict) else None
         library = layer.get("library_path") if isinstance(layer, dict) else None
-        if isinstance(library, str) and "\0" not in library:
-            found.append(os.path.realpath(library))
+        if isinstance(library, str):
+            try:
+                found.append(os.path.realpath(library))
+            except ValueError:
+                continue
     return found
 
 

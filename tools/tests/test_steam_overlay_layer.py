@@ -90,10 +90,12 @@ class SteamOverlayLayer(unittest.TestCase):
 
     def test_an_unusable_library_path_does_not_hide_steams_own_registration(self):
         self.library.write_bytes(elf(64, 183))
-        self.steam_file("a.json", "bad\0path")
         self.steam_file("b.json", self.library)
-        self.assertFalse(self.register())
-        self.assertFalse(self.target.exists())
+        for path in ("bad\0path", "bad\ud800path"):
+            with self.subTest(path=ascii(path)):
+                self.steam_file("a.json", path)
+                self.assertFalse(self.register())
+                self.assertFalse(self.target.exists())
 
     def test_unreadable_layer_files_are_skipped(self):
         self.library.write_bytes(elf(64, 183))
