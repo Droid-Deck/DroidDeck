@@ -5,6 +5,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -12,6 +15,9 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.agent.AgentAccess
+import com.droiddeck.launcher.agent.AgentException
+import com.droiddeck.launcher.agent.AgentSettings
 import com.droiddeck.launcher.agent.AgentUi
 import com.droiddeck.launcher.glasses.GlassesState
 import com.droiddeck.launcher.glasses.VitureDeviceState
@@ -45,6 +51,44 @@ class VitureDeviceControlsTest {
             assertEquals(labels.size, labels.distinct().size)
             assertEquals(true, labels.contains(RuntimeEnvironment.getApplication().getString(R.string.viture_device_tab)))
         }
+    }
+
+    @Test fun settingsMenuExcludesForeignOptionsAndWearerApproval() {
+        val app = RuntimeEnvironment.getApplication()
+        var approved = false
+        var picked = false
+        compose.setContent {
+            val host = rememberMenuHost()
+            Column {
+                ChoiceChip(host, "test-choice", "Quality", listOf(1 to "First", 2 to "Second"), 1) { picked = it == 2 }
+                Column(Modifier.settingOptions(Any())) {
+                    MenuItem("Second", false) { error("Other menu") }
+                }
+                MenuItem("Approve", false, modifier = Modifier.testTag("wearer")) {
+                    AgentAccess.requireWearerApproval()
+                    approved = true
+                }
+            }
+        }
+        compose.renderPendingChanges()
+        val anchor = compose.onNodeWithTag("setting-test-choice")
+        val owner = checkNotNull(anchor.fetchSemanticsNode().config.getOrNull(SettingMenuAnchor))
+        anchor.performClick()
+        compose.renderPendingChanges()
+        val option = compose.onAllNodesWithText("Second", substring = true).fetchSemanticsNodes()
+            .single { AgentSettings.optionFor(it, owner) }
+        val approval = compose.onNodeWithTag("wearer").fetchSemanticsNode()
+        compose.runOnIdle {
+            assertFalse(AgentSettings.optionFor(approval, owner))
+            val denied = runCatching { AgentUi.click(app, approval) }.exceptionOrNull()
+            assertEquals("PROTECTED_CONTROL", (denied as AgentException).code)
+            assertFalse(approved)
+            AgentUi.click(app, option)
+            assertEquals(true, picked)
+        }
+        compose.renderPendingChanges()
+        compose.onNodeWithTag("wearer").performClick()
+        assertEquals(true, approved)
     }
 
     @Test fun wearReadingsStayVisibleLocallyAndOutOfAgentQueries() {

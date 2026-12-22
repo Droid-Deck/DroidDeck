@@ -125,6 +125,18 @@ class AgentSecurityTest {
         }
     }
 
+    @Test fun abandonedUiRequestNeverClicksAfterTheMainThreadResumes() {
+        val clicked = java.util.concurrent.atomic.AtomicBoolean()
+        val task = java.util.concurrent.FutureTask {
+            runCatching { AgentUi.onMain(timeoutMs = 30) { clicked.set(true) } }.exceptionOrNull()
+        }
+        Thread(task).start()
+        val failure = task.get(3, java.util.concurrent.TimeUnit.SECONDS)
+        assertEquals("TIMEOUT", (failure as AgentException).code)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertFalse(clicked.get())
+    }
+
     @Test fun agentClicksCheckTrackingAuthorityBeforePostingAndLeaveWearerControlsAlone() = withSdkLink {
         val actions = listOf<() -> Unit>(
             { Glasses.setHeadTracking(true) },

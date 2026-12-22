@@ -41,13 +41,14 @@ class GlassesVitureControlsTest {
     @Before fun prepare() {
         val context = RuntimeEnvironment.getApplication()
         context.getSharedPreferences("glasses", Context.MODE_PRIVATE).edit().clear().commit()
-        for (name in listOf("app", "handler", "model", "link", "linkDevice", "failedSdkDevice", "retriedSdkDevice", "linkGeneration", "sink", "latest", "imuPackets", "nativeHostTracking", "vrNativeDof", "nativeFallback", "vrUnavailableSince", "vrStereoRequested", "hostTrial", "deferredHost", "trackingChoice", "hostRequest", "screenChoice", "pendingDisplay", "vrDisplayRequest", "usb", "displays")) {
+        for (name in listOf("app", "handler", "model", "link", "linkDevice", "failedSdkDevice", "retriedSdkDevice", "linkGeneration", "sink", "latest", "imuPackets", "nativeHostTracking", "nativeChoiceWithoutSerial", "vrNativeDof", "nativeFallback", "vrUnavailableSince", "vrStereoRequested", "hostTrial", "deferredHost", "trackingChoice", "hostRequest", "screenChoice", "pendingDisplay", "vrDisplayRequest", "usb", "displays")) {
             fieldsBefore[name] = field(name).get(null)
         }
         field("app").set(null, context)
         field("handler").set(null, handler)
         field("model").set(null, VitureProtocol.sdkModel("Beast"))
         field("nativeHostTracking").set(null, null)
+        field("nativeChoiceWithoutSerial").set(null, false)
         field("pendingDisplay").set(null, null)
         field("vrNativeDof").set(null, null)
         field("nativeFallback").set(null, false)
@@ -627,6 +628,33 @@ class GlassesVitureControlsTest {
         assertFalse(context.getSharedPreferences("glasses", Context.MODE_PRIVATE).getBoolean("headTracking", true))
         assertTrue(replacement.controls.isEmpty())
         assertTrue(replacement.trackingRequests.isEmpty())
+    }
+
+    @Test fun screenPreferenceSurvivesSupportedReplacementsWithoutHardwareWrites() {
+        val context = RuntimeEnvironment.getApplication()
+        AgentAccess.setCommandsEnabled(context, true)
+        try {
+            for (on in listOf(true, false)) {
+                AgentAccess.dispatchUiAction(context) { Glasses.setAgent3dof(on) }
+                field("linkGeneration").setLong(null, field("linkGeneration").getLong(null) + 1)
+                device = RecordingDevice().apply { nativeDof = 2f }
+                field("link").set(null, device)
+                state.value = state.value.copy(supportsScreen3dof = true, viture = state.value.viture!!.copy(nativeDof = 2))
+                shadowOf(Looper.getMainLooper()).idle()
+                assertEquals(if (on) GlassesSettings.PICTURE_SCREEN else GlassesSettings.PICTURE_AUTO, settings.value.picture3d)
+                assertTrue(settings.value.gameOnGlasses)
+                assertFalse(settings.value.headTracking)
+                assertTrue(device.controls.isEmpty())
+                assertTrue(device.trackingRequests.isEmpty())
+            }
+            AgentAccess.dispatchUiAction(context) { Glasses.setAgent3dof(true) }
+            field("linkGeneration").setLong(null, field("linkGeneration").getLong(null) + 1)
+            state.value = state.value.copy(supportsScreen3dof = false)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(GlassesSettings.PICTURE_AUTO, settings.value.picture3d)
+        } finally {
+            AgentAccess.setCommandsEnabled(context, false)
+        }
     }
 
     @Test fun bridgeOnSurvivesAPlainLinkReplacementWithoutChangingHardware() {
@@ -1398,32 +1426,47 @@ class GlassesVitureControlsTest {
         assertEquals(2f, device.nativeDof)
     }
 
-    @Test fun unidentifiedHostHandoffCannotHideAnOutstandingRestore() {
+    @Test fun unidentifiedPairAcceptsHostTrackingWithoutTakingAnotherPairsRestore() {
         reconnectAfterRejectedRestore("serial-a", null)
         settings.value = settings.value.copy(headTracking = false)
         Glasses.setHeadTracking(true)
         shadowOf(Looper.getMainLooper()).idle()
-        assertNotNull(state.value.viture!!.error)
-        assertFalse(settings.value.headTracking)
+        assertNull(state.value.viture!!.error)
+        assertTrue(settings.value.headTracking)
         assertTrue(device.controls.isEmpty())
         reconnect("serial-a")
         assertEquals(2f, device.nativeDof)
     }
 
-    @Test fun unidentifiedOffWaitsForTheSerialBeforeCancellingAPersistedRestore() {
+    @Test fun unidentifiedOffOnlyRetiresTheRestoreIfTheSameLinkProvesItsSerial() {
         reconnectAfterRejectedRestore("serial-a", null)
         Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 0f)
         shadowOf(Looper.getMainLooper()).idle()
-        assertNotNull(state.value.viture!!.error)
-        assertTrue(device.controls.isEmpty())
+        assertNull(state.value.viture!!.error)
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DOF to 0f), device.controls)
         val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("glasses", Context.MODE_PRIVATE)
         assertTrue(prefs.all.keys.any { it.startsWith("nativeRestore.") })
         field("linkDevice").set(null, glasses("serial-a"))
-        Glasses.setVitureControl(VitureSdk.CONTROL_NATIVE_DOF, 0f)
-        shadowOf(Looper.getMainLooper()).idle()
-        assertNull(state.value.viture!!.error)
+        finishInitialization()
+        assertTrue(prefs.all.keys.none { it.startsWith("nativeRestore.") })
+        assertEquals(0f, device.nativeDof)
         reconnect("serial-a")
         assertTrue(device.controls.isEmpty())
+    }
+
+    @Test fun lateSerialOnAnotherPairDoesNotCancelTheOriginalRestore() {
+        reconnectAfterRejectedRestore("serial-a", null)
+        device.nativeDof = 1f
+        finishInitialization()
+        Glasses.setPoseSink(Glasses.PoseSink { _, _, _, _, _ -> })
+        Glasses.setHeadTracking(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0f, device.nativeDof)
+        field("linkDevice").set(null, glasses("serial-b"))
+        finishInitialization()
+        assertEquals(0f, device.nativeDof)
+        reconnect("serial-a")
+        assertEquals(2f, device.nativeDof)
     }
 
     @Test fun sdkModeRestoredByPausingTrackingWinsOverTheOlderVrRestore() {
@@ -2420,18 +2463,54 @@ class GlassesVitureControlsTest {
         assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x33.toFloat()), device.controls)
     }
 
-    @Test fun unreadableSerialExpiresManualChoiceWithoutChangingTheReplacementDisplay() {
+    @Test fun unreadableSerialKeepsManualEvidenceWithoutChangingTheReplacementDisplay() {
         stopWithUnconfirmedManualChoice()
         reopenWithDisplay(null, 0x3d)
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
         assertNotNull(field("pendingDisplay").get(null))
         assertFalse(state.value.viture!!.displaySelected)
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(19))
-        assertNull(field("pendingDisplay").get(null))
+        assertTrue(state.value.displayVerificationPending)
         assertEquals(RuntimeEnvironment.getApplication().getString(R.string.viture_display_identity_unknown),
             state.value.viture!!.error)
         assertTrue(device.controls.isEmpty())
         assertFalse((field("modeState").get(null) as GlassesModeState).restorePending)
+    }
+
+    private fun expireVrRestoreOnReconnectedPair() {
+        startUnconfirmedVrStereo()
+        reopenWithDisplay(null, 0x37)
+        assertTrue(state.value.sbs)
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(23))
+        assertTrue(state.value.displayVerificationPending)
+    }
+
+    @Test fun expiredVrRestoreWaitsForMatchingSerialAndRetriesOnlyOnce() {
+        expireVrRestoreOnReconnectedPair()
+        val modes = field("modeState").get(null) as GlassesModeState
+        assertTrue(modes.verifyingVrDisplay)
+        assertFalse(modes.restorePending)
+        Glasses.retryVitureDisplayVerification(state.value.viture!!)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(device.controls.isEmpty())
+        field("linkDevice").set(null, glasses("serial-a"))
+        Glasses.retryVitureDisplayVerification(state.value.viture!!)
+        shadowOf(Looper.getMainLooper()).idle()
+        Glasses.retryVitureDisplayVerification(state.value.viture!!)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x33.toFloat()), device.controls)
+        assertFalse(state.value.displayVerificationPending)
+        assertFalse(modes.restorePending)
+    }
+
+    @Test fun expiredVrRestoreNeverWritesToAPairWithADifferentSerial() {
+        expireVrRestoreOnReconnectedPair()
+        field("linkDevice").set(null, glasses("serial-b"))
+        Glasses.retryVitureDisplayVerification(state.value.viture!!)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(device.controls.isEmpty())
+        assertFalse(state.value.displayVerificationPending)
     }
 
     @Test fun vrStopWaitsForSerialEvenWithoutAManualDisplayChoice() {
@@ -2624,8 +2703,9 @@ class GlassesVitureControlsTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(15))
         Glasses::class.java.getDeclaredMethod("closeLink").apply { isAccessible = true }.invoke(Glasses)
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(6))
-        reopenWithDisplay("serial-a", 0x37)
+        reopenWithDisplay(null, 0x37)
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertTrue(state.value.displayVerificationPending)
         assertTrue(device.controls.isEmpty())
         assertFalse((field("modeState").get(null) as GlassesModeState).restorePending)
     }

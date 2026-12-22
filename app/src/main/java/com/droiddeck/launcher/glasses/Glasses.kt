@@ -179,6 +179,7 @@ object Glasses {
     private var glassesMode = 0
     private var autoModeSent = false
     private var nativeHostTracking: Boolean? = null
+    private var nativeChoiceWithoutSerial = false
     private data class DeferredHost(val generation: Long, val key: String?, val previous: GlassesSettings, val screen: Long?)
     private var deferredHost: DeferredHost? = null
     private data class NativeRestore(val dof: Int, val generation: Long, val key: String?, val temporary: Boolean = true) {
@@ -577,7 +578,7 @@ object Glasses {
     }
 
     private fun verifyPendingDisplay() {
-        if (pendingDisplay?.awaitingEvidence != true) return
+        if (pendingDisplay?.awaitingEvidence != true && !modeState.verifyingVrDisplay) return
         val sdk = link as? VitureDeviceLink ?: return
         readVitureDevice(sdk)
         retryDisplayEvidence()
@@ -850,6 +851,7 @@ object Glasses {
         val handoff = command == VitureSdk.CONTROL_NATIVE_MODE && value == 1f && !old.nativeTracking
         if (rc == 0) {
             if (dofAction == DofAction.HOST) nativeFallback = false
+            if (explicitTracking) nativeChoiceWithoutSerial = vrNativeDof == null && nativeRestoreKey() == null
             val choiceSaved = !explicitTracking || explicitOff || clearNativeRestore(accepted = true)
             if (command == VitureSdk.CONTROL_NATIVE_MODE || command == VitureSdk.CONTROL_NATIVE_DOF) trackingChoice++
             if (command == VitureSdk.CONTROL_NATIVE_DISPLAY || command == VitureSdk.CONTROL_NATIVE_MODE) pendingDisplay = null
@@ -924,6 +926,7 @@ object Glasses {
             .copy(linkGeneration = linkGeneration)
         if (link !== sdk) return
         // Retained values are for presentation only. Reconcile pending writes against this read.
+        settleNativeChoice()
         val device = settleNativeDisplay(readback).retainingNativeTracking(previous).withTrackingRecovery()
         val stereo = isStereoDisplay(width, device)
         if (stereo) confirmStereo(linkDevice?.productId)
@@ -941,11 +944,10 @@ object Glasses {
         return "nativeRestore.${device.productId}.${VitureSpatialIdentity.fromSerialHash(hash) ?: return null}"
     }
 
-    private fun unidentifiedNativeRestore(): Boolean {
-        val product = linkDevice?.productId ?: return false
-        return app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all.keys.any {
-            it.startsWith("nativeRestore.$product.")
-        }
+    private fun settleNativeChoice() {
+        if (!nativeChoiceWithoutSerial || vrNativeDof != null) return
+        val key = nativeRestoreKey() ?: return
+        if (clearNativeRestore(key = key)) nativeChoiceWithoutSerial = false
     }
 
     private fun VitureDeviceState.withTrackingRecovery(): VitureDeviceState {
@@ -964,7 +966,6 @@ object Glasses {
     private fun explicitNativeOff(sdk: VitureDeviceLink): Int {
         val queued = vrNativeDof
         val key = queued?.key ?: nativeRestoreKey()
-        if (key == null && unidentifiedNativeRestore()) return -10
         val saved = key?.let(::savedNativeRestore) ?: 0
         if (queued == null && saved == 0) return sdk.deviceControl(VitureSdk.CONTROL_NATIVE_DOF, 0f, 0)
 
@@ -1061,7 +1062,7 @@ object Glasses {
 
     private fun syncVitureTracking(device: VitureDeviceState, allowHandoff: Boolean = true) {
         if (!device.nativeTrackingKnown) return
-        if (allowHandoff && device.supportsNative && vrNativeDof == null) {
+        if (allowHandoff && device.supportsNative && vrNativeDof == null && !nativeChoiceWithoutSerial) {
             val key = nativeRestoreKey()
             val saved = key?.let(::savedNativeRestore)
             if (saved != null && saved in 1..2) {
@@ -1121,10 +1122,6 @@ object Glasses {
             picture3d = if (screen) GlassesSettings.PICTURE_SCREEN else previous.picture3d)
         val previousRestore = vrNativeDof
         val key = previousRestore?.key ?: nativeRestoreKey()
-        if (key == null && unidentifiedNativeRestore()) {
-            vitureError(-10)
-            return
-        }
         if (device?.nativeTracking == true && !_state.value.vrActive && !hasPoseConsumer()) {
             // Setup can select host tracking before any view is ready to consume poses.
             val pending = deferredHost
@@ -1177,6 +1174,7 @@ object Glasses {
             }
             editor.apply()
         }
+        nativeChoiceWithoutSerial = key == null
         hostTrial = trial
         vrNativeDof = trial?.restore
         if (nativeHostTracking != null) nativeHostTracking = true
@@ -1214,9 +1212,22 @@ object Glasses {
     }
 
     fun set3dof(on: Boolean, generation: Long = linkGeneration) = postTrackingChoice(on, generation) {
-        if (!_state.value.supportsScreen3dof) return@postTrackingChoice
+        applyScreenTracking(on, sameLink = true)
+    }
+
+    internal fun setAgent3dof(on: Boolean) {
+        val generation = linkGeneration
+        val target = link
+        post(requiresCommands = on && target is VitureDeviceLink) {
+            applyScreenTracking(on, target != null && generation == linkGeneration && link === target)
+        }
+    }
+
+    private fun applyScreenTracking(on: Boolean, sameLink: Boolean) {
+        if (!_state.value.supportsScreen3dof) return
         screenChoice++
-        if (on) enableHostTracking(screen = true)
+        if (on && !sameLink) saveHostPreference(screen = true)
+        else if (on) enableHostTracking(screen = true)
         else update { it.copy(picture3d = if (it.picture3d == GlassesSettings.PICTURE_SCREEN)
             GlassesSettings.PICTURE_AUTO else it.picture3d) }
     }
@@ -1254,11 +1265,16 @@ object Glasses {
         if (!on) return post { disableHostTracking(generation == linkGeneration && link === target) }
         post(requiresCommands = target is VitureDeviceLink) {
             if (target != null && generation == linkGeneration && link === target) return@post enableHostTracking()
-            // A connection made after this preference request cannot authorize a device write.
-            val native = nativeHostTracking != null || _state.value.viture?.nativeTracking == true
-            if (native) nativeHostTracking = on
-            update { it.copy(headTracking = on && !native) }
+            saveHostPreference(screen = false)
         }
+    }
+
+    private fun saveHostPreference(screen: Boolean) {
+        // A connection made after this preference request cannot authorize a device write.
+        val native = nativeHostTracking != null || _state.value.viture?.nativeTracking == true
+        if (native) nativeHostTracking = true
+        update { it.copy(headTracking = !native, gameOnGlasses = screen || it.gameOnGlasses,
+            picture3d = if (screen) GlassesSettings.PICTURE_SCREEN else it.picture3d) }
     }
 
     fun setHeadTracking(on: Boolean, generation: Long = linkGeneration) = postTrackingChoice(on, generation) {
@@ -1412,7 +1428,8 @@ object Glasses {
             vrNativeDof?.temporary != true || updated.linkGeneration != linkGeneration)) {
             updated.copy(vrTrackingRecovery = false)
         } else updated
-        val waiting = next.viture != null && pendingDisplay?.awaitingEvidence == true
+        val waiting = next.viture != null && (pendingDisplay?.awaitingEvidence == true ||
+            (modeState.verifyingVrDisplay && SystemClock.uptimeMillis() >= (modeState.identityDeadline ?: Long.MAX_VALUE)))
         _state.value = if (next.displayVerificationPending == waiting && next.linkGeneration == linkGeneration) next
             else next.copy(displayVerificationPending = waiting, linkGeneration = linkGeneration)
     }
@@ -2041,8 +2058,14 @@ object Glasses {
         val manual = pendingDisplay?.takeIf { it.inherited }
         val owner = modeState.vrOwnerKey
         val current = owner?.let(::lookupDisplayOwner)
-        if (manual?.awaitingEvidence == true && owner != null && current == null) {
+        if (owner != null && current == null && (manual?.awaitingEvidence == true || modeState.verifyingVrDisplay)) {
+            if (manual != null && !manual.awaitingEvidence) pendingDisplay = manual.copy(awaitingEvidence = true)
             publish { it.copy(viture = it.viture?.copy(error = app.getString(R.string.viture_display_identity_unknown))) }
+            return true
+        }
+        if (manual == null && pendingDisplay == null && modeState.verifyingVrDisplay && owner != null && current == owner) {
+            modeState.linkOpened(owner, SystemClock.uptimeMillis())
+            resumePendingRestore()
             return true
         }
         if (manual != null) pendingDisplay = null
@@ -2118,6 +2141,8 @@ object Glasses {
     private fun closeLink() {
         val l = link ?: return
         vrDisplayRequest?.takeIf { it.generation == linkGeneration }?.owner = displayOwnerKey()
+        settleNativeChoice()
+        nativeChoiceWithoutSerial = false
         linkGeneration++
         // Retain the manual choice for same-unit readback, never the old link's scheduled work.
         if (modeState.missingVrOwner) modeState.captureVrOwner(displayOwnerKey())

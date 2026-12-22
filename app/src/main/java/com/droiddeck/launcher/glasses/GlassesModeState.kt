@@ -17,9 +17,9 @@ internal class GlassesModeState(private val timeoutMs: Long) {
     private var reconnectedUntil: Long? = null
     var identityDeadline: Long? = null
         private set
-    var restorePending = false
-        get() = field && identityDeadline == null
-        private set
+    private var restoreRequested = false
+    val restorePending: Boolean get() = restoreRequested && identityDeadline == null
+    val verifyingVrDisplay: Boolean get() = identityDeadline != null && (restoreRequested || vrOwned)
     val pendingStereo: Boolean get() = deadline != null
     val nextCheckAt: Long? get() = listOfNotNull(deadline, reconnectDeadline).minOrNull()
 
@@ -66,7 +66,7 @@ internal class GlassesModeState(private val timeoutMs: Long) {
         verifyVrOwner = false
         vrOwnerKey = null
         vrOwned = false
-        restorePending = false
+        restoreRequested = false
     }
 
     fun manualDisplayAccepted() {
@@ -92,7 +92,7 @@ internal class GlassesModeState(private val timeoutMs: Long) {
     fun stopVr(): Boolean {
         if (vrOwned) {
             vrOwned = false
-            restorePending = true
+            restoreRequested = true
         }
         return restorePending
     }
@@ -124,7 +124,7 @@ internal class GlassesModeState(private val timeoutMs: Long) {
         }
         deadline = null
         vrOwned = false
-        restorePending = true
+        restoreRequested = true
         return Confirmation.FAILED
     }
 }

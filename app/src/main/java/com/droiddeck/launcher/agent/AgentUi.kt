@@ -17,9 +17,9 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.TimeoutException
 
 object AgentUi {
     private const val TIMEOUT_MS = 5_000L
@@ -161,15 +161,18 @@ object AgentUi {
         AgentAccess.dispatchUiAction(context) { action() }
     }
 
-    internal fun <T> onMain(block: () -> T): T {
+    internal fun <T> onMain(timeoutMs: Long = TIMEOUT_MS, block: () -> T): T {
         if (Looper.myLooper() == Looper.getMainLooper()) return block()
-        val result = AtomicReference<Result<T>>()
-        val done = CountDownLatch(1)
-        Handler(Looper.getMainLooper()).post {
-            result.set(runCatching(block))
-            done.countDown()
+        val main = Handler(Looper.getMainLooper())
+        val task = FutureTask { runCatching(block) }
+        if (!main.post(task)) throw AgentException("TIMEOUT", "The UI thread is unavailable")
+        val answer = try {
+            task.get(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            throw AgentException("TIMEOUT", "The UI thread did not answer")
+        } finally {
+            if (task.cancel(false)) main.removeCallbacks(task)
         }
-        if (!done.await(TIMEOUT_MS, TimeUnit.MILLISECONDS)) throw AgentException("TIMEOUT", "The UI thread did not answer")
-        return result.get().getOrThrow()
+        return answer.getOrThrow()
     }
 }

@@ -503,6 +503,7 @@ private fun SessionFrameGenEngine(
     val label = stringResource(R.string.frame_gen_engine)
     val selectedLabel = options.firstOrNull { (engine, _) -> engine == mode.engine }?.second
         ?: options.first().second
+    val menuOwner = remember { Any() }
     val key = "frame-generation-engine"
     val open = host.open == key
     val input = LocalInputModeManager.current
@@ -538,7 +539,7 @@ private fun SessionFrameGenEngine(
                     ValueChip(
                         selectedLabel, open,
                         modifier = focusModifier.focusRequester(anchor).onFocusChanged { anchorFocused = it.isFocused }
-                            .heightIn(min = 48.dp).testTag("setting-$key")
+                            .heightIn(min = 48.dp).testTag("setting-$key").settingAnchor(menuOwner)
                             .semantics { contentDescription = label; stateDescription = selectedLabel },
                     ) {
                         if (open) close()
@@ -557,7 +558,7 @@ private fun SessionFrameGenEngine(
     }
     Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))
     if (open) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp).controllerBack(close)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp).controllerBack(close).settingOptions(menuOwner)) {
             options.forEach { (engine, text) ->
                 val selected = engine == mode.engine
                 val awaitingInstall = engine == FrameGen.ENGINE_LSFG && !losslessReady

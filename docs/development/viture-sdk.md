@@ -130,7 +130,11 @@ gets up to two delayed retries.
 Without a readable serial or a confirmed mode, DroidDeck leaves built-in
 tracking unchanged. SteamVR can run without receiving head poses from these
 glasses. Reconnect with a readable serial to retry automatically, or explicitly
-select host tracking to make a lasting change. If the glasses reconnect during
+select host tracking. A tracking choice on an unidentified pair applies to the
+current connection. If its serial becomes readable on that connection, the new
+choice replaces the saved mode for that serial. Otherwise any saved mode stays
+with the original pair for its next identified connection.
+If the glasses reconnect during
 SteamVR, DroidDeck requests the same handoff when the device reports its
 tracking mode. If the glasses reject it, SteamVR stays active and the glasses
 keep tracking until a successful handoff. If the host pose stream fails to open
