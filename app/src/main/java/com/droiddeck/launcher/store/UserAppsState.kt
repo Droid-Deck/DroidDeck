@@ -57,7 +57,7 @@ object UserAppsState {
         // another app may be given this one's key
         forgetCheck(target.key)
         run(context, target.name, R.string.user_apps_removed, key = target.key) { app, progress ->
-            UserAppShortcuts.afterRemoval(UserApps.remove(app, target, progress)) { UserAppShortcuts.disable(app, target) }
+            UserApps.remove(app, target, { UserAppShortcuts.disable(app, target) }, progress)
         }
     }
 

@@ -339,20 +339,79 @@ class AppImageManagerTest {
     }
 
     @Test fun theDesktopsImportOfAnOlderFileGoesOnceTheNewOneIsThere() = inRuntime { context ->
+        val path = "/root/Tool.AppImage"
+        val file = File(dir, "Tool.AppImage").apply { writeText("old") }
+        val oldKey = AppImageManager.importKey(path, file)!!
         val old = imported(context, "old")
-        File(old, "desktop-import").writeText("1111\n/root/Tool.AppImage")
-        assertNull(AppImageManager.desktopImport(context, "2222", "/root/Tool.AppImage"))
+        File(old, "desktop-import").writeText("$oldKey\n$path")
+        file.writeText("newer")
+        val newKey = AppImageManager.importKey(path, file)!!
+        assertNull(AppImageManager.desktopImport(context, newKey, path, file))
         assertEquals(listOf("old"), AppImageManager.list(context).map { it.id })
         assertTrue(File(old, ".instance").setLastModified(1_000_000))
         val new = imported(context, "new")
-        File(new, "desktop-import").writeText("2222\n/root/Tool.AppImage")
+        File(new, "desktop-import").writeText("$newKey\n$path")
         // the older import, when it ends last, does not take the newer one away
-        assertEquals("old", AppImageManager.desktopImport(context, "1111", "/root/Tool.AppImage"))
+        assertEquals("old", AppImageManager.desktopImport(context, oldKey, path, file))
         assertTrue(new.exists() && !File(new, ".removed").exists())
-        duringASession { assertEquals("new", AppImageManager.desktopImport(context, "2222", "/root/Tool.AppImage")) }
+        duringASession { assertEquals("new", AppImageManager.desktopImport(context, newKey, path, file)) }
         assertEquals("old", File(old, "app/AppRun").readText())
         assertEquals(listOf("new"), AppImageManager.list(context).map { it.id })
         assertTrue(!old.exists())
+    }
+
+    @Test fun anImportOfAnOlderFileMadeLateLeavesTheNewerOne() = inRuntime { context ->
+        val path = "/root/Tool.AppImage"
+        val file = File(dir, "Tool.AppImage").apply { writeText("old") }
+        val oldKey = AppImageManager.importKey(path, file)!!
+        file.writeText("newer")
+        val new = imported(context, "new")
+        File(new, "desktop-import").writeText("${AppImageManager.importKey(path, file)}\n$path")
+        assertTrue(File(new, ".instance").setLastModified(1_000_000))
+        File(imported(context, "old"), "desktop-import").writeText("$oldKey\n$path")
+        assertEquals("old", AppImageManager.desktopImport(context, oldKey, path, file))
+        assertEquals(listOf("new", "old"), AppImageManager.list(context).map { it.id }.sorted())
+    }
+
+    @Test fun theDesktopAndDroidDeckGiveAnImageTheSameKey() {
+        // hashlib.sha1("%s\0%d\0%d" % (path, st_size, st_mtime_ns)) in droiddeck-open
+        assertEquals("2146cba68fce1ae8", AppImageManager.importKey("/root/Tool.AppImage", 1, 1_700_000_000, 123_456_789))
+    }
+
+    @Test fun onlyARemovalOfTheAppItselfCountsAsOne() = inRuntime { context ->
+        imported(context, "tool")
+        val app = UserApps.list(context).single { it.key == "appimage:tool" }
+        var removed = 0
+        assertTrue(AppImageManager.remove(context, "tool", "another") { removed++ })
+        assertEquals(0, removed)
+        assertNull(UserApps.remove(context, app, { removed++ }) { _, _ -> })
+        assertEquals(1, removed)
+    }
+
+    @Test fun anUpdateLeavesTheRecordOfOneThatIsNotCompleteYet() = inRuntime { context ->
+        val dir = imported(context, "tool")
+        org.robolectric.shadows.ShadowStatFs.registerStats(dir.path, 1000, 1000, 1000)
+        val work = File(dir, ".import-1")
+        File(work, "app").mkdirs()
+        File(work, "app/AppRun").writeText("first")
+        File(work, "image.AppImage").writeText("first")
+        // a folder in its place: the version cannot be written
+        File(dir, "version/x").mkdirs()
+        assertTrue(AppImageManager.putInPlace(work, dir, mapOf("version" to "2")))
+        val record = File(dir, ".pending").readText()
+        val instance = AppImageManager.instance(dir)
+        val problem = AppImageManager.replace(context, "tool", instance, image(183), mapOf("version" to "3"), AppImageManager.imageState(dir),
+            unpack = { into ->
+                File(into, "app").mkdirs()
+                File(into, "app/AppRun").writeText("second")
+                File(into, "image.AppImage").writeText("second")
+                null
+            }) {}
+        assertTrue(problem != null)
+        assertEquals(record, File(dir, ".pending").readText())
+        assertTrue(File(dir, "version").deleteRecursively())
+        AppImageManager.list(context)
+        assertEquals("2", File(dir, "version").readText())
     }
 
     @Test fun anEditDoesNotBringARemovedAppBack() = inRuntime { context ->

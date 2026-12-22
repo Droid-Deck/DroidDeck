@@ -103,6 +103,16 @@ static int may_execute(int fd, const char *path, const struct stat *st) {
 // "device:inode" of the file that was looked at
 #define SEEN_SIZE 48
 
+// Whether a program has the file open for writing: the kernel starts no such file (ETXTBSY). It gives a read lease
+// under the same condition, and only to the file's owner.
+static int being_written(int fd) {
+  fcntl(fd, F_SETSIG, SIGURG);  // sent when the lease is broken: SIGIO, its default, would end this program
+  if (fcntl(fd, F_SETLEASE, F_RDLCK) != 0) return errno == EAGAIN;
+  fcntl(fd, F_SETLEASE, F_UNLCK);
+  return 0;
+}
+
+// 1 for an AppImage, -1 for one that a program has open for writing, which the kernel would not start (ETXTBSY)
 static int appimage_file(const char *path, int executable, char *seen) {
   if (!path || !routing_appimages() || !strcmp(path, APPIMAGE_HANDLER)) return 0;
   // nonblocking: a FIFO would wait for a writer before fstat could turn it away
@@ -112,6 +122,7 @@ static int appimage_file(const char *path, int executable, char *seen) {
   unsigned char head[sizeof(Elf64_Ehdr)];
   ssize_t n = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (!executable || may_execute(fd, path, &st)) ? read(fd, head, sizeof head) : -1;
   int found = n >= (ssize_t)sizeof head && !memcmp(head, ELFMAG, SELFMAG) && appimage(fd, head, n);
+  if (found && executable && being_written(fd)) found = -1;
   if (found && seen) snprintf(seen, SEEN_SIZE, "%llu:%llu", (unsigned long long)st.st_dev, (unsigned long long)st.st_ino);
   close(fd);
   return found;
@@ -180,9 +191,13 @@ static int count(char *const argv[]) {
   return n;
 }
 
+// handler_of() for an AppImage that is being written: ETXTBSY
+static const char busy[] = "";
+
 // The handler for a path about to be run, NULL when it runs as it is. Asked once: the file may change meanwhile.
 static const char *handler_of(const char *path, char *seen) {
-  if (routed_appimage(path, seen)) return APPIMAGE_HANDLER;
+  int routed = routed_appimage(path, seen);
+  if (routed) return routed < 0 ? busy : APPIMAGE_HANDLER;
   return handing_off() && foreign(path, ENOEXEC) ? BINFMT_HANDLER : NULL;
 }
 
@@ -201,13 +216,19 @@ static void handler_args(const char *handler, char **args, const char *path, con
   args[i] = NULL;
 }
 
-static void hand_off(const char *handler, const char *path, const char *seen, char *const argv[], char *const envp[]) {
+// Returns only when it failed: 0, or -1 with the error the caller is to get
+static int hand_off(const char *handler, const char *path, const char *seen, char *const argv[], char *const envp[]) {
+  if (handler == busy) {
+    errno = ETXTBSY;
+    return -1;
+  }
   static int (*real)(const char *, char *const[], char *const[]);
   if (!real) real = (int (*)(const char *, char *const[], char *const[]))dlsym(RTLD_NEXT, "execve");
   int n = count(argv);
   char *args[n + 6];
   handler_args(handler, args, path, seen, argv, n);
   real(handler, args, envp);
+  return 0;
 }
 
 // The folder file actions have the child change to, kept in the part of them glibc leaves unused, which
@@ -301,16 +322,17 @@ static const char *from_here(const char *path, const posix_spawn_file_actions_t 
 
 static int spawn_handler(const char *handler, pid_t *pid, const char *path, const char *seen, const posix_spawn_file_actions_t *fa,
                          const posix_spawnattr_t *attr, char *const argv[], char *const envp[], spawn_fn real) {
+  if (handler == busy) return ETXTBSY;
   int n = count(argv);
   char *args[n + 6];
   handler_args(handler, args, path, seen, argv, n);
   return real(pid, handler, fa, attr, args, envp);
 }
 
-__attribute__((visibility("hidden"))) void dd_binfmt_before(const char *path, char *const argv[], char *const envp[]) {
+__attribute__((visibility("hidden"))) int dd_binfmt_before(const char *path, char *const argv[], char *const envp[]) {
   char seen[SEEN_SIZE];
   const char *handler = handler_of(path, seen);
-  if (handler) hand_off(handler, path, seen, argv, envp);
+  return handler ? hand_off(handler, path, seen, argv, envp) : 0;
 }
 
 __attribute__((visibility("hidden"))) int dd_binfmt_retry(const char *path, char *const argv[], char *const envp[], int error) {
@@ -320,14 +342,14 @@ __attribute__((visibility("hidden"))) int dd_binfmt_retry(const char *path, char
   return -1;
 }
 
-__attribute__((visibility("hidden"))) void dd_binfmt_before_search(const char *file, char *const argv[], char *const envp[]) {
+__attribute__((visibility("hidden"))) int dd_binfmt_before_search(const char *file, char *const argv[], char *const envp[]) {
   char path[PATH_MAX], seen[SEEN_SIZE];
   if (file && *file && !strchr(file, '/') && routing_appimages()) {
     // the search may reach an AppImage after a program that cannot start (posix_spawnp below)
-    if (along_path(file, stops_search, path) == 1 && routed_appimage(path, seen)) hand_off(APPIMAGE_HANDLER, path, seen, argv, envp);
-    return;
+    const char *handler = along_path(file, stops_search, path) == 1 ? handler_of(path, seen) : NULL;
+    return handler ? hand_off(handler, path, seen, argv, envp) : 0;
   }
-  if (watching() && dd_program_lookup(file, path, sizeof path)) dd_binfmt_before(path, argv, envp);
+  return watching() && dd_program_lookup(file, path, sizeof path) ? dd_binfmt_before(path, argv, envp) : 0;
 }
 
 __attribute__((visibility("hidden"))) int dd_binfmt_after_search(const char *file, char *const argv[], char *const envp[], int error) {
@@ -363,7 +385,7 @@ int execvpe(const char *file, char *const argv[], char *const envp[]) {
   char *const *adjusted = dd_webhelper_argv(path, argv, envp);
   static int (*real)(const char *, char *const[], char *const[]);
   if (!real) real = (int (*)(const char *, char *const[], char *const[]))dlsym(RTLD_NEXT, "execvpe");
-  dd_binfmt_before_search(file, (char *const *)adjusted, envp);
+  if (dd_binfmt_before_search(file, (char *const *)adjusted, envp)) return -1;
   real(file, (char *const *)adjusted, envp);
   return dd_binfmt_after_search(file, (char *const *)adjusted, envp, errno);
 }
@@ -430,15 +452,6 @@ static int interpreter_runs(const char *interp, int elf, int depth) {
   ssize_t n = read(fd, magic, sizeof magic);
   close(fd);
   return n == SELFMAG && !memcmp(magic, ELFMAG, SELFMAG) ? RUN_STARTS : RUN_ENDS;  // ELIBBAD
-}
-
-// Whether a program has the file open for writing: the kernel starts no such file (ETXTBSY). It gives a read lease
-// under the same condition, and only to the file's owner.
-static int being_written(int fd) {
-  fcntl(fd, F_SETSIG, SIGURG);  // sent when the lease is broken: SIGIO, its default, would end this program
-  if (fcntl(fd, F_SETLEASE, F_RDLCK) != 0) return errno == EAGAIN;
-  fcntl(fd, F_SETLEASE, F_UNLCK);
-  return 0;
 }
 
 static int how_it_runs(const char *path, int depth) {
@@ -538,12 +551,13 @@ int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t 
   // the search may reach an AppImage after a program that cannot start: it is routed when it is the one that
   // would start. Looked at, not tried: each try would carry out the file actions again (an O_EXCL open fails).
   char starting[PATH_MAX], joined[PATH_MAX], seen[SEEN_SIZE];
+  const char *handler;
   int searching = found && routing_appimages() && !strchr(file, '/');
-  if (searching && along_path(file, !fa ? stops_search : WRITES_PROGRAM(fa) ? starts_writing : starts, starting) == 1 && routed_appimage(starting, seen))
-    return spawn_handler(APPIMAGE_HANDLER, pid, starting, seen, fa, attr, (char *const *)adjusted, envp, spawn);
+  if (searching && along_path(file, !fa ? stops_search : WRITES_PROGRAM(fa) ? starts_writing : starts, starting) == 1 && (handler = handler_of(starting, seen)))
+    return spawn_handler(handler, pid, starting, seen, fa, attr, (char *const *)adjusted, envp, spawn);
   const char *here = found ? from_here(path, fa, joined) : NULL;
-  if (found && !searching && !handing_off() && routed_appimage(here, seen))
-    return spawn_handler(APPIMAGE_HANDLER, pid, path, seen, fa, attr, (char *const *)adjusted, envp, spawn);
+  if (found && !searching && !handing_off() && (handler = handler_of(here, seen)))
+    return spawn_handler(handler, pid, path, seen, fa, attr, (char *const *)adjusted, envp, spawn);
   // only AppImages are routed: anything else keeps posix_spawnp's own search, which goes on along PATH past a program that fails
   if (!found || searching || !handing_off()) {
     int error = real(pid, file, fa, attr, (char *const *)adjusted, envp);
@@ -560,8 +574,9 @@ __attribute__((visibility("hidden"))) int dd_binfmt_runnable(const char *path, i
   return 0;
 }
 
-__attribute__((visibility("hidden"))) void dd_binfmt_before(const char *path, char *const argv[], char *const envp[]) {
+__attribute__((visibility("hidden"))) int dd_binfmt_before(const char *path, char *const argv[], char *const envp[]) {
   (void)path, (void)argv, (void)envp;
+  return 0;
 }
 
 __attribute__((visibility("hidden"))) int dd_binfmt_retry(const char *path, char *const argv[], char *const envp[], int error) {
@@ -570,8 +585,9 @@ __attribute__((visibility("hidden"))) int dd_binfmt_retry(const char *path, char
   return -1;
 }
 
-__attribute__((visibility("hidden"))) void dd_binfmt_before_search(const char *file, char *const argv[], char *const envp[]) {
+__attribute__((visibility("hidden"))) int dd_binfmt_before_search(const char *file, char *const argv[], char *const envp[]) {
   (void)file, (void)argv, (void)envp;
+  return 0;
 }
 
 __attribute__((visibility("hidden"))) int dd_binfmt_after_search(const char *file, char *const argv[], char *const envp[], int error) {

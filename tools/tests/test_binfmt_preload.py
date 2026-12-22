@@ -244,6 +244,14 @@ class BinfmtPreloadTest(unittest.TestCase):
                 self.assertEqual(self.run_program(how, target, "y", desktop=False, DD_APPIMAGE_EXEC="1"),
                                  (0, "exit 7", ["appimage", str(program), "y"]))
 
+    def test_an_appimage_that_is_being_written_is_refused_as_any_program_is(self):
+        program = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
+        for how in ("execve", "execv", "execvp", "execvpe", "spawn", "spawnp"):
+            with self.subTest(how=how), program.open("ab"):
+                target = program.name if how in ("execvp", "execvpe", "spawnp") else program
+                self.assertEqual(self.run_program(how, target, desktop=False, DD_APPIMAGE_EXEC="1"),
+                                 (3, "errno %d" % errno.ETXTBSY, None))
+
     def test_an_appimage_named_like_an_option_is_told_apart(self):
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.dir)

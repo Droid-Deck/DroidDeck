@@ -186,7 +186,8 @@ object UserApps {
         }.ifEmpty { null }
     }
 
-    fun remove(context: Context, app: App, onProgress: (String, Int) -> Unit): String? {
+    /** [removed] runs when the app is gone and its key is not another's. */
+    fun remove(context: Context, app: App, removed: () -> Unit = {}, onProgress: (String, Int) -> Unit): String? {
         val id = app.key.substringAfter(':')
         if (id.isEmpty() || '/' in id || id.startsWith(".")) return null
         return when (app.kind) {
@@ -196,12 +197,16 @@ object UserApps {
                     File(dir, "files").delete()
                     FileUtils.delete(dir)
                     menuEntry(context, id).delete()
+                    removed()
                 }
                 null
             }
-            Kind.APPIMAGE -> if (AppImageManager.remove(context, id, app.instance)) null else context.getString(R.string.gfiles_remove_failed, app.name)
+            Kind.APPIMAGE -> if (AppImageManager.remove(context, id, app.instance, removed)) null else context.getString(R.string.gfiles_remove_failed, app.name)
             Kind.FLATPAK -> FlatpakManager.uninstall(context, id, onProgress).also {
-                if (it == null) FileUtils.delete(overrides(context, id))
+                if (it == null) {
+                    FileUtils.delete(overrides(context, id))
+                    removed()
+                }
             }
         }
     }
@@ -215,11 +220,11 @@ object UserApps {
         }.distinct()
     }
 
-    fun desktopImport(context: Context, key: String, path: String): String? {
+    fun desktopImport(context: Context, key: String, path: String, file: File): String? {
         root(context).listFiles()?.firstOrNull { dir ->
             File(dir, "entry").isFile && FileUtils.readString(File(dir, DESKTOP_IMPORT))?.lineSequence()?.firstOrNull() == key
         }?.let { return "$GUEST_DIR/${it.name}" }
-        return AppImageManager.desktopImport(context, key, path)?.let { "${AppImageManager.GUEST_DIR}/$it" }
+        return AppImageManager.desktopImport(context, key, path, file)?.let { "${AppImageManager.GUEST_DIR}/$it" }
     }
 
     fun planScript(script: File): ScriptPlan {

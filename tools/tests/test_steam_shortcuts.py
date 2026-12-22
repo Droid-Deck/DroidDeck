@@ -489,6 +489,9 @@ class ShortcutsTest(unittest.TestCase):
                 shutil.rmtree(entry_dir / 'app-1')
             self.assertEqual(f'"{shortcuts.APPIMAGE_LAUNCHER}"', shortcuts.rewrite_appimage_shortcut(entry)['Exe'])
             self.assertEqual(helper, shortcuts.rewrite_appimage_shortcut(helper))
+        # in no version any more: only the app itself can answer it
+        (entry_dir / 'app-2/usr/bin/helper').unlink()
+        self.assertEqual(f'"{shortcuts.APPIMAGE_LAUNCHER}"', shortcuts.rewrite_appimage_shortcut(helper)['Exe'])
 
     def test_untagged_appimage_shortcut_claimed_by_wanted_is_not_duplicated(self):
         entry_dir = self.make_appimage_entry()

@@ -332,6 +332,7 @@ object AppImageManager {
                 var put = false
                 problem = when {
                     !isInstance(dir, instance) || isRemoved(dir) -> gone
+                    File(dir, PENDING).exists() -> context.getString(R.string.appimg_extract_failed)
                     seen == null -> if (putInPlace(work, dir, meta)) null else context.getString(R.string.appimg_extract_failed)
                     !whileUnused(dir) {
                         if (imageState(dir) != seen.state) throw ImageChanged()
@@ -431,7 +432,8 @@ object AppImageManager {
             LinuxFex.writeArch(dir, LinuxFex.elfMachine(image))
             val meta = record.optJSONObject("meta") ?: JSONObject()
             val written = meta.keys().asSequence().toList().map { FileUtils.replaceString(File(dir, it), meta.getString(it)) }.all { it }
-            if (!written || !FileUtils.replaceString(File(dir, INSTALLED), stamp(image))) {
+            // the recorded stamp: the app may have put another image there since it was compared
+            if (!written || !FileUtils.replaceString(File(dir, INSTALLED), record.optString("image"))) {
                 Log.w(TAG, "the release of $dir is recorded later")
                 return
             }
@@ -572,12 +574,29 @@ object AppImageManager {
             "Terminal=false\nCategories=$categories\nX-DroidDeck-AppImage=$id\n")
     }
 
-    /** The import the desktop made of the file [path] as it is now ([key]); those it made of earlier ones are removed. */
-    fun desktopImport(context: Context, key: String, path: String): String? = synchronized(lock) {
+    /** The key droiddeck-open gives the image [file], which is [path] in the guest, as it is now; null when that cannot be told. */
+    internal fun importKey(path: String, file: File): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return null
+        val st = try { Os.stat(file.path) } catch (e: android.system.ErrnoException) { return null }
+        return importKey(path, st.st_size, st.st_mtim.tv_sec, st.st_mtim.tv_nsec)
+    }
+
+    internal fun importKey(path: String, size: Long, seconds: Long, nanos: Long): String {
+        val text = "$path\u0000$size\u0000${seconds * 1_000_000_000 + nanos}"
+        return java.security.MessageDigest.getInstance("SHA-1").digest(text.toByteArray())
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }.take(16)
+    }
+
+    /**
+     * The import the desktop made of the image [path] when its key was [key]. Those it made of earlier ones are removed,
+     * when that is still the key of [file]: a request that comes late does not remove the import of a later image.
+     */
+    fun desktopImport(context: Context, key: String, path: String, file: File): String? = synchronized(lock) {
         val made = root(context).listFiles().orEmpty().filter(::isShown).mapNotNull { dir ->
             FileUtils.readString(File(dir, UserApps.DESKTOP_IMPORT))?.lines()?.takeIf { it.getOrNull(1) == path || it.firstOrNull() == key }?.let { dir to it }
         }
         val found = made.firstOrNull { it.second.firstOrNull() == key }?.first ?: return@synchronized null
+        if (importKey(path, file) != key) return@synchronized found.name
         fun age(dir: File) = File(dir, INSTANCE).lastModified()
         made.forEach { (dir, asked) ->
             if (asked.firstOrNull() != key && age(dir) < age(found)) remove(context, dir.name, FileUtils.readString(File(dir, INSTANCE))?.trim())
@@ -585,16 +604,24 @@ object AppImageManager {
         found.name
     }
 
-    /** False when it could not be removed. Its files stay while they may be in use, and are deleted by a later [list]. */
-    fun remove(context: Context, id: String, instance: String?): Boolean {
+    /**
+     * False when it could not be removed. Its files stay while they may be in use, and are deleted by a later [list].
+     * [removed] runs when no import has [id] any more, before another may be given it.
+     */
+    fun remove(context: Context, id: String, instance: String?, removed: () -> Unit = {}): Boolean {
         if (id.isEmpty() || '/' in id || id.startsWith(".")) return false
         return synchronized(lock) {
             val dir = File(root(context), id)
             // an import whose instance could not be recorded is still removed; a later one in its place is not
             val current = FileUtils.readString(File(dir, INSTANCE))?.trim()?.takeIf { it.isNotEmpty() }
-            if (!dir.isDirectory || current != null && current != instance) return true
+            if (!dir.isDirectory) {
+                removed()
+                return true
+            }
+            if (current != null && current != instance) return true
             if (!FileUtils.replaceString(File(dir, REMOVED), "")) return false
             menuEntry(context, id).delete()
+            removed()
             FileLock.take(File(dir, LOCK))?.use { deleteUnused(context, dir) }
             true
         }
