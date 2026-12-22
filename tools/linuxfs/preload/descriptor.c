@@ -16,6 +16,7 @@
 #define MACHINE_ID "/etc/machine-id"
 #define SD_HEADER 22
 #define SID_SIZE 28
+#define LABEL_ACE 0x11
 
 int dd_is_wineserver(void) __attribute__((visibility("hidden")));
 
@@ -96,7 +97,7 @@ static int current_user_acl(unsigned char *acl, size_t size, int apply) {
     size_t length = half_at(ace + 2);
 
     if (length < 8 || length > size - used) return 0;
-    if (ace[0] <= 3 && !whole_sid(ace + 8, length - 8)) return 0;
+    if ((ace[0] <= 3 || ace[0] == LABEL_ACE) && !whole_sid(ace + 8, length - 8)) return 0;
     if (apply && ace[0] <= 3) current_user(ace + 8, length - 8);
     used += length;
   }

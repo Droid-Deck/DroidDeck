@@ -389,6 +389,8 @@ class DescriptorPreloadTest(unittest.TestCase):
             acl(ace(0, OLD_USER))[12:],
             good[:30],
             descriptor(OLD_USER, b"\x01", acl()),
+            descriptor(OLD_USER, USERS, acl(), acl(ace(0x11, b"\x01"))),
+            descriptor(OLD_USER, USERS, acl(ace(0x11, USERS[:-4]))),
             descriptor(OLD_USER, USERS[:-4], acl()),
             descriptor(b"\x01", USERS, acl(ace(0, OLD_USER))),
             descriptor(OLD_USER, USERS, acl(ace(0, OLD_USER), ace(0, USERS[:-4]))),
