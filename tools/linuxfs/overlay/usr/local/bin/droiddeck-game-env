@@ -1939,6 +1939,11 @@ WINE_DLL_DIRS = ("/lib/wine/i386-windows", "/lib/wine/x86_64-windows", "/lib/win
 
 WINE_LIBRARY_SUFFIXES = (".acm", ".ax", ".dll", ".drv", ".ocx")
 PREFIX_SYSTEM_DIRS = ("system32", "syswow64")
+# DroidDeck-Bionic's launch.sh puts these in the prefix, and no Proton ships them.
+CONTROLLER_DLLS = ("xinput1_1.dll", "xinput1_2.dll", "xinput1_3.dll", "xinput1_4.dll", "xinput9_1_0.dll",
+                   "xinputuap.dll", "dinput.dll", "dinput8.dll")
+CONTROLLER_WINE_COPIES = "dd-directcontroller-wine-"
+D7VK_WINE_DDRAW = "syswow64/ddraw_.dll"
 
 
 FOREIGN_SUFFIX = ".foreign-arch"
@@ -2108,6 +2113,17 @@ def proton_library_names(proton, env=None):
     return names
 
 
+def has_controller_dlls(folder):
+    for name in CONTROLLER_DLLS:
+        path = folder / name
+        try:
+            if not path.is_symlink() and b"dd-directcontroller" in path.read_bytes():
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def remove_other_wine_builtins(prefix, proton, env=None):
     names = proton_library_names(proton, env)
     if names is None:
@@ -2119,10 +2135,13 @@ def remove_other_wine_builtins(prefix, proton, env=None):
             entries = sorted(os.listdir(windows / folder))
         except OSError:
             continue
+        controller = has_controller_dlls(windows / folder)
         for name in entries:
             path = windows / folder / name
             lower = name.lower()
             if not lower.endswith(WINE_LIBRARY_SUFFIXES) or lower in names or not is_wine_builtin(path):
+                continue
+            if "%s/%s" % (folder, lower) == D7VK_WINE_DDRAW or controller and lower.startswith(CONTROLLER_WINE_COPIES):
                 continue
             try:
                 os.unlink(path)

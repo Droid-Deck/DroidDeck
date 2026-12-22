@@ -5241,6 +5241,30 @@ class OtherWineBuiltinTest(unittest.TestCase):
             self.assertTrue((windows / "system32/mpg4c32.dll").is_file())
             self.assertEqual([], self.run_removal(Path(tmp) / "missing", self.tool(tmp, "DroidDeck-Proton")))
 
+    def test_wine_copies_beside_the_controller_dlls_are_kept(self):
+        copies = ("dd-directcontroller-wine-dinput.dll", "dd-directcontroller-wine-dinput8.dll",
+                  "dd-directcontroller-wine-xinput.dll")
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = self.tool(tmp, "DroidDeck-Proton")
+            compat, windows = self.prefix(tmp)
+            for folder in ("system32", "syswow64"):
+                (windows / folder / "dinput8.dll").write_bytes(pe_image(0x8664) + b"dd-directcontroller")
+                for name in copies:
+                    (windows / folder / name).write_bytes(wine_image())
+            self.assertEqual([], self.run_removal(compat, proton))
+            (windows / "syswow64/dinput8.dll").write_bytes(pe_image(0x8664))
+            self.assertEqual(["syswow64/%s" % name for name in copies], self.run_removal(compat, proton))
+            self.assertEqual(sorted(("dinput8.dll", *copies)), sorted(os.listdir(windows / "system32")))
+
+    def test_wine_ddraw_beside_d7vk_is_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = self.tool(tmp, "DroidDeck-Proton")
+            compat, windows = self.prefix(tmp)
+            (windows / "syswow64/ddraw_.dll").write_bytes(wine_image())
+            (windows / "system32/ddraw_.dll").write_bytes(wine_image())
+            self.assertEqual(["system32/ddraw_.dll"], self.run_removal(compat, proton))
+            self.assertTrue((windows / "syswow64/ddraw_.dll").is_file())
+
     def test_prefix_heal_removes_libraries_another_proton_left(self):
         with tempfile.TemporaryDirectory() as tmp:
             proton = self.tool(tmp, "DroidDeck-Proton")
