@@ -455,6 +455,19 @@ class WinCompSourcesTest {
         assertTrue("dotnet35" in WinComponents.picks(app, key))
     }
 
+    @Test fun aSwitchedOffFrameworkIsNotCarriedToADifferentInstaller() = withFakeWorker {
+        AutoComponents.catalogOf = { _, _ -> catalog3 + ready("dotnet48") + ready("dotnet35") }
+        val game = net3Game("other")
+        val key = AutoComponents.appKey(game)!!
+        File(app.filesDir, "wincomp-findings.json").writeText(
+            """{"$key":{"sig":"d4|1","findings":[{"component":"dotnet48","original":"ndp48.exe","origin":"AMAZON","auto":true,"args":[]}]}}""",
+        )
+        WinComponents.setUser(app, key, "dotnet48", false)
+
+        assertTrue(AutoComponents.prepareLaunch(app, game))
+        assertEquals(mapOf("dotnet48" to false), WinComponents.selection(app, key).user)
+    }
+
     @Test fun aFrameworkLeftOnIsReplacedByTheOneTheInstallerNames() = withFakeWorker {
         AutoComponents.catalogOf = { _, _ -> catalog3 + ready("dotnet48") + ready("dotnet35") }
         installedNow.addAll(listOf("dotnet48", "dotnet35"))

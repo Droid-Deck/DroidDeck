@@ -411,11 +411,11 @@ object AutoComponents {
     }
 
     private fun keepFrameworkOff(context: Context, key: String, old: List<WinCompSources.Finding>, fresh: List<WinCompSources.Finding>) {
-        fun frameworks(list: List<WinCompSources.Finding>) = list.filter { it.auto }.mapNotNull { it.component }.filter { it.startsWith("dotnet") }.toSet()
-        val user = WinComponents.selection(context, key).user
-        val gone = frameworks(old) - frameworks(fresh)
-        if (gone.isEmpty() || gone.any { user[it] != false }) return
-        (frameworks(fresh) - frameworks(old)).filter { it !in user }.forEach { WinComponents.setUser(context, key, it, false) }
+        fun frameworks(list: List<WinCompSources.Finding>) = list.filter { it.auto && it.component in DependencyDetector.NET_FRAMEWORKS }
+            .associate { it.original to it.component!! }
+        val before = frameworks(old)
+        val moved = frameworks(fresh).mapNotNull { (original, now) -> before[original]?.takeIf { it != now }?.let { it to now } }.toMap()
+        if (moved.isNotEmpty()) WinComponents.carryOff(context, key, moved)
     }
 
     fun cachedFindings(context: Context, appKey: String): List<WinCompSources.Finding>? =
