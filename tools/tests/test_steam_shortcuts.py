@@ -484,14 +484,13 @@ class ShortcutsTest(unittest.TestCase):
         (entry_dir / 'app-2/obsidianlauncher.desktop').write_text('[Desktop Entry]\nName=Obsidian\nExec=Obsidian2 %U\n')
         entry = {'AppName': 'Obsidian', 'Exe': f'"{entry_dir}/app-1/usr/bin/Obsidian"', 'LaunchOptions': ''}
         helper = {'AppName': 'Helper', 'Exe': f'"{entry_dir}/app-1/usr/bin/helper"', 'LaunchOptions': ''}
-        for cleaned in (False, True):
-            if cleaned:
-                shutil.rmtree(entry_dir / 'app-1')
-            self.assertEqual(f'"{shortcuts.APPIMAGE_LAUNCHER}"', shortcuts.rewrite_appimage_shortcut(entry)['Exe'])
-            self.assertEqual(helper, shortcuts.rewrite_appimage_shortcut(helper))
-        # in no version any more: only the app itself can answer it
+        self.assertEqual(f'"{shortcuts.APPIMAGE_LAUNCHER}"', shortcuts.rewrite_appimage_shortcut(entry)['Exe'])
+        self.assertEqual(helper, shortcuts.rewrite_appimage_shortcut(helper))
+        # with the version gone, nothing tells that these were of the app that is there now
+        shutil.rmtree(entry_dir / 'app-1')
         (entry_dir / 'app-2/usr/bin/helper').unlink()
-        self.assertEqual(f'"{shortcuts.APPIMAGE_LAUNCHER}"', shortcuts.rewrite_appimage_shortcut(helper)['Exe'])
+        self.assertEqual(entry, shortcuts.rewrite_appimage_shortcut(entry))
+        self.assertEqual(helper, shortcuts.rewrite_appimage_shortcut(helper))
 
     def test_untagged_appimage_shortcut_claimed_by_wanted_is_not_duplicated(self):
         entry_dir = self.make_appimage_entry()
