@@ -127,6 +127,22 @@ class AddedGamesRemoveTest {
         assertEquals(File(downloads, "Alpha").path, result.added.single().folder.path)
     }
 
+    @Test fun addFolderOnARemovedLooseExeContainerAddsTheGameSubfolders() {
+        SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
+        SessionPrefs.setAddedGamesDirs(app, emptyList())
+        val downloads = tmp.newFolder("DownloadsRemoved")
+        val tool = File(downloads, "Tool.exe")
+        tool.writeText("tool")
+        File(downloads, "Alpha/Alpha.exe").apply { parentFile!!.mkdirs() }.writeText("game")
+        File(downloads, "Beta/Beta.exe").apply { parentFile!!.mkdirs() }.writeText("game")
+        assertTrue(AddedGames.addExe(app, tool) is AddedGames.AddResult.Added)
+        AddedGames.remove(app, downloads)
+
+        val result = AddedGames.addFolder(app, downloads)
+        assertEquals(listOf("Alpha", "Beta"), result.added.map { it.name })
+        assertEquals(listOf(downloads.path), SessionPrefs.removedAddedGames(app))
+    }
+
     @Test fun restoreStorageWithAutoRestoresEffectiveFolderAndOffRestoresNothing() {
         val storage = tmp.newFolder("AutoStorage")
         val alpha = File(storage, "Alpha").apply { mkdirs() }

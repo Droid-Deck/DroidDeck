@@ -518,32 +518,25 @@ object AddedGames {
 
     private fun singleGameTarget(dir: File, entries: Set<String>, removed: Set<String>): SingleTarget? {
         val path = canonical(dir)
-        if (entries.any { canonical(File(it)) == path } || removed.any { canonical(File(it)) == path }) {
-            return SingleTarget(preferredExe = unrealPreferredExe(dir))
-        }
+        val recorded = entries.any { canonical(File(it)) == path } || removed.any { canonical(File(it)) == path }
         if (groupGames(dir) != null) return null
         val files = dir.listFiles() ?: return null
+        if (declaredExes(dir).isNotEmpty()) return SingleTarget()
         val hasDirectExe = files.any { it.isFile && it.name.endsWith(".exe", ignoreCase = true) && !skipExe(it.name) }
-        val hasDeclared = declaredExes(dir).isNotEmpty()
         val dirs = files.filter { it.isDirectory && !it.name.startsWith(".") && !isSteamLibraryFolder(it.name) }
-        val hasGamePart = dirs.any { it.name.lowercase() in GAME_PARTS }
-        if (!hasDirectExe && !hasDeclared && !hasGamePart) return null
-        if (hasDeclared) return SingleTarget()
-        val hasEngine = dirs.any { it.name.equals("engine", ignoreCase = true) }
-        if (!hasDirectExe) {
-            unrealPreferredExe(dir)?.let { return SingleTarget(preferredExe = it) }
-            val dirsWithExes = dirs.filter { !GameExePicker.auxiliaryDir(it) && rank(it).exes.isNotEmpty() }
-            if (dirsWithExes.size != 1) return null
-            val only = dirsWithExes.single()
-            if (only.name.lowercase() !in GAME_PARTS) return null
-            return SingleTarget(fallbackExe = rank(only).exes.firstOrNull())
+        if (hasDirectExe) {
+            val gameSubdirs = dirs.filter { it.name.lowercase() !in GAME_PARTS && !GameExePicker.auxiliaryDir(it) && rank(it).exes.isNotEmpty() }
+            val unrealBootstrap = dirs.any { it.name.equals("engine", ignoreCase = true) } &&
+                gameSubdirs.size == 1 && isUnrealProjectSubdir(gameSubdirs.single())
+            if (gameSubdirs.isNotEmpty() && !unrealBootstrap) return null
         }
-        val gameSubdirs = dirs.filter { it.name.lowercase() !in GAME_PARTS && !GameExePicker.auxiliaryDir(it) && rank(it).exes.isNotEmpty() }
-        if (gameSubdirs.isEmpty()) return if (rank(dir).exes.isNotEmpty()) SingleTarget() else null
-        if (hasEngine && gameSubdirs.size == 1 && isUnrealProjectSubdir(gameSubdirs.single())) {
-            return if (rank(dir).exes.isNotEmpty()) SingleTarget() else null
-        }
-        return null
+        if (recorded) return SingleTarget(preferredExe = unrealPreferredExe(dir))
+        if (hasDirectExe) return if (rank(dir).exes.isNotEmpty()) SingleTarget() else null
+        if (dirs.none { it.name.lowercase() in GAME_PARTS }) return null
+        unrealPreferredExe(dir)?.let { return SingleTarget(preferredExe = it) }
+        val only = dirs.filter { !GameExePicker.auxiliaryDir(it) && rank(it).exes.isNotEmpty() }.singleOrNull() ?: return null
+        if (only.name.lowercase() !in GAME_PARTS) return null
+        return SingleTarget(fallbackExe = rank(only).exes.firstOrNull())
     }
 
     private fun isUnrealProjectSubdir(sub: File): Boolean {
