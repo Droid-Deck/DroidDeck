@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 
+CONFIG_LIMIT = 1 << 20
 PE_MACHINES = {
     "system32": ("aarch64-windows", frozenset((0xAA64, 0xA641))),
     "syswow64": ("i386-windows", frozenset((0x14C,))),
@@ -125,17 +126,63 @@ def pe_clr_version(path):
         return None
 
 
+def spelled(path):
+    parts = path.parts
+    current = Path(parts[0])
+    for part in parts[1:]:
+        candidate = current / part
+        if not candidate.exists():
+            try:
+                with os.scandir(current) as entries:
+                    for entry in entries:
+                        if entry.name.lower() == part.lower() and entry.is_dir():
+                            candidate = current / entry.name
+                            break
+            except OSError:
+                pass
+        current = candidate
+    return current
+
+
+def existing(path):
+    folder = spelled(path.parent)
+    path = folder / path.name
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if entry.name.lower() == path.name.lower():
+                    return folder / entry.name
+    except OSError:
+        pass
+    return None
+
+
+def startup_runtimes(config):
+    from xml.etree import ElementTree
+
+    class PlainTree(ElementTree.TreeBuilder):
+        def doctype(self, name, public, system):
+            raise ValueError("a program's .config has no DOCTYPE")
+
+    root = ElementTree.fromstring(config, ElementTree.XMLParser(target=PlainTree()))
+    return [node.get("version", "") for node in root.iterfind("{*}startup/{*}supportedRuntime")]
+
+
 def program_clr_version(path):
     built = pe_clr_version(path)
     if built is None or built >= 4:
         return built
-    try:
-        with open(str(path) + ".config", "rb") as source:
-            config = re.sub(rb"<!--.*?-->", b"", source.read(1 << 20), flags=re.S)
-    except OSError:
+    config = existing(Path(str(path) + ".config"))
+    if config is None:
         return built
-    wanted = re.search(rb"<supportedRuntime\s[^>]*?version\s*=\s*[\"']v(\d+)", config)
-    return int(wanted.group(1)) if wanted else built
+    try:
+        with open(config, "rb") as source:
+            data = source.read(CONFIG_LIMIT + 1)
+        runtimes = startup_runtimes(data) if len(data) <= CONFIG_LIMIT else []
+    except (OSError, SyntaxError, ValueError, LookupError):
+        return built
+    versions = (re.match(r"v([0-9]{1,4})(?![0-9])", version) for version in runtimes)
+    return next((int(version.group(1)) for version in versions if version), built)
 
 
 def pe_file_version(path):

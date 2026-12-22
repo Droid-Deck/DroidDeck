@@ -14,6 +14,8 @@ pe_machine = PE["pe_machine"]
 machine_compatible = PE["machine_compatible"]
 program_clr_version = PE["program_clr_version"]
 pe_file_version = PE["pe_file_version"]
+spelled = PE["spelled"]
+existing = PE["existing"]
 
 STORE = Path("/opt/droiddeck/wincomponents")
 SELECTION = Path.home() / ".config/droiddeck/wincomponents.json"
@@ -136,37 +138,6 @@ def expand(store, ids, saved=None):
     for cid in ids:
         visit(cid, 0)
     return out
-
-
-def spelled(path):
-    parts = path.parts
-    current = Path(parts[0])
-    for part in parts[1:]:
-        candidate = current / part
-        if not candidate.exists():
-            try:
-                with os.scandir(current) as entries:
-                    for entry in entries:
-                        if entry.name.lower() == part.lower() and entry.is_dir():
-                            candidate = current / entry.name
-                            break
-            except OSError:
-                pass
-        current = candidate
-    return current
-
-
-def existing(path):
-    folder = spelled(path.parent)
-    path = folder / path.name
-    try:
-        with os.scandir(folder) as entries:
-            for entry in entries:
-                if entry.name.lower() == path.name.lower():
-                    return folder / entry.name
-    except OSError:
-        pass
-    return None
 
 
 def same(src, dst):

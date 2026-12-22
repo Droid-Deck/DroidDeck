@@ -2,6 +2,7 @@ import json
 import os
 import runpy
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -12,6 +13,10 @@ GAME_ENV = runpy.run_path(str(BIN / "droiddeck-game-env"))
 
 
 class WinComponentsTest(unittest.TestCase):
+    NET4_CONFIG = ('<configuration><startup><supportedRuntime version="v4.0"/><supportedRuntime version="v2.0.50727"/></startup><runtime>'
+                   '<assemblyBinding xmlns="urn:schemas-microsoft-com:asm.v1"><probing privatePath="bin"/></assemblyBinding>'
+                   '</runtime></configuration>')
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
@@ -591,8 +596,40 @@ class WinComponentsTest(unittest.TestCase):
         config = Path(program + ".config")
         config.write_text('<configuration><startup><supportedRuntime version="v4.0"/></startup></configuration>')
         self.assertEqual(self.loader_for(program), "b")
-        config.write_text('<!-- <supportedRuntime version="v4.0"/> --><supportedRuntime version="v2.0.50727"/><supportedRuntime version="v4.0"/>')
+        config.write_text('<configuration><!-- <startup><supportedRuntime version="v4.0"/></startup> --><startup>'
+                          '<supportedRuntime version="v2.0.50727"/><supportedRuntime version="v4.0"/></startup></configuration>')
         self.assertEqual(self.loader_for(program), "n,b")
+
+    def loader_with_config(self, data, name="Game.exe.config"):
+        program = self.game(Game_exe=self.clr_image(b"v2.0.50727"))
+        for old in Path(program).parent.glob("*.[cC]onfig"):
+            old.unlink()
+        Path(program).with_name(name).write_bytes(data)
+        return self.loader_for(program)
+
+    def test_a_program_config_is_found_whatever_its_case(self):
+        self.assertEqual(self.loader_with_config(self.NET4_CONFIG.encode(), "game.EXE.Config"), "b")
+
+    def test_a_program_config_is_read_in_its_own_encoding(self):
+        utf16 = '<?xml version="1.0" encoding="utf-16"?>' + self.NET4_CONFIG
+        for data in (utf16.encode("utf-16"), self.NET4_CONFIG.encode("utf-16"), b"\xfe\xff" + utf16.encode("utf-16-be"),
+                     ('<?xml version="1.0" encoding="utf-8"?>' + self.NET4_CONFIG).encode("utf-8-sig")):
+            self.assertEqual(self.loader_with_config(data), "b", data[:8])
+
+    def test_unclosed_comments_in_a_program_config_do_not_stall_the_launch(self):
+        started = time.monotonic()
+        self.assertEqual(self.loader_with_config(b"<!--" * 50000), "n,b")
+        self.assertLess(time.monotonic() - started, 1)
+
+    def test_an_absurd_runtime_version_is_skipped(self):
+        config = '<configuration><startup><supportedRuntime version="v%s"/></startup></configuration>'
+        self.assertEqual(self.loader_with_config((config % ("9" * 5000)).encode()), "n,b")
+
+    def test_a_program_config_with_a_doctype_or_over_the_limit_or_broken_is_ignored(self):
+        for data in (b'<!DOCTYPE configuration [<!ENTITY a "v4.0">]>' + self.NET4_CONFIG.encode(),
+                     self.NET4_CONFIG.encode() + b" " * (1 << 20),
+                     self.NET4_CONFIG.encode()[:-5], b"", b"\xff\xfe<", b'<?xml version="1.0" encoding="nope"?>' + self.NET4_CONFIG.encode()):
+            self.assertEqual(self.loader_with_config(data), "n,b", data[:40])
 
     def test_a_program_without_net_follows_its_neighbours_and_packages(self):
         native = self.clr_image(None)
