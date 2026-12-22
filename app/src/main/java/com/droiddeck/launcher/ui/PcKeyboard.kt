@@ -8,6 +8,9 @@ import com.droiddeck.launcher.input.PcKey
 import androidx.compose.ui.res.stringResource
 import android.view.KeyEvent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -69,6 +72,9 @@ fun PcKeyboard(
     sendKey: (Int, Boolean) -> Unit,
     onAndroidKeyboard: () -> Unit,
     onClose: () -> Unit,
+    heightFraction: Float? = null,
+    showButtons: Boolean = true,
+    hoverFeedback: Boolean = false,
 ) {
     val pal = LocalPalette.current
     val colors = MaterialTheme.colorScheme
@@ -76,31 +82,40 @@ fun PcKeyboard(
     var capsOn by remember { mutableStateOf(false) }
     val firstKey = remember { FocusRequester() }
     val shifted = (mods[42] ?: MOD_OFF) != MOD_OFF || (mods[54] ?: MOD_OFF) != MOD_OFF
+    // Keys go to wherever sendKey points now, but a held key is let go where it went down.
+    val currentSend by androidx.compose.runtime.rememberUpdatedState(sendKey)
+    val heldAt = remember { mutableMapOf<Int, (Int, Boolean) -> Unit>() }
+    fun down(code: Int) {
+        val send = currentSend
+        heldAt[code] = send
+        send(code, true)
+    }
+    fun up(code: Int) = (heldAt.remove(code) ?: currentSend)(code, false)
 
     fun releaseOnceModifiers() {
-        for ((code, state) in mods.toMap()) if (state == MOD_ONCE) { sendKey(code, false); mods[code] = MOD_OFF }
+        for ((code, state) in mods.toMap()) if (state == MOD_ONCE) { up(code); mods[code] = MOD_OFF }
     }
     fun press(key: PcKey) {
         if (key.code in PC_MODIFIERS) {
             when (mods[key.code] ?: MOD_OFF) {
-                MOD_OFF -> { sendKey(key.code, true); mods[key.code] = MOD_ONCE }
+                MOD_OFF -> { down(key.code); mods[key.code] = MOD_ONCE }
                 MOD_ONCE -> mods[key.code] = MOD_LOCKED
-                else -> { sendKey(key.code, false); mods[key.code] = MOD_OFF }
+                else -> { up(key.code); mods[key.code] = MOD_OFF }
             }
             return
         }
-        sendKey(key.code, true)
+        down(key.code)
     }
     fun release(key: PcKey) {
         if (key.code in PC_MODIFIERS) return
-        sendKey(key.code, false)
+        up(key.code)
         if (key.code == 58) capsOn = !capsOn
         releaseOnceModifiers()
     }
     androidx.compose.runtime.DisposableEffect(Unit) {
-        onDispose { for ((code, state) in mods.toMap()) if (state != MOD_OFF) sendKey(code, false) }
+        onDispose { for (code in heldAt.keys.toList()) up(code) }
     }
-    LaunchedEffect(Unit) { runCatching { firstKey.requestFocus() } }
+    LaunchedEffect(Unit) { if (!hoverFeedback) runCatching { firstKey.requestFocus() } }
 
     val prefsContext = LocalContext.current
     remember { PcKeyboardPrefs.load(prefsContext) }
@@ -108,7 +123,7 @@ fun PcKeyboard(
     val rows = PC_KEY_ROWS.map { row -> row.filter { it.code !in hiddenCodes } }.filter { it.isNotEmpty() }
 
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        val rowHeight = ((maxHeight * (PcKeyboardPrefs.size / 100f) - 24.dp - 3.dp * rows.size - 10.dp) / rows.size)
+        val rowHeight = ((maxHeight * (heightFraction ?: (PcKeyboardPrefs.size / 100f)) - 24.dp - 3.dp * rows.size - 10.dp) / rows.size)
             .coerceIn(20.dp, 56.dp)
         Box(
             Modifier.fillMaxWidth()
@@ -122,9 +137,11 @@ fun PcKeyboard(
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().height(24.dp)) {
                     Text(stringResource(R.string.drawer_pc_keyboard), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurfaceVariant)
                     Spacer(Modifier.weight(1f))
-                    HeaderButton(stringResource(R.string.pckb_android), onAndroidKeyboard)
-                    Spacer(Modifier.width(8.dp))
-                    HeaderButton(stringResource(R.string.pckb_hide), onClose)
+                    if (showButtons) {
+                        HeaderButton(stringResource(R.string.pckb_android), onAndroidKeyboard)
+                        Spacer(Modifier.width(8.dp))
+                        HeaderButton(stringResource(R.string.pckb_hide), onClose)
+                    }
                 }
                 rows.forEachIndexed { r, row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.fillMaxWidth().height(rowHeight)) {
@@ -139,7 +156,7 @@ fun PcKeyboard(
                             }
                             key(key.code) {
                                 KeyCap(
-                                    label, key.weight, lit, locked = state == MOD_LOCKED,
+                                    label, key.weight, lit, locked = state == MOD_LOCKED, hoverFeedback = hoverFeedback,
                                     modifier = if (r == 0 && i == 0) Modifier.focusRequester(firstKey) else Modifier,
                                     onDown = { press(key) }, onUp = { release(key) },
                                 )
@@ -154,25 +171,35 @@ fun PcKeyboard(
 
 @Composable
 private fun RowScope.KeyCap(
-    label: String, weight: Float, lit: Boolean, locked: Boolean,
+    label: String, weight: Float, lit: Boolean, locked: Boolean, hoverFeedback: Boolean,
     modifier: Modifier, onDown: () -> Unit, onUp: () -> Unit,
 ) {
     val pal = LocalPalette.current
     val src = remember { MutableInteractionSource() }
     val focused by src.collectIsFocusedAsState()
+    val hovered by src.collectIsHoveredAsState()
+    val (pointedAt, laser) = com.droiddeck.launcher.session.xr.rememberXrPointed()
+    val pointed = hoverFeedback && (hovered || laser.value)
     var down by remember { mutableStateOf(false) }
     val fill by animateColorAsState(
         when {
             down -> pal.signal.copy(alpha = 0.55f)
             lit -> pal.signal.copy(alpha = if (locked) 0.45f else 0.28f)
+            pointed -> Color.White.copy(alpha = 0.2f)
             else -> Color.White.copy(alpha = 0.07f)
-        }, Motion.tw(160), label = "keyFill",
+        }, Motion.tw(if (down) 40 else 160), label = "keyFill",
+    )
+    val scale by animateFloatAsState(
+        if (!hoverFeedback) 1f else if (down) 0.9f else if (pointed) 1.06f else 1f, Motion.tw(if (down) 40 else 140), label = "keyScale",
     )
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier.weight(weight).fillMaxHeight()
+            .then(pointedAt)
+            .graphicsLayer { scaleX = 1f + (scale - 1f) * size.height / size.width; scaleY = scale }
             .background(fill, RoundedCornerShape(7.dp))
-            .glideBorder(focused, RoundedCornerShape(7.dp), pal.signal, if (lit) pal.signal.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.12f))
+            .glideBorder(if (hoverFeedback) pointed || down else focused, RoundedCornerShape(7.dp), pal.signal, if (lit) pal.signal.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.12f))
+            .then(if (hoverFeedback) Modifier.hoverable(src) else Modifier)
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown().consume()

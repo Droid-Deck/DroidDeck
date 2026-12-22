@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 object DownloadQueue {
     private const val TAG = "StoreDownloads"
+    private const val REMOVAL_WAIT_MS = 30_000L
 
     interface DownloadJob {
         fun run(handle: JobHandle): String?
@@ -120,16 +121,23 @@ object DownloadQueue {
 
     fun releaseRemoval(key: String) { synchronized(lock) { removing.remove(key); (lock as Object).notifyAll() } }
 
-    fun holdForRemovalWhenFree(key: String): Boolean = synchronized(lock) {
-        while (true) {
-            val item = items[key]
-            if (item?.entry?.isActive == true || item?.job != null) return@synchronized false
-            if (key !in cleaningUp && key !in removing) break
-            (lock as Object).wait()
+    fun stopForRemoval(context: Context, key: String): Boolean {
+        if (synchronized(lock) { busyLocked(key) }) cancel(context, key)
+        val deadline = android.os.SystemClock.uptimeMillis() + REMOVAL_WAIT_MS
+        return synchronized(lock) {
+            while (true) {
+                val busy = busyLocked(key)
+                if (!busy && key !in cleaningUp && key !in removing) break
+                val left = deadline - android.os.SystemClock.uptimeMillis()
+                if (busy && left <= 0) return@synchronized false
+                (lock as Object).wait(if (busy) left else 0L)
+            }
+            removing.add(key)
+            true
         }
-        removing.add(key)
-        true
     }
+
+    private fun busyLocked(key: String): Boolean = items[key].let { it?.entry?.isActive == true || it?.job != null }
 
     private fun beginCleanup(key: String): Boolean = synchronized(lock) {
         if (key in removing) return@synchronized false
@@ -159,6 +167,7 @@ object DownloadQueue {
     }
 
     fun holdPaused(key: String) = synchronized(lock) { heldPaused.add(key) }
+    fun dropHeld(key: String) = synchronized(lock) { heldPaused.remove(key) }
     private var running = 0
 
     fun parallel(context: Context): Int = SessionPrefs.gameStoresParallel(context)
@@ -185,19 +194,29 @@ object DownloadQueue {
 
     fun anyActive(): Boolean = synchronized(lock) { items.values.any { it.entry.isActive } }
 
-    fun enqueue(context: Context, entry: DownloadEntry, factory: () -> DownloadJob) {
+    fun enqueue(context: Context, entry: DownloadEntry, factory: () -> DownloadJob) = enqueue(context, entry, {}, factory)
+
+    internal fun enqueue(context: Context, entry: DownloadEntry, remember: () -> Unit, factory: () -> DownloadJob) {
         val app = context.applicationContext
         synchronized(lock) {
             if (entry.key in removing) { Log.i(TAG, "${entry.key}: being uninstalled"); return }
             items[entry.key]?.let { if (it.entry.isActive) { Log.i(TAG, "${entry.key}: already queued"); return } }
             items.remove(entry.key)
             val state = if (heldPaused.remove(entry.key)) DownloadState.PAUSED else DownloadState.QUEUED
+            remember()
             items[entry.key] = Item(entry.copy(state = state, stage = DownloadStage.MANIFEST, startedAt = System.currentTimeMillis()), factory)
             renumber()
         }
         StoresState.logLine("${entry.store.label}: queued \"${entry.name}\"" + if (entry.bytesTotal > 0) " (${com.droiddeck.launcher.stores.formatBytes(entry.bytesTotal)})" else "")
         publish(app)
         advance(app)
+    }
+
+    // Wait until the queue snapshot has the start boundary before the native
+    // installer can create a publication receipt. Ordinary snapshots stay async.
+    internal fun checkpointXboxStart() {
+        val saved = synchronized(lock) { SavedQueue.save(items.values.map { it.entry }) }
+        check(saved?.get() == true) { "Could not save Xbox install progress." }
     }
 
     fun recordFailed(context: Context, entry: DownloadEntry, error: String, retry: (() -> Unit)? = null) {
@@ -411,12 +430,14 @@ object DownloadQueue {
             }
             item.job = null
             publishLocked()
+            (lock as Object).notifyAll()
         }
         when (item.entry.state) {
             DownloadState.INSTALLED -> {
                 StoresState.logLine("installed \"${item.entry.name}\" → ${result}")
                 StoresState.notifyLibraryChanged(context)
-                val games = runCatching {
+                // A job from another tab (a Recomps copy or download) opens that tab; a store install opens its game.
+                val games = item.entry.origin?.substringBefore(':') ?: runCatching {
                     com.droiddeck.launcher.frontend.LibraryCache.load(context).firstOrNull { it.gameFiles?.absolutePath == result }?.let { "app:${it.appId}" }
                 }.getOrNull()
                 StoreDownloadService.ended(context, item.entry, installed = true, gamesKey = games)

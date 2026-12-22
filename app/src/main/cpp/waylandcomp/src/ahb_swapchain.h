@@ -20,7 +20,9 @@ int ahb_swapchain_present(struct dmabuf_buffer *b, struct surface *s, int scene_
 int ahb_swapchain_defer_release(struct dmabuf_buffer *b, struct wl_resource *buffer, struct surface *s, int paced);
 void ahb_swapchain_surface_gone(struct surface *s);
 unsigned ahb_swapchain_stats_take(void);
+unsigned ahb_swapchain_producer_fence_stats_take(void);
 int ahb_swapchain_advertised(void);
+int droiddeck_surface_dup_acquire(const struct surface *s, const struct dmabuf_buffer *b);
 uint32_t ahb_swapchain_ahb_format(const struct dmabuf_buffer *b);
 
 void ahb_swapchain_layer_released(void *token, int release_fd);

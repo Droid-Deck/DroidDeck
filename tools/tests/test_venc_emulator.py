@@ -128,6 +128,66 @@ int main(void) {
 }
 '''
 
+FORK_DRIVER = r'''
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+int dd_venc_open(const char *path, int flags);
+void dd_venc_closed(int fd);
+
+static pthread_mutex_t *seen;
+static int (*real_lock)(pthread_mutex_t *);
+static pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t held = PTHREAD_COND_INITIALIZER;
+static int holding;
+
+int pthread_mutex_lock(pthread_mutex_t *m) {
+    if (real_lock == NULL) real_lock = (int (*)(pthread_mutex_t *))dlsym(RTLD_NEXT, "pthread_mutex_lock");
+    if (seen == NULL && m != &gate) seen = m;
+    return real_lock(m);
+}
+
+static void *hold(void *arg) {
+    (void)arg;
+    real_lock(seen);
+    real_lock(&gate);
+    holding = 1;
+    pthread_cond_signal(&held);
+    pthread_mutex_unlock(&gate);
+    pause();
+    return NULL;
+}
+
+int main(void) {
+    int fd = dd_venc_open("/dev/video-enc0", 0);
+    if (fd < 0 || seen == NULL) return 3;
+    pthread_t t;
+    pthread_create(&t, NULL, hold, NULL);
+    real_lock(&gate);
+    while (!holding) pthread_cond_wait(&held, &gate);
+    pthread_mutex_unlock(&gate);
+    pid_t child = fork();
+    if (child < 0) return 4;
+    if (child == 0) {
+        alarm(5);
+        dd_venc_closed(fd);
+        _exit(0);
+    }
+    int status = 0;
+    pid_t waited;
+    do waited = waitpid(child, &status, 0); while (waited < 0 && errno == EINTR);
+    if (waited != child) return 5;
+    printf("%s\n", WIFEXITED(status) && WEXITSTATUS(status) == 0 ? "closed" : "stuck");
+    return 0;
+}
+'''
+
 CONFIG = struct.Struct('<' + 'I' * 12 + 'ii' + 'I' * 4)
 FRAME = struct.Struct('<IIIII4xq')
 DONE = struct.Struct('<IiII')
@@ -204,6 +264,22 @@ class VencEmulatorTest(unittest.TestCase):
             self.assertEqual([f[1] for f in server.frames], [0, 1, 0])
             self.assertEqual([f[2] for f in server.frames], [0, 1000000, 2000000])
             self.assertTrue(all(f[0] == 640 * 360 * 3 // 2 for f in server.frames))
+
+    def test_a_forked_child_closes_the_encoder_while_another_thread_holds_its_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            driver = tmp / 'fork.c'
+            driver.write_text(FORK_DRIVER)
+            binary = tmp / 'fork'
+            subprocess.run(['cc', '-O1', '-pthread', '-o', str(binary), str(driver), str(VENC), '-ldl'], check=True)
+            sock = tmp / 'venc.sock'
+            server = FakeEncoder(str(sock))
+            self.addCleanup(server.listener.close)
+            server.start()
+            done = subprocess.run([str(binary)], env=dict(os.environ, DD_VENC_SOCKET=str(sock)),
+                                  capture_output=True, text=True, timeout=20)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertEqual('closed', done.stdout.strip())
 
     def test_remote_touch_and_stream_marker_follow_the_streaming_process(self):
         with tempfile.TemporaryDirectory() as tmp:
