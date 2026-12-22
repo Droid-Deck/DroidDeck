@@ -566,6 +566,8 @@ object GuestWorkers {
     private const val TOP_APP_BOOST = -10
     private const val PRIORITY_CHECK_MS = 2000L
     private const val MAX_REPLACED = 3
+    private const val CONNECT_MS = 10_000L
+    private const val REPLACEMENT_CONNECT_MS = 1_000L
     @Volatile private var keeper: Thread? = null
 
     /** The app, once [attach] or [serve] ran in its main process; null before. */
@@ -774,16 +776,16 @@ object GuestWorkers {
         return slot
     }
 
-    private fun freeWorker(app: Context): Slot? = takeWarm() ?: bind(app)?.takeIf { fresh ->
-        fresh.connected.await(10, TimeUnit.SECONDS).also { if (!it) release(app, fresh) }
+    private fun freeWorker(app: Context, waitMs: Long): Slot? = takeWarm() ?: bind(app)?.takeIf { fresh ->
+        fresh.connected.await(waitMs, TimeUnit.MILLISECONDS).also { if (!it) release(app, fresh) }
     }
 
     /** A free worker in the top app's CPU group; after [MAX_REPLACED] others, or with none left, as it comes. */
     private fun placedWorker(app: Context): Slot? {
-        var slot = freeWorker(app) ?: return null
+        var slot = freeWorker(app, CONNECT_MS) ?: return null
         repeat(MAX_REPLACED) {
             if (placed(slot.service)) return slot
-            val other = freeWorker(app) ?: return slot
+            val other = freeWorker(app, REPLACEMENT_CONNECT_MS) ?: return slot
             Log.i(TAG, "worker ${slot.index} is not in the top app's CPU group: worker ${other.index} instead")
             dismiss(app, slot)
             slot = other

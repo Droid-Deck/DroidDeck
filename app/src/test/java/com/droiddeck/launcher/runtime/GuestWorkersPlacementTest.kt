@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Binder
 import android.os.DeadObjectException
 import android.os.Parcel
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -53,6 +54,20 @@ class GuestWorkersPlacementTest {
         assertTrue(GuestWorkers.placed(answering(null)))
         assertTrue(GuestWorkers.placed(dead))
         assertTrue(GuestWorkers.placed(null))
-        assertTrue(GuestWorkers.placed(Robolectric.buildService(GuestWorker0::class.java).create().get().onBind(Intent())))
+    }
+
+    @Test
+    fun theWorkerItselfAnswers() {
+        val worker = Robolectric.buildService(GuestWorker0::class.java).create().get().onBind(Intent())
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        try {
+            assertTrue(worker.transact(GuestWorker.PLACED, data, reply, 0))
+            reply.setDataPosition(0)
+            assertEquals(1, reply.readInt())
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
     }
 }
