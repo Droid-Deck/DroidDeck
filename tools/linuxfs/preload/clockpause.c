@@ -314,7 +314,8 @@ __attribute__((visibility("hidden"))) int dd_clock_ntsync_wait(int (*real)(int, 
   if ((moved.flags & CP_NTSYNC_WAIT_REALTIME) || moved.timeout >= UINT64_MAX - (uint64_t)shift) return 0;
   moved.timeout += (uint64_t)shift;
   *rc = real(fd, request, &moved);
-  if (*rc == 0) wait->index = moved.index;
+  // An abandoned mutex is acquired and has its index set, but is reported as an error.
+  if (*rc == 0 || errno == EOWNERDEAD) wait->index = moved.index;
   return 1;
 }
 
