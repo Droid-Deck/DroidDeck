@@ -3184,7 +3184,7 @@ static void render_stream(void) {
     }
     struct vkp_draw d = {.img = img, .sx = 0, .sy = 0, .sw = (float)w, .sh = (float)h, .dx = 0, .dy = 0, .dw = w, .dh = h, .blend = 0};
     vkp_apply_window_request();
-    sc_layer_hide();
+    hide_unless_layered();
     int r = vkp_render(w, h, &d, 1);
     if (r == 0) {
         g_stat_frames++;
@@ -3272,6 +3272,7 @@ static void render_scene(int64_t scene_clock_ns) {
         g_zero_copy_shown = NULL;
         settle_unwaited();
         render_stream();
+        watch_queued_frames();
         return;
     }
     struct draw_list dl = {0};

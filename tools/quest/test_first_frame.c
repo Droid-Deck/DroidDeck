@@ -1,8 +1,10 @@
 #include <assert.h>
+#include <stdatomic.h>
 #include <stddef.h>
 #include <stdio.h>
 
-struct vkp_draw { int unused; };
+struct vkp_image;
+struct vkp_draw { struct vkp_image *img; float sx, sy, sw, sh; int dx, dy, dw, dh, blend; };
 struct vkp_hdr_frame;
 struct droiddeck_color;
 static int quest, framegen, g_mirror_capture, cardboard, pass_result, gen_result, base_result, pass_shown, gen_shown;
@@ -42,6 +44,21 @@ static int render_impl(int w, int h, const struct vkp_draw *draws, int n,
 #include "vkp_render_under_test.inc"
 #include "hide_under_test.inc"
 
+static struct vkp_image *g_stream_img;
+static atomic_int g_stream_on;
+static int g_dirty, g_scene_w, g_scene_h, g_stat_frames, watches, gen_at_watch;
+static long long g_dirty_since_ns;
+static void *g_zero_copy_shown;
+static int vkp_image_width(struct vkp_image *img) { return 1280; }
+static int vkp_image_height(struct vkp_image *img) { return 720; }
+static void watch_queued_frames(void) { watches++; gen_at_watch = gen_calls; }
+
+#include "render_stream_under_test.inc"
+
+static void stream_scene(void) {
+#include "stream_route_under_test.inc"
+}
+
 static int compositor_route(int hdr_route, int cursor_on, int ahb_only,
                             const struct vkp_draw *draws) {
     const int w = 1280, h = 720;
@@ -58,6 +75,9 @@ static void reset(void) {
     g_capture_hold = 0;
     framegen = cardboard = pass_result = gen_result = base_result = pass_shown = gen_shown = 0;
     first_frames = pass_calls = gen_calls = base_calls = fallback_calls = 0;
+    g_stream_img = (struct vkp_image *)&quest;
+    atomic_store(&g_stream_on, 1);
+    g_stat_frames = watches = gen_at_watch = 0;
 }
 
 int main(void) {
@@ -174,6 +194,22 @@ int main(void) {
         const int stays = quest && !cardboard && !(g_capture_hold && framegen);
         hide_unless_layered();
         assert(hides == !stays);
+    }
+    for (int flags = 0; flags < 16; flags++) {
+        reset();
+        quest = flags & 1;
+        framegen = (flags >> 1) & 1;
+        cardboard = (flags >> 2) & 1;
+        g_capture_hold = (flags >> 3) & 1;
+        gen_result = 2;
+        const int stays = quest && !cardboard && !(g_capture_hold && framegen);
+        stream_scene();
+        assert(hides == !stays);
+        assert(gen_calls == (stays && framegen));
+        assert(pass_calls == (stays && !framegen));
+        assert(fallback_calls == !stays);
+        assert(g_stat_frames == stays);
+        assert(watches == 1 && gen_at_watch == gen_calls);
     }
     puts("PASS: Quest first-frame notification and display-layer frame generation");
     return 0;

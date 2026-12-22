@@ -24,6 +24,12 @@ class QuestBackdropTest(unittest.TestCase):
             hide_start = compositor.index('static void hide_unless_layered(void) {')
             hide_end = compositor.index('\n}', hide_start) + 2
             (work / 'hide_under_test.inc').write_text(compositor[hide_start:hide_end])
+            stream_start = compositor.index('static void render_stream(void) {')
+            stream_end = compositor.index('\n}', stream_start) + 2
+            (work / 'render_stream_under_test.inc').write_text(compositor[stream_start:stream_end])
+            branch_start = compositor.index('    if (atomic_load(&g_stream_on)) {\n        g_dirty_since_ns')
+            branch_end = compositor.index('\n    }\n', branch_start) + 7
+            (work / 'stream_route_under_test.inc').write_text(compositor[branch_start:branch_end])
             binary = work / 'test-first-frame'
             subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra',
                             '-Wno-unused-parameter', '-Wno-unused-function', f'-I{work}',
