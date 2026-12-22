@@ -600,11 +600,7 @@ object SessionArtifacts {
             val dst = File(out, src.name)
             val staging = File(out, ".${src.name}.copy")
             try {
-                val whole = size - from <= MAX_STEAM_LOG
-                val complete = openWriter(staging).use { w ->
-                    if (whole) scrubSteamLog(src, from, Long.MAX_VALUE, w, shouldStop)
-                    else scrubHeadAndTail(src, from, staging, w, shouldStop)
-                }
+                val complete = openWriter(staging).use { scrubToLimit(src, from, size, staging, it, shouldStop) }
                 if (!complete) {
                     staging.delete()
                     failed = true
@@ -627,26 +623,32 @@ object SessionArtifacts {
         return CopyResult(copied, failed, deferred)
     }
 
-    private fun scrubHeadAndTail(
+    private fun scrubToLimit(
         src: File,
         from: Long,
+        size: Long,
         staging: File,
         out: Writer,
         shouldStop: () -> Boolean,
     ): Boolean {
         val marker = EnhancedSessionLogShare.TRUNCATION_MARKER.toByteArray()
         val content = MAX_STEAM_LOG - marker.size
-        val (headEnd, tailStart) = RandomAccessFile(src, "r").use { GraphicsReport.headAndTail(it, from, content) }
-        if (!scrubSteamLog(src, from, headEnd, out, shouldStop)) return false
-        out.flush()
-        val headSize = staging.length()
-        out.write(EnhancedSessionLogShare.TRUNCATION_MARKER)
-        if (!scrubSteamLog(src, tailStart, Long.MAX_VALUE, out, shouldStop)) return false
+        var cut: Long? = null
+        if (size - from <= MAX_STEAM_LOG) {
+            if (!scrubSteamLog(src, from, size, out, shouldStop)) return false
+        } else {
+            val (headEnd, tailStart) = RandomAccessFile(src, "r").use { GraphicsReport.headAndTail(it, from, size, content) }
+            if (!scrubSteamLog(src, from, headEnd, out, shouldStop)) return false
+            out.flush()
+            cut = staging.length()
+            out.write(EnhancedSessionLogShare.TRUNCATION_MARKER)
+            if (!scrubSteamLog(src, tailStart, size, out, shouldStop)) return false
+        }
         out.flush()
         RandomAccessFile(staging, "rw").use {
             if (it.length() <= MAX_STEAM_LOG) return true
-            val (head, tail) = GraphicsReport.headAndTail(it, 0, content)
-            GraphicsReport.cutMiddle(it, minOf(head, headSize), maxOf(tail, headSize + marker.size), marker)
+            val (head, tail) = GraphicsReport.headAndTail(it, 0, it.length(), content)
+            GraphicsReport.cutMiddle(it, minOf(head, cut ?: head), maxOf(tail, cut?.plus(marker.size) ?: tail), marker)
         }
         return true
     }

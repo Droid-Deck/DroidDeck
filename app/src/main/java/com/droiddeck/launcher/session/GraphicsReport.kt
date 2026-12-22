@@ -292,7 +292,7 @@ object GraphicsReport {
                 file.setLength(max)
                 return
             }
-            val (headEnd, tailStart) = headAndTail(file, 0, content)
+            val (headEnd, tailStart) = headAndTail(file, 0, size, content)
             cutMiddle(file, headEnd, tailStart, marker)
         }
     }
@@ -316,8 +316,7 @@ object GraphicsReport {
         file.setLength(dest)
     }
 
-    internal fun headAndTail(file: RandomAccessFile, from: Long, content: Long): Pair<Long, Long> {
-        val size = file.length()
+    internal fun headAndTail(file: RandomAccessFile, from: Long, size: Long, content: Long): Pair<Long, Long> {
         val headEnd = lastLineEnd(file, from, from + content / 2)
             ?: firstLineEnd(file, from, from + content)
             ?: from

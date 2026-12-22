@@ -129,7 +129,8 @@ class SessionSteamLogsTest {
     }
 
     @Test fun aLogOverTheLimitStaysUnderItWhenScrubbingMakesItLonger() {
-        val short = "sessionid=ab\n"
+        val short = "sessionid=abcd\n"
+        assertTrue(LogRedactor.redact(short.trim()).length > short.length)
         val grown = short.repeat(limit / short.length)
         val plain = lines(limit)
         listOf(grown + grown, grown + plain, plain + grown).forEach { middle ->
@@ -142,6 +143,43 @@ class SessionSteamLogsTest {
             val allowed = plain.lines().toHashSet() + setOf("first", "last", LogRedactor.redact(short.trim()))
             assertTrue((head.lines() + tail.lines()).all { it in allowed })
             tmp.root.listFiles()!!.forEach { it.deleteRecursively() }
+        }
+    }
+
+    @Test fun aLogAtTheLimitStaysUnderItWhenScrubbingMakesItLonger() {
+        val short = "sessionid=abcd\n"
+        assertTrue(LogRedactor.redact(short.trim()).length > short.length)
+        val text = "first\n" + short.repeat((limit - 100) / short.length)
+        val whole = text + "\n".repeat(limit - text.length - 5) + "last\n"
+        assertEquals(limit, whole.length)
+        val got = collect("before\n", whole)
+        val (head, tail) = got.split(EnhancedSessionLogShare.TRUNCATION_MARKER)
+        assertTrue(got.toByteArray().size in limit * 9 / 10..limit)
+        assertTrue(head.startsWith("first\n") && head.length > limit / 4)
+        assertTrue(tail.endsWith("\nlast\n") && tail.length > limit / 4)
+        val allowed = whole.lines().toHashSet() + LogRedactor.redact(short.trim())
+        assertTrue((head.lines() + tail.lines()).all { it in allowed })
+    }
+
+    @Test fun whatALogGrowsByWhileItIsCopiedIsNotRead() {
+        listOf(1000, limit, 3 * limit).forEach { size ->
+            (2..4).forEach { moment ->
+                val logs = tmp.newFolder("logs")
+                val dir = tmp.newFolder("session")
+                SessionArtifacts.markSteamLogs(dir, logs)
+                val log = File(logs, "web.txt").apply { writeText(lines(size - 5) + "last\n") }
+                var asked = 0
+                val copied = SessionArtifacts.copySessionLogs(logs, dir, tmp.newFolder("out"), shouldStop = {
+                    if (++asked == moment) log.appendText("late\n".repeat(limit / 5))
+                    false
+                })
+                val got = copied.single().readText()
+                assertTrue(log.length() > size + limit / 2)
+                assertTrue(got.endsWith("last\n"))
+                assertFalse(got.contains("late"))
+                assertTrue(got.length in minOf(size, limit) * 9 / 10..limit)
+                tmp.root.listFiles()!!.forEach { it.deleteRecursively() }
+            }
         }
     }
 
