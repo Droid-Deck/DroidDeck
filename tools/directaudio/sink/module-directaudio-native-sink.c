@@ -158,14 +158,15 @@ static void limit(float *p, uint32_t samples) {
 
 static void record_callback(struct userdata *u) {
     uint64_t now = now_ns(), state;
+    int playing;
 
     if (!u->cb_seen_ns || now - u->cb_seen_ns > DA_FREEZE_GAP_NS) u->cb_streak_ns = now;
     u->cb_seen_ns = now;
-    if (now - u->cb_streak_ns < DA_CB_STALL_NS) return;
+    playing = now - u->cb_streak_ns >= DA_CB_STALL_NS;
 
     state = __atomic_load_n(&u->stall_state, __ATOMIC_SEQ_CST);
     while (!__atomic_compare_exchange_n(&u->stall_state, &state,
-            ((state >> 32) + 1) << 32, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {}
+            (((state >> 32) + 1) << 32) | (playing ? 0 : (uint32_t) state), 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {}
 }
 
 static aaudio_data_callback_result_t out_cb(AAudioStream *aq, void *user, void *audioData, int32_t numFrames) {

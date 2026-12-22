@@ -30,7 +30,7 @@ struct userdata {
 };
 static uint64_t clock_ns = 10000000000ull;
 static unsigned int reopens;
-static bool callback_race, burst_after_reopen;
+static bool callback_race, burst_race, burst_after_reopen;
 static struct userdata *current;
 static uint64_t now_ns(void) { return clock_ns; }
 #define pa_log(...) ((void)0)
@@ -51,6 +51,8 @@ static bool exchange(uint64_t *value, uint64_t *expected, uint64_t next,
         u->cb_streak_ns = clock_ns - DA_CB_STALL_NS;
         u->cb_seen_ns = clock_ns;
         callback(u);
+    } else if (burst_race) {
+        callback(current);
     }
     return __atomic_compare_exchange_n(value, expected, next, weak, success, failure);
 }
@@ -83,6 +85,10 @@ int main(int argc, char **argv) {
     tick(u);
     assert(reopens == 2 && (uint32_t) u->stall_state == 2);
     if (argc > 1 && strcmp(argv[1], "sustained") == 0) {
+        burst_race = true;
+        tick(u);
+        burst_race = false;
+        assert(reopens == 2 && (uint32_t) u->stall_state == 2);
         for (int i = 0; i < 6; i++) callback(u);
         assert((uint32_t) u->stall_state == 2);
         for (int i = 0; i < 12; i++) {
