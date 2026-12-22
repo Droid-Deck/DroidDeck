@@ -1,0 +1,46 @@
+Cap a recorded API version at what the loader and GPU support. The instance
+still gets the recorded version, as the game's own instance does.
+
+diff --git a/cli/device.cpp b/cli/device.cpp
+index c63ab3f..d31550c 100644
+--- a/cli/device.cpp
++++ b/cli/device.cpp
+@@ -301,12 +301,7 @@ bool VulkanDevice::init_device(const Options &opts)
+ 
+ 	uint32_t target_api_version = opts.application_info ? opts.application_info->apiVersion : instance_api_version;
+ 	target_api_version = major_minor_version(target_api_version);
+-
+-	if (target_api_version > instance_api_version)
+-	{
+-		LOGE("Database is targeting an API version which is unsupported by this Vulkan loader.\n");
+-		return false;
+-	}
++	target_api_version = (std::min)(target_api_version, instance_api_version);
+ 
+ 	// Enable all extensions (FIXME: this is likely a problem).
+ 	uint32_t ext_count = 0;
+@@ -354,7 +349,7 @@ bool VulkanDevice::init_device(const Options &opts)
+ 
+ 	vector<const char *> active_exts;
+ 	for (auto &ext : exts)
+-		if (filter_instance_extension(ext.extensionName, instance_info.pApplicationInfo->apiVersion))
++		if (filter_instance_extension(ext.extensionName, target_api_version))
+ 			active_exts.push_back(ext.extensionName);
+ 
+ 	instance_info.enabledExtensionCount = uint32_t(active_exts.size());
+@@ -428,14 +423,7 @@ bool VulkanDevice::init_device(const Options &opts)
+ 	LOGI("  deviceID: 0x%x\n", gpu_props.deviceID);
+ 
+ 	uint32_t gpu_api_version = major_minor_version(gpu_props.apiVersion);
+-	if (!opts.application_info)
+-		target_api_version = instance_api_version < gpu_api_version ? instance_api_version : gpu_api_version;
+-
+-	if (target_api_version > gpu_api_version)
+-	{
+-		LOGE("Selected GPU does not support desired Vulkan API version.\n");
+-		return false;
+-	}
++	target_api_version = (std::min)(target_api_version, gpu_api_version);
+ 
+ 	api_version = target_api_version;
+ 
