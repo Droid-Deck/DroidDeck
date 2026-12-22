@@ -59,14 +59,6 @@
       "note": "Checked-in PulseAudio runtime archive; the CI audio recipe adds source-built sinks but reuses this base."
     },
     {
-      "path": "app/src/main/cpp/waylandcomp/prebuilt/lib/libwayland-server.so",
-      "sha256": "2daff7500b6acee55291567d786653ba75f5aecf5a5e648fce4c10fe6bc7a8ea",
-      "status": "prebuilt-exception",
-      "origin": "https://gitlab.freedesktop.org/wayland/wayland",
-      "source_revision": "unverified",
-      "note": "Wayland server prebuilt imported into Android CMake; exact source revision and build recipe unverified."
-    },
-    {
       "path": "app/src/main/jniLibs/arm64-v8a/libffi.so",
       "sha256": "8855ba6dc12e9abf40729481a7a99aa391ac7b2e77bad4fbe0bb51cd66216c0e",
       "status": "prebuilt-exception",
@@ -121,14 +113,6 @@
       "origin": "https://github.com/libsndfile/libsndfile",
       "source_revision": "unverified",
       "note": "Checked-in libsndfile; exact source revision and Android build command unverified."
-    },
-    {
-      "path": "app/src/main/jniLibs/arm64-v8a/libwayland-server.so",
-      "sha256": "2daff7500b6acee55291567d786653ba75f5aecf5a5e648fce4c10fe6bc7a8ea",
-      "status": "prebuilt-exception",
-      "origin": "https://gitlab.freedesktop.org/wayland/wayland",
-      "source_revision": "unverified",
-      "note": "Wayland server prebuilt imported into Android CMake; exact source revision and build recipe unverified."
     },
     {
       "path": "app/src/main/resources/rockstar/legacy-cipher.bin",
