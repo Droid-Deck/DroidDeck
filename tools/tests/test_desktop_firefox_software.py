@@ -33,7 +33,7 @@ class DesktopFirefoxSoftwareTest(unittest.TestCase):
         self.assertEqual('wayland:1 accelerated:unset', self.firefox_environment('0'))
 
     def test_override_is_set_before_plasma(self):
-        self.assertLess(DESKTOP.index(LINE), DESKTOP.index('dbus-run-session -- startplasma-wayland'))
+        self.assertLess(DESKTOP.index(LINE), DESKTOP.index('droiddeck-session-bus -- startplasma-wayland'))
 
 
 if __name__ == '__main__':
