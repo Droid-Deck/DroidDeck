@@ -20,7 +20,7 @@ Setup > Launcher > Soundtracks. When off, the tab disappears and installed Steam
 
 `Soundtrack.group()` is pure and unit tested:
 
-1. The same track in several formats collapses to one. Identity is disc and track number when both tags exist, otherwise the cleaned title. Lossless wins over lossy.
+1. The same track in several formats collapses to one. Identity is disc and track number when both tags exist. An untagged copy joins a tagged track only when title, leading file number and disc all match and the match is unique; a row with only one of the two tags is never merged by title. Lossless wins over lossy.
 2. Disc comes from the disc tag, otherwise from the subfolder (natural order), labelled with the folder name when it is numeric (for example `3+4`). A folder with no subfolders is one disc and shows no disc headers. Tags missing on the kept copy are filled from its duplicates, since FLAC files often use tag names Android does not read.
 3. Tracks sort by the number at the start of the file name, then by track tag, then by name. This matches Valve's soundtrack documentation, which says the Steam music player takes play order from file names and not from metadata. Numbers shown on screen are positions inside the disc.
 4. Titles come from the tag, otherwise from the file name with the artist, album and track number removed.

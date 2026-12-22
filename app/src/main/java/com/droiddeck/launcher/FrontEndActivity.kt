@@ -1089,14 +1089,18 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             onHandled()
             return
         }
-        val files = game.gameFiles
-        if (game.source != com.droiddeck.launcher.stores.Store.XBOX.id || files == null) {
+        val files = game.gameFiles?.takeIf { game.source == com.droiddeck.launcher.stores.Store.XBOX.id }
+        val steamClient = Library.fromSteamClient(game)
+        if (files == null && !steamClient) {
             if (startGame(game, returnHome, onHandled, request)) onSettled()
             else launchCoordinator.releaseHandling(request)
             return
         }
+        val app = applicationContext
         Thread({
-            val refused = com.droiddeck.launcher.stores.xbox.XboxManifest.needsAppModel(files)
+            val refused = files != null && com.droiddeck.launcher.stores.xbox.XboxManifest.needsAppModel(files)
+            val uncached = steamClient && !com.droiddeck.launcher.session.NoSteamLaunch.enabled(app, game) &&
+                com.droiddeck.launcher.session.OfflineMode.lacksAppInfo(app, game.appId)
             ui.post {
                 when {
                     !launchCoordinator.isCurrent(request) || isFinishing || isDestroyed -> {
@@ -1108,11 +1112,14 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         android.widget.Toast.makeText(this, getString(R.string.game_needs_app_model, game.name), android.widget.Toast.LENGTH_LONG).show()
                         onSettled()
                     }
-                    startGame(game, returnHome, onHandled, request) -> onSettled()
-                    else -> launchCoordinator.releaseHandling(request)
+                    else -> {
+                        if (uncached) android.widget.Toast.makeText(this, getString(R.string.game_steam_offline_uncached, game.name), android.widget.Toast.LENGTH_LONG).show()
+                        if (startGame(game, returnHome, onHandled, request)) onSettled()
+                        else launchCoordinator.releaseHandling(request)
+                    }
                 }
             }
-        }, "xbox-app-model").start()
+        }, "game-launch-check").start()
     }
 
     private fun startGame(game: Library.SteamGame, returnHome: Boolean, onHandled: () -> Unit, ticket: LaunchTicket): Boolean {
@@ -1457,6 +1464,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         storesSort = SessionPrefs.storesSort(this)
         storesView = SessionPrefs.storesView(this)
         applyLauncherFullscreen()
+        window.decorView.defaultFocusHighlightEnabled = false
         updates.start()
         setContent {
             val prootPack by com.droiddeck.launcher.core.AddonPack.PROOT.state.collectAsState()
@@ -2463,6 +2471,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     override fun onPause() {
         inFront = false
+        updates.onPause()
         stopRightStickScroll()
         compatLaunchVisible = false
         if (android.os.Build.VERSION.SDK_INT >= 29) com.droiddeck.launcher.ui.DualScreenPanel.ownerPaused(taskId, true)
@@ -3407,10 +3416,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     private fun removeGame(g: Library.SteamGame) {
         if (g.soundtrack) { removeSoundtrack(g); return }
-        val folder = g.gameFiles ?: return
+        val folder = g.gameFiles
         when (com.droiddeck.launcher.frontend.GameRemoval.kind(g)) {
             com.droiddeck.launcher.frontend.GameRemoval.Kind.LAUNCHER -> Unit
-            com.droiddeck.launcher.frontend.GameRemoval.Kind.SHORTCUT -> removeAddedGame(folder.path, g.gameId, g.name)
+            com.droiddeck.launcher.frontend.GameRemoval.Kind.SHORTCUT -> if (folder != null) removeAddedGame(folder.path, g.gameId, g.name)
             com.droiddeck.launcher.frontend.GameRemoval.Kind.STORE -> {
                 val installed = com.droiddeck.launcher.frontend.GameRemoval.storeGame(g)
                 if (installed != null) {
@@ -3418,7 +3427,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     return
                 }
                 if (g.library == Library.ADDED) {
-                    removeAddedGame(folder.path, g.gameId, g.name)
+                    if (folder != null) removeAddedGame(folder.path, g.gameId, g.name)
                     return
                 }
                 val target = com.droiddeck.launcher.frontend.GameRemoval.steamFiles(g) ?: return
