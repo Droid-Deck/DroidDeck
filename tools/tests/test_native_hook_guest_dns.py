@@ -16,12 +16,36 @@ PROBE = r"""
 #include <arpa/inet.h>
 #include <dlfcn.h>
 #include <netdb.h>
+#include <nss.h>
+#include <resolv.h>
 #include <stdio.h>
 #include <string.h>
+
+static void print_servers(res_state state) {
+    for (int i = 0; i < state->nscount; i++) {
+        char text[INET6_ADDRSTRLEN];
+        struct sockaddr_in6 *six = state->_u._ext.nsaddrs[i];
+        int v4 = state->nsaddr_list[i].sin_family == AF_INET;
+        const void *ip = v4 ? (const void *)&state->nsaddr_list[i].sin_addr : (const void *)&six->sin6_addr;
+        puts(inet_ntop(v4 ? AF_INET : AF_INET6, ip, text, sizeof(text)));
+    }
+}
 
 int main(int argc, char **argv) {
     if (argc != 2) return 1;
     const char *mode = argv[1];
+    if (!strcmp(mode, "servers-global")) {
+        if (res_init()) return 5;
+        print_servers(&_res);
+        return 0;
+    }
+    if (!strcmp(mode, "servers-state")) {
+        struct __res_state state;
+        if (res_ninit(&state)) return 5;
+        print_servers(&state);
+        res_nclose(&state);
+        return 0;
+    }
     struct addrinfo hints = {0}, *list = NULL;
     const char *node = "dd.test.invalid", *service = NULL;
     if (!strcmp(mode, "legacy")) {
@@ -44,6 +68,20 @@ int main(int argc, char **argv) {
         if (!strcmp(mode, "numeric")) node = "127.0.0.1";
     }
     if (!strcmp(mode, "canonical")) hints.ai_flags = AI_CANONNAME;
+    if (!strcmp(mode, "hosts-canon")) {
+        node = "hosts-alias.test.invalid";
+        hints.ai_socktype = SOCK_STREAM;
+        hints.ai_flags = AI_CANONNAME;
+    }
+    if (!strcmp(mode, "files-only-hit") || !strcmp(mode, "files-only-miss")) {
+        if (__nss_configure_lookup("hosts", "files") != 0) return 4;
+        hints.ai_socktype = SOCK_STREAM;
+        if (!strcmp(mode, "files-only-hit")) node = "hosts-only.test.invalid";
+    }
+    if (!strcmp(mode, "hosts-ipv6-fallback")) {
+        hints.ai_family = AF_INET6;
+        hints.ai_socktype = SOCK_STREAM;
+    }
     int (*resolver)(const char *, const char *, const struct addrinfo *, struct addrinfo **) = getaddrinfo;
     if (!strncmp(mode, "direct-", 7)) {
         void *libc = dlopen("libc.so.6", RTLD_LAZY | RTLD_NOLOAD);
@@ -51,6 +89,7 @@ int main(int argc, char **argv) {
         if (!resolver || resolver == getaddrinfo) return 3;
         hints.ai_socktype = SOCK_STREAM;
         if (!strcmp(mode, "direct-ipv4")) hints.ai_family = AF_INET;
+        if (!strcmp(mode, "direct-hosts")) node = "hosts-only.test.invalid";
     }
     int rc = resolver(node, service, &hints, &list);
     if (rc) {
@@ -174,6 +213,32 @@ class NativeGuestDnsTest(unittest.TestCase):
         self.assertEqual(["again"], self.run_probe("direct-unspecified"))
         self.assertEqual(["noname"], self.run_probe("direct-unspecified", struct.pack("<6i", 2, 0, 0, 0, 0, 1)))
 
+    def require_loopback_only_libc(self):
+        for mode in ("servers-global", "servers-state"):
+            if any(not server.startswith("127.") for server in self.run_probe(mode)):
+                self.skipTest("the C library already has a usable server here")
+
+    def test_resolver_state_always_names_a_server(self):
+        self.require_loopback_only_libc()
+        config = self.root / "etc/resolv.conf"
+        self.addCleanup(config.unlink, missing_ok=True)
+        for text in ("nameserver 127.0.0.1\n", "options timeout:1\n", None):
+            config.unlink(missing_ok=True)
+            if text is not None:
+                config.write_text(text)
+            for mode in ("servers-global", "servers-state"):
+                with self.subTest(config=text, mode=mode):
+                    self.assertTrue(self.run_probe(mode))
+
+    def test_resolver_state_prefers_the_configured_servers(self):
+        self.require_loopback_only_libc()
+        config = self.root / "etc/resolv.conf"
+        self.addCleanup(config.unlink, missing_ok=True)
+        config.write_text("nameserver 127.0.0.1\nnameserver 192.0.2.53\nnameserver 2001:db8::53\n")
+        for mode in ("servers-global", "servers-state"):
+            with self.subTest(mode=mode):
+                self.assertEqual(["192.0.2.53", "2001:db8::53"], self.run_probe(mode))
+
     def test_v4mapped_follows_family_flags(self):
         self.assertEqual(["::ffff:192.0.2.10 1 -"], self.run_probe("mapped", address_reply("192.0.2.10")))
         reply = address_reply("2001:db8::1", "192.0.2.10")
@@ -188,3 +253,56 @@ class NativeGuestDnsTest(unittest.TestCase):
         self.assertEqual(["again"], self.run_probe("udp", address_reply("192.0.2.10", "192.0.2.11")[:-1]))
         self.assertEqual(["noname"], self.run_probe("udp", struct.pack("<6i", 2, 0, 0, 0, 0, 1)))
         self.assertEqual(["family"], self.run_probe("numeric"))
+
+    def test_guest_etc_hosts_and_files_only_nss(self):
+        hosts_file = self.root / "etc/hosts"
+        nss_file = self.root / "etc/nsswitch.conf"
+        self.addCleanup(hosts_file.unlink, missing_ok=True)
+        self.addCleanup(nss_file.unlink, missing_ok=True)
+        hosts_file.write_text(
+            "127.0.0.123 hosts-only.test.invalid hosts-alias.test.invalid\n"
+            "127.0.0.124 dd.test.invalid\n"
+        )
+        nss_file.write_text("hosts: files dns\n")
+
+        # Guest /etc/hosts resolves with canonical name and no name-service socket.
+        self.assertEqual(["127.0.0.123 1 hosts-only.test.invalid"], self.run_probe("hosts-canon"))
+        self.assertEqual(["127.0.0.123 1 -"], self.run_probe("files-only-hit"))
+        self.assertEqual(["127.0.0.123 1 -"], self.run_probe("direct-hosts"))
+
+        # Normal IPv6 query falls back to DNS when guest /etc/hosts only has IPv4.
+        self.assertEqual(["2001:db8::53 1 -"],
+                         self.run_probe("hosts-ipv6-fallback", address_reply("2001:db8::53")))
+
+        # Explicit files-only NSS misses without touching the listening DNS socket.
+        requests = []
+        stop = threading.Event()
+        server = socket.socket(socket.AF_UNIX)
+        self.socket_path.unlink(missing_ok=True)
+        server.bind(str(self.socket_path))
+        server.listen()
+        server.settimeout(0.1)
+
+        def accept_any():
+            while not stop.is_set():
+                try:
+                    conn, _ = server.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                with conn:
+                    requests.append(conn.recv(64))
+                    conn.sendall(address_reply("192.0.2.55"))
+
+        worker = threading.Thread(target=accept_any, daemon=True)
+        worker.start()
+        try:
+            hosts_file.write_text("127.0.0.123 hosts-only.test.invalid\n")
+            self.assertEqual(["noname"], self.run_probe("files-only-miss"))
+        finally:
+            stop.set()
+            server.close()
+            worker.join(timeout=3)
+            self.socket_path.unlink(missing_ok=True)
+        self.assertEqual([], requests)

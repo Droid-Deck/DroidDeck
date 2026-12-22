@@ -101,6 +101,7 @@ class WebhelperLayoutTest(unittest.TestCase):
         self.assertEqual(self.arch(smoke), "14")
         self.assertEqual(self.arch(adapter_line("0x13b5", "0x92020010")), "9")
         self.assertEqual(self.arch(adapter_line("0x13b5", "0xa8620010")), "10")
+        self.assertEqual(self.arch(adapter_line("0x13b5", "0xd8300010")), "13")
         self.assertEqual(self.arch(adapter_line("0x13b5", "0xe8800010", "0x1002", "0x73bf")), "14", "a spoofed id is ignored")
         self.assertEqual(self.arch(adapter_line("0x13b5", "0x92020010", "0x13b5", "0xe8800010")), "9")
 
@@ -125,12 +126,13 @@ class WebhelperLayoutTest(unittest.TestCase):
         return subprocess.run(["bash", "-c", "set -u\n" + defaults + layout_function() + "dd_webhelper_layout\n"], env=env,
                               capture_output=True, text=True, check=True).stdout.strip()
 
-    def test_mali_architecture_14_and_later_default_to_angle_on_gl(self):
+    def test_mali_architecture_13_and_later_default_to_angle_on_gl(self):
+        self.assertEqual(self.bridge_layout(DD_VKBRIDGE_MALI_ARCH="13"), BASE + " --use-gl=angle --use-angle=gl")
         self.assertEqual(self.bridge_layout(DD_VKBRIDGE_MALI_ARCH="14"), BASE + " --use-gl=angle --use-angle=gl")
         self.assertEqual(self.bridge_layout(DD_VKBRIDGE_MALI_ARCH="15"), BASE + " --use-gl=angle --use-angle=gl")
 
     def test_older_or_unknown_malis_keep_angle_on_vulkan(self):
-        for arch in ("9", "13", "", "x"):
+        for arch in ("9", "10", "11", "12", "", "x"):
             self.assertEqual(self.bridge_layout(DD_VKBRIDGE_MALI_ARCH=arch), BASE + " --use-gl=angle --use-angle=vulkan", arch)
         self.assertEqual(self.bridge_layout(), BASE + " --use-gl=angle --use-angle=vulkan")
 
@@ -139,6 +141,31 @@ class WebhelperLayoutTest(unittest.TestCase):
                          BASE + " --use-gl=angle --use-angle=vulkan")
         self.assertEqual(self.bridge_layout(DD_VKBRIDGE_MALI_ARCH="14", DD_VKBRIDGE_CEF_ANGLE=""), "stock")
         self.assertEqual(self.bridge_layout(DD_VKBRIDGE_MALI_ARCH="14", DD_VKBRIDGE_WEBHELPER_ARGS="--x"), "--x")
+
+    def turnip_layout(self, angle, driver, **settings):
+        match = re.search(r"^dd_webhelper_turnip_layout[(][)] [{]$.*?^[}]$", SESSION.read_text(), re.M | re.S)
+        self.assertIsNotNone(match, "droiddeck-session lacks dd_webhelper_turnip_layout()")
+        env = {k: v for k, v in os.environ.items() if k != "DD_STEAM_UI_VULKAN"}
+        env.update(settings)
+        script = "set -u;" + match.group(0) + ";dd_webhelper_turnip_layout " + chr(34) + "$1" + chr(34) + " " + chr(34) + "$2" + chr(34)
+        return subprocess.run(["bash", "-c", script, "bash", angle, driver], env=env, capture_output=True, text=True)
+
+    def test_turnip_draws_steams_ui_with_vulkan_in_its_own_gpu_process(self):
+        for driver in ("/drivers/DD-Turnip_v1.8.0/libvulkan_freedreno.so",
+                       '"library_path": "/usr/lib/aarch64-linux-gnu/libvulkan_freedreno.so"'):
+            layout = self.turnip_layout("vulkan", driver).stdout.split()
+            self.assertIn("--use-angle=vulkan", layout)
+            self.assertIn("+DefaultANGLEVulkan", layout)
+            self.assertIn("+PurgeOldCacheEntriesOnTimer", layout)
+            self.assertIn("--no-zygote", layout)
+            self.assertNotIn("--in-process-gpu", layout, "Chromium has no Vulkan in the browser process")
+
+    def test_other_drivers_and_the_off_switch_keep_the_default_layout(self):
+        turnip = "/usr/lib/libvulkan_freedreno.so"
+        for angle, driver, settings in (("vulkan", "/usr/lib/libvulkan_panfrost.so", {}), ("vulkan", "", {}),
+                                        ("gl", turnip, {}), ("vulkan", turnip, {"DD_STEAM_UI_VULKAN": "0"})):
+            result = self.turnip_layout(angle, driver, **settings)
+            self.assertEqual((result.returncode, result.stdout), (1, ""), (angle, driver, settings))
 
 
 if __name__ == "__main__":

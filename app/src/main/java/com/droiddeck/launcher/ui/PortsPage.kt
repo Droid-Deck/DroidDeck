@@ -75,6 +75,7 @@ import com.droiddeck.launcher.ports.PortData
 import com.droiddeck.launcher.ports.PortMatch
 import com.droiddeck.launcher.ports.PortPartial
 import com.droiddeck.launcher.ports.PortsState
+import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoresState
 import com.droiddeck.launcher.stores.formatBytes
@@ -103,6 +104,15 @@ internal object PortsView {
     val grid = androidx.compose.foundation.lazy.grid.LazyGridState()
     // Counts returns to DroidDeck, so checks of what Android allows are read again after a trip to its settings.
     var resumes by mutableIntStateOf(0)
+
+    fun load(context: android.content.Context) {
+        sort = SessionPrefs.portsSort(context)?.let { saved -> PortSort.entries.firstOrNull { it.name == saved } } ?: PortSort.SUGGESTED
+    }
+
+    fun sortBy(context: android.content.Context, to: PortSort) {
+        sort = to
+        SessionPrefs.setPortsSort(context, to.name)
+    }
 }
 
 internal class PortRow(val port: PortCatalog.Port, val found: List<PortMatch.Found>, val installed: PortApk.Installed?) {
@@ -182,6 +192,7 @@ private val PortTileWidth = 116.dp
 @Composable
 internal fun PortsPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier) {
     val ctx = LocalContext.current
+    remember { LibraryDisplay.load(ctx); PortsView.load(ctx) }
     // Owned games only count once each store's library is loaded, which otherwise waits for the Library tab.
     LaunchedEffect(Unit) { Store.entries.filter { StoresState.isSignedIn(it) }.forEach { StoresState.loadLibrary(ctx, it) } }
     // Stores replace a library's list in place (cache first, then the network), so the lists' identities are watched.
@@ -280,6 +291,7 @@ private fun PortSortButton() {
     val title = stringResource(R.string.stores_sort)
     var at by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
     Box(Modifier.onGloballyPositioned { at = it.boundsInRoot() }) {
         HeaderIconButton(title, Icons.Filled.Sort, "ports-sort") {
             val from = at ?: return@HeaderIconButton
@@ -302,7 +314,7 @@ private fun PortSortButton() {
                             label, selected = sort == PortsView.sort, enabled = open,
                             modifier = Modifier.fillMaxWidth().stepItem(i).then(if (sort == PortsView.sort) Modifier.focusRequester(first) else Modifier),
                         ) {
-                            PortsView.sort = sort
+                            PortsView.sortBy(ctx, sort)
                             scope.launch { PortsView.grid.scrollToItem(0) }
                             Steps.fold()
                         }
