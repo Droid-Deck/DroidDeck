@@ -451,8 +451,9 @@ class NativeHookPhoneFoldersTest(unittest.TestCase):
     def test_modes_that_cannot_be_kept_are_refused_and_times_are_set(self):
         (self.real / "save.dat").write_bytes(b"data")
         (self.real / "sub").mkdir()
-        for p in (self.real / "save.dat", self.real / "sub"):
-            os.chown(p, 65534, 65534)
+        if os.getuid() == 0:  # the program runs as another user then
+            for p in (self.real / "save.dat", self.real / "sub"):
+                os.chown(p, 65534, 65534)
         result = self.run_program("meta", "/phone/k")
         # the mode files are shown with, one they cannot have, a folder's; the times of a file, a folder's
         self.assertEqual(result.stdout, "0 1 0 0 1\n", result)
