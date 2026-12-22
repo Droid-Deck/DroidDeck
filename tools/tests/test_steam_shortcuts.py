@@ -504,6 +504,9 @@ class ShortcutsTest(unittest.TestCase):
         entry = {'AppName': 'Helper', 'Exe': f'"{path}/helper"', 'StartDir': f'"{path}"', 'icon': f'{path}/none.png', 'LaunchOptions': ''}
         moved = f'{entry_dir}/.import-of-first/app/usr/bin'
         self.assertEqual(dict(entry, Exe=f'"{moved}/helper"', StartDir=f'"{moved}"'), shortcuts.rewrite_appimage_shortcut(entry))
+        dotted = f'{entry_dir}/./app-1//usr/./bin'
+        self.assertEqual(dict(entry, Exe=f'"{moved}/helper"', StartDir=f'"{moved}"'),
+                         shortcuts.rewrite_appimage_shortcut(dict(entry, Exe=f'"{dotted}/helper"', StartDir=f'"{dotted}"')))
         # the version it is in still has it, the current one does not
         (entry_dir / 'app-2/usr/bin/helper').unlink()
         kept = f'{entry_dir}/.import-of-first/app-1/usr/bin'

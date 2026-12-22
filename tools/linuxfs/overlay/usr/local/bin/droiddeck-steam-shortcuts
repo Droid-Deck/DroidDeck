@@ -326,6 +326,7 @@ def import_link(entry_dir):
 
 def path_inside(path, entry_dir, place):
     """What `path` is relative to the version of the import that it is in; None when it is in none or that cannot be told."""
+    path = "/" + "/".join(part for part in path.split("/") if part not in ("", ".")) if path.startswith("/") else path
     for folder in (place, entry_dir):
         if path.startswith(folder + "/"):
             name, _, rest = path[len(folder) + 1:].lstrip("/").partition("/")
