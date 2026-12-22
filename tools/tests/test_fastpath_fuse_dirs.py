@@ -27,6 +27,8 @@ static ino_t race_ino;
 static long trapped_nr = -1, unsupported_nr = -1;
 static int no_path_mnt_id;
 static int no_mnt_id;
+static int card_is_fuse;
+static const char *not_fuse;
 
 static long host_sys(long nr, long a, long b, long c, long d, long e, long f) {
   if (nr == trapped_nr || (nr == unsupported_nr && a != -1)) return -ENOSYS;
@@ -34,6 +36,14 @@ static long host_sys(long nr, long a, long b, long c, long d, long e, long f) {
   if (r == 0 && nr == SYS_statx) {
     struct statx *sx = (struct statx *)(uintptr_t)e;
     if (no_mnt_id || (no_path_mnt_id && !(c & AT_EMPTY_PATH))) sx->stx_mask &= ~STATX_MNT_ID;
+  }
+  if (r == 0 && nr == SYS_fstatfs && card_is_fuse) {
+    char link[40], out[PATH_MAX];
+    snprintf(link, sizeof link, "/proc/self/fd/%ld", a);
+    long n = syscall(SYS_readlinkat, AT_FDCWD, link, out, sizeof out - 1);
+    out[n > 0 ? n : 0] = 0;
+    if (under(out, binds[0].host, strlen(binds[0].host)) && !(not_fuse && under(out, not_fuse, strlen(not_fuse))))
+      ((struct statfs *)(uintptr_t)b)->f_type = 0x65735546;
   }
   struct stat fs;
   if (r >= 0 && nr == SYS_fcntl && b == F_DUPFD_CLOEXEC && c == DIR_FD_FLOOR && race_from
@@ -48,6 +58,19 @@ static void show(long r) {
   if (r == FP_SLOW) puts("SLOW");
   else if (r < 0) printf("E%ld\n", -r);
   else puts("ok");
+}
+
+static int held_under(const char *dir) {
+  int n = 0;
+  for (int fd = DIR_FD_FLOOR; fd < DIR_FD_FLOOR + 4 * DIRS; fd++) {
+    char link[40], out[PATH_MAX];
+    snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+    long len = syscall(SYS_readlinkat, AT_FDCWD, link, out, sizeof out - 1);
+    if (len <= 0) continue;
+    out[len] = 0;
+    if (under(out, dir, strlen(dir))) n++;
+  }
+  return n;
 }
 
 static int high_fds(void) {
@@ -81,6 +104,16 @@ int main(int argc, char **argv) {
     const char *op = argv[i];
     if (!strcmp(op, "fuse")) {
       for (int b = 0; b < nbinds; b++) binds[b].fuse = 1;
+      card_is_fuse = 1;
+    } else if (!strcmp(op, "not-fuse")) {
+      not_fuse = argv[++i];
+    } else if (!strcmp(op, "held")) {
+      printf("%d\n", held_under(argv[++i]));
+    } else if (!strcmp(op, "mount-id-support")) {
+      struct statx sx;
+      long fd = syscall(SYS_openat, AT_FDCWD, argv[++i], O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+      if (fd < 0 || syscall(SYS_statx, fd, "", AT_EMPTY_PATH, STATX_MNT_ID, &sx) != 0) return 5;
+      puts(sx.stx_mask & STATX_MNT_ID ? "present" : "absent");
     } else if (!strcmp(op, "touch")) {
       long fd = fp_open(AT_FDCWD, argv[++i], O_CREAT | O_WRONLY | O_CLOEXEC, 0644);
       if (fd >= 0) close((int)fd);
@@ -219,6 +252,10 @@ class FastPathFuseDirsTest(unittest.TestCase):
         source.write_text(PROGRAM)
         cls.program = Path(cls.build.name) / "fuse_dirs"
         subprocess.run(["gcc", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-format-truncation", "-pthread", "-iquote", str(FASTPATH.parent), "-o", str(cls.program), str(source), "-ldl"], check=True)
+        probe = subprocess.run([str(cls.program), cls.build.name, "--", "mount-id-support", cls.build.name], capture_output=True, text=True, timeout=20, check=True).stdout.strip()
+        if probe not in ("present", "absent"):
+            raise RuntimeError(f"mount id probe failed: {probe!r}")
+        cls.mount_ids = probe == "present"
 
     @classmethod
     def tearDownClass(cls):
@@ -233,11 +270,16 @@ class FastPathFuseDirsTest(unittest.TestCase):
         self.card = base / "card"
         (self.card / "Games/steamapps/common/Game/Data").mkdir(parents=True)
 
+    def need_cached_handles(self):
+        if not self.mount_ids:
+            self.skipTest("the kernel reports no mount id, so no folder handle is cached")
+
     def ask(self, *ops, wrap=(), binds=()):
         argv = [*wrap, str(self.program), str(self.root), str(self.card), "/mnt/card", *binds, "--", *ops]
         return subprocess.run(argv, capture_output=True, text=True, timeout=20, check=True).stdout.split()
 
     def test_files_deep_in_a_fuse_library_are_created_renamed_and_removed(self):
+        self.need_cached_handles()
         data = "/mnt/card/Games/steamapps/common/Game/Data"
         out = self.ask("fuse", "touch", f"{data}/a.tmp", "mv", f"{data}/a.tmp", f"{data}/a.idx",
                        "stat", f"{data}/a.idx", "stat", f"{data}/a.tmp", "rm", f"{data}/a.idx",
@@ -256,6 +298,7 @@ class FastPathFuseDirsTest(unittest.TestCase):
         self.assertEqual(["ok", "ok", "E2", "ok"], out)
 
     def test_a_folder_renamed_while_it_is_opened_is_not_used_under_its_old_name(self):
+        self.need_cached_handles()
         game = self.card / "Games/steamapps/common/Game"
         (game / "Data/keep").write_text("x")
         out = self.ask("fuse", "race-mv", str(game / "Data"), str(game / "Moved"),
@@ -293,6 +336,7 @@ class FastPathFuseDirsTest(unittest.TestCase):
         self.assertEqual({"a", "b"}, {p.name for p in (self.card / "Games/steamapps/common/Game/Data").iterdir()})
 
     def test_a_folder_the_program_opened_itself_stays_open_when_the_cache_moves_on(self):
+        self.need_cached_handles()
         data = self.card / "Games/steamapps/common/Game/Data"
         ops = ["fuse", "touch", "/mnt/card/Games/steamapps/common/Game/Data/a", "take-over"]
         for n in range(200):
@@ -354,6 +398,7 @@ class FastPathFuseDirsTest(unittest.TestCase):
         self.assertEqual(["before"], [p.name for p in data.iterdir()])
 
     def test_a_bind_that_does_not_cover_the_path_does_not_stop_cached_lookups(self):
+        self.need_cached_handles()
         data = "/mnt/card/Games/steamapps/common/Game/Data"
         out = self.ask("fuse", "touch", f"{data}/a", "fds",
                        binds=(str(self.card.parent / "missing"), "/mnt/missing"))
@@ -361,6 +406,7 @@ class FastPathFuseDirsTest(unittest.TestCase):
         self.assertGreater(int(out[1]), 0)
 
     def test_a_bind_that_failed_canonicalization_while_unrelated_does_not_block_its_own_cached_lookups(self):
+        self.need_cached_handles()
         stale = self.card.parent / "stale"
         data = "/mnt/card/Games/steamapps/common/Game/Data"
         out = self.ask("fuse",
@@ -370,6 +416,20 @@ class FastPathFuseDirsTest(unittest.TestCase):
                        binds=(str(stale), "/mnt/stale"))
         self.assertEqual(["ok", "ok", "ok"], out[:3])
         self.assertGreater(int(out[3]), 1)
+
+    def test_a_non_fuse_folder_behind_an_alias_bind_is_not_held_through_the_outer_bind(self):
+        self.need_cached_handles()
+        nested = self.card / "Games/steamapps/common/Game/Data"
+        alias = self.card.parent / "alias"
+        alias.symlink_to(nested)
+        data = "/mnt/card/Games/steamapps/common/Game/Data"
+        out = self.ask("fuse", "not-fuse", str(nested),
+                       "touch", f"{data}/a", "mv", f"{data}/a", f"{data}/b", "stat", f"{data}/b",
+                       "touch", f"{data}/c", "held", str(nested), "held", str(self.card),
+                       binds=(str(alias), "/mnt/alias"))
+        self.assertEqual(["ok", "ok", "ok", "ok", "0"], out[:-1])
+        self.assertGreater(int(out[-1]), 0)
+        self.assertEqual(["b", "c"], sorted(p.name for p in nested.iterdir()))
 
     def test_a_call_the_filesystem_does_not_implement_leaves_the_fast_path_on(self):
         data = "/mnt/card/Games/steamapps/common/Game/Data"
@@ -396,9 +456,11 @@ class FastPathFuseDirsTest(unittest.TestCase):
         self.assertEqual("target", os.readlink(self.card / "Games/steamapps/common/Game/Data/link"))
 
     def test_same_directory_takeover_survives_slot_reuse(self):
-        self.assertEqual(["open"], self.ask("same-dir-takeover", str(self.card)))
+        self.need_cached_handles()
+        self.assertEqual(["open"], self.ask("fuse", "same-dir-takeover", str(self.card)))
 
     def test_cached_lookups_work_when_path_statx_omits_mount_id(self):
+        self.need_cached_handles()
         data = "/mnt/card/Games/steamapps/common/Game/Data"
         out = self.ask("fuse", "no-path-mnt-id", "touch", f"{data}/a", "mv", f"{data}/a", f"{data}/b",
                        "stat", f"{data}/b", "rm", f"{data}/b", "fds")

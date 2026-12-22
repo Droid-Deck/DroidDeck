@@ -444,13 +444,17 @@ static int covering_bind(const char *h) {
   return best;
 }
 
+static int on_fuse(long nr, long target) {
+  struct statfs fs;
+  return sc(nr, target, (long)&fs, 0, 0, 0) == 0 && fs.f_type == 0x65735546;
+}
+
 static int fuse_bind(const char *h) {
   int i = covering_bind(h);
   if (i < 0) return -1;
   int f = __atomic_load_n(&binds[i].fuse, __ATOMIC_ACQUIRE);
   if (!f) {
-    struct statfs fs;
-    f = sc(SYS_statfs, (long)binds[i].host, (long)&fs, 0, 0, 0) == 0 && fs.f_type == 0x65735546 ? 1 : 2;
+    f = on_fuse(SYS_statfs, (long)binds[i].host) ? 1 : 2;
     __atomic_store_n(&binds[i].fuse, f, __ATOMIC_RELEASE);
   }
   return f == 1 ? i : -1;
@@ -575,7 +579,7 @@ static int dir_keep(const char *dir, long fd, struct near *n) {
   long tag = dir_tag();
   struct stat st;
   uint64_t mnt, path_mnt;
-  if (fd_id(high, &dev, &ino) < 0 || strlen(dir) >= PATH_MAX
+  if (!on_fuse(SYS_fstatfs, high) || fd_id(high, &dev, &ino) < 0 || strlen(dir) >= PATH_MAX
       || sc(SYS_newfstatat, AT_FDCWD, (long)dir, (long)&st, 0, 0) != 0 || st.st_dev != dev || st.st_ino != ino
       || mount_of(high, "", AT_EMPTY_PATH, &mnt) != 0 || mount_of(AT_FDCWD, dir, 0, &path_mnt) != 0 || mnt != path_mnt) {
     near_put(n);
