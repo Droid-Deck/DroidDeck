@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import com.droiddeck.launcher.core.SteamIntegration
 import com.droiddeck.launcher.frontend.GameRequest
+import com.droiddeck.launcher.runtime.FileLock
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.session.LaunchCoordinator
 import com.droiddeck.launcher.session.QueuedLaunch
@@ -252,6 +253,8 @@ class FrontEndIntentSupersedeTest {
     private fun withMigratableApp(id: String, test: (String) -> Unit) {
         val root = LinuxRuntime.rootDir(activity)
         val dir = File(root, "opt/appimages/user/$id")
+        val take = FileLock.take
+        FileLock.take = { java.io.Closeable {} }  // the app's own needs its native library
         try {
             File(dir, "app-1").mkdirs()
             File(dir, "app-1/AppRun").writeText("")
@@ -259,6 +262,7 @@ class FrontEndIntentSupersedeTest {
             for ((name, text) in mapOf("name" to id, ".instance" to id, "github-repo" to "a/b", "github-asset" to "a.AppImage")) File(dir, name).writeText(text)
             test("appimage:$id")
         } finally {
+            FileLock.take = take
             UserAppsState.dropMigrationAsk(activity)
             root.deleteRecursively()
         }
