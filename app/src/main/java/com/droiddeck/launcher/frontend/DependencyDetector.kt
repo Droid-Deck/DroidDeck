@@ -161,7 +161,7 @@ object DependencyDetector {
         if (path.contains("xna")) return listOf(if (path.contains("3.1") || path.contains("3_1") || path.contains("v31")) "xna31" else "xna40")
         if (path.contains("dotnet") || path.contains(".net") || name.startsWith("ndp") || name.startsWith("dotnetfx") || name.contains("windowsdesktop-runtime")) {
             val installer = name.endsWith(".exe") || name.endsWith(".msi")
-            val comp = name.takeIf { installer }?.let(::dotnetComponent) ?: dotnetComponent(path)
+            val comp = dotnetComponent(if (installer) name else if (isDir) path else folders) ?: dotnetComponent(path)
             return when {
                 comp != null -> listOf(comp)
                 isDir || CORE_RUNTIME.containsMatchIn(path) -> emptyList()
@@ -202,7 +202,7 @@ object DependencyDetector {
         s.contains("ndp48") || s.contains("fx48") || s.contains("4.8") -> "dotnet48"
         s.contains("ndp472") || s.contains("4.7.2") -> "dotnet472"
         s.contains("ndp46") || s.contains("4.6") -> "dotnet46"
-        s.contains("ndp451") || s.contains("4.5.1") || s.contains("ndp452") || s.contains("4.5.2") -> "dotnet452"
+        s.contains("fx451") || s.contains("ndp451") || s.contains("4.5.1") || s.contains("fx452") || s.contains("ndp452") || s.contains("4.5.2") -> "dotnet452"
         s.contains("dotnetfx45") || s.contains("ndp45") || s.contains("4.5") -> "dotnet45"
         s.contains("dotnetfx40") || s.contains("ndp40") || s.contains("4.0") -> "dotnet40"
         s.contains("dotnetfx35") || s.contains("3.5") -> "dotnet35"

@@ -32,6 +32,8 @@ class DependencyDetectorTest {
         assertEquals(listOf("dotnet452"), DependencyDetector.componentsFor("_CommonRedist/DotNet/4.5.2/NDP452-KB2901907-x86-x64-AllOS-ENU.exe"))
         assertEquals(listOf("dotnet452"), DependencyDetector.componentsFor("_CommonRedist/DotNet/4.5.1/NDP451-KB2858728-x86-x64-AllOS-ENU.exe"))
         assertEquals(listOf("dotnet452"), DependencyDetector.componentsFor("_CommonRedist/DotNet/4.8/NDP451-x86-x64.exe"))
+        assertEquals(listOf("dotnet452"), DependencyDetector.componentsFor("_CommonRedist/DotNet/4.5.2/dotnetfx452_full_x86_x64.exe"))
+        assertEquals(listOf("dotnet452"), DependencyDetector.componentsFor("_CommonRedist/DotNet/dotnetfx451_full_x86_x64.exe"))
         assertEquals(listOf("dotnet45"), DependencyDetector.componentsFor("_CommonRedist/DotNet/4.5/dotnetfx45_full_x86_x64.exe"))
         assertEquals(listOf("dotnet40"), DependencyDetector.componentsFor("_CommonRedist/DotNet/dotNetFx40_Full_x86_x64.exe"))
         assertEquals(listOf("dotnetcoredesktop6"), DependencyDetector.componentsFor("_CommonRedist/DotNet/6.0/setup_dotnet.exe"))
@@ -40,6 +42,9 @@ class DependencyDetectorTest {
 
     @Test fun otherFilesFollowTheVersionInTheirFolder() {
         assertEquals(listOf("dotnet48"), DependencyDetector.componentsFor("_CommonRedist/DotNet/4.8/readme-4.0.txt"))
+        assertEquals(listOf("dotnet45"), DependencyDetector.componentsFor("_CommonRedist/DotNet/4.5/readme-4.5.1.txt"))
+        assertEquals(listOf("dotnet45"), DependencyDetector.componentsFor("_CommonRedist/DotNet/4.5/readme-4.8.txt"))
+        assertEquals(listOf("dotnet40"), DependencyDetector.componentsFor("_CommonRedist/DotNet/readme-4.0.txt"))
         assertEquals(listOf("dotnet40"), DependencyDetector.componentsFor("_CommonRedist/DotNet/4.8/readme-4.0.msi"))
     }
 
