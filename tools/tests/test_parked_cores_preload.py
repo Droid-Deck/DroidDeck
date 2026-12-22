@@ -62,8 +62,8 @@ class ParkedCoresTest(unittest.TestCase):
         (tmp / "kernel.c").write_text(KERNEL)
         (tmp / "program.c").write_text(PROGRAM)
         subprocess.run([cc, "-shared", "-fPIC", "-o", tmp / "libkernel.so", tmp / "kernel.c"], check=True)
-        subprocess.run([cc, "-shared", "-fPIC", "-O2", "-Wall", "-Wextra", "-Werror", f'-DPM_ONLINE="{cls.online}"',
-                        "-o", tmp / "libpidmap.so", PRELOAD / "pidmap.c", "-ldl"], check=True)
+        subprocess.run([cc, "-shared", "-fPIC", "-O2", "-Wall", "-Wextra", "-Werror", f'-DCPUS_ONLINE="{cls.online}"',
+                        "-o", tmp / "libpidmap.so", PRELOAD / "affinity.c", PRELOAD / "pidmap.c", "-ldl"], check=True)
         subprocess.run([cc, "-o", cls.program, tmp / "program.c", "-L", tmp, "-Wl,--no-as-needed", "-lpidmap", "-lkernel",
                         f"-Wl,-rpath,{tmp}"], check=True)
         cls.cores = sorted(os.sched_getaffinity(0))[:3]

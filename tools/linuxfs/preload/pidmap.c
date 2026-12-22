@@ -102,50 +102,6 @@ static long pm_waited(long r, int *status) {
   return r > 0 ? pm_to_virtual((int32_t)r) : r;
 }
 
-/* ------------------------------------------------- parked cores */
-
-#ifndef PM_ONLINE
-#define PM_ONLINE "/sys/devices/system/cpu/online"
-#endif
-
-static void pm_cpu_list(const char *path, const char *field, cpu_set_t *cpus) {
-  char text[8192];
-  long have = 0, n;
-  CPU_ZERO(cpus);
-  const int fd = (int)SYS(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC);
-  if (fd < 0) return;
-  while (have < (long)sizeof(text) - 1 &&
-         ((n = SYS(SYS_read, fd, text + have, sizeof(text) - 1 - (size_t)have)) > 0 || n == -EINTR))
-    if (n > 0) have += n;
-  SYS(SYS_close, fd);
-  text[have] = 0;
-  const char *at = field ? strstr(text, field) : text;
-  if (!at) return;
-  if (field) at += strlen(field);
-  while (*at == ' ' || *at == '\t') at++;
-  while (*at >= '0' && *at <= '9') {
-    char *end;
-    unsigned long first = strtoul(at, &end, 10), last = first;
-    if (*end == '-') last = strtoul(end + 1, &end, 10);
-    for (; first <= last && first < CPU_SETSIZE; first++) CPU_SET(first, cpus);
-    if (*end != ',') return;
-    at = end + 1;
-  }
-}
-
-// The kernel leaves cores Android has parked for the moment out of its answer. Wine's server gives a game's
-// first thread that answer back as its cores, and every later thread takes them over: the game would stay
-// off the cores that happened to be parked when it started, often the fastest ones.
-static void pm_add_parked(long real, size_t size, cpu_set_t *set) {
-  char path[48];
-  cpu_set_t allowed, online;
-  if (real > 0) snprintf(path, sizeof(path), "/proc/%ld/status", real);
-  pm_cpu_list(real > 0 ? path : "/proc/thread-self/status", "\nCpus_allowed_list:", &allowed);
-  pm_cpu_list(PM_ONLINE, NULL, &online);
-  for (size_t cpu = 0; cpu < CPU_SETSIZE && cpu < size * 8; cpu++)
-    if (CPU_ISSET(cpu, &allowed) && CPU_ISSET(cpu, &online)) CPU_SET_S(cpu, size, set);
-}
-
 /* ------------------------------------------------- the interposed calls */
 
 // Each call translates its ids and goes on to the next definition, libc's. The calls the native hook
@@ -192,13 +148,6 @@ int setpgid(pid_t pid, pid_t pgid) {
 int sched_setaffinity(pid_t pid, size_t size, const cpu_set_t *set) {
   NEXT(sched_setaffinity);
   return next_sched_setaffinity((pid_t)pm_pid_arg(pid), size, set);
-}
-int sched_getaffinity(pid_t pid, size_t size, cpu_set_t *set) {
-  NEXT(sched_getaffinity);
-  const long real = pm_pid_arg(pid);
-  const int r = next_sched_getaffinity((pid_t)real, size, set);
-  if (r == 0) pm_add_parked(real, size, set);
-  return r;
 }
 int sched_setscheduler(pid_t pid, int policy, const struct sched_param *param) {
   NEXT(sched_setscheduler);
