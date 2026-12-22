@@ -487,6 +487,7 @@ static int add_complete_on(ASurfaceTransaction *tx, struct layer *l, ASurfaceCon
         ctx->prev_t2_in_slot = l->cur_t2_in_slot;
         ctx->prev_t2_in_generation = g_t2_in[l->cur_t2_in_slot].generation;
     }
+    if (retire) { l->show_seq++; l->on_screen = 0; }
     ctx->prev_token = prev_token; ctx->retire = retire; ctx->show_seq = l->show_seq;
     g_pending_cb++;
     l->pending_callbacks++;
@@ -2442,6 +2443,7 @@ static int hide_layer(struct layer *l) {
 void sc_layer_hide(void) {
     layers_init();
     queue_drop(&g_layers[SC_LAYER_GAME]);
+    g_game_queued = 0;
     int said = g_layers[SC_LAYER_GAME].shown || g_layers[SC_LAYER_OVERLAY].sc;
     if (g_layers[SC_LAYER_OVERLAY].sc) sc_layer_hide_overlay();
     if (g_layers[SC_LAYER_GAME].shown) hide_layer(&g_layers[SC_LAYER_GAME]);
