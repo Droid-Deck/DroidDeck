@@ -1481,7 +1481,7 @@ case $mode in
              [ "$_dd_mem_total" -gt 0 ] && [ "$_dd_mem_total" -le $((9 * 1024 * 1024)) ] &&
              [ "${#_dd_client[@]}" -gt 0 ] &&
              [ "${_dd_urgent_swap_room:-$_dd_swap_room}" -gt "$_dd_swap_room" ] &&
-             dd_game_focused; then
+             [ "${DD_DESKTOP:-}" != 1 ] && [ -n "${DD_LAUNCH_DIR:-}" ] && dd_game_focused; then
             _urgent_room=$_dd_urgent_swap_room
           fi
           if [ "$_dd_swap_room" -lt $((64 * 1024)) ] && [ "$_urgent_room" -lt $((64 * 1024)) ]; then
