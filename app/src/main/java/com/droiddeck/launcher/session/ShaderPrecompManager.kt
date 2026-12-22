@@ -27,6 +27,7 @@ object ShaderPrecompManager {
     internal const val REPLAY = "usr/local/bin/droiddeck-fossilize-replay"
     private const val OWN_ONLY = "DROIDDECK_REPLAY_OWN_ONLY=1"
     internal const val ENV_FILE = "droiddeck-replay.env"
+    internal const val OWN_ENV_FILE = "droiddeck-replay-own.env"
     internal const val CACHE_DIR = "mesa_shader_cache_sf"
     internal const val REPLAYED_FILE = "droiddeck-replayed"
     internal const val STAMP_FILE = "droiddeck-shaders-prepared"
@@ -348,7 +349,8 @@ object ShaderPrecompManager {
             .distinctBy { runCatching { it.canonicalPath }.getOrDefault(it.path) }
 
     private fun recordedEnvs(roots: List<File>): List<File> =
-        realDirs(roots).flatMap { root -> realDirs(root.listFiles()?.toList().orEmpty()) }.map { File(it, ENV_FILE) }
+        realDirs(roots).flatMap { root -> realDirs(root.listFiles()?.toList().orEmpty()) }
+            .flatMap { listOf(File(it, ENV_FILE), File(it, OWN_ENV_FILE)) }
 
     internal fun shaderKey(appId: Int, gameId: Long): String =
         if (gameId and SHORTCUT_FLAG != 0L && gameId ushr 32 != 0L) (gameId ushr 32).toString() else Integer.toUnsignedString(appId)
