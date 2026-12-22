@@ -49,7 +49,7 @@ class StoreLaunchTest {
         assertNull(StoreLaunch.installedGame(app, Store.XBOX, "OTHERPRODUCT"))
     }
 
-    private class FakeEpic(val requires: Boolean?, val code: String? = "code") : StoreBackend, EpicLaunchSupport {
+    private class FakeEpic(val requires: Boolean?, val code: String? = "code", val arguments: List<String>? = null, val held: java.util.concurrent.CountDownLatch? = null) : StoreBackend, EpicLaunchSupport {
         val asked = mutableListOf<String>()
         override val store = Store.EPIC
         override fun signIn(context: Context) {}
@@ -67,6 +67,16 @@ class StoreLaunchTest {
         override fun ownershipToken(context: Context, namespace: String, catalogItemId: String): ByteArray? {
             asked += "token $namespace:$catalogItemId"
             return "ovt-$catalogItemId".toByteArray()
+        }
+        @Volatile var argumentRequests = 0
+        val argumentsAsked = java.util.concurrent.CountDownLatch(1)
+        override fun launchArgsKnown(sidecar: StoreGameSidecar): Boolean = "read" in sidecar.extra
+        override fun launchArgs(context: Context, folder: File, sidecar: StoreGameSidecar): StoreGameSidecar? {
+            argumentRequests++
+            argumentsAsked.countDown()
+            held?.await()
+            val args = arguments ?: return null
+            return StoreGameSidecar.update(folder) { it.copy(args = it.args + args, extra = it.extra + ("read" to "1")) }
         }
     }
 
@@ -134,6 +144,80 @@ class StoreLaunchTest {
         assertNull(StoreGameSidecar.read(folder)!!.extra[StoreLaunch.EPIC_OWNERSHIP_REQUIRED])
         assertFalse(File(folder, StoreLaunch.EPIC_OWNERSHIP).exists())
         assertEquals(listOf("requires ns:item", "requires ns:item"), backend.asked)
+    }
+
+    @Test fun anInstallWithoutItsManifestArgumentsGetsThemBeforeItStarts() {
+        val folder = epicInstall("LateArguments")
+        StoreGameSidecar.update(folder) { it.copy(launcher = StoreLaunch.LAUNCHER) }
+        val backend = FakeEpic(requires = false, arguments = listOf("-store=here"))
+        withEpic(backend) {
+            assertTrue(StoreLaunch.epicCode(app, "LateArguments").written)
+            assertTrue("-store=here" in File(folder, StoreLaunch.LAUNCHER).readText())
+            assertTrue(StoreLaunch.epicCode(app, "LateArguments").written)
+        }
+        assertEquals(1, backend.argumentRequests)
+        assertEquals(listOf("-store=here"), StoreGameSidecar.read(folder)!!.args)
+    }
+
+    @Test fun unreadManifestArgumentsAreAskedAgainAndNeverBlockTheCode() {
+        epicInstall("NoAnswer")
+        val backend = FakeEpic(requires = false)
+        withEpic(backend) { repeat(2) { assertTrue(StoreLaunch.epicCode(app, "NoAnswer").written) } }
+        assertEquals(2, backend.argumentRequests)
+    }
+
+    @Test fun aSlowManifestNeverHoldsTheCodeBack() {
+        val folder = epicInstall("SlowManifest")
+        StoreGameSidecar.update(folder) { it.copy(launcher = StoreLaunch.LAUNCHER) }
+        val held = java.util.concurrent.CountDownLatch(1)
+        val backend = FakeEpic(requires = false, arguments = listOf("-store=here"), held = held)
+        try {
+            withEpic(backend) { assertTrue(StoreLaunch.epicCode(app, "SlowManifest", argumentsWaitMs = 50L).written) }
+            assertTrue(backend.argumentsAsked.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(1, backend.argumentRequests)
+            val launcher = File(folder, StoreLaunch.LAUNCHER)
+            assertFalse("-store=here" in launcher.readText())
+            held.countDown()
+            val until = System.nanoTime() + 5_000_000_000L
+            while ("-store=here" !in launcher.readText() && System.nanoTime() < until) Thread.sleep(10)
+            assertTrue("-store=here" in launcher.readText())
+        } finally {
+            held.countDown()
+        }
+    }
+
+    @Test fun aRefreshFromAnOlderSidecarKeepsTheArgumentsSavedSince() {
+        val folder = epicInstall("OlderSidecar")
+        StoreGameSidecar.update(folder) { it.copy(launcher = StoreLaunch.LAUNCHER) }
+        val older = StoreGameSidecar.read(folder)!!
+        StoreGameSidecar.update(folder) { it.copy(args = listOf("-store=here")) }
+        StoreLaunch.refreshSaved(folder, older)
+        assertTrue("-store=here" in File(folder, StoreLaunch.LAUNCHER).readText())
+    }
+
+    @Test fun epicArgumentsKeepBatchCharactersInOneArgument() {
+        fun text(vararg args: String) = StoreLaunch.launcherText(StoreGameSidecar(Store.EPIC, "Fig", "Fig Game", exe = "Fig.exe", args = args.toList()))
+        assertTrue("^\"-tag=a^&b^\"" in text("-tag=a&b"))
+        assertTrue("^\"-rate=50%%^\"" in text("-rate=50%"))
+        assertTrue("^\"-dir=C:\\a b\\\\^\"" in text("-dir=C:\\a b\\"))
+        assertTrue(" -plain \"-log=a b.txt\" -own=\"a&b\" %*" in text("-plain", "-log=a b.txt", "-own=\"a&b\""))
+    }
+
+    @Test fun aQuoteFromTheManifestStaysInItsArgument() {
+        val saved = StoreGameSidecar(Store.EPIC, "Fig", "Fig Game", exe = "Fig.exe", args = listOf("-own=\"a b\"", "-name=a\" b&c"),
+            extra = mapOf("launchArgs" to "-name=a\" b&c"))
+        assertTrue(" -own=\"a b\" ^\"-name=a\\^\" b^&c^\" %*" in StoreLaunch.launcherText(saved))
+    }
+
+    @Test fun manifestArgumentsAreNotFetchedOfflineOrForALaunchThatStoppedWaiting() {
+        val folder = epicInstall("Late")
+        val backend = FakeEpic(requires = false, arguments = listOf("-store=here"))
+        withEpic(backend) {
+            assertTrue(StoreLaunch.epicCode(app, "Late") { false }.written)
+            StoreGameSidecar.updateEpic(folder) { it.copy(offline = true) }
+            assertFalse(StoreLaunch.epicCode(app, "Late").written)
+        }
+        assertEquals(0, backend.argumentRequests)
     }
 
     @Test fun aLaunchThatStoppedWaitingKeepsItsCodeAndSkipsTheOwnershipToken() {
