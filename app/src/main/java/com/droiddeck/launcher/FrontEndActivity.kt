@@ -217,6 +217,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var integerScaling by mutableStateOf(false)
     private var stretch16x9 by mutableStateOf(false)
     private var avoidNotch by mutableStateOf(false)
+    private var forceSoftwareRendering by mutableStateOf(false)
     private var orientation by mutableStateOf(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
     private var launcherOrientation by mutableStateOf(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER)
     private var homePage by mutableStateOf(com.droiddeck.launcher.core.AppUiPrefs.HOME_PAGE_STEAM)
@@ -367,7 +368,6 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         .copy(locationBlocked = wifiDiscoveryBlocked, shortcutsTried = shortcutsTried)
 
     private fun openIntegration(feature: SteamIntegration.Feature? = null) {
-        SteamIntegration.dismissSuggestion(this)
         refreshWifiDiscovery()
         integrationState = readIntegration()
         integrationFocus = SteamIntegrationFocusRequest(feature)
@@ -2009,14 +2009,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                             downloadProxy = DownloadSource.proxyHostPort(this)
                         },
                         onHomeApp = { manageHomeApp() },
-                        onSteamIntegration = ::openIntegration,
                         onIntegration = { integrationFocus = null; configureIntegration(it) },
                         onIntegrationAppInfo = ::openAppInfo,
                         onIntegrationLocation = ::openWifiDiscoverySettings,
-                        onDismissIntegration = {
-                            SteamIntegration.dismissSuggestion(this)
-                            integrationState = readIntegration()
-                        },
                         onHomeScreen = { on ->
                             if (on && HomeApp.hasGameSpace(this)) offerHomeScreen()
                             else {
@@ -2392,6 +2387,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        com.droiddeck.launcher.input.PadBridge.noteControllerKey(event)
         if (com.droiddeck.launcher.ui.AgentPet.handleBack(this, event)) return true
         if (compatLaunch != null) {
             if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_BUTTON_B) {
@@ -2438,6 +2434,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private val rightStickLayouts = HashMap<Int, Boolean>()
     private val rightStickScrollHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var rightStickScrollDeviceId = -1
+    private var rightStickScrollReinjected = false
     private var rightStickScrollDeflection = 0f
     private var rightStickScrollScheduled = false
     private var rightStickNextDispatchAt = 0L
@@ -2492,21 +2489,27 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     private fun scrollPageWithRightStick(event: android.view.MotionEvent) {
-        if (event.actionMasked != android.view.MotionEvent.ACTION_MOVE ||
-            !com.droiddeck.launcher.input.PadBridge.isControllerMotionEvent(event)) return
-        val device = event.device ?: return
+        if (event.actionMasked != android.view.MotionEvent.ACTION_MOVE) return
+        val reinjected = event.deviceId == android.view.KeyCharacterMap.VIRTUAL_KEYBOARD &&
+            event.isFromSource(android.view.InputDevice.SOURCE_JOYSTICK)
+        if (!com.droiddeck.launcher.input.PadBridge.isControllerMotionEvent(event)) {
+            if (reinjected && rightStickScrollReinjected) stopRightStickScroll()
+            return
+        }
+        val device = com.droiddeck.launcher.input.PadBridge.motionDevice(event) ?: return
         val rxRy = com.droiddeck.launcher.input.PadBridge.rightStickUsesRxRy(event, device, rightStickLayouts)
             ?: run {
-                if (rightStickScrollDeviceId == event.deviceId) stopRightStickScroll()
+                if (rightStickScrollDeviceId == device.id) stopRightStickScroll()
                 return
             }
         val axis = if (rxRy) android.view.MotionEvent.AXIS_RY else android.view.MotionEvent.AXIS_RZ
         val value = event.getAxisValue(axis)
         if (kotlin.math.abs(value) < 0.55f) {
-            if (rightStickScrollDeviceId == event.deviceId) stopRightStickScroll()
+            if (rightStickScrollDeviceId == device.id) stopRightStickScroll()
             return
         }
-        rightStickScrollDeviceId = event.deviceId
+        rightStickScrollDeviceId = device.id
+        rightStickScrollReinjected = reinjected
         rightStickScrollDeflection = value
         if (!rightStickScrollScheduled) {
             val delay = (rightStickNextDispatchAt - android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L)
@@ -3175,6 +3178,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 integerScaling = if (mode == SessionService.MODE_STEAM) integerScaling else null,
                 stretch16x9 = if (mode == SessionService.MODE_STEAM) stretch16x9 else null,
                 avoidNotch = if (mode == SessionService.MODE_STEAM) avoidNotch else null,
+                forceSoftwareRendering = if (mode == SessionService.MODE_DESKTOP && desktopInstalled) forceSoftwareRendering else null,
+                forceSoftwareRenderingConflicted = mode == SessionService.MODE_DESKTOP && com.droiddeck.launcher.runtime.DesktopCompositor.conflicted(this),
                 mic = if (mode == SessionService.MODE_STEAM) mic else null,
                 gameStorage = if (mode == SessionService.MODE_STEAM) gameStorage else null,
                 storageOptions = storageOptions,
@@ -3236,6 +3241,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 },
                 onTouch = { t -> SessionPrefs.setTouchMode(this, t); touchMode = t },
                 onPen = { key, value -> SessionPrefs.setPenSetting(this, key, value); pen = SessionPrefs.pen(this) },
+                onPenPalm = { on -> SessionPrefs.setPenPalm(this, on); pen = SessionPrefs.pen(this) },
                 onSuspendPolicy = { policy ->
                     SessionPrefs.setSuspendPolicy(this, mode, policy)
                     suspendPolicy = policy
@@ -3267,6 +3273,12 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 onIntegerScaling = { on -> SessionPrefs.setIntegerScaling(this, on); integerScaling = on },
                 onStretch16x9 = { on -> SessionPrefs.setStretch16x9(this, on); stretch16x9 = on },
                 onAvoidNotch = { on -> SessionPrefs.setAvoidNotch(this, on); avoidNotch = on },
+                onForceSoftwareRendering = { on ->
+                    val compositor = com.droiddeck.launcher.runtime.DesktopCompositor
+                    if (!compositor.setForceSoftware(this, on))
+                        android.widget.Toast.makeText(this, R.string.display_software_rendering_failed, android.widget.Toast.LENGTH_LONG).show()
+                    forceSoftwareRendering = compositor.forceSoftware(this)
+                },
                 onMic = { on ->
                     SessionPrefs.setMicEnabled(this, on)
                     mic = on
@@ -3631,6 +3643,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         integerScaling = SessionPrefs.integerScaling(this)
         stretch16x9 = SessionPrefs.stretch16x9(this)
         avoidNotch = SessionPrefs.avoidNotch(this)
+        forceSoftwareRendering = com.droiddeck.launcher.runtime.DesktopCompositor.forceSoftware(this)
         mic = SessionPrefs.micEnabled(this)
         refreshWifiDiscovery()
         gameStorage = SessionPrefs.gameStorage(this)

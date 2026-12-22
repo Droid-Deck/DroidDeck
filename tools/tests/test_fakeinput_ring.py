@@ -490,6 +490,133 @@ class FakeinputRingTest(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(run.stdout, "JSIOCGNAME -1 EINVAL\n28de:11ff Microsoft X-Box 360 pad 0\n")
 
+    def test_switch_pro_reports_nintendo_identity_to_steam(self):
+        library, binary = self.build("-m64", PROBE.replace("event16", "event0"), "probe")
+        _, env = self.pad_ring(6)
+        run = subprocess.run([self.as_process(binary, "steam")], capture_output=True, text=True,
+                             env=dict(env, LD_PRELOAD=str(library)), timeout=10)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("057e:2009 Nintendo Switch Pro Controller", run.stdout)
+
+    def test_steam_switch_pro_button_order_and_snapshot(self):
+        program = r"""
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/input.h>
+#include <linux/joystick.h>
+#include <stdio.h>
+#include <unistd.h>
+#define HAS(bits, n) ((bits)[(n)/8] & (1 << ((n)%8)))
+int main(void) {
+    int fd = open("/dev/input/event0", O_RDONLY | O_NONBLOCK);
+    unsigned char keys[KEY_MAX/8+1] = {0}, axes[ABS_MAX/8+1] = {0}, down[sizeof(keys)] = {0};
+    if (fd < 0 || ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) < 0 ||
+        ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(axes)), axes) < 0 ||
+        ioctl(fd, EVIOCGKEY(sizeof(down)), down) < 0) return 1;
+    struct input_absinfo info;
+    if (ioctl(fd, EVIOCGABS(ABS_X), &info) < 0) return 2;
+    if (HAS(keys, BTN_TL2)) {
+        int triggers[] = {ABS_Z, ABS_RZ, ABS_BRAKE, ABS_GAS};
+        for (int i = 0; i < 4; ++i)
+            if (HAS(axes, triggers[i]) || ioctl(fd, EVIOCGABS(triggers[i]), &info) != -1 || errno != EINVAL)
+                return 3;
+    } else if (ioctl(fd, EVIOCGABS(ABS_Z), &info) < 0 || info.value != 128) return 4;
+    int index = 0;
+    for (int i = BTN_GAMEPAD; i <= KEY_MAX; ++i)
+        if (HAS(keys, i)) printf("%d:%d%s ", index++, i, HAS(down, i) ? "*" : "");
+    int js = open("/dev/input/js0", O_RDONLY | O_NONBLOCK);
+    unsigned char axis_count, button_count;
+    if (js < 0 || ioctl(js, JSIOCGAXES, &axis_count) < 0 ||
+        ioctl(js, JSIOCGBUTTONS, &button_count) < 0) return 5;
+    if (button_count != index || axis_count != (HAS(keys, BTN_TL2) ? 6 : 8)) return 6;
+    printf("analog=%d\n", !!(HAS(axes, ABS_Z) || HAS(axes, ABS_BRAKE)));
+    return 0;
+}
+"""
+        library, binary = self.build("-m64", program, "buttons")
+        ring, env = self.pad_ring(6)
+        (Path(env["FAKE_EVDEV_DIR"]) / "js0").touch()
+        data = bytearray(ring.read_bytes())
+        struct.pack_into("<I6h", data, 40, (1 << 2) | (1 << 6) | (1 << 7), 0, 0, 0, 0, 127, 128)
+        ring.write_bytes(data)
+        for name, expected in (
+            ("steam", "0:304 1:305 2:307 3:308* 4:309 5:310 6:311 7:312* 8:313 9:314* 10:315* 11:316 12:317 13:318 analog=0"),
+            ("game", "0:304 1:305 2:307* 3:308 4:310 5:311 6:314* 7:315* 8:316 9:317 10:318 analog=1"),
+        ):
+            run = subprocess.run([self.as_process(binary, name)], capture_output=True, text=True,
+                                 env=dict(env, LD_PRELOAD=str(library)), timeout=10)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(run.stdout.strip(), expected)
+
+    def test_switch_pro_reopens_event0_with_a_fresh_held_button_snapshot(self):
+        program = r"""
+#include <assert.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/input.h>
+#include <poll.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+static void check_keys(int fd, int key, int held) {
+    unsigned char down[KEY_MAX/8+1] = {0};
+    assert(fd >= 0 && ioctl(fd, EVIOCGKEY(sizeof(down)), down) >= 0);
+    assert(!!(down[BTN_X/8] & (1 << (BTN_X%8))) == (held && key == BTN_X));
+    assert(!!(down[BTN_Y/8] & (1 << (BTN_Y%8))) == (held && key == BTN_Y));
+}
+
+static int open_pad(int key, int held) {
+    int fd = open("/dev/input/event0", O_RDONLY | O_NONBLOCK);
+    check_keys(fd, key, held);
+    return fd;
+}
+
+static void disconnected(int fd) {
+    struct input_event ev;
+    struct input_id id;
+    struct pollfd p = {fd, POLLIN, 0};
+    assert(read(fd, &ev, sizeof(ev)) == -1 && errno == ENODEV);
+    assert(poll(&p, 1, 0) == 1 && (p.revents & POLLHUP));
+    assert(ioctl(fd, EVIOCGID, &id) == -1 && errno == ENODEV);
+}
+
+int main(int argc, char **argv) {
+    int ring = open(argv[1], O_RDWR);
+    off_t offset = atol(argv[2]);
+    int second = open("/dev/input/event1", O_RDONLY | O_NONBLOCK);
+    int xbox = open_pad(BTN_X, 1);
+    unsigned int type = 0x80000006;
+    assert(pwrite(ring, &type, sizeof(type), offset) == sizeof(type));
+    disconnected(xbox);
+    int pro = open_pad(BTN_Y, 1);
+    check_keys(second, BTN_X, 1);
+    unsigned int released = 0;
+    assert(pwrite(ring, &released, sizeof(released), 40) == sizeof(released));
+    check_keys(pro, BTN_Y, 0);
+    type = 0x80000002;
+    assert(pwrite(ring, &type, sizeof(type), offset) == sizeof(type));
+    struct pollfd p = {pro, POLLIN, 0};
+    assert(poll(&p, 1, 0) == 1 && (p.revents & POLLHUP));
+    disconnected(pro);
+    disconnected(xbox);
+    check_keys(second, BTN_X, 1);
+    close(open_pad(BTN_X, 0));
+    return 0;
+}
+"""
+        library, binary = self.build("-m64", program, "switch")
+        ring, env = self.pad_ring(2)
+        with ring.open("r+b") as data:
+            data.seek(40)
+            data.write(struct.pack("<I", 1 << 2))
+        second = self.tmp / "ring1"
+        shutil.copyfile(ring, second)
+        (Path(env["FAKE_EVDEV_DIR"]) / "event1").touch()
+        env["FAKE_EVDEV_MEMFD_PATHS"] += ";1=" + str(second)
+        run = subprocess.run([self.as_process(binary, "steam"), str(ring), str(RING_SIZE + 44)],
+                             env=dict(env, LD_PRELOAD=str(library)), capture_output=True, text=True, timeout=10)
+        self.assertEqual(run.returncode, 0, run.stderr)
+
     def pad_ring(self, pad_type, triton_connected=False):
         hooks, ring = self.ring(virtual=False)
         data = bytearray(ring.read_bytes()) + bytearray(DECK_IMU + TRITON_BLOCK)
