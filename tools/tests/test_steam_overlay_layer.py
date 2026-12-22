@@ -1,9 +1,11 @@
 import json
+import os
 from pathlib import Path
 import runpy
 import struct
 import tempfile
 import unittest
+from unittest import mock
 
 BIN = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin"
 COMPAT = runpy.run_path(str(BIN / "steam-compatibility"))
@@ -139,9 +141,30 @@ class SteamOverlayLayer(unittest.TestCase):
         own = self.steam_file("relative.json", relative)
         self.assertFalse(self.register())
         self.assertFalse(self.target.exists())
-        own.unlink()
+
+    def test_a_bare_library_name_is_not_taken_from_the_working_directory(self):
+        self.library.write_bytes(elf(64, 183))
         self.steam_file("name_only.json", self.library.name)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.library.parent)
         self.assertTrue(self.register())
+        self.assertTrue(self.target.exists())
+
+    def test_steams_registration_is_found_in_the_session_data_folder(self):
+        self.library.write_bytes(elf(64, 183))
+        data = self.root / "data"
+        layers = data / "vulkan/implicit_layer.d"
+        layers.mkdir(parents=True)
+        (layers / "own.json").write_text(json.dumps({"layer": {"library_path": str(self.library)}}))
+        register = lambda: COMPAT["register_overlay_layer"](str(self.steam), root=str(self.root))
+        with mock.patch.dict(os.environ, {"HOME": str(self.home), "XDG_DATA_HOME": str(data)}):
+            self.assertFalse(register())
+            self.assertFalse(self.target.exists())
+            self.assertTrue(self.register())
+        with mock.patch.dict(os.environ, {"HOME": str(self.home), "XDG_DATA_HOME": ""}):
+            self.assertTrue(register())
+            self.steam_file("own.json", self.library)
+            self.assertFalse(register())
 
     def test_unreadable_layer_files_are_skipped(self):
         self.library.write_bytes(elf(64, 183))

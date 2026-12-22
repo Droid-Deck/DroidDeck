@@ -2746,7 +2746,7 @@ def x64_repoint(steam_root, tool, live=False, arm_root=None):
     if mapping is None:
         return []
     if arm_root is None:
-        arm_root = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share"), "Steam")
+        arm_root = os.path.join(data_home(), "Steam")
     keep = local_tools(steam_root)
     depotless = depotless_x64_tools(arm_root)
     moved = []
@@ -2775,6 +2775,11 @@ def x64_repoint(steam_root, tool, live=False, arm_root=None):
 OVERLAY_LAYER_FILE = "usr/share/vulkan/implicit_layer.d/droiddeck_steam_overlay.json"
 
 
+def data_home(home=None):
+    base = None if home else os.environ.get("XDG_DATA_HOME")
+    return base or os.path.join(home or os.path.expanduser("~"), ".local", "share")
+
+
 def arm64_library(path):
     try:
         with open(path, "rb") as f:
@@ -2789,8 +2794,8 @@ def arm64_library(path):
     return not offset or not count or offset + entry * count <= size
 
 
-def steam_layer_libraries(home):
-    directory = os.path.join(home, ".local", "share", "vulkan", "implicit_layer.d")
+def steam_layer_libraries(home=None):
+    directory = os.path.join(data_home(home), "vulkan", "implicit_layer.d")
     try:
         names = os.listdir(directory)
     except OSError:
@@ -2802,16 +2807,15 @@ def steam_layer_libraries(home):
         layers = manifest.get("layers", [manifest.get("layer")])
         for layer in layers if isinstance(layers, list) else []:
             library = layer.get("library_path") if isinstance(layer, dict) else None
-            if isinstance(library, str):
+            if isinstance(library, str) and "/" in library:
                 try:
-                    found.append(os.path.realpath(os.path.join(directory, library) if "/" in library else library))
+                    found.append(os.path.realpath(os.path.join(directory, library)))
                 except ValueError:
                     continue
     return found
 
 
 def register_overlay_layer(steam_root, home=None, root="/"):
-    home = home or os.environ.get("HOME", "/root")
     library = os.path.join(steam_root, "steamrtarm64", "steamoverlayvulkanlayer.so")
     target = os.path.join(root, OVERLAY_LAYER_FILE)
     if not arm64_library(library) or os.path.realpath(library) in steam_layer_libraries(home):
