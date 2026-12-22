@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import math
 import os
 import select
 import shutil
@@ -28,11 +29,16 @@ PROBE = """
     canvas.addEventListener("webglcontextlost", () => { lost = true; });
     const colors = [[224,48,80], [32,180,96], [32,112,224], [232,176,32]];
     const pixel = new Uint8Array(4);
-    const result = {reads: 0, mismatches: 0, first: null};
+    const result = {reads: 0, mismatches: 0, first: null, batches: [], callbacks: []};
+    let previous;
     gl.enable(gl.SCISSOR_TEST);
     for (let n = 0; n < 120; n++) {
         await frame();
-        if (document.hidden || lost || gl.isContextLost()) throw Error("Hidden page or lost context");
+        if (lost || gl.isContextLost()) throw Error("WebGL context lost");
+        if (document.hidden) throw Error("Page hidden");
+        const start = performance.now();
+        if (previous !== undefined) result.callbacks.push(start - previous);
+        previous = start;
         for (let i = 0; i < 4; i++) {
             const expected = colors[(i + 2 * (n % 2)) % 4];
             gl.scissor(i * 320, 0, 320, 720);
@@ -42,13 +48,15 @@ PROBE = """
             else gl.finish();
             pixel.fill(77);
             gl.readPixels(i * 320 + 120, 345, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-            if (gl.getError() !== gl.NO_ERROR || gl.isContextLost()) throw Error("Read failed");
+            if (gl.isContextLost()) throw Error("WebGL context lost");
+            if (gl.getError() !== gl.NO_ERROR) throw Error("Read failed");
             result.reads++;
             if (pixel[3] !== 255 || expected.some((c, j) => Math.abs(c - pixel[j]) > 1)) {
                 result.mismatches++;
                 if (!result.first) result.first = {frame: n, strip: i, expected: [...expected, 255], got: [...pixel]};
             }
         }
+        result.batches.push(performance.now() - start);
     }
     return result;
 })()
@@ -117,6 +125,24 @@ def gpu_pid(pipe):
     return ids[0]
 
 
+def timing_ms(samples, expected):
+    if (not isinstance(samples, list) or len(samples) != expected or
+            any(type(t) not in (int, float) or not math.isfinite(t) or t < 0 for t in samples)):
+        raise RuntimeError("Incomplete WebGL timings")
+    times = sorted(samples)
+    return {"count": len(times), "p95": round(times[math.ceil(len(times) * .95) - 1], 2),
+            "max": round(times[-1], 2), "over100": sum(t > 100 for t in times)}
+
+
+def probe_error(details):
+    description = (details.get("exception") or {}).get("description") or ""
+    first = description.partition("\n")[0]
+    for reason in ("No WebGL 2 context", "Page hidden", "WebGL context lost", "Read failed"):
+        if first == "Error: " + reason:
+            return "WebGL probe did not complete: " + reason
+    return "WebGL probe did not complete"
+
+
 def measure(pipe):
     while True:
         targets = pipe.call("Target.getTargets")["targetInfos"]
@@ -129,7 +155,7 @@ def measure(pipe):
     pid = gpu_pid(pipe)
     response = pipe.call("Runtime.evaluate", {"expression": PROBE, "awaitPromise": True, "returnByValue": True}, session)
     if "exceptionDetails" in response:
-        raise RuntimeError("WebGL probe did not complete")
+        raise RuntimeError(probe_error(response["exceptionDetails"] or {}))
     result = response["result"]["value"]
     result["browser"] = version
     result["renderer"] = check_backend(pipe.call("SystemInfo.getInfo")["gpu"])
@@ -138,6 +164,14 @@ def measure(pipe):
     if (result["reads"] != 480 or type(result["mismatches"]) is not int
             or not 0 <= result["mismatches"] <= result["reads"]):
         raise RuntimeError("Incomplete pixel checks")
+    batches = result.pop("batches", None)
+    if not isinstance(batches, list):
+        raise RuntimeError("Incomplete WebGL timings")
+    result["timingMs"] = {
+        "finishBatch": timing_ms(batches[::2], 60),
+        "flushBatch": timing_ms(batches[1::2], 60),
+        "callbackInterval": timing_ms(result.pop("callbacks", None), 119),
+    }
     return result
 
 

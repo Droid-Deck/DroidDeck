@@ -108,6 +108,15 @@ object StoreLaunchRequests {
                         .getOrElse { JSONObject().put("ok", false).put("reason", it.javaClass.simpleName) }
                 }
             }
+            "battlenet-launch" -> {
+                val id = request.optString("id")
+                if (id.isEmpty()) JSONObject().put("ok", false).put("reason", "no-id")
+                else {
+                    lastLaunched = Store.BATTLENET to id
+                    runCatching { com.droiddeck.launcher.stores.battlenet.BattleNetLaunch.prepare(app, request) }
+                        .getOrElse { JSONObject().put("ok", false).put("reason", it.javaClass.simpleName) }
+                }
+            }
             "cloud-down" -> {
                 val store = Store.byId(request.optString("store"))
                 val id = request.optString("id")

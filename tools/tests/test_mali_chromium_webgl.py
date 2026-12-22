@@ -15,6 +15,26 @@ GPU = {
 
 
 class MaliChromiumTest(unittest.TestCase):
+    def test_known_probe_failures_show_only_the_reason(self):
+        for reason in ("No WebGL 2 context", "Page hidden", "WebGL context lost", "Read failed"):
+            details = {"exception": {"description": "Error: " + reason + "\n    at file:///private/path"}}
+            self.assertEqual(probe.probe_error(details), "WebGL probe did not complete: " + reason)
+
+    def test_unknown_exception_stays_generic(self):
+        for details in ({}, {"exception": {"description": "Error: Read failed file:///private/path"}}):
+            self.assertEqual(probe.probe_error(details), "WebGL probe did not complete")
+
+    def test_timing_threshold_before_rounding_and_nearest_rank(self):
+        samples = [100.001, 100, 120] + [7] * 57
+        self.assertEqual(probe.timing_ms(samples, 60), {"count": 60, "p95": 7, "max": 120, "over100": 2})
+
+    def test_missing_or_invalid_timings_never_pass(self):
+        for value in (None, False, "10", -1, float("nan"), float("inf")):
+            with self.subTest(value=value), self.assertRaises(RuntimeError):
+                probe.timing_ms([value], 1)
+        with self.assertRaises(RuntimeError):
+            probe.timing_ms([8] * 118, 119)
+
     def test_only_feature_selection_changes(self):
         profile = "/tmp/fresh profile"
         on = probe.command("/usr/bin/chromium", profile, True)
@@ -86,7 +106,8 @@ responses = {{
     'Target.getTargets': {{'targetInfos':[{{'type':'page','url':'about:blank','targetId':'t'}}]}},
     'Target.attachToTarget': {{'sessionId':'s'}}, 'Browser.getVersion': {{'product':'Chromium/123'}},
     'SystemInfo.getProcessInfo': {{'processInfo':[{{'type':'GPU','id':1}}]}},
-    'Runtime.evaluate': {{'result':{{'value':{{'reads':480,'mismatches':1}}}}}},
+    'Runtime.evaluate': {{'result':{{'value':{{'reads':480,'mismatches':1,
+        'batches':[120, 3] * 60, 'callbacks':[8] * 119}}}}}},
     'SystemInfo.getInfo': {{'gpu':{GPU!r}}}, 'Browser.close': {{}}
 }}
 while True:
@@ -103,6 +124,9 @@ while True:
             binary.chmod(0o700)
             result = probe.probe(str(binary), True)
             self.assertEqual(result["mismatches"], 1)
+            self.assertEqual(result["timingMs"]["finishBatch"]["over100"], 60)
+            self.assertEqual(result["timingMs"]["flushBatch"]["over100"], 0)
+            self.assertEqual(result["timingMs"]["callbackInterval"]["count"], 119)
             self.assertEqual(result["browser"], "Chromium/123")
             self.assertFalse(Path(profile.read_text()).exists())
 

@@ -26,8 +26,7 @@ import java.io.FileOutputStream
 
 object ComponentsManager {
     private const val TAG = "Components"
-    private const val NIGHTLIES = "The412Banner/Nightlies"
-    private const val DD_COMPONENTS = "Droid-Deck/DroidDeck-Components"
+    internal const val DD_COMPONENTS = "Droid-Deck/DroidDeck-Components"
     internal const val DD_NIGHTLY = "linux-nightly"
     internal const val DD_BIONIC = "bionic-stable"
     /** FEX for original Xbox games on DroidDeck-Bionic: kept apart from [DD_BIONIC] so automatic FEX updates never pick it. */
@@ -40,9 +39,8 @@ object ComponentsManager {
         "Vkd3d-proton-Linux" to "vkd3d",
     )
     private val NIGHTLY_PREFIXES = linkedMapOf("DD-dxvk-" to "dxvk", "DD-vkd3d-proton-" to "vkd3d", "DD-FEXCore-" to "fex")
-    private val SOURCES = RELEASES.keys.map { NIGHTLIES to it } + (DD_COMPONENTS to DD_NIGHTLY) + (DD_COMPONENTS to DD_BIONIC) +
+    private val SOURCES = RELEASES.keys.map { DD_COMPONENTS to it } + (DD_COMPONENTS to DD_NIGHTLY) + (DD_COMPONENTS to DD_BIONIC) +
         (DD_COMPONENTS to DD_XBOX)
-    private val DOWNLOAD_REPOS = listOf(NIGHTLIES, DD_COMPONENTS)
     private val TYPES = mapOf("FEXCore-Linux" to "fex", "FEXCore-Bionic" to "fex", "DXVK-Linux" to "dxvk", "VKD3D-Linux" to "vkd3d")
     private val TYPE_OF = mapOf("fex" to "FEXCore-Linux", "dxvk" to "DXVK-Linux", "vkd3d" to "VKD3D-Linux")
     val COMPONENTS = listOf("fex", "dxvk", "vkd3d")
@@ -1150,13 +1148,14 @@ object ComponentsManager {
 
     fun catalog(context: Context, force: Boolean): Catalog {
         val cache = catalogFile(context)
-        if (!force && cache.isFile) runCatching { return parseCatalog(JSONObject(cache.readText())) }
-        if (!force) return Catalog(emptyList(), 0)
+        val cached = if (cache.isFile) runCatching { JSONObject(cache.readText()) }.getOrNull() else null
+        if (!force && cached != null && !hasForeignItems(cached)) return parseCatalog(cached)
+        if (!force && cached == null) return Catalog(emptyList(), 0)
         val items = JSONArray()
-        val previous = if (cache.isFile) runCatching { JSONObject(cache.readText()).optJSONArray("items") }.getOrNull() else null
+        val previous = cached?.optJSONArray("items")
         var fetched = 0
         for ((repo, tag) in SOURCES) {
-            val body = Downloader.downloadString("https://api.github.com/repos/$repo/releases/tags/$tag")
+            val body = releaseListing("https://api.github.com/repos/$repo/releases/tags/$tag")
             val assets = body?.let { runCatching { JSONObject(it).optJSONArray("assets") }.getOrNull() }
             if (assets == null) {
                 keepSource(previous, tag, items)
@@ -1186,14 +1185,22 @@ object ComponentsManager {
         return parseCatalog(out)
     }
 
+    internal var releaseListing: (String) -> String? = { Downloader.downloadString(it) }
+
     internal fun keepSource(previous: JSONArray?, tag: String, into: JSONArray) {
         previous ?: return
-        for (i in 0 until previous.length()) previous.optJSONObject(i)?.takeIf { it.optString("release") == tag }?.let(into::put)
+        for (i in 0 until previous.length()) previous.optJSONObject(i)
+            ?.takeIf { it.optString("release") == tag }?.let(into::put)
+    }
+
+    internal fun hasForeignItems(listing: JSONObject): Boolean {
+        val arr = listing.optJSONArray("items") ?: return false
+        return (0 until arr.length()).any { arr.optJSONObject(it)?.let { o -> !allowedDownload(o.optString("url")) } ?: false }
     }
 
     private fun parseCatalog(o: JSONObject): Catalog {
         val arr = o.optJSONArray("items") ?: JSONArray()
-        val items = (0 until arr.length()).map { arr.getJSONObject(it) }.map {
+        val items = (0 until arr.length()).map { arr.getJSONObject(it) }.filter { allowedDownload(it.optString("url")) }.map {
             CatalogItem(it.optString("file"), it.optString("comp"), it.optString("release"), it.optString("url"), it.optLong("size"), it.optString("digest"))
         }.sortedWith(CATALOG_ORDER)
         return Catalog(items, o.optLong("fetchedAt"))
@@ -1219,7 +1226,7 @@ object ComponentsManager {
             .mapValues { (_, ns) -> ns.maxWith { a, b -> ProtonExtras.compareVersions(a.file, b.file) } }
     }
 
-    internal fun allowedDownload(url: String) = DOWNLOAD_REPOS.any { url.startsWith("https://github.com/$it/releases/download/") }
+    internal fun allowedDownload(url: String) = url.startsWith("https://github.com/$DD_COMPONENTS/releases/download/")
 
     private fun <T> newestFirst(of: (T) -> String): Comparator<T> =
         Comparator { a, b -> ProtonExtras.compareVersions(of(b), of(a)) }
@@ -1501,7 +1508,7 @@ object ComponentsManager {
         if (wcp.isFile && runCatching { packageInfo(context, wcp) }.isSuccess) return null
         wcp.delete()
         val item = lookup(rule.file, rule.release)
-            ?: return "${rule.file} is not in the Nightlies listing; ${LABEL.getValue(rule.comp)} stays on the Proton's copy"
+            ?: return "${rule.file} is not in the package listing; ${LABEL.getValue(rule.comp)} stays on the Proton's copy"
         fetch(item)
         return null
     }
