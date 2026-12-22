@@ -31,7 +31,7 @@ index 0000000..12221f1
 +	return { std::max( w, base_w ), std::max( h, base_h ), false };
 +}
 diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
-index 0bbe9aa..49c96f1 100644
+index 0bbe9aa..fd4a8ee 100644
 --- a/src/steamcompmgr.cpp
 +++ b/src/steamcompmgr.cpp
 @@ -87,6 +87,7 @@
@@ -80,3 +80,12 @@ index 0bbe9aa..49c96f1 100644
  	     XGetWindowAttributes( ctx->dpy, w->xwayland().id, &placeAttr ) )
  	{
  		const focus_placement_t place = focus_placement( placeAttr.x, placeAttr.y, placeAttr.width, placeAttr.height, ctx->root_width, ctx->root_height );
+@@ -5480,7 +5481,7 @@ void xwayland_ctx_t::DetermineAndApplyFocus( const std::vector< steamcompmgr_win
+ 			}
+ 		}
+ 	}
+-	else
++	else if ( !ctx->bFitPending )
+ 	{
+ 		handle_desktop_window( w );
+ 	}
