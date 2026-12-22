@@ -230,49 +230,90 @@ static int is_trusted_loader_image(const char *base) {
     if (!base || !*base) return 0;
     if (is_wine_loader(base, strlen(base), 0)) return 1;
     if (strcmp(base, "FEX") == 0 || strcmp(base, "FEXInterpreter") == 0) return 1;
-    if (strncmp(base, "ld-linux", 8) == 0 || strcmp(base, "ld.so") == 0) return 1;
+    if (strncmp(base, "ld-linux", 8) == 0 || strncmp(base, "ld-2.", 5) == 0 ||
+        strcmp(base, "ld.so") == 0) return 1;
     return strcmp(base, "libddexec.so") == 0;
+}
+
+#define CMDLINE_LIMIT (4u << 20)
+
+/* The native loader places its computed --library-path before the Wine and desktop
+ * arguments, so a fixed small prefix is not enough to authenticate the shell. */
+static char *read_proc_cmdline(pid_t pid, size_t *length) {
+    char path[64];
+    size_t cap = 4096, len = 0;
+    snprintf(path, sizeof(path), "/proc/%d/cmdline", (int)pid);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return NULL;
+    char *buf = malloc(cap);
+    if (!buf) {
+        close(fd);
+        return NULL;
+    }
+    for (;;) {
+        if (len + 1 >= cap) {
+            if (cap >= CMDLINE_LIMIT) break;
+            size_t next = cap * 2;
+            if (next > CMDLINE_LIMIT) next = CMDLINE_LIMIT;
+            char *grown = realloc(buf, next);
+            if (!grown) break;
+            buf = grown;
+            cap = next;
+        }
+        ssize_t got = read(fd, buf + len, cap - len - 1);
+        if (got > 0) {
+            len += (size_t)got;
+            continue;
+        }
+        if (got < 0 && errno == EINTR) continue;
+        break;
+    }
+    close(fd);
+    if (!len) {
+        free(buf);
+        return NULL;
+    }
+    buf[len] = 0;
+    *length = len;
+    return buf;
 }
 
 static void on_client_created(struct wl_listener *l, void *data) {
     struct wl_client *client = data;
     struct client_info *ci = calloc(1, sizeof(*ci));
-    char path[64], buf[4096], exe[256];
+    char path[64], exe[256];
     uid_t uid; gid_t gid;
-    int fd, has_explorer = 0, desktop_arg = 0, wine_guest = 0;
+    int has_explorer = 0, desktop_arg = 0, wine_guest = 0;
     int loader_image = 0;
-    ssize_t n;
+    size_t n = 0;
 
     if (!ci) return;
     ci->client = client;
     wl_client_get_credentials(client, &ci->pid, &uid, &gid);
     snprintf(ci->name, sizeof(ci->name), "pid %d", (int)ci->pid);
-    snprintf(path, sizeof(path), "/proc/%d/cmdline", (int)ci->pid);
-    if ((fd = open(path, O_RDONLY | O_CLOEXEC)) >= 0) {
-        if ((n = read(fd, buf, sizeof(buf) - 1)) > 0) {
-            buf[n] = 0;
-            size_t off = 0;
-            int first = 1;
-            while (off < (size_t)n) {
-                const char *arg = buf + off;
-                size_t alen = strnlen(arg, (size_t)n - off);
-                if (alen) {
-                    if (first) {
-                        size_t base = base_offset(arg, alen);
-                        if (base < alen)
-                            snprintf(ci->name, sizeof(ci->name), "%.*s", (int)(alen - base), arg + base);
-                    }
-                    if (base_is_explorer(arg, alen)) has_explorer = 1;
-                    if (alen >= 19 && strncmp(arg, "/desktop=droiddeck,", 19) == 0)
-                        desktop_arg = 1;
-                    if (is_wine_loader(arg, alen, 1)) wine_guest = 1;
+    char *buf = read_proc_cmdline(ci->pid, &n);
+    if (buf) {
+        size_t off = 0;
+        int first = 1;
+        while (off < n) {
+            const char *arg = buf + off;
+            size_t alen = strnlen(arg, n - off);
+            if (alen) {
+                if (first) {
+                    size_t base = base_offset(arg, alen);
+                    if (base < alen)
+                        snprintf(ci->name, sizeof(ci->name), "%.*s", (int)(alen - base), arg + base);
                 }
-                first = 0;
-                off += alen;
-                if (off < (size_t)n) off++;
+                if (base_is_explorer(arg, alen)) has_explorer = 1;
+                if (alen >= 19 && strncmp(arg, "/desktop=droiddeck,", 19) == 0)
+                    desktop_arg = 1;
+                if (is_wine_loader(arg, alen, 1)) wine_guest = 1;
             }
+            first = 0;
+            off += alen;
+            if (off < n) off++;
         }
-        close(fd);
+        free(buf);
     }
     snprintf(path, sizeof(path), "/proc/%d/exe", (int)ci->pid);
     ssize_t en = readlink(path, exe, sizeof(exe) - 1);
@@ -2560,6 +2601,10 @@ static void desktop_set_window(struct wl_client *c, struct wl_resource *r, struc
     schedule_render();
 }
 static void desktop_set_zorder(struct wl_client *c, struct wl_resource *r, struct wl_array *hwnds) {
+    if (!caller_is_designated_shell(c)) {
+        droiddeck_log("desktop", "%s tried to change desktop stacking without shell identity", client_name(c));
+        return;
+    }
     size_t count = hwnds->size / sizeof(uint32_t);
     uint32_t *copy = count ? malloc(count * sizeof(uint32_t)) : NULL;
     if (count && !copy) return;

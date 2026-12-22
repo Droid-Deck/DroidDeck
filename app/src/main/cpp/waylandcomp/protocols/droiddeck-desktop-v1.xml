@@ -58,6 +58,8 @@
     <request name="set_zorder">
       <description summary="report the desktop's window stacking order">
         Visible top-level window handles as 32-bit values, topmost first.
+        Only the designated desktop shell may call this request; other clients
+        cannot change the stacking order of windows they do not own.
       </description>
       <arg name="hwnds" type="array"/>
     </request>
