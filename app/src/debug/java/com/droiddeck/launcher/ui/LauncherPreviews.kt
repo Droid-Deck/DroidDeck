@@ -233,6 +233,25 @@ private fun LayoutEditorSelected() = PreviewHost {
         bindingsId = game.binding(com.droiddeck.launcher.input.InputRole.PRIMARY), initialSelection = "legacy:down")
 }
 
+/** The World of Warcraft chat input choice: type in the game, the Android keyboard or voice type. */
+@Composable
+private fun WowChatChoice() = PreviewHost {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    WowChatChoiceDialog(androidx.compose.runtime.remember { WowChat(context, { _, _ -> }, {}) })
+}
+
+@DroidDeckPreviews @Composable private fun WowChatChoicePreview() = WowChatChoice()
+
+/** The in-game menu while a World of Warcraft client runs: the chat input row of the keyboard section. */
+@Composable
+private fun SessionMenuWowChat() = PreviewHost {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.remember { DrawerSectionState.openForPreview(context, listOf("controller-keyboard")) }
+    SessionDrawer(true, SessionDrawerPage.CONTROLLER, controllerActive = true, onPageChange = {},
+        a = sampleDrawerActions(wowChat = com.droiddeck.launcher.session.SessionPrefs.WOW_CHAT_GAME))
+}
+
+@DroidDeckPreviews @Composable private fun SessionMenuWowChatPreview() = SessionMenuWowChat()
 @DroidDeckPreviews @Composable private fun LayoutEditorSelectedPreview() = LayoutEditorSelected()
 @DroidDeckPreviews @Composable private fun ControllerSettingsPreview() = ControllerSettings()
 @DroidDeckPreviews @Composable private fun CornerTapPreview() = PreviewHost {
@@ -304,6 +323,9 @@ internal val previewCases: List<PreviewCase> = portsPreviewCases + componentsPre
     PreviewCase("npu-flow") { NpuFlowPreview() },
     PreviewCase("npu-resolution") { NpuResolutionPreview() },
     PreviewCase("steam-tab") { Launcher("steam") },
+    PreviewCase("steam-tab-signed-in") {
+        PreviewHost { FrontEndScreen(sampleState(navigate = "steam", offlineAccount = ""), sampleActions) }
+    },
     PreviewCase("library", storesLoaded) { Launcher("games") },
     PreviewCase("library-empty", storesLoaded) { Launcher("games", games = emptyList()) },
     PreviewCase("library-ratings", storesLoaded) { RatedLibrary() },
@@ -331,6 +353,8 @@ internal val previewCases: List<PreviewCase> = portsPreviewCases + componentsPre
     PreviewCase("controller-corner-tap") { CornerTapPreview() },
     PreviewCase("controller-buttons") { ControllerButtons() },
     PreviewCase("layout-editor-selected") { LayoutEditorSelected() },
+    PreviewCase("wow-chat-choice") { WowChatChoice() },
+    PreviewCase("session-menu-wow-chat") { SessionMenuWowChat() },
     PreviewCase("frozen-tab") { FrozenTab() },
     PreviewCase("frost-growing") { FrostMoment(1f, 0.5f) },
     PreviewCase("frost-frozen") { FrostMoment(1f, 1f) },

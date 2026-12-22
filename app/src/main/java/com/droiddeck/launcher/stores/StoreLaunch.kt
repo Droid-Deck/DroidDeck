@@ -104,6 +104,8 @@ object StoreLaunch {
             lines += "if exist \"$EA_ORIGIN\" start \"\" \"$EA_ORIGIN\""
             lines += "$run %*"
             lines += "taskkill /f /im Origin.exe >nul 2>&1"
+        } else if (sidecar.store == Store.GOG) {
+            lines += "$run %*"
         } else {
             lines += run
         }
@@ -192,18 +194,60 @@ object StoreLaunch {
         val file = File(folder, LAUNCHER)
         val text = launcherText(sidecar)
         if (runCatching { file.readText() }.getOrNull() != text) {
-            file.writeText(text)
+            writeLauncherAtomically(folder, file, text)
             Log.i(TAG, "launcher rewritten for ${sidecar.id}")
         }
     }
 
-    fun prepare(context: Context, store: Store, id: String, onReady: () -> Unit) {
-        if (store != Store.EPIC) { onReady(); return }
+    internal fun writeLauncherAtomically(
+        folder: File,
+        file: File,
+        text: String,
+        write: (File, String) -> Unit = { target, content -> target.writeText(content) },
+        replace: (File, File) -> Unit = { src, dst ->
+            java.nio.file.Files.move(
+                src.toPath(),
+                dst.toPath(),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            )
+        },
+    ) {
+        val tmp = java.nio.file.Files.createTempFile(folder.toPath(), "$LAUNCHER.", ".tmp").toFile()
+        try {
+            write(tmp, text)
+            replace(tmp, file)
+        } catch (e: Exception) {
+            tmp.delete()
+            throw e
+        }
+    }
+
+    fun prepare(context: Context, store: Store, id: String, onReady: () -> Unit) =
+        prepare(context, store, id, null, onReady)
+
+    fun prepare(context: Context, store: Store, id: String, folder: File?, onReady: () -> Unit) {
+        if (store != Store.EPIC && store != Store.GOG) { onReady(); return }
         val app = context.applicationContext
         Thread({
-            epicCode(app, id)
+            if (store == Store.EPIC) epicCode(app, id) else refreshInstalledLauncher(app, Store.GOG, id, folder)
             StoresState.post(onReady)
         }, "stores-launch-prep").start()
+    }
+
+    internal fun refreshInstalledLauncher(context: Context, store: Store, id: String, folder: File? = null) {
+        try {
+            val match = if (folder != null) {
+                StoreGameSidecar.read(folder)?.takeIf { it.store == store && it.id == id }?.let { folder to it }
+            } else {
+                StoreInstallRoot.gameFolders(context).firstNotNullOfOrNull { candidate ->
+                    StoreGameSidecar.read(candidate)?.takeIf { it.store == store && it.id == id }?.let { candidate to it }
+                }
+            } ?: return
+            refreshLauncher(match.first, match.second)
+        } catch (e: Exception) {
+            Log.w(TAG, "${store.id} launcher refresh failed for $id", e)
+        }
     }
 
     class CodeResult(val written: Boolean, val reason: String, val ownership: Boolean = false)
@@ -275,7 +319,7 @@ object StoreLaunch {
         val store = Store.byId(game.source)
         val id = game.storeId
         if (store == null || id == null) { onReady(); return }
-        prepare(context, store, id, onReady)
+        prepare(context, store, id, game.gameFiles, onReady)
     }
 }
 

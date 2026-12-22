@@ -94,7 +94,9 @@ object EpicBackend : StoreBackend, EpicLaunchSupport {
         DownloadQueue.enqueue(app, entry) { EpicInstaller(app, item, folder) }
     }
 
-    override fun uninstall(context: Context, game: InstalledStoreGame) {}
+    override fun uninstall(context: Context, game: InstalledStoreGame) {
+        epicInstallFileList(context.applicationContext, game.sidecar.id).delete()
+    }
 
     override fun exchangeCode(context: Context): String? {
         val token = EpicCredentialStore.getValidAccessToken(context) ?: return null
