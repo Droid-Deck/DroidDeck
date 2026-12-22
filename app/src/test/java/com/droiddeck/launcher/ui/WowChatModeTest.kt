@@ -17,12 +17,14 @@ import org.robolectric.RobolectricTestRunner
 class WowChatModeTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private var cancels = 0
+    private var returns = 0
 
-    private fun chat() = WowChat(context, { _, _ -> }, { cancels++ })
+    private fun chat() = WowChat(context, { _, _ -> }, { cancels++ }, returnField = { returns++ })
 
     @Before fun clear() {
         SessionPrefs.setWowChatInput(context, null)
         cancels = 0
+        returns = 0
     }
 
     @Test fun typingInTheGameIsStoredAndReadBack() {
@@ -48,6 +50,7 @@ class WowChatModeTest {
         assertFalse(chat.asking)
         assertNull(chat.request)
         assertEquals(0, cancels)
+        assertEquals(0, returns)
         assertEquals(SessionPrefs.WOW_CHAT_GAME, SessionPrefs.wowChatInput(context))
         assertFalse(chat.takesGameField)
     }
@@ -69,7 +72,16 @@ class WowChatModeTest {
         chat.choose(SessionPrefs.WOW_CHAT_GAME)
         assertNull(chat.request)
         assertEquals(0, cancels)
+        assertEquals(1, returns)
         assertFalse(chat.takesGameField)
+    }
+
+    @Test fun switchingToTheGameWithNoTextBoxOpenLeavesTheGameFieldAlone() {
+        val chat = chat()
+        chat.choose(SessionPrefs.WOW_CHAT_GAME)
+        chat.choose(SessionPrefs.WOW_CHAT_GAME)
+        assertEquals(0, returns)
+        assertEquals(0, cancels)
     }
 
     @Test fun theAndroidKeyboardModeStillOpensTheTextBox() {
