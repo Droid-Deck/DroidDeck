@@ -109,16 +109,20 @@ pub fn checked(method: u64, raw: &[u8], s: &manifest::Slice) -> Result<Vec<u8>, 
 }
 
 /// Whether a file of the right size already holds every slice the manifest lists for it; a file that cannot be checked is fetched again.
-fn already_installed(path: &Path, f: &File) -> bool {
+fn already_installed(path: &Path, f: &File, cancel: &AtomicBool) -> Result<bool, Stop> {
     if f.slices.iter().any(|s| s.content_sha1.len() != 20 || s.size == 0) {
-        return false;
+        return Ok(false);
     }
-    let Ok(mut file) = std::fs::File::open(path) else { return false };
+    let Ok(mut file) = std::fs::File::open(path) else { return Ok(false) };
     let mut buf = Vec::new();
-    f.slices.iter().all(|s| {
+    for s in &f.slices {
+        cancelled(cancel)?;
         buf.resize(s.size as usize, 0);
-        file.seek(SeekFrom::Start(s.offset)).is_ok() && file.read_exact(&mut buf).is_ok() && sha1(&buf) == s.content_sha1
-    })
+        if file.seek(SeekFrom::Start(s.offset)).is_err() || file.read_exact(&mut buf).is_err() || sha1(&buf) != s.content_sha1 {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn slice_hash(s: &manifest::Slice) -> String {
@@ -303,7 +307,7 @@ async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Res
             done_files += 1;
             continue;
         }
-        if std::fs::metadata(&path).map(|md| md.len() == f.size).unwrap_or(false) && already_installed(&path, f) {
+        if std::fs::metadata(&path).map(|md| md.len() == f.size).unwrap_or(false) && already_installed(&path, f, cancel)? {
             done_bytes += f.size;
             done_files += 1;
             continue;
@@ -475,6 +479,26 @@ mod tests {
         let cancel = AtomicBool::new(false);
         assert_eq!(rt.block_on(until_cancelled(&cancel, async { Ok(7) })), Ok(7));
         assert_eq!(rt.block_on(until_cancelled::<u8>(&cancel, async { Err(Stop::Failed("x".into())) })), Err(Stop::Failed("x".into())));
+    }
+
+    #[test]
+    fn a_cancel_stops_the_check_of_a_file_on_disk() {
+        let data = b"slice".to_vec();
+        let dir = std::env::temp_dir().join(format!("ubisoft-check-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("game.exe");
+        std::fs::write(&path, &data).unwrap();
+        let slice = manifest::Slice { size: 5, download_size: None, download_sha1: Vec::new(), content_sha1: sha1(&data), offset: 0 };
+        let whole = File { name: "game.exe".into(), size: 5, dir: false, slices: vec![slice.clone()] };
+        let changed = File { slices: vec![manifest::Slice { content_sha1: vec![0; 20], ..slice }], ..whole.clone() };
+        let cancel = AtomicBool::new(false);
+        let before = (already_installed(&path, &whole, &cancel), already_installed(&path, &changed, &cancel));
+        cancel.store(true, Ordering::SeqCst);
+        let after = already_installed(&path, &whole, &cancel);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+        assert_eq!(before, (Ok(true), Ok(false)));
+        assert_eq!(after, Err(Stop::Cancelled));
     }
 
     #[test]
