@@ -58,6 +58,9 @@ object DependencyDetector {
     fun detect(gameDir: File): List<Recommendation> {
         if (!gameDir.isDirectory) return emptyList()
         val hits = LinkedHashMap<String, Recommendation>()
+        val dotnetFolders = HashMap<String, MutableSet<File>>()
+        val dotnetFiles = HashSet<String>()
+        val ownVersion = HashSet<File>()
         var visited = 0
 
         fun consider(f: File, isDir: Boolean, insideRedist: Boolean) {
@@ -65,9 +68,14 @@ object DependencyDetector {
             val path = relativeReason(gameDir, f).lowercase(Locale.US)
             val kind = if (insideRedist || isDir || name.endsWith(".exe") || name.endsWith(".msi") || name.endsWith(".cab"))
                 Kind.BUNDLED else Kind.SHIPPED
-            val installers = if (isDir) f.list().orEmpty().map { it.lowercase(Locale.US) }.filter(::isInstaller).mapNotNull(::dotnetComponent) else emptyList()
             for (comp in classify(path, name, isDir)) {
-                if (installers.isNotEmpty() && comp.startsWith("dotnet") && comp !in installers) continue
+                if (comp.startsWith("dotnet")) {
+                    if (isDir) dotnetFolders.getOrPut(comp) { mutableSetOf() } += f
+                    else {
+                        dotnetFiles += comp
+                        if (isInstaller(name) && dotnetComponent(name) != null) f.parentFile?.let { ownVersion += it }
+                    }
+                }
                 val existing = hits[comp]
                 if (existing == null) {
                     hits[comp] = Recommendation(comp, LABELS[comp] ?: comp, relativeReason(gameDir, f), kind)
@@ -98,6 +106,7 @@ object DependencyDetector {
 
         return try {
             walk(gameDir, 0, false)
+            for ((comp, folders) in dotnetFolders) if (comp !in dotnetFiles && folders.all { it in ownVersion }) hits.remove(comp)
             resolveLooseVcredist(hits)
             hits.values.sortedBy { INSTALL_ORDER.indexOf(it.componentName).let { i -> if (i < 0) 999 else i } }
         } catch (_: Throwable) {

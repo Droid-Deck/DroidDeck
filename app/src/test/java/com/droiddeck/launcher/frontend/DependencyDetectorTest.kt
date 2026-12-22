@@ -64,6 +64,16 @@ class DependencyDetectorTest {
         assertEquals(listOf("dotnet40"), DependencyDetector.detect(game).map { it.componentName })
     }
 
+    @Test fun aFolderVersionStaysWithoutAnotherDotNetInstallerInReach() {
+        fun found(folder: String, file: String): Set<String> {
+            val game = tmp.newFolder()
+            File(game, folder).apply { mkdirs() }.resolve(file).writeText("x")
+            return DependencyDetector.detect(game).map { it.componentName }.toSet()
+        }
+        assertEquals(setOf("dotnet40", "d3dx9"), found("DotNet/4.0", "dxsetup-4.8.exe"))
+        assertEquals(setOf("dotnet40"), found("Engine/Extras/Redist/en-us/DotNet/4.0", "dotnetfx35setup.exe"))
+    }
+
     @Test fun aBundledDesktopRuntimeFolderIsNotTakenForTheFramework() {
         val folder = tmp.newFolder("Game")
         File(folder, "DotNetCore").mkdirs()
