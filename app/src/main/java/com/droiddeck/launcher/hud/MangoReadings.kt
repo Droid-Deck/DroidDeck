@@ -28,11 +28,12 @@ internal class MangoReadings(
     private val batteryRuntimeEstimator = BatteryRuntimeEstimator()
     private var lastBatteryDischarging: Boolean? = null
 
+    private val cpuLock = Any()
     private val cpuTimes = HashMap<String, LongArray>()
     private val cpuPercents = HashMap<String, Int>()
     private var primeCpu = false
 
-    fun pauseCpu() {
+    fun pauseCpu() = synchronized(cpuLock) {
         cpuTimes.clear()
         cpuPercents.clear()
         primeCpu = true
@@ -44,7 +45,7 @@ internal class MangoReadings(
     }
 
     @JvmOverloads
-    fun cpu(stat: File = statFile()): Cpu? {
+    fun cpu(stat: File = statFile()): Cpu? = synchronized(cpuLock) {
         val statFields = LongArray(10)
         var total: Int? = null
         val cores = ArrayList<Int>()
@@ -68,7 +69,7 @@ internal class MangoReadings(
             primeCpu = false
             return null
         }
-        return total?.let { Cpu(it, cores.toIntArray()) }
+        total?.let { Cpu(it, cores.toIntArray()) }
     }
 
     private fun statFile(): File =
