@@ -838,9 +838,10 @@ if [ -z "${DD_INSIDE:-}" ]; then
   if [ "$mode" = steam ]; then
     case "${DD_CURSOR_SIZE_PERCENT:-100}" in
       100|150|200|300)
-        cursor_scale_height=$((height * 100 / DD_CURSOR_SIZE_PERCENT))
+        cursor_size_percent="${DD_CURSOR_SIZE_PERCENT:-100}"
+        cursor_scale_height=$((height * 100 / cursor_size_percent))
         args+=(--cursor-scale-height "$cursor_scale_height")
-        echo "== gamescope: cursor scale ${DD_CURSOR_SIZE_PERCENT}% (base height $cursor_scale_height)"
+        echo "== gamescope: cursor scale ${cursor_size_percent}% (base height $cursor_scale_height)"
         ;;
       *) echo "== gamescope: ignoring invalid cursor size ${DD_CURSOR_SIZE_PERCENT:-unset}%" ;;
     esac
