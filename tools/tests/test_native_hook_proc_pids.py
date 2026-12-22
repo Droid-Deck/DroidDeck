@@ -27,24 +27,39 @@ static int lookup(int id, int to_real) {
   return id;
 }
 
-int dd_pid_translating(void) { return 1; }
+int dd_pid_translating(void) {
+  const char *map = getenv("DD_TEST_PIDS");
+  return map && *map;
+}
 int dd_pid_real(int old) { return lookup(old, 1); }
 int dd_pid_virtual(int real) { return lookup(real, 0); }
 """
 
 PROBE = r"""
 #define _GNU_SOURCE
+#include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
 #include <unistd.h>
+
+#ifndef CLOSE_RANGE_UNSHARE
+#define CLOSE_RANGE_UNSHARE (1U << 1)
+#endif
 
 static void show(const char *what, int fd) {
   printf("%s\t", what);
   if (fd < 0) {
     printf("-\n");
     return;
+  }
+  if ((fcntl(fd, F_GETFL) & O_ACCMODE) != O_RDONLY) {
+    fprintf(stderr, "%s: expected a read-only descriptor\n", what);
+    exit(6);
   }
   unsigned char buf[4096];
   ssize_t n;
@@ -57,6 +72,29 @@ static void show(const char *what, int fd) {
   close(fd);
 }
 
+static void show_at(char *what, char *path, char *bar) {
+  *bar = 0;
+  int dir = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  int fd = dir >= 0 ? openat(dir, bar + 1, O_RDONLY | O_CLOEXEC) : -1;
+  *bar = '|';
+  show(what, fd);
+  if (dir >= 0) close(dir);
+}
+
+static int slot;
+
+static void *split_status(void *arg) {
+  char *path = arg, *bar = strchr(path, '|');
+  if (syscall(SYS_close_range, slot, slot, CLOSE_RANGE_UNSHARE) < 0) {
+    if (errno != ENOSYS && errno != EINVAL && errno != EPERM) exit(7);
+    printf("unsupported\t-\n");
+    return NULL;
+  }
+  if (bar) show_at(path, path + 6, bar);
+  else show(path, open(path + 6, O_RDONLY));
+  return NULL;
+}
+
 int main(int argc, char **argv) {
   for (int i = 1; i < argc; i++) {
     char *bar = strchr(argv[i], '|');
@@ -64,13 +102,59 @@ int main(int argc, char **argv) {
       char map[32];
       snprintf(map, sizeof(map), "%s=%d", argv[i] + 5, (int)getpid());
       setenv("DD_TEST_PIDS", map, 1);
-    } else if (strncmp(argv[i], "at:", 3) == 0 && bar) {
-      *bar = 0;
-      int dir = open(argv[i] + 3, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-      int fd = dir >= 0 ? openat(dir, bar + 1, O_RDONLY | O_CLOEXEC) : -1;
-      *bar = '|';
+    } else if (strncmp(argv[i], "split:", 6) == 0) {
+      pthread_t thread;
+      slot = bar ? open("/proc/self", O_RDONLY | O_DIRECTORY) : open("/dev/null", O_RDONLY);
+      if (slot < 0 || pthread_create(&thread, NULL, split_status, argv[i])) return 7;
+      if (pthread_join(thread, NULL)) return 8;
+      if (close(slot)) {
+        // The close_range fallback can close slot without unsharing the table.
+        if (errno != EBADF) return 8;
+        printf("unsupported\t-\n");
+      }
+    } else if (strncmp(argv[i], "readonly:", 9) == 0) {
+      close(STDIN_FILENO);
+      int spare = dup(STDERR_FILENO);
+      if (spare != STDIN_FILENO) return 1;
+      close(spare);
+      int flags[] = {O_RDONLY, O_RDONLY | O_CLOEXEC, O_RDONLY | O_NONBLOCK | O_CLOEXEC};
+      for (size_t n = 0; n < sizeof(flags) / sizeof(*flags); n++) {
+        int fd = open(argv[i] + 9, flags[n]);
+        if (fd != spare || (fcntl(fd, F_GETFL) & (O_ACCMODE | O_NONBLOCK)) != (flags[n] & O_NONBLOCK) ||
+            (fcntl(fd, F_GETFD) & FD_CLOEXEC) != ((flags[n] & O_CLOEXEC) ? FD_CLOEXEC : 0)) {
+          fprintf(stderr, "%s: expected read-only fd %d, got %d, flags=%x\n", argv[i], spare, fd, flags[n]);
+          return 1;
+        }
+        int copy = dup(fd);
+        char c;
+        if (copy < 0 || (fcntl(copy, F_GETFL) & O_ACCMODE) != O_RDONLY ||
+            write(copy, "x", 1) != -1 || errno != EBADF || read(fd, &c, 1) != 1) return 2;
+        close(copy);
+        close(fd);
+        int next = dup(STDERR_FILENO);
+        if (next != spare) return 3;
+        close(next);
+      }
+    } else if (strncmp(argv[i], "lastfd:", 7) == 0) {
+      int dir = bar ? open("/proc", O_RDONLY | O_DIRECTORY) : AT_FDCWD;
+      if (bar && dir < 0) return 3;
+      struct rlimit limit;
+      if (getrlimit(RLIMIT_NOFILE, &limit) < 0) return 3;
+      limit.rlim_cur = 32;
+      if (setrlimit(RLIMIT_NOFILE, &limit) < 0) return 4;
+      int spare = -1, next;
+      while ((next = dup(STDERR_FILENO)) >= 0) spare = next;
+      if (spare < 0 || errno != EMFILE) return 4;
+      close(spare);
+      int fd = bar ? openat(dir, bar + 1, O_RDONLY | O_NONBLOCK) : open(argv[i] + 7, O_RDONLY);
+      if (fd != spare || (fcntl(fd, F_GETFL) & (O_ACCMODE | O_NONBLOCK)) != (bar ? O_NONBLOCK : 0) ||
+          fcntl(fd, F_GETFD) != 0) {
+        fprintf(stderr, "expected read-only fd %d, got %d: %s\n", spare, fd, strerror(errno));
+        return 5;
+      }
       show(argv[i], fd);
-      if (dir >= 0) close(dir);
+    } else if (strncmp(argv[i], "at:", 3) == 0 && bar) {
+      show_at(argv[i], argv[i] + 3, bar);
     } else if (strncmp(argv[i], "fopen:", 6) == 0) {
       FILE *file = fopen(argv[i] + 6, "re");
       show(argv[i], file ? dup(fileno(file)) : -1);
@@ -119,7 +203,7 @@ class NativeHookProcPidsTest(unittest.TestCase):
         subprocess.run([cls.cc, "-shared", "-fPIC", "-O1", "-o", str(cls.pidmap), str(tmp / "pidmap.c")], check=True)
         for name, source in (("probe", PROBE), ("sleeper", SLEEPER)):
             (tmp / f"{name}.c").write_text(source)
-            subprocess.run([cls.cc, "-O1", "-o", str(tmp / name), str(tmp / f"{name}.c")], check=True)
+            subprocess.run([cls.cc, "-O1", "-pthread", "-o", str(tmp / name), str(tmp / f"{name}.c")], check=True)
         # process monitors are shown root's ids in status files
         cls.ps = tmp / "bin/ps"
         cls.ps.parent.mkdir()
@@ -193,6 +277,49 @@ class NativeHookProcPidsTest(unittest.TestCase):
         for path in paths:
             self.assertEqual([str(old)], self.field(got[path], "Pid"), path)
         self.assertTrue(got[stat].startswith(f"{old} ("))
+
+    def test_translated_files_keep_read_only_access_when_duplicated(self):
+        real = self.start("session")
+        old = unused_pid()
+        self.probe([(old, real)], f"readonly:/proc/{old}/status", f"readonly:/proc/{old}/stat",
+                   f"readonly:/proc/{real}/status")
+
+    def test_reopen_uses_the_worker_descriptor_table(self):
+        real = self.start("session")
+        old = unused_pid()
+        paths = (f"split:/proc/{old}/status", f"split:/proc/{old}|status", f"split:/proc/{old}|stat")
+        got = self.probe([(old, real)], *paths)
+        if "unsupported" in got:
+            self.skipTest("the runner cannot unshare a worker's file table")
+        for path in paths[:2]:
+            self.assertIn("Pid:", got[path])
+            self.assertEqual([str(old)], self.field(got[path], "Pid"), path)
+        self.assertTrue(got[paths[2]].startswith(f"{old} ("))
+
+    def test_reopen_without_a_spare_fd_falls_back_to_the_kernel_file(self):
+        real = self.start("session")
+        old = unused_pid()
+        for reader in (None, self.ps):
+            for path in (f"lastfd:/proc/{old}/status", f"lastfd:/proc|{old}/status"):
+                with self.subTest(reader=reader, path=path):
+                    got = self.probe([(old, real)], path, program=reader)
+                    self.assertEqual([str(real)], self.field(got[path], "Pid"))
+
+    def test_monitor_status_without_pid_translation_is_read_only(self):
+        real = self.start("session")
+        path = f"/proc/{real}/status"
+        got = self.probe([], f"readonly:{path}", path, f"at:/proc/{real}|status", program=self.ps)
+        self.assertEqual([str(real)], self.field(got[path], "Pid"))
+        self.assertEqual(["0"] * 4, self.field(got[path], "Uid"))
+
+    def test_monitor_resolves_the_worker_directory_without_pid_translation(self):
+        real = self.start("session")
+        path = f"split:/proc/{real}|status"
+        got = self.probe([], path, program=self.ps)
+        if "unsupported" in got:
+            self.skipTest("the runner cannot unshare a worker's file table")
+        self.assertEqual([str(real)], self.field(got[path], "Pid"))
+        self.assertEqual(["0"] * 4, self.field(got[path], "Uid"))
 
     def test_a_process_monitor_is_shown_root_ids_with_old_pids(self):
         if os.getuid() == 0:
