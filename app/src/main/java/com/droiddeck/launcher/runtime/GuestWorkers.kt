@@ -492,7 +492,13 @@ object GuestWorkers {
      * A program that clears LD_PRELOAD still gets the hook back on a local exec (hook/env.c); without it
      * the worker's shell resolves guest paths against Android's root and the exec fails with 127.
      */
-    internal fun withHook(env: MutableMap<String, String>, root: File) {
+    internal fun prepareHandoffEnvironment(
+        env: MutableMap<String, String>, root: File, file: String, argv: List<String>,
+    ) {
+        // Bionic's handoff.c moves loader variables into Android env's argv so the worker's glibc shell
+        // does not load them or translate the already-host-side program and working directory.
+        if (file == "/system/bin/env" && argv.firstOrNull() == file &&
+            argv.getOrNull(1)?.let { it.startsWith("LD_PRELOAD=") || it.startsWith("LD_LIBRARY_PATH=") } == true) return
         val current = env["LD_PRELOAD"].orEmpty().split(':', ' ').filter { it.isNotEmpty() }
         val hook = NativeGuest.HOOK.substringAfterLast('/')
         if (current.any { it == hook || it.endsWith("/$hook") }) return
@@ -1059,7 +1065,7 @@ object GuestWorkers {
                 out.write("error no guest root or program\n".toByteArray())
                 return
             }
-            withHook(env, root)
+            prepareHandoffEnvironment(env, root, file, argv)
             val shell = listOf("/usr/bin/bash", "/bin/bash").first { File(root, it.removePrefix("/")).isFile }
             val args = spawnArgs(cwd, file, argv)
             val command = NativeGuest.command(root, shell, args)
