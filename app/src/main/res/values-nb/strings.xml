@@ -4313,6 +4313,7 @@
     <string name="wow_chat_voice">Taleinntasting</string>
     <string name="wow_chat_remember">Husk dette valget</string>
     <string name="wow_chat_ask">Spør hver gang</string>
+    <string name="wow_chat_game">Inntasting i spillet</string>
     <string name="wow_chat_send">Send</string>
     <string name="wow_chat_listening">Lytter…</string>
     <string name="wow_chat_voice_unavailable">Taleinntasting er ikke tilgjengelig på denne enheten.</string>
