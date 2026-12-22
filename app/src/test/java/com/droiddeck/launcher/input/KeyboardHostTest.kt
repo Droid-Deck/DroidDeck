@@ -5,6 +5,7 @@ import android.graphics.Rect
 import android.content.Context
 import android.os.Looper
 import android.text.InputType
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.WindowInsets
 import android.view.InputDevice
@@ -700,7 +701,7 @@ class KeyboardHostTest {
     @Test fun hardwareDeadAccentIsResolvedBeforeAnEditingControl() {
         host.show()
         ReflectionHelpers.setField(host, "imeShowing", true)
-        assertTrue(host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or GRAVE)))
+        assertTrue(host.typeHardwareKey(deadGraveKey()))
         assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)))
         assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER)))
         assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_E)))
@@ -714,7 +715,7 @@ class KeyboardHostTest {
     @Test fun hidingTheKeyboardClearsAPendingHardwareAccent() {
         host.show()
         ReflectionHelpers.setField(host, "imeShowing", true)
-        assertTrue(host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or GRAVE)))
+        assertTrue(host.typeHardwareKey(deadGraveKey()))
         host.hide()
         host.show()
         ReflectionHelpers.setField(host, "imeShowing", true)
@@ -743,7 +744,8 @@ class KeyboardHostTest {
         host.show()
         idle()
         ReflectionHelpers.setField(host, "imeShowing", false)
-        host.onApplyWindowInsets(WindowInsets(Rect(0, 0, 400, 48)))
+        host.onApplyWindowInsets(ReflectionHelpers.callConstructor(WindowInsets::class.java,
+            ReflectionHelpers.ClassParameter.from(Rect::class.java, Rect(0, 0, 0, 48))))
         idle()
         assertFalse("a navigation-bar inset is not a visible IME", host.visible)
     }
@@ -751,6 +753,11 @@ class KeyboardHostTest {
     private fun hardwareKey(action: Int, keyCode: Int, metaState: Int = 0, repeat: Int = 0,
                             deviceId: Int = 42) =
         KeyEvent(0L, 0L, action, keyCode, repeat, metaState, deviceId, 0, 0, InputDevice.SOURCE_KEYBOARD)
+
+    private fun deadGraveKey() = object : KeyEvent(0L, 0L, ACTION_DOWN, KEYCODE_GRAVE, 0, 0, 42, 0, 0,
+        InputDevice.SOURCE_KEYBOARD) {
+        override fun getUnicodeChar() = KeyCharacterMap.COMBINING_ACCENT or 0x02cb
+    }
 
     private fun keyEvent(action: Int, keyCode: Int, metaState: Int = 0, repeat: Int = 0) =
         KeyEvent(0L, 0L, action, keyCode, repeat, metaState)
