@@ -348,7 +348,9 @@ static int start_launcher(const char *path, const struct stat *checked, const ch
                           const struct spawn *spawn) {
   int n = count(argv), vars = count(envp), i = 2;
   const char *name = n ? argv[0] : path;
-  char *args[n + 3], *env[vars + 4];
+  char *args[n + 3], *env[vars + 6];
+  const char *preload = "";
+  Dl_info own = {0};
   char own_name[strlen(name) + 32], look[(checked ? 128 : strlen(search)) + 32], signals[48];
   args[0] = "droiddeck-appimage-exec";
   args[1] = (char *)path;
@@ -356,7 +358,8 @@ static int start_launcher(const char *path, const struct stat *checked, const ch
   args[i] = NULL;
   i = 0;
   for (int k = 0; k < vars; k++)
-    if (strncmp(envp[k], "DD_APPIMAGE_ARGV0=", 18) && strncmp(envp[k], "DD_APPIMAGE_CHECKED=", 20) && strncmp(envp[k], "DD_APPIMAGE_SEARCH=", 19) &&
+    if (!strncmp(envp[k], "LD_PRELOAD=", 11)) preload = envp[k] + 11;
+    else if (strncmp(envp[k], "DD_APPIMAGE_PRELOAD=", 20) && strncmp(envp[k], "DD_APPIMAGE_ARGV0=", 18) && strncmp(envp[k], "DD_APPIMAGE_CHECKED=", 20) && strncmp(envp[k], "DD_APPIMAGE_SEARCH=", 19) &&
         strncmp(envp[k], "DD_APPIMAGE_IGNORED=", 20)) env[i++] = envp[k];
   snprintf(own_name, sizeof own_name, "DD_APPIMAGE_ARGV0=%s", name);
   if (checked)
@@ -366,6 +369,14 @@ static int start_launcher(const char *path, const struct stat *checked, const ch
   else
     snprintf(look, sizeof look, "DD_APPIMAGE_SEARCH=%s", search);
   snprintf(signals, sizeof signals, "DD_APPIMAGE_IGNORED=%s%s", ignored(SIGPIPE, spawn) ? "SIGPIPE " : "", ignored(SIGXFSZ, spawn) ? "SIGXFSZ" : "");
+  // the launcher looks for programs through this library, also where the program is not to have it
+  if (!dladdr((void *)start_launcher, &own) || !own.dli_fname) own.dli_fname = "";
+  char with_own[strlen(own.dli_fname) + strlen(preload) + 16], without[strlen(preload) + 24];
+  int has = !*own.dli_fname || strstr(preload, own.dli_fname) != NULL;
+  snprintf(with_own, sizeof with_own, "LD_PRELOAD=%s%s%s", has ? "" : own.dli_fname, has || !*preload ? "" : ":", preload);
+  snprintf(without, sizeof without, "DD_APPIMAGE_PRELOAD=%s", preload);
+  if (with_own[11]) env[i++] = with_own;
+  if (!has) env[i++] = without;
   env[i++] = own_name;
   env[i++] = look;
   env[i++] = signals;
@@ -498,7 +509,11 @@ static int start_along_path(const char *file, char *const argv[], char *const en
   struct search search = {argv, envp, ENOENT, 0, denied};
   if (!along_path(file, try_candidate, &search) && search.refused) {
     search.error = EACCES;
-    if (*denied) report_denied(AT_FDCWD, denied);
+    if (*denied) {
+      int cancel = quietly();
+      report_denied(AT_FDCWD, denied);
+      pthread_setcancelstate(cancel, NULL);
+    }
   }
   errno = search.error;
   return -1;
@@ -597,12 +612,18 @@ static int changes_folder(const struct action *a, int n) {
   return 0;
 }
 
+static int in_own_folder(const char *path) {
+  return !strncmp(path, "/proc/self/cwd", 14) || !strncmp(path, "/proc/thread-self/cwd", 21);
+}
+
 // The folder the child will be in, open or AT_FDCWD. UNSEEN: one that only the child knows, MISSING: it will fail to change to it.
 static int folder_of_child(const struct action *a, int n) {
   int at = AT_FDCWD;
   for (int i = 0; i < n; i++) {
     if (a[i].tag != DO_CHDIR && a[i].tag != DO_FCHDIR) continue;
-    int from = a[i].tag == DO_FCHDIR ? descriptor_of_child(a, i, a[i].dup2.fd) : 0;
+    int through = a[i].tag == DO_FCHDIR ? a[i].dup2.fd : descriptor_in(a[i].chdir.path);
+    int from = through >= 0 ? descriptor_of_child(a, i, through) : 0;
+    if (a[i].tag == DO_CHDIR && i && in_own_folder(a[i].chdir.path) && changes_folder(a, i)) from = UNSEEN;
     int next = from < 0 ? from : a[i].tag == DO_CHDIR ? openat(at, a[i].chdir.path, O_PATH | O_DIRECTORY | O_CLOEXEC)
                                                       : openat(a[i].dup2.fd, ".", O_PATH | O_DIRECTORY | O_CLOEXEC);
     if (at >= 0) close(at);
@@ -687,7 +708,7 @@ static int route_spawn(const char *file, int search, char *const argv[], char *c
   int n = actions_of(spawn->fa, &a), at = AT_FDCWD, error = -1;
   int through = search ? -1 : descriptor_in(file);
   if (through >= 0 && descriptor_of_child(a, n, through) < 0) at = descriptor_of_child(a, n, through);
-  else if (!search && changes_folder(a, n) && (!strncmp(file, "/proc/self/cwd/", 15) || !strncmp(file, "/proc/thread-self/cwd/", 22))) at = UNSEEN;
+  else if (!search && changes_folder(a, n) && in_own_folder(file)) at = UNSEEN;
   else if (search ? relative_search() : file[0] != '/') at = folder_of_child(a, n);
   struct candidates found = {.at = at, .image = -1};
   if (at == AT_FDCWD || at >= 0) {
@@ -698,6 +719,9 @@ static int route_spawn(const char *file, int search, char *const argv[], char *c
       if (found.image < 0) found.denied = 1;
     }
   }
+  int inside = at >= 0, n_args = count(argv);
+  char *const named_by_path[] = {(char *)file, NULL};
+  if (inside) close(at);  // the file actions may name its number, which was free
   int unseen = at == UNSEEN || (search && *found.path && (found.before || found.after));
   if (!unseen && found.image >= 0) {
     error = spawn_appimage(found.image, search ? found.path : file, argv, envp, spawn);
@@ -706,11 +730,18 @@ static int route_spawn(const char *file, int search, char *const argv[], char *c
     if (found.image >= 0) close_file(found.image, 0);
     if (!unseen) {
       error = spawn->real(spawn->pid, file, spawn->fa, spawn->attr, argv, envp);
-      if (error == EACCES && found.denied) report_denied(at, search ? found.path : file);
+      if (error == EACCES && found.denied) {
+        if (inside) at = folder_of_child(a, n);
+        report_denied(at, search ? found.path : file);
+        if (at >= 0) close(at);
+      }
     }
   }
-  if (unseen) error = start_launcher(file, NULL, search_path(), argv, envp, spawn);
-  if (at >= 0) close(at);
+  if (unseen) {
+    char here[strlen(file) + 3];  // a name without a slash is looked for along PATH, which posix_spawn() does not do
+    snprintf(here, sizeof here, "%s%s", search || strchr(file, '/') ? "" : "./", file);
+    error = start_launcher(here, NULL, search_path(), n_args ? argv : named_by_path, envp, spawn);
+  }
   return error;
 }
 
@@ -728,10 +759,15 @@ __attribute__((visibility("hidden"))) int dd_binfmt_spawn(pid_t *pid, const char
   int n = actions_of(fa, &a), cancel = quietly(), error;
   int at = path[0] == '/' ? AT_FDCWD : folder_of_child(a, n);
   if (at == UNSEEN) at = AT_FDCWD;
-  if (at == MISSING || !foreign(at, path, ENOEXEC)) error = real(pid, path, fa, attr, argv, envp);
-  else error = -1;
-  if (error < 0 || (error && at != MISSING && wanted(at, path, error))) error = spawn_foreign(pid, path, fa, attr, argv, envp, real);
-  if (at >= 0) close(at);
+  int inside = at >= 0, hand_over = at != MISSING && foreign(at, path, ENOEXEC);
+  if (inside) close(at);  // the file actions may name its number, which was free
+  error = hand_over ? 0 : real(pid, path, fa, attr, argv, envp);
+  if (error && at != MISSING) {
+    if (inside) at = folder_of_child(a, n);
+    hand_over = wanted(at, path, error);
+    if (inside && at >= 0) close(at);
+  }
+  if (hand_over) error = spawn_foreign(pid, path, fa, attr, argv, envp, real);
   pthread_setcancelstate(cancel, NULL);
   return error;
 }

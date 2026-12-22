@@ -134,20 +134,28 @@ def source_of(entry):
     return (os.fsdecode(name), key.decode("ascii", "replace")) if separator else None
 
 
-def discard(entry):
-    """Takes a folder that is locked out of use, then deletes it. One cut short is deleted by a later start."""
-    trash = os.path.join(os.path.dirname(entry), ".trash.%d.%d" % (os.getpid(), time.monotonic_ns()))
-    os.rename(entry, trash)
+def set_aside(entry):
+    """Takes a folder out of use. Those that still use its files keep them, and their lock, until clean() deletes it."""
+    aside = os.path.join(os.path.dirname(entry), ".trash.%d.%d" % (os.getpid(), time.monotonic_ns()))
+    os.rename(entry, aside)
+    return aside
+
+
+def delete(folder):
     try:
-        os.chmod(trash, 0o700)
-        for folder, folders, _ in os.walk(trash):
+        os.chmod(folder, 0o700)
+        for parent, folders, _ in os.walk(folder):
             for name in folders:
-                path = os.path.join(folder, name)
+                path = os.path.join(parent, name)
                 if not os.path.islink(path):
                     os.chmod(path, 0o700)  # an image may hold folders that nothing can be deleted from
-        shutil.rmtree(trash)
+        shutil.rmtree(folder)
     except OSError as error:
-        say("could not delete %s: %s" % (entry, error.strerror))
+        say("could not delete %s: %s" % (folder, error.strerror))
+
+
+def is_complete(entry):
+    return source_of(entry) is not None and os.path.lexists(os.path.join(entry, "squashfs-root", "AppRun"))
 
 
 def in_use_by_an_older_version(entry):
@@ -172,11 +180,11 @@ def clean(cache, keep):
                 continue
             source = source_of(entry)
             try:
-                current = source is not None and identity(os.stat(source[0])) == source[1]
+                current = not name.startswith(".") and source is not None and identity(os.stat(source[0])) == source[1]
             except (OSError, ValueError):
                 current = False
             if not current and not in_use_by_an_older_version(entry):
-                discard(entry)
+                delete(set_aside(entry))
             os.close(lock)
         except OSError as error:
             say("could not clean %s: %s" % (entry, error.strerror))
@@ -210,23 +218,27 @@ def unpacked(image, name, env):
         lock = lock_folder(entry, fcntl.LOCK_SH)
         if lock is None:
             continue
-        if source_of(entry):
+        if is_complete(entry):
             return entry, lock
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        if still_at(lock, entry) and not source_of(entry):
-            if os.listdir(entry):  # an unpacking that was cut short
-                discard(entry)
-                os.close(lock)
-                continue
-            try:
-                unpack(image, name, entry, lock)
-            except OSError as error:
-                discard(entry)
-                fail("could not start %s: %s" % (name, error.strerror))
-            fcntl.flock(lock, fcntl.LOCK_SH)
-            if still_at(lock, entry):
+        # a lock of its own: the one on the folder is shared by the apps that run from it, for as long as they do
+        unpacking = os.open("unpacking", os.O_WRONLY | os.O_CREAT, 0o600, dir_fd=lock)
+        fcntl.flock(unpacking, fcntl.LOCK_EX)
+        if still_at(lock, entry):
+            if is_complete(entry):
+                os.close(unpacking)
                 return entry, lock
+            if os.listdir(entry) == ["unpacking"]:
+                try:
+                    unpack(image, name, entry, lock)
+                except OSError as error:
+                    delete(set_aside(entry))
+                    fail("could not start %s: %s" % (name, error.strerror))
+                os.close(unpacking)
+                return entry, lock
+            set_aside(entry)  # cut short, or damaged since
+        os.close(unpacking)
         os.close(lock)
+        clean(cache, key)
 
 
 class Malformed(Exception):
@@ -368,14 +380,18 @@ OF_IMAGE = {"extract", "mount", "offset", "version", "updateinfo", "updateinform
 
 
 def read_arguments(args):
-    """The option for the runtime, if there is one, and the arguments without those on how to run the image"""
+    """The option for the runtime, if there is one, the arguments without those on how to run the image, and what they ask
+    for that is not done here"""
     end = args.index("--") if "--" in args else len(args)
-    left, i = [], 0
+    left, isolation, i = [], None, 0
     while i < end:
         match = re.fullmatch(r"--(?:appimage|uruntime)-unshare(|-root|-drop-caps|-fallback-drop-caps|-[ug]id(=.*)?)", args[i], re.S)
         if not match:
             left.append(args[i])
+        elif match.group(1) in ("-root", "-drop-caps"):
+            isolation = args[i]
         elif match.group(1).startswith(("-uid", "-gid")):
+            isolation = args[i]
             value = match.group(2)[1:] if match.group(2) else args[i + 1] if i + 1 < len(args) else ""
             i += 0 if match.group(2) else 1
             if not re.fullmatch(r"\+?[0-9]+", value) or int(value) >= 1 << 32:
@@ -395,7 +411,7 @@ def read_arguments(args):
         found = None
         if "--" in left:
             left.remove("--")
-    return found, left
+    return found, left, isolation
 
 
 def path_of(image, given):
@@ -425,9 +441,14 @@ def main(argv):
     paths = env.pop("DD_APPIMAGE_SEARCH", None)
     called = given if argv0 is None else argv0
     views = env.pop("DD_APPIMAGE_VIEWS", None)
+    preload = env.pop("DD_APPIMAGE_PRELOAD", None)
+    if preload is not None:
+        env.pop("LD_PRELOAD", None)
+        if preload:
+            env["LD_PRELOAD"] = preload
     routed = checked is not None
     if routed or paths is not None:
-        env["DD_APPIMAGE_EXEC"] = "1"
+        env["DD_APPIMAGE_EXEC"] = os.environ["DD_APPIMAGE_EXEC"] = "1"  # the preload reads that of this process
     if paths is not None:
         search(given, paths, [called] + args, env, ignored)
     try:
@@ -461,7 +482,7 @@ def main(argv):
             start(URUNTIME, [URUNTIME] + args, dict(env, TARGET_APPIMAGE=name))
         start_itself(name, name, args, env)
 
-    option, args = read_arguments(args)
+    option, args, isolation = read_arguments(args)
     held = "/proc/self/fd/%d" % image
     if option:
         os.set_inheritable(image, True)
@@ -469,12 +490,17 @@ def main(argv):
             start(URUNTIME, [URUNTIME] + args, dict(env, TARGET_APPIMAGE=name if option in BESIDE_IMAGE else held), ignored)
         start_itself(held, name, args, env, ignored)
 
+    if isolation:
+        fail("%s was not started: %s is not supported here" % (name, isolation), 126)
     entry, lock = unpacked(image, name, env)
     appdir = os.path.realpath(os.path.join(entry, "squashfs-root"))
     run = os.path.join(appdir, "AppRun")
     if not os.path.isfile(run):
         fail("%s has no AppRun" % name)
     take_settings(image, name, env)
+    for variable in ("APPIMAGE_UNSHARE_ROOT", "APPIMAGE_UNSHARE_UID", "APPIMAGE_UNSHARE_GID"):
+        if env.get(variable) and (variable != "APPIMAGE_UNSHARE_ROOT" or env[variable] == "1"):
+            fail("%s was not started: %s is not supported here" % (name, variable), 126)
     header = os.pread(image, 64, 0)
     wide = header[4] == 2
     table, size, count = struct.unpack_from("<Q", header, 0x28)[0] if wide else struct.unpack_from("<I", header, 0x20)[0], \

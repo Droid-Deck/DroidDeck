@@ -21,6 +21,13 @@ class DeniedAppImageTest {
         assertEquals("/root/Games/My App.AppImage", SessionService.deniedAppImage(notice))
     }
 
+    @Test fun aLongNameLeavesRoomForTheReason() {
+        assertEquals("My App.AppImage", SessionService.toastName("/root/Games/My App.AppImage"))
+        assertEquals("A-very-long…h64.AppImage", SessionService.toastName("/root/A-very-long-name-1.2.3-aarch64.AppImage"))
+        assertEquals("123.AppImage", SessionService.toastName("0123456789\uD83D\uDE00-long-name-123.AppImage").substringAfter('…'))
+        assertEquals("0123456789", SessionService.toastName("0123456789\uD83D\uDE00-long-name-123.AppImage").substringBefore('…'))
+    }
+
     @Test fun anythingElseIsNoNoticeAndIsNotWaitedFor() {
         val fifo = File(folder.root, "fifo")
         assertEquals(0, ProcessBuilder("mkfifo", fifo.path).start().waitFor())

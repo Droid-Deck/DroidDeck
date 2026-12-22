@@ -2574,8 +2574,10 @@ class SessionService : Service() {
                     val image = deniedAppImage(notice)
                     notice.delete()
                     if (image == null) return
-                    val name = image.substringAfterLast('/').ifEmpty { image }
-                    mainHandler.post { Toast.makeText(this@SessionService, getString(R.string.appimage_not_executable, name), Toast.LENGTH_LONG).show() }
+                    mainHandler.post {
+                        if (gen != sessionGen || !SessionState.running) return@post
+                        Toast.makeText(this@SessionService, getString(R.string.appimage_not_executable, toastName(image)), Toast.LENGTH_LONG).show()
+                    }
                     return
                 }
                 if (path != null && path.startsWith("desktop-import-") && path.endsWith(".request")) {
@@ -3362,6 +3364,12 @@ class SessionService : Service() {
         /** The image a notice of the preload is about: where its link leads. Nothing is opened, which could wait. */
         internal fun deniedAppImage(notice: File): String? =
             runCatching { java.nio.file.Files.readSymbolicLink(notice.toPath()).toString() }.getOrNull()?.takeIf { it.isNotEmpty() }
+
+        /** Android 12 and later cut a toast off after two lines. */
+        internal fun toastName(path: String): String {
+            val name = path.substringAfterLast('/').ifEmpty { path }
+            return if (name.length <= 24) name else name.take(11).trimEnd(Char::isHighSurrogate) + "…" + name.takeLast(12).trimStart(Char::isLowSurrogate)
+        }
 
         private const val MIC_RELEASE_TIMEOUT_MS = 5_000L
         private const val OUTPUT_RELEASE_TIMEOUT_MS = 2_000L

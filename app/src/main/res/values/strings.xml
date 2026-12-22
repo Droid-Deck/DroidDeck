@@ -219,7 +219,7 @@
     <string name="user_apps_update_to">Update to %1$s</string>
     <string name="user_apps_up_to_date">Up to date · %1$s</string>
     <string name="user_apps_updated">%1$s updated</string>
-    <string name="appimage_not_executable">%1$s isn\'t marked as executable. If it is on phone storage, move it into Linux first.</string>
+    <string name="appimage_not_executable">%1$s isn\'t executable. Move it into Linux if it\'s on phone storage.</string>
     <string name="user_apps_github_version">%1$s · %2$s</string>
     <string name="add_app_title">Add an app</string>
     <string name="add_app_tab_script">Script</string>

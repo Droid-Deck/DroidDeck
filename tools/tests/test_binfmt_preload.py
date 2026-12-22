@@ -41,6 +41,12 @@ static void print_lock(const char *file) {
 
 static void stay(void) { pause(); }
 
+static void *cancelled_search(void *argv) {
+  pthread_cancel(pthread_self());
+  execvp(((char **)argv)[2], (char **)argv + 2);
+  return NULL;
+}
+
 static void *cancelled(void *argv) {
   pid_t pid;
   int status;
@@ -100,6 +106,35 @@ int main(int argc, char **argv) {
     int open_now = 0;
     for (int fd = 3; fd < 100; fd++) open_now += fcntl(fd, F_GETFD) >= 0;
     printf("%d\n", open_now);
+    return 0;
+  }
+  if (!strncmp(how, "unseen-", 7) || !strcmp(how, "number-taken")) {
+    posix_spawn_file_actions_t actions;
+    pid_t pid;
+    int status = 0;
+    char log[4096];
+    snprintf(log, sizeof log, "HANDLER_LOG=%s", getenv("HANDLER_LOG"));
+    posix_spawn_file_actions_init(&actions);
+    if (how[0] == 'n') {
+      closefrom(3);
+      posix_spawn_file_actions_addchdir_np(&actions, getenv("CHDIR"));
+      posix_spawn_file_actions_adddup2(&actions, 3, 8);
+    } else {
+      posix_spawn_file_actions_addopen(&actions, 9, getenv("CHDIR"), O_RDONLY | O_DIRECTORY, 0);
+      if (!strcmp(how, "unseen-chdir")) posix_spawn_file_actions_addchdir_np(&actions, "/proc/self/fd/9");
+      else posix_spawn_file_actions_addfchdir_np(&actions, 9);
+    }
+    char *in_list[] = {"PATH=/usr/bin:/bin", log, NULL};
+    int error = posix_spawn(&pid, file, &actions, NULL, args, !strcmp(how, "unseen-bare-env") ? in_list : environ);
+    if (error) { printf("errno %d\n", error); return 3; }
+    waitpid(pid, &status, 0);
+    printf("exit %d\n", WEXITSTATUS(status));
+    return 0;
+  }
+  if (!strcmp(how, "cancelled-search")) {
+    pthread_t thread;
+    pthread_create(&thread, NULL, cancelled_search, argv);
+    pthread_join(thread, NULL);
     return 0;
   }
   if (!strcmp(how, "handlers")) {
@@ -761,6 +796,33 @@ int access(const char *path, int mode) {
         for target in (self.x86(), self.arm64_appimage("App.AppImage", b"hsqs\0\0")):
             with self.subTest(target=target.name):
                 self.assertEqual((0, "1 0"), self.run_program("handlers", target, desktop=False, DD_APPIMAGE_EXEC="1")[:2])
+
+    def test_a_search_that_is_cancelled_still_reports_a_denied_appimage(self):
+        self.arm64_appimage("tool", b"hsqs\0\0").chmod(0o644)
+        launch = self.dir / "launch"
+        launch.mkdir()
+        self.run_program("cancelled-search", "tool", desktop=False, DD_APPIMAGE_EXEC="1", DD_LAUNCH_DIR=str(launch))
+        self.assertEqual(1, len(list(launch.glob("appimage-denied-*.notice"))))
+
+    def test_an_appimage_in_a_folder_only_the_child_opens_is_started(self):
+        there, = self.path_dirs(1)
+        self.arm64_appimage("App", b"hsqs\0\0").rename(there / "App")
+        for how, target in (("unseen-fchdir", "App"), ("unseen-fchdir", "./App"), ("unseen-chdir", "./App"), ("unseen-bare-env", "./App")):
+            with self.subTest(how=how, target=target):
+                self.log.unlink(missing_ok=True)
+                self.assertEqual((0, "exit 7", ["appimage", "./App", "y"]),
+                                 self.run_program(how, target, "y", desktop=False, DD_APPIMAGE_EXEC="1", CHDIR=str(there)))
+
+    def test_a_look_at_a_folder_leaves_the_number_it_took_free(self):
+        there, = self.path_dirs(1)
+        self.arm64_appimage("App", b"hsqs\0\0").rename(there / "App")
+        for program in (self.x86("true"), there / "App"):
+            for desktop in (False, True):
+                with self.subTest(program=program.name, desktop=desktop):
+                    if program.parent != there:
+                        program = program.rename(there / program.name)
+                    self.assertEqual((3, "errno %d" % errno.EBADF, None),
+                                     self.run_program("number-taken", "./" + program.name, desktop=desktop, DD_APPIMAGE_EXEC="1", CHDIR=str(there)))
 
     def test_a_look_at_a_file_keeps_the_locks_the_program_has_on_it(self):
         for target in (self.file("tool", b"#!/bin/sh\nexit 0\n"), self.arm64_appimage("App.AppImage", b"hsqs\0\0")):

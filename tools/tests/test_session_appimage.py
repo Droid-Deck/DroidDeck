@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -56,7 +57,9 @@ class AppImageExecTest(unittest.TestCase):
     def start(self, image=None, checked=None, args=("--no-gui",), before=(), stdin=None, **extra):
         """checked: the file the preload looked at, by its path or its descriptor"""
         script = self.dir / "exec"
-        script.write_text(EXEC.read_text().replace(URUNTIME, str(self.uruntime)).replace(FEX, str(self.fex)))
+        fresh = self.dir / ("exec.%d" % threading.get_ident())
+        fresh.write_text(EXEC.read_text().replace(URUNTIME, str(self.uruntime)).replace(FEX, str(self.fex)))
+        fresh.rename(script)  # another start may be reading it
         env = {k: v for k, v in os.environ.items() if k not in ("TARGET_APPIMAGE", "APPIMAGE_EXTRACT_AND_RUN", "DDNATV_ROOT")}
         env.update(extra)
         fds = (checked,) if isinstance(checked, int) else ()
@@ -291,7 +294,7 @@ class AppImageExecTest(unittest.TestCase):
 
     def test_the_app_is_not_given_options_on_how_to_run_it(self):
         self.unpacker()
-        args = ("--appimage-unshare-uid", "0", "--appimage-extract-and-run", "--appimage-unshare", "a", "", "--appimage-other", "--", "--appimage-unshare")
+        args = ("--appimage-extract-and-run", "--appimage-unshare", "a", "", "--appimage-other", "--", "--appimage-unshare")
         self.assertEqual(["apprun", "a", "", "--appimage-other", "--appimage-unshare"], self.launch(checked=self.image, args=args)[1:])
         self.assertEqual(["apprun"], self.launch(checked=self.image, args=())[1:2])
 
@@ -329,6 +332,55 @@ class AppImageExecTest(unittest.TestCase):
         (entry / "squashfs-root/AppRun").unlink()
         self.assertEqual("apprun", self.native()[1])
         self.assertEqual([entry], self.unpacked_dirs())
+
+    def test_a_start_waits_for_the_unpacking_and_not_for_the_app(self):
+        held, release = os.pipe()
+        self.addCleanup(os.close, held)
+        self.unpacker(apprun="#!/bin/sh\necho >> \"$STARTED\"\nread line\n")
+        self.fex.write_text(self.fex.read_text().replace("mkdir", "sleep 0.3; mkdir", 1))
+        started = self.dir / "started"
+        starts = [threading.Thread(target=lambda: self.start(checked=self.image, stdin=held, STARTED=str(started))) for _ in range(6)]
+        for start in starts:
+            start.start()
+        try:
+            for _ in range(100):
+                if started.exists() and len(started.read_text().splitlines()) == 6:
+                    break
+                time.sleep(0.1)
+            self.assertEqual(6, len(started.read_text().splitlines()))
+        finally:
+            os.close(release)
+            for start in starts:
+                start.join()
+        self.assertEqual(1, len(self.unpacks.read_text().splitlines()))
+
+    def test_a_damaged_copy_is_replaced_and_left_to_the_apps_that_use_it(self):
+        self.unpacker()
+        self.native()
+        [entry] = self.unpacked_dirs()
+        for missing in ("squashfs-root/AppRun", "source"):
+            with self.subTest(missing=missing):
+                (entry / "squashfs-root/used").touch()
+                (entry / missing).unlink()
+                running = self.hold(entry)
+                try:
+                    self.assertEqual("apprun", self.native()[1])
+                    self.assertTrue(os.path.exists("/proc/self/fd/%d/squashfs-root/used" % running))
+                finally:
+                    os.close(running)
+                self.native()
+                self.assertEqual([entry], self.unpacked_dirs())
+
+    def test_an_app_is_not_started_without_the_isolation_it_was_to_have(self):
+        self.unpacker()
+        for args, extra in ((("--appimage-unshare-root",), {}), (("--appimage-unshare-uid", "5"), {}), (("--uruntime-unshare-gid=5",), {}),
+                            (("--appimage-unshare-drop-caps",), {}), ((), {"APPIMAGE_UNSHARE_UID": "5"}), ((), {"APPIMAGE_UNSHARE_ROOT": "1"})):
+            with self.subTest(args=args, extra=extra):
+                ran = self.start(checked=self.image, args=args, **extra)
+                self.assertEqual((126, ""), (ran.returncode, ran.stdout))
+                self.assertIn("is not supported here", ran.stderr)
+        self.assertEqual("uruntime", self.launch(checked=self.image, args=("--appimage-unshare-root", "--appimage-extract"))[1])
+        self.assertEqual("apprun", self.launch(checked=self.image, args=("--appimage-unshare",), APPIMAGE_UNSHARE_ROOT="0")[1])
 
     def test_two_starts_at_once_unpack_an_image_once(self):
         self.unpacker()
