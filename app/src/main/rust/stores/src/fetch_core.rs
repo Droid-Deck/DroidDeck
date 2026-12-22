@@ -55,6 +55,9 @@ pub struct FetchOptions {
     pub process_workers: usize,
     pub label: String,
     pub stream: bool,
+    /// The most a buffered body of an item that asks for no range may hold, whatever length the server
+    /// declares or leaves out; refused while it is read. None leaves such bodies bounded only by a declared length.
+    pub body_limit: Option<fn(&FetchItem) -> Option<u64>>,
 }
 
 impl Default for FetchOptions {
@@ -68,6 +71,7 @@ impl Default for FetchOptions {
             process_workers: 2,
             label: String::new(),
             stream: false,
+            body_limit: None,
         }
     }
 }
@@ -648,6 +652,7 @@ async fn fetch_once(
     http: &Http,
     url: &str,
     range: Option<(u64, u64)>,
+    max_body: Option<u64>,
     timeout: Duration,
     host_rx: &AtomicU64,
     started: Instant,
@@ -657,11 +662,33 @@ async fn fetch_once(
         let mut response = send_checked(http, url, range, None).await?;
         *ttfb = Some(started.elapsed());
         let content_length = response.content_length();
-        let mut body = Vec::with_capacity(content_length.unwrap_or(0).min(64 << 20) as usize);
+        // What the request is owed: the range asked for, else the length the server declared, never past
+        // the item's own limit. A body past it is refused while it is read, not after it has all been buffered.
+        let limit = match range.and_then(range_len) {
+            Some(n) => Some(n),
+            None => match (content_length, max_body) {
+                (Some(n), Some(m)) => Some(n.min(m)),
+                (n, m) => n.or(m),
+            },
+        };
+        let mut body = Vec::with_capacity(content_length.unwrap_or(0).min(limit.unwrap_or(u64::MAX)).min(64 << 20) as usize);
         loop {
             match response.chunk().await {
                 Ok(Some(piece)) => {
                     host_rx.fetch_add(piece.len() as u64, Ordering::Relaxed);
+                    if limit.is_some_and(|n| body.len() as u64 + piece.len() as u64 > n) {
+                        return Err(AsyncFetchError {
+                            message: format!("body longer than the {} bytes expected", limit.unwrap_or(0)),
+                            kind: FetchFailKind::ServerFault,
+                        });
+                    }
+                    let needed = body.len() + piece.len();
+                    if let Some(cap) = limit.filter(|_| needed > body.capacity()) {
+                        // Grow by doubling, but never past what the request may hold: the memory the
+                        // buffer owns is then what the in-flight budget reserved for it.
+                        let target = needed.max(body.capacity().saturating_mul(2)).min(cap as usize).max(needed);
+                        body.reserve_exact(target - body.len());
+                    }
                     body.extend_from_slice(&piece);
                 }
                 Ok(None) => break,
@@ -674,6 +701,9 @@ async fn fetch_once(
             }
         }
         validate_body_len(body.len() as u64, content_length, range)?;
+        // The budget is charged the body's length from here until its sink finishes: capacity the growth
+        // left over is returned now so the memory held is the memory charged.
+        body.shrink_to_fit();
         Ok(body)
     };
     match tokio::time::timeout(timeout, whole).await {
@@ -880,6 +910,7 @@ async fn run_driver(ctx: DriverCtx<'_>) {
     } = ctx;
     let timeout = opts.timeout;
     let stream = opts.stream;
+    let body_limit = opts.body_limit;
 
     let http = match build_http(opts, per_host_cap) {
         Ok(http) => http,
@@ -1036,6 +1067,7 @@ async fn run_driver(ctx: DriverCtx<'_>) {
             };
             let url = url.to_string();
             let range = item.range;
+            let max_body = body_limit.and_then(|limit| limit(item));
 
             if use_retry {
                 retry.pop_front();
@@ -1080,7 +1112,7 @@ async fn run_driver(ctx: DriverCtx<'_>) {
                             .await
                             .map(Fetched::Streamed)
                         } else {
-                            fetch_once(http, &url, range, timeout, rx_counter, started, &mut ttfb)
+                            fetch_once(http, &url, range, max_body, timeout, rx_counter, started, &mut ttfb)
                                 .await
                                 .map(Fetched::Body)
                         }
@@ -2270,6 +2302,7 @@ mod tests {
             process_workers: 2,
             label: label.to_string(),
             stream: false,
+            body_limit: None,
         }
     }
 
@@ -2425,6 +2458,25 @@ mod tests {
         assert!(lines[0].starts_with("fetch-start label=test app=stub items=4 "));
         assert!(lines.last().unwrap().starts_with("fetch-end label=test app=stub items_ok=4 "));
         assert!(lines.last().unwrap().ends_with("result=ok"));
+    }
+
+    #[test]
+    fn a_body_past_the_items_limit_is_refused_while_it_is_read() {
+        let mut bodies = HashMap::new();
+        bodies.insert("/big".to_string(), vec![3u8; 50_000]);
+        bodies.insert("/ok".to_string(), vec![4u8; 900]);
+        let stub = start_stub(bodies, &[]);
+        let hosts = vec!["127.0.0.1".to_string()];
+        let sink = CollectSink { got: Mutex::new(HashMap::new()), retry_once_id: None, retried: AtomicUsize::new(0) };
+        let mut options = opts("test limit=stub");
+        options.body_limit = Some(|_| Some(1000));
+        let cancel = AtomicBool::new(false);
+        let ok = run_fetch(vec![item(1, &[format!("{}/ok", stub.base).as_str()], None)], &hosts, &options, &sink, &cancel, &|_: u64, _: u64| {}, &|_: &str| {});
+        assert!(ok.ok(), "{ok:?}");
+        let sink = CollectSink { got: Mutex::new(HashMap::new()), retry_once_id: None, retried: AtomicUsize::new(0) };
+        let big = run_fetch(vec![item(2, &[format!("{}/big", stub.base).as_str()], None)], &hosts, &options, &sink, &cancel, &|_: u64, _: u64| {}, &|_: &str| {});
+        assert!(!big.ok(), "{big:?}");
+        assert!(sink.got.lock().unwrap().is_empty());
     }
 
     #[test]

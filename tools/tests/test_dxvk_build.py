@@ -43,6 +43,8 @@ elif name == 'tar':
 elif name == 'sha256sum':
     for arg in args:
         print(hashlib.sha256(Path(arg).read_bytes()).hexdigest() + '  ' + arg)
+elif name == 'patch':
+    sys.stdin.read()
 elif name != 'python3':
     raise AssertionError(name)
 '''
@@ -57,19 +59,20 @@ class DxvkBuildTest(unittest.TestCase):
         executable = self.bin / 'fake-tool'
         executable.write_text('#!' + sys.executable + '\n' + FAKE_TOOL)
         executable.chmod(0o755)
-        for name in ('git', 'meson', 'tar', 'sha256sum', 'python3'):
+        for name in ('git', 'meson', 'tar', 'sha256sum', 'python3', 'patch'):
             (self.bin / name).symlink_to(executable)
         self.calls = self.base / 'calls'
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ['PATH'],
                         TOOL_CALLS=str(self.calls))
-        source_env = ROOT / 'tools/dxvk/source.env'
+        self.recipe = ROOT / 'tools/powervr/dxvk.env'
         self.env['TEST_REVISION'] = next(line.split('=', 1)[1].strip('"\'')
-                                         for line in source_env.read_text().splitlines()
+                                         for line in self.recipe.read_text().splitlines()
                                          if line.startswith('DXVK_REVISION='))
         self.output = self.base / 'component'
 
-    def build(self):
-        return subprocess.run(['bash', str(ROOT / 'tools/dxvk/build.sh'), str(self.output)],
+    def build(self, *recipe):
+        recipe = recipe or (str(self.recipe),)
+        return subprocess.run(['bash', str(ROOT / 'tools/dxvk/build.sh'), str(self.output), *recipe],
                               env=self.env, capture_output=True, text=True, timeout=10)
 
     def test_stale_dll_is_rejected_untouched_before_fetch(self):
@@ -115,6 +118,22 @@ class DxvkBuildTest(unittest.TestCase):
         after = {str(p.relative_to(self.output)): p.read_bytes()
                  for p in self.output.rglob('*') if p.is_file()}
         self.assertEqual(after, before)
+
+    def patches_applied(self):
+        return self.calls.read_text().splitlines().count('patch')
+
+    def test_powervr_recipe_applies_only_its_patches(self):
+        result = self.build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        listed = next(line for line in self.recipe.read_text().splitlines() if line.startswith('DXVK_PATCHES='))
+        self.assertEqual(self.patches_applied(), len(listed.split('=', 1)[1].strip('"').split()))
+
+    def test_without_a_recipe_the_whole_series_is_built_at_its_release(self):
+        self.env['TEST_REVISION'] = 'not-the-release'
+        result = subprocess.run(['bash', str(ROOT / 'tools/dxvk/build.sh'), str(self.output)],
+                                env=self.env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.patches_applied(), len(list((ROOT / 'tools/dxvk/patches').glob('*.patch'))))
 
 
 if __name__ == '__main__':

@@ -370,7 +370,7 @@ class HelperTest(unittest.TestCase):
         start = time.monotonic()
         with mock.patch.dict(LIVE["WebSocket"].__init__.__globals__,
                              {"connect": lambda *a: opened.append(real(*a)) or opened[-1]}):
-            with self.assertRaises(OSError):
+            with self.assertRaises(LIVE["Closed"]):
                 LIVE["WebSocket"](port, "/devtools/browser/x", time.monotonic() + 0.3)
         self.assertLess(time.monotonic() - start, 2)
         self.assertEqual(opened[0].fileno(), -1, "the connection is closed")
@@ -380,11 +380,10 @@ class HelperTest(unittest.TestCase):
         try:
             ws = LIVE["WebSocket"].__new__(LIVE["WebSocket"])
             ws.sock, ws.buffer = ours, b""
-            ws.deadline = time.monotonic() + 0.3
             chrome.sendall(bytes([0x81, 126, 0x01]))  # a text frame whose length never finishes
             start = time.monotonic()
-            with self.assertRaises(OSError):
-                ws.recv()
+            with self.assertRaises(LIVE["Closed"]):
+                ws.recv(time.monotonic() + 0.3)
             self.assertLess(time.monotonic() - start, 2)
         finally:
             ours.close()

@@ -235,7 +235,16 @@ object BwrapSpawner {
     ): List<Bind>? {
         env["VKBRIDGE_SOCKET"]?.let { sock -> if (File(sock).exists()) return bridgeGpu(rootfs, root, env, sock, glIcd) }
         val driver = runtimeLib(rootfs, "libvulkan_freedreno.so")
-        if (driver == null || !kgslAvailable) return null
+        if (driver == null || !kgslAvailable) {
+            if (!kgslAvailable
+                && !env.containsKey("VKBRIDGE_SOCKET")
+                && !env.containsKey("VK_ICD_FILENAMES") && !env.containsKey("VK_DRIVER_FILES")
+                && !env.containsKey("MESA_LOADER_DRIVER_OVERRIDE") && !env.containsKey("GALLIUM_DRIVER")
+                && !env.containsKey("LIBGL_ALWAYS_SOFTWARE")) {
+                env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+            }
+            return null
+        }
         if (env.containsKey("VK_ICD_FILENAMES") || env.containsKey("VK_DRIVER_FILES")) return null
         if (env["LIBGL_ALWAYS_SOFTWARE"] == "1" && env["GAMESCOPE_WAYLAND_DISPLAY"] == null) return null
         val binds = arrayListOf(Bind(driver.canonicalPath, "$GPU_DIR/libvulkan_freedreno.so"))
@@ -339,12 +348,12 @@ object BwrapSpawner {
     private const val PRELOAD_DIR = "/run/droiddeck-preload"
     private const val NET_LINK = "etc/droiddeck-net"
 
-    private const val ZYPAK_SHIM = "#!/bin/sh\nprogram=\$1\nshift\nexec \"\$program\" --no-sandbox \"\$@\"\n"
+    private const val ZYPAK_SHIM = "#!/bin/sh\nprogram=\$1\nshift\nif [ -n \"\${ELECTRON_RUN_AS_NODE:-}\" ]; then\n  exec \"\$program\" \"\$@\"\nfi\nexec \"\$program\" --no-sandbox \"\$@\"\n"
 
     private fun zypakShims(binds: List<Bind>, root: File, dir: File): List<Bind> {
         val wrappers = listOf("/app/bin/zypak-wrapper.sh", "/app/bin/zypak-wrapper").filter { guest ->
-            val host = File(hostPath(binds, root.path, guest))
-            host.isFile && !Files.isSymbolicLink(host.toPath())
+            val host = File(hostPath(binds, root.path, guest)).toPath()
+            Files.isRegularFile(host, java.nio.file.LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(host)
         }
         if (wrappers.isEmpty()) return emptyList()
         val shim = File(dir, "zypak-wrapper")
@@ -444,8 +453,7 @@ object BwrapSpawner {
         val program = host(plan.envTool).canonicalFile.takeIf { it.isFile } ?: return null
         if (!linkMounts(plan)) return null
         writeRunpathConf(plan, ::host)
-        val launch = listOf(loader.path, "--argv0", program.name, program.path, "-i") +
-            plan.env.map { (k, v) -> "$k=$v" } + plan.argv
+        val launch = envToolLaunch(loader, program, plan)
         val env = linkedMapOf(
             "DDNATV_ROOT" to sandbox,
             "DDNATV_EXEC" to NativeGuest.execLoader.orEmpty(),
@@ -458,6 +466,10 @@ object BwrapSpawner {
         ).filterValues { it.isNotEmpty() }
         return (NativeGuest.simulator(rootfs)?.let { it + launch } ?: (NativeGuest.execPrefix(loader.path) + launch)) to env
     }
+
+    internal fun envToolLaunch(loader: File, program: File, plan: Plan): List<String> =
+        listOf(loader.path, "--argv0", File(plan.envTool).name, program.path, "-i") +
+            plan.env.map { (k, v) -> "$k=$v" } + plan.argv
 
     private val runpathDirs = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
 

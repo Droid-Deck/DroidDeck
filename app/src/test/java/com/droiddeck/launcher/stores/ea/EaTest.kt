@@ -337,6 +337,14 @@ class EaTest {
         assertNotNull(EaApi.query("getPreloadedOwnedGames"))
     }
 
+    @Test fun ownedGamesIncludeEpicCopiesTheEaAppInstallsButNotSteamCopies() {
+        val variables = EaApi.ownedVariables("0")
+        val storefronts = variables.getJSONArray("storefronts").let { a -> (0 until a.length()).map { a.getString(it) } }
+        assertEquals(listOf("EA", "EPIC"), storefronts)
+        assertEquals("0", variables.getString("next"))
+        assertEquals("PC", variables.getJSONArray("platforms").getString(0))
+    }
+
     @Test fun launcherReadsTheSessionFileOnce() {
         val text = StoreLaunch.launcherText(StoreGameSidecar(Store.EA, "Origin.OFR.1", "Game", exe = "bin/Game.exe", args = listOf("-dx12")))
         assertTrue(text.contains("for /f \"usebackq tokens=1,* delims==\" %%a in (\"%~dp0.droiddeck-ea-env\") do set \"%%a=%%b\""))
@@ -703,5 +711,19 @@ class EaTest {
         assertEquals(listOf("SaveGame00.sav"), plan.conflicts)
         assertEquals(listOf("Missing.sav"), plan.transfer)
         assertEquals(listOf("Same.sav"), plan.same)
+    }
+
+    @Test fun theSnapshotIdMatchesWhatTheEaAppLogs() {
+        // States and ids from EA Desktop's own log (STAR WARS Jedi: Survivor, five saves each).
+        fun b64(hex: String) = android.util.Base64.encodeToString(ByteArray(16) { i -> hex.substring(i * 2, i * 2 + 2).toInt(16).toByte() }, android.util.Base64.NO_WRAP)
+        val pushed = listOf("96c03db8a8608b7d165c4e9a57a2a30d", "f145601ad6e7f99b05188f65fcf5e93a", "0e676fef132e9ed10e6c637c5d3a53c0",
+            "b35eb7916bb1107995caf3b93ebacae2", "e8ee7201ee7f5de7191dbc113debac93").map(::b64)
+        assertEquals("QSW6XasW/2QWqwAjX/6+/w==", EaCloud.snapshot(pushed))
+        val earlier = listOf("f145601ad6e7f99b05188f65fcf5e93a", "63695b5f516928ae473546fa4408c8c9", "b35eb7916bb1107995caf3b93ebacae2",
+            "e8ee7201ee7f5de7191dbc113debac93", "f154637fc702b10165e84648935aa71c").map(::b64)
+        assertEquals("+53QxmciNDMvaet5ZZYvjg==", EaCloud.snapshot(earlier))
+        assertEquals("+53QxmciNDMvaet5ZZYvjg==", EaCloud.snapshot(earlier.reversed()))
+        assertEquals("1B2M2Y8AsgTpgAmY7PhCfg==", EaCloud.snapshot(emptyList()))
+        assertNull(EaCloud.snapshot(listOf("not-a-checksum")))
     }
 }
