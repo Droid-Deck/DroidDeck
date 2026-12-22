@@ -65,7 +65,8 @@ class SystemKeyCaptureHeldKeysTest {
             assertTrue(SystemKeyCapture.onKeyEvent(key(KeyEvent.ACTION_UP)))
             assertEquals(listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP), sent)
             assertTrue(SystemKeyCapture.onKeyEvent(key(KeyEvent.ACTION_DOWN)))
-            assertEquals(3, sent.size)
+            assertTrue(SystemKeyCapture.onKeyEvent(key(KeyEvent.ACTION_UP)))
+            assertEquals(listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP, KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP), sent)
         } finally {
             SystemKeyCapture.detach(owner)
         }
