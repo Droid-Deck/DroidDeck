@@ -59,6 +59,10 @@ The spawner also adds what the rootfs gives its own programs:
   Chromium and Electron apps use zypak's mimic strategy (`ZYPAK_ZYGOTE_STRATEGY_SPAWN=0`). The
   Flatpak portal's Spawn refuses a caller whose `/proc/<pid>/root` holds no `.flatpak-info`,
   and a proot sandbox's root is the host's.
+- **Audio.** The session's sound server is PulseAudio, and Flatpak binds its socket in for apps that ask
+  for it. An app that pins SDL to PipeWire (`SDL_AUDIODRIVER=pipewire`, as Chiaki-ng's does) gets
+  `pulseaudio` in its place when that socket is there. Otherwise SDL finds no PipeWire server and the
+  app quits at start.
 - **CPU.** `/proc/cpuinfo` without the cores' part numbers. Snapdragon's ARMv9 cores imply SVE2
   to LLVM, Qualcomm leaves SVE off, and llvmpipe's first shader died with SIGILL.
 
@@ -68,7 +72,12 @@ The front end starts an app as a run-mode session of `droiddeck-flatpak-run <app
 screen under gamescope. Under gamescope it passes `--nosocket=wayland --socket=x11` and sets
 `XDG_SESSION_TYPE=x11`. Otherwise Flatpak finds the app compositor's `wayland-0` and the window
 opens behind gamescope. gamescope's own Wayland socket is no alternative: Chromium on Wayland
-asks the render node it names for a DRM version, which KGSL cannot give, and aborts. The
+asks the render node it names for a DRM version, which KGSL cannot give, and aborts. Apps that
+ship gamescope's WSI layer (Moonlight lists the host's in its manifest) run it with
+`DISABLE_GAMESCOPE_WSI=1`: the layer moves X11 swapchains onto that Wayland socket, and inside
+the sandbox it stopped Moonlight at its first swapchain with "Creating swapchain for
+non-Gamescope swapchain". Without the layer Mesa waits for Xwayland before presenting again
+(`vk_xwayland_wait_ready=true`), as gamescope turns that wait off for its children. The
 launcher also starts a session bus when there is none. On the Linux desktop, the apps' exported
 menu entries appear in Plasma's launcher. Games are wrapped through `droiddeck-gpu` like the
 rootfs's own, since the desktop composites in software.

@@ -140,12 +140,12 @@ object ComponentUpdates {
 
     data class Verdict(val booted: Map<String, String>, val failed: Map<String, Int>, val rollBack: Boolean)
 
-    fun judge(trial: Trial, runs: List<Launch>): Verdict {
+    fun judge(trial: Trial, runs: List<Launch>, buildOf: ((Launch) -> String)? = null): Verdict {
         val booted = trial.booted.toMutableMap()
         val failed = trial.failed.toMutableMap()
         var rollBack = false
         for (run in runs) {
-            val build = if (trial.since.isNotEmpty() && run.start > trial.since) trial.current else trial.previous
+            val build = buildOf?.invoke(run) ?: if (trial.since.isNotEmpty() && run.start > trial.since) trial.current else trial.previous
             if (run.seconds >= BOOTED_SECONDS) {
                 booted[run.app] = build
                 if (build == trial.current) failed.remove(run.app)

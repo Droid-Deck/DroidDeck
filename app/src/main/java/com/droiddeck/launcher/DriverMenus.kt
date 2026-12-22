@@ -12,7 +12,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
 import com.droiddeck.launcher.gpu.AutoDriverTrial
-import com.droiddeck.launcher.gpu.AutoPicks
 import com.droiddeck.launcher.gpu.DriverBundle
 import com.droiddeck.launcher.core.DeviceSupport
 import com.droiddeck.launcher.gpu.DriverPairs
@@ -88,6 +87,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
     fun chooseTpUbwcMode(mode: String) {
         if (gpu.model != 740) return
         SessionPrefs.setTpUbwcMode(activity, mode)
+        com.droiddeck.launcher.gpu.TpUbwcHint.prefetch(activity)
         tpUbwcMode = mode
     }
 
@@ -130,6 +130,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
     }
 
     var restartBlocked: () -> Boolean = { SessionState.running }
+    var onRouteChanged: () -> Unit = {}
 
     fun loadTpUbwcMode() {
         tpUbwcMode = SessionPrefs.tpUbwcMode(activity)
@@ -185,6 +186,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         runtimePending = sessionRunning && SessionState.runtimeDriver.let { it != null && it != linuxSelected }
         refreshReleaseRows()
         refreshPairs()
+        onRouteChanged()
     }
 
     fun summary(): String {
@@ -229,18 +231,9 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                         (gpu.family.mali && DriverPairs.isNonAdreno(p.key) && SessionPrefs.androidDriver(activity) == TurnipDriver.AUTO)),
             )
         }
-        val recommended = if (QuestExperimental.isSupported()) null else recommendedKey(pairs, rows.firstOrNull { it.active }?.key)
+        val recommended = if (QuestExperimental.isSupported()) null else DriverPairs.recommendedKey(gpu, pairs)
         pairRows = rows.map { if (it.key == recommended) it.copy(recommended = true) else it }.sortedByDescending { it.recommended }
     }
-
-    private fun recommendedKey(
-        pairs: List<DriverPairs.DriverPair>,
-        active: String? = pairRows.firstOrNull { it.active }?.key,
-    ) = DriverPairs.recommendedKey(
-        gpu, pairs, TurnipReleases.autoPicks(activity), AutoDriverTrial.bad(activity),
-        blob = AutoPicks.blobVersion(com.droiddeck.launcher.gpu.VulkanInfo.cachedOrNull()?.get("driver_version")),
-        active = active,
-    )
 
     fun chooseMode(next: String) {
         pairModeOpen = next == GPU_MODE_PAIR
@@ -248,6 +241,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
     }
 
     fun setMode(auto: Boolean, mix: Boolean = false) {
+        val returningToAuto = auto && SessionPrefs.gpuDriverMode(activity) != SessionPrefs.GPU_DRIVERS_AUTO
         mode = when {
             auto -> SessionPrefs.GPU_DRIVERS_AUTO
             mix -> SessionPrefs.GPU_DRIVERS_MIX
@@ -255,6 +249,10 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         }
         SessionPrefs.setGpuDriverMode(activity, mode)
         autoStatus = ""
+        if (returningToAuto) {
+            AutoDriverTrial.reset(activity)
+            lastAutoCheck = 0L
+        }
         if (auto) ensureAuto(force = false)
     }
 
@@ -357,7 +355,14 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         releaseChecking = true
         autoStatus = activity.getString(R.string.drivers_checking_latest)
         Thread({
-            val problem = if (force || releasesStale()) runCatching { TurnipReleases.refresh(activity) }.exceptionOrNull()?.message else null
+            val failure = if (force || releasesStale()) runCatching { TurnipReleases.refresh(activity) }.exceptionOrNull() else null
+            val problem = failure?.message
+            val checkFailed = failure != null
+            fun failureReason(message: String?, pair: DriverPairs.DriverPair?) = message
+                ?: TurnipReleases.NON_ADRENO_LABEL.takeIf {
+                    pair?.key?.let { key -> DriverPairs.isNonAdreno(key) } == true || TurnipReleases.cached(activity)?.failed?.contains(it) == true
+                }
+                ?: activity.getString(R.string.setup_offline)
             val holdBack = !force && com.droiddeck.launcher.frontend.AutoComponents.constrained(activity)
             runCatching { com.droiddeck.launcher.gpu.VulkanInfo.query() }
             ui.post {
@@ -365,8 +370,9 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                 if (gpu.family == GpuInfo.Family.POWERVR) gpu = GpuInfo.detect()
                 refreshReleaseRows()
                 refreshPairs()
+                if (SessionPrefs.gpuDriverMode(activity) != SessionPrefs.GPU_DRIVERS_AUTO) return@post
                 val pairs = DriverPairs.from(TurnipReleases.cached(activity))
-                val key = recommendedKey(pairs)
+                val key = DriverPairs.recommendedKey(gpu, pairs)
                 val pair = pairs.firstOrNull { it.key == key }
                 val row = pairRows.firstOrNull { it.key == key }
                 when {
@@ -375,8 +381,19 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                                 SessionPrefs.maliFallbackByAuto(activity), gpu.family.mali,
                                 pair?.key?.let { DriverPairs.isNonAdreno(it) } == true,
                             )) endMaliFallback()
-                        autoStatus = problem?.let { activity.getString(R.string.drivers_up_to_date_check_failed, it) }
-                            ?: activity.getString(R.string.upd_current_status)
+                        autoStatus = if (checkFailed || TurnipReleases.cached(activity)?.failed?.contains(TurnipReleases.NON_ADRENO_LABEL) == true)
+                            activity.getString(R.string.drivers_up_to_date_check_failed, failureReason(problem, pair))
+                        else activity.getString(R.string.upd_current_status)
+                    }
+                    gpu.family == GpuInfo.Family.POWERVR && (pair == null || !pair.complete) &&
+                        (checkFailed || TurnipReleases.cached(activity)?.failed?.contains(TurnipReleases.NON_ADRENO_LABEL) == true) -> {
+                        if (gpu.name.contains("Xclipse", ignoreCase = true) && DriverPairs.xclipseNeedsUpstream(gpu.name)) {
+                            if (!SessionState.running) SessionPrefs.ensurePowerVrAutoDrivers(activity, powerVr = true, autoOwnedOnly = true)
+                        } else {
+                            SessionPrefs.ensurePowerVrAutoDrivers(activity)
+                        }
+                        autoStatus = activity.getString(R.string.upd_couldnt_check, failureReason(problem, pair))
+                        refreshDrivers()
                     }
                     gpu.family == GpuInfo.Family.POWERVR && (pair == null || !pair.complete) -> {
                         // RADV is not published right now: the Xclipse falls back to the system route.
@@ -389,11 +406,11 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                         refreshDrivers()
                     }
                     gpu.family.mali && (pair == null || !pair.complete) &&
-                        (problem != null || TurnipReleases.cached(activity)?.failed?.contains(TurnipReleases.NON_ADRENO_LABEL) == true) -> {
+                        (checkFailed || TurnipReleases.cached(activity)?.failed?.contains(TurnipReleases.NON_ADRENO_LABEL) == true) -> {
                         // The list could not be read: nothing is known to be missing, so a working route stays.
                         // With no open driver, Venus or bridge the session would run the runtime's Turnip,
                         // which finds no GPU on a Mali, so the stand-in goes on anyway.
-                        autoStatus = activity.getString(R.string.upd_couldnt_check, problem ?: TurnipReleases.NON_ADRENO_LABEL)
+                        autoStatus = activity.getString(R.string.upd_couldnt_check, failureReason(problem, pair))
                         if (maliHasNoRoute()) {
                             useMaliFallback(null)
                             refreshDrivers()
@@ -531,6 +548,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                         android.widget.Toast.makeText(activity, activity.getString(R.string.drivers_pair_updated, pair.name), android.widget.Toast.LENGTH_LONG).show()
                         return@onSuccess
                     }
+                    if (auto && SessionPrefs.gpuDriverMode(activity) != SessionPrefs.GPU_DRIVERS_AUTO) return@onSuccess
                     if (auto && held()) {
                         lastAutoCheck = 0L
                         autoStatus = activity.getString(R.string.drivers_auto_waits_for_session)
@@ -565,7 +583,8 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                             activity, AutoDriverTrial.release(pair), "${pair.name} ${pair.version}", displayId, linuxId,
                             trial?.previousDisplay ?: previousDisplay, trial?.previousLinux ?: previousLinux,
                         )
-                        if (!held()) AutoDriverTrial.prune(activity, lastGood + setOf(displayId, linuxId))
+                        val live = setOfNotNull(CompositorHost.displayChoice.takeIf { CompositorHost.isStarted })
+                        if (!held()) AutoDriverTrial.prune(activity, lastGood + live + setOf(displayId, linuxId))
                         autoStatus = activity.getString(
                             if (downloaded) { if (restart) R.string.drivers_updated_to_restart else R.string.drivers_updated_to }
                             else { if (restart) R.string.drivers_switched_to_restart else R.string.drivers_switched_to },

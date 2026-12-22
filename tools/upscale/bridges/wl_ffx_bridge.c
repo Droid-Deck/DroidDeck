@@ -279,6 +279,8 @@ static uint32_t ffx_state_to_vk_layout(uint32_t st, int is_depth) {
 }
 
 static float quality_ratio(uint32_t mode) {
+    float forced = dd_render_scale(); /* DroidDeck Render size */
+    if (forced > 0.0f) return forced;
     switch (mode) {
         case FFX_UPSCALE_QUALITY_MODE_NATIVEAA:          return 1.0f;
         case FFX_UPSCALE_QUALITY_MODE_QUALITY:           return 1.5f;

@@ -6,9 +6,11 @@ import android.hardware.display.DisplayManager
 import android.view.Display
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import com.droiddeck.launcher.input.*
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.session.SessionService
 import org.junit.Assert.*
@@ -35,6 +37,63 @@ class InputSettingsTest {
         context.getSharedPreferences("input-profiles", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences("input-surfaces", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences("controller", Context.MODE_PRIVATE).edit().clear().commit()
+    }
+
+    @Test fun cornerTapSharesTheInGamePreferenceWhileSettingsAreOpen() {
+        SessionPrefs.setDrawerCornerTap(context, false)
+        var changes = 0
+        compose.setContent { DroidDeckTheme {
+            InputSettingsPage(onBack = {}, onChanged = { changes++ }, embedded = true)
+        } }
+        val toggle = compose.onNodeWithTag("setting-corner-tap")
+        val off = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, context.getString(R.string.widgets_off))
+        val on = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, context.getString(R.string.widgets_on))
+        toggle.performScrollTo().assert(off).performClick()
+        compose.runOnIdle {
+            assertTrue(SessionPrefs.drawerCornerTap(context))
+            assertEquals(1, changes)
+        }
+        toggle.assert(on)
+        compose.runOnIdle { SessionPrefs.setDrawerCornerTap(context, false) }
+        toggle.assert(off)
+        compose.runOnIdle { assertEquals(1, changes) }
+    }
+
+    @Test fun cornerTapSearchOpensTheControllerRow() {
+        val result = SettingsIndex.search(context, "corner tap").single { it.title == R.string.input_corner_tap }
+        assertEquals(SettingsSection.CONTROLLER, result.section)
+        val label = context.getString(result.title)
+        SettingsJump.to(label)
+        compose.setContent { DroidDeckTheme { InputSettingsPage(onBack = {}, embedded = true) } }
+        compose.onNodeWithText(label).assertIsDisplayed()
+        compose.runOnIdle { assertNull(SettingsJump.target) }
+    }
+
+    @Test fun controllerSearchResultsOpenTheirRows() {
+        val queries = mapOf(
+            "rumble" to R.string.ctrl_rumble,
+            "dead zone" to R.string.ctrl_dead_zone,
+            "joycon" to R.string.ctrl_joycon_vr,
+            "guide button" to R.string.drawer_steam_menu,
+            "qam" to R.string.drawer_open_qam,
+            "droiddeck menu" to R.string.shortcuts_dd_menu,
+            "input lag" to R.string.input_measure,
+        )
+        compose.setContent { DroidDeckTheme { InputSettingsPage(onBack = {}, embedded = true) } }
+        for ((query, title) in queries) {
+            val result = SettingsIndex.search(context, query).single { it.title == title }
+            assertEquals(SettingsSection.CONTROLLER, result.section)
+            val label = context.getString(result.title)
+            compose.runOnIdle { SettingsJump.to(label) }
+            compose.onNodeWithText(label).assertIsDisplayed()
+            compose.runOnIdle { assertNull(SettingsJump.target) }
+        }
+    }
+
+    @Test @Config(qualifiers = "nb-rNO-w1000dp-h900dp")
+    fun cornerTapIsSearchableByNorwegianCorner() {
+        val result = SettingsIndex.search(context, "hjørne").single { it.title == R.string.input_corner_tap }
+        assertEquals(SettingsSection.CONTROLLER, result.section)
     }
 
     @Test fun commandSymbolsAreSelectableForAnyCustomButton() {
@@ -557,6 +616,22 @@ class InputSettingsTest {
         compose.onAllNodesWithText(InputControl.RIGHT_CLICK.label, substring = false).assertCountEquals(2)
     }
 
+    @Test fun theGameBinderGoesBackToTheSharedActionByDroppingTheOverride() {
+        val library = InputLibraries.update(context) { it.withGameControl(false, "620", "Portal 2", InputControl.A, InputAction.Disabled) }
+        val target = InputEditorTarget(InputRole.PHYSICAL, InputProfile.GAME, library.activePart(false, InputRole.PHYSICAL, "620").bindings, null,
+            scope = "Portal 2", gameEdit = GameInputEdit(false, "620", "Portal 2", InputRole.PHYSICAL))
+        compose.setContent { DroidDeckTheme { InputEditorWindow(target, {}, {}) } }
+        compose.onNodeWithText(context.getString(R.string.flow_editing, "Portal 2")).assertExists()
+        compose.onNodeWithTag("input-buttons-changed").assertExists()
+        compose.onNodeWithTag("input-buttons-reset").performScrollTo().performClick()
+        compose.runOnIdle {
+            val updated = InputLibraries.read(context)
+            assertTrue(updated.games.isEmpty())
+            assertEquals(library.bindings, updated.bindings)
+        }
+        compose.onNodeWithTag("input-buttons-changed").assertDoesNotExist()
+    }
+
     @Test fun theProfilePageSetsWhatItIsTheDefaultFor() {
         InputLibraries.update(context) { it.duplicateProfile(InputProfile.GAME, "Racing", "racing") }
         compose.setContent { DroidDeckTheme { InputSettingsPage({}) } }
@@ -576,10 +651,7 @@ class InputSettingsTest {
     }
 
     @Test fun gamesWithTheirOwnControlsAreListedAndCanBeReset() {
-        InputLibraries.update(context) { l -> l.withGamePart(false, "620", "Portal 2", InputRole.PHYSICAL).let { forked ->
-            val id = forked.activePart(false, InputRole.PHYSICAL, "620").bindings
-            forked.withPreset(forked.preset(id).let { it.copy(controls = it.controls + (InputControl.A to InputAction.Disabled)) })
-        } }
+        InputLibraries.update(context) { it.withGameControl(false, "620", "Portal 2", InputControl.A, InputAction.Disabled) }
         compose.setContent { DroidDeckTheme { InputSettingsPage({}) } }
         compose.onNodeWithTag("input-game-620").performScrollTo().assertExists()
         compose.onAllNodesWithText("Portal 2", substring = true).onFirst().assertExists()

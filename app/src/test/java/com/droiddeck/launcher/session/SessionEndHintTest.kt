@@ -6,6 +6,7 @@ import com.droiddeck.launcher.SessionActivity
 import com.droiddeck.launcher.gpu.GpuInfo
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -137,6 +138,29 @@ class SessionEndHintTest {
         val hint = exitHint(-1)
         assertNotNull(hint)
         assertEquals("x", ReflectionHelpers.getField<String>(hint, "text"))
+        assertFalse(ReflectionHelpers.getField(hint, "appInfo"))
+    }
+
+    @Test
+    fun inetBlockedStartFailureOffersAppInfo() {
+        SessionState.failureCode = InetSocketProbe.FAILURE_CODE
+        SessionState.failureMessage = activity.getString(R.string.session_end_inet_blocked)
+        val hint = exitHint(-1)
+        assertNotNull(hint)
+        assertEquals(activity.getString(R.string.session_end_inet_blocked), ReflectionHelpers.getField<String>(hint, "text"))
+        assertTrue(ReflectionHelpers.getField(hint, "appInfo"))
+    }
+
+    @Test
+    fun steamSocketEpermLogShowsNetworkBlockedHintAndOffersAppInfo() {
+        val result = hint(log(
+            "== STEP 12:00:00 starting the Steam client\n" +
+                "src/common/processpipe_posix.cpp (307) : Assertion Failed: socket creation failed: Operation not permitted\n" +
+                "== steam exited rc=139\n",
+        ))
+        assertNotNull(result)
+        assertEquals(activity.getString(R.string.session_end_inet_blocked), ReflectionHelpers.getField<String>(result, "text"))
+        assertTrue(ReflectionHelpers.getField(result, "appInfo"))
     }
 
     @Test

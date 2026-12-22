@@ -23,7 +23,8 @@ import zlib
 from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from adb_device import DeviceResolutionError, devices as adb_devices, resolve_serial
+from adb_device import DeviceResolutionError, resolve_serial
+import device_reservation as leases
 from proot_profile import report as proot_profile_report
 
 
@@ -1482,14 +1483,104 @@ def steam_summary(response: dict) -> dict:
     }
 
 
-def steam(adb: str, serial: str, op: str) -> dict:
+def steam_call(adb: str, serial: str, op: str) -> dict:
     request = {"op": "status"} if op == "status" else {"op": "set", "mode": {"online": "off", "offline": "on", "auto": "auto"}[op]}
     response = checked(provider_call(adb, serial, "steam", request=request), "STEAM_FAILED")
     return {**response, **steam_summary(response)}
 
 
+def online_record(adb: str, serial: str) -> dict:
+    """This device's online claim, also one left by the previous owner of an adopted session."""
+    return leases.snapshot(adb, serial)[1].get("online") or {}
+
+
+def steam_alive(adb: str, serial: str) -> bool:
+    """Whether a Steam client process exists, whatever the app's session is doing."""
+    return leases.shell(adb, serial, """all=$(ps -A -o ARGS) && [ -n "$all" ] || exit 1
+if echo "$all" | grep -qE '(^|/)steam( |$)'; then echo yes; else echo no; fi""") != "no"
+
+
+def steam_offline(adb: str, serial: str, timeout: float = 30) -> dict:
+    """Set offline mode. The online device also waits for Steam's log to say it signed out, then gives the claim up."""
+    claim = online_record(adb, serial)
+    if claim.get("package", PACKAGE) != PACKAGE:
+        raise ControlError(f"Steam went online in {claim['package']}. Set DROIDDECK_PACKAGE to it for this command.",
+                           "INVALID_REQUEST")
+    if claim:
+        # The log keeps lines from earlier runs. A retry finds offline mode already on and compares with the entry
+        # from before the first attempt.
+        status = steam_call(adb, serial, "status")
+        if not status.get("offlineNow") or "before" not in claim:
+            claim["before"] = None if status.get("offlineNow") else status["signIn"] or {}
+            leases.guard(adb, serial, PACKAGE, "signing-out", baseline=claim["before"])
+    response = steam_call(adb, serial, "offline")
+    deadline = time.monotonic() + timeout
+
+    def signed_out() -> bool:
+        entry = response["signIn"] or {}
+        if entry.get("state") == "Logged Off" and entry != claim["before"]:
+            return True
+        # The app reports Steam as not running before it has exited, and while a desktop session runs it.
+        return not response.get("steamRunning") and not steam_alive(adb, serial)
+
+    while claim and not signed_out():
+        if time.monotonic() >= deadline:
+            raise ControlError("Steam has not confirmed signing out after switching to offline mode, so this device "
+                               "keeps its reservation and online claim. Retry `steam offline`, or `stop` the session "
+                               "first.", "TIMEOUT")
+        time.sleep(2)
+        response = steam_call(adb, serial, "status")
+    leases.guard(adb, serial, PACKAGE, "offline")
+    return response
+
+
+def steam(adb: str, serial: str, op: str, wait: int = 0, ignore_unreachable: bool = False) -> dict:
+    if op == "status":
+        return steam_call(adb, serial, op)
+    if op == "offline":
+        return steam_offline(adb, serial)
+    # An app that refuses Steam commands fails here, before anything is claimed.
+    if not steam_call(adb, serial, "status").get("steamRunning") and op == "auto":
+        return steam_call(adb, serial, op)
+    unchecked = leases.claim_online(adb, serial, PACKAGE, wait, ignore_unreachable)
+    # A failed reply does not prove Steam stayed offline, so the claim stays until `steam offline`.
+    response = steam_call(adb, serial, op)
+    if unchecked:
+        response["warnings"].append("Could not ask these devices whether they are online: " + ", ".join(map(str, unchecked)))
+    return {**response, "onlineClaim": True}
+
+
+def defer_to_online(adb: str, serial: str) -> None:
+    """Refuse to bring Steam online here while another device holds the online claim."""
+    try:
+        if steam_call(adb, serial, "status").get("offlineNow"):
+            return
+    except ControlError:
+        pass
+    held, _ = leases.online_elsewhere(adb, serial)
+    if held:
+        raise leases.online_refusal(held)
+
+
+def release(adb: str, serial: str) -> dict:
+    result = {"ok": True}
+    if online_record(adb, serial):
+        with leases.working(adb, serial, PACKAGE):
+            steam_offline(adb, serial)
+        result["steamOffline"] = True
+    result["reservation"] = leases.guard(adb, serial, PACKAGE, "release")
+    return result
+
+
 def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
     command = args.command
+    if command == "reservation":
+        return {"ok": True, "reservation": leases.public(*leases.snapshot(adb, serial)[1:])}
+    if command == "release":
+        return release(adb, serial)
+    if command in ("hold", "hide"):
+        status = leases.guard(adb, serial, PACKAGE, command, getattr(args, "minutes", 0) * 60)
+        return {"ok": True, "reservation": status}
     if command == 'xr-frame':
         return xr_capture(adb, serial, Path(args.path), args.timeout)
 
@@ -1517,6 +1608,8 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
             if current.get("running") and current.get("mode") == wanted and current.get("phase") not in {"STOPPING", "FAILED"}:
                 state = wait_for_phase(adb, serial, "READY", args.timeout) if args.wait else get_state(adb, serial)
                 return add_serial(dict(state, reused=True), serial)
+        if args.mode == "steam":
+            defer_to_online(adb, serial)
         started = start_session(adb, serial, request)
         if args.wait:
             return add_serial(wait_for_phase(adb, serial, "READY", args.timeout), serial)
@@ -1575,6 +1668,9 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
         return add_serial(wait_for_artifacts(adb, serial, state, args.artifact_timeout), serial)
 
     if command == "resume":
+        session = get_state(adb, serial).get("session") or {}
+        if session.get("suspended") and session.get("mode") == "steam":
+            defer_to_online(adb, serial)
         return add_serial(checked(provider_call(adb, serial, "resume"), "RESUME_FAILED"), serial)
 
     if command == "launch":
@@ -1582,6 +1678,8 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
             raise ControlError("launch takes a Steam app id or --game, not both", "INVALID_ARGUMENTS")
         if args.game is not None:
             game = find_game(adb, serial, args.game)
+            if not game.get("withoutSteam"):
+                defer_to_online(adb, serial)
             open_game_link(adb, serial, game["id"])
             response = {"ok": True, "command": "launch", "game": game}
             if args.wait:
@@ -1589,6 +1687,7 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
                                    lambda s: focused(s, None), args.timeout, 0.5)
                 response["focus"] = state["session"].get("focus")
             return add_serial(response, serial)
+        defer_to_online(adb, serial)
         response = checked(provider_call(adb, serial, "launch", request={"appId": str(args.app_id)}), "LAUNCH_FAILED")
         if args.wait:
             state = wait_until(adb, serial, f"app {args.app_id} to have focus",
@@ -1730,7 +1829,7 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
         return add_serial(setting_control(adb, serial, args.label, args.tag, value, not args.here), serial)
 
     if command == "steam":
-        return add_serial(steam(adb, serial, args.steam_op or "status"), serial)
+        return add_serial(steam(adb, serial, args.steam_op or "status", args.wait, args.ignore_unreachable), serial)
 
     if command == "ui":
         if args.ui_op != "dump" and not args.tag and not args.match:
@@ -1779,6 +1878,43 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
             raise ControlError(pushed.stderr.decode(errors="replace").strip() or "adb push failed", "PUSH_FAILED")
         return add_serial(checked(provider_call(adb, serial, "override", request={"name": args.name}),
                                   "OVERRIDE_FAILED"), serial)
+
+    if command == "companion":
+        op = args.companion_op or "list"
+        if op == "push":
+            access = require_commands(adb, serial)
+            source = Path(args.path).expanduser()
+            with tempfile.TemporaryDirectory() as tmp:
+                if source.is_dir():
+                    if not (source / "companion.json").is_file():
+                        raise ControlError(f"{source} has no companion.json", "FILE_IO")
+                    archive = Path(tmp) / "package.ddcompanion"
+                    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as out:
+                        for file in sorted(source.rglob("*")):
+                            if file.is_file() and not any(part.startswith(".") for part in file.relative_to(source).parts):
+                                out.write(file, file.relative_to(source).as_posix())
+                elif source.is_file():
+                    archive = source
+                else:
+                    raise ControlError(f"No such file or folder: {source}", "FILE_IO")
+                name = "companion-push.ddcompanion"
+                inbox = access["inbox"]
+                run_adb(adb, serial, "shell", "mkdir", "-p", inbox)
+                pushed = run_adb(adb, serial, "push", str(archive), f"{inbox}/{name}", timeout=300)
+                if pushed.returncode != 0:
+                    raise ControlError(pushed.stderr.decode(errors="replace").strip() or "adb push failed", "PUSH_FAILED")
+            request = {"op": "import", "name": name}
+            if args.app:
+                request["appId"] = args.app
+        elif op == "enable":
+            request = {"op": "enable", "id": args.id, "appId": args.app}
+        elif op == "disable":
+            request = {"op": "disable", "appId": args.app}
+        elif op == "remove":
+            request = {"op": "remove", "id": args.id}
+        else:
+            request = {"op": "list"}
+        return add_serial(checked(provider_call(adb, serial, "companion", request=request, timeout=300), "COMPANION_FAILED"), serial)
 
     if command == "prefs":
         if args.prefs_op == "set":
@@ -1945,12 +2081,15 @@ def add_change_arguments(op: argparse.ArgumentParser) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, epilog=EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--new-work-seconds", type=int, metavar="N",
+                        help="require time for a bounded state or adb shell command and decline handoffs")
     parser.add_argument("--adb", help="adb executable (defaults to ADB, PATH, or the Android SDK)")
     parser.add_argument("--serial", help="ADB serial, or part of a model name such as Retroid; defaults to ADB_SERIAL "
                                          "or ANDROID_SERIAL, else the only connected device (see devices)")
     commands = parser.add_subparsers(dest="command", required=True)
 
     commands.add_parser("devices", help="connected devices, each once with every ADB transport that reaches it")
+    leases.add_commands(commands)
 
     state = commands.add_parser("state", help="print machine-readable session state")
     state.add_argument("--json", action="store_true", help="accepted for explicit machine-readable usage")
@@ -2190,6 +2329,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     steam_cmd = commands.add_parser("steam", help="Steam offline mode, sign-in and cloud sync from Steam's logs (debugging tools)")
     steam_cmd.add_argument("steam_op", nargs="?", choices=["status", "online", "offline", "auto"], default="status")
+    steam_cmd.add_argument("--wait", type=int, default=0,
+                           help="with online: seconds to wait for another device to give up the online claim")
+    steam_cmd.add_argument("--ignore-unreachable", action="store_true",
+                           help="with online: go ahead although a connected device did not answer")
 
     profile = commands.add_parser("proot-profile", help="profile PRoot syscall handlers in the next session, or rank a saved log")
     profile_ops = profile.add_subparsers(dest="profile_op", required=True)
@@ -2213,6 +2356,20 @@ def build_parser() -> argparse.ArgumentParser:
     override = commands.add_parser("override", help="override a program or libddfastpath.so for the next session (debugging tools)")
     override.add_argument("name", help="the program name, e.g. gamescope")
     override.add_argument("path", help="the local file to push")
+
+    companion = commands.add_parser("companion", help="bottom-screen companion packages (debugging tools)")
+    companion_ops = companion.add_subparsers(dest="companion_op")
+    companion_ops.add_parser("list")
+    companion_push = companion_ops.add_parser("push", help="install a package folder or .ddcompanion zip, replacing the same id")
+    companion_push.add_argument("path")
+    companion_push.add_argument("--app", type=int, help="also turn it on for this Steam app id")
+    companion_enable = companion_ops.add_parser("enable")
+    companion_enable.add_argument("id")
+    companion_enable.add_argument("app", type=int)
+    companion_disable = companion_ops.add_parser("disable")
+    companion_disable.add_argument("app", type=int)
+    companion_remove = companion_ops.add_parser("remove")
+    companion_remove.add_argument("id")
 
     prefs = commands.add_parser("prefs", help="the app's preferences (debugging tools)")
     prefs_ops = prefs.add_subparsers(dest="prefs_op", required=True)
@@ -2321,6 +2478,13 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     serial = None
     try:
+        budget = args.new_work_seconds
+        if budget is not None:
+            if budget < 1 or (args.command == "state" and budget < 60):
+                raise ControlError("Expected a positive time budget (at least 60 s for state)", "INVALID_ARGUMENTS")
+            if args.command != "state" and not (args.command == "adb" and args.arguments[:1] == ["shell"]
+                                                and len(args.arguments) > 1):
+                raise ControlError("Time budgets support state and noninteractive adb shell", "INVALID_ARGUMENTS")
         if not PACKAGE_NAME.fullmatch(PACKAGE):
             raise ControlError(f"DROIDDECK_PACKAGE is not an Android package name: {PACKAGE!r}", "INVALID_REQUEST")
         if args.command == "proot-profile" and args.profile_op == "report":
@@ -2334,12 +2498,35 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         adb = adb_path(args.adb)
         if args.command == "devices":
-            print(json.dumps({"ok": True, "command": "devices", "devices": adb_devices(adb)}, indent=2, sort_keys=True))
-            return 0
-        serial = resolve_serial(adb, args.serial, log=True)
-        result = execute(args, adb, serial)
+            result = {"ok": True, "command": "devices", "devices": leases.fleet(adb)}
+        elif args.command == "reserve":
+            result = {"ok": True, **leases.reserve(adb, args, PACKAGE)}
+        else:
+            serial = resolve_serial(adb, args.serial, log=True)
+            if budget is not None:
+                if args.command == "adb":
+                    return leases.bounded_shell(adb, serial, " ".join(args.arguments[1:]), budget).returncode
+                command = f"content call --uri {AUTHORITY} --method state"
+                reply = leases.bounded_shell(adb, serial, command, budget, capture=True)
+                if reply.returncode:
+                    raise ControlError("Bounded state query failed", "ADB_FAILED")
+                response = _content_result(reply.stdout.decode(errors="replace"))
+                result = add_serial(checked(response, "STATE_FAILED"), serial)
+            elif args.command in ("reservation", "release", "hold", "hide", "displays", "thermal", "screenshot"):
+                result = execute(args, adb, serial)
+            else:
+                with leases.working(adb, serial, PACKAGE):
+                    if args.command == "adb":
+                        return subprocess.call([adb, "-s", serial, *args.arguments])
+                    if args.command == "install":
+                        return subprocess.call([adb, "-s", serial, "install", "-r", "--no-incremental", args.apk])
+                    result = execute(args, adb, serial)
         print(json.dumps(result, indent=2, sort_keys=True))
         return 0
+    except leases.UnconfirmedClaim as exc:
+        print(json.dumps({"ok": False, "deviceSerial": exc.serial, "lease": exc.token,
+                          "error": {"code": exc.code, "message": str(exc)}}))
+        return 3
     except (ControlError, DeviceResolutionError) as exc:
         error = {"code": getattr(exc, "code", "DEVICE_RESOLUTION_FAILED"), "message": str(exc)}
         code = exit_code(exc)

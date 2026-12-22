@@ -119,14 +119,14 @@ object LogRedactor {
 
     private const val ACCOUNT_VALUE = "(\"[^\"<\\r\\n]+\"|'[^'<\\r\\n]+'|[^\\s\"'<>&;,}]+)"
     private val ACCOUNT_KV = Regex(
-        "(?i)(?<![A-Za-z0-9_])(account[_\\s-]?name|account[_\\s-]?id|user[_\\s-]?name|epicusername)" +
+        "(?i)(?<![A-Za-z0-9_])(account[_-]?name|account[_\\s-]?id|family[_\\s-]?group[_\\s-]?id|user[_-]?name|epicusername)" +
             "([\"']?\\s*[=:]\\s*|[\"']\\s+)" + ACCOUNT_VALUE
     )
+    private val ACCOUNT_PATH = Regex("(?i)(\\buserdata[/\\\\]|\\bSteam Controller Configs[/\\\\])([1-9][0-9]*)(?![0-9])")
     private val LOGIN_KV = Regex(
         "(?i)(?<![A-Za-z0-9_])(login)(\\s*=\\s*|[\"']\\s*[=:]\\s*|[\"']\\s+)" + ACCOUNT_VALUE
     )
 
-    private val STEAM_USER_PATH = Regex("(/userdata/|/Steam Controller Configs/)(\\d+)(?=/|$)")
     private val STEAM_CLOUD_SYNC_ID = Regex("(\\bFile is in sync\\s+)(\\d+)(?=/)")
     private val STEAM_ACCOUNT_PROSE = Regex(
         "(?i)(\\b(?:for\\s+(?:account|user)|preferred\\s+owner|current\\s+player)\\s+)(?!0\\b)(\\d+)"
@@ -294,7 +294,7 @@ object LogRedactor {
         true
     }
 
-    const val RULES_VERSION = 4
+    const val RULES_VERSION = 5
 
     private val LAN_IPV4 = Regex(
         "(?<![\\d.])(?:10\\.\\d{1,3}|192\\.168|172\\.(?:1[6-9]|2\\d|3[01])|169\\.254)\\.\\d{1,3}\\.\\d{1,3}(?!\\.?\\d)"
@@ -406,6 +406,7 @@ object LogRedactor {
                 if (count < 0) break
                 if (shouldStop()) return false
                 for (i in 0 until count) {
+                    if (shouldStop()) return false
                     val char = chunk[i]
                     if (pendingCarriageReturn) {
                         emit()
@@ -497,6 +498,9 @@ object LogRedactor {
             }
             if (out.has("guard", "factor", "2fa")) out.set(replaceMatches(out.text, GUARD_CODE) { "${it.group(1)}<redacted:code>" })
             if (out.hasRun(32, ::isHex)) out.set(replaceMatches(out.text, WEBAPI_KEY, "<redacted:key>"))
+            if (out.has("userdata", "controller configs")) {
+                out.set(replaceMatches(out.text, ACCOUNT_PATH) { "${it.group(1)}<redacted:account>" })
+            }
             if ("76561" in out.text) out.set(replaceMatches(out.text, STEAMID64) { "${it.group(1)}********${it.group(3)}" })
             if ("[U:1:" in out.text) out.set(replaceMatches(out.text, STEAMID3) { m ->
                 val id = m.group(1)
@@ -506,11 +510,8 @@ object LogRedactor {
             for (r in own) if (r.needs == null || out.has(r.needs)) out.set(replaceMatches(out.text, r.regex, "<redacted:ip>"))
             if (out.has("onloginstatechange")) out.set(replaceMatches(out.text, LOGIN_STATE) { "${it.group(1)}<redacted:account>" })
             if ("OnLoginUsersChanged " in out.text) out.set(replaceMatches(out.text, LOGIN_USERS) { "${it.group(1)}<redacted:account>" })
-            if (out.has("account", "user")) {
+            if (out.has("account", "user", "family")) {
                 out.set(replaceMatches(out.text, ACCOUNT_KV) { "${it.group(1)}${it.group(2)}${quoted(it.group(3))}" })
-            }
-            if (out.has("/userdata/", "steam controller configs/")) {
-                out.set(replaceMatches(out.text, STEAM_USER_PATH) { "${it.group(1)}<redacted:account>" })
             }
             if ("File is in sync " in out.text) {
                 out.set(replaceMatches(out.text, STEAM_CLOUD_SYNC_ID) { "${it.group(1)}<redacted:account>" })
