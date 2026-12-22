@@ -2601,8 +2601,7 @@ class SessionService : Service() {
             line.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1].trim() }
         }.toMap()
         val key = fields["id"]?.takeIf { it.matches(Regex("[0-9a-f]{16}")) } ?: return
-        // names the answer: one given to a start that no longer waits is not taken by the next
-        val request = fields["request"]?.takeIf { it.matches(Regex("[0-9a-f]{16}")) } ?: return
+        val request = desktopAnswerId(fields) ?: return
         val guestPath = fields["path"]?.takeIf { it.startsWith("/") && !it.contains("/../") } ?: return
         val folder = fields["kind"] == "folder"
         val binds = LinuxRuntime.lastBinds(this).map { BwrapSpawner.Bind.parse(it) }
@@ -3339,6 +3338,14 @@ class SessionService : Service() {
     companion object {
         private const val TAG = "SessionService"
         private const val TRACER_NICE = -6
+
+        /**
+         * Names the answer to a desktop import: one given to a start that no longer waits is not taken by the next.
+         * A droiddeck-open still running from before an app update sends no "request", and waits under its "id".
+         */
+        internal fun desktopAnswerId(fields: Map<String, String>): String? =
+            (fields["request"] ?: fields["id"])?.takeIf { it.matches(Regex("[0-9a-f]{16}")) }
+
         private const val MIC_RELEASE_TIMEOUT_MS = 5_000L
         private const val OUTPUT_RELEASE_TIMEOUT_MS = 2_000L
         private const val TU_DEBUG_SWITCH = "Download/droiddeck-tu-debug"
