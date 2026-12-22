@@ -211,9 +211,21 @@ static void hand_off(const char *handler, const char *path, const char *seen, ch
 }
 
 // The folder file actions have the child change to, kept in the part of them glibc leaves unused, which
-// posix_spawn_file_actions_init() clears. NULL: none; unknown_dir: one that is only known by its descriptor.
+// posix_spawn_file_actions_init() clears. NULL: none; unknown_dir: one that cannot be told from here.
 static char unknown_dir[1];
 #define CHILD_DIR(fa) (&(fa)->__pad[sizeof (fa)->__pad / sizeof *(fa)->__pad - 4])
+
+// The descriptors the file actions open anew in the child, one bit each; the last bit stands for all from there on
+#define REBOUND_FDS 256
+static void rebinds(posix_spawn_file_actions_t *fa, int fd) {
+  if (fd >= REBOUND_FDS) fd = REBOUND_FDS - 1;
+  if (fd >= 0) fa->__pad[fd / 32] |= (int)(1u << fd % 32);
+}
+
+static int rebound(const posix_spawn_file_actions_t *fa, int fd) {
+  if (fd >= REBOUND_FDS) fd = REBOUND_FDS - 1;
+  return fd < 0 || ((unsigned)fa->__pad[fd / 32] >> fd % 32 & 1);
+}
 
 static char *child_dir(const posix_spawn_file_actions_t *fa) {
   char *dir;
@@ -241,7 +253,18 @@ static int add_chdir(const char *name, posix_spawn_file_actions_t *fa, const cha
 static int add_fchdir(const char *name, posix_spawn_file_actions_t *fa, int fd) {
   int (*real)(posix_spawn_file_actions_t *, int) = (int (*)(posix_spawn_file_actions_t *, int))dlsym(RTLD_NEXT, name);
   int error = real ? real(fa, fd) : ENOSYS;
-  if (!error) set_child_dir(fa, unknown_dir);
+  if (error) return error;
+  char *dir = NULL;
+  if (!rebound(fa, fd) && asprintf(&dir, "/proc/self/fd/%d", fd) < 0) dir = NULL;
+  set_child_dir(fa, dir ? dir : unknown_dir);
+  return 0;
+}
+
+int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t *fa, int fd, int newfd) {
+  static int (*real)(posix_spawn_file_actions_t *, int, int);
+  if (!real) real = (int (*)(posix_spawn_file_actions_t *, int, int))dlsym(RTLD_NEXT, "posix_spawn_file_actions_adddup2");
+  int error = real(fa, fd, newfd);
+  if (!error && fd != newfd) rebinds(fa, newfd);
   return error;
 }
 
@@ -484,7 +507,9 @@ int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t *fa, int fd, con
       (path[0] != '/' || (stat(path, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & 0111))))
     WRITES_PROGRAM(fa) = 1;
   errno = saved;
-  return real(fa, fd, path, flags, mode);
+  int error = real(fa, fd, path, flags, mode);
+  if (!error) rebinds(fa, fd);
+  return error;
 }
 
 // stops_search() for a posix_spawnp with file actions: they may change the folder in which the child looks up a

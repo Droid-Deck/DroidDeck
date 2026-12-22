@@ -43,7 +43,7 @@ int main(int argc, char **argv) {
   }
   if (!strcmp(how, "spawn") || !strcmp(how, "spawnp") || !strcmp(how, "spawn-node") ||
       !strcmp(how, "spawnp-node") || !strcmp(how, "spawnp-excl") || !strcmp(how, "spawnp-chdir") || !strcmp(how, "spawn-chdir") || !strcmp(how, "spawnp-write") ||
-      !strcmp(how, "spawnp-written-before") || !strcmp(how, "spawnp-chdir-write") || !strcmp(how, "spawn-fchdir")) {
+      !strcmp(how, "spawnp-written-before") || !strcmp(how, "spawnp-chdir-write") || !strncmp(how, "spawn-fchdir", 12)) {
     pid_t pid;
     int spawnp = !strcmp(how, "spawnp") || !strcmp(how, "spawnp-node") || !strncmp(how, "spawnp-", 7);
     posix_spawn_file_actions_t actions, *fa = NULL;
@@ -75,9 +75,12 @@ int main(int argc, char **argv) {
       posix_spawn_file_actions_addopen(&actions, 9, getenv("WRITTEN"), O_WRONLY | O_APPEND, 0);
       fa = &actions;
     }
-    if (!strcmp(how, "spawn-fchdir")) {
+    if (!strncmp(how, "spawn-fchdir", 12)) {
       posix_spawn_file_actions_init(&actions);
-      posix_spawn_file_actions_addfchdir_np(&actions, open(getenv("CHDIR"), O_RDONLY | O_DIRECTORY));
+      int dir = open(getenv("CHDIR"), O_RDONLY | O_DIRECTORY), at = open(".", O_RDONLY | O_DIRECTORY);
+      if (!strcmp(how, "spawn-fchdir-dup")) posix_spawn_file_actions_adddup2(&actions, dir, at);
+      if (!strcmp(how, "spawn-fchdir-open")) posix_spawn_file_actions_addopen(&actions, at, getenv("CHDIR"), O_RDONLY | O_DIRECTORY, 0);
+      posix_spawn_file_actions_addfchdir_np(&actions, how[12] ? at : dir);
       fa = &actions;
     }
     if (getenv("BUSY") && open(getenv("BUSY"), O_WRONLY | O_APPEND | O_CLOEXEC) < 0) return 2;
@@ -518,7 +521,7 @@ int access(const char *path, int mode) {
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(here)
         image = self.arm64_appimage("App.AppImage", b"hsqs\0\0").rename(there / "App.AppImage")
-        for how in ("spawn-chdir", "spawnp-chdir"):
+        for how in ("spawn-chdir", "spawnp-chdir", "spawn-fchdir"):
             for folder in (there, "../b"):
                 with self.subTest(how=how, folder=folder):
                     self.log.unlink(missing_ok=True)
@@ -528,10 +531,19 @@ int access(const char *path, int mode) {
         # only in the folder of the program that starts it: the child does not find it
         self.log.unlink()
         image.rename(here / "App.AppImage")
-        for how in ("spawn-chdir", "spawnp-chdir", "spawn-fchdir"):
+        for how in ("spawn-chdir", "spawnp-chdir", "spawn-fchdir", "spawn-fchdir-dup", "spawn-fchdir-open"):
             with self.subTest(how=how, missing=True):
                 self.assertEqual(self.run_program(how, "./App.AppImage", desktop=False, DD_APPIMAGE_EXEC="1", CHDIR=str(there)),
                                  (3, "errno %d" % errno.ENOENT, None))
+
+    def test_the_desktop_opens_a_foreign_program_in_the_folder_the_child_changes_to(self):
+        there, = self.path_dirs(1)
+        self.arm64_appimage("App.AppImage", b"hsqs\0\0").rename(there / "App.AppImage")
+        for how in ("spawn-chdir", "spawn-fchdir"):
+            with self.subTest(how=how):
+                self.log.unlink(missing_ok=True)
+                self.assertEqual(self.run_program(how, "./App.AppImage", "y", CHDIR=str(there)),
+                                 (0, "exit 7", ["--exec", "./App.AppImage", "y"]))
 
     def test_the_appimage_launcher_leaves_a_program_written_in_the_childs_folder_to_the_child(self):
         first, second = self.path_dirs(2)
