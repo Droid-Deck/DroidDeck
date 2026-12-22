@@ -11,6 +11,8 @@ object SessionTyping {
     private var activity: SessionTypingActivity? = null
     private var launching = false
 
+    val focused: Boolean get() = activity != null || launching
+
     fun focusDisplay(context: Context, displayId: Int) {
         if (activity != null || launching) return
         launching = true

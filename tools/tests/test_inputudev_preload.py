@@ -260,6 +260,7 @@ static void *(*next)(void *);
 static void *(*by_name)(void *, const char *);
 static const char *(*name)(void *);
 static const char *(*value)(void *);
+static const char *(*sysattr)(void *, const char *);
 
 static void *sym(const char *symbol) { return dlsym(lib, symbol); }
 
@@ -463,6 +464,20 @@ static void run_every(int count, char **entries) {
   printf("pad %d real calls %d\n", pad != NULL, real_calls != NULL ? *real_calls : -1);
 }
 
+static void print_product(const char *label, void *device) {
+  const char *uevent = device != NULL ? sysattr(device, "uevent") : NULL;
+
+  printf("%s %.*s\n", label, uevent != NULL ? (int)strcspn(uevent, "\n") : 4, uevent != NULL ? uevent : "none");
+}
+
+static void run_identity(void) {
+  int udev;
+  void *device = new_device(&udev, PAD);
+
+  print_product("pad", device);
+  print_product("parent", device != NULL ? get_parent(device) : NULL);
+}
+
 static void run_probe(void) {
   int udev;
 
@@ -539,7 +554,9 @@ int main(int argc, char **argv) {
   by_name = sym("udev_list_entry_get_by_name");
   name = sym("udev_list_entry_get_name");
   value = sym("udev_list_entry_get_value");
+  sysattr = sym("udev_device_get_sysattr_value");
   if (strcmp(argv[1], "probe") == 0) run_probe();
+  else if (strcmp(argv[1], "identity") == 0) run_identity();
   else if (strcmp(argv[1], "every") == 0) run_every(argc - 3, argv + 3);
   else if (strcmp(argv[1], "stable") == 0) run_stable();
   else if (strcmp(argv[1], "enumerate") == 0) run_enumerate();
@@ -597,10 +614,13 @@ class InputUdevPreloadTest(unittest.TestCase):
             (pads / node).write_text("")
         return pads
 
-    def run_program(self, mode, *preloads, pads=None, slots="0=/pad", program=None, args=()):
+    def run_program(self, mode, *preloads, pads=None, slots="0=/pad", program=None, args=(), extra=None):
         env = dict(os.environ, LD_PRELOAD=":".join(str(self.dir / name) for name in ("libddsession.so", *preloads)),
                    FAKE_EVDEV_MEMFD_PATHS=slots, FAKE_EVDEV_DIR=str(pads or self.pads))
-        env.pop("FAKE_EVDEV_UINPUT", None)
+        for key in ("FAKE_EVDEV_UINPUT", "FAKE_EVDEV_STEAM_VIRTUAL", "SDL_GAMECONTROLLER_IGNORE_DEVICES",
+                    "SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT"):
+            env.pop(key, None)
+        env.update(extra or {})
         result = subprocess.run([str(program or self.program), mode, str(self.udev), *args], env=env, capture_output=True, text=True,
                                 timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -683,6 +703,27 @@ class InputUdevPreloadTest(unittest.TestCase):
             f"bad parent kept {parent} {pad}",
             "nothing added scan -1",
         ])
+
+    def identity(self, pads=None, **extra):
+        return self.run_program("identity", pads=pads, extra=extra)
+
+    def test_a_ring_pad_keeps_the_steam_input_identity_whatever_sdl_is_told(self):
+        steam = ["pad PRODUCT=6/28de/11ff/110", "parent PRODUCT=6/28de/11ff/110"]
+        for extra in ({}, {"FAKE_EVDEV_UINPUT": "1"}, {"FAKE_EVDEV_STEAM_VIRTUAL": "0"}, {"FAKE_EVDEV_STEAM_VIRTUAL": "1"},
+                      {"SDL_GAMECONTROLLER_IGNORE_DEVICES": "0x28de/0x1142"},
+                      {"SDL_GAMECONTROLLER_IGNORE_DEVICES": "0x28de/0x1142,0x045E/0x028E"},
+                      {"SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT": "0x045e/0x028e"},
+                      {"SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT": "0x28de/0x11ff"},
+                      {"SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT": ""},
+                      {"FAKE_EVDEV_UINPUT": "1", "SDL_GAMECONTROLLER_IGNORE_DEVICES": "0x045e/0x028e"}):
+            with self.subTest(**extra):
+                self.assertEqual(self.identity(**extra), steam)
+
+    def test_a_pad_under_steam_inputs_own_virtual_pad_stays_an_xbox_pad(self):
+        pads = self.pad_dir("under-virtual", "event0", "event16")
+        (pads / ".uinput-event16.uevent").write_text('PRODUCT=6/28de/11ff/1\nNAME="Microsoft X-Box 360 pad 0"\n')
+        self.assertEqual(self.identity(pads, FAKE_EVDEV_UINPUT="1", SDL_GAMECONTROLLER_IGNORE_DEVICES="0x045e/0x028e"),
+                         ["pad PRODUCT=3/45e/28e/110", "parent PRODUCT=3/45e/28e/110"])
 
     def test_a_program_that_closes_and_reopens_libudev_keeps_working(self):
         self.assertEqual(self.run_program("reload"), ["reload real0 real1"])
