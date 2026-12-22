@@ -5224,4 +5224,21 @@
     <plurals name="upd_save_states_warning">
         <item quantity="other">是次安裝可能會遺失 %d 個即時存檔。若要保留進度，請取消，讀取每個存檔並在遊戲內儲存。遊戲內的常規存檔不受影響。</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">虛擬控制器震動</string>
+    <string name="ctrl_virtual_haptics_hint">遊戲畫面上的螢幕按鍵也會震動，力道採用版面編輯器中每個按鍵的設定。第二螢幕上的按鍵一律震動。</string>
+    <string name="ctrl_rumble_left_min">左馬達最小值</string>
+    <string name="ctrl_rumble_left_max">左馬達最大值</string>
+    <string name="ctrl_rumble_right_min">右馬達最小值</string>
+    <string name="ctrl_rumble_right_max">右馬達最大值</string>
+    <string name="ctrl_rumble_min_hint">增強微弱震動，使其可被感覺到。範圍 %1$d 至 %2$d。</string>
+    <string name="ctrl_rumble_max_hint">限制最強震動。設為 0 可關閉此馬達。</string>
+    <string name="input_haptics_title">按鍵震動（預設 %1$d，%2$d 毫秒）</string>
+    <string name="input_haptics_strength">震動強度</string>
+    <string name="input_haptics_strength_hint">設為 0 可關閉此按鍵的震動</string>
+    <string name="input_haptics_duration">震動時間</string>
+    <string name="input_haptics_off">關閉</string>
+    <string name="input_haptics_light">輕</string>
+    <string name="input_haptics_crisp">清脆</string>
+    <string name="input_haptics_heavy">重</string>
+    <string name="input_haptics_reset">預設</string>
 </resources>

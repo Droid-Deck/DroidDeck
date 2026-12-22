@@ -5343,4 +5343,21 @@
         <item quantity="few">Ta instalacja może usunąć %d zapisane stany. Aby zachować postęp, anuluj, wczytaj każdy stan i zapisz w grze. Zwykłe zapisy w grze nie są zagrożone.</item>
         <item quantity="many">Ta instalacja może usunąć %d zapisanych stanów. Aby zachować postęp, anuluj, wczytaj każdy stan i zapisz w grze. Zwykłe zapisy w grze nie są zagrożone.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Wibracje wirtualnego kontrolera</string>
+    <string name="ctrl_virtual_haptics_hint">Wibruje także przy przyciskach ekranowych nad grą, z siłą każdego przycisku ustawioną w edytorze układu. Przyciski na drugim ekranie wibrują zawsze.</string>
+    <string name="ctrl_rumble_left_min">Minimum lewego silnika</string>
+    <string name="ctrl_rumble_left_max">Maksimum lewego silnika</string>
+    <string name="ctrl_rumble_right_min">Minimum prawego silnika</string>
+    <string name="ctrl_rumble_right_max">Maksimum prawego silnika</string>
+    <string name="ctrl_rumble_min_hint">Wzmacnia słabe wibracje, aby były wyczuwalne. Zakres od %1$d do %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Ogranicza najsilniejsze wibracje. 0 wyłącza ten silnik.</string>
+    <string name="input_haptics_title">Wibracje przycisku (domyślnie %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Siła wibracji</string>
+    <string name="input_haptics_strength_hint">0 wyłącza wibracje tego przycisku</string>
+    <string name="input_haptics_duration">Czas wibracji</string>
+    <string name="input_haptics_off">Wyłączone</string>
+    <string name="input_haptics_light">Lekkie</string>
+    <string name="input_haptics_crisp">Wyraźne</string>
+    <string name="input_haptics_heavy">Mocne</string>
+    <string name="input_haptics_reset">Domyślne</string>
 </resources>

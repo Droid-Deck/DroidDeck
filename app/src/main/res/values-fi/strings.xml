@@ -5257,4 +5257,21 @@
         <item quantity="one">Tämä asennus voi hylätä %d tallennetun tilan. Säilyttääksesi edistymisesi, peruuta, lataa tila ja tallenna pelissä. Tavalliset pelin tallennukset eivät muutu.</item>
         <item quantity="other">Tämä asennus voi hylätä %d tallennettua tilaa. Säilyttääksesi edistymisesi, peruuta, lataa jokainen tila ja tallenna pelissä. Tavalliset pelin tallennukset eivät muutu.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Virtuaaliohjaimen värinä</string>
+    <string name="ctrl_virtual_haptics_hint">Värisee myös pelin päällä olevista näyttöohjaimista kunkin painikkeen asettelueditorissa määritetyllä voimakkuudella. Toisen näytön ohjaimet värisevät aina.</string>
+    <string name="ctrl_rumble_left_min">Vasemman moottorin vähimmäisarvo</string>
+    <string name="ctrl_rumble_left_max">Vasemman moottorin enimmäisarvo</string>
+    <string name="ctrl_rumble_right_min">Oikean moottorin vähimmäisarvo</string>
+    <string name="ctrl_rumble_right_max">Oikean moottorin enimmäisarvo</string>
+    <string name="ctrl_rumble_min_hint">Vahvistaa heikkoa värinää, jotta se tuntuu. Alue %1$d–%2$d.</string>
+    <string name="ctrl_rumble_max_hint">Rajoittaa voimakkainta värinää. 0 poistaa moottorin käytöstä.</string>
+    <string name="input_haptics_title">Painikkeen värinä (oletus %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Värinän voimakkuus</string>
+    <string name="input_haptics_strength_hint">0 poistaa tämän painikkeen värinän käytöstä</string>
+    <string name="input_haptics_duration">Värinän kesto</string>
+    <string name="input_haptics_off">Pois</string>
+    <string name="input_haptics_light">Kevyt</string>
+    <string name="input_haptics_crisp">Terävä</string>
+    <string name="input_haptics_heavy">Voimakas</string>
+    <string name="input_haptics_reset">Oletus</string>
 </resources>

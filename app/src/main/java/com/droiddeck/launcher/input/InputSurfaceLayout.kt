@@ -51,6 +51,8 @@ data class InputSurfaceElement(
     val stickShape: InputStickShape = InputStickShape.STICK,
     val dpadWays: InputDpadWays = InputDpadWays.EIGHT,
     val dpadStyle: InputDpadStyle = InputDpadStyle.CROSS,
+    val hapticAmplitude: Int? = null,
+    val hapticDurationMs: Int? = null,
 ) {
     // Old layouts encoded Adaptive sticks as Floating + Hide when idle.
     val adaptiveStick get() = kind == InputElementKind.STICK && floating && (adaptiveCapture ?: hideWhenIdle)

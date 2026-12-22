@@ -21,6 +21,12 @@ every tool in `compatibilitytools.d`) check each `run` and `waitforexitandrun` b
   `~/.cache/droiddeck/anticheat-scan` with each folder's modification and change times. Every launch checks those
   times and lists changed folders again. New manifests or an unreadable cache list everything, and a failed scan
   falls back to `find`.
+- **Shortcut without an install path.** The wrapper looks in `EasyAntiCheat` and `BattlEye` folders beside the program
+  and up to three folders above it. In a store game's folder (`.droiddeck-store.json`) the five-level scan runs too, but
+  stops going deeper after 45 seconds. The top two levels are always finished. An unfinished scan logs
+  `search unfinished`, keeps what it has, and the next launch starts with the folders not listed yet. Until the scan
+  reaches files that are deeper and away from the program, the game stays on ARM64. A game with an install path is
+  always searched completely.
 - **Chosen tool.** Only launches through DroidDeck's own Proton (the built-in launcher or a `DroidDeck-Proton*`
   folder) are moved. A game set to any other tool, such as GE-Proton, Bionic or Valve's Proton, in DroidDeck or
   in Steam's Properties, runs on that tool and the launcher logs that it was chosen.

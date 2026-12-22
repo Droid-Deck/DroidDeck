@@ -374,6 +374,96 @@ class PadBridgeQamTest {
         assertFalse(pad().isDown(PadState.SELECT))
     }
 
+    @Test fun aTouchpadClickOnAControllerThatIsStillSettlingIsItsSelect() {
+        val pad = controller(product = 1)
+        val node = touchpad(pad)
+        bridge.controllerAdded()
+        assertTrue(bridge.onTouchpadButton(touchpadButton(node, MotionEvent.ACTION_BUTTON_PRESS)))
+        assertTrue(pad().isDown(PadState.SELECT))
+        assertTrue(bridge.onTouchpadButton(touchpadButton(node, MotionEvent.ACTION_BUTTON_RELEASE)))
+        assertFalse(pad().isDown(PadState.SELECT))
+    }
+
+    @Test fun aClickOnASettlingControllersOwnTouchpadIsItsSelect() {
+        val pad = controller(product = 1, sources = InputDevice.SOURCE_TOUCHPAD)
+        bridge.controllerAdded()
+        assertTrue(bridge.onTouchpadButton(touchpadButton(pad, MotionEvent.ACTION_BUTTON_PRESS)))
+        assertTrue(pad().isDown(PadState.SELECT))
+    }
+
+    @Test fun aTouchpadClickDoesNotSeatAnExcludedController() {
+        val pad = controller(product = 1)
+        val node = touchpad(pad)
+        bridge.setExcluded { it == pad.id }
+        bridge.controllerAdded()
+        assertFalse(bridge.onTouchpadButton(touchpadButton(node, MotionEvent.ACTION_BUTTON_PRESS)))
+        assertFalse(pad().isDown(PadState.SELECT))
+    }
+
+    @Test fun theLastPlayerSlotGoesToTheFirstOfTwoSettlingControllers() {
+        for (id in 10..12) bridge.onKeyEvent(key(controller(id = id), KeyEvent.KEYCODE_BUTTON_X))
+        val first = controller(id = 13)
+        bridge.controllerAdded()
+        val second = controller(id = 14)
+        bridge.controllerAdded()
+        assertFalse(bridge.onKeyEvent(key(second, KeyEvent.KEYCODE_BUTTON_X)))
+        assertNull(JoyConPadTest.RecordingWriter.pads[3])
+        advance(PadBridge.CONTROLLER_SETTLE_MS)
+        assertFalse(bridge.onKeyEvent(key(second, KeyEvent.KEYCODE_BUTTON_X)))
+        assertTrue(bridge.onKeyEvent(key(first, KeyEvent.KEYCODE_BUTTON_X)))
+        assertEquals(first.id, PadBridge.controllerForSlot(3))
+    }
+
+    @Test fun theControllerThatGetsTheLastPlayerSlotDoesNotWaitForIt() {
+        for (id in 10..12) bridge.onKeyEvent(key(controller(id = id), KeyEvent.KEYCODE_BUTTON_X))
+        val first = controller(id = 13, product = 1)
+        val node = touchpad(first)
+        val second = controller(id = 14)
+        bridge.controllerAdded()
+        assertFalse(bridge.onKeyEvent(key(second, KeyEvent.KEYCODE_BUTTON_X)))
+        assertTrue(bridge.onTouchpadButton(touchpadButton(node, MotionEvent.ACTION_BUTTON_PRESS)))
+        assertTrue(bridge.onKeyEvent(key(first, KeyEvent.KEYCODE_BUTTON_X)))
+        assertEquals(first.id, PadBridge.controllerForSlot(3))
+        assertFalse(bridge.onKeyEvent(key(second, KeyEvent.KEYCODE_BUTTON_X)))
+    }
+
+    @Test fun stickMovementWaitsForAControllerToSettleButTheDpadDoesNot() {
+        val pad = controller(id = 10)
+        bridge.controllerAdded()
+        motion(pad, MotionEvent.AXIS_X, 0.8f)
+        assertEquals(PadBridge.NO_CONTROLLER, PadBridge.controllerForSlot(0))
+        motion(pad, MotionEvent.AXIS_HAT_X, 1f)
+        assertEquals(pad.id, PadBridge.controllerForSlot(0))
+        val second = controller(id = 11)
+        bridge.controllerAdded()
+        motion(second, MotionEvent.AXIS_X, 0.8f)
+        assertNull(JoyConPadTest.RecordingWriter.pads[1])
+        advance(PadBridge.CONTROLLER_SETTLE_MS)
+        motion(second, MotionEvent.AXIS_X, 0.8f)
+        assertEquals(second.id, PadBridge.controllerForSlot(1))
+    }
+
+    @Test fun inputFromAPlayerDoesNotSeatSettlingControllersEarly() {
+        val player = controller(id = 10)
+        bridge.onKeyEvent(key(player, KeyEvent.KEYCODE_BUTTON_X))
+        for (id in 11..12) bridge.onKeyEvent(key(controller(id = id), KeyEvent.KEYCODE_BUTTON_X))
+        for (id in 13..14) controller(id = id)
+        bridge.controllerAdded()
+        assertTrue(bridge.onKeyEvent(key(player, KeyEvent.KEYCODE_BUTTON_Y)))
+        assertNull(JoyConPadTest.RecordingWriter.pads[3])
+        advance(PadBridge.CONTROLLER_SETTLE_MS)
+        assertNotNull(JoyConPadTest.RecordingWriter.pads[3])
+    }
+
+    @Test fun aPressDoesNotSeatOtherSettlingControllersWhileSlotsRemain() {
+        controller(id = 10)
+        val second = controller(id = 11)
+        bridge.controllerAdded()
+        assertTrue(bridge.onKeyEvent(key(second, KeyEvent.KEYCODE_BUTTON_X)))
+        assertEquals(second.id, PadBridge.controllerForSlot(0))
+        assertNull(JoyConPadTest.RecordingWriter.pads[1])
+    }
+
     private fun touchpad(pad: InputDevice): InputDevice {
         val node = InputDeviceBuilder.newBuilder().setId(pad.id + 100).setName(pad.name + " Touchpad")
             .setVendorId(pad.vendorId).setProductId(pad.productId).setDescriptor("qam-touchpad-${pad.id}")
@@ -387,11 +477,11 @@ class PadBridgeQamTest {
         arrayOf(MotionEvent.PointerProperties().apply { id = 0 }), arrayOf(MotionEvent.PointerCoords()),
         0, 0, 1f, 1f, device.id, 0, InputDevice.SOURCE_TOUCHPAD, 0)
 
-    private fun controller(id: Int = 10, product: Int = 0, name: String = "QAM pad $id"): InputDevice {
+    private fun controller(id: Int = 10, product: Int = 0, name: String = "QAM pad $id", sources: Int = 0): InputDevice {
         val builder = InputDeviceBuilder.newBuilder().setId(id).setName(name)
             .setVendorId(if (product == 0) 0 else 0x057e).setProductId(product)
             .setDescriptor("qam-pad-$id").setExternal(true).setKeyboardType(InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC)
-            .setSources(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK)
+            .setSources(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK or sources)
         for (axis in listOf(MotionEvent.AXIS_X, MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_HAT_Y)) {
             builder.addMotionRange(axis, InputDevice.SOURCE_JOYSTICK, 0f, 1f, 0f, 0f, 0f)
         }

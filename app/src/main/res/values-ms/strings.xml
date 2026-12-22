@@ -5226,4 +5226,21 @@
         <item quantity="one">Pemasangan ini boleh membuang %d keadaan disimpan. Untuk mengekalkan kemajuan anda, batal, muat keadaan tersebut dan simpan dalam permainan. Simpanan dalam permainan biasa tidak terjejas.</item>
         <item quantity="other">Pemasangan ini boleh membuang %d keadaan disimpan. Untuk mengekalkan kemajuan anda, batal, muat setiap keadaan dan simpan dalam permainan. Simpanan dalam permainan biasa tidak terjejas.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Getaran pengawal maya</string>
+    <string name="ctrl_virtual_haptics_hint">Turut bergetar untuk kawalan pada skrin di atas permainan, dengan kekuatan setiap butang daripada editor susun atur. Kawalan skrin kedua sentiasa bergetar.</string>
+    <string name="ctrl_rumble_left_min">Minimum motor kiri</string>
+    <string name="ctrl_rumble_left_max">Maksimum motor kiri</string>
+    <string name="ctrl_rumble_right_min">Minimum motor kanan</string>
+    <string name="ctrl_rumble_right_max">Maksimum motor kanan</string>
+    <string name="ctrl_rumble_min_hint">Menaikkan getaran lemah supaya dapat dirasai. Julat %1$d hingga %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Mengehadkan getaran paling kuat. 0 mematikan motor ini.</string>
+    <string name="input_haptics_title">Getaran butang (lalai %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Kekuatan getaran</string>
+    <string name="input_haptics_strength_hint">0 mematikan getaran untuk butang ini</string>
+    <string name="input_haptics_duration">Tempoh getaran</string>
+    <string name="input_haptics_off">Mati</string>
+    <string name="input_haptics_light">Ringan</string>
+    <string name="input_haptics_crisp">Tajam</string>
+    <string name="input_haptics_heavy">Kuat</string>
+    <string name="input_haptics_reset">Lalai</string>
 </resources>

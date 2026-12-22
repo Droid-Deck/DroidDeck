@@ -448,7 +448,7 @@ class BattleNet(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=False), patch.object(store.subprocess, 'call', return_value=0) as call:
             os.environ.pop('DD_BATTLENET', None)
             self.assertEqual(store.RAN, store.main([BNET_EXE, '--exec=launch Pro']))
-        call.assert_called_once_with([store.BATTLENET, 'launch', 'Pro'])
+        call.assert_called_once_with([store.BATTLENET, 'launch', 'Pro'], env=store.game_environment())
         with patch.dict(os.environ, {}, clear=False), patch.object(store.subprocess, 'call', return_value=1):
             os.environ.pop('DD_BATTLENET', None)
             self.assertEqual(store.RAN_FAILED, store.main([BNET_EXE, '--exec=launch Pro']))

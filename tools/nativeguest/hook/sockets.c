@@ -101,6 +101,26 @@ static void copy_unix_path(const struct sockaddr_un *sun, socklen_t addrlen, cha
     out[max] = '\0';
 }
 
+static void close_held_dirfd(void *arg) {
+    int fd = (int)(intptr_t)arg;
+    if (fd >= 0) syscall(SYS_close, fd);
+}
+
+static int unix_alias_dest(const struct sockaddr *addr, socklen_t addrlen, struct sockaddr_un *mod, int *dirfd) {
+    *dirfd = -1;
+    if (!addr || addr->sa_family != AF_UNIX || addrlen <= offsetof(struct sockaddr_un, sun_path)) return 0;
+    const struct sockaddr_un *sun = (const struct sockaddr_un *)addr;
+    if (sun->sun_path[0] == '\0') return 0;
+    char guest[sizeof(sun->sun_path) + 1];
+    copy_unix_path(sun, addrlen, guest);
+    unsigned long long ignored = 0;
+    if (!ctx_sock_alias_hash(guest, &ignored)) return 0;
+    memset(mod, 0, sizeof(*mod));
+    mod->sun_family = AF_UNIX;
+    rewrite_unix_socket_path(guest, mod->sun_path, sizeof(mod->sun_path), dirfd);
+    return 1;
+}
+
 int bind(int sockfd, const struct sockaddr *addr, socklen_t addrlen) {
     static int (*orig_bind)(int, const struct sockaddr *, socklen_t) = NULL;
     if (!orig_bind) orig_bind = (int (*)(int, const struct sockaddr *, socklen_t))dlsym(RTLD_NEXT, "bind");
@@ -113,8 +133,16 @@ int bind(int sockfd, const struct sockaddr *addr, socklen_t addrlen) {
             mod_sun.sun_family = AF_UNIX;
             char guest[sizeof(sun->sun_path) + 1];
             copy_unix_path(sun, addrlen, guest);
-            rewrite_unix_socket_path(guest, mod_sun.sun_path, sizeof(mod_sun.sun_path));
-            return orig_bind ? orig_bind(sockfd, (struct sockaddr *)&mod_sun, sizeof(mod_sun)) : -1;
+            int dirfd = -1;
+            rewrite_unix_socket_path(guest, mod_sun.sun_path, sizeof(mod_sun.sun_path), &dirfd);
+            int ret = -1;
+            int saved = 0;
+            pthread_cleanup_push(close_held_dirfd, (void *)(intptr_t)dirfd);
+            ret = orig_bind ? orig_bind(sockfd, (struct sockaddr *)&mod_sun, sizeof(mod_sun)) : -1;
+            saved = errno;
+            pthread_cleanup_pop(1);
+            errno = saved;
+            return ret;
         }
     }
     int ret = orig_bind ? orig_bind(sockfd, addr, addrlen) : -1;
@@ -145,8 +173,16 @@ int connect(int sockfd, const struct sockaddr *addr, socklen_t addrlen) {
             copy_unix_path(sun, addrlen, guest);
             char followed[PATH_MAX];
             const char *path = guest[0] == '/' ? follow_guest_link(guest, followed, sizeof(followed)) : guest;
-            rewrite_unix_socket_path(path, mod_sun.sun_path, sizeof(mod_sun.sun_path));
-            return orig_connect ? orig_connect(sockfd, (struct sockaddr *)&mod_sun, sizeof(mod_sun)) : -1;
+            int dirfd = -1;
+            rewrite_unix_socket_path(path, mod_sun.sun_path, sizeof(mod_sun.sun_path), &dirfd);
+            int ret = -1;
+            int saved = 0;
+            pthread_cleanup_push(close_held_dirfd, (void *)(intptr_t)dirfd);
+            ret = orig_connect ? orig_connect(sockfd, (struct sockaddr *)&mod_sun, sizeof(mod_sun)) : -1;
+            saved = errno;
+            pthread_cleanup_pop(1);
+            errno = saved;
+            return ret;
         }
     }
 
@@ -156,7 +192,7 @@ int connect(int sockfd, const struct sockaddr *addr, socklen_t addrlen) {
         int ret = orig_connect ? orig_connect(sockfd, (struct sockaddr *)&redirected, redirected_len) : -1;
         if (ret == 0 || errno == EINPROGRESS) {
             int saved_errno = errno;
-            record_dns_redirect(sockfd, addr, addrlen);
+            record_dns_redirect(sockfd, addr, &redirected);
             errno = saved_errno;
         }
         return ret;
@@ -169,10 +205,23 @@ ssize_t sendto(int sockfd, const void *buf, size_t len, int flags,
     static ssize_t (*orig_sendto)(int, const void *, size_t, int, const struct sockaddr *, socklen_t) = NULL;
     if (!orig_sendto) orig_sendto = (ssize_t (*)(int, const void *, size_t, int, const struct sockaddr *, socklen_t))dlsym(RTLD_NEXT, "sendto");
 
+    struct sockaddr_un alias_sun;
+    int alias_dirfd = -1;
+    if (unix_alias_dest(dest_addr, addrlen, &alias_sun, &alias_dirfd)) {
+        ssize_t ret = -1;
+        int saved = 0;
+        pthread_cleanup_push(close_held_dirfd, (void *)(intptr_t)alias_dirfd);
+        ret = orig_sendto ? orig_sendto(sockfd, buf, len, flags, (struct sockaddr *)&alias_sun, sizeof(alias_sun)) : -1;
+        saved = errno;
+        pthread_cleanup_pop(1);
+        errno = saved;
+        return ret;
+    }
+
     if (dest_addr && is_loopback_dns(dest_addr, addrlen)) {
         struct sockaddr_storage redirected;
         socklen_t redirected_len = dns_redirect_target(dest_addr, &redirected);
-        record_dns_redirect(sockfd, dest_addr, addrlen);
+        record_dns_redirect(sockfd, dest_addr, &redirected);
         return orig_sendto ? orig_sendto(sockfd, buf, len, flags, (struct sockaddr *)&redirected, redirected_len) : -1;
     }
     return orig_sendto ? orig_sendto(sockfd, buf, len, flags, dest_addr, addrlen) : -1;
@@ -234,6 +283,23 @@ ssize_t sendmsg(int sockfd, const struct msghdr *msg, int flags) {
     char cred_ctrl[512] __attribute__((aligned(8)));
     if (real_scm_credentials(msg, &cred_msg, cred_ctrl, sizeof(cred_ctrl))) msg = &cred_msg;
 
+    struct sockaddr_un alias_sun;
+    int alias_dirfd = -1;
+    if (msg && unix_alias_dest((const struct sockaddr *)msg->msg_name, msg->msg_namelen, &alias_sun, &alias_dirfd)) {
+        struct msghdr alias_msg;
+        memcpy(&alias_msg, msg, sizeof(alias_msg));
+        alias_msg.msg_name = &alias_sun;
+        alias_msg.msg_namelen = sizeof(alias_sun);
+        ssize_t ret = -1;
+        int saved = 0;
+        pthread_cleanup_push(close_held_dirfd, (void *)(intptr_t)alias_dirfd);
+        ret = orig_sendmsg ? orig_sendmsg(sockfd, &alias_msg, flags) : -1;
+        saved = errno;
+        pthread_cleanup_pop(1);
+        errno = saved;
+        return ret;
+    }
+
     if (msg && msg->msg_name && is_loopback_dns((const struct sockaddr *)msg->msg_name, msg->msg_namelen)) {
         struct sockaddr_storage redirected;
         socklen_t redirected_len = dns_redirect_target((const struct sockaddr *)msg->msg_name, &redirected);
@@ -241,7 +307,7 @@ ssize_t sendmsg(int sockfd, const struct msghdr *msg, int flags) {
         memcpy(&mod_msg, msg, sizeof(mod_msg));
         mod_msg.msg_name = &redirected;
         mod_msg.msg_namelen = redirected_len;
-        record_dns_redirect(sockfd, (const struct sockaddr *)msg->msg_name, msg->msg_namelen);
+        record_dns_redirect(sockfd, (const struct sockaddr *)msg->msg_name, &redirected);
         return orig_sendmsg ? orig_sendmsg(sockfd, &mod_msg, flags) : -1;
     }
     return orig_sendmsg ? orig_sendmsg(sockfd, msg, flags) : -1;
