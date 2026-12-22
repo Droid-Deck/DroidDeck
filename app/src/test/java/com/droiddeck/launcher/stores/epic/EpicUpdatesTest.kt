@@ -173,6 +173,30 @@ class EpicUpdatesTest {
         assertEquals("3.0.0", EpicUpdates.available[newGame.key]?.buildVersion)
     }
 
+    @Test fun signingOutDuringTheGapSendsNoManifestRequest() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val sidecar = StoreGameSidecar(
+            Store.EPIC, "app5", "App5", "app.exe",
+            installVersion = "1.0.0",
+            extra = mapOf("namespace" to "ns", "catalogItemId" to "cat"),
+        )
+        var calls = 0
+
+        val result = EpicUpdates.checkOneReserved(
+            ctx, InstalledStoreGame(sidecar, File("/tmp/epic-test-5")), force = false,
+            isLoggedIn = { true },
+            accessToken = { "tok" },
+            currentSidecar = { sidecar },
+            beforeFetch = { EpicUpdates.clear() },
+        ) { _, _, _, _ ->
+            calls++
+            JSONObject().put("buildVersion", "2.0.0")
+        }
+
+        assertFalse(result)
+        assertEquals(0, calls)
+    }
+
     @Test fun checkGamesSleepsOnlyBetweenActualManifestFetches() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         val cached = InstalledStoreGame(

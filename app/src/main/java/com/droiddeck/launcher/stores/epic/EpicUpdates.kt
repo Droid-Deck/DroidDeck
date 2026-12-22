@@ -257,11 +257,12 @@ internal object EpicUpdates {
         }
         if (snapshot.isBlank()) return false
         val token = accessToken(app)
-        val info = if (token != null && stillValid()) {
+        var info: JSONObject? = null
+        if (token != null && stillValid()) {
             beforeFetch()
-            fetchManifest(token, sidecar.extra["namespace"].orEmpty(), sidecar.extra["catalogItemId"].orEmpty(), sidecar.id)
-        } else {
-            null
+            if (isLoggedIn(app) && stillValid()) {
+                info = fetchManifest(token, sidecar.extra["namespace"].orEmpty(), sidecar.extra["catalogItemId"].orEmpty(), sidecar.id)
+            }
         }
         val manifest = info ?: run {
             synchronized(inFlightLock) {
