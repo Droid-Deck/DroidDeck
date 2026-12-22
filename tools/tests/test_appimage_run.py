@@ -80,7 +80,7 @@ class AppImageRunTest(unittest.TestCase):
     def test_an_unpacked_copy_that_cannot_run_is_unpacked_again(self):
         image = self.dir / "image.AppImage"
         image.write_bytes(b"\x7fELF")
-        state = subprocess.run(["stat", "-Lc", "%s %y", "--", str(image)], env=dict(os.environ, TZ="UTC0"),
+        state = subprocess.run(["stat", "-Lc", "%s %y %i", "--", str(image)], env=dict(os.environ, TZ="UTC0"),
                                capture_output=True, text=True, check=True).stdout
         (self.dir / "app/.droiddeck-image").write_text(state)
         (self.dir / "app/AppRun").chmod(0o644)
@@ -260,8 +260,20 @@ class AppImageRunTest(unittest.TestCase):
                 self.assertTrue(done.exists())
 
     def state_of(self, image):
-        return subprocess.run(["stat", "-Lc", "%s %y", "--", str(image)], env=dict(os.environ, TZ="UTC0"),
+        return subprocess.run(["stat", "-Lc", "%s %y %i", "--", str(image)], env=dict(os.environ, TZ="UTC0"),
                               capture_output=True, text=True, check=True).stdout
+
+    def test_an_image_of_the_same_size_and_time_is_unpacked_too(self):
+        image = self.dir / "image.AppImage"
+        result = self.refresh(self.TELLS % self.out, image=b"\x7fELF old")
+        self.assertEqual("old\n", self.out.read_text(), result)
+        new = self.dir / "new"
+        new.write_bytes(b"\x7fELF new")
+        times = image.stat()
+        os.utime(new, ns=(times.st_atime_ns, times.st_mtime_ns))
+        new.rename(image)
+        subprocess.run(result.args, env=dict(os.environ, HOME=str(self.tmp / "home")), capture_output=True, timeout=30)
+        self.assertEqual("new\n", self.out.read_text())
 
     # an extractor whose copy says which image it is of
     TELLS = ("mkdir squashfs-root && { echo '#!/bin/bash'; echo \"echo $(tail -c 3 \"$2\") > %s\"; } > squashfs-root/AppRun"

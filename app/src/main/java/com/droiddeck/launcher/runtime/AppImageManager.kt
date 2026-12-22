@@ -376,8 +376,8 @@ object AppImageManager {
                         if (imageState(dir) != seen.state) throw ImageChanged()
                         put = putInPlace(work, dir, meta)
                     } -> context.getString(R.string.appimg_in_use)
-                    put -> null
-                    // the image is in its place: settle() has the app follow
+                    put && !File(dir, PENDING).exists() -> null
+                    // the image is in its place: settle() has the app and its release follow
                     pendingWork(dir) == work.name -> context.getString(R.string.appimg_update_unfinished)
                     else -> context.getString(R.string.appimg_extract_failed)
                 }
@@ -408,7 +408,7 @@ object AppImageManager {
             "/bin/bash", "-c",
             "cd \"$1\" && { $unpack; } >/dev/null && " +
                 "tree=$(readlink -f squashfs-root) && { [ -x \"\$tree/AppRun\" ] || { echo \"AppRun is missing or cannot run\"; false; }; } && " +
-                "mv \"\$tree\" app && chmod u+w app && TZ=UTC0 stat -Lc '%s %y' -- $IMAGE > app/$IMAGE_STATE && " +
+                "mv \"\$tree\" app && chmod u+w app && TZ=UTC0 stat -Lc '%s %y %i' -- $IMAGE > app/$IMAGE_STATE && " +
                 "{ /usr/local/bin/droiddeck-steam-shortcuts --programs app > app/$PROGRAMS 2>/dev/null || rm -f app/$PROGRAMS; }",
             "extract", "$GUEST_DIR/${dir.name}/${work.name}",
         ), logName = "appimage-import", linkDir = links) { line -> if (out.length < 2000) out.appendLine(line) }
@@ -516,12 +516,15 @@ object AppImageManager {
 
     /** What tells an image from another put in its place, of the same size and time too; a move within the import keeps it. */
     internal fun stamp(image: File): String? = try {
-        // "(dev=…,ino=…)", of which a restart may change the device
-        val file = java.nio.file.Files.readAttributes(image.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java).fileKey()
-        val number = Regex("ino=(\\d+)").find(file?.toString().orEmpty())?.groupValues?.get(1)
-        listOfNotNull(image.length(), image.lastModified(), number).joinToString(" ")
+        listOfNotNull(image.length(), image.lastModified(), fileNumber(image)).joinToString(" ")
     } catch (e: java.io.IOException) {
         null
+    }
+
+    private fun fileNumber(file: File): Long? {
+        // "(dev=…,ino=…)", of which a restart may change the device
+        val key = java.nio.file.Files.readAttributes(file.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java).fileKey()
+        return Regex("ino=(\\d+)").find(key?.toString().orEmpty())?.groupValues?.get(1)?.toLongOrNull()
     }
 
     /** Whether [image] is the one with [stamp], which has no number of the file when it was made before those were kept. */
@@ -575,20 +578,21 @@ object AppImageManager {
     }
 
     /**
-     * What `TZ=UTC0 stat -Lc '%s %y'` prints for [file], as droiddeck-appimage-run records the image it unpacked.
+     * What `TZ=UTC0 stat -Lc '%s %y %i'` prints for [file], as droiddeck-appimage-run records the image it unpacked.
      * From stat() itself: Android's java.nio gives file times in whole seconds.
      */
     internal fun guestState(file: File): String? {
         val st = try { Os.stat(file.path) } catch (e: android.system.ErrnoException) { return null }
+        val number = try { fileNumber(file) } catch (e: java.io.IOException) { null } ?: return null
         // Android before 8.1 has the seconds only
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) guestState(st.st_size, st.st_mtim.tv_sec, st.st_mtim.tv_nsec)
-            else guestState(st.st_size, st.st_mtime, null)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) guestState(st.st_size, st.st_mtim.tv_sec, st.st_mtim.tv_nsec, number)
+            else guestState(st.st_size, st.st_mtime, null, number)
     }
 
-    internal fun guestState(size: Long, seconds: Long, nanos: Long?): String {
+    internal fun guestState(size: Long, seconds: Long, nanos: Long?, number: Long): String {
         val time = java.time.Instant.ofEpochSecond(seconds).atOffset(java.time.ZoneOffset.UTC)
             .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT))
-        return "%d %s%s +0000".format(java.util.Locale.ROOT, size, time, if (nanos == null) "" else ".%09d".format(java.util.Locale.ROOT, nanos))
+        return "%d %s%s +0000 %d".format(java.util.Locale.ROOT, size, time, if (nanos == null) "" else ".%09d".format(java.util.Locale.ROOT, nanos), number)
     }
 
     /** Whether [a] and [b] are of one image; to the second when either has no more. */

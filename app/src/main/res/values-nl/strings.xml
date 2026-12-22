@@ -2442,7 +2442,7 @@
     <string name="appimg_import_failed">Importeren mislukt</string>
     <string name="appimg_gone">Die AppImage bestaat niet meer</string>
     <string name="appimg_update_failed">Update mislukt</string>
-    <string name="appimg_update_unfinished">De update is opgeslagen, maar nog niet in gebruik. DroidDeck rondt die later af.</string>
+    <string name="appimg_update_unfinished">De update is nog niet klaar. DroidDeck rondt die later af.</string>
     <string name="appimg_in_use">De app is in gebruik. Stop de sessie en probeer het opnieuw.</string>
     <string name="appimg_extracting">%1$s uitpakken</string>
     <string name="appimg_extract_failed">De AppImage kan niet worden uitgepakt</string>

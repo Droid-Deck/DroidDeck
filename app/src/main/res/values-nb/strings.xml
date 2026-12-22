@@ -2442,7 +2442,7 @@
     <string name="appimg_import_failed">Import mislyktes</string>
     <string name="appimg_gone">Den AppImage-filen finnes ikke lenger</string>
     <string name="appimg_update_failed">Oppdatering mislyktes</string>
-    <string name="appimg_update_unfinished">Oppdateringen er lagret, men er ikke i bruk ennå. DroidDeck fullfører den senere.</string>
+    <string name="appimg_update_unfinished">Oppdateringen er ikke ferdig ennå. DroidDeck fullfører den senere.</string>
     <string name="appimg_in_use">Appen er i bruk. Stopp økten og prøv igjen.</string>
     <string name="appimg_extracting">Pakker ut %1$s</string>
     <string name="appimg_extract_failed">AppImage-filen kunne ikke pakkes ut</string>

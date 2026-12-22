@@ -2469,7 +2469,7 @@
     <string name="appimg_import_failed">Importul a eșuat</string>
     <string name="appimg_gone">Acel AppImage nu mai există</string>
     <string name="appimg_update_failed">Actualizarea a eșuat</string>
-    <string name="appimg_update_unfinished">Actualizarea este salvată, dar încă nu este folosită. DroidDeck o va finaliza mai târziu.</string>
+    <string name="appimg_update_unfinished">Actualizarea nu este încă finalizată. DroidDeck o va finaliza mai târziu.</string>
     <string name="appimg_in_use">Aplicația este în uz. Oprește sesiunea și încearcă din nou.</string>
     <string name="appimg_extracting">Se extrage %1$s</string>
     <string name="appimg_extract_failed">AppImage-ul nu a putut fi extras</string>

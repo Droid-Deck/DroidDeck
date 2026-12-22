@@ -2417,7 +2417,7 @@
     <string name="appimg_import_failed">Impor gagal</string>
     <string name="appimg_gone">AppImage itu sudah tidak ada</string>
     <string name="appimg_update_failed">Pembaruan gagal</string>
-    <string name="appimg_update_unfinished">Pembaruan sudah disimpan, tetapi belum digunakan. DroidDeck akan menyelesaikannya nanti.</string>
+    <string name="appimg_update_unfinished">Pembaruan belum selesai. DroidDeck akan menyelesaikannya nanti.</string>
     <string name="appimg_in_use">Aplikasi sedang digunakan. Hentikan sesi lalu coba lagi.</string>
     <string name="appimg_extracting">Mengekstrak %1$s</string>
     <string name="appimg_extract_failed">AppImage tidak dapat diekstrak</string>

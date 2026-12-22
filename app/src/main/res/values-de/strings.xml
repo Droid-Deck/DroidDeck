@@ -2434,7 +2434,7 @@
     <string name="appimg_import_failed">Import fehlgeschlagen</string>
     <string name="appimg_gone">Dieses AppImage ist nicht mehr vorhanden</string>
     <string name="appimg_update_failed">Update fehlgeschlagen</string>
-    <string name="appimg_update_unfinished">Das Update ist gespeichert, wird aber noch nicht verwendet. DroidDeck schließt es später ab.</string>
+    <string name="appimg_update_unfinished">Das Update ist noch nicht abgeschlossen. DroidDeck schließt es später ab.</string>
     <string name="appimg_in_use">Die App wird gerade verwendet. Beende die Sitzung und versuche es erneut.</string>
     <string name="appimg_extracting">%1$s wird entpackt</string>
     <string name="appimg_extract_failed">Das AppImage konnte nicht entpackt werden</string>

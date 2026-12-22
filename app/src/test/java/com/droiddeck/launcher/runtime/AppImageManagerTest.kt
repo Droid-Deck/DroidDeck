@@ -76,28 +76,30 @@ class AppImageManagerTest {
     @Test fun theImageStateIsWhatTheGuestRecords() {
         val file = File(dir, "image.AppImage").apply { writeBytes(ByteArray(1234)) }
         Files.setLastModifiedTime(file.toPath(), java.nio.file.attribute.FileTime.from(java.time.Instant.parse("2026-03-04T05:06:07.123456789Z")))
-        val stat = ProcessBuilder("stat", "-Lc", "%s %y", "--", file.path).apply { environment()["TZ"] = "UTC0" }.start()
+        val stat = ProcessBuilder("stat", "-Lc", "%s %y %i", "--", file.path).apply { environment()["TZ"] = "UTC0" }.start()
         val printed = stat.inputStream.bufferedReader().readText().trim()
         assertEquals(0, stat.waitFor())
-        assertEquals(printed, AppImageManager.guestState(1234, java.time.Instant.parse("2026-03-04T05:06:07Z").epochSecond, 123456789))
+        assertEquals(printed, AppImageManager.guestState(1234, java.time.Instant.parse("2026-03-04T05:06:07Z").epochSecond, 123456789,
+            Files.getAttribute(file.toPath(), "unix:ino") as Long))
     }
 
     @Test fun theImageStateDoesNotFollowTheLanguage() {
         val default = java.util.Locale.getDefault()
         try {
             java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-EG"))
-            assertEquals("1234 2026-03-04 05:06:07.000456789 +0000", AppImageManager.guestState(1234, 1772600767, 456789))
+            assertEquals("1234 2026-03-04 05:06:07.000456789 +0000 42", AppImageManager.guestState(1234, 1772600767, 456789, 42))
         } finally {
             java.util.Locale.setDefault(default)
         }
     }
 
     @Test fun imageStatesAreComparedAsFarAsBothGo() {
-        val guest = "1234 2026-03-04 05:06:07.123456789 +0000"
+        val guest = "1234 2026-03-04 05:06:07.123456789 +0000 42"
         assertTrue(AppImageManager.sameState(guest, guest))
-        assertTrue(!AppImageManager.sameState(guest, "1234 2026-03-04 05:06:07.123456000 +0000"))
-        assertTrue(AppImageManager.sameState(guest, AppImageManager.guestState(1234, 1772600767, null)))
-        assertTrue(!AppImageManager.sameState(guest, AppImageManager.guestState(1234, 1772600768, null)))
+        assertTrue(!AppImageManager.sameState(guest, "1234 2026-03-04 05:06:07.123456000 +0000 42"))
+        assertTrue(AppImageManager.sameState(guest, AppImageManager.guestState(1234, 1772600767, null, 42)))
+        assertTrue(!AppImageManager.sameState(guest, AppImageManager.guestState(1234, 1772600767, null, 43)))
+        assertTrue(!AppImageManager.sameState(guest, AppImageManager.guestState(1234, 1772600768, null, 42)))
         assertTrue(!AppImageManager.sameState(null, null))
     }
 
@@ -521,6 +523,24 @@ class AppImageManagerTest {
         assertTrue(File(dir, ".app.new").deleteRecursively())
         AppImageManager.list(context)
         assertEquals("new", File(dir, "app/AppRun").readText())
+        assertEquals("2", File(dir, "github-tag").readText())
+    }
+
+    @Test fun anUpdateWhoseReleaseIsNotRecordedIsNotDoneYet() = inRuntime { context ->
+        val dir = imported(context, "tool")
+        org.robolectric.shadows.ShadowStatFs.registerStats(dir.path, 1000, 1000, 1000)
+        File(dir, "github-tag/x").mkdirs()
+        val problem = AppImageManager.replace(context, "tool", "instance-tool", image(183), mapOf("github-tag" to "2"), AppImageManager.imageState(dir),
+            unpack = { into ->
+                File(into, "app").mkdirs()
+                File(into, "app/AppRun").writeText("new")
+                File(into, "image.AppImage").writeText("new")
+                null
+            }) {}
+        assertEquals("new", File(dir, "app/AppRun").readText())
+        assertEquals(context.getString(R.string.appimg_update_unfinished), problem)
+        assertTrue(File(dir, "github-tag").deleteRecursively())
+        AppImageManager.list(context)
         assertEquals("2", File(dir, "github-tag").readText())
     }
 
