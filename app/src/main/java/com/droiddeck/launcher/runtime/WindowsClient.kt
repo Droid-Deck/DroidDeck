@@ -2,6 +2,7 @@ package com.droiddeck.launcher.runtime
 
 import android.content.Context
 import com.droiddeck.launcher.frontend.Library
+import com.droiddeck.launcher.session.LaunchCoordinator
 import com.droiddeck.launcher.stores.Store
 import java.io.File
 
@@ -18,12 +19,18 @@ class WindowsClient(
     val downloadId: String get() = "${store.id}-client"
     val downloadKey: String get() = "${store.id}:$downloadId"
 
-    @Volatile private var pendingOpen: List<String>? = null
+    private class OpenRequest(val args: List<String>, val since: Long?) {
+        val current: Boolean get() = since == null || since == LaunchCoordinator.mark()
+    }
+
+    @Volatile private var pendingOpen: OpenRequest? = null
+
+    @Volatile private var fetchRequest = 0L
 
     @Volatile var opener: ((List<String>) -> Unit)? = null
         set(value) {
             field = value
-            if (value != null) pendingOpen?.let { args -> pendingOpen = null; value(args) }
+            if (value != null) pendingOpen?.let { request -> pendingOpen = null; if (request.current) value(request.args) }
         }
 
     fun prefix(context: Context) = File(LinuxRuntime.rootDir(context), "$COMPATDATA/$appId")
@@ -61,8 +68,18 @@ class WindowsClient(
         }.getOrNull()
     }
 
-    fun open(args: List<String> = emptyList()) {
-        com.droiddeck.launcher.stores.StoresState.post { opener?.invoke(args) ?: run { pendingOpen = args } }
+    fun open(args: List<String> = emptyList()) = deliver(OpenRequest(args, null))
+
+    internal fun requestFetch(since: Long) {
+        fetchRequest = since
+    }
+
+    internal fun openFetched() = deliver(OpenRequest(emptyList(), fetchRequest))
+
+    private fun deliver(request: OpenRequest) {
+        com.droiddeck.launcher.stores.StoresState.post {
+            if (request.current) opener?.invoke(request.args) ?: run { pendingOpen = request }
+        }
     }
 
     companion object {

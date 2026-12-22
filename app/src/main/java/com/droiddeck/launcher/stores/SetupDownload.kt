@@ -47,7 +47,7 @@ internal class SetupDownload(
                 if (!WindowsClient.setupReady(partial)) throw IOException("not a Windows program")
                 if (!partial.renameTo(file)) throw IOException("could not keep the installer")
                 Log.i(TAG, "${client.store.label}'s installer downloaded")
-                client.open()
+                client.openFetched()
                 StoresState.post { StoresState.notifyLibraryChanged(app) }
                 return file.absolutePath
             } catch (e: IOException) {
@@ -106,9 +106,10 @@ internal class SetupDownload(
         private const val TAG = "SetupDownload"
         private const val ATTEMPTS = 4
 
-        fun openOrFetch(app: Context, client: WindowsClient) {
+        fun openOrFetch(app: Context, client: WindowsClient, since: Long) {
+            client.requestFetch(since)
             if (client.installed(app) || WindowsClient.setupReady(client.setup(app))) {
-                client.open()
+                client.openFetched()
                 settle(app, client, true)
                 return
             }

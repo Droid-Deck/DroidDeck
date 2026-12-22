@@ -2,6 +2,7 @@ package com.droiddeck.launcher.stores.nexon
 
 import android.content.Context
 import com.droiddeck.launcher.runtime.Nexon
+import com.droiddeck.launcher.session.LaunchCoordinator
 import com.droiddeck.launcher.stores.CatalogItem
 import com.droiddeck.launcher.stores.InstalledStoreGame
 import com.droiddeck.launcher.stores.SetupDownload
@@ -17,8 +18,9 @@ object NexonBackend : StoreBackend {
 
     override fun signIn(context: Context) {
         val app = context.applicationContext
+        val since = LaunchCoordinator.mark()
         Thread({
-            SetupDownload.openOrFetch(app, Nexon.CLIENT)
+            SetupDownload.openOrFetch(app, Nexon.CLIENT, since)
         }, "nexon-sign-in").start()
     }
 

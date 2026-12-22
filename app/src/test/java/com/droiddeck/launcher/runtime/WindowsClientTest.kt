@@ -2,7 +2,9 @@ package com.droiddeck.launcher.runtime
 
 import android.content.Context
 import com.droiddeck.launcher.frontend.Library
+import com.droiddeck.launcher.session.LaunchCoordinator
 import com.droiddeck.launcher.session.NoSteamLaunch
+import com.droiddeck.launcher.stores.SetupDownload
 import com.droiddeck.launcher.stores.Store
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -94,12 +96,94 @@ class WindowsClientTest {
     }
 
     @Test fun everyClientEntryUsesItsLaunchScopeAsProfileKey() {
-        Nexon.CLIENT.launcher(context).apply { parentFile!!.mkdirs(); writeText("MZ") }
+        writeSetup(Nexon.CLIENT)
         val setup = Nexon.entry(context)!!
+        assertEquals(Nexon.SETUP, setup.storeId)
         assertEquals(Nexon.APP_ID.toString(), setup.profileKey)
         assertEquals(NoSteamLaunch.scope(setup), setup.profileKey)
+        Nexon.CLIENT.launcher(context).apply { parentFile!!.mkdirs(); writeText("MZ") }
+        val installed = Nexon.entry(context)!!
+        assertNotEquals(Nexon.SETUP, installed.storeId)
+        assertEquals(Nexon.APP_ID.toString(), installed.profileKey)
+        assertEquals(NoSteamLaunch.scope(installed), installed.profileKey)
         assertEquals(BattleNet.APP_ID.toString(), BattleNet.CLIENT.launcherEntry(true)!!.profileKey)
     }
+
+    @Test fun anUndisturbedDownloadOpensItsClient() = eachClient { client, opened ->
+        client.requestFetch(LaunchCoordinator.mark())
+        client.openFetched()
+        idle()
+        assertEquals(1, opened.size)
+    }
+
+    @Test fun aLaunchStartedDuringADownloadIsKept() = eachClient { client, opened ->
+        client.requestFetch(LaunchCoordinator.mark())
+        LaunchCoordinator<String, String>().beginLaunch()
+        client.openFetched()
+        idle()
+        assertEquals(0, opened.size)
+        client.open()
+        idle()
+        assertEquals(1, opened.size)
+    }
+
+    @Test fun aConsumedGameLinkStillBeingPreparedIsKept() = eachClient { client, opened ->
+        client.requestFetch(LaunchCoordinator.mark())
+        val coordinator = LaunchCoordinator<String, String>()
+        val ticket = coordinator.beginLink("link")
+        assertTrue(coordinator.consume(ticket))
+        client.openFetched()
+        idle()
+        assertEquals(0, opened.size)
+    }
+
+    @Test fun aReadyInstallerDoesNotOpenOverANewerLaunch() = eachClient { client, opened ->
+        writeSetup(client)
+        val since = LaunchCoordinator.mark()
+        LaunchCoordinator<String, String>().beginLaunch()
+        SetupDownload.openOrFetch(context, client, since)
+        idle()
+        assertEquals(0, opened.size)
+        SetupDownload.openOrFetch(context, client, LaunchCoordinator.mark())
+        idle()
+        assertEquals(1, opened.size)
+    }
+
+    @Test fun aHeldAutomaticOpenIsDroppedByALaterLaunch() {
+        val opened = mutableListOf<List<String>>()
+        Nexon.CLIENT.opener = null
+        Nexon.CLIENT.requestFetch(LaunchCoordinator.mark())
+        Nexon.CLIENT.openFetched()
+        idle()
+        LaunchCoordinator<String, String>().beginLaunch()
+        Nexon.CLIENT.opener = { opened.add(it) }
+        assertEquals(0, opened.size)
+        Nexon.CLIENT.opener = null
+        Nexon.CLIENT.requestFetch(LaunchCoordinator.mark())
+        Nexon.CLIENT.openFetched()
+        idle()
+        Nexon.CLIENT.opener = { opened.add(it) }
+        assertEquals(1, opened.size)
+        Nexon.CLIENT.opener = null
+    }
+
+    private fun eachClient(block: (WindowsClient, List<List<String>>) -> Unit) = WindowsClient.all.forEach { client ->
+        val opened = mutableListOf<List<String>>()
+        client.opener = null
+        client.opener = { opened.add(it) }
+        try {
+            block(client, opened)
+        } finally {
+            client.opener = null
+        }
+    }
+
+    private fun writeSetup(client: WindowsClient) = client.setup(context).apply {
+        parentFile!!.mkdirs()
+        writeBytes(ByteArray(WindowsClient.MIN_SETUP.toInt()).also { it[0] = 'M'.code.toByte(); it[1] = 'Z'.code.toByte() })
+    }
+
+    private fun idle() = org.robolectric.shadows.ShadowLooper.idleMainLooper()
 
     @Test fun anOpenRequestWithoutAFrontEndWaitsForTheNextOpener() {
         val opened = mutableListOf<List<String>>()

@@ -9,6 +9,12 @@ package com.droiddeck.launcher.session
 internal class LaunchTicket internal constructor(val serial: Long)
 
 internal class LaunchCoordinator<O : Any, R : Any> {
+    companion object {
+        private val requests = java.util.concurrent.atomic.AtomicLong()
+
+        fun mark(): Long = requests.get()
+    }
+
     internal class Link<O : Any, R : Any> internal constructor(
         val ticket: LaunchTicket,
         val owner: O,
@@ -25,6 +31,7 @@ internal class LaunchCoordinator<O : Any, R : Any> {
 
     /** A launch that is allowed to proceed; it supersedes any pending link. */
     fun beginLaunch(): LaunchTicket {
+        requests.incrementAndGet()
         val ticket = LaunchTicket(++next)
         current = ticket
         pending = null
@@ -34,6 +41,7 @@ internal class LaunchCoordinator<O : Any, R : Any> {
 
     /** A game-link intent; it supersedes any earlier launch or link. */
     fun beginLink(owner: O): LaunchTicket {
+        requests.incrementAndGet()
         val ticket = LaunchTicket(++next)
         current = ticket
         pending = Link(ticket, owner, null)

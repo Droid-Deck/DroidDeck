@@ -66,8 +66,9 @@ object BattleNetClient {
 
     fun signIn(context: Context) {
         val app = context.applicationContext
+        val since = com.droiddeck.launcher.session.LaunchCoordinator.mark()
         work.execute {
-            SetupDownload.openOrFetch(app, BattleNet.CLIENT)
+            SetupDownload.openOrFetch(app, BattleNet.CLIENT, since)
         }
     }
 

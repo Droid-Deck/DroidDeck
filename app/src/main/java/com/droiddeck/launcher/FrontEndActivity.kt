@@ -2297,8 +2297,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     // A restarted launcher starts before the old one stops, so each clears the hooks only if they are still its own.
     private val libraryHook: () -> Unit = { refreshAddedGames(); refresh() }
-    private val battleNetHook: (List<String>) -> Unit = { args -> if (launchCoordinator.pendingLink() == null) openBattleNet(args) }
-    private val nexonHook: (List<String>) -> Unit = { if (launchCoordinator.pendingLink() == null) openNexon() }
+    private val battleNetHook: (List<String>) -> Unit = { args -> openBattleNet(args) }
+    private val nexonHook: (List<String>) -> Unit = { openNexon() }
 
     private fun startSteamAtStartupIfEnabled(cold: Boolean = false) {
         if (shortcutLaunch || intent.getBooleanExtra(EXTRA_RESTARTED, false)) return
@@ -3146,13 +3146,14 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private fun openNexon() {
         val app = applicationContext
         val ticket = beginUiLaunch()
+        val since = com.droiddeck.launcher.session.LaunchCoordinator.mark()
         Thread({
             val entry = com.droiddeck.launcher.runtime.Nexon.entry(app)
             ui.post {
                 if (isDestroyed || !launchCoordinator.isCurrent(ticket)) return@post
                 if (entry != null) launchWithoutSteam(entry, false, ticket = ticket)
                 else Thread({
-                    com.droiddeck.launcher.stores.SetupDownload.openOrFetch(app, com.droiddeck.launcher.runtime.Nexon.CLIENT)
+                    com.droiddeck.launcher.stores.SetupDownload.openOrFetch(app, com.droiddeck.launcher.runtime.Nexon.CLIENT, since)
                 }, "nexon-setup").start()
             }
         }, "nexon-open").start()
