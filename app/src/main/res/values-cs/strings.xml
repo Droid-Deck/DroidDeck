@@ -641,7 +641,7 @@
     <string name="perf_client_ui">Rozhraní klienta</string>
     <string name="perf_steam_ui">Rozhraní Steamu</string>
     <string name="perf_steam_ui_lite">Odlehčené rozhraní Steamu</string>
-    <string name="perf_steam_ui_lite_hint">Vypne rozmazání a dlouhé ozdobné animace Steamu, které zpomalují Big Picture, když Steam kreslí bez GPU (většina zařízení s Mali). Automaticky je v takovém případě vypne. Projeví se při spuštění Steamu.</string>
+    <string name="perf_steam_ui_lite_hint">Vypne rozmazání a dlouhé ozdobné animace Steamu, když je rozhraní skládáno softwarově, a sníží tak zátěž Big Picture. Automatický režim je zapne pouze při potvrzeném softwarovém skládání a zůstane vypnutý, když rozhraní skládá GPU. Projeví se při spuštění Steamu.</string>
     <string name="perf_steam_download_pause">Pozastavit stahování při používání ovládání</string>
     <string name="perf_steam_download_pause_hint">Stahování ve Steamu se pozastaví po stisku tlačítka a pokračuje 30 sekund po posledním stisku, aby Big Picture reagoval plynule. Ne při otevřené stránce Stahování. Automaticky se tak děje, když Steam kreslí bez GPU. Projeví se při spuštění Steamu.</string>
     <string name="perf_glthread">Vícevláknové GL</string>

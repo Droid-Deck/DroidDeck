@@ -635,7 +635,7 @@
     <string name="perf_client_ui">Giao diện client</string>
     <string name="perf_steam_ui">Giao diện Steam</string>
     <string name="perf_steam_ui_lite">Giao diện Steam nhẹ hơn</string>
-    <string name="perf_steam_ui_lite_hint">Tắt hiệu ứng làm mờ và các hoạt ảnh trang trí dài của Steam, vốn làm Big Picture chậm khi Steam vẽ không dùng GPU (phần lớn thiết bị Mali). Tự động sẽ tắt chúng trong trường hợp đó. Áp dụng khi Steam khởi động.</string>
+    <string name="perf_steam_ui_lite_hint">Tắt hiệu ứng làm mờ và các hoạt ảnh trang trí dài của Steam khi giao diện được ghép bằng phần mềm, giúp giảm tải cho Big Picture. Tự động chỉ bật tính năng này khi xác nhận giao diện được ghép bằng phần mềm và vẫn tắt khi GPU đang ghép giao diện. Áp dụng khi Steam khởi động.</string>
     <string name="perf_steam_download_pause">Tạm dừng tải xuống khi bạn dùng nút điều khiển</string>
     <string name="perf_steam_download_pause_hint">Tải xuống của Steam tạm dừng khi bạn nhấn một nút và tiếp tục 30 giây sau lần nhấn cuối, để Big Picture phản hồi mượt mà. Không áp dụng khi trang Tải xuống đang mở. Tự động làm vậy khi Steam vẽ không dùng GPU. Áp dụng khi Steam khởi động.</string>
     <string name="perf_glthread">GL đa luồng</string>
