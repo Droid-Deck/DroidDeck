@@ -313,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">Inversează A/B și X/Y</string>
+    <string name="switch_pro_input_hint">Pentru jucătorul 1: alege controlerul care trimite A din dreapta și X de sus. Lasă dezactivat pentru ordinea butoanelor Xbox.</string>
     <string name="mode_controller_x360">Controller Xbox 360</string>
     <string name="mode_controller_note">Deck: butonul Acces rapid și giroscopul. Steam Controller: la fel, cu senzori de strângere pe butoanele din spate. DualShock 4 și DualSense: giroscop, și trackpadurile ca touchpad propriu. Xbox 360: deschide Acces rapid cu Guide+A.</string>
     <string name="mode_back">Înapoi</string>

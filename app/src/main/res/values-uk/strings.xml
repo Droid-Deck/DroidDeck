@@ -313,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">Поміняти місцями A/B та X/Y</string>
+    <string name="switch_pro_input_hint">Для гравця 1: виберіть контролер, який надсилає A праворуч і X зверху. Для розкладки кнопок Xbox залиште вимкненим.</string>
     <string name="mode_controller_x360">Контролер Xbox 360</string>
     <string name="mode_controller_note">Deck: кнопка швидкого доступу й гіроскоп. Steam Controller: те саме плюс датчики хвату на задніх кнопках. DualShock 4 і DualSense: гіроскоп, а трекпади працюють як їхня сенсорна панель. Xbox 360: меню швидкого доступу відкривається комбінацією Guide+A.</string>
     <string name="mode_back">Кнопка Back</string>

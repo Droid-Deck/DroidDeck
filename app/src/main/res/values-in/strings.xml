@@ -313,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">Tukar A/B dan X/Y</string>
+    <string name="switch_pro_input_hint">Untuk pemain 1: pilih kontroler yang mengirim A dari kanan dan X dari atas. Biarkan nonaktif untuk urutan tombol Xbox.</string>
     <string name="mode_controller_x360">Pengontrol Xbox 360</string>
     <string name="mode_controller_note">Deck: tombol Quick Access dan giroskop. Steam Controller: sama, dengan grip sense pada tombol belakang. DualShock 4 dan DualSense: giroskop, dan trackpad sebagai touchpad-nya. Xbox 360: buka Quick Access dengan Guide+A.</string>
     <string name="mode_back">Kembali</string>

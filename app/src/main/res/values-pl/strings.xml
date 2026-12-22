@@ -313,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">Zamień A/B i X/Y</string>
+    <string name="switch_pro_input_hint">Dla gracza 1: wybierz kontroler, który wysyła A z prawej i X z góry. Pozostaw wyłączone dla układu przycisków Xbox.</string>
     <string name="mode_controller_x360">Kontroler Xbox 360</string>
     <string name="mode_controller_note">Deck: przycisk szybkiego dostępu i żyroskop. Steam Controller: to samo oraz wykrywanie chwytu na tylnych przyciskach. DualShock 4 i DualSense: żyroskop, a gładziki działają jako ich touchpad. Xbox 360: szybki dostęp otwiera Guide+A.</string>
     <string name="mode_back">Wstecz</string>

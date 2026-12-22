@@ -313,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">Εναλλαγή A/B και X/Y</string>
+    <string name="switch_pro_input_hint">Για τον παίκτη 1: επιλέξτε το χειριστήριο που στέλνει A από δεξιά και X από πάνω. Αφήστε το ανενεργό για τη διάταξη κουμπιών Xbox.</string>
     <string name="mode_controller_x360">Χειριστήριο Xbox 360</string>
     <string name="mode_controller_note">Deck: κουμπί Quick Access και γυροσκόπιο. Steam Controller: το ίδιο, με αίσθηση λαβής στα πίσω κουμπιά. DualShock 4 και DualSense: γυροσκόπιο, και τα trackpad ως πινακίδα αφής τους. Xbox 360: ανοίξτε το Quick Access με Guide+A.</string>
     <string name="mode_back">Πίσω</string>
