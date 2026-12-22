@@ -20,6 +20,9 @@ seed_no_screensaver_in_game = MODULE['seed_no_screensaver_in_game']
 initialize_screensaver = MODULE['initialize_screensaver']
 seed_bouncing_logo = MODULE['seed_bouncing_logo']
 initialize_screensaver_choice = MODULE['initialize_screensaver_choice']
+game_resolution = MODULE['game_resolution']
+account_dir = MODULE['account_dir']
+initialize_game_resolution = MODULE['initialize_game_resolution']
 
 
 class SteamUiScaleTest(unittest.TestCase):
@@ -310,3 +313,105 @@ class SteamScreensaverTest(unittest.TestCase):
                 initialize_screensaver(self.root)
             self.assertEqual(text, self.config.read_text())
             self.assertFalse(self.marker.exists())
+
+
+LOGIN_USERS = '''"users"
+{
+\t"76561198000000001"
+\t{
+\t\t"AccountName"\t\t"old"
+\t\t"MostRecent"\t\t"0"
+\t}
+\t"76561198000000002"
+\t{
+\t\t"AccountName"\t\t"current"
+\t\t"MostRecent"\t\t"1"
+\t}
+}
+'''
+
+LOCAL_CONFIG = '''"UserLocalConfigStore"
+{
+\t"apps"
+\t{
+\t\t"24740"
+\t\t{
+\t\t\t"CDDialog"\t\t"1"
+\t\t}
+\t}
+}
+'''
+
+
+class SteamGameResolutionTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        (self.root / 'config').mkdir()
+        (self.root / 'config/loginusers.vdf').write_text(LOGIN_USERS)
+        self.config = self.root / 'userdata/39734274/config/localconfig.vdf'
+        self.config.parent.mkdir(parents=True)
+        self.config.write_text(LOCAL_CONFIG)
+        (self.root / 'userdata/39734273/config').mkdir(parents=True)
+        self.marker = self.config.with_name('droiddeck-game-resolution-initialized')
+
+    def setting(self):
+        gamescope = parse(self.config.read_text()).get('UserLocalConfigStore').get('Gamescope')
+        return gamescope.get('GameResolutionGlobal') if gamescope is not None else None
+
+    def test_games_get_720_lines_in_the_session_shape_never_narrower_than_16_9(self):
+        self.assertEqual('1280x720', game_resolution(1920, 1080))
+        self.assertEqual('1600x720', game_resolution(2400, 1080))
+        self.assertEqual('1280x720', game_resolution(1920, 1200))
+        self.assertIsNone(game_resolution(1280, 720))
+        self.assertIsNone(game_resolution(1080, 1920))
+
+    def test_the_signed_in_account_gets_it_as_steam_writes_it(self):
+        self.assertTrue(initialize_game_resolution(self.root, 1920, 1080))
+        self.assertEqual('1280x720', self.setting())
+        self.assertTrue(self.config.read_text().endswith(
+            '\t}\n\t"Gamescope"\n\t{\n\t\t"GameResolutionGlobal"\t\t"1280x720"\n\t}\n}\n'))
+        self.assertTrue(self.marker.exists())
+        self.assertFalse((self.root / 'userdata/39734273/config/localconfig.vdf').exists())
+
+    def test_it_goes_beside_other_gamescope_settings(self):
+        self.config.write_text('"UserLocalConfigStore"\n{\n\t"Gamescope"\n\t{\n\t\t"Other"\t\t"1"\n\t}\n}\n')
+        initialize_game_resolution(self.root, 1920, 1080)
+        gamescope = parse(self.config.read_text()).get('UserLocalConfigStore').get('Gamescope')
+        self.assertEqual(('1', '1280x720'), (gamescope.get('Other'), gamescope.get('GameResolutionGlobal')))
+
+    def test_users_choice_is_kept(self):
+        self.config.write_text('"UserLocalConfigStore"\n{\n\t"Gamescope"\n\t{\n\t\t"GameResolutionGlobal"\t\t"Native"\n\t}\n}\n')
+        self.assertFalse(initialize_game_resolution(self.root, 1920, 1080))
+        self.assertEqual('Native', self.setting())
+        self.assertTrue(self.marker.exists())
+
+    def test_a_later_change_survives_restart(self):
+        initialize_game_resolution(self.root, 1920, 1080)
+        self.config.write_text(LOCAL_CONFIG)
+        self.assertFalse(initialize_game_resolution(self.root, 1920, 1080))
+        self.assertIsNone(self.setting())
+
+    def test_retried_until_the_session_is_larger_than_720p_and_the_account_has_a_config(self):
+        self.assertFalse(initialize_game_resolution(self.root, 1280, 720))
+        self.assertFalse(self.marker.exists())
+        self.config.unlink()
+        self.assertFalse(initialize_game_resolution(self.root, 1920, 1080))
+        self.assertFalse(self.marker.exists())
+        self.config.write_text(LOCAL_CONFIG)
+        self.assertTrue(initialize_game_resolution(self.root, 1920, 1080))
+
+    def test_no_account_is_guessed(self):
+        (self.root / 'config/loginusers.vdf').unlink()
+        self.assertIsNone(account_dir(self.root))
+        self.assertFalse(initialize_game_resolution(self.root, 1920, 1080))
+        self.assertIsNone(self.setting())
+
+    def test_invalid_config_is_never_rewritten_or_marked_initialized(self):
+        text = '"UserLocalConfigStore"\n{\n\t"Gamescope" "bad"\n}\n'
+        self.config.write_text(text)
+        with self.assertRaises(ValueError):
+            initialize_game_resolution(self.root, 1920, 1080)
+        self.assertEqual(text, self.config.read_text())
+        self.assertFalse(self.marker.exists())

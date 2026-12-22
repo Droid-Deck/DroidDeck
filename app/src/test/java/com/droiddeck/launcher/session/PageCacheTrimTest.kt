@@ -1,10 +1,13 @@
 package com.droiddeck.launcher.session
 
+import com.droiddeck.launcher.session.PageCacheTrim.Scan
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -36,6 +39,166 @@ class PageCacheTrimTest {
 
     @Test fun aFirstListNoTrimNeededOwesNothing() =
         assertEquals(emptyList<String>(), PageCacheTrim.unadvised(null, paths("/a"), missed = false).names())
+
+    private val local = File("/guest")
+    private val card = File("/storage/card")
+    private val recent = PageCacheTrim.RecentScan()
+    private fun session() = PageCacheTrim.Lists(local, recent)
+
+    @Test fun onlyOneListWorkerCanReserveCardWatches() {
+        PageCacheTrim.CardWatch().use { first ->
+            PageCacheTrim.CardWatch().use { next ->
+                assertTrue(first.reset() != null)
+                assertNull(next.reset())
+                first.scan = Scan(card, 0, emptyList())
+                first.expire(2 * PageCacheTrim.RESCAN_MS - 1)
+                assertNull(next.reset())
+                first.expire(2 * PageCacheTrim.RESCAN_MS)
+                assertTrue(next.reset() != null)
+                first.close()
+                assertNull(first.reset())
+            }
+            assertTrue(first.reset() != null)
+        }
+    }
+
+    @Test fun cleanEventsCannotExtendAWatchIndefinitely() {
+        val at = 37L
+        val first = at + PageCacheTrim.RESCAN_MS
+        val next = first + PageCacheTrim.RESCAN_MS
+        val scan = Scan(card, at, emptyList())
+        assertTrue(scan.canTrustWatch(card, first))
+        assertTrue(scan.canTrustWatch(card, next - 1))
+        assertFalse(scan.canTrustWatch(card, next))
+        assertFalse(scan.canTrustWatch(card, next + 1))
+        assertFalse(scan.canTrustWatch(local, first))
+        assertFalse(Scan(card, at, emptyList(), PageCacheTrim.Coverage.PARTIAL).canTrustWatch(card, first))
+    }
+
+    @Test fun aRestartCanTrimTheCardBeforeTheGuestWalkFinishes() {
+      val files = listOf(byteArrayOf(0xff.toByte()))
+      val previous = session()
+      previous.publish(Scan(card, 0, files)) { true }
+      previous.publish(Scan(local, 1, paths("/private"))) { true }
+      val next = session()
+      val deadline = PageCacheTrim.RESCAN_MS
+
+      assertSame(files, next.forTrim(card, deadline - 1)?.files)
+      assertNull(next.forTrim(local, deadline - 1))
+      assertNull(next.forTrim(File("/storage/other"), deadline - 1))
+      assertFalse(next.needsScan(card, deadline - 1))
+      assertTrue(next.needsScan(card, deadline))
+      assertNull(session().forTrim(card, deadline))
+      assertNull(recent.lookup(card, deadline - 1))
+    }
+
+    @Test fun anIncompleteWalkCanServeAMissedTrimButNotTheNextSession() {
+      val first = session()
+      assertNull(first.forTrim(card, 0))
+      val partial = Scan(card, 1, paths("/readable"), PageCacheTrim.Coverage.PARTIAL)
+      assertTrue(first.publish(partial) { true })
+      assertSame(partial.files, first.forTrim(card, 2)?.files)
+      assertEquals(listOf("/readable"), first.takeLate().single().files.names())
+      assertTrue(session().needsScan(card, 3))
+    }
+
+    @Test fun aWarmScanKeepsLateAdviceLocalToTheCurrentSession() {
+      val first = session()
+      assertNull(first.forTrim(card, 0))
+      first.publish(Scan(card, 1, paths("/old"))) { true }
+      val next = session()
+      assertFalse(next.needsScan(card, 2))
+      assertTrue(next.takeLate().isEmpty())
+      assertEquals(listOf("/old"), next.forTrim(card, 3)?.files?.names())
+      next.publish(Scan(card, 1 + PageCacheTrim.RESCAN_MS, paths("/old", "/new"))) { true }
+      assertEquals(listOf("/new"), next.takeLate().single().files.names())
+      assertEquals(listOf("/old"), first.takeLate().single().files.names())
+    }
+
+    @Test fun refreshRetriesOnlyFailedNamesEvenWhenTheListWasBorrowed() {
+      val missing = byteArrayOf(0xff.toByte())
+      val sibling = byteArrayOf(0xfe.toByte())
+      session().publish(Scan(card, 0, listOf(missing, sibling))) { true }
+      val next = session()
+      val batch = requireNotNull(next.forTrim(card, 1))
+      next.finish(batch, listOf(missing))
+      assertFalse(next.needsScan(card, 2))
+      val recovered = missing.copyOf()
+      next.publish(Scan(card, PageCacheTrim.RESCAN_MS, listOf(recovered, sibling.copyOf()))) { true }
+      val retry = next.takeLate().single()
+      assertSame(recovered, retry.files.single())
+      next.finish(retry, emptyList())
+      next.publish(Scan(card, 2 * PageCacheTrim.RESCAN_MS, listOf(missing, sibling))) { true }
+      assertTrue(next.takeLate().isEmpty())
+    }
+
+    @Test fun failedAdviceRacingARefreshRetriesOnlyFilesStillListed() {
+      val lists = session()
+      lists.publish(Scan(card, 0, paths("/returned", "/gone", "/ok"))) { true }
+      val batch = requireNotNull(lists.forTrim(card, 1))
+      lists.publish(Scan(card, PageCacheTrim.RESCAN_MS, paths("/returned", "/ok"))) { true }
+      lists.finish(batch, batch.files.take(2))
+      assertEquals(listOf("/returned"), lists.takeLate().single().files.names())
+    }
+
+    @Test fun aSuccessfulTrimBeforeRefreshClearsTheEarlierFailure() {
+      val lists = session()
+      lists.publish(Scan(card, 0, paths("/game"))) { true }
+      val batch = requireNotNull(lists.forTrim(card, 1))
+      lists.finish(batch, batch.files)
+      lists.finish(requireNotNull(lists.forTrim(card, 2)), emptyList())
+      lists.publish(Scan(card, PageCacheTrim.RESCAN_MS, paths("/game"))) { true }
+      assertTrue(lists.takeLate().isEmpty())
+    }
+
+    @Test fun aSuccessfulSubsetRetryClearsOnlyTheAttemptedNames() {
+      val lists = session()
+      val scan = Scan(card, 0, paths("/recovered", "/failed"))
+      lists.publish(scan) { true }
+      lists.finish(requireNotNull(lists.forTrim(card, 1)), scan.files)
+      lists.finish(PageCacheTrim.Advice(scan, paths("/recovered")), emptyList())
+      lists.publish(Scan(card, PageCacheTrim.RESCAN_MS, paths("/recovered", "/failed"))) { true }
+      assertEquals(listOf("/failed"), lists.takeLate().single().files.names())
+    }
+
+    @Test fun publicationAndLateFailureQueueEachRawPathOnlyOnce() {
+      val lists = session()
+      val first = byteArrayOf(0xff.toByte())
+      val second = byteArrayOf(0xfe.toByte())
+      lists.publish(Scan(card, 0, listOf(first, second))) { true }
+      lists.finish(requireNotNull(lists.forTrim(card, 1)), listOf(first))
+      val outstanding = requireNotNull(lists.forTrim(card, 2))
+      val refreshed = listOf(first.copyOf(), second.copyOf())
+      lists.publish(Scan(card, PageCacheTrim.RESCAN_MS, refreshed)) { true }
+      lists.finish(outstanding, outstanding.files)
+      assertEquals(refreshed, lists.takeLate().flatMap { it.files })
+      assertTrue(lists.takeLate().isEmpty())
+    }
+
+    @Test fun aCancelledCollectorCannotPublishItsPartialListWhenTheServiceRunsAgain() {
+      var running = true
+      val active = PageCacheTrim.untilCancelled { running }
+      assertTrue(active.asBoolean)
+      running = false
+      assertFalse(active.asBoolean)
+      running = true
+      val first = session()
+      assertFalse(first.publish(Scan(card, 0, paths("/partial")), active))
+      assertNull(first.forTrim(card, 1))
+      assertNull(session().forTrim(card, 1))
+    }
+
+    @Test fun aCancelledWalkAndAnOldExpiryCannotReplaceANewerScan() {
+      val current = paths("/current")
+      val first = session()
+      assertTrue(first.publish(Scan(card, 0, emptyList())) { true })
+      assertTrue(session().publish(Scan(card, 1000, current)) { true })
+      assertFalse(first.publish(Scan(card, 2000, paths("/partial"))) { false })
+      recent.expire(PageCacheTrim.RESCAN_MS)
+      assertSame(current, session().forTrim(card, PageCacheTrim.RESCAN_MS)?.files)
+      recent.expire(PageCacheTrim.RESCAN_MS + 1000)
+      assertNull(session().forTrim(card, PageCacheTrim.RESCAN_MS + 1000))
+    }
 
     @Test fun bigFilesSkipLinksButEnterALinkedRoot() {
         fun big(dir: Path, name: String): Path = Files.createFile(dir.resolve(name)).also {

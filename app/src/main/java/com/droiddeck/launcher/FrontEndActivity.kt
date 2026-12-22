@@ -606,6 +606,13 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
     }
     private var settingsMode by mutableStateOf<String?>(null)
+    // The in-game menu on the other screen can change these while this sheet stays open.
+    private val suspendPrefListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (SessionPrefs.isSuspendKey(key)) ui.post {
+            settingsMode?.let { suspendPolicy = SessionPrefs.suspendPolicy(this, it) }
+            steamDownloadsInBackground = SessionPrefs.steamDownloadsInBackground(this)
+        }
+    }
     private var resolution by mutableStateOf(com.droiddeck.launcher.session.SessionDisplay.DEFAULT_RESOLUTION)
     private var resolutionPortrait by mutableStateOf(com.droiddeck.launcher.session.SessionDisplay.LINK_LANDSCAPE)
     private var fexPreset by mutableStateOf("")
@@ -712,7 +719,6 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var bridgeFellBackMemory by mutableStateOf(false)
     private var clearCachedApps by mutableStateOf(false)
     private var adbPaired by mutableStateOf(false)
-    private var memoryHud by mutableStateOf(SessionPrefs.MEMORY_HUD_OFF)
     private var backgroundAppLimit by mutableStateOf(com.droiddeck.launcher.core.BackgroundAppLimit.OFF)
     private var showRoms by mutableStateOf(false)
     private var homeAppSelected by mutableStateOf(false)
@@ -831,6 +837,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     private fun waitForCompat(next: Intent, menuInstall: Boolean = protons.protonBusyId != null) {
         if (compatLaunch != null) return
+        protons.yieldToLaunch()
         com.droiddeck.launcher.ui.LaunchOrigin.take()
         com.droiddeck.launcher.ui.LaunchOrigin.flooding = null
         val waiting = CompatLaunch(Intent(next), com.droiddeck.launcher.session.LoadingState(this), menuInstall)
@@ -964,7 +971,15 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     private fun readGameIntent(request: Intent, fresh: Boolean = true) {
         request.getStringExtra(com.droiddeck.launcher.stores.download.StoreDownloadService.EXTRA_NAV)?.let { navRequest = it; request.removeExtra(com.droiddeck.launcher.stores.download.StoreDownloadService.EXTRA_NAV) }
-        request.data?.let(com.droiddeck.launcher.nexus.NexusInstaller::parseLink)?.let { link ->
+        request.data?.takeIf { com.droiddeck.launcher.nexus.NexusOAuth.available && com.droiddeck.launcher.nexus.NexusOAuth.isCallback(it) }?.let { uri ->
+            if (fresh && request.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) com.droiddeck.launcher.nexus.NexusOAuth.receive(this, uri)
+            navRequest = com.droiddeck.launcher.ui.NEXUS_TAB
+            request.data = null
+            gameLinkReading = false
+            syncDualPanel()
+            return
+        }
+        request.data?.takeIf { com.droiddeck.launcher.nexus.NexusOAuth.available }?.let(com.droiddeck.launcher.nexus.NexusInstaller::parseLink)?.let { link ->
             com.droiddeck.launcher.nexus.NexusInstaller.incoming = link
             navRequest = com.droiddeck.launcher.ui.NEXUS_TAB
             request.data = null
@@ -984,7 +999,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
         request.data?.takeIf { it.scheme == "droiddeck" && it.host == "settings" }?.let { uri ->
             val section = uri.pathSegments.firstOrNull()
-            navRequest = if (section in setOf("storage", "sync", "downloads", "decky", "boot-movies", "npu", "nexus")) section
+            val tabs = setOf("storage", "sync", "downloads", "decky", "boot-movies", "npu") +
+                if (com.droiddeck.launcher.nexus.NexusOAuth.available) setOf("nexus") else emptySet()
+            navRequest = if (section in tabs) section
                 else "settings:" + (com.droiddeck.launcher.ui.SettingsSection.of(section) ?: com.droiddeck.launcher.ui.SettingsSection.OVERVIEW).key
             request.data = null
             gameLinkReading = false
@@ -1370,6 +1387,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.AppTheme)
         super.onCreate(savedInstanceState)
+        SessionPrefs.sessionPrefs(this).registerOnSharedPreferenceChangeListener(suspendPrefListener)
         drivers.restartBlocked = ::runtimeChangesBlocked
         drivers.onRouteChanged = { ui.post { refreshSteamGpuDrawing() } }
         drivers.loadTpUbwcMode()
@@ -1489,7 +1507,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         vacDiagnostics = vacDiagnostics, agentCommands = agentCommands,
                         graphicsLogs = graphicsLogs, steamGpuDrawing = steamGpuDrawing, bridgeFellBack = bridgeFellBack, bridgeFellBackMemory = bridgeFellBackMemory,
                         buildWatermark = buildWatermark,
-                        clearCachedApps = clearCachedApps, adbPaired = adbPaired, memoryHud = memoryHud, backgroundAppLimit = backgroundAppLimit,
+                        clearCachedApps = clearCachedApps, adbPaired = adbPaired, backgroundAppLimit = backgroundAppLimit,
                         tpUbwcMode = drivers.tpUbwcModeForDevice(), tpUbwcRestartRequired = drivers.tpUbwcRestartRequired(), canRestartApp = !runtimeChangesBlocked(),
                         steamGames = steamGames, steamGamesX64 = steamGamesX64, emulators = emulatorList, running = runningLabel,
                         frozenSessions = frozenSessions.map {
@@ -1782,7 +1800,6 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                             agentCommands = com.droiddeck.launcher.agent.AgentAccess.commandsEnabled(this)
                         },
                         onClearCachedApps = { on -> SessionPrefs.setClearCachedApps(this, on); clearCachedApps = on },
-                        onMemoryHud = { value -> SessionPrefs.setMemoryHud(this, value); memoryHud = value },
                         onTpUbwcMode = { drivers.chooseTpUbwcMode(it) },
                         onRestartApp = { drivers.restartApp() },
                         onBackgroundAppLimit = { limit ->
@@ -2211,8 +2228,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             com.droiddeck.launcher.ui.DualScreenPanel.yieldTo(taskId, true)
             window.decorView.postDelayed({ if (hasWindowFocus()) com.droiddeck.launcher.ui.DualScreenPanel.yieldTo(taskId, false) }, 1500)
         }
+        val launchDisplay = if (outside && options == null) com.droiddeck.launcher.ui.DualScreenPanel.outsideLaunchDisplay(ownDisplayId()) else null
         try {
-            super.startActivityForResult(intent, requestCode, options)
+            super.startActivityForResult(intent, requestCode, launchDisplay?.let { ActivityOptions.makeBasic().setLaunchDisplayId(it).toBundle() } ?: options)
         } catch (e: RuntimeException) {
             if (outside) com.droiddeck.launcher.ui.DualScreenPanel.yieldTo(taskId, false)
             throw e
@@ -2463,6 +2481,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (settingsMode == SessionService.MODE_STEAM) refreshFoundSteamLibraries()
         settingsMode?.let { mode ->
             hdrOn = SessionPrefs.hdr(this, mode)
+            suspendPolicy = SessionPrefs.suspendPolicy(this, mode)
+            steamDownloadsInBackground = SessionPrefs.steamDownloadsInBackground(this)
             if (mode == SessionService.MODE_STEAM) loadPicturePositions()
         }
         compatLaunchVisible = true
@@ -2606,6 +2626,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     override fun onDestroy() {
+        SessionPrefs.sessionPrefs(this).unregisterOnSharedPreferenceChangeListener(suspendPrefListener)
         // The queued launch was saved before this; a restored activity keeps its copy, and this one must not start it too.
         if (com.droiddeck.launcher.session.Onboarding.onFirstRunReady === firstRunReady) com.droiddeck.launcher.session.Onboarding.onFirstRunReady = null
         queuedLaunchRunner.destroy()
@@ -2670,7 +2691,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     private fun refreshSecondScreenDisplays() {
         if (!::displayManager.isInitialized) return
-        val ownDisplayId = if (android.os.Build.VERSION.SDK_INT >= 30) display?.displayId ?: android.view.Display.DEFAULT_DISPLAY else @Suppress("DEPRECATION") windowManager.defaultDisplay.displayId
+        val ownDisplayId = ownDisplayId()
         dualScreenMode = SessionPrefs.dualScreenMode(this)
         secondScreenDisplays = SecondScreenDisplays.available(displayManager, ownDisplayId)
         ownScreen = ownDisplayId.takeIf { it != Display.DEFAULT_DISPLAY }?.let { id ->
@@ -2684,6 +2705,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         dualDisplayId = target?.displayId ?: -1
         syncDualPanel()
     }
+
+    private fun ownDisplayId(): Int =
+        if (android.os.Build.VERSION.SDK_INT >= 30) display?.displayId ?: android.view.Display.DEFAULT_DISPLAY else @Suppress("DEPRECATION") windowManager.defaultDisplay.displayId
 
     private fun syncDualPanel() {
         if (launchPending()) return
@@ -3118,10 +3142,15 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 },
                 onTouch = { t -> SessionPrefs.setTouchMode(this, t); touchMode = t },
                 onPen = { key, value -> SessionPrefs.setPenSetting(this, key, value); pen = SessionPrefs.pen(this) },
-                onSuspendPolicy = { policy -> SessionPrefs.setSuspendPolicy(this, mode, policy); suspendPolicy = policy },
+                onSuspendPolicy = { policy ->
+                    SessionPrefs.setSuspendPolicy(this, mode, policy)
+                    suspendPolicy = policy
+                    if (SessionPrefs.prefMode(SessionState.mode) == SessionPrefs.prefMode(mode)) SessionService.suspendPolicyChanged(this)
+                },
                 onSteamDownloadsInBackground = { enabled ->
                     SessionPrefs.setSteamDownloadsInBackground(this, enabled)
                     steamDownloadsInBackground = enabled
+                    if (SessionPrefs.prefMode(SessionState.mode) == SessionService.MODE_STEAM) SessionService.suspendPolicyChanged(this)
                 },
                 onDiskSpill = { on -> SessionPrefs.setDiskSpill(this, on); diskSpill = on },
                 onPipAutoEnter = { on -> SessionPrefs.setPipAutoEnter(this, on); pipAutoEnter = on },
@@ -3667,7 +3696,6 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         bridgeFellBackMemory = SessionPrefs.bridgeFellBackForMemory(this)
         clearCachedApps = SessionPrefs.clearCachedApps(this)
         adbPaired = WirelessAdbFix.hasSavedPairing(this)
-        memoryHud = SessionPrefs.memoryHud(this)
         backgroundAppLimit = SessionPrefs.backgroundAppLimit(this)
         sessionSnapshots = SessionPrefs.sessionSnapshots(this)
         frozenSessions = com.droiddeck.launcher.session.SessionSnapshots.all(this)

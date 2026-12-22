@@ -87,6 +87,10 @@ def buildBranch = providers.environmentVariable('GITHUB_HEAD_REF').getOrNull()?.
     ?: gitValue(['branch', '--show-current']) ?: ''
 def escapeJava = { String value -> value.replace('\\', '\\\\').replace('"', '\\"').replace('\n', ' ').replace('\r', ' ') }
 def ciBuild = providers.environmentVariable('GITHUB_ACTIONS').getOrNull() == 'true'
+// The client ID Nexus Mods registered for DroidDeck; an empty -PnexusOAuthClient turns Nexus Mods off in a build.
+def nexusOAuthClient = project.hasProperty('nexusOAuthClient') ? project.property('nexusOAuthClient').toString().trim() : 'droiddeck'
+// Nexus Mods only redirects to the address it registered with the client; the manifest routes the nxm scheme to FrontEndActivity.
+def nexusOAuthRedirect = project.findProperty('nexusOAuthRedirect')?.toString()?.trim() ?: 'nxm://oauth/callback'
 // The Unit tests workflow compiles no APK, so it has no add-on packs to pin.
 def unitTestsOnly = project.findProperty('unitTestsOnly')?.toString()?.toBoolean() ?: false
 def releaseSigner = rootProject.file('keystore/release-signer.sha256').text.trim()
@@ -149,6 +153,9 @@ android {
         buildConfigField "String", "PR_TITLE", "\"${escapeJava(prTitle)}\""
         buildConfigField "String", "BUILD_BRANCH", "\"${escapeJava(buildBranch)}\""
         buildConfigField "boolean", "CI_BUILD", "${ciBuild}"
+        buildConfigField "String", "NEXUS_OAUTH_CLIENT", "\"${escapeJava(nexusOAuthClient)}\""
+        buildConfigField "String", "NEXUS_OAUTH_REDIRECT", "\"${escapeJava(nexusOAuthRedirect)}\""
+        resValue 'bool', 'nexus_enabled', nexusOAuthClient.isEmpty() ? 'false' : 'true'
         buildConfigField "boolean", "VELA_NPU_BRIDGE", "${!velaNpuDir.isEmpty()}"
         buildConfigField "String", "RELEASE_SIGNER", "\"${releaseSigner}\""
         buildConfigField "long", "COMMIT_TIME", "${commitTime}L * 1000L"
@@ -288,6 +295,8 @@ def stageSessionScripts = tasks.register('stageSessionScripts', Exec) {
 }
 tasks.named('preBuild').configure { dependsOn(stageSessionScripts) }
 
+def maliXwaylandPin = new groovy.json.JsonSlurper().parse(rootProject.file('tools/mali-xwayland/release.json')).sha256
+def maliXwaylandZip = rootProject.layout.buildDirectory.file("mali-xwayland/${maliXwaylandPin}/mali-xwayland-arm64.zip")
 def runtimeAssetsDir = layout.buildDirectory.dir('runtimeAssets')
 def stageRuntimeAssets = tasks.register('stageRuntimeAssets', Sync) {
     dependsOn(stageSessionScripts)
@@ -298,6 +307,8 @@ def stageRuntimeAssets = tasks.register('stageRuntimeAssets', Sync) {
     from(rootProject.file('docs/agent-control.md')) { into('agent/ctl') }
     from(rootProject.file('tools/agent/skills')) { into('agent/skills') }
     from(layout.buildDirectory.dir('prepared-assets'))
+    // stageSessionScripts verifies the archive before this sync. A checkout without the pin cannot pick it up.
+    from(zipTree(maliXwaylandZip))
     into(runtimeAssetsDir)
 }
 android.sourceSets.main.assets.setSrcDirs([runtimeAssetsDir])
