@@ -171,6 +171,7 @@ impl BuiltChunk {
             window: CHUNK_WINDOW as u32,
             window_exact: true,
             cdn_size: self.bytes.len() as u64,
+            secret: [0; 4],
         }
     }
 }

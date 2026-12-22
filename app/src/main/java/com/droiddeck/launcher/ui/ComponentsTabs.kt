@@ -63,22 +63,28 @@ internal fun layerStep(current: String, by: Int): String {
 
 private val CARD_SHAPE = RoundedCornerShape(16.dp)
 
+private val PAGE_TAB_LABELS = mapOf(
+    COMP_OVERVIEW_TAB to R.string.setup_tab_overview, GPU_TAB to R.string.mode_drivers,
+    PROTON_TAB to R.string.comp_proton, COMP_GAMES_TAB to R.string.content_games,
+)
+
+/** The pill tab row of Components; [tabs], [labels] and [step] let another page (NPU) use the same row. */
 @Composable
-internal fun PageTabs(selected: String, focus: Map<String, FocusRequester>, fill: Boolean, modifier: Modifier = Modifier, onPick: (String) -> Unit) {
+internal fun PageTabs(
+    selected: String, focus: Map<String, FocusRequester>, fill: Boolean, modifier: Modifier = Modifier,
+    tabs: List<String> = PAGE_TABS, labels: Map<String, Int> = PAGE_TAB_LABELS, step: (String, Int) -> String = ::layerStep,
+    onPick: (String) -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     val shape = RoundedCornerShape(99.dp)
-    val labels = mapOf(
-        COMP_OVERVIEW_TAB to R.string.setup_tab_overview, GPU_TAB to R.string.mode_drivers,
-        PROTON_TAB to R.string.comp_proton, COMP_GAMES_TAB to R.string.content_games,
-    )
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = modifier) {
-        if (!fill) BumperKey("LB", stringResource(R.string.widgets_prev_tab)) { onPick(layerStep(selected, -1)) }
+        if (!fill) BumperKey("LB", stringResource(R.string.widgets_prev_tab)) { onPick(step(selected, -1)) }
         Row(
             Modifier.then(if (fill) Modifier.weight(1f) else Modifier).clip(shape).background(colors.surface).border(1.dp, pal.line, shape)
                 .selectableGroup().padding(3.dp),
         ) {
-            for ((i, t) in PAGE_TABS.withIndex()) {
+            for ((i, t) in tabs.withIndex()) {
                 val on = t == selected
                 val src = remember { MutableInteractionSource() }
                 val hot = rememberHot(src)
@@ -101,7 +107,7 @@ internal fun PageTabs(selected: String, focus: Map<String, FocusRequester>, fill
                 }
             }
         }
-        if (!fill) BumperKey("RB", stringResource(R.string.widgets_next_tab)) { onPick(layerStep(selected, 1)) }
+        if (!fill) BumperKey("RB", stringResource(R.string.widgets_next_tab)) { onPick(step(selected, 1)) }
     }
 }
 

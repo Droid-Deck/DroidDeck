@@ -1,0 +1,76 @@
+From: The412Banner <The412Banner@users.noreply.github.com>
+Subject: [PATCH] d3d11: Accept fp64 shaders on Turnip with software fp64.
+
+Since 2e2340d, CreateShaderModule refuses any DXBC shader with double
+precision instructions with E_INVALIDARG when the device lacks
+shaderFloat64. Adreno has no fp64 hardware, so games that use doubles
+without checking D3D11_FEATURE_DOUBLES fail to create those shaders;
+RE Engine reports "createComputeShader failed HRESULT=0x80070057".
+
+Turnip in Mesa 26.0 and newer lowers every fp64 operation to software
+(Mesa MR 38088 by Connor Abbott) while still not exposing shaderFloat64,
+so the shader runs correctly there. Accept fp64 shaders on those
+drivers. D3D11_FEATURE_DOUBLES stays FALSE, so games that check it keep
+their fp32 paths, and every other driver keeps the existing rejection.
+
+Link: https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/38088
+---
+ src/d3d11/d3d11_device.cpp | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/src/d3d11/d3d11_device.cpp b/src/d3d11/d3d11_device.cpp
+index 141dc72..3080625 100644
+--- a/src/d3d11/d3d11_device.cpp
++++ b/src/d3d11/d3d11_device.cpp
+@@ -2183,49 +2183,50 @@ namespace dxvk {
+         } break;
+ 
+         case dxbc_spv::dxbc::OpCode::eDMov:
+         case dxbc_spv::dxbc::OpCode::eDMovc:
+         case dxbc_spv::dxbc::OpCode::eDAdd:
+         case dxbc_spv::dxbc::OpCode::eDMul:
+         case dxbc_spv::dxbc::OpCode::eDFma:
+         case dxbc_spv::dxbc::OpCode::eDDiv:
+         case dxbc_spv::dxbc::OpCode::eDRcp:
+         case dxbc_spv::dxbc::OpCode::eDMin:
+         case dxbc_spv::dxbc::OpCode::eDMax:
+         case dxbc_spv::dxbc::OpCode::eDtoF:
+         case dxbc_spv::dxbc::OpCode::eDtoI:
+         case dxbc_spv::dxbc::OpCode::eDtoU:
+         case dxbc_spv::dxbc::OpCode::eFtoD:
+         case dxbc_spv::dxbc::OpCode::eItoD:
+         case dxbc_spv::dxbc::OpCode::eUtoD:
+         case dxbc_spv::dxbc::OpCode::eDEq:
+         case dxbc_spv::dxbc::OpCode::eDNe:
+         case dxbc_spv::dxbc::OpCode::eDLt:
+         case dxbc_spv::dxbc::OpCode::eDGe: {
+           D3D11_FEATURE_DATA_DOUBLES doubles = { };
+           m_deviceFeatures.GetFeatureData(D3D11_FEATURE_DOUBLES, sizeof(doubles), &doubles);
+ 
+-          if (!doubles.DoublePrecisionFloatShaderOps) {
++          if (!doubles.DoublePrecisionFloatShaderOps
++           && !m_dxvkAdapter->matchesDriver(VK_DRIVER_ID_MESA_TURNIP, Version(26, 0, 0), Version())) {
+             Logger::warn(str::format("D3D11: ", ShaderKey.toString(), ": Shader uses fp64, but feature is not supported."));
+             return E_INVALIDARG;
+           }
+         } break;
+ 
+         case dxbc_spv::dxbc::OpCode::eGather4S:
+         case dxbc_spv::dxbc::OpCode::eGather4CS:
+         case dxbc_spv::dxbc::OpCode::eGather4PoS:
+         case dxbc_spv::dxbc::OpCode::eGather4PoCS:
+         case dxbc_spv::dxbc::OpCode::eLdS:
+         case dxbc_spv::dxbc::OpCode::eLdMsS:
+         case dxbc_spv::dxbc::OpCode::eLdUavTypedS:
+         case dxbc_spv::dxbc::OpCode::eLdRawS:
+         case dxbc_spv::dxbc::OpCode::eLdStructuredS:
+         case dxbc_spv::dxbc::OpCode::eSampleLS:
+         case dxbc_spv::dxbc::OpCode::eSampleClzS:
+         case dxbc_spv::dxbc::OpCode::eSampleClampS:
+         case dxbc_spv::dxbc::OpCode::eSampleBClampS:
+         case dxbc_spv::dxbc::OpCode::eSampleDClampS:
+         case dxbc_spv::dxbc::OpCode::eSampleCClampS:
+         case dxbc_spv::dxbc::OpCode::eCheckAccessFullyMapped: {
+           if (m_deviceFeatures.GetTiledResourcesTier() < D3D11_TILED_RESOURCES_TIER_2) {
+             Logger::warn(str::format("D3D11: ", ShaderKey.toString(), ": Shader uses sparse residency, but TILED_RESOURCES_TIER_2 is not supported."));
+             return E_INVALIDARG;

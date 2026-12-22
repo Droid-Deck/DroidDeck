@@ -82,7 +82,7 @@ object StoreLaunchRequests {
                 if (id.isEmpty()) JSONObject().put("ok", false).put("reason", "no-id")
                 else {
                     lastLaunched = Store.EPIC to id
-                    val code = StoreLaunch.epicCode(app, id)
+                    val code = StoreLaunch.epicCode(app, id, claim)
                     JSONObject().put("ok", true).put("code", code.written).put("reason", code.reason)
                 }
             }
@@ -105,6 +105,15 @@ object StoreLaunchRequests {
                 else {
                     lastLaunched = Store.UBISOFT to id
                     runCatching { com.droiddeck.launcher.stores.ubisoft.UbisoftLaunch.prepare(app, id) }
+                        .getOrElse { JSONObject().put("ok", false).put("reason", it.javaClass.simpleName) }
+                }
+            }
+            "battlenet-launch" -> {
+                val id = request.optString("id")
+                if (id.isEmpty()) JSONObject().put("ok", false).put("reason", "no-id")
+                else {
+                    lastLaunched = Store.BATTLENET to id
+                    runCatching { com.droiddeck.launcher.stores.battlenet.BattleNetLaunch.prepare(app, request) }
                         .getOrElse { JSONObject().put("ok", false).put("reason", it.javaClass.simpleName) }
                 }
             }

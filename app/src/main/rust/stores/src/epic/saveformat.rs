@@ -549,6 +549,7 @@ fn read_chunk_list(data: &[u8]) -> Result<Vec<ChunkInfo>, String> {
             window: windows[i] as u32,
             window_exact: true,
             cdn_size: sizes[i] as u64,
+            secret: [0; 4],
         })
         .collect())
 }
@@ -984,6 +985,7 @@ mod tests {
                 window: 1024 * 1024,
                 window_exact: true,
                 cdn_size: 1108,
+                secret: [0; 4],
             }],
             files: vec![FileEntry {
                 path: "a.txt".into(),
@@ -1043,6 +1045,7 @@ mod tests {
                     window: 1024 * 1024,
                     window_exact: true,
                     cdn_size: 4462,
+                    secret: [0; 4],
                 },
                 ChunkInfo {
                     guid: [0xB001, 1, 2, 3],
@@ -1055,6 +1058,7 @@ mod tests {
                     window: 1024 * 1024,
                     window_exact: true,
                     cdn_size: 1109,
+                    secret: [0; 4],
                 },
             ],
             files: vec![
