@@ -59,8 +59,9 @@ class GpuMemComponent(
             false
         }
         if (!kgslProcMissing) {
-            val kgslPids = kgslProc.list()?.filter { it.isNotEmpty() && it.all(Char::isDigit) }
-                ?: sessionPids().also { cachedPids = it }
+            val own = sessionPids().also { cachedPids = it }
+            val listed = kgslProc.list()?.toHashSet()
+            val kgslPids = if (listed == null) own else own.filter { it in listed }
             var perProcess = 0L
             var anyProcess = false
             for (pid in kgslPids) {
