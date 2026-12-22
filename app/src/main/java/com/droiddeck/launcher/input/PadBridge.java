@@ -447,8 +447,35 @@ public final class PadBridge {
 
     /** Pairing two Joy-Cons releases what either one holds, so a waiting pair joins before its input counts. */
     private int inputSlotFor(InputDevice device) {
-        if (controllersSettling && JoyCon.side(device) >= 0) syncConnectedControllers(other -> JoyCon.side(other) >= 0);
+        if (controllersSettling) {
+            if (waitingControllersOutnumberSlots()) syncConnectedControllers();
+            else if (JoyCon.side(device) >= 0) syncConnectedControllers(other -> JoyCon.side(other) >= 0);
+        }
         return slotFor(device);
+    }
+
+    private int waitingSlotFor(InputDevice device) {
+        return controllersSettling && !excluded.test(device.getId()) ? inputSlotFor(device) : -1;
+    }
+
+    private boolean waitingControllersOutnumberSlots() {
+        int free = 0;
+        for (int slot = firstPlayerSlot(); slot < SLOTS; slot++) {
+            if (owners[slot] == NO_CONTROLLER || InputDevice.getDevice(owners[slot]) == null) free++;
+        }
+        if (free == 0) return false;
+        int waiting = 0;
+        for (int deviceId : InputDevice.getDeviceIds()) {
+            if (isFromController(InputDevice.getDevice(deviceId)) && !excluded.test(deviceId) && playerSlot(deviceId) < 0) waiting++;
+        }
+        return waiting > free;
+    }
+
+    private int playerSlot(int deviceId) {
+        for (int slot = 0; slot < SLOTS; slot++) {
+            if (owners[slot] == deviceId || partners[slot] == deviceId) return slot;
+        }
+        return -1;
     }
 
     public synchronized void syncConnectedControllers() {
@@ -639,15 +666,16 @@ public final class PadBridge {
 
     private int touchpadSlot(InputDevice pad) {
         boolean combined = isFromController(pad);
-        int id = pad.getId();
-        for (int slot = 0; slot < SLOTS; slot++) {
-            if (owners[slot] == id || partners[slot] == id) return slot;
-        }
-        if (combined) return -1;
+        int own = playerSlot(pad.getId());
+        if (own >= 0) return own;
+        if (combined) return waitingSlotFor(pad);
         int family = 0;
+        InputDevice controller = null;
         for (int deviceId : InputDevice.getDeviceIds()) {
             InputDevice device = InputDevice.getDevice(deviceId);
-            if (device != null && isFromController(device) && sameControllerFamily(pad, device)) family++;
+            if (device == null || !isFromController(device) || !sameControllerFamily(pad, device)) continue;
+            family++;
+            controller = device;
         }
         if (family != 1) return -1;
         for (int slot = 0; slot < SLOTS; slot++) {
@@ -657,7 +685,7 @@ public final class PadBridge {
                 if (owner != null && sameControllerFamily(pad, owner)) return slot;
             }
         }
-        return -1;
+        return waitingSlotFor(controller);
     }
 
     public synchronized void setStickDeadZone(int percent) {
