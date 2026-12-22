@@ -15,41 +15,42 @@ in_use() {
   done
   return 1
 }
-refresh_image() {
-  local work root old state
-  exec 7>"$dir/.lock" && flock 7 || return 0
-  for old in "$dir"/.old.*; do
-    [ -d "$old" ] && ! in_use "$old" && rm -rf -- "$old"
+# In $dir itself, not by its name: another import may take that name meanwhile, and is then left alone.
+refresh_image() (
+  cd -- "$dir" && exec 7>.lock && flock 7 || exit 0
+  # an earlier start was stopped between the two moves below
+  if [ ! -e app ] && old=$(ls -1dtc .old.* 2>/dev/null | head -n 1) && [ -n "$old" ]; then mv -T -- "$old" app; fi
+  for old in .old.*; do
+    [ -d "$old" ] && ! in_use "$dir/$old" && rm -rf -- "$old"
   done
-  rm -rf -- "$dir"/.unpack.*
+  rm -rf -- .unpack.*
   # taken before unpacking: an image replaced meanwhile is unpacked again next time
-  state=$(image_state "$image")
-  if [ "$(cat "$dir/image.state" 2>/dev/null)" != "$state" ] || [ ! -x "$APPDIR/AppRun" ]; then
+  state=$(image_state image.AppImage)
+  if [ "$(cat image.state 2>/dev/null)" != "$state" ] || [ ! -x app/AppRun ]; then
     echo "== appimage $ARGV0: $image changed; unpacking it again"
-    work=$(mktemp -d "$dir/.unpack.XXXXXX") || { exec 7>&-; return 0; }
+    work=$(mktemp -d .unpack.XXXXXX) || exit 0
     if (cd "$work" && "$FEX_TOOL" extract "$image" >/dev/null) && root=$(readlink -f "$work/squashfs-root") \
        && [ -x "$root/AppRun" ]; then
-      old=$(mktemp -u "$dir/.old.XXXXXX")
-      if { [ ! -e "$APPDIR" ] || mv -- "$APPDIR" "$old"; } && mv -- "$root" "$APPDIR"; then
-        rm -rf -- "$dir/bundled-gl"
-        case $(od -An -tu2 -j18 -N2 "$image" 2>/dev/null | tr -d ' ') in
-          183) echo arm64 > "$dir/arch" ;;
-          62) echo x86_64 > "$dir/arch" ;;
-          3) echo i386 > "$dir/arch" ;;
+      old=$(mktemp -u .old.XXXXXX)
+      if { [ ! -e app ] || mv -T -- app "$old"; } && mv -T -- "$root" app; then
+        rm -rf -- bundled-gl
+        case $(od -An -tu2 -j18 -N2 image.AppImage 2>/dev/null | tr -d ' ') in
+          183) echo arm64 > arch ;;
+          62) echo x86_64 > arch ;;
+          3) echo i386 > arch ;;
         esac
-        printf '%s\n' "$state" > "$dir/image.state"
-        [ -e "$old" ] && ! in_use "$old" && rm -rf -- "$old"
+        printf '%s\n' "$state" > image.state
+        [ -e "$old" ] && ! in_use "$dir/$old" && rm -rf -- "$old"
       else
         echo "== appimage $ARGV0: the new copy could not be put in place; starting the one unpacked before"
-        [ ! -e "$APPDIR" ] && [ -e "$old" ] && mv -- "$old" "$APPDIR"
+        [ ! -e app ] && [ -e "$old" ] && mv -T -- "$old" app
       fi
     else
       echo "== appimage $ARGV0: $image could not be unpacked; starting the copy unpacked before"
     fi
     rm -rf -- "$work"
   fi
-  exec 7>&-
-}
+)
 image=$dir/image.AppImage
 if [ -f "$image" ]; then
   refresh_image

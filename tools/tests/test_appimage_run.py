@@ -75,6 +75,44 @@ class AppImageRunTest(unittest.TestCase):
         self.assertFalse((self.dir / "image.state").exists())
         self.assertEqual([], list(self.dir.glob(".old.*")) + list(self.dir.glob(".unpack.*")))
 
+    def refresh(self, extract, **extra):
+        """The launcher with an image to unpack, by an extractor that runs `extract`"""
+        (self.dir / "image.AppImage").write_bytes(b"\x7fELF")
+        tool = self.tmp / "droiddeck-fex"
+        tool.write_text("#!/bin/bash\n" + extract)
+        tool.chmod(0o755)
+        local = self.tmp / "bin/droiddeck-appimage-run"
+        local.parent.mkdir()
+        (local.parent / "droiddeck-game-gpu").symlink_to(RUN.with_name("droiddeck-game-gpu"))
+        local.write_text(RUN.read_text().replace("FEX_TOOL=/usr/local/bin/droiddeck-fex", f"FEX_TOOL={tool}"))
+        return subprocess.run(["bash", str(local), str(self.dir)], capture_output=True, text=True, timeout=30,
+                              env=dict(os.environ, HOME=str(self.tmp / "home"), **extra))
+
+    def test_the_copy_moved_away_by_a_start_that_was_stopped_is_put_back(self):
+        (self.dir / "app/AppRun").write_text(f"#!/bin/bash\necho before > {self.out}\n")
+        (self.dir / "app").rename(self.dir / ".old.abcdef")
+        result = self.refresh("exit 1\n")
+        self.assertIn("could not be unpacked", result.stdout, result)
+        self.assertEqual("before\n", self.out.read_text())
+        self.assertEqual([], list(self.dir.glob(".old.*")))
+
+    def test_an_import_that_took_the_name_meanwhile_is_left_alone(self):
+        new = self.tmp / "new"
+        (new / "app").mkdir(parents=True)
+        (new / "app/AppRun").write_text(f"#!/bin/bash\necho new > {self.out}\n")
+        (new / "app/AppRun").chmod(0o755)
+        (new / "image.state").write_text("new state\n")
+        tools = self.tmp / "tools"
+        tools.mkdir()
+        # once the new copy is in place, before its state is written
+        (tools / "mv").write_text('#!/bin/bash\n/bin/mv "$@" || exit\ncase "$*" in *.unpack.*)\n'
+                                  f"/bin/mv {self.dir} {self.tmp}/removed && /bin/mv {new} {self.dir} && rm -r {self.tmp}/removed ;; esac\n")
+        (tools / "mv").chmod(0o755)
+        self.refresh("mkdir squashfs-root && install -m755 /dev/null squashfs-root/AppRun\n", PATH=f"{tools}:{os.environ['PATH']}")
+        self.assertEqual("new state\n", (self.dir / "image.state").read_text())
+        self.assertEqual("new\n", self.out.read_text())
+        self.assertEqual(["app", "image.state"], sorted(p.name for p in self.dir.iterdir()))
+
     def test_desktop_without_the_optional_helper_clears_the_marker_and_continues(self):
         script = (RUN.parents[4] / "desktop/droiddeck-desktop").read_text()
         block = script.split("export DD_DESKTOP=1", 1)[1].split("sh /usr/local/bin/droiddeck-diversion-stub", 1)[0]

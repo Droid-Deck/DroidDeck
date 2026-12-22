@@ -16,6 +16,7 @@ PROGRAM = r"""
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -32,6 +33,12 @@ int main(int argc, char **argv) {
     int result = access(file, X_OK);
     printf("access %d %d\n", result, result ? errno : 0);
     return 0;
+  }
+  if (!strcmp(how, "chmod-execve")) {
+    printf("access %d\n", access(file, X_OK));
+    fflush(stdout);
+    if (chmod(file, 0644)) return 2;
+    execve(file, args, environ);
   }
   if (!strcmp(how, "spawn") || !strcmp(how, "spawnp") || !strcmp(how, "spawn-node") ||
       !strcmp(how, "spawnp-node") || !strcmp(how, "spawnp-excl")) {
@@ -241,6 +248,32 @@ class BinfmtPreloadTest(unittest.TestCase):
                                           PATH="%s:%s:/usr/bin:/bin" % (first, second)),
                          (0, "exit 7", ["appimage", str(image), "y"]))
 
+    def test_execvp_reaches_an_appimage_after_a_failing_program(self):
+        first, second = self.path_dirs(2)
+        (first / "tool").write_text("#!/nonexistent/interpreter\n")
+        (first / "tool").chmod(0o755)
+        image = self.arm64_appimage("tool", b"hsqs\0\0").rename(second / "tool")
+        path = "%s:%s:/usr/bin:/bin" % (first, second)
+        for how in ("execvp", "execvpe"):
+            with self.subTest(how=how):
+                self.log.unlink(missing_ok=True)
+                self.assertEqual(self.run_program(how, "tool", "y", desktop=False, DD_APPIMAGE_EXEC="1", PATH=path),
+                                 (7, "", ["appimage", str(image), "y"]))
+        # a program that starts, or that execvp gives to the shell, comes first
+        for script, code in (("#!/bin/sh\nexit 5\n", 5), ("exit 6\n", 6)):
+            (first / "tool").write_text(script)
+            for how in ("execvp", "execvpe"):
+                with self.subTest(how=how, script=script):
+                    self.log.unlink(missing_ok=True)
+                    self.assertEqual(self.run_program(how, "tool", desktop=False, DD_APPIMAGE_EXEC="1", PATH=path), (code, "", None))
+
+    def test_an_appimage_made_unexecutable_is_refused_whatever_access_said_before(self):
+        image = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
+        # the name pathcache.c is on for
+        done = subprocess.run([str(self.dir / "steamrtarm64/steam"), "chmod-execve", str(image)], executable=str(self.program),
+                              env=self.environment(False, DD_APPIMAGE_EXEC="1"), stdout=subprocess.PIPE, text=True, timeout=30)
+        self.assertEqual((done.returncode, done.stdout.strip(), self.handed()), (3, "access 0\nerrno %d" % errno.EACCES, None))
+
     def test_the_appimage_launcher_does_not_wait_on_a_fifo(self):
         fifo = self.dir / "pipe"
         os.mkfifo(fifo)
@@ -299,13 +332,26 @@ class BinfmtPreloadTest(unittest.TestCase):
         def long_name(tool):
             tool.write_text("#!/" + "x" * 260 + "\n")
 
+        def program():
+            return bytearray(Path(shutil.which("true")).resolve().read_bytes())
+
+        def table(tool):
+            data = program()
+            data[56:58] = (1025).to_bytes(2, "little")  # e_phnum: goes on past the file's end
+            tool.write_bytes(data.replace(b"/lib64/ld-linux-x86-64.so.2", b"/lib64/no-linux-x86-64.so.2"))
+
+        def entry(tool):
+            data = program()
+            data[54:56] = (64).to_bytes(2, "little")  # e_phentsize
+            tool.write_bytes(data.replace(b"/lib64/ld-linux-x86-64.so.2", b"/lib64/no-linux-x86-64.so.2"))
+
         def foreign(tool):
-            data = bytearray(Path(shutil.which("true")).resolve().read_bytes())
+            data = program()
             data[18:20] = (43).to_bytes(2, "little")  # SPARC: no emulator is likely to be registered for it
             tool.write_bytes(data.replace(b"/lib64/ld-linux-x86-64.so.2", b"/lib64/no-linux-x86-64.so.2"))
 
         for number, (make, error) in enumerate(((loop, errno.ELOOP), (itself, errno.ELOOP), (long_name, errno.ENOEXEC),
-                                                (foreign, errno.ENOEXEC))):
+                                                (foreign, errno.ENOEXEC), (table, errno.ENOEXEC), (entry, errno.ENOEXEC))):
             with self.subTest(make=make.__name__):
                 self.log.unlink(missing_ok=True)
                 first, second = self.dir / f"first{number}", self.dir / f"second{number}"

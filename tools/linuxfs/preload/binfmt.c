@@ -49,6 +49,9 @@ __attribute__((visibility("hidden"))) int dd_program_lookup(const char *file, ch
 
 #if defined(__aarch64__) || defined(BINFMT_TEST)
 
+static int along_path(const char *file, int (*each)(const char *candidate, void *data), void *data);
+static int stops_search(const char *candidate, void *data);
+
 static int flag(const char *name) {
   const char *value = getenv(name);
   return value && value[0] == '1' && value[1] == 0;
@@ -75,9 +78,16 @@ static int appimage(int fd, const unsigned char *head, ssize_t n) {
   return pread(fd, magic, sizeof magic, at) == (ssize_t)sizeof magic && (!memcmp(magic, "hsqs", 4) || !memcmp(magic, "DWARFS", 6));
 }
 
+// access(X_OK) as it is now: this library's own access() may answer from before (pathcache.c)
+static int access_now(const char *path) {
+  static int (*real)(const char *, int);
+  if (!real) real = (int (*)(const char *, int))dlsym(RTLD_NEXT, "access");
+  return real(path, X_OK);
+}
+
 // Whether the caller may execute the file by its mode: storage mounted noexec does not count against it
 static int may_execute(int fd, const char *path, const struct stat *st) {
-  if (access(path, X_OK) == 0) return 1;
+  if (access_now(path) == 0) return 1;
   struct statvfs vfs;
   if (fstatvfs(fd, &vfs) != 0 || !(vfs.f_flag & ST_NOEXEC)) return 0;
   if (geteuid() == 0) return (st->st_mode & 0111) != 0;
@@ -210,6 +220,11 @@ __attribute__((visibility("hidden"))) int dd_binfmt_retry(const char *path, char
 
 __attribute__((visibility("hidden"))) void dd_binfmt_before_search(const char *file, char *const argv[], char *const envp[]) {
   char path[PATH_MAX];
+  if (file && *file && !strchr(file, '/') && routing_appimages()) {
+    // the search may reach an AppImage after a program that cannot start (posix_spawnp below)
+    if (along_path(file, stops_search, path) == 1 && routed_appimage(path)) hand_off(path, argv, envp);
+    return;
+  }
   if (watching() && dd_program_lookup(file, path, sizeof path)) dd_binfmt_before(path, argv, envp);
 }
 
@@ -286,7 +301,7 @@ static int executable_file(const char *path) {
   struct stat st;
   if (stat(path, &st) != 0) return refused(errno);
   if (!S_ISREG(st.st_mode)) return RUN_SKIPPED;  // EACCES
-  return access(path, X_OK) == 0 ? RUN_STARTS : refused(errno);
+  return access_now(path) == 0 ? RUN_STARTS : refused(errno);
 }
 
 #if defined(__aarch64__)
@@ -328,11 +343,15 @@ static int how_it_runs(const char *path, int depth) {
   } else if (n >= (ssize_t)sizeof(Elf64_Ehdr) && !memcmp(head, ELFMAG, SELFMAG) && head[EI_CLASS] == ELFCLASS64) {
     Elf64_Ehdr eh;
     memcpy(&eh, head, sizeof eh);
-    if (eh.e_machine != NATIVE_MACHINE || (eh.e_type != ET_EXEC && eh.e_type != ET_DYN)) {
+    // the kernel reads the whole table, of 64K at most, before it looks for the interpreter
+    size_t table = (size_t)eh.e_phnum * sizeof(Elf64_Phdr);
+    char last;
+    if (eh.e_machine != NATIVE_MACHINE || (eh.e_type != ET_EXEC && eh.e_type != ET_DYN) || eh.e_phentsize != sizeof(Elf64_Phdr) ||
+        table == 0 || table > 65536 || pread(fd, &last, 1, (off_t)(eh.e_phoff + table - 1)) != 1) {
       close(fd);
       return RUN_ENDS;  // ENOEXEC
     }
-    for (int i = 0; i < eh.e_phnum && i < 64; i++) {
+    for (int i = 0; i < eh.e_phnum; i++) {
       Elf64_Phdr ph;
       if (pread(fd, &ph, sizeof ph, (off_t)(eh.e_phoff + (uint64_t)i * eh.e_phentsize)) != (ssize_t)sizeof ph) break;
       if (ph.p_type != PT_INTERP) continue;
@@ -347,15 +366,19 @@ static int how_it_runs(const char *path, int depth) {
   return result;
 }
 
-// The candidate along PATH where posix_spawnp's search stops, into `data` (PATH_MAX): the first that starts
-// or that ends the search with its error. An AppImage DroidDeck routes starts through its handler, whatever
-// interpreter it names. A PATH entry that is not absolute is searched by the child, after file actions that
-// may change its folder: the search is left to posix_spawnp (-1).
-static int starts(const char *candidate, void *data) {
-  if (candidate[0] != '/') return -1;
+// The candidate along PATH where the search of execvp and posix_spawnp stops, into `data` (PATH_MAX): the first
+// that starts or that ends the search with its error (execvp gives one that is ENOEXEC to the shell). An AppImage
+// DroidDeck routes starts through its handler, whatever interpreter it names.
+static int stops_search(const char *candidate, void *data) {
   if (!routed_appimage(candidate) && how_it_runs(candidate, 0) == RUN_SKIPPED) return 0;
   snprintf((char *)data, PATH_MAX, "%s", candidate);
   return 1;
+}
+
+// stops_search() for posix_spawnp: a PATH entry that is not absolute is searched by the child, after file actions
+// that may change its folder, so that search is left to it (-1)
+static int starts(const char *candidate, void *data) {
+  return candidate[0] == '/' ? stops_search(candidate, data) : -1;
 }
 
 int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t *fa, const posix_spawnattr_t *attr,
