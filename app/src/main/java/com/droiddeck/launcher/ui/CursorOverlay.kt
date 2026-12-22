@@ -14,13 +14,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 @Composable
 fun CursorOverlay(
     positionOf: () -> Offset, visible: Boolean, scale: Float,
-    image: ImageBitmap? = null, hotX: Float = 0f, hotY: Float = 0f, imageScale: Float = 1f, cursorScale: Float = 1f,
+    image: ImageBitmap? = null, hotX: Float = 0f, hotY: Float = 0f, imageScale: Float = 1f,
 ) {
     if (!visible) return
     Canvas(modifier = Modifier.fillMaxSize()) {
         val position = positionOf()
         if (image != null) {
-            val effectiveImageScale = imageScale * cursorScale
+            val effectiveImageScale = imageScale
             val w = (image.width * effectiveImageScale).toInt().coerceAtLeast(1)
             val h = (image.height * effectiveImageScale).toInt().coerceAtLeast(1)
             drawImage(
@@ -32,7 +32,7 @@ fun CursorOverlay(
             )
             return@Canvas
         }
-        val s = 11f * scale * cursorScale
+        val s = 11f * scale
         val path = Path().apply {
             moveTo(position.x, position.y)
             lineTo(position.x, position.y + s * 1.45f)
@@ -44,6 +44,6 @@ fun CursorOverlay(
             close()
         }
         drawPath(path, Color.White)
-        drawPath(path, Color(0xFF1B0730), style = Stroke(width = 1.5f * scale * cursorScale))
+        drawPath(path, Color(0xFF1B0730), style = Stroke(width = 1.5f * scale))
     }
 }
