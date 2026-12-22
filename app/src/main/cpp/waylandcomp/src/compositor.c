@@ -40,6 +40,7 @@
 #include "pointer-constraints-unstable-v1-server-protocol.h"
 #include "relative-pointer-unstable-v1-server-protocol.h"
 #include "vk_present.h"
+#include "vsync_idle.h"
 #include "framegen_bridge.h"
 #include <pthread.h>
 #include "effects_chain.h"
@@ -1041,15 +1042,25 @@ static int g_framegen_layer_said;
 static int g_framegen_layer;
 extern void droiddeck_on_game_program(int pid, const char *program);
 
+static struct vkp_image *shm_image_for(struct vkp_image *old, int w, int h) {
+    if (old && vkp_image_width(old) == w && vkp_image_height(old) == h && vkp_image_mapped(old)) return old;
+    if (old && (vkp_image_width(old) != w || vkp_image_height(old) != h)) {
+        vkp_image_destroy(old);
+        old = NULL;
+    }
+    struct vkp_image *fresh = vkp_image_create_shm(w, h);
+    if (fresh) {
+        if (old) vkp_image_destroy(old);
+        return fresh;
+    }
+    return old;
+}
+
 static void take_shm(struct surface *s, struct wl_shm_buffer *shm, struct wl_resource *buffer) {
     int32_t w = wl_shm_buffer_get_width(shm), h = wl_shm_buffer_get_height(shm);
     int32_t stride = wl_shm_buffer_get_stride(shm);
 
-    if (s->shm_img && (vkp_image_width(s->shm_img) != w || vkp_image_height(s->shm_img) != h)) {
-        vkp_image_destroy(s->shm_img);
-        s->shm_img = NULL;
-    }
-    if (!s->shm_img) s->shm_img = vkp_image_create_shm(w, h);
+    s->shm_img = shm_image_for(s->shm_img, w, h);
     if (s->shm_img) {
         wl_shm_buffer_begin_access(shm);
         vkp_image_upload_shm(s->shm_img, wl_shm_buffer_get_data(shm), stride);
@@ -1095,11 +1106,7 @@ static void take_shm(struct surface *s, struct wl_shm_buffer *shm, struct wl_res
 }
 
 static void take_pixel(struct surface *s, const uint8_t bgra[4], struct wl_resource *buffer) {
-    if (s->shm_img && (vkp_image_width(s->shm_img) != 1 || vkp_image_height(s->shm_img) != 1)) {
-        vkp_image_destroy(s->shm_img);
-        s->shm_img = NULL;
-    }
-    if (!s->shm_img) s->shm_img = vkp_image_create_shm(1, 1);
+    s->shm_img = shm_image_for(s->shm_img, 1, 1);
     if (s->shm_img) vkp_image_upload_shm(s->shm_img, bgra, 4);
     send_buffer_release(buffer);
     s->buf_w = 1;
@@ -3585,7 +3592,8 @@ static void schedule_render(void) {
     if (!g_dirty && !g_dirty_since_ns) g_dirty_since_ns = now_ns();
     g_dirty = 1;
     if (!g_display) return;
-    if (g_last_vsync_ns && now_ns() - g_last_vsync_ns < 100000000LL) {
+    const int resumed = droiddeck_vsync_wake();
+    if ((resumed && render_on_commit()) || (g_last_vsync_ns && now_ns() - g_last_vsync_ns < 100000000LL)) {
         if (render_on_commit())
             g_render_idle = wl_event_loop_add_idle(wl_display_get_event_loop(g_display), on_commit_idle, NULL);
         return;
@@ -3702,6 +3710,7 @@ static void on_vsync(int64_t frame_time_ns) {
     }
     if (!g_dirty) {
         vkp_retry_backdrop(now);
+        if (!g_bfi && !vkp_cardboard_active() && !vkp_backdrop_pending()) droiddeck_vsync_idle_tick();
         return;
     }
     int64_t clock_ns = now;
