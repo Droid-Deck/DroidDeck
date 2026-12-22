@@ -889,6 +889,10 @@
     <string name="setup_gpu_untested">Μη δοκιμασμένη GPU</string>
     <string name="setup_gpu_unsupported">Η GPU δεν υποστηρίζεται</string>
     <string name="setup_gpu_bridged">GPU μέσω γέφυρας Mali</string>
+    <string name="setup_gpu_venus">GPU μέσω Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s μέσω της εικονικοποίησης Vulkan Venus</string>
+    <string name="setup_gpu_open_driver">GPU μέσω ανοιχτού προγράμματος οδήγησης</string>
+    <string name="setup_gpu_open_driver_detail">%s μέσω του επιλεγμένου ανοιχτού προγράμματος οδήγησης GPU</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">Δεν υπάρχει συμβατό υποσύστημα γραφικών για %1$s. Το Steam μπορεί να εμφανίσει μαύρη οθόνη.</string>
@@ -4069,6 +4073,8 @@
     <string name="session_end_steam_try_x64">Μπορείτε να δοκιμάσετε Ρυθμίσεις Steam → Πελάτης Steam → x86-64 (πειραματικό). Απαιτεί επιπλέον λήψη και μπορεί να είναι πιο αργό.</string>
     <string name="session_end_fex_kernel">Τα προγράμματα x86 και το πρόγραμμα-πελάτης Steam x86-64 εκτελούνται μέσω του FEX, το οποίο δεν μπορεί να εκτελεστεί επειδή ο πυρήνας Linux αυτής της συσκευής (%1$s) δεν εκθέτει τους καταχωρητές αναγνώρισης CPU (λείπει το cpuid).</string>
     <string name="session_end_vulkan_device">Το πρόγραμμα οδήγησης γραφικών Linux δεν βρήκε χρησιμοποιήσιμη συσκευή Vulkan. Ελέγξτε ότι το επιλεγμένο πρόγραμμα οδήγησης GPU Linux υποστηρίζει αυτή τη GPU.</string>
+    <string name="session_end_gpu_device_lost">Το πρόγραμμα οδήγησης γραφικών σταμάτησε να ανταποκρίνεται (VK_ERROR_DEVICE_LOST). Δοκιμάστε να απενεργοποιήσετε την παρουσίαση χωρίς αντιγραφή ή να περιορίσετε τον ρυθμό καρέ.</string>
+    <string name="session_end_gpu_device_lost_venus">Το πρόγραμμα οδήγησης γραφικών σταμάτησε να ανταποκρίνεται (VK_ERROR_DEVICE_LOST). Δοκιμάστε να ενεργοποιήσετε το Mali (Venus) στη ρύθμιση, να απενεργοποιήσετε την παρουσίαση χωρίς αντιγραφή ή να περιορίσετε τον ρυθμό καρέ.</string>
     <string name="session_end_gpu_unsupported">Αυτή η συνεδρία δεν μπορεί να ξεκινήσει επειδή αυτή η GPU δεν έχει συμβατό πρόγραμμα οδήγησης Vulkan για Linux στην τρέχουσα ρύθμιση. Τα προγράμματα οδήγησης Adreno Turnip δεν μπορούν να ενεργοποιήσουν υποστήριξη για GPU MediaTek/Mali.</string>
     <string name="session_end_inet_blocked">Το Android αποκλείει την πρόσβαση του DroidDeck στο δίκτυο, κάτι που διακόπτει και τις εσωτερικές τοπικές συνδέσεις του Steam. Επιτρέψτε την πρόσβαση στο δίκτυο ή στα δεδομένα κινητής για το DroidDeck στις Πληροφορίες εφαρμογής και δοκιμάστε ξανά.</string>
     <string name="setup_group_memory">Μνήμη</string>

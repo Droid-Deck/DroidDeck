@@ -889,6 +889,10 @@
     <string name="setup_gpu_untested">Ungetestete GPU</string>
     <string name="setup_gpu_unsupported">GPU nicht unterstützt</string>
     <string name="setup_gpu_bridged">GPU über die Mali-Bridge</string>
+    <string name="setup_gpu_venus">GPU über Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s über die Vulkan-Virtualisierung Venus</string>
+    <string name="setup_gpu_open_driver">GPU über offenen Treiber</string>
+    <string name="setup_gpu_open_driver_detail">%s über den ausgewählten offenen GPU-Treiber</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">Für %1$s ist kein kompatibles Grafik-Backend verfügbar. Steam zeigt möglicherweise einen schwarzen Bildschirm.</string>
@@ -4069,6 +4073,8 @@
     <string name="session_end_steam_try_x64">Du kannst Steam-Einstellungen → Steam-Client → x86-64 (experimentell) ausprobieren. Das erfordert einen zusätzlichen Download und kann langsamer laufen.</string>
     <string name="session_end_fex_kernel">x86-Programme und der x86-64-Steam-Client laufen über FEX, das nicht gestartet werden kann, weil der Linux-Kernel dieses Geräts (%1$s) keine CPU-ID-Register bereitstellt (cpuid fehlt).</string>
     <string name="session_end_vulkan_device">Der Linux-Grafiktreiber hat kein nutzbares Vulkan-Gerät gefunden. Prüfe, ob der ausgewählte Linux-GPU-Treiber diese GPU unterstützt.</string>
+    <string name="session_end_gpu_device_lost">Der Grafiktreiber reagiert nicht mehr (VK_ERROR_DEVICE_LOST). Schalte die kopierfreie Darstellung aus oder begrenze die Bildrate.</string>
+    <string name="session_end_gpu_device_lost_venus">Der Grafiktreiber reagiert nicht mehr (VK_ERROR_DEVICE_LOST). Aktiviere Mali (Venus) in der Einrichtung, schalte die kopierfreie Darstellung aus oder begrenze die Bildrate.</string>
     <string name="session_end_gpu_unsupported">Diese Sitzung kann nicht starten, weil es für diese GPU in der aktuellen Konfiguration keinen kompatiblen Linux-Vulkan-Treiber gibt. Adreno-Turnip-Treiber können keine Unterstützung für MediaTek/Mali-GPUs aktivieren.</string>
     <string name="session_end_inet_blocked">Android blockiert den Netzwerkzugriff von DroidDeck, wodurch auch interne lokale Verbindungen von Steam verhindert werden. Erlaube DroidDeck in App-Info den Netzwerk- oder Mobilfunkzugriff und versuche es erneut.</string>
     <string name="setup_group_memory">Arbeitsspeicher</string>

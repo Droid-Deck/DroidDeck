@@ -889,6 +889,10 @@
     <string name="setup_gpu_untested">Utestet GPU</string>
     <string name="setup_gpu_unsupported">GPU ikke støttet</string>
     <string name="setup_gpu_bridged">GPU via Mali-bro</string>
+    <string name="setup_gpu_venus">GPU via Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s via Venus Vulkan-virtualisering</string>
+    <string name="setup_gpu_open_driver">GPU via åpen driver</string>
+    <string name="setup_gpu_open_driver_detail">%s via valgt åpen GPU-driver</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">Ingen kompatibel grafikkbackend er tilgjengelig for %1$s. Steam kan vise en svart skjerm.</string>
@@ -4069,6 +4073,8 @@
     <string name="session_end_steam_try_x64">Du kan prøve Steam-innstillinger → Steam-klient → x86-64 (eksperimentell). Det krever en ekstra nedlasting og kan kjøre tregere.</string>
     <string name="session_end_fex_kernel">x86-programmer og x86-64-Steam-klienten kjører gjennom FEX, som ikke kan kjøre fordi denne enhetens Linux-kjerne (%1$s) ikke eksponerer CPU-ID-registre (cpuid mangler).</string>
     <string name="session_end_vulkan_device">Linux-grafikkdriveren fant ingen brukbar Vulkan-enhet. Sjekk at den valgte Linux-GPU-driveren støtter denne GPU-en.</string>
+    <string name="session_end_gpu_device_lost">Grafikkdriveren sluttet å svare (VK_ERROR_DEVICE_LOST). Prøv å slå av presentasjon uten kopiering eller begrense bildefrekvensen.</string>
+    <string name="session_end_gpu_device_lost_venus">Grafikkdriveren sluttet å svare (VK_ERROR_DEVICE_LOST). Prøv å slå på Mali (Venus) i oppsettet, slå av presentasjon uten kopiering eller begrense bildefrekvensen.</string>
     <string name="session_end_gpu_unsupported">Denne sesjonen kan ikke starte fordi denne GPU-en ikke har noen kompatibel Linux Vulkan-driver i det nåværende oppsettet. Adreno Turnip-drivere kan ikke gi støtte for MediaTek/Mali-GPU-er.</string>
     <string name="session_end_inet_blocked">Android blokkerer DroidDecks nettverkstilgang, noe som også stopper Steams interne lokale tilkoblinger. Tillat nettverks- eller mobildatatilgang for DroidDeck i Appinfo, og prøv igjen.</string>
     <string name="setup_group_memory">Minne</string>
