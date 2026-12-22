@@ -122,6 +122,34 @@ class ProtonExtraTest(unittest.TestCase):
                 EXTRA["verify"](str(tarball), "https://example/sums")
             self.assertFalse(tarball.exists())
 
+    def test_mirrors_are_only_used_when_the_download_can_be_checked(self):
+        url = "https://github.com/o/r/releases/download/t/a.tar.gz"
+        probed = []
+        fake = {"measure": lambda candidate: probed.append(candidate) or 0.0}
+        with mock.patch.dict(GLOBALS, fake), mock.patch.dict(os.environ), contextlib.redirect_stdout(io.StringIO()):
+            os.environ.pop("DD_DIRECT_DOWNLOADS", None)
+            self.assertEqual(EXTRA["ranked"](url, False), [url])
+            self.assertEqual(len(EXTRA["ranked"](url, True)), 1 + len(EXTRA["MIRRORS"]))
+            probed.clear()
+            os.environ["DD_DIRECT_DOWNLOADS"] = "1"
+            self.assertEqual(EXTRA["ranked"](url, True), [url])
+        self.assertEqual(probed, [])
+
+    def test_a_mirrored_download_is_not_kept_without_its_checksum(self):
+        def unreachable(req, timeout):
+            raise OSError("offline")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tarball = Path(tmp) / "a.tar.gz"
+            tarball.write_bytes(b"tarball")
+            with mock.patch.object(GLOBALS["urllib"].request, "urlopen", unreachable), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                EXTRA["verify"](str(tarball), "https://example/sums")
+                self.assertTrue(tarball.exists())
+                with self.assertRaises(SystemExit):
+                    EXTRA["verify"](str(tarball), "https://example/sums", required=True)
+            self.assertFalse(tarball.exists())
+
     def test_a_top_folder_with_a_space_is_installed_under_its_own_name(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "src" / "DroidDeck-Proton 11-7.5"
