@@ -79,6 +79,10 @@ pub fn safe_path(root: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(out)
 }
 
+fn names_the_folder(name: &str) -> bool {
+    Path::new(name.trim_start_matches('/')).components().all(|c| c == Component::CurDir)
+}
+
 fn sha1(b: &[u8]) -> Vec<u8> {
     Sha1::digest(b).to_vec()
 }
@@ -276,6 +280,10 @@ async fn install(req: &Request, cancel: &AtomicBool, events: &dyn Events) -> Res
     let mut done_bytes = 0u64;
     let mut done_files = 0u32;
     for (i, f) in m.files.iter().enumerate() {
+        if f.dir && names_the_folder(&f.name) {
+            done_files += 1;
+            continue;
+        }
         let path = safe_path(&req.folder, &f.name).map_err(fail)?;
         if f.dir {
             std::fs::create_dir_all(&path).map_err(|e| Stop::Failed(e.to_string()))?;
@@ -417,6 +425,16 @@ mod tests {
         let root = Path::new("/games/x");
         for name in [".", "./", "/./", "", "/"] {
             assert!(safe_path(root, name).is_err(), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_directory_entry_may_name_the_game_folder_itself() {
+        for name in ["", "/", ".", "./", "/./"] {
+            assert!(names_the_folder(name), "{name:?}");
+        }
+        for name in ["bin", "./bin", "..", "./..", "a/.."] {
+            assert!(!names_the_folder(name), "{name:?}");
         }
     }
 
