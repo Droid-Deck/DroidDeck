@@ -376,6 +376,10 @@ class DescriptorPreloadTest(unittest.TestCase):
             good[:-len(acl(ace(0, OLD_USER)))] + acl(ace(0, OLD_USER))[:10] + struct.pack("=H", 200) +
             acl(ace(0, OLD_USER))[12:],
             good[:30],
+            descriptor(OLD_USER, b"\x01", acl()),
+            descriptor(OLD_USER, USERS[:-4], acl()),
+            descriptor(b"\x01", USERS, acl(ace(0, OLD_USER))),
+            descriptor(OLD_USER, USERS, acl(ace(0, OLD_USER), ace(0, USERS[:-4]))),
         ]
         native = self.path("native", "game", "file")
         for value in broken:

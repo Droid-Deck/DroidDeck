@@ -67,6 +67,10 @@ static unsigned short half_at(const unsigned char *p) {
   return v;
 }
 
+static int whole_sid(const unsigned char *sid, size_t size) {
+  return size >= 8 && sid[0] == 1 && sid[1] <= 15 && 8 + 4 * (size_t)sid[1] <= size;
+}
+
 static void current_user(unsigned char *sid, size_t size) {
   static const unsigned char local[8] = {1, 5, 0, 0, 0, 0, 0, 5};
   unsigned int owner;
@@ -90,6 +94,7 @@ static int current_user_acl(unsigned char *acl, size_t size, int apply) {
     size_t length = half_at(ace + 2);
 
     if (length < 8 || length > size - used) return 0;
+    if (ace[0] <= 3 && !whole_sid(ace + 8, length - 8)) return 0;
     if (apply && ace[0] <= 3) current_user(ace + 8, length - 8);
     used += length;
   }
@@ -106,6 +111,8 @@ static void current_user_sd(unsigned char *value, size_t size) {
     if (part[i] > size - at) return;
     at += part[i];
   }
+  if (part[0] != 0 && !whole_sid(value + SD_HEADER, part[0])) return;
+  if (part[1] != 0 && !whole_sid(value + SD_HEADER + part[0], part[1])) return;
   at = SD_HEADER + part[0] + part[1];
   if (!current_user_acl(value + at, part[2], 0) || !current_user_acl(value + at + part[2], part[3], 0)) return;
   current_user(value + SD_HEADER, part[0]);
