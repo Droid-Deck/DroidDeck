@@ -1477,8 +1477,9 @@ case $mode in
           fi
           [ "$_dd_rest" = 0 ] || [ "$_dd_force" = 1 ] || [ "$SECONDS" -ge "$_dd_rest_until" ] ||
             [ "$_dd_available" -lt $((_dd_rest_available - _dd_floor / 8)) ] || return 0
-          if [ "$_dd_force" = 1 ] && [ "$_dd_game" = 1 ] && [ "$_dd_focus" = 0 ] &&
-             [ "$_dd_mem_total" -gt 0 ] && [ "$_dd_mem_total" -le $((9 * 1024 * 1024)) ] &&
+          if [ "$_dd_force" = 1 ] &&
+             { [ "$_dd_available" -lt $((512 * 1024)) ] || [ "$_dd_psi" -ge 100 ]; } &&
+             [ "$_dd_game" = 1 ] && [ "$_dd_focus" = 0 ] &&
              [ "${#_dd_client[@]}" -gt 0 ] &&
              [ "${_dd_urgent_swap_room:-$_dd_swap_room}" -gt "$_dd_swap_room" ] &&
              [ "${DD_DESKTOP:-}" != 1 ] && [ -n "${DD_LAUNCH_DIR:-}" ] && dd_game_focused; then
@@ -1516,7 +1517,7 @@ case $mode in
           fi
           _rem=$((_dd_need - _gain))
           if [ "$_urgent_room" -ge $((64 * 1024)) ] && [ "$_dd_swap_room" -lt $((64 * 1024)) ] &&
-             [ "$_rem" -ge 4096 ] && [ "$_all" -ge 4096 ]; then
+             [ "$_rem" -ge 4096 ] && [ "$_all" -ge 4096 ] && dd_game_focused; then
             _budget=$((_rem * 1000 / _dd_saving))
             [ "$_budget" -le "$_all" ] || _budget=$_all
             [ "$_budget" -le "$_urgent_room" ] || _budget=$_urgent_room

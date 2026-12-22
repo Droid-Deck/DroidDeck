@@ -47,12 +47,19 @@ class GuestWorkersQuitTest {
     }
 
     @Test
-    fun launchWorkersScaleDownOnEightGbAndSmallerDevices() {
-        assertEquals(4, GuestWorkers.launchWorkersForRamBytes(4096L shl 20))
-        assertEquals(4, GuestWorkers.launchWorkersForRamBytes(7500L shl 20))
-        assertEquals(4, GuestWorkers.launchWorkersForRamBytes(GuestWorkers.LOW_RAM_THRESHOLD_BYTES))
-        assertEquals(16, GuestWorkers.launchWorkersForRamBytes(GuestWorkers.LOW_RAM_THRESHOLD_BYTES + 1L))
-        assertEquals(16, GuestWorkers.launchWorkersForRamBytes(12_000L shl 20))
-        assertEquals(16, GuestWorkers.launchWorkersForRamBytes(0L))
+    fun launchWorkersScaleWithLiveAvailableMemoryAndShedOnLowMemory() {
+        val threshold = 256L shl 20
+        assertEquals(2, GuestWorkers.launchWorkersForHeadroom(GuestWorkers.MemoryHeadroom(1L shl 30, threshold, false)))
+        assertEquals(4, GuestWorkers.launchWorkersForHeadroom(GuestWorkers.MemoryHeadroom(2L shl 30, threshold, false)))
+        assertEquals(10, GuestWorkers.launchWorkersForHeadroom(GuestWorkers.MemoryHeadroom(4L shl 30, threshold, false)))
+        assertEquals(16, GuestWorkers.launchWorkersForHeadroom(GuestWorkers.MemoryHeadroom(8L shl 30, threshold, false)))
+        assertEquals(2, GuestWorkers.launchWorkersForHeadroom(GuestWorkers.MemoryHeadroom(4L shl 30, threshold, true)))
+        assertEquals(16, GuestWorkers.launchWorkersForHeadroom(null))
+
+        assertEquals(0, GuestWorkers.warmCapForHeadroom(GuestWorkers.MemoryHeadroom(2L shl 30, threshold, true), 16))
+        assertEquals(4, GuestWorkers.warmCapForHeadroom(GuestWorkers.MemoryHeadroom(2L shl 30, threshold, false), 16))
+        assertEquals(2, GuestWorkers.warmCapForHeadroom(GuestWorkers.MemoryHeadroom(2L shl 30, threshold, false), 2))
+        assertEquals(0, GuestWorkers.warmCapForHeadroom(GuestWorkers.MemoryHeadroom(8L shl 30, threshold, false), 0))
+        assertEquals(16, GuestWorkers.warmCapForHeadroom(null, 16))
     }
 }

@@ -1706,24 +1706,32 @@ object SessionPrefs {
         SessionDisplay.followScale(resolutionChoice(context, mode, panel, false, nativeSteamDefault)) to
             SessionDisplay.followScale(resolutionChoice(context, mode, panel, true, nativeSteamDefault))
 
-    internal const val LOW_RAM_BYTES = 9L shl 30
+    internal const val LOW_AVAIL_RAM_BYTES = 4L shl 30
+    internal const val STEAM_DEFAULT_MAX_HEIGHT = 1080
 
-    private fun totalRamBytes(context: Context): Long = runCatching {
+    internal fun availRamBytes(context: Context): Long = runCatching {
         val info = android.app.ActivityManager.MemoryInfo()
         context.getSystemService(android.app.ActivityManager::class.java)?.getMemoryInfo(info)
-        info.totalMem
+        info.availMem
     }.getOrDefault(0L)
 
-    internal fun allowNativeSteamDefault(totalRamBytes: Long): Boolean = totalRamBytes !in 1L..LOW_RAM_BYTES
+    private fun effectiveAvailRamBytes(context: Context): Long =
+        SessionState.launchAvailRamBytes.takeIf { it > 0L } ?: availRamBytes(context)
+
+    internal fun steamDefaultResolution(panel: Pair<Int, Int>, availBytes: Long): String {
+        if (availBytes in 1L..LOW_AVAIL_RAM_BYTES) return SessionDisplay.DEFAULT_RESOLUTION
+        val shortSide = minOf(panel.first, panel.second)
+        return if (shortSide > STEAM_DEFAULT_MAX_HEIGHT) "${STEAM_DEFAULT_MAX_HEIGHT}p" else SessionDisplay.MATCH_SCREEN
+    }
 
     fun resolutionStored(
         context: Context, mode: String, panel: Pair<Int, Int>, portrait: Boolean, nativeSteamDefault: Boolean = true,
     ): String {
         val steam = mode == SessionService.MODE_STEAM
-        val panelDefault = steam && nativeSteamDefault && allowNativeSteamDefault(totalRamBytes(context))
-        if (!portrait) return landscapeResolutionStored(context, mode, panel, panelDefault)
+        val steamDefault = if (steam && nativeSteamDefault) steamDefaultResolution(panel, effectiveAvailRamBytes(context)) else null
+        if (!portrait) return landscapeResolutionStored(context, mode, panel, steamDefault)
         val fallback = when {
-            panelDefault -> SessionDisplay.MATCH_SCREEN
+            steamDefault != null -> steamDefault
             steam -> SessionDisplay.LEGACY_STEAM_PORTRAIT_RESOLUTION
             else -> SessionDisplay.LINK_LANDSCAPE
         }
@@ -1738,7 +1746,7 @@ object SessionPrefs {
             ?.let { parseResolution("${it[1]}x${it[0]}") }?.let { it.second to it.first }
 
     private fun landscapeResolutionStored(
-        context: Context, mode: String, panel: Pair<Int, Int>, panelDefault: Boolean,
+        context: Context, mode: String, panel: Pair<Int, Int>, steamDefault: String?,
     ): String {
         val saved = prefs(context)
         saved.getString("displayResolution.$mode", null)?.let { value ->
@@ -1747,7 +1755,7 @@ object SessionPrefs {
             parseResolution(value)?.let { return "${it.first}x${it.second}" }
         }
         if (!resolutionChosen(context, mode) && !saved.contains("shape"))
-            return if (panelDefault) SessionDisplay.MATCH_SCREEN else SessionDisplay.DEFAULT_RESOLUTION
+            return steamDefault ?: SessionDisplay.DEFAULT_RESOLUTION
         val custom = customResolution(context, mode)
         val legacy = SessionDisplay.resolve(panel, resolutionCap(context, mode), shapeMode(context), custom)
         return if (legacy == SessionDisplay.screenSize(panel)) SessionDisplay.MATCH_SCREEN

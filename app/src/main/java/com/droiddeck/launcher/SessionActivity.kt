@@ -1179,6 +1179,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         phoneOffRequested = SessionPrefs.monitorPhoneOff(this)
         applyOutputPacing()
         if (!SessionState.running) {
+            if (savedInstanceState == null || SessionState.launchAvailRamBytes <= 0L) {
+                SessionState.launchAvailRamBytes = SessionPrefs.availRamBytes(this)
+            }
             SessionState.followScales = SessionPrefs.followScales(this, displayMode(),
                 SessionDisplay.panelSize(this), nativeSteamDefault = steamSession())
         }
@@ -8720,6 +8723,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     override fun onDestroy() {
+        if (!SessionState.running && isFinishing) SessionState.launchAvailRamBytes = 0L
         com.droiddeck.launcher.session.KeepTopActivity.end()
         com.droiddeck.launcher.agent.AgentDrawer.detach(agentDrawerHost)
         com.droiddeck.launcher.power.PowerManager.setTargetListener {}
