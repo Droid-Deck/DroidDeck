@@ -6,6 +6,7 @@ import android.os.Environment
 import android.util.Log
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.CpuFeatures
+import com.droiddeck.launcher.core.DeviceSupport
 import com.droiddeck.launcher.core.FileUtils
 import com.droiddeck.launcher.runtime.BwrapSpawner
 import com.droiddeck.launcher.runtime.DesktopCatalog
@@ -41,12 +42,47 @@ object SessionFiles {
         "usr/local/bin/droiddeck-kwin-vulkan" to "usr/local/bin/droiddeck-kwin-vulkan",
         "usr/local/bin/droiddeck-library-perms" to "usr/local/bin/droiddeck-library-perms",
         "usr/local/bin/droiddeck-ime" to "usr/local/bin/droiddeck-ime",
+        "usr/local/bin/droiddeck-xwayland-redraw" to "usr/local/bin/droiddeck-xwayland-redraw",
+        "usr/local/bin/droiddeck-xwayland" to "usr/local/libexec/droiddeck-kwin/Xwayland",
+        "usr/local/bin/droiddeck-kwin-mesa" to "usr/local/bin/droiddeck-kwin-mesa",
         "usr/local/bin/kwin_wayland_wrapper" to "usr/local/bin/kwin_wayland_wrapper",
         "usr/lib/firefox/defaults/pref/droiddeck.js" to "usr/lib/firefox/defaults/pref/droiddeck.js",
         "etc/xdg/autostart/droiddeck-clipboard.desktop" to "etc/xdg/autostart/droiddeck-clipboard.desktop",
         "usr/share/applications/droiddeck-return-gaming.desktop" to "usr/share/applications/droiddeck-return-gaming.desktop",
         "etc/xdg/fastfetch/config.jsonc" to "etc/xdg/fastfetch/config.jsonc",
     )
+
+    private val maliXwaylandFiles = (listOf(
+        "libgallium-26.0.8.so", "libgbm.so.1", "libEGL_mesa.so.0", "libGLX_mesa.so.0",
+        "dri/zink_dri.so", "gbm/dri_gbm.so", "libdroiddeck-server-env.so",
+    ).map { "usr/local/lib/droiddeck-x11-mesa-26.0.8/$it" } +
+        "usr/local/libexec/droiddeck-panvk-x11/Xwayland").map { it to it }
+
+    // Removal can run after clearing the install marker, independently of the current GPU.
+    internal val allDesktopAssets = DESKTOP_FILES.asList() + maliXwaylandFiles
+
+    internal fun desktopAssets(installed: Boolean, mali: Boolean = installed && DeviceSupport.mali()): List<Pair<String, String>> {
+        if (!installed) return emptyList()
+        return if (mali) allDesktopAssets else DESKTOP_FILES.asList()
+    }
+
+    internal fun guardMaliRedraw(context: Context, root: File, guest: MutableList<String>) {
+        // A saved Off must also win over custom, agent and inherited environment assignments.
+        val disabled = SessionPrefs.xwaylandRedraw(context) == SessionPrefs.XwaylandRedraw.OFF
+        // A failed per-file rename leaves a readable file from the previous APK.
+        val ready = !disabled && synchronized(STAGE_LOCK) {
+            val ledger = StageLedger(File(root, STAGED_LEDGER), apkIdentity(context))
+            maliXwaylandFiles.all { (_, path) ->
+                val file = File(root, path)
+                file.canRead() && file.canExecute() && ledger.current(path, file)
+            }
+        }
+        if (!ready) {
+            guest.removeAll { it.startsWith("DD_XWAYLAND_REDRAW=") }
+            guest.add("DD_XWAYLAND_REDRAW=off")
+            if (!disabled) Log.w(TAG, "Mali desktop bundle incomplete for this APK; using stock Xwayland")
+        }
+    }
 
     private val SERVICE_PACKS = mapOf(
         AddonPack.UBISOFT to "usr/local/lib/droiddeck-ubisoft",
@@ -157,6 +193,7 @@ object SessionFiles {
             "usr/local/bin/droiddeck-fonts" to "usr/local/bin/droiddeck-fonts",
             "usr/local/bin/droiddeck-agent" to "usr/local/bin/droiddeck-agent",
             "usr/local/bin/steam-compatibility" to "usr/local/bin/steam-compatibility",
+            "usr/local/bin/droiddeck-unpack-game" to "usr/local/bin/droiddeck-unpack-game",
             "usr/local/bin/droiddeck-machlator-cloud" to "usr/local/bin/droiddeck-machlator-cloud",
             "usr/local/bin/droiddeck-clipboard" to "usr/local/bin/droiddeck-clipboard",
             "usr/local/bin/droiddeck-spawn" to "usr/local/bin/droiddeck-spawn",
@@ -184,6 +221,7 @@ object SessionFiles {
             "usr/local/bin/droiddeck-qam-relay" to "usr/local/bin/droiddeck-qam-relay",
             "usr/local/bin/droiddeck-desktop-games" to "usr/local/bin/droiddeck-desktop-games",
             "usr/local/bin/droiddeck-desktop-programs" to "usr/local/bin/droiddeck-desktop-programs",
+            "usr/local/bin/droiddeck-electron-compat" to "usr/local/bin/droiddeck-electron-compat",
             "usr/local/bin/droiddeck-desktop-bookmarks" to "usr/local/bin/droiddeck-desktop-bookmarks",
             "usr/local/bin/droiddeck-downloads" to "usr/local/bin/droiddeck-downloads",
             "usr/local/bin/droiddeck-root" to "usr/local/bin/droiddeck-root",
@@ -223,6 +261,7 @@ object SessionFiles {
             "usr/local/bin/droiddeck-bwrap" to "usr/local/bin/droiddeck-bwrap",
             "usr/local/bin/droiddeck-flatpak" to "usr/local/bin/droiddeck-flatpak",
             "usr/local/bin/droiddeck-flatpak-setup" to "usr/local/bin/droiddeck-flatpak-setup",
+            "usr/local/bin/droiddeck-chromium-desktop" to "usr/local/bin/droiddeck-chromium-desktop",
             "usr/local/bin/droiddeck-flatpak-run" to "usr/local/bin/droiddeck-flatpak-run",
             "usr/local/bin/droiddeck-appimage-run" to "usr/local/bin/droiddeck-appimage-run",
             "usr/local/bin/droiddeck-appimage-exec" to "usr/local/bin/droiddeck-appimage-exec",
@@ -240,6 +279,7 @@ object SessionFiles {
             "usr/local/lib/droiddeck-inno/libboost_random.so.1.92.0" to "usr/local/lib/droiddeck-inno/libboost_random.so.1.92.0",
             "usr/local/share/licenses/droiddeck-inno/LICENSE.innoextract" to "usr/local/share/licenses/droiddeck-inno/LICENSE.innoextract",
             "usr/local/share/licenses/droiddeck-inno/LICENSE.boost" to "usr/local/share/licenses/droiddeck-inno/LICENSE.boost",
+            "usr/share/drirc.d/00-droiddeck-mesa.conf" to "usr/share/drirc.d/00-droiddeck-mesa.conf",
             "usr/bin/steamos-update" to "usr/bin/steamos-update",
             "usr/bin/steamos-select-branch" to "usr/bin/steamos-select-branch",
             "usr/bin/steamos-session-select" to "usr/bin/steamos-session-select",
@@ -286,6 +326,9 @@ object SessionFiles {
         val gpuLoad = listOf(
             "usr/local/lib/droiddeck-gpuload/libVkLayer_droiddeck_gpuload.so" to "usr/local/lib/droiddeck-gpuload/libVkLayer_droiddeck_gpuload.so",
             "usr/local/lib/droiddeck-gpuload/VK_LAYER_DROIDDECK_gpu_load.json" to "usr/share/vulkan/implicit_layer.d/droiddeck_gpu_load.json",
+            // Settings > Performance > Graphics memory limit (VramCap.guestEnv turns it on).
+            "usr/local/lib/droiddeck-gpuload/libVkLayer_droiddeck_vramcap.so" to "usr/local/lib/droiddeck-gpuload/libVkLayer_droiddeck_vramcap.so",
+            "usr/local/lib/droiddeck-gpuload/VK_LAYER_DROIDDECK_vram_cap.json" to "usr/share/vulkan/implicit_layer.d/droiddeck_vram_cap.json",
         )
         // The in-game upscaler's layer for PRoot games (UpscaleComponent; off unless DROIDDECK_UPSCALE=1).
         val upscaleLayer = listOf(
@@ -324,7 +367,7 @@ object SessionFiles {
             "usr/local/lib/droiddeck-snapshot/vkshim_icd.json" to "usr/local/lib/droiddeck-snapshot/vkshim_icd.json",
             LSE_EMU to LSE_EMU,
         ) + mangoapp + xclipse.map { it to it } + maliCompat + msitools.map { it to it } + vr + gpuLoad + upscaleLayer + fexPreloads + shaderReplay).filter { (asset, _) -> bundled(context, asset) }
-        val all = (if (DesktopCatalog.desktopInstalled(root)) files + DESKTOP_FILES else files) + optional
+        val all = files + desktopAssets(DesktopCatalog.desktopInstalled(root)) + optional
         val ledger = StageLedger(File(root, STAGED_LEDGER), apkIdentity(context))
         for ((asset, relative) in all) {
             val target = File(root, relative)
@@ -345,8 +388,6 @@ object SessionFiles {
             if (installed) ledger.staged(relative, target) else Log.e(TAG, "$relative NOT staged")
         }
         File(root, "usr/local/bin/bannerlator-steam-compat").delete()
-        File(root, "usr/local/lib/droiddeck-gpuload/libVkLayer_droiddeck_vramcap.so").delete()
-        File(root, "usr/share/vulkan/implicit_layer.d/droiddeck_vram_cap.json").delete()
         LegacyNames.migrateRootfs(root)
         ComponentsManager.migrateLaunchDir(context)
         runCatching { ComponentsManager.migrateBattleNetFex(context) }.onFailure { Log.w(TAG, "Battle.net FEX selection", it) }

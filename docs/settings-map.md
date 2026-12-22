@@ -19,13 +19,13 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Skip GL error checks | Settings › Performance (`droiddeck://settings/performance`) |  |
 | gamescope: realtime GPU queue | Settings › Performance (`droiddeck://settings/performance`) | gamescope |
 | Hold the GPU at its top clock | Settings › Performance (`droiddeck://settings/performance`) | gpu, clock, max |
+| Graphics memory limit | Settings › Performance (`droiddeck://settings/performance`) | vram, video memory, memory, ram, texture, crash |
 | Fan off on DroidDeck's menus | Settings › Performance (`droiddeck://settings/performance`) | fan, noise, redmagic, game space, cooling |
 | Lighter Steam interface | Settings › Performance (`droiddeck://settings/performance`) | blur, animations, big picture, slow, mali |
 | Pause downloads while you use the controls | Settings › Performance (`droiddeck://settings/performance`) | downloads, big picture, slow, lag |
-| Prepare shaders | Settings › Performance (`droiddeck://settings/performance`) | shader, precompile, pre-compile, fossilize, cache, stutter |
+| Compile shaders | Settings › Performance (`droiddeck://settings/performance`) | shader, compile, precompile, pre-compile, prepare, fossilize, cache, stutter |
 | Clear cached apps before a session | Settings › Performance (`droiddeck://settings/performance`) | memory, ram, crash, sleep, killed |
 | Background apps during a session | Settings › Performance (`droiddeck://settings/performance`) | memory, ram, background apps |
-| Memory readout | Settings › Performance (`droiddeck://settings/performance`) | memory, ram, overlay |
 | Turnip: sysmem rendering | Settings › Performance (`droiddeck://settings/performance`) |  |
 | Skip Steam's xalia helper | Settings › Performance (`droiddeck://settings/performance`) |  |
 | droiddeck-esync | Settings › Performance (`droiddeck://settings/performance`) | esync, sync, wine |
@@ -35,6 +35,7 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Host name | Settings › Performance (`droiddeck://settings/performance`) | name |
 | Desktop runs as a user | Settings › Performance (`droiddeck://settings/performance`) | root, user, sudo, fakeroot |
 | Controller | Settings › Controller (`droiddeck://settings/controller`) | gamepad, buttons, mapping, profile, remap |
+| Double-tap the top-right corner to open the in-game menu | Settings › Controller (`droiddeck://settings/controller`) | double tap, corner, in-game menu, drawer, shortcut |
 | Smart glasses | Settings › Smart glasses (`droiddeck://settings/glasses`) | xreal, viture, vr, ar |
 | Theme | Settings › Launcher (`droiddeck://settings/launcher`) | color, dark |
 | Tab layout | Settings › Launcher (`droiddeck://settings/launcher`) | dropdown, tabs, portrait, landscape |
