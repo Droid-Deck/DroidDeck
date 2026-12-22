@@ -60,16 +60,19 @@ class ThemeColorsTest {
         assertEquals(Color(0xFF03111F), ThemeColors.inkFor(0xFFFFFFFF.toInt(), 0xFFFFEB3B.toInt()))
     }
 
-    @Test fun selectedSegmentKeepsTheNormalFocusInkWhenItContrasts() {
-        val ink = selectedSegmentFocusColor(Color(0xFF136CE0), Color.White, Color.Black)
-        assertEquals(Color.White, ink)
+    private fun segmentRing(theme: String): Color {
+        val palette = Themes.byId(theme)
+        return selectedSegmentFocusColor(palette.signal, palette.onSignal)
+    }
+
+    @Test fun selectedSegmentFocusIsWhiteOnColouredPills() {
+        for (theme in listOf(Themes.GRAPHITE, Themes.WHITE_RED, Themes.ELECTRIC)) assertEquals(theme, Color.White, segmentRing(theme))
     }
 
     @Test fun selectedSegmentFocusStaysVisibleOnPaper() {
         val paper = Themes.byId(Themes.PAPER)
-        val ink = selectedSegmentFocusColor(paper.signal, paper.onBackground, paper.onSignal)
-        assertEquals(paper.onSignal, ink)
-        assertTrue(contrast(paper.signal, ink) >= 3f)
+        assertEquals(paper.onSignal, segmentRing(Themes.PAPER))
+        assertTrue(contrast(paper.signal, segmentRing(Themes.PAPER)) >= 3f)
     }
 
     private fun contrast(a: Color, b: Color) = (maxOf(a.luminance(), b.luminance()) + 0.05f) / (minOf(a.luminance(), b.luminance()) + 0.05f)

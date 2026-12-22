@@ -891,9 +891,9 @@ fun SettingsPage(
     }
 }
 
-// Prefer the standard focus ink unless it blends into the selected pill.
-internal fun selectedSegmentFocusColor(fill: Color, preferred: Color, fallback: Color): Color =
-    if (ThemeColors.contrast(fill, preferred) >= 3f) preferred else fallback
+// A white ring unless it blends into the selected pill. 2.5 rather than 3 keeps it white on Graphite's blue (2.8:1).
+internal fun selectedSegmentFocusColor(fill: Color, fallback: Color): Color =
+    if (ThemeColors.contrast(fill, Color.White) >= 2.5f) Color.White else fallback
 
 @Composable
 fun <T> SegmentedTabs(options: List<Pair<T, String>>, selected: T?, modifier: Modifier = Modifier,
@@ -939,7 +939,7 @@ fun <T> SegmentedTabs(options: List<Pair<T, String>>, selected: T?, modifier: Mo
                             .clip(pillShape)
                             .glideBorder(
                                 hot, pillShape,
-                                if (chosen) selectedSegmentFocusColor(pal.signal, colors.onBackground, pal.onSignal) else pal.signal,
+                                if (chosen) selectedSegmentFocusColor(pal.signal, pal.onSignal) else pal.signal,
                                 // Keep the selected pill fill unchanged so the ring retains its contrast.
                                 hotFillAlpha = if (chosen) 0f else DEFAULT_FOCUS_RING_FILL,
                             )
