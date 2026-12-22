@@ -1061,13 +1061,21 @@ int main(void) {
 
 @unittest.skipUnless(shutil.which("cc") and sys.maxsize > 2**32, "needs a 64-bit C compiler")
 class DirCacheIndexTest(unittest.TestCase):
-    def compile_and_run(self, extra_flags=(), allow_missing_sanitizer=False):
+    def compile_and_run(self, extra_flags=(), probe_flags=()):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             probe = root / "ptr8.c"
             probe.write_text("#if __SIZEOF_POINTER__ != 8\n#error not 64-bit\n#endif\n")
             if subprocess.run(["cc", "-E", str(probe)], capture_output=True).returncode != 0:
                 self.skipTest("dircache index requires a 64-bit C compiler target")
+            if probe_flags:
+                san_src = root / "san_probe.c"
+                san_bin = root / "san_probe"
+                san_src.write_text("int main(void) { return 0; }\n")
+                san_probe = subprocess.run(["cc", *probe_flags, str(san_src), "-o", str(san_bin)],
+                                           capture_output=True, text=True)
+                if san_probe.returncode != 0:
+                    self.skipTest(f"sanitizer toolchain unavailable: {san_probe.stderr.strip()}")
             harness = root / "harness.c"
             binary = root / "harness"
             harness.write_text(INDEX_HARNESS_C)
@@ -1075,8 +1083,6 @@ class DirCacheIndexTest(unittest.TestCase):
                      str(harness), "-o", str(binary), "-pthread", "-ldl"]
             build = subprocess.run(["cc", *flags], capture_output=True, text=True)
             if build.returncode != 0:
-                if allow_missing_sanitizer:
-                    self.skipTest(f"sanitizer build unavailable: {build.stderr.strip()}")
                 self.fail(build.stderr)
             run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)
             self.assertEqual(run.returncode, 0, run.stderr)
@@ -1085,10 +1091,8 @@ class DirCacheIndexTest(unittest.TestCase):
         self.compile_and_run()
 
     def test_hash_index_sanitizers(self):
-        self.compile_and_run(
-            extra_flags=("-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"),
-            allow_missing_sanitizer=True,
-        )
+        san_flags = ("-fsanitize=address,undefined", "-fno-sanitize-recover=undefined")
+        self.compile_and_run(extra_flags=san_flags, probe_flags=san_flags)
 
 
 if __name__ == "__main__":
