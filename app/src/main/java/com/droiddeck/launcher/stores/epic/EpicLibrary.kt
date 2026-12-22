@@ -165,6 +165,22 @@ object EpicLibrary {
         details?.optString("title", "")?.isNotBlank() == true ||
             before?.catalogTitleKnown == true
 
+    /** [complete] is false when a failed lookup left a record without a title to list it under. */
+    internal class Listing(val games: List<EpicGame>, val complete: Boolean)
+
+    internal fun listing(records: JSONArray, before: Map<String, EpicGame>, lookUp: (Int, JSONObject) -> JSONObject?): Listing {
+        val games = ArrayList<EpicGame>(records.length())
+        var complete = true
+        for (i in 0 until records.length()) {
+            val record = records.optJSONObject(i) ?: continue
+            val details = lookUp(i, record)
+            val previous = before[record.optString("appName")]
+            if (hasCatalogTitle(details, previous)) games += gameFrom(record, details, previous)
+            else if (details == null) complete = false
+        }
+        return Listing(visible(games), complete)
+    }
+
     fun sync(context: Context, force: Boolean, status: (String) -> Unit): SyncResult {
         if (!running.compareAndSet(false, true)) return SyncResult.Busy
         try {
@@ -190,16 +206,15 @@ object EpicLibrary {
 
             val before = cache.associateBy { it.appName }
             val total = records.length()
-            val games = ArrayList<EpicGame>(total)
-            for (i in 0 until total) {
-                val record = records.optJSONObject(i) ?: continue
+            val listed = listing(records, before) { i, record ->
                 if (i % 5 == 0) status(app.getString(R.string.stores_sync_details, i, total))
-                val details = EpicApiClient.catalogDetails(token, record.optString("namespace"), record.optString("catalogItemId"))
-                val previous = before[record.optString("appName")]
-                if (hasCatalogTitle(details, previous)) games += gameFrom(record, details, previous)
+                EpicApiClient.catalogDetails(token, record.optString("namespace"), record.optString("catalogItemId"))
             }
-            val shown = visible(games)
-            prefs.edit().putString(KEY_CACHE, toCacheJson(shown)).putLong(KEY_SYNCED_AT, System.currentTimeMillis()).apply()
+            val shown = listed.games
+            if (!listed.complete && shown.isEmpty()) return SyncResult.Failed(app.getString(R.string.stores_sync_failed))
+            val edit = prefs.edit().putString(KEY_CACHE, toCacheJson(shown))
+            if (listed.complete) edit.putLong(KEY_SYNCED_AT, System.currentTimeMillis()) else edit.remove(KEY_SYNCED_AT)
+            edit.apply()
             return SyncResult.Ok(shown)
         } catch (e: Exception) {
             return SyncResult.Failed(e.message ?: context.getString(R.string.stores_sync_failed))

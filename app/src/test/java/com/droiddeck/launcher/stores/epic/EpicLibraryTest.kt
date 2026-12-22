@@ -42,7 +42,7 @@ class EpicLibraryTest {
 
     @Test fun catalogDetailsClearTheCachedThirdPartyLauncher() {
         val record = JSONObject().put("appName", "Fig").put("namespace", "ns").put("catalogItemId", "cat")
-        val before = EpicGame("Fig", "ns", "cat", "Fig", thirdPartyManagedApp = "EA app")
+        val before = EpicGame("Fig", "ns", "cat", "Fig Game", thirdPartyManagedApp = "EA app")
         val fresh = EpicLibrary.gameFrom(record, JSONObject().put("thirdPartyManagedApp", ""), before)
         assertEquals("", fresh.thirdPartyManagedApp)
         assertEquals("", EpicLibrary.toCatalogItem(app, fresh).extra["thirdPartyManagedApp"])
@@ -122,6 +122,20 @@ class EpicLibraryTest {
         }
     }
 
+    @Test fun aFailedLookupLeavesTheListingIncomplete() {
+        val records = JSONArray().put(JSONObject().put("appName", "Fig")).put(JSONObject().put("appName", "Old"))
+        val first = EpicLibrary.listing(records, emptyMap()) { i, _ -> if (i == 0) JSONObject().put("title", "Fig Game") else null }
+        assertEquals(listOf("Fig"), first.games.map { it.appName })
+        assertFalse(first.complete)
+        val known = mapOf("Old" to EpicGame("Old", "ns", "c", "Old Game"))
+        val kept = EpicLibrary.listing(records, known) { _, _ -> null }
+        assertEquals(listOf("Old"), kept.games.map { it.appName })
+        assertFalse(kept.complete)
+        val untitled = EpicLibrary.listing(records, emptyMap()) { _, _ -> JSONObject() }
+        assertTrue(untitled.games.isEmpty())
+        assertTrue(untitled.complete)
+    }
+
     @Test fun syncedGamesKeepCachedValuesWhenDetailsAreMissing() {
         val record = JSONObject().put("appName", "Fig").put("namespace", "ns").put("catalogItemId", "cat")
         val before = EpicGame("Fig", "ns", "cat", "Cached Title", artCover = "c", version = "v1", installSize = 7L)
@@ -138,7 +152,7 @@ class EpicLibraryTest {
 
     @Test fun theCatalogLogoIsKeptInTheCacheAndHandedToTheInstall() {
         val record = JSONObject().put("appName", "Fig").put("namespace", "ns").put("catalogItemId", "cat")
-        val fresh = EpicLibrary.gameFrom(record, JSONObject().put("logo", "https://e/logo.png"), null)
+        val fresh = EpicLibrary.gameFrom(record, JSONObject().put("title", "Fig Game").put("logo", "https://e/logo.png"), null)
         assertEquals("https://e/logo.png", fresh.artLogo)
         assertEquals("https://e/logo.png", EpicLibrary.gameFrom(record, JSONObject().put("title", "Fig"), fresh).artLogo)
         assertEquals(listOf(fresh), EpicLibrary.fromCacheJson(EpicLibrary.toCacheJson(listOf(fresh))))
