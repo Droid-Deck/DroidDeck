@@ -3,6 +3,7 @@ package com.droiddeck.launcher.stores.download
 import android.content.Context
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.stores.*
+import com.droiddeck.launcher.stores.xbox.XboxInstallReceipt
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -75,7 +76,6 @@ class DownloadQueueRetryTest {
             DownloadQueue.clear(app, item.key)
             assertNull(DownloadQueue.entry(item.key))
 
-            // A card resume (including the restored paused path) must retain its real target.
             val card = File(app.filesDir, "retry-card").apply { mkdirs() }
             SessionPrefs.setGameStorage(app, card.path, "Card")
             val target = File(card, "Games")
@@ -108,6 +108,40 @@ class DownloadQueueRetryTest {
             if (previous != null) StoresState.register(previous)
             SessionPrefs.setGameStorage(app, SessionPrefs.GAME_STORAGE_OFF, "")
             StoresState.unfinished = emptyList()
+        }
+    }
+
+    @Test fun xboxCheckpointPersistsTheAcceptedJobsStartBoundary() {
+        val item = CatalogItem(Store.XBOX, "xbox-checkpoint", "Xbox checkpoint", imageUrl = null)
+        val entry = DownloadEntry(item.store, item.id, item.title)
+        val attempt = XboxInstallReceipt.Attempt(started = false)
+        fun savedStarted(): Boolean {
+            val rows = JSONArray(File(app.filesDir, "store-queue.json").readText())
+            return (0 until rows.length()).map(rows::getJSONObject)
+                .single { it.getJSONObject("item").getString("id") == item.id }
+                .optBoolean("xboxStarted")
+        }
+        fun enqueue(candidate: XboxInstallReceipt.Attempt) {
+            DownloadQueue.enqueue(app, entry, { SavedQueue.remember(app, item, null, candidate) }) {
+                object : DownloadQueue.DownloadJob {
+                    override fun run(handle: DownloadQueue.JobHandle): String? = error("Paused job must not run")
+                    override fun cancel(deleteFiles: Boolean) {}
+                }
+            }
+        }
+
+        DownloadQueue.holdPaused(entry.key)
+        try {
+            enqueue(attempt)
+            DownloadQueue.checkpointXboxStart()
+            assertFalse(savedStarted())
+
+            enqueue(XboxInstallReceipt.Attempt(started = false))
+            attempt.begin(installed = false) { fail("No old receipt to retire") }
+            DownloadQueue.checkpointXboxStart()
+            assertTrue(savedStarted())
+        } finally {
+            DownloadQueue.clear(app, entry.key)
         }
     }
 

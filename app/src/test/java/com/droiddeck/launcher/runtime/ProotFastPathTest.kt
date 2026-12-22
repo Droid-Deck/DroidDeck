@@ -27,10 +27,12 @@ class ProotFastPathTest {
     }
 
     @Test fun fastPathStaysOffForTheRootfsProot() {
-        assertTrue(ProotFastPath.allows(preference = true, noSeccomp = false, source = LinuxRuntime.PROOT_PACK))
-        assertFalse(ProotFastPath.allows(preference = true, noSeccomp = false, source = LinuxRuntime.PROOT_ROOTFS))
-        assertFalse(ProotFastPath.allows(preference = true, noSeccomp = false, source = LinuxRuntime.PROOT_MISSING))
-        assertFalse(ProotFastPath.allows(preference = false, noSeccomp = false, source = LinuxRuntime.PROOT_PACK))
-        assertFalse(ProotFastPath.allows(preference = true, noSeccomp = true, source = LinuxRuntime.PROOT_PACK))
+        assertTrue(ProotFastPath.allows(source = LinuxRuntime.PROOT_PACK, native = false))
+        assertFalse(ProotFastPath.allows(source = LinuxRuntime.PROOT_ROOTFS, native = false))
+        assertFalse(ProotFastPath.allows(source = LinuxRuntime.PROOT_MISSING, native = false))
+    }
+
+    @Test fun fastPathStaysOffWithoutProot() {
+        assertFalse(ProotFastPath.allows(source = LinuxRuntime.PROOT_PACK, native = true))
     }
 }

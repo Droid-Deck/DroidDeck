@@ -56,6 +56,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -174,7 +175,7 @@ internal fun AchievementRow(a: Achievement, compact: Boolean, modifier: Modifier
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier.fillMaxWidth().clip(shape)
-            .background(if (hot) pal.signal.copy(alpha = 0.10f) else colors.surface)
+            .background(colors.surface).then(if (hot) Modifier.background(pal.signal.copy(alpha = 0.10f)) else Modifier)
             .glideBorder(hot, shape, pal.signal, pal.line)
             .focusable(interactionSource = interaction)
             .padding(if (compact) 8.dp else 10.dp),
@@ -200,22 +201,6 @@ internal fun AchievementRow(a: Achievement, compact: Boolean, modifier: Modifier
                 DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(a.unlockedAt * 1000)),
                 fontSize = 12.sp, fontWeight = FontWeight.Medium, color = pal.signal,
             )
-        }
-    }
-}
-
-@Composable
-internal fun StoreAchievementsCard(game: StoreAchievements.Game, title: String, modifier: Modifier = Modifier) {
-    val label = StoreAchievements.forSource(game.source)?.label ?: return
-    val state = rememberAchievements(game) ?: return
-    var open by remember { mutableStateOf(false) }
-    StoreAchievementsCardContent(label, state, modifier) { open = true }
-    if (open) {
-        VeilRing()
-        Dialog(onDismissRequest = { open = false }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-            CompositionLocalProvider(LocalFrontFocus provides null) {
-                SessionAchievementsPanel(label, state, title, veil = Color.Transparent, floating = true, onClose = { open = false })
-            }
         }
     }
 }
@@ -374,6 +359,67 @@ internal fun SessionAchievementsPanel(label: String, state: AchievementsState, t
     }
 }
 
+/** The Achievements page of the session menu: the same list as the full panel, inside the menu's own scroll. */
+@Composable
+internal fun DrawerAchievementsPage(game: StoreAchievements.Game, title: String?, track: (String) -> Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val pal = LocalPalette.current
+    val label = StoreAchievements.forSource(game.source)?.label.orEmpty()
+    val state = rememberAchievements(game) ?: AchievementsState.READING
+    val kinds = remember(state.list) {
+        val list = state.list.orEmpty()
+        val split = groups(list)
+        if (split.size < 2) emptyList() else listOf(R.string.stores_tab_all to list) + split
+    }
+    var pick by remember { mutableIntStateOf(0) }
+    if (pick >= kinds.size) pick = 0
+    var noteHadFocus by remember { mutableStateOf(false) }
+    val firstRow = remember { FocusRequester() }
+    val loaded = !state.list.isNullOrEmpty()
+    LaunchedEffect(loaded) {
+        if (loaded && noteHadFocus) {
+            noteHadFocus = false
+            withFrameNanos { }
+            runCatching { firstRow.requestFocus() }
+        }
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp, start = 4.dp, end = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Text(title.orEmpty(), fontSize = 13.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            state.list?.takeIf { it.isNotEmpty() }?.let { list ->
+                if (state.all) Trophy(18.dp, Modifier.padding(end = 6.dp))
+                Text(stringResource(R.string.achievements_count_short, state.done, list.size), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = pal.signal)
+            }
+        }
+        val list = state.list
+        if (list.isNullOrEmpty()) {
+            Text(achievementsNote(state, label).orEmpty(), fontSize = 13.sp, color = colors.onSurfaceVariant,
+                modifier = Modifier.padding(top = 12.dp).then(track("achievements"))
+                    .onFocusChanged { if (it.isFocused) noteHadFocus = true }.focusable())
+            return@Column
+        }
+        LinearProgressIndicator(
+            progress = { state.done / list.size.toFloat() }, color = pal.signal, trackColor = pal.line,
+            modifier = Modifier.padding(top = 8.dp).fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+        )
+        if (kinds.isNotEmpty()) TabStrip(
+            kinds.map { (name, group) -> if (name == R.string.stores_tab_all) stringResource(name) + " · " + group.size else stringResource(name, group.size) },
+            pick, { pick = it }, Modifier.padding(top = 10.dp), bumpers = false, compact = true,
+        )
+        val shown = kinds.getOrNull(pick)?.second ?: list
+        val sections = if (pick == 0) groups(shown).filter { it.second.isNotEmpty() } else listOf(null to shown)
+        val first = sections.firstOrNull()?.second?.firstOrNull()?.id
+        Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((group, items) in sections) {
+                if (group != null) AchievementGroupLabel(stringResource(group, items.size))
+                for (a in items) androidx.compose.runtime.key(a.id) {
+                    AchievementRow(a, compact = true, if (a.id == first) track("achievements").focusRequester(firstRow) else Modifier)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun DrawerAchievementsRow(progress: Pair<Int, Int>?, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
@@ -385,7 +431,7 @@ internal fun DrawerAchievementsRow(progress: Pair<Int, Int>?, modifier: Modifier
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         modifier = modifier.fillMaxWidth().height(44.dp).clip(shape)
-            .background(if (hot) pal.signal.copy(alpha = 0.14f) else colors.surface)
+            .background(colors.surface).then(if (hot) Modifier.background(pal.signal.copy(alpha = 0.14f)) else Modifier)
             .glideBorder(hot, shape, pal.signal, pal.line)
             .clickable(role = androidx.compose.ui.semantics.Role.Button, interactionSource = interaction, indication = LocalIndication.current, onClick = onClick)
             .controllerConfirm(onClick = onClick)

@@ -2,7 +2,6 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
-. "$repo/tools/docker_platform.sh"
 
 native=0
 if [ "${1:-}" = --native ]; then native=1; shift; fi
@@ -14,7 +13,7 @@ if [ -z "$vkinc" ]; then
     for ndk in "${ANDROID_NDK_HOME:-}" "${ANDROID_NDK_LATEST_HOME:-}" \
                $(ls -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}"/ndk/* 2>/dev/null | sort -r); do
         [ -n "$ndk" ] || continue
-        cand=$(ls -d "$ndk"/toolchains/llvm/prebuilt/*/sysroot/usr/include 2>/dev/null | head -1)
+        cand=$(ls -d "$ndk"/toolchains/llvm/prebuilt/*/sysroot/usr/include 2>/dev/null | head -1 || true)
         if [ -n "$cand" ] && [ -f "$cand/vulkan/vk_layer.h" ]; then vkinc=$cand; break; fi
     done
 fi
@@ -88,8 +87,9 @@ compile() {
     if [ "$native" = 1 ]; then
         (cd "$repo" && "${cmd[@]}")
     else
-        docker run --rm --platform "${DROIDDECK_DOCKER_PLATFORM:-linux/amd64}" --user "$(id -u):$(id -g)" -v "$repo:/src" -w /src \
-            "${DROIDDECK_BUILD_IMAGE:-droiddeck-local-cross:24.04-v3}" "${cmd[@]}"
+        . "$repo/tools/docker_platform.sh" --prepare
+        docker run --rm --platform "$DROIDDECK_DOCKER_PLATFORM" --user "$(id -u):$(id -g)" -v "$repo:/src" -w /src \
+            "$DROIDDECK_BUILD_IMAGE" "${cmd[@]}"
     fi
 }
 compile

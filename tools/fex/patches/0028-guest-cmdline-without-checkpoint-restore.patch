@@ -1,0 +1,58 @@
+From 0510284085165d39ef0eabb83e7604fe1bb74c76 Mon Sep 17 00:00:00 2001
+From: maxjivi05 <maxjividen@gmail.com>
+Date: Thu, 3 Dec 2026 03:26:13 -0500
+Subject: [PATCH] Show the guest command line when the argument area cannot be
+ remapped
+
+Kernels built without checkpoint/restore support refuse PR_SET_MM_MAP,
+so /proc/pid/cmdline kept showing the FEX invocation instead of the
+guest program and the argv rewrites it makes. For 64-bit guests whose
+arguments fit, the guest argument strings now live in the original
+argument area and argv points there, which needs no privilege.
+---
+ Source/Tools/FEXInterpreter/ELFCodeLoader.h | 23 ++++++++++++++++++++-
+ 1 file changed, 22 insertions(+), 1 deletion(-)
+
+diff --git a/Source/Tools/FEXInterpreter/ELFCodeLoader.h b/Source/Tools/FEXInterpreter/ELFCodeLoader.h
+index b1a72d227..6d2157365 100644
+--- a/Source/Tools/FEXInterpreter/ELFCodeLoader.h
++++ b/Source/Tools/FEXInterpreter/ELFCodeLoader.h
+@@ -874,13 +874,34 @@ public:
+ 
+       int r = prctl(PR_SET_MM, PR_SET_MM_MAP, &map, sizeof(map), 0L);
+       if (r != 0) {
+-        LogMan::Msg::EFmt("Failed to remap /proc/pid/cmdline data (prctl failed: result {}, errno {})", r, errno);
++        int Error = errno;
++        if (Is64BitMode() && MoveArgumentDataToHostArea(NewArgStart, ArgSize)) {
++          return;
++        }
++        LogMan::Msg::EFmt("Failed to remap /proc/pid/cmdline data (prctl failed: result {}, errno {})", r, Error);
+       }
+     } else {
+       LogMan::Msg::EFmt("Failed to remap /proc/pid/cmdline data (GetCurrentMap failed)");
+     }
+   }
+ 
++  bool MoveArgumentDataToHostArea(uintptr_t GuestArgStart, uint64_t ArgSize) {
++    struct prctl_mm_map map {};
++    if (!GetCurrentMap(map) || map.arg_end <= map.arg_start || ArgSize > map.arg_end - map.arg_start) {
++      return false;
++    }
++
++    auto HostArgs = reinterpret_cast<uint8_t*>(map.arg_start);
++    memmove(HostArgs, reinterpret_cast<const void*>(GuestArgStart), ArgSize);
++    memset(HostArgs + ArgSize, 0, map.arg_end - map.arg_start - ArgSize);
++
++    auto ArgumentPointers = reinterpret_cast<uint64_t*>(StackPointer + sizeof(uint64_t));
++    for (size_t i = 0; i < ApplicationArgs.size(); ++i) {
++      ArgumentPointers[i] = ArgumentPointers[i] - GuestArgStart + map.arg_start;
++    }
++    return true;
++  }
++
+   // Setups the stack initial data (argv, envp, auxv)
+   void SetupStack() {
+     StackPointer += StackSize();
+-- 
+2.43.0
+

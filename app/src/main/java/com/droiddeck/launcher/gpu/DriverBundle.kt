@@ -75,8 +75,8 @@ object DriverBundle {
 
             val linuxStage = lm.newStagingDir()
             val linuxId = try {
-                val library = linuxDir.listFiles()?.firstOrNull { it.isFile && it.name.startsWith("libvulkan_freedreno") && it.name.endsWith(".so") }
-                library?.copyTo(File(linuxStage, LinuxVulkanDriverManager.LIB_NAME))
+                val library = linuxDir.listFiles()?.firstOrNull { it.isFile && LinuxVulkanDriverManager.isDriverLibrary(it.name) }
+                library?.copyTo(File(linuxStage, LinuxVulkanDriverManager.storedName(library.name)))
                 val meta = File(linuxDir, LinuxVulkanDriverManager.META_NAME).takeIf { it.isFile }
                     ?.let { runCatching { JSONObject(FileUtils.readString(it)) }.getOrNull() }
                 lm.adopt(linuxStage, library?.name, meta, manifest.name)
@@ -86,6 +86,10 @@ object DriverBundle {
             }
 
             val base = LinuxVulkanDriverManager.sanitizeId(manifest.tag.ifEmpty { "${manifest.name}-${manifest.version}" })
+            get(context, base)?.takeIf { DriverPairs.isNonAdreno(it.id) }?.let { old ->
+                Log.i(TAG, "replacing bundle ${old.id} (display ${old.androidId}, runtime ${old.linuxId})")
+                remove(context, old)
+            }
             val saved = registry(context)
             var id = base
             var n = 2
@@ -144,15 +148,31 @@ object DriverBundle {
     fun containing(context: Context, driverId: String, linux: Boolean): Bundle? =
         all(context).firstOrNull { (if (linux) it.linuxId else it.androidId) == driverId }
 
+    private fun effectiveDisplay(context: Context, bundle: Bundle): String =
+        if (com.droiddeck.launcher.core.DeviceSupport.mali()) TurnipDriver.AUTO else bundle.androidId
+
     fun active(context: Context): Bundle? {
         val android = SessionPrefs.androidDriver(context)
         val linux = SessionPrefs.linuxDriver(context)
-        return all(context).firstOrNull { it.androidId == android && it.linuxId == linux }
+        return all(context).firstOrNull {
+            (effectiveDisplay(context, it) == android || it.androidId == android) && it.linuxId == linux
+        }
     }
 
-    fun select(context: Context, bundle: Bundle) {
-        SessionPrefs.setAndroidDriver(context, bundle.androidId)
+    fun select(context: Context, bundle: Bundle, explicitAndroidPick: Boolean = false) {
+        // Explicit Android-row picks retain their own driver; whole-bundle picks use AUTO on Mali.
+        val androidId = if (com.droiddeck.launcher.core.DeviceSupport.mali() && !explicitAndroidPick) {
+            TurnipDriver.AUTO
+        } else bundle.androidId
+        SessionPrefs.setAndroidDriver(context, androidId)
         SessionPrefs.setLinuxDriver(context, bundle.linuxId)
+    }
+
+    fun selectDisplay(context: Context, id: String) {
+        val left = active(context)
+        val previousDisplay = SessionPrefs.androidDriver(context)
+        SessionPrefs.setAndroidDriver(context, id)
+        if (left != null && previousDisplay != id) SessionPrefs.setLinuxDriver(context, "")
     }
 
     fun remove(context: Context, bundle: Bundle) {

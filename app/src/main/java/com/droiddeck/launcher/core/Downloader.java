@@ -31,7 +31,25 @@ public final class Downloader {
                 return thread;
             });
 
+    private static final ThreadLocal<String> LAST_FAILURE = new ThreadLocal<>();
+
     private Downloader() {}
+
+    public static String lastFailure() {
+        return LAST_FAILURE.get();
+    }
+
+    private static void failed(String url, String reason) {
+        String host;
+        try { host = new java.net.URI(url).getHost(); } catch (java.net.URISyntaxException e) { host = null; }
+        String entry = (host == null ? url : host) + ": " + reason;
+        String earlier = LAST_FAILURE.get();
+        LAST_FAILURE.set(earlier == null ? entry : earlier + "; " + entry);
+    }
+
+    private static String describe(Exception e) {
+        return e.getMessage() == null ? e.getClass().getSimpleName() : e.getClass().getSimpleName() + ": " + e.getMessage();
+    }
 
     public static final class Cancellation implements java.util.function.BooleanSupplier {
         private final AtomicBoolean cancelled = new AtomicBoolean();
@@ -58,7 +76,7 @@ public final class Downloader {
 
         private static void closeAsync(InputStream active) {
             CANCEL_EXECUTOR.execute(() -> {
-                try { active.close(); } catch (IOException ignored) { }
+                try { active.close(); } catch (IOException | IllegalStateException ignored) { }
             });
         }
 
@@ -87,13 +105,14 @@ public final class Downloader {
 
     public static String downloadString(String url, java.util.function.BooleanSupplier cancelled) {
         List<String> sources = DownloadSource.INSTANCE.candidates(url);
+        LAST_FAILURE.remove();
         for (int i = 0; i < sources.size(); i++) {
             if (isCancelled(cancelled)) return null;
             if (i > 0) Log.i(TAG, "retrying " + url + " via " + sources.get(i));
             Fetch fetch = fetch(sources.get(i), cancelled);
-            // A cancelled fetch says nothing about the source, so it must not count as a failure.
             if (isCancelled(cancelled)) return null;
             if (fetch.body != null) {
+                LAST_FAILURE.remove();
                 DownloadSource.INSTANCE.succeeded(sources.get(i));
                 return fetch.body;
             }
@@ -103,9 +122,21 @@ public final class Downloader {
         return null;
     }
 
-    /** Fetches without the mirror list, for a URL whose body is a digest the payload is checked against. */
+    public static Boolean gone(String url) {
+        Fetch fetch = fetch(url);
+        if (fetch.body != null) return Boolean.FALSE;
+        return fetch.fatal ? Boolean.TRUE : null;
+    }
+
     public static String downloadDirect(String url) {
-        return fetch(url).body;
+        return downloadDirect(url, null);
+    }
+
+    public static String downloadDirect(String url, java.util.function.BooleanSupplier cancelled) {
+        LAST_FAILURE.remove();
+        if (isCancelled(cancelled)) return null;
+        Fetch result = fetch(url, cancelled);
+        return isCancelled(cancelled) ? null : result.body;
     }
 
     public static boolean downloadFile(String url, File destination, boolean resume,
@@ -113,13 +144,11 @@ public final class Downloader {
         return downloadFile(url, destination, resume, null, progress);
     }
 
-    /** Verify each candidate before accepting it, so a bad mirror can fall back. */
     public static boolean downloadFile(String url, File destination, boolean resume, String expectedSha256,
                                        java.util.function.Consumer<Float> progress) {
         return downloadFile(url, destination, resume, expectedSha256, null, progress);
     }
 
-    /** {@code cancelled} is polled while bytes arrive; a cancel stops at once and leaves the partial file for the caller. */
     public static boolean downloadFile(String url, File destination, boolean resume, String expectedSha256,
                                        java.util.function.BooleanSupplier cancelled,
                                        java.util.function.Consumer<Float> progress) {
@@ -128,13 +157,11 @@ public final class Downloader {
         return downloadCandidates(url, sources(url, expectedSha256), destination, resume, expectedSha256, cancelled, progress);
     }
 
-    /** A third-party mirror may only serve bytes that can be checked against a digest from a direct source. */
     static List<String> sources(String url, String expectedSha256) {
         return expectedSha256 == null ? java.util.Collections.singletonList(url) : DownloadSource.INSTANCE.candidates(url);
 
     }
 
-    // Package-private for the local multi-source HTTP test.
     static boolean downloadCandidates(String original, List<String> sources, File destination, boolean resume,
                                       String expectedSha256, java.util.function.Consumer<Float> progress) {
         return downloadCandidates(original, sources, destination, resume, expectedSha256, null, progress);
@@ -144,12 +171,12 @@ public final class Downloader {
                                       String expectedSha256, java.util.function.BooleanSupplier cancelled,
                                       java.util.function.Consumer<Float> progress) {
         Identity identity = loadIdentity(destination, resume, expectedSha256);
+        LAST_FAILURE.remove();
         for (int i = 0; i < sources.size(); i++) {
             String source = sources.get(i);
             if (isCancelled(cancelled)) return false;
             if (i > 0) Log.i(TAG, "retrying " + original + " via " + source);
             Outcome outcome = attempt(source, destination, resume, identity, expectedSha256, cancelled, progress);
-            // A cancel is not a source failure: no other mirror, and no DownloadSource.failed().
             if (outcome == Outcome.CANCELLED) return false;
             if (outcome == Outcome.DONE) {
                 if (expectedSha256 != null) {
@@ -157,12 +184,14 @@ public final class Downloader {
                     if (isCancelled(cancelled)) return false;
                     if (!expectedSha256.equalsIgnoreCase(actualSha256)) {
                         Log.w(TAG, "checksum mismatch from " + source + "; trying another source");
+                        failed(source, "checksum mismatch");
                         if (!discardPartial(destination, identity)) return false;
                         continue;
                     }
                 }
                 if (isCancelled(cancelled)) return false;
                 resumeFile(destination).delete();
+                LAST_FAILURE.remove();
                 DownloadSource.INSTANCE.succeeded(source);
                 if (progress != null) progress.accept(1f);
                 return true;
@@ -192,7 +221,6 @@ public final class Downloader {
         return value != null && !value.isEmpty() && !value.startsWith("W/");
     }
 
-    /** Only reuse saved bytes when we persisted a strong validator and their source. */
     private static Identity loadIdentity(File dest, boolean resume, String expectedSha256) {
         Identity identity = new Identity();
         File marker = resumeFile(dest);
@@ -213,7 +241,6 @@ public final class Downloader {
                 return identity;
             }
         } catch (IOException e) {
-            // Legacy partials or interrupted metadata writes have no trustworthy identity.
         }
         if (!discardPartial(dest, identity)) Log.w(TAG, "could not discard unidentified partial " + dest);
         return identity;
@@ -239,7 +266,7 @@ public final class Downloader {
         try (FileOutputStream out = new FileOutputStream(marker)) {
             p.store(out, "DroidDeck partial download validator");
         } catch (IOException e) {
-            marker.delete(); // No valid metadata means no future resume.
+            marker.delete();
             Log.w(TAG, "cannot persist download validator", e);
         }
     }
@@ -252,7 +279,6 @@ public final class Downloader {
         long have = resume && destination.isFile() ? destination.length() : 0;
         try {
             if (have > 0 && (!url.equals(identity.source) || !strongETag(identity.etag))) {
-                // A new source or unvalidated bytes must restart from byte zero.
                 if (!discardPartial(destination, identity)) return Outcome.RETRY;
                 have = 0;
             }
@@ -270,6 +296,7 @@ public final class Downloader {
             }
             if (code / 100 != 2) {
                 Log.w(TAG, url + " -> HTTP " + code);
+                failed(url, "HTTP " + code);
                 return code == HttpURLConnection.HTTP_NOT_FOUND || code == HttpURLConnection.HTTP_GONE
                         ? Outcome.FATAL : Outcome.RETRY;
             }
@@ -286,7 +313,6 @@ public final class Downloader {
                 return attempt(url, destination, false, identity, expectedSha256, cancelled, progress);
             }
             if (!appending && have > 0) {
-                // If-Range may legitimately return full 200 when representation changed.
                 if (!discardPartial(destination, identity)) return Outcome.RETRY;
                 have = 0;
             }
@@ -319,11 +345,15 @@ public final class Downloader {
                 if (cancelled instanceof Cancellation) ((Cancellation) cancelled).detach(input);
             }
             if (isCancelled(cancelled)) return Outcome.CANCELLED;
-            if (total > 0 && written < total) return Outcome.RETRY;
+            if (total > 0 && written < total) {
+                failed(url, "connection closed after " + written + " of " + total + " bytes");
+                return Outcome.RETRY;
+            }
             return Outcome.DONE;
         } catch (Exception e) {
             if (isCancelled(cancelled)) return Outcome.CANCELLED;
             Log.w(TAG, "download " + url, e);
+            failed(url, describe(e));
             return Outcome.RETRY;
         } finally {
             if (connection != null) {
@@ -333,14 +363,12 @@ public final class Downloader {
         }
     }
 
-    /** True when a `Content-Range: bytes START-END/TOTAL` header starts exactly at {@code start}. */
     static boolean rangeStartsAt(String contentRange, long start) {
         if (contentRange == null) return false;
         java.util.regex.Matcher m = java.util.regex.Pattern.compile("^\\s*bytes\\s+(\\d+)-\\d+/(?:\\d+|\\*)\\s*$").matcher(contentRange);
         return m.matches() && Long.parseLong(m.group(1)) == start;
     }
 
-    /** The complete length in a `Content-Range` header, or -1 when the header leaves it unknown. */
     static long rangeTotal(String contentRange) {
         if (contentRange == null) return -1;
         java.util.regex.Matcher m = java.util.regex.Pattern.compile("^\\s*bytes\\s+\\d+-\\d+/(\\d+)\\s*$").matcher(contentRange);
@@ -370,6 +398,7 @@ public final class Downloader {
             int code = connection.getResponseCode();
             if (code / 100 != 2) {
                 Log.w(TAG, url + " -> HTTP " + code);
+                failed(url, "HTTP " + code);
                 return new Fetch(null, code == HttpURLConnection.HTTP_NOT_FOUND || code == HttpURLConnection.HTTP_GONE);
             }
             try (InputStream in = connection.getInputStream();
@@ -380,6 +409,7 @@ public final class Downloader {
         } catch (Exception e) {
             if (isCancelled(cancelled)) return new Fetch(null, false);
             Log.w(TAG, "GET " + url, e);
+            failed(url, describe(e));
             return new Fetch(null, false);
         } finally {
             if (connection != null) {
@@ -390,7 +420,6 @@ public final class Downloader {
     }
 
     private static HttpURLConnection open(String url, int readTimeoutMs) throws java.io.IOException {
-        // An explicit Proxy routes the connection through the app setting instead of the system-wide proxy.
         Proxy proxy = DownloadSource.INSTANCE.httpProxy();
         HttpURLConnection connection = (HttpURLConnection) (proxy != null
                 ? new URL(url).openConnection(proxy) : new URL(url).openConnection());

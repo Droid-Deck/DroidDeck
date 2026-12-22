@@ -377,3 +377,236 @@ diagnostics remained enabled. Temporary probe files, executables and obsolete
 partial staging were removed after validation. Original effective mount options
 were restored; no app-specific Magisk root policy remained. The primary checkout's
 unrelated `SessionService.kt` modification was preserved.
+
+## Install phases on current main (2026-11-07)
+
+A fresh install of 1000xRESIST (app 1675830, 2,216 files, 7.45 GB) to the same Thor SD
+card, on the build from main at the time (`0652b0d`), with the fast path and storage
+shim from the earlier work. Phase times come from Steam's `content_log.txt`.
+
+| Run | Reserving space | Download and stage | Commit | Total |
+|---|---|---|---|---|
+| Clean | 78 s | 25 min 01 s | 205 s | 29 min 46 s |
+| Profiled | 79 s | 18 min 43 s | 146 s | 22 min 28 s |
+
+Reserving space was 404 s on 2026-10-04 and is now about 36 ms per file, which is the
+file-creation floor measured above (25-36 ms). The two runs differ by 7 minutes because
+the download phase follows the network: Steam logged 12 to 83 Mbps for the whole phase.
+Raw sequential write to the card with `dd conv=fsync` was 15 MB/s (120 Mbps), so the
+card is not the limit during most of the download. The run-to-run spread is larger than
+any change a path-translation fix could make, so install totals are not used to judge
+the fast path changes below.
+
+Kernel stacks of Steam's blocked threads, sampled every 0.2 s from `/proc/<pid>/task/*`:
+
+- **Commit:** every sampled thread was inside `renameat`, waiting on synchronous
+  directory entry writes (`exfat_rename`, `exfat_init_ext_entry`, `exfat_remove_entries`,
+  `exfat_free_dentry_set`, all through `__sync_dirty_buffer`). That is the `dirsync`
+  mount option, at about 65 to 92 ms per file. PRoot is not involved in that time.
+- **Download:** blocked threads were in `pwrite64`, in `exfat_get_block`,
+  `exfat_alloc_cluster` and `cont_write_begin`, which allocate clusters as the unreserved
+  files grow.
+
+PRoot's own handler time during the reserving phase (profiler, 1 ms slow threshold) was
+7.3 s of the 79 s, of which 6.3 s was `openat` handler visits. Almost all of those came
+from the HUD reading the three bound thermal files (22,326 fast path misses logged
+against `/sys/class/thermal/thermal_zone{22,26,28}/temp`), not from Steam. `fchownat`
+accounted for 2,795 visits at about 70 us. Steam's own calls were answered by the fast
+path.
+
+### Fast path changes
+
+- `fchownat`, `chown` and `lchown` are answered in the fast path, through the libc
+  wrappers and the patched `svc` sites. The site cache name moves to `svc-v3` so cached
+  site lists from older builds are rebuilt.
+- A path that names a bound file exactly, spelled through a symlinked directory
+  (`/sys/class/thermal/thermal_zone28/temp`, where `thermal_zone28` is a symlink), now
+  resolves to the bind's host path. Before, any path through a symlink with a binding
+  beneath it fell back to PRoot. Paths with `..`, a trailing slash or any other ending
+  still fall back.
+
+Same workloads on the Thor, stock library against the new one (session started with
+`droiddeckctl override libddfastpath.so`, PRoot profiler on):
+
+| Workload | Stock | New |
+|---|---|---|
+| `chown` of 2,000 files, internal storage | 40-50 us each | 6 us each |
+| `chown` of 2,000 files, SD card | 61-62 us each | 9 us each |
+| Open of the three bound thermal files, 6,000 opens | 128-133 us each | 24-25 us each |
+| PRoot `openat` handler visits for both workloads | 15,496 (1,205 ms) | 7,458 (366 ms) |
+| PRoot `fchownat` handler visits | 6,873 (288 ms) | 0 |
+
+`bench/chown.py` compares 87 `chown` results (paths, links, dangling and looping links,
+descriptors, directory descriptors, foreign owners, trailing slashes) with the fast path
+on and with `PROOT_FP_OFF=1`; they were identical. The thermal paths were compared the
+same way for every spelling the HUD can use (absolute, doubled slashes, `.` and `..`
+components, relative to a working directory or descriptor on the parent directory) and
+matched. They differ only when the working directory or descriptor is inside the
+symlinked directory, or the path uses its canonical `/sys/devices/virtual/...` name: PRoot
+returns the bound file there and the fast path returns the real node. That difference
+existed before these changes, and the HUD does not read those spellings.
+
+What this does not change: the commit and the file creation costs above are the card's
+synchronous directory updates, so SD installs stay bound by them (about 4 to 5 minutes per
+2,000 files of reserving plus commit on this card). Removing those costs needs fewer
+directory operations per file, not faster path translation.
+
+
+## Repeated round trips in the Steam client (2026-11-19)
+
+Measured on an AYANEO Pocket FIT Elite with a SanDisk 128 GB U1 card (exFAT, `dirsync`,
+MediaProvider FUSE) as the second Steam library, by timing every file call the Steam
+client makes under `/steamapps` during a real uninstall and install.
+
+Where the time went before, for one install of 3,800 files and directories:
+
+| Call | Total before | Total after |
+| --- | --- | --- |
+| `faccessat` | 31.1 s | 0 s |
+| `stat` | 29.4 s | 0 s |
+| `access` | 40.3 s | 13.2 s |
+| `opendir` | 8.6 s | 3.3 s |
+| `__xstat64` | 5.4 s | about 0 s |
+| `rename` | 124.8 s | 91 to 106 s |
+| file creation | about 22 s | about 22 s |
+
+Most of the removed calls asked the card a question the directory cache could already
+answer:
+
+- A directory the cache holds a fresh listing for is now opened from that listing without
+  a `stat` of the directory first, and its own create, rename and remove calls update the
+  listing from what the call returned instead of re-reading the directory and the new
+  entry.
+- `access`, `faccessat` and `__xstat64` on a name that a fresh listing shows is missing
+  return `ENOENT` without a round trip, including the differently cased spellings the
+  client probes. An absolute path passed with a directory descriptor takes the same path.
+- The path cache spreads its slots with the high hash bits, which stops install paths that
+  differ only near the end from evicting each other.
+
+Results on the card (the first four rows are the 3,800 entry install; the moves are
+single runs timed to about 3 s):
+
+| Step | Before | After |
+| --- | --- | --- |
+| Reserving space | 68.9 s | 27 to 28 s |
+| Commit | 150.9 s | 97 to 111 s |
+| Whole install | 261.0 s | 172 to 195 s |
+| Uninstall | about 31 s | 28.5 to 29.4 s |
+| Reserving space, second program (4.4 GB, few files) | 33.9 s | 12.5 s |
+| Uninstall, second program | 12.3 s | 9.2 s |
+| Steam move, internal storage to card | 156.8 s | 121.7 s |
+| Steam move, card to internal storage | 56.5 s | 62.0 s |
+
+What is left is the card: each rename and each file creation is one synchronous directory
+update, and the second program's 4.4 GB download and final commit took the same time
+before and after.
+
+### Launching from the card
+
+A program started from the card was traced the same way. Three things were measured:
+
+- Sequential reads through the mount run at the card's own speed (88 MB/s cold), with or
+  without read-ahead hints. A launch that reads 1 GB spends about 12 s there on this card.
+- A warm directory listing takes about 0.8 ms. A cold one takes about 77 ms for every
+  128 KB directory cluster, even for a directory with one entry, so listing a 167
+  directory install tree takes 12.9 s cold and 0.37 s warm.
+- The listings stay warm while the device is idle, but a launch that fills memory pushes
+  them out again in bursts, so a program that lists its tree more than once pays the cold
+  price more than once. Keeping the tree warm from outside for the whole launch moved the
+  traced program's start-up forward by 5.5 to 7 s out of about 89 s.
+
+The rest of that launch was the program's own launcher and CPU-bound start-up, which did
+not wait on the card in these traces.
+
+### Repeated page-cache scans on a removable library
+
+On an Odin 3, the page-cache trimmer scanned the same library of 3,997 large
+files twice across a quick Steam restart. The second scan started 73 seconds
+after the first finished. The walks took 41.5 and 39.7 seconds in the background.
+
+Keep the last completed secondary-library scan in the app process for the
+existing two-minute interval. A hit does not extend that interval. A different
+library path, an expired entry or a new process needs a new scan. The trim
+worker can use the list while the scan worker walks private storage. Each
+session tracks missed trims and newly listed files separately.
+
+Only a complete native walk can supply the next session. If the walker
+skips an unreadable subtree, the current session can still trim the files
+it found. The same limit applies to the Java fallback. A delayed cleanup
+releases the shared list. Session start and lookup also discard expired
+entries if device sleep delayed the callback.
+
+The path can refer to a different file by the time the trim worker opens
+it. Check the open descriptor before giving cache advice. The file must
+still be a regular file of at least 8 MiB.
+
+If a trim fails, the next scan of that root retries only failed names that
+are still eligible, in addition to newly listed files. A failed trim does
+not force a new walk. The session tracks failures without modifying the
+shared list, and compares names as raw bytes. If a refresh and a failed
+trim overlap, the worker queues each name once for the new scan. A
+successful retry clears the failure for that name only.
+
+A read-only Android test on the same library took 51.2 and 39.1 seconds for
+two native walks. Looking up the first result took 25 microseconds. Both walks
+returned identical path bytes. This measures the avoided background work, not
+a reduction of 39 seconds in the game's launch time.
+
+## Download freezes and cancellation on the card (2026-11-27)
+
+An SD-card download that wrote out of order could block inside the kernel for
+minutes, and the block could not be cancelled. A Steam install whose reservation
+was stuck could not be cancelled or uninstalled, and the reservation restarted
+after a force-close. The reporter's messages describe the Steam client's own
+"reserving space" download, whose writes DroidDeck does not control, so the fix
+below covers only DroidDeck's own Steam, Epic and EA downloads. A related report on the Thor saw a stalled SD download,
+then Android's own uninstall of DroidDeck freeze the device while the storage
+service waited on the same file (issue #3278).
+
+The card filesystem is exFAT, which cannot store sparse files. When a write
+places data beyond the current end of a file, the kernel fills the gap with
+zeros inside that write, and no signal or cancel flag can interrupt it. Steam,
+Epic and EA installs all write chunks out of file order. On a test card, a
+1-byte write 1 GB past the end blocked for 41.6 s, and one 2 GB past the end
+blocked for 101.9 s. Cancel cannot return while that write runs; uninstall
+waits for the active download; the Android storage service waits on the same
+file while deleting app data, which is why uninstalling the app froze the
+device.
+
+The fix is in [#3313](https://github.com/Droid-Deck/DroidDeck/pull/3313),
+which closed #3278:
+
+- A per-install probe writes and removes a small file to check whether the
+  storage keeps holes. Storage that keeps holes still writes directly. If the
+  probe file cannot be created, written or measured, the probe assumes holes
+  are supported and writes directly. On hole-less storage, files grow in 4 MiB zero-filled steps, and each step
+  checks the cancel flag before the next write. Writes within 4 MiB of the
+  current end go straight through, and concurrent writers to one file stay
+  consistent.
+- The Steam depot writer sorts and deduplicates each file's chunks without
+  guaranteeing write order, since shared chunks and concurrent fetches can
+  complete out of order. Pre-sizing and finalizing use the same bounded growth. Epic and EA use the
+  same bounded growth. GOG schedules chunks through the ungated `run_fetch`
+  and writes each at its planned offset, so a later chunk arriving first can
+  leave a gap as large as the earlier chunks; GOG is not excluded from the
+  stall mechanism.
+- A cancel that stops a fill ends the install as cancelled rather than failed.
+  Pause keeps finished files for resume (`deleteFiles = false`); EA deletes a
+  finished part of an incomplete split file with its split temporary file. A
+  user cancellation passes `deleteFiles = true`. It removes the unfinished
+  download data. It removes the game folder only when the download created it
+  and no other installed game uses it; a pre-existing or shared game folder
+  keeps its partial files.
+- Uninstall cancels a running download, waits up to 30 s for it to stop, then
+  removes the game instead of refusing while it is active. If the download is
+  still busy after 30 s, `stopForRemoval` returns false and the game is kept.
+  Cleanup and another pending removal can make the total wait longer than 30 s.
+
+Measurements from #3313 on an SD card:
+
+- The probe with a 2 GB gap used to block for 101.9 s in one write; the bounded
+  fill stopped 0.36 s after cancel.
+- Cancelling a 5.7 GB Steam download at 64% returned to the Install state in
+  8 to 15 s with the partial files removed.
+- Uninstalling an installed SD-card game removed it in about 1 s.
+- The Rust store tests (322) and the download queue tests (21) passed.

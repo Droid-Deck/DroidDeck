@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maxjivi05 <maxjividen@gmail.com>
+Date: Wed, 28 Oct 2026 15:00:00 -0400
+Subject: [PATCH] turnip/kgsl: report the KGSL device numbers for WSI
+
+Expose VK_EXT_physical_device_drm with the kgsl-3d0 device numbers so a
+nested compositor such as gamescope can advertise dma-buf feedback and
+Vulkan swapchains work without the software WSI. Ported from
+Droid-Deck/Drivers (patches/scripts/linux_kgsl_wsi.py).
+---
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index e8ef940..78ea4fc 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -353,7 +353,7 @@ get_device_extensions(const struct tu_physical_device *device,
+       .EXT_mutable_descriptor_type = true,
+       .EXT_nested_command_buffer = true,
+       .EXT_non_seamless_cube_map = true,
+-      .EXT_physical_device_drm = !is_kgsl(device->instance),
++      .EXT_physical_device_drm = !is_kgsl(device->instance) || device->has_local,
+       .EXT_pipeline_creation_cache_control = true,
+       .EXT_pipeline_creation_feedback = true,
+ #ifdef TU_USE_WSI_PLATFORM
+diff --git a/src/freedreno/vulkan/tu_knl_kgsl.cc b/src/freedreno/vulkan/tu_knl_kgsl.cc
+index 9cb95ec..a7a2ee0 100644
+--- a/src/freedreno/vulkan/tu_knl_kgsl.cc
++++ b/src/freedreno/vulkan/tu_knl_kgsl.cc
+@@ -10,6 +10,8 @@
+ #include <stdint.h>
+ #include <sys/ioctl.h>
+ #include <sys/mman.h>
++#include <sys/stat.h>
++#include <sys/sysmacros.h>
+ 
+ #define __user
+ #include "ion/ion.h"
+@@ -1943,6 +1945,13 @@ tu_knl_kgsl_load(struct tu_instance *instance, int fd)
+ 
+    instance->knl = &kgsl_knl_funcs;
+ 
++   struct stat kgsl_st;
++   if (fstat(fd, &kgsl_st) == 0 && S_ISCHR(kgsl_st.st_mode)) {
++      device->has_local = device->has_master = true;
++      device->local_major = device->master_major = major(kgsl_st.st_rdev);
++      device->local_minor = device->master_minor = minor(kgsl_st.st_rdev);
++   }
++
+    result = tu_physical_device_init(device, instance);
+    if (result != VK_SUCCESS)
+       goto fail;

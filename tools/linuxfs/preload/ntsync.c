@@ -189,7 +189,7 @@ static int (*ns_real_close)(int);
 
 static int ns_on(void) {
   if (ns_state < 0) {
-    const char *e = getenv("BL_SYNC");
+    const char *e = getenv("DD_SYNC");
     ns_state = e && e[0] == '1';
   }
   return ns_state;
@@ -276,7 +276,18 @@ static __thread struct ns_cs ns_cs;
 static uintptr_t ns_handlers[_NSIG];
 static uint8_t ns_siginfo[_NSIG];
 
-int bl_from_ntdll(const void *caller) __attribute__((visibility("hidden")));
+int dd_from_ntdll(const void *caller) __attribute__((visibility("hidden")));
+int dd_pac_signal(int sig) __attribute__((visibility("hidden")));
+int dd_pac_sigaction(int sig, const struct sigaction *act, struct sigaction *old,
+                     int (*real)(int, const struct sigaction *, struct sigaction *)) __attribute__((visibility("hidden")));
+int dd_fault_sigaction(const struct sigaction *act, struct sigaction *old) __attribute__((visibility("hidden")));
+
+// SIGSEGV is installed through the fault guard whoever asks: the pointer-authentication fix-up sits between
+// the guard and the program's own handler.
+static int ns_guarded_segv(int sig, const struct sigaction *act, struct sigaction *old) {
+  (void)sig;
+  return dd_fault_sigaction(act, old);
+}
 
 static int ns_deferrable(int sig) {
   return sig > 0 && sig < _NSIG && sig != SIGKILL && sig != SIGSTOP && sig != SIGSEGV && sig != SIGBUS && sig != SIGILL
@@ -377,13 +388,15 @@ int sigaction(int sig, const struct sigaction *act, struct sigaction *old) {
     errno = ENOSYS;
     return -1;
   }
+  if (dd_pac_signal(sig)) return dd_pac_sigaction(sig, act, old, sig == SIGSEGV ? ns_guarded_segv : real);
+  if (sig == SIGSEGV) return dd_fault_sigaction(act, old);
   if (!ns_deferrable(sig) || !ns_on()) return real(sig, act, old);
   uintptr_t prev = __atomic_load_n(&ns_handlers[sig], __ATOMIC_ACQUIRE);
   uint8_t prev_info = __atomic_load_n(&ns_siginfo[sig], __ATOMIC_RELAXED);
   struct sigaction mine;
   const struct sigaction *use = act;
   if (act && act->sa_handler != SIG_DFL && act->sa_handler != SIG_IGN && !(act->sa_flags & SA_RESETHAND) &&
-      bl_from_ntdll(__builtin_return_address(0))) {
+      dd_from_ntdll(__builtin_return_address(0))) {
     mine = *act;
     mine.sa_sigaction = ns_trampoline;
     mine.sa_flags |= SA_SIGINFO;
@@ -401,6 +414,24 @@ int sigaction(int sig, const struct sigaction *act, struct sigaction *old) {
     if (!prev_info) old->sa_flags &= ~SA_SIGINFO;
   }
   return r;
+}
+
+// glibc's signal() installs through its own internal sigaction, so it gets its own entry.
+__sighandler_t signal(int sig, __sighandler_t handler) {
+  static __sighandler_t (*real)(int, __sighandler_t);
+  if (!dd_pac_signal(sig)) {
+    if (!real) real = (__sighandler_t (*)(int, __sighandler_t))dlsym(RTLD_NEXT, "signal");
+    if (real) return real(sig, handler);
+    errno = ENOSYS;
+    return SIG_ERR;
+  }
+  struct sigaction act, old;
+  memset(&act, 0, sizeof(act));
+  act.sa_handler = handler;
+  sigaddset(&act.sa_mask, sig);
+  act.sa_flags = SA_RESTART;
+  if (sigaction(sig, &act, &old) != 0) return SIG_ERR;
+  return old.sa_handler;
 }
 
 static inline struct ns_obj *ns_obj(struct ns_head *h, uint32_t s) {
@@ -1373,8 +1404,8 @@ static int ns_dev_ioctl(struct ns_dev *d, unsigned long req, void *arg, int *fd)
   return ENOTTY;
 }
 
-int bl_ntsync_ioctl(int fd, unsigned long req, void *arg, int *rc) __attribute__((visibility("hidden")));
-int bl_ntsync_ioctl(int fd, unsigned long req, void *arg, int *rc) {
+int dd_ntsync_ioctl(int fd, unsigned long req, void *arg, int *rc) __attribute__((visibility("hidden")));
+int dd_ntsync_ioctl(int fd, unsigned long req, void *arg, int *rc) {
   if (_IOC_TYPE(req) != 'N' || _IOC_NR(req) < 0x80 || _IOC_NR(req) > 0x8d) return 0;
   if (!__atomic_load_n(&ns_ndev, __ATOMIC_ACQUIRE) && !ns_on()) return 0;
   uint64_t e = ns_lookup(fd);
@@ -1393,11 +1424,70 @@ int bl_ntsync_ioctl(int fd, unsigned long req, void *arg, int *rc) {
   return 1;
 }
 
-int bl_ntsync_open(const char *path, int flags) __attribute__((visibility("hidden")));
-int bl_ntsync_open(const char *path, int flags) {
-  if (!path || strcmp(path, "/dev/ntsync") != 0 || !ns_on()) return -2;
+static int ns_env_truthy(const char *name) {
+  const char *e = getenv(name);
+  return e && e[0] != '\0' && strcmp(e, "0") != 0;
+}
+
+static int ns_fd_open(int fd) {
+  return fd >= 0 && fcntl(fd, F_GETFD) >= 0;
+}
+
+/* Verify a host /dev/ntsync speaks the mainline Linux 6.14 ioctl ABI before trusting it;
+ * backported Android 6.6 kernels can expose /dev/ntsync with older or partial ioctls. */
+static int ns_probe_kernel(int dev) {
+  int zero_open = ns_fd_open(0);
+  struct ns_sem_args sem = { 1, 1 };
+  int sfd = (int)syscall(SYS_ioctl, dev, (unsigned long)NS_CREATE_SEM, &sem);
+  if (sfd < 0 || (sfd == 0 && zero_open)) return 0;
+  struct ns_sem_args sread = { 0, 0 };
+  int ok = (int)syscall(SYS_ioctl, sfd, (unsigned long)NS_SEM_READ, &sread) == 0
+           && sread.count == 1 && sread.max == 1;
+  ns_close_fd(sfd);
+  if (!ok) return 0;
+
+  zero_open = ns_fd_open(0);
+  struct ns_mutex_args mtx = { 1, 1 };
+  int mfd = (int)syscall(SYS_ioctl, dev, (unsigned long)NS_CREATE_MUTEX, &mtx);
+  if (mfd < 0 || (mfd == 0 && zero_open)) return 0;
+  struct ns_mutex_args mread = { 0, 0 };
+  ok = (int)syscall(SYS_ioctl, mfd, (unsigned long)NS_MUTEX_READ, &mread) == 0
+       && mread.owner == 1 && mread.count == 1;
+  ns_close_fd(mfd);
+  if (!ok) return 0;
+
+  zero_open = ns_fd_open(0);
+  struct ns_event_args ev = { 1, 1 };
+  int efd = (int)syscall(SYS_ioctl, dev, (unsigned long)NS_CREATE_EVENT, &ev);
+  if (efd < 0 || (efd == 0 && zero_open)) return 0;
+  struct ns_event_args eread = { 0, 0 };
+  uint32_t obj = (uint32_t)efd;
+  struct ns_wait_args w = { 0, (uint64_t)(uintptr_t)&obj, 1, 0xdead, 0, 1, 0, 0 };
+  ok = (int)syscall(SYS_ioctl, efd, (unsigned long)NS_EVENT_READ, &eread) == 0
+       && eread.manual == 1 && eread.signaled == 1
+       && (int)syscall(SYS_ioctl, dev, (unsigned long)NS_WAIT_ANY, &w) == 0
+       && w.index == 0;
+  ns_close_fd(efd);
+  return ok;
+}
+
+int dd_ntsync_open(const char *path, int flags) __attribute__((visibility("hidden")));
+int dd_ntsync_open(const char *path, int flags) {
+  if (!path || strcmp(path, "/dev/ntsync") != 0) return -2;
+  if (ns_env_truthy("PROTON_NO_NTSYNC")) {
+    errno = ENOENT;
+    return -1;
+  }
+  if (!ns_on()) return -2;
   int fd = (int)syscall(SYS_openat, AT_FDCWD, path, flags, 0);
-  if (fd >= 0) return fd;
+  if (fd >= 0) {
+    int saved_errno = errno;
+    if (ns_note_device(fd) || ns_probe_kernel(fd)) {
+      errno = saved_errno;
+      return fd;
+    }
+    ns_close_fd(fd);
+  }
   fd = memfd_create("droiddeck-ntsync", (flags & O_CLOEXEC) ? MFD_CLOEXEC : 0);
   if (fd < 0) return -1;
   uint32_t tag = 0;
@@ -1440,52 +1530,81 @@ static void ns_received(struct msghdr *msg) {
   }
 }
 
-int bl_udevmon_recvmsg(int fd, struct msghdr *msg, int flags, ssize_t (*real_recvmsg)(int, struct msghdr *, int),
+int dd_udevmon_recvmsg(int fd, struct msghdr *msg, int flags, ssize_t (*real_recvmsg)(int, struct msghdr *, int),
                        ssize_t *result) __attribute__((visibility("hidden")));
+int dd_nl_recvmsg(int fd, struct msghdr *msg, int flags, ssize_t (*real_recvmsg)(int, struct msghdr *, int),
+                  ssize_t *result) __attribute__((visibility("hidden")));
+void dd_nl_received(struct msghdr *msg) __attribute__((visibility("hidden")));
+void dd_nl_closed(int fd) __attribute__((visibility("hidden")));
+void dd_nl_range_closed(unsigned int first, unsigned int last) __attribute__((visibility("hidden")));
+int dd_nl_before_dup(int fd, void **state) __attribute__((visibility("hidden")));
+void dd_nl_after_dup(void *state, int fd) __attribute__((visibility("hidden")));
+void dd_webpump_read(int fd) __attribute__((visibility("hidden")));
 
 ssize_t recvmsg(int fd, struct msghdr *msg, int flags) {
   static ssize_t (*real)(int, struct msghdr *, int);
   if (!real) real = (ssize_t (*)(int, struct msghdr *, int))dlsym(RTLD_NEXT, "recvmsg");
   ssize_t answered;
-  if (msg && bl_udevmon_recvmsg(fd, msg, flags, real, &answered)) return answered;
+  if (msg && dd_nl_recvmsg(fd, msg, flags, real, &answered)) return answered;
+  if (msg && dd_udevmon_recvmsg(fd, msg, flags, real, &answered)) return answered;
   ssize_t r = real(fd, msg, flags);
-  if (r >= 0 && msg && msg->msg_control && msg->msg_controllen && ns_on()) {
+  if (r > 0) dd_webpump_read(fd);
+  if (r >= 0 && msg && msg->msg_control && msg->msg_controllen) {
     int saved = errno;
-    ns_received(msg);
+    dd_nl_received(msg);
+    if (ns_on()) ns_received(msg);
     errno = saved;
   }
   return r;
 }
 
-void bl_fsync_fds_closed(unsigned int first, unsigned int last) __attribute__((visibility("hidden")));
-void bl_venc_closed(int fd) __attribute__((visibility("hidden")));
-void bl_vdec_closed(int fd) __attribute__((visibility("hidden")));
+void dd_fsync_fds_closed(unsigned int first, unsigned int last) __attribute__((visibility("hidden")));
+void dd_venc_closed(int fd) __attribute__((visibility("hidden")));
+void dd_vdec_closed(int fd) __attribute__((visibility("hidden")));
 
 int close(int fd) {
-  if (fd >= 0) bl_fsync_fds_closed((unsigned int)fd, (unsigned int)fd);
-  bl_venc_closed(fd);
-  bl_vdec_closed(fd);
+  if (fd >= 0) dd_fsync_fds_closed((unsigned int)fd, (unsigned int)fd);
+  dd_venc_closed(fd);
+  dd_vdec_closed(fd);
+  dd_nl_closed(fd);
   uint64_t *t = __atomic_load_n(&ns_fdt, __ATOMIC_ACQUIRE);
   if (t && fd >= 0 && fd < NS_FDS && __atomic_load_n(&t[fd], __ATOMIC_ACQUIRE)) ns_forget(fd);
-  return ns_close_fd(fd);
+  int saved = errno;
+  int mode = fd >= 0 ? fcntl(fd, F_GETFL) : -1;
+  int r = ns_close_fd(fd);
+  if (r < 0 && errno == EIO && mode >= 0 && (mode & O_ACCMODE) == O_RDONLY) {
+    errno = saved;
+    return 0;
+  }
+  return r;
 }
 
 int dup2(int oldfd, int newfd) {
   static int (*real)(int, int);
   if (!real) real = (int (*)(int, int))dlsym(RTLD_NEXT, "dup2");
-  if (oldfd != newfd && newfd >= 0) bl_fsync_fds_closed((unsigned int)newfd, (unsigned int)newfd);
+  if (oldfd == newfd) return real(oldfd, newfd);
+  void *nl_state;
+  if (dd_nl_before_dup(oldfd, &nl_state) != 0) return -1;
+  if (oldfd != newfd && newfd >= 0) dd_fsync_fds_closed((unsigned int)newfd, (unsigned int)newfd);
   uint64_t *t = __atomic_load_n(&ns_fdt, __ATOMIC_ACQUIRE);
   if (t && oldfd != newfd && newfd >= 0 && newfd < NS_FDS && __atomic_load_n(&t[newfd], __ATOMIC_ACQUIRE)) ns_forget(newfd);
-  return real(oldfd, newfd);
+  int result = real(oldfd, newfd);
+  dd_nl_after_dup(nl_state, result);
+  return result;
 }
 
 int dup3(int oldfd, int newfd, int flags) {
   static int (*real)(int, int, int);
   if (!real) real = (int (*)(int, int, int))dlsym(RTLD_NEXT, "dup3");
-  if (oldfd != newfd && newfd >= 0) bl_fsync_fds_closed((unsigned int)newfd, (unsigned int)newfd);
+  if (oldfd == newfd) return real(oldfd, newfd, flags);
+  void *nl_state;
+  if (dd_nl_before_dup(oldfd, &nl_state) != 0) return -1;
+  if (oldfd != newfd && newfd >= 0) dd_fsync_fds_closed((unsigned int)newfd, (unsigned int)newfd);
   uint64_t *t = __atomic_load_n(&ns_fdt, __ATOMIC_ACQUIRE);
   if (t && oldfd != newfd && newfd >= 0 && newfd < NS_FDS && __atomic_load_n(&t[newfd], __ATOMIC_ACQUIRE)) ns_forget(newfd);
-  return real(oldfd, newfd, flags);
+  int result = real(oldfd, newfd, flags);
+  dd_nl_after_dup(nl_state, result);
+  return result;
 }
 
 static void ns_forget_range(unsigned int first, unsigned int last) {
@@ -1499,24 +1618,29 @@ int close_range(unsigned int first, unsigned int last, int flags) {
   static int (*real)(unsigned int, unsigned int, int);
   if (!real) real = (int (*)(unsigned int, unsigned int, int))dlsym(RTLD_NEXT, "close_range");
   if (!(flags & CLOSE_RANGE_CLOEXEC)) {
-    bl_fsync_fds_closed(first, last);
+    dd_fsync_fds_closed(first, last);
     ns_forget_range(first, last);
   }
   if (!real) {
     errno = ENOSYS;
     return -1;
   }
-  return real(first, last, flags);
+  int result = real(first, last, flags);
+  if (result == 0 && !(flags & CLOSE_RANGE_CLOEXEC)) dd_nl_range_closed(first, last);
+  return result;
 }
 
 void closefrom(int lowfd) {
   static void (*real)(int);
   if (!real) real = (void (*)(int))dlsym(RTLD_NEXT, "closefrom");
   if (lowfd >= 0) {
-    bl_fsync_fds_closed((unsigned int)lowfd, ~0u);
+    dd_fsync_fds_closed((unsigned int)lowfd, ~0u);
     ns_forget_range((unsigned int)lowfd, ~0u);
   }
-  if (real) real(lowfd);
+  if (real) {
+    real(lowfd);
+    if (lowfd >= 0) dd_nl_range_closed((unsigned int)lowfd, ~0u);
+  }
 }
 
 static void ns_fork_prepare(void) {

@@ -1,0 +1,77 @@
+From 966507710ad08e83a31994451ea8d8ba549f205b Mon Sep 17 00:00:00 2001
+From: Elidatguyindasky <294641651+Elijahantoine91@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 19:18:41 -0500
+Subject: [PATCH] List files in emulated /proc/<pid>/maps by their guest paths
+
+In DroidDeck's native guest, the kernel's maps name every file by its
+place on Android (/data/data/<app>/files/linuxfs/...), while every other
+view the guest has (/proc/self/exe, getcwd, Wine's drives) uses the
+guest path. Easy Anti-Cheat in Rocket League reported
+ECIV_IntegrityCatalogMissingMainExecutable: it found no catalogue entry
+for an executable listed outside the game's folder. Each kept line's
+path now goes through the path hook's ddnatv_guest_path, when the
+process has the hook; lines it does not map are left unchanged.
+---
+ .../EmulatedFiles/EmulatedFiles.cpp           | 31 +++++++++++++++++++++-
+ 1 file changed, 30 insertions(+), 1 deletion(-)
+
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
+index 85f1b3e..40b0de6 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
+@@ -34,7 +34,9 @@ $end_info$
+ #include <cctype>
+ #include <cstdlib>
+ #include <cstring>
++#include <dlfcn.h>
+ #include <elf.h>
++#include <limits.h>
+ #include <mutex>
+ #include <shared_mutex>
+ #include <string_view>
+@@ -826,6 +828,33 @@ int32_t EmulatedFDManager::Open(const char* pathname, int flags, uint32_t mode)
+   return Creator->second(CTX, AT_FDCWD, pathname, flags, mode);
+ }
+ 
++static const char* GuestPathOf(const char* HostPath, char* Buf, size_t Size) {
++  using GuestPathFn = const char* (*)(const char*, char*, size_t);
++  static const GuestPathFn Fn = reinterpret_cast<GuestPathFn>(dlsym(RTLD_DEFAULT, "ddnatv_guest_path"));
++  return Fn ? Fn(HostPath, Buf, Size) : nullptr;
++}
++
++static void AppendMapsLineWithGuestPath(fextl::string& Out, const fextl::string& In, size_t Pos, size_t End) {
++  const size_t LineEnd = End > Pos && In[End - 1] == '\n' ? End - 1 : End;
++  size_t Name = Pos;
++  for (int Field = 0; Field < 5 && Name < LineEnd; ++Field) {
++    while (Name < LineEnd && In[Name] != ' ') ++Name;
++    while (Name < LineEnd && In[Name] == ' ') ++Name;
++  }
++  if (Name < LineEnd && In[Name] == '/') {
++    const fextl::string HostPath(In, Name, LineEnd - Name);
++    char Buf[PATH_MAX];
++    const char* Guest = GuestPathOf(HostPath.c_str(), Buf, sizeof(Buf));
++    if (Guest && HostPath != Guest) {
++      Out.append(In, Pos, Name - Pos);
++      Out += Guest;
++      Out.append(In, LineEnd, End - LineEnd);
++      return;
++    }
++  }
++  Out.append(In, Pos, End - Pos);
++}
++
+ int32_t EmulatedFDManager::ProcMaps(FEXCore::Context::Context* ctx, int32_t fd, const char* pathname, int32_t flags, mode_t mode) {
+   fextl::string In;
+   if (!ReadHostFile(pathname, In)) {
+@@ -883,7 +912,7 @@ int32_t EmulatedFDManager::ProcMaps(FEXCore::Context::Context* ctx, int32_t fd,
+       }
+     }
+     if (Keep) {
+-      Out.append(In, Pos, End - Pos);
++      AppendMapsLineWithGuestPath(Out, In, Pos, End);
+     }
+     Pos = End;
+   }
+-- 
+2.53.0
+

@@ -6,6 +6,7 @@ rm signed/SHA256SUMS-*.txt
 notes="$(cat notes-head.md)
 
 Signed build of $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA - in main, not yet in a DroidDeck release; for testing.
+Install in DroidDeck: https://droid-deck.dev/install/?build=$tag
 Commit: $GITHUB_SHA
 VersionCode: $(sed -n 's/^ *versionCode \([0-9][0-9]*\)$/\1/p' app/build.gradle)
 Each apk installs over a DroidDeck release and keeps its data. \`standard\` is the normal app; the others are the same app under another package name, installed beside it.
@@ -17,8 +18,9 @@ $(cat signed/SHA256SUMS.txt)
 gh release delete "$tag" -R "$CI_REPO" --yes --cleanup-tag 2>/dev/null || true
 gh release create "$tag" -R "$CI_REPO" --target main --prerelease \
   --title "main ${GITHUB_SHA::7}" --notes "$notes" signed/*
-gh release list -R "$CI_REPO" -L 200 --json tagName,publishedAt \
-  --jq '[.[] | select(.tagName | startswith("main-"))] | sort_by(.publishedAt) | reverse | .['"$KEEP"':][] | .tagName' |
+cutoff=$(date -u -d "-${KEEP_DAYS} days" +%Y-%m-%dT%H:%M:%SZ)
+gh release list -R "$CI_REPO" -L 1000 --exclude-drafts --json tagName,publishedAt \
+  --jq '.[] | select((.tagName | startswith("main-")) and .publishedAt < "'"$cutoff"'") | .tagName' |
   while IFS= read -r old; do
     if [ "$old" = "$tag" ]; then
       continue

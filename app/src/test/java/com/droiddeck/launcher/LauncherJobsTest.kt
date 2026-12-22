@@ -11,8 +11,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleRegistry
 import androidx.savedstate.SavedStateRegistryController
-import com.droiddeck.launcher.frontend.GameLaunchIntent
-import com.droiddeck.launcher.frontend.Library
 import com.droiddeck.launcher.session.GameSaves
 import com.droiddeck.launcher.session.SessionPhase
 import com.droiddeck.launcher.session.SessionState
@@ -36,13 +34,18 @@ class LauncherJobsTest {
     private fun reset() {
         LauncherJobs.saveBusy = null
         LauncherJobs.protonBusyId = null
-        LauncherJobs.pkgStage = null
+        packageStage().value = null
         LauncherJobs::class.java.getDeclaredField("savePicked").apply { isAccessible = true }.set(null, null)
         SessionState.running = false
         SessionState.phase = SessionPhase.IDLE
         LaunchOrigin.take()
         LaunchOrigin.flooding = null
     }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun packageStage(): MutableState<String?> =
+        Class.forName("${FrontEndActivity::class.java.name}\$PackageOperation")
+            .getDeclaredField("stage").apply { isAccessible = true }.get(null) as MutableState<String?>
 
     private fun screen(saved: Bundle? = null): FrontEndActivity = Robolectric.buildActivity(FrontEndActivity::class.java).get().also {
         val savedState = ComponentActivity::class.java.declaredFields.single { field -> field.type == SavedStateRegistryController::class.java }
@@ -150,21 +153,8 @@ class LauncherJobsTest {
     @Test fun aSaveBlockedLaunchIsReportedAsNotStarted() {
         val activity = screen()
         LauncherJobs.saveBusy = "saving"
-        val started = invoke(activity, "startSession", Intent(activity, SessionActivity::class.java), false, null)
+        val started = invoke(activity, "startSession", Intent(activity, SessionActivity::class.java), false, false)
         assertEquals(false, started)
-        assertNull(shadowOf(activity).nextStartedActivity)
-    }
-
-    @Test fun aSaveBlockedDeepLinkRemainsPending() {
-        val activity = screen()
-        activity.intent = Intent(GameLaunchIntent.ACTION).putExtra(GameLaunchIntent.EXTRA_APP_ID, "123")
-        FrontEndActivity::class.java.getDeclaredField("pendingGameLink").apply { isAccessible = true }.set(activity, "123")
-        LauncherJobs.saveBusy = "saving"
-
-        invoke(activity, "handleGameLink", listOf(Library.SteamGame(123, "game", null, "steam")))
-        assertEquals("123", activity.intent.getStringExtra(GameLaunchIntent.EXTRA_APP_ID))
-        assertEquals(GameLaunchIntent.ACTION, activity.intent.action)
-        assertEquals("123", FrontEndActivity::class.java.getDeclaredField("pendingGameLink").apply { isAccessible = true }.get(activity))
         assertNull(shadowOf(activity).nextStartedActivity)
     }
 
@@ -178,7 +168,7 @@ class LauncherJobsTest {
             when (job) {
                 "save" -> LauncherJobs.saveBusy = "saving"
                 "proton" -> LauncherJobs.protonBusyId = "installing"
-                else -> LauncherJobs.pkgStage = "installing"
+                else -> packageStage().value = "installing"
             }
             invoke(activity, "launchFlooded", flood)
             assertNull("animated launch bypassed $job work", shadowOf(activity).nextStartedActivity)

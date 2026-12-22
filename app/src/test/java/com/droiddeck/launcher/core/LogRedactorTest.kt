@@ -31,6 +31,27 @@ class LogRedactorTest {
         assertEquals("user 76561********1234", LogRedactor.redact("user 76561198012341234"))
     }
 
+    @Test fun steamAccountIdInPathsIsRedacted() {
+        assertEquals(
+            "Uploading /home/u/.steam/steam/userdata/<redacted:account>/config/localconfig.vdf",
+            LogRedactor.redact("Uploading /home/u/.steam/steam/userdata/52075506/config/localconfig.vdf"),
+        )
+        assertEquals(
+            "Steam Controller Configs/<redacted:account>/config/x.vdf",
+            LogRedactor.redact("Steam Controller Configs/52075506/config/x.vdf"),
+        )
+        assertEquals("userdata/0/config", LogRedactor.redact("userdata/0/config"))
+        assertEquals("userdata/<redacted:account>/config", LogRedactor.redact("userdata/12/config"))
+        assertEquals("Steam Controller Configs/<redacted:account>/x", LogRedactor.redact("Steam Controller Configs/1/x"))
+        assertEquals("userdata/<redacted:account>/config", LogRedactor.redact("userdata/76561198012341234/config"))
+    }
+
+    @Test fun spacedAccountAndFamilyGroupIdsAreRedacted() {
+        assertEquals("Account ID: <redacted:account>", LogRedactor.redact("Account ID: 52075506"))
+        assertEquals("Family Group ID: <redacted:account>", LogRedactor.redact("Family Group ID: 9876543"))
+        assertEquals("account id mismatch", LogRedactor.redact("account id mismatch"))
+    }
+
     @Test fun webApiKeyIsRedactedButDepotChunkIsKept() {
         val key = "0123456789abcdef0123456789abcdef"
         val chunk = "0123456789abcdef0123456789abcdef01234567"
@@ -313,6 +334,60 @@ class LogRedactorTest {
             assertEquals("owner=probe_account_390", LogRedactor.redact("owner=probe_account_390"))
         } finally {
             LogRedactor.learnAccounts(tmp.root.resolve("missing-users"))
+        }
+    }
+
+    @Test fun oversizedAccountMetadataIsRejectedWithoutForgettingKnownNames() {
+        val users = tmp.newFile("known-loginusers.vdf")
+        val oversized = tmp.newFile("oversized-loginusers.vdf")
+        users.writeText("\"AccountName\" \"previous_player\"")
+        java.io.RandomAccessFile(oversized, "rw").use {
+            it.setLength(LogRedactor.MAX_LEARN_INPUT_BYTES.toLong() + 1)
+        }
+        try {
+            assertTrue(LogRedactor.learnAccounts(users))
+            assertFalse(LogRedactor.learnAccounts(oversized))
+            assertEquals("<redacted:account>", LogRedactor.redact("previous_player"))
+        } finally {
+            LogRedactor.learnAccounts()
+        }
+    }
+
+    @Test fun repeatedIncompleteAccountLearningKeepsOnlyABoundedRecentSet() {
+        val users = tmp.newFile("changing-loginusers.vdf")
+        val oversized = tmp.newFile("unreadable-loginusers.vdf")
+        java.io.RandomAccessFile(oversized, "rw").use {
+            it.setLength(LogRedactor.MAX_LEARN_INPUT_BYTES.toLong() + 1)
+        }
+        try {
+            LogRedactor.learnAccounts()
+            repeat(3) { batch ->
+                users.writeText((0 until 1024).joinToString("\n") {
+                    "\"AccountName\" \"round${batch}player${it.toString().padStart(4, '0')}\""
+                })
+                assertFalse(LogRedactor.learnAccounts(users, oversized))
+            }
+            assertEquals("<redacted:account>", LogRedactor.redact("round2player0000"))
+            assertEquals("<redacted:account>", LogRedactor.redact("round1player0000"))
+            assertEquals("round0player0000", LogRedactor.redact("round0player0000"))
+        } finally {
+            LogRedactor.learnAccounts()
+        }
+    }
+
+    @Test fun oversizedAddressMetadataIsRejectedWithoutForgettingKnownAddresses() {
+        val link = tmp.newFile("known-network")
+        val oversized = tmp.newFile("oversized-network")
+        link.writeText("addr 203.0.113.40 24\n")
+        java.io.RandomAccessFile(oversized, "rw").use {
+            it.setLength(LogRedactor.MAX_LEARN_INPUT_BYTES.toLong() + 1)
+        }
+        try {
+            assertTrue(LogRedactor.learnOwnAddresses(link))
+            assertFalse(LogRedactor.learnOwnAddresses(oversized))
+            assertEquals("<redacted:ip>", LogRedactor.redact("203.0.113.40"))
+        } finally {
+            LogRedactor.learnOwnAddresses(tmp.root.resolve("missing-network"))
         }
     }
 
