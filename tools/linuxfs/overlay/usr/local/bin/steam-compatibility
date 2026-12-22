@@ -335,44 +335,10 @@ dd_x86_64_proton() {
   [ -d "$1/files/lib/wine/x86_64-unix" ] && [ ! -d "$1/files/bin-arm64" ]
 }
 
-dd_anticheat_dir() {
-  local d=${STEAM_COMPAT_INSTALL_PATH:-} arg cur i first=
-  if [ -n "$d" ]; then
-    [ -d "$d" ] && printf '%s\\n' "$d"
-    return
-  fi
-  for arg in "$@"; do
-    if [ -f "$arg" ]; then
-      cur=$(dirname "$arg")
-    elif [ -d "$arg" ]; then
-      cur=$arg
-    else
-      continue
-    fi
-    cur=$(cd "$cur" 2>/dev/null && pwd) || continue
-    [ -n "$first" ] || first=$cur
-    d=$cur
-    i=0
-    while [ "$i" -lt 6 ]; do
-      if [ -f "$d/.droiddeck-store.json" ]; then
-        printf '%s\\n' "$d"
-        return 0
-      fi
-      [ "$d" = "/" ] && break
-      d=$(dirname "$d")
-      i=$((i + 1))
-    done
-  done
-  [ -f "$PWD/.droiddeck-store.json" ] && { printf '%s\\n' "$PWD"; return 0; }
-  [ -n "$first" ] && { printf '%s\\n' "$first"; return 0; }
-  return 1
-}
-
 dd_anticheat() {
   case ${verb:-} in waitforexitandrun | run) ;; *) return 0 ;; esac
   case ${DROIDDECK_ANTICHEAT:-auto} in off | 0 | false) return 0 ;; esac
-  local game found markers eac battleye tool runtime=
-  game=$(dd_anticheat_dir "$@") || true
+  local game=${STEAM_COMPAT_INSTALL_PATH:-} found markers eac battleye tool runtime=
   [ -d "$game" ] || return 0
   markers=$(find "$game" -maxdepth 5 \\( -ipath '*/easyanticheat/settings.json' -o -iname 'easyanticheat_x64.so' \\
     -o -iname 'beclient_x64.so' -o -iname 'beservice_x64.exe' \\) -print 2>/dev/null)
@@ -413,7 +379,6 @@ dd_anticheat() {
     echo "droiddeck-proton: anti-cheat files in ${found#$game/}; its Proton runtime is not installed, so this launch stays on ARM64" >&2
     return 0
   fi
-  [ -n "${STEAM_COMPAT_INSTALL_PATH:-}" ] || { STEAM_COMPAT_INSTALL_PATH="$game"; export STEAM_COMPAT_INSTALL_PATH; }
   dd_game_cpus
   declare -F dd_components >/dev/null && dd_components "$tool"
   if declare -F dd_store_launch >/dev/null; then
