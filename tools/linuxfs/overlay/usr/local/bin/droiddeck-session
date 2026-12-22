@@ -54,6 +54,9 @@ fi
 
 # Steam and its helpers share one session bus per session; an existing desktop bus is inherited.
 if [ "$mode" = steam ] && [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+  case $(pgrep -af 'dbus-run-session|dbus-daemon.*--session|dbus-launch' 2>/dev/null) in
+    '') find /tmp -mindepth 1 -maxdepth 1 -name '.ctx_sock_*' -exec rm -f {} + 2>/dev/null ;;
+  esac
   exec dbus-run-session -- "$0" "$mode" "$@"
 fi
 
@@ -240,7 +243,7 @@ clear_stale_tmp() {
   case $running in *droiddeck-appimage-run*) ;; *) names+=(-o -name 'droiddeck-appimage.??????') ;; esac
   case $running in
     *dbus-run-session* | *dbus-daemon*--session* | *dbus-launch*) ;;
-    *) names+=(-o \( -type s -name 'dbus-??????????' \)) ;;
+    *) names+=(-o \( -type s -name 'dbus-??????????' \) -o -name '.ctx_sock_*') ;;
   esac
   case $running in
     *kwin* | *plasmashell*) ;;
@@ -2544,10 +2547,16 @@ case $mode in
         desktop_ui_pid=$!
       fi
       steam_started=$SECONDS
+      package_source=()
+      # Used for one start only: a source that was fastest at install time must not pin every later client update.
+      if [ "${steam_x64:-0}" = 0 ] && [ -s "$steam_root/package/droiddeck-cdn" ]; then
+        package_source=(-overridepackageurl "https://$(cat "$steam_root/package/droiddeck-cdn")")
+        rm -f "$steam_root/package/droiddeck-cdn"
+      fi
       PATH="$dd_steam_path" \
       TMPDIR="$dd_steam_tmpdir" \
       DD_STEAM_WEBHELPER="$steam_root/steamrtarm64/steamwebhelper" \
-      "${steam_client[@]}" "${_dd_ui[@]}" "${_dd_cdp[@]}" "${_dd_lang[@]}" -clientbeta "$steam_channel" \
+      "${steam_client[@]}" ${package_source[@]+"${package_source[@]}"} "${_dd_ui[@]}" "${_dd_cdp[@]}" "${_dd_lang[@]}" -clientbeta "$steam_channel" \
         -no-cef-sandbox -cef-ozone-platform=x11 "${_dd_cef[@]}" "$@"
       rc=$?
       steam_ran=$((SECONDS - steam_started))

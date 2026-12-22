@@ -887,6 +887,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var bottomRecoveries = 0
     private var gameOnBottom by mutableStateOf(SessionState.gameOnBottom)
     private var bottomSwapAvailable by mutableStateOf(false)
+    private var selectedDisplayLabel: String? = null
     private var pausedFrame by mutableStateOf<com.droiddeck.launcher.ui.PausedFrame?>(null)
     private var pausedFrameWanted = false
     private var pauseAnimated by mutableStateOf(false)
@@ -5492,6 +5493,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val oldIds = secondScreenDisplays.map { it.id }.toSet()
         val oldSelectedDisplay = selectedSecondScreenDisplay
         secondScreenDisplays = candidates
+        selectedSecondScreenDisplay = SecondScreenDisplays.replugged(oldSelectedDisplay, selectedDisplayLabel, candidates, gameOnBottom)
+        if (selectedSecondScreenDisplay != oldSelectedDisplay) SessionState.secondScreenDisplay = selectedSecondScreenDisplay
         reconcileDock(primaryId)
         val newIds = candidates.map { it.id }.toSet()
         if (secondScreenMode != SecondScreenMode.NONE && oldIds.isNotEmpty() && selectedSecondScreenDisplay !in newIds) {
@@ -5503,10 +5506,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         selectedSecondScreenDisplay = SecondScreenDisplays.selection(selectedSecondScreenDisplay, candidates.map { it.id }, gameOnBottom) {
             SessionState.secondScreenDisplay = it
         }
+        candidates.firstOrNull { it.id == selectedSecondScreenDisplay }?.let { selectedDisplayLabel = it.label }
         if (selectedSecondScreenDisplay != oldSelectedDisplay) {
             updateBottomGame()
         }
-        bottomSwapAvailable = bottomGame != null || bottomGameDisplay() != null
+        bottomSwapAvailable = bottomGame != null || swapDisplay() != null
         if (secondScreenMode != SecondScreenMode.NONE && candidates.isEmpty()) {
             closeSecondScreen(reset = true)
             SessionState.secondScreenAutoOpened = false
@@ -8318,17 +8322,29 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (surfaceView.holder.surface?.isValid == true) surfaceCreated(surfaceView.holder)
     }
 
-    private fun bottomGameDisplay(): Display? {
+    private fun bottomGameDisplay(displayId: Int = selectedSecondScreenDisplay): Display? {
         if (!::displayManager.isInitialized || SessionPrefs.dualScreenSessionMode(this) == com.droiddeck.launcher.input.DualScreen.MODE_OFF) return null
         return com.droiddeck.launcher.input.DualScreen.selectedSessionDisplay(
-            this, displayManager, shownOnDisplayId, selectedSecondScreenDisplay,
+            this, displayManager, shownOnDisplayId, displayId,
         )
     }
 
+    /** The screen the game can move to: the selected one, or another attached one when that is gone. */
+    private fun swapDisplay(): Display? = bottomGameDisplay()
+        ?: if (secondScreenDisplays.any { it.id == selectedSecondScreenDisplay }) null
+        else secondScreenDisplays.firstNotNullOfOrNull { bottomGameDisplay(it.id) }
+
     private fun putGameOnBottom(on: Boolean) {
-        if (on && bottomGame == null && bottomGameDisplay() == null) {
-            android.widget.Toast.makeText(this, R.string.swap_screens_unavailable, android.widget.Toast.LENGTH_SHORT).show()
-            return
+        if (on && bottomGame == null) {
+            val target = swapDisplay()
+            if (target == null) {
+                android.widget.Toast.makeText(this, R.string.swap_screens_unavailable, android.widget.Toast.LENGTH_SHORT).show()
+                return
+            }
+            if (target.displayId != selectedSecondScreenDisplay) {
+                selectedSecondScreenDisplay = target.displayId
+                SessionState.secondScreenDisplay = target.displayId
+            }
         }
         SessionState.gameOnBottom = on
         gameOnBottom = on
