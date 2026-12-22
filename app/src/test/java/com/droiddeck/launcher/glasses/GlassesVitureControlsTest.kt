@@ -1281,6 +1281,47 @@ class GlassesVitureControlsTest {
         assertEquals(listOf(0x37, 0x3d, 0x33), device.controls.map { it.second.toInt() })
     }
 
+    @Test fun aPreparedStartDefersTheOldRestoreBeforeRunningReachesTheUi() {
+        stopWithUnconfirmedManualChoice()
+        val main = shadowOf(Looper.getMainLooper())
+        main.idleFor(Duration.ofSeconds(8))
+        var prepared = false
+        Glasses.prepareSteamVrStart { prepared = true }
+        main.idle()
+        assertTrue(prepared)
+        device.displayResult = 0
+        device.nativeDisplay = 0x37
+        Glasses.retryVitureDisplayVerification(state.value.viture!!)
+        Glasses.setVrActive(false)
+        main.idle()
+        assertTrue(state.value.sbs)
+        assertEquals(listOf(0x37, 0x3d), device.controls.map { it.second.toInt() })
+        Glasses.setVrActive(true)
+        main.idle()
+        assertTrue(state.value.sbs)
+        Glasses.setVrActive(false)
+        main.idle()
+        assertEquals(listOf(0x37, 0x3d, 0x33), device.controls.map { it.second.toInt() })
+    }
+
+    @Test fun cancellingAPreparedStartResumesTheDeferredFlatWriteOnce() {
+        stopWithUnconfirmedManualChoice()
+        val main = shadowOf(Looper.getMainLooper())
+        main.idleFor(Duration.ofSeconds(8))
+        Glasses.prepareSteamVrStart()
+        device.displayResult = 0
+        device.nativeDisplay = 0x37
+        Glasses.retryVitureDisplayVerification(state.value.viture!!)
+        main.idle()
+        assertTrue(state.value.sbs)
+        assertFalse(state.value.displayVerificationPending)
+        Glasses.cancelSteamVrStart()
+        Glasses.cancelSteamVrStart()
+        main.idle()
+        assertEquals(listOf(0x37, 0x3d, 0x33), device.controls.map { it.second.toInt() })
+        assertFalse(state.value.sbs)
+    }
+
     @Test fun runningWhileTheRestoreWaitsForThePoseLockCancelsTheWrite() {
         stopWithUnconfirmedManualChoice()
         val main = shadowOf(Looper.getMainLooper())
@@ -1786,6 +1827,25 @@ class GlassesVitureControlsTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
         assertTrue(state.value.sbs)
         assertEquals(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x37.toFloat(), device.controls.last())
+    }
+
+    @Test fun delayedConfirmationOfAnEarlierFlatChoicePreservesTheNewVrRequest() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        ultrawideOutput()
+        state.value = state.value.copy(sbs = true, viture = state.value.viture!!.copy(displayMode = 0x37))
+        device.displayResult = VitureSdk.NATIVE_DISPLAY_UNCONFIRMED
+        device.nativeDisplay = -7
+        Glasses.setVitureDisplayMode(0x33)
+        Glasses.setVrActive(true)
+        Glasses.set3dForVr(true)
+        val main = shadowOf(Looper.getMainLooper())
+        main.idle()
+        assertEquals(listOf(0x33), device.controls.map { it.second.toInt() })
+        device.displayResult = 0
+        device.nativeDisplay = 0x33
+        main.idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(0x33, 0x37), device.controls.map { it.second.toInt() })
+        assertTrue(state.value.sbs)
     }
 
     @Test fun waitingStereoResumesAfterManualReadbackShowsTheWriteFailed() {

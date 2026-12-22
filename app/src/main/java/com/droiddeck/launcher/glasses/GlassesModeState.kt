@@ -5,6 +5,7 @@ internal class GlassesModeState(private val timeoutMs: Long) {
     data class Device(val productId: Int, val serial: String?)
 
     private var deadline: Long? = null
+    private var flatDeadline: Long? = null
     private var device: Device? = null
     private var attached = false
     private var reconnectDeadline: Long? = null
@@ -58,6 +59,7 @@ internal class GlassesModeState(private val timeoutMs: Long) {
     }
 
     fun manual() {
+        flatDeadline = null
         identityDeadline = null
         verifyVrOwner = false
         vrOwnerKey = null
@@ -94,15 +96,20 @@ internal class GlassesModeState(private val timeoutMs: Long) {
     }
 
     fun sent(stereo: Boolean, now: Long) {
-        deadline = if (stereo) now + timeoutMs else null
         if (!stereo) manual()
+        deadline = if (stereo) now + timeoutMs else null
+        flatDeadline = if (stereo) null else now + timeoutMs
     }
+
+    fun awaitingFlat(now: Long) = flatDeadline?.let { now < it } == true
 
     fun cancelPending() {
         deadline = null
+        flatDeadline = null
     }
 
     fun observe(stereo: Boolean, now: Long): Confirmation {
+        if (!stereo) flatDeadline = null
         val until = deadline ?: return Confirmation.NONE
         if (stereo) {
             deadline = null

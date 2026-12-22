@@ -368,9 +368,11 @@ object Glasses {
             return
         }
         post {
+            val wasWaiting = steamVrSpatialGate.waiting
             steamVrSpatialGate.cancel()
             handler.removeCallbacks(resumeSteamVrSpatial)
             updateSpatialMode()
+            if (wasWaiting && !_state.value.vrActive) resumePendingRestore()
         }
     }
 
@@ -435,7 +437,7 @@ object Glasses {
     fun set3dForVr(on: Boolean) = post {
         val s = _state.value
         if (on) {
-            if (!s.can3d || s.sbs || modeState.pendingStereo) return@post
+            if (!s.can3d) return@post
             val request = VrDisplayRequest(linkGeneration, SystemClock.uptimeMillis() + SBS_CONFIRM_MS)
             vrDisplayRequest = request
             startVrDisplay(request, 3)
@@ -448,15 +450,20 @@ object Glasses {
         if (request !== vrDisplayRequest) return
         vrDisplayRequest = null
         val state = _state.value
-        if (modeState.pendingStereo || state.sbs) return
-        val reopened = request.generation != linkGeneration
-        val expected = request.owner
-        if (SystemClock.uptimeMillis() >= request.deadline || (reopened && expected == null)) {
-            return reportMissingVrOwner()
-        }
         fun retry(remaining: Int) {
             vrDisplayRequest = request
             handler.postDelayed({ startVrDisplay(request, remaining) }, 300)
+        }
+        val now = SystemClock.uptimeMillis()
+        if (pendingDisplay?.manual != true && (modeState.pendingStereo || state.sbs)) {
+            // Android can still report the old stereo width after a flat write succeeded.
+            if (now < request.deadline && modeState.awaitingFlat(now)) retry(retries)
+            return
+        }
+        val reopened = request.generation != linkGeneration
+        val expected = request.owner
+        if (now >= request.deadline || (reopened && expected == null)) {
+            return reportMissingVrOwner()
         }
         if (pendingDisplay?.manual == true || (reopened && (link == null || !state.can3d))) return retry(retries)
         if (!state.can3d) return
@@ -546,8 +553,8 @@ object Glasses {
             if (native) { if (tall) 0x34 else 0x31 } else { if (tall) 0x41 else 0x31 })
     }
 
-    private fun acceptManualDisplay() {
-        vrDisplayRequest = null
+    private fun acceptManualDisplay(superseded: VrDisplayRequest? = vrDisplayRequest) {
+        if (vrDisplayRequest === superseded) vrDisplayRequest = null
         modeState.manualDisplayAccepted()
     }
 
@@ -740,7 +747,10 @@ object Glasses {
             }
             if (!choiceSaved) vitureError(-10)
         } else if (command == VitureSdk.CONTROL_NATIVE_DISPLAY && rc == VitureSdk.NATIVE_DISPLAY_UNCONFIRMED) {
-            reconcileNativeDisplay(sdk, PendingDisplay(value.toInt(), forVr = false, manual = true, ownerKey = displayOwnerKey()) { acceptManualDisplay() })
+            val superseded = vrDisplayRequest
+            reconcileNativeDisplay(sdk, PendingDisplay(value.toInt(), forVr = false, manual = true, ownerKey = displayOwnerKey()) {
+                acceptManualDisplay(superseded)
+            })
         } else {
             readAfterFailure()
             vitureError(rc)
@@ -1953,7 +1963,8 @@ object Glasses {
         val device = _state.value.viture
         val sdk = link as? VitureDeviceLink
         if (forVr && sdk != null && vrOwner == null) return
-        fun allowed() = manual || sbs || !modeState.restorePending || queuedVrStarts.get() == 0
+        fun allowed() = manual || sbs || !modeState.restorePending ||
+            (!steamVrSpatialGate.waiting && queuedVrStarts.get() == 0)
         val accepted = if (device?.supportsNative == true && sdk != null) {
             val current = if (preserveDisplayShape) device.selectedDisplayMode ?: return else null
             val candidates = device.displayModes.filter { it.stereo == sbs && it.ultrawide == (current?.ultrawide == true) }
@@ -1968,8 +1979,9 @@ object Glasses {
                         // A stereo write can take effect before readback or a USB reconnect.
                         val owner = vrOwner ?: displayOwnerKey()
                         if (forVr) modeState.startVitureVr(owner)
+                        val superseded = vrDisplayRequest
                         return reconcileNativeDisplay(sdk, PendingDisplay(selected.code, forVr, manual, owner) {
-                            recordModeSent(mode, sbs, manual)
+                            recordModeSent(mode, sbs, manual, superseded)
                         })
                     }
                     0 -> {
@@ -1997,8 +2009,8 @@ object Glasses {
         }
     }
 
-    private fun recordModeSent(mode: Int, sbs: Boolean, manual: Boolean) {
-        if (manual) acceptManualDisplay()
+    private fun recordModeSent(mode: Int, sbs: Boolean, manual: Boolean, superseded: VrDisplayRequest? = vrDisplayRequest) {
+        if (manual) acceptManualDisplay(superseded)
         if (link is RayNeoLink) glassesMode = mode
         lastModeSentAt = SystemClock.uptimeMillis()
         modeState.sent(sbs, lastModeSentAt)

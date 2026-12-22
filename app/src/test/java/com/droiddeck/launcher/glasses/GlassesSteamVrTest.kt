@@ -96,6 +96,38 @@ class GlassesSteamVrTest {
         }
     }
 
+    @Test fun automaticStereoWaitsForTheEarlierFlatWriteToReachTheDisplay() {
+        @Suppress("UNCHECKED_CAST")
+        val state = field("_state").get(null) as MutableStateFlow<GlassesState>
+        state.value = state.value.copy(sbs = true, width = 3840)
+        withLaunch(auto3d = true) { activity ->
+            Glasses.set3d(false)
+            status(activity, SteamVr.Status.RUNNING)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(650))
+            assertEquals(listOf(0x34), commands)
+            state.value = state.value.copy(sbs = false, width = 1920)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(350))
+            status(activity, SteamVr.Status.RUNNING)
+            assertEquals(listOf(0x34, 0x32), commands)
+            status(activity, SteamVr.Status.READY)
+            assertEquals(listOf(0x34, 0x32, 0x34), commands)
+        }
+    }
+
+    @Test fun stopCancelsAutomaticStereoWhileTheOldWidthIsVisible() {
+        @Suppress("UNCHECKED_CAST")
+        val state = field("_state").get(null) as MutableStateFlow<GlassesState>
+        state.value = state.value.copy(sbs = true, width = 3840)
+        withLaunch(auto3d = true) { activity ->
+            Glasses.set3d(false)
+            status(activity, SteamVr.Status.RUNNING)
+            status(activity, SteamVr.Status.READY)
+            state.value = state.value.copy(sbs = false, width = 1920)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            assertEquals(listOf(0x34), commands)
+        }
+    }
+
     @Test fun automaticStereoLeavesAnExistingManualStereoModeAlone() {
         @Suppress("UNCHECKED_CAST")
         val state = field("_state").get(null) as MutableStateFlow<GlassesState>

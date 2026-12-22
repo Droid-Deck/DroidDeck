@@ -1,7 +1,8 @@
 package com.droiddeck.launcher.glasses
 
 internal class SteamVrSpatialGate(private val settleMs: Long = 2_000) {
-    private var waiting = false
+    var waiting = false
+        private set
     private var running = false
     var deadline: Long? = null
         private set
