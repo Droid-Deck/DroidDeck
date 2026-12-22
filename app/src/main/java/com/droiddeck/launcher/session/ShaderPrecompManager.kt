@@ -31,6 +31,7 @@ object ShaderPrecompManager {
     internal const val CACHE_DIR = "mesa_shader_cache_sf"
     internal const val REPLAYED_FILE = "droiddeck-replayed"
     internal const val STAMP_FILE = "droiddeck-shaders-prepared"
+    internal const val ATTEMPTED_FILE = "droiddeck-shaders-attempted"
     private const val RECORDING = "steamapprun_pipeline_cache."
     private const val STAMP_FORMAT = "replay-inputs-2"
     internal const val PARTIAL_FILE = "droiddeck-shaders-partial"
@@ -143,6 +144,21 @@ object ShaderPrecompManager {
     private fun isRecording(archive: File): Boolean =
         archive.name.startsWith(RECORDING) || archive.parentFile?.name?.startsWith(RECORDING) == true
 
+    internal fun attempted(stamp: String, archives: List<File>): String {
+        val names = LinkedHashSet<String>()
+        archives.forEach { archive -> readEntries(archive) { name, tag, stored -> if (tag !in APP_TAGS && stored > 0L) names.add(name); true } }
+        return (listOf(stamp.lines().first()) + names).joinToString("\n")
+    }
+
+    private fun onlyRepeats(recordings: List<File>, stamp: String, shaderDir: File): Boolean {
+        if (!recordings.all { isRecording(it) }) return false
+        if (recordings.isEmpty()) return true
+        val list = readStamp(shaderDir, ATTEMPTED_FILE).lines()
+        if (list.first() != stamp.lines().first()) return false
+        val known = list.drop(1).toHashSet()
+        return recordings.all { readEntries(it) { name, tag, _ -> tag in APP_TAGS || name in known } }
+    }
+
     internal fun readEnv(file: File): Map<String, String> {
         if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return emptyMap()
         return runCatching { file.readLines() }.getOrDefault(emptyList()).mapNotNull { line ->
@@ -169,6 +185,7 @@ object ShaderPrecompManager {
     private const val FOZ_TAG_START = 16
     private const val FOZ_TAG_LENGTH = 8
     private val PIPELINE_TAGS = setOf(6, 7, 9)
+    private val APP_TAGS = setOf(0, 8)
     private const val PIPELINE_ARCHIVE_CACHE_LIMIT = 256
     private val pipelineArchives = object : LinkedHashMap<String, ArchiveKind>(PIPELINE_ARCHIVE_CACHE_LIMIT, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ArchiveKind>?): Boolean =
@@ -287,9 +304,7 @@ object ShaderPrecompManager {
         if (done.first() != stamp.lines().first()) return archives
         val entries = done.drop(1).toHashSet()
         val added = archives.filter { archiveEntry(shaderDir, it) !in entries }
-        // Replay-list files do not identify the driver generation that produced them.
-        // Keep new recordings pending until coverage can be tied to this stamp and driver.
-        return added
+        return if (onlyRepeats(added, stamp, shaderDir)) emptyList() else added
     }
 
     internal fun readStamp(shaderDir: File, name: String = STAMP_FILE): String {
@@ -562,6 +577,7 @@ object ShaderPrecompManager {
                 val archives = game.pending.map { "$shaderDir/${it.relativeTo(game.shaderDir).path}" }
                 val cache = File(game.shaderDir, CACHE_DIR).apply { mkdirs() }
                 val otherBytes = knownBytes - dirBytes(cache)
+                val attempted = attempted(game.stamp, game.archives)
                 var last = ""
                 val rc = try {
                     GuestCommand.run(
@@ -583,7 +599,10 @@ object ShaderPrecompManager {
                 }
                 knownBytes = otherBytes + dirBytes(cache)
                 if (cancelled.get()) break
-                if (replayDone(rc, readStamp(game.shaderDir, PARTIAL_FILE), game.stamp)) writeStamp(game.shaderDir, game.stamp) else if (replayFailed(rc)) {
+                if (replayDone(rc, readStamp(game.shaderDir, PARTIAL_FILE), game.stamp)) {
+                    writeStamp(game.shaderDir, attempted, ATTEMPTED_FILE)
+                    writeStamp(game.shaderDir, game.stamp)
+                } else if (replayFailed(rc)) {
                     failures.add(game.name)
                     Log.w(TAG, "${game.name}: replay exited $rc: $last")
                 } else {
@@ -611,7 +630,7 @@ object ShaderPrecompManager {
             try {
                 runCatching { scan(app, games) }.getOrNull()?.ready?.forEach {
                     ExperimentalProtons.deleteTree(File(it.shaderDir, CACHE_DIR))
-                    runCatching { listOf(STAMP_FILE, PARTIAL_FILE).forEach { name -> Files.deleteIfExists(File(it.shaderDir, name).toPath()) } }
+                    runCatching { listOf(STAMP_FILE, PARTIAL_FILE, ATTEMPTED_FILE).forEach { name -> Files.deleteIfExists(File(it.shaderDir, name).toPath()) } }
                         .onFailure { e -> Log.w(TAG, "${it.name}: preparation record not removed", e) }
                 }
             } finally {

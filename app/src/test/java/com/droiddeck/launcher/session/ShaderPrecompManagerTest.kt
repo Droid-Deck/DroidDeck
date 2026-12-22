@@ -362,31 +362,46 @@ class ShaderPrecompManagerTest {
     @Test fun repeatedRecordingsKeepTheGameComplete() {
         val shader = temp.newFolder("700")
         val foz = File(shader, "fozpipelinesv6").apply { mkdirs() }
-        val cache = File(shader, ShaderPrecompManager.CACHE_DIR).apply { mkdirs() }
         fun put(dir: File, name: String, vararg entries: Pair<Int, Int>) =
             File(dir, name).also { foz("source-${dir.name}-$name", *entries).copyTo(it) }
         val env = mapOf("MESA_DISK_CACHE_SINGLE_FILE" to "1")
         val driver = ShaderPrecompManager.Driver(emptyMap(), "driver")
-        val steam = put(foz, "steam_pipeline_cache.foz", 6 to 24, 7 to 10)
-        val run1 = put(foz, "steamapprun_pipeline_cache.abc.1.foz", 6 to 24)
+        val steam = put(foz, "steam_pipeline_cache.foz", 5 to 24, 6 to 24, 7 to 10)
+        val run1 = put(foz, "steamapprun_pipeline_cache.abc.1.foz", 5 to 24, 6 to 24)
+        val hashes = put(foz, "replay_cache.foz", 5 to 24, 6 to 24, 7 to 10, 7 to 0)
         val done = ShaderPrecompManager.stamp(driver, env, shader, listOf(steam, run1))
-        fun pending(vararg files: File, on: ShaderPrecompManager.Driver = driver): List<File> = listOf(steam, run1, *files).let {
-            ShaderPrecompManager.pendingArchives(done, ShaderPrecompManager.stamp(on, env, shader, it), shader, it)
+        fun pending(vararg files: File, on: ShaderPrecompManager.Driver = driver, with: Map<String, String> = env): List<File> = listOf(steam, run1, *files).let {
+            ShaderPrecompManager.pendingArchives(done, ShaderPrecompManager.stamp(on, with, shader, it), shader, it)
         }
-        val repeat = put(foz, "steamapprun_pipeline_cache.abc.2.foz", 6 to 24, 7 to 10)
+        val repeat = put(foz, "steamapprun_pipeline_cache.abc.2.foz", 5 to 24, 6 to 24, 7 to 10)
         assertEquals(listOf(repeat), pending(repeat))
-        put(cache, "${ShaderPrecompManager.REPLAYED_FILE}.old.foz", 6 to 0, 7 to 0, 7 to 0).setLastModified(1_000L)
-        put(cache, "${ShaderPrecompManager.REPLAYED_FILE}.now.foz", 6 to 0)
-        assertEquals(listOf(repeat), pending(repeat))
-        put(cache, "${ShaderPrecompManager.REPLAYED_FILE}.now.1.foz", 6 to 0, 7 to 0)
-        assertEquals(listOf(repeat), pending(repeat))
-        val fresh = put(foz, "steamapprun_pipeline_cache.abc.3.foz", 6 to 24, 7 to 10, 7 to 10)
+        val tried = ShaderPrecompManager.attempted(done, listOf(steam, run1, hashes))
+        fun keep(list: String) = ShaderPrecompManager.writeStamp(shader, list, ShaderPrecompManager.ATTEMPTED_FILE)
+        keep(tried)
+        assertTrue(pending(repeat).isEmpty())
+        val merged = put(File(foz, "steamapprun_pipeline_cache.def").apply { mkdirs() }, "steamapp_pipeline_cache.foz", 5 to 24, 6 to 24, 7 to 10)
+        assertTrue(pending(merged).isEmpty())
+        val fresh = put(foz, "steamapprun_pipeline_cache.abc.3.foz", 5 to 24, 6 to 24, 7 to 10, 7 to 10)
         assertEquals(listOf(repeat, fresh), pending(repeat, fresh))
+        val dependency = put(foz, "steamapprun_pipeline_cache.abc.6.foz", 5 to 24, 6 to 24, 7 to 10, 5 to 24)
+        assertEquals(listOf(dependency), pending(dependency))
         val cut = File(foz, "steamapprun_pipeline_cache.abc.4.foz").apply { writeBytes(repeat.readBytes().dropLast(1).toByteArray()) }
         assertEquals(listOf(cut), pending(cut))
         val download = put(foz, "steam_pipeline_cache_new.foz", 6 to 24)
         assertEquals(listOf(download), pending(download))
         assertEquals(listOf(steam, run1, repeat), pending(repeat, on = ShaderPrecompManager.Driver(emptyMap(), "other")))
+        assertEquals(listOf(steam, run1, repeat), pending(repeat, with = env + ("TU_DEBUG" to "sysmem")))
+        keep(tried.lines().dropLast(1).joinToString("\n"))
+        assertEquals(listOf(repeat), pending(repeat))
+        keep(tried.dropLast(1))
+        assertEquals(listOf(repeat), pending(repeat))
+        val otherDriver = ShaderPrecompManager.stamp(ShaderPrecompManager.Driver(emptyMap(), "other"), env, shader, listOf(steam, run1))
+        keep(ShaderPrecompManager.attempted(otherDriver, listOf(steam, run1)))
+        assertEquals(listOf(repeat), pending(repeat))
+        keep(tried)
+        assertTrue(pending(repeat).isEmpty())
+        assertTrue(File(shader, ShaderPrecompManager.ATTEMPTED_FILE).delete())
+        assertEquals(listOf(repeat), pending(repeat))
     }
 
     @Test fun gamesWithoutTheirOwnLaunchBorrowTheNewestSingleFileLaunch() {
