@@ -2566,6 +2566,8 @@
     <string name="cmgr_nightly_replaced">ダウンロードに失敗しました：このナイトリービルドは新しいビルドに置き換えられた可能性があります。一覧を更新してもう一度お試しください。</string>
     <string name="cmgr_list_predates_checksums">このパッケージ一覧はチェックサム導入前のものです。更新してからもう一度お試しください</string>
     <string name="cmgr_checksum_mismatch">チェックサムが一致しません</string>
+    <string name="cmgr_recovery_mismatch">このダウンロードが選択したパッケージと一致することを確認できません。代わりをダウンロードする前に、ゲームの個別設定を解除するか、元のコンポーネントを復元してください。</string>
+    <string name="cmgr_saved_session">ステートセーブがまだこれらのファイルを使っている可能性があります。各ステートセーブを読み込み、ゲーム内でセーブしてセッションを終了してから、もう一度お試しください。</string>
     <string name="sprefs_upscaler_linear">リニア</string>
     <string name="sprefs_upscaler_nearest">ニアレスト</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR（品質）</string>

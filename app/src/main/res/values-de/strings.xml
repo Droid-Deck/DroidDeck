@@ -2584,6 +2584,8 @@
     <string name="cmgr_nightly_replaced">Download fehlgeschlagen: Dieser Nightly-Build wurde vielleicht durch einen neueren ersetzt. Aktualisiere die Liste und versuche es erneut.</string>
     <string name="cmgr_list_predates_checksums">Diese Paketliste stammt aus der Zeit vor Prüfsummen - aktualisiere sie und versuche es erneut</string>
     <string name="cmgr_checksum_mismatch">Prüfsumme stimmt nicht überein</string>
+    <string name="cmgr_recovery_mismatch">Es lässt sich nicht bestätigen, dass dieser Download zum ausgewählten Paket passt. Entferne die Spieleinstellung oder stelle die ursprüngliche Komponente wieder her, bevor du einen Ersatz herunterlädst.</string>
+    <string name="cmgr_saved_session">Ein Spielstand kann diese Dateien noch verwenden. Lade jeden Spielstand, speichere im Spiel und beende die Sitzung. Versuche es dann erneut.</string>
     <string name="sprefs_upscaler_linear">Linear</string>
     <string name="sprefs_upscaler_nearest">Nächster Nachbar</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (Qualität)</string>

@@ -1706,21 +1706,17 @@ def upscale_link(source, target, hard_link=True):
     equal."""
     if upscale_same_file(source, target):
         return
-    staged = target + ".droiddeck-tmp"
-    if os.path.lexists(staged):
-        os.unlink(staged)
-    try:
-        if not hard_link:
-            raise OSError("copy wanted")
-        os.link(source, staged)
-    except OSError:
-        with open(source, "rb") as src, open(staged, "wb") as dst:
-            while True:
-                chunk = src.read(1 << 20)
-                if not chunk:
-                    break
-                dst.write(chunk)
-    os.replace(staged, target)
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(target)) as folder:
+      staged = os.path.join(folder, os.path.basename(target))
+      if hard_link:
+        try:
+          os.link(source, staged)
+        except OSError:
+          hard_link = False
+      if not hard_link:
+        with open(source, "rb") as src, open(staged, "xb") as dst:
+          shutil.copyfileobj(src, dst, 1 << 20)
+      os.replace(staged, target)
 
 
 # DLSS games load nvapi64.dll and NGX's core from system32 only (NGXCore FullPath is C:\windows\system32), which
@@ -2196,6 +2192,15 @@ def relative_link_to(path, source):
         return False
 
 
+def zeroed_fex_copy(path, source, machines):
+  if path.name.lower() not in ("libarm64ecfex.dll", "libwow64fex.dll") or source.parent.name != "aarch64-windows":
+    return False
+  if not PE["machine_compatible"](source, machines) or not path.stat().st_size:
+    return False
+  with path.open("rb") as binary:
+    return all(not chunk.strip(b"\0") for chunk in iter(lambda: binary.read(1 << 16), b""))
+
+
 def repair_foreign_system_dlls(prefix, proton, env=None):
     repaired = []
     for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env):
@@ -2205,7 +2210,17 @@ def repair_foreign_system_dlls(prefix, proton, env=None):
             reason = "relative link"
         elif path.is_file():
             machine = pe_machine(path)
-            if machine is None or PE["machine_compatible"](path, machines, machine, builtins):
+            if machine is None:
+              try:
+                if not zeroed_fex_copy(path, source, machines):
+                  continue
+                # Wine can write through a link into the shared Proton installation.
+                upscale_link(str(source), str(path), hard_link=False)
+                repaired.append(f"{folder}/{name} (zero-filled)")
+              except OSError as error:
+                print(f"droiddeck-game-env: could not repair {folder}/{name}: {error}", file=sys.stderr)
+              continue
+            if PE["machine_compatible"](path, machines, machine, builtins):
                 continue
             reason = "machine 0x%x" % machine
         else:
@@ -2460,8 +2475,7 @@ def heal_prefix(prefix_path, proton, env):
         print("droiddeck-game-env: restored system DLLs this Proton's own programs do not load: %s" % ", ".join(restored),
               file=sys.stderr)
     if fixed:
-        print("droiddeck-game-env: replaced foreign-architecture system DLLs with this Proton's own: %s" % ", ".join(fixed),
-              file=sys.stderr)
+        print("droiddeck-game-env: repaired system DLLs from Proton:", ", ".join(fixed), file=sys.stderr)
     if stale:
         print("droiddeck-game-env: removed Wine libraries another Proton left that this Proton does not ship: %s"
               % ", ".join(stale), file=sys.stderr)
