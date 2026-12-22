@@ -68,7 +68,11 @@ int main(int argc, char **argv) {
     // and a stream that only read
     fclose(f);
     if (!(f = fopen(argv[2], "r")) || !(f = freopen(argv[3], "a", f))) return 1;
-    printf(" %d %d\n", fputs(" more", f) >= 0, fclose(f));
+    put = fputs(" more", f);
+    int closed = fclose(f);
+    printf(" %d %d\n", put >= 0, closed);
+  } else if (!strcmp(op, "opendir")) {
+    printf("%d\n", open(argv[2], O_RDWR | O_CREAT | O_DIRECTORY, 0644) < 0 ? errno : 0);
   } else if (!strcmp(op, "rename")) {
     printf("%d\n", renameat2(AT_FDCWD, argv[2], AT_FDCWD, argv[3], atoi(argv[4])) == 0 ? 0 : errno);
   } else if (!strcmp(op, "many")) {
@@ -511,6 +515,10 @@ class NativeHookPhoneFoldersTest(unittest.TestCase):
         result = self.run_program("rename", "/phone/k/a.txt", "/phone/k/b.txt", "0")
         self.assertEqual(result.stdout, "0\n", result)
         self.assertEqual((self.real / "b.txt").read_text(), "mine")
+
+    def test_a_folder_is_not_made_as_a_file(self):
+        self.assertEqual(self.run_program("opendir", "/phone/k/new").stdout, "22\n")
+        self.assertEqual(list(self.real.iterdir()), [])
 
     def test_hundreds_of_open_files_are_each_still_their_name(self):
         self.assertEqual(self.run_program("many", "/phone/k").stdout, "300\n")

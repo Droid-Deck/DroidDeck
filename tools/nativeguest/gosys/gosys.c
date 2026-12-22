@@ -31,7 +31,7 @@ typedef uint16_t u16;
 // The numbers of AArch64 Linux (the same for every kernel)
 enum {
     NR_SETXATTR = 5, NR_LSETXATTR = 6, NR_GETXATTR = 8, NR_LGETXATTR = 9, NR_LISTXATTR = 11,
-    NR_LLISTXATTR = 12, NR_REMOVEXATTR = 14, NR_LREMOVEXATTR = 15, NR_GETCWD = 17,
+    NR_LLISTXATTR = 12, NR_REMOVEXATTR = 14, NR_LREMOVEXATTR = 15, NR_GETCWD = 17, NR_FCHDIR = 50, NR_DUP = 23, NR_DUP3 = 24, NR_GETPID = 172,
     NR_INOTIFY_ADD_WATCH = 27, NR_MKNODAT = 33, NR_MKDIRAT = 34, NR_UNLINKAT = 35, NR_SYMLINKAT = 36,
     NR_LINKAT = 37, NR_RENAMEAT = 38, NR_STATFS = 43, NR_TRUNCATE = 45, NR_FACCESSAT = 48,
     NR_CHDIR = 49, NR_CHROOT = 51, NR_FCHMODAT = 53, NR_FCHOWNAT = 54, NR_OPENAT = 56,
@@ -406,6 +406,7 @@ static i64 with_execve(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64
 #define PH_MAX_MOUNTS 40u  // 20 folders, each at its Android path and in /root/Storage (PhoneFolders.MAX_FOLDERS)
 #define PH_GUEST_MAX 256u  // PhoneFolders.MAX_PATH_BYTES keeps both of a folder's paths shorter
 #define PH_FDS 1024u
+#define PH_VIA_FDS 256u
 #define PH_FD_TAKEN (-2)  // hook/phonefolders.c PHONE_FD_TAKEN
 #define PH_IDS 32768u
 #define PH_KEY_MAX 20u
@@ -470,6 +471,11 @@ struct ph_state {
     u64 listed_at[PH_LISTED];
     u32 fds_lock, fds_used;
     struct ph_fd fds[PH_FDS];
+    // By which of its guest paths (mounts[], from 1; 0: not known) the current folder and open folders were
+    // reached: a folder is mounted at two, and a ".." out of it goes to another place from each
+    u32 pid, cwd_via, pwd_len;
+    char pwd[512];         // what the program was started with, until it changes folder
+    unsigned char fd_via[PH_VIA_FDS];
     u64 dev;               // of the shadow dir
     const u64 (*ids)[2];   // hook/phonefolders.c g_phone_ids, or 0
 };
@@ -540,6 +546,7 @@ static struct ph_state *ph_get(const struct gosys_hdr *h, char *buf) {
     }
     // Read in pieces: an environment can be larger than buf, and the variable is often at its end
     static const char key[] = "DDNATV_PHONE_BRIDGE=";
+    int got = 0;
     const u64 cap = 16383;
     i64 fd = sc(NR_OPENAT, AT_FDCWD, (i64)"/proc/self/environ", O_CLOEXEC_, 0, 0, 0);
     u64 have_bytes = 0;
@@ -555,6 +562,14 @@ static struct ph_state *ph_get(const struct gosys_hdr *h, char *buf) {
             if (e == have_bytes && !eof) break;  // an entry that goes on in the next piece
             if (e - i > sizeof(key) - 1 && starts_with(buf + i, key)) {
                 ph_parse(st, buf + i + sizeof(key) - 1, e - i - (sizeof(key) - 1));
+                got |= 1;
+            } else if (e - i > 5 && e - i - 4 < sizeof(st->pwd) && starts_with(buf + i, "PWD=/")) {
+                mcopy(st->pwd, buf + i + 4, e - i - 4);
+                st->pwd[e - i - 4] = '\0';
+                st->pwd_len = (u32)(e - i - 4);
+                got |= 2;
+            }
+            if (got == 3) {
                 done = 1;
                 break;
             }
@@ -578,6 +593,7 @@ static struct ph_state *ph_get(const struct gosys_hdr *h, char *buf) {
         have_bytes -= i;
     }
     if (fd >= 0) sc(NR_CLOSE, fd, 0, 0, 0, 0, 0);
+    st->pid = (u32)sc(NR_GETPID, 0, 0, 0, 0, 0, 0);
     int have = st->base_len && st->n;
     if (have && st->kbase_len == 0) {
         i64 dfd = sc(NR_OPENAT, AT_FDCWD, (i64)st->base, 010000000 /* O_PATH */ | O_CLOEXEC_, 0, 0, 0);
@@ -614,7 +630,8 @@ static struct ph_state *ph_get(const struct gosys_hdr *h, char *buf) {
 static u32 ph_mode_of(const u64 *sb);
 
 // What a path lookup may ask the app for: listings that bring a node into its shadow tree
-struct ph_look { struct ph_state *st; char *line; };
+// via: where ph_map() puts the mount it used, as in ph_state
+struct ph_look { struct ph_state *st; char *line; u32 *via; };
 static i64 ph_stat_listed(const struct ph_look *lk, char *p, u64 *sb);
 static int ph_clean(const struct ph_look *lk, char *p, int making_dir);
 
@@ -683,21 +700,20 @@ static const char *ph_map(const struct ph_look *lk, const char *path, char *out,
         m = ph_deepest(st, tmp);
     }
     if (!m) return 0;
+    if (lk->via) *lk->via = (u32)(m - st->mounts) + 1;
     return ph_shadow_of(st, m, tmp, len - m->guest_len, out, cap);
+}
+
+static int same_str(const char *a, const char *b) {
+    while (*a && *a == *b) a++, b++;
+    return *a == *b;
 }
 
 static int ph_in_len(const struct ph_state *st, const char *host, u32 *base_len);
 
-// `path`, relative to dirfd, as an absolute guest path in out (4K) when it has a ".." and dirfd is in a shadow
-// tree, for ph_map: the kernel would walk from the top of the tree to the base. 0 when it is no such path.
-static const char *ph_climbing(const struct ph_state *st, i64 dirfd, const char *path, char *out, char *tmp) {
-    int climbs = 0;
-    for (const char *p = path; *p && !climbs;) {
-        climbs = p[0] == '.' && p[1] == '.' && (p[2] == '/' || !p[2]);
-        while (*p && *p != '/') p++;
-        while (*p == '/') p++;
-    }
-    if (!climbs || (dirfd < 0 && dirfd != AT_FDCWD)) return 0;
+// The folder dirfd is, in tmp (4K), from the name of its tree on; 0 when it is in none
+static const char *ph_folder(const struct ph_state *st, i64 dirfd, char *tmp) {
+    if (dirfd < 0 && dirfd != AT_FDCWD) return 0;
     char link[40];
     if (dirfd == AT_FDCWD) {
         mcopy(link, "/proc/self/cwd", 15);
@@ -709,21 +725,60 @@ static const char *ph_climbing(const struct ph_state *st, i64 dirfd, const char 
     u32 base = 0;
     if (r <= 0) return 0;
     tmp[r] = '\0';
-    if (!ph_in_len(st, tmp, &base)) return 0;
-    const char *key = tmp + base + 1;
-    for (u32 i = 0; i < st->n; i++) {
-        const struct ph_mount *m = &st->mounts[i];
-        if (!pre(key, m->key, m->key_len)) continue;
-        const char *inside = key + m->key_len;
-        u64 rest = slen(inside), pl = slen(path);
-        if (m->guest_len + rest + 1 + pl + 1 > 4096) return 0;
-        mcopy(out, m->guest, m->guest_len);
-        mcopy(out + m->guest_len, inside, rest);
-        out[m->guest_len + rest] = '/';
-        mcopy(out + m->guest_len + rest + 1, path, pl + 1);
-        return out;
+    return ph_in_len(st, tmp, &base) ? tmp + base + 1 : 0;
+}
+
+// The mount by which `folder` (ph_folder of dirfd) was reached, from 1; 0 when that is not known
+static u32 ph_via(struct ph_state *st, i64 dirfd, const char *folder) {
+    u32 via = 0, only = 0, n = 0;
+    if (dirfd != AT_FDCWD) {
+        via = dirfd < (i64)PH_VIA_FDS ? __atomic_load_n(&st->fd_via[dirfd], __ATOMIC_RELAXED) : 0;
+    } else {
+        via = __atomic_load_n(&st->cwd_via, __ATOMIC_RELAXED);
+        if (!via && __atomic_load_n(&st->pwd_len, __ATOMIC_RELAXED)) {
+            // $PWD, when it is this folder
+            const struct ph_mount *m = ph_deepest(st, st->pwd);
+            if (m && pre(folder, m->key, m->key_len) && same_str(folder + m->key_len, st->pwd + m->guest_len)) via = (u32)(m - st->mounts) + 1;
+        }
     }
-    return 0;
+    for (u32 i = 0; i < st->n; i++) {
+        if (!pre(folder, st->mounts[i].key, st->mounts[i].key_len)) continue;
+        if (i + 1 == via) return via;
+        only = i + 1;
+        n++;
+    }
+    return n == 1 ? only : 0;
+}
+
+// The current folder was changed. A child on its way to execve() shares this memory, and has a folder of its own.
+static void ph_moved(struct ph_state *st, u32 via) {
+    if (st->pid != (u32)sc(NR_GETPID, 0, 0, 0, 0, 0, 0)) return;
+    __atomic_store_n(&st->pwd_len, 0u, __ATOMIC_RELAXED);
+    __atomic_store_n(&st->cwd_via, via, __ATOMIC_RELAXED);
+}
+
+// `path`, relative to dirfd, as an absolute guest path in out (4K) when it has a ".." and dirfd is in a shadow
+// tree, for ph_map: the kernel would walk from the top of the tree to the base. 0 when it is no such path, or
+// it is not known which of the folder's paths it starts from.
+static const char *ph_climbing(struct ph_state *st, i64 dirfd, const char *path, char *out, char *tmp) {
+    int climbs = 0;
+    for (const char *p = path; *p && !climbs;) {
+        climbs = p[0] == '.' && p[1] == '.' && (p[2] == '/' || !p[2]);
+        while (*p && *p != '/') p++;
+        while (*p == '/') p++;
+    }
+    const char *folder = climbs ? ph_folder(st, dirfd, tmp) : 0;
+    u32 via = folder ? ph_via(st, dirfd, folder) : 0;
+    if (!via) return 0;
+    const struct ph_mount *m = &st->mounts[via - 1];
+    const char *inside = folder + m->key_len;
+    u64 rest = slen(inside), pl = slen(path);
+    if (m->guest_len + rest + 1 + pl + 1 > 4096) return 0;
+    mcopy(out, m->guest, m->guest_len);
+    mcopy(out + m->guest_len, inside, rest);
+    out[m->guest_len + rest] = '/';
+    mcopy(out + m->guest_len + rest + 1, path, pl + 1);
+    return out;
 }
 
 static int ph_under(const char *host, const char *base, u32 len) {
@@ -855,7 +910,7 @@ static int ph_clean(const struct ph_look *lk, char *p, int making_dir) {
 // The absolute path of `path` relative to dirfd (the file dirfd for ""), made plain, into out (4K), or 0;
 // `making_dir` lets a missing name end in a slash
 static const char *ph_at_dir(struct ph_state *st, char *line, i64 dirfd, const char *path, char *out, int making_dir) {
-    struct ph_look look = { st, line }, *lk = st && line ? &look : 0;
+    struct ph_look look = { st, line, 0 }, *lk = st && line ? &look : 0;
     if (!path) return 0;
     if (path[0] == '/') {
         u64 pl = slen(path);
@@ -1178,6 +1233,7 @@ static i64 ph_after(struct ph_state *st, char *slot, i64 nr, i64 *a, i64 r) {
         i64 flags = a[2];
         u64 sb[16];
         int exists = sc(NR_NEWFSTATAT, AT_FDCWD, (i64)host, (i64)sb, 0, 0, 0) == 0;
+        if ((flags & (O_CREAT_ | O_DIRECTORY_)) == (O_CREAT_ | O_DIRECTORY_)) return -E_INVAL;
         if (exists && (ph_mode_of(sb) & S_IFMT_) == S_IFDIR_) return -E_ISDIR;
         if (!exists && !(flags & O_CREAT_)) return r;
         if (exists && (flags & O_DIRECTORY_)) return -E_NOTDIR;
@@ -1283,7 +1339,7 @@ static int ph_socket_in_tree(const struct gosys_hdr *h, u32 *held, const unsigne
     if (max > 108) max = 108;
     mcopy(name, (const char *)sa + 2, max);
     name[max] = '\0';
-    struct ph_look look = { st, slot + PH_LINE };
+    struct ph_look look = { st, slot + PH_LINE, 0 };
     const char *shadow = name[0] == '/' ? ph_map(&look, name, slot + SLOT_PATH_B, SLOT_PATH_CAP, slot + PH_TMP) : 0;
     return ph_in(st, ph_at(st, slot + PH_LINE, AT_FDCWD, shadow ? shadow : name, slot + SLOT_ARGV));
 }
@@ -1322,11 +1378,6 @@ static i64 with_sockaddr(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i
     return sc(nr, a0, (i64)out, (i64)(2 + n + 15 + 16 + 1), 0, 0, 0);
 }
 
-static int same_str(const char *a, const char *b) {
-    while (*a && *a == *b) a++, b++;
-    return *a == *b;
-}
-
 // Whether `p` names this process's own executable in /proc
 static int self_exe_link(const char *p) {
     if (!p || !pre(p, "/proc", 5) || p[5] != '/') return 0;
@@ -1353,7 +1404,8 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
     int proc_link = 0;
     int idx[2] = { i1, i2 };
     struct ph_state *st = ph_get(h, slot + SLOT_ENV);
-    struct ph_look look = { st, slot + PH_LINE };
+    u32 via = 0;  // of the first path
+    struct ph_look look = { st, slot + PH_LINE, 0 };
     for (int k = 0; k < 2; k++) {
         int i = idx[k];
         if (i < 0) continue;
@@ -1363,8 +1415,17 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
         if (!p || p[0] != '/') continue;
         if (nr == NR_READLINKAT && k == 0 && pre(p, "/proc", 5)) proc_link = 1;
         char *out = slot + (k ? SLOT_PATH_B : SLOT_PATH_A);
+        look.via = k ? 0 : &via;
         const char *shadow = st ? ph_map(&look, p, out, SLOT_PATH_CAP, slot + PH_TMP) : 0;
-        a[i] = (i64)(shadow ? shadow : rw_path(h, p, out, SLOT_PATH_CAP));
+        const char *mapped = shadow ? shadow : rw_path(h, p, out, SLOT_PATH_CAP);
+        if (mapped >= slot + SLOT_ARGV && mapped < slot + SLOT_ENV) {
+            // ph_climbing()'s, whose place the next path and what follows take
+            u64 l = slen(mapped);
+            if (l >= SLOT_PATH_CAP) return -E_NAMETOOLONG;
+            mcopy(out, mapped, l + 1);
+            mapped = out;
+        }
+        a[i] = (i64)mapped;
     }
     int in_tree = 0;
     // an empty name is the file a[0] itself only with AT_EMPTY_PATH; otherwise the kernel refuses it
@@ -1372,6 +1433,11 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
         const char *host = ph_at_dir(st, slot + PH_LINE, i1 == 1 ? a[0] : AT_FDCWD, (const char *)a[i1], slot + SLOT_ARGV, nr == NR_MKDIRAT);
         in_tree = ph_in(st, host);
         int other = (nr == NR_RENAMEAT || nr == NR_RENAMEAT2) && ph_in(st, ph_at_dir(st, slot + PH_LINE, a[2], (const char *)a[3], slot + SLOT_ARGV + 4096, ph_is_dir(host)));
+        if (in_tree && !via && (nr == NR_CHDIR || nr == NR_OPENAT || nr == NR_OPENAT2)) {
+            i64 dirfd = nr == NR_CHDIR ? AT_FDCWD : a[0];
+            const char *folder = ph_folder(st, dirfd, slot + PH_TMP);
+            if (folder) via = ph_via(st, dirfd, folder);
+        }
         if (in_tree) ph_prepare(st, slot + PH_LINE, slot + PH_TMP, host);
         if (in_tree && (nr == NR_FCHMODAT || nr == NR_FCHMODAT2 || nr == NR_UTIMENSAT)) {
             // the shadow's modes and times are the app's
@@ -1399,11 +1465,14 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
             i64 b[6] = { a[0], a[1], (i64)how[0], (i64)how[1], 0, 0 };
             if (ph_open_first(b[2], host)) return ph_after(st, slot, NR_OPENAT, b, -E_ACCES);
             i64 r = sc(NR_OPENAT, b[0], b[1], b[2], b[3], 0, 0);
+            if (r >= 0 && r < (i64)PH_VIA_FDS) __atomic_store_n(&st->fd_via[r], (unsigned char)via, __ATOMIC_RELAXED);
             return r < 0 ? ph_after(st, slot, NR_OPENAT, b, r) : r;
         }
     }
     i64 r = sc(nr, a[0], a[1], a[2], a[3], a[4], a[5]);
     if (proc_link && r > 0) r = unmap_prefix(h, (char *)a[2], r, 0);
+    if (st && r == 0 && nr == NR_CHDIR) ph_moved(st, in_tree ? via : 0);
+    if (in_tree && nr == NR_OPENAT && r >= 0 && r < (i64)PH_VIA_FDS) __atomic_store_n(&st->fd_via[r], (unsigned char)via, __ATOMIC_RELAXED);
     if (st && r < 0) r = ph_after(st, slot, nr, a, r);
     if (st && r == 0 && nr == NR_NEWFSTATAT) ph_present_identity(st, (u64 *)a[2]);
     if (in_tree && r == 0 && nr == NR_NEWFSTATAT) {
@@ -1464,7 +1533,7 @@ static i64 handle(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i64 a1, 
     case NR_LINKAT: case NR_SYMLINKAT: case NR_GETCWD: case NR_BIND: case NR_CONNECT: case NR_EXECVE: case NR_FSTAT: case NR_GETDENTS64:
     case NR_GETUID: case NR_GETEUID: case NR_GETGID: case NR_GETEGID: case NR_GETRESUID: case NR_GETRESGID:
     case NR_SETUID: case NR_SETGID: case NR_SETREUID: case NR_SETREGID: case NR_SETRESUID: case NR_SETRESGID:
-    case NR_SETGROUPS:
+    case NR_SETGROUPS: case NR_FCHDIR: case NR_CLOSE: case NR_DUP: case NR_DUP3: case NR_FCNTL:
         // The calls that carry paths: not mapped where the rootfs is not in its own place (above)
         if (!rewriting(h)) return sc(nr, a0, a1, a2, a3, a4, a5);
         break;
@@ -1477,6 +1546,25 @@ static i64 handle(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i64 a1, 
     case NR_MKNODAT: case NR_UNLINKAT: case NR_UTIMENSAT: case NR_OPENAT2: case NR_NAME_TO_HANDLE_AT:
     case NR_INOTIFY_ADD_WATCH:
         return with_paths(h, held, nr, a, 1, -1);
+    case NR_CLOSE: case NR_DUP: case NR_DUP3: case NR_FCNTL: {
+        struct ph_state *st = ph(h);
+        if (nr == NR_FCNTL && a1 != 0 /* F_DUPFD */ && a1 != 1030 /* F_DUPFD_CLOEXEC */) return sc(nr, a0, a1, a2, a3, a4, a5);
+        // not a child's on its way to execve(), as in ph_moved(): its descriptors are its own
+        if (!st || __atomic_load_n(&st->known, __ATOMIC_ACQUIRE) != 2 || st->pid != (u32)sc(NR_GETPID, 0, 0, 0, 0, 0, 0))
+            return sc(nr, a0, a1, a2, a3, a4, a5);
+        unsigned char via = (u64)a0 < PH_VIA_FDS ? __atomic_load_n(&st->fd_via[a0], __ATOMIC_RELAXED) : 0;
+        // before the close: the number may be another file's right after it
+        if (nr == NR_CLOSE && via) __atomic_store_n(&st->fd_via[a0], (unsigned char)0, __ATOMIC_RELAXED);
+        i64 r = sc(nr, a0, a1, a2, a3, a4, a5);
+        if (nr != NR_CLOSE && r >= 0 && r < (i64)PH_VIA_FDS) __atomic_store_n(&st->fd_via[r], via, __ATOMIC_RELAXED);
+        return r;
+    }
+    case NR_FCHDIR: {
+        i64 r = sc(nr, a0, a1, a2, a3, a4, a5);
+        struct ph_state *st = ph(h);
+        if (r == 0 && st && __atomic_load_n(&st->known, __ATOMIC_ACQUIRE) == 2) ph_moved(st, (u64)a0 < PH_VIA_FDS ? st->fd_via[a0] : 0);
+        return r;
+    }
     case NR_CHDIR: case NR_CHROOT: case NR_STATFS: case NR_TRUNCATE: case NR_SETXATTR:
     case NR_LSETXATTR: case NR_GETXATTR: case NR_LGETXATTR: case NR_LISTXATTR: case NR_LLISTXATTR:
     case NR_REMOVEXATTR: case NR_LREMOVEXATTR:

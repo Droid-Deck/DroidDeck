@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -136,9 +137,41 @@ func main() {
 	case "many":
 		many(os.Args[2])
 		return
+	case "renamein":
+		if err := os.Chdir(os.Args[2]); err != nil {
+			fmt.Println(err)
+			return
+		}
+		rename(os.Args[3], os.Args[4], 0)
+		return
 	case "rename":
 		rename(os.Args[2], os.Args[3], 1)
 		rename(os.Args[2], os.Args[3], 0)
+		return
+	case "opendir":
+		_, err := syscall.Open(os.Args[2], syscall.O_RDWR|syscall.O_CREAT|0x4000, 0644)
+		fmt.Println(int(err.(syscall.Errno)))
+		return
+	case "dup":
+		// the number of a folder reached by one path is given to the other's
+		a, _ := syscall.Open(os.Args[2], 0x4000, 0)
+		b, _ := syscall.Open(os.Args[3], 0x4000, 0)
+		syscall.Dup3(b, a, 0)
+		syscall.Fchdir(a)
+		_, err := os.Stat(os.Args[4])
+		fmt.Println(err == nil)
+		return
+	case "fchdir":
+		d, _ := os.Open(os.Args[2])
+		os.Chdir(os.Args[3])
+		d.Chdir()
+		_, err := os.Stat(os.Args[4])
+		// a child started in another folder leaves this program's as it is
+		c := exec.Command(os.Args[0], "/")
+		c.Dir = os.Args[3]
+		c.Run()
+		_, again := os.Stat(os.Args[4])
+		fmt.Println(err == nil, again == nil)
 		return
 	case "relative":
 		relative(os.Args[2], os.Args[3:])
@@ -213,15 +246,17 @@ class NativeHookGoPhonePathsTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def stat(self, bridge, *paths, wrap=()):
+    def stat(self, bridge, *paths, wrap=(), cwd=None, pwd=None):
         hook_env = {"DDNATV_ROOT": str(self.root), "LD_PRELOAD": str(self.hook), "DDNATV_PHONE_BRIDGE": bridge}
+        if pwd:
+            hook_env["PWD"] = pwd
         env = {k: v for k, v in os.environ.items() if k not in ("LD_PRELOAD", "DDNATV_ROOT")}
         if self.prefix:
             cmd = [*wrap, *self.prefix] + [a for k, v in hook_env.items() for a in ("-E", f"{k}={v}")]
         else:
             # for the program only: setpriv still changes the user as root
             cmd = [*wrap, "env", *(f"{k}={v}" for k, v in hook_env.items())]
-        return subprocess.run(cmd + [str(self.launcher), str(self.program), *paths], env=env, capture_output=True, text=True, timeout=120)
+        return subprocess.run(cmd + [str(self.launcher), str(self.program), *paths], env=env, cwd=cwd, capture_output=True, text=True, timeout=120)
 
     def test_dot_dot_at_the_top_of_a_nested_folder_reaches_the_outer_one(self):
         bridge = "ddtest-none-%d|%s|%s=a|%s/sub=b" % (os.getpid(), self.base, DOCS, DOCS)
@@ -236,6 +271,52 @@ class NativeHookGoPhonePathsTest(unittest.TestCase):
         self.assertEqual(result.stdout.split(), ["0", "2", "0", "2"] * 2, result)
         result = self.stat(bridge, "relative", f"{DOCS}/sub/deep", "../../save.txt", "../deep", "../save.txt")
         self.assertEqual(result.stdout.split(), ["0", "0", "2"] * 2, result)
+
+    def both_paths(self):
+        """The folders as the app mounts them, each at its Android path and in ~/Storage"""
+        (self.root / "root/Storage/sub").mkdir(parents=True, exist_ok=True)
+        return "ddtest-none-%d|%s|%s=a|/root/Storage/Documents=a|%s/sub=b|/root/Storage/sub=b" % (os.getpid(), self.base, DOCS, DOCS)
+
+    def test_dot_dot_goes_where_the_path_the_folder_was_reached_by_says(self):
+        bridge = self.both_paths()
+        (self.base / "b/deep").mkdir(exist_ok=True)
+        for folder, found in ((f"{DOCS}/sub", "0"), ("/root/Storage/sub", "2")):
+            result = self.stat(bridge, "relative", folder, "../save.txt", "deep/../../save.txt")
+            self.assertEqual(result.stdout.split(), [found] * 4, (folder, result))
+        # by a descriptor of the one while in the other
+        result = self.stat(bridge, "fchdir", f"{DOCS}/sub", "/root/Storage/sub", "../save.txt")
+        self.assertEqual(result.stdout.split(), ["true", "true"], result)
+        result = self.stat(bridge, "fchdir", "/root/Storage/sub", f"{DOCS}/sub", "../save.txt")
+        self.assertEqual(result.stdout.split(), ["false", "false"], result)
+
+    def test_dot_dot_from_a_descriptor_given_to_the_other_path(self):
+        bridge = self.both_paths()
+        paths = [f"{DOCS}/sub", "/root/Storage/sub"]
+        self.assertEqual(self.stat(bridge, "dup", *paths, "../save.txt").stdout.split(), ["false"])
+        self.assertEqual(self.stat(bridge, "dup", *paths[::-1], "../save.txt").stdout.split(), ["true"])
+
+    def test_dot_dot_from_the_folder_a_program_is_started_in(self):
+        bridge = self.both_paths()
+        for pwd, found in ((f"{DOCS}/sub", "0"), ("/root/Storage/sub", "2"), ("/elsewhere", "2")):
+            result = self.stat(bridge, "../save.txt", cwd=self.base / "b", pwd=pwd)
+            self.assertEqual(result.stdout.split(), [found], (pwd, result))
+
+    def test_a_rename_out_of_a_nested_folder_keeps_both_names(self):
+        # the outer folder is not chosen; it is under a path that is the same for programs and the system
+        real = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, real, True)
+        outer = Path("/proc/%d/root%s" % (os.getpid(), real))
+        (outer / "sub").mkdir()
+        (outer / "old.txt").write_text("x")
+        bridge = "ddtest-none-%d|%s|%s/sub=b" % (os.getpid(), self.base, outer)
+        result = self.stat(bridge, "renamein", f"{outer}/sub", "../old.txt", "../new.txt")
+        self.assertEqual(result.stdout.split(), ["0"], result)
+        self.assertEqual(sorted(p.name for p in outer.iterdir()), ["new.txt", "sub"])
+
+    def test_a_folder_is_not_made_as_a_file(self):
+        _, real, bridge = self.served("opendir")
+        self.assertEqual(self.as_user(bridge, "opendir", f"{DOCS}/new").stdout.split(), ["22"])
+        self.assertEqual(list(real.iterdir()), [])
 
     def served(self, name):
         base, real = self.base.with_name("phone-" + name), self.base.with_name("real-" + name)

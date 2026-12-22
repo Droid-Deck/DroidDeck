@@ -97,7 +97,11 @@ class PhoneFolderBridge private constructor(
         }, "phone-folders").apply { isDaemon = true }.start()
     }
 
-    override fun close() {
+    private val closing = java.util.concurrent.CountDownLatch(1)
+
+    override fun close() = try { shut() } finally { closing.countDown() }
+
+    private fun shut() {
         closed = true
         observers.forEach { runCatching { resolver.unregisterContentObserver(it) } }
         watcher.quitSafely()
@@ -398,18 +402,22 @@ class PhoneFolderBridge private constructor(
             if (seen == last && !openElsewhere(now)) break
             last = seen
         }
-        // never over a file of the phone's: the provider gives a name it does not have yet
-        val doc = DocumentsContract.createDocument(resolver, parent, mimeOf(file.name), file.name)
-        if (doc == null) {
-            keepAside(file)
-            return
-        }
-        try {
-            resolver.openFileDescriptor(doc, "w")?.use { out ->
+        // it has its name once it is whole; until then the journal says it is only a part
+        val folder = DocumentsContract.getDocumentId(parent).removePrefix(root.folder.docId).trimStart('/')
+        val part = stagingName()
+        val entry = journal(root, "RESCUING", part, folder, folder, file.name, file.name)
+        var made: Uri? = null
+        val doc = try {
+            val uri = DocumentsContract.createDocument(resolver, parent, mimeOf(part), part) ?: throw FileNotFoundException(file.path)
+            made = uri
+            resolver.openFileDescriptor(uri, "w")?.use { out ->
                 java.io.FileInputStream(file).use { input -> java.io.FileOutputStream(out.fileDescriptor).use { input.copyTo(it) } }
             } ?: throw FileNotFoundException(file.path)
+            // never over a file of the phone's: the provider gives a name it does not have yet
+            (DocumentsContract.renameDocument(resolver, uri, file.name) ?: throw FileNotFoundException(file.path)).also { settle(entry) }
         } catch (e: Exception) {
-            runCatching { DocumentsContract.deleteDocument(resolver, doc) }
+            made?.let { runCatching { DocumentsContract.deleteDocument(resolver, it) } }
+            settle(entry)
             Log.w(TAG, "phone folder: could not copy ${file.path} to the phone", e)
             keepAside(file)
             return
@@ -893,7 +901,14 @@ class PhoneFolderBridge private constructor(
         val aside = if (replaced == null) null else
             DocumentsContract.renameDocument(resolver, docUri(root, to), asideName) ?: run { settle(entry); return OsConstants.EIO }
         val putBack = { if (aside != null) recover("put back $to") { DocumentsContract.renameDocument(resolver, aside, nameOf(to)) != null } }
-        val uri = undoing({ putBack(); settle(entry) }) { place(root, from, to) } ?: return OsConstants.EIO
+        // a provider refuses to move a document to a name another app has just taken
+        fun taken() = !replace && runCatching { query(root, to) != null }.getOrDefault(false)
+        val uri = try {
+            undoing({ putBack(); settle(entry) }) { place(root, from, to) }
+        } catch (e: Exception) {
+            if (taken()) return OsConstants.EEXIST
+            throw e
+        } ?: return if (taken()) OsConstants.EEXIST else OsConstants.EIO
         if (DocumentsContract.getDocumentId(uri) != docId(root, to)) {
             // the provider gave it another name: the replaced file comes back, the listings say where it went
             Log.w(TAG, "phone folder: $from became ${DocumentsContract.getDocumentId(uri)}, not $to")
@@ -1015,7 +1030,8 @@ class PhoneFolderBridge private constructor(
      * middle of is finished when it starts again: a destination set aside (REPLACED) is removed only when the
      * journal says the document took its place (PLACED), and else put back, or kept under another name when
      * its own is taken; a document being moved (MOVING) is given the
-     * name it was going to, or put back where it was when that name is taken.
+     * name it was going to, or put back where it was when that name is taken; the part of a file a program
+     * left in the shadow tree (RESCUING) is removed, as the file is still there and copied again.
      */
     private val journalFile = File(shadowBase.parentFile, "phonefolders.journal")
 
@@ -1050,31 +1066,36 @@ class PhoneFolderBridge private constructor(
     private fun finishJournal() {
         val lines = synchronized(journalFile) { runCatching { journalFile.readLines() }.getOrDefault(emptyList()) }
         val placed = lines.map { it.split('\t') }.filter { it.size > 2 && it[1] == "PLACED" }.map { it[2] }.toSet()
-        for (line in lines.filter { it.isNotEmpty() }) {
-            val f = line.split('\t')
-            if (f.size > 1 && f[1] == "PLACED") continue
-            if (f.size != 7 && f.size != 11) { settleLine(line); continue }
-            val root = roots[f[0]] ?: continue
-            val (kind, staged, fromParent, toParent, fromName) = listOf(f[1], f[2], f[3], f[4], f[5])
-            val toName = f[6]
-            fun rel(parent: String, name: String) = if (parent.isEmpty()) name else "$parent/$name"
-            fun has(parent: String, name: String) = children(root, parent).any { it.name == name }
-            when {
-                kind == "REPLACED" && has(toParent, staged) -> when {
-                    staged in placed -> DocumentsContract.deleteDocument(resolver, docUri(root, rel(toParent, staged)))
-                    !has(toParent, toName) -> DocumentsContract.renameDocument(resolver, docUri(root, rel(toParent, staged)), toName)
-                    else -> keepReplaced(root, toParent, staged, toName)
-                }
-                kind == "MOVING" && has(toParent, staged) ->
-                    if (!has(toParent, toName)) DocumentsContract.renameDocument(resolver, docUri(root, rel(toParent, staged)), toName)
-                    else DocumentsContract.moveDocument(resolver, docUri(root, rel(toParent, staged)), docUri(root, toParent), docUri(root, fromParent))
-                        ?.let { DocumentsContract.renameDocument(resolver, it, fromName) }
-                kind == "MOVING" && has(fromParent, staged) ->
-                    DocumentsContract.renameDocument(resolver, docUri(root, rel(fromParent, staged)), fromName)
+        // each on its own: a folder that cannot be reached now keeps its entries, and the others go on
+        for (line in lines.filter { it.isNotEmpty() }) runCatching { finishEntry(line, placed) }
+            .onFailure { Log.w(TAG, "phone folder: could not finish a rename left from before", it) }
+    }
+
+    private fun finishEntry(line: String, placed: Set<String>) {
+        val f = line.split('\t')
+        if (f.size > 1 && f[1] == "PLACED") return
+        if (f.size != 7 && f.size != 11) { settleLine(line); return }
+        val root = roots[f[0]] ?: return
+        val (kind, staged, fromParent, toParent, fromName) = listOf(f[1], f[2], f[3], f[4], f[5])
+        val toName = f[6]
+        fun rel(parent: String, name: String) = if (parent.isEmpty()) name else "$parent/$name"
+        fun has(parent: String, name: String) = children(root, parent).any { it.name == name }
+        when {
+            kind == "REPLACED" && has(toParent, staged) -> when {
+                staged in placed -> DocumentsContract.deleteDocument(resolver, docUri(root, rel(toParent, staged)))
+                !has(toParent, toName) -> DocumentsContract.renameDocument(resolver, docUri(root, rel(toParent, staged)), toName)
+                else -> keepReplaced(root, toParent, staged, toName)
             }
-            Log.i(TAG, "phone folder: finished a rename left from before ($kind $staged)")
-            settle(line)
+            kind == "RESCUING" && has(toParent, staged) -> DocumentsContract.deleteDocument(resolver, docUri(root, rel(toParent, staged)))
+            kind == "MOVING" && has(toParent, staged) ->
+                if (!has(toParent, toName)) DocumentsContract.renameDocument(resolver, docUri(root, rel(toParent, staged)), toName)
+                else DocumentsContract.moveDocument(resolver, docUri(root, rel(toParent, staged)), docUri(root, toParent), docUri(root, fromParent))
+                    ?.let { DocumentsContract.renameDocument(resolver, it, fromName) }
+            kind == "MOVING" && has(fromParent, staged) ->
+                DocumentsContract.renameDocument(resolver, docUri(root, rel(fromParent, staged)), fromName)
         }
+        Log.i(TAG, "phone folder: finished a rename left from before ($kind $staged)")
+        settle(line)
     }
 
     /** A destination set aside whose rename cannot be told to have finished: kept on the phone under a free name. */
@@ -1117,6 +1138,7 @@ class PhoneFolderBridge private constructor(
         private const val TAG = "PhoneFolderBridge"
         private const val MAX_REQUEST = 3 * 4096 + 64
         private const val RELIST_MS = 1500L
+        private const val TEARDOWN_MS = 60_000L
         private const val FOLLOW_TICKS = 25
         private const val DIR_MODE = 0b1_101_000_000
         private const val OPEN_DIR_MODE = 0b111_000_000
@@ -1190,7 +1212,14 @@ class PhoneFolderBridge private constructor(
         fun start(context: Context, folders: List<PhoneFolders.Folder>, current: () -> Boolean): Pair<PhoneFolderBridge, List<Mount>>? = synchronized(this) {
             if (folders.isEmpty() || !current()) return null
             running?.let { old ->
-                old.close()
+                // its session may still be ending, and its programs saving: that session closes it
+                val until = android.os.SystemClock.elapsedRealtime() + TEARDOWN_MS
+                while (!old.closing.await(100, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                    if (!current()) return null
+                    if (android.os.SystemClock.elapsedRealtime() < until) continue
+                    Log.w(TAG, "phone folders: the session before did not end; closing its folders")
+                    old.close()
+                }
                 // what it is changing in the trees is finished first
                 runCatching { old.pool.awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS) }
             }

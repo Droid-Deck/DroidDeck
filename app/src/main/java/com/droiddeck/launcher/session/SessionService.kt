@@ -1089,8 +1089,9 @@ class SessionService : Service() {
         watchSyncWanted(root)
         EsyncPacks.fetchInBackground(this, root)
         val launch = GuestLaunch(gen)
-        synchronized(stopLock) { if (gen == sessionGen && SessionState.running) guestLaunch = launch }
-        val pid = try { SessionEvents.step("guest-launch") { HostProcess.startUncounted(line, hostEnv.asArray(), root, { status ->
+        val wanted = synchronized(stopLock) { (gen == sessionGen && SessionState.running).also { if (it) guestLaunch = launch } }
+        // after a Stop its folders are closed already: nothing is launched, and what was started is taken down below
+        val pid = if (!wanted) -1 else try { SessionEvents.step("guest-launch") { HostProcess.startUncounted(line, hostEnv.asArray(), root, { status ->
             if (gen != sessionGen) {
                 Log.i(TAG, "an earlier session's process ended ($status); the current one carries on")
                 return@startUncounted
@@ -2930,6 +2931,8 @@ class SessionService : Service() {
             }.also { if (it.isEmpty()) Log.w(TAG, "phone folders: not reachable under proot without All files access") }
         }
         val current = { synchronized(stopLock) { gen == sessionGen && SessionState.running } }
+        // one no Stop has taken: start() waits for a stopping session to close its own
+        synchronized(stopLock) { if (gen == sessionGen && SessionState.running) takePhoneFolders() else null }?.close()
         val (bridge, mounts) = PhoneFolderBridge.start(this, folders, current) ?: return emptyList()
         val replaced = synchronized(stopLock) {
             if (gen != sessionGen || !SessionState.running) {

@@ -593,6 +593,7 @@ static int phone_open(int dirfd, const char *path, int flags, int refused) {
     if (!phone_in(host)) return -2;
     struct stat st;
     int exists = raw_fstatat(AT_FDCWD, host, &st, 0) == 0;
+    if ((flags & (O_CREAT | O_DIRECTORY)) == (O_CREAT | O_DIRECTORY)) return phone_fail(EINVAL);
     if (exists && S_ISDIR(st.st_mode)) return phone_fail(EISDIR);
     if (!exists && !(flags & O_CREAT)) return -2;
     if (exists && (flags & O_DIRECTORY)) return phone_fail(ENOTDIR);
