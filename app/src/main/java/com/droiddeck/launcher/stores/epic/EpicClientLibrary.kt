@@ -367,7 +367,7 @@ internal object EpicClientLibrary {
                         }
                     }
                 }
-                StoreGameSidecar.read(install.folder)?.let { StoreLaunch.refreshLauncher(install.folder, it) }
+                StoreGameSidecar.read(install.folder)?.let { StoreLaunch.refreshSaved(install.folder, it) }
             }
             for (name in before.keys().asSequence().toList()) {
                 if (after.has(name)) continue

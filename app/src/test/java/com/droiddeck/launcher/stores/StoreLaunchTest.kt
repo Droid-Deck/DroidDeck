@@ -186,6 +186,15 @@ class StoreLaunchTest {
         }
     }
 
+    @Test fun aRefreshFromAnOlderSidecarKeepsTheArgumentsSavedSince() {
+        val folder = epicInstall("OlderSidecar")
+        StoreGameSidecar.update(folder) { it.copy(launcher = StoreLaunch.LAUNCHER) }
+        val older = StoreGameSidecar.read(folder)!!
+        StoreGameSidecar.update(folder) { it.copy(args = listOf("-store=here")) }
+        StoreLaunch.refreshSaved(folder, older)
+        assertTrue("-store=here" in File(folder, StoreLaunch.LAUNCHER).readText())
+    }
+
     @Test fun epicArgumentsKeepBatchCharactersInOneArgument() {
         fun text(vararg args: String) = StoreLaunch.launcherText(StoreGameSidecar(Store.EPIC, "Fig", "Fig Game", exe = "Fig.exe", args = args.toList()))
         assertTrue("^\"-tag=a^&b^\"" in text("-tag=a&b"))

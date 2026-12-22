@@ -306,7 +306,7 @@ object StoreLaunch {
         return result
     }
 
-    private fun refreshSaved(folder: File, sidecar: StoreGameSidecar) = synchronized(committing) {
+    internal fun refreshSaved(folder: File, sidecar: StoreGameSidecar) = synchronized(committing) {
         refreshLauncher(folder, StoreGameSidecar.read(folder)?.takeIf { it.store == sidecar.store && it.id == sidecar.id } ?: sidecar)
     }
 
