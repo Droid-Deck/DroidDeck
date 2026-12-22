@@ -1258,6 +1258,29 @@ class GlassesVitureControlsTest {
         assertFalse(state.value.sbs)
     }
 
+    @Test fun aQueuedRunningUpdateSupersedesAnAlreadyPostedRestoreBeforeTheHandlerProcessesIt() {
+        stopWithUnconfirmedManualChoice()
+        val main = shadowOf(Looper.getMainLooper())
+        main.idleFor(Duration.ofSeconds(8))
+        assertTrue(state.value.displayVerificationPending)
+        device.displayResult = 0
+        device.nativeDisplay = 0x37
+        Glasses.retryVitureDisplayVerification(state.value.viture!!)
+        main.runOneTask()
+        assertFalse(state.value.displayVerificationPending)
+        assertTrue((field("modeState").get(null) as GlassesModeState).restorePending)
+        Glasses.setVrActive(true)
+        assertFalse(state.value.vrActive)
+        main.idle()
+        assertTrue(state.value.vrActive)
+        assertTrue(state.value.sbs)
+        assertEquals(listOf(0x37, 0x3d), device.controls.map { it.second.toInt() })
+        Glasses.setVrActive(false)
+        Glasses.set3dForVr(false)
+        main.idle()
+        assertEquals(listOf(0x37, 0x3d, 0x33), device.controls.map { it.second.toInt() })
+    }
+
     private fun stopAfterManualReadbacksExpire(display: Int) {
         startUnconfirmedVrStereo()
         device.displayResult = VitureSdk.NATIVE_DISPLAY_UNCONFIRMED

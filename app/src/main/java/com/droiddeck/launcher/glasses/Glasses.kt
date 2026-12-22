@@ -374,7 +374,20 @@ object Glasses {
         }
     }
 
-    fun setVrActive(on: Boolean) = post {
+    // A deferred restore may already be ahead of RUNNING in the glasses handler queue.
+    private val queuedVrStarts = java.util.concurrent.atomic.AtomicInteger()
+
+    fun setVrActive(on: Boolean) {
+        if (!::handler.isInitialized) return
+        if (on) queuedVrStarts.incrementAndGet()
+        val posted = handler.post {
+            if (on) queuedVrStarts.decrementAndGet()
+            updateVrActive(on)
+        }
+        if (!posted && on) queuedVrStarts.decrementAndGet()
+    }
+
+    private fun updateVrActive(on: Boolean) {
         val s = _state.value
         val manualAtExit = !on && pendingDisplay?.manual == true
         val trackingChanged = steamVrSpatialGate.setRunning(on, SystemClock.uptimeMillis())
@@ -390,7 +403,7 @@ object Glasses {
         if (!on) vrNativeDof?.let { restoreNativeTracking(it) }
         if (s.vrActive == on) {
             if (trackingChanged) updateSpatialMode()
-            return@post
+            return
         }
         val previous = GlassesDisplayModes.selected(_settings.value, s)
         val restore2d = !on && stopVrDisplay()
@@ -1940,6 +1953,7 @@ object Glasses {
         val device = _state.value.viture
         val sdk = link as? VitureDeviceLink
         if (forVr && sdk != null && vrOwner == null) return
+        fun restoreSuperseded() = !manual && !sbs && modeState.restorePending && queuedVrStarts.get() > 0
         val accepted = if (device?.supportsNative == true && sdk != null) {
             val current = if (preserveDisplayShape) device.selectedDisplayMode ?: return else null
             val candidates = device.displayModes.filter { it.stereo == sbs && it.ultrawide == (current?.ultrawide == true) }
@@ -1948,6 +1962,7 @@ object Glasses {
             val requestedHz = if (sbs) g.sbsHz else g.refreshHz
             val selected = sized.filter { it.hz <= requestedHz }.maxByOrNull { it.hz } ?: sized.minByOrNull { it.hz }
             if (selected == null) false else {
+                if (restoreSuperseded()) return
                 val result = if (device.nativeMode == 1) sdk.deviceControl(VitureSdk.CONTROL_NATIVE_DISPLAY, selected.code.toFloat())
                     else if (sdk.send(VitureProtocol.MSG_DISPLAY, byteArrayOf(selected.code.toByte()))) 0 else -1
                 when (result) {
@@ -1968,7 +1983,10 @@ object Glasses {
                     else -> false
                 }
             }
-        } else link?.send(VitureProtocol.MSG_DISPLAY, byteArrayOf(mode.toByte())) == true
+        } else {
+            if (restoreSuperseded()) return
+            link?.send(VitureProtocol.MSG_DISPLAY, byteArrayOf(mode.toByte())) == true
+        }
         if (accepted) {
             pendingDisplay = null
             if (forVr) {
