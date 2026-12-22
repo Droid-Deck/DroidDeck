@@ -233,6 +233,8 @@ class SessionDisplayTest {
         assertEquals(true, SessionPrefs.autoUpscaleOrderHint(3, lsfgNpu, afterMayBeUnavailable = false))
         // The NPU switch counts for LSFG only, as in vkp_framegen_lsfg_npu().
         assertEquals(true, SessionPrefs.autoUpscaleOrderHint(4, FrameGen.Mode(FrameGen.ENGINE_DDFG, npu = true), afterMayBeUnavailable = false))
+        // LSFG 4 has no NPU path: its NPU request waits for 3.1.
+        assertEquals(true, SessionPrefs.autoUpscaleOrderHint(4, lsfgNpu, afterMayBeUnavailable = false, lsfg4 = true))
         // No frame generation runs: not applied, off, or held off for picture-in-picture.
         assertNull(SessionPrefs.autoUpscaleOrderHint(4, null, afterMayBeUnavailable = false))
         assertNull(SessionPrefs.autoUpscaleOrderHint(4, FrameGen.Mode.OFF, afterMayBeUnavailable = false))
@@ -249,6 +251,7 @@ class SessionDisplayTest {
         assertEquals(R.string.display_upscale_order_rule_before, SessionPrefs.autoUpscaleOrderRule(4, lsfgNpu))
         assertEquals(R.string.display_upscale_order_rule_after, SessionPrefs.autoUpscaleOrderRule(3, lsfgNpu))
         assertEquals(R.string.display_upscale_order_rule_after, SessionPrefs.autoUpscaleOrderRule(4, ddfgNpu))
+        assertEquals(R.string.display_upscale_order_rule_after, SessionPrefs.autoUpscaleOrderRule(4, lsfgNpu, lsfg4 = true))
         // The in-game menu's lines name the order in use, which the dialog cannot know: effects, a game's own
         // filter and frame generation, HDR, and a VR, side-by-side 3D or virtual screen view are all outside it.
         val inUse = setOf(R.string.display_upscale_order_auto_after, R.string.display_upscale_order_auto_before)

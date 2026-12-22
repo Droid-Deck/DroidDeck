@@ -4,10 +4,12 @@ import http.client
 import json
 import math
 import os
+from pathlib import Path
 import re
 import runpy
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -56,7 +58,8 @@ READY_SETTLE = 5
 CLIENT_WAIT = 300
 GAME_GRACE = 15
 LAUNCH_WAIT = 15
-LAUNCH_ASKS = 3
+LAUNCH_WINDOW = CLIENT_WAIT
+REQUEST_TRIES = 5
 CLIENT_PATH = re.compile(r"[a-z]:\\(program files \(x86\)\\battle\.net\\([^\\]+$|battle\.net\.\d+\\)|programdata\\battle\.net\\)")
 IDLE = {"agent.exe", "conhost.exe", "explorer.exe", "lsass.exe", "plugplay.exe", "rpcss.exe", "services.exe",
         "start.exe", "steam.exe", "svchost.exe", "tabtip.exe", "winedevice.exe", "wineserver"}
@@ -156,7 +159,13 @@ function watch(path) {
     save(".json", s);
     if (/"form"\s*:\s*\{/.test(s)) {
       var refused = /"error"\s*:\s*(\d+)/.exec(object(s, "game_dir"));
-      if (refused && +refused[1] != 0) throw new Error(+refused[1] == 800 ? "the game folder already holds a game" : "Battle.net refused the game folder (error " + refused[1] + ")");
+      if (refused && +refused[1] != 0) {
+        var code = +refused[1];
+        var reason = "Battle.net refused the game folder (error " + code + ")";
+        if (code == 703) reason = "Battle.net could not access the game folder (error 703)";
+        if (code == 800) reason = "the game folder already holds a game";
+        throw new Error(reason);
+      }
     } else if (/"error"\s*:\s*[1-9]/.test(s)) break;
     var state = /"state"\s*:\s*(\d+)/.exec(s.replace(/"extended_status"\s*:\s*\{[^}]*\}/, "")), complete = /"download_complete"\s*:\s*true/.test(s);
     state = state ? +state[1] : 0;
@@ -339,6 +348,58 @@ def install_path(root, library):
         return "Z:" + library
     letter, target = drive
     return letter.upper() + ":\\" + path[len(target):].strip("/").replace("/", "\\")
+
+
+def _heal_install_permissions(folder):
+    root = Path(folder)
+    if any(path.is_symlink() for path in (root, *root.parents)) or not root.exists():
+        return
+    pending = [root]
+    while pending:
+        path = pending.pop()
+        try:
+            st = path.lstat()
+        except OSError:
+            continue
+        if stat.S_ISLNK(st.st_mode):
+            continue
+        mode = stat.S_IMODE(st.st_mode)
+        wanted = mode | stat.S_IRUSR | stat.S_IWUSR
+        if stat.S_ISDIR(st.st_mode):
+            wanted |= stat.S_IXUSR
+        if wanted != mode:
+            try:
+                os.chmod(path, wanted, follow_symlinks=False)
+            except OSError:
+                pass
+        if stat.S_ISDIR(st.st_mode):
+            try:
+                with os.scandir(path) as entries:
+                    for entry in entries:
+                        try:
+                            if not entry.is_symlink():
+                                pending.append(Path(entry.path))
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+
+
+def heal_install_folder(folder):
+    folder = Path(folder).absolute()
+    try:
+        if any(path.is_symlink() for path in (folder, *folder.parents)):
+            return
+        _heal_install_permissions(folder)
+    except (OSError, RuntimeError, ValueError):
+        return
+    try:
+        game_env = runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "droiddeck-game-env"))
+        unlocked, cleared = game_env["heal_shared_data_locked"](folder)
+    except (OSError, KeyError, TypeError, ValueError):
+        unlocked, cleared = [], []
+    if cleared:
+        say("cleared %d stale Windows owners in the game folder; unlocked: %s" % (len(cleared), ", ".join(unlocked) or "none"))
 
 
 def keeps_open(root):
@@ -1084,6 +1145,21 @@ def queued_requests(launch_dir):
     return sorted(name for name in names if REQUEST_FILE.fullmatch(name))
 
 
+def launch_queued(launch_dir=None):
+    launch_dir = launch_dir or os.environ.get("DD_LAUNCH_DIR")
+    for name in queued_requests(launch_dir) if launch_dir else []:
+        try:
+            with open(os.path.join(launch_dir, name), encoding="utf-8") as f:
+                if f.readline().strip() == "launch":
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+failed_requests = {}
+
+
 def serve_requests(pfx, processes=None, launch_dir=None):
     launch_dir = launch_dir or os.environ.get("DD_LAUNCH_DIR")
     names = queued_requests(launch_dir) if launch_dir else []
@@ -1096,18 +1172,37 @@ def serve_requests(pfx, processes=None, launch_dir=None):
         try:
             with open(path, encoding="utf-8") as f:
                 args = [line for line in f.read().splitlines() if line]
-            os.unlink(path)
         except OSError:
             continue
         if len(args) == 2 and args[0] == "install-game" and GAME_UID.fullmatch(args[1]):
-            spawn(client, "run", ["--install", "--game=%s" % args[1]])
+            status = spawn(client, "run", ["--install", "--game=%s" % args[1]])
         elif len(args) == 2 and args[0] == "launch" and CODE.fullmatch(args[1]):
-            spawn(client, "run", ["--exec=launch %s" % args[1]])
+            status = spawn(client, "run", ["--exec=launch %s" % args[1]])
         else:
             say("not a request: %s" % " ".join(args))
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
             continue
-        say("the app asked for %s" % " ".join(args))
-        served = True
+        if status == 0:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            say("the app asked for %s" % " ".join(args))
+            failed_requests.pop(path, None)
+            served = args[1] if args[0] == "launch" else served or True
+        else:
+            failed_requests[path] = failed_requests.get(path, 0) + 1
+            if failed_requests[path] < REQUEST_TRIES:
+                break
+            del failed_requests[path]
+            say("giving up on %s" % " ".join(args))
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
     return served
 
 
@@ -1325,15 +1420,18 @@ def wait_ready(pfx, wait=None, poll=None, settle=None):
         time.sleep(POLL if poll is None else poll)
 
 
-def follow(pfx, poll=None, grace=None, tidy=None, ask=None):
+def follow(pfx, code=None, poll=None, grace=None, tidy=None, ask=None, launch_window=None):
     seen, gone_at = False, None
-    asked, asks = None, 1
+    started_at, asked = None, None
     grace = GAME_GRACE if grace is None else grace
     tidy = Tidy() if tidy is None else tidy
+    window = LAUNCH_WINDOW if launch_window is None else launch_window
     while True:
         processes = wine_processes(pfx)
-        serve_requests(pfx, processes)
+        served = serve_requests(pfx, processes)
         now = time.monotonic()
+        if isinstance(served, str):
+            code, started_at, asked = served, now, now
         if tidy(processes, now):
             processes = wine_processes(pfx)
         games = sorted({program(argv) for _, argv in processes if is_game(argv)})
@@ -1348,11 +1446,12 @@ def follow(pfx, poll=None, grace=None, tidy=None, ask=None):
                 return seen
         else:
             gone_at = None
-            asked = now if asked is None else asked
-            if ask is not None and asks < LAUNCH_ASKS and now - asked >= LAUNCH_WAIT:
+            if started_at is None:
+                started_at = asked = now
+            if ask is not None and now - started_at <= window and now - asked >= LAUNCH_WAIT and not launch_queued():
                 say("Battle.net has not started the game yet; asking again")
-                ask()
-                asked, asks = now, asks + 1
+                ask(code)
+                asked = now
         time.sleep(POLL if poll is None else poll)
 
 
@@ -1380,7 +1479,7 @@ def launch(root, code):
             wow_settings(root)
         say("launching %s" % code)
         spawn(client, "run", ["--exec=launch %s" % code])
-        played = follow(pfx, ask=lambda: spawn(client, "run", ["--exec=launch %s" % code]))
+        played = follow(pfx, code, ask=lambda wanted: spawn(client, "run", ["--exec=launch %s" % wanted]))
         if own is not None:
             leftovers = wine_processes(pfx)
             say("stopping what the Battle.net opened for %s left: %d process(es)" % (code, len(leftovers)))
@@ -1574,6 +1673,7 @@ def agent_job(root, action, uid, product="", folder="", locale="enUS", country="
         stop_leftovers(pfx)
         if action == "install":
             windows = install_path(root, folder)
+            heal_install_folder(folder)
         emit("STATE", "starting")
         base = os.path.join(CACHE, "agent-%s" % uid)
         os.makedirs(CACHE, exist_ok=True)
@@ -1637,6 +1737,8 @@ def agent_job(root, action, uid, product="", folder="", locale="enUS", country="
         except OSError:
             reason = None
         code = status.get("error")
+        if reason is None and code == 703:
+            reason = "Battle.net could not access the game folder (error 703)"
         if reason is None and isinstance(code, int) and code > 0:
             emit("ERROR", "agent %d" % code)
             say("the %s of %s stopped: Agent error %d" % (action, uid, code))

@@ -277,10 +277,6 @@ private fun RailItem(
     val focused by src.collectIsFocusedAsState()
     val hovered by src.collectIsHoveredAsState()
     val pressed by src.collectIsPressedAsState()
-    if (frontFocus != null) DisposableEffect(key) {
-        frontFocus.railAttached[key] = (frontFocus.railAttached[key] ?: 0) + 1
-        onDispose { frontFocus.railAttached[key] = (frontFocus.railAttached[key] ?: 1) - 1 }
-    }
     if (frontFocus != null) LaunchedEffect(focused) {
         if (focused) {
             frontFocus.focusedRail = key
@@ -302,7 +298,7 @@ private fun RailItem(
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .then(if (frontFocus != null) Modifier.focusRequester(frontFocus.railFor(key)) else Modifier)
+            .then(if (frontFocus != null) Modifier.focusRequester(frontFocus.railFor(key)).frontFocusAttach(frontFocus, FrontFocusSlot.RAIL, key) else Modifier)
             .testTag("rail-$key")
             .then(place(key))
             .landingPop(Hops.railLanded[key] ?: 0)
