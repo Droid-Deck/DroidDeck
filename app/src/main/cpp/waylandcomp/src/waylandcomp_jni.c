@@ -99,7 +99,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
             g_on_text_input = (*env)->GetStaticMethodID(env, g_compositor_cls, "onTextInput",
                                                         "(ZLjava/lang/String;IIII)V");
             g_on_overlay_planes = (*env)->GetStaticMethodID(env, g_compositor_cls, "onOverlayPlanes", "(I)V");
-            g_on_refresh_target = (*env)->GetStaticMethodID(env, g_compositor_cls, "onRefreshTarget", "(II)V");
+            g_on_refresh_target = (*env)->GetStaticMethodID(env, g_compositor_cls, "onRefreshTarget", "(IIZ)V");
             g_on_content_rate = (*env)->GetStaticMethodID(env, g_compositor_cls, "onContentRate", "(I)V");
         }
     }
@@ -168,10 +168,11 @@ void droiddeck_on_compositor_frame(void) {
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
 }
 
-void droiddeck_on_refresh_target(int refresh, int frame_rate) {
+void droiddeck_on_refresh_target(int refresh, int frame_rate, int owner_destroyed) {
     JNIEnv *env;
     if (!g_compositor_cls || !g_on_refresh_target || !(env = thread_env())) return;
-    (*env)->CallStaticVoidMethod(env, g_compositor_cls, g_on_refresh_target, (jint)refresh, (jint)frame_rate);
+    (*env)->CallStaticVoidMethod(env, g_compositor_cls, g_on_refresh_target,
+                                 (jint)refresh, (jint)frame_rate, (jboolean)(owner_destroyed != 0));
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
 }
 

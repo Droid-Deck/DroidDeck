@@ -2,6 +2,8 @@ package com.droiddeck.launcher.session
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -21,7 +23,10 @@ class GuestRefreshTargetTest {
 
         // Gamescope follows the host to 90 Hz and Steam echoes 0 Hz then 90 Hz.
         assertFalse(t.update(0, 0))
+        assertNotNull(t.pendingWithdrawalDelayMs())
+        nowMs += 20L
         assertFalse(t.update(90, 0))
+        assertNull(t.pendingWithdrawalDelayMs())
         assertEquals(120, t.refresh)
         assertEquals(0, t.frameRate)
 
@@ -29,7 +34,9 @@ class GuestRefreshTargetTest {
         t.notePanelTarget(cadenceActive = false, selectedHz = 120, baseHz = 120)
         nowMs += 400L
         assertFalse(t.update(0, 0))
+        nowMs += 20L
         assertFalse(t.update(120, 0))
+        assertNull(t.pendingWithdrawalDelayMs())
         assertEquals(120, t.refresh)
         assertEquals(0, t.frameRate)
     }
@@ -42,7 +49,10 @@ class GuestRefreshTargetTest {
 
         // Steam echoes 0hz/120fps then 90hz/90fps when the host drops to 90 Hz.
         assertFalse(t.update(0, 120))
+        assertNotNull(t.pendingWithdrawalDelayMs())
+        nowMs += 20L
         assertFalse(t.update(90, 90))
+        assertNull(t.pendingWithdrawalDelayMs())
         assertEquals(120, t.refresh)
         assertEquals(120, t.frameRate)
     }
@@ -58,6 +68,7 @@ class GuestRefreshTargetTest {
         // In-flight echo arrives 500 ms after release.
         nowMs += 500L
         assertFalse(t.update(0, 0))
+        nowMs += 20L
         assertFalse(t.update(120, 0))
         assertEquals(165, t.refresh)
 
@@ -65,6 +76,72 @@ class GuestRefreshTargetTest {
         nowMs += GuestRefreshTarget.ECHO_GRACE_MS
         assertTrue(t.update(120, 0))
         assertEquals(120, t.refresh)
+    }
+
+    @Test
+    fun restorationBeforeEchoDoesNotDisarmGraceAgainstDelayedEcho() {
+        val t = target()
+        assertTrue(t.update(120, 0))
+        t.notePanelTarget(cadenceActive = true, selectedHz = 90, baseHz = 120)
+        nowMs += 300L
+        t.notePanelTarget(cadenceActive = false, selectedHz = 120, baseHz = 120)
+
+        // A stale (120, 0) before any 90 Hz echo was observed must not clear grace.
+        assertFalse(t.update(120, 0))
+        nowMs += 200L
+        assertFalse(t.update(90, 0))
+        assertEquals(120, t.refresh)
+
+        // Once the 90 Hz echo has been absorbed, a following (120, 0) clears grace so a
+        // deliberate user request for 90 Hz succeeds without waiting for grace expiry.
+        nowMs += 200L
+        assertFalse(t.update(120, 0))
+        nowMs += 100L
+        assertTrue(t.update(90, 0))
+        assertEquals(90, t.refresh)
+    }
+
+    @Test
+    fun ownerDestructionImmediatelyClearsTargetDuringCadenceAndGrace() {
+        val t = target()
+        assertTrue(t.update(120, 0))
+        t.notePanelTarget(cadenceActive = true, selectedHz = 90, baseHz = 120)
+
+        assertTrue(t.update(0, 0, ownerDestroyed = true))
+        assertEquals(0, t.refresh)
+        assertEquals(0, t.frameRate)
+        assertNull(t.pendingWithdrawalDelayMs())
+
+        // Also during grace.
+        assertTrue(t.update(120, 0))
+        t.notePanelTarget(cadenceActive = true, selectedHz = 90, baseHz = 120)
+        t.notePanelTarget(cadenceActive = false, selectedHz = 120, baseHz = 120)
+        assertTrue(t.update(0, 0, ownerDestroyed = true))
+        assertEquals(0, t.refresh)
+        assertEquals(0, t.frameRate)
+    }
+
+    @Test
+    fun explicitZeroWithdrawalWithoutFollowingEchoFlushesAfterDeferWindow() {
+        val t = target()
+        assertTrue(t.update(120, 0))
+        t.notePanelTarget(cadenceActive = true, selectedHz = 90, baseHz = 120)
+
+        // Client explicitly sends (0, 0) without destroying its resource and sends no follow-up echo.
+        assertFalse(t.update(0, 0))
+        assertEquals(GuestRefreshTarget.WITHDRAWAL_DEFER_MS, t.pendingWithdrawalDelayMs())
+        assertEquals(120, t.refresh)
+
+        nowMs += GuestRefreshTarget.WITHDRAWAL_DEFER_MS - 1L
+        assertFalse(t.flushPendingWithdrawal())
+        assertEquals(1L, t.pendingWithdrawalDelayMs())
+        assertEquals(120, t.refresh)
+
+        nowMs += 1L
+        assertTrue(t.flushPendingWithdrawal())
+        assertNull(t.pendingWithdrawalDelayMs())
+        assertEquals(0, t.refresh)
+        assertEquals(0, t.frameRate)
     }
 
     @Test
@@ -99,6 +176,7 @@ class GuestRefreshTargetTest {
 
         // Steam echoes 90 Hz, then user manually moves Steam QAM back up to 120 Hz.
         assertFalse(t.update(0, 0))
+        nowMs += 20L
         assertFalse(t.update(90, 0))
         assertTrue(t.update(120, 0))
         assertEquals(120, t.refresh)

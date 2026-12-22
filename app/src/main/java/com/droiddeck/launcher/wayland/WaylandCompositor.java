@@ -139,20 +139,32 @@ public final class WaylandCompositor {
     }
 
     public interface RefreshTargetListener {
-        void onRefreshTarget(int refresh, int frameRate);
+        void onRefreshTarget(int refresh, int frameRate, boolean ownerDestroyed);
+    }
+
+    private static final class RefreshTargetState {
+        final int refresh;
+        final int frameRate;
+        final boolean ownerDestroyed;
+
+        RefreshTargetState(int refresh, int frameRate, boolean ownerDestroyed) {
+            this.refresh = refresh;
+            this.frameRate = frameRate;
+            this.ownerDestroyed = ownerDestroyed;
+        }
     }
 
     private static volatile RefreshTargetListener refreshTargetListener;
-    private static volatile long refreshTarget;
+    private static volatile RefreshTargetState refreshTarget = new RefreshTargetState(0, 0, false);
 
     public static void setRefreshTargetListener(RefreshTargetListener l) {
         refreshTargetListener = l;
-        long target = refreshTarget;
-        if (l != null) l.onRefreshTarget((int) (target >> 32), (int) target);
+        RefreshTargetState state = refreshTarget;
+        if (l != null) l.onRefreshTarget(state.refresh, state.frameRate, state.ownerDestroyed);
     }
 
     public static int refreshTargetFrameRate() {
-        return (int) refreshTarget;
+        return refreshTarget.frameRate;
     }
 
     public static void clearRefreshTargetListener(RefreshTargetListener l) {
@@ -180,10 +192,10 @@ public final class WaylandCompositor {
     }
 
     @SuppressWarnings("unused")
-    static void onRefreshTarget(int refresh, int frameRate) {
-        refreshTarget = ((long) refresh << 32) | (frameRate & 0xffffffffL);
+    static void onRefreshTarget(int refresh, int frameRate, boolean ownerDestroyed) {
+        refreshTarget = new RefreshTargetState(refresh, frameRate, ownerDestroyed);
         RefreshTargetListener l = refreshTargetListener;
-        if (l != null) l.onRefreshTarget(refresh, frameRate);
+        if (l != null) l.onRefreshTarget(refresh, frameRate, ownerDestroyed);
     }
 
     public interface ClipboardListener {
