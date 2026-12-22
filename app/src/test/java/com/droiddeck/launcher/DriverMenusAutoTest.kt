@@ -2,9 +2,12 @@ package com.droiddeck.launcher
 
 import android.app.Activity
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkInfo
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import com.droiddeck.launcher.gpu.DriverBundle
 import com.droiddeck.launcher.gpu.DriverPairs
 import com.droiddeck.launcher.gpu.GpuInfo
@@ -34,6 +37,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowBuild
 import org.robolectric.shadows.ShadowLooper
+import org.robolectric.shadows.ShadowNetworkInfo
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.util.ReflectionHelpers
@@ -235,6 +239,68 @@ class DriverMenusAutoTest {
         ReflectionHelpers.setField(menus, "gpu", GpuInfo("Mali-G78", 78, Family.MALI_JM, "", false))
         menus.refreshDrivers()
         return activity to menus
+    }
+
+    private fun autoWith(installed: Boolean, saver: Boolean, metered: Boolean): Pair<Activity, DriverMenus> {
+        val (activity, menus) = prepareActiveMaliJmPair()
+        if (installed) setCachedMaliJmPair(activity, "PanVK-Mali-JM-Pair.zip")
+        else {
+            SessionPrefs.setLinuxDriver(activity, "")
+            setCachedMaliJmPair(activity, "PanVK-New-Pair.zip")
+        }
+        shadowOf(activity.getSystemService(PowerManager::class.java)).setIsPowerSaveMode(saver)
+        shadowOf(activity.getSystemService(ConnectivityManager::class.java)).setActiveNetworkInfo(ShadowNetworkInfo.newInstance(
+            NetworkInfo.DetailedState.CONNECTED,
+            if (metered) ConnectivityManager.TYPE_MOBILE else ConnectivityManager.TYPE_WIFI, 0, true, NetworkInfo.State.CONNECTED,
+        ))
+        shadowOf(activity.getSystemService(ConnectivityManager::class.java)).setDefaultNetworkActive(true)
+        menus.ensureAuto(force = false)
+        settle(menus)
+        return activity to menus
+    }
+
+    private fun settle(menus: DriverMenus) {
+        for (i in 0..60) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (!menus.releaseChecking && menus.pairBusy == null) return
+            Thread.sleep(50)
+        }
+    }
+
+    @Test fun aMissingFirstPairIsNotHeldBackByBatterySaver() {
+        val (_, menus) = autoWith(installed = false, saver = true, metered = false)
+        assertTrue(DriverMenus.autoNote!!, DriverMenus.autoNote!!.startsWith("${DriverPairs.NAD_MALI_JM} failed"))
+        assertTrue(menus.autoStatus.isNotEmpty())
+    }
+
+    @Test fun aMissingFirstPairWaitsOnAMeteredNetworkAndSaysWhy() {
+        val (activity, menus) = autoWith(installed = false, saver = false, metered = true)
+        val pair = DriverPairs.from(TurnipReleases.cached(activity)).single { it.key == DriverPairs.NAD_MALI_JM }
+        assertEquals(activity.getString(R.string.drivers_auto_waits_for_network, pair.name, pair.version), menus.autoStatus)
+        assertEquals("${DriverPairs.NAD_MALI_JM} waits: battery saver false, thermal status 0, metered true", DriverMenus.autoNote)
+    }
+
+    @Test fun anUpdateStillWaitsForBatterySaver() {
+        val (activity, menus) = autoWith(installed = true, saver = true, metered = false)
+        val linux = SessionPrefs.linuxDriver(activity)
+        assertTrue(DriverMenus.autoNote!!, DriverMenus.autoNote!!.contains("waits: battery saver true"))
+        assertTrue(LinuxVulkanDriverManager(activity).isInstalled(linux))
+        assertNull(menus.pairBusy)
+    }
+
+    @Test fun aFailedFirstPairIsTriedAgainAfterAMinuteAndAnUpdateAfterAnHour() {
+        for ((installed, wait) in listOf(false to DriverMenus.FIRST_PAIR_CHECK_INTERVAL_MS, true to DriverMenus.RELEASE_CHECK_INTERVAL_MS)) {
+            val (_, menus) = autoWith(installed, saver = true, metered = false)
+            fun checkedAfter(ms: Long): Boolean {
+                val before = System.currentTimeMillis() - ms
+                ReflectionHelpers.setField(menus, "lastAutoCheck", before)
+                menus.ensureAuto(force = false)
+                settle(menus)
+                return ReflectionHelpers.getField<Long>(menus, "lastAutoCheck") != before
+            }
+            assertFalse(checkedAfter(wait - 5_000))
+            assertTrue(checkedAfter(wait + 1_000))
+        }
     }
 
     @Test fun activeRecommendedPairWithNullRefreshFailureShowsCheckFailureStatus() {

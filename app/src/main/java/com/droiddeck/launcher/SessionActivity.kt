@@ -3649,6 +3649,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val turnip = TurnipDriver(this)
         com.droiddeck.launcher.gpu.DriverSetupLog.write(this, "surface.driver-setup")
         if (!CompositorHost.isStarted) {
+            DriverMenus.autoNote?.let { com.droiddeck.launcher.gpu.DriverSetupLog.write(this, "auto $it") }
             CompositorHost.displayChoice = SessionPrefs.androidDriver(this)
             com.droiddeck.launcher.gpu.AutoDriverTrial.displayStarting(this, SessionPrefs.androidDriver(this))
         }
