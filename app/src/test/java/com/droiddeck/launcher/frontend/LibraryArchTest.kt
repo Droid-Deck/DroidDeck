@@ -65,6 +65,8 @@ class LibraryArchTest {
         assertEquals(listOf("internal" to folder, Library.ADDED to folder), listed())
         val previous = Library.launchableGames(app, arch = "arm64").filter { it.library == Library.ADDED }
             .map { it.withArt(null, null, null) }
+        LibraryCache.save(app, previous)
+        assertTrue(LibraryCache.load(app).single().isAlternateProgram)
         val quick = Library.steamGames(app, arch = "arm64")
         assertEquals(quick.map { it.gameId } + previous.single().gameId,
             Library.mergeQuickSteamGames(quick, previous, setOf(folder.absolutePath)).map { it.gameId })

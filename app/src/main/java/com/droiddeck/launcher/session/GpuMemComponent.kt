@@ -2,6 +2,8 @@ package com.droiddeck.launcher.session
 
 import android.util.Log
 import com.droiddeck.launcher.core.SessionPart
+import com.droiddeck.launcher.hud.BottomHudPresence
+import com.droiddeck.launcher.hud.DroidDeckHudHost
 import java.io.File
 
 class GpuMemComponent(private val file: File, private val root: File) : SessionPart() {
@@ -21,8 +23,8 @@ class GpuMemComponent(private val file: File, private val root: File) : SessionP
         thread = Thread({
             while (running) {
                 try { Thread.sleep(PERIOD_MS) } catch (e: InterruptedException) { break }
-                if (running && (OverlayShown.check(root) || com.droiddeck.launcher.hud.DroidDeckHudHost.showing ||
-                        com.droiddeck.launcher.hud.BottomHudPresence.showing)) sample()?.let { write(it) }
+                if (running && ("showVram" in DroidDeckHudHost.visibleRows || BottomHudPresence.showing ||
+                        OverlayShown.check(root))) sample()?.let { write(it) }
             }
         }, "gpu-mem").apply { isDaemon = true; start() }
     }
@@ -34,7 +36,7 @@ class GpuMemComponent(private val file: File, private val root: File) : SessionP
         file.delete()
     }
 
-    private fun sample(): Long? {
+    internal fun sample(): Long? {
         readLong("$KGSL_ROOT/page_alloc")?.let { source = "$KGSL_ROOT/page_alloc"; return it }
         val pids = sessionPids()
         var perProcess = 0L
@@ -59,19 +61,8 @@ class GpuMemComponent(private val file: File, private val root: File) : SessionP
     private fun sessionPids(): List<String> =
         File("/proc").list()?.filter { it.isNotEmpty() && it.all(Char::isDigit) }.orEmpty()
 
-    private fun kgslMappedKb(pid: String): Long? = runCatching {
-        var bytes = 0L
-        File("/proc/$pid/maps").forEachLine { line ->
-            if (line.endsWith("kgsl-3d0") || line.contains("/dev/dri/renderD")) {
-                val dash = line.indexOf('-')
-                val space = line.indexOf(' ')
-                if (dash > 0 && space > dash) {
-                    bytes += line.substring(dash + 1, space).toLong(16) - line.substring(0, dash).toLong(16)
-                }
-            }
-        }
-        bytes / 1024
-    }.getOrNull()
+    private fun kgslMappedKb(pid: String): Long? =
+        runCatching { File("/proc/$pid/maps").useLines { maps -> MemoryReadout.gpuMappedKb(maps) } }.getOrNull()
 
     private fun write(bytes: Long) {
         try {

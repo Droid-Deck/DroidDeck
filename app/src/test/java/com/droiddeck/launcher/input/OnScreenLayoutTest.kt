@@ -49,6 +49,27 @@ class OnScreenLayoutTest {
         }
     }
 
+    @Test fun anOversizedTouchingGroupShrinksUniformlyInsideBothSafeInsets() {
+        val controls = listOf(
+            InputSurfaceElement(InputControl.A, 0f, .2f, .5f, .5f),
+            InputSurfaceElement(InputControl.B, .5f, .2f, .5f, .5f),
+        )
+        val safe = Rect(100, 450, 100, 450)
+        val placed = OnScreenLayout.fit(controls, 2000f, 1000f, 2000, 1000, safe)
+        assertInside(placed, 2000, 1000, safe)
+        assertEquals(placed[0].x + placed[0].width, placed[1].x, .0001f)
+        for (element in placed) {
+            assertEquals(200f, element.width * 2000, .001f)
+            assertEquals(100f, element.height * 1000, .001f)
+        }
+        val wideSafe = Rect(100, 0, 100, 0)
+        val widthLimited = OnScreenLayout.fit(controls, 2000f, 1000f, 2000, 1000, wideSafe)
+        assertInside(widthLimited, 2000, 1000, wideSafe)
+        assertEquals(widthLimited[0].x + widthLimited[0].width, widthLimited[1].x, .0001f)
+        assertEquals(900f, widthLimited[1].width * 2000, .001f)
+        assertEquals(450f, widthLimited[1].height * 1000, .001f)
+    }
+
     @Test fun theFloatingSteamPadOffersIndependentVisibilityAndLowersOnlyTheDefaultShortcuts() {
         val w = 1280
         val h = 960
@@ -382,6 +403,39 @@ class OnScreenLayoutTest {
     }
 
     private fun round(v: Float) = Math.round(v * 10000f) / 10000f
+
+    @Test @Config(qualifiers = "w1092dp-h984dp-land-xhdpi")
+    fun theDefaultPadResetOnAnotherScreenShapeIsTheDefaultHere() {
+        SessionPrefs.setSteamController(context, SessionPrefs.CONTROLLER_DECK)
+        val (w, h) = 2184 to 1968
+        val here = OnScreenLayout.elements(context, gamepad().copy(elements = LegacyGamepadLayout(context, w, h).elements(), aspect = 0f), w, h, Rect())
+        val elsewhere = OnScreenLayout.elements(context, gamepad().copy(elements = LegacyGamepadLayout(context, 1920, 1080).elements(), aspect = 1920f / 1080f,
+            frameWidth = 1920, frameHeight = 1080), w, h, Rect())
+        assertEquals(here.map { it.id to round(it.x) to round(it.y) }, elsewhere.map { it.id to round(it.x) to round(it.y) })
+    }
+
+    @Test @Config(qualifiers = "w853dp-h480dp-land-xhdpi")
+    fun aLayoutEditedOnAWideScreenKeepsItsDpadAndFaceButtonsTogetherOnANearlySquareOne() {
+        val layout = gamepad()
+        val shown = OnScreenLayout.editorElements(context, layout, 1920, 1080)
+        val edited = OnScreenLayout.withFrame(context, layout, shown.map { if (it.control == InputControl.A) it.copy(x = it.x - .01f) else it }, 1920f / 1080f)
+        val (w, h) = 2184 to 1968
+        val placed = OnScreenLayout.elements(context, edited, w, h, Rect()).filter { it.id.startsWith("legacy:") }.associateBy { it.control }
+        fun cx(c: InputControl) = placed.getValue(c).let { (it.x + it.width / 2f) * w }
+        fun cy(c: InputControl) = placed.getValue(c).let { (it.y + it.height / 2f) * h }
+        assertEquals(cy(InputControl.LEFT) - cy(InputControl.UP), cy(InputControl.DOWN) - cy(InputControl.LEFT), 2f)
+        assertEquals(cy(InputControl.LEFT) - cy(InputControl.UP), cx(InputControl.RIGHT) - cx(InputControl.UP), 2f)
+        assertEquals(cy(InputControl.X) - cy(InputControl.Y), cx(InputControl.B) - cx(InputControl.Y), 2f)
+        assertInside(placed.values.toList(), w, h)
+    }
+
+    @Test @Config(qualifiers = "w947dp-h853dp-land-xhdpi")
+    fun theDefaultPadOnANearlySquareScreenIsNoSmallerThanOnAWideOne() {
+        SessionPrefs.setSteamController(context, SessionPrefs.CONTROLLER_DECK)
+        val square = OnScreenLayout.elements(context, gamepad(), 2184, 1968, Rect()).first { it.id == "legacy:a" }.width * 2184
+        val wide = OnScreenLayout.elements(context, gamepad(), 1920, 1080, Rect()).first { it.id == "legacy:a" }.width * 1920
+        assertTrue("square $square wide $wide", square >= wide - 1f)
+    }
 
     @Test fun controlsStayOutOfTheDisplayCutout() {
         val safe = Rect(120, 0, 0, 40)
@@ -793,6 +847,13 @@ class OnScreenLayoutTest {
         assertTrue(placed.at(InputControl.START).let { it.y + it.height } > .9f)
     }
 
+    @Test @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun aHandheldThatReportsALowDensityStillUsesTheFullHeight() {
+        SessionPrefs.setSteamController(context, SessionPrefs.CONTROLLER_DECK)
+        val placed = OnScreenLayout.elements(context, gamepad(), 1920, 1080, Rect())
+        assertTrue(placed.at(InputControl.LT).y < .15f)
+    }
+
     @Test @Config(qualifiers = "w800dp-h450dp-land-320dpi")
     fun aLayoutEditedInOneOrientationKeepsTheKitInTheOther() {
         for (kit in kits) {
@@ -814,9 +875,11 @@ class OnScreenLayoutTest {
         SessionPrefs.setSteamController(context, SessionPrefs.CONTROLLER_XBOX360)
         val layout = gamepad()
         val landscape = OnScreenLayout.elements(context, layout, 1600, 900, Rect()).map { if (it.control == InputControl.A) it.copy(x = .5f, y = .5f) else it }
-        val edited = OnScreenLayout.withFrame(context, layout, landscape, 1600f / 900f)
+        val edited = OnScreenLayout.withFrame(context, layout, landscape, 1600f / 900f, frame = 1600 to 900)
+        assertEquals(1600 to 900, edited.frameWidth to edited.frameHeight)
         val portrait = OnScreenLayout.elements(context, edited, 900, 1600, Rect()).map { if (it.control == InputControl.B) it.copy(x = .1f, y = .2f) else it }
-        val both = OnScreenLayout.withFrame(context, edited, portrait, 900f / 1600f)
+        val both = OnScreenLayout.withFrame(context, edited, portrait, 900f / 1600f, frame = 900 to 1600)
+        assertEquals(1600 to 900, both.frameWidth to both.frameHeight)
         assertEquals(landscape.map { it.id to floatArrayOf(it.x, it.y).toList() }, both.elements.map { it.id to floatArrayOf(it.x, it.y).toList() })
         val wide = OnScreenLayout.elements(context, both, 1600, 900, Rect())
         val tall = OnScreenLayout.elements(context, both, 900, 1600, Rect())

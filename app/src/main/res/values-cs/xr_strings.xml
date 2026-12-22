@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="android_xr_not_ready">Než vstoupíte do imerzního SteamVR, spusťte relaci Steamu.</string>
+</resources>

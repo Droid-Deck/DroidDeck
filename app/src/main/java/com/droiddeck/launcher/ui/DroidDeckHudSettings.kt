@@ -62,7 +62,7 @@ internal fun DroidDeckHudSettings(host: MenuHost, a: DrawerActions, track: (Stri
             chipModifier = track("hud-snap")) { a.onHudSetting("hudSnap", flag(it)) }
     }
     if (GpuClockPin.supported) GpuClockGroup(host, a.gpuClockPin, track("gpuclock"), a.onGpuClockPin)
-    if (a.dashboardAvailable && a.secondScreenDisplays.isNotEmpty()) BottomStripSettings(host, track)
+    if (a.sessionPanelsAvailable && a.secondScreenDisplays.isNotEmpty()) BottomStatsSettings(host, track)
     if (!a.hudOn) return
 
     SettingsGroup(stringResource(R.string.hud_group_look), key = "performance-hud-look") {
@@ -143,21 +143,15 @@ internal fun DroidDeckHudSettings(host: MenuHost, a: DrawerActions, track: (Stri
 private fun flag(on: Boolean) = if (on) "1" else "0"
 
 @Composable
-private fun BottomStripSettings(host: MenuHost, track: (String) -> Modifier) {
+private fun BottomStatsSettings(host: MenuHost, track: (String) -> Modifier) {
     val context = LocalContext.current
     var hudOn by remember { mutableStateOf(SessionPrefs.bottomHud(context)) }
-    var onTabs by remember { mutableStateOf(SessionPrefs.bottomStripOnTabs(context)) }
     var shown by remember { mutableStateOf(SessionPrefs.bottomStripMetrics(context)) }
     SettingsGroup(stringResource(R.string.bottom_hud_group), key = "performance-bottom-hud") {
         ToggleRow(host, "bottom-hud", stringResource(R.string.bottom_hud_group), null, hudOn,
             chipModifier = track("bottom-hud")) { on ->
             hudOn = on
             SessionPrefs.setBottomHud(context, on)
-        }
-        ToggleRow(host, "bottom-strip-tabs", stringResource(R.string.bottom_strip_tabs), null, onTabs,
-            enabled = hudOn, chipModifier = track("bottom-strip-tabs")) { on ->
-            onTabs = on
-            SessionPrefs.setBottomStripOnTabs(context, on)
         }
         for ((metric, label) in BOTTOM_STRIP_ROWS) {
             ToggleRow(host, "bottom-strip-${metric.id}", stringResource(label), null, metric in shown,
@@ -213,6 +207,7 @@ private val METRICS = listOf(
     HudMetric("showNet", R.string.hud_metric_network),
     HudMetric("showResolution", R.string.hud_metric_resolution),
     HudMetric("showProton", R.string.hud_metric_proton),
+    HudMetric("showUpscale", R.string.hud_metric_upscale),
     HudMetric("showSession", R.string.hud_metric_session),
     HudMetric("showClock", R.string.hud_metric_clock),
 )

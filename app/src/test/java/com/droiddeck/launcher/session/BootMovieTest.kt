@@ -21,15 +21,15 @@ class BootMovieTest {
         File(app.filesDir, "boot-movie").deleteRecursively()
     }
 
-    @Test fun defaultsToThe30FpsMovieWithSound() {
-        assertEquals(BootMovie.DROIDDECK_30, BootMovie.choice(app))
+    @Test fun defaultsToThe60FpsMovieWithSound() {
+        assertEquals(BootMovie.DROIDDECK_60, BootMovie.choice(app))
         assertTrue(SessionPrefs.bootMovieSound(app))
         assertNull(BootMovie.customName(app))
     }
 
     @Test fun customFallsBackWhenItsFileIsMissing() {
         SessionPrefs.setBootMovie(app, BootMovie.CUSTOM)
-        assertEquals(BootMovie.DROIDDECK_30, BootMovie.choice(app))
+        assertEquals(BootMovie.DROIDDECK_60, BootMovie.choice(app))
 
         custom.parentFile!!.mkdirs()
         custom.writeText("movie")
@@ -40,9 +40,9 @@ class BootMovieTest {
 
     @Test fun unknownChoiceFallsBack() {
         SessionPrefs.setBootMovie(app, "dd120")
-        assertEquals(BootMovie.DROIDDECK_30, BootMovie.choice(app))
-        SessionPrefs.setBootMovie(app, BootMovie.DROIDDECK_60)
         assertEquals(BootMovie.DROIDDECK_60, BootMovie.choice(app))
+        SessionPrefs.setBootMovie(app, BootMovie.DROIDDECK_30)
+        assertEquals(BootMovie.DROIDDECK_30, BootMovie.choice(app))
     }
 
     @Test fun removingTheCustomMovieReturnsToTheDefault() {
@@ -57,7 +57,7 @@ class BootMovieTest {
         assertFalse(custom.exists())
         assertFalse(File(custom.parentFile, "custom-muted.webm").exists())
         assertNull(BootMovie.customName(app))
-        assertEquals(BootMovie.DROIDDECK_30, SessionPrefs.bootMovie(app))
+        assertEquals(BootMovie.DROIDDECK_60, SessionPrefs.bootMovie(app))
     }
 
     @Test fun unreadableImportsAreRefused() {
