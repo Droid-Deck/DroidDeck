@@ -524,9 +524,33 @@ class PortsTest {
 
     @Test fun steamIdsComeFromStoreLinksAndAppNumbers() {
         assertEquals(setOf("10150"), PortCatalog.steamIdsIn("You need PC Prototype (Steam, app 10150, build 19788432)."))
+        assertEquals(setOf("480490"), PortCatalog.steamIdsIn("Your own PC copy of the base game (Steam App ID 480490), Danielle build."))
         assertEquals(setOf("382900"), PortCatalog.steamIdsIn("FINAL FANTASY VI (PC, Steam 2015, app 382900)"))
         assertEquals(setOf("517790"), PortCatalog.steamIdsIn("see https://store.steampowered.com/app/517790/Caesar_3/"))
         assertTrue(PortCatalog.steamIdsIn("Copy the app folder 1234 times").isEmpty())
+    }
+
+    @Test fun recompSteamMatchesUseTheCatalogAppIdInsteadOfSameTitle() {
+        val feed = JSONObject("""
+            {"ports":[{"id":"pc-decomp-pr-2k17","name":"Prey","game":"Prey","original_platform":"pc","type":"recomp",
+              "steam":{"appid":480490,"installdir":"Prey"},
+              "forks":[{"repo":"phys-winner/pc_decomp_pr_2k17","release":{"tag":"v0.2-dev","asset":{"url":"https://example.invalid/prey.apk"}}}]}]}
+        """.trimIndent())
+        val prey = PortCatalog.fromRecompa(feed, listOf("arm64-v8a")).single()
+        val wrongInstalled = PortMatch.Copy(Store.STEAM, "3970", "Prey", tmp.newFolder(), null)
+        val rightOwned = PortMatch.Copy(Store.STEAM, "480490", "Prey", null, null)
+        assertEquals(setOf("480490"), prey.steamAppIds)
+        assertTrue(PortMatch.find(prey, listOf(wrongInstalled)).isEmpty())
+        val match = PortMatch.find(prey, listOf(wrongInstalled, rightOwned)).single()
+        assertEquals(rightOwned, match.copy)
+        assertEquals(PortMatch.How.EXACT, match.how)
+    }
+
+    @Test fun invalidStructuredSteamIdStillLetsInstructionsSupplyAnId() {
+        val feed = JSONObject(recompa)
+        feed.getJSONArray("ports").getJSONObject(0).put("steam", JSONObject().put("appid", "0"))
+        val sonic = PortCatalog.fromRecompa(feed, listOf("arm64-v8a")).first()
+        assertEquals(setOf("200940"), sonic.steamAppIds)
     }
 
     @Test fun titlesFollowDecompBuddysRules() {

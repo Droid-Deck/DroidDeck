@@ -33,7 +33,7 @@ internal fun InputDisplayContent(host: ComponentActivity, display: Display, onDi
                 window?.apply {
                     setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
                     clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                    prepareInputEditor()
+                    prepareInputEditor(extendCutout = false)
                     decorView.setViewTreeLifecycleOwner(host)
                     decorView.setViewTreeViewModelStoreOwner(host)
                     decorView.setViewTreeSavedStateRegistryOwner(host)

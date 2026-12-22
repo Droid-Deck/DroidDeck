@@ -160,6 +160,19 @@ class AutoDriverTrialTest {
         assertNull(AutoDriverTrial.current(context))
     }
 
+    @Test fun aDdTurnipTrialOrBadMarkNeverRollsBackOrSkips() {
+        context.getSharedPreferences("gpu_auto_trial", Context.MODE_PRIVATE).edit()
+            .putStringSet("bad", setOf("dd-turnip:DD-Turnip-v1.4.2@v1.4.2", "banner@r4")).commit()
+        AutoDriverTrial.begin(context, "dd-turnip:DD-Turnip-v1.5.0@v1.5.0", "DD-Turnip v1.5.0", "new-display", "new-linux", "old-display", "old-linux")
+        session()
+        assertFalse("a DD-Turnip session is not watched", AutoDriverTrial.observe(0, running = true, shown = true))
+        repeat(2) { AutoDriverTrial.displayStarting(context, "new-display") }
+        val stored = context.getSharedPreferences("gpu_auto_trial", Context.MODE_PRIVATE)
+        assertFalse("no trial an older build would roll back", stored.contains("release") || stored.contains("failed"))
+        assertNull(AutoDriverTrial.rollbackDue(context))
+        assertEquals(setOf("banner@r4"), AutoDriverTrial.bad(context))
+    }
+
     @Test fun aGameThatHandsOverToItsNextProcessIsOneLaunch() {
         session()
         AutoDriverTrial.observe(0, running = true, shown = true)

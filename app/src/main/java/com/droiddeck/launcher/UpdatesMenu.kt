@@ -18,21 +18,35 @@ import com.droiddeck.launcher.ui.UpdatesActions
 import com.droiddeck.launcher.ui.UpdatesState
 import com.droiddeck.launcher.update.AppUpdates
 import com.droiddeck.launcher.update.SelfInstaller
+import com.droiddeck.launcher.update.UpdateLink
 import com.droiddeck.launcher.update.UpdateWatch
 import java.io.File
 
-internal class UpdatesMenu(private val activity: Activity, private val ui: Handler) {
+internal class UpdatesMenu(
+    private val activity: Activity,
+    private val ui: Handler,
+    private val lookUpLink: (Runnable) -> Unit = { Thread(it, "app-update-link").start() },
+    private val refresh: (Context) -> AppUpdates.Catalog = AppUpdates::refresh,
+) {
     var catalog by mutableStateOf<AppUpdates.Catalog?>(null)
     var follow by mutableStateOf(AppUpdates.Follow(AppUpdates.Channel.STABLE))
     var checking by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
-    var stage by mutableStateOf<String?>(null)
+    private val stageState = mutableStateOf<String?>(null)
+    var stage: String?
+        get() = stageState.value
+        set(value) { stageState.value = value; if (value == null) ui.post(::openWaitingLink) }
     var percent by mutableIntStateOf(-1)
     var askPermission by mutableStateOf(false)
     private var pending: AppUpdates.Release? = null
     private data class SaveStateWarning(val file: File, val commit: String, val slots: Set<String>)
-    private var saveStateWarning by mutableStateOf<SaveStateWarning?>(null)
+    private val saveStateWarningState = mutableStateOf<SaveStateWarning?>(null)
+    private var saveStateWarning: SaveStateWarning?
+        get() = saveStateWarningState.value
+        set(value) { saveStateWarningState.value = value; if (value == null) ui.post(::openWaitingLink) }
     private var lastCheck = 0L
+    private var started = false
+    private var linked: UpdateLink? = null
     private var request = 0
     @Volatile private var session = -1
 
@@ -41,7 +55,7 @@ internal class UpdatesMenu(private val activity: Activity, private val ui: Handl
 
     fun actions() = UpdatesActions(
         onCheck = { check(force = true) },
-        onFollow = ::choose,
+        onFollow = ::pick,
         onInstall = ::install,
         onAllowInstalls = {
             askPermission = false
@@ -87,6 +101,59 @@ internal class UpdatesMenu(private val activity: Activity, private val ui: Handl
                 }.onFailure { if (force) error = activity.getString(R.string.upd_couldnt_check, it.message ?: it.javaClass.simpleName) }
             }
         }, "app-updates").start()
+    }
+
+    /** Follows the linked build and installs it, after reading the newest catalog so a test link gets the PR's latest push. */
+    fun open(link: UpdateLink) {
+        // A link that arrives during an install waits for it, so an install the user started is never replaced.
+        request++
+        checking = false
+        if (!started || stage != null || saveStateWarning != null) { linked = link; return }
+        linked = null
+        pending = null
+        askPermission = false
+        val id = request
+        checking = true
+        error = null
+        lookUpLink {
+            val result = runCatching { refresh(activity) }
+            ui.post {
+                if (id != request || activity.isFinishing || activity.isDestroyed) return@post
+                checking = false
+                val fresh = result.getOrElse {
+                    error = activity.getString(R.string.upd_couldnt_check, it.message ?: it.javaClass.simpleName)
+                    return@post
+                }
+                catalog = fresh
+                lastCheck = System.currentTimeMillis()
+                if (stage != null || saveStateWarning != null) { linked = link; return@post }
+                val target = link.find(fresh)
+                if (target == null) {
+                    // An ended test keeps its own page in the Updates tab.
+                    if (link is UpdateLink.Test) choose(link.follow())
+                    else error = activity.getString(R.string.upd_link_missing, link.build)
+                    return@post
+                }
+                choose(link.follow())
+                when {
+                    AppUpdates.isRunning(target) -> Unit
+                    !AppUpdates.installed().updatable -> error = activity.getString(R.string.upd_signed_detail)
+                    else -> install(target)
+                }
+            }
+        }
+    }
+
+    private fun openWaitingLink() {
+        if (stage == null && saveStateWarning == null) linked?.let { linked = null; open(it) }
+    }
+
+    /** A channel the user picks ends a link still being looked up, so the link cannot override it. */
+    private fun pick(f: AppUpdates.Follow) {
+        request++
+        checking = false
+        linked = null
+        choose(f)
     }
 
     private fun choose(f: AppUpdates.Follow) {
@@ -178,9 +245,12 @@ internal class UpdatesMenu(private val activity: Activity, private val ui: Handl
         val filter = IntentFilter(SelfInstaller.ACTION_STATUS)
         if (Build.VERSION.SDK_INT >= 33) activity.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
         else activity.registerReceiver(receiver, filter)
+        started = true
+        linked?.let { linked = null; open(it) }
     }
 
     fun unregister() {
+        request++
         runCatching { activity.unregisterReceiver(receiver) }
     }
 }

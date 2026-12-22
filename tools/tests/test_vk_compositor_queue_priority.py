@@ -35,12 +35,16 @@ static VkPhysicalDevice g_pd = 7;
 static VkDevice g_dev;
 static int calls, logs, high_seen[4];
 static VkResult answers[4];
+#define VKP_KGSL_PRIORITY 4
+static uint32_t kgsl_priority;
+static void adrenotools_set_context_priority(uint32_t priority) { kgsl_priority = priority; }
 
 static VkResult fake_create(VkPhysicalDevice pd, const VkDeviceCreateInfo *dci, const void *alloc, VkDevice *out) {
     assert(pd == 7 && !alloc && dci->queueCreateInfoCount == 1);
     const VkDeviceQueueGlobalPriorityCreateInfoEXT *gp = dci->pQueueCreateInfos[0].pNext;
     if (gp) assert(gp->sType == VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_EXT && !gp->pNext);
     high_seen[calls] = gp ? gp->globalPriority : VK_QUEUE_GLOBAL_PRIORITY_MEDIUM_EXT;
+    assert(kgsl_priority == (gp ? VKP_KGSL_PRIORITY : 0u));
     const VkResult r = answers[calls++];
     if (r == VK_SUCCESS) *out = 42;
     return r;
@@ -61,8 +65,10 @@ static VkResult run(int *high, VkResult first, VkResult second) {
     answers[0] = first;
     answers[1] = second;
     high_seen[0] = high_seen[1] = 0;
+    kgsl_priority = 99;
     const VkResult r = create_device(&dci, &qci, high);
     assert(qci.pNext == NULL);
+    assert(kgsl_priority == 0);
     return r;
 }
 
