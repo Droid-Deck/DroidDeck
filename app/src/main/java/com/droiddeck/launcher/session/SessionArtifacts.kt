@@ -919,7 +919,7 @@ object SessionArtifacts {
         var cleared = 0
         deleteFolders(gone + listOf(tools)) { dir ->
             com.droiddeck.launcher.core.FileUtils.delete(dir)
-            if (dir != tools) cleared++
+            if (dir != tools && !dir.exists()) cleared++
         }
         val sessionBenchmarkCsvs = sessionBenchmarkFiles.count { (_, csv) -> csv != null && !csv.exists() }
         val standaloneBenchmarkCsvs = SessionPerformanceLog.clearStandalone(context)
