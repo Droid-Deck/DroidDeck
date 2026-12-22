@@ -139,6 +139,12 @@ object QuestSteamVrLaunch {
     @Synchronized
     internal fun runtimeRunning(stamp: Long) = supersedeRetry(stamp)
 
+    internal fun dispatchGuest(stamp: Long, ready: Boolean, start: () -> SteamVr.XrStart): SteamVr.XrStart {
+        val result = if (ready) start() else SteamVr.XrStart.REJECTED
+        guestResult(stamp, result)
+        return result
+    }
+
     @Synchronized
     internal fun guestResult(stamp: Long, result: SteamVr.XrStart) {
         when (result) {
@@ -220,7 +226,9 @@ object QuestSteamVrLaunch {
         val quest = readClock(File(dir, "quest-request-ns")) ?: 0L
         val latestStart = maxOf(readClock(File(dir, "started-ns")) ?: 0L, quest)
         if (stamp > latestStart || (retry && stamp == latestStart)) return true
-        return retry && latestStart == quest && readClock(File(dir, FALLBACK)) == stamp
+        if (!retry || readClock(File(dir, FALLBACK)) != stamp) return false
+        // A Quest launch publishes its request before started-ns and rolls it back last.
+        return latestStart == quest || (readClock(File(dir, "quest-request-ns")) ?: 0L) >= latestStart
     }
 
     private fun currentClaim(dir: File, stamp: Long) = !File(dir, REQUEST).exists() &&

@@ -193,7 +193,11 @@ class AgentTest(unittest.TestCase):
         self.assertFalse(result["compatible"])
         self.assertFalse(marker.exists())
         helper.write_text('test "$1" = lifecycle && echo ordered-v2\n')
-        self.assertTrue(self.ask(req)["compatible"])
+        self.assertFalse(self.ask(req)["compatible"])
+        helper.write_text('test "$1" = lifecycle && echo ordered-v3\n')
+        result = self.ask(req)
+        self.assertTrue(result["compatible"])
+        self.assertEqual("ordered-v3", result["lifecycle"])
         with patch.object(agent, "VR_HELPER", str(helper)):
             self.assertFalse(self.ask(req)["override"])
             with patch.object(agent, "vr_lifecycle", side_effect=subprocess.TimeoutExpired("lifecycle", 3)):
@@ -468,6 +472,9 @@ class AgentTest(unittest.TestCase):
             self.assertEqual("UNAVAILABLE", self.ask(action)["error"]["code"])
         self.assertEqual("INVALID_REQUEST", self.ask(dict(req, requestedAtNs=0))["error"]["code"])
         helper.write_text('if [ "$1" = lifecycle ]; then echo ordered-v2; else echo "$@"; fi\n')
+        self.assertEqual("UNAVAILABLE", self.ask(req)["error"]["code"])
+        self.assertEqual("stop-quest " + req["owner"], self.ask(stop)["output"])
+        helper.write_text('if [ "$1" = lifecycle ]; then echo ordered-v3; else echo "$@"; fi\n')
         self.assertEqual("INVALID_REQUEST", self.ask(dict(req, claimedAtNs=122))["error"]["code"])
         self.assertEqual("start-quest " + req["owner"] + " 123 150", self.ask(req)["output"])
         self.assertEqual("stop-quest " + req["owner"], self.ask(stop)["output"])
@@ -475,7 +482,7 @@ class AgentTest(unittest.TestCase):
     def test_timed_out_quest_start_reports_uncertain_launch(self):
         helper = self.vr_helper('exit 0\n')
         with patch.object(agent, "VR_HELPER", str(helper)), patch.object(
-                agent.subprocess, "run", side_effect=[subprocess.CompletedProcess([], 0, b"ordered-v2"),
+                agent.subprocess, "run", side_effect=[subprocess.CompletedProcess([], 0, b"ordered-v3"),
                                                       subprocess.TimeoutExpired("start", 30)]):
             answer = self.ask({"kind": "vr", "action": "start-quest", "owner": "a" * 36, "requestedAtNs": 123, "claimedAtNs": 150})
         self.assertTrue(answer["ok"])

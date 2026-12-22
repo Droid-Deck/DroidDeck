@@ -3453,7 +3453,7 @@
     <string name="steamvr_restart_and_retry">Käynnistä Steam uudelleen ja avaa sitten SteamVR uudelleen.</string>
     <string name="steamvr_launch_not_ready">SteamVR ei ole valmis. Jos uusi yritys ei auta, käynnistä Steam uudelleen.</string>
     <string name="steamvr_start_interrupted">SteamVR:n käynnistys keskeytyi. Valitse Käynnistä uudelleen.</string>
-    <string name="steamvr_quest_helper_override">Poista DROIDDECK_VR_HELPER tai käytä ordered-v2:ta tukevaa apuohjelmaa ja käynnistä Steam uudelleen.</string>
+    <string name="steamvr_quest_helper_override">Poista DROIDDECK_VR_HELPER tai käytä ordered-v3:ta tukevaa apuohjelmaa ja käynnistä Steam uudelleen.</string>
     <string name="steamvr_retry_stop">SteamVR saattaa olla yhä käynnissä. Yritä pysäyttää se uudelleen.</string>
     <string name="steamvr_cleanup_unconfirmed">SteamVR:n siivouksen valmistumista ei voitu vahvistaa. Tarkista istunnon loki.</string>
     <string name="steamvr_stop_after_start">SteamVR saattaa vielä käynnistyä. Jos se käynnistyy, valitse Pysäytä.</string>

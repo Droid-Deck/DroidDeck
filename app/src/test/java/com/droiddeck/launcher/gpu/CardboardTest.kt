@@ -1,5 +1,7 @@
 package com.droiddeck.launcher.gpu
 
+import com.droiddeck.launcher.agent.AgentException
+import com.droiddeck.launcher.agent.AgentGuest
 import com.droiddeck.launcher.session.SessionState
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
@@ -31,7 +33,9 @@ class CardboardTest {
         val reply = JSONObject().put("ok", true).put("compatible", true)
         assertEquals(SteamVr.QuestHelper.UNAVAILABLE, SteamVr.questHelperResult(reply))
         reply.put("action", "check-quest").put("override", true)
-        assertEquals(SteamVr.QuestHelper.READY, SteamVr.questHelperResult(reply))
+        assertEquals(SteamVr.QuestHelper.INCOMPATIBLE_OVERRIDE, SteamVr.questHelperResult(reply))
+        assertEquals(SteamVr.QuestHelper.INCOMPATIBLE_OVERRIDE, SteamVr.questHelperResult(reply.put("lifecycle", "ordered-v2")))
+        assertEquals(SteamVr.QuestHelper.READY, SteamVr.questHelperResult(reply.put("lifecycle", "ordered-v3")))
         assertEquals(SteamVr.QuestHelper.INCOMPATIBLE_OVERRIDE, SteamVr.questHelperResult(reply.put("compatible", false)))
         assertEquals(SteamVr.QuestHelper.UNAVAILABLE, SteamVr.questHelperResult(reply.put("override", false)))
         assertEquals(SteamVr.QuestHelper.UNAVAILABLE, SteamVr.questHelperResult(reply.put("ok", false).put("compatible", true)))
@@ -97,6 +101,25 @@ class CardboardTest {
         assertFalse(SteamVr.XrStart.REJECTED.needsCleanup)
         assertTrue(SteamVr.XrStart.STARTED.needsCleanup)
         assertTrue(SteamVr.XrStart.FAILED.needsCleanup)
+    }
+
+    @Test fun onlyOwnerScopedStopsCanReachTheGuestAfterSessionEnd() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val owner = java.util.UUID.randomUUID().toString()
+        val running = SessionState.running
+        try {
+            SessionState.running = false
+            val normal = runCatching { AgentGuest.call(context, JSONObject().put("kind", "vr"), 0) }.exceptionOrNull()
+            assertEquals("NO_ACTIVE_SESSION", (normal as AgentException).code)
+            for (action in listOf("stop-quest", "stop-android-xr")) {
+                val stopped = runCatching { AgentGuest.stopOwnedXr(context, action, owner, 0) }.exceptionOrNull()
+                assertEquals("AGENT_UNAVAILABLE", (stopped as AgentException).code)
+            }
+            assertTrue(runCatching { AgentGuest.stopOwnedXr(context, "stop", owner, 0) }.exceptionOrNull() is IllegalArgumentException)
+            assertTrue(runCatching { AgentGuest.stopOwnedXr(context, "stop-quest", "", 0) }.exceptionOrNull() is IllegalArgumentException)
+        } finally {
+            SessionState.running = running
+        }
     }
 
     @Test fun xrCleanupRetriesOnlyForTheOriginalSessionAndStopsAtTheLimit() {

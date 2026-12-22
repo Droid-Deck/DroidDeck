@@ -3453,7 +3453,7 @@
     <string name="steamvr_restart_and_retry">Herstart Steam en start SteamVR opnieuw.</string>
     <string name="steamvr_launch_not_ready">SteamVR is nog niet klaar. Start Steam opnieuw als de volgende poging ook mislukt.</string>
     <string name="steamvr_start_interrupted">Het starten van SteamVR is onderbroken. Selecteer opnieuw Starten.</string>
-    <string name="steamvr_quest_helper_override">Verwijder DROIDDECK_VR_HELPER of gebruik een hulpprogramma dat ordered-v2 ondersteunt en start Steam opnieuw.</string>
+    <string name="steamvr_quest_helper_override">Verwijder DROIDDECK_VR_HELPER of gebruik een hulpprogramma dat ordered-v3 ondersteunt en start Steam opnieuw.</string>
     <string name="steamvr_retry_stop">SteamVR draait mogelijk nog. Probeer het opnieuw te stoppen.</string>
     <string name="steamvr_cleanup_unconfirmed">Kon niet bevestigen dat het opruimen van SteamVR is voltooid. Controleer het sessielogboek.</string>
     <string name="steamvr_stop_after_start">SteamVR is mogelijk nog aan het opstarten. Kies Stoppen zodra het is gestart.</string>

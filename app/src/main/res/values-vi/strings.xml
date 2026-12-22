@@ -3423,7 +3423,7 @@
     <string name="steamvr_restart_and_retry">Khởi động lại Steam rồi mở lại SteamVR.</string>
     <string name="steamvr_launch_not_ready">SteamVR chưa sẵn sàng. Nếu vẫn không được sau khi thử lại, hãy khởi động lại Steam.</string>
     <string name="steamvr_start_interrupted">Quá trình khởi chạy SteamVR bị gián đoạn. Hãy chọn Bắt đầu lần nữa.</string>
-    <string name="steamvr_quest_helper_override">Xóa DROIDDECK_VR_HELPER hoặc dùng trình trợ giúp hỗ trợ ordered-v2 rồi khởi động lại Steam.</string>
+    <string name="steamvr_quest_helper_override">Xóa DROIDDECK_VR_HELPER hoặc dùng trình trợ giúp hỗ trợ ordered-v3 rồi khởi động lại Steam.</string>
     <string name="steamvr_retry_stop">SteamVR có thể vẫn đang chạy. Hãy thử dừng lại lần nữa.</string>
     <string name="steamvr_cleanup_unconfirmed">Không thể xác nhận SteamVR đã hoàn tất việc dọn dẹp. Hãy kiểm tra nhật ký phiên.</string>
     <string name="steamvr_stop_after_start">SteamVR có thể vẫn đang khởi động. Nếu SteamVR khởi động, hãy chọn Dừng.</string>

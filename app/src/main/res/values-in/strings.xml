@@ -3424,7 +3424,7 @@
     <string name="steamvr_restart_and_retry">Mulai ulang Steam, lalu jalankan SteamVR lagi.</string>
     <string name="steamvr_launch_not_ready">SteamVR belum siap. Jika masih gagal setelah mencoba lagi, mulai ulang Steam.</string>
     <string name="steamvr_start_interrupted">Peluncuran SteamVR terhenti. Pilih Mulai lagi.</string>
-    <string name="steamvr_quest_helper_override">Hapus DROIDDECK_VR_HELPER atau gunakan program bantu yang mendukung ordered-v2, lalu mulai ulang Steam.</string>
+    <string name="steamvr_quest_helper_override">Hapus DROIDDECK_VR_HELPER atau gunakan program bantu yang mendukung ordered-v3, lalu mulai ulang Steam.</string>
     <string name="steamvr_retry_stop">SteamVR mungkin masih berjalan. Coba hentikan lagi.</string>
     <string name="steamvr_cleanup_unconfirmed">Tidak dapat memastikan pembersihan SteamVR telah selesai. Periksa log sesi.</string>
     <string name="steamvr_stop_after_start">SteamVR mungkin masih dalam proses memulai. Jika sudah berjalan, pilih Hentikan.</string>

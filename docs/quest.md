@@ -155,7 +155,7 @@ keeps keyboard/gamepad input with the VR scene without game-specific IDs.
 With Steam already running, `python3 tools/test_quest_xr.py --serial SERIAL`
 checks the selected SteamVR helper before launching the immersive activity. If
 `DROIDDECK_VR_HELPER` selects an incompatible helper, remove the override or use
-an `ordered-v2` helper and restart Steam. The validator checks advancing owned images, tracked
+an `ordered-v3` helper and restart Steam. The validator checks advancing owned images, tracked
 6DoF, focus and SteamVR status. Add `--require-controllers` while holding both
 controllers. Results include telemetry and logcat in `build/questxr-validation`.
 Host tests and APK installation alone do not establish headset operation.

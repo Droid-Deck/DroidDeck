@@ -1295,10 +1295,11 @@ def steamvr(req):
     if action == "check-quest":
         try:
             probe = vr_lifecycle(helper) if os.path.isfile(helper) else None
-            compatible = probe is not None and probe.returncode == 0 and probe.stdout.strip() == b"ordered-v2"
+            compatible = probe is not None and probe.returncode == 0 and probe.stdout.strip() == b"ordered-v3"
         except (OSError, subprocess.TimeoutExpired):
             compatible = False
-        return {"action": action, "compatible": compatible, "override": helper != VR_HELPER}
+        return {"action": action, "compatible": compatible, "override": helper != VR_HELPER,
+                "lifecycle": "ordered-v3" if compatible else None}
     args = ["sh", helper, action]
     if action in ("start-android-xr", "stop-android-xr"):
         if helper != VR_HELPER or os.environ.get("DROIDDECK_VR_DIR") not in (None, "", "/usr/local/lib/droiddeck-vr"):
@@ -1329,7 +1330,9 @@ def steamvr(req):
             if code is None:
                 return {"action": action, "exitCode": 76, "lockTimedOut": True, "output": ""}
             return {"action": action, "exitCode": code, "output": ""}
-        supported = (b"ordered-v2",) if xr else (b"ordered-v1", b"ordered-v2")
+        supported = (b"ordered-v2", b"ordered-v3") if xr else (b"ordered-v1", b"ordered-v2", b"ordered-v3")
+        if action == "start-quest":
+            supported = (b"ordered-v3",)
         if probe.returncode or probe.stdout.strip() not in supported:
             raise AgentError("UNAVAILABLE", "SteamVR helper does not support ordered start and stop")
     if action == "install":

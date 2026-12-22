@@ -131,7 +131,7 @@ object SteamVr {
 
     internal fun questHelperResult(answer: JSONObject): QuestHelper = when {
         !answer.optBoolean("ok") || answer.optString("action") != "check-quest" -> QuestHelper.UNAVAILABLE
-        answer.optBoolean("compatible") -> QuestHelper.READY
+        answer.optBoolean("compatible") && answer.optString("lifecycle") == "ordered-v3" -> QuestHelper.READY
         answer.optBoolean("override") -> QuestHelper.INCOMPATIBLE_OVERRIDE
         else -> QuestHelper.UNAVAILABLE
     }
@@ -183,22 +183,18 @@ object SteamVr {
     }.getOrDefault(XrStart.FAILED)
 
     internal fun stopAndroidXr(context: Context, owner: String, sessionId: String?) =
-        stopXr(context, sessionId, JSONObject().put("action", "stop-android-xr").put("owner", owner))
+        stopXr(context, sessionId, "stop-android-xr", owner)
 
     internal fun stopQuest(context: Context, owner: String, sessionId: String?) =
-        stopXr(context, sessionId, JSONObject().put("action", "stop-quest").put("owner", owner))
+        stopXr(context, sessionId, "stop-quest", owner)
 
-    private fun stopXr(context: Context, sessionId: String?, request: JSONObject) {
-        request.put("kind", "vr")
+    private fun stopXr(context: Context, sessionId: String?, action: String, owner: String) {
         fun stop() = runCatching {
-            succeeded(request.getString("action"), AgentGuest.call(context, request, ACTION_TIMEOUT_MS))
+            succeeded(action, AgentGuest.stopOwnedXr(context, action, owner, ACTION_TIMEOUT_MS))
         }.getOrDefault(false)
         fun current() = sessionId != null && SessionState.sessionId == sessionId &&
             SessionState.running && !SessionState.stopRequested
-        if (!current()) {
-            android.util.Log.w("DroidDeckXR", "Session ended before SteamVR cleanup. Preference restoration may be pending.")
-            return
-        }
+        // The guest matches the launch owner, even if the Android session ended during the start RPC.
         if (stop()) return
         android.util.Log.w("DroidDeckXR", "Retrying SteamVR shutdown and preference restoration")
         Thread({

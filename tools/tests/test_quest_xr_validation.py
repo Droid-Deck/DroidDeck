@@ -20,7 +20,7 @@ class QuestXrValidationTest(unittest.TestCase):
         self.assertIsNone(result('Result: Bundle[{json={"ok":true,"questHelper":"READY"}}]'))
         refusal = result('Result: Bundle[{json={"ok":true,"questHelper":"INCOMPATIBLE_OVERRIDE"}}]')
         self.assertIn('DROIDDECK_VR_HELPER', refusal)
-        self.assertIn('ordered-v2', refusal)
+        self.assertIn('ordered-v3', refusal)
         self.assertTrue(result('Result: Bundle[{json={"ok":false,"questHelper":"READY"}}]'))
         self.assertTrue(result('Result: Bundle[{json={"ok":true,"questHelper":"UNAVAILABLE"}}]'))
         self.assertTrue(result('Permission denied'))

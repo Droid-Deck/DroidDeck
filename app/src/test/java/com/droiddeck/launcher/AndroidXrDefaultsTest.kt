@@ -230,6 +230,28 @@ class AndroidXrDefaultsTest {
         }
     }
 
+    @Test fun leavingDuringQuestLockContentionReoffersAnInMemoryRetry() {
+        val dir = Files.createTempDirectory("quest-lock-retry").toFile()
+        try {
+            QuestSteamVrLaunch.beginSession(dir, 9, true, 50)
+            File(dir, "xr-request").writeText("100")
+            assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir, now = 120))
+            assertTrue(QuestSteamVrLaunch.receiverChecked(100, ready = false))
+            assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir, 100, now = 150))
+            assertTrue(QuestSteamVrLaunch.prepareGuest(100))
+            QuestSteamVrLaunch.dispatchGuest(100, ready = true) { SteamVr.XrStart.LOCK_TIMEOUT }
+            assertFalse(QuestSteamVrLaunch.receiverChecked(100, ready = false))
+            assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, 160))
+            assertEquals(SteamVr.XrStart.REJECTED, QuestSteamVrLaunch.dispatchGuest(100, ready = false) { error("closed") })
+            assertFalse(File(dir, "xr-retry-ns").exists())
+            assertEquals(100L, QuestSteamVrLaunch.pendingRetry(dir, 170))
+            QuestSteamVrLaunch.menuRequest(180, starting = false)
+            assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, 190))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun inSessionRefusalsRemainRetryableOnlyWithinTheOriginalWindow() {
         val dir = Files.createTempDirectory("quest-session-retry").toFile()
         try {

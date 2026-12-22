@@ -34,6 +34,8 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
         if (requestedAtNs > launchRequestedAtNs) {
             setIntent(intent)
             launchRequestedAtNs = requestedAtNs
+        } else if (requestedAtNs < launchRequestedAtNs && QuestMailbox.receiverChecked(requestedAtNs, ready = false)) {
+            Toast.makeText(this, R.string.steamvr_start_interrupted, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -89,12 +91,11 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
                         if (launchRequestedAtNs > launch.attemptedNs) {
                             val result = launch.publish({ launchRequestedAtNs }) { requestedAtNs ->
                                 synchronized(steamVrLock) {
-                                    synchronized(handoffLock) {
-                                        if (closing || !sessionAlive()) return@publish SteamVr.XrStart.REJECTED
-                                        if (!QuestMailbox.prepareGuest(requestedAtNs)) return@publish SteamVr.XrStart.REJECTED
+                                    val ready = synchronized(handoffLock) {
+                                        !closing && sessionAlive() && QuestMailbox.prepareGuest(requestedAtNs)
                                     }
-                                    SteamVr.startQuest(this, owner, requestedAtNs).also { result ->
-                                        QuestMailbox.guestResult(requestedAtNs, result)
+                                    QuestMailbox.dispatchGuest(requestedAtNs, ready) {
+                                        SteamVr.startQuest(this, owner, requestedAtNs)
                                     }
                                 }
                             }

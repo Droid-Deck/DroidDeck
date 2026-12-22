@@ -75,7 +75,7 @@ def check_quest_helper(adb, package):
         if result.get('questHelper') == 'READY':
             return None
         if result.get('questHelper') == 'INCOMPATIBLE_OVERRIDE':
-            return 'Remove DROIDDECK_VR_HELPER or select an ordered-v2 helper, then restart Steam.'
+            return 'Remove DROIDDECK_VR_HELPER or select an ordered-v3 helper, then restart Steam.'
     return 'Quest preflight failed. Restart Steam with the updated guest agent and SteamVR helper.'
 
 

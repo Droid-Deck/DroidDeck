@@ -176,7 +176,7 @@ boot_time() {
 
 case "${1:-status}" in
 lifecycle)
-    echo ordered-v2
+    echo ordered-v3
     ;;
 launch)
     requested=$(boot_time) || exit 1
@@ -384,9 +384,14 @@ start|start-quest|start-android-xr)
     if [ -n "$owner" ]; then claim_display "$owner" || exit 1; fi
     rollback_start() {
         if [ "$1" = start-quest ]; then
-            # A failed launch must reject older activity claims while preserving the previous Library request.
-            restore_time quest-request-ns "$prior_quest" || echo "Could not restore Quest request time" >&2
-            restore_time started-ns "$prior_started" || echo "Could not restore SteamVR start time" >&2
+            # Keep the higher Quest clock until both files agree, even if rollback itself is interrupted.
+            if [ "$started" -lt "${prior_quest:-0}" ]; then
+                restore_time quest-request-ns "$prior_quest" && restore_time started-ns "$prior_started" ||
+                    echo "Could not restore Quest start times" >&2
+            else
+                restore_time started-ns "$prior_started" && restore_time quest-request-ns "$prior_quest" ||
+                    echo "Could not restore Quest start times" >&2
+            fi
         fi
         retire_display || return 1
         unregister

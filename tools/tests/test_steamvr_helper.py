@@ -613,6 +613,21 @@ class SteamVrHelperTest(unittest.TestCase):
                 self.assertEqual('retry', (state / 'active').read_text())
                 self.assertEqual(0, self.timed_action('stop-quest', 'retry'))
 
+    def test_failed_quest_start_keeps_retry_eligible_between_rollback_writes(self):
+        state = self.runtime / 'droiddeck-steamvr'
+        state.mkdir(parents=True)
+        (state / 'xr-request-ns').write_text('100')
+        (state / 'xr-fallback-ns').write_text('100')
+        (self.steamvr / 'bin/linuxarm64/vrstartup').write_text('#!/missing/interpreter\n')
+        self.helper.write_text(self.helper.read_text().replace(
+            'restore_time() {', 'restore_time() {\n    echo "$1" >> "$state/order"'))
+        for prior, requested, first in [('100', '300', 'started-ns'), ('300', '100', 'quest-request-ns')]:
+            for name in ('started-ns', 'quest-request-ns'):
+                (state / name).write_text(prior)
+            (state / 'order').write_text('')
+            self.assertEqual(1, self.timed_action('start-quest', 'menu', requested, str(int(prior) + 400)))
+            self.assertEqual(first, (state / 'order').read_text().splitlines()[0])
+
     def test_killed_quest_menu_start_allows_only_a_fresh_claim_of_the_saved_click(self):
         state = self.runtime / 'droiddeck-steamvr'
         state.mkdir(parents=True)

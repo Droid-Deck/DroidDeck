@@ -894,7 +894,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var pausedFrame by mutableStateOf<com.droiddeck.launcher.ui.PausedFrame?>(null)
     private var pausedFrameWanted = false
     private var pauseAnimated by mutableStateOf(false)
-    private var freezing by mutableStateOf(false)
+    private var freezeAtSaveCount by mutableStateOf<Int?>(null)
+    private val freezing get() = freezeAtSaveCount == SessionState.snapshotSaves
     private var leavingFrozen by mutableStateOf(false)
     private var thawing by mutableStateOf(false)
     private var thawImage by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
@@ -1612,8 +1613,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         defaultFocusHighlightEnabled = false
         setContent {
             if (!presentationMode) {
+                // Keep the sealed card latched on the activity while the Aura presentation owns the visible overlay.
+                LaunchedEffect(SessionState.snapshotSealed) { if (SessionState.snapshotSealed) leavingFrozen = true }
                 LaunchedEffect(SessionState.running, SessionState.sessionId) {
                     if (SessionState.running) {
+                        if (!SessionState.snapshotSealed) leavingFrozen = false
                         gameZoom = SessionState.gameZoom
                         runCatching { WaylandCompositor.nativeSetZoom(gameZoom) }
                     } else {
@@ -1731,13 +1735,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     pausedFrame, if (SessionState.savingSnapshot) SessionState.snapshotProgress else 0f, SessionState.snapshotSealed || leavingFrozen, "",
                     onCovered = { releaseFreezeHold() },
                 )
-                // also keyed on the count of finished saves: a save refused at once (storage short) is over before
-                // the screen composes the flag it raised
-                LaunchedEffect(SessionState.savingSnapshot, SessionState.snapshotSaves) { if (!SessionState.savingSnapshot) freezing = false }
                 if (!presentationMode) {
-                // the session ends a moment before this window does: its frozen card stays up until the launcher takes it over
-                LaunchedEffect(SessionState.snapshotSealed) { if (SessionState.snapshotSealed) leavingFrozen = true }
-                LaunchedEffect(SessionState.running) { if (SessionState.running && !SessionState.snapshotSealed) leavingFrozen = false }
                 if (thawing) com.droiddeck.launcher.ui.SessionThawOverlay(thawImage, ready = !loading.visible, title = "", onCancel = { SessionService.cancelThaw(this@SessionActivity) }) { thawing = false }
                 if (loading.visible && !(thawing && !loading.ended)) LoadingOverlay(
                     loading.step, loading.percent, loading.elapsed, loading.hint, loading.ended,
@@ -1954,7 +1952,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 LaunchedEffect(panelShown) { boostGpuClock(panelShown && resumed) }
                 if (pcKeyboardOpen) com.droiddeck.launcher.ui.PcKeyboard(
                     sendKey = ::xrSendKey,
-                    onAndroidKeyboard = { if (presentationMode) closePcKeyboard() else { pcKeyboardForField = false; pcKeyboardOpen = false; togglePrimaryKeyboard() } },
+                    onAndroidKeyboard = if (presentationMode) null else ({
+                        pcKeyboardForField = false
+                        pcKeyboardOpen = false
+                        togglePrimaryKeyboard()
+                    }),
                     onClose = ::closePcKeyboard,
                 )
                 if (!drawerDocked && !drawerXr) SessionMenu(
@@ -7681,7 +7683,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     /** Saves the session to storage: its picture is taken first, to freeze over while the save runs and to show for it later. */
     private fun freezeSession() {
         if (freezing || SessionState.savingSnapshot || !SessionState.running) return
-        freezing = true
+        freezeAtSaveCount = SessionState.snapshotSaves
         drawerOpen = false
         pausedFrame = null
         val session = SessionState.sessionId
@@ -7721,7 +7723,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                             !SessionState.savingSnapshot) SessionService.saveNow(this)
                         else {
                             com.droiddeck.launcher.session.SessionSnapshots.pendingFrame = null
-                            freezing = false
+                            freezeAtSaveCount = null
                         }
                     }
                 }, "snapshot-frame").start()

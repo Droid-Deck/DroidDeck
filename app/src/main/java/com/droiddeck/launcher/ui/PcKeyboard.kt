@@ -70,7 +70,7 @@ private const val MOD_LOCKED = 2
 @Composable
 fun PcKeyboard(
     sendKey: (Int, Boolean) -> Unit,
-    onAndroidKeyboard: () -> Unit,
+    onAndroidKeyboard: (() -> Unit)?,
     onClose: () -> Unit,
     heightFraction: Float? = null,
     showButtons: Boolean = true,
@@ -138,8 +138,10 @@ fun PcKeyboard(
                     Text(stringResource(R.string.drawer_pc_keyboard), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurfaceVariant)
                     Spacer(Modifier.weight(1f))
                     if (showButtons) {
-                        HeaderButton(stringResource(R.string.pckb_android), onAndroidKeyboard)
-                        Spacer(Modifier.width(8.dp))
+                        if (onAndroidKeyboard != null) {
+                            HeaderButton(stringResource(R.string.pckb_android), onAndroidKeyboard)
+                            Spacer(Modifier.width(8.dp))
+                        }
                         HeaderButton(stringResource(R.string.pckb_hide), onClose)
                     }
                 }

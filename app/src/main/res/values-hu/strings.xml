@@ -3453,7 +3453,7 @@
     <string name="steamvr_restart_and_retry">Indítsd újra a Steamet, majd indítsd el ismét a SteamVR-t.</string>
     <string name="steamvr_launch_not_ready">A SteamVR még nem áll készen. Ha az újabb próbálkozás sem sikerül, indítsd újra a Steamet.</string>
     <string name="steamvr_start_interrupted">A SteamVR indítása megszakadt. Válaszd újra az Indítás lehetőséget.</string>
-    <string name="steamvr_quest_helper_override">Távolítsd el a DROIDDECK_VR_HELPER változót, vagy használj ordered-v2-kompatibilis segédprogramot, majd indítsd újra a Steamet.</string>
+    <string name="steamvr_quest_helper_override">Távolítsd el a DROIDDECK_VR_HELPER változót, vagy használj ordered-v3-kompatibilis segédprogramot, majd indítsd újra a Steamet.</string>
     <string name="steamvr_retry_stop">Lehet, hogy a SteamVR még fut. Próbáld újra leállítani.</string>
     <string name="steamvr_cleanup_unconfirmed">Nem sikerült ellenőrizni, hogy befejeződött-e a SteamVR utáni takarítás. Nézd meg a munkamenet naplóját.</string>
     <string name="steamvr_stop_after_start">Lehet, hogy a SteamVR még indul. Ha elindul, válaszd a Leállítás lehetőséget.</string>
