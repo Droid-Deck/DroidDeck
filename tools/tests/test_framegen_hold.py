@@ -44,7 +44,7 @@ static void run_at(double seconds, double fps, uint32_t mhz, int throttled) {
         held_events += event == FG_HOLD_HELD;
         resume_events += event == FG_HOLD_RESUMED;
         probes += event == FG_HOLD_PROBE_FAILED;
-        if (fg_hold_probing(&h)) {
+        if (fg_hold_probing(&h, now)) {
             if (++probe_refreshes > longest_probe) longest_probe = probe_refreshes;
         } else probe_refreshes = 0;
         if (last >= 0 && held != last) switches++;
@@ -64,7 +64,7 @@ static void arm(void) {
 }
 
 /* Generating, apart from the probes. */
-static int generating(void) { return !held || fg_hold_probing(&h); }
+static int generating(void) { return !held || fg_hold_probing(&h, now); }
 
 static void expect_generating(double fps, uint32_t mhz) {
     arm();
@@ -148,6 +148,16 @@ static void decisions(void) {
     assert(held);
     run(5, 60, 120000);
     assert(generating() && resume_events == 1);
+
+    /* A slow panel needs longer for the same few frames: the first probe still finds a full-rate game. */
+    lag = 2;
+    arm();
+    run(3, 15, 30000);
+    assert(!held);
+    const int before = probes;
+    run(10, 30, 30000);
+    assert(held && held_events == 1 && probes == before);
+    lag = 0;
 
     /* A game that generation does not slow down shows its rate while generating. */
     arm();
@@ -239,6 +249,7 @@ static int g_engine_ok, g_engine_kind, g_engine_cache_gen, g_built_flow_gen;
 static unsigned g_built_w;
 static _Atomic int g_armed = 1, g_mult = 2, g_target, g_held, g_hold_restart = 1;
 static struct fg_hold g_hold;
+static int g_history_stale;
 static float g_presented_rate, g_source_rate;
 static int64_t g_window_start_ns;
 static int pacer_resets, engine_idles;
@@ -300,13 +311,24 @@ int main(void) {
     int probing = 0;
     for (int i = 0; i < 600; i++) {
         run(1, 30);
-        if (!fg_hold_probing(&g_hold)) continue;
+        if (!fg_hold_probing(&g_hold, now)) continue;
         probing++;
         const int idles = engine_idles;
         vkp_framegen_idle();
         assert(engine_idles == idles);
     }
     assert(probing && vkp_framegen_active() && pacer_resets == resets);
+
+    /* The first frame after a probe only refills the history. A probe the game stopped drawing in expires. */
+    g_history_stale = 0;
+    while (!fg_hold_probing(&g_hold, now)) run(1, 30);
+    const int idles = engine_idles;
+    now += 1000000000LL;
+    vkp_framegen_idle();
+    assert(engine_idles == idles + 1);
+    while (g_hold.probe_start_ns + 1000000000LL > now || !vkp_framegen_active()) run(1, 30);
+    assert(g_history_stale);
+    engine_idles = 0;
     vkp_framegen_idle();
     assert(engine_idles == 1);
     return 0;

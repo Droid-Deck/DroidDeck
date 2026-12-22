@@ -25,6 +25,7 @@ void fg_hold_reset(struct fg_hold *h);
  * sitting there is held for a few frames now and then to see what it delivers on its own. */
 int fg_hold_update(struct fg_hold *h, int64_t now_ns, uint64_t game_frames, uint32_t refresh_mhz,
                    uint32_t multiplier, enum fg_hold_event *event);
-int fg_hold_probing(const struct fg_hold *h);
+/* 0 once a probe is overdue, so that a game that stopped drawing in one does not count. */
+int fg_hold_probing(const struct fg_hold *h, int64_t now_ns);
 
 #endif

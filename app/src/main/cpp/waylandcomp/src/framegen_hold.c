@@ -20,7 +20,15 @@ enum { UNSET, MEASURE, FULL, GENERATE, IDLE, PROBE };
 
 void fg_hold_reset(struct fg_hold *h) { memset(h, 0, sizeof(*h)); }
 
-int fg_hold_probing(const struct fg_hold *h) { return h->phase == PROBE; }
+/* At least six refreshes, so that the frames to judge fit on a slow panel too. */
+static int64_t probe_limit_ns(const struct fg_hold *h) {
+    const int64_t six = (int64_t)(6000000000000ULL / h->refresh_mhz);
+    return six > PROBE_NS ? six : PROBE_NS;
+}
+
+int fg_hold_probing(const struct fg_hold *h, int64_t now_ns) {
+    return h->phase == PROBE && now_ns - h->probe_start_ns < probe_limit_ns(h);
+}
 
 static void restart_window(struct fg_hold *h, int64_t now_ns, uint64_t game_frames) {
     h->low_windows = 0;
@@ -76,7 +84,7 @@ static void probe(struct fg_hold *h, int64_t now_ns, uint64_t game_frames, int n
         *slot = now_ns;
         h->probe_seen++;
     }
-    if (now_ns - h->probe_start_ns < PROBE_NS) return;
+    if (now_ns - h->probe_start_ns < probe_limit_ns(h)) return;
     restart_window(h, now_ns, game_frames);
     enter_generate(h, now_ns, event);
     *event = FG_HOLD_PROBE_FAILED;

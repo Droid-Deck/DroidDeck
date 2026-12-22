@@ -25,6 +25,8 @@ static _Atomic int   g_kind = VKP_FG_ENGINE_LSFG;
 static _Atomic int   g_armed;
 static _Atomic int   g_held, g_hold_restart;
 static struct fg_hold g_hold;
+/* Render thread. The engine last saw a frame from before a hold, so the next one only refills its history. */
+static int g_history_stale;
 static _Atomic int   g_mult = 2;
 static _Atomic int   g_target;
 static _Atomic int   g_model = 3;
@@ -684,6 +686,8 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
     const uint64_t planning_sequence = game_frames ? game_frames : g_source_frames;
     uint32_t n_gen = fge_plan(g_ring_n, planning_sequence, g_presented_rate);
     if (n_gen > g_ring_n) n_gen = g_ring_n;
+    if (g_history_stale) n_gen = 0;
+    g_history_stale = 0;
     if (kind == VKP_FG_ENGINE_ZEROFG && n_gen > 0 && !scene_view) {
         scene_view = vkp_effects_framegen_image_view(scene, w, h, fmt);
         if (!scene_view) {
@@ -971,7 +975,7 @@ int vkp_framegen_late_real(void) { return g_engine_ok && fge_lsfg_npu_active(); 
 
 void vkp_framegen_idle(void) {
     /* A probe is over before releasing and reopening the engine would pay off. */
-    if (g_engine_ok && !fg_hold_probing(&g_hold)) fge_idle();
+    if (g_engine_ok && !fg_hold_probing(&g_hold, now_ns())) fge_idle();
 }
 
 /* Holding before the chain is built would move that build, seconds long, to the middle of the game. */
@@ -995,8 +999,10 @@ void vkp_framegen_pace(void) {
     else if (event != FG_HOLD_UNCHANGED)
         FGLOG("frame generation %s: the game delivers %.1f fps on a %.1f Hz panel",
               event == FG_HOLD_HELD ? "held" : "resumes", g_hold.rate_mhz / 1000.0, g_hold.refresh_mhz / 1000.0);
+    const int resumed = atomic_exchange(&g_held, held) && !held;
+    if (resumed) g_history_stale = 1;
     /* A failed probe is too short to disturb the rates and the pacer. */
-    if (atomic_exchange(&g_held, held) && !held && event != FG_HOLD_PROBE_FAILED) {
+    if (resumed && event != FG_HOLD_PROBE_FAILED) {
         g_window_start_ns = 0;
         g_presented_rate = g_source_rate = 0.0f;
         fge_pacer_reset();
