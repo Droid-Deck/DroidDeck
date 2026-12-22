@@ -5264,6 +5264,9 @@
     <string name="npu_reset_title">Resetovat škálování %1$s?</string>
     <string name="npu_reset_body">Škálování pro tuto hru bude vypnuto.</string>
     <string name="npu_recheck">Znovu zkontrolovat NPU</string>
+    <string name="library_non_steam_games">Hry mimo Steam</string>
+    <string name="library_non_steam_game">Hra mimo Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Tyto možnosti spravuje Steam pro vlastní zástupce. Změňte je ve Steamu.</string>
     <string name="apps_add_to_steam">Přidat do Steamu</string>
     <string name="apps_remove_from_steam">Odebrat ze Steamu</string>
     <string name="apps_steam_pairing_required">Spárujte bezdrátové ladění v Nastavení DroidDeck → Výkon → Paměť a poté restartujte Steam.</string>

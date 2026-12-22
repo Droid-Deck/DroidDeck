@@ -5346,6 +5346,9 @@
     <string name="npu_reset_title">هل تريد إعادة تعيين تكبير %1$s؟</string>
     <string name="npu_reset_body">سيتم إيقاف التكبير لهذه اللعبة.</string>
     <string name="npu_recheck">فحص NPU مرة أخرى</string>
+    <string name="library_non_steam_games">ألعاب من خارج Steam</string>
+    <string name="library_non_steam_game">لعبة من خارج Steam</string>
+    <string name="edit_launch_options_shortcut_hint">يحتفظ Steam بهذه الخيارات لاختصاراته الخاصة. غيّرها من Steam.</string>
     <string name="apps_add_to_steam">إضافة إلى Steam</string>
     <string name="apps_remove_from_steam">إزالة من Steam</string>
     <string name="apps_steam_pairing_required">اربط التنقيح اللاسلكي في إعدادات DroidDeck ← الأداء ← الذاكرة، ثم أعد تشغيل Steam.</string>
