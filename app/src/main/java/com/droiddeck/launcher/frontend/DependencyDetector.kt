@@ -160,7 +160,8 @@ object DependencyDetector {
         }
         if (path.contains("xna")) return listOf(if (path.contains("3.1") || path.contains("3_1") || path.contains("v31")) "xna31" else "xna40")
         if (path.contains("dotnet") || path.contains(".net") || name.startsWith("ndp") || name.startsWith("dotnetfx") || name.contains("windowsdesktop-runtime")) {
-            val comp = dotnetComponent(name) ?: dotnetComponent(path)
+            val installer = name.endsWith(".exe") || name.endsWith(".msi")
+            val comp = name.takeIf { installer }?.let(::dotnetComponent) ?: dotnetComponent(path)
             return when {
                 comp != null -> listOf(comp)
                 isDir || CORE_RUNTIME.containsMatchIn(path) -> emptyList()

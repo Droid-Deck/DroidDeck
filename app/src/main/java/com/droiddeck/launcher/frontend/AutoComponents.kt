@@ -254,7 +254,7 @@ object AutoComponents {
         user: Map<String, Boolean>, installed: Collection<String>) {
         val before = WinComponents.selection(context, key).auto
         val kept = LinkedHashMap(wanted.filterKeys { user[it] == false || it in installed || it in before })
-        if (before.keys == kept.keys) return
+        if (before.keys == kept.keys) return WinComponents.publish(context)
         WinComponents.setAuto(context, key, kept)
         Log.i(TAG, "${game.name}: on by itself ${kept.keys.joinToString().ifEmpty { "(none)" }}")
     }

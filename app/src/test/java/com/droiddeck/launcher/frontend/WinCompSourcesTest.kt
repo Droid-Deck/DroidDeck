@@ -731,6 +731,20 @@ class WinCompSourcesTest {
         assertTrue(downloaded.isEmpty())
     }
 
+    @Test fun aLaunchWithUnchangedPicksRepairsAStaleGuestCopy() = withFakeWorker {
+        AutoComponents.catalogOf = { _, _ -> catalog3 }
+        installedNow.addAll(catalog3.map { it.name })
+        val game = payback()
+        val guest = File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(app).apply { mkdirs() }, "root/.config/droiddeck/wincomponents.json")
+        assertTrue(AutoComponents.prepareLaunch(app, game))
+        val published = guest.readText()
+        guest.writeText("{}")
+
+        assertTrue(AutoComponents.prepareLaunch(app, game))
+
+        assertEquals(published, guest.readText())
+    }
+
     @Test fun launchDiscoveryPersistsMissingComponentsWhileAWorkerWaitsForTheSession() = withFakeWorker {
         session = true
         gameUp = true

@@ -34,6 +34,11 @@ class DependencyDetectorTest {
         assertEquals(listOf("dotnet48"), DependencyDetector.componentsFor("_CommonRedist/DotNet/setup_dotnet.exe"))
     }
 
+    @Test fun otherFilesFollowTheVersionInTheirFolder() {
+        assertEquals(listOf("dotnet48"), DependencyDetector.componentsFor("_CommonRedist/DotNet/4.8/readme-4.0.txt"))
+        assertEquals(listOf("dotnet40"), DependencyDetector.componentsFor("_CommonRedist/DotNet/4.8/readme-4.0.msi"))
+    }
+
     @Test fun anInstallerNameBeatsTheVersionInItsFolder() {
         assertEquals(listOf("dotnet48"), DependencyDetector.componentsFor("_CommonRedist/DotNet/6.0/ndp48-x86-x64-allos-enu.exe"))
         assertEquals(listOf("dotnetcoredesktop6"), DependencyDetector.componentsFor("redist/dotnet/4.8/windowsdesktop-runtime-6.0.36-win-x64.exe"))
