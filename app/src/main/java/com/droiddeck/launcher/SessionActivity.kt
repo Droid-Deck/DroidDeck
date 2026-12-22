@@ -2016,6 +2016,101 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         SessionPrefs.saveFpsLimit(this@SessionActivity, fpsLimitKey(), fps)
         applyOutputPacing()
     }
+    private val menuOnCardboard: (Cardboard) -> Unit = { c -> SessionPrefs.setCardboard(this@SessionActivity, c); applyCardboard(c) }
+    private val menuOnGlassesRecenter: () -> Unit = {
+        headTracker?.recenter()
+        com.droiddeck.launcher.glasses.GlassesMenuMirror.recenter()
+    }
+    private val menuOnPen: (key: String, value: String) -> Unit = { key, value -> SessionPrefs.setPenSetting(this@SessionActivity, key, value); readPrefs() }
+    private val menuOnPenPalm: (Boolean) -> Unit = { on -> SessionPrefs.setPenPalm(this@SessionActivity, on); readPrefs() }
+    private val menuOnScreenEffectsProfilesRefresh: () -> Unit = {
+        drawerGameInventoryRevision++
+        refreshDrawerGameProfile()
+    }
+    private val menuOnHdr: (Boolean) -> Unit = { on -> com.droiddeck.launcher.session.SessionHdr.set(this@SessionActivity, hdrPrefMode(), on); hdrWanted = on }
+    private val menuOnKeyboard: () -> Unit = { drawerOpen = false; pcKeyboardForField = false; pcKeyboardOpen = false; togglePrimaryKeyboard() }
+    private val menuOnDesktopKeyboard: (String) -> Unit = { SessionPrefs.setDesktopKeyboard(this, it) }
+    private val menuOnControllerSize: (Int) -> Unit = { percent -> updateControllerPrefs { ControllerPrefs.setSize(this@SessionActivity, percent) } }
+    private val menuOnRumble: (Boolean) -> Unit = { on -> updateControllerPrefs { ControllerPrefs.setRumble(this@SessionActivity, on) } }
+    private val menuOnDiskSpill: (Boolean) -> Unit = { on -> SessionPrefs.setDiskSpill(this@SessionActivity, on); diskSpill = on }
+    private val menuOnTouch: (String) -> Unit = { v -> SessionPrefs.setTouchMode(this@SessionActivity, v); readPrefs() }
+    private val menuOnInputSettings: () -> Unit = { leaveImmersiveForDialog(); releasePads(); drawerOpen = false; inputEditor = null; inputSettingsOpen = true }
+    private val menuOnInputSelection: (com.droiddeck.launcher.input.InputRole?) -> Unit = { releasePads(); refreshInputProfile() }
+    private val menuOnGameDeadZone: (Int?) -> Unit = { percent ->
+        inputGameKey()?.let { game ->
+            runCatching { com.droiddeck.launcher.input.InputLibraries.update(this) { it.withGameDeadZone(game, inputGameName(), percent) } }
+                .onSuccess { gameDeadZone = percent; padBridge?.setStickDeadZone(percent ?: ControllerPrefs.deadZone(this)) }
+                .onFailure { Toast.makeText(this, getString(R.string.input_save_failed), Toast.LENGTH_LONG).show() }
+        }
+    }
+    private val menuOnGestureSettings: () -> Unit = { leaveImmersiveForDialog(); drawerOpen = false; gestureSettingsOpen = true }
+    private val menuOnDirectHoldBehavior: (String) -> Unit = { value ->
+        val base = com.droiddeck.launcher.input.GesturePrefs.read(this@SessionActivity, gestureGame)
+        com.droiddeck.launcher.input.GesturePrefs.save(this@SessionActivity, gestureGame, base.copy(directHoldBehavior = value))
+        refreshGestureConfig()
+    }
+    private val menuOnRelativeMouseMode: (Int) -> Unit = { mode ->
+        val base = com.droiddeck.launcher.input.GesturePrefs.read(this@SessionActivity, gestureGame)
+        com.droiddeck.launcher.input.GesturePrefs.save(this@SessionActivity, gestureGame, base.copy(relativeMouseMode = mode))
+        relativeMouseMode = mode
+        setRelativeMouse(mode)
+    }
+    private val menuOnFexPreset: (String) -> Unit = { v -> SessionPrefs.setFexPreset(this@SessionActivity, v); readPrefs() }
+    private val menuOnFullscreenMode: (FullscreenMode) -> Unit = { mode ->
+        SessionPrefs.setSessionFullscreenMode(this@SessionActivity, mode)
+        sessionFullscreenMode = mode
+        applySessionFullscreen()
+    }
+    private val menuOnOrientation: (Int) -> Unit = { value ->
+        when (SessionState.mode) {
+            SessionService.MODE_STEAM, SessionService.MODE_RUN ->
+                SessionPrefs.setOrientation(this@SessionActivity, "steam", value)
+            SessionService.MODE_DESKTOP ->
+                SessionPrefs.setOrientation(this@SessionActivity, "desktop", value)
+            else -> SessionPrefs.setOrientation(this@SessionActivity, value)
+        }
+        sessionOrientation = value
+        applyFollowOrientation(resources.configuration)
+    }
+    private val menuOnPipAutoEnter: (Boolean) -> Unit = { on ->
+        SessionPrefs.setPipAutoEnter(this@SessionActivity, on)
+        pipAutoEnter = on
+        pip.refresh(true)
+    }
+    private val menuOnAdaptiveSticks: (Boolean) -> Unit = { on ->
+        primaryInputLayout?.let { com.droiddeck.launcher.input.InputLibraries.setAdaptiveSticks(this@SessionActivity, it.id, on) }
+        refreshInputProfile()
+    }
+    private val menuOnDirectController: (Boolean) -> Unit = { on ->
+        com.droiddeck.launcher.session.DirectControllerSwitch.set(this@SessionActivity, on)
+        directController = on
+    }
+    private val menuOnOscRearButtons: (Boolean) -> Unit = { shown ->
+        SessionPrefs.setOscRearButtons(this@SessionActivity, shown)
+        oscRearButtons = shown
+        onScreenControls?.reload()
+        bottomInputControls?.reload()
+    }
+    private val menuOnOscTrackpads: (Boolean) -> Unit = { shown ->
+        SessionPrefs.setOscTrackpads(this@SessionActivity, shown)
+        oscTrackpads = shown
+        onScreenControls?.reload()
+        bottomInputControls?.reload()
+    }
+    private val menuOnQuickButton: (com.droiddeck.launcher.input.InputCommand, Boolean) -> Unit = { button, on ->
+        primaryInputLayout?.let { com.droiddeck.launcher.input.InputLibraries.setQuickButton(this@SessionActivity, it.id, button, on) }
+        refreshInputProfile()
+        updateOnScreenControls()
+    }
+    private val menuOnBackground: () -> Unit = { drawerOpen = false; pip.background(); moveTaskToBack(true) }
+    private val menuOnShareLogs: () -> Unit = { drawerOpen = false; shareCurrentSessionLogs() }
+    private val menuOnStop: () -> Unit = {
+        if (drawerXr) leaveXrMenu() else {
+            drawerOpen = false
+            SessionService.stop(this@SessionActivity)
+            finish()
+        }
+    }
     private val menuOnCornerTap: (Boolean) -> Unit = { on -> SessionPrefs.setDrawerCornerTap(this@SessionActivity, on) }
     private val menuOnBlackFrameInsertion: (Boolean) -> Unit = { on ->
         SessionPrefs.setBlackFrameInsertion(this@SessionActivity, on)
@@ -2165,14 +2260,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 screenEffectsTargetAppliesToLiveOutput(screenEffectsTarget),
             cardboard = cardboard,
             cardboardSensor = hasRotationSensor,
-            onCardboard = { c -> SessionPrefs.setCardboard(this@SessionActivity, c); applyCardboard(c) },
+            onCardboard = menuOnCardboard,
             onCardboardRecenter = { headTracker?.recenter() },
             glassesPresent = glasses.present,
             glassesOutput = glassesOutputActive,
-            onGlassesRecenter = {
-                headTracker?.recenter()
-                com.droiddeck.launcher.glasses.GlassesMenuMirror.recenter()
-            },
+            onGlassesRecenter = menuOnGlassesRecenter,
             steamVr = steamVrStatus,
             steamVrPercent = steamVrPercent,
             immersiveSteamVr = com.droiddeck.launcher.xr.XrPlatform.current(this@SessionActivity) !=
@@ -2203,8 +2295,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onMicEnabled = { SessionService.setMicEnabled(this@SessionActivity, it) },
             touchAuto = getString(if (usingTouchpad()) R.string.session_touch_auto_touchpad else R.string.session_touch_auto_direct),
             pen = penSettings.takeIf { penSeen },
-            onPen = { key, value -> SessionPrefs.setPenSetting(this@SessionActivity, key, value); readPrefs() },
-            onPenPalm = { on -> SessionPrefs.setPenPalm(this@SessionActivity, on); readPrefs() },
+            onPen = menuOnPen,
+            onPenPalm = menuOnPenPalm,
             fexPreset = fexPreset,
             secondScreenMode = secondScreenMode,
             secondScreenNone = !bottomOutputActive && !dockDrawer(),
@@ -2256,10 +2348,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     deleteScreenEffectsTarget(target)
                 }
             },
-            onScreenEffectsProfilesRefresh = {
-                drawerGameInventoryRevision++
-                refreshDrawerGameProfile()
-            },
+            onScreenEffectsProfilesRefresh = menuOnScreenEffectsProfilesRefresh,
             onTextureAnisotropy = menuOnTextureAnisotropy,
             onTextureLodBias = menuOnTextureLodBias,
             fpsLimit = fpsLimit,
@@ -2271,13 +2360,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onBlackFrameInsertion = menuOnBlackFrameInsertion,
             hdr = hdrWanted,
             hdrAvailable = hdrAvailable,
-            onHdr = { on -> com.droiddeck.launcher.session.SessionHdr.set(this@SessionActivity, hdrPrefMode(), on); hdrWanted = on },
+            onHdr = menuOnHdr,
             onFrameGenPick = menuOnFrameGenPick,
             onFrameGenReset = menuOnFrameGenReset,
             onLsfgFlowScale = menuOnLsfgFlowScale,
-            onKeyboard = { drawerOpen = false; pcKeyboardForField = false; pcKeyboardOpen = false; togglePrimaryKeyboard() },
+            onKeyboard = menuOnKeyboard,
             onHardwareKeyboard = ::togglePcKeyboard,
-            onDesktopKeyboard = { SessionPrefs.setDesktopKeyboard(this, it) },
+            onDesktopKeyboard = menuOnDesktopKeyboard,
             wowChatShown = com.droiddeck.launcher.ui.WowChat.isWow(AgentGuest.gameProgram),
             wowChat = wowChat.remembered,
             onWowChat = wowChat::choose,
@@ -2290,9 +2379,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onAirTriggerVibration = menuOnAirTriggerVibration,
             onAirTriggerScreenLight = menuOnAirTriggerScreenLight,
             onAirTriggerLed = menuOnAirTriggerLed,
-            onControllerSize = { percent -> updateControllerPrefs { ControllerPrefs.setSize(this@SessionActivity, percent) } },
+            onControllerSize = menuOnControllerSize,
             onControllerOpacity = menuOnControllerOpacity,
-            onRumble = { on -> updateControllerPrefs { ControllerPrefs.setRumble(this@SessionActivity, on) } },
+            onRumble = menuOnRumble,
             onSteamMenu = if (SessionState.mode == SessionService.MODE_STEAM) ({ sendSteamGuide() }) else null,
             onQam = if (SessionState.mode == SessionService.MODE_STEAM) ({ triggerSteamQam() }) else null,
             controllerConnected = padConnected,
@@ -2319,19 +2408,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onOsc = menuOnOsc,
             onSuspendPolicy = menuOnSuspendPolicy,
             onSteamDownloadsInBackground = menuOnSteamDownloadsInBackground,
-            onDiskSpill = { on -> SessionPrefs.setDiskSpill(this@SessionActivity, on); diskSpill = on },
-            onTouch = { v -> SessionPrefs.setTouchMode(this@SessionActivity, v); readPrefs() },
-            onInputSettings = { leaveImmersiveForDialog(); releasePads(); drawerOpen = false; inputEditor = null; inputSettingsOpen = true },
-            onInputSelection = { releasePads(); refreshInputProfile() },
+            onDiskSpill = menuOnDiskSpill,
+            onTouch = menuOnTouch,
+            onInputSettings = menuOnInputSettings,
+            onInputSelection = menuOnInputSelection,
             inputGame = inputGameKey()?.let { it to inputGameName() },
             gameDeadZone = gameDeadZone,
-            onGameDeadZone = { percent ->
-                inputGameKey()?.let { game ->
-                    runCatching { com.droiddeck.launcher.input.InputLibraries.update(this) { it.withGameDeadZone(game, inputGameName(), percent) } }
-                        .onSuccess { gameDeadZone = percent; padBridge?.setStickDeadZone(percent ?: ControllerPrefs.deadZone(this)) }
-                        .onFailure { Toast.makeText(this, getString(R.string.input_save_failed), Toast.LENGTH_LONG).show() }
-                }
-            },
+            onGameDeadZone = menuOnGameDeadZone,
             gesturesForGame = com.droiddeck.launcher.ui.gesturesBelongToOneGame(gestureGame),
             onEditButtons = { openInputEditor(InputRole.PHYSICAL) },
             onEditLayout = when {
@@ -2340,22 +2423,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     if (steamTouchAvailable && onScreenButtonsVisible) ({ drawerOpen = false; steamTouchControls?.startEditing() }) else null
                 else -> ({ openInputEditor(InputRole.PRIMARY) })
             },
-            onGestureSettings = { leaveImmersiveForDialog(); drawerOpen = false; gestureSettingsOpen = true },
+            onGestureSettings = menuOnGestureSettings,
             touchActive = drawerTouchMode(),
             directHoldBehavior = directHoldBehavior,
-            onDirectHoldBehavior = { value ->
-                val base = com.droiddeck.launcher.input.GesturePrefs.read(this@SessionActivity, gestureGame)
-                com.droiddeck.launcher.input.GesturePrefs.save(this@SessionActivity, gestureGame, base.copy(directHoldBehavior = value))
-                refreshGestureConfig()
-            },
+            onDirectHoldBehavior = menuOnDirectHoldBehavior,
             relativeMouseMode = relativeMouseMode,
-            onRelativeMouseMode = { mode ->
-                val base = com.droiddeck.launcher.input.GesturePrefs.read(this@SessionActivity, gestureGame)
-                com.droiddeck.launcher.input.GesturePrefs.save(this@SessionActivity, gestureGame, base.copy(relativeMouseMode = mode))
-                relativeMouseMode = mode
-                setRelativeMouse(mode)
-            },
-            onFexPreset = { v -> SessionPrefs.setFexPreset(this@SessionActivity, v); readPrefs() },
+            onRelativeMouseMode = menuOnRelativeMouseMode,
+            onFexPreset = menuOnFexPreset,
             onSelectMenuMode = ::pickMenuMode,
             onSecondScreenMode = { mode ->
                 if (docked) drawerOpen = false
@@ -2373,28 +2447,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onSaveToStorage = ::freezeSession,
             onResume = { SessionService.resume(this@SessionActivity) },
             fullscreenMode = sessionFullscreenMode,
-            onFullscreenMode = { mode ->
-                SessionPrefs.setSessionFullscreenMode(this@SessionActivity, mode)
-                sessionFullscreenMode = mode
-                applySessionFullscreen()
-            },
+            onFullscreenMode = menuOnFullscreenMode,
             orientation = sessionOrientation,
-            onOrientation = { value ->
-                when (SessionState.mode) {
-                    SessionService.MODE_STEAM, SessionService.MODE_RUN ->
-                        SessionPrefs.setOrientation(this@SessionActivity, "steam", value)
-                    SessionService.MODE_DESKTOP ->
-                        SessionPrefs.setOrientation(this@SessionActivity, "desktop", value)
-                    else -> SessionPrefs.setOrientation(this@SessionActivity, value)
-                }
-                sessionOrientation = value
-                applyFollowOrientation(resources.configuration)
-            },
-            onPipAutoEnter = { on ->
-                SessionPrefs.setPipAutoEnter(this@SessionActivity, on)
-                pipAutoEnter = on
-                pip.refresh(true)
-            },
+            onOrientation = menuOnOrientation,
+            onPipAutoEnter = menuOnPipAutoEnter,
             unfoldedControls = unfoldedControls,
             onUnfoldedControls = ::chooseUnfoldedControls,
             deckPanel = unfoldedDeckPanel,
@@ -2402,51 +2458,25 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             adaptiveSticks = adaptiveSticks.takeIf {
                 unfoldedPanel != null || oscMode != SessionPrefs.OSC_NEVER && oscMode != SessionPrefs.OSC_STEAM_QAM && !steamTouchInUse
             },
-            onAdaptiveSticks = { on ->
-                primaryInputLayout?.let { com.droiddeck.launcher.input.InputLibraries.setAdaptiveSticks(this@SessionActivity, it.id, on) }
-                refreshInputProfile()
-            },
+            onAdaptiveSticks = menuOnAdaptiveSticks,
             directController = directController,
-            onDirectController = { on ->
-                com.droiddeck.launcher.session.DirectControllerSwitch.set(this@SessionActivity, on)
-                directController = on
-            },
+            onDirectController = menuOnDirectController,
             showFloatingSteamControls = SessionState.mode == SessionService.MODE_STEAM && SessionState.deckPad && unfoldedPanel == null &&
                 oscMode != SessionPrefs.OSC_NEVER && oscMode != SessionPrefs.OSC_STEAM_QAM &&
                 !steamTouchInUse && OnScreenLayout.supportsFloatingSteamControls(padType, primaryInputLayout),
             oscRearButtons = oscRearButtons,
             oscTrackpads = oscTrackpads,
-            onOscRearButtons = { shown ->
-                SessionPrefs.setOscRearButtons(this@SessionActivity, shown)
-                oscRearButtons = shown
-                onScreenControls?.reload()
-                bottomInputControls?.reload()
-            },
-            onOscTrackpads = { shown ->
-                SessionPrefs.setOscTrackpads(this@SessionActivity, shown)
-                oscTrackpads = shown
-                onScreenControls?.reload()
-                bottomInputControls?.reload()
-            },
+            onOscRearButtons = menuOnOscRearButtons,
+            onOscTrackpads = menuOnOscTrackpads,
             quickButtons = quickButtons.takeIf {
                 unfoldedPanel != null || oscMode != SessionPrefs.OSC_NEVER && !steamTouchInUse
             }.orEmpty(),
-            onQuickButton = { button, on ->
-                primaryInputLayout?.let { com.droiddeck.launcher.input.InputLibraries.setQuickButton(this@SessionActivity, it.id, button, on) }
-                refreshInputProfile()
-                updateOnScreenControls()
-            },
+            onQuickButton = menuOnQuickButton,
             unfoldedControlsWithController = unfoldedControlsWithController,
             onUnfoldedControlsWithController = ::chooseUnfoldedControlsWithController,
-            onBackground = { drawerOpen = false; pip.background(); moveTaskToBack(true) },
-            onShareLogs = { drawerOpen = false; shareCurrentSessionLogs() },
-            onStop = {
-                if (drawerXr) leaveXrMenu() else {
-                    drawerOpen = false
-                    SessionService.stop(this@SessionActivity)
-                    finish()
-                }
-            },
+            onBackground = menuOnBackground,
+            onShareLogs = menuOnShareLogs,
+            onStop = menuOnStop,
             onStopFrom = { onScreen ->
                 if (drawerXr) leaveXrMenu() else {
                     drawerOpen = false
