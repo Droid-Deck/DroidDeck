@@ -1,8 +1,11 @@
 package com.droiddeck.launcher.core
 
 import com.droiddeck.launcher.session.NoSteamLaunch
+import com.droiddeck.launcher.session.SessionDisplay
+import com.droiddeck.launcher.session.SessionState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GameResolutionTest {
@@ -27,6 +30,20 @@ class GameResolutionTest {
         assertEquals(1706 to 1066, GameResolution.resolve(GameResolution.Scaled(1.5f), 2560 to 1600))
         assertEquals(1280 to 800, GameResolution.resolve(GameResolution.Scaled(2f), 2560 to 1600))
         assertEquals(1280 to 720, GameResolution.resolve(GameResolution.Fixed(1280, 720), 2560 to 1600))
+    }
+
+    @Test
+    fun aScaleBelowTheMinimumGrowsBothSidesAndKeepsTheShape() {
+        assertEquals(320 to 426, GameResolution.resolve(GameResolution.Scaled(2f), 480 to 640))
+        assertEquals(320 to 568, GameResolution.resolve(GameResolution.Scaled(3f), 540 to 960))
+        assertEquals(426 to 240, GameResolution.resolve(GameResolution.Scaled(3f), 960 to 540))
+        assertEquals(320 to 240, GameResolution.resolve(GameResolution.Scaled(2f), 640 to 480))
+        for (scale in listOf(1.5f, 2f, 3f, 8f)) {
+            val (w, h) = GameResolution.resolve(GameResolution.Scaled(scale), 480 to 640)
+            assertTrue("$scale gave ${w}x$h", h > w)
+            assertTrue("$scale gave ${w}x$h", GameResolution.valid(w, h))
+        }
+        assertEquals(GameResolution.MIN_WIDTH to GameResolution.MIN_HEIGHT, GameResolution.resolve(GameResolution.Scaled(2f), 0 to 0))
     }
 
     @Test
@@ -56,5 +73,61 @@ class GameResolutionTest {
         assertEquals(com.droiddeck.launcher.runtime.BattleNet.APP_ID.toString(),
             NoSteamLaunch.scopeOf(NoSteamLaunch.BATTLENET, listOf("launch", "Pro")))
         assertNull(GameEnvironment.withGameResolution(config, "570", null).games["570"])
+    }
+
+    @Test
+    fun aScaledGameDividesTheSizeTheSessionScaledItsOutputFrom() {
+        val config = GameEnvironment.withGameResolution(GameEnvironment.Config(), "570", GameResolution.Scaled(2f))
+        val fold = SessionDisplay.followOutput(2184, 1968, scale = 2f)!!
+        assertEquals(1092 to 984, fold.size)
+        assertEquals(1092 to 984, NoSteamLaunch.resolution(config, "570", fold.unscaled))
+        assertEquals(984 to 1092, NoSteamLaunch.resolution(config, "570", SessionDisplay.followOutput(1968, 2184, scale = 2f)!!.unscaled))
+        assertEquals(1092 to 984, NoSteamLaunch.resolution(config, "570", SessionDisplay.resolveOutput(2184 to 1968, "follow/2").unscaled))
+        assertEquals(1092 to 984, NoSteamLaunch.resolution(config, "570", 2184 to 1968))
+    }
+
+    @Test
+    fun aScaledGameUsesTheExactSizeBeforeARoundedFollowScale() {
+        val config = GameEnvironment.withGameResolution(GameEnvironment.Config(), "570", GameResolution.Scaled(2f))
+        val window = SessionDisplay.followOutput(2048, 1440, scale = 3f)!!
+        assertEquals(682 to 480, window.size)
+        assertEquals(1024 to 720, NoSteamLaunch.resolution(config, "570", window.unscaled))
+        val screen = SessionDisplay.resolveOutput(1440 to 2048, "follow/3")
+        assertEquals(682 to 480, screen.size)
+        assertEquals(1024 to 720, NoSteamLaunch.resolution(config, "570", screen.unscaled))
+    }
+
+    @Test
+    fun aScaledGameKeepsTheShapeOfAnOutputThatDiffersFromThePanel() {
+        val config = GameEnvironment.withGameResolution(GameEnvironment.Config(), "570", GameResolution.Scaled(2f))
+        assertEquals(960 to 540, NoSteamLaunch.resolution(config, "570", SessionDisplay.resolveOutput(1920 to 1080, "follow/2").unscaled))
+        assertEquals(1092 to 614, NoSteamLaunch.resolution(config, "570",
+            SessionDisplay.followOutput(2184, 1228, controlsBelow = true, scale = 2f)!!.unscaled))
+        assertEquals(640 to 360, NoSteamLaunch.resolution(config, "570", SessionDisplay.resolveOutput(2184 to 1968, "1280x720").unscaled))
+    }
+
+    @Test
+    fun theSessionOutputKeepsTheSizeItWasScaledFromWhenTheScaleChanges() {
+        val config = GameEnvironment.withGameResolution(GameEnvironment.Config(), "570", GameResolution.Scaled(2f))
+        val previousOutput = SessionState.output
+        val previousScale = SessionState.followScale
+        try {
+            SessionState.output = SessionDisplay.followOutput(2184, 1968, scale = 2f)!!
+            val captured = SessionState.output
+            SessionState.followScale = 3f
+            assertEquals(1092 to 984, NoSteamLaunch.resolution(config, "570", captured.unscaled))
+            SessionState.outputSize = 1280 to 720
+            assertEquals(SessionDisplay.Output(1280 to 720, 1280 to 720), SessionState.output)
+        } finally {
+            SessionState.output = previousOutput
+            SessionState.followScale = previousScale
+        }
+    }
+
+    @Test
+    fun fixedGameSizesAndGamesWithoutAChoiceIgnoreTheOutput() {
+        val config = GameEnvironment.withGameResolution(GameEnvironment.Config(), "570", GameResolution.Fixed(1280, 720))
+        assertEquals(1280 to 720, NoSteamLaunch.resolution(config, "570", 2184 to 1968))
+        assertNull(NoSteamLaunch.resolution(config, "440", 2184 to 1968))
     }
 }
