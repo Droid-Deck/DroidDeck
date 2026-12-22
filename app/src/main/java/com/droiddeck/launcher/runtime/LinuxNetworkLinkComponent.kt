@@ -46,6 +46,7 @@ class LinuxNetworkLinkComponent(
     private var scanRequestStamp = 0L
     private var lastScanRequest = -SCAN_INTERVAL_MS
     @Volatile private var lastNamesAllowed = false
+    private var dnsServer: GuestDnsServer? = null
     private val scanRequests = object : Runnable {
         override fun run() {
             if (wifiReceiver == null) return
@@ -74,6 +75,7 @@ class LinuxNetworkLinkComponent(
 
     override fun start() {
         GuestNameService.ensureStarted(rootDir)
+        startDnsServer()
         val registered = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) = synchronized(lock) {
                 currentNetwork = network
@@ -127,6 +129,7 @@ class LinuxNetworkLinkComponent(
     }
 
     override fun stop() {
+        stopDnsServer()
         scanHandler.removeCallbacks(scanRequests)
         wifiReceiver?.let { receiver ->
             try {
@@ -142,6 +145,28 @@ class LinuxNetworkLinkComponent(
         } catch (e: IllegalArgumentException) {
             Log.w(TAG, "Network callback was already gone", e)
         }
+    }
+
+    private fun startDnsServer() {
+        if (dnsServer != null) return
+        val portFile = File(rootDir, GuestDnsServer.PORT_FILE)
+        try {
+            val server = GuestDnsServer.open(rootDir)
+            dnsServer = server
+            portFile.parentFile?.mkdirs()
+            replace(portFile, "${server.port}\n")
+        } catch (e: IOException) {
+            Log.w(TAG, "DNS packets from the Linux guest cannot be answered", e)
+            stopDnsServer()
+        }
+    }
+
+    private fun stopDnsServer() {
+        val server = dnsServer ?: return
+        dnsServer = null
+        server.close()
+        val portFile = File(rootDir, GuestDnsServer.PORT_FILE)
+        if (runCatching { portFile.readText().trim() }.getOrNull() == server.port.toString()) portFile.delete()
     }
 
     private fun canReadWifiNames(): Boolean = WifiDiscovery.available(appContext)

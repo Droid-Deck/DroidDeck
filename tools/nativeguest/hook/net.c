@@ -497,6 +497,20 @@ static inline int is_loopback_dns(const struct sockaddr *addr, socklen_t addrlen
     return 0;
 }
 
+static in_port_t g_local_dns_port = 0;
+
+static in_port_t read_local_dns_port(void) {
+    char path[PATH_MAX], text[16];
+    snprintf(path, sizeof(path), "%s/run/nscd/dns-port", g_ddnatv_root);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    ssize_t n = read(fd, text, sizeof(text) - 1);
+    close(fd);
+    text[n > 0 ? n : 0] = '\0';
+    long port = strtol(text, NULL, 10);
+    return port > 0 && port < 65536 ? htons((uint16_t)port) : 0;
+}
+
 // The DNS servers in the rootfs resolv.conf (which the app writes from Android's network settings),
 // read again at most every 5 seconds.
 static int get_dns_servers(ddnatv_dns_server_t *out, int max) {
@@ -524,6 +538,17 @@ static int get_dns_servers(ddnatv_dns_server_t *out, int max) {
         }
         text[n > 0 ? n : 0] = '\0';
         cached_count = parse_nameservers(text, cached, DDNATV_DNS_MAX_SERVERS);
+        in_port_t local = cached_count == 0 ? read_local_dns_port() : 0;
+        __atomic_store_n(&g_local_dns_port, local, __ATOMIC_RELAXED);
+        if (local) {
+            memset(&cached[0], 0, sizeof(cached[0]));
+            struct sockaddr_in *sin = (struct sockaddr_in *)&cached[0].addr;
+            sin->sin_family = AF_INET;
+            sin->sin_port = local;
+            sin->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            cached[0].len = sizeof(*sin);
+            cached_count = 1;
+        }
     }
     int count = cached_count < max ? cached_count : max;
     memcpy(out, cached, (size_t)count * sizeof(cached[0]));
@@ -545,6 +570,11 @@ static socklen_t dns_redirect_target(const struct sockaddr *orig, struct sockadd
             return servers[i].len;
         }
     }
+    in_port_t local = __atomic_load_n(&g_local_dns_port, __ATOMIC_RELAXED);
+    if (local && orig->sa_family == AF_INET6) {
+        ((struct sockaddr_in6 *)out)->sin6_port = local;
+        ((struct sockaddr_in6 *)out)->sin6_addr = in6addr_loopback;
+    }
     return len;
 }
 
@@ -560,7 +590,7 @@ static void restore_dns_source(int fd, struct sockaddr *addr, socklen_t cap, soc
     } else {
         return;
     }
-    if (port != htons(53)) return;
+    if (port != htons(53) && (!port || port != __atomic_load_n(&g_local_dns_port, __ATOMIC_RELAXED))) return;
     struct sockaddr_storage orig;
     socklen_t orig_len = 0;
     if (!get_dns_redirect(fd, &orig, &orig_len) || orig.ss_family != addr->sa_family) return;
@@ -1104,14 +1134,12 @@ static void fill_fallback_servers(res_state statp) {
     for (int i = 0; i < n && count < MAXNS; i++) {
         if (servers[i].addr.ss_family == AF_INET) {
             memcpy(&statp->nsaddr_list[count], &servers[i].addr, sizeof(struct sockaddr_in));
-            statp->nsaddr_list[count].sin_port = htons(53);
             statp->_u._ext.nsaddrs[count] = NULL;
             count++;
         } else if (servers[i].addr.ss_family == AF_INET6) {
             struct sockaddr_in6 *six = malloc(sizeof(*six));
             if (!six) continue;
             memcpy(six, &servers[i].addr, sizeof(*six));
-            six->sin6_port = htons(53);
             memset(&statp->nsaddr_list[count], 0, sizeof(statp->nsaddr_list[count]));
             statp->_u._ext.nsaddrs[count] = six;
             count++;

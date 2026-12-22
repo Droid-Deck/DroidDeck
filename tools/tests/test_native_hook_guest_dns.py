@@ -111,6 +111,135 @@ int main(int argc, char **argv) {
 """
 
 
+PACKET_PROBE = r"""
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <arpa/nameser.h>
+#include <resolv.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+static void show(struct sockaddr_storage *a) {
+    char text[INET6_ADDRSTRLEN];
+    const void *ip = a->ss_family == AF_INET ? (void *)&((struct sockaddr_in *)a)->sin_addr
+                                             : (void *)&((struct sockaddr_in6 *)a)->sin6_addr;
+    printf("%s %d\n", inet_ntop(a->ss_family, ip, text, sizeof(text)), ntohs(((struct sockaddr_in *)a)->sin_port));
+}
+
+int main(int argc, char **argv) {
+    if (argc < 3) return 1;
+    unsigned char reply[512];
+    int type = atoi(argv[2]);
+    if (!strcmp(argv[1], "query") || !strcmp(argv[1], "servers")) {
+        res_init();
+        if (!strcmp(argv[1], "servers")) {
+            for (int i = 0; i < _res.nscount; i++) show((struct sockaddr_storage *)&_res.nsaddr_list[i]);
+            return 0;
+        }
+        int n = res_query("dd.test.invalid", C_IN, type, reply, sizeof(reply));
+        if (n < 0) printf("error %d\n", h_errno);
+        else printf("answer %d %d.%d.%d.%d\n", reply[7], reply[n - 4], reply[n - 3], reply[n - 2], reply[n - 1]);
+        return 0;
+    }
+    struct sockaddr_storage to = {0}, from = {0};
+    socklen_t len = sizeof(struct sockaddr_in), from_len = sizeof(from);
+    if (inet_pton(AF_INET, argv[3], &((struct sockaddr_in *)&to)->sin_addr) == 1) {
+        to.ss_family = AF_INET;
+    } else {
+        to.ss_family = AF_INET6;
+        inet_pton(AF_INET6, argv[3], &((struct sockaddr_in6 *)&to)->sin6_addr);
+        len = sizeof(struct sockaddr_in6);
+    }
+    ((struct sockaddr_in *)&to)->sin_port = htons(53);
+    unsigned char packet[64] = {0, 33, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 2, 'd', 'd', 0, 0, 0, 0, 1};
+    packet[17] = type;
+    int size = 20, stream = !strcmp(argv[1], "tcp");
+    int fd = socket(to.ss_family, stream ? SOCK_STREAM : SOCK_DGRAM, 0);
+    struct timeval wait = {2, 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof(wait));
+    ssize_t n = -1;
+    if (stream) {
+        unsigned char prefix[2] = {0, size};
+        if (connect(fd, (struct sockaddr *)&to, len) || send(fd, prefix, 2, 0) != 2 || send(fd, packet, size, 0) != size ||
+            recv(fd, prefix, 2, MSG_WAITALL) != 2) return puts("failed"), 0;
+        n = recv(fd, reply, prefix[1], MSG_WAITALL);
+        getpeername(fd, (struct sockaddr *)&from, &from_len);
+    } else if (!strcmp(argv[1], "sendmsg")) {
+        struct iovec part = {packet, size};
+        struct msghdr msg = {.msg_name = &to, .msg_namelen = len, .msg_iov = &part, .msg_iovlen = 1};
+        sendmsg(fd, &msg, 0);
+        struct iovec into = {reply, sizeof(reply)};
+        struct msghdr got = {.msg_name = &from, .msg_namelen = sizeof(from), .msg_iov = &into, .msg_iovlen = 1};
+        n = recvmsg(fd, &got, 0);
+    } else {
+        sendto(fd, packet, size, 0, (struct sockaddr *)&to, len);
+        n = recvfrom(fd, reply, sizeof(reply), 0, (struct sockaddr *)&from, &from_len);
+    }
+    if (n < 12) return puts("failed"), 0;
+    printf("answer %d %d.%d.%d.%d\n", reply[7], reply[n - 4], reply[n - 3], reply[n - 2], reply[n - 1]);
+    show(&from);
+    return 0;
+}
+"""
+
+
+class PacketServer:
+    def __init__(self):
+        self.queries = []
+        self.sockets = []
+        four = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        four.bind(("127.0.0.1", 0))
+        self.port = four.getsockname()[1]
+        stream = socket.create_server(("127.0.0.1", self.port))
+        self.sockets = [four, stream]
+        if socket.has_ipv6:
+            six = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+            six.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            six.bind(("::1", self.port))
+            six_stream = socket.create_server(("::1", self.port), family=socket.AF_INET6)
+            self.sockets += [six, six_stream]
+        for item in self.sockets:
+            threading.Thread(target=self.serve, args=(item,), daemon=True).start()
+
+    def answer(self, query):
+        self.queries.append(query)
+        end = query.index(b"\0", 12) + 5
+        kind = struct.unpack("!H", query[end - 4:end - 2])[0]
+        if kind != 1:
+            return query[:2] + b"\x81\x84" + query[4:6] + bytes(6) + query[12:end]
+        return (query[:2] + b"\x81\x80" + query[4:6] + b"\0\1" + bytes(4) + query[12:end] +
+                b"\xc0\x0c\0\1\0\1" + struct.pack("!IH", 60, 4) + bytes([192, 0, 2, 44]))
+
+    def serve(self, item):
+        try:
+            while True:
+                if item.type == socket.SOCK_DGRAM:
+                    query, sender = item.recvfrom(4096)
+                    if not query:
+                        return
+                    item.sendto(self.answer(query), sender)
+                else:
+                    client, _ = item.accept()
+                    with client, client.makefile("rb") as stream:
+                        reply = self.answer(stream.read(struct.unpack("!H", stream.read(2))[0]))
+                        client.sendall(struct.pack("!H", len(reply)) + reply)
+        except OSError:
+            pass
+
+    def close(self):
+        for item in self.sockets:
+            try:
+                item.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            item.close()
+
+
 def address_reply(*addresses):
     families = bytes(10 if ":" in ip else 2 for ip in addresses)
     packed = b"".join(socket.inet_pton(socket.AF_INET6 if ":" in ip else socket.AF_INET, ip)
@@ -136,6 +265,10 @@ class NativeGuestDnsTest(unittest.TestCase):
         cls.browser = base / "steamwebhelper"
         cls.browser.symlink_to(cls.probe)
         (base / "libnss_droiddeck_android.so.2").symlink_to(cls.hook)
+        cls.packet_probe = base / "packet-probe"
+        packet_source = base / "packet-probe.c"
+        packet_source.write_text(PACKET_PROBE)
+        subprocess.run([cls.cc, "-O2", "-o", str(cls.packet_probe), str(packet_source), "-lresolv"], check=True)
         source = base / "probe.c"
         source.write_text(PROBE)
         subprocess.run(["bash", str(HOOK_BUILD), str(cls.hook), cls.cc], check=True)
@@ -306,3 +439,54 @@ class NativeGuestDnsTest(unittest.TestCase):
             worker.join(timeout=3)
             self.socket_path.unlink(missing_ok=True)
         self.assertEqual([], requests)
+
+    def packets(self, *args, resolver="nameserver 127.0.0.1\n", listening=True):
+        server = PacketServer()
+        port_file = self.root / "run/nscd/dns-port"
+        resolv = self.root / "etc/resolv.conf"
+        resolv.write_text(resolver)
+        if listening:
+            port_file.write_text(f"{server.port}\n")
+        hook_env = {"DDNATV_ROOT": str(self.root), "LD_PRELOAD": str(self.hook)}
+        env = {k: v for k, v in os.environ.items() if k not in hook_env}
+        cmd = list(self.prefix)
+        if cmd:
+            for k, v in hook_env.items():
+                cmd += ["-E", f"{k}={v}"]
+        else:
+            env.update(hook_env)
+        try:
+            out = subprocess.run(cmd + [str(self.packet_probe), *map(str, args)], env=env, text=True,
+                                 capture_output=True, check=True, timeout=20)
+            return out.stdout.splitlines(), server
+        finally:
+            server.close()
+            port_file.unlink(missing_ok=True)
+            resolv.unlink(missing_ok=True)
+
+    def test_loopback_packets_reach_the_android_resolver(self):
+        for mode in ("udp", "sendmsg", "tcp"):
+            for address in ("127.0.0.1", "127.0.0.53", "::1"):
+                with self.subTest(mode=mode, address=address):
+                    rows, server = self.packets(mode, 1, address)
+                    self.assertEqual(["answer 1 192.0.2.44", f"{address} 53"], rows)
+                    self.assertEqual(1, len(server.queries))
+
+    def test_resolver_library_queries_reach_the_android_resolver(self):
+        rows, _ = self.packets("query", 1)
+        self.assertEqual(["answer 1 192.0.2.44"], rows)
+        rows, server = self.packets("query", 16)
+        self.assertEqual("error", rows[0].split()[0])
+        self.assertTrue(server.queries)
+
+    def test_configured_server_wins_over_the_android_resolver(self):
+        rows, server = self.packets("servers", 0, resolver="nameserver 192.0.2.53\n")
+        self.assertEqual(["192.0.2.53 53"], rows)
+        rows, server = self.packets("udp", 1, "127.0.0.1", resolver="nameserver 192.0.2.53\n")
+        self.assertEqual(["failed"], rows)
+        self.assertEqual([], server.queries)
+
+    def test_without_a_session_nothing_else_is_asked(self):
+        rows, server = self.packets("udp", 1, "127.0.0.1", listening=False)
+        self.assertEqual(["failed"], rows)
+        self.assertEqual([], server.queries)
