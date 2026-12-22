@@ -49,6 +49,9 @@ pkg/test-nested-swapchain
 g++ -std=c++17 -Wall -Wextra -Werror -UNDEBUG -I pkg/arch/src/gamescope/src \
   tools/gamescope/tests/producer-acquire.cpp -o pkg/test-producer-acquire
 env -u GAMESCOPE_DROIDDECK_PRODUCER_ACQUIRE pkg/test-producer-acquire
+g++ -std=c++17 -Wall -Wextra -Werror -UNDEBUG -I pkg/arch/src/gamescope/src \
+  tools/gamescope/tests/cursor-in-window.cpp -o pkg/test-cursor-in-window
+pkg/test-cursor-in-window
 g++ -std=c++17 -Wall -Wextra -Werror -UNDEBUG $(pkg-config --cflags libdrm) -I pkg/arch/src/gamescope/src \
   tools/gamescope/tests/composite-only-format.cpp -o pkg/test-composite-only-format
 pkg/test-composite-only-format
