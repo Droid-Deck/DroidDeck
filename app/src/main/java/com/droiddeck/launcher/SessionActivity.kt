@@ -160,6 +160,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import com.droiddeck.launcher.ui.DrawerActions
 import com.droiddeck.launcher.ui.rememberDrawerCornerTap
 import com.droiddeck.launcher.ui.LoadingOverlay
+import com.droiddeck.launcher.ui.wheel
 import com.droiddeck.launcher.ui.SessionDrawer
 import com.droiddeck.launcher.ui.SessionPausedOverlay
 import com.droiddeck.launcher.ui.SecondScreenPresentation
@@ -1743,6 +1744,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         }
                     } else {
                         releaseDrawerDirection()
+                        padMenuKeys.release()
                     }
                 }
                 val glassesVr = glasses.usable && glasses.canControl
@@ -6126,7 +6128,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val padMenuKeys = com.droiddeck.launcher.ui.PadMenuKeys({ sessionOverlay }, { _, event ->
         menuPadKey = true
         try { dispatchKeyEvent(event) } finally { menuPadKey = false }
-    })
+    }, { root, value -> if (menuTakesPad()) root.wheel(value, .85f) })
+    private val menuPadHolds = HashSet<String>()
 
     private fun placeOverlay() {
         if (!::sessionOverlay.isInitialized) return
@@ -6187,9 +6190,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             panel = OnScreenControls(this, padBridge, dock).also {
                 it.updateLayout(primaryInputLayout)
                 it.inputSurface.onInput = { element, x, y, cancelled ->
+                    val rest = x == 0f && y == 0f
                     val menu = menuTakesPad()
-                    if (menu || x == 0f && y == 0f) padMenuKeys.input(element, x, y, cancelled)
-                    menu
+                    if (menu || rest) padMenuKeys.input(element, x, y, cancelled)
+                    if (rest) menuPadHolds -= element.id else if (menu) menuPadHolds += element.id
+                    !rest && element.id in menuPadHolds
                 }
                 it.inputSurface.blocksClicks = ::menuTakesPad
             }

@@ -6,11 +6,27 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import com.droiddeck.launcher.input.InputControl
 import com.droiddeck.launcher.input.InputElementKind
 import com.droiddeck.launcher.input.InputSurfaceElement
 import kotlin.math.abs
+
+/** Turns the wheel one step over the view, [across] being a fraction of its width. */
+internal fun View.wheel(value: Float, across: Float) {
+    if (width <= 0 || height <= 0) return
+    val now = SystemClock.uptimeMillis()
+    val pointer = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_MOUSE }
+    val at = MotionEvent.PointerCoords().apply {
+        x = this@wheel.width * across
+        y = this@wheel.height * .5f
+        setAxisValue(MotionEvent.AXIS_VSCROLL, -value * 3f)
+    }
+    val event = MotionEvent.obtain(now, now, MotionEvent.ACTION_SCROLL, 1, arrayOf(pointer), arrayOf(at), 0, 0, 1f, 1f,
+        KeyCharacterMap.VIRTUAL_KEYBOARD, 0, InputDevice.SOURCE_MOUSE, 0)
+    try { dispatchGenericMotionEvent(event) } finally { event.recycle() }
+}
 
 /** Turns the on-screen gamepad into the keys a gamepad would send to the app's own menus. */
 internal class PadMenuKeys(
@@ -98,7 +114,7 @@ internal class PadMenuKeys(
             else HeldKey(code, target()).also { keys[code] = it; it.holders += holder; it.down() }
         } else if (held != null && held.holders.remove(holder) && held.holders.isEmpty()) {
             keys.remove(code)
-            held.up(cancelled)
+            held.up(cancelled || target() !== held.root)
         }
     }
 
