@@ -108,6 +108,10 @@ object DependencyDetector {
         return classify(p, p.substringAfterLast('/'), isDir = false).map { if (it == VCREDIST_LOOSE) "vcredist2022" else it }
     }
 
+    private val EXCLUDED_PATHS = listOf("d3d12", "agility", "battleye", "anticheat", "easyanticheat")
+
+    fun excludedPath(path: String): Boolean = path.replace('\\', '/').lowercase(Locale.US).let { p -> EXCLUDED_PATHS.any { p.contains(it) } }
+
     fun label(name: String): String = LABELS[name] ?: name
 
     private fun resolveLooseVcredist(hits: LinkedHashMap<String, Recommendation>) {
@@ -123,14 +127,24 @@ object DependencyDetector {
     }
 
     private fun classify(path: String, name: String, isDir: Boolean): List<String> {
-        if (path.contains("d3d12") || path.contains("agility") ||
-            path.contains("battleye") || path.contains("anticheat") || path.contains("easyanticheat") ||
+        if (EXCLUDED_PATHS.any { path.contains(it) } ||
             name.contains("socialclub") || name.contains("social-club") ||
             name.contains("rockstar") || name == "setup.exe"
         ) return emptyList()
+        if (D3DX11_RE.matches(name)) return listOf("d3dx11")
+        if (name.startsWith("dxsetup") || name.startsWith("dxwebsetup") || D3DX9_RE.matches(name) || D3DCOMPILER_RE.matches(name)) {
+            return listOf("d3dx9")
+        }
 
-        if (path.contains("vcredist") || path.contains("vc_redist") || name.startsWith("vcredist") || name.startsWith("vc_redist")) {
-            val year = YEAR_TO_VCREDIST.keys.firstOrNull { path.contains(it) }
+        val vcName = name.startsWith("vcredist") || name.startsWith("vc_redist")
+        val folders = path.substringBeforeLast('/', "")
+        val vcFolder = maxOf(folders.lastIndexOf("vcredist"), folders.lastIndexOf("vc_redist"))
+        val vcInstaller = VC_INSTALLER.containsMatchIn(name)
+        if (!vcInstaller && vcFolder >= 0 && folders.lastIndexOf("directx") > vcFolder && name.endsWith(".exe")) return listOf("d3dx9")
+        if (path.contains("vcredist") || path.contains("vc_redist") || vcName ||
+            (vcInstaller && name.endsWith(".exe") && YEAR_TO_VCREDIST.keys.any { name.contains(it) })
+        ) {
+            val year = path.split('/').asReversed().firstNotNullOfOrNull { part -> YEAR_TO_VCREDIST.keys.firstOrNull { part.contains(it) } }
             return when {
                 year != null -> listOf(YEAR_TO_VCREDIST.getValue(year))
                 isDir -> emptyList()
@@ -153,11 +167,7 @@ object DependencyDetector {
                 else -> listOf("dotnet48")
             }
         }
-        if (D3DX11_RE.matches(name)) return listOf("d3dx11")
-        if (name.startsWith("dxsetup") || name.startsWith("dxwebsetup") ||
-            D3DX9_RE.matches(name) || D3DCOMPILER_RE.matches(name) ||
-            (path.contains("directx") && name.endsWith(".exe"))
-        ) return listOf("d3dx9")
+        if (path.contains("directx") && name.endsWith(".exe")) return listOf("d3dx9")
         return emptyList()
     }
 
@@ -169,6 +179,7 @@ object DependencyDetector {
         "msvcp90" to "vcredist2008", "msvcr90" to "vcredist2008",
         "msvcp80" to "vcredist2005", "msvcr80" to "vcredist2005",
     )
+    private val VC_INSTALLER = Regex("""(?<![a-z])(?:ms)?vc(?:_?redist|run|(?![a-z]))""")
     private val D3DX9_RE = Regex("""d3dx9_\d+\.dll""")
     private val D3DX11_RE = Regex("""d3dx11_\d+\.dll""")
     private val D3DCOMPILER_RE = Regex("""d3dcompiler_\d+\.dll""")
