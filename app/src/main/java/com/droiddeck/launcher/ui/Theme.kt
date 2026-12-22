@@ -266,7 +266,7 @@ val Palette.onSignal: Color get() = if (signal.luminance() > 0.18f) Color(0xFF03
 internal val LocalSolidPalette = staticCompositionLocalOf<Palette?> { null }
 
 @Composable
-fun DroidDeckTheme(theme: String? = null, appScale: Int = AppUiPrefs.DEFAULT_SCALE, frost: FrostChoice? = null, content: @Composable () -> Unit) {
+fun DroidDeckTheme(theme: String? = null, appScale: Int = AppUiPrefs.DEFAULT_SCALE, frost: FrostChoice? = null, height: Int = 0, content: @Composable () -> Unit) {
     val context = LocalContext.current
     remember(context) { Themes.loadGradient(context) }
     val id = theme ?: SessionPrefs.theme(context)
@@ -280,7 +280,7 @@ fun DroidDeckTheme(theme: String? = null, appScale: Int = AppUiPrefs.DEFAULT_SCA
         Themes.CUSTOM -> if (Themes.customRgbEnabled) Themes.customRgb(animatedHue ?: Themes.rgbHue) else Themes.byId(id)
         else -> Themes.byId(id)
     }
-    DroidDeckThemePalette(palette, appScale, frost, content)
+    DroidDeckThemePalette(palette, appScale, frost, height, content)
 }
 
 @Composable
@@ -304,13 +304,18 @@ private fun AnimatedThemeHue(speed: Int, label: String): Float = key(speed) {
 }
 
 @Composable
-private fun DroidDeckThemePalette(solid: Palette, appScale: Int, frost: FrostChoice?, content: @Composable () -> Unit) {
+private fun DroidDeckThemePalette(solid: Palette, appScale: Int, frost: FrostChoice?, height: Int, content: @Composable () -> Unit) {
     val look = frost?.let { frostLook(solid, it) }
     val p = if (look == null) solid else solid.frosted(look)
     val baseDensity = LocalDensity.current
     val baseConfiguration = LocalConfiguration.current
     val density = remember(baseDensity, appScale) { scaledAppDensity(baseDensity, appScale) }
-    val configuration = remember(baseConfiguration, appScale) { scaledAppConfiguration(baseConfiguration, appScale) }
+    val configuration = remember(baseConfiguration, appScale, height) {
+        val shown = if (height <= 0) baseConfiguration else android.content.res.Configuration(baseConfiguration).apply {
+            screenHeightDp = (height / baseDensity.density).toInt()
+        }
+        scaledAppConfiguration(shown, appScale)
+    }
     CompositionLocalProvider(
         LocalPalette provides p,
         LocalSolidPalette provides solid.takeIf { look != null },

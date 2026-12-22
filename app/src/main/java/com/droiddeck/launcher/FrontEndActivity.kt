@@ -1557,7 +1557,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             val frostShown = frostShown()
             androidx.compose.runtime.LaunchedEffect(frostShown) { frost.show(frostShown) }
             val frostChoice = if (frostShown) com.droiddeck.launcher.ui.FrostChoice(frostTransparency, frostCards, frostCardTransparency) else null
-            DroidDeckTheme(theme, appScale = appScale, frost = frostChoice) {
+            DroidDeckTheme(theme, appScale = appScale, frost = frostChoice, height = foldMenus.menuHeight) {
             val palette = com.droiddeck.launcher.ui.LocalPalette.current
             val veil = com.droiddeck.launcher.ui.LocalFrost.current
             val ground = if (frost.prepared) androidx.compose.ui.Modifier.background(veil ?: palette.background) else androidx.compose.ui.Modifier
@@ -2357,6 +2357,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) {
+            foldMenus.fitOverlays()
             triggerKeys.cancel()
             stopRightStickScroll()
         }
@@ -2436,6 +2437,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var touchDragged = false
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (foldMenus.takesTouch(event)) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 com.droiddeck.launcher.ui.ScreenTaps.count++
@@ -2511,6 +2513,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     internal fun onMenuMotion(event: MotionEvent) = triggerKeys.onMotion(event)
 
+    private val foldMenus by lazy { com.droiddeck.launcher.ui.FoldMenus(this) { dispatchRightStickScroll(it, android.view.KeyCharacterMap.VIRTUAL_KEYBOARD) } }
+
     private val rightStickLayouts = HashMap<Int, Boolean>()
     private val rightStickScrollHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var rightStickScrollDeviceId = -1
@@ -2553,7 +2557,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
         val coordinates = android.view.MotionEvent.PointerCoords().apply {
             x = root.width * 0.65f
-            y = root.height * 0.5f
+            y = (foldMenus.menuHeight.takeIf { it > 0 } ?: root.height) * 0.5f
             setAxisValue(android.view.MotionEvent.AXIS_VSCROLL, -value * 3f)
         }
         val scroll = android.view.MotionEvent.obtain(
@@ -2717,6 +2721,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     override fun onStart() {
         super.onStart()
+        foldMenus.start()
         registerReceiver(wifiLocationReceiver, android.content.IntentFilter(android.location.LocationManager.MODE_CHANGED_ACTION))
         registerReceiver(dateReceiver, android.content.IntentFilter(Intent.ACTION_DATE_CHANGED))
         registerReceiver(mediaReceiver, android.content.IntentFilter().apply {
@@ -2829,6 +2834,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     override fun onStop() {
+        foldMenus.stop()
         if (!homeChoiceOpen) HomeApp.releaseUnusedHomeEntry(this)
         unregisterReceiver(wifiLocationReceiver)
         unregisterReceiver(dateReceiver)
@@ -2875,6 +2881,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     private fun refreshSecondScreenDisplays() {
         if (!::displayManager.isInitialized) return
+        foldMenus.update()
         val ownDisplayId = ownDisplayId()
         dualScreenMode = SessionPrefs.dualScreenMode(this)
         secondScreenDisplays = SecondScreenDisplays.available(displayManager, ownDisplayId)
@@ -3356,9 +3363,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     SessionPrefs.setControlsBelow(this, choice)
                     controlsBelow = choice
                     unfoldedControls = choice == SessionPrefs.ControlsBelow.ALWAYS
+                    foldMenus.update()
                 },
                 onUnfoldedControlsWithController = { on ->
                     SessionPrefs.setUnfoldedControlsWithController(this, on); unfoldedControlsWithController = on
+                    foldMenus.update()
                 },
                 onOsc = { o -> SessionPrefs.setOscMode(this, o); oscMode = o },
                 onInputSettings = { showPerformance = false; showComponents = false; showMapping = true },

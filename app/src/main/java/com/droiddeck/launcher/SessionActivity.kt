@@ -29,10 +29,6 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.window.java.layout.WindowInfoTrackerCallbackAdapter
-import androidx.window.layout.FoldingFeature
-import androidx.window.layout.WindowInfoTracker
-import androidx.window.layout.WindowLayoutInfo
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.DarkMode
@@ -200,19 +196,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var unfoldedControlsWithController by mutableStateOf(false)
     private var controlsBelow by mutableStateOf(SessionPrefs.ControlsBelow.HALF_FOLDED)
 
-    /** Window coordinates; set only while a horizontal hinge is half folded. */
-    private var hinge: android.graphics.Rect? = null
-    private val foldTracker by lazy { WindowInfoTrackerCallbackAdapter(WindowInfoTracker.getOrCreate(this)) }
-    private val foldListener = androidx.core.util.Consumer<WindowLayoutInfo> { info ->
-        val bounds = info.displayFeatures.filterIsInstance<FoldingFeature>().firstOrNull {
-            it.state == FoldingFeature.State.HALF_OPENED && it.orientation == FoldingFeature.Orientation.HORIZONTAL
-        }?.bounds
-        if (bounds != hinge) {
-            hinge = bounds
-            Log.i(TAG, if (bounds != null) "fold: half folded, hinge at $bounds" else "fold: not half folded")
-            applyUnfoldedControls()
-        }
-    }
+    private val hingeWatcher = com.droiddeck.launcher.session.HingeWatcher(this) { applyUnfoldedControls() }
     private var adaptiveSticks by mutableStateOf<Boolean?>(null)
     private var directController by mutableStateOf<Boolean?>(null)
     private var quickButtons by mutableStateOf<Map<InputCommand, Boolean>>(emptyMap())
@@ -6137,7 +6121,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         ::sessionRoot.isInitialized && glassesScreen == null && bottomGame == null && !cardboard.enabled
 
     private fun halfFold(): SessionDisplay.HalfFold? {
-        val hinge = hinge ?: return null
+        val hinge = hingeWatcher.hinge ?: return null
         if (!controlsBelowPossible() || !SessionPrefs.halfFoldControlsWanted(this, SessionState.mode,
                 pipUi || isInPictureInPictureMode)) return null
         val top = IntArray(2).also(sessionRoot::getLocationInWindow)[1] + sessionRoot.paddingTop
@@ -7786,7 +7770,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (::hud.isInitialized) hud.setBackgrounded(false)
         refreshActivityDisplayId()
         displayManager.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
-        foldTracker.addWindowLayoutInfoListener(this, mainExecutor, foldListener)
+        hingeWatcher.start()
         com.droiddeck.launcher.input.DualScreen.watchTaken(bottomScreenListener)
         for (name in arrayOf("peak_refresh_rate", "min_refresh_rate")) {
             contentResolver.registerContentObserver(android.provider.Settings.System.getUriFor(name), false, refreshSettingObserver)
@@ -7821,7 +7805,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (::hud.isInitialized) hud.setBackgrounded(true)
         updateHandCamera()
         displayManager.unregisterDisplayListener(displayListener)
-        foldTracker.removeWindowLayoutInfoListener(foldListener)
+        hingeWatcher.stop()
         com.droiddeck.launcher.input.DualScreen.unwatchTaken(bottomScreenListener)
         contentResolver.unregisterContentObserver(refreshSettingObserver)
         // Closing the presentation removes the docked Agent page and unregisters its picker.

@@ -2692,6 +2692,9 @@ object SessionPrefs {
             .apply()
     }
 
+    fun menuControlsWanted(context: Context): Boolean = controlsBelow(context) != ControlsBelow.OFF &&
+        (unfoldedControlsWithController(context) || !controllerConnected())
+
     fun halfFoldControlsWanted(context: Context, mode: String, pip: Boolean): Boolean =
         controlsBelow(context) != ControlsBelow.OFF && !pip && mode == SessionService.MODE_STEAM && builtinPad(context) &&
             (unfoldedControlsWithController(context) || !controllerConnected())
