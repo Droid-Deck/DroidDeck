@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Ποντίκι</string>
     <string name="mode_pen_touch">Αφή</string>
     <string name="mode_pen_button">Πλαϊνό κουμπί</string>
+    <string name="mode_pen_palm">Απόρριψη παλάμης</string>
     <string name="mode_osc">Χειριστήρια στην οθόνη</string>
     <string name="mode_osc_note">Το Αυτόματο εμφανίζει τα χειριστήρια όταν δεν είναι συνδεδεμένο χειριστήριο.</string>
     <string name="osc_steam_touch">Αφή Steam (beta)</string>
@@ -312,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">Εναλλαγή A/B και X/Y</string>
+    <string name="switch_pro_input_hint">Για τον παίκτη 1: επιλέξτε το χειριστήριο που στέλνει A από δεξιά και X από πάνω. Αφήστε το ανενεργό για τη διάταξη κουμπιών Xbox.</string>
     <string name="mode_controller_x360">Χειριστήριο Xbox 360</string>
     <string name="mode_controller_note">Deck: κουμπί Quick Access και γυροσκόπιο. Steam Controller: το ίδιο, με αίσθηση λαβής στα πίσω κουμπιά. DualShock 4 και DualSense: γυροσκόπιο, και τα trackpad ως πινακίδα αφής τους. Xbox 360: ανοίξτε το Quick Access με Guide+A.</string>
     <string name="mode_back">Πίσω</string>
@@ -546,6 +549,7 @@
     <string name="game_settings_default">Προεπιλογή</string>
     <string name="game_settings_default_detail">Επαναφέρει ό,τι άλλαξε για αυτό το παιχνίδι στις ρυθμίσεις της εφαρμογής.</string>
     <string name="game_sync_custom">Προσαρμοσμένες μεταβλητές συγχρονισμού</string>
+    <string name="game_locale_title">Περιοχή</string>
     <string name="comp_game_proton_live">Η επιλογή Proton του %1$s αποθηκεύτηκε και είναι διαθέσιμη στο Steam τώρα.</string>
     <string name="comp_game_proton_next">Η επιλογή Proton του %1$s αποθηκεύτηκε. Κάντε επανεκκίνηση του Steam πριν εκκινήσετε το παιχνίδι.</string>
     <string name="comp_game_proton_not_runnable">Το %1$s δεν μπορεί να χρησιμοποιήσει το επιλεγμένο Proton σε αυτή τη συσκευή.</string>
@@ -831,6 +835,8 @@
     <string name="drawer_relative_mouse_off">Ανενεργό</string>
     <string name="drawer_pc_keyboard">Πληκτρολόγιο PC</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Πεδία κειμένου επιφάνειας εργασίας</string>
+    <string name="drawer_desktop_keyboard_none">Τίποτα</string>
     <string name="drawer_second_screen">Δεύτερη οθόνη</string>
     <string name="drawer_second_screen_shows">Εμφανίζει</string>
     <string name="drawer_android_apps">Εφαρμογές Android</string>
@@ -886,6 +892,10 @@
     <string name="setup_gpu_untested">Μη δοκιμασμένη GPU</string>
     <string name="setup_gpu_unsupported">Η GPU δεν υποστηρίζεται</string>
     <string name="setup_gpu_bridged">GPU μέσω γέφυρας Mali</string>
+    <string name="setup_gpu_venus">GPU μέσω Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s μέσω της εικονικοποίησης Vulkan Venus</string>
+    <string name="setup_gpu_open_driver">GPU μέσω ανοιχτού προγράμματος οδήγησης</string>
+    <string name="setup_gpu_open_driver_detail">%s μέσω του επιλεγμένου ανοιχτού προγράμματος οδήγησης GPU</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">Δεν υπάρχει συμβατό υποσύστημα γραφικών για %1$s. Το Steam μπορεί να εμφανίσει μαύρη οθόνη.</string>
@@ -978,6 +988,9 @@
     <string name="setup_home_game_space_first">Στην Προσθήκη παιχνιδιών, ορίστε το DroidDeck σε Συμπερίληψη</string>
     <string name="setup_orientation">Προσανατολισμός</string>
     <string name="setup_launcher_orientation">Προσανατολισμός launcher</string>
+    <string name="setup_android_app_display">Οθόνη εφαρμογών Android</string>
+    <string name="setup_android_app_display_hint">Χρησιμοποιεί την κύρια οθόνη αν δεν υπάρχει διαθέσιμη δευτερεύουσα οθόνη.</string>
+    <string name="setup_android_app_display_ask">Να γίνεται ερώτηση</string>
     <string name="setup_launcher_orientation_auto">Ακολουθεί την περιστροφή της συσκευής</string>
     <string name="setup_orientation_portrait">Κατακόρυφος</string>
     <string name="setup_session_orientation">Προσανατολισμός συνεδρίας</string>
@@ -2174,6 +2187,8 @@
     <string name="bottom_bar_show">Εμφάνιση γραμμής</string>
     <string name="bottom_brightness">Φωτεινότητα κάτω οθόνης</string>
     <string name="bottom_screen_off">Απενεργοποίηση κάτω οθόνης</string>
+    <string name="phone_screen_off">Απενεργοποίηση αυτής της οθόνης</string>
+    <string name="phone_screen_keep_on">Διατήρηση αυτής της οθόνης ενεργής</string>
     <string name="bottom_page_guides">Οδηγοί</string>
     <string name="bottom_guides_no_game">Ξεκινήστε ένα παιχνίδι για να δείτε εδώ τους οδηγούς του στο Steam.</string>
     <string name="bottom_guides_continue">Συνέχεια ανάγνωσης</string>
@@ -2722,6 +2737,11 @@
     <string name="display_filter_live">Εφαρμόζεται σε πραγματικό χρόνο. Κοινό για το Steam και την Επιφάνεια εργασίας.</string>
     <string name="display_filter_note">Τα FSR, GSR και NIS εφαρμόζονται κατά τη μεγέθυνση της εικόνας συνεδρίας. Το Μόνο όξυνση λειτουργεί και χωρίς μεγέθυνση.</string>
     <string name="display_sharpness">Οξύτητα φίλτρου</string>
+    <string name="display_desktop_compositor">Συνθέτης επιφάνειας εργασίας</string>
+    <string name="display_software_rendering">Εξαναγκασμός απόδοσης λογισμικού</string>
+    <string name="display_software_rendering_hint">Η ενεργοποίηση μπορεί να διορθώσει μαύρη οθόνη ή σφάλματα απόδοσης στη λειτουργία επιφάνειας εργασίας σε ορισμένες συσκευές, αλλά μπορεί να μειώσει τις επιδόσεις.</string>
+    <string name="display_software_rendering_locked">Σύγκρουση ρυθμίσεων· δεν μπορεί να αλλάξει</string>
+    <string name="display_software_rendering_failed">Δεν ήταν δυνατή η αλλαγή της απόδοσης λογισμικού</string>
     <string name="display_look_filter">%1$s Ορίζει την κλιμάκωση σε %2$s.</string>
     <string name="display_match_screen">Αντιστοίχιση οθόνης (%1$d×%2$d)</string>
     <string name="display_follow_screen">Ακολούθηση οθόνης (αλλάζει μέγεθος όταν διπλώνει ή ξεδιπλώνει)</string>
@@ -4057,6 +4077,8 @@
     <string name="session_end_steam_try_x64">Μπορείτε να δοκιμάσετε Ρυθμίσεις Steam → Πελάτης Steam → x86-64 (πειραματικό). Απαιτεί επιπλέον λήψη και μπορεί να είναι πιο αργό.</string>
     <string name="session_end_fex_kernel">Τα προγράμματα x86 και το πρόγραμμα-πελάτης Steam x86-64 εκτελούνται μέσω του FEX, το οποίο δεν μπορεί να εκτελεστεί επειδή ο πυρήνας Linux αυτής της συσκευής (%1$s) δεν εκθέτει τους καταχωρητές αναγνώρισης CPU (λείπει το cpuid).</string>
     <string name="session_end_vulkan_device">Το πρόγραμμα οδήγησης γραφικών Linux δεν βρήκε χρησιμοποιήσιμη συσκευή Vulkan. Ελέγξτε ότι το επιλεγμένο πρόγραμμα οδήγησης GPU Linux υποστηρίζει αυτή τη GPU.</string>
+    <string name="session_end_gpu_device_lost">Το πρόγραμμα οδήγησης γραφικών σταμάτησε να ανταποκρίνεται (VK_ERROR_DEVICE_LOST). Δοκιμάστε να απενεργοποιήσετε την παρουσίαση χωρίς αντιγραφή ή να περιορίσετε τον ρυθμό καρέ.</string>
+    <string name="session_end_gpu_device_lost_venus">Το πρόγραμμα οδήγησης γραφικών σταμάτησε να ανταποκρίνεται (VK_ERROR_DEVICE_LOST). Δοκιμάστε να ενεργοποιήσετε το Mali (Venus) στη ρύθμιση, να απενεργοποιήσετε την παρουσίαση χωρίς αντιγραφή ή να περιορίσετε τον ρυθμό καρέ.</string>
     <string name="session_end_gpu_unsupported">Αυτή η συνεδρία δεν μπορεί να ξεκινήσει επειδή αυτή η GPU δεν έχει συμβατό πρόγραμμα οδήγησης Vulkan για Linux στην τρέχουσα ρύθμιση. Τα προγράμματα οδήγησης Adreno Turnip δεν μπορούν να ενεργοποιήσουν υποστήριξη για GPU MediaTek/Mali.</string>
     <string name="session_end_inet_blocked">Το Android αποκλείει την πρόσβαση του DroidDeck στο δίκτυο, κάτι που διακόπτει και τις εσωτερικές τοπικές συνδέσεις του Steam. Επιτρέψτε την πρόσβαση στο δίκτυο ή στα δεδομένα κινητής για το DroidDeck στις Πληροφορίες εφαρμογής και δοκιμάστε ξανά.</string>
     <string name="setup_group_memory">Μνήμη</string>
@@ -4704,14 +4726,9 @@
     <string name="drawer_open_steam_qam">Άνοιγμα</string>
     <string name="report_problem">Αναφορά προβλήματος</string>
     <string name="report_problem_hint">Κοινοποιεί τα αρχεία καταγραφής αυτής της συνεδρίας για αναφορά σφάλματος</string>
-    <string name="drawer_hint_steam">Το Πίσω ανοίγει αυτό το μενού · Δύο πατήματα Πίσω ανοίγουν το μενού Steam</string>
-    <string name="drawer_hint">Το Πίσω ανοίγει αυτό το μενού</string>
-    <string name="drawer_hint_button">Το %1$s ανοίγει αυτό το μενού</string>
-    <string name="drawer_hint_steam_inverted">Δύο πατήματα Πίσω ανοίγουν αυτό το μενού · Ένα πάτημα Πίσω ανοίγει το μενού Steam</string>
     <string name="drawer_corner_tap">Το πάτημα της γωνίας ανοίγει αυτό το μενού</string>
     <string name="drawer_docked_menu_controller">Τα φυσικά χειριστήρια μπορούν να χρησιμοποιούν την κάτω οθόνη</string>
     <string name="drawer_corner_tap_hint">Διπλό πάτημα στην πάνω δεξιά γωνία, για συσκευές χωρίς κουμπί Πίσω</string>
-    <string name="drawer_handle">Άνοιγμα του μενού συνεδρίας</string>
     <string name="play_needs_you">Οι ρυθμίσεις χρειάζονται εσάς</string>
     <string name="library_accounts">Λογαριασμοί καταστημάτων</string>
     <string name="library_account_sign_in">Σύνδεση</string>

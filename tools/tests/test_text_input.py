@@ -374,6 +374,8 @@ class TextInputTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.dir = Path(self.temp.name)
         self.log = self.dir / "helper.log"
+        self.bin = self.dir / "bin"
+        self.bin.mkdir()
         try:
             self.lib = libx11()
         except OSError as error:
@@ -422,6 +424,8 @@ class TextInputTest(unittest.TestCase):
                         "the text bridge %s does not exist; the helper never started" % HELPER)
         env = dict(os.environ)
         env["DISPLAY"] = display
+        # The helper finds xclip through PATH; each test decides whether it exists.
+        env["PATH"] = str(self.bin)
         env.pop("STEAM_GAME_DISPLAY_0", None)
         if game_display is not None:
             env["STEAM_GAME_DISPLAY_0"] = game_display
@@ -531,6 +535,70 @@ class TextInputTest(unittest.TestCase):
         self.assertEqual(consumer.snapshot, consumer.keymap(),
                          "the bridge did not restore the keyboard map")
         self.assertNotIn(SAMPLE.encode(), self.output_bytes(), "the bridge logged the text it typed")
+
+    def provide_xclip(self, output):
+        # Absolute interpreter path: the helper's PATH holds only this folder,
+        # so a shell script could not find cat (or anything else).
+        script = self.bin / "xclip"
+        script.write_text("#!%s\nimport sys\nopen(%r, 'wb').write(sys.stdin.buffer.read())\n"
+                          "open(%r, 'w').write(' '.join(sys.argv[1:]))\n"
+                          % (sys.executable, str(output), str(output) + ".args"))
+        script.chmod(0o755)
+
+    def test_non_ascii_text_is_pasted_into_an_x11_client(self):
+        display = self.start_display()
+        consumer = self.consume(display)
+        clipboard = self.dir / "clipboard.txt"
+        self.provide_xclip(clipboard)
+        socket_path = self.dir / "text-input.sock"
+        process = self.start_helper(socket_path, display)
+        self.assertEqual(ACK_OK, self.commit(socket_path, SAMPLE))
+        self.assertTrue(consumer.wait_for(2),
+                        "the X11 client saw no Ctrl+V for the pasted text")
+        self.assertEqual([37, 55], consumer.press_keycodes(),
+                         "the text must be pasted with Ctrl+V, not typed as keysyms")
+        self.assertEqual([37, 55], consumer.release_keycodes(),
+                         "a key was pressed without its release")
+        self.assertEqual(SAMPLE, clipboard.read_text(),
+                         "the text was not published on the CLIPBOARD selection")
+        self.stop_helper(process)
+        self.assertEqual(consumer.snapshot, consumer.keymap(),
+                         "the bridge changed the keyboard map")
+        self.assertEqual([], consumer.pressed_keys(), "the bridge left keys held down")
+
+    def test_forward_delete_stays_on_the_keycode_path(self):
+        display = self.start_display()
+        consumer = self.consume(display)
+        clipboard = self.dir / "clipboard.txt"
+        self.provide_xclip(clipboard)
+        socket_path = self.dir / "text-input.sock"
+        process = self.start_helper(socket_path, display)
+        self.assertEqual(ACK_OK, self.commit(socket_path, "\x7f"),
+                         "the bridge did not accept Forward Delete")
+        self.assertTrue(consumer.wait_for(1),
+                        "the X11 client saw no key press for Forward Delete")
+        self.assertEqual([0xffff], consumer.keysyms(),
+                         "Forward Delete must still reach the client as XK_Delete")
+        self.assertFalse(clipboard.exists(),
+                         "Forward Delete must not be published on the clipboard")
+        self.stop_helper(process)
+
+    def test_controls_in_a_mixed_frame_still_arrive_as_keys(self):
+        display = self.start_display()
+        consumer = self.consume(display)
+        clipboard = self.dir / "clipboard.txt"
+        self.provide_xclip(clipboard)
+        socket_path = self.dir / "text-input.sock"
+        process = self.start_helper(socket_path, display)
+        self.assertEqual(ACK_OK, self.commit(socket_path, "中文\r"),
+                         "the bridge did not accept a mixed frame")
+        self.assertTrue(consumer.wait_for(3),
+                        "the X11 client saw no Ctrl+V and Return for the mixed frame")
+        self.assertEqual("中文", clipboard.read_text(),
+                         "only the text run of the frame belongs on the clipboard")
+        self.assertEqual(KEYSYM_RETURN, consumer.keysyms()[-1],
+                         "the newline in a mixed frame must still arrive as XK_Return")
+        self.stop_helper(process)
 
     def test_adjacent_commits_reach_the_client_in_order(self):
         display = self.start_display()
@@ -663,6 +731,30 @@ class TextInputTest(unittest.TestCase):
         self.assertEqual([], consumer.pressed_keys())
         self.assertEqual(consumer.snapshot, consumer.keymap())
 
+    def test_a_mixed_frame_that_does_not_fit_is_refused_before_any_key(self):
+        display = self.start_display()
+        consumer = self.consume(display)
+        socket_path = self.dir / "text-input.sock"
+        process = self.start_helper(socket_path, display)
+        lowest, width, values = consumer.snapshot
+        modifiers = consumer.modifier_codes()
+        empty = 0
+        for index in range(len(values) // width):
+            keycode = lowest + index
+            if keycode < 8 or keycode > 255 or keycode in modifiers:
+                continue
+            if not any(values[index * width:(index + 1) * width]):
+                empty += 1
+        flood = "\r".join(chr(0x4E00 + offset) for offset in range(empty + 1))
+        self.assertEqual(ACK_FAILED, self.commit(socket_path, flood),
+                         "a frame whose runs need more keysyms than empty rows must be refused")
+        time.sleep(0.5)
+        self.assertEqual(0, consumer.press_count(),
+                         "a refused frame injected keys for its early runs")
+        self.assertEqual(consumer.snapshot, consumer.keymap(),
+                         "a refused frame changed the keyboard map")
+        self.stop_helper(process)
+
     def assert_routing(self, publish):
         main = self.start_display()
         game = self.start_display()
@@ -685,6 +777,26 @@ class TextInputTest(unittest.TestCase):
 
     def test_two_displays_route_to_the_gamescope_format32_property(self):
         self.assert_routing(lambda root, display: root.set_packed_cardinals(FOCUS_PROPERTY, display))
+
+    def test_two_displays_paste_publishes_on_the_focused_display(self):
+        main = self.start_display()
+        game = self.start_display()
+        main_consumer = self.consume(main)
+        game_consumer = self.consume(game)
+        root = XRoot(self.lib, main)
+        self.addCleanup(root.close)
+        root.set_string(FOCUS_PROPERTY, game.encode())
+        clipboard = self.dir / "clipboard.txt"
+        self.provide_xclip(clipboard)
+        socket_path = self.dir / "text-input.sock"
+        self.start_helper(socket_path, main, game_display=game)
+        self.assertEqual(ACK_OK, self.commit(socket_path, SAMPLE))
+        self.assertTrue(game_consumer.wait_for(2), "the focused display saw no Ctrl+V")
+        args = Path(str(clipboard) + ".args").read_text().split()
+        self.assertEqual(game, args[args.index("-display") + 1],
+                         "the selection must be published where Ctrl+V lands")
+        time.sleep(0.3)
+        self.assertEqual(0, main_consumer.press_count(), "Ctrl+V went to both displays")
 
     def test_ambiguous_routing_injects_nothing(self):
         main = self.start_display()
@@ -762,6 +874,7 @@ class TextInputTest(unittest.TestCase):
 
         class FakeBridge:
             type_text = bridge_type.type_text
+            reserve_text = bridge_type.reserve_text
 
             def target_display(self):
                 return ":fake"

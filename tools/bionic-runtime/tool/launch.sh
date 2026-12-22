@@ -244,6 +244,9 @@ SEMPOOL=
 case "${DD_SEMPOOL:-}" in ""|0) ;; *) SEMPOOL=$PACK/preload/libsempool.so: ;; esac
 PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$PACK/preload/libfakeinput.so:$PACK/preload/libsteamshm.so
 WINE_PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$SEMPOOL$PACK/preload/libfakeinput.so:$PACK/preload/libsteamshm.so
+# libhnavenhancements.so: an empty stand-in for Honor's media plugin (see hnavstub.c).
+PRELOAD=$PRELOAD:$PACK/preload/libhnavenhancements.so
+WINE_PRELOAD=$WINE_PRELOAD:$PACK/preload/libhnavenhancements.so
 wine_() { LD_LIBRARY_PATH=$WINE_LIBS LD_PRELOAD=$WINE_PRELOAD "$LINKER" "$F/lib/wine/aarch64-unix/wine" "$@"; }
 wineserver_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$LINKER" "$F/bin/wineserver" "$@"; }
 

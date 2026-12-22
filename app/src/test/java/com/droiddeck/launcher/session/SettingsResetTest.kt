@@ -37,6 +37,7 @@ class SettingsResetTest {
         SessionPrefs.setDiskSpill(app, true)
         SessionPrefs.setPenSetting(app, "pen", SessionPrefs.PEN_TOUCH)
         SessionPrefs.setPenSetting(app, "penButton", SessionPrefs.PEN_BUTTON_OFF)
+        SessionPrefs.setPenPalm(app, false)
         SessionPrefs.setPenSeen(app)
         SessionPrefs.setUnfoldedControlsWithController(app, true)
         SessionPrefs.setNoXalia(app, false)
@@ -54,6 +55,7 @@ class SettingsResetTest {
         SessionPrefs.setDroidDeckHudPosition(app, 120f, 40f)
         ControllerPrefs.setOpacity(app, 40)
         AppUiPrefs.setScale(app, 150)
+        AppUiPrefs.setAndroidAppDisplay(app, AppUiPrefs.ANDROID_APP_DISPLAY_SECONDARY)
         FrameGen.set(app, FrameGen.Mode(FrameGen.ENGINE_DDFG, 3))
         prefs("steam_touch").edit().putBoolean("gyro", false).commit()
 
@@ -83,6 +85,7 @@ class SettingsResetTest {
         assertNull(SessionPrefs.droidDeckHudPosition(app))
         assertEquals(100, ControllerPrefs.read(app).opacity)
         assertEquals(AppUiPrefs.DEFAULT_SCALE, AppUiPrefs.scale(app))
+        assertEquals(AppUiPrefs.ANDROID_APP_DISPLAY_ASK, AppUiPrefs.androidAppDisplay(app))
         assertEquals(FrameGen.Mode.OFF.engine, FrameGen.engine(app))
         assertFalse(prefs("steam_touch").contains("gyro"))
     }

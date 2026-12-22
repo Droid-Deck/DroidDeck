@@ -441,6 +441,57 @@ class OpenSslShaNiTest(unittest.TestCase):
         self.assertNotIn(key, json.loads(self.cache.read_text()))
 
 
+class GameLocaleTest(unittest.TestCase):
+    def setUp(self):
+        self.locale = MODULE["game_locale"]
+        self.configured = MODULE["configured_lang"]
+        self.root = tempfile.TemporaryDirectory()
+        self.addCleanup(self.root.cleanup)
+        for name in ("de_DE.utf8", "ja_JP.utf8"):
+            directory = Path(self.root.name) / name
+            directory.mkdir()
+            (directory / "LC_CTYPE").write_bytes(b"")
+        self.patch = patch.dict(self.locale.__globals__, {"locale_present": lambda name, root=Path(self.root.name): MODULE["locale_present"](name, root)})
+        self.patch.start()
+        self.addCleanup(self.patch.stop)
+
+    def test_game_lang_wins_when_the_runtime_has_it(self):
+        env = self.locale({"LANG": "ja_JP.UTF-8", "DROIDDECK_LOCALE": "de_DE.UTF-8"}, True)
+        self.assertEqual(env["LANG"], "ja_JP.UTF-8")
+        self.assertEqual(env["LANGUAGE"], "ja_JP:ja")
+
+    def test_locale_stored_in_the_archive_is_recognised(self):
+        root = Path(self.root.name)
+        (root / "locale-archive").write_bytes(b"")
+        present = MODULE["locale_present"]
+        done = type("Done", (), {"stdout": "C\nfr_FR.utf8\n"})()
+        with patch.dict(present.__globals__, {"subprocess": type("S", (), {"run": staticmethod(lambda *a, **k: done), "SubprocessError": Exception})}):
+            self.assertTrue(present("fr_FR.UTF-8", root))
+            self.assertFalse(present("it_IT.UTF-8", root))
+
+    def test_missing_game_lang_keeps_the_environment(self):
+        env = {"LANG": "fr_FR.UTF-8"}
+        self.assertEqual(self.locale(env, True), env)
+
+    def test_unconfigured_game_follows_the_session_locale(self):
+        env = self.locale({"LANG": "C", "DROIDDECK_LOCALE": "de_DE.UTF-8"})
+        self.assertEqual(env["LANG"], "de_DE.UTF-8")
+
+    def test_unconfigured_game_without_session_locale_is_untouched(self):
+        env = {"LANG": "en_US.UTF-8"}
+        self.assertEqual(self.locale(env), env)
+
+    def test_invalid_names_are_ignored(self):
+        env = {"LANG": "de_DE; rm -rf /"}
+        self.assertEqual(self.locale(env, True), env)
+
+    def test_configured_lang_reads_only_the_games_own_entry(self):
+        config = {"games": {"1": {"LANG": "de_DE.UTF-8"}, "2": {}}}
+        self.assertTrue(self.configured(config, "1"))
+        self.assertFalse(self.configured(config, "2"))
+        self.assertFalse(self.configured(config, "3"))
+
+
 class ProducerAcquireGameEnvironmentTest(unittest.TestCase):
     def test_prefixed_opt_in_enters_only_the_game_environment(self):
         key = "DROIDDECK_GAME_FRAME_ACQUIRE"
@@ -1203,6 +1254,126 @@ class SystemGraphicsLaunchTest(unittest.TestCase):
             self.assertEqual(actual_env["DD_SYNC_PACK"], "selected")
 
 
+class LaunchSettingsRecordTest(unittest.TestCase):
+    def test_names_only_the_launched_game_settings_tool_arguments_and_effective_fex(self):
+        config = {"version": 1, "shared": {"DXVK_HUD": "fps"},
+                  "games": {"42": {"FEX_MULTIBLOCK": "0", "WINEDLLOVERRIDES": "a b", "PROTON_LOG": None},
+                            "43": {"FEX_TSOENABLED": "0"}}}
+        command = ["/compat/DroidDeck-Proton/proton", "waitforexitandrun", "/games/My Game/game.exe", "-dx11"]
+        env = {"FEX_MULTIBLOCK": "0", "FEX_TSOENABLED": "1", "DXVK_HUD": "fps"}
+        self.assertEqual([
+            "game 42 settings: FEX_MULTIBLOCK=0 PROTON_LOG unset WINEDLLOVERRIDES='a b'",
+            "game 42 tool: /compat/DroidDeck-Proton/proton",
+            "game 42 launch: '/games/My Game/game.exe' -dx11",
+            "game 42 FEX: FEX_MULTIBLOCK=0 FEX_TSOENABLED=1",
+        ], MODULE["launch_settings"]("42", config, command, env))
+
+    def test_credential_values_are_redacted_and_the_command_is_unchanged(self):
+        config = {"version": 1, "games": {"42": {"STEAM_PASSWORD": "hunter2", "FEX_MULTIBLOCK": "0"}}}
+        command = ["/proton", "waitforexitandrun", "/games/game.exe", "+password", "hunter2", "-dx11",
+                   "--auth-token=abc123", "/secret", "s3cr3t", "-windowed", "+connect", "1.2.3.4"]
+        original = list(command)
+        record = MODULE["launch_settings"]("42", config, command, {})
+        self.assertEqual("game 42 settings: FEX_MULTIBLOCK=0 STEAM_PASSWORD=<redacted>", record[0])
+        self.assertEqual("game 42 launch: /games/game.exe +password <redacted> -dx11 --auth-token=<redacted> "
+                         "/secret <redacted> -windowed +connect 1.2.3.4", record[2])
+        self.assertNotIn("hunter2", "\n".join(record))
+        self.assertNotIn("abc123", "\n".join(record))
+        self.assertNotIn("s3cr3t", "\n".join(record))
+        self.assertEqual(original, command)
+
+    def test_a_companion_packages_arguments_are_hidden(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            companions = home / ".config/droiddeck/companions.json"
+            companions.parent.mkdir(parents=True)
+            companions.write_text(json.dumps({"games": {"42": {"id": "overlay", "args": ["-link", "s3cr3t"]}}}))
+            probe = home / "proton"
+            probe.write_text("#!" + sys.executable + "\nimport sys\nprint(sys.argv[2:])\n")
+            probe.chmod(0o755)
+            env = dict(os.environ, HOME=tmp, STEAM_COMPAT_DATA_PATH=str(home / "compatdata/42"))
+            game = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "waitforexitandrun",
+                                   "/games/game.exe", "-dx11"], env=env, text=True, capture_output=True, check=True)
+        self.assertEqual("['/games/game.exe', '-dx11', '-link', 's3cr3t']", game.stdout.strip())
+        self.assertIn("droiddeck-game-env: game 42 launch: /games/game.exe -dx11 <redacted> <redacted>\n", game.stderr)
+        self.assertNotIn("s3cr3t", game.stderr)
+
+    def test_paths_and_ordinary_options_naming_no_credential_stay_visible(self):
+        command = ["/proton", "waitforexitandrun", "/games/tokens/game.exe", "-passes", "2", "-skipintro",
+                   "-width=1280", "-user", "player"]
+        self.assertEqual("game 42 launch: /games/tokens/game.exe -passes 2 -skipintro -width=1280 -user player",
+                         MODULE["launch_settings"]("42", None, command, {})[2])
+
+    def test_colon_form_credential_values_are_redacted(self):
+        command = ["/proton", "waitforexitandrun", "/games/game.exe", "/password:hunter2", "-token:xyz",
+                   "-res:1280x720", "C:\\Games\\game.exe"]
+        record = MODULE["launch_settings"]("42", None, command, {})
+        self.assertEqual("game 42 launch: /games/game.exe /password:<redacted> -token:<redacted> -res:1280x720 "
+                         "'C:\\Games\\game.exe'", record[2])
+        self.assertNotIn("hunter2", "\n".join(record))
+        self.assertNotIn("xyz", "\n".join(record))
+
+    def test_url_credentials_inside_values_are_redacted_and_the_rest_stays_visible(self):
+        config = {"version": 1, "games": {"42": {
+            "DATABASE_URL": "https://user:hunter2@db.example/app?mode=ro&access_token=abc123&lang=en",
+            "PROXY": "socks5://proxy.example:1080", "MAIL": "me@example.org"}}}
+        command = ["/proton", "waitforexitandrun", "/games/game.exe", "-connect=wss://bob:s3cr3t@host:9000/play",
+                   "https://host/join?ticket=xyz&room=7", "-res:1280x720"]
+        original = list(command)
+        record = MODULE["launch_settings"]("42", config, command, {})
+        self.assertEqual("game 42 settings: DATABASE_URL='https://<redacted>@db.example/app?mode=ro"
+                         "&access_token=<redacted>&lang=en' MAIL=me@example.org PROXY=socks5://proxy.example:1080",
+                         record[0])
+        self.assertEqual("game 42 launch: /games/game.exe '-connect=wss://<redacted>@host:9000/play' "
+                         "'https://host/join?ticket=<redacted>&room=7' -res:1280x720", record[2])
+        for secret in ("user", "hunter2", "abc123", "bob", "s3cr3t", "xyz"):
+            self.assertNotIn(secret, "\n".join(record))
+        self.assertEqual(original, command)
+
+    def test_credential_named_fex_values_are_redacted_on_the_fex_line(self):
+        config = {"version": 1, "games": {"42": {"FEX_TOKEN": "abc", "FEX_MULTIBLOCK": "0"}}}
+        record = MODULE["launch_settings"]("42", config, ["/proton", "waitforexitandrun"],
+                                           {"FEX_TOKEN": "abc", "FEX_MULTIBLOCK": "0"})
+        self.assertEqual("game 42 settings: FEX_MULTIBLOCK=0 FEX_TOKEN=<redacted>", record[0])
+        self.assertEqual("game 42 FEX: FEX_MULTIBLOCK=0 FEX_TOKEN=<redacted>", record[3])
+        self.assertNotIn("abc", "\n".join(record))
+
+    def test_a_game_without_own_settings_or_valid_configuration_says_so(self):
+        for config in (None, {"version": 1}, {"version": 1, "games": []}, [], {"version": 1, "games": {"42": "x"}}):
+            with self.subTest(config=config):
+                self.assertEqual([
+                    "game 42 settings: none",
+                    "game 42 tool: /proton",
+                    "game 42 launch: none",
+                    "game 42 FEX: FEX defaults",
+                ], MODULE["launch_settings"]("42", config, ["/proton", "waitforexitandrun"], {}))
+
+    def test_game_launch_writes_the_record_and_installer_runs_do_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            config = home / ".config/droiddeck/game-environment.json"
+            config.parent.mkdir(parents=True)
+            config.write_text(json.dumps({"version": 1, "shared": {"FEX_MULTIBLOCK": "1", "FEX_TSOENABLED": "0"},
+                                          "games": {"42": {"FEX_MULTIBLOCK": "0", "FEX_TSOENABLED": "1"},
+                                                    "43": {"FEX_X87REDUCEDPRECISION": "1"}}}))
+            probe = home / "proton"
+            probe.write_text("#!" + sys.executable + "\nimport os\nprint(os.environ.get('FEX_MULTIBLOCK', ''))\n")
+            probe.chmod(0o755)
+            env = {key: value for key, value in os.environ.items() if not key.startswith("FEX_")}
+            env.update(HOME=tmp, STEAM_COMPAT_DATA_PATH=str(home / "compatdata/42"))
+            game = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "waitforexitandrun"],
+                                  env=env, text=True, capture_output=True, check=True)
+            installer = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "run"],
+                                       env=env, text=True, capture_output=True, check=True)
+        self.assertEqual("0", game.stdout.strip())
+        self.assertIn("droiddeck-game-env: game 42 settings: FEX_MULTIBLOCK=0 FEX_TSOENABLED=1\n", game.stderr)
+        self.assertIn("droiddeck-game-env: game 42 tool: %s\n" % probe, game.stderr)
+        self.assertIn("droiddeck-game-env: game 42 launch: none\n", game.stderr)
+        self.assertIn("droiddeck-game-env: game 42 FEX: FEX_MULTIBLOCK=0 FEX_TSOENABLED=1\n", game.stderr)
+        self.assertNotIn("FEX_X87REDUCEDPRECISION", game.stderr)
+        self.assertNotIn("game 42 settings", installer.stderr)
+
+
 class SlayTheSpire2LaunchTest(unittest.TestCase):
     def test_automatic_flag_reaches_the_real_proton_launch_entry_point(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1487,6 +1658,36 @@ class ReadConfigMappingTest(unittest.TestCase):
             self.assertEqual(COMPAT["read_config_mapping"](str(config)), {})
 
 
+def launch_stubs(changes):
+    return {
+        "game_gpu": lambda env: env,
+        "install_scripts_done": lambda scripts, env: False,
+        "scripts_digest": lambda scripts: None,
+        "restore_compatible_system_dlls": lambda *args: [],
+        "gl_vsync": lambda env: False,
+        "game_images": lambda env: None,
+        "skip_red_launcher": lambda command: command,
+        "ubisoft_overlay_off": lambda env: None,
+        "project_zomboid_jvm": lambda command: None,
+        "engine_fixes": lambda *args: ({}, [], []),
+        "dirt_ws2_wanted": lambda *args: None,
+        "apply_game_debug_logs": lambda env, config, debug_dir: env,
+        "offline_without_anticheat": lambda command, env: command,
+        "game_logs": lambda command, env, app_id: env,
+        "directaudio_settings": lambda env: env,
+        "render_path_defaults": lambda *args: None,
+        "bridge_feature_level": lambda env: None,
+        "force_ssbs": lambda command, env: env,
+        "game_cores": lambda env: None,
+        "cpu_topology": lambda env, command: None,
+        "ego_core_plan": lambda *args: None,
+        "runpy": mock.Mock(run_path=lambda *args: {"launch": lambda command, env: None}),
+        "load_sync": lambda: {},
+        "select_sync": lambda command, env, sync: (command, env),
+        **changes,
+    }
+
+
 class GameEnvironmentTest(unittest.TestCase):
     def test_component_filter_and_prefix_repair_use_per_game_proton_architecture(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1497,36 +1698,12 @@ class GameEnvironmentTest(unittest.TestCase):
                                           "games": {"42": {"PROTON_USE_ARM64": "0"}}}))
             seen_components, seen_repair, seen_start, seen_mark = [], [], [], []
             globals = MODULE["main"].__globals__
-            stubs = {
-                "game_gpu": lambda env: env,
+            stubs = launch_stubs({
                 "mark_install_scripts": lambda command, env: seen_mark.append(env.copy()) or [],
-                "install_scripts_done": lambda scripts, env: False,
-                "scripts_digest": lambda scripts: None,
                 "win_components": lambda *args: seen_components.append(args[3]) or "",
-                "restore_compatible_system_dlls": lambda *args: [],
                 "repair_foreign_system_dlls": lambda *args: seen_repair.append(args[2]) or [],
-                "gl_vsync": lambda env: False,
-                "game_images": lambda env: None,
-                "skip_red_launcher": lambda command: command,
-                "ubisoft_overlay_off": lambda env: None,
-                "project_zomboid_jvm": lambda command: None,
-                "engine_fixes": lambda *args: ({}, [], []),
-                "dirt_ws2_wanted": lambda *args: None,
-                "apply_game_debug_logs": lambda env, config, debug_dir: env,
-                "offline_without_anticheat": lambda command, env: command,
-                "game_logs": lambda command, env, app_id: env,
-                "directaudio_settings": lambda env: env,
-                "render_path_defaults": lambda *args: None,
-                "bridge_feature_level": lambda env: None,
-                "force_ssbs": lambda command, env: env,
-                "game_cores": lambda env: None,
-                "cpu_topology": lambda env, command: None,
-                "ego_core_plan": lambda *args: None,
-                "runpy": mock.Mock(run_path=lambda *args: {"launch": lambda command, env: None}),
-                "load_sync": lambda: {},
-                "select_sync": lambda command, env, sync: (command, env),
                 "start": lambda command, env, *args: seen_start.append(env) or 7,
-            }
+            })
             environment = {"HOME": tmp, "STEAM_COMPAT_DATA_PATH": "/compatdata/42", "PROTON_USE_ARM64": "1"}
             command = ["/stock/proton", "waitforexitandrun", "/game/game.exe"]
             with patch.dict(os.environ, environment, clear=True), patch.object(sys, "argv", ["game-env", *command]), \
@@ -1544,6 +1721,44 @@ class GameEnvironmentTest(unittest.TestCase):
                 self.assertEqual(MODULE["main"](), 7)
             self.assertEqual(["1"], [env["PROTON_USE_ARM64"] for env in seen_mark])
             self.assertEqual(["1"], [env["PROTON_USE_ARM64"] for env in seen_start])
+
+    def test_a_users_mscoree_override_beats_the_component_choice(self):
+        for saved, shared, inherited, expected in (
+            ({}, {}, {}, "b"),
+            ({"WINEDLLOVERRIDES": "mscoree=n"}, {}, {}, "n"),
+            ({}, {"WINEDLLOVERRIDES": "mscoree=n"}, {}, "n"),
+            ({}, {}, {"WINEDLLOVERRIDES": "d3d9,mscoree=n"}, "n"),
+            ({}, {}, {"WINEDLLOVERRIDES": "d3d9=n"}, "b"),
+        ):
+            with self.subTest(saved=saved, shared=shared, inherited=inherited), tempfile.TemporaryDirectory() as tmp:
+                home = Path(tmp)
+                config = home / ".config/droiddeck/game-environment.json"
+                config.parent.mkdir(parents=True)
+                config.write_text(json.dumps({"version": 1, "shared": shared, "games": {"42": saved}}))
+                loader = home / "store/dotnet35/drive_c/windows/syswow64/mscoree.dll"
+                loader.parent.mkdir(parents=True)
+                loader.write_bytes(b"MZ" + b"\0" * 62 + b"\xbd\x04\xef\xfe\0\0\1\0\0\0\2\0")
+                (home / "store/dotnet35/component.json").write_text(json.dumps({"id": "dotnet35", "overrides": ["mscoree"]}))
+                selection = home / "wincomponents.json"
+                selection.write_text(json.dumps({"version": 1, "games": {"42": ["dotnet35"]}}))
+                components = runpy.run_path(str(BIN / "droiddeck-wincomponents"))
+                components["apply"].__defaults__ = (selection, home / "store", home / "none.json", None, None, None, None)
+                components["apply"].__globals__["program_clr_version"] = lambda path: 4
+                seen_start = []
+                stubs = launch_stubs({
+                    "win_components": MODULE["win_components"],
+                    "runpy": mock.Mock(run_path=lambda path, **_: components if path.endswith("droiddeck-wincomponents")
+                                       else {"launch": lambda command, env: None}),
+                    "start": lambda command, env, *args: seen_start.append(env) or 7,
+                })
+                environment = {"HOME": tmp, "SteamGameId": "42", "STEAM_COMPAT_DATA_PATH": tmp + "/compatdata/42", **inherited}
+                command = ["/stock/proton", "waitforexitandrun", "/game/game.exe"]
+                with patch.dict(os.environ, environment, clear=True), patch.object(sys, "argv", ["game-env", *command]), \
+                        patch.dict(MODULE["main"].__globals__, stubs):
+                    self.assertEqual(MODULE["main"](), 7)
+                modes = [mode for names, _, mode in (entry.partition("=") for entry in seen_start[0]["WINEDLLOVERRIDES"].split(";"))
+                         if "mscoree" in names.split(",")]
+                self.assertEqual(modes[-1], expected)
 
     def test_keyboard_helper_is_off_unless_steam_keyboard_or_the_user_wants_it(self):
         cases = (
@@ -1720,6 +1935,23 @@ class GameEnvironmentTest(unittest.TestCase):
                     result = subprocess.run([str(launcher)] + args, env=dict(base, **extra),
                                             text=True, capture_output=True, check=True)
                     self.assertEqual(result.stdout.splitlines(), expected)
+
+    def test_inside_a_gamescope_session_desktop_games_hand_off_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gpu = Path(tmp) / "droiddeck-gpu"
+            shutil.copyfile(BIN.parents[3] / "desktop/droiddeck-gpu", gpu)
+            gpu.chmod(0o755)
+            launcher = Path(tmp) / "launcher"
+            setup = COMPAT["DD_DESKTOP_GPU_SETUP"].replace("/usr/local/bin/droiddeck-gpu", str(gpu))
+            launcher.write_text("#!/bin/bash\nverb=$1; shift\n" + setup + "echo \"game $verb $* LD_PRELOAD=${LD_PRELOAD-unset} saved=${DD_GPU_SAVED_LD_PRELOAD-unset}\"\n")
+            launcher.chmod(0o755)
+            env = {key: value for key, value in os.environ.items() if not key.startswith("DD_")}
+            env.update(LD_PRELOAD="overlay.so", DD_DESKTOP="1", GAMESCOPE_WAYLAND_DISPLAY="gamescope-0")
+            result = subprocess.run([str(launcher), "waitforexitandrun", "game.exe"], env=env,
+                                    text=True, capture_output=True, check=True, timeout=30)
+            lines = result.stdout.splitlines()
+            self.assertEqual(sum("already in gamescope" in line for line in lines), 1)
+            self.assertEqual(lines[-1], "game waitforexitandrun game.exe LD_PRELOAD=overlay.so saved=unset")
 
     def test_the_install_script_evaluator_gets_its_scripts_marked_first(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2479,6 +2711,9 @@ class GameEnvironmentTest(unittest.TestCase):
                                             env=env, text=True, capture_output=True, check=True)
                     self.assertEqual(json.loads(result.stdout.strip()),
                                      ["waitforexitandrun", str(expected), "-arg"])
+                    self.assertIn("droiddeck-game-env: game 42 tool: %s\n" % proton, result.stderr)
+                    self.assertIn("droiddeck-game-env: game 42 launch: %s -arg\n" % shlex.quote(str(expected)),
+                                  result.stderr)
 
     def test_deep_rock_gdk_avoids_the_raytracing_pipeline_crash(self):
         game = "/game/FSD/Binaries/WinGDK/FSD-WinGDK-Shipping.exe"
@@ -3706,7 +3941,7 @@ class GameEnvironmentTest(unittest.TestCase):
         self.assertIn('dd_directaudio "$here" "$@"', COMPAT["extra_wrapper_sh"]("proton"))
         for script in (COMPAT["LAUNCHER_SH"], COMPAT["extra_wrapper_sh"]("proton")):
             subprocess.run(["bash", "-n"], input=script, text=True, check=True)
-            self.assertIn('dd_run ${DD_TASKSET:-} /usr/local/bin/droiddeck-game-env', script)
+            self.assertIn('dd_run "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-game-env', script)
 
     def test_both_proton_wrappers_answer_steams_driver_query_without_wine(self):
         scripts = (COMPAT["launcher_sh"](), COMPAT["extra_wrapper_sh"]("proton"))
@@ -5257,6 +5492,165 @@ class ForeignSystemDllTest(unittest.TestCase):
             self.assertEqual([], self.run_repair(compat, proton))
             self.assertEqual(0x8664, MODULE["pe_machine"](windows / "system32/ucrtbase.dll"))
             self.assertEqual([], self.run_repair(Path(tmp) / "missing", proton))
+
+
+def wine_image(mark=b"Wine builtin DLL"):
+    return pe_image(0xAA64)[:64] + mark + pe_image(0xAA64)[64 + len(mark):]
+
+
+class OtherWineBuiltinTest(unittest.TestCase):
+    def tool(self, root, name, libraries=("kernel32.dll", "winedmo.dll"), default_pfx=True):
+        proton = Path(root) / name / "proton"
+        lib = proton.parent / "files/lib/wine"
+        for libdir in ("aarch64-windows", "i386-windows"):
+            (lib / libdir).mkdir(parents=True)
+            for library in libraries:
+                (lib / libdir / library).write_bytes(wine_image())
+        if default_pfx:
+            for folder in ("system32", "syswow64"):
+                system = proton.parent / "files/share/default_pfx_arm64/drive_c/windows" / folder
+                system.mkdir(parents=True)
+                for library in libraries:
+                    (system / library).write_bytes(wine_image())
+        return proton
+
+    def prefix(self, tmp):
+        compat = Path(tmp) / "compat"
+        windows = compat / "pfx/drive_c/windows"
+        for folder in ("system32", "syswow64"):
+            (windows / folder).mkdir(parents=True)
+        return compat, windows
+
+    def run_removal(self, compat, proton, env=None):
+        return MODULE["remove_other_wine_builtins"](str(compat), str(proton), env)
+
+    def test_libraries_another_proton_left_are_removed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = self.tool(tmp, "DroidDeck-Proton")
+            other = self.tool(tmp, "GE-Proton", ("kernel32.dll", "winedmo.dll", "mpg4c32.dll", "ir50_32.dll"))
+            compat, windows = self.prefix(tmp)
+            other_lib = other.parent / "files/lib/wine"
+            (windows / "system32/mpg4c32.dll").write_bytes(wine_image())
+            (windows / "syswow64/mpg4c32.dll").symlink_to(other_lib / "i386-windows/mpg4c32.dll")
+            (windows / "system32/IR50_32.DLL").symlink_to(Path(tmp) / "removed/files/lib/wine/aarch64-windows/ir50_32.dll")
+            (windows / "syswow64/ir50_32.dll").write_bytes(wine_image(b"Wine placeholder DLL"))
+            self.assertEqual(["system32/IR50_32.DLL", "system32/mpg4c32.dll", "syswow64/ir50_32.dll", "syswow64/mpg4c32.dll"],
+                             self.run_removal(compat, proton))
+            for folder in ("system32", "syswow64"):
+                self.assertEqual([], os.listdir(windows / folder))
+            self.assertTrue((other_lib / "i386-windows/mpg4c32.dll").is_file())
+            self.assertEqual([], self.run_removal(compat, proton))
+
+    def test_own_native_and_unrelated_files_are_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = self.tool(tmp, "DroidDeck-Proton")
+            files = proton.parent / "files"
+            (files / "lib/wine/i386-windows/winsock.dll16").write_bytes(wine_image())
+            (files / "share/default_pfx_arm64/drive_c/windows/syswow64/libvkd3d-1.dll").write_bytes(wine_image())
+            compat, windows = self.prefix(tmp)
+            kept = {
+                "system32/winedmo.dll": wine_image(),
+                "system32/KERNEL32.DLL": wine_image(),
+                "syswow64/winsock.dll": wine_image(b"Wine placeholder DLL"),
+                "syswow64/libvkd3d-1.dll": wine_image(),
+                "system32/xgameruntime.dll": wine_image(b"DroidDeck native"),
+                "system32/game_plugin.dll": pe_image(0x8664),
+                "system32/mpg4c32.dll.foreign-arch": wine_image(),
+                "system32/helper.exe": wine_image(),
+                "system32/notes.txt": b"Wine builtin DLL",
+            }
+            for name, data in kept.items():
+                (windows / name).write_bytes(data)
+            (windows / "system32/d3d11.dll").symlink_to(Path(tmp) / "dxvk/x64/d3d11.dll")
+            self.assertEqual([], self.run_removal(compat, proton))
+            for name, data in kept.items():
+                self.assertEqual(data, (windows / name).read_bytes())
+            self.assertTrue((windows / "system32/d3d11.dll").is_symlink())
+
+    def test_libraries_on_the_wine_dll_path_are_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = self.tool(tmp, "DroidDeck-Proton")
+            audio = Path(tmp) / "directaudio/lib/wine"
+            (audio / "aarch64-windows").mkdir(parents=True)
+            (audio / "aarch64-windows/winedirectaudio.drv").write_bytes(wine_image())
+            compat, windows = self.prefix(tmp)
+            link = windows / "system32/winedirectaudio.drv"
+            link.symlink_to(audio / "aarch64-windows/winedirectaudio.drv")
+            self.assertEqual([], self.run_removal(compat, proton, {"WINEDLLPATH": "%s:/missing" % audio}))
+            self.assertTrue(link.is_symlink())
+
+    def test_upscaler_bridges_and_directaudio_drivers_are_kept_whether_on_or_off(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = self.tool(tmp, "DroidDeck-Proton")
+            upscale = Path(tmp) / "droiddeck-upscale"
+            bridges = upscale / "bridges/x86_64-windows"
+            bridges.mkdir(parents=True)
+            audio = Path(tmp) / "directaudio"
+            drivers = audio / "linux-wine11/lib/wine/aarch64-windows"
+            drivers.mkdir(parents=True)
+            (drivers / "winedirectaudio.drv").write_bytes(wine_image())
+            compat, windows = self.prefix(tmp)
+            names = ("libxess.dll", "amd_fidelityfx_dx12.dll", "nvapi64.dll", "_nvngx.dll", "nvngx.dll", "nvngx_dlss.dll")
+            for name in names:
+                (bridges / name).write_bytes(wine_image())
+                (windows / "system32" / name).write_bytes(wine_image())
+            link = windows / "system32/winedirectaudio.drv"
+            link.symlink_to(drivers / "winedirectaudio.drv")
+            (windows / "system32/mpg4c32.dll").write_bytes(wine_image())
+            on = {"WINEDLLPATH": "%s:%s" % (upscale / "bridges", audio / "linux-wine11/lib/wine"),
+                  "DD_DIRECTAUDIO": str(audio)}
+            roots = {"UPSCALE_ROOT": str(upscale), "DIRECTAUDIO_ROOT": str(audio)}
+            with patch.dict(MODULE["remove_other_wine_builtins"].__globals__, roots):
+                self.assertEqual(["system32/mpg4c32.dll"], self.run_removal(compat, proton, on))
+                self.assertEqual([], self.run_removal(compat, proton, {}))
+            for name in names:
+                self.assertEqual(wine_image(), (windows / "system32" / name).read_bytes())
+            self.assertTrue(link.is_symlink())
+
+    def test_proton_without_a_default_prefix_leaves_the_prefix_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = self.tool(tmp, "Unbuilt-Proton", default_pfx=False)
+            compat, windows = self.prefix(tmp)
+            (windows / "system32/mpg4c32.dll").write_bytes(wine_image())
+            self.assertEqual([], self.run_removal(compat, proton))
+            self.assertTrue((windows / "system32/mpg4c32.dll").is_file())
+            self.assertEqual([], self.run_removal(Path(tmp) / "missing", self.tool(tmp, "DroidDeck-Proton")))
+
+    def test_wine_copies_beside_the_controller_dlls_are_kept(self):
+        copies = ("dd-directcontroller-wine-dinput.dll", "dd-directcontroller-wine-dinput8.dll",
+                  "dd-directcontroller-wine-xinput.dll")
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = self.tool(tmp, "DroidDeck-Proton")
+            compat, windows = self.prefix(tmp)
+            for folder in ("system32", "syswow64"):
+                (windows / folder / "dinput8.dll").write_bytes(pe_image(0x8664) + b"dd-directcontroller")
+                for name in copies:
+                    (windows / folder / name).write_bytes(wine_image())
+            self.assertEqual([], self.run_removal(compat, proton))
+            (windows / "syswow64/dinput8.dll").write_bytes(pe_image(0x8664))
+            self.assertEqual(["syswow64/%s" % name for name in copies], self.run_removal(compat, proton))
+            self.assertEqual(sorted(("dinput8.dll", *copies)), sorted(os.listdir(windows / "system32")))
+
+    def test_wine_ddraw_beside_d7vk_is_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = self.tool(tmp, "DroidDeck-Proton")
+            compat, windows = self.prefix(tmp)
+            (windows / "syswow64/ddraw_.dll").write_bytes(wine_image())
+            (windows / "system32/ddraw_.dll").write_bytes(wine_image())
+            self.assertEqual(["system32/ddraw_.dll"], self.run_removal(compat, proton))
+            self.assertTrue((windows / "syswow64/ddraw_.dll").is_file())
+
+    def test_prefix_heal_removes_libraries_another_proton_left(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = self.tool(tmp, "DroidDeck-Proton")
+            compat, windows = self.prefix(tmp)
+            (windows / "system32/mpg4c32.dll").write_bytes(wine_image())
+            (windows / "system32/winedmo.dll").write_bytes(wine_image())
+            log = io.StringIO()
+            with contextlib.redirect_stderr(log):
+                MODULE["heal_prefix"](str(compat), str(proton), {})
+            self.assertEqual(["winedmo.dll"], os.listdir(windows / "system32"))
+            self.assertIn("this Proton does not ship: system32/mpg4c32.dll", log.getvalue())
 
 
 class SharedDataHealTest(unittest.TestCase):
