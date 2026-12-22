@@ -86,7 +86,7 @@ object PhantomProcessLimit {
         when (status(global, override)) {
             PhantomProcessStatus.DISABLED -> PhantomProcessStatus.DISABLED
             PhantomProcessStatus.ENABLED -> PhantomProcessStatus.ENABLED
-            else -> PhantomProcessStatus.UNREADABLE
+            else -> if (rememberedOff) PhantomProcessStatus.DISABLED else PhantomProcessStatus.UNREADABLE
         }
 
     fun status(global: String?, override: String?): PhantomProcessStatus {

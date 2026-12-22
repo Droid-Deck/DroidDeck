@@ -41,7 +41,7 @@ class PhantomProcessLimitTest {
         )
         assertTrue(PhantomProcessLimit.verified("2147483647\n", enabled = false, sdk = 31))
         assertFalse(PhantomProcessLimit.verified("null", enabled = false, sdk = 31))
-        assertEquals(PhantomProcessStatus.UNREADABLE, PhantomProcessLimit.android12Status(true, null, null))
+        assertEquals(PhantomProcessStatus.DISABLED, PhantomProcessLimit.android12Status(true, null, null))
         assertEquals(PhantomProcessStatus.ENABLED, PhantomProcessLimit.android12Status(true, "true", null))
         assertEquals(PhantomProcessStatus.DISABLED, PhantomProcessLimit.android12Status(false, "false", null))
         assertEquals(PhantomProcessStatus.DISABLED, PhantomProcessLimit.android12Status(false, null, "0"))
