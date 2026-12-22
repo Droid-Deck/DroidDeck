@@ -187,6 +187,15 @@ def appimage_programs(app):
     return {os.path.realpath(path) for path in found if os.path.isfile(path)}
 
 
+def relative_target(target, folder, root):
+    """The link target `target` as one from `folder`, when it leads through `root`; what follows is kept as it is written."""
+    parts = target.split("/")
+    for i in range(2, len(parts) + 1) if target.startswith("/") else ():
+        if os.path.realpath("/".join(parts[:i])) == root:
+            return "/".join([os.path.relpath(root, folder)] + parts[i:])
+    return target
+
+
 def program_record(app):
     """What a version keeps in .droiddeck-programs: AppRun, then as JSON its appimage_programs() and its links."""
     root = os.path.realpath(app)
@@ -196,7 +205,7 @@ def program_record(app):
             path = os.path.join(folder, name)
             if os.path.islink(path):
                 target = os.readlink(path)
-                links[os.path.relpath(path, root)] = os.path.relpath(target, folder) if under(target, root) else target
+                links[os.path.relpath(path, root)] = relative_target(target, folder, root)
     programs = [os.path.relpath(path, root) if under(path, root) else path for path in appimage_programs(app)]
     return "AppRun\n/" + json.dumps({"programs": sorted(programs), "links": links}, sort_keys=True)
 
@@ -240,6 +249,8 @@ class Version:
             return os.path.realpath(path)
         parts = [part for part in path.split("/") if part not in ("", ".")]
         base = [part for part in self.path.split("/") if part]
+        if "".join(parts[len(base) - 1:len(base)]).startswith(IMPORT_LINK_PREFIX):
+            del parts[len(base) - 1]
         if parts[:len(base)] != base:
             return None if ".." in parts else os.path.normpath(path)
         todo, at, followed = parts[len(base):][::-1], [], 0
@@ -277,8 +288,18 @@ class Version:
         return os.path.relpath(full, self.root) if full and under(full, self.root) else None
 
 
+IMPORT_LINK_PREFIX = ".import-of-"
+
+
+def is_removed(entry_dir):
+    return os.path.lexists(os.path.join(entry_dir, ".removed"))
+
+
 def import_link(entry_dir):
-    """A path to an import's folder that a later import given the same folder does not have, None when there is none."""
+    """
+    A path to an import's folder that a later import given the same folder does not have, None when there is none.
+    It leads nowhere once the import is removed (AppImageManager.kt), while the files it has in use stay.
+    """
     try:
         folder = os.open(entry_dir, os.O_RDONLY | os.O_DIRECTORY)
     except OSError:
@@ -288,11 +309,13 @@ def import_link(entry_dir):
             instance = f.read().strip()
         if not re.fullmatch(r"[A-Za-z0-9-]+", instance):
             return None
-        link = ".import-of-" + instance
+        link = IMPORT_LINK_PREFIX + instance
         try:
             os.symlink(".", link, dir_fd=folder)
         except FileExistsError:
             pass
+        if ".removed" in os.listdir(folder):
+            os.unlink(link, dir_fd=folder)
         return os.path.join(entry_dir, link)
     except OSError:
         return None
@@ -330,32 +353,41 @@ def rewrite_appimage_shortcut(entry):
         return entry
     root = os.path.normpath(APPIMAGE_USER_ROOT)
     prefix = root + "/"
-    if not exe.startswith(prefix):
+    # up to an import's folder there are no links, inside it there may be
+    if not exe.startswith(prefix) or ".." in [part for part in exe[len(prefix):].split("/") if part not in ("", ".")][:2]:
         exe = os.path.normpath(exe)
     if not exe.startswith(prefix):
         return entry
     parts = [part for part in exe[len(prefix):].split("/") if part not in ("", ".")]
+    if len(parts) < 3:
+        return entry
+    entry_dir = os.path.join(root, parts[0])
+    if parts[1].startswith(IMPORT_LINK_PREFIX):
+        if parts[2] == "app" or is_removed(entry_dir) or import_link(entry_dir) != os.path.join(entry_dir, parts[1]):
+            return entry
+        del parts[1]
     # app-*: the unpacked version "app" led to when the shortcut was made (droiddeck-appimage-run)
     if len(parts) < 3 or not re.fullmatch(r"app(-[A-Za-z0-9-]+)?", parts[1]):
         return entry
-    entry_dir = os.path.join(root, parts[0])
-    app = os.path.join(entry_dir, "app")
-    if not os.access(os.path.join(app, "AppRun"), os.X_OK):
-        return entry
     version = Version(entry_dir, parts[1])
+    removed = is_removed(entry_dir)
+    if not removed and not os.access(os.path.join(entry_dir, "app", "AppRun"), os.X_OK):
+        return entry
     if version.within(exe) is None:
         return entry
     main = version.resolve(exe) in version.programs()
     place = entry_dir
-    if parts[1] != "app":
+    if removed or not main or parts[1] != "app":
         # a version is of one import, and goes with an update: the shortcut is to be of that import, whatever its version
         if not version.known:
             return entry
         place = import_link(entry_dir)
         if not place:
             return entry
-    if not main:
-        return entry if place == entry_dir else moved_shortcut(entry, version, os.path.join(place, "app"))
+    if not main and not removed:
+        moved = moved_shortcut(entry, version, os.path.join(place, "app"))
+        # the current version has no such program: the one it is in still starts it, until that is deleted
+        return moved if moved is not entry else moved_shortcut(entry, version, os.path.join(place, parts[1]))
     target = shlex.quote(place)
     updated = dict(entry)
     updated[exe_key] = '"%s"' % APPIMAGE_LAUNCHER

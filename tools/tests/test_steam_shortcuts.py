@@ -506,13 +506,65 @@ class ShortcutsTest(unittest.TestCase):
         self.assertEqual(dict(entry, Exe=f'"{moved}/helper"', StartDir=f'"{moved}"'), shortcuts.rewrite_appimage_shortcut(entry))
         # the version it is in still has it, the current one does not
         (entry_dir / 'app-2/usr/bin/helper').unlink()
-        self.assertEqual(entry, shortcuts.rewrite_appimage_shortcut(entry))
+        kept = f'{entry_dir}/.import-of-first/app-1/usr/bin'
+        kept = dict(entry, Exe=f'"{kept}/helper"', StartDir=f'"{kept}"')
+        self.assertEqual(kept, shortcuts.rewrite_appimage_shortcut(entry))
+        self.assertEqual(kept, shortcuts.rewrite_appimage_shortcut(kept))
+        self.assertTrue(os.path.isfile(shortcuts.unquoted(kept['Exe'])))
         # without the version nothing tells where its links led
         (entry_dir / '.programs').mkdir()
         (entry_dir / '.programs/app-1').write_text('AppRun\n')
         (entry_dir / 'app-2/usr/bin/helper').write_text('')
+        record = shortcuts.program_record(str(entry_dir / 'app-1'))
         shutil.rmtree(entry_dir / 'app-1')
         self.assertEqual(entry, shortcuts.rewrite_appimage_shortcut(entry))
+        # one the update brings back is started from there again
+        (entry_dir / '.programs/app-1').write_text(record)
+        self.assertEqual(dict(entry, Exe=f'"{moved}/helper"', StartDir=f'"{moved}"'), shortcuts.rewrite_appimage_shortcut(kept))
+
+    def test_any_way_to_write_the_folder_of_an_import_is_understood(self):
+        entry_dir = self.make_appimage_entry()
+        user = entry_dir.parent
+        exe = lambda path: shortcuts.rewrite_appimage_shortcut({'AppName': 'x', 'Exe': f'"{path}"', 'LaunchOptions': ''})['Exe']
+        for path in (f'{user}/other/../{entry_dir.name}/app/AppRun', f'{user}//{entry_dir.name}/./app/AppRun', f'{user}/../{user.name}/{entry_dir.name}/app/AppRun'):
+            self.assertEqual(f'"{shortcuts.APPIMAGE_LAUNCHER}"', exe(path))
+        for path in (f'{user}/', f'{user}/.', f'{entry_dir}/', f'{user}/..'):
+            self.assertEqual(f'"{path}"', exe(path))
+
+    def test_no_shortcut_starts_a_program_of_a_removed_app(self):
+        entry_dir = self.make_appimage_entry()
+        (entry_dir / '.instance').write_text('first')
+        (entry_dir / 'app').rename(entry_dir / 'app-1')
+        (entry_dir / 'app').symlink_to('app-1')
+        helper = lambda place: {'AppName': 'Helper', 'Exe': f'"{entry_dir}/{place}/usr/bin/helper"', 'LaunchOptions': ''}
+        for place in ('app', 'app-1'):
+            self.assertEqual(helper('.import-of-first/app'), shortcuts.rewrite_appimage_shortcut(helper(place)))
+        # as AppImageManager.kt leaves an app whose files are in use
+        (entry_dir / 'app').rename(entry_dir / '.removed')
+        (entry_dir / '.import-of-first').unlink()
+        routed = shortcuts.rewrite_appimage_shortcut(helper('app-1'))
+        self.assertEqual((f'"{shortcuts.APPIMAGE_LAUNCHER}"', f'{entry_dir}/.import-of-first'), (routed['Exe'], routed['LaunchOptions']))
+        self.assertFalse(os.path.lexists(entry_dir / '.import-of-first'))
+
+    def test_an_absolute_link_leads_where_the_file_system_has_it(self):
+        entry_dir = self.make_appimage_entry()
+        (entry_dir / '.instance').write_text('first')
+        (entry_dir / 'app').rename(entry_dir / 'app-1')
+        old = entry_dir / 'app-1'
+        (old / 'usr/libexec').mkdir()
+        (old / 'bin').mkdir()
+        (old / 'bin/helper').write_text('another')
+        (old / 'jump').symlink_to('usr/libexec')
+        (old / 'usr/alias').symlink_to(f'{old}/jump/../bin')
+        shutil.copytree(old, entry_dir / 'app-2', symlinks=True)
+        (entry_dir / 'app').symlink_to('app-2')
+        entry = {'AppName': 'Helper', 'Exe': f'"{old}/usr/alias/helper"', 'LaunchOptions': ''}
+        moved = dict(entry, Exe=f'"{entry_dir}/.import-of-first/app/usr/bin/helper"')
+        self.assertEqual(moved, shortcuts.rewrite_appimage_shortcut(entry))
+        (entry_dir / '.programs').mkdir()
+        (entry_dir / '.programs/app-1').write_text(shortcuts.program_record(str(old)))
+        shutil.rmtree(old)
+        self.assertEqual(moved, shortcuts.rewrite_appimage_shortcut(entry))
 
     def test_a_program_that_is_one_of_several_is_not_taken_for_the_app(self):
         app = self.make_appimage_entry() / 'app'
