@@ -765,7 +765,9 @@ class GlassesVitureControlsTest {
         device.beforeHandoff = { failSettingsCommit(context, prefs) }
         Glasses.setHeadTracking(true)
         shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(0f, device.nativeDof)
+        assertEquals(2f, device.nativeDof)
+        assertTrue(state.value.viture!!.nativeTracking)
+        assertFalse(settings.value.headTracking)
         assertNotNull(state.value.viture!!.error)
         field("app").set(null, context)
         reconnect("serial-a")
@@ -785,7 +787,7 @@ class GlassesVitureControlsTest {
         assertNull(field("vrNativeDof").get(null))
     }
 
-    @Test fun failedFinalCommitRestoresTheSavedHostPreferenceAfterNativeOff() {
+    @Test fun failedHostCommitKeepsTheSavedPreferenceAndRetriesARejectedRollback() {
         field("linkDevice").set(null, glasses("serial-a"))
         settings.value = settings.value.copy(headTracking = true)
         device.nativeDof = 2f
@@ -794,6 +796,7 @@ class GlassesVitureControlsTest {
         val prefs = context.getSharedPreferences("glasses", Context.MODE_PRIVATE)
         assertFalse(settings.value.headTracking)
         assertTrue(prefs.getBoolean("headTracking", false))
+        device.failRestore = true
         device.beforeHandoff = { failSettingsCommit(context, prefs) }
         Glasses.setHeadTracking(true)
         shadowOf(Looper.getMainLooper()).idle()
@@ -803,8 +806,12 @@ class GlassesVitureControlsTest {
         assertTrue(prefs.all.keys.any { it.startsWith("nativeRestore.") })
         assertNotNull(state.value.viture!!.error)
         field("app").set(null, context)
-        reconnect("serial-a")
+        device.failRestore = false
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
         assertEquals(2f, device.nativeDof)
+        assertFalse(settings.value.headTracking)
+        assertTrue(prefs.getBoolean("headTracking", false))
+        assertFalse(prefs.all.keys.any { it.startsWith("nativeRestore.") })
     }
 
     @Test fun failedRestoreDeletionRejectsExplicitTrackingChoicesUntilRetry() {

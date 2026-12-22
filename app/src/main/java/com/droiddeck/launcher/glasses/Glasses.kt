@@ -1024,7 +1024,8 @@ object Glasses {
         val savedHeadTracking = nativeHostTracking ?: previous.headTracking
         val next = previous.copy(headTracking = true, gameOnGlasses = screen || previous.gameOnGlasses,
             picture3d = if (screen) GlassesSettings.PICTURE_SCREEN else previous.picture3d)
-        val key = vrNativeDof?.key ?: nativeRestoreKey()
+        val previousRestore = vrNativeDof
+        val key = previousRestore?.key ?: nativeRestoreKey()
         if (key == null && unidentifiedNativeRestore()) {
             vitureError(-10)
             return
@@ -1048,6 +1049,7 @@ object Glasses {
             if (!settingsEditor(next).remove(key).remove("$key.replacing").commit()) {
                 settingsEditor(previous.copy(headTracking = savedHeadTracking))
                     .remove("$key.replacing").putInt(key, saved).apply()
+                vrNativeDof?.takeIf { it !== previousRestore }?.let { restoreNativeTracking(it) }
                 vitureError(-10)
                 return
             }

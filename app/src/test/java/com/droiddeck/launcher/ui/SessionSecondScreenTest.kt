@@ -390,6 +390,26 @@ class SessionSecondScreenTest {
         }
     }
 
+    @Test fun recoveryForwardsOnlyAnOwnedDesktopReleaseOnce() {
+        val activity = Robolectric.buildActivity(SessionActivity::class.java).get()
+        val delivered = mutableListOf<Int>()
+        val panel = TextView(activity).apply {
+            isFocusableInTouchMode = true
+            setOnKeyListener { _, _, event -> delivered += event.action; true }
+        }
+        activity.setContentView(panel)
+        assertTrue(panel.requestFocus())
+        val release = KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A)
+        val held: MutableSet<Pair<Int, Int>> = ReflectionHelpers.getField(activity, "topDesktopKeys")
+        held += release.deviceId to release.keyCode
+        val recovery: MutableState<TrackingRecoveryView?> = ReflectionHelpers.getField(activity, "recoveryInput\$delegate")
+        recovery.value = TrackingRecoveryView(activity, onSettings = {})
+        assertTrue(activity.dispatchKeyEvent(release))
+        assertTrue(held.isEmpty())
+        assertTrue(activity.dispatchKeyEvent(KeyEvent(release)))
+        assertEquals(listOf(KeyEvent.ACTION_UP), delivered)
+    }
+
     @Test fun sessionMicrophoneCanBeTurnedOff() {
         val changes = mutableListOf<Boolean>()
         compose.setContent {
