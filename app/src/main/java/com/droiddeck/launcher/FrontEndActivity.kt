@@ -1382,7 +1382,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 android.widget.Toast.LENGTH_LONG).show()
         } else {
             if (!launchCoordinator.beginHandling(link.ticket)) return
-            launchGame(game, returnHome = true, onSettled = ::consume, ticket = link.ticket)
+            preparingGames = preparingGames + game.launchKey
+            prepareAndLaunch(game, game.launchKey, link.ticket, returnHome = true, onSettled = ::consume)
         }
     }
 
@@ -2613,8 +2614,15 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (Build.VERSION.SDK_INT >= 33) state.getParcelable(key, Intent::class.java)
         else @Suppress("DEPRECATION") state.getParcelable(key)
 
-    private fun prepareAndLaunch(g: Library.SteamGame, key: String, ticket: LaunchTicket? = null) {
+    private fun prepareAndLaunch(
+        g: Library.SteamGame,
+        key: String,
+        ticket: LaunchTicket? = null,
+        returnHome: Boolean = false,
+        onSettled: () -> Unit = {},
+    ) {
         if (pkgStage != null) {
+            ticket?.let(launchCoordinator::releaseHandling)
             preparingGames = preparingGames - key
             android.widget.Toast.makeText(this, R.string.main_wait_install_game, android.widget.Toast.LENGTH_SHORT).show()
             return
@@ -2625,10 +2633,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             return
         }
         val done = { preparingGames = preparingGames - key }
-        com.droiddeck.launcher.frontend.AutoComponents.beforeLaunch(this, g, onBlocked = done) {
+        com.droiddeck.launcher.frontend.AutoComponents.beforeLaunch(this, g, onBlocked = { done(); onSettled() }) {
             if (!launchCoordinator.isCurrent(request) || isFinishing || isDestroyed) { done(); return@beforeLaunch }
             com.droiddeck.launcher.stores.StoreLaunch.prepare(this, g) {
-                if (launchCoordinator.isCurrent(request) && !isFinishing && !isDestroyed) launchGame(g, onHandled = done, ticket = request)
+                if (launchCoordinator.isCurrent(request) && !isFinishing && !isDestroyed) launchGame(g, returnHome, done, onSettled, request)
                 else done()
             }
         }
