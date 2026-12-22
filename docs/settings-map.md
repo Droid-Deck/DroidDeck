@@ -36,7 +36,12 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Desktop runs as a user | Settings › Performance (`droiddeck://settings/performance`) | root, user, sudo, fakeroot |
 | Controller | Settings › Controller (`droiddeck://settings/controller`) | gamepad, buttons, mapping, profile, remap, default profile, desktop mode, game mode |
 | Double-tap the top-right corner to open the in-game menu | Settings › Controller (`droiddeck://settings/controller`) | double tap, corner, in-game menu, drawer, shortcut |
+| Virtual controller haptics | Settings › Controller (`droiddeck://settings/controller`) | touch, on-screen, vibration, haptics |
 | Game vibration | Settings › Controller (`droiddeck://settings/controller`) | rumble, haptics |
+| Left motor minimum | Settings › Controller (`droiddeck://settings/controller`) | rumble, vibration, strength |
+| Left motor maximum | Settings › Controller (`droiddeck://settings/controller`) | rumble, vibration, strength |
+| Right motor minimum | Settings › Controller (`droiddeck://settings/controller`) | rumble, vibration, strength |
+| Right motor maximum | Settings › Controller (`droiddeck://settings/controller`) | rumble, vibration, strength |
 | Stick dead zone | Settings › Controller (`droiddeck://settings/controller`) | deadzone, drift, stick |
 | Joy-Cons as VR controllers | Settings › Controller (`droiddeck://settings/controller`) | joycon, joy-con, vr |
 | Steam menu | Settings › Controller (`droiddeck://settings/controller`) | physical button shortcuts, shortcut, home button, guide button |

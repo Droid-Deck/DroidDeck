@@ -5260,4 +5260,21 @@
         <item quantity="one">Denne installasjonen kan slette %d lagret tilstand. For å beholde fremgangen din, avbryt, last inn tilstanden og lagre i spillet. Vanlige lagringer i spillet påvirkes ikke.</item>
         <item quantity="other">Denne installasjonen kan slette %d lagrede tilstander. For å beholde fremgangen din, avbryt, last inn hver tilstand og lagre i spillet. Vanlige lagringer i spillet påvirkes ikke.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Vibrasjon for virtuell kontroller</string>
+    <string name="ctrl_virtual_haptics_hint">Vibrer også for skjermkontroller over spillet, med styrken til hver knapp fra oppsettredigereren. Kontroller på den andre skjermen vibrerer alltid.</string>
+    <string name="ctrl_rumble_left_min">Venstre motor, minimum</string>
+    <string name="ctrl_rumble_left_max">Venstre motor, maksimum</string>
+    <string name="ctrl_rumble_right_min">Høyre motor, minimum</string>
+    <string name="ctrl_rumble_right_max">Høyre motor, maksimum</string>
+    <string name="ctrl_rumble_min_hint">Forsterker svak vibrasjon så den kan kjennes. Område %1$d til %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Begrenser den kraftigste vibrasjonen. 0 slår av denne motoren.</string>
+    <string name="input_haptics_title">Knappevibrasjon (standard %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Vibrasjonsstyrke</string>
+    <string name="input_haptics_strength_hint">0 slår av vibrasjon for denne knappen</string>
+    <string name="input_haptics_duration">Vibrasjonsvarighet</string>
+    <string name="input_haptics_off">Av</string>
+    <string name="input_haptics_light">Lett</string>
+    <string name="input_haptics_crisp">Skarp</string>
+    <string name="input_haptics_heavy">Kraftig</string>
+    <string name="input_haptics_reset">Standard</string>
 </resources>

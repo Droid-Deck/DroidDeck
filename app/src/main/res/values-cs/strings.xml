@@ -5346,4 +5346,21 @@
         <item quantity="few">Tato instalace může zahodit %d uložené stavy. Chcete-li si postup uchovat, zrušte ji, načtěte každý stav a uložte hru. Běžné uložené pozice nejsou ovlivněny.</item>
         <item quantity="many">Tato instalace může zahodit %d uložených stavů. Chcete-li si postup uchovat, zrušte ji, načtěte každý stav a uložte hru. Běžné uložené pozice nejsou ovlivněny.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Vibrace virtuálního ovladače</string>
+    <string name="ctrl_virtual_haptics_hint">Vibrovat i u ovládacích prvků na obrazovce nad hrou, se silou jednotlivých tlačítek z editoru rozložení. Ovládací prvky na druhé obrazovce vibrují vždy.</string>
+    <string name="ctrl_rumble_left_min">Minimum levého motoru</string>
+    <string name="ctrl_rumble_left_max">Maximum levého motoru</string>
+    <string name="ctrl_rumble_right_min">Minimum pravého motoru</string>
+    <string name="ctrl_rumble_right_max">Maximum pravého motoru</string>
+    <string name="ctrl_rumble_min_hint">Zesílí slabé vibrace, aby byly cítit. Rozsah %1$d až %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Omezuje nejsilnější vibrace. 0 tento motor vypne.</string>
+    <string name="input_haptics_title">Vibrace tlačítka (výchozí %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Síla vibrací</string>
+    <string name="input_haptics_strength_hint">0 vypne vibrace tohoto tlačítka</string>
+    <string name="input_haptics_duration">Délka vibrace</string>
+    <string name="input_haptics_off">Vypnuto</string>
+    <string name="input_haptics_light">Lehká</string>
+    <string name="input_haptics_crisp">Ostrá</string>
+    <string name="input_haptics_heavy">Silná</string>
+    <string name="input_haptics_reset">Výchozí</string>
 </resources>

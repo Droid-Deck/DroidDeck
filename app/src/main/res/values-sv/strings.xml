@@ -5260,4 +5260,21 @@
         <item quantity="one">Den här installationen kan radera %d sparat tillstånd. För att behålla progressen, avbryt, ladda tillståndet och spara i spelet. Vanliga sparningar i spelet påverkas inte.</item>
         <item quantity="other">Den här installationen kan radera %d sparade tillstånd. För att behålla progressen, avbryt, ladda varje tillstånd och spara i spelet. Vanliga sparningar i spelet påverkas inte.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Vibration för virtuell handkontroll</string>
+    <string name="ctrl_virtual_haptics_hint">Vibrera även för skärmkontroller ovanpå spelet, med varje knapps styrka från layoutredigeraren. Kontroller på den andra skärmen vibrerar alltid.</string>
+    <string name="ctrl_rumble_left_min">Vänster motor, minimum</string>
+    <string name="ctrl_rumble_left_max">Vänster motor, maximum</string>
+    <string name="ctrl_rumble_right_min">Höger motor, minimum</string>
+    <string name="ctrl_rumble_right_max">Höger motor, maximum</string>
+    <string name="ctrl_rumble_min_hint">Förstärker svag vibration så att den känns. Intervall %1$d till %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Begränsar den starkaste vibrationen. 0 stänger av motorn.</string>
+    <string name="input_haptics_title">Knappvibration (standard %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Vibrationsstyrka</string>
+    <string name="input_haptics_strength_hint">0 stänger av vibrationen för den här knappen</string>
+    <string name="input_haptics_duration">Vibrationstid</string>
+    <string name="input_haptics_off">Av</string>
+    <string name="input_haptics_light">Lätt</string>
+    <string name="input_haptics_crisp">Skarp</string>
+    <string name="input_haptics_heavy">Kraftig</string>
+    <string name="input_haptics_reset">Standard</string>
 </resources>

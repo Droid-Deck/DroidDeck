@@ -5303,4 +5303,21 @@
         <item quantity="other">Această instalare poate șterge %d de stări salvate. Pentru a-ți păstra progresul, anulează, încarcă fiecare stare și salvează în joc. Salvările normale din joc nu sunt afectate.</item>
         <item quantity="few">Această instalare poate șterge %d stări salvate. Pentru a-ți păstra progresul, anulează, încarcă fiecare stare și salvează în joc. Salvările normale din joc nu sunt afectate.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Vibrații pentru controllerul virtual</string>
+    <string name="ctrl_virtual_haptics_hint">Vibrează și la comenzile de pe ecran de deasupra jocului, cu intensitatea fiecărui buton din editorul de aspect. Comenzile de pe al doilea ecran vibrează mereu.</string>
+    <string name="ctrl_rumble_left_min">Minim motor stâng</string>
+    <string name="ctrl_rumble_left_max">Maxim motor stâng</string>
+    <string name="ctrl_rumble_right_min">Minim motor drept</string>
+    <string name="ctrl_rumble_right_max">Maxim motor drept</string>
+    <string name="ctrl_rumble_min_hint">Amplifică vibrațiile slabe ca să poată fi simțite. Interval de la %1$d la %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Limitează cea mai puternică vibrație. 0 oprește acest motor.</string>
+    <string name="input_haptics_title">Vibrație buton (implicit %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Intensitatea vibrației</string>
+    <string name="input_haptics_strength_hint">0 dezactivează vibrația pentru acest buton</string>
+    <string name="input_haptics_duration">Durata vibrației</string>
+    <string name="input_haptics_off">Oprită</string>
+    <string name="input_haptics_light">Ușoară</string>
+    <string name="input_haptics_crisp">Clară</string>
+    <string name="input_haptics_heavy">Puternică</string>
+    <string name="input_haptics_reset">Implicită</string>
 </resources>
