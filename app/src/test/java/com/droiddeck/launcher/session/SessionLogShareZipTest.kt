@@ -395,7 +395,12 @@ class SessionLogShareZipTest {
         assertTrue(all.contains("kept: EResult 5, app 1086940, steamapps/common/Game"))
         assertTrue(all.contains("https://gog-cdn-fastly.gog.com/"))
 
+        val csvCopy = File(SessionLogShare.shareDir(app), "performance-benchmark.csv").apply {
+            parentFile!!.mkdirs()
+            writeText("elapsed_ms")
+        }
         SessionLogShare.clear(app)
+        assertFalse("clearing logs should remove CSV share copies", csvCopy.exists())
         assertTrue("clearing logs must not invalidate a prepared export", zip.exists())
         assertTrue(zip.deleteRecursively())
     }
