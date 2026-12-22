@@ -5209,4 +5209,21 @@
     <plurals name="upd_save_states_warning">
         <item quantity="other">การติดตั้งนี้อาจทิ้งเซฟสเตท %d อัน เพื่อรักษาความคืบหน้า ยกเลิก โหลดสเตท แล้วเซฟในเกม เซฟในเกมปกติไม่ได้รับผลกระทบ</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">การสั่นของคอนโทรลเลอร์เสมือน</string>
+    <string name="ctrl_virtual_haptics_hint">สั่นเมื่อใช้ปุ่มบนหน้าจอที่ซ้อนบนเกมด้วย ตามความแรงของแต่ละปุ่มในตัวแก้ไขเลย์เอาต์ ปุ่มบนหน้าจอที่สองจะสั่นเสมอ</string>
+    <string name="ctrl_rumble_left_min">ค่าต่ำสุดของมอเตอร์ซ้าย</string>
+    <string name="ctrl_rumble_left_max">ค่าสูงสุดของมอเตอร์ซ้าย</string>
+    <string name="ctrl_rumble_right_min">ค่าต่ำสุดของมอเตอร์ขวา</string>
+    <string name="ctrl_rumble_right_max">ค่าสูงสุดของมอเตอร์ขวา</string>
+    <string name="ctrl_rumble_min_hint">เพิ่มการสั่นที่เบาให้รู้สึกได้ ช่วง %1$d ถึง %2$d</string>
+    <string name="ctrl_rumble_max_hint">จำกัดการสั่นที่แรงที่สุด ค่า 0 จะปิดมอเตอร์นี้</string>
+    <string name="input_haptics_title">การสั่นของปุ่ม (ค่าเริ่มต้น %1$d, %2$d มิลลิวินาที)</string>
+    <string name="input_haptics_strength">ความแรงของการสั่น</string>
+    <string name="input_haptics_strength_hint">ค่า 0 จะปิดการสั่นของปุ่มนี้</string>
+    <string name="input_haptics_duration">ระยะเวลาการสั่น</string>
+    <string name="input_haptics_off">ปิด</string>
+    <string name="input_haptics_light">เบา</string>
+    <string name="input_haptics_crisp">คมชัด</string>
+    <string name="input_haptics_heavy">แรง</string>
+    <string name="input_haptics_reset">ค่าเริ่มต้น</string>
 </resources>

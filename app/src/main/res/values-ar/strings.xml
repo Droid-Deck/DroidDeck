@@ -5414,4 +5414,21 @@
         <item quantity="many">قد يؤدي هذا التثبيت إلى حذف %d من الحالات المحفوظة. للحفاظ على تقدمك، ألغِ وحمّل الحالة واحفظ في اللعبة. لا تتأثر عمليات الحفظ العادية داخل اللعبة.</item>
         <item quantity="other">قد يؤدي هذا التثبيت إلى حذف %d من الحالات المحفوظة. للحفاظ على تقدمك، ألغِ وحمّل الحالة واحفظ في اللعبة. لا تتأثر عمليات الحفظ العادية داخل اللعبة.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">اهتزاز أدوات التحكم الافتراضية</string>
+    <string name="ctrl_virtual_haptics_hint">الاهتزاز أيضًا عند استخدام أزرار الشاشة فوق اللعبة، بقوة كل زر المحددة في محرر التخطيط. أزرار الشاشة الثانية تهتز دائمًا.</string>
+    <string name="ctrl_rumble_left_min">الحد الأدنى للمحرك الأيسر</string>
+    <string name="ctrl_rumble_left_max">الحد الأقصى للمحرك الأيسر</string>
+    <string name="ctrl_rumble_right_min">الحد الأدنى للمحرك الأيمن</string>
+    <string name="ctrl_rumble_right_max">الحد الأقصى للمحرك الأيمن</string>
+    <string name="ctrl_rumble_min_hint">يقوّي الاهتزاز الضعيف حتى يمكن الإحساس به. النطاق من %1$d إلى %2$d.</string>
+    <string name="ctrl_rumble_max_hint">يحدّ من أقوى اهتزاز. القيمة 0 توقف هذا المحرك.</string>
+    <string name="input_haptics_title">اهتزاز الزر (الافتراضي %1$d، %2$d مللي ثانية)</string>
+    <string name="input_haptics_strength">قوة الاهتزاز</string>
+    <string name="input_haptics_strength_hint">القيمة 0 توقف الاهتزاز لهذا الزر</string>
+    <string name="input_haptics_duration">مدة الاهتزاز</string>
+    <string name="input_haptics_off">إيقاف</string>
+    <string name="input_haptics_light">خفيف</string>
+    <string name="input_haptics_crisp">حاد</string>
+    <string name="input_haptics_heavy">قوي</string>
+    <string name="input_haptics_reset">افتراضي</string>
 </resources>

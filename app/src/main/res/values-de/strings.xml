@@ -5242,4 +5242,21 @@
         <item quantity="one">Diese Installation kann %d Spielstand verwerfen. Um deinen Fortschritt zu behalten, brich ab, lade den Stand und speichere im Spiel. Normale Spielstände im Spiel sind nicht betroffen.</item>
         <item quantity="other">Diese Installation kann %d Spielstände verwerfen. Um deinen Fortschritt zu behalten, brich ab, lade jeden Stand und speichere im Spiel. Normale Spielstände im Spiel sind nicht betroffen.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Vibration der virtuellen Steuerung</string>
+    <string name="ctrl_virtual_haptics_hint">Vibriert auch bei Bildschirmtasten über dem Spiel, mit der Stärke jeder Taste aus dem Layout-Editor. Tasten auf dem zweiten Bildschirm vibrieren immer.</string>
+    <string name="ctrl_rumble_left_min">Linker Motor, Minimum</string>
+    <string name="ctrl_rumble_left_max">Linker Motor, Maximum</string>
+    <string name="ctrl_rumble_right_min">Rechter Motor, Minimum</string>
+    <string name="ctrl_rumble_right_max">Rechter Motor, Maximum</string>
+    <string name="ctrl_rumble_min_hint">Hebt schwache Vibration an, damit sie spürbar ist. Bereich %1$d bis %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Begrenzt die stärkste Vibration. 0 schaltet diesen Motor aus.</string>
+    <string name="input_haptics_title">Tastenvibration (Standard %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Vibrationsstärke</string>
+    <string name="input_haptics_strength_hint">0 schaltet die Vibration dieser Taste aus</string>
+    <string name="input_haptics_duration">Vibrationsdauer</string>
+    <string name="input_haptics_off">Aus</string>
+    <string name="input_haptics_light">Leicht</string>
+    <string name="input_haptics_crisp">Knackig</string>
+    <string name="input_haptics_heavy">Stark</string>
+    <string name="input_haptics_reset">Standard</string>
 </resources>
