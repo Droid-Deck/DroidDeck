@@ -69,6 +69,8 @@ internal class HudGraphSurface(context: Context) : SurfaceView(context), Surface
         val background: Bitmap, val graph: RectF, val scale: Float, val style: HudGraphLine.Style, val frametimes: FloatArray,
     )
 
+    /** Held while the surface is drawn on, which can wait for the display: the main thread takes it only when the surface comes or goes. */
+    private val drawing = Any()
     private val lock = Any()
     private var look: Look? = null
     private var ready = false
@@ -93,6 +95,9 @@ internal class HudGraphSurface(context: Context) : SurfaceView(context), Surface
     /** Whether the graph is shown here, so that the window need not redraw for it. */
     var live = false
         private set
+
+    /** The surface was given up because it could not be drawn: the window has to show the graph again. */
+    var onLost: (() -> Unit)? = null
 
     init {
         setZOrderMediaOverlay(true)
@@ -157,7 +162,10 @@ internal class HudGraphSurface(context: Context) : SurfaceView(context), Surface
 
     override fun surfaceCreated(holder: SurfaceHolder) {
         generation++
-        synchronized(lock) { ready = true; buffers = null }
+        synchronized(drawing) {
+            buffers = null
+            synchronized(lock) { ready = true }
+        }
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -168,7 +176,7 @@ internal class HudGraphSurface(context: Context) : SurfaceView(context), Surface
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         live = false
         generation++
-        synchronized(lock) { ready = false }
+        synchronized(drawing) { synchronized(lock) { ready = false } }
     }
 
     override fun surfaceRedrawNeeded(holder: SurfaceHolder) = Unit
@@ -189,14 +197,23 @@ internal class HudGraphSurface(context: Context) : SurfaceView(context), Surface
         if (shown) { live = true; return }
         hide()
         steadySinceMs = SystemClock.uptimeMillis() + RETRY_MS
+        onLost?.invoke()
     }
 
-    private fun drawFrame(): Boolean = synchronized(lock) {
-        val shown = look ?: return false
-        if (!ready) return false
-        frametimes.copyInto(drawn)
-        val (width, height) = size
-        turnBuffers(width, height)
+    private fun drawFrame(): Boolean = synchronized(drawing) {
+        val shown: Look
+        val width: Int
+        val height: Int
+        val wanted: Int
+        synchronized(lock) {
+            shown = look ?: return false
+            if (!ready) return false
+            frametimes.copyInto(drawn)
+            width = size.first
+            height = size.second
+            wanted = wantedTurn
+        }
+        turnBuffers(width, height, wanted)
         val canvas = runCatching { holder.lockCanvas() }.getOrNull() ?: return false
         try {
             canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
@@ -210,15 +227,15 @@ internal class HudGraphSurface(context: Context) : SurfaceView(context), Surface
         true
     }
 
-    private fun turnBuffers(width: Int, height: Int) {
-        val next = Triple(width, height, wantedTurn)
+    private fun turnBuffers(width: Int, height: Int, wanted: Int) {
+        val next = Triple(width, height, wanted)
         if (buffers == next || width <= 0 || height <= 0) return
         buffers = next
-        val sideways = wantedTurn == 90 || wantedTurn == 270
+        val sideways = wanted == 90 || wanted == 270
         val set = runCatching {
-            HudFrames.nativeSetBuffers(holder.surface, if (sideways) height else width, if (sideways) width else height, undo(wantedTurn))
+            HudFrames.nativeSetBuffers(holder.surface, if (sideways) height else width, if (sideways) width else height, undo(wanted))
         }.getOrDefault(false)
-        turn = if (set) wantedTurn else 0
+        turn = if (set) wanted else 0
     }
 
     private fun displayTurn(): Int {

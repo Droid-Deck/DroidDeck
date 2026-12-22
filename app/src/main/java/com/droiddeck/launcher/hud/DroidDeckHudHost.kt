@@ -200,6 +200,7 @@ class DroidDeckHudHost(context: Context) {
         graph = HudGraphSurface(root.context).also {
             root.addView(it, index + 1, FrameLayout.LayoutParams(0, 0))
             hud.graphSurface = it
+            it.onLost = hud::invalidate
         }
         SessionPrefs.droidDeckHudPosition(context)?.let { (x, y) -> wantX = x; wantY = y; hud.post { keepOnScreen(hud) } }
         view = hud

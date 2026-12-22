@@ -162,10 +162,13 @@ class HudGraphSurfaceTest {
 
     @Test fun aLaterPictureThatFailsAlsoLeavesTheGraphToTheWindow() {
         val surface = shownSurface()
+        var lost = 0
+        surface.onLost = { lost++ }
         surface.surfaceDestroyed(surface.holder)
         surface.redraw()
         repeat(40) { Thread.sleep(10); shadowOf(Looper.getMainLooper()).idle() }
         assertEquals(View.GONE, surface.visibility)
+        assertEquals(1, lost)
     }
 
     @Test fun aRoundControlThatOnlyReachesIntoTheGraphIsFound() {
