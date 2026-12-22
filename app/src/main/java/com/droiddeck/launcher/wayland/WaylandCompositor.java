@@ -210,18 +210,62 @@ public final class WaylandCompositor {
         void onTextInput(boolean enabled, String program, int x, int y, int w, int h);
     }
 
-    private static volatile TextInputListener textInputListener;
+    private static TextInputListener textInputListener;
+    private static boolean textInputReported;
+    private static boolean textInputEnabled;
+    private static String textInputProgram;
+    private static int textInputX;
+    private static int textInputY;
+    private static int textInputW;
+    private static int textInputH;
 
-    public static void setTextInputListener(TextInputListener l) { textInputListener = l; }
+    public static void setTextInputListener(TextInputListener l) {
+        synchronized (WaylandCompositor.class) {
+            textInputListener = l;
+            if (l != null && textInputReported) {
+                l.onTextInput(textInputEnabled, textInputProgram, textInputX, textInputY, textInputW, textInputH);
+            }
+        }
+    }
+
+    public static void clearTextInputListener(TextInputListener l) {
+        synchronized (WaylandCompositor.class) {
+            if (textInputListener == l) textInputListener = null;
+        }
+    }
+
+    public static void resetTextInputState() {
+        synchronized (WaylandCompositor.class) {
+            textInputReported = false;
+            textInputEnabled = false;
+            textInputProgram = null;
+            textInputX = textInputY = textInputW = textInputH = 0;
+        }
+    }
 
     @SuppressWarnings("unused")
     static void onTextInput(boolean enabled, String program, int x, int y, int w, int h) {
-        TextInputListener l = textInputListener;
-        if (l != null) l.onTextInput(enabled, program, x, y, w, h);
+        synchronized (WaylandCompositor.class) {
+            textInputEnabled = enabled;
+            textInputProgram = program;
+            textInputX = x;
+            textInputY = y;
+            textInputW = w;
+            textInputH = h;
+            textInputReported = true;
+            TextInputListener l = textInputListener;
+            if (l != null) l.onTextInput(enabled, program, x, y, w, h);
+        }
     }
 
     public interface TextInputFallbackListener {
-        boolean onTextInputFallback(String text, int token);
+        default boolean onTextInputFallback(String text, int token) {
+            return onTextInputFallback(text, token, 0, false);
+        }
+
+        default boolean onTextInputFallback(String text, int token, int generation, boolean hardware) {
+            return onTextInputFallback(text, token);
+        }
     }
 
     private static volatile TextInputFallbackListener textInputFallbackListener;
@@ -235,10 +279,10 @@ public final class WaylandCompositor {
     }
 
     @SuppressWarnings("unused")
-    static boolean onTextInputFallback(byte[] utf8, int token) {
+    static boolean onTextInputFallback(byte[] utf8, int token, int generation, boolean hardware) {
         TextInputFallbackListener l = textInputFallbackListener;
         if (l == null || utf8 == null) return false;
-        return l.onTextInputFallback(new String(utf8, java.nio.charset.StandardCharsets.UTF_8), token);
+        return l.onTextInputFallback(new String(utf8, java.nio.charset.StandardCharsets.UTF_8), token, generation, hardware);
     }
 
     private static byte[] utf8(String s) {
@@ -247,15 +291,64 @@ public final class WaylandCompositor {
 
     public static void setClipboardText(String text) { nativeSetClipboardText(utf8(text)); }
 
-    public static void textInputCommit(String text) { if (text != null && !text.isEmpty()) nativeTextInputCommit(utf8(text)); }
+    public static void textInputCommit(String text) { if (text != null && !text.isEmpty()) nativeTextInputCommit(utf8(text), -1, 0); }
 
-    public static void textInputCommitAndSubmit(String text) {
-        if (text != null && !text.isEmpty()) nativeTextInputCommitAndSubmit(utf8(text));
+    /** Commits text for the guest recipient identified by [generation]; dropped if that recipient changed. */
+    public static void textInputCommit(String text, int generation) {
+        if (text != null && !text.isEmpty()) nativeTextInputCommit(utf8(text), generation, 0);
+    }
+    /** Sends text tagged with the input action's batch so only its own submit is cleaned up. */
+    public static void textInputCommit(String text, int generation, int batch) {
+        if (text != null && !text.isEmpty()) nativeTextInputCommit(utf8(text), generation, batch);
+    }
+    /** Sends text with both the sender's recipient generation and live target epoch. */
+    public static void textInputCommit(String text, int generation, int targetEpoch, int batch) {
+        if (text != null && !text.isEmpty()) nativeTextInputCommitFrom(utf8(text), generation, targetEpoch, batch);
+    }
+    /** Lets the compositor choose an enabled Wayland text receiver or ordered raw control keys. */
+    public static void textInputControl(String text, int generation, int targetEpoch, int batch) {
+        if (text != null && !text.isEmpty())
+            nativeTextInputControl(utf8(text), generation, targetEpoch, batch);
     }
 
-    public static void textInputPreedit(String text, int cursor) { nativeTextInputPreedit(utf8(text), cursor, cursor); }
+    /** Lets the compositor choose a receiver or raw controls when the host has no recipient snapshot. */
+    public static void textInputControl(String text, int batch) {
+        if (text != null && !text.isEmpty())
+            nativeTextInputControl(utf8(text), -1, -1, batch);
+    }
 
-    public static void textInputDelete(int before, int after) { nativeTextInputDelete(before, after); }
+    /** Sends text and records whether the source press came from physical hardware. */
+    public static void textInputCommit(String text, int generation, int batch, boolean hardware) {
+        if (text != null && !text.isEmpty())
+            nativeTextInputCommitHardware(utf8(text), generation, batch, hardware ? 1 : 0);
+    }
+
+    /** Sends physical text tagged with the sender's recipient generation, target epoch and batch. */
+    public static void textInputCommit(String text, int generation, int targetEpoch, int batch,
+                                       boolean hardware) {
+        if (text != null && !text.isEmpty())
+            nativeTextInputCommitFromHardware(utf8(text), generation, targetEpoch, batch, hardware ? 1 : 0);
+    }
+
+    public static void textInputCommitAndSubmit(String text) {
+        if (text != null && !text.isEmpty()) nativeTextInputCommitAndSubmit(utf8(text), -1);
+    }
+
+    public static void textInputCommitAndSubmit(String text, int generation) {
+        if (text != null && !text.isEmpty()) nativeTextInputCommitAndSubmit(utf8(text), generation);
+    }
+
+    public static void textInputPreedit(String text, int cursor) { nativeTextInputPreedit(utf8(text), cursor, cursor, -1); }
+
+    public static void textInputPreedit(String text, int cursor, int generation) {
+        nativeTextInputPreedit(utf8(text), cursor, cursor, generation);
+    }
+
+    public static void textInputDelete(int before, int after) { nativeTextInputDelete(before, after, -1); }
+
+    public static void textInputDelete(int before, int after, int generation) {
+        nativeTextInputDelete(before, after, generation);
+    }
 
     public static final int TEXT_NOT_DELIVERED = 0;
     public static final int TEXT_DELIVERED = 1;
@@ -266,10 +359,31 @@ public final class WaylandCompositor {
     }
 
     private static native void nativeSetClipboardText(byte[] utf8);
-    private static native void nativeTextInputCommit(byte[] utf8);
-    private static native void nativeTextInputCommitAndSubmit(byte[] utf8);
-    private static native void nativeTextInputPreedit(byte[] utf8, int cursorBegin, int cursorEnd);
-    private static native void nativeTextInputDelete(int before, int after);
+    private static native void nativeTextInputCommit(byte[] utf8, int generation, int batch);
+    private static native void nativeTextInputControl(byte[] utf8, int generation, int targetEpoch, int batch);
+    private static native void nativeTextInputCommitFrom(byte[] utf8, int generation, int targetEpoch, int batch);
+    private static native void nativeTextInputCommitHardware(byte[] utf8, int generation, int batch, int hardware);
+    private static native void nativeTextInputCommitFromHardware(byte[] utf8, int generation,
+                                                                 int targetEpoch, int batch, int hardware);
+    private static native void nativeTextInputCommitAndSubmit(byte[] utf8, int generation);
+    private static native void nativeTextInputPreedit(byte[] utf8, int cursorBegin, int cursorEnd, int generation);
+    private static native void nativeTextInputDelete(int before, int after, int generation);
+
+    /** Identifies the current guest text recipient and keyboard focus for queued or composed text. */
+    public static int textInputGeneration() { return nativeTextInputGeneration(); }
+    /** Whether the cached text recipient is still the live raw-key target. */
+    public static boolean textInputTargetLive() { return nativeTextInputTargetLive(); }
+    public static int textInputTargetEpoch() { return nativeTextInputTargetEpoch(); }
+    private static native int nativeTextInputGeneration();
+    private static native boolean nativeTextInputTargetLive();
+    private static native int nativeTextInputTargetEpoch();
+
+    /** Publishes each text recipient change to the helper that injects fallback text. */
+    public static void setTextRecipientPath(String path) { nativeSetTextRecipientPath(path); }
+    private static native void nativeSetTextRecipientPath(String path);
+
+    /** The fallback helper may have applied part of a frame before it stopped. */
+    public static final int TEXT_PARTIAL = 3;
     private static native void nativeCompleteTextInputFallback(int token, int result);
 
     public static native void nativeStart(String xdgRuntimeDir);
@@ -303,6 +417,9 @@ public final class WaylandCompositor {
 
     // Ordered delivery: key events share the host queue with text commits so keys cannot overtake pending text.
     public static native void nativeSendKeyOrdered(int evdev, int state);
+    public static native void nativeSendKeyOrderedFrom(int evdev, int state, int generation, int targetEpoch, int keyToken);
+    public static native void nativeSendKeyOrderedFromHardware(int evdev, int state, int generation,
+                                                               int targetEpoch, int keyToken);
     public static native void nativeSelectGameField(boolean copy);
 
     public static native boolean nativeFocusTakesTouch();

@@ -1,6 +1,10 @@
 #define _GNU_SOURCE 1
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
+#include <limits.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include "droiddeck_ext.h"
 #include "text-input-unstable-v3-server-protocol.h"
 
@@ -40,6 +44,99 @@ static struct wl_resource *g_target;
 static int g_told_enabled, g_told_rect[4];
 static struct text_input *g_told_ti;
 
+/* The guest recipient and keyboard focus that queued host text was typed for. */
+static struct text_input *g_recipient;
+static uint32_t g_generation;
+static char g_generation_path[PATH_MAX];
+static char g_target_epoch_path[PATH_MAX];
+static char g_state_path[PATH_MAX];
+
+static void publish_value(const char *path, const char *value) {
+    if (!path || !path[0]) return;
+    char tmp[PATH_MAX + 5];
+    if (snprintf(tmp, sizeof(tmp), "%s.tmp", path) >= (int)sizeof(tmp)) {
+        unlink(path);
+        return;
+    }
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) { unlink(path); return; }
+    size_t len = strlen(value);
+    ssize_t written = write(fd, value, len);
+    close(fd);
+    if (written != (ssize_t)len) {
+        unlink(tmp);
+        /* Without a current value readers must refuse frames instead of trusting a stale file. */
+        unlink(path);
+        return;
+    }
+    if (rename(tmp, path) != 0) {
+        unlink(tmp);
+        unlink(path);
+    }
+}
+
+static void publish_number(const char *path, uint32_t value) {
+    char buf[16];
+    snprintf(buf, sizeof(buf), "%u\n", value);
+    publish_value(path, buf);
+}
+
+static int g_state_transitions;
+
+static void publish_state(void) {
+    if (!g_state_path[0] || g_state_transitions > 0) return;
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%u %u %d\n", text_input_generation(),
+             droiddeck_ime_target_epoch(), text_input_target_is_live() ? 1 : 0);
+    publish_value(g_state_path, buf);
+}
+
+void text_input_begin_state_transition(void) { g_state_transitions++; }
+
+void text_input_end_state_transition(void) {
+    if (g_state_transitions > 0) g_state_transitions--;
+    if (g_state_transitions == 0) publish_state();
+}
+
+void text_input_publish_state(void) { publish_state(); }
+
+static void publish_generation(uint32_t generation) {
+    publish_number(g_generation_path, generation);
+    publish_state();
+}
+
+void text_input_publish_target_epoch(uint32_t epoch) {
+    publish_number(g_target_epoch_path, epoch);
+    publish_state();
+}
+
+void text_input_set_generation_path(const char *path) {
+    if (!path) {
+        g_generation_path[0] = '\0';
+        g_target_epoch_path[0] = '\0';
+        g_state_path[0] = '\0';
+        return;
+    }
+    size_t len = strlen(path);
+    if (len == 0 || len >= sizeof(g_generation_path)) return;
+    memcpy(g_generation_path, path, len + 1);
+    if (snprintf(g_target_epoch_path, sizeof(g_target_epoch_path), "%s.target", path) >=
+        (int)sizeof(g_target_epoch_path)) {
+        g_target_epoch_path[0] = '\0';
+    }
+    if (snprintf(g_state_path, sizeof(g_state_path), "%s.state", path) >=
+        (int)sizeof(g_state_path)) {
+        g_state_path[0] = '\0';
+    }
+    publish_generation(text_input_generation());
+    text_input_publish_target_epoch(droiddeck_ime_target_epoch());
+}
+
+static void bump_generation(void) {
+    uint32_t generation = __atomic_add_fetch(&g_generation, 1, __ATOMIC_RELAXED);
+    publish_generation(generation);
+}
+
 static const char *ti_program(struct text_input *ti) { return droiddeck_client_name(ti->client); }
 
 static struct text_input *active_input(void) {
@@ -50,9 +147,27 @@ static struct text_input *active_input(void) {
     return NULL;
 }
 
+uint32_t text_input_generation(void) { return __atomic_load_n(&g_generation, __ATOMIC_RELAXED); }
+
+static int g_target_is_live;
+
+static void refresh_live_target(void) {
+    int live = g_target && droiddeck_ime_target() == g_target;
+    __atomic_store_n(&g_target_is_live, live, __ATOMIC_RELEASE);
+}
+
+void text_input_refresh_live_target(void) { refresh_live_target(); }
+
+int text_input_target_is_live(void) { return __atomic_load_n(&g_target_is_live, __ATOMIC_ACQUIRE); }
+
+
 static void tell_app(void) {
     struct text_input *ti = active_input();
     int enabled = ti != NULL, rect[4] = {0, 0, 0, 0};
+    if (ti != g_recipient) {
+        g_recipient = ti;
+        bump_generation();
+    }
     if (ti) {
         int ox = 0, oy = 0;
         droiddeck_surface_scene_origin(ti->entered, &ox, &oy);
@@ -85,10 +200,15 @@ static void send_leave(struct text_input *ti) {
 void droiddeck_text_input_refocus(void) {
     struct wl_resource *t = droiddeck_ime_target();
     struct text_input *ti;
-    if (t == g_target) return;
+    if (t == g_target) {
+        refresh_live_target();
+        return;
+    }
     wl_list_for_each(ti, &g_inputs, link)
         if (ti->entered && ti->entered != t) send_leave(ti);
     g_target = t;
+    /* The keyboard focus moved: text queued for the previous focus must not follow it. */
+    bump_generation();
     if (t) {
         struct wl_client *c = wl_resource_get_client(t);
         wl_list_for_each(ti, &g_inputs, link) {
@@ -98,6 +218,7 @@ void droiddeck_text_input_refocus(void) {
         }
     }
     tell_app();
+    refresh_live_target();
     wl_display_flush_clients(g_disp);
 }
 
@@ -105,8 +226,13 @@ void droiddeck_text_input_surface_gone(struct wl_resource *surface) {
     struct text_input *ti;
     wl_list_for_each(ti, &g_inputs, link)
         if (ti->entered == surface) { ti->entered = NULL; ti->enabled = 0; ti->has_preedit = 0; }
-    if (g_target == surface) g_target = NULL;
+    if (g_target == surface) { g_target = NULL; bump_generation(); }
+    {
+        struct text_input *active = active_input();
+        if (active != g_recipient) { g_recipient = active; bump_generation(); }
+    }
     if (g_told_ti && g_told_ti->entered == NULL && g_told_enabled) tell_app();
+    refresh_live_target();
 }
 
 
@@ -114,6 +240,7 @@ static void ti_res_destroy(struct wl_resource *r) {
     struct text_input *ti = wl_resource_get_user_data(r);
     if (!ti) return;
     wl_list_remove(&ti->link);
+    if (g_recipient == ti) { g_recipient = NULL; bump_generation(); }
     if (g_told_ti == ti) { g_told_ti = NULL; g_told_enabled = 0; memset(g_told_rect, 0, sizeof(g_told_rect));
                            droiddeck_on_text_input(0, "", 0, 0, 0, 0); }
     free(ti);
@@ -225,18 +352,57 @@ static int all_controls(const char *utf8, size_t len) {
     return 1;
 }
 
-int text_input_host_commit(const char *utf8, size_t len) {
+/* Taps [code] unless raw input still holds it: a tap's release must not end another source's hold.
+ * Draining raw input can move the guest recipient or live target; both identities must still match. */
+static int tap_unheld_control(uint32_t code, uint32_t generation, uint32_t target_epoch) {
+    if (text_input_generation() != generation || droiddeck_ime_target_epoch() != target_epoch) return 0;
+    if (!text_input_target_is_live()) return 0;
+    droiddeck_dispatch_pending_input();
+    if (text_input_generation() != generation || droiddeck_ime_target_epoch() != target_epoch) return 0;
+    if (!text_input_target_is_live()) return 0;
+    if (droiddeck_key_is_down(code)) return 1;
+    droiddeck_inject_key(code, 1);
+    droiddeck_inject_key(code, 0);
+    return 1;
+}
+
+/* Software editing controls follow the live raw keyboard target rather than the prior receiver. */
+static int tap_unheld_control_live(uint32_t code, uint32_t generation, uint32_t target_epoch) {
+    if (text_input_generation() != generation || droiddeck_ime_target_epoch() != target_epoch) return 0;
+    droiddeck_dispatch_pending_input();
+    if (text_input_generation() != generation || droiddeck_ime_target_epoch() != target_epoch) return 0;
+    if (droiddeck_key_is_down(code)) return 1;
+    droiddeck_inject_key(code, 1);
+    droiddeck_inject_key(code, 0);
+    return 1;
+}
+
+int text_input_host_commit(const char *utf8, size_t len, uint32_t generation, uint32_t target_epoch,
+                           int hardware) {
     struct text_input *ti = active_input();
     if (!ti) {
         droiddeck_log("text-input", "typed text (%zu chars): no program accepts Wayland text input", utf8_chars(utf8, len));
         return 0;
     }
+    if (hardware && (!text_input_target_is_live() ||
+                     droiddeck_ime_target_epoch() != target_epoch)) {
+        droiddeck_log("text-input", "dropped physical commit after the live key target changed");
+        return 1;
+    }
     if (len > 0 && all_controls(utf8, len)) {
-        /* Keep editing keys on the compositor queue so they cannot overtake text commits. */
+        if (text_input_generation() != generation ||
+            (hardware && droiddeck_ime_target_epoch() != target_epoch)) {
+            droiddeck_log("text-input", "dropped stale soft controls after the guest target changed");
+            return 1;
+        }
         for (size_t i = 0; i < len; i++) {
-            int code = control_evdev((unsigned char)utf8[i]);
-            droiddeck_inject_key(code, 1);
-            droiddeck_inject_key(code, 0);
+            uint32_t code = (uint32_t)control_evdev((unsigned char)utf8[i]);
+            int tapped = hardware ? tap_unheld_control(code, generation, target_epoch)
+                                  : tap_unheld_control_live(code, generation, target_epoch);
+            if (!tapped) {
+                droiddeck_log("text-input", "stopped soft controls after the guest text recipient changed");
+                return 1;
+            }
         }
         droiddeck_log("text-input", "injected %zu soft control(s) to %s", len, ti_program(ti));
         return 1;
@@ -258,18 +424,32 @@ void text_input_host_preedit(const char *utf8, size_t len, int cursor_begin, int
     ti->has_preedit = len > 0;
 }
 
-void text_input_host_delete(int before, int after) {
+void text_input_host_delete(int before, int after, uint32_t generation, uint32_t target_epoch) {
     if (before <= 0 && after <= 0) return;
     if (before > 64) before = 64;
     if (after > 64) after = 64;
+    if (text_input_generation() != generation || droiddeck_ime_target_epoch() != target_epoch) {
+        droiddeck_log("text-input", "dropped stale deletion after the guest target changed");
+        return;
+    }
     struct text_input *ti = active_input();
     if (ti && ti->has_preedit) {
         zwp_text_input_v3_send_preedit_string(ti->res, "", 0, 0);
         zwp_text_input_v3_send_done(ti->res, ti->serial);
         ti->has_preedit = 0;
     }
-    for (int i = 0; i < before; i++) { droiddeck_inject_key(KEY_BACKSPACE, 1); droiddeck_inject_key(KEY_BACKSPACE, 0); }
-    for (int i = 0; i < after; i++) { droiddeck_inject_key(KEY_DELETE, 1); droiddeck_inject_key(KEY_DELETE, 0); }
+    for (int i = 0; i < before; i++) {
+        if (!tap_unheld_control(KEY_BACKSPACE, generation, target_epoch)) {
+            droiddeck_log("text-input", "stopped deleting after the guest text recipient changed");
+            return;
+        }
+    }
+    for (int i = 0; i < after; i++) {
+        if (!tap_unheld_control(KEY_DELETE, generation, target_epoch)) {
+            droiddeck_log("text-input", "stopped deleting after the guest text recipient changed");
+            return;
+        }
+    }
     droiddeck_log("text-input", "deleted %d before / %d after the caret (as key presses)", before, after);
 }
 
