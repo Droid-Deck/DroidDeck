@@ -367,7 +367,7 @@ class SessionStartTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for name in ('droiddeck-pace-cores', 'droiddeck-launcher-cores'):
-                (root / name).write_text(f'#!/bin/sh\necho {name} "$@" >> "{root}/calls"\n')
+                (root / name).write_text(f'#!/bin/sh\n{{ printf {name}; printf " [%s]" "$@"; echo; }} >> "{root}/calls"\n')
                 (root / name).chmod(0o755)
             base = {'PATH': os.environ['PATH'], 'DD_LAUNCH_DIR': '/launch dir', 'DROIDDECK_HUD_FRAMES': '/hud'}
             subprocess.run(['bash', '-euc', block.replace('/usr/local/bin', str(root)) + 'wait\n'],
@@ -377,14 +377,14 @@ class SessionStartTest(unittest.TestCase):
 
     def test_both_enabled_share_one_process(self):
         self.assertEqual(self.started(),
-                         ['droiddeck-pace-cores /hud --with-launcher-cores /launch dir/agent/focus.json'])
+                         ['droiddeck-pace-cores [/hud] [--with-launcher-cores] [/launch dir/agent/focus.json]'])
 
     def test_each_can_run_alone_or_not_at_all(self):
-        launcher = ['droiddeck-launcher-cores /launch dir/agent/focus.json']
+        launcher = ['droiddeck-launcher-cores [/launch dir/agent/focus.json]']
         self.assertEqual(self.started(DD_PACE_CORES='0'), launcher)
         self.assertEqual(self.started(DROIDDECK_HUD_FRAMES=''), launcher)
-        self.assertEqual(self.started(DD_LAUNCHER_CORES='0'), ['droiddeck-pace-cores /hud'])
-        self.assertEqual(self.started(DD_STEAM_UI='desktop'), ['droiddeck-pace-cores /hud'])
+        self.assertEqual(self.started(DD_LAUNCHER_CORES='0'), ['droiddeck-pace-cores [/hud]'])
+        self.assertEqual(self.started(DD_STEAM_UI='desktop'), ['droiddeck-pace-cores [/hud]'])
         self.assertEqual(self.started(DD_DESKTOP='1'), [])
 
 
