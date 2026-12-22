@@ -447,6 +447,7 @@ class GogGameExeTest {
             root.exe("other.exe", 65536)
             File(root, "goggame-1.info").writeText("""{"playTasks":[{"category":"game","isPrimary":true,"path":"bin\\game.exe","type":"FileTask"}]}""")
             val sidecar = StoreGameSidecar(Store.GOG, "1", "Game", "other.exe")
+            sidecar.write(root)
             val adopted = StoreLaunch.adopt(root, sidecar)
             assertEquals("other.exe", adopted.exe)
             assertTrue(adopted.args.isEmpty())
@@ -487,6 +488,21 @@ class GogGameExeTest {
                 assertEquals(before, StoreGameSidecar.file(root).readText())
                 assertFalse(File(root, StoreLaunch.LAUNCHER).exists())
             }
+        }
+    }
+
+    @Test
+    fun aRecordDeletedSinceItWasReadStaysDeleted() {
+        withFolder { root ->
+            root.exe("RIVA.EXE", 65536)
+            root.exe("dosbox/DOSBOX.EXE", 4096)
+            File(root, "goggame-1207658797.info").writeText(dosboxManifest)
+            StoreGameSidecar(Store.GOG, "1207658797", "Realms of Arkania 3", "RIVA.EXE", installVersion = "1").write(root)
+            val read = StoreGameSidecar.read(root)!!
+            assertTrue(StoreGameSidecar.file(root).delete())
+            assertTrue(StoreLaunch.adopt(root, read) === read)
+            assertFalse(StoreGameSidecar.file(root).exists())
+            assertFalse(File(root, StoreLaunch.LAUNCHER).exists())
         }
     }
 

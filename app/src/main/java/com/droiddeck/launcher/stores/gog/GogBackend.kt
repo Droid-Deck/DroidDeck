@@ -39,9 +39,10 @@ object GogBackend : StoreBackend {
         if (sidecar.store != Store.GOG || !sidecar.isInstalled || PLAY_TASK_READ in sidecar.extra) return sidecar
         val next = withPlayTask(folder, sidecar, replaceExe = false)
         if (PLAY_TASK_READ !in next.extra) return sidecar
-        val current = StoreGameSidecar.read(folder)
-        if (current != null && current.toJson().toString() != sidecar.toJson().toString()) return sidecar
-        return runCatching { StoreLaunch.writeLauncher(folder, next).also { it.write(folder) } }.getOrDefault(sidecar)
+        val read = sidecar.toJson().toString()
+        return runCatching {
+            StoreGameSidecar.update(folder) { current -> if (current.toJson().toString() == read) StoreLaunch.writeLauncher(folder, next) else null }
+        }.getOrNull() ?: sidecar
     }
 
     override val store: Store = Store.GOG
