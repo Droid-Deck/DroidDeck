@@ -891,6 +891,10 @@ fun SettingsPage(
     }
 }
 
+// A white ring unless it blends into the selected pill. 2.5 rather than 3 keeps it white on Graphite's blue (2.8:1).
+internal fun selectedSegmentFocusColor(fill: Color, fallback: Color): Color =
+    if (ThemeColors.contrast(fill, Color.White) >= 2.5f) Color.White else fallback
+
 @Composable
 fun <T> SegmentedTabs(options: List<Pair<T, String>>, selected: T?, modifier: Modifier = Modifier,
     tabModifier: (T) -> Modifier = { Modifier }, enabled: Boolean = true, onPick: (T) -> Unit) {
@@ -933,7 +937,12 @@ fun <T> SegmentedTabs(options: List<Pair<T, String>>, selected: T?, modifier: Mo
                         contentAlignment = Alignment.Center,
                         modifier = tabModifier(value).width(segment).fillMaxHeight()
                             .clip(pillShape)
-                            .glideBorder(hot, pillShape, if (chosen) pal.onSignal else pal.signal)
+                            .glideBorder(
+                                hot, pillShape,
+                                if (chosen) selectedSegmentFocusColor(pal.signal, pal.onSignal) else pal.signal,
+                                // Keep the selected pill fill unchanged so the ring retains its contrast.
+                                hotFillAlpha = if (chosen) 0f else DEFAULT_FOCUS_RING_FILL,
+                            )
                             .hoverable(src)
                             .selectable(selected = chosen, enabled = enabled, role = Role.Tab, interactionSource = src, indication = LocalIndication.current, onClick = pick)
                             .controllerConfirm(enabled = enabled, onClick = pick),
