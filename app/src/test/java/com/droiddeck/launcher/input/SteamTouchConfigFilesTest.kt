@@ -116,6 +116,11 @@ class SteamTouchConfigFilesTest {
         assertSavedA(413150, saved)
     }
 
+    @Test fun aConfigsetThatCannotBeReplacedFailsTheSave() {
+        File(dir, "configset_controller_mobile_touch.vdf/occupied").apply { parentFile!!.mkdirs(); writeText("") }
+        assertEquals(null, saveDefault(413150))
+    }
+
     @Test fun anExistingConfigsetKeepsItsOtherEntries() {
         configset("configset_controller_mobile_touch.vdf", "8400" to "\"workshop\"\t\t\"7\"")
         saveDefault(413150)
@@ -232,6 +237,22 @@ class SteamTouchConfigFilesTest {
         val entries = Regex("\"epic games launcher\"", RegexOption.IGNORE_CASE)
         assertEquals(1, entries.findAll(File(dir, "configset_controller_mobile_touch.vdf").readText()).count())
         assertEquals(0, entries.findAll(File(dir, "configset_MT-DROIDDECK0001.vdf").readText()).count())
+    }
+
+    @Test fun aLabelChangeWithNoTouchConfigOnDiskStillSavesTheLayout() {
+        val config = SteamTouchConfig.load(context, 769)
+        val relabel = mapOf(SteamTouchBindings.Ref("1", "button_a") to { b: SteamTouchBindings.Binding -> b.copy(label = "Jump") })
+        val saved = SteamTouchConfig.saveLayouts(context, 769, config, mapOf(1 to emptyList()), bindings = relabel)
+        assertEquals(File(dir, "769/controller_mobile_touch.vdf"), saved)
+    }
+
+    @Test fun aConfigSteamLoggedWithItsAndroidPathIsRead() {
+        template.apply { parentFile!!.mkdirs(); writeText(touch("Steam home")) }
+        File(steam, "logs/console_log.txt").apply { parentFile!!.mkdirs() }.writeText(
+            "!! Controller 0 attributes:\n  Type: 43\n" +
+                "Loaded Config for Last Resort Path for App ID 769, Controller 0: /data/data/com.droiddeck.launcher/files/linuxfs/root/.local/share/Steam//controller_base/templates/controller_mobile_touch_gamepad_joystick.vdf\n",
+        )
+        assertEquals(template.canonicalFile, SteamTouchConfig.load(context, 769).file?.canonicalFile)
     }
 
     @Test fun savesLayoutWhenNoTouchConfigExistsOnDisk() {

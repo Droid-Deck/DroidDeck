@@ -231,7 +231,8 @@ object SteamTouchConfig {
         if (touchIndex == null) null else {
             val loaded = Regex("""Loaded Config for [^\n]*? Path for App ID ${steamId(appId)}, Controller $touchIndex: ([^\n]+)""")
                 .findAll(tail).lastOrNull()?.groupValues?.get(1)?.trim()
-            loaded?.let { guestPath -> File(LinuxRuntime.rootDir(context), guestPath.trimStart('/').replace("//", "/")) }
+            // Steam logs the Android path of the rootfs when it resolves configs outside the guest's view.
+            loaded?.let { path -> File(LinuxRuntime.rootDir(context), path.substringAfter("/files/linuxfs/").trimStart('/').replace("//", "/")) }
         }
     } catch (_: Exception) {
         null
@@ -268,8 +269,8 @@ object SteamTouchConfig {
             ?.maxByOrNull { it.lastModified() }
     }
 
-    private const val CONFIGSET = "configset_controller_mobile_touch.vdf"
-    private const val DEVICE_CONFIGSET = "configset_MT-DROIDDECK0001.vdf"
+    internal const val CONFIGSET = "configset_controller_mobile_touch.vdf"
+    internal const val DEVICE_CONFIGSET = "configset_MT-DROIDDECK0001.vdf"
     private const val CONFIGS_APP = 241100
 
 
@@ -397,8 +398,8 @@ object SteamTouchConfig {
         options: Options? = null,
     ): File? {
         val dir = writableConfigDir(context) ?: return null.also { Log.w(TAG, "steam touch: no controller config folder to save app $appId in") }
-        val base = config.text ?: if (config.file == null && bindings.isEmpty()) "\"controller_mappings\"\n{\n\t\"controller_type\"\t\t\"controller_mobile_touch\"\n}\n"
-        else return null.also { Log.w(TAG, "steam touch: ${config.file?.path ?: "default layout"} has no readable text to save into") }
+        val base = config.text ?: if (config.file == null) "\"controller_mappings\"\n{\n\t\"controller_type\"\t\t\"controller_mobile_touch\"\n}\n"
+        else return null.also { Log.w(TAG, "steam touch: ${config.file.path} has no readable text to save into") }
         val source = bindings.entries.fold(base) { text, (ref, change) ->
             SteamTouchBindings.rewrite(text, ref, change) ?: text
         }
@@ -421,7 +422,7 @@ object SteamTouchConfig {
         val tmp = File(target.path + ".tmp")
         tmp.writeText(text)
         if (!tmp.renameTo(target)) return null.also { Log.w(TAG, "steam touch: could not replace ${target.path}") }
-        selectAutosave(dir, key)
+        if (!selectAutosave(dir, key)) return null.also { Log.w(TAG, "steam touch: could not replace ${File(dir, CONFIGSET).path}") }
         dropDeviceEntry(dir, key)
         Log.i(TAG, "steam touch: saved layouts ${sets.keys} for app $appId to ${target.path}")
         return target
@@ -436,15 +437,15 @@ object SteamTouchConfig {
         File(file.path + ".tmp").apply { writeText(text.replace(block, "")) }.renameTo(file)
     }
 
-    private fun selectAutosave(dir: File, key: String) {
+    private fun selectAutosave(dir: File, key: String): Boolean {
         val file = File(dir, CONFIGSET)
         val root = file.takeIf { it.isFile }?.readText()?.let(KeyValues::parse)?.takeIf { it.child("controller_config") != null }
             ?: KeyValues.Node(mutableListOf("controller_config" to KeyValues.Node()))
-        val config = root.child("controller_config") ?: return
+        val config = root.child("controller_config") ?: return false
         val entry = key to KeyValues.Node(mutableListOf("autosave" to "1"))
         val at = config.entries.indexOfFirst { it.first.equals(key, true) && it.second is KeyValues.Node }
         if (at >= 0) config.entries[at] = entry else config.entries += entry
-        File(file.path + ".tmp").apply { writeText(KeyValues.write(root)) }.renameTo(file)
+        return File(file.path + ".tmp").apply { writeText(KeyValues.write(root)) }.renameTo(file)
     }
 
 

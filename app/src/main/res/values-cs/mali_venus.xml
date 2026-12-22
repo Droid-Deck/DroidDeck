@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drivers_mali_venus_auto">Most Mali na tomto telefonu nezobrazil obraz: místo něj se používá Mali (Venus).</string>
+</resources>

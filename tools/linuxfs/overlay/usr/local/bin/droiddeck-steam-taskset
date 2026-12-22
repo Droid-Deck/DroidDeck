@@ -3,13 +3,51 @@
 # Valve's ARM64 helper uses `taskset 0x7c /path/to/steamwebhelper ...` and exits
 # before starting the browser when Android denies sched_setaffinity.
 set -u
+
+# Prints a mask of non-prime CPUs (below top capacity) on 3+ tier SoCs and 2-tier perf+prime
+# SoCs (lower tier >= half of max capacity); fails on uniform, unreadable, or 2-tier little+big
+# SoCs so Valve's mask is kept.
+non_prime_cores() {
+  local cpu idx cap min= max= mask=0 has_mid=0 caps=()
+  for cpu in /sys/devices/system/cpu/cpu[0-9]*; do
+    idx=${cpu##*cpu}
+    [[ "$idx" =~ ^[0-9]+$ ]] && [ "$idx" -lt 63 ] || return 1
+    [ -r "$cpu/cpu_capacity" ] || return 1
+    read -r cap < "$cpu/cpu_capacity" || return 1
+    [[ "$cap" =~ ^[0-9]+$ ]] && [ "$cap" -gt 0 ] || return 1
+    caps+=("$idx:$cap")
+    if [ -z "$min" ] || [ "$cap" -lt "$min" ]; then min=$cap; fi
+    if [ -z "$max" ] || [ "$cap" -gt "$max" ]; then max=$cap; fi
+  done
+  [ "${#caps[@]}" -gt 0 ] && [ "$min" -lt "$max" ] || return 1
+  for cpu in "${caps[@]}"; do
+    cap=${cpu#*:}
+    if [ "$cap" -lt "$max" ]; then
+      mask=$((mask | (1 << ${cpu%%:*})))
+      [ "$cap" -gt "$min" ] && has_mid=1
+    fi
+  done
+  if [ "$has_mid" -eq 0 ] && [ $((min * 2)) -lt "$max" ]; then
+    return 1
+  fi
+  [ "$mask" -ne 0 ] || return 1
+  printf '0x%x\n' "$mask"
+}
+
 if [ "$#" -ge 2 ] && [[ "$1" =~ ^(0[xX])?[0-9a-fA-F]+$ ]] &&
-   [ -n "${BL_STEAM_WEBHELPER:-}" ] && [ "$2" -ef "$BL_STEAM_WEBHELPER" ]; then
-  mask=$1
+   [ -n "${DD_STEAM_WEBHELPER:-}" ] && [ "$2" -ef "$DD_STEAM_WEBHELPER" ]; then
+  fallback=$1
   shift
   # Pin this wrapper before exec; never retry a helper that has already run.
-  if ! /usr/bin/taskset -p "$mask" "$$" >/dev/null 2>&1; then
-    echo "droiddeck: Steam helper CPU pinning unavailable; using the allowed CPUs" >&2
+  if [ -n "${DD_CLIENT_CPUS:-}" ]; then
+    if ! /usr/bin/taskset -cp "$DD_CLIENT_CPUS" "$$" >/dev/null 2>&1; then
+      echo "droiddeck: Steam helper CPU pinning unavailable; using the allowed CPUs" >&2
+    fi
+  else
+    mask=$(non_prime_cores) || mask=$fallback
+    if ! /usr/bin/taskset -p "$mask" "$$" >/dev/null 2>&1; then
+      echo "droiddeck: Steam helper CPU pinning unavailable; using the allowed CPUs" >&2
+    fi
   fi
   exec -- "$@"
 fi

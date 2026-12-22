@@ -250,7 +250,7 @@ def restore(root=ROOT):
                             raise ValueError('Preload output escapes repository or is a symlink')
                         path.parent.mkdir(parents=True, exist_ok=True)
                         path.write_bytes(binaries[name])
-                        path.chmod(0o755 if name.endswith('droiddeck-clipboard') else 0o644)
+                        path.chmod(0o755 if name.startswith('usr/local/bin/') else 0o644)
     for group, matches in matching.items():
         print(f"{group}: {'verified snapshot reused' if matches else 'inputs changed or snapshot unavailable; rebuild required'}")
         if os.environ.get('GITHUB_OUTPUT'):
