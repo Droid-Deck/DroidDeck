@@ -7055,12 +7055,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun clearHeldKeys() {
         heldKeys.clear()
         listOf(boundKeys, gestureKeys, panelKeys).forEach { it.clear() }
+        com.droiddeck.launcher.input.GuestLayout.active?.clearHeld()
     }
 
     private fun releaseHeldKeys() {
         guestKeysDown.toList().forEach { sendGuestKey(it, false) }
         heldKeys.release(8 or 16 or 32)
         panelKeys.clear()
+        com.droiddeck.launcher.input.GuestLayout.active?.clearHeld()
     }
 
     private fun releaseHeldGuestInput() {
@@ -7072,7 +7074,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (down && pipUi) return
         val code = if (key == KEY_RIGHTCTRL && SessionState.mode == SessionService.MODE_DESKTOP) KEY_LEFTCTRL else key
         if (owner == 1) { if (down) guestKeysDown.add(code) else guestKeysDown.remove(code) }
-        val orderedSender = if (orderedImeKey) orderedImeKeySender else null
+        val orderedSender = if (orderedImeKey || com.droiddeck.launcher.input.GuestLayout.active != null) orderedImeKeySender else null
         heldKeys.set(owner, code, down, orderedSender)
     }
 

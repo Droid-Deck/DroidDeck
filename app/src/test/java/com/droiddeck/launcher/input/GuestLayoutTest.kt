@@ -331,6 +331,65 @@ class GuestLayoutTest {
         assertEquals(listOf(21 to true, 21 to false), sent)
     }
 
+    @Test fun aKeyTwoPressesShareStaysDownUntilTheLastRelease() {
+        val layout = german().build()!!
+        val sent = mutableListOf<Pair<Int, Boolean>>()
+        fun send(action: Int, deviceId: Int) =
+            GuestKeys.send(event(action, KeyEvent.KEYCODE_Y, deviceId), layout) { code, down -> sent += code to down }
+        send(KeyEvent.ACTION_DOWN, 9)
+        send(KeyEvent.ACTION_DOWN, 10)
+        sent.clear()
+        send(KeyEvent.ACTION_UP, 9)
+        assertEquals(emptyList<Pair<Int, Boolean>>(), sent)
+        send(KeyEvent.ACTION_UP, 10)
+        assertEquals(listOf(44 to false), sent)
+    }
+
+    @Test fun aFreshPressForgetsTextThatNeverGotItsRelease() {
+        val layout = russian().build(deviceId = 7)!!
+        val down = event(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 9)
+        GuestKeys.send(down, layout, sendText = { }) { _, _ -> }
+        assertTrue(layout.typingText(down))
+        GuestLayout.sendTyped(layout, down) { _, _ -> }
+        assertFalse(layout.typingText(down))
+    }
+
+    @Test fun clearingHeldKeysForgetsEveryPress() {
+        val layout = german().build()!!
+        val sent = mutableListOf<Pair<Int, Boolean>>()
+        fun send(action: Int, deviceId: Int) =
+            GuestKeys.send(event(action, KeyEvent.KEYCODE_Y, deviceId), layout) { code, down -> sent += code to down }
+        send(KeyEvent.ACTION_DOWN, 9)
+        layout.untypable(event(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 9))
+        layout.clearHeld()
+        send(KeyEvent.ACTION_DOWN, 10)
+        sent.clear()
+        send(KeyEvent.ACTION_UP, 10)
+        assertEquals(listOf(44 to false), sent)
+    }
+
+    @Test fun capsLockChangesTheCaseOfPanelText() {
+        val panel = Panel(russian().build())
+        assertEquals(listOf(58 to true, 58 to false), panel.tap(58))
+        assertEquals(listOf<Any>("Y"), panel.tap(21))
+        assertEquals(listOf(42 to true, "y", 42 to false), panel.tap(21, 42))
+        panel.keys.clear()
+        assertEquals(listOf<Any>("Y"), panel.tap(21))
+        panel.tap(58)
+        assertEquals(listOf<Any>("y"), panel.tap(21))
+    }
+
+    @Test fun aRepeatedPressKeepsTheKeyItWentDownAs() {
+        var layout = german().build()
+        val sent = mutableListOf<Pair<Int, Boolean>>()
+        val keys = LabelKeys(layout = { layout }) { code, down -> sent += code to down }
+        keys.key(21, true)
+        layout = null
+        keys.key(21, true)
+        keys.key(21, false)
+        assertEquals(listOf(44 to true, 44 to false), sent)
+    }
+
     @Test fun panelKeysTypeTheirLabelOnTheLayout() {
         val panel = Panel(german().build())
         assertEquals(listOf(44 to true, 44 to false), panel.tap(21))

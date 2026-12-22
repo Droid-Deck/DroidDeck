@@ -2943,6 +2943,7 @@ class SessionService : Service() {
         }
         SessionState.micAvailable = false
         SessionState.micEnabled = false
+        com.droiddeck.launcher.agent.AgentInput.clear()
         com.droiddeck.launcher.discord.DiscordPresence.stop()
         xrActivityVisible = false
         updateDownloadMonitoring()

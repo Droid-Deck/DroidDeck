@@ -235,14 +235,23 @@ class GuestLayout private constructor(
                 runCatching { layout?.writeTo(runtimeDir) }
             }
 
+        internal fun caseFlipped(ch: Int): Int = when {
+            Character.isLowerCase(ch) -> Character.toUpperCase(ch)
+            Character.isUpperCase(ch) -> Character.toLowerCase(ch)
+            else -> ch
+        }
+
         fun sendTyped(layout: GuestLayout, event: KeyEvent, sendKey: (code: Int, down: Boolean) -> Unit): Boolean {
             val id = event.deviceId.toLong() shl 32 or event.keyCode.toLong()
             if (event.action != KeyEvent.ACTION_DOWN) {
-                val evdev = synchronized(layout.held) { layout.held.remove(id) } ?: return false
-                sendKey(evdev, false)
+                val (evdev, shared) = synchronized(layout.held) { layout.held.remove(id)?.let { it to (it in layout.held.values) } } ?: return false
+                if (!shared) sendKey(evdev, false)
                 return true
             }
-            if (event.repeatCount == 0) synchronized(layout.held) { layout.held.remove(id) }
+            if (event.repeatCount == 0) synchronized(layout.held) {
+                layout.held.remove(id)
+                layout.heldText.remove(id)
+            }
             val press = layout.pressFor(event) ?: return false
             synchronized(layout.held) { layout.held[id] = press.evdev }
             press.toggles.forEach { (code, down) -> sendKey(code, down) }
@@ -257,6 +266,11 @@ class GuestLayout private constructor(
     private val held = HashMap<Long, Int>()
 
     private val heldText = HashSet<Long>()
+
+    fun clearHeld() = synchronized(held) {
+        held.clear()
+        heldText.clear()
+    }
 
     internal fun typingText(event: KeyEvent): Boolean =
         synchronized(held) { event.deviceId.toLong() shl 32 or event.keyCode.toLong() in heldText }
@@ -274,12 +288,6 @@ class GuestLayout private constructor(
         val ch = if (event.deviceId > 0 && meta and KeyEvent.META_CAPS_LOCK_ON != 0) caseFlipped(typedAs) else typedAs
         if (event.action == KeyEvent.ACTION_DOWN) synchronized(held) { heldText.add(id) }
         return ch
-    }
-
-    private fun caseFlipped(ch: Int): Int = when {
-        Character.isLowerCase(ch) -> Character.toUpperCase(ch)
-        Character.isUpperCase(ch) -> Character.toLowerCase(ch)
-        else -> ch
     }
 
     private fun typedChar(event: KeyEvent): Int {

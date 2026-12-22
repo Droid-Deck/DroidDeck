@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.agent
 
+import com.droiddeck.launcher.input.GuestLayout
 import com.droiddeck.launcher.input.LabelKeys
 import com.droiddeck.launcher.input.PadBridge
 import com.droiddeck.launcher.input.PadState
@@ -29,7 +30,12 @@ object AgentInput {
         }.put("ok", true).put("command", "input").put("type", request.optString("type"))
     }
 
-    private fun sendRaw(code: Int, down: Boolean) = WaylandCompositor.nativeSendKey(code, if (down) 1 else 0)
+    fun clear() = namedKeys.clear()
+
+    private fun sendRaw(code: Int, down: Boolean) {
+        val state = if (down) 1 else 0
+        if (GuestLayout.active != null) WaylandCompositor.nativeSendKeyOrdered(code, state) else WaylandCompositor.nativeSendKey(code, state)
+    }
 
     private fun key(request: JSONObject): JSONObject {
         val name = request.optString("key")

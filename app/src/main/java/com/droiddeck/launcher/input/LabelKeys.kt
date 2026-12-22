@@ -7,6 +7,7 @@ class LabelKeys(
 ) {
     private val modifiers = LinkedHashSet<Int>()
     private val held = HashMap<Int, Int>()
+    private var caps = false
 
     @Synchronized
     fun key(code: Int, down: Boolean) {
@@ -20,11 +21,13 @@ class LabelKeys(
             if (sent != TEXT && sent !in held.values) sendKey(sent, false)
             return
         }
+        if ((held[code] ?: TEXT) != TEXT) return
+        if (code == KEY_CAPSLOCK) caps = !caps
         when (val typed = layout()?.typeLabel(code, modifiers)) {
             null -> press(code, code)
             is GuestLayout.Typed.Text -> if (sendText == null) press(code, code) else {
                 held[code] = TEXT
-                sendText(String(Character.toChars(typed.ch)))
+                sendText(String(Character.toChars(if (caps) GuestLayout.caseFlipped(typed.ch) else typed.ch)))
             }
             is GuestLayout.Typed.Key -> {
                 typed.toggles.forEach { (toggle, on) -> sendKey(toggle, on) }
@@ -47,5 +50,6 @@ class LabelKeys(
 
     private companion object {
         const val TEXT = 0
+        const val KEY_CAPSLOCK = 58
     }
 }
