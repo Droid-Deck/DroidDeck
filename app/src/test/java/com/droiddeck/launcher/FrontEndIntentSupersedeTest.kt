@@ -1,13 +1,19 @@
 package com.droiddeck.launcher
 
 import android.content.Intent
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import com.droiddeck.launcher.core.SteamIntegration
 import com.droiddeck.launcher.frontend.GameRequest
+import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.session.LaunchCoordinator
 import com.droiddeck.launcher.session.QueuedLaunch
 import com.droiddeck.launcher.session.SessionService
+import com.droiddeck.launcher.store.UserAppsState
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.Paths
 import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -185,6 +191,76 @@ class FrontEndIntentSupersedeTest {
             assertSame(poll, ReflectionHelpers.getField<Runnable>(activity, "switchPoll"))
         } finally {
             ReflectionHelpers.getField<Handler>(activity, "ui").removeCallbacks(poll)
+        }
+    }
+
+    @Test
+    fun aSetupIntentTakesAwayTheQuestionOfTheLaunchItReplaces() = withMigratableApp("setup") { key ->
+        open(activity, key)
+        waitFor { UserAppsState.migrationAsk != null }
+
+        deliver(Intent(activity, FrontEndActivity::class.java).setAction(SteamIntegration.ACTION_SETUP))
+
+        assertNull(UserAppsState.migrationAsk)
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test
+    fun anAppFoundLateDoesNotReplaceANewerLaunch() = withMigratableApp("late") { key ->
+        open(activity, key)
+        ReflectionHelpers.callInstanceMethod<Boolean>(activity, "startDesktopSession")
+        assertEquals(SessionService.MODE_DESKTOP, shadowOf(activity).nextStartedActivity?.getStringExtra(SessionService.EXTRA_MODE))
+
+        waitFor { Thread.getAllStackTraces().keys.none { it.name == "user-app-link" } }
+
+        assertNull(UserAppsState.migrationAsk)
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test
+    fun theLaunchBehindTheQuestionIsTakenOverByTheRecreatedLauncher() = withMigratableApp("again") { key ->
+        open(activity, key)
+        waitFor { UserAppsState.migrationAsk != null }
+        val state = Bundle()
+        ReflectionHelpers.callInstanceMethod<Void>(activity, "saveLauncherState", ReflectionHelpers.ClassParameter.from(Bundle::class.java, state))
+        UserAppsState.dropMigrationAsk(activity)
+        val next = Robolectric.buildActivity(FrontEndActivity::class.java).get()
+
+        ReflectionHelpers.callInstanceMethod<Void>(next, "restoreUserAppLaunch", ReflectionHelpers.ClassParameter.from(Bundle::class.java, state))
+        waitFor { UserAppsState.migrationAsk != null }
+        UserAppsState.answerMigration(next, false)
+
+        assertEquals(SessionService.MODE_RUN, shadowOf(next).nextStartedActivity?.getStringExtra(SessionService.EXTRA_MODE))
+        waitFor { Thread.getAllStackTraces().keys.none { it.name == "user-apps-asked" } }
+    }
+
+    private fun open(on: FrontEndActivity, key: String) {
+        ReflectionHelpers.callInstanceMethod<Void>(on, "handleUserAppLink", ReflectionHelpers.ClassParameter.from(String::class.java, key))
+    }
+
+    private fun waitFor(done: () -> Boolean) {
+        val until = System.currentTimeMillis() + 10_000
+        while (!done()) {
+            assertTrue(System.currentTimeMillis() < until)
+            Thread.sleep(10)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    /** An imported AppImage from before images were kept, which asks at its first launch. */
+    private fun withMigratableApp(id: String, test: (String) -> Unit) {
+        val root = LinuxRuntime.rootDir(activity)
+        val dir = File(root, "opt/appimages/user/$id")
+        try {
+            File(dir, "app-1").mkdirs()
+            File(dir, "app-1/AppRun").writeText("")
+            Files.createSymbolicLink(File(dir, "app").toPath(), Paths.get("app-1"))
+            for ((name, text) in mapOf("name" to id, ".instance" to id, "github-repo" to "a/b", "github-asset" to "a.AppImage")) File(dir, name).writeText(text)
+            test("appimage:$id")
+        } finally {
+            UserAppsState.dropMigrationAsk(activity)
+            root.deleteRecursively()
         }
     }
 

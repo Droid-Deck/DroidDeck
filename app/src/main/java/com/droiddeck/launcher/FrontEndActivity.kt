@@ -1430,9 +1430,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     /** The launch may wait for its app or for a migration, which a newer intent or launch supersedes. */
-    private fun beginUserAppLaunch() = UserAppLaunch(beginUiLaunch()).also { userAppLaunch = it }
+    private fun beginUserAppLaunch(key: String) = UserAppLaunch(key, beginUiLaunch()).also { userAppLaunch = it }
 
-    private fun launchUserApp(app: com.droiddeck.launcher.runtime.UserApps.App, waiting: UserAppLaunch = beginUserAppLaunch()) {
+    private fun launchUserApp(app: com.droiddeck.launcher.runtime.UserApps.App, waiting: UserAppLaunch = beginUserAppLaunch(app.key)) {
         val waits = com.droiddeck.launcher.store.UserAppsState.launch(this, app) {
             if (userAppLaunch !== waiting) return@launch
             userAppLaunch = null
@@ -1446,9 +1446,14 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (!waits) userAppLaunch = null
     }
 
+    /** Not after the process ended: the launch is long forgotten then. */
+    private fun restoreUserAppLaunch(state: Bundle) {
+        state.getString(KEY_USER_APP_LAUNCH)?.takeIf { state.getString(STATE_PROCESS) == PROCESS }?.let(::handleUserAppLink)
+    }
+
     private fun handleUserAppLink(key: String) {
         val context = applicationContext
-        val waiting = beginUserAppLaunch()
+        val waiting = beginUserAppLaunch(key)
         Thread({
             val app = runCatching { com.droiddeck.launcher.runtime.UserApps.list(context) }.getOrDefault(emptyList())
                 .firstOrNull { it.key == key }
@@ -2207,6 +2212,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
         if (savedInstanceState == null) ui.post { startSteamAtStartupIfEnabled(cold = true) }
         saved?.let { state ->
+            restoreUserAppLaunch(state)
             restoreCompatLaunch(state)
             pendingSwitch = savedIntent(state, KEY_PENDING_SWITCH)
             savedIntent(state, KEY_SWITCHING_TO)?.let { awaitSessionEnd(it, state.getLong(KEY_SWITCH_DEADLINE)) }
@@ -2278,7 +2284,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         clearUndispatchedLaunch()
     }
 
-    private class UserAppLaunch(var ticket: LaunchTicket)
+    private class UserAppLaunch(val key: String, var ticket: LaunchTicket)
     private var userAppLaunch: UserAppLaunch? = null
 
     private fun clearUndispatchedLaunch() {
@@ -2731,6 +2737,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         outState.putString(KEY_SAVE_PICKER_OWNER, savePickerOwner)
         saveCompatLaunch(outState)
         pendingSwitch?.let { outState.putParcelable(KEY_PENDING_SWITCH, it) }
+        userAppLaunch?.let { outState.putString(KEY_USER_APP_LAUNCH, it.key) }
         switchingTo?.let {
             outState.putParcelable(KEY_SWITCHING_TO, it)
             outState.putLong(KEY_SWITCH_DEADLINE, switchDeadline)
@@ -4317,6 +4324,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         private const val SESSION_SWITCH_POLL_MS = 250L
         private const val KEY_SAVE_PICKER_OWNER = "save_picker_owner"
         private const val KEY_PENDING_SWITCH = "pending_switch"
+        private const val KEY_USER_APP_LAUNCH = "user_app_launch"
         private const val KEY_COMPAT_LAUNCH = "compat_launch"
         private const val KEY_COMPAT_MENU_INSTALL = "compat_menu_install"
         private const val KEY_COMPAT_PROBLEM = "compat_problem"
