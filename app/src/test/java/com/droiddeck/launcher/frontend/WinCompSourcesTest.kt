@@ -269,6 +269,19 @@ class WinCompSourcesTest {
         assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14", "d3dx9" to "UE4Prereq"), WinCompSources.xbox(folder))
     }
 
+    @Test fun xboxInstallActionsReadACdataFolder() {
+        assertEquals(listOf("UE4Prereq" to "Agility/UE4PrereqSetup_x64.exe"),
+            WinCompSources.xboxInstallActions("""<CustomInstallActions><Folder><![CDATA[Agility]]></Folder><InstallActionList>
+              |<InstallAction File="UE4PrereqSetup_x64.exe" Name="UE4Prereq"/>
+              |</InstallActionList></CustomInstallActions>""".trimMargin()))
+        val folder = tmp.newFolder("xbox-cdata-folder")
+        File(folder, "MicrosoftGame.config").writeText(
+            """<Game><CustomInstallActions><Folder> <![CDATA[Agility]]> </Folder><InstallActionList>
+              |<InstallAction File="UE4PrereqSetup_x64.exe" Name="UE4Prereq"/>
+              |</InstallActionList></CustomInstallActions></Game>""".trimMargin())
+        assertEquals(listOf("vcredist2022" to "VC14", "vcredist2022_arm64" to "VC14"), WinCompSources.xbox(folder))
+    }
+
     @Test fun unterminatedXboxConfigMarkupIsReadInOnePass() {
         val valid = """<CustomInstallActions><InstallActionList><InstallAction File="DXSETUP.exe" Name="DX9Install"/></InstallActionList></CustomInstallActions>"""
         val configs = listOf(

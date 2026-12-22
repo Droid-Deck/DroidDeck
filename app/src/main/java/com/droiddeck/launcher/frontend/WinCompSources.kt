@@ -53,7 +53,7 @@ object WinCompSources {
     private val XBOX_KNOWN = Regex("""<KnownDependency\s+Name="([A-Za-z0-9_.-]{1,40})"""")
     private val XBOX_COMPONENTS = mapOf("VC14" to listOf("vcredist2022", WinComponents.VCREDIST_ARM64))
     private val XBOX_ACTIONS = Regex("""(?s)<CustomInstallActions\b(.*?)(</CustomInstallActions\s*+>|\z)""")
-    private val XBOX_FOLDER = Regex("""<Folder(?:\s[^<>]*+)?(?<!/)>\s*+([^<]{0,260}?)\s*+</Folder\s*+>""")
+    private val XBOX_FOLDER = Regex("""<Folder(?:\s[^<>]*+)?(?<!/)>\s*+(?:<!\[CDATA\[\s*+([^<]{0,260}?)\s*+]]>|([^<]{0,260}?))\s*+</Folder\s*+>""")
     private val XBOX_ACTION = Regex("""<InstallAction\b((?:[^<>"']++|"[^"]*+"|'[^']*+')*+)>""")
     private val XML_COMMENT = Regex("""(?s)<!--.*?(?:-->|\z)""")
     private val XML_ATTRIBUTE = Regex("""(?<![\w.:-])([A-Za-z_][\w.:-]*+)\s*+=\s*+(?:"([^"]*+)"|'([^']*+)')""")
@@ -77,7 +77,7 @@ object WinCompSources {
     internal fun xboxInstallActions(config: String): List<Pair<String, String>> = XBOX_ACTIONS.findAll(config.replace(XML_COMMENT, ""))
         .filter { it.groupValues[2].isNotEmpty() }.flatMap { block ->
             val body = block.groupValues[1]
-            val folder = XBOX_FOLDER.find(body)?.groupValues?.get(1)?.let(::xmlText)?.trim().orEmpty()
+            val folder = XBOX_FOLDER.find(body)?.let { it.groups[1]?.value ?: xmlText(it.groupValues[2]) }?.trim().orEmpty()
             XBOX_ACTION.findAll(body).map { it.groupValues[1] }.mapNotNull { tag ->
                 val file = xmlAttribute(tag, "File").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
                 xmlAttribute(tag, "Name").ifEmpty { file } to listOf(folder, file).filter { it.isNotEmpty() }.joinToString("/")
