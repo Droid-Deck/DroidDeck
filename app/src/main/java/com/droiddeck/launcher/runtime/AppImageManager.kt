@@ -34,6 +34,7 @@ object AppImageManager {
     private const val PROGRAMS = ".droiddeck-programs"
     private const val LOCK = ".lock"
     private const val REMOVED = ".removed"
+    private const val IMPORT_LINK_PREFIX = ".import-of-"
     private const val NEW_LINK = ".app.new"
     private const val UNPACK_PREFIX = ".unpack."
     private val VERSION = Regex("app-[A-Za-z0-9-]+")
@@ -89,11 +90,14 @@ object AppImageManager {
         val mark = File(dir, REMOVED)
         val app = File(dir, "app")
         val run = File(app, "AppRun")
-        return when {
+        val retired = when {
             Files.isLink(app) -> app.renameTo(mark)
             run.exists() || Files.isLink(run) -> SessionSnapshots.unlessNeeded(context) { run.renameTo(mark) } == true
             else -> isRemoved(dir) || FileUtils.replaceString(mark, "")
         }
+        // Steam shortcuts to other programs of the app go through these (droiddeck-steam-shortcuts)
+        if (retired) dir.listFiles { f -> f.name.startsWith(IMPORT_LINK_PREFIX) && Files.isLink(f) }?.forEach { it.delete() }
+        return retired
     }
 
     /** Whether there is a version to run. While a folder from before versions becomes one, only the link to be has it. */
@@ -251,8 +255,9 @@ object AppImageManager {
             ?: UUID.randomUUID().toString().takeIf { dir.isDirectory && FileUtils.replaceString(File(dir, INSTANCE), it) }
     }
 
-    private fun isInstance(dir: File, instance: String?) =
-        instance != null && FileUtils.readString(File(dir, INSTANCE))?.trim() == instance
+    internal fun recordedInstance(dir: File): String? = FileUtils.readString(File(dir, INSTANCE))?.trim()?.takeIf { it.isNotEmpty() }
+
+    private fun isInstance(dir: File, instance: String?) = instance != null && recordedInstance(dir) == instance
 
     /** Runs [work] while [instance] is the import in [dir]; null when it no longer is. */
     internal fun <T> change(dir: File, instance: String?, work: () -> T): T? =
@@ -422,9 +427,15 @@ object AppImageManager {
 
     private fun pendingWork(dir: File) = pendingRecord(dir)?.optString("work")
 
-    private fun releaseRecord(dir: File, stamp: String, meta: Map<String, String>): JSONObject {
+    /** Null when what is recorded now cannot be read, which would be lost if it had to be put back. */
+    private fun releaseRecord(dir: File, stamp: String, meta: Map<String, String>): JSONObject? {
         val before = JSONObject()
-        meta.keys.forEach { before.put(it, FileUtils.readString(File(dir, it)) ?: JSONObject.NULL) }
+        for (name in meta.keys) {
+            val file = File(dir, name)
+            val value = FileUtils.readString(file)
+            if (value == null && !file.isDirectory && !java.nio.file.Files.notExists(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) return null
+            before.put(name, value ?: JSONObject.NULL)
+        }
         return JSONObject().put("image", stamp).put("meta", JSONObject(meta)).put("before", before)
     }
 
@@ -444,7 +455,7 @@ object AppImageManager {
     internal fun putInPlace(work: File, dir: File, meta: Map<String, String> = emptyMap()): Boolean {
         val image = File(work, IMAGE)
         val version = File(dir, "app-${UUID.randomUUID()}")
-        val record = releaseRecord(dir, stamp(image), meta).put("work", work.name).put("version", version.name)
+        val record = releaseRecord(dir, stamp(image), meta)?.put("work", work.name)?.put("version", version.name) ?: return false
         if (!image.isFile || !File(work, "app").renameTo(version)) return false
         if (!FileUtils.replaceString(File(dir, PENDING), record.toString()) || !image.renameTo(File(dir, IMAGE))) {
             File(dir, PENDING).delete()
@@ -533,7 +544,7 @@ object AppImageManager {
      * stopped, and drops it when the app has put another image there.
      */
     internal fun recordRelease(dir: File, stamp: String, meta: Map<String, String>): Boolean = synchronized(lock) {
-        val record = releaseRecord(dir, stamp, meta)
+        val record = releaseRecord(dir, stamp, meta) ?: return false
         if (File(dir, PENDING).exists() || !FileUtils.replaceString(File(dir, PENDING), record.toString())) return false
         settle(dir)
         FileUtils.readString(File(dir, INSTALLED))?.trim() == stamp

@@ -1485,7 +1485,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
     }
 
-    private fun handleUserAppLink(key: String) = findUserApp(beginUserAppLaunch(key))
+    private fun handleUserAppLink(key: String) = findUserApp(
+        beginUserAppLaunch(key).also { it.instance = com.droiddeck.launcher.runtime.UserApps.instanceOf(this, key) },
+    )
 
     private fun findUserApp(waiting: UserAppLaunch) {
         val context = applicationContext
@@ -2816,7 +2818,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         outState.putString(KEY_SAVE_PICKER_OWNER, savePickerOwner)
         saveCompatLaunch(outState)
         pendingSwitch?.let { outState.putParcelable(KEY_PENDING_SWITCH, it) }
-        userAppLaunch?.let {
+        // without its import told, it could go ahead for a later one with the same key
+        userAppLaunch?.takeIf { it.instance != null || !com.droiddeck.launcher.runtime.UserApps.isImport(it.key) }?.let {
             outState.putString(KEY_USER_APP_LAUNCH, it.key)
             outState.putString(KEY_USER_APP_LAUNCH_ID, it.id)
             outState.putLong(KEY_USER_APP_LAUNCH_AT, it.at)

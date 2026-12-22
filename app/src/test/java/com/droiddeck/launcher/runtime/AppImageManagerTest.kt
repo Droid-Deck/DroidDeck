@@ -490,6 +490,20 @@ class AppImageManagerTest {
         assertTrue(blocked.exists())
     }
 
+    @Test fun aReleaseIsNotRecordedOverOneThatCannotBeRead() = inRuntime { context ->
+        val dir = imported(context, "tool")
+        // a link to itself: neither read nor known to be missing
+        val tag = File(dir, "github-tag").toPath()
+        Files.createSymbolicLink(tag, java.nio.file.Paths.get("github-tag"))
+        assertTrue(!AppImageManager.recordRelease(dir, AppImageManager.stamp(File(dir, "image.AppImage")), mapOf("github-tag" to "2")))
+        val work = File(dir, ".import-1")
+        File(work, "app").mkdirs()
+        File(work, "image.AppImage").writeText("new")
+        assertTrue(!AppImageManager.putInPlace(work, dir, mapOf("github-tag" to "2")))
+        assertEquals("old", File(dir, "image.AppImage").readText())
+        assertTrue(Files.isSymbolicLink(tag) && !File(dir, ".pending").exists())
+    }
+
     /** Whether DroidDeck from before versions lists the app in [dir], and starts it. */
     private fun isSeenByAnEarlierOne(dir: File) = File(dir, "app/AppRun").let { it.exists() || Files.isSymbolicLink(it.toPath()) }
 
@@ -501,8 +515,10 @@ class AppImageManagerTest {
         duringASession {
             for (app in listOf(dir, old)) {
                 assertTrue(isSeenByAnEarlierOne(app))
+                Files.createSymbolicLink(File(app, ".import-of-instance-${app.name}").toPath(), java.nio.file.Paths.get("."))
                 assertTrue(AppImageManager.remove(context, app.name, "instance-${app.name}"))
                 assertTrue(!isSeenByAnEarlierOne(app))
+                assertTrue(app.list()!!.none { it.startsWith(".import-of-") })
             }
             assertEquals("old", File(dir, "app-1/AppRun").readText())
             assertEquals(emptyList<String>(), AppImageManager.list(context).map { it.id })

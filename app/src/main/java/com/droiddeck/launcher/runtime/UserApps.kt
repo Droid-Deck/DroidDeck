@@ -96,6 +96,12 @@ object UserApps {
     private fun menuEntry(context: Context, id: String) =
         File(LinuxRuntime.rootDir(context), "usr/local/share/applications/droiddeck-app-$id.desktop")
 
+    fun isImport(key: String): Boolean = key.startsWith("appimage:")
+
+    /** The import that has [key] now, null when that is not recorded. Waits for nothing. */
+    fun instanceOf(context: Context, key: String): String? =
+        if (isImport(key)) AppImageManager.recordedInstance(AppImageManager.dir(context, key.substringAfter(':'))) else null
+
     fun launches(program: String?): Boolean =
         program == SCRIPT_LAUNCHER || program == AppImageManager.LAUNCHER || program == FlatpakManager.LAUNCHER
 

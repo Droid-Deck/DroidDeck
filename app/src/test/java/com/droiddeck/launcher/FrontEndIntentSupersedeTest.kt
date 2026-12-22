@@ -301,6 +301,24 @@ class FrontEndIntentSupersedeTest {
     }
 
     @Test
+    fun aLaunchSavedBeforeItsAppIsFoundIsNotForALaterImport() = withMigratableApp("reused") { key ->
+        open(activity, key)
+        val state = saved(activity)
+        File(LinuxRuntime.rootDir(activity), "opt/appimages/user/reused/.instance").writeText("later")
+        activity.finish()
+        val next = restored(state)
+        assertNull(UserAppsState.migrationAsk)
+        assertNull(shadowOf(next).nextStartedActivity)
+    }
+
+    @Test
+    fun aLaunchWhoseImportIsNotToldIsNotSaved() = withMigratableApp("untold") { key ->
+        File(LinuxRuntime.rootDir(activity), "opt/appimages/user/untold/.instance").delete()
+        open(activity, key)
+        assertFalse(saved(activity).containsKey("user_app_launch"))
+    }
+
+    @Test
     fun twoLaunchersKeepALaunchEach() = withMigratableApp("each") { key ->
         val other = Robolectric.buildActivity(FrontEndActivity::class.java).get()
         val states = listOf(activity, other).map {
