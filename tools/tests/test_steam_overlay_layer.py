@@ -13,6 +13,13 @@ def elf(bits, machine):
     return b"\x7fELF" + bytes([1 if bits == 32 else 2, 1]) + bytes(12) + struct.pack("<H", machine) + bytes(44)
 
 
+def elf_with_sections(size, offset, count):
+    data = bytearray(elf(64, 183).ljust(size, b"\0"))
+    struct.pack_into("<Q", data, 40, offset)
+    struct.pack_into("<HH", data, 58, 64, count)
+    return bytes(data)
+
+
 class SteamOverlayLayer(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -87,6 +94,24 @@ class SteamOverlayLayer(unittest.TestCase):
                 self.library.write_bytes(elf(64, 183)[:size])
                 self.assertFalse(self.register())
                 self.assertFalse(self.target.exists())
+
+    def test_a_partly_written_library_is_refused(self):
+        full = elf_with_sections(20000, 20000 - 64 * 30, 30)
+        self.library.write_bytes(full)
+        self.assertTrue(self.register())
+        for size in (20, 63, 64, 4096, len(full) // 2, len(full) - 1):
+            with self.subTest(size=size):
+                self.library.write_bytes(full)
+                self.assertTrue(self.register())
+                self.library.write_bytes(full[:size])
+                self.assertFalse(self.register())
+                self.assertFalse(self.target.exists())
+
+    def test_a_library_without_a_section_table_is_accepted(self):
+        for offset, count in ((0, 0), (0, 30), (30000, 0)):
+            with self.subTest(offset=offset, count=count):
+                self.library.write_bytes(elf_with_sections(20000, offset, count))
+                self.assertTrue(self.register())
 
     def test_an_unusable_library_path_does_not_hide_steams_own_registration(self):
         self.library.write_bytes(elf(64, 183))
