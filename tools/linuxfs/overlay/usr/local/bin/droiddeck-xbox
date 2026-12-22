@@ -340,6 +340,63 @@ def view_drive(prefix, exe):
     return exe, None
 
 
+def stage_runtime(proton, prefix, env):
+    system = prefix / 'drive_c/windows/system32'
+    system.mkdir(parents=True, exist_ok=True)
+    staged = []
+    try:
+        for name in DLLS:
+            temporary = system / ('.%s-%s' % (name, secrets.token_hex(4)))
+            staged.append((temporary, system / name))
+            shutil.copyfile(RUNTIME / 'windows' / name, temporary)
+        for temporary, target in staged:
+            os.replace(temporary, target)
+    finally:
+        for temporary, _ in staged:
+            if os.path.lexists(temporary):
+                temporary.unlink()
+    register_classes(proton, prefix, env)
+    overrides = ';'.join(name[:-4] + '=n' for name in DLLS if name != 'libnghttp2.dll')
+    env['WINEDLLOVERRIDES'] = overrides + ';' + env.get('WINEDLLOVERRIDES', '')
+
+
+def wants_runtime(exe):
+    needle = b'xgameruntime.dll'
+    wide = needle.decode().encode('utf-16-le')
+    try:
+        with open(exe, 'rb') as file:
+            tail = b''
+            while True:
+                block = file.read(1 << 22)
+                if not block:
+                    return False
+                data = (tail + block).lower()
+                if needle in data or wide in data:
+                    return True
+                tail = block[-len(wide):]
+    except OSError:
+        return False
+
+
+def stage_for_steam(command, env):
+    data_path = env.get('STEAM_COMPAT_DATA_PATH')
+    if not data_path:
+        return
+    prefix = Path(data_path) / 'pfx'
+    if not wants_runtime(command[2]):
+        return
+    if not all((RUNTIME / 'windows' / name).is_file() for name in DLLS):
+        return
+    try:
+        if not (prefix / 'system.reg').is_file():
+            subprocess.run([command[0], 'run', 'cmd', '/c', 'exit', '0'], stdout=sys.stderr, env=env, timeout=120)
+            if not (prefix / 'system.reg').is_file():
+                return
+        stage_runtime(command[0], prefix, env)
+    except (OSError, subprocess.SubprocessError) as error:
+        print('Xbox runtime staging failed: %s' % error, file=sys.stderr)
+
+
 def wine(argv, source_env=None):
     source_env = os.environ if source_env is None else source_env
     with open(source_env['DROIDDECK_XBOX_COMMAND_FILE'], encoding='utf-8') as file:
@@ -356,17 +413,8 @@ def wine(argv, source_env=None):
         result = subprocess.run([command[0], 'run', 'cmd', '/c', 'exit', '0'], stdout=sys.stderr, env=env)
         if result.returncode:
             return result.returncode
-    system = prefix / 'drive_c/windows/system32'
-    system.mkdir(parents=True, exist_ok=True)
-    for name in DLLS:
-        target = system / name
-        if target.is_symlink():
-            target.unlink()
-        shutil.copyfile(RUNTIME / 'windows' / name, target)
-    register_classes(command[0], prefix, env)
+    stage_runtime(command[0], prefix, env)
     run_install_actions(command[0], prefix, argv[0], env)
-    overrides = ';'.join(name[:-4] + '=n' for name in DLLS if name != 'libnghttp2.dll')
-    env['WINEDLLOVERRIDES'] = overrides + ';' + env.get('WINEDLLOVERRIDES', '')
     exe, drive = view_drive(prefix, argv[0])
     try:
         return subprocess.call([*command[:2], exe, *command[3:]], env=env)
@@ -619,6 +667,8 @@ def launch(command, env):
         return None
     found = store['find_store_game'](command[2:])
     if found is None or found[1].get('store') != 'xbox':
+        if found is None:
+            stage_for_steam(command, env)
         return None
     folder, sidecar = found
     for name in DLLS:
