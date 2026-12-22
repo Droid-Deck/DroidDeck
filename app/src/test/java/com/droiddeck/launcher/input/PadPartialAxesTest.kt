@@ -125,6 +125,40 @@ class PadPartialAxesTest {
         assertEquals(-0.6f, pad().rightY)
     }
 
+    @Test fun zAndRxWithoutTheirPairsProvideTheRightStick() {
+        val device = device(MotionEvent.AXIS_Y, MotionEvent.AXIS_Z, MotionEvent.AXIS_RX)
+        motion(device, MotionEvent.AXIS_X to 0.1f, MotionEvent.AXIS_Y to -0.2f,
+            MotionEvent.AXIS_Z to 0.6f, MotionEvent.AXIS_RX to -0.7f)
+        assertEquals(0.1f, pad().leftX)
+        assertEquals(-0.2f, pad().leftY)
+        assertEquals(0.6f, pad().rightX)
+        assertEquals(-0.7f, pad().rightY)
+        assertEquals(0f, pad().leftTrigger)
+        assertEquals(0f, pad().rightTrigger)
+    }
+
+    @Test fun undecidedBothPairsKeepZRzAsTheStick() {
+        val device = device(MotionEvent.AXIS_RX, MotionEvent.AXIS_RY, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ)
+        motion(device, MotionEvent.AXIS_RX to 0.3f, MotionEvent.AXIS_RY to 0.4f,
+            MotionEvent.AXIS_Z to 0.6f, MotionEvent.AXIS_RZ to -0.6f)
+        assertEquals(0.6f, pad().rightX)
+        assertEquals(-0.6f, pad().rightY)
+    }
+
+    @Test fun onlyZKeepsZRzAsTheStick() {
+        val device = device(MotionEvent.AXIS_Z)
+        motion(device, MotionEvent.AXIS_Z to 0.6f)
+        assertEquals(0.6f, pad().rightX)
+        assertEquals(0f, pad().rightY)
+    }
+
+    @Test fun connectLogListsJoystickAxesWithRanges() {
+        val device = device(MotionEvent.AXIS_Z, zeroToOneAxes = setOf(MotionEvent.AXIS_Z))
+        val axes = PadBridge.describeAxes(device)
+        assertTrue(axes, axes.contains("X -1.00..1.00"))
+        assertTrue(axes, axes.contains("Z 0.00..1.00"))
+    }
+
     @Test fun bothPairsUseThePairAtRestNearCentreAsTheStick() {
         val device = device(MotionEvent.AXIS_RX, MotionEvent.AXIS_RY, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ)
         motion(device, MotionEvent.AXIS_RX to -1f, MotionEvent.AXIS_RY to -1f,
