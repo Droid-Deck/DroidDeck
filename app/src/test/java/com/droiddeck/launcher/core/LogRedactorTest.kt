@@ -470,6 +470,44 @@ class LogRedactorTest {
         }
     }
 
+    @Test fun storageVolumeIdsAreMaskedButStayTellable() {
+        val cases = mapOf(
+            "game storage: /storage/12AB-34CD/Android/data/app" to
+                "game storage: /storage/<redacted:volume-CD>/Android/data/app",
+            "store games: /mnt/media_rw/12AB-34CD/Games -> /mnt/droiddeck-stores/12AB-34CD-5059b230" to
+                "store games: /mnt/media_rw/<redacted:volume-CD>/Games -> /mnt/droiddeck-stores/<redacted:volume-CD>-5059b230",
+            "added steam library: /mnt/media_rw/12AB-34EF -> /mnt/droiddeck-lib/2 (\"12AB-34EF (USB drive)\")" to
+                "added steam library: /mnt/media_rw/<redacted:volume-EF> -> /mnt/droiddeck-lib/2 (\"<redacted:volume-EF> (USB drive)\")",
+            "/storage/12AB-34CD is not attached" to "/storage/<redacted:volume-CD> is not attached",
+            "/storage/12AB-34CD" to "/storage/<redacted:volume-CD>",
+            "game storage: /storage/0123456789ABCDEF/Games" to "game storage: /storage/<redacted:volume-EF>/Games",
+        )
+        for ((line, masked) in cases) {
+            assertEquals(masked, LogRedactor.redact(line))
+            assertEquals(masked, LogRedactor.redact(masked))
+        }
+    }
+
+    @Test fun textThatOnlyLooksLikeAVolumeIdIsKept() {
+        for (line in listOf(
+            "controller 12AB-34CD connected",
+            "/storage/emulated/0/DroidDeck/logs",
+            "/storage/emulated/0/DroidDeck/2026-12-22-03-steam/session.log",
+            "/storage/emulated/0/SAVE-12AB-34CD-EF.bin",
+            "read /storage/emulated/0/x at 0x0123456789ABCDEF",
+        )) assertEquals(line, LogRedactor.redact(line))
+    }
+
+    @Test fun theStoreCountryIsMasked() {
+        assertEquals(
+            "?LANGUAGE=english&COUNTRY=<redacted:country>&LAUNCHER_TYPE=4",
+            LogRedactor.redact("?LANGUAGE=english&COUNTRY=XY&LAUNCHER_TYPE=4"),
+        )
+        for (line in listOf("COUNTRY=&LAUNCHER_TYPE=4", "country_code is 'XY'", "COUNTRY=XYZ")) {
+            assertEquals(line, LogRedactor.redact(line))
+        }
+    }
+
     @Test fun learnedAccountsComeFromBothClients() {
         val root = java.nio.file.Files.createTempDirectory("redactor").toFile()
         try {
