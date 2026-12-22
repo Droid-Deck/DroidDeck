@@ -80,7 +80,8 @@ static const char *phone_app_path(const char *host, char *out, size_t size) {
 
 // Files the app opened for this process, as the kernel describes them and as their shadow does:
 // stat() of the path and fstat() of the file must agree, or cp and others think the file was replaced.
-#define PHONE_FDS 256
+#define PHONE_FDS 1024
+#define PHONE_FD_TAKEN (-2)  // the slot of an open on its way
 // stale: the descriptor noted is closed; a dup() of it may still show the file, by its identity
 static struct { int fd, stale; dev_t real_dev, shadow_dev; ino_t real_ino, shadow_ino; } g_phone_fds[PHONE_FDS];
 static int g_phone_fds_used;
@@ -89,6 +90,7 @@ static pthread_mutex_t g_phone_fds_lock = PTHREAD_MUTEX_INITIALIZER;
 // Whether the file of slot i is still open where it was noted: only then is its identity kept
 static int phone_fd_live(int i) {
     struct stat st;
+    if (g_phone_fds[i].fd < 0) return g_phone_fds[i].fd == PHONE_FD_TAKEN;
     return call_orig_syscall(SYS_fstat, (unsigned long)g_phone_fds[i].fd, (unsigned long)&st, 0, 0, 0, 0) == 0 &&
            st.st_dev == g_phone_fds[i].real_dev && st.st_ino == g_phone_fds[i].real_ino;
 }
@@ -128,21 +130,47 @@ static ino_t phone_shown_ino(dev_t dev, ino_t ino) {
     return ino;
 }
 
-static void phone_note_fd(int fd, const char *host) {
-    struct stat real, shadow;
-    if (call_orig_syscall(SYS_fstat, (unsigned long)fd, (unsigned long)&real, 0, 0, 0, 0) != 0) return;
-    if (raw_fstatat(AT_FDCWD, host, &shadow, 0) != 0) return;
+// A slot for a file about to be opened, taken before the app changes anything for it; -1 when all are of open files
+static int phone_take_slot(void) {
     pthread_mutex_lock(&g_phone_fds_lock);
-    int slot = -1;
-    for (int i = 0; i < g_phone_fds_used; i++)
-        if (g_phone_fds[i].real_dev == real.st_dev && g_phone_fds[i].real_ino == real.st_ino) { slot = i; break; }
-    if (slot < 0 && g_phone_fds_used < PHONE_FDS) slot = g_phone_fds_used++;
+    int slot = g_phone_fds_used < PHONE_FDS ? g_phone_fds_used++ : -1;
     for (int i = 0; slot < 0 && i < PHONE_FDS; i++)
         if (!phone_fd_live(i)) slot = i;
-    if (slot < 0) {
-        pthread_mutex_unlock(&g_phone_fds_lock);
+    if (slot >= 0) {
+        memset(&g_phone_fds[slot], 0, sizeof(g_phone_fds[slot]));
+        g_phone_fds[slot].fd = PHONE_FD_TAKEN;
+        g_phone_fds[slot].stale = 1;
+    }
+    pthread_mutex_unlock(&g_phone_fds_lock);
+    return slot;
+}
+
+// Gives back a slot nothing was noted in, under the lock
+static void phone_free_slot(int slot) {
+    g_phone_fds[slot].fd = -1;
+    if (slot == g_phone_fds_used - 1) g_phone_fds_used--;
+}
+
+static void phone_drop_slot(int slot) {
+    pthread_mutex_lock(&g_phone_fds_lock);
+    phone_free_slot(slot);
+    pthread_mutex_unlock(&g_phone_fds_lock);
+}
+
+static void phone_note_fd(int slot, int fd, const char *host) {
+    struct stat real, shadow;
+    if (call_orig_syscall(SYS_fstat, (unsigned long)fd, (unsigned long)&real, 0, 0, 0, 0) != 0 ||
+        raw_fstatat(AT_FDCWD, host, &shadow, 0) != 0) {
+        phone_drop_slot(slot);
         return;
     }
+    pthread_mutex_lock(&g_phone_fds_lock);
+    for (int i = 0; i < g_phone_fds_used; i++)
+        if (g_phone_fds[i].real_dev == real.st_dev && g_phone_fds[i].real_ino == real.st_ino) {
+            phone_free_slot(slot);
+            slot = i;
+            break;
+        }
     g_phone_fds[slot].fd = fd;
     g_phone_fds[slot].stale = 0;
     g_phone_fds[slot].real_dev = real.st_dev;
@@ -570,15 +598,20 @@ static int phone_open(int dirfd, const char *path, int flags, int refused) {
     if (exists && (flags & O_DIRECTORY)) return phone_fail(ENOTDIR);
     char text[16];
     snprintf(text, sizeof(text), "%d", flags & (O_ACCMODE | O_CREAT | O_EXCL | O_TRUNC));
+    int slot = phone_take_slot();
+    if (slot < 0) return phone_fail(EMFILE);
     int fd = -1;
     int e = phone_ask("OPEN", host, text, NULL, &fd, (flags & O_CLOEXEC) != 0);
-    if (e != 0) return phone_fail(e);
+    if (e != 0) {
+        phone_drop_slot(slot);
+        return phone_fail(e);
+    }
     // the flags asked for, and no others: a write-only file comes from the app appending (PhoneFolderBridge.open)
     long had = call_orig_syscall(SYS_fcntl, (unsigned long)fd, F_GETFL, 0, 0, 0, 0);
     long status = had < 0 ? 0 : (had & ~(long)(O_APPEND | O_NONBLOCK)) | (flags & (O_APPEND | O_NONBLOCK));
     if (had >= 0 && status != had) call_orig_syscall(SYS_fcntl, (unsigned long)fd, F_SETFL, (unsigned long)status, 0, 0, 0);
     int saved = errno;
-    phone_note_fd(fd, host);
+    phone_note_fd(slot, fd, host);
     errno = saved;
     return fd;
 }
@@ -656,7 +689,7 @@ static int phone_rename(int olddirfd, const char *oldpath, int newdirfd, const c
     if (flags & ~(unsigned int)RENAME_NOREPLACE) return phone_fail(EINVAL);
     struct stat st;
     if ((flags & RENAME_NOREPLACE) && raw_fstatat(AT_FDCWD, to, &st, AT_SYMLINK_NOFOLLOW) == 0) return phone_fail(EEXIST);
-    int e = phone_ask("RENAME", from, to, NULL, NULL, 1);
+    int e = phone_ask(flags & RENAME_NOREPLACE ? "RENAME_NOREPLACE" : "RENAME", from, to, NULL, NULL, 1);
     return e ? phone_fail(e) : 0;
 }
 

@@ -1088,7 +1088,9 @@ class SessionService : Service() {
         watchLaunchRequests(sessionRoot)
         watchSyncWanted(root)
         EsyncPacks.fetchInBackground(this, root)
-        val pid = SessionEvents.step("guest-launch") { HostProcess.startUncounted(line, hostEnv.asArray(), root, { status ->
+        val launch = GuestLaunch(gen)
+        synchronized(stopLock) { if (gen == sessionGen && SessionState.running) guestLaunch = launch }
+        val pid = try { SessionEvents.step("guest-launch") { HostProcess.startUncounted(line, hostEnv.asArray(), root, { status ->
             if (gen != sessionGen) {
                 Log.i(TAG, "an earlier session's process ended ($status); the current one carries on")
                 return@startUncounted
@@ -1111,9 +1113,18 @@ class SessionService : Service() {
                     else stopSession(if (snapshotSaved) 0 else code, gen)
                 }
             } else stopSession(if (saved) 0 else code, gen)
-        }, null, sessionLog.takeIf { "PROOT_PROFILE=1" in hostEnv.asArray() }) }
+        }, null, sessionLog.takeIf { "PROOT_PROFILE=1" in hostEnv.asArray() }) } } catch (t: Throwable) {
+            synchronized(stopLock) { if (guestLaunch === launch) guestLaunch = null }
+            launch.folders?.close()
+            throw t
+        }
         Log.i(TAG, "session pid $pid, log ${sessionLog.path}")
-        if (gen != sessionGen || !SessionState.running) {
+        // together: a Stop from here on finds the pid, one before left the folders to this start
+        val current = synchronized(stopLock) {
+            if (guestLaunch === launch) guestLaunch = null
+            (gen == sessionGen && SessionState.running).also { if (it) sessionPid = pid }
+        }
+        if (!current) {
             Log.i(TAG, "session stopped while its guest was starting; taking it down")
             if (gen == sessionGen) {
                 launchWatcher?.stopWatching()
@@ -1128,15 +1139,16 @@ class SessionService : Service() {
             if (pid > 1) {
                 Thread({
                     teardown(pid, workerSession = workers)
+                    launch.folders?.close()
                     stopLast.forEach { runCatching { it.stop() } }
                 }, "session-teardown").start()
             } else {
                 com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workers)
+                launch.folders?.close()
                 stopLast.forEach { runCatching { it.stop() } }
             }
             return
         }
-        sessionPid = pid
         // Under the lock Stop clears it with, and only while this session still runs: a Stop since the
         // check above has cleared it already, and this would set it again for no running session.
         val uncounted = com.droiddeck.launcher.runtime.GuestWorkers.runsInWorker(pid)
@@ -2891,6 +2903,11 @@ class SessionService : Service() {
     // Guarded by stopLock: a startup publishes its bridge only while its session is current, and a stop takes it.
     private var phoneFolderBridge: PhoneFolderBridge? = null
 
+    /** A guest being started, whose pid Stop does not know yet: [folders] is what the start closes once it has ended it. */
+    private class GuestLaunch(val gen: Int) { var folders: PhoneFolderBridge? = null }
+    // guarded by stopLock
+    private var guestLaunch: GuestLaunch? = null
+
     private fun takePhoneFolders(): PhoneFolderBridge? {
         com.droiddeck.launcher.runtime.NativeGuest.phoneBridge = null
         return phoneFolderBridge.also { phoneFolderBridge = null }
@@ -2933,17 +2950,20 @@ class SessionService : Service() {
     }
 
     private val mountPointsFile get() = File(filesDir, "storage-mount-points")
+    private val mountPointsLock = Any()
 
     /** Makes the folder [guest] for a mount; one in ~/Storage is written down, so that only those are taken away. */
     private fun mountPoint(guest: String) {
         val dir = File(LinuxRuntime.rootDir(this), guest.removePrefix("/"))
         if (guest == "/root/Storage" || guest.startsWith("/root/Storage/")) {
-            val made = generateSequence(dir) { it.parentFile }
-                .takeWhile { it.path.startsWith(File(LinuxRuntime.rootDir(this), "root/Storage").path) }
-                .filter { !it.exists() }.map { it.path }.toList()
-            if (made.isNotEmpty()) synchronized(mountPointsFile) { mountPointsFile.appendText(made.joinToString("") { "$it\n" }) }
-        }
-        dir.mkdirs()
+            synchronized(mountPointsLock) {
+                val made = generateSequence(dir) { it.parentFile }
+                    .takeWhile { it.path.startsWith(File(LinuxRuntime.rootDir(this), "root/Storage").path) }
+                    .filter { !it.exists() }.map { it.path }.toList()
+                if (made.isNotEmpty()) mountPointsFile.appendText(made.joinToString("") { "$it\n" })
+                dir.mkdirs()
+            }
+        } else dir.mkdirs()
     }
 
     /**
@@ -2951,7 +2971,7 @@ class SessionService : Service() {
      * first); a folder the user made there stays, empty or not.
      */
     private fun clearStorageDir(dir: File) {
-        synchronized(mountPointsFile) {
+        synchronized(mountPointsLock) {
             val made = runCatching { mountPointsFile.readLines() }.getOrDefault(emptyList()).filter { it.isNotEmpty() }.distinct()
             val keep = made.sortedByDescending { it.length }.filterNot { path ->
                 val f = File(path)
@@ -2990,6 +3010,11 @@ class SessionService : Service() {
             // as it is when running is cleared: startup registers its workers under this lock too
             workers = guestWorkerSession
             phoneFolders = takePhoneFolders()
+            guestLaunch?.takeIf { it.gen == sessionGen }?.let {
+                it.folders = phoneFolders
+                phoneFolders = null
+                guestLaunch = null
+            }
             cancelQueuedSteamGame()
             gameExitWatchToken++
             npuBridge?.close()

@@ -29,6 +29,7 @@ PROGRAM = r"""
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
+#include <wchar.h>
 
 int main(int argc, char **argv) {
   const char *op = argv[1];
@@ -57,6 +58,34 @@ int main(int argc, char **argv) {
     printf("redirected\n");
     fflush(stdout);
     fprintf(stderr, "ok\n");
+  } else if (!strcmp(op, "rewide")) {
+    FILE *f = fopen(argv[2], "w");
+    if (!f || fwide(f, 1) <= 0 || fputwc(L'w', f) == WEOF) return 1;
+    if (!(f = freopen(argv[3], "wx", f))) { printf("fail %d\n", errno); return 1; }
+    int wide = fwide(f, 0);
+    int put = fputs("bytes", f);
+    printf("%d %d", wide, put >= 0);
+    // and a stream that only read
+    fclose(f);
+    if (!(f = fopen(argv[2], "r")) || !(f = freopen(argv[3], "a", f))) return 1;
+    printf(" %d %d\n", fputs(" more", f) >= 0, fclose(f));
+  } else if (!strcmp(op, "rename")) {
+    printf("%d\n", renameat2(AT_FDCWD, argv[2], AT_FDCWD, argv[3], atoi(argv[4])) == 0 ? 0 : errno);
+  } else if (!strcmp(op, "many")) {
+    static int fds[300];
+    char p[512];
+    int same = 0;
+    for (int i = 0; i < 300; i++) {
+      snprintf(p, sizeof(p), "%s/f%d", argv[2], i);
+      if ((fds[i] = open(p, O_WRONLY | O_CREAT, 0644)) < 0) { printf("open %d %d\n", i, errno); return 1; }
+    }
+    for (int i = 0; i < 300; i++) {
+      struct stat a, b;
+      snprintf(p, sizeof(p), "%s/f%d", argv[2], i);
+      if (fstat(fds[i], &a) || stat(p, &b)) return 1;
+      same += a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+    }
+    printf("%d\n", same);
   } else if (!strcmp(op, "truncate")) {
     if (chdir(argv[2]) != 0) { printf("chdir %d\n", errno); return 1; }
     printf("%d\n", truncate(argv[3], 3) == 0 ? 0 : errno);
@@ -102,6 +131,17 @@ int main(int argc, char **argv) {
     close(fd);
     stat(argv[2], &st);
     printf("%lld\n", (long long)st.st_size);
+  } else if (!strcmp(op, "writestatx")) {
+    int fd = open(argv[2], O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    struct statx x;
+    struct stat st;
+    if (fd < 0 || write(fd, "12345", 5) != 5) return 1;
+    if (fstat(fd, &st) || statx(AT_FDCWD, argv[2], 0, STATX_BASIC_STATS, &x)) return 1;
+    printf("%llu %d ", (unsigned long long)x.stx_size, x.stx_mtime.tv_sec == st.st_mtim.tv_sec && x.stx_mtime.tv_nsec == st.st_mtim.tv_nsec);
+    if (write(fd, "6789", 4) != 4) return 1;
+    close(fd);
+    if (statx(AT_FDCWD, argv[2], 0, STATX_BASIC_STATS, &x) || stat(argv[2], &st)) return 1;
+    printf("%llu %d\n", (unsigned long long)x.stx_size, x.stx_mtime.tv_sec == st.st_mtim.tv_sec && x.stx_blocks == (unsigned long long)st.st_blocks);
   } else if (!strcmp(op, "identity")) {
     struct stat first;
     if (stat(argv[2], &first)) { printf("stat %d\n", errno); return 1; }
@@ -167,6 +207,7 @@ class FakeBridge:
         self.seen = []
         self.unhooked = []
         self.refused = []
+        self.arrives = None  # a file another app makes just before a RENAME is carried out
         self.replace = None  # the file whose placeholder each MKDIR replaces, in place of making a folder
         self.ids, self.held = {}, []
         self.folders = threading.RLock()
@@ -272,6 +313,17 @@ class FakeBridge:
             except OSError as e:
                 return e.errno, None
             self.placeholder(real, shadow)
+            return 0, None
+        if op in ("RENAME", "RENAME_NOREPLACE"):
+            to, to_shadow = self.paths(fields[2])
+            if self.arrives:
+                (self.real / self.arrives).write_text("another app's")
+            if op == "RENAME_NOREPLACE" and to.exists():
+                return 17, None
+            real.rename(to)
+            with self.opened(shadow.parent):
+                shadow.unlink(missing_ok=True)
+            self.placeholder(to, to_shadow)
             return 0, None
         if op == "REFRESH":
             self.placeholder(real, shadow)
@@ -443,6 +495,26 @@ class NativeHookPhoneFoldersTest(unittest.TestCase):
         self.assertEqual(result.stderr, "ok\n")
         self.assertEqual((self.real / "log.txt").read_text(), "redirected\n")
 
+    def test_freopen_makes_the_stream_new(self):
+        result = self.run_program("rewide", "/phone/k/wide.txt", "/phone/k/log.txt")
+        self.assertEqual(result.stdout, "0 1 1 0\n", result)
+        self.assertEqual((self.real / "wide.txt").read_text(), "w")
+        self.assertEqual((self.real / "log.txt").read_text(), "bytes more")
+
+    def test_a_rename_that_may_not_replace_leaves_a_file_another_app_just_made(self):
+        (self.real / "a.txt").write_text("mine")
+        self.bridge.arrives = "b.txt"
+        result = self.run_program("rename", "/phone/k/a.txt", "/phone/k/b.txt", "1")
+        self.assertEqual(result.stdout, "17\n", result)
+        self.assertEqual((self.real / "a.txt").read_text(), "mine")
+        self.assertEqual((self.real / "b.txt").read_text(), "another app's")
+        result = self.run_program("rename", "/phone/k/a.txt", "/phone/k/b.txt", "0")
+        self.assertEqual(result.stdout, "0\n", result)
+        self.assertEqual((self.real / "b.txt").read_text(), "mine")
+
+    def test_hundreds_of_open_files_are_each_still_their_name(self):
+        self.assertEqual(self.run_program("many", "/phone/k").stdout, "300\n")
+
     def test_truncate_of_a_relative_name(self):
         (self.real / "save.dat").write_bytes(b"0123456789")
         self.assertEqual(self.run_program("truncate", "/phone/k", "save.dat").stdout, "0\n")
@@ -498,6 +570,10 @@ class NativeHookPhoneFoldersTest(unittest.TestCase):
             replacing.join()
         self.assertEqual(result.stdout, "0 1\n", result)
         self.assertGreater(len(self.bridge.ids), 50)
+
+    def test_statx_after_writing_shows_the_file_s_size_and_times(self):
+        result = self.run_program("writestatx", "/phone/k/new.bin")
+        self.assertEqual(result.stdout, "5 1 9 1\n", result)
 
     def test_stat_after_writing_shows_the_file_s_size(self):
         result = self.run_program("writestat", "/phone/k/new.bin")

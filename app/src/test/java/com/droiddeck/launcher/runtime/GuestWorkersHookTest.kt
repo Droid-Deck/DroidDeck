@@ -22,6 +22,23 @@ class GuestWorkersHookTest {
     }
 
     @Test
+    fun aHandoffGetsThePhoneFoldersBackOnlyWithTheirMounts() {
+        val root = root()
+        val bridge = "sock|/data/x/phonefolders|/storage/emulated/0/Documents=k"
+        NativeGuest.phoneBridge = bridge
+        try {
+            val env = linkedMapOf("DDNATV_BINDS" to "/a:/b|/data/x/phonefolders/k:/storage/emulated/0/Documents")
+            GuestWorkers.prepareHandoffEnvironment(env, root, "/usr/bin/bash", listOf("bash"))
+            assertEquals(bridge, env["DDNATV_PHONE_BRIDGE"])
+            val without = linkedMapOf("DDNATV_BINDS" to "/a:/b")
+            GuestWorkers.prepareHandoffEnvironment(without, root, "/usr/bin/bash", listOf("bash"))
+            assertEquals(null, without["DDNATV_PHONE_BRIDGE"])
+        } finally {
+            NativeGuest.phoneBridge = null
+        }
+    }
+
+    @Test
     fun aProgramsOwnPreloadStaysAfterTheChain() {
         val root = root()
         val env = linkedMapOf("LD_PRELOAD" to "/opt/own.so")

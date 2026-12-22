@@ -674,11 +674,7 @@ FILE *freopen(const char *pathname, const char *mode, FILE *stream) {
     char buf[PATH_MAX];
     const char *target = pathname ? rewrite_path_follow(pathname, buf, sizeof(buf)) : NULL;
     int flags = target && mode && stream ? phone_fopen_flags(mode) : -1;
-    int sfd = flags >= 0 ? fileno(stream) : -1;
-    int had = sfd >= 0 ? fcntl(sfd, F_GETFL) : -1;
-    // the stream keeps the access it was opened with: only a new file it can use replaces its own
-    int fits = had >= 0 && ((flags & O_ACCMODE) == (had & O_ACCMODE) || (had & O_ACCMODE) == O_RDWR);
-    if (fits && phone_target_at(AT_FDCWD, target)) {
+    if (flags >= 0 && phone_target_at(AT_FDCWD, target)) {
         // what the stream still holds goes to its old file first, as freopen() closes it before opening:
         // after a truncating open of the same file it would land in the new contents
         fflush(stream);
@@ -690,17 +686,26 @@ FILE *freopen(const char *pathname, const char *mode, FILE *stream) {
             fclose(stream);
             return NULL;
         }
-        if (sfd == fd || dup3(fd, sfd, (flags & O_CLOEXEC) ? O_CLOEXEC : 0) < 0) {
+        // libc's own freopen() makes the stream new (its access, orientation and buffer); its file is then the app's
+        char fresh[64];
+        size_t n = 0;
+        int options = 1;
+        for (const char *m = mode; *m && n < sizeof(fresh) - 1; m++) {
+            if (*m == ',') options = 0;
+            if (!(options && *m == 'x')) fresh[n++] = *m;  // the null device is there already
+        }
+        fresh[n] = '\0';
+        FILE *made = orig_freopen("/dev/null", fresh, stream);
+        if (!made || dup3(fd, fileno(made), (flags & O_CLOEXEC) ? O_CLOEXEC : 0) < 0) {
             int e = errno;
             close(fd);
-            fclose(stream);
+            if (made) fclose(made);
             errno = e;
             return NULL;
         }
         close(fd);
-        clearerr(stream);
-        fseeko(stream, 0, (flags & O_APPEND) ? SEEK_END : SEEK_SET);
-        return stream;
+        fseeko(made, 0, (flags & O_APPEND) ? SEEK_END : SEEK_SET);
+        return made;
     }
     return orig_freopen(target, mode, stream);
 }
@@ -1162,6 +1167,29 @@ int statx(int dirfd, const char *pathname, int flags, unsigned int mask, struct 
     }
     int whole = ret == 0 && statxbuf && (statxbuf->stx_mask & (STATX_TYPE | STATX_INO | STATX_SIZE | STATX_MTIME)) ==
                                             (STATX_TYPE | STATX_INO | STATX_SIZE | STATX_MTIME);
+    if (ret == 0 && statxbuf && (statxbuf->stx_mask & (STATX_TYPE | STATX_INO)) == (STATX_TYPE | STATX_INO)) {
+        struct stat written = kernel;
+        written.st_blocks = (blkcnt_t)statxbuf->stx_blocks;
+        written.st_atim.tv_sec = statxbuf->stx_atime.tv_sec;
+        written.st_atim.tv_nsec = statxbuf->stx_atime.tv_nsec;
+        written.st_ctim.tv_sec = statxbuf->stx_ctime.tv_sec;
+        written.st_ctim.tv_nsec = statxbuf->stx_ctime.tv_nsec;
+        phone_present_written(&written, dirfd, target);
+        if (statxbuf->stx_mask & STATX_SIZE) statxbuf->stx_size = (uint64_t)written.st_size;
+        if (statxbuf->stx_mask & STATX_BLOCKS) statxbuf->stx_blocks = (uint64_t)written.st_blocks;
+        if (statxbuf->stx_mask & STATX_ATIME) {
+            statxbuf->stx_atime.tv_sec = written.st_atim.tv_sec;
+            statxbuf->stx_atime.tv_nsec = (uint32_t)written.st_atim.tv_nsec;
+        }
+        if (statxbuf->stx_mask & STATX_MTIME) {
+            statxbuf->stx_mtime.tv_sec = written.st_mtim.tv_sec;
+            statxbuf->stx_mtime.tv_nsec = (uint32_t)written.st_mtim.tv_nsec;
+        }
+        if (statxbuf->stx_mask & STATX_CTIME) {
+            statxbuf->stx_ctime.tv_sec = written.st_ctim.tv_sec;
+            statxbuf->stx_ctime.tv_nsec = (uint32_t)written.st_ctim.tv_nsec;
+        }
+    }
     if (ret == 0 && statxbuf && (statxbuf->stx_mask & STATX_INO)) {
         dev_t dev = makedev(statxbuf->stx_dev_major, statxbuf->stx_dev_minor);
         ino_t ino = (ino_t)statxbuf->stx_ino;

@@ -511,6 +511,11 @@ object GuestWorkers {
         val session = NativeGuest.sessionEnvironment(root, emptyList(), "/usr/bin/bash", lseEmu = env["LSE_EMU"])
         env["LD_PRELOAD"] = (listOfNotNull(session["LD_PRELOAD"]) + current).joinToString(":")
         session["DDNATV_PRELOAD"]?.let { env.putIfAbsent("DDNATV_PRELOAD", it) }
+        // <socket>|<shadow dir>|...: only for a program that has the chosen folders mounted
+        val bridge = session["DDNATV_PHONE_BRIDGE"].orEmpty()
+        val shadows = bridge.split('|').getOrNull(1).orEmpty()
+        if (shadows.isNotEmpty() && env["DDNATV_BINDS"].orEmpty().split('|').any { it.startsWith("$shadows/") })
+            env.putIfAbsent("DDNATV_PHONE_BRIDGE", bridge)
     }
 
     // Belt-and-suspenders alongside GuestWorker.exec ignoring signal 36 before execve; placed

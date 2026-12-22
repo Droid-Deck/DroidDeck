@@ -140,7 +140,8 @@ class PhoneFolderBridge private constructor(
                     "MKDIR" -> mkdir(fields[1])
                     "UNLINK" -> remove(fields[1], directory = false)
                     "RMDIR" -> remove(fields[1], directory = true)
-                    "RENAME" -> rename(fields[1], fields[2])
+                    "RENAME" -> rename(fields[1], fields[2], replace = true)
+                    "RENAME_NOREPLACE" -> rename(fields[1], fields[2], replace = false)
                     "REFRESH" -> refresh(fields[1])
                     "UNHOOKED" -> { PhoneFolderLimits.started(context, fields[1]); 0 }
                     else -> OsConstants.EINVAL
@@ -860,12 +861,12 @@ class PhoneFolderBridge private constructor(
         return 0
     }
 
-    private fun rename(fromHost: String, toHost: String): Int {
+    private fun rename(fromHost: String, toHost: String, replace: Boolean): Int {
         val (root, from) = located(fromHost)
         val (toRoot, to) = locate(toHost) ?: return OsConstants.EXDEV
         if (toRoot !== root) return OsConstants.EXDEV
         if (from.isEmpty() || to.isEmpty()) return OsConstants.EBUSY
-        if (from == to) return 0
+        if (from == to) return if (replace) 0 else OsConstants.EEXIST
         if (to.startsWith("$from/")) return OsConstants.EINVAL
         if (!storable(nameOf(to))) return OsConstants.EINVAL
         val moving = query(root, from) ?: return OsConstants.ENOENT
@@ -874,6 +875,10 @@ class PhoneFolderBridge private constructor(
             children(root, parentOf(to)).none { it.name == nameOf(to) }
         val replaced = if (sameDocument) null else query(root, to)
         if (replaced != null) {
+            if (!replace) {
+                runCatching { list(root, parentOf(to)) }
+                return OsConstants.EEXIST
+            }
             if (replaced.directory != moving.directory) return if (replaced.directory) OsConstants.EISDIR else OsConstants.ENOTDIR
             if (replaced.directory && children(root, to).isNotEmpty()) return OsConstants.ENOTEMPTY
         }
@@ -909,7 +914,8 @@ class PhoneFolderBridge private constructor(
             settle(entry)
             runCatching { list(root, parentOf(from)) }
             runCatching { list(root, parentOf(to)) }
-            return OsConstants.EIO
+            // another app made the file since it was looked for: the provider kept both
+            return if (!replace && query(root, to) != null) OsConstants.EEXIST else OsConstants.EIO
         }
         placed(entry)
         if (aside != null) recover("remove the replaced $to") { DocumentsContract.deleteDocument(resolver, aside) }

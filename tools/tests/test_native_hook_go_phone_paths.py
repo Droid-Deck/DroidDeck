@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"unsafe"
 )
 
 // The number the file's directory gives it
@@ -72,7 +73,77 @@ func identity(name string, again string) {
 	fmt.Println()
 }
 
+// Whether files opened together are each still their name, and what statx says of one written to
+func many(dir string) {
+	same := 0
+	var files []*os.File
+	for i := 0; i < 100; i++ {
+		f, err := os.OpenFile(filepath.Join(dir, fmt.Sprint("f", i)), os.O_WRONLY|os.O_CREATE, 0644)
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		files = append(files, f)
+	}
+	for _, f := range files {
+		a, _ := f.Stat()
+		b, err := os.Stat(f.Name())
+		if err == nil && os.SameFile(a, b) {
+			same++
+		}
+	}
+	files[99].WriteString("12345")
+	var x [256]byte
+	name, _ := syscall.BytePtrFromString(files[99].Name())
+	at := -100
+	syscall.Syscall6(291, uintptr(at), uintptr(unsafe.Pointer(name)), 0, 0x7ff, uintptr(unsafe.Pointer(&x[0])), 0)
+	now, _ := files[99].Stat()
+	fmt.Println(same, binary.LittleEndian.Uint64(x[40:]), int64(binary.LittleEndian.Uint64(x[112:])) == now.ModTime().Unix())
+}
+
+func rename(from, to string, flags uintptr) {
+	a, _ := syscall.BytePtrFromString(from)
+	b, _ := syscall.BytePtrFromString(to)
+	at := -100
+	_, _, e := syscall.Syscall6(276, uintptr(at), uintptr(unsafe.Pointer(a)), uintptr(at), uintptr(unsafe.Pointer(b)), flags, 0)
+	fmt.Println(int(e))
+}
+
+// stat of names relative to a folder: as the current one, then by its descriptor
+func relative(dir string, names []string) {
+	d, err := os.Open(dir)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	if err := os.Chdir(dir); err != nil {
+		fmt.Println(err)
+		return
+	}
+	for _, at := range []int{-100, int(d.Fd())} {
+		for _, name := range names {
+			var st syscall.Stat_t
+			p, _ := syscall.BytePtrFromString(name)
+			_, _, e := syscall.Syscall6(79, uintptr(at), uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(&st)), 0, 0, 0)
+			fmt.Print(int(e), " ")
+		}
+	}
+	fmt.Println()
+}
+
 func main() {
+	switch os.Args[1] {
+	case "many":
+		many(os.Args[2])
+		return
+	case "rename":
+		rename(os.Args[2], os.Args[3], 1)
+		rename(os.Args[2], os.Args[3], 0)
+		return
+	case "relative":
+		relative(os.Args[2], os.Args[3:])
+		return
+	}
 	if os.Args[1] == "identity" {
 		identity(os.Args[2], os.Args[3])
 		return
@@ -148,14 +219,54 @@ class NativeHookGoPhonePathsTest(unittest.TestCase):
         if self.prefix:
             cmd = [*wrap, *self.prefix] + [a for k, v in hook_env.items() for a in ("-E", f"{k}={v}")]
         else:
-            cmd = list(wrap)
-            env.update(hook_env)
+            # for the program only: setpriv still changes the user as root
+            cmd = [*wrap, "env", *(f"{k}={v}" for k, v in hook_env.items())]
         return subprocess.run(cmd + [str(self.launcher), str(self.program), *paths], env=env, capture_output=True, text=True, timeout=120)
 
     def test_dot_dot_at_the_top_of_a_nested_folder_reaches_the_outer_one(self):
         bridge = "ddtest-none-%d|%s|%s=a|%s/sub=b" % (os.getpid(), self.base, DOCS, DOCS)
         result = self.stat(bridge, f"{DOCS}/sub/../save.txt", f"{DOCS}/sub/missing/../../save.txt", f"{DOCS}/sub/..", f"{DOCS}/save.txt")
         self.assertEqual(result.stdout.split(), ["0", "2", "0", "0"], result)
+
+    def test_dot_dot_of_a_relative_name_reaches_the_outer_folder(self):
+        (self.base / "b/deep").mkdir(exist_ok=True)
+        bridge = "ddtest-none-%d|%s|%s=a|%s/sub=b" % (os.getpid(), self.base, DOCS, DOCS)
+        names = ("../save.txt", "../missing.txt", "deep/../../save.txt", "missing/../../save.txt")
+        result = self.stat(bridge, "relative", f"{DOCS}/sub", *names)
+        self.assertEqual(result.stdout.split(), ["0", "2", "0", "2"] * 2, result)
+        result = self.stat(bridge, "relative", f"{DOCS}/sub/deep", "../../save.txt", "../deep", "../save.txt")
+        self.assertEqual(result.stdout.split(), ["0", "0", "2"] * 2, result)
+
+    def served(self, name):
+        base, real = self.base.with_name("phone-" + name), self.base.with_name("real-" + name)
+        (base / "k").mkdir(parents=True)
+        (base / "k").chmod(0o555)
+        real.mkdir()
+        self.base.parent.chmod(0o755)
+        shutil.rmtree(self.root / "var", ignore_errors=True)
+        (self.root / "var/cache").mkdir(parents=True)
+        (self.root / "var/cache").chmod(0o777)
+        app = FakeBridge("ddtest-%s-%d" % (name, os.getpid()), base, real)
+        self.addCleanup(app.close)
+        return app, real, "ddtest-%s-%d|%s|%s=k" % (name, os.getpid(), base, DOCS)
+
+    def as_user(self, bridge, *args):
+        wrap = ("setpriv", "--reuid=65534", "--regid=65534", "--clear-groups") if os.getuid() == 0 else ()
+        return self.stat(bridge, *args, wrap=wrap)
+
+    def test_many_open_files_are_each_still_their_name(self):
+        _, _, bridge = self.served("many")
+        result = self.as_user(bridge, "many", DOCS)
+        self.assertEqual(result.stdout.split(), ["100", "5", "true"], result)
+
+    def test_a_rename_that_may_not_replace_leaves_a_file_another_app_just_made(self):
+        app, real, bridge = self.served("rename")
+        (real / "a.txt").write_text("mine")
+        app.arrives = "b.txt"
+        result = self.as_user(bridge, "rename", f"{DOCS}/a.txt", f"{DOCS}/b.txt")
+        self.assertEqual(result.stdout.split(), ["17", "0"], result)
+        self.assertEqual((real / "b.txt").read_text(), "mine")
+        self.assertIn("RENAME_NOREPLACE", app.seen)
 
     def test_dot_dot_walks_out_of_as_many_nested_folders_as_can_be_chosen(self):
         # PhoneFolders.MAX_FOLDERS, one inside another

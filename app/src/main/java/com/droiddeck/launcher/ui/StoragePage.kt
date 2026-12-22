@@ -194,7 +194,7 @@ private fun Measuring(onRetry: () -> Unit) {
 }
 
 @Composable
-private fun SharedStorageGroup() {
+private fun SharedStorageGroup(sessionRunning: Boolean) {
     val ctx = LocalContext.current
     val pal = LocalPalette.current
     var mode by remember { mutableStateOf(SessionPrefs.storageAccess(ctx)) }
@@ -242,7 +242,8 @@ private fun SharedStorageGroup() {
                             Text(folder.name, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface)
                             Text(folder.path, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        SecondaryButton(stringResource(R.string.storage_remove), compact = true) {
+                        // Android takes the folder back at once, also from the running session
+                        SecondaryButton(stringResource(R.string.storage_remove), compact = true, enabled = !sessionRunning) {
                             com.droiddeck.launcher.files.PhoneFolders.remove(ctx, folder)
                             folders = com.droiddeck.launcher.files.PhoneFolders.list(ctx)
                         }
@@ -487,7 +488,7 @@ private fun OverviewContent(
         Note(stringResource(R.string.storage_session_running))
     }
     DefaultStorageGroup()
-    SharedStorageGroup()
+    SharedStorageGroup(sessionRunning)
     SectionTitle(stringResource(R.string.storage_where), null)
     val unused = report.unusedTools
     val openTile: (String) -> (() -> Unit)? = { dest -> onOpen?.let { open -> { open(dest) } } }
