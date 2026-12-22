@@ -1,0 +1,436 @@
+import fcntl
+import json
+import os
+from pathlib import Path
+import runpy
+import select
+import shlex
+import signal
+import subprocess
+import sys
+import tempfile
+import textwrap
+import time
+import unittest
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin/droiddeck-electron-compat"
+COMPAT = runpy.run_path(str(SCRIPT))
+EXACT = "[17:17:FATAL:content/browser/zygote_host/zygote_host_impl_linux.cc:144] No usable sandbox!"
+
+
+class ElectronCompatibility(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.sys = self.base/"share/applications"
+        self.sys.mkdir(parents=True)
+        self.user = self.base/"user/applications"
+        self.app = self.base/"Bundle with spaces/main"
+        self.app.parent.mkdir()
+        self.app.write_text(
+            "#!/usr/bin/env python3\nimport os,sys,json,time\n"
+            "with open(os.environ['CAPTURE'], 'a') as f:\n"
+            " print(json.dumps([sys.argv[1:],os.getenv('HOME'),os.getenv('CHANNEL')]), file=f)\n"
+            "if '--no-sandbox' not in sys.argv:\n"
+            " print(os.environ['DIAG'], file=sys.stderr, flush=True)\n"
+            " time.sleep(float(os.getenv('TEST_EXIT_DELAY', '0')))\n"
+            " sys.exit(int(os.getenv('STATUS','1')))\n"
+        )
+        self.app.chmod(0o755)
+        (self.app.parent/"resources").mkdir()
+        (self.app.parent/"resources/app.asar").touch()
+        (self.app.parent/"icudtl.dat").touch()
+        self.entry = '[Desktop Entry]\nType=Application\nName=A\nExec="' + str(self.app) + '" %U\n'
+        self.log = self.base/"calls"
+        self.cfg = self.base/"settings/droiddeck/electron-sandbox-compat"
+        self.cfg.parent.mkdir(parents=True)
+        self.cfg.write_text("auto\n")
+        self.env = dict(os.environ, XDG_CONFIG_HOME=str(self.cfg.parents[1]), DDNATV_ROOT=str(self.base/"rootfs"),
+                        CAPTURE=str(self.log), DIAG=EXACT, HOME="/root")
+        (self.base/"rootfs/root").mkdir(parents=True)
+        self.env.pop("ELECTRON_RUN_AS_NODE", None)
+
+    def launches(self, argv=(), wrapper=(), **env):
+        self.log.unlink(missing_ok=True)
+        result = subprocess.run([sys.executable, str(SCRIPT), "run", *wrapper, str(self.app), *argv],
+                                env={**self.env, **env}, capture_output=True, timeout=6)
+        return result.returncode, [json.loads(s) for s in self.log.read_text().splitlines()]
+
+    def test_specific_failure_retries_once_with_original_urls_and_native_home(self):
+        url = "file:///tmp/a b?x=1"
+        code, rows = self.launches([url], ["env", "CHANNEL=test"])
+        self.assertEqual(code, 0)
+        self.assertEqual(rows, [[[url], "/root", "test"], [["--no-sandbox", url], str(self.base/"rootfs/root"), "test"]])
+
+    def test_gpu_game_keeps_one_gamescope_session_for_both_launches(self):
+        tools = SCRIPT.parents[5]
+        commands = self.base / "bin"
+        commands.mkdir()
+        gpu = commands / "droiddeck-gpu"
+        gpu.write_text('#!/bin/sh\nexec bash "$TEST_GPU_SCRIPT" "$@"\n')
+        gpu.chmod(0o755)
+        gamescope = commands / "gamescope"
+        gamescope.write_text(
+            "#!/usr/bin/env python3\nimport json, os, sys\n"
+            "args = sys.argv[sys.argv.index('--') + 1:]\n"
+            "with open(os.environ['GAMESCOPE_CALLS'], 'a') as f:\n"
+            "    print(json.dumps(args), file=f)\n"
+            "window = args.index('/usr/local/bin/droiddeck-gpu-window')\n"
+            "args[window:window + 1] = [sys.executable, os.environ['TEST_GPU_WINDOW']]\n"
+            "os.execvp(args[0], args)\n"
+        )
+        gamescope.chmod(0o755)
+        command = 'env CHANNEL=outer droiddeck-gpu env CHANNEL=game "' + str(self.app) + '" %U'
+        entry = self.entry.replace('"' + str(self.app) + '" %U', command)
+        (self.sys / "game.desktop").write_text(entry)
+        reconcile = COMPAT["reconcile"]
+        self.assertEqual(reconcile(self.user, [self.sys], set(), True), 1)
+        launcher = (self.user / "game.desktop").read_text()
+        exec_line = next(line[5:] for line in launcher.splitlines() if line.startswith("Exec="))
+        argv = shlex.split(exec_line)
+        self.assertEqual(argv[0], COMPAT["HELPER"])
+        self.assertEqual(argv[-1], "%U")
+        url = "file:///tmp/game save?slot=2"
+        scope_log = self.base / "gamescope-calls"
+        env = dict(self.env, PATH=os.pathsep.join([str(commands), self.env["PATH"]]),
+                   TEST_GPU_SCRIPT=str(tools / "linuxfs/desktop/droiddeck-gpu"),
+                   TEST_GPU_WINDOW=str(tools / "linuxfs/overlay/usr/local/bin/droiddeck-gpu-window"),
+                   GAMESCOPE_CALLS=str(scope_log), DD_DEBUG_DIR=str(self.base),
+                   DD_GAMESCOPE_BACKEND="wayland", WAYLAND_DISPLAY="wayland-0", DISPLAY="")
+        result = subprocess.run([sys.executable, str(SCRIPT), *argv[1:-1], url],
+                                env=env, capture_output=True, timeout=10)
+        log = (self.base / "desktop.log").read_text()
+        self.assertEqual(result.returncode, 0, log)
+        self.assertEqual(len(scope_log.read_text().splitlines()), 1)
+        self.assertEqual([json.loads(line) for line in self.log.read_text().splitlines()],
+                         [[[url], "/root", "game"], [["--no-sandbox", url], str(self.base/"rootfs/root"), "game"]])
+        self.assertEqual(log.count("retrying"), 1)
+        self.assertNotIn(b"retrying", result.stderr)
+        self.assertEqual(reconcile(self.user, [self.sys], set(), False), 1)
+        self.assertFalse((self.user / "game.desktop").exists())
+
+    def test_env_wrapper_can_select_node_mode(self):
+        code, rows = self.launches(wrapper=["env", "ELECTRON_RUN_AS_NODE=1"])
+        self.assertEqual((code, len(rows)), (1, 1))
+
+    def test_env_wrapper_can_clear_inherited_node_mode(self):
+        code, rows = self.launches(wrapper=["env", "-u", "ELECTRON_RUN_AS_NODE"],
+                                   ELECTRON_RUN_AS_NODE="1")
+        self.assertEqual(code, 0)
+        self.assertEqual([row[0] for row in rows], [[], ["--no-sandbox"]])
+
+    def test_failed_launcher_retries_while_a_reporter_still_holds_stderr(self):
+        gate = self.base / "release-reporter"
+        self.app.write_text(
+            "#!/usr/bin/env python3\nimport os, subprocess, sys\n"
+            "if '--no-sandbox' in sys.argv:\n"
+            "    open(os.environ['CAPTURE'], 'a').write('retried\\n')\n"
+            "    sys.exit(0)\n"
+            "subprocess.Popen([sys.executable, '-c', "
+            "\"import fcntl, os; fcntl.flock(open(os.environ['GATE']), fcntl.LOCK_SH)\"], "
+            "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)\n"
+            "print(os.environ['DIAG'], file=sys.stderr, flush=True)\n"
+            "sys.exit(23)\n"
+        )
+        with gate.open("w") as release, tempfile.TemporaryFile() as output:
+            fcntl.flock(release, fcntl.LOCK_EX)
+            with subprocess.Popen([sys.executable, str(SCRIPT), "run", str(self.app)],
+                                  env=dict(self.env, GATE=str(gate)), stderr=output) as launcher:
+                try:
+                    self.assertEqual(launcher.wait(timeout=4), 0)
+                    self.assertEqual(self.log.read_text(), "retried\n")
+                    output.seek(0)
+                    self.assertIn(EXACT.encode(), output.read())
+                finally:
+                    fcntl.flock(release, fcntl.LOCK_UN)
+
+    def test_closed_stderr_sink_does_not_prevent_retry(self):
+        reader, writer = os.pipe()
+        os.close(reader)
+        with os.fdopen(writer, "wb") as closed_sink:
+            result = subprocess.run([sys.executable, str(SCRIPT), "run", str(self.app)],
+                                    env=self.env, stderr=closed_sink, timeout=4)
+        self.assertEqual(result.returncode, 0)
+        calls = [json.loads(line)[0] for line in self.log.read_text().splitlines()]
+        self.assertEqual(calls, [[], ["--no-sandbox"]])
+
+    def test_late_application_exit_does_not_retry_an_early_diagnostic(self):
+        run = ("import runpy, sys\n"
+               "start = runpy.run_path(sys.argv[1])['start']\n"
+               "start.__globals__['STARTUP_WINDOW'] = 0.15\n"
+               "sys.exit(start(sys.argv[2:]))\n")
+        result = subprocess.run([sys.executable, "-c", run, str(SCRIPT), str(self.app)],
+                                env=dict(self.env, TEST_EXIT_DELAY="0.4"), capture_output=True, timeout=4)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(EXACT.encode(), result.stderr)
+        self.assertEqual(len(self.log.read_text().splitlines()), 1)
+
+    def test_successful_launcher_can_pass_stderr_to_its_background_app(self):
+        self.app.write_text(
+            "#!/usr/bin/env python3\nimport os\n"
+            "read_end, write_end = os.pipe()\n"
+            "if os.fork():\n    os._exit(0)\n"
+            "os.close(write_end)\nos.read(read_end, 1)\n"
+            "os.write(2, b'background application started\\n')\n"
+        )
+        result = subprocess.run([sys.executable, str(SCRIPT), "run", str(self.app)],
+                                env=self.env, capture_output=True, timeout=4)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, b"background application started\n")
+
+    def test_cancellation_ends_forwarding_when_a_background_app_retains_stderr(self):
+        gate = self.base / "background.lock"
+        self.app.write_text(
+            "#!/usr/bin/env python3\nimport fcntl, os, signal, sys, time\n"
+            "leader = os.getpid()\n"
+            "if os.fork() == 0:\n"
+            "    if os.environ['PHASE'] == 'detached':\n"
+            "        while os.getppid() == leader:\n            time.sleep(0.01)\n"
+            "        print('ready', flush=True)\n"
+            "    with open(os.environ['GATE']) as gate:\n        fcntl.flock(gate, fcntl.LOCK_SH)\n"
+            "    os._exit(0)\n"
+            "if os.environ['PHASE'] == 'live':\n"
+            "    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))\n"
+            "    print('ready', flush=True)\n"
+            "    while True:\n        signal.pause()\n"
+        )
+        cases = [("detached", sig) for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)]
+        cases.append(("live", signal.SIGTERM))
+        for phase, sig in cases:
+            with self.subTest(phase=phase, signal=sig), gate.open("w") as release:
+                fcntl.flock(release, fcntl.LOCK_EX)
+                with subprocess.Popen([sys.executable, str(SCRIPT), "run", str(self.app)],
+                                      env=dict(self.env, GATE=str(gate), PHASE=phase),
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as launcher:
+                    try:
+                        self.assertTrue(select.select([launcher.stdout], [], [], 4)[0])
+                        self.assertEqual(launcher.stdout.readline(), b"ready\n")
+                        launcher.send_signal(sig)
+                        self.assertEqual(launcher.wait(timeout=3), 0)
+                    finally:
+                        fcntl.flock(release, fcntl.LOCK_UN)
+                        if launcher.poll() is None:
+                            launcher.terminate()
+
+    def test_cancellation_interrupts_a_full_log_pipe_with_its_reader_still_open(self):
+        self.app.write_text(
+            "#!/usr/bin/env python3\nimport os, signal, sys, time\n"
+            "if os.environ['PHASE'] == 'detached':\n"
+            "    leader = os.getpid()\n    if os.fork():\n        os._exit(0)\n"
+            "    while os.getppid() == leader:\n        time.sleep(0.01)\n"
+            "def finish(*unused):\n"
+            "    for _ in range(16):\n        os.write(2, b'!' * 32768)\n"
+            "    sys.exit(0)\n"
+            "signal.signal(signal.SIGTERM, finish)\n"
+            "print('ready', flush=True)\n"
+            "try:\n"
+            "    for _ in range(int(os.environ['CHUNKS'])):\n        os.write(2, b'x' * 32768)\n"
+            "except BrokenPipeError:\n    pass\n"
+            "if os.environ['PHASE'] == 'live':\n"
+            "    while True:\n        signal.pause()\n"
+        )
+        for phase in ("live", "detached"):
+            with self.subTest(phase=phase):
+                reader, writer = os.pipe()
+                with os.fdopen(reader, "rb", buffering=0) as sink, os.fdopen(writer, "wb", buffering=0) as log:
+                    capacity = fcntl.fcntl(writer, fcntl.F_GETPIPE_SZ)
+                    env = dict(self.env, PHASE=phase, CHUNKS=str(capacity // 32768 + 3))
+                    with subprocess.Popen([sys.executable, str(SCRIPT), "run", str(self.app)],
+                                          env=env, stdout=subprocess.PIPE, stderr=log) as launcher:
+                        try:
+                            self.assertTrue(select.select([launcher.stdout], [], [], 4)[0])
+                            self.assertEqual(launcher.stdout.readline(), b"ready\n")
+                            deadline = time.monotonic() + 4
+                            while select.select([], [log], [], 0)[1] and time.monotonic() < deadline:
+                                time.sleep(0.01)
+                            self.assertFalse(select.select([], [log], [], 0)[1])
+                            launcher.terminate()
+                            self.assertEqual(launcher.wait(timeout=3), 0)
+                        finally:
+                            sink.close()
+                            if launcher.poll() is None:
+                                launcher.terminate()
+
+    def test_draining_log_reader_receives_all_output(self):
+        self.app.write_text(
+            "#!/usr/bin/env python3\nimport sys\n"
+            "for _ in range(64):\n    sys.stderr.buffer.write(b'01234567' * 2048)\n"
+        )
+        result = subprocess.run([sys.executable, str(SCRIPT), "run", str(self.app)],
+                                env=self.env, capture_output=True, timeout=6)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, b"01234567" * (2048 * 64))
+
+    def test_signal_immediately_after_a_log_write_preserves_child_status(self):
+        self.app.write_text(
+            "#!/usr/bin/env python3\nimport signal, sys\n"
+            "signal.signal(signal.SIGTERM, lambda *_: sys.exit(42))\n"
+            "print('ready', file=sys.stderr, flush=True)\n"
+            "while True:\n    signal.pause()\n"
+        )
+        probe = textwrap.dedent("""\
+            import runpy, signal, sys
+            start = runpy.run_path(sys.argv[1])["start"]
+            scope = start.__globals__
+            attempt = scope["first_attempt"].__code__
+            write = scope["write_stderr"]
+            armed = False
+
+            def arm_after_write(chunk):
+                global armed
+                write(chunk)
+                armed = True
+
+            def inject_at_boundary(frame, event, arg):
+                global armed
+                if armed and event == "line" and frame.f_code is attempt:
+                    armed = False
+                    signal.raise_signal(signal.SIGTERM)
+                return inject_at_boundary
+
+            scope["write_stderr"] = arm_after_write
+            sys.settrace(inject_at_boundary)
+            sys.exit(start(sys.argv[2:]))
+        """)
+        result = subprocess.run([sys.executable, "-c", probe, str(SCRIPT), str(self.app)],
+                                env=self.env, capture_output=True, timeout=4)
+        self.assertEqual(result.returncode, 42, result.stderr)
+        self.assertEqual(result.stderr, b"ready\n")
+
+    def test_closing_the_launcher_forwards_the_signal_and_suppresses_a_retry(self):
+        self.app.write_text(
+            "#!/usr/bin/env python3\nimport os, signal, sys, time\n"
+            "signal.signal(signal.SIGTERM, lambda *_: sys.exit(42))\n"
+            "print(os.environ['DIAG'], file=sys.stderr, flush=True)\n"
+            "time.sleep(5)\n"
+        )
+        with subprocess.Popen([sys.executable, str(SCRIPT), "run", str(self.app)],
+                              env=self.env, stderr=subprocess.PIPE) as launcher:
+            try:
+                self.assertTrue(select.select([launcher.stderr], [], [], 4)[0])
+                self.assertEqual(launcher.stderr.readline().decode().strip(), EXACT)
+                launcher.terminate()
+                _, rest = launcher.communicate(timeout=3)
+                self.assertEqual(launcher.returncode, 42)
+                self.assertNotIn(b"retrying", rest)
+            finally:
+                if launcher.poll() is None:
+                    launcher.kill()
+
+    def test_ordinary_exit_unrelated_failure_and_copied_error_message_do_not_retry(self):
+        for text, status in [(EXACT, "0"), ("bad profile", "1"), ("No usable sandbox!", "1")]:
+            with self.subTest(text=text):
+                code, rows = self.launches(DIAG=text, STATUS=status)
+                self.assertEqual((code, len(rows)), (int(status), 1))
+
+    def test_both_native_sandbox_diagnostics(self):
+        for error in ("[18:ERROR:content/browser/zygote_host/zygote_host_impl_linux.cc:117] Running as root without --no-sandbox is not supported",
+                      "[18:FATAL:setuid_sandbox_host.cc(169)] The SUID sandbox helper binary was found, but is not configured correctly."):
+            self.assertEqual(len(self.launches(DIAG=error)[1]), 2)
+
+    def test_explicit_sandbox_choice_children_node_and_disabled_installation(self):
+        for args in (["--enable-sandbox"], ["--type=renderer"], ["--no-sandbox"]):
+            self.assertEqual(len(self.launches(args)[1]), 1)
+        self.assertEqual(len(self.launches(ELECTRON_RUN_AS_NODE="1")[1]), 1)
+        self.cfg.unlink()
+        self.assertEqual(len(self.launches()[1]), 1)
+
+    def test_preserves_actions_quotes_translations_and_updates_removals(self):
+        native = self.sys/"vendor.desktop"
+        text = self.entry + 'Name[zh]=编辑器\nDBusActivatable=true\nActions=new;\n[Desktop Action new]\nExec="' + str(self.app)+'" --new %F\n'
+        native.write_text(text)
+        (self.sys/"calc.desktop").write_text("[Desktop Entry]\nType=Application\nExec=/bin/true\n")
+        reconcile = COMPAT["reconcile"]
+        self.assertEqual(reconcile(self.user, [self.sys], set(), True), 1)
+        userfile = self.user/native.name
+        wrapped = userfile.read_text()
+        self.assertEqual(wrapped.count(COMPAT["PREFIX"]), 2)
+        self.assertIn("DBusActivatable=false", wrapped)
+        self.assertEqual(COMPAT["plain"](wrapped), text)
+        self.assertFalse((self.user/"calc.desktop").exists())
+        self.assertEqual(reconcile(self.user, [self.sys], set(), True), 0)
+        native.write_text(text.replace("Name=A","Name=B"))
+        self.assertEqual(reconcile(self.user, [self.sys], set(), True), 1)
+        self.assertIn("Name=B", userfile.read_text())
+        native.unlink()
+        self.assertEqual(reconcile(self.user, [self.sys], set(), True), 1)
+        self.assertFalse(userfile.exists())
+
+    def test_user_entries_and_customized_generated_entries_round_trip(self):
+        self.user.mkdir(parents=True)
+        own = self.user/"mine.desktop"
+        own.write_text(self.entry)
+        own.chmod(0o750)
+        reconcile = COMPAT["reconcile"]
+        reconcile(self.user, [], set(), True)
+        self.assertIn(COMPAT["MARK"]+"user", own.read_text())
+        reconcile(self.user, [], set(), False)
+        self.assertEqual((own.read_text(),own.stat().st_mode & 0o777), (self.entry,0o750))
+        (self.sys/"new.desktop").write_text(self.entry)
+        reconcile(self.user, [self.sys], set(), True)
+        generated = self.user/"new.desktop"
+        generated.write_text(generated.read_text().replace("Name=A","Name=My editor"))
+        reconcile(self.user, [self.sys], set(), False)
+        self.assertEqual(generated.read_text(), self.entry.replace("Name=A","Name=My editor"))
+
+    def test_padded_desktop_headers_preserve_ownership_through_updates_and_disable(self):
+        self.user.mkdir(parents=True)
+        vendor = self.sys / "vendor.desktop"
+        generated = self.user / vendor.name
+        custom = self.user / "custom.desktop"
+        reconcile = COMPAT["reconcile"]
+        for padding in (" ", "\t", " \t "):
+            with self.subTest(padding=padding):
+                header = "[Desktop Entry]" + padding + "\n"
+                original = "# Example: [Desktop Entry]\n" + self.entry.replace("[Desktop Entry]\n", header)
+                vendor.write_text(original)
+                custom.write_text(original)
+                self.assertEqual(reconcile(self.user, [self.sys], set(), True), 2)
+                self.assertIn(header + COMPAT["MARK"], generated.read_text())
+                self.assertIn(header + COMPAT["MARK"] + "user\n", custom.read_text())
+                self.assertEqual(reconcile(self.user, [self.sys], set(), True), 0)
+                vendor.write_text(original.replace("Name=A", "Name=Updated"))
+                self.assertEqual(reconcile(self.user, [self.sys], set(), True), 1)
+                self.assertIn("Name=Updated", generated.read_text())
+                self.assertEqual(reconcile(self.user, [self.sys], set(), False), 2)
+                self.assertFalse(generated.exists())
+                self.assertEqual(custom.read_text(), original)
+
+    def test_disabling_recovers_an_unmarked_vendor_copy_from_the_old_helper(self):
+        original = self.entry.replace("[Desktop Entry]\n", "[Desktop Entry] \t\n")
+        original += '\n[Desktop Action new]\nExec="' + str(self.app) + '" --new\n'
+        (self.sys / "legacy.desktop").write_text(original)
+        (self.sys / "custom.desktop").write_text(original)
+        self.user.mkdir(parents=True)
+        legacy = self.user / "legacy.desktop"
+        legacy.write_text(original.replace("\nExec=", "\nExec=" + COMPAT["PREFIX"]))
+        custom = self.user / "custom.desktop"
+        own = original.replace("\nExec=", "\nExec=" + COMPAT["PREFIX"], 1)
+        custom.write_text(own)
+        self.assertEqual(COMPAT["reconcile"](self.user, [self.sys], set(), False), 1)
+        self.assertFalse(legacy.exists())
+        self.assertEqual(custom.read_text(), own)
+
+    def test_distro_wrapper_and_user_sandboxed_launcher(self):
+        p = self.sys/"vendor.desktop"
+        plain = "[Desktop Entry]\nType=Application\nExec=/usr/bin/vendor-wrapper %F\n"
+        p.write_text(plain)
+        self.assertTrue(COMPAT["eligible"](plain,p,{str(p)}))
+        for command in ("flatpak run org.example.Foo", "sh -c 'echo test'", "pkexec editor",
+                        "droiddeck-gpu env CHANNEL=game /usr/local/bin/droiddeck-flatpak-run org.example.Foo",
+                        "droiddeck-gpu env --", "/usr/bin/true"):
+            self.assertFalse(COMPAT["eligible"](plain.replace("/usr/bin/vendor-wrapper",command),p,{str(p)}))
+
+    def test_unrelated_desktop_action_keeps_its_original_command(self):
+        entry = self.entry + "\n[Desktop Action help]\nName=Help\nExec=/usr/bin/xdg-open %U\n"
+        (self.sys / "editor.desktop").write_text(entry)
+        self.assertEqual(COMPAT["reconcile"](self.user, [self.sys], set(), True), 1)
+        wrapped = (self.user / "editor.desktop").read_text()
+        self.assertIn("Exec=/usr/bin/xdg-open %U\n", wrapped)
+        self.assertEqual(COMPAT["plain"](wrapped), entry)
+
+
+if __name__ == "__main__":
+    unittest.main()

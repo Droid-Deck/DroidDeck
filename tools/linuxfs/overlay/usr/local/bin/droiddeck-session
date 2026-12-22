@@ -3,15 +3,14 @@ set -u
 # Android reserves SIGRTMIN+4 (36) for platform profilers (traced_perf/heapprofd).
 # A glibc guest has no handler and the default action kills it; SIG_IGN is inherited across fork/exec.
 trap '' 36
-# A GPU that is not an Adreno (DD_RAISE_NOFILE=1): the open-files limit goes up to the hard limit
-# for the whole session tree (gamescope, Steam, games). A Mali PanVK session ran out after ten
-# minutes ("Too many open files" importing sync files and dma-bufs) and froze.
-if [ "${DD_RAISE_NOFILE:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ]; then
+if [ -z "${DD_INSIDE:-}" ]; then
   dd_nofile_was="$(ulimit -Sn)/$(ulimit -Hn)"
-  ulimit -Sn "$(ulimit -Hn)" 2>/dev/null || true
+  dd_nofile_cap="$(ulimit -Hn)"
+  if [ "${DD_SNAPSHOTS:-0}" = 1 ] && [ "$dd_nofile_cap" -gt 6144 ] 2>/dev/null; then dd_nofile_cap=6144; fi
+  ulimit -Sn "$dd_nofile_cap" 2>/dev/null || true
   echo "== open files: soft/hard $dd_nofile_was -> soft $(ulimit -Sn)"
   [ -n "${DD_DEBUG_DIR:-}" ] && echo "soft/hard $dd_nofile_was -> soft $(ulimit -Sn) (session tree)" > "$DD_DEBUG_DIR/limits.txt" 2>/dev/null
-  unset dd_nofile_was
+  unset dd_nofile_was dd_nofile_cap
 fi
 export HOME=${HOME:-/root}
 if grep -qs '/liblse_emu\.so$' /etc/ld.so.preload; then
@@ -55,6 +54,9 @@ fi
 
 # Steam and its helpers share one session bus per session; an existing desktop bus is inherited.
 if [ "$mode" = steam ] && [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+  case $(pgrep -af 'dbus-run-session|dbus-daemon.*--session|dbus-launch' 2>/dev/null) in
+    '') find /tmp -mindepth 1 -maxdepth 1 -name '.ctx_sock_*' -exec rm -f {} + 2>/dev/null ;;
+  esac
   exec dbus-run-session -- "$0" "$mode" "$@"
 fi
 
@@ -111,7 +113,7 @@ dd_job() {
 # window's app by walking its process's parents) or its utility processes (the client only accepts
 # its transport from its own children).
 if [ "${DD_SPAWN_DAEMONS:-1}" = 1 ] && [ -n "${DD_SPAWN:-}" ]; then
-  export DD_HANDOFF=${DD_HANDOFF-xdg-desktop-portal:xdg-permission-store:xdg-desktop-portal-gtk:at-spi-bus-launcher:at-spi2-registryd:plasma_waitforname:bash+dd-job:droiddeck-log-writer:gamescope:gamescopereaper:droiddeck-session+steam:Xwayland:dbus-launch:droiddeck-agent:droiddeck-launcher-cores:droiddeck-pace-cores:droiddeck-documents:droiddeck-steam-games+watch:droiddeck-steam-compat:dbus-daemon+--nofork:proton:pipewire:wireplumber:PluginLoader:PluginLoader.real:xprop+-spy:gnudd:steamwebhelper+--type=renderer:wine:wine-preloader:wine64:wine64-preloader:wineserver:droiddeck-login1:droiddeck-snapd:droiddeck-polkitd:droiddeck-root+/usr/libexec/packagekitd:droiddeck-desktop-clipboard:droiddeck-ime:droiddeck-pad-defaults+--every:droiddeck-library-perms:droiddeck-clipboard:dbus-run-session:startplasma-wayland:plasma_session:kwin_wayland_wrapper:kwin_wayland:kded6:ksmserver:kglobalacceld:plasmashell:krunner:org_kde_powerdevil:xembedsniproxy:kaccess:xsettingsd:kdeconnectd:kunifiedpush-distributor:kactivitymanagerd:xdg-desktop-portal-kde:dconf-service:polkit-kde-authentication-agent-1:plasma-welcome:kioworker}
+  export DD_HANDOFF=${DD_HANDOFF-xdg-desktop-portal:xdg-permission-store:xdg-desktop-portal-gtk:at-spi-bus-launcher:at-spi2-registryd:plasma_waitforname:bash+dd-job:droiddeck-log-writer:gamescope:gamescopereaper:droiddeck-session+steam:Xwayland:dbus-launch:droiddeck-agent:droiddeck-launcher-cores:droiddeck-pace-cores:droiddeck-documents:droiddeck-steam-games+watch:droiddeck-steam-compat:dbus-daemon+--nofork:proton:pipewire:wireplumber:PluginLoader:PluginLoader.real:xprop+-spy:gnudd:steamwebhelper+--type=renderer:wine:wine-preloader:wine64:wine64-preloader:wineserver:droiddeck-login1:droiddeck-snapd:droiddeck-polkitd:droiddeck-root+/usr/libexec/packagekitd:droiddeck-desktop-clipboard:droiddeck-ime:droiddeck-pad-defaults+--every:droiddeck-library-perms:droiddeck-clipboard:dbus-run-session:droiddeck-session-bus:startplasma-wayland:plasma_session:kwin_wayland_wrapper:kwin_wayland:kded6:ksmserver:kglobalacceld:plasmashell:krunner:org_kde_powerdevil:xembedsniproxy:kaccess:xsettingsd:kdeconnectd:kunifiedpush-distributor:kactivitymanagerd:xdg-desktop-portal-kde:dconf-service:polkit-kde-authentication-agent-1:plasma-welcome:kioworker}
   # The programs these start for the user (an app from the panel, a file opened in Dolphin)
   export DD_HANDOFF_LAUNCHERS=${DD_HANDOFF_LAUNCHERS-plasmashell:krunner:dolphin}
   # Each process's first parent, so that a process can reap the zombies it adopts as a subreaper, and
@@ -231,7 +233,7 @@ prepare_locale() {
 
 clear_stale_tmp() {
   local running names=() n
-  running=$(pgrep -af 'steamwebhelper|steamrtarm64/steam|steamrt64/steam|--type=|droiddeck-appimage-run|dbus-run-session|dbus-daemon.*--session|dbus-launch|kwin|plasmashell' 2>/dev/null)
+  running=$(pgrep -af 'steamwebhelper|steamrtarm64/steam|steamrt64/steam|--type=|droiddeck-appimage-run|dbus-run-session|dbus-daemon.*--session|dbus-launch|kwin|plasmashell|Xwayland|Xorg|Xvfb|Xvnc|gamescope' 2>/dev/null)
   case $running in
     *steamwebhelper* | *steamrtarm64/steam* | *steamrt64/steam*) ;;
     *) names+=(-o -name 'mangohud.????????' -o -name '.com.valvesoftware.Steam.??????'
@@ -241,11 +243,15 @@ clear_stale_tmp() {
   case $running in *droiddeck-appimage-run*) ;; *) names+=(-o -name 'droiddeck-appimage.??????') ;; esac
   case $running in
     *dbus-run-session* | *dbus-daemon*--session* | *dbus-launch*) ;;
-    *) names+=(-o \( -type s -name 'dbus-??????????' \)) ;;
+    *) names+=(-o \( -type s -name 'dbus-??????????' \) -o -name '.ctx_sock_*') ;;
   esac
   case $running in
     *kwin* | *plasmashell*) ;;
     *) names+=(-o \( -type d -empty -name 'plasma-csd-generator.??????' \)) ;;
+  esac
+  case $running in
+    *kwin* | *Xwayland* | *Xorg* | *Xvfb* | *Xvnc* | *gamescope*) ;;
+    *) names+=(-o \( -type f -name '.X[0-9]*-lock' ! -name '.X*[!0-9]*-lock' \)) ;;
   esac
   [ ${#names[@]} -gt 0 ] || return 0
   n=$(find /tmp -mindepth 1 -maxdepth 1 \( "${names[@]:1}" \) -print -exec rm -rf {} + 2>/dev/null | wc -l)
@@ -371,6 +377,18 @@ dd_webhelper_layout() {
   fi
   printf '%s\n' "$layout"
 }
+# On Turnip, Chromium composites Steam's UI with Vulkan, which it only does in a GPU process of its own.
+# Through OpenGL on Zink the UI kept about 280 MB of GPU memory behind a running game, and neither Android
+# nor zram can take GPU memory back. The Purge, Prune and Reclaim features drop what it has not used lately.
+dd_webhelper_turnip_layout() {
+  [ "${DD_STEAM_UI_VULKAN:-1}" != 0 ] || return 1
+  [ "$1" = vulkan ] || return 1
+  case "${2:-}" in *freedreno*) ;; *) return 1 ;; esac
+  echo "--no-zygote -AudioServiceOutOfProcess --use-gl=angle --use-angle=vulkan" \
+    "+Vulkan +VulkanFromANGLE +DefaultANGLEVulkan" \
+    "+PurgeOldCacheEntriesOnTimer +PruneOldTransferCacheEntries" \
+    "+ReclaimPrepaintTilesWhenIdle +ReclaimOldPrepaintTiles +ReclaimResourcesDelayedFlushInBackground"
+}
 dd_now_ms() {
   if [ -n "${EPOCHREALTIME:-}" ]; then
     local t=${EPOCHREALTIME/[.,]/}
@@ -428,7 +446,10 @@ if [ "${DD_VKBRIDGE:-0}" = 1 ]; then
     unset TU_DEBUG
     if [ -z "${DD_INSIDE:-}" ]; then
       step "vkbridge self-test"
-      dd_vkb_smoke=$(timeout 60 /usr/local/bin/droiddeck-vkbridge-smoke 2>&1)
+      [ -z "${DD_DEBUG_DIR:-}" ] || rm -f -- "$DD_DEBUG_DIR/vkbridge-smoke-passed"
+      if dd_vkb_smoke=$(timeout 60 /usr/local/bin/droiddeck-vkbridge-smoke 2>&1) && [ -n "${DD_DEBUG_DIR:-}" ]; then
+        : > "$DD_DEBUG_DIR/vkbridge-smoke-passed"
+      fi
       printf '%s\n' "$dd_vkb_smoke" | sed 's/^/== vkbridge: /'
       dd_vkb_why=
       if printf '%s\n' "$dd_vkb_smoke" | grep -qE '^FAIL memory sharing'; then
@@ -560,7 +581,7 @@ nap() {
 # line count at that moment, so an error's line number in session.log points at what had just
 # started. Pure bash over /proc (no execs: see nap).
 watch_processes() {
-  local out=$DD_DEBUG_DIR/processes.txt log=$DD_DEBUG_DIR/session.log i p pid comm lines
+  local out=$DD_DEBUG_DIR/processes.txt log=$DD_DEBUG_DIR/session.log i p pid comm lines=0 log_fd= partial=0 _chunk
   local -a argv new
   local -A seen=()
   echo "# seconds  session.log-lines  pid  name  command line" > "$out" 2>/dev/null || return 0
@@ -576,12 +597,34 @@ watch_processes() {
       new+=("$pid"$'\t'"$comm"$'\t'"${argv[*]:0:8}")
     done
     if [ ${#new[@]} -gt 0 ]; then
-      lines=0
-      [ -r "$log" ] && { mapfile -t argv < "$log"; lines=${#argv[@]}; argv=(); }
-      for p in "${new[@]}"; do printf '%s\t%s\t%.200s\n' "$SECONDS" "$lines" "$p"; done >> "$out"
+      if [ -n "$log_fd" ] && [ -e "$log" ] && ! [ "$log" -ef "/proc/$BASHPID/fd/$log_fd" ]; then
+        exec {log_fd}<&-
+        log_fd= lines=0 partial=0
+      fi
+      if [ -z "$log_fd" ] && [ -r "$log" ]; then
+        { exec {log_fd}<"$log"; } 2>/dev/null || log_fd=
+      fi
+      if [ -n "$log_fd" ]; then
+        _chunk=
+        while IFS= read -r -d '' _chunk; do
+          if [ -n "$_chunk" ]; then
+            mapfile -t argv <<< "$_chunk"
+            lines=$((lines + ${#argv[@]} - 1))
+          fi
+          partial=1
+        done <&"$log_fd"
+        if [ -n "$_chunk" ]; then
+          mapfile -t argv <<< "$_chunk"
+          lines=$((lines + ${#argv[@]} - 1))
+          case $_chunk in *$'\n') partial=0 ;; *) partial=1 ;; esac
+        fi
+        argv=() _chunk=
+      fi
+      for p in "${new[@]}"; do printf '%s\t%s\t%.200s\n' "$SECONDS" "$((lines + partial))" "$p"; done >> "$out"
     fi
     nap 0.5
   done
+  [ -z "$log_fd" ] || exec {log_fd}<&-
 }
 if [ "${DD_OPEN_DRIVER:-0}" = 1 ] && [ -z "${DD_INSIDE:-}" ] && [ -n "${DD_DEBUG_DIR:-}" ]; then
   watch_processes &
@@ -623,15 +666,17 @@ program_cores() {
   command -v taskset >/dev/null 2>&1 || return 0
   if [ -n "${DD_GAME_CPUS:-}" ]; then echo "$DD_GAME_CPUS"; return 0; fi
   [ "$mode" = run ] && return 0
+  local root=${DD_CPU_SYSFS:-/sys/devices/system/cpu}
   local f n max min= list=
-  for f in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/cpuinfo_max_freq; do
+  for f in "$root"/cpu[0-9]*/cpufreq/cpuinfo_max_freq; do
     max=$(cat "$f" 2>/dev/null) || continue
     [ -z "$min" ] || [ "$max" -lt "$min" ] && min=$max
   done
-  [ -n "$min" ] || return 0
-  for f in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/cpuinfo_max_freq; do
+  # A slowest cluster at 3 GHz or more is not an efficiency cluster (6+2 Oryon).
+  [ -n "$min" ] && [ "$min" -lt 3000000 ] || return 0
+  for f in "$root"/cpu[0-9]*/cpufreq/cpuinfo_max_freq; do
     max=$(cat "$f" 2>/dev/null) || continue
-    n=${f#/sys/devices/system/cpu/cpu}; n=${n%%/*}
+    n=${f#"$root"/cpu}; n=${n%%/*}
     [ "$max" -gt "$min" ] && list="$list${list:+,}$n"
   done
   echo "$list"
@@ -827,10 +872,15 @@ if [ -z "${DD_INSIDE:-}" ]; then
   fi
   unset dd_refresh
   [ "$mode" = steam ] && [ "${DD_STEAM_UI:-}" != desktop ] && args+=(-e)
-  if [ "$mode" = steam ] && [ "${DD_XWAYLAND_COUNT:-2}" -gt 1 ]; then
-    args+=(--xwayland-count "${DD_XWAYLAND_COUNT:-2}")
+  # Without -e gamescope never moves the focus to a window on the second server, so a game would stay behind Steam.
+  dd_xwaylands=2
+  [ "${DD_STEAM_UI:-}" = desktop ] && dd_xwaylands=1
+  dd_xwaylands=${DD_XWAYLAND_COUNT:-$dd_xwaylands}
+  if [ "$mode" = steam ] && [ "$dd_xwaylands" -gt 1 ]; then
+    args+=(--xwayland-count "$dd_xwaylands")
     export STEAM_MULTIPLE_XWAYLANDS=1
   fi
+  unset dd_xwaylands
   [ "$mode" = steam ] && args+=(--default-touch-mode 4)
   [ "${DD_HDR:-0}" = 1 ] && args+=(--hdr-enabled)
   # An SDR game reaches Android as its own SDR buffer, but whenever gamescope composites (a Steam
@@ -879,6 +929,13 @@ dd_xprop_set_all() {
     DISPLAY=$d xprop -root -f "$1" 32c -set "$1" "$2" 2>/dev/null || ok=0
   done
   [ "$ok" = 1 ]
+}
+# On Steam's own display this restores Steam's window, which takes the focus off a menu it has open.
+dd_restore_game_window() {
+  local now
+  now=$(xprop -root GAMESCOPE_FOCUSED_APP 2>/dev/null)
+  [ "${now##* }" = "$1" ] || return 1
+  DISPLAY=${STEAM_GAME_DISPLAY_0:-$DISPLAY} xprop -root -f GAMESCOPE_RESTORE_FOCUS_WINDOW 32c -set GAMESCOPE_RESTORE_FOCUS_WINDOW 1 2>/dev/null
 }
 dd_stretch_game_screen() {
   local idx w h super
@@ -1043,6 +1100,9 @@ case $mode in
         if droiddeck-proton-extra "$_dd_proton_root" $_dd_extra; then
           _dd_got_proton=1
           step "installed Proton '$_dd_extra'"
+        elif [ $? = 3 ] && [ "${_dd_extra%% *}" = anticheat ]; then
+          # The next anti-cheat launch queues it again.
+          step "no build of Proton '$_dd_extra' is published; request dropped"
         else
           step "Proton '$_dd_extra' failed; will retry next session"
           echo "$_dd_extra" >> "$_dd_left"
@@ -1115,8 +1175,8 @@ case $mode in
           } 2>/dev/null < "$1/cmdline"
         }
         dd_zram_scan() {
-          _dd_game=0 _dd_pids=() _dd_client=() _dd_others=() _dd_apps=
-          local _d _c _args _name _a _id _fex _lower _p _bnet=() _bnet_game=0 _rest=()
+          _dd_game=0 _dd_pids=() _dd_client=() _dd_others=() _dd_apps= _dd_reaper=
+          local _d _c _args _name _a _id _fex _lower _p _e _epic _bnet=() _bnet_game=0 _rest=()
           unset _dd_image
           declare -gA _dd_image=()
           for _d in /proc/[0-9]*; do
@@ -1129,7 +1189,10 @@ case $mode in
                     AppId=769) ;;
                     AppId=[0-9]*)
                       _id=${_a#AppId=}
-                      case $_id in *[!0-9]*) ;; *) _dd_game=1; _dd_apps="$_dd_apps $_id" ;; esac
+                      case $_id in
+                        *[!0-9]*) ;;
+                        *) _dd_game=1 _dd_apps="$_dd_apps $_id" _dd_reaper=${_d##*/} ;;
+                      esac
                       ;;
                   esac
                 done
@@ -1137,7 +1200,15 @@ case $mode in
               steam|steamwebhelper) _dd_pids+=("${_d##*/}") ;;
               *)
                 _lower=${_name,,}
-                if [ "$_fex" = 1 ] && grep -qz '^DROIDDECK_EPIC_HIDDEN=1$' "$_d/environ" 2>/dev/null; then
+                _epic=0
+                if [ "$_fex" = 1 ]; then
+                  {
+                    while IFS= read -r -d '' _e || [ -n "${_e:-}" ]; do
+                      if [ "$_e" = DROIDDECK_EPIC_HIDDEN=1 ]; then _epic=1; break; fi
+                    done < "$_d/environ"
+                  } 2>/dev/null
+                fi
+                if [ "$_epic" = 1 ]; then
                   _dd_pids+=("${_d##*/}")
                 elif [[ $_lower == [a-z]:[\\/]'program files (x86)'[\\/]battle.net[\\/]* ||
                         $_lower == [a-z]:[\\/]programdata[\\/]battle.net[\\/]* ]]; then
@@ -1240,18 +1311,20 @@ case $mode in
           echo "$# processes, resident $((_rss / 1024)) MB, in zram $((_swap / 1024)) MB"
         }
         dd_memory_read() {
-          local _k _v _u _kind _fields _name _type _size _used _orig _comp _mem _dt _fall
+          local _k _v _u _kind _fields _name _type _size _used _orig _comp _mem _dt _fall _data
           local _stall=-1 _swap_total=0 _swap_free=0 _total=0 _room=0 _listed=0 _in=-1
           _dd_mem_total=0 _dd_available=-1
-          while read -r _k _v _u; do
-            case $_v in ''|*[!0-9]*) continue ;; esac
+          { _data=$(< /proc/meminfo); } 2>/dev/null || _data=
+          for _k in MemTotal: MemAvailable: SwapTotal: SwapFree:; do
+            [[ $_data =~ (^|$'\n')[[:blank:]]*$_k[[:blank:]]+([0-9]+)($|[[:space:]]) ]] || continue
+            _v=${BASH_REMATCH[2]}
             case $_k in
               MemTotal:) _dd_mem_total=$_v ;;
               MemAvailable:) _dd_available=$_v ;;
               SwapTotal:) _swap_total=$_v ;;
               SwapFree:) _swap_free=$_v ;;
             esac
-          done 2>/dev/null < /proc/meminfo
+          done
           while read -r _name _type _size _used _u; do
             _listed=1
             case $_name in */zram[0-9]*) ;; *) continue ;; esac
@@ -1278,11 +1351,10 @@ case $mode in
               case $_fields in ''|*[!0-9]*) ;; *) _stall=$_fields ;; esac
             done 2>/dev/null < /proc/pressure/memory
           fi
-          while read -r _k _v; do
-            [ "$_k" = pswpin ] || continue
-            case $_v in ''|*[!0-9]*) ;; *) _in=$((_v * _dd_page_kb)) ;; esac
-            break
-          done 2>/dev/null < /proc/vmstat
+          if { _data=$(< /proc/vmstat); } 2>/dev/null &&
+             [[ $_data =~ (^|$'\n')[[:blank:]]*pswpin[[:blank:]]+([0-9]+)[[:blank:]]*($|$'\n') ]]; then
+            _in=$((BASH_REMATCH[2] * _dd_page_kb))
+          fi
           _dt=$((SECONDS - ${_dd_sample_at:-$SECONDS}))
           if [ -z "${_dd_sample_at:-}" ]; then
             _dd_rate=0 _dd_psi=0 _dd_returned=0
@@ -1300,7 +1372,7 @@ case $mode in
           fi
           _dd_floor=$((_dd_mem_total / 8))
           [ "$_dd_floor" -ge $((640 * 1024)) ] || _dd_floor=$((640 * 1024))
-          [ "$_dd_floor" -le $((1280 * 1024)) ] || _dd_floor=$((1280 * 1024))
+          [ "$_dd_floor" -le $((2048 * 1024)) ] || _dd_floor=$((2048 * 1024))
           _dd_target=$((_dd_floor + _dd_rate * 10))
         }
         dd_memory_need() {
@@ -1409,7 +1481,6 @@ case $mode in
         }
         dd_memory_relieve() {
           local _mode=2 _budget _gain=0 _rest _cap=$((256 * 1024)) _all=$((1024 * 1024))
-          dd_memory_need
           _dd_polls=0 _dd_pass_at=$SECONDS
           if [ "$_dd_need" -le 0 ]; then
             _dd_rest=0
@@ -1447,13 +1518,17 @@ case $mode in
             [ "$_dd_trimmed" = 0 ] || _dd_trim_at=$SECONDS
           fi
           _rest=$((_dd_hard - _gain))
+          if [ "$_rest" -le 0 ] && [ "$_dd_hard" -le 0 ] && [ $((_dd_need - _gain)) -ge 4096 ] &&
+             [ "$_dd_available" -lt $((_dd_floor * 3 / 2)) ] && [ "$_dd_focus" != 1 ]; then
+            _rest=$((_dd_need - _gain))
+          fi
           if [ "$_rest" -gt 0 ] && [ "$_cap" -ge 4096 ] && [ "$_dd_swap_room" -ge $((64 * 1024)) ]; then
             [ "$_dd_session_at" = "$_dd_scan_at" ] || dd_session_others
             _dd_session_at=$_dd_scan_at
             _budget=$((_rest * 1000 / _dd_saving))
             [ "$_budget" -le "$_cap" ] || _budget=$_cap
             [ "$_budget" -le "$_dd_swap_room" ] || _budget=$_dd_swap_room
-            _dd_goal=$((_dd_available + _dd_hard))
+            _dd_goal=$((_dd_available + (_dd_hard > 0 ? _dd_hard : _dd_need)))
             dd_zram_trim "$_mode" "$_budget" "${_dd_session[@]}"
             _gain=$((_gain + _dd_trimmed * _dd_saving / 1000))
             _dd_note_session=$((_dd_note_session + _dd_trimmed))
@@ -1477,6 +1552,7 @@ case $mode in
           [ "$_dd_game" = 0 ] || { [ -n "$_dd_away" ] && [ $((SECONDS - _dd_away)) -ge 5 ]; } || return 0
           [ $((SECONDS - _dd_trim_at)) -ge 30 ] || return 0
           dd_zram_usage "${_dd_client[@]}" > /dev/null
+          [ ! -e /tmp/.dd-zram.hold ] || return 0
           if [ "$_dd_swap" -lt $((16 * 1024)) ]; then
             _dd_client_out=0
             return 0
@@ -1492,19 +1568,56 @@ case $mode in
           if [ "${DD_DESKTOP:-}" = 1 ] || [ -z "${DD_LAUNCH_DIR:-}" ]; then
             return 0
           fi
-          local id
-          id=$(sed -n 's/.*"focusedApp"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' \
-            "$DD_LAUNCH_DIR/agent/focus.json" 2>/dev/null | head -1)
-          [ -n "$id" ] || return "${1:-2}"
+          local _json
+          { _json=$(< "$DD_LAUNCH_DIR/agent/focus.json"); } 2>/dev/null || return "${1:-2}"
+          [[ $_json =~ \"focusedApp\"[[:space:]]*:[[:space:]]*([0-9]+) ]] || return "${1:-2}"
           case " ${_dd_apps-} " in
-            *" $id "*) return 0 ;;
+            *" ${BASH_REMATCH[1]} "*) return 0 ;;
           esac
           return 1
         }
+        dd_memory_scan_due() {
+          [ $((SECONDS - _dd_scan_at)) -ge 5 ] || return 1
+          [ "$_dd_need" -le 0 ] || return 0
+          [ "${DD_DESKTOP:-}" != 1 ] && [ -n "${DD_LAUNCH_DIR:-}" ] || return 0
+          [ "$_dd_focus" = 0 ] && [ "${_dd_game:-0}" = 1 ] && [ -n "${_dd_reaper:-}" ] || return 0
+          [ $((SECONDS - _dd_playing_at)) -ge 5 ] || return 1
+
+          # Only a known, still-focused game can skip the scan. Keep looking for new launches.
+          local _args _name _fex _a _app=${_dd_apps# }
+          [[ $_app == *" "* ]] && return 0
+          dd_proc_name "/proc/$_dd_reaper" || return 0
+          [ "${_name##*/}" = reaper ] || return 0
+          for _a in "${_args[@]}"; do
+            [ "$_a" = "AppId=$_app" ] || continue
+            dd_game_focused || return 0
+            _dd_playing_at=$SECONDS
+            return 1
+          done
+          return 0
+        }
+        dd_memory_poll_interval() {
+          _dd_poll_seconds=5
+          if [ "$_dd_available" -ge 0 ] &&
+             { [ "$_dd_available" -lt $((_dd_mem_total * 2 / 5)) ] ||
+               [ "$_dd_rate" -ge $((16 * 1024)) ] ||
+               { [ "$_dd_game" = 1 ] && [ "$SECONDS" -lt "$_dd_launch_poll_until" ]; }; }; then
+            _dd_poll_seconds=1
+          fi
+        }
         dd_memory_tick() {
-          if [ $((SECONDS - _dd_scan_at)) -ge 5 ]; then
+          local _at=${_dd_sample_at:-} _available=${_dd_sample_available:-0} _stall=${_dd_sample_stall:--1} _in=${_dd_sample_in:--1}
+          local _rate=${_dd_rate:-0} _psi=${_dd_psi:-0} _returned=$_dd_returned _freed=$_dd_freed
+          dd_memory_read
+          [ ! -e /tmp/.dd-zram.hold ] || return 0
+          dd_memory_need
+          if dd_memory_scan_due; then
+            local _had_game=${_dd_game:-0}
             _dd_scan_at=$SECONDS
             dd_zram_scan
+            if [ "$_dd_game" = 1 ] && [ "$_had_game" = 0 ]; then
+              _dd_launch_poll_until=$((SECONDS + 90))
+            fi
             _dd_focus=1
             if [ "$_dd_game" = 1 ]; then
               dd_game_focused && _dd_focus=0 || _dd_focus=$?
@@ -1514,39 +1627,45 @@ case $mode in
             else
               _dd_away=
             fi
+            # The walk can cross a second boundary. Estimate from the previous tick only once.
+            _dd_sample_at=$_at _dd_sample_available=$_available _dd_sample_stall=$_stall _dd_sample_in=$_in
+            _dd_rate=$_rate _dd_psi=$_psi _dd_returned=$_returned _dd_freed=$_freed
+            dd_memory_read
+            [ ! -e /tmp/.dd-zram.hold ] || return 0
+            dd_memory_need
           fi
-          dd_memory_read
-          [ ! -e /tmp/.dd-zram.hold ] || return 0
           dd_memory_relieve
           dd_memory_note
           [ "$_dd_need" -gt 0 ] || dd_client_readback
         }
         declare -A _dd_deaf=() _dd_preloaded=() _dd_added=()
         _dd_blind=0
-        _dd_scan_at=-5 _dd_session_at=-1 _dd_session=() _dd_focus=1 _dd_away=
+        _dd_scan_at=-5 _dd_playing_at=-5 _dd_session_at=-1 _dd_session=() _dd_focus=1 _dd_away=
         _dd_page_kb=$(($(getconf PAGESIZE 2>/dev/null || echo 4096) / 1024)) _dd_returned=0 _dd_polls=0 _dd_pass_at=0 _dd_goal=0
         _dd_sample_at= _dd_freed=0 _dd_client_out=0 _dd_note_client=0 _dd_note_session=0
         _dd_trim_at=-30 _dd_back_at=-30 _dd_forced_at=-10 _dd_full_at=-60 _dd_noted_at=-5
         _dd_rest=0 _dd_rest_until=0 _dd_rest_available=0
+        _dd_game=0 _dd_launch_poll_until=0
         while kill -0 "$dd_session_pid" 2>/dev/null; do
           dd_memory_tick
-          if [ "$_dd_available" -ge 0 ] &&
-             { [ "$_dd_available" -lt $((_dd_mem_total * 2 / 5)) ] || [ "$_dd_rate" -ge $((16 * 1024)) ]; }; then
-            nap 1
-          else
-            nap 5
-          fi
+          dd_memory_poll_interval
+          nap "$_dd_poll_seconds"
         done
       }
       dd_job _dd_job_zram
     fi
+    _dd_launcher_focus=
     if [ "${DD_LAUNCHER_CORES:-1}" != 0 ] && [ -n "${DD_LAUNCH_DIR:-}" ] && [ -z "${DD_DESKTOP:-}" ] \
        && [ "${DD_STEAM_UI:-}" != desktop ] && [ -x /usr/local/bin/droiddeck-launcher-cores ]; then
-      /usr/local/bin/droiddeck-launcher-cores "$DD_LAUNCH_DIR/agent/focus.json" 2>&1 &
+      _dd_launcher_focus=$DD_LAUNCH_DIR/agent/focus.json
     fi
     if [ "${DD_PACE_CORES:-1}" != 0 ] && [ -n "${DROIDDECK_HUD_FRAMES:-}" ] && [ -z "${DD_DESKTOP:-}" ] \
        && [ -x /usr/local/bin/droiddeck-pace-cores ]; then
-      /usr/local/bin/droiddeck-pace-cores "$DROIDDECK_HUD_FRAMES" 2>&1 &
+      # One Python process for both governors.
+      /usr/local/bin/droiddeck-pace-cores "$DROIDDECK_HUD_FRAMES" \
+        ${_dd_launcher_focus:+--with-launcher-cores "$_dd_launcher_focus"} 2>&1 &
+    elif [ -n "$_dd_launcher_focus" ]; then
+      /usr/local/bin/droiddeck-launcher-cores "$_dd_launcher_focus" 2>&1 &
     fi
 
     if [ "$steam_x64" = 0 ]; then
@@ -1702,7 +1821,7 @@ case $mode in
             case $pv in ''|*[!0-9]*) prev=; continue ;; esac
             if [ "$prev" = 769 ] && [ "$pv" != 769 ]; then
               nap 1
-              dd_xprop_set_all GAMESCOPE_RESTORE_FOCUS_WINDOW 1 \
+              dd_restore_game_window "$pv" \
                 && echo "== resume: asked gamescope to restore the game window (app $pv)"
             fi
             prev=$pv
@@ -1853,6 +1972,12 @@ case $mode in
     export LD_LIBRARY_PATH=$steam_root/steamrtarm64:$steam_root/steamrtarm64/panorama${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
     export SDL_VIDEO_X11_DGAMOUSE=0
     dd_steam_path="/usr/local/libexec/droiddeck-steam:$PATH"
+    # CEF appends a private directory and SingletonSocket to TMPDIR. The Android
+    # path to the guest's /tmp can fill sockaddr_un.sun_path before the first frame.
+    dd_steam_tmpdir=${TMPDIR:-/tmp}
+    if [[ "$dd_steam_tmpdir" -ef /tmp ]]; then
+      dd_steam_tmpdir=/tmp
+    fi
     dd_steam_angle=vulkan
     dd_steam_presentation=()
     if [ "${DD_STEAM_GL_PRESENT:-}" = 1 ]; then
@@ -1960,6 +2085,16 @@ case $mode in
       DD_WEBHELPER_ARGS=$(dd_webhelper_layout)
       export DD_WEBHELPER_ARGS
       echo "== steam: web helper process layout: $DD_WEBHELPER_ARGS (Mali bridge)"
+    elif [ -z "${DD_WEBHELPER_ARGS:-}" ] && [ "$steam_x64" = 0 ] && [ "${DD_STEAM_UI:-}" != desktop ] &&
+         [ "${_dd_cef[0]}" = -cef-force-gpu ] && [ ${#dd_steam_presentation[@]} = 0 ]; then
+      _dd_icd=${VK_ICD_FILENAMES:-}
+      _dd_driver=${DD_VKSHIM_DRIVER:-$(grep -o '"library_path"[^,}]*' "${_dd_icd%%:*}" 2>/dev/null)}
+      if DD_WEBHELPER_ARGS=$(dd_webhelper_turnip_layout "$dd_steam_angle" "$_dd_driver"); then
+        export DD_WEBHELPER_ARGS
+        echo "== steam: web helper process layout: $DD_WEBHELPER_ARGS (Turnip)"
+      else
+        unset DD_WEBHELPER_ARGS
+      fi
     fi
     if [ "${DD_STEAM_UI:-}" != desktop ]; then
       if [ "$steam_x64" = 0 ] || [ "${DD_X64_DECK:-1}" != 0 ]; then
@@ -1968,6 +2103,9 @@ case $mode in
         export STEAM_GAMESCOPE_FANCY_SCALING_SUPPORT=1
         echo "== steam: Deck mode on (-steamdeck -steamos3)"
       fi
+    elif [ "$steam_x64" = 0 ]; then
+      _dd_ui+=(-steamdeck)
+      echo "== steam: desktop UI on the Steam Deck client channel (-steamdeck)"
     fi
     export STEAMOS_STEAM_SHUTDOWN_SENTINEL="$HOME/.dd-steam-shutdown"
     export STEAMOS_STEAM_REBOOT_SENTINEL="$HOME/.dd-steam-reboot"
@@ -2383,10 +2521,14 @@ case $mode in
     fi
     while :; do
       rm -f "$HOME/.dd-restart-once" "$HOME/.dd-restart-lost"
-      if [ -f "$steam_beta" ] && [ "$(cat "$steam_beta" 2>/dev/null)" != "$steam_channel" ]; then
-        echo "== steam: client branch on disk was '$(cat "$steam_beta" 2>/dev/null)', set to '$steam_channel' to match -clientbeta"
+      _dd_beta=$(cat "$steam_beta" 2>/dev/null || true)
+      # Recover the deleted branch file only for the ARM client.
+      if [ "$_dd_beta" != "$steam_channel" ] && [ -d "${steam_beta%/*}" ] &&
+          { [ -f "$steam_beta" ] || [ "$steam_x64" = 0 ]; }; then
+        echo "== steam: client branch on disk was '${_dd_beta:-missing}', set to '$steam_channel' to match -clientbeta"
         echo "$steam_channel" > "$steam_beta"
       fi
+      unset _dd_beta
       if [ -z "${_dd_counted:-}" ] && [ -z "${DD_DESKTOP:-}" ]; then
         echo start >> "$steam_root/package/droiddeck-unconfirmed"
         _dd_counted=1
@@ -2405,9 +2547,16 @@ case $mode in
         desktop_ui_pid=$!
       fi
       steam_started=$SECONDS
+      package_source=()
+      # Used for one start only: a source that was fastest at install time must not pin every later client update.
+      if [ "${steam_x64:-0}" = 0 ] && [ -s "$steam_root/package/droiddeck-cdn" ]; then
+        package_source=(-overridepackageurl "https://$(cat "$steam_root/package/droiddeck-cdn")")
+        rm -f "$steam_root/package/droiddeck-cdn"
+      fi
       PATH="$dd_steam_path" \
+      TMPDIR="$dd_steam_tmpdir" \
       DD_STEAM_WEBHELPER="$steam_root/steamrtarm64/steamwebhelper" \
-      "${steam_client[@]}" "${_dd_ui[@]}" "${_dd_cdp[@]}" "${_dd_lang[@]}" -clientbeta "$steam_channel" \
+      "${steam_client[@]}" ${package_source[@]+"${package_source[@]}"} "${_dd_ui[@]}" "${_dd_cdp[@]}" "${_dd_lang[@]}" -clientbeta "$steam_channel" \
         -no-cef-sandbox -cef-ozone-platform=x11 "${_dd_cef[@]}" "$@"
       rc=$?
       steam_ran=$((SECONDS - steam_started))

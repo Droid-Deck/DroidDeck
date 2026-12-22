@@ -16,8 +16,11 @@ namespace lsfg {
 
 class LsfgShaders;
 class LsfgChain;
+class Lsfg4Chain;
 
 constexpr uint32_t kMaxGenerations = 3;
+constexpr uint32_t kModelLsfg31 = 3;
+constexpr uint32_t kModelLsfg4  = 4;
 
 class Engine {
 public:
@@ -33,7 +36,8 @@ public:
     bool valid() const { return shaders_ != nullptr && !unavailable_; }
     bool unavailable() const { return unavailable_; }
 
-    void configure(uint32_t multiplier, uint32_t targetRate, float flowScale, float refreshRate);
+    void configure(uint32_t multiplier, uint32_t targetRate, float flowScale, float refreshRate,
+                   uint32_t model = kModelLsfg31);
     void setRefreshRate(float refreshRate);
     void setGuestExtent(uint32_t width, uint32_t height);
 
@@ -45,7 +49,7 @@ public:
     void process(VkCommandBuffer cmd, VkImage source, uint32_t width, uint32_t height,
                  uint32_t generations);
 
-    void generateInto(VkCommandBuffer cmd, uint32_t generation, uint32_t targetIndex,
+    bool generateInto(VkCommandBuffer cmd, uint32_t generation, uint32_t targetIndex,
                       VkImage targetImage, VkImageView targetView,
                       uint32_t width, uint32_t height);
 
@@ -75,6 +79,10 @@ public:
 private:
     float effectiveFlowScale(uint32_t width) const;
 
+    // LSFG 4 runs when asked for and the imported DLL has it; LSFG 3.1 otherwise.
+    bool wantLsfg4() const;
+    bool built() const;
+
     bool historyFresh() const { return haveCopied_ && lastCopiedCount_ + 1 == frameCount_; }
 
     bool followEveryFrame() const { return warm_ && pacer_.Config().target_rate != 0; }
@@ -83,6 +91,11 @@ private:
     std::string cachePath_;
     std::unique_ptr<LsfgShaders> shaders_;
     std::unique_ptr<LsfgChain>   chain_;
+    std::unique_ptr<Lsfg4Chain>  chain4_;
+    uint32_t       model_ = kModelLsfg31;
+    bool           built4_{};
+    bool           lsfg4Failed_{};
+    bool           warnedNoLsfg4_{};
     LsfgPacer      pacer_;
     ProbeGovernor  governor_;
     bool           governorEnabled_ = false;

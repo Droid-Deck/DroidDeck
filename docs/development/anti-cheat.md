@@ -9,9 +9,18 @@ cannot load them. Games that need them run an x86-64 DroidDeck-Proton under FEX 
 The Proton launchers (`steam-compatibility`: the built-in DroidDeck-Proton launcher and the wrapper put around
 every tool in `compatibilitytools.d`) check each `run` and `waitforexitandrun` before any ARM64 setup:
 
-- **Condition.** The game folder (`STEAM_COMPAT_INSTALL_PATH`, three levels deep) holds one of
+- **Condition.** The game folder (`STEAM_COMPAT_INSTALL_PATH`, five levels deep) holds one of
   `EasyAntiCheat/Settings.json`, `easyanticheat_x64.so`, `BEClient_x64.so` or `BEService_x64.exe`. No
   title, app ID or device list is involved.
+- **Scan.** `droiddeck-anticheat-scan` reads the installed build's file list from Steam's depot manifests
+  (`depotcache` on internal storage) and lists only the two top folder levels. A folder found there that holds no
+  file from a manifest, such as a game its launcher downloaded, is searched to the full five levels. Files added by
+  hand three or more levels deep inside a shipped folder are not found. Listing a whole game through Android's FUSE
+  on a card can take minutes. Without complete manifests, during an unfinished
+  update (one that is only waiting, with nothing downloaded or staged, does not count), or when a listed file is missing, it lists all five levels in parallel. Listings are kept in
+  `~/.cache/droiddeck/anticheat-scan` with each folder's modification and change times. Every launch checks those
+  times and lists changed folders again. New manifests or an unreadable cache list everything, and a failed scan
+  falls back to `find`.
 - **Chosen tool.** Only launches through DroidDeck's own Proton (the built-in launcher or a `DroidDeck-Proton*`
   folder) are moved. A game set to any other tool, such as GE-Proton, Bionic or Valve's Proton, in DroidDeck or
   in Steam's Properties, runs on that tool and the launcher logs that it was chosen.
@@ -25,6 +34,15 @@ every tool in `compatibilitytools.d`) check each `run` and `waitforexitandrun` b
 Without the x86-64 tool or the runtime files the launch stays on ARM64 and the launcher logs why.
 `DROIDDECK_ANTICHEAT=off` in the game's launch options keeps it on ARM64. Picking the x86-64 tool for a
 game in Steam always runs it under FEX.
+
+## Getting the x86-64 tool
+
+The app downloads the x86-64 DroidDeck-Proton while no session runs, once an anti-cheat runtime manifest is in a Steam
+library or the tool is requested in `/root/.dd-proton-extra`. A launch that stays on ARM64 only because the tool is
+missing adds `anticheat` to that file. The app then installs it the next time it is idle, or the next session installs
+it before Steam starts (`droiddeck-proton-extra <steam root> anticheat`). The Proton page shows the request and can
+cancel it. A request made while no release carries an x86-64 build is dropped at the next session start,
+and the next such launch queues it again. When the user removed the last x86-64 build, the app drops the request at session start.
 
 ## Why the x86-64 build needs its own Wine patches
 

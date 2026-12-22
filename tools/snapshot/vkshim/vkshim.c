@@ -957,7 +957,8 @@ static void state_drop(uint64_t h, struct obj_state *st) {
 }
 
 // Descriptor updates in the order they were made (through cb_next). One update may write several sets,
-// which die at different times: an update is kept while any set it wrote lives, and replayed for those.
+// which die at different times: an update is kept while any set it wrote lives and still holds something
+// from it, and replayed for those.
 static struct shim_rec *updates_head, *updates_tail;
 static size_t updates_count, updates_prune_at = 1024;
 
@@ -975,23 +976,106 @@ static int update_lives(const struct shim_rec *r) {
   return 0;
 }
 
+// The elements of live sets that newer updates write, while updates_prune goes from the newest to the oldest.
+// An entry of another round is empty.
+struct written { uint64_t set, round; uint32_t binding, element; };
+static struct written *written;
+static size_t written_cap, written_count;
+static uint64_t written_round = 1;
+
+static struct written *written_slot(uint64_t set, uint32_t binding, uint32_t element) {
+  uint64_t h = (set ^ ((uint64_t)binding << 32 | element)) * 0x9E3779B97F4A7C15ull;
+  size_t i = (h ^ h >> 32) & (written_cap - 1);
+  while (written[i].round == written_round &&
+         (written[i].set != set || written[i].binding != binding || written[i].element != element))
+    i = (i + 1) & (written_cap - 1);
+  return &written[i];
+}
+
+static int written_room(size_t more) {
+  if ((written_count + more) * 2 <= written_cap) return 1;
+  size_t cap = written_cap ? written_cap : 1024;
+  while ((written_count + more) * 2 > cap) cap *= 2;
+  struct written *old = written, *grown = calloc(cap, sizeof(*grown));
+  if (!grown) return 0;
+  size_t old_cap = written_cap;
+  written = grown;
+  written_cap = cap;
+  for (size_t i = 0; i < old_cap; i++)
+    if (old[i].round == written_round) *written_slot(old[i].set, old[i].binding, old[i].element) = old[i];
+  free(old);
+  return 1;
+}
+
+static void written_forget(void) {
+  written_round++;
+  written_count = 0;
+}
+
+// Large arrays and types that keep their contents elsewhere (inline uniforms count bytes) are not compared.
+static int write_comparable(const VkWriteDescriptorSet *w) {
+  return w->descriptorType <= VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT && w->descriptorCount <= 256;
+}
+
+static int write_replaced(const VkWriteDescriptorSet *w) {
+  if (!write_comparable(w) || !written_cap) return 0;
+  for (uint32_t j = 0; j < w->descriptorCount; j++)
+    if (written_slot((uint64_t)(uintptr_t)w->dstSet, w->dstBinding, w->dstArrayElement + j)->round != written_round)
+      return 0;
+  return 1;
+}
+
+static int update_needed(const struct shim_rec *r) {
+  const struct rec_vkUpdateDescriptorSets *u = (const struct rec_vkUpdateDescriptorSets *)r;
+  if (!update_lives(r)) return 0;
+  if (u->descriptorCopyCount) {
+    // A copy reads what its source held then, whatever was written since.
+    written_forget();
+    return 1;
+  }
+  for (uint32_t i = 0; i < u->descriptorWriteCount; i++) {
+    const VkWriteDescriptorSet *w = &u->pDescriptorWrites[i];
+    if (set_written_before((uint64_t)(uintptr_t)w->dstSet, r) && !write_replaced(w)) return 1;
+  }
+  return 0;
+}
+
+static void update_note_writes(const struct shim_rec *r) {
+  const struct rec_vkUpdateDescriptorSets *u = (const struct rec_vkUpdateDescriptorSets *)r;
+  for (uint32_t i = 0; i < u->descriptorWriteCount; i++) {
+    const VkWriteDescriptorSet *w = &u->pDescriptorWrites[i];
+    uint64_t set = (uint64_t)(uintptr_t)w->dstSet;
+    if (!set_written_before(set, r) || !write_comparable(w) || !written_room(w->descriptorCount)) continue;
+    for (uint32_t j = 0; j < w->descriptorCount; j++) {
+      struct written *e = written_slot(set, w->dstBinding, w->dstArrayElement + j);
+      if (e->round != written_round) written_count++;
+      *e = (struct written){set, written_round, w->dstBinding, w->dstArrayElement + j};
+    }
+  }
+}
+
 static void updates_prune(void) {
-  struct shim_rec *kept = NULL, **tail = &kept;
-  updates_tail = NULL;
-  updates_count = 0;
+  struct shim_rec *newest = NULL;
   for (struct shim_rec *r = updates_head, *n; r; r = n) {
     n = r->cb_next;
-    if (!update_lives(r)) {
+    r->cb_next = newest;
+    newest = r;
+  }
+  updates_head = updates_tail = NULL;
+  updates_count = 0;
+  for (struct shim_rec *r = newest, *n; r; r = n) {
+    n = r->cb_next;
+    if (!update_needed(r)) {
       rec_free(r);
       continue;
     }
-    r->cb_next = NULL;
-    *tail = r;
-    tail = &r->cb_next;
-    updates_tail = r;
+    update_note_writes(r);
+    r->cb_next = updates_head;
+    updates_head = r;
+    if (!updates_tail) updates_tail = r;
     updates_count++;
   }
-  updates_head = kept;
+  written_forget();
   updates_prune_at = updates_count * 2 + 1024;
 }
 
@@ -1921,22 +2005,37 @@ static int reimport(struct shim_rec *r) {
   }
   // an allocation that became a plain one at an earlier restore has nothing to import into
   if (fd >= 0 && !placed) close(fd);
+  // The current broker uses the saved identities. The next save must agree with any new
+  // exports and imports made while this session runs, which see the replacement buffer.
+  r->import_ino = placed ? import_ino_of(m->pAllocateInfo->pNext, NULL) : 0;
+  if (placed && !r->import_ino) {
+    close(fd);
+    return -1;
+  }
+  if (st) st->import_ino = r->import_ino;
   return placed;
 }
 
-static void reexport(struct shim_rec *r) {
+static int reexport(struct shim_rec *r) {
   struct obj_state *st = state_get(r->made[0].handle, 0);
-  if (!st || !st->export_ino || !down.vkGetMemoryFdKHR) return;
+  if (!st || !st->export_ino || !down.vkGetMemoryFdKHR) return 0;
   VkExternalMemoryHandleTypeFlagBits types[] = {VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
   for (int i = 0; i < 2; i++) {
     VkMemoryGetFdInfoKHR gi = {VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR, NULL, (VkDeviceMemory)(uintptr_t)r->made[0].handle, types[i]};
     int fd = -1;
     if (down.vkGetMemoryFdKHR((VkDevice)(uintptr_t)r->owner, &gi, &fd) == VK_SUCCESS && fd >= 0) {
+      struct stat sb;
+      if (fstat(fd, &sb) != 0) {
+        close(fd);
+        return -1;
+      }
       broker_offer(st->export_ino, fd);
+      st->export_ino = dmabuf_identity((uint64_t)sb.st_ino);
       close(fd);
-      return;
+      return 0;
     }
   }
+  return 0;
 }
 
 /* ------------------------------------------------- presentation */
@@ -2255,6 +2354,24 @@ static VkResult replay_bind(struct shim_rec *r) {
 
 static int replay_create(struct shim_rec *r) {
   VkObjectType t = shim_cmd_objtype[r->cmd];
+  if (t == VK_OBJECT_TYPE_QUEUE) {
+    // A queue lives in its device's allocations, outside made[]. Replay bypasses the loader
+    // trampoline that normally installs the device's dispatch table on the returned queue.
+    uint64_t queue = *(uint64_t *)r->out;
+    shim_replay(r);
+    if (*(uint64_t *)r->out != queue) {
+      shim_log("%s: queue address changed on replay", shim_cmd_names[r->cmd]);
+      return -1;
+    }
+    if (queue) *(uint64_t *)(uintptr_t)queue = *(uint64_t *)(uintptr_t)r->owner;
+    return 0;
+  }
+  if (r->cmd == SHIM_vkCreateSwapchainKHR) {
+    // The driver may dereference oldSwapchain. Only pass it if that same swapchain was rebuilt.
+    struct rec_vkCreateSwapchainKHR *sc = (struct rec_vkCreateSwapchainKHR *)r;
+    VkSwapchainCreateInfoKHR *info = (VkSwapchainCreateInfoKHR *)sc->pCreateInfo;
+    if (!made_before((uint64_t)(uintptr_t)info->oldSwapchain, r)) info->oldSwapchain = VK_NULL_HANDLE;
+  }
   // the loader's dispatch pointers, which a fresh object would not have
   size_t n = dispatchable(t) ? r->nmade : 0;
   uint64_t first_small[64], *first = n <= 64 ? first_small : malloc(n * sizeof(*first));
@@ -2493,7 +2610,10 @@ static int restore(int alone) {
           failures++;
           break;
         }
-        reexport(r);
+        if (reexport(r) != 0) {
+          failures++;
+          break;
+        }
       }
       if (is_type(r, VK_OBJECT_TYPE_SWAPCHAIN_KHR))
         for (size_t i = 0; i < r->nmade; i++)
