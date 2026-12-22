@@ -138,7 +138,13 @@ object ProtonDefault {
         replace(d, "request.json", JSONObject().put("seq", request.seq).put("valve", request.valve).put("dir", request.dir))
     }
 
-    fun writeBuilds(context: Context, dirs: List<String>) = replace(dir(context), BUILDS, JSONObject().put("dirs", JSONArray(dirs)))
+    fun buildsPublished(context: Context): Boolean = File(dir(context), BUILDS).exists()
+
+    fun writeBuilds(context: Context, dirs: List<String>) {
+        val body = JSONObject().put("dirs", JSONArray(dirs))
+        val current = runCatching { JSONObject(File(dir(context), BUILDS).readText()).toString() }.getOrNull()
+        if (current != body.toString()) replace(dir(context), BUILDS, body)
+    }
 
     private fun replace(d: File, name: String, body: JSONObject) {
         val staged = File(d, "$name.staged")

@@ -234,17 +234,16 @@ object ProtonExtras {
         return gone.isNotEmpty()
     }
 
-    private fun publishBuilds(context: Context) =
+    private fun publishBuilds(context: Context) = synchronized(releasesLock) {
         ProtonDefault.writeBuilds(context, tools.filter { it.id in REPLACED }.flatMap { installedByApp(context, it) })
+    }
 
     internal fun forgetDeleted(context: Context) {
         runCatching {
             synchronized(releasesLock) {
                 val releases = readJson(releasesFile(context))
-                if (dropMissing(context, releases)) {
-                    releasesFile(context).writeText(releases.toString())
-                    publishBuilds(context)
-                }
+                if (dropMissing(context, releases)) releasesFile(context).writeText(releases.toString())
+                if (releases.length() > 0 || ProtonDefault.buildsPublished(context)) publishBuilds(context)
             }
         }.onFailure { Log.w(TAG, "forget deleted builds", it) }
     }

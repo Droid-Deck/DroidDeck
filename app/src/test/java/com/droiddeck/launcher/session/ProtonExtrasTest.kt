@@ -473,6 +473,28 @@ class ProtonExtrasTest {
     }
 
     @Test
+    fun aFailedPublishIsRetriedOnTheNextCheck() {
+        val context = RuntimeEnvironment.getApplication()
+        val tools = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
+        val builds = File(LinuxRuntime.rootDir(context), "root/.local/share/droiddeck-compat/builds.json")
+        fun published() = JSONObject(builds.readText()).getJSONArray("dirs").let { all -> List(all.length()) { all.getString(it) } }
+        val build = "DroidDeck-Proton 11-11.5"
+        tools.deleteRecursively()
+        recordInstalls()
+        val official = installTool(tools, build)
+        ProtonExtras.record(context, tool("droiddeck"), build, "DroidDeck-Proton-11-11.5")
+        official.deleteRecursively()
+        val blocker = File(builds.path + ".staged").apply { mkdirs() }
+        File(blocker, "file").writeText("")
+        ProtonExtras.forgetDeleted(context)
+        assertEquals(listOf(build), published())
+        File(blocker, "file").delete()
+        blocker.delete()
+        ProtonExtras.forgetDeleted(context)
+        assertEquals(emptyList<String>(), published())
+    }
+
+    @Test
     fun installRecordsStayWhenTheBuildFolderCannotBeRead() {
         val context = RuntimeEnvironment.getApplication()
         val tools = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
