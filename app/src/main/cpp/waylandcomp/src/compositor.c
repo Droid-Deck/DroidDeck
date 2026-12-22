@@ -35,6 +35,7 @@
 #include "display_buffers.h"
 #include "viewporter-server-protocol.h"
 #include "droiddeck-desktop-v1-server-protocol.h"
+#include "shell_identity.h"
 #include "droiddeck-refresh-v1-server-protocol.h"
 #include "presentation-time-server-protocol.h"
 #include "pointer-constraints-unstable-v1-server-protocol.h"
@@ -192,49 +193,6 @@ static void log_protocol_error(void *data, enum wl_protocol_logger_type type,
                   m->arguments[1].u, message ? message : "");
 }
 
-static size_t base_offset(const char *arg, size_t len) {
-    size_t base = 0;
-    for (size_t i = 0; i < len; i++)
-        if (arg[i] == '\\' || arg[i] == '/') base = i + 1;
-    return base;
-}
-
-static int base_is(const char *arg, size_t len, const char *want) {
-    size_t base = base_offset(arg, len);
-    size_t n = len - base;
-    return n == strlen(want) && memcmp(arg + base, want, n) == 0;
-}
-
-static int base_is_explorer(const char *arg, size_t len) {
-    size_t base = base_offset(arg, len);
-    size_t n = len - base;
-    static const char want[] = "explorer.exe";
-    if (n != sizeof(want) - 1) return 0;
-    for (size_t i = 0; i < n; i++) {
-        char c = arg[base + i];
-        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
-        if (c != want[i]) return 0;
-    }
-    return 1;
-}
-
-static int is_wine_loader(const char *arg, size_t len, int require_path) {
-    static const char *const loaders[] = {"wine", "wine64", "wine-preloader", "wine64-preloader"};
-    if (require_path && !memchr(arg, '/', len)) return 0;
-    for (size_t i = 0; i < sizeof(loaders) / sizeof(loaders[0]); i++)
-        if (base_is(arg, len, loaders[i])) return 1;
-    return 0;
-}
-
-static int is_trusted_loader_image(const char *base) {
-    if (!base || !*base) return 0;
-    if (is_wine_loader(base, strlen(base), 0)) return 1;
-    if (strcmp(base, "FEX") == 0 || strcmp(base, "FEXInterpreter") == 0) return 1;
-    if (strncmp(base, "ld-linux", 8) == 0 || strncmp(base, "ld-2.", 5) == 0 ||
-        strcmp(base, "ld.so") == 0) return 1;
-    return strcmp(base, "libddexec.so") == 0;
-}
-
 #define CMDLINE_LIMIT (4u << 20)
 
 /* The native loader places its computed --library-path before the Wine and desktop
@@ -281,10 +239,8 @@ static char *read_proc_cmdline(pid_t pid, size_t *length) {
 static void on_client_created(struct wl_listener *l, void *data) {
     struct wl_client *client = data;
     struct client_info *ci = calloc(1, sizeof(*ci));
-    char path[64], exe[256];
+    char path[64], exe[256] = "";
     uid_t uid; gid_t gid;
-    int has_explorer = 0, desktop_arg = 0, wine_guest = 0;
-    int loader_image = 0;
     size_t n = 0;
 
     if (!ci) return;
@@ -292,43 +248,12 @@ static void on_client_created(struct wl_listener *l, void *data) {
     wl_client_get_credentials(client, &ci->pid, &uid, &gid);
     snprintf(ci->name, sizeof(ci->name), "pid %d", (int)ci->pid);
     char *buf = read_proc_cmdline(ci->pid, &n);
-    if (buf) {
-        size_t off = 0;
-        int first = 1;
-        while (off < n) {
-            const char *arg = buf + off;
-            size_t alen = strnlen(arg, n - off);
-            if (alen) {
-                if (first) {
-                    size_t base = base_offset(arg, alen);
-                    if (base < alen)
-                        snprintf(ci->name, sizeof(ci->name), "%.*s", (int)(alen - base), arg + base);
-                }
-                if (base_is_explorer(arg, alen)) has_explorer = 1;
-                if (alen >= 19 && strncmp(arg, "/desktop=droiddeck,", 19) == 0)
-                    desktop_arg = 1;
-                if (is_wine_loader(arg, alen, 1)) wine_guest = 1;
-            }
-            first = 0;
-            off += alen;
-            if (off < n) off++;
-        }
-        free(buf);
-    }
     snprintf(path, sizeof(path), "/proc/%d/exe", (int)ci->pid);
     ssize_t en = readlink(path, exe, sizeof(exe) - 1);
-    if (en > 0) {
-        exe[en] = 0;
-        const char *base = strrchr(exe, '/');
-        base = base ? base + 1 : exe;
-        loader_image = is_trusted_loader_image(base);
-        if (is_wine_loader(base, strlen(base), 0)) wine_guest = 1;
-    }
-    /* FEX reports the emulated guest in cmdline while /proc/pid/exe is FEX; the native
-     * hook runs Wine through ld.so, so the peer exe is the linker.  In both cases the
-     * kernel command line must still name an actual Wine loader plus the shell arguments. */
-    ci->trusted_shell = loader_image && wine_guest && has_explorer && desktop_arg;
-    if (ci->trusted_shell) snprintf(ci->name, sizeof(ci->name), "explorer.exe");
+    if (en > 0) exe[en] = 0;
+    ci->trusted_shell = buf &&
+        droiddeck_shell_identity(exe, buf, n, ci->name, sizeof(ci->name));
+    free(buf);
     ci->destroy.notify = on_client_destroyed;
     wl_client_add_destroy_listener(client, &ci->destroy);
     ci->next = g_clients;
