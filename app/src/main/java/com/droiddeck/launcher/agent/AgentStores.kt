@@ -2,6 +2,8 @@ package com.droiddeck.launcher.agent
 
 import android.content.Context
 import com.droiddeck.launcher.frontend.LibraryCache
+import com.droiddeck.launcher.session.GameEnvironmentStore
+import com.droiddeck.launcher.session.NoSteamLaunch
 import com.droiddeck.launcher.stores.CloudSaves
 import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.xbox.Xodus
@@ -18,11 +20,13 @@ internal object AgentStores {
         val query = request.optString("query").trim()
         val source = request.optString("source").trim()
         val games = JSONArray()
+        val environment = runCatching { GameEnvironmentStore.read(context) }.getOrNull()
         LibraryCache.load(context)
             .filter { (query.isEmpty() || it.name.contains(query, ignoreCase = true)) && (source.isEmpty() || it.source.equals(source, ignoreCase = true)) }
             .forEach {
                 games.put(JSONObject().put("id", it.gameIdString).put("name", it.name).put("source", it.source)
-                    .put("storeId", it.storeId ?: JSONObject.NULL).put("folder", it.gameFiles?.path ?: JSONObject.NULL))
+                    .put("storeId", it.storeId ?: JSONObject.NULL).put("folder", it.gameFiles?.path ?: JSONObject.NULL)
+                    .put("withoutSteam", environment != null && NoSteamLaunch.enabled(environment, it)))
             }
         return JSONObject().put("ok", true).put("command", "library").put("games", games)
     }
