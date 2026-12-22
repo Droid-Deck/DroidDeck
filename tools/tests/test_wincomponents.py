@@ -549,7 +549,7 @@ class WinComponentsTest(unittest.TestCase):
 
     def test_a_launch_cut_short_at_any_write_loses_nothing(self):
         copy, replace = shutil.copy2, os.replace
-        for own in (b"the player's", b"newer one", None):
+        for own in (b"the player's", b"newer one", b"own bytes", None):
             stop, finished = 0, False
             while not finished:
                 with self.subTest(own=own, stop=stop):

@@ -618,6 +618,7 @@ def apply(compat_path, app_id, selection=SELECTION, store=STORE, pending=PENDING
     for rel in state.pop("restoring", []):
         if not (compat / BACKUP / rel).is_file():
             state["files"].pop(rel, None)
+    placing = set(state.pop("placing", []))
     spellings = {rel.lower(): rel for rel in state["files"]}
     kept_overrides, kept_requires = {}, {}
     mono = mono_assemblies(pfx, proton)
@@ -660,10 +661,11 @@ def apply(compat_path, app_id, selection=SELECTION, store=STORE, pending=PENDING
     added = {rel: keep[rel] for rel in chosen if rel not in state["files"]}
     for rel in added:
         keep_own(compat, rel)
+    placing.update(added)
     if added:
-        save_state(compat, dict(state, files={**state["files"], **added}))
+        save_state(compat, dict(state, files={**state["files"], **added}, placing=sorted(placing)))
     for rel, src in chosen.items():
-        copied += place(src, pfx / rel, state["files"].get(rel) != keep[rel])
+        copied += place(src, pfx / rel, rel in placing or state["files"].get(rel) != keep[rel])
     removed = restored = 0
     restoring = [rel for rel, cid in state["files"].items()
                  if rel not in keep and cid not in held and (compat / BACKUP / rel).is_file()]
