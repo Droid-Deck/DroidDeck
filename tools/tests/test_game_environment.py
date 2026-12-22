@@ -552,6 +552,271 @@ class DeathStrandingAllocatorTest(unittest.TestCase):
         self.assertIn("not applied", message)
 
 
+class AppLocalUcrtbaseTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.steam = root / "Steam"
+        self.game = self.steam / "steamapps/common/FINAL FANTASY XII THE ZODIAC AGE"
+        self.exe = self.game / "x64/FFXII_TZA.exe"
+        self.exe.parent.mkdir(parents=True)
+        self.exe.write_bytes(pe_image(0x8664))
+        self.installer = self.game / "_CommonRedist/vcredist/2015/vc_redist.x64.exe"
+        self.installer.parent.mkdir(parents=True)
+        self.installer.write_bytes(b"MZ bundle")
+        self.target = self.exe.parent / "ucrtbase.dll"
+        self.proton = root / "Proton/proton"
+        (self.proton.parent / "files/lib/wine/aarch64-unix").mkdir(parents=True)
+        self.proton.write_text("")
+        self.calls = []
+        self.status = 0
+        self.incomplete = []
+        self.payload = {
+            "container1/packages/Patch/x86/ucrtbase.dll": pe_image(0x14C, b"x86"),
+            "container1/packages/vcRuntimeMinimum_amd64/cab1.cab.nested/ucrtbase.dll": pe_image(0x8664, b"microsoft x64"),
+        }
+
+    def unpack(self, args, **kwargs):
+        self.calls.append(args)
+        out = Path(args[3])
+        for name, data in self.payload.items():
+            (out / name).parent.mkdir(parents=True, exist_ok=True)
+            (out / name).write_bytes(data)
+        result = {"how": "bundle", "incomplete": self.incomplete}
+        return subprocess.CompletedProcess(args, self.status, ("progress x\nresult " + json.dumps(result) + "\n").encode(), b"")
+
+    def run_fix(self, app_id="595520", exe=None, env=None):
+        errors = io.StringIO()
+        with mock.patch("subprocess.run", side_effect=self.unpack), mock.patch("sys.stderr", errors):
+            placed = MODULE["app_local_ucrtbase"](app_id, str(exe or self.exe), str(self.proton),
+                                                  env or {"STEAM_COMPAT_CLIENT_INSTALL_PATH": str(self.steam)})
+        return placed, errors.getvalue()
+
+    def shared_installer(self, library):
+        installer = library / "steamapps/common/Steamworks Shared/_CommonRedist/vcredist/2015/vc_redist.x64.exe"
+        installer.parent.mkdir(parents=True)
+        installer.write_bytes(b"MZ shared bundle")
+        return installer
+
+    def move_game(self, library):
+        moved = library / "steamapps/common" / self.game.name
+        moved.parent.mkdir(parents=True)
+        self.game.rename(moved)
+        self.game = moved
+        self.exe = moved / "x64/FFXII_TZA.exe"
+        self.target = self.exe.parent / "ucrtbase.dll"
+        self.installer = moved / "_CommonRedist/vcredist/2015/vc_redist.x64.exe"
+
+    def test_places_the_x64_ucrtbase_from_the_games_own_installer(self):
+        placed, message = self.run_fix()
+        self.assertTrue(placed)
+        self.assertEqual(pe_image(0x8664, b"microsoft x64"), self.target.read_bytes())
+        self.assertEqual([[str(MODULE["MSI_INSTALL"]), "--unpack", str(self.exe.parent / "../_CommonRedist/vcredist/2015/vc_redist.x64.exe")]],
+                         [call[:3] for call in self.calls])
+        self.assertEqual(self.installer.resolve(), Path(self.calls[0][2]).resolve())
+        self.assertIn("ucrtbase", message)
+        self.assertEqual(["FFXII_TZA.exe", "ucrtbase.dll"], sorted(os.listdir(self.exe.parent)))
+
+    def test_a_second_launch_reuses_the_placed_file(self):
+        self.assertTrue(self.run_fix()[0])
+        self.calls.clear()
+        self.assertTrue(self.run_fix()[0])
+        self.assertEqual([], self.calls)
+
+    def test_a_ucrtbase_that_is_not_x64_is_left_alone(self):
+        self.target.write_bytes(pe_image(0xAA64))
+        placed, message = self.run_fix()
+        self.assertFalse(placed)
+        self.assertIn("not an x64 image", message)
+        self.assertEqual(pe_image(0xAA64), self.target.read_bytes())
+        self.assertEqual([], self.calls)
+
+    def test_an_existing_ucrtbase_is_found_in_any_case(self):
+        upper = self.exe.with_name("UCRTBASE.DLL")
+        upper.write_bytes(pe_image(0xAA64))
+        placed, message = self.run_fix()
+        self.assertFalse(placed)
+        self.assertIn("not an x64 image", message)
+        upper.write_bytes(pe_image(0x8664))
+        self.assertTrue(self.run_fix()[0])
+        self.assertEqual([], self.calls)
+        self.assertEqual(["FFXII_TZA.exe", "UCRTBASE.DLL"], sorted(os.listdir(self.exe.parent)))
+
+    def test_a_folder_that_cannot_be_listed_keeps_its_ucrtbase(self):
+        self.target.write_bytes(pe_image(0xAA64))
+        listdir = os.listdir
+
+        def unlistable(path):
+            if Path(path) == self.exe.parent:
+                raise PermissionError(13, "denied")
+            return listdir(path)
+
+        with mock.patch("os.listdir", side_effect=unlistable):
+            placed, message = self.run_fix()
+        self.assertFalse(placed)
+        self.assertIn("cannot be listed", message)
+        self.assertEqual(pe_image(0xAA64), self.target.read_bytes())
+        self.assertEqual([], self.calls)
+
+    def test_an_installer_without_an_x64_ucrtbase_places_nothing(self):
+        self.payload = {"container1/packages/Patch/x86/ucrtbase.dll": pe_image(0x14C)}
+        placed, message = self.run_fix()
+        self.assertFalse(placed)
+        self.assertIn("no x64 ucrtbase.dll", message)
+        self.assertEqual(["FFXII_TZA.exe"], os.listdir(self.exe.parent))
+
+    def test_a_ucrtbase_from_an_archive_that_did_not_unpack_fully_is_not_placed(self):
+        self.incomplete = ["container1/packages/vcRuntimeMinimum_amd64/cab1.cab.nested"]
+        placed, message = self.run_fix()
+        self.assertFalse(placed)
+        self.assertIn("no x64 ucrtbase.dll", message)
+        self.assertEqual(["FFXII_TZA.exe"], os.listdir(self.exe.parent))
+
+    def test_a_complete_copy_is_placed_beside_an_incomplete_archive(self):
+        self.incomplete = ["container1/packages/Patch/other.cab.nested"]
+        self.assertTrue(self.run_fix()[0])
+        self.assertEqual(pe_image(0x8664, b"microsoft x64"), self.target.read_bytes())
+
+    def test_a_failed_unpack_places_nothing(self):
+        self.status = 1
+        placed, message = self.run_fix()
+        self.assertFalse(placed)
+        self.assertIn("could not be unpacked", message)
+        self.assertEqual(["FFXII_TZA.exe"], os.listdir(self.exe.parent))
+
+    def test_a_missing_installer_places_nothing(self):
+        self.installer.unlink()
+        placed, message = self.run_fix()
+        self.assertFalse(placed)
+        self.assertIn("no _CommonRedist/vcredist/2015/vc_redist.x64.exe in", message)
+        self.assertIn(str(self.steam / "steamapps/common/Steamworks Shared/_CommonRedist/vcredist/2015"), message)
+        self.assertEqual([], self.calls)
+        self.assertFalse(self.target.exists())
+
+    def test_the_clients_shared_redistributable_is_used(self):
+        self.installer.unlink()
+        shared = self.shared_installer(self.steam)
+        self.assertTrue(self.run_fix()[0])
+        self.assertEqual([str(shared)], [call[2] for call in self.calls])
+        self.assertEqual(pe_image(0x8664, b"microsoft x64"), self.target.read_bytes())
+
+    def test_the_games_own_installer_comes_before_the_shared_one(self):
+        self.shared_installer(self.steam)
+        self.assertTrue(self.run_fix()[0])
+        self.assertEqual(self.installer.resolve(), Path(self.calls[0][2]).resolve())
+
+    def test_a_game_on_another_library_finds_the_shared_redistributable(self):
+        card = Path(self.tmp.name) / "sd"
+        self.move_game(card)
+        self.installer.unlink()
+        shared = self.shared_installer(self.steam)
+        self.assertTrue(self.run_fix()[0])
+        self.assertEqual([str(shared)], [call[2] for call in self.calls])
+        self.assertTrue(self.target.is_file())
+
+    def test_a_shared_redistributable_on_a_listed_library_is_used(self):
+        card = Path(self.tmp.name) / "sd"
+        self.installer.unlink()
+        shared = self.shared_installer(card)
+        (self.steam / "steamapps/libraryfolders.vdf").write_text(
+            '"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"%s"\n\t}\n\t"1"\n\t{\n\t\t"path"\t\t"%s"\n\t}\n}\n'
+            % (self.steam, card))
+        self.assertTrue(self.run_fix()[0])
+        self.assertEqual([str(shared)], [call[2] for call in self.calls])
+
+    def test_escaped_quotes_and_backslashes_in_a_listed_library_path_are_decoded(self):
+        card = Path(self.tmp.name) / 'USB "Games" \\"x'
+        self.installer.unlink()
+        shared = self.shared_installer(card)
+        escaped = str(card).replace("\\", "\\\\").replace('"', '\\"')
+        (self.steam / "steamapps/libraryfolders.vdf").write_text(
+            '"libraryfolders"\n{\n\t"1"\n\t{\n\t\t"path"\t\t"%s"\n\t}\n}\n' % escaped)
+        self.assertTrue(self.run_fix()[0])
+        self.assertEqual([str(shared)], [call[2] for call in self.calls])
+
+    def test_a_failed_copy_leaves_no_partial_file(self):
+        with mock.patch("shutil.copyfile", side_effect=OSError("no space")):
+            placed, message = self.run_fix()
+        self.assertFalse(placed)
+        self.assertIn("not placed (no space)", message)
+        self.assertEqual(["FFXII_TZA.exe"], os.listdir(self.exe.parent))
+
+    def test_overlapping_first_launches_publish_a_complete_file(self):
+        copy = shutil.copyfile
+
+        def truncating(source, dest):
+            Path(dest).write_bytes(b"")
+            raise OSError("no space")
+
+        def first(source, dest):
+            copy(source, dest)
+            with mock.patch("os.getpid", return_value=os.getpid() + 1), mock.patch("shutil.copyfile", side_effect=truncating):
+                self.assertFalse(self.run_fix()[0])
+            return dest
+
+        with mock.patch("shutil.copyfile", side_effect=first):
+            self.assertTrue(self.run_fix()[0])
+        self.assertEqual(pe_image(0x8664, b"microsoft x64"), self.target.read_bytes())
+        self.assertEqual(["FFXII_TZA.exe", "ucrtbase.dll"], sorted(os.listdir(self.exe.parent)))
+
+    def test_other_games_and_executables_are_not_touched(self):
+        other = self.exe.with_name("launcher.exe")
+        other.write_bytes(pe_image(0x8664))
+        for app_id, exe in (("440", None), ("", None), (None, None), ("595520", other)):
+            self.assertEqual((False, ""), self.run_fix(app_id, exe))
+        self.assertEqual([], self.calls)
+        self.assertFalse(self.target.exists())
+
+    def test_x64_proton_keeps_the_builtin_ucrtbase(self):
+        (self.proton.parent / "files/lib/wine/aarch64-unix").rmdir()
+        (self.proton.parent / "files/lib/wine/x86_64-unix").mkdir()
+        placed, message = self.run_fix()
+        self.assertFalse(placed)
+        self.assertIn("keeps the builtin ucrtbase.dll", message)
+        (self.proton.parent / "files/lib/wine/aarch64-unix").mkdir()
+        placed, message = self.run_fix(env={"PROTON_USE_ARM64": "0"})
+        self.assertFalse(placed)
+        self.assertIn("keeps the builtin ucrtbase.dll", message)
+        self.assertEqual([], self.calls)
+        self.assertFalse(self.target.exists())
+
+    def test_the_file_name_check_ignores_case(self):
+        exe = self.exe.with_name("ffxii_tza.EXE")
+        self.exe.rename(exe)
+        self.assertTrue(self.run_fix(exe=exe)[0])
+
+    def launch(self, app_id, settings=None):
+        prefix = Path(self.tmp.name) / "compatdata" / app_id
+        prefix.mkdir(parents=True)
+        self.target.write_bytes(pe_image(0x8664))
+        self.proton.write_text("#!" + sys.executable + "\nimport os\nprint(os.environ.get('WINEDLLOVERRIDES', ''))\n")
+        self.proton.chmod(0o755)
+        home = Path(self.tmp.name) / ("home-" + app_id)
+        if settings is not None:
+            (home / ".config/droiddeck").mkdir(parents=True)
+            (home / ".config/droiddeck/game-environment.json").write_text(json.dumps(settings))
+        else:
+            home.mkdir()
+        result = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(self.proton), "waitforexitandrun", str(self.exe)],
+            env={**os.environ, "HOME": str(home), "STEAM_COMPAT_DATA_PATH": str(prefix), "PROTON_USE_ARM64": "1", "WINEDLLOVERRIDES": ""}, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.splitlines()[-1].split(";"), result.stderr
+
+    def test_launch_loads_the_native_ucrtbase_only_for_the_game(self):
+        note = MODULE["APP_LOCAL_UCRTBASE"]["595520"][3]
+        overrides, errors = self.launch("595520")
+        self.assertIn("ucrtbase=n,b", overrides)
+        self.assertIn(note, errors)
+        overrides, errors = self.launch("440")
+        self.assertNotIn("ucrtbase=n,b", overrides)
+        self.assertNotIn(note, errors)
+
+    def test_the_users_own_game_override_still_wins(self):
+        overrides, _ = self.launch("595520", {"version": 1, "games": {"595520": {"WINEDLLOVERRIDES": "ucrtbase=b"}}})
+        self.assertLess(overrides.index("ucrtbase=n,b"), overrides.index("ucrtbase=b"))
+
+
 def mapping_of(text):
     tokens = COMPAT["tokenize"](text)
     return COMPAT["read_mapping"](tokens, COMPAT["mapping_block"](tokens))
@@ -4739,11 +5004,11 @@ class UbisoftCompositionTest(unittest.TestCase):
 
 
 
-def pe_image(machine):
+def pe_image(machine, body=b""):
     head = bytearray(64)
     head[:2] = b"MZ"
     head[60:64] = (64).to_bytes(4, "little")
-    return bytes(head) + b"PE\0\0" + machine.to_bytes(2, "little") + b"\0" * 32
+    return bytes(head) + b"PE\0\0" + machine.to_bytes(2, "little") + b"\0" * 32 + body
 
 
 def arm64ec_pe_image():
