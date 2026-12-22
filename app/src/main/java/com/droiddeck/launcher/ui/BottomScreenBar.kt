@@ -348,6 +348,7 @@ internal fun deckPanelTabs(context: Context, selected: DeckPanel, onSelect: (Dec
 internal fun padKeysView(
     context: Context, steam: Boolean, onMenu: () -> Unit, onSteam: () -> Unit, onQam: () -> Unit,
 ): ComposeView = ComposeView(context).apply {
+    defaultFocusHighlightEnabled = false
     setContent { DroidDeckTheme { PadKeys(steam, onMenu, onSteam, onQam) } }
 }
 
@@ -364,5 +365,6 @@ internal fun PadKeys(steam: Boolean, onMenu: () -> Unit, onSteam: () -> Unit, on
 }
 
 internal fun bottomScreenBarView(context: Context, model: () -> BottomBarModel): ComposeView = ComposeView(context).apply {
+    defaultFocusHighlightEnabled = false
     setContent { DroidDeckTheme { BottomScreenBar(model()) } }
 }
