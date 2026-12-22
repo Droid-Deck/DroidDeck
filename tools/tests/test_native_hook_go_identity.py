@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -61,6 +62,25 @@ int main(int argc, char **argv) {
 """
 
 
+def without_note_or_padding(source, target):
+    data = bytearray(source.read_bytes())
+    table, = struct.unpack_from("<Q", data, 32)
+    count, = struct.unpack_from("<H", data, 56)
+    loads = []
+    for i in range(count):
+        kind, flags, offset, _, _, filesz, memsz = struct.unpack_from("<IIQQQQQ", data, table + i * 56)
+        if kind == 4:
+            data[offset:offset + filesz] = data[offset:offset + filesz].replace(b"Go\0\0", b"XX\0\0")
+        elif kind == 1:
+            loads.append((offset, flags, filesz))
+    loads.sort()
+    for (offset, flags, filesz), (following, _, _) in zip(loads, loads[1:]):
+        if not flags & 2:
+            data[offset + filesz:following] = b"\xa5" * (following - offset - filesz)
+    target.write_bytes(data)
+    target.chmod(0o755)
+
+
 class NativeHookGoIdentityTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -96,14 +116,22 @@ class NativeHookGoIdentityTest(unittest.TestCase):
                                env={**cls.go_env, "CGO_ENABLED": "1", "CC": cls.cc})
         if built.returncode != 0:
             cls.dynamic = None
+        cls.packed = {}
+        for name, flags in (("static", "-static "), ("dynamic", "")):
+            plain = cls.root / f"usr/bin/go-{name}-plain"
+            link = f"-linkmode external -extldflags '{flags}-Wl,-z,max-page-size=0x200000'"
+            built = subprocess.run(["go", "build", "-ldflags", link, "-o", str(plain), "."], cwd=src,
+                                   capture_output=True, env={**cls.go_env, "CGO_ENABLED": "1", "CC": cls.cc})
+            if built.returncode == 0:
+                cls.packed[name] = plain
 
     @classmethod
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def prepare(self, program):
+    def prepare(self, program, **extra):
         env = {k: v for k, v in os.environ.items() if k not in ("LD_PRELOAD", "DDNATV_ROOT")}
-        hook_env = {"DDNATV_ROOT": str(self.root), "LD_PRELOAD": str(self.hook)}
+        hook_env = {"DDNATV_ROOT": str(self.root), "LD_PRELOAD": str(self.hook), **extra}
         if self.prefix:
             cmd = list(self.prefix) + [arg for key, value in hook_env.items() for arg in ("-E", f"{key}={value}")]
         else:
@@ -141,6 +169,31 @@ class NativeHookGoIdentityTest(unittest.TestCase):
         if self.dynamic is None:
             self.skipTest("no cgo cross build")
         self.check_identity(self.dynamic)
+
+    def check_without_note_or_padding(self, name):
+        if name not in self.packed:
+            self.skipTest("no cgo cross build")
+        plain = self.packed[name]
+        packed = plain.with_name(f"go-{name}-packed")
+        without_note_or_padding(plain, packed)
+        size = packed.stat().st_size
+        self.check_identity(packed)
+        patched = packed.read_bytes()
+        self.assertGreater(len(patched), size)
+        self.assertTrue(self.prepare(packed))
+        self.assertEqual(packed.read_bytes(), patched)
+        untouched = self.run_go(plain)
+        self.assertFalse(self.prepare(packed, DDNATV_NO_GOSYS="1"))
+        self.assertEqual(self.run_go(packed), untouched)
+        self.assertTrue(self.prepare(packed))
+        self.assertEqual(packed.stat().st_size, len(patched))
+        self.assertEqual(self.run_go(packed), ["0", "0", "0", "true"])
+
+    def test_static_go_program_without_note_or_padding(self):
+        self.check_without_note_or_padding("static")
+
+    def test_dynamic_go_program_without_note_or_padding(self):
+        self.check_without_note_or_padding("dynamic")
 
 
 if __name__ == "__main__":

@@ -208,6 +208,28 @@ static int read_elf_phdrs(int fd, uint16_t *machine, struct ddnatv_phdr *ph, int
     return phnum;
 }
 
+#define ELF_MAX_SECTIONS 4096
+#define ELF_MAX_SECTION_NAMES 65536
+
+static int elf_has_go_section(int fd) {
+    unsigned char eh[64], sh[64];
+    if (pread(fd, eh, sizeof(eh), 0) != (ssize_t)sizeof(eh) || eh[4] != 2) return 0;
+    uint64_t shoff = rd32(eh + 40) | ((uint64_t)rd32(eh + 44) << 32);
+    uint16_t shentsize = rd16(eh + 58), shnum = rd16(eh + 60), shstrndx = rd16(eh + 62);
+    if (shoff == 0 || shentsize != sizeof(sh) || shstrndx >= shnum || shnum > ELF_MAX_SECTIONS) return 0;
+    if (pread(fd, sh, sizeof(sh), (off_t)(shoff + (uint64_t)shstrndx * sizeof(sh))) != (ssize_t)sizeof(sh)) return 0;
+    uint64_t names_off = rd32(sh + 24) | ((uint64_t)rd32(sh + 28) << 32);
+    uint64_t names_len = rd32(sh + 32) | ((uint64_t)rd32(sh + 36) << 32);
+    if (names_len == 0 || names_len > ELF_MAX_SECTION_NAMES) return 0;
+    char *names = (char *)malloc(names_len);
+    if (!names) return 0;
+    static const char want[] = ".go.buildinfo";
+    int found = pread(fd, names, names_len, (off_t)names_off) == (ssize_t)names_len &&
+                memmem(names, names_len, want, sizeof(want)) != NULL;
+    free(names);
+    return found;
+}
+
 // Whether the ELF has a Go build-ID note: Go programs make their own system calls and never these.
 static int elf_is_go(int fd, const struct ddnatv_phdr *ph, int n) {
     for (int i = 0; i < n; i++) {
@@ -222,7 +244,7 @@ static int elf_is_go(int fd, const struct ddnatv_phdr *ph, int n) {
             at = next;
         }
     }
-    return 0;
+    return elf_has_go_section(fd);
 }
 
 #define DDNATV_STATIC_XATTR "user.ddnatv.seccomp"
