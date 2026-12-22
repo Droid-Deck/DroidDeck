@@ -65,7 +65,9 @@ object DependencyDetector {
             val path = relativeReason(gameDir, f).lowercase(Locale.US)
             val kind = if (insideRedist || isDir || name.endsWith(".exe") || name.endsWith(".msi") || name.endsWith(".cab"))
                 Kind.BUNDLED else Kind.SHIPPED
+            val installers = if (isDir) f.list().orEmpty().map { it.lowercase(Locale.US) }.filter(::isInstaller).mapNotNull(::dotnetComponent) else emptyList()
             for (comp in classify(path, name, isDir)) {
+                if (installers.isNotEmpty() && comp.startsWith("dotnet") && comp !in installers) continue
                 val existing = hits[comp]
                 if (existing == null) {
                     hits[comp] = Recommendation(comp, LABELS[comp] ?: comp, relativeReason(gameDir, f), kind)
@@ -160,8 +162,7 @@ object DependencyDetector {
         }
         if (path.contains("xna")) return listOf(if (path.contains("3.1") || path.contains("3_1") || path.contains("v31")) "xna31" else "xna40")
         if (path.contains("dotnet") || path.contains(".net") || name.startsWith("ndp") || name.startsWith("dotnetfx") || name.contains("windowsdesktop-runtime")) {
-            val installer = name.endsWith(".exe") || name.endsWith(".msi")
-            val comp = dotnetComponent(if (installer) name else if (isDir) path else folders) ?: dotnetComponent(path)
+            val comp = dotnetComponent(if (isInstaller(name)) name else if (isDir) path else folders) ?: dotnetComponent(path)
             return when {
                 comp != null -> listOf(comp)
                 isDir || CORE_RUNTIME.containsMatchIn(path) -> emptyList()
@@ -189,6 +190,8 @@ object DependencyDetector {
     private val CORE_RUNTIMES = mapOf(
         "3" to "dotnetcoredesktop3", "5" to "dotnet50", "6" to "dotnetcoredesktop6", "7" to "dotnetcoredesktop7", "8" to "dotnetcoredesktop8",
     )
+
+    private fun isInstaller(name: String): Boolean = name.endsWith(".exe") || name.endsWith(".msi")
 
     private fun dotnetComponent(s: String): String? {
         CORE_RUNTIME.find(s)?.let { return CORE_RUNTIMES[it.groupValues[1]] }

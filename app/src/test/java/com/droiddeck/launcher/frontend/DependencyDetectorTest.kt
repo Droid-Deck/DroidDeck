@@ -55,6 +55,15 @@ class DependencyDetectorTest {
         assertEquals(listOf("dotnet48"), DependencyDetector.componentsFor("DotNetFX/dotnetfx3_x64.exe"))
     }
 
+    @Test fun aFolderVersionIsNotSuggestedNextToAnInstallerForAnotherVersion() {
+        val versions = tmp.newFolder("Game", "_CommonRedist", "DotNet", "4.0")
+        File(versions, "dotnetfx35setup.exe").writeText("x")
+        val game = File(tmp.root, "Game")
+        assertEquals(listOf("dotnet35"), DependencyDetector.detect(game).map { it.componentName })
+        File(versions, "dotnetfx35setup.exe").renameTo(File(versions, "install.exe"))
+        assertEquals(listOf("dotnet40"), DependencyDetector.detect(game).map { it.componentName })
+    }
+
     @Test fun aBundledDesktopRuntimeFolderIsNotTakenForTheFramework() {
         val folder = tmp.newFolder("Game")
         File(folder, "DotNetCore").mkdirs()
