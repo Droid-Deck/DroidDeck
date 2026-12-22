@@ -82,6 +82,8 @@ static const uint32_t k_go_raw_no_error[7] = {
 #define GO_STR_X0_SP40 0xf90017e0u
 #define GO_THUNK_STRIDE 32u
 #define GO_QUIET_MAX 4
+#define GO_LOCK_TRIES 300
+#define GO_LOCK_PAUSE_NS 10000000L
 _Static_assert(GO_THUNK_STRIDE * (GO_QUIET_MAX + 1) <= GOSYS_THUNK_BYTES, "the thunks fit");
 
 // Where Syscall6 makes its call: the file offset of the instruction after the seven loads (the
@@ -177,6 +179,16 @@ static int go_pwrite_all(int fd, const void *buf, size_t len, uint64_t off) {
     return pwrite(fd, buf, len, (off_t)off) == (ssize_t)len ? 0 : -1;
 }
 
+static int go_lock(int fd) {
+    for (int tries = 0; flock(fd, LOCK_EX | LOCK_NB) != 0; tries++) {
+        if (errno != EWOULDBLOCK && errno != EINTR) return 1;
+        if (tries == GO_LOCK_TRIES) return 0;
+        const struct timespec pause = { 0, GO_LOCK_PAUSE_NS };
+        nanosleep(&pause, NULL);
+    }
+    return 1;
+}
+
 static int go_open_for_write(int fd, const struct stat *st, const char *path, int *made_writable) {
     int wfd = open(path, O_WRONLY | O_CLOEXEC);
     if (wfd < 0 && errno == EACCES && fchmod(fd, (st->st_mode | S_IWUSR) & 07777) == 0) {
@@ -265,7 +277,12 @@ static int go_undo(int fd, int wfd, const struct go_ph *ph, int n, int cave_seg,
     if (restored) {
         end += table + 8;
         if (go_rd64(saved + table) <= cave_off) size = go_rd64(saved + table);
-        if (go_pwrite_all(wfd, saved, table, ph[0].pos) != 0) return -1;
+        unsigned char current[GO_MAX_PH * 56];
+        if (pread(fd, current, table, (off_t)ph[0].pos) != (ssize_t)table) return -1;
+        if (go_pwrite_all(wfd, saved, table, ph[0].pos) != 0) {
+            go_pwrite_all(wfd, current, table, ph[0].pos);
+            return -1;
+        }
     } else if (tr->appended) {
         wr32(word, GO_PT_NULL);
         if (go_pwrite_all(wfd, word, 4, ph[cave_seg].pos) != 0) return -1;

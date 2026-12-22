@@ -1,9 +1,12 @@
+import fcntl
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import shutil
 import struct
 import subprocess
 import tempfile
+import time
 import unittest
 
 from tools.tests.test_usr2_preload import runner
@@ -240,6 +243,26 @@ class NativeHookGoIdentityTest(unittest.TestCase):
                 undone = packed.read_bytes()
                 self.assertEqual(undone[:len(original)], original)
                 self.assertEqual(undone[len(original):].strip(b"\0"), b"later")
+
+    def test_starts_at_the_same_time_prepare_a_program_once(self):
+        for name, plain in self.packed.items():
+            with self.subTest(name=name):
+                packed = plain.with_name(f"go-{name}-together")
+                without_note_or_padding(plain, packed)
+                original = packed.read_bytes()
+                with ThreadPoolExecutor(8) as pool:
+                    with packed.open("rb") as held:
+                        fcntl.flock(held, fcntl.LOCK_EX)
+                        starts = [pool.submit(self.prepare, packed) for _ in range(8)]
+                        time.sleep(1)
+                        self.assertEqual(packed.read_bytes(), original)
+                    for start in starts:
+                        start.result()
+                together = packed.read_bytes()
+                self.assertEqual(together.count(b"CXGOEND1"), original.count(b"CXGOEND1") + 1)
+                self.assertEqual(self.run_go(packed), ["0", "0", "0", "true"])
+                self.assertFalse(self.prepare(packed, DDNATV_NO_GOSYS="1"))
+                self.assertEqual(packed.read_bytes(), original)
 
     def test_static_go_program_without_note_or_padding(self):
         self.check_without_note_or_padding("static")

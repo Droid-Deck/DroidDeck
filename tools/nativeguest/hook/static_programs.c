@@ -262,6 +262,7 @@ static int elf_is_go(int fd, const struct ddnatv_phdr *ph, int n) {
 #ifdef DDNATV_HAVE_GOSYS
 static int prepare_go_program(int fd, const char *path, const struct stat *st);
 static uint32_t go_blob_fingerprint(void);
+static int go_lock(int fd);
 static int go_disabled(void);
 #endif
 
@@ -317,13 +318,16 @@ static int prepare_static_program_ex(const char *path, int go_only) {
         // A Go program has no C library for the hook to be loaded into: it gets code of its own
         int go_rc = 0;
 #ifdef DDNATV_HAVE_GOSYS
-        if (n >= 0 && machine == EM_AARCH64 && elf_is_go(fd, ph, n)) go_rc = prepare_go_program(fd, path, &st);
+        if (n >= 0 && machine == EM_AARCH64 && elf_is_go(fd, ph, n)) {
+            go_rc = go_lock(fd) && fstat(fd, &st) == 0 ? prepare_go_program(fd, path, &st) : -1;
+        }
 #endif
         if (n >= 0 && go_rc >= 0) {
             struct stat after;
             if (fstat(fd, &after) == 0) static_marker(&after, marker, sizeof(marker));
             fsetxattr(fd, DDNATV_STATIC_XATTR, marker, strlen(marker), 0);
         }
+        flock(fd, LOCK_UN);
         close(fd);
         return n < 0 || go_rc < 0 ? -1 : 0;
     }
