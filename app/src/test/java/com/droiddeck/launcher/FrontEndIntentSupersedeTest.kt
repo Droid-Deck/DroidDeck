@@ -196,7 +196,7 @@ class FrontEndIntentSupersedeTest {
 
         read(link)
         assertEquals(Intent.ACTION_MAIN, link.action)
-        read(link)
+        read(link, fresh = false)
 
         assertFalse(ReflectionHelpers.getField(activity, "gameLinkReading"))
     }
@@ -239,10 +239,10 @@ class FrontEndIntentSupersedeTest {
         }
     }
 
-    private fun read(intent: Intent) {
+    private fun read(intent: Intent, fresh: Boolean = true) {
         ReflectionHelpers.callInstanceMethod<Void>(activity, "readGameIntent",
             ReflectionHelpers.ClassParameter.from(Intent::class.java, intent),
-            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType!!, true))
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType!!, fresh))
     }
 
     @Test
