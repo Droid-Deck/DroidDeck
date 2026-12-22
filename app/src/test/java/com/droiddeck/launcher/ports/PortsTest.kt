@@ -37,6 +37,10 @@ class PortsTest {
         """), listOf("arm64-v8a"))
 
         assertTrue(parse("v1.4.1").isEmpty())
+        assertTrue(parse("v1.5-rc1").isEmpty())
+        assertTrue(parse("v1.5.0-beta.1").isEmpty())
+        assertEquals(1, parse("v1.5.0+android").size)
+        assertEquals(1, parse("v1.6-beta").size)
         assertTrue(parse("v1.5", "other/fork").isEmpty())
         val port = parse("v1.5").single()
         assertEquals(setOf("235460"), port.steamAppIds)
@@ -46,7 +50,37 @@ class PortsTest {
         assertEquals(PortCatalog.Delivery.IN_APP_PICKER, need.delivery)
         assertNull(need.fileName)
         assertFalse(need.zipOk)
+        assertTrue(need.wholeFolder)
+        assertFalse(PortData.allowsZip(need, port.apks.single()))
         assertEquals("steam", parse("v1.10").single().needs.single().id)
+    }
+
+    @Test fun folderOnlyDeliveryRejectsArchivesAndPartialMoves() {
+        val port = ports().first()
+        val need = PortCatalog.DataNeed("folder", "Steam", "", PortCatalog.Delivery.IN_APP_PICKER,
+            null, null, false, names = listOf("GameData"), wholeFolder = true)
+        val apk = port.apks.first()
+        val source = tmp.newFolder("steam")
+        val target = tmp.newFolder("staging")
+        source.resolve("GameData").mkdir()
+        source.resolve("steam_api.dll").writeText("required")
+        assertThrows(IllegalArgumentException::class.java) {
+            PortData.plan(port, need, source, target, PortData.Shape.FOLDER, need.names, move = true)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PortData.plan(port, need, source, target, PortData.Shape.ZIP)
+        }
+        val key = PortsState.deliveryKey("folder-only", need)
+        val app = RuntimeEnvironment.getApplication()
+        PortsState.markDelivered(app, key, tmp.newFile("stale.ZIP").path)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertFalse(PortsState.deliveredAny("folder-only", listOf(need), apk))
+        PortData.copy(PortData.plan(port, need, source, target, PortData.Shape.FOLDER))
+        assertEquals("required", target.resolve("steam_api.dll").readText())
+        assertTrue(source.resolve("steam_api.dll").exists())
+        PortsState.markDelivered(app, key, target.path)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertTrue(PortsState.deliveredAny("folder-only", listOf(need), apk))
     }
 
     @get:Rule val tmp = TemporaryFolder()
@@ -186,6 +220,10 @@ class PortsTest {
     @Test fun openSa2HandoffIsLimitedToTheOfficialApk() {
         val apk = PortCatalog.Apk("kittycache9/OpenSA2", null, "https://example.invalid/sa2.apk", "sa2.apk",
             10, null, "v0.1.0-alpha.7", "", "com.sa2recomp.app", emptySet())
+        val need = PortCatalog.DataNeed("game", "Game", "", PortCatalog.Delivery.IN_APP_PICKER, null, null, false)
+        assertTrue(PortData.allowsZip(need, apk))
+        assertTrue(PortData.acceptsDelivery("game.zip", need, apk))
+        assertFalse(PortData.allowsZip(need, null))
         assertTrue(PortData.openSa2UsesZip(apk))
         assertFalse(PortData.openSa2UsesZip(ports().first().apks.single()))
         assertFalse(PortData.openSa2UsesZip(null))

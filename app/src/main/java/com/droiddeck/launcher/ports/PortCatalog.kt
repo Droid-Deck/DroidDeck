@@ -53,14 +53,14 @@ object PortCatalog {
     class DataNeed(
         val id: String, val label: String, val instructions: String, val delivery: Delivery, val path: String?,
         val fileName: String?, val zipOk: Boolean, val pathSource: PathSource = PathSource.CATALOG,
-        val wantsZip: Boolean = false, val names: List<String> = emptyList(), val os: String? = null, val hint: String = "",
+        val wantsZip: Boolean = false, val names: List<String> = emptyList(), val os: String? = null, val hint: String = "", val wholeFolder: Boolean = false,
     ) {
         // [hint]: another catalog's words for the same need ("macOS game folder (version 2.5)"), kept for the version and OS.
         // Another catalog's words can name the build when this one doesn't ("macOS version"); this one's own stays first.
         fun withPath(path: String, source: PathSource, hint: String = this.hint) =
-            DataNeed(id, label, instructions, delivery, path, fileName, zipOk, source, wantsZip, names, osWith(hint), hint)
+            DataNeed(id, label, instructions, delivery, path, fileName, zipOk, source, wantsZip, names, osWith(hint), hint, wholeFolder)
 
-        fun withHint(hint: String) = DataNeed(id, label, instructions, delivery, path, fileName, zipOk, pathSource, wantsZip, names, osWith(hint), hint)
+        fun withHint(hint: String) = DataNeed(id, label, instructions, delivery, path, fileName, zipOk, pathSource, wantsZip, names, osWith(hint), hint, wholeFolder)
 
         // A build this catalog names, Windows included, outranks the other catalog's.
         private fun osWith(hint: String) = os ?: if (WINDOWS_NEEDED.containsMatchIn("$label\n$instructions")) null else osIn(hint)
@@ -277,8 +277,12 @@ object PortCatalog {
 
     // Recompa still describes the disc importer. Zandatsu added a separate Steam importer in v1.5.
     private fun supportsZandatsuPc(tag: String): Boolean {
-        val parts = tag.removePrefix("v").split('.').map { it.toIntOrNull() ?: return false }
-        return parts.size >= 2 && (parts[0] > 1 || parts[0] == 1 && parts[1] >= 5)
+        val version = tag.removePrefix("v").substringBefore('+')
+        val parts = version.substringBefore('-').split('.').map { it.toUIntOrNull() ?: return false }
+        if (parts.size !in 2..3) return false
+        if (parts[0] != 1u) return parts[0] > 1u
+        if (parts[1] != 5u) return parts[1] > 5u
+        return (parts.getOrNull(2) ?: 0u) > 0u || '-' !in version
     }
 
     private fun zandatsuPc(port: Port): Port {
@@ -292,7 +296,7 @@ object PortCatalog {
                 5. Check the driver name and Steam build verification, then tap Play PC Version. Relaunch after changing drivers.
             """.trimIndent(),
             delivery = Delivery.IN_APP_PICKER, path = null, fileName = null, zipOk = false,
-            names = listOf("METAL GEAR RISING REVENGEANCE.exe", "GameData"),
+            names = listOf("METAL GEAR RISING REVENGEANCE.exe", "GameData"), wholeFolder = true,
         )
         return port.copy(
             description = "Experimental PC support for the Steam build of Metal Gear Rising: Revengeance.",

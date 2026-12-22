@@ -33,6 +33,13 @@ object PortData {
     internal fun openSa2UsesZip(apk: PortCatalog.Apk?): Boolean =
         apk?.pkg == "com.sa2recomp.app" && apk.repo.equals("kittycache9/OpenSA2", ignoreCase = true)
 
+    internal fun allowsZip(need: PortCatalog.DataNeed?, apk: PortCatalog.Apk?): Boolean =
+        need?.zipOk != false || (need.fileName == null && openSa2UsesZip(apk))
+
+    internal fun acceptsDelivery(path: String, need: PortCatalog.DataNeed?, apk: PortCatalog.Apk?): Boolean =
+        !path.endsWith(".zip", ignoreCase = true) || allowsZip(need, apk) ||
+            need?.fileName?.substringAfterLast('/')?.equals(File(path).name, ignoreCase = true) == true
+
     internal data class OpenSa2Input(val file: File, val isZip: Boolean)
 
     internal fun sameZipTransfer(staged: File, source: File?, target: File?, shape: Shape): Boolean =
@@ -135,6 +142,9 @@ object PortData {
 
     fun plan(port: PortCatalog.Port, need: PortCatalog.DataNeed?, source: File, target: File, shape: Shape, named: List<String> = emptyList(),
              record: File? = null, move: Boolean = false, keep: Set<String> = emptySet()): Plan {
+        if (need?.wholeFolder == true) {
+            require(shape == Shape.FOLDER && named.isEmpty()) { "This port requires the complete game folder." }
+        }
         // A stopped move already took what is gone from the source and sits in the target: it stays in the plan, as a
         // path that no longer exists, so the plan keeps its shape and the rest is still taken.
         fun find(name: String): File = PortMatch.locate(source, name)

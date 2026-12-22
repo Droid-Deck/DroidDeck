@@ -48,7 +48,11 @@ object PortsState {
 
     fun deliveryKey(portId: String, need: PortCatalog.DataNeed?) = "$portId|${need?.id ?: ""}"
 
-    fun deliveredAny(portId: String) = delivered.any { (key, path) -> key.startsWith("$portId|") && !isPartial(path) }
+    fun deliveredAny(portId: String, needs: List<PortCatalog.DataNeed> = emptyList(), apk: PortCatalog.Apk? = null) =
+        delivered.any { (key, path) ->
+            key.startsWith("$portId|") && !isPartial(path) &&
+                PortData.acceptsDelivery(path, needs.firstOrNull { deliveryKey(portId, it) == key }, apk)
+        }
 
     var partial by mutableStateOf<Set<String>>(emptySet())
         private set
