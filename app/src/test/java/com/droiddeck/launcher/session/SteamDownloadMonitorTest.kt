@@ -2,7 +2,9 @@ package com.droiddeck.launcher.session
 
 import java.io.File
 import java.nio.file.Files
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -257,9 +259,139 @@ class SteamDownloadMonitorTest {
         }
     }
 
+    @Test fun vdfValueScannerMatchesQuotedKeyValuesWithoutRegex() {
+        val sample = "\"AppState\"\n{\n\t\"appid\"\t\t\"440\"\n\t\"name\"\t\"Team Fortress 2\"\n\t\"empty\"\t\"\"\n\t\"StateFlags\"\"stuck\" \"StateFlags\"\r\n  \"4\"\n}"
+        assertEquals("440", SteamDownloadMonitor.value(sample, "appid"))
+        assertEquals("Team Fortress 2", SteamDownloadMonitor.value(sample, "name"))
+        assertEquals("", SteamDownloadMonitor.value(sample, "empty"))
+        assertEquals("4", SteamDownloadMonitor.value(sample, "StateFlags"))
+        assertNull(SteamDownloadMonitor.value(sample, "BytesDownloaded"))
+        assertNull(SteamDownloadMonitor.value("\"StateFlags\" \"unclosed", "StateFlags"))
+    }
+
+    @Test fun unchangedCompletedManifestsLibraryVdfAndContentLogAreNotReread() {
+        val root = Files.createTempDirectory("droiddeck-steam-cache-").toFile()
+        try {
+            val steam = File(root, "root/.local/share/Steam")
+            val card = File(root, "card").apply { mkdirs() }
+            val vdf = File(steam, "steamapps/libraryfolders.vdf").apply {
+                check(parentFile?.mkdirs() != false)
+                writeText("\"libraryfolders\" { \"1\" { \"path\" \"/mnt/droiddeck-sd\" } }")
+            }
+            val done1 = manifest(steam, "100", downloaded = 100, total = 100, flags = 4)
+            val done2 = manifest(card, "200", downloaded = 200, total = 200, flags = 4)
+            val active = manifest(steam, "300", downloaded = 10, total = 100, flags = 6)
+            val log = File(steam, "logs/content_log.txt").apply {
+                check(parentFile?.mkdirs() != false)
+                writeText("[2026-10-06 14:00:00] Client version: 1\n")
+            }
+            val settled = 1_700_000_000_000L
+            for (f in listOf(vdf, done1, done2, active, log)) f.setLastModified(settled - 10_000L)
+
+            val monitor = SteamDownloadMonitor(wallClock = { settled })
+            val mounts = mapOf("/mnt/droiddeck-sd" to card)
+
+            // First poll reads all 3 manifests, libraryfolders.vdf, and content_log.txt once.
+            assertFalse(monitor.poll(root, now = 1_000L, mounts = mounts))
+            assertEquals(3, monitor.manifestReads)
+            assertEquals(1, monitor.libraryVdfReads)
+            assertEquals(1, monitor.contentLogOpens)
+
+            // Second poll skips unchanged completed manifests, unchanged libraryfolders.vdf, and unchanged content_log.txt,
+            // while still re-reading the incomplete manifest (300).
+            assertFalse(monitor.poll(root, now = 3_000L, mounts = mounts))
+            assertEquals(4, monitor.manifestReads)
+            assertEquals(1, monitor.libraryVdfReads)
+            assertEquals(1, monitor.contentLogOpens)
+
+            // Updating a previously completed manifest invalidates its cache entry immediately.
+            done1.writeText(appManifest(downloaded = 50, total = 200, flags = 6))
+            done1.setLastModified(settled - 5_000L)
+            assertFalse(monitor.poll(root, now = 5_000L, mounts = mounts))
+            assertEquals(6, monitor.manifestReads)
+
+            // Replacing content_log.txt with a new same-size file still triggers a fresh read.
+            val replacement = File(log.parentFile, "content_log.new")
+            replacement.writeText("[2026-10-06 14:00:01] Client version: 2\n")
+            assertEquals(log.length(), replacement.length())
+            assertTrue(log.delete())
+            assertTrue(replacement.renameTo(log))
+            assertFalse(monitor.poll(root, now = 7_000L, mounts = mounts))
+            assertEquals(2, monitor.contentLogOpens)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun racyFreshCompletedManifestIsRereadUntilQuiet() {
+        val root = Files.createTempDirectory("droiddeck-steam-racy-").toFile()
+        try {
+            val steam = File(root, "root/.local/share/Steam")
+            val m = manifest(steam, "400", downloaded = 100, total = 100, flags = 4)
+            var wallNow = m.lastModified() + 500L
+            val monitor = SteamDownloadMonitor(wallClock = { wallNow })
+
+            // Within the 2-second racy window, completed manifests are not cached.
+            assertFalse(monitor.poll(root, now = 1_000L))
+            assertEquals(1, monitor.manifestReads)
+            assertFalse(monitor.poll(root, now = 2_000L))
+            assertEquals(2, monitor.manifestReads)
+
+            // Once mtime is older than 2 seconds, the next read populates the cache and subsequent polls skip rereading.
+            wallNow = m.lastModified() + 5_000L
+            assertFalse(monitor.poll(root, now = 7_000L))
+            assertEquals(3, monitor.manifestReads)
+            assertFalse(monitor.poll(root, now = 9_000L))
+            assertEquals(3, monitor.manifestReads)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun failedLibraryVdfReadIsNotCachedAsEmpty() {
+        val root = Files.createTempDirectory("droiddeck-steam-vdf-perm-").toFile()
+        try {
+            val steam = File(root, "root/.local/share/Steam")
+            val card = File(root, "card").apply { mkdirs() }
+            val vdf = File(steam, "steamapps/libraryfolders.vdf").apply {
+                check(parentFile?.mkdirs() != false)
+                writeText("\"libraryfolders\" { \"1\" { \"path\" \"/mnt/droiddeck-sd\" } }")
+            }
+            val downloading = manifest(card, "500", downloaded = 10, total = 100, flags = 6)
+            val settled = 1_700_000_000_000L
+            vdf.setLastModified(settled - 10_000L)
+            downloading.setLastModified(settled - 10_000L)
+
+            val monitor = SteamDownloadMonitor(wallClock = { settled })
+            val mounts = mapOf("/mnt/droiddeck-sd" to card)
+
+            if (!vdf.setReadable(false, false) || vdf.canRead()) return
+            try {
+                // Failed read must not be cached under the unchanged stamp.
+                assertFalse(monitor.poll(root, now = 1_000L, mounts = mounts))
+                assertEquals(1, monitor.libraryVdfReads)
+                assertEquals(0, monitor.manifestReads)
+            } finally {
+                assertTrue(vdf.setReadable(true, false))
+            }
+
+            // Once readable again with the exact same stamp, the next poll retries and discovers the card manifest.
+            assertFalse(monitor.poll(root, now = 3_000L, mounts = mounts))
+            assertEquals(2, monitor.libraryVdfReads)
+            assertEquals(1, monitor.manifestReads)
+
+            // Subsequent steady poll uses the now-valid cached libraryfolders.vdf entry.
+            downloading.writeText(appManifest(downloaded = 20, total = 100, flags = 6))
+            assertTrue(monitor.poll(root, now = 5_000L, mounts = mounts))
+            assertEquals(2, monitor.libraryVdfReads)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     private fun manifest(root: File, appId: String, downloaded: Long, total: Long, flags: Int): File {
         val file = File(root, "steamapps/appmanifest_$appId.acf")
-        check(file.parentFile?.mkdirs() != false)
+        check(file.parentFile?.let { it.isDirectory || it.mkdirs() } != false)
         file.writeText(appManifest(downloaded, total, flags))
         return file
     }
