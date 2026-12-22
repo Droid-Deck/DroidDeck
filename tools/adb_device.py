@@ -42,7 +42,10 @@ def _device_list(adb: str) -> list[str]:
 
 def _identity(adb: str, serial: str) -> str | None:
     for prop in ("ro.serialno", "ro.boot.serialno"):
-        result = _run(adb, "-s", serial, "shell", "getprop", prop)
+        try:
+            result = _run(adb, "-s", serial, "shell", "getprop", prop)
+        except DeviceResolutionError:
+            return None
         value = result.stdout.strip()
         if result.returncode == 0 and value and value.lower() not in {"unknown", "null", "0"}:
             return value

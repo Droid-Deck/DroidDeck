@@ -233,7 +233,7 @@ def public(state, now, wall):
     return result
 
 
-def change(state, now, wall, key, action, *, info=None, seconds=900, queue=False, adopt=False):
+def change(state, now, wall, key, action, *, info=None, seconds=900, queue=False, adopt=False, package=""):
     lease = state.get("lease")
     line = state["queue"]
     if action == "cancel":
@@ -267,8 +267,14 @@ def change(state, now, wall, key, action, *, info=None, seconds=900, queue=False
     elif action == "online":
         if state.get("_requested"):
             raise LeaseError("Device handoff requested. Release instead of going online.")
-        state["online"] = {"id": key, "owner": lease["owner"], "purpose": lease.get("purpose", ""),
-                           "since": wall, "pending": now + 60}
+        claim = state.get("online")
+        if not claim or "pending" in claim:
+            claim = {"since": wall, "package": package, "pending": now + 60}
+        # A confirmed claim stays confirmed: this device is the online one, also after a new owner adopts it.
+        state["online"] = dict(claim, id=key, owner=lease["owner"], purpose=lease.get("purpose", ""))
+    elif action == "withdraw-online":
+        if "pending" in state.get("online", {}):
+            state.pop("online")
     elif action == "confirm-online":
         if state.get("online", {}).get("id") != key:
             raise LeaseError("The online claim expired before it was confirmed. Retry.")
@@ -296,7 +302,7 @@ def update(adb, serial, package, token, action, **options):
     key = hashlib.sha256(token.encode()).hexdigest()
     for _ in range(8):
         revision, state, now, wall = snapshot(adb, serial)
-        acquired = change(state, now, wall, key, action, **options)
+        acquired = change(state, now, wall, key, action, package=package, **options)
         if state.get("_requested") and acquired:
             print("Personal handoff requested. Finish current work and release now. Lease will not renew.", file=sys.stderr)
         if "_personal" in state and action == "reserve":
@@ -357,10 +363,15 @@ def online_elsewhere(adb, serial):
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
         answers = list(pool.map(ask, others))
     held = [shown for claim, shown in answers if claim]
-    return held, [g.get("model") for g, (_, shown) in zip(others, answers) if shown is None]
+    return held, [g.get("model") or g["transports"][0] for g, (_, shown) in zip(others, answers) if shown is None]
 
 
-def online_busy(held):
+def online_refusal(held, unchecked=()):
+    if not held:
+        error = OnlineBusy(f"{', '.join(unchecked)} did not answer and could be the online device. Reconnect it, or "
+                           "check it yourself and add --ignore-unreachable.")
+        error.code = "ONLINE_UNCHECKED"
+        return error
     claim = held[0]
     ended = ", lease ended but its session still runs" if claim["leaseEnded"] else ""
     return OnlineBusy(f"{claim['device']} is the online device ({claim['owner']}: {claim['purpose']}{ended}). "
@@ -368,28 +379,29 @@ def online_busy(held):
                       "`droiddeckctl steam offline`, or wait with `steam online --wait SECONDS`.")
 
 
-def claim_online(adb, serial, package, wait=0):
+def claim_online(adb, serial, package, wait=0, ignore_unreachable=False):
     """Claim, look again, then confirm. Two devices claiming at once both see the other and both step back.
 
     An unconfirmed claim expires, so losing the connection halfway does not leave one behind.
     """
-    key = hashlib.sha256(os.getenv("DD_LEASE", "").encode()).hexdigest()
-    current = snapshot(adb, serial)[1].get("online", {})
-    if current.get("id") == key and "pending" not in current:
+    current = snapshot(adb, serial)[1].get("online")
+    if current and "pending" not in current:
+        guard(adb, serial, package, "online")
         return []
     deadline = time.monotonic() + wait
     while True:
-        held, _ = online_elsewhere(adb, serial)
-        if not held:
+        held, unchecked = online_elsewhere(adb, serial)
+        if not held and (ignore_unreachable or not unchecked):
             guard(adb, serial, package, "online")
             held, unchecked = online_elsewhere(adb, serial)
-            if not held:
+            if not held and (ignore_unreachable or not unchecked):
                 guard(adb, serial, package, "confirm-online")
                 return unchecked
-            guard(adb, serial, package, "offline")
+            if guard(adb, serial, package, "withdraw-online").get("online"):
+                return []  # Another command under this lease confirmed the claim meanwhile.
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise online_busy(held)
+            raise online_refusal(held, unchecked)
         time.sleep(min(remaining, random.uniform(4, 9)))
 
 

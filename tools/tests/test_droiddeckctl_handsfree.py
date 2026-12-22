@@ -153,7 +153,7 @@ class SteamSummaryTest(unittest.TestCase):
     def test_modes_map_to_offline_mode(self):
         provider = FakeProvider({"steam": lambda request: {"ok": True, "request": request}})
         leases = unittest.mock.patch.multiple(ctl.leases, claim_online=lambda *_: [], guard=lambda *_: None)
-        holder = unittest.mock.patch.object(ctl, "holds_online_claim", return_value=False)
+        holder = unittest.mock.patch.object(ctl, "online_record", return_value={})
         with leases, holder, unittest.mock.patch.object(ctl, "provider_call", provider):
             self.assertEqual(ctl.steam("adb", "s", "online")["request"], {"op": "set", "mode": "off"})
             self.assertEqual(ctl.steam("adb", "s", "offline")["request"], {"op": "set", "mode": "on"})
@@ -166,22 +166,23 @@ class OnlineDeviceTest(unittest.TestCase):
     def setUp(self):
         self.status = {"ok": True, "steamRunning": True, "offlineNow": False}
         self.sign_in("Logged On")
-        self.requests, self.held, self.session, self.holder = [], [], {}, True
+        self.requests, self.held, self.session, self.record = [], [], {}, {"id": "any"}
+        self.log_after_switch = None
         self.guard = unittest.mock.Mock(return_value={"status": "available"})
         self.claim = unittest.mock.Mock(return_value=[])
         clock = itertools.count(0, 20)
         for owner, name, value in ((ctl, "provider_call", self.provider), (ctl.leases, "guard", self.guard),
                                    (ctl.leases, "claim_online", self.claim), (ctl.time, "sleep", lambda _: None),
                                    (ctl.time, "monotonic", lambda: next(clock)),
-                                   (ctl, "holds_online_claim", lambda *_: self.holder),
+                                   (ctl, "online_record", lambda *_: self.record),
                                    (ctl, "open_game_link", lambda *_: None),
                                    (ctl.leases, "online_elsewhere", lambda *_: (self.held, []))):
             patcher = unittest.mock.patch.object(owner, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def sign_in(self, state):
-        self.status["connectionLog"] = [f"[2026-12-09 08:38:18] [{state}, 4, 15] [U:1:1] x"] if state else []
+    def sign_in(self, state, at="08:38:18"):
+        self.status["connectionLog"] = [f"[2026-12-09 {at}] [{state}, 4, 15] [U:1:1] x"] if state else []
 
     def provider(self, adb, serial, method, request=None, **_):
         request = request or {}
@@ -189,8 +190,11 @@ class OnlineDeviceTest(unittest.TestCase):
         if method == "state":
             return {"ok": True, "session": self.session}
         if method == "library":
-            return {"ok": True, "games": [{"id": "1", "name": "One", "source": "steam"},
-                                          {"id": "2", "name": "Two", "source": "epic"}]}
+            return {"ok": True, "games": [{"id": "1", "name": "One", "source": "epic", "withoutSteam": False},
+                                          {"id": "2", "name": "Two", "source": "epic", "withoutSteam": True},
+                                          {"id": "3", "name": "Three", "source": "epic"}]}
+        if request.get("mode") and self.log_after_switch:
+            self.sign_in(*self.log_after_switch)
         return dict(self.status)
 
     def actions(self):
@@ -202,7 +206,7 @@ class OnlineDeviceTest(unittest.TestCase):
         return ctl.execute(args, "adb", "s")
 
     def test_online_claims_before_it_switches(self):
-        self.claim.side_effect = ctl.leases.online_busy([self.CLAIM])
+        self.claim.side_effect = ctl.leases.online_refusal([self.CLAIM])
         with self.assertRaisesRegex(ctl.leases.OnlineBusy, "FIT is the online device"):
             ctl.steam("adb", "s", "online")
         self.assertEqual([], self.requests)
@@ -228,12 +232,26 @@ class OnlineDeviceTest(unittest.TestCase):
                 with self.assertRaisesRegex(ctl.ControlError, "not confirmed signing out"):
                     command("adb", "s")
         self.assertEqual({"touch"}, set(self.actions()))
-        self.sign_in("Logged Off")
+        self.sign_in("Logged On")
+        self.log_after_switch = ("Logged Off", "08:39:00")
         ctl.steam("adb", "s", "offline")
         self.assertEqual("offline", self.actions()[-1])
 
+    def test_a_sign_out_from_before_the_switch_counts_only_if_steam_was_offline(self):
+        self.sign_in("Logged Off")
+        with self.assertRaisesRegex(ctl.ControlError, "not confirmed signing out"):
+            ctl.steam_offline("adb", "s")
+        self.status["offlineNow"] = True
+        ctl.steam_offline("adb", "s")
+
+    def test_claim_made_in_another_build_is_not_cleared_through_this_one(self):
+        self.record = {"id": "any", "package": "com.droiddeck.other"}
+        with self.assertRaisesRegex(ctl.ControlError, "com.droiddeck.other"):
+            ctl.release("adb", "s")
+        self.assertEqual([], self.requests)
+
     def test_other_devices_go_offline_without_waiting(self):
-        self.holder = False
+        self.record = {}
         ctl.steam("adb", "s", "offline")
         self.assertEqual(["on"], self.requests)
 
@@ -242,13 +260,13 @@ class OnlineDeviceTest(unittest.TestCase):
         self.assertTrue(ctl.release("adb", "s")["steamOffline"])
         self.assertEqual(["touch", "offline", "release"], self.actions())
         self.guard.reset_mock()
-        self.holder = False
+        self.record = {}
         self.assertNotIn("steamOffline", ctl.release("adb", "s"))
         self.assertEqual(["release"], self.actions())
 
     def test_only_what_can_sign_steam_in_defers(self):
         self.held = [self.CLAIM]
-        for options in ({"app_id": 7}, {"game": "1"}):
+        for options in ({"app_id": 7}, {"game": "1"}, {"game": "3"}):
             with self.assertRaises(ctl.leases.OnlineBusy):
                 self.run_command("launch", **options)
         self.run_command("launch", game="2")

@@ -296,14 +296,24 @@ class OnlineClaimTest(unittest.TestCase):
         with self.assertRaisesRegex(lease.LeaseError, "expired before it was confirmed"):
             self.act("fit", "confirm-online")
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "runs the device's commit script")
     def test_confirming_is_refused_on_the_device_after_the_deadline(self):
         state = self.stored["fit"]
+        state["boot"] = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
         lease.change(state, 100, 1000, self.key("fit"), "online")
         lease.change(state, 158, 1058, self.key("fit"), "confirm-online")
-        self.assertNotIn("pending", state["online"])
-        with patch.object(lease, "shell", return_value="retry") as shell:
-            self.assertFalse(self.real_commit("adb", "fit", "rev", state, "package", 158))
-        self.assertIn('-gt 163 ] || [ "${up%%.*}" -ge 160 ]', shell.call_args.args[2])
+        for uptime, saved in ((158, True), (160, False), (164, False)):
+            with tempfile.TemporaryDirectory() as root, patch.object(lease, "ROOT", root + "/state-dir"):
+                clock = Path(root, "uptime")
+                clock.write_text(f"{uptime}.50 1.00\n")
+
+                def run(adb, serial, script):
+                    script = script.replace("/proc/uptime", str(clock))
+                    return subprocess.run(["sh", "-c", script], capture_output=True, text=True).stdout.strip()
+
+                with patch.object(lease, "shell", side_effect=run):
+                    self.assertEqual(saved, self.real_commit("adb", "fit", "empty", state, "package", 158))
+                self.assertEqual(saved, Path(root, "state-dir", "state").exists())
 
     def test_confirmed_claim_lasts_as_long_as_the_lease(self):
         self.claim("fit")
@@ -319,7 +329,34 @@ class OnlineClaimTest(unittest.TestCase):
 
     def test_unreachable_device_is_named(self):
         self.unreachable.add("thor")
-        self.assertEqual(["THOR"], self.claim("fit"))
+        with self.assertRaisesRegex(lease.OnlineBusy, "THOR did not answer") as caught:
+            self.claim("fit")
+        self.assertEqual("ONLINE_UNCHECKED", caught.exception.code)
+        self.assertNotIn("online", self.stored["fit"])
+        self.assertEqual(["THOR"], self.claim("fit", ignore_unreachable=True))
+
+    def test_commands_sharing_a_lease_do_not_withdraw_a_confirmed_claim(self):
+        def sibling_confirms_then_thor_claims():
+            self.act("fit", "confirm-online")
+            lease.change(self.stored["thor"], 100, 1000, self.key("thor"), "online")
+        self.after_commit = sibling_confirms_then_thor_claims
+        self.assertEqual([], self.claim("fit"))
+        self.assertNotIn("pending", self.stored["fit"]["online"])
+        with self.assertRaises(lease.OnlineBusy):
+            self.claim("thor")
+
+    def test_adopting_an_online_device_takes_its_claim_over(self):
+        self.claim("fit")
+        state = self.stored["fit"]
+        state["workers"] = ["session"]
+        state.pop("lease")
+        lease.change(state, 100, 1000, self.key("next"), "reserve", adopt=True,
+                     info={"owner": "next-agent", "purpose": "Next", "human": False})
+        with patch.dict(lease.os.environ, DD_LEASE="next"):
+            self.assertEqual([], lease.claim_online("adb", "fit", "package"))
+        claim = self.stored["fit"]["online"]
+        self.assertEqual((self.key("next"), "next-agent", "package"), (claim["id"], claim["owner"], claim["package"]))
+        self.assertNotIn("pending", claim)
 
     def test_claim_needs_the_lease_and_no_handoff(self):
         with self.assertRaises(lease.LeaseError):
