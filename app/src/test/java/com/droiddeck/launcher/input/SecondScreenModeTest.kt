@@ -6,6 +6,27 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SecondScreenModeTest {
+    @Test fun dashboardModesOpenIndependentlyAndRespectAvailability() {
+        val modes = listOf(SecondScreenMode.IN_GAME_STATS, SecondScreenMode.DOWNLOADS,
+            SecondScreenMode.SCREENSHOTS, SecondScreenMode.CHAT_VOICE)
+        assertEquals(modes, SecondScreenMode.dashboardPanels)
+        for (mode in modes) {
+            assertTrue(mode.sessionPanel)
+            assertEquals(mode, SecondScreenMode.opening(mode.id, deckPad = false, sessionPanels = true))
+            assertEquals(SecondScreenMode.MENU, SecondScreenMode.opening(mode.id, deckPad = false))
+        }
+    }
+
+    @Test fun savedDashboardTabsBecomeStandaloneModesWithoutOverridingExplicitChoices() {
+        assertEquals("downloads", SecondScreenMode.gamePanelId("dashboard", "guides", "downloads"))
+        assertEquals("screenshots", SecondScreenMode.gamePanelId(null, "dashboard", "screenshots"))
+        assertEquals("chat-voice", SecondScreenMode.gamePanelId("dashboard", null, "chat"))
+        assertEquals("in-game-stats", SecondScreenMode.gamePanelId("dashboard", null, null))
+        assertEquals("guides", SecondScreenMode.gamePanelId("guides", "dashboard", "downloads"))
+        assertEquals(null, SecondScreenMode.gamePanelId(null, "guides", "downloads"))
+        assertEquals(null, SecondScreenMode.gamePanelId(null, "dashboard", null))
+    }
+
     @Test fun fallbackSelectionSurvivesRecreationAndRequestedDisplaySurvivesDisconnect() {
         var saved = 2
         SecondScreenDisplays.selection(saved, listOf(3), false) { saved = it }
@@ -54,21 +75,21 @@ class SecondScreenModeTest {
     }
 
     @Test fun withNothingRememberedTheDroidDeckMenuOpens() {
-        for (deckPad in listOf(false, true)) for (dashboard in listOf(false, true)) for (desktop in listOf(false, true)) {
-            assertEquals(SecondScreenMode.MENU, SecondScreenMode.opening(null, deckPad, dashboard, desktop))
+        for (deckPad in listOf(false, true)) for (sessionPanels in listOf(false, true)) for (desktop in listOf(false, true)) {
+            assertEquals(SecondScreenMode.MENU, SecondScreenMode.opening(null, deckPad, sessionPanels, desktop))
         }
     }
 
     @Test fun thePanelTheUserPickedLastOpensAgain() {
-        assertEquals(SecondScreenMode.KEYBOARD_TRACKPAD, SecondScreenMode.opening("keyboard-trackpad", deckPad = true, dashboard = true))
-        assertEquals(SecondScreenMode.DECK_CONTROLS, SecondScreenMode.opening("deck-controls", deckPad = true, dashboard = true))
-        assertEquals(SecondScreenMode.TERMINAL, SecondScreenMode.opening("terminal", deckPad = true, dashboard = true))
+        assertEquals(SecondScreenMode.KEYBOARD_TRACKPAD, SecondScreenMode.opening("keyboard-trackpad", deckPad = true, sessionPanels = true))
+        assertEquals(SecondScreenMode.DECK_CONTROLS, SecondScreenMode.opening("deck-controls", deckPad = true, sessionPanels = true))
+        assertEquals(SecondScreenMode.TERMINAL, SecondScreenMode.opening("terminal", deckPad = true, sessionPanels = true))
         assertEquals(SecondScreenMode.KEYBOARD_TRACKPAD, SecondScreenMode.opening("keyboard-trackpad", deckPad = true))
     }
 
     @Test fun theMenuIsAModeAndOpensAgainWhenItWasPickedLast() {
         for (deckPad in listOf(false, true)) {
-            assertEquals(SecondScreenMode.MENU, SecondScreenMode.opening("menu", deckPad, dashboard = true, bottomDesktop = true))
+            assertEquals(SecondScreenMode.MENU, SecondScreenMode.opening("menu", deckPad, sessionPanels = true, bottomDesktop = true))
         }
         assertEquals("menu", SecondScreenMode.MENU.id)
         assertEquals(false, SecondScreenMode.MENU.controls)
@@ -77,7 +98,7 @@ class SecondScreenModeTest {
 
     @Test fun deckControlsNeedTheDeckPad() {
         assertEquals(SecondScreenMode.MENU, SecondScreenMode.opening("deck-controls", deckPad = false))
-        assertEquals(SecondScreenMode.MENU, SecondScreenMode.opening("deck-controls", deckPad = false, dashboard = true))
+        assertEquals(SecondScreenMode.MENU, SecondScreenMode.opening("deck-controls", deckPad = false, sessionPanels = true))
     }
 
     @Test fun customControlsReopenWithEitherControllerType() {
@@ -87,21 +108,33 @@ class SecondScreenModeTest {
     }
 
     @Test fun anUnknownOrClosedChoiceFallsBackToTheMenu() {
-        assertEquals(SecondScreenMode.MENU, SecondScreenMode.opening("none", deckPad = true, dashboard = true))
-        assertEquals(SecondScreenMode.MENU, SecondScreenMode.opening("gone", deckPad = false, dashboard = true))
+        assertEquals(SecondScreenMode.MENU, SecondScreenMode.opening("none", deckPad = true, sessionPanels = true))
+        assertEquals(SecondScreenMode.MENU, SecondScreenMode.opening("gone", deckPad = false, sessionPanels = true))
         assertEquals(SecondScreenMode.MENU, SecondScreenMode.opening("none", deckPad = true))
         assertEquals(SecondScreenMode.MENU, SecondScreenMode.opening("gone", deckPad = false))
     }
 
-    @Test fun theDashboardOpensAgainOnlyWhileItHasPages() {
-        assertEquals(SecondScreenMode.DASHBOARD, SecondScreenMode.opening("dashboard", deckPad = true, dashboard = true))
-        assertEquals(SecondScreenMode.MENU, SecondScreenMode.opening("dashboard", deckPad = true, dashboard = false))
+    @Test fun aSavedDashboardDefaultsToStatsWhenAvailable() {
+        assertEquals(SecondScreenMode.IN_GAME_STATS, SecondScreenMode.opening("dashboard", deckPad = true, sessionPanels = true))
+        assertEquals(SecondScreenMode.MENU, SecondScreenMode.opening("dashboard", deckPad = true, sessionPanels = false))
         assertEquals(SecondScreenMode.MENU, SecondScreenMode.opening("dashboard", deckPad = false))
     }
 
+    @Test fun steamQuickAccessOpensAgainOnlyInASteamSession() {
+        assertEquals(SecondScreenMode.STEAM_QAM, SecondScreenMode.opening("steam-qam", deckPad = true, sessionPanels = true, steam = true))
+        assertEquals(SecondScreenMode.MENU, SecondScreenMode.opening("steam-qam", deckPad = true, sessionPanels = true))
+        assertEquals(SecondScreenMode.MENU, SecondScreenMode.opening("steam-qam", deckPad = true, steam = true))
+    }
+
+    @Test fun gameArtOpensAgainOnlyInASteamSession() {
+        assertEquals(SecondScreenMode.ART, SecondScreenMode.opening("art", deckPad = true, sessionPanels = true, steam = true))
+        assertEquals(SecondScreenMode.MENU, SecondScreenMode.opening("art", deckPad = true, sessionPanels = true))
+        assertTrue(SecondScreenMode.ART.sessionPanel)
+    }
+
     @Test fun theDesktopOpensAgainOnlyWhileItCanRun() {
-        assertEquals(SecondScreenMode.DESKTOP, SecondScreenMode.opening("desktop", deckPad = true, dashboard = true, bottomDesktop = true))
-        assertEquals(SecondScreenMode.MENU, SecondScreenMode.opening("desktop", deckPad = true, dashboard = true))
+        assertEquals(SecondScreenMode.DESKTOP, SecondScreenMode.opening("desktop", deckPad = true, sessionPanels = true, bottomDesktop = true))
+        assertEquals(SecondScreenMode.MENU, SecondScreenMode.opening("desktop", deckPad = true, sessionPanels = true))
         assertEquals(SecondScreenMode.MENU, SecondScreenMode.opening("desktop", deckPad = false))
     }
 

@@ -28,6 +28,7 @@ class GameResolutionTest(unittest.TestCase):
 set -u
 mode={mode}
 pipewire_stub() {{ return 1; }}
+if [ "$mode" = steam ]; then pipewire_stub start & pipewire_start=$!; fi
 run_gamescope() {{ printf 'ARG:%s\n' "$@"; }}
 ''' + block
             result = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True, timeout=5)

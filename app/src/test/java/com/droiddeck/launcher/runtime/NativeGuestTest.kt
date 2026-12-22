@@ -3,6 +3,7 @@ package com.droiddeck.launcher.runtime
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -10,6 +11,14 @@ class NativeGuestTest {
     private fun rootWithLoader(): File = Files.createTempDirectory("native-root").toFile().also {
         File(it, "usr/lib").mkdirs()
         File(it, "usr/lib/ld-linux-aarch64.so.1").writeText("")
+    }
+
+    @Test
+    fun aRuntimeStillToBeInstalledRunsTheNextSessionNatively() {
+        val empty = Files.createTempDirectory("native-root").toFile()
+        assertTrue(NativeGuest.willRun(empty, installed = false))
+        assertEquals(false, NativeGuest.willRun(empty, installed = true))
+        assertTrue(NativeGuest.willRun(rootWithLoader(), installed = true))
     }
 
     @Test
@@ -87,6 +96,27 @@ class NativeGuestTest {
     }
 
     @Test
+    fun disablingLseKeepsItOutOfTheLoaderAndItsDescendants() {
+        val root = rootWithLoader()
+        val emulator = "/usr/lib/liblse_emu.so"
+        val session = "/usr/lib/libddsession.so"
+        listOf(emulator, session).forEach { File(root, it.removePrefix("/")).writeText("") }
+        File(root, "etc/droiddeck").mkdirs()
+        File(root, "etc/droiddeck/native-preload").writeText("$emulator\n$session\n")
+
+        val enabled = NativeGuest.sessionEnvironment(root, emptyList(), "/usr/bin/env")
+        assertEquals("1", enabled["LSE_EMU"])
+        assertEquals("$emulator:$session", enabled["DDNATV_PRELOAD"])
+        assertTrue(enabled.getValue("LD_PRELOAD").startsWith(File(root, emulator.removePrefix("/")).path + ":"))
+
+        val disabled = NativeGuest.sessionEnvironment(root, emptyList(), "/usr/bin/env", lseEmu = "0")
+        assertEquals("0", disabled["LSE_EMU"])
+        assertEquals(session, disabled["DDNATV_PRELOAD"])
+        assertEquals(listOf(File(root, session.removePrefix("/")).path, NativeGuest.hook(root).path),
+            disabled.getValue("LD_PRELOAD").split(':'))
+    }
+
+    @Test
     fun theProgramTheLoaderRunsIsNamedInItsEnvironment() {
         val root = rootWithLoader()
         val program = NativeGuest.command(root, "/usr/bin/env", listOf("-i"))[5]
@@ -134,5 +164,50 @@ class NativeGuestTest {
         val binds = sdBinds + "/data/user/0/app/files/steam-libraries/x/steamapps/compatdata:/mnt/bannerlator-sd/steamapps/compatdata"
         assertEquals("/mnt/droiddeck-sd/steamapps/compatdata/2",
             NativeGuest.guestLinkTarget("/data/user/0/app/files/steam-libraries/x/steamapps/compatdata/2", linkRoot, binds))
+    }
+
+    @Test
+    fun aRuntimeWhoseLdSoConfListsOnlyItsDirectoriesIncludesTheRunpathDirectories() {
+        val root = rootWithLoader()
+        File(root, "etc").mkdirs()
+        File(root, "etc/ld.so.conf").writeText("/usr/local/lib\n/usr/lib\n/usr/lib32")
+        NativeGuest.syncLibraryDirs(root)
+        assertEquals("/usr/local/lib\n/usr/lib\n/usr/lib32\ninclude /etc/ld.so.conf.d/zz-droiddeck-native.conf\n",
+            File(root, "etc/ld.so.conf").readText())
+        NativeGuest.syncLibraryDirs(root)
+        assertEquals(1, File(root, "etc/ld.so.conf").readLines().count { it.startsWith("include") })
+    }
+
+    @Test
+    fun aRuntimeThatAlreadyIncludesLdSoConfDKeepsItsLdSoConf() {
+        val root = rootWithLoader()
+        File(root, "etc").mkdirs()
+        val ubuntu = "include /etc/ld.so.conf.d/*.conf\n\n"
+        File(root, "etc/ld.so.conf").writeText(ubuntu)
+        NativeGuest.syncLibraryDirs(root)
+        assertEquals(ubuntu, File(root, "etc/ld.so.conf").readText())
+    }
+
+    @Test
+    fun anIncludeReachesTheRunpathConfThroughAbsoluteAndRelativePatterns() {
+        val conf = "/etc/ld.so.conf.d/zz-droiddeck-native.conf"
+        assertTrue(NativeGuest.ldConfIncludes("include /etc/ld.so.conf.d/*.conf", conf))
+        assertTrue(NativeGuest.ldConfIncludes("include ld.so.conf.d/*.conf", conf))
+        assertTrue(NativeGuest.ldConfIncludes("/usr/lib\ninclude\t/etc/other.conf  /etc/ld.so.conf.d/zz-*.conf", conf))
+        assertFalse(NativeGuest.ldConfIncludes("/usr/local/lib\n/usr/lib\n", conf))
+        assertFalse(NativeGuest.ldConfIncludes("# include /etc/ld.so.conf.d/*.conf", conf))
+        assertFalse(NativeGuest.ldConfIncludes("include /etc/ld.so.conf.d/*.cfg", conf))
+        assertFalse(NativeGuest.ldConfIncludes("include /usr/lib/ld.so.conf.d/*.conf", conf))
+    }
+
+    @Test
+    fun anIncludeTheHookCannotExpandDoesNotCountAsReachingTheRunpathConf() {
+        val conf = "/etc/ld.so.conf.d/zz-droiddeck-native.conf"
+        assertFalse(NativeGuest.ldConfIncludes("include /etc/ld.so.conf*/*.conf", conf))
+        assertFalse(NativeGuest.ldConfIncludes("include /etc/*/zz-droiddeck-native.conf", conf))
+        assertFalse(NativeGuest.ldConfIncludes("include /etc/ld.so.conf.d/{zz-droiddeck-native,other}.conf", conf))
+        assertFalse(NativeGuest.ldConfIncludes("include /etc/ld.so.conf.d/", conf))
+        assertTrue(NativeGuest.ldConfIncludes("include /etc/ld.so.conf.d/zz-droiddeck-native.conf", conf))
+        assertTrue(NativeGuest.ldConfIncludes("include /etc//ld.so.conf.d/z[a-z]-*.conf", conf))
     }
 }

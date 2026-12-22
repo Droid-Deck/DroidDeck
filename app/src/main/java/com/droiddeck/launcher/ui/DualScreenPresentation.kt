@@ -21,7 +21,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.droiddeck.launcher.core.AppUiPrefs
 
 internal class DualScreenPresentation(
-    private val host: ComponentActivity,
+    val host: ComponentActivity,
     display: Display,
 ) : Presentation(host, display) {
     private var content: ComposeView? = null
@@ -38,11 +38,12 @@ internal class DualScreenPresentation(
         window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         applyImmersiveMode()
         val decor = window?.decorView ?: return
+        decor.defaultFocusHighlightEnabled = false
         decor.setViewTreeLifecycleOwner(host)
         decor.setViewTreeViewModelStoreOwner(host)
         decor.setViewTreeSavedStateRegistryOwner(host)
         decor.setViewTreeOnBackPressedDispatcherOwner(host)
-        val view = ComposeView(context)
+        val view = ComposeView(context).apply { defaultFocusHighlightEnabled = false }
         content = view
         view.setContent {
             val model = DualScreenPanel.model

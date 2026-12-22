@@ -5,7 +5,7 @@ import android.graphics.Rect
 import kotlin.math.*
 
 internal class LegacyGamepadLayout(private val context: Context, private val width: Int, private val height: Int, private val safe: Rect = Rect(),
-    private val scale: Float = 1f) {
+    private val scale: Float = 1f, private val sizeOverride: Int? = null) {
     private val resources get() = context.resources
     private val settings = ControllerPrefs.read(context)
     private var fit = 1f
@@ -41,7 +41,7 @@ internal class LegacyGamepadLayout(private val context: Context, private val wid
 
     private fun dp(value: Float) = value * resources.displayMetrics.density
 
-    private fun scaled(value: Float) = dp(value) * settings.size / 100f * scale * fit
+    private fun scaled(value: Float) = dp(value) * (sizeOverride ?: settings.size) / 100f * scale * fit
 
     private fun fitScale(): Float {
         val metrics = resources.displayMetrics
@@ -188,7 +188,7 @@ internal class LegacyGamepadLayout(private val context: Context, private val wid
             settings.mapping[it.id] != ControllerPrefs.OFF && (it.id != "guide" || settings.steamButton) && (it.id != "qam" || settings.qamButton)
         }.map { c ->
             InputSurfaceElement(requireNotNull(InputControl.fromId(c.id)), (c.cx - c.halfW) / width, (c.cy - c.halfH) / height,
-                2 * c.halfW / width, 2 * c.halfH / height, floating = settings.adaptiveSticks, hideWhenIdle = c.stick >= 0 && settings.adaptiveSticks,
+                2 * c.halfW / width, 2 * c.halfH / height, floating = settings.adaptiveSticks, adaptiveCapture = if (c.stick >= 0) settings.adaptiveSticks else null,
                 buttonShape = if (c.id in shoulderIds) InputButtonShape.PILL else InputButtonShape.CIRCLE).let { if (previousStickGeometry) widenStickPreviously(it) else widenStick(it) }.bounded()
         }.toMutableList()
         if (settings.keyboardButton) result += keyboard()
