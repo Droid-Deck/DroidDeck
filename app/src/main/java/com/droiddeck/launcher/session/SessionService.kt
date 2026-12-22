@@ -249,6 +249,14 @@ class SessionService : Service() {
             }
             ACTION_STOP -> {
                 Log.i(TAG, "stop requested from the notification")
+                if (waitingStart != null) {
+                    dropWaitingStart()
+                    // for its screen, which closes
+                    SessionState.stopRequested = true
+                    SessionEvents.transition(SessionPhase.IDLE, "session.cancelled")
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 stopSession(0)
                 return START_NOT_STICKY
             }
@@ -395,6 +403,7 @@ class SessionService : Service() {
                 return START_NOT_STICKY
             }
         }
+        dropWaitingStart(supersededBy = intent)
         if (com.droiddeck.launcher.runtime.LinuxRuntimeInstaller.isMaintaining()) {
             startForeground(NOTIFICATION_ID, buildNotification())
             startAfterMaintenance(intent, flags, startId)
@@ -506,7 +515,7 @@ class SessionService : Service() {
             }
         }
         // not before: a start that is declined leaves the launch saved
-        intent?.getStringExtra(SessionActivity.EXTRA_USER_APP_LAUNCH)?.let { FrontEndActivity.SavedUserAppLaunches.finish(this, it) }
+        userAppLaunch(intent)?.let { FrontEndActivity.SavedUserAppLaunches.finish(this, it) }
         val trimGen = gen
         PageCacheTrim.start(
             localRoot = File(filesDir, "linuxfs"),
@@ -3111,16 +3120,32 @@ class SessionService : Service() {
         super.onTaskRemoved(rootIntent)
     }
 
-    /** Unless the start is given up or superseded meanwhile. */
+    /** The last start that maintenance keeps waiting; of the main thread. */
+    private class WaitingStart(val userAppLaunch: String?)
+    private var waitingStart: WaitingStart? = null
+
+    private fun userAppLaunch(intent: Intent?) = intent?.getStringExtra(SessionActivity.EXTRA_USER_APP_LAUNCH)
+
+    private fun dropWaitingStart(supersededBy: Intent? = null) {
+        waitingStart?.userAppLaunch?.takeIf { it != userAppLaunch(supersededBy) }?.let { FrontEndActivity.SavedUserAppLaunches.finish(this, it) }
+        waitingStart = null
+    }
+
     private fun startAfterMaintenance(intent: Intent?, flags: Int, startId: Int) {
         val session = SessionState.sessionId
         val phase = SessionState.phase
+        val waiting = WaitingStart(userAppLaunch(intent)).also { waitingStart = it }
         Thread({
             com.droiddeck.launcher.runtime.LinuxRuntimeInstaller.attach(null)
             mainHandler.post {
-                if (destroyed) return@post
-                if (SessionState.running || SessionState.sessionId == session && SessionState.phase == phase) onStartCommand(intent, flags, startId)
-                else stopSelf(startId)
+                if (destroyed || waitingStart !== waiting) return@post
+                if (SessionState.sessionId == session && SessionState.phase == phase) {
+                    waitingStart = null
+                    onStartCommand(intent, flags, startId)
+                } else {
+                    dropWaitingStart()
+                    stopSelf(startId)
+                }
             }
         }, "session-after-maintenance").start()
     }
