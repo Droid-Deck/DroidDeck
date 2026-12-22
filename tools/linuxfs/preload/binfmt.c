@@ -53,6 +53,12 @@ __attribute__((visibility("hidden"))) int dd_program_lookup(const char *file, ch
 static int along_path(const char *file, int (*each)(const char *candidate, void *data), void *data);
 static int stops_search(const char *candidate, void *data);
 
+// Of the program a child with the file actions `fa` (NULL: none) starts; its path, as the child sees it, goes into `out`
+struct search {
+  const posix_spawn_file_actions_t *fa;
+  char *out;  // PATH_MAX
+};
+
 static int flag(const char *name) {
   const char *value = getenv(name);
   return value && value[0] == '1' && value[1] == 0;
@@ -231,61 +237,130 @@ static int hand_off(const char *handler, const char *path, const char *seen, cha
   return 0;
 }
 
-// The folder file actions have the child change to, kept in the part of them glibc leaves unused, which
-// posix_spawn_file_actions_init() clears. NULL: none; unknown_dir: one that cannot be told from here.
-static char unknown_dir[1];
-#define CHILD_DIR(fa) (&(fa)->__pad[sizeof (fa)->__pad / sizeof *(fa)->__pad - 4])
+// What file actions do to a descriptor of the child: `path` is the file it is then open on, as seen from here, NULL for
+// none (or one that is not known)
+struct descriptor {
+  int fd, from;      // from: all from `fd` on
+  int writes, makes; // open for writing; made executable when it is not there yet
+  char *path;
+};
 
-// The descriptors the file actions open anew in the child, one bit each; the last bit stands for all from there on
-#define REBOUND_FDS 256
-static void rebinds(posix_spawn_file_actions_t *fa, int fd) {
-  if (fd >= REBOUND_FDS) fd = REBOUND_FDS - 1;
-  if (fd >= 0) fa->__pad[fd / 32] |= (int)(1u << fd % 32);
-}
-
-static int rebound(const posix_spawn_file_actions_t *fa, int fd) {
-  if (fd >= REBOUND_FDS) fd = REBOUND_FDS - 1;
-  return fd < 0 || ((unsigned)fa->__pad[fd / 32] >> fd % 32 & 1);
-}
-
-static char *child_dir(const posix_spawn_file_actions_t *fa) {
+// The child as its file actions leave it. dir: its folder, NULL for the caller's own.
+struct child {
   char *dir;
-  memcpy(&dir, CHILD_DIR(fa), sizeof dir);
-  return dir;
+  int lost;  // the folder is not known
+  int n;
+  struct descriptor *changes;
+};
+
+// Kept in the part of the file actions glibc leaves unused, which posix_spawn_file_actions_init() clears
+#define CHILD(fa) (&(fa)->__pad[sizeof (fa)->__pad / sizeof *(fa)->__pad - 4])
+
+static struct child *child_of(const posix_spawn_file_actions_t *fa) {
+  struct child *child = NULL;
+  if (fa) memcpy(&child, CHILD(fa), sizeof child);
+  return child;
 }
 
-static void set_child_dir(posix_spawn_file_actions_t *fa, char *dir) {
-  char *before = child_dir(fa);
-  if (before != unknown_dir) free(before);
-  memcpy(CHILD_DIR(fa), &dir, sizeof dir);
+static struct child *child_for(posix_spawn_file_actions_t *fa) {
+  struct child *child = child_of(fa);
+  if (!child && (child = calloc(1, sizeof *child))) memcpy(CHILD(fa), &child, sizeof child);
+  return child;
+}
+
+static void set_child_dir(struct child *child, char *dir) {
+  free(child->dir);
+  child->dir = dir;
+  child->lost = !dir;
+}
+
+static void changes(struct child *child, struct descriptor change) {
+  struct descriptor *grown = realloc(child->changes, (size_t)(child->n + 1) * sizeof *grown);
+  if (!grown) {
+    free(change.path);
+    child->lost = 1;
+    return;
+  }
+  child->changes = grown;
+  grown[child->n++] = change;
+}
+
+// The last change of `fd`, NULL when it is still the caller's
+static const struct descriptor *changed(const struct child *child, int fd) {
+  for (int i = child->n - 1; i >= 0; i--)
+    if (child->changes[i].fd == fd || (child->changes[i].from && fd >= child->changes[i].fd)) return &child->changes[i];
+  return NULL;
+}
+
+static char *descriptor_path(const struct child *child, int fd) {
+  const struct descriptor *change = changed(child, fd);
+  char *path = NULL;
+  if (change) return change->path ? strdup(change->path) : NULL;
+  return asprintf(&path, "/proc/self/fd/%d", fd) < 0 ? NULL : path;
+}
+
+// Where the child finds `path`, from here; NULL when that is not known
+static char *child_path(const struct child *child, const char *path) {
+  int fd, end = 0;
+  if ((sscanf(path, "/proc/self/fd/%d%n", &fd, &end) == 1 || sscanf(path, "/dev/fd/%d%n", &fd, &end) == 1) && !path[end])
+    return descriptor_path(child, fd);
+  char *joined = NULL;
+  if (path[0] == '/' || (!child->dir && !child->lost)) return strdup(path);
+  return child->lost || asprintf(&joined, "%s/%s", child->dir, path) < 0 ? NULL : joined;
 }
 
 static int add_chdir(const char *name, posix_spawn_file_actions_t *fa, const char *path) {
   int (*real)(posix_spawn_file_actions_t *, const char *) = (int (*)(posix_spawn_file_actions_t *, const char *))dlsym(RTLD_NEXT, name);
   int error = real ? real(fa, path) : ENOSYS;
-  if (error) return error;
-  char *before = child_dir(fa), *dir = NULL;
-  if (*path == '/' || (*path && !before)) dir = strdup(path);
-  else if (*path && before != unknown_dir && asprintf(&dir, "%s/%s", before, path) < 0) dir = NULL;
-  set_child_dir(fa, dir ? dir : unknown_dir);
-  return 0;
+  struct child *child = error ? NULL : child_for(fa);
+  if (child) set_child_dir(child, *path ? child_path(child, path) : NULL);
+  return error;
 }
 
 static int add_fchdir(const char *name, posix_spawn_file_actions_t *fa, int fd) {
   int (*real)(posix_spawn_file_actions_t *, int) = (int (*)(posix_spawn_file_actions_t *, int))dlsym(RTLD_NEXT, name);
   int error = real ? real(fa, fd) : ENOSYS;
-  if (error) return error;
-  char *dir = NULL;
-  if (!rebound(fa, fd) && asprintf(&dir, "/proc/self/fd/%d", fd) < 0) dir = NULL;
-  set_child_dir(fa, dir ? dir : unknown_dir);
-  return 0;
+  struct child *child = error ? NULL : child_for(fa);
+  if (child) set_child_dir(child, descriptor_path(child, fd));
+  return error;
 }
 
 int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t *fa, int fd, int newfd) {
   static int (*real)(posix_spawn_file_actions_t *, int, int);
   if (!real) real = (int (*)(posix_spawn_file_actions_t *, int, int))dlsym(RTLD_NEXT, "posix_spawn_file_actions_adddup2");
   int error = real(fa, fd, newfd);
-  if (!error && fd != newfd) rebinds(fa, newfd);
+  struct child *child = error || fd == newfd ? NULL : child_for(fa);
+  if (child) {
+    const struct descriptor *source = changed(child, fd);
+    changes(child, (struct descriptor){.fd = newfd, .writes = source && source->writes, .makes = source && source->makes, .path = descriptor_path(child, fd)});
+  }
+  return error;
+}
+
+int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t *fa, int fd, const char *path, int flags, mode_t mode) {
+  static int (*real)(posix_spawn_file_actions_t *, int, const char *, int, mode_t);
+  if (!real) real = (int (*)(posix_spawn_file_actions_t *, int, const char *, int, mode_t))dlsym(RTLD_NEXT, "posix_spawn_file_actions_addopen");
+  int error = real(fa, fd, path, flags, mode);
+  struct child *child = error ? NULL : child_for(fa);
+  if (child) changes(child, (struct descriptor){.fd = fd, .writes = (flags & O_ACCMODE) != O_RDONLY, .makes = (flags & O_CREAT) && (mode & 0111), .path = child_path(child, path)});
+  return error;
+}
+
+int posix_spawn_file_actions_addclose(posix_spawn_file_actions_t *fa, int fd) {
+  static int (*real)(posix_spawn_file_actions_t *, int);
+  if (!real) real = (int (*)(posix_spawn_file_actions_t *, int))dlsym(RTLD_NEXT, "posix_spawn_file_actions_addclose");
+  int error = real(fa, fd);
+  struct child *child = error ? NULL : child_for(fa);
+  if (child) changes(child, (struct descriptor){.fd = fd});
+  return error;
+}
+
+int posix_spawn_file_actions_addclosefrom_np(posix_spawn_file_actions_t *fa, int fd) {
+  static int (*real)(posix_spawn_file_actions_t *, int);
+  if (!real) real = (int (*)(posix_spawn_file_actions_t *, int))dlsym(RTLD_NEXT, "posix_spawn_file_actions_addclosefrom_np");
+  int error = real ? real(fa, fd) : ENOSYS;
+  struct child *child = error ? NULL : child_for(fa);
+  if (child) changes(child, (struct descriptor){.fd = fd, .from = 1});
   return error;
 }
 
@@ -309,15 +384,55 @@ int posix_spawn_file_actions_addfchdir(posix_spawn_file_actions_t *fa, int fd) {
 int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t *fa) {
   static int (*real)(posix_spawn_file_actions_t *);
   if (!real) real = (int (*)(posix_spawn_file_actions_t *))dlsym(RTLD_NEXT, "posix_spawn_file_actions_destroy");
-  set_child_dir(fa, NULL);
+  struct child *child = child_of(fa), *none = NULL;
+  if (child) {
+    for (int i = 0; i < child->n; i++) free(child->changes[i].path);
+    free(child->changes);
+    free(child->dir);
+    free(child);
+    memcpy(CHILD(fa), &none, sizeof none);
+  }
   return real(fa);
 }
 
-// Where the file the child finds at `path` is from here, NULL when that is not known
+// Where the file the child starts as `path` is from here, NULL when that is not known
 static const char *from_here(const char *path, const posix_spawn_file_actions_t *fa, char *out) {
-  char *dir = fa && path && path[0] != '/' ? child_dir(fa) : NULL;
-  if (!dir) return path;
-  return dir != unknown_dir && snprintf(out, PATH_MAX, "%s/%s", dir, path) < PATH_MAX ? out : NULL;
+  const struct child *child = path ? child_of(fa) : NULL;
+  if (!child) return path;
+  char *found = child_path(child, path);
+  int n = found ? snprintf(out, PATH_MAX, "%s", found) : PATH_MAX;
+  free(found);
+  return n < PATH_MAX ? out : NULL;
+}
+
+// Whether the child has the file at `here` open for writing when it starts a program: ETXTBSY, if it is this one
+static int child_writes(const posix_spawn_file_actions_t *fa, const char *here) {
+  const struct child *child = here ? child_of(fa) : NULL;
+  struct stat file, open;
+  int there = child && stat(here, &file) == 0;
+  for (int i = 0; child && i < child->n; i++) {
+    const struct descriptor *change = &child->changes[i];
+    if (!change->writes || !change->path || changed(child, change->fd) != change) continue;
+    if (there ? stat(change->path, &open) == 0 && open.st_dev == file.st_dev && open.st_ino == file.st_ino
+              : change->makes && !strcmp(change->path, here)) return 1;
+  }
+  return 0;
+}
+
+// Whether a file action names a file or folder that is too long a name where it is: it fails, and with it the spawn
+static int too_long(const posix_spawn_file_actions_t *fa) {
+  const struct child *child = child_of(fa);
+  struct stat st;
+  if (child && child->dir && stat(child->dir, &st) != 0 && errno == ENAMETOOLONG) return 1;
+  for (int i = 0; child && i < child->n; i++)
+    if (child->changes[i].path && stat(child->changes[i].path, &st) != 0 && errno == ENAMETOOLONG) return 1;
+  return 0;
+}
+
+// The same for a spawn, with the file at `here` from here
+static const char *spawn_handler_of(const char *here, const posix_spawn_file_actions_t *fa, char *seen) {
+  const char *handler = handler_of(here, seen);
+  return handler && !strcmp(handler, APPIMAGE_HANDLER) && child_writes(fa, here) ? busy : handler;
 }
 
 static int spawn_handler(const char *handler, pid_t *pid, const char *path, const char *seen, const posix_spawn_file_actions_t *fa,
@@ -328,7 +443,7 @@ static int spawn_handler(const char *handler, pid_t *pid, const char *path, cons
     memset(never, 'x', PATH_MAX);
     never[PATH_MAX] = 0;
     int error = real(pid, never, fa, attr, argv, envp);
-    return error == ENAMETOOLONG ? ETXTBSY : error;
+    return error == ENAMETOOLONG && !too_long(fa) ? ETXTBSY : error;
   }
   int n = count(argv);
   char *args[n + 6];
@@ -353,7 +468,7 @@ __attribute__((visibility("hidden"))) int dd_binfmt_before_search(const char *fi
   char path[PATH_MAX], seen[SEEN_SIZE];
   if (file && *file && !strchr(file, '/') && routing_appimages()) {
     // the search may reach an AppImage after a program that cannot start (posix_spawnp below)
-    const char *handler = along_path(file, stops_search, path) == 1 ? handler_of(path, seen) : NULL;
+    const char *handler = along_path(file, stops_search, &(struct search){NULL, path}) == 1 ? handler_of(path, seen) : NULL;
     return handler ? hand_off(handler, path, seen, argv, envp) : 0;
   }
   return watching() && dd_program_lookup(file, path, sizeof path) ? dd_binfmt_before(path, argv, envp) : 0;
@@ -378,7 +493,7 @@ __attribute__((visibility("hidden"))) int dd_binfmt_spawn(pid_t *pid, const char
                                                           spawn_fn real) {
   char joined[PATH_MAX], seen[SEEN_SIZE];
   const char *here = from_here(path, fa, joined);
-  const char *handler = handler_of(here, seen);
+  const char *handler = spawn_handler_of(here, fa, seen);
   if (handler) return spawn_handler(handler, pid, path, seen, fa, attr, argv, envp, real);
   int error = real(pid, path, fa, attr, argv, envp);
   if (error && wanted(here, error)) return spawn_handler(BINFMT_HANDLER, pid, path, NULL, fa, attr, argv, envp, real);
@@ -420,10 +535,7 @@ static int along_path(const char *file, int (*each)(const char *candidate, void 
 // (ENOEXEC, ELIBBAD, ELOOP)
 enum { RUN_STARTS, RUN_SKIPPED, RUN_ENDS };
 
-static int how_it_runs(const char *path, int depth);
-
-// Whether how_it_runs() looked at an interpreter whose name depends on the current folder
-static __thread int relative_interpreter;
+static int how_it_runs(const char *path, const posix_spawn_file_actions_t *fa, int depth);
 
 // What a file that cannot be started for `error` does to the search: glibc's posix_spawnp goes on after these
 static int refused(int error) {
@@ -448,11 +560,13 @@ static int executable_file(const char *path) {
 #endif
 
 // The kernel opens a "#!" line's interpreter, or an ELF program's PT_INTERP, and starts it in turn
-static int interpreter_runs(const char *interp, int elf, int depth) {
-  if (interp[0] != '/') relative_interpreter = 1;
+static int interpreter_runs(const char *name, const posix_spawn_file_actions_t *fa, int elf, int depth) {
+  char joined[PATH_MAX];
+  const char *interp = from_here(name, fa, joined);
+  if (!interp) return RUN_ENDS;
   int found = executable_file(interp);
   if (found != RUN_STARTS) return found;
-  if (!elf) return how_it_runs(interp, depth + 1);
+  if (!elf) return how_it_runs(interp, fa, depth + 1);
   int fd = open(interp, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
   if (fd < 0) return RUN_STARTS;  // the kernel reads what the caller may not
   unsigned char magic[SELFMAG];
@@ -461,7 +575,8 @@ static int interpreter_runs(const char *interp, int elf, int depth) {
   return n == SELFMAG && !memcmp(magic, ELFMAG, SELFMAG) ? RUN_STARTS : RUN_ENDS;  // ELIBBAD
 }
 
-static int how_it_runs(const char *path, int depth) {
+// `path` is seen from here
+static int how_it_runs(const char *path, const posix_spawn_file_actions_t *fa, int depth) {
   if (depth > 5) return RUN_ENDS;  // ELOOP, as the kernel counts nested interpreters
   int found = executable_file(path);
   if (found != RUN_STARTS) return found;
@@ -477,7 +592,7 @@ static int how_it_runs(const char *path, int depth) {
     while (at < n && head[at] && head[at] != ' ' && head[at] != '\t' && head[at] != '\n') interp[len++] = (char)head[at++];
     interp[len] = 0;
     // ENOEXEC: "#!" alone, or a name that goes on past the 256 bytes the kernel reads
-    result = len == 0 || at == (ssize_t)sizeof head ? RUN_ENDS : interpreter_runs(interp, 0, depth);
+    result = len == 0 || at == (ssize_t)sizeof head ? RUN_ENDS : interpreter_runs(interp, fa, 0, depth);
   } else if (n >= (ssize_t)sizeof(Elf64_Ehdr) && !memcmp(head, ELFMAG, SELFMAG) && head[EI_CLASS] == ELFCLASS64) {
     Elf64_Ehdr eh;
     memcpy(&eh, head, sizeof eh);
@@ -496,55 +611,28 @@ static int how_it_runs(const char *path, int depth) {
       result = RUN_ENDS;  // ENOEXEC, EIO
       if (ph.p_filesz < 2 || ph.p_filesz > sizeof interp) break;
       if (pread(fd, interp, ph.p_filesz, (off_t)ph.p_offset) != (ssize_t)ph.p_filesz || interp[ph.p_filesz - 1]) break;
-      result = interpreter_runs(interp, 1, depth);
+      result = interpreter_runs(interp, fa, 1, depth);
       break;
     }
   }
-  if (result == RUN_SKIPPED && being_written(fd)) result = RUN_ENDS;
+  if (result == RUN_SKIPPED && (being_written(fd) || child_writes(fa, path))) result = RUN_ENDS;
   close(fd);
   return result;
 }
 
-// The candidate along PATH where the search of execvp and posix_spawnp stops, into `data` (PATH_MAX): the first
-// that starts or that ends the search with its error (execvp gives one that is ENOEXEC to the shell). An AppImage
-// DroidDeck routes starts through its handler, whatever interpreter it names.
+// The candidate along PATH where the search of execvp and posix_spawnp stops: the first that starts or that ends the
+// search with its error (execvp gives one that is ENOEXEC to the shell). An AppImage DroidDeck routes starts through
+// its handler, whatever interpreter it names. -1 when the child's folder is not known: the search is left to it.
 static int stops_search(const char *candidate, void *data) {
-  if (!routed_appimage(candidate, NULL) && how_it_runs(candidate, 0) == RUN_SKIPPED) return 0;
-  snprintf((char *)data, PATH_MAX, "%s", candidate);
-  return 1;
-}
-
-// Set, beside CHILD_DIR, in file actions that open a program for writing, or a relative path, which may be one in the
-// child's folder: the child then has it open when it is to start.
-#define WRITES_PROGRAM(fa) ((fa)->__pad[sizeof (fa)->__pad / sizeof *(fa)->__pad - 1])
-
-int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t *fa, int fd, const char *path, int flags, mode_t mode) {
-  static int (*real)(posix_spawn_file_actions_t *, int, const char *, int, mode_t);
-  if (!real) real = (int (*)(posix_spawn_file_actions_t *, int, const char *, int, mode_t))dlsym(RTLD_NEXT, "posix_spawn_file_actions_addopen");
+  struct search *search = data;
+  char joined[PATH_MAX];
+  const char *here = from_here(candidate, search->fa, joined);
+  if (!here) return -1;
   struct stat st;
-  int saved = errno;
-  if ((flags & O_ACCMODE) != O_RDONLY && routing_appimages() &&
-      (path[0] != '/' || (stat(path, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & 0111))))
-    WRITES_PROGRAM(fa) = 1;
-  errno = saved;
-  int error = real(fa, fd, path, flags, mode);
-  if (!error) rebinds(fa, fd);
-  return error;
-}
-
-// stops_search() for a posix_spawnp with file actions: they may change the folder in which the child looks up a
-// PATH entry or an interpreter that is not absolute, so that search is left to it (-1)
-static int starts(const char *candidate, void *data) {
-  if (candidate[0] != '/') return -1;
-  relative_interpreter = 0;
-  int found = stops_search(candidate, data);
-  return relative_interpreter ? -1 : found;
-}
-
-// starts() for file actions that open a program for writing: ETXTBSY, if it is this one
-static int starts_writing(const char *candidate, void *data) {
-  int found = starts(candidate, data);
-  return !found && executable_file(candidate) == RUN_STARTS ? -1 : found;
+  int made = search->fa && stat(here, &st) != 0 && errno == ENOENT && child_writes(search->fa, here);
+  if (!made && !routed_appimage(here, NULL) && how_it_runs(here, search->fa, 0) == RUN_SKIPPED) return 0;
+  snprintf(search->out, PATH_MAX, "%s", candidate);
+  return 1;
 }
 
 int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t *fa, const posix_spawnattr_t *attr,
@@ -559,11 +647,12 @@ int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t 
   // would start. Looked at, not tried: each try would carry out the file actions again (an O_EXCL open fails).
   char starting[PATH_MAX], joined[PATH_MAX], seen[SEEN_SIZE];
   const char *handler;
-  int searching = found && routing_appimages() && !strchr(file, '/');
-  if (searching && along_path(file, !fa ? stops_search : WRITES_PROGRAM(fa) ? starts_writing : starts, starting) == 1 && (handler = handler_of(starting, seen)))
+  int searching = *file && !strchr(file, '/') && routing_appimages();
+  if (searching && along_path(file, stops_search, &(struct search){fa, starting}) == 1 &&
+      (handler = spawn_handler_of(from_here(starting, fa, joined), fa, seen)))
     return spawn_handler(handler, pid, starting, seen, fa, attr, (char *const *)adjusted, envp, spawn);
   const char *here = found ? from_here(path, fa, joined) : NULL;
-  if (found && !searching && !handing_off() && (handler = handler_of(here, seen)))
+  if (found && !searching && !handing_off() && (handler = spawn_handler_of(here, fa, seen)))
     return spawn_handler(handler, pid, path, seen, fa, attr, (char *const *)adjusted, envp, spawn);
   // only AppImages are routed: anything else keeps posix_spawnp's own search, which goes on along PATH past a program that fails
   if (!found || searching || !handing_off()) {

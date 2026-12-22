@@ -43,7 +43,8 @@ int main(int argc, char **argv) {
   }
   if (!strcmp(how, "spawn") || !strcmp(how, "spawnp") || !strcmp(how, "spawn-node") ||
       !strcmp(how, "spawnp-node") || !strcmp(how, "spawnp-excl") || !strcmp(how, "spawn-excl") || !strcmp(how, "spawnp-chdir") || !strcmp(how, "spawn-chdir") || !strcmp(how, "spawnp-write") ||
-      !strcmp(how, "spawnp-written-before") || !strcmp(how, "spawnp-chdir-write") || !strncmp(how, "spawn-fchdir", 12)) {
+      !strcmp(how, "spawnp-written-before") || !strcmp(how, "spawnp-chdir-write") || !strncmp(how, "spawn-fchdir", 12) ||
+      !strncmp(how, "spawn-write", 11)) {
     pid_t pid;
     int spawnp = !strcmp(how, "spawnp") || !strcmp(how, "spawnp-node") || !strncmp(how, "spawnp-", 7);
     posix_spawn_file_actions_t actions, *fa = NULL;
@@ -81,6 +82,13 @@ int main(int argc, char **argv) {
       if (!strcmp(how, "spawn-fchdir-dup")) posix_spawn_file_actions_adddup2(&actions, dir, at);
       if (!strcmp(how, "spawn-fchdir-open")) posix_spawn_file_actions_addopen(&actions, at, getenv("CHDIR"), O_RDONLY | O_DIRECTORY, 0);
       posix_spawn_file_actions_addfchdir_np(&actions, how[12] ? at : dir);
+      fa = &actions;
+    }
+    if (!strncmp(how, "spawn-write", 11)) {
+      posix_spawn_file_actions_init(&actions);
+      posix_spawn_file_actions_addopen(&actions, 9, getenv("WRITTEN"), O_WRONLY | O_APPEND, 0);
+      if (!strcmp(how, "spawn-write-dup")) posix_spawn_file_actions_adddup2(&actions, 9, 10);
+      if (how[11]) posix_spawn_file_actions_addclose(&actions, 9);
       fa = &actions;
     }
     if (getenv("BUSY") && open(getenv("BUSY"), O_WRONLY | O_APPEND | O_CLOEXEC) < 0) return 2;
@@ -265,6 +273,48 @@ class BinfmtPreloadTest(unittest.TestCase):
                     # an action that fails gives its own error
                     self.assertEqual(self.run_program(how, target, desktop=False, EXCL_OUT=str(out), **extra),
                                      (3, "errno %d" % errno.EEXIST, None))
+
+    def test_a_file_action_with_too_long_a_name_gives_its_own_error_for_a_busy_appimage(self):
+        program = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
+        for extra in ({}, {"DD_APPIMAGE_EXEC": "1"}):
+            with self.subTest(extra=extra), program.open("ab"):
+                self.assertEqual(self.run_program("spawn-excl", program, desktop=False, EXCL_OUT=str(self.dir / ("x" * 300)), **extra),
+                                 (3, "errno %d" % errno.ENAMETOOLONG, None))
+
+    def test_an_appimage_the_child_itself_writes_is_refused_as_any_program_is(self):
+        program = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
+        other = self.dir / "other"
+        other.write_text("")
+        for how in ("spawn-write", "spawn-write-dup", "spawnp-write"):
+            with self.subTest(how=how):
+                target = program.name if how == "spawnp-write" else program
+                self.assertEqual(self.run_program(how, target, desktop=False, DD_APPIMAGE_EXEC="1", WRITTEN=str(program)),
+                                 (3, "errno %d" % errno.ETXTBSY, None))
+        # closed again before the start, or another file
+        for how, written in (("spawn-write-closed", program), ("spawn-write", other)):
+            with self.subTest(how=how, written=written):
+                self.log.unlink(missing_ok=True)
+                self.assertEqual(self.run_program(how, program, desktop=False, DD_APPIMAGE_EXEC="1", WRITTEN=str(written)),
+                                 (0, "exit 7", ["appimage", str(program)]))
+
+    def test_a_search_goes_on_past_a_broken_program_while_the_child_writes_another_file(self):
+        first, second = self.path_dirs(2)
+        broken = first / "tool"
+        broken.write_text("#!/nonexistent/interpreter\n")
+        broken.chmod(0o755)
+        other = self.dir / "other"
+        other.write_text("")
+        other.chmod(0o755)
+        image = self.arm64_appimage("tool", b"hsqs\0\0").rename(second / "tool")
+        self.assertEqual(self.run_program("spawnp-write", "tool", desktop=False, DD_APPIMAGE_EXEC="1", WRITTEN=str(other),
+                                          PATH="%s:%s:/usr/bin:/bin" % (first, second)), (0, "exit 7", ["appimage", str(image)]))
+
+    def test_a_search_finds_an_appimage_in_the_folder_the_child_changes_to(self):
+        there, = self.path_dirs(1)
+        (there / "bin").mkdir()
+        self.arm64_appimage("tool", b"hsqs\0\0").rename(there / "bin/tool")
+        self.assertEqual(self.run_program("spawnp-chdir", "tool", desktop=False, DD_APPIMAGE_EXEC="1", CHDIR=str(there),
+                                          PATH="bin:/usr/bin:/bin"), (0, "exit 7", ["appimage", "bin/tool"]))
 
     def test_an_appimage_named_like_an_option_is_told_apart(self):
         self.addCleanup(os.chdir, os.getcwd())
@@ -543,7 +593,7 @@ int access(const char *path, int mode) {
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(here)
         image = self.arm64_appimage("App.AppImage", b"hsqs\0\0").rename(there / "App.AppImage")
-        for how in ("spawn-chdir", "spawnp-chdir", "spawn-fchdir"):
+        for how in ("spawn-chdir", "spawnp-chdir", "spawn-fchdir", "spawn-fchdir-dup", "spawn-fchdir-open"):
             for folder in (there, "../b"):
                 with self.subTest(how=how, folder=folder):
                     self.log.unlink(missing_ok=True)
