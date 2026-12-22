@@ -241,8 +241,9 @@ object ProtonExtras {
     internal fun forgetDeleted(context: Context) {
         runCatching {
             synchronized(releasesLock) {
-                val releases = readJson(releasesFile(context))
-                if (dropMissing(context, releases)) releasesFile(context).writeText(releases.toString())
+                val file = releasesFile(context)
+                val releases = if (file.exists()) JSONObject(file.readText()) else JSONObject()
+                if (dropMissing(context, releases)) file.writeText(releases.toString())
                 if (releases.length() > 0 || ProtonDefault.buildsPublished(context)) publishBuilds(context)
             }
         }.onFailure { Log.w(TAG, "forget deleted builds", it) }
