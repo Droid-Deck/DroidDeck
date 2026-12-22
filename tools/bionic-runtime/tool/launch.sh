@@ -48,7 +48,7 @@ for v in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do
     XODUS_*|RUST_LOG) ;;
     WINE_OFFSCREEN_CHECK_MS|WINE_CPU_TOPOLOGY|WINE_LARGE_ADDRESS_AWARE|WINESTEAMNOEXEC|TZ) ;;
     DXVK_LOG_LEVEL|DXVK_HDR|VKD3D_DEBUG|VKD3D_SHADER_DEBUG) ;;
-    DXVK_LOG_PATH|VKD3D_LOG_FILE|MESA_LOG_FILE) ;;
+    DXVK_LOG_PATH|VKD3D_LOG_FILE|MESA_LOG_FILE|WINEDEBUG) ;;
     DROIDDECK_GPU_LOAD|DROIDDECK_GPU_LOAD_DIR|DROIDDECK_VRAM_CAP|DROIDDECK_VRAM_CAP_MB|DROIDDECK_DISPLAY_DRIVER) ;;
     DROIDDECK_GUEST_ROOT) ;;
     DROIDDECK_UPSCALE|DROIDDECK_UPSCALE_*|WINEDLLPATH|ADSP_LIBRARY_PATH|PROTON_ENABLE_NVAPI|DXVK_ENABLE_NVAPI|WINE_HIDE_NVIDIA_GPU) ;;
@@ -138,7 +138,7 @@ export WINENTSYNC=$NT WINEESYNC=$ES
 export NTSYNC_SHM=$COMPAT/ntsync-shm
 # DroidDeck's Force SSBS (its glibc libssbs.so preload) is bionic Wine's own WINE_FORCE_SSBS
 on "${DROIDDECK_FORCE_SSBS:-}" && export WINE_FORCE_SSBS=1
-export HODLL=libwow64fex.dll WINEDEBUG=err+all,fixme-all
+export HODLL=libwow64fex.dll WINEDEBUG=${WINEDEBUG:-err+all,fixme-all}
 # The network adapter list (GetAdaptersAddresses) from the layer's getifaddrs code: its default if_nameindex code never
 # answered here, and the Paradox Launcher (Europa Universalis IV) waited on it forever.
 export WINE_NEW_NDIS=${WINE_NEW_NDIS:-1}

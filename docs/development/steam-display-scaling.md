@@ -182,10 +182,11 @@ game. `--xwayland-count 2` and `STEAM_MULTIPLE_XWAYLANDS=1` went through `Downlo
 
 Steam sessions now start gamescope with `--xwayland-count 2` and `STEAM_MULTIPLE_XWAYLANDS=1`.
 `DD_XWAYLAND_COUNT=1` in `Android/data/com.droiddeck.launcher/files/droiddeck-env` goes back to one. The session script's
-root-window requests that are meant for the game (the drawer's live Force fullscreen,
-`GAMESCOPE_FORCE_WINDOWS_FULLSCREEN`, and the resume watcher's `GAMESCOPE_RESTORE_FOCUS_WINDOW`)
-go to both displays, `$DISPLAY` and `STEAM_GAME_DISPLAY_0`. gamescope reads both per server, so
-writing only to `:0` would have reached the Steam client and not the game.
+live Force fullscreen (`GAMESCOPE_FORCE_WINDOWS_FULLSCREEN`) goes to both displays, `$DISPLAY` and
+`STEAM_GAME_DISPLAY_0`. gamescope reads it per server, so writing only to `:0` would have reached the
+Steam client and not the game. The resume watcher's `GAMESCOPE_RESTORE_FOCUS_WINDOW` goes only to the
+game's display, and only while the game still has the focus: on `:0` it restores Steam's own window,
+which takes the focus off a menu Steam has open.
 
 Clipboard: gamescope copies a selection made on any of its Xwayland servers to all of them
 (`gamescope_set_selection`), so the Android text `droiddeck-clipboard` puts on `:0` reaches games
