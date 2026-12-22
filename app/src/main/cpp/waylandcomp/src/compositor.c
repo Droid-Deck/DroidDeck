@@ -4853,6 +4853,12 @@ static void deliver_pen(const struct input_msg *m) {
 
 static void key_event(uint32_t evdev, int pressed);
 struct wl_resource *droiddeck_ime_target(void);
+static void deliver_scene_pointer(int x, int y) {
+    int w, h;
+    scene_size(&w, &h);
+    pointer_event((double)x * w / INPUT_SPACE_W, (double)y * h / INPUT_SPACE_H, 0, 0);
+}
+
 static void deliver_key(const struct input_msg *m) {
     key_event((uint32_t)m->p1, m->p2);
 }
@@ -5010,6 +5016,7 @@ static void dispatch_input(int fd, int remaining) {
         case 14:
             atomic_store(&g_zoom_request_pending, 1);
             break;
+        case 18: deliver_scene_pointer(m.p1, m.p2); break;
         case 20: stream_take(); break;
         case 21: if (!m.p1) stream_forget_all(); schedule_render(); break;
         case 22: schedule_render(); break;

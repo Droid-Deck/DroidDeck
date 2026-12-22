@@ -441,6 +441,57 @@ class OpenSslShaNiTest(unittest.TestCase):
         self.assertNotIn(key, json.loads(self.cache.read_text()))
 
 
+class GameLocaleTest(unittest.TestCase):
+    def setUp(self):
+        self.locale = MODULE["game_locale"]
+        self.configured = MODULE["configured_lang"]
+        self.root = tempfile.TemporaryDirectory()
+        self.addCleanup(self.root.cleanup)
+        for name in ("de_DE.utf8", "ja_JP.utf8"):
+            directory = Path(self.root.name) / name
+            directory.mkdir()
+            (directory / "LC_CTYPE").write_bytes(b"")
+        self.patch = patch.dict(self.locale.__globals__, {"locale_present": lambda name, root=Path(self.root.name): MODULE["locale_present"](name, root)})
+        self.patch.start()
+        self.addCleanup(self.patch.stop)
+
+    def test_game_lang_wins_when_the_runtime_has_it(self):
+        env = self.locale({"LANG": "ja_JP.UTF-8", "DROIDDECK_LOCALE": "de_DE.UTF-8"}, True)
+        self.assertEqual(env["LANG"], "ja_JP.UTF-8")
+        self.assertEqual(env["LANGUAGE"], "ja_JP:ja")
+
+    def test_locale_stored_in_the_archive_is_recognised(self):
+        root = Path(self.root.name)
+        (root / "locale-archive").write_bytes(b"")
+        present = MODULE["locale_present"]
+        done = type("Done", (), {"stdout": "C\nfr_FR.utf8\n"})()
+        with patch.dict(present.__globals__, {"subprocess": type("S", (), {"run": staticmethod(lambda *a, **k: done), "SubprocessError": Exception})}):
+            self.assertTrue(present("fr_FR.UTF-8", root))
+            self.assertFalse(present("it_IT.UTF-8", root))
+
+    def test_missing_game_lang_keeps_the_environment(self):
+        env = {"LANG": "fr_FR.UTF-8"}
+        self.assertEqual(self.locale(env, True), env)
+
+    def test_unconfigured_game_follows_the_session_locale(self):
+        env = self.locale({"LANG": "C", "DROIDDECK_LOCALE": "de_DE.UTF-8"})
+        self.assertEqual(env["LANG"], "de_DE.UTF-8")
+
+    def test_unconfigured_game_without_session_locale_is_untouched(self):
+        env = {"LANG": "en_US.UTF-8"}
+        self.assertEqual(self.locale(env), env)
+
+    def test_invalid_names_are_ignored(self):
+        env = {"LANG": "de_DE; rm -rf /"}
+        self.assertEqual(self.locale(env, True), env)
+
+    def test_configured_lang_reads_only_the_games_own_entry(self):
+        config = {"games": {"1": {"LANG": "de_DE.UTF-8"}, "2": {}}}
+        self.assertTrue(self.configured(config, "1"))
+        self.assertFalse(self.configured(config, "2"))
+        self.assertFalse(self.configured(config, "3"))
+
+
 class ProducerAcquireGameEnvironmentTest(unittest.TestCase):
     def test_prefixed_opt_in_enters_only_the_game_environment(self):
         key = "DROIDDECK_GAME_FRAME_ACQUIRE"
@@ -1201,6 +1252,126 @@ class SystemGraphicsLaunchTest(unittest.TestCase):
             self.assertEqual(args, [path, *selected])
             self.assertEqual(actual_env["WINESERVER"], "/sync-pack/wineserver")
             self.assertEqual(actual_env["DD_SYNC_PACK"], "selected")
+
+
+class LaunchSettingsRecordTest(unittest.TestCase):
+    def test_names_only_the_launched_game_settings_tool_arguments_and_effective_fex(self):
+        config = {"version": 1, "shared": {"DXVK_HUD": "fps"},
+                  "games": {"42": {"FEX_MULTIBLOCK": "0", "WINEDLLOVERRIDES": "a b", "PROTON_LOG": None},
+                            "43": {"FEX_TSOENABLED": "0"}}}
+        command = ["/compat/DroidDeck-Proton/proton", "waitforexitandrun", "/games/My Game/game.exe", "-dx11"]
+        env = {"FEX_MULTIBLOCK": "0", "FEX_TSOENABLED": "1", "DXVK_HUD": "fps"}
+        self.assertEqual([
+            "game 42 settings: FEX_MULTIBLOCK=0 PROTON_LOG unset WINEDLLOVERRIDES='a b'",
+            "game 42 tool: /compat/DroidDeck-Proton/proton",
+            "game 42 launch: '/games/My Game/game.exe' -dx11",
+            "game 42 FEX: FEX_MULTIBLOCK=0 FEX_TSOENABLED=1",
+        ], MODULE["launch_settings"]("42", config, command, env))
+
+    def test_credential_values_are_redacted_and_the_command_is_unchanged(self):
+        config = {"version": 1, "games": {"42": {"STEAM_PASSWORD": "hunter2", "FEX_MULTIBLOCK": "0"}}}
+        command = ["/proton", "waitforexitandrun", "/games/game.exe", "+password", "hunter2", "-dx11",
+                   "--auth-token=abc123", "/secret", "s3cr3t", "-windowed", "+connect", "1.2.3.4"]
+        original = list(command)
+        record = MODULE["launch_settings"]("42", config, command, {})
+        self.assertEqual("game 42 settings: FEX_MULTIBLOCK=0 STEAM_PASSWORD=<redacted>", record[0])
+        self.assertEqual("game 42 launch: /games/game.exe +password <redacted> -dx11 --auth-token=<redacted> "
+                         "/secret <redacted> -windowed +connect 1.2.3.4", record[2])
+        self.assertNotIn("hunter2", "\n".join(record))
+        self.assertNotIn("abc123", "\n".join(record))
+        self.assertNotIn("s3cr3t", "\n".join(record))
+        self.assertEqual(original, command)
+
+    def test_a_companion_packages_arguments_are_hidden(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            companions = home / ".config/droiddeck/companions.json"
+            companions.parent.mkdir(parents=True)
+            companions.write_text(json.dumps({"games": {"42": {"id": "overlay", "args": ["-link", "s3cr3t"]}}}))
+            probe = home / "proton"
+            probe.write_text("#!" + sys.executable + "\nimport sys\nprint(sys.argv[2:])\n")
+            probe.chmod(0o755)
+            env = dict(os.environ, HOME=tmp, STEAM_COMPAT_DATA_PATH=str(home / "compatdata/42"))
+            game = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "waitforexitandrun",
+                                   "/games/game.exe", "-dx11"], env=env, text=True, capture_output=True, check=True)
+        self.assertEqual("['/games/game.exe', '-dx11', '-link', 's3cr3t']", game.stdout.strip())
+        self.assertIn("droiddeck-game-env: game 42 launch: /games/game.exe -dx11 <redacted> <redacted>\n", game.stderr)
+        self.assertNotIn("s3cr3t", game.stderr)
+
+    def test_paths_and_ordinary_options_naming_no_credential_stay_visible(self):
+        command = ["/proton", "waitforexitandrun", "/games/tokens/game.exe", "-passes", "2", "-skipintro",
+                   "-width=1280", "-user", "player"]
+        self.assertEqual("game 42 launch: /games/tokens/game.exe -passes 2 -skipintro -width=1280 -user player",
+                         MODULE["launch_settings"]("42", None, command, {})[2])
+
+    def test_colon_form_credential_values_are_redacted(self):
+        command = ["/proton", "waitforexitandrun", "/games/game.exe", "/password:hunter2", "-token:xyz",
+                   "-res:1280x720", "C:\\Games\\game.exe"]
+        record = MODULE["launch_settings"]("42", None, command, {})
+        self.assertEqual("game 42 launch: /games/game.exe /password:<redacted> -token:<redacted> -res:1280x720 "
+                         "'C:\\Games\\game.exe'", record[2])
+        self.assertNotIn("hunter2", "\n".join(record))
+        self.assertNotIn("xyz", "\n".join(record))
+
+    def test_url_credentials_inside_values_are_redacted_and_the_rest_stays_visible(self):
+        config = {"version": 1, "games": {"42": {
+            "DATABASE_URL": "https://user:hunter2@db.example/app?mode=ro&access_token=abc123&lang=en",
+            "PROXY": "socks5://proxy.example:1080", "MAIL": "me@example.org"}}}
+        command = ["/proton", "waitforexitandrun", "/games/game.exe", "-connect=wss://bob:s3cr3t@host:9000/play",
+                   "https://host/join?ticket=xyz&room=7", "-res:1280x720"]
+        original = list(command)
+        record = MODULE["launch_settings"]("42", config, command, {})
+        self.assertEqual("game 42 settings: DATABASE_URL='https://<redacted>@db.example/app?mode=ro"
+                         "&access_token=<redacted>&lang=en' MAIL=me@example.org PROXY=socks5://proxy.example:1080",
+                         record[0])
+        self.assertEqual("game 42 launch: /games/game.exe '-connect=wss://<redacted>@host:9000/play' "
+                         "'https://host/join?ticket=<redacted>&room=7' -res:1280x720", record[2])
+        for secret in ("user", "hunter2", "abc123", "bob", "s3cr3t", "xyz"):
+            self.assertNotIn(secret, "\n".join(record))
+        self.assertEqual(original, command)
+
+    def test_credential_named_fex_values_are_redacted_on_the_fex_line(self):
+        config = {"version": 1, "games": {"42": {"FEX_TOKEN": "abc", "FEX_MULTIBLOCK": "0"}}}
+        record = MODULE["launch_settings"]("42", config, ["/proton", "waitforexitandrun"],
+                                           {"FEX_TOKEN": "abc", "FEX_MULTIBLOCK": "0"})
+        self.assertEqual("game 42 settings: FEX_MULTIBLOCK=0 FEX_TOKEN=<redacted>", record[0])
+        self.assertEqual("game 42 FEX: FEX_MULTIBLOCK=0 FEX_TOKEN=<redacted>", record[3])
+        self.assertNotIn("abc", "\n".join(record))
+
+    def test_a_game_without_own_settings_or_valid_configuration_says_so(self):
+        for config in (None, {"version": 1}, {"version": 1, "games": []}, [], {"version": 1, "games": {"42": "x"}}):
+            with self.subTest(config=config):
+                self.assertEqual([
+                    "game 42 settings: none",
+                    "game 42 tool: /proton",
+                    "game 42 launch: none",
+                    "game 42 FEX: FEX defaults",
+                ], MODULE["launch_settings"]("42", config, ["/proton", "waitforexitandrun"], {}))
+
+    def test_game_launch_writes_the_record_and_installer_runs_do_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            config = home / ".config/droiddeck/game-environment.json"
+            config.parent.mkdir(parents=True)
+            config.write_text(json.dumps({"version": 1, "shared": {"FEX_MULTIBLOCK": "1", "FEX_TSOENABLED": "0"},
+                                          "games": {"42": {"FEX_MULTIBLOCK": "0", "FEX_TSOENABLED": "1"},
+                                                    "43": {"FEX_X87REDUCEDPRECISION": "1"}}}))
+            probe = home / "proton"
+            probe.write_text("#!" + sys.executable + "\nimport os\nprint(os.environ.get('FEX_MULTIBLOCK', ''))\n")
+            probe.chmod(0o755)
+            env = {key: value for key, value in os.environ.items() if not key.startswith("FEX_")}
+            env.update(HOME=tmp, STEAM_COMPAT_DATA_PATH=str(home / "compatdata/42"))
+            game = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "waitforexitandrun"],
+                                  env=env, text=True, capture_output=True, check=True)
+            installer = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "run"],
+                                       env=env, text=True, capture_output=True, check=True)
+        self.assertEqual("0", game.stdout.strip())
+        self.assertIn("droiddeck-game-env: game 42 settings: FEX_MULTIBLOCK=0 FEX_TSOENABLED=1\n", game.stderr)
+        self.assertIn("droiddeck-game-env: game 42 tool: %s\n" % probe, game.stderr)
+        self.assertIn("droiddeck-game-env: game 42 launch: none\n", game.stderr)
+        self.assertIn("droiddeck-game-env: game 42 FEX: FEX_MULTIBLOCK=0 FEX_TSOENABLED=1\n", game.stderr)
+        self.assertNotIn("FEX_X87REDUCEDPRECISION", game.stderr)
+        self.assertNotIn("game 42 settings", installer.stderr)
 
 
 class SlayTheSpire2LaunchTest(unittest.TestCase):
@@ -2540,6 +2711,9 @@ class GameEnvironmentTest(unittest.TestCase):
                                             env=env, text=True, capture_output=True, check=True)
                     self.assertEqual(json.loads(result.stdout.strip()),
                                      ["waitforexitandrun", str(expected), "-arg"])
+                    self.assertIn("droiddeck-game-env: game 42 tool: %s\n" % proton, result.stderr)
+                    self.assertIn("droiddeck-game-env: game 42 launch: %s -arg\n" % shlex.quote(str(expected)),
+                                  result.stderr)
 
     def test_deep_rock_gdk_avoids_the_raytracing_pipeline_crash(self):
         game = "/game/FSD/Binaries/WinGDK/FSD-WinGDK-Shipping.exe"

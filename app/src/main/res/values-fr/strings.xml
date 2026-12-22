@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Souris</string>
     <string name="mode_pen_touch">Tactile</string>
     <string name="mode_pen_button">Bouton latéral</string>
+    <string name="mode_pen_palm">Rejet de la paume</string>
     <string name="mode_osc">Commandes à l\'écran</string>
     <string name="mode_osc_note">Le mode automatique affiche les commandes à l\'écran lorsqu\'aucune manette n\'est connectée.</string>
     <string name="osc_steam_touch">Tactile Steam (bêta)</string>
@@ -312,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">Inverser A/B et X/Y</string>
+    <string name="switch_pro_input_hint">Pour le joueur 1 : choisissez la manette qui envoie A à droite et X en haut. Laissez désactivé pour la disposition Xbox.</string>
     <string name="mode_controller_x360">Manette Xbox 360</string>
     <string name="mode_controller_note">Deck : bouton d\'accès rapide et gyroscope. Steam Controller : idem, avec détection de la prise en main sur les boutons arrière. DualShock 4 et DualSense : gyroscope, et les trackpads servent de pavé tactile. Xbox 360 : utilisez Guide+A pour ouvrir l\'accès rapide.</string>
     <string name="mode_back">Retour</string>
@@ -548,6 +551,7 @@
     <string name="game_settings_default">Par défaut</string>
     <string name="game_settings_default_detail">Remet tout ce qui a été modifié pour ce jeu aux paramètres de l\'application.</string>
     <string name="game_sync_custom">Variables de synchronisation personnalisées</string>
+    <string name="game_locale_title">Région</string>
     <string name="comp_game_proton_live">Le choix de Proton pour %1$s est enregistré et disponible dès maintenant dans Steam.</string>
     <string name="comp_game_proton_next">Le choix de Proton pour %1$s est enregistré. Redémarrez Steam avant de lancer le jeu.</string>
     <string name="comp_game_proton_not_runnable">%1$s ne peut pas utiliser le Proton sélectionné sur cet appareil.</string>
@@ -833,6 +837,8 @@
     <string name="drawer_relative_mouse_off">Désactivé</string>
     <string name="drawer_pc_keyboard">Clavier PC</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Champs de texte du bureau</string>
+    <string name="drawer_desktop_keyboard_none">Rien</string>
     <string name="drawer_second_screen">Deuxième écran</string>
     <string name="drawer_second_screen_shows">Afficher</string>
     <string name="drawer_android_apps">Applications Android</string>
@@ -889,6 +895,10 @@
     <string name="setup_gpu_untested">GPU non testé</string>
     <string name="setup_gpu_unsupported">GPU non pris en charge</string>
     <string name="setup_gpu_bridged">GPU via le pont Mali</string>
+    <string name="setup_gpu_venus">GPU via Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s via la virtualisation Vulkan Venus</string>
+    <string name="setup_gpu_open_driver">GPU via un pilote libre</string>
+    <string name="setup_gpu_open_driver_detail">%s via le pilote GPU libre sélectionné</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s : %2$s</string>
     <string name="setup_gpu_unsupported_detail">Aucun moteur graphique compatible n’est disponible ; %1$s peut afficher un écran noir.</string>
@@ -2202,6 +2212,8 @@
     <string name="bottom_bar_show">Afficher la barre</string>
     <string name="bottom_brightness">Luminosité de l’écran inférieur</string>
     <string name="bottom_screen_off">Éteindre l’écran du bas</string>
+    <string name="phone_screen_off">Éteindre cet écran</string>
+    <string name="phone_screen_keep_on">Garder cet écran allumé</string>
     <string name="bottom_page_guides">Guides</string>
     <string name="bottom_guides_no_game">Lancez un jeu pour voir ses guides Steam ici.</string>
     <string name="bottom_guides_continue">Reprendre la lecture</string>
@@ -2751,6 +2763,11 @@
     <string name="display_filter_live">S\'applique en direct. Partagé entre Steam et le bureau.</string>
     <string name="display_filter_note">FSR, GSR et NIS s\'appliquent lors de l\'agrandissement de l\'image de la session. « Netteté seule » fonctionne aussi sans agrandissement.</string>
     <string name="display_sharpness">Netteté du filtre</string>
+    <string name="display_desktop_compositor">Compositeur du bureau</string>
+    <string name="display_software_rendering">Forcer le rendu logiciel</string>
+    <string name="display_software_rendering_hint">Activer cette option peut corriger un écran noir ou des erreurs de rendu en mode bureau sur certains appareils, mais peut réduire les performances.</string>
+    <string name="display_software_rendering_locked">Conflit de configuration ; impossible à modifier</string>
+    <string name="display_software_rendering_failed">Impossible de modifier le rendu logiciel</string>
     <string name="display_look_filter">%1$s Règle la mise à l\'échelle sur %2$s.</string>
     <string name="display_match_screen">Adapter à l\'écran (%1$d×%2$d)</string>
     <string name="display_follow_screen">Suivre l\'écran (s\'adapte au pliage et au dépliage)</string>
@@ -4097,6 +4114,8 @@
     <string name="session_end_steam_sigill">Steam s\'est arrêté sur une instruction illégale (SIGILL). Il peut s\'agir d\'un problème de compatibilité des instructions CPU ou d\'un plantage du client. Partagez les journaux avec les détails de votre appareil.</string>
     <string name="session_end_steam_try_x64">Vous pouvez essayer Paramètres Steam → Client Steam → x86-64 (expérimental). Cela nécessite un téléchargement supplémentaire et peut être plus lent.</string>
     <string name="session_end_vulkan_device">Le pilote graphique Linux n\'a trouvé aucun périphérique Vulkan utilisable. Vérifiez que le pilote GPU Linux sélectionné prend en charge ce GPU.</string>
+    <string name="session_end_gpu_device_lost">Le pilote graphique ne répond plus (VK_ERROR_DEVICE_LOST). Essayez de désactiver l’affichage sans copie ou de limiter la fréquence d’images.</string>
+    <string name="session_end_gpu_device_lost_venus">Le pilote graphique ne répond plus (VK_ERROR_DEVICE_LOST). Essayez d’activer Mali (Venus) dans la configuration, de désactiver l’affichage sans copie ou de limiter la fréquence d’images.</string>
     <string name="session_end_gpu_unsupported">Cette session ne peut pas démarrer, car ce GPU n\'a aucun pilote Vulkan Linux compatible dans la configuration actuelle. Les pilotes Adreno Turnip ne peuvent pas prendre en charge les GPU MediaTek/Mali.</string>
     <string name="session_end_inet_blocked">Android bloque l\'accès réseau de DroidDeck, ce qui empêche aussi les connexions locales internes de Steam. Autorisez l\'accès au réseau ou aux données mobiles pour DroidDeck dans Infos sur l\'appli, puis réessayez.</string>
     <string name="setup_group_memory">Mémoire</string>
@@ -4745,14 +4764,9 @@
     <string name="drawer_open_steam_qam">Ouvrir</string>
     <string name="report_problem">Signaler un problème</string>
     <string name="report_problem_hint">Partage les journaux de cette session pour un rapport de bug</string>
-    <string name="drawer_hint_steam">Retour ouvre ce menu · Retour deux fois ouvre le menu de Steam</string>
-    <string name="drawer_hint">Retour ouvre ce menu</string>
-    <string name="drawer_hint_button">%1$s ouvre ce menu</string>
-    <string name="drawer_hint_steam_inverted">Retour deux fois ouvre ce menu · Retour une fois ouvre le menu de Steam</string>
     <string name="drawer_corner_tap">Toucher le coin ouvre ce menu</string>
     <string name="drawer_docked_menu_controller">Les commandes physiques peuvent utiliser l\'écran inférieur</string>
     <string name="drawer_corner_tap_hint">Touchez deux fois le coin en haut à droite, pour les appareils sans bouton Retour</string>
-    <string name="drawer_handle">Ouvrir le menu de session</string>
     <string name="play_needs_you">Des réglages vous attendent</string>
     <string name="library_accounts">Comptes de boutiques</string>
     <string name="library_account_sign_in">Se connecter</string>

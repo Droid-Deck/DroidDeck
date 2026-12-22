@@ -15,6 +15,7 @@
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -186,7 +187,7 @@ static constexpr size_t FAKE_INPUT_RING_SIZE =
 static constexpr size_t DECK_IMU_BLOCK_SIZE = 64;
 static constexpr size_t FAKE_INPUT_RING_PAD_TYPE_OFFSET = 44;
 static constexpr uint32_t PAD_TYPE_DECK = 0, PAD_TYPE_STEAM = 1, PAD_TYPE_XBOX = 2, PAD_TYPE_DS4 = 3,
-                          PAD_TYPE_DUALSENSE = 4, PAD_TYPE_LAST = PAD_TYPE_DUALSENSE,
+                          PAD_TYPE_DUALSENSE = 4, PAD_TYPE_SWITCH_PRO = 6, PAD_TYPE_LAST = PAD_TYPE_SWITCH_PRO,
                           PAD_TYPE_MOUSE = 5;
 static constexpr uint32_t PAD_TYPE_SET = 0x80000000u;
 
@@ -207,6 +208,8 @@ struct UinputDescription {
 static constexpr size_t UINPUT_FILE_SIZE = FAKE_INPUT_RING_SIZE + sizeof(UinputDescription);
 
 struct FakeController {
+  std::optional<uint32_t> opened_pad_type;
+  bool detached = false;
   char *event = nullptr;
   const UinputDescription *uinput = nullptr;
   int slot = -1;
@@ -520,6 +523,23 @@ __attribute__((constructor)) static void library_init() {
   controller_map();
 }
 
+__attribute__((visibility("hidden"))) static int connect_app_socket(const char *name, int flags) {
+  int sock = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | flags, 0);
+  if (sock < 0)
+    return -1;
+
+  struct sockaddr_un addr = {};
+  addr.sun_family = AF_UNIX;
+  memcpy(addr.sun_path + 1, name, strlen(name));
+  socklen_t addrlen = offsetof(struct sockaddr_un, sun_path) + 1 + strlen(name);
+
+  if (connect(sock, reinterpret_cast<struct sockaddr *>(&addr), addrlen) < 0) {
+    syscall(SYS_close, sock);
+    return -1;
+  }
+  return sock;
+}
+
 __attribute__((visibility("hidden"))) static uint64_t monotonic_us();
 static std::atomic<uint64_t> haptics_us{0};
 
@@ -529,20 +549,9 @@ send_vibration(int strong, int weak, uint16_t duration_ms, uint16_t slot) {
   if (!fake_vibration_enabled())
     return;
 
-  int sock = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+  int sock = connect_app_socket("droiddeck-rumble", SOCK_NONBLOCK);
   if (sock < 0)
     return;
-
-  struct sockaddr_un addr = {};
-  addr.sun_family = AF_UNIX;
-  const char *name = "droiddeck-rumble";
-  memcpy(addr.sun_path + 1, name, strlen(name));
-  socklen_t addrlen = offsetof(struct sockaddr_un, sun_path) + 1 + strlen(name);
-
-  if (connect(sock, reinterpret_cast<struct sockaddr *>(&addr), addrlen) < 0) {
-    syscall(SYS_close, sock);
-    return;
-  }
 
   uint16_t data[4];
   data[0] = static_cast<uint16_t>(strong);
@@ -811,10 +820,22 @@ __attribute__((visibility("hidden"))) static bool process_alive(pid_t pid) {
   return pid > 0 && (kill(pid, 0) == 0 || errno == EPERM);
 }
 
+static bool fake_deck_enabled();
+static uint32_t live_pad_type();
+static bool is_evdev_pad_type(uint32_t type);
+
 __attribute__((visibility("hidden"))) static int
 open_fake_input_ring(const char *event, int flags) {
   int slot = get_event_number(event);
   bool virtual_pad = slot >= UINPUT_EVENT_BASE;
+  std::optional<uint32_t> opened_pad_type;
+  if (slot == 0 && fake_deck_enabled()) {
+    opened_pad_type = live_pad_type();
+    if (!is_evdev_pad_type(*opened_pad_type)) {
+      errno = ENODEV;
+      return -1;
+    }
+  }
   std::string ring_path = virtual_pad ? uinput_ring_path(slot) : get_ring_path_for_slot(slot);
   size_t mapping_size = virtual_pad ? UINPUT_FILE_SIZE : FAKE_INPUT_RING_SIZE + DECK_IMU_BLOCK_SIZE;
   if (ring_path.empty()) {
@@ -856,6 +877,7 @@ open_fake_input_ring(const char *event, int flags) {
   auto controller = std::make_shared<FakeController>();
   controller->event = strdup(event);
   controller->slot = slot;
+  controller->opened_pad_type = opened_pad_type;
   controller->ring = ring;
   controller->uinput = description;
   controller->mapping_size = mapping_size;
@@ -966,8 +988,14 @@ __attribute__((visibility("hidden"))) static bool is_fake_input_fd(int fd) {
 
 static bool fake_pad_withdrawn(const FakeController &fake);
 
-static bool controller_gone(const FakeController &fake) {
-  return ring_generation(fake.ring) != fake.generation || fake_pad_withdrawn(fake);
+static bool controller_gone(FakeController &fake) {
+  if (fake.detached || ring_generation(fake.ring) != fake.generation) return true;
+  // A descriptor cannot change its button map, even if event0 switches back before close.
+  if (fake.opened_pad_type) {
+    fake.detached = *fake.opened_pad_type != live_pad_type();
+    return fake.detached;
+  }
+  return fake_pad_withdrawn(fake);
 }
 
 __attribute__((visibility("hidden"))) static bool fake_fd_is_stale(int fd) {
@@ -977,7 +1005,7 @@ __attribute__((visibility("hidden"))) static bool fake_fd_is_stale(int fd) {
   return controller != controller_map().end() && controller_gone(*controller->second);
 }
 
-static bool fake_has_unread_data(const FakeController &fake) {
+static bool fake_has_unread_data(FakeController &fake) {
   if (controller_gone(fake))
     return false;
   if (fake.keyframe_remaining > 0) return true;
@@ -1039,6 +1067,7 @@ struct UinputWriter {
   std::vector<struct input_event> pending;
   uint32_t buttons = 0;
   int16_t axes[8] = {};
+  int desktop = -1;
 };
 
 static std::unordered_map<int, std::shared_ptr<UinputWriter>> &uinput_map() {
@@ -1073,6 +1102,95 @@ __attribute__((visibility("hidden"))) static int open_uinput(int flags) {
 __attribute__((visibility("hidden"))) static bool is_gamepad(const UinputDescription &d) {
   return test_bit(d.evbits, sizeof(d.evbits), EV_KEY) && test_bit(d.keybits, sizeof(d.keybits), BTN_SOUTH) &&
          test_bit(d.evbits, sizeof(d.evbits), EV_ABS) && test_bit(d.absbits, sizeof(d.absbits), ABS_X);
+}
+
+static constexpr const char *DESKTOP_INPUT_SOCKET = "droiddeck-uinput";
+static constexpr uint32_t DESKTOP_INPUT_MAGIC = 0x4655444b;
+static constexpr int DESKTOP_INPUT_SEND_TIMEOUT_MS = 200;
+
+struct DesktopInputHeader {
+  uint32_t magic;
+  int32_t abs_x_min, abs_x_max, abs_y_min, abs_y_max;
+};
+
+struct DesktopInputEvent {
+  uint16_t type;
+  uint16_t code;
+  int32_t value;
+};
+
+static_assert(sizeof(DesktopInputHeader) == 20 && sizeof(DesktopInputEvent) == 8,
+              "desktop input records must stay ABI-stable");
+
+__attribute__((visibility("hidden"))) static bool has_keyboard_keys(const UinputDescription &d) {
+  for (int code = KEY_ESC; code < BTN_MISC; code++)
+    if (test_bit(d.keybits, sizeof(d.keybits), code)) return true;
+  return false;
+}
+
+__attribute__((visibility("hidden"))) static bool is_absolute_pointer(const UinputDescription &d) {
+  return test_bit(d.evbits, sizeof(d.evbits), EV_ABS) && test_bit(d.absbits, sizeof(d.absbits), ABS_X) &&
+         test_bit(d.absbits, sizeof(d.absbits), ABS_Y) &&
+         (test_bit(d.keybits, sizeof(d.keybits), BTN_LEFT) || test_bit(d.keybits, sizeof(d.keybits), BTN_TOUCH)) &&
+         d.absinfo[ABS_X].maximum > d.absinfo[ABS_X].minimum && d.absinfo[ABS_Y].maximum > d.absinfo[ABS_Y].minimum;
+}
+
+__attribute__((visibility("hidden"))) static bool is_desktop_input(const UinputDescription &d) {
+  return test_bit(d.evbits, sizeof(d.evbits), EV_KEY) &&
+         (has_keyboard_keys(d) || test_bit(d.keybits, sizeof(d.keybits), BTN_LEFT) || is_absolute_pointer(d));
+}
+
+__attribute__((visibility("hidden"))) static bool send_all(int sock, const void *data, size_t size) {
+  const auto *bytes = static_cast<const uint8_t *>(data);
+  while (size > 0) {
+    ssize_t sent = send(sock, bytes, size, MSG_NOSIGNAL);
+    if (sent < 0 && errno == EINTR) continue;
+    if (sent <= 0) return false;
+    bytes += sent;
+    size -= static_cast<size_t>(sent);
+  }
+  return true;
+}
+
+__attribute__((visibility("hidden"))) static void close_desktop_input(UinputWriter &w) {
+  if (w.desktop < 0) return;
+  syscall(SYS_close, w.desktop);
+  w.desktop = -1;
+}
+
+__attribute__((visibility("hidden"))) static int connect_desktop_input(const UinputDescription &d) {
+  int sock = connect_app_socket(DESKTOP_INPUT_SOCKET, 0);
+  if (sock < 0) return -1;
+  struct timeval timeout = {0, DESKTOP_INPUT_SEND_TIMEOUT_MS * 1000};
+  setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+  bool absolute = is_absolute_pointer(d);
+  DesktopInputHeader header = {DESKTOP_INPUT_MAGIC,
+                               absolute ? d.absinfo[ABS_X].minimum : 0,
+                               absolute ? d.absinfo[ABS_X].maximum : 0,
+                               absolute ? d.absinfo[ABS_Y].minimum : 0,
+                               absolute ? d.absinfo[ABS_Y].maximum : 0};
+  if (!send_all(sock, &header, sizeof(header))) {
+    syscall(SYS_close, sock);
+    return -1;
+  }
+  return sock;
+}
+
+__attribute__((visibility("hidden"))) static void forward_desktop_input(UinputWriter &w) {
+  if (w.desktop < 0 || w.pending.empty()) return;
+  DesktopInputEvent events[64];
+  size_t count = 0;
+  for (const struct input_event &ev : w.pending) {
+    events[count++] = {ev.type, ev.code, ev.value};
+    if (count == sizeof(events) / sizeof(events[0]) || &ev == &w.pending.back()) {
+      if (!send_all(w.desktop, events, count * sizeof(events[0]))) {
+        Logger::log("uinput: \"%s\" lost the desktop compositor: %s\n", w.description.name, strerror(errno));
+        close_desktop_input(w);
+        return;
+      }
+      count = 0;
+    }
+  }
 }
 
 __attribute__((visibility("hidden"))) static void unpublish_uinput(UinputWriter &w) {
@@ -1170,6 +1288,7 @@ __attribute__((visibility("hidden"))) static int publish_uinput(UinputWriter &w)
 }
 
 __attribute__((visibility("hidden"))) static void flush_uinput(UinputWriter &w) {
+  forward_desktop_input(w);
   if (!w.published || w.pending.empty()) {
     w.pending.clear();
     return;
@@ -1262,6 +1381,7 @@ ioctl_uinput(UinputWriter &w, ioctl_request_t op, void *argp) {
   }
   if (number == _IOC_NR(UI_DEV_DESTROY)) {
     if (getpid() == w.owner) unpublish_uinput(w);
+    close_desktop_input(w);
     w.created = false;
     return 0;
   }
@@ -1305,8 +1425,13 @@ ioctl_uinput(UinputWriter &w, ioctl_request_t op, void *argp) {
   case _IOC_NR(UI_DEV_CREATE):
     w.created = true;
     if (!is_gamepad(d)) {
-      Logger::log("uinput: \"%s\" %04x:%04x is not a gamepad; its events are dropped\n", d.name,
-                  d.id.vendor, d.id.product);
+      if (is_desktop_input(d)) w.desktop = connect_desktop_input(d);
+      if (w.desktop >= 0)
+        Logger::log("uinput: \"%s\" %04x:%04x goes to the desktop compositor\n", d.name, d.id.vendor,
+                    d.id.product);
+      else
+        Logger::log("uinput: \"%s\" %04x:%04x is not a gamepad; its events are dropped\n", d.name,
+                    d.id.vendor, d.id.product);
       return 0;
     }
     if (publish_uinput(w) < 0) {
@@ -1334,6 +1459,7 @@ __attribute__((visibility("hidden"))) static void close_uinput(int fd) {
   auto it = uinput_map().find(fd);
   if (it == uinput_map().end()) return;
   if (getpid() == it->second->owner) unpublish_uinput(*it->second);
+  close_desktop_input(*it->second);
   uinput_map().erase(it);
 }
 
@@ -1532,6 +1658,7 @@ __attribute__((visibility("hidden"))) static uint32_t session_pad_type() {
     if (!env_ready()) return PAD_TYPE_DECK;
     const char *env = getenv("FAKE_EVDEV_PAD_TYPE");
     type = env && !strcmp(env, "steamcontroller") ? PAD_TYPE_STEAM
+         : env && !strcmp(env, "switchpro") ? PAD_TYPE_SWITCH_PRO
          : env && !strcmp(env, "xbox360") ? PAD_TYPE_XBOX
          : env && !strcmp(env, "dualshock4") ? PAD_TYPE_DS4
          : env && !strcmp(env, "dualsense") ? PAD_TYPE_DUALSENSE : PAD_TYPE_DECK;
@@ -1801,9 +1928,11 @@ __attribute__((visibility("hidden"))) static bool is_triton_hidraw_path(const ch
   return pathname && fake_triton_enabled() && !strcmp(pathname, TRITON_HIDRAW_PATH) && triton_connected();
 }
 
+static bool is_evdev_pad_type(uint32_t type) { return type == PAD_TYPE_XBOX || type == PAD_TYPE_SWITCH_PRO; }
+
 __attribute__((visibility("hidden"))) static bool is_withdrawn_pad_path(const char *pathname) {
   if (!fake_deck_enabled() || !pathname || strncmp(pathname, "/dev/input/", 11)) return false;
-  if (live_pad_type() == PAD_TYPE_XBOX) return false;
+  if (is_evdev_pad_type(live_pad_type())) return false;
   const char *event = strrchr(pathname, '/') + 1;
   if (strncmp(event, "event", 5) && strncmp(event, "js", 2)) return false;
   int number = get_event_number(event);
@@ -1822,6 +1951,30 @@ static bool fake_pad_withdrawn(const FakeController &fake) {
   char path[64];
   snprintf(path, sizeof(path), "/dev/input/%s", fake.event);
   return is_withdrawn_pad_path(path);
+}
+
+// Only Steam consumes the Switch Pro SDL mapping. Direct game readers keep analog triggers.
+static bool steam_switch_pro(const FakeController &fake) {
+  return fake.opened_pad_type == PAD_TYPE_SWITCH_PRO && is_steam_client();
+}
+
+static uint16_t switch_pro_key(uint16_t code) {
+  // SDL maps the west and north face positions to b3 and b2.
+  return code == BTN_X ? BTN_Y : code == BTN_Y ? BTN_X : code;
+}
+
+static constexpr int kSwitchTriggerThreshold = 128;
+
+static void present_pad_event(bool pro, const FakeController &fake, input_event &ev) {
+  if (pro && ev.type == EV_KEY) {
+    ev.code = switch_pro_key(ev.code);
+  } else if (pro && ev.type == EV_ABS && (ev.code == ABS_BRAKE || ev.code == ABS_GAS)) {
+    ev.type = EV_KEY;
+    ev.code = ev.code == ABS_BRAKE ? BTN_TL2 : BTN_TR2;
+    ev.value = ev.value >= kSwitchTriggerThreshold;
+  } else if (ev.type == EV_ABS) {
+    ev.code = presented_abs_code(fake, ev.code);
+  }
 }
 
 static inline void put16(uint8_t *at, int value) {
@@ -2628,11 +2781,11 @@ __attribute__((visibility("hidden"))) static unsigned pad_type_minor(uint32_t ty
 
 __attribute__((visibility("hidden"))) static void *pad_type_thread(void *) {
   static const char *kNames[] = {"Steam Deck controller", "Steam Controller", "Xbox 360 controller",
-                                 "DualShock 4", "DualSense"};
+                                 "DualShock 4", "DualSense", "mouse", "Nintendo Switch Pro Controller"};
   uint32_t was = live_pad_type();
   bool paired = fake_triton_enabled() && triton_connected();
   if (fake_deck_enabled())
-    Logger::log("pad: a %s at start%s\n", kNames[was % 5], paired ? ", the paired Steam Controller connected" : "");
+    Logger::log("pad: a %s at start%s\n", (was <= PAD_TYPE_LAST ? kNames[was] : "unknown controller"), paired ? ", the paired Steam Controller connected" : "");
   else
     Logger::log("pad: built-in pad off, paired Steam Controller %s at start\n", paired ? "connected" : "disconnected");
   for (;;) {
@@ -2648,15 +2801,15 @@ __attribute__((visibility("hidden"))) static void *pad_type_thread(void *) {
     }
     if (!fake_deck_enabled()) continue;
     uint32_t now = live_pad_type();
-    if (now == was || now > PAD_TYPE_LAST) continue;
+    if (now == was || now == PAD_TYPE_MOUSE || now > PAD_TYPE_LAST) continue;
     int removed = pad_type_uevent(was, "remove");
     struct timespec settle = {0, 300 * 1000 * 1000};
     real_nanosleep(&settle, nullptr);
     int added = pad_type_uevent(now, "add");
     bool shared = process_is_steam_client();
-    if (shared && was != PAD_TYPE_XBOX) poke_hidraw_watchers(pad_type_minor(was));
-    if (shared && now != PAD_TYPE_XBOX) poke_hidraw_watchers(pad_type_minor(now));
-    if (shared && (was == PAD_TYPE_XBOX || now == PAD_TYPE_XBOX)) {
+    if (shared && !is_evdev_pad_type(was)) poke_hidraw_watchers(pad_type_minor(was));
+    if (shared && !is_evdev_pad_type(now)) poke_hidraw_watchers(pad_type_minor(now));
+    if (shared && (is_evdev_pad_type(was) || is_evdev_pad_type(now))) {
       std::string node = std::string(fake_hook_dir()) + "/event0";
       std::string aside = std::string(fake_hook_dir()) + "/.event0-switching";
       if (rename(node.c_str(), aside.c_str()) == 0) {
@@ -3943,6 +4096,12 @@ EXPORT int ioctl(int fd, ioctl_request_t op, ...) {
   const char *event = controller->second->event ? controller->second->event : "event0";
   int event_number = controller->second->slot;
   const UinputDescription *made = controller->second->uinput;
+  if (controller->second->opened_pad_type && controller_gone(*controller->second)) {
+    errno = ENODEV;
+    return -1;
+  }
+  const bool switch_pro = controller->second->opened_pad_type == PAD_TYPE_SWITCH_PRO;
+  const bool steam_mapping = steam_switch_pro(*controller->second);
 
   if (controller->second->mouse) {
     int result = ioctl_mouse(op, argp);
@@ -3967,6 +4126,9 @@ EXPORT int ioctl(int fd, ioctl_request_t op, ...) {
         id.vendor = X360_VENDOR_ID;
         id.product = X360_PRODUCT_ID;
       }
+    } else if (switch_pro) {
+      id.vendor = 0x057e;
+      id.product = 0x2009;
     } else if (presents_steam_virtual()) {
       id.vendor = STEAM_VIRTUAL_VENDOR_ID;
       id.product = STEAM_VIRTUAL_PRODUCT_ID;
@@ -3987,7 +4149,8 @@ EXPORT int ioctl(int fd, ioctl_request_t op, ...) {
       return 0;
     }
     copy_slot_ioctl_string(op, argp,
-                           presents_steam_virtual() ? STEAM_VIRTUAL_NAME_TEMPLATE
+                           switch_pro ? "Nintendo Switch Pro Controller"
+                           : presents_steam_virtual() ? STEAM_VIRTUAL_NAME_TEMPLATE
                            : (fake_xbox360_identity() ? X360_NAME_TEMPLATE : GAMEPAD_NAME_TEMPLATE),
                            event_number);
     return 0;
@@ -4015,8 +4178,13 @@ EXPORT int ioctl(int fd, ioctl_request_t op, ...) {
     if (!wait_snapshot(controller->second, guard, snap)) return -1;
     unsigned char bitmask[(KEY_MAX + 8) / 8] = {};
     for (size_t i = 0; i < kSnapshotButtonCount; ++i) {
+      uint16_t code = kSnapshotButtons[i];
       if (snap.buttons & (1u << i))
-        bitmask[kSnapshotButtons[i] / 8] |= 1u << (kSnapshotButtons[i] % 8);
+        set_bit(bitmask, sizeof(bitmask), steam_mapping ? switch_pro_key(code) : code);
+    }
+    if (steam_mapping) {
+      if (snap.axes[5] >= kSwitchTriggerThreshold) set_bit(bitmask, sizeof(bitmask), BTN_TL2);
+      if (snap.axes[4] >= kSwitchTriggerThreshold) set_bit(bitmask, sizeof(bitmask), BTN_TR2);
     }
     return copy_ioctl_bits(op, argp, bitmask);
   } else if (type == 0x45 && number == 0x20) {
@@ -4031,11 +4199,11 @@ EXPORT int ioctl(int fd, ioctl_request_t op, ...) {
     Logger::log("Hooking ioctl EVIOCGBIT(EV_KEY, len) for event %s\n", event);
     if (made) return copy_ioctl_bits(op, argp, made->keybits);
     unsigned char bitmask[(KEY_MAX + 8) / 8] = {};
-    const int xbox_buttons[] = {BTN_A,    BTN_B,      BTN_X,      BTN_Y,
-                                BTN_TL,   BTN_TR,     BTN_SELECT, BTN_START,
-                                BTN_MODE, BTN_THUMBL, BTN_THUMBR};
-    for (int button : xbox_buttons)
-      bitmask[button / 8] |= (1 << (button % 8));
+    for (auto code : kSnapshotButtons) set_bit(bitmask, sizeof(bitmask), code);
+    if (steam_mapping) {
+      // Reserve b4 for Capture, b7/b8 for digital ZL/ZR before Minus and Plus.
+      for (int code : {BTN_Z, BTN_TL2, BTN_TR2}) set_bit(bitmask, sizeof(bitmask), code);
+    }
     return copy_ioctl_bits(op, argp, bitmask);
   } else if (type == 0x45 && number == 0x22) {
     Logger::log("Hooking ioctl EVIOCGBIT(EV_REL, len) for event %s\n", event);
@@ -4049,9 +4217,9 @@ EXPORT int ioctl(int fd, ioctl_request_t op, ...) {
     bitmask[ABS_Y / 8] |= (1 << (ABS_Y % 8));
     bitmask[ABS_RX / 8] |= (1 << (ABS_RX % 8));
     bitmask[ABS_RY / 8] |= (1 << (ABS_RY % 8));
-    for (uint16_t trigger : {ABS_GAS, ABS_BRAKE}) {
-      uint16_t code = presented_abs_code(*controller->second, trigger);
-      bitmask[code / 8] |= (1 << (code % 8));
+    if (!steam_mapping) {
+      for (uint16_t trigger : {ABS_GAS, ABS_BRAKE})
+        set_bit(bitmask, sizeof(bitmask), presented_abs_code(*controller->second, trigger));
     }
     bitmask[ABS_HAT0X / 8] |= (1 << (ABS_HAT0X % 8));
     bitmask[ABS_HAT0Y / 8] |= (1 << (ABS_HAT0Y % 8));
@@ -4085,6 +4253,10 @@ EXPORT int ioctl(int fd, ioctl_request_t op, ...) {
     struct input_absinfo abs_info;
     memset(&abs_info, 0, sizeof(abs_info));
     uint16_t code = ring_abs_code(*controller->second, number - 0x40);
+    if (steam_mapping && (code == ABS_GAS || code == ABS_BRAKE || code == ABS_Z || code == ABS_RZ)) {
+      errno = EINVAL;
+      return -1;
+    }
     if (made) {
       abs_info = made->absinfo[number - 0x40];
     } else if (code == ABS_GAS || code == ABS_BRAKE) {
@@ -4121,18 +4293,19 @@ EXPORT int ioctl(int fd, ioctl_request_t op, ...) {
     return 0;
   } else if (type == 0x6A && number == 0x11) {
     Logger::log("Hooking ioctl JSIOCGAXES for event %s\n", event);
-    uint8_t axes = GAMEPAD_AXIS_COUNT;
+    uint8_t axes = steam_mapping ? 6 : GAMEPAD_AXIS_COUNT;
     memcpy(argp, (void *)&axes, sizeof(axes));
     return 0;
   } else if (type == 0x6A && number == 0x12) {
     Logger::log("Hooking ioctl JSIOCGBUTTONS for event %s\n", event);
-    uint8_t buttons = GAMEPAD_BUTTON_COUNT;
+    uint8_t buttons = steam_mapping ? 14 : GAMEPAD_BUTTON_COUNT;
     memcpy(argp, (void *)&buttons, sizeof(buttons));
     return 0;
   } else if (type == 0x6A && number == 0x13) {
     Logger::log("Hooking ioctl JSIOCGNAME(len) for event %s\n", event);
     copy_slot_ioctl_string(op, argp,
-                           presents_steam_virtual() ? STEAM_VIRTUAL_NAME_TEMPLATE
+                           switch_pro ? "Nintendo Switch Pro Controller"
+                           : presents_steam_virtual() ? STEAM_VIRTUAL_NAME_TEMPLATE
                            : (fake_xbox360_identity() ? X360_NAME_TEMPLATE : GAMEPAD_NAME_TEMPLATE),
                            event_number);
     return 0;
@@ -4237,6 +4410,7 @@ static ssize_t read_input(int fd, void *buf, size_t count) {
           const uint8_t *ring_events = reinterpret_cast<const uint8_t *>(fake.ring) +
                                        FAKE_INPUT_RING_HEADER_SIZE;
           std::vector<struct input_event> input_events(events);
+          const bool pro = steam_switch_pro(fake);
           for (size_t i = 0; i < events; ++i) {
             size_t index = (fake.read_seq + i) % FAKE_INPUT_RING_CAPACITY;
             RingEvent stored;
@@ -4247,7 +4421,7 @@ static ssize_t read_input(int fd, void *buf, size_t count) {
             ev.type = stored.type;
             ev.code = stored.code;
             ev.value = stored.value;
-            if (ev.type == EV_ABS) ev.code = presented_abs_code(fake, ev.code);
+            present_pad_event(pro, fake, ev);
           }
           __atomic_thread_fence(__ATOMIC_ACQUIRE);
           if (snap.sequence != __atomic_load_n(&fake.ring->snapshot_seq, __ATOMIC_RELAXED))
@@ -4260,6 +4434,7 @@ static ssize_t read_input(int fd, void *buf, size_t count) {
 
       size_t events = std::min(requested, fake.keyframe_remaining);
       struct input_event input_events[kNeutralEventCount] = {};
+      const bool pro = steam_switch_pro(fake);
       struct timeval now = {};
       gettimeofday(&now, nullptr);
       for (size_t i = 0; i < events; ++i) {
@@ -4269,7 +4444,7 @@ static ssize_t read_input(int fd, void *buf, size_t count) {
         ev.type = kNeutralEvents[index].type;
         ev.code = kNeutralEvents[index].code;
         ev.value = keyframe_value(fake, ev.type, ev.code);
-        if (ev.type == EV_ABS) ev.code = presented_abs_code(fake, ev.code);
+        present_pad_event(pro, fake, ev);
       }
       ssize_t copied = copy_input_events(buf, input_events, events);
       if (copied > 0) fake.keyframe_remaining -= copied / sizeof(struct input_event);
