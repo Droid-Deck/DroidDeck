@@ -74,7 +74,7 @@ steam_ui_priority() {
 edit_openvr_paths() {
     mkdir -p "$HOME/.config/openvr"
     (
-    flock 6
+    flock -w 5 6 || { echo "OpenVR registry is locked; not editing it" >&2; exit 1; }
     python3 - "$1" "$HOME/.config/openvr/openvrpaths.vrpath" "$HOME/.local/share/Steam/config" "$driver" "$logs" "$steamvr" <<'PY'
 import json
 import os
@@ -153,8 +153,8 @@ PY
 }
 
 register_openvr() {
-    installed || { unregister_openvr; return 0; }
-    [ -f "$driver/bin/linuxarm64/driver_droiddeck.so" ] || { unregister_openvr; return 0; }
+    installed || { unregister_openvr; return; }
+    [ -f "$driver/bin/linuxarm64/driver_droiddeck.so" ] || { unregister_openvr; return; }
     edit_openvr_paths "${1:-register}"
 }
 
@@ -167,11 +167,6 @@ unregister_openxr() {
     case "$(readlink "$HOME/.config/openxr/1/active_runtime.json" 2>/dev/null)" in
     "$steamvr"/*) rm -f "$HOME/.config/openxr/1/active_runtime.json" ;;
     esac
-}
-
-unregister() {
-    unregister_openvr
-    unregister_openxr
 }
 
 idle() {
@@ -256,15 +251,17 @@ install)
     zstd -dc "$pkg" 2>>"$install_log" | tar -x -C "$tmp" opt/steamvr 2>>"$install_log" || { note "extract failed"; rm -rf "$tmp"; exit 1; }
     mkdir -p "$(dirname "$steamvr")"
     rm -rf "$steamvr" && mv "$tmp/opt/steamvr" "$steamvr" && rm -rf "$tmp" "$pkg" || { note "could not move SteamVR into $steamvr"; exit 1; }
-    register_openvr
+    register_openvr || { note "SteamVR is in $steamvr but could not be registered with OpenVR"; exit 1; }
     note "SteamVR installed in $steamvr"
     ;;
 stop)
     stop || exit 1
     ;;
 unregister)
-    if idle; then unregister_openxr; fi
-    if installed; then register_openvr; else unregister_openvr; fi
+    result=0
+    if idle; then unregister_openxr || result=1; fi
+    if installed; then register_openvr || result=1; else unregister_openvr || result=1; fi
+    exit "$result"
     ;;
 start)
     exec 9>"$state/start.lock"
@@ -324,8 +321,7 @@ except FileNotFoundError:
 except OSError as error:
     print("Could not remove SteamVR's crash marker: " + str(error), file=sys.stderr)
 PY
-    register_openvr force
-    mkdir -p "$HOME/.config/openxr/1"
+    register_openvr force || { echo "could not register SteamVR with OpenVR; not starting"; exit 1; }
     ln -sf "$steamvr/steamxr_linuxarm64.json" "$HOME/.config/openxr/1/active_runtime.json"
     chaperone=$HOME/.local/share/Steam/config/chaperone_info.vrchap
     [ -s "$chaperone" ] || cat > "$chaperone" <<'JSON'

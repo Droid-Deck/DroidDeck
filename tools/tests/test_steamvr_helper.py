@@ -1,3 +1,4 @@
+import fcntl
 import hashlib
 import io
 import os
@@ -408,6 +409,72 @@ class SteamVrHelperTest(unittest.TestCase):
         for action in ('status', 'unregister'):
             self.helper_action(action)
             self.assertFalse(vrpath.exists(), action)
+
+    def run_helper(self, action):
+        return subprocess.run(['sh', str(self.helper), action], env=self.environment,
+                              capture_output=True, text=True, timeout=30)
+
+    def owned_registration(self):
+        vrpath, xr = self.registration()
+        vrpath.parent.mkdir(parents=True)
+        xr.parent.mkdir(parents=True)
+        vrpath.write_text(json.dumps({'runtime': [str(self.steamvr), '/opt/other-runtime']}))
+        xr.symlink_to(self.steamvr / 'steamxr_linuxarm64.json')
+        return vrpath, xr
+
+    def test_unregister_reports_a_failed_openxr_removal_and_still_updates_openvr(self):
+        vrpath, xr = self.owned_registration()
+        self.executable(self.commands / 'rm', 'exit 1')
+        self.assertNotEqual(self.run_helper('unregister').returncode, 0)
+        self.assertTrue(xr.is_symlink())
+        self.assertIn(str(self.root / 'driver/droiddeck'), json.loads(vrpath.read_text())['external_drivers'])
+
+    def test_unregister_reports_a_failed_openvr_edit_and_still_removes_openxr(self):
+        for driver_present in (True, False):
+            with self.subTest(driver_present=driver_present):
+                shutil.rmtree(self.home, ignore_errors=True)
+                vrpath, xr = self.owned_registration()
+                if not driver_present:
+                    (self.driver / 'driver_droiddeck.so').unlink()
+                original = vrpath.read_text()
+                self.executable(self.commands / 'python3', 'exit 1')
+                self.assertNotEqual(self.run_helper('unregister').returncode, 0)
+                self.assertFalse(xr.is_symlink())
+                self.assertEqual(vrpath.read_text(), original)
+
+    def test_start_stops_before_openxr_when_openvr_registration_fails(self):
+        vrpath, xr = self.registration()
+        self.executable(self.commands / 'python3', 'exit 1')
+        result = self.run_helper('start')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('could not register SteamVR with OpenVR', result.stdout)
+        self.assertFalse(xr.is_symlink())
+        self.assertFalse((self.runtime / 'droiddeck-steamvr/active').exists())
+        self.assertFalse((self.home / '.local/share/Steam/logs/droiddeck-vrstartup.log').exists())
+
+    def test_install_logs_a_failed_openvr_registration(self):
+        source, size = self.package()
+        self.fake_curl(source, size, 0)
+        self.executable(self.commands / 'python3', 'exit 1')
+        result = self.install()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertTrue((self.root / 'fresh/steamvr/bin/linuxarm64/vrstartup').is_file())
+        self.assertIn('could not be registered with OpenVR', self.install_log())
+        self.assertNotIn('SteamVR installed in', self.install_log())
+
+    def test_a_held_registry_lock_is_waited_on_briefly_and_the_edit_skipped(self):
+        vrpath, xr = self.owned_registration()
+        original = vrpath.read_text()
+        with open(vrpath.parent / '.openvrpaths.lock', 'w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            status = self.run_helper('status')
+            self.assertEqual(status.returncode, 0, status.stderr)
+            self.assertIn('installed=1', status.stdout)
+            self.assertIn('OpenVR registry is locked', status.stderr)
+            self.assertNotEqual(self.run_helper('unregister').returncode, 0)
+            self.assertNotEqual(self.run_helper('start').returncode, 0)
+            self.assertFalse(xr.is_symlink())
+            self.assertEqual(vrpath.read_text(), original)
 
     def launch(self):
         self.executable(self.commands / 'curl', 'echo curl >> "$CURL_CALLS"; exit 22')
