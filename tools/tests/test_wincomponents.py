@@ -2,6 +2,7 @@ import json
 import os
 import runpy
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -12,6 +13,10 @@ GAME_ENV = runpy.run_path(str(BIN / "droiddeck-game-env"))
 
 
 class WinComponentsTest(unittest.TestCase):
+    NET4_CONFIG = ('<configuration><startup><supportedRuntime version="v4.0"/><supportedRuntime version="v2.0.50727"/></startup><runtime>'
+                   '<assemblyBinding xmlns="urn:schemas-microsoft-com:asm.v1"><probing privatePath="bin"/></assemblyBinding>'
+                   '</runtime></configuration>')
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
@@ -468,7 +473,7 @@ class WinComponentsTest(unittest.TestCase):
         self.pick("openal")
         globals_ = GAME_ENV["win_components"].__globals__
         real = runpy.run_path(str(BIN / "droiddeck-wincomponents"))
-        real["apply"].__defaults__ = (self.selection, self.store, self.selection.parent / "no-pending.json", None, None, None)
+        real["apply"].__defaults__ = (self.selection, self.store, self.selection.parent / "no-pending.json", None, None, None, None)
         with mock.patch.dict(globals_, {"runpy": mock.Mock(run_path=lambda _path: real)}):
             self.assertEqual(GAME_ENV["win_components"](str(self.compat) + "/", "2571976725"), "openal32=n,b")
             self.assertEqual(GAME_ENV["win_components"]("", "2571976725"), "")
@@ -484,7 +489,7 @@ class WinComponentsTest(unittest.TestCase):
         self.pick("framework")
         globals_ = GAME_ENV["win_components"].__globals__
         real = runpy.run_path(str(BIN / "droiddeck-wincomponents"))
-        real["apply"].__defaults__ = (self.selection, self.store, self.selection.parent / "no-pending.json", None, None, None)
+        real["apply"].__defaults__ = (self.selection, self.store, self.selection.parent / "no-pending.json", None, None, None, None)
         with mock.patch.dict(globals_, {"runpy": mock.Mock(run_path=lambda _path: real)}):
             self.assertEqual(GAME_ENV["win_components"](str(self.compat), "2571976725", str(self.mono_proton / "proton")),
                              "mscoree=n,b")
@@ -534,6 +539,163 @@ class WinComponentsTest(unittest.TestCase):
         names, notes = self.apply()
         self.assertEqual(MODULE["overrides_value"](names), "mscoree=n,b")
         self.assertIn("mscoree=n has no native DLL in the prefix; using n,b", notes)
+
+    def clr_image(self, version):
+        image = bytearray(0x400)
+        image[:2] = b"MZ"
+        image[60:64] = (64).to_bytes(4, "little")
+        image[64:68] = b"PE\0\0"
+        image[68:70] = (0x14C).to_bytes(2, "little")
+        image[70:72] = (1).to_bytes(2, "little")
+        image[84:86] = (224).to_bytes(2, "little")
+        image[88:90] = (0x10B).to_bytes(2, "little")
+        image[180:184] = (16).to_bytes(4, "little")
+        section = 88 + 224
+        for at, value in ((8, 0x200), (12, 0x2000), (16, 0x200), (20, 0x200)):
+            image[section + at:section + at + 4] = value.to_bytes(4, "little")
+        if version:
+            image[296:300] = (0x2000).to_bytes(4, "little")
+            image[0x208:0x20C] = (0x2050).to_bytes(4, "little")
+            image[0x250:0x254] = b"BSJB"
+            image[0x25C:0x260] = (12).to_bytes(4, "little")
+            image[0x260:0x260 + len(version)] = version
+        return bytes(image)
+
+    def loader(self, major):
+        return b"MZ" + b"\0" * 62 + b"\xbd\x04\xef\xfe" + b"\0\0\1\0" + b"\0\0" + major.to_bytes(2, "little") + b"\0" * 8
+
+    def game(self, **files):
+        folder = Path(self.tmp.name) / "game"
+        folder.mkdir(exist_ok=True)
+        for name, data in files.items():
+            (folder / name.replace("_", ".")).write_bytes(data)
+        return str(folder / "Game.exe")
+
+    def loader_for(self, program, *ids):
+        self.component("dotnet35", ["mscoree", "mscorwks"], {"drive_c/windows/syswow64/mscoree.dll": self.loader(2)})
+        self.component("dotnet48", ["mscoree=n"], {
+            "drive_c/windows/Microsoft.NET/Framework/v4.0.30319/clr.dll": b"clr"})
+        self.pick(*(ids or ("dotnet35",)))
+        names, _ = MODULE["apply"](self.compat, "2571976725", self.selection, self.store, program=program)
+        value = MODULE["overrides_value"](names)
+        return dict(item.split("=") for item in value.split(";") if item).get("mscoree")
+
+    def test_a_net4_program_gets_the_builtin_loader_over_an_older_one(self):
+        program = self.game(Game_exe=self.clr_image(b"v4.0.30319"))
+        for ids in (("dotnet35",), ("dotnet35", "dotnet48"), ("dotnet48", "dotnet35")):
+            self.assertEqual(self.loader_for(program, *ids), "b", ids)
+        self.assertEqual((self.pfx / "syswow64/mscoree.dll").read_bytes(), self.loader(2))
+
+    def test_a_net2_program_keeps_the_older_loader(self):
+        program = self.game(Game_exe=self.clr_image(b"v2.0.50727"), Tool_exe=self.clr_image(b"v4.0.30319"))
+        self.assertEqual(self.loader_for(program), "n,b")
+        self.assertEqual(self.loader_for(program, "dotnet35", "dotnet48"), "n,b")
+
+    def test_the_runtime_a_program_config_asks_for_first_decides(self):
+        program = self.game(Game_exe=self.clr_image(b"v2.0.50727"))
+        config = Path(program + ".config")
+        config.write_text('<configuration><startup><supportedRuntime version="v4.0"/></startup></configuration>')
+        self.assertEqual(self.loader_for(program), "b")
+        config.write_text('<configuration><!-- <startup><supportedRuntime version="v4.0"/></startup> --><startup>'
+                          '<supportedRuntime version="v2.0.50727"/><supportedRuntime version="v4.0"/></startup></configuration>')
+        self.assertEqual(self.loader_for(program), "n,b")
+
+    def loader_with_config(self, data, name="Game.exe.config"):
+        program = self.game(Game_exe=self.clr_image(b"v2.0.50727"))
+        for old in Path(program).parent.glob("*.[cC]onfig"):
+            old.unlink()
+        Path(program).with_name(name).write_bytes(data)
+        return self.loader_for(program)
+
+    def test_a_program_config_is_found_whatever_its_case(self):
+        self.assertEqual(self.loader_with_config(self.NET4_CONFIG.encode(), "game.EXE.Config"), "b")
+
+    def inside_a_folder(self):
+        folder = Path(self.tmp.name) / "relative"
+        (folder / "bin").mkdir(parents=True)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(folder)
+
+    def test_a_program_given_by_a_relative_path_is_read(self):
+        self.inside_a_folder()
+        for program in ("Game.exe", "./Game.exe", "bin/Game.exe"):
+            with self.subTest(program):
+                Path(program).write_bytes(self.clr_image(b"v2.0.50727"))
+                self.assertEqual(self.loader_for(program), "n,b")
+                config = Path(program).with_name("game.EXE.Config")
+                config.write_text(self.NET4_CONFIG)
+                self.assertEqual(self.loader_for(program), "b")
+                config.unlink()
+
+    def test_a_relative_folder_is_found_whatever_its_case(self):
+        self.inside_a_folder()
+        Path("bin/Data").mkdir()
+        Path("bin/Data/Game.exe.config").write_text(self.NET4_CONFIG)
+        self.assertEqual(MODULE["existing"](Path("BIN/data/game.exe.CONFIG")), Path("bin/Data/Game.exe.config"))
+
+    def test_a_relative_path_keeps_the_other_overrides_of_the_launch(self):
+        self.inside_a_folder()
+        Path("Game.exe").write_bytes(self.clr_image(b"v2.0.50727"))
+        self.component("openal", ["openal32"], {"syswow64/OpenAL32.dll": b"x86"})
+        self.loader_for(None, "dotnet35", "openal")
+        globals_ = GAME_ENV["win_components"].__globals__
+        real = runpy.run_path(str(BIN / "droiddeck-wincomponents"))
+        real["apply"].__defaults__ = (self.selection, self.store, self.selection.parent / "no-pending.json", None, None, None, None)
+        with mock.patch.dict(globals_, {"runpy": mock.Mock(run_path=lambda _path: real)}):
+            for program in ("Game.exe", "./Game.exe"):
+                self.assertEqual(GAME_ENV["win_components"](str(self.compat), "2571976725", program=program),
+                                 "mscoree=n,b;mscorwks=n,b;openal32=n,b")
+
+    def test_a_program_config_is_read_in_its_own_encoding(self):
+        utf16 = '<?xml version="1.0" encoding="utf-16"?>' + self.NET4_CONFIG
+        for data in (utf16.encode("utf-16"), self.NET4_CONFIG.encode("utf-16"), b"\xfe\xff" + utf16.encode("utf-16-be"),
+                     ('<?xml version="1.0" encoding="utf-8"?>' + self.NET4_CONFIG).encode("utf-8-sig")):
+            self.assertEqual(self.loader_with_config(data), "b", data[:8])
+
+    def test_unclosed_comments_in_a_program_config_do_not_stall_the_launch(self):
+        started = time.monotonic()
+        self.assertEqual(self.loader_with_config(b"<!--" * 50000), "n,b")
+        self.assertLess(time.monotonic() - started, 1)
+
+    def test_an_absurd_runtime_version_is_skipped(self):
+        config = '<configuration><startup><supportedRuntime version="v%s"/></startup></configuration>'
+        self.assertEqual(self.loader_with_config((config % ("9" * 5000)).encode()), "n,b")
+
+    def test_a_program_config_with_a_doctype_or_over_the_limit_or_broken_is_ignored(self):
+        for data in (b'<!DOCTYPE configuration [<!ENTITY a "v4.0">]>' + self.NET4_CONFIG.encode(),
+                     self.NET4_CONFIG.encode() + b" " * (1 << 20),
+                     self.NET4_CONFIG.encode()[:-5], b"", b"\xff\xfe<", b'<?xml version="1.0" encoding="nope"?>' + self.NET4_CONFIG.encode()):
+            self.assertEqual(self.loader_with_config(data), "n,b", data[:40])
+
+    def test_a_program_without_net_follows_its_neighbours_and_packages(self):
+        native = self.clr_image(None)
+        program = self.game(Game_exe=native, Helper_exe=self.clr_image(b"v2.0.50727"))
+        self.assertEqual(self.loader_for(program), "n,b")
+        self.assertEqual(self.loader_for(program, "dotnet35", "dotnet48"), "b")
+        self.game(Net4_exe=self.clr_image(b"v4.0.30319"))
+        self.assertEqual(self.loader_for(program), "b")
+
+    def test_an_unreadable_program_keeps_the_older_loader(self):
+        for data in (b"", b"MZ", self.clr_image(b"v4.0.30319")[:0x240], self.clr_image(b"garbage")):
+            self.assertEqual(self.loader_for(self.game(Game_exe=data)), "n,b")
+        self.assertEqual(self.loader_for("/missing/Game.exe"), "n,b")
+        self.assertEqual(self.loader_for(None), "n,b")
+
+    def test_programs_are_not_read_without_an_older_loader(self):
+        program = self.game(Game_exe=self.clr_image(b"v4.0.30319"))
+        with mock.patch.dict(MODULE["apply"].__globals__, {"program_clr_version": mock.Mock(side_effect=AssertionError)}):
+            self.assertEqual(self.loader_for(program, "dotnet48"), "n,b")
+            self.component("openal", ["openal32"], {"syswow64/OpenAL32.dll": b"x86"})
+            self.pick("openal")
+            names, _ = MODULE["apply"](self.compat, "2571976725", self.selection, self.store, program=program)
+            self.assertEqual(names, ["openal32"])
+
+    def test_a_newer_native_loader_is_left_alone(self):
+        self.component("framework", ["mscoree"], {"drive_c/windows/syswow64/mscoree.dll": self.loader(4)})
+        self.pick("framework")
+        names, _ = MODULE["apply"](self.compat, "2571976725", self.selection, self.store,
+                                   program=self.game(Game_exe=self.clr_image(b"v4.0.30319")))
+        self.assertEqual(names, ["mscoree"])
 
     def test_framework_gac_component_disables_windows_gac_for_mono(self):
         self.component("dotnet48", ["mscoree=n"], {

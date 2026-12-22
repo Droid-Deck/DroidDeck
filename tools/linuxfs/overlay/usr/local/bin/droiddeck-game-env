@@ -987,12 +987,13 @@ def death_stranding_allocator(app_id, exe):
     return True
 
 
-def win_components(compat, app_id, proton=None, env=None):
+def win_components(compat, app_id, proton=None, env=None, program=None):
     if not compat:
         return ""
     try:
         module = runpy.run_path(str(Path(__file__).resolve().parent / "droiddeck-wincomponents"))
-        names, notes = module["apply"](compat.rstrip("/"), app_id, proton=proton, env=env or os.environ)
+        names, notes = module["apply"](compat.rstrip("/"), app_id, proton=proton, env=env or os.environ,
+                                         program=store_game_exe(program) if program else None)
         for note in notes:
             print("droiddeck-game-env: " + note, file=sys.stderr)
         return module["overrides_value"](names)
@@ -2832,7 +2833,7 @@ def main():
         if not launch_config_valid:
             print("droiddeck-game-env: invalid configuration; using inherited environment", file=sys.stderr)
     if waiting:
-        components = win_components(prefix_path, app_id, command[0], effective_env)
+        components = win_components(prefix_path, app_id, command[0], effective_env, command[2] if len(command) > 2 else None)
     if prefix_path and command:
         heal_prefix(prefix_path, command[0], effective_env)
     scripts = mark_install_scripts(command, effective_env)
