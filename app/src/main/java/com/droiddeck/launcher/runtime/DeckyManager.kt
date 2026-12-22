@@ -57,6 +57,42 @@ object DeckyManager {
         check(staged.renameTo(file)) { "cannot write ${file.path}" }
     }
 
+    private const val FIRST_UNSUPPORTED_MAJOR = 4
+
+    fun supportsSteamClient(tag: String): Boolean {
+        val major = tag.removePrefix("v").substringBefore('.').toIntOrNull() ?: return true
+        return major < FIRST_UNSUPPORTED_MAJOR
+    }
+
+    fun shouldInstall(installed: String?, candidate: String): Boolean {
+        if (installed == null) return true
+        if (installed == candidate) return false
+        if (isUpgrade(installed, candidate)) return true
+        return !supportsSteamClient(installed)
+    }
+
+    fun isUpgrade(installed: String, candidate: String): Boolean {
+        if (installed == candidate) return false
+        val a = versionParts(installed)
+        val b = versionParts(candidate)
+        if (a.isEmpty() || b.isEmpty()) return true
+        for (i in 0 until maxOf(a.size, b.size)) {
+            val x = a.getOrElse(i) { 0 }
+            val y = b.getOrElse(i) { 0 }
+            if (x != y) return y > x
+        }
+        return preRank(candidate) > preRank(installed)
+    }
+
+    private fun preRank(tag: String): Int {
+        val pre = tag.substringAfter('-', "")
+        if (pre.isEmpty()) return Int.MAX_VALUE
+        return Regex("\\d+").find(pre)?.value?.toIntOrNull() ?: 0
+    }
+
+    private fun versionParts(tag: String): List<Int> =
+        Regex("\\d+").findAll(tag.removePrefix("v").substringBefore('-')).mapNotNull { it.value.toIntOrNull() }.toList()
+
     fun latest(channels: ReleaseChannels, branch: Int): Release? =
         if (branch == BRANCH_STABLE) channels.stable.firstOrNull() else channels.all.firstOrNull()
 
@@ -102,6 +138,10 @@ object DeckyManager {
 
     fun releaseChannels(context: Context): ReleaseChannels {
         val body = Downloader.downloadString(RELEASES) ?: return ReleaseChannels(emptyList(), emptyList())
+        return parseReleases(body, LinuxFex.ready(context))
+    }
+
+    internal fun parseReleases(body: String, fexReady: Boolean): ReleaseChannels {
         return try {
             val array = JSONArray(body)
             val stable = mutableListOf<Release>()
@@ -114,7 +154,6 @@ object DeckyManager {
                 val assets = release.optJSONArray("assets") ?: continue
                 val rows = (0 until assets.length()).map { assets.getJSONObject(it) }
                 val arm = rows.firstOrNull { it.optString("name") == "PluginLoader-arm64" }
-                val fexReady = LinuxFex.ready(context)
                 val binary = arm ?: if (fexReady) rows.firstOrNull { it.optString("name") == "PluginLoader" } else null
                 val name = binary?.optString("name") ?: continue
                 val url = binary.optString("browser_download_url").takeIf { it.startsWith("https://") } ?: continue
@@ -127,7 +166,7 @@ object DeckyManager {
                 val size = binary.optLong("size", 0)
                 if (size <= 0) continue
                 val row = Release(release.optString("tag_name", "unknown"), isPrerelease, name, url, digest, checksum, size, if (name == "PluginLoader-arm64") 183 else 62)
-                if (!row.tag.startsWith("v")) continue
+                if (!row.tag.startsWith("v") || !supportsSteamClient(row.tag)) continue
                 all.add(row)
                 (if (isPrerelease || "-pre" in row.tag) prerelease else stable).add(row)
             }

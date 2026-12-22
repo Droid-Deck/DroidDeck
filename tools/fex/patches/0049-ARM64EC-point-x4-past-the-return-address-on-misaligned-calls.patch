@@ -1,0 +1,57 @@
+From e02993d6073c410c59f75a9db1ac8d18da2dbccb Mon Sep 17 00:00:00 2001
+From: K11MCH1 <81425424+K11MCH1@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 17:54:47 +0900
+Subject: [PATCH] ARM64EC: point x4 past the return address on misaligned calls
+
+When x64 code calls an ARM64EC function, ExitFunctionEC pops the return
+address into lr and leaves x4 at the caller's stack arguments, where the
+entry thunk reads arguments 5 and up ([x4, #0x20]). When the caller's
+RSP was only 8-byte aligned at its call, popping would misalign sp, so
+the return address stays on the stack, and x4 was left pointing at it:
+every stack argument was read one slot low.
+
+Denuvo makes direct syscalls with RSP in that state, and Wine runs them by
+calling the ARM64EC syscall from x64 code (invoke_arm64ec_syscall). In
+STAR WARS Squadrons, NtCreateNamedPipeFile, NtWriteFile and NtReadFile got
+shifted arguments, the pipe copy Denuvo uses to patch its own code failed,
+and the game ran into the unpatched bytes about 8 s after start.
+
+Upstream report: FEX-Emu/FEX#6015.
+---
+ Source/Windows/ARM64EC/Module.S | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/Source/Windows/ARM64EC/Module.S b/Source/Windows/ARM64EC/Module.S
+index ce36c1d68..6c30224f6 100644
+--- a/Source/Windows/ARM64EC/Module.S
++++ b/Source/Windows/ARM64EC/Module.S
+@@ -81,28 +81,29 @@ ExitFunctionSuspendResumePoint:
+   add x17, x17, x23 // Resolve entry thunk address.
+ 
+   mov x4, sp
+   tbz x4, #3, ret_sp_misaligned
+   ldr lr, [x4], #0x8 // Pop the return address into lr.
+   mov sp, x4
+ 
+ ret_sp_aligned:
+   br x17
+ 
+ ret_sp_misaligned:
+   // In the case of the x64 caller leaving sp only 8-byte aligned, leave the return address on the stack to keep 16-byte
+   // alignment and have the callee return to an x86 ret instruction. FEX can then return to the actual caller keeping
+   // the misaligned RSP.
++  add x4, x4, #0x8 // Entry thunks read stack arguments from x4, which must skip the return address.
+   adrp lr, X64ReturnInstr
+   ldr lr, [lr, #:lo12:X64ReturnInstr]
+   br x17
+ 
+ .global ExitFunctionSuspendPoint
+ ExitFunctionSuspendPoint:
+   brk #0xCAFE
+   // Resume will jump back to `ExitFunctionSuspendResumePoint`
+ 
+   // This table will contain all of the possible SVC #x instructions that we might need.
+   // We index into this table in DIRECT_SYSCALL_WRAPPER based on the syscall number we find
+   // by parsing the table __arm64ec_syscall_ffs from NTDLL.
+ #define SYSCALL_TABLE_ENTRIES 512
+ .global SyscallTable
