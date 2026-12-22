@@ -188,6 +188,24 @@ class FrontEndIntentSupersedeTest {
         }
     }
 
+    /** The system hands the same intent back when it rebuilds the activity, for example on rotation. */
+    @Test
+    fun aHandledSettingsLinkIsNotReadAsAGameLinkWhenTheActivityIsRebuilt() {
+        val link = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("droiddeck://settings/launcher"))
+
+        read(link)
+        assertEquals(Intent.ACTION_MAIN, link.action)
+        read(link)
+
+        assertFalse(ReflectionHelpers.getField(activity, "gameLinkReading"))
+    }
+
+    private fun read(intent: Intent) {
+        ReflectionHelpers.callInstanceMethod<Void>(activity, "readGameIntent",
+            ReflectionHelpers.ClassParameter.from(Intent::class.java, intent),
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType!!, true))
+    }
+
     private fun supersede() {
         ReflectionHelpers.callInstanceMethod<Void>(activity, "supersedeUncommittedLaunch")
     }
