@@ -3,11 +3,13 @@ package com.droiddeck.launcher.runtime
 import android.net.DnsResolver
 import android.os.Build
 import android.os.CancellationSignal
+import android.util.Log
 import androidx.annotation.RequiresApi
 import java.io.Closeable
 import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -19,6 +21,7 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -33,6 +36,8 @@ internal class GuestDnsServer private constructor(
     private val workers = ThreadPoolExecutor(WORKERS, WORKERS, 30, TimeUnit.SECONDS, ArrayBlockingQueue(QUEUED),
         { task -> Thread(task, "guest-dns-query").apply { isDaemon = true } },
         ThreadPoolExecutor.AbortPolicy()).apply { allowCoreThreadTimeOut(true) }
+    private val connections = ThreadPoolExecutor(0, CONNECTIONS, 30, TimeUnit.SECONDS, SynchronousQueue(),
+        { task -> Thread(task, "guest-dns-connection").apply { isDaemon = true } }, ThreadPoolExecutor.AbortPolicy())
     private val listeners = datagrams.map { socket -> listen("guest-dns-udp") { receive(socket) } } +
         streams.map { socket -> listen("guest-dns-tcp") { accept(socket) } }
 
@@ -84,7 +89,7 @@ internal class GuestDnsServer private constructor(
             }
             clients += client
             try {
-                workers.execute { serve(client) }
+                connections.execute { serve(client) }
             } catch (_: RejectedExecutionException) {
                 release(client)
             }
@@ -126,14 +131,18 @@ internal class GuestDnsServer private constructor(
         datagrams.forEach { it.close() }
         streams.forEach { runCatching { it.close() } }
         workers.shutdownNow()
+        connections.shutdownNow()
         clients.forEach(::release)
         listeners.forEach { it.interrupt() }
     }
 
     companion object {
         internal const val PORT_FILE = "${GuestNameService.DIR}/dns-port"
+        private const val OWNER_FILE = "${GuestNameService.DIR}/.droiddeck-dns-server"
+        private const val TAG = "GuestDnsServer"
         private const val WORKERS = 8
         private const val QUEUED = 64
+        internal const val CONNECTIONS = 16
         private const val BIND_ATTEMPTS = 8
         private const val RETRY_MS = 50L
         private const val STREAM_IDLE_MS = 5000
@@ -147,8 +156,13 @@ internal class GuestDnsServer private constructor(
                     val local = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
                     val datagram = DatagramSocket(InetSocketAddress(local, 0)).also(opened::add)
                     val stream = ServerSocket(datagram.localPort, 16, local).also(opened::add)
-                    val six = bindIpv6(datagram.localPort)
-                    return GuestDnsServer(listOfNotNull(datagram, six?.first), listOfNotNull(stream, six?.second), answer)
+                    val datagrams = mutableListOf(datagram)
+                    val streams = mutableListOf(stream)
+                    if (hasIpv6Loopback()) {
+                        datagrams += DatagramSocket(InetSocketAddress(IPV6_LOOPBACK, datagram.localPort)).also(opened::add)
+                        streams += ServerSocket(datagram.localPort, 16, IPV6_LOOPBACK).also(opened::add)
+                    }
+                    return GuestDnsServer(datagrams, streams, answer)
                 } catch (e: IOException) {
                     failure = e
                     opened.forEach { runCatching { it.close() } }
@@ -157,20 +171,69 @@ internal class GuestDnsServer private constructor(
             throw failure ?: IOException("No loopback port")
         }
 
-        private fun bindIpv6(port: Int): Pair<DatagramSocket, ServerSocket>? {
-            val local = InetAddress.getByAddress(ByteArray(16).also { it[15] = 1 })
-            val datagram = try {
-                DatagramSocket(InetSocketAddress(local, port))
-            } catch (_: IOException) {
-                return null
-            }
-            return try {
-                datagram to ServerSocket(port, 16, local)
-            } catch (_: IOException) {
-                datagram.close()
-                null
+        private val IPV6_LOOPBACK = InetAddress.getByAddress(ByteArray(16).also { it[15] = 1 })
+
+        private fun hasIpv6Loopback() = try {
+            DatagramSocket(InetSocketAddress(IPV6_LOOPBACK, 0)).close()
+            true
+        } catch (_: IOException) {
+            false
+        }
+
+        private class Shared {
+            var users = 0
+            var owner: RandomAccessFile? = null
+            @Volatile var server: GuestDnsServer? = null
+        }
+
+        private val shared = ConcurrentHashMap<String, Shared>()
+
+        fun acquire(root: File): Unit = synchronized(shared) {
+            shared.getOrPut(root.absolutePath) { Shared() }.users++
+            ensureStarted(root)
+        }
+
+        fun isPublished(root: File) = shared[root.absolutePath]?.server != null && root.resolve(PORT_FILE).exists()
+
+        fun ensureStarted(root: File): Unit = synchronized(shared) {
+            val entry = shared[root.absolutePath] ?: return
+            val file = root.resolve(PORT_FILE)
+            try {
+                val server = entry.server ?: run {
+                    file.parentFile?.mkdirs()
+                    val owner = RandomAccessFile(root.resolve(OWNER_FILE), "rw")
+                    val opened = try {
+                        if (owner.channel.tryLock() == null) null else open(root)
+                    } catch (e: IOException) {
+                        owner.close()
+                        throw e
+                    }
+                    if (opened == null) {
+                        owner.close()
+                        return
+                    }
+                    entry.owner = owner
+                    opened.also { entry.server = it }
+                }
+                if (publishedPort(file) != server.port) LinuxNetworkLinkComponent.replace(file, "${server.port}\n")
+            } catch (e: IOException) {
+                Log.w(TAG, "DNS packets from the Linux guest cannot be answered", e)
             }
         }
+
+        fun release(root: File): Unit = synchronized(shared) {
+            val entry = shared[root.absolutePath] ?: return
+            if (--entry.users > 0) return
+            shared.remove(root.absolutePath)
+            val file = root.resolve(PORT_FILE)
+            entry.server?.let { server ->
+                if (publishedPort(file) == server.port) file.delete()
+                server.close()
+            }
+            entry.owner?.close()
+        }
+
+        private fun publishedPort(file: File) = runCatching { file.readText().trim().toInt() }.getOrNull()
 
         fun open(root: File): GuestDnsServer = open { androidAnswer(root, it) }
 

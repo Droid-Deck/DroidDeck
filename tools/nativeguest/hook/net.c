@@ -377,11 +377,13 @@ static struct {
     int fd;
     struct sockaddr_storage orig;
     socklen_t orig_len;
+    struct sockaddr_storage target;
     uint32_t active;
 } g_dns_redirects[DNS_REDIRECT_MAX];
 static pthread_mutex_t g_dns_redirect_mutex = PTHREAD_MUTEX_INITIALIZER;
 
-static void record_dns_redirect(int fd, const struct sockaddr *orig, socklen_t orig_len) {
+static void record_dns_redirect(int fd, const struct sockaddr *orig, socklen_t orig_len,
+                                const struct sockaddr_storage *target) {
     if (fd < 0 || !orig) return;
     if (orig_len > sizeof(struct sockaddr_storage)) orig_len = sizeof(struct sockaddr_storage);
     pthread_mutex_lock(&g_dns_redirect_mutex);
@@ -389,6 +391,7 @@ static void record_dns_redirect(int fd, const struct sockaddr *orig, socklen_t o
     g_dns_redirects[target_idx].fd = fd;
     memcpy(&g_dns_redirects[target_idx].orig, orig, orig_len);
     g_dns_redirects[target_idx].orig_len = orig_len;
+    g_dns_redirects[target_idx].target = *target;
     g_dns_redirects[target_idx].active = 1;
     pthread_mutex_unlock(&g_dns_redirect_mutex);
 }
@@ -467,7 +470,8 @@ int dup3(int oldfd, int newfd, int flags) {
     return ret;
 }
 
-static int get_dns_redirect(int fd, struct sockaddr_storage *orig, socklen_t *orig_len) {
+static int get_dns_redirect(int fd, struct sockaddr_storage *orig, socklen_t *orig_len,
+                            struct sockaddr_storage *target) {
     if (fd < 0) return 0;
     int found = 0;
     pthread_mutex_lock(&g_dns_redirect_mutex);
@@ -475,6 +479,7 @@ static int get_dns_redirect(int fd, struct sockaddr_storage *orig, socklen_t *or
     if (g_dns_redirects[target_idx].active && g_dns_redirects[target_idx].fd == fd) {
         if (orig) *orig = g_dns_redirects[target_idx].orig;
         if (orig_len) *orig_len = g_dns_redirects[target_idx].orig_len;
+        if (target) *target = g_dns_redirects[target_idx].target;
         found = 1;
     }
     pthread_mutex_unlock(&g_dns_redirect_mutex);
@@ -497,8 +502,6 @@ static inline int is_loopback_dns(const struct sockaddr *addr, socklen_t addrlen
     return 0;
 }
 
-static in_port_t g_local_dns_port = 0;
-
 static in_port_t read_local_dns_port(void) {
     char path[PATH_MAX], text[16];
     snprintf(path, sizeof(path), "%s/run/nscd/dns-port", g_ddnatv_root);
@@ -513,9 +516,10 @@ static in_port_t read_local_dns_port(void) {
 
 // The DNS servers in the rootfs resolv.conf (which the app writes from Android's network settings),
 // read again at most every 5 seconds.
-static int get_dns_servers(ddnatv_dns_server_t *out, int max) {
+static int get_dns_servers(ddnatv_dns_server_t *out, int max, in_port_t *local) {
     static ddnatv_dns_server_t cached[DDNATV_DNS_MAX_SERVERS];
     static int cached_count = 0;
+    static in_port_t cached_local = 0;
     static time_t last_check = 0;
     static int checked = 0;
     static pthread_mutex_t servers_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -538,13 +542,12 @@ static int get_dns_servers(ddnatv_dns_server_t *out, int max) {
         }
         text[n > 0 ? n : 0] = '\0';
         cached_count = parse_nameservers(text, cached, DDNATV_DNS_MAX_SERVERS);
-        in_port_t local = cached_count == 0 ? read_local_dns_port() : 0;
-        __atomic_store_n(&g_local_dns_port, local, __ATOMIC_RELAXED);
-        if (local) {
+        cached_local = cached_count == 0 ? read_local_dns_port() : 0;
+        if (cached_local) {
             memset(&cached[0], 0, sizeof(cached[0]));
             struct sockaddr_in *sin = (struct sockaddr_in *)&cached[0].addr;
             sin->sin_family = AF_INET;
-            sin->sin_port = local;
+            sin->sin_port = cached_local;
             sin->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
             cached[0].len = sizeof(*sin);
             cached_count = 1;
@@ -552,6 +555,7 @@ static int get_dns_servers(ddnatv_dns_server_t *out, int max) {
     }
     int count = cached_count < max ? cached_count : max;
     memcpy(out, cached, (size_t)count * sizeof(cached[0]));
+    if (local) *local = cached_local;
     pthread_mutex_unlock(&servers_mutex);
     return count;
 }
@@ -561,7 +565,8 @@ static int get_dns_servers(ddnatv_dns_server_t *out, int max) {
 static socklen_t dns_redirect_target(const struct sockaddr *orig, struct sockaddr_storage *out) {
     memset(out, 0, sizeof(*out));
     ddnatv_dns_server_t servers[DDNATV_DNS_MAX_SERVERS];
-    int n = get_dns_servers(servers, DDNATV_DNS_MAX_SERVERS);
+    in_port_t local = 0;
+    int n = get_dns_servers(servers, DDNATV_DNS_MAX_SERVERS, &local);
     socklen_t len = orig->sa_family == AF_INET ? sizeof(struct sockaddr_in) : sizeof(struct sockaddr_in6);
     memcpy(out, orig, len);
     for (int i = 0; i < n; i++) {
@@ -570,12 +575,21 @@ static socklen_t dns_redirect_target(const struct sockaddr *orig, struct sockadd
             return servers[i].len;
         }
     }
-    in_port_t local = __atomic_load_n(&g_local_dns_port, __ATOMIC_RELAXED);
     if (local && orig->sa_family == AF_INET6) {
         ((struct sockaddr_in6 *)out)->sin6_port = local;
         ((struct sockaddr_in6 *)out)->sin6_addr = in6addr_loopback;
     }
     return len;
+}
+
+static int same_endpoint(const struct sockaddr *a, const struct sockaddr_storage *b) {
+    if (a->sa_family != b->ss_family) return 0;
+    if (a->sa_family == AF_INET) {
+        const struct sockaddr_in *x = (const struct sockaddr_in *)a, *y = (const struct sockaddr_in *)b;
+        return x->sin_port == y->sin_port && x->sin_addr.s_addr == y->sin_addr.s_addr;
+    }
+    const struct sockaddr_in6 *x = (const struct sockaddr_in6 *)a, *y = (const struct sockaddr_in6 *)b;
+    return x->sin6_port == y->sin6_port && IN6_ARE_ADDR_EQUAL(&x->sin6_addr, &y->sin6_addr);
 }
 
 // Puts the loopback address that a DNS socket was redirected from back into the source address of a
@@ -590,10 +604,10 @@ static void restore_dns_source(int fd, struct sockaddr *addr, socklen_t cap, soc
     } else {
         return;
     }
-    if (port != htons(53) && (!port || port != __atomic_load_n(&g_local_dns_port, __ATOMIC_RELAXED))) return;
-    struct sockaddr_storage orig;
+    struct sockaddr_storage orig, target;
     socklen_t orig_len = 0;
-    if (!get_dns_redirect(fd, &orig, &orig_len) || orig.ss_family != addr->sa_family) return;
+    if (!get_dns_redirect(fd, &orig, &orig_len, &target) || orig.ss_family != addr->sa_family) return;
+    if (port != htons(53) && !same_endpoint(addr, &target)) return;
     memcpy(addr, &orig, orig_len < cap ? orig_len : cap);
     if (len) *len = orig_len;
 }
@@ -1124,7 +1138,7 @@ struct hostent *gethostbyname(const char *name) {
 // state glibc left with none it can use: it read no /etc/resolv.conf. glibc frees the IPv6 entries.
 static void fill_fallback_servers(res_state statp) {
     ddnatv_dns_server_t servers[DDNATV_DNS_MAX_SERVERS];
-    int n = get_dns_servers(servers, DDNATV_DNS_MAX_SERVERS);
+    int n = get_dns_servers(servers, DDNATV_DNS_MAX_SERVERS, NULL);
     if (n == 0) return;
     for (int i = 0; i < MAXNS; i++) {
         free(statp->_u._ext.nsaddrs[i]);

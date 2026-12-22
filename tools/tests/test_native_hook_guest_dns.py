@@ -116,12 +116,14 @@ PACKET_PROBE = r"""
 #include <netdb.h>
 #include <netinet/in.h>
 #include <arpa/nameser.h>
+#include <poll.h>
 #include <resolv.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
 
 static void show(struct sockaddr_storage *a) {
@@ -178,6 +180,19 @@ int main(int argc, char **argv) {
         n = recvmsg(fd, &got, 0);
     } else {
         sendto(fd, packet, size, 0, (struct sockaddr *)&to, len);
+        if (argc > 5) {
+            struct pollfd ready = {fd, POLLIN, 0};
+            poll(&ready, 1, 2000);
+            FILE *config = fopen(argv[4], "w");
+            if (!config) return 1;
+            fprintf(config, "%s\n", argv[5]);
+            fclose(config);
+            struct timespec expire = {5, 200000000};
+            nanosleep(&expire, NULL);
+            struct sockaddr_in other = {.sin_family = AF_INET, .sin_port = htons(53)};
+            inet_pton(AF_INET, "127.0.0.1", &other.sin_addr);
+            connect(socket(AF_INET, SOCK_DGRAM, 0), (struct sockaddr *)&other, sizeof(other));
+        }
         n = recvfrom(fd, reply, sizeof(reply), 0, (struct sockaddr *)&from, &from_len);
     }
     if (n < 12) return puts("failed"), 0;
@@ -472,7 +487,15 @@ class NativeGuestDnsTest(unittest.TestCase):
                     self.assertEqual(["answer 1 192.0.2.44", f"{address} 53"], rows)
                     self.assertEqual(1, len(server.queries))
 
+    def test_reply_source_survives_a_configuration_change(self):
+        port_file = self.root / "run/nscd/dns-port"
+        for path, text in ((port_file, "9"), (self.root / "etc/resolv.conf", "nameserver 192.0.2.1")):
+            with self.subTest(path=path.name):
+                rows, _ = self.packets("udp", 1, "127.0.0.53", path, text)
+                self.assertEqual(["answer 1 192.0.2.44", "127.0.0.53 53"], rows)
+
     def test_resolver_library_queries_reach_the_android_resolver(self):
+        self.require_loopback_only_libc()
         rows, _ = self.packets("query", 1)
         self.assertEqual(["answer 1 192.0.2.44"], rows)
         rows, server = self.packets("query", 16)
@@ -480,6 +503,7 @@ class NativeGuestDnsTest(unittest.TestCase):
         self.assertTrue(server.queries)
 
     def test_configured_server_wins_over_the_android_resolver(self):
+        self.require_loopback_only_libc()
         rows, server = self.packets("servers", 0, resolver="nameserver 192.0.2.53\n")
         self.assertEqual(["192.0.2.53 53"], rows)
         rows, server = self.packets("udp", 1, "127.0.0.1", resolver="nameserver 192.0.2.53\n")

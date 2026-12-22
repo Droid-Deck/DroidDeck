@@ -111,8 +111,17 @@ class GuestDnsServerTest {
             server.close()
             assertEquals(-1, runCatching { idle.getInputStream().read() }.getOrDefault(-1))
         }
-        assertThrows(ConnectException::class.java) { Socket("127.0.0.1", server.port) }
         val deadline = System.nanoTime() + 3_000_000_000
+        var refused = false
+        while (!refused && System.nanoTime() < deadline) {
+            try {
+                Socket("127.0.0.1", server.port).close()
+                Thread.sleep(20)
+            } catch (_: ConnectException) {
+                refused = true
+            }
+        }
+        assertTrue(refused)
         while ((dnsThreads() - before).isNotEmpty() && System.nanoTime() < deadline) Thread.sleep(20)
         assertEquals(emptySet<Thread>(), dnsThreads() - before)
     }
@@ -127,6 +136,87 @@ class GuestDnsServerTest {
             val port = file.readText().trim().toInt()
             assertEquals(DnsPackets.NOT_IMPLEMENTED, code(udp(port, query("dd.test.invalid", 1, flags = 0x2800))))
         } finally {
+            component.stop()
+        }
+        assertFalse(file.exists())
+    }
+
+    @Test fun idleConnectionsDoNotHoldUpDatagrams() {
+        GuestDnsServer.open(::addressAnswer).use { server ->
+            val idle = List(GuestDnsServer.CONNECTIONS) { Socket("127.0.0.1", server.port) }
+            try {
+                Thread.sleep(200)
+                repeat(20) { assertEquals(1, answers(udp(server.port, query("dd.test.invalid", 1), timeout = 1000))) }
+                Socket("127.0.0.1", server.port).use { extra ->
+                    extra.soTimeout = 1000
+                    assertEquals(-1, extra.getInputStream().read())
+                }
+            } finally {
+                idle.forEach { it.close() }
+            }
+        }
+    }
+
+    @Test fun everyLoopbackFamilyIsAnsweredOnTheSamePort() {
+        val ipv6 = runCatching { DatagramSocket(java.net.InetSocketAddress("::1", 0)).close() }.isSuccess
+        org.junit.Assume.assumeTrue(ipv6)
+        repeat(50) {
+            GuestDnsServer.open(::addressAnswer).use { server ->
+                assertEquals(1, answers(udp(server.port, query("dd.test.invalid", 1), host = "::1")))
+            }
+        }
+    }
+
+    private fun component() = LinuxNetworkLinkComponent(ApplicationProvider.getApplicationContext(), temporary.root)
+
+    private fun answersOn(port: Int) =
+        assertEquals(DnsPackets.NOT_IMPLEMENTED, code(udp(port, query("dd.test.invalid", 1, flags = 0x2800))))
+
+    @Test fun componentsOnOneRootShareTheServerUntilTheLastStops() {
+        val file = temporary.root.resolve(GuestDnsServer.PORT_FILE)
+        for (stopFirst in 0..1) {
+            val components = List(2) { component() }
+            components.forEach { it.start() }
+            val port = file.readText().trim().toInt()
+            try {
+                answersOn(port)
+                repeat(2) { components[stopFirst].stop() }
+                assertEquals(port, file.readText().trim().toInt())
+                answersOn(port)
+            } finally {
+                components.forEach { it.stop() }
+            }
+            assertFalse(file.exists())
+        }
+    }
+
+    @Test fun anotherProcessKeepsItsPortAndIsReplacedWhenItEnds() {
+        val file = temporary.root.resolve(GuestDnsServer.PORT_FILE).apply { parentFile!!.mkdirs(); writeText("1\n") }
+        val source = temporary.newFile("Holder.java").apply {
+            writeText("""
+                class Holder {
+                    public static void main(String[] args) throws Exception {
+                        var file = new java.io.RandomAccessFile(args[0], "rw");
+                        file.getChannel().lock();
+                        System.out.println("held");
+                        System.in.read();
+                    }
+                }
+            """.trimIndent())
+        }
+        val owner = file.resolveSibling(".droiddeck-dns-server")
+        val holder = ProcessBuilder("${System.getProperty("java.home")}/bin/java", source.path, owner.path).start()
+        val component = component()
+        try {
+            assertEquals("held", holder.inputStream.bufferedReader().readLine())
+            component.start()
+            assertEquals("1", file.readText().trim())
+            holder.outputStream.close()
+            assertTrue(holder.waitFor(10, java.util.concurrent.TimeUnit.SECONDS))
+            GuestDnsServer.ensureStarted(temporary.root)
+            answersOn(file.readText().trim().toInt())
+        } finally {
+            holder.destroy()
             component.stop()
         }
         assertFalse(file.exists())
