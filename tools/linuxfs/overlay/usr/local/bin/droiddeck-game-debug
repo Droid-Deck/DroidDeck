@@ -125,20 +125,145 @@ def apply_game_debug_logs(env, config=None, debug_dir=None):
     return result
 
 
-# Proton appends its log through one inherited descriptor and never limits it; a game that loops on an
-# exception wrote 3 GB per run. Truncating keeps the first part and frees the rest, and Proton's
-# appends continue from the new end.
 PROTON_LOG_CAP = 64 * 1024 * 1024
 PROTON_LOG_CHECK_S = 1
 CAP_WATCH = r"""
 import os, stat, sys, time
-pid, limit, every, paths = int(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3]), sys.argv[4:]
+marker = b"\n<Proton log cut while the game ran: start and latest output retained>"
+pid, limit, every, paths = int(sys.argv[1]), max(int(sys.argv[2]), 4 * len(marker)), float(sys.argv[3]), sys.argv[4:]
+keep = max(limit // 4, 1)
+chunk = 1 << 20
+kept = {}
+
+
+def range_collapser():
+    try:
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        fallocate = getattr(libc, "fallocate64", None) or libc.fallocate
+    except (ImportError, OSError, AttributeError):
+        return None
+    fallocate.argtypes = (ctypes.c_int, ctypes.c_int, ctypes.c_int64, ctypes.c_int64)
+
+    def collapse(fd, offset, length):
+        if fallocate(fd, 8, offset, length):
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error))
+
+    return collapse
+
+
+collapse = range_collapser()
+
+
+def write_all(fd, data, offset):
+    view = memoryview(data)
+    while view:
+        written = os.pwrite(fd, view, offset)
+        if written <= 0:
+            raise OSError("short write")
+        view = view[written:]
+        offset += written
+
+
+def last_line_end(fd, end):
+    while end > 0:
+        start = max(end - chunk, 0)
+        found = os.pread(fd, end - start, start).rfind(b"\n")
+        if found >= 0:
+            return start + found + 1
+        end = start
+    return 0
+
+
+def newline_at(fd, offset, size):
+    while offset < size:
+        data = os.pread(fd, min(chunk, size - offset), offset)
+        if not data:
+            break
+        found = data.find(b"\n")
+        if found >= 0:
+            return offset + found
+        offset += len(data)
+    return size
+
+
+def block_size(fd):
+    if collapse is None:
+        return 0
+    try:
+        return os.fstatvfs(fd).f_bsize
+    except OSError:
+        return 0
+
+
+def retained_end(fd, path, info, block):
+    known = kept.get(path)
+    if (known is not None and known[0] == (info.st_dev, info.st_ino) and known[2] <= info.st_size
+            and os.pread(fd, len(marker), known[1]) == marker):
+        return known[2]
+    start = last_line_end(fd, keep)
+    end = start + len(marker)
+    if block:
+        padded = end + -end % block
+        cut = newline_at(fd, max(info.st_size - keep, padded), info.st_size) // block * block
+        if padded < cut and padded + keep + block <= limit:
+            end = padded
+    write_all(fd, marker.ljust(end - start), start)
+    kept[path] = ((info.st_dev, info.st_ino), start, end)
+    return end
+
+
+def collapse_middle(fd, target, source, size, block):
+    start = source // block * block if block and not target % block else 0
+    if source >= size or start <= target:
+        return False
+    write_all(fd, b" " * (source - start), start)
+    try:
+        collapse(fd, target, start - target)
+    except OSError:
+        return False
+    return True
+
+
+def compact(path):
+    info = os.lstat(path)
+    if not stat.S_ISREG(info.st_mode) or info.st_size <= limit:
+        return
+    fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size <= limit:
+            return
+        block = block_size(fd)
+        target = retained_end(fd, path, info, block)
+        end = info.st_size
+        source = newline_at(fd, max(end - keep, target), end)
+        if collapse_middle(fd, target, source, end, block):
+            return
+        if source >= end:
+            write_all(fd, b"\n", target)
+            target += 1
+        while True:
+            if source >= end:
+                end = os.fstat(fd).st_size
+                if source >= end:
+                    break
+            data = os.pread(fd, min(chunk, end - source), source)
+            if not data:
+                break
+            write_all(fd, data, target)
+            source += len(data)
+            target += len(data)
+        os.ftruncate(fd, target)
+    finally:
+        os.close(fd)
+
+
 while os.path.isdir("/proc/%d" % pid):
     for path in paths:
         try:
-            info = os.lstat(path)
-            if stat.S_ISREG(info.st_mode) and info.st_size > limit:
-                os.truncate(path, limit)
+            compact(path)
         except OSError:
             pass
     time.sleep(every)
