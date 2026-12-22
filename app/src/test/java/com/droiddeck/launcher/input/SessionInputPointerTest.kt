@@ -370,6 +370,15 @@ class SessionInputPointerTest {
             assertTrue(rightButtons.isEmpty())
             assertEquals(17 to 0, CompositorShadow.keys.last())
             CompositorShadow.keys.clear()
+            val chat = com.droiddeck.launcher.ui.WowChat(activity, { _, _ -> }, {})
+            ReflectionHelpers.setField(activity, "wowChat\$delegate", lazyOf(chat))
+            chat.pick(com.droiddeck.launcher.session.SessionPrefs.WOW_CHAT_KEYBOARD, false)
+            for (code in listOf(KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_SPACE)) {
+                activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+                activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+            }
+            assertTrue(actions.isEmpty())
+            chat.chatClosed()
             key(KeyEvent.KEYCODE_TAB)
             key(KeyEvent.KEYCODE_ENTER)
             key(KeyEvent.KEYCODE_DPAD_LEFT, true)
@@ -392,6 +401,18 @@ class SessionInputPointerTest {
             try { assertTrue(activity.dispatchGenericMotionEvent(wheel)) } finally { wheel.recycle() }
             assertTrue(CompositorShadow.events.isEmpty())
             SessionState.running = true
+            val manual = SessionState.manualPause
+            try {
+                SessionState.manualPause = true
+                SessionState.suspended = false
+                SessionState.resumeRequested = false
+                key(KeyEvent.KEYCODE_BUTTON_A, true)
+                key(KeyEvent.KEYCODE_BUTTON_START, true)
+                assertFalse(SessionState.resumeRequested)
+                assertTrue(SessionState.manualPause)
+            } finally {
+                SessionState.manualPause = manual
+            }
             SessionState.suspended = true
             for (code in listOf(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_START)) {
                 SessionState.resumeRequested = false

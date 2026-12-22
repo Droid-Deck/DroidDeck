@@ -4514,7 +4514,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 return super.dispatchKeyEvent(event)
             }
         }
-        if (event.keyCode != KeyEvent.KEYCODE_BACK) recoveryInput?.let { view ->
+        if (!appTextFocus && event.keyCode != KeyEvent.KEYCODE_BACK) recoveryInput?.let { view ->
             if (event.action == KeyEvent.ACTION_UP) {
                 physicalInputBindings?.onKey(event, enabled = false)
                 physicalShortcuts.onKey(event, enabled = false, steam = false) {}
@@ -4523,7 +4523,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             val paused = SessionState.suspended || SessionState.manualPause
             if (PadBridge.isControllerKeyEvent(key)) {
                 if (inputRouter != null) padBridge?.onKeyEvent(key)
-                if (handleResumeKey(key, paused)) return true
+                if (handleResumeKey(key, SessionState.suspended)) return true
             }
             if (!paused) view.navigate(key)
             return true
@@ -4693,7 +4693,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         notePress(event)
         if (recoveryInput != null && PadBridge.isControllerMotionEvent(event)) {
             if (inputRouter != null) padBridge?.onMotionEvent(event)
-            if (SessionState.suspended || SessionState.manualPause) releaseDrawerDirection()
+            if (appTextFocus || SessionState.suspended || SessionState.manualPause) releaseDrawerDirection()
             else if (event.actionMasked == MotionEvent.ACTION_MOVE) dispatchDrawerDirection(event)
             return true
         }
@@ -4840,7 +4840,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             repeatCount, 0, drawerDirectionDeviceId, 0, 0, InputDevice.SOURCE_DPAD,
         )
         recoveryInput?.let {
-            if (!SessionState.suspended && !SessionState.manualPause) it.navigate(event)
+            if (!appTextFocus && !SessionState.suspended && !SessionState.manualPause) it.navigate(event)
             return
         }
         if (action == KeyEvent.ACTION_DOWN && repeatCount == 0) {

@@ -108,7 +108,7 @@ data class VitureDeviceState(
                 imuRateMask = integer(VitureSdk.VALUE_IMU_RATE_MASK) ?: 0,
                 cameraVid = integer(VitureSdk.VALUE_CAMERA_VID) ?: 0,
                 cameraPid = integer(VitureSdk.VALUE_CAMERA_PID) ?: 0,
-            ).withFallbackLimits(family).retainingNativeTracking(previous)
+            ).withFallbackLimits(family)
         }
     }
 }

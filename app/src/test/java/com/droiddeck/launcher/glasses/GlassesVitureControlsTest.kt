@@ -1002,6 +1002,15 @@ class GlassesVitureControlsTest {
         assertTrue(device.controls.isEmpty())
     }
 
+    @Test fun unchangedDofNotificationDoesNotCancelSteamVrTrackingRestore() {
+        rejectTrackingRestore()
+        val listener = Glasses::class.java.getDeclaredMethod("sdkListener", Long::class.javaPrimitiveType)
+            .apply { isAccessible = true }.invoke(Glasses, field("linkGeneration").getLong(null)) as VitureSdkLink.Listener
+        listener.onDeviceState(4, 0)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+        assertEquals(2, state.value.viture!!.nativeDof)
+    }
+
     @Test fun repeatedSteamVrStopRetriesRejectedNativeTrackingUntilAccepted() {
         rejectTrackingRestore()
         repeat(2) {
@@ -1337,6 +1346,44 @@ class GlassesVitureControlsTest {
     @Test fun missingManualSerialDoesNotAuthorizeAnotherPair() = assertNoRestoreAfterManualIdentityTimeout(0x37, "sdk-b")
 
     @Test fun missingManualSerialRequiresDisplayReadback() = assertNoRestoreAfterManualIdentityTimeout(-7, "sdk-a")
+
+    @Test fun deferredRestoreRetriesFreshReadsAndIgnoresCachedStereo() {
+        assertNoRestoreAfterManualIdentityTimeout(-7, "sdk-a")
+        state.value = state.value.copy(viture = state.value.viture!!.copy(nativeMode = 1, displayMode = 0x37))
+        field("linkDevice").set(null, glasses("serial-a"))
+        device.nativeMode = -7f
+        device.nativeDisplay = 0x3d
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1100))
+        assertEquals(0x37, state.value.viture!!.displayMode)
+        assertTrue(device.controls.isEmpty())
+        assertNotNull(field("pendingDisplay").get(null))
+        device.nativeMode = 1f
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+        assertTrue(state.value.viture!!.displaySelected)
+        assertTrue(device.controls.isEmpty())
+        assertNull(field("pendingDisplay").get(null))
+    }
+
+    @Test fun deferredRestoreSurvivesAnotherUnverifiedReopenUntilLateOwnerAndDisplayRead() {
+        assertNoRestoreAfterManualIdentityTimeout(-7, "sdk-a")
+        reopenWithDisplay(null, 0x37)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(21))
+        assertTrue(device.controls.isEmpty())
+        assertNotNull(field("pendingDisplay").get(null))
+        device.displayIdentity = "sdk-a"
+        field("linkDevice").set(null, glasses("serial-a"))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x33.toFloat()), device.controls)
+    }
+
+    @Test fun deferredRestoreStopsPollingAfterBoundedReadbacks() {
+        assertNoRestoreAfterManualIdentityTimeout(-7, "sdk-a")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(6))
+        val reads = device.stateReads
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(6))
+        assertEquals(reads, device.stateReads)
+        assertTrue(device.controls.isEmpty())
+    }
 
     private fun readAfterManualIdentityTimeout(display: Int, identity: String = "sdk-a") {
         assertNoRestoreAfterManualIdentityTimeout(-7, "sdk-a")
