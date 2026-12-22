@@ -62,6 +62,9 @@ internal class XrSteamVrWatch(start: Long) {
     }
 
     companion object {
+        fun restartAfterStop(started: Long, latest: Long, confirmed: Boolean, sessionAlive: Boolean): Boolean =
+            confirmed && sessionAlive && latest > started
+
         const val STARTUP_MS = 30_000L
         const val RUNNING_GRACE_MS = 5_000L
         const val RESUME_GRACE_MS = 15_000L

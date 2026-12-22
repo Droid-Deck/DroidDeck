@@ -223,6 +223,7 @@ open class AndroidXrActivity : NativeActivity() {
                 var requestedAtNs = launchRequestedAtNs
                 val owner = java.util.UUID.randomUUID().toString()
                 var cleanup = false
+                var stopped = false
                 try {
                     if (!SessionFiles.xrGuestReady(this)) {
                         if (!closing) leaveXr(getString(R.string.session_graphics_runtime_failed), sessionAlive())
@@ -258,14 +259,23 @@ open class AndroidXrActivity : NativeActivity() {
                         val paused = pausedBefore || pollingPaused()
                         if (!paused && status != SteamVr.Status.UNAVAILABLE) steamVrStatus = status
                         if (watch.stopped(SystemClock.elapsedRealtime(), status, paused)) {
-                            leaveXr("SteamVR stopped or did not finish starting", true)
+                            stopped = true
                             break
                         }
                         Thread.sleep(if (paused) 500L else 1000L)
                     }
                 } finally {
                     if (cleanup) synchronized(steamVrLock) {
-                        SteamVr.stopAndroidXr(applicationContext, owner, sessionId)
+                        SteamVr.stopAndroidXr(applicationContext, owner, sessionId) { confirmed ->
+                            if (stopped) runOnUiThread {
+                                if (closing || isFinishing || isDestroyed) return@runOnUiThread
+                                val alive = sessionAlive()
+                                if (XrSteamVrWatch.restartAfterStop(requestedAtNs, launchRequestedAtNs, confirmed, alive)) {
+                                    steamVrStatus = SteamVr.Status.UNAVAILABLE
+                                    startSteamVr(retry = true)
+                                } else leaveXr("SteamVR stopped or did not finish starting", alive)
+                            }
+                        }
                     }
                 }
             }, "xr-steamvr-start").start()

@@ -384,16 +384,30 @@ class AgentTest(unittest.TestCase):
         self.vr_helper('case "$1" in lifecycle) echo ordered-v2 ;; stop-before) exit 1 ;; esac\n')
         self.assertNotIn("lockTimedOut", self.ask(req))
 
-    def test_legacy_menu_stop_holds_the_start_lock_and_spares_replacements(self):
+    def test_legacy_override_can_cancel_a_launch_still_holding_start_lock(self):
+        import fcntl
+        runtime = self.dir / "runtime"
+        state = runtime / "droiddeck-steamvr"
+        state.mkdir(parents=True)
+        stopped = self.dir / "stopped"
+        self.vr_helper('case "$1" in lifecycle) exit 2 ;; stop) touch "%s" ;; esac\n' % stopped)
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime)}), (state / "start.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            (state / "active").touch()
+            self.assertEqual(0, self.ask({"kind": "vr", "action": "stop-before", "requestedAtNs": 100})["exitCode"])
+            self.assertTrue(stopped.exists())
+
+    def test_packaged_legacy_menu_stop_holds_the_start_lock_and_spares_replacements(self):
         import fcntl
         stopped = self.dir / "stopped"
         self.vr_helper('case "$1" in lifecycle) exit 2 ;; stop) touch "%s" ;; *) exit 1 ;; esac\n' % stopped)
         req = {"kind": "vr", "action": "stop-before", "requestedAtNs": 123}
         runtime = self.dir / "runtime"
         with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime)}), patch.object(
+                agent, "VR_HELPER", os.environ["DROIDDECK_VR_HELPER"]), patch.object(
                 agent, "legacy_runtime_predates", return_value=False) as older:
             self.assertEqual(75, self.ask(req)["exitCode"])
-            older.assert_called_once_with(123, require_server=False, started=0, unmarked=False)
+            older.assert_called_once_with(123, require_server=False, started=0, helper=None, session=None)
             self.assertFalse(stopped.exists())
             older.return_value = True
             with (runtime / "droiddeck-steamvr/start.lock").open("a") as lock:
@@ -509,14 +523,37 @@ class AgentTest(unittest.TestCase):
         with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.dir / "runtime")}), patch.object(
                 agent, "legacy_runtime_predates", side_effect=lambda stamp, **kw: original(stamp, proc, **kw)):
             self.assertEqual(0, agent.main(["--steamvr-start", "100"]))
+            session = json.loads((self.dir / "runtime/droiddeck-steamvr/menu-override").read_text())[2]
             (pid / "stat").write_text("100 (vrserver) S " + "0 " * 18 + "1 0")
             (pid / "environ").write_bytes(b"PATH=/usr/bin\0")
+            self.assertEqual(75, agent.main(["--steamvr-stop-before", "200"]))
+            self.assertFalse(stopped.exists())
+            (pid / "stat").write_text(f"100 (vrserver) S 1 1 {session} " + "0 " * 15 + "1 0")
             self.assertFalse(original(200, proc, started=100))
             self.assertEqual(0, self.ask({"kind": "vr", "action": "stop-before", "requestedAtNs": 200})["exitCode"])
             self.assertTrue(stopped.exists())
             stopped.unlink()
             self.assertEqual(75, agent.main(["--steamvr-stop-before", "200"]))
             self.assertFalse(stopped.exists())
+
+    def test_bundled_stop_can_trace_an_older_agents_unmarked_launch_to_the_selected_helper(self):
+        proc = self.dir / "proc"
+        parent, pid = proc / "99", proc / "100"
+        parent.mkdir(parents=True)
+        pid.mkdir()
+        stopped = self.dir / "stopped"
+        helper = self.vr_helper('case "$1" in lifecycle) exit 2 ;; stop) touch "%s" ;; esac\n' % stopped)
+        (parent / "stat").write_text("99 (sh) S " + "0 " * 18 + "1 0")
+        (parent / "cmdline").write_bytes(b"sh\0" + os.fsencode(helper) + b"\0start\0")
+        (pid / "stat").write_text("100 (vrserver) S 99 " + "0 " * 17 + "30000 0")
+        (pid / "environ").write_bytes(b"PATH=/usr/bin\0")
+        original = agent.legacy_runtime_predates
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.dir / "runtime")}), patch.object(
+                agent, "legacy_runtime_predates", side_effect=lambda stamp, **kw: original(stamp, proc, **kw)):
+            self.assertEqual(0, agent.main(["--steamvr-stop-before", "2000000000"]))
+            self.assertTrue(stopped.exists())
+            (parent / "cmdline").write_bytes(b"sh\0different-helper\0start\0")
+            self.assertEqual(75, agent.main(["--steamvr-stop-before", "2000000000"]))
 
     def test_legacy_stop_recognizes_a_delayed_launch_but_not_a_replacement(self):
         proc = self.dir / "proc"

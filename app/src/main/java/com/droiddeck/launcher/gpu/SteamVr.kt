@@ -184,26 +184,28 @@ object SteamVr {
         xrStartResult(AgentGuest.call(context, request, ACTION_TIMEOUT_MS))
     }.getOrDefault(XrStart.FAILED)
 
-    internal fun stopAndroidXr(context: Context, owner: String, sessionId: String?) =
-        stopXr(context, sessionId, "stop-android-xr", owner)
+    internal fun stopAndroidXr(context: Context, owner: String, sessionId: String?, completed: (Boolean) -> Unit) =
+        stopXr(context, sessionId, "stop-android-xr", owner, completed)
 
     internal fun stopQuest(context: Context, owner: String, sessionId: String?) =
         stopXr(context, sessionId, "stop-quest", owner)
 
-    private fun stopXr(context: Context, sessionId: String?, action: String, owner: String) {
+    private fun stopXr(context: Context, sessionId: String?, action: String, owner: String,
+                       completed: (Boolean) -> Unit = {}) {
         fun stop() = runCatching {
             succeeded(action, AgentGuest.stopOwnedXr(context, action, owner, ACTION_TIMEOUT_MS))
         }.getOrDefault(false)
         fun current() = sessionId != null && SessionState.sessionId == sessionId &&
             SessionState.running && !SessionState.stopRequested
         // The guest matches the launch owner, even if the Android session ended during the start RPC.
-        if (stop()) return
+        if (stop()) return completed(true)
         android.util.Log.w("DroidDeckXR", "Retrying SteamVR shutdown and preference restoration")
         Thread({
             val finished = retryXrCleanup(
                 current = ::current,
                 wait = { Thread.sleep(it) }, stop = ::stop,
             )
+            completed(finished)
             if (!finished) {
                 android.util.Log.e("DroidDeckXR", "SteamVR shutdown unconfirmed. Preference restoration may be pending.")
                 android.os.Handler(context.mainLooper).post {

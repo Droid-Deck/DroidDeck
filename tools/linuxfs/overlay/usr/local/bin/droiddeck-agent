@@ -1168,7 +1168,39 @@ VR_HELPER = "/usr/local/bin/droiddeck-steamvr"
 VR_ACTIONS = ("status", "check-quest", "install", "start", "start-quest", "start-android-xr", "stop", "stop-quest", "stop-android-xr", "stop-before", "stop-if-started")
 
 
-def legacy_runtime_predates(requested, proc=Path("/proc"), require_server=False, started=0, unmarked=False):
+def legacy_launch_child(proc, fields, requested, ticks, helper, session):
+    if not helper:
+        return False
+    if session and int(fields[3]) == session:
+        leader = proc / str(session) / "stat"
+        try:
+            began = int(leader.read_bytes().rpartition(b")")[2].split()[19])
+        except FileNotFoundError:
+            # A session can outlive the shell that created it.
+            return True
+        except (OSError, IndexError, ValueError):
+            return False
+        if (began + 1) * 1_000_000_000 <= requested * ticks:
+            return True
+    # Older agents did not record the launch session. Require a live helper ancestor.
+    for _ in range(32):
+        parent = int(fields[1])
+        if parent <= 1:
+            return False
+        entry = proc / str(parent)
+        try:
+            fields = (entry / "stat").read_bytes().rpartition(b")")[2].split()
+            if (int(fields[19]) + 1) * 1_000_000_000 > requested * ticks:
+                continue
+            argv = (entry / "cmdline").read_bytes().split(b"\0")
+            if os.path.basename(argv[0]) in (b"sh", b"bash", b"dash") and argv[1:3] == [os.fsencode(helper), b"start"]:
+                return True
+        except (OSError, IndexError, ValueError):
+            return False
+    return False
+
+
+def legacy_runtime_predates(requested, proc=Path("/proc"), require_server=False, started=0, helper=None, session=None):
     ticks = os.sysconf("SC_CLK_TCK")
     older_server = False
     later_compositor = False
@@ -1189,8 +1221,6 @@ def legacy_runtime_predates(requested, proc=Path("/proc"), require_server=False,
         if (int(fields[19]) + 1) * 1_000_000_000 > requested * ticks:
             if name != b"vrcompositor":
                 # A menu launch can spawn its first process after Stop was requested.
-                if not 0 < started <= requested:
-                    return False
                 try:
                     env = (entry / "environ").read_bytes().split(b"\0")
                 except (FileNotFoundError, ProcessLookupError):
@@ -1198,11 +1228,11 @@ def legacy_runtime_predates(requested, proc=Path("/proc"), require_server=False,
                 except OSError:
                     return False
                 markers = [item for item in env if item.startswith(b"DROIDDECK_VR_MENU_START_NS=")]
-                if markers != [f"DROIDDECK_VR_MENU_START_NS={started}".encode()]:
-                    if env == [b""] and not unmarked:
-                        return None
-                    if markers or not unmarked:
+                if markers:
+                    if not 0 < started <= requested or markers != [f"DROIDDECK_VR_MENU_START_NS={started}".encode()]:
                         return False
+                elif not legacy_launch_child(proc, fields, requested, ticks, helper, session):
+                    return None if env == [b""] and 0 < started <= requested else False
                 older_server = True
             else:
                 later_compositor = True
@@ -1222,7 +1252,10 @@ def legacy_menu_action(helper, action, requested, timeout):
     # Legacy Start takes start.lock itself. Serialize menu operations across that handoff.
     with (state / "menu.lock").open("a") as menu, (state / "start.lock").open("a") as lock:
         deadline = time.monotonic() + min(2, timeout / 2)
-        for handle in (menu, lock):
+        custom = helper != VR_HELPER
+        # A legacy override may need Stop to cancel a launch that still owns start.lock.
+        handles = (menu,) if custom and action == "stop-before" else (menu, lock)
+        for handle in handles:
             while True:
                 try:
                     fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1236,7 +1269,6 @@ def legacy_menu_action(helper, action, requested, timeout):
         stopped = state / "stopped-ns"
         launch = state / "menu-launch-ns"
         override = state / "menu-override"
-        custom = helper != VR_HELPER
         latest_start = int(started.read_text()) if started.exists() else 0
         launched_at = int(launch.read_text()) if launch.exists() else latest_start
         latest_stop = int(stopped.read_text()) if stopped.exists() else 0
@@ -1245,8 +1277,15 @@ def legacy_menu_action(helper, action, requested, timeout):
                 return 75, ""
             fcntl.flock(lock, fcntl.LOCK_UN)
             env = dict(os.environ, DROIDDECK_VR_MENU_START_NS=str(requested))
-            done = subprocess.run(["sh", helper, "start"], stdin=subprocess.DEVNULL, capture_output=True,
-                                  timeout=timeout, env=env)
+            args = ["sh", helper, "start"]
+            with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  env=env, start_new_session=custom) as child:
+                try:
+                    stdout, stderr = child.communicate(timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    raise
+                done = subprocess.CompletedProcess(args, child.returncode, stdout, stderr)
             # The original helper reports a lost start.lock race as success.
             if done.returncode == 0 and done.stdout.strip() == b"SteamVR start already in progress":
                 return 75, ""
@@ -1254,7 +1293,7 @@ def legacy_menu_action(helper, action, requested, timeout):
                 # Reusing vrstartup advances click order but its children inherit the original launch marker.
                 reused = done.stdout.strip() == b"DroidDeck SteamVR is already running"
                 if custom and not reused:
-                    write_json(override, [helper, requested])
+                    write_json(override, [helper, requested, child.pid])
                 write_json(launch, launched_at if reused else requested)
                 write_json(state / "non-quest-started-ns", requested)
                 write_json(started, requested)
@@ -1273,18 +1312,24 @@ def legacy_menu_action(helper, action, requested, timeout):
             offset = time.time_ns() - time.clock_gettime_ns(time.CLOCK_BOOTTIME)
             # A clock rollback can put an existing marker in the future. Require boot-clock evidence.
             require_server = marked >= requested + offset
-        # Some overrides start SteamVR through a service that drops the launch environment.
-        unmarked = (custom and latest_stop < launched_at <= latest_start and override.exists() and
-                    json.loads(override.read_text()) == [helper, launched_at])
+        if custom and require_server:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                require_server = False
+            else:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+        session = None
+        if custom and latest_stop < launched_at <= latest_start and override.exists():
+            record = json.loads(override.read_text())
+            if isinstance(record, list) and len(record) == 3 and record[:2] == [helper, launched_at]:
+                session = record[2]
         predates = legacy_runtime_predates(requested, require_server=require_server, started=launched_at,
-                                           unmarked=unmarked)
+                                           helper=helper if custom else None, session=session)
         if predates is None:
             return None, ""
         if not predates:
             return 75, ""
-        if custom:
-            # An override can acquire start.lock itself. Keep menu.lock across the handoff.
-            fcntl.flock(lock, fcntl.LOCK_UN)
         done = subprocess.run(["sh", helper, "stop"], stdin=subprocess.DEVNULL, capture_output=True,
                               timeout=timeout, pass_fds=() if custom else (lock.fileno(),))
         if custom and done.returncode == 0 and requested > latest_stop:

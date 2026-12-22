@@ -89,6 +89,13 @@ class XrSteamVrWatchTest {
         }
     }
 
+    @Test fun androidXrReplaysOnlyANewerLaunchAfterConfirmedOwnerCleanup() {
+        assertFalse(XrSteamVrWatch.restartAfterStop(100, 100, confirmed = true, sessionAlive = true))
+        assertFalse(XrSteamVrWatch.restartAfterStop(100, 300, confirmed = false, sessionAlive = true))
+        assertFalse(XrSteamVrWatch.restartAfterStop(100, 300, confirmed = true, sessionAlive = false))
+        assertTrue(XrSteamVrWatch.restartAfterStop(100, 300, confirmed = true, sessionAlive = true))
+    }
+
     @Test
     fun steamVrThatNeverStartsFailsAfterTheStartupWindow() {
         val watch = XrSteamVrWatch(0)
