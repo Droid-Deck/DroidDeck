@@ -2272,15 +2272,12 @@ class GameEnvironmentTest(unittest.TestCase):
             msu = '[Software\\\\Valve\\\\Steam\\\\Apps\\\\1328660] 1\n"Windows6.1-KB2670838-x64.msu"=dword:00000001\n'
             (prefix / "system.reg").write_text(msu)
             self.assertFalse(done([str(script)], env))
-            # A DWORD or wrong string must not satisfy a HasRunStringKey guard
             (prefix / "system.reg").write_text(msu + '[Software\\\\Electronic Arts\\\\EA Desktop] 1\n"InstallSuccessful"=dword:00000001\n')
             self.assertFalse(done([str(script)], env))
             (prefix / "system.reg").write_text(msu + '[Software\\\\Electronic Arts\\\\EA Desktop] 1\n"InstallSuccessful"="false"\n')
             self.assertFalse(done([str(script)], env))
-            # Matching REG_SZ in either 64-bit or WOW64 view satisfies the guard
             (prefix / "system.reg").write_text(msu + '[Software\\\\Wow6432Node\\\\Electronic Arts\\\\EA Desktop] 1\n"InstallSuccessful"="True"\n')
             self.assertTrue(done([str(script)], env))
-            # Missing HasRunStringValue never falsely skips
             broken = Path(tmp) / "evaluatorscript_1328661.vdf"
             broken.write_text(script.read_text().replace('"HasRunStringValue" "true"', ''))
             self.assertFalse(done([str(broken)], env))
@@ -2319,7 +2316,6 @@ class GameEnvironmentTest(unittest.TestCase):
             self.assertEqual(text.count('"InstallSuccessful"="true"'), 2)
             self.assertEqual(int(reg.stat().st_mtime), 1_700_000_000)
             self.assertTrue(MODULE["install_scripts_done"](scripts, env))
-            # Re-seeding is idempotent
             self.assertFalse(MODULE["seed_ea_install_guards"](prefix, [
                 ("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true"),
             ]))
@@ -2394,6 +2390,61 @@ class GameEnvironmentTest(unittest.TestCase):
                      patch.object(MODULE["mark_install_scripts"].__globals__["subprocess"], "run"):
                     scripts = MODULE["mark_install_scripts"](evaluator, env)
                 self.assertNotIn("InstallSuccessful", reg.read_text())
+                self.assertFalse(MODULE["install_scripts_done"](scripts, env))
+
+    def test_ea_install_script_is_offered_again_after_signing_out(self):
+        rewritten = (
+            'WINE REGISTRY Version 2\r\n\r\n[Software\\\\Electronic Arts\\\\EA Desktop] 2\r\n#time=1\r\n'
+            '"InstallSuccessful"="true"\r\n"Kept"="caf\\xe9"\r\n\r\n'
+            '[Software\\\\Wow6432Node\\\\Electronic Arts\\\\EA Desktop] 2\r\n"InstallSuccessful"="true"\r\n\r\n'
+            '[Software\\\\Electronic Arts\\\\Origin] 2\r\n"InstallSuccessful"="true"\r\n'
+        ).encode()
+        dropped = rewritten.replace(b'"InstallSuccessful"="true"\r\n', b"", 2)
+        cases = {
+            "signed_out": ({"ok": True, "signedIn": False}, dropped),
+            "unsupported": ({"ok": True, "signedIn": True}, dropped),
+            "no_answer": (None, rewritten),
+            "older_app": ({"ok": False, "reason": "unknown-op"}, rewritten),
+            "client_installed": ({"ok": True, "signedIn": False}, rewritten),
+            "not_ours": ({"ok": True, "signedIn": False}, rewritten),
+        }
+        for case, (answer, expected) in cases.items():
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                folder = self.ea_game(root)
+                script = root / "legacycompat/evaluatorscript_1328660.vdf"
+                script.parent.mkdir(parents=True)
+                script.write_text(self.EA_SCRIPT % str(folder))
+                prefix = root / "compatdata/1328660/pfx"
+                prefix.mkdir(parents=True)
+                reg = prefix / "system.reg"
+                reg.write_text("WINE REGISTRY Version 2\n")
+                store = MODULE["load_store_launch"]()
+                env = {
+                    "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(root),
+                    "STEAM_COMPAT_DATA_PATH": str(prefix.parent),
+                    "STEAM_COMPAT_INSTALL_PATH": str(folder),
+                    "DD_LAUNCH_DIR": str(root / "session"),
+                }
+                evaluator = [str(root / "proton"), "run", str(root / "legacycompat/iscriptevaluator.exe"), "legacycompat\\evaluatorscript_1328660.vdf"]
+                with patch.dict(MODULE["mark_install_scripts"].__globals__, {"load_store_launch": lambda: store}), \
+                     patch.object(MODULE["mark_install_scripts"].__globals__["subprocess"], "run"):
+                    if case != "not_ours":
+                        store["ask"] = lambda channel, req, timeout=5.0: {"ok": True, "signedIn": True}
+                        MODULE["mark_install_scripts"](evaluator, env)
+                        self.assertIn("InstallSuccessful", reg.read_text())
+                    reg.write_bytes(rewritten)
+                    os.utime(reg, (1_700_000_000, 1_700_000_000))
+                    if case == "unsupported":
+                        (folder / "__Installer/installerdata.xml").unlink()
+                    if case == "client_installed":
+                        client = prefix / store["STEAM_EA_CLIENT"]
+                        client.parent.mkdir(parents=True)
+                        client.write_bytes(b"MZ")
+                    store["ask"] = lambda channel, req, timeout=5.0: answer
+                    scripts = MODULE["mark_install_scripts"](evaluator, env)
+                self.assertEqual(reg.read_bytes(), expected)
+                self.assertEqual(int(reg.stat().st_mtime), 1_700_000_000)
                 self.assertFalse(MODULE["install_scripts_done"](scripts, env))
 
     def test_seed_ea_install_guards_combines_duplicate_dword_minima(self):

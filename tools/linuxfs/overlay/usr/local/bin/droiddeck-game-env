@@ -1467,6 +1467,7 @@ def force_ssbs(command, env):
 
 EVALUATOR_SCRIPT = re.compile(r"(?:^|[\\/])evaluatorscript_[0-9]+\.vdf$", re.IGNORECASE)
 EA_APP_INSTALLER = re.compile(r"(?:eaapp|eadesktop|origin(?:thin)?setup)", re.IGNORECASE)
+EA_GUARDS = ".droiddeck-ea-guards"
 
 
 def load_store_launch():
@@ -1477,13 +1478,14 @@ def can_skip_ea_install_script(env, install_paths=()):
     compat_data = env.get("STEAM_COMPAT_DATA_PATH", "")
     launch_dir = env.get("DD_LAUNCH_DIR", "")
     if not compat_data or not launch_dir:
-        return False
+        return None
     try:
         store = load_store_launch()
     except (OSError, SyntaxError, ValueError):
-        return False
+        return None
     if (Path(compat_data) / "pfx" / store["STEAM_EA_CLIENT"]).is_file():
-        return False
+        Path(compat_data, "pfx", EA_GUARDS).unlink(missing_ok=True)
+        return None
     candidates = []
     for raw in [env.get("STEAM_COMPAT_INSTALL_PATH", ""), *install_paths]:
         if len(raw) >= 3 and raw[0].lower() == "z" and raw[1] == ":" and raw[2] in ("\\", "/"):
@@ -1504,8 +1506,9 @@ def can_skip_ea_install_script(env, install_paths=()):
     try:
         answer = store["ask"](Path(launch_dir) / "stores", {"op": "ea-signed-in"}, timeout=5.0)
     except OSError:
-        return False
-    return isinstance(answer, dict) and answer.get("signedIn") is True
+        return None
+    signed_in = answer.get("signedIn") if isinstance(answer, dict) else None
+    return signed_in if isinstance(signed_in, bool) else None
 
 
 def _reg_escape(value):
@@ -1547,15 +1550,21 @@ def seed_ea_install_guards(prefix, guards):
                 and expected > prev[2]
             ):
                 merged[dedup] = (prev[0], prev[1], expected)
-    blocks = []
+    blocks, seeded = [], []
     for (view_lower, val_lower), (view, val_name, expected) in merged.items():
         if _guard_satisfied_in_view(existing, view_lower, val_lower, expected):
             continue
+        seeded.append([view_lower, val_lower, expected])
         encoded = '"%s"' % _reg_escape(expected) if isinstance(expected, str) else "dword:%08x" % expected
         blocks.append('\n[%s] %d\n"%s"=%s\n' % (view.replace("\\", "\\\\"), now, _reg_escape(val_name), encoded))
     if not blocks:
         return False
     try:
+        record = Path(prefix) / EA_GUARDS
+        kept = [entry for entry in seeded_ea_guards(prefix) if entry[:2] not in [new[:2] for new in seeded]]
+        staged = record.with_name(EA_GUARDS + ".tmp")
+        staged.write_text(json.dumps(kept + seeded), encoding="utf-8")
+        staged.replace(record)
         st = reg.stat()
         with reg.open("a", encoding="utf-8") as out:
             out.write("".join(blocks))
@@ -1563,6 +1572,47 @@ def seed_ea_install_guards(prefix, guards):
         return True
     except OSError as error:
         print("droiddeck-game-env: EA install script markers not written (%s)" % error, file=sys.stderr)
+        return False
+
+
+def seeded_ea_guards(prefix):
+    try:
+        entries = json.loads((Path(prefix) / EA_GUARDS).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [entry for entry in entries if isinstance(entry, list) and len(entry) == 3] if isinstance(entries, list) else []
+
+
+def drop_ea_install_guards(prefix):
+    seeded = {(key, name): value for key, name, value in seeded_ea_guards(prefix)}
+    if not seeded:
+        return False
+    reg = Path(prefix) / "system.reg"
+    try:
+        kept, section, dropped = [], None, False
+        with reg.open(encoding="utf-8", errors="surrogateescape", newline="") as source:
+            lines = source.readlines()
+        for line in lines:
+            if line.startswith("["):
+                section = registry_section(line)
+            elif section and line.startswith('"') and '"=' in line:
+                name, value = registry_value(line)
+                if value is not None and seeded.get((section, name)) == value:
+                    dropped = True
+                    continue
+            kept.append(line)
+        if not dropped:
+            return False
+        st = reg.stat()
+        staged = reg.with_name(reg.name + ".droiddeck-tmp")
+        with staged.open("w", encoding="utf-8", errors="surrogateescape", newline="") as out:
+            out.writelines(kept)
+        os.chmod(staged, st.st_mode & 0o7777)
+        os.utime(staged, ns=(st.st_atime_ns, st.st_mtime_ns))
+        staged.replace(reg)
+        return True
+    except OSError as error:
+        print("droiddeck-game-env: EA install script markers not removed (%s)" % error, file=sys.stderr)
         return False
 
 
@@ -1585,15 +1635,16 @@ def mark_install_scripts(command, env):
         for p in paths:
             if p not in ea_paths:
                 ea_paths.append(p)
-    need_ea = bool(ea_guards) and can_skip_ea_install_script(env, ea_paths)
+    skip_ea = can_skip_ea_install_script(env, ea_paths) if ea_guards else None
+    need_ea = skip_ea is True
     data = env.get("STEAM_COMPAT_DATA_PATH")
+    if skip_ea is False and data and drop_ea_install_guards(os.path.join(data, "pfx")):
+        print("droiddeck-game-env: EA app install script offered again", file=sys.stderr)
     tool = os.path.dirname(command[0])
     new_prefix = data and not os.path.isfile(os.path.join(data, "pfx", "system.reg"))
     template = "default_pfx"
     if env.get("PROTON_USE_ARM64", "1") == "1" and platform.machine() == "aarch64" and os.path.isdir(os.path.join(tool, "files/bin-arm64")):
         template = "default_pfx_arm64"
-    # Seed EA presence guards only into this game's prefix (never default_pfx) so unsupported EA titles
-    # and signed-out launches still fall back to Steam's installer.
     if new_prefix and (need_ea or not os.path.isfile(os.path.join(tool, "files/share", template, "system.reg"))):
         try:
             subprocess.run([command[0], "run", "cmd.exe", "/c", "exit", "0"], env=env,
@@ -1698,25 +1749,34 @@ def run_keys(items, appid=""):
     return found
 
 
+def registry_section(line):
+    return line[1:line.find("]")].replace("\\\\", "\\").lower() if "]" in line else None
+
+
+def registry_value(line):
+    name = line[1:line.index('"=')].replace("\\\\", "\\").lower()
+    data = line[line.index('"=') + 2:].strip()
+    val = None
+    if data.lower().startswith("dword:"):
+        try:
+            val = int(data[6:], 16)
+        except ValueError:
+            pass
+    elif len(data) >= 2 and data.startswith('"') and data.endswith('"'):
+        val = re.sub(r"\\(.)", r"\1", data[1:-1])
+    return name, val
+
+
 def registry_values(path):
     # {(key, value name): int (DWORD), str (REG_SZ), or None for another type}
     found, section = {}, None
     with open(path, encoding="utf-8", errors="replace") as reg:
         for line in reg:
             if line.startswith("["):
-                section = line[1:line.find("]")].replace("\\\\", "\\").lower() if "]" in line else None
+                section = registry_section(line)
             elif section and line.startswith('"') and '"=' in line:
-                name = line[1:line.index('"=')].replace("\\\\", "\\").lower()
-                data = line[line.index('"=') + 2:].strip()
-                val = None
-                if data.lower().startswith("dword:"):
-                    try:
-                        val = int(data[6:], 16)
-                    except ValueError:
-                        pass
-                elif len(data) >= 2 and data.startswith('"') and data.endswith('"'):
-                    val = re.sub(r"\\(.)", r"\1", data[1:-1])
-                found[(section, name)] = val
+                name, value = registry_value(line)
+                found[(section, name)] = value
     return found
 
 
