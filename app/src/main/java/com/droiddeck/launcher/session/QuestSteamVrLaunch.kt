@@ -108,8 +108,14 @@ object QuestSteamVrLaunch {
     internal fun receiverChecked(stamp: Long, ready: Boolean, restartable: Boolean = false): Boolean {
         if (inFlight != stamp) return false
         inFlight = null
-        if (ready) retryMarker?.delete() else offerRetry(stamp, restartable)
+        if (!ready) offerRetry(stamp, restartable)
         return true
+    }
+
+    @Synchronized
+    internal fun guestAccepted(stamp: Long) {
+        val marker = retryMarker ?: return
+        if (readClock(marker) == stamp) marker.delete()
     }
 
     private fun offerRetry(stamp: Long, restartable: Boolean) {
@@ -145,6 +151,9 @@ object QuestSteamVrLaunch {
     internal fun menuRequest(stamp: Long) {
         interruptedStart = null
         retryOffer?.takeIf { it <= stamp }?.let { cancelRetry(it) }
+        retryMarker?.let { marker ->
+            if ((readClock(marker) ?: Long.MAX_VALUE) <= stamp) marker.delete()
+        }
     }
 
     @Synchronized
