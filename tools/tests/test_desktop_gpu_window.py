@@ -10,7 +10,8 @@ import unittest
 TOOLS = Path(__file__).resolve().parents[1]
 GPU = TOOLS / "linuxfs/desktop/droiddeck-gpu"
 WINDOW = TOOLS / "linuxfs/overlay/usr/local/bin/droiddeck-gpu-window"
-KEYS = ("MESA_VK_WSI_DEBUG", "SDL_VIDEODRIVER", "WAYLAND_DISPLAY", "DD_GPU_CHILD_WSI", "DD_DESKTOP_GPU_CHILD")
+KEYS = ("MESA_VK_WSI_DEBUG", "SDL_VIDEODRIVER", "WAYLAND_DISPLAY", "DD_GPU_CHILD_WSI", "DD_DESKTOP_GPU_CHILD",
+        "LD_PRELOAD", "LD_LIBRARY_PATH", "ENABLE_VK_LAYER_VALVE_steam_overlay_1", "ENABLE_VK_LAYER_VALVE_steam_fossilize_1")
 
 
 class DesktopGpuWindowTest(unittest.TestCase):
@@ -94,6 +95,19 @@ class DesktopGpuWindowTest(unittest.TestCase):
         out = subprocess.run([sys.executable, str(WINDOW), sys.executable, "-c", script], env=env,
                              check=True, capture_output=True, text=True).stdout.split()
         self.assertEqual(out, ["linear", "x11"])
+
+    def test_steam_launch_env_is_cleared_before_gamescope(self):
+        run = self.run_gpu(
+            WAYLAND_DISPLAY="wayland-1",
+            LD_PRELOAD="/steam/overlay.so:/steam/gameoverlayrenderer.so",
+            LD_LIBRARY_PATH="/steam/lib:/steam/runtime",
+            ENABLE_VK_LAYER_VALVE_steam_overlay_1="1",
+            ENABLE_VK_LAYER_VALVE_steam_fossilize_1="1",
+        )
+        self.assertIsNone(run["env"]["LD_PRELOAD"])
+        self.assertIsNone(run["env"]["LD_LIBRARY_PATH"])
+        self.assertIsNone(run["env"]["ENABLE_VK_LAYER_VALVE_steam_overlay_1"])
+        self.assertIsNone(run["env"]["ENABLE_VK_LAYER_VALVE_steam_fossilize_1"])
 
 
 if __name__ == "__main__":
