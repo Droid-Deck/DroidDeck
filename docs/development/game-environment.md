@@ -72,6 +72,11 @@ settings file is updated, the next component read recovers the matching settings
 An interruption before publication leaves the previous selections in place.
 Unused staged packages are removed only after both files have been saved.
 
+Before Proton starts, DroidDeck checks for DLL backups in the game's Windows
+prefix. The restore pass checks file metadata only for DLLs with a matching
+`.foreign-arch` or numbered backup. The separate repair pass still checks for
+incompatible DLLs, including those without a backup.
+
 **Reset game profile** removes all overrides owned by the selected game: Proton,
 FEX preset, component packages, environment variables, texture filtering and
 Windows components. The game then inherits the Default profile again.
@@ -330,7 +335,11 @@ adds `tabtip.exe=d` to `WINEDLLOVERRIDES` unless the launch has `SteamDeck=1`
 or the overrides already set `tabtip.exe` (also as `*tabtip.exe` or
 `tabtip.exe.dll`): Proton's tabtip only opens Steam's
 keyboard with `SteamDeck=1`, but it always runs UI Automation queries inside the
-focused game, which crash games that answer them (Godot 4.5 AccessKit). A game
+focused game, which crash games that answer them (Godot 4.5 AccessKit).
+Slay the Spire 2's Steam Windows executable (app 2868840) also gets
+`--accessibility disabled` automatically to work around startup crashes. This
+disables the game's screen-reader support in Proton without changing saved Steam
+launch options or affecting the native build. A game
 launch also sets `PROTON_DISABLE_NVAPI=1` unless the launch already sets
 `PROTON_DISABLE_NVAPI`, `PROTON_FORCE_NVAPI` or `DXVK_ENABLE_NVAPI`. Proton turns
 NVAPI off itself when `/proc/modules` lists no NVIDIA driver, but Android does

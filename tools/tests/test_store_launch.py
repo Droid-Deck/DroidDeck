@@ -5,6 +5,7 @@ import shlex
 import subprocess
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import threading
 import time
@@ -553,8 +554,12 @@ class SteamEa(unittest.TestCase):
             answer = {'ok': True, 'id': 'Origin.OFR.50.0001452', 'env': {'EALsxPort': '3216', 'ContentId': '1039093'}}
             prepare = lambda *a: asked.append(a) or answer
             env = {'STEAM_COMPAT_INSTALL_PATH': str(folder), 'STEAM_COMPAT_DATA_PATH': str(data), 'DD_LAUNCH_DIR': str(Path(root) / 'session')}
-            with patch.dict(os.environ, env), patch.object(store, 'prepare_ea', side_effect=prepare):
+            requests = []
+            down = lambda channel, request, timeout=5.0, claim=False: requests.append((request, claim)) or {'result': 'ok', 'files': 2}
+            with patch.dict(os.environ, env), patch.object(store, 'prepare_ea', side_effect=prepare), patch.object(store, 'ask', side_effect=down):
                 self.assertEqual(store.REPLACED, store.main(['steam2ea://launchgame/1237970?platform=steam&theme=tf2']))
+            cloud = {'appId': 1237970, 'folder': str(folder)}
+            self.assertEqual([({'op': 'cloud-down', 'store': 'ea', 'id': 'Origin.OFR.50.0001452', 'steam': cloud}, True)], requests)
             steam = asked[0][4]
             self.assertEqual(['Origin.OFR.50.0001452', 'Origin.OFR.50.0001456'], steam['offers'])
             self.assertEqual(['1039093'], steam['contentIds'])
@@ -566,12 +571,13 @@ class SteamEa(unittest.TestCase):
             self.assertIn('for /f "usebackq tokens=1,* delims==" %%%%a in ("%s") do set "%%%%a=%%%%b"' % envfile, bat)
             self.assertIn('del "%s"' % envfile, bat)
             self.assertIn('"%s" %%*' % store.windows_path(str(folder / 'Titanfall2.exe')), bat)
-            self.assertEqual({'id': 'Origin.OFR.50.0001452'}, json.loads((data / store.STEAM_EA_STATE).read_text()))
+            self.assertEqual({'id': 'Origin.OFR.50.0001452', **cloud}, json.loads((data / store.STEAM_EA_STATE).read_text()))
             asked.clear()
             record = lambda channel, request, timeout=5.0, claim=False: asked.append(request)
             with patch.dict(os.environ, env), patch.object(store, 'ask', side_effect=record):
                 self.assertEqual(0, store.main(['--exited', 'steam2ea://launchgame/1237970']))
-            self.assertEqual([{'op': 'ea-exited', 'store': 'ea', 'id': 'Origin.OFR.50.0001452'}], asked)
+            self.assertEqual([{'op': 'ea-exited', 'store': 'ea', 'id': 'Origin.OFR.50.0001452'},
+                              {'op': 'cloud-up', 'store': 'ea', 'id': 'Origin.OFR.50.0001452', 'steam': cloud}], asked)
 
     def test_the_manifests_launch_parameters_keep_their_quotes(self):
         with tempfile.TemporaryDirectory() as root:
@@ -1304,3 +1310,188 @@ class Ubisoft(unittest.TestCase):
         self.assertIn('"Language"="en-US"', reg)
         folder = store.windows_path(str(self.folder)).replace('\\', '\\\\')
         self.assertIn('"GamePath"="%s\\\\"' % folder, reg)
+
+    def test_manifest_registry_expands_install_dir_with_trailing_separator_or_subpath(self):
+        self.runtime()
+        registry = [
+            {'key': r"HKEY_LOCAL_MACHINE\SOFTWARE\Ubisoft\Assassin's Creed\InstallDir",
+             'values': [{'name': '$INSTALL_DIR\\', 'value': ''}]},
+            {'key': r"HKEY_LOCAL_MACHINE\SOFTWARE\Ubisoft\Assassin's Creed\GameUpdate\installdir",
+             'values': [{'name': '$INSTALL_DIR/', 'value': ''}]},
+            {'key': r"HKEY_LOCAL_MACHINE\SOFTWARE\Ubisoft\Assassin's Creed\ExePath",
+             'values': [{'name': r'$INSTALL_DIR\AssassinsCreed_Dx10.exe', 'value': ''}]},
+            {'key': r"HKEY_LOCAL_MACHINE\SOFTWARE\Ubisoft\Assassin's Creed\FallbackValue",
+             'values': [{'name': '', 'value': '$INSTALL_DIR\\'}]},
+        ]
+        answer = dict(self.answer(), registry=registry, language='en-US')
+        result = self.prepare(lambda *_a, **_k: answer)
+        self.assertEqual('runtime present, registered 109, 8 manifest value(s), session ready', result)
+        reg = (self.compat_data / 'pfx/system.reg').read_text()
+        folder = store.windows_path(str(self.folder)).replace('\\', '\\\\')
+        self.assertIn('"InstallDir"="%s\\\\"' % folder, reg)
+        self.assertIn('"installdir"="%s\\\\"' % folder, reg)
+        self.assertIn('"ExePath"="%s\\\\AssassinsCreed_Dx10.exe"' % folder, reg)
+        self.assertIn('"FallbackValue"="%s\\\\"' % folder, reg)
+        self.assertNotIn('$INSTALL_DIR', reg)
+
+
+class BattleNetLaunchOptions(unittest.TestCase):
+    TOKEN = '01' * 120
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.compat_data = self.root / 'compatdata/3000000001'
+        (self.compat_data / 'pfx/drive_c/users/steamuser').mkdir(parents=True)
+        (self.compat_data / 'pfx/drive_c/users/Public').mkdir(parents=True)
+        (self.compat_data / 'pfx/user.reg').write_text('WINE REGISTRY Version 2\n')
+        self.folder = self.root / 'Games/Battle.net/StarCraft'
+        (self.folder / 'x86_64').mkdir(parents=True)
+        self.sidecar = {'store': 'battlenet', 'id': 's1', 'exe': 'x86_64/StarCraft.exe', 'extra': {'locale': 'deDE'}}
+        patcher = patch.object(store, 'wait_for_server', return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def prepare(self, answer):
+        asked = []
+
+        def ask_app(channel, request, timeout):
+            asked.append(request)
+            return answer
+        state = store.prepare_battlenet(self.folder, self.sidecar, str(self.compat_data), str(self.root / 'launch'), '/proton', ask_app=ask_app)
+        return state, asked
+
+    VALUES = [['ACCOUNT', 'hex', '02' * 40], ['ACCOUNT_TS', 'sz', '1797000000'], ['CONNECTION_STRING', 'sz', ''],
+              ['LOCALE', 'sz', 'deDE'], ['REGION', 'sz', 'EU'], ['WEB_TOKEN', 'hex', TOKEN]]
+
+    def test_the_launch_options_go_into_the_games_prefix(self):
+        state, asked = self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES,
+                                     'keys': [{'code': 'BNA', 'values': [['REGION', 'sz', 'EU']]}]})
+        self.assertEqual('launch options for S1 written (6 values, 2 keys)', state)
+        self.assertEqual({'op': 'battlenet-launch', 'store': 'battlenet', 'id': 's1', 'user': 'steamuser', 'locale': 'deDE'}, asked[0])
+        reg = (self.compat_data / 'pfx/user.reg').read_text()
+        self.assertIn(r'[Software\\Blizzard Entertainment\\Battle.net\\Launch Options\\S1]', reg)
+        self.assertIn('"REGION"="EU"', reg)
+        self.assertIn('"LOCALE"="deDE"', reg)
+        self.assertIn('"CONNECTION_STRING"=""', reg)
+        self.assertIn('"ACCOUNT"=hex:' + ','.join(['02'] * 40), reg)
+        self.assertIn('"WEB_TOKEN"=hex:' + ','.join(['01'] * 120), reg)
+        self.assertIn(r'[Software\\Blizzard Entertainment\\Battle.net\\Launch Options\\BNA]', reg)
+
+    def test_every_key_is_published_in_one_replacement_and_an_unchanged_launch_adds_nothing(self):
+        answer = {'ok': True, 'code': 'S1', 'values': self.VALUES, 'keys': [{'code': 'BNA', 'values': [['REGION', 'sz', 'EU']]}]}
+        reg = self.compat_data / 'pfx/user.reg'
+        real = os.replace
+        replaced = []
+
+        def spy(src, dst):
+            replaced.append(str(dst))
+            return real(src, dst)
+        with patch.object(store.os, 'replace', spy):
+            self.prepare(answer)
+            self.assertEqual([str(reg)], replaced)
+            first = reg.read_text()
+            self.prepare(answer)
+            self.assertEqual(1, len(replaced))
+        self.assertEqual(first, reg.read_text())
+
+    def test_a_failed_write_leaves_the_registry_as_it_was(self):
+        reg = self.compat_data / 'pfx/user.reg'
+        before = reg.read_text()
+        with patch.object(store.os, 'replace', side_effect=OSError('disk full')):
+            with self.assertRaises(OSError):
+                self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES})
+        self.assertEqual(before, reg.read_text())
+        self.assertEqual([], [p.name for p in reg.parent.iterdir() if p.name.endswith('.droiddeck-tmp')])
+
+    def test_a_signed_out_launch_does_not_keep_the_last_accounts_token(self):
+        self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES, 'keys': [{'code': 'BNA', 'values': [['REGION', 'sz', 'EU']]}]})
+        reg = self.compat_data / 'pfx/user.reg'
+        reg.write_text(reg.read_text() + '\n[Software\\\\Other] 1\n"Keep"="me"\n')
+        state, _ = self.prepare({'ok': False, 'reason': 'signed-out'})
+        self.assertEqual('sign-in signed-out (earlier launch options cleared)', state)
+        text = reg.read_text()
+        self.assertNotIn('Launch Options', text)
+        self.assertNotIn('WEB_TOKEN', text)
+        self.assertIn('"Keep"="me"', text)
+
+    def test_a_launch_whose_old_token_cannot_be_cleared_does_not_start(self):
+        self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES})
+        with patch.object(store, 'clear_launch_options', side_effect=OSError('read-only')):
+            state, _ = self.prepare({'ok': False, 'reason': 'signed-out'})
+        self.assertTrue(state.startswith(store.STALE_TOKEN))
+        with patch.object(store, 'find_store_game', return_value=(self.folder, {'store': 'battlenet', 'id': 'S1'})), \
+                patch.object(store, 'prepare_battlenet', return_value=state), \
+                patch.dict(os.environ, {'STEAM_COMPAT_DATA_PATH': str(self.compat_data)}):
+            self.assertEqual(store.RAN_FAILED, store.main([str(self.folder / 'x.bat')]))
+
+    def test_malformed_extra_keys_are_refused_whole(self):
+        for keys in ('BNA', ['BNA'], [{'code': 'BNA', 'values': [['REGION', 'sz', 'EU']]}, 'junk']):
+            state, _ = self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES, 'keys': keys})
+            self.assertTrue(state.startswith('answer-unusable'), state)
+        self.assertNotIn('Launch Options', (self.compat_data / 'pfx/user.reg').read_text())
+
+    def test_no_launch_channel_is_found_before_a_prefix_is_made(self):
+        shutil.rmtree(self.compat_data / 'pfx')
+        with patch.object(store, 'create_prefix') as create:
+            state = store.prepare_battlenet(self.folder, self.sidecar, str(self.compat_data), '', '/proton')
+        self.assertEqual('no-channel', state)
+        create.assert_not_called()
+
+    def test_a_refused_sign_in_leaves_the_prefix_alone(self):
+        state, _ = self.prepare({'ok': False, 'reason': 'signed-out'})
+        self.assertEqual('sign-in signed-out (earlier launch options cleared)', state)
+        self.assertNotIn('Launch Options', (self.compat_data / 'pfx/user.reg').read_text())
+
+    def test_an_unusable_answer_is_not_written(self):
+        for answer in ({'ok': True, 'code': 'S1"]', 'values': self.VALUES},
+                       {'ok': True, 'code': 'S1', 'values': [['WEB_TOKEN', 'hex', 'zz']]},
+                       {'ok': True, 'code': 'S1', 'values': [['LOCALE', 'sz', 'a"\nb']]},
+                       {'ok': True, 'code': 'S1', 'values': [['bad name', 'sz', 'x']]},
+                       {'ok': True, 'code': 'S1', 'values': []},
+                       {'ok': True, 'code': 'S1', 'values': self.VALUES, 'keys': [{'code': 'B"NA', 'values': self.VALUES}]}):
+            state, _ = self.prepare(answer)
+            self.assertTrue(state.startswith('answer-unusable'), state)
+        self.assertNotIn('Launch Options', (self.compat_data / 'pfx/user.reg').read_text())
+
+    def test_no_answer_or_an_unusable_one_never_leaves_the_last_accounts_options(self):
+        self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES})
+        reg = self.compat_data / 'pfx/user.reg'
+        self.assertIn('Launch Options', reg.read_text())
+        state, _ = self.prepare({'ok': True, 'code': 'S1', 'values': []})
+        self.assertTrue(state.startswith('answer-unusable'), state)
+        self.assertNotIn('Launch Options', reg.read_text())
+        self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES})
+        with patch.object(store, 'clear_launch_options', side_effect=OSError('read-only')):
+            for answer in ({'ok': True, 'code': 'S1', 'values': []}, {'ok': False, 'reason': 'refused'}):
+                state, _ = self.prepare(answer)
+                self.assertTrue(state.startswith(store.STALE_TOKEN), state)
+
+    def test_a_launch_with_no_channel_does_not_keep_the_last_accounts_options(self):
+        self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES})
+        reg = self.compat_data / 'pfx/user.reg'
+        self.assertIn('Launch Options', reg.read_text())
+        state = store.prepare_battlenet(self.folder, self.sidecar, str(self.compat_data), '', '/proton')
+        self.assertTrue(state.startswith('no-channel'), state)
+        self.assertNotIn('Launch Options', reg.read_text())
+        self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES})
+        with patch.object(store, 'clear_launch_options', side_effect=OSError('read-only')):
+            state = store.prepare_battlenet(self.folder, self.sidecar, str(self.compat_data), '', '/proton')
+        self.assertTrue(state.startswith(store.STALE_TOKEN), state)
+
+    def test_an_answer_that_is_not_an_object_clears_the_options_instead_of_raising(self):
+        self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES})
+        reg = self.compat_data / 'pfx/user.reg'
+        for answer in ([1, 2], 'yes', 7):
+            state, _ = self.prepare(answer)
+            self.assertTrue(state.startswith('sign-in unusable-answer'), state)
+            self.assertNotIn('Launch Options', reg.read_text())
+
+    def test_the_prefix_user_is_the_one_wine_reports(self):
+        self.assertEqual('steamuser', store.prefix_user(str(self.compat_data)))
+        other = self.root / 'other'
+        (other / 'pfx/drive_c/users/kurt').mkdir(parents=True)
+        self.assertEqual('kurt', store.prefix_user(str(other)))

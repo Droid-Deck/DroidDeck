@@ -190,6 +190,7 @@ class FrameStatsTest {
         assertEquals("DXVK", GameFrameFeed.engineLabel("DXVK"))
         assertEquals("VKD3D", GameFrameFeed.engineLabel("vkd3d"))
         assertEquals("ZINK", GameFrameFeed.engineLabel("mesa zink"))
+        assertEquals("METAL", GameFrameFeed.engineLabel("Machlator"))
         assertEquals("GAMESCOPE", GameFrameFeed.engineLabel("gamescope"))
         assertEquals("GAMESCOPE", GameFrameFeed.engineLabel(""))
         assertEquals("VULKAN", GameFrameFeed.engineLabel("UnityEngine"))

@@ -31,6 +31,7 @@ public:
     uint32_t rowPitch{};
     std::vector<uint8_t> linearBuf;
     VkImage Handle() const { return (VkImage)id; }
+    VkImageView View() const { return (VkImageView)(id ? id : 1); }
     VkExtent2D Extent() const { return extent; }
     VkImageLayout Layout() const { return layout; }
     bool IsLinearHost() const { return linearHost; }
@@ -54,6 +55,15 @@ struct LsfgVkDispatch {
     PFN_vkGetPhysicalDeviceImageFormatProperties GetPhysicalDeviceImageFormatProperties;
     PFN_vkGetImageSubresourceLayout GetImageSubresourceLayout;
     PFN_vkGetMemoryFdPropertiesKHR GetMemoryFdPropertiesKHR;
+    PFN_vkCreateShaderModule CreateShaderModule; PFN_vkDestroyShaderModule DestroyShaderModule;
+    PFN_vkCreateDescriptorSetLayout CreateDescriptorSetLayout; PFN_vkDestroyDescriptorSetLayout DestroyDescriptorSetLayout;
+    PFN_vkCreatePipelineLayout CreatePipelineLayout; PFN_vkDestroyPipelineLayout DestroyPipelineLayout;
+    PFN_vkCreateComputePipelines CreateComputePipelines; PFN_vkDestroyPipeline DestroyPipeline;
+    PFN_vkCreateDescriptorPool CreateDescriptorPool; PFN_vkDestroyDescriptorPool DestroyDescriptorPool;
+    PFN_vkAllocateDescriptorSets AllocateDescriptorSets; PFN_vkUpdateDescriptorSets UpdateDescriptorSets;
+    PFN_vkCreateSampler CreateSampler; PFN_vkDestroySampler DestroySampler;
+    PFN_vkCmdBindPipeline CmdBindPipeline; PFN_vkCmdBindDescriptorSets CmdBindDescriptorSets;
+    PFN_vkCmdDispatch CmdDispatch;
 };
 extern LsfgVkDispatch vkd;
 }
@@ -126,7 +136,7 @@ class LsfgNpuQueueTest(unittest.TestCase):
         (tmp / 'npu').mkdir()
         for file in (LSFG / 'npu').glob('*.h'):
             shutil.copy(file, tmp / 'npu')
-        for file in ('lsfg_npu_host.hpp', 'lsfg_npu_host.cpp'):
+        for file in ('lsfg_npu_host.hpp', 'lsfg_npu_host.cpp', 'lsfg_bacteria_vk.hpp', 'lsfg_bacteria_spv.hpp'):
             shutil.copy(LSFG / file, tmp)
         shutil.copy(Path(__file__).with_name('lsfg_npu_queue_harness.cpp'), tmp)
         include = ['-I', str(tmp), '-idirafter', str(headers)]
@@ -199,6 +209,15 @@ class LsfgNpuQueueTest(unittest.TestCase):
 
     def test_tier2_map_refusals_count_per_engine_session(self):
         self.check('tier2_refusals')
+
+    def test_hud_hold_tier1_lazy_init_and_live_toggle(self):
+        self.check('hud_hold_t1')
+
+    def test_hud_hold_tier2_flag_and_budget_gate(self):
+        self.check('hud_hold_t2')
+
+    def test_hud_hold_tier2_unoffered_asks_no_bacteria_work(self):
+        self.check('hud_hold_t2_unoffered')
 
 
 if __name__ == '__main__':
