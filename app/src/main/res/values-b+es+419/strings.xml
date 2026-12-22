@@ -5222,6 +5222,9 @@
     <string name="npu_reset_title">¿Restablecer el escalado de %1$s?</string>
     <string name="npu_reset_body">Se desactivará el escalado de este juego.</string>
     <string name="npu_recheck">Volver a revisar la NPU</string>
+    <string name="library_non_steam_games">Juegos que no son de Steam</string>
+    <string name="library_non_steam_game">Juego que no es de Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Steam guarda estas opciones para sus propios accesos directos. Cámbialas en Steam.</string>
     <string name="game_locale_title">Región</string>
     <string name="apps_add_to_steam">Añadir a Steam</string>
     <string name="apps_remove_from_steam">Quitar de Steam</string>

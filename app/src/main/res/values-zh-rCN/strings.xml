@@ -5151,6 +5151,9 @@
     <string name="npu_reset_title">重置 %1$s 的放大引擎？</string>
     <string name="npu_reset_body">此游戏的放大引擎将被关闭。</string>
     <string name="npu_recheck">重新检查 NPU</string>
+    <string name="library_non_steam_games">非 Steam 游戏</string>
+    <string name="library_non_steam_game">非 Steam 游戏</string>
+    <string name="edit_launch_options_shortcut_hint">这些选项由 Steam 为其自己的快捷方式保存。请在 Steam 中更改。</string>
     <string name="apps_add_to_steam">添加到 Steam</string>
     <string name="apps_remove_from_steam">从 Steam 移除</string>
     <string name="apps_steam_pairing_required">在 DroidDeck 设置 → 性能 → 内存 中配对无线调试，然后重启 Steam。</string>
