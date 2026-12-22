@@ -379,7 +379,7 @@ class ShaderPrecompManagerTest {
         put(cache, "${ShaderPrecompManager.REPLAYED_FILE}.now.foz", 6 to 0)
         assertEquals(listOf(repeat), pending(repeat))
         put(cache, "${ShaderPrecompManager.REPLAYED_FILE}.now.1.foz", 6 to 0, 7 to 0)
-        assertTrue(pending(repeat).isEmpty())
+        assertEquals(listOf(repeat), pending(repeat))
         val fresh = put(foz, "steamapprun_pipeline_cache.abc.3.foz", 6 to 24, 7 to 10, 7 to 10)
         assertEquals(listOf(repeat, fresh), pending(repeat, fresh))
         val cut = File(foz, "steamapprun_pipeline_cache.abc.4.foz").apply { writeBytes(repeat.readBytes().dropLast(1).toByteArray()) }
