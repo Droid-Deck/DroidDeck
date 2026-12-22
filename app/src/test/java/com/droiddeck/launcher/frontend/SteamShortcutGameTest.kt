@@ -41,6 +41,16 @@ class SteamShortcutGameTest {
         assertTrue(Library.recordedPlay(context, game.gameId) > 0L)
     }
 
+    @Test fun aQuickRefreshKeepsTheShortcut() {
+        val folder = tmp.newFolder("tool")
+        val placed = Library.SteamGame(
+            id.toInt(), "7thDroid", null, Library.STEAM_SHORTCUT, gameId = SteamShortcuts.gameId(id), gameFiles = folder,
+        )
+        val steam = Library.SteamGame(42, "Example", null, "internal")
+        assertEquals(listOf(steam.gameId, placed.gameId),
+            Library.mergeQuickSteamGames(listOf(steam), listOf(placed), setOf(folder.absolutePath)).map { it.gameId })
+    }
+
     @Test fun removalNeverTouchesAForeignShortcut() {
         assertEquals(GameRemoval.Kind.FOREIGN, GameRemoval.kind(game))
     }
