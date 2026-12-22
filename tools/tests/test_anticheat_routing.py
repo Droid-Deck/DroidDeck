@@ -89,8 +89,18 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.file("Game/Binaries/Win64/EasyAntiCheat/Settings.json")
         newest = self.tool("DroidDeck-Proton-11.0-10-x86_64")
         self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
-        self.scanner = self.root / "missing"
-        self.assertEqual(self.launch()[1]["argv"][1], str(newest / "proton"))
+        self.assertNotIn("scan failed", self.launch()[0].stderr)
+        broken = self.root / "broken"
+        broken.write_text("#!/bin/sh\necho 'OSError: card is gone' >&2\nexit 3\n")
+        broken.chmod(0o755)
+        for scanner, status, reason in ((self.root / "missing", 127, "missing"), (broken, 3, "OSError: card is gone")):
+            with self.subTest(scanner=scanner.name):
+                self.record.unlink(missing_ok=True)
+                self.scanner = scanner
+                result, routed = self.launch()
+                self.assertEqual(routed["argv"][1], str(newest / "proton"))
+                self.assertIn("anti-cheat scan failed with status %d;" % status, result.stderr)
+                self.assertIn(reason, result.stderr)
 
     def test_battleye_sets_its_own_runtime(self):
         self.file("BattlEye/BEClient_x64.so")
