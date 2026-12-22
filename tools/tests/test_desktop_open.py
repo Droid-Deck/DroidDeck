@@ -2,11 +2,8 @@ import contextlib
 import os
 from pathlib import Path
 import runpy
-import select
 import shutil
-import signal
 import struct
-import subprocess
 import tempfile
 import threading
 import time
@@ -198,41 +195,29 @@ class ImportTest(Temp):
     def test_the_app_unpacks_what_the_desktop_cannot(self):
         launch = self.tmp / "launch"
         launch.mkdir()
-        texts = []
         folder = self.tmp / "imported/eden"
         (folder / "app").mkdir(parents=True)
 
         def app():
-            while not list(launch.glob("*.request")):
+            request = launch / "desktop-import-0123456789abcdef.request"
+            while not request.exists():
                 time.sleep(0.05)
-            request, = launch.glob("*.request")
-            texts.append(request.read_text())
+            text = request.read_text()
             request.unlink()
-            request.with_suffix(".result").write_text("ok %s\n" % folder)
+            self.assertEqual(text, "id=0123456789abcdef\nkind=appimage\npath=/root/Storage/Eden.AppImage\n")
+            (launch / "desktop-import-0123456789abcdef.result").write_text("ok %s\n" % folder)
 
         worker = threading.Thread(target=app)
         worker.start()
         with mock.patch.dict(os.environ, {"DD_LAUNCH_DIR": str(launch)}), mock.patch.dict(OPEN, {"notify": lambda *a: None}):
             self.assertEqual(OPEN["imported"]("appimage", "/root/Storage/Eden.AppImage", "0123456789abcdef", "Eden"), str(folder))
         worker.join()
-        self.assertRegex(texts[0], "^id=0123456789abcdef\nrequest=[0-9a-f]{16}\nkind=appimage\npath=/root/Storage/Eden.AppImage\n$")
         self.assertEqual(list(launch.iterdir()), [])
 
     def test_the_apps_answer_is_the_error(self):
         launch = self.tmp / "launch"
         launch.mkdir()
-        # to a start that no longer waits
-        (launch / "desktop-import-0123456789abcdef.result").write_text("error An earlier answer\n")
-
-        def app():
-            while not list(launch.glob("*.request")):
-                time.sleep(0.05)
-            request, = launch.glob("*.request")
-            request.with_suffix(".result").write_text("error Not enough space\n")
-
-        worker = threading.Thread(target=app)
-        worker.start()
-        self.addCleanup(worker.join)
+        (launch / "desktop-import-0123456789abcdef.result").write_text("error Not enough space\n")
         with mock.patch.dict(os.environ, {"DD_LAUNCH_DIR": str(launch)}), mock.patch.dict(OPEN, {"notify": lambda *a: None}):
             with self.assertRaisesRegex(RuntimeError, "^Not enough space$"):
                 OPEN["imported"]("appimage", "/x.AppImage", "0123456789abcdef", "x")
@@ -266,75 +251,6 @@ class ImportTest(Temp):
         self.assertEqual(len(set(found)), 1)
         self.assertTrue(os.path.isfile(os.path.join(found[0], "app", "AppRun")))
         self.assertEqual(Path(found[0], "arch").read_text(), "arm64\n")
-
-    def test_what_an_earlier_image_was_unpacked_to_stays_while_it_runs(self):
-        image = self.write("Tool.AppImage", elf(183, b"AI\x02"))
-
-        def extract(cmd, cwd, stdout):
-            os.makedirs(os.path.join(cwd, "squashfs-root"))
-            open(os.path.join(cwd, "squashfs-root", "AppRun"), "w").close()
-            return 0
-
-        def start():
-            os.utime(image, ns=(0, len(folders) * 10**9))
-            folders.append(Path(OPEN["appimage"](str(image))))
-
-        folders = []
-        none = {what: (str(self.tmp / "none"), made) for what, (_, made) in OPEN["IMPORTS"].items()}
-        with mock.patch.dict(OPEN, {"CACHE": str(self.tmp / "cache"), "IMPORTS": none, "notify": lambda *a: None}), \
-                mock.patch.object(OPEN["subprocess"], "call", extract):
-            # a child, whose hold ends with it, as that of the program this becomes does
-            ready, go = os.pipe(), os.pipe()
-            pid = os.fork()
-            if pid == 0:
-                status = 1
-                try:
-                    os.close(ready[0])
-                    os.close(go[1])
-                    start()
-                    os.write(ready[1], b"x")
-                    os.read(go[0], 1)
-                    status = 0
-                finally:
-                    os._exit(status)
-            os.close(ready[1])
-            os.close(go[0])
-            told = select.select([ready[0]], [], [], 30)[0] and os.read(ready[0], 1)
-            os.close(ready[0])
-            if told != b"x":
-                os.kill(pid, signal.SIGKILL)
-                os.close(go[1])
-                self.fail("the child did not start: status %d" % os.waitpid(pid, 0)[1])
-            first, = (self.tmp / "cache/appimages").iterdir()
-            folders.append(first)
-            start()
-            self.assertTrue((first / "app/AppRun").exists())
-            os.close(go[1])
-            self.assertEqual(os.waitpid(pid, 0)[1], 0)
-            # one of a session that was saved has its files open again, but no lock
-            with open(first / "app/AppRun") as kept:
-                restored = subprocess.Popen(["sleep", "60"], stdin=kept)
-            start()
-            self.assertTrue(first.exists())
-            restored.kill()
-            restored.wait()
-            stopped = first.with_name(".removed-stopped")
-            (stopped / "app").mkdir(parents=True)
-            start()
-            self.assertFalse(first.exists() or stopped.exists())
-            self.assertTrue((folders[-1] / "app/AppRun").exists())
-
-    def test_a_removed_import_is_none_and_its_image_goes_to_the_launcher(self):
-        entry = self.tmp / "appimages/tool"
-        image = self.write("appimages/tool/image.AppImage", elf(183, b"AI\x02"))
-        (entry / "app").mkdir()
-        with mock.patch.dict(OPEN, {"IMPORTS": {"appimage": (str(self.tmp / "appimages"), "app")}}):
-            self.assertTrue(OPEN["has"](str(entry), "app"))
-            for mark in (".", "gone"):
-                (entry / ".removed").symlink_to(mark)
-                self.assertFalse(OPEN["has"](str(entry), "app"))
-                self.assertEqual(str(entry), OPEN["imported_image"](str(image)))
-                (entry / ".removed").unlink()
 
     def test_an_earlier_import_is_found_by_its_key(self):
         self.write("user/eden/desktop-import", "0123456789abcdef\n/root/Storage/Eden.AppImage")
@@ -420,7 +336,7 @@ class GameFolderTest(Temp):
                 mock.patch.dict(OPEN, {"CACHE": str(self.tmp / "cache"), "IMPORTS": imports, "notify": lambda *a: None}):
             self.assertEqual(OPEN["command"](str(script), ["-x"], "folder"), ([OPEN["SCRIPT_RUN"], str(copy), "-x"], str(script.parent)))
         worker.join()
-        self.assertRegex(requests[0], "^id=[0-9a-f]{16}\nrequest=[0-9a-f]{16}\nkind=folder\npath=%s\n$" % script)
+        self.assertRegex(requests[0], "^id=[0-9a-f]{16}\nkind=folder\npath=%s\n$" % script)
 
 
 class ExecTest(Temp):

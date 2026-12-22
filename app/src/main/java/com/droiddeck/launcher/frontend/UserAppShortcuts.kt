@@ -69,6 +69,9 @@ object UserAppShortcuts {
         if (!requested) Toast.makeText(activity, R.string.game_shortcut_unsupported, Toast.LENGTH_LONG).show()
     }
 
+    /** [problem] is the result of removing the app: its shortcut stays usable when the removal failed. */
+    internal fun afterRemoval(problem: String?, disable: () -> Unit): String? = problem.also { if (it == null) disable() }
+
     fun disable(context: Context, app: UserApps.App) {
         runCatching {
             context.getSystemService(ShortcutManager::class.java)

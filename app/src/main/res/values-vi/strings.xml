@@ -2416,8 +2416,6 @@
     <string name="appimg_import_failed">Nhập thất bại</string>
     <string name="appimg_gone">AppImage đó không còn nữa</string>
     <string name="appimg_update_failed">Cập nhật thất bại</string>
-    <string name="appimg_update_unfinished">Bản cập nhật chưa hoàn tất. DroidDeck sẽ hoàn tất sau.</string>
-    <string name="appimg_in_use">Ứng dụng đang được sử dụng. Hãy dừng phiên rồi thử lại.</string>
     <string name="appimg_extracting">Đang giải nén %1$s</string>
     <string name="appimg_extract_failed">Không thể giải nén AppImage</string>
     <string name="appimg_extract_failed_detail">Không thể giải nén AppImage: %1$s</string>

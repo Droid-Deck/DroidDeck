@@ -24,15 +24,16 @@ object Hashes {
     @JvmStatic
     fun githubSha256(digest: String?): String? = digest?.takeIf { isGithubSha256(it) }?.substringAfter(':')
 
-    private fun hex(file: File, algorithm: String): String = file.inputStream().buffered(1 shl 16).use { hex(it, algorithm) }
+    private fun hex(file: File, algorithm: String): String =
+      file.inputStream().buffered(1 shl 16).use { hex(it, algorithm) }
 
-    fun hex(input: InputStream, algorithm: String): String {
+    private fun hex(input: InputStream, algorithm: String): String {
         val digest = MessageDigest.getInstance(algorithm)
         val buffer = ByteArray(1 shl 20)
         while (true) {
-            val n = input.read(buffer)
-            if (n < 0) break
-            digest.update(buffer, 0, n)
+          val count = input.read(buffer)
+          if (count < 0) break
+          digest.update(buffer, 0, count)
         }
         return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }

@@ -2442,8 +2442,6 @@
     <string name="appimg_import_failed">इंपोर्ट विफल रहा</string>
     <string name="appimg_gone">वह AppImage अब नहीं है</string>
     <string name="appimg_update_failed">अपडेट विफल रहा</string>
-    <string name="appimg_update_unfinished">अपडेट अभी पूरा नहीं हुआ है। DroidDeck इसे बाद में पूरा करेगा।</string>
-    <string name="appimg_in_use">ऐप उपयोग में है। सत्र रोकें और फिर से कोशिश करें।</string>
     <string name="appimg_extracting">%1$s एक्सट्रैक्ट हो रहा है</string>
     <string name="appimg_extract_failed">AppImage एक्सट्रैक्ट नहीं हो सका</string>
     <string name="appimg_extract_failed_detail">AppImage एक्सट्रैक्ट नहीं हो सका: %1$s</string>

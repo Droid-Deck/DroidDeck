@@ -2496,8 +2496,6 @@
     <string name="appimg_import_failed">Import se nezdařil</string>
     <string name="appimg_gone">Tento AppImage už neexistuje</string>
     <string name="appimg_update_failed">Aktualizace se nezdařila</string>
-    <string name="appimg_update_unfinished">Aktualizace ještě není dokončená. DroidDeck ji dokončí později.</string>
-    <string name="appimg_in_use">Aplikace se používá. Ukončete relaci a zkuste to znovu.</string>
     <string name="appimg_extracting">Rozbalování %1$s</string>
     <string name="appimg_extract_failed">AppImage se nepodařilo rozbalit</string>
     <string name="appimg_extract_failed_detail">AppImage se nepodařilo rozbalit: %1$s</string>

@@ -220,11 +220,6 @@
     <string name="user_apps_up_to_date">Up to date · %1$s</string>
     <string name="user_apps_updated">%1$s updated</string>
     <string name="appimage_not_executable">%1$s has no permission to run. Phone storage cannot hold programs: move it into Linux and make it executable.</string>
-    <string name="user_apps_migrate_title">Let %1$s update itself?</string>
-    <string name="user_apps_migrate_body">Downloads it again from %1$s and keeps that copy, so the app can replace it with its own updates.</string>
-    <string name="user_apps_migrate_section">Self-updates</string>
-    <string name="user_apps_migrate">Download to allow self-updates</string>
-    <string name="user_apps_migrated">%1$s can update itself</string>
     <string name="user_apps_github_version">%1$s · %2$s</string>
     <string name="add_app_title">Add an app</string>
     <string name="add_app_tab_script">Script</string>
@@ -2904,8 +2899,6 @@
     <string name="appimg_import_failed">Import failed</string>
     <string name="appimg_gone">That AppImage is gone</string>
     <string name="appimg_update_failed">Update failed</string>
-    <string name="appimg_update_unfinished">The update is not finished yet. DroidDeck will finish it later.</string>
-    <string name="appimg_in_use">The app is in use. Stop the session and try again.</string>
     <string name="appimg_extracting">Extracting %1$s</string>
     <string name="appimg_extract_failed">The AppImage could not be extracted</string>
     <string name="appimg_extract_failed_detail">The AppImage could not be extracted: %1$s</string>

@@ -30,7 +30,6 @@ import android.hardware.display.DisplayManager
 import android.view.Display
 import android.util.Log
 import android.widget.Toast
-import com.droiddeck.launcher.FrontEndActivity
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.SessionActivity
 import com.droiddeck.launcher.audio.DirectAudioRelayComponent
@@ -214,7 +213,6 @@ class SessionService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        lastStartId = maxOf(lastStartId, startId)
         when (intent?.action) {
             ACTION_LAUNCH_GAME -> {
                 queueSteamGame(intent.getStringExtra(EXTRA_GAME_ID))
@@ -250,7 +248,7 @@ class SessionService : Service() {
             }
             ACTION_STOP -> {
                 Log.i(TAG, "stop requested from the notification")
-                if (!cancelWaitingStart()) stopSession(0)
+                stopSession(0)
                 return START_NOT_STICKY
             }
             ACTION_CANCEL_THAW -> {
@@ -396,10 +394,8 @@ class SessionService : Service() {
                 return START_NOT_STICKY
             }
         }
-        dropWaitingStart(supersededBy = intent)
         if (com.droiddeck.launcher.runtime.LinuxRuntimeInstaller.isMaintaining()) {
-            startForeground(NOTIFICATION_ID, buildNotification())
-            startAfterMaintenance(intent, flags, startId)
+            stopSelf(startId)
             return START_NOT_STICKY
         }
         startForeground(NOTIFICATION_ID, buildNotification())
@@ -468,7 +464,6 @@ class SessionService : Service() {
         pipTask = false
         SessionState.program = intent?.getStringExtra(EXTRA_PROGRAM)
         SessionState.programArgs = intent?.getStringArrayExtra(EXTRA_PROGRAM_ARGS)?.toList().orEmpty()
-        SessionState.programInstance = intent?.getStringExtra(EXTRA_PROGRAM_INSTANCE)
         SessionState.steamUi = intent?.getStringExtra(EXTRA_STEAM_UI)
         val launchSteamUrl = intent?.getStringExtra(EXTRA_STEAM_URL)
         val frontendSteamGame = intent?.getBooleanExtra(EXTRA_FRONTEND_STEAM_GAME, false) == true
@@ -507,8 +502,6 @@ class SessionService : Service() {
                 ++sessionGen
             }
         }
-        // not before: a start that is declined leaves the launch saved
-        userAppLaunch(intent)?.let { FrontEndActivity.SavedUserAppLaunches.finish(this, it) }
         val trimGen = gen
         PageCacheTrim.start(
             localRoot = File(filesDir, "linuxfs"),
@@ -867,7 +860,6 @@ class SessionService : Service() {
             if (com.droiddeck.launcher.gpu.Lossless.owned(this)) guest.add("DD_LOSSLESS_OWNED=1")
         }
         guest.add("DD_LAUNCH_DIR=" + sessionRoot.path)
-        SessionState.programInstance?.takeIf { SessionState.mode == MODE_RUN }?.let { guest.add("DD_APPIMAGE_INSTANCE=$it") }
         // this session's worker number: the shared field may be a newer session's by the time it is used
         var ownWorkers = 0
         if (com.droiddeck.launcher.runtime.GuestWorkers.enabled(this)) {
@@ -2609,7 +2601,6 @@ class SessionService : Service() {
             line.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1].trim() }
         }.toMap()
         val key = fields["id"]?.takeIf { it.matches(Regex("[0-9a-f]{16}")) } ?: return
-        val request = desktopAnswerId(fields) ?: return
         val guestPath = fields["path"]?.takeIf { it.startsWith("/") && !it.contains("/../") } ?: return
         val folder = fields["kind"] == "folder"
         val binds = LinuxRuntime.lastBinds(this).map { BwrapSpawner.Bind.parse(it) }
@@ -2617,14 +2608,14 @@ class SessionService : Service() {
         val context = applicationContext
         val lock = desktopImports.computeIfAbsent(key) { Any() }
         Thread({
-            fun imported() = UserApps.desktopImport(context, key, guestPath, file, folder)?.let { "ok $it" }
-            val adding = UserApps.Request(
+            fun imported() = UserApps.desktopImport(context, key, guestPath)?.let { "ok $it" }
+            val request = UserApps.Request(
                 if (folder) UserApps.Source.Script(file) else UserApps.Source.AppImage(file),
                 if (folder) file.parentFile?.name else null, null, mapOf(UserApps.DESKTOP_IMPORT to "$key\n$guestPath"),
             )
             val answer = synchronized(lock) {
                 try {
-                    imported() ?: UserApps.add(context, adding) { _, _ -> }?.let { "error $it" }
+                    imported() ?: UserApps.add(context, request) { _, _ -> }?.let { "error $it" }
                         ?: imported() ?: "error " + context.getString(R.string.user_apps_failed)
                 } catch (e: Exception) {
                     Log.e(TAG, "Desktop import of $guestPath", e)
@@ -2632,7 +2623,7 @@ class SessionService : Service() {
                 }
             }
             Log.i(TAG, "Desktop import of $guestPath: $answer")
-            val result = File(dir, "desktop-import-$request.result")
+            val result = File(dir, "desktop-import-$key.result")
             val partial = File(dir, result.name + ".tmp")
             runCatching { partial.writeText(answer.replace('\n', ' ') + "\n"); partial.renameTo(result) }
         }, "desktop-import").start()
@@ -3109,68 +3100,11 @@ class SessionService : Service() {
             return
         }
         Log.i(TAG, "task removed - ending the session")
-        if (!cancelWaitingStart()) stopSession(0)
+        stopSession(0)
         super.onTaskRemoved(rootIntent)
     }
 
-    /** The last start that maintenance keeps waiting; of the main thread. */
-    private class WaitingStart(val userAppLaunch: String?, val session: String?) {
-        lateinit var thread: Thread
-    }
-    private var waitingStart: WaitingStart? = null
-        set(value) {
-            field = value
-            startWaits = value != null
-        }
-    private var lastStartId = 0
-
-    private fun userAppLaunch(intent: Intent?) = intent?.getStringExtra(SessionActivity.EXTRA_USER_APP_LAUNCH)
-
-    private fun dropWaitingStart(supersededBy: Intent? = null) {
-        waitingStart?.userAppLaunch?.takeIf { it != userAppLaunch(supersededBy) }?.let { FrontEndActivity.SavedUserAppLaunches.finish(this, it) }
-        waitingStart?.thread?.interrupt()
-        waitingStart = null
-    }
-
-    private fun cancelWaitingStart(): Boolean {
-        val waiting = waitingStart ?: return false
-        dropWaitingStart()
-        if (SessionState.sessionId == waiting.session) {
-            // for its screen, which closes
-            SessionState.stopRequested = true
-            SessionEvents.transition(SessionPhase.IDLE, "session.cancelled")
-        }
-        // not when another start is on its way
-        stopSelf(lastStartId)
-        return true
-    }
-
-    private fun startAfterMaintenance(intent: Intent?, flags: Int, startId: Int) {
-        val session = SessionState.sessionId
-        val phase = SessionState.phase
-        val waiting = WaitingStart(userAppLaunch(intent), session)
-        waiting.thread = Thread({
-            com.droiddeck.launcher.runtime.LinuxRuntimeInstaller.attach(null)
-            mainHandler.post {
-                if (destroyed || waitingStart !== waiting) return@post
-                if (SessionState.sessionId == session && SessionState.phase == phase) {
-                    waitingStart = null
-                    onStartCommand(intent, flags, startId)
-                } else {
-                    dropWaitingStart()
-                    stopSelf(lastStartId)
-                }
-            }
-        }, "session-after-maintenance")
-        waitingStart = waiting
-        waiting.thread.start()
-    }
-
-    private var destroyed = false
-
     override fun onDestroy() {
-        destroyed = true
-        dropWaitingStart()
         stopSession(0)
         GameThreadHints.stop()
         runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStop(this) }
@@ -3403,14 +3337,6 @@ class SessionService : Service() {
     companion object {
         private const val TAG = "SessionService"
         private const val TRACER_NICE = -6
-
-        /**
-         * Names the answer to a desktop import: one given to a start that no longer waits is not taken by the next.
-         * A droiddeck-open still running from before an app update sends no "request", and waits under its "id".
-         */
-        internal fun desktopAnswerId(fields: Map<String, String>): String? =
-            (fields["request"] ?: fields["id"])?.takeIf { it.matches(Regex("[0-9a-f]{16}")) }
-
         private const val MIC_RELEASE_TIMEOUT_MS = 5_000L
         private const val OUTPUT_RELEASE_TIMEOUT_MS = 2_000L
         private const val TU_DEBUG_SWITCH = "Download/droiddeck-tu-debug"
@@ -3489,7 +3415,6 @@ class SessionService : Service() {
         const val EXTRA_PROGRAM = "program"
         private const val RUN_STATUS = "run-status"
         const val EXTRA_PROGRAM_ARGS = "programArgs"
-        const val EXTRA_PROGRAM_INSTANCE = "programInstance"
         const val EXTRA_STEAM_UI = "steamUi"
         const val EXTRA_STEAM_URL = "steamUrl"
         // Set by the first-party Library play action on the private SessionActivity/Service path.
@@ -3505,8 +3430,6 @@ class SessionService : Service() {
             frontendSteamGame: Boolean = false,
             restore: Boolean = false,
             restoreSlot: String? = null,
-            programInstance: String? = null,
-            userAppLaunch: String? = null,
         ) {
             SteamClientPrefetch.cancel()
             SessionState.activityDisplayId = displayId
@@ -3517,8 +3440,6 @@ class SessionService : Service() {
             if (restore && restoreSlot != null) intent.putExtra(EXTRA_SNAPSHOT_SLOT, restoreSlot)
             if (program != null) intent.putExtra(EXTRA_PROGRAM, program)
             if (programArgs != null) intent.putExtra(EXTRA_PROGRAM_ARGS, programArgs)
-            if (programInstance != null) intent.putExtra(EXTRA_PROGRAM_INSTANCE, programInstance)
-            if (userAppLaunch != null) intent.putExtra(SessionActivity.EXTRA_USER_APP_LAUNCH, userAppLaunch)
             if (steamUi != null) intent.putExtra(EXTRA_STEAM_UI, steamUi)
             if (steamUrl != null) intent.putExtra(EXTRA_STEAM_URL, steamUrl)
             if (frontendSteamGame) intent.putExtra(EXTRA_FRONTEND_STEAM_GAME, true)
@@ -3538,13 +3459,10 @@ class SessionService : Service() {
             if (SessionState.running) context.startService(Intent(context, SessionService::class.java).setAction(ACTION_SAVE_SNAPSHOT))
         }
 
-        @Volatile private var startWaits = false
-
         fun stop(context: Context) {
             if (!SessionState.running) {
                 SessionState.stopRequested = true
                 SessionState.installCancellation?.cancel()
-                if (startWaits) context.startService(Intent(context, SessionService::class.java).setAction(ACTION_STOP))
                 return
             }
             context.startService(Intent(context, SessionService::class.java).setAction(ACTION_STOP))

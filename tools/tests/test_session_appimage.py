@@ -40,8 +40,7 @@ class AppImageExecTest(unittest.TestCase):
 
     def launch(self, before=(), image=None, **extra):
         script = self.dir / "exec"
-        script.write_text(EXEC.read_text().replace("/opt/appimages/user", str(self.dir / "imports"))
-                          .replace("/usr/local/bin/droiddeck-appimage-run", str(self.dir / "droiddeck-appimage-run")).replace(URUNTIME, str(self.uruntime)).replace(FEX, str(self.fex)))
+        script.write_text(EXEC.read_text().replace(URUNTIME, str(self.uruntime)).replace(FEX, str(self.fex)))
         env = {k: v for k, v in os.environ.items() if k not in ("TARGET_APPIMAGE", "APPIMAGE_EXTRACT_AND_RUN", "DDNATV_ROOT")}
         env.update(extra)
         return subprocess.run(["bash", str(script), *before, str(image or self.image), "--no-gui"], env=env,
@@ -192,39 +191,6 @@ class AppImageExecTest(unittest.TestCase):
         self.machine(62)
         self.cache = self.dir / "cache"
         self.assertEqual(["TARGET= EXTRACT=1", "fex", "run", "--mode", "on", "--", str(self.image), "--no-gui"], self.native())
-
-    def test_the_image_of_a_removed_import_is_left_to_the_launcher_to_refuse(self):
-        self.tool("droiddeck-appimage-run", "run")
-        entry = self.dir / "imports/tool"
-        entry.mkdir(parents=True)
-        shutil.copy(self.image, entry / "image.AppImage")
-        (entry / "app").mkdir()
-        run = ["TARGET= EXTRACT=1", "run", str(entry), "--no-gui"]
-        self.assertEqual(run, self.launch(image=entry / "image.AppImage"))
-        (entry / "app").rmdir()
-        for mark in (".", "gone"):
-            (entry / ".removed").symlink_to(mark)
-            self.assertEqual(run, self.launch(image=entry / "image.AppImage"))
-            (entry / ".removed").unlink()
-
-    def test_an_import_given_the_folder_of_the_one_looked_at_is_not_meant(self):
-        run = self.tool("droiddeck-appimage-run", "run")
-        run.write_text("#!/bin/sh\nprintf '%s\\n' \"${DD_APPIMAGE_INSTANCE-none}\"\n")
-        entry = self.dir / "imports/tool"
-        (entry / "app").mkdir(parents=True)
-        image = entry / "image.AppImage"
-        shutil.copy(self.image, image)
-        self.assertEqual(["none"], self.launch(image=image, DD_APPIMAGE_INSTANCE="of another app"))
-        (entry / ".instance").write_text("first")
-        self.assertEqual(["first"], self.launch(image=image))
-        # another one is there right after the image was compared
-        path = self.dir / "path"
-        path.mkdir()
-        (path / "stat").write_text(f'#!/bin/sh\n{shutil.which("stat")} "$@"\nprintf second > "{entry}/.instance"\n')
-        (path / "stat").chmod(0o755)
-        looked_at = image.stat()
-        self.assertEqual(["first"], self.launch(before=("--seen", f"{looked_at.st_dev}:{looked_at.st_ino}"), image=image,
-                                                PATH=f"{path}:{os.environ['PATH']}"))
 
     def test_a_relative_path_that_is_another_file_here_is_started_as_it_is(self):
         other = self.dir / "other"

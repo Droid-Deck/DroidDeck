@@ -240,7 +240,7 @@ internal fun AddAppDialog(runtimeReady: Boolean, onDismiss: () -> Unit, onAdd: (
 }
 
 @Composable
-internal fun EditAppDialog(app: UserApps.App, sessionRunning: Boolean, onDismiss: () -> Unit, onSave: (String, String?, String?) -> Unit) {
+internal fun EditAppDialog(app: UserApps.App, onDismiss: () -> Unit, onSave: (String, String?, String?) -> Unit) {
     val ctx = LocalContext.current
     val shown = rememberShown(onDismiss)
     val close = { shown.targetState = false }
@@ -286,42 +286,11 @@ internal fun EditAppDialog(app: UserApps.App, sessionRunning: Boolean, onDismiss
                 }
             }
         }
-        if (app.migratable) Rise(1) {
-            Panel(stringResource(R.string.user_apps_migrate_section)) {
-                Small(stringResource(R.string.user_apps_migrate_body, migrationSource(app)))
-                // migrating unpacks the app again, which a running session may still be loading files from
-                SecondaryButton(stringResource(R.string.user_apps_migrate), enabled = busy == null && !sessionRunning) { UserAppsState.migrate(ctx, app); close() }
-            }
-        }
         DialogFooter(
             busy?.let { stringResource(R.string.add_app_busy, it) },
             stringResource(R.string.edit_app_save), name.isNotBlank() && changed && busy == null,
             onCancel = close,
         ) { onSave(name.trim(), icon, fex.takeIf { fexChoice && it != app.fex }); close() }
-    }
-}
-
-private fun migrationSource(app: UserApps.App): String =
-    app.repo ?: app.feed?.let { android.net.Uri.parse(it).host } ?: app.name
-
-@Composable
-internal fun MigrateAppDialog() {
-    val ctx = LocalContext.current
-    val ask = UserAppsState.migrationAsk ?: return
-    val app = ask.app
-    var migrate by remember(ask) { mutableStateOf(false) }
-    val shown = rememberShown { UserAppsState.answerMigration(ctx, migrate) }
-    val close = { shown.targetState = false }
-    AppDialog(shown, close, "migrateApp", wide = false) {
-        DialogHeader(stringResource(app.kind.label()), stringResource(R.string.user_apps_migrate_title, app.name))
-        Rise(1) { Small(stringResource(R.string.user_apps_migrate_body, migrationSource(app))) }
-        Rise(2) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f))
-                SecondaryButton(stringResource(R.string.upd_not_now), onClick = close)
-                PrimaryButton(ask.release?.let { stringResource(R.string.user_apps_update_to, it.tag) } ?: stringResource(R.string.common_download)) { migrate = true; close() }
-            }
-        }
     }
 }
 

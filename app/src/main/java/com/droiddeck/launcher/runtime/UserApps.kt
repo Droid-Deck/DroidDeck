@@ -15,7 +15,6 @@ import com.droiddeck.launcher.core.Downloader
 import com.droiddeck.launcher.core.FileUtils
 import com.droiddeck.launcher.core.Hashes
 import com.droiddeck.launcher.session.SessionPrefs
-import com.droiddeck.launcher.session.SessionSnapshots
 import com.droiddeck.launcher.store.FlathubApi
 import org.json.JSONArray
 import org.json.JSONObject
@@ -39,7 +38,6 @@ object UserApps {
     private const val GITHUB_PUBLISHED = "github-published"
     private const val GITHUB_ASSET = "github-asset"
     private const val FEED = "update-feed"
-    private const val MIGRATE_ASKED = "migrate-asked"
 
     enum class Kind { SCRIPT, APPIMAGE, FLATPAK }
 
@@ -48,7 +46,6 @@ object UserApps {
         val program: String, val args: List<String>, val copied: Boolean = false,
         val repo: String? = null, val version: String? = null,
         val fex: String = LinuxFex.AUTO, val arch: String? = null, val feed: String? = null,
-        val migratable: Boolean = false, val migrateAsked: Boolean = false, val instance: String? = null,
     ) {
         val updatable get() = repo != null || feed != null
     }
@@ -56,16 +53,7 @@ object UserApps {
     class Release(
         val tag: String, val published: String, val asset: String, val url: String,
         val sha256: String? = null, val sha512: String? = null,
-        /** The image the app had when this was found to be newer (AppImageManager.imageState). */
-        val seen: String? = null,
-    ) {
-        /** Whether installing [other] is what the user agreed to when shown this one. */
-        internal fun isSame(other: Release) = tag == other.tag && published == other.published && asset == other.asset &&
-            url == other.url && sha256 == other.sha256 && sha512 == other.sha512
-    }
-
-    /** The release that was picked is no longer the one to install: [found] is, once the user picks it. */
-    class OtherRelease(val found: UpdateCheck.Available) : Exception()
+    )
 
     sealed class UpdateCheck {
         class Current(val tag: String) : UpdateCheck()
@@ -86,21 +74,12 @@ object UserApps {
 
     class ScriptPlan(val folder: File, val copy: Boolean, val bytes: Long)
 
-    // held while a script's folder is edited or removed
-    private val scripts = Any()
-
     private fun root(context: Context) = File(LinuxRuntime.rootDir(context), GUEST_DIR.substring(1))
 
     private fun overrides(context: Context, flatpakId: String) = File(root(context), "$FLATPAK_OVERRIDES/$flatpakId")
 
     private fun menuEntry(context: Context, id: String) =
         File(LinuxRuntime.rootDir(context), "usr/local/share/applications/droiddeck-app-$id.desktop")
-
-    fun isImport(key: String): Boolean = key.startsWith("appimage:")
-
-    /** The import that has [key] now, null when there is none or that cannot be recorded. */
-    fun instanceOf(context: Context, key: String): String? =
-        key.substringAfter(':').takeIf { isImport(key) && AppImageManager.isId(it) }?.let { AppImageManager.instance(AppImageManager.dir(context, it)) }
 
     fun launches(program: String?): Boolean =
         program == SCRIPT_LAUNCHER || program == AppImageManager.LAUNCHER || program == FlatpakManager.LAUNCHER
@@ -116,16 +95,11 @@ object UserApps {
         }.orEmpty()
         val images = AppImageManager.list(context).map { item ->
             val dir = AppImageManager.dir(context, item.id)
-            val release = AppImageManager.recorded(dir, GITHUB_REPO, GITHUB_TAG, FEED)
             App(
                 "appimage:${item.id}", Kind.APPIMAGE, item.name, item.icon, item.comment, AppImageManager.LAUNCHER, listOf(item.guestDir),
-                repo = release[GITHUB_REPO], version = release[GITHUB_TAG],
+                repo = FileUtils.readString(File(dir, GITHUB_REPO))?.trim(), version = FileUtils.readString(File(dir, GITHUB_TAG))?.trim(),
                 fex = LinuxFex.mode(dir), arch = FileUtils.readString(File(dir, "arch"))?.trim()?.takeIf { it.isNotEmpty() },
-                feed = release[FEED],
-                migratable = !File(dir, AppImageManager.IMAGE).isFile && File(dir, GITHUB_ASSET).isFile &&
-                    (File(dir, GITHUB_REPO).isFile || File(dir, FEED).isFile),
-                migrateAsked = File(dir, MIGRATE_ASKED).exists(),
-                instance = item.instance,
+                feed = FileUtils.readString(File(dir, FEED))?.trim()?.takeIf { it.isNotEmpty() },
             )
         }
         val flatpaks = FlatpakManager.installedApps(context).map { app ->
@@ -173,59 +147,38 @@ object UserApps {
         val dir = when (app.kind) {
             Kind.SCRIPT -> File(root(context), id)
             Kind.APPIMAGE -> AppImageManager.dir(context, id)
-            Kind.FLATPAK -> overrides(context, id).apply { mkdirs() }
+            Kind.FLATPAK -> overrides(context, id)
+        }.apply { mkdirs() }
+        FileUtils.writeString(File(dir, "name"), name.trim())
+        val target = File(dir, "icon.png")
+        when {
+            icon == null -> {}
+            icon.isEmpty() -> if (app.kind == Kind.APPIMAGE) AppImageManager.restoreIcon(dir) else target.delete()
+            else -> withIcon(context, icon) { file -> if (file == null || !saveIcon(file, target)) return context.getString(R.string.user_apps_icon_failed) }
         }
-        fun save(file: File?): String {
-            if (!FileUtils.replaceString(File(dir, "name"), name.trim())) return context.getString(R.string.user_apps_failed)
-            val target = File(dir, "icon.png")
-            when {
-                icon == null -> {}
-                icon.isEmpty() -> if (app.kind == Kind.APPIMAGE) AppImageManager.restoreIcon(dir) else target.delete()
-                file == null || !saveIcon(file, target) -> return context.getString(R.string.user_apps_icon_failed)
-            }
-            if (fex != null && app.kind != Kind.FLATPAK && !LinuxFex.setMode(dir, fex)) return context.getString(R.string.user_apps_failed)
-            when (app.kind) {
-                Kind.SCRIPT -> writeScriptEntry(context, dir)
-                Kind.APPIMAGE -> if (!AppImageManager.writeMenuEntry(context, dir)) return context.getString(R.string.user_apps_failed)
-                Kind.FLATPAK -> {}
-            }
-            return ""
+        if (fex != null && app.kind != Kind.FLATPAK && !LinuxFex.setMode(dir, fex)) return context.getString(R.string.user_apps_failed)
+        when (app.kind) {
+            Kind.SCRIPT -> writeScriptEntry(context, dir)
+            Kind.APPIMAGE -> AppImageManager.writeMenuEntry(context, dir)
+            Kind.FLATPAK -> {}
         }
-        return withIcon(context, icon?.takeIf { it.isNotEmpty() }) { file ->
-            when (app.kind) {
-                // removed, or another import, while the icon was downloaded
-                Kind.APPIMAGE -> AppImageManager.change(dir, app.instance) { save(file) } ?: context.getString(R.string.appimg_gone)
-                Kind.SCRIPT -> synchronized(scripts) { if (File(dir, "entry").isFile) save(file) else context.getString(R.string.user_apps_file_gone) }
-                Kind.FLATPAK -> save(file)
-            }
-        }.ifEmpty { null }
+        return null
     }
 
-    /** [removed] runs when the app is gone and its key is not another's. */
-    fun remove(context: Context, app: App, removed: () -> Unit = {}, onProgress: (String, Int) -> Unit): String? {
+    fun remove(context: Context, app: App, onProgress: (String, Int) -> Unit): String? {
         val id = app.key.substringAfter(':')
         if (id.isEmpty() || '/' in id || id.startsWith(".")) return null
         return when (app.kind) {
             Kind.SCRIPT -> {
-                synchronized(scripts) {
-                    val dir = File(root(context), id)
-                    File(dir, "files").delete()
-                    FileUtils.delete(dir)
-                    menuEntry(context, id).delete()
-                    removed()
-                }
+                val dir = File(root(context), id)
+                File(dir, "files").delete()
+                FileUtils.delete(dir)
+                menuEntry(context, id).delete()
                 null
             }
-            Kind.APPIMAGE -> when {
-                AppImageManager.remove(context, id, app.instance, removed) -> null
-                SessionSnapshots.needsFiles(context) -> context.getString(R.string.appimg_in_use)
-                else -> context.getString(R.string.gfiles_remove_failed, app.name)
-            }
+            Kind.APPIMAGE -> { AppImageManager.remove(context, id); null }
             Kind.FLATPAK -> FlatpakManager.uninstall(context, id, onProgress).also {
-                if (it == null) {
-                    FileUtils.delete(overrides(context, id))
-                    removed()
-                }
+                if (it == null) FileUtils.delete(overrides(context, id))
             }
         }
     }
@@ -239,12 +192,11 @@ object UserApps {
         }.distinct()
     }
 
-    /** What the desktop was given for [key]: a copied folder, or an AppImage, whose earlier imports are then removed. */
-    fun desktopImport(context: Context, key: String, path: String, file: File, folder: Boolean): String? {
-        if (folder) return root(context).listFiles()?.firstOrNull { dir ->
+    fun desktopImport(context: Context, key: String, path: String): String? {
+        root(context).listFiles()?.firstOrNull { dir ->
             File(dir, "entry").isFile && FileUtils.readString(File(dir, DESKTOP_IMPORT))?.lineSequence()?.firstOrNull() == key
-        }?.let { "$GUEST_DIR/${it.name}" }
-        return AppImageManager.desktopImport(context, key, path, file)?.let { "${AppImageManager.GUEST_DIR}/$it" }
+        }?.let { return "$GUEST_DIR/${it.name}" }
+        return AppImageManager.desktopImport(context, key, path)?.let { "${AppImageManager.GUEST_DIR}/$it" }
     }
 
     fun planScript(script: File): ScriptPlan {
@@ -316,14 +268,12 @@ object UserApps {
 
     internal fun saveIcon(source: File, target: File): Boolean {
         val bitmap = (if (isSvg(source)) renderSvg(source) else decodeScaled(source)) ?: return false
-        val part = File(target.parentFile, ".${target.name}.${java.util.UUID.randomUUID()}.part")
         return try {
             target.parentFile?.mkdirs()
-            part.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } && part.renameTo(target)
+            target.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         } catch (e: Exception) {
             Log.w(TAG, "icon ${source.path}", e); false
         } finally {
-            part.delete()
             bitmap.recycle()
         }
     }
@@ -490,110 +440,25 @@ object UserApps {
         } else release.tag != installed
 
     fun checkUpdate(context: Context, app: App): UpdateCheck {
-        val dir = AppImageManager.dir(context, app.key.substringAfter(':'))
-        // before the release is looked up: an update the app makes meanwhile is then noticed
-        val seen = AppImageManager.imageState(dir)
-        fun compared(release: Release): UpdateCheck {
-            val installed = AppImageManager.recorded(dir, GITHUB_PUBLISHED, GITHUB_TAG)
-            val published = installed[GITHUB_PUBLISHED].orEmpty()
-            val version = installed[GITHUB_TAG]
-            return if (!isNewer(release, published, version)) UpdateCheck.Current(version ?: release.tag)
-            else UpdateCheck.Available(Release(release.tag, release.published, release.asset, release.url, release.sha256, release.sha512, seen))
-        }
         app.feed?.let { feed ->
             val release = feedRelease(context, feed) ?: return UpdateCheck.Failed(context.getString(R.string.user_apps_update_failed))
-            if (selfUpdatedTo(context, app, release, feedMeta(feed, release))) return UpdateCheck.Current(release.tag)
-            return compared(release)
+            val published = FileUtils.readString(File(AppImageManager.dir(context, app.key.substringAfter(':')), GITHUB_PUBLISHED))?.trim().orEmpty()
+            return if (isNewer(release, published, app.version)) UpdateCheck.Available(release) else UpdateCheck.Current(app.version ?: release.tag)
         }
         val repo = app.repo ?: return UpdateCheck.Failed(context.getString(R.string.user_apps_update_failed))
-        val (release, problem) = latestRelease(context, repo, AppImageManager.recorded(dir, GITHUB_ASSET)[GITHUB_ASSET])
+        val dir = AppImageManager.dir(context, app.key.substringAfter(':'))
+        val (release, problem) = latestRelease(context, repo, FileUtils.readString(File(dir, GITHUB_ASSET))?.trim()?.takeIf { it.isNotEmpty() })
         if (release == null) return UpdateCheck.Failed(problem ?: context.getString(R.string.user_apps_update_failed))
-        if (selfUpdatedTo(context, app, release, githubMeta(repo, release))) return UpdateCheck.Current(release.tag)
-        return compared(release)
+        val published = FileUtils.readString(File(dir, GITHUB_PUBLISHED))?.trim().orEmpty()
+        return if (isNewer(release, published, app.version)) UpdateCheck.Available(release) else UpdateCheck.Current(app.version ?: release.tag)
     }
 
-    private fun selfUpdatedTo(context: Context, app: App, release: Release, meta: Map<String, String>): Boolean {
-        val dir = AppImageManager.dir(context, app.key.substringAfter(':'))
-        AppImageManager.replacedImage(dir) ?: return false
-        val (algorithm, digest) = release.sha256?.let { "SHA-256" to it } ?: release.sha512?.let { "SHA-512" to it } ?: return false
-        return AppImageManager.adoptImage(dir, app.instance, meta) { Hashes.hex(it, algorithm).equals(digest, ignoreCase = true) }
-    }
-
-    /** Throws [OtherRelease] when another release than [release] turns out to be the one to install. */
-    fun update(
-        context: Context, app: App, release: Release, check: () -> UpdateCheck = { checkUpdate(context, app) }, onProgress: (String, Int) -> Unit,
-    ): String? {
-        val id = app.key.substringAfter(':')
-        var wanted = release
-        while (true) {
-            if (AppImageManager.imageState(AppImageManager.dir(context, id)) != wanted.seen) {
-                // the app has updated itself since the check, maybe past the release that was found
-                when (val now = check()) {
-                    is UpdateCheck.Current -> return null
-                    is UpdateCheck.Failed -> return now.message
-                    is UpdateCheck.Available -> wanted = now.release.takeIf(release::isSame) ?: throw OtherRelease(now)
-                }
-            }
-            val meta = app.feed?.let { feedMeta(it, wanted) }
-                ?: app.repo?.let { githubMeta(it, wanted) } ?: return context.getString(R.string.user_apps_update_failed)
-            try {
-                return withDownload(context, wanted, onProgress) { file ->
-                    AppImageManager.replace(context, id, app.instance, file, meta, wanted.seen) { onProgress(it, -1) }
-                }
-            } catch (e: AppImageManager.ImageChanged) {
-                Log.i(TAG, "$id has another image now")
-            }
-        }
-    }
-
-    fun markMigrationAsked(context: Context, app: App) {
-        AppImageManager.mark(AppImageManager.dir(context, app.key.substringAfter(':')), app.instance, MIGRATE_ASKED)
-    }
-
-    /**
-     * Imports from before images were kept: download the release again so the app can update itself in place. Throws
-     * [OtherRelease] when only another one than it has can be downloaded.
-     */
-    fun migrate(context: Context, app: App, onProgress: (String, Int) -> Unit): String? {
-        val dir = AppImageManager.dir(context, app.key.substringAfter(':'))
-        val asset = AppImageManager.recorded(dir, GITHUB_ASSET)[GITHUB_ASSET]
-        onProgress(context.getString(R.string.user_apps_github_checking, app.name), -1)
-        val (release, meta) = app.feed?.let { feed ->
-            val release = feedRelease(context, feed) ?: return context.getString(R.string.user_apps_update_failed)
-            release to feedMeta(feed, release)
-        } ?: run {
-            val repo = app.repo ?: return context.getString(R.string.user_apps_update_failed)
-            val (release, problem) = app.version?.let { taggedRelease(context, repo, it, asset) } ?: (null to null)
-            val pick = release ?: latestRelease(context, repo, asset).let { (latest, latestProblem) ->
-                latest ?: return problem ?: latestProblem ?: context.getString(R.string.user_apps_update_failed)
-            }
-            pick to githubMeta(repo, pick)
-        }
-        requireInstalled(app, release)
+    fun update(context: Context, app: App, release: Release, onProgress: (String, Int) -> Unit): String? {
+        val meta = app.feed?.let { feedMeta(it, release) }
+            ?: app.repo?.let { githubMeta(it, release) } ?: return context.getString(R.string.user_apps_update_failed)
         return withDownload(context, release, onProgress) { file ->
-            try {
-                AppImageManager.replace(context, app.key.substringAfter(':'), app.instance, file, meta, null) { onProgress(it, -1) }
-            } catch (e: AppImageManager.ImageChanged) {
-                // it keeps its image already
-                null
-            }
+            AppImageManager.replace(context, app.key.substringAfter(':'), file, meta) { onProgress(it, -1) }
         }
-    }
-
-    internal fun requireInstalled(app: App, release: Release) {
-        if (release.tag != app.version) throw OtherRelease(UpdateCheck.Available(release))
-    }
-
-    private fun taggedRelease(context: Context, repo: String, tag: String, wanted: String?): Pair<Release?, String?> {
-        val body = Downloader.downloadString("https://api.github.com/repos/$repo/releases/tags/${Uri.encode(tag)}")
-        val r = body?.let { runCatching { JSONObject(it) }.getOrNull() }
-            ?: return null to context.getString(R.string.user_apps_github_unreachable, repo)
-        val assets = r.optJSONArray("assets") ?: return null to null
-        val byName = (0 until assets.length()).associate { j -> assets.getJSONObject(j).let { it.getString("name") to it } }
-        val asset = pickAsset(byName.keys.toList(), wanted) ?: return null to null
-        val a = byName.getValue(asset)
-        return Release(r.optString("tag_name", tag), r.optString("published_at"), asset, a.getString("browser_download_url"),
-            Hashes.githubSha256(a.optString("digest"))) to null
     }
 
     fun flatpakId(input: String): String? {

@@ -2550,8 +2550,6 @@
     <string name="appimg_import_failed">فشل الاستيراد</string>
     <string name="appimg_gone">لم يعد ملف AppImage هذا موجودًا</string>
     <string name="appimg_update_failed">فشل التحديث</string>
-    <string name="appimg_update_unfinished">لم يكتمل التحديث بعد. سيكمله DroidDeck لاحقًا.</string>
-    <string name="appimg_in_use">التطبيق قيد الاستخدام. أوقف الجلسة وحاول مرة أخرى.</string>
     <string name="appimg_extracting">جارٍ استخراج %1$s</string>
     <string name="appimg_extract_failed">تعذّر استخراج ملف AppImage</string>
     <string name="appimg_extract_failed_detail">تعذّر استخراج ملف AppImage: %1$s</string>

@@ -171,12 +171,6 @@ object SessionSnapshots {
 
     fun any(context: Context): Boolean = all(context).isNotEmpty()
 
-    /** Whether a frozen session, or one being saved, may open guest files again that nothing holds meanwhile. */
-    fun needsFiles(context: Context): Boolean = synchronized(lock) { saving != null || any(context) }
-
-    /** Runs [work], during which no save begins, unless [needsFiles]; null when it does. */
-    fun <T> unlessNeeded(context: Context, work: () -> T): T? = synchronized(lock) { if (needsFiles(context)) null else work() }
-
     /**
      * Deletes the frozen session in slot [id] (discarded, moved on from, or thawed and not frozen again).
      * False when the slot is in use: the running session was thawed from it, or a save is writing it.

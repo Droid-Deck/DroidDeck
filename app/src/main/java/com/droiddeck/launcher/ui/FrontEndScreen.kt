@@ -1017,7 +1017,6 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
         com.droiddeck.launcher.stores.StoresState.gameJoltPicking?.let { item -> StoreTheme(item.store) { GameJoltBuildPicker(item) { com.droiddeck.launcher.stores.StoresState.gameJoltPicking = null } } }
         com.droiddeck.launcher.stores.StoresState.humblePicking?.let { item -> StoreTheme(item.store) { HumbleBuildPicker(item) { com.droiddeck.launcher.stores.StoresState.humblePicking = null } } }
         com.droiddeck.launcher.stores.StoresState.steamPicking?.let { item -> StoreTheme(item.store) { SteamInstallWhereDialog(item) { com.droiddeck.launcher.stores.StoresState.steamPicking = null } } }
-        MigrateAppDialog()
         StepsLayer(screenAt)
         UiZooSheet()
         SessionDrawerPreview(s.secondScreenDisplays)

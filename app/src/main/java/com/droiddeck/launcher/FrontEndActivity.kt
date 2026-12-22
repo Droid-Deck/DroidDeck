@@ -1047,7 +1047,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             shortcutLaunch = true
             request.data = null
             request.action = Intent.ACTION_MAIN
-            handleUserAppLink(userAppKey)
+            handleUserAppLink(userAppKey, request)
             return
         }
         val soundtrackId = com.droiddeck.launcher.frontend.SoundtrackShortcuts.read(request)
@@ -1429,92 +1429,20 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
     }
 
-    /** The launch may wait for its app or for a migration, which a newer intent or launch supersedes. */
-    private fun beginUserAppLaunch(key: String) = UserAppLaunch(key, beginUiLaunch()).also { userAppLaunch = it }
-
-    private fun launchUserApp(app: com.droiddeck.launcher.runtime.UserApps.App, waiting: UserAppLaunch = beginUserAppLaunch(app.key)) {
-        waiting.instance = app.instance
-        val waits = com.droiddeck.launcher.store.UserAppsState.launch(this, app) {
-            // one of a launcher that is gone still waits, for the one recreated from its state
-            if (userAppLaunch !== waiting || isFinishing || isDestroyed) return@launch
-            val current = launchCoordinator.isCurrent(waiting.ticket)
-            val saved = current && SavedUserAppLaunches.handOver(this, waiting.id)
-            userAppLaunch = null
-            if (!current) return@launch
-            app.args.firstOrNull()?.let { Library.flatpakNames[it] = app.name }
-            startActivity(Intent(this, SessionActivity::class.java)
-                .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_RUN)
-                .putExtra(SessionService.EXTRA_PROGRAM, app.program)
-                .putExtra(SessionService.EXTRA_PROGRAM_ARGS, app.args.toTypedArray())
-                .putExtra(SessionService.EXTRA_PROGRAM_INSTANCE, app.instance)
-                .putExtra(SessionActivity.EXTRA_USER_APP_LAUNCH, waiting.id.takeIf { saved }))
-        }
-        if (!waits) userAppLaunch = null
+    private fun launchUserApp(app: com.droiddeck.launcher.runtime.UserApps.App) {
+        app.args.firstOrNull()?.let { Library.flatpakNames[it] = app.name }
+        launchProgram(app.program, app.args.toTypedArray())
     }
 
-    /** Only one that still waits: it may have gone ahead since [state] was saved. It stays saved until it does. */
-    private fun restoreUserAppLaunch(state: Bundle) {
-        val key = state.getString(KEY_USER_APP_LAUNCH) ?: return
-        val id = state.getString(KEY_USER_APP_LAUNCH_ID) ?: return
-        if (!SavedUserAppLaunches.has(this, id)) return
-        val at = state.getLong(KEY_USER_APP_LAUNCH_AT)
-        // one of a process that ended is forgotten in time, like a queued launch
-        if (state.getString(STATE_PROCESS) != PROCESS && System.currentTimeMillis() - at !in 0..USER_APP_LAUNCH_LIFETIME_MS) {
-            SavedUserAppLaunches.remove(this, id)
-            return
-        }
-        findUserApp(UserAppLaunch(key, beginUiLaunch(), id, at, state.getString(KEY_USER_APP_LAUNCH_INSTANCE)).also { userAppLaunch = it })
-    }
-
-    /** The waiting launches that saved states hold, on disk: a process that ends must neither lose one nor start it twice. */
-    internal object SavedUserAppLaunches {
-        private fun prefs(context: android.content.Context) = context.getSharedPreferences("user_app_launches", MODE_PRIVATE)
-
-        // on their way to a session of this process: saved until it has begun, but no launcher's any more
-        private val handedOver = java.util.Collections.synchronizedSet(mutableSetOf<String>())
-
-        fun has(context: android.content.Context, id: String) = id !in handedOver && prefs(context).contains(id)
-
-        fun handOver(context: android.content.Context, id: String): Boolean = has(context, id) && handedOver.add(id)
-
-        /** The session that [handOver] was for has begun, or will not. */
-        fun finish(context: android.content.Context, id: String) {
-            prefs(context).edit().remove(id).commit()
-        }
-
-        fun put(context: android.content.Context, id: String) {
-            val now = System.currentTimeMillis()
-            val prefs = prefs(context)
-            val edit = prefs.edit()
-            for ((other, saved) in prefs.all) {
-                val (process, at) = (saved as? String)?.split(' ')?.takeIf { it.size == 2 } ?: listOf("", "0")
-                if (process != PROCESS && now - (at.toLongOrNull() ?: 0) !in 0..USER_APP_LAUNCH_LIFETIME_MS) edit.remove(other)
-            }
-            edit.putString(id, "$PROCESS $now").commit()
-        }
-
-        fun remove(context: android.content.Context, id: String) {
-            if (has(context, id)) prefs(context).edit().remove(id).commit()
-        }
-    }
-
-    private fun handleUserAppLink(key: String) = findUserApp(
-        beginUserAppLaunch(key).also { it.instance = com.droiddeck.launcher.runtime.UserApps.instanceOf(this, key) },
-    )
-
-    private fun findUserApp(waiting: UserAppLaunch) {
+    private fun handleUserAppLink(key: String, request: Intent) {
         val context = applicationContext
         Thread({
             val app = runCatching { com.droiddeck.launcher.runtime.UserApps.list(context) }.getOrDefault(emptyList())
-                .firstOrNull { it.key == waiting.key && (waiting.instance == null || it.instance == waiting.instance) }
+                .firstOrNull { it.key == key }
             ui.post {
-                if (userAppLaunch !== waiting || isFinishing || isDestroyed) return@post
-                if (app != null && launchCoordinator.isCurrent(waiting.ticket)) {
-                    launchUserApp(app, waiting)
-                    return@post
-                }
-                userAppLaunch = null
+                if (intent !== request || isFinishing || isDestroyed) return@post
                 if (app == null) android.widget.Toast.makeText(this, R.string.user_apps_gone, android.widget.Toast.LENGTH_LONG).show()
+                else launchUserApp(app)
             }
         }, "user-app-link").start()
     }
@@ -2260,7 +2188,6 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
         if (savedInstanceState == null) ui.post { startSteamAtStartupIfEnabled(cold = true) }
         saved?.let { state ->
-            restoreUserAppLaunch(state)
             restoreCompatLaunch(state)
             pendingSwitch = savedIntent(state, KEY_PENDING_SWITCH)
             savedIntent(state, KEY_SWITCHING_TO)?.let { awaitSessionEnd(it, state.getLong(KEY_SWITCH_DEADLINE)) }
@@ -2318,11 +2245,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (intent.action == SteamIntegration.ACTION_SETUP || GameLaunchIntent.accepts(intent.action)) {
             clearUndispatchedLaunch()
         } else {
-            if (thawFlight != null || userAppLaunch != null) {
-                val ticket = launchCoordinator.beginLaunch()
-                thawFlight?.ticket = ticket
-                userAppLaunch?.ticket = ticket
-            }
+            thawFlight?.let { it.ticket = launchCoordinator.beginLaunch() }
         }
     }
 
@@ -2332,21 +2255,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         clearUndispatchedLaunch()
     }
 
-    private class UserAppLaunch(
-        val key: String, var ticket: LaunchTicket,
-        val id: String = java.util.UUID.randomUUID().toString(), val at: Long = System.currentTimeMillis(),
-        /** The import it is for, once that is known: another may be given the same key. */
-        var instance: String? = null,
-    )
-    private var userAppLaunch: UserAppLaunch? = null
-        set(value) {
-            field?.takeIf { it.id != value?.id }?.let { SavedUserAppLaunches.remove(this, it.id) }
-            field = value
-        }
-
     private fun clearUndispatchedLaunch() {
-        userAppLaunch = null
-        com.droiddeck.launcher.store.UserAppsState.dropMigrationAsk(this)
         switchPoll?.let { ui.removeCallbacks(it) }
         switchPoll = null
         switchingTo = null
@@ -2374,7 +2283,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (intent.action != Intent.ACTION_MAIN && !(cold && intent.action == null)) return
         if (isFinishing || isDestroyed) return
         // The automatic start must not replace a start the user already asked for.
-        if (switchingTo != null || pendingSwitch != null || flood != null || compatLaunch != null || thawFlight != null || userAppLaunch != null ||
+        if (switchingTo != null || pendingSwitch != null || flood != null || compatLaunch != null || thawFlight != null ||
             queuedLaunch.current(System.currentTimeMillis()) != null) return
         when (SessionPrefs.startupSession(this)) {
             SessionPrefs.STARTUP_STEAM -> startSteamSession()
@@ -2831,14 +2740,6 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         outState.putString(KEY_SAVE_PICKER_OWNER, savePickerOwner)
         saveCompatLaunch(outState)
         pendingSwitch?.let { outState.putParcelable(KEY_PENDING_SWITCH, it) }
-        // without its import told, it could go ahead for a later one with the same key
-        userAppLaunch?.takeIf { it.instance != null || !com.droiddeck.launcher.runtime.UserApps.isImport(it.key) }?.let {
-            outState.putString(KEY_USER_APP_LAUNCH, it.key)
-            outState.putString(KEY_USER_APP_LAUNCH_ID, it.id)
-            outState.putLong(KEY_USER_APP_LAUNCH_AT, it.at)
-            outState.putString(KEY_USER_APP_LAUNCH_INSTANCE, it.instance)
-            SavedUserAppLaunches.put(this, it.id)
-        }
         switchingTo?.let {
             outState.putParcelable(KEY_SWITCHING_TO, it)
             outState.putLong(KEY_SWITCH_DEADLINE, switchDeadline)
@@ -2896,7 +2797,6 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         ui.removeCallbacks(rehideSystemBars)
         triggerKeys.cancel()
         launchCoordinator.cancelAll()
-        com.droiddeck.launcher.store.UserAppsState.dropMigrationAsk(this)
         if (isFinishing) LauncherJobs.abandonSavePick(savePickerOwner)
         cancelCompatLaunch()
         updates.unregister()
@@ -4442,11 +4342,6 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         private const val SESSION_SWITCH_POLL_MS = 250L
         private const val KEY_SAVE_PICKER_OWNER = "save_picker_owner"
         private const val KEY_PENDING_SWITCH = "pending_switch"
-        private const val KEY_USER_APP_LAUNCH = "user_app_launch"
-        private const val KEY_USER_APP_LAUNCH_ID = "user_app_launch_id"
-        private const val KEY_USER_APP_LAUNCH_INSTANCE = "user_app_launch_instance"
-        private const val KEY_USER_APP_LAUNCH_AT = "user_app_launch_at"
-        private const val USER_APP_LAUNCH_LIFETIME_MS = 15 * 60_000L
         private const val KEY_COMPAT_LAUNCH = "compat_launch"
         private const val KEY_COMPAT_MENU_INSTALL = "compat_menu_install"
         private const val KEY_COMPAT_PROBLEM = "compat_problem"

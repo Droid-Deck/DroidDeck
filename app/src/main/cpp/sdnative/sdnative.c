@@ -10,40 +10,10 @@
 #include <stdint.h>
 #include <string.h>
 #include <stdio.h>
-#include <sys/file.h>
 #include <sys/inotify.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
-#include <sys/wait.h>
 #include <unistd.h>
-
-// flock(): 0, or the error, EWOULDBLOCK while another program holds the file.
-JNIEXPORT jint JNICALL
-Java_com_droiddeck_launcher_runtime_FileLock_flock(JNIEnv *env, jclass clazz, jint fd) {
-    (void)env;
-    (void)clazz;
-    if (fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) return errno;
-    return flock(fd, LOCK_EX | LOCK_NB) == 0 ? 0 : errno;
-}
-
-// In a child: older Androids end a process that makes a system call they do not let apps make.
-JNIEXPORT jboolean JNICALL
-Java_com_droiddeck_launcher_runtime_FileExchange_native(JNIEnv *env, jclass clazz, jstring a, jstring b) {
-    (void)clazz;
-    const char *from = (*env)->GetStringUTFChars(env, a, NULL);
-    const char *to = from ? (*env)->GetStringUTFChars(env, b, NULL) : NULL;
-    int status = 1;
-    pid_t child = to ? fork() : -1;
-    if (child == 0) {
-        signal(SIGSYS, SIG_DFL);
-        // RENAME_EXCHANGE
-        _exit(syscall(SYS_renameat2, AT_FDCWD, from, AT_FDCWD, to, 2) == 0 ? 0 : 1);
-    }
-    if (child > 0) while (waitpid(child, &status, 0) < 0 && errno == EINTR) {}
-    if (to) (*env)->ReleaseStringUTFChars(env, b, to);
-    if (from) (*env)->ReleaseStringUTFChars(env, a, from);
-    return child > 0 && status == 0;
-}
 
 JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_input_FakeInputWriter_nativeStoreFence(JNIEnv *env, jclass clazz) {

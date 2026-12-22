@@ -26,6 +26,14 @@ class UserAppShortcutsTest {
         assertNull(UserAppShortcuts.parse(null))
     }
 
+    @Test fun onlyASuccessfulRemovalDisablesTheShortcut() {
+        var disabled = 0
+        assertEquals("busy", UserAppShortcuts.afterRemoval("busy") { disabled++ })
+        assertEquals(0, disabled)
+        assertNull(UserAppShortcuts.afterRemoval(null) { disabled++ })
+        assertEquals(1, disabled)
+    }
+
     @Test fun onlyViewIntentsAreRead() {
         val uri = UserAppShortcuts.uri("script:emu")
         assertEquals("script:emu", UserAppShortcuts.read(Intent(Intent.ACTION_VIEW, uri)))

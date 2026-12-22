@@ -2434,8 +2434,6 @@
     <string name="appimg_import_failed">İçe aktarma başarısız oldu</string>
     <string name="appimg_gone">Bu AppImage artık yok</string>
     <string name="appimg_update_failed">Güncelleme başarısız oldu</string>
-    <string name="appimg_update_unfinished">Güncelleme henüz tamamlanmadı. DroidDeck daha sonra tamamlayacak.</string>
-    <string name="appimg_in_use">Uygulama kullanımda. Oturumu durdurup yeniden deneyin.</string>
     <string name="appimg_extracting">%1$s ayıklanıyor</string>
     <string name="appimg_extract_failed">AppImage ayıklanamadı</string>
     <string name="appimg_extract_failed_detail">AppImage ayıklanamadı: %1$s</string>

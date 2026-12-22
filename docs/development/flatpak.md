@@ -108,32 +108,18 @@ into the store's progress bar. Store commands run in a proot of their own, and
 "Add AppImage" on the Desktop page imports an ARM64, type 2 AppImage from storage. `AppImageManager`
 checks its ELF header first, so an x86_64 image is refused with a message saying so. It then copies the
 image in, because shared storage is noexec, and extracts it once to `/opt/appimages/user/<id>/app`.
-proot has no FUSE, and extracting at every start would cost the whole image each time. The copy stays
-beside it as `image.AppImage`, with `app/.droiddeck-image` recording what was unpacked, so the app can update
-itself in place. The name, comment and icon come from the image's own desktop entry. A menu entry goes to
+proot has no FUSE, and extracting at every start would cost the whole image each time. The name,
+comment and icon come from the image's own desktop entry. A menu entry goes to
 `/usr/local/share/applications`, where the desktop's GPU wrapper picks it up.
 
 `droiddeck-appimage-run` starts it:
 
-- `APPIMAGE` is the kept `image.AppImage`. For an image opened from the desktop it is the opened file,
-  unless that is on noexec storage, where it stays unset.
-- When `image.AppImage` no longer matches `app/.droiddeck-image`, the app has updated it, and it is unpacked again
-  before the start. The copy unpacked before stays until nothing runs from it and no frozen
-  session may need it.
-- `DD_APPIMAGE_EXEC=1` makes the preload hand an exec of an AppImage to `droiddeck-appimage-exec`, which
-  sends an imported `image.AppImage` back to its own import. On the desktop, `droiddeck-open` does the
-  same. An app that relaunches itself after an update therefore runs the new version.
+- `APPIMAGE` stays unset, so apps don't offer to add themselves to the menu or update in place.
 - `DROIDDECK_APP_DIR` is exported with the imported entry directory (`/opt/appimages/user/<id>`), so an app that writes a Steam shortcut or relaunches itself can run `/usr/local/bin/droiddeck-appimage-run "$DROIDDECK_APP_DIR"`.
 - Firefox forks get the same sandbox switches as Flatpaks.
 - Electron apps (a `chrome-sandbox` beside them) get `--no-sandbox` and X11.
 - A session bus is started when the session has none.
-- The launcher waits while anything from the image or any process it started still runs, because apps
-  relaunch themselves. A session bus left behind does not count.
-
-Imports from before images were kept have nothing to update. When one came from GitHub or an update feed,
-DroidDeck asks once, before its first start, whether to download it again; the edit menu offers the same
-download later. When DroidDeck's own update check finds that the app already replaced its image with the
-latest release (by its hash), it counts that release as installed.
+- The launcher waits while anything from the image still runs, because Electron apps relaunch themselves.
 
 Known to fail:
 

@@ -2411,8 +2411,6 @@
     <string name="appimg_import_failed">匯入失敗</string>
     <string name="appimg_gone">該 AppImage 已不存在</string>
     <string name="appimg_update_failed">更新失敗</string>
-    <string name="appimg_update_unfinished">更新尚未完成。DroidDeck 稍後會完成。</string>
-    <string name="appimg_in_use">應用程式正在使用中。請停止工作階段後再試一次。</string>
     <string name="appimg_extracting">正在解壓縮 %1$s</string>
     <string name="appimg_extract_failed">無法解壓縮 AppImage</string>
     <string name="appimg_extract_failed_detail">無法解壓縮 AppImage：%1$s</string>

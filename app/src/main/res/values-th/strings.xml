@@ -2416,8 +2416,6 @@
     <string name="appimg_import_failed">นำเข้าล้มเหลว</string>
     <string name="appimg_gone">AppImage นั้นหายไปแล้ว</string>
     <string name="appimg_update_failed">อัปเดตล้มเหลว</string>
-    <string name="appimg_update_unfinished">การอัปเดตยังไม่เสร็จ DroidDeck จะดำเนินการให้เสร็จภายหลัง</string>
-    <string name="appimg_in_use">แอปกำลังถูกใช้งาน หยุดเซสชันแล้วลองอีกครั้ง</string>
     <string name="appimg_extracting">กำลังแตกไฟล์ %1$s</string>
     <string name="appimg_extract_failed">ไม่สามารถแตกไฟล์ AppImage ได้</string>
     <string name="appimg_extract_failed_detail">ไม่สามารถแตกไฟล์ AppImage ได้: %1$s</string>

@@ -2416,8 +2416,6 @@
     <string name="appimg_import_failed">가져오기 실패</string>
     <string name="appimg_gone">AppImage가 더 이상 존재하지 않습니다</string>
     <string name="appimg_update_failed">업데이트 실패</string>
-    <string name="appimg_update_unfinished">업데이트가 아직 끝나지 않았습니다. DroidDeck이 나중에 완료합니다.</string>
-    <string name="appimg_in_use">앱이 사용 중입니다. 세션을 중지한 뒤 다시 시도하세요.</string>
     <string name="appimg_extracting">%1$s 압축 해제 중</string>
     <string name="appimg_extract_failed">AppImage의 압축을 풀 수 없습니다</string>
     <string name="appimg_extract_failed_detail">AppImage의 압축을 풀 수 없습니다: %1$s</string>

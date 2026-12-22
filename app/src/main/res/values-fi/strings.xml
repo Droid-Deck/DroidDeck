@@ -2442,8 +2442,6 @@
     <string name="appimg_import_failed">Tuonti epäonnistui</string>
     <string name="appimg_gone">Tämä AppImage on poissa</string>
     <string name="appimg_update_failed">Päivitys epäonnistui</string>
-    <string name="appimg_update_unfinished">Päivitys ei ole vielä valmis. DroidDeck viimeistelee sen myöhemmin.</string>
-    <string name="appimg_in_use">Sovellus on käytössä. Lopeta istunto ja yritä uudelleen.</string>
     <string name="appimg_extracting">Puretaan %1$s</string>
     <string name="appimg_extract_failed">AppImagea ei voitu purkaa</string>
     <string name="appimg_extract_failed_detail">AppImagea ei voitu purkaa: %1$s</string>
