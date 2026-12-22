@@ -905,9 +905,26 @@ def extracted():
     return os.path.isdir("squashfs-root")
 
 
+METADATA_SLOT = 128 * 1024
+
+
+def image_offset(path):
+    """Where the files are: a SquashFS with only an icon and a desktop entry may take a fixed slot before a DwarFS image
+    (uruntime's docs/METADATA_SIDECAR.md)"""
+    offset = appimage_offset(path)
+    with open(path, "rb") as f:
+        f.seek(offset)
+        slot = f.read(METADATA_SLOT)
+        header = f.read(8)
+    if len(slot) < METADATA_SLOT or slot[:4] != b"hsqs" or header[:7] != b"DWARFS\x02":
+        return offset
+    used, = struct.unpack_from("<Q", slot, 40)
+    return offset + METADATA_SLOT if 96 <= used <= METADATA_SLOT and not slot[used:].strip(b"\0") else offset
+
+
 def dwarfs_image(image):
     try:
-        offset = appimage_offset(image)
+        offset = image_offset(image)
         with open(image, "rb") as f:
             f.seek(offset)
             return f.read(6) == b"DWARFS"
@@ -920,7 +937,7 @@ def dwarfs_extract(image):
     os.mkdir("squashfs-root")
     with open(image, "rb") as source:
         status = subprocess.call([DWARFSEXTRACT, "--input", "/proc/self/fd/%d" % source.fileno(),
-                                  "--image-offset=%d" % appimage_offset(image), "--output", "squashfs-root",
+                                  "--image-offset=%d" % image_offset(image), "--output", "squashfs-root",
                                   "--log-level=error"], stdout=subprocess.DEVNULL, pass_fds=(source.fileno(),))
     if status == 0 and extracted():
         return True
@@ -982,7 +999,8 @@ def extract(image):
             return 0
         say("uruntime could not extract it (status %d)" % status)
         clear_extracted()
-    if os.access(DWARFSEXTRACT, os.X_OK) and dwarfs_image(image) and dwarfs_extract(image):
+    dwarfs = dwarfs_image(image)
+    if dwarfs and os.access(DWARFSEXTRACT, os.X_OK) and dwarfs_extract(image):
         if x86:
             want_fex()
         return 0
@@ -993,6 +1011,10 @@ def extract(image):
         if status == 0 and extracted():
             return 0
         say("the image's own runtime could not extract it under FEX (status %d)" % status)
+    if dwarfs:
+        clear_extracted()
+        say("this DwarFS AppImage could not be unpacked")
+        return 1
     unsquashfs = shutil.which("unsquashfs")
     if unsquashfs:
         clear_extracted()

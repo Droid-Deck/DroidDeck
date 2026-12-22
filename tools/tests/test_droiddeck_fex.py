@@ -1304,6 +1304,37 @@ class ExtractTest(FexTestCase):
         self.assertIn("dwarfsextract could not extract it (status 3)", said)
         self.assertFalse(os.path.lexists("squashfs-root"))
 
+    def with_metadata_slot(self, used=200, padding=b"\0", payload=b"DWARFS\x02\x05payload"):
+        slot = bytearray(b"hsqs" + bytes(92) + b"m" * (used - 96)) + padding * (128 * 1024 - used)
+        struct.pack_into("<Q", slot, 40, used)
+        self.write(self.image, self.runtime_elf() + bytes(slot) + payload, 0o755)
+
+    def test_a_dwarfs_image_behind_a_metadata_slot_is_the_one_unpacked(self):
+        reader = self.dwarfs('[ "$3" = --image-offset=%d ] || exit 9\ntouch squashfs-root/AppRun\n' % (64 + 128 * 1024))
+        self.with_metadata_slot()
+        with mock.patch.dict(G, {"URUNTIME": self.uruntime("exit 1\n"), "DWARFSEXTRACT": reader}):
+            status, said = self.quiet(FEX["extract"], "image.AppImage")
+        self.assertEqual(status, 0, said)
+        self.assertTrue(Path("squashfs-root/AppRun").is_file())
+
+    def test_the_metadata_is_never_unpacked_for_the_dwarfs_image_behind_it(self):
+        reader = self.dwarfs("exit 3\n")
+        self.with_metadata_slot()
+        with mock.patch.dict(G, {"DWARFSEXTRACT": reader}):
+            status, said, commands = self.seven_zip(self.uruntime("exit 1\n"), {"unsquashfs": "/usr/bin/unsquashfs", "7z": "/usr/bin/7z"})
+        self.assertEqual(status, 1)
+        self.assertIn("this DwarFS AppImage could not be unpacked", said)
+        self.assertEqual([reader], [c[0] for c in commands])
+        self.assertFalse(os.path.lexists("squashfs-root"))
+
+    def test_only_a_whole_metadata_slot_before_a_dwarfs_image_is_skipped(self):
+        for name, slot in (("padding", {"padding": b"x"}), ("payload", {"payload": b"more squashfs"}), ("length", {"payload": b""})):
+            with self.subTest(name):
+                self.with_metadata_slot(**slot)
+                self.assertEqual(FEX["image_offset"](str(self.image)), 64)
+        self.with_metadata_slot(used=128 * 1024)
+        self.assertEqual(FEX["image_offset"](str(self.image)), 64 + 128 * 1024)
+
     def test_a_squashfs_image_still_goes_to_unsquashfs(self):
         reader = self.dwarfs("exit 0\n")
         self.write(self.image, self.runtime_elf() + b"hsqs" + b"payload", 0o755)
