@@ -1981,6 +1981,7 @@ class SessionService : Service() {
         // A thawed session frozen again takes the place of what it was thawed from; a new session gets a
         // slot of its own.
         val slot = thawed ?: SessionSnapshots.newSlot()
+        val phoneFolders = com.droiddeck.launcher.runtime.NativeGuest.phoneBridge
         val inputDir = SessionState.fakeInputDir
         // the picture taken for this save, and only for it: a save that fails leaves none behind for the next
         val frame = SessionSnapshots.pendingFrame
@@ -2015,9 +2016,9 @@ class SessionService : Service() {
                 else -> {
                     snapshotSaved = true
                     runCatching {
-                        SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame)?.let { first ->
+                        SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame, phoneFolders)?.let { first ->
                             if (first.final || gen != sessionGen || !SessionState.running) first
-                            else SessionSnapshots.retried(first, SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame))
+                            else SessionSnapshots.retried(first, SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame, phoneFolders))
                         }
                     }.getOrElse { e ->
                         Log.w(TAG, "saving the session failed", e)
@@ -2933,7 +2934,7 @@ class SessionService : Service() {
         val current = { synchronized(stopLock) { gen == sessionGen && SessionState.running } }
         // one no Stop has taken: start() waits for a stopping session to close its own
         synchronized(stopLock) { if (gen == sessionGen && SessionState.running) takePhoneFolders() else null }?.close()
-        val (bridge, mounts) = PhoneFolderBridge.start(this, folders, current) ?: return emptyList()
+        val (bridge, mounts) = PhoneFolderBridge.start(this, folders, restoreFrom?.phoneSocket, current) ?: return emptyList()
         val replaced = synchronized(stopLock) {
             if (gen != sessionGen || !SessionState.running) {
                 bridge.close()

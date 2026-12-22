@@ -13,6 +13,7 @@ import unittest
 from tools.tests.test_usr2_preload import runner, starts_programs
 
 IDS = 32768
+FILES = 524288
 HOOK_BUILD = Path(__file__).resolve().parents[1] / "nativeguest/build.sh"
 
 PROGRAM = r"""
@@ -28,8 +29,37 @@ PROGRAM = r"""
 #include <sys/syscall.h>
 #include <sys/un.h>
 #include <time.h>
+#include <pthread.h>
+#include <signal.h>
+#include <sys/time.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <wchar.h>
+
+static const char *looked;
+static volatile int looking = 1;
+static void *look(void *arg) {
+  struct stat st;
+  while (looking) stat(looked, &st);
+  return arg;
+}
+static FILE *moved;
+static long wrote[2];
+static void *buffered(void *arg) {
+  while (looking) wrote[0] += fputs("bbbbbbbbbb", moved) >= 0 ? 10 : 0;
+  return arg;
+}
+static void *raw_writes(void *arg) {
+  while (looking) { ssize_t n = write((int)(long)arg, "r", 1); wrote[1] += n > 0 ? n : 0; }
+  return NULL;
+}
+static void look_once(int sig) {
+  struct stat st;
+  int saved = errno;
+  (void)sig;
+  stat(looked, &st);
+  errno = saved;
+}
 
 int main(int argc, char **argv) {
   const char *op = argv[1];
@@ -130,7 +160,7 @@ int main(int argc, char **argv) {
     memset(buf, 'x', sizeof(buf));
     if (write(fd, buf, sizeof(buf)) != (ssize_t)sizeof(buf)) return 1;
     struct stat st;
-    stat(argv[2], &st);
+    if (stat(argv[2], &st)) { printf("stat %d\n", errno); return 1; }
     printf("%lld ", (long long)st.st_size);
     close(fd);
     stat(argv[2], &st);
@@ -183,6 +213,75 @@ int main(int argc, char **argv) {
     for (int i = scandir(dir, &list, NULL, alphasort); i-- > 0;) if (!strcmp(list[i]->d_name, name)) seen[3] = list[i]->d_ino;
     for (int i = 0; i < 4; i++) printf("%d", seen[i] == first.st_ino);
     printf("\n");
+  } else if (!strcmp(op, "others")) {
+    alarm(60);
+    int out = open(argv[2], O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (out < 0) return 1;
+    for (int i = 0; i < 3; i++) {
+      if (i < 2 && write(out, "12345", 5) != 5) return 1;
+      if (i == 2) close(out);
+      printf("ready\n");
+      fflush(stdout);
+      if (getchar() == EOF) return 1;
+    }
+  } else if (!strcmp(op, "freopens")) {
+    char name[256];
+    snprintf(name, sizeof(name), "%s/0", argv[2]);
+    moved = fopen(name, "a");
+    if (!moved) return 1;
+    pthread_t threads[2];
+    pthread_create(&threads[0], NULL, buffered, NULL);
+    pthread_create(&threads[1], NULL, raw_writes, (void *)(long)fileno(moved));
+    for (int i = 1; i <= 40; i++) {
+      snprintf(name, sizeof(name), "%s/%d", argv[2], i % 5);
+      if (freopen(name, "a", moved) != moved) { printf("fail %d\n", errno); return 1; }
+    }
+    looking = 0;
+    for (int i = 0; i < 2; i++) pthread_join(threads[i], NULL);
+    printf("%ld %ld\n", wrote[0], fclose(moved) ? -1 : wrote[1]);
+  } else if (!strcmp(op, "infolder")) {
+    int d = open(argv[3], O_RDONLY | O_DIRECTORY), r = -1;
+    if (d < 0) return 1;
+    if (!strcmp(argv[4], "cwd")) {
+      if (fchdir(d)) return 1;
+      d = AT_FDCWD;
+    }
+    if (!strcmp(argv[2], "create")) r = openat(d, "./sub/../new", O_WRONLY | O_CREAT | O_EXCL, 0644);
+    if (!strcmp(argv[2], "truncate")) r = openat(d, "f", O_WRONLY | O_TRUNC);
+    if (!strcmp(argv[2], "mkdir")) r = mkdirat(d, "new", 0755);
+    if (!strcmp(argv[2], "unlink")) r = unlinkat(d, "f", 0);
+    if (!strcmp(argv[2], "rename")) r = renameat(d, "f", d, "new");
+    printf("%d\n", r < 0 ? errno : 0);
+  } else if (!strcmp(op, "other")) {
+    struct stat a, b;
+    if (stat(argv[2], &a)) return 1;
+    printf("%lld ", (long long)a.st_size);
+    if (atoi(argv[3]) >= 0) printf("%d ", fstat(atoi(argv[3]), &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino);
+  } else if (!strcmp(op, "forks") || !strcmp(op, "signals")) {
+    struct stat st;
+    int fd = open(argv[2], O_WRONLY | O_CREAT, 0644), done = 0;
+    if (fd < 0) return 1;
+    looked = argv[3];
+    if (stat(looked, &st)) return 1;
+    alarm(20);
+    if (op[0] == 's') {
+      signal(SIGPROF, look_once);
+      setitimer(ITIMER_PROF, &(struct itimerval){ { 0, 5000 }, { 0, 5000 } }, NULL);
+      for (time_t end = time(NULL) + 5; time(NULL) < end;) stat(looked, &st);
+      printf("done\n");
+      return 0;
+    }
+    pthread_t threads[4];
+    for (int i = 0; i < 4; i++) pthread_create(&threads[i], NULL, look, NULL);
+    for (int i = 0; i < 150; i++) {
+      pid_t child = fork();
+      if (child == 0) { alarm(5); stat(looked, &st); _exit(0); }
+      int status;
+      if (waitpid(child, &status, 0) == child && status == 0) done++;
+      else fprintf(stderr, "child %d ended with status %d\n", i, status);
+    }
+    looking = 0;
+    printf("%d\n", done);
   } else if (!strcmp(op, "race")) {
     struct stat first, a, b;
     long looks = 0, wrong = 0;
@@ -213,10 +312,13 @@ class FakeBridge:
         self.refused = []
         self.arrives = None  # a file another app makes just before a RENAME is carried out
         self.replace = None  # the file whose placeholder each MKDIR replaces, in place of making a folder
+        self.broken = 0  # the errno each REFRESH is answered with
+        self.swap = None  # two folders that change names once the app was asked for a change, before it is made
         self.ids, self.held = {}, []
+        self.states = {}  # of placeholders, as in the table
         self.folders = threading.RLock()
         with open(str(base) + ".ids", "wb") as f:
-            f.truncate(IDS * 16)
+            f.truncate(IDS * 16 + FILES * 32)
         os.chmod(str(base) + ".ids", 0o644)
         threading.Thread(target=self.serve, daemon=True).start()
 
@@ -258,6 +360,29 @@ class FakeBridge:
         os.utime(shadow, ns=(st.st_atime_ns, st.st_mtime_ns))
         os.chmod(shadow, 0)
 
+    def note(self, ino, dev, shown=None, state=None):
+        """PhoneFolderIds.opened and written"""
+        slot = ((ino * 0x9E3779B97F4A7C15) % 2**64) >> 45
+        with open(str(self.base) + ".ids", "r+b") as f:
+            while True:
+                at = IDS * 16 + slot * 32
+                f.seek(at)
+                key = struct.unpack("<QQ", f.read(16))
+                if key[0] == 0 or key == (ino, dev):
+                    break
+                slot = (slot + 1) % FILES
+            f.seek(at + 8)
+            f.write(struct.pack("<Q", dev))
+            for offset, value in ((16, shown), (24, state)):
+                if value is not None:
+                    f.seek(at + offset)
+                    f.write(struct.pack("<Q", value))
+            f.flush()
+            f.seek(at)
+            f.write(struct.pack("<Q", ino))
+        if state is not None:
+            self.states[ino] = state
+
     def replaced(self, shadow):
         """PhoneFolderBridge.putInPlace, with PhoneFolderIds.put"""
         with self.opened(shadow.parent):
@@ -268,7 +393,11 @@ class FakeBridge:
         part.touch(mode=0)
         old, new = (os.open(p, os.O_PATH) for p in (shadow, part))
         self.held += [old, new]
-        old, new = os.fstat(old).st_ino, os.fstat(new).st_ino
+        dev, old, new = os.fstat(old).st_dev, os.fstat(old).st_ino, os.fstat(new).st_ino
+        writing = self.states.get(old) == 1
+        if writing:
+            self.note(new, dev, state=1)
+        self.note(old, dev, state=1 if writing else 2)
         self.ids[new] = self.ids.get(old, old)
         slot = ((new * 0x9E3779B97F4A7C15) % 2**64) >> 49
         with open(str(self.base) + ".ids", "r+b") as f:
@@ -281,12 +410,25 @@ class FakeBridge:
             f.write(struct.pack("<QQ", new, self.ids[new]))
         part.rename(shadow)
 
-    def answer(self, fields):
+    def answer(self, fields, folders=()):
         op = fields[0]
         self.seen.append(op)
         if op == "UNHOOKED":
             self.unhooked.append(fields[1])
             return 0, None
+        if self.swap and op not in ("LIST", "REFRESH"):
+            (a, b), self.swap = self.swap, None
+            for folder in (self.real, self.base / "k"):
+                with self.opened(folder):
+                    for old, new in ((a, "swapping"), (b, a), ("swapping", b)):
+                        mode = (folder / old).stat().st_mode & 0o7777
+                        (folder / old).rename(folder / new)
+                        (folder / new).chmod(mode)
+        # PhoneFolderBridge.named
+        folders = iter(folders)
+        for i in range(1, len(fields)):
+            if fields[i].startswith("@"):
+                fields[i] = "%s/%s" % (os.readlink("/proc/self/fd/%d" % next(folders)), fields[i][1:])
         # PhoneFolderBridge.locate: plain names only
         if {".", ".."} & set(fields[1].split("/")):
             self.refused.append(fields[1])
@@ -306,7 +448,12 @@ class FakeBridge:
                 fd = os.open(real, flags, 0o644)
             except OSError as e:
                 return e.errno, None
-            self.placeholder(real, shadow)
+            if flags & os.O_ACCMODE or not shadow.exists():
+                self.placeholder(real, shadow)
+            file, placeholder = os.fstat(fd), shadow.lstat()
+            if flags & os.O_ACCMODE:
+                self.note(placeholder.st_ino, placeholder.st_dev, state=1)
+            self.note(file.st_ino, file.st_dev, shown=self.ids.get(placeholder.st_ino, placeholder.st_ino))
             return 0, fd
         if op == "MKDIR" and self.replace:
             self.replaced(self.base / self.replace)
@@ -329,6 +476,16 @@ class FakeBridge:
                 shadow.unlink(missing_ok=True)
             self.placeholder(to, to_shadow)
             return 0, None
+        if op == "UNLINK":
+            try:
+                real.unlink()
+            except OSError as e:
+                return e.errno, None
+            with self.opened(shadow.parent):
+                shadow.unlink(missing_ok=True)
+            return 0, None
+        if op == "REFRESH" and self.broken:
+            return self.broken, None
         if op == "REFRESH":
             self.placeholder(real, shadow)
             return 0, None
@@ -341,19 +498,46 @@ class FakeBridge:
             except OSError:
                 return
             with conn:
-                data = b""
+                data, folders = b"", []
                 while not data.endswith(b"\n"):
-                    chunk = conn.recv(4096)
+                    chunk, came, _, _ = socket.recv_fds(conn, 4096, 2)
+                    folders += came
                     if not chunk:
                         break
                     data += chunk
-                errno, fd = self.answer(data.decode().rstrip("\n").split("\t"))
+                if not data:
+                    continue
+                errno, fd = self.answer(data.decode().rstrip("\n").split("\t"), folders)
+                for folder in folders:
+                    os.close(folder)
                 reply = b"%d\n" % errno
                 if fd is None:
                     conn.sendall(reply)
                 else:
                     socket.send_fds(conn, [reply], [fd])
                     os.close(fd)
+
+
+def check_swapped_folders(test, bridge, real, run, guest):
+    """A program opens a folder, which changes names with another before the app acts: the open one is changed."""
+    for i, (action, way) in enumerate((a, w) for a in ("create", "truncate", "mkdir", "unlink", "rename") for w in ("fd", "cwd")):
+        with test.subTest(action=action, way=way):
+            opened, other = "open%d" % i, "other%d" % i
+            for name in (opened, other):
+                (real / name / "sub").mkdir(parents=True)
+                (real / name / "f").write_text(name)
+            bridge.swap = (opened, other)
+            for folder in ("", opened, other):
+                bridge.answer(["LIST", str(bridge.base / "k" / folder)])
+            result = run(action, "%s/%s" % (guest, opened), way)
+            test.assertEqual(result.stdout, "0\n", result)
+            test.assertIsNone(bridge.swap)
+            # the other one has its name now
+            test.assertEqual((sorted(p.name for p in (real / opened).iterdir()), (real / opened / "f").read_text()), (["f", "sub"], other))
+            now = {p.name: p.read_text() if p.is_file() else None for p in (real / other).iterdir()}
+            expected = {"create": {"new": "", "f": opened}, "truncate": {"f": ""}, "mkdir": {"new": None, "f": opened},
+                        "unlink": {}, "rename": {"new": opened}}[action]
+            test.assertEqual(now, {"sub": None, **expected})
 
 
 class NativeHookPhoneFoldersTest(unittest.TestCase):
@@ -459,7 +643,7 @@ class NativeHookPhoneFoldersTest(unittest.TestCase):
         self.assertEqual(result.stdout, "ran\n", result)
         self.assertEqual(self.bridge.unhooked, [])
 
-    def run_program(self, *args):
+    def command(self, *args):
         env = {"LD_PRELOAD": str(self.hook), "DDNATV_ROOT": str(self.root),
                "DDNATV_PHONE_BRIDGE": "%s|%s" % (self.name, self.base)}
         cmd = ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups"] if os.getuid() == 0 else []
@@ -468,8 +652,10 @@ class NativeHookPhoneFoldersTest(unittest.TestCase):
         else:
             # for the program only: setpriv still changes the user as root
             cmd += ["env"] + ["%s=%s" % (k, v) for k, v in env.items()]
-        env = dict(os.environ)
-        return subprocess.run(cmd + [str(self.program), *args], env=env, capture_output=True, text=True, timeout=120)
+        return cmd + [str(self.program), *args]
+
+    def run_program(self, *args, **options):
+        return subprocess.run(self.command(*args), capture_output=True, text=True, timeout=120, **options)
 
     def shadow_written(self):
         """Files of the shadow tree that are not the app's mode-0 placeholders"""
@@ -582,6 +768,48 @@ class NativeHookPhoneFoldersTest(unittest.TestCase):
     def test_statx_after_writing_shows_the_file_s_size_and_times(self):
         result = self.run_program("writestatx", "/phone/k/new.bin")
         self.assertEqual(result.stdout, "5 1 9 1\n", result)
+
+    def test_other_programs_see_what_was_written_at_once(self):
+        writer = subprocess.Popen(self.command("others", "/phone/k/new.bin"), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (writer.stdin.close(), writer.wait(), writer.stdout.close()))
+        for size in (5, 10, 10):
+            self.assertEqual(writer.stdout.readline(), "ready\n")
+            # with a descriptor of the file, as one it was started with
+            with open(self.real / "new.bin", "rb") as inherited:
+                result = self.run_program("other", "/phone/k/new.bin", str(inherited.fileno()), pass_fds=[inherited.fileno()])
+            self.assertEqual(result.stdout, "%d 1 " % size, result)
+            writer.stdin.write("\n")
+            writer.stdin.flush()
+
+    def test_a_child_can_look_at_files_whatever_other_threads_did_at_the_fork(self):
+        (self.real / "still.dat").write_bytes(b"data")
+        command = self.command("forks", "/phone/k/new.bin", "/phone/k/still.dat")
+        if self.prefix:
+            # qemu takes a lock of its own to look a path up under its -L folder, which a child can inherit held
+            at, libs = command.index("-L"), Path(command[command.index("-L") + 1]) / "lib"
+            command[at + 1] = "/"
+            program = command.index(str(self.program))
+            command[program:program] = [str(libs / "ld-linux-aarch64.so.1"), "--library-path", str(libs)]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.stdout, "150\n", result)
+
+    def test_a_signal_handler_can_look_at_files(self):
+        (self.real / "still.dat").write_bytes(b"data")
+        result = self.run_program("signals", "/phone/k/new.bin", "/phone/k/still.dat")
+        self.assertEqual(result.stdout, "done\n", result)
+
+    def test_a_change_is_made_in_the_folder_that_is_open_whatever_has_its_name(self):
+        check_swapped_folders(self, self.bridge, self.real, lambda *args: self.run_program("infolder", *args), "/phone/k")
+
+    def test_nothing_written_while_a_stream_is_given_another_file_is_lost(self):
+        result = self.run_program("freopens", "/phone/k")
+        text = b"".join(p.read_bytes() for p in self.real.iterdir())
+        self.assertEqual(result.stdout.split(), [str(text.count(b"b")), str(text.count(b"r"))], result)
+
+    def test_stat_fails_when_the_size_cannot_be_told(self):
+        self.bridge.broken = 5
+        result = self.run_program("writestat", "/phone/k/new.bin")
+        self.assertEqual(result.stdout, "stat 5\n", result)
 
     def test_stat_after_writing_shows_the_file_s_size(self):
         result = self.run_program("writestat", "/phone/k/new.bin")

@@ -2443,6 +2443,105 @@ static void refuse_unreachable_mappings(const pid_t *list, const uint64_t *vk, i
   }
 }
 
+// The files the app opened for programs in phone folders (PhoneFolderIds.kt), in a table DDSNAP_PHONE_FILES names:
+// after 32768 pairs, 524288 entries of 8 byte words: inode, device, the number it is shown with (0: a placeholder), state.
+#define PHONE_IDS 32768u
+#define PHONE_FILES 524288u
+static const uint64_t (*phone_files)[4];
+
+static void load_phone_files(void) {
+  const char *path = getenv("DDSNAP_PHONE_FILES");
+  if (!path || !path[0] || phone_files) return;
+  size_t ids = PHONE_IDS * 16, size = ids + PHONE_FILES * 32;
+  long fd = syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC, 0), map = -1;
+  struct stat st;
+  if (fd >= 0 && syscall(SYS_fstat, fd, &st) == 0 && (uint64_t)st.st_size >= size)
+    map = syscall(SYS_mmap, 0, size, PROT_READ, MAP_SHARED, fd, 0);
+  if (fd >= 0) syscall(SYS_close, fd);
+  if (map <= 0) refuse("it cannot be told which files of the phone folders are open");
+  phone_files = (const uint64_t (*)[4])(map + (long)ids);
+}
+
+static int is_phone_file(uint64_t dev, uint64_t ino) {
+  uint64_t slot = (ino * 0x9E3779B97F4A7C15ull) >> 45;
+  for (unsigned n = 0; n < PHONE_FILES; n++, slot = (slot + 1) % PHONE_FILES) {
+    uint64_t key = __atomic_load_n(&phone_files[slot][0], __ATOMIC_ACQUIRE);
+    if (!key) return 0;
+    if (key == ino && phone_files[slot][1] == dev) return __atomic_load_n(&phone_files[slot][2], __ATOMIC_ACQUIRE) != 0;
+  }
+  return 0;
+}
+
+static void refuse_phone_file(pid_t pid, const char *how) {
+  char path[64], comm[32] = "";
+  snprintf(path, sizeof(path), "/proc/%d/comm", pid);
+  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  ssize_t got = fd >= 0 ? read(fd, comm, sizeof(comm) - 1) : 0;
+  if (fd >= 0) close(fd);
+  comm[got > 0 ? strcspn(comm, "\n") : 0] = 0;
+  refuse("process %d (%s) has a file in a phone folder %s: it has to be closed before this session can be frozen", pid, comm, how);
+}
+
+// Only the app opens those files, and by the time of a restore another app may have changed or removed one
+static void refuse_phone_files(const pid_t *list, int count) {
+  load_phone_files();
+  if (!phone_files) return;
+  char line[1024 + PATH_LEN], path[64];
+  for (int i = 0; i < count; i++) {
+    snprintf(path, sizeof(path), "/proc/%d/fd", list[i]);
+    DIR *d = opendir(path);
+    struct dirent *e;
+    int open_file = 0;
+    while (d && !open_file && (e = readdir(d))) {
+      struct stat st;
+      if (e->d_name[0] == '.') continue;
+      snprintf(path, sizeof(path), "/proc/%d/fd/%d", list[i], atoi(e->d_name));
+      open_file = syscall(SYS_newfstatat, AT_FDCWD, path, &st, 0) == 0 && is_phone_file((uint64_t)st.st_dev, (uint64_t)st.st_ino);
+    }
+    if (d) closedir(d);
+    if (open_file) refuse_phone_file(list[i], "open");
+    snprintf(path, sizeof(path), "/proc/%d/maps", list[i]);
+    FILE *f = fopen(path, "r");
+    int mapped = 0;
+    while (f && !mapped && fgets(line, sizeof(line), f)) {
+      unsigned major_, minor_;
+      unsigned long long ino;
+      mapped = sscanf(line, "%*x-%*x %*s %*x %x:%x %llu", &major_, &minor_, &ino) == 3 && ino && is_phone_file((uint64_t)makedev(major_, minor_), ino);
+    }
+    if (f) fclose(f);
+    if (mapped) refuse_phone_file(list[i], "mapped");
+  }
+}
+
+// The hook's locks (static_programs.c, lend.c) are not there after a restore, so no program may be stopped while it
+// holds one. In the order the hook takes them.
+static int hook_locks[2] = {-1, -1};
+
+static void take_hook_locks(void) {
+  static const char *const names[] = {"/var/cache/droiddeck-programs", "/var/lib/droiddeck-lent"};
+  const char *root = getenv("DDNATV_ROOT");
+  if (!root || !root[0]) return;
+  for (int i = 0; i < 2; i++) {
+    char path[PATH_LEN];
+    snprintf(path, sizeof(path), "%s%s", root, names[i]);
+    hook_locks[i] = (int)syscall(SYS_openat, AT_FDCWD, path, i ? O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW : O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0600);
+    // no folder: made with the first program it is for
+    if (hook_locks[i] < 0) continue;
+    int tries = 0;
+    while (syscall(SYS_flock, hook_locks[i], LOCK_EX | LOCK_NB) != 0) {
+      if (++tries > 5000) give_up("programs kept starting or changing files");
+      usleep(1000);
+    }
+  }
+}
+
+static void release_hook_locks(void) {
+  for (int i = 0; i < 2; i++) {
+    if (hook_locks[i] >= 0) syscall(SYS_close, hook_locks[i]);
+    hook_locks[i] = -1;
+  }
+}
+
 static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   int64_t began = clock_ns(CLOCK_MONOTONIC), stopped = 0, written = 0;
   procs = xcalloc(MAX_PROCS, sizeof(*procs));
@@ -2467,6 +2566,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     if (vk_controls[i]) waves[i] = display_server_wave(list[i]);
   }
   refuse_unreachable_mappings(list, vk_controls, count);
+  refuse_phone_files(list, count);
   for (int wave = 0; wave < 3; wave++) {
     uint64_t asked[MAX_PROCS] = {0};
     for (int i = 0; i < count; i++) {
@@ -2483,6 +2583,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     vk_await(list, asked, count);
   }
   const int selected = count;
+  take_hook_locks();
   // Stop everything before reading anything: the processes share objects. Processes keep forking and
   // exiting until they are stopped, so this repeats until the set holds still.
   for (int again = 1; again;) {
@@ -2503,6 +2604,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
     collect_set(list, count, list, &count);
     if (count != before) again = 1;
   }
+  release_hook_locks();
   // A process can start lingering after the roots were chosen; stopped, its flag is final.
   for (int i = 0; i < count; i++) {
     if (!lingering(list[i])) continue;
@@ -2519,6 +2621,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   // A process can have mapped something new since the first look, while the others were being stopped.
   refuse_unplaceable_fds(list, count);
   refuse_unreachable_mappings(list, vk_controls, count);
+  refuse_phone_files(list, count);
   // The session's root is gone: the session ended while it was being saved, and what was left of it (a few
   // helpers) would end the game if it were written and its originals killed. Before anything is drained.
   if (dump_root > 0 && find_root(list, count) < 0)

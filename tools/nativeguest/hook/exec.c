@@ -479,6 +479,7 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
 
     // A static program inside the rootfs, to be made safe to start (prepare_static_program)
     const char *static_elf = NULL;
+    DDNATV_STARTING starting = -1;
     char resolved_target[PATH_MAX];
 
     // Only intercept binaries/scripts within DDNATV_ROOT
@@ -490,7 +491,7 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
         // A Go program built for Android asks for Android's linker, so it is started like the dynamic
         // ones, but it makes its own system calls: it gets the code of the static Go programs (#42)
         char copy_buf[PATH_MAX];
-        const char *run_elf = probe.is_dynamic ? prepare_static_program_ex(elf_target, 1, copy_buf, sizeof(copy_buf)) : elf_target;
+        const char *run_elf = probe.is_dynamic ? prepare_static_program_ex(elf_target, 1, copy_buf, sizeof(copy_buf), &starting) : elf_target;
         if (probe.is_elf && probe.is_dynamic) report_unhooked(filename, run_elf, 1, probe.e_machine);
 
         // 1. Transparently route dynamically linked glibc ELF binaries through ld.so
@@ -544,7 +545,7 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
             }
             if (new_argv) {
                 char ldso_copy[PATH_MAX];
-                const char *run = prepare_static_program(static_elf, ldso_copy, sizeof(ldso_copy)); // ld.so is a static program itself
+                const char *run = prepare_static_program(static_elf, ldso_copy, sizeof(ldso_copy), &starting); // ld.so is a static program itself
                 char **ddnatv_env = prepare_ddnatv_env(envp, target, NULL);
                 if (!ddnatv_env) {
                     free(new_argv);
@@ -602,7 +603,7 @@ static int ddnatv_execve(const char *filename, char *const argv[], char *const e
     }
 
     char static_copy[PATH_MAX];
-    const char *run = static_elf ? prepare_static_program(static_elf, static_copy, sizeof(static_copy)) : NULL;
+    const char *run = static_elf ? prepare_static_program(static_elf, static_copy, sizeof(static_copy), &starting) : NULL;
     if (run && !is_ld_linux(static_elf)) report_unhooked(filename, run, 0, 0);
     char **ddnatv_env = prepare_ddnatv_env(envp, target, NULL);
     if (!ddnatv_env) {
@@ -1033,6 +1034,7 @@ static int ddnatv_posix_spawn(pid_t *pid, const char *path,
     }
 
     char *const *orig_ep = envp ? envp : environ;
+    DDNATV_STARTING starting = -1;
     int in_root = (g_ddnatv_root[0] != '\0' && strncmp(target, g_ddnatv_root, g_ddnatv_root_len) == 0) || is_mapped_guest_path(path) ||
                   is_bound_guest_program(target);
 
@@ -1078,7 +1080,7 @@ static int ddnatv_posix_spawn(pid_t *pid, const char *path,
     int ret = -1;
     if (via_ld_so) {
         char copy_buf[PATH_MAX];
-        const char *run_elf = prepare_static_program_ex(elf_target, 1, copy_buf, sizeof(copy_buf)); // a Go program built for Android (#42)
+        const char *run_elf = prepare_static_program_ex(elf_target, 1, copy_buf, sizeof(copy_buf), &starting); // a Go program built for Android (#42)
         report_unhooked(asked, run_elf, 1, probe.e_machine);
 
         char hook_buf[PATH_MAX];
@@ -1098,7 +1100,7 @@ static int ddnatv_posix_spawn(pid_t *pid, const char *path,
         }
     } else {
         char static_copy[PATH_MAX];
-        const char *run = in_root && probe.is_elf && !probe.is_dynamic ? prepare_static_program(elf_target, static_copy, sizeof(static_copy)) : elf_target;
+        const char *run = in_root && probe.is_elf && !probe.is_dynamic ? prepare_static_program(elf_target, static_copy, sizeof(static_copy), &starting) : elf_target;
         const char *spawn_path = run != elf_target ? run : target;
         if (in_root && probe.is_elf && !is_ld_linux(elf_target)) report_unhooked(asked, run, probe.is_dynamic, probe.e_machine);
         char **spawn_argv = (char **)argv;

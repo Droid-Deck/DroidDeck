@@ -249,7 +249,9 @@ static int go_disabled(void);
 // path, size and modification and change times, the rootfs, the code Go programs are given and whether
 // that is off. A file that needs nothing gets a ".none" entry, so it is not scanned again. Beside each
 // entry is the path it was made for (".src", or the ".none" entry itself), by which entries of programs
-// that are gone or changed are removed, and the cache is kept under DDNATV_PROGRAM_CACHE_MAX.
+// that are gone or changed are removed, and the cache is kept under DDNATV_PROGRAM_CACHE_MAX. Whoever makes a
+// copy or starts one shares a lock on the folder until the program runs; only who has it alone removes entries,
+// and none that a program runs from.
 #define DDNATV_PROGRAM_CACHE "/var/cache/droiddeck-programs"
 #define DDNATV_PROGRAM_CACHE_MAX (2ll << 30)
 
@@ -310,19 +312,34 @@ static int program_cache_write_source(const char *file, const char *path) {
     return ok ? 0 : -1;
 }
 
-static void program_cache_remove(int dir, const char *entry) {
-    unlinkat(dir, entry, 0);
+static int program_cache_running(const char *dir_path, const char *name);
+
+// False when a program runs from the copy: it reads its path from the link beside it
+static int program_cache_remove(int dir, const char *dir_path, const char *entry) {
     size_t len = strlen(entry);
-    if (len > 5 && !strcmp(entry + len - 5, ".none")) return;
+    if (len > 5 && !strcmp(entry + len - 5, ".none")) {
+        unlinkat(dir, entry, 0);
+        return 1;
+    }
+    int fd = openat(dir, entry, O_WRONLY | O_NOFOLLOW | O_CLOEXEC);
+    if ((fd < 0 && errno == ETXTBSY) || program_cache_running(dir_path, entry)) {
+        if (fd >= 0) close(fd);
+        return 0;
+    }
+    if (fd >= 0) close(fd);
+    unlinkat(dir, entry, 0);
     char side[NAME_MAX + 8];
     snprintf(side, sizeof(side), "%s.src", entry);
     unlinkat(dir, side, 0);
-    // the ".exe" link stays for a program still running from the copy (program_cache_sweep_links)
+    snprintf(side, sizeof(side), "%s.exe", entry);
+    unlinkat(dir, side, 0);
+    return 1;
 }
 
-// Whether a process runs from the copy `name` of the cache, which may be deleted
+// Whether a process runs from the copy `name` of the cache. A kernel that can tells it at once and for certain
+// (ETXTBSY, program_cache_remove); this is for a copy that is run by another program.
 static int program_cache_running(const char *dir_path, const char *name) {
-    char resolved[PATH_MAX], copy[PATH_MAX + NAME_MAX + 2], link[64], exe[PATH_MAX + 16];
+    char resolved[PATH_MAX], copy[PATH_MAX + NAME_MAX + 2], link[64], exe[PATH_MAX + 128];
     if (!realpath(dir_path, resolved)) return 1;
     size_t len = (size_t)snprintf(copy, sizeof(copy), "%s/%s", resolved, name);
     DIR *d = opendir("/proc");
@@ -331,38 +348,27 @@ static int program_cache_running(const char *dir_path, const char *name) {
     struct dirent *e;
     while (!running && (e = readdir(d)) != NULL) {
         if (e->d_name[0] < '1' || e->d_name[0] > '9') continue;
-        snprintf(link, sizeof(link), "/proc/%.20s/exe", e->d_name);
-        long n = raw_readlinkat(AT_FDCWD, link, exe, sizeof(exe) - 1);
-        if (n <= 0) continue;
-        exe[n] = '\0';
-        running = !strncmp(exe, copy, len) && (!exe[len] || !strcmp(exe + len, " (deleted)"));
+        // what an emulator or ld.so runs is mapped by it
+        snprintf(link, sizeof(link), "/proc/%.20s/maps", e->d_name);
+        int fd = open(link, O_RDONLY | O_CLOEXEC);
+        FILE *maps = fd >= 0 ? fdopen(fd, "r") : NULL;
+        if (!maps) {
+            if (fd >= 0) close(fd);
+            continue;
+        }
+        while (!running && fgets(exe, sizeof(exe), maps)) {
+            char *at = strchr(exe, '/');
+            running = at && !strncmp(at, copy, len) && (at[len] == '\n' || at[len] == ' ');
+        }
+        fclose(maps);
     }
     closedir(d);
     return running;
 }
 
-// Takes out the ".exe" links whose copy is gone, once no program runs from it. A new one may be of a copy
-// that is being made.
-static void program_cache_sweep_links(DIR *d, const char *dir_path) {
-    int dir = dirfd(d);
-    time_t now = time(NULL);
-    struct dirent *e;
-    rewinddir(d);
-    while ((e = readdir(d)) != NULL) {
-        size_t len = strlen(e->d_name);
-        char name[NAME_MAX + 1];
-        struct stat st;
-        if (len <= 4 || len >= sizeof(name) || strcmp(e->d_name + len - 4, ".exe")) continue;
-        memcpy(name, e->d_name, len - 4);
-        name[len - 4] = '\0';
-        if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) == 0 || fstatat(dir, e->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) continue;
-        if (now - st.st_mtime > 600 && !program_cache_running(dir_path, name)) unlinkat(dir, e->d_name, 0);
-    }
-}
-
 // Takes out of the cache: the other entries made for `path`, those of programs that are gone or are
-// another file now, copies left half made, and then the oldest copies past DDNATV_PROGRAM_CACHE_MAX.
-// `keep` is the entry just made.
+// another file now, what was left half made, and then the oldest copies past DDNATV_PROGRAM_CACHE_MAX.
+// `keep` is the entry just made. The caller has the lock alone.
 static void program_cache_sweep(const char *dir_path, const char *path, const char *keep) {
     DIR *d = opendir(dir_path);
     if (!d) return;
@@ -370,17 +376,22 @@ static void program_cache_sweep(const char *dir_path, const char *path, const ch
     struct { char name[64]; time_t made; off_t size; } kept[512];
     int nkept = 0;
     long long total = 0;
-    time_t now = time(NULL);
     struct dirent *e;
     while ((e = readdir(d)) != NULL) {
         const char *name = e->d_name;
         if (name[0] == '.') continue;
         size_t len = strlen(name);
-        if (len > 4 && (!strcmp(name + len - 4, ".src") || !strcmp(name + len - 4, ".exe"))) continue;
         struct stat st;
+        if (len > 4 && len < NAME_MAX && (!strcmp(name + len - 4, ".src") || !strcmp(name + len - 4, ".exe"))) {
+            char copy[NAME_MAX + 1];
+            memcpy(copy, name, len - 4);
+            copy[len - 4] = '\0';
+            if (fstatat(dir, copy, &st, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT) unlinkat(dir, name, 0);
+            continue;
+        }
         if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) != 0) continue;
         if (strstr(name, ".tmp-")) {
-            if (now - st.st_mtime > 600) unlinkat(dir, name, 0);
+            unlinkat(dir, name, 0);
             continue;
         }
         if (!strcmp(name, keep)) {
@@ -393,10 +404,7 @@ static void program_cache_sweep(const char *dir_path, const char *path, const ch
         struct stat src;
         int same = source[0] && sscanf(name, "%llx-%llx-", &dev, &ino) == 2 && stat(source, &src) == 0 &&
                    (unsigned long long)src.st_dev == dev && (unsigned long long)src.st_ino == ino;
-        if (!same || !strcmp(source, path)) {
-            program_cache_remove(dir, name);
-            continue;
-        }
+        if ((!same || !strcmp(source, path)) && program_cache_remove(dir, dir_path, name)) continue;
         total += st.st_size;
         if (nkept < (int)(sizeof(kept) / sizeof(kept[0])) && len < sizeof(kept[0].name) && st.st_size > 0) {
             snprintf(kept[nkept].name, sizeof(kept[nkept].name), "%s", name);
@@ -409,12 +417,70 @@ static void program_cache_sweep(const char *dir_path, const char *path, const ch
         int oldest = 0;
         for (int i = 1; i < nkept; i++)
             if (kept[i].made < kept[oldest].made) oldest = i;
-        program_cache_remove(dir, kept[oldest].name);
-        total -= kept[oldest].size;
+        if (program_cache_remove(dir, dir_path, kept[oldest].name)) total -= kept[oldest].size;
         kept[oldest] = kept[--nkept];
     }
-    program_cache_sweep_links(d, dir_path);
     closedir(d);
+}
+
+// Sweeps, unless a program is being started or a copy made now: the next one made does it then
+static void program_cache_try_sweep(const char *dir_path, const char *path, const char *keep) {
+    int fd = open(dir_path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return;
+    if (flock(fd, LOCK_EX | LOCK_NB) == 0) {
+        program_cache_sweep(dir_path, path, keep);
+        flock(fd, LOCK_UN);
+    }
+    close(fd);
+}
+
+static void program_cache_end(int *starting) {
+    if (*starting < 0) return;
+    int saved = errno;
+    close(*starting);
+    *starting = -1;
+    errno = saved;
+}
+
+// The lock a program is started under, closed by its exec or at the end of the function that starts it
+#define DDNATV_STARTING __attribute__((cleanup(program_cache_end))) int
+
+static int program_cache_begin(const char *dir_path, int *starting) {
+    if (*starting >= 0) return 1;
+    int fd = open(dir_path, O_RDONLY | O_DIRECTORY | O_CLOEXEC), r = -1;
+    if (fd < 0) return 0;
+    while ((r = flock(fd, LOCK_SH)) != 0 && errno == EINTR) {}
+    if (r != 0) {
+        close(fd);
+        return 0;
+    }
+    *starting = fd;
+    return 1;
+}
+
+// Whether `path`'s file is as `st` says, and was for long enough that a write since would show in its times
+static int program_unchanged(int fd, const struct stat *st) {
+    struct stat now;
+    struct timespec t;
+    while (clock_gettime(CLOCK_REALTIME, &t) == 0) {
+        long long age = (t.tv_sec - st->st_ctim.tv_sec) * 1000ll + (t.tv_nsec - st->st_ctim.tv_nsec) / 1000000;
+        if (age < 0 || age > 20) break;
+        nanosleep(&(struct timespec){ 0, 5000000 }, NULL);
+    }
+    return fstat(fd, &now) == 0 && now.st_size == st->st_size && now.st_mtim.tv_sec == st->st_mtim.tv_sec && now.st_mtim.tv_nsec == st->st_mtim.tv_nsec &&
+           now.st_ctim.tv_sec == st->st_ctim.tv_sec && now.st_ctim.tv_nsec == st->st_ctim.tv_nsec;
+}
+
+// Waits until nothing has the new copy open for writing: a child another thread forked meanwhile has it until its
+// exec, and the kernel starts no program that is open so. False when one keeps it.
+static int program_cache_closed(const char *copy) {
+    int fd = open(copy, O_RDONLY | O_CLOEXEC), r = -1;
+    if (fd < 0) return 0;
+    for (int i = 0; i < 2000 && (r = fcntl(fd, F_SETLEASE, F_RDLCK)) != 0 && errno == EAGAIN; i++) nanosleep(&(struct timespec){ 0, 1000000 }, NULL);
+    int busy = r != 0 && errno == EAGAIN;
+    if (r == 0) fcntl(fd, F_SETLEASE, F_UNLCK);
+    close(fd);
+    return !busy;
 }
 
 static int copy_file_contents(int from, int to, off_t size) {
@@ -1316,7 +1382,7 @@ static int own_path_link(const char *dir, const char *name, const char *path, ch
 }
 #endif
 
-static const char *prepare_static_program_ex(const char *path, int go_only, char *out, size_t size) {
+static const char *prepare_static_program_ex(const char *path, int go_only, char *out, size_t size, int *starting) {
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return path;
     struct stat st;
@@ -1348,13 +1414,17 @@ static const char *prepare_static_program_ex(const char *path, int go_only, char
         close(fd);
         return path;
     }
-    if (access(out, X_OK) == 0) {
-        close(fd);
-        return out;
-    }
     if (access(none, F_OK) == 0) {
         close(fd);
         return path;
+    }
+    if (!program_cache_begin(dir, starting)) {
+        close(fd);
+        return path;
+    }
+    if (access(out, X_OK) == 0) {
+        close(fd);
+        return out;
     }
 
     int go = n >= 0 && machine == EM_AARCH64 && elf_is_go(fd, ph, n);
@@ -1366,7 +1436,9 @@ static const char *prepare_static_program_ex(const char *path, int go_only, char
     if (!go && !go_only && n >= 0 && (machine == EM_AARCH64 || machine == EM_ARM))
         wanted = patch_static_code(fd, -1, ph, n, &st, machine) > 0;
     if (!wanted) {
-        if (program_cache_write_source(none, path) == 0) program_cache_sweep(dir, path, strrchr(none, '/') + 1);
+        int kept = program_unchanged(fd, &st) && program_cache_write_source(none, path) == 0;
+        program_cache_end(starting);
+        if (kept) program_cache_try_sweep(dir, path, strrchr(none, '/') + 1);
         close(fd);
         return path;
     }
@@ -1374,7 +1446,8 @@ static const char *prepare_static_program_ex(const char *path, int go_only, char
     char tmp[PATH_MAX + 200], link[PATH_MAX + 168] = "", real[PATH_MAX + 168];
     snprintf(tmp, sizeof(tmp), "%s.tmp-%d-%d", out, (int)getpid(), (int)syscall(SYS_gettid));
     int wfd = open(tmp, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0700);
-    int ok = wfd >= 0 && copy_file_contents(fd, wfd, st.st_size) == 0, served = 1;
+    // a file that is still being written would be kept half old, half new
+    int ok = wfd >= 0 && copy_file_contents(fd, wfd, st.st_size) == 0 && program_unchanged(fd, &st), served = 1;
     if (ok) {
         struct stat copy;
         ok = fstat(wfd, &copy) == 0;
@@ -1401,17 +1474,25 @@ static const char *prepare_static_program_ex(const char *path, int go_only, char
     }
     if (wfd >= 0) close(wfd);
     close(fd);
-    if (!served && program_cache_write_source(none, path) == 0) program_cache_sweep(dir, path, strrchr(none, '/') + 1);
-    char side[PATH_MAX + 168];
-    snprintf(side, sizeof(side), "%s.src", out);
-    if (!ok || program_cache_write_source(side, path) != 0 || rename(tmp, out) != 0) {
+    if (!served && program_cache_write_source(none, path) == 0) {
         unlink(tmp);
+        program_cache_end(starting);
+        program_cache_try_sweep(dir, path, strrchr(none, '/') + 1);
         return path;
     }
-    program_cache_sweep(dir, path, name);
-    return out;
+    char side[PATH_MAX + 168];
+    snprintf(side, sizeof(side), "%s.src", out);
+    if (!ok || !program_cache_closed(tmp) || program_cache_write_source(side, path) != 0 || rename(tmp, out) != 0) {
+        unlink(tmp);
+        program_cache_end(starting);
+        return path;
+    }
+    program_cache_end(starting);
+    program_cache_try_sweep(dir, path, name);
+    // another may have swept since
+    return program_cache_begin(dir, starting) && access(out, X_OK) == 0 ? out : path;
 }
 
-static const char *prepare_static_program(const char *path, char *out, size_t size) {
-    return prepare_static_program_ex(path, 0, out, size);
+static const char *prepare_static_program(const char *path, char *out, size_t size, int *starting) {
+    return prepare_static_program_ex(path, 0, out, size, starting);
 }

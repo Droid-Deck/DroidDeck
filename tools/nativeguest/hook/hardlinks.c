@@ -516,16 +516,18 @@ static void present_owner_as_root(uid_t *uid, gid_t *gid) {
 }
 
 // What the stat() family returns: emulated hard links as real ones, the app's files as root's. The
-// file is `path` relative to `dirfd`, or the file dirfd when path is NULL (-1 and NULL: not known).
-static void apply_stat_emulation(struct stat *st, int dirfd, const char *path) {
-    if (!st) return;
+// file is `path` relative to `dirfd`, or the file dirfd when path is NULL (-1 and NULL: not known). 0, or -1 and errno.
+static int apply_stat_emulation(struct stat *st, int dirfd, const char *path) {
+    if (!st) return 0;
     struct stat kernel = *st;
+    lent_present_mode(st->st_dev, st->st_ino, &st->st_mode, dirfd, path);
     apply_emulated_hardlink(st);
     present_owner_as_root(&st->st_uid, &st->st_gid);
     owner_recorded(&kernel, dirfd, path, &st->st_uid, &st->st_gid);
-    phone_present_written(st, dirfd, path);
+    int e = phone_present_written(st, dirfd, path);
     phone_present_identity(&st->st_dev, &st->st_ino);
     phone_present_mode(st->st_dev, &st->st_mode, dirfd, path);
+    return e ? phone_fail(e) : 0;
 }
 
 static int real_fstatat(int dirfd, const char *path, struct stat *st, int flags) {

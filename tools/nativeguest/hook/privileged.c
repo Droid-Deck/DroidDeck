@@ -95,7 +95,7 @@ __attribute__((constructor(102))) static void find_translator_files(void) {
 // mode the kernel decides the rest, as for any user. As root, any other owner is kept beside the file
 // (owners.c): no app may give a file to another user, which needs CAP_CHOWN. Android's storage keeps
 // no owners, and refuses them as FAT does.
-static int chown_at(int dirfd, const char *pathname, uid_t owner, gid_t group, int flags) {
+static int chown_once(int dirfd, const char *pathname, uid_t owner, gid_t group, int flags, int locked) {
     char buf[PATH_MAX];
     const char *target = pathname;
     if (pathname && pathname[0] == '/') target = rewrite_path(pathname, buf, sizeof(buf));
@@ -121,8 +121,19 @@ static int chown_at(int dirfd, const char *pathname, uid_t owner, gid_t group, i
         errno = EPERM;
         return -1;
     }
+    // -2: again under the lock, as another may be changing the user or the group that this call leaves
+    if (!locked) return -2;
     int keep = want_uid != base_uid || want_gid != base_gid;
     return owner_record(&st, dirfd, target, want_uid, want_gid, keep);
+}
+
+static int chown_at(int dirfd, const char *pathname, uid_t owner, gid_t group, int flags) {
+    int ret = chown_once(dirfd, pathname, owner, group, flags, 0);
+    if (ret != -2) return ret;
+    lend_lock();
+    ret = chown_once(dirfd, pathname, owner, group, flags, 1);
+    lend_unlock();
+    return ret;
 }
 
 int chown(const char *pathname, uid_t owner, gid_t group) {

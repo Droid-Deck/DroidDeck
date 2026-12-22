@@ -3,6 +3,8 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 
 from tools.tests.test_usr2_preload import runner, starts_programs
@@ -440,13 +442,17 @@ class NativeHookProgramCacheTest(unittest.TestCase):
             new = program.with_name("static-updating.new")
             new.write_bytes(self.static.read_bytes() + b"\0" * 16)
             new.chmod(0o755)
-            # written in place, as an update that keeps the file: the copy made of it before goes
+            # written in place, as an update that keeps the file: the copy made of it before goes once it has ended
             program.write_bytes(new.read_bytes())
             self.assertEqual(self.start(program).stdout, "ran\n")
-            self.assertFalse(first.exists())
+            self.assertTrue(first.exists())
             self.assertEqual(running.communicate("\n", timeout=60)[0], str(program) + "\n")
+        program.write_bytes(new.read_bytes() + b"\0" * 16)
+        self.assertEqual(self.start(program).stdout, "ran\n")
+        self.assertFalse(first.exists())
+        self.assertFalse(Path(str(first) + ".exe").is_symlink())
 
-    def test_links_of_copies_that_are_gone_are_removed_later(self):
+    def test_links_of_copies_that_are_gone_are_removed(self):
         program = self.root / "usr/bin/static-links"
         shutil.copy2(self.static, program)
         self.start(program)
@@ -455,12 +461,42 @@ class NativeHookProgramCacheTest(unittest.TestCase):
         with open(program, "ab") as f:
             f.write(b"\0" * 16)
         self.start(program)
-        self.assertTrue(link.is_symlink())
-        os.utime(link, (1, 1), follow_symlinks=False)
+        self.assertFalse(link.is_symlink())
+        # one whose copy a killed program had already taken out
+        link.symlink_to(program)
         with open(program, "ab") as f:
             f.write(b"\0" * 16)
         self.start(program)
         self.assertFalse(link.is_symlink())
+
+    def test_programs_started_at_once_while_they_are_replaced_all_run(self):
+        programs = [self.root / ("usr/bin/static-busy%d" % i) for i in range(2)]
+        for program in programs:
+            shutil.copy2(self.static, program)
+        failed, done = [], threading.Event()
+
+        def start(program):
+            while not done.is_set():
+                result = self.start(program)
+                if result.stdout != "ran\n":
+                    failed.append(result)
+
+        def replace():
+            for n in range(1, 400):
+                program = programs[n % len(programs)]
+                new = program.with_name("new")
+                new.write_bytes(self.static.read_bytes() + b"\0" * 16 * n)
+                new.chmod(0o755)
+                new.rename(program)
+                time.sleep(0.01)
+            done.set()
+
+        threads = [threading.Thread(target=start, args=(p,)) for p in programs * 6] + [threading.Thread(target=replace)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(failed, [])
 
     def test_a_copy_that_cannot_be_made_leaves_the_link_another_uses(self):
         program = self.root / "usr/bin/static-shared"

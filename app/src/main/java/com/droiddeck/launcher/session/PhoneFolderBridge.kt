@@ -42,13 +42,14 @@ class PhoneFolderBridge private constructor(
     private val context: Context,
     private val shadowBase: File,
     private val roots: Map<String, Root>,
+    /** What programs reach it by: a restored session's still use the name it had when it was saved. */
+    val socketName: String,
 ) : Closeable {
     class Root(val key: String, val folder: PhoneFolders.Folder, val shadow: File)
 
     /** A mount of a chosen folder: its shadow tree at [guest]. */
     data class Mount(val shadow: File, val guest: String)
 
-    val socketName = "dd-phonefolders-" + UUID.randomUUID()
     private val server = LocalServerSocket(socketName)
     private val pool = Executors.newCachedThreadPool()
     private val listed = ConcurrentHashMap<String, Long>()
@@ -69,8 +70,16 @@ class PhoneFolderBridge private constructor(
 
     private fun start() {
         PhoneFolderLimits.reset()
-        ids = runCatching { PhoneFolderIds(File(shadowBase.path + ".ids")) }
-            .onFailure { Log.w(TAG, "phone folder: could not make the table of file numbers", it) }.getOrNull()
+        ids = try {
+            PhoneFolderIds(File(shadowBase.path + ".ids"))
+        } catch (e: Exception) {
+            // without it programs would be told old sizes
+            server.close()
+            watcher.quitSafely()
+            pool.shutdown()
+            sizes.shutdown()
+            throw e
+        }
         runCatching { changingAll { finishJournal() } }.onFailure { Log.w(TAG, "phone folder: could not finish the renames left from before", it) }
         for (root in roots.values) {
             root.shadow.mkdirs()
@@ -135,65 +144,79 @@ class PhoneFolderBridge private constructor(
     private fun serve(socket: LocalSocket) {
         socket.use {
             if (runCatching { it.peerCredentials.uid }.getOrNull() != Process.myUid()) return
-            val bytes = readLine(it) ?: return
-            // a name Android cannot store as it is: decoded leniently it would become another name
-            val line = runCatching {
-                Charsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
-                    .decode(java.nio.ByteBuffer.wrap(bytes)).toString()
-            }.getOrNull()
-            val fields = line?.split('\t') ?: emptyList()
-            var file: ParcelFileDescriptor? = null
-            val errno = if (line == null) OsConstants.EILSEQ else try {
-                answer(fields) { file = it }
-            } catch (e: FileNotFoundException) {
-                OsConstants.ENOENT
-            } catch (e: IllegalArgumentException) {
-                if (gone(e)) OsConstants.ENOENT else {
-                    Log.w(TAG, "phone folder: ${fields[0]} failed", e)
-                    OsConstants.EIO
-                }
-            } catch (e: SecurityException) {
-                Log.w(TAG, "phone folder: ${fields[0]} refused: ${e.message}")
-                OsConstants.EACCES
-            } catch (e: ErrnoException) {
-                e.errno
-            } catch (e: Exception) {
-                Log.w(TAG, "phone folder: ${fields[0]} failed", e)
-                OsConstants.EIO
-            }
+            val bytes = readLine(it)
+            // open folders the names are in, in the order of the "@" fields
+            val folders = runCatching { it.ancillaryFileDescriptors }.getOrNull()?.toList().orEmpty()
             try {
-                file?.let { pfd -> it.setFileDescriptorsForSend(arrayOf(pfd.fileDescriptor)) }
-                it.outputStream.write("$errno\n".toByteArray())
-                it.outputStream.flush()
+                serve(it, bytes ?: return, folders)
             } finally {
-                file?.close()
+                folders.forEach { fd -> runCatching { Os.close(fd) } }
             }
         }
     }
 
-    /** Does what [fields] ask, as one step of its own ([lock]), once no rescue is naming a file it is about. */
-    private fun answer(fields: List<String>, out: (ParcelFileDescriptor) -> Unit): Int {
-        val op = fields[0]
+    private fun serve(it: LocalSocket, bytes: ByteArray, folders: List<FileDescriptor>) {
+        // a name Android cannot store as it is: decoded leniently it would become another name
+        val line = runCatching {
+            Charsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+        }.getOrNull()
+        val fields = line?.split('\t') ?: emptyList()
+        var file: ParcelFileDescriptor? = null
+        val errno = if (line == null) OsConstants.EILSEQ else try {
+            answer(fields, folders) { file = it }
+        } catch (e: FileNotFoundException) {
+            OsConstants.ENOENT
+        } catch (e: IllegalArgumentException) {
+            if (gone(e)) OsConstants.ENOENT else {
+                Log.w(TAG, "phone folder: ${fields[0]} failed", e)
+                OsConstants.EIO
+            }
+        } catch (e: SecurityException) {
+            Log.w(TAG, "phone folder: ${fields[0]} refused: ${e.message}")
+            OsConstants.EACCES
+        } catch (e: ErrnoException) {
+            e.errno
+        } catch (e: Exception) {
+            Log.w(TAG, "phone folder: ${fields[0]} failed", e)
+            OsConstants.EIO
+        }
+        try {
+            if (errno == 0) file?.let { pfd -> it.setFileDescriptorsForSend(arrayOf(pfd.fileDescriptor)) }
+            it.outputStream.write("$errno\n".toByteArray())
+            it.outputStream.flush()
+        } finally {
+            file?.close()
+        }
+    }
+
+    /** Does what [asked] asks, as one step of its own ([lock]), once no rescue is naming a file it is about. */
+    private fun answer(asked: List<String>, folders: List<FileDescriptor>, out: (ParcelFileDescriptor) -> Unit): Int {
+        val op = asked[0]
         if (op == "UNHOOKED") {
-            PhoneFolderLimits.started(context, fields[1])
+            PhoneFolderLimits.started(context, asked[1])
             return 0
         }
-        if (op == "LIST" && unfinished.isEmpty() && listedLately(fields[1])) return 0
-        val about = when (op) {
+        if (op == "LIST" && unfinished.isEmpty() && listedLately(asked[1])) return 0
+        fun about(fields: List<String>) = when (op) {
             "OPEN", "UNLINK", "RMDIR" -> listOf(fields[1])
             "RENAME", "RENAME_NOREPLACE" -> listOf(fields[1], fields[2])
             else -> emptyList()
         }
-        val reading = op == "OPEN" && fields[2].toInt() and (OsConstants.O_ACCMODE or OsConstants.O_CREAT) == OsConstants.O_RDONLY
+        val reading = op == "OPEN" && asked[2].toInt() and (OsConstants.O_ACCMODE or OsConstants.O_CREAT) == OsConstants.O_RDONLY
+        var shown = true
         while (true) {
-            val wait = if (reading && unfinished.isEmpty()) lock.read {
+            val wait = if (reading && shown && unfinished.isEmpty()) lock.read {
                 if (closed) return OsConstants.EIO
-                published(about) ?: return open(fields[1], fields[2].toInt(), out)
+                val fields = named(asked, folders)
+                // one that is not shown yet is shown first, which takes the lock whole
+                if (!isPlaceholder(File(fields[1]))) null else published(about(fields)) ?: return open(fields[1], fields[2].toInt(), out)
             } else changingAll {
                 if (closed) return OsConstants.EIO
                 retryUnfinished()
-                published(about) ?: return when (op) {
+                val fields = named(asked, folders)
+                published(about(fields)) ?: return when (op) {
                     "OPEN" -> open(fields[1], fields[2].toInt(), out)
                     "LIST" -> list(fields[1])
                     "MKDIR" -> mkdir(fields[1])
@@ -205,7 +228,27 @@ class PhoneFolderBridge private constructor(
                     else -> OsConstants.EINVAL
                 }
             }
-            wait.await()
+            if (wait == null) shown = false else wait.await()
+        }
+    }
+
+    /**
+     * [asked] with each "@name" as the path it is in the folder that came with it. Under [lock], which every rename in
+     * the shadow trees takes: what the folder was called when the program asked may be another folder's name by now.
+     */
+    private fun named(asked: List<String>, folders: List<FileDescriptor>): List<String> {
+        var next = 0
+        return asked.mapIndexed { i, field ->
+            if (i == 0 || !field.startsWith("@")) return@mapIndexed field
+            val fd = folders.getOrNull(next++) ?: throw ErrnoException("folder", OsConstants.EINVAL)
+            val opened = Os.fstat(fd)
+            val path = ParcelFileDescriptor.dup(fd).use { Os.readlink("/proc/self/fd/${it.fd}") }
+            // a removed one's path is no longer it
+            val now = Os.lstat(path)
+            if (now.st_dev != opened.st_dev || now.st_ino != opened.st_ino) throw ErrnoException("folder", OsConstants.ENOENT)
+            val base = listOf(shadowBase.path, shadowBase.canonicalPath).firstOrNull { path.startsWith("$it/") }
+                ?: throw ErrnoException("folder", OsConstants.EACCES)
+            shadowBase.path + path.removePrefix(base) + "/" + field.substring(1)
         }
     }
 
@@ -700,6 +743,10 @@ class PhoneFolderBridge private constructor(
         if (dir.isDirectory) Os.chmod(dir.path, OPEN_DIR_MODE)
     }
 
+    /** Whether placeholder [file] has the time of [e]: some Androids tell it in whole seconds only. */
+    private fun sameTime(file: File, st: android.system.StructStat, e: Entry) =
+        st.st_mtime == e.modified / 1000 && (e.modified % 1000 == 0L || file.lastModified().let { it % 1000 == 0L || it == e.modified })
+
     /** [mirror] in a folder the caller opened with [changing]. */
     private fun mirrorIn(file: File, e: Entry) {
         if (closed || rescued(file)) return
@@ -713,11 +760,11 @@ class PhoneFolderBridge private constructor(
             if (file.isDirectory && !wipe(file)) return
             val st = runCatching { Os.lstat(file.path) }.getOrNull()
             if (st != null && OsConstants.S_ISREG(st.st_mode) && st.st_mode and 0b111_111_111_111 == 0 &&
-                st.st_size == e.size && (e.modified <= 0 || st.st_mtime == e.modified / 1000)) return
+                st.st_size == e.size && (e.modified <= 0 || sameTime(file, st, e))) return
             // a program's file under the name: kept, not replaced
             if (st != null && !placeholder(st) && !wipe(file)) return
             // the placeholder that is there, changed through the descriptor it was made with: one inode
-            // all the while, which descriptors of the file already show (phone_note_fd)
+            // all the while, which descriptors of the file already show (PhoneFolderIds.opened)
             if (st != null && placeholder(st)) keptFd(file)?.let { fd ->
                 Os.ftruncate(fd, e.size)
                 if (e.modified > 0) file.setLastModified(e.modified)
@@ -743,15 +790,24 @@ class PhoneFolderBridge private constructor(
         if (e.modified > 0) file.setLastModified(e.modified)
     }
 
-    /** A file Linux opened for writing; [shadow] is its placeholder, kept open to be changed in place. */
-    private class Written(val root: Root, val rel: String, val file: ParcelFileDescriptor, val shadow: FileDescriptor?) {
+    /**
+     * A file Linux opened for writing in this session. Nothing tells for certain when the last program that can write it
+     * has let go of it, so its size is asked for ([refresh]) until the session ends. While it is being written it is
+     * open here too ([file], not the programs' own: that would keep their locks), with its placeholder in [shadow].
+     */
+    private class Written(val root: Root, val rel: String) {
+        var file: ParcelFileDescriptor? = null
+        var shadow: FileDescriptor? = null
         var size = -1L
-        var modified = -1L
+        var modified = emptyList<Long>()
         var still = 0
 
         fun close() {
-            runCatching { file.close() }
+            file?.let { runCatching { it.close() } }
             shadow?.let { runCatching { Os.close(it) } }
+            file = null
+            shadow = null
+            still = 0
         }
     }
 
@@ -759,19 +815,25 @@ class PhoneFolderBridge private constructor(
     private val written = HashMap<String, Written>()
     private val sizes = Executors.newSingleThreadScheduledExecutor()
 
-    /**
-     * Follows a file Linux opened for writing so that its shadow keeps its size while it is written.
-     * The shadow is one inode all the while: the client shows the open file as that inode (phone_note_fd),
-     * and a replaced shadow would make the file look replaced. False when no placeholder could be kept.
-     */
-    private fun follow(root: Root, rel: String, pfd: ParcelFileDescriptor): Boolean {
+    /** Follows a file Linux opened for writing as [pfd]: before it has it, its placeholder is marked as written ([ids]). */
+    private fun follow(root: Root, rel: String, pfd: ParcelFileDescriptor) {
         val key = root.key + "/" + rel
         val st = Os.fstat(pfd.fileDescriptor)
-        val copy = runCatching { pfd.dup() }.getOrNull() ?: return false
-        val shadow = runCatching { placeholder(shadowOf(root, rel), st.st_size, st.st_mtime * 1000) }
-            .onFailure { Log.w(TAG, "phone folder: no placeholder for $rel", it) }.getOrNull()
-        written.put(key, Written(root, rel, copy, shadow))?.close()
-        return shadow != null
+        val w = Written(root, rel)
+        written.put(key, w)?.close()
+        w.shadow = placeholder(shadowOf(root, rel), st.st_size, st.st_mtime * 1000)
+        val shown = Os.fstat(w.shadow!!)
+        if (ids?.written(shown.st_ino, shown.st_dev) != true) throw ErrnoException("follow", OsConstants.ENFILE)
+        watch(w, st)
+    }
+
+    /** Has [w] open to be read: [st] is the file it must be. Without it the phone is asked for its size. */
+    private fun watch(w: Written, st: android.system.StructStat? = null) {
+        w.file = runCatching { resolver.openFileDescriptor(docUri(w.root, w.rel), "r") }.getOrNull()?.let { fd ->
+            val own = runCatching { Os.fstat(fd.fileDescriptor) }.getOrNull()
+            if (own != null && (st == null || own.st_dev == st.st_dev && own.st_ino == st.st_ino)) fd
+            else { runCatching { fd.close() }; null }
+        }
     }
 
     /**
@@ -800,6 +862,10 @@ class PhoneFolderBridge private constructor(
 
     private fun keptFd(file: File): FileDescriptor? = synchronized(keptFds) {
         val named = runCatching { Os.lstat(file.path) }.getOrNull()
+        written[keyOf(file)]?.shadow?.let { fd ->
+            val open = runCatching { Os.fstat(fd) }.getOrNull()
+            if (open != null && named != null && open.st_dev == named.st_dev && open.st_ino == named.st_ino) return fd
+        }
         keptFds[file.path]?.let { fd ->
             val open = runCatching { Os.fstat(fd) }.getOrNull()
             if (open != null && named != null && open.st_dev == named.st_dev && open.st_ino == named.st_ino) return fd
@@ -822,6 +888,10 @@ class PhoneFolderBridge private constructor(
      */
     private fun putInPlace(part: File, file: File, fd: FileDescriptor) {
         val old = runCatching { Os.open(file.path, O_PATH or OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC, 0) }.getOrNull()
+        val own = Os.fstat(fd)
+        if (ids?.renew(own.st_ino) == false) Log.w(TAG, "phone folder: ${file.path} has the number of an earlier file")
+        // closed: the session is over, and its table with it
+        if (keyOf(file) in written && ids?.written(own.st_ino, own.st_dev) == false && !closed) throw ErrnoException("placeholder", OsConstants.ENFILE)
         if (old != null) {
             val before = runCatching { Os.fstat(old) }.getOrNull()?.takeIf { placeholder(it) }
             var kept = false
@@ -836,6 +906,7 @@ class PhoneFolderBridge private constructor(
                         held += old
                         kept = true
                         if (ids?.put(inode, before.st_ino) != true) Log.w(TAG, "phone folder: ${file.path} is shown as another file from now on")
+                        if (ids?.replaced(before.st_ino, inode, before.st_dev) == false) throw ErrnoException("placeholder", OsConstants.ENFILE)
                     } else Log.w(TAG, "phone folder: too many placeholders replaced; ${file.path} is shown as another file from now on")
                 }
             } catch (e: Exception) {
@@ -858,6 +929,8 @@ class PhoneFolderBridge private constructor(
         val files = runCatching { File("/proc/self/limits").readLines().first { it.startsWith("Max open files") }.split(Regex("\\s{2,}"))[1].toInt() }
         files.getOrDefault(1024) / 2
     }
+
+    private fun keyOf(shadow: File) = shadow.path.removePrefix(shadowBase.path + "/")
 
     /** A kept descriptor follows its placeholder to its new name. */
     private fun keptMoved(from: File, to: File) = synchronized(keptFds) {
@@ -884,34 +957,49 @@ class PhoneFolderBridge private constructor(
         fd
     }
 
-    /** The shadow of followed file [w] at the size and time the file has now; false when the file cannot be asked. */
-    private fun updateFollowed(w: Written): Boolean {
-        val st = runCatching { Os.fstat(w.file.fileDescriptor) }.getOrNull() ?: return false
-        if (st.st_size == w.size && st.st_mtime == w.modified) {
-            w.still++
-            return true
+    /** The shadow of written file [w] at the size and time the phone has for its name now; false when it is not there. */
+    private fun refreshWritten(w: Written): Boolean {
+        val e = query(w.root, w.rel)?.takeIf { !it.directory }
+        if (e == null) {
+            written.remove(w.root.key + "/" + w.rel)?.close()
+            runCatching { list(w.root, parentOf(w.rel)) }
+            return false
         }
-        w.size = st.st_size
-        w.modified = st.st_mtime
-        w.still = 0
-        val shadow = w.shadow
-        if (shadow == null) mirror(shadowOf(w.root, w.rel), Entry(nameOf(w.rel), false, st.st_size, st.st_mtime * 1000))
-        else {
-            Os.ftruncate(shadow, st.st_size)
-            shadowOf(w.root, w.rel).setLastModified(st.st_mtime * 1000)
+        val shadow = shadowOf(w.root, w.rel)
+        val before = runCatching { Os.lstat(shadow.path) }.getOrNull()
+        if (w.file == null && (before == null || before.st_size != e.size || !sameTime(shadow, before, e))) watch(w)
+        val fd = keptFd(shadow)
+        if (fd == null || before?.st_size != e.size) {
+            if (fd == null) mirror(shadow, e) else Os.ftruncate(fd, e.size)
         }
+        // the phone tells its time less exactly than the file does, which programs compare it with. Another app may
+        // have put another file in its place.
+        val file = w.file
+        val st = file?.let { runCatching { Os.fstat(it.fileDescriptor) }.getOrNull() }
+        val exact = st != null && st.st_size == e.size && st.st_mtime == e.modified / 1000
+        val to = keptFd(shadow)
+        if (exact && to != null) {
+            val error = ParcelFileDescriptor.dup(to).use { NativeFiles.copyTimes(file!!.fd, it.fd) }
+            if (error != 0) throw ErrnoException("times", error)
+        } else if (e.modified > 0 && before?.let { sameTime(shadow, it, e) } != true) shadow.setLastModified(e.modified)
         return true
     }
 
     private fun followWritten() = changingAll {
         if (closed) return
-        for ((key, w) in written.entries.map { it.key to it.value }) {
-            val there = runCatching { updateFollowed(w) }.getOrDefault(true)
-            if (!there || w.still > FOLLOW_TICKS) {
-                written.remove(key)
-                w.close()
+        for (w in written.values.filter { it.file != null }) runCatching {
+            val size = Os.fstat(w.file!!.fileDescriptor).st_size
+            val modified = timesOf(w.file!!).take(2)
+            if (size == w.size && modified == w.modified) {
+                if (++w.still > FOLLOW_TICKS) w.close()
+                return@runCatching
             }
-        }
+            if (refreshWritten(w)) {
+                w.size = size
+                w.modified = modified
+                w.still = 0
+            }
+        }.onFailure { Log.w(TAG, "phone folder: could not follow ${w.rel}", it) }
     }
 
     private fun listedLately(host: String): Boolean {
@@ -966,7 +1054,6 @@ class PhoneFolderBridge private constructor(
             val names = HashSet<String>()
             for (e in found) {
                 names += e.name
-                if (written.containsKey(root.key + "/" + (if (rel.isEmpty()) e.name else "$rel/${e.name}"))) continue
                 val file = File(dir, e.name)
                 if (rescuing.any { it.startsWith(file.path + "/") }) continue
                 mirrorIn(file, e)
@@ -1005,6 +1092,8 @@ class PhoneFolderBridge private constructor(
         if (existing == null && !create) return OsConstants.ENOENT
         if (existing != null && create && flags and OsConstants.O_EXCL != 0) return OsConstants.EEXIST
         if (existing?.directory == true) return OsConstants.EISDIR
+        // before anything is changed for it
+        if (access != OsConstants.O_RDONLY && ids?.room() != true) return OsConstants.ENFILE
         val uri = docUri(root, rel)
         if (existing == null) {
             if (!storable(nameOf(rel))) return OsConstants.EINVAL
@@ -1045,13 +1134,19 @@ class PhoneFolderBridge private constructor(
             return if (flags and OsConstants.O_EXCL != 0) OsConstants.EEXIST else null
         }
         out(pfd)
-        if (existing != null && access == OsConstants.O_RDONLY) return 0
+        val shadow = shadowOf(root, rel)
+        val shown = existing != null && access == OsConstants.O_RDONLY && isPlaceholder(shadow)
         // removed by another app since it was opened: the descriptor stays good, the name is not shown again
-        if (runCatching { query(root, rel) == null }.getOrDefault(false)) return 0
-        if (access == OsConstants.O_RDONLY || !follow(root, rel, pfd)) {
+        if (!shown && runCatching { query(root, rel) == null }.getOrDefault(false)) return 0
+        if (access != OsConstants.O_RDONLY) follow(root, rel, pfd)
+        else if (!shown) {
             val st = Os.fstat(pfd.fileDescriptor)
-            mirror(shadowOf(root, rel), Entry(nameOf(rel), false, st.st_size, st.st_mtime * 1000))
+            mirror(shadow, Entry(nameOf(rel), false, st.st_size, st.st_mtime * 1000))
         }
+        // before the program has it: the file is its name's, however and by whom it is looked at
+        val file = Os.fstat(pfd.fileDescriptor)
+        val placeholder = Os.lstat(shadow.path)
+        if (ids?.opened(file.st_ino, file.st_dev, placeholder.st_ino) != true) Log.w(TAG, "phone folder: open $rel is shown as another file than its name")
         return 0
     }
 
@@ -1064,7 +1159,7 @@ class PhoneFolderBridge private constructor(
 
     private fun refresh(host: String): Int {
         val (root, rel) = located(host)
-        if (written[root.key + "/" + rel]?.let { updateFollowed(it) } == true) return 0
+        written[root.key + "/" + rel]?.let { return if (refreshWritten(it)) 0 else OsConstants.ENOENT }
         mirror(shadowOf(root, rel), query(root, rel) ?: return OsConstants.ENOENT)
         return 0
     }
@@ -1283,7 +1378,8 @@ class PhoneFolderBridge private constructor(
         for (key in written.keys.filter { it == root.key + "/" + from || it.startsWith(root.key + "/" + from + "/") }) {
             val w = written.remove(key)!!
             val rel = to + w.rel.removePrefix(from)
-            written.put(root.key + "/" + rel, Written(root, rel, w.file, w.shadow))?.close()
+            val now = Written(root, rel).also { it.file = w.file; it.shadow = w.shadow; it.size = w.size; it.modified = w.modified }
+            written.put(root.key + "/" + rel, now)?.close()
         }
         val shadowTo = shadowOf(root, to)
         val shadowFrom = shadowOf(root, from)
@@ -1496,6 +1592,10 @@ class PhoneFolderBridge private constructor(
 
     companion object {
         private const val TAG = "PhoneFolderBridge"
+        private const val SOCKET_PREFIX = "dd-phonefolders-"
+
+        fun isSocketName(name: String) = name.startsWith(SOCKET_PREFIX) && runCatching { UUID.fromString(name.removePrefix(SOCKET_PREFIX)) }.isSuccess
+
         private const val MAX_REQUEST = 3 * 4096 + 64
         private const val RELIST_MS = 1500L
         private const val TEARDOWN_MS = 60_000L
@@ -1648,7 +1748,9 @@ class PhoneFolderBridge private constructor(
          * session starting it is still the one running: a startup that was cancelled leaves the bridge of the
          * session that took its place as it is.
          */
-        fun start(context: Context, folders: List<PhoneFolders.Folder>, current: () -> Boolean): Pair<PhoneFolderBridge, List<Mount>>? = synchronized(this) {
+        fun start(
+            context: Context, folders: List<PhoneFolders.Folder>, socketName: String? = null, current: () -> Boolean,
+        ): Pair<PhoneFolderBridge, List<Mount>>? = synchronized(this) {
             if (folders.isEmpty() || !current()) return null
             running?.let { old ->
                 // its session may still be ending, and its programs saving: that session closes it
@@ -1690,7 +1792,7 @@ class PhoneFolderBridge private constructor(
                 if (!lock.write { takeOut(context, old, oldNames[old.name] ?: old.name, old) { false } }) Log.w(TAG, "phone folders: ${old.name} still holds what a program left; kept")
             }
             runCatching { writeWhole(namesFile, roots.values.joinToString("") { "${it.key}\t${it.folder.name}\n" }) }
-            return runCatching { PhoneFolderBridge(context, base, roots).also { it.start() } }
+            return runCatching { PhoneFolderBridge(context, base, roots, socketName ?: (SOCKET_PREFIX + UUID.randomUUID())).also { it.start() } }
                 .onFailure { Log.w(TAG, "phone folders: could not start", it) }
                 .getOrNull()?.also { running = it }?.let { it to mounts }
         }

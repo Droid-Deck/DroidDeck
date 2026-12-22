@@ -11,10 +11,8 @@
 
 #define OWNER_LINKS_DIR "/var/lib/droiddeck-owners"
 
-// 0 unknown, 1 none kept in this rootfs, 2 some; "none" is looked at again after a second, as
-// another process may keep one since
+// 1: some are kept in this rootfs. Until then it is looked at each time, as another process may keep one since.
 static int g_owner_records;
-static long g_owner_checked_at;
 
 static int is_owner_xattr(const char *name) { return name != NULL && strcmp(name, k_owner_xattr) == 0; }
 
@@ -24,17 +22,12 @@ static int owner_links_dir(char *out, size_t size) {
 }
 
 static int owner_records_kept(void) {
-    int state = __atomic_load_n(&g_owner_records, __ATOMIC_RELAXED);
-    if (state == 2) return 1;
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC_COARSE, &now);
-    if (state == 1 && now.tv_sec - __atomic_load_n(&g_owner_checked_at, __ATOMIC_RELAXED) < 1) return 0;
-    __atomic_store_n(&g_owner_checked_at, (long)now.tv_sec, __ATOMIC_RELAXED);
+    if (__atomic_load_n(&g_owner_records, __ATOMIC_RELAXED)) return 1;
     char dir[PATH_MAX];
     struct stat st;
     int some = owner_links_dir(dir, sizeof(dir)) &&
                call_orig_syscall(SYS_newfstatat, AT_FDCWD, (unsigned long)dir, (unsigned long)&st, 0, 0, 0) == 0;
-    __atomic_store_n(&g_owner_records, some ? 2 : 1, __ATOMIC_RELAXED);
+    if (some) __atomic_store_n(&g_owner_records, 1, __ATOMIC_RELAXED);
     return some;
 }
 
@@ -50,7 +43,7 @@ static int owner_records_start(void) {
     snprintf(parent, sizeof(parent), "%s/var/lib", g_ddnatv_root);
     call_orig_syscall(SYS_mkdirat, AT_FDCWD, (unsigned long)parent, 0755, 0, 0, 0);
     if (call_orig_syscall(SYS_mkdirat, AT_FDCWD, (unsigned long)dir, 0700, 0, 0, 0) != 0 && errno != EEXIST) return -1;
-    __atomic_store_n(&g_owner_records, 2, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_owner_records, 1, __ATOMIC_RELAXED);
     return 0;
 }
 
@@ -66,8 +59,6 @@ static const char *owner_path(int dirfd, const char *path, char *buf, size_t siz
 // hardlinks.c
 static int app_user_mode(void);
 static int hl_group_of(const struct stat *st, uint64_t *dev, uint64_t *ino);
-static uid_t g_app_uid;
-static void load_app_ids(void);
 
 static int owner_parse(const char *text, uid_t *uid, gid_t *gid) {
     char *end;
@@ -87,8 +78,8 @@ static int owner_record_path(const char *kind, uint64_t dev, uint64_t ino, char 
     return snprintf(out, size, "%s/%s%llx-%llx", dir, kind, (unsigned long long)dev, (unsigned long long)ino) < (int)size;
 }
 
-// The record's owner, when its second line is `check`; one that holds another is left behind and goes
-static int owner_record_read(const char *record, const char *check, uid_t *uid, gid_t *gid) {
+// The record's owner, when its second line is `check`
+static int owner_record_look(const char *record, const char *check, uid_t *uid, gid_t *gid, int *left) {
     char text[64 + PATH_MAX];
     int fd = (int)call_orig_syscall(SYS_openat, AT_FDCWD, (unsigned long)record, O_RDONLY | O_CLOEXEC, 0, 0, 0);
     if (fd < 0) return 0;
@@ -100,8 +91,19 @@ static int owner_record_read(const char *record, const char *check, uid_t *uid, 
         *line = '\0';
         return owner_parse(text, uid, gid);
     }
-    if (n > 0) call_orig_syscall(SYS_unlinkat, AT_FDCWD, (unsigned long)record, 0, 0, 0, 0);
+    *left = n > 0;
     return 0;
+}
+
+// The same; one that holds another is left behind and goes, unless it was written anew since
+static int owner_record_read(const char *record, const char *check, uid_t *uid, gid_t *gid) {
+    int left = 0;
+    if (owner_record_look(record, check, uid, gid, &left)) return 1;
+    if (!left) return 0;
+    int held = lend_lock(), found = owner_record_look(record, check, uid, gid, &left);
+    if (held && !found && left) call_orig_syscall(SYS_unlinkat, AT_FDCWD, (unsigned long)record, 0, 0, 0, 0);
+    lend_unlock();
+    return found;
 }
 
 static int owner_record_write(const char *record, uid_t uid, gid_t gid, const char *check) {
@@ -190,21 +192,22 @@ static int owner_xattr_change(const char *name, const char *text, int len) {
     char link[64];
     snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
     struct stat st;
-    if (__atomic_load_n(&g_app_uid, __ATOMIC_RELAXED) == (uid_t)-1) load_app_ids();
+    mode_t mode, lent;
     r = -1;
     int err = EACCES;
-    if (call_orig_syscall(SYS_fstat, (unsigned long)fd, (unsigned long)&st, 0, 0, 0, 0) == 0 && st.st_uid == __atomic_load_n(&g_app_uid, __ATOMIC_RELAXED) &&
-        (S_ISREG(st.st_mode) || S_ISDIR(st.st_mode))) {
-        mode_t mode = st.st_mode & 07777, lent = mode | (S_ISDIR(st.st_mode) ? 0700 : 0600);
-        if (call_orig_syscall(SYS_fchmodat, AT_FDCWD, (unsigned long)link, lent, 0, 0, 0) == 0) {
-            r = text ? call_orig_syscall(SYS_setxattr, (unsigned long)link, (unsigned long)k_owner_xattr, (unsigned long)text, (unsigned long)len, 0, 0)
-                     : call_orig_syscall(SYS_removexattr, (unsigned long)link, (unsigned long)k_owner_xattr, 0, 0, 0, 0);
-            err = errno;
-            struct stat now;
-            if (call_orig_syscall(SYS_fstat, (unsigned long)fd, (unsigned long)&now, 0, 0, 0, 0) == 0 && (now.st_mode & 07777) == lent)
-                call_orig_syscall(SYS_fchmodat, AT_FDCWD, (unsigned long)link, mode, 0, 0, 0);
+    lend_lock();
+    int given = call_orig_syscall(SYS_fstat, (unsigned long)fd, (unsigned long)&st, 0, 0, 0, 0) == 0
+                    ? lend_begin(fd, S_ISDIR(st.st_mode) ? 0700 : 0600, &mode, &lent) : 0;
+    if (given) {
+        r = text ? call_orig_syscall(SYS_setxattr, (unsigned long)link, (unsigned long)k_owner_xattr, (unsigned long)text, (unsigned long)len, 0, 0)
+                 : call_orig_syscall(SYS_removexattr, (unsigned long)link, (unsigned long)k_owner_xattr, 0, 0, 0, 0);
+        err = errno;
+        if (given == 1) {
+            lend_end(fd, mode, lent);
+            lend_done();
         }
     }
+    lend_unlock();
     call_orig_syscall(SYS_close, (unsigned long)fd, 0, 0, 0, 0, 0);
     errno = err;
     return (int)r;

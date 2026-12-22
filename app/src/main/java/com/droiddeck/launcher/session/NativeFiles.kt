@@ -26,6 +26,9 @@ internal object NativeFiles {
     /** Seconds and nanoseconds of the file's modification and change times. */
     @JvmStatic external fun times(fd: Int): LongArray?
 
+    /** Gives [to] the access and modification times of [from], to the nanosecond: 0, or the error. */
+    @JvmStatic external fun copyTimes(from: Int, to: Int): Int
+
     /** renameat2: 0, or the error; ENOSYS where Android does not let apps call it. */
     @JvmStatic private external fun rename(from: String, to: String, flags: Int): Int
 

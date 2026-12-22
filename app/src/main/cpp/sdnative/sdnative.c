@@ -100,6 +100,16 @@ Java_com_droiddeck_launcher_session_NativeFiles_times(JNIEnv *env, jclass clazz,
 }
 
 JNIEXPORT jint JNICALL
+Java_com_droiddeck_launcher_session_NativeFiles_copyTimes(JNIEnv *env, jclass clazz, jint from, jint to) {
+    (void)env;
+    (void)clazz;
+    struct stat st;
+    if (fstat(from, &st) != 0) return errno;
+    struct timespec times[2] = { st.st_atim, st.st_mtim };
+    return futimens(to, times) == 0 ? 0 : errno;
+}
+
+JNIEXPORT jint JNICALL
 Java_com_droiddeck_launcher_session_ThreadSignals_tgkill(JNIEnv *env, jclass clazz, jint tgid, jint tid, jint signal) {
     (void)env;
     (void)clazz;

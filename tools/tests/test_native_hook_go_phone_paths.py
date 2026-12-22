@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tools.tests.test_native_hook_phone_folders import FakeBridge
+from tools.tests.test_native_hook_phone_folders import check_swapped_folders, FakeBridge
 from tools.tests.test_usr2_preload import runner, starts_programs
 
 HOOK_BUILD = Path(__file__).resolve().parents[1] / "nativeguest/build.sh"
@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"unsafe"
 )
@@ -132,6 +133,32 @@ func relative(dir string, names []string) {
 	fmt.Println()
 }
 
+func inFolder(action, dir, way string) {
+	d, err := syscall.Open(dir, 0x4000, 0)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	if way == "cwd" {
+		syscall.Fchdir(d)
+		d = -100
+	}
+	switch action {
+	case "create":
+		_, err = syscall.Openat(d, "./sub/../new", syscall.O_WRONLY|syscall.O_CREAT|syscall.O_EXCL, 0644)
+	case "truncate":
+		_, err = syscall.Openat(d, "f", syscall.O_WRONLY|syscall.O_TRUNC, 0)
+	case "mkdir":
+		err = syscall.Mkdirat(d, "new", 0755)
+	case "unlink":
+		err = syscall.Unlinkat(d, "f")
+	case "rename":
+		err = syscall.Renameat(d, "f", d, "new")
+	}
+	e, _ := err.(syscall.Errno)
+	fmt.Println(int(e))
+}
+
 func main() {
 	switch os.Args[1] {
 	case "many":
@@ -172,6 +199,33 @@ func main() {
 		c.Run()
 		_, again := os.Stat(os.Args[4])
 		fmt.Println(err == nil, again == nil)
+		return
+	case "moves":
+		// two threads change folder at once; ".." is then of the path the one that came last gave
+		wrong := 0
+		for i := 0; i < 8000; i++ {
+			var done sync.WaitGroup
+			for _, dir := range os.Args[2:4] {
+				done.Add(1)
+				go func(dir string) {
+					syscall.Chdir(dir)
+					done.Done()
+				}(dir)
+			}
+			done.Wait()
+			_, deep := os.Stat("in-deep")
+			up, found := "../save.txt", true
+			if deep == nil {
+				up, found = "../../save.txt", false
+			}
+			if _, err := os.Stat(up); (err == nil) != found {
+				wrong++
+			}
+		}
+		fmt.Println(wrong)
+		return
+	case "infolder":
+		inFolder(os.Args[2], os.Args[3], os.Args[4])
 		return
 	case "relative":
 		relative(os.Args[2], os.Args[3:])
@@ -289,6 +343,13 @@ class NativeHookGoPhonePathsTest(unittest.TestCase):
         result = self.stat(bridge, "fchdir", "/root/Storage/sub", f"{DOCS}/sub", "../save.txt")
         self.assertEqual(result.stdout.split(), ["false", "false"], result)
 
+    def test_dot_dot_after_two_threads_changed_folder_at_once(self):
+        bridge = self.both_paths()
+        (self.base / "b/deep").mkdir(exist_ok=True)
+        (self.base / "b/deep/in-deep").touch()
+        result = self.stat(bridge, "moves", f"{DOCS}/sub", "/root/Storage/sub/deep")
+        self.assertEqual(result.stdout.split(), ["0"], result)
+
     def test_dot_dot_from_a_descriptor_given_to_the_other_path(self):
         bridge = self.both_paths()
         paths = [f"{DOCS}/sub", "/root/Storage/sub"]
@@ -348,6 +409,10 @@ class NativeHookGoPhonePathsTest(unittest.TestCase):
         self.assertEqual(result.stdout.split(), ["17", "0"], result)
         self.assertEqual((real / "b.txt").read_text(), "mine")
         self.assertIn("RENAME_NOREPLACE", app.seen)
+
+    def test_a_change_is_made_in_the_folder_that_is_open_whatever_has_its_name(self):
+        app, real, bridge = self.served("swapped")
+        check_swapped_folders(self, app, real, lambda *args: self.as_user(bridge, "infolder", *args), DOCS)
 
     def test_dot_dot_walks_out_of_as_many_nested_folders_as_can_be_chosen(self):
         # PhoneFolders.MAX_FOLDERS, one inside another

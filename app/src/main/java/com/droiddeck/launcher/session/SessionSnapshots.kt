@@ -69,6 +69,8 @@ object SessionSnapshots {
     data class Saved(
         val id: String, val savedAt: Long, val spawnSession: Int, val gameId: String?, val gameTitle: String?,
         val bytes: Long, val frame: File?,
+        /** The name its programs reach the phone folders by (DDNATV_PHONE_BRIDGE), if it had any. */
+        val phoneSocket: String? = null,
     )
 
     /** The session's last picture (JPEG), set before a save is asked for; the save keeps it beside the snapshot. */
@@ -147,6 +149,7 @@ object SessionSnapshots {
                 dir.name, o.getLong("savedAt"), o.optInt("spawnSession", 0),
                 o.optString("gameId").takeIf { it.isNotEmpty() }, o.optString("gameTitle").takeIf { it.isNotEmpty() },
                 o.optLong("bytes", 0L), File(dir, FRAME).takeIf { it.isFile },
+                o.optString("phoneSocket").takeIf(PhoneFolderBridge::isSocketName),
             )
         }.getOrNull()
     }
@@ -363,12 +366,12 @@ object SessionSnapshots {
      */
     fun save(
         context: Context, id: String, root: Int, spawnSession: Int, gameId: String?, gameTitle: String?,
-        inputDir: File?, onProgress: (Float) -> Unit = {}, frame: ByteArray? = null,
+        inputDir: File?, onProgress: (Float) -> Unit = {}, frame: ByteArray? = null, phoneFolders: String? = null,
     ): Failure? {
         val base = hostDir(context).apply { mkdirs() }
         val staged = beginSave(base, id)
         return try {
-            dump(context, base, staged, id, root, spawnSession, gameId, gameTitle, inputDir, onProgress, frame)
+            dump(context, base, staged, id, root, spawnSession, gameId, gameTitle, inputDir, onProgress, frame, phoneFolders)
         } catch (e: Exception) {
             Log.w(TAG, "saving the session failed", e)
             File(base, "$id.new").deleteRecursively()
@@ -401,7 +404,7 @@ object SessionSnapshots {
 
     private fun dump(
         context: Context, base: File, staged: File, id: String, root: Int, spawnSession: Int, gameId: String?,
-        gameTitle: String?, inputDir: File?, onProgress: (Float) -> Unit, frame: ByteArray?,
+        gameTitle: String?, inputDir: File?, onProgress: (Float) -> Unit, frame: ByteArray?, phoneFolders: String?,
     ): Failure? {
         val rootfs = LinuxRuntime.rootDir(context)
         if (!NativeGuest.available(rootfs)) return Failure("the native userland is not available", untouched = true)
@@ -419,8 +422,11 @@ object SessionSnapshots {
         if (root > 0) argv += listOf("--root", root.toString())
         val started = System.nanoTime()
         val startedAt = System.currentTimeMillis()
+        val bridge = phoneFolders?.split('|').orEmpty()
+        val env = linkedMapOf("DDSNAP_VERBOSE" to "1")
+        bridge.getOrNull(1)?.let { env["DDSNAP_PHONE_FILES"] = "$it.ids" }
         val process = try {
-            NativeGuest.builder(rootfs, "/", argv, linkedMapOf("DDSNAP_VERBOSE" to "1"), emptyList())
+            NativeGuest.builder(rootfs, "/", argv, env, emptyList())
                 .redirectErrorStream(true).start()
         } catch (e: Exception) {
             return Failure("ddsnap did not start: ${e.message}", untouched = true)
@@ -447,7 +453,7 @@ object SessionSnapshots {
             return failure
         }
         if (inputDir != null && input.isDirectory) refreshInput(input, inputDir)
-        val failure = place(base, staged, id, startedAt, spawnSession, gameId, gameTitle, input, frame)
+        val failure = place(base, staged, id, startedAt, spawnSession, gameId, gameTitle, input, frame, bridge.firstOrNull())
         if (failure == null) Log.i(TAG, "session saved in $ms ms (slot $id)")
         return failure
     }
@@ -455,7 +461,7 @@ object SessionSnapshots {
     /** Puts what ddsnap wrote to `[id].new` in place as slot [id], with the staged GPU memory and the pads. */
     internal fun place(
         base: File, staged: File, id: String, startedAt: Long, spawnSession: Int, gameId: String?, gameTitle: String?,
-        input: File, frame: ByteArray? = null,
+        input: File, frame: ByteArray? = null, phoneSocket: String? = null,
     ): Failure? {
         val fresh = File(base, "$id.new")
         synchronized(lock) {
@@ -490,6 +496,7 @@ object SessionSnapshots {
                 .put("gameId", gameId ?: "")
                 .put("gameTitle", gameTitle ?: "")
                 .put("bytes", bytes)
+                .put("phoneSocket", phoneSocket ?: "")
                 .toString(),
         )
         frame?.let { runCatching { File(fresh, FRAME).writeBytes(it) } }

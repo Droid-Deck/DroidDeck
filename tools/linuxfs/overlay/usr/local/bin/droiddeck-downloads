@@ -1,23 +1,38 @@
 #!/bin/bash
+identity() { stat -c %d:%i:%y -- "$1" 2>/dev/null; }
+# Removes link $1 if it is still the one with identity $2. What another program put there meanwhile is put back.
+drop_link() {
+  local aside
+  aside=$(mktemp -d "$HOME/.droiddeck-link.XXXXXX") || return
+  if mv -T -- "$1" "$aside/link"; then
+    if [ -L "$aside/link" ] && [ "$(identity "$aside/link")" = "$2" ]; then
+      rm -f -- "$aside/link"
+    else
+      mv -nT -- "$aside/link" "$1"
+    fi
+  fi
+  rmdir -- "$aside"
+}
 share() {
-  local android=$HOME/Storage/$1 link=$HOME/$2
+  local android=$HOME/Storage/$1 link=$HOME/$2 seen
+  seen=$(identity "$link")
   if [ ! -d "$android" ] || [ ! -w "$android" ]; then
     # Phone storage is off: a link made while it was on would still reach the phone.
     if [ -L "$link" ]; then
       case $(readlink "$link") in
-        "$HOME/Storage"|"$HOME/Storage"/*|/storage/*|/sdcard|/sdcard/*) rm -f -- "$link" && mkdir -p -- "$link" ;;
+        "$HOME/Storage"|"$HOME/Storage"/*|/storage/*|/sdcard|/sdcard/*) drop_link "$link" "$seen" && mkdir -p -- "$link" ;;
       esac
     fi
     return 0
   fi
   [ "$(readlink "$link" 2>/dev/null)" = "$android" ] && [ -d "$link/." ] && return 0
   if [ -L "$link" ]; then
-    rm -f "$link"
+    drop_link "$link" "$seen" || return
   elif [ -e "$link" ]; then
     # Files already in Linux's folder stay there, and are not put on the phone: it is linked only when empty.
     [ -d "$link" ] && rmdir -- "$link" 2>/dev/null || return 0
   fi
-  ln -s "$android" "$link"
+  ln -sT -- "$android" "$link"
 }
 status=0
 share Download Downloads || status=1

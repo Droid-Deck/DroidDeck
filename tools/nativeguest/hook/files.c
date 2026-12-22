@@ -30,24 +30,17 @@ static inline int open_needs_mode(int flags) {
 static __thread struct { int fd; mode_t mode, lent; } t_repaired[2];
 static __thread int t_repaired_n;
 
-static int repaired_chmod(int fd, mode_t mode) {
-    char link[64];
-    snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
-    return (int)call_orig_syscall(SYS_fchmodat, AT_FDCWD, (unsigned long)link, mode, 0, 0, 0);
-}
-
 static void repaired_dirs_restore(void) {
     if (!t_repaired_n) return;
     int saved = errno;
     while (t_repaired_n > 0) {
         int i = --t_repaired_n;
-        struct stat st;
-        // unless the mode was changed meanwhile, by the call itself or another
-        if (call_orig_syscall(SYS_fstat, (unsigned long)t_repaired[i].fd, (unsigned long)&st, 0, 0, 0, 0) == 0 &&
-            (st.st_mode & 07777) == t_repaired[i].lent)
-            repaired_chmod(t_repaired[i].fd, t_repaired[i].mode);
+        if (t_repaired[i].fd < 0) continue;
+        lend_end(t_repaired[i].fd, t_repaired[i].mode, t_repaired[i].lent);
         call_orig_syscall(SYS_close, (unsigned long)t_repaired[i].fd, 0, 0, 0, 0, 0);
     }
+    lend_done();
+    lend_unlock();
     errno = saved;
 }
 
@@ -69,19 +62,20 @@ static int give_dir_owner_rights(int dirfd, const char *name) {
     if (t_repaired_n >= 2) return 0;
     int fd = (int)call_orig_syscall(SYS_openat, (unsigned long)dirfd, (unsigned long)parent, O_PATH | O_DIRECTORY | O_CLOEXEC, 0, 0, 0);
     if (fd < 0) return 0;
-    struct stat st;
-    if (__atomic_load_n(&g_app_uid, __ATOMIC_RELAXED) == (uid_t)-1) load_app_ids();
-    mode_t lent = 0;
-    if (call_orig_syscall(SYS_fstat, (unsigned long)fd, (unsigned long)&st, 0, 0, 0, 0) != 0 ||
-        st.st_uid != __atomic_load_n(&g_app_uid, __ATOMIC_RELAXED) || (st.st_mode & 0700) == 0700 ||
-        repaired_chmod(fd, lent = (st.st_mode | 0700) & 07777) != 0) {
+    // held until repaired_dirs_restore(), over the call itself
+    if (!t_repaired_n) lend_lock();
+    int i = t_repaired_n;
+    int given = lend_begin(fd, 0700, &t_repaired[i].mode, &t_repaired[i].lent);
+    if (given != 1) {
         call_orig_syscall(SYS_close, (unsigned long)fd, 0, 0, 0, 0, 0);
+        fd = -1;
+    }
+    if (!given) {
+        if (!t_repaired_n) lend_unlock();
         return 0;
     }
-    int i = t_repaired_n++;
     t_repaired[i].fd = fd;
-    t_repaired[i].mode = st.st_mode & 07777;
-    t_repaired[i].lent = lent;
+    t_repaired_n++;
     return 1;
 }
 
@@ -677,12 +671,15 @@ FILE *freopen(const char *pathname, const char *mode, FILE *stream) {
     if (flags >= 0 && phone_target_at(AT_FDCWD, target)) {
         // what the stream still holds goes to its old file first, as freopen() closes it before opening:
         // after a truncating open of the same file it would land in the new contents
+        // no other thread writes until the stream has its new file: that would be lost
+        flockfile(stream);
         fflush(stream);
         int routed = phone_open_first(AT_FDCWD, target, flags);
         int fd = routed ? -1 : open(target, flags, 0666);
         if (fd < 0) fd = phone_open(AT_FDCWD, target, flags, routed ? EACCES : errno);
         if (fd < 0) {
             if (fd == -2) errno = EACCES;
+            funlockfile(stream);
             fclose(stream);
             return NULL;
         }
@@ -695,16 +692,36 @@ FILE *freopen(const char *pathname, const char *mode, FILE *stream) {
             if (!(options && *m == 'x')) fresh[n++] = *m;  // the null device is there already
         }
         fresh[n] = '\0';
-        FILE *made = orig_freopen("/dev/null", fresh, stream);
-        if (!made || dup3(fd, fileno(made), (flags & O_CLOEXEC) ? O_CLOEXEC : 0) < 0) {
-            int e = errno;
-            close(fd);
-            if (made) fclose(made);
+        // under another descriptor: what is written to the stream's own meanwhile goes to its old file, not the null device
+        int number = stream->_fileno, e = 0;
+        int spare = number >= 0 ? open("/dev/null", O_RDWR | O_CLOEXEC) : -1;
+        FILE *made = NULL;
+        if (number >= 0 && spare < 0) e = errno;
+        else {
+            if (number >= 0) stream->_fileno = spare;
+            made = orig_freopen("/dev/null", fresh, stream);
+            if (!made) e = errno;
+        }
+        if (made) {
+            int opened = made->_fileno;
+            if (dup3(fd, number >= 0 ? number : opened, (flags & O_CLOEXEC) ? O_CLOEXEC : 0) < 0) e = errno;
+            else if (number >= 0) {
+                made->_fileno = number;
+                close(opened);
+            }
+        }
+        close(fd);
+        if (!e) fseeko(made, 0, (flags & O_APPEND) ? SEEK_END : SEEK_SET);
+        funlockfile(stream);
+        if (e) {
+            if (made) {
+                fclose(made);
+                if (number >= 0) close(number);
+            } else if (spare < 0) fclose(stream);
+            else close(number);
             errno = e;
             return NULL;
         }
-        close(fd);
-        fseeko(made, 0, (flags & O_APPEND) ? SEEK_END : SEEK_SET);
         return made;
     }
     return orig_freopen(target, mode, stream);
@@ -972,7 +989,7 @@ int stat(const char *pathname, struct stat *statbuf) {
         const char *retry = usrmerge_retry_path(target, alt, sizeof(alt));
         if (retry) ret = orig_stat(retry, statbuf);
     }
-    if (ret == 0) apply_stat_emulation(statbuf, AT_FDCWD, target);
+    if (ret == 0) ret = apply_stat_emulation(statbuf, AT_FDCWD, target);
     return ret;
 }
 
@@ -1004,7 +1021,7 @@ int lstat(const char *pathname, struct stat *statbuf) {
             }
         }
     }
-    if (ret == 0) apply_stat_emulation(statbuf, AT_FDCWD, target);
+    if (ret == 0) ret = apply_stat_emulation(statbuf, AT_FDCWD, target);
     return ret;
 }
 
@@ -1039,7 +1056,7 @@ int fstatat(int dirfd, const char *pathname, struct stat *statbuf, int flags) {
             }
         }
     }
-    if (ret == 0) apply_stat_emulation(statbuf, dirfd, target);
+    if (ret == 0) ret = apply_stat_emulation(statbuf, dirfd, target);
     return ret;
 }
 
@@ -1048,7 +1065,7 @@ int fstat(int fd, struct stat *statbuf) {
     static int (*orig_fstat)(int, struct stat *) = NULL;
     if (!orig_fstat) orig_fstat = (int (*)(int, struct stat *))dlsym(RTLD_NEXT, "fstat");
     int ret = orig_fstat ? orig_fstat(fd, statbuf) : -1;
-    if (ret == 0) apply_stat_emulation(statbuf, fd, NULL);
+    if (ret == 0) ret = apply_stat_emulation(statbuf, fd, NULL);
     return ret;
 }
 
@@ -1062,7 +1079,7 @@ int __xstat(int ver, const char *pathname, struct stat *statbuf) {
     char buf[PATH_MAX];
     const char *target = rewrite_path_follow(pathname, buf, sizeof(buf));
     int ret = orig___xstat(ver, target, statbuf);
-    if (ret == 0) apply_stat_emulation(statbuf, AT_FDCWD, target);
+    if (ret == 0) ret = apply_stat_emulation(statbuf, AT_FDCWD, target);
     return ret;
 }
 
@@ -1073,7 +1090,7 @@ int __xstat64(int ver, const char *pathname, struct stat64 *statbuf) {
     char buf[PATH_MAX];
     const char *target = rewrite_path_follow(pathname, buf, sizeof(buf));
     int ret = orig___xstat64(ver, target, statbuf);
-    if (ret == 0) apply_stat_emulation((struct stat *)statbuf, AT_FDCWD, target);
+    if (ret == 0) ret = apply_stat_emulation((struct stat *)statbuf, AT_FDCWD, target);
     return ret;
 }
 
@@ -1084,7 +1101,7 @@ int __lxstat(int ver, const char *pathname, struct stat *statbuf) {
     char buf[PATH_MAX];
     const char *target = rewrite_path(pathname, buf, sizeof(buf));
     int ret = orig___lxstat(ver, target, statbuf);
-    if (ret == 0) apply_stat_emulation(statbuf, AT_FDCWD, target);
+    if (ret == 0) ret = apply_stat_emulation(statbuf, AT_FDCWD, target);
     return ret;
 }
 
@@ -1095,7 +1112,7 @@ int __lxstat64(int ver, const char *pathname, struct stat64 *statbuf) {
     char buf[PATH_MAX];
     const char *target = rewrite_path(pathname, buf, sizeof(buf));
     int ret = orig___lxstat64(ver, target, statbuf);
-    if (ret == 0) apply_stat_emulation((struct stat *)statbuf, AT_FDCWD, target);
+    if (ret == 0) ret = apply_stat_emulation((struct stat *)statbuf, AT_FDCWD, target);
     return ret;
 }
 
@@ -1104,7 +1121,7 @@ int __fxstat(int ver, int fd, struct stat *statbuf) {
     if (!orig___fxstat) orig___fxstat = (int (*)(int, int, struct stat *))dlsym(RTLD_NEXT, "__fxstat");
     if (!orig___fxstat) return fstat(fd, statbuf);
     int ret = orig___fxstat(ver, fd, statbuf);
-    if (ret == 0) apply_stat_emulation(statbuf, fd, NULL);
+    if (ret == 0) ret = apply_stat_emulation(statbuf, fd, NULL);
     return ret;
 }
 
@@ -1113,7 +1130,7 @@ int __fxstat64(int ver, int fd, struct stat64 *statbuf) {
     if (!orig___fxstat64) orig___fxstat64 = (int (*)(int, int, struct stat64 *))dlsym(RTLD_NEXT, "__fxstat64");
     if (!orig___fxstat64) return fstat(fd, (struct stat *)statbuf);
     int ret = orig___fxstat64(ver, fd, statbuf);
-    if (ret == 0) apply_stat_emulation((struct stat *)statbuf, fd, NULL);
+    if (ret == 0) ret = apply_stat_emulation((struct stat *)statbuf, fd, NULL);
     return ret;
 }
 
@@ -1125,7 +1142,7 @@ int __fxstatat(int ver, int dirfd, const char *pathname, struct stat *statbuf, i
     char buf[PATH_MAX];
     const char *target = (pathname && pathname[0] == '/') ? ((flags & AT_SYMLINK_NOFOLLOW) ? rewrite_path : rewrite_path_follow)(pathname, buf, sizeof(buf)) : pathname;
     int ret = orig___fxstatat(ver, dirfd, target, statbuf, flags);
-    if (ret == 0) apply_stat_emulation(statbuf, dirfd, target);
+    if (ret == 0) ret = apply_stat_emulation(statbuf, dirfd, target);
     return ret;
 }
 
@@ -1137,7 +1154,7 @@ int __fxstatat64(int ver, int dirfd, const char *pathname, struct stat64 *statbu
     char buf[PATH_MAX];
     const char *target = (pathname && pathname[0] == '/') ? ((flags & AT_SYMLINK_NOFOLLOW) ? rewrite_path : rewrite_path_follow)(pathname, buf, sizeof(buf)) : pathname;
     int ret = orig___fxstatat64(ver, dirfd, target, statbuf, flags);
-    if (ret == 0) apply_stat_emulation((struct stat *)statbuf, dirfd, target);
+    if (ret == 0) ret = apply_stat_emulation((struct stat *)statbuf, dirfd, target);
     return ret;
 }
 
@@ -1174,7 +1191,12 @@ int statx(int dirfd, const char *pathname, int flags, unsigned int mask, struct 
         written.st_atim.tv_nsec = statxbuf->stx_atime.tv_nsec;
         written.st_ctim.tv_sec = statxbuf->stx_ctime.tv_sec;
         written.st_ctim.tv_nsec = statxbuf->stx_ctime.tv_nsec;
-        phone_present_written(&written, dirfd, target);
+        int e = phone_present_written(&written, dirfd, target);
+        if (e) {
+            errno = e;
+            return -1;
+        }
+        statxbuf->stx_ino = written.st_ino;
         if (statxbuf->stx_mask & STATX_SIZE) statxbuf->stx_size = (uint64_t)written.st_size;
         if (statxbuf->stx_mask & STATX_BLOCKS) statxbuf->stx_blocks = (uint64_t)written.st_blocks;
         if (statxbuf->stx_mask & STATX_ATIME) {
@@ -1201,6 +1223,7 @@ int statx(int dirfd, const char *pathname, int flags, unsigned int mask, struct 
     if (ret == 0 && statxbuf && (statxbuf->stx_mask & STATX_MODE)) {
         mode_t m = statxbuf->stx_mode;
         phone_present_mode(makedev(statxbuf->stx_dev_major, statxbuf->stx_dev_minor), &m, dirfd, target);
+        lent_present_mode(makedev(statxbuf->stx_dev_major, statxbuf->stx_dev_minor), (ino_t)statxbuf->stx_ino, &m, dirfd, target);
         statxbuf->stx_mode = (uint16_t)m;
     }
     if (ret == 0 && statxbuf && hardlinks_maybe_any()) {

@@ -72,6 +72,19 @@ class SessionSnapshotsTest {
         assertEquals("gpu", File(base, "fA/vk/buffer").readText())
     }
 
+    @Test fun aSavedSessionKeepsTheNameItsProgramsReachThePhoneFoldersBy() {
+        val name = "dd-phonefolders-" + java.util.UUID.randomUUID()
+        for ((id, given) in listOf("fA" to name, "fB" to null, "fC" to "another-socket")) {
+            val staged = SessionSnapshots.beginSave(base, id)
+            dumped(id)
+            assertNull(SessionSnapshots.place(base, staged, id, System.currentTimeMillis(), 1, "42", null, File(base, "$id.input"), phoneSocket = given))
+            SessionSnapshots.endSave(base, id)
+        }
+        assertEquals(name, SessionSnapshots.saved(app, "fA")?.phoneSocket)
+        assertNull(SessionSnapshots.saved(app, "fB")!!.phoneSocket)
+        assertNull(SessionSnapshots.saved(app, "fC")!!.phoneSocket)
+    }
+
     @Test fun theSlotASaveIsReplacingIsNotTheNewestToThaw() {
         slot("fA", 2L)
         slot("fB", 1L)

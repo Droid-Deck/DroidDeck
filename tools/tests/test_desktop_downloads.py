@@ -8,11 +8,11 @@ SCRIPT = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin/dr
 
 
 class DesktopDownloadsTest(unittest.TestCase):
-    def run_script(self, home, shim=None):
+    def run_script(self, home, shim=None, check=True):
         env = dict(os.environ, HOME=str(home))
         if shim:
             env["PATH"] = f"{shim}:{env['PATH']}"
-        subprocess.run(["bash", str(SCRIPT)], env=env, check=True)
+        subprocess.run(["bash", str(SCRIPT)], env=env, check=check)
 
     def make_home(self, temp):
         home = Path(temp) / "home"
@@ -54,6 +54,23 @@ class DesktopDownloadsTest(unittest.TestCase):
             before = os.lstat(home / "Downloads").st_ino
             self.run_script(home)
             self.assertEqual(before, os.lstat(home / "Downloads").st_ino)
+
+    def test_what_a_program_puts_in_a_link_s_place_is_never_removed(self):
+        for phone in (True, False):
+            with self.subTest(phone=phone), tempfile.TemporaryDirectory() as temp:
+                home = self.make_home(temp) if phone else Path(temp) / "home"
+                home.mkdir(exist_ok=True)
+                os.symlink("/storage/emulated/0/old", home / "Downloads")
+                shim = Path(temp) / "bin"
+                shim.mkdir()
+                for tool in ("rm", "mktemp"):
+                    (shim / tool).write_text(f'#!/bin/bash\nif mkdir "{temp}/once" 2>/dev/null; then echo kept > "{temp}/file"; '
+                                             f'/bin/mv -fT "{temp}/file" "{home}/Downloads"; fi\nexec /usr/bin/{tool} "$@"\n')
+                    (shim / tool).chmod(0o755)
+                self.run_script(home, shim, check=False)
+                self.assertTrue((Path(temp) / "once").is_dir())
+                self.assertEqual("kept\n", (home / "Downloads").read_text())
+                self.assertEqual([], [p.name for p in home.iterdir() if p.name.startswith(".")])
 
     def test_links_that_name_the_folder_but_cannot_be_walked_are_made_again(self):
         with tempfile.TemporaryDirectory() as temp:
