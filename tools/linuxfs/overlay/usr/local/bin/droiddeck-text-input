@@ -70,6 +70,39 @@ def _recipient_unchanged(bridge, expected=None):
     return current is not None and current == expected
 
 
+def _recipient_guard(bridge, recipient_tagged=True, recipient_generation=None):
+    """Build one recipient predicate whose snapshot lives for the whole request."""
+    if recipient_tagged:
+        if recipient_generation is not None:
+            # v3 frames carry the generation captured with the request itself. The live
+            # generation file refines that check when published; cancellation covers the
+            # sender-shutdown case when it is unavailable.
+            frame_generation = str(recipient_generation)
+            saw_generation = [False]
+
+            def recipient_unchanged():
+                current = _read_control_number(bridge, "text-input-generation")
+                if current is None:
+                    return not saw_generation[0]
+                if current != frame_generation:
+                    return False
+                saw_generation[0] = True
+                return True
+        else:
+            # v2 frames fall back to the expected-recipient sidecar.
+            def recipient_unchanged():
+                return _recipient_unchanged(bridge)
+    else:
+        # No sidecar was published (legacy software path): bind the frame to the generation current now.
+        snapshot = _read_control_number(bridge, "text-input-generation")
+
+        def recipient_unchanged():
+            if snapshot is None:
+                return True
+            return _recipient_unchanged(bridge, snapshot)
+    return recipient_unchanged
+
+
 class XModifierKeymap(ctypes.Structure):
     _fields_ = [('max_keypermod', ctypes.c_int),
                 ('modifiermap', ctypes.POINTER(ctypes.c_ubyte))]
@@ -272,7 +305,7 @@ class XBridge:
         return available
 
     def reserve_text(self, state, text):
-        """Allocate every keysym text needs; False (and nothing typed) when no room is left."""
+        """Allocate every keysym text needs; None (and nothing allocated) when no room is left."""
         handle = state.handle
         needed = []
         seen = set()
@@ -283,19 +316,21 @@ class XBridge:
                 needed.append(keysym)
         missing = [keysym for keysym in needed if keysym not in state.codes]
         if not missing:
-            return True
+            return []
         available = self.empty_rows(handle, set(state.codes.values()))
         if len(available) < len(missing):
             _log_capacity_exhausted()
-            return False
+            return None
+        allocated = []
         for keysym, (keycode, width, original) in zip(missing, available):
             row = (ctypes.c_ulong * width)(*[keysym] * width)
             self.lib.XChangeKeyboardMapping(handle, keycode, width, row, 1)
             state.codes[keysym] = keycode
             state.owned[keycode] = (width, original)
+            allocated.append((keysym, keycode))
         self.lib.XSync(handle, 0)
         time.sleep(0.05)
-        return True
+        return allocated
 
     def release_mappings(self, state, allocated):
         """Restore rows allocated for a frame that delivered no character."""
@@ -314,13 +349,16 @@ class XBridge:
         lib.XSync(state.handle, 0)
 
     def type_text(self, state, text, cancelled=None, focus_window=None, recipient_tagged=True,
-                  expected_display=None, recipient_generation=None):
+                  expected_display=None, recipient_generation=None, recipient_unchanged=None,
+                  allocated=None, delivered_keysyms=None):
         """Reserve all required mappings before injecting any part of a frame."""
         handle = state.handle
         self.partial_delivery = False
         typed = 0
-        allocated = []
-        delivered_keysyms = set()
+        if allocated is None:
+            allocated = []
+        if delivered_keysyms is None:
+            delivered_keysyms = set()
         focus_getter = getattr(self, "focused_window", None)
         display_getter = getattr(self, "target_display", None)
 
@@ -329,11 +367,14 @@ class XBridge:
                 return True
             return display_getter() == expected_display
 
-        def abort_frame():
+        def release_unused():
             # Keep mappings for keysyms already tapped so delayed clients can decode them.
             unused = [entry for entry in allocated if entry[0] not in delivered_keysyms]
             if unused:
                 self.release_mappings(state, unused)
+
+        def abort_frame():
+            release_unused()
             self.partial_delivery = typed > 0
 
         def focus_unchanged():
@@ -341,36 +382,11 @@ class XBridge:
                 return True
             return focus_getter(handle) == focus_window
 
-        if recipient_tagged:
-            if recipient_generation is not None:
-                # v3 frames carry the generation captured with the request itself. The live
-                # generation file refines that check when published; cancellation covers the
-                # sender-shutdown case when it is unavailable.
-                frame_generation = str(recipient_generation)
-                saw_generation = [False]
-
-                def recipient_unchanged():
-                    current = _read_control_number(self, "text-input-generation")
-                    if current is None:
-                        return not saw_generation[0]
-                    if current != frame_generation:
-                        return False
-                    saw_generation[0] = True
-                    return True
-            else:
-                # v2 frames fall back to the expected-recipient sidecar.
-                def recipient_unchanged():
-                    return _recipient_unchanged(self)
-        else:
-            # No sidecar was published (legacy software path): bind the frame to the generation current now.
-            snapshot = _read_control_number(self, "text-input-generation")
-
-            def recipient_unchanged():
-                if snapshot is None:
-                    return True
-                return _recipient_unchanged(self, snapshot)
+        if recipient_unchanged is None:
+            recipient_unchanged = _recipient_guard(self, recipient_tagged, recipient_generation)
 
         if not focus_unchanged() or not display_unchanged():
+            release_unused()
             return False
         needed = []
         seen = set()
@@ -380,16 +396,19 @@ class XBridge:
                 seen.add(keysym)
                 needed.append(keysym)
         if not recipient_unchanged():
+            release_unused()
             return False
         held = self.held_keys(handle)
         if any(keysym in state.codes and state.codes[keysym] in held for keysym in needed):
             # Refuse before reserving any mapping when a required key that is already mapped is held.
+            release_unused()
             return False
         missing = [keysym for keysym in needed if keysym not in state.codes]
         if missing:
             available = self.empty_rows(handle, set(state.codes.values()))
             if len(available) < len(missing):
                 _log_capacity_exhausted()
+                release_unused()
                 return False
             for keysym, (keycode, width, original) in zip(missing, available):
                 row = (ctypes.c_ulong * width)(*[keysym] * width)
@@ -402,7 +421,7 @@ class XBridge:
         held = self.held_keys(handle)
         if any(state.codes[_character_keysym(character)] in held for character in text):
             # Refuse the entire frame before any tap so a held key cannot leave a prefix applied.
-            self.release_mappings(state, allocated)
+            release_unused()
             return False
         if missing:
             time.sleep(0.05)
@@ -528,14 +547,16 @@ def read_request(connection):
         return None
 
 
-def answer(connection, accepted):
-    code = ACK_OK if accepted == 1 else ACK_PARTIAL if accepted == 2 else ACK_FAILED
+def answer(connection, accepted, partial_allowed=False):
     try:
         if accepted is not None:
             if accepted is True or accepted == 1:
                 code = ACK_OK
             elif accepted == 2:
-                code = ACK_PARTIAL
+                # Older untagged Android clients only know 0x00/0x01.  A partial
+                # frame gets the old failure answer unless the request negotiated
+                # the recipient-tagged protocol.
+                code = ACK_PARTIAL if partial_allowed else ACK_FAILED
             else:
                 code = ACK_FAILED
             connection.sendall(code)
@@ -620,8 +641,10 @@ def _pause(deadline, seconds):
         time.sleep(seconds)
 
 
-def paste(bridge, name, text, cancelled=None, deadline=None):
+def paste(bridge, name, text, cancelled=None, deadline=None, recipient_unchanged=None):
     """Publish text on the CLIPBOARD selection and send Ctrl+V."""
+    if recipient_unchanged is not None and not recipient_unchanged():
+        return False
     handle = bridge.display(name)
     if handle is None:
         return False
@@ -636,6 +659,8 @@ def paste(bridge, name, text, cancelled=None, deadline=None):
         return False
     _pause(deadline, PASTE_DELAY)
     if cancelled is not None and cancelled():
+        return False
+    if recipient_unchanged is not None and not recipient_unchanged():
         return False
     pressed = []
     for code, down in PASTE_KEYS:
@@ -695,17 +720,45 @@ def deliver(bridge, text, cancelled=None, input_method=None, recipient_tagged=Tr
     runs = list(delivery_runs(text))
     can_paste = shutil.which('xclip') is not None
     deadline = time.monotonic() + DELIVERY_BUDGET
+    recipient_check = _recipient_guard(bridge, recipient_tagged, recipient_generation)
+    allocated = []
+    delivered_keysyms = set()
+
+    def release_unused():
+        unused = [entry for entry in allocated if entry[0] not in delivered_keysyms]
+        if not unused:
+            return
+        release = getattr(bridge, "release_mappings", None)
+        if release is not None:
+            release(state, unused)
+
+    # A frame can have several control-separated runs. Reserve the mappings for every
+    # run that will use key events before the first guest input, so capacity refusal
+    # still leaves the guest and keyboard map untouched.
+    keyed_runs = [run for run in runs if run.isascii() or not can_paste]
+    if keyed_runs:
+        if not recipient_check():
+            return 0
+        reserve = getattr(bridge, "reserve_text", None)
+        if reserve is not None:
+            reserved = reserve(state, "".join(keyed_runs))
+            if reserved is None:
+                return 0
+            allocated.extend(reserved)
     delivered_any = False
     for run in runs:
         if cancelled is not None and cancelled():
+            release_unused()
             return 2 if delivered_any else 0
         if not run.isascii() and can_paste:
-            if paste(bridge, target, run, cancelled, deadline):
+            if paste(bridge, target, run, cancelled, deadline, recipient_check):
                 delivered_any = True
                 continue
         if not bridge.type_text(state, run, cancelled, focus_window, recipient_tagged, target,
-                                recipient_generation):
+                                recipient_generation, recipient_check, allocated, delivered_keysyms):
             partial = delivered_any or getattr(bridge, "partial_delivery", False)
+            if not partial:
+                release_unused()
             return 2 if partial else 0
         delivered_any = True
     return 1
@@ -717,15 +770,17 @@ def serve_connection(connection, bridge, input_method=None):
     # A zero-length frame is Android's recovery probe. Do not release its
     # ordered queue while the separate IME still owns an outstanding request.
     accepted = None if input_method and not input_method.drained() else 0
+    partial_allowed = False
     if request is not None and accepted is not None:
         text, cancellable, recipient_tagged, recipient_generation = request
+        partial_allowed = recipient_tagged
         cancelled = _cancellation_probe(connection) if cancellable else None
         try:
             accepted = deliver(bridge, text, cancelled, input_method, recipient_tagged,
                                recipient_generation)
         except Exception:
             accepted = None if input_method else 0
-    answer(connection, accepted)
+    answer(connection, accepted, partial_allowed)
 
 
 def _identity(path):

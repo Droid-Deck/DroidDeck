@@ -1280,11 +1280,169 @@ class TextInputTest(unittest.TestCase):
         finally:
             release.set()
         client.settimeout(10)
-        self.assertEqual(ACK_PARTIAL, client.recv(1),
-                         "a client that stopped reading after a partial frame must get the partial ack")
+        self.assertEqual(ACK_FAILED, client.recv(1),
+                         "an untagged client must keep the legacy failure reply on a partial frame")
         worker.join(10)
         self.assertFalse(worker.is_alive(), "the connection thread did not finish")
         self.assertEqual([1], taps, "the bridge kept tapping after the client went away")
+
+    def test_a_recipient_tagged_partial_frame_gets_a_partial_ack(self):
+        helper = runpy.run_path(str(HELPER))
+        bridge_type = helper["XBridge"]
+        begun = threading.Event()
+        release = threading.Event()
+        taps = []
+
+        class FakeBridge:
+            type_text = bridge_type.type_text
+            reserve_text = bridge_type.reserve_text
+
+            def target_display(self):
+                return ":fake"
+
+            def state(self, name):
+                return SimpleNamespace(handle=None, codes={ord("a"): 1, ord("b"): 2}, owned={})
+
+            def held_keys(self, handle):
+                return set()
+
+            def _tap(self, handle, keycode):
+                taps.append(keycode)
+                if len(taps) == 1:
+                    begun.set()
+                    release.wait(10)
+                return True
+
+        server, client = socket.socketpair()
+        self.addCleanup(server.close)
+        self.addCleanup(client.close)
+        worker = threading.Thread(target=helper["serve_connection"],
+                                  args=(server, FakeBridge()), daemon=True)
+        worker.start()
+        try:
+            client.sendall(struct.pack(">I", (1 << 31) | (1 << 30) | 2) + b"ab")
+            self.assertTrue(begun.wait(10), "the bridge never began the first tap")
+            client.shutdown(socket.SHUT_WR)
+        finally:
+            release.set()
+        client.settimeout(10)
+        self.assertEqual(ACK_PARTIAL, client.recv(1),
+                         "a tagged client must receive the partial result")
+        worker.join(10)
+        self.assertFalse(worker.is_alive(), "the connection thread did not finish")
+        self.assertEqual([1], taps, "the bridge kept tapping after the client went away")
+
+    def test_untagged_delivery_keeps_one_generation_snapshot_across_runs(self):
+        helper = runpy.run_path(str(HELPER))
+        bridge_type = helper["XBridge"]
+        taps = []
+        with tempfile.TemporaryDirectory() as directory:
+            generation = Path(directory) / "text-input-generation"
+            generation.write_text("7\n")
+            codes = {helper["_character_keysym"](ch): index + 1 for index, ch in enumerate("a\rb")}
+
+            class FakeBridge:
+                type_text = bridge_type.type_text
+                reserve_text = bridge_type.reserve_text
+                release_mappings = bridge_type.release_mappings
+                control_dir = directory
+
+                def target_display(self):
+                    return ":fake"
+
+                def state(self, name):
+                    return SimpleNamespace(handle=None, codes=dict(codes), owned={})
+
+                def held_keys(self, handle):
+                    return set()
+
+                def _tap(self, handle, keycode):
+                    taps.append(keycode)
+                    if keycode == 1:
+                        generation.write_text("8\n")
+                    return True
+
+            self.assertEqual(2, helper["deliver"](FakeBridge(), "a\rb", recipient_tagged=False))
+            self.assertEqual([1], taps,
+                             "a later control run must not capture a new generation snapshot")
+
+    def test_tagged_v3_delivery_keeps_generation_observation_across_runs(self):
+        helper = runpy.run_path(str(HELPER))
+        bridge_type = helper["XBridge"]
+        taps = []
+        with tempfile.TemporaryDirectory() as directory:
+            generation = Path(directory) / "text-input-generation"
+            generation.write_text("4\n")
+            codes = {helper["_character_keysym"](ch): index + 1 for index, ch in enumerate("a\rb")}
+
+            class FakeBridge:
+                type_text = bridge_type.type_text
+                reserve_text = bridge_type.reserve_text
+                release_mappings = bridge_type.release_mappings
+                control_dir = directory
+
+                def target_display(self):
+                    return ":fake"
+
+                def state(self, name):
+                    return SimpleNamespace(handle=None, codes=dict(codes), owned={})
+
+                def held_keys(self, handle):
+                    return set()
+
+                def _tap(self, handle, keycode):
+                    taps.append(keycode)
+                    if keycode == 1:
+                        generation.unlink()
+                    return True
+
+            self.assertEqual(2, helper["deliver"](FakeBridge(), "a\rb",
+                                                  recipient_tagged=True, recipient_generation=4))
+            self.assertEqual([1], taps,
+                             "a disappeared generation record must stay observed across runs")
+
+    def test_paste_checks_recipient_before_publishing_and_before_ctrl_v(self):
+        helper = runpy.run_path(str(HELPER))
+        events = []
+
+        class FakeXtst:
+            def XTestFakeKeyEvent(self, handle, code, down, delay):
+                events.append((code, down))
+                return True
+
+        class FakeBridge:
+            xtst = FakeXtst()
+            lib = SimpleNamespace(XSync=lambda handle, flush: None)
+
+            def display(self, name):
+                events.append(("display", name))
+                return 1
+
+        # Stale before publication: not even the X display is opened.
+        self.assertFalse(helper["paste"](FakeBridge(), ":fake", "中文",
+                                         recipient_unchanged=lambda: False))
+        self.assertEqual([], events)
+
+        # The clipboard may be written, but a recipient change during the wait
+        # must stop the Ctrl+V injection.
+        checks = [0]
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / "xclip"
+            script.write_text("#!%s\nimport sys\nsys.stdin.buffer.read()\n" % sys.executable)
+            script.chmod(0o755)
+            old_path = os.environ.get("PATH", "")
+            os.environ["PATH"] = directory
+            try:
+                def changing_recipient():
+                    checks[0] += 1
+                    return checks[0] == 1
+                self.assertFalse(helper["paste"](FakeBridge(), ":fake", "中文",
+                                                 deadline=time.monotonic() + 1,
+                                                 recipient_unchanged=changing_recipient))
+            finally:
+                os.environ["PATH"] = old_path
+        self.assertEqual([("display", ":fake")], events,
+                         "Ctrl+V must not follow a stale clipboard wait")
 
     def test_a_stalled_client_does_not_block_the_service(self):
         display = self.start_display()
