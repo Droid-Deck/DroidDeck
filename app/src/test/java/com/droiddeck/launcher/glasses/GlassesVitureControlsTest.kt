@@ -41,7 +41,7 @@ class GlassesVitureControlsTest {
     @Before fun prepare() {
         val context = RuntimeEnvironment.getApplication()
         context.getSharedPreferences("glasses", Context.MODE_PRIVATE).edit().clear().commit()
-        for (name in listOf("app", "handler", "model", "link", "linkDevice", "failedSdkDevice", "retriedSdkDevice", "linkGeneration", "sink", "nativeHostTracking", "vrNativeDof", "nativeFallback", "vrUnavailableSince", "vrStereoRequested", "hostTrial", "trackingChoice", "hostRequest", "screenChoice", "pendingDisplay", "vrDisplayRequest", "usb", "displays")) {
+        for (name in listOf("app", "handler", "model", "link", "linkDevice", "failedSdkDevice", "retriedSdkDevice", "linkGeneration", "sink", "latest", "imuPackets", "nativeHostTracking", "vrNativeDof", "nativeFallback", "vrUnavailableSince", "vrStereoRequested", "hostTrial", "trackingChoice", "hostRequest", "screenChoice", "pendingDisplay", "vrDisplayRequest", "usb", "displays")) {
             fieldsBefore[name] = field(name).get(null)
         }
         field("app").set(null, context)
@@ -161,6 +161,39 @@ class GlassesVitureControlsTest {
         clock.idle()
         assertTrue(state.value.vrActive)
         assertEquals(0f, device.nativeDof)
+    }
+
+    @Test fun inconclusiveServerScanOffersManualRecoveryUntilANewRunningReport() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        device.nativeDof = 2f
+        finishInitialization()
+        val clock = shadowOf(Looper.getMainLooper())
+        fun uncertain() {
+            Glasses.steamVrUnavailable(100) { null }
+            Glasses.steamVrUnavailable(30_100) { null }
+            clock.idle()
+            assertTrue(state.value.vrTrackingRecovery)
+            assertEquals(0f, device.nativeDof)
+        }
+        Glasses.setVrActive(true)
+        uncertain()
+        val offer = state.value.viture!!
+        assertThrows(AgentException::class.java) {
+            AgentAccess.dispatchUiAction(RuntimeEnvironment.getApplication()) {
+                Glasses.restoreInterruptedTracking(offer)
+            }
+        }
+        Glasses.setVrActive(true)
+        Glasses.restoreInterruptedTracking(offer)
+        clock.idle()
+        assertFalse(state.value.vrTrackingRecovery)
+        assertEquals(0f, device.nativeDof)
+        uncertain()
+        Glasses.restoreInterruptedTracking(state.value.viture!!)
+        clock.idle()
+        assertEquals(2f, device.nativeDof)
+        assertFalse(state.value.vrTrackingRecovery)
+        assertTrue(state.value.vrActive)
     }
 
     @Test fun rejectedHostPollingRestoresNativeTrackingBeforeSteamVrStops() {
@@ -303,6 +336,8 @@ class GlassesVitureControlsTest {
         Glasses.setPoseSink(Glasses.PoseSink { _, _, _, _, _ -> })
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(device.trackingEnabled)
+        assertTrue(prefs.all.keys.any { it.startsWith("nativeRestore.") })
+        firstSdkPose()
         assertFalse(prefs.all.keys.any { it.startsWith("nativeRestore.") })
     }
 
@@ -563,6 +598,23 @@ class GlassesVitureControlsTest {
         }
         assertEquals("AGENT_COMMANDS_DISABLED", denied.code)
         shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(device.controls.isEmpty())
+    }
+
+    @Test fun disconnectedBridgePreferenceSurvivesAConnectionWithoutChangingNativeTracking() {
+        val context = RuntimeEnvironment.getApplication()
+        val prefs = context.getSharedPreferences("glasses", Context.MODE_PRIVATE)
+        field("link").set(null, null)
+        settings.value = settings.value.copy(headTracking = false)
+        AgentAccess.dispatchUiAction(context) { Glasses.setAgentHeadTracking(true) }
+        field("linkGeneration").setLong(null, field("linkGeneration").getLong(null) + 1)
+        field("link").set(null, device)
+        device.nativeDof = 2f
+        finishInitialization()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(prefs.getBoolean("headTracking", false))
+        assertFalse(settings.value.headTracking)
+        assertEquals(2f, device.nativeDof)
         assertTrue(device.controls.isEmpty())
     }
 
@@ -895,6 +947,79 @@ class GlassesVitureControlsTest {
         assertNotNull(state.value.viture!!.error)
     }
 
+    private fun sdkCallbacks(generation: Long = field("linkGeneration").getLong(null)) =
+        Glasses::class.java.getDeclaredMethod("sdkListener", Long::class.javaPrimitiveType)
+            .apply { isAccessible = true }.invoke(Glasses, generation) as VitureSdkLink.Listener
+
+    private fun firstSdkPose(listener: VitureSdkLink.Listener = sdkCallbacks()) {
+        listener.onPose(floatArrayOf(0f, 0f, 0f, 1f), 100L)
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun startIdentifiedTrial(failRead: Boolean = false) {
+        field("linkDevice").set(null, glasses("serial-a"))
+        field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
+        settings.value = settings.value.copy(headTracking = false)
+        device.nativeDof = 2f
+        finishInitialization()
+        device.beforeHandoff = { device.failDofRead = failRead }
+        Glasses.setHeadTracking(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0f, device.nativeDof)
+        assertNotNull(field("vrNativeDof").get(null))
+    }
+
+    @Test fun exhaustedHostReadbackReportsFailureWithoutDiscardingRecovery() {
+        startIdentifiedTrial(failRead = true)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertFalse(state.value.viture!!.nativeTrackingKnown)
+        assertNotNull(state.value.viture!!.error)
+        assertTrue(settings.value.headTracking)
+        assertTrue(device.trackingRequests.isEmpty())
+        assertNotNull(field("vrNativeDof").get(null))
+        device.failDofRead = false
+        Glasses.setHeadTracking(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        firstSdkPose()
+        assertTrue(device.trackingEnabled)
+        assertNull(field("vrNativeDof").get(null))
+        assertNull(state.value.viture!!.error)
+    }
+
+    @Test fun lossBeforeFirstPoseRestoresTrackingOrRetainsRecoveryForTheSamePair() {
+        startIdentifiedTrial()
+        assertTrue(device.trackingEnabled)
+        device.failRestore = true
+        sdkCallbacks().onLost()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(state.value.poseReadFailed)
+        assertTrue(device.controls.any { it == VitureSdk.CONTROL_NATIVE_DOF to 2f })
+        assertFalse(settings.value.headTracking)
+        reconnect("serial-b")
+        assertTrue(device.controls.isEmpty())
+        reconnect("serial-a")
+        assertEquals(2f, device.nativeDof)
+    }
+
+    @Test fun firstValidPoseCommitsOnlyTheCurrentLinksTrial() {
+        startIdentifiedTrial()
+        firstSdkPose(sdkCallbacks(field("linkGeneration").getLong(null) - 1))
+        assertNotNull(field("vrNativeDof").get(null))
+        firstSdkPose()
+        assertNull(field("vrNativeDof").get(null))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(11))
+        assertEquals(0f, device.nativeDof)
+        assertTrue(settings.value.headTracking)
+    }
+
+    @Test fun silentPoseStreamRollsBackAnAcceptedStart() {
+        startIdentifiedTrial()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(11))
+        assertEquals(2f, device.nativeDof)
+        assertFalse(settings.value.headTracking)
+        assertNotNull(state.value.viture!!.error)
+    }
+
     @Test fun identifiedHostHandoffWaitsForReadbackBeforeTheFirstPollingAttempt() {
         field("linkDevice").set(null, glasses("serial-a"))
         field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
@@ -913,6 +1038,8 @@ class GlassesVitureControlsTest {
         assertTrue(device.trackingEnabled)
         assertEquals(0f, device.nativeDof)
         assertTrue(settings.value.headTracking)
+        assertNotNull(field("vrNativeDof").get(null))
+        firstSdkPose()
         assertNull(field("vrNativeDof").get(null))
         assertNull(state.value.viture!!.error)
     }

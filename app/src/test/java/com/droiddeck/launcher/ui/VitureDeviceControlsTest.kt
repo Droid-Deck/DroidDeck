@@ -100,6 +100,13 @@ class VitureDeviceControlsTest {
         compose.runOnIdle { state.value = state.value.copy(vrActive = true) }
         compose.renderPendingChanges()
         compose.onNodeWithTag("viture-native-restore").assertDoesNotExist()
+        compose.runOnIdle {
+            state.value = state.value.copy(vrTrackingRecovery = true,
+                viture = state.value.viture!!.copy(interruptedNativeDof = null))
+        }
+        compose.renderPendingChanges()
+        compose.onNodeWithTag("viture-native-restore").performScrollTo().performClick()
+        assertEquals(listOf(2, null), restored)
     }
 
     @Test fun unsupportedControlsRemainHiddenAndDisconnectRemovesControls() {

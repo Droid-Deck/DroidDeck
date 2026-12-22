@@ -145,7 +145,7 @@ class AgentBridgeProvider : ContentProvider() {
                     "3d" -> g.set3d(on())
                     "3dof", "headTracking" -> {
                         AgentAccess.dispatchUiAction(context) {
-                            if (key == "3dof") g.set3dof(on()) else g.setHeadTracking(on())
+                            if (key == "3dof") g.set3dof(on()) else g.setAgentHeadTracking(on())
                         }
                         return g.status().put("ok", true).put("command", "glasses").put("pending", true)
                             .put("frames", g.recentFrames())
