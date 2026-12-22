@@ -1064,7 +1064,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             logInputDevice("connected", deviceId)
             if (!penSeen && InputDevice.getDevice(deviceId)?.let { PenStream.isPenDevice(it.sources) } == true) notePenSeen()
             joyConVr?.refresh()
-            padBridge?.syncConnectedControllers()
+            padBridge?.controllerAdded()
             refreshControls()
             updatePointerCapture()
             requestRelativeMouse()
@@ -7842,6 +7842,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         padBridge?.setStickDeadZone(stickDeadZone())
         refreshSecondScreenDisplays()
         if (SessionState.guestPid > 1) padBridge?.syncConnectedControllers()
+        padBridge?.resumeDiscovery()
         joyConVr?.refresh()
         onScreenControls?.reload()
         controllerSettings = ControllerPrefs.read(this)
@@ -8026,6 +8027,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             achievementsOpen = false
         }
         (getSystemService(INPUT_SERVICE) as? InputManager)?.unregisterInputDeviceListener(deviceListener)
+        padBridge?.pauseDiscovery()
         releaseDrawerDirection()
         onScreenControls?.releaseAll()
         bottomInputControls?.releaseAll()
