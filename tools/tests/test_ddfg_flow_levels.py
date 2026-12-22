@@ -180,6 +180,7 @@ static uint32_t plan_count, unwritten = UINT32_MAX;
 
 void droiddeck_log(const char *tag, const char *fmt, ...) { (void)tag; (void)fmt; }
 uint64_t droiddeck_game_frames(void) { return 0; }
+uint32_t droiddeck_output_refresh_mhz(void) { return 60000; }
 int vkp_completion_unknown(void) { return 0; }
 int vkp_framegen_wait_idle(void) { return 1; }
 int vkp_queue_supported(void) { return 0; }
@@ -366,7 +367,7 @@ int main(void) {
 '''
         with tempfile.TemporaryDirectory(prefix="droiddeck-ddfg-bridge-") as tmp:
             folder = Path(tmp)
-            for name in ("framegen_bridge.c", "framegen_bridge.h", "framegen_engine.h"):
+            for name in ("framegen_bridge.c", "framegen_bridge.h", "framegen_engine.h", "framegen_hold.c", "framegen_hold.h"):
                 shutil.copy(src / name, folder / name)
             (folder / "vk_loader.h").write_text(
                 "#include <vulkan/vulkan.h>\n"
@@ -407,7 +408,7 @@ int main(void) {
                 compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
                 "-Wno-unused-parameter", "-Wno-missing-field-initializers",
                 "-I", str(folder), "-I", str(Path(self.temp.name) / "include"),
-                str(folder / "framegen_bridge.c"), str(folder / "harness.c"),
+                str(folder / "framegen_bridge.c"), str(folder / "framegen_hold.c"), str(folder / "harness.c"),
                 "-o", str(binary), "-lpthread",
             ], capture_output=True, text=True, timeout=120)
             self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
