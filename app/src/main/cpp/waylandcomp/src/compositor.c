@@ -3222,6 +3222,15 @@ static void stream_take(void) {
     schedule_render();
 }
 
+static int render_without_layers(int w, int h, const struct vkp_draw *draws, int n,
+                                 const struct vkp_hdr_frame *hf, int *how) {
+    const int headset = vkp_quest_layer_presentation();
+    if (headset) sc_layer_hide();
+    const int r = hf ? vkp_render_hdr(w, h, draws, n, hf, how) : vkp_render(w, h, draws, n);
+    if (r == 0 && !headset) sc_layer_hide();
+    return r;
+}
+
 static void render_stream(void) {
     g_dirty = 0;
     struct vkp_image *img = g_stream_img;
@@ -3234,8 +3243,7 @@ static void render_stream(void) {
     }
     struct vkp_draw d = {.img = img, .sx = 0, .sy = 0, .sw = (float)w, .sh = (float)h, .dx = 0, .dy = 0, .dw = w, .dh = h, .blend = 0};
     vkp_apply_window_request();
-    sc_layer_hide();
-    int r = vkp_render(w, h, &d, 1);
+    int r = render_without_layers(w, h, &d, 1, NULL, NULL);
     if (r == 0) {
         g_stat_frames++;
         static int first;
@@ -3432,8 +3440,7 @@ static void render_scene(int64_t scene_clock_ns) {
     }
     if (hdr_route == 2) {
         int how = 0;
-        sc_layer_hide();
-        rendered = vkp_render_hdr(w, h, dl.d, dl.n, &hs.hf, &how) == 0;
+        rendered = render_without_layers(w, h, dl.d, dl.n, &hs.hf, &how) == 0;
         copy = 1;
         if (rendered && how == 1) droiddeck_color_frame_shown(hs.color, DROIDDECK_HDR_SWAPCHAIN, 0);
         else if (rendered && how == 2) droiddeck_color_frame_shown(hs.color, DROIDDECK_HDR_TONEMAPPED, 0);
@@ -3552,8 +3559,7 @@ static void render_scene(int64_t scene_clock_ns) {
             note_overlay_result(ov, ls, over == 1 && li >= 0 ? dl.d[li + 1].img : NULL);
             if (ov < 0) {
                 settle_unwaited();
-                sc_layer_hide();
-                rendered = vkp_render(w, h, dl.d, dl.n) == 0;
+                rendered = render_without_layers(w, h, dl.d, dl.n, NULL, NULL) == 0;
                 copy = 1;
                 hdr_copy = "the overlay layer refused the window above it";
             } else {
@@ -3562,19 +3568,15 @@ static void render_scene(int64_t scene_clock_ns) {
             }
         } else {
             settle_unwaited();
-            if (!fifo_copy) sc_layer_hide();
-            rendered = (fifo_result == VKP_FIFO_DECLINED ? vkp_render(w, h, dl.d, dl.n) : fifo_result) == 0;
+            rendered = (fifo_result == VKP_FIFO_DECLINED
+                            ? render_without_layers(w, h, dl.d, dl.n, NULL, NULL) : fifo_result) == 0;
             copy = 1;
-            if (fifo_copy) {
-                if (rendered) sc_layer_hide();
-            } else {
-                hdr_copy = "its display layer was unavailable this frame";
-            }
+            if (fifo_result == 0) sc_layer_hide();
+            if (!fifo_copy) hdr_copy = "its display layer was unavailable this frame";
         }
     } else {
         settle_unwaited();
-        sc_layer_hide();
-        rendered = vkp_render(w, h, dl.d, dl.n) == 0;
+        rendered = render_without_layers(w, h, dl.d, dl.n, NULL, NULL) == 0;
         copy = 1;
         hdr_copy = ov_blocks ? "a window is above it and this display cannot compose a second layer in hardware"
                  : fx_blocks ? "a window is above it and screen effects need the whole scene"

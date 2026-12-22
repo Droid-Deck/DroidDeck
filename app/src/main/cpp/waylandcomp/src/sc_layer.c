@@ -203,6 +203,8 @@ struct layer {
     float fps_applied;
     int recreate_pending;
     int pending_callbacks;
+    unsigned show_seq;
+    int on_screen;
 
     int32_t ds_applied;
 
@@ -280,6 +282,22 @@ static struct layer *layer_of(int id) {
     return (id >= 0 && id < SC_LAYER_COUNT) ? &g_layers[id] : NULL;
 }
 
+int sc_layer_game_arriving(void) {
+    struct layer *l = &g_layers[SC_LAYER_GAME];
+    pthread_mutex_lock(&g_lock);
+    const int on_screen = l->on_screen;
+    pthread_mutex_unlock(&g_lock);
+    return l->shown ? !on_screen : g_game_queued;
+}
+
+static void mark_not_shown(struct layer *l) {
+    l->shown = 0;
+    pthread_mutex_lock(&g_lock);
+    l->show_seq++;
+    l->on_screen = 0;
+    pthread_mutex_unlock(&g_lock);
+}
+
 struct complete_ctx {
     ASurfaceControl *sc;
     int layer;
@@ -289,6 +307,7 @@ struct complete_ctx {
     uint64_t prev_t2_in_generation;
     void *prev_token;
     int retire;
+    unsigned show_seq;
 };
 
 static int64_t now_ns(void) {
@@ -441,6 +460,8 @@ static void on_complete(void *context, ASurfaceTransactionStats *stats) {
             ts->sf_busy = 0;
         }
     }
+    if (ctx->layer >= 0 && ctx->layer < SC_LAYER_COUNT && ctx->show_seq == g_layers[ctx->layer].show_seq)
+        g_layers[ctx->layer].on_screen = 1;
     if (g_pending_cb > 0) g_pending_cb--;
     if (ctx->layer >= 0 && ctx->layer < SC_LAYER_COUNT && g_layers[ctx->layer].pending_callbacks > 0)
         g_layers[ctx->layer].pending_callbacks--;
@@ -466,7 +487,8 @@ static int add_complete_on(ASurfaceTransaction *tx, struct layer *l, ASurfaceCon
         ctx->prev_t2_in_slot = l->cur_t2_in_slot;
         ctx->prev_t2_in_generation = g_t2_in[l->cur_t2_in_slot].generation;
     }
-    ctx->prev_token = prev_token; ctx->retire = retire;
+    if (retire) { l->show_seq++; l->on_screen = 0; }
+    ctx->prev_token = prev_token; ctx->retire = retire; ctx->show_seq = l->show_seq;
     g_pending_cb++;
     l->pending_callbacks++;
     pthread_mutex_unlock(&g_lock);
@@ -646,7 +668,8 @@ static void retire_sc(struct layer *l) {
     l->cur_slot = -1; l->cur_t2_in_slot = -1;
     pthread_mutex_unlock(&g_lock);
     l->sc = NULL; l->win = NULL;
-    l->shown = 0; l->cur_token = NULL; l->geo_valid = 0; l->geo_transform = 0;
+    mark_not_shown(l);
+    l->cur_token = NULL; l->geo_valid = 0; l->geo_transform = 0;
     l->fps_applied = -1.0f;
     l->recreate_pending = 0;
     l->ds_applied = -1; l->md_applied = 0; l->hr_applied = -1.0f;
@@ -2402,7 +2425,7 @@ static int hide_layer(struct layer *l) {
          */
         api.txApply(tx);
         api.txDelete(tx);
-        l->shown = 0;
+        mark_not_shown(l);
         droiddeck_log("layer", "%s: hidden; buffer release deferred because its callback could not be allocated", l->name);
         return 0;
     }
@@ -2412,13 +2435,15 @@ static int hide_layer(struct layer *l) {
     l->cur_slot = -1;
     l->cur_t2_in_slot = -1;
     pthread_mutex_unlock(&g_lock);
-    l->shown = 0; l->cur_token = NULL;
+    mark_not_shown(l);
+    l->cur_token = NULL;
     return 0;
 }
 
 void sc_layer_hide(void) {
     layers_init();
     queue_drop(&g_layers[SC_LAYER_GAME]);
+    g_game_queued = 0;
     int said = g_layers[SC_LAYER_GAME].shown || g_layers[SC_LAYER_OVERLAY].sc;
     if (g_layers[SC_LAYER_OVERLAY].sc) sc_layer_hide_overlay();
     if (g_layers[SC_LAYER_GAME].shown) hide_layer(&g_layers[SC_LAYER_GAME]);
