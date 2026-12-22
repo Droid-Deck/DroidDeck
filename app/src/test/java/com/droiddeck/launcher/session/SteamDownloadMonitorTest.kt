@@ -348,6 +348,47 @@ class SteamDownloadMonitorTest {
         }
     }
 
+    @Test fun failedLibraryVdfReadIsNotCachedAsEmpty() {
+        val root = Files.createTempDirectory("droiddeck-steam-vdf-perm-").toFile()
+        try {
+            val steam = File(root, "root/.local/share/Steam")
+            val card = File(root, "card").apply { mkdirs() }
+            val vdf = File(steam, "steamapps/libraryfolders.vdf").apply {
+                check(parentFile?.mkdirs() != false)
+                writeText("\"libraryfolders\" { \"1\" { \"path\" \"/mnt/droiddeck-sd\" } }")
+            }
+            val downloading = manifest(card, "500", downloaded = 10, total = 100, flags = 6)
+            val settled = 1_700_000_000_000L
+            vdf.setLastModified(settled - 10_000L)
+            downloading.setLastModified(settled - 10_000L)
+
+            val monitor = SteamDownloadMonitor(wallClock = { settled })
+            val mounts = mapOf("/mnt/droiddeck-sd" to card)
+
+            if (!vdf.setReadable(false, false) || vdf.canRead()) return
+            try {
+                // Failed read must not be cached under the unchanged stamp.
+                assertFalse(monitor.poll(root, now = 1_000L, mounts = mounts))
+                assertEquals(1, monitor.libraryVdfReads)
+                assertEquals(0, monitor.manifestReads)
+            } finally {
+                assertTrue(vdf.setReadable(true, false))
+            }
+
+            // Once readable again with the exact same stamp, the next poll retries and discovers the card manifest.
+            assertFalse(monitor.poll(root, now = 3_000L, mounts = mounts))
+            assertEquals(2, monitor.libraryVdfReads)
+            assertEquals(1, monitor.manifestReads)
+
+            // Subsequent steady poll uses the now-valid cached libraryfolders.vdf entry.
+            downloading.writeText(appManifest(downloaded = 20, total = 100, flags = 6))
+            assertTrue(monitor.poll(root, now = 5_000L, mounts = mounts))
+            assertEquals(2, monitor.libraryVdfReads)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     private fun manifest(root: File, appId: String, downloaded: Long, total: Long, flags: Int): File {
         val file = File(root, "steamapps/appmanifest_$appId.acf")
         check(file.parentFile?.let { it.isDirectory || it.mkdirs() } != false)

@@ -124,9 +124,11 @@ internal class SteamDownloadMonitor(
         val cached = libraryPathsCache[file.path]
         if (cached != null && cached.cacheable && cached.stamp == stamp) return cached.paths
         libraryVdfReads++
-        val paths = runCatching {
-            PATH.findAll(file.readText()).map { it.groupValues[1] }.toList()
-        }.getOrDefault(emptyList())
+        val text = runCatching { file.readText() }.getOrNull() ?: run {
+            libraryPathsCache.remove(file.path)
+            return emptyList()
+        }
+        val paths = PATH.findAll(text).map { it.groupValues[1] }.toList()
         libraryPathsCache[file.path] = CachedLibraryPaths(
             stamp = stamp,
             paths = paths,
@@ -142,7 +144,12 @@ internal class SteamDownloadMonitor(
             if (cached != null && cached.cacheable && cached.stamp == stamp) return cached.state
         }
         manifestReads++
-        val state = read(file)
+        val text = runCatching { file.readText() }.getOrNull()
+        if (text == null) {
+            manifestCache.remove(file.path)
+            return ManifestState(0L, true)
+        }
+        val state = parseManifest(text)
         if (stamp != null) {
             manifestCache[file.path] = CachedManifest(
                 stamp = stamp,
@@ -208,8 +215,7 @@ internal class SteamDownloadMonitor(
             now - lastContentActivityAt <= CONTENT_ACTIVITY_GRACE_MS
     }
 
-    private fun read(file: File): ManifestState {
-        val text = runCatching { file.readText() }.getOrDefault("")
+    private fun parseManifest(text: String): ManifestState {
         val flags = value(text, "StateFlags")?.toLongOrNull() ?: 0L
         val downloaded = value(text, "BytesDownloaded")?.toLongOrNull() ?: 0L
         val total = value(text, "BytesToDownload")?.toLongOrNull() ?: 0L
