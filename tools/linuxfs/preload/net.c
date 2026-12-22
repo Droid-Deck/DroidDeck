@@ -271,9 +271,9 @@ int accept(int fd, struct sockaddr *addr, socklen_t *len) {
 extern char **environ;
 typedef int (*spawn_fn)(pid_t *, const char *, const posix_spawn_file_actions_t *, const posix_spawnattr_t *,
                         char *const[], char *const[]);
-__attribute__((visibility("hidden"))) void dd_binfmt_before(const char *path, char *const argv[], char *const envp[]);
+__attribute__((visibility("hidden"))) int dd_binfmt_before(const char *path, char *const argv[], char *const envp[]);
 __attribute__((visibility("hidden"))) int dd_binfmt_retry(const char *path, char *const argv[], char *const envp[], int error);
-__attribute__((visibility("hidden"))) void dd_binfmt_before_search(const char *file, char *const argv[], char *const envp[]);
+__attribute__((visibility("hidden"))) int dd_binfmt_before_search(const char *file, char *const argv[], char *const envp[]);
 __attribute__((visibility("hidden"))) int dd_binfmt_after_search(const char *file, char *const argv[], char *const envp[], int error);
 __attribute__((visibility("hidden")))
 char *const *dd_webhelper_argv(const char *path, char *const argv[], char *const envp[]);
@@ -357,7 +357,7 @@ int execve(const char *path, char *const argv_in[], char *const envp[]) {
     real(launcher, redirected, envp);
     free(redirected);
   }
-  dd_binfmt_before(path, argv, envp);
+  if (dd_binfmt_before(path, argv, envp)) return -1;
   real(path, argv, envp);
   return dd_binfmt_retry(path, argv, envp, errno);
 }
@@ -383,7 +383,7 @@ int execvp(const char *file, char *const argv_in[]) {
   static int (*real)(const char *, char *const[]);
   if (!real) real = (int (*)(const char *, char *const[]))dlsym(RTLD_NEXT, "execvp");
   maybe_answer_lsof(file, argv);
-  dd_binfmt_before_search(file, argv, environ);
+  if (dd_binfmt_before_search(file, argv, environ)) return -1;
   real(file, argv);
   return dd_binfmt_after_search(file, argv, environ, errno);
 }
@@ -399,7 +399,7 @@ int execv(const char *path, char *const argv_in[]) {
     real(launcher, redirected);
     free(redirected);
   }
-  dd_binfmt_before(path, argv, environ);
+  if (dd_binfmt_before(path, argv, environ)) return -1;
   real(path, argv);
   return dd_binfmt_retry(path, argv, environ, errno);
 }

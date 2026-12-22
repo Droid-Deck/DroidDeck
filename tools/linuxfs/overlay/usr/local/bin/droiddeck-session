@@ -1971,6 +1971,9 @@ case $mode in
     export STEAM_STEAMRT_RECURSION_GUARD=1
     export LD_LIBRARY_PATH=$steam_root/steamrtarm64:$steam_root/steamrtarm64/panorama${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
     export SDL_VIDEO_X11_DGAMOUSE=0
+    # Android gives apps no FUSE, so an AppImage cannot mount itself. The preload sends the AppImages
+    # Steam starts to droiddeck-appimage-exec; the x86 client's launches bypass it and extract instead.
+    export DD_APPIMAGE_EXEC=1 APPIMAGE_EXTRACT_AND_RUN=1
     dd_steam_path="/usr/local/libexec/droiddeck-steam:$PATH"
     # CEF appends a private directory and SingletonSocket to TMPDIR. The Android
     # path to the guest's /tmp can fill sockaddr_un.sun_path before the first frame.
