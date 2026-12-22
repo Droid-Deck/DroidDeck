@@ -287,7 +287,8 @@ class CommitWaitsForClientWritesTest(unittest.TestCase):
 
     def test_scenes_settle_an_unwaited_buffer_before_copying_it(self):
         body = function(SOURCE.read_text(), 'render_scene').splitlines()
-        copies = [i for i, line in enumerate(body) if 'vkp_render(w, h, dl.d, dl.n)' in line]
+        copies = [i for i, line in enumerate(body) if 'vkp_render(w, h, dl.d, dl.n)' in line or
+                  'render_without_layers(w, h, dl.d, dl.n, NULL, NULL)' in line]
         self.assertGreaterEqual(len(copies), 4)
         for i in copies:
             self.assertTrue(any('settle_unwaited();' in line for line in body[max(0, i - 3):i]), body[i])
