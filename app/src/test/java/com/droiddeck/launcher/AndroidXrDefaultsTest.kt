@@ -189,6 +189,31 @@ class AndroidXrDefaultsTest {
         }
     }
 
+    @Test fun guestPreparationDoesNotSupersedeItsOwnRetainedClick() {
+        val dir = Files.createTempDirectory("quest-preparing").toFile()
+        try {
+            QuestSteamVrLaunch.beginSession(dir, 9, true, 50)
+            File(dir, "xr-request").writeText("100")
+            assertEquals(null, QuestSteamVrLaunch.claimRequest(dir, ready = { false }))
+            assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir, 100))
+            assertTrue(QuestSteamVrLaunch.receiverChecked(100, ready = true))
+            File(dir, "quest-request-ns").writeText("100")
+            File(dir, "started-ns").writeText("100")
+            QuestSteamVrLaunch.beginSession(dir, 9, true, 200)
+            assertEquals(100L, QuestSteamVrLaunch.pendingRetry(dir))
+            assertEquals(null, QuestSteamVrLaunch.claimRequest(dir))
+            assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir, 100))
+            assertTrue(QuestSteamVrLaunch.receiverChecked(100, ready = true))
+            QuestSteamVrLaunch.beginSession(dir, 9, true, 300)
+            QuestSteamVrLaunch.guestAccepted(100)
+            assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir))
+            File(dir, "xr-request").writeText("100")
+            assertEquals(null, QuestSteamVrLaunch.claimRequest(dir))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun recoveredRetryExpiresEvenWhileThePromptIsVisible() {
         val dir = Files.createTempDirectory("quest-expiry").toFile()
         try {
@@ -228,7 +253,7 @@ class AndroidXrDefaultsTest {
     }
 
     @Test fun staleCancelledAndSupersededRetriesDoNotCrossSessions() {
-        for (reason in listOf("cancel", "stop", "click", "menu", "start", "reboot", "unknown", "expired", "desktop")) {
+        for (reason in listOf("cancel", "stop", "equalStop", "click", "menu", "start", "newerStart", "reboot", "unknown", "expired", "desktop")) {
             val dir = Files.createTempDirectory("quest-stale").toFile()
             try {
                 QuestSteamVrLaunch.beginSession(dir, 9, true, 50)
@@ -237,6 +262,8 @@ class AndroidXrDefaultsTest {
                 when (reason) {
                     "cancel" -> QuestSteamVrLaunch.cancelRetry(100)
                     "stop" -> File(dir, "stopped-ns").writeText("150")
+                    "equalStop" -> File(dir, "stopped-ns").writeText("100")
+                    "newerStart" -> File(dir, "started-ns").writeText("150")
                     "menu" -> QuestSteamVrLaunch.menuRequest(150)
                     "start" -> File(dir, "quest-request-ns").writeText("150")
                     "click" -> File(dir, "xr-request").writeText("150")

@@ -115,7 +115,10 @@ object QuestSteamVrLaunch {
     @Synchronized
     internal fun guestAccepted(stamp: Long) {
         val marker = retryMarker ?: return
-        if (readClock(marker) == stamp) marker.delete()
+        if (readClock(marker) == stamp) {
+            if (retryOffer == stamp) retryOffer = null
+            marker.delete()
+        }
     }
 
     private fun offerRetry(stamp: Long, restartable: Boolean) {
@@ -173,12 +176,15 @@ object QuestSteamVrLaunch {
 
     private fun recent(stamp: Long, now: Long) = stamp in 1..now && now - stamp <= RESTART_WINDOW_NS
 
-    private fun notSuperseded(dir: File, stamp: Long) =
-        stamp > (readClock(File(dir, "stopped-ns")) ?: 0L) && stamp > (readClock(File(dir, "started-ns")) ?: 0L) &&
-            stamp > (readClock(File(dir, "quest-request-ns")) ?: 0L)
+    private fun notSuperseded(dir: File, stamp: Long, retry: Boolean = false): Boolean {
+        if (stamp <= (readClock(File(dir, "stopped-ns")) ?: 0L)) return false
+        // The guest records both start times before vrstartup can fail.
+        val latestStart = maxOf(readClock(File(dir, "started-ns")) ?: 0L, readClock(File(dir, "quest-request-ns")) ?: 0L)
+        return stamp > latestStart || (retry && stamp == latestStart)
+    }
 
     private fun currentClaim(dir: File, stamp: Long) = !File(dir, REQUEST).exists() &&
-        readClock(File(dir, "xr-request-ns")) == stamp && notSuperseded(dir, stamp)
+        readClock(File(dir, "xr-request-ns")) == stamp && notSuperseded(dir, stamp, retry = true)
 
     @Synchronized
     internal fun claimRequest(dir: File, retry: Long? = null, ready: () -> Boolean = { true }, rejected: () -> Unit = {}): Long? {
@@ -208,7 +214,7 @@ object QuestSteamVrLaunch {
             rejected()
             return null
         }
-        if (!notSuperseded(dir, stamp)) {
+        if ((retry != null && retry != stamp) || !notSuperseded(dir, stamp, retry = retry != null)) {
             retryMarker?.delete()
             return null
         }
