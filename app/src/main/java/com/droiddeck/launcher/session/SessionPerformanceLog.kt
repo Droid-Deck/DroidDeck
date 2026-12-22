@@ -448,7 +448,9 @@ object SessionPerformanceLog {
     /** Validates a retained candidate without ever mutating the active recording. */
     internal fun validateForSharing(file: File): Boolean? = synchronized(lock) {
         if (output?.absoluteFile?.toPath()?.normalize() == file.absoluteFile.toPath().normalize()) return@synchronized null
-        validateAndRepairCsv(file)
+        val valid = validateAndRepairCsv(file)
+        if (!valid && !file.delete()) Log.w(TAG, "could not remove invalid benchmark CSV $file")
+        valid
     }
 
     /** Repairs interrupted rows without changing the recording's age for latest-file ordering. */
