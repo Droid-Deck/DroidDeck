@@ -37,6 +37,10 @@ import java.util.concurrent.TimeUnit
 open class GuestWorker : Service() {
     private val binder = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+            if (code == QUIT && Binder.getCallingUid() == Process.myUid()) {
+                Process.killProcess(Process.myPid())
+                return true
+            }
             if (code != RUN) return super.onTransact(code, data, reply, flags)
             val argv = data.createStringArray() ?: return false
             val env = data.createStringArray() ?: return false
@@ -190,6 +194,8 @@ open class GuestWorker : Service() {
 
     companion object {
         const val RUN = IBinder.FIRST_CALL_TRANSACTION
+        /** Ends a worker that was given no program: only unbound, Android keeps it as a cached process. */
+        const val QUIT = IBinder.FIRST_CALL_TRANSACTION + 1
         /** An argument, or a variable's whole value, in an app launch: replaced by the number of its kept binder fd. */
         const val BINDER_FD_TOKEN = "@DDH_WORKER_BINDER_FD@"
         /** "target:fd ...": fds a guest's spawn shell moves into place after the exec. */
@@ -746,7 +752,7 @@ object GuestWorkers {
                         val kept = synchronized(slots) {
                             (slots[slot.index] === slot && warmTarget > 0).also { if (it) warm.addLast(slot) }
                         }
-                        if (!kept) release(app, slot)
+                        if (!kept) dismiss(app, slot)
                     }
                 }
             } finally {
@@ -777,9 +783,25 @@ object GuestWorkers {
                     List((warm.size - WARM_WORKERS).coerceAtLeast(0)) { warm.removeLast() }
                 }
             }
-            extra.forEach { release(app, it) }
+            extra.forEach { dismiss(app, it) }
             refill(app)
         }, "guest-worker-launch").apply { isDaemon = true; start() }
+    }
+
+    /** Ends a worker no program was given to. Its death then releases the slot, as a program's end does. */
+    private fun dismiss(app: Context, slot: Slot) {
+        if (!quit(slot.service)) release(app, slot)
+    }
+
+    internal fun quit(worker: IBinder?): Boolean {
+        val data = Parcel.obtain()
+        return try {
+            worker?.transact(GuestWorker.QUIT, data, null, IBinder.FLAG_ONEWAY) == true
+        } catch (e: android.os.RemoteException) {
+            false
+        } finally {
+            data.recycle()
+        }
     }
 
     private fun release(app: Context, slot: Slot) {
@@ -879,7 +901,7 @@ object GuestWorkers {
                 if (of != session) emptyList() else { warmTarget = 0; warm.toList().also { warm.clear() } }
             }
         }
-        context?.let { app -> drained.forEach { release(app, it) } }
+        context?.let { app -> drained.forEach { dismiss(app, it) } }
         FrameAcquireWorkerProbe.revoke(of)
         val pids = guestPids(of)
         if (pids.isNotEmpty()) {
@@ -1070,6 +1092,7 @@ object GuestWorkers {
             val args = spawnArgs(cwd, file, argv)
             val command = NativeGuest.command(root, shell, args)
             env["DDNATV_REAL_EXE"] = File(root, shell.removePrefix("/")).path
+            env["LD_PRELOAD"] = NativeGuest.preloadWithHook(root, env["LD_PRELOAD"])
             // The hook restores these in the program (tools/nativeguest/hook/handoff.c).
             if (request.has("sigign")) env["DDH_SIGIGN"] = request.getLong("sigign").toString()
             if (request.has("nofile")) {

@@ -435,6 +435,130 @@ check "" "" " 413150"
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(['20 10 30 40', '[]'], result.stdout.splitlines())
 
+    def test_dd_zram_scan_checks_epic_hidden_environ_without_forking_grep(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proc = root / 'proc'
+            proc.mkdir()
+            shims = root / 'shims'
+            shims.mkdir()
+            grep_shim = shims / 'grep'
+            forked = root / 'grep-forked'
+            grep_shim.write_text(f'#!/bin/sh\n: > {shlex.quote(str(forked))}\nexit 99\n')
+            grep_shim.chmod(0o755)
+
+            fex = '/s/FEX-Emu/usr/bin/FEX'
+            self.write_cmd(proc, 8000010, [fex, '/e/EpicGamesLauncher'])
+            (proc / '8000010/environ').write_bytes(b'HOME=/root\0DROIDDECK_EPIC_HIDDEN=1\0')
+            self.write_cmd(proc, 8000011, [fex, '/e/WebKitWebProcess'])
+            (proc / '8000011/environ').write_bytes(b'LANG=C\0DROIDDECK_EPIC_HIDDEN=1')
+            self.write_cmd(proc, 8000012, [fex, '/e/OtherApp'])
+            (proc / '8000012/environ').write_bytes(b'DROIDDECK_EPIC_HIDDEN=10\0FOO=DROIDDECK_EPIC_HIDDEN=1\0')
+            self.write_cmd(proc, 8000013, [fex, '/e/MissingEnv'])
+
+            source = scan_source().replace('/proc/[0-9]*', str(proc) + '/[0-9]*')
+            result = run_bash(source + '\ndd_zram_scan\necho "${_dd_pids[*]}|${_dd_others[*]}"',
+                              env={'PATH': f'{shims}:/usr/bin:/bin'})
+            grep_forked = forked.exists()
+        self.assertFalse(grep_forked)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual('', result.stderr)
+        self.assertEqual('8000010 8000011|8000012 8000013', result.stdout.strip())
+
+    def test_watch_processes_counts_session_log_lines_incrementally_across_partial_lines(self):
+        text = SCRIPT.read_text()
+        start = text.index('watch_processes() {')
+        end = text.index('\n}\n', start) + 2
+        fn = text[start:end]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proc = root / 'proc'
+            proc.mkdir()
+            dbg = root / 'dbg'
+            dbg.mkdir()
+            harness = f"""
+DD_DEBUG_DIR={shlex.quote(str(dbg))}
+tick=0
+nap() {{
+  tick=$((tick + 1))
+  case $tick in
+    1)
+      printf 'line1\\nline2\\n' >> "$DD_DEBUG_DIR/session.log"
+      mkdir -p {shlex.quote(str(proc))}/1001
+      printf 'proc1\\n' > {shlex.quote(str(proc))}/1001/comm
+      printf 'cmd1\\0' > {shlex.quote(str(proc))}/1001/cmdline
+      ;;
+    2)
+      printf 'part' >> "$DD_DEBUG_DIR/session.log"
+      mkdir -p {shlex.quote(str(proc))}/1002
+      printf 'proc2\\n' > {shlex.quote(str(proc))}/1002/comm
+      printf 'cmd2\\0' > {shlex.quote(str(proc))}/1002/cmdline
+      ;;
+    3)
+      mkdir -p {shlex.quote(str(proc))}/1003
+      printf 'proc3\\n' > {shlex.quote(str(proc))}/1003/comm
+      printf 'cmd3\\0' > {shlex.quote(str(proc))}/1003/cmdline
+      ;;
+    4)
+      printf 'ial\\n' >> "$DD_DEBUG_DIR/session.log"
+      mkdir -p {shlex.quote(str(proc))}/1004
+      printf 'proc4\\n' > {shlex.quote(str(proc))}/1004/comm
+      printf 'cmd4\\0' > {shlex.quote(str(proc))}/1004/cmdline
+      ;;
+    5)
+      printf 'abc\\0xyz\\n' >> "$DD_DEBUG_DIR/session.log"
+      mkdir -p {shlex.quote(str(proc))}/1005
+      printf 'proc5\\n' > {shlex.quote(str(proc))}/1005/comm
+      printf 'cmd5\\0' > {shlex.quote(str(proc))}/1005/cmdline
+      ;;
+    6)
+      printf '\\0' >> "$DD_DEBUG_DIR/session.log"
+      mkdir -p {shlex.quote(str(proc))}/1006
+      printf 'proc6\\n' > {shlex.quote(str(proc))}/1006/comm
+      printf 'cmd6\\0' > {shlex.quote(str(proc))}/1006/cmdline
+      ;;
+    7)
+      mkdir -p {shlex.quote(str(proc))}/1007
+      printf 'proc7\\n' > {shlex.quote(str(proc))}/1007/comm
+      printf 'cmd7\\0' > {shlex.quote(str(proc))}/1007/cmdline
+      ;;
+    8)
+      printf '\\nnext\\n\\0' >> "$DD_DEBUG_DIR/session.log"
+      mkdir -p {shlex.quote(str(proc))}/1008
+      printf 'proc8\\n' > {shlex.quote(str(proc))}/1008/comm
+      printf 'cmd8\\0' > {shlex.quote(str(proc))}/1008/cmdline
+      ;;
+    9)
+      printf 'more\\ntail' >> "$DD_DEBUG_DIR/session.log"
+      mkdir -p {shlex.quote(str(proc))}/1009
+      printf 'proc9\\n' > {shlex.quote(str(proc))}/1009/comm
+      printf 'cmd9\\0' > {shlex.quote(str(proc))}/1009/cmdline
+      ;;
+    10)
+      mv -f "$DD_DEBUG_DIR/session.log" "$DD_DEBUG_DIR/session.log.1"
+      printf 'fresh1\\nfresh2\\n' > "$DD_DEBUG_DIR/session.log"
+      mkdir -p {shlex.quote(str(proc))}/1010
+      printf 'proc10\\n' > {shlex.quote(str(proc))}/1010/comm
+      printf 'cmd10\\0' > {shlex.quote(str(proc))}/1010/cmdline
+      ;;
+    *) i=360 ;;
+  esac
+}}
+{fn.replace('/proc/[0-9]*', str(proc) + '/[0-9]*').replace('${p#/proc/}', '${p##*/}')}
+watch_processes
+echo kept >&2
+"""
+            result = run_bash(harness)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertIn('kept', result.stderr)
+            rows = [line.split('\t') for line in (dbg / 'processes.txt').read_text().splitlines()[1:]]
+        got = [(r[2], int(r[1])) for r in rows]
+        self.assertEqual(
+            [('1001', 2), ('1002', 3), ('1003', 3), ('1004', 3), ('1005', 4),
+             ('1006', 5), ('1007', 5), ('1008', 7), ('1009', 8), ('1010', 2)],
+            got,
+        )
+
     @staticmethod
     def write_cmd(root, pid, args):
         proc = root / str(pid)
