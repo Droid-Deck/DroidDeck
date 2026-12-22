@@ -1025,7 +1025,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             shortcutLaunch = true
             request.data = null
             request.action = Intent.ACTION_MAIN
-            handleUserAppLink(userAppKey)
+            handleUserAppLink(userAppKey, request)
             return
         }
         val soundtrackId = com.droiddeck.launcher.frontend.SoundtrackShortcuts.read(request)
@@ -1402,13 +1402,13 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             .putExtra(SessionService.EXTRA_PROGRAM_ARGS, app.args.toTypedArray()))
     }
 
-    private fun handleUserAppLink(key: String) {
+    private fun handleUserAppLink(key: String, request: Intent) {
         val context = applicationContext
         Thread({
             val app = runCatching { com.droiddeck.launcher.runtime.UserApps.list(context) }.getOrDefault(emptyList())
                 .firstOrNull { it.key == key }
             ui.post {
-                if (isFinishing || isDestroyed) return@post
+                if (intent !== request || isFinishing || isDestroyed) return@post
                 if (app == null) android.widget.Toast.makeText(this, R.string.user_apps_gone, android.widget.Toast.LENGTH_LONG).show()
                 else launchUserApp(app)
             }

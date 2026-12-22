@@ -558,7 +558,6 @@ private fun UserAppPage(app: UserApps.App, s: FrontEndState, a: FrontEndActions,
             SecondaryButton(stringResource(R.string.game_shortcut_add)) { a.onUserAppShortcut(app) }
             if (app.updatable) UpdateButton(app, s)
             RemoveAppButton(app, enabled = !s.busy && !s.sessionRunning && UserAppsState.working == null) {
-                com.droiddeck.launcher.frontend.UserAppShortcuts.disable(ctx, app)
                 UserAppsState.remove(ctx, app); onSelect("desktop")
             }
             if (s.sessionRunning) ActionChip(stringResource(R.string.user_apps_stop_session), ok = false)
