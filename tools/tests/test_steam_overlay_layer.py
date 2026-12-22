@@ -38,9 +38,21 @@ class SteamOverlayLayer(unittest.TestCase):
     def register(self):
         return COMPAT["register_overlay_layer"](str(self.steam), str(self.home), str(self.root))
 
-    def steam_file(self, name, library):
-        path = self.steam_layers / name
-        path.write_text(json.dumps({"layer": {"name": "VK_LAYER_VALVE_steam_overlay_64", "library_path": str(library)}}))
+    def layer(self, library, **changes):
+        fields = {
+            "name": "VK_LAYER_VALVE_steam_overlay_64",
+            "type": "GLOBAL",
+            "library_path": str(library),
+            "api_version": "1.3.207",
+            "implementation_version": "1",
+            "description": "Steam Overlay Layer",
+            "disable_environment": {"DISABLE_VK_LAYER_VALVE_steam_overlay_1": "1"},
+        } | changes
+        return {name: value for name, value in fields.items() if value is not None}
+
+    def steam_file(self, filename, library, **changes):
+        path = self.steam_layers / filename
+        path.write_text(json.dumps({"file_format_version": "1.0.0", "layer": self.layer(library, **changes)}))
         return path
 
     def test_the_arm64_library_is_registered_and_enabled_only_by_steam(self):
@@ -127,12 +139,13 @@ class SteamOverlayLayer(unittest.TestCase):
     def test_a_layers_array_counts_as_steams_own_registration(self):
         self.library.write_bytes(elf(64, 183))
         own = self.steam_layers / "several.json"
-        own.write_text(json.dumps({"layers": [None, "text", {"name": "other"}, {"library_path": str(self.library)}]}))
+        complete = self.layer(self.library)
+        own.write_text(json.dumps({"file_format_version": "1.0.1", "layers": [{"name": "other"}, complete, None]}))
         self.assertFalse(self.register())
         self.assertFalse(self.target.exists())
-        for layers in ({"library_path": str(self.library)}, "text", None, 5, [], [5, []]):
+        for layers in (complete, "text", None, 5, [], [5, []], [None, complete]):
             with self.subTest(layers=layers):
-                own.write_text(json.dumps({"layers": layers}))
+                own.write_text(json.dumps({"file_format_version": "1.0.1", "layers": layers}))
                 self.assertTrue(self.register())
 
     def test_a_relative_library_path_starts_at_the_manifest_folder(self):
@@ -155,7 +168,7 @@ class SteamOverlayLayer(unittest.TestCase):
         data = self.root / "data"
         layers = data / "vulkan/implicit_layer.d"
         layers.mkdir(parents=True)
-        (layers / "own.json").write_text(json.dumps({"layer": {"library_path": str(self.library)}}))
+        (layers / "own.json").write_text(json.dumps({"file_format_version": "1.0.0", "layer": self.layer(self.library)}))
         register = lambda: COMPAT["register_overlay_layer"](str(self.steam), root=str(self.root))
         with mock.patch.dict(os.environ, {"HOME": str(self.home), "XDG_DATA_HOME": str(data)}):
             self.assertFalse(register())
@@ -165,6 +178,24 @@ class SteamOverlayLayer(unittest.TestCase):
             self.assertTrue(register())
             self.steam_file("own.json", self.library)
             self.assertFalse(register())
+
+    def test_a_manifest_the_loader_skips_does_not_hide_the_layer(self):
+        self.library.write_bytes(elf(64, 183))
+        own = self.steam_file("own.json", self.library)
+        self.assertFalse(self.register())
+        without_version = {"layer": self.layer(self.library)}
+        own.write_text(json.dumps(without_version))
+        self.assertTrue(self.register())
+        self.assertTrue(self.target.exists())
+        for changes in ({"name": None}, {"type": None}, {"type": "DEVICE"}, {"api_version": None}, {"api_version": 1},
+                        {"implementation_version": None}, {"description": None}, {"disable_environment": None},
+                        {"disable_environment": {}}, {"disable_environment": {"NAME": 1}}, {"component_layers": []}):
+            with self.subTest(changes=changes):
+                self.steam_file("own.json", self.library)
+                self.assertFalse(self.register())
+                self.steam_file("own.json", self.library, **changes)
+                self.assertTrue(self.register())
+                self.assertTrue(self.target.exists())
 
     def test_unreadable_layer_files_are_skipped(self):
         self.library.write_bytes(elf(64, 183))

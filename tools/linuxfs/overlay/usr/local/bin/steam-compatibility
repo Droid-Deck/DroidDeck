@@ -2794,6 +2794,15 @@ def arm64_library(path):
     return not offset or not count or offset + entry * count <= size
 
 
+def loader_accepts_layer(layer):
+    fields = ("name", "type", "api_version", "implementation_version", "description", "library_path")
+    if any(not isinstance(layer.get(field), str) for field in fields):
+        return False
+    disable = layer.get("disable_environment")
+    return (layer["type"] in ("GLOBAL", "INSTANCE") and "component_layers" not in layer and
+            isinstance(disable, dict) and isinstance(next(iter(disable.values()), None), str))
+
+
 def steam_layer_libraries(home=None):
     directory = os.path.join(data_home(home), "vulkan", "implicit_layer.d")
     try:
@@ -2803,13 +2812,15 @@ def steam_layer_libraries(home=None):
     found = []
     for name in sorted(names):
         manifest = read_json(os.path.join(directory, name)) if name.endswith(".json") else {}
-        manifest = manifest if isinstance(manifest, dict) else {}
+        if not isinstance(manifest, dict) or not isinstance(manifest.get("file_format_version"), str):
+            continue
         layers = manifest.get("layers", [manifest.get("layer")])
         for layer in layers if isinstance(layers, list) else []:
-            library = layer.get("library_path") if isinstance(layer, dict) else None
-            if isinstance(library, str) and "/" in library:
+            if not isinstance(layer, dict):
+                break
+            if loader_accepts_layer(layer) and "/" in layer["library_path"]:
                 try:
-                    found.append(os.path.realpath(os.path.join(directory, library)))
+                    found.append(os.path.realpath(os.path.join(directory, layer["library_path"])))
                 except ValueError:
                     continue
     return found
