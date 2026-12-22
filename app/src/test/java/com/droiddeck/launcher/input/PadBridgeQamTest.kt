@@ -443,6 +443,53 @@ class PadBridgeQamTest {
         assertEquals(second.id, PadBridge.controllerForSlot(1))
     }
 
+    @Test fun aStickHeldWhileAControllerSettlesArrivesWithoutMovingAgain() {
+        val held = controller(id = 10)
+        bridge.controllerAdded()
+        motion(held, MotionEvent.AXIS_X, 0.4f)
+        motion(held, MotionEvent.AXIS_X, 0.8f)
+        advance(PadBridge.CONTROLLER_SETTLE_MS)
+        assertEquals(held.id, PadBridge.controllerForSlot(0))
+        assertEquals(0.8f, pad().leftX)
+    }
+
+    @Test fun aStickLetGoWhileAControllerSettlesStaysNeutral() {
+        val pad = controller(id = 10)
+        bridge.controllerAdded()
+        motion(pad, MotionEvent.AXIS_X, 0.8f)
+        motion(pad, MotionEvent.AXIS_X, 0f)
+        advance(PadBridge.CONTROLLER_SETTLE_MS)
+        assertEquals(0f, pad().leftX)
+    }
+
+    @Test fun aPressOnASettlingControllerBringsItsHeldStick() {
+        val pad = controller(id = 10)
+        bridge.controllerAdded()
+        motion(pad, MotionEvent.AXIS_X, 0.8f)
+        assertTrue(bridge.onKeyEvent(key(pad, KeyEvent.KEYCODE_BUTTON_X)))
+        assertEquals(0.8f, pad().leftX)
+        assertTrue(pad().isDown(PadState.X))
+    }
+
+    @Test fun theDpadOfASettlingControllerReplacesItsHeldStick() {
+        val pad = controller(id = 10)
+        bridge.controllerAdded()
+        motion(pad, MotionEvent.AXIS_X, 0.8f)
+        motion(pad, MotionEvent.AXIS_X to 0.3f, MotionEvent.AXIS_HAT_X to 1f)
+        assertEquals(0.3f, pad().leftX)
+        advance(PadBridge.CONTROLLER_SETTLE_MS)
+        assertEquals(0.3f, pad().leftX)
+    }
+
+    @Test fun aHeldStickLeavesWithItsController() {
+        val gone = controller(id = 10)
+        bridge.controllerAdded()
+        motion(gone, MotionEvent.AXIS_X, 0.8f)
+        bridge.onDeviceRemoved(gone.id)
+        advance(PadBridge.CONTROLLER_SETTLE_MS)
+        assertEquals(0f, pad().leftX)
+    }
+
     @Test fun inputFromAPlayerDoesNotSeatSettlingControllersEarly() {
         val player = controller(id = 10)
         bridge.onKeyEvent(key(player, KeyEvent.KEYCODE_BUTTON_X))

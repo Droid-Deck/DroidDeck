@@ -346,6 +346,25 @@ class JoyConPadTest {
         assertTrue(pad(0).isDown(PadState.A))
     }
 
+    @Test fun bothSticksHeldWhileJoyConsSettleArrive() {
+        bridge.controllerAdded()
+        assertTrue(bridge.onMotionEvent(motion(left, MotionEvent.AXIS_X to 0.75f)))
+        assertTrue(bridge.onMotionEvent(motion(right, MotionEvent.AXIS_RX to 0.5f)))
+        settle()
+        assertEquals(0.75f, pad(0).leftX)
+        assertEquals(0.5f, pad(0).rightX)
+    }
+
+    @Test fun aPressOnOneSettlingJoyConBringsBothHeldSticks() {
+        bridge.controllerAdded()
+        assertTrue(bridge.onMotionEvent(motion(left, MotionEvent.AXIS_X to 0.75f)))
+        assertTrue(bridge.onMotionEvent(motion(right, MotionEvent.AXIS_RX to 0.5f)))
+        assertTrue(press(right, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH))
+        assertEquals(0.75f, pad(0).leftX)
+        assertEquals(0.5f, pad(0).rightX)
+        assertTrue(pad(0).isDown(PadState.A))
+    }
+
     @Test fun aLoneJoyConKeepsItsHeldButtonWhenAPartnerSettles() {
         tap(left, KeyEvent.KEYCODE_BUTTON_L1, BTN_TL)
         bridge.controllerAdded()
