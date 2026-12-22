@@ -5182,6 +5182,9 @@
     <string name="npu_reset_title">Нулиране на мащабирането на %1$s?</string>
     <string name="npu_reset_body">Мащабирането за тази игра ще бъде изключено.</string>
     <string name="npu_recheck">Провери NPU отново</string>
+    <string name="library_non_steam_games">Игри извън Steam</string>
+    <string name="library_non_steam_game">Игра извън Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Тези настройки се пазят от Steam за собствените му преки пътища. Променете ги в Steam.</string>
     <string name="apps_add_to_steam">Добавяне в Steam</string>
     <string name="apps_remove_from_steam">Премахване от Steam</string>
     <string name="apps_steam_pairing_required">Свържете безжичното отстраняване на грешки в Настройки на DroidDeck → Производителност → Памет, след което рестартирайте Steam.</string>
