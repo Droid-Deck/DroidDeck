@@ -9,6 +9,7 @@ import android.util.Log
 import androidx.annotation.StringRes
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.FileUtils
+import com.droiddeck.launcher.session.SessionState
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
@@ -40,7 +41,7 @@ object AppImageManager {
     private fun root(context: Context) = File(LinuxRuntime.rootDir(context), GUEST_DIR.substring(1))
 
     fun list(context: Context): List<Item> =
-        root(context).listFiles()?.onEach(::settle)?.filter { File(it, "app/AppRun").exists() || Files.isLink(File(it, "app/AppRun")) }
+        root(context).listFiles()?.onEach { settle(it); finishImport(context, it) }?.filter { File(it, "app/AppRun").exists() || Files.isLink(File(it, "app/AppRun")) }
             ?.map { dir ->
                 Item(
                     dir.name,
@@ -50,6 +51,13 @@ object AppImageManager {
                     instance(dir),
                 )
             }?.sortedBy { it.name.lowercase() } ?: emptyList()
+
+    /** What an import that [settle] completed still lacks: its name, icon and menu entry. */
+    private fun finishImport(context: Context, dir: File) = synchronized(lock) {
+        if (File(dir, "name").exists() || File(dir, PENDING).exists() || !File(dir, IMAGE).isFile || !File(dir, "app").isDirectory) return@synchronized
+        describe(dir, dir.name)
+        writeMenuEntry(context, dir)
+    }
 
     internal fun problem(file: File): Problem? {
         if (!file.isFile) return Problem(R.string.user_apps_file_gone)
@@ -120,7 +128,7 @@ object AppImageManager {
             extract(context, dir, instance, file, meta, onProgress)?.let { discard(); return it }
             synchronized(lock) {
                 if (!isInstance(dir, instance)) return context.getString(R.string.appimg_gone)
-                describe(dir, file)
+                describe(dir, file.name.substringBeforeLast('.'))
                 if (name != null) FileUtils.writeString(File(dir, "name"), name)
                 if (icon != null && !UserApps.saveIcon(icon, File(dir, "icon.png"))) Log.w(TAG, "icon ${icon.path} could not be read")
                 writeMenuEntry(context, dir)
@@ -182,6 +190,8 @@ object AppImageManager {
             }
             copyLinkedFiles(File(work, "app"), links)
             return synchronized(lock) {
+                // one stopped before, whose record this one's would replace
+                settle(dir)
                 when {
                     !isInstance(dir, instance) -> gone
                     !putInPlace(work, dir, meta) -> context.getString(R.string.appimg_extract_failed)
@@ -189,9 +199,14 @@ object AppImageManager {
                 }
             }
         } finally {
-            FileUtils.delete(work)
+            // settle() still needs it while it is recorded
+            synchronized(lock) { if (pendingWork(dir) != work.name) FileUtils.delete(work) }
         }
     }
+
+    private fun pendingRecord(dir: File) = FileUtils.readString(File(dir, PENDING))?.let { runCatching { JSONObject(it) }.getOrNull() }
+
+    private fun pendingWork(dir: File) = pendingRecord(dir)?.optString("work")
 
     /**
      * Puts the image and app unpacked in [work] into [dir], as the release [meta]. The image's move decides: stopped
@@ -216,15 +231,28 @@ object AppImageManager {
     /** Completes a [putInPlace] in [dir] that was stopped, or drops what it left when it had not moved the image. */
     internal fun settle(dir: File): Unit = synchronized(lock) {
         val pending = File(dir, PENDING)
-        val record = FileUtils.readString(pending)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
+        val record = pendingRecord(dir) ?: return
         val image = File(dir, IMAGE)
         val app = File(dir, "app")
         val work = File(dir, File(record.optString("work")).name).takeIf { it.name.startsWith(WORK_PREFIX) }
-        if (work != null && !app.exists() && !File(work, "app").renameTo(app) && !File(work, "old").renameTo(app)) {
-            Log.e(TAG, "the app in $dir could not be put back")
-            return
+        fun isRecorded(file: File) = file.isFile && stamp(file) == record.optString("image")
+        if (work != null) {
+            val staged = File(work, "app")
+            val old = File(work, "old")
+            // a first import has nothing before it to go back to: it is completed
+            if (!app.exists() && !image.exists() && staged.isDirectory && isRecorded(File(work, IMAGE))) File(work, IMAGE).renameTo(image)
+            if (app.exists() && staged.isDirectory && isRecorded(image) &&
+                !sameState(FileUtils.readString(File(app, IMAGE_STATE))?.trim(), guestState(image))) {
+                // the app before may be running
+                if (SessionState.running) return
+                app.renameTo(old)
+            }
+            if (!app.exists() && (!image.exists() || !staged.renameTo(app) && !old.renameTo(app))) {
+                Log.e(TAG, "the app in $dir could not be put back")
+                return
+            }
         }
-        if (image.isFile && stamp(image) == record.optString("image")) {
+        if (isRecorded(image)) {
             // when the app is still the one before, droiddeck-appimage-run sees that it is not of this image
             FileUtils.delete(File(dir, "bundled-gl"))
             LinuxFex.writeArch(dir, LinuxFex.elfMachine(image))
@@ -312,12 +340,12 @@ object AppImageManager {
         }
     }
 
-    private fun describe(dir: File, source: File) {
+    private fun describe(dir: File, fallback: String) {
         val app = File(dir, "app")
         val entry = app.listFiles { f -> f.isFile && f.name.endsWith(".desktop") }?.firstOrNull()
         val text = entry?.let { FileUtils.readString(it) }
         fun key(k: String) = text?.let { desktopKey(it, k) }
-        val name = key("Name") ?: source.name.substringBeforeLast('.')
+        val name = key("Name") ?: fallback
         FileUtils.writeString(File(dir, "name"), name)
         key("Comment")?.let { FileUtils.writeString(File(dir, "comment"), it) }
         key("Categories")?.let { FileUtils.writeString(File(dir, "categories"), it) }

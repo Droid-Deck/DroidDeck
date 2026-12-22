@@ -289,6 +289,9 @@ enum { RUN_STARTS, RUN_SKIPPED, RUN_ENDS };
 
 static int how_it_runs(const char *path, int depth);
 
+// Whether how_it_runs() looked at an interpreter whose name depends on the current folder
+static __thread int relative_interpreter;
+
 // What a file that cannot be started for `error` does to the search: glibc's posix_spawnp goes on after these
 static int refused(int error) {
   switch (error) {
@@ -313,6 +316,7 @@ static int executable_file(const char *path) {
 
 // The kernel opens a "#!" line's interpreter, or an ELF program's PT_INTERP, and starts it in turn
 static int interpreter_runs(const char *interp, int elf, int depth) {
+  if (interp[0] != '/') relative_interpreter = 1;
   int found = executable_file(interp);
   if (found != RUN_STARTS) return found;
   if (!elf) return how_it_runs(interp, depth + 1);
@@ -387,9 +391,12 @@ static int stops_search(const char *candidate, void *data) {
 }
 
 // stops_search() for a posix_spawnp with file actions: they may change the folder in which the child looks up a
-// PATH entry that is not absolute, so that search is left to it (-1)
+// PATH entry or an interpreter that is not absolute, so that search is left to it (-1)
 static int starts(const char *candidate, void *data) {
-  return candidate[0] == '/' ? stops_search(candidate, data) : -1;
+  if (candidate[0] != '/') return -1;
+  relative_interpreter = 0;
+  int found = stops_search(candidate, data);
+  return relative_interpreter ? -1 : found;
 }
 
 int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t *fa, const posix_spawnattr_t *attr,

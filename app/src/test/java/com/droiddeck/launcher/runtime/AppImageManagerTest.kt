@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.runtime
 
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.session.SessionState
 import java.io.File
 import java.nio.file.Files
 import org.json.JSONObject
@@ -105,11 +106,65 @@ class AppImageManagerTest {
             val updated = moves > 0
             assertEquals("$moves", if (updated) "2" else "1", File(dir, "version").readText())
             assertEquals("$moves", if (updated) "new image" else "old", File(dir, "image.AppImage").readText())
-            // with the app of the image before, the launcher unpacks the new one
-            assertEquals("$moves", listOf(if (moves > 1) "new" else "old"), File(dir, "app").list()!!.toList())
+            assertEquals("$moves", listOf(if (updated) "new" else "old"), File(dir, "app").list()!!.toList())
             assertTrue("$moves", !work.exists() && !File(dir, ".pending").exists())
             if (updated) assertNull("$moves", AppImageManager.replacedImage(dir))
         }
+    }
+
+    private fun staged(image: Boolean = true): File {
+        val work = File(dir, ".import-1")
+        File(work, "app").mkdirs()
+        File(work, "app/new").createNewFile()
+        val file = File(work, "image.AppImage").apply { writeText("new image") }
+        File(dir, ".pending").writeText(JSONObject().put("image", "${file.length()} ${file.lastModified()}")
+            .put("work", work.name).put("meta", JSONObject(mapOf("version" to "2"))).toString())
+        if (!image) assertTrue(file.delete())
+        return work
+    }
+
+    @Test fun aFirstImportStoppedBeforeItsImageIsCompleted() {
+        val work = staged()
+        AppImageManager.settle(dir)
+        assertEquals("new image", File(dir, "image.AppImage").readText())
+        assertEquals(listOf("new"), File(dir, "app").list()!!.toList())
+        assertEquals("2", File(dir, "version").readText())
+        assertTrue(!work.exists() && !File(dir, ".pending").exists())
+    }
+
+    @Test fun aFirstImportWithoutItsImageIsNotShown() {
+        val work = staged(image = false)
+        AppImageManager.settle(dir)
+        assertTrue(!File(dir, "app").exists() && File(work, "app/new").exists())
+    }
+
+    @Test fun anAppThatMayBeRunningIsReplacedLater() {
+        val work = staged()
+        File(dir, "app").mkdirs()
+        File(dir, "app/old").createNewFile()
+        assertTrue(File(work, "image.AppImage").renameTo(File(dir, "image.AppImage")))
+        SessionState.running = true
+        try {
+            AppImageManager.settle(dir)
+            assertEquals(listOf("old"), File(dir, "app").list()!!.toList())
+            assertTrue(File(work, "app/new").exists() && File(dir, ".pending").exists())
+        } finally {
+            SessionState.running = false
+        }
+        AppImageManager.settle(dir)
+        assertEquals(listOf("new"), File(dir, "app").list()!!.toList())
+        assertEquals("2", File(dir, "version").readText())
+    }
+
+    @Test fun anAppTheLauncherUnpackedMeanwhileIsKept() {
+        val work = staged()
+        assertTrue(File(work, "image.AppImage").renameTo(File(dir, "image.AppImage")))
+        File(dir, "app").mkdirs()
+        File(dir, "app/.droiddeck-image").writeText(AppImageManager.guestState(File(dir, "image.AppImage"))!!)
+        AppImageManager.settle(dir)
+        assertEquals(listOf(".droiddeck-image"), File(dir, "app").list()!!.toList())
+        assertEquals("2", File(dir, "version").readText())
+        assertTrue(!work.exists())
     }
 
     @Test fun aReleaseThatCannotBeRecordedIsRecordedLater() {

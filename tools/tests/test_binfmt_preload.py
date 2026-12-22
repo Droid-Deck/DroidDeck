@@ -418,6 +418,20 @@ class BinfmtPreloadTest(unittest.TestCase):
         self.assertEqual(self.run_program("spawnp-chdir", "tool", desktop=False, DD_APPIMAGE_EXEC="1", CHDIR=str(first),
                                           PATH="bin:%s:/usr/bin:/bin" % second), (0, "exit 5", None))
 
+    def test_the_appimage_launcher_leaves_a_relative_interpreter_to_the_child(self):
+        first, second = self.path_dirs(2)
+        there = first / "there"
+        (there / "bin").mkdir(parents=True)
+        (there / "bin/interpreter").symlink_to("/bin/sh")
+        (first / "tool").write_text("#!bin/interpreter\nexit 5\n")
+        (first / "tool").chmod(0o755)
+        self.arm64_appimage("tool", b"hsqs\0\0").rename(second / "tool")
+        path = "%s:%s:/usr/bin:/bin" % (first, second)
+        self.assertEqual(self.run_program("spawnp-chdir", "tool", desktop=False, DD_APPIMAGE_EXEC="1", CHDIR=str(there), PATH=path),
+                         (0, "exit 5", None))
+        # without a change of folder it cannot start, and the search goes on
+        self.assertEqual(self.run_program("spawnp", "tool", desktop=False, DD_APPIMAGE_EXEC="1", PATH=path)[:2], (0, "exit 7"))
+
     @unittest.skipUnless(os.getuid() == 0 and shutil.which("setpriv"), "needs root, to run the program as another user")
     def test_an_appimage_its_owner_may_not_execute_is_refused(self):
         image = self.arm64_appimage("App.AppImage", b"hsqs\0\0")

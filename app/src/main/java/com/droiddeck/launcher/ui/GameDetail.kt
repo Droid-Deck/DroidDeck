@@ -1236,8 +1236,8 @@ private fun CurseForgeEntry(a: FrontEndActions) {
         var asking by remember(app.key) { mutableStateOf(false) }
         var checked by remember { mutableStateOf<String?>(null) }
         val checkKey = app.key + "@" + app.version
-        LaunchedEffect(checkKey, UserAppsState.checking) {
-            if (UserAppsState.checking == null && checked != checkKey) {
+        LaunchedEffect(checkKey, UserAppsState.checking, UserAppsState.workingKey) {
+            if (UserAppsState.checking == null && UserAppsState.workingKey != app.key && checked != checkKey) {
                 checked = checkKey
                 UserAppsState.checkUpdate(ctx, app)
             }

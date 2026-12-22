@@ -53,13 +53,17 @@ object UserAppsState {
         run(context, label, R.string.user_apps_added) { app, progress -> UserApps.add(app, request, progress) }
 
     fun remove(context: Context, target: UserApps.App) {
-        updates = updates - target.key
         // another app may be given this one's key
-        if (checking == target.key) {
-            checking = null
-            check = null
-        }
+        forgetCheck(target.key)
         run(context, target.name, R.string.user_apps_removed, key = target.key) { app, progress -> UserApps.remove(app, target, progress) }
+    }
+
+    /** Drops what a check found for [key], and a check that still runs: it was of the release before. */
+    internal fun forgetCheck(key: String) {
+        updates = updates - key
+        if (checking != key) return
+        checking = null
+        check = null
     }
 
     fun edit(context: Context, target: UserApps.App, name: String, icon: String?, fex: String? = null) =
@@ -101,7 +105,9 @@ object UserAppsState {
     }
 
     fun migrate(context: Context, target: UserApps.App, then: (() -> Unit)? = null) =
-        run(context, target.name, R.string.user_apps_migrated, then, target.key) { app, progress -> UserApps.migrate(app, target, progress) }
+        run(context, target.name, R.string.user_apps_migrated, then, target.key) { app, progress ->
+            UserApps.migrate(app, target, progress).also { if (it == null) main.post { forgetCheck(target.key) } }
+        }
 
     fun checkUpdate(context: Context, target: UserApps.App) {
         if (checking != null || workingKey == target.key) return
@@ -129,7 +135,7 @@ object UserAppsState {
 
     fun update(context: Context, target: UserApps.App, release: UserApps.Release) =
         run(context, target.name, R.string.user_apps_updated, key = target.key) { app, progress ->
-            UserApps.update(app, target, release, progress).also { if (it == null) main.post { updates = updates - target.key } }
+            UserApps.update(app, target, release, progress).also { if (it == null) main.post { forgetCheck(target.key) } }
         }
 
     private fun run(
