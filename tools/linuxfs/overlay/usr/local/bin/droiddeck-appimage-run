@@ -1,13 +1,12 @@
 #!/bin/bash
 set -u
-# from the launcher or a Steam shortcut: the import that is meant, as another may have been given its folder
+# from the launcher: the import that is meant, as another may have been given its folder
 instance=${DD_APPIMAGE_INSTANCE:-}
 unset DD_APPIMAGE_INSTANCE
 dir=${1:?usage: droiddeck-appimage-run <imported AppImage directory> [args...]}
 shift
 case $dir in /*) ;; *) dir=$PWD/$dir ;; esac
 [ "$dir" != "/" ] && dir=${dir%/}
-export DROIDDECK_APP_DIR=$dir
 fail() { echo "droiddeck-appimage-run: $*" >&2; exit 127; }
 FEX_TOOL=/usr/local/bin/droiddeck-fex
 STATE=.droiddeck-image
@@ -16,15 +15,22 @@ ARCH=.droiddeck-arch
 # Each unpacked version is a folder app-*, which a start holds a shared lock on, and "app" a link to the current one.
 # Links and folders change under .lock, here and in AppImageManager.kt, which alone deletes versions, and only ones no
 # start holds. Everything is done in the folder itself: another import may be given its name meanwhile.
-cd -- "$dir" && exec 7>.lock && flock 7 || fail "$dir cannot be opened; import the AppImage again"
+cd -- "$dir" || fail "$dir cannot be opened; import the AppImage again"
+# from a Steam shortcut (droiddeck-steam-shortcuts): a link to the folder it is in, which only the import that is meant has
+case ${dir##*/} in .import-of-*) dir=${dir%/*} ;; esac
+export DROIDDECK_APP_DIR=$dir
+exec 7>.lock && flock 7 || fail "$dir cannot be opened; import the AppImage again"
 [ "$dir/.lock" -ef .lock ] && [ ! -e .removed ] || fail "$dir was removed"
 [ -z "$instance" ] || [ "$(cat .instance 2>/dev/null)" = "$instance" ] || fail "$dir is another import now"
 export ARGV0=$(cat name 2>/dev/null || basename "$dir")
 image_state() { TZ=UTC0 stat -Lc '%s %y' -- "$1" 2>/dev/null; }
 # Has "app" lead to version $1, in one step
 switch_to() { rm -f .app.new && ln -s -- "$1" .app.new && mv -T -- .app.new app; }
-if [ ! -L app ] && [ -d app ]; then
-  # from before versions had folders of their own
+in_use=
+if [ ! -L app ] && [ -d app ] && [ -f image.AppImage ] && ! (exec 8<app && flock -n 8); then
+  in_use=1
+elif [ ! -L app ] && [ -d app ] && [ -f image.AppImage ]; then
+  # from before versions had folders of their own; one without an image is never unpacked again here
   version=$(mktemp -u app-XXXXXXXXXX)
   rm -f .app.new && ln -s -- "$version" .app.new && mv -T -- app "$version" && mv -T -- .app.new app
 fi
@@ -73,11 +79,12 @@ refresh_image() {
   done
 }
 if [ -f "$image" ]; then
-  refresh_image
+  # an app without a folder for its version cannot be given another while a start runs from it
+  [ -n "$in_use" ] || refresh_image
 else
   image=$(head -n 1 image 2>/dev/null)
 fi
-version=$(readlink app) && [ -x "$version/AppRun" ] || fail "$dir/app/AppRun is missing; import the AppImage again"
+version=$(readlink app || { [ -d app ] && echo app; }) && [ -x "$version/AppRun" ] || fail "$dir/app/AppRun is missing; import the AppImage again"
 export APPDIR=$dir/$version
 exec 8<"$version" && flock -s 8 || fail "$APPDIR cannot be locked"
 # for a Steam shortcut to a file of this version, once the version is deleted (droiddeck-steam-shortcuts)

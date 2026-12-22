@@ -58,6 +58,21 @@ class AppImageRunTest(unittest.TestCase):
                 self.assertEqual(code, result.returncode, result.stderr)
                 self.assertEqual(code == 0, self.out.exists())
 
+    def test_a_link_only_one_import_has_leads_to_it(self):
+        (self.dir / ".import-of-first").symlink_to(".")
+        env = dict(os.environ, HOME=str(self.tmp / "home"), DBUS_SESSION_BUS_ADDRESS="unix:path=/dev/null")
+        start = lambda: subprocess.run(["bash", str(RUN), str(self.dir / ".import-of-first")], env=env, capture_output=True, text=True, timeout=30)
+        result = start()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("DROIDDECK_APP_DIR=%s\n" % self.dir, self.out.read_text())
+        (self.dir / ".import-of-first").unlink()
+        self.assertEqual(127, start().returncode)
+
+    def test_an_app_from_before_versions_is_started_where_it_is(self):
+        env, _ = self.launch({})
+        self.assertEqual(str(self.dir / "app"), env["APPDIR"])
+        self.assertFalse((self.dir / "app").is_symlink())
+
     def test_a_started_version_lists_what_it_starts_as_itself(self):
         self.launch({})
         self.assertEqual("AppRun\n", (self.dir / "app/.droiddeck-programs").read_text())
@@ -132,9 +147,25 @@ class AppImageRunTest(unittest.TestCase):
             self.assertLess(time.monotonic(), end, "it did not happen")
             time.sleep(0.02)
 
+    def test_a_running_app_from_before_versions_stays_where_it_is(self):
+        go = self.tmp / "go"
+        self.addCleanup(go.touch)
+        (self.dir / "app/AppRun").write_text(f"#!/bin/bash\necho run >> {self.out}\nuntil [ -e {go} ]; do sleep 0.05; done\n")
+        first = self.begin()
+        self.until(self.out.exists)
+        (self.dir / "image.AppImage").write_bytes(b"\x7fELF")
+        second = self.begin()
+        self.until(lambda: self.out.read_text() == "run\nrun\n")
+        self.assertFalse((self.dir / "app").is_symlink())
+        go.touch()
+        for start in (first, second):
+            start.wait(20)
+
     def test_a_start_does_not_change_the_files_of_a_running_app(self):
         go, seen = self.tmp / "go", self.tmp / "seen"
         self.addCleanup(go.touch)
+        (self.dir / "app").rename(self.dir / "app-1")
+        (self.dir / "app").symlink_to("app-1")
         (self.dir / "app/data").write_text("old")
         (self.dir / "app/AppRun").write_text(
             f"#!/bin/bash\ntouch {self.out}\nuntil [ -e {go} ]; do sleep 0.05; done\ncat \"$APPDIR/data\" data > {seen}\n")

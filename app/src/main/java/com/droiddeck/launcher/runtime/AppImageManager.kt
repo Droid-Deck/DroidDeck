@@ -178,16 +178,15 @@ object AppImageManager {
 
     private fun link(dir: File, version: String): Boolean = newLink(dir, version)?.renameTo(File(dir, "app")) == true
 
-    /** Makes a version of an app unpacked before there were any, or completes that. */
+    /** Whether the app was unpacked before versions had folders of their own. */
+    private fun isUnversioned(dir: File) = File(dir, "app").let { it.isDirectory && !Files.isLink(it) }
+
+    /** Makes a version of an unversioned app, for another to take its place; [settle] completes one that was stopped. */
     private fun convert(dir: File) {
-        val app = File(dir, "app")
-        if (app.isDirectory && !Files.isLink(app)) {
-            val version = File(dir, "app-${UUID.randomUUID()}")
-            val link = newLink(dir, version.name) ?: return
-            if (app.renameTo(version)) link.renameTo(app)
-        } else if (!Files.isLink(app)) {
-            File(dir, NEW_LINK).takeIf { it.isDirectory }?.renameTo(app)
-        }
+        if (!isUnversioned(dir)) return
+        val version = File(dir, "app-${UUID.randomUUID()}")
+        val link = newLink(dir, version.name) ?: return
+        if (File(dir, "app").renameTo(version)) link.renameTo(File(dir, "app"))
     }
 
     /** What an import that was stopped still lacks: its icon, menu entry and, written last, its name. */
@@ -340,6 +339,8 @@ object AppImageManager {
                 problem = when {
                     !isInstance(dir, instance) || isRemoved(dir) -> gone
                     File(dir, PENDING).exists() -> context.getString(R.string.appimg_extract_failed)
+                    // a frozen session has the paths of its files, which change
+                    isUnversioned(dir) && SessionSnapshots.needsFiles(context) -> context.getString(R.string.appimg_in_use)
                     seen == null -> if (putInPlace(work, dir, meta)) null else context.getString(R.string.appimg_extract_failed)
                     !whileUnused(dir) {
                         if (imageState(dir) != seen.state) throw ImageChanged()
@@ -424,7 +425,7 @@ object AppImageManager {
 
     /** Completes a [putInPlace] in [dir] that was stopped, or drops what it left when it had not moved the image. */
     internal fun settle(dir: File): Unit = synchronized(lock) {
-        convert(dir)
+        if (!File(dir, "app").exists()) File(dir, NEW_LINK).takeIf { it.isDirectory }?.renameTo(File(dir, "app"))
         val pending = File(dir, PENDING)
         val record = pendingRecord(dir) ?: return
         val image = File(dir, IMAGE)
@@ -435,6 +436,7 @@ object AppImageManager {
         // a first import has nothing before it to go back to: it is completed
         if (work != null && version != null && !app.exists() && !image.exists() && isRecorded(File(work, IMAGE))) File(work, IMAGE).renameTo(image)
         if (isRecorded(image)) {
+            if (version != null) convert(dir)
             if (version != null && !link(dir, version)) return
             // when the app is still the one before, droiddeck-appimage-run sees that it is not of this image
             LinuxFex.writeArch(dir, LinuxFex.elfMachine(image))

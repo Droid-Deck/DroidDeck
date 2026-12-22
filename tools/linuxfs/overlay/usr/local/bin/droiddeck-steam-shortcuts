@@ -154,22 +154,26 @@ def appimage_programs(app):
     """The files an imported AppImage starts as itself: AppRun and what it or the bundle's desktop entry names."""
     apprun = os.path.join(app, "AppRun")
     found = [apprun]
+    starts = []
     try:
         with open(apprun, "rb") as f:
             script = f.read(65536)
         if script.startswith(b"#!"):
             for line in script.decode("utf-8", "replace").splitlines():
                 if re.match(r'\s*(exec\s|(export\s+)?BIN=)', line):
-                    found += [os.path.join(app, path) for path in re.findall(r'(?:\$\{?\w+\}?|\))"?/([^\s"\';]+)', line)]
+                    named = [os.path.join(app, path) for path in re.findall(r'(?:\$\{?\w+\}?|\))"?/([^\s"\';]+)', line)]
+                    if named:
+                        starts.append(named)
     except OSError:
         pass
+    # which of several it starts depends on how it is started
+    if len({os.path.realpath(named[0]) for named in starts}) == 1:
+        found += [path for named in starts for path in named]
     try:
-        names = os.listdir(app)
+        names = [name for name in os.listdir(app) if name.endswith(".desktop")]
     except OSError:
         names = []
-    for name in names:
-        if not name.endswith(".desktop"):
-            continue
+    for name in names if len(names) == 1 else []:
         try:
             with open(os.path.join(app, name), encoding="utf-8", errors="replace") as f:
                 text = f.read(65536)
@@ -216,6 +220,41 @@ def version_programs(entry_dir, version, app):
     return {os.path.normpath(os.path.join(os.path.realpath(entry_dir), version, name)) for name in names}
 
 
+def import_link(entry_dir):
+    """A path to an import's folder that a later import given the same folder does not have, None when there is none."""
+    try:
+        folder = os.open(entry_dir, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        return None
+    try:
+        with open(os.open(".instance", os.O_RDONLY, dir_fd=folder), encoding="utf-8") as f:
+            instance = f.read().strip()
+        if not re.fullmatch(r"[A-Za-z0-9-]+", instance):
+            return None
+        link = ".import-of-" + instance
+        try:
+            os.symlink(".", link, dir_fd=folder)
+        except FileExistsError:
+            pass
+        return os.path.join(entry_dir, link)
+    except OSError:
+        return None
+    finally:
+        os.close(folder)
+
+
+def moved_shortcut(entry, before, after):
+    """The shortcut with the paths in `before` in `after`."""
+    updated = dict(entry)
+    for canonical in ("Exe", "StartDir", "icon"):
+        key = _vdf_key(entry, canonical)
+        path = unquoted(entry.get(key))
+        if path and under(os.path.normpath(path), before):
+            quote = '"' if entry[key].strip().startswith('"') else ""
+            updated[key] = quote + after + os.path.normpath(path)[len(before):] + quote
+    return updated
+
+
 def rewrite_appimage_shortcut(entry):
     exe_key = _vdf_key(entry, "Exe")
     exe = unquoted(entry.get(exe_key))
@@ -235,33 +274,28 @@ def rewrite_appimage_shortcut(entry):
     if not os.access(os.path.join(app, "AppRun"), os.X_OK):
         return entry
     named = os.path.join(entry_dir, parts[1])
-    if os.path.realpath(norm) not in version_programs(entry_dir, parts[1], named):
-        return entry
-    target = shlex.quote(entry_dir)
-    meant = ""
+    main = os.path.realpath(norm) in version_programs(entry_dir, parts[1], named)
+    place = entry_dir
     if parts[1] != "app":
-        # a version is of one import: a later one given the same folder is not what this shortcut names
-        try:
-            with open(os.path.join(entry_dir, ".instance"), encoding="utf-8") as f:
-                instance = f.read().strip()
-        except OSError:
-            instance = ""
-        if not instance:
+        # a version is of one import, and goes with an update: the shortcut is to be of that import, whatever its version
+        if not os.path.isdir(named) and not os.path.isfile(os.path.join(entry_dir, ".programs", parts[1])):
             return entry
-        # not an argument: a droiddeck-appimage-run from before this would take that for the folder
-        meant = "DD_APPIMAGE_INSTANCE=%s " % shlex.quote(instance)
+        place = import_link(entry_dir)
+        if not place:
+            return entry
+    if not main:
+        return entry if place == entry_dir else moved_shortcut(entry, named, os.path.join(place, "app"))
+    target = shlex.quote(place)
     updated = dict(entry)
     updated[exe_key] = '"%s"' % APPIMAGE_LAUNCHER
     start_key = _vdf_key(entry, "StartDir")
     start_dir = unquoted(entry.get(start_key))
     if not start_dir or os.path.normpath(start_dir) == entry_dir or os.path.normpath(start_dir).startswith(entry_dir + "/"):
-        updated[start_key] = '"%s"' % entry_dir
+        updated[start_key] = '"%s"' % place
     opts_key = _vdf_key(entry, "LaunchOptions")
     opts = entry.get(opts_key).strip() if isinstance(entry.get(opts_key), str) else ""
     if "%command%" in opts:
-        updated[opts_key] = meant + opts.replace("%command%", "%command% " + target, 1)
-    elif meant:
-        updated[opts_key] = ("%s%%command%% %s %s" % (meant, target, opts)).rstrip()
+        updated[opts_key] = opts.replace("%command%", "%command% " + target, 1)
     elif opts:
         updated[opts_key] = "%s %s" % (target, opts)
     else:
