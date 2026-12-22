@@ -364,6 +364,37 @@ class SteamVrHelperTest(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline, 'Library launch did not reach its launch lock')
             time.sleep(0.01)
 
+    def test_direct_start_waits_while_the_custom_stop_can_reacquire_the_start_lock(self):
+        state = self.runtime / 'droiddeck-steamvr'
+        state.mkdir(parents=True)
+        override = self.root / 'override'
+        self.executable(override, 'test "$1" = stop || exit 2\n'
+                        'state="$XDG_RUNTIME_DIR/droiddeck-steamvr"\n'
+                        'flock -n "$state/start.lock" true || exit 88\n'
+                        'touch "$state/ready"\n'
+                        'for i in $(seq 1 500); do test ! -f "$state/release" || exit 0; /bin/sleep 0.02; done\nexit 1')
+        flock = shutil.which('flock')
+        self.executable(self.commands / 'flock',
+                        f'case "$*" in "-s "*6) "{flock}" -s -n 6 || touch "$XDG_RUNTIME_DIR/waiting" ;; esac\n'
+                        f'exec "{flock}" "$@"')
+        env = dict(self.environment, DROIDDECK_VR_HELPER=str(override))
+        with subprocess.Popen([sys.executable, str(SOURCE.with_name('droiddeck-agent')),
+                               '--steamvr-stop-before', '100'], env=env) as stop:
+            deadline = time.monotonic() + 5
+            while not (state / 'ready').exists():
+                self.assertIsNone(stop.poll())
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.01)
+            with subprocess.Popen(['sh', str(self.helper), 'start', '200'], env=self.environment) as start:
+                try:
+                    self.wait_for_start_lock_attempt(start)
+                    self.assertFalse((state / 'started-ns').exists())
+                finally:
+                    (state / 'release').touch()
+                self.assertEqual(0, stop.wait(timeout=5))
+                self.assertEqual(0, start.wait(timeout=8))
+        self.assertEqual('200', (state / 'started-ns').read_text().strip())
+
     def test_library_start_waits_for_the_entire_legacy_stop(self):
         state = self.runtime / 'droiddeck-steamvr'
         state.mkdir(parents=True)

@@ -31,7 +31,7 @@ class AndroidXrDefaultsTest {
             val stop = File(dir, "stopped-ns")
             val launch = File(dir, "menu-launch-ns")
             val cancelled = File(dir, "android-xr-cancelled")
-            val legacy = listOf("menu-accepted", "menu-starting", "menu-override").map { File(dir, it) }
+            val legacy = listOf("menu-accepted", "menu-starting", "menu-override", "menu-workers").map { File(dir, it) }
             val claim = File(dir, "quest-claimed-ns")
             val mailbox = File(dir, "xr-request-ns")
             val quest = File(dir, "quest-request-ns")

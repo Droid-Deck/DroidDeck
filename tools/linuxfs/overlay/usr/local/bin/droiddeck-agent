@@ -1391,10 +1391,6 @@ def legacy_menu_action(helper, action, requested, timeout):
         latest_start = int(started.read_text()) if started.exists() else 0
         launched_at = int(launch.read_text()) if launch.exists() else latest_start
         latest_stop = int(stopped.read_text()) if stopped.exists() else 0
-        if starting and requested < starting[1]:
-            if requested > latest_stop:
-                write_json(stopped, requested)
-            return 0, ""
         accepted = state / "menu-accepted"
         workers = state / "menu-workers"
         launches = []
@@ -1402,6 +1398,14 @@ def legacy_menu_action(helper, action, requested, timeout):
             owner, attempts = json.loads(workers.read_text())
             if owner == helper:
                 launches = attempts
+
+        if starting and requested < starting[1]:
+            if requested > latest_stop:
+                write_json(stopped, requested)
+            # A newer attempt may still fail, leaving a prior runtime to shut down.
+            if 0 < latest_start <= requested or any(stamp <= requested for stamp, _ in launches):
+                return None, ""
+            return 0, ""
 
         def record_start(stamp, origin, session):
             if session:
@@ -1476,8 +1480,9 @@ def legacy_menu_action(helper, action, requested, timeout):
             launched_at = starting[1]
             if starting[1:] not in launches:
                 launches.append(starting[1:])
-        later = [entry for entry in launches if entry[0] > requested]
-        launches = [(stamp, pid) for stamp, pid in launches if 0 < stamp <= requested]
+        # An unqualified legacy Stop can cancel every worker, including a newer timed-out Start.
+        if any(stamp > requested for stamp, _ in launches):
+            return None, ""
         if custom:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1492,16 +1497,14 @@ def legacy_menu_action(helper, action, requested, timeout):
         if not predates:
             return 75, ""
         if custom:
-            # A custom helper can take start.lock itself during shutdown.
+            # Direct starts take menu.lock shared. Keep it exclusive while the override takes start.lock.
             fcntl.flock(lock, fcntl.LOCK_UN)
         done = subprocess.run(["sh", helper, "stop"], stdin=subprocess.DEVNULL, capture_output=True,
                               timeout=max(0, deadline - time.monotonic()), pass_fds=() if custom else (lock.fileno(),))
         if custom and done.returncode == 0:
             if requested > latest_stop:
                 write_json(stopped, requested)
-            if later:
-                write_json(workers, [helper, later])
-            elif launches:
+            if launches:
                 workers.unlink(missing_ok=True)
         return done.returncode, ""
 
@@ -1576,7 +1579,7 @@ def steamvr(req):
                 code, output = 124, "SteamVR start timed out"
             if code is None:
                 if action == "stop-before" and helper != VR_HELPER:
-                    # A later unqualified Stop could reach a direct launch outside menu.lock.
+                    # A retry after the lock handoff needs a fresh click time.
                     return {"action": action, "exitCode": 75, "output": "Retry Stop after the current launch settles"}
                 return {"action": action, "exitCode": 76, "lockTimedOut": True, "output": ""}
             return {"action": action, "exitCode": code, "output": output}

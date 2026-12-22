@@ -502,6 +502,40 @@ class AgentTest(unittest.TestCase):
             self.assertEqual("200", (state / "stopped-ns").read_text())
             self.assertEqual(75, agent.legacy_menu_action(str(helper), "start", 100, 1)[0])
 
+    def test_stop_reports_busy_when_a_newer_pending_start_may_leave_an_old_runtime(self):
+        import fcntl
+        runtime = self.dir / "runtime"
+        state = runtime / "droiddeck-steamvr"
+        helper = self.vr_helper('case "$1" in lifecycle) exit 2 ;; stop) touch "$XDG_RUNTIME_DIR/stopped" ;; esac\n')
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime)}):
+            self.assertEqual(0, agent.main(["--steamvr-start", "100"]))
+            with (state / "menu-start.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                (state / "menu-starting").write_text(json.dumps([str(helper), 300, 9]))
+                response = self.ask({"kind": "vr", "action": "stop-before", "requestedAtNs": 200})
+                self.assertEqual(75, response["exitCode"])
+                self.assertIn("Retry Stop", response["output"])
+                self.assertEqual("200", (state / "stopped-ns").read_text())
+                self.assertFalse((runtime / "stopped").exists())
+            self.assertEqual(0, agent.main(["--steamvr-stop-before", "400"]))
+            self.assertTrue((runtime / "stopped").exists())
+
+    def test_stop_does_not_cancel_a_newer_timed_out_worker(self):
+        runtime = self.dir / "runtime"
+        state = runtime / "droiddeck-steamvr"
+        state.mkdir(parents=True)
+        helper = self.vr_helper('case "$1" in lifecycle) exit 2 ;; stop) touch "$XDG_RUNTIME_DIR/stopped" ;; esac\n')
+        workers = state / "menu-workers"
+        workers.write_text(json.dumps([str(helper), [[100, 8], [300, 9]]]))
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime)}):
+            self.assertEqual(75, agent.main(["--steamvr-stop-before", "200"]))
+            self.assertFalse((runtime / "stopped").exists())
+            self.assertFalse((state / "stopped-ns").exists())
+            self.assertTrue(workers.exists())
+            self.assertEqual(0, agent.main(["--steamvr-stop-before", "400"]))
+            self.assertTrue((runtime / "stopped").exists())
+            self.assertFalse(workers.exists())
+
     def test_timeout_keeps_worker_identity_until_stop_succeeds(self):
         runtime = self.dir / "runtime"
         state = runtime / "droiddeck-steamvr"

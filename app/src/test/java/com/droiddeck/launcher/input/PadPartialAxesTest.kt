@@ -126,6 +126,25 @@ class PadPartialAxesTest {
         assertEquals(-0.6f, pad().rightY)
     }
 
+    @Test fun rejectedHatMotionWithFullSlotsCannotChooseTheRightStickLayout() {
+        val pads = (60..63).map { id -> device(MotionEvent.AXIS_Y, id = id).also { motion(it) } }
+        val extra = device(MotionEvent.AXIS_RX, MotionEvent.AXIS_RY, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ,
+            MotionEvent.AXIS_HAT_X, id = 64)
+        bridge.controllerAdded()
+        motion(extra, MotionEvent.AXIS_HAT_X to 1f, MotionEvent.AXIS_Z to -1f, MotionEvent.AXIS_RZ to -1f,
+            handled = false)
+        bridge.setExcluded { it == pads.first().id }
+        bridge.onDeviceRemoved(pads.first().id)
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(PadBridge.CONTROLLER_SETTLE_MS))
+        motion(extra, MotionEvent.AXIS_RX to -1f, MotionEvent.AXIS_RY to -1f)
+        assertEquals(extra.id, PadBridge.controllerForSlot(0))
+        assertEquals(0f, pad().rightX)
+        assertEquals(0f, pad().rightY)
+        motion(extra, MotionEvent.AXIS_Z to 0.7f, MotionEvent.AXIS_RZ to -0.8f)
+        assertEquals(0.7f, pad().rightX)
+        assertEquals(-0.8f, pad().rightY)
+    }
+
     @Test fun ignoredMotionDuringDiscoveryCannotChooseTheRightStickLayout() {
         val device = device(MotionEvent.AXIS_RX, MotionEvent.AXIS_RY, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ)
         bridge.controllerAdded()
@@ -522,8 +541,9 @@ class PadPartialAxesTest {
         try { assertEquals(handled, bridge.onMotionEvent(event)) } finally { event.recycle() }
     }
 
-    private fun device(vararg axes: Int, wired: Boolean = false, zeroToOneAxes: Set<Int> = emptySet()): InputDevice {
-        val builder = InputDeviceBuilder.newBuilder().setId(60).setName("partial pad")
+    private fun device(vararg axes: Int, wired: Boolean = false, zeroToOneAxes: Set<Int> = emptySet(),
+                       id: Int = 60): InputDevice {
+        val builder = InputDeviceBuilder.newBuilder().setId(id).setName("partial pad")
             .setDescriptor("partial-pad").setExternal(true)
             .setSources(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK)
             .setKeyboardType(InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC)

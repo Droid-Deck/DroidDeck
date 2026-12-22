@@ -935,9 +935,11 @@ public final class PadBridge {
             if (capture.suppressHat(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, hatY, menu)) hatY = 0f;
         }
         boolean waiting = controllersSettling && playerSlot(device.getId()) < 0 && !pressesHat(hatX, hatY);
-        if (waiting && capture == null) return true;
+        boolean captured = capture != null && (menu || !focused);
+        int slot = waiting || captured ? -1 : inputSlotFor(device);
+        if (slot < 0 && capture == null) return waiting;
         int side = JoyCon.side(device);
-        boolean rxRyStick = side < 0 && Boolean.TRUE.equals(rightStickUsesRxRy(event, device, rightStickLayouts, !waiting));
+        boolean rxRyStick = side < 0 && Boolean.TRUE.equals(rightStickUsesRxRy(event, device, rightStickLayouts, slot >= 0));
         float lx = event.getAxisValue(MotionEvent.AXIS_X);
         float ly = event.getAxisValue(MotionEvent.AXIS_Y);
         float rx = event.getAxisValue(rxRyStick ? MotionEvent.AXIS_RX : MotionEvent.AXIS_Z);
@@ -962,9 +964,8 @@ public final class PadBridge {
             if (side < 0 && capture.suppressStick(RIGHT_STICK, rx, ry, stickDeadZone, menu)) rx = ry = 0f;
             if (hasLeft && capture.suppressAxis(KeyEvent.KEYCODE_BUTTON_L2, lt != 0f, menu)) lt = 0f;
             if (hasRight && capture.suppressAxis(KeyEvent.KEYCODE_BUTTON_R2, rt != 0f, menu)) rt = 0f;
-            if (waiting || menu || !focused) return true;
+            if (waiting || captured) return true;
         }
-        int slot = inputSlotFor(device);
         if (slot < 0) return false;
         if (event.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD) {
             if (reinjectedDevice != NO_CONTROLLER && reinjectedDevice != device.getId()) releaseMotion(reinjectedDevice);
