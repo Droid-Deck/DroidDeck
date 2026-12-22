@@ -25,4 +25,21 @@ int main()
 	expect( screen_fit( 0, 0, 1280, 720, 1280, 720, false ), 1280, 720, true );
 	expect( screen_fit( 0, 0, 0, 0, 1280, 720, false ), 1280, 720, true );
 	expect( screen_fit( 0, 0, 900, 9000, 1280, 720, true ), 0, 0, false );
+
+	const screen_fit_t desktop = screen_fit( 0, 0, 900, 800, 1280, 720, true );
+	const screen_fit_t steam_game = screen_fit( 0, 0, 900, 800, 1280, 720, false );
+	const screen_fit_t covering = screen_fit( 0, 0, 1366, 768, 1280, 720, false );
+	const screen_fit_t moved = screen_fit( 8, 8, 1366, 768, 1280, 720, false );
+	const screen_fit_t small = screen_fit( 0, 0, 800, 600, 1280, 720, false );
+	assert( screen_fit_next( desktop, false, false ) == screen_fit_step::grow );
+	assert( screen_fit_next( desktop, true, true ) == screen_fit_step::grow );
+	assert( screen_fit_next( steam_game, true, false ) == screen_fit_step::restore );
+	assert( screen_fit_next( steam_game, false, false ) == screen_fit_step::keep );
+	assert( screen_fit_next( covering, false, false ) == screen_fit_step::grow );
+	assert( screen_fit_next( covering, true, false ) == screen_fit_step::grow );
+	assert( screen_fit_next( moved, true, true ) == screen_fit_step::keep );
+	assert( screen_fit_next( moved, true, false ) == screen_fit_step::restore );
+	assert( screen_fit_next( small, true, true ) == screen_fit_step::restore );
+	assert( screen_fit_next( small, true, false ) == screen_fit_step::restore );
+	assert( screen_fit_next( small, false, false ) == screen_fit_step::keep );
 }

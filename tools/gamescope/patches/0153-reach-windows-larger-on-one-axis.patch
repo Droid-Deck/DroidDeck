@@ -1,9 +1,9 @@
 diff --git a/src/screen_fit.h b/src/screen_fit.h
 new file mode 100644
-index 0000000..12221f1
+index 0000000..34da3c9
 --- /dev/null
 +++ b/src/screen_fit.h
-@@ -0,0 +1,26 @@
+@@ -0,0 +1,42 @@
 +#pragma once
 +
 +#include <algorithm>
@@ -30,8 +30,24 @@ index 0000000..12221f1
 +		return { 0, 0, false };
 +	return { std::max( w, base_w ), std::max( h, base_h ), false };
 +}
++
++enum class screen_fit_step
++{
++	keep,
++	grow,
++	restore,
++};
++
++static inline screen_fit_step screen_fit_next( const screen_fit_t &fit, bool grown, bool grown_for_window )
++{
++	if ( !fit.fits && fit.width )
++		return screen_fit_step::grow;
++	if ( grown && ( fit.fits || !grown_for_window ) )
++		return screen_fit_step::restore;
++	return screen_fit_step::keep;
++}
 diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
-index 0bbe9aa..fd4a8ee 100644
+index 0bbe9aa..aa93f3b 100644
 --- a/src/steamcompmgr.cpp
 +++ b/src/steamcompmgr.cpp
 @@ -87,6 +87,7 @@
@@ -42,7 +58,7 @@ index 0bbe9aa..fd4a8ee 100644
  #include "mangoapp_config.h"
  #include "vblankmanager.hpp"
  #include "log.hpp"
-@@ -5094,22 +5095,22 @@ fit_root_to_focus_window( xwayland_ctx_t *ctx )
+@@ -5094,27 +5095,32 @@ fit_root_to_focus_window( xwayland_ctx_t *ctx )
  	const int nWindowHeight = bGame ? w->xwayland().a.height : 0;
  	const int nBaseWidth = ctx->nFitRestoreWidth ? ctx->nFitRestoreWidth : ctx->root_width;
  	const int nBaseHeight = ctx->nFitRestoreWidth ? ctx->nFitRestoreHeight : ctx->root_height;
@@ -50,11 +66,14 @@ index 0bbe9aa..fd4a8ee 100644
 -	const bool bPlausible = nWindowWidth <= 8192 && nWindowHeight <= 8192;
 +	const bool bDesktopApp = bGame && screen_fit_single_axis( steamMode, win_has_game_id( w ), win_is_override_redirect( w ) );
 +	const screen_fit_t fit = screen_fit( nWindowX, nWindowY, nWindowWidth, nWindowHeight, nBaseWidth, nBaseHeight, bDesktopApp );
++
++	const Window fitWindow = bGame ? w->xwayland().id : None;
++	const screen_fit_step eStep = screen_fit_next( fit, ctx->nFitRestoreWidth != 0, fitWindow == ctx->fitWindow );
  
  	int nWidth = 0;
  	int nHeight = 0;
 -	if ( bGame && bCoversBase && bPlausible && ( nWindowWidth > nBaseWidth || nWindowHeight > nBaseHeight ) )
-+	if ( bGame && !fit.fits && fit.width )
++	if ( eStep == screen_fit_step::grow )
  	{
  		if ( !ctx->nFitRestoreWidth )
  		{
@@ -63,15 +82,22 @@ index 0bbe9aa..fd4a8ee 100644
  		}
 -		nWidth = nWindowWidth;
 -		nHeight = nWindowHeight;
++		ctx->fitWindow = fitWindow;
 +		nWidth = fit.width;
 +		nHeight = fit.height;
  	}
 -	else if ( ctx->nFitRestoreWidth && nWindowWidth <= ctx->nFitRestoreWidth && nWindowHeight <= ctx->nFitRestoreHeight )
-+	else if ( ctx->nFitRestoreWidth && fit.fits )
++	else if ( eStep == screen_fit_step::restore )
  	{
  		nWidth = ctx->nFitRestoreWidth;
  		nHeight = ctx->nFitRestoreHeight;
-@@ -5438,7 +5439,7 @@ void xwayland_ctx_t::DetermineAndApplyFocus( const std::vector< steamcompmgr_win
+ 		ctx->nFitRestoreWidth = 0;
+ 		ctx->nFitRestoreHeight = 0;
++		ctx->fitWindow = None;
+ 	}
+ 
+ 	if ( !nWidth || ( nWidth == ctx->root_width && nHeight == ctx->root_height ) )
+@@ -5438,7 +5444,7 @@ void xwayland_ctx_t::DetermineAndApplyFocus( const std::vector< steamcompmgr_win
  	// middle reachable. Override redirect windows sit where the client wants
  	// them, and the cached geometry can trail a granted move, so read live.
  	XWindowAttributes placeAttr;
@@ -80,7 +106,7 @@ index 0bbe9aa..fd4a8ee 100644
  	     XGetWindowAttributes( ctx->dpy, w->xwayland().id, &placeAttr ) )
  	{
  		const focus_placement_t place = focus_placement( placeAttr.x, placeAttr.y, placeAttr.width, placeAttr.height, ctx->root_width, ctx->root_height );
-@@ -5480,7 +5481,7 @@ void xwayland_ctx_t::DetermineAndApplyFocus( const std::vector< steamcompmgr_win
+@@ -5480,7 +5486,7 @@ void xwayland_ctx_t::DetermineAndApplyFocus( const std::vector< steamcompmgr_win
  			}
  		}
  	}
@@ -89,3 +115,15 @@ index 0bbe9aa..fd4a8ee 100644
  	{
  		handle_desktop_window( w );
  	}
+diff --git a/src/xwayland_ctx.hpp b/src/xwayland_ctx.hpp
+index 525b155..d2e34ad 100644
+--- a/src/xwayland_ctx.hpp
++++ b/src/xwayland_ctx.hpp
+@@ -89,6 +89,7 @@ struct xwayland_ctx_t final : public gamescope::IWaitable
+ 	focus_t 		focus;
+ 	int nFitRestoreWidth = 0;
+ 	int nFitRestoreHeight = 0;
++	Window fitWindow = None;
+ 	bool bFitPending = false;
+ 	Window 			currentKeyboardFocusWindow;
+ 	Window			focusControlWindow;

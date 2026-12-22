@@ -596,8 +596,9 @@ larger on one axis only, so it was scaled to fit and fully drawn, while X kept t
 screen now also grows on the axis such a window overflows. Steam games keep the screen size they had. Outside a Steam
 session every window has its own ID as app ID, so the rule applies to all of them there. The window is placed after the
 screen has its new size, which brings a window centred past the top edge back to the origin. A desktop window that fills
-the screen is not resized either until then, or it would be cut back to the old size. `tests/screen-fit.cpp` covers the
-sizes.
+the screen is not resized either until then, or it would be cut back to the old size. The screen goes back to its own
+size for a window that fits, and for another window that may not grow it. It stays for the window it grew for, so moving
+that window off the origin does not make the screen flap. `tests/screen-fit.cpp` covers the sizes and these steps.
 
 ## 0154 The drawn cursor follows windows away from the screen origin
 
