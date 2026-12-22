@@ -1567,19 +1567,41 @@ def seed_ea_install_guards(prefix, guards):
     if not blocks:
         return False
     try:
-        record = Path(prefix) / EA_GUARDS
-        kept = [entry for entry in seeded_ea_guards(prefix) if entry[:2] not in [new[:2] for new in seeded]]
-        staged = record.with_name(EA_GUARDS + ".tmp")
-        staged.write_text(json.dumps(kept + seeded), encoding="utf-8")
-        staged.replace(record)
         st = reg.stat()
-        with reg.open("a", encoding="utf-8") as out:
-            out.write("".join(blocks))
-        os.utime(reg, ns=(st.st_atime_ns, st.st_mtime_ns))
+        before = read_ea_guards(prefix)
+        kept = [entry for entry in seeded_ea_guards(prefix) if entry[:2] not in [new[:2] for new in seeded]]
+        write_ea_guards(prefix, json.dumps(kept + seeded).encode("utf-8"))
+        try:
+            with reg.open("a", encoding="utf-8") as out:
+                out.write("".join(blocks))
+            os.utime(reg, ns=(st.st_atime_ns, st.st_mtime_ns))
+        except OSError:
+            if reg.stat().st_size != st.st_size:
+                os.truncate(reg, st.st_size)
+                os.utime(reg, ns=(st.st_atime_ns, st.st_mtime_ns))
+            if before is None:
+                forget_ea_guards(prefix)
+            else:
+                write_ea_guards(prefix, before)
+            raise
         return True
     except OSError as error:
         print("droiddeck-game-env: EA install script markers not written (%s)" % error, file=sys.stderr)
         return False
+
+
+def read_ea_guards(prefix):
+    try:
+        return (Path(prefix) / EA_GUARDS).read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def write_ea_guards(prefix, data):
+    record = Path(prefix) / EA_GUARDS
+    staged = record.with_name(EA_GUARDS + ".tmp")
+    staged.write_bytes(data)
+    staged.replace(record)
 
 
 def seeded_ea_guards(prefix):
@@ -1609,6 +1631,7 @@ def drop_ea_install_guards(prefix):
                     continue
             kept.append(line)
         if not dropped:
+            forget_ea_guards(prefix)
             return False
         st = reg.stat()
         staged = reg.with_name(reg.name + ".droiddeck-tmp")
