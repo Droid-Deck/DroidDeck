@@ -25,6 +25,7 @@ object WinComponents {
     private const val SELECTION = "wincomponents.json"
     private const val GUEST_SELECTION = "root/.config/droiddeck/wincomponents.json"
     private const val STORE = "opt/droiddeck/wincomponents"
+    private const val NATIVE_KEY = "native"
     private val ID = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
     private val FILE_STEPS = setOf("download_archive", "archive_extract", "copy_dll", "copy_file", "override_dll", "register_dll")
     private val INSTALLER_STEPS = setOf("install_exe", "install_msi")
@@ -166,14 +167,18 @@ object WinComponents {
         else -> true
     }
 
-    internal fun installedVersion(directory: File, revision: Int): String? = runCatching {
+    internal fun installedVersion(directory: File, revision: Int, native: List<String> = emptyList()): String? = runCatching {
         val meta = JSONObject(File(directory, "component.json").readText())
-        if (meta.optInt("revision", 0) < revision) null else meta.optString("version", "?")
+        val placed = meta.optJSONArray(NATIVE_KEY)?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
+        val installed = meta.optInt("revision", 0)
+        if (installed < revision || installed == revision && !placed.containsAll(native)) null else meta.optString("version", "?")
     }.getOrNull()
 
-    fun installed(context: Context, id: String): String? = installedVersion(
-        File(LinuxRuntime.rootDir(context), "$STORE/$id"), cached(context)?.firstOrNull { it.name == id }?.revision ?: 0,
-    )
+    private fun installedVersion(directory: File, c: Component?): String? =
+        installedVersion(directory, c?.revision ?: 0, c?.let { nativePlaced(it) }.orEmpty())
+
+    fun installed(context: Context, id: String): String? =
+        installedVersion(File(LinuxRuntime.rootDir(context), "$STORE/$id"), cached(context)?.firstOrNull { it.name == id })
 
     internal fun downloadedIds(store: File): List<String> =
         store.listFiles { f -> f.isDirectory && validId(f.name) }.orEmpty()
@@ -182,9 +187,9 @@ object WinComponents {
     fun downloadedIds(context: Context): List<String> = downloadedIds(File(LinuxRuntime.rootDir(context), STORE))
 
     fun installedIds(context: Context): List<String> {
-        val revisions = cached(context).orEmpty().associate { it.name to it.revision }
+        val catalog = cached(context).orEmpty().associateBy { it.name }
         return File(LinuxRuntime.rootDir(context), STORE).listFiles { f -> f.isDirectory && validId(f.name) }
-            .orEmpty().filter { installedVersion(it, revisions[it.name] ?: 0) != null }.map { it.name }.sorted()
+            .orEmpty().filter { installedVersion(it, catalog[it.name]) != null }.map { it.name }.sorted()
     }
 
     fun install(context: Context, c: Component, all: Map<String, Component>, onProgress: (Progress) -> Unit): String? =
@@ -332,49 +337,65 @@ object WinComponents {
                 val sub = dest.substringAfter('/', "")
                 copyMatching(from, step.str("file_name"), File(staging, if (sub.isEmpty()) base else "$base/$sub"), arch)
             }
-            "override_dll" -> {
-                fun add(dll: String, type: String) {
-                    if (dll.isEmpty()) return
-                    overrides += when (type.ifEmpty { "native,builtin" }) {
-                        "native,builtin" -> dll
-                        "native" -> "$dll=n"
-                        "builtin" -> "$dll=b"
-                        "builtin,native" -> "$dll=b,n"
-                        else -> dll
-                    }
-                }
-                add(step.str("dll"), step.str("type"))
-                step.json.optJSONArray("bundle")?.let { b ->
-                    for (i in 0 until b.length()) b.getJSONObject(i).let { add(it.optString("value"), it.optString("data")) }
-                }
-            }
+            "override_dll" -> overrides += overrideEntries(step)
             "register_dll" -> Unit
             else -> return "unsupported step ${step.action}"
             }
-        }
-        } finally {
-            runtimeDirs.forEach { FileUtils.delete(it) }
-            FileUtils.delete(temp)
         }
         if (registry.isNotEmpty()) {
             val file = File(staging, "registry.json")
             val values = runCatching { JSONObject(file.readText()).optJSONArray("values") }.getOrNull() ?: JSONArray()
             registry.forEach { values.put(it) }
-            FileUtils.writeString(file, JSONObject().put("version", 1).put("values", values).toString(1))
+            if (!FileUtils.writeString(file, JSONObject().put("version", 1).put("values", values).toString(1))) return "could not write the registry values"
         }
         val version = msi?.optString("version")?.takeIf { it.isNotEmpty() }
             ?: Regex("""\b(\d+\.\d+(\.\d+)*)\b""").find(c.description)?.value ?: "catalog"
         val meta = JSONObject()
             .put("id", c.name).put("version", version).put("revision", c.revision)
             .put("overrides", JSONArray(overrides.distinct()))
+            .put(NATIVE_KEY, JSONArray(nativePlaced(c)))
             .put("requires", JSONArray(c.dependencies))
         msi?.let { meta.put("kind", it.optString("kind", "msi")).put("product", it.optString("product")).put("notes", it.optJSONArray("notes") ?: JSONArray()) }
-        FileUtils.writeString(File(staging, "component.json"), meta.toString(1))
+        if (!FileUtils.writeString(File(staging, "component.json"), meta.toString(1))) return "could not write the component metadata"
         val target = File(root, "$STORE/${c.name}")
         FileUtils.delete(target)
         if (!staging.renameTo(target)) return "could not place the files"
         return null
+        } finally {
+            runtimeDirs.forEach { FileUtils.delete(it) }
+            FileUtils.delete(temp)
+            FileUtils.delete(staging)
+        }
     }
+
+    private fun overrideEntries(step: Step): List<String> {
+        val entries = ArrayList<String>()
+        fun add(dll: String, type: String) {
+            if (dll.isEmpty()) return
+            entries += when (type.ifEmpty { "native,builtin" }) {
+                "native,builtin" -> dll
+                "native" -> "$dll=n"
+                "builtin" -> "$dll=b"
+                "builtin,native" -> "$dll=b,n"
+                else -> dll
+            }
+        }
+        add(step.str("dll"), step.str("type"))
+        step.json.optJSONArray("bundle")?.let { b ->
+            for (i in 0 until b.length()) b.optJSONObject(i)?.let { add(it.optString("value"), it.optString("data")) }
+        }
+        return entries
+    }
+
+    internal fun nativeOnly(c: Component): List<String> = c.steps.filter { it.action == "override_dll" }
+        .flatMap { overrideEntries(it) }.filter { it.endsWith("=n") }.map { it.removeSuffix("=n") }.filter { validId(it) }.distinct()
+
+    internal fun nativePlaced(c: Component): List<String> =
+        if (!hasSnapshot(c) && c.steps.any { it.action in INSTALLER_STEPS }) nativeOnly(c) else emptyList()
+
+    internal fun packageArgs(c: Component, installer: String, out: String): List<String> =
+        listOf(MSI_INSTALL) + nativeOnly(c).takeIf { it.isNotEmpty() }?.let { listOf("--native", it.joinToString(",")) }.orEmpty() +
+            listOf(installer, out)
 
     private fun installSnapshot(context: Context, c: Component, staging: File, work: File, onProgress: (Progress) -> Unit): Pair<JSONObject?, String> {
         val root = LinuxRuntime.rootDir(context)
@@ -445,7 +466,9 @@ object WinComponents {
         }
         onProgress(Progress(c.name, "writing the registry values", Phase.INSTALL, 95))
         val values = snapshot.optJSONArray("registry") ?: JSONArray()
-        FileUtils.writeString(File(staging, "registry.json"), JSONObject().put("version", 1).put("values", values).toString(1))
+        if (!FileUtils.writeString(File(staging, "registry.json"), JSONObject().put("version", 1).put("values", values).toString(1))) {
+            return null to "could not write the registry values"
+        }
         if (placed == 0 && values.length() == 0) return null to "the recording holds nothing to install"
         val recorded = snapshot.optString("recorded").take(10)
         val installerVersion = snapshot.optJSONObject("installer")?.optString("name").orEmpty()
@@ -500,7 +523,7 @@ object WinComponents {
             onProgress(Progress(c.name, "installing", Phase.INSTALL, 0))
             var result: JSONObject? = null
             var problem: String? = null
-            val status = GuestCommand.run(context, guest(listOf(MSI_INSTALL, "/$MSI_CACHE/${file.name}", "/$STORE/${staging.name}")),
+            val status = GuestCommand.run(context, guest(packageArgs(c, "/$MSI_CACHE/${file.name}", "/$STORE/${staging.name}")),
                 logName = "wincomponents-${c.name}") { line ->
                 when {
                     line.startsWith("progress ") -> engineLine(line.removePrefix("progress ")).let { (text, pct) -> onProgress(Progress(c.name, text, Phase.INSTALL, pct)) }
