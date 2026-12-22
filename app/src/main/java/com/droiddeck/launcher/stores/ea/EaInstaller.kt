@@ -26,6 +26,7 @@ internal class EaInstaller(
     private val cancelled = AtomicBoolean(false)
 
     override fun run(handle: DownloadQueue.JobHandle): String? {
+        if (cancelled.get() || handle.isCancelled) return null
         handle.stage(DownloadStage.MANIFEST, app.getString(R.string.stores_sync_sign_in))
         var token = EaAuth.accessToken(app) ?: throw IllegalStateException("Not signed in to EA")
         val url = try {
@@ -39,6 +40,7 @@ internal class EaInstaller(
         val version = runCatching { EaApi.offers(token, listOf(item.id)).firstOrNull()?.gameVersion }.getOrNull().orEmpty()
             .ifEmpty { game?.version.orEmpty() }
         val cover = item.tallImageUrl ?: item.imageUrl
+        if (cancelled.get() || handle.isCancelled) return null
         StoreInstalls.begin(folder, Store.EA, item.id, item.title, cover, item.imageUrl)
         if (cancelled.get()) return null
 
