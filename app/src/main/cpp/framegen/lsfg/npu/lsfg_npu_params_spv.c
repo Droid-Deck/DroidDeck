@@ -174,7 +174,12 @@ static int un(lnp_spv* s, int op, int x, int dt) {
 /* -2: operands that are not of the result's type */
 static int bin(lnp_spv* s, int op, int x, int y, int dt) {
     if (x < 0 || y < 0) return x < y ? x : y;
-    if (s->node[x].dt != dt || s->node[y].dt != dt || is_float(dt) == (op == OP_IADD || op == OP_ISUB || op == OP_IMUL)) return -2;
+    int iop = op == OP_IADD || op == OP_ISUB || op == OP_IMUL;
+    if (is_float(dt) == iop) return -2;
+    for (int k = 0; k < 2; k++) {   /* integer ops take either signedness: DXVK's registers are untyped */
+        int adt = s->node[k ? y : x].dt;
+        if (adt != dt && !(iop && (adt == DT_U32 || adt == DT_I32) && (dt == DT_U32 || dt == DT_I32))) return -2;
+    }
     int cx = is_const(s, x), cy = is_const(s, y);
     if (cx && cy) {
         if (op == OP_IADD || op == OP_ISUB || op == OP_IMUL) {
@@ -211,6 +216,32 @@ nofold:;
         if (cy && vy == 1) return x;
     }
     return mk_op(s, op, dt, 2, x, y, 0);
+}
+
+/* a 32-bit reinterpretation; pairs cancel, and between the two integer types only the signedness changes */
+static int bitcast(lnp_spv* s, int x, int dt) {
+    int from = s->node[x].dt;
+    if (from == dt) return x;
+    if (from == DT_F16 || from == DT_B || dt == DT_F16 || dt == DT_B) return -2;
+    if (is_const(s, x)) {
+        uint32_t bits;
+        double f = s->node[x].fv;
+        if (from != DT_F32) bits = (uint32_t)(uint64_t)s->node[x].iv[0];
+        else if (f != f) bits = (uint32_t)s->node[x].iv[0];
+        else { float g = (float)f; memcpy(&bits, &g, 4); }
+        if (dt != DT_F32) return mk_const(s, dt, 0, (int64_t)bits, 1);
+        if (f32_bits(bits) == f32_bits(bits)) return mk_const(s, dt, (double)f32_bits(bits), 0, 0);
+        lnp_node n;                                   /* a mask of D3D's as a NaN: its bits kept, never merged */
+        memset(&n, 0, sizeof n);
+        n.op = OP_CONST; n.dt = DT_F32; n.fv = NAN; n.iv[0] = bits;
+        return mk(s, n);
+    }
+    if (!is_float(from) && !is_float(dt)) return x;
+    if (s->node[x].op == OP_BITCAST) {
+        int in = s->node[x].a[0], idt = s->node[in].dt;
+        if (idt == dt || (!is_float(idt) && !is_float(dt))) return in;
+    }
+    return mk_op(s, OP_BITCAST, dt, 1, x, 0, 0);
 }
 
 static int cvt(lnp_spv* s, int x, int dt, int kind) {
@@ -496,6 +527,10 @@ typedef struct {
     const lnp_set* sets; int nsets;
     int glsl, ubo_var, ubo_ty;
     int32_t* mnames; int nmn, cmn;            /* (struct type, member, name string offset) */
+    const lnp_cbuf* cb;                       /* DXVK's output: the constant buffer's fields, or NULL */
+    sv* reg;                                  /* DXVK's output: what each private variable holds */
+    int32_t *fn_at, *fn_end;                  /* DXVK's output: each function's body, as word offsets */
+    int depth;
 } ctx;
 
 #define FAIL(...) lnp_fail(c->e, LSFG_NPU_PARAMS_ESHADER, __VA_ARGS__)
@@ -657,7 +692,93 @@ static const char* member_name(ctx* c, int st, int m) {
     return NULL;
 }
 
+/* ---- DXVK's output: registers are private vec4 variables; cb0 is struct { vec4 m[] } at the D3D offsets */
+static int is_reg(ctx* c, int vid) { return c->cb && (c->gvar_sc[vid] == 6 || c->gvar_sc[vid] == 7); }
+
+/* what a register holds; never written yet: undefined lanes */
+static int reg_value(ctx* c, int vid, sv* out) {
+    if (c->reg[vid].k != V_NONE) { *out = c->reg[vid]; return 0; }
+    int pt = c->gvar_ty[vid], t = c->t[pt].b, dt = sdt(c, t, 0);
+    if (dt < 0 || (c->t[t].k != T_VEC && c->t[t].k != T_FLOAT && c->t[t].k != T_INT)) return FAIL("a register of an unsupported type");
+    int n = c->t[t].k == T_VEC ? c->t[t].b : 1, nodes[16];
+    for (int k = 0; k < n; k++) if ((nodes[k] = mk_op(c->s, OP_UNDEF, dt, 0, 0, 0, 0)) < 0) return NOMEM();
+    if (n == 1) { *out = sv_node(nodes[0]); return 0; }
+    int at = vp_alloc(c, n);
+    if (at < 0) return NOMEM();
+    for (int k = 0; k < n; k++) c->vp[at + k] = sv_node(nodes[k]);
+    out->k = V_COMP; out->n = n; out->x = at; out->y = 0;
+    return 0;
+}
+
+/* a register's lane through a pointer with one constant index, or the whole register */
+static int reg_lane(ctx* c, sv p, sv* whole, int* lane) {
+    int r = reg_value(c, p.x, whole);
+    *lane = -1;
+    if (r || p.k == V_VAR) return r;
+    int i = c->ip[p.y];
+    if (p.n != 1 || !is_const(c->s, i)) return FAIL("a register indexed by a variable");
+    *lane = (int)c->s->node[i].iv[0];
+    if (whole->k != V_COMP || *lane < 0 || *lane >= whole->n) return FAIL("a register lane out of range");
+    return 0;
+}
+
+static int reg_store(ctx* c, sv p, sv v) {
+    sv whole = {0};
+    int lane, r = reg_lane(c, p, &whole, &lane);
+    if (r) return r;
+    if (lane < 0) { c->reg[p.x] = v; return 0; }
+    int at = vp_alloc(c, whole.n);
+    if (at < 0) return NOMEM();
+    for (int k = 0; k < whole.n; k++) c->vp[at + k] = k == lane ? v : c->vp[whole.x + k];
+    sv nv = {V_COMP, whole.n, at, 0};
+    c->reg[p.x] = nv;
+    return 0;
+}
+
+/* the field at byte offset off, as a float lane: an integer field's bits are reinterpreted, as D3D does */
+static int cb_lane(ctx* c, int off) {
+    char name[48];
+    int is_float = 1;
+    snprintf(name, sizeof name, "cb%d", off);
+    for (int k = 0; k < c->cb->n; k++) {
+        const lnp_cb_field* f = &c->cb->f[k];
+        if (off < f->offset || off >= f->offset + f->size) continue;
+        if (f->size == 4) snprintf(name, sizeof name, "%.31s", f->name);
+        else snprintf(name, sizeof name, "%.31s[%d]", f->name, (off - f->offset) / 4);
+        is_float = f->is_float;
+        break;
+    }
+    int u = ufield(c, name, is_float ? DT_F32 : DT_U32);
+    return u < 0 ? u : bitcast(c->s, u, DT_F32);
+}
+
+static int cb_load(ctx* c, int id, sv p) {
+    const int32_t* idx = c->ip + p.y;
+    if (p.n < 2 || p.n > 3) return FAIL("a constant buffer read of an unsupported shape");
+    for (int k = 0; k < p.n; k++) if (!is_const(c->s, idx[k])) return FAIL("a pointer with a variable index");
+    int64_t m = c->s->node[idx[0]].iv[0], reg = c->s->node[idx[1]].iv[0];
+    const ty* st = &c->t[c->ubo_ty];
+    if (m != 0 || st->b != 1 || c->t[c->ip[st->a]].k != T_ARR || sdt(c, c->ip[st->a], 0) != DT_F32 || reg < 0 || reg >= 4096)
+        return FAIL("a constant buffer that is not an array of float vectors");
+    int nodes[4];
+    if (p.n == 3) {
+        int64_t lane = c->s->node[idx[2]].iv[0];
+        if (lane < 0 || lane > 3) return FAIL("component out of range");
+        nodes[0] = cb_lane(c, (int)(16 * reg + 4 * lane));
+        return set_nodes(c, id, nodes, 1, 0);
+    }
+    for (int k = 0; k < 4; k++) nodes[k] = cb_lane(c, (int)(16 * reg + 4 * k));
+    return set_nodes(c, id, nodes, 4, 1);
+}
+
 static int load(ctx* c, int id, sv p) {
+    if ((p.k == V_VAR || p.k == V_CHAIN) && is_reg(c, p.x)) {
+        sv whole = {0};
+        int lane, r = reg_lane(c, p, &whole, &lane);
+        if (r) return r;
+        return set_val(c, id, lane < 0 ? whole : c->vp[whole.x + lane]);
+    }
+    if (c->cb && p.k == V_CHAIN && p.x == c->ubo_var && c->builtin[p.x] < 0) return cb_load(c, id, p);
     if (p.k == V_VAR) {
         int vid = p.x, pt = c->gvar_ty[vid], inner = c->t[pt].k == T_PTR ? c->t[pt].b : 0;
         if (c->builtin[vid] >= 0) {
@@ -772,6 +893,14 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
             continue;
         }
         if (cur < 0) return FAIL("an instruction before the first label");
+        if (c->cb && !s->node[c->reach[cur]].iv[0]) {                       /* a block never run: its edges only */
+            if (op == 250) {
+                NEED(3);
+                if ((r = add_edge(c, cur, (int)a[1], c->reach[cur])) || (r = add_edge(c, cur, (int)a[2], c->reach[cur]))) return r;
+                continue;
+            }
+            if (op != 247 && op != 249) continue;
+        }
         if (op == 247) { NEED(1); if ((int)a[0] <= 0 || (int)a[0] >= c->bound) return FAIL("merge out of bound"); c->merge[a[0]] = cur; continue; }
         if (op == 249) { NEED(1); if ((r = add_edge(c, cur, (int)a[0], c->reach[cur]))) return r; continue; }
         if (op == 250) {                                                   /* BranchConditional */
@@ -973,7 +1102,88 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
             NEED(3);
             if ((r = get(c, (int)a[2], &x, 0)) || (r = set_val(c, (int)a[1], x))) return r;
             break;
-        case 115: case 112: {                                              /* FConvert, ConvertUToF */
+        case 62: {                                                         /* Store, to a register of DXVK's */
+            NEED(2);
+            if ((r = get(c, (int)a[0], &x, 0)) || (r = get(c, (int)a[1], &y, 0))) return r;
+            if ((x.k != V_VAR && x.k != V_CHAIN) || !is_reg(c, x.x)) return FAIL("a store to memory other than a register");
+            if ((r = reg_store(c, x, y))) return r;
+            break;
+        }
+        case 57: {                                                         /* FunctionCall, DXVK's entry point */
+            NEED(3);
+            int f = (int)a[2];
+            if (!c->cb || na != 3 || f <= 0 || f >= c->bound || !c->fn_at[f] || c->depth > 0) return FAIL("a function call");
+            c->depth++;
+            r = interpret(c, c->w + c->fn_at[f], c->fn_end[f] - c->fn_at[f], stop_after);
+            c->depth--;
+            if (r || (stop_after && s->nstore >= stop_after)) return r;
+            break;
+        }
+        case 124: {                                                        /* Bitcast */
+            NEED(3);
+            if ((r = get(c, (int)a[2], &x, 0))) return r;
+            int cnt = comps(c, x, xs, 16);
+            if (cnt < 0 || dt < 0 || cnt != (vecn ? vecn : 1)) return FAIL("an unsupported bitcast");
+            for (int k = 0; k < cnt; k++) nodes[k] = bitcast(s, xs[k], dt);
+            if ((r = set_nodes(c, (int)a[1], nodes, cnt, vecn > 0))) return r;
+            break;
+        }
+        case 169: {                                                        /* Select, on a condition that folds */
+            NEED(5);
+            sv cv = {0};
+            int cs[16];
+            if ((r = get(c, (int)a[2], &cv, 0)) || (r = get(c, (int)a[3], &x, 0)) || (r = get(c, (int)a[4], &y, 0))) return r;
+            int nc = comps(c, cv, cs, 16), nx = comps(c, x, xs, 16), ny = comps(c, y, ys, 16);
+            if (nc < 1 || nx < 1 || nx != ny || (nc != 1 && nc != nx)) return FAIL("an unsupported select");
+            for (int k = 0; k < nx; k++) {
+                int cn = cs[nc == 1 ? 0 : k], t1 = xs[k], t0 = ys[k];
+                if (is_const(s, cn)) { nodes[k] = s->node[cn].iv[0] ? t1 : t0; continue; }
+                /* step(e, v) as D3D writes it: (v >= e) to a mask of all ones, then to 1.0 or 0.0 */
+                const lnp_node* g = &s->node[cn];
+                int odt = s->node[t1].dt;
+                if (g->op != OP_STEP || !is_const(s, t1) || !is_const(s, t0) || cval(s, t0) != 0 || s->node[t0].dt != odt)
+                    return FAIL("a select that does not fold");
+                if (odt == DT_F32 && cval(s, t1) == 1.0) nodes[k] = bin(s, OP_STEP, g->a[0], g->a[1], DT_F32);
+                else if (!is_float(odt) && odt != DT_B && (uint32_t)s->node[t1].iv[0] == 0xFFFFFFFFu) nodes[k] = mk_op(s, OP_STEP, odt, 2, g->a[0], g->a[1], 0);
+                else return FAIL("a select that does not fold");
+            }
+            if ((r = set_nodes(c, (int)a[1], nodes, nx, x.k == V_COMP))) return r;
+            break;
+        }
+        case 106: {                                                        /* ImageQueryLevels */
+            NEED(3);
+            if ((r = get(c, (int)a[2], &x, 0))) return r;
+            if (x.k != V_IMG || (dt != DT_U32 && dt != DT_I32)) return FAIL("a level query of a non-image");
+            lnp_node nd;
+            memset(&nd, 0, sizeof nd);
+            nd.op = OP_SIZE; nd.dt = (uint8_t)dt; nd.iv[0] = x.x; nd.iv[1] = LNP_LEVELS;
+            int k = mk(s, nd);
+            if ((r = set_nodes(c, (int)a[1], &k, 1, 0))) return r;
+            break;
+        }
+        case 172: case 173: case 174: case 175: case 176: case 177: case 178: case 179:
+        case 180: case 182: case 184: case 186: case 188: case 190: {     /* integer and ordered float comparisons */
+            NEED(4);
+            if ((r = get(c, (int)a[2], &x, 0)) || (r = get(c, (int)a[3], &y, 0))) return r;
+            if (comps(c, x, xs, 16) != 1 || comps(c, y, ys, 16) != 1) return FAIL("a vector comparison");
+            int p = xs[0], q = ys[0], k;
+            if (op == 176 && is_const(s, p) && cval(s, p) == 0 && s->node[q].op == OP_SIZE && s->node[q].iv[1] == LNP_LEVELS)
+                k = bool_const(c, 1);                                      /* level 0 < the level count */
+            else if (c->cb && (op == 190 || op == 188) && (!is_const(s, p) || !is_const(s, q)))
+                k = op == 190 ? mk_op(s, OP_STEP, DT_B, 2, q, p, 0) : mk_op(s, OP_STEP, DT_B, 2, p, q, 0);   /* v >= e */
+            else if (!is_const(s, p) || !is_const(s, q)) return FAIL("a comparison that does not fold");
+            else {
+                double u = cval(s, p), v = cval(s, q);
+                int lt = u < v, eq = u == v, gt = u > v;
+                int o = op >= 180 ? (op - 180) / 2 : -1;                   /* 0 ==, 1 !=, 2 <, 3 >, 4 <=, 5 >= */
+                int w = op < 180 ? (op == 172 || op == 173 ? gt : op == 174 || op == 175 ? gt || eq : op == 176 || op == 177 ? lt : lt || eq)
+                        : o == 0 ? eq : o == 1 ? !eq && u == u && v == v : o == 2 ? lt : o == 3 ? gt : o == 4 ? lt || eq : gt || eq;
+                k = bool_const(c, w);
+            }
+            if ((r = set_nodes(c, (int)a[1], &k, 1, 0))) return r;
+            break;
+        }
+        case 115: case 112: case 111: {                                    /* FConvert, ConvertUToF, ConvertSToF */
             NEED(3);
             if ((r = get(c, (int)a[2], &x, 0))) return r;
             int cnt = comps(c, x, xs, 16);
@@ -1052,6 +1262,8 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
             if (nx != 1 || ny != 1) return FAIL("a vector comparison");
             int k;
             if (is_const(s, xs[0]) && is_const(s, ys[0])) k = bool_const(c, (cval(s, xs[0]) == cval(s, ys[0])) == (op == 170));
+            else if (c->cb && op == 171 && s->node[xs[0]].op == OP_STEP && is_const(s, ys[0]) && cval(s, ys[0]) == 0)
+                k = mk_op(s, OP_STEP, DT_B, 2, s->node[xs[0]].a[0], s->node[xs[0]].a[1], 0);   /* a step's mask, back to its test */
             else k = mk_op(s, op == 170 ? OP_EQ : OP_NE, DT_B, 2, xs[0], ys[0], 0);
             if ((r = set_nodes(c, (int)a[1], &k, 1, 0))) return r;
             break;
@@ -1099,6 +1311,56 @@ static int interpret(ctx* c, const uint32_t* body, int nbody, int stop_after) {
             } else if (fn == 48) {                                         /* Step */
                 NEED(6);
                 if ((r = ew2(c, (int)a[1], OP_STEP, (int)a[4], (int)a[5], dt))) return r;
+            } else if (c->cb && fn == 50) {                               /* Fma: the product, then the sum */
+                NEED(7);
+                sv v3[3];
+                int cn[3], cc[3][16];
+                for (int k = 0; k < 3; k++) {
+                    if ((r = get(c, (int)a[4 + k], &v3[k], 0))) return r;
+                    if ((cn[k] = comps(c, v3[k], cc[k], 16)) < 1) return FAIL("an unsupported fma");
+                }
+                int cnt = cn[0] > cn[1] ? cn[0] : cn[1];
+                cnt = cnt > cn[2] ? cnt : cn[2];
+                for (int k = 0; k < 3; k++) if (cn[k] != cnt && cn[k] != 1) return FAIL("vectors of different lengths");
+                for (int j = 0; j < cnt; j++) {
+                    int p = bin(s, OP_MUL, cc[0][cn[0] == 1 ? 0 : j], cc[1][cn[1] == 1 ? 0 : j], dt);
+                    nodes[j] = bin(s, OP_ADD, p, cc[2][cn[2] == 1 ? 0 : j], dt);
+                }
+                if ((r = set_nodes(c, (int)a[1], nodes, cnt, vecn > 0))) return r;
+            } else if (c->cb && (fn == 37 || fn == 40 || fn == 79 || fn == 80)) {   /* F/NMin, F/NMax: halves of a clamp */
+                NEED(6);
+                if ((r = get(c, (int)a[4], &x, 0)) || (r = get(c, (int)a[5], &y, 0))) return r;
+                int nx = comps(c, x, xs, 16), ny = comps(c, y, ys, 16), hi = fn == 37 || fn == 79;
+                if (nx < 1 || ny < 1 || (nx != ny && ny != 1 && nx != 1)) return FAIL("an unsupported min or max");
+                int cnt = nx > ny ? nx : ny;
+                for (int j = 0; j < cnt; j++) {
+                    int v = xs[nx == 1 ? 0 : j], b = ys[ny == 1 ? 0 : j];
+                    if (is_const(s, v) && !is_const(s, b)) { int t = v; v = b; b = t; }
+                    if (!is_const(s, b) || s->node[b].dt != dt || s->node[v].dt != dt) return FAIL("a min or max against a variable");
+                    double bv = cval(s, b);
+                    if (is_const(s, v)) {
+                        double vv = cval(s, v);
+                        nodes[j] = mk_const(s, dt, vv != vv ? bv : hi ? (bv < vv ? bv : vv) : (bv > vv ? bv : vv), 0, 0);
+                        continue;
+                    }
+                    int lo_n = mk_const(s, dt, -INFINITY, 0, 0), hi_n = mk_const(s, dt, INFINITY, 0, 0);
+                    if (lo_n < 0 || hi_n < 0) return NOMEM();
+                    const lnp_node* g = &s->node[v];
+                    if (g->op == OP_CLAMP && is_const(s, g->a[1]) && is_const(s, g->a[2])) {   /* the other half */
+                        double glo = cval(s, g->a[1]), ghi = cval(s, g->a[2]);
+                        if (hi && ghi == INFINITY && glo <= bv) { nodes[j] = mk_op(s, OP_CLAMP, dt, 3, g->a[0], g->a[1], b); continue; }
+                        if (!hi && glo == -INFINITY && bv <= ghi) { nodes[j] = mk_op(s, OP_CLAMP, dt, 3, g->a[0], b, g->a[2]); continue; }
+                    }
+                    nodes[j] = mk_op(s, OP_CLAMP, dt, 3, v, hi ? lo_n : b, hi ? b : hi_n);
+                }
+                if ((r = set_nodes(c, (int)a[1], nodes, cnt, vecn > 0))) return r;
+            } else if (c->cb && fn == 29) {                               /* Exp2(x) = exp(x ln 2) */
+                NEED(5);
+                if ((r = get(c, (int)a[4], &x, 0))) return r;
+                int cnt = comps(c, x, xs, 16), ln2 = mk_const(s, dt, 0.69314718055994530942, 0, 0);
+                if (cnt < 1) return FAIL("an unsupported exp2");
+                for (int k = 0; k < cnt; k++) { int m = bin(s, OP_MUL, xs[k], ln2, dt); nodes[k] = m < 0 ? m : un(s, OP_EXP, m, dt); }
+                if ((r = set_nodes(c, (int)a[1], nodes, cnt, x.k == V_COMP))) return r;
             } else return FAIL("GLSL.std.450 instruction %d", fn);
             break;
         }
@@ -1117,20 +1379,20 @@ static int read_string(const uint32_t* a, int na, int first, const char** out) {
     return 0;
 }
 
-int lnp_spv_analyse(const uint8_t* bytes, size_t nbytes, const lnp_set* sets, int nsets, int stop_after_store,
-                    lnp_spv* s, lnp_err* e) {
+static int analyse(const uint8_t* bytes, size_t nbytes, const lnp_cbuf* cb, const lnp_set* sets, int nsets,
+                   int stop_after_store, lnp_spv* s, lnp_err* e) {
     memset(s, 0, sizeof *s);
     ctx cc;
     ctx* c = &cc;
     memset(c, 0, sizeof *c);
-    c->s = s; c->e = e; c->sets = sets; c->nsets = nsets;
+    c->s = s; c->e = e; c->sets = sets; c->nsets = nsets; c->cb = cb;
     if (nbytes % 4 || nbytes < 20 || nbytes > MAX_BYTES) return FAIL("not SPIR-V, or over %d bytes", MAX_BYTES);
     uint32_t* w = (uint32_t*)malloc(nbytes);
     if (!w) return NOMEM();
     memcpy(w, bytes, nbytes);           /* aligned copy; SPIR-V is little endian like both targets */
     c->w = w;
     c->nw = (int)(nbytes / 4);
-    int rc = 0, fn_start = -1;
+    int rc = 0, fn_start = -1, fn_first = -1, entry = 0;
     if (w[0] != 0x07230203u || w[3] == 0 || w[3] > MAX_BOUND) { rc = FAIL("not SPIR-V (or an id bound over %d)", MAX_BOUND); goto done; }
     c->bound = (int)w[3];
     size_t B = (size_t)c->bound;
@@ -1149,7 +1411,8 @@ int lnp_spv_analyse(const uint8_t* bytes, size_t nbytes, const lnp_set* sets, in
         if (n == 0 || i + n > c->nw) { rc = FAIL("malformed instruction stream"); goto done; }
         const uint32_t* a = w + i + 1;
         int na = n - 1;
-        if (op == 54) { fn_start = i + n; break; }                         /* Function */
+        if (op == 54) { fn_start = i + n; fn_first = i; break; }           /* Function */
+        if (op == 15 && na >= 2) entry = (int)a[1];                        /* EntryPoint */
         int id = op == 43 || op == 41 || op == 42 || op == 44 || op == 46 || op == 59 ? (na >= 2 ? (int)a[1] : -1)
                : (op >= 19 && op <= 33) || op == 11 ? (na >= 1 ? (int)a[0] : -1) : 0;
         if (id < 0 || id >= c->bound) { rc = FAIL("a declaration outside the id bound"); goto done; }
@@ -1217,7 +1480,27 @@ int lnp_spv_analyse(const uint8_t* bytes, size_t nbytes, const lnp_set* sets, in
             c->ubo_var = id; c->ubo_ty = pt->b;
         }
     }
-    {
+    if (cb) {                                                              /* DXVK's: main calls the shader's body */
+        c->fn_at = (int32_t*)calloc(B, 4); c->fn_end = (int32_t*)calloc(B, 4); c->reg = (sv*)calloc(B, sizeof *c->reg);
+        if (!c->fn_at || !c->fn_end || !c->reg) { rc = NOMEM(); goto done; }
+        int fn = 0;
+        for (int i = fn_first; i < c->nw;) {
+            int op = (int)(w[i] & 0xFFFF), n = (int)(w[i] >> 16);
+            if (n == 0 || i + n > c->nw) { rc = FAIL("malformed instruction stream"); goto done; }
+            if (op == 54) {
+                if (fn || n < 5 || w[i + 2] == 0 || w[i + 2] >= (uint32_t)c->bound) { rc = FAIL("a malformed function"); goto done; }
+                fn = (int)w[i + 2];
+                c->fn_at[fn] = i + n;
+            } else if (op == 56) {
+                if (!fn) { rc = FAIL("a malformed function"); goto done; }
+                c->fn_end[fn] = i + n;
+                fn = 0;
+            }
+            i += n;
+        }
+        if (entry <= 0 || entry >= c->bound || !c->fn_at[entry] || !c->fn_end[entry]) { rc = FAIL("no entry point"); goto done; }
+        rc = interpret(c, w + c->fn_at[entry], c->fn_end[entry] - c->fn_at[entry], stop_after_store);
+    } else {
         int nbody = 0;
         for (int i = fn_start; i < c->nw;) {
             int op = (int)(w[i] & 0xFFFF), n = (int)(w[i] >> 16);
@@ -1238,7 +1521,66 @@ int lnp_spv_analyse(const uint8_t* bytes, size_t nbytes, const lnp_set* sets, in
 done:
     free(w); free(c->t); free(c->val); free(c->cop); free(c->cty); free(c->coff); free(c->ccnt); free(c->gvar_ty);
     free(c->gvar_sc); free(c->binding); free(c->builtin); free(c->reach); free(c->merge); free(c->ip);
-    free(c->vp); free(c->edge); free(c->mnames);
+    free(c->vp); free(c->edge); free(c->mnames); free(c->fn_at); free(c->fn_end); free(c->reg);
     if (rc) lnp_spv_free(s);
     return rc;
+}
+
+int lnp_spv_analyse(const uint8_t* bytes, size_t n, const lnp_set* sets, int nsets, int stop_after_store, lnp_spv* s, lnp_err* e) {
+    return analyse(bytes, n, NULL, sets, nsets, stop_after_store, s, e);
+}
+
+int lnp_spv_analyse_dxbc(const uint8_t* bytes, size_t n, const lnp_cbuf* cb, const lnp_set* sets, int nsets,
+                         int stop_after_store, lnp_spv* s, lnp_err* e) {
+    static const lnp_cbuf none;
+    return analyse(bytes, n, cb ? cb : &none, sets, nsets, stop_after_store, s, e);
+}
+
+/* ------------------------------------------------------------------------------------------------ DXBC reflection */
+static int le32(const uint8_t* d, size_t n, size_t o, uint32_t* v) {
+    if (o > n || n - o < 4) return -1;
+    *v = (uint32_t)d[o] | (uint32_t)d[o + 1] << 8 | (uint32_t)d[o + 2] << 16 | (uint32_t)d[o + 3] << 24;
+    return 0;
+}
+
+static int rdef_name(const uint8_t* r, size_t n, uint32_t off, char* out, size_t cap) {
+    if (off >= n) return -1;
+    size_t k = 0;
+    while (off + k < n && r[off + k] && k + 1 < cap) { out[k] = (char)r[off + k]; k++; }
+    out[k] = 0;
+    return off + k < n && r[off + k] == 0 ? 0 : -1;
+}
+
+int lnp_dxbc_cbuf(const uint8_t* d, size_t n, lnp_cbuf* out, lnp_err* e) {
+    uint32_t nchunks, at, tag, size, ncb, cboff, ver;
+    memset(out, 0, sizeof *out);
+    if (n < 32 || memcmp(d, "DXBC", 4) || le32(d, n, 28, &nchunks) || nchunks > 64)
+        return lnp_fail(e, LSFG_NPU_PARAMS_EFORMAT, "not a DXBC module");
+    for (uint32_t k = 0; k < nchunks; k++) {
+        if (le32(d, n, 32 + 4 * k, &at) || le32(d, n, at, &tag) || le32(d, n, at + 4, &size) || size > n - at - 8)
+            return lnp_fail(e, LSFG_NPU_PARAMS_EFORMAT, "a DXBC chunk out of range");
+        if (memcmp(d + at, "RDEF", 4)) continue;
+        const uint8_t* r = d + at + 8;
+        if (le32(r, size, 0, &ncb) || le32(r, size, 4, &cboff) || le32(r, size, 16, &ver))
+            return lnp_fail(e, LSFG_NPU_PARAMS_EFORMAT, "a short RDEF chunk");
+        if (ncb == 0) return 0;
+        if (ncb > 1) return lnp_fail(e, LSFG_NPU_PARAMS_ESHADER, "more than one constant buffer");
+        uint32_t nvar, varoff, vsz = ((ver >> 8) & 0xFF) >= 5 ? 40 : 24;
+        if (le32(r, size, cboff + 4, &nvar) || le32(r, size, cboff + 8, &varoff) || nvar > LNP_CB_FIELDS)
+            return lnp_fail(e, LSFG_NPU_PARAMS_ESHADER, "a constant buffer of more than %d fields", LNP_CB_FIELDS);
+        for (uint32_t v = 0; v < nvar; v++) {
+            uint32_t o = varoff + vsz * v, nameoff, start, vsize, typeoff, kind;
+            lnp_cb_field* f = &out->f[v];
+            if (le32(r, size, o, &nameoff) || le32(r, size, o + 4, &start) || le32(r, size, o + 8, &vsize) ||
+                le32(r, size, o + 16, &typeoff) || le32(r, size, typeoff, &kind) ||
+                rdef_name(r, size, nameoff, f->name, sizeof f->name) || start > 65536 || vsize > 65536)
+                return lnp_fail(e, LSFG_NPU_PARAMS_EFORMAT, "a malformed constant buffer field");
+            f->offset = (int32_t)start;
+            f->size = (int32_t)vsize;
+            f->is_float = (kind >> 16) == 3;               /* D3D_SVT_FLOAT; bool, int and uint are 32-bit integers */
+        }
+        out->n = (int)nvar;
+        return 0;
+    }
+    return 0;
 }

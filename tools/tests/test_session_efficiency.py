@@ -175,6 +175,31 @@ class SessionEfficiencyTest(unittest.TestCase):
                       trace=sample()["trace"].replace(meter.HOST, package[-15:]))
         self.assertAlmostEqual(meter.analyze(record)["groups"]["host"]["core_pct"], 10)
 
+    def test_layer_names_survive_requested_state_dump(self):
+        view = f"3a8f479 SurfaceView[{meter.PACKAGE}/.SessionActivity](BLAST)#8188"
+        game = "droiddeck_wayland_game#8197"
+        for names, expected in [
+                ([f"RequestedLayerState{{{game} parentId=8188 z=1}}",
+                  f"RequestedLayerState{{{view} parentId=8187}}",
+                  f"RequestedLayerState{{Background for {view} parentId=8187}}",
+                  f"RequestedLayerState{{{view.replace(meter.PACKAGE, 'example.app')} parentId=8187}}",
+                  f"RequestedLayerState{{{game}BackgroundColorLayer#8198 parentId=8197}}"], [view, game]),
+                ([game, view.split(" ", 1)[1]], [view.split(" ", 1)[1], game])]:
+            with self.subTest(names=names), patch.object(meter, "shell", return_value="\n".join(names)):
+                self.assertEqual(expected, meter.game_layers(meter.PACKAGE))
+
+    def test_display_mode_dump_formats(self):
+        script = meter.script_for(b"unused", 10001, 8, ["surface"])
+        condition = script[script.index("condition()"):script.index("sample_layers()")]
+        for raw, mode in [("activeModeId=1\nactiveModeId=0", "activeModeId=1 activeModeId=0"),
+                          ("  activeMode={id=12, hwcId=1, resolution=1080x1920, vsyncRate=120.00 Hz}", "activeModeId=12"),
+                          ("activeMode={id=unknown, hwcId=1}", "")]:
+            with self.subTest(raw=raw):
+                mock = 'settings() { echo 57; }\ndumpsys() { echo "$1" | grep -q thermal && return 0; echo "$RAW"; }\n'
+                result = subprocess.run(["sh", "-c", mock + condition + "\ncondition"], env={"RAW": raw},
+                                        capture_output=True, text=True, check=True)
+                self.assertEqual(("P 57 " + mode).strip(), result.stdout.strip())
+
     def test_new_probe_admitted_by_controller(self):
         with patch.object(subprocess, "Popen") as popen:
             proc = popen.return_value.__enter__.return_value
@@ -186,6 +211,35 @@ class SessionEfficiencyTest(unittest.TestCase):
             self.assertEqual([a.args[0][2:5] for a in popen.call_args_list],
                              [["reservation"], ["--new-work-seconds", "60", "state"],
                               ["--new-work-seconds", "60", "adb"]])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "requires Linux shell")
+    def test_native_layer_reader(self):
+        probe = b"""#!/bin/sh
+if [ "$1" != --layers ]; then echo sample; exit 0; fi
+[ "$#" = 4 ] && [ "$3" = "game's layer" ] && [ "$4" = 'view $1' ] || exit 2
+echo "layers $2"
+[ "$2" = 0 ] || [ "$FAIL" = no ]
+"""
+        demo = """stat() { echo 1021994; }
+settings() { echo 57; }
+dumpsys() {
+    if [ "${2:-}" = --latency ]; then echo endpoint; fi
+}
+"""
+        script = meter.script_for(probe, 10001, 8, ["game's layer", "view $1"]).replace("/dev/ddscan.", "./ddscan.")
+        with tempfile.TemporaryDirectory() as folder:
+            for fail in ("no", "yes"):
+                result = subprocess.run(["sh", "-c", f"export FAIL={fail}\n" + demo + script], cwd=folder,
+                                        timeout=4, capture_output=True, text=True)
+                self.assertIn("READER binder", result.stdout)
+                if fail == "no":
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("layers 0\nlayers 9\n", result.stdout)
+                    self.assertEqual(result.stdout.count("endpoint"), 2)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertNotIn("DONE", result.stdout)
+                self.assertFalse(list(Path(folder).glob("ddscan.*")))
 
     @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("cc"), "requires Linux C compiler")
     def test_display_failure_reaps_running_meter(self):
@@ -214,6 +268,7 @@ dumpsys() {
             self.assertFalse(list(path.glob("ddscan.*")))
             result = subprocess.run(["sh", "-c", demo + script], cwd=path, timeout=4, capture_output=True)
             self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"READER dumpsys", result.stdout)
             self.assertFalse(list(path.glob("ddscan.*")))
             self.assertFalse((Path("/proc") / (path / "pid").read_text().strip()).exists())
 

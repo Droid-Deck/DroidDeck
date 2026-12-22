@@ -2,6 +2,7 @@
 <resources>
     <string name="shortcuts_title">Συντομεύσεις φυσικών κουμπιών</string>
     <string name="shortcuts_dd_menu">Μενού DroidDeck</string>
+    <string name="input_corner_tap">Πατήστε δύο φορές στην επάνω δεξιά γωνία για να ανοίξετε το μενού εντός παιχνιδιού</string>
     <string name="shortcuts_capture">Αντιστοίχιση: %1$s</string>
     <string name="shortcuts_press">Πατήστε και αφήστε ένα κουμπί. Η αντιστοίχιση αποθηκεύεται αυτόματα.</string>
     <string name="shortcuts_release">Αφήστε το κουμπί για συνέχεια.</string>
