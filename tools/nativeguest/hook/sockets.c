@@ -156,7 +156,7 @@ int connect(int sockfd, const struct sockaddr *addr, socklen_t addrlen) {
         int ret = orig_connect ? orig_connect(sockfd, (struct sockaddr *)&redirected, redirected_len) : -1;
         if (ret == 0 || errno == EINPROGRESS) {
             int saved_errno = errno;
-            record_dns_redirect(sockfd, addr, addrlen, &redirected);
+            record_dns_redirect(sockfd, addr, &redirected);
             errno = saved_errno;
         }
         return ret;
@@ -172,7 +172,7 @@ ssize_t sendto(int sockfd, const void *buf, size_t len, int flags,
     if (dest_addr && is_loopback_dns(dest_addr, addrlen)) {
         struct sockaddr_storage redirected;
         socklen_t redirected_len = dns_redirect_target(dest_addr, &redirected);
-        record_dns_redirect(sockfd, dest_addr, addrlen, &redirected);
+        record_dns_redirect(sockfd, dest_addr, &redirected);
         return orig_sendto ? orig_sendto(sockfd, buf, len, flags, (struct sockaddr *)&redirected, redirected_len) : -1;
     }
     return orig_sendto ? orig_sendto(sockfd, buf, len, flags, dest_addr, addrlen) : -1;
@@ -241,7 +241,7 @@ ssize_t sendmsg(int sockfd, const struct msghdr *msg, int flags) {
         memcpy(&mod_msg, msg, sizeof(mod_msg));
         mod_msg.msg_name = &redirected;
         mod_msg.msg_namelen = redirected_len;
-        record_dns_redirect(sockfd, (const struct sockaddr *)msg->msg_name, msg->msg_namelen, &redirected);
+        record_dns_redirect(sockfd, (const struct sockaddr *)msg->msg_name, &redirected);
         return orig_sendmsg ? orig_sendmsg(sockfd, &mod_msg, flags) : -1;
     }
     return orig_sendmsg ? orig_sendmsg(sockfd, msg, flags) : -1;

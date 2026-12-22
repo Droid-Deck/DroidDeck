@@ -112,17 +112,21 @@ int main(int argc, char **argv) {
 
 
 PACKET_PROBE = r"""
+#define _GNU_SOURCE
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <arpa/nameser.h>
 #include <poll.h>
+#include <pthread.h>
 #include <resolv.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -133,8 +137,99 @@ static void show(struct sockaddr_storage *a) {
     printf("%s %d\n", inet_ntop(a->ss_family, ip, text, sizeof(text)), ntohs(((struct sockaddr_in *)a)->sin_port));
 }
 
+static int open_socket(void) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    struct timeval wait = {2, 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof(wait));
+    return fd;
+}
+
+static void ask(int fd, const char *address, int port) {
+    unsigned char packet[20] = {0, 33, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 2, 'd', 'd', 0, 0, 1, 0, 1};
+    struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons(port)};
+    inet_pton(AF_INET, address, &to.sin_addr);
+    sendto(fd, packet, sizeof(packet), 0, (struct sockaddr *)&to, sizeof(to));
+}
+
+static void show_reply(int fd) {
+    unsigned char reply[512];
+    struct sockaddr_storage from = {0};
+    socklen_t len = sizeof(from);
+    if (recvfrom(fd, reply, sizeof(reply), 0, (struct sockaddr *)&from, &len) < 12) puts("failed");
+    else show(&from);
+}
+
+static void write_port(const char *path, const char *port) {
+    FILE *config = fopen(path, "w");
+    if (!config) exit(1);
+    fprintf(config, "%s\n", port);
+    fclose(config);
+    struct timespec expire = {5, 200000000};
+    nanosleep(&expire, NULL);
+}
+
+static void *keep_asking(void *stop) {
+    while (!__atomic_load_n((int *)stop, __ATOMIC_ACQUIRE)) {
+        int fd = open_socket();
+        ask(fd, "127.0.0.1", 53);
+        close(fd);
+    }
+    return NULL;
+}
+
+static int descriptors(const char *mode, char **args) {
+    int first = open_socket(), second = open_socket();
+    if (!strcmp(mode, "collide")) {
+        int low = dup2(first, 107), high = dup2(second, 107 + 64);
+        ask(low, "127.0.0.53", 53);
+        ask(high, "127.0.0.1", 53);
+        show_reply(low);
+        show_reply(high);
+    } else if (!strcmp(mode, "targets")) {
+        ask(first, "127.0.0.53", 53);
+        struct pollfd ready = {first, POLLIN, 0};
+        poll(&ready, 1, 2000);
+        write_port(args[0], args[1]);
+        ask(first, "127.0.0.1", 53);
+        show_reply(first);
+        show_reply(first);
+    } else if (!strcmp(mode, "replaced")) {
+        ask(first, "127.0.0.53", 53);
+        dup2(second, first);
+        ask(first, "127.0.0.1", atoi(args[0]));
+        show_reply(first);
+    } else if (!strcmp(mode, "fork")) {
+        int stop = 0;
+        pthread_t worker;
+        pthread_create(&worker, NULL, keep_asking, &stop);
+        for (int i = 0; i < 50; i++) {
+            pid_t child = fork();
+            if (!child) {
+                alarm(5);
+                ask(first, "127.0.0.53", 53);
+                close(first);
+                _exit(0);
+            }
+            int status = 0;
+            if (waitpid(child, &status, 0) != child || status) return puts("stuck"), 0;
+        }
+        __atomic_store_n(&stop, 1, __ATOMIC_RELEASE);
+        pthread_join(worker, NULL);
+        puts("done");
+    } else {
+        ask(first, "127.0.0.53", 53);
+        int copy = !strcmp(mode, "dup") ? dup(first) : !strcmp(mode, "dup2") ? dup2(first, 90) :
+                   !strcmp(mode, "dup3") ? dup3(first, 90, O_CLOEXEC) : !strcmp(mode, "same") ? dup2(first, first) :
+                   fcntl(first, F_DUPFD_CLOEXEC, 90);
+        if (copy != first) close(first);
+        show_reply(copy);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 3) return 1;
+    if (!strcmp(argv[1], "fds")) return descriptors(argv[2], argv + 3);
     unsigned char reply[512];
     int type = atoi(argv[2]);
     if (!strcmp(argv[1], "query") || !strcmp(argv[1], "servers")) {
@@ -206,20 +301,30 @@ int main(int argc, char **argv) {
 class PacketServer:
     def __init__(self):
         self.queries = []
-        self.sockets = []
-        four = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        four.bind(("127.0.0.1", 0))
-        self.port = four.getsockname()[1]
-        stream = socket.create_server(("127.0.0.1", self.port))
-        self.sockets = [four, stream]
-        if socket.has_ipv6:
-            six = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
-            six.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-            six.bind(("::1", self.port))
-            six_stream = socket.create_server(("::1", self.port), family=socket.AF_INET6)
-            self.sockets += [six, six_stream]
+        for attempt in range(20):
+            self.sockets = []
+            try:
+                self.listen()
+                break
+            except OSError:
+                self.close()
+                if attempt == 19:
+                    raise
         for item in self.sockets:
             threading.Thread(target=self.serve, args=(item,), daemon=True).start()
+
+    def listen(self):
+        four = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sockets.append(four)
+        four.bind(("127.0.0.1", 0))
+        self.port = four.getsockname()[1]
+        self.sockets.append(socket.create_server(("127.0.0.1", self.port)))
+        if socket.has_ipv6:
+            six = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+            self.sockets.append(six)
+            six.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            six.bind(("::1", self.port))
+            self.sockets.append(socket.create_server(("::1", self.port), family=socket.AF_INET6))
 
     def answer(self, query):
         self.queries.append(query)
@@ -283,7 +388,7 @@ class NativeGuestDnsTest(unittest.TestCase):
         cls.packet_probe = base / "packet-probe"
         packet_source = base / "packet-probe.c"
         packet_source.write_text(PACKET_PROBE)
-        subprocess.run([cls.cc, "-O2", "-o", str(cls.packet_probe), str(packet_source), "-lresolv"], check=True)
+        subprocess.run([cls.cc, "-O2", "-o", str(cls.packet_probe), str(packet_source), "-lresolv", "-pthread"], check=True)
         source = base / "probe.c"
         source.write_text(PROBE)
         subprocess.run(["bash", str(HOOK_BUILD), str(cls.hook), cls.cc], check=True)
@@ -493,6 +598,29 @@ class NativeGuestDnsTest(unittest.TestCase):
             with self.subTest(path=path.name):
                 rows, _ = self.packets("udp", 1, "127.0.0.53", path, text)
                 self.assertEqual(["answer 1 192.0.2.44", "127.0.0.53 53"], rows)
+
+    def test_every_descriptor_of_a_socket_keeps_the_reply_source(self):
+        for mode in ("dup", "dup2", "dup3", "same", "fcntl"):
+            with self.subTest(mode=mode):
+                self.assertEqual(["127.0.0.53 53"], self.packets("fds", mode)[0])
+
+    def test_two_live_sockets_never_share_a_reply_source(self):
+        self.assertEqual(["127.0.0.53 53", "127.0.0.1 53"], self.packets("fds", "collide")[0])
+
+    def test_replies_from_an_earlier_port_keep_their_own_source(self):
+        later = PacketServer()
+        self.addCleanup(later.close)
+        rows, _ = self.packets("fds", "targets", self.root / "run/nscd/dns-port", later.port)
+        self.assertEqual(["127.0.0.53 53", "127.0.0.1 53"], rows)
+        self.assertEqual(1, len(later.queries))
+
+    def test_a_replaced_descriptor_forgets_the_earlier_socket(self):
+        direct = PacketServer()
+        self.addCleanup(direct.close)
+        self.assertEqual([f"127.0.0.1 {direct.port}"], self.packets("fds", "replaced", direct.port)[0])
+
+    def test_forked_children_can_use_dns_sockets(self):
+        self.assertEqual(["done"], self.packets("fds", "fork")[0])
 
     def test_resolver_library_queries_reach_the_android_resolver(self):
         self.require_loopback_only_libc()

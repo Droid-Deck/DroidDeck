@@ -190,7 +190,7 @@ class GuestDnsServerTest {
         }
     }
 
-    private fun holder(owner: java.io.File): Process {
+    private fun holder(owner: java.io.File, port: Int? = null): Process {
         val source = temporary.root.resolve("Holder.java")
         source.writeText("""
             class Holder {
@@ -199,10 +199,16 @@ class GuestDnsServerTest {
                     file.getChannel().lock();
                     System.out.println("held");
                     System.in.read();
+                    if (args.length > 1) {
+                        file.setLength(0);
+                        file.writeBytes(args[1] + "\n");
+                        System.out.println("published");
+                        System.in.read();
+                    }
                 }
             }
         """.trimIndent())
-        val process = ProcessBuilder("${System.getProperty("java.home")}/bin/java", source.path, owner.path).start()
+        val process = ProcessBuilder("${System.getProperty("java.home")}/bin/java", source.path, owner.path, *listOfNotNull(port?.toString()).toTypedArray()).start()
         assertEquals("held", process.inputStream.bufferedReader().readLine())
         return process
     }
@@ -220,7 +226,8 @@ class GuestDnsServerTest {
         val file = temporary.root.resolve(GuestDnsServer.PORT_FILE).apply { parentFile!!.mkdirs() }
         val port = GuestDnsServer.open(answer = ::addressAnswer).use { it.port }
         file.writeText("$port\n")
-        val holder = holder(file.resolveSibling(".droiddeck-dns-server"))
+        val owner = file.resolveSibling(".droiddeck-dns-server").apply { writeText("$port\n") }
+        val holder = holder(owner)
         val component = component()
         try {
             component.start()
@@ -228,7 +235,29 @@ class GuestDnsServerTest {
             assertThrows(java.io.IOException::class.java) { udp(port, query("dd.test.invalid", 1), timeout = 200) }
             holder.destroyForcibly().waitFor()
             assertTrue(within(5) { runCatching { answersOn(port) }.isSuccess })
-            assertEquals(port, file.readText().trim().toInt())
+            assertTrue(within(5) { runCatching { file.readText().trim().toInt() }.getOrNull() == port })
+        } finally {
+            holder.destroyForcibly()
+            component.stop()
+        }
+        assertFalse(file.exists())
+    }
+
+    @Test fun aWaiterThatStartedBeforePublicationTakesOverTheSamePort() {
+        val file = temporary.root.resolve(GuestDnsServer.PORT_FILE).apply { parentFile!!.mkdirs() }
+        val port = GuestDnsServer.open(answer = ::addressAnswer).use { it.port }
+        val holder = holder(file.resolveSibling(".droiddeck-dns-server"), port)
+        val component = component()
+        try {
+            component.start()
+            Thread.sleep(200)
+            assertFalse(file.exists())
+            holder.outputStream.apply { write(1); flush() }
+            assertEquals("published", holder.inputStream.bufferedReader().readLine())
+            holder.outputStream.apply { write(1); flush() }
+            holder.waitFor()
+            assertTrue(within(5) { runCatching { answersOn(port) }.isSuccess })
+            assertTrue(within(5) { runCatching { file.readText().trim().toInt() }.getOrNull() == port })
         } finally {
             holder.destroyForcibly()
             component.stop()

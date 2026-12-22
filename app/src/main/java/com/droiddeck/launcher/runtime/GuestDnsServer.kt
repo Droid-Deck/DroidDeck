@@ -16,6 +16,7 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.UnknownHostException
+import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -148,6 +149,7 @@ internal class GuestDnsServer private constructor(
         private const val QUEUED = 64
         internal const val CONNECTIONS = 16
         private const val BIND_ATTEMPTS = 8
+        private const val PORT_TEXT_MAX = 16
         private const val RETRY_MS = 50L
         private const val STREAM_IDLE_MS = 5000
         private const val ANSWER_MS = 4000L
@@ -212,13 +214,12 @@ internal class GuestDnsServer private constructor(
         }
 
         private fun claim(root: File, entry: Shared) {
-            val file = root.resolve(PORT_FILE)
             val directory = root.resolve(GuestNameService.DIR)
             if (!directory.mkdirs() && !directory.isDirectory || directory.canonicalFile != root.canonicalFile.resolve(GuestNameService.DIR)) {
                 throw IOException("No directory for the DNS port")
             }
             val channel = FileChannel.open(root.resolve(OWNER_FILE).toPath(),
-                StandardOpenOption.WRITE, StandardOpenOption.CREATE, LinkOption.NOFOLLOW_LINKS)
+                StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.CREATE, LinkOption.NOFOLLOW_LINKS)
             entry.channel = channel
             try {
                 if (channel.tryLock() != null) return serve(root, entry, 0)
@@ -226,11 +227,10 @@ internal class GuestDnsServer private constructor(
                 withdraw(root, entry)
                 throw e
             }
-            val port = publishedPort(file) ?: 0
             Thread({
                 try {
                     channel.lock()
-                    synchronized(shared) { if (entry.channel === channel) serve(root, entry, port) }
+                    synchronized(shared) { if (entry.channel === channel) serve(root, entry, ownedPort(channel)) }
                 } catch (e: IOException) {
                     synchronized(shared) {
                         if (entry.channel === channel) {
@@ -243,7 +243,9 @@ internal class GuestDnsServer private constructor(
         }
 
         private fun serve(root: File, entry: Shared, port: Int) {
-            entry.server = open(port) { androidAnswer(root, it) }
+            val server = open(port) { androidAnswer(root, it) }
+            entry.server = server
+            entry.channel?.let { it.truncate(0).write(ByteBuffer.wrap("${server.port}\n".toByteArray()), 0) }
             publish(root, entry)
         }
 
@@ -264,6 +266,12 @@ internal class GuestDnsServer private constructor(
             entry.server = null
             runCatching { entry.channel?.close() }
             entry.channel = null
+        }
+
+        private fun ownedPort(channel: FileChannel): Int {
+            val text = ByteBuffer.allocate(PORT_TEXT_MAX)
+            channel.read(text, 0)
+            return String(text.array(), 0, text.position()).trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: 0
         }
 
         private fun publishedPort(file: File) = runCatching {
