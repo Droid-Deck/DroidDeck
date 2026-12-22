@@ -514,6 +514,10 @@ int vkp_has_window(void) {
 
 int vkp_device_lost(void) { return g_dev_state == -2; }
 int vkp_completion_unknown(void) { return g_dev_state == -3; }
+int vkp_device_unusable(void) {
+    int state = __atomic_load_n(&g_dev_state, __ATOMIC_RELAXED);
+    return state == -1 || state == -3 || (state == -2 && __atomic_load_n(&g_recovery_attempted, __ATOMIC_RELAXED));
+}
 
 void vk_present_set_scale_mode(int mode, int alignment) {
     if (mode < VKP_MODE_OFF || mode > VKP_MODE_INTEGER) mode = VKP_MODE_FIT;
@@ -1109,7 +1113,8 @@ static void suspend_client_images(void) {
     for (struct vkp_image *img = g_client_images; img; img = img->next) {
         if (img->source_type == VKP_IMAGE_SOURCE_SHM && !img->recovery_pixels)
             img->source_type = VKP_IMAGE_SOURCE_NONE;
-        if (img->map && g_vk.UnmapMemory && g_dev) g_vk.UnmapMemory(g_dev, img->mem);
+        if (img->map && g_vk.UnmapMemory && g_dev && g_dev_state != -2 && g_dev_state != -3)
+            g_vk.UnmapMemory(g_dev, img->mem);
         img->map = NULL;
         destroy_image_objects(img);
     }
@@ -1839,6 +1844,9 @@ static int optimal_sampled(VkFormat fmt) {
 }
 
 static void destroy_image_objects(struct vkp_image *img) {
+    if (img->map && g_dev && g_vk.UnmapMemory && img->mem && g_dev_state != -2 && g_dev_state != -3)
+        g_vk.UnmapMemory(g_dev, img->mem);
+    img->map = NULL;
     if (img->image) g_vk.DestroyImage(g_dev, img->image, NULL);
     if (img->mem) g_vk.FreeMemory(g_dev, img->mem, NULL);
     if (img->linear_buf) g_vk.DestroyBuffer(g_dev, img->linear_buf, NULL);
@@ -2399,6 +2407,7 @@ VkImage vkp_image_vk_handle(const struct vkp_image *img) {
 
 int vkp_image_width(const struct vkp_image *img) { return img ? img->w : 0; }
 int vkp_image_height(const struct vkp_image *img) { return img ? img->h : 0; }
+int vkp_image_mapped(const struct vkp_image *img) { return img && img->map != NULL; }
 
 void vkp_image_destroy(struct vkp_image *img) {
     if (!img) return;
@@ -2406,7 +2415,6 @@ void vkp_image_destroy(struct vkp_image *img) {
     if (g_dev_state == -3) return;
     if (g_dev) {
         blendp_forget_image(img->image);
-        if (img->map) g_vk.UnmapMemory(g_dev, img->mem);
         destroy_image_objects(img);
     }
     image_unregister(img);
@@ -2785,6 +2793,8 @@ static void device_lost(const char *where) {
     }
 
     g_dev_state = -2;
+    for (struct vkp_image *img = g_client_images; img; img = img->next)
+        img->map = NULL;
     g_base_black = 0;
     vkp_framegen_device_lost();
     vkp_gpu_busy_device_lost();

@@ -29,8 +29,9 @@ int fge_prepare(uint32_t w, uint32_t h, VkFormat fmt);
 uint32_t fge_plan(uint32_t capacity, uint64_t source_frames, float presented_rate);
 void fge_process(VkCommandBuffer cmd, VkImage source, VkImageView source_view,
                   uint32_t w, uint32_t h, VkFormat fmt, uint64_t sequence, uint32_t gens);
-void fge_generate(VkCommandBuffer cmd, uint32_t g, uint32_t count, VkImage img, VkImageView view,
-                  uint32_t w, uint32_t h);
+/* Nonzero when it wrote the target image. */
+int fge_generate(VkCommandBuffer cmd, uint32_t g, uint32_t count, VkImage img, VkImageView view,
+                 uint32_t w, uint32_t h);
 void fge_forget_targets(void);
 void fge_timing_submitted(void);
 void fge_timing_completed(void);

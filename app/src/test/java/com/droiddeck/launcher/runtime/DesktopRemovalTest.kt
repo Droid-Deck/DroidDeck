@@ -2,6 +2,7 @@ package com.droiddeck.launcher.runtime
 
 import android.content.ContextWrapper
 import com.droiddeck.launcher.BuildConfig
+import com.droiddeck.launcher.session.SessionFiles
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Paths
@@ -27,6 +28,41 @@ class DesktopRemovalTest {
     private val listener = LinuxRuntimeInstaller.ProgressListener { _, _ -> }
 
     @After fun cleanup() { dir.deleteRecursively() }
+
+    @Test fun packRemovalCleansThePrivateDesktopBundleEvenWithoutTheDesktopMarker() {
+        file(DesktopPack.INFO, """{"tag":"ubuntu-r1-desktop","url":"https://example.invalid/test","sha256":"00","size":1}""")
+        val paths = SessionFiles.desktopAssets(installed = true, mali = true).drop(SessionFiles.DESKTOP_FILES.size)
+        val privateFiles = paths.map { (_, path) -> file(path, "staged") }
+        val neighbour = file(privateFiles.first().parentFile!!.relativeTo(root).path + "/custom.so", "keep")
+        assertNull(DesktopRemoval.remove(context, listener))
+        assertEquals(8, privateFiles.size)
+        privateFiles.forEach { assertFalse(it.path, it.exists()) }
+        assertEquals("keep", neighbour.readText())
+    }
+
+    @Test fun legacyRemovalOnlyDeletesUnchangedPrivateDesktopFiles() {
+        desktopFiles()
+        marker.writeText(BuildConfig.DESKTOP_KDE_TAG)
+        val paths = SessionFiles.desktopAssets(installed = true, mali = true)
+        fun stage(name: String): File {
+            val (asset, path) = paths.single { it.second.endsWith("/$name") }
+            val target = file(path, "")
+            context.assets.open("linuxfs/$asset").use { input -> target.outputStream().use { input.copyTo(it) } }
+            return target
+        }
+        val staged = stage("libEGL_mesa.so.0")
+        val edited = stage("libdroiddeck-server-env.so")
+        val changed = edited.readBytes().apply { this[lastIndex] = (last().toInt() xor 1).toByte() }
+        edited.writeBytes(changed)
+        val linked = file("root/private", "keep")
+        val symlink = File(root, paths.single { it.second.endsWith("/libgbm.so.1") }.second)
+        Files.createSymbolicLink(symlink.toPath(), linked.toPath())
+        assertNull(DesktopRemoval.remove(context, listener))
+        assertFalse(staged.exists())
+        assertArrayEquals(changed, edited.readBytes())
+        assertTrue(Files.isSymbolicLink(symlink.toPath()))
+        assertEquals("keep", linked.readText())
+    }
 
     @Test fun removesTheDesktopWhileKeepingRuntimeAppsGamesAndSettings() {
         val desktop = desktopFiles()

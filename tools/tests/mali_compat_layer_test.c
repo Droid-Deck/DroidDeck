@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
 
 #define BCDEC_IMPLEMENTATION
 #define BCDEC_STATIC
@@ -422,6 +424,13 @@ static void VKAPI_CALL mock_properties2(VkPhysicalDevice physical, VkPhysicalDev
             driver_saw_divisor_props_khr = true;
             ((VkPhysicalDeviceVertexAttributeDivisorPropertiesKHR *)s)->maxVertexAttribDivisor = 256;
             ((VkPhysicalDeviceVertexAttributeDivisorPropertiesKHR *)s)->supportsNonZeroFirstInstance = VK_TRUE;
+        } else if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT) {
+            VkPhysicalDeviceDrmPropertiesEXT *drm = (VkPhysicalDeviceDrmPropertiesEXT *)s;
+            bool own = physical == (VkPhysicalDevice)&mock_capable;
+            drm->hasPrimary = drm->hasRender = own;
+            drm->primaryMajor = drm->renderMajor = own ? 226 : 0;
+            drm->primaryMinor = 0;
+            drm->renderMinor = own ? 128 : 0;
         }
     }
 }
@@ -779,6 +788,16 @@ static void VKAPI_CALL mock_set_blend_equation(VkCommandBuffer cmd, uint32_t fir
         driver_equations[first + i] = equations[i];
     if (first + count > driver_equation_count)
         driver_equation_count = first + count;
+}
+
+static const VkRenderingInfo *caller_rendering_info;
+static bool driver_got_caller_info;
+static VkRenderingInfo driver_rendering;
+
+static void VKAPI_CALL mock_begin_rendering(VkCommandBuffer cmd, const VkRenderingInfo *info)
+{
+    driver_got_caller_info = info == caller_rendering_info;
+    driver_rendering = *info;
 }
 
 struct mock_mem {
@@ -1411,6 +1430,8 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL mock_gdpa(VkDevice device, const
     MOCK("vkDestroyShaderModule", mock_destroy_shader_module);
     MOCK("vkCreateGraphicsPipelines", mock_create_graphics_pipelines);
     MOCK("vkCreateComputePipelines", mock_create_compute_pipelines);
+    MOCK("vkCmdBeginRendering", mock_begin_rendering);
+    MOCK("vkCmdBeginRenderingKHR", mock_begin_rendering);
     MOCK("vkCmdSetColorBlendEquationEXT", mock_set_blend_equation);
     MOCK("vkCmdSetVertexInputEXT", mock_set_vertex_input);
     MOCK("vkBeginCommandBuffer", mock_begin_command_buffer);
@@ -1591,6 +1612,61 @@ static void create_pipeline(VkDevice device, VkPipelineColorBlendAttachmentState
 static bool same_attachment(const VkPipelineColorBlendAttachmentState *a, const VkPipelineColorBlendAttachmentState *b)
 {
     return !memcmp(a, b, sizeof(*a));
+}
+
+static void begin_rendering(PFN_vkCmdBeginRendering begin, VkCommandBuffer cmd, const VkRenderingInfo *info)
+{
+    caller_rendering_info = info;
+    begin(cmd, info);
+}
+
+static void test_empty_render_pass(void)
+{
+    VkDevice device;
+    VkPhysicalDeviceFeatures enabled = {.dualSrcBlend = VK_TRUE};
+    assert(create_device((VkPhysicalDevice)&mock_lacking, NULL, &enabled, &device) == VK_SUCCESS);
+    PFN_vkCmdBeginRendering begin = (PFN_vkCmdBeginRendering)layer_gdpa(device, "vkCmdBeginRendering");
+    PFN_vkCmdBeginRendering begin_khr = (PFN_vkCmdBeginRendering)layer_gdpa(device, "vkCmdBeginRenderingKHR");
+    assert((PFN_vkVoidFunction)begin != (PFN_vkVoidFunction)mock_begin_rendering);
+    assert((PFN_vkVoidFunction)begin_khr != (PFN_vkVoidFunction)mock_begin_rendering);
+    VkCommandBuffer cmd = (VkCommandBuffer)&mock_command_buffer;
+
+    VkRenderingInfo empty = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, {32768, 32768}},
+                             .layerCount = 256};
+    begin_rendering(begin, cmd, &empty);
+    assert(!driver_got_caller_info && driver_rendering.layerCount == 1);
+    assert(driver_rendering.renderArea.extent.width == 4096 && driver_rendering.renderArea.extent.height == 4096);
+    assert(empty.renderArea.extent.width == 32768 && empty.layerCount == 256);
+
+    VkRenderingAttachmentInfo color = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+                                       .imageView = (VkImageView)0x3000};
+    VkRenderingInfo drawn = empty;
+    drawn.colorAttachmentCount = 1;
+    drawn.pColorAttachments = &color;
+    begin_rendering(begin_khr, cmd, &drawn);
+    assert(driver_got_caller_info);
+
+    VkRenderingAttachmentInfo unused = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    drawn.pColorAttachments = &unused;
+    drawn.pDepthAttachment = &unused;
+    drawn.pStencilAttachment = &unused;
+    begin_rendering(begin_khr, cmd, &drawn);
+    assert(!driver_got_caller_info && driver_rendering.renderArea.extent.width == 4096);
+
+    VkRenderingInfo screen = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, {1602, 720}},
+                              .layerCount = 1};
+    begin_rendering(begin, cmd, &screen);
+    assert(driver_got_caller_info);
+
+    VkRenderingInfo multiview = empty;
+    multiview.viewMask = 3;
+    begin_rendering(begin, cmd, &multiview);
+    assert(driver_rendering.renderArea.extent.height == 4096 && driver_rendering.viewMask == 3);
+    assert(driver_rendering.layerCount == 256);
+    multiview.renderArea.extent = screen.renderArea.extent;
+    begin_rendering(begin, cmd, &multiview);
+    assert(driver_got_caller_info);
+    destroy_device(device);
 }
 
 static void test_lacking_device(void)
@@ -3898,6 +3974,46 @@ static void test_depth_compare_op(void)
     destroy_device(device);
 }
 
+static VkPhysicalDeviceDrmPropertiesEXT query_drm(VkPhysicalDevice physical)
+{
+    VkPhysicalDeviceDrmPropertiesEXT drm = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT};
+    VkPhysicalDeviceProperties2 properties = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &drm, {0}};
+    ((PFN_vkGetPhysicalDeviceProperties2)layer_gipa((VkInstance)&mock_instance, "vkGetPhysicalDeviceProperties2"))(
+        physical, &properties);
+    return drm;
+}
+
+static void test_render_node(void)
+{
+    VkPhysicalDevice lacking = (VkPhysicalDevice)&mock_lacking, capable = (VkPhysicalDevice)&mock_capable;
+    struct stat node;
+    assert(stat("/dev/null", &node) == 0 && S_ISCHR(node.st_mode));
+
+    unsetenv("DD_DRM_STANDIN");
+    VkPhysicalDeviceDrmPropertiesEXT drm = query_drm(lacking);
+    assert(!drm.hasRender && !drm.renderMajor && !drm.renderMinor);
+
+    setenv("DD_DRM_STANDIN", "/dev/null", 1);
+    drm = query_drm(lacking);
+    assert(drm.hasRender && !drm.hasPrimary);
+    assert(drm.renderMajor == (int64_t)major(node.st_rdev) && drm.renderMinor == (int64_t)minor(node.st_rdev));
+
+    drm = query_drm(capable);
+    assert(drm.hasRender && drm.hasPrimary && drm.renderMajor == 226 && drm.renderMinor == 128);
+
+    VkPhysicalDeviceProperties2 plain = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, NULL, {0}};
+    ((PFN_vkGetPhysicalDeviceProperties2)layer_gipa((VkInstance)&mock_instance, "vkGetPhysicalDeviceProperties2"))(
+        lacking, &plain);
+
+    const char *not_devices[] = {"", "/", "/nonexistent/renderD128"};
+    for (size_t i = 0; i < sizeof(not_devices) / sizeof(not_devices[0]); i++) {
+        setenv("DD_DRM_STANDIN", not_devices[i], 1);
+        drm = query_drm(lacking);
+        assert(!drm.hasRender && !drm.renderMajor && !drm.renderMinor);
+    }
+    unsetenv("DD_DRM_STANDIN");
+}
+
 static void ref_decode_block(VkFormat fmt, const uint8_t *block, uint8_t *texels)
 {
     switch (fmt) {
@@ -5069,7 +5185,7 @@ static void test_depth_states_oom_gap_depth_op_only(void)
     VkDevice device;
     assert(create_device((VkPhysicalDevice)&mock_capable, NULL, NULL, &device) == VK_SUCCESS);
     struct device *dev = device_from_handle(device);
-    assert(dev->emulated == GAP_DEPTH_OP);
+    assert(dev->emulated == (GAP_DEPTH_OP | GAP_EMPTY_PASS));
 
     PFN_vkAllocateCommandBuffers alloc_cmds =
         (PFN_vkAllocateCommandBuffers)layer_gdpa(device, "vkAllocateCommandBuffers");
@@ -6118,6 +6234,7 @@ int main(int argc, char **argv)
 
     test_geometry_shader_hidden_from_zink();
     test_lacking_device();
+    test_empty_render_pass();
     test_capable_device();
     test_descriptor_set_limit();
     test_vertex_divisor_and_a2r_snorm();
@@ -6131,6 +6248,7 @@ int main(int argc, char **argv)
     test_pipeline_create_flags2();
     test_depth_pipeline_record_oom();
     test_depth_states_oom_gap_depth_op_only();
+    test_render_node();
     test_promoted_command_aliases();
     test_bc_decode();
     test_bc_bind_and_map_oom();

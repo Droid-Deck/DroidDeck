@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
 
 #define LAYER_NAME "VK_LAYER_DROIDDECK_mali_compat"
 
@@ -534,6 +536,22 @@ static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceProperties(VkPhysicalDevice p
     report_limits(properties, physical_device_gaps(inst, physical_device));
 }
 
+static void report_render_node(VkPhysicalDeviceProperties2 *properties)
+{
+    VkPhysicalDeviceDrmPropertiesEXT *drm = NULL;
+    for (VkBaseOutStructure *s = properties->pNext; s && !drm; s = s->pNext) {
+        if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT)
+            drm = (VkPhysicalDeviceDrmPropertiesEXT *)s;
+    }
+    const char *node = getenv("DD_DRM_STANDIN");
+    struct stat st;
+    if (!drm || drm->hasRender || !node || !*node || stat(node, &st) != 0 || !S_ISCHR(st.st_mode))
+        return;
+    drm->hasRender = VK_TRUE;
+    drm->renderMajor = major(st.st_rdev);
+    drm->renderMinor = minor(st.st_rdev);
+}
+
 static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceProperties2(VkPhysicalDevice physical_device,
                                                                VkPhysicalDeviceProperties2 *properties)
 {
@@ -550,6 +568,7 @@ static VKAPI_ATTR void VKAPI_CALL GetPhysicalDeviceProperties2(VkPhysicalDevice 
     inst->GetPhysicalDeviceProperties2(physical_device, properties);
     relink(dropped, dropped_count);
     report_limits(&properties->properties, gaps);
+    report_render_node(properties);
     if (gaps & GAP_VERTEX_DIVISOR) {
         for (VkBaseOutStructure *s = properties->pNext; s; s = s->pNext) {
             if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_PROPERTIES_EXT) {
@@ -848,7 +867,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
     dev->handle = *device;
     dev->gdpa = gdpa;
     dev->set_device_loader_data = set_device_loader_data;
-    dev->emulated = requested | (gaps ? GAP_DEPTH_OP : 0) | (gaps & GAP_A2R10G10B10_SNORM);
+    dev->emulated = requested | (gaps ? GAP_DEPTH_OP | GAP_EMPTY_PASS : 0) | (gaps & GAP_A2R10G10B10_SNORM);
     pthread_mutex_init(&dev->lock, NULL);
 #define LOAD(name) \
     dev->name = (PFN_vk##name)gdpa(*device, "vk" #name); \
@@ -1030,6 +1049,8 @@ static VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical_dev
     }
     if (dev->emulated & GAP_DEPTH_OP)
         layer_log("depthCompareOp becomes ALWAYS while the depth test is off");
+    if (dev->emulated & GAP_EMPTY_PASS)
+        layer_log("render passes without attachments get at most 4096x4096 and one layer");
     return VK_SUCCESS;
 }
 
@@ -1129,6 +1150,8 @@ static const struct hook device_hooks[] = {
     HOOK(DestroyCommandPool, GAP_BC | GAP_DEPTH_OP | GAP_VERTEX_DIVISOR | GAP_A2R10G10B10_SNORM | GAP_NULL_DESCRIPTOR),
     HOOK(CmdDrawIndirect, GAP_MULTI_DRAW),
     HOOK(CmdDrawIndexedIndirect, GAP_MULTI_DRAW),
+    HOOK(CmdBeginRendering, GAP_EMPTY_PASS),
+    HOOK_ALIAS(CmdBeginRendering, CmdBeginRenderingKHR, GAP_EMPTY_PASS),
     HOOK(CreateDescriptorSetLayout, GAP_NULL_DESCRIPTOR),
     HOOK(DestroyDescriptorSetLayout, GAP_NULL_DESCRIPTOR),
     HOOK(AllocateDescriptorSets, GAP_NULL_DESCRIPTOR),

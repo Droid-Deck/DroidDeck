@@ -34,8 +34,9 @@ enum gap {
      * with the depth test off, so Zink's NEVER discards every fragment. On for every device with
      * gaps; ALWAYS for a disabled test changes nothing on a driver that follows the spec. */
     GAP_DEPTH_OP = 1u << 10,
-    GAP_VERTEX_DIVISOR = 1u << 11,      /* VK_EXT_vertex_attribute_divisor: divisor=1 is core Vulkan */
-    GAP_A2R10G10B10_SNORM = 1u << 12,   /* VK_FORMAT_A2R10G10B10_SNORM_PACK32 vertex buffer bit */
+    GAP_EMPTY_PASS = 1u << 11,
+    GAP_VERTEX_DIVISOR = 1u << 12,      /* VK_EXT_vertex_attribute_divisor: divisor=1 is core Vulkan */
+    GAP_A2R10G10B10_SNORM = 1u << 13,   /* VK_FORMAT_A2R10G10B10_SNORM_PACK32 vertex buffer bit */
 };
 
 #define GAPS_SHADER (GAP_CLIP_DISTANCE | GAP_CULL_DISTANCE)
@@ -138,6 +139,7 @@ struct instance {
     X(DestroyCommandPool) \
     X(CmdDrawIndirect) \
     X(CmdDrawIndexedIndirect) \
+    X(CmdBeginRendering) \
     X(GetImageMemoryRequirements) \
     X(BindImageMemory) \
     X(DestroyImageView) \
@@ -416,6 +418,7 @@ void trace_extension_names(const VkExtensionProperties *ext, uint32_t n);
 /* draw.c */
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndirect(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize offset, uint32_t draw_count, uint32_t stride);
 VKAPI_ATTR void VKAPI_CALL CmdDrawIndexedIndirect(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize offset, uint32_t draw_count, uint32_t stride);
+VKAPI_ATTR void VKAPI_CALL CmdBeginRendering(VkCommandBuffer cmd, const VkRenderingInfo *info);
 VKAPI_ATTR VkResult VKAPI_CALL CreateDescriptorSetLayout(VkDevice device, const VkDescriptorSetLayoutCreateInfo *info, const VkAllocationCallbacks *allocator, VkDescriptorSetLayout *layout);
 VKAPI_ATTR void VKAPI_CALL DestroyDescriptorSetLayout(VkDevice device, VkDescriptorSetLayout layout, const VkAllocationCallbacks *allocator);
 VKAPI_ATTR VkResult VKAPI_CALL AllocateDescriptorSets(VkDevice device, const VkDescriptorSetAllocateInfo *info, VkDescriptorSet *sets);
