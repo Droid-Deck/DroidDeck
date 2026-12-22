@@ -216,7 +216,8 @@ class Version:
     def __init__(self, entry_dir, name):
         self.path = os.path.join(entry_dir, name)
         self.root = os.path.join(os.path.realpath(entry_dir), name)
-        self.exists = os.path.isdir(self.path)
+        # one that is deleted has a link to the current version in its place
+        self.exists = os.path.isdir(self.path) and (name == "app" or not os.path.islink(self.path))
         self.known = self.exists
         self.links, self.recorded = None, set()
         if self.exists:
@@ -332,15 +333,18 @@ def path_inside(path, entry_dir, place):
             name, _, rest = path[len(folder) + 1:].lstrip("/").partition("/")
             if not re.fullmatch(VERSION_NAME, name):
                 return None
-            # written by this script, for whatever version is the current one: its links are not to be followed here
-            if folder == place and name == "app" and ".." not in rest.split("/"):
+            # written by this script, without the links of the version it was in: those of another are not to be followed
+            if folder == place and ".." not in rest.split("/"):
                 return os.path.normpath(rest)
             return Version(entry_dir, name).within(path)
     return None
 
 
 def versions_of(entry_dir, first):
-    """The folders a program of the import may be in: the current version, `first`, then the others, last unpacked first."""
+    """
+    The folders a program of the import may be in: the current version, `first`, then the others, last unpacked first.
+    By their own names: "app" may lead to another version, without the program, while Steam runs.
+    """
     def unpacked(name):
         try:
             # written once, unlike the folder, which changes later too
@@ -348,10 +352,18 @@ def versions_of(entry_dir, first):
         except OSError:
             return 0
     try:
-        names = [name for name in os.listdir(entry_dir) if re.fullmatch(VERSION_NAME, name) and name not in ("app", first)]
+        current = os.readlink(os.path.join(entry_dir, "app"))
+    except OSError:
+        current = "app"
+    if not re.fullmatch(VERSION_NAME, current):
+        current = "app"
+    leading = [current] + [first] * (first not in ("app", current) and not os.path.islink(os.path.join(entry_dir, first)))
+    try:
+        names = [name for name in os.listdir(entry_dir) if re.fullmatch(VERSION_NAME, name) and name not in ("app", *leading)
+                 and not os.path.islink(os.path.join(entry_dir, name))]
     except OSError:
         names = []
-    return list(dict.fromkeys(["app", first])) + sorted(names, key=lambda name: (unpacked(name), name), reverse=True)
+    return leading + sorted(names, key=lambda name: (unpacked(name), name), reverse=True)
 
 
 def moved_shortcut(entry, entry_dir, version, place):
@@ -397,13 +409,11 @@ def rewrite_appimage_shortcut(entry):
     if len(parts) < 3:
         return entry
     entry_dir = os.path.join(root, parts[0])
-    linked = parts[1].startswith(IMPORT_LINK_PREFIX)
-    if linked:
+    if parts[1].startswith(IMPORT_LINK_PREFIX):
         if is_removed(entry_dir) or import_link(entry_dir) != os.path.join(entry_dir, parts[1]):
             return entry
-        if parts[2] == "app":
-            return moved_shortcut(entry, entry_dir, "app", os.path.join(entry_dir, parts[1]))
-        del parts[1]
+        # not the app itself, which goes through the launcher, whatever a later version starts as itself
+        return moved_shortcut(entry, entry_dir, parts[2], os.path.join(entry_dir, parts[1]))
     # app-*: the unpacked version "app" led to when the shortcut was made (droiddeck-appimage-run)
     if len(parts) < 3 or not re.fullmatch(VERSION_NAME, parts[1]):
         return entry
@@ -417,7 +427,7 @@ def rewrite_appimage_shortcut(entry):
     place = entry_dir
     if removed or not main or parts[1] != "app":
         # a version is of one import, and goes with an update: the shortcut is to be of that import, whatever its version
-        if not version.known and not linked:
+        if not version.known:
             return entry
         place = import_link(entry_dir)
         if not place and removed:

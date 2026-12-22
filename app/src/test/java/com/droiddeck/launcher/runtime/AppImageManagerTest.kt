@@ -451,8 +451,24 @@ class AppImageManagerTest {
         File(dir, "app-0").mkdirs()
         File(dir, "app-0/.droiddeck-programs").writeText("AppRun\nbin/tool\n")
         AppImageManager.list(context)
-        assertEquals(listOf("app-1"), versions(dir))
         assertEquals("AppRun\nbin/tool\n", File(dir, ".programs/app-0").readText())
+        // a Steam shortcut to one of its programs gets the current version's
+        assertEquals("old", File(dir, "app-0/AppRun").readText())
+        assertEquals("app", Files.readSymbolicLink(File(dir, "app-0").toPath()).toString())
+        // also when the process ended in between
+        assertTrue(File(dir, "app-0").delete())
+        AppImageManager.list(context)
+        AppImageManager.list(context)
+        assertEquals("old", File(dir, "app-0/AppRun").readText())
+        assertEquals("old", File(dir, "app-1/AppRun").readText())
+        // no more once the app is removed
+        val running = hold(File(dir, "app-1"), shared = true)!!
+        assertTrue(AppImageManager.remove(context, "tool", "instance-tool"))
+        assertTrue(!File(dir, "app-0/AppRun").exists())
+        assertEquals("old", File(dir, "app-1/AppRun").readText())
+        running.close()
+        AppImageManager.list(context)
+        assertTrue(!dir.exists())
     }
 
     @Test fun aReleaseTheAppPutThereItselfIsRecordedWholeOrNotAtAll() = inRuntime { context ->

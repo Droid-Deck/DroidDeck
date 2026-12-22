@@ -136,6 +136,14 @@ object AppImageManager {
         if (current != null && !SessionSnapshots.needsFiles(context)) versions(dir).filter { it.name != current }.forEach { version ->
             FileLock.take(version)?.use { if (keepPrograms(dir, version)) FileUtils.delete(version) }
         }
+        // a Steam shortcut names the version its program is in, and gets the current one's from here on
+        if (current != null) File(dir, ".programs").list()?.filter { VERSION.matches(it) }?.map { File(dir, it).toPath() }?.forEach { gone ->
+            if (java.nio.file.Files.notExists(gone, java.nio.file.LinkOption.NOFOLLOW_LINKS)) try {
+                java.nio.file.Files.createSymbolicLink(gone, java.nio.file.Paths.get("app"))
+            } catch (e: java.io.IOException) {
+                Log.w(TAG, "$gone to the current version", e)
+            }
+        }
         dir.listFiles { f ->
             f.name.startsWith(UNPACK_PREFIX) || f.name.startsWith(WORK_PREFIX) && f.path !in making || f.name.startsWith(".") && f.name.endsWith(".part")
         }?.forEach(FileUtils::delete)

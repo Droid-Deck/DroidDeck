@@ -487,7 +487,7 @@ class ShortcutsTest(unittest.TestCase):
         self.assertEqual(entry, shortcuts.rewrite_appimage_shortcut(entry))
         # the program that was chosen stays the one that starts, also after an update
         helper = {'AppName': 'Helper', 'Exe': f'"{entry_dir}/app-2b/usr/bin/helper"', 'StartDir': f'"{entry_dir}/app-2b/usr/bin/"', 'LaunchOptions': '--x'}
-        moved = f'{entry_dir}/.import-of-first/app/usr/bin'
+        moved = f'{entry_dir}/.import-of-first/app-2b/usr/bin'
         self.assertEqual({'AppName': 'Helper', 'Exe': f'"{moved}/helper"', 'StartDir': f'"{moved}"', 'LaunchOptions': '--x'},
                          shortcuts.rewrite_appimage_shortcut(helper))
         self.assertTrue(Path(f'{moved}/helper').is_file())
@@ -502,7 +502,7 @@ class ShortcutsTest(unittest.TestCase):
         (entry_dir / 'app').symlink_to('app-2')
         path = f'{entry_dir}/app-1/libexec/../bin'
         entry = {'AppName': 'Helper', 'Exe': f'"{path}/helper"', 'StartDir': f'"{path}"', 'icon': f'{path}/none.png', 'LaunchOptions': ''}
-        moved = f'{entry_dir}/.import-of-first/app/usr/bin'
+        moved = f'{entry_dir}/.import-of-first/app-2/usr/bin'
         self.assertEqual(dict(entry, Exe=f'"{moved}/helper"', StartDir=f'"{moved}"'), shortcuts.rewrite_appimage_shortcut(entry))
         dotted = f'{entry_dir}/./app-1//usr/./bin'
         self.assertEqual(dict(entry, Exe=f'"{moved}/helper"', StartDir=f'"{moved}"'),
@@ -541,7 +541,7 @@ class ShortcutsTest(unittest.TestCase):
         (entry_dir / 'app').symlink_to('app-1')
         helper = lambda place: {'AppName': 'Helper', 'Exe': f'"{entry_dir}/{place}/usr/bin/helper"', 'LaunchOptions': ''}
         for place in ('app', 'app-1'):
-            self.assertEqual(helper('.import-of-first/app'), shortcuts.rewrite_appimage_shortcut(helper(place)))
+            self.assertEqual(helper('.import-of-first/app-1'), shortcuts.rewrite_appimage_shortcut(helper(place)))
         # as AppImageManager.kt leaves an app whose files are in use
         (entry_dir / 'app').rename(entry_dir / '.removed')
         (entry_dir / '.import-of-first').unlink()
@@ -578,22 +578,34 @@ class ShortcutsTest(unittest.TestCase):
             return {'AppName': 'Helper', 'Exe': f'"{folder}/helper"', 'StartDir': f'"{folder}"', 'icon': f'{folder}/helper', 'LaunchOptions': '--x'}
 
         current('app-2')
-        moved = helper('.import-of-first/app')
+        moved = helper('.import-of-first/app-2')
         self.assertEqual(moved, shortcuts.rewrite_appimage_shortcut(helper('app-1')))
         self.assertEqual(moved, shortcuts.rewrite_appimage_shortcut(moved))
         shutil.move(entry_dir / 'app-4', self.root / 'later')
+        # the app updates itself while Steam runs: what Steam has read still starts, and does when it is read again
         current('app-3')
-        kept = helper('.import-of-first/app-2')
+        self.assertTrue(os.path.isfile(shortcuts.unquoted(moved['Exe'])))
+        kept = moved
         self.assertEqual(kept, shortcuts.rewrite_appimage_shortcut(moved))
-        self.assertEqual(kept, shortcuts.rewrite_appimage_shortcut(kept))
+        self.assertEqual(kept, shortcuts.rewrite_appimage_shortcut(helper('.import-of-first/app')))
         # no version has it, then one does again: which import it is of is in the shortcut
+        (entry_dir / '.programs').mkdir()
         for version in ('app-1', 'app-2'):
+            (entry_dir / '.programs' / version).write_text(shortcuts.program_record(str(entry_dir / version)))
             shutil.rmtree(entry_dir / version)
-        self.assertEqual(moved, shortcuts.rewrite_appimage_shortcut(moved))
+            # as AppImageManager.kt leaves a version it deleted
+            (entry_dir / version).symlink_to('app')
         self.assertEqual(kept, shortcuts.rewrite_appimage_shortcut(kept))
         shutil.move(self.root / 'later', entry_dir / 'app-4')
         current('app-4')
-        self.assertEqual(moved, shortcuts.rewrite_appimage_shortcut(kept))
+        self.assertTrue(os.path.isfile(shortcuts.unquoted(kept['Exe'])))
+        latest = helper('.import-of-first/app-4')
+        self.assertEqual(latest, shortcuts.rewrite_appimage_shortcut(kept))
+        self.assertEqual(latest, shortcuts.rewrite_appimage_shortcut(helper('app-1')))
+        # a later version starting it as itself does not make it the app
+        (entry_dir / 'app-4/obsidianlauncher.desktop').write_text('[Desktop Entry]\nName=Obsidian\nExec=helper %U\n')
+        self.assertEqual(latest, shortcuts.rewrite_appimage_shortcut(latest))
+        self.assertEqual(latest, shortcuts.rewrite_appimage_shortcut(helper('app-1')))
 
     def test_a_program_that_may_no_longer_run_is_started_where_it_may(self):
         entry_dir = self.make_appimage_entry()
@@ -610,7 +622,7 @@ class ShortcutsTest(unittest.TestCase):
 
         for version in ('app-1', 'app-2'):
             (entry_dir / version / 'usr/bin/helper').chmod(0o755)
-        moved = helper('.import-of-first/app')
+        moved = helper('.import-of-first/app-2')
         self.assertEqual(moved, shortcuts.rewrite_appimage_shortcut(helper('app-1')))
         (entry_dir / 'app-2/usr/bin/helper').chmod(0o644)
         kept = helper('.import-of-first/app-1')
@@ -636,7 +648,7 @@ class ShortcutsTest(unittest.TestCase):
         shutil.copytree(old, entry_dir / 'app-2', symlinks=True)
         (entry_dir / 'app').symlink_to('app-2')
         entry = {'AppName': 'Helper', 'Exe': f'"{old}/usr/alias/helper"', 'LaunchOptions': ''}
-        moved = dict(entry, Exe=f'"{entry_dir}/.import-of-first/app/usr/bin/helper"')
+        moved = dict(entry, Exe=f'"{entry_dir}/.import-of-first/app-2/usr/bin/helper"')
         self.assertEqual(moved, shortcuts.rewrite_appimage_shortcut(entry))
         (entry_dir / '.programs').mkdir()
         (entry_dir / '.programs/app-1').write_text(shortcuts.program_record(str(old)))
@@ -685,7 +697,7 @@ class ShortcutsTest(unittest.TestCase):
         (entry_dir / '.instance').write_text('first')
         entry = {'AppName': 'Obsidian', 'Exe': f'"{entry_dir}/app-1/usr/bin/Obsidian"', 'LaunchOptions': ''}
         helper = {'AppName': 'Helper', 'Exe': f'"{entry_dir}/app-1/usr/bin/helper"', 'LaunchOptions': ''}
-        moved = dict(helper, Exe=f'"{entry_dir}/.import-of-first/app/usr/bin/helper"')
+        moved = dict(helper, Exe=f'"{entry_dir}/.import-of-first/app-2/usr/bin/helper"')
         listed = subprocess.run([sys.executable, str(BIN / 'droiddeck-steam-shortcuts'), '--programs', str(entry_dir / 'app-1')],
                                 capture_output=True, text=True, check=True).stdout
         self.assertEqual('AppRun', listed.splitlines()[0])
