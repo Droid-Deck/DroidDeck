@@ -293,6 +293,24 @@ class WinComponentsTest(unittest.TestCase):
         _, notes = self.apply()
         self.assertEqual(notes, [])
 
+    def test_a_file_two_components_ship_is_copied_once_and_the_later_one_wins(self):
+        self.pfx.joinpath("system32").mkdir(parents=True)
+        (self.pfx / "system32/shared.dll").write_bytes(b"the game's own")
+        self.component("dotnet40", [], {"system32/shared.dll": b"older", "system32/only40.dll": b"40"})
+        self.component("dotnet48", [], {"system32/shared.dll": b"newer one", "system32/only48.dll": b"48"})
+        self.pick("dotnet40", "dotnet48")
+        self.assertIn("3 file(s) placed", " ".join(self.apply()[1]))
+        self.assertEqual((self.pfx / "system32/shared.dll").read_bytes(), b"newer one")
+        before = (self.pfx / "system32/shared.dll").stat().st_ino
+        self.assertNotIn("placed", " ".join(self.apply()[1]))
+        self.assertEqual((self.pfx / "system32/shared.dll").stat().st_ino, before)
+        self.pick("dotnet40")
+        self.apply()
+        self.assertEqual((self.pfx / "system32/shared.dll").read_bytes(), b"older")
+        self.pick()
+        self.apply()
+        self.assertEqual((self.pfx / "system32/shared.dll").read_bytes(), b"the game's own")
+
     def test_replaces_a_proton_builtin_symlink_and_keeps_the_prefix_spelling(self):
         self.component("xaudio", ["xaudio2_7"], {"syswow64/xaudio2_7.dll": b"native"})
         builtin = Path(self.tmp.name) / "proton/lib/wine/i386-windows/xaudio2_7.dll"

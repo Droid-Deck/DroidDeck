@@ -556,6 +556,7 @@ def apply(compat_path, app_id, selection=SELECTION, store=STORE, pending=PENDING
     held = set()
     skipped = set()
     placed_stems = set()
+    chosen = {}
     machines = PE["proton_pe_machines"](proton, env) if proton else None
     dist = Path(proton).parent / "files/lib/wine" if proton else None
     saved_overrides = state.get("overrides") if isinstance(state.get("overrides"), dict) else {}
@@ -601,14 +602,13 @@ def apply(compat_path, app_id, selection=SELECTION, store=STORE, pending=PENDING
             foreign = foreign_component(rel, src, machines, dist)
             if foreign:
                 skipped.add(Path(rel).stem.lower())
-                changed = False
             else:
-                changed = place(src, pfx / rel, None if rel in state["files"] else compat / BACKUP / rel)
+                chosen.pop(rel, None)
+                chosen[rel] = src
                 placed_stems.add(Path(rel).stem.lower())
-            if changed:
-                copied += 1
-            if not foreign:
                 keep[rel] = cid
+    for rel, src in chosen.items():
+        copied += place(src, pfx / rel, None if rel in state["files"] else compat / BACKUP / rel)
     removed = restored = 0
     for rel, cid in state["files"].items():
         if rel in keep:
