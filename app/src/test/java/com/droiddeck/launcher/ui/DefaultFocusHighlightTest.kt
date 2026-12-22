@@ -7,6 +7,7 @@ import android.view.Display
 import android.view.SurfaceHolder
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageButton
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.platform.ComposeView
 import com.droiddeck.launcher.R
@@ -15,8 +16,12 @@ import com.droiddeck.launcher.glasses.GlassesScreen
 import com.droiddeck.launcher.input.SecondScreenMode
 import com.droiddeck.launcher.session.SessionService
 import com.droiddeck.launcher.session.SessionState
+import com.droiddeck.launcher.stores.StoreLoginActivity
+import com.droiddeck.launcher.stores.xbox.XboxLoginActivity
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -147,6 +152,20 @@ class DefaultFocusHighlightTest {
             assertFalse((screen.surfaceView.parent as View).defaultFocusHighlightEnabled)
         } finally {
             screen.dismiss()
+        }
+    }
+
+    @Test fun signInImageButtonsKeepDefaultFocusHighlight() {
+        fun imageButtons(view: View): List<ImageButton> = when (view) {
+            is ImageButton -> listOf(view)
+            is ViewGroup -> (0 until view.childCount).flatMap { imageButtons(view.getChildAt(it)) }
+            else -> emptyList()
+        }
+        for ((type, count) in listOf(StoreLoginActivity::class.java to 2, XboxLoginActivity::class.java to 1)) {
+            val activity = Robolectric.buildActivity(type).get()
+            val buttons = imageButtons(ReflectionHelpers.callInstanceMethod<View>(activity, "buildChrome"))
+            assertEquals(type.simpleName, count, buttons.size)
+            for (button in buttons) assertTrue(type.simpleName, button.defaultFocusHighlightEnabled)
         }
     }
 
