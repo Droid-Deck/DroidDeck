@@ -37,6 +37,8 @@ class SessionUserAppLaunchTest {
 
     private fun saved(id: String = "one") = context.getSharedPreferences("user_app_launches", 0).contains(id)
 
+    private fun waiters() = Thread.getAllStackTraces().keys.filter { it.name == "session-after-maintenance" && it.isAlive }
+
     /** Asks for a start during maintenance, runs [meanwhile] and lets the maintenance end. */
     private fun startDuringMaintenance(meanwhile: (SessionService) -> Unit = {}): SessionService {
         FrontEndActivity.SavedUserAppLaunches.put(context, "one")
@@ -54,7 +56,7 @@ class SessionUserAppLaunchTest {
             meanwhile(service)
             null
         }
-        Thread.getAllStackTraces().keys.filter { it.name == "session-after-maintenance" }.forEach { it.join(10_000) }
+        waiters().forEach { it.join(10_000) }
         return service
     }
 
@@ -89,6 +91,9 @@ class SessionUserAppLaunchTest {
             SessionService.stop(context)
             it.onStartCommand(shadowOf(context).nextStartedService, 0, 2)
             assertTrue(shadowOf(it).isStoppedBySelf)
+            assertEquals(2, shadowOf(it).stopSelfId)
+            waiters().forEach { waiter -> waiter.join(10_000) }
+            assertTrue(waiters().isEmpty())
         }
         shadowOf(Looper.getMainLooper()).idle()
         assertFalse(SessionState.running)

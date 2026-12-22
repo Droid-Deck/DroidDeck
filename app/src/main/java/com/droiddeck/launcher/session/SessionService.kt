@@ -3114,7 +3114,9 @@ class SessionService : Service() {
     }
 
     /** The last start that maintenance keeps waiting; of the main thread. */
-    private class WaitingStart(val userAppLaunch: String?, val session: String?)
+    private class WaitingStart(val userAppLaunch: String?, val session: String?) {
+        lateinit var thread: Thread
+    }
     private var waitingStart: WaitingStart? = null
         set(value) {
             field = value
@@ -3126,6 +3128,7 @@ class SessionService : Service() {
 
     private fun dropWaitingStart(supersededBy: Intent? = null) {
         waitingStart?.userAppLaunch?.takeIf { it != userAppLaunch(supersededBy) }?.let { FrontEndActivity.SavedUserAppLaunches.finish(this, it) }
+        waitingStart?.thread?.interrupt()
         waitingStart = null
     }
 
@@ -3145,8 +3148,8 @@ class SessionService : Service() {
     private fun startAfterMaintenance(intent: Intent?, flags: Int, startId: Int) {
         val session = SessionState.sessionId
         val phase = SessionState.phase
-        val waiting = WaitingStart(userAppLaunch(intent), session).also { waitingStart = it }
-        Thread({
+        val waiting = WaitingStart(userAppLaunch(intent), session)
+        waiting.thread = Thread({
             com.droiddeck.launcher.runtime.LinuxRuntimeInstaller.attach(null)
             mainHandler.post {
                 if (destroyed || waitingStart !== waiting) return@post
@@ -3158,7 +3161,9 @@ class SessionService : Service() {
                     stopSelf(lastStartId)
                 }
             }
-        }, "session-after-maintenance").start()
+        }, "session-after-maintenance")
+        waitingStart = waiting
+        waiting.thread.start()
     }
 
     private var destroyed = false

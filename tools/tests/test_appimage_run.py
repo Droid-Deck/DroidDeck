@@ -157,6 +157,18 @@ class AppImageRunTest(unittest.TestCase):
         self.assertEqual([version], [path.name for path in self.dir.glob("app-*")])
         self.assertTrue((self.dir / version / "AppRun").is_file())
 
+    def test_a_new_image_that_cannot_be_unpacked_is_told_of(self):
+        path = self.tmp / "path"
+        path.mkdir()
+        told = self.tmp / "told"
+        (path / "notify-send").write_text(f'#!/bin/bash\n[ ! -e /proc/self/fd/7 ] || echo locked >> "{told}"\nprintf "%s\\n" "$@" >> "{told}"\n')
+        (path / "notify-send").chmod(0o755)
+        env = {"PATH": f"{path}:{os.environ['PATH']}", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/dev/null"}
+        self.refresh("exit 1\n", **env)
+        self.until(lambda: told.exists() and "free space" in told.read_text())
+        self.assertIn("opennow was not updated\n", told.read_text())
+        self.assertNotIn("locked", told.read_text())
+
     def begin(self, *args):
         env = dict(os.environ, HOME=str(self.tmp / "home"), DBUS_SESSION_BUS_ADDRESS="unix:path=/dev/null")
         started = subprocess.Popen(["bash", str(args[0]) if args else str(RUN), str(self.dir)], env=env,

@@ -49,6 +49,14 @@ fi
 # stopped between the two moves above
 if [ ! -L app ] && [ ! -e app ] && [ -d .app.new/ ]; then mv -T -- .app.new app; fi
 image=$dir/image.AppImage
+# The new image is not what starts: $1 is why
+starts_before() {
+  echo "== appimage $ARGV0: $1; starting the copy unpacked before"
+  [ -x app/AppRun ] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v notify-send >/dev/null 2>&1 || return 0
+  timeout 5 notify-send -a DroidDeck -i dialog-warning -- "$ARGV0 was not updated" \
+    "Its new version could not be unpacked, so the one before starts. Check that there is enough free space." \
+    7>&- >/dev/null 2>&1 &
+}
 refresh_image() {
   local state work root version
   rm -rf -- .unpack.*
@@ -60,7 +68,7 @@ refresh_image() {
     [ "$(cat "app/$STATE" 2>/dev/null)" = "$state" ] && [ -x app/AppRun ] && break
     echo "== appimage $ARGV0: $image changed; unpacking it again"
     if ! work=$(mktemp -d .unpack.XXXXXX); then
-      echo "== appimage $ARGV0: there is no room to unpack $image; starting the copy unpacked before"
+      starts_before "there is no room to unpack $image"
       break
     fi
     if (cd -- "$work" && "$FEX_TOOL" extract "$image" >/dev/null) && root=$(readlink -f "$work/squashfs-root") \
@@ -82,9 +90,9 @@ refresh_image() {
         fi
         rm -rf -- "$version"
       fi
-      echo "== appimage $ARGV0: the new copy could not be put in place; starting the one unpacked before"
+      starts_before "the new copy could not be put in place"
     else
-      echo "== appimage $ARGV0: $image could not be unpacked; starting the copy unpacked before"
+      starts_before "$image could not be unpacked"
     fi
     rm -rf -- "$work"
     break
