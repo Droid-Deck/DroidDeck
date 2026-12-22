@@ -243,15 +243,39 @@ def import_link(entry_dir):
         os.close(folder)
 
 
+def path_within(path, root):
+    """`path` relative to `root`, with ".." taken as the file system does; None when it is elsewhere or cannot be told."""
+    folder, name = os.path.split(path.rstrip("/"))
+    if name in (".", ".."):
+        folder, name = path, ""
+    if os.path.isdir(root):
+        folder, root = os.path.realpath(folder), os.path.realpath(root)
+    elif ".." in path.split("/"):
+        return None
+    full = os.path.normpath(os.path.join(folder, name))
+    return os.path.relpath(full, root) if under(full, root) else None
+
+
 def moved_shortcut(entry, before, after):
-    """The shortcut with the paths in `before` in `after`."""
+    """The shortcut to a program in `before` with its paths in `after`, unchanged when that has no such program."""
+    def moved(canonical):
+        path = unquoted(entry.get(_vdf_key(entry, canonical)))
+        inside = path_within(path, before) if path else None
+        return None if inside is None else os.path.normpath(os.path.join(after, inside))
+
+    program = moved("Exe")
+    if not program or not os.path.isfile(program):
+        return entry
     updated = dict(entry)
-    for canonical in ("Exe", "StartDir", "icon"):
+    start, icon = moved("StartDir"), moved("icon")
+    if start and not os.path.isdir(start):
+        start = os.path.dirname(program)
+    if icon and not os.path.isfile(icon):
+        icon = None
+    for canonical, path in (("Exe", program), ("StartDir", start), ("icon", icon)):
         key = _vdf_key(entry, canonical)
-        path = unquoted(entry.get(key))
-        if path and under(os.path.normpath(path), before):
-            quote = '"' if entry[key].strip().startswith('"') else ""
-            updated[key] = quote + after + os.path.normpath(path)[len(before):] + quote
+        if path:
+            updated[key] = '"%s"' % path if entry[key].strip().startswith('"') else path
     return updated
 
 
@@ -260,12 +284,13 @@ def rewrite_appimage_shortcut(entry):
     exe = unquoted(entry.get(exe_key))
     if not exe:
         return entry
-    norm = os.path.normpath(exe)
     root = os.path.normpath(APPIMAGE_USER_ROOT)
     prefix = root + "/"
-    if not norm.startswith(prefix):
+    if not exe.startswith(prefix):
+        exe = os.path.normpath(exe)
+    if not exe.startswith(prefix):
         return entry
-    parts = norm[len(prefix):].split("/")
+    parts = [part for part in exe[len(prefix):].split("/") if part not in ("", ".")]
     # app-*: the unpacked version "app" led to when the shortcut was made (droiddeck-appimage-run)
     if len(parts) < 3 or not re.fullmatch(r"app(-[A-Za-z0-9-]+)?", parts[1]):
         return entry
@@ -274,7 +299,9 @@ def rewrite_appimage_shortcut(entry):
     if not os.access(os.path.join(app, "AppRun"), os.X_OK):
         return entry
     named = os.path.join(entry_dir, parts[1])
-    main = os.path.realpath(norm) in version_programs(entry_dir, parts[1], named)
+    if path_within(exe, named) is None:
+        return entry
+    main = os.path.realpath(exe) in version_programs(entry_dir, parts[1], named)
     place = entry_dir
     if parts[1] != "app":
         # a version is of one import, and goes with an update: the shortcut is to be of that import, whatever its version

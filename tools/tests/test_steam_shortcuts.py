@@ -492,6 +492,28 @@ class ShortcutsTest(unittest.TestCase):
                          shortcuts.rewrite_appimage_shortcut(helper))
         self.assertTrue(Path(f'{moved}/helper').is_file())
 
+    def test_a_chosen_program_is_found_as_the_file_system_does(self):
+        entry_dir = self.make_appimage_entry()
+        (entry_dir / '.instance').write_text('first')
+        (entry_dir / 'app/usr/libexec').mkdir()
+        (entry_dir / 'app/libexec').symlink_to('usr/libexec')
+        (entry_dir / 'app').rename(entry_dir / 'app-1')
+        shutil.copytree(entry_dir / 'app-1', entry_dir / 'app-2', symlinks=True)
+        (entry_dir / 'app').symlink_to('app-2')
+        path = f'{entry_dir}/app-1/libexec/../bin'
+        entry = {'AppName': 'Helper', 'Exe': f'"{path}/helper"', 'StartDir': f'"{path}"', 'icon': f'{path}/none.png', 'LaunchOptions': ''}
+        moved = f'{entry_dir}/.import-of-first/app/usr/bin'
+        self.assertEqual(dict(entry, Exe=f'"{moved}/helper"', StartDir=f'"{moved}"'), shortcuts.rewrite_appimage_shortcut(entry))
+        # the version it is in still has it, the current one does not
+        (entry_dir / 'app-2/usr/bin/helper').unlink()
+        self.assertEqual(entry, shortcuts.rewrite_appimage_shortcut(entry))
+        # without the version nothing tells where its links led
+        (entry_dir / '.programs').mkdir()
+        (entry_dir / '.programs/app-1').write_text('AppRun\n')
+        (entry_dir / 'app-2/usr/bin/helper').write_text('')
+        shutil.rmtree(entry_dir / 'app-1')
+        self.assertEqual(entry, shortcuts.rewrite_appimage_shortcut(entry))
+
     def test_a_program_that_is_one_of_several_is_not_taken_for_the_app(self):
         app = self.make_appimage_entry() / 'app'
         real = lambda *names: {os.path.realpath(app / name) for name in names}
