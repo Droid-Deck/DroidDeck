@@ -645,6 +645,7 @@ object SessionArtifacts {
             if (!scrubSteamLog(src, tailStart, size, out, shouldStop)) return false
         }
         out.flush()
+        if (size - from < MAX_STEAM_LOG) return true
         RandomAccessFile(staging, "rw").use {
             if (it.length() <= MAX_STEAM_LOG) return true
             val (head, tail) = GraphicsReport.headAndTail(it, 0, it.length(), content)
@@ -680,16 +681,41 @@ object SessionArtifacts {
                 input.reset()
             }
         }
-        scrubSteamLog(object : FilterInputStream(input) {
-            override fun read(b: ByteArray, off: Int, len: Int): Int {
-                if (at >= until) return -1
-                return super.read(b, off, minOf(len.toLong(), until - at).toInt()).also { if (it > 0) at += it }
+        scrubSteamLog(WholeLines(input, at, until), out, shouldStop)
+    }
+
+    private class WholeLines(input: java.io.InputStream, private var at: Long, private val until: Long) : FilterInputStream(input) {
+        private var last = '\n'.code
+        var unfinished = false
+            private set
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (len == 0) return 0
+            if (at < until) {
+                val count = super.read(b, off, minOf(len.toLong(), until - at).toInt())
+                if (count > 0) {
+                    at += count
+                    last = b[off + count - 1].toInt()
+                } else {
+                    unfinished = true
+                }
+                return count
             }
-        }, out, shouldStop)
+            if (last == '\n'.code || last == '\r'.code) return -1
+            val next = if (at - until < LogRedactor.MAX_LINE_LENGTH) super.read() else -1
+            if (next < 0) {
+                unfinished = at > until
+                return -1
+            }
+            b[off] = next.toByte()
+            last = next
+            at++
+            return 1
+        }
     }
 
     private fun scrubSteamLog(
-        input: java.io.InputStream,
+        input: WholeLines,
         out: java.io.Writer,
         shouldStop: () -> Boolean,
     ): Boolean {
@@ -737,7 +763,7 @@ object SessionArtifacts {
                     }
                 }
             }
-            if (pendingCarriageReturn || pendingContent) {
+            if (pendingCarriageReturn || pendingContent && !input.unfinished) {
                 if (shouldStop()) return false
                 emit()
             }

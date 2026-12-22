@@ -183,6 +183,81 @@ class SessionSteamLogsTest {
         }
     }
 
+    @Test fun aLogUnderTheLimitStaysWholeWhenScrubbingMakesItLonger() {
+        val short = "sessionid=abcd\n"
+        val text = "first\n" + short.repeat((limit - 100) / short.length) + "last\n"
+        assertTrue(text.length < limit)
+        val got = collect("before\n", text)
+        assertTrue(got.length > limit)
+        assertEquals("first\n" + "${LogRedactor.redact(short.trim())}\n".repeat((limit - 100) / short.length) + "last\n", got)
+    }
+
+    private fun collectWhileWritten(start: String, rest: String): String {
+        val logs = tmp.newFolder("logs")
+        val dir = tmp.newFolder("session")
+        SessionArtifacts.markSteamLogs(dir, logs)
+        val log = File(logs, "web.txt").apply { writeText(start) }
+        var asked = 0
+        val copied = SessionArtifacts.copySessionLogs(logs, dir, tmp.newFolder("out"), shouldStop = {
+            if (++asked == 2) log.appendText(rest)
+            false
+        })
+        return copied.single().readText().also { tmp.root.listFiles()!!.forEach { it.deleteRecursively() } }
+    }
+
+    @Test fun aLineStillBeingWrittenAtTheStartOfTheCopyIsFinishedOrLeftOut() {
+        val value = "abcdvwxyefghqrst"
+        listOf("sessionid=\"", "sessionid=", "{\"access_token\": \"").forEach { key ->
+            (1 until value.length).forEach { cut ->
+                val long = if (cut == 6) listOf("ok\n" + lines(2 * limit)) else emptyList()
+                (listOf("ok\n") + long).forEach { before ->
+                    val start = before + "GET /x?" + key + value.take(cut)
+                    val rest = value.drop(cut) + "\" 200"
+                    val whole = LogRedactor.redact("GET /x?$key$value\" 200")
+                    val finished = collectWhileWritten(start, "$rest\nlate\n")
+                    assertTrue(finished.endsWith("\n$whole\n"))
+                    assertFalse(finished.contains("abc") || finished.contains("qrst"))
+                    listOf(rest, "y".repeat(3 * LogRedactor.MAX_LINE_LENGTH) + "\n").forEach {
+                        val left = collectWhileWritten(start, it)
+                        assertFalse(left.contains("GET") || left.contains("abc") || left.contains("yyy"))
+                        assertTrue(left.startsWith("ok\n"))
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun aLogThatEndsWithoutALineEndKeepsItsLastLine() {
+        assertEquals("ok\nlast\n", collect("", "ok\nlast"))
+        tmp.root.listFiles()!!.forEach { it.deleteRecursively() }
+        assertTrue(collectWhileWritten("ok\nlast", "").endsWith("last\n"))
+    }
+
+    @Test fun aLogReplacedWhileItIsCopiedIsNeverCutInsideALine() {
+        val line = "GET /x?sessionid=\"abcdvwxyefghqrst\" 200\n"
+        listOf(0, 9, 18, 27).forEach { shift ->
+            listOf(2, 9000, 6_000_000).forEach { moment ->
+                listOf(true, false).forEach { rename ->
+                    val logs = tmp.newFolder("logs")
+                    val dir = tmp.newFolder("session")
+                    SessionArtifacts.markSteamLogs(dir, logs)
+                    val log = File(logs, "web.txt").apply { writeText("ok\n" + line.repeat(2 * limit / line.length)) }
+                    val other = "x".repeat(shift) + "\n" + line.repeat((if (rename) 3 * limit else 20) / line.length)
+                    var asked = 0
+                    val copied = SessionArtifacts.copySessionLogs(logs, dir, tmp.newFolder("out"), shouldStop = {
+                        if (++asked == moment) {
+                            if (rename) log.renameTo(File(logs.parentFile, "web.previous.txt"))
+                            log.writeText(other)
+                        }
+                        false
+                    })
+                    copied.forEach { assertFalse(it.readText().contains("abc") || it.readText().contains("qrst")) }
+                    tmp.root.listFiles()!!.forEach { it.deleteRecursively() }
+                }
+            }
+        }
+    }
+
     @Test fun skippingAnUnfinishedLineCanBeStopped() {
         val logs = tmp.newFolder("logs")
         val dir = tmp.newFolder("session")
