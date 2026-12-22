@@ -12,10 +12,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 object GuestCommand {
     fun run(context: Context, argv: List<String>, fakeRoot: Boolean = false, logName: String? = null,
             linkDir: File? = null, extraBinds: List<String>? = null, fastPath: Boolean = false, cancelled: AtomicBoolean? = null,
-            redact: Regex? = null, onLine: (String) -> Unit): Int {
+            redact: Regex? = null, appendLog: Boolean = false, onLine: (String) -> Unit): Int {
         val log = logName?.let {
             try {
-                File(File(LinuxRuntime.logDir(context), SessionPaths.TOOLS_DIR).apply { mkdirs() }, "$it.log").printWriter()
+                File(File(LinuxRuntime.logDir(context), SessionPaths.TOOLS_DIR).apply { mkdirs() }, "$it.log").let { file -> java.io.PrintWriter(java.io.FileOutputStream(file, appendLog).bufferedWriter()) }
             } catch (e: Exception) { null }
         }
         log?.println("== ${java.util.Date()} ${redacted(argv.joinToString(" "), redact)}")

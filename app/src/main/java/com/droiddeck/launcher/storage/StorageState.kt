@@ -66,6 +66,7 @@ object StorageState {
         lastError = null
         storeSizes.clear()
         scanner = { scan(it) }
+        keepGameFiles = true
     }
 
     internal fun setTestSnapshot(report: StorageReport? = null, saved: StorageSummary? = null, scanning: Boolean = false, scanError: String? = null) {
@@ -173,6 +174,7 @@ object StorageState {
         private set
 
     private fun publish(app: Context, result: StorageReport) {
+        loadKeepGameFiles(app)
         report = result
         val summary = StorageSummary.of(result)
         saved = summary
@@ -210,6 +212,7 @@ object StorageState {
     }
 
     fun refresh(context: Context, force: Boolean = false) {
+        loadKeepGameFiles(context.applicationContext)
         val current = report
         if (current == null && saved == null) {
             saved = runCatching { StorageSummary.fromJson(StorageSummary.file(context.applicationContext.filesDir).readText()) }.getOrNull()
@@ -278,7 +281,26 @@ object StorageState {
 
     val SAFE = setOf(CleanItem.OLD_TOOLS, CleanItem.LEFTOVERS, CleanItem.LOGS, CleanItem.SYSTEM_CACHES)
 
-    fun safeBytes(report: StorageReport): Long = SAFE.sumOf { bytes(report, it) }
+    private val GAME_FILES = setOf(CleanItem.LEFTOVERS, CleanItem.LEFTOVERS_UNSURE, CleanItem.SHADERS)
+
+    // A game on a library that is not mounted reads as uninstalled, so its prefix and shaders look like leftovers.
+    var keepGameFiles by mutableStateOf(true)
+        private set
+
+    private fun cleanupPrefs(context: Context) = context.getSharedPreferences("storage-cleanup", Context.MODE_PRIVATE)
+
+    fun loadKeepGameFiles(context: Context) {
+        keepGameFiles = cleanupPrefs(context).getBoolean("keepGameFiles", true)
+    }
+
+    fun setKeepGameFiles(context: Context, keep: Boolean) {
+        cleanupPrefs(context).edit().putBoolean("keepGameFiles", keep).apply()
+        keepGameFiles = keep
+    }
+
+    fun kept(item: CleanItem) = keepGameFiles && item in GAME_FILES
+
+    fun safeBytes(report: StorageReport): Long = SAFE.filterNot(::kept).sumOf { bytes(report, it) }
 
     fun clean(context: Context, items: Set<CleanItem>, onDone: (Long?) -> Unit) {
         if (busy || SessionState.running) { onDone(null); return }
@@ -287,6 +309,8 @@ object StorageState {
         cleaning = true
         lastError = null
         try {
+            loadKeepGameFiles(app)
+            val wanted = items.filterNot(::kept)
             Thread({
                 var freed: Long? = null
                 try {
@@ -296,10 +320,11 @@ object StorageState {
                         main.post { lastError = errorMessage(it) }
                     }.getOrNull()
                     if (fresh != null && !SessionState.running) {
-                        for (item in items) runCatching { cleanItem(app, fresh, item) }.onFailure { Log.w(TAG, "could not clean $item", it) }
+                        for (item in wanted) runCatching { cleanItem(app, fresh, item) }.onFailure { Log.w(TAG, "could not clean $item", it) }
+                        ProtonExtras.forgetDeleted(app)
                     }
                     freed = if (fresh == null) null else (freeBytes(app) - before).coerceAtLeast(0)
-                    Log.i(TAG, "cleaned ${items.joinToString()} and freed $freed bytes")
+                    Log.i(TAG, "cleaned ${wanted.joinToString()} and freed $freed bytes")
                 } catch (t: Throwable) {
                     Log.w(TAG, "cleanup failed", t)
                     main.post { lastError = errorMessage(t) }
@@ -328,6 +353,7 @@ object StorageState {
                     val current = runCatching { scanner(app) }.getOrNull()?.tools?.firstOrNull { it.key == tool.key }
                     freed = if (current?.state == ToolState.UNUSED && !SessionState.running) {
                         runCatching { deleteTool(current) }.onFailure { Log.w(TAG, "could not remove ${tool.key}", it) }
+                        ProtonExtras.forgetDeleted(app)
                         (freeBytes(app) - before).coerceAtLeast(0)
                     } else {
                         Log.w(TAG, "kept ${tool.key}: it is in use now or could not be checked")

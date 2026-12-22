@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Mouse</string>
     <string name="mode_pen_touch">Atingere</string>
     <string name="mode_pen_button">Buton lateral</string>
+    <string name="mode_pen_palm">Respingerea palmei</string>
     <string name="mode_osc">Comenzi pe ecran</string>
     <string name="mode_osc_note">Automat afișează comenzile când niciun controller nu este conectat.</string>
     <string name="osc_steam_touch">Atingere Steam (beta)</string>
@@ -312,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">Inversează A/B și X/Y</string>
+    <string name="switch_pro_input_hint">Pentru jucătorul 1: alege controlerul care trimite A din dreapta și X de sus. Lasă dezactivat pentru ordinea butoanelor Xbox.</string>
     <string name="mode_controller_x360">Controller Xbox 360</string>
     <string name="mode_controller_note">Deck: butonul Acces rapid și giroscopul. Steam Controller: la fel, cu senzori de strângere pe butoanele din spate. DualShock 4 și DualSense: giroscop, și trackpadurile ca touchpad propriu. Xbox 360: deschide Acces rapid cu Guide+A.</string>
     <string name="mode_back">Înapoi</string>
@@ -548,6 +551,7 @@
     <string name="game_settings_default">Implicit</string>
     <string name="game_settings_default_detail">Readuce tot ce s-a schimbat pentru acest joc la setările aplicației.</string>
     <string name="game_sync_custom">Variabile de sincronizare personalizate</string>
+    <string name="game_locale_title">Regiune</string>
     <string name="comp_game_proton_live">Alegerea Proton pentru %1$s este salvată și disponibilă în Steam acum.</string>
     <string name="comp_game_proton_next">Alegerea Proton pentru %1$s este salvată. Repornește Steam înainte de a lansa jocul.</string>
     <string name="comp_game_proton_not_runnable">%1$s nu poate folosi Proton-ul selectat pe acest dispozitiv.</string>
@@ -833,6 +837,8 @@
     <string name="drawer_relative_mouse_off">Oprit</string>
     <string name="drawer_pc_keyboard">Tastatură de PC</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Câmpuri de text de pe desktop</string>
+    <string name="drawer_desktop_keyboard_none">Nimic</string>
     <string name="drawer_second_screen">Al doilea ecran</string>
     <string name="drawer_second_screen_shows">Arată</string>
     <string name="drawer_android_apps">Aplicații Android</string>
@@ -889,6 +895,10 @@
     <string name="setup_gpu_untested">GPU netestat</string>
     <string name="setup_gpu_unsupported">GPU neacceptat</string>
     <string name="setup_gpu_bridged">GPU prin puntea Mali</string>
+    <string name="setup_gpu_venus">GPU prin Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s prin virtualizarea Vulkan Venus</string>
+    <string name="setup_gpu_open_driver">GPU prin driver deschis</string>
+    <string name="setup_gpu_open_driver_detail">%s prin driverul GPU deschis selectat</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">Nu este disponibil un backend grafic compatibil pentru %1$s. Steam poate afișa un ecran negru.</string>
@@ -981,6 +991,9 @@
     <string name="setup_home_game_space_first">În Adaugă jocuri, setează DroidDeck pe Include</string>
     <string name="setup_orientation">Orientare</string>
     <string name="setup_launcher_orientation">Orientarea launcherului</string>
+    <string name="setup_android_app_display">Ecran pentru aplicațiile Android</string>
+    <string name="setup_android_app_display_hint">Folosește ecranul principal dacă nu este disponibil niciun ecran secundar.</string>
+    <string name="setup_android_app_display_ask">Întreabă</string>
     <string name="setup_launcher_orientation_auto">Urmează rotirea dispozitivului</string>
     <string name="setup_orientation_portrait">Portret</string>
     <string name="setup_session_orientation">Orientarea sesiunii</string>
@@ -1388,6 +1401,20 @@
     <string name="air_trigger_rate_low">Scăzută</string>
     <string name="air_trigger_rate_normal">Normală</string>
     <string name="air_trigger_rate_high">Ridicată</string>
+    <string name="redmagic_perf_title">Mod de performanță</string>
+    <string name="redmagic_perf_leave">Lasă în seama RedMagic</string>
+    <string name="redmagic_perf_default">Folosește valoarea implicită (%1$s)</string>
+    <string name="redmagic_perf_hint">Modul de performanță RedMagic cât timp rulează un joc. Revine la finalul sesiunii. Diablo rămâne în suprapunerea RedMagic.</string>
+    <string name="redmagic_perf_unpaired">Necesită ca Depanarea wireless să fie asociată. Până atunci, modul rămâne în seama RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Necesită asociere</string>
+    <string name="redmagic_app_reading">Se citește modul RedMagic…</string>
+    <string name="redmagic_app_held">RedMagic are: %1$s</string>
+    <string name="redmagic_app_other">Valoarea proprie RedMagic (%1$s)</string>
+    <string name="redmagic_app_failed">Modul RedMagic nu a putut fi citit sau setat: %1$s</string>
+    <string name="redmagic_live_hint_game">Salvat pentru acest joc, deci se schimbă și setarea lui de lansare. Se aplică acum și revine la finalul sesiunii.</string>
+    <string name="redmagic_live_hint_default">Nu rulează niciun joc, deci aceasta schimbă valoarea implicită pentru toate jocurile. Se aplică acum.</string>
+    <string name="redmagic_live_diablo">Diablo este activ pentru DroidDeck, deci modul se setează în suprapunerea RedMagic.</string>
+    <string name="redmagic_live_not_listed">RedMagic nu are niciun mod listat pentru DroidDeck, deci nu este nimic de schimbat.</string>
     <string name="ctrl_dead_zone">Zonă moartă a manetei</string>
     <string name="ctrl_steam_button">Butonul Steam</string>
     <string name="ctrl_qam_button">Butonul QAM</string>
@@ -2200,6 +2227,8 @@
     <string name="bottom_bar_show">Afișează bara</string>
     <string name="bottom_brightness">Luminozitatea ecranului de jos</string>
     <string name="bottom_screen_off">Oprește ecranul de jos</string>
+    <string name="phone_screen_off">Oprește acest ecran</string>
+    <string name="phone_screen_keep_on">Menține acest ecran pornit</string>
     <string name="bottom_page_guides">Ghiduri</string>
     <string name="bottom_guides_no_game">Pornește un joc ca să-i vezi aici ghidurile Steam.</string>
     <string name="bottom_guides_continue">Continuă lectura</string>
@@ -2604,6 +2633,8 @@
     <string name="cmgr_nightly_replaced">Descărcarea a eșuat: această versiune nightly poate fi fost înlocuită cu una mai nouă. Reîmprospătează lista și încearcă din nou.</string>
     <string name="cmgr_list_predates_checksums">Această listă de pachete e anterioară sumelor de control - reîmprospătează-o și încearcă din nou</string>
     <string name="cmgr_checksum_mismatch">Sumă de control incorectă</string>
+    <string name="cmgr_recovery_mismatch">Nu se poate confirma că această descărcare corespunde pachetului selectat. Ștergeți setarea specifică jocului sau restaurați componenta originală înainte de a descărca un înlocuitor.</string>
+    <string name="cmgr_saved_session">O stare salvată poate folosi încă aceste fișiere. Încărcați fiecare stare salvată, salvați în joc și închideți sesiunea. Apoi încercați din nou.</string>
     <string name="sprefs_upscaler_linear">Liniar</string>
     <string name="sprefs_upscaler_nearest">Cel mai apropiat</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (calitate)</string>
@@ -2749,6 +2780,11 @@
     <string name="display_filter_live">Se aplică live. Partajat de Steam și Desktop.</string>
     <string name="display_filter_note">FSR, GSR și NIS se aplică la mărirea imaginii sesiunii. Doar claritate funcționează și fără mărire.</string>
     <string name="display_sharpness">Claritatea filtrului</string>
+    <string name="display_desktop_compositor">Compozitor de desktop</string>
+    <string name="display_software_rendering">Forțează randarea software</string>
+    <string name="display_software_rendering_hint">Activarea acestei opțiuni poate remedia ecranul negru sau erorile de randare în modul desktop pe unele dispozitive, dar poate reduce performanța.</string>
+    <string name="display_software_rendering_locked">Conflict de configurare; nu poate fi modificat</string>
+    <string name="display_software_rendering_failed">Randarea software nu a putut fi modificată</string>
     <string name="display_look_filter">%1$s Setează scalarea la %2$s.</string>
     <string name="display_match_screen">Potrivire ecran (%1$d×%2$d)</string>
     <string name="display_follow_screen">Urmărește ecranul (se redimensionează la împăturire sau desfacere)</string>
@@ -3490,6 +3526,7 @@
     <string name="storage_other_apps">Alte aplicații Android</string>
     <string name="storage_safe_now">Se poate elibera acum</string>
     <string name="storage_safe_hint">Medii de execuție nefolosite, resturi, jurnale vechi</string>
+    <string name="storage_safe_hint_protected">Estimarea exclude prefixele de joc rămase protejate; fereastra de curățare arată ce poate fi eliberat cu protecția activată.</string>
     <string name="storage_clean_up">Se curăță…</string>
     <string name="storage_session_running">Oprește sesiunea pentru a curăța sau șterge ceva. Dimensiunile rămân vizibile.</string>
     <string name="storage_default_group">Locație de instalare</string>
@@ -3537,6 +3574,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Curăță</string>
     <string name="storage_clean_up_lede">Nimic de aici nu atinge jocurile instalate sau descărcările în curs.</string>
+    <string name="storage_keep_game_files">Păstrează fișierele locale ale jocurilor</string>
+    <string name="storage_keep_game_files_detail">Omite prefixele de joc rămase și cache-urile shaderelor. Dezactivează pentru a le include la curățare.</string>
     <string name="storage_nothing_to_clean">Nimic de curățat acum.</string>
     <string name="storage_selected">Selectat: %1$s · %2$s → se eliberează %3$s</string>
     <string name="storage_cleaning">Se curăță…</string>
@@ -4096,6 +4135,8 @@
     <string name="session_end_steam_try_x64">Poți încerca Setări Steam → Client Steam → x86-64 (experimental). Necesită o descărcare suplimentară și poate rula mai lent.</string>
     <string name="session_end_fex_kernel">Programele x86 și clientul Steam x86-64 rulează prin FEX, care nu poate rula pe nucleul Linux al acestui dispozitiv (%1$s), deoarece nucleul nu expune registrele de identificare ale procesorului (cpuid).</string>
     <string name="session_end_vulkan_device">Driverul grafic Linux nu a găsit un dispozitiv Vulkan utilizabil. Verifică dacă driverul GPU Linux selectat acceptă acest GPU.</string>
+    <string name="session_end_gpu_device_lost">Driverul grafic nu mai răspunde (VK_ERROR_DEVICE_LOST). Încercați să dezactivați prezentarea fără copiere sau să limitați rata cadrelor.</string>
+    <string name="session_end_gpu_device_lost_venus">Driverul grafic nu mai răspunde (VK_ERROR_DEVICE_LOST). Încercați să activați Mali (Venus) în configurare, să dezactivați prezentarea fără copiere sau să limitați rata cadrelor.</string>
     <string name="session_end_gpu_unsupported">Această sesiune nu poate porni deoarece acest GPU nu are un driver Vulkan Linux compatibil în configurația actuală. Driverele Adreno Turnip nu pot activa suportul pentru GPU-uri MediaTek/Mali.</string>
     <string name="session_end_inet_blocked">Android blochează accesul la rețea al DroidDeck, ceea ce oprește și conexiunile locale interne ale Steam. Permite accesul la rețea sau date mobile pentru DroidDeck în Informații despre aplicație, apoi încearcă din nou.</string>
     <string name="setup_group_memory">Memorie</string>
@@ -4332,6 +4373,7 @@
     <string name="wow_chat_voice">Tastare vocală</string>
     <string name="wow_chat_remember">Ține minte această alegere</string>
     <string name="wow_chat_ask">Întreabă de fiecare dată</string>
+    <string name="wow_chat_game">Tastare în joc</string>
     <string name="wow_chat_send">Trimite</string>
     <string name="wow_chat_listening">Se ascultă…</string>
     <string name="wow_chat_voice_unavailable">Tastarea vocală nu este disponibilă pe acest dispozitiv.</string>
@@ -4744,14 +4786,9 @@
     <string name="drawer_open_steam_qam">Deschide</string>
     <string name="report_problem">Raportează o problemă</string>
     <string name="report_problem_hint">Partajează jurnalele acestei sesiuni pentru un raport de eroare</string>
-    <string name="drawer_hint_steam">Înapoi deschide acest meniu · De două ori Înapoi deschide meniul Steam</string>
-    <string name="drawer_hint">Înapoi deschide acest meniu</string>
-    <string name="drawer_hint_button">%1$s deschide acest meniu</string>
-    <string name="drawer_hint_steam_inverted">De două ori Înapoi deschide acest meniu · O dată Înapoi deschide meniul Steam</string>
     <string name="drawer_corner_tap">Atingerea colțului deschide acest meniu</string>
     <string name="drawer_docked_menu_controller">Comenzile fizice pot folosi ecranul de jos</string>
     <string name="drawer_corner_tap_hint">Atinge de două ori colțul din dreapta sus, pentru dispozitivele fără buton Înapoi</string>
-    <string name="drawer_handle">Deschide meniul sesiunii</string>
     <string name="play_needs_you">Setările au nevoie de tine</string>
     <string name="library_accounts">Conturi de magazin</string>
     <string name="library_account_sign_in">Conectează-te</string>
@@ -5203,6 +5240,9 @@
     <string name="npu_reset_title">Resetezi scalarea pentru %1$s?</string>
     <string name="npu_reset_body">Scalarea pentru acest joc va fi oprită.</string>
     <string name="npu_recheck">Verifică din nou NPU</string>
+    <string name="library_non_steam_games">Jocuri non-Steam</string>
+    <string name="library_non_steam_game">Joc non-Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Aceste opțiuni sunt păstrate de Steam pentru propriile comenzi rapide. Modifică-le în Steam.</string>
     <string name="apps_add_to_steam">Adaugă în Steam</string>
     <string name="apps_remove_from_steam">Elimină din Steam</string>
     <string name="apps_steam_pairing_required">Perechează depanarea fără fir în Setări DroidDeck → Performanță → Memorie, apoi repornește Steam.</string>
@@ -5259,4 +5299,21 @@
         <item quantity="other">Această instalare poate șterge %d de stări salvate. Pentru a-ți păstra progresul, anulează, încarcă fiecare stare și salvează în joc. Salvările normale din joc nu sunt afectate.</item>
         <item quantity="few">Această instalare poate șterge %d stări salvate. Pentru a-ți păstra progresul, anulează, încarcă fiecare stare și salvează în joc. Salvările normale din joc nu sunt afectate.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Vibrații pentru controllerul virtual</string>
+    <string name="ctrl_virtual_haptics_hint">Vibrează și la comenzile de pe ecran de deasupra jocului, cu intensitatea fiecărui buton din editorul de aspect. Comenzile de pe al doilea ecran vibrează mereu.</string>
+    <string name="ctrl_rumble_left_min">Minim motor stâng</string>
+    <string name="ctrl_rumble_left_max">Maxim motor stâng</string>
+    <string name="ctrl_rumble_right_min">Minim motor drept</string>
+    <string name="ctrl_rumble_right_max">Maxim motor drept</string>
+    <string name="ctrl_rumble_min_hint">Amplifică vibrațiile slabe ca să poată fi simțite. Interval de la %1$d la %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Limitează cea mai puternică vibrație. 0 oprește acest motor.</string>
+    <string name="input_haptics_title">Vibrație buton (implicit %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Intensitatea vibrației</string>
+    <string name="input_haptics_strength_hint">0 dezactivează vibrația pentru acest buton</string>
+    <string name="input_haptics_duration">Durata vibrației</string>
+    <string name="input_haptics_off">Oprită</string>
+    <string name="input_haptics_light">Ușoară</string>
+    <string name="input_haptics_crisp">Clară</string>
+    <string name="input_haptics_heavy">Puternică</string>
+    <string name="input_haptics_reset">Implicită</string>
 </resources>

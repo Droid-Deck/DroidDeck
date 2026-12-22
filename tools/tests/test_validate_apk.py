@@ -28,14 +28,14 @@ class ValidateApkTest(unittest.TestCase):
     def git(self, *args):
         return subprocess.check_output(["git", "-C", self.root, *args], text=True).strip()
 
-    def validate(self, message="Source change", body="", result="success", stale=False, completed=False, filename="source.kt", permission="write", role_name="write", fork=False, tests="success", build_base="a" * 40, tests_base="a" * 40):
+    def validate(self, message="Source change", body="", result="success", stale=False, completed=False, filename="source.kt", permission="write", role_name="write", fork=False, tests="success", build_base="a" * 40, tests_base="a" * 40, draft=False, build_run=None):
         (self.root / filename).parent.mkdir(parents=True, exist_ok=True)
         (self.root / filename).write_text(message)
         self.git("add", filename)
         self.git("commit", "--allow-empty", "-qm", message)
         sha = self.git("rev-parse", "HEAD")
         pr = {"number": 1, "state": "open", "head": {"sha": sha}, "user": {"login": "human", "type": "User"},
-              "title": "Source change", "body": body}
+              "title": "Source change", "body": body, "draft": draft}
         event = {"number": 1, "pull_request": {"head": {"sha": "stale" if stale else sha}}}
         if completed:
             event = {"workflow_run": {"event": "pull_request", "head_sha": "stale" if stale else sha,
@@ -57,7 +57,8 @@ class ValidateApkTest(unittest.TestCase):
                 return [pr]
             if "workflows/build.yml/runs?" in path:
                 title = f"building pr 1 on {sha}" + (f" against {build_base}" if build_base else "")
-                return {"workflow_runs": [{"id": 7, "head_sha": sha, "status": "completed",
+                return {"workflow_runs": [{"id": 7, "head_sha": sha, "status": "in_progress" if result == "pending" else "completed",
+                                           "conclusion": None if result == "pending" else build_run or result,
                                            "display_title": title, "html_url": "https://example.org/build"}]}
             if "workflows/unit-tests.yml/runs?" in path:
                 if tests is None:
@@ -93,6 +94,31 @@ class ValidateApkTest(unittest.TestCase):
         for result in ("pending", "failure"):
             self.validate(result=result)
             self.assertEqual(self.statuses[-1]["state"], result)
+
+    def test_a_build_skipped_for_a_draft_is_not_a_failure(self):
+        self.validate(result="skipped", tests="skipped", draft=True, completed=True)
+        self.assertEqual(self.statuses[-1]["state"], "pending")
+        self.assertEqual(self.statuses[-1]["description"], "Draft pull request; APK not built")
+
+    def test_a_draft_still_reports_real_failures(self):
+        for result, build_run in (("failure", "failure"), ("cancelled", "cancelled"), ("skipped", "failure"), ("skipped", "cancelled")):
+            with self.subTest(result=result, build_run=build_run):
+                self.validate(result=result, build_run=build_run, tests="skipped", draft=True)
+                self.assertEqual(self.statuses[-1]["state"], "failure")
+                self.assertEqual(self.statuses[-1]["description"], "APK compilation failed")
+        self.validate(result="skipped", tests="failure", draft=True)
+        self.assertEqual(self.statuses[-1]["state"], "failure")
+        self.assertEqual(self.statuses[-1]["description"], "Unit tests failed")
+
+    def test_a_ready_pull_request_never_passes_without_a_build(self):
+        for result, build_run in (("skipped", "skipped"), ("skipped", "failure"), ("cancelled", "cancelled")):
+            with self.subTest(result=result, build_run=build_run):
+                self.validate(result=result, build_run=build_run)
+                self.assertEqual(self.statuses[-1]["state"], "failure")
+
+    def test_a_draft_never_passes_without_a_build(self):
+        self.validate(result="skipped", tests="success", draft=True)
+        self.assertEqual(self.statuses[-1]["state"], "pending")
 
     def test_unit_tests_must_pass_too(self):
         for tests, state in (("pending", "pending"), (None, "pending"), ("failure", "failure"), ("cancelled", "failure")):

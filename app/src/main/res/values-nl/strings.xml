@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Muis</string>
     <string name="mode_pen_touch">Aanraken</string>
     <string name="mode_pen_button">Zijknop</string>
+    <string name="mode_pen_palm">Handpalmherkenning</string>
     <string name="mode_osc">Schermbediening</string>
     <string name="mode_osc_note">Automatisch toont de bediening als er geen controller is verbonden.</string>
     <string name="osc_steam_touch">Steam-aanraakbediening (bèta)</string>
@@ -312,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">A/B en X/Y omwisselen</string>
+    <string name="switch_pro_input_hint">Voor speler 1: kies de controller die A rechts en X boven verzendt. Laat uit voor de Xbox-knopvolgorde.</string>
     <string name="mode_controller_x360">Xbox 360-controller</string>
     <string name="mode_controller_note">Deck: knop Snelle toegang en gyro. Steam Controller: hetzelfde, met gripsensor op de achterknoppen. DualShock 4 en DualSense: gyro, en de trackpads als hun touchpad. Xbox 360: open Snelle toegang met Guide+A.</string>
     <string name="mode_back">Terug</string>
@@ -546,6 +549,7 @@
     <string name="game_settings_default">Standaard</string>
     <string name="game_settings_default_detail">Zet alles wat voor deze game is gewijzigd terug naar de instellingen van de app.</string>
     <string name="game_sync_custom">Aangepaste synchronisatievariabelen</string>
+    <string name="game_locale_title">Regio</string>
     <string name="comp_game_proton_live">De Proton-keuze van %1$s is opgeslagen en nu beschikbaar in Steam.</string>
     <string name="comp_game_proton_next">De Proton-keuze van %1$s is opgeslagen. Start Steam opnieuw voordat je de game start.</string>
     <string name="comp_game_proton_not_runnable">%1$s kan de gekozen Proton op dit apparaat niet gebruiken.</string>
@@ -831,6 +835,8 @@
     <string name="drawer_relative_mouse_off">Uit</string>
     <string name="drawer_pc_keyboard">Pc-toetsenbord</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Tekstvelden op het bureaublad</string>
+    <string name="drawer_desktop_keyboard_none">Niets</string>
     <string name="drawer_second_screen">Tweede scherm</string>
     <string name="drawer_second_screen_shows">Toont</string>
     <string name="drawer_android_apps">Android-apps</string>
@@ -886,6 +892,10 @@
     <string name="setup_gpu_untested">Ongeteste GPU</string>
     <string name="setup_gpu_unsupported">GPU niet ondersteund</string>
     <string name="setup_gpu_bridged">GPU via Mali-brug</string>
+    <string name="setup_gpu_venus">GPU via Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s via Venus Vulkan-virtualisatie</string>
+    <string name="setup_gpu_open_driver">GPU via open stuurprogramma</string>
+    <string name="setup_gpu_open_driver_detail">%s via het gekozen open GPU-stuurprogramma</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">Er is geen compatibele grafische backend beschikbaar voor %1$s. Steam kan een zwart scherm tonen.</string>
@@ -978,6 +988,9 @@
     <string name="setup_home_game_space_first">Zet DroidDeck bij Games toevoegen op Opnemen</string>
     <string name="setup_orientation">Oriëntatie</string>
     <string name="setup_launcher_orientation">Oriëntatie van launcher</string>
+    <string name="setup_android_app_display">Scherm voor Android-apps</string>
+    <string name="setup_android_app_display_hint">Gebruikt het hoofdscherm als er geen tweede scherm beschikbaar is.</string>
+    <string name="setup_android_app_display_ask">Vragen</string>
     <string name="setup_launcher_orientation_auto">Apparaatrotatie volgen</string>
     <string name="setup_orientation_portrait">Staand</string>
     <string name="setup_session_orientation">Oriëntatie van sessie</string>
@@ -1380,6 +1393,20 @@
     <string name="air_trigger_rate_low">Laag</string>
     <string name="air_trigger_rate_normal">Normaal</string>
     <string name="air_trigger_rate_high">Hoog</string>
+    <string name="redmagic_perf_title">Prestatiemodus</string>
+    <string name="redmagic_perf_leave">Aan RedMagic overlaten</string>
+    <string name="redmagic_perf_default">Standaard gebruiken (%1$s)</string>
+    <string name="redmagic_perf_hint">De prestatiemodus van RedMagic terwijl een game draait. Wordt teruggezet wanneer de sessie eindigt. Diablo blijft in de RedMagic-overlay.</string>
+    <string name="redmagic_perf_unpaired">Hiervoor moet draadloze foutopsporing gekoppeld zijn. Tot die tijd wordt de modus aan RedMagic overgelaten.</string>
+    <string name="redmagic_perf_needs_pairing">Koppeling vereist</string>
+    <string name="redmagic_app_reading">Modus van RedMagic lezen…</string>
+    <string name="redmagic_app_held">RedMagic heeft: %1$s</string>
+    <string name="redmagic_app_other">Eigen waarde van RedMagic (%1$s)</string>
+    <string name="redmagic_app_failed">Kan de modus van RedMagic niet lezen of instellen: %1$s</string>
+    <string name="redmagic_live_hint_game">Opgeslagen voor deze game, dus de startinstelling verandert ook. Geldt nu en wordt teruggezet wanneer de sessie eindigt.</string>
+    <string name="redmagic_live_hint_default">Er draait geen game, dus dit wijzigt de standaard voor alle games. Geldt nu.</string>
+    <string name="redmagic_live_diablo">Diablo staat aan voor DroidDeck, dus de modus wordt ingesteld in de RedMagic-overlay.</string>
+    <string name="redmagic_live_not_listed">RedMagic heeft geen modus vermeld voor DroidDeck, dus er valt niets te wijzigen.</string>
     <string name="ctrl_dead_zone">Dode zone van stick</string>
     <string name="ctrl_steam_button">Steam-knop</string>
     <string name="ctrl_qam_button">QAM-knop</string>
@@ -2174,6 +2201,8 @@
     <string name="bottom_bar_show">Balk tonen</string>
     <string name="bottom_brightness">Helderheid van het onderste scherm</string>
     <string name="bottom_screen_off">Onderste scherm uitzetten</string>
+    <string name="phone_screen_off">Dit scherm uitzetten</string>
+    <string name="phone_screen_keep_on">Dit scherm aan laten</string>
     <string name="bottom_page_guides">Handleidingen</string>
     <string name="bottom_guides_no_game">Start een game om hier de Steam-handleidingen te zien.</string>
     <string name="bottom_guides_continue">Verder lezen</string>
@@ -2577,6 +2606,8 @@
     <string name="cmgr_nightly_replaced">Download mislukt: deze nightly is mogelijk vervangen door een nieuwere build. Vernieuw de lijst en probeer het opnieuw.</string>
     <string name="cmgr_list_predates_checksums">Deze pakketlijst is ouder dan de checksums - vernieuw de lijst en probeer het opnieuw</string>
     <string name="cmgr_checksum_mismatch">Checksum komt niet overeen</string>
+    <string name="cmgr_recovery_mismatch">Kan niet bevestigen dat deze download overeenkomt met het geselecteerde pakket. Wis de instelling voor het spel of herstel het originele onderdeel voordat je een vervanging downloadt.</string>
+    <string name="cmgr_saved_session">Een opgeslagen status gebruikt deze bestanden mogelijk nog. Laad elke opgeslagen status, sla op in het spel en sluit de sessie af. Probeer het daarna opnieuw.</string>
     <string name="sprefs_upscaler_linear">Lineair</string>
     <string name="sprefs_upscaler_nearest">Dichtstbijzijnde</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (kwaliteit)</string>
@@ -2722,6 +2753,11 @@
     <string name="display_filter_live">Wordt direct toegepast. Gedeeld door Steam en Desktop.</string>
     <string name="display_filter_note">FSR, GSR en NIS worden toegepast bij het vergroten van het sessiebeeld. Alleen verscherpen werkt ook zonder vergroting.</string>
     <string name="display_sharpness">Filterscherpte</string>
+    <string name="display_desktop_compositor">Bureaubladcompositor</string>
+    <string name="display_software_rendering">Software-rendering forceren</string>
+    <string name="display_software_rendering_hint">Dit inschakelen kan op sommige apparaten een zwart scherm of weergavefouten in de bureaubladmodus verhelpen, maar kan de prestaties verminderen.</string>
+    <string name="display_software_rendering_locked">Configuratieconflict; kan niet worden gewijzigd</string>
+    <string name="display_software_rendering_failed">Software-rendering kon niet worden gewijzigd</string>
     <string name="display_look_filter">%1$s Zet schaling op %2$s.</string>
     <string name="display_match_screen">Schermformaat (%1$d×%2$d)</string>
     <string name="display_follow_screen">Scherm volgen (past formaat aan bij vouwen of uitvouwen)</string>
@@ -3459,6 +3495,7 @@
     <string name="storage_other_apps">Andere Android-apps</string>
     <string name="storage_safe_now">Nu vrij te maken</string>
     <string name="storage_safe_hint">Ongebruikte runtimes, resten, oude logs</string>
+    <string name="storage_safe_hint_protected">De schatting sluit beschermde overgebleven gameprefixen uit; het opruimvenster toont wat kan worden vrijgemaakt wanneer bescherming is ingeschakeld.</string>
     <string name="storage_clean_up">Opruimen…</string>
     <string name="storage_session_running">Stop de sessie om op te ruimen of iets te verwijderen. De groottes blijven zichtbaar.</string>
     <string name="storage_default_group">Installatielocatie</string>
@@ -3506,6 +3543,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Opruimen</string>
     <string name="storage_clean_up_lede">Hier raakt niets geïnstalleerde games of lopende downloads aan.</string>
+    <string name="storage_keep_game_files">Lokale gamebestanden behouden</string>
+    <string name="storage_keep_game_files_detail">Slaat overgebleven gameprefixen en shadercaches over. Schakel uit om ze bij het opruimen mee te nemen.</string>
     <string name="storage_nothing_to_clean">Er is nu niets om op te ruimen.</string>
     <string name="storage_selected">Geselecteerd: %1$s · %2$s → %3$s vrij</string>
     <string name="storage_cleaning">Opruimen…</string>
@@ -4054,6 +4093,8 @@
     <string name="session_end_steam_try_x64">Je kunt Steam-instellingen → Steam-client → x86-64 (experimenteel) proberen. Dit vereist een extra download en kan trager draaien.</string>
     <string name="session_end_fex_kernel">x86-programma\'s en de x86-64-Steam-client draaien via FEX, dat niet kan starten omdat de Linux-kernel van dit apparaat (%1$s) geen CPU-ID-registers beschikbaar stelt (cpuid ontbreekt).</string>
     <string name="session_end_vulkan_device">De Linux-grafische driver kon geen bruikbaar Vulkan-apparaat vinden. Controleer of de gekozen Linux-GPU-driver deze GPU ondersteunt.</string>
+    <string name="session_end_gpu_device_lost">Het grafische stuurprogramma reageert niet meer (VK_ERROR_DEVICE_LOST). Schakel weergave zonder kopie uit of beperk de framesnelheid.</string>
+    <string name="session_end_gpu_device_lost_venus">Het grafische stuurprogramma reageert niet meer (VK_ERROR_DEVICE_LOST). Schakel Mali (Venus) in bij de installatie, schakel weergave zonder kopie uit of beperk de framesnelheid.</string>
     <string name="session_end_gpu_unsupported">Deze sessie kan niet starten omdat er in de huidige configuratie geen compatibele Linux-Vulkan-driver voor deze GPU is. Adreno Turnip-drivers kunnen geen ondersteuning voor MediaTek/Mali-GPU’s inschakelen.</string>
     <string name="session_end_inet_blocked">Android blokkeert de netwerktoegang van DroidDeck, waardoor ook interne lokale verbindingen van Steam worden geblokkeerd. Sta netwerk- of mobiele datatoegang voor DroidDeck toe in App-info en probeer het opnieuw.</string>
     <string name="setup_group_memory">Geheugen</string>
@@ -4291,6 +4332,7 @@
     <string name="wow_chat_voice">Spraakinvoer</string>
     <string name="wow_chat_remember">Deze keuze onthouden</string>
     <string name="wow_chat_ask">Elke keer vragen</string>
+    <string name="wow_chat_game">Invoer in het spel</string>
     <string name="wow_chat_send">Verzenden</string>
     <string name="wow_chat_listening">Luisteren…</string>
     <string name="wow_chat_voice_unavailable">Spraakinvoer is niet beschikbaar op dit apparaat.</string>
@@ -4703,14 +4745,9 @@
     <string name="drawer_open_steam_qam">Openen</string>
     <string name="report_problem">Probleem melden</string>
     <string name="report_problem_hint">Deelt de logs van deze sessie voor een bugrapport</string>
-    <string name="drawer_hint_steam">Terug opent dit menu · Twee keer Terug opent Steams menu</string>
-    <string name="drawer_hint">Terug opent dit menu</string>
-    <string name="drawer_hint_button">%1$s opent dit menu</string>
-    <string name="drawer_hint_steam_inverted">Twee keer Terug opent dit menu · Een keer Terug opent Steams menu</string>
     <string name="drawer_corner_tap">Tikken in de hoek opent dit menu</string>
     <string name="drawer_docked_menu_controller">Fysieke bediening kan het onderste scherm gebruiken</string>
     <string name="drawer_corner_tap_hint">Tik dubbel op de hoek rechtsboven, voor apparaten zonder terugknop</string>
-    <string name="drawer_handle">Sessiemenu openen</string>
     <string name="play_needs_you">Instellingen wachten op jou</string>
     <string name="library_accounts">Winkelaccounts</string>
     <string name="library_account_sign_in">Inloggen</string>
@@ -5162,6 +5199,9 @@
     <string name="npu_reset_title">Opschaler van %1$s resetten?</string>
     <string name="npu_reset_body">De opschaler voor deze game wordt uitgeschakeld.</string>
     <string name="npu_recheck">NPU opnieuw controleren</string>
+    <string name="library_non_steam_games">Niet-Steam-spellen</string>
+    <string name="library_non_steam_game">Niet-Steam-spel</string>
+    <string name="edit_launch_options_shortcut_hint">Steam beheert deze opties voor zijn eigen snelkoppelingen. Wijzig ze in Steam.</string>
     <string name="apps_add_to_steam">Toevoegen aan Steam</string>
     <string name="apps_remove_from_steam">Verwijderen uit Steam</string>
     <string name="apps_steam_pairing_required">Koppel Draadloos debuggen in de DroidDeck-instellingen → Prestaties → Geheugen en start Steam daarna opnieuw op.</string>
@@ -5216,4 +5256,21 @@
         <item quantity="one">Deze installatie kan %d opgeslagen status wissen. Annuleer om je voortgang te behouden, laad de status en sla in het spel op. Gewone opgeslagen spellen worden niet beïnvloed.</item>
         <item quantity="other">Deze installatie kan %d opgeslagen statussen wissen. Annuleer om je voortgang te behouden, laad elke status en sla in het spel op. Gewone opgeslagen spellen worden niet beïnvloed.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Trillen van virtuele controller</string>
+    <string name="ctrl_virtual_haptics_hint">Trilt ook bij schermknoppen boven het spel, met de sterkte per knop uit de indelingseditor. Knoppen op het tweede scherm trillen altijd.</string>
+    <string name="ctrl_rumble_left_min">Linkermotor minimum</string>
+    <string name="ctrl_rumble_left_max">Linkermotor maximum</string>
+    <string name="ctrl_rumble_right_min">Rechtermotor minimum</string>
+    <string name="ctrl_rumble_right_max">Rechtermotor maximum</string>
+    <string name="ctrl_rumble_min_hint">Versterkt zwakke trillingen zodat je ze voelt. Bereik %1$d tot %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Begrenst de sterkste trilling. 0 zet deze motor uit.</string>
+    <string name="input_haptics_title">Knoptrilling (standaard %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Trilsterkte</string>
+    <string name="input_haptics_strength_hint">0 zet trillen voor deze knop uit</string>
+    <string name="input_haptics_duration">Trilduur</string>
+    <string name="input_haptics_off">Uit</string>
+    <string name="input_haptics_light">Licht</string>
+    <string name="input_haptics_crisp">Scherp</string>
+    <string name="input_haptics_heavy">Sterk</string>
+    <string name="input_haptics_reset">Standaard</string>
 </resources>

@@ -17,7 +17,7 @@ object SteamGrid {
 
     class Target(val artDir: File, val id: Long, val setSource: (AddedGameArt.Slot, String) -> Unit)
 
-    fun target(game: Library.SteamGame, context: Context) = Target(SteamGameArt.dir(context, game.appId), game.appId.toLong()) { slot, value ->
+    fun target(game: Library.SteamGame, context: Context) = Target(SteamGameArt.dir(context, game.appId), game.appId.toLong() and 0xFFFFFFFFL) { slot, value ->
         SteamGameArt.setSource(context, game.appId, slot, value)
     }
 

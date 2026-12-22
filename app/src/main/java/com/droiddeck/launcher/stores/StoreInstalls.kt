@@ -93,7 +93,7 @@ object StoreInstalls {
             f.delete()
             if (i % step == 0) progress((i + 1).toFloat() / files.size)
         }
-        deleteTree(game.folder)
+        StoreGameSidecar.withoutUpdates { deleteTree(game.folder) }
         progress(1f)
         deleteTree(StoreInstallRoot.scratchDir(app, game.sidecar.store, game.sidecar.id))
         removed()
