@@ -339,16 +339,22 @@ dd_x86_64_proton() {
   [ -d "$1/files/lib/wine/x86_64-unix" ] && [ ! -d "$1/files/bin-arm64" ]
 }
 
+dd_anticheat_files() {
+  local markers
+  markers=$(/usr/local/bin/droiddeck-anticheat-scan "$1") || {
+    echo "droiddeck-proton: anti-cheat scan failed with status $?; searching with find" >&2
+    markers=$(find "$1" -maxdepth 5 \\( -ipath '*/easyanticheat/settings.json' -o -iname 'easyanticheat_x64.so' \\
+      -o -iname 'beclient_x64.so' -o -iname 'beservice_x64.exe' \\) -print 2>/dev/null)
+  }
+  printf '%s' "$markers"
+}
+
 dd_anticheat() {
   case ${verb:-} in waitforexitandrun | run) ;; *) return 0 ;; esac
   case ${DROIDDECK_ANTICHEAT:-auto} in off | 0 | false) return 0 ;; esac
   local game=${STEAM_COMPAT_INSTALL_PATH:-} found markers eac battleye tool runtime=
   [ -d "$game" ] || return 0
-  markers=$(/usr/local/bin/droiddeck-anticheat-scan "$game") || {
-    echo "droiddeck-proton: anti-cheat scan failed with status $?; searching with find" >&2
-    markers=$(find "$game" -maxdepth 5 \\( -ipath '*/easyanticheat/settings.json' -o -iname 'easyanticheat_x64.so' \\
-      -o -iname 'beclient_x64.so' -o -iname 'beservice_x64.exe' \\) -print 2>/dev/null)
-  }
+  markers=$(dd_anticheat_files "$game")
   eac=$(printf '%s\\n' "$markers" | grep -i easyanticheat | head -n 1)
   battleye=$(printf '%s\\n' "$markers" | grep -iv easyanticheat | grep . | head -n 1)
   found=${eac:-$battleye}
