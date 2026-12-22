@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.runtime
 
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.session.SessionPhase
 import com.droiddeck.launcher.session.SessionState
 import java.io.File
 import java.nio.file.Files
@@ -138,6 +139,31 @@ class AppImageManagerTest {
         assertTrue(!File(dir, "app").exists() && File(work, "app/new").exists())
     }
 
+    @Test fun anImportStoppedBeforeItsMenuEntryIsCompletedWithoutChangingItsIcon() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val root = LinuxRuntime.rootDir(context)
+        val dir = File(root, "opt/appimages/user/app-1")
+        val entry = File(root, "usr/local/share/applications/droiddeck-appimage-app-1.desktop")
+        entry.parentFile!!.mkdirs()
+        File(dir, "app").mkdirs()
+        File(dir, "app/AppRun").createNewFile()
+        File(dir, "app/tool.desktop").writeText("[Desktop Entry]\nName=Tool\nComment=Does it\n")
+        File(dir, "image.AppImage").writeText("image")
+        File(dir, "icon.png").writeText("chosen")
+        try {
+            assertEquals(listOf("Tool"), AppImageManager.list(context).map { it.name })
+            assertTrue(entry.readText().contains("\nName=Tool\n"))
+            assertEquals("chosen", File(dir, "icon.png").readText())
+            // a name given since is kept
+            File(dir, "name").writeText("Mine")
+            assertTrue(entry.delete())
+            assertEquals(listOf("Mine"), AppImageManager.list(context).map { it.name })
+            assertTrue(!entry.exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun anAppThatMayBeRunningIsReplacedLater() {
         val work = staged()
         File(dir, "app").mkdirs()
@@ -148,8 +174,14 @@ class AppImageManagerTest {
             AppImageManager.settle(dir)
             assertEquals(listOf("old"), File(dir, "app").list()!!.toList())
             assertTrue(File(work, "app/new").exists() && File(dir, ".pending").exists())
+            // its programs still run while the session stops
+            SessionState.phase = SessionPhase.STOPPING
+            SessionState.running = false
+            AppImageManager.settle(dir)
+            assertEquals(listOf("old"), File(dir, "app").list()!!.toList())
         } finally {
             SessionState.running = false
+            SessionState.phase = SessionPhase.IDLE
         }
         AppImageManager.settle(dir)
         assertEquals(listOf("new"), File(dir, "app").list()!!.toList())

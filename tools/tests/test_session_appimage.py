@@ -38,12 +38,12 @@ class AppImageExecTest(unittest.TestCase):
         path.chmod(0o755)
         return path
 
-    def launch(self, **extra):
+    def launch(self, before=(), image=None, **extra):
         script = self.dir / "exec"
         script.write_text(EXEC.read_text().replace(URUNTIME, str(self.uruntime)).replace(FEX, str(self.fex)))
         env = {k: v for k, v in os.environ.items() if k not in ("TARGET_APPIMAGE", "APPIMAGE_EXTRACT_AND_RUN", "DDNATV_ROOT")}
         env.update(extra)
-        return subprocess.run(["bash", str(script), str(self.image), "--no-gui"], env=env,
+        return subprocess.run(["bash", str(script), *before, str(image or self.image), "--no-gui"], env=env,
                               capture_output=True, text=True, timeout=30).stdout.splitlines()
 
     def native(self, **extra):
@@ -191,6 +191,15 @@ class AppImageExecTest(unittest.TestCase):
         self.machine(62)
         self.cache = self.dir / "cache"
         self.assertEqual(["TARGET= EXTRACT=1", "fex", "run", "--mode", "on", "--", str(self.image), "--no-gui"], self.native())
+
+    def test_a_relative_path_that_is_another_file_here_is_started_as_it_is(self):
+        other = self.dir / "other"
+        other.write_text("#!/bin/sh\nprintf '%s\\n' other \"$@\"\n")
+        other.chmod(0o755)
+        def seen(path, st):
+            return self.launch(before=("--seen", "%d:%d" % (st.st_dev, st.st_ino)), image=path)
+        self.assertEqual(["other", "--no-gui"], seen(other, self.image.stat()))
+        self.assertEqual(["TARGET=%s EXTRACT=1" % self.image, "uruntime", "--no-gui"], seen(self.image, self.image.stat()))
 
     def test_the_session_starts_images_through_the_shared_launcher(self):
         script = ("set -u\n"

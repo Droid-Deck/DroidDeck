@@ -41,7 +41,7 @@ int main(int argc, char **argv) {
     execve(file, args, environ);
   }
   if (!strcmp(how, "spawn") || !strcmp(how, "spawnp") || !strcmp(how, "spawn-node") ||
-      !strcmp(how, "spawnp-node") || !strcmp(how, "spawnp-excl") || !strcmp(how, "spawnp-chdir")) {
+      !strcmp(how, "spawnp-node") || !strcmp(how, "spawnp-excl") || !strcmp(how, "spawnp-chdir") || !strcmp(how, "spawn-chdir") || !strcmp(how, "spawnp-write")) {
     pid_t pid;
     int spawnp = !strcmp(how, "spawnp") || !strcmp(how, "spawnp-node") || !strncmp(how, "spawnp-", 7);
     posix_spawn_file_actions_t actions, *fa = NULL;
@@ -50,7 +50,12 @@ int main(int argc, char **argv) {
       posix_spawn_file_actions_addopen(&actions, 9, getenv("EXCL_OUT"), O_WRONLY | O_CREAT | O_EXCL, 0644);
       fa = &actions;
     }
-    if (!strcmp(how, "spawnp-chdir")) {
+    if (!strcmp(how, "spawnp-write")) {
+      posix_spawn_file_actions_init(&actions);
+      posix_spawn_file_actions_addopen(&actions, 9, getenv("WRITTEN"), O_WRONLY | O_APPEND, 0);
+      fa = &actions;
+    }
+    if (!strcmp(how, "spawnp-chdir") || !strcmp(how, "spawn-chdir")) {
       posix_spawn_file_actions_init(&actions);
       posix_spawn_file_actions_addchdir_np(&actions, getenv("CHDIR"));
       fa = &actions;
@@ -417,6 +422,27 @@ class BinfmtPreloadTest(unittest.TestCase):
         self.arm64_appimage("tool", b"hsqs\0\0").rename(second / "tool")
         self.assertEqual(self.run_program("spawnp-chdir", "tool", desktop=False, DD_APPIMAGE_EXEC="1", CHDIR=str(first),
                                           PATH="bin:%s:/usr/bin:/bin" % second), (0, "exit 5", None))
+
+    def test_the_appimage_launcher_leaves_a_program_the_child_writes_to_the_child(self):
+        first, second = self.path_dirs(2)
+        busy = first / "tool"
+        busy.write_text("#!/nonexistent/interpreter\n")
+        busy.chmod(0o755)
+        self.arm64_appimage("tool", b"hsqs\0\0").rename(second / "tool")
+        path = "%s:%s:/usr/bin:/bin" % (first, second)
+        native = self.run_program("spawnp-write", "tool", desktop=False, PATH=path, WRITTEN=str(busy))
+        self.assertEqual(native, (3, "errno %d" % errno.ETXTBSY, None))
+        self.assertEqual(self.run_program("spawnp-write", "tool", desktop=False, DD_APPIMAGE_EXEC="1", PATH=path, WRITTEN=str(busy)), native)
+
+    def test_the_appimage_launcher_is_told_which_file_a_relative_path_was(self):
+        image = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
+        relative = os.path.relpath(image)
+        self.assertIn("/", relative)
+        st = image.stat()
+        self.assertEqual(self.run_program("spawn-chdir", relative, "y", desktop=False, DD_APPIMAGE_EXEC="1", CHDIR=os.getcwd()),
+                         (0, "exit 7", ["appimage", "--seen", "%d:%d" % (st.st_dev, st.st_ino), relative, "y"]))
+        self.assertEqual(self.run_program("spawn", relative, "y", desktop=False, DD_APPIMAGE_EXEC="1"),
+                         (0, "exit 7", ["appimage", relative, "y"]))
 
     def test_the_appimage_launcher_leaves_a_relative_interpreter_to_the_child(self):
         first, second = self.path_dirs(2)

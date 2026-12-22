@@ -4,11 +4,13 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.StatFs
+import android.os.SystemClock
 import android.system.Os
 import android.util.Log
 import androidx.annotation.StringRes
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.FileUtils
+import com.droiddeck.launcher.session.SessionPhase
 import com.droiddeck.launcher.session.SessionState
 import java.io.File
 import java.io.FileInputStream
@@ -24,6 +26,7 @@ object AppImageManager {
     const val IMAGE = "image.AppImage"
     private const val INSTALLED = "image.installed"
     private const val IMAGE_STATE = ".droiddeck-image"
+    private const val STOP_WAIT_MS = 60_000L
     private const val PENDING = ".pending"
     private const val WORK_PREFIX = ".import-"
     private const val INSTANCE = ".instance"
@@ -52,11 +55,12 @@ object AppImageManager {
                 )
             }?.sortedBy { it.name.lowercase() } ?: emptyList()
 
-    /** What an import that [settle] completed still lacks: its name, icon and menu entry. */
+    /** What an import that was stopped still lacks: its icon, menu entry and, written last, its name. */
     private fun finishImport(context: Context, dir: File) = synchronized(lock) {
         if (File(dir, "name").exists() || File(dir, PENDING).exists() || !File(dir, IMAGE).isFile || !File(dir, "app").isDirectory) return@synchronized
-        describe(dir, dir.name)
-        writeMenuEntry(context, dir)
+        val name = describe(dir, dir.name)
+        writeMenuEntry(context, dir, name)
+        FileUtils.writeString(File(dir, "name"), name)
     }
 
     internal fun problem(file: File): Problem? {
@@ -128,10 +132,10 @@ object AppImageManager {
             extract(context, dir, instance, file, meta, onProgress)?.let { discard(); return it }
             synchronized(lock) {
                 if (!isInstance(dir, instance)) return context.getString(R.string.appimg_gone)
-                describe(dir, file.name.substringBeforeLast('.'))
-                if (name != null) FileUtils.writeString(File(dir, "name"), name)
+                val title = describe(dir, file.name.substringBeforeLast('.')).let { name ?: it }
                 if (icon != null && !UserApps.saveIcon(icon, File(dir, "icon.png"))) Log.w(TAG, "icon ${icon.path} could not be read")
-                writeMenuEntry(context, dir)
+                writeMenuEntry(context, dir, title)
+                FileUtils.writeString(File(dir, "name"), title)
             }
             return null
         } catch (e: Exception) {
@@ -189,6 +193,7 @@ object AppImageManager {
                     ?: context.getString(R.string.appimg_extract_failed)
             }
             copyLinkedFiles(File(work, "app"), links)
+            if (File(dir, "app").exists() && !sessionEnded()) return context.getString(R.string.appimg_update_failed)
             return synchronized(lock) {
                 // one stopped before, whose record this one's would replace
                 settle(dir)
@@ -202,6 +207,19 @@ object AppImageManager {
             // settle() still needs it while it is recorded
             synchronized(lock) { if (pendingWork(dir) != work.name) FileUtils.delete(work) }
         }
+    }
+
+    /** Programs of a session that is stopping still run from the app's files. */
+    private fun mayRun() = SessionState.running || SessionState.phase == SessionPhase.STOPPING
+
+    /** Waits for a session that is stopping; false when it does not end. */
+    private fun sessionEnded(): Boolean {
+        val until = SystemClock.elapsedRealtime() + STOP_WAIT_MS
+        while (SessionState.phase == SessionPhase.STOPPING) {
+            if (SystemClock.elapsedRealtime() > until) return false
+            Thread.sleep(200)
+        }
+        return true
     }
 
     private fun pendingRecord(dir: File) = FileUtils.readString(File(dir, PENDING))?.let { runCatching { JSONObject(it) }.getOrNull() }
@@ -244,7 +262,7 @@ object AppImageManager {
             if (app.exists() && staged.isDirectory && isRecorded(image) &&
                 !sameState(FileUtils.readString(File(app, IMAGE_STATE))?.trim(), guestState(image))) {
                 // the app before may be running
-                if (SessionState.running) return
+                if (mayRun()) return
                 app.renameTo(old)
             }
             if (!app.exists() && (!image.exists() || !staged.renameTo(app) && !old.renameTo(app))) {
@@ -340,16 +358,16 @@ object AppImageManager {
         }
     }
 
-    private fun describe(dir: File, fallback: String) {
+    /** Writes what the app says of itself, but for its name, which is returned. */
+    private fun describe(dir: File, fallback: String): String {
         val app = File(dir, "app")
         val entry = app.listFiles { f -> f.isFile && f.name.endsWith(".desktop") }?.firstOrNull()
         val text = entry?.let { FileUtils.readString(it) }
         fun key(k: String) = text?.let { desktopKey(it, k) }
-        val name = key("Name") ?: fallback
-        FileUtils.writeString(File(dir, "name"), name)
         key("Comment")?.let { FileUtils.writeString(File(dir, "comment"), it) }
         key("Categories")?.let { FileUtils.writeString(File(dir, "categories"), it) }
-        restoreIcon(dir)
+        if (!File(dir, "icon.png").isFile) restoreIcon(dir)
+        return key("Name") ?: fallback
     }
 
     internal fun restoreIcon(dir: File) {
@@ -389,9 +407,8 @@ object AppImageManager {
     private fun menuEntry(context: Context, id: String) =
         File(LinuxRuntime.rootDir(context), "usr/local/share/applications/droiddeck-appimage-$id.desktop")
 
-    internal fun writeMenuEntry(context: Context, dir: File) {
+    internal fun writeMenuEntry(context: Context, dir: File, name: String = FileUtils.readString(File(dir, "name"))?.trim() ?: dir.name) {
         val id = dir.name
-        val name = FileUtils.readString(File(dir, "name"))?.trim() ?: id
         val categories = FileUtils.readString(File(dir, "categories"))?.trim()?.takeIf { it.isNotEmpty() } ?: "Utility;"
         val icon = if (File(dir, "icon.png").isFile) "$GUEST_DIR/$id/icon.png" else "application-x-executable"
         FileUtils.writeString(menuEntry(context, id),

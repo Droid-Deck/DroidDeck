@@ -176,12 +176,16 @@ static int count(char *const argv[]) {
   return n;
 }
 
-static const char *handler_args(char **args, const char *path, char *const argv[], int n) {
+static const char *handler_args(char **args, const char *path, const char *seen, char *const argv[], int n) {
   int i = 0;
   const char *handler = BINFMT_HANDLER;
   if (routed_appimage(path)) {
     handler = APPIMAGE_HANDLER;
     args[i++] = "droiddeck-appimage-exec";
+    if (seen) {
+      args[i++] = "--seen";
+      args[i++] = (char *)seen;
+    }
   } else {
     args[i++] = "droiddeck-open";
     args[i++] = "--exec";
@@ -197,14 +201,20 @@ static void hand_off(const char *path, char *const argv[], char *const envp[]) {
   if (!real) real = (int (*)(const char *, char *const[], char *const[]))dlsym(RTLD_NEXT, "execve");
   int n = count(argv);
   char *args[n + 4];
-  real(handler_args(args, path, argv, n), args, envp);
+  real(handler_args(args, path, NULL, argv, n), args, envp);
 }
 
 static int spawn_handler(pid_t *pid, const char *path, const posix_spawn_file_actions_t *fa, const posix_spawnattr_t *attr,
                          char *const argv[], char *const envp[], spawn_fn real) {
   int n = count(argv);
-  char *args[n + 4];
-  const char *handler = handler_args(args, path, argv, n);
+  char *args[n + 6];
+  // the file actions may change the folder a relative path is looked up in: the handler, in the child, is told
+  // which file was looked at here
+  char seen[48];
+  struct stat st;
+  int tell = fa && path[0] != '/' && stat(path, &st) == 0;
+  if (tell) snprintf(seen, sizeof seen, "%llu:%llu", (unsigned long long)st.st_dev, (unsigned long long)st.st_ino);
+  const char *handler = handler_args(args, path, tell ? seen : NULL, argv, n);
   return real(pid, handler, fa, attr, args, envp);
 }
 
@@ -390,12 +400,28 @@ static int stops_search(const char *candidate, void *data) {
   return 1;
 }
 
+// Whether a file action was given a program to open for writing: the child then has it open when it is to start
+static int writes_program;
+
+int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t *fa, int fd, const char *path, int flags, mode_t mode) {
+  static int (*real)(posix_spawn_file_actions_t *, int, const char *, int, mode_t);
+  if (!real) real = (int (*)(posix_spawn_file_actions_t *, int, const char *, int, mode_t))dlsym(RTLD_NEXT, "posix_spawn_file_actions_addopen");
+  struct stat st;
+  int saved = errno;
+  if ((flags & O_ACCMODE) != O_RDONLY && routing_appimages() && stat(path, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & 0111))
+    __atomic_store_n(&writes_program, 1, __ATOMIC_RELAXED);
+  errno = saved;
+  return real(fa, fd, path, flags, mode);
+}
+
 // stops_search() for a posix_spawnp with file actions: they may change the folder in which the child looks up a
 // PATH entry or an interpreter that is not absolute, so that search is left to it (-1)
 static int starts(const char *candidate, void *data) {
   if (candidate[0] != '/') return -1;
   relative_interpreter = 0;
   int found = stops_search(candidate, data);
+  // ETXTBSY, if it is the program the child writes
+  if (!found && __atomic_load_n(&writes_program, __ATOMIC_RELAXED) && executable_file(candidate) == RUN_STARTS) return -1;
   return relative_interpreter ? -1 : found;
 }
 
