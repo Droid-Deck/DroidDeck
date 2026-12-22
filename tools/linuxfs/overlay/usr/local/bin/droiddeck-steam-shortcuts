@@ -289,6 +289,7 @@ class Version:
 
 
 IMPORT_LINK_PREFIX = ".import-of-"
+VERSION_NAME = r"app(-[A-Za-z0-9-]+)?"
 
 
 def is_removed(entry_dir):
@@ -323,47 +324,59 @@ def import_link(entry_dir):
         os.close(folder)
 
 
-def moved_shortcut(entry, version, after):
-    """The shortcut to a program in `version` with its paths in `after`, unchanged when that has no such program."""
-    def moved(canonical):
+def path_inside(path, entry_dir, place):
+    """What `path` is relative to the version of the import that it is in; None when it is in none or that cannot be told."""
+    for folder in (place, entry_dir):
+        if path.startswith(folder + "/"):
+            name, _, rest = path[len(folder) + 1:].lstrip("/").partition("/")
+            if not re.fullmatch(VERSION_NAME, name):
+                return None
+            # written by this script, for whatever version is the current one: its links are not to be followed here
+            if folder == place and name == "app" and ".." not in rest.split("/"):
+                return os.path.normpath(rest)
+            return Version(entry_dir, name).within(path)
+    return None
+
+
+def versions_of(entry_dir, first):
+    """The folders a program of the import may be in: the current version, `first`, then the others, last unpacked first."""
+    def unpacked(name):
+        try:
+            # written once, unlike the folder, which changes later too
+            return os.stat(os.path.join(entry_dir, name, ".droiddeck-image")).st_mtime_ns
+        except OSError:
+            return 0
+    try:
+        names = [name for name in os.listdir(entry_dir) if re.fullmatch(VERSION_NAME, name) and name not in ("app", first)]
+    except OSError:
+        names = []
+    return list(dict.fromkeys(["app", first])) + sorted(names, key=lambda name: (unpacked(name), name), reverse=True)
+
+
+def moved_shortcut(entry, entry_dir, version, place):
+    """The shortcut to a program in `version` with its paths in `place`, unchanged when no version has the program."""
+    def value(canonical):
         path = unquoted(entry.get(_vdf_key(entry, canonical)))
-        inside = version.within(path) if path else None
-        return None if inside is None else os.path.normpath(os.path.join(after, inside))
+        return path_inside(path, entry_dir, place) if path else None
 
-    program = moved("Exe")
-    if not program or not os.path.isfile(program):
+    program = value("Exe")
+    folders = [os.path.join(place, name) for name in versions_of(entry_dir, version) if program]
+    found = [folder for folder in folders if os.path.isfile(os.path.join(folder, program))]
+    # a program that no version may run is one that something else starts
+    folder = next((folder for folder in found if os.access(os.path.join(folder, program), os.X_OK)), found[0] if found else None)
+    if not folder:
         return entry
+    paths = {"Exe": os.path.join(folder, program)}
+    start, icon = value("StartDir"), value("icon")
+    if start:
+        start = os.path.normpath(os.path.join(folder, start))
+        paths["StartDir"] = start if os.path.isdir(start) else os.path.dirname(paths["Exe"])
+    if icon and os.path.isfile(os.path.join(folder, icon)):
+        paths["icon"] = os.path.join(folder, icon)
     updated = dict(entry)
-    start, icon = moved("StartDir"), moved("icon")
-    if start and not os.path.isdir(start):
-        start = os.path.dirname(program)
-    if icon and not os.path.isfile(icon):
-        icon = None
-    for canonical, path in (("Exe", program), ("StartDir", start), ("icon", icon)):
+    for canonical, path in paths.items():
         key = _vdf_key(entry, canonical)
-        if path:
-            updated[key] = '"%s"' % path if entry[key].strip().startswith('"') else path
-    return updated
-
-
-def kept_shortcut(entry, entry_dir, app, inside):
-    """The shortcut to `inside` the current version, in the latest one that still has it when an update took it away."""
-    app = os.path.join(APPIMAGE_USER_ROOT, app)
-    if os.path.isfile(os.path.join(app, *inside)):
-        return entry
-    versions = []
-    for name in os.listdir(entry_dir):
-        path = os.path.join(entry_dir, name)
-        if re.fullmatch(r"app-[A-Za-z0-9-]+", name) and not os.path.islink(path) and os.path.isfile(os.path.join(path, *inside)):
-            versions.append((os.stat(path).st_mtime_ns, name))
-    if not versions:
-        return entry
-    kept = os.path.join(os.path.dirname(app), max(versions)[1])
-    updated = dict(entry)
-    for canonical in ("Exe", "StartDir", "icon"):
-        key = _vdf_key(entry, canonical)
-        if isinstance(entry.get(key), str):
-            updated[key] = re.sub(re.escape(app) + r'(?=["/]|$)', lambda _: kept, entry[key], count=1)
+        updated[key] = '"%s"' % path if entry[key].strip().startswith('"') else path
     return updated
 
 
@@ -388,10 +401,10 @@ def rewrite_appimage_shortcut(entry):
         if is_removed(entry_dir) or import_link(entry_dir) != os.path.join(entry_dir, parts[1]):
             return entry
         if parts[2] == "app":
-            return kept_shortcut(entry, entry_dir, "/".join(parts[:3]), parts[3:])
+            return moved_shortcut(entry, entry_dir, "app", os.path.join(entry_dir, parts[1]))
         del parts[1]
     # app-*: the unpacked version "app" led to when the shortcut was made (droiddeck-appimage-run)
-    if len(parts) < 3 or not re.fullmatch(r"app(-[A-Za-z0-9-]+)?", parts[1]):
+    if len(parts) < 3 or not re.fullmatch(VERSION_NAME, parts[1]):
         return entry
     version = Version(entry_dir, parts[1])
     removed = is_removed(entry_dir)
@@ -412,9 +425,7 @@ def rewrite_appimage_shortcut(entry):
         if not place:
             return entry
     if not main and not removed:
-        moved = moved_shortcut(entry, version, os.path.join(place, "app"))
-        # the current version has no such program: the one it is in still starts it, until that is deleted
-        return moved if moved is not entry else moved_shortcut(entry, version, os.path.join(place, parts[1]))
+        return moved_shortcut(entry, entry_dir, parts[1], place)
     target = shlex.quote(place)
     updated = dict(entry)
     updated[exe_key] = '"%s"' % APPIMAGE_LAUNCHER

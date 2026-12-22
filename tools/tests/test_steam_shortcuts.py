@@ -560,8 +560,11 @@ class ShortcutsTest(unittest.TestCase):
         for version in ('app-2', 'app-3', 'app-4'):
             shutil.copytree(entry_dir / 'app-1', entry_dir / version)
         (entry_dir / 'app-3/usr/bin/helper').unlink()
-        os.utime(entry_dir / 'app-1', (1, 1))
-        os.utime(entry_dir / 'app-2', (2, 2))
+        for age, version in enumerate(('app-1', 'app-2', 'app-3', 'app-4')):
+            (entry_dir / version / '.droiddeck-image').write_text('x')
+            os.utime(entry_dir / version / '.droiddeck-image', (age, age))
+        # what is in a version's folder changes later too
+        os.utime(entry_dir / 'app-2', (1, 1))
 
         def current(version):
             (entry_dir / 'app').unlink(missing_ok=True)
@@ -588,6 +591,34 @@ class ShortcutsTest(unittest.TestCase):
         shutil.move(self.root / 'later', entry_dir / 'app-4')
         current('app-4')
         self.assertEqual(moved, shortcuts.rewrite_appimage_shortcut(kept))
+
+    def test_a_program_that_may_no_longer_run_is_started_where_it_may(self):
+        entry_dir = self.make_appimage_entry()
+        (entry_dir / '.instance').write_text('first')
+        (entry_dir / 'app').rename(entry_dir / 'app-1')
+        (entry_dir / 'app-1/share').mkdir()
+        (entry_dir / 'app-1/share/icon.png').write_text('x')
+        shutil.copytree(entry_dir / 'app-1', entry_dir / 'app-2')
+        (entry_dir / 'app').symlink_to('app-2')
+
+        def helper(place, start='share', icon='share/icon.png'):
+            at = f'{entry_dir}/{place}'
+            return {'AppName': 'Helper', 'Exe': f'"{at}/usr/bin/helper"', 'StartDir': f'"{at}/{start}"', 'icon': f'{at}/{icon}', 'LaunchOptions': ''}
+
+        for version in ('app-1', 'app-2'):
+            (entry_dir / version / 'usr/bin/helper').chmod(0o755)
+        moved = helper('.import-of-first/app')
+        self.assertEqual(moved, shortcuts.rewrite_appimage_shortcut(helper('app-1')))
+        (entry_dir / 'app-2/usr/bin/helper').chmod(0o644)
+        kept = helper('.import-of-first/app-1')
+        self.assertEqual(kept, shortcuts.rewrite_appimage_shortcut(helper('app-1')))
+        self.assertEqual(kept, shortcuts.rewrite_appimage_shortcut(moved))
+        # what the version does not have beside the program
+        shutil.rmtree(entry_dir / 'app-1/share')
+        self.assertEqual(dict(helper('.import-of-first/app-1', 'usr/bin'), icon=moved['icon']), shortcuts.rewrite_appimage_shortcut(moved))
+        # one that is not to be run itself stays with the current version
+        (entry_dir / 'app-1/usr/bin/helper').chmod(0o644)
+        self.assertEqual(moved, shortcuts.rewrite_appimage_shortcut(moved))
 
     def test_an_absolute_link_leads_where_the_file_system_has_it(self):
         entry_dir = self.make_appimage_entry()
