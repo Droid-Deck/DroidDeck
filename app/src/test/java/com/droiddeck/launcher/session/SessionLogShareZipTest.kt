@@ -84,7 +84,7 @@ class SessionLogShareZipTest {
             listOf(first, second).forEach { zip ->
                 ZipFile(zip).use { archive ->
                     assertNotNull(archive.getEntry("${session.name}/session.log"))
-                    assertFalse(archive.entries().toList().any { it.name.endsWith(SessionPerformanceLog.FILE) })
+                    assertFalse(archive.entries().toList().any { it.name.substringAfterLast("/").endsWith(".csv", ignoreCase = true) })
                 }
             }
         } finally {
