@@ -1199,22 +1199,23 @@ def legacy_launch_fd(entry, launches):
     return False
 
 
-def legacy_worker_alive(stamp, session, proc=Path("/proc")):
-    marker = str(stamp).encode()
-    attempt = [(stamp, session)]
+def legacy_worker_alive(attempts, proc=Path("/proc")):
+    markers = {str(stamp).encode() for stamp, _ in attempts}
+    sessions = {session for _, session in attempts}
+    earliest = min(stamp for stamp, _ in attempts)
     ticks = os.sysconf("SC_CLK_TCK")
     for entry in proc.iterdir():
         if not entry.name.isdigit():
             continue
         try:
             fields = (entry / "stat").read_bytes().rpartition(b")")[2].split()
-            if fields[0] == b"Z" or (int(fields[19]) + 1) * 1_000_000_000 <= stamp * ticks:
+            if fields[0] == b"Z" or (int(fields[19]) + 1) * 1_000_000_000 <= earliest * ticks:
                 continue
-            if int(fields[3]) == session:
+            if int(fields[3]) in sessions:
                 return True
         except (OSError, IndexError, ValueError):
             continue
-        if process_env(entry.name, proc).get(b"DROIDDECK_VR_MENU_START_NS") == marker or legacy_launch_fd(entry, attempt):
+        if process_env(entry.name, proc).get(b"DROIDDECK_VR_MENU_START_NS") in markers or legacy_launch_fd(entry, attempts):
             return True
     return False
 
@@ -1418,11 +1419,17 @@ def legacy_menu_action(helper, action, requested, timeout):
         latest_stop = int(stopped.read_text()) if stopped.exists() else 0
         accepted = state / "menu-accepted"
         workers = state / "menu-workers"
+        failed = state / "menu-failed"
+        failures = set()
         launches = []
         if custom and workers.exists():
             owner, attempts = json.loads(workers.read_text())
             if owner == helper:
                 launches = attempts
+                if failed.exists():
+                    source, records = json.loads(failed.read_text())
+                    if source == helper:
+                        failures = set(map(tuple, records)).intersection(map(tuple, launches))
 
         if starting and requested < starting[1]:
             if requested > latest_stop:
@@ -1474,12 +1481,10 @@ def legacy_menu_action(helper, action, requested, timeout):
             # The original helper reports a lost start.lock race as success.
             ignored = done.returncode == 0 and done.stdout.strip() == b"SteamVR start already in progress"
             if done.returncode != 0 or ignored:
-                if custom and not legacy_worker_alive(requested, child.pid) and acquire(menu, deadline):
-                    # Stop may already have removed the whole list while the helper was running.
-                    if workers.exists() and len(launches) > 1:
-                        write_json(workers, [helper, launches[:-1]])
-                    else:
-                        workers.unlink(missing_ok=True)
+                if custom:
+                    # menu-start.lock serializes results even if another request holds menu.lock.
+                    failures.add((requested, child.pid))
+                    write_json(failed, [helper, sorted(failures)])
                 if ignored:
                     return 75, ""
             else:
@@ -1514,9 +1519,12 @@ def legacy_menu_action(helper, action, requested, timeout):
             launched_at = starting[1]
             if starting[1:] not in launches:
                 launches.append(starting[1:])
-        # An unqualified legacy Stop can cancel every worker, including a newer timed-out Start.
-        if any(stamp > requested for stamp, _ in launches):
-            return None, ""
+        # A failed shell may leave a worker. Check at Stop, retaining the identity until then.
+        newer = {(stamp, pid) for stamp, pid in launches if stamp > requested}
+        if newer:
+            if not newer.issubset(failures) or legacy_worker_alive(newer):
+                return None, ""
+            launches = [entry for entry in launches if entry[0] <= requested]
         if custom:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1538,8 +1546,10 @@ def legacy_menu_action(helper, action, requested, timeout):
         if custom and done.returncode == 0:
             if requested > latest_stop:
                 write_json(stopped, requested)
-            if launches:
+            if launches or newer:
                 workers.unlink(missing_ok=True)
+                if starting is None:
+                    failed.unlink(missing_ok=True)
         return done.returncode, ""
 
 

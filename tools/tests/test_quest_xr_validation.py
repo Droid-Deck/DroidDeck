@@ -23,6 +23,8 @@ class QuestXrValidationTest(unittest.TestCase):
         self.assertIn('ordered-v3', refusal)
         self.assertTrue(result('Result: Bundle[{json={"ok":false,"questHelper":"READY"}}]'))
         self.assertTrue(result('Result: Bundle[{json={"ok":true,"questHelper":"UNAVAILABLE"}}]'))
+        disabled = result('Result: Bundle[{json={"ok":false,"error":{"code":"AGENT_COMMANDS_DISABLED"}}}]')
+        self.assertIn('Setup > Developer > droiddeckctl', disabled)
         self.assertTrue(result('Permission denied'))
 
     def samples(self, source='frames'):

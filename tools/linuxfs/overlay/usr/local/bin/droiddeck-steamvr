@@ -348,6 +348,11 @@ start|start-quest|start-android-xr)
         claimed=${4:-}
         case "$claimed" in ''|*[!0-9]*) exit 2 ;; esac
         [ "$claimed" -ge "$started" ] || exit 2
+        # Android can claim another Library request while this process waits for start.lock.
+        if [ -f "$state/xr-request-ns" ]; then
+            latest_claim=$(cat "$state/xr-request-ns") || exit 1
+            [ "$started" -ge "$latest_claim" ] || exit 75
+        fi
         prior_quest=
         if [ -f "$state/quest-request-ns" ]; then
             prior_quest=$(cat "$state/quest-request-ns") || exit 1

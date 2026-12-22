@@ -534,13 +534,44 @@ class AgentTest(unittest.TestCase):
         state = runtime / "droiddeck-steamvr"
         with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime)}):
             self.assertEqual(0, agent.legacy_menu_action(str(helper), "start", 100, 3)[0])
-            workers = (state / "menu-workers").read_text()
+            workers = state / "menu-workers"
             self.assertEqual(9, agent.legacy_menu_action(str(helper), "start", 300, 3)[0])
             self.assertEqual(75, agent.legacy_menu_action(str(helper), "start", 400, 3)[0])
-            self.assertEqual(workers, (state / "menu-workers").read_text())
+            self.assertEqual([100, 300, 400], [stamp for stamp, _ in json.loads(workers.read_text())[1]])
             self.assertEqual(0, agent.legacy_menu_action(str(helper), "stop-before", 200, 3)[0])
             self.assertTrue((runtime / "stopped").exists())
             self.assertFalse((state / "menu-workers").exists())
+
+    def test_failed_start_does_not_need_menu_lock_to_release_an_older_stop(self):
+        import fcntl
+        runtime = self.dir / "runtime"
+        state = runtime / "droiddeck-steamvr"
+        helper = self.vr_helper('state="$XDG_RUNTIME_DIR/droiddeck-steamvr"\n'
+                                'case "$1" in stop) touch "$state/stopped" ;; start)\n'
+                                'test "$DROIDDECK_VR_MENU_START_NS" = 100 && exit 0\n'
+                                'touch "$state/ready"; for i in $(seq 1 200); do '
+                                'test ! -e "$state/fail" || exit 9; sleep 0.01; done; exit 8 ;; esac\n')
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime)}):
+            self.assertEqual(0, agent.legacy_menu_action(str(helper), "start", 100, 3)[0])
+            results = []
+            launch = threading.Thread(target=lambda: results.append(agent.legacy_menu_action(str(helper), "start", 300, 3)))
+            launch.start()
+            try:
+                deadline = time.monotonic() + 2
+                while not (state / "ready").exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertTrue((state / "ready").exists())
+                with (state / "menu.lock").open("a") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    (state / "fail").touch()
+                    launch.join(timeout=4)
+                    self.assertEqual([(9, "")], results)
+            finally:
+                (state / "fail").touch()
+                launch.join(timeout=4)
+            self.assertEqual(0, agent.legacy_menu_action(str(helper), "stop-before", 200, 3)[0])
+            self.assertTrue((state / "stopped").exists())
+            self.assertFalse((state / "menu-failed").exists())
 
     def test_failed_start_with_a_live_worker_keeps_its_stop_protection(self):
         runtime = self.dir / "runtime"

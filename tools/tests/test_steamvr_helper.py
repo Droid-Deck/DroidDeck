@@ -494,6 +494,16 @@ class SteamVrHelperTest(unittest.TestCase):
         self.menu_stop(400)
         self.assertFalse((state / 'active').exists())
 
+    def test_quest_start_checks_android_claim_before_first_guest_launch(self):
+        state = self.runtime / 'droiddeck-steamvr'
+        state.mkdir(parents=True)
+        (state / 'xr-request-ns').write_text('300')
+        self.assertEqual(75, self.timed_action('start-quest', 'old', '100', '320'))
+        self.assertFalse((state / 'active').exists())
+        self.assertFalse((state / 'started-ns').exists())
+        self.assertEqual(0, self.timed_action('start-quest', 'current', '300', '330'))
+        self.assertEqual('current', (state / 'active').read_text())
+
     def test_idle_quest_rejects_an_older_request_even_with_a_newer_claim(self):
         state = self.runtime / 'droiddeck-steamvr'
         self.assertEqual(0, self.timed_action('start-quest', 'new', '300', '310'))

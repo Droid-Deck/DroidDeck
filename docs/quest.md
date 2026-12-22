@@ -152,6 +152,10 @@ Steam app ID and promotes its focusable window. Opening the dashboard or ending
 the scene restores the previous order if no other client has replaced it. This
 keeps keyboard/gamepad input with the VR scene without game-specific IDs.
 
+The ADB validator requires **Setup > Developer > droiddeckctl** because preflight
+can run the selected guest helper. Turn it off again after testing if you only
+enabled it for validation. Normal Quest launches do not require this setting.
+
 With Steam already running, `python3 tools/test_quest_xr.py --serial SERIAL`
 checks the selected SteamVR helper before launching the immersive activity. If
 `DROIDDECK_VR_HELPER` selects an incompatible helper, remove the override or use

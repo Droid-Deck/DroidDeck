@@ -32,7 +32,7 @@ class AndroidXrDefaultsTest {
             val stop = File(dir, "stopped-ns")
             val launch = File(dir, "menu-launch-ns")
             val cancelled = File(dir, "android-xr-cancelled")
-            val legacy = listOf("menu-accepted", "menu-starting", "menu-override", "menu-workers").map { File(dir, it) }
+            val legacy = listOf("menu-accepted", "menu-starting", "menu-override", "menu-workers", "menu-failed").map { File(dir, it) }
             val claim = File(dir, "quest-claimed-ns")
             val mailbox = File(dir, "xr-request-ns")
             val quest = File(dir, "quest-request-ns")
@@ -337,6 +337,29 @@ class AndroidXrDefaultsTest {
             assertEquals(100L, QuestSteamVrLaunch.pendingRetry(dir, 300_000_000_100L))
             assertEquals(null, QuestSteamVrLaunch.claimRequest(dir, 100, now = 300_000_000_101L))
             assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, 300_000_000_102L))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun aReplacementClaimRevokesBothQueuedAndPreparedGuestStarts() {
+        val dir = Files.createTempDirectory("quest-replaced").toFile()
+        try {
+            QuestSteamVrLaunch.beginSession(dir, 9, true, 50)
+            fun claim(stamp: Long) {
+                File(dir, "xr-request").writeText(stamp.toString())
+                assertEquals(stamp, QuestSteamVrLaunch.claimRequest(dir, now = stamp))
+            }
+            claim(100)
+            claim(200)
+            assertFalse(QuestSteamVrLaunch.prepareGuest(100))
+            assertTrue(QuestSteamVrLaunch.prepareGuest(200))
+            claim(300)
+            assertEquals(SteamVr.XrStart.REJECTED, QuestSteamVrLaunch.dispatchGuest(200, true) { error("stale") })
+            assertTrue(QuestSteamVrLaunch.prepareGuest(300))
+            assertEquals(SteamVr.XrStart.STARTED, QuestSteamVrLaunch.dispatchGuest(300, true) { SteamVr.XrStart.STARTED })
+            QuestSteamVrLaunch.runtimeRunning(300)
+            assertFalse(QuestSteamVrLaunch.prepareGuest(200))
         } finally {
             dir.deleteRecursively()
         }

@@ -73,6 +73,7 @@ class AgentBridgeProvider : ContentProvider() {
     private fun dispatch(context: Context, method: String, request: JSONObject): JSONObject = when (method) {
         "state" -> state(context).put("ok", true)
         "quest-preflight" -> {
+            AgentAccess.requireCommands(context)
             val helper = com.droiddeck.launcher.gpu.SteamVr.questHelper(context)
             JSONObject().put("ok", true).put("questHelper", helper.name)
         }

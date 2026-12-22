@@ -71,6 +71,9 @@ def check_quest_helper(adb, package):
         result, _ = json.JSONDecoder().raw_decode(output.partition('json=')[2].lstrip())
     except json.JSONDecodeError:
         return 'Could not read Quest preflight. Check the installed DroidDeck build and shell access.'
+    error = result.get('error') if isinstance(result, dict) else None
+    if isinstance(error, dict) and error.get('code') == 'AGENT_COMMANDS_DISABLED':
+        return 'Quest preflight requires Setup > Developer > droiddeckctl on the headset.'
     if isinstance(result, dict) and result.get('ok') is True:
         if result.get('questHelper') == 'READY':
             return None

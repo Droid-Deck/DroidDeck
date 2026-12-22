@@ -23,6 +23,7 @@ object QuestSteamVrLaunch {
     private const val RESTART_WINDOW_NS = 300_000_000_000L
     private var retryMarker: File? = null
     private var interruptedStart: Long? = null
+    @Volatile private var latestClaim = 0L
     private var inFlight: Long? = null
     private var retryOffer: Long? = null
     private var awaitingRuntime: Long? = null
@@ -50,6 +51,7 @@ object QuestSteamVrLaunch {
     @Synchronized
     internal fun beginSession(dir: File, boot: Int?, steam: Boolean, now: Long) {
         interruptedStart = null
+        latestClaim = 0L
         inFlight = null
         retryOffer = null
         awaitingRuntime = null
@@ -80,7 +82,7 @@ object QuestSteamVrLaunch {
         val marker = File(dir, "clock-boot")
         if (boot != null && readClock(marker) == boot.toLong()) return
         for (name in listOf(RETRY, FALLBACK, "started-ns", "non-quest-started-ns", "menu-launch-ns", "stopped-ns",
-            "menu-accepted", "menu-starting", "menu-override", "menu-workers", "quest-claimed-ns", "quest-request-ns",
+            "menu-accepted", "menu-starting", "menu-override", "menu-workers", "menu-failed", "quest-claimed-ns", "quest-request-ns",
             "xr-request-ns", "clock-boot")) {
             val file = File(dir, name)
             check(!file.exists() || file.delete()) { "Cannot reset $name" }
@@ -126,6 +128,7 @@ object QuestSteamVrLaunch {
 
     @Synchronized
     internal fun prepareGuest(stamp: Long): Boolean {
+        if (stamp < latestClaim) return false
         if (receiverChecked(stamp, ready = true)) return true
         val original = retryOffer ?: awaitingRuntime ?: return true
         val dir = retryMarker?.parentFile ?: return true
@@ -160,7 +163,7 @@ object QuestSteamVrLaunch {
     internal fun runtimeRunning(stamp: Long) = supersedeRetry(stamp)
 
     internal fun dispatchGuest(stamp: Long, ready: Boolean, start: () -> SteamVr.XrStart): SteamVr.XrStart {
-        val result = if (ready) start() else SteamVr.XrStart.REJECTED
+        val result = if (ready && stamp >= latestClaim) start() else SteamVr.XrStart.REJECTED
         guestResult(stamp, result)
         return result
     }
@@ -298,6 +301,7 @@ object QuestSteamVrLaunch {
             retryMarker?.delete()
             return null
         }
+        latestClaim = stamp
         if (!ready()) {
             offerRetry(stamp, restartable = true)
             return null
