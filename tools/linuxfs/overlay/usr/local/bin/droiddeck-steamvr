@@ -335,6 +335,11 @@ start|start-quest|start-android-xr)
                 if running || alive vrstartup; then exit 75; fi
             fi
         fi
+        # Recreating the same Quest request is valid after a menu Start reused its running server.
+        if [ "$started" != "$prior_quest" ] && [ -f "$state/non-quest-started-ns" ]; then
+            other=$(cat "$state/non-quest-started-ns") || exit 1
+            [ "$started" -ge "$other" ] || exit 75
+        fi
         if [ -f "$state/quest-claimed-ns" ]; then
             latest=$(cat "$state/quest-claimed-ns") || exit 1
             [ "$claimed" -gt "$latest" ] || exit 75
@@ -366,6 +371,8 @@ start|start-quest|start-android-xr)
                     restore_time quest-request-ns "$prior_quest"
                     exit 1
                 fi
+            else
+                record_latest non-quest-started-ns "$started" || exit 1
             fi
             record_latest started-ns "$started" || exit 1
             echo "DroidDeck SteamVR is already running"
@@ -405,6 +412,7 @@ start|start-quest|start-android-xr)
     if [ "$settings_applied" = 1 ]; then rm -f "$state/restore-owner" || exit 1; fi
     : > "$state/preparing" || exit 1
     if [ "$1" != start-quest ]; then
+        record_latest non-quest-started-ns "$started" || exit 1
         record_time started-ns "$started" || exit 1
     elif [ "$started" -lt "${prior_quest:-0}" ]; then
         # Only a confirmed fallback may move the two clocks back.

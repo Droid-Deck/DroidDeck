@@ -352,7 +352,7 @@ class DrawerActions(
     val hdr: Boolean = false,
     val hdrAvailable: Boolean = false,
     val onHdr: (Boolean) -> Unit = {},
-    val onKeyboard: () -> Unit,
+    val onKeyboard: (() -> Unit)?,
     val onHardwareKeyboard: () -> Unit,
     val onDesktopKeyboard: (String) -> Unit = {},
     val wowChatShown: Boolean = false,
@@ -1003,8 +1003,11 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
         DrawerOutlineButton(stringResource(R.string.drawer_pc_keyboard), modifier = Modifier.weight(1f).height(48.dp).then(track("hardware"))) {
             host.open = null; a.onHardwareKeyboard()
         }
-        DrawerOutlineButton(stringResource(R.string.drawer_android_keyboard), modifier = Modifier.weight(1f).height(48.dp).then(track("android"))) {
-            host.open = null; a.onKeyboard()
+        a.onKeyboard?.let { showAndroidKeyboard ->
+            DrawerOutlineButton(stringResource(R.string.drawer_android_keyboard), modifier = Modifier.weight(1f).height(48.dp).then(track("android"))) {
+                host.open = null
+                showAndroidKeyboard()
+            }
         }
     }
 }

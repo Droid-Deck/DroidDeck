@@ -79,7 +79,8 @@ object QuestSteamVrLaunch {
         dir.mkdirs()
         val marker = File(dir, "clock-boot")
         if (boot != null && readClock(marker) == boot.toLong()) return
-        for (name in listOf(RETRY, FALLBACK, "started-ns", "menu-launch-ns", "stopped-ns", "quest-claimed-ns", "quest-request-ns", "xr-request-ns", "clock-boot")) {
+        for (name in listOf(RETRY, FALLBACK, "started-ns", "non-quest-started-ns", "menu-launch-ns", "stopped-ns",
+            "quest-claimed-ns", "quest-request-ns", "xr-request-ns", "clock-boot")) {
             val file = File(dir, name)
             check(!file.exists() || file.delete()) { "Cannot reset $name" }
         }
@@ -123,7 +124,11 @@ object QuestSteamVrLaunch {
         if (receiverChecked(stamp, ready = true)) return true
         val original = retryOffer ?: awaitingRuntime ?: return true
         val dir = retryMarker?.parentFile ?: return true
-        if (original >= stamp || !currentClaim(dir, original)) return true
+        if (original >= stamp) return true
+        if (!currentClaim(dir, original)) {
+            cancelRetry(original)
+            return true
+        }
         // A killed guest helper cannot roll back its timestamps. Keep the eligible click until vrserver runs.
         if (awaitingRuntime == original) {
             inFlight = null
@@ -230,7 +235,7 @@ object QuestSteamVrLaunch {
         notSuperseded(stamp, retry) { readClock(File(dir, it)) ?: 0L }
 
     internal fun notSuperseded(stamp: Long, retry: Boolean, clock: (String) -> Long): Boolean {
-        if (stamp <= clock("stopped-ns")) return false
+        if (stamp <= clock("stopped-ns") || stamp < clock("non-quest-started-ns")) return false
         val quest = clock("quest-request-ns")
         val started = clock("started-ns")
         val latest = maxOf(started, quest)

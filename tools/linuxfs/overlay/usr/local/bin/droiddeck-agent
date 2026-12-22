@@ -1250,6 +1250,7 @@ def legacy_menu_action(helper, action, requested, timeout):
                 # Reusing vrstartup advances click order but its children inherit the original launch marker.
                 reused = done.stdout.strip() == b"DroidDeck SteamVR is already running"
                 write_json(launch, launched_at if reused else requested)
+                write_json(state / "non-quest-started-ns", requested)
                 write_json(started, requested)
             return done.returncode
         if requested > latest_stop:
@@ -1325,7 +1326,8 @@ def steamvr(req):
     xr = action in ("start-quest", "stop-quest", "start-android-xr", "stop-android-xr")
     if xr or action in ("stop-before", "stop-if-started") or (action == "start" and "requestedAtNs" in req):
         probe = vr_lifecycle(helper)
-        if action in ("start", "stop-before") and probe.returncode == 2:
+        legacy = probe.returncode == 2 or (helper != VR_HELPER and probe.returncode > 0)
+        if action in ("start", "stop-before") and legacy:
             code = legacy_menu_action(helper, action, requested, request_timeout(req, 30))
             if code is None:
                 return {"action": action, "exitCode": 76, "lockTimedOut": True, "output": ""}

@@ -2193,13 +2193,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
     private val menuOnHdr: (Boolean) -> Unit = { on -> com.droiddeck.launcher.session.SessionHdr.set(this@SessionActivity, hdrPrefMode(), on); hdrWanted = on }
     private val menuOnKeyboard: () -> Unit = {
-        if (auraMenuPresentation != null) togglePcKeyboard()
-        else {
-            drawerOpen = false
-            pcKeyboardForField = false
-            pcKeyboardOpen = false
-            togglePrimaryKeyboard()
-        }
+        drawerOpen = false
+        pcKeyboardForField = false
+        pcKeyboardOpen = false
+        togglePrimaryKeyboard()
     }
     private val menuOnDesktopKeyboard: (String) -> Unit = { SessionPrefs.setDesktopKeyboard(this, it) }
     private val menuOnControllerSize: (Int) -> Unit = { percent -> updateControllerPrefs { ControllerPrefs.setSize(this@SessionActivity, percent) } }
@@ -2536,7 +2533,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             onFrameGenPick = menuOnFrameGenPick,
             onFrameGenReset = menuOnFrameGenReset,
             onLsfgFlowScale = menuOnLsfgFlowScale,
-            onKeyboard = menuOnKeyboard,
+            onKeyboard = menuOnKeyboard.takeIf { auraMenuPresentation == null },
             onHardwareKeyboard = ::togglePcKeyboard,
             onDesktopKeyboard = menuOnDesktopKeyboard,
             wowChatShown = com.droiddeck.launcher.ui.WowChat.isWow(AgentGuest.gameProgram),

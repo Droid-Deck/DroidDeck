@@ -27,6 +27,7 @@ class AndroidXrDefaultsTest {
         val dir = Files.createTempDirectory("vr-clock").toFile()
         try {
             val start = File(dir, "started-ns")
+            val ordinary = File(dir, "non-quest-started-ns")
             val stop = File(dir, "stopped-ns")
             val launch = File(dir, "menu-launch-ns")
             val claim = File(dir, "quest-claimed-ns")
@@ -36,6 +37,7 @@ class AndroidXrDefaultsTest {
             stop.writeText("999")
             QuestSteamVrLaunch.prepareClock(dir, 11)
             assertFalse(stop.exists())
+            ordinary.writeText("80")
             launch.writeText("90")
             start.writeText("100")
             claim.writeText("150")
@@ -44,10 +46,12 @@ class AndroidXrDefaultsTest {
             stop.writeText("200")
             QuestSteamVrLaunch.prepareClock(dir, 11)
             assertEquals("100", start.readText())
+            assertEquals("80", ordinary.readText())
             assertEquals("150", claim.readText())
             assertEquals("200", stop.readText())
             QuestSteamVrLaunch.prepareClock(dir, 12)
             assertFalse(start.exists())
+            assertFalse(ordinary.exists())
             assertFalse(launch.exists())
             assertFalse(claim.exists())
             assertFalse(mailbox.exists())
@@ -407,6 +411,35 @@ class AndroidXrDefaultsTest {
             assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, 500))
         } finally {
             dir.deleteRecursively()
+        }
+    }
+
+    @Test fun aLaterQuestMenuStartCannotReviveAnOfferSupersededByAnOrdinaryLaunch() {
+        for (ordinaryFirst in listOf(true, false)) {
+            val dir = Files.createTempDirectory("quest-ordinary").toFile()
+            try {
+                QuestSteamVrLaunch.beginSession(dir, 9, true, 50)
+                File(dir, "xr-request").writeText("100")
+                assertEquals(null, QuestSteamVrLaunch.claimRequest(dir, now = 150, ready = { false }))
+                assertTrue(QuestSteamVrLaunch.prepareGuest(200))
+                val started = File(dir, "started-ns")
+                if (!ordinaryFirst) assertTrue(QuestSteamVrLaunch.prepareGuest(400))
+                started.writeText("300")
+                if (ordinaryFirst) {
+                    assertTrue(QuestSteamVrLaunch.prepareGuest(400))
+                    assertFalse(File(dir, "xr-fallback-ns").exists())
+                    assertFalse(File(dir, "xr-retry-ns").exists())
+                } else {
+                    File(dir, "non-quest-started-ns").writeText("300")
+                }
+                File(dir, "quest-request-ns").writeText("400")
+                started.writeText("400")
+                QuestSteamVrLaunch.beginSession(dir, 9, true, 450)
+                assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, 500))
+                assertEquals(null, QuestSteamVrLaunch.claimRequest(dir, 100, now = 510))
+            } finally {
+                dir.deleteRecursively()
+            }
         }
     }
 

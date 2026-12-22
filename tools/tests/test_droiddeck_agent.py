@@ -319,6 +319,26 @@ class AgentTest(unittest.TestCase):
             self.assertEqual(75, menu("start", 250))
             self.assertEqual(0, menu("start", 400))
             self.assertEqual(["start", "stop", "start"], actions.read_text().splitlines())
+            self.assertEqual(400, int((runtime / "droiddeck-steamvr/non-quest-started-ns").read_text()))
+
+    def test_custom_legacy_menu_accepts_other_probe_rejections_without_enabling_xr(self):
+        actions = self.dir / "actions"
+        helper = self.vr_helper('case "$1" in lifecycle) exit "$PROBE_EXIT" ;; *) echo "$@" >> "%s" ;; esac\n' % actions)
+        for code in ("1", "64"):
+            env = {"XDG_RUNTIME_DIR": str(self.dir / code), "PROBE_EXIT": code}
+            with self.subTest(code=code), patch.dict(os.environ, env), patch.object(
+                    agent, "legacy_runtime_predates", return_value=True):
+                for action, stamp in (("start", 200), ("stop-before", 150), ("stop-before", 300)):
+                    result = self.ask({"kind": "vr", "action": action, "requestedAtNs": stamp})
+                    self.assertEqual(0, result["exitCode"])
+                self.assertFalse(self.ask({"kind": "vr", "action": "check-quest"})["compatible"])
+                quest = {"kind": "vr", "action": "start-quest", "owner": "a" * 36, "requestedAtNs": 400, "claimedAtNs": 401}
+                self.assertEqual("UNAVAILABLE", self.ask(quest)["error"]["code"])
+                with patch.object(agent, "VR_HELPER", str(helper)):
+                    result = self.ask({"kind": "vr", "action": "start", "requestedAtNs": 500})
+                    self.assertEqual("UNAVAILABLE", result["error"]["code"])
+                self.assertEqual(["start", "stop"], actions.read_text().splitlines())
+                actions.unlink()
 
     def test_ordered_menu_stop_exposes_only_lock_timeouts_for_retry(self):
         self.vr_helper('case "$1" in lifecycle) echo ordered-v2 ;; stop-before) exit 76 ;; esac\n')

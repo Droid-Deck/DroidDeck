@@ -661,6 +661,22 @@ class SteamVrHelperTest(unittest.TestCase):
         self.assertEqual('100', (state / 'quest-request-ns').read_text().strip())
         self.assertEqual('100', (state / 'started-ns').read_text().strip())
 
+    def test_ordinary_start_still_supersedes_a_retry_after_an_interrupted_quest_menu_start(self):
+        state = self.runtime / 'droiddeck-steamvr'
+        state.mkdir(parents=True)
+        (state / 'xr-request-ns').write_text('100')
+        (state / 'xr-fallback-ns').write_text('100')
+        self.assertEqual(0, self.timed_action('start', '200'))
+        self.assertEqual(0, self.timed_action('stop'))
+        original = self.helper.read_text()
+        self.helper.write_text(original.replace('    mkdir -p "$HOME/.config/openvr"', '    kill -KILL "$$"\n    mkdir -p "$HOME/.config/openvr"'))
+        self.assertEqual(-9, self.timed_action('start-quest', 'menu', '300', '310'))
+        self.helper.write_text(original)
+        self.assertEqual('300', (state / 'started-ns').read_text().strip())
+        self.assertEqual('300', (state / 'quest-request-ns').read_text().strip())
+        self.assertEqual(75, self.timed_action('start-quest', 'stale', '100', '320'))
+        self.assertEqual(0, self.timed_action('start-quest', 'fresh', '400', '410'))
+
     def test_dead_vrstartup_keeps_the_retry_but_a_newer_stop_blocks_it(self):
         state = self.runtime / 'droiddeck-steamvr'
         state.mkdir(parents=True)
