@@ -3544,6 +3544,7 @@
     <string name="storage_other_apps">Другие приложения Android</string>
     <string name="storage_safe_now">Можно освободить сейчас</string>
     <string name="storage_safe_hint">Неиспользуемые среды выполнения, остатки, старые журналы</string>
+    <string name="storage_safe_hint_protected">Оценка не включает защищённые оставшиеся префиксы игр; окно очистки показывает, что можно освободить при включённой защите.</string>
     <string name="storage_clean_up">Очистить…</string>
     <string name="storage_session_running">Остановите сессию, чтобы очистить или удалить что-либо. Размеры останутся видны.</string>
     <string name="storage_default_group">Место установки</string>
@@ -3591,6 +3592,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Очистка</string>
     <string name="storage_clean_up_lede">Здесь ничего не трогает установленные игры и текущие загрузки.</string>
+    <string name="storage_keep_game_files">Сохранять локальные файлы игр</string>
+    <string name="storage_keep_game_files_detail">Пропускает оставшиеся префиксы игр и кэш шейдеров. Отключите, чтобы включить их в очистку.</string>
     <string name="storage_nothing_to_clean">Сейчас чистить нечего.</string>
     <string name="storage_selected">Выбрано: %1$s · %2$s → свободно %3$s</string>
     <string name="storage_cleaning">Очистка…</string>

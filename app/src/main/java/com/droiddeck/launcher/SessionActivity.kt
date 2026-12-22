@@ -372,6 +372,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val palmFilter = PalmFilter(palmGate, ::deliverTouch)
     private val bottomPalmFilter = PalmFilter(palmGate) { bottomGame?.deliverTouch(it) ?: false }
     private var keyboard: KeyboardHost? = null
+    private data class HardwarePressKey(val deviceId: Int, val keyCode: Int, val scanCode: Int = 0)
+    private enum class HardwareRoute { GUEST, TEXT, SWALLOW }
+    private class HardwarePress(val route: HardwareRoute, val downTime: Long, val host: KeyboardHost? = null)
+    private val hardwarePresses = HashMap<HardwarePressKey, HardwarePress>()
     private var desktopKeyboardButton: com.droiddeck.launcher.input.DesktopKeyboardButton? = null
     private var lastUserPressMs = 0L
     private var topTakenBackAt = 0L
@@ -4861,6 +4865,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val keyboardKey = event.keyCode != KeyEvent.KEYCODE_BACK ||
             com.droiddeck.launcher.input.GuestKeys.isKeyboardEscape(event.keyCode, event.scanCode)
         if (CompositorHost.isStarted && keyboardKey && !fromController) {
+            if (!orderedImeKey && event.deviceId > 0 && routeHardwareKey(event)) return true
             val down = event.action == KeyEvent.ACTION_DOWN
             if (down && event.repeatCount > 0) {
                 com.droiddeck.launcher.input.GuestKeys.repeatText(event, sendText = WaylandCompositor::textInputCommit)
@@ -4870,6 +4875,53 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (com.droiddeck.launcher.input.GuestKeys.send(event, sendText = WaylandCompositor::textInputCommit) { code, pressed -> sendGuestKey(code, pressed, owner, orderedImeKey) }) return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    private fun hardwarePressKey(event: KeyEvent): HardwarePressKey =
+        HardwarePressKey(
+            event.deviceId,
+            event.keyCode,
+            if (event.keyCode == KeyEvent.KEYCODE_UNKNOWN) event.scanCode else 0,
+        )
+
+    private fun visibleAndroidKeyboard(): KeyboardHost? {
+        val primary = keyboard
+        if (primary != null && primary.visible) return primary
+        val second = secondScreenPresentation?.visibleKeyboardHost()
+        if (second != null && second.visible) return second
+        return null
+    }
+
+    /** Keeps the first-down route for a physical press across repeats and release. */
+    private fun routeHardwareKey(event: KeyEvent): Boolean {
+        val key = hardwarePressKey(event)
+        if (event.action == KeyEvent.ACTION_UP) {
+            val press = hardwarePresses.remove(key) ?: return false
+            press.host?.typeHardwareKey(event)
+            return press.route != HardwareRoute.GUEST
+        }
+        if (event.action != KeyEvent.ACTION_DOWN) return false
+        val previous = hardwarePresses[key]
+        if (previous != null && previous.downTime == event.downTime) {
+            if (event.repeatCount == 0) return previous.route != HardwareRoute.GUEST
+            return when (previous.route) {
+                HardwareRoute.GUEST -> false
+                HardwareRoute.SWALLOW -> true
+                HardwareRoute.TEXT -> {
+                    val host = previous.host ?: return false
+                    if (host.visible) host.typeHardwareKey(event)
+                    true
+                }
+            }
+        }
+        if (previous != null) hardwarePresses.remove(key)
+        val host = visibleAndroidKeyboard()
+        if (host != null && host.typeHardwareKey(event)) {
+            hardwarePresses[key] = HardwarePress(HardwareRoute.TEXT, event.downTime, host)
+            return true
+        }
+        hardwarePresses[key] = HardwarePress(HardwareRoute.GUEST, event.downTime)
+        return false
     }
 
     private fun sendToTopDesktop(event: KeyEvent): Boolean {
@@ -7402,6 +7454,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun releaseHeldKeys() {
         guestKeysDown.toList().forEach { sendGuestKey(it, false) }
         heldKeys.release(8 or 16 or 32)
+        for ((key, press) in hardwarePresses)
+            hardwarePresses[key] = HardwarePress(HardwareRoute.SWALLOW, press.downTime, press.host)
+        keyboard?.cancelHardwareTyping()
+        secondScreenPresentation?.cancelHardwareTyping()
         panelKeys.clear()
         com.droiddeck.launcher.input.GuestLayout.active?.clearHeld()
     }
