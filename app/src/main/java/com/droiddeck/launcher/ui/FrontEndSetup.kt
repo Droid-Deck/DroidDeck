@@ -968,13 +968,18 @@ private fun FrameGenMenu(s: FrontEndState, a: FrontEndActions, host: MenuHost) {
     FrameGenMenu(s.frameGen, s.lossless, a.onFrameGenPick, legacyButtons = true, installLossless = true)
 }
 
+internal fun windowsComponentsKey(game: com.droiddeck.launcher.frontend.Library.SteamGame?): String? = game?.takeIf {
+    if (it.library == com.droiddeck.launcher.frontend.Library.STEAM_SHORTCUT) it.shortcutDirect
+    else it.library == com.droiddeck.launcher.frontend.Library.ADDED || it.appId > 0
+}?.profileKey
+
 @Composable
 internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost, game: com.droiddeck.launcher.frontend.Library.SteamGame? = null, hopRail: String = "games") {
     val columns = if (LocalNarrowPane.current) 2 else 3
     val controller = a.controller
     val context = androidx.compose.ui.platform.LocalContext.current
     val inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
-    val wincompKey = game?.takeIf { it.library == com.droiddeck.launcher.frontend.Library.ADDED || it.appId > 0 }?.profileKey
+    val wincompKey = windowsComponentsKey(game)
     val frameGenProfileKey = game?.profileKey?.takeIf { it.isNotBlank() }
     var gameFrameGenMode by remember(frameGenProfileKey) {
         mutableStateOf(frameGenProfileKey?.let {
@@ -1135,7 +1140,7 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
     val opened = wincompOpen
     if (opened != null && wincompKey != null && game != null) WinComponentsDialog(
         wincompKey, game.name, game.gameFiles, opened, compat = game.protonPrefix,
-        steamAppId = game.appId.takeIf { game.library != com.droiddeck.launcher.frontend.Library.ADDED },
+        steamAppId = game.appId.takeIf { game.library != com.droiddeck.launcher.frontend.Library.ADDED && game.library != com.droiddeck.launcher.frontend.Library.STEAM_SHORTCUT },
         game = game,
     ) { wincompOpen = null }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {

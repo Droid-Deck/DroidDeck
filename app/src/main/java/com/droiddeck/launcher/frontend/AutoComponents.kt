@@ -26,6 +26,7 @@ object AutoComponents {
         when {
             game.source == com.droiddeck.launcher.stores.Store.BATTLENET.id -> game.profileKey
             game.library == Library.ADDED -> Integer.toUnsignedString(game.appId)
+            game.library == Library.STEAM_SHORTCUT -> game.profileKey.takeIf { game.shortcutDirect }
             else -> game.appId.takeIf { it > 0 }?.toString()
         }
 
@@ -440,7 +441,8 @@ object AutoComponents {
 
 
     internal fun prepareLaunch(context: Context, game: Library.SteamGame): Boolean {
-        val key = appKey(game) ?: return false
+        // A Linux shortcut has no Windows components to prepare.
+        val key = appKey(game) ?: return game.library == Library.STEAM_SHORTCUT
         val findings = findings(context, game)
         val cached = catalogOf(context, false)
         val current = if (online(context)) catalogOf(context, true) else null
@@ -532,7 +534,8 @@ object AutoComponents {
     }
 
     private fun steamAppOf(context: Context, game: Library.SteamGame): Int? =
-        if (game.library != Library.ADDED) game.appId.takeIf { it > 0 }
+        if (game.library == Library.STEAM_SHORTCUT) null
+        else if (game.library != Library.ADDED) game.appId.takeIf { it > 0 }
         else game.gameFiles?.let { SteamMatch.get(context, it.path) }?.appId
 
     fun isOnline(context: Context): Boolean {
