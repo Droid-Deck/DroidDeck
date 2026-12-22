@@ -445,6 +445,12 @@ object SessionPerformanceLog {
         }
     }
 
+    /** Validates a retained candidate without ever mutating the active recording. */
+    internal fun validateForSharing(file: File): Boolean? = synchronized(lock) {
+        if (output?.absoluteFile?.normalize() == file.absoluteFile.normalize()) return@synchronized null
+        validateAndRepairCsv(file)
+    }
+
     /** Repairs interrupted rows without changing the recording's age for latest-file ordering. */
     internal fun validateAndRepairCsv(file: File): Boolean {
         val modified = file.lastModified()
