@@ -1,10 +1,12 @@
 package com.droiddeck.launcher.input
 
 import android.app.Activity
+import android.graphics.Rect
 import android.content.Context
 import android.os.Looper
 import android.text.InputType
 import android.view.KeyEvent
+import android.view.WindowInsets
 import android.view.InputDevice
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -679,6 +681,71 @@ class KeyboardHostTest {
 
         assertEquals(listOf("a"), texts)
         assertTrue(keys.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalAltModifiedEditingControlKeepsTheGuestRoute() {
+        host.show()
+        ReflectionHelpers.setField(host, "imeShowing", true)
+        val altEnter = hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER,
+            KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON)
+        val altTab = hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB,
+            KeyEvent.META_ALT_ON or KeyEvent.META_ALT_RIGHT_ON)
+        assertFalse(host.typeHardwareKey(altEnter))
+        assertFalse(host.typeHardwareKey(altTab))
+        assertTrue("Alt-modified controls are shortcuts, not text edits", texts.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun hardwareDeadAccentIsResolvedBeforeAnEditingControl() {
+        host.show()
+        ReflectionHelpers.setField(host, "imeShowing", true)
+        assertTrue(host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or GRAVE)))
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)))
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER)))
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_E)))
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_E)))
+        idle()
+
+        assertEquals(listOf("\u02cb", "\r", "e"), texts)
+    }
+
+    @Config(sdk = [33])
+    @Test fun hidingTheKeyboardClearsAPendingHardwareAccent() {
+        host.show()
+        ReflectionHelpers.setField(host, "imeShowing", true)
+        assertTrue(host.typeHardwareKey(deadKey(KeyCharacterMap.COMBINING_ACCENT or GRAVE)))
+        host.hide()
+        host.show()
+        ReflectionHelpers.setField(host, "imeShowing", true)
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_E)))
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_E)))
+        idle()
+
+        assertEquals(listOf("e"), texts)
+    }
+
+    @Config(sdk = [33])
+    @Test fun restartingInputSwallowsRepeatsForTheOldHardwarePress() {
+        host.show()
+        ReflectionHelpers.setField(host, "imeShowing", true)
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
+        host.onCreateInputConnection(EditorInfo())
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, repeat = 1)))
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A)))
+        idle()
+
+        assertEquals(listOf("a"), texts)
+    }
+
+    @Config(sdk = [28])
+    @Test fun legacyNavigationBarInsetDoesNotCountAsTheIme() {
+        host.show()
+        idle()
+        ReflectionHelpers.setField(host, "imeShowing", false)
+        host.onApplyWindowInsets(WindowInsets(Rect(0, 0, 400, 48)))
+        idle()
+        assertFalse("a navigation-bar inset is not a visible IME", host.visible)
     }
 
     private fun hardwareKey(action: Int, keyCode: Int, metaState: Int = 0, repeat: Int = 0,
