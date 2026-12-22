@@ -427,6 +427,47 @@ class WinCompSourcesTest {
         assertTrue(downloaded.isEmpty())
     }
 
+    private fun net3Game(name: String): Library.SteamGame {
+        val folder = File(tmp.newFolder(name), "Net3").apply { mkdirs() }
+        sidecar(folder, Store.AMAZON, emptyMap())
+        File(folder, "fuel.json").writeText("""{"PostInstall":[{"Command":"DotNetFX\\\\dotnetfx3_x64.exe"}]}""")
+        return game(folder, Store.AMAZON.id)
+    }
+
+    private fun scannedBefore(key: String, component: String) = File(app.filesDir, "wincomp-findings.json").writeText(
+        """{"$key":{"sig":"d4|1","findings":[{"component":"$component","original":"dotnetfx3_x64.exe","origin":"AMAZON","auto":true,"args":[]}]}}""",
+    )
+
+    @Test fun aFrameworkSwitchedOffStaysOffWhenTheSameInstallerIsReadAsAnotherVersion() = withFakeWorker {
+        AutoComponents.catalogOf = { _, _ -> catalog3 + ready("dotnet48") + ready("dotnet35") }
+        val game = net3Game("off")
+        val key = AutoComponents.appKey(game)!!
+        scannedBefore(key, "dotnet48")
+        WinComponents.setUser(app, key, "dotnet48", false)
+        WinComponents.setUser(app, key, "d3dx9", true)
+
+        assertTrue(AutoComponents.prepareLaunch(app, game))
+        assertEquals(mapOf("dotnet48" to false, "d3dx9" to true, "dotnet35" to false), WinComponents.selection(app, key).user)
+        assertFalse("dotnet35" in downloaded)
+
+        WinComponents.setUser(app, key, "dotnet35", true)
+        assertTrue(AutoComponents.prepareLaunch(app, game))
+        assertTrue("dotnet35" in WinComponents.picks(app, key))
+    }
+
+    @Test fun aFrameworkLeftOnIsReplacedByTheOneTheInstallerNames() = withFakeWorker {
+        AutoComponents.catalogOf = { _, _ -> catalog3 + ready("dotnet48") + ready("dotnet35") }
+        installedNow.addAll(listOf("dotnet48", "dotnet35"))
+        val game = net3Game("on")
+        val key = AutoComponents.appKey(game)!!
+        scannedBefore(key, "dotnet48")
+        WinComponents.setAuto(app, key, mapOf("dotnet48" to WinComponents.AutoReason("AMAZON", listOf("old"))))
+
+        assertTrue(AutoComponents.prepareLaunch(app, game))
+        assertEquals(emptyMap<String, Boolean>(), WinComponents.selection(app, key).user)
+        assertEquals(listOf("dotnet35"), WinComponents.picks(app, key))
+    }
+
     @Test fun launchDiscoveryPersistsMissingComponentsWhileAWorkerWaitsForTheSession() = withFakeWorker {
         session = true
         gameUp = true

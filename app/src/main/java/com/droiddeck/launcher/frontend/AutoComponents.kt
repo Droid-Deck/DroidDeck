@@ -402,10 +402,20 @@ object AutoComponents {
         val key = appKey(game) ?: return emptyList()
         val sig = signature(context, game)
         val all = readFindings(context)
-        all.optJSONObject(key)?.takeIf { it.optString("sig") == sig }?.let { return decode(it.optJSONArray("findings")) }
+        val old = all.optJSONObject(key)
+        old?.takeIf { it.optString("sig") == sig }?.let { return decode(it.optJSONArray("findings")) }
         val fresh = WinCompSources.forGame(context, game)
+        if (old != null && old.optString("sig").substringBefore('|') != DETECTORS) keepFrameworkOff(context, key, decode(old.optJSONArray("findings")), fresh)
         writeFindings(context, all.put(key, JSONObject().put("sig", sig).put("findings", encode(fresh))))
         return fresh
+    }
+
+    private fun keepFrameworkOff(context: Context, key: String, old: List<WinCompSources.Finding>, fresh: List<WinCompSources.Finding>) {
+        fun frameworks(list: List<WinCompSources.Finding>) = list.filter { it.auto }.mapNotNull { it.component }.filter { it.startsWith("dotnet") }.toSet()
+        val user = WinComponents.selection(context, key).user
+        val gone = frameworks(old) - frameworks(fresh)
+        if (gone.isEmpty() || gone.any { user[it] != false }) return
+        (frameworks(fresh) - frameworks(old)).filter { it !in user }.forEach { WinComponents.setUser(context, key, it, false) }
     }
 
     fun cachedFindings(context: Context, appKey: String): List<WinCompSources.Finding>? =
