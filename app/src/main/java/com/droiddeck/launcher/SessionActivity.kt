@@ -4671,6 +4671,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         padMouseOn = false
         if (::padMouse.isInitialized) padMouse.reset()
         releaseHeldPointerInput()
+        steamTouchControls?.releaseAll()
         releasePads()
         padBridge?.setInputEnabled(false)
     }
@@ -7327,7 +7328,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 SessionState.mode != SessionService.MODE_DESKTOP && !desktopHostAutoHide
         }
         onScreenButtonsVisible = show
-        val drawn = show && !keyboardCoversPad()
+        val drawn = show && !keyboardCoversPad() && !recoveryBlocksPointer
         if (steam != null) {
             hideBottomControls()
             showPinned()

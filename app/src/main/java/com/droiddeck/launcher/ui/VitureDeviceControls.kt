@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -9,7 +10,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.agent.AgentUi
 import com.droiddeck.launcher.glasses.Glasses
 import com.droiddeck.launcher.glasses.GlassesState
 import com.droiddeck.launcher.glasses.VitureDeviceState
@@ -122,8 +125,10 @@ internal fun VitureDeviceControls(host: MenuHost, g: GlassesState, track: (Strin
                 }
             }
             d.worn?.let { worn ->
-                SettingsRow(stringResource(R.string.viture_wear_status),
-                    stringResource(if (worn) R.string.viture_worn else R.string.viture_removed)) {}
+                Box(Modifier.semantics { this[AgentUi.LocalOnly] = Unit }) {
+                    SettingsRow(stringResource(R.string.viture_wear_status),
+                        stringResource(if (worn) R.string.viture_worn else R.string.viture_removed)) {}
+                }
             }
         }
     }

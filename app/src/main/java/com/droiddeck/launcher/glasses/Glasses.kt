@@ -179,6 +179,8 @@ object Glasses {
     private var glassesMode = 0
     private var autoModeSent = false
     private var nativeHostTracking: Boolean? = null
+    private data class DeferredHost(val generation: Long, val key: String?, val previous: GlassesSettings, val screen: Long?)
+    private var deferredHost: DeferredHost? = null
     private data class NativeRestore(val dof: Int, val generation: Long, val key: String?, val temporary: Boolean = true) {
         var retryOffered = false
     }
@@ -784,6 +786,7 @@ object Glasses {
         }
         if (dofAction == DofAction.USER && (command == VitureSdk.CONTROL_NATIVE_DOF || command == VitureSdk.CONTROL_NATIVE_MODE)) {
             hostRequest++
+            deferredHost = null
         }
         val explicitTracking = (command == VitureSdk.CONTROL_NATIVE_DOF && dofAction == DofAction.USER) ||
             (command == VitureSdk.CONTROL_NATIVE_MODE && value == 0f)
@@ -1078,10 +1081,13 @@ object Glasses {
         }
         if (device.nativeTracking) {
             if (nativeHostTracking == null) nativeHostTracking = _settings.value.headTracking
-            if (_settings.value.headTracking) update { it.copy(headTracking = false) }
-        } else nativeHostTracking?.let { saved ->
-            nativeHostTracking = null
-            update { it.copy(headTracking = saved) }
+            if (deferredHost == null && _settings.value.headTracking) update { it.copy(headTracking = false) }
+        } else {
+            deferredHost = null
+            nativeHostTracking?.let { saved ->
+                nativeHostTracking = null
+                update { it.copy(headTracking = saved) }
+            }
         }
         updateImu()
     }
@@ -1119,6 +1125,17 @@ object Glasses {
             vitureError(-10)
             return
         }
+        if (device?.nativeTracking == true && !_state.value.vrActive && !hasPoseConsumer()) {
+            // Setup can select host tracking before any view is ready to consume poses.
+            val pending = deferredHost
+            deferredHost = DeferredHost(linkGeneration, key,
+                pending?.previous ?: previous.copy(headTracking = savedHeadTracking),
+                if (screen) screenChoice else pending?.screen)
+            nativeHostTracking = true
+            update { next }
+            return
+        }
+        deferredHost = null
         if (device?.nativeTracking == true && key == null) {
             // Without a serial, a durable hardware restore could target a different pair.
             val suspended = nativeHostTracking
@@ -1235,8 +1252,8 @@ object Glasses {
         val generation = linkGeneration
         val target = link
         if (!on) return post { disableHostTracking(generation == linkGeneration && link === target) }
-        if (target != null) return setHeadTracking(on, generation)
-        post {
+        post(requiresCommands = target is VitureDeviceLink) {
+            if (target != null && generation == linkGeneration && link === target) return@post enableHostTracking()
             // A connection made after this preference request cannot authorize a device write.
             val native = nativeHostTracking != null || _state.value.viture?.nativeTracking == true
             if (native) nativeHostTracking = on
@@ -1250,6 +1267,7 @@ object Glasses {
 
     private fun disableHostTracking(updatePolling: Boolean) {
         hostRequest++
+        deferredHost = null
         hostTrial = hostTrial?.let { it.copy(previous = it.previous.copy(headTracking = false)) }
         if (nativeHostTracking != null) nativeHostTracking = false
         update { it.copy(headTracking = false) }
@@ -2115,6 +2133,7 @@ object Glasses {
         l.close()
         nativeHostTracking?.let { saved -> update { it.copy(headTracking = saved) } }
         nativeHostTracking = null
+        deferredHost = null
         vrNativeDof = null
         hostTrial = null
         nativeFallback = false
@@ -2287,7 +2306,22 @@ object Glasses {
         val l = link ?: return
         if (!l.ready) return
         if (_state.value.viture?.nativeTrackingKnown == false) return
-        val want = hasPoseConsumer() && l.hasImu && _state.value.viture?.nativeTracking != true
+        val needed = hasPoseConsumer() && l.hasImu
+        val pending = deferredHost
+        if (needed && pending != null && l is VitureDeviceLink && _state.value.viture?.nativeTracking == true) {
+            deferredHost = null
+            if (pending.generation != linkGeneration) return
+            val screen = pending.screen == screenChoice
+            nativeHostTracking = pending.previous.headTracking
+            update {
+                if (screen) it.copy(headTracking = false, gameOnGlasses = pending.previous.gameOnGlasses,
+                    picture3d = pending.previous.picture3d)
+                else it.copy(headTracking = false)
+            }
+            if (pending.key != nativeRestoreKey()) return vitureError(-10)
+            return enableHostTracking(screen)
+        }
+        val want = needed && _state.value.viture?.nativeTracking != true
         if (l !is VitureV2Link && want == _state.value.tracking) return
         if (want && nativeFallback && vrNativeDof != null) return
         val trial = currentHostTrial()
@@ -2302,9 +2336,8 @@ object Glasses {
             // An accepted start does not guarantee a usable pose stream.
             handler.postDelayed({
                 val active = currentHostTrial()
-                if (active != null && active.poll === poll && link === l && l.trackingEnabled && hasPoseConsumer()) {
-                    failHostTrial(active)
-                }
+                if (active != null && active.restore === trial.restore && link === l &&
+                    (active.poll === poll || (active.poll == null && !hasPoseConsumer()))) failHostTrial(active)
             }, 10_000L)
         }
         if (want && !accepted) {

@@ -41,7 +41,7 @@ class GlassesVitureControlsTest {
     @Before fun prepare() {
         val context = RuntimeEnvironment.getApplication()
         context.getSharedPreferences("glasses", Context.MODE_PRIVATE).edit().clear().commit()
-        for (name in listOf("app", "handler", "model", "link", "linkDevice", "failedSdkDevice", "retriedSdkDevice", "linkGeneration", "sink", "latest", "imuPackets", "nativeHostTracking", "vrNativeDof", "nativeFallback", "vrUnavailableSince", "vrStereoRequested", "hostTrial", "trackingChoice", "hostRequest", "screenChoice", "pendingDisplay", "vrDisplayRequest", "usb", "displays")) {
+        for (name in listOf("app", "handler", "model", "link", "linkDevice", "failedSdkDevice", "retriedSdkDevice", "linkGeneration", "sink", "latest", "imuPackets", "nativeHostTracking", "vrNativeDof", "nativeFallback", "vrUnavailableSince", "vrStereoRequested", "hostTrial", "deferredHost", "trackingChoice", "hostRequest", "screenChoice", "pendingDisplay", "vrDisplayRequest", "usb", "displays")) {
             fieldsBefore[name] = field(name).get(null)
         }
         field("app").set(null, context)
@@ -54,6 +54,7 @@ class GlassesVitureControlsTest {
         field("vrUnavailableSince").set(null, null)
         field("vrStereoRequested").set(null, false)
         field("hostTrial").set(null, null)
+        field("deferredHost").set(null, null)
         field("sink").set(null, null)
         field("linkDevice").set(null, null)
         field("failedSdkDevice").set(null, null)
@@ -328,13 +329,17 @@ class GlassesVitureControlsTest {
         }
         Glasses.set3dof(true)
         shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(2, staged)
-        assertEquals(0f, device.nativeDof)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(11))
+        assertNull(staged)
+        assertEquals(2f, device.nativeDof)
+        assertTrue(device.controls.isEmpty())
         assertTrue(prefs.getBoolean("headTracking", false))
         assertEquals(GlassesSettings.PICTURE_SCREEN, prefs.getInt("picture3d", -1))
-        assertTrue(prefs.all.keys.any { it.startsWith("nativeRestore.") })
+        assertFalse(prefs.all.keys.any { it.startsWith("nativeRestore.") })
         Glasses.setPoseSink(Glasses.PoseSink { _, _, _, _, _ -> })
         shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(2, staged)
+        assertEquals(0f, device.nativeDof)
         assertTrue(device.trackingEnabled)
         assertTrue(prefs.all.keys.any { it.startsWith("nativeRestore.") })
         firstSdkPose()
@@ -342,6 +347,7 @@ class GlassesVitureControlsTest {
     }
 
     @Test fun anonymousGlassesSaveHostChoiceBeforeHandoffAndUndoItOnRejection() {
+        field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
         device.nativeDof = 2f
         settings.value = settings.value.copy(headTracking = false)
         finishInitialization()
@@ -495,6 +501,7 @@ class GlassesVitureControlsTest {
     }
 
     @Test fun newerNativeChoiceCancelsOutstandingHostReadback() {
+        field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
         device.nativeDof = 2f
         finishInitialization()
         device.failDofRead = true
@@ -620,6 +627,26 @@ class GlassesVitureControlsTest {
         assertFalse(context.getSharedPreferences("glasses", Context.MODE_PRIVATE).getBoolean("headTracking", true))
         assertTrue(replacement.controls.isEmpty())
         assertTrue(replacement.trackingRequests.isEmpty())
+    }
+
+    @Test fun bridgeOnSurvivesAPlainLinkReplacementWithoutChangingHardware() {
+        val context = RuntimeEnvironment.getApplication()
+        field("link").set(null, object : GlassesLink {
+            override val hasImu = true
+            override fun send(msgId: Int, payload: ByteArray) = error("stale device")
+            override fun close() {}
+        })
+        settings.value = settings.value.copy(headTracking = false)
+        AgentAccess.dispatchUiAction(context) { Glasses.setAgentHeadTracking(true) }
+        field("linkGeneration").setLong(null, field("linkGeneration").getLong(null) + 1)
+        field("link").set(null, device)
+        device.nativeDof = 2f
+        finishInitialization()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(context.getSharedPreferences("glasses", Context.MODE_PRIVATE).getBoolean("headTracking", false))
+        assertFalse(settings.value.headTracking)
+        assertEquals(2f, device.nativeDof)
+        assertTrue(device.controls.isEmpty())
     }
 
     @Test fun disconnectedBridgePreferenceSurvivesAConnectionWithoutChangingNativeTracking() {
@@ -972,7 +999,7 @@ class GlassesVitureControlsTest {
         Glasses.setVrActive(false)
         val clock = shadowOf(Looper.getMainLooper())
         clock.idle()
-        assertEquals(0f, device.nativeDof)
+        assertEquals(2f, device.nativeDof)
         assertTrue(device.trackingRequests.isEmpty())
         Glasses.set3dof(false)
         device.failStart = true
@@ -992,6 +1019,46 @@ class GlassesVitureControlsTest {
     private fun firstSdkPose(listener: VitureSdkLink.Listener = sdkCallbacks()) {
         listener.onPose(floatArrayOf(0f, 0f, 0f, 1f), 100L, device.trackingPoll)
         shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test fun idleSetupKeepsNativeTrackingAndOffCancelsTheDeferredHandoff() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        device.nativeDof = 2f
+        finishInitialization()
+        Glasses.setHeadTracking(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        finishInitialization()
+        assertTrue(settings.value.headTracking)
+        assertEquals(2f, device.nativeDof)
+        Glasses.setHeadTracking(false)
+        Glasses.setPoseSink(Glasses.PoseSink { _, _, _, _, _ -> })
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(settings.value.headTracking)
+        assertTrue(device.controls.isEmpty())
+        assertEquals(2f, device.nativeDof)
+    }
+
+    @Test fun setupHandoffCannotFollowAReplacementLink() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        device.nativeDof = 2f
+        finishInitialization()
+        Glasses.setHeadTracking(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        reconnect("serial-b")
+        device.nativeDof = 1f
+        finishInitialization()
+        Glasses.setPoseSink(Glasses.PoseSink { _, _, _, _, _ -> })
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(device.controls.isEmpty())
+        assertEquals(1f, device.nativeDof)
+    }
+
+    @Test fun losingTheLastConsumerBeforeAValidPoseDoesNotStrandTheTrial() {
+        startIdentifiedTrial()
+        Glasses.clearPoseSink(field("sink").get(null) as Glasses.PoseSink)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(11))
+        assertEquals(2f, device.nativeDof)
+        assertNull(field("hostTrial").get(null))
     }
 
     private fun startIdentifiedTrial(failRead: Boolean = false) {
@@ -1146,6 +1213,7 @@ class GlassesVitureControlsTest {
     }
 
     @Test fun failedHostChoiceRestoresTheLiveModeInsteadOfTheLastNotification() {
+        field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
         field("linkDevice").set(null, glasses("serial-a"))
         device.nativeDof = 1f
         finishInitialization()
@@ -1165,6 +1233,7 @@ class GlassesVitureControlsTest {
     }
 
     @Test fun choosingHostTrackingCannotOverwriteAnUnreadableModeOnAnIdentifiedPair() {
+        field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
         field("linkDevice").set(null, glasses("serial-a"))
         device.nativeDof = 2f
         finishInitialization()
@@ -1178,6 +1247,7 @@ class GlassesVitureControlsTest {
     }
 
     @Test fun failedHostCommitKeepsTheSavedPreferenceAndRetriesARejectedRollback() {
+        field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
         field("linkDevice").set(null, glasses("serial-a"))
         settings.value = settings.value.copy(headTracking = true)
         device.nativeDof = 2f
@@ -1254,6 +1324,9 @@ class GlassesVitureControlsTest {
         assertFalse(settings.value.headTracking)
         assertFalse(settings.value.screen3dof)
         Glasses.set3dof(true, state.value.linkGeneration)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(2f, device.nativeDof)
+        Glasses.setPoseSink(Glasses.PoseSink { _, _, _, _, _ -> })
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(0f, device.nativeDof)
         assertTrue(settings.value.screen3dof)

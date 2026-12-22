@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsConfiguration
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
 import org.json.JSONArray
@@ -48,17 +49,23 @@ object AgentUi {
         return found
     }
 
+    internal val LocalOnly = SemanticsPropertyKey<Unit>("AgentLocalOnly")
+
+    internal fun visitPublic(node: SemanticsNode, action: (SemanticsNode) -> Unit) {
+        if (node.config.contains(LocalOnly)) return
+        action(node)
+        node.children.forEach { visitPublic(it, action) }
+    }
+
     private fun dump(all: Boolean): JSONObject {
         val windows = JSONArray()
         for ((view, root) in roots()) {
             val nodes = JSONArray()
             val location = IntArray(2).also { view.getLocationOnScreen(it) }
-            fun visit(node: SemanticsNode) {
+            visitPublic(root.semanticsOwner.rootSemanticsNode) { node ->
                 val json = describe(node, location)
                 if (all || json.has("tag") || json.has("text") || json.has("description") || json.optBoolean("clickable")) nodes.put(json)
-                node.children.forEach(::visit)
             }
-            visit(root.semanticsOwner.rootSemanticsNode)
             windows.put(JSONObject()
                 .put("display", view.display?.displayId ?: JSONObject.NULL)
                 .put("window", view.rootView.javaClass.simpleName)
@@ -106,16 +113,14 @@ object AgentUi {
         val matches = mutableListOf<Pair<SemanticsNode, IntArray>>()
         for ((view, root) in roots()) {
             val origin = IntArray(2).also { view.getLocationOnScreen(it) }
-            fun visit(node: SemanticsNode) {
+            visitPublic(root.semanticsOwner.rootSemanticsNode) { node ->
                 val config = node.config
                 val hit = if (tag != null) config.getOrNull(SemanticsProperties.TestTag) == tag
                 else (config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text }
                     ?: config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(" ") ?: "")
                     .contains(text!!, ignoreCase = true)
                 if (hit) matches += node to origin
-                node.children.forEach(::visit)
             }
-            visit(root.semanticsOwner.rootSemanticsNode)
         }
         val index = request.optInt("index", 0)
         val (node, origin) = matches.getOrNull(index)

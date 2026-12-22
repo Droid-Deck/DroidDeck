@@ -122,11 +122,9 @@ object AgentSettings {
         AgentUi.roots().forEachIndexed { index, (view, root) ->
             val origin = IntArray(2).also { view.getLocationOnScreen(it) }
             val id = System.identityHashCode(view)
-            fun visit(node: SemanticsNode) {
+            AgentUi.visitPublic(root.semanticsOwner.rootSemanticsNode) { node ->
                 out += Hit(node, origin, index, id)
-                node.children.forEach(::visit)
             }
-            visit(root.semanticsOwner.rootSemanticsNode)
         }
         return out
     }

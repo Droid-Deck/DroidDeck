@@ -8,9 +8,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.agent.AgentUi
 import com.droiddeck.launcher.glasses.GlassesState
 import com.droiddeck.launcher.glasses.VitureDeviceState
 import com.droiddeck.launcher.glasses.VitureSdk
@@ -42,6 +44,30 @@ class VitureDeviceControlsTest {
         compose.runOnIdle {
             assertEquals(labels.size, labels.distinct().size)
             assertEquals(true, labels.contains(RuntimeEnvironment.getApplication().getString(R.string.viture_device_tab)))
+        }
+    }
+
+    @Test fun wearReadingsStayVisibleLocallyAndOutOfAgentQueries() {
+        val app = RuntimeEnvironment.getApplication()
+        val worn = mutableStateOf(true)
+        compose.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                VitureDeviceControls(rememberMenuHost(), GlassesState(connected = true, controllable = true,
+                    viture = VitureDeviceState(worn = worn.value, dutyCycle = 50)))
+            }
+        }
+        for (value in listOf(true, false)) {
+            compose.runOnIdle { worn.value = value }
+            compose.renderPendingChanges()
+            val label = app.getString(if (value) R.string.viture_worn else R.string.viture_removed)
+            compose.onNodeWithText(label, useUnmergedTree = true).assertExists()
+            val root = compose.onRoot().fetchSemanticsNode()
+            compose.runOnIdle {
+                val visible = mutableListOf<String>()
+                AgentUi.visitPublic(root) { visible.add(AgentUi.textFields(it.config).optString("text")) }
+                assertFalse(visible.contains(label))
+                assertEquals(true, visible.contains(app.getString(R.string.viture_duty_cycle)))
+            }
         }
     }
 
