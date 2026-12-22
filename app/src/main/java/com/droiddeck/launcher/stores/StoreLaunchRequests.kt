@@ -82,7 +82,7 @@ object StoreLaunchRequests {
                 if (id.isEmpty()) JSONObject().put("ok", false).put("reason", "no-id")
                 else {
                     lastLaunched = Store.EPIC to id
-                    val code = StoreLaunch.epicCode(app, id)
+                    val code = StoreLaunch.epicCode(app, id, claim)
                     JSONObject().put("ok", true).put("code", code.written).put("reason", code.reason)
                 }
             }
