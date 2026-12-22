@@ -122,6 +122,27 @@ class SteamOverlayLayer(unittest.TestCase):
                 self.assertFalse(self.register())
                 self.assertFalse(self.target.exists())
 
+    def test_a_layers_array_counts_as_steams_own_registration(self):
+        self.library.write_bytes(elf(64, 183))
+        own = self.steam_layers / "several.json"
+        own.write_text(json.dumps({"layers": [None, "text", {"name": "other"}, {"library_path": str(self.library)}]}))
+        self.assertFalse(self.register())
+        self.assertFalse(self.target.exists())
+        for layers in ({"library_path": str(self.library)}, "text", None, 5, [], [5, []]):
+            with self.subTest(layers=layers):
+                own.write_text(json.dumps({"layers": layers}))
+                self.assertTrue(self.register())
+
+    def test_a_relative_library_path_starts_at_the_manifest_folder(self):
+        self.library.write_bytes(elf(64, 183))
+        relative = "../../Steam/steamrtarm64/" + self.library.name
+        own = self.steam_file("relative.json", relative)
+        self.assertFalse(self.register())
+        self.assertFalse(self.target.exists())
+        own.unlink()
+        self.steam_file("name_only.json", self.library.name)
+        self.assertTrue(self.register())
+
     def test_unreadable_layer_files_are_skipped(self):
         self.library.write_bytes(elf(64, 183))
         (self.steam_layers / "broken.json").write_text("{")

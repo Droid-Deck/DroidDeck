@@ -2797,14 +2797,16 @@ def steam_layer_libraries(home):
         return []
     found = []
     for name in sorted(names):
-        layer = read_json(os.path.join(directory, name)) if name.endswith(".json") else {}
-        layer = layer.get("layer") if isinstance(layer, dict) else None
-        library = layer.get("library_path") if isinstance(layer, dict) else None
-        if isinstance(library, str):
-            try:
-                found.append(os.path.realpath(library))
-            except ValueError:
-                continue
+        manifest = read_json(os.path.join(directory, name)) if name.endswith(".json") else {}
+        manifest = manifest if isinstance(manifest, dict) else {}
+        layers = manifest.get("layers", [manifest.get("layer")])
+        for layer in layers if isinstance(layers, list) else []:
+            library = layer.get("library_path") if isinstance(layer, dict) else None
+            if isinstance(library, str):
+                try:
+                    found.append(os.path.realpath(os.path.join(directory, library) if "/" in library else library))
+                except ValueError:
+                    continue
     return found
 
 
