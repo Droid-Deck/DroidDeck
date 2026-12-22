@@ -1067,6 +1067,28 @@ static void stopped(void) {
     in_order();
 }
 
+static void arriving(void) {
+    engine_on = 0;
+    assert(!sc_layer_game_arriving());
+    frame();
+    assert(sc_layer_game_arriving());
+    refresh();
+    drain_completions_now();
+    assert(!sc_layer_game_arriving());
+    frame();
+    assert(!sc_layer_game_arriving());
+    sc_layer_hide();
+    assert(!sc_layer_game_arriving());
+    frame();
+    assert(sc_layer_game_arriving());
+    ncompletions--;
+    struct { void *ctx; void (*fn)(void *, void *); } newest = {completions[ncompletions].ctx, completions[ncompletions].fn};
+    drain_completions_now();
+    assert(sc_layer_game_arriving());
+    newest.fn(newest.ctx, NULL);
+    assert(!sc_layer_game_arriving());
+}
+
 /* With no frame queued there is nothing of it: no objects, no idle wait, the stock pool, one submission and one wait a frame. */
 static void off(void) {
     engine_on = 0;
@@ -1384,6 +1406,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "slow-gpu")) order(0);
     else if (!strcmp(name, "mixed")) mixed();
     else if (!strcmp(name, "stopped")) stopped();
+    else if (!strcmp(name, "arriving")) arriving();
     else if (!strcmp(name, "off")) off();
     else if (!strcmp(name, "marks")) marks();
     else if (!strcmp(name, "ordinary-targets")) ordinary_targets();

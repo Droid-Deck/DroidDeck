@@ -125,6 +125,9 @@ class QueuedFramesTest(unittest.TestCase):
     def test_nothing_on_its_way_is_shown_after_frame_generation_goes_off(self):
         self.check('stopped')
 
+    def test_the_layer_counts_as_arriving_until_its_own_first_frame_completes(self):
+        self.check('arriving')
+
     def test_nothing_of_it_runs_while_no_frame_is_queued(self):
         self.check('off')
 
