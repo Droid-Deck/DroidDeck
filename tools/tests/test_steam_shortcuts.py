@@ -546,6 +546,49 @@ class ShortcutsTest(unittest.TestCase):
         self.assertEqual((f'"{shortcuts.APPIMAGE_LAUNCHER}"', f'{entry_dir}/.import-of-first'), (routed['Exe'], routed['LaunchOptions']))
         self.assertFalse(os.path.lexists(entry_dir / '.import-of-first'))
 
+        # one that no instance is recorded for, whose folder another import may be given
+        (entry_dir / '.instance').unlink()
+        routed = shortcuts.rewrite_appimage_shortcut(helper('app-1'))
+        self.assertEqual(f'"{shortcuts.APPIMAGE_LAUNCHER}"', routed['Exe'])
+        self.assertNotEqual(str(entry_dir), routed['LaunchOptions'])
+        self.assertFalse(os.path.lexists(routed['LaunchOptions']))
+
+    def test_a_program_a_later_update_takes_away_is_started_while_a_version_has_it(self):
+        entry_dir = self.make_appimage_entry()
+        (entry_dir / '.instance').write_text('first')
+        (entry_dir / 'app').rename(entry_dir / 'app-1')
+        for version in ('app-2', 'app-3', 'app-4'):
+            shutil.copytree(entry_dir / 'app-1', entry_dir / version)
+        (entry_dir / 'app-3/usr/bin/helper').unlink()
+        os.utime(entry_dir / 'app-1', (1, 1))
+        os.utime(entry_dir / 'app-2', (2, 2))
+
+        def current(version):
+            (entry_dir / 'app').unlink(missing_ok=True)
+            (entry_dir / 'app').symlink_to(version)
+
+        def helper(place):
+            folder = f'{entry_dir}/{place}/usr/bin'
+            return {'AppName': 'Helper', 'Exe': f'"{folder}/helper"', 'StartDir': f'"{folder}"', 'icon': f'{folder}/helper', 'LaunchOptions': '--x'}
+
+        current('app-2')
+        moved = helper('.import-of-first/app')
+        self.assertEqual(moved, shortcuts.rewrite_appimage_shortcut(helper('app-1')))
+        self.assertEqual(moved, shortcuts.rewrite_appimage_shortcut(moved))
+        shutil.move(entry_dir / 'app-4', self.root / 'later')
+        current('app-3')
+        kept = helper('.import-of-first/app-2')
+        self.assertEqual(kept, shortcuts.rewrite_appimage_shortcut(moved))
+        self.assertEqual(kept, shortcuts.rewrite_appimage_shortcut(kept))
+        # no version has it, then one does again: which import it is of is in the shortcut
+        for version in ('app-1', 'app-2'):
+            shutil.rmtree(entry_dir / version)
+        self.assertEqual(moved, shortcuts.rewrite_appimage_shortcut(moved))
+        self.assertEqual(kept, shortcuts.rewrite_appimage_shortcut(kept))
+        shutil.move(self.root / 'later', entry_dir / 'app-4')
+        current('app-4')
+        self.assertEqual(moved, shortcuts.rewrite_appimage_shortcut(kept))
+
     def test_an_absolute_link_leads_where_the_file_system_has_it(self):
         entry_dir = self.make_appimage_entry()
         (entry_dir / '.instance').write_text('first')

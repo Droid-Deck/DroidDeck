@@ -346,6 +346,27 @@ def moved_shortcut(entry, version, after):
     return updated
 
 
+def kept_shortcut(entry, entry_dir, app, inside):
+    """The shortcut to `inside` the current version, in the latest one that still has it when an update took it away."""
+    app = os.path.join(APPIMAGE_USER_ROOT, app)
+    if os.path.isfile(os.path.join(app, *inside)):
+        return entry
+    versions = []
+    for name in os.listdir(entry_dir):
+        path = os.path.join(entry_dir, name)
+        if re.fullmatch(r"app-[A-Za-z0-9-]+", name) and not os.path.islink(path) and os.path.isfile(os.path.join(path, *inside)):
+            versions.append((os.stat(path).st_mtime_ns, name))
+    if not versions:
+        return entry
+    kept = os.path.join(os.path.dirname(app), max(versions)[1])
+    updated = dict(entry)
+    for canonical in ("Exe", "StartDir", "icon"):
+        key = _vdf_key(entry, canonical)
+        if isinstance(entry.get(key), str):
+            updated[key] = re.sub(re.escape(app) + r'(?=["/]|$)', lambda _: kept, entry[key], count=1)
+    return updated
+
+
 def rewrite_appimage_shortcut(entry):
     exe_key = _vdf_key(entry, "Exe")
     exe = unquoted(entry.get(exe_key))
@@ -362,9 +383,12 @@ def rewrite_appimage_shortcut(entry):
     if len(parts) < 3:
         return entry
     entry_dir = os.path.join(root, parts[0])
-    if parts[1].startswith(IMPORT_LINK_PREFIX):
-        if parts[2] == "app" or is_removed(entry_dir) or import_link(entry_dir) != os.path.join(entry_dir, parts[1]):
+    linked = parts[1].startswith(IMPORT_LINK_PREFIX)
+    if linked:
+        if is_removed(entry_dir) or import_link(entry_dir) != os.path.join(entry_dir, parts[1]):
             return entry
+        if parts[2] == "app":
+            return kept_shortcut(entry, entry_dir, "/".join(parts[:3]), parts[3:])
         del parts[1]
     # app-*: the unpacked version "app" led to when the shortcut was made (droiddeck-appimage-run)
     if len(parts) < 3 or not re.fullmatch(r"app(-[A-Za-z0-9-]+)?", parts[1]):
@@ -379,9 +403,12 @@ def rewrite_appimage_shortcut(entry):
     place = entry_dir
     if removed or not main or parts[1] != "app":
         # a version is of one import, and goes with an update: the shortcut is to be of that import, whatever its version
-        if not version.known:
+        if not version.known and not linked:
             return entry
         place = import_link(entry_dir)
+        if not place and removed:
+            # a name no import has: another may be given this folder
+            place = os.path.join(entry_dir, IMPORT_LINK_PREFIX)
         if not place:
             return entry
     if not main and not removed:
