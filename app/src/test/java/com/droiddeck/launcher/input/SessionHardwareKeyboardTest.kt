@@ -23,7 +23,8 @@ import org.robolectric.shadows.InputDeviceBuilder
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28], manifest = Config.NONE, shadows = [SessionHardwareKeyboardTest.CompositorShadow::class])
+@Config(sdk = [34], manifest = Config.NONE, instrumentedPackages = ["com.droiddeck.launcher.wayland.WaylandCompositor"],
+    shadows = [SessionHardwareKeyboardTest.CompositorShadow::class])
 class SessionHardwareKeyboardTest {
     private lateinit var activity: SessionActivity
     private lateinit var keyboard: KeyboardHost
