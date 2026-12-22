@@ -16,6 +16,7 @@ PROGRAM = r"""
 #include <errno.h>
 #include <fcntl.h>
 #include <spawn.h>
+#include <sys/resource.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -68,7 +69,7 @@ int main(int argc, char **argv) {
   }
   if (!strcmp(how, "spawn") || !strcmp(how, "spawnp") || !strcmp(how, "spawn-node") ||
       !strcmp(how, "spawnp-node") || !strcmp(how, "spawnp-excl") || !strcmp(how, "spawn-excl") || !strcmp(how, "spawnp-chdir") || !strcmp(how, "spawn-chdir") || !strcmp(how, "spawnp-write") ||
-      !strcmp(how, "spawn-chdir-twice") || !strcmp(how, "spawn-report") || !strcmp(how, "spawnp-written-before") || !strcmp(how, "spawnp-chdir-write") || !strncmp(how, "spawn-fchdir", 12) ||
+      !strcmp(how, "spawn-chdir-twice") || !strcmp(how, "spawn-report") || !strcmp(how, "spawn-full") || !strcmp(how, "spawnp-written-before") || !strcmp(how, "spawnp-chdir-write") || !strncmp(how, "spawn-fchdir", 12) ||
       !strncmp(how, "spawn-write", 11) || strstr(how, "-opened")) {
     pid_t pid;
     int spawnp = !strcmp(how, "spawnp") || !strcmp(how, "spawnp-node") || !strncmp(how, "spawnp-", 7);
@@ -163,6 +164,17 @@ int main(int argc, char **argv) {
       posix_spawn_file_actions_addclose(&actions, 5);
       posix_spawn_file_actions_addopen(&actions, 6, "/dev/null", O_RDONLY, 0);
       posix_spawn_file_actions_addclosefrom_np(&actions, 1001);
+      fa = &actions;
+    }
+    if (!strcmp(how, "spawn-full")) {
+      struct rlimit limit = {40, 40};
+      setrlimit(RLIMIT_NOFILE, &limit);
+      while (dup(1) >= 0) {}
+      close(10);
+      close(11);
+      posix_spawn_file_actions_init(&actions);
+      posix_spawn_file_actions_addopen(&actions, 10, "/dev/null", O_RDONLY, 0);
+      posix_spawn_file_actions_addclosefrom_np(&actions, 20);
       fa = &actions;
     }
     if (getenv("BUSY") && open(getenv("BUSY"), O_WRONLY | O_APPEND | O_CLOEXEC) < 0) return 2;
@@ -655,6 +667,16 @@ int access(const char *path, int mode) {
         native = self.run_program("spawn-report", launcher, desktop=False, LEAKED="1")
         self.assertNotIn(" 1100", native[1])
         self.assertEqual(native, self.run_program("spawn-report", launcher, desktop=False, LD_PRELOAD=f"{self.library} {refusing}", **extra))
+
+    def test_a_spawn_with_every_descriptor_in_use_closes_them_and_starts(self):
+        refusing = self.dir / "refusing.so"
+        source = self.dir / "refusing.c"
+        source.write_text("#include <errno.h>\nint close_range(unsigned a, unsigned b, int c) { (void)a, (void)b, (void)c; errno = ENOSYS; return -1; }\n")
+        subprocess.run(["gcc", "-shared", "-fPIC", "-o", str(refusing), str(source)], check=True)
+        launcher = self.file("launcher", b"#!/bin/sh\nexit 5\n")
+        for preload in (str(self.library), f"{self.library} {refusing}"):
+            with self.subTest(preload=preload):
+                self.assertEqual("exit 5", self.run_program("spawn-full", launcher, desktop=False, DD_APPIMAGE_EXEC="1", LD_PRELOAD=preload)[1])
 
     def test_a_spawn_finds_a_descriptor_for_its_report_below_the_ones_in_use(self):
         launcher = self.file("launcher", b"#!/bin/sh\nexec %s report x\n" % bytes(self.program))

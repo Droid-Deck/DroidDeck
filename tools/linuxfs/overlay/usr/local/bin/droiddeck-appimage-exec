@@ -18,13 +18,41 @@ export APPIMAGE_EXTRACT_AND_RUN=1
 unset DD_APPIMAGE_EXEC
 # on storage mounted noexec, -x fails whatever the mode
 [ -n "$held" ] || [ -x "$image" ] || [ -n "$(find -L "$image" -maxdepth 0 -perm /111 2>/dev/null)" ] || chmod +x "$image" 2>/dev/null
+uruntime=/usr/local/lib/droiddeck/uruntime
+if [ -n "$held" ]; then
+  option=
+  case ${1:-} in --appimage-*) option=${1#--appimage-} ;; --uruntime-*) option=${1#--uruntime-} ;; esac
+  case $option in
+    portable-home|portable-share|portable-config|portable-cache|addupdinfo|addsign|addenvs) target=$image ;;  # these write to it or beside it
+    extract|mount|offset|version|help|updateinfo|updateinformation|signature|envs|squashfuse|unsquashfs|sqfscat|dwarfs|dwarfsextract) target=$file ;;
+    *) target= ;;
+  esac
+  if [ -n "$target" ]; then
+    [ -x "$uruntime" ] || exec "$file" "$@"
+    export TARGET_APPIMAGE=$target
+    exec "$uruntime" "$@"
+  fi
+  # there are no namespaces to unshare here
+  args=()
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --) break ;;
+      --appimage-unshare-[ug]id|--uruntime-unshare-[ug]id) [ $# -lt 2 ] || shift ;;
+      --appimage-unshare|--appimage-unshare-*|--uruntime-unshare|--uruntime-unshare-*) ;;
+      *) args+=("$1") ;;
+    esac
+    shift
+  done
+  set -- "${args[@]}" "$@"
+  case ${1:-} in --appimage-extract-and-run|--uruntime-extract-and-run) shift ;; esac
+fi
+run=()
 if [ -x /usr/local/bin/droiddeck-fex ]; then
   case $(od -An -tu2 -j18 -N2 "$file" 2>/dev/null | tr -d ' ') in
     3|62)
-      # FEX and the image's own runtime find it by name
-      [ "$image" -ef "$file" ] || image=$file
-      [ -z "$held" ] || [ "$image" = "$file" ] || exec {held}<&-
-      exec /usr/local/bin/droiddeck-fex run --mode on -- "$image" "$@"
+      # FEX and the image's own runtime find it by name: one that is held is unpacked here
+      run=(/usr/local/bin/droiddeck-fex run --mode on --)
+      [ -n "$held" ] || exec "${run[@]}" "$image" "$@"
       ;;
   esac
 fi
@@ -52,7 +80,7 @@ if [ -n "${DDNATV_ROOT:-}$held" ]; then
   source=$(state "$image" "$file")
   unpacked=$cache/$(printf '%s' "$source" | md5sum | cut -c1-16)
   if [ "$(cat "$unpacked/source" 2>/dev/null)" != "$source" ] || [ ! -e "$unpacked/squashfs-root/AppRun" ]; then
-    echo "== appimage: unpacking $image"
+    echo "== appimage: unpacking $image" >&2
     content() { stat -Lc '%s %y' -- "$file" 2>/dev/null; }
     before=$(content)
     work=$(mktemp -d "$cache/.unpack.XXXXXX") || exit 1
@@ -68,9 +96,20 @@ if [ -n "${DDNATV_ROOT:-}$held" ]; then
   exec 8<"$unpacked/source"
   flock -s 8 || exit 1
   exec 9>&-
-  [ -z "$held" ] || exec {held}<&-
-  # the folders beside the image that keep an app's data, as the shipped runtime takes them
+  # what the shipped runtime takes from an image and from the files and folders beside it
   if [ -n "$held" ]; then
+    embedded=
+    if [ -x "$uruntime" ]; then
+      embedded=$(TARGET_APPIMAGE=$file "$uruntime" --appimage-envs 2>/dev/null)
+      APPOFFSET=$(TARGET_APPIMAGE=$file "$uruntime" --appimage-offset 2>/dev/null) && export APPOFFSET
+      export URUNTIME=$uruntime URUNTIME_DIR=${uruntime%/*}
+    fi
+    exec {held}<&-
+    if [ -n "$embedded" ] || [ -f "$image.env" ]; then
+      while IFS= read -r -d '' setting; do
+        case $setting in *=*) export "${setting?}" ;; *) unset -v "$setting" ;; esac
+      done < <(python3 "${BASH_SOURCE[0]%/*}/droiddeck-appimage-env" "$embedded" "$image.env")
+    fi
     for folder in share:XDG_DATA_HOME:.local/share config:XDG_CONFIG_HOME:.config cache:XDG_CACHE_HOME:.cache home:HOME:; do
       IFS=: read -r suffix name usual <<<"$folder"
       [ -d "$image.$suffix" ] || continue
@@ -80,10 +119,10 @@ if [ -n "${DDNATV_ROOT:-}$held" ]; then
     done
   fi
   export APPIMAGE=$image APPDIR=$unpacked/squashfs-root ARGV0=$image OWD=$PWD
-  exec "$APPDIR/AppRun" "$@"
+  exec "${run[@]}" "$APPDIR/AppRun" "$@"
 fi
-if [ -x /usr/local/lib/droiddeck/uruntime ]; then
+if [ -x "$uruntime" ]; then
   export TARGET_APPIMAGE=$image
-  exec /usr/local/lib/droiddeck/uruntime "$@"
+  exec "$uruntime" "$@"
 fi
 exec "$image" "$@"

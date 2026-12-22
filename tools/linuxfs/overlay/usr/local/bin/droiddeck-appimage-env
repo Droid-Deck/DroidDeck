@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""droiddeck-appimage-env EMBEDDED FILE: the variables an AppImage's settings change, as uruntime reads them
+(the dotenv crate, 0.15): NAME=VALUE to set and NAME to unset, each ended by a NUL."""
+import os
+import re
+import sys
+
+NAME = r"[A-Za-z_][A-Za-z0-9_.]*"
+ESCAPES = {"\\": "\\", "'": "'", '"': '"', "$": "$", " ": " ", "n": "\n"}
+
+
+class Malformed(Exception):
+    pass
+
+
+def value_of(text, known):
+    out, name = [], ""
+    quote = mode = None
+    escaped = ended = False
+
+    def substitute():
+        nonlocal name
+        out.append(os.environ.get(name, known.get(name) or ""))
+        name = ""
+
+    for c in text:
+        if ended:
+            if c == "#":
+                break
+            if c not in " \t":
+                raise Malformed
+        elif escaped:
+            if c not in ESCAPES:
+                raise Malformed
+            out.append(ESCAPES[c])
+            escaped = False
+        elif quote == "'":
+            if c == "'":
+                quote = None
+            else:
+                out.append(c)
+        elif mode == "{":
+            if c == "}":
+                mode = None
+                substitute()
+            else:
+                name += c
+        elif mode == "$" and c.isalnum():
+            name += c
+        elif mode == "$" and c == "{" and not name:
+            mode = "{"
+        elif mode == "$":
+            substitute()
+            mode = "$" if c == "$" else None
+            if c != "$":
+                out.append(c)
+        elif c == "$":
+            mode = "$"
+        elif c == "\\":
+            escaped = True
+        elif quote:
+            if c == '"':
+                quote = None
+            else:
+                out.append(c)
+        elif c in "'\"":
+            quote = c
+        elif c in " \t":
+            ended = True
+        else:
+            out.append(c)
+    if quote or mode == "{":
+        raise Malformed
+    if mode:
+        substitute()
+    return "".join(out)
+
+
+def apply(data, changed):
+    known = {}
+    try:
+        for line in data.split(b"\n"):
+            line = line.decode().strip()
+            if not line or line.startswith("#"):
+                continue
+            match = re.match(r"(?:export\s+(?!=))?(%s)\s*=\s*(.*)" % NAME, line, re.S)
+            if not match:
+                break
+            name, text = match.groups()
+            value = None if not text or text.startswith("#") else value_of(text, known)
+            known[name] = value
+            os.environ[name] = changed[name] = value or ""
+    except (Malformed, UnicodeDecodeError):
+        pass  # what came before it counts
+    try:
+        lines = data.decode().split("\n")
+    except UnicodeDecodeError:
+        return
+    for line in lines:
+        if line.strip().startswith("unset "):
+            for name in filter(re.compile(NAME).fullmatch, line.split()[1:]):
+                os.environ.pop(name, None)
+                changed[name] = None
+
+
+def main():
+    changed = {}
+    apply(os.fsencode(sys.argv[1]), changed)
+    if os.path.isfile(sys.argv[2]):
+        with open(sys.argv[2], "rb") as f:
+            apply(f.read(), changed)
+    for name, value in changed.items():
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) and "\0" not in (value or ""):
+            sys.stdout.buffer.write(os.fsencode(name if value is None else name + "=" + value) + b"\0")
+
+
+if __name__ == "__main__":
+    main()

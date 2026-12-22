@@ -15,6 +15,16 @@ FEX = "/usr/local/bin/droiddeck-fex"
 REPORT = "#!/bin/sh\nprintf '%%s\\n' \"TARGET=${TARGET_APPIMAGE:-} EXTRACT=${APPIMAGE_EXTRACT_AND_RUN:-}\" %s \"$@\"\n"
 
 
+def settings(text, **environment):
+    """What droiddeck-appimage-env makes of the settings, as uruntime 0.8.1 was seen to read them"""
+    with tempfile.NamedTemporaryFile() as file:
+        file.write(text.encode())
+        file.flush()
+        out = subprocess.run(["python3", str(EXEC.with_name("droiddeck-appimage-env")), "", file.name], env={"PATH": os.environ["PATH"], **environment},
+                             capture_output=True, check=True).stdout.decode()
+    return out.split("\0")[:-1]
+
+
 def target_case():
     match = re.search(r"^    case \$\{target,,\} in\n.*?^    esac\n", SESSION.read_text(), re.M | re.S)
     return match.group(0)
@@ -38,10 +48,11 @@ class AppImageExecTest(unittest.TestCase):
         path.chmod(0o755)
         return path
 
-    def launch(self, image=None, held=None, **extra):
+    def launch(self, image=None, held=None, args=("--no-gui",), **extra):
         """held: the file the preload holds open"""
         script = self.dir / "exec"
         script.write_text(EXEC.read_text().replace(URUNTIME, str(self.uruntime)).replace(FEX, str(self.fex)))
+        shutil.copy(EXEC.with_name("droiddeck-appimage-env"), self.dir)
         env = {k: v for k, v in os.environ.items() if k not in ("TARGET_APPIMAGE", "APPIMAGE_EXTRACT_AND_RUN", "DDNATV_ROOT")}
         env.update(extra)
         fds = []
@@ -49,7 +60,7 @@ class AppImageExecTest(unittest.TestCase):
             fds = [fcntl.fcntl(held, fcntl.F_DUPFD, 10)]
             self.addCleanup(os.close, fds[0])
             env["DD_APPIMAGE_FD"] = str(fds[0])
-        return subprocess.run(["bash", str(script), str(image or self.image), "--no-gui"], env=env, pass_fds=fds,
+        return subprocess.run(["bash", str(script), str(image or self.image), *args], env=env, pass_fds=fds,
                               capture_output=True, text=True, timeout=30).stdout.splitlines()
 
     def native(self, **extra):
@@ -90,13 +101,11 @@ class AppImageExecTest(unittest.TestCase):
 
     def test_without_proot_an_arm64_image_is_unpacked_once_and_runs_from_its_apprun(self):
         self.unpacker()
-        expected = ["== appimage: unpacking %s" % self.image]
         ran = ["APPIMAGE=%s APPDIR=%s/squashfs-root TARGET=" % (self.image, "%s"), "apprun", "--no-gui"]
         first = self.native()
-        self.assertEqual(expected, first[:1])
         [unpacked] = self.unpacked_dirs()
         ran[0] = ran[0] % unpacked
-        self.assertEqual(ran, first[1:])
+        self.assertEqual(ran, first)
         self.assertEqual(ran, self.native())
         self.assertEqual([str(self.image)], self.unpacks.read_text().splitlines())
 
@@ -104,7 +113,7 @@ class AppImageExecTest(unittest.TestCase):
         self.unpacker()
         self.native()
         os.utime(self.image, (1, 1))
-        self.assertEqual("apprun", self.native()[2])
+        self.assertEqual("apprun", self.native()[1])
         self.assertEqual(2, len(self.unpacks.read_text().splitlines()))
         self.assertEqual(1, len(self.unpacked_dirs()))
 
@@ -113,7 +122,7 @@ class AppImageExecTest(unittest.TestCase):
         os.utime(self.image, ns=(1_000_000_100_000_000, 1_000_000_100_000_000))
         self.native()
         os.utime(self.image, ns=(1_000_000_900_000_000, 1_000_000_900_000_000))
-        self.assertEqual("apprun", self.native()[2])
+        self.assertEqual("apprun", self.native()[1])
         self.assertEqual(2, len(self.unpacks.read_text().splitlines()))
         self.assertEqual(1, len(self.unpacked_dirs()))
 
@@ -129,7 +138,7 @@ class AppImageExecTest(unittest.TestCase):
         [old] = self.unpacked_dirs()
         running = self.hold(old)
         os.utime(self.image, (1, 1))
-        self.assertEqual("apprun", self.native()[2])
+        self.assertEqual("apprun", self.native()[1])
         self.assertTrue((old / "squashfs-root/AppRun").exists())
         [new] = [d for d in self.unpacked_dirs() if d != old]
         running.close()
@@ -150,7 +159,7 @@ class AppImageExecTest(unittest.TestCase):
 
     def test_without_proot_the_running_application_holds_its_copy(self):
         self.unpacker(apprun="#!/bin/sh\nflock -n -x \"$APPDIR/../source\" true && echo free || echo held\n")
-        self.assertEqual(["held"], self.native()[1:])
+        self.assertEqual(["held"], self.native())
 
     def test_without_proot_nothing_runs_when_the_cache_cannot_be_locked(self):
         self.unpacker()
@@ -181,7 +190,7 @@ class AppImageExecTest(unittest.TestCase):
         link = self.cache / "droiddeck-appimage" / "linked"
         link.parent.mkdir(parents=True)
         link.symlink_to(outside, target_is_directory=True)
-        self.assertEqual("apprun", self.native()[2])
+        self.assertEqual("apprun", self.native()[1])
         self.assertTrue(link.is_symlink())
         self.assertEqual("data", (outside / "keep").read_text())
 
@@ -204,8 +213,7 @@ class AppImageExecTest(unittest.TestCase):
         self.fex.write_text(self.fex.read_text() + "tail -c 6 \"$2\" > squashfs-root/read\necho >> squashfs-root/read\n")
 
     def held_launch(self, held, **extra):
-        out = self.launch(held=held, XDG_CACHE_HOME=str(self.cache), **extra)
-        return out[1:] if out and out[0].startswith("== ") else out
+        return self.launch(held=held, XDG_CACHE_HOME=str(self.cache), **extra)
 
     def image_of(self, text):
         self.image.unlink(missing_ok=True)
@@ -280,12 +288,55 @@ class AppImageExecTest(unittest.TestCase):
         self.assertNotIn(str(self.image), out)
         self.assertEqual("FD=", out[-1])
 
-    def test_a_held_x86_image_still_starts_under_fex(self):
+    def test_a_held_x86_image_is_unpacked_from_the_open_file_and_runs_under_fex(self):
+        self.reader()
+        self.fex.write_text(self.fex.read_text().replace("[ \"$1\" = extract ] || exit 9\n",
+                            "if [ \"$1\" = run ]; then echo \"$1 $2 $3 $4\"; shift 4; exec \"$@\"; fi\n"))
         self.machine(62)
+        self.image.write_bytes(self.image.read_bytes() + b"first.")
         with self.image.open("rb") as held:
-            self.assertEqual(["TARGET= EXTRACT=1", "fex", "run", "--mode", "on", "--", str(self.image), "--no-gui"], self.launch(held=held))
             self.image.unlink()
-            self.assertRegex(self.launch(held=held)[6], r"^/proc/self/fd/\d+$")
+            self.assertEqual(["run --mode on --", "first.", str(self.image), "--no-gui"], self.held_launch(held))
+
+    def test_options_for_the_runtime_are_left_to_it(self):
+        self.unpacker()
+        for machine in (183, 62):
+            self.machine(machine)
+            with self.image.open("rb") as held:
+                for option in ("--appimage-extract", "--uruntime-offset", "--appimage-updateinfo"):
+                    out = self.held_launch(held, args=(option, "x"))
+                    self.assertRegex(out[0], r"^TARGET=/proc/self/fd/\d+ ")
+                    self.assertEqual(["uruntime", option, "x"], out[1:])
+                self.assertEqual("TARGET=%s EXTRACT=1" % self.image, self.held_launch(held, args=("--appimage-portable-home",))[0])
+        self.assertFalse(self.unpacks.exists())
+
+    def test_the_app_is_not_given_options_on_how_to_run_it(self):
+        self.unpacker()
+        args = ("--appimage-unshare-uid", "0", "--appimage-extract-and-run", "--appimage-unshare", "a", "", "--appimage-other", "--", "--appimage-unshare")
+        with self.image.open("rb") as held:
+            self.assertEqual(["apprun", "a", "", "--appimage-other", "--", "--appimage-unshare"], self.held_launch(held, args=args)[1:])
+            self.assertEqual(["apprun"], self.held_launch(held, args=())[1:2])
+
+    def test_settings_in_an_image_and_beside_it_reach_the_app(self):
+        self.unpacker(apprun="#!/bin/sh\nprintf '%s\\n' \"$ONE\" \"$TWO\" \"${GONE-unset}\" \"$APPOFFSET\"\n")
+        self.uruntime.write_text("#!/bin/sh\ncase $1 in --appimage-envs) printf 'ONE=image\\nTWO=image\\n' ;; --appimage-offset) echo 64 ;; esac\n")
+        Path("%s.env" % self.image).write_text("TWO='of $ONE' # note\nunset GONE\n")
+        with self.image.open("rb") as held:
+            self.assertEqual(["image", "of $ONE", "unset", "64"], self.held_launch(held, GONE="here", ONE="session"))
+
+    def test_settings_are_read_as_the_shipped_runtime_reads_them(self):
+        for text, expected in (
+                ("A=1\nB=2\r\n", ["A=1", "B=2"]), ("# no\n\n export A = 4\n", ["A=4"]), ("A=x#y", ["A=x#y"]), ("A=x #y", ["A=x"]),
+                ("A=\"x\\n$H.\"", ["A=x\nhome."]), ("A=\"$H\"", []), ("A='$H'", ["A=$H"]), ("A=${H}z$A$", ["A=homez"]), ("B=1\nA=$B-$H.", ["B=1", "A=1-home."]),
+                ("A=1\nB=x y\nC=3", ["A=1"]), ("A=1\n1B=2\nC=3", ["A=1"]), ("A=\"open", []), ("A=", ["A="]), ("H=other", ["H=other"]),
+                ("A=1\nunset A H", ["A", "H"]), ("unset H\nA=1", ["H"]), ("unset A=B", [])):
+            with self.subTest(text=text):
+                self.assertEqual(expected, settings(text, H="home"))
+
+    def test_only_the_app_writes_to_its_output(self):
+        self.unpacker(apprun="#!/bin/sh\necho 1.0\n")
+        with self.image.open("rb") as held:
+            self.assertEqual(["1.0"], self.held_launch(held))
 
     def test_an_image_is_given_permission_to_run_only_when_the_user_picks_it(self):
         self.image.chmod(0o644)

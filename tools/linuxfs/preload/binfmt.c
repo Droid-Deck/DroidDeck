@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/wait.h>
@@ -456,6 +457,7 @@ static int out_of_the_way(int fd, const struct action *a, int n) {
       moved = next;
     }
   }
+  if (moved < 0 && !names_descriptor(a, n, fd)) return fd;
   if (moved >= 0) close(fd);
   return moved;
 }
@@ -464,6 +466,12 @@ static int out_of_the_way(int fd, const struct action *a, int n) {
 static int close_between(unsigned first, unsigned last) {
   if (first > last || close_range(first, last, 0) == 0) return 0;
   DIR *open_now = opendir("/proc/self/fd");
+  struct rlimit limit;
+  if (!open_now && errno == EMFILE && getrlimit(RLIMIT_NOFILE, &limit) == 0) {
+    unsigned fd = first;
+    while (fd <= last && fd < limit.rlim_cur && close((int)fd) != 0) fd++;
+    open_now = opendir("/proc/self/fd");
+  }
   if (!open_now) return -1;
   int closed;
   do {
