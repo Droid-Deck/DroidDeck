@@ -608,6 +608,7 @@ the same instant. A game that handles the press before it updates the hovered it
 under the previous tap. When the touch-down moves the pointer, the press now waits 34 ms, about one frame at 30 fps, so
 the game sees the hover first. A tap that lifts sooner, or within 50 ms of the press, keeps the button down for 50 ms,
 so the game still sees a press and a release on separate frames. A finger that moves more than 16 pixels before the
-press presses at once where it touched, so drags start under the finger. A new touch first finishes the previous tap.
+press presses at once where it touched. Smaller movement in that time is held and sent right after the press, so drags
+start under the finger. A new touch first finishes the previous tap.
 A touch that does not move the pointer, and trackpad mode, press at once as before.
 `tools/tests/test_gamescope_touch_click_hover.py` compiles the rule from this patch.

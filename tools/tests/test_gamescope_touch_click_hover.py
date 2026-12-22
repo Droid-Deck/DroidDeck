@@ -65,6 +65,27 @@ int main() {
     assert(touch_click_tap_up(tap, 2, 160 * MS, &delay));
     assert(touch_click_tap_fire(tap, 184 * MS, &delay) == TouchClickStep::Release);
 
+    double x = 0.0, y = 0.0;
+    assert(touch_click_tap_down(tap, 272, 10, 100 * MS, 50.0, 60.0, true) > 0);
+    assert(!touch_click_tap_motion(tap, 11, 54.0, 60.0));
+    assert(touch_click_tap_hold_motion(tap, 54.0, 60.0));
+    assert(!touch_click_tap_motion(tap, 12, 58.0, 61.0));
+    assert(touch_click_tap_hold_motion(tap, 58.0, 61.0));
+    assert(!touch_click_tap_take_motion(tap, &x, &y));
+    assert(touch_click_tap_fire(tap, 134 * MS, &delay) == TouchClickStep::Press);
+    assert(touch_click_tap_take_motion(tap, &x, &y));
+    assert(x == 58.0 && y == 61.0);
+    assert(!touch_click_tap_take_motion(tap, &x, &y));
+    assert(!touch_click_tap_hold_motion(tap, 90.0, 61.0));
+
+    assert(touch_click_tap_down(tap, 272, 10, 100 * MS, 50.0, 60.0, true) > 0);
+    assert(touch_click_tap_hold_motion(tap, 53.0, 60.0));
+    assert(touch_click_tap_up(tap, 15, 110 * MS, &delay));
+    assert(touch_click_tap_fire(tap, 134 * MS, &delay) == TouchClickStep::Press);
+    assert(touch_click_tap_take_motion(tap, &x, &y));
+    assert(x == 53.0 && y == 60.0);
+    assert(touch_click_tap_fire(tap, 184 * MS, &delay) == TouchClickStep::Release);
+
     assert(touch_click_tap_down(tap, 273, 10, 100 * MS, 0.0, 0.0, false) == 0);
     assert(!touch_click_tap_up(tap, 90, 180 * MS, &delay));
     assert(touch_click_tap_fire(tap, 190 * MS, &delay) == TouchClickStep::Idle);
@@ -94,6 +115,14 @@ class GamescopeTouchClickHoverTest(unittest.TestCase):
         self.assertIn("touch_click_tap_settle( ulNow );", added)
         self.assertEqual(1, added.count("touch_click_tap_motion( s_TouchTap, time, tx, ty )"))
         self.assertIn("if ( bClickTouch && !touch_click_tap_up( s_TouchTap, time, get_time_in_nanos(), &ulDelay ) )", added)
+
+    def test_motion_waits_for_the_press_and_follows_it(self):
+        added = added_source(PATCH)
+        self.assertIn("|| !touch_click_tap_hold_motion( s_TouchTap, tx, ty ) )", added)
+        press = added[added.index("static void touch_click_tap_notify_press("):added.index("static bool touch_click_tap_arm(")]
+        self.assertLess(press.index("WL_POINTER_BUTTON_STATE_PRESSED"), press.index("touch_click_tap_take_motion"))
+        self.assertLess(press.index("touch_click_tap_take_motion"), press.index("wlserver_mousewarp"))
+        self.assertEqual(2, added.count("touch_click_tap_notify_press( uButton, uTime );"))
 
     def test_every_deferred_release_also_releases_the_drag_anchor(self):
         added = added_source(PATCH)
