@@ -3481,6 +3481,7 @@
     <string name="storage_other_apps">Egyéb Android-alkalmazások</string>
     <string name="storage_safe_now">Most felszabadítható</string>
     <string name="storage_safe_hint">Nem használt futtatókörnyezetek, maradványok, régi naplók</string>
+    <string name="storage_safe_hint_protected">A becslés nem tartalmazza a védett, megmaradt játékprefixeket; a tisztítási párbeszédablak mutatja, mi szabadítható fel bekapcsolt védelem mellett.</string>
     <string name="storage_clean_up">Takarítás…</string>
     <string name="storage_session_running">A takarításhoz vagy törléshez állítsd le a munkamenetet. A méretek láthatók maradnak.</string>
     <string name="storage_default_group">Telepítési hely</string>
@@ -3528,6 +3529,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Takarítás</string>
     <string name="storage_clean_up_lede">Itt semmi sem érinti a telepített játékokat vagy a futó letöltéseket.</string>
+    <string name="storage_keep_game_files">Helyi játékfájlok megtartása</string>
+    <string name="storage_keep_game_files_detail">Kihagyja a megmaradt játékprefixeket és shader-gyorsítótárakat. Kapcsold ki, ha ezeket is bele szeretnéd venni a tisztításba.</string>
     <string name="storage_nothing_to_clean">Most nincs mit takarítani.</string>
     <string name="storage_selected">Kijelölve: %1$s · %2$s → %3$s szabadul fel</string>
     <string name="storage_cleaning">Takarítás…</string>

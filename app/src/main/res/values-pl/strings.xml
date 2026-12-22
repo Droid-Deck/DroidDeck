@@ -3543,6 +3543,7 @@
     <string name="storage_other_apps">Inne aplikacje Android</string>
     <string name="storage_safe_now">Do zwolnienia teraz</string>
     <string name="storage_safe_hint">Nieużywane środowiska, pozostałości, stare logi</string>
+    <string name="storage_safe_hint_protected">Szacunek nie obejmuje chronionych pozostałości prefiksów gier; okno czyszczenia pokazuje, co można zwolnić przy włączonej ochronie.</string>
     <string name="storage_clean_up">Czyszczenie…</string>
     <string name="storage_session_running">Zatrzymaj sesję, aby wyczyścić lub coś usunąć. Rozmiary pozostają widoczne.</string>
     <string name="storage_default_group">Miejsce instalacji</string>
@@ -3590,6 +3591,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Czyszczenie</string>
     <string name="storage_clean_up_lede">Nic tutaj nie dotyka zainstalowanych gier ani pobrań w toku.</string>
+    <string name="storage_keep_game_files">Zachowaj lokalne pliki gier</string>
+    <string name="storage_keep_game_files_detail">Pomija pozostałości prefiksów gier i pamięci podręczne shaderów. Wyłącz, aby uwzględnić je w czyszczeniu.</string>
     <string name="storage_nothing_to_clean">Nie ma teraz czego czyścić.</string>
     <string name="storage_selected">Wybrano: %1$s · %2$s → zwolni się %3$s</string>
     <string name="storage_cleaning">Czyszczenie…</string>

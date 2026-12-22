@@ -3451,6 +3451,7 @@
     <string name="storage_other_apps">Ứng dụng Android khác</string>
     <string name="storage_safe_now">Có thể dọn ngay</string>
     <string name="storage_safe_hint">Runtime không dùng, phần còn lại, log cũ</string>
+    <string name="storage_safe_hint_protected">Ước tính không bao gồm các tiền tố trò chơi còn lại được bảo vệ; hộp thoại dọn dẹp hiển thị dung lượng có thể giải phóng khi bật chế độ bảo vệ.</string>
     <string name="storage_clean_up">Đang dọn…</string>
     <string name="storage_session_running">Dừng phiên để dọn hoặc xóa bất cứ thứ gì. Kích thước vẫn hiển thị.</string>
     <string name="storage_default_group">Vị trí cài đặt</string>
@@ -3498,6 +3499,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Dọn</string>
     <string name="storage_clean_up_lede">Không mục nào ở đây đụng vào game đã cài hay bản tải đang chạy.</string>
+    <string name="storage_keep_game_files">Giữ tệp trò chơi cục bộ</string>
+    <string name="storage_keep_game_files_detail">Bỏ qua tiền tố trò chơi còn lại và bộ nhớ đệm shader. Tắt để đưa chúng vào quá trình dọn dẹp.</string>
     <string name="storage_nothing_to_clean">Hiện không có gì để dọn.</string>
     <string name="storage_selected">Đã chọn: %1$s · %2$s → sẽ trống %3$s</string>
     <string name="storage_cleaning">Đang dọn…</string>
