@@ -277,6 +277,8 @@ static char **prepare_ddnatv_env(char *const envp[], const char *real_exe, const
             if (mapped) {
                 char hook_lib_buf[PATH_MAX];
                 const char *hook_lib = g_ddnatv_root[0] != '\0' ? ddnatv_hook_library(hook_lib_buf, sizeof(hook_lib_buf)) : NULL;
+                // Mapping can turn the hook's own path into a second file under the rootfs, and ld.so loads both
+                if (hook_lib && preload_has_entry(preload_value, hook_lib, strlen(hook_lib))) hook_lib = NULL;
                 char *str = merge_preload_env(host_preload, hook_lib, mapped);
                 free(mapped);
                 if (str) {
