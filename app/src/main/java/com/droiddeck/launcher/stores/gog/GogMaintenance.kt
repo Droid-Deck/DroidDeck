@@ -389,8 +389,36 @@ internal object GogMaintenance {
         return sum == expectedSize
     }
 
+    private const val EMPTY_MD5 = "d41d8cd98f00b204e9800998ecf8427e"
+    private const val EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+    private fun normalizedTargetPath(path: String): String =
+        path.replace('\\', '/').trim('/').lowercase(java.util.Locale.ROOT)
+
+    private fun isEmptyFileValidForKotlin(file: JSONObject): Boolean {
+        val md5 = file.optString("md5")
+        if (md5.isNotBlank() && !md5.equals(EMPTY_MD5, ignoreCase = true)) return false
+        val sha256 = file.optString("sha256")
+        if (sha256.isNotBlank() && !sha256.equals(EMPTY_SHA256, ignoreCase = true)) return false
+        return true
+    }
+
+    private fun hasStageFiles(folder: File): Boolean {
+        val stageDir = File(GogFiles.dir(folder), "stage")
+        return stageDir.list()?.isNotEmpty() ?: java.nio.file.Files.isDirectory(stageDir.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+    }
+
     internal fun planParallelGen2(target: GogInstallRecord, before: GogInstallRecord, patches: JSONArray, links: JSONObject): ParallelGen2Plan? {
         if (target.generation != 2 || before.files.length() > 0 || patches.length() > 0) return null
+        val occupiedPaths = HashSet<String>()
+        for (file in target.files.objects()) {
+            var cur = normalizedTargetPath(file.optString("path"))
+            while (cur.isNotEmpty()) {
+                occupiedPaths.add(cur)
+                val slash = cur.lastIndexOf('/')
+                cur = if (slash > 0) cur.substring(0, slash) else ""
+            }
+        }
         val normalizedBases = HashMap<String, List<String>>()
         val byProduct = LinkedHashMap<String, MutableList<JSONObject>>()
         val directories = ArrayList<String>()
@@ -404,14 +432,15 @@ internal object GogMaintenance {
             }
             val chunks = file.optJSONArray("chunks")
             if ((chunks == null || chunks.length() == 0) && file.optLong("size") == 0L) {
-                emptyFiles.add(path)
+                if (isEmptyFileValidForKotlin(file)) emptyFiles.add(path) else fallback.put(file)
                 continue
             }
             val product = file.optString("product")
             val bases = normalizedBases.getOrPut(product) {
                 links.optJSONArray(product)?.strings().orEmpty().mapNotNull(::normalizeCdnBase).distinct()
             }
-            if (bases.isNotEmpty() && isParallelGen2File(file)) {
+            val tmpCollision = "${normalizedTargetPath(path)}.bhtmp" in occupiedPaths
+            if (!tmpCollision && bases.isNotEmpty() && isParallelGen2File(file)) {
                 byProduct.getOrPut(product) { ArrayList() }.add(file)
             } else {
                 fallback.put(file)
@@ -471,7 +500,7 @@ internal object GogMaintenance {
     private fun runNative(
         engine: NativeEngine, kind: Int, depotManifests: Array<String>, cdnBases: Array<String>, folder: File,
         workers: Int, processWorkers: Int, sortLargestFirst: Boolean, label: String, stop: AtomicBoolean,
-        onProgress: (filesDone: Int, filesTotal: Int, verified: Boolean) -> Unit,
+        onProgress: (filesDone: Int, filesTotal: Int, file: String, fileBytes: Long, verified: Boolean) -> Unit,
         onBytes: (bytesDone: Long, bytesTotal: Long) -> Unit,
         onLog: (String) -> Unit,
         onMaintenance: (Long, Long, Long) -> Unit,
@@ -481,7 +510,7 @@ internal object GogMaintenance {
         var success = false; var expired = false; var failure = "GOG download failed"
         val listener = object : GogNative.Listener {
             override fun onProgress(bytesDone: Long, bytesTotal: Long, filesDone: Int, filesTotal: Int, file: String, fileBytes: Long, verified: Boolean) {
-                onProgress(filesDone, filesTotal, verified)
+                onProgress(filesDone, filesTotal, file, fileBytes, verified)
             }
             override fun onBytes(bytesDone: Long, bytesTotal: Long) {
                 runBytes = bytesDone
@@ -513,8 +542,18 @@ internal object GogMaintenance {
         }
         var patches = proposal.deltas
         var previousWire = 0L
+        var previousFallbackWire = 0L
         val completedProducts = HashSet<String>()
+        val assembledByProduct = HashMap<String, LinkedHashMap<String, Long>>()
         val maxReportedBytes = java.util.concurrent.atomic.AtomicLong(0L)
+        val publishBytes: (Long, Long) -> Unit = { raw, totalBytes ->
+            synchronized(maxReportedBytes) {
+                val reported = maxReportedBytes.accumulateAndGet(raw, Math::max)
+                val total = totalBytes.coerceAtLeast(reported)
+                handle?.progress(reported, total)
+                callback?.onBytes(reported, total, 0)
+            }
+        }
         for (attempt in 0..4) {
             if (stop.get()) return
             val links = fetchLinks?.invoke() ?: GogContent.links(proposal.target, GogContent.token(context), cancelled = stop)
@@ -524,8 +563,10 @@ internal object GogMaintenance {
             }.getOrElse { patches = JSONArray(); JSONObject() } else JSONObject()
             if (stop.get()) return
             val optimized = engine.isAvailable()
-            val remaining = if (attempt == 0 && precheckedRequired != null) precheckedRequired
-                else GogEstimate.calculate(proposal.folder, proposal.before, proposal.target, patches, reuseChunks = optimized, cancelled = stop).required
+            val parallel = if (freshInstall && optimized) planParallelGen2(proposal.target, proposal.before, patches, links) else null
+            val useStage = parallel == null
+            val remaining = if (attempt == 0 && precheckedRequired != null && (useStage || !hasStageFiles(proposal.folder))) precheckedRequired
+                else GogEstimate.calculate(proposal.folder, proposal.before, proposal.target, patches, reuseChunks = optimized, cancelled = stop, useStage = useStage).required
             if (stop.get()) return
             check(!StoreInstallRoot.insufficientSpace(remaining, StoreInstallRoot.availableBytes(proposal.folder))) { "Not enough free space for remaining GOG maintenance" }
             handle?.diskSize(remaining)
@@ -540,7 +581,6 @@ internal object GogMaintenance {
                     continue
                 }
             }
-            val parallel = if (freshInstall) planParallelGen2(proposal.target, proposal.before, patches, links) else null
             if (parallel != null) {
                 val tier = StoreDownloadTier.current(context)
                 val workers = tier.networkWindow.coerceIn(1, 128)
@@ -561,7 +601,10 @@ internal object GogMaintenance {
                     }
                     pruneUnverifiedUnhashedFiles(proposal.folder, batch.files, stop)
                     if (stop.get()) return
-                    val baseBytes = completedBytes
+                    val priorAssembled = synchronized(assembledByProduct) {
+                        assembledByProduct[batch.product]?.values?.sum() ?: 0L
+                    }.coerceAtMost(batch.diskBytes)
+                    val baseBytes = completedBytes + priorAssembled
                     val baseFiles = completedFiles
                     val outcome = runNative(
                         engine = engine,
@@ -574,18 +617,18 @@ internal object GogMaintenance {
                         sortLargestFirst = true,
                         label = "gog gen2=${proposal.target.id} product=${batch.product} attempt=${attempt + 1}",
                         stop = stop,
-                        onProgress = { filesDone, _, verified ->
+                        onProgress = { filesDone, _, file, fileBytes, verified ->
+                            if (!verified && file.isNotBlank() && fileBytes > 0L) {
+                                synchronized(assembledByProduct) {
+                                    assembledByProduct.getOrPut(batch.product) { LinkedHashMap() }.putIfAbsent(file, fileBytes)
+                                }
+                            }
                             val done = (baseFiles + filesDone).coerceAtMost(totalFiles)
                             handle?.stage(if (verified) DownloadStage.VERIFY else DownloadStage.INSTALL)
                             handle?.stageProgress(done.toLong(), totalFiles.toLong(), done, totalFiles)
                             callback?.onStage(if (verified) "verify" else "install", done.toLong(), totalFiles.toLong(), done, totalFiles)
                         },
-                        onBytes = { bytesDone, _ ->
-                            val reported = maxReportedBytes.accumulateAndGet(baseBytes + bytesDone, Math::max)
-                            val total = totalDisk.coerceAtLeast(reported)
-                            handle?.progress(reported, total)
-                            callback?.onBytes(reported, total, 0)
-                        },
+                        onBytes = { bytesDone, _ -> publishBytes(baseBytes + bytesDone, totalDisk) },
                         onLog = { line -> handle?.log(line); callback?.onLog(line) },
                         onMaintenance = { _, reused, applied -> handle?.maintenance(reused, applied) },
                     )
@@ -597,6 +640,7 @@ internal object GogMaintenance {
                     completedProducts.add(batch.product)
                     completedBytes += batch.diskBytes
                     completedFiles += batch.files.size
+                    publishBytes(completedBytes, totalDisk)
                 }
                 if (batchOutcome != null) {
                     if (!batchOutcome.expired || attempt == 4) error(batchOutcome.failure)
@@ -605,9 +649,13 @@ internal object GogMaintenance {
                     continue
                 }
                 if (parallel.fallbackFiles.length() > 0) {
+                    val fallbackDiskBytes = parallel.fallbackFiles.objects().sumOf { it.optLong("size") }
+                    val fallbackWireBytes = parallel.fallbackFiles.objects().sumOf {
+                        it.optJSONArray("chunks")?.objects()?.sumOf { c -> c.optLong("compressedSize") }?.takeIf { n -> n > 0 } ?: it.optLong("size")
+                    }
                     val fallbackPlan = JSONObject().put("files", parallel.fallbackFiles).put("oldFiles", JSONArray())
                         .put("patches", JSONArray()).put("links", links).put("patchLinks", JSONObject())
-                        .put("downloadBytes", parallel.fallbackFiles.objects().sumOf { it.optLong("size") })
+                        .put("downloadBytes", fallbackWireBytes)
                     val baseBytes = completedBytes
                     val baseFiles = completedFiles
                     val fallbackOutcome = runNative(
@@ -621,17 +669,21 @@ internal object GogMaintenance {
                         sortLargestFirst = false,
                         label = "gog maintenance fallback",
                         stop = stop,
-                        onProgress = { filesDone, _, verified ->
+                        onProgress = { filesDone, _, _, _, verified ->
                             val done = (baseFiles + filesDone).coerceAtMost(totalFiles)
                             handle?.stage(if (verified) DownloadStage.VERIFY else DownloadStage.INSTALL)
                             handle?.stageProgress(done.toLong(), totalFiles.toLong(), done, totalFiles)
                             callback?.onStage(if (verified) "verify" else "install", done.toLong(), totalFiles.toLong(), done, totalFiles)
                         },
-                        onBytes = { bytesDone, _ ->
-                            val reported = maxReportedBytes.accumulateAndGet(baseBytes + bytesDone, Math::max)
-                            val total = totalDisk.coerceAtLeast(reported)
-                            handle?.progress(reported, total)
-                            callback?.onBytes(reported, total, 0)
+                        onBytes = { bytesDone, bytesTotal ->
+                            val wireDone = previousFallbackWire + bytesDone
+                            val wireTotal = (previousFallbackWire + bytesTotal).coerceAtLeast(wireDone)
+                            val logicalDone = when {
+                                fallbackDiskBytes <= 0L -> 0L
+                                wireTotal > 0L -> ((wireDone.toDouble() / wireTotal.toDouble()) * fallbackDiskBytes).toLong().coerceIn(0L, fallbackDiskBytes)
+                                else -> wireDone.coerceIn(0L, fallbackDiskBytes)
+                            }
+                            publishBytes(baseBytes + logicalDone, totalDisk)
                         },
                         onLog = { line -> handle?.log(line); callback?.onLog(line) },
                         onMaintenance = { _, reused, applied -> handle?.maintenance(reused, applied) },
@@ -639,10 +691,12 @@ internal object GogMaintenance {
                     if (stop.get()) return
                     if (!fallbackOutcome.success) {
                         if (!fallbackOutcome.expired || attempt == 4) error(fallbackOutcome.failure)
+                        previousFallbackWire += fallbackOutcome.runBytes
                         handle?.log("gog: refreshing expired download links; validated files and chunks are retained")
                         callback?.onLog("gog: refreshing expired download links; validated files and chunks are retained")
                         continue
                     }
+                    publishBytes(baseBytes + fallbackDiskBytes, totalDisk)
                 }
                 createEmptyAndDirs(proposal.folder, parallel.directories, parallel.emptyFiles, stop)
                 if (stop.get()) return
@@ -663,17 +717,12 @@ internal object GogMaintenance {
                 sortLargestFirst = false,
                 label = "gog maintenance",
                 stop = stop,
-                onProgress = { filesDone, filesTotal, verified ->
+                onProgress = { filesDone, filesTotal, _, _, verified ->
                     handle?.stage(if (verified) DownloadStage.VERIFY else DownloadStage.INSTALL)
                     handle?.stageProgress(filesDone.toLong(), filesTotal.toLong(), filesDone, filesTotal)
                     callback?.onStage(if (verified) "verify" else "install", filesDone.toLong(), filesTotal.toLong(), filesDone, filesTotal)
                 },
-                onBytes = { bytesDone, bytesTotal ->
-                    val reported = maxReportedBytes.accumulateAndGet(previousWire + bytesDone, Math::max)
-                    val total = (previousWire + bytesTotal).coerceAtLeast(reported)
-                    handle?.progress(reported, total)
-                    callback?.onBytes(reported, total, 0)
-                },
+                onBytes = { bytesDone, bytesTotal -> publishBytes(previousWire + bytesDone, previousWire + bytesTotal) },
                 onLog = { line -> handle?.log(line); callback?.onLog(line) },
                 onMaintenance = { _, reused, applied -> handle?.maintenance(reused, applied) },
             )

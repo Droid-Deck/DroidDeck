@@ -979,4 +979,157 @@ class GogMaintenanceTest {
             org.robolectric.shadows.ShadowStatFs.reset()
         }
     }
+
+    @Test fun planParallelGen2DefersBhtmpCollisionsAndMismatchedEmptyDigestsToFallback() {
+        val compChunk = JSONObject()
+            .put("md5", "a".repeat(32))
+            .put("compressedMd5", "b".repeat(32))
+            .put("size", 200L)
+            .put("compressedSize", 100L)
+        val files = JSONArray()
+            .put(JSONObject().put("path", "a.bin.bhtmp").put("size", 200L).put("md5", "a".repeat(32)).put("chunks", JSONArray().put(compChunk)).put("product", "1"))
+            .put(JSONObject().put("path", "a.bin").put("size", 200L).put("md5", "a".repeat(32)).put("chunks", JSONArray().put(compChunk)).put("product", "2"))
+            .put(JSONObject().put("path", "ok_empty.txt").put("size", 0L).put("md5", "d41d8cd98f00b204e9800998ecf8427e").put("chunks", JSONArray()).put("product", "1"))
+            .put(JSONObject().put("path", "bad_empty_md5.txt").put("size", 0L).put("md5", "0".repeat(32)).put("chunks", JSONArray()).put("product", "1"))
+            .put(JSONObject().put("path", "bad_empty_sha.txt").put("size", 0L).put("sha256", "0".repeat(64)).put("chunks", JSONArray()).put("product", "1"))
+        val links = JSONObject()
+            .put("1", JSONArray().put("https://cdn1.gog.com/p1"))
+            .put("2", JSONArray().put("https://cdn2.gog.com/p2"))
+        val target = GogInstallRecord("1", "depot", generation = 2, products = listOf("1", "2"), files = files)
+
+        val plan = GogMaintenance.planParallelGen2(target, GogInstallRecord("1", "depot"), JSONArray(), links)!!
+        assertEquals(listOf("1"), plan.batches.map { it.product })
+        assertEquals(listOf("a.bin.bhtmp"), plan.batches[0].files.map { it.getString("path") })
+        assertEquals(listOf("ok_empty.txt"), plan.emptyFiles)
+        assertEquals(listOf("a.bin", "bad_empty_md5.txt", "bad_empty_sha.txt"), plan.fallbackFiles.objects().map { it.getString("path") })
+    }
+
+    @Test fun transferParallelGen2IgnoresStageDeductionsInSpacePrecheck() {
+        val app = RuntimeEnvironment.getApplication()
+        val folder = temporary.newFolder()
+        val fileSize = 200L * 1024L * 1024L
+        val compSize = 100L * 1024L * 1024L
+        val compChunk = JSONObject()
+            .put("md5", "a".repeat(32))
+            .put("compressedMd5", "b".repeat(32))
+            .put("size", fileSize)
+            .put("compressedSize", compSize)
+        val files = JSONArray()
+            .put(JSONObject().put("path", "big.pak").put("size", fileSize).put("md5", "a".repeat(32)).put("product", "1").put("chunks", JSONArray().put(compChunk)))
+        val target = GogInstallRecord("1", "depot", generation = 2, products = listOf("1"), files = files)
+        val before = GogInstallRecord("1", "depot")
+        val stageDir = File(GogFiles.dir(folder), "stage").apply { mkdirs() }
+        val stamp = java.security.MessageDigest.getInstance("MD5").digest("big.pak".toByteArray()).joinToString("") { "%02x".format(it) }
+        java.io.RandomAccessFile(File(stageDir, stamp), "rw").use { it.setLength(fileSize) }
+
+        val withStage = GogEstimate.calculate(folder, before, target, JSONArray(), reuseChunks = true, useStage = true).required
+        val withoutStage = GogEstimate.calculate(folder, before, target, JSONArray(), reuseChunks = true, useStage = false).required
+        assertTrue(withoutStage > withStage)
+
+        val blockSize = 4096
+        val availableBlocks = ((withStage + 10L * 1024L * 1024L) / blockSize).toInt()
+        org.robolectric.shadows.ShadowStatFs.registerStats(folder, availableBlocks, availableBlocks, availableBlocks)
+        try {
+            var started = false
+            val engine = object : GogMaintenance.NativeEngine {
+                override fun isAvailable(): Boolean = true
+                override fun start(
+                    kind: Int, depotManifests: Array<String>, cdnBases: Array<String>, installDir: String, skipPaths: Array<String>,
+                    caBundlePath: String, maxWorkers: Int, processWorkers: Int, sortLargestFirst: Boolean, label: String, listener: GogNative.Listener,
+                ): Long {
+                    started = true
+                    return 1L
+                }
+                override fun cancel(handle: Long) {}
+                override fun release(handle: Long) {}
+            }
+            val proposal = GogMaintenance.Proposal(folder, before, target, GogOperation.UPDATE, compSize, fileSize)
+            val err = runCatching {
+                GogMaintenance.transfer(
+                    context = app,
+                    proposal = proposal,
+                    handle = null,
+                    stop = AtomicBoolean(false),
+                    precheckedRequired = withStage,
+                    freshInstall = true,
+                    engine = engine,
+                    fetchLinks = { JSONObject().put("1", JSONArray().put("https://cdn1.gog.com/p1")) },
+                )
+            }.exceptionOrNull()
+            assertTrue(err is IllegalStateException)
+            assertFalse(started)
+        } finally {
+            org.robolectric.shadows.ShadowStatFs.reset()
+        }
+    }
+
+    @Test fun transferParallelGen2CarriesRetryBytesAndScalesFallbackWireProgress() {
+        val app = RuntimeEnvironment.getApplication()
+        val folder = temporary.newFolder()
+        org.robolectric.shadows.ShadowStatFs.registerStats(folder, 1024 * 1024, 1024 * 1024, 1024 * 1024)
+        try {
+            val compChunk = JSONObject()
+                .put("md5", "a".repeat(32))
+                .put("compressedMd5", "b".repeat(32))
+                .put("size", 200L)
+                .put("compressedSize", 100L)
+            val files = JSONArray()
+                .put(JSONObject().put("path", "part1.bin").put("size", 200L).put("md5", "a".repeat(32)).put("product", "1").put("chunks", JSONArray().put(compChunk)))
+                .put(JSONObject().put("path", "part2.bin").put("size", 200L).put("md5", "a".repeat(32)).put("product", "1").put("chunks", JSONArray().put(compChunk)))
+                .put(JSONObject().put("path", "sha_only.bin").put("size", 200L).put("sha256", "d".repeat(64)).put("product", "1").put("chunks", JSONArray().put(compChunk)))
+            val target = GogInstallRecord("1", "depot", generation = 2, products = listOf("1"), files = files)
+            val proposal = GogMaintenance.Proposal(folder, GogInstallRecord("1", "depot"), target, GogOperation.UPDATE, 300L, 600L)
+            val byteReports = ArrayList<Pair<Long, Long>>()
+            val callback = object : GogDownloadManager.Callback {
+                override fun onProgress(message: String, pct: Int) {}
+                override fun onBytes(done: Long, total: Long, speedBps: Long) { byteReports.add(done to total) }
+            }
+            var gen2Attempts = 0
+            val engine = object : GogMaintenance.NativeEngine {
+                override fun isAvailable(): Boolean = true
+                override fun start(
+                    kind: Int, depotManifests: Array<String>, cdnBases: Array<String>, installDir: String, skipPaths: Array<String>,
+                    caBundlePath: String, maxWorkers: Int, processWorkers: Int, sortLargestFirst: Boolean, label: String, listener: GogNative.Listener,
+                ): Long {
+                    if (kind == GogNative.KIND_GEN2_CHUNKS) {
+                        gen2Attempts++
+                        if (gen2Attempts == 1) {
+                            listener.onProgress(200L, 400L, 1, 2, "part1.bin", 200L, false)
+                            listener.onBytes(200L, 400L)
+                            listener.onComplete(false, false, true, "HTTP 403", 200L, 1)
+                        } else {
+                            listener.onProgress(0L, 400L, 1, 2, "part1.bin", 200L, true)
+                            listener.onBytes(50L, 400L)
+                            listener.onProgress(200L, 400L, 2, 2, "part2.bin", 200L, false)
+                            listener.onBytes(200L, 400L)
+                            listener.onComplete(true, false, false, "", 200L, 2)
+                        }
+                    } else {
+                        listener.onBytes(50L, 100L)
+                        listener.onBytes(100L, 100L)
+                        listener.onComplete(true, false, false, "", 100L, 1)
+                    }
+                    return gen2Attempts.toLong() + 1L
+                }
+                override fun cancel(handle: Long) {}
+                override fun release(handle: Long) {}
+            }
+            GogMaintenance.transfer(
+                context = app,
+                proposal = proposal,
+                handle = null,
+                stop = AtomicBoolean(false),
+                callback = callback,
+                freshInstall = true,
+                engine = engine,
+                fetchLinks = { JSONObject().put("1", JSONArray().put("https://cdn1.gog.com/p1")) },
+            )
+            assertEquals(2, gen2Attempts)
+            assertTrue(byteReports.contains(250L to 600L))
+            assertTrue(byteReports.contains(500L to 600L))
+            assertEquals(600L to 600L, byteReports.last())
+        } finally {
+            org.robolectric.shadows.ShadowStatFs.reset()
+        }
+    }
 }

@@ -33,7 +33,7 @@ internal object GogEstimate {
     }
 
     fun calculate(folder: File, old: GogInstallRecord, target: GogInstallRecord, patches: JSONArray,
-        reuseChunks: Boolean = true, cancelled: AtomicBoolean? = null): Size {
+        reuseChunks: Boolean = true, cancelled: AtomicBoolean? = null, useStage: Boolean = true): Size {
         val base = folder.canonicalFile
         val listings = HashMap<File, Set<String>?>()
         val unlistedDirs = HashSet<File>()
@@ -73,9 +73,9 @@ internal object GogEstimate {
                 offset += chunk.optLong("size")
             }
         }
-        val stageDir = File(GogFiles.dir(folder), "stage")
-        val stageListing = stageDir.list()?.toHashSet()
-        val checkStage = stageListing?.isNotEmpty() ?: Files.isDirectory(stageDir.toPath(), LinkOption.NOFOLLOW_LINKS)
+        val stageDir = if (useStage) File(GogFiles.dir(folder), "stage") else null
+        val stageListing = stageDir?.list()?.toHashSet()
+        val checkStage = stageDir != null && (stageListing?.isNotEmpty() ?: Files.isDirectory(stageDir.toPath(), LinkOption.NOFOLLOW_LINKS))
         val md5 = if (checkStage) MessageDigest.getInstance("MD5") else null
         val patchByTarget = HashMap<String, JSONObject>(patches.length())
         for (patch in patches.objects()) {
