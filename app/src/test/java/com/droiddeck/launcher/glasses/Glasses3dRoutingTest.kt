@@ -31,7 +31,7 @@ class Glasses3dRoutingTest {
                 RayNeoModel.model(0x3941, 0xaf50, "RayNeo GT")!!,
                 RayNeoModel.model(0x3941, 0xaf50, "RayNeo GT MAX")!!,
                 XrealModel.ONE_S,
-                XrealModel.ONE,
+                XrealModel.AURA,
             )
     private fun field(name: String) = Glasses::class.java.getDeclaredField(name).apply { isAccessible = true }
 

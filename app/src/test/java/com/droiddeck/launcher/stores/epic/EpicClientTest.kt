@@ -16,17 +16,6 @@ import java.security.MessageDigest
 class EpicClientTest {
     @get:Rule val tmp = TemporaryFolder()
 
-    private fun game(appId: Int, source: String) =
-        com.droiddeck.launcher.frontend.Library.SteamGame(appId, "g$appId", null, "internal", source = source)
-
-    @Test fun theLauncherSitsRightAboveTheFirstEpicGame() {
-        val launcher = game(EpicClient.LAUNCHER_APP_ID, "epic")
-        val games = listOf(game(1, "steam"), game(2, "epic"), game(3, "steam"), game(4, "epic"))
-        assertEquals(listOf(1, 0, 2, 3, 4), EpicClient.withLauncher(games, launcher).map { it.appId })
-        assertEquals(listOf(1, 3, 0), EpicClient.withLauncher(listOf(games[0], games[2]), launcher).map { it.appId })
-        assertEquals(listOf(1, 2), EpicClient.withLauncher(games.take(2), null).map { it.appId })
-    }
-
     private fun added(name: String, source: String, storeId: String?) =
         com.droiddeck.launcher.frontend.AddedGames.Game(File(tmp.root, name), name, File(tmp.root, "$name/$name.exe"),
             "/root/Games/$name/$name.exe", "/root/Games/$name", 3_000_000_000L, 0L, emptyList(), source = source, storeId = storeId)
@@ -236,8 +225,9 @@ class EpicClientTest {
     }
 
     @Test fun launcherVersionComesFromTheRedirect() {
-        val location = "https://content-download-egs.distro.on.epicgames.com/Builds/EGLv2/0.95.2%2Bgfa9ad49/Linux/EpicGamesLauncher-x86_64.AppImage?launcherfilename=EpicGamesLauncher-x86_64.AppImage"
-        assertEquals("0.95.2+gfa9ad49", EpicClientSources.launcherVersion(location))
+        val location = "https://content-download-egs.distro.on.epicgames.com/Builds/EGLv2/0.113.0%2Bg2164614/Linux/EpicGamesLauncher-x86_64.deb?launcherfilename=EpicGamesLauncher-x86_64.deb"
+        assertEquals("0.113.0+g2164614", EpicClientSources.launcherVersion(location))
+        assertTrue(EpicClientSources.LAUNCHER_URL.endsWith("/" + EpicClientSources.LAUNCHER_FILE))
         assertNull(EpicClientSources.launcherVersion("http://content-download-egs.distro.on.epicgames.com/Builds/EGLv2/1.0/Linux/a"))
         assertNull(EpicClientSources.launcherVersion("https://example.com/Builds/EGLv2/..%2F..%2Fetc/Linux/a"))
         assertNull(EpicClientSources.launcherVersion("https://example.com/other/path"))
@@ -267,11 +257,33 @@ class EpicClientTest {
         assertEquals(true, EpicClientSources.etagMatches(file, hex(md5(data))))
     }
 
-    @Test fun appImageMagicIsRequired() {
-        val good = File(tmp.root, "a").apply { writeBytes(byteArrayOf(0x7f, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte(), 2, 1, 1, 0, 'A'.code.toByte(), 'I'.code.toByte(), 2, 0)) }
-        val bad = File(tmp.root, "b").apply { writeBytes(ByteArray(16)) }
-        assertTrue(EpicClientSources.isAppImage(good))
-        assertFalse(EpicClientSources.isAppImage(bad))
+    @Test fun debianPackageMagicIsRequired() {
+        val good = File(tmp.root, "a").apply { writeBytes("!<arch>\ndebian-binary/   0           0     0     100644  4         `\n2.0\n".toByteArray()) }
+        val plainAr = File(tmp.root, "b").apply { writeBytes("!<arch>\ndata.tar.gz/".toByteArray()) }
+        val appImage = File(tmp.root, "c").apply { writeBytes(byteArrayOf(0x7f, 'E'.code.toByte(), 'L'.code.toByte(), 'F'.code.toByte(), 2, 1, 1, 0, 'A'.code.toByte(), 'I'.code.toByte(), 2, 0)) }
+        val short = File(tmp.root, "d").apply { writeBytes("!<arch>".toByteArray()) }
+        assertTrue(EpicClientSources.isDeb(good))
+        assertFalse(EpicClientSources.isDeb(plainAr))
+        assertFalse(EpicClientSources.isDeb(appImage))
+        assertFalse(EpicClientSources.isDeb(short))
+        assertFalse(EpicClientSources.isDeb(File(tmp.root, "missing")))
+    }
+
+    @Test fun desktopPackagesArePinnedWithAFallbackMirror() {
+        val packages = EpicClientSources.DESKTOP
+        assertTrue(packages.isNotEmpty())
+        assertEquals(packages.size, packages.map { it.file }.toSet().size)
+        assertTrue(packages.any { it.file.startsWith("libwebkit2gtk-4.1-0_") })
+        assertTrue(packages.any { it.file.startsWith("libjavascriptcoregtk-4.1-0_") })
+        assertTrue(packages.any { it.file.startsWith("libgtk-3-0t64_") })
+        packages.forEach { p ->
+            assertTrue(p.path, Regex("^pool/main/[a-z0-9]+/[^/]+/[^/]+_amd64\\.deb$").matches(p.path))
+            assertTrue(p.path, Regex("^[0-9a-f]{64}$").matches(p.sha256))
+            assertTrue(p.path, p.size > 0)
+            assertEquals(listOf(EpicClientSources.DEBIAN + p.path, EpicClientSources.SNAPSHOT + p.path), p.urls)
+            assertTrue(p.urls.all { it.startsWith("https://") && it.endsWith("/" + p.file) })
+        }
+        assertTrue(EpicClientSources.GLES_FILE !in packages.map { it.file })
     }
 
     @Test fun signInUrlsMustRedirectToLoopback() {
@@ -283,6 +295,28 @@ class EpicClientTest {
         assertNull(EpicClient.redirectOf(good.replace("%3A41234", "")))
         assertFalse(EpicClient.loopback("http://user@127.0.0.1:1/x"))
         assertTrue(EpicClient.loopback("http://localhost:5/launcher/authorized?code=1"))
+    }
+
+    @Test fun theManifestLaunchCommandJoinsTheGameArguments() {
+        val store = com.droiddeck.launcher.stores.Store.EPIC
+        val epicArgs = listOf("-EpicPortal", "-epicapp=Fig", "-epicenv=Prod")
+        val installed = com.droiddeck.launcher.stores.StoreGameSidecar(store, "Fig", "Fig Game", exe = "Fig.exe", args = epicArgs)
+        val first = EpicClientLibrary.withLaunchArgs(installed, listOf("-PCStore=EGS"))
+        assertEquals(epicArgs + "-PCStore=EGS", first.args)
+        assertTrue(EpicClientLibrary.withLaunchArgs(first, listOf("-PCStore=EGS")) === first)
+        val updated = EpicClientLibrary.withLaunchArgs(first, listOf("-PCStore=EGS", "-log=a b.txt"))
+        assertEquals(epicArgs + listOf("-PCStore=EGS", "-log=a b.txt"), updated.args)
+        val dropped = EpicClientLibrary.withLaunchArgs(updated, emptyList())
+        assertEquals(epicArgs, dropped.args)
+        assertFalse(dropped.extra.containsKey("launchArgs"))
+        val reinstalled = first.copy(args = epicArgs)
+        assertEquals(epicArgs + "-PCStore=EGS", EpicClientLibrary.withLaunchArgs(reinstalled, listOf("-PCStore=EGS")).args)
+        assertTrue(EpicClientLibrary.withLaunchArgs(installed, emptyList()) === installed)
+        val own = installed.copy(args = epicArgs + "-PCStore=EGS")
+        assertTrue(EpicClientLibrary.withLaunchArgs(own, listOf("-PCStore=EGS")) === own)
+        val ownUpdated = EpicClientLibrary.withLaunchArgs(own, listOf("-PCStore=EGS", "-log=a b.txt"))
+        assertEquals(epicArgs + listOf("-PCStore=EGS", "-log=a b.txt"), ownUpdated.args)
+        assertEquals(epicArgs + "-PCStore=EGS", EpicClientLibrary.withLaunchArgs(ownUpdated, emptyList()).args)
     }
 
     @Test fun itemsDescribeTheInstallForTheLauncher() {
@@ -444,5 +478,27 @@ class EpicClientTest {
         assertEquals("/root/MyGames", org.json.JSONObject(settings.readText()).getString("defaultInstallDir"))
         settings.writeText("""{"defaultInstallDir":"/mnt/droiddeck-sd/Stores/Epic"}""")
         assertEquals("/root/Games/Stores/Epic", EpicClient.prepareInstallDir(context))
+    }
+
+    @Test fun aDisconnectedDefaultFolderMovesTheLauncherInstallDirToInternal() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val previousStorage = com.droiddeck.launcher.session.SessionPrefs.defaultStorage(context)
+        val previousFolder = com.droiddeck.launcher.session.SessionPrefs.defaultStorageFolder(context)
+        val previousLabel = com.droiddeck.launcher.session.SessionPrefs.defaultStorageFolderLabel(context)
+        val settings = File(EpicClient.dataDir(context), "settings/app-settings.json").apply { parentFile!!.mkdirs() }
+        val current = "/mnt/droiddeck-stores/1234/Epic"
+        settings.writeText("""{"defaultInstallDir":"$current"}""")
+        com.droiddeck.launcher.session.SessionPrefs.setDefaultStorage(
+            context, com.droiddeck.launcher.session.SessionPrefs.DEFAULT_STORAGE_EXTERNAL)
+        com.droiddeck.launcher.session.SessionPrefs.setDefaultStorageFolder(
+            context, File(context.filesDir, "missing-${System.nanoTime()}").path, "SSD")
+        try {
+            assertEquals("/root/Games/Stores/Epic", EpicClient.prepareInstallDir(context))
+            assertEquals("/root/Games/Stores/Epic", org.json.JSONObject(settings.readText()).getString("defaultInstallDir"))
+        } finally {
+            com.droiddeck.launcher.session.SessionPrefs.setDefaultStorage(context, previousStorage)
+            if (previousFolder.isBlank()) com.droiddeck.launcher.session.SessionPrefs.clearDefaultStorageFolder(context)
+            else com.droiddeck.launcher.session.SessionPrefs.setDefaultStorageFolder(context, previousFolder, previousLabel)
+        }
     }
 }

@@ -1,0 +1,51 @@
+#!/bin/bash
+free_name() {
+  local dir=$1 name=$2 base ext n=2
+  [ -e "$dir/$name" ] || { echo "$name"; return; }
+  base=${name%.*} ext=
+  [ "$base" != "$name" ] && [ -n "$base" ] && ext=.${name##*.} || base=$name
+  while [ -e "$dir/$base ($n)$ext" ]; do n=$((n + 1)); done
+  echo "$base ($n)$ext"
+}
+share() {
+  local android=$HOME/Storage/$1 link=$HOME/$2 f
+  [ -d "$android" ] && [ -w "$android" ] || return 0
+  [ "$(readlink "$link" 2>/dev/null)" = "$android" ] && [ -d "$link/." ] && return 0
+  if [ -L "$link" ]; then
+    rm -f "$link"
+  elif [ -d "$link" ]; then
+    shopt -s dotglob nullglob
+    for f in "$link"/*; do
+      mv -n -- "$f" "$android/$(free_name "$android" "${f##*/}")" || return 1
+    done
+    shopt -u dotglob nullglob
+    rmdir "$link" 2>/dev/null || mv "$link" "$link.old.$$" || return 1
+  elif [ -e "$link" ]; then
+    mv "$link" "$link.old.$$" || return 1
+  fi
+  ln -s "$android" "$link"
+}
+# Without the phone's storage, a link made by an earlier session would still show it: a native session
+# stores the target as Android's own path, which it reaches whether or not the storage is mounted.
+unshare() {
+  local link=$HOME/$1 target
+  if [ -L "$link" ]; then
+    target=$(readlink "$link")
+    case $target in
+      "$HOME/Storage"|"$HOME/Storage/"*|/root/Storage|/root/Storage/*|/sdcard|/sdcard/*|\
+      /storage/emulated|/storage/emulated/*|/storage/self|/storage/self/*|/mnt/user/*/emulated/*) ;;
+      *) return 0 ;;
+    esac
+    rm -f "$link" || return 1
+  fi
+  [ -e "$link" ] || mkdir "$link"
+}
+status=0
+if [ "${DD_SHARED_STORAGE:-1}" = 0 ]; then
+  unshare Downloads || status=1
+  unshare Documents || status=1
+  exit $status
+fi
+share Download Downloads || status=1
+share Documents Documents || status=1
+exit $status

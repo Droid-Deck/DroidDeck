@@ -12,7 +12,23 @@ use crate::epic::chunk::testing::encode;
 use crate::epic::manifest::testing::{build, chunk, TestFile, TestManifest};
 use crate::epic::manifest::{guid_text, PartRef};
 
-fn serve(files: HashMap<String, Vec<u8>>, hits: Arc<AtomicUsize>) -> String {
+#[test]
+fn rejects_third_party_managed_install_before_manifest_parsing() {
+    let request = serde_json::json!({"thirdPartyManagedApp": "EA app"});
+    match Request::from_json(&request) {
+        Err(error) => assert_eq!(error, "third-party-managed:EA app"),
+        Ok(_) => panic!("third-party-managed install was accepted"),
+    }
+}
+
+#[derive(Default)]
+struct Misses {
+    seen: AtomicUsize,
+    cancel_at: usize,
+    cancel: Arc<AtomicBool>,
+}
+
+fn serve(files: HashMap<String, Vec<u8>>, hits: Arc<AtomicUsize>, misses: Arc<Misses>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let files = Arc::new(files);
@@ -21,13 +37,14 @@ fn serve(files: HashMap<String, Vec<u8>>, hits: Arc<AtomicUsize>) -> String {
             let Ok(stream) = stream else { continue };
             let files = Arc::clone(&files);
             let hits = Arc::clone(&hits);
-            std::thread::spawn(move || answer(stream, &files, &hits));
+            let misses = Arc::clone(&misses);
+            std::thread::spawn(move || answer(stream, &files, &hits, &misses));
         }
     });
     format!("http://{addr}")
 }
 
-fn answer(mut stream: TcpStream, files: &HashMap<String, Vec<u8>>, hits: &AtomicUsize) {
+fn answer(mut stream: TcpStream, files: &HashMap<String, Vec<u8>>, hits: &AtomicUsize, misses: &Misses) {
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     let mut first = String::new();
     if reader.read_line(&mut first).is_err() {
@@ -45,7 +62,13 @@ fn answer(mut stream: TcpStream, files: &HashMap<String, Vec<u8>>, hits: &Atomic
     hits.fetch_add(1, Ordering::Relaxed);
     let (status, body) = match files.get(&path) {
         Some(b) => ("200 OK", b.clone()),
-        None => ("404 Not Found", Vec::new()),
+        None => {
+            if misses.seen.fetch_add(1, Ordering::SeqCst) + 1 == misses.cancel_at {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                misses.cancel.store(true, Ordering::SeqCst);
+            }
+            ("404 Not Found", Vec::new())
+        }
     };
     let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
     let _ = stream.write_all(head.as_bytes());
@@ -59,6 +82,7 @@ struct Recorder {
     replaced: AtomicUsize,
     refuse: bool,
     last_progress: Mutex<(u64, u64)>,
+    first_progress: Mutex<Option<(u64, u64)>>,
     sizes: Mutex<(u64, u64)>,
 }
 
@@ -72,6 +96,7 @@ impl Events for Recorder {
         *self.sizes.lock().unwrap() = (pending, disk);
     }
     fn progress(&self, written: u64, total: u64, _f: u32, _ft: u32) {
+        self.first_progress.lock().unwrap().get_or_insert((written, total));
         let mut p = self.last_progress.lock().unwrap();
         if written >= p.0 {
             *p = (written, total);
@@ -95,6 +120,10 @@ fn pattern(seed: u8, len: usize) -> Vec<u8> {
 }
 
 fn fixture() -> Fixture {
+    fixture_missing(false, Arc::new(Misses::default()))
+}
+
+fn fixture_missing(last_chunk: bool, misses: Arc<Misses>) -> Fixture {
     let mut c1 = chunk(1, 4096);
     let mut c2 = chunk(2, 2048);
     let mut c3 = chunk(3, 1000);
@@ -157,10 +186,13 @@ fn fixture() -> Fixture {
     let mut served = HashMap::new();
     served.insert("/Builds/x/test.manifest".to_string(), manifest_bytes);
     for (info, data) in [(&c1, &d1), (&c2, &d2), (&c3, &d3)] {
+        if last_chunk && info.guid == c3.guid {
+            continue;
+        }
         served.insert(format!("/Builds/x/{}", parsed.chunk_path(info)), encode(data, true));
     }
     let hits = Arc::new(AtomicUsize::new(0));
-    let base = serve(served, Arc::clone(&hits));
+    let base = serve(served, Arc::clone(&hits), misses);
     Fixture {
         base,
         hits,
@@ -259,6 +291,119 @@ fn a_cancelled_run_reports_cancel() {
     let cancel = AtomicBool::new(true);
     let events = Recorder::default();
     assert_eq!(run(&request(&fx, &game), &cancel, &events).unwrap_err(), Stop::Cancelled);
+    let _ = fs::remove_dir_all(&game);
+}
+
+fn kept_c(fx: &Fixture, game: &Path) -> bool {
+    let c = &fx.expected[1].1;
+    let partial = game.join(staging::DIR_NAME).join(staging::partial_name("b/c.bin", c.len() as u64, Some(Sha1::digest(c).into())));
+    partial.is_file() && staging::list_path(&partial).is_file()
+}
+
+#[test]
+fn a_chunk_that_cannot_be_fetched_fails_and_keeps_written_parts() {
+    let misses = Arc::new(Misses::default());
+    let fx = fixture_missing(true, Arc::clone(&misses));
+    let game = temp_game("fetch-fail");
+    let cancel = AtomicBool::new(false);
+    let err = run(&request(&fx, &game), &cancel, &Recorder::default()).unwrap_err();
+    assert!(matches!(&err, Stop::Failed(m) if m.starts_with("Download failed: ")), "{err:?}");
+    assert_eq!(misses.seen.load(Ordering::SeqCst), crate::fetch_core::MAX_ITEM_ATTEMPTS as usize);
+    assert!(kept_c(&fx, &game));
+    let _ = fs::remove_dir_all(&game);
+}
+
+#[test]
+fn a_cancel_during_the_last_fetch_attempt_reports_cancel_and_keeps_written_parts() {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let last = crate::fetch_core::MAX_ITEM_ATTEMPTS as usize;
+    let misses = Arc::new(Misses { seen: AtomicUsize::new(0), cancel_at: last, cancel: Arc::clone(&cancel) });
+    let fx = fixture_missing(true, Arc::clone(&misses));
+    let game = temp_game("fetch-cancel");
+    let events = Recorder::default();
+    assert_eq!(run(&request(&fx, &game), &cancel, &events).unwrap_err(), Stop::Cancelled);
+    assert_eq!(misses.seen.load(Ordering::SeqCst), last);
+    assert!(events.logs.lock().unwrap().iter().any(|l| l.contains(&format!("failed after {last} attempts"))));
+    assert!(kept_c(&fx, &game));
+    let _ = fs::remove_dir_all(&game);
+}
+
+fn place_partial(fx: &Fixture, game: &Path, data: &[u8], list: &str) -> PathBuf {
+    let stage = staging::recover(game).unwrap();
+    let a = &fx.expected[0].1;
+    let partial = stage.join(staging::partial_name("a.bin", 4000, Some(Sha1::digest(a).into())));
+    fs::write(&partial, data).unwrap();
+    fs::write(staging::list_path(&partial), list).unwrap();
+    partial
+}
+
+fn place_done_c(fx: &Fixture, game: &Path) {
+    fs::create_dir_all(game.join("b")).unwrap();
+    fs::write(game.join("b/c.bin"), &fx.expected[1].1).unwrap();
+}
+
+#[test]
+fn a_paused_install_resumes_from_its_written_parts() {
+    let fx = fixture();
+    let game = temp_game("resume");
+    place_done_c(&fx, &game);
+    place_partial(&fx, &game, &fx.expected[0].1[..3000], "0\n");
+    let stage = game.join(staging::DIR_NAME);
+    fs::write(stage.join(staging::partial_name("gone.bin", 9, None)), b"old").unwrap();
+
+    let events = Recorder::default();
+    run(&request(&fx, &game), &AtomicBool::new(false), &events).unwrap();
+    for (path, bytes) in &fx.expected {
+        assert_eq!(&fs::read(game.join(path)).unwrap(), bytes, "{path}");
+    }
+    assert_eq!(fx.hits.load(Ordering::Relaxed), 2, "the manifest and the one chunk still missing");
+    assert_eq!(*events.first_progress.lock().unwrap(), Some((2096 + 3000, 6196)));
+    assert_eq!(*events.last_progress.lock().unwrap(), (6196, 6196));
+    assert!(events.logs.lock().unwrap().iter().any(|l| l == "resuming a.bin with 3000 of 4000 bytes written"));
+    assert!(!stage.exists());
+    let _ = fs::remove_dir_all(&game);
+}
+
+#[test]
+fn a_part_written_out_of_order_is_kept_too() {
+    let fx = fixture();
+    let game = temp_game("resume-tail");
+    place_done_c(&fx, &game);
+    let mut data = vec![0u8; 3000];
+    data.extend_from_slice(&fx.expected[0].1[3000..]);
+    place_partial(&fx, &game, &data, "3000\n");
+    let events = Recorder::default();
+    run(&request(&fx, &game), &AtomicBool::new(false), &events).unwrap();
+    assert_eq!(fs::read(game.join("a.bin")).unwrap(), fx.expected[0].1);
+    assert_eq!(*events.first_progress.lock().unwrap(), Some((2096 + 1000, 6196)));
+    assert!(!game.join(staging::DIR_NAME).exists());
+    let _ = fs::remove_dir_all(&game);
+}
+
+#[test]
+fn a_partial_that_no_longer_matches_is_dropped() {
+    let fx = fixture();
+    let game = temp_game("badpartial");
+    place_partial(&fx, &game, &fx.expected[0].1[..1234], "1234\n");
+    let events = Recorder::default();
+    run(&request(&fx, &game), &AtomicBool::new(false), &events).unwrap();
+    assert_eq!(fs::read(game.join("a.bin")).unwrap(), fx.expected[0].1);
+    assert_eq!(*events.first_progress.lock().unwrap(), Some((0, 6196)));
+    assert!(!game.join(staging::DIR_NAME).exists());
+    let _ = fs::remove_dir_all(&game);
+}
+
+#[test]
+fn a_damaged_partial_fails_its_check_and_is_not_kept() {
+    let fx = fixture();
+    let game = temp_game("damagedpartial");
+    place_partial(&fx, &game, &[0u8; 3000], "0\n");
+    let err = run(&request(&fx, &game), &AtomicBool::new(false), &Recorder::default()).unwrap_err();
+    assert_eq!(err, Stop::Failed("SHA-1 mismatch for a.bin".into()));
+    assert!(staging::partials(&game.join(staging::DIR_NAME)).is_empty());
+    let retry = Recorder::default();
+    run(&request(&fx, &game), &AtomicBool::new(false), &retry).unwrap();
+    assert_eq!(fs::read(game.join("a.bin")).unwrap(), fx.expected[0].1);
     let _ = fs::remove_dir_all(&game);
 }
 

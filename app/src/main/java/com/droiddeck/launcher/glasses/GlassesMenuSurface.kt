@@ -38,6 +38,7 @@ class GlassesMenuSurface(
     private val renderer = MenuRenderer()
 
     init {
+        defaultFocusHighlightEnabled = false
         setEGLContextClientVersion(2)
         setEGLConfigChooser(8, 8, 8, 8, 0, 0)
         preserveEGLContextOnPause = true
@@ -63,7 +64,6 @@ class GlassesMenuSurface(
     override fun onDetachedFromWindow() {
         close()
         super.onDetachedFromWindow()
-        // GLSurfaceView may exit its GL thread before queued cleanup is consumed.
         releaseInput()
     }
 

@@ -11,6 +11,8 @@ class StoreGameSidecar(
     val title: String,
     val exe: String,
     val launcher: String? = null,
+    /** The working directory a store's launch task asks for: "" is the game folder, null means the exe's folder. */
+    val workdir: String? = null,
     val args: List<String> = emptyList(),
     val env: Map<String, String> = emptyMap(),
     val installVersion: String = "",
@@ -30,12 +32,12 @@ class StoreGameSidecar(
     fun launcherFile(folder: File): File? = launcher?.takeIf { it.isNotEmpty() }?.let { File(folder, it) }
 
     fun copy(
-        exe: String = this.exe, launcher: String? = this.launcher, args: List<String> = this.args,
+        exe: String = this.exe, launcher: String? = this.launcher, workdir: String? = this.workdir, args: List<String> = this.args,
         env: Map<String, String> = this.env, installVersion: String = this.installVersion,
         installedAt: Long = this.installedAt, cover: String? = this.cover, hero: String? = this.hero,
         extra: Map<String, String> = this.extra, state: String = this.state, epic: EpicOptions = this.epic, cloud: Boolean = this.cloud, achievements: Boolean = this.achievements,
         logo: String? = this.logo,
-    ) = StoreGameSidecar(store, id, title, exe, launcher, args, env, installVersion, installedAt, cover, hero, extra, state, epic, cloud, achievements, logo)
+    ) = StoreGameSidecar(store, id, title, exe, launcher, workdir, args, env, installVersion, installedAt, cover, hero, extra, state, epic, cloud, achievements, logo)
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("version", VERSION)
@@ -48,6 +50,7 @@ class StoreGameSidecar(
         if (store != Store.AMAZON) put("cloud", cloud)
         if (store == Store.GOG) put("achievements", achievements)
         if (!launcher.isNullOrEmpty()) put("launcher", launcher)
+        if (workdir != null) put("workdir", workdir)
         if (args.isNotEmpty()) put("args", JSONArray(args))
         if (env.isNotEmpty()) put("env", JSONObject(env as Map<*, *>))
         if (installVersion.isNotEmpty()) put("installVersion", installVersion)
@@ -58,12 +61,14 @@ class StoreGameSidecar(
         if (extra.isNotEmpty()) put("extra", JSONObject(extra as Map<*, *>))
     }
 
-    fun write(folder: File) {
-        folder.mkdirs()
-        val file = File(folder, FILE_NAME)
-        val tmp = File(folder, "$FILE_NAME.tmp")
-        tmp.writeText(toJson().toString(2))
-        if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+    fun write(folder: File, create: Boolean = true) {
+        synchronized(lock) {
+            if (create) folder.mkdirs()
+            val file = File(folder, FILE_NAME)
+            val tmp = File(folder, "$FILE_NAME.tmp")
+            tmp.writeText(toJson().toString(2))
+            if (!tmp.renameTo(file)) java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
     }
 
     companion object {
@@ -72,6 +77,9 @@ class StoreGameSidecar(
         const val STATE_INSTALLED = "installed"
         const val STATE_INSTALLING = "installing"
         const val STATE_UPDATING = "updating"
+        /** In [extra]: the build's platform; absent means Windows. */
+        const val PLATFORM = "platform"
+        const val LINUX = "linux"
 
         fun file(folder: File): File = File(folder, FILE_NAME)
 
@@ -80,24 +88,26 @@ class StoreGameSidecar(
                 .mapNotNull { read(it) }
                 .firstOrNull { it.store == store && it.id == id }
 
+        private val lock = Any()
+
+        fun <T> withoutUpdates(block: () -> T): T = synchronized(lock, block)
+
+        fun update(folder: File, change: (StoreGameSidecar) -> StoreGameSidecar?): StoreGameSidecar? = synchronized(lock) {
+            read(folder)?.let(change)?.also { next ->
+                runCatching { next.write(folder, create = false) }.onFailure { if (folder.isDirectory) throw it }
+            }?.let { read(folder) }
+        }
+
         fun updateEpic(folder: File, change: (EpicOptions) -> EpicOptions): StoreGameSidecar? {
-            val current = read(folder) ?: return null
-            val next = current.copy(epic = change(current.epic))
-            next.write(folder)
-            return read(folder)?.takeIf { it.epic == next.epic }
+            var next: EpicOptions? = null
+            return update(folder) { current -> current.copy(epic = change(current.epic).also { next = it }) }?.takeIf { it.epic == next }
         }
 
-        fun updateCloud(folder: File, on: Boolean): StoreGameSidecar? {
-            val current = read(folder) ?: return null
-            current.copy(cloud = on).write(folder)
-            return read(folder)?.takeIf { it.cloud == on }
-        }
+        fun updateCloud(folder: File, on: Boolean): StoreGameSidecar? =
+            update(folder) { it.copy(cloud = on) }?.takeIf { it.cloud == on }
 
-        fun updateAchievements(folder: File, on: Boolean): StoreGameSidecar? {
-            val current = read(folder) ?: return null
-            current.copy(achievements = on).write(folder)
-            return read(folder)?.takeIf { it.achievements == on }
-        }
+        fun updateAchievements(folder: File, on: Boolean): StoreGameSidecar? =
+            update(folder) { it.copy(achievements = on) }?.takeIf { it.achievements == on }
 
         fun read(folder: File): StoreGameSidecar? {
             val f = file(folder)
@@ -116,13 +126,16 @@ class StoreGameSidecar(
             if (exe.isEmpty() && state == STATE_INSTALLED) return null
             if (exe.isNotEmpty() && !relativeInside(exe)) return null
             val launcher = o.optString("launcher", "").replace('\\', '/').takeIf { it.isNotEmpty() && relativeInside(it) }
-            val args = o.optJSONArray("args")?.let { a -> List(a.length()) { a.optString(it) }.filter { it.isNotEmpty() } } ?: emptyList()
+            val workdir = if (!o.has("workdir")) null else o.optString("workdir", "")
+                .replace('\\', '/').removePrefix("./").trimEnd('/')
+                .let { if (it.isEmpty() || it == ".") "" else it.takeIf(::relativeInside) }
+            val args = o.optJSONArray("args")?.let { a -> List(a.length()) { a.optString(it) }.filter { store == Store.GOG || it.isNotEmpty() } } ?: emptyList()
             val env = LinkedHashMap<String, String>()
             o.optJSONObject("env")?.let { e -> e.keys().forEach { k -> env[k] = e.optString(k) } }
             val extra = LinkedHashMap<String, String>()
             o.optJSONObject("extra")?.let { e -> e.keys().forEach { k -> extra[k] = e.optString(k) } }
             return StoreGameSidecar(
-                store, id, title, exe, launcher, args, env,
+                store, id, title, exe, launcher, workdir = workdir, args = args, env = env,
                 installVersion = o.optString("installVersion", ""),
                 installedAt = o.optLong("installedAt", 0L),
                 cover = o.optString("cover", "").ifEmpty { null },

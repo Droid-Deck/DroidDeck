@@ -7,7 +7,6 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
-/** One connection owns two TCP channels. All control requests are serialized off the UI thread. */
 internal class XrealLink internal constructor(
     private val connector: XrealConnector,
     private val listener: Listener,
@@ -31,7 +30,7 @@ internal class XrealLink internal constructor(
     private val worker = Thread(::run, "xreal-control").apply { isDaemon = true; start() }
 
     companion object {
-        fun open(context: Context, listener: Listener, model: XrealModel) =
+        fun open(context: Context, model: XrealModel, listener: Listener) =
             XrealLink(AndroidXrealConnector(context), listener, model)
     }
 
@@ -47,9 +46,9 @@ internal class XrealLink internal constructor(
         val valid = when (msgId) {
             VitureProtocol.MSG_GET_DISPLAY -> true
             VitureProtocol.MSG_DISPLAY -> model.supportsDisplayMode(value)
-            VitureProtocol.MSG_BRIGHTNESS -> model.brightnessMax > 0 && value in 0..model.brightnessMax
-            VitureProtocol.MSG_FILM -> model.hasSunblock && value in 0..1
-            else -> false // No guessed volume, sensor-rate, or VITURE wire commands.
+            VitureProtocol.MSG_BRIGHTNESS -> model.hardwareControls && value in 0..model.brightnessMax
+            VitureProtocol.MSG_FILM -> !model.stereoOnlyControl && value in 0..1
+            else -> false
         }
         return valid && commands.offer(Command(msgId, value))
     }
@@ -69,7 +68,7 @@ internal class XrealLink internal constructor(
                 val current = channels
                 reports = Thread({
                     try {
-                        var filter = XrealOrientationFilter()
+                        var filter = XrealOrientationFilter(model)
                         var wasTracking = false
                         var lastSensor = System.nanoTime()
                         while (running && connection.get() === current) {
@@ -78,7 +77,7 @@ internal class XrealLink internal constructor(
                             if (sample != null) {
                                 lastSensor = System.nanoTime()
                                 val enabled = tracking
-                                if (enabled && !wasTracking) filter = XrealOrientationFilter()
+                                if (enabled && !wasTracking) filter = XrealOrientationFilter(model)
                                 wasTracking = enabled
                                 if (enabled) filter.update(sample)?.let {
                                     if (running && ready && tracking && connection.get() === current)
@@ -90,7 +89,7 @@ internal class XrealLink internal constructor(
                         }
                     } catch (e: Exception) {
                         failure.set(e)
-                        current.close() // Wake a control read immediately.
+                        current.close()
                     }
                 }, "xreal-reports").apply { isDaemon = true; start() }
                 ready = true
@@ -147,7 +146,7 @@ internal class XrealLink internal constructor(
         tracking = false
         commands.clear()
         connection.getAndSet(null)?.close()
-        connector.close() // Includes sockets still inside connect().
+        connector.close()
         worker.interrupt()
     }
 }
@@ -157,47 +156,74 @@ internal class XrealControl(
     private val settleDelayMs: Long = 150,
     private val model: XrealModel = XrealModel.ONE_S,
 ) {
+    private val stereoOnly get() = model.stereoOnlyControl
     private var transaction = 0
     private fun exchange(command: Int, value: Int? = null): ByteArray {
         transaction = if (transaction == Int.MAX_VALUE) 1 else transaction + 1
         channels.controlOutput.write(XrealProtocol.request(command, transaction, value))
         channels.controlOutput.flush()
         val deadline = System.nanoTime() + 3_000_000_000L
-        repeat(32) { // Bound unsolicited button/status packets and stale responses.
+        repeat(32) {
             if (System.nanoTime() > deadline) throw IOException("XREAL control timed out")
             XrealProtocol.response(XrealProtocol.read(channels.controlInput), command, transaction)?.let { return it }
         }
         throw IOException("XREAL control response was not received")
     }
-    fun display(): Int = awaitDisplay { true }
-    fun changeDisplay(mode: Int): Int {
-        require(model.supportsDisplayMode(mode)) { "Unsupported ${model.name} display mode: $mode" }
-        val stereo = mode == 5
-        set(XrealProtocol.SET_INPUT, if (stereo) 1 else 0)
-        // One firmware can restore mode 9 and reject the legacy 2/3/4 EDIDs.
-        // Let SET_INPUT restore its native mode; Android selects advertised refresh rates.
-        if (model === XrealModel.ONE && !stereo) return awaitDisplay { it != 5 }
-        var requested = false
-        return awaitDisplay { current ->
-            if (current == mode) true else {
-                // 1S switches EDID with SET_INPUT; One may require SET_DISPLAY.
-                if (!requested && (model === XrealModel.ONE || (current == 5) == stereo)) {
-                    val reply = exchange(XrealProtocol.SET_DISPLAY, mode)
-                    if (XrealProtocol.acknowledged(reply)) requested = true
-                    else if (!XrealProtocol.busy(reply)) commandFailed(XrealProtocol.SET_DISPLAY, reply)
-                }
-                false
+    fun display(): Int {
+        if (stereoOnly) return stereoDisplay()
+        val reply = exchange(XrealProtocol.GET_DISPLAY)
+        return XrealProtocol.numeric(reply)?.takeIf(model::supportsDisplayMode)
+            ?: throw IOException("Unsupported XREAL display response: ${reply.take(32).joinToString("") { "%02x".format(it) }}")
+    }
+    private fun stereoDisplay(): Int {
+        val reply = exchange(XrealProtocol.GET_INPUT)
+        return when {
+            XrealProtocol.acknowledged(reply) -> XrealModel.NATIVE_60HZ
+            else -> when (XrealProtocol.numeric(reply)) {
+                0 -> XrealModel.NATIVE_60HZ
+                1 -> 5
+                else -> throw IOException("Unsupported XREAL stereo response: ${reply.take(32).joinToString("") { "%02x".format(it) }}")
             }
         }
     }
-    private fun awaitDisplay(matches: (Int) -> Boolean): Int {
+    fun changeDisplay(mode: Int): Int {
+        require(model.supportsDisplayMode(mode))
+        val stereo = mode == 5
+        set(XrealProtocol.SET_INPUT, if (stereo) 1 else 0)
+        if (model === XrealModel.ONE) {
+            switchOne(stereo)
+            return mode
+        }
+        val current = awaitDisplay { (it == 5) == stereo }
+        if (current == mode || stereoOnly) return current
+        set(XrealProtocol.SET_DISPLAY, mode)
+        return awaitDisplay { it == mode }
+    }
+    // The One can keep its 2D display mode after SET_INPUT. It reports busy (error 5001) while that is pending.
+    private fun switchOne(stereo: Boolean) {
+        var requested = false
+        awaitDisplay(fromInput = false) { current ->
+            if ((current == 5) == stereo) return@awaitDisplay true
+            if (stereo && !requested) {
+                val reply = exchange(XrealProtocol.SET_DISPLAY, 5)
+                if (XrealProtocol.acknowledged(reply)) requested = true
+                else if (!XrealProtocol.busy(reply)) notAcknowledged(XrealProtocol.SET_DISPLAY, reply)
+            }
+            false
+        }
+    }
+    private fun awaitDisplay(fromInput: Boolean = stereoOnly, matches: (Int) -> Boolean): Int {
         val deadline = System.nanoTime() + 8_000_000_000L
         repeat(40) {
-            val reply = exchange(XrealProtocol.GET_DISPLAY)
-            val value = XrealProtocol.numeric(reply)
-            if (value != null && matches(value)) return value
-            if (value == null && !XrealProtocol.acknowledged(reply))
-                throw IOException("Invalid XREAL display response: ${hex(reply)}")
+            if (fromInput) {
+                stereoDisplay().let { if (matches(it)) return it }
+            } else {
+                val reply = exchange(XrealProtocol.GET_DISPLAY)
+                val value = XrealProtocol.numeric(reply)
+                if (value != null && matches(value)) return value
+                if (value == null && !XrealProtocol.acknowledged(reply))
+                    throw IOException("Invalid XREAL display transition response")
+            }
             if (System.nanoTime() > deadline) throw IOException("XREAL display transition timed out")
             Thread.sleep(settleDelayMs)
         }
@@ -205,10 +231,9 @@ internal class XrealControl(
     }
     fun set(command: Int, value: Int) {
         val reply = exchange(command, value)
-        if (!XrealProtocol.acknowledged(reply)) commandFailed(command, reply)
+        if (!XrealProtocol.acknowledged(reply)) notAcknowledged(command, reply)
     }
-    private fun commandFailed(command: Int, reply: ByteArray): Nothing =
-        throw IOException("XREAL command %04x was not acknowledged: %s".format(command, hex(reply)))
-
-    private fun hex(reply: ByteArray) = reply.take(32).joinToString("") { "%02x".format(it) }
+    private fun notAcknowledged(command: Int, reply: ByteArray): Nothing =
+        throw IOException("XREAL command %04x was not acknowledged: %s".format(
+            command, reply.take(32).joinToString("") { "%02x".format(it) }))
 }

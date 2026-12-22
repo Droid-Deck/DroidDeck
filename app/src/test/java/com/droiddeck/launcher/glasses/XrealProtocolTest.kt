@@ -69,6 +69,96 @@ class XrealProtocolTest {
         assertEquals(26, output.size())
     }
 
+    @Test fun stereoOnlyControlSwitches3dWithoutDisplayModeCommands() {
+        for (model in listOf(XrealModel.ONE_PRO, XrealModel.AURA)) {
+            assertFalse(model.hardwareControls)
+            assertFalse(model.hasSunblock)
+            assertEquals(listOf(60), model.rates2d)
+            assertFalse(model.supportsDisplayMode(9))
+            assertFalse(model.supportsDisplayMode(3))
+            val output = ByteArrayOutputStream()
+            val replies = response(XrealProtocol.GET_INPUT, 1, byteArrayOf(0x22, 0)) +
+                response(XrealProtocol.SET_INPUT, 2, byteArrayOf(0x22, 0)) +
+                response(XrealProtocol.GET_INPUT, 3, byteArrayOf(0x22, 2, 0x10, 1))
+            val control = XrealControl(channels(replies.inputStream(), output), model = model, settleDelayMs = 0)
+            assertEquals(XrealModel.NATIVE_60HZ, control.display())
+            assertEquals(5, control.changeDisplay(5))
+            val written = output.toByteArray().inputStream()
+            val commands = List(3) { XrealProtocol.read(written).command }
+            assertEquals(listOf(XrealProtocol.GET_INPUT, XrealProtocol.SET_INPUT, XrealProtocol.GET_INPUT), commands)
+            assertFalse(commands.any { it == XrealProtocol.GET_DISPLAY || it == XrealProtocol.SET_DISPLAY })
+        }
+    }
+
+    @Test fun oneSetsTheStereoDisplayModeWhenTheInputCommandLeavesIn2d() {
+        for (initial in listOf(2, 9)) {
+            val output = ByteArrayOutputStream()
+            val replies = response(XrealProtocol.SET_INPUT, 1, byteArrayOf(0x22, 0)) +
+                response(XrealProtocol.GET_DISPLAY, 2, byteArrayOf(0x22, 2, 0x10, initial.toByte())) +
+                response(XrealProtocol.SET_DISPLAY, 3, byteArrayOf(0x22, 0)) +
+                response(XrealProtocol.GET_DISPLAY, 4, byteArrayOf(0x22, 0)) +
+                response(XrealProtocol.GET_DISPLAY, 5, byteArrayOf(0x22, 2, 0x10, 5))
+            val control = XrealControl(channels(replies.inputStream(), output), 0, XrealModel.ONE)
+            assertEquals(5, control.changeDisplay(5))
+            assertEquals(listOf(XrealProtocol.SET_INPUT, XrealProtocol.GET_DISPLAY, XrealProtocol.SET_DISPLAY,
+                XrealProtocol.GET_DISPLAY, XrealProtocol.GET_DISPLAY), commands(output))
+        }
+    }
+
+    @Test fun oneRetriesABusyWriteButDoesNotResendAnAcknowledgedWrite() {
+        val busy = byteArrayOf(0x22, 3, 8, 0x89.toByte(), 0x27)
+        val unchanged = byteArrayOf(0x22, 2, 0x10, 2)
+        val output = ByteArrayOutputStream()
+        val replies = response(XrealProtocol.SET_INPUT, 1, byteArrayOf(0x22, 0)) +
+            response(XrealProtocol.GET_DISPLAY, 2, unchanged) +
+            response(XrealProtocol.SET_DISPLAY, 3, busy) +
+            response(XrealProtocol.GET_DISPLAY, 4, unchanged) +
+            response(XrealProtocol.SET_DISPLAY, 5, byteArrayOf(0x22, 0)) +
+            response(XrealProtocol.GET_DISPLAY, 6, unchanged) +
+            response(XrealProtocol.GET_DISPLAY, 7, byteArrayOf(0x22, 2, 0x10, 5))
+        assertEquals(5, XrealControl(channels(replies.inputStream(), output), 0, XrealModel.ONE).changeDisplay(5))
+        assertEquals(2, commands(output).count { it == XrealProtocol.SET_DISPLAY })
+    }
+
+    @Test fun oneRejectsNonBusyDisplayErrors() {
+        val replies = response(XrealProtocol.SET_INPUT, 1, byteArrayOf(0x22, 0)) +
+            response(XrealProtocol.GET_DISPLAY, 2, byteArrayOf(0x22, 2, 0x10, 2)) +
+            response(XrealProtocol.SET_DISPLAY, 3, byteArrayOf(0x22, 2, 8, 1))
+        val error = assertThrows(IOException::class.java) {
+            XrealControl(channels(replies.inputStream(), ByteArrayOutputStream()), 0, XrealModel.ONE).changeDisplay(5)
+        }
+        assertTrue(error.message!!.contains("275f"))
+    }
+
+    @Test fun oneBoundsAnUnconfirmedStereoSwitch() {
+        val unchanged = ByteArrayOutputStream().apply {
+            write(response(XrealProtocol.SET_INPUT, 1, byteArrayOf(0x22, 0)))
+            write(response(XrealProtocol.GET_DISPLAY, 2, byteArrayOf(0x22, 2, 0x10, 2)))
+            write(response(XrealProtocol.SET_DISPLAY, 3, byteArrayOf(0x22, 0)))
+            repeat(39) { write(response(XrealProtocol.GET_DISPLAY, it + 4, byteArrayOf(0x22, 2, 0x10, 2))) }
+        }
+        assertThrows(IOException::class.java) {
+            XrealControl(channels(unchanged.toByteArray().inputStream(), ByteArrayOutputStream()), 0,
+                XrealModel.ONE).changeDisplay(5)
+        }
+    }
+
+    @Test fun oneReturnsTo2dWithoutADisplayModeCommand() {
+        val output = ByteArrayOutputStream()
+        val replies = response(XrealProtocol.SET_INPUT, 1, byteArrayOf(0x22, 0)) +
+            response(XrealProtocol.GET_DISPLAY, 2, byteArrayOf(0x22, 2, 0x10, 5)) +
+            response(XrealProtocol.GET_DISPLAY, 3, byteArrayOf(0x22, 0)) +
+            response(XrealProtocol.GET_DISPLAY, 4, byteArrayOf(0x22, 2, 0x10, 9))
+        val control = XrealControl(channels(replies.inputStream(), output), 0, XrealModel.ONE)
+        assertEquals(XrealModel.NATIVE_60HZ, control.changeDisplay(XrealModel.NATIVE_60HZ))
+        assertEquals(listOf(XrealProtocol.SET_INPUT) + List(3) { XrealProtocol.GET_DISPLAY }, commands(output))
+    }
+
+    private fun commands(output: ByteArrayOutputStream): List<Int> {
+        val written = output.toByteArray().inputStream()
+        return buildList { while (written.available() > 0) add(XrealProtocol.read(written).command) }
+    }
+
     @Test fun unrelatedResponsesCannotKeepControlWaitingForever() {
         val replies = ByteArrayOutputStream().apply { repeat(32) { write(frame(0x272e, ByteArray(8))) } }
         val control = XrealControl(channels(replies.toByteArray().inputStream(), ByteArrayOutputStream()))
@@ -80,136 +170,8 @@ class XrealProtocolTest {
         val control = XrealControl(channels(response(0x275e, 1, reply).inputStream(), ByteArrayOutputStream()))
         assertEquals(29, control.display())
         assertEquals(29, XrealModel.ONE_S.mode(60, false))
-    }
-
-    @Test fun capturedOneMode9DoesNotDisconnectOrAuthorizeWritingIt() {
-        val output = ByteArrayOutputStream()
-        val replies = response(0x275e, 1, byteArrayOf(0x22, 2, 0x10, 9))
-        val control = XrealControl(channels(replies.inputStream(), output), 0, XrealModel.ONE)
-        assertEquals(9, control.display())
-        val written = output.size()
-        assertThrows(IllegalArgumentException::class.java) { control.changeDisplay(9) }
-        assertEquals(written, output.size())
-    }
-
-    @Test fun initialDisplayReadWaitsForATemporaryEmptyProperty() {
-        val replies = response(0x275e, 1, byteArrayOf(0x22, 0)) +
-            response(0x275e, 2, byteArrayOf(0x22, 2, 0x10, 2))
-        assertEquals(2, XrealControl(channels(replies.inputStream(), ByteArrayOutputStream()), 0,
-            XrealModel.ONE).display())
-    }
-
-    @Test fun oneCanExplicitlySwitchEdidWhenInputModeLeavesItUnchanged() {
-        for (initial in listOf(2, 9)) {
-            val target = 5
-            val output = ByteArrayOutputStream()
-            val replies = response(0x2822, 1, byteArrayOf(0x22, 0)) +
-                response(0x275e, 2, byteArrayOf(0x22, 2, 0x10, initial.toByte())) +
-                response(0x275f, 3, byteArrayOf(0x22, 0)) +
-                response(0x275e, 4, byteArrayOf(0x22, 0)) +
-                response(0x275e, 5, byteArrayOf(0x22, 2, 0x10, target.toByte()))
-            assertEquals(target, XrealControl(channels(replies.inputStream(), output), 0,
-                XrealModel.ONE).changeDisplay(target))
-            val requests = output.toByteArray().inputStream()
-            assertEquals(XrealProtocol.SET_INPUT, XrealProtocol.read(requests).command)
-            assertEquals(XrealProtocol.GET_DISPLAY, XrealProtocol.read(requests).command)
-            assertEquals(XrealProtocol.SET_DISPLAY, XrealProtocol.read(requests).command)
-            repeat(2) { assertEquals(XrealProtocol.GET_DISPLAY, XrealProtocol.read(requests).command) }
-            assertEquals(0, requests.available())
-        }
-    }
-
-    @Test fun oneRestoresFirmwareNativeMode9WithoutSendingRejectedLegacyEdids() {
-        for (requested in 2..4) {
-            val output = ByteArrayOutputStream()
-            val replies = response(0x2822, 1, byteArrayOf(0x22, 0)) +
-                response(0x275e, 2, byteArrayOf(0x22, 2, 0x10, 5)) +
-                response(0x275e, 3, byteArrayOf(0x22, 0)) +
-                response(0x275e, 4, byteArrayOf(0x22, 2, 0x10, 9))
-            assertEquals(9, XrealControl(channels(replies.inputStream(), output), 0,
-                XrealModel.ONE).changeDisplay(requested))
-            val requests = output.toByteArray().inputStream()
-            assertEquals(XrealProtocol.SET_INPUT, XrealProtocol.read(requests).command)
-            repeat(3) { assertEquals(XrealProtocol.GET_DISPLAY, XrealProtocol.read(requests).command) }
-            assertEquals(0, requests.available())
-        }
-    }
-
-    @Test fun oneRetriesBusyEdidWritesUntilTheDisplayConfirmsTheTarget() {
-        val replies = response(0x2822, 1, byteArrayOf(0x22, 0)) +
-            response(0x275e, 2, byteArrayOf(0x22, 2, 0x10, 2)) +
-            response(0x275f, 3, byteArrayOf(0x22, 3, 8, 0x89.toByte(), 0x27)) +
-            response(0x275e, 4, byteArrayOf(0x22, 0)) +
-            response(0x275e, 5, byteArrayOf(0x22, 2, 0x10, 5))
-        assertEquals(5, XrealControl(channels(replies.inputStream(), ByteArrayOutputStream()), 0,
-            XrealModel.ONE).changeDisplay(5))
-    }
-
-    @Test fun oneRetriesABusyWriteButDoesNotResendAnAcknowledgedWrite() {
-        val output = ByteArrayOutputStream()
-        val replies = response(0x2822, 1, byteArrayOf(0x22, 0)) +
-            response(0x275e, 2, byteArrayOf(0x22, 2, 0x10, 2)) +
-            response(0x275f, 3, byteArrayOf(0x22, 3, 8, 0x89.toByte(), 0x27)) +
-            response(0x275e, 4, byteArrayOf(0x22, 2, 0x10, 2)) +
-            response(0x275f, 5, byteArrayOf(0x22, 0)) +
-            response(0x275e, 6, byteArrayOf(0x22, 2, 0x10, 2)) +
-            response(0x275e, 7, byteArrayOf(0x22, 2, 0x10, 5))
-        assertEquals(5, XrealControl(channels(replies.inputStream(), output), 0,
-            XrealModel.ONE).changeDisplay(5))
-        val requests = output.toByteArray().inputStream()
-        val commands = mutableListOf<Int>()
-        while (requests.available() > 0) commands += XrealProtocol.read(requests).command
-        assertEquals(2, commands.count { it == XrealProtocol.SET_DISPLAY })
-    }
-
-    @Test fun oneRejectsNonBusyDisplayErrors() {
-        val replies = response(0x2822, 1, byteArrayOf(0x22, 0)) +
-            response(0x275e, 2, byteArrayOf(0x22, 2, 0x10, 2)) +
-            response(0x275f, 3, byteArrayOf(0x22, 2, 8, 1))
-        val error = assertThrows(IOException::class.java) {
-            XrealControl(channels(replies.inputStream(), ByteArrayOutputStream()), 0,
-                XrealModel.ONE).changeDisplay(5)
-        }
-        assertTrue(error.message!!.contains("275f"))
-    }
-
-    @Test fun emptyStartupAndUnconfirmedStereoAreBounded() {
-        val empty = ByteArrayOutputStream().apply {
-            repeat(40) { write(response(0x275e, it + 1, byteArrayOf(0x22, 0))) }
-        }
-        assertThrows(IOException::class.java) {
-            XrealControl(channels(empty.toByteArray().inputStream(), ByteArrayOutputStream()), 0).display()
-        }
-        val unchanged = ByteArrayOutputStream().apply {
-            write(response(0x2822, 1, byteArrayOf(0x22, 0)))
-            write(response(0x275e, 2, byteArrayOf(0x22, 2, 0x10, 2)))
-            write(response(0x275f, 3, byteArrayOf(0x22, 0)))
-            repeat(39) { write(response(0x275e, it + 4, byteArrayOf(0x22, 2, 0x10, 2))) }
-        }
-        assertThrows(IOException::class.java) {
-            XrealControl(channels(unchanged.toByteArray().inputStream(), ByteArrayOutputStream()), 0,
-                XrealModel.ONE).changeDisplay(5)
-        }
-    }
-
-    @Test fun oneRestoresNative1080pAfterStereoWithoutRequesting1sMode() {
-        val output = ByteArrayOutputStream()
-        val replies = response(0x2822, 1, byteArrayOf(0x22, 0)) +
-            response(0x275e, 2, byteArrayOf(0x22, 0)) +
-            response(0x275e, 3, byteArrayOf(0x22, 2, 0x10, 2))
-        val control = XrealControl(channels(replies.inputStream(), output), 0, XrealModel.ONE)
-        assertEquals(2, control.changeDisplay(XrealModel.ONE.mode(60, false)))
-        val requests = output.toByteArray().inputStream()
-        assertEquals(XrealProtocol.SET_INPUT, XrealProtocol.read(requests).command)
-        repeat(2) { assertEquals(XrealProtocol.GET_DISPLAY, XrealProtocol.read(requests).command) }
-        assertEquals(0, requests.available())
-    }
-
-    @Test fun oneRejects1sDisplayModeWithoutWritingACommand() {
-        val output = ByteArrayOutputStream()
-        val control = XrealControl(channels(byteArrayOf().inputStream(), output), 0, XrealModel.ONE)
-        assertThrows(IllegalArgumentException::class.java) { control.changeDisplay(29) }
-        assertEquals(0, output.size())
+        assertEquals(29, XrealModel.AURA.mode(120, false))
+        assertEquals(5, XrealModel.AURA.mode(60, true))
     }
 
     @Test fun stereoWaitsForEdidChangeWithoutSendingASecondModeCommandWhileBusy() {
@@ -223,7 +185,6 @@ class XrealProtocolTest {
         assertEquals(0x2822, XrealProtocol.read(requests).command)
         repeat(3) { assertEquals(0x275e, XrealProtocol.read(requests).command) }
         assertEquals(0, requests.available())
-        // Actual 1S busy response remains an error, never a successful ack.
         assertFalse(XrealProtocol.acknowledged(byteArrayOf(0x22, 3, 8, 0x89.toByte(), 0x27)))
     }
 
@@ -238,6 +199,44 @@ class XrealProtocolTest {
         }
         val control = XrealControl(channels(stalled.toByteArray().inputStream(), ByteArrayOutputStream()), 0)
         assertThrows(IOException::class.java) { control.changeDisplay(5) }
+    }
+
+    @Test fun proPlusKeeps1080pModesSeparateFrom1sNative1200p() {
+        val pro = XrealModel.ONE_PRO_PLUS
+        assertEquals(9, pro.mode(60, false))
+        assertEquals(3, pro.mode(90, false))
+        assertEquals(4, pro.mode(120, false))
+        assertEquals(5, pro.mode(120, true))
+        assertFalse(pro.sbs90)
+        assertEquals(listOf(60, 90, 120), pro.rates2d)
+        assertEquals(57f, pro.diagonalFovDeg, 0f)
+        assertEquals(29, XrealModel.ONE_S.mode(60, false))
+        assertEquals(52f, XrealModel.ONE_S.diagonalFovDeg, 0f)
+    }
+
+    @Test fun proPlusRejects1sOnlyDisplayResponsesAndCommands() {
+        for (mode in listOf(2, 29)) {
+            val response = response(XrealProtocol.GET_DISPLAY, 1, byteArrayOf(0x22, 2, 0x10, mode.toByte()))
+            val output = ByteArrayOutputStream()
+            val control = XrealControl(channels(response.inputStream(), output), model = XrealModel.ONE_PRO_PLUS)
+            assertThrows(IOException::class.java) { control.display() }
+            output.reset()
+            assertThrows(IllegalArgumentException::class.java) { control.changeDisplay(mode) }
+            assertEquals(0, output.size())
+        }
+    }
+
+    @Test fun proPlusCanReturnFromStereoToIts1080p60HzMode() {
+        val output = ByteArrayOutputStream()
+        val replies = response(XrealProtocol.SET_INPUT, 1, byteArrayOf(0x22, 0)) +
+            response(XrealProtocol.GET_DISPLAY, 2, byteArrayOf(0x22, 0)) +
+            response(XrealProtocol.GET_DISPLAY, 3, byteArrayOf(0x22, 2, 0x10, 9))
+        val control = XrealControl(channels(replies.inputStream(), output), 0, XrealModel.ONE_PRO_PLUS)
+        assertEquals(9, control.changeDisplay(XrealModel.ONE_PRO_PLUS.mode(60, false)))
+        val requests = output.toByteArray().inputStream()
+        assertEquals(XrealProtocol.SET_INPUT, XrealProtocol.read(requests).command)
+        repeat(2) { assertEquals(XrealProtocol.GET_DISPLAY, XrealProtocol.read(requests).command) }
+        assertEquals(0, requests.available())
     }
 
     companion object {

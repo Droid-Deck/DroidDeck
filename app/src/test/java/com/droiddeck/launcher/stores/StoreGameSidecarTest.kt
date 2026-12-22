@@ -88,6 +88,38 @@ class StoreGameSidecarTest {
         assertTrue(StoreGameSidecar.read(folder)!!.cloud)
     }
 
+    @Test fun concurrentEditsOfOneSidecarAreAllKept() {
+        val folder = java.io.File(org.robolectric.RuntimeEnvironment.getApplication().filesDir, "concurrent-edits").apply { mkdirs() }
+        StoreGameSidecar(Store.EPIC, "c", "Game", "game.exe").write(folder)
+        val rounds = 40
+        val go = java.util.concurrent.CountDownLatch(1)
+        val writers = listOf("a", "b").map { name ->
+            Thread {
+                go.await()
+                repeat(rounds) { i -> StoreGameSidecar.update(folder) { it.copy(extra = it.extra + ("$name$i" to "1")) } }
+            }.apply { start() }
+        }
+        val toggler = Thread {
+            go.await()
+            repeat(rounds) { StoreGameSidecar.updateEpic(folder) { it.copy(offline = !it.offline) } }
+        }.apply { start() }
+        go.countDown()
+        (writers + toggler).forEach { it.join(30_000) }
+        val back = StoreGameSidecar.read(folder)!!
+        assertEquals(2 * rounds, back.extra.size)
+        assertFalse(back.epic.offline)
+        assertFalse(java.io.File(folder, StoreGameSidecar.FILE_NAME + ".tmp").exists())
+    }
+
+    @Test fun anUpdateThatDeclinesLeavesTheSidecarAlone() {
+        val folder = java.io.File(org.robolectric.RuntimeEnvironment.getApplication().filesDir, "declined-edit").apply { mkdirs() }
+        StoreGameSidecar(Store.GOG, "1", "Game", "game.exe").write(folder)
+        val before = java.io.File(folder, StoreGameSidecar.FILE_NAME).readText()
+        assertNull(StoreGameSidecar.update(folder) { null })
+        assertNull(StoreGameSidecar.update(java.io.File(folder, "missing")) { it })
+        assertEquals(before, java.io.File(folder, StoreGameSidecar.FILE_NAME).readText())
+    }
+
     @Test fun anInstallUnderWayHasNoExeYetAndIsNotInstalled() {
         val started = StoreGameSidecar(Store.EPIC, "Metalstorm", "Metalstorm", exe = "", state = StoreGameSidecar.STATE_INSTALLING)
         val back = StoreGameSidecar.parse(started.toJson().toString())!!
@@ -117,11 +149,42 @@ class StoreGameSidecarTest {
         val text = StoreLaunch.launcherText(sample.copy(exe = "Binaries/Win64/Celeste.exe"))
         assertTrue(text.contains("cd /d \"%~dp0Binaries\\Win64\"\r\n"))
         assertTrue(text.contains("set \"FOO=bar\"\r\n"))
-        assertTrue(text.contains("\r\n\"%~dp0Binaries\\Win64\\Celeste.exe\" -EpicPortal -epicusername=\"Some One\"\r\n"))
+        assertTrue(text.contains("\r\n%DD_P% \"%~dp0Binaries\\Win64\\Celeste.exe\" -EpicPortal -epicusername=\"Some One\" %*\r\n"))
         assertTrue(text.contains("set /p DD_X=<\"%~dp0.droiddeck-epic-code\""))
-        assertTrue(text.contains("set \"DD_X=\" & \"%~dp0Binaries\\Win64\\Celeste.exe\" -EpicPortal -epicusername=\"Some One\" -AUTH_LOGIN=unused -AUTH_PASSWORD=%DD_X% -AUTH_TYPE=exchangecode\r\n"))
+        assertTrue(text.contains("\r\n:signed\r\nset \"DD_O=\"\r\nif exist \"%~dp0.droiddeck-epic-ovt\" set DD_O=-epicovt=\"%~dp0.droiddeck-epic-ovt\"\r\n"))
+        assertTrue(text.contains("set \"DD_X=\" & set \"DD_O=\" & %DD_P% \"%~dp0Binaries\\Win64\\Celeste.exe\" -EpicPortal -epicusername=\"Some One\" -AUTH_LOGIN=unused -AUTH_PASSWORD=%DD_X% -AUTH_TYPE=exchangecode %DD_O% %*\r\n"))
+        assertEquals(1, text.split("\r\n").count { it.contains("%DD_O%") })
         assertFalse(text.contains("AUTH="))
         assertFalse(text.contains("DD_AUTH"))
+    }
+
+    @Test fun aPercentSignInTheExeOrWorkingDirectoryReachesTheLauncherEscaped() {
+        val text = StoreLaunch.launcherText(StoreGameSidecar(Store.EA, "Origin.OFR.1", "Percent", "bin/Game%1.exe"))
+        assertTrue(text.contains("cd /d \"%~dp0bin\"\r\n"))
+        assertTrue(text.contains("\r\n\"%~dp0bin\\Game%%1.exe\" %*\r\n"))
+        assertTrue(StoreLaunch.launcherText(sample.copy(exe = "a%b/game.exe", workdir = "a%b"))
+            .contains("cd /d \"%~dp0a%%b\"\r\n"))
+        assertTrue(StoreLaunch.launcherText(sample.copy(exe = "a%b/game.exe"))
+            .contains("cd /d \"%~dp0a%%b\"\r\n"))
+    }
+
+    @Test fun aWorkingDirectoryTravelsWithTheSidecar() {
+        val root = StoreGameSidecar(Store.GOG, "1207658924", "The Witcher", "System/witcher.exe", workdir = "")
+        assertTrue(root.toJson().has("workdir"))
+        assertEquals("", StoreGameSidecar.parse(root.toJson().toString())!!.workdir)
+        assertEquals("bin", StoreGameSidecar.parse(root.copy(workdir = "bin").toJson().toString())!!.workdir)
+        assertNull(StoreGameSidecar.parse(root.copy(workdir = null).toJson().toString())!!.workdir)
+        assertNull(StoreGameSidecar.parse("""{"store":"gog","id":"1","title":"T","exe":"game.exe"}""")!!.workdir)
+        assertNull(StoreGameSidecar.parse("""{"store":"gog","id":"1","title":"T","exe":"game.exe","workdir":"../x"}""")!!.workdir)
+    }
+
+    @Test fun theLauncherCdsIntoTheTaskWorkingDirectory() {
+        assertTrue(StoreLaunch.launcherText(sample.copy(exe = "System/witcher.exe", workdir = ""))
+            .contains("cd /d \"%~dp0\"\r\n"))
+        assertTrue(StoreLaunch.launcherText(sample.copy(exe = "bin/x64/game.exe", workdir = "bin/x64"))
+            .contains("cd /d \"%~dp0bin\\x64\"\r\n"))
+        assertTrue(StoreLaunch.launcherText(sample.copy(exe = "bin/game.exe", workdir = null))
+            .contains("cd /d \"%~dp0bin\"\r\n"))
     }
 
     @Test fun epicLauncherPrefersTheClientsArguments() {
@@ -138,11 +201,38 @@ class StoreGameSidecarTest {
                 "set /p DD_A=<\"%~dp0.droiddeck-epic-args\"",
                 "del \"%~dp0.droiddeck-epic-args\"",
                 "if exist \"%~dp0.droiddeck-epic-code\" del \"%~dp0.droiddeck-epic-code\"",
-                "set \"DD_A=\" & \"%~dp0Binaries\\Win64\\Celeste.exe\" %DD_A%",
+                "set \"DD_A=\" & %DD_P% \"%~dp0Binaries\\Win64\\Celeste.exe\" %DD_A% %*",
             ),
             lines.subList(client + 1, client + 6),
         )
-        assertTrue(text.endsWith("%DD_A%\r\n"))
+        assertTrue(text.endsWith("%DD_A% %*\r\n"))
+    }
+
+    private val parentLines = listOf(
+        "if \"%DD_EPIC_PARENT%\"==\"1\" set \"DD_P=1\"",
+        "if \"%DD_EPIC_PARENT%\"==\"0\" set \"DD_P=\"",
+        "if defined DD_P set \"SteamAppId=\"",
+        "if defined DD_P if not exist \"%DD_R%\\usr\\local\\lib\\droiddeck-epic\\EpicGamesLauncher.exe\" set \"DD_P=\"",
+        "if defined DD_P set DD_P=\"%DD_R%\\usr\\local\\lib\\droiddeck-epic\\EpicGamesLauncher.exe\"",
+    )
+
+    @Test fun epicTitlesThatCheckTheirParentStartUnderTheStandIn() {
+        for (id in listOf("9d2d0eb64d5c44529cece33fe2a46482", "8769e24080ea413b8ebca3f1b8c50951", "Heather", "7133a8c315324112a3eee2458f0a8242")) {
+            val lines = StoreLaunch.launcherText(StoreGameSidecar(Store.EPIC, id, "Rockstar title", "PlayGTAV.exe")).split("\r\n")
+            val on = lines.indexOf("set \"DD_P=1\"")
+            assertTrue(id, on > lines.indexOf("cd /d \"%~dp0\""))
+            assertEquals(parentLines, lines.subList(on + 1, on + 6))
+            assertEquals("if exist \"%~dp0.droiddeck-epic-args\" goto client", lines[on + 6])
+            assertEquals(3, lines.count { it.contains("%DD_P% \"%~dp0PlayGTAV.exe\"") })
+        }
+    }
+
+    @Test fun otherEpicGamesUseTheStandInOnlyWhenTheirEnvironmentAsksForIt() {
+        val lines = StoreLaunch.launcherText(sample).split("\r\n")
+        val off = lines.indexOf("set \"DD_P=\"")
+        assertTrue(off > 0)
+        assertFalse(lines.contains("set \"DD_P=1\""))
+        assertEquals(parentLines, lines.subList(off + 1, off + 6))
     }
 
     @Test fun gogLauncherHasNoEpicBlockAndIsOnlyWrittenWhenNeeded() {
@@ -154,5 +244,27 @@ class StoreGameSidecarTest {
         assertFalse(text.contains("droiddeck-epic-args"))
         assertEquals("\"two words\"", StoreLaunch.quoteArg("two words"))
         assertEquals("-x=\"a b\"", StoreLaunch.quoteArg("-x=\"a b\""))
+    }
+
+    @Test fun anUpdateWaitsForTheRemovalAndDoesNotBringTheGameBack() {
+        val root = java.nio.file.Files.createTempDirectory("sidecar-removal").toFile()
+        try {
+            val game = java.io.File(root, "Celeste")
+            sample.write(game)
+            var saved: StoreGameSidecar? = sample
+            val update = Thread { saved = StoreGameSidecar.update(game) { it.copy(installVersion = "2.0") } }
+            StoreGameSidecar.withoutUpdates {
+                update.start()
+                update.join(200)
+                assertTrue(update.isAlive)
+                StoreInstalls.deleteTree(game)
+            }
+            update.join(5000)
+            assertFalse(update.isAlive)
+            assertNull(saved)
+            assertFalse(game.exists())
+        } finally {
+            StoreInstalls.deleteTree(root)
+        }
     }
 }

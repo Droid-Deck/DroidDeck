@@ -1,7 +1,8 @@
 use crate::fetch_tuning::{
     budget_admits, connect_timeout, inflight_budget_bytes, retry_backoff_millis, AsyncFetchError,
     FetchFailKind, BOOTSTRAP_WINDOW, MAX_CHUNK_ATTEMPTS, NOMINAL_CHUNK_RESERVE_BYTES,
-    RATE_LIMIT_COOLDOWN_MS, SERVER_EXPLORE_EVERY, USER_AGENT, WINDOW_BPS_EWMA_ALPHA,
+    RATE_LIMIT_COOLDOWN_MS, SERVER_EXPLORE_EVERY, SERVER_FAULT_COOLDOWN_MS, USER_AGENT,
+    WINDOW_BPS_EWMA_ALPHA,
     WINDOW_COOLDOWN_MS, WINDOW_DECLINE_EPS, WINDOW_ERR_BURST_IMMEDIATE, WINDOW_ERR_RATE_HIGH,
     WINDOW_ERR_RATE_LOW, WINDOW_HARD_CAP, WINDOW_IMPROVE_EPS, WINDOW_LOG_EVERY_PROBES,
     WINDOW_MIN_FLOOR, WINDOW_PLATEAU_PATIENCE, WINDOW_PLATEAU_REARM_MAX_MS,
@@ -54,6 +55,9 @@ pub struct FetchOptions {
     pub process_workers: usize,
     pub label: String,
     pub stream: bool,
+    /// The most a buffered body of an item that asks for no range may hold, whatever length the server
+    /// declares or leaves out; refused while it is read. None leaves such bodies bounded only by a declared length.
+    pub body_limit: Option<fn(&FetchItem) -> Option<u64>>,
 }
 
 impl Default for FetchOptions {
@@ -67,6 +71,7 @@ impl Default for FetchOptions {
             process_workers: 2,
             label: String::new(),
             stream: false,
+            body_limit: None,
         }
     }
 }
@@ -607,6 +612,8 @@ fn classify_reqwest_error(err: &reqwest::Error) -> FetchFailKind {
         FetchFailKind::Timeout
     } else if err.is_connect() {
         FetchFailKind::Connect
+    } else if err.is_body() || err.is_decode() {
+        FetchFailKind::ServerFault
     } else {
         FetchFailKind::Other
     }
@@ -645,6 +652,7 @@ async fn fetch_once(
     http: &Http,
     url: &str,
     range: Option<(u64, u64)>,
+    max_body: Option<u64>,
     timeout: Duration,
     host_rx: &AtomicU64,
     started: Instant,
@@ -654,28 +662,48 @@ async fn fetch_once(
         let mut response = send_checked(http, url, range, None).await?;
         *ttfb = Some(started.elapsed());
         let content_length = response.content_length();
-        let mut body = Vec::with_capacity(content_length.unwrap_or(0).min(64 << 20) as usize);
+        // What the request is owed: the range asked for, else the length the server declared, never past
+        // the item's own limit. A body past it is refused while it is read, not after it has all been buffered.
+        let limit = match range.and_then(range_len) {
+            Some(n) => Some(n),
+            None => match (content_length, max_body) {
+                (Some(n), Some(m)) => Some(n.min(m)),
+                (n, m) => n.or(m),
+            },
+        };
+        let mut body = Vec::with_capacity(content_length.unwrap_or(0).min(limit.unwrap_or(u64::MAX)).min(64 << 20) as usize);
         loop {
             match response.chunk().await {
                 Ok(Some(piece)) => {
                     host_rx.fetch_add(piece.len() as u64, Ordering::Relaxed);
+                    if limit.is_some_and(|n| body.len() as u64 + piece.len() as u64 > n) {
+                        return Err(AsyncFetchError {
+                            message: format!("body longer than the {} bytes expected", limit.unwrap_or(0)),
+                            kind: FetchFailKind::ServerFault,
+                        });
+                    }
+                    let needed = body.len() + piece.len();
+                    if let Some(cap) = limit.filter(|_| needed > body.capacity()) {
+                        // Grow by doubling, but never past what the request may hold: the memory the
+                        // buffer owns is then what the in-flight budget reserved for it.
+                        let target = needed.max(body.capacity().saturating_mul(2)).min(cap as usize).max(needed);
+                        body.reserve_exact(target - body.len());
+                    }
                     body.extend_from_slice(&piece);
                 }
                 Ok(None) => break,
                 Err(err) => {
-                    let kind = if err.is_timeout() {
-                        FetchFailKind::Timeout
-                    } else {
-                        FetchFailKind::Other
-                    };
                     return Err(AsyncFetchError {
                         message: format!("http body: {err}"),
-                        kind,
+                        kind: classify_reqwest_error(&err),
                     });
                 }
             }
         }
         validate_body_len(body.len() as u64, content_length, range)?;
+        // The budget is charged the body's length from here until its sink finishes: capacity the growth
+        // left over is returned now so the memory held is the memory charged.
+        body.shrink_to_fit();
         Ok(body)
     };
     match tokio::time::timeout(timeout, whole).await {
@@ -882,6 +910,7 @@ async fn run_driver(ctx: DriverCtx<'_>) {
     } = ctx;
     let timeout = opts.timeout;
     let stream = opts.stream;
+    let body_limit = opts.body_limit;
 
     let http = match build_http(opts, per_host_cap) {
         Ok(http) => http,
@@ -1038,6 +1067,7 @@ async fn run_driver(ctx: DriverCtx<'_>) {
             };
             let url = url.to_string();
             let range = item.range;
+            let max_body = body_limit.and_then(|limit| limit(item));
 
             if use_retry {
                 retry.pop_front();
@@ -1082,7 +1112,7 @@ async fn run_driver(ctx: DriverCtx<'_>) {
                             .await
                             .map(Fetched::Streamed)
                         } else {
-                            fetch_once(http, &url, range, timeout, rx_counter, started, &mut ttfb)
+                            fetch_once(http, &url, range, max_body, timeout, rx_counter, started, &mut ttfb)
                                 .await
                                 .map(Fetched::Body)
                         }
@@ -1150,7 +1180,7 @@ async fn run_driver(ctx: DriverCtx<'_>) {
             Ok(Fetched::Body(body)) => {
                 let raw_len = body.len() as u64;
                 meter.record(done.server_idx, raw_len);
-                sched.on_success(done.server_idx, raw_len, done.elapsed);
+                sched.on_success(done.server_idx, raw_len, done.elapsed, now);
                 window.record_ok(done.elapsed.as_secs_f64() * 1000.0);
                 if raw_len >= done.reserve {
                     in_flight.fetch_add(raw_len - done.reserve, Ordering::Relaxed);
@@ -1172,7 +1202,7 @@ async fn run_driver(ctx: DriverCtx<'_>) {
             }
             Ok(Fetched::Streamed(total_len)) => {
                 meter.record(done.server_idx, total_len);
-                sched.on_success(done.server_idx, total_len, done.elapsed);
+                sched.on_success(done.server_idx, total_len, done.elapsed, now);
                 window.record_ok(done.elapsed.as_secs_f64() * 1000.0);
                 outstanding += 1;
                 if txs[done.idx % txs.len()]
@@ -1335,6 +1365,7 @@ struct ServerHealth {
     samples: u32,
     consecutive_errors: u32,
     cooldown_until: Option<Instant>,
+    fault_until: Option<Instant>,
 }
 
 struct FetchScheduler {
@@ -1412,7 +1443,7 @@ impl FetchScheduler {
         })
     }
 
-    fn on_success(&mut self, server_idx: usize, bytes: u64, elapsed: Duration) {
+    fn on_success(&mut self, server_idx: usize, bytes: u64, elapsed: Duration, now: Instant) {
         let secs = elapsed.as_secs_f64().max(0.001);
         let bps = bytes as f64 / secs;
         let h = &mut self.health[server_idx];
@@ -1423,7 +1454,12 @@ impl FetchScheduler {
         };
         h.samples = h.samples.saturating_add(1);
         h.consecutive_errors = 0;
-        h.cooldown_until = None;
+        if let Some(fault) = h.fault_until.filter(|until| *until > now) {
+            h.cooldown_until = Some(h.cooldown_until.map_or(fault, |current| current.max(fault)));
+        } else {
+            h.fault_until = None;
+            h.cooldown_until = None;
+        }
     }
 
     fn rest(&mut self, server_idx: usize, now: Instant, rest: Duration) {
@@ -1436,10 +1472,18 @@ impl FetchScheduler {
         let h = &mut self.health[server_idx];
         h.consecutive_errors = h.consecutive_errors.saturating_add(1);
         let mut backoff = retry_backoff_millis(h.consecutive_errors);
-        if kind == FetchFailKind::RateLimited {
-            backoff = backoff.max(RATE_LIMIT_COOLDOWN_MS);
+        match kind {
+            FetchFailKind::RateLimited => backoff = backoff.max(RATE_LIMIT_COOLDOWN_MS),
+            FetchFailKind::ServerFault => backoff = backoff.max(SERVER_FAULT_COOLDOWN_MS),
+            _ => {}
         }
-        h.cooldown_until = Some(now + Duration::from_millis(backoff));
+        let until = now + Duration::from_millis(backoff);
+        if kind == FetchFailKind::ServerFault {
+            h.fault_until = Some(now + Duration::from_millis(SERVER_FAULT_COOLDOWN_MS));
+        }
+        let current = h.cooldown_until.unwrap_or(until);
+        let fault = h.fault_until.unwrap_or(until);
+        h.cooldown_until = Some(current.max(fault).max(until));
         h.ewma_bps *= 0.5;
     }
 }
@@ -1806,6 +1850,7 @@ mod tests {
     use super::*;
     use crate::fetch_tuning::{
         FETCH_INFLIGHT_BUDGET_FLOOR_BYTES, FETCH_INFLIGHT_BUDGET_HARD_CAP_BYTES, PER_HOST_CAP,
+        SERVER_FAULT_COOLDOWN_MS,
     };
     use std::collections::HashMap;
     use std::io::{Read, Write};
@@ -1900,15 +1945,66 @@ mod tests {
         let mut s = FetchScheduler::new(&hosts, 2);
         let now = Instant::now();
         assert_eq!(s.pick(now), Some(0));
-        s.on_success(0, 1_000_000, Duration::from_millis(100));
+        s.on_success(0, 1_000_000, Duration::from_millis(100), now);
         assert_eq!(s.pick(now), Some(1));
-        s.on_success(1, 1_000_000, Duration::from_millis(500));
+        s.on_success(1, 1_000_000, Duration::from_millis(500), now);
         assert_eq!(s.pick(now), Some(0));
         s.on_error(0, now, FetchFailKind::Timeout);
         assert_eq!(s.pick(now), Some(1));
         s.on_error(1, now, FetchFailKind::RateLimited);
         assert_eq!(s.pick(now), None);
         assert_eq!(s.pick(now + Duration::from_secs(6)), Some(0));
+    }
+
+    #[test]
+    fn a_server_fault_rests_the_host_for_the_other_mirror() {
+        let hosts = vec!["a".to_string(), "b".to_string()];
+        let mut s = FetchScheduler::new(&hosts, 2);
+        let now = Instant::now();
+        s.on_success(0, 1_000_000, Duration::from_millis(100), now);
+        s.on_success(1, 1_000_000, Duration::from_millis(100), now);
+        s.on_error(0, now, FetchFailKind::ServerFault);
+        assert_eq!(s.pick(now), Some(1));
+        assert_eq!(
+            s.pick(now + Duration::from_millis(SERVER_FAULT_COOLDOWN_MS - 1)),
+            Some(1)
+        );
+        assert!(!s.eligible(0, now + Duration::from_millis(SERVER_FAULT_COOLDOWN_MS - 1)));
+        assert!(s.eligible(0, now + Duration::from_millis(SERVER_FAULT_COOLDOWN_MS)));
+    }
+
+    #[test]
+    fn a_success_from_an_earlier_request_does_not_clear_a_server_fault_cooldown() {
+        let hosts = vec!["a".to_string(), "b".to_string()];
+        let mut s = FetchScheduler::new(&hosts, 2);
+        let now = Instant::now();
+        s.on_error(0, now, FetchFailKind::ServerFault);
+        s.on_success(0, 1_000_000, Duration::from_millis(100), now + Duration::from_millis(100));
+        assert!(!s.eligible(0, now + Duration::from_millis(100)));
+        assert!(s.eligible(0, now + Duration::from_millis(SERVER_FAULT_COOLDOWN_MS)));
+    }
+
+    #[test]
+    fn a_success_keeps_a_longer_cooldown_than_the_server_fault() {
+        let hosts = vec!["a".to_string(), "b".to_string()];
+        let mut s = FetchScheduler::new(&hosts, 2);
+        let now = Instant::now();
+        s.on_error(0, now, FetchFailKind::ServerFault);
+        s.rest(0, now, Duration::from_secs(30));
+        s.on_success(0, 1_000_000, Duration::from_millis(100), now + Duration::from_millis(100));
+        assert!(!s.eligible(0, now + Duration::from_secs(29)));
+        assert!(s.eligible(0, now + Duration::from_secs(30)));
+    }
+
+    #[test]
+    fn a_server_fault_keeps_a_longer_host_stall_cooldown() {
+        let hosts = vec!["a".to_string(), "b".to_string()];
+        let mut s = FetchScheduler::new(&hosts, 2);
+        let now = Instant::now();
+        s.rest(0, now, Duration::from_secs(30));
+        s.on_error(0, now, FetchFailKind::ServerFault);
+        assert!(!s.eligible(0, now + Duration::from_secs(29)));
+        assert!(s.eligible(0, now + Duration::from_secs(30)));
     }
 
     #[test]
@@ -2206,6 +2302,7 @@ mod tests {
             process_workers: 2,
             label: label.to_string(),
             stream: false,
+            body_limit: None,
         }
     }
 
@@ -2361,6 +2458,25 @@ mod tests {
         assert!(lines[0].starts_with("fetch-start label=test app=stub items=4 "));
         assert!(lines.last().unwrap().starts_with("fetch-end label=test app=stub items_ok=4 "));
         assert!(lines.last().unwrap().ends_with("result=ok"));
+    }
+
+    #[test]
+    fn a_body_past_the_items_limit_is_refused_while_it_is_read() {
+        let mut bodies = HashMap::new();
+        bodies.insert("/big".to_string(), vec![3u8; 50_000]);
+        bodies.insert("/ok".to_string(), vec![4u8; 900]);
+        let stub = start_stub(bodies, &[]);
+        let hosts = vec!["127.0.0.1".to_string()];
+        let sink = CollectSink { got: Mutex::new(HashMap::new()), retry_once_id: None, retried: AtomicUsize::new(0) };
+        let mut options = opts("test limit=stub");
+        options.body_limit = Some(|_| Some(1000));
+        let cancel = AtomicBool::new(false);
+        let ok = run_fetch(vec![item(1, &[format!("{}/ok", stub.base).as_str()], None)], &hosts, &options, &sink, &cancel, &|_: u64, _: u64| {}, &|_: &str| {});
+        assert!(ok.ok(), "{ok:?}");
+        let sink = CollectSink { got: Mutex::new(HashMap::new()), retry_once_id: None, retried: AtomicUsize::new(0) };
+        let big = run_fetch(vec![item(2, &[format!("{}/big", stub.base).as_str()], None)], &hosts, &options, &sink, &cancel, &|_: u64, _: u64| {}, &|_: &str| {});
+        assert!(!big.ok(), "{big:?}");
+        assert!(sink.got.lock().unwrap().is_empty());
     }
 
     #[test]

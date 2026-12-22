@@ -61,6 +61,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -85,6 +87,7 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.stores.CatalogItem
 import com.droiddeck.launcher.stores.StoreLanguage
+import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoresState
 import com.droiddeck.launcher.stores.download.DownloadEntry
 import com.droiddeck.launcher.stores.download.DownloadQueue
@@ -207,21 +210,25 @@ private fun ArtStrip(cover: String?, name: String, content: @Composable androidx
 }
 
 @Composable
-private fun androidx.compose.foundation.layout.RowScope.StripLabel(title: String, store: String, status: String, statusColor: Color) {
+private fun androidx.compose.foundation.layout.RowScope.StripLabel(title: String, store: String, status: String, statusColor: Color, label: String? = null) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
         Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-        SourceChip(store, small = true)
+        SourceChip(store, small = true, label = label)
         Text(status, fontSize = 12.sp, color = statusColor, maxLines = 1)
     }
 }
 
 @Composable
 private fun FinishedRow(d: DownloadEntry, s: FrontEndState, a: FrontEndActions, bloom: Boolean = false) {
+    val show = LocalShowSection.current
     val ctx = LocalContext.current
     ArtStrip(d.cover, d.name) {
-        StripLabel(d.name, d.store.id, stringResource(if (d.state == DownloadState.INSTALLED) R.string.stores_installed_chip else R.string.stores_dl_cancelled), Color.White.copy(alpha = 0.72f))
+        // A Recomps job is labelled as one, and its button opens it in Recomps rather than playing anything.
+        StripLabel(d.name, d.origin?.substringBefore(':') ?: d.store.id, if (d.state == DownloadState.INSTALLED) doneLabel(d) else stringResource(R.string.stores_dl_cancelled),
+            Color.White.copy(alpha = 0.72f), label = d.origin?.let { stringResource(R.string.rail_ports) })
         if (d.state == DownloadState.INSTALLED) Box(Modifier.bloomIn(bloom, GATHER_HOLD_MS + 150)) {
-            RoundAction(Icons.Filled.PlayArrow, stringResource(R.string.stores_play), primary = true) { if (d.key == EpicClient.DOWNLOAD_KEY) a.onEpicLauncher() else launchStoreGame(ctx, d.store, d.id, s, a) }
+            if (d.origin != null) RoundAction(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.ports_open_in_recomps), primary = true) { openOrigin(d, show) }
+            else RoundAction(Icons.Filled.PlayArrow, stringResource(R.string.stores_play), primary = true) { if (d.key == EpicClient.DOWNLOAD_KEY) a.onEpicLauncher() else if (d.key == com.droiddeck.launcher.stores.battlenet.BattleNetClient.DOWNLOAD_KEY) a.onBattleNet() else launchStoreGame(d.store, d.id, s, a) }
         }
     }
 }
@@ -310,6 +317,7 @@ private fun Modifier.timeRim(left: () -> Float, color: Color): Modifier = drawWi
 
 @Composable
 private fun DownloadCard(d: DownloadEntry, s: FrontEndState, a: FrontEndActions) {
+    val show = LocalShowSection.current
     val ctx = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
@@ -324,14 +332,14 @@ private fun DownloadCard(d: DownloadEntry, s: FrontEndState, a: FrontEndActions)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(d.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    SourceChip(d.store.id, small = true)
+                    if (d.origin != null) SourceChip(d.origin.substringBefore(':'), small = true, label = stringResource(R.string.rail_ports)) else SourceChip(d.store.id, small = true)
                     val where = listOfNotNull(d.location.takeIf { it.isNotBlank() }, d.diskBytes.takeIf { it > 0 }?.let { formatBytes(it) }).joinToString(" · ")
                     if (where.isNotEmpty()) Text(where, fontSize = 11.sp, color = dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 StageBar(d)
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     val meta = when (d.state) {
-                        DownloadState.INSTALLED -> stringResource(R.string.stores_installed_chip)
+                        DownloadState.INSTALLED -> doneLabel(d)
                         DownloadState.CANCELLED -> stringResource(R.string.stores_dl_cancelled)
                         DownloadState.FAILED -> {
                             if (!d.error.isNullOrBlank()) stringResource(R.string.stores_dl_failed_reason, d.error)
@@ -360,19 +368,27 @@ private fun DownloadCard(d: DownloadEntry, s: FrontEndState, a: FrontEndActions)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 when (d.state) {
                     DownloadState.RUNNING, DownloadState.QUEUED -> {
-                        RoundAction(Icons.Filled.Pause, stringResource(R.string.stores_dl_pause)) { DownloadQueue.pause(d.key) }
-                        CancelAction { DownloadQueue.cancel(ctx, d.key) }
+                        if (d.interruptible) {
+                            RoundAction(Icons.Filled.Pause, stringResource(R.string.stores_dl_pause)) { DownloadQueue.pause(d.key) }
+                            CancelAction { DownloadQueue.cancel(ctx, d.key) }
+                        }
                     }
                     DownloadState.PAUSED -> {
                         RoundAction(Icons.Filled.PlayArrow, stringResource(R.string.stores_dl_resume), primary = true) { DownloadQueue.resume(ctx, d.key) }
                         CancelAction { DownloadQueue.cancel(ctx, d.key) }
                     }
                     DownloadState.FAILED -> {
+                        if (d.store == Store.XBOX && d.error == stringResource(R.string.stores_xbox_device_group_full)) {
+                            RoundAction(Icons.AutoMirrored.Filled.OpenInNew, stringResource(R.string.stores_xbox_manage_devices)) {
+                                runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(com.droiddeck.launcher.stores.xbox.XboxInstaller.DEVICES_URL)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                            }
+                        }
                         RoundAction(Icons.Filled.Refresh, stringResource(R.string.stores_dl_resume), primary = true) { DownloadQueue.retry(ctx, d.key) }
                         CancelAction { DownloadQueue.clear(ctx, d.key) }
                     }
                     DownloadState.INSTALLED -> Box(Modifier.bloomIn(true, 420)) {
-                        RoundAction(Icons.Filled.PlayArrow, stringResource(R.string.stores_play), primary = true) { if (d.key == EpicClient.DOWNLOAD_KEY) a.onEpicLauncher() else launchStoreGame(ctx, d.store, d.id, s, a) }
+                        if (d.origin != null) RoundAction(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.ports_open_in_recomps), primary = true) { openOrigin(d, show) }
+                        else RoundAction(Icons.Filled.PlayArrow, stringResource(R.string.stores_play), primary = true) { if (d.key == EpicClient.DOWNLOAD_KEY) a.onEpicLauncher() else if (d.key == com.droiddeck.launcher.stores.battlenet.BattleNetClient.DOWNLOAD_KEY) a.onBattleNet() else launchStoreGame(d.store, d.id, s, a) }
                     }
                     DownloadState.CANCELLED -> {}
                 }
@@ -498,16 +514,10 @@ internal fun storesSettingsStep(at: Rect, s: androidx.compose.runtime.State<Fron
             val st = s.value
             val context = androidx.compose.ui.platform.LocalContext.current
             SettingsRow(stringResource(R.string.stores_tabs_arrange), null) {
-                RoundAction(Icons.Filled.SwapHoriz, stringResource(R.string.stores_tabs_arrange), size = 36.dp) {
+                Box(Modifier.focusRequester(first).focusGroup()) { RoundAction(Icons.Filled.SwapHoriz, stringResource(R.string.stores_tabs_arrange), size = 36.dp) {
                     StoresMotion.fold()
                     onArrange()
-                }
-            }
-            SettingsRow(stringResource(R.string.setup_stores_open_on), null, stacked = true) {
-                Box(Modifier.focusRequester(first).focusGroup()) { SegmentedTabs(
-                    listOf(SessionPrefs.STORES_OPEN_LIBRARY to stringResource(R.string.stores_tab_library), SessionPrefs.STORES_OPEN_STORE to stringResource(R.string.stores_tab_store)),
-                    st.storesOpenTab,
-                ) { a.onStoresOpenTab(it) } }
+                } }
             }
             SettingsRow(stringResource(R.string.stores_show_mature), null) {
                 ToggleSwitch(st.storesShowMature, label = stringResource(R.string.stores_show_mature)) { a.onStoresShowMature(it) }
@@ -538,7 +548,6 @@ internal fun storesSettingsStep(at: Rect, s: androidx.compose.runtime.State<Fron
                     }
                 }
             }
-            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { DownloadControls(st, a) }
             var gogAchievements by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(com.droiddeck.launcher.stores.gog.GogComet.enabled(context)) }
             androidx.compose.runtime.LaunchedEffect(Unit) {
                 if (gogAchievements) com.droiddeck.launcher.core.AddonPack.COMET.ensure(context)
@@ -549,6 +558,21 @@ internal fun storesSettingsStep(at: Rect, s: androidx.compose.runtime.State<Fron
                     com.droiddeck.launcher.stores.gog.GogComet.setEnabled(context, it)
                 }
             }
-            StoresEngineRow()
         }
     }
+
+internal fun downloadsSettingsStep(at: Rect, s: androidx.compose.runtime.State<FrontEndState>, a: FrontEndActions, accent: androidx.compose.ui.graphics.Color): StepAsk =
+    StepAsk(
+        anchor = at, side = StepSide.Left, accent = accent, items = 2, maxWidth = 440.dp,
+        handle = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Settings, null, tint = accent, modifier = Modifier.size(20.dp)) },
+    ) {
+        StepTitle(stringResource(R.string.downloads_settings))
+        Column(Modifier.stepItem(1).fillMaxWidth().focusRequester(first).focusGroup().padding(horizontal = 14.dp, vertical = 11.dp)) { DownloadControls(s.value, a) }
+    }
+
+// A row from another tab opens that tab: a Recomps job opens its port's page.
+internal fun openOrigin(d: DownloadEntry, show: (String) -> Unit) {
+    val origin = d.origin ?: return
+    if (origin.startsWith("recomps:")) PortsView.open = origin.substringAfter(':')
+    show(origin.substringBefore(':'))
+}

@@ -13,11 +13,21 @@ from pathlib import Path
 p = Path(os.environ["SMOKE_STATE"])
 s = json.loads(p.read_text())
 a = sys.argv[1:]
+if a[:2] == ["-s", "test"]:
+    a = a[2:]
 if a == ["get-state"]:
     print("device")
 elif a[:1] == ["shell"]:
     a = shlex.split(a[1])
-    if a[:1] == ["wm"]:
+    if "flock -x" in sys.argv[-1]:
+        print("saved")
+    elif a[:1] == ["set"]:
+        import hashlib
+        print("100 boot 1000 pids:")
+        print("revision")
+        print(json.dumps({"boot":"boot","lease":{"id":hashlib.sha256(b"smoke").hexdigest(),
+              "until":1000,"beat":90,"human":False}}))
+    elif a[:1] == ["wm"]:
         kind = a[1]
         if len(a) == 2:
             if s.get("unreadable") == kind:
@@ -47,6 +57,8 @@ elif a[:1] == ["shell"]:
             s.setdefault("log_commands", []).append(a)
             p.write_text(json.dumps(s))
             if "ls" in a: print(s["session"])
+            elif a[-1].endswith("/device.txt"): print(s.get("report", ""))
+            elif a[-1].endswith("/app.log"): print(s.get("app_log", ""))
         else: print("package not debuggable")
 '''
 
@@ -63,7 +75,9 @@ class DeviceSmokeTest(unittest.TestCase):
             sleep.chmod(0o755)
             state = root / "state.json"
             state.write_text(json.dumps({"density": "", "size": "", "writes": [], **scenario}))
-            env = dict(os.environ, ADB=str(adb), SMOKE_STATE=str(state), PATH=str(root) + os.pathsep + os.environ["PATH"])
+            env = dict(os.environ, ADB=str(adb), ADB_SERIAL="test", ANDROID_SERIAL="test",
+                       DD_LEASE="smoke", SMOKE_STATE=str(state),
+                       PATH=str(root) + os.pathsep + os.environ["PATH"])
             result = subprocess.run(["bash", str(SCRIPT), "--no-fold"], env=env, capture_output=True, text=True, timeout=30)
             return result, json.loads(state.read_text())
 
@@ -111,6 +125,16 @@ class DeviceSmokeTest(unittest.TestCase):
                 result, _ = self.run_smoke(launch_failed=failure)
                 self.assertEqual(1, result.returncode, result.stdout)
                 self.assertIn("could not launch", result.stdout)
+
+    def test_fast_path_requires_a_session_activation_log(self):
+        for active in (False, True):
+            with self.subTest(active=active):
+                result, _ = self.run_smoke(
+                    session="session", report="proot fast path (eligible) true",
+                    app_log="proot: fast path on (66 binds)" if active else "proot: fast path off - too many binds",
+                )
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertEqual(active, "PASS  proot fast path was on" in result.stdout)
 
     def test_session_name_remains_one_remote_argument(self):
         session = "x';id;#"

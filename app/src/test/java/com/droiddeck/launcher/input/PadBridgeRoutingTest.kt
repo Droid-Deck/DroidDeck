@@ -71,7 +71,7 @@ class PadBridgeRoutingTest {
             InputDevice.KEYBOARD_TYPE_NONE, id = -1)
         assertTrue(virtual.isVirtual)
         assertFalse(PadBridge.isFromController(virtual))
-        for (uinputName in listOf("uinput-xiaomi", "uinput-fpc", "uinput_nav")) {
+        for (uinputName in listOf("uinput-xiaomi", "uinput-fpc", "uinput_nav", "ui-input-xiaomi")) {
             val phantom = device(
                 InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK,
                 InputDevice.KEYBOARD_TYPE_NONE,
@@ -82,6 +82,32 @@ class PadBridgeRoutingTest {
             assertFalse(PadBridge.isControllerKeyEvent(key(phantom, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.ACTION_DOWN)))
         }
         assertFalse(PadBridge.anyControllerConnected())
+    }
+
+    @Test fun scrcpyGamepadDoesNotHideControlsOrLoopBackIntoSteam() {
+        fun xbox(external: Boolean) = device(
+            InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK, InputDevice.KEYBOARD_TYPE_NONE,
+            name = "Microsoft X-Box 360 Pad", external = external, vendor = 0x045e, product = 0x028e,
+        )
+        val mirrored = xbox(external = false)
+        assertFalse(PadBridge.anyControllerConnected())
+        assertFalse(PadBridge.isControllerKeyEvent(key(mirrored, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.ACTION_DOWN)))
+        assertTrue(PadBridge.isFromController(xbox(external = true)))
+        assertTrue(PadBridge.anyControllerConnected())
+    }
+
+    @Test fun homeShortcutsIgnoreHomeFromSystemKeys() {
+        val gpio = device(InputDevice.SOURCE_KEYBOARD, InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC, name = "gpio-keys")
+        val pad = device(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_KEYBOARD, InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC)
+        assertFalse(PadBridge.isControllerKeyEvent(key(gpio, KeyEvent.KEYCODE_HOME, KeyEvent.ACTION_DOWN)))
+        assertTrue(PadBridge.isControllerKeyEvent(key(pad, KeyEvent.KEYCODE_HOME, KeyEvent.ACTION_DOWN)))
+        val owner = Any()
+        HomeButtonShortcuts.attach(owner, { true }, { fail("system Home must not press Guide") }, {})
+        try {
+            for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                assertFalse(HomeButtonShortcuts.onKeyEvent(RuntimeEnvironment.getApplication(), key(gpio, KeyEvent.KEYCODE_HOME, action)))
+            }
+        } finally { HomeButtonShortcuts.detach(owner) }
     }
 
     @Test fun keyAndMotionOwnershipDoesNotFollowEverySourceOnTheDevice() {
@@ -148,6 +174,98 @@ class PadBridgeRoutingTest {
         assertFalse(PadBridge.hasAxis(null, js, *hat))
     }
 
+    @Test fun stylusAndTouchscreenJoystickNodesDoNotCountAsControllers() {
+        val xiaomiStylus = device(
+            sources = InputDevice.SOURCE_KEYBOARD or InputDevice.SOURCE_TOUCHSCREEN or
+                InputDevice.SOURCE_STYLUS or InputDevice.SOURCE_JOYSTICK,
+            type = InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC,
+            name = "Xiaomi_Touch_Stylus_Input_0_1",
+            external = false,
+            motionRanges = listOf(
+                MotionEvent.AXIS_X to (InputDevice.SOURCE_TOUCHSCREEN or InputDevice.SOURCE_STYLUS),
+                MotionEvent.AXIS_Y to (InputDevice.SOURCE_TOUCHSCREEN or InputDevice.SOURCE_STYLUS),
+                MotionEvent.AXIS_LTRIGGER to InputDevice.SOURCE_JOYSTICK,
+                MotionEvent.AXIS_BRAKE to InputDevice.SOURCE_JOYSTICK,
+            ),
+        )
+        val stylusOnly = device(
+            sources = InputDevice.SOURCE_STYLUS or InputDevice.SOURCE_JOYSTICK,
+            type = InputDevice.KEYBOARD_TYPE_NONE,
+        )
+        val bluetoothStylus = device(
+            sources = InputDevice.SOURCE_BLUETOOTH_STYLUS or InputDevice.SOURCE_JOYSTICK,
+            type = InputDevice.KEYBOARD_TYPE_NONE,
+        )
+        val touchscreenOnly = device(
+            sources = InputDevice.SOURCE_TOUCHSCREEN or InputDevice.SOURCE_JOYSTICK,
+            type = InputDevice.KEYBOARD_TYPE_NONE,
+        )
+        for (digitizer in listOf(xiaomiStylus, stylusOnly, bluetoothStylus, touchscreenOnly)) {
+            assertFalse(digitizer.isVirtual)
+            assertFalse(PadBridge.isFromController(digitizer))
+            assertFalse(PadBridge.isControllerKeyEvent(key(digitizer, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.ACTION_DOWN)))
+            assertFalse(PadBridge.isControllerKeyEvent(key(digitizer, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.ACTION_DOWN)))
+            assertFalse(PadBridge.isControllerKeyEvent(key(digitizer, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.ACTION_DOWN, InputDevice.SOURCE_JOYSTICK)))
+            val motion = joystickMotion(digitizer)
+            try {
+                assertFalse(PadBridge.isControllerMotionEvent(motion))
+            } finally { motion.recycle() }
+        }
+        assertFalse(PadBridge.anyControllerConnected())
+    }
+
+    @Test fun genuineControllersWithPointerOrDigitizerSourcesStillCount() {
+        val gamepadWithTouchscreen = device(
+            sources = InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK or InputDevice.SOURCE_TOUCHSCREEN,
+            type = InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC,
+        )
+        val gamepadWithStylus = device(
+            sources = InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_STYLUS,
+            type = InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC,
+        )
+        val gamepadWithTouchpad = device(
+            sources = InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_TOUCHPAD,
+            type = InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC,
+        )
+        val gamepadWithMouse = device(
+            sources = InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_MOUSE,
+            type = InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC,
+        )
+        val joystickWithMouse = device(
+            sources = InputDevice.SOURCE_JOYSTICK or InputDevice.SOURCE_MOUSE,
+            type = InputDevice.KEYBOARD_TYPE_NONE,
+        )
+        val joystickWithTouchpad = device(
+            sources = InputDevice.SOURCE_JOYSTICK or InputDevice.SOURCE_TOUCHPAD,
+            type = InputDevice.KEYBOARD_TYPE_NONE,
+        )
+        for (pad in listOf(
+            gamepadWithTouchscreen,
+            gamepadWithStylus,
+            gamepadWithTouchpad,
+            gamepadWithMouse,
+            joystickWithMouse,
+            joystickWithTouchpad,
+        )) {
+            assertTrue(PadBridge.isFromController(pad))
+            assertTrue(PadBridge.isControllerKeyEvent(key(pad, KeyEvent.KEYCODE_BUTTON_A, KeyEvent.ACTION_DOWN)))
+            val motion = joystickMotion(pad)
+            try {
+                assertTrue(PadBridge.isControllerMotionEvent(motion))
+            } finally { motion.recycle() }
+        }
+        assertTrue(PadBridge.anyControllerConnected())
+    }
+
+    private fun joystickMotion(device: InputDevice): MotionEvent {
+        val motion = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_MOVE, 1,
+            arrayOf(MotionEvent.PointerProperties().apply { id = 0 }),
+            arrayOf(MotionEvent.PointerCoords().apply { setAxisValue(MotionEvent.AXIS_X, 0.75f) }),
+            0, 0, 1f, 1f, device.id, 0, InputDevice.SOURCE_JOYSTICK, 0)
+        assertSame(device, motion.device)
+        return motion
+    }
+
     private fun key(device: InputDevice, code: Int, action: Int, source: Int = InputDevice.SOURCE_KEYBOARD): KeyEvent {
         val event = KeyEvent(0L, 0L, action, code, 0, 0, device.id, 0, 0, source)
         assertSame(device, event.device)
@@ -156,12 +274,36 @@ class PadBridgeRoutingTest {
 
     private var nextId = 10
 
+    @Test fun aSeparateTouchpadNodeMatchesItsControllerByIdentityNotDescriptor() {
+        val pad = device(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK, InputDevice.KEYBOARD_TYPE_NONE,
+            name = "Wireless Controller", vendor = 0x054c, product = 0x0ce6)
+        val touchpad = device(InputDevice.SOURCE_TOUCHPAD, InputDevice.KEYBOARD_TYPE_NONE,
+            name = "Wireless Controller Touchpad", vendor = 0x054c, product = 0x0ce6)
+        assertNotEquals(pad.descriptor, touchpad.descriptor)
+        assertTrue(PadBridge.sameControllerFamily(touchpad, pad))
+    }
+
+    @Test fun unrelatedTouchpadsKeepTheMouseClick() {
+        val pad = device(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK, InputDevice.KEYBOARD_TYPE_NONE,
+            name = "Wireless Controller", vendor = 0x054c, product = 0x0ce6)
+        val laptop = device(InputDevice.SOURCE_TOUCHPAD, InputDevice.KEYBOARD_TYPE_NONE,
+            name = "Laptop Touchpad", vendor = 0x04f3, product = 0x0001)
+        val otherPad = device(InputDevice.SOURCE_TOUCHPAD, InputDevice.KEYBOARD_TYPE_NONE,
+            name = "Other Controller Touchpad", vendor = 0x054c, product = 0x0ce6)
+        assertFalse(PadBridge.sameControllerFamily(laptop, pad))
+        assertFalse(PadBridge.sameControllerFamily(otherPad, pad))
+    }
+
     private fun device(sources: Int, type: Int, keys: IntArray = intArrayOf(KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_DPAD_UP),
-        rangeSource: Int? = null, axis: Int = MotionEvent.AXIS_X, id: Int = nextId++, name: String = "routing fixture $id"): InputDevice {
+        rangeSource: Int? = null, axis: Int = MotionEvent.AXIS_X, id: Int = nextId++, name: String = "routing fixture $id",
+        external: Boolean = true, vendor: Int = 0, product: Int = 0,
+        motionRanges: List<Pair<Int, Int>> = emptyList()): InputDevice {
         val builder = InputDeviceBuilder.newBuilder().setId(id).setName(name)
-            .setDescriptor("routing-$id").setExternal(true).setSources(sources).setKeyboardType(type)
+            .setDescriptor("routing-$id").setExternal(external).setVendorId(vendor).setProductId(product)
+            .setSources(sources).setKeyboardType(type)
             .setKeyCharacterMap(KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD))
         if (rangeSource != null) builder.addMotionRange(axis, rangeSource, -1f, 1f, 0f, 0f, 0f)
+        for ((rangeAxis, source) in motionRanges) builder.addMotionRange(rangeAxis, source, -1f, 1f, 0f, 0f, 0f)
         val device = builder.build()
         val manager = RuntimeEnvironment.getApplication().getSystemService(InputManager::class.java)
         shadowOf(manager).addInputDevice(device)
@@ -177,12 +319,24 @@ class PadBridgeRoutingTest {
     @Implements(KeyEvent::class)
     class RegisteredKeyEvent : ShadowKeyEvent() {
         @RealObject private lateinit var event: KeyEvent
-        @Implementation override fun getDevice(): InputDevice? = Shadow.directlyOn(event as InputEvent, InputEvent::class.java, "getDevice")
+        @Implementation override fun getDevice(): InputDevice? {
+            if (lookupsLeft == 0) return null
+            if (lookupsLeft > 0) lookupsLeft--
+            return Shadow.directlyOn(event as InputEvent, InputEvent::class.java, "getDevice")
+        }
+
+        companion object { @JvmField var lookupsLeft = -1 }
     }
 
     @Implements(MotionEvent::class)
     class RegisteredMotionEvent : ShadowMotionEvent() {
         @RealObject private lateinit var event: MotionEvent
-        @Implementation override fun getDevice(): InputDevice? = Shadow.directlyOn(event as InputEvent, InputEvent::class.java, "getDevice")
+        @Implementation override fun getDevice(): InputDevice? {
+            if (lookupsLeft == 0) return null
+            if (lookupsLeft > 0) lookupsLeft--
+            return Shadow.directlyOn(event as InputEvent, InputEvent::class.java, "getDevice")
+        }
+
+        companion object { @JvmField var lookupsLeft = -1 }
     }
 }

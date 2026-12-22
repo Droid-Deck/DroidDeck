@@ -9,7 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
-import com.droiddeck.launcher.MainActivity
+import com.droiddeck.launcher.FrontEndActivity
 import com.droiddeck.launcher.R
 
 class RuntimeInstallService : Service() {
@@ -22,7 +22,7 @@ class RuntimeInstallService : Service() {
         if (intent?.action == ACTION_PACKAGE) return holdPackage(startId)
         val removal = intent?.action == ACTION_REMOVE
         val release = intent?.let(::releaseFrom)
-        startForeground(NOTIFICATION_ID, notification(getString(if (LinuxRuntimeInstaller.isMaintaining()) R.string.desktop_removing else if (removal) R.string.rtinst_removing else R.string.user_apps_starting), -1))
+        val foreground = enterForeground(notification(getString(if (LinuxRuntimeInstaller.isMaintaining()) R.string.desktop_removing else if (removal) R.string.rtinst_removing else R.string.user_apps_starting), -1))
         if (release == null && !removal) {
             stopSelf(startId)
             return START_NOT_STICKY
@@ -31,7 +31,7 @@ class RuntimeInstallService : Service() {
             val manager = getSystemService(NotificationManager::class.java)
             var shown = ""
             val progress = LinuxRuntimeInstaller.ProgressListener { stage, percent ->
-                if ("$stage:$percent" != shown) {
+                if (foreground && "$stage:$percent" != shown) {
                     shown = "$stage:$percent"
                     manager?.notify(NOTIFICATION_ID, notification(stage, percent))
                 }
@@ -46,7 +46,10 @@ class RuntimeInstallService : Service() {
     }
 
     private fun holdPackage(startId: Int): Int {
-        startForeground(NOTIFICATION_ID, notification(packageStage, packagePercent, packageTitle))
+        if (!enterForeground(notification(packageStage, packagePercent, packageTitle))) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         Thread({
             val manager = getSystemService(NotificationManager::class.java)
             var shown = ""
@@ -65,6 +68,15 @@ class RuntimeInstallService : Service() {
         return START_NOT_STICKY
     }
 
+    /** Android 12+ refuses a foreground start while the app is in the background; the work then goes on without the notification. */
+    private fun enterForeground(notification: Notification): Boolean = try {
+        startForeground(NOTIFICATION_ID, notification)
+        true
+    } catch (e: IllegalStateException) {
+        android.util.Log.w("RuntimeInstallService", "running without a foreground service: $e")
+        false
+    }
+
     private fun notification(stage: String, percent: Int, title: String? = null): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         manager?.createNotificationChannel(NotificationChannel(CHANNEL_ID, getString(R.string.setup_runtime),
@@ -75,7 +87,7 @@ class RuntimeInstallService : Service() {
             enableVibration(false)
         })
         val open = PendingIntent.getActivity(this, 0,
-            Intent(this, MainActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+            Intent(this, FrontEndActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
             PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_session)
@@ -117,7 +129,6 @@ class RuntimeInstallService : Service() {
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
         }
 
-        /** Keeps the process in the foreground until the returned release runs, so closing the app does not stop the install. */
         fun holdForPackage(context: Context, title: String): () -> Unit {
             packageTitle = title
             packageStage = title

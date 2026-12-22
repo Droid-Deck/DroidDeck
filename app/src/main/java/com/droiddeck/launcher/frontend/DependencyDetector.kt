@@ -42,6 +42,7 @@ object DependencyDetector {
         "dotnet45" to ".NET Framework 4.5", "dotnet452" to ".NET Framework 4.5.2",
         "dotnet46" to ".NET Framework 4.6", "dotnet472" to ".NET Framework 4.7.2",
         "dotnet48" to ".NET Framework 4.8", "dotnet35" to ".NET Framework 3.5",
+        "dotnetcoredesktop3" to ".NET Desktop 3", "dotnet50" to ".NET 5",
         "dotnetcoredesktop6" to ".NET Desktop 6", "dotnetcoredesktop7" to ".NET Desktop 7",
         "dotnetcoredesktop8" to ".NET Desktop 8",
     )
@@ -50,24 +51,9 @@ object DependencyDetector {
         "vcredist2005", "vcredist2008", "vcredist2010", "vcredist2012", "vcredist2013",
         "vcredist2015", "vcredist2019", "vcredist2022",
         "dotnet35", "dotnet40", "dotnet45", "dotnet452", "dotnet46", "dotnet472", "dotnet48",
-        "dotnetcoredesktop6", "dotnetcoredesktop7", "dotnetcoredesktop8",
+        "dotnetcoredesktop3", "dotnet50", "dotnetcoredesktop6", "dotnetcoredesktop7", "dotnetcoredesktop8",
         "d3dx9", "d3dx11", "xact", "xact_x64", "xna31", "xna40", "physx", "oalinst", "XLiveRedist",
     )
-
-    fun detectForExe(exeFile: File): List<Recommendation> {
-        val start = exeFile.absoluteFile.parentFile ?: return emptyList()
-        var d: File? = start
-        var depth = 0
-        while (d != null && depth < 4) {
-            val hasRedistContainer = try {
-                d.listFiles()?.any { it.isDirectory && REDIST_DIR_RE.matches(it.name.lowercase(Locale.US)) } == true
-            } catch (_: Throwable) { false }
-            if (hasRedistContainer) return detect(d)
-            d = d.parentFile
-            depth++
-        }
-        return detect(start)
-    }
 
     fun detect(gameDir: File): List<Recommendation> {
         if (!gameDir.isDirectory) return emptyList()
@@ -163,7 +149,7 @@ object DependencyDetector {
             val comp = dotnetComponent("$path $name")
             return when {
                 comp != null -> listOf(comp)
-                isDir -> emptyList()
+                isDir || CORE_RUNTIME.containsMatchIn(path) -> emptyList()
                 else -> listOf("dotnet48")
             }
         }
@@ -187,10 +173,20 @@ object DependencyDetector {
     private val D3DX11_RE = Regex("""d3dx11_\d+\.dll""")
     private val D3DCOMPILER_RE = Regex("""d3dcompiler_\d+\.dll""")
 
-    private fun dotnetComponent(s: String): String? = when {
-        s.contains("desktop-runtime-8") || Regex("""\b8\.\d""").containsMatchIn(s) -> "dotnetcoredesktop8"
-        s.contains("desktop-runtime-7") || Regex("""\b7\.\d""").containsMatchIn(s) -> "dotnetcoredesktop7"
-        s.contains("desktop-runtime-6") || Regex("""\b6\.\d""").containsMatchIn(s) -> "dotnetcoredesktop6"
+    private val CORE_RUNTIME = Regex("""(?:windowsdesktop|dotnet)-runtime-(\d+)\.""")
+    private val CORE_RUNTIMES = mapOf(
+        "3" to "dotnetcoredesktop3", "5" to "dotnet50", "6" to "dotnetcoredesktop6", "7" to "dotnetcoredesktop7", "8" to "dotnetcoredesktop8",
+    )
+
+    private fun dotnetComponent(s: String): String? {
+        CORE_RUNTIME.find(s)?.let { return CORE_RUNTIMES[it.groupValues[1]] }
+        return byVersion(s)
+    }
+
+    private fun byVersion(s: String): String? = when {
+        s.contains("desktop-runtime-8") || Regex("""(?<![\d.])8\.\d""").containsMatchIn(s) -> "dotnetcoredesktop8"
+        s.contains("desktop-runtime-7") || Regex("""(?<![\d.])7\.\d""").containsMatchIn(s) -> "dotnetcoredesktop7"
+        s.contains("desktop-runtime-6") || Regex("""(?<![\d.])6\.\d""").containsMatchIn(s) -> "dotnetcoredesktop6"
         s.contains("ndp48") || s.contains("fx48") || s.contains("4.8") -> "dotnet48"
         s.contains("ndp472") || s.contains("4.7.2") -> "dotnet472"
         s.contains("ndp46") || s.contains("4.6") -> "dotnet46"

@@ -47,6 +47,7 @@ object EpicBackend : StoreBackend, EpicLaunchSupport {
                 if (!quiet) StoresState.status[store] = app.getString(R.string.stores_sync_library)
             }
             val result = EpicLibrary.sync(app, force) { line -> if (!quiet) StoresState.post { StoresState.status[store] = line } }
+            val fresh = if (result == EpicLibrary.SyncResult.Throttled) EpicLibrary.cached(app).map { EpicLibrary.toCatalogItem(app, it) } else cached
             StoresState.post {
                 StoresState.status.remove(store)
                 when (result) {
@@ -56,7 +57,7 @@ object EpicBackend : StoreBackend, EpicLaunchSupport {
                     }
                     is EpicLibrary.SyncResult.Failed -> StoresState.problems[store] = result.message
                     EpicLibrary.SyncResult.NotLoggedIn -> StoresState.problems[store] = StoresState.notSignedInLine(store)
-                    EpicLibrary.SyncResult.Throttled -> if (!StoresState.library.containsKey(store)) StoresState.library[store] = cached
+                    EpicLibrary.SyncResult.Throttled -> if (fresh.isNotEmpty()) StoresState.library[store] = mergeItems(StoresState.library[store], fresh)
                     EpicLibrary.SyncResult.Busy -> {}
                 }
             }
@@ -83,6 +84,11 @@ object EpicBackend : StoreBackend, EpicLaunchSupport {
             Store.EPIC, item.id, item.title, cover = item.imageUrl, bytesTotal = item.sizeBytes,
             location = StoreInstallRoot.labelFor(app, folder),
         )
+        val launcher = item.extra["thirdPartyManagedApp"].orEmpty()
+        if (launcher.isNotBlank()) {
+            DownloadQueue.recordFailed(app, entry, app.getString(R.string.epic_third_party_managed, launcher))
+            return
+        }
         DownloadQueue.enqueue(app, entry) { EpicInstaller(app, item, folder) }
     }
 
@@ -91,6 +97,17 @@ object EpicBackend : StoreBackend, EpicLaunchSupport {
     override fun exchangeCode(context: Context): String? {
         val token = EpicCredentialStore.getValidAccessToken(context) ?: return null
         return EpicApiClient.exchangeCode(token)
+    }
+
+    override fun requiresOwnershipToken(context: Context, namespace: String, catalogItemId: String): Boolean? {
+        val token = EpicCredentialStore.getValidAccessToken(context) ?: return null
+        return EpicApiClient.requiresOwnershipToken(token, namespace, catalogItemId)
+    }
+
+    override fun ownershipToken(context: Context, namespace: String, catalogItemId: String): ByteArray? {
+        val token = EpicCredentialStore.getValidAccessToken(context) ?: return null
+        val account = EpicCredentialStore.load(context)?.accountId?.ifEmpty { null } ?: return null
+        return EpicApiClient.ownershipToken(token, account, namespace, catalogItemId)
     }
 
     override fun signInExpired(context: Context): Boolean = EpicCredentialStore.expired(context)

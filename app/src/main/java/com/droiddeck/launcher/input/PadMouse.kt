@@ -42,6 +42,7 @@ class PadMouse(private val listener: Listener, private val clock: () -> Long = S
     private val total = Sticks()
     private val triggerAxes = HashMap<Int, Boolean>()
     private val wiredLayout = HashMap<Int, Boolean>()
+    private val rightStickLayouts = HashMap<Int, Boolean>()
     private val down = HashMap<Int, MutableSet<Int>>()
     private val sent = HashMap<Int, IntArray>()
     private val held = LinkedHashMap<Int, Int>()
@@ -67,10 +68,11 @@ class PadMouse(private val listener: Listener, private val clock: () -> Long = S
 
     fun onKey(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_BUTTON_L2 || event.keyCode == KeyEvent.KEYCODE_BUTTON_R2) {
-            if (event.repeatCount == 0 && !hasTriggerAxes(event)) {
+            val left = event.keyCode == KeyEvent.KEYCODE_BUTTON_L2
+            if (event.repeatCount == 0 && !hasAnalogTrigger(event, left)) {
                 val sticks = physical.getOrPut(event.deviceId) { Sticks() }
                 val value = if (event.action == KeyEvent.ACTION_DOWN) 1f else 0f
-                if (event.keyCode == KeyEvent.KEYCODE_BUTTON_L2) sticks.leftTrigger = value else sticks.rightTrigger = value
+                if (left) sticks.leftTrigger = value else sticks.rightTrigger = value
                 wake()
             }
             return true
@@ -87,14 +89,20 @@ class PadMouse(private val listener: Listener, private val clock: () -> Long = S
     fun onMotion(event: MotionEvent): Boolean {
         if (event.actionMasked != MotionEvent.ACTION_MOVE) return true
         val sticks = physical.getOrPut(event.deviceId) { Sticks() }
-        val wired = wiredLayout.getOrPut(event.deviceId) { PadBridge.wiredXboxLayout(event) }
+        val device = event.device
+        val wired = wiredLayout.getOrPut(event.deviceId) { PadBridge.wiredXboxLayout(device, event.source) }
+        val rxRyStick = PadBridge.rightStickUsesRxRy(event, device, rightStickLayouts) ?: false
         sticks.leftX = event.getAxisValue(MotionEvent.AXIS_X)
         sticks.leftY = event.getAxisValue(MotionEvent.AXIS_Y)
-        sticks.rightX = PadBridge.rightX(event, wired)
-        sticks.rightY = PadBridge.rightY(event, wired)
-        if (hasTriggerAxes(event)) {
-            sticks.leftTrigger = PadBridge.leftTrigger(event, wired)
-            sticks.rightTrigger = PadBridge.rightTrigger(event, wired)
+        sticks.rightX = scrollAxis(event, if (rxRyStick) MotionEvent.AXIS_RX else MotionEvent.AXIS_Z)
+        sticks.rightY = scrollAxis(event, if (rxRyStick) MotionEvent.AXIS_RY else MotionEvent.AXIS_RZ)
+        val signedLeft = PadBridge.signedZTriggers(event, device, wired, rxRyStick, true)
+        val signedRight = PadBridge.signedZTriggers(event, device, wired, rxRyStick, false)
+        if (hasAnalogTrigger(event, true) || signedLeft) {
+            sticks.leftTrigger = PadBridge.triggerValue(event, device, wired, rxRyStick, true)
+        }
+        if (hasAnalogTrigger(event, false) || signedRight) {
+            sticks.rightTrigger = PadBridge.triggerValue(event, device, wired, rxRyStick, false)
         }
         val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
         val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
@@ -129,6 +137,7 @@ class PadMouse(private val listener: Listener, private val clock: () -> Long = S
         physical.clear()
         triggerAxes.clear()
         wiredLayout.clear()
+        rightStickLayouts.clear()
         touch.clear()
         down.clear()
         sent.clear()
@@ -204,10 +213,9 @@ class PadMouse(private val listener: Listener, private val clock: () -> Long = S
         }
     }
 
-    private fun hasTriggerAxes(event: android.view.InputEvent): Boolean = triggerAxes.getOrPut(event.deviceId) {
-        val device = event.device ?: return@getOrPut true
-        device.getMotionRange(MotionEvent.AXIS_LTRIGGER) != null || device.getMotionRange(MotionEvent.AXIS_BRAKE) != null ||
-            (event is MotionEvent && wiredLayout.getOrPut(event.deviceId) { PadBridge.wiredXboxLayout(event) })
+    private fun hasAnalogTrigger(event: android.view.InputEvent, left: Boolean): Boolean {
+        val device = event.device ?: return true
+        return PadBridge.analogTrigger(device, event.deviceId, rightStickLayouts, left)
     }
 
     private fun heldDirection(): Int {
@@ -295,6 +303,7 @@ class PadMouse(private val listener: Listener, private val clock: () -> Long = S
     }
 
     companion object {
+        private const val SCROLL_AXIS_DEAD_ZONE = 0.12f
         private const val DEAD_ZONE = 0.15f
         private const val STICK_NAVIGATE = 0.5f
         private const val REPEAT_FIRST_MS = 300L
@@ -347,6 +356,9 @@ class PadMouse(private val listener: Listener, private val clock: () -> Long = S
             val scaled = (length.coerceAtMost(1f) - DEAD_ZONE) / (1f - DEAD_ZONE)
             return scaled * scaled / length
         }
+
+        private fun scrollAxis(event: MotionEvent, axis: Int): Float =
+            event.getAxisValue(axis).let { if (abs(it) < SCROLL_AXIS_DEAD_ZONE) 0f else it }
 
         private fun source(deviceId: Int, kind: Int): Int = deviceId * 2 + kind
 

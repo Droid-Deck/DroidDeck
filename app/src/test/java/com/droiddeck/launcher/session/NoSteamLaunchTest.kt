@@ -61,11 +61,20 @@ class NoSteamLaunchTest {
             listOf("--app", "2733369024", "--dir", game.guestDir, "--options", "-windowed", "--", game.guestExe),
             added.args,
         )
+        val plain = NoSteamLaunch.addedCommand(AddedGames.Game(game.folder, game.name, game.exe, game.guestExe, game.guestDir, 2733369024L, 0L, emptyList(), source = "gog"))
+        assertEquals(listOf("--app", "2733369024", "--dir", game.guestDir, "--", game.guestExe), plain.args)
         assertNull(NoSteamLaunch.command(shortcut, null))
         val steam = NoSteamLaunch.command(steamGame, null)!!
         assertEquals(listOf("--app", "413150"), steam.args)
         val epic = NoSteamLaunch.command(launcher, null)!!
         assertEquals(NoSteamLaunch.EPIC to listOf("run"), epic.program to epic.args)
+    }
+
+    @Test fun onlyAnAddedGameStartedFromItsOwnFilesHasItsFolderRead() {
+        assertTrue(NoSteamLaunch.needsAddedGame(shortcut))
+        assertFalse(NoSteamLaunch.needsAddedGame(Library.SteamGame(shortcut.appId, shortcut.name, null, Library.ADDED, source = com.droiddeck.launcher.stores.Store.BATTLENET.id)))
+        assertFalse(NoSteamLaunch.needsAddedGame(steamGame))
+        assertFalse(NoSteamLaunch.needsAddedGame(launcher))
     }
 
     @Test fun anAddedGameOwnedOnSteamUsesItsSteamIdForSettingsAndLaunch() {
@@ -83,6 +92,14 @@ class NoSteamLaunchTest {
         assertEquals(2733369024L, NoSteamLaunch.settingsId(plain))
     }
 
+    @Test fun aLinuxGameIsNeverStartedThroughProtonWithoutSteam() {
+        val linux = AddedGames.Game(
+            File("/x/Lin"), "Lin", File("/x/Lin/Lin.x86_64"), "/g/Lin/Lin.x86_64", "/g/Lin", 2733369024L, 0L, emptyList(),
+            source = "itch", linux = true,
+        )
+        assertNull(NoSteamLaunch.command(shortcut, linux))
+    }
+
     @Test fun theRunningSessionIsNamedAfterItsGame() {
         val command = NoSteamLaunch.command(steamGame, null)!!
         assertNull(NoSteamLaunch.nameFor(command.program, command.args))
@@ -91,5 +108,23 @@ class NoSteamLaunchTest {
         assertEquals(Library.EPIC_LAUNCHER_NAME, NoSteamLaunch.nameFor(NoSteamLaunch.EPIC, listOf("run")))
         assertNull(NoSteamLaunch.nameFor("/usr/bin/retroarch", emptyList()))
         assertNull(NoSteamLaunch.nameFor(NoSteamLaunch.PROTON_RUN, listOf("/x/a.exe")))
+    }
+
+    @Test fun windowsGameSessionsAreSteamTheDesktopAndProtonLaunchesFromTheLibrary() {
+        assertTrue(NoSteamLaunch.windowsGames(SessionService.MODE_STEAM, null))
+        assertTrue(NoSteamLaunch.windowsGames(SessionService.MODE_DESKTOP, null))
+        for (program in listOf(NoSteamLaunch.PROTON_RUN, NoSteamLaunch.EPIC, NoSteamLaunch.BATTLENET)) {
+            assertTrue(program, NoSteamLaunch.running(SessionService.MODE_RUN, program))
+            assertTrue(program, NoSteamLaunch.windowsGames(SessionService.MODE_RUN, program))
+        }
+    }
+
+    @Test fun otherProgramsAreNotWindowsGameSessions() {
+        for (program in listOf("/usr/bin/retroarch", "/usr/local/bin/droiddeck-session", null)) {
+            assertFalse("$program", NoSteamLaunch.running(SessionService.MODE_RUN, program))
+            assertFalse("$program", NoSteamLaunch.windowsGames(SessionService.MODE_RUN, program))
+        }
+        assertFalse(NoSteamLaunch.running(SessionService.MODE_STEAM, NoSteamLaunch.PROTON_RUN))
+        assertFalse(NoSteamLaunch.running(SessionService.MODE_DESKTOP, null))
     }
 }
