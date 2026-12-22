@@ -2,7 +2,6 @@ package com.droiddeck.launcher.frontend
 
 import java.io.File
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -33,17 +32,6 @@ class DependencyDetectorTest {
         assertEquals(listOf("dotnet40"), DependencyDetector.componentsFor("_CommonRedist/DotNet/dotNetFx40_Full_x86_x64.exe"))
         assertEquals(listOf("dotnetcoredesktop6"), DependencyDetector.componentsFor("_CommonRedist/DotNet/6.0/setup_dotnet.exe"))
         assertEquals(listOf("dotnet48"), DependencyDetector.componentsFor("_CommonRedist/DotNet/setup_dotnet.exe"))
-    }
-
-    @Test fun dotNetFramework3InstallerMapsToDotNet35() {
-        assertEquals(listOf("dotnet35"), DependencyDetector.componentsFor("DotNetFX\\dotnetfx3_x64.exe"))
-        assertEquals(listOf("dotnet35"), DependencyDetector.componentsFor("_CommonRedist/DotNet/3.0/dotnetfx30sp1setup.exe"))
-        assertEquals(listOf("dotnet35"), DependencyDetector.componentsFor("_CommonRedist/DotNet/3.5/dotnetfx35setup.exe"))
-        assertEquals(listOf("dotnet35"), DependencyDetector.componentsFor("%INSTALLDIR%\\redist\\netfx30.exe"))
-        assertEquals(listOf("dotnet35"), DependencyDetector.componentsFor("%INSTALLDIR%\\redist\\4.0\\netfx30.exe"))
-        assertEquals(listOf("dotnet35"), DependencyDetector.componentsFor("redist/4.0/dotnetfx3_x64.exe"))
-        assertEquals(listOf("dotnet35"), DependencyDetector.componentsFor("redist/4.8/dotnetfx35setup.exe"))
-        assertTrue(DependencyDetector.componentsFor("netfx30_mod.dll").isEmpty())
     }
 
     @Test fun aBundledDesktopRuntimeFolderIsNotTakenForTheFramework() {

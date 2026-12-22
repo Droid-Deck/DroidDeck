@@ -4,6 +4,8 @@
 // Path translation: Ubuntu paths (/usr, /etc, ...) mapped into the rootfs, Android's own mounts
 // left alone, and the library directories of the rootfs.
 
+#include "../root_alias.h"
+
 // ---- Path translation -------------------------------------------------------------------
 // Pure string functions (no syscalls), so tests/native can check them directly. They run on
 // every file-system call, so they avoid snprintf and compute the rootfs prefix length once.
@@ -78,6 +80,40 @@ static struct ddnatv_bind *g_binds = NULL;
 static int g_nbinds = 0;
 static char *g_binds_raw = NULL;
 static char *g_binds_kernel = NULL;
+// The phone's internal storage is mounted at its own path only when the user lets Linux see it
+static int g_shared_storage_hidden = 0;
+
+// /storage/emulated/<user>, where the session mounts the whole of it
+static int is_internal_storage_root(const char *dst, size_t len) {
+    if (len <= 18 || strncmp(dst, "/storage/emulated/", 18) != 0) return 0;
+    for (size_t i = 18; i < len; i++)
+        if (dst[i] < '0' || dst[i] > '9') return 0;
+    return 1;
+}
+
+// Whether path is prefix or below it, however its parts are separated ("/storage//./emulated");
+// the kernel resolves every spelling to the same folder.
+static int is_loose_path_prefix(const char *path, const char *prefix) {
+    while (*prefix) {
+        if (*prefix == '/') {
+            if (*path != '/') return 0;
+            for (;;) {
+                while (*path == '/') path++;
+                if (path[0] == '.' && (path[1] == '/' || path[1] == '\0')) path++;
+                else break;
+            }
+            prefix++;
+        } else if (*path++ != *prefix++) {
+            return 0;
+        }
+    }
+    return *path == '/' || *path == '\0';
+}
+
+static int is_internal_storage_path(const char *path) {
+    return is_loose_path_prefix(path, "/sdcard") || is_loose_path_prefix(path, "/storage/emulated") ||
+           is_loose_path_prefix(path, "/storage/self");
+}
 // The session's host name (DDNATV_HOSTNAME), what proot put in uname(): Android's kernel says "localhost"
 static char g_hostname[65];
 // A Flatpak sandbox's: the session's rootfs (DDNATV_LINK_ROOT), whose hook stored absolute guest
@@ -85,9 +121,6 @@ static char g_hostname[65];
 static char g_link_root[PATH_MAX];
 static size_t g_link_root_len = 0;
 static char g_mount_table[PATH_MAX] = "/proc/self/mountinfo";
-// A session that left the phone's shared storage out ("Phone storage in Linux" off) mounts nothing on
-// /root/Storage or /sdcard; Android's /storage and /sdcard then stay out of it too, as under proot.
-static int g_shared_storage_hidden = 0;
 
 static int ddnatv_bind_longer_first(const void *a, const void *b) {
     const struct ddnatv_bind *x = a, *y = b;
@@ -191,9 +224,9 @@ static void ddnatv_load_binds(const char *spec, const char *known) {
     g_binds = binds;
     g_nbinds = n;
     g_binds_raw = raw;
-    g_shared_storage_hidden = 1;
+    g_shared_storage_hidden = g_nbinds > 0;
     for (int i = 0; i < g_nbinds; i++)
-        if (strcmp(g_binds[i].dst, "/root/Storage") == 0 || strcmp(g_binds[i].dst, "/sdcard") == 0) g_shared_storage_hidden = 0;
+        if (g_binds[i].identity && is_internal_storage_root(g_binds[i].dst, g_binds[i].dst_len)) g_shared_storage_hidden = 0;
 }
 
 // Appends s[0..len) to out[0..used) and NUL-terminates, truncating like snprintf.
@@ -257,7 +290,7 @@ static int is_identity_bound_path(const char *path) {
 
 // Android's own mounts and files, which must never be redirected into the rootfs.
 // `path` starts with '/'; a prefix can only match when its second character does.
-static int is_android_host_path(const char *path) {
+static int is_android_host_path_in(const char *path, int storage_hidden) {
     switch (path[1]) {
     case 'a': return is_path_prefix(path, "/apex", 5);
     case 'c': return is_path_prefix(path, "/config", 7);
@@ -266,13 +299,18 @@ static int is_android_host_path(const char *path) {
     case 'l': return is_path_prefix(path, "/linkerconfig", 13);
     case 'o': return is_path_prefix(path, "/odm", 4) || is_path_prefix(path, "/oem", 4);
     case 'p': return is_path_prefix(path, "/proc", 5) || is_path_prefix(path, "/product", 8);
-    case 's': return strcmp(path, "/sbin/su") == 0 || strcmp(path, "/su") == 0 ||
+    case 's': if (storage_hidden && is_internal_storage_path(path)) return 0;
+              return strcmp(path, "/sbin/su") == 0 || strcmp(path, "/su") == 0 ||
                      is_path_prefix(path, "/sys", 4) || is_path_prefix(path, "/system", 7) ||
-                     is_path_prefix(path, "/system_ext", 11) ||
-                     (!g_shared_storage_hidden && (is_path_prefix(path, "/sdcard", 7) || is_path_prefix(path, "/storage", 8)));
+                     is_path_prefix(path, "/system_ext", 11) || is_path_prefix(path, "/sdcard", 7) ||
+                     is_path_prefix(path, "/storage", 8);
     case 'v': return is_path_prefix(path, "/vendor", 7);
     default:  return 0;
     }
+}
+
+static int is_android_host_path(const char *path) {
+    return is_android_host_path_in(path, g_shared_storage_hidden);
 }
 
 static const char *rewrite_path_in_root(const char *path, char *buffer, size_t bufsize);
@@ -757,8 +795,9 @@ static const char *rewrite_at_in_root(const char *path, char *buffer, size_t buf
         }
     }
 
-    // Already inside The native userland rootfs
-    const char *sub = get_rootfs_subpath(path);
+    // The primary user's lexical and kernel spellings refer to the same rooted file.
+    const char *alias = ddnatv_root_alias_suffix(path, g_ddnatv_root);
+    const char *sub = alias ? alias : get_rootfs_subpath(path);
     if (sub != NULL) {
         if (sub[0] == '/' && t_bind_link_depth < 8) {
             for (int i = 0; i < g_nbinds; i++) {
@@ -772,6 +811,14 @@ static const char *rewrite_at_in_root(const char *path, char *buffer, size_t buf
                 t_bind_link_depth--;
                 return buffer;
             }
+        }
+        if (alias) {
+            size_t suffix_len = strlen(alias);
+            // Keep the original path if reconstruction cannot preserve it in full.
+            if (g_ddnatv_root_len >= bufsize || suffix_len >= bufsize - g_ddnatv_root_len) return path;
+            size_t len = ddnatv_append(buffer, bufsize, 0, g_ddnatv_root, g_ddnatv_root_len);
+            ddnatv_append(buffer, bufsize, len, alias, suffix_len);
+            return resolve_drive_links(buffer, buffer, bufsize);
         }
         return resolve_drive_links(path, buffer, bufsize);
     }

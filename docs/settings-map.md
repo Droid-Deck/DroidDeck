@@ -34,8 +34,15 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Draw the cursor inside gamescope | Settings › Performance (`droiddeck://settings/performance`) | mouse, cursor |
 | Host name | Settings › Performance (`droiddeck://settings/performance`) | name |
 | Desktop runs as a user | Settings › Performance (`droiddeck://settings/performance`) | root, user, sudo, fakeroot |
-| Controller | Settings › Controller (`droiddeck://settings/controller`) | gamepad, buttons, mapping, profile, remap |
+| Controller | Settings › Controller (`droiddeck://settings/controller`) | gamepad, buttons, mapping, profile, remap, default profile, desktop mode, game mode |
 | Double-tap the top-right corner to open the in-game menu | Settings › Controller (`droiddeck://settings/controller`) | double tap, corner, in-game menu, drawer, shortcut |
+| Game vibration | Settings › Controller (`droiddeck://settings/controller`) | rumble, haptics |
+| Stick dead zone | Settings › Controller (`droiddeck://settings/controller`) | deadzone, drift, stick |
+| Joy-Cons as VR controllers | Settings › Controller (`droiddeck://settings/controller`) | joycon, joy-con, vr |
+| Steam menu | Settings › Controller (`droiddeck://settings/controller`) | physical button shortcuts, shortcut, home button, guide button |
+| Open Quick Access Menu | Settings › Controller (`droiddeck://settings/controller`) | physical button shortcuts, shortcut, qam |
+| DroidDeck menu | Settings › Controller (`droiddeck://settings/controller`) | physical button shortcuts, shortcut |
+| Record input dispatch time | Settings › Controller (`droiddeck://settings/controller`) | input lag, latency, diagnostics |
 | Smart glasses | Settings › Smart glasses (`droiddeck://settings/glasses`) | xreal, viture, vr, ar |
 | Theme | Settings › Launcher (`droiddeck://settings/launcher`) | color, dark |
 | Tab layout | Settings › Launcher (`droiddeck://settings/launcher`) | dropdown, tabs, portrait, landscape |

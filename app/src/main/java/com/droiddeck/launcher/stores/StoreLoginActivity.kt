@@ -206,11 +206,13 @@ class StoreLoginActivity : ComponentActivity() {
         }
         val reload = ImageButton(this).apply {
             setImageResource(android.R.drawable.ic_menu_rotate); setBackgroundColor(Color.TRANSPARENT)
+            defaultFocusHighlightEnabled = true
             contentDescription = getString(R.string.stores_login_reload); layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
             setOnClickListener { reloadLogin() }
         }
         val close = ImageButton(this).apply {
             setImageResource(android.R.drawable.ic_menu_close_clear_cancel); setBackgroundColor(Color.TRANSPARENT)
+            defaultFocusHighlightEnabled = true
             contentDescription = getString(R.string.stores_login_close); layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
             setOnClickListener { finish() }
         }

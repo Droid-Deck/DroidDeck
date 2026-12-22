@@ -10,6 +10,7 @@ import com.droiddeck.launcher.stores.StoreGameSidecar
 import com.droiddeck.launcher.stores.StoreInstallRoot
 import com.droiddeck.launcher.stores.StoreInstalls
 import com.droiddeck.launcher.stores.StoreLanguage
+import com.droiddeck.launcher.stores.StoreLaunch
 import com.droiddeck.launcher.stores.StoreLoginActivity
 import com.droiddeck.launcher.stores.StoreNet
 import com.droiddeck.launcher.stores.StoresState
@@ -21,6 +22,29 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 object GogBackend : StoreBackend {
+    const val PLAY_TASK_READ = "gogPlayTaskRead"
+
+    internal fun playTaskMark(folder: File): Map<String, String> =
+        if (runCatching { GogDownloadManager.manifestsReadable(folder) }.getOrDefault(false)) mapOf(PLAY_TASK_READ to "1") else emptyMap()
+
+    fun withPlayTask(folder: File, sidecar: StoreGameSidecar, replaceExe: Boolean): StoreGameSidecar {
+        val mark = playTaskMark(folder)
+        if (mark.isEmpty()) return sidecar.copy(extra = sidecar.extra - PLAY_TASK_READ)
+        val task = runCatching { GogDownloadManager.declaredGameTask(folder, sidecar.id) }.getOrNull()?.takeIf { replaceExe || it.args.isNotEmpty() }
+        val next = if (task != null) sidecar.copy(exe = task.path, workdir = task.workDir, args = task.args) else sidecar
+        return next.copy(extra = next.extra + mark)
+    }
+
+    fun adoptPlayTask(folder: File, sidecar: StoreGameSidecar): StoreGameSidecar {
+        if (sidecar.store != Store.GOG || !sidecar.isInstalled || PLAY_TASK_READ in sidecar.extra) return sidecar
+        val next = withPlayTask(folder, sidecar, replaceExe = false)
+        if (PLAY_TASK_READ !in next.extra) return sidecar
+        val read = sidecar.toJson().toString()
+        return runCatching {
+            StoreGameSidecar.update(folder) { current -> if (current.toJson().toString() == read) StoreLaunch.writeLauncher(folder, next) else null }
+        }.getOrNull() ?: sidecar
+    }
+
     override val store: Store = Store.GOG
 
     override fun signIn(context: Context) {
@@ -142,12 +166,13 @@ object GogBackend : StoreBackend {
             val sidecar = StoreGameSidecar(
                 Store.GOG, game.gameId, game.title, exe = result.exeRelative.ifEmpty { "" },
                 workdir = result.workDir,
+                args = result.args,
                 installVersion = result.buildId, installedAt = System.currentTimeMillis(),
                 cover = item.tallImageUrl ?: item.imageUrl, hero = item.imageUrl,
                 logo = item.logoUrl ?: fetchLogo(game.gameId),
                 extra = mapOf(com.droiddeck.launcher.frontend.WinCompSources.GOG_DEPENDENCIES to result.dependencies.joinToString(","))
                     + (if (result.dependenciesRead) mapOf(com.droiddeck.launcher.frontend.WinCompSources.LIST_READ to "1") else emptyMap())
-                    + mapOf(StoreLanguage.EXTRA to installedLanguage),
+                    + mapOf(StoreLanguage.EXTRA to installedLanguage) + playTaskMark(folder),
             )
             if (sidecar.exe.isEmpty()) handle.log("gog: no exe found in ${folder.name}; pick one in Steam settings › Added games")
             StoreInstalls.complete(app, folder, onStep = { done, steps -> handle.stageProgress(done.toLong(), steps.toLong()) }, sidecar = if (sidecar.exe.isEmpty()) sidecar.copy(exe = "game.exe") else sidecar)

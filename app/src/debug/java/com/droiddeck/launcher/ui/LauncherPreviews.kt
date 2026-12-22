@@ -285,7 +285,7 @@ private val storesLoaded = { com.droiddeck.launcher.stores.StoresState.accountsL
 @DroidDeckPreviews @Composable private fun PhoneFolderLimitPreview() = PreviewHost { PhoneFolderLimitDialog("/usr/local/bin/static-tool") {} }
 
 /** Every preview above, for the render test. Add a case when adding a preview. */
-internal val previewCases: List<PreviewCase> = portsPreviewCases + componentsPreviewCases + nexusPreviewCases + listOf(
+internal val previewCases: List<PreviewCase> = portsPreviewCases + componentsPreviewCases + nexusPreviewCases + statsArtworkPreviewCases + listOf(
     PreviewCase("more-grid") { MoreLayout(rows = false) },
     PreviewCase("more-list") { MoreLayout(rows = true) },
     PreviewCase("npu-flow") { NpuFlowPreview() },

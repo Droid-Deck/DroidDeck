@@ -8,8 +8,11 @@ SCRIPT = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin/dr
 
 
 class DesktopDownloadsTest(unittest.TestCase):
-    def run_script(self, home, shim=None, check=True):
+    def run_script(self, home, shim=None, shared=None, check=True):
         env = dict(os.environ, HOME=str(home))
+        env.pop("DD_SHARED_STORAGE", None)
+        if shared is not None:
+            env["DD_SHARED_STORAGE"] = shared
         if shim:
             env["PATH"] = f"{shim}:{env['PATH']}"
         subprocess.run(["bash", str(SCRIPT)], env=env, check=check)
@@ -90,6 +93,57 @@ class DesktopDownloadsTest(unittest.TestCase):
                 self.assertEqual(str(home / "Storage" / folder), os.readlink(home / link))
                 self.assertTrue((home / link / ".").is_dir())
             self.assertEqual([], sorted(p.name for p in home.iterdir() if ".old." in p.name))
+
+    def test_links_to_phone_storage_become_home_folders_when_it_is_not_mounted(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = self.make_home(temp)
+            (home / "Storage/Download/phone.txt").write_text("phone")
+            self.run_script(home)
+            os.unlink(home / "Documents")
+            os.symlink("/storage/emulated/0/Documents", home / "Documents")
+            self.run_script(home, shared="0")
+            for link in ("Downloads", "Documents"):
+                self.assertFalse((home / link).is_symlink())
+                self.assertEqual([], list((home / link).iterdir()))
+            self.assertTrue((home / "Storage/Download/phone.txt").is_file())
+
+    def test_other_links_and_folders_stay_when_storage_is_not_mounted(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp) / "home"
+            (home / "Documents").mkdir(parents=True)
+            (home / "Documents/note.txt").write_text("mine")
+            elsewhere = Path(temp) / "elsewhere"
+            elsewhere.mkdir()
+            os.symlink(str(elsewhere), home / "Downloads")
+            self.run_script(home, shared="0")
+            self.assertEqual(str(elsewhere), os.readlink(home / "Downloads"))
+            self.assertEqual("mine", (home / "Documents/note.txt").read_text())
+
+    def test_links_to_an_sd_card_stay_when_storage_is_not_mounted(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp) / "home"
+            home.mkdir()
+            os.symlink("/storage/ABCD-1234/Download", home / "Downloads")
+            self.run_script(home, shared="0")
+            self.assertEqual("/storage/ABCD-1234/Download", os.readlink(home / "Downloads"))
+            self.assertTrue((home / "Documents").is_dir())
+
+    def test_a_missing_folder_is_made_again_when_storage_is_not_mounted(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp) / "home"
+            home.mkdir()
+            self.run_script(home, shared="0")
+            for link in ("Downloads", "Documents"):
+                self.assertTrue((home / link).is_dir())
+                self.assertFalse((home / link).is_symlink())
+
+    def test_folders_link_to_phone_storage_again_when_it_is_mounted(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = self.make_home(temp)
+            self.run_script(home, shared="0")
+            self.run_script(home)
+            self.assertEqual(str(home / "Storage/Download"), os.readlink(home / "Downloads"))
+            self.assertEqual(str(home / "Storage/Documents"), os.readlink(home / "Documents"))
 
 
 if __name__ == "__main__":

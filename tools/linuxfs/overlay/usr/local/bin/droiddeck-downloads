@@ -17,13 +17,8 @@ share() {
   local android=$HOME/Storage/$1 link=$HOME/$2 seen
   seen=$(identity "$link")
   if [ ! -d "$android" ] || [ ! -w "$android" ]; then
-    # Phone storage is off: a link made while it was on would still reach the phone.
-    if [ -L "$link" ]; then
-      case $(readlink "$link") in
-        "$HOME/Storage"|"$HOME/Storage"/*|/storage/*|/sdcard|/sdcard/*) drop_link "$link" "$seen" && mkdir -p -- "$link" ;;
-      esac
-    fi
-    return 0
+    unshare "$2"
+    return
   fi
   [ "$(readlink "$link" 2>/dev/null)" = "$android" ] && [ -d "$link/." ] && return 0
   if [ -L "$link" ]; then
@@ -34,7 +29,28 @@ share() {
   fi
   ln -sT -- "$android" "$link"
 }
+# Without the phone's storage, a link made by an earlier session would still show it: a native session
+# stores the target as Android's own path, which it reaches whether or not the storage is mounted.
+unshare() {
+  local link=$HOME/$1 target seen
+  seen=$(identity "$link")
+  if [ -L "$link" ]; then
+    target=$(readlink "$link")
+    case $target in
+      "$HOME/Storage"|"$HOME/Storage/"*|/root/Storage|/root/Storage/*|/sdcard|/sdcard/*|\
+      /storage/emulated|/storage/emulated/*|/storage/self|/storage/self/*|/mnt/user/*/emulated/*) ;;
+      *) return 0 ;;
+    esac
+    drop_link "$link" "$seen" || return 1
+  fi
+  [ -e "$link" ] || mkdir -p -- "$link"
+}
 status=0
+if [ "${DD_SHARED_STORAGE:-1}" = 0 ]; then
+  unshare Downloads || status=1
+  unshare Documents || status=1
+  exit $status
+fi
 share Download Downloads || status=1
 share Documents Documents || status=1
 exit $status
