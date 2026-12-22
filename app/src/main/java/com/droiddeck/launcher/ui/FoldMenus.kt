@@ -26,7 +26,7 @@ import com.droiddeck.launcher.session.SessionDisplay
 import com.droiddeck.launcher.session.SessionPrefs
 
 /** Keeps the launcher above the fold and puts a gamepad that drives it below. */
-internal class FoldMenus(private val activity: FrontEndActivity, scroll: (Float) -> Unit) {
+internal class FoldMenus(private val activity: FrontEndActivity, scroll: (View, Float) -> Unit) {
     var menuHeight by mutableIntStateOf(0)
         private set
     private val handler = Handler(Looper.getMainLooper())
@@ -45,9 +45,11 @@ internal class FoldMenus(private val activity: FrontEndActivity, scroll: (Float)
         }
     }
 
-    fun start() { hinge.start(); update() }
+    fun start() { hinge.start(); reloadLayout(); update() }
 
     fun stop() { hinge.stop(); keys.release() }
+
+    fun reloadLayout() { pad?.reloadLayout() }
 
     fun update() {
         val split = split()
@@ -81,14 +83,16 @@ internal class FoldMenus(private val activity: FrontEndActivity, scroll: (Float)
 
     private inner class PadHost : FrameLayout(activity) {
         private val controls = OnScreenControls(activity, null, OnScreenLayout.Dock(portrait = false, grips = false)).also {
-            it.updateLayout(InputLibraries.read(activity).activeLayout(false, InputRole.PRIMARY, null))
-            it.inputSurface.onInput = { element, x, y -> keys.input(element, x, y); true }
+            it.inputSurface.onInput = { element, x, y, cancelled -> keys.input(element, x, y, cancelled); true }
         }
+
+        fun reloadLayout() = controls.updateLayout(InputLibraries.read(activity).activeLayout(false, InputRole.PRIMARY, null))
 
         init {
             setBackgroundColor(Color.BLACK)
             isFocusable = false
             descendantFocusability = FOCUS_BLOCK_DESCENDANTS
+            reloadLayout()
             addView(controls, LayoutParams(-1, -1))
         }
 
@@ -134,6 +138,7 @@ internal class FoldMenus(private val activity: FrontEndActivity, scroll: (Float)
         val next = WindowManager.LayoutParams().apply { copyFrom(params) }
         next.flags = params.flags and WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH.inv() or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
         if (params.type >= WindowManager.LayoutParams.FIRST_SUB_WINDOW) {
+            if (root.height > menuHeight) next.height = menuHeight
             if (params.y + root.height > menuHeight) next.y = (menuHeight - root.height).coerceAtLeast(0)
         } else {
             next.gravity = Gravity.TOP or (params.gravity and Gravity.HORIZONTAL_GRAVITY_MASK)

@@ -6186,11 +6186,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (panel == null) {
             panel = OnScreenControls(this, padBridge, dock).also {
                 it.updateLayout(primaryInputLayout)
-                it.inputSurface.onInput = { element, x, y ->
+                it.inputSurface.onInput = { element, x, y, cancelled ->
                     val menu = menuTakesPad()
-                    if (menu || x == 0f && y == 0f) padMenuKeys.input(element, x, y)
+                    if (menu || x == 0f && y == 0f) padMenuKeys.input(element, x, y, cancelled)
                     menu
                 }
+                it.inputSurface.blocksClicks = ::menuTakesPad
             }
             val column = object : android.widget.LinearLayout(this) {
                 override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -8064,6 +8065,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         mouseBackInput.cancel()
         capturePausedFrame()
         padBridge?.setInputEnabled(false)
+        unfoldedPanel?.releaseAll()
+        padMenuKeys.release()
         sessionClipboard.stop()
         if (::touchscreenGestures.isInitialized) touchscreenGestures.cancel()
         if (::touchpad.isInitialized) touchpad.cancel()

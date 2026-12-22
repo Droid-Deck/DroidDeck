@@ -16,7 +16,7 @@ import kotlin.math.abs
 internal class PadMenuKeys(
     private val target: () -> View,
     private val dispatch: (View, KeyEvent) -> Boolean,
-    private val scroll: (Float) -> Unit = {},
+    private val scroll: (View, Float) -> Unit = { _, _ -> },
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private val keys = HashMap<Int, HeldKey>()
@@ -25,7 +25,7 @@ internal class PadMenuKeys(
     private val scrollTick = object : Runnable {
         override fun run() {
             if (scrollBy == 0f) return
-            scroll(scrollBy)
+            scroll(target(), scrollBy)
             handler.postDelayed(this, SCROLL_MS)
         }
     }
@@ -42,16 +42,16 @@ internal class PadMenuKeys(
         send(root, code, now, false)
     }
 
-    fun input(element: InputSurfaceElement, x: Float, y: Float) {
+    fun input(element: InputSurfaceElement, x: Float, y: Float, cancelled: Boolean = false) {
         when {
             element.control == InputControl.RS -> scrollWith(y)
             element.control == InputControl.LS || element.kind == InputElementKind.DPAD -> {
                 val now = padDirections(x, y)
                 val before = sticks.put(element.id, now).orEmpty()
-                (before - now).forEach { press(it, false) }
-                (now - before).forEach { press(it, true) }
+                (before - now).forEach { press(element.id, it, false, cancelled) }
+                (now - before).forEach { press(element.id, it, true) }
             }
-            else -> padKey(element.control)?.let { press(it, x > .5f) }
+            else -> padKey(element.control)?.let { press(element.id, it, x > .5f, cancelled) }
         }
     }
 
@@ -59,10 +59,11 @@ internal class PadMenuKeys(
         val next = if (abs(value) < STICK_THRESHOLD) 0f else value
         val start = scrollBy == 0f && next != 0f
         scrollBy = next
-        if (start) scrollTick.run()
+        if (next == 0f) handler.removeCallbacks(scrollTick) else if (start) scrollTick.run()
     }
 
     private inner class HeldKey(val code: Int, val root: View) : Runnable {
+        val holders = HashSet<String>()
         val downTime = SystemClock.uptimeMillis()
         private var repeats = 0
         private var fallback: Int? = null
@@ -73,7 +74,11 @@ internal class PadMenuKeys(
         }
 
         override fun run() {
-            if (!root.isAttachedToWindow) return
+            if (!root.isAttachedToWindow || target() !== root) {
+                keys.remove(code)
+                up(true)
+                return
+            }
             repeats++
             send(root, fallback ?: code, downTime, true, repeats)
             handler.postDelayed(this, REPEAT_MS)
@@ -86,10 +91,15 @@ internal class PadMenuKeys(
         }
     }
 
-    private fun press(code: Int, down: Boolean) {
+    private fun press(holder: String, code: Int, down: Boolean, cancelled: Boolean = false) {
+        val held = keys[code]
         if (down) {
-            if (code !in keys) keys[code] = HeldKey(code, target()).also { it.down() }
-        } else keys.remove(code)?.up(false)
+            if (held != null) held.holders += holder
+            else HeldKey(code, target()).also { keys[code] = it; it.holders += holder; it.down() }
+        } else if (held != null && held.holders.remove(holder) && held.holders.isEmpty()) {
+            keys.remove(code)
+            held.up(cancelled)
+        }
     }
 
     private fun send(root: View, code: Int, downTime: Long, down: Boolean, repeat: Int = 0, cancelled: Boolean = false): Boolean {
@@ -99,10 +109,12 @@ internal class PadMenuKeys(
     }
 
     fun release() {
-        keys.values.toList().forEach { it.up(true) }
+        val held = keys.values.toList()
         keys.clear()
+        held.forEach { it.up(true) }
         sticks.clear()
         scrollBy = 0f
+        handler.removeCallbacks(scrollTick)
     }
 
     companion object {

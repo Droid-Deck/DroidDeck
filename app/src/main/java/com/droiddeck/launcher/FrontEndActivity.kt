@@ -2516,7 +2516,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     internal fun onMenuMotion(event: MotionEvent) = triggerKeys.onMotion(event)
 
-    private val foldMenus by lazy { com.droiddeck.launcher.ui.FoldMenus(this) { dispatchRightStickScroll(it, android.view.KeyCharacterMap.VIRTUAL_KEYBOARD) } }
+    private val foldMenus by lazy { com.droiddeck.launcher.ui.FoldMenus(this) { root, value ->
+        if (compatLaunch?.loading?.ended != false) dispatchRightStickScroll(value, android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, root)
+    } }
 
     private val rightStickLayouts = HashMap<Int, Boolean>()
     private val rightStickScrollHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -2550,9 +2552,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         rightStickScrollScheduled = false
     }
 
-    private fun dispatchRightStickScroll(value: Float, deviceId: Int) {
+    private fun dispatchRightStickScroll(value: Float, deviceId: Int, root: View = window.decorView) {
         val now = android.os.SystemClock.uptimeMillis()
-        val root = window.decorView
         if (root.width <= 0 || root.height <= 0) return
         val properties = android.view.MotionEvent.PointerProperties().apply {
             id = 0
@@ -2560,7 +2561,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
         val coordinates = android.view.MotionEvent.PointerCoords().apply {
             x = root.width * 0.65f
-            y = (foldMenus.menuHeight.takeIf { it > 0 } ?: root.height) * 0.5f
+            y = (foldMenus.menuHeight.takeIf { it > 0 && root === window.decorView } ?: root.height) * 0.5f
             setAxisValue(android.view.MotionEvent.AXIS_VSCROLL, -value * 3f)
         }
         val scroll = android.view.MotionEvent.obtain(
@@ -2569,7 +2570,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             deviceId, 0, android.view.InputDevice.SOURCE_MOUSE, 0,
         )
         try {
-            super.dispatchGenericMotionEvent(scroll)
+            if (root === window.decorView) super.dispatchGenericMotionEvent(scroll) else root.dispatchGenericMotionEvent(scroll)
         } finally {
             scroll.recycle()
         }
@@ -2997,7 +2998,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     @Composable
     private fun MappingHost() {
-        com.droiddeck.launcher.ui.InputSettingsPage(onBack = { showMapping = false })
+        com.droiddeck.launcher.ui.InputSettingsPage(onBack = { showMapping = false; foldMenus.reloadLayout() })
     }
 
     private fun openComponents(focusContent: Boolean = true, tab: String? = null, gameKey: String? = null) {
