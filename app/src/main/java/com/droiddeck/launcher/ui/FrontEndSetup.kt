@@ -161,12 +161,14 @@ internal fun SetupPanel(
     val frostRow = s.frostSupported && s.theme != Themes.TRUE_BLACK
     var steamOrientation by remember { mutableStateOf(SessionPrefs.orientation(ctx, "steam")) }
     var desktopOrientation by remember { mutableStateOf(SessionPrefs.orientation(ctx, "desktop")) }
+    var xwaylandRedraw by remember { mutableStateOf(SessionPrefs.xwaylandRedraw(ctx)) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, ctx) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 steamOrientation = SessionPrefs.orientation(ctx, "steam")
                 desktopOrientation = SessionPrefs.orientation(ctx, "desktop")
+                xwaylandRedraw = SessionPrefs.xwaylandRedraw(ctx)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -324,6 +326,33 @@ internal fun SetupPanel(
                                     }
                                 } },
                             )
+                            if (DeviceSupport.mali()) CheckRow(
+                                CheckState.OK,
+                                stringResource(R.string.setup_xwayland_redraw),
+                                stringResource(R.string.setup_xwayland_redraw_detail),
+                                detailLines = 4,
+                                divider = divider || bridgeModeRow,
+                                action = {
+                                    Box {
+                                        val key = "xwayland-redraw"
+                                        ValueChip(stringResource(xwaylandRedraw.label), host.open == key,
+                                            modifier = Modifier.testTag(key)) {
+                                            host.open = if (host.open == key) null else key
+                                        }
+                                        AnchoredMenu(host.open == key, onDismiss = { host.open = null },
+                                            title = stringResource(R.string.setup_xwayland_redraw)) { focus ->
+                                            SessionPrefs.XwaylandRedraw.entries.forEachIndexed { index, mode ->
+                                                MenuItem(stringResource(mode.label), checked = mode == xwaylandRedraw,
+                                                    focusRequester = if (index == 0) focus else null) {
+                                                    SessionPrefs.setXwaylandRedraw(ctx, mode)
+                                                    xwaylandRedraw = mode
+                                                    host.open = null
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                            )
                             if (bridgeModeRow) CheckRow(
                                 CheckState.OK,
                                 stringResource(R.string.setup_bridge_safe),
@@ -433,7 +462,7 @@ internal fun SetupPanel(
                                     .takeIf { !limitBlocks && s.phantomProcessStatus != PhantomProcessStatus.UNCOUNTED },
                                 s.offlineAccount?.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.setup_ready_signed_in, it) },
                             ).joinToString(" · "),
-                            open = showChecks, onDetails = { showChecks = !showChecks },
+                            open = showChecks, onDetails = { showChecks = !showChecks }, main = true,
                         ) {
                             val shownChecks = all.filterIndexed { i, _ -> checks[i] }
                             shownChecks.forEachIndexed { i, check -> check(i < shownChecks.lastIndex) }
@@ -618,6 +647,7 @@ internal fun SetupPanel(
                                         dualModes, s.dualScreenMode, onPick = a.onDualScreenMode,
                                     )
                                 }
+                                AndroidAppDisplayRow(host)
                                 ActionRow(
                                     stringResource(R.string.setup_session_display), stringResource(R.string.setup_session_display_hint),
                                     stringResource(if (sessionDisplay) R.string.common_close else R.string.setup_expand_open),
@@ -884,7 +914,7 @@ private fun MemoryGroup(s: FrontEndState, a: FrontEndActions, host: MenuHost, on
 
 @Composable
 internal fun ReadinessCard(
-    passing: Int, total: Int, line: String, open: Boolean, onDetails: () -> Unit, title: String? = null, ready: Boolean = passing == total,
+    passing: Int, total: Int, line: String, open: Boolean, onDetails: () -> Unit, title: String? = null, ready: Boolean = passing == total, main: Boolean = false,
     checks: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -909,7 +939,7 @@ internal fun ReadinessCard(
                 )
                 if (line.isNotEmpty()) Text(line, fontSize = 13.sp, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            if (passing > 0) SecondaryButton(stringResource(if (open) R.string.common_hide else R.string.setup_details), compact = true, onClick = onDetails)
+            if (passing > 0) SecondaryButton(stringResource(if (open) R.string.common_hide else R.string.setup_details), compact = true, main = main, onClick = onDetails)
         }
         AnimatedVisibility(open, enter = expandVertically(Motion.sp(1f)) + fadeIn(Motion.sp(1f)), exit = shrinkVertically(Motion.sp(1f)) + fadeOut(Motion.sp(1f))) {
             Column(Modifier.fillMaxWidth()) {

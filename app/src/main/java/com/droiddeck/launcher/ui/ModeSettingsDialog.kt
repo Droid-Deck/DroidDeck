@@ -96,6 +96,8 @@ class ModeSettings(
     val integerScaling: Boolean? = null,
     val stretch16x9: Boolean? = null,
     val avoidNotch: Boolean? = null,
+    val forceSoftwareRendering: Boolean? = null,
+    val forceSoftwareRenderingConflicted: Boolean = false,
     val steamClientArch: String? = null,
     val returnAfterGame: Boolean? = null,
     val shaderPrecache: Boolean? = null,
@@ -138,6 +140,7 @@ class ModeSettingsActions(
     val onUpscaleFrameGenOrder: (Int) -> Unit = {},
     val onTouch: (String) -> Unit,
     val onPen: (key: String, value: String) -> Unit = { _, _ -> },
+    val onPenPalm: (Boolean) -> Unit = {},
     val onSuspendPolicy: (String) -> Unit,
     val onSteamDownloadsInBackground: (Boolean) -> Unit = {},
     val onDiskSpill: (Boolean) -> Unit = {},
@@ -163,6 +166,7 @@ class ModeSettingsActions(
     val onIntegerScaling: (Boolean) -> Unit = {},
     val onStretch16x9: (Boolean) -> Unit = {},
     val onAvoidNotch: (Boolean) -> Unit = {},
+    val onForceSoftwareRendering: (Boolean) -> Unit = {},
     val onSteamRepair: () -> Unit = {},
     val onSteamClientArch: (String) -> Unit = {},
     val onMangoapp: (Boolean) -> Unit = {},
@@ -345,6 +349,23 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 checked = s.hdr && s.hdrReason == null, enabled = s.hdrReason == null, onChange = a.onHdr,
             )
         }
+        if (!steam && s.forceSoftwareRendering != null) {
+            SettingsGroup(
+                stringResource(R.string.display_desktop_compositor),
+                detail = stringResource(R.string.common_applies_next_session),
+            ) {
+                if (s.forceSoftwareRenderingConflicted) LockedToggleRow(
+                    host, "software-rendering", stringResource(R.string.display_software_rendering),
+                    stringResource(R.string.display_software_rendering_hint),
+                    checked = s.forceSoftwareRendering,
+                    note = stringResource(R.string.display_software_rendering_locked),
+                ) else ToggleRow(
+                    host, "software-rendering", stringResource(R.string.display_software_rendering),
+                    stringResource(R.string.display_software_rendering_hint),
+                    checked = s.forceSoftwareRendering, onChange = a.onForceSoftwareRendering,
+                )
+            }
+        }
         extras.frameGen()
         extras.drivers(s.gpuDrivers)
     }
@@ -411,7 +432,7 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
             }
             PhysicalShortcutRows()
         }
-        s.pen?.let { PenSettingsGroup(host, it, onPick = a.onPen) }
+        s.pen?.let { PenSettingsGroup(host, it, onPick = a.onPen, onPalm = a.onPenPalm) }
     }
     if (tab == SheetTab.AUDIO && steam) {
         if (s.directAudio != null && s.mic != null) SettingsGroup(stringResource(R.string.mode_audio)) {
@@ -421,8 +442,8 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
     }
     if (tab == SheetTab.SESSION) {
         SettingsGroup(stringResource(R.string.mode_session)) {
-            ChoiceRow(
-                host, "suspend", stringResource(R.string.mode_suspend),
+            SuspendPolicyRow(
+                host, stringResource(R.string.mode_suspend),
                 stringResource(R.string.mode_suspend_hint),
                 listOf(
                     SessionPrefs.SUSPEND_AUTO to stringResource(R.string.common_auto),
@@ -433,7 +454,7 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 ) else emptyList(),
                 s.suspendPolicy,
                 note = stringResource(if (steam) R.string.mode_suspend_steam_note else R.string.mode_suspend_note),
-                onPick = a.onSuspendPolicy,
+                steam = steam, onPick = a.onSuspendPolicy,
             )
             if (steam && s.suspendPolicy != SessionPrefs.SUSPEND_NEVER) ToggleRow(
                 host, "background-downloads", stringResource(R.string.mode_background_downloads),

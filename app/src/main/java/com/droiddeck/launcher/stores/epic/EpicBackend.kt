@@ -73,6 +73,8 @@ object EpicBackend : StoreBackend, EpicLaunchSupport {
         }, "epic-shelves").start()
     }
 
+    override fun resolveStoreUrl(context: Context, item: CatalogItem): String? = EpicLibrary.resolveStoreUrl(context, item)
+
     override fun install(context: Context, item: CatalogItem, root: java.io.File) {
         val app = context.applicationContext
         if (item.extra["namespace"].isNullOrEmpty() || item.extra["catalogItemId"].isNullOrEmpty()) {
@@ -97,6 +99,17 @@ object EpicBackend : StoreBackend, EpicLaunchSupport {
     override fun exchangeCode(context: Context): String? {
         val token = EpicCredentialStore.getValidAccessToken(context) ?: return null
         return EpicApiClient.exchangeCode(token)
+    }
+
+    override fun requiresOwnershipToken(context: Context, namespace: String, catalogItemId: String): Boolean? {
+        val token = EpicCredentialStore.getValidAccessToken(context) ?: return null
+        return EpicApiClient.requiresOwnershipToken(token, namespace, catalogItemId)
+    }
+
+    override fun ownershipToken(context: Context, namespace: String, catalogItemId: String): ByteArray? {
+        val token = EpicCredentialStore.getValidAccessToken(context) ?: return null
+        val account = EpicCredentialStore.load(context)?.accountId?.ifEmpty { null } ?: return null
+        return EpicApiClient.ownershipToken(token, account, namespace, catalogItemId)
     }
 
     override fun signInExpired(context: Context): Boolean = EpicCredentialStore.expired(context)

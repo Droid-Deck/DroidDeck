@@ -264,7 +264,7 @@ class DrawerActions(
     val hudConfig: Map<String, String> = emptyMap(),
     val gpuClockPin: Boolean = false,
     val frameGen: FrameGen.Mode,
-    val liveFrameGen: FrameGen.Mode? = null,
+    val liveFrameGen: FrameGen.Profile? = null,
     val frameGenTargetGameId: String? = null,
     val frameGenTargetGameName: String? = null,
     val hasGameOverride: Boolean = false,
@@ -291,6 +291,7 @@ class DrawerActions(
     val touchAuto: String,
     val pen: SessionPrefs.Pen? = null,
     val onPen: (key: String, value: String) -> Unit = { _, _ -> },
+    val onPenPalm: (Boolean) -> Unit = {},
     val fexPreset: String,
     val upscaler: Int = 0,
     val upscaleSharpness: Int = 75,
@@ -310,6 +311,7 @@ class DrawerActions(
     val cardboard: Cardboard = Cardboard.OFF,
     val cardboardSensor: Boolean = false,
     val steamVr: SteamVr.Status? = null,
+    val steamVrPercent: Int? = null,
     val glassesPresent: Boolean = false,
     val glassesOutput: Boolean = false,
     val immersiveSteamVr: Boolean = false,
@@ -753,7 +755,11 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                         SessionDrawerPage.VR -> DrawerVrPage(host, a, glasses, glassesSettings, track)
                         SessionDrawerPage.SESSION -> DrawerSessionPage(host, a, track) { app ->
                             host.open = null
-                            if (a.secondScreenDisplays.isEmpty()) a.onLaunchAndroidApp(app, null) else appToChooseDisplay = app
+                            launchAndroidAppOnDisplay(
+                                drawerContext, a.secondScreenDisplays.firstOrNull { it.id == a.selectedSecondScreenDisplay }
+                                    ?: a.secondScreenDisplays.firstOrNull(),
+                                onLaunch = { a.onLaunchAndroidApp(app, it) }, onAsk = { appToChooseDisplay = app },
+                            )
                         }
                         SessionDrawerPage.MORE -> DrawerMorePage(host, pages.inMore(), a, { host.open = null; onPageChange(it) }, { host.open = null; managing = true }, track)
                         SessionDrawerPage.ACHIEVEMENTS -> a.achievementsGame?.let { DrawerAchievementsPage(it, a.achievementsTitle, track) }
@@ -920,7 +926,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
             chipModifier = track("evdev-mouse"), onChange = a.onEvdevMouse)
         if (a.touchActive != SessionPrefs.TOUCH_PAD) RelativeMouseRow(host, a, track("relative-mouse"))
     }
-    a.pen?.let { PenSettingsGroup(host, it, track = track, onPick = a.onPen) }
+    a.pen?.let { PenSettingsGroup(host, it, track = track, onPick = a.onPen, onPalm = a.onPenPalm) }
     val backOrders = listOf(false to stringResource(SessionPrefs.BACK_MENU_THEN_QAM), true to stringResource(SessionPrefs.BACK_QAM_THEN_MENU))
     SettingsGroup(stringResource(R.string.shortcuts_title), key = "controller-shortcuts",
         detail = if (a.steam) summary(backOrders.labelOf(a.backActionsInverted), stringResource(R.string.back_tap_ms, a.backDoubleTapMs)) else null) {
@@ -1034,6 +1040,7 @@ private fun DrawerFrameGenSettings(host: MenuHost, a: DrawerActions, track: (Str
             hasGameOverride = a.hasGameOverride,
             onResetGame = a.onFrameGenReset,
             onLsfgFlowScale = a.onLsfgFlowScale,
+            liveProfile = a.liveFrameGen,
             focusModifier = track("frame-generation"),
             sessionHost = host,
         )
@@ -1077,7 +1084,7 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
             val autoAfter = SessionPrefs.autoUpscaleOrderHint(
                 a.upscaler,
                 // What the compositor runs: a profile picked in the menu, or the game selected in Steam, need not be it.
-                a.liveFrameGen,
+                a.liveFrameGen?.mode,
                 // SteamVR runs the Cardboard pass too, and so does every glasses picture but a flat one in 2D mode.
                 // Which of them is on is not read here, so "after" is not named while glasses are plugged in.
                 // "Before" still is where Auto picks it: that line is true with or without the pass.
@@ -1240,10 +1247,10 @@ private fun DrawerSessionPage(host: MenuHost, a: DrawerActions, track: (String) 
         if (a.micAvailable) ToggleRow(host, "microphone", stringResource(R.string.mode_mic),
             stringResource(R.string.drawer_mic_hint), a.micEnabled,
             chipModifier = track("microphone"), onChange = a.onMicEnabled)
-        ChoiceRow(
-            host, "suspend", stringResource(R.string.mode_suspend), null, suspendChoices, a.suspendPolicy,
+        SuspendPolicyRow(
+            host, stringResource(R.string.mode_suspend), null, suspendChoices, a.suspendPolicy,
             note = stringResource(if (a.steam) R.string.mode_suspend_steam_note else R.string.mode_suspend_note),
-            chipModifier = track("suspend"), onPick = a.onSuspendPolicy,
+            steam = a.steam, chipModifier = track("suspend"), onPick = a.onSuspendPolicy,
         )
         if (a.steam && a.suspendPolicy != SessionPrefs.SUSPEND_NEVER) ToggleRow(
             host, "background-downloads", stringResource(R.string.mode_background_downloads),
@@ -1769,7 +1776,7 @@ private fun SteamVrGroup(a: DrawerActions, track: (String) -> Modifier) {
         }
         when (a.steamVr) {
             SteamVr.Status.NOT_INSTALLED -> button(vrLabel, stringResource(R.string.cardboard_steamvr_install), "install")
-            SteamVr.Status.INSTALLING -> SettingsRow(vrLabel, stringResource(R.string.cardboard_steamvr_installing)) {}
+            SteamVr.Status.INSTALLING -> SteamVrInstalling(vrLabel, a.steamVrPercent)
             SteamVr.Status.READY -> button(vrLabel, enterLabel, "start")
             SteamVr.Status.RUNNING -> {
                 if (a.immersiveSteamVr) button(vrLabel, enterLabel, "start")
@@ -1785,11 +1792,18 @@ private fun SteamVrGroup(a: DrawerActions, track: (String) -> Modifier) {
 }
 
 @Composable
+private fun SteamVrInstalling(label: String, percent: Int?) {
+    SettingsRow(label, stringResource(R.string.cardboard_steamvr_installing)) {
+        if (percent != null) Text(stringResource(R.string.ctrl_percent, percent), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
 private fun SteamVrRow(a: DrawerActions) {
     val vrLabel = stringResource(R.string.cardboard_steamvr)
     when (a.steamVr) {
         SteamVr.Status.NOT_INSTALLED -> ActionRow(vrLabel, null, stringResource(R.string.cardboard_steamvr_install), { a.onSteamVr("install") })
-        SteamVr.Status.INSTALLING -> SettingsRow(vrLabel, stringResource(R.string.cardboard_steamvr_installing)) {}
+        SteamVr.Status.INSTALLING -> SteamVrInstalling(vrLabel, a.steamVrPercent)
         SteamVr.Status.READY -> ActionRow(vrLabel, null, stringResource(R.string.cardboard_steamvr_start), { a.onSteamVr("start") })
         SteamVr.Status.RUNNING -> ActionRow(vrLabel, null, stringResource(R.string.cardboard_steamvr_stop), { a.onSteamVr("stop") })
         SteamVr.Status.UNAVAILABLE -> SettingsRow(vrLabel, stringResource(R.string.cardboard_steamvr_unavailable)) {}
