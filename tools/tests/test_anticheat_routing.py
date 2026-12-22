@@ -140,6 +140,21 @@ class AntiCheatRoutingTest(unittest.TestCase):
                                         program=self.game / "Binaries/Win64/game.exe")
                 self.assertEqual((routed["argv"][1], routed["be"]), (str(tool / "proton"), str(runtime)))
 
+    def test_a_folder_name_inside_the_game_does_not_decide_the_anti_cheat_kind(self):
+        self.file("easyanticheat_tools/BattlEye/BEClient_x64.so")
+        tool = self.tool("DroidDeck-Proton-11.0-1-x86_64")
+        runtime = self.runtime("Proton BattlEye Runtime", "beclient_x64.so")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        _, routed = self.launch()
+        self.assertEqual((routed["argv"][1], routed["be"]), (str(tool / "proton"), str(runtime)))
+
+    def test_a_loose_easy_anti_cheat_library_uses_its_own_runtime(self):
+        self.file("Binaries/Win64/EasyAntiCheat_x64.so")
+        tool = self.tool("DroidDeck-Proton-11.0-1-x86_64")
+        runtime = self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        _, routed = self.launch()
+        self.assertEqual((routed["argv"][1], routed["eac"]), (str(tool / "proton"), str(runtime)))
+
     def test_a_nested_program_finds_anti_cheat_files_at_its_game_root(self):
         self.file("EasyAntiCheat/Settings.json")
         (self.game / "Binaries/Win64").mkdir(parents=True)
