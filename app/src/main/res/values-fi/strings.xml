@@ -3491,6 +3491,7 @@
     <string name="storage_other_apps">Muut Android-sovellukset</string>
     <string name="storage_safe_now">Vapautettavissa nyt</string>
     <string name="storage_safe_hint">Käyttämättömät ajonaikaympäristöt, jäänteet, vanhat lokit</string>
+    <string name="storage_safe_hint_protected">Arvio ei sisällä suojattuja jäljelle jääneitä pelupäätteitä; siivousikkuna näyttää, mitä voidaan vapauttaa suojauksen ollessa käytössä.</string>
     <string name="storage_clean_up">Siivotaan…</string>
     <string name="storage_session_running">Pysäytä istunto, jos haluat siivota tai poistaa jotain. Koot näkyvät silti.</string>
     <string name="storage_default_group">Asennussijainti</string>
@@ -3538,6 +3539,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Siivoa</string>
     <string name="storage_clean_up_lede">Mikään tässä ei koske asennettuihin peleihin tai käynnissä oleviin latauksiin.</string>
+    <string name="storage_keep_game_files">Säilytä paikalliset pelitiedostot</string>
+    <string name="storage_keep_game_files_detail">Ohittaa jäljelle jääneet pelupäätteet ja shader-välimuistit. Poista käytöstä, jos haluat sisällyttää ne siivoukseen.</string>
     <string name="storage_nothing_to_clean">Nyt ei ole siivottavaa.</string>
     <string name="storage_selected">Valittu: %1$s · %2$s → %3$s vapautuu</string>
     <string name="storage_cleaning">Siivotaan…</string>

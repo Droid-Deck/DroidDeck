@@ -3491,6 +3491,7 @@
     <string name="storage_other_apps">Diğer Android uygulamaları</string>
     <string name="storage_safe_now">Şimdi güvenle boşaltılabilir</string>
     <string name="storage_safe_hint">Kullanılmayan çalışma zamanları, artıklar, eski günlükler</string>
+    <string name="storage_safe_hint_protected">Tahmin, korunan kalan oyun öneklerini içermez; temizlik penceresi koruma açıkken nelerin boşaltılabileceğini gösterir.</string>
     <string name="storage_clean_up">Temizle…</string>
     <string name="storage_session_running">Bir şeyi temizlemek veya kaldırmak için oturumu durdurun. Boyutlar yine de gösterilir.</string>
     <string name="storage_default_group">Yükleme konumu</string>
@@ -3538,6 +3539,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Temizle</string>
     <string name="storage_clean_up_lede">Burada hiçbir şey yüklü oyunlarınıza veya süren indirmelerinize dokunmaz.</string>
+    <string name="storage_keep_game_files">Yerel oyun dosyalarını koru</string>
+    <string name="storage_keep_game_files_detail">Kalan oyun öneklerini ve gölgelendirici önbelleklerini atlar. Temizliğe dahil etmek için kapatın.</string>
     <string name="storage_nothing_to_clean">Şu anda temizlenecek bir şey yok.</string>
     <string name="storage_selected">Seçilen: %1$s · %2$s → %3$s boş</string>
     <string name="storage_cleaning">Temizleniyor…</string>

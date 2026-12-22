@@ -3454,6 +3454,7 @@
     <string name="storage_other_apps">其他 Android 應用程式</string>
     <string name="storage_safe_now">現在可安全釋放</string>
     <string name="storage_safe_hint">未使用的運行環境、殘留、舊記錄</string>
+    <string name="storage_safe_hint_protected">此估算不包括受保護的剩餘遊戲前綴；開啟保護時，可在清理對話框查看可釋出的空間。</string>
     <string name="storage_clean_up">清理…</string>
     <string name="storage_session_running">停止會話後才能清理或移除。容量仍會顯示。</string>
     <string name="storage_default_group">安裝位置</string>
@@ -3501,6 +3502,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">清理</string>
     <string name="storage_clean_up_lede">此處不會影響已安裝的遊戲或進行中的下載。</string>
+    <string name="storage_keep_game_files">保留本機遊戲檔案</string>
+    <string name="storage_keep_game_files_detail">略過剩餘遊戲前綴和著色器快取。關閉後會將它們納入清理。</string>
     <string name="storage_nothing_to_clean">目前沒有可清理的內容。</string>
     <string name="storage_selected">已選：%1$s · %2$s → 可用 %3$s</string>
     <string name="storage_cleaning">正在清理…</string>
