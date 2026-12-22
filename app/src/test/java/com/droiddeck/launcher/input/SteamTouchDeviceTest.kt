@@ -54,17 +54,21 @@ class SteamTouchDeviceTest {
         assertEquals(32767.toShort(), map.getShort(16 + 36))
         assertEquals((-32767).toShort(), map.getShort(16 + 38))
 
-        // Disabling motion zeroes bytes 28..39 while keeping controls intact.
-        dev.motionEnabled = false
+        dev.setControls(0x1112131415161718L, sticks, pads)
         assertEquals(6L, map.getLong(8))
-        assertEquals(0x0102030405060708L, map.getLong(16))
+        assertEquals(0x1112131415161718L, map.getLong(16))
+        assertEquals(10.toShort(), map.getShort(16 + 28))
+        assertEquals(32767.toShort(), map.getShort(16 + 36))
+
+        dev.motionEnabled = false
+        assertEquals(8L, map.getLong(8))
+        assertEquals(0x1112131415161718L, map.getLong(16))
         for (offset in 28 until 40) {
             assertEquals("byte $offset should be zero", 0.toByte(), map.get(16 + offset))
         }
 
-        // Unplugging zeroes the entire 40-byte report.
         dev.plugged = false
-        assertEquals(8L, map.getLong(8))
+        assertEquals(10L, map.getLong(8))
         for (offset in 0 until SteamTouchDevice.REPORT_BYTES) {
             assertEquals("byte $offset should be zero after unplug", 0.toByte(), map.get(16 + offset))
         }

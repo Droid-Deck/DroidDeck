@@ -43,7 +43,6 @@ class AgentGuestFocusCacheTest {
         }
         val first = AgentGuest.readFocus(file, nowMs = 1_005_000L)
 
-        // Same-length atomic rename with identical mtime still changes inode/fileKey.
         val staged = File(tmp.root, "focus.json.tmp").apply {
             writeText("""{"focusedApp":2086940,"seq":2}""")
             setLastModified(1_000_000L)
@@ -62,7 +61,6 @@ class AgentGuestFocusCacheTest {
             setLastModified(2_000_000L)
         }
         val first = AgentGuest.readFocus(file, nowMs = 2_000_010L)
-        // In-place same-length overwrite within the racy mtime window.
         file.writeText("""{"focusedApp":200,"seq":2}""")
         file.setLastModified(2_000_000L)
 
@@ -70,6 +68,17 @@ class AgentGuestFocusCacheTest {
         assertNotNull(second)
         assertNotSame(first, second)
         assertEquals(200L, second!!.optLong("focusedApp"))
+
+        file.writeText("""{"focusedApp":300,"seq":3}""")
+        file.setLastModified(2_000_000L)
+
+        val third = AgentGuest.readFocus(file, nowMs = 2_000_060L)
+        assertNotNull(third)
+        assertNotSame(second, third)
+        assertEquals(300L, third!!.optLong("focusedApp"))
+
+        val fourth = AgentGuest.readFocus(file, nowMs = 2_000_070L)
+        assertSame(third, fourth)
     }
 
     @Test fun deletedFocusFileClearsCacheAndReturnsNull() {

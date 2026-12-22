@@ -212,7 +212,8 @@ object AgentGuest {
         if (len > MAX_JSON_BYTES) return null
         val mtime = attrs.lastModifiedTime()
         val key = attrs.fileKey()
-        if (abs(nowMs - mtime.toMillis()) >= RACY_MTIME_MS) {
+        val stable = abs(nowMs - mtime.toMillis()) >= RACY_MTIME_MS
+        if (stable) {
             synchronized(lock) {
                 cachedFocus?.let { cached ->
                     if (cached.path == file.path
@@ -233,13 +234,15 @@ object AgentGuest {
             return null
         }
         val after = statFile(file)
-        if (after != null && after.isRegularFile
+        val afterStable = stable && after != null && after.isRegularFile
             && after.lastModifiedTime() == mtime
             && after.size() == len
             && after.fileKey() == key
-        ) {
-            synchronized(lock) {
+        synchronized(lock) {
+            if (afterStable) {
                 cachedFocus = CachedFocus(file.path, mtime, len, key, parsed)
+            } else if (cachedFocus?.path == file.path) {
+                cachedFocus = null
             }
         }
         return parsed
@@ -254,14 +257,17 @@ object AgentGuest {
         if (!attrs.isRegularFile || attrs.size() > MAX_JSON_BYTES) return null
         val parsed = readJson(file) ?: return null
         val after = statFile(file)
-        if (after != null && after.isRegularFile
+        val afterStable = after != null && after.isRegularFile
             && after.lastModifiedTime() == attrs.lastModifiedTime()
             && after.size() == attrs.size()
             && after.fileKey() == attrs.fileKey()
-        ) {
-            synchronized(lock) {
-                if (source === observer) {
-                    cachedFocus = CachedFocus(file.path, after.lastModifiedTime(), after.size(), after.fileKey(), parsed)
+            && abs(System.currentTimeMillis() - after.lastModifiedTime().toMillis()) >= RACY_MTIME_MS
+        synchronized(lock) {
+            if (source === observer) {
+                if (afterStable) {
+                    cachedFocus = CachedFocus(file.path, after!!.lastModifiedTime(), after.size(), after.fileKey(), parsed)
+                } else if (cachedFocus?.path == file.path) {
+                    cachedFocus = null
                 }
             }
         }
