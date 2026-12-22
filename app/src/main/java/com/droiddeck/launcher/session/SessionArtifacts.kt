@@ -201,7 +201,6 @@ object SessionArtifacts {
             if (cancelled() || !dir.isDirectory) return
             LogRedactor.learnFromRuntime(LinuxRuntime.rootDir(context))
             if (cancelled() || !dir.isDirectory) return
-            validateBenchmarkCsv(dir)
             val record = Record(dir)
             copySteamLogs(context, dir, record, steamArch, shouldStop = cancelled)
             if (cancelled() || !dir.isDirectory) return
@@ -427,7 +426,6 @@ object SessionArtifacts {
         try {
             val cancelled = { isCancelledKey(dirKey) }
             val shouldStop = { cancelled() || (stopWhenSessionStarts && sessionStarted()) }
-            validateBenchmarkCsv(dir)
             val record = scrubTree(
                 Record(dir),
                 listFiles = listFiles,
@@ -925,17 +923,11 @@ object SessionArtifacts {
         }
         val sessionBenchmarkCsvs = sessionBenchmarkFiles.count { (_, csv) -> csv != null && !csv.exists() }
         val standaloneBenchmarkCsvs = SessionPerformanceLog.clearStandalone(context)
+        SessionLogShare.clear(context)
         val benchmarkCsvs = sessionBenchmarkCsvs + standaloneBenchmarkCsvs
         Log.i(TAG, "cleared $cleared session folder(s) and $benchmarkCsvs benchmark CSV(s)")
         return ClearResult(cleared, benchmarkCsvs)
     }
-    private fun validateBenchmarkCsv(dir: File) {
-        val csv = File(dir, SessionPerformanceLog.FILE)
-        if (csv.isFile && !SessionPerformanceLog.validateAndRepairCsv(csv)) {
-            if (!csv.delete()) Log.w(TAG, "could not remove malformed benchmark CSV $csv")
-        }
-    }
-
     private fun bootedAt(): Long = System.currentTimeMillis() - android.os.SystemClock.elapsedRealtime()
 
     internal fun restartNote(sessionStartedAt: Long, bootedAt: Long): String? {
