@@ -247,7 +247,7 @@ def anticheat_files(folder, limit=None):
         for relative, entry in {**known, **load(path, folder, manifests)}.items():
             if relative not in folders and usable(entry):
                 markers = [name for name in entry[2] if os.path.lexists(os.path.join(folder, relative, name))]
-                folders[relative] = [entry[0], entry[1], markers]
+                folders[relative] = [entry[0] if markers == entry[2] else None, entry[1], markers]
         print("droiddeck-anticheat-scan: search unfinished after %g s and %d folders so far; the next launch continues it" % (limit, len(folders)), file=sys.stderr)
     if folders != known:
         save(path, folder, manifests, folders)

@@ -295,11 +295,12 @@ class AntiCheatScanTest(unittest.TestCase):
                                      "folders": {"": [[1], "a", None], "a": [None, [1], []]}}))
         self.assertEqual(self.scan(), [str(marker)])
 
-    def limited(self, limit, delay=0.02, meanwhile=None, repeat=0):
+    def limited(self, limit, delay=0.02, meanwhile=None, repeat=0, settled=None):
         module = runpy.run_path(str(SCAN), run_name="scan")
         scope = module["scan"].__globals__
         read = module["read_folder"]
         scope["CACHE"] = self.cache
+        scope["SETTLED_NS"] = scope["SETTLED_NS"] if settled is None else settled
         scope["read_folder"] = lambda folder, relative, known, now: time.sleep(repeat if known else delay) or read(folder, relative, known, now)
         if meanwhile:
             search = module["scan"]
@@ -353,6 +354,16 @@ class AntiCheatScanTest(unittest.TestCase):
         self.assertEqual(self.limited(0), ([], True))
         added = self.file("a/b/c/BEClient_x64.so")
         self.assertEqual(self.limited(None), ([str(added)], False))
+
+    def test_a_folder_moved_away_during_an_unfinished_search_and_back_is_read_again(self):
+        marker = self.file("a/b/c/BEClient_x64.so")
+        (self.game / "d/e/f").mkdir(parents=True)
+        self.settle()
+        self.assertEqual(self.limited(None, settled=0), ([str(marker)], False))
+        (self.game / "a").rename(self.root / "away")
+        self.assertEqual(self.limited(0, settled=0), ([], True))
+        (self.root / "away").rename(self.game / "a")
+        self.assertEqual(self.limited(None, settled=0), ([str(marker)], False))
 
     def test_a_folder_replaced_by_a_link_after_an_unfinished_search_does_not_count(self):
         self.file("a/b/c/BEClient_x64.so")
