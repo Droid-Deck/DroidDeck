@@ -121,34 +121,33 @@ object PerfMode {
         var heldHz: Float = 0f
             private set
         val isHeld: Boolean get() = heldHz > 1f
-        val hasHoldState: Boolean get() = isHeld || consecutiveHolds > 0
-        private var consecutiveHolds: Int = 0
+        val hasHoldState: Boolean get() = isHeld || refusals.isNotEmpty()
+        private val refusals = HashMap<Int, Int>()
         private var heldAvailableRates: IntArray? = null
         private var heldTargetHz: Float = 0f
+        private var seenTargetHz: Float = 0f
 
         fun noteHeld(activeHz: Float, availableRates: IntArray = IntArray(0), targetHz: Float = 0f): Long? {
             if (activeHz <= 1f) return null
             heldHz = activeHz
-            var changed = false
             if (availableRates.isNotEmpty()) {
                 val previous = heldAvailableRates
-                if (previous != null && !previous.contentEquals(availableRates)) changed = true
+                if (previous != null && !previous.contentEquals(availableRates)) refusals.clear()
                 heldAvailableRates = availableRates.copyOf()
             }
             if (targetHz > 1f) {
-                if (heldTargetHz > 1f && Math.abs(heldTargetHz - targetHz) > 0.5f) changed = true
                 heldTargetHz = targetHz
+                seenTargetHz = targetHz
             }
-            if (changed) consecutiveHolds = 0
-            consecutiveHolds++
-            return if (consecutiveHolds <= maxRetries) retryDelayMs else null
+            val count = (refusals[Math.round(targetHz)] ?: 0) + 1
+            refusals[Math.round(targetHz)] = count
+            return if (count <= maxRetries) retryDelayMs else null
         }
 
-        fun noteAccepted() {
+        fun noteAccepted(targetHz: Float = 0f) {
             heldHz = 0f
-            consecutiveHolds = 0
-            heldAvailableRates = null
             heldTargetHz = 0f
+            refusals.remove(Math.round(targetHz))
         }
 
         fun beginRetry(): Boolean {
@@ -160,7 +159,7 @@ object PerfMode {
         fun updateRunning(runningHz: Float): Boolean {
             if (!isHeld || runningHz <= 1f) return false
             if (heldTargetHz > 1f && !panelHeld(heldTargetHz, runningHz)) {
-                noteAccepted()
+                noteAccepted(heldTargetHz)
                 return true
             }
             heldHz = heldRate(heldHz, runningHz)
@@ -168,7 +167,7 @@ object PerfMode {
         }
 
         fun onAvailableRatesChanged(availableRates: IntArray): Boolean {
-            if ((!isHeld && consecutiveHolds == 0) || availableRates.isEmpty()) return false
+            if (!hasHoldState || availableRates.isEmpty()) return false
             val previous = heldAvailableRates
             if (previous == null) {
                 heldAvailableRates = availableRates.copyOf()
@@ -178,23 +177,35 @@ object PerfMode {
             return reset()
         }
 
-        fun onTargetChanged(targetHz: Float?): Boolean {
+        /** True when the change lifts the hold, or restores it because this target was already refused. */
+        fun onTargetChanged(targetHz: Float?, runningHz: Float = 0f): Boolean {
             if (!hasHoldState || targetHz == null || targetHz <= 1f) return false
-            val previous = heldTargetHz
+            val previous = seenTargetHz
+            seenTargetHz = targetHz
             if (previous <= 1f) {
-                heldTargetHz = targetHz
+                if (isHeld) heldTargetHz = targetHz
                 return false
             }
             if (Math.abs(previous - targetHz) <= 0.5f) return false
-            return reset()
+            if (Math.round(targetHz) in refusals) {
+                val restore = !isHeld && panelHeld(targetHz, runningHz)
+                if (restore) heldHz = runningHz
+                if (isHeld) heldTargetHz = targetHz
+                return restore
+            }
+            if (!isHeld) return false
+            heldHz = 0f
+            heldTargetHz = 0f
+            return true
         }
 
         fun reset(): Boolean {
-            val hadState = isHeld || consecutiveHolds > 0
+            val hadState = hasHoldState
             heldHz = 0f
-            consecutiveHolds = 0
+            refusals.clear()
             heldAvailableRates = null
             heldTargetHz = 0f
+            seenTargetHz = 0f
             return hadState
         }
     }

@@ -3876,7 +3876,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             panelHold.noteHeld(held, available, target)?.let { delay -> uiHandler.postDelayed(panelHeldRetry, delay) }
             applyOutputPacing()
         } else if (PerfMode.preferredModeRefreshHz(this) > 1f) {
-            panelHold.noteAccepted()
+            panelHold.noteAccepted(PerfMode.preferredModeRefreshHz(this))
         }
     }
     private val panelHeldRetry = Runnable {
@@ -3904,7 +3904,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (glassesScreen == null && !bottomOutputActive && panelHold.hasHoldState) {
             val ratesChanged = panelHold.onAvailableRatesChanged(PerfMode.panelRates(this, mirrorRefreshLimit()))
             val targetChanged = !ratesChanged &&
-                panelHold.onTargetChanged(PerfMode.selectedRefreshHz(this, content, mirrorRefreshLimit(), requested))
+                panelHold.onTargetChanged(PerfMode.selectedRefreshHz(this, content, mirrorRefreshLimit(), requested),
+                    PerfMode.activeRefreshHz(this))
             val reachedTarget = !ratesChanged && !targetChanged && panelHold.updateRunning(PerfMode.activeRefreshHz(this))
             if (ratesChanged || targetChanged || reachedTarget) {
                 uiHandler.removeCallbacks(panelHeldRetry)

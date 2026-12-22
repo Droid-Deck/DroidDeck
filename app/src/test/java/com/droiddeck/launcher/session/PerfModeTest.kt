@@ -329,4 +329,28 @@ class PerfModeTest {
         assertFalse(hold.isHeld)
         assertEquals(60_000L, hold.noteHeld(60f, rates, targetHz = 90f))
     }
+
+    @Test
+    fun alternatingRefusedTargetsGetOneAttemptAndOneRetryEach() {
+        val hold = PerfMode.PanelHold(retryDelayMs = 60_000L, maxRetries = 1)
+        val rates = intArrayOf(60, 120, 165)
+        assertEquals(60_000L, hold.noteHeld(60f, rates, targetHz = 120f))
+        assertTrue(hold.onTargetChanged(165f, 60f))
+        assertEquals(60_000L, hold.noteHeld(60f, rates, targetHz = 165f))
+
+        assertFalse(hold.onTargetChanged(120f, 60f))
+        assertFalse(hold.onTargetChanged(165f, 60f))
+        assertTrue(hold.isHeld)
+        assertTrue(hold.beginRetry())
+        assertEquals(null, hold.noteHeld(60f, rates, targetHz = 165f))
+        assertFalse(hold.onTargetChanged(120f, 60f))
+        assertFalse(hold.onTargetChanged(165f, 60f))
+        assertTrue(hold.isHeld)
+
+        assertTrue(hold.onTargetChanged(60f, 60f))
+        hold.noteAccepted(60f)
+        assertTrue(hold.onTargetChanged(120f, 60f))
+        assertTrue(hold.isHeld)
+        assertEquals(60f, hold.heldHz, 0f)
+    }
 }
