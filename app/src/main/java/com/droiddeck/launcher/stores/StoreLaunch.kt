@@ -5,6 +5,8 @@ import android.util.Log
 import com.droiddeck.launcher.frontend.AddedGames
 import com.droiddeck.launcher.frontend.Library
 import java.io.File
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 
 object StoreLaunch {
     private const val TAG = "StoreLaunch"
@@ -51,7 +53,8 @@ object StoreLaunch {
         if (sidecar.store != Store.ROCKSTAR) lines += "rem Written by DroidDeck for ${sidecar.store.label}: ${sidecar.title}. Steam's shortcut runs this file."
         lines += "cd /d \"%~dp0$dir\""
         for ((k, v) in sidecar.env) if (ENV_NAME.matches(k)) lines += "set \"$k=${v.replace("\"", "")}\""
-        val args = sidecar.args.joinToString(" ") { if (sidecar.store == Store.ROCKSTAR || sidecar.store == Store.GOG && (it.isEmpty() || it.any { c -> c in BATCH_META } || ' ' in it && it.endsWith('\\'))) batchArg(it) else quoteArg(it) }
+        val fromStore = if (sidecar.store == Store.EPIC) com.droiddeck.launcher.stores.epic.EpicClientLibrary.savedLaunchArgs(sidecar) else emptyList()
+        val args = sidecar.args.joinToString(" ") { if (needsBatchArg(sidecar.store, it, it in fromStore)) batchArg(it) else quoteArg(it) }
         val run = "\"%~dp0$exe\"" + (if (args.isNotEmpty()) " $args" else "")
         if (sidecar.store == Store.EPIC || sidecar.store == Store.UBISOFT) {
             lines += "set \"$ROOT_VAR=Z:\""
@@ -115,6 +118,13 @@ object StoreLaunch {
     private const val BATCH_META = "%^&|<>()\""
 
     private val ENV_NAME = Regex("[A-Za-z_][A-Za-z0-9_]*")
+
+    private fun needsBatchArg(store: Store, arg: String, fromStore: Boolean): Boolean = when (store) {
+        Store.ROCKSTAR -> true
+        Store.GOG -> arg.isEmpty() || arg.any { it in BATCH_META } || ' ' in arg && arg.endsWith('\\')
+        Store.EPIC -> (fromStore || '"' !in arg) && (arg.any { it in BATCH_META } || ' ' in arg && arg.endsWith('\\'))
+        else -> false
+    }
 
     private fun batchArg(arg: String): String {
         val quoted = StringBuilder("\"")
@@ -252,12 +262,18 @@ object StoreLaunch {
 
     class CodeResult(val written: Boolean, val reason: String, val ownership: Boolean = false)
 
-    fun epicCode(context: Context, id: String, claim: () -> Boolean = { true }): CodeResult {
+    fun epicCode(context: Context, id: String, argumentsWaitMs: Long = 15_000L, claim: () -> Boolean = { true }): CodeResult {
         val app = context.applicationContext
         val result = try {
             val folder = StoreInstallRoot.gameFolders(app).firstOrNull { f -> StoreGameSidecar.read(f)?.let { it.store == Store.EPIC && it.id == id } == true }
-            val sidecar = folder?.let { StoreGameSidecar.read(it) }
-            sidecar?.let { refreshLauncher(folder, it) }
+            val claimed by lazy(claim)
+            val support = StoresState.backend(Store.EPIC) as? EpicLaunchSupport
+            val installed = folder?.let { StoreGameSidecar.read(it) }
+            val sidecar = installed?.let { known ->
+                if (support == null || known.epic.offline || support.launchArgsKnown(known) || !claimed) known
+                else manifestArguments(app, folder, known, support, argumentsWaitMs) ?: known
+            }
+            sidecar?.let { refreshSaved(folder, it) }
             val options = sidecar?.epic
             if (folder == null) CodeResult(false, "not-installed")
             else if (options != null && !options.wantsCode) {
@@ -269,13 +285,12 @@ object StoreLaunch {
                 val ownershipFile = File(folder, EPIC_OWNERSHIP)
                 file.delete()
                 ownershipFile.delete()
-                val support = StoresState.backend(Store.EPIC) as? EpicLaunchSupport
                 val code = support?.exchangeCode(app)
                 when {
                     support == null -> CodeResult(false, "no-backend")
                     code != null -> {
                         file.writeText(code)
-                        val ownership = sidecar != null && claim() &&
+                        val ownership = sidecar != null && claimed &&
                             runCatching { epicOwnership(app, folder, sidecar, support)?.let { publish(ownershipFile, it) } == true }.getOrDefault(false)
                         CodeResult(true, "ok", ownership)
                     }
@@ -289,6 +304,16 @@ object StoreLaunch {
         }
         Log.i(TAG, "epic launch id=$id code=${if (result.written) "yes" else "no"} ownership=${if (result.ownership) "yes" else "no"} reason=${result.reason}")
         return result
+    }
+
+    internal fun refreshSaved(folder: File, sidecar: StoreGameSidecar) = synchronized(committing) {
+        refreshLauncher(folder, StoreGameSidecar.read(folder)?.takeIf { it.store == sidecar.store && it.id == sidecar.id } ?: sidecar)
+    }
+
+    private fun manifestArguments(context: Context, folder: File, sidecar: StoreGameSidecar, support: EpicLaunchSupport, waitMs: Long): StoreGameSidecar? {
+        val read = FutureTask { support.launchArgs(context, folder, sidecar)?.also { refreshSaved(folder, it) } }
+        Thread(read, "epic-launch-arguments").apply { isDaemon = true }.start()
+        return runCatching { read.get(waitMs, TimeUnit.MILLISECONDS) }.getOrNull()
     }
 
     private fun publish(target: File, bytes: ByteArray): Boolean {
@@ -327,5 +352,7 @@ interface EpicLaunchSupport {
     fun exchangeCode(context: Context): String?
     fun requiresOwnershipToken(context: Context, namespace: String, catalogItemId: String): Boolean?
     fun ownershipToken(context: Context, namespace: String, catalogItemId: String): ByteArray?
+    fun launchArgsKnown(sidecar: StoreGameSidecar): Boolean
+    fun launchArgs(context: Context, folder: File, sidecar: StoreGameSidecar): StoreGameSidecar?
     fun signInExpired(context: Context): Boolean
 }
