@@ -324,6 +324,18 @@ class ImportTest(Temp):
             self.assertFalse(first.exists() or stopped.exists())
             self.assertTrue((folders[-1] / "app/AppRun").exists())
 
+    def test_a_removed_import_is_none_and_its_image_goes_to_the_launcher(self):
+        entry = self.tmp / "appimages/tool"
+        image = self.write("appimages/tool/image.AppImage", elf(183, b"AI\x02"))
+        (entry / "app").mkdir()
+        with mock.patch.dict(OPEN, {"IMPORTS": {"appimage": (str(self.tmp / "appimages"), "app")}}):
+            self.assertTrue(OPEN["has"](str(entry), "app"))
+            for mark in (".", "gone"):
+                (entry / ".removed").symlink_to(mark)
+                self.assertFalse(OPEN["has"](str(entry), "app"))
+                self.assertEqual(str(entry), OPEN["imported_image"](str(image)))
+                (entry / ".removed").unlink()
+
     def test_an_earlier_import_is_found_by_its_key(self):
         self.write("user/eden/desktop-import", "0123456789abcdef\n/root/Storage/Eden.AppImage")
         (self.tmp / "user/eden/app").mkdir()

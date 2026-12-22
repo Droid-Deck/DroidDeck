@@ -130,15 +130,20 @@ def runnable(path):
 def imported_image(real):
     entry = os.path.dirname(real)
     if os.path.basename(real) == "image.AppImage" and os.path.dirname(entry) == IMPORTS["appimage"][0] \
-            and has(entry, "app"):
+            and (has(entry, "app") or removed(entry)):  # droiddeck-appimage-run refuses to start a removed one
         return entry
     return None
+
+
+def removed(folder):
+    # the mark may be a link that leads nowhere
+    return os.path.lexists(os.path.join(folder, ".removed"))
 
 
 def has(folder, made):
     # droiddeck-appimage-run gives an app from before versions a folder of its own: only .app.new leads to it meanwhile
     names = (made, ".app.new", made) if made == "app" else (made,)
-    return not os.path.exists(os.path.join(folder, ".removed")) and any(os.path.exists(os.path.join(folder, n)) for n in names)
+    return not removed(folder) and any(os.path.exists(os.path.join(folder, n)) for n in names)
 
 
 def expose(folder, real):

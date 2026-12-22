@@ -19,7 +19,8 @@ case $(realpath -- "$image" 2>/dev/null) in
   "$imports"/*/image.AppImage)
     entry=$(realpath -- "$image") && entry=${entry%/image.AppImage}
     # .app.new: the folder of an import from before versions is being given a name of its own (droiddeck-appimage-run)
-    [ "${entry%/*}" = "$imports" ] && { [ -d "$entry/app" ] || [ -d "$entry/.app.new/" ] || [ -d "$entry/app" ]; } && exec /usr/local/bin/droiddeck-appimage-run "$entry" "$@"
+    # .removed: it refuses to start one that was removed, whose image stays while a session may need it
+    [ "${entry%/*}" = "$imports" ] && { [ -d "$entry/app" ] || [ -d "$entry/.app.new/" ] || [ -d "$entry/app" ] || [ -e "$entry/.removed" ] || [ -L "$entry/.removed" ]; } && exec /usr/local/bin/droiddeck-appimage-run "$entry" "$@"
     ;;
 esac
 # on storage mounted noexec, -x fails whatever the mode
