@@ -4294,6 +4294,7 @@
     <string name="wow_chat_voice">Spracheingabe</string>
     <string name="wow_chat_remember">Diese Auswahl merken</string>
     <string name="wow_chat_ask">Jedes Mal fragen</string>
+    <string name="wow_chat_game">Eingabe im Spiel</string>
     <string name="wow_chat_send">Senden</string>
     <string name="wow_chat_listening">Hört zu…</string>
     <string name="wow_chat_voice_unavailable">Spracheingabe ist auf diesem Gerät nicht verfügbar.</string>

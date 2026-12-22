@@ -4377,6 +4377,7 @@
     <string name="wow_chat_voice">Голосовой ввод</string>
     <string name="wow_chat_remember">Запомнить этот выбор</string>
     <string name="wow_chat_ask">Спрашивать каждый раз</string>
+    <string name="wow_chat_game">Ввод в игре</string>
     <string name="wow_chat_send">Отправить</string>
     <string name="wow_chat_listening">Слушаю…</string>
     <string name="wow_chat_voice_unavailable">Голосовой ввод недоступен на этом устройстве.</string>

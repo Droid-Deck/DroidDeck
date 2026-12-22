@@ -4348,6 +4348,7 @@
     <string name="wow_chat_voice">Escrita por voz</string>
     <string name="wow_chat_remember">Lembrar esta escolha</string>
     <string name="wow_chat_ask">Perguntar sempre</string>
+    <string name="wow_chat_game">Escrever no jogo</string>
     <string name="wow_chat_send">Enviar</string>
     <string name="wow_chat_listening">A ouvir…</string>
     <string name="wow_chat_voice_unavailable">A escrita por voz não está disponível neste dispositivo.</string>

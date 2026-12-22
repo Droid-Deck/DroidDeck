@@ -4294,6 +4294,7 @@
     <string name="wow_chat_voice">Гласово въвеждане</string>
     <string name="wow_chat_remember">Запомни този избор</string>
     <string name="wow_chat_ask">Питай всеки път</string>
+    <string name="wow_chat_game">Въвеждане в играта</string>
     <string name="wow_chat_send">Изпрати</string>
     <string name="wow_chat_listening">Слушане…</string>
     <string name="wow_chat_voice_unavailable">Гласовото въвеждане не е налично на това устройство.</string>
