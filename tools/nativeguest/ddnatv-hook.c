@@ -74,6 +74,7 @@
 #include "hook/procpids.c"
 #include "hook/hardlinks.c"
 #include "hook/clockshift.c"
+#include "hook/borrowed.c"
 #include "hook/signals.c"
 #include "hook/setup.c"
 #include "hook/files.c"

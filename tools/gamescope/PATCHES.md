@@ -589,6 +589,23 @@ input never moved the game pointer while direct touch (`SDL_FINGERDOWN`) still w
 `bAlwaysWarpCursor = true`, matching 0111; real finger events stay `false` so 0143 still applies.
 `tools/tests/test_gamescope_sdl_pointer_warp.py` covers the patch and its interaction with 0141 and 0143.
 
+## 0153 steamcompmgr: reach windows larger than the screen on one axis
+
+0130 grows the X screen only for a window that covers all of it. A desktop app's 900x800 window on a 1280x720 screen is
+larger on one axis only, so it was scaled to fit and fully drawn, while X kept the pointer out of its last 80 rows. The
+screen now also grows on the axis such a window overflows. Steam games keep the screen size they had. Outside a Steam
+session every window has its own ID as app ID, so the rule applies to all of them there. The window is placed after the
+screen has its new size, which brings a window centred past the top edge back to the origin. A desktop window that fills
+the screen is not resized either until then, or it would be cut back to the old size. The screen goes back to its own
+size for a window that fits, and for another window that may not grow it. It stays for the window it grew for, so moving
+that window off the origin does not make the screen flap. A request in flight counts as the current size, so focus that
+moves on before the screen has followed asks for the right size again. The wait ends when the screen reports the size
+asked for, or after a second with the size it really has; a size the screen refused is not asked for again until the
+screen changes or another size is needed. The size to go back to is kept until the screen reports it, or until the
+screen changes to a size nobody asked for here. When gamescope itself sets the size for another reason (Steam's mode
+control or a new output size), it forgets both the size to go back to and the request in flight.
+`tests/screen-fit.cpp` covers the sizes and these steps.
+
 ## 0154 The drawn cursor follows windows away from the screen origin
 
 Since upstream a563226 a game window keeps its X11 position while it is composited at the origin. The drawn cursor

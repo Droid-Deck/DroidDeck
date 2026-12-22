@@ -30,6 +30,18 @@ class GuestWorkersHookTest {
     }
 
     @Test
+    fun aLaunchOptionsOwnPreloadListKeepsTheHook() {
+        val root = root()
+        val chain = "${File(root, "usr/lib/libpre.so").path}:${File(root, NativeGuest.HOOK).path}"
+        for ((preload, own) in listOf(" " to "", "/r/first.so /r/second.so" to ":/r/first.so:/r/second.so",
+            "/r/libddnatv-hook.so.extra" to ":/r/libddnatv-hook.so.extra")) {
+            val env = linkedMapOf("LD_PRELOAD" to preload)
+            GuestWorkers.prepareHandoffEnvironment(env, root, "/usr/bin/bash", listOf("bash"))
+            assertEquals(chain + own, env["LD_PRELOAD"])
+        }
+    }
+
+    @Test
     fun aPreloadThatHasTheHookIsLeftAlone() {
         val root = root()
         val env = linkedMapOf("LD_PRELOAD" to "/data/data/x/files/linuxfs/usr/lib/libddnatv-hook.so")
