@@ -5611,6 +5611,33 @@ class ForeignSystemDllTest(unittest.TestCase):
           self.assertFalse(target.samefile(builtins / name))
         self.assertEqual([], self.run_repair(compat, proton))
 
+    def test_a_zeroed_fex_copy_that_still_matches_the_record_is_repaired(self):
+      for name, image in (("libarm64ecfex.dll", arm64ec_pe_image()), ("libwow64fex.dll", pe_image(0xAA64))):
+        with self.subTest(name=name), tempfile.TemporaryDirectory() as root:
+          proton, compat, windows = self.prefix(root)
+          builtins = proton.parent / "files/lib/wine/aarch64-windows"
+          (builtins / name).write_bytes(image)
+          target = windows / "system32" / name
+          target.write_bytes(image)
+          other = windows / "system32/ucrtbase.dll"
+          other.write_bytes((builtins / other.name).read_bytes())
+          self.assertEqual([], self.run_repair(compat, proton))
+
+          target.write_bytes(bytes(len(image)))
+          stat = target.stat()
+          store = compat / MODULE["SEEN_MACHINES"]
+          record = json.loads(store.read_text())
+          record["system32/" + name][:4] = [stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
+          store.write_text(json.dumps(record))
+
+          reads = []
+          scope = MODULE["SeenMachines"].machine.__globals__
+          real = scope["pe_machine"]
+          with patch.dict(scope, {"pe_machine": lambda path: reads.append(Path(path).name) or real(path)}):
+            self.assertEqual(["system32/%s (zero-filled)" % name], self.run_repair(compat, proton))
+          self.assertEqual(image, target.read_bytes())
+          self.assertNotIn(other.name, reads)
+
     def test_disk_full_removes_the_partial_fex_copy_but_not_the_original(self):
       with tempfile.TemporaryDirectory() as root:
         proton, compat, windows = self.prefix(root)
