@@ -523,20 +523,28 @@ class ShortcutsTest(unittest.TestCase):
         (app / 'helper.desktop').unlink()
         self.assertEqual(real('AppRun', 'usr/bin/Obsidian'), shortcuts.appimage_programs(str(app)))
 
-    def test_a_version_lists_every_name_of_its_programs(self):
-        app = self.make_appimage_entry() / 'app'
-        (app / 'usr/bin/Obsidian').rename(app / 'usr/bin/real')
-        (app / 'usr/bin/Obsidian').symlink_to('real')
-        (app / 'usr/bin/again').symlink_to('Obsidian')
-        (app / 'bin').symlink_to('usr/bin')
-        (app / 'usr/bin/other').symlink_to('helper')
-        (app / 'usr/bin/loop').symlink_to('.')
-        names = shortcuts.program_names(str(app))
-        self.assertEqual('AppRun', names[0])
-        for name in ('Obsidian', 'real', 'again'):
-            self.assertIn('usr/bin/' + name, names)
-            self.assertIn('bin/' + name, names)
-        self.assertEqual([], [name for name in names if os.path.basename(name) in ('helper', 'other')])
+    def test_every_name_of_a_program_of_a_deleted_version_is_known(self):
+        entry_dir = self.make_appimage_entry()
+        (entry_dir / '.instance').write_text('first')
+        (entry_dir / 'app').rename(entry_dir / 'app-1')
+        shutil.copytree(entry_dir / 'app-1', entry_dir / 'app-2')
+        (entry_dir / 'app').symlink_to('app-2')
+        old = entry_dir / 'app-1'
+        (old / 'usr/libexec').mkdir()
+        for link, target in (('bin', 'usr/bin'), ('libexec', 'usr/libexec'), ('usr/bin/loop', '.'), ('usr/bin/self', 'self'),
+                             ('usr/bin/full', str(old / 'usr/bin/Obsidian')), ('usr/bin/other', 'helper'), ('usr/bin/a0', 'Obsidian'),
+                             *((f'usr/bin/a{n}', f'a{n - 1}') for n in range(1, 21))):
+            (old / link).symlink_to(target)
+        names = ['usr/bin/Obsidian', 'usr/bin/a20', 'bin/a9', 'usr/bin/full', 'libexec/../bin/a3', 'usr/bin/' + 'loop/' * 12 + 'Obsidian']
+        others = ['usr/bin/other', 'usr/bin/self', 'bin/helper']
+        exe = lambda name: shortcuts.rewrite_appimage_shortcut({'AppName': 'x', 'Exe': f'"{old}/{name}"', 'LaunchOptions': ''})['Exe']
+        launcher = f'"{shortcuts.APPIMAGE_LAUNCHER}"'
+        self.assertEqual([launcher] * len(names), [exe(name) for name in names])
+        (entry_dir / '.programs').mkdir()
+        (entry_dir / '.programs/app-1').write_text(shortcuts.program_record(str(old)))
+        shutil.rmtree(old)
+        self.assertEqual([launcher] * len(names), [exe(name) for name in names])
+        self.assertNotIn(launcher, [exe(name) for name in others])
 
     def test_a_shortcut_to_a_program_the_update_renamed_is_routed(self):
         entry_dir = self.make_appimage_entry()
@@ -551,7 +559,7 @@ class ShortcutsTest(unittest.TestCase):
         moved = dict(helper, Exe=f'"{entry_dir}/.import-of-first/app/usr/bin/helper"')
         listed = subprocess.run([sys.executable, str(BIN / 'droiddeck-steam-shortcuts'), '--programs', str(entry_dir / 'app-1')],
                                 capture_output=True, text=True, check=True).stdout
-        self.assertEqual(['AppRun', 'usr/bin/Obsidian'], listed.splitlines())
+        self.assertEqual('AppRun', listed.splitlines()[0])
         self.assertEqual(f'"{shortcuts.APPIMAGE_LAUNCHER}"', shortcuts.rewrite_appimage_shortcut(entry)['Exe'])
         self.assertEqual(moved, shortcuts.rewrite_appimage_shortcut(helper))
         # the helper is what the update starts as itself: it still is not what the shortcut names

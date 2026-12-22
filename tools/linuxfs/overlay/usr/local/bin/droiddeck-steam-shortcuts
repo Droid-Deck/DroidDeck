@@ -2,7 +2,7 @@
 """Import added games while Steam is closed, preserving user-created shortcuts.
 
 Usage: droiddeck-steam-shortcuts <steam_root> <added-games.json>
-       droiddeck-steam-shortcuts --programs <unpacked AppImage>   list the files it starts as itself
+       droiddeck-steam-shortcuts --programs <unpacked AppImage>   tell the files it starts as itself
 """
 import importlib.machinery
 import importlib.util
@@ -187,37 +187,94 @@ def appimage_programs(app):
     return {os.path.realpath(path) for path in found if os.path.isfile(path)}
 
 
-def program_names(app):
-    """What a version keeps in .droiddeck-programs: every path in it that leads to one of appimage_programs(), AppRun first."""
+def program_record(app):
+    """What a version keeps in .droiddeck-programs: AppRun, then as JSON its appimage_programs() and its links."""
     root = os.path.realpath(app)
-    names = {path for path in appimage_programs(app) if path.startswith(root + "/")}
-    links = []
+    links = {}
     for folder, folders, files in os.walk(root):
         for name in folders + files:
             path = os.path.join(folder, name)
             if os.path.islink(path):
-                links.append((path, os.path.normpath(os.path.join(folder, os.readlink(path)))))
-    # a link may lead to another, or to a folder on the way; one to a folder it is in would go on for ever
-    for _ in range(8):
-        more = {link + name[len(target):] for link, target in links for name in names if under(name, target)}
-        more = {name for name in more if len(name) < 4096} - names
-        if not more or len(names) + len(more) > 4096:
-            break
-        names |= more
-    found = {os.path.relpath(path, root) for path in names}
-    return ["AppRun"] + sorted(path for path in found if path != "AppRun" and "\n" not in path)
+                target = os.readlink(path)
+                links[os.path.relpath(path, root)] = os.path.relpath(target, folder) if under(target, root) else target
+    programs = [os.path.relpath(path, root) if under(path, root) else path for path in appimage_programs(app)]
+    return "AppRun\n/" + json.dumps({"programs": sorted(programs), "links": links}, sort_keys=True)
 
 
-def version_programs(entry_dir, version, app):
-    """The files the unpacked `version` starts as itself, also once it is deleted (AppImageManager.kt keeps its list)."""
-    if os.path.isdir(app):
-        return appimage_programs(app)
-    try:
-        with open(os.path.join(entry_dir, ".programs", version), encoding="utf-8", errors="surrogateescape") as f:
-            names = f.read().splitlines()
-    except OSError:
-        return set()
-    return {os.path.normpath(os.path.join(os.path.realpath(entry_dir), version, name)) for name in names}
+class Version:
+    """An unpacked version of an import, as it is, or once it is deleted as its record tells (AppImageManager.kt keeps it)."""
+
+    def __init__(self, entry_dir, name):
+        self.path = os.path.join(entry_dir, name)
+        self.root = os.path.join(os.path.realpath(entry_dir), name)
+        self.exists = os.path.isdir(self.path)
+        self.known = self.exists
+        self.links, self.recorded = None, set()
+        if self.exists:
+            self.root = os.path.realpath(self.path)
+            return
+        try:
+            with open(os.path.join(entry_dir, ".programs", name), encoding="utf-8", errors="surrogateescape") as f:
+                lines = f.read().split("\n")
+        except OSError:
+            return
+        self.known = True
+        self.recorded = {line for line in lines if line and not line.startswith("/")}
+        for line in lines:
+            if line.startswith("/"):
+                try:
+                    data = json.loads(line[1:])
+                    self.links, programs = dict(data["links"]), set(data["programs"])
+                except (ValueError, KeyError, TypeError):
+                    continue
+                self.recorded |= programs
+
+    def programs(self):
+        if self.exists:
+            return appimage_programs(self.path)
+        return {os.path.join(self.root, name) for name in self.recorded}
+
+    def resolve(self, path):
+        """The file `path` leads to; None when that cannot be told."""
+        if self.exists:
+            return os.path.realpath(path)
+        parts = [part for part in path.split("/") if part not in ("", ".")]
+        base = [part for part in self.path.split("/") if part]
+        if parts[:len(base)] != base:
+            return None if ".." in parts else os.path.normpath(path)
+        todo, at, followed = parts[len(base):][::-1], [], 0
+        if self.links is None and ".." in todo:
+            return None
+        while todo:
+            part = todo.pop()
+            if part in ("", "."):
+                continue
+            if part == "..":
+                if not at:
+                    return os.path.realpath(os.path.join(os.path.dirname(self.root), *todo[::-1]))
+                at.pop()
+                continue
+            at.append(part)
+            target = (self.links or {}).get("/".join(at))
+            if target is None:
+                continue
+            followed += 1
+            if followed > 40:
+                return None
+            at.pop()
+            if target.startswith("/"):
+                return os.path.realpath(os.path.join(target, *todo[::-1]))
+            todo += target.split("/")[::-1]
+        return os.path.join(self.root, *at)
+
+    def within(self, path):
+        """`path` relative to this version, with ".." taken as the file system does; None when it is elsewhere or cannot be told."""
+        folder, name = os.path.split(path.rstrip("/"))
+        if name in (".", ".."):
+            folder, name = path, ""
+        folder = self.resolve(folder)
+        full = folder and os.path.normpath(os.path.join(folder, name))
+        return os.path.relpath(full, self.root) if full and under(full, self.root) else None
 
 
 def import_link(entry_dir):
@@ -243,24 +300,11 @@ def import_link(entry_dir):
         os.close(folder)
 
 
-def path_within(path, root):
-    """`path` relative to `root`, with ".." taken as the file system does; None when it is elsewhere or cannot be told."""
-    folder, name = os.path.split(path.rstrip("/"))
-    if name in (".", ".."):
-        folder, name = path, ""
-    if os.path.isdir(root):
-        folder, root = os.path.realpath(folder), os.path.realpath(root)
-    elif ".." in path.split("/"):
-        return None
-    full = os.path.normpath(os.path.join(folder, name))
-    return os.path.relpath(full, root) if under(full, root) else None
-
-
-def moved_shortcut(entry, before, after):
-    """The shortcut to a program in `before` with its paths in `after`, unchanged when that has no such program."""
+def moved_shortcut(entry, version, after):
+    """The shortcut to a program in `version` with its paths in `after`, unchanged when that has no such program."""
     def moved(canonical):
         path = unquoted(entry.get(_vdf_key(entry, canonical)))
-        inside = path_within(path, before) if path else None
+        inside = version.within(path) if path else None
         return None if inside is None else os.path.normpath(os.path.join(after, inside))
 
     program = moved("Exe")
@@ -298,20 +342,20 @@ def rewrite_appimage_shortcut(entry):
     app = os.path.join(entry_dir, "app")
     if not os.access(os.path.join(app, "AppRun"), os.X_OK):
         return entry
-    named = os.path.join(entry_dir, parts[1])
-    if path_within(exe, named) is None:
+    version = Version(entry_dir, parts[1])
+    if version.within(exe) is None:
         return entry
-    main = os.path.realpath(exe) in version_programs(entry_dir, parts[1], named)
+    main = version.resolve(exe) in version.programs()
     place = entry_dir
     if parts[1] != "app":
         # a version is of one import, and goes with an update: the shortcut is to be of that import, whatever its version
-        if not os.path.isdir(named) and not os.path.isfile(os.path.join(entry_dir, ".programs", parts[1])):
+        if not version.known:
             return entry
         place = import_link(entry_dir)
         if not place:
             return entry
     if not main:
-        return entry if place == entry_dir else moved_shortcut(entry, named, os.path.join(place, "app"))
+        return entry if place == entry_dir else moved_shortcut(entry, version, os.path.join(place, "app"))
     target = shlex.quote(place)
     updated = dict(entry)
     updated[exe_key] = '"%s"' % APPIMAGE_LAUNCHER
@@ -541,8 +585,7 @@ def install_art(acct, games):
 
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--programs":
-        sys.stdout.reconfigure(errors="surrogateescape")
-        print("\n".join(program_names(sys.argv[2])))
+        print(program_record(sys.argv[2]))
         return 0
     if len(sys.argv) < 3:
         print(__doc__)
