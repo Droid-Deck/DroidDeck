@@ -116,14 +116,25 @@ object UserAppsState {
             launch()
             return
         }
+        if (migrate) {
+            // written when it is over: one that the end of the process stops is asked about again
+            migrate(context, target, over = { app -> UserApps.markMigrationAsked(app, target) }, then = launch)
+            return
+        }
         val app = context.applicationContext
         Thread({ UserApps.markMigrationAsked(app, target) }, "user-apps-asked").start()
-        if (migrate) migrate(context, target, then = launch) else launch()
+        launch()
     }
 
-    fun migrate(context: Context, target: UserApps.App, then: (() -> Unit)? = null) =
+    internal var migration: (Context, UserApps.App, (String, Int) -> Unit) -> String? = UserApps::migrate
+
+    fun migrate(context: Context, target: UserApps.App, over: (Context) -> Unit = {}, then: (() -> Unit)? = null) =
         run(context, target.name, R.string.user_apps_migrated, then, target.key) { app, progress ->
-            UserApps.migrate(app, target, progress).also { if (it == null) main.post { forgetCheck(target.key) } }
+            try {
+                migration(app, target, progress).also { if (it == null) main.post { forgetCheck(target.key) } }
+            } finally {
+                over(app)
+            }
         }
 
     fun checkUpdate(context: Context, target: UserApps.App) {

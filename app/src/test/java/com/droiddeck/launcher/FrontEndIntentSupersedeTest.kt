@@ -274,6 +274,82 @@ class FrontEndIntentSupersedeTest {
         }
     }
 
+    private fun saved(on: FrontEndActivity) = Bundle().also {
+        ReflectionHelpers.callInstanceMethod<Void>(on, "saveLauncherState", ReflectionHelpers.ClassParameter.from(Bundle::class.java, it))
+        UserAppsState.dropMigrationAsk(on)
+    }
+
+    private fun restored(state: Bundle): FrontEndActivity = Robolectric.buildActivity(FrontEndActivity::class.java).get().also {
+        ReflectionHelpers.callInstanceMethod<Void>(it, "restoreUserAppLaunch", ReflectionHelpers.ClassParameter.from(Bundle::class.java, state))
+        waitFor { Thread.getAllStackTraces().keys.none { t -> t.name == "user-app-link" } }
+    }
+
+    @Test
+    fun aRestoredLaunchStaysSavedUntilItGoesAhead() = withMigratableApp("twice") { key ->
+        open(activity, key)
+        waitFor { UserAppsState.migrationAsk != null }
+        val state = saved(activity)
+        UserAppsState.dropMigrationAsk(restored(state))
+
+        val next = restored(state)
+        assertTrue(UserAppsState.migrationAsk != null)
+        UserAppsState.answerMigration(next, false)
+        assertEquals(SessionService.MODE_RUN, shadowOf(next).nextStartedActivity?.getStringExtra(SessionService.EXTRA_MODE))
+        waitFor { Thread.getAllStackTraces().keys.none { it.name == "user-apps-asked" } }
+
+        assertNull(shadowOf(restored(state)).nextStartedActivity)
+    }
+
+    @Test
+    fun twoLaunchersKeepALaunchEach() = withMigratableApp("each") { key ->
+        val other = Robolectric.buildActivity(FrontEndActivity::class.java).get()
+        val states = listOf(activity, other).map {
+            open(it, key)
+            waitFor { UserAppsState.migrationAsk != null }
+            saved(it)
+        }
+        for (state in states) {
+            val next = restored(state)
+            assertTrue(UserAppsState.migrationAsk != null)
+            UserAppsState.dropMigrationAsk(next)
+        }
+    }
+
+    @Test
+    fun aRestoredLaunchDoesNotStartALaterImport() = withMigratableApp("later") { key ->
+        open(activity, key)
+        waitFor { UserAppsState.migrationAsk != null }
+        val state = saved(activity)
+        File(LinuxRuntime.rootDir(activity), "opt/appimages/user/later/.instance").writeText("another")
+
+        val next = restored(state)
+
+        assertNull(UserAppsState.migrationAsk)
+        assertNull(shadowOf(next).nextStartedActivity)
+    }
+
+    @Test
+    fun aMigrationIsNotAskedAboutAgainOnlyOnceItIsOver() = withMigratableApp("asked") { key ->
+        val asked = File(LinuxRuntime.rootDir(activity), "opt/appimages/user/asked/migrate-asked")
+        val migration = UserAppsState.migration
+        var during: Boolean? = null
+        UserAppsState.migration = { _, _, _ ->
+            Thread.sleep(200)
+            during = asked.exists()
+            "stopped"
+        }
+        try {
+            open(activity, key)
+            waitFor { UserAppsState.migrationAsk != null }
+            UserAppsState.answerMigration(activity, true)
+            waitFor { UserAppsState.working == null }
+            assertEquals(false, during)
+            assertTrue(asked.exists())
+        } finally {
+            UserAppsState.migration = migration
+        }
+    }
+
     @Test
     fun aLaunchNamesTheImportItIsFor() = withMigratableApp("named") { key ->
         open(activity, key)
