@@ -738,7 +738,7 @@ class SessionService : Service() {
         runCatching { SessionEvents.step("components-xbox") { XboxBackCompatComponents.ensure(this) } }
             .onSuccess { if (it != null) Log.i(TAG, it) }
             .onFailure { Log.w(TAG, "original Xbox components", it) }
-        runCatching { SessionEvents.step("components-republish") { ComponentsManager.republish(this) } }
+        runCatching { SessionEvents.step("components-republish") { ComponentsManager.republish(this, beforeGuest = true) } }
             .onSuccess { if (it) Log.i(TAG, "component selections published for the installed Proton builds") }
             .onFailure { Log.w(TAG, "component selections", it) }
         if (windowsGames()) {
@@ -1683,6 +1683,7 @@ class SessionService : Service() {
             binds.addAll(gpuStats.binds())
         }
         if (controllersOn) components.add(RumbleComponent().also { it.attach(this) })
+        if (SessionState.mode == MODE_DESKTOP) components.add(UinputDesktopComponent().also { it.attach(this) })
         val home = File(LinuxRuntime.rootDir(this), "root")
         File(home, "Storage").mkdirs()
         val addedExeFolders = com.droiddeck.launcher.frontend.AddedExes.list(this).map { File(it.folder) }.distinctBy { it.path }

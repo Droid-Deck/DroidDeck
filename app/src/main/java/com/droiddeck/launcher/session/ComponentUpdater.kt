@@ -9,6 +9,7 @@ import com.droiddeck.launcher.gpu.GpuInfo
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Locale
+import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -140,8 +141,80 @@ object ComponentUpdater {
     private val HISTORY = Regex("""(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) (\S+)""")
     private val STAMP = Regex("""^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)]""")
 
-    private fun latestStamp(context: Context): String =
-        logLines(context).mapNotNull { STAMP.find(it)?.groupValues?.get(1) }.maxOrNull() ?: "0"
+    private fun latestStamp(context: Context): String = latestStamp(logLines(context))
+
+    private fun latestStamp(lines: Sequence<String>): String =
+        lines.mapNotNull { STAMP.find(it)?.groupValues?.get(1) }.maxOrNull() ?: "0"
+
+    // Steam can report a completed game after the selected package has already been repaired.
+    internal fun recordFallbacks(
+      context: Context, state: JSONObject, fallbacks: Set<Pair<String, String>>, liveTable: StringBuilder? = null,
+    ) {
+      if (fallbacks.isEmpty() && !state.has("trialFallbacks")) return
+      val history = state.obj("trialFallbacks")
+      val active = fallbacks.mapTo(HashSet()) { (tool, comp) -> "$tool/$comp" }
+      val judged = load(context).optString("logMark")
+      // Steam records only whole seconds, so launches can straddle a change at the same timestamp.
+      val lines by lazy { logLines(context).toList() }
+      val pending by lazy { ComponentUpdates.openStarts(lines.asSequence(), judged) }
+      val boundary by lazy {
+        val stamp = latestStamp(lines.asSequence())
+        stamp to JSONObject(ComponentUpdates.startsAt(lines, stamp) as Map<*, *>)
+      }
+      fun mark(period: JSONObject, field: String) =
+        period.put(field, boundary.first).put("${field}Starts", boundary.second)
+      for (key in history.keys().asSequence().toSet() + active) {
+        val periods = history.optJSONArray(key) ?: JSONArray()
+        val open = periods.optJSONObject(periods.length() - 1)?.takeUnless { it.has("through") }
+        if (key in active && open == null) {
+          val period = mark(JSONObject(), "after")
+          if (liveTable != null) for (run in pending) {
+            if (run.tool == key.substringBeforeLast('/') && run.processId != null && run.occurrence == 1)
+              period.obj("pending").put(run.startKey, UUID.randomUUID().toString().replace("-", ""))
+          }
+          periods.put(period)
+        }
+        if (key in active && liveTable != null) {
+          val requests = periods.getJSONObject(periods.length() - 1).optJSONObject("pending")
+          for ((start, token) in requests.texts()) {
+            liveTable.append("@trial\t${key.substringBeforeLast('/')}\t${key.substringAfterLast('/')}\t")
+              .append(start.replaceFirst(' ', '\t')).append('\t').append(token).append('\n')
+          }
+        }
+        if (key !in active && open != null) mark(open, "through")
+        while (periods.length() > 0) {
+          val first = periods.getJSONObject(0)
+          if (!first.has("through") || first.getString("through") > judged) break
+          for (token in first.optJSONObject("pending").texts().values) {
+            val marker = receipt(context, token) ?: continue
+            if (marker.isDirectory && !marker.delete()) Log.w(TAG, "Could not retire component trial receipt")
+          }
+          periods.remove(0)
+        }
+        if (periods.length() == 0) history.remove(key) else history.put(key, periods)
+      }
+      if (history.length() == 0) state.remove("trialFallbacks")
+    }
+
+    private fun receipt(context: Context, token: String) = token.takeIf { it.matches(Regex("[0-9a-f]{32}")) }
+      ?.let { File(ComponentsManager.launchDir(context), ".trial-$it") }
+
+    internal fun usedFallback(context: Context, history: JSONObject?, comp: String, run: ComponentUpdates.Launch): Boolean {
+      val periods = history?.optJSONArray("${run.tool}/$comp") ?: return false
+      return (0 until periods.length()).any { index ->
+        val period = periods.getJSONObject(index)
+        val token = period.optJSONObject("pending")?.optString(run.startKey)
+        if (!token.isNullOrEmpty() && run.occurrence == 1 && receipt(context, token)?.isDirectory == true) return@any true
+        fun startedBy(field: String): Boolean {
+          val stamp = period.getString(field)
+          if (run.start != stamp) return run.start < stamp
+          val starts = period.optJSONObject("${field}Starts") ?: return field == "through"
+          val legacy = if (starts.optBoolean("${run.tool}/${run.app}")) 1 else 0
+          return run.occurrence <= starts.optInt(run.boundaryKey, legacy)
+        }
+        !startedBy("after") && (!period.has("through") || startedBy("through"))
+      }
+    }
 
     private fun lineOf(context: Context, state: JSONObject, p: ComponentsManager.Proton, comp: String): ComponentUpdates.Line? {
         if (!ComponentUpdates.autoFollows(p, comp) || !ComponentsManager.supports(p, comp)) return null
@@ -219,27 +292,36 @@ object ComponentUpdater {
             }
             var current = ls.optString("current")
             var missing = current.isNotEmpty() && !ComponentsManager.isStored(context, current)
+            val requireArm64x by lazy {
+                val stocks = protons.filter { lineOf(context, state, it, comp)?.key == line.key }
+                    .map { ComponentsManager.arm64x(context, it, comp) }
+                ComponentUpdates.needsArm64x(line, stocks)
+            }
             val choice = if (line.key == FEX_WINDOWS) SessionPrefs.fexChoice(context) else null
             val manualWindows = choice?.mode == FexCatalog.PAIR || choice?.mode == FexCatalog.MIX && choice.windows.isNotEmpty()
-            val relisted = if (missing && !manualWindows) ComponentUpdates.relist(catalog, line, current) else null
+            val relisted = if (missing && !manualWindows) {
+                ComponentUpdates.relist(catalog, line, current)?.takeUnless { it.localFile in ls.strings("bad") }
+            } else null
             if (relisted != null) {
                 if (holdBack) {
                     state.put("note", context.getString(R.string.comp_auto_waits_unmetered))
                     complete = false
                     continue
                 }
-                val got = runCatching { ComponentsManager.download(context, relisted) {} }
-                val restored = got.getOrNull()
-                if (restored == null) {
-                    Log.w(TAG, "download ${relisted.file} again", got.exceptionOrNull())
-                    state.put("note", context.getString(R.string.comp_auto_check_failed))
-                    complete = false
-                    continue
+                when (redownload(ls, relisted.localFile) { ComponentsManager.downloadCandidate(context, relisted, requireArm64x) }) {
+                    true -> {
+                        restoreCurrent(ls, current, relisted.localFile, relisted)
+                        current = relisted.localFile
+                        missing = false
+                        own(state, ls, current)
+                    }
+                    false -> reject(ls, relisted.localFile, relisted.file, relisted.repository)
+                    null -> {
+                        state.put("note", context.getString(R.string.comp_auto_check_failed))
+                        complete = false
+                        continue
+                    }
                 }
-                restoreCurrent(ls, current, restored.file, relisted)
-                current = restored.file
-                missing = false
-                own(state, ls, current)
             }
             val rejected = ls.strings("bad")
             val cutoff = ls.optJSONObject("rejectedThrough").texts().toMutableMap()
@@ -254,25 +336,26 @@ object ComponentUpdater {
             val stored = if (choice?.mode == FexCatalog.PAIR) ComponentsManager.storedFexWindows(context, target)
                 else ComponentsManager.isStored(context, target.localFile)
             if (stored && current == target.localFile) continue
-            if (!stored) {
+            val admitted = if (stored) {
+                !requireArm64x || ComponentsManager.packageArm64x(context, target.localFile, comp)
+            } else {
                 if (holdBack) {
                     state.put("note", context.getString(R.string.comp_auto_waits_unmetered))
                     complete = false
                     continue
                 }
-                val got = runCatching { ComponentsManager.download(context, target) {} }
+                val got = runCatching { ComponentsManager.downloadCandidate(context, target, requireArm64x) }
                 if (got.isFailure) {
                     Log.w(TAG, "download ${target.file}", got.exceptionOrNull())
                     state.put("note", context.getString(R.string.comp_auto_check_failed))
                     complete = false
                     continue
                 }
+                got.getOrThrow()
             }
-            val stocks = protons.filter { lineOf(context, state, it, comp)?.key == line.key }.map { ComponentsManager.arm64x(context, it, comp) }
-            if (ComponentUpdates.needsArm64x(line, stocks) && !ComponentsManager.packageArm64x(context, target.localFile, comp)) {
+            if (!admitted) {
                 Log.w(TAG, "${target.file} is not ARM64X like ${p.name}'s own ${line.key}; skipped")
                 reject(ls, target.localFile, target.file, target.repository)
-                if (!stored) runCatching { ComponentsManager.deletePackage(context, target.localFile) }
                 continue
             }
             ls.put("previous", if (missing) ComponentUpdates.ORIGINAL else current.ifEmpty { ComponentUpdates.ORIGINAL })
@@ -286,6 +369,13 @@ object ComponentUpdater {
         }
         return complete
     }
+
+    /** Null when the download failed; false rejects a listed package that no longer fits. */
+    internal fun redownload(ls: JSONObject, file: String, download: () -> Boolean): Boolean? =
+        runCatching(download)
+            .onFailure { Log.w(TAG, "download $file again", it) }
+            .getOrNull()
+            ?.also { fits -> if (!fits) ls.put("bad", JSONArray(ls.strings("bad") + file)) }
 
     private fun apply(context: Context, state: JSONObject, protons: List<ComponentsManager.Proton>, wanted: List<String>, notes: MutableList<String>) {
         val lines = state.obj("lines")
@@ -418,11 +508,13 @@ object ComponentUpdater {
         if (runs.isEmpty()) return
         state.put("logMark", runs.maxOf { it.start })
         val byTool = protons.associateBy { it.dir.name }
+        val fallbacks = ComponentsManager.trialFallbacks(context)
         val lines = state.obj("lines")
         for (comp in ComponentsManager.COMPONENTS) {
             val onLine = HashMap<String, MutableList<ComponentUpdates.Launch>>()
             for (run in runs) {
                 val p = byTool[run.tool] ?: continue
+                if (usedFallback(context, fallbacks, comp, run)) continue
                 if (ComponentsManager.gameComponents(context, run.app).containsKey(comp)) continue
                 val line = lineOf(context, state, p, comp) ?: continue
                 onLine.getOrPut(line.key) { ArrayList() } += run

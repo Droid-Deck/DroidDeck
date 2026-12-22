@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Myš</string>
     <string name="mode_pen_touch">Dotyk</string>
     <string name="mode_pen_button">Boční tlačítko</string>
+    <string name="mode_pen_palm">Odmítání dlaně</string>
     <string name="mode_osc">Ovládání na obrazovce</string>
     <string name="mode_osc_note">Automaticky zobrazí ovládání, pokud není připojen žádný ovladač.</string>
     <string name="osc_steam_touch">Dotykové ovládání Steamu (beta)</string>
@@ -312,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">Prohodit A/B a X/Y</string>
+    <string name="switch_pro_input_hint">Pro hráče 1: zvolte ovladač, který posílá A zprava a X shora. Pro pořadí tlačítek Xbox nechte vypnuté.</string>
     <string name="mode_controller_x360">Ovladač Xbox 360</string>
     <string name="mode_controller_note">Deck: tlačítko Quick Access a gyroskop. Steam Controller: totéž, navíc snímání úchopu na zadních tlačítkách. DualShock 4 a DualSense: gyroskop, trackpad slouží jako touchpad. Xbox 360: Quick Access otevřete kombinací Guide+A.</string>
     <string name="mode_back">Zpět</string>
@@ -550,6 +553,7 @@
     <string name="game_settings_default">Výchozí</string>
     <string name="game_settings_default_detail">Vrátí vše, co se u této hry změnilo, na nastavení aplikace.</string>
     <string name="game_sync_custom">Vlastní proměnné synchronizace</string>
+    <string name="game_locale_title">Oblast</string>
     <string name="comp_game_proton_live">Výběr Protonu pro %1$s je uložen a hned dostupný ve Steamu.</string>
     <string name="comp_game_proton_next">Výběr Protonu pro %1$s je uložen. Před spuštěním hry restartujte Steam.</string>
     <string name="comp_game_proton_not_runnable">%1$s nemůže na tomto zařízení použít vybraný Proton.</string>
@@ -835,6 +839,8 @@
     <string name="drawer_relative_mouse_off">Vypnuto</string>
     <string name="drawer_pc_keyboard">Klávesnice PC</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Textová pole na ploše</string>
+    <string name="drawer_desktop_keyboard_none">Nic</string>
     <string name="drawer_second_screen">Druhá obrazovka</string>
     <string name="drawer_second_screen_shows">Zobrazuje</string>
     <string name="drawer_android_apps">Aplikace Android</string>
@@ -892,6 +898,10 @@
     <string name="setup_gpu_untested">Neověřené GPU</string>
     <string name="setup_gpu_unsupported">GPU nepodporováno</string>
     <string name="setup_gpu_bridged">GPU přes most Mali</string>
+    <string name="setup_gpu_venus">GPU přes Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s přes virtualizaci Vulkan Venus</string>
+    <string name="setup_gpu_open_driver">GPU přes otevřený ovladač</string>
+    <string name="setup_gpu_open_driver_detail">%s přes vybraný otevřený ovladač GPU</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">Pro %1$s není k dispozici kompatibilní grafický backend. Steam může zobrazit černou obrazovku.</string>
@@ -2229,6 +2239,8 @@
     <string name="bottom_bar_show">Zobrazit lištu</string>
     <string name="bottom_brightness">Jas spodní obrazovky</string>
     <string name="bottom_screen_off">Vypnout spodní obrazovku</string>
+    <string name="phone_screen_off">Vypnout tuto obrazovku</string>
+    <string name="phone_screen_keep_on">Nechat tuto obrazovku zapnutou</string>
     <string name="bottom_page_guides">Návody</string>
     <string name="bottom_guides_no_game">Spusťte hru a uvidíte zde její návody ze Steamu.</string>
     <string name="bottom_guides_continue">Pokračovat ve čtení</string>
@@ -2634,6 +2646,8 @@
     <string name="cmgr_nightly_replaced">Stažení selhalo: tento noční build mohl být nahrazen novějším. Obnovte seznam a zkuste to znovu.</string>
     <string name="cmgr_list_predates_checksums">Tento seznam balíčků předchází kontrolním součtům - obnovte ho a zkuste to znovu</string>
     <string name="cmgr_checksum_mismatch">Neshoda kontrolního součtu</string>
+    <string name="cmgr_recovery_mismatch">Nelze ověřit, že tento stažený soubor odpovídá vybranému balíčku. Než stáhnete náhradu, zrušte přepsání pro hru nebo obnovte původní komponentu.</string>
+    <string name="cmgr_saved_session">Tyto soubory může stále používat uložený stav. Načtěte každý uložený stav, uložte hru a ukončete relaci. Potom to zkuste znovu.</string>
     <string name="sprefs_upscaler_linear">Lineární</string>
     <string name="sprefs_upscaler_nearest">Nejbližší</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (kvalita)</string>
@@ -2779,6 +2793,11 @@
     <string name="display_filter_live">Použije se okamžitě. Sdíleno Steamem a Plochou.</string>
     <string name="display_filter_note">FSR, GSR a NIS se použijí při zvětšování obrazu relace. Jen zaostření funguje i bez zvětšení.</string>
     <string name="display_sharpness">Ostrost filtru</string>
+    <string name="display_desktop_compositor">Kompozitor plochy</string>
+    <string name="display_software_rendering">Vynutit softwarové vykreslování</string>
+    <string name="display_software_rendering_hint">Zapnutí může na některých zařízeních odstranit černou obrazovku nebo chyby vykreslování v režimu plochy, ale může snížit výkon.</string>
+    <string name="display_software_rendering_locked">Konflikt nastavení; nelze změnit</string>
+    <string name="display_software_rendering_failed">Softwarové vykreslování se nepodařilo změnit</string>
     <string name="display_look_filter">%1$s Nastaví škálování na %2$s.</string>
     <string name="display_match_screen">Podle obrazovky (%1$d×%2$d)</string>
     <string name="display_follow_screen">Sledovat obrazovku (změní velikost při složení nebo rozložení)</string>
@@ -4139,6 +4158,8 @@
     <string name="session_end_steam_try_x64">Můžete zkusit Nastavení Steamu → Klient Steam → x86-64 (experimentální). Vyžaduje další stahování a může běžet pomaleji.</string>
     <string name="session_end_fex_kernel">Programy x86 a klient Steam x86-64 běží přes FEX, který nelze spustit, protože linuxové jádro tohoto zařízení (%1$s) nezpřístupňuje registry identifikace CPU (chybí cpuid).</string>
     <string name="session_end_vulkan_device">Grafický ovladač Linuxu nenašel použitelné zařízení Vulkan. Zkontrolujte, zda vybraný ovladač GPU pro Linux toto GPU podporuje.</string>
+    <string name="session_end_gpu_device_lost">Grafický ovladač přestal reagovat (VK_ERROR_DEVICE_LOST). Zkuste vypnout zobrazení bez kopírování nebo omezit snímkovou frekvenci.</string>
+    <string name="session_end_gpu_device_lost_venus">Grafický ovladač přestal reagovat (VK_ERROR_DEVICE_LOST). Zkuste v nastavení zapnout Mali (Venus), vypnout zobrazení bez kopírování nebo omezit snímkovou frekvenci.</string>
     <string name="session_end_gpu_unsupported">Tuto relaci nelze spustit, protože toto GPU nemá v aktuálním nastavení kompatibilní ovladač Vulkan pro Linux. Ovladače Adreno Turnip nemohou zapnout podporu GPU MediaTek/Mali.</string>
     <string name="session_end_inet_blocked">Android blokuje síťový přístup DroidDecku, což zastavuje i interní místní připojení Steamu. Povolte DroidDecku přístup k síti nebo mobilním datům v Informace o aplikaci a zkuste to znovu.</string>
     <string name="setup_group_memory">Paměť</string>
@@ -4376,6 +4397,7 @@
     <string name="wow_chat_voice">Hlasové psaní</string>
     <string name="wow_chat_remember">Zapamatovat tuto volbu</string>
     <string name="wow_chat_ask">Pokaždé se zeptat</string>
+    <string name="wow_chat_game">Psaní ve hře</string>
     <string name="wow_chat_send">Odeslat</string>
     <string name="wow_chat_listening">Poslouchám…</string>
     <string name="wow_chat_voice_unavailable">Hlasové psaní není na tomto zařízení k dispozici.</string>
@@ -4809,14 +4831,9 @@
     <string name="drawer_open_steam_qam">Otevřít</string>
     <string name="report_problem">Nahlásit problém</string>
     <string name="report_problem_hint">Sdílí protokoly této relace pro nahlášení chyby</string>
-    <string name="drawer_hint_steam">Zpět otevře tuto nabídku · Dvakrát Zpět otevře nabídku Steamu</string>
-    <string name="drawer_hint">Zpět otevře tuto nabídku</string>
-    <string name="drawer_hint_button">%1$s otevře tuto nabídku</string>
-    <string name="drawer_hint_steam_inverted">Dvakrát Zpět otevře tuto nabídku · Jednou Zpět otevře nabídku Steamu</string>
     <string name="drawer_corner_tap">Klepnutí do rohu otevře tuto nabídku</string>
     <string name="drawer_docked_menu_controller">Fyzické ovládání může používat spodní obrazovku</string>
     <string name="drawer_corner_tap_hint">Dvojité klepnutí do pravého horního rohu, pro zařízení bez tlačítka Zpět</string>
-    <string name="drawer_handle">Otevřít nabídku relace</string>
     <string name="play_needs_you">Nastavení vyžadují vaši pozornost</string>
     <string name="library_accounts">Účty obchodů</string>
     <string name="library_account_sign_in">Přihlásit se</string>

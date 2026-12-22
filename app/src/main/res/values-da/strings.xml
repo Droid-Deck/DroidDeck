@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Mus</string>
     <string name="mode_pen_touch">Berøring</string>
     <string name="mode_pen_button">Sideknap</string>
+    <string name="mode_pen_palm">Håndfladeafvisning</string>
     <string name="mode_osc">Kontroller på skærmen</string>
     <string name="mode_osc_note">Auto viser kontrollerne, når ingen controller er tilsluttet.</string>
     <string name="osc_steam_touch">Steam-berøring (beta)</string>
@@ -312,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">Byt A/B og X/Y</string>
+    <string name="switch_pro_input_hint">For spiller 1: vælg den controller, der sender A fra højre og X fra toppen. Lad være slået fra for Xbox-knaprækkefølgen.</string>
     <string name="mode_controller_x360">Xbox 360-controller</string>
     <string name="mode_controller_note">Deck: Hurtig adgang-knap og gyro. Steam Controller: det samme, med gribefølsomme bagknapper. DualShock 4 og DualSense: gyro, og touchpaddene som deres touchpad. Xbox 360: åbn Hurtig adgang med Guide+A.</string>
     <string name="mode_back">Tilbage</string>
@@ -546,6 +549,7 @@
     <string name="game_settings_default">Standard</string>
     <string name="game_settings_default_detail">Sætter alt, der er ændret for dette spil, tilbage til appens indstillinger.</string>
     <string name="game_sync_custom">Brugerdefinerede synkroniseringsvariabler</string>
+    <string name="game_locale_title">Område</string>
     <string name="comp_game_proton_live">%1$s’s Proton-valg er gemt og tilgængeligt i Steam nu.</string>
     <string name="comp_game_proton_next">%1$s’s Proton-valg er gemt. Genstart Steam, inden du starter spillet.</string>
     <string name="comp_game_proton_not_runnable">%1$s kan ikke bruge den valgte Proton på denne enhed.</string>
@@ -831,6 +835,8 @@
     <string name="drawer_relative_mouse_off">Fra</string>
     <string name="drawer_pc_keyboard">PC-tastatur</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Tekstfelter på skrivebordet</string>
+    <string name="drawer_desktop_keyboard_none">Intet</string>
     <string name="drawer_second_screen">Anden skærm</string>
     <string name="drawer_second_screen_shows">Viser</string>
     <string name="drawer_android_apps">Android-apps</string>
@@ -886,6 +892,10 @@
     <string name="setup_gpu_untested">Utestet GPU</string>
     <string name="setup_gpu_unsupported">GPU ikke understøttet</string>
     <string name="setup_gpu_bridged">GPU via Mali-broen</string>
+    <string name="setup_gpu_venus">GPU via Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s via Venus Vulkan-virtualisering</string>
+    <string name="setup_gpu_open_driver">GPU via åben driver</string>
+    <string name="setup_gpu_open_driver_detail">%s via den valgte åbne GPU-driver</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">Ingen kompatibel grafikbackend er tilgængelig for %1$s. Steam kan vise en sort skærm.</string>
@@ -2177,6 +2187,8 @@
     <string name="bottom_bar_show">Vis bjælke</string>
     <string name="bottom_brightness">Lysstyrke på nederste skærm</string>
     <string name="bottom_screen_off">Sluk den nederste skærm</string>
+    <string name="phone_screen_off">Sluk denne skærm</string>
+    <string name="phone_screen_keep_on">Hold denne skærm tændt</string>
     <string name="bottom_page_guides">Guides</string>
     <string name="bottom_guides_no_game">Start et spil for at se dets Steam-guides her.</string>
     <string name="bottom_guides_continue">Læs videre</string>
@@ -2580,6 +2592,8 @@
     <string name="cmgr_nightly_replaced">Download mislykkedes: denne nightly kan være erstattet af en nyere build. Opdater listen, og prøv igen.</string>
     <string name="cmgr_list_predates_checksums">Denne pakkeliste er ældre end tjeksummer - opdater den, og forsøg igen</string>
     <string name="cmgr_checksum_mismatch">Tjeksum stemmer ikke</string>
+    <string name="cmgr_recovery_mismatch">Det kan ikke bekræftes, at denne download svarer til den valgte pakke. Ryd spillets tilsidesættelse, eller gendan den originale komponent, før du henter en erstatning.</string>
+    <string name="cmgr_saved_session">En gemt tilstand kan stadig bruge disse filer. Indlæs hver gemt tilstand, gem i spillet, og afslut sessionen. Prøv derefter igen.</string>
     <string name="sprefs_upscaler_linear">Lineær</string>
     <string name="sprefs_upscaler_nearest">Nærmeste</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (kvalitet)</string>
@@ -2725,6 +2739,11 @@
     <string name="display_filter_live">Træder i kraft øjeblikkeligt. Deles af Steam og Desktop.</string>
     <string name="display_filter_note">FSR, GSR og NIS anvendes ved forstørrelse af sessionsbilledet. Kun skærpning virker også uden forstørrelse.</string>
     <string name="display_sharpness">Filterskarphed</string>
+    <string name="display_desktop_compositor">Skrivebordskompositor</string>
+    <string name="display_software_rendering">Tving softwaregengivelse</string>
+    <string name="display_software_rendering_hint">Slået til kan dette afhjælpe sort skærm eller gengivelsesfejl i skrivebordstilstand på nogle enheder, men det kan forringe ydeevnen.</string>
+    <string name="display_software_rendering_locked">Konflikt i opsætningen; kan ikke ændres</string>
+    <string name="display_software_rendering_failed">Softwaregengivelsen kunne ikke ændres</string>
     <string name="display_look_filter">%1$s Indstiller skalering til %2$s.</string>
     <string name="display_match_screen">Match skærm (%1$d×%2$d)</string>
     <string name="display_follow_screen">Følg skærm (ændrer størrelse ved fold/udfold)</string>
@@ -4059,6 +4078,8 @@
     <string name="session_end_steam_try_x64">Du kan prøve Steam-indstillinger → Steam-klient → x86-64 (eksperimentel). Det kræver en ekstra download og kan køre langsommere.</string>
     <string name="session_end_fex_kernel">x86-programmer og x86-64-Steam-klienten kører gennem FEX, som ikke kan køre, fordi denne enheds Linux-kerne (%1$s) ikke stiller CPU-id-registre til rådighed (cpuid mangler).</string>
     <string name="session_end_vulkan_device">Linux-grafikdriveren kunne ikke finde en brugbar Vulkan-enhed. Tjek, at den valgte Linux-GPU-driver understøtter denne GPU.</string>
+    <string name="session_end_gpu_device_lost">Grafikdriveren holdt op med at svare (VK_ERROR_DEVICE_LOST). Prøv at slå præsentation uden kopiering fra eller begrænse billedhastigheden.</string>
+    <string name="session_end_gpu_device_lost_venus">Grafikdriveren holdt op med at svare (VK_ERROR_DEVICE_LOST). Prøv at slå Mali (Venus) til i opsætningen, slå præsentation uden kopiering fra eller begrænse billedhastigheden.</string>
     <string name="session_end_gpu_unsupported">Denne session kan ikke starte, fordi denne GPU ikke har nogen kompatibel Linux Vulkan-driver i den nuværende opsætning. Adreno Turnip-drivere kan ikke aktivere understøttelse af MediaTek/Mali-GPU’er.</string>
     <string name="session_end_inet_blocked">Android blokerer DroidDecks netværksadgang, hvilket også stopper Steams interne lokale forbindelser. Tillad netværks- eller mobildataadgang for DroidDeck i Appinfo, og prøv igen.</string>
     <string name="setup_group_memory">Hukommelse</string>
@@ -4294,6 +4315,7 @@
     <string name="wow_chat_voice">Stemmeindtastning</string>
     <string name="wow_chat_remember">Husk dette valg</string>
     <string name="wow_chat_ask">Spørg hver gang</string>
+    <string name="wow_chat_game">Indtastning i spillet</string>
     <string name="wow_chat_send">Send</string>
     <string name="wow_chat_listening">Lytter…</string>
     <string name="wow_chat_voice_unavailable">Stemmeindtastning er ikke tilgængelig på denne enhed.</string>
@@ -4727,14 +4749,9 @@
     <string name="drawer_open_steam_qam">Åbn</string>
     <string name="report_problem">Rapportér et problem</string>
     <string name="report_problem_hint">Deler denne sessions logge til en fejlrapport</string>
-    <string name="drawer_hint_steam">Tilbage åbner denne menu · Tilbage to gange åbner Steams menu</string>
-    <string name="drawer_hint">Tilbage åbner denne menu</string>
-    <string name="drawer_hint_button">%1$s åbner denne menu</string>
-    <string name="drawer_hint_steam_inverted">Tilbage to gange åbner denne menu · Tilbage én gang åbner Steams menu</string>
     <string name="drawer_corner_tap">Tryk i hjørnet åbner denne menu</string>
     <string name="drawer_docked_menu_controller">Fysiske kontroller kan bruge nederste skærm</string>
     <string name="drawer_corner_tap_hint">Dobbelttryk hjørnet øverst til højre, til enheder uden tilbageknap</string>
-    <string name="drawer_handle">Åbn sessionsmenuen</string>
     <string name="play_needs_you">Indstillingerne venter på dig</string>
     <string name="library_accounts">Butikskonti</string>
     <string name="library_account_sign_in">Log ind</string>

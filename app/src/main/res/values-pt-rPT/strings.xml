@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Rato</string>
     <string name="mode_pen_touch">Toque</string>
     <string name="mode_pen_button">Botão lateral</string>
+    <string name="mode_pen_palm">Rejeição da palma</string>
     <string name="mode_osc">Controlos no ecrã</string>
     <string name="mode_osc_note">Em Automático, os controlos aparecem quando não há nenhum comando ligado.</string>
     <string name="osc_steam_touch">Controlos táteis do Steam (beta)</string>
@@ -312,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">Trocar A/B e X/Y</string>
+    <string name="switch_pro_input_hint">Para o jogador 1: escolha o comando que envia A à direita e X em cima. Deixe desativado para a disposição de botões Xbox.</string>
     <string name="mode_controller_x360">Comando Xbox 360</string>
     <string name="mode_controller_note">Deck: botão de Acesso rápido e giroscópio. Steam Controller: o mesmo, com sensor de pega nos botões traseiros. DualShock 4 e DualSense: giroscópio, e os trackpads como o painel tátil do comando. Xbox 360: abra o Acesso rápido com Guide+A.</string>
     <string name="mode_back">Voltar</string>
@@ -548,6 +551,7 @@
     <string name="game_settings_default">Predefinição</string>
     <string name="game_settings_default_detail">Repõe tudo o que foi alterado neste jogo nas definições da aplicação.</string>
     <string name="game_sync_custom">Variáveis de sincronização personalizadas</string>
+    <string name="game_locale_title">Região</string>
     <string name="comp_game_proton_live">A escolha de Proton de %1$s foi guardada e já está disponível no Steam.</string>
     <string name="comp_game_proton_next">A escolha de Proton de %1$s foi guardada. Reinicie o Steam antes de iniciar o jogo.</string>
     <string name="comp_game_proton_not_runnable">%1$s não pode utilizar o Proton selecionado neste dispositivo.</string>
@@ -833,6 +837,8 @@
     <string name="drawer_relative_mouse_off">Desativado</string>
     <string name="drawer_pc_keyboard">Teclado de PC</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Campos de texto do ambiente de trabalho</string>
+    <string name="drawer_desktop_keyboard_none">Nada</string>
     <string name="drawer_second_screen">Segundo ecrã</string>
     <string name="drawer_second_screen_shows">Mostra</string>
     <string name="drawer_android_apps">Apps Android</string>
@@ -889,6 +895,10 @@
     <string name="setup_gpu_untested">GPU não testada</string>
     <string name="setup_gpu_unsupported">GPU não suportada</string>
     <string name="setup_gpu_bridged">GPU via ponte Mali</string>
+    <string name="setup_gpu_venus">GPU através de Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s através da virtualização Vulkan Venus</string>
+    <string name="setup_gpu_open_driver">GPU através de controlador aberto</string>
+    <string name="setup_gpu_open_driver_detail">%s através do controlador de GPU aberto selecionado</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">Não está disponível um backend gráfico compatível para %1$s. O Steam pode apresentar um ecrã preto.</string>
@@ -2208,6 +2218,8 @@
     <string name="bottom_bar_show">Mostrar barra</string>
     <string name="bottom_brightness">Brilho do ecrã inferior</string>
     <string name="bottom_screen_off">Desligar o ecrã inferior</string>
+    <string name="phone_screen_off">Desligar este ecrã</string>
+    <string name="phone_screen_keep_on">Manter este ecrã ligado</string>
     <string name="bottom_page_guides">Guias</string>
     <string name="bottom_guides_no_game">Inicie um jogo para ver aqui os guias Steam dele.</string>
     <string name="bottom_guides_continue">Continuar a ler</string>
@@ -2612,6 +2624,8 @@
     <string name="cmgr_nightly_replaced">A transferência falhou: esta versão nightly pode ter sido substituída por uma mais recente. Atualize a lista e tente novamente.</string>
     <string name="cmgr_list_predates_checksums">Esta lista de pacotes é anterior às somas de verificação - atualize-a e tente novamente</string>
     <string name="cmgr_checksum_mismatch">A soma de verificação não corresponde</string>
+    <string name="cmgr_recovery_mismatch">Não é possível confirmar que esta transferência corresponde ao pacote selecionado. Remova a definição específica do jogo ou restaure o componente original antes de transferir um substituto.</string>
+    <string name="cmgr_saved_session">Um estado guardado ainda pode usar estes ficheiros. Carregue cada estado guardado, guarde dentro do jogo e termine a sessão. Depois tente novamente.</string>
     <string name="sprefs_upscaler_linear">Linear</string>
     <string name="sprefs_upscaler_nearest">Mais próximo</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (qualidade)</string>
@@ -2757,6 +2771,11 @@
     <string name="display_filter_live">Aplica-se em tempo real. Partilhado pelo Steam e pelo Ambiente de trabalho.</string>
     <string name="display_filter_note">FSR, GSR e NIS aplicam-se ao ampliar a imagem da sessão. «Só nitidez» também funciona sem ampliação.</string>
     <string name="display_sharpness">Nitidez do filtro</string>
+    <string name="display_desktop_compositor">Compositor do ambiente de trabalho</string>
+    <string name="display_software_rendering">Forçar renderização por software</string>
+    <string name="display_software_rendering_hint">Ativar esta opção pode corrigir o ecrã preto ou erros de renderização no modo de ambiente de trabalho em alguns dispositivos, mas pode reduzir o desempenho.</string>
+    <string name="display_software_rendering_locked">Conflito de configuração; não é possível alterar</string>
+    <string name="display_software_rendering_failed">Não foi possível alterar a renderização por software</string>
     <string name="display_look_filter">%1$s Define a escala como %2$s.</string>
     <string name="display_match_screen">Igual ao ecrã (%1$d×%2$d)</string>
     <string name="display_follow_screen">Seguir o ecrã (redimensiona ao dobrar ou desdobrar)</string>
@@ -4111,6 +4130,8 @@
     <string name="session_end_steam_try_x64">Pode experimentar Definições do Steam → Cliente Steam → x86-64 (experimental). Requer uma transferência adicional e pode ser mais lento.</string>
     <string name="session_end_fex_kernel">Os programas x86 e o cliente Steam x86-64 funcionam através do FEX, que não consegue arrancar porque o kernel Linux deste dispositivo (%1$s) não expõe os registos de identificação da CPU (falta cpuid).</string>
     <string name="session_end_vulkan_device">O controlador gráfico Linux não encontrou um dispositivo Vulkan utilizável. Verifique se o controlador de GPU Linux selecionado suporta esta GPU.</string>
+    <string name="session_end_gpu_device_lost">O controlador gráfico deixou de responder (VK_ERROR_DEVICE_LOST). Experimente desativar a apresentação sem cópia ou limitar a taxa de fotogramas.</string>
+    <string name="session_end_gpu_device_lost_venus">O controlador gráfico deixou de responder (VK_ERROR_DEVICE_LOST). Experimente ativar Mali (Venus) na configuração, desativar a apresentação sem cópia ou limitar a taxa de fotogramas.</string>
     <string name="session_end_gpu_unsupported">Esta sessão não pode iniciar porque esta GPU não tem nenhum controlador Vulkan Linux compatível na configuração atual. Os controladores Adreno Turnip não conseguem ativar o suporte para GPUs MediaTek/Mali.</string>
     <string name="session_end_inet_blocked">O Android está a bloquear o acesso à rede do DroidDeck, o que também impede as ligações locais internas do Steam. Permita o acesso à rede ou aos dados móveis para o DroidDeck em Informações da aplicação e tente novamente.</string>
     <string name="setup_group_memory">Memória</string>
@@ -4348,6 +4369,7 @@
     <string name="wow_chat_voice">Escrita por voz</string>
     <string name="wow_chat_remember">Lembrar esta escolha</string>
     <string name="wow_chat_ask">Perguntar sempre</string>
+    <string name="wow_chat_game">Escrever no jogo</string>
     <string name="wow_chat_send">Enviar</string>
     <string name="wow_chat_listening">A ouvir…</string>
     <string name="wow_chat_voice_unavailable">A escrita por voz não está disponível neste dispositivo.</string>
@@ -4766,14 +4788,9 @@
     <string name="drawer_open_steam_qam">Abrir</string>
     <string name="report_problem">Comunicar um problema</string>
     <string name="report_problem_hint">Partilha os registos desta sessão para um relatório de erro</string>
-    <string name="drawer_hint_steam">Voltar abre este menu · Voltar duas vezes abre o menu do Steam</string>
-    <string name="drawer_hint">Voltar abre este menu</string>
-    <string name="drawer_hint_button">%1$s abre este menu</string>
-    <string name="drawer_hint_steam_inverted">Voltar duas vezes abre este menu · Voltar uma vez abre o menu do Steam</string>
     <string name="drawer_corner_tap">Um toque no canto abre este menu</string>
     <string name="drawer_docked_menu_controller">Os controlos físicos podem utilizar o ecrã de baixo</string>
     <string name="drawer_corner_tap_hint">Toque duas vezes no canto superior direito, para dispositivos sem botão Voltar</string>
-    <string name="drawer_handle">Abrir o menu da sessão</string>
     <string name="play_needs_you">As definições precisam de si</string>
     <string name="library_accounts">Contas das lojas</string>
     <string name="library_account_sign_in">Iniciar sessão</string>

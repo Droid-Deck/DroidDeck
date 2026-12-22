@@ -355,6 +355,11 @@ class Cache:
 MERGED_GRACE_DAYS = 3
 
 
+def merged_grace_expired(merged_at: int, now_millis: int | None = None) -> bool:
+    now = now_millis if now_millis is not None else int(time.time() * 1000)
+    return merged_at > 0 and now - merged_at > MERGED_GRACE_DAYS * 86_400_000
+
+
 def in_preview(source: GitHub, repo: str, pull: dict, preview_commit: str | None, now_millis: int | None = None) -> bool:
     """Whether the newest Preview build was built from a main that already holds the PR's merge.
 
@@ -365,8 +370,7 @@ def in_preview(source: GitHub, repo: str, pull: dict, preview_commit: str | None
     merged_at = iso_millis(pull.get("merged_at"))
     if not merged_at or not merge:
         return False
-    now = now_millis if now_millis is not None else int(time.time() * 1000)
-    if now - merged_at > MERGED_GRACE_DAYS * 86_400_000:
+    if merged_grace_expired(merged_at, now_millis):
         return True
     if not preview_commit:
         return False
@@ -378,7 +382,7 @@ def in_preview(source: GitHub, repo: str, pull: dict, preview_commit: str | None
 
 
 def keeps_test_build(pull: dict) -> bool:
-    """An open PR keeps its test build; a merged one keeps it until a Preview build carries the merge."""
+    """Whether to consider listing the PR in the update catalog."""
     if pull.get("draft") or (pull.get("base") or {}).get("ref") != "main":
         return False
     return pull.get("state") == "open" or bool(pull.get("merged_at"))

@@ -155,16 +155,15 @@ of the branch containing `catalog.json`.
 
 ## Retiring shared test builds
 
-Deleting a test release and its tag affects every catalog in the CI repository.
-`tools/release/retire_test_builds.py` checks `main` and, for forks, the CI
-repository’s default branch even when the publisher omitted `--branch`.
+Test releases and tags are shared across all catalog branches. Cleanup keeps
+them while the PR is open and for three full days after a merge. After that,
+the next cleanup can delete them even if no replacement Preview exists.
+A PR closed without merging is eligible for immediate cleanup.
 
-Before directing clients to another feed, set the **Actions repository variable**
-`DROIDDECK_EXTRA_CATALOG_BRANCHES` in the repository that runs the workflows.
-List every additional catalog branch, separated by spaces or newlines, for
-example `dev release/mobile`. The Preview build (`build.yml`), PR cleanup
-(`pr-release-cleanup.yml`), and scheduled sweep (`pr-release-sweep.yml`) all
-read this setting. Leave it unset when the built-in checks cover every feed.
+A catalog can stop listing a merged test build earlier, once its Preview
+contains the merge. This does not delete the GitHub release or tag. A
+catalog entry alone cannot prove that the Preview APK can update every
+installed test build, especially when signing keys differ.
 
 For a fork, pass `--source-repo owner/app` for the repository containing the PRs
 and `--ci-repo owner/fork` for the repository holding the catalogs and test
@@ -172,17 +171,7 @@ releases. The CI repository defaults to `Droid-Deck/DroidDeck-CI` even when
 `GITHUB_REPOSITORY` names a fork. Forks adapting the bundled jobs must also
 point their CI token and retirement commands at their own repositories.
 
-For a manual run, export the same variable or pass `--branch dev --branch
-release/mobile`. Each `--branch` adds a feed for that invocation only. Set the
-repository variable separately for automatic runs.
-
-For the first three days after a PR merges, every checked feed must offer a
-Preview containing the merge for all supported packages. Its Android version
-code must be at least the `VersionCode` recorded on the shared test release.
-Cleanup keeps the build if the version is missing or ambiguous, a catalog is
-invalid, or a Preview would downgrade the test APK. Android still verifies
-signing compatibility when installing the APK.
-
-After three days the merged build can be retired even without a replacement.
-Open PRs keep their builds. Closing a PR without merging makes its test build
-eligible for immediate retirement.
+Cleanup uses the same retention period for every branch. Older calls to
+`tools/release/retire_test_builds.py` can still pass `--branch`, but that
+option and `DROIDDECK_EXTRA_CATALOG_BRANCHES` no longer affect cleanup.
+The publisher’s `--branch` option still selects where to write the catalog.

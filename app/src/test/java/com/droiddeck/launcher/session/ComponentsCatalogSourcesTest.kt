@@ -1294,6 +1294,28 @@ class ComponentsCatalogSourcesTest {
     }
 
     @Test
+    fun aZeroedQualifiedSelectionIsRepairedUnderItsOriginalLocalName() {
+        val payload = File(context.cacheDir, "original.wcp").also { writeWcp(it, "chosen build") }
+        val digest = Hashes.sha256(payload)
+        writeLegacyCatalog(listOf(legacyItem("dxvk", "chosen.wcp", payload.length(), digest)))
+        fun listed() = ComponentsManager.catalog(context, false, setOf("dxvk")).items.single()
+        ComponentsManager.packageDownloader = { _, dest, _, _ -> payload.copyTo(dest, overwrite = true); true }
+        val installed = ComponentsManager.download(context, listed()) {}
+        assertNotEquals(installed.releaseName, installed.file)
+        ComponentsManager.setGameComponent(context, "42", "dxvk", installed.file) { false }
+        val stored = File(context.filesDir, "components/packages/${installed.file}")
+        stored.writeBytes(ByteArray(10))
+        assertFalse(ComponentsManager.isStored(context, installed.file))
+
+        val repair = listed()
+        assertEquals(installed.file, repair.localFile)
+        assertTrue(ComponentsManager.downloadCandidate(context, repair, requireArm64x = false))
+        assertEquals(digest, Hashes.sha256(stored))
+        assertEquals(installed.file, ComponentsManager.gameComponents(context, "42")["dxvk"])
+        assertEquals(installed.releaseName, ComponentsManager.storedReleaseName(context, installed.file))
+    }
+
+    @Test
     fun identicalImportPreservesDownloadedPackageReceiptAndReturnsStoredReleaseName() {
         val payload = File(context.cacheDir, "export.wcp").also { writeWcp(it, "official FEX", type = "FEXCore-Linux") }
         val repo = "droid-deck/droiddeck-components"
