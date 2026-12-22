@@ -57,7 +57,14 @@ object UserApps {
         val sha256: String? = null, val sha512: String? = null,
         /** The image the app had when this was found to be newer (AppImageManager.imageState). */
         val seen: String? = null,
-    )
+    ) {
+        /** Whether installing [other] is what the user agreed to when shown this one. */
+        internal fun isSame(other: Release) = tag == other.tag && published == other.published && asset == other.asset &&
+            url == other.url && sha256 == other.sha256 && sha512 == other.sha512
+    }
+
+    /** The release that was picked is no longer the one to install: [found] is, once the user picks it. */
+    class OtherRelease(val found: UpdateCheck.Available) : Exception()
 
     sealed class UpdateCheck {
         class Current(val tag: String) : UpdateCheck()
@@ -498,16 +505,19 @@ object UserApps {
         return AppImageManager.adoptImage(dir, app.instance, meta) { Hashes.hex(it, algorithm).equals(digest, ignoreCase = true) }
     }
 
-    fun update(context: Context, app: App, release: Release, onProgress: (String, Int) -> Unit): String? {
+    /** Throws [OtherRelease] when another release than [release] turns out to be the one to install. */
+    fun update(
+        context: Context, app: App, release: Release, check: () -> UpdateCheck = { checkUpdate(context, app) }, onProgress: (String, Int) -> Unit,
+    ): String? {
         val id = app.key.substringAfter(':')
         var wanted = release
         while (true) {
             if (AppImageManager.imageState(AppImageManager.dir(context, id)) != wanted.seen) {
                 // the app has updated itself since the check, maybe past the release that was found
-                when (val now = checkUpdate(context, app)) {
+                when (val now = check()) {
                     is UpdateCheck.Current -> return null
                     is UpdateCheck.Failed -> return now.message
-                    is UpdateCheck.Available -> wanted = now.release
+                    is UpdateCheck.Available -> wanted = now.release.takeIf(release::isSame) ?: throw OtherRelease(now)
                 }
             }
             val meta = app.feed?.let { feedMeta(it, wanted) }

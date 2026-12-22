@@ -424,6 +424,23 @@ class AppImageManagerTest {
         assertTrue(!dir.exists())
     }
 
+    @Test fun anUpdateInstallsNoOtherReleaseThanTheOnePicked() = inRuntime { context ->
+        imported(context, "tool")
+        val app = UserApps.list(context).single { it.key == "appimage:tool" }
+        fun release(tag: String, seen: String?) = UserApps.Release(tag, "2026-01-0$tag", "$tag.AppImage", "https://example.com/$tag.AppImage", seen = seen)
+        val now = AppImageManager.imageState(AppImageManager.dir(context, "tool"))
+        val found = UserApps.UpdateCheck.Available(release("3", now))
+        try {
+            // the app changed its image since release 2 was offered
+            UserApps.update(context, app, release("2", "before"), { found }) { _, _ -> }
+            org.junit.Assert.fail()
+        } catch (e: UserApps.OtherRelease) {
+            assertEquals(found, e.found)
+        }
+        // the same release, seen with the image that is there now, is the one that was picked
+        assertTrue(release("2", "before").isSame(release("2", now)))
+    }
+
     @Test fun anUpdateLeavesARunningAppAndANewerImageAlone() = inRuntime { context ->
         val dir = imported(context, "tool")
         org.robolectric.shadows.ShadowStatFs.registerStats(dir.path, 1000, 1000, 1000)

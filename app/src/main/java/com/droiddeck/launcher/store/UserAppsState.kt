@@ -152,7 +152,12 @@ object UserAppsState {
 
     fun update(context: Context, target: UserApps.App, release: UserApps.Release) =
         run(context, target.name, R.string.user_apps_updated, key = target.key) { app, progress ->
-            UserApps.update(app, target, release, progress).also { if (it == null) main.post { forgetCheck(target.key) } }
+            try {
+                UserApps.update(app, target, release, onProgress = progress).also { if (it == null) main.post { forgetCheck(target.key) } }
+            } catch (e: UserApps.OtherRelease) {
+                main.post { updates = updates + (target.key to e.found) }
+                app.getString(R.string.store_update_available_prefix, e.found.release.tag)
+            }
         }
 
     private fun run(
