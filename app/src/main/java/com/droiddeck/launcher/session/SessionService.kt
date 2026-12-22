@@ -2527,6 +2527,8 @@ class SessionService : Service() {
             line.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1].trim() }
         }.toMap()
         val key = fields["id"]?.takeIf { it.matches(Regex("[0-9a-f]{16}")) } ?: return
+        // names the answer: one given to a start that no longer waits is not taken by the next
+        val request = fields["request"]?.takeIf { it.matches(Regex("[0-9a-f]{16}")) } ?: return
         val guestPath = fields["path"]?.takeIf { it.startsWith("/") && !it.contains("/../") } ?: return
         val folder = fields["kind"] == "folder"
         val binds = LinuxRuntime.lastBinds(this).map { BwrapSpawner.Bind.parse(it) }
@@ -2535,13 +2537,13 @@ class SessionService : Service() {
         val lock = desktopImports.computeIfAbsent(key) { Any() }
         Thread({
             fun imported() = UserApps.desktopImport(context, key, guestPath)?.let { "ok $it" }
-            val request = UserApps.Request(
+            val adding = UserApps.Request(
                 if (folder) UserApps.Source.Script(file) else UserApps.Source.AppImage(file),
                 if (folder) file.parentFile?.name else null, null, mapOf(UserApps.DESKTOP_IMPORT to "$key\n$guestPath"),
             )
             val answer = synchronized(lock) {
                 try {
-                    imported() ?: UserApps.add(context, request) { _, _ -> }?.let { "error $it" }
+                    imported() ?: UserApps.add(context, adding) { _, _ -> }?.let { "error $it" }
                         ?: imported() ?: "error " + context.getString(R.string.user_apps_failed)
                 } catch (e: Exception) {
                     Log.e(TAG, "Desktop import of $guestPath", e)
@@ -2549,7 +2551,7 @@ class SessionService : Service() {
                 }
             }
             Log.i(TAG, "Desktop import of $guestPath: $answer")
-            val result = File(dir, "desktop-import-$key.result")
+            val result = File(dir, "desktop-import-$request.result")
             val partial = File(dir, result.name + ".tmp")
             runCatching { partial.writeText(answer.replace('\n', ' ') + "\n"); partial.renameTo(result) }
         }, "desktop-import").start()

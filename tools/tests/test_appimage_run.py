@@ -1,9 +1,11 @@
 import ctypes
+import fcntl
 import json
 import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -88,30 +90,107 @@ class AppImageRunTest(unittest.TestCase):
         return subprocess.run(["bash", str(local), str(self.dir)], capture_output=True, text=True, timeout=30,
                               env=dict(os.environ, HOME=str(self.tmp / "home"), **extra))
 
-    def test_the_copy_moved_away_by_a_start_that_was_stopped_is_put_back(self):
+    def test_an_app_moved_by_a_start_that_was_stopped_is_put_back(self):
         (self.dir / "app/AppRun").write_text(f"#!/bin/bash\necho before > {self.out}\n")
-        (self.dir / "app").rename(self.dir / ".old.abcdef")
+        (self.dir / "app").rename(self.dir / "app-1")
+        (self.dir / ".app.new").symlink_to("app-1")
         result = self.refresh("exit 1\n")
         self.assertIn("could not be unpacked", result.stdout, result)
         self.assertEqual("before\n", self.out.read_text())
-        self.assertEqual([], list(self.dir.glob(".old.*")))
+        self.assertEqual("app-1", os.readlink(self.dir / "app"))
 
-    def test_an_import_that_took_the_name_meanwhile_is_left_alone(self):
-        new = self.tmp / "new"
-        (new / "app").mkdir(parents=True)
-        (new / "app/AppRun").write_text(f"#!/bin/bash\necho new > {self.out}\n")
-        (new / "app/AppRun").chmod(0o755)
-        (new / "app/.droiddeck-image").write_text("new state\n")
-        tools = self.tmp / "tools"
-        tools.mkdir()
-        # once the new copy is in place, before its state is written
-        (tools / "mv").write_text('#!/bin/bash\n/bin/mv "$@" || exit\ncase "$*" in *.unpack.*)\n'
-                                  f"/bin/mv {self.dir} {self.tmp}/removed && /bin/mv {new} {self.dir} && rm -r {self.tmp}/removed ;; esac\n")
-        (tools / "mv").chmod(0o755)
-        self.refresh("mkdir squashfs-root && install -m755 /dev/null squashfs-root/AppRun\n", PATH=f"{tools}:{os.environ['PATH']}")
-        self.assertEqual("new state\n", (self.dir / "app/.droiddeck-image").read_text())
+    def begin(self, *args):
+        env = dict(os.environ, HOME=str(self.tmp / "home"), DBUS_SESSION_BUS_ADDRESS="unix:path=/dev/null")
+        started = subprocess.Popen(["bash", str(args[0]) if args else str(RUN), str(self.dir)], env=env,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.addCleanup(started.stdout.close)
+        self.addCleanup(started.wait)
+        self.addCleanup(started.kill)
+        return started
+
+    def until(self, there, seconds=15):
+        end = time.monotonic() + seconds
+        while not there():
+            self.assertLess(time.monotonic(), end, "it did not happen")
+            time.sleep(0.02)
+
+    def test_a_start_does_not_change_the_files_of_a_running_app(self):
+        go, seen = self.tmp / "go", self.tmp / "seen"
+        self.addCleanup(go.touch)
+        (self.dir / "app/data").write_text("old")
+        (self.dir / "app/AppRun").write_text(
+            f"#!/bin/bash\ntouch {self.out}\nuntil [ -e {go} ]; do sleep 0.05; done\ncat \"$APPDIR/data\" data > {seen}\n")
+        first = self.begin()
+        self.until(self.out.exists)
+        result = self.refresh("mkdir squashfs-root && install -m755 /dev/null squashfs-root/AppRun && echo new > squashfs-root/data\n")
+        self.assertIn("unpacking it again", result.stdout, result)
+        self.assertEqual("new\n", (self.dir / "app/data").read_text())
+        go.touch()
+        first.wait(20)
+        self.assertEqual("oldold", seen.read_text())
+
+    def test_the_version_is_held_until_nothing_of_the_app_runs(self):
+        go = self.tmp / "go"
+        self.addCleanup(go.touch)
+        (self.dir / "app/AppRun").write_text(f"#!/bin/bash\ntouch {self.out}\nuntil [ -e {go} ]; do sleep 0.05; done\n")
+        started = self.begin()
+        self.until(self.out.exists)
+        def held():
+            return subprocess.run(["flock", "-xn", str(self.dir / "app/"), "true"]).returncode != 0
+        self.assertTrue(held())
+        self.assertEqual(0, subprocess.run(["flock", "-xn", str(self.dir / ".lock"), "true"]).returncode)
+        go.touch()
+        started.wait(20)
+        self.assertFalse(held())
+
+    def test_a_start_waits_while_droiddeck_changes_the_import(self):
+        with open(self.dir / ".lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            started = self.begin()
+            time.sleep(1)
+            self.assertFalse(self.out.exists())
+            (self.dir / "app-2").mkdir()
+            (self.dir / "app-2/AppRun").write_text(f"#!/bin/bash\necho new > {self.out}\n")
+            (self.dir / "app-2/AppRun").chmod(0o755)
+            shutil.rmtree(self.dir / "app")
+            (self.dir / "app").symlink_to("app-2")
+        self.assertEqual(0, started.wait(20))
         self.assertEqual("new\n", self.out.read_text())
-        self.assertEqual(["app"], sorted(p.name for p in self.dir.iterdir()))
+
+    def test_an_import_removed_before_its_start_does_not_start(self):
+        for how in ("marked", "deleted"):
+            with self.subTest(how), open(self.dir / ".lock", "w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                started = self.begin()
+                time.sleep(1)
+                if how == "marked":
+                    (self.dir / ".removed").touch()
+                else:
+                    self.dir.rename(self.tmp / "gone")
+                fcntl.flock(lock, fcntl.LOCK_UN)
+                output, _ = started.communicate(timeout=20)
+                self.assertEqual(127, started.returncode)
+                self.assertIn("was removed", output)
+                self.assertFalse(self.out.exists())
+
+    def test_an_updater_that_detached_itself_is_waited_for(self):
+        done = self.tmp / "done"
+        updater = self.tmp / "updater.py"
+        updater.write_text("import sys, time\ntime.sleep(4)\nopen(sys.argv[2], 'w').close()\n")
+        (self.dir / "app/AppRun").write_text(
+            "#!/usr/bin/env python3\nimport subprocess, sys\n"
+            f"subprocess.Popen([sys.executable, {str(updater)!r}, {str(self.dir / 'image.AppImage')!r}, {str(done)!r}], cwd='/',\n"
+            "                 start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n")
+        for python in (True, False):
+            with self.subTest(python=python):
+                done.unlink(missing_ok=True)
+                run = RUN
+                if not python:
+                    run = self.tmp / "without-python"
+                    (self.tmp / "droiddeck-game-gpu").symlink_to(RUN.with_name("droiddeck-game-gpu"))
+                    run.write_text(RUN.read_text().replace("command -v python3", "false"))
+                self.assertEqual(0, self.begin(run).wait(30))
+                self.assertTrue(done.exists())
 
     def state_of(self, image):
         return subprocess.run(["stat", "-Lc", "%s %y", "--", str(image)], env=dict(os.environ, TZ="UTC0"),
@@ -320,7 +399,7 @@ class AppImageRunTest(unittest.TestCase):
         readlink_log = self.tmp / "readlink.calls"
         real_readlink = shutil.which("readlink")
         shim = shim_dir / "readlink"
-        shim.write_text(f"#!/bin/sh\necho x >> {readlink_log}\nexec {real_readlink} \"$@\"\n")
+        shim.write_text(f"#!/bin/sh\ncase \"$*\" in */proc/*) echo x >> {readlink_log} ;; esac\nexec {real_readlink} \"$@\"\n")
         shim.chmod(0o755)
         env = {k: v for k, v in os.environ.items() if k not in KEYS}
         env.update(
@@ -494,7 +573,7 @@ class AppImageRunTest(unittest.TestCase):
         _, log = self.launch(RUN_MODE)
         lib = self.dir / "app/usr/lib"
         self.assertEqual(["libGLESv2.so.2.1.0", "libglfw.so.3"], sorted(p.name for p in lib.iterdir()))
-        self.assertEqual(["libEGL.so.1", "libGLESv2.so.2"], sorted(p.name for p in (self.dir / "bundled-gl/usr/lib").iterdir()))
+        self.assertEqual(["libEGL.so.1", "libGLESv2.so.2"], sorted(p.name for p in (self.dir / "app/.droiddeck-gl/usr/lib").iterdir()))
         self.assertIn("the session's libGLESv2.so.2 replaces the bundled one", log)
         _, log = self.launch(RUN_MODE)
         self.assertNotIn("replaces the bundled one", log)
@@ -505,7 +584,7 @@ class AppImageRunTest(unittest.TestCase):
         self.bundle("usr/lib/libGLESv2.so.2")
         self.launch(RUN_MODE)
         self.assertTrue((self.dir / "app/usr/lib/libGLESv2.so.2").exists())
-        self.assertFalse((self.dir / "bundled-gl").exists())
+        self.assertFalse((self.dir / "app/.droiddeck-gl").exists())
 
 
 if __name__ == "__main__":

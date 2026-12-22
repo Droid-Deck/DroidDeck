@@ -2491,6 +2491,7 @@
     <string name="appimg_import_failed">导入失败</string>
     <string name="appimg_gone">该 AppImage 已不存在</string>
     <string name="appimg_update_failed">更新失败</string>
+    <string name="appimg_in_use">应用正在使用中。请停止会话后重试。</string>
     <string name="appimg_extracting">正在解压 %1$s</string>
     <string name="appimg_extract_failed">无法解压该 AppImage</string>
     <string name="appimg_extract_failed_detail">无法解压该 AppImage：%1$s</string>

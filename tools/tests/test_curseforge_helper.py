@@ -132,10 +132,14 @@ class CurseForgeHelperTest(unittest.TestCase):
         return False
 
     def test_a_running_instance_without_the_inspector_is_busy(self):
+        for pid, version in ((50, "app"), (51, "app-1")):
+            with self.subTest(version):
+                self.fake(pid, "/usr/bin/FEX", f"{self.dir}/{version}/curseforge", "--no-sandbox")
+                out = self.run_helper("start", str(self.dir))
+                self.assertEqual(3, out.returncode)
+                self.assertEqual("busy", out.stdout.strip())
+                (self.proc / str(pid)).rename(self.proc / f"gone{pid}")
         self.fake(50, "/usr/bin/FEX", str(self.dir) + "/app/curseforge", "--no-sandbox")
-        out = self.run_helper("start", str(self.dir))
-        self.assertEqual(3, out.returncode)
-        self.assertEqual("busy", out.stdout.strip())
         self.stop()
         self.assertTrue((self.proc / "50").exists())
 

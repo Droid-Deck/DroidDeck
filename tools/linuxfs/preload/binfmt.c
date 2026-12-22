@@ -176,11 +176,15 @@ static int count(char *const argv[]) {
   return n;
 }
 
-static const char *handler_args(char **args, const char *path, const char *seen, char *const argv[], int n) {
+// The handler for a path about to be run, NULL when it runs as it is. Asked once: the file may change meanwhile.
+static const char *handler_of(const char *path) {
+  if (routed_appimage(path)) return APPIMAGE_HANDLER;
+  return handing_off() && foreign(path, ENOEXEC) ? BINFMT_HANDLER : NULL;
+}
+
+static void handler_args(const char *handler, char **args, const char *path, const char *seen, char *const argv[], int n) {
   int i = 0;
-  const char *handler = BINFMT_HANDLER;
-  if (routed_appimage(path)) {
-    handler = APPIMAGE_HANDLER;
+  if (!strcmp(handler, APPIMAGE_HANDLER)) {
     args[i++] = "droiddeck-appimage-exec";
     if (seen) {
       args[i++] = "--seen";
@@ -193,18 +197,18 @@ static const char *handler_args(char **args, const char *path, const char *seen,
   args[i++] = (char *)path;
   for (int k = 1; k < n; k++) args[i++] = argv[k];
   args[i] = NULL;
-  return handler;
 }
 
-static void hand_off(const char *path, char *const argv[], char *const envp[]) {
+static void hand_off(const char *handler, const char *path, char *const argv[], char *const envp[]) {
   static int (*real)(const char *, char *const[], char *const[]);
   if (!real) real = (int (*)(const char *, char *const[], char *const[]))dlsym(RTLD_NEXT, "execve");
   int n = count(argv);
   char *args[n + 4];
-  real(handler_args(args, path, NULL, argv, n), args, envp);
+  handler_args(handler, args, path, NULL, argv, n);
+  real(handler, args, envp);
 }
 
-static int spawn_handler(pid_t *pid, const char *path, const posix_spawn_file_actions_t *fa, const posix_spawnattr_t *attr,
+static int spawn_handler(const char *handler, pid_t *pid, const char *path, const posix_spawn_file_actions_t *fa, const posix_spawnattr_t *attr,
                          char *const argv[], char *const envp[], spawn_fn real) {
   int n = count(argv);
   char *args[n + 6];
@@ -214,16 +218,17 @@ static int spawn_handler(pid_t *pid, const char *path, const posix_spawn_file_ac
   struct stat st;
   int tell = fa && path[0] != '/' && stat(path, &st) == 0;
   if (tell) snprintf(seen, sizeof seen, "%llu:%llu", (unsigned long long)st.st_dev, (unsigned long long)st.st_ino);
-  const char *handler = handler_args(args, path, tell ? seen : NULL, argv, n);
+  handler_args(handler, args, path, tell ? seen : NULL, argv, n);
   return real(pid, handler, fa, attr, args, envp);
 }
 
 __attribute__((visibility("hidden"))) void dd_binfmt_before(const char *path, char *const argv[], char *const envp[]) {
-  if (routed_appimage(path) || (handing_off() && foreign(path, ENOEXEC))) hand_off(path, argv, envp);
+  const char *handler = handler_of(path);
+  if (handler) hand_off(handler, path, argv, envp);
 }
 
 __attribute__((visibility("hidden"))) int dd_binfmt_retry(const char *path, char *const argv[], char *const envp[], int error) {
-  if (wanted(path, error)) hand_off(path, argv, envp);
+  if (wanted(path, error)) hand_off(BINFMT_HANDLER, path, argv, envp);
   else if (denied_appimage(path, error)) report_denied(path);
   errno = error;
   return -1;
@@ -233,7 +238,7 @@ __attribute__((visibility("hidden"))) void dd_binfmt_before_search(const char *f
   char path[PATH_MAX];
   if (file && *file && !strchr(file, '/') && routing_appimages()) {
     // the search may reach an AppImage after a program that cannot start (posix_spawnp below)
-    if (along_path(file, stops_search, path) == 1 && routed_appimage(path)) hand_off(path, argv, envp);
+    if (along_path(file, stops_search, path) == 1 && routed_appimage(path)) hand_off(APPIMAGE_HANDLER, path, argv, envp);
     return;
   }
   if (watching() && dd_program_lookup(file, path, sizeof path)) dd_binfmt_before(path, argv, envp);
@@ -256,9 +261,10 @@ __attribute__((visibility("hidden"))) int dd_binfmt_runnable(const char *path, i
 __attribute__((visibility("hidden"))) int dd_binfmt_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *fa,
                                                           const posix_spawnattr_t *attr, char *const argv[], char *const envp[],
                                                           spawn_fn real) {
-  if (routed_appimage(path) || (handing_off() && foreign(path, ENOEXEC))) return spawn_handler(pid, path, fa, attr, argv, envp, real);
+  const char *handler = handler_of(path);
+  if (handler) return spawn_handler(handler, pid, path, fa, attr, argv, envp, real);
   int error = real(pid, path, fa, attr, argv, envp);
-  if (error && wanted(path, error)) return spawn_handler(pid, path, fa, attr, argv, envp, real);
+  if (error && wanted(path, error)) return spawn_handler(BINFMT_HANDLER, pid, path, fa, attr, argv, envp, real);
   if (error && denied_appimage(path, error)) report_denied(path);
   return error;
 }
@@ -437,9 +443,12 @@ int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t 
   // would start. Looked at, not tried: each try would carry out the file actions again (an O_EXCL open fails).
   char starting[PATH_MAX];
   int searching = found && routing_appimages() && !strchr(file, '/');
-  if (searching && along_path(file, fa ? starts : stops_search, starting) == 1 && routed_appimage(starting)) return dd_binfmt_spawn(pid, starting, fa, attr, (char *const *)adjusted, envp, spawn);
+  if (searching && along_path(file, fa ? starts : stops_search, starting) == 1 && routed_appimage(starting))
+    return spawn_handler(APPIMAGE_HANDLER, pid, starting, fa, attr, (char *const *)adjusted, envp, spawn);
+  if (found && !searching && !handing_off() && routed_appimage(path))
+    return spawn_handler(APPIMAGE_HANDLER, pid, path, fa, attr, (char *const *)adjusted, envp, spawn);
   // only AppImages are routed: anything else keeps posix_spawnp's own search, which goes on along PATH past a program that fails
-  if (!found || searching || !watching() || (!handing_off() && !routed_appimage(path))) {
+  if (!found || searching || !handing_off()) {
     int error = real(pid, file, fa, attr, (char *const *)adjusted, envp);
     if (error && found && denied_appimage(path, error)) report_denied(path);
     return error;

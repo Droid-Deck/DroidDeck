@@ -2454,6 +2454,7 @@
     <string name="appimg_import_failed">Importul a eșuat</string>
     <string name="appimg_gone">Acel AppImage nu mai există</string>
     <string name="appimg_update_failed">Actualizarea a eșuat</string>
+    <string name="appimg_in_use">Aplicația este în uz. Oprește sesiunea și încearcă din nou.</string>
     <string name="appimg_extracting">Se extrage %1$s</string>
     <string name="appimg_extract_failed">AppImage-ul nu a putut fi extras</string>
     <string name="appimg_extract_failed_detail">AppImage-ul nu a putut fi extras: %1$s</string>

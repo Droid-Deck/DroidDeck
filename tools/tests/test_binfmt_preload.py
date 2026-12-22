@@ -434,6 +434,31 @@ class BinfmtPreloadTest(unittest.TestCase):
         self.assertEqual(native, (3, "errno %d" % errno.ETXTBSY, None))
         self.assertEqual(self.run_program("spawnp-write", "tool", desktop=False, DD_APPIMAGE_EXEC="1", PATH=path, WRITTEN=str(busy)), native)
 
+    def test_a_file_changed_while_it_is_looked_at_goes_to_the_handler_it_was_found_to_need(self):
+        source = self.dir / "swap.c"
+        source.write_text("""#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+int access(const char *path, int mode) {
+  int (*real)(const char *, int) = (int (*)(const char *, int))dlsym(RTLD_NEXT, "access");
+  int result = real(path, mode);
+  if (strstr(path, "App.AppImage")) rename(getenv("LATER"), path);
+  return result;
+}
+""")
+        swap = self.dir / "swap.so"
+        subprocess.run(["gcc", "-shared", "-fPIC", "-o", str(swap), str(source), "-ldl"], check=True)
+        for how in ("execve", "spawn"):
+            with self.subTest(how):
+                self.log.unlink(missing_ok=True)
+                image = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
+                later = self.file("later", b"#!/bin/sh\nexit 0\n")
+                self.run_program(how, image, "y", desktop=False, DD_APPIMAGE_EXEC="1", LATER=str(later),
+                                 LD_PRELOAD=f"{self.library} {swap}")
+                self.assertEqual(["appimage", str(image), "y"], self.handed())
+
     def test_the_appimage_launcher_is_told_which_file_a_relative_path_was(self):
         image = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
         relative = os.path.relpath(image)

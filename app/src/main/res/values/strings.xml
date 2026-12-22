@@ -2887,6 +2887,7 @@
     <string name="appimg_import_failed">Import failed</string>
     <string name="appimg_gone">That AppImage is gone</string>
     <string name="appimg_update_failed">Update failed</string>
+    <string name="appimg_in_use">The app is in use. Stop the session and try again.</string>
     <string name="appimg_extracting">Extracting %1$s</string>
     <string name="appimg_extract_failed">The AppImage could not be extracted</string>
     <string name="appimg_extract_failed_detail">The AppImage could not be extracted: %1$s</string>

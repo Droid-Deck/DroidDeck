@@ -2427,6 +2427,7 @@
     <string name="appimg_import_failed">Importeren mislukt</string>
     <string name="appimg_gone">Die AppImage bestaat niet meer</string>
     <string name="appimg_update_failed">Update mislukt</string>
+    <string name="appimg_in_use">De app is in gebruik. Stop de sessie en probeer het opnieuw.</string>
     <string name="appimg_extracting">%1$s uitpakken</string>
     <string name="appimg_extract_failed">De AppImage kan niet worden uitgepakt</string>
     <string name="appimg_extract_failed_detail">De AppImage kan niet worden uitgepakt: %1$s</string>

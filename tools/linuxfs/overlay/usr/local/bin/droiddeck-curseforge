@@ -19,7 +19,7 @@ fi
 running() {
   local p
   for p in "$proc"/[0-9]*; do
-    tr '\0' '\n' 2>/dev/null < "$p/cmdline" | grep -qF -- "$dir/app/" && return 0
+    tr '\0' '\n' 2>/dev/null < "$p/cmdline" | grep -qF -e "$dir/app/" -e "$dir/app-" && return 0
   done
   return 1
 }
@@ -110,7 +110,7 @@ stop() {
   kill -KILL -- "-$pid" 2>/dev/null
   kill -KILL "$pid" 2>/dev/null
   for p in "$proc"/[0-9]*; do
-    tr '\0' '\n' 2>/dev/null < "$p/cmdline" | grep -qF -- "$dir/app/" && kill -KILL "${p##*/}" 2>/dev/null
+    tr '\0' '\n' 2>/dev/null < "$p/cmdline" | grep -qF -e "$dir/app/" -e "$dir/app-" && kill -KILL "${p##*/}" 2>/dev/null
   done
   rm -f "$state/pid"
   exec 9>&-

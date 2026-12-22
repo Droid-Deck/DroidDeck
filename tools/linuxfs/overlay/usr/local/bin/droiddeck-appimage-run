@@ -2,74 +2,92 @@
 set -u
 dir=${1:?usage: droiddeck-appimage-run <imported AppImage directory> [args...]}
 shift
-export APPDIR=$dir/app
-export ARGV0=$(cat "$dir/name" 2>/dev/null || basename "$dir")
+case $dir in /*) ;; *) dir=$PWD/$dir ;; esac
+fail() { echo "droiddeck-appimage-run: $*" >&2; exit 127; }
 FEX_TOOL=/usr/local/bin/droiddeck-fex
 STATE=.droiddeck-image
+# Each unpacked version is a folder app-*, which a start holds a shared lock on, and "app" a link to the current one.
+# Links and folders change under .lock, here and in AppImageManager.kt, which alone deletes versions, and only ones no
+# start holds. Everything is done in the folder itself: another import may be given its name meanwhile.
+cd -- "$dir" && exec 7>.lock && flock 7 || fail "$dir cannot be opened; import the AppImage again"
+[ "$dir/.lock" -ef .lock ] && [ ! -e .removed ] || fail "$dir was removed"
+export ARGV0=$(cat name 2>/dev/null || basename "$dir")
 image_state() { TZ=UTC0 stat -Lc '%s %y' -- "$1" 2>/dev/null; }
-in_use() {
-  local p
-  for p in /proc/[0-9]*; do
-    case $(readlink "$p/exe" 2>/dev/null)/ in "$1"/*) return 0 ;; esac
-    case $(readlink "$p/cwd" 2>/dev/null)/ in "$1"/*) return 0 ;; esac
-    grep -qsF -- "$1/" "$p/maps" && return 0
-  done
-  return 1
-}
-# In $dir itself, not by its name: another import may take that name meanwhile, and is then left alone.
-refresh_image() (
-  cd -- "$dir" && exec 7>.lock && flock 7 || exit 0
-  # an earlier start was stopped between the two moves below
-  if [ ! -e app ] && old=$(ls -1dtc .old.* 2>/dev/null | head -n 1) && [ -n "$old" ]; then mv -T -- "$old" app; fi
-  for old in .old.*; do
-    [ -d "$old" ] && ! in_use "$dir/$old" && rm -rf -- "$old"
-  done
+# Has "app" lead to version $1, in one step
+switch_to() { rm -f .app.new && ln -s -- "$1" .app.new && mv -T -- .app.new app; }
+if [ ! -L app ] && [ -d app ]; then
+  # from before versions had folders of their own
+  version=$(mktemp -u app-XXXXXXXXXX)
+  rm -f .app.new && ln -s -- "$version" .app.new && mv -T -- app "$version" && mv -T -- .app.new app
+fi
+# stopped between the two moves above
+if [ ! -L app ] && [ ! -e app ] && [ -d .app.new/ ]; then mv -T -- .app.new app; fi
+image=$dir/image.AppImage
+refresh_image() {
+  local state work root version
   rm -rf -- .unpack.*
-  # DroidDeck and the app itself may put another image there at any moment: what is unpacked names its image in
-  # $STATE, moves together with it, and is looked at again once it is in place
+  # the app itself may put another image there at any moment: what is unpacked names its image in $STATE, and is
+  # looked at again before it is used
   for _ in 1 2 3; do
     state=$(image_state image.AppImage)
     [ -n "$state" ] || break
     [ "$(cat "app/$STATE" 2>/dev/null)" = "$state" ] && [ -x app/AppRun ] && break
     echo "== appimage $ARGV0: $image changed; unpacking it again"
-    work=$(mktemp -d .unpack.XXXXXX) || exit 0
-    if (cd "$work" && "$FEX_TOOL" extract "$image" >/dev/null) && root=$(readlink -f "$work/squashfs-root") \
+    if ! work=$(mktemp -d .unpack.XXXXXX); then
+      echo "== appimage $ARGV0: there is no room to unpack $image; starting the copy unpacked before"
+      break
+    fi
+    if (cd -- "$work" && "$FEX_TOOL" extract "$image" >/dev/null) && root=$(readlink -f "$work/squashfs-root") \
        && [ -x "$root/AppRun" ] && chmod u+w "$root" && printf '%s\n' "$state" > "$root/$STATE"; then
-      old=$(mktemp -u .old.XXXXXX)
-      if { [ ! -e app ] || mv -T -- app "$old"; } && mv -T -- "$root" app; then
-        rm -rf -- bundled-gl
-        case $(od -An -tu2 -j18 -N2 image.AppImage 2>/dev/null | tr -d ' ') in
-          183) echo arm64 > arch ;;
-          62) echo x86_64 > arch ;;
-          3) echo i386 > arch ;;
-        esac
-        [ -e "$old" ] && ! in_use "$dir/$old" && rm -rf -- "$old"
+      version=$(mktemp -u app-XXXXXXXXXX)
+      if [ "$(image_state image.AppImage)" != "$state" ]; then
         rm -rf -- "$work"
         continue
       fi
+      if mv -T -- "$root" "$version"; then
+        case $(od -An -tu2 -j18 -N2 image.AppImage 2>/dev/null | tr -d ' ') in
+          183) echo arm64 ;;
+          62) echo x86_64 ;;
+          3) echo i386 ;;
+        esac > .arch.part && [ -s .arch.part ] && mv -f -- .arch.part arch
+        if switch_to "$version"; then
+          rm -rf -- "$work"
+          continue
+        fi
+        rm -rf -- "$version"
+      fi
       echo "== appimage $ARGV0: the new copy could not be put in place; starting the one unpacked before"
-      [ ! -e app ] && [ -e "$old" ] && mv -T -- "$old" app
     else
       echo "== appimage $ARGV0: $image could not be unpacked; starting the copy unpacked before"
     fi
     rm -rf -- "$work"
     break
   done
-)
-image=$dir/image.AppImage
+}
 if [ -f "$image" ]; then
   refresh_image
 else
-  image=$(head -n 1 "$dir/image" 2>/dev/null)
+  image=$(head -n 1 image 2>/dev/null)
 fi
+version=$(readlink app) && [ -x "$version/AppRun" ] || fail "$dir/app/AppRun is missing; import the AppImage again"
+export APPDIR=$dir/$version
+exec 8<"$version" && flock -s 8 || fail "$APPDIR cannot be locked"
+arch=$(cat arch 2>/dev/null)
+qt=$(cat qt 2>/dev/null)
+fex=$(cat fex 2>/dev/null)
+if [ "$arch" = arm64 ]; then
+  find -H "$APPDIR" -maxdepth 6 -path "$APPDIR/.droiddeck-gl" -prune -o ! -type d \( -name libGL.so.1 -o -name libGLX.so.0 -o -name libEGL.so.1 \
+    -o -name libGLESv2.so.2 -o -name libOpenGL.so.0 -o -name libGLdispatch.so.0 \) -print 2>/dev/null |
+    while IFS= read -r lib; do
+      kept=$APPDIR/.droiddeck-gl/${lib#"$APPDIR"/}
+      mkdir -p "${kept%/*}" && mv -f "$lib" "$kept" && echo "== appimage: the session's ${lib##*/} replaces the bundled one"
+    done
+fi
+exec 7>&-
 # Apps that update themselves replace $APPIMAGE and exec it; the preload hands that exec back to
 # droiddeck-appimage-exec, and extract-and-run covers an exec the preload does not see (under FEX).
 if [ -n "$image" ] && [ -f "$image" ]; then export APPIMAGE=$image; else unset APPIMAGE; fi
 export DD_APPIMAGE_EXEC=1 APPIMAGE_EXTRACT_AND_RUN=1
-if [ ! -x "$APPDIR/AppRun" ]; then
-  echo "droiddeck-appimage-run: $APPDIR/AppRun is missing; import the AppImage again" >&2
-  exit 127
-fi
 export MOZ_DISABLE_CONTENT_SANDBOX=1 MOZ_DISABLE_GMP_SANDBOX=1 MOZ_DISABLE_RDD_SANDBOX=1
 export MOZ_DISABLE_SOCKET_PROCESS_SANDBOX=1 MOZ_DISABLE_UTILITY_SANDBOX=1
 export MOZ_SHM_NO_SEALS=1
@@ -90,7 +108,6 @@ if [ -n "$(find -H "$APPDIR" -maxdepth 4 \( -name chrome-sandbox -o -name chrome
     flags+=(--ozone-platform=x11)
   fi
 fi
-qt=$(cat "$dir/qt" 2>/dev/null)
 case $qt in wayland|xcb) ;; *) qt=auto ;; esac
 wayland=${GAMESCOPE_WAYLAND_DISPLAY:-${WAYLAND_DISPLAY:-}}
 if [ "$qt" = auto ] && [ -n "$wayland" ]; then
@@ -110,16 +127,6 @@ if [ "$qt" = wayland ] && [ -n "$wayland" ]; then
 elif [ "$qt" = xcb ] && [ -n "${DISPLAY:-}" ]; then
   export QT_QPA_PLATFORM=xcb
 fi
-arch=$(cat "$dir/arch" 2>/dev/null)
-if [ "$arch" = arm64 ]; then
-  find -H "$APPDIR" -maxdepth 6 ! -type d \( -name libGL.so.1 -o -name libGLX.so.0 -o -name libEGL.so.1 -o -name libGLESv2.so.2 \
-    -o -name libOpenGL.so.0 -o -name libGLdispatch.so.0 \) -print 2>/dev/null |
-    while IFS= read -r lib; do
-      kept=$dir/bundled-gl/${lib#"$APPDIR"/}
-      mkdir -p "${kept%/*}" && mv -f "$lib" "$kept" && echo "== appimage: the session's ${lib##*/} replaces the bundled one"
-    done
-fi
-fex=$(cat "$dir/fex" 2>/dev/null)
 case $fex in on|off) ;; *) fex=auto ;; esac
 run=("$APPDIR/AppRun")
 if [ -x /usr/local/bin/droiddeck-fex ]; then
@@ -135,6 +142,8 @@ run=("${gpu[@]}" -- "${run[@]}")
 echo "== appimage $ARGV0 ($APPDIR) ${flags[*]} FEX $fex Qt $qt${QT_QPA_PLATFORM:+ ($QT_QPA_PLATFORM)}"
 cd "$APPDIR" || exit 1
 started=$(mktemp "${TMPDIR:-/tmp}/droiddeck-appimage.XXXXXX")
+# what the app starts has it open too and is told its name, however far it detaches itself
+[ -n "$started" ] && exec 6<"$started" && export DD_APPIMAGE_RUN=$started
 case ${DBUS_SESSION_BUS_ADDRESS:-} in
   unix:*) "${run[@]}" "${flags[@]}" "$@" ;;
   *) unset DBUS_SESSION_BUS_ADDRESS
@@ -145,6 +154,8 @@ case ${DBUS_SESSION_BUS_ADDRESS:-} in
      fi ;;
 esac
 rc=$?
+exec 6<&-
+unset DD_APPIMAGE_RUN
 if [ "$rc" -gt 128 ]; then
   echo "== appimage $ARGV0: ended by signal $((rc - 128)) ($(kill -l $((rc - 128)) 2>/dev/null))"
 else
@@ -161,15 +172,34 @@ fi
 rm -f "$started"
 wait_rc=1
 if command -v python3 >/dev/null 2>&1; then
-  python3 - "$APPDIR" "$$" <<'PY'
+  python3 - "$dir" "$$" "$started" <<'PY'
 import os, sys, time
 
 root = sys.argv[1].rstrip("/") or "/"
 prefix = "/" if root == "/" else root + "/"
 prefix_b = os.fsencode(prefix)
 launcher = sys.argv[2]
+started = sys.argv[3]
 skip = {str(os.getpid()), launcher}
 proc = "/proc"
+
+
+def works_on_it(pdir):
+    """Whether this start began it and it names something of the app's: an updater that detached itself."""
+    try:
+        with open(os.path.join(pdir, "cmdline"), "rb") as f:
+            named = prefix_b in f.read(262144)
+        if not named and not (os.readlink(os.path.join(pdir, "cwd")) + "/").startswith(prefix):
+            return False
+        if started == "":
+            return False
+        with open(os.path.join(pdir, "environ"), "rb") as f:
+            if b"DD_APPIMAGE_RUN=" + os.fsencode(started) in f.read().split(b"\0"):
+                return True
+        return any(os.readlink(e.path).removesuffix(" (deleted)") == started
+                                     for e in os.scandir(os.path.join(pdir, "fd")))
+    except OSError:
+        return False
 
 
 def matches(pid):
@@ -194,7 +224,7 @@ def matches(pid):
                 return True
         except OSError:
             pass
-    return False
+    return works_on_it(pdir)
 
 
 def parent(pid):
@@ -261,15 +291,21 @@ if [ "$wait_rc" -ne 0 ]; then
     for p in /proc/[0-9]*; do
       [ -e "$p/exe" ] || continue
       exe=$(readlink "$p/exe" 2>/dev/null) || continue
-      case $exe in "$APPDIR"/*) return 0 ;; esac
+      case $exe in "$dir"/*) return 0 ;; esac
       case $exe in
         */FEX|*/FEXInterpreter)
           arg=$(tr '\0' '\n' < "$p/cmdline" 2>/dev/null | sed -n 2p)
           cwd=$(readlink "$p/cwd" 2>/dev/null)
-          case $arg in "$APPDIR"/*) return 0 ;; esac
-          case $cwd in "$APPDIR"|"$APPDIR"/*) return 0 ;; esac
+          case $arg in "$dir"/*) return 0 ;; esac
+          case $cwd in "$dir"|"$dir"/*) return 0 ;; esac
           ;;
       esac
+      if [ -n "$started" ] && { tr '\0' '\n' < "$p/cmdline" 2>/dev/null | grep -qF -- "$dir/" ||
+           case $(readlink "$p/cwd" 2>/dev/null)/ in "$dir"/*) ;; *) false ;; esac; } &&
+         [ "${p##*/}" != "$$" ] && [ "${p##*/}" != "$BASHPID" ] && { grep -qzxF -- "DD_APPIMAGE_RUN=$started" "$p/environ" 2>/dev/null ||
+           [ -n "$(find "$p/fd" -lname "$started*" -print -quit 2>/dev/null)" ]; }; then
+        return 0
+      fi
     done
     return 1
   }

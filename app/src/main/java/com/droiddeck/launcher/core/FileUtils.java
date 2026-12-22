@@ -54,6 +54,23 @@ public final class FileUtils {
         }
     }
 
+    /** Writes the file in one step: whoever reads it, or a stop at any moment, finds what it had before or all of this. */
+    public static boolean replaceString(File file, String content) {
+        File part = new File(file.getParentFile(), "." + file.getName() + "." + java.util.UUID.randomUUID() + ".part");
+        try {
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(part)) {
+                out.write(content.getBytes(StandardCharsets.UTF_8));
+                out.getFD().sync();
+            }
+            Files.move(part.toPath(), file.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            return true;
+        } catch (IOException e) {
+            Log.w(TAG, "write " + file, e);
+            part.delete();
+            return false;
+        }
+    }
+
     public static String readString(File file) {
         try {
             return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);

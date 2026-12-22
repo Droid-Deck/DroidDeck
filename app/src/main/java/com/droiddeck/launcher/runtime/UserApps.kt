@@ -55,6 +55,8 @@ object UserApps {
     class Release(
         val tag: String, val published: String, val asset: String, val url: String,
         val sha256: String? = null, val sha512: String? = null,
+        /** The image the app had when this was found to be newer (AppImageManager.imageState). */
+        val seen: String? = null,
     )
 
     sealed class UpdateCheck {
@@ -75,6 +77,9 @@ object UserApps {
     class Request(val source: Source, val name: String?, val icon: String?, val meta: Map<String, String> = emptyMap())
 
     class ScriptPlan(val folder: File, val copy: Boolean, val bytes: Long)
+
+    // held while a script's folder is edited or removed
+    private val scripts = Any()
 
     private fun root(context: Context) = File(LinuxRuntime.rootDir(context), GUEST_DIR.substring(1))
 
@@ -153,22 +158,32 @@ object UserApps {
         val dir = when (app.kind) {
             Kind.SCRIPT -> File(root(context), id)
             Kind.APPIMAGE -> AppImageManager.dir(context, id)
-            Kind.FLATPAK -> overrides(context, id)
-        }.apply { mkdirs() }
-        FileUtils.writeString(File(dir, "name"), name.trim())
-        val target = File(dir, "icon.png")
-        when {
-            icon == null -> {}
-            icon.isEmpty() -> if (app.kind == Kind.APPIMAGE) AppImageManager.restoreIcon(dir) else target.delete()
-            else -> withIcon(context, icon) { file -> if (file == null || !saveIcon(file, target)) return context.getString(R.string.user_apps_icon_failed) }
+            Kind.FLATPAK -> overrides(context, id).apply { mkdirs() }
         }
-        if (fex != null && app.kind != Kind.FLATPAK && !LinuxFex.setMode(dir, fex)) return context.getString(R.string.user_apps_failed)
-        when (app.kind) {
-            Kind.SCRIPT -> writeScriptEntry(context, dir)
-            Kind.APPIMAGE -> AppImageManager.writeMenuEntry(context, dir)
-            Kind.FLATPAK -> {}
+        fun save(file: File?): String {
+            if (!FileUtils.replaceString(File(dir, "name"), name.trim())) return context.getString(R.string.user_apps_failed)
+            val target = File(dir, "icon.png")
+            when {
+                icon == null -> {}
+                icon.isEmpty() -> if (app.kind == Kind.APPIMAGE) AppImageManager.restoreIcon(dir) else target.delete()
+                file == null || !saveIcon(file, target) -> return context.getString(R.string.user_apps_icon_failed)
+            }
+            if (fex != null && app.kind != Kind.FLATPAK && !LinuxFex.setMode(dir, fex)) return context.getString(R.string.user_apps_failed)
+            when (app.kind) {
+                Kind.SCRIPT -> writeScriptEntry(context, dir)
+                Kind.APPIMAGE -> AppImageManager.writeMenuEntry(context, dir)
+                Kind.FLATPAK -> {}
+            }
+            return ""
         }
-        return null
+        return withIcon(context, icon?.takeIf { it.isNotEmpty() }) { file ->
+            when (app.kind) {
+                // removed, or another import, while the icon was downloaded
+                Kind.APPIMAGE -> AppImageManager.change(dir, app.instance) { save(file) } ?: context.getString(R.string.appimg_gone)
+                Kind.SCRIPT -> synchronized(scripts) { if (File(dir, "entry").isFile) save(file) else context.getString(R.string.user_apps_file_gone) }
+                Kind.FLATPAK -> save(file)
+            }
+        }.ifEmpty { null }
     }
 
     fun remove(context: Context, app: App, onProgress: (String, Int) -> Unit): String? {
@@ -176,13 +191,15 @@ object UserApps {
         if (id.isEmpty() || '/' in id || id.startsWith(".")) return null
         return when (app.kind) {
             Kind.SCRIPT -> {
-                val dir = File(root(context), id)
-                File(dir, "files").delete()
-                FileUtils.delete(dir)
-                menuEntry(context, id).delete()
+                synchronized(scripts) {
+                    val dir = File(root(context), id)
+                    File(dir, "files").delete()
+                    FileUtils.delete(dir)
+                    menuEntry(context, id).delete()
+                }
                 null
             }
-            Kind.APPIMAGE -> { AppImageManager.remove(context, id, app.instance); null }
+            Kind.APPIMAGE -> if (AppImageManager.remove(context, id, app.instance)) null else context.getString(R.string.gfiles_remove_failed, app.name)
             Kind.FLATPAK -> FlatpakManager.uninstall(context, id, onProgress).also {
                 if (it == null) FileUtils.delete(overrides(context, id))
             }
@@ -274,12 +291,14 @@ object UserApps {
 
     internal fun saveIcon(source: File, target: File): Boolean {
         val bitmap = (if (isSvg(source)) renderSvg(source) else decodeScaled(source)) ?: return false
+        val part = File(target.parentFile, ".${target.name}.${java.util.UUID.randomUUID()}.part")
         return try {
             target.parentFile?.mkdirs()
-            target.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            part.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } && part.renameTo(target)
         } catch (e: Exception) {
             Log.w(TAG, "icon ${source.path}", e); false
         } finally {
+            part.delete()
             bitmap.recycle()
         }
     }
@@ -446,20 +465,25 @@ object UserApps {
         } else release.tag != installed
 
     fun checkUpdate(context: Context, app: App): UpdateCheck {
-        val id = app.key.substringAfter(':')
+        val dir = AppImageManager.dir(context, app.key.substringAfter(':'))
+        // before the release is looked up: an update the app makes meanwhile is then noticed
+        val seen = AppImageManager.imageState(dir)
+        fun compared(release: Release): UpdateCheck {
+            val published = FileUtils.readString(File(dir, GITHUB_PUBLISHED))?.trim().orEmpty()
+            val version = FileUtils.readString(File(dir, GITHUB_TAG))?.trim()
+            return if (!isNewer(release, published, version)) UpdateCheck.Current(version ?: release.tag)
+            else UpdateCheck.Available(Release(release.tag, release.published, release.asset, release.url, release.sha256, release.sha512, seen))
+        }
         app.feed?.let { feed ->
             val release = feedRelease(context, feed) ?: return UpdateCheck.Failed(context.getString(R.string.user_apps_update_failed))
             if (selfUpdatedTo(context, app, release, feedMeta(feed, release))) return UpdateCheck.Current(release.tag)
-            val published = FileUtils.readString(File(AppImageManager.dir(context, id), GITHUB_PUBLISHED))?.trim().orEmpty()
-            return if (isNewer(release, published, app.version)) UpdateCheck.Available(release) else UpdateCheck.Current(app.version ?: release.tag)
+            return compared(release)
         }
         val repo = app.repo ?: return UpdateCheck.Failed(context.getString(R.string.user_apps_update_failed))
-        val dir = AppImageManager.dir(context, id)
         val (release, problem) = latestRelease(context, repo, FileUtils.readString(File(dir, GITHUB_ASSET))?.trim()?.takeIf { it.isNotEmpty() })
         if (release == null) return UpdateCheck.Failed(problem ?: context.getString(R.string.user_apps_update_failed))
         if (selfUpdatedTo(context, app, release, githubMeta(repo, release))) return UpdateCheck.Current(release.tag)
-        val published = FileUtils.readString(File(dir, GITHUB_PUBLISHED))?.trim().orEmpty()
-        return if (isNewer(release, published, app.version)) UpdateCheck.Available(release) else UpdateCheck.Current(app.version ?: release.tag)
+        return compared(release)
     }
 
     private fun selfUpdatedTo(context: Context, app: App, release: Release, meta: Map<String, String>): Boolean {
@@ -470,10 +494,26 @@ object UserApps {
     }
 
     fun update(context: Context, app: App, release: Release, onProgress: (String, Int) -> Unit): String? {
-        val meta = app.feed?.let { feedMeta(it, release) }
-            ?: app.repo?.let { githubMeta(it, release) } ?: return context.getString(R.string.user_apps_update_failed)
-        return withDownload(context, release, onProgress) { file ->
-            AppImageManager.replace(context, app.key.substringAfter(':'), app.instance, file, meta) { onProgress(it, -1) }
+        val id = app.key.substringAfter(':')
+        var wanted = release
+        while (true) {
+            if (AppImageManager.imageState(AppImageManager.dir(context, id)) != wanted.seen) {
+                // the app has updated itself since the check, maybe past the release that was found
+                when (val now = checkUpdate(context, app)) {
+                    is UpdateCheck.Current -> return null
+                    is UpdateCheck.Failed -> return now.message
+                    is UpdateCheck.Available -> wanted = now.release
+                }
+            }
+            val meta = app.feed?.let { feedMeta(it, wanted) }
+                ?: app.repo?.let { githubMeta(it, wanted) } ?: return context.getString(R.string.user_apps_update_failed)
+            try {
+                return withDownload(context, wanted, onProgress) { file ->
+                    AppImageManager.replace(context, id, app.instance, file, meta, wanted.seen) { onProgress(it, -1) }
+                }
+            } catch (e: AppImageManager.ImageChanged) {
+                Log.i(TAG, "$id has another image now")
+            }
         }
     }
 
@@ -498,7 +538,12 @@ object UserApps {
             pick to githubMeta(repo, pick)
         }
         return withDownload(context, release, onProgress) { file ->
-            AppImageManager.replace(context, app.key.substringAfter(':'), app.instance, file, meta) { onProgress(it, -1) }
+            try {
+                AppImageManager.replace(context, app.key.substringAfter(':'), app.instance, file, meta, null) { onProgress(it, -1) }
+            } catch (e: AppImageManager.ImageChanged) {
+                // it keeps its image already
+                null
+            }
         }
     }
 

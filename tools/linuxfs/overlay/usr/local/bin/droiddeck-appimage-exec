@@ -14,7 +14,8 @@ imports=/opt/appimages/user
 case $(realpath -- "$image" 2>/dev/null) in
   "$imports"/*/image.AppImage)
     entry=$(realpath -- "$image") && entry=${entry%/image.AppImage}
-    [ "${entry%/*}" = "$imports" ] && [ -d "$entry/app" ] && exec /usr/local/bin/droiddeck-appimage-run "$entry" "$@"
+    # .app.new: the folder of an import from before versions is being given a name of its own (droiddeck-appimage-run)
+    [ "${entry%/*}" = "$imports" ] && { [ -d "$entry/app" ] || [ -d "$entry/.app.new/" ] || [ -d "$entry/app" ]; } && exec /usr/local/bin/droiddeck-appimage-run "$entry" "$@"
     ;;
 esac
 # on storage mounted noexec, -x fails whatever the mode

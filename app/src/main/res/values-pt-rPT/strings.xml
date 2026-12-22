@@ -2459,6 +2459,7 @@
     <string name="appimg_import_failed">Falha na importação</string>
     <string name="appimg_gone">Essa AppImage já não existe</string>
     <string name="appimg_update_failed">Falha na atualização</string>
+    <string name="appimg_in_use">A aplicação está a ser utilizada. Pare a sessão e tente novamente.</string>
     <string name="appimg_extracting">A extrair %1$s</string>
     <string name="appimg_extract_failed">Não foi possível extrair a AppImage</string>
     <string name="appimg_extract_failed_detail">Não foi possível extrair a AppImage: %1$s</string>

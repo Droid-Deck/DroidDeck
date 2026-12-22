@@ -21,8 +21,48 @@ import org.robolectric.annotation.Config
 class AppImageManagerTest {
     private lateinit var dir: File
 
-    @Before fun setUp() { dir = Files.createTempDirectory("appimage").toFile() }
+    @Before fun setUp() {
+        dir = Files.createTempDirectory("appimage").toFile()
+        FileLock.take = ::hold
+    }
+
     @After fun tearDown() { dir.deleteRecursively() }
+
+    /** The lock the guest's scripts take, held by another program for the test: the app's own needs its native library. */
+    private fun hold(file: File, shared: Boolean = false): java.io.Closeable? {
+        val holder = ProcessBuilder("flock", if (shared) "-sn" else "-xn", file.path, "-c", "echo held; read x").start()
+        if (holder.inputStream.bufferedReader().readLine() != "held") return null
+        return java.io.Closeable { holder.outputStream.close(); holder.waitFor() }
+    }
+
+    private fun hold(file: File) = hold(file, false)
+
+    private fun link(dir: File) = Files.readSymbolicLink(File(dir, "app").toPath()).toString()
+
+    private fun versions(dir: File) = dir.list()!!.filter { it.startsWith("app-") }
+
+    /** An import as the app keeps it, in the runtime of [context]. */
+    private fun imported(context: android.content.Context, id: String, text: String = "old"): File {
+        val dir = File(LinuxRuntime.rootDir(context), "opt/appimages/user/$id")
+        File(dir, "app-1").mkdirs()
+        File(dir, "app-1/AppRun").writeText(text)
+        Files.createSymbolicLink(File(dir, "app").toPath(), java.nio.file.Paths.get("app-1"))
+        File(dir, "image.AppImage").writeText(text)
+        File(dir, "app-1/.droiddeck-image").writeText(AppImageManager.guestState(File(dir, "image.AppImage"))!!)
+        File(dir, "name").writeText(id)
+        File(dir, ".instance").writeText("instance-$id")
+        return dir
+    }
+
+    private fun inRuntime(test: (android.content.Context) -> Unit) {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        try { test(context) } finally { LinuxRuntime.rootDir(context).deleteRecursively() }
+    }
+
+    private fun duringASession(test: () -> Unit) {
+        SessionState.running = true
+        try { test() } finally { SessionState.running = false }
+    }
 
     private fun image(machine: Int, type: Int = 2, magic: Boolean = true): File {
         val b = ByteArray(64)
@@ -87,22 +127,23 @@ class AppImageManagerTest {
     }
 
     @Test fun anUpdateStoppedAnywhereIsTheOldReleaseOrTheNewOne() {
-        for (moves in 0..4) {
+        for (moves in 0..3) {
             val dir = File(dir, "stopped$moves")
             val work = File(dir, ".import-1")
-            File(dir, "app").mkdirs()
-            File(dir, "app/old").createNewFile()
+            File(dir, "app-1").mkdirs()
+            File(dir, "app-1/old").createNewFile()
+            Files.createSymbolicLink(File(dir, "app").toPath(), java.nio.file.Paths.get("app-1"))
             File(dir, "image.AppImage").writeText("old")
             File(dir, "version").writeText("1")
-            File(work, "app").mkdirs()
-            File(work, "app/new").createNewFile()
+            File(dir, "app-2").mkdirs()
+            File(dir, "app-2/new").createNewFile()
+            work.mkdirs()
             val image = File(work, "image.AppImage").apply { writeText("new image") }
             File(dir, ".pending").writeText(JSONObject().put("image", "${image.length()} ${image.lastModified()}")
-                .put("work", work.name).put("meta", JSONObject(mapOf("version" to "2"))).toString())
+                .put("work", work.name).put("version", "app-2").put("meta", JSONObject(mapOf("version" to "2"))).toString())
             if (moves > 0) assertTrue(image.renameTo(File(dir, "image.AppImage")))
-            if (moves > 1) assertTrue(File(dir, "app").renameTo(File(work, "old")))
-            if (moves > 2) assertTrue(File(work, "app").renameTo(File(dir, "app")))
-            if (moves > 3) assertTrue(work.deleteRecursively())
+            if (moves > 1) Files.createSymbolicLink(File(dir, ".app.new").toPath(), java.nio.file.Paths.get("app-2"))
+            if (moves > 2) assertTrue(File(dir, ".app.new").renameTo(File(dir, "app")))
             AppImageManager.settle(dir)
             val updated = moves > 0
             assertEquals("$moves", if (updated) "2" else "1", File(dir, "version").readText())
@@ -115,11 +156,12 @@ class AppImageManagerTest {
 
     private fun staged(image: Boolean = true): File {
         val work = File(dir, ".import-1")
-        File(work, "app").mkdirs()
-        File(work, "app/new").createNewFile()
+        work.mkdirs()
+        File(dir, "app-new").mkdirs()
+        File(dir, "app-new/new").createNewFile()
         val file = File(work, "image.AppImage").apply { writeText("new image") }
         File(dir, ".pending").writeText(JSONObject().put("image", "${file.length()} ${file.lastModified()}")
-            .put("work", work.name).put("meta", JSONObject(mapOf("version" to "2"))).toString())
+            .put("work", work.name).put("version", "app-new").put("meta", JSONObject(mapOf("version" to "2"))).toString())
         if (!image) assertTrue(file.delete())
         return work
     }
@@ -134,9 +176,9 @@ class AppImageManagerTest {
     }
 
     @Test fun aFirstImportWithoutItsImageIsNotShown() {
-        val work = staged(image = false)
+        staged(image = false)
         AppImageManager.settle(dir)
-        assertTrue(!File(dir, "app").exists() && File(work, "app/new").exists())
+        assertTrue(!File(dir, "app").exists())
     }
 
     @Test fun anImportStoppedBeforeItsMenuEntryIsCompletedWithoutChangingItsIcon() {
@@ -164,37 +206,140 @@ class AppImageManagerTest {
         }
     }
 
-    @Test fun anAppThatMayBeRunningIsReplacedLater() {
-        val work = staged()
-        File(dir, "app").mkdirs()
-        File(dir, "app/old").createNewFile()
-        assertTrue(File(work, "image.AppImage").renameTo(File(dir, "image.AppImage")))
-        SessionState.running = true
-        try {
-            AppImageManager.settle(dir)
-            assertEquals(listOf("old"), File(dir, "app").list()!!.toList())
-            assertTrue(File(work, "app/new").exists() && File(dir, ".pending").exists())
-            // its programs still run while the session stops
-            SessionState.phase = SessionPhase.STOPPING
-            SessionState.running = false
-            AppImageManager.settle(dir)
-            assertEquals(listOf("old"), File(dir, "app").list()!!.toList())
-        } finally {
-            SessionState.running = false
-            SessionState.phase = SessionPhase.IDLE
-        }
-        AppImageManager.settle(dir)
-        assertEquals(listOf("new"), File(dir, "app").list()!!.toList())
-        assertEquals("2", File(dir, "version").readText())
+    @Test fun aReplacedVersionStaysWhileSomethingRunsFromIt() = inRuntime { context ->
+        val dir = imported(context, "tool")
+        File(dir, "app-2").mkdirs()
+        File(dir, "app-2/AppRun").writeText("new")
+        assertTrue(File(dir, "app").delete())
+        Files.createSymbolicLink(File(dir, "app").toPath(), java.nio.file.Paths.get("app-2"))
+        val running = hold(File(dir, "app-1"), shared = true)!!
+        AppImageManager.list(context)
+        assertEquals("old", File(dir, "app-1/AppRun").readText())
+        running.close()
+        duringASession { AppImageManager.list(context) }
+        assertEquals("old", File(dir, "app-1/AppRun").readText())
+        AppImageManager.list(context)
+        assertEquals(listOf("app-2"), versions(dir))
     }
 
-    @Test fun anAppTheLauncherUnpackedMeanwhileIsKept() {
+    @Test fun nothingIsTouchedWhileTheLauncherWorksInTheFolder() = inRuntime { context ->
+        val dir = imported(context, "tool")
+        File(dir, ".unpack.abc").mkdirs()
+        hold(File(dir, ".lock"))!!.use {
+            assertEquals(listOf("tool"), AppImageManager.list(context).map { it.name })
+            assertTrue(File(dir, ".unpack.abc").exists())
+        }
+        AppImageManager.list(context)
+        assertTrue(!File(dir, ".unpack.abc").exists())
+    }
+
+    @Test fun aRemovedAppsFilesStayUntilNothingRunsFromThem() = inRuntime { context ->
+        val dir = imported(context, "tool")
+        val running = hold(File(dir, "app-1"), shared = true)!!
+        assertTrue(AppImageManager.remove(context, "tool", "instance-tool"))
+        assertEquals(emptyList<String>(), AppImageManager.list(context).map { it.id })
+        assertEquals("old", File(dir, "app-1/AppRun").readText())
+        running.close()
+        AppImageManager.list(context)
+        assertTrue(!dir.exists())
+        assertEquals(emptyList<String>(), dir.parentFile!!.list()!!.toList())
+    }
+
+    @Test fun aRemovalThatWasStoppedIsCompletedNotUndone() = inRuntime { context ->
+        val dir = imported(context, "tool")
+        assertTrue(File(dir, "name").delete())
+        File(dir, ".removed").createNewFile()
+        val aside = File(dir.parentFile, ".removed-1").apply { mkdirs() }
+        assertEquals(0, AppImageManager.list(context).size)
+        assertTrue(!dir.exists() && !aside.exists())
+    }
+
+    @Test fun whatAStoppedImportLeftIsDeleted() = inRuntime { context ->
+        val dir = imported(context, "tool")
+        File(dir, ".import-1/app").mkdirs()
+        val first = File(dir.parentFile, "first").apply { mkdirs() }
+        File(first, ".instance").writeText("x")
+        File(first, ".import-2/app").mkdirs()
+        AppImageManager.list(context)
+        assertTrue(!File(dir, ".import-1").exists() && !first.exists() && dir.exists())
+    }
+
+    @Test fun anAppFromBeforeVersionsBecomesOne() {
+        File(dir, "app").mkdirs()
+        File(dir, "app/AppRun").writeText("old")
+        AppImageManager.settle(dir)
+        assertEquals(versions(dir), listOf(link(dir)))
+        assertEquals("old", File(dir, "app/AppRun").readText())
+        // stopped between the two moves
+        assertTrue(File(dir, "app").renameTo(File(dir, ".app.new")))
+        AppImageManager.settle(dir)
+        assertEquals("old", File(dir, "app/AppRun").readText())
+    }
+
+    @Test fun theDesktopsImportOfAnOlderFileGoesOnceTheNewOneIsThere() = inRuntime { context ->
+        val old = imported(context, "old")
+        File(old, "desktop-import").writeText("1111\n/root/Tool.AppImage")
+        assertNull(AppImageManager.desktopImport(context, "2222", "/root/Tool.AppImage"))
+        assertEquals(listOf("old"), AppImageManager.list(context).map { it.id })
+        assertTrue(File(old, ".instance").setLastModified(1_000_000))
+        val new = imported(context, "new")
+        File(new, "desktop-import").writeText("2222\n/root/Tool.AppImage")
+        // the older import, when it ends last, does not take the newer one away
+        assertEquals("old", AppImageManager.desktopImport(context, "1111", "/root/Tool.AppImage"))
+        assertTrue(new.exists() && !File(new, ".removed").exists())
+        duringASession { assertEquals("new", AppImageManager.desktopImport(context, "2222", "/root/Tool.AppImage")) }
+        assertEquals("old", File(old, "app/AppRun").readText())
+        assertEquals(listOf("new"), AppImageManager.list(context).map { it.id })
+        assertTrue(!old.exists())
+    }
+
+    @Test fun anEditDoesNotBringARemovedAppBack() = inRuntime { context ->
+        val dir = imported(context, "tool")
+        val app = UserApps.list(context).single { it.key == "appimage:tool" }
+        assertNull(UserApps.edit(context, app, "Mine", null))
+        assertEquals("Mine", File(dir, "name").readText())
+        AppImageManager.remove(context, "tool", app.instance)
+        assertEquals(context.getString(R.string.appimg_gone), UserApps.edit(context, app, "Again", null))
+        assertTrue(!dir.exists())
+    }
+
+    @Test fun anUpdateLeavesARunningAppAndANewerImageAlone() = inRuntime { context ->
+        val dir = imported(context, "tool")
+        org.robolectric.shadows.ShadowStatFs.registerStats(dir.path, 1000, 1000, 1000)
+        val file = image(183)
+        val seen = AppImageManager.imageState(dir)
+        fun replace(seen: String?) = AppImageManager.replace(context, "tool", "instance-tool", file, emptyMap(), seen, unpack = { work ->
+            File(work, "image.AppImage").writeText("new")
+            File(work, "app").mkdirs()
+            File(work, "app/AppRun").writeText("new")
+            null
+        }) { }
+        hold(File(dir, "app-1"), shared = true)!!.use {
+            assertEquals(context.getString(R.string.appimg_in_use), replace(seen))
+        }
+        duringASession { assertEquals(context.getString(R.string.appimg_in_use), replace(seen)) }
+        assertEquals("old", File(dir, "image.AppImage").readText())
+        File(dir, "image.AppImage").writeText("the app's own update")
+        try {
+            replace(seen)
+            org.junit.Assert.fail()
+        } catch (e: AppImageManager.ImageChanged) { }
+        assertEquals("the app's own update", File(dir, "image.AppImage").readText())
+        assertNull(replace(AppImageManager.imageState(dir)))
+        assertEquals("new", File(dir, "app/AppRun").readText())
+        assertEquals(listOf(link(dir)), versions(dir))
+        assertEquals(emptyList<String>(), dir.list()!!.filter { it.startsWith(".import-") })
+    }
+
+    @Test fun anAppTheLauncherUnpackedMeanwhileKeepsItsFiles() {
         val work = staged()
         assertTrue(File(work, "image.AppImage").renameTo(File(dir, "image.AppImage")))
-        File(dir, "app").mkdirs()
+        File(dir, "app-1").mkdirs()
+        Files.createSymbolicLink(File(dir, "app").toPath(), java.nio.file.Paths.get("app-1"))
         File(dir, "app/.droiddeck-image").writeText(AppImageManager.guestState(File(dir, "image.AppImage"))!!)
         AppImageManager.settle(dir)
-        assertEquals(listOf(".droiddeck-image"), File(dir, "app").list()!!.toList())
+        assertEquals("app-new", link(dir))
+        assertTrue(File(dir, "app-1/.droiddeck-image").exists())
         assertEquals("2", File(dir, "version").readText())
         assertTrue(!work.exists())
     }

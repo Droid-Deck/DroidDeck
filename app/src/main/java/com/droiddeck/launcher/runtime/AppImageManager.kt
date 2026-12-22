@@ -30,7 +30,14 @@ object AppImageManager {
     private const val PENDING = ".pending"
     private const val WORK_PREFIX = ".import-"
     private const val INSTANCE = ".instance"
+    private const val LOCK = ".lock"
+    private const val REMOVED = ".removed"
+    private const val NEW_LINK = ".app.new"
+    private const val UNPACK_PREFIX = ".unpack."
+    private val VERSION = Regex("app-[A-Za-z0-9-]+")
     private val lock = Any()
+    // the imports and work folders that threads of this process are filling
+    private val making = mutableSetOf<String>()
     private const val SHARP_ICON = 128
 
     class Item(val id: String, val name: String, val icon: File?, val comment: String?, val instance: String?) {
@@ -43,24 +50,143 @@ object AppImageManager {
 
     private fun root(context: Context) = File(LinuxRuntime.rootDir(context), GUEST_DIR.substring(1))
 
-    fun list(context: Context): List<Item> =
-        root(context).listFiles()?.onEach { settle(it); finishImport(context, it) }?.filter { File(it, "app/AppRun").exists() || Files.isLink(File(it, "app/AppRun")) }
-            ?.map { dir ->
-                Item(
-                    dir.name,
-                    FileUtils.readString(File(dir, "name"))?.trim()?.takeIf { it.isNotEmpty() } ?: dir.name,
-                    File(dir, "icon.png").takeIf { it.isFile },
-                    FileUtils.readString(File(dir, "comment"))?.trim()?.takeIf { it.isNotEmpty() },
-                    instance(dir),
-                )
-            }?.sortedBy { it.name.lowercase() } ?: emptyList()
+    /** The new image was not put in place: the app put another there since it was looked at. */
+    internal class ImageChanged : Exception()
+
+    /*
+     * Each unpacked version is a folder app-*, and "app" a link to the current one, which changes in one step. Links and
+     * folders change under .lock, here and in droiddeck-appimage-run, which holds a shared lock on the version it runs from
+     * until nothing of the app is left; versions are deleted here only.
+     */
+
+    fun list(context: Context): List<Item> {
+        val root = root(context)
+        val dirs = root.listFiles() ?: return emptyList()
+        dirs.forEach { if (it.name.startsWith(REMOVED)) FileUtils.delete(it) else tidy(context, it) }
+        return dirs.filter { !it.name.startsWith(".") && isShown(it) }.map { dir ->
+            Item(
+                dir.name,
+                FileUtils.readString(File(dir, "name"))?.trim()?.takeIf { it.isNotEmpty() } ?: dir.name,
+                File(dir, "icon.png").takeIf { it.isFile },
+                FileUtils.readString(File(dir, "comment"))?.trim()?.takeIf { it.isNotEmpty() },
+                instance(dir),
+            )
+        }.sortedBy { it.name.lowercase() }
+    }
+
+    private fun isShown(dir: File) = !isRemoved(dir) && isUnpacked(dir)
+
+    private fun isRemoved(dir: File) = File(dir, REMOVED).exists()
+
+    /** Whether there is a version to run. While a folder from before versions becomes one, only the link to be has it. */
+    private fun isUnpacked(dir: File) = listOf("app", NEW_LINK, "app").any { name ->
+        File(dir, "$name/AppRun").let { it.exists() || Files.isLink(it) }
+    }
+
+    /** Completes what was stopped in [dir] and deletes what is no longer used, unless the launcher works there now. */
+    private fun tidy(context: Context, dir: File) = synchronized(lock) {
+        if (dir.path in making || !dir.isDirectory) return@synchronized
+        FileLock.take(File(dir, LOCK))?.use {
+            if (isRemoved(dir)) {
+                deleteUnused(context, dir)
+                return@synchronized
+            }
+            settle(dir)
+            if (!mayRun() && !File(dir, PENDING).exists()) {
+                if (!isUnpacked(dir) && !File(dir, IMAGE).exists() && dir.list().orEmpty().all { it.startsWith(".") }) {
+                    // a first import that was stopped while it unpacked
+                    delete(dir)
+                    return@synchronized
+                }
+                dropUnusedVersions(dir)
+            }
+            finishImport(context, dir)
+        }
+    }
+
+    private fun versions(dir: File) = dir.listFiles { f -> VERSION.matches(f.name) && f.isDirectory && !Files.isLink(f) }.orEmpty().toList()
+
+    private fun dropUnusedVersions(dir: File) {
+        val current = linkOf(File(dir, "app"))
+        // without a link there is nothing to tell which one is used
+        if (current != null) versions(dir).filter { it.name != current }.forEach { version ->
+            FileLock.take(version)?.use { FileUtils.delete(version) }
+        }
+        dir.listFiles { f ->
+            f.name.startsWith(UNPACK_PREFIX) || f.name.startsWith(WORK_PREFIX) && f.path !in making || f.name.startsWith(".") && f.name.endsWith(".part")
+        }?.forEach(FileUtils::delete)
+    }
+
+    private fun linkOf(file: File) = if (Files.isLink(file)) java.nio.file.Files.readSymbolicLink(file.toPath()).toString() else null
+
+    /** Runs [work] while no program runs from [dir], whose .lock is held; false, without running it, when one does or may. */
+    private fun whileUnused(dir: File, work: () -> Unit): Boolean {
+        if (mayRun()) return false
+        val held = mutableListOf<java.io.Closeable>()
+        try {
+            for (version in versions(dir) + listOfNotNull(File(dir, "app").takeIf { it.isDirectory && !Files.isLink(it) })) {
+                held += FileLock.take(version) ?: return false
+            }
+            work()
+            return true
+        } finally {
+            held.forEach { it.close() }
+        }
+    }
+
+    private fun deleteUnused(context: Context, dir: File) {
+        menuEntry(context, dir.name).delete()
+        whileUnused(dir) { delete(dir) }
+    }
+
+    /** Takes the name away first: a deletion that is stopped does not leave half an app. */
+    private fun delete(dir: File) {
+        val aside = File(dir.parentFile, "$REMOVED-${UUID.randomUUID()}")
+        if (dir.renameTo(aside)) FileUtils.delete(aside) else Log.e(TAG, "$dir could not be removed")
+    }
+
+    /** Waits until the launcher, which unpacks an image the app put there, is done in [dir]. */
+    private fun <T> locked(dir: File, work: () -> T): T? {
+        val until = SystemClock.elapsedRealtime() + STOP_WAIT_MS
+        while (true) {
+            FileLock.take(File(dir, LOCK))?.use { return synchronized(lock) { work() } }
+            if (!dir.isDirectory || SystemClock.elapsedRealtime() > until) return null
+            Thread.sleep(200)
+        }
+    }
+
+    private fun newLink(dir: File, version: String): File? {
+        val link = File(dir, NEW_LINK)
+        link.delete()
+        return try {
+            java.nio.file.Files.createSymbolicLink(link.toPath(), java.nio.file.Paths.get(version))
+            link
+        } catch (e: java.io.IOException) {
+            Log.e(TAG, "$link to $version", e)
+            null
+        }
+    }
+
+    private fun link(dir: File, version: String): Boolean = newLink(dir, version)?.renameTo(File(dir, "app")) == true
+
+    /** Makes a version of an app unpacked before there were any, or completes that. */
+    private fun convert(dir: File) {
+        val app = File(dir, "app")
+        if (app.isDirectory && !Files.isLink(app)) {
+            val version = File(dir, "app-${UUID.randomUUID()}")
+            val link = newLink(dir, version.name) ?: return
+            if (app.renameTo(version)) link.renameTo(app)
+        } else if (!Files.isLink(app)) {
+            File(dir, NEW_LINK).takeIf { it.isDirectory }?.renameTo(app)
+        }
+    }
 
     /** What an import that was stopped still lacks: its icon, menu entry and, written last, its name. */
-    private fun finishImport(context: Context, dir: File) = synchronized(lock) {
-        if (File(dir, "name").exists() || File(dir, PENDING).exists() || !File(dir, IMAGE).isFile || !File(dir, "app").isDirectory) return@synchronized
+    private fun finishImport(context: Context, dir: File) {
+        if (File(dir, "name").exists() || File(dir, PENDING).exists() || !File(dir, IMAGE).isFile || !File(dir, "app").isDirectory) return
         val name = describe(dir, dir.name)
         writeMenuEntry(context, dir, name)
-        FileUtils.writeString(File(dir, "name"), name)
+        FileUtils.replaceString(File(dir, "name"), name)
     }
 
     internal fun problem(file: File): Problem? {
@@ -97,15 +223,19 @@ object AppImageManager {
     /** What tells this import from a later one given the same id; one is made for an import from before they were kept. */
     internal fun instance(dir: File): String? = synchronized(lock) {
         FileUtils.readString(File(dir, INSTANCE))?.trim()?.takeIf { it.isNotEmpty() }
-            ?: UUID.randomUUID().toString().takeIf { dir.isDirectory && FileUtils.writeString(File(dir, INSTANCE), it) }
+            ?: UUID.randomUUID().toString().takeIf { dir.isDirectory && FileUtils.replaceString(File(dir, INSTANCE), it) }
     }
 
     private fun isInstance(dir: File, instance: String?) =
         instance != null && FileUtils.readString(File(dir, INSTANCE))?.trim() == instance
 
+    /** Runs [work] while [instance] is the import in [dir]; null when it no longer is. */
+    internal fun <T> change(dir: File, instance: String?, work: () -> T): T? =
+        synchronized(lock) { if (isInstance(dir, instance) && !isRemoved(dir)) work() else null }
+
     /** Writes [name] in [dir] while [instance] is still the import there. */
     internal fun mark(dir: File, instance: String?, name: String): Boolean =
-        synchronized(lock) { isInstance(dir, instance) && FileUtils.writeString(File(dir, name), "") }
+        change(dir, instance) { FileUtils.replaceString(File(dir, name), "") } == true
 
     fun import(
         context: Context, file: File, name: String?, icon: File?, meta: Map<String, String> = emptyMap(), onProgress: (String) -> Unit,
@@ -120,93 +250,127 @@ object AppImageManager {
         val dir = synchronized(lock) {
             File(base, idFor(name ?: file.name, base.list()?.toSet() ?: emptySet())).also {
                 it.mkdirs()
-                if (!FileUtils.writeString(File(it, INSTANCE), instance)) {
+                if (!FileUtils.replaceString(File(it, INSTANCE), instance)) {
                     FileUtils.delete(it)
                     return context.getString(R.string.appimg_import_failed)
                 }
+                making += it.path
             }
         }
-        // another import may have been made there since, after this one was removed
-        fun discard() = synchronized(lock) { if (isInstance(dir, instance)) FileUtils.delete(dir) }
+        fun discard() = synchronized(lock) { if (isInstance(dir, instance)) delete(dir) }
         try {
-            extract(context, dir, instance, file, meta, onProgress)?.let { discard(); return it }
+            extract(context, dir, instance, file, meta, null, null, onProgress)?.let { discard(); return it }
             synchronized(lock) {
-                if (!isInstance(dir, instance)) return context.getString(R.string.appimg_gone)
+                if (!isInstance(dir, instance) || isRemoved(dir)) return context.getString(R.string.appimg_gone)
                 val title = describe(dir, file.name.substringBeforeLast('.')).let { name ?: it }
                 if (icon != null && !UserApps.saveIcon(icon, File(dir, "icon.png"))) Log.w(TAG, "icon ${icon.path} could not be read")
                 writeMenuEntry(context, dir, title)
-                FileUtils.writeString(File(dir, "name"), title)
+                FileUtils.replaceString(File(dir, "name"), title)
             }
             return null
         } catch (e: Exception) {
             Log.e(TAG, "import ${file.name}", e)
             discard()
             return e.message ?: context.getString(R.string.appimg_import_failed)
+        } finally {
+            synchronized(lock) { making -= dir.path }
         }
     }
 
-    fun replace(
-        context: Context, id: String, instance: String?, file: File, meta: Map<String, String>, onProgress: (String) -> Unit,
+    /** Replaces the image whose state is [seen], and throws [ImageChanged] when the app has put another there since. */
+    internal fun replace(
+        context: Context, id: String, instance: String?, file: File, meta: Map<String, String>, seen: String?,
+        unpack: ((File) -> String?)? = null, onProgress: (String) -> Unit,
     ): String? {
         problem(file)?.let { return it.describe(context) }
         val dir = dir(context, id)
-        if (!File(dir, "app").isDirectory || !isInstance(dir, instance)) return context.getString(R.string.appimg_gone)
+        if (!isShown(dir) || !isInstance(dir, instance)) return context.getString(R.string.appimg_gone)
         if (StatFs(dir.path).availableBytes < file.length() * 3) {
             return context.getString(R.string.appimg_no_space_update, FileUtils.sizeToString(file.length() * 3))
         }
         return try {
-            extract(context, dir, instance, file, meta, onProgress)
+            extract(context, dir, instance, file, meta, Seen(seen), unpack, onProgress)
+        } catch (e: ImageChanged) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "replace $id", e)
             e.message ?: context.getString(R.string.appimg_update_failed)
         }
     }
 
+    private class Seen(val state: String?)
+
+    /** The state of the image kept in [dir], null when there is none. */
+    internal fun imageState(dir: File): String? = guestState(File(dir, IMAGE))
+
     /**
      * Unpacks [file], the release [meta], beside the import [instance] in [dir], and puts it in its place when that is still the import
-     * there: another may have been made under the id while this one was unpacked.
+     * there: another may have been made under the id while this one was unpacked. [seen] is the image an update replaces.
      */
-    private fun extract(context: Context, dir: File, instance: String?, file: File, meta: Map<String, String>, onProgress: (String) -> Unit): String? {
+    private fun extract(
+        context: Context, dir: File, instance: String?, file: File, meta: Map<String, String>, seen: Seen?,
+        unpack: ((File) -> String?)?, onProgress: (String) -> Unit,
+    ): String? {
         val work = File(dir, WORK_PREFIX + UUID.randomUUID())
         val gone = context.getString(R.string.appimg_gone)
-        if (!work.mkdir()) return gone
-        val image = File(work, IMAGE)
-        val links = File(work, ".links").apply { mkdirs() }
+        synchronized(lock) {
+            if (!work.mkdir()) return gone
+            making += work.path
+        }
         try {
-            onProgress(context.getString(R.string.user_apps_copying, file.name))
-            file.inputStream().use { input -> image.outputStream().use { FileUtils.copy(input, it) } }
-            image.setExecutable(true, false)
-            onProgress(context.getString(R.string.appimg_extracting, file.name))
-            val unpack = if (LinuxFex.isX86(LinuxFex.elfMachine(image))) "${LinuxFex.TOOL} extract ./$IMAGE"
-                else "./$IMAGE --appimage-extract || { rm -rf squashfs-root AppDir; ${LinuxFex.TOOL} extract ./$IMAGE; }"
-            val out = StringBuilder()
-            // droiddeck-appimage-run compares the image with this to tell that it changed; it moves together with the tree it is of.
-            val status = GuestCommand.run(context, listOf(
-                "/bin/bash", "-c",
-                "cd \"$1\" && { $unpack; } >/dev/null && " +
-                    "tree=$(readlink -f squashfs-root) && { [ -x \"\$tree/AppRun\" ] || { echo \"AppRun is missing or cannot run\"; false; }; } && " +
-                    "mv \"\$tree\" app && chmod u+w app && TZ=UTC0 stat -Lc '%s %y' -- $IMAGE > app/$IMAGE_STATE",
-                "extract", "$GUEST_DIR/${dir.name}/${work.name}",
-            ), logName = "appimage-import", linkDir = links) { line -> if (out.length < 2000) out.appendLine(line) }
-            if (status != 0 || !File(work, "app").isDirectory) {
-                return out.lines().lastOrNull { it.isNotBlank() }?.let { context.getString(R.string.appimg_extract_failed_detail, it) }
-                    ?: context.getString(R.string.appimg_extract_failed)
-            }
-            copyLinkedFiles(File(work, "app"), links)
-            if (File(dir, "app").exists() && !sessionEnded()) return context.getString(R.string.appimg_update_failed)
-            return synchronized(lock) {
+            (if (unpack != null) unpack(work) else unpackIn(context, dir, work, file, onProgress))?.let { return it }
+            if (seen != null && !sessionEnded()) return context.getString(R.string.appimg_in_use)
+            var problem: String? = context.getString(R.string.appimg_in_use)
+            locked(dir) {
                 // one stopped before, whose record this one's would replace
                 settle(dir)
-                when {
-                    !isInstance(dir, instance) -> gone
-                    !putInPlace(work, dir, meta) -> context.getString(R.string.appimg_extract_failed)
-                    else -> null
+                var put = false
+                problem = when {
+                    !isInstance(dir, instance) || isRemoved(dir) -> gone
+                    seen == null -> if (putInPlace(work, dir, meta)) null else context.getString(R.string.appimg_extract_failed)
+                    !whileUnused(dir) {
+                        if (imageState(dir) != seen.state) throw ImageChanged()
+                        put = putInPlace(work, dir, meta)
+                    } -> context.getString(R.string.appimg_in_use)
+                    put -> null
+                    else -> context.getString(R.string.appimg_extract_failed)
                 }
+                if (put && !File(dir, PENDING).exists()) dropUnusedVersions(dir)
             }
+            return problem
         } finally {
             // settle() still needs it while it is recorded
-            synchronized(lock) { if (pendingWork(dir) != work.name) FileUtils.delete(work) }
+            synchronized(lock) {
+                making -= work.path
+                if (pendingWork(dir) != work.name) FileUtils.delete(work)
+            }
         }
+    }
+
+    private fun unpackIn(context: Context, dir: File, work: File, file: File, onProgress: (String) -> Unit): String? {
+        val image = File(work, IMAGE)
+        val links = File(work, ".links").apply { mkdirs() }
+        onProgress(context.getString(R.string.user_apps_copying, file.name))
+        file.inputStream().use { input -> image.outputStream().use { FileUtils.copy(input, it) } }
+        image.setExecutable(true, false)
+        onProgress(context.getString(R.string.appimg_extracting, file.name))
+        val unpack = if (LinuxFex.isX86(LinuxFex.elfMachine(image))) "${LinuxFex.TOOL} extract ./$IMAGE"
+            else "./$IMAGE --appimage-extract || { rm -rf squashfs-root AppDir; ${LinuxFex.TOOL} extract ./$IMAGE; }"
+        val out = StringBuilder()
+        // droiddeck-appimage-run compares the image with this to tell that it changed; it moves together with the tree it is of.
+        val status = GuestCommand.run(context, listOf(
+            "/bin/bash", "-c",
+            "cd \"$1\" && { $unpack; } >/dev/null && " +
+                "tree=$(readlink -f squashfs-root) && { [ -x \"\$tree/AppRun\" ] || { echo \"AppRun is missing or cannot run\"; false; }; } && " +
+                "mv \"\$tree\" app && chmod u+w app && TZ=UTC0 stat -Lc '%s %y' -- $IMAGE > app/$IMAGE_STATE",
+            "extract", "$GUEST_DIR/${dir.name}/${work.name}",
+        ), logName = "appimage-import", linkDir = links) { line -> if (out.length < 2000) out.appendLine(line) }
+        if (status != 0 || !File(work, "app").isDirectory) {
+            return out.lines().lastOrNull { it.isNotBlank() }?.let { context.getString(R.string.appimg_extract_failed_detail, it) }
+                ?: context.getString(R.string.appimg_extract_failed)
+        }
+        copyLinkedFiles(File(work, "app"), links)
+        return null
     }
 
     /** Programs of a session that is stopping still run from the app's files. */
@@ -232,51 +396,37 @@ object AppImageManager {
      */
     internal fun putInPlace(work: File, dir: File, meta: Map<String, String> = emptyMap()): Boolean {
         val image = File(work, IMAGE)
-        val pending = File(work, PENDING)
-        val record = JSONObject().put("image", stamp(image)).put("work", work.name).put("meta", JSONObject(meta))
-        if (!image.isFile || !File(work, "app").isDirectory || !FileUtils.writeString(pending, record.toString()) ||
-            !pending.renameTo(File(dir, PENDING))) return false
-        if (!image.renameTo(File(dir, IMAGE))) {
+        val version = File(dir, "app-${UUID.randomUUID()}")
+        val record = JSONObject().put("image", stamp(image)).put("work", work.name).put("version", version.name).put("meta", JSONObject(meta))
+        if (!image.isFile || !File(work, "app").renameTo(version)) return false
+        if (!FileUtils.replaceString(File(dir, PENDING), record.toString()) || !image.renameTo(File(dir, IMAGE))) {
             File(dir, PENDING).delete()
+            FileUtils.delete(version)
             return false
         }
-        val app = File(dir, "app")
-        if (!app.exists() || app.renameTo(File(work, "old"))) File(work, "app").renameTo(app)
         settle(dir)
-        return app.isDirectory
+        return File(dir, "app").isDirectory
     }
 
     /** Completes a [putInPlace] in [dir] that was stopped, or drops what it left when it had not moved the image. */
     internal fun settle(dir: File): Unit = synchronized(lock) {
+        convert(dir)
         val pending = File(dir, PENDING)
         val record = pendingRecord(dir) ?: return
         val image = File(dir, IMAGE)
         val app = File(dir, "app")
         val work = File(dir, File(record.optString("work")).name).takeIf { it.name.startsWith(WORK_PREFIX) }
+        val version = record.optString("version").takeIf { VERSION.matches(it) && File(dir, it).isDirectory }
         fun isRecorded(file: File) = file.isFile && stamp(file) == record.optString("image")
-        if (work != null) {
-            val staged = File(work, "app")
-            val old = File(work, "old")
-            // a first import has nothing before it to go back to: it is completed
-            if (!app.exists() && !image.exists() && staged.isDirectory && isRecorded(File(work, IMAGE))) File(work, IMAGE).renameTo(image)
-            if (app.exists() && staged.isDirectory && isRecorded(image) &&
-                !sameState(FileUtils.readString(File(app, IMAGE_STATE))?.trim(), guestState(image))) {
-                // the app before may be running
-                if (mayRun()) return
-                app.renameTo(old)
-            }
-            if (!app.exists() && (!image.exists() || !staged.renameTo(app) && !old.renameTo(app))) {
-                Log.e(TAG, "the app in $dir could not be put back")
-                return
-            }
-        }
+        // a first import has nothing before it to go back to: it is completed
+        if (work != null && version != null && !app.exists() && !image.exists() && isRecorded(File(work, IMAGE))) File(work, IMAGE).renameTo(image)
         if (isRecorded(image)) {
+            if (version != null && !link(dir, version)) return
             // when the app is still the one before, droiddeck-appimage-run sees that it is not of this image
-            FileUtils.delete(File(dir, "bundled-gl"))
             LinuxFex.writeArch(dir, LinuxFex.elfMachine(image))
             val meta = record.optJSONObject("meta") ?: JSONObject()
-            val written = meta.keys().asSequence().toList().map { FileUtils.writeString(File(dir, it), meta.getString(it)) }.all { it }
-            if (!written || !FileUtils.writeString(File(dir, INSTALLED), stamp(image))) {
+            val written = meta.keys().asSequence().toList().map { FileUtils.replaceString(File(dir, it), meta.getString(it)) }.all { it }
+            if (!written || !FileUtils.replaceString(File(dir, INSTALLED), stamp(image))) {
                 Log.w(TAG, "the release of $dir is recorded later")
                 return
             }
@@ -312,11 +462,11 @@ object AppImageManager {
             if (!same(current(), opened) || FileUtils.readString(File(dir, INSTALLED))?.trim() == stamp) return false
             if (!matches(it.buffered(1 shl 16))) return false
             synchronized(lock) {
-                if (!isInstance(dir, instance)) return false
+                if (!isInstance(dir, instance) || isRemoved(dir)) return false
                 if (!same(current(), opened) || !same(opened(), opened) || stamp(image) != stamp || guestState(image) != state) return false
                 if (!sameState(FileUtils.readString(File(dir, "app/$IMAGE_STATE"))?.trim(), state)) return false
-                return meta.map { (k, v) -> FileUtils.writeString(File(dir, k), v) }.all { ok -> ok } &&
-                    FileUtils.writeString(File(dir, INSTALLED), stamp)
+                return meta.map { (k, v) -> FileUtils.replaceString(File(dir, k), v) }.all { ok -> ok } &&
+                    FileUtils.replaceString(File(dir, INSTALLED), stamp)
             }
         }
     }
@@ -364,8 +514,8 @@ object AppImageManager {
         val entry = app.listFiles { f -> f.isFile && f.name.endsWith(".desktop") }?.firstOrNull()
         val text = entry?.let { FileUtils.readString(it) }
         fun key(k: String) = text?.let { desktopKey(it, k) }
-        key("Comment")?.let { FileUtils.writeString(File(dir, "comment"), it) }
-        key("Categories")?.let { FileUtils.writeString(File(dir, "categories"), it) }
+        key("Comment")?.let { FileUtils.replaceString(File(dir, "comment"), it) }
+        key("Categories")?.let { FileUtils.replaceString(File(dir, "categories"), it) }
         if (!File(dir, "icon.png").isFile) restoreIcon(dir)
         return key("Name") ?: fallback
     }
@@ -411,33 +561,37 @@ object AppImageManager {
         val id = dir.name
         val categories = FileUtils.readString(File(dir, "categories"))?.trim()?.takeIf { it.isNotEmpty() } ?: "Utility;"
         val icon = if (File(dir, "icon.png").isFile) "$GUEST_DIR/$id/icon.png" else "application-x-executable"
-        FileUtils.writeString(menuEntry(context, id),
+        val entry = menuEntry(context, id).also { it.parentFile?.mkdirs() }
+        FileUtils.replaceString(entry,
             "[Desktop Entry]\nType=Application\nName=$name\nExec=$LAUNCHER $GUEST_DIR/$id %U\nIcon=$icon\n" +
             "Terminal=false\nCategories=$categories\nX-DroidDeck-AppImage=$id\n")
     }
 
-    fun desktopImport(context: Context, key: String, path: String): String? {
-        var found: String? = null
-        root(context).listFiles()?.forEach { dir ->
-            val asked = FileUtils.readString(File(dir, UserApps.DESKTOP_IMPORT))?.lines() ?: return@forEach
-            if (asked.firstOrNull() == key) {
-                if (File(dir, "app").isDirectory) found = dir.name
-            } else if (asked.getOrNull(1) == path) {
-                remove(context, dir.name, FileUtils.readString(File(dir, INSTANCE))?.trim())
-            }
+    /** The import the desktop made of the file [path] as it is now ([key]); those it made of earlier ones are removed. */
+    fun desktopImport(context: Context, key: String, path: String): String? = synchronized(lock) {
+        val made = root(context).listFiles().orEmpty().filter(::isShown).mapNotNull { dir ->
+            FileUtils.readString(File(dir, UserApps.DESKTOP_IMPORT))?.lines()?.takeIf { it.getOrNull(1) == path || it.firstOrNull() == key }?.let { dir to it }
         }
-        return found
+        val found = made.firstOrNull { it.second.firstOrNull() == key }?.first ?: return@synchronized null
+        fun age(dir: File) = File(dir, INSTANCE).lastModified()
+        made.forEach { (dir, asked) ->
+            if (asked.firstOrNull() != key && age(dir) < age(found)) remove(context, dir.name, FileUtils.readString(File(dir, INSTANCE))?.trim())
+        }
+        found.name
     }
 
-    fun remove(context: Context, id: String, instance: String?) {
-        if (id.isEmpty() || '/' in id || id.startsWith(".")) return
-        synchronized(lock) {
+    /** False when it could not be removed. Its files stay while they may be in use, and are deleted by a later [list]. */
+    fun remove(context: Context, id: String, instance: String?): Boolean {
+        if (id.isEmpty() || '/' in id || id.startsWith(".")) return false
+        return synchronized(lock) {
             val dir = File(root(context), id)
             // an import whose instance could not be recorded is still removed; a later one in its place is not
             val current = FileUtils.readString(File(dir, INSTANCE))?.trim()?.takeIf { it.isNotEmpty() }
-            if (current != null && current != instance) return
-            FileUtils.delete(dir)
+            if (!dir.isDirectory || current != null && current != instance) return true
+            if (!FileUtils.replaceString(File(dir, REMOVED), "")) return false
             menuEntry(context, id).delete()
+            FileLock.take(File(dir, LOCK))?.use { deleteUnused(context, dir) }
+            true
         }
     }
 

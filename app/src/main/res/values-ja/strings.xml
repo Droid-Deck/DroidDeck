@@ -2401,6 +2401,7 @@
     <string name="appimg_import_failed">インポートに失敗しました</string>
     <string name="appimg_gone">このAppImageは存在しません</string>
     <string name="appimg_update_failed">更新に失敗しました</string>
+    <string name="appimg_in_use">アプリは使用中です。セッションを停止してからもう一度お試しください。</string>
     <string name="appimg_extracting">%1$sを展開中</string>
     <string name="appimg_extract_failed">AppImageを展開できませんでした</string>
     <string name="appimg_extract_failed_detail">AppImageを展開できませんでした：%1$s</string>

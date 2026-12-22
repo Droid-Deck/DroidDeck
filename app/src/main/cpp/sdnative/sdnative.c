@@ -10,10 +10,20 @@
 #include <stdint.h>
 #include <string.h>
 #include <stdio.h>
+#include <sys/file.h>
 #include <sys/inotify.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+
+// flock(): 0, or the error, EWOULDBLOCK while another program holds the file.
+JNIEXPORT jint JNICALL
+Java_com_droiddeck_launcher_runtime_FileLock_flock(JNIEnv *env, jclass clazz, jint fd) {
+    (void)env;
+    (void)clazz;
+    if (fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) return errno;
+    return flock(fd, LOCK_EX | LOCK_NB) == 0 ? 0 : errno;
+}
 
 JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_input_FakeInputWriter_nativeStoreFence(JNIEnv *env, jclass clazz) {

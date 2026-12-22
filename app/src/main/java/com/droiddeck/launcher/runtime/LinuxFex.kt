@@ -54,7 +54,7 @@ object LinuxFex {
         val file = File(dir, MODE_FILE)
         return when (mode) {
             AUTO -> !file.exists() || file.delete()
-            ON, OFF -> FileUtils.writeString(file, mode)
+            ON, OFF -> FileUtils.replaceString(file, mode)
             else -> false
         }
     }
@@ -82,6 +82,6 @@ object LinuxFex {
 
     fun writeArch(dir: File, machine: Int?) {
         val name = archName(machine)
-        if (name == null) File(dir, ARCH_FILE).delete() else FileUtils.writeString(File(dir, ARCH_FILE), name)
+        if (name == null) File(dir, ARCH_FILE).delete() else FileUtils.replaceString(File(dir, ARCH_FILE), name)
     }
 }

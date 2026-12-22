@@ -2427,6 +2427,7 @@
     <string name="appimg_import_failed">Import mislykkedes</string>
     <string name="appimg_gone">Den AppImage findes ikke længere</string>
     <string name="appimg_update_failed">Opdatering mislykkedes</string>
+    <string name="appimg_in_use">Appen er i brug. Stop sessionen, og prøv igen.</string>
     <string name="appimg_extracting">Udpakker %1$s</string>
     <string name="appimg_extract_failed">AppImage kunne ikke udpakkes</string>
     <string name="appimg_extract_failed_detail">AppImage kunne ikke udpakkes: %1$s</string>

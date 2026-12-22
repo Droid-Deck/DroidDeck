@@ -2427,6 +2427,7 @@
     <string name="appimg_import_failed">Importen misslyckades</string>
     <string name="appimg_gone">Den AppImage-filen finns inte längre</string>
     <string name="appimg_update_failed">Uppdateringen misslyckades</string>
+    <string name="appimg_in_use">Appen används. Stoppa sessionen och försök igen.</string>
     <string name="appimg_extracting">Packar upp %1$s</string>
     <string name="appimg_extract_failed">AppImage-filen kunde inte packas upp</string>
     <string name="appimg_extract_failed_detail">AppImage-filen kunde inte packas upp: %1$s</string>

@@ -2427,6 +2427,7 @@
     <string name="appimg_import_failed">Az importálás sikertelen</string>
     <string name="appimg_gone">Ez az AppImage már nincs meg</string>
     <string name="appimg_update_failed">A frissítés sikertelen</string>
+    <string name="appimg_in_use">Az alkalmazás használatban van. Állítsd le a munkamenetet, és próbáld újra.</string>
     <string name="appimg_extracting">%1$s kicsomagolása</string>
     <string name="appimg_extract_failed">Az AppImage-et nem sikerült kicsomagolni</string>
     <string name="appimg_extract_failed_detail">Az AppImage-et nem sikerült kicsomagolni: %1$s</string>
