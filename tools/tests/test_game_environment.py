@@ -2877,6 +2877,56 @@ class GameEnvironmentTest(unittest.TestCase):
             for exe in (other / "Other.exe", other_binaries / "Other-Win64-Shipping.exe"):
                 self.assertEqual(MODULE["engine_fixes"](str(exe), []), ({}, [], []))
 
+    def test_arkham_origins_uses_directx_9_unless_a_renderer_is_chosen(self):
+        exe = "/game/Batman Arkham Origins/SinglePlayer/Binaries/Win32/BatmanOrigins.exe"
+        for app_id in ("209000", ""):
+            env, extra, notes = MODULE["engine_fixes"](exe, [], app_id)
+            self.assertEqual((env, extra), ({}, ["-d3d9"]))
+            self.assertTrue(notes)
+        self.assertEqual(MODULE["engine_fixes"]("/game/Other/Game.exe", [], "209000")[1], ["-d3d9"])
+        self.assertEqual(MODULE["engine_fixes"](exe, ["-windowed"], "209000")[1], ["-d3d9"])
+        for choice in ("-d3d9", "-d3d10", "-d3d11", "-D3D11", "/d3d11", "d3d11"):
+            self.assertEqual(MODULE["engine_fixes"](exe, [choice], "209000"), ({}, [], []))
+        self.assertEqual(MODULE["engine_fixes"]("/game/Other/Game.exe", [], "42"), ({}, [], []))
+        self.assertEqual(MODULE["engine_fixes"]("/game/Batman Arkham Knight/Binaries/Win64/BatmanAK.exe", []), ({}, [], []))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "BatmanArkhamOrigins"
+            gog_exe = root / "SinglePlayer/Binaries/Win32/BatmanOrigins.exe"
+            gog_exe.parent.mkdir(parents=True)
+            gog_exe.touch()
+            launcher = root / ".droiddeck-launch.bat"
+            launcher.touch()
+            (root / ".droiddeck-store.json").write_text(json.dumps({
+                "store": "gog", "id": "123", "title": "Batman: Arkham Origins",
+                "exe": "SinglePlayer/Binaries/Win32/BatmanOrigins.exe", "launcher": ".droiddeck-launch.bat",
+            }))
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350")[1], ["-d3d9"])
+            (root / ".droiddeck-store.json").write_text(json.dumps({
+                "store": "gog", "id": "123", "title": "Batman: Arkham Origins",
+                "exe": "SinglePlayer/Binaries/Win32/BatmanOrigins.exe", "launcher": ".droiddeck-launch.bat",
+                "args": ["-windowed", "-d3d11"],
+            }))
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350"), ({}, [], []))
+            (root / ".droiddeck-store.json").write_text(json.dumps({
+                "store": "epic", "id": "123", "title": "Batman: Arkham Origins",
+                "exe": "SinglePlayer/Binaries/Win32/BatmanOrigins.exe", "launcher": ".droiddeck-launch.bat",
+                "args": ["-d3d11"],
+            }))
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350"), ({}, [], []))
+            (root / ".droiddeck-epic-args").write_bytes(b"-epicapp=Fig -windowed\r\n")
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350")[1], ["-d3d9"])
+            (root / ".droiddeck-epic-args").write_bytes(b'-epicusername="Some -d3d11" -windowed\r\n')
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350")[1], ["-d3d9"])
+            self.assertEqual((root / ".droiddeck-epic-args").read_bytes(), b'-epicusername="Some -d3d11" -windowed\r\n')
+            (root / ".droiddeck-epic-args").write_bytes(b'-epicusername="Some One" -d3d11\r\n')
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350"), ({}, [], []))
+            self.assertEqual((root / ".droiddeck-epic-args").read_bytes(), b'-epicusername="Some One" -d3d11\r\n')
+            (root / ".droiddeck-epic-args").write_bytes(b'-epicusername="Some One" "-d3d11"\r\n')
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350"), ({}, [], []))
+            self.assertEqual((root / ".droiddeck-epic-args").read_bytes(), b'-epicusername="Some One" "-d3d11"\r\n')
+            (root / ".droiddeck-epic-args").write_bytes(b"-epicusername=O'Brien -d3d11\r\n")
+            self.assertEqual(MODULE["engine_fixes"](str(launcher), [], "3648205350"), ({}, [], []))
+
     def test_store_launcher_resolves_the_game_executable_from_the_sidecar(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "BatmanArkhamCity"
@@ -5059,6 +5109,76 @@ class ForeignSystemDllTest(unittest.TestCase):
 
     def run_repair(self, compat, proton):
         return MODULE["repair_foreign_system_dlls"](str(compat), str(proton))
+
+    def test_zeroed_fex_copies_recover_from_this_proton_without_linking_back_to_it(self):
+      with tempfile.TemporaryDirectory() as root:
+        proton, compat, windows = self.prefix(root)
+        builtins = proton.parent / "files/lib/wine/aarch64-windows"
+        images = {"libarm64ecfex.dll": arm64ec_pe_image(), "libwow64fex.dll": pe_image(0xAA64)}
+        for name, image in images.items():
+          (builtins / name).write_bytes(image)
+          (windows / "system32" / name).write_bytes(bytes(len(image) + 1))
+
+        self.assertEqual(2, len(self.run_repair(compat, proton)))
+        for name, image in images.items():
+          target = windows / "system32" / name
+          self.assertEqual(image, target.read_bytes())
+          self.assertFalse(target.samefile(builtins / name))
+        self.assertEqual([], self.run_repair(compat, proton))
+
+    def test_disk_full_removes_the_partial_fex_copy_but_not_the_original(self):
+      with tempfile.TemporaryDirectory() as root:
+        proton, compat, windows = self.prefix(root)
+        target = windows / "system32/libwow64fex.dll"
+        target.write_bytes(bytes(64))
+        source = proton.parent / "files/lib/wine/aarch64-windows" / target.name
+        source.write_bytes(pe_image(0xAA64))
+        original = open
+
+        def partial_write(path, mode="r", *args, **kwargs):
+          stream = original(path, mode, *args, **kwargs)
+          if mode in ("wb", "xb"):
+            stream.write(b"MZ")
+            stream.write = mock.Mock(side_effect=OSError("disk full"))
+          return stream
+
+        with patch("builtins.open", side_effect=partial_write):
+          self.assertEqual([], self.run_repair(compat, proton))
+        self.assertEqual(bytes(64), target.read_bytes())
+        self.assertEqual([target], list(target.parent.iterdir()))
+        self.assertEqual(["system32/libwow64fex.dll (zero-filled)"], self.run_repair(compat, proton))
+
+    def test_an_unreadable_or_unwritable_fex_copy_does_not_block_later_repairs(self):
+      for operation in ("zeroed_fex_copy", "upscale_link"):
+        with self.subTest(operation=operation), tempfile.TemporaryDirectory() as root:
+          proton, compat, windows = self.prefix(root)
+          name = "libarm64ecfex.dll"
+          (proton.parent / "files/lib/wine/aarch64-windows" / name).write_bytes(arm64ec_pe_image())
+          broken = windows / "system32" / name
+          broken.write_bytes(bytes(128))
+          later = windows / "system32/rpcrt4.dll"
+          later.write_bytes(pe_image(0x8664))
+          failure = mock.Mock(side_effect=PermissionError("access denied"))
+          with patch.dict(MODULE["repair_foreign_system_dlls"].__globals__, {operation: failure}):
+            self.assertEqual(["system32/rpcrt4.dll (machine 0x8664)"], self.run_repair(compat, proton))
+          failure.assert_called_once()
+          self.assertEqual(bytes(128), broken.read_bytes())
+          self.assertEqual(0xAA64, MODULE["pe_machine"](later))
+
+    def test_fex_repair_requires_only_zeros_and_a_compatible_source(self):
+      with tempfile.TemporaryDirectory() as root:
+        proton, compat, windows = self.prefix(root)
+        builtins = proton.parent / "files/lib/wine/aarch64-windows"
+        system = windows / "system32"
+        (builtins / "libarm64ecfex.dll").write_bytes(pe_image(0x8664))
+        (builtins / "libwow64fex.dll").write_bytes(pe_image(0xAA64))
+        files = {"libarm64ecfex.dll": bytes(128), "libwow64fex.dll": bytes(65536) + b"user", "ucrtbase.dll": bytes(128)}
+        for name, content in files.items():
+          (system / name).write_bytes(content)
+
+        self.assertEqual([], self.run_repair(compat, proton))
+        for name, content in files.items():
+          self.assertEqual(content, (system / name).read_bytes())
 
     def test_x64_dll_in_arm64_system32_is_replaced_by_the_builtin(self):
         with tempfile.TemporaryDirectory() as tmp:

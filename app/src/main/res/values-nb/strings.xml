@@ -2592,6 +2592,8 @@
     <string name="cmgr_nightly_replaced">Nedlastingen mislyktes: denne nightly-versjonen kan være erstattet av en nyere. Oppdater listen og prøv igjen.</string>
     <string name="cmgr_list_predates_checksums">Denne pakkelisten er eldre enn sjekksummene – oppdater den og prøv igjen</string>
     <string name="cmgr_checksum_mismatch">Sjekksummen stemmer ikke</string>
+    <string name="cmgr_recovery_mismatch">Kan ikke bekrefte at denne nedlastingen samsvarer med den valgte pakken. Fjern overstyringen for spillet eller gjenopprett den opprinnelige komponenten før du laster ned en erstatning.</string>
+    <string name="cmgr_saved_session">En lagret tilstand kan fortsatt bruke disse filene. Last inn hver lagrede tilstand, lagre i spillet og avslutt økten. Prøv deretter på nytt.</string>
     <string name="sprefs_upscaler_linear">Lineær</string>
     <string name="sprefs_upscaler_nearest">Nærmeste</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (kvalitet)</string>
@@ -4331,6 +4333,7 @@
     <string name="wow_chat_voice">Taleinntasting</string>
     <string name="wow_chat_remember">Husk dette valget</string>
     <string name="wow_chat_ask">Spør hver gang</string>
+    <string name="wow_chat_game">Inntasting i spillet</string>
     <string name="wow_chat_send">Send</string>
     <string name="wow_chat_listening">Lytter…</string>
     <string name="wow_chat_voice_unavailable">Taleinntasting er ikke tilgjengelig på denne enheten.</string>

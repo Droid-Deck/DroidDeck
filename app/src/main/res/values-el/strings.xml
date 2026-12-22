@@ -2592,6 +2592,8 @@
     <string name="cmgr_nightly_replaced">Η λήψη απέτυχε: αυτή η νυχτερινή έκδοση ίσως αντικαταστάθηκε από νεότερη. Ανανεώστε τη λίστα και δοκιμάστε ξανά.</string>
     <string name="cmgr_list_predates_checksums">Αυτή η λίστα πακέτων προηγείται των αθροισμάτων ελέγχου - ανανεώστε την και δοκιμάστε ξανά</string>
     <string name="cmgr_checksum_mismatch">Αναντιστοιχία αθροίσματος ελέγχου</string>
+    <string name="cmgr_recovery_mismatch">Δεν είναι δυνατό να επιβεβαιωθεί ότι αυτή η λήψη αντιστοιχεί στο επιλεγμένο πακέτο. Καταργήστε την παράκαμψη του παιχνιδιού ή επαναφέρετε το αρχικό στοιχείο πριν κατεβάσετε αντικατάσταση.</string>
+    <string name="cmgr_saved_session">Μια αποθηκευμένη κατάσταση μπορεί ακόμη να χρησιμοποιεί αυτά τα αρχεία. Φορτώστε κάθε αποθηκευμένη κατάσταση, αποθηκεύστε μέσα στο παιχνίδι και τερματίστε τη συνεδρία. Έπειτα δοκιμάστε ξανά.</string>
     <string name="sprefs_upscaler_linear">Γραμμικό</string>
     <string name="sprefs_upscaler_nearest">Πλησιέστερο</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (ποιότητα)</string>
@@ -4331,6 +4333,7 @@
     <string name="wow_chat_voice">Φωνητική πληκτρολόγηση</string>
     <string name="wow_chat_remember">Απομνημόνευση αυτής της επιλογής</string>
     <string name="wow_chat_ask">Ερώτηση κάθε φορά</string>
+    <string name="wow_chat_game">Πληκτρολόγηση στο παιχνίδι</string>
     <string name="wow_chat_send">Αποστολή</string>
     <string name="wow_chat_listening">Ακρόαση…</string>
     <string name="wow_chat_voice_unavailable">Η φωνητική πληκτρολόγηση δεν είναι διαθέσιμη σε αυτή τη συσκευή.</string>

@@ -2592,6 +2592,8 @@
     <string name="cmgr_nightly_replaced">Nedladdningen misslyckades: det här nattbygget kan ha ersatts av ett nyare. Uppdatera listan och försök igen.</string>
     <string name="cmgr_list_predates_checksums">Den här paketlistan är från innan kontrollsummor fanns - uppdatera den och försök igen</string>
     <string name="cmgr_checksum_mismatch">Kontrollsumman stämmer inte</string>
+    <string name="cmgr_recovery_mismatch">Det går inte att bekräfta att nedladdningen motsvarar det valda paketet. Rensa spelets åsidosättning eller återställ originalkomponenten innan du laddar ned en ersättning.</string>
+    <string name="cmgr_saved_session">Ett sparat tillstånd kan fortfarande använda dessa filer. Läs in varje sparat tillstånd, spara i spelet och avsluta sessionen. Försök sedan igen.</string>
     <string name="sprefs_upscaler_linear">Linjär</string>
     <string name="sprefs_upscaler_nearest">Närmaste</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (kvalitet)</string>
@@ -4331,6 +4333,7 @@
     <string name="wow_chat_voice">Röstinmatning</string>
     <string name="wow_chat_remember">Kom ihåg det här valet</string>
     <string name="wow_chat_ask">Fråga varje gång</string>
+    <string name="wow_chat_game">Inmatning i spelet</string>
     <string name="wow_chat_send">Skicka</string>
     <string name="wow_chat_listening">Lyssnar…</string>
     <string name="wow_chat_voice_unavailable">Röstinmatning är inte tillgänglig på den här enheten.</string>
