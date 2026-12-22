@@ -452,7 +452,7 @@ object AppImageManager {
         work?.let(FileUtils::delete)
     }
 
-    private fun stamp(image: File) = "${image.length()} ${image.lastModified()}"
+    internal fun stamp(image: File) = "${image.length()} ${image.lastModified()}"
 
     /** The kept image, when the app has replaced it since DroidDeck installed it. */
     fun replacedImage(dir: File): File? {
@@ -482,10 +482,20 @@ object AppImageManager {
                 if (!isInstance(dir, instance) || isRemoved(dir)) return false
                 if (!same(current(), opened) || !same(opened(), opened) || stamp(image) != stamp || guestState(image) != state) return false
                 if (!sameState(FileUtils.readString(File(dir, "app/$IMAGE_STATE"))?.trim(), state)) return false
-                return meta.map { (k, v) -> FileUtils.replaceString(File(dir, k), v) }.all { ok -> ok } &&
-                    FileUtils.replaceString(File(dir, INSTALLED), stamp)
+                return recordRelease(dir, stamp, meta)
             }
         }
+    }
+
+    /**
+     * Records [meta] as the release of the image with [stamp]. All of it or nothing: [settle] completes one that was
+     * stopped, and drops it when the app has put another image there.
+     */
+    internal fun recordRelease(dir: File, stamp: String, meta: Map<String, String>): Boolean = synchronized(lock) {
+        val record = JSONObject().put("image", stamp).put("meta", JSONObject(meta))
+        if (File(dir, PENDING).exists() || !FileUtils.replaceString(File(dir, PENDING), record.toString())) return false
+        settle(dir)
+        FileUtils.readString(File(dir, INSTALLED))?.trim() == stamp
     }
 
     /**

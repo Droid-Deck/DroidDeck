@@ -453,6 +453,26 @@ class AppImageManagerTest {
         assertEquals("AppRun\nbin/tool\n", File(dir, ".programs/app-0").readText())
     }
 
+    @Test fun aReleaseTheAppPutThereItselfIsRecordedWholeOrNotAtAll() = inRuntime { context ->
+        val dir = imported(context, "tool")
+        val meta = linkedMapOf("github-tag" to "2", "github-published" to "later")
+        fun recorded() = meta.keys.map { name -> File(dir, name).takeIf { it.isFile }?.readText() }
+        val image = File(dir, "image.AppImage")
+        val before = AppImageManager.stamp(image)
+        image.writeText("newer yet")
+        assertTrue(!AppImageManager.recordRelease(dir, before, meta))
+        assertEquals(listOf(null, null), recorded())
+        assertTrue(!File(dir, ".pending").exists())
+
+        val blocked = File(dir, "github-published/x").apply { mkdirs() }
+        assertTrue(!AppImageManager.recordRelease(dir, AppImageManager.stamp(image), meta))
+        blocked.parentFile!!.deleteRecursively()
+        AppImageManager.settle(dir)
+        assertEquals(listOf("2", "later"), recorded())
+        assertNull(AppImageManager.replacedImage(dir))
+        assertTrue(!File(dir, ".pending").exists())
+    }
+
     @Test fun anUpdateInstallsNoOtherReleaseThanTheOnePicked() = inRuntime { context ->
         imported(context, "tool")
         val app = UserApps.list(context).single { it.key == "appimage:tool" }
