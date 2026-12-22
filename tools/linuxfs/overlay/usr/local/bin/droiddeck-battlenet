@@ -1084,7 +1084,6 @@ def serve_requests(pfx, processes=None, launch_dir=None):
         try:
             with open(path, encoding="utf-8") as f:
                 args = [line for line in f.read().splitlines() if line]
-            os.unlink(path)
         except OSError:
             continue
         if len(args) == 2 and args[0] == "install-game" and GAME_UID.fullmatch(args[1]):
@@ -1093,8 +1092,16 @@ def serve_requests(pfx, processes=None, launch_dir=None):
             status = spawn(client, "run", ["--exec=launch %s" % args[1]])
         else:
             say("not a request: %s" % " ".join(args))
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
             continue
         if status == 0:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
             say("the app asked for %s" % " ".join(args))
             served = True
     return served
