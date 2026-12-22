@@ -8,6 +8,7 @@ import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import java.io.File
 import java.util.Locale
+import org.json.JSONObject
 
 class GuestLayout private constructor(
     val deviceId: Int,
@@ -42,6 +43,36 @@ class GuestLayout private constructor(
     }
 
     fun typing(ch: Int): Pair<Int, Int>? = typed[ch]?.let { (it shr 2) to (it and 3) }
+
+    fun save(): String = JSONObject()
+        .put("deviceId", deviceId)
+        .putOpt("descriptor", descriptor)
+        .put("symbols", symbols)
+        .put("positions", JSONObject(positions.mapKeys { it.key.toString() }))
+        .put("typed", JSONObject(typed.mapKeys { it.key.toString() }))
+        .toString()
+
+    sealed interface Typed {
+        class Text(val ch: Int) : Typed
+        class Key(val evdev: Int, val toggles: List<Pair<Int, Boolean>>) : Typed
+    }
+
+    fun typeLabel(code: Int, modifiers: Set<Int>): Typed? {
+        val key = PC_KEYS[code]?.takeIf { it.label.length == 1 && it.label[0].code in 0x21..0x7e } ?: return null
+        if (guestPicksLayout()) return null
+        val shifts = modifiers.filter { it == KEY_LEFTSHIFT || it == KEY_RIGHTSHIFT }
+        val shortcut = modifiers.size > shifts.size
+        val label = if (shifts.isEmpty() || shortcut) key.label else key.shifted ?: key.label.uppercase(Locale.ROOT)
+        val ch = label[0].code
+        val (evdev, level) = typing(ch) ?: return if (shortcut) null else Typed.Text(ch)
+        val toggles = toggles(level, shifts, KEY_RIGHTALT in modifiers)
+        return Typed.Key(evdev, if (shortcut) toggles.filter { it.second } else toggles)
+    }
+
+    private fun toggles(level: Int, shifts: List<Int>, ralt: Boolean): List<Pair<Int, Boolean>> = buildList {
+        if (level and 1 == 0) shifts.forEach { add(it to false) } else if (shifts.isEmpty()) add(KEY_LEFTSHIFT to true)
+        if (level and 2 == 0) { if (ralt) add(KEY_RIGHTALT to false) } else if (!ralt) add(KEY_RIGHTALT to true)
+    }
 
     companion object {
         const val NAME = "droiddeck"
@@ -191,6 +222,19 @@ class GuestLayout private constructor(
             else physicalKeyboard(context)?.let(::forKeyboard)?.withGuestSettings(guestSettings)?.also { it.writeTo(runtimeDir) }
         }.getOrNull().also { active = it }
 
+        fun load(saved: String): GuestLayout {
+            val json = JSONObject(saved)
+            fun codes(name: String) = json.getJSONObject(name).let { o -> o.keys().asSequence().associate { it.toInt() to o.getInt(it) } }
+            return GuestLayout(json.getInt("deviceId"), json.optString("descriptor").ifEmpty { null }, json.getString("symbols"),
+                codes("positions"), codes("typed"))
+        }
+
+        fun restore(saved: String?, runtimeDir: File): GuestLayout? =
+            saved?.let { runCatching { load(it) }.getOrNull() }.also { layout ->
+                active = layout
+                runCatching { layout?.writeTo(runtimeDir) }
+            }
+
         fun sendTyped(layout: GuestLayout, event: KeyEvent, sendKey: (code: Int, down: Boolean) -> Unit): Boolean {
             val id = event.deviceId.toLong() shl 32 or event.keyCode.toLong()
             if (event.action != KeyEvent.ACTION_DOWN) {
@@ -198,6 +242,7 @@ class GuestLayout private constructor(
                 sendKey(evdev, false)
                 return true
             }
+            if (event.repeatCount == 0) synchronized(layout.held) { layout.held.remove(id) }
             val press = layout.pressFor(event) ?: return false
             synchronized(layout.held) { layout.held[id] = press.evdev }
             press.toggles.forEach { (code, down) -> sendKey(code, down) }
@@ -257,9 +302,6 @@ class GuestLayout private constructor(
             KEY_LEFTSHIFT.takeIf { meta and KeyEvent.META_SHIFT_LEFT_ON != 0 },
             KEY_RIGHTSHIFT.takeIf { meta and KeyEvent.META_SHIFT_RIGHT_ON != 0 },
         )
-        val toggles = ArrayList<Pair<Int, Boolean>>()
-        if (level and 1 == 0) shifts.forEach { toggles += it to false } else if (shifts.isEmpty()) toggles += KEY_LEFTSHIFT to true
-        if (level and 2 == 0) { if (ralt) toggles += KEY_RIGHTALT to false } else if (!ralt) toggles += KEY_RIGHTALT to true
-        return Press(evdev, toggles)
+        return Press(evdev, toggles(level, shifts, ralt))
     }
 }

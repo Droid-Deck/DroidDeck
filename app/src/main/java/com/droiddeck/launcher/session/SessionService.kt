@@ -1322,8 +1322,11 @@ class SessionService : Service() {
         guest.add("XDG_RUNTIME_DIR=" + LinuxRuntime.GUEST_RUNTIME_DIR)
         guest.add("XDG_SESSION_TYPE=wayland")
         guest.add("WAYLAND_DISPLAY=wayland-0")
-        com.droiddeck.launcher.input.GuestLayout.prepare(this, runtimeDir, customEnvironment + agentEnvironment,
-            com.droiddeck.launcher.input.GuestLayout.guestSettings(LinuxRuntime.rootDir(this)).takeIf { SessionState.mode == MODE_DESKTOP })?.let {
+        val restoring = restoreFrom
+        val keyboardLayout = if (restoring != null) com.droiddeck.launcher.input.GuestLayout.restore(restoring.keyboardLayout, runtimeDir)
+            else com.droiddeck.launcher.input.GuestLayout.prepare(this, runtimeDir, customEnvironment + agentEnvironment,
+                com.droiddeck.launcher.input.GuestLayout.guestSettings(LinuxRuntime.rootDir(this)).takeIf { SessionState.mode == MODE_DESKTOP })
+        keyboardLayout?.let {
             guest.add("XKB_CONFIG_EXTRA_PATH=${LinuxRuntime.GUEST_RUNTIME_DIR}/xkb")
             guest.add("XKB_DEFAULT_LAYOUT=" + com.droiddeck.launcher.input.GuestLayout.NAME)
         }
@@ -1963,6 +1966,7 @@ class SessionService : Service() {
         // the picture taken for this save, and only for it: a save that fails leaves none behind for the next
         val frame = SessionSnapshots.pendingFrame
         SessionSnapshots.pendingFrame = null
+        val keyboardLayout = com.droiddeck.launcher.input.GuestLayout.active?.save()
         // the processes end before the save is in place: the activity waits for it, then leaves as the card
         com.droiddeck.launcher.ui.FrozenHandoff.freezing(slot)
         snapshotSaving = true
@@ -1993,9 +1997,9 @@ class SessionService : Service() {
                 else -> {
                     snapshotSaved = true
                     runCatching {
-                        SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame)?.let { first ->
+                        SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame, keyboardLayout)?.let { first ->
                             if (first.final || gen != sessionGen || !SessionState.running) first
-                            else SessionSnapshots.retried(first, SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame))
+                            else SessionSnapshots.retried(first, SessionSnapshots.save(this, slot, root, spawnSession, gameId, null, inputDir, progress, frame, keyboardLayout))
                         }
                     }.getOrElse { e ->
                         Log.w(TAG, "saving the session failed", e)

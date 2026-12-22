@@ -1747,7 +1747,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 val panelShown = panelOverGame
                 LaunchedEffect(panelShown) { boostGpuClock(panelShown && resumed) }
                 if (pcKeyboardOpen) com.droiddeck.launcher.ui.PcKeyboard(
-                    sendKey = { code, down -> if (CompositorHost.isStarted) sendGuestKey(code, down, 32) },
+                    sendKey = ::xrSendKey,
                     onAndroidKeyboard = { pcKeyboardOpen = false; togglePrimaryKeyboard() },
                     onClose = { pcKeyboardOpen = false },
                 )
@@ -1838,9 +1838,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (drawerLayerOpen) drawerBackRequests++ else drawerOpen = false
     }
 
-    override fun xrSendKey(code: Int, down: Boolean) {
-        if (CompositorHost.isStarted) sendGuestKey(code, down, 32)
-    }
+    override fun xrSendKey(code: Int, down: Boolean) = panelKeys.key(code, down)
+
+    private val panelKeys = com.droiddeck.launcher.input.LabelKeys(
+        sendText = { text -> if (CompositorHost.isStarted) WaylandCompositor.textInputCommit(text) },
+    ) { code, down -> if (CompositorHost.isStarted) sendGuestKey(code, down, 32) }
 
     override fun xrTypeText(text: String) = xrKeys.type(text)
 

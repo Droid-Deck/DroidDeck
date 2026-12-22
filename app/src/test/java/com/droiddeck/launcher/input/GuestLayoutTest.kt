@@ -3,6 +3,7 @@ package com.droiddeck.launcher.input
 import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
+import java.io.File
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -283,5 +284,91 @@ class GuestLayoutTest {
         assertFalse(GuestLayout.picksLayout(listOf("[Layout]", "LayoutList=droiddeck,us", "Use=true")))
         assertFalse(GuestLayout.picksLayout(listOf("[Other]", "LayoutList=fr", "Use=true")))
         assertFalse(GuestLayout.picksLayout(listOf("[Layout]", "Use=true", "[Other]", "LayoutList=fr")))
+    }
+
+    private class Panel(layout: GuestLayout?) {
+        val sent = mutableListOf<Any>()
+        val keys = LabelKeys({ sent += it }, { layout }) { code, down -> sent += code to down }
+        fun tap(code: Int, vararg modifiers: Int): List<Any> {
+            sent.clear()
+            modifiers.forEach { keys.key(it, true) }
+            keys.key(code, true)
+            keys.key(code, false)
+            modifiers.reversed().forEach { keys.key(it, false) }
+            return sent.toList()
+        }
+    }
+
+    @Test fun aFreshPressForgetsAPressThatNeverGotItsRelease() {
+        val settings = File.createTempFile("kxkbrc", null).apply { deleteOnExit(); writeText("") }
+        val layout = german().build()!!.withGuestSettings(settings)
+        val sent = mutableListOf<Pair<Int, Boolean>>()
+        fun send(action: Int) = GuestKeys.send(event(action, KeyEvent.KEYCODE_Y, 9), layout) { code, down -> sent += code to down }
+        send(KeyEvent.ACTION_DOWN)
+        assertEquals(listOf(44 to true), sent)
+        sent.clear()
+        settings.writeText("[Layout]\nLayoutList=us\nUse=true\n")
+        send(KeyEvent.ACTION_DOWN)
+        send(KeyEvent.ACTION_UP)
+        assertEquals(listOf(21 to true, 21 to false), sent)
+    }
+
+    @Test fun panelKeysTypeTheirLabelOnTheLayout() {
+        val panel = Panel(german().build())
+        assertEquals(listOf(44 to true, 44 to false), panel.tap(21))
+        assertEquals(listOf(21 to true, 21 to false), panel.tap(44))
+        assertEquals(listOf(42 to true, 44 to true, 44 to false, 42 to false), panel.tap(21, 42))
+    }
+
+    @Test fun panelPunctuationPressesTheLayoutsOwnModifiers() {
+        val panel = Panel(german().build())
+        assertEquals(listOf(100 to true, 9 to true, 100 to false, 9 to false), panel.tap(26))
+        assertEquals(listOf(42 to true, 42 to false, 100 to true, 16 to true, 100 to false, 42 to true, 16 to false, 42 to false), panel.tap(3, 42))
+    }
+
+    @Test fun panelShortcutsFollowTheLabelAndKeepTheirModifiers() {
+        val panel = Panel(german().build())
+        assertEquals(listOf(29 to true, 21 to true, 21 to false, 29 to false), panel.tap(44, 29))
+        assertEquals(listOf(29 to true, 42 to true, 21 to true, 21 to false, 42 to false, 29 to false), panel.tap(44, 29, 42))
+        assertEquals(listOf(100 to true, 16 to true, 16 to false, 100 to false), panel.tap(16, 100))
+    }
+
+    @Test fun panelLabelsTheLayoutCannotTypeGoAsText() {
+        val panel = Panel(russian().build())
+        assertEquals(listOf<Any>("y"), panel.tap(21))
+        assertEquals(listOf(29 to true, 21 to true, 21 to false, 29 to false), panel.tap(21, 29))
+    }
+
+    @Test fun panelKeysStayRawWithoutALayoutAndForKeysWithoutACharacter() {
+        val us = Panel(null)
+        for (key in PC_KEYS.keys - PC_MODIFIERS) assertEquals(listOf(key to true, key to false), us.tap(key))
+        val german = Panel(german().build())
+        for (key in listOf(1, 14, 15, 28, 57, 59, 103, 111)) assertEquals(listOf(key to true, key to false), german.tap(key))
+    }
+
+    @Test fun aPanelKeyIsReleasedWhereItWentDown() {
+        var layout = german().build()
+        val sent = mutableListOf<Pair<Int, Boolean>>()
+        val keys = LabelKeys({}, { layout }) { code, down -> sent += code to down }
+        keys.key(21, true)
+        layout = null
+        keys.key(21, false)
+        assertEquals(listOf(44 to true, 44 to false), sent)
+    }
+
+    @Test fun aSavedLayoutComesBackWhole() {
+        val dir = File.createTempFile("layout", null).apply { delete(); mkdirs(); deleteOnExit() }
+        val layout = german().build()!!
+        val back = GuestLayout.restore(layout.save(), dir)!!
+        assertSame(back, GuestLayout.active)
+        assertEquals(layout.symbols, File(dir, "xkb/symbols/droiddeck").readText())
+        for (keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_SLASH) assertEquals(layout.position(keyCode), back.position(keyCode))
+        for (ch in 1..0x2ff) assertEquals(layout.typing(ch), back.typing(ch))
+    }
+
+    @Test fun aSessionSavedWithoutALayoutRestoresWithout() {
+        GuestLayout.active = german().build()
+        assertNull(GuestLayout.restore(null, File("unused")))
+        assertNull(GuestLayout.active)
     }
 }
