@@ -48,6 +48,9 @@ struct LsfgVkDispatch {
     PFN_vkGetPhysicalDeviceImageFormatProperties GetPhysicalDeviceImageFormatProperties = nullptr;
     PFN_vkGetImageSubresourceLayout   GetImageSubresourceLayout   = nullptr;
     PFN_vkGetMemoryFdPropertiesKHR    GetMemoryFdPropertiesKHR    = nullptr;
+
+    // Not required: only LSFG 4 uses it.
+    PFN_vkCmdClearColorImage          CmdClearColorImage          = nullptr;
 };
 
 extern LsfgVkDispatch vkd;
