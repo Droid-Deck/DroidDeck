@@ -563,6 +563,16 @@ def little_nightmares_threads(game):
 
 
 @fix
+def detroit_become_human_vk_vendor(game):
+    if game.app_id == "1222140" or game.stem == "detroitbecomehuman":
+        return (
+            {"force_vk_vendor": "0x1002"},
+            [],
+            "Detroit: Become Human: spoof AMD Vulkan vendor ID (skips the unsupported GPU warning dialog on non-desktop GPUs)",
+        )
+
+
+@fix
 def redacted_spoof_steaminput_vidpid(game):
     if game.app_id != "2229940" and (
         game.stem == "redacted-win64-shipping"
@@ -1026,12 +1036,13 @@ def death_stranding_allocator(app_id, exe):
     return True
 
 
-def win_components(compat, app_id, proton=None, env=None):
+def win_components(compat, app_id, proton=None, env=None, program=None):
     if not compat:
         return ""
     try:
         module = runpy.run_path(str(Path(__file__).resolve().parent / "droiddeck-wincomponents"))
-        names, notes = module["apply"](compat.rstrip("/"), app_id, proton=proton, env=env or os.environ)
+        names, notes = module["apply"](compat.rstrip("/"), app_id, proton=proton, env=env or os.environ,
+                                         program=store_game_exe(program) if program else None)
         for note in notes:
             print("droiddeck-game-env: " + note, file=sys.stderr)
         return module["overrides_value"](names)
@@ -1580,6 +1591,7 @@ def directaudio_settings(env):
 # game's DLSS / FidelityFX / FSR 2/3 / XeSS DLLs and hand each frame to VK_LAYER_DROIDDECK_upscale. The app keeps
 # the game's choice in DROIDDECK_UPSCALE_MODE (fsr, dlss, native) and DROIDDECK_UPSCALE_ENGINE/_SHARPNESS/_NPU_SYNC.
 UPSCALE_ROOT = "/usr/local/lib/droiddeck-upscale"
+DIRECTAUDIO_ROOT = "/usr/local/lib/directaudio"
 UPSCALE_RUN = "/run/droiddeck-hud/upscale"
 UPSCALE_MODES = ("fsr", "dlss", "native")
 UPSCALE_ENGINES = ("fsr4_1_lite_gpu", "fsr4_1_full_gpu", "xess3_gpu", "fsr3_gpu", "sgsr2_gpu", "fsr4_1_full_npu",
@@ -2034,6 +2046,15 @@ WINE_DLL_DIRS = ("/lib/wine/i386-windows", "/lib/wine/x86_64-windows", "/lib/win
                  "/lib/wine/fakedlls", "/lib64/wine", "/lib64/wine/fakedlls", "/lib64/wine/x86_64-windows")
 
 
+WINE_LIBRARY_SUFFIXES = (".acm", ".ax", ".dll", ".drv", ".ocx")
+PREFIX_SYSTEM_DIRS = ("system32", "syswow64")
+# DroidDeck-Bionic's launch.sh puts these in the prefix, and no Proton ships them.
+CONTROLLER_DLLS = ("xinput1_1.dll", "xinput1_2.dll", "xinput1_3.dll", "xinput1_4.dll", "xinput9_1_0.dll",
+                   "xinputuap.dll", "dinput.dll", "dinput8.dll")
+CONTROLLER_WINE_COPIES = "dd-directcontroller-wine-"
+D7VK_WINE_DDRAW = "syswow64/ddraw_.dll"
+
+
 FOREIGN_SUFFIX = ".foreign-arch"
 WINE_SD = "user.wine.sd"
 SHARED_DATA = "pfx/drive_c/ProgramData"
@@ -2168,6 +2189,77 @@ def repair_foreign_system_dlls(prefix, proton, env=None):
     return repaired
 
 
+def is_wine_builtin(path):
+    return is_wine_dll_link(path) or PE["wine_builtin_image"](path)
+
+
+def listed_names(folder):
+    try:
+        return {name.lower() for name in os.listdir(folder)}
+    except OSError:
+        return set()
+
+
+def droiddeck_library_roots():
+    return [Path(UPSCALE_ROOT) / "bridges", *sorted(Path(DIRECTAUDIO_ROOT).glob("*/lib/wine"))]
+
+
+def proton_library_names(proton, env=None):
+    files = Path(proton).parent / "files"
+    prefixes = [pfx / "drive_c/windows" for pfx in sorted((files / "share").glob("default_pfx*"))]
+    if not any((windows / "system32/kernel32.dll").is_file() for windows in prefixes):
+        return None
+    names = set()
+    for windows in prefixes:
+        for folder in PREFIX_SYSTEM_DIRS:
+            names |= listed_names(windows / folder)
+    roots = [files / "lib/wine", *droiddeck_library_roots()]
+    roots.extend(Path(entry) for entry in (env or {}).get("WINEDLLPATH", "").split(":") if entry)
+    for root in roots:
+        for folder in (root, *sorted(root.glob("*-windows"))):
+            for name in listed_names(folder):
+                names.add(name[:-2] if name.endswith("16") else name)
+    return names
+
+
+def has_controller_dlls(folder):
+    for name in CONTROLLER_DLLS:
+        path = folder / name
+        try:
+            if not path.is_symlink() and b"dd-directcontroller" in path.read_bytes():
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def remove_other_wine_builtins(prefix, proton, env=None):
+    names = proton_library_names(proton, env)
+    if names is None:
+        return []
+    windows = Path(prefix) / "pfx/drive_c/windows"
+    removed = []
+    for folder in PREFIX_SYSTEM_DIRS:
+        try:
+            entries = sorted(os.listdir(windows / folder))
+        except OSError:
+            continue
+        controller = has_controller_dlls(windows / folder)
+        for name in entries:
+            path = windows / folder / name
+            lower = name.lower()
+            if not lower.endswith(WINE_LIBRARY_SUFFIXES) or lower in names or not is_wine_builtin(path):
+                continue
+            if "%s/%s" % (folder, lower) == D7VK_WINE_DDRAW or controller and lower.startswith(CONTROLLER_WINE_COPIES):
+                continue
+            try:
+                os.unlink(path)
+            except OSError:
+                continue
+            removed.append("%s/%s" % (folder, name))
+    return removed
+
+
 def prefix_lock(prefix):
     try:
         lock = os.open(Path(prefix) / "pfx", os.O_RDONLY | os.O_DIRECTORY)
@@ -2290,12 +2382,18 @@ def heal_prefix(prefix_path, proton, env):
     lock = prefix_lock(prefix_path)
     steam_reg_fixed = 0
     try:
-        restored = restore_compatible_system_dlls(prefix_path, proton, env)
-        fixed = repair_foreign_system_dlls(prefix_path, proton, env)
-        steam_reg_fixed = heal_steam_registry(prefix_path, env)
-    except OSError as error:
-        restored = fixed = []
-        print("droiddeck-game-env: prefix system DLL check skipped (%s)" % error, file=sys.stderr)
+        try:
+            restored = restore_compatible_system_dlls(prefix_path, proton, env)
+            fixed = repair_foreign_system_dlls(prefix_path, proton, env)
+            steam_reg_fixed = heal_steam_registry(prefix_path, env)
+        except OSError as error:
+            restored = fixed = []
+            print("droiddeck-game-env: prefix system DLL check skipped (%s)" % error, file=sys.stderr)
+        try:
+            stale = remove_other_wine_builtins(prefix_path, proton, env)
+        except OSError as error:
+            stale = []
+            print("droiddeck-game-env: prefix Wine library check skipped (%s)" % error, file=sys.stderr)
     finally:
         if lock is not None:
             os.close(lock)
@@ -2313,6 +2411,9 @@ def heal_prefix(prefix_path, proton, env):
     if fixed:
         print("droiddeck-game-env: replaced foreign-architecture system DLLs with this Proton's own: %s" % ", ".join(fixed),
               file=sys.stderr)
+    if stale:
+        print("droiddeck-game-env: removed Wine libraries another Proton left that this Proton does not ship: %s"
+              % ", ".join(stale), file=sys.stderr)
     if steam_reg_fixed:
         print("droiddeck-game-env: pointed %d Steam registry path(s) to Program Files (x86)" % steam_reg_fixed,
               file=sys.stderr)
@@ -2871,7 +2972,7 @@ def main():
         if not launch_config_valid:
             print("droiddeck-game-env: invalid configuration; using inherited environment", file=sys.stderr)
     if waiting:
-        components = win_components(prefix_path, app_id, command[0], effective_env)
+        components = win_components(prefix_path, app_id, command[0], effective_env, command[2] if len(command) > 2 else None)
     if prefix_path and command:
         heal_prefix(prefix_path, command[0], effective_env)
     scripts = mark_install_scripts(command, effective_env)

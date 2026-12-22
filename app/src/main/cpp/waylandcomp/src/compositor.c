@@ -810,8 +810,16 @@ static void describe(const struct surface *s, char *out, size_t size) {
     const struct surface *w = s;
     while (w->parent) w = w->parent;
     const char *prog = client_name(wl_resource_get_client(w->resource));
-    if (w->title && *w->title) snprintf(out, size, "\"%s\" (%s)", w->title, prog);
-    else if (w->role == ROLE_DESKTOP) snprintf(out, size, "the desktop (%s)", prog);
+    if (w->title && *w->title) {
+        /* The HUD reads the client from the suffix, so a long title gives way to it. */
+        const size_t fixed = strlen(prog) + sizeof "\"\" ()";
+        size_t n = strlen(w->title);
+        if (n + fixed > size) {
+            n = size > fixed ? size - fixed : 0;
+            while (n > 0 && (w->title[n] & 0xC0) == 0x80) n--;
+        }
+        snprintf(out, size, "\"%.*s\" (%s)", (int)n, w->title, prog);
+    } else if (w->role == ROLE_DESKTOP) snprintf(out, size, "the desktop (%s)", prog);
     else snprintf(out, size, "window %#x (%s)", w->hwnd, prog);
 }
 
