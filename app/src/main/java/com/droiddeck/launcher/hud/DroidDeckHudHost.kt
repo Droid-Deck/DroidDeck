@@ -20,6 +20,7 @@ import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.ui.Motion
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import java.io.File
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 class DroidDeckHudHost(context: Context) {
@@ -245,9 +246,12 @@ class DroidDeckHudHost(context: Context) {
         controlCheckedMs = nowMs
         val at = IntArray(2)
         parent?.getLocationOnScreen(at)
-        controlFound = (0..CONTROL_ROWS).any { row ->
-            val y = at[1] + area.top + area.height() * row / CONTROL_ROWS.toFloat()
-            (0..CONTROL_COLUMNS).any { column -> takes(at[0] + area.left + area.width() * column / CONTROL_COLUMNS.toFloat(), y) }
+        val step = CONTROL_STEP_DP * context.resources.displayMetrics.density
+        val rows = 2 + ceil(area.height() / step).toInt()
+        val columns = 2 + ceil(area.width() / step).toInt()
+        controlFound = (0..rows).any { row ->
+            val y = at[1] + area.top + (row - 1) * step
+            (0..columns).any { column -> takes(at[0] + area.left + (column - 1) * step, y) }
         }
         return controlFound
     }
@@ -659,8 +663,7 @@ class DroidDeckHudHost(context: Context) {
         private const val GAME_ACTIVITY_STABLE_NS = 350_000_000L
         private const val DOCK_OVERHANG = 0.4f
         private const val CONTROL_CHECK_MS = 500L
-        private const val CONTROL_ROWS = 4
-        private const val CONTROL_COLUMNS = 16
+        private const val CONTROL_STEP_DP = 10f
         private const val PREVIEW_FROM = 0.55f
         private const val STRIP_PULL_ACROSS_DP = 360f
         private const val STRIP_PULL_OFF_DP = 100f

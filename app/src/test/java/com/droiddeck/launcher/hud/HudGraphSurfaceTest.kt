@@ -160,6 +160,22 @@ class HudGraphSurfaceTest {
         assertEquals(View.VISIBLE, surface.visibility)
     }
 
+    @Test fun aLaterPictureThatFailsAlsoLeavesTheGraphToTheWindow() {
+        val surface = shownSurface()
+        surface.surfaceDestroyed(surface.holder)
+        surface.redraw()
+        repeat(40) { Thread.sleep(10); shadowOf(Looper.getMainLooper()).idle() }
+        assertEquals(View.GONE, surface.visibility)
+    }
+
+    @Test fun aRoundControlThatOnlyReachesIntoTheGraphIsFound() {
+        val host = DroidDeckHudHost(activity)
+        host.attach(root, 0)
+        lay()
+        host.passesTouchAt = { x, y -> (x - 120.5f) * (x - 120.5f) + (y - 81f) * (y - 81f) < 23f * 23f }
+        assertTrue(host.controlUnder(Rect(100, 100, 758, 206), 0L))
+    }
+
     @Test fun aControlUnderTheGraphIsFound() {
         val host = DroidDeckHudHost(activity)
         host.attach(root, 0)

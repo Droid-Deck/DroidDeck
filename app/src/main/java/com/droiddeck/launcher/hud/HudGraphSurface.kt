@@ -81,11 +81,14 @@ internal class HudGraphSurface(context: Context) : SurfaceView(context), Surface
     private val line = HudGraphLine()
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
-    private val drawNow = Runnable { drawFrame() }
+    private val drawNow = Runnable {
+        val drawnFor = generation
+        if (!drawFrame()) post { if (generation == drawnFor) onDrawn(false) }
+    }
 
     private var area: Rect? = null
     private var steadySinceMs = 0L
-    private var generation = 0
+    @Volatile private var generation = 0
 
     /** Whether the graph is shown here, so that the window need not redraw for it. */
     var live = false
