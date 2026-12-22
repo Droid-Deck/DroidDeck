@@ -1,9 +1,9 @@
 diff --git a/src/screen_fit.h b/src/screen_fit.h
 new file mode 100644
-index 0000000..f3c2ae1
+index 0000000..d2b2b3e
 --- /dev/null
 +++ b/src/screen_fit.h
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,128 @@
 +#pragma once
 +
 +#include <algorithm>
@@ -61,6 +61,7 @@ index 0000000..f3c2ae1
 +	static constexpr uint64_t k_ulTimeout = 1'000'000'000ul;
 +
 +	screen_size_t base;
++	screen_size_t grown;
 +	screen_size_t wanted;
 +	screen_size_t refused;
 +	unsigned long window = 0;
@@ -70,12 +71,11 @@ index 0000000..f3c2ae1
 +
 +	screen_size_t base_size( screen_size_t root ) const
 +	{
-+		return base ? base : pending() ? wanted : root;
++		return base ? base : root;
 +	}
 +
 +	screen_size_t request( const screen_fit_t &fit, unsigned long new_window, screen_size_t root, uint64_t now )
 +	{
-+		const screen_size_t current = pending() ? wanted : root;
 +		screen_size_t target;
 +		switch ( screen_fit_next( fit, bool( base ), new_window == window ) )
 +		{
@@ -84,15 +84,20 @@ index 0000000..f3c2ae1
 +		case screen_fit_step::grow:
 +			base = base_size( root );
 +			window = new_window;
-+			target = { fit.width, fit.height };
++			target = grown = { fit.width, fit.height };
 +			break;
 +		case screen_fit_step::restore:
-+			target = base;
-+			base = {};
 +			window = 0;
++			target = base;
 +			break;
 +		}
-+		if ( target == current || target == refused )
++		if ( target == ( pending() ? wanted : root ) )
++		{
++			refused = {};
++			settle( root );
++			return {};
++		}
++		if ( target == refused )
 +			return {};
 +		refused = {};
 +		wanted = target;
@@ -105,6 +110,7 @@ index 0000000..f3c2ae1
 +		refused = {};
 +		if ( size == wanted )
 +			deadline = 0;
++		settle( size );
 +	}
 +
 +	bool expired( uint64_t now ) const
@@ -117,6 +123,13 @@ index 0000000..f3c2ae1
 +		deadline = 0;
 +		if ( !( size == wanted ) )
 +			refused = wanted;
++		settle( size );
++	}
++
++	void settle( screen_size_t size )
++	{
++		if ( !pending() && ( size == base ? !window : !( size == grown ) ) )
++			base = {};
 +	}
 +};
 diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp

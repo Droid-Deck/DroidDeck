@@ -122,6 +122,54 @@ static void test_a_request_without_effect_does_not_block_later_fits()
 	assert( !s.state.pending() && !s.state.base );
 }
 
+static void test_a_restore_without_effect_keeps_the_size_to_go_back_to()
+{
+	screen s;
+	assert( s.focus( 1, 900, 800 ) == k_Tall );
+	s.configure( k_Tall );
+	assert( s.focus( 2, 800, 600 ) == k_Base );
+	s.now += k_ulTimeout;
+	assert( s.state.expired( s.now ) );
+	s.state.give_up( s.root );
+	assert( s.state.base == k_Base );
+	assert( s.focus( 2, 800, 600 ) == k_None && !s.state.pending() );
+	assert( s.focus( 1, 900, 800 ) == k_None );
+	assert( s.focus( 2, 800, 600 ) == k_Base );
+	s.configure( k_Base );
+	assert( !s.state.pending() && !s.state.base );
+	assert( s.focus( 1, 900, 800 ) == k_Tall );
+}
+
+static void test_a_restore_without_effect_lets_another_window_grow_the_screen()
+{
+	screen s;
+	assert( s.focus( 1, 900, 800 ) == k_Tall );
+	s.configure( k_Tall );
+	assert( s.focus( 2, 800, 600 ) == k_Base );
+	s.now += k_ulTimeout;
+	s.state.give_up( s.root );
+	assert( s.focus( 3, 900, 760 ) == ( screen_size_t{ 1280, 760 } ) );
+	s.configure( { 1280, 760 } );
+	assert( s.focus( 2, 800, 600 ) == k_Base );
+	s.configure( k_Base );
+	assert( !s.state.base );
+}
+
+static void test_another_screen_size_replaces_the_size_to_go_back_to()
+{
+	const screen_size_t large = { 1920, 1080 };
+	screen s;
+	assert( s.focus( 1, 900, 800 ) == k_Tall );
+	s.configure( k_Tall );
+	s.configure( large );
+	assert( !s.state.base );
+	assert( s.focus( 1, 900, 800 ) == k_None );
+	assert( s.focus( 2, 800, 600 ) == k_None );
+	assert( s.focus( 1, 900, 1200 ) == ( screen_size_t{ 1920, 1200 } ) );
+	s.configure( { 1920, 1200 } );
+	assert( s.focus( 2, 800, 600 ) == large );
+}
+
 static void test_another_change_of_the_screen_does_not_end_the_wait_early()
 {
 	screen s;
@@ -131,7 +179,7 @@ static void test_another_change_of_the_screen_does_not_end_the_wait_early()
 	s.now += k_ulTimeout;
 	assert( s.state.expired( s.now ) );
 	s.state.give_up( s.root );
-	assert( !s.state.pending() );
+	assert( !s.state.pending() && !s.state.base );
 }
 
 int main()
@@ -142,6 +190,9 @@ int main()
 	test_focus_change_back_during_a_pending_restore();
 	test_a_missed_notify_ends_with_the_screen_as_it_is();
 	test_a_request_without_effect_does_not_block_later_fits();
+	test_a_restore_without_effect_keeps_the_size_to_go_back_to();
+	test_a_restore_without_effect_lets_another_window_grow_the_screen();
+	test_another_screen_size_replaces_the_size_to_go_back_to();
 	test_another_change_of_the_screen_does_not_end_the_wait_early();
 
 	assert( screen_fit_single_axis( false, true, false ) );
