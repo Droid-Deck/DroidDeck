@@ -243,7 +243,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var gameStoresSpeedTier by mutableStateOf("fast")
     private var navRequest by mutableStateOf<String?>(null)
     private val launchCoordinator = LaunchCoordinator<Intent, com.droiddeck.launcher.frontend.GameRequest>()
-    private var preparingGames by mutableStateOf(emptySet<String>())
+    private var preparingLaunches by mutableStateOf(emptyMap<String, LaunchTicket>())
     private var storesShowMature by mutableStateOf(false)
     private var storesSort by mutableStateOf(SessionPrefs.STORES_SORTS.first())
     private var storesView by mutableStateOf(SessionPrefs.DEFAULT_STORES_VIEW)
@@ -996,7 +996,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         request.data?.takeIf { com.droiddeck.launcher.nexus.NexusOAuth.available && com.droiddeck.launcher.nexus.NexusOAuth.isCallback(it) }?.let { uri ->
             if (fresh && request.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) com.droiddeck.launcher.nexus.NexusOAuth.receive(this, uri)
             navRequest = com.droiddeck.launcher.ui.NEXUS_TAB
+            shortcutLaunch = true
             request.data = null
+            request.action = Intent.ACTION_MAIN
             gameLinkReading = false
             syncDualPanel()
             return
@@ -1004,13 +1006,17 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         request.data?.takeIf { com.droiddeck.launcher.nexus.NexusOAuth.available }?.let(com.droiddeck.launcher.nexus.NexusInstaller::parseLink)?.let { link ->
             com.droiddeck.launcher.nexus.NexusInstaller.incoming = link
             navRequest = com.droiddeck.launcher.ui.NEXUS_TAB
+            shortcutLaunch = true
             request.data = null
+            request.action = Intent.ACTION_MAIN
             gameLinkReading = false
             syncDualPanel()
             return
         }
         com.droiddeck.launcher.update.UpdateLink.parse(request.data)?.let { link ->
+            shortcutLaunch = true
             request.data = null
+            request.action = Intent.ACTION_MAIN
             gameLinkReading = false
             if (fresh && request.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
                 navRequest = "updates"
@@ -1025,7 +1031,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 if (com.droiddeck.launcher.nexus.NexusOAuth.available) setOf("nexus") else emptySet()
             navRequest = if (section in tabs) section
                 else "settings:" + (com.droiddeck.launcher.ui.SettingsSection.of(section) ?: com.droiddeck.launcher.ui.SettingsSection.OVERVIEW).key
+            shortcutLaunch = true
             request.data = null
+            request.action = Intent.ACTION_MAIN
             gameLinkReading = false
             syncDualPanel()
             return
@@ -1160,6 +1168,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private fun startGame(game: Library.SteamGame, returnHome: Boolean, onHandled: () -> Unit, ticket: LaunchTicket): Boolean {
         if (com.droiddeck.launcher.session.NoSteamLaunch.enabled(this, game)) return launchWithoutSteam(game, returnHome, onHandled, ticket)
         onHandled()
+        return startWithSteam(game, returnHome)
+    }
+
+    private fun startWithSteam(game: Library.SteamGame, returnHome: Boolean): Boolean {
         if (SessionState.running && !SessionState.closing) {
             if (SessionState.mode != SessionService.MODE_STEAM) {
                 android.widget.Toast.makeText(this, R.string.game_link_session_busy, android.widget.Toast.LENGTH_LONG).show()
@@ -1192,7 +1204,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     }
 
     private fun Intent.playing(game: Library.SteamGame): Intent =
-        apply { if (game.library == Library.ADDED) putExtra(SessionActivity.EXTRA_PLAYED_GAME, game.gameIdString) }
+        apply { if (game.library == Library.ADDED || game.library == Library.STEAM_SHORTCUT) putExtra(SessionActivity.EXTRA_PLAYED_GAME, game.gameIdString) }
 
     private fun recordPlayed(intent: Intent) {
         intent.getStringExtra(SessionActivity.EXTRA_PLAYED_GAME)?.let { Library.recordPlayed(this, it) }
@@ -1223,11 +1235,17 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
         Thread({
             val added = if (com.droiddeck.launcher.session.NoSteamLaunch.needsAddedGame(game)) runCatching { com.droiddeck.launcher.session.NoSteamLaunch.addedGame(app, game) }.getOrNull() else null
-            val command = com.droiddeck.launcher.session.NoSteamLaunch.command(game, added)
+            val shortcut = if (game.library == Library.STEAM_SHORTCUT) runCatching { com.droiddeck.launcher.frontend.SteamShortcuts.entry(app, game) }.getOrNull() else null
+            val command = com.droiddeck.launcher.session.NoSteamLaunch.command(game, added, shortcut)
             ui.post {
                 onHandled()
                 if (!launchCoordinator.isCurrent(request) || isFinishing || isDestroyed) {
                     launchCoordinator.releaseHandling(request)
+                    return@post
+                }
+                // The shortcut can no longer be started directly, such as when its ID became shared; Steam still can.
+                if (command == null && game.library == Library.STEAM_SHORTCUT) {
+                    if (!startWithSteam(game, returnHome)) launchCoordinator.releaseHandling(request)
                     return@post
                 }
                 if (command == null) {
@@ -1425,7 +1443,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 android.widget.Toast.LENGTH_LONG).show()
         } else {
             if (!launchCoordinator.beginHandling(link.ticket)) return
-            launchGame(game, returnHome = true, onSettled = ::consume, ticket = link.ticket)
+            prepareAndLaunch(game, game.launchKey, link.ticket, returnHome = true, onSettled = ::consume)
         }
     }
 
@@ -1490,7 +1508,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         frameGenMode = FrameGen.Mode.OFF
         appScale = com.droiddeck.launcher.core.AppUiPrefs.scale(this)
         val (cached, cachedX64) = com.droiddeck.launcher.frontend.LibraryCache.snapshot(this)
-        steamGames = if (shortcutPicker) emptyList() else cached
+        steamGames = if (shortcutPicker) emptyList() else cached.filter { it.library != Library.STEAM_SHORTCUT }
         steamGamesX64 = cachedX64
         backActionsInverted = SessionPrefs.backActionsInverted(this)
         orientation = SessionPrefs.orientation(this)
@@ -1566,7 +1584,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         installed = installed, ready = ready, available = available?.version, removalPending = removalPending, runtimeActionsBlocked = runtimeChangesBlocked(),
                         vkBridge = vkBridge, venus = venus, venusHostVulkan = venusHostVulkan, vkBridgeSafe = vkBridgeSafe, bridgeProtonDxvk = bridgeProtonDxvk, adreno = adrenoGpu,
                         shortcutPicker = shortcutPicker,
-                        preparingGames = preparingGames,
+                        preparingGames = preparingLaunches.keys,
                         shortcutLibraryScanning = shortcutLibraryScanning,
                         gameSyncFolder = gameSyncFolder,
                         busy = busy, stage = stage, percent = percent,
@@ -1676,18 +1694,15 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         },
                         onSteamGame = { g ->
                             if (shortcutPicker) chooseGameShortcut(g)
-                            else if (g.launchKey !in preparingGames) {
-                                preparingGames = preparingGames + g.launchKey
-                                prepareAndLaunch(g, g.launchKey)
-                            }
+                            else if (g.launchKey !in preparingLaunches) prepareAndLaunch(g, g.launchKey)
                         },
                         onStoreGame = { store, id ->
                             val key = "${store.id}:$id"
                             if (pkgStage != null) {
                                 android.widget.Toast.makeText(this, R.string.main_wait_install_game, android.widget.Toast.LENGTH_SHORT).show()
-                            } else if (key !in preparingGames) {
-                                preparingGames = preparingGames + key
+                            } else if (key !in preparingLaunches) {
                                 val ticket = beginUiLaunch()
+                                preparingLaunches = preparingLaunches + (key to ticket)
                                 val app = applicationContext
                                 Thread({
                                     val g = runCatching { com.droiddeck.launcher.stores.StoreLaunch.installedGame(app, store, id) }.getOrNull()
@@ -1695,7 +1710,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                                         if (g != null && launchCoordinator.isCurrent(ticket) && !isFinishing && !isDestroyed) {
                                             prepareAndLaunch(g, key, ticket)
                                         } else {
-                                            preparingGames = preparingGames - key
+                                            finishPreparing(key, ticket)
                                             if (g == null && launchCoordinator.isCurrent(ticket) && !isFinishing && !isDestroyed) android.widget.Toast.makeText(this, R.string.stores_launch_not_registered, android.widget.Toast.LENGTH_LONG).show()
                                         }
                                     }
@@ -2757,22 +2772,36 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         state?.getString(KEY_SAVE_PICKER_OWNER)?.let { savePickerOwner = it }
     }
 
-    private fun prepareAndLaunch(g: Library.SteamGame, key: String, ticket: LaunchTicket? = null) {
+    private fun finishPreparing(key: String, ticket: LaunchTicket) {
+        if (preparingLaunches[key] === ticket) preparingLaunches = preparingLaunches - key
+    }
+
+    private fun prepareAndLaunch(
+        g: Library.SteamGame,
+        key: String,
+        ticket: LaunchTicket? = null,
+        returnHome: Boolean = false,
+        onSettled: () -> Unit = {},
+    ) {
         if (pkgStage != null) {
-            preparingGames = preparingGames - key
+            ticket?.let {
+                launchCoordinator.releaseHandling(it)
+                finishPreparing(key, it)
+            }
             android.widget.Toast.makeText(this, R.string.main_wait_install_game, android.widget.Toast.LENGTH_SHORT).show()
             return
         }
         val request = ticket ?: beginUiLaunch()
         if (!launchCoordinator.isCurrent(request)) {
-            preparingGames = preparingGames - key
+            finishPreparing(key, request)
             return
         }
-        val done = { preparingGames = preparingGames - key }
-        com.droiddeck.launcher.frontend.AutoComponents.beforeLaunch(this, g, onBlocked = done) {
+        preparingLaunches = preparingLaunches + (key to request)
+        val done = { finishPreparing(key, request) }
+        com.droiddeck.launcher.frontend.AutoComponents.beforeLaunch(this, g, onBlocked = { done(); onSettled() }) {
             if (!launchCoordinator.isCurrent(request) || isFinishing || isDestroyed) { done(); return@beforeLaunch }
             com.droiddeck.launcher.stores.StoreLaunch.prepare(this, g) {
-                if (launchCoordinator.isCurrent(request) && !isFinishing && !isDestroyed) launchGame(g, onHandled = done, ticket = request)
+                if (launchCoordinator.isCurrent(request) && !isFinishing && !isDestroyed) launchGame(g, returnHome, done, onSettled, request)
                 else done()
             }
         }
@@ -3031,7 +3060,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             ),
             onImport = { pickComponent.launch(InAppFilePicker.buildIntent(this, WCP_EXT, getString(R.string.comp_pick_wcp))) },
             onBack = { if (!com.droiddeck.launcher.ui.Hops.back { showComponents = false }) showComponents = false },
-            games = steamGames,
+            games = steamGames.filter { it.library != Library.STEAM_SHORTCUT || it.shortcutDirect },
             initialGameKey = componentsGameKey,
             onUpscaler = { game ->
                 com.droiddeck.launcher.ui.NpuPageNav.openGame = game.profileKey
@@ -3494,12 +3523,15 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private fun refreshSteamGameArt(appId: Int) {
         val version = (steamArtRefreshes[appId] ?: 0) + 1
         steamArtRefreshes[appId] = version
+        val shortcut = steamGames.firstOrNull { it.appId == appId && it.library == Library.STEAM_SHORTCUT }
         Thread({
-            val fresh = com.droiddeck.launcher.frontend.Library.steamGames(this, soundtracks = true).firstOrNull { it.appId == appId } ?: return@Thread
+            val fresh = if (shortcut != null) com.droiddeck.launcher.frontend.SteamShortcuts.reload(this, shortcut) ?: return@Thread
+                else com.droiddeck.launcher.frontend.Library.steamGames(this, soundtracks = true).firstOrNull { it.appId == appId } ?: return@Thread
             ui.post {
                 if (steamArtRefreshes[appId] != version) return@post
-                if (fresh.soundtrack) soundtracks = soundtracks.map { if (it.appId == appId && it.library != Library.ADDED) fresh else it }
-                else steamGames = steamGames.map { if (it.appId == appId && it.library != Library.ADDED) fresh else it }
+                if (shortcut != null) steamGames = steamGames.map { if (it.appId == appId && it.library == Library.STEAM_SHORTCUT) fresh else it }
+                else if (fresh.soundtrack) soundtracks = soundtracks.map { if (it.appId == appId && it.library != Library.ADDED) fresh else it }
+                else steamGames = steamGames.map { if (it.appId == appId && it.library != Library.ADDED && it.library != Library.STEAM_SHORTCUT) fresh else it }
             }
         }, "steam-art-update").start()
     }
@@ -3580,7 +3612,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (g.soundtrack) { removeSoundtrack(g); return }
         val folder = g.gameFiles
         when (com.droiddeck.launcher.frontend.GameRemoval.kind(g)) {
-            com.droiddeck.launcher.frontend.GameRemoval.Kind.LAUNCHER -> Unit
+            com.droiddeck.launcher.frontend.GameRemoval.Kind.LAUNCHER, com.droiddeck.launcher.frontend.GameRemoval.Kind.FOREIGN -> Unit
             com.droiddeck.launcher.frontend.GameRemoval.Kind.SHORTCUT -> if (folder != null) removeAddedGame(folder.path, g.gameId, g.name)
             com.droiddeck.launcher.frontend.GameRemoval.Kind.STORE -> {
                 val installed = com.droiddeck.launcher.frontend.GameRemoval.storeGame(g)
@@ -3854,7 +3886,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         val listX64 = SessionPrefs.activeSteamClientArch(this) == "x86_64"
         if (listX64 != steamGamesX64) {
             steamGamesX64 = listX64
-            steamGames = steamGames.filterNot { Library.fromSteamClient(it) || (it.library == Library.ADDED && it.gameId in 1..0xFFFFFFFFL) }
+            steamGames = steamGames.filterNot { Library.fromSteamClient(it) || it.library == Library.STEAM_SHORTCUT || (it.library == Library.ADDED && it.gameId in 1..0xFFFFFFFFL) }
         }
         if (!busy && LinuxRuntimeInstaller.isBusy()) followRuntimeOperation { LinuxRuntimeInstaller.attach(it) }
         if (showComponents) drivers.refreshDrivers()

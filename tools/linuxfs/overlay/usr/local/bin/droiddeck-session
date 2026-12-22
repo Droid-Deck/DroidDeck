@@ -857,10 +857,15 @@ if [ -z "${DD_INSIDE:-}" ]; then
   fi
   unset dd_refresh
   [ "$mode" = steam ] && [ "${DD_STEAM_UI:-}" != desktop ] && args+=(-e)
-  if [ "$mode" = steam ] && [ "${DD_XWAYLAND_COUNT:-2}" -gt 1 ]; then
-    args+=(--xwayland-count "${DD_XWAYLAND_COUNT:-2}")
+  # Without -e gamescope never moves the focus to a window on the second server, so a game would stay behind Steam.
+  dd_xwaylands=2
+  [ "${DD_STEAM_UI:-}" = desktop ] && dd_xwaylands=1
+  dd_xwaylands=${DD_XWAYLAND_COUNT:-$dd_xwaylands}
+  if [ "$mode" = steam ] && [ "$dd_xwaylands" -gt 1 ]; then
+    args+=(--xwayland-count "$dd_xwaylands")
     export STEAM_MULTIPLE_XWAYLANDS=1
   fi
+  unset dd_xwaylands
   [ "$mode" = steam ] && args+=(--default-touch-mode 4)
   [ "${DD_HDR:-0}" = 1 ] && args+=(--hdr-enabled)
   # An SDR game reaches Android as its own SDR buffer, but whenever gamescope composites (a Steam
@@ -1634,13 +1639,18 @@ case $mode in
       }
       dd_job _dd_job_zram
     fi
+    _dd_launcher_focus=
     if [ "${DD_LAUNCHER_CORES:-1}" != 0 ] && [ -n "${DD_LAUNCH_DIR:-}" ] && [ -z "${DD_DESKTOP:-}" ] \
        && [ "${DD_STEAM_UI:-}" != desktop ] && [ -x /usr/local/bin/droiddeck-launcher-cores ]; then
-      /usr/local/bin/droiddeck-launcher-cores "$DD_LAUNCH_DIR/agent/focus.json" 2>&1 &
+      _dd_launcher_focus=$DD_LAUNCH_DIR/agent/focus.json
     fi
     if [ "${DD_PACE_CORES:-1}" != 0 ] && [ -n "${DROIDDECK_HUD_FRAMES:-}" ] && [ -z "${DD_DESKTOP:-}" ] \
        && [ -x /usr/local/bin/droiddeck-pace-cores ]; then
-      /usr/local/bin/droiddeck-pace-cores "$DROIDDECK_HUD_FRAMES" 2>&1 &
+      # One Python process for both governors.
+      /usr/local/bin/droiddeck-pace-cores "$DROIDDECK_HUD_FRAMES" \
+        ${_dd_launcher_focus:+--with-launcher-cores "$_dd_launcher_focus"} 2>&1 &
+    elif [ -n "$_dd_launcher_focus" ]; then
+      /usr/local/bin/droiddeck-launcher-cores "$_dd_launcher_focus" 2>&1 &
     fi
 
     if [ "$steam_x64" = 0 ]; then
