@@ -68,13 +68,19 @@ class UpscalerSettingsTest(unittest.TestCase):
             path.write_bytes(b"MZ")
         return str(exe_dir / "Game-Win64-Shipping.exe")
 
+    def recorded(self):
+        deadline = time.monotonic() + 10
+        while not Path(self.run, "game").exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return Path(self.run, "game").read_text()
+
     def test_nothing_stored_leaves_the_upscaler_off_even_with_upscaler_files(self):
         exe = self.game("Plugins/DLSS/Binaries/ThirdParty/Win64/nvngx_dlss.dll", "Binaries/Win64/libxess.dll")
         env = {"WINEDLLOVERRIDES": "dxgi=n"}
         result, notes = MODULE["upscale_settings"](env, None, exe, "42")
         self.assertEqual(env, result)
         self.assertEqual([], notes)
-        self.assertEqual("app=42\nfiles=libxess.dll,nvngx_dlss.dll\nupscaler=0\nxess=0\n", Path(self.run, "game").read_text())
+        self.assertEqual("app=42\nfiles=libxess.dll,nvngx_dlss.dll\nupscaler=0\nxess=0\n", self.recorded())
 
     def test_auto_turns_dlss_mode_on_for_a_game_with_dlss_files(self):
         exe = self.game("Plugins/DLSS/Binaries/ThirdParty/Win64/nvngx_dlss.dll", "Binaries/Win64/libxess.dll")
@@ -103,7 +109,7 @@ class UpscalerSettingsTest(unittest.TestCase):
         exe = self.game("Binaries/Win64/nvngx_dlss.dll")
         env = {"DROIDDECK_UPSCALE_MODE": "off"}
         self.assertEqual((env, []), MODULE["upscale_settings"](env, None, exe, "42"))
-        self.assertEqual("app=42\nfiles=nvngx_dlss.dll\nupscaler=0\nxess=0\n", Path(self.run, "game").read_text())
+        self.assertEqual("app=42\nfiles=nvngx_dlss.dll\nupscaler=0\nxess=0\n", self.recorded())
 
     def test_auto_finds_unreal_plugins_from_the_root_launcher(self):
         self.game("Plugins/Runtime/Nvidia/DLSS/Binaries/ThirdParty/Win64/nvngx_dlss.dll")
