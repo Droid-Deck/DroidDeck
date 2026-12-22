@@ -111,6 +111,34 @@ class JoyConPadTest {
         }
     }
 
+    @Test fun odin3ControllerUsesCForTheLeftPaddleAndZForTheRight() {
+        ShadowBuild.setModel("Odin3")
+        for (product in listOf(0x0111, 0x0112)) {
+            val pad = controller(0x2020, product)
+            assertPaddles(pad, KeyEvent.KEYCODE_BUTTON_C, KeyEvent.KEYCODE_BUTTON_Z)
+            bridge.onDeviceRemoved(pad.id)
+        }
+    }
+
+    @Test fun odin3ControllerIdsKeepTheDefaultPaddlesOnOtherHandhelds() {
+        for (product in listOf(0x0111, 0x0112)) {
+            val pad = controller(0x2020, product)
+            for (model in listOf("AYN Thor", "Odin2 Portal", "Odin3 Portal", "Retroid Pocket 6")) {
+                ShadowBuild.setModel(model)
+                assertPaddles(pad, KeyEvent.KEYCODE_BUTTON_Z, KeyEvent.KEYCODE_BUTTON_C)
+            }
+            bridge.onDeviceRemoved(pad.id)
+        }
+    }
+
+    @Test fun otherControllerIdsKeepTheDefaultPaddlesOnAnOdin3() {
+        ShadowBuild.setModel("Odin3")
+        for (pad in listOf(controller(0x045e, 0x0b13), controller(0x2020, 0x0113), controller(0x2022, 0x3001))) {
+            assertPaddles(pad, KeyEvent.KEYCODE_BUTTON_Z, KeyEvent.KEYCODE_BUTTON_C)
+            bridge.onDeviceRemoved(pad.id)
+        }
+    }
+
     @Test fun whenOneJoyConLeavesTheOtherKeepsThePlayer() {
         pair()
         assertTrue(press(right, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH))

@@ -50,6 +50,9 @@ class SessionInputPointerTest {
         CompositorShadow.events.clear()
         CompositorShadow.keys.clear()
         CompositorShadow.ordered.clear()
+        CompositorShadow.cursorSerial = 0
+        CompositorShadow.cursorHidden = false
+        CompositorShadow.cursorSerialReads = 0
         WriterShadow.mouse.clear()
         WriterShadow.beforeWheel = null
     }
@@ -136,6 +139,57 @@ class SessionInputPointerTest {
         state<Boolean>("directCursorOn").value = false
         output.pointer(20f, 10f)
         assertTrue(state<Boolean>("cursorVisible").value)
+    }
+
+    @Test fun desktopCursorHidesWhenClientAutohidesAfterIdleResyncWindow() {
+        val wasStarted = com.droiddeck.launcher.wayland.CompositorHost.isStarted
+        ReflectionHelpers.setStaticField(com.droiddeck.launcher.wayland.CompositorHost::class.java, "started", true)
+        try {
+            CompositorShadow.cursorSerial = 1
+            CompositorShadow.cursorHidden = false
+            output.pointer(20f, 10f)
+            assertTrue(state<Boolean>("cursorVisible").value)
+
+            // Past 33 * 60 ms = 1980 ms active resync window, client has not hidden the cursor yet.
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(3000))
+            assertTrue(state<Boolean>("cursorVisible").value)
+
+            // Fullscreen video player hides the Wayland cursor after 3 s of inactivity.
+            CompositorShadow.cursorSerial = 2
+            CompositorShadow.cursorHidden = true
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+            assertFalse(state<Boolean>("cursorVisible").value)
+
+            // Polling stops once the cursor is hidden without an external mouse owning it.
+            val readsAfterHide = CompositorShadow.cursorSerialReads
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1000))
+            assertEquals(readsAfterHide, CompositorShadow.cursorSerialReads)
+        } finally {
+            ReflectionHelpers.setStaticField(com.droiddeck.launcher.wayland.CompositorHost::class.java, "started", wasStarted)
+        }
+    }
+
+    @Test fun desktopDirectTouchCursorAlsoAutohidesWhenClientHides() {
+        val wasStarted = com.droiddeck.launcher.wayland.CompositorHost.isStarted
+        ReflectionHelpers.setStaticField(com.droiddeck.launcher.wayland.CompositorHost::class.java, "started", true)
+        try {
+            ReflectionHelpers.setField(activity, "routedTouchMode", com.droiddeck.launcher.session.SessionPrefs.TOUCH_DIRECT)
+            state<Boolean>("directCursorOn").value = true
+            CompositorShadow.cursorSerial = 1
+            CompositorShadow.cursorHidden = false
+            ReflectionHelpers.callInstanceMethod<Unit>(activity, "showCursor",
+                ReflectionHelpers.ClassParameter.from(Float::class.javaPrimitiveType, 100f),
+                ReflectionHelpers.ClassParameter.from(Float::class.javaPrimitiveType, 100f),
+                ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType, false))
+            assertTrue(state<Boolean>("cursorVisible").value)
+
+            CompositorShadow.cursorSerial = 2
+            CompositorShadow.cursorHidden = true
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
+            assertFalse(state<Boolean>("cursorVisible").value)
+        } finally {
+            ReflectionHelpers.setStaticField(com.droiddeck.launcher.wayland.CompositorHost::class.java, "started", wasStarted)
+        }
     }
 
     @Test fun touchpadZoomDoesNotReleaseCtrlHeldByTheProfileOrScreenKeys() {
@@ -356,6 +410,50 @@ class SessionInputPointerTest {
         }
     }
 
+    @Test fun lockedTouchMovesImmediatelyWithoutDeadzoneWhenScreenTapsDoNotClick() {
+        SessionState.mode = SessionService.MODE_STEAM
+        ReflectionHelpers.setField(activity, "pointerLocked", true)
+        ReflectionHelpers.setField(activity, "touchSlop", 24f)
+        ReflectionHelpers.setField(activity, "screenTapsClick", false)
+        ReflectionHelpers.setField(activity, "directTouchHold", DirectTouchHold(24f,
+            ReflectionHelpers.getField(activity, "pointerListener"),
+            ReflectionHelpers.getField(activity, "directTouchSink")))
+        val rect = android.graphics.RectF(0f, 0f, 1000f, 600f)
+        forwardTouchEvent(MotionEvent.ACTION_DOWN, 500f, 300f, rect)
+        forwardTouchEvent(MotionEvent.ACTION_MOVE, 502f, 301f, rect)
+        assertTrue(ReflectionHelpers.getField<Boolean>(activity, "lockedSwipeUsed"))
+        assertTrue(CompositorShadow.events.any { it.first == WaylandCompositor.SCENE_POINTER_DELTA && it.second > 0 })
+    }
+
+    @Test fun lockedTouchStillHonorsTouchSlopWhenScreenTapsClick() {
+        SessionState.mode = SessionService.MODE_STEAM
+        ReflectionHelpers.setField(activity, "pointerLocked", true)
+        ReflectionHelpers.setField(activity, "touchSlop", 24f)
+        ReflectionHelpers.setField(activity, "screenTapsClick", true)
+        ReflectionHelpers.setField(activity, "directTouchHold", DirectTouchHold(24f,
+            ReflectionHelpers.getField(activity, "pointerListener"),
+            ReflectionHelpers.getField(activity, "directTouchSink")))
+        val rect = android.graphics.RectF(0f, 0f, 1000f, 600f)
+        forwardTouchEvent(MotionEvent.ACTION_DOWN, 500f, 300f, rect)
+        forwardTouchEvent(MotionEvent.ACTION_MOVE, 502f, 301f, rect)
+        assertFalse(ReflectionHelpers.getField<Boolean>(activity, "lockedSwipeUsed"))
+        assertTrue(CompositorShadow.events.none { it.first == WaylandCompositor.SCENE_POINTER_DELTA })
+    }
+
+    private fun forwardTouchEvent(action: Int, x: Float, y: Float, rect: android.graphics.RectF): Boolean {
+        val event = MotionEvent.obtain(0L, 10L, action, x, y, 0)
+        return try {
+            ReflectionHelpers.callInstanceMethod(
+                activity,
+                "forwardTouch",
+                ReflectionHelpers.ClassParameter.from(MotionEvent::class.java, event),
+                ReflectionHelpers.ClassParameter.from(android.graphics.RectF::class.java, rect),
+            )
+        } finally {
+            event.recycle()
+        }
+    }
+
     private fun refresh() = invoke("refreshInputProfile")
     private fun invoke(name: String) = ReflectionHelpers.callInstanceMethod<Unit>(activity, name)
     private fun <T> state(name: String): MutableState<T> = ReflectionHelpers.getField(activity, "$name\$delegate")
@@ -367,6 +465,9 @@ class SessionInputPointerTest {
             val events = mutableListOf<Triple<Int, Int, Int>>()
             val keys = mutableListOf<Pair<Int, Int>>()
             val ordered = mutableListOf<String>()
+            var cursorSerial = 0
+            var cursorHidden = false
+            var cursorSerialReads = 0
             @JvmStatic @Implementation fun __staticInitializer__() {}
             @JvmStatic @Implementation fun nativeSendPointer(action: Int, x: Int, y: Int) { pointers += Triple(action, x, y) }
             @JvmStatic @Implementation fun nativeSendSceneInput(type: Int, code: Int, value: Int) { events += Triple(type, code, value) }
@@ -375,6 +476,17 @@ class SessionInputPointerTest {
             @JvmStatic @Implementation fun nativeSelectGameField(copy: Boolean) { ordered += "select:$copy" }
             @JvmStatic @Implementation fun textInputCommit(text: String) { ordered += "text:$text" }
             @JvmStatic @Implementation fun textInputCommitAndSubmit(text: String) { ordered += "submit:$text" }
+            @JvmStatic @Implementation fun nativeCursorSerial(): Int { cursorSerialReads++; return cursorSerial }
+            @JvmStatic @Implementation fun nativeCursorSnapshot(out: IntArray): Int {
+                out[0] = cursorSerial
+                out[1] = if (cursorHidden) 1 else 0
+                out[2] = 0
+                out[3] = 0
+                out[4] = 0
+                out[5] = 0
+                return 6
+            }
+            @JvmStatic @Implementation fun nativeCursorInputPos(out: IntArray): Boolean = false
         }
     }
 

@@ -77,6 +77,31 @@ class BwrapSpawnerTest {
         assertEquals("x11", x11["SDL_VIDEODRIVER"])
     }
 
+    @Test fun sdlPinnedToPipewireUsesTheSessionsPulseServer() {
+        val pulse = "unix:/run/flatpak/pulse/native"
+        val pinned = mutableMapOf("SDL_AUDIODRIVER" to "pipewire", "PULSE_SERVER" to pulse)
+        BwrapSpawner.sdlAudioOnPulse(pinned)
+        assertEquals("pulseaudio", pinned["SDL_AUDIODRIVER"])
+        val sdl3 = mutableMapOf("SDL_AUDIO_DRIVER" to "PipeWire, alsa", "PULSE_SERVER" to pulse)
+        BwrapSpawner.sdlAudioOnPulse(sdl3)
+        assertEquals("pulseaudio,alsa", sdl3["SDL_AUDIO_DRIVER"])
+    }
+
+    @Test fun otherSdlAudioChoicesAreKept() {
+        val noPulse = mutableMapOf("SDL_AUDIODRIVER" to "pipewire")
+        BwrapSpawner.sdlAudioOnPulse(noPulse)
+        assertEquals(mapOf("SDL_AUDIODRIVER" to "pipewire"), noPulse)
+        val pulse = "unix:/run/flatpak/pulse/native"
+        for (choice in listOf("pipewire,pulseaudio", "alsa", "dummy")) {
+            val env = mutableMapOf("SDL_AUDIODRIVER" to choice, "PULSE_SERVER" to pulse)
+            BwrapSpawner.sdlAudioOnPulse(env)
+            assertEquals(choice, env["SDL_AUDIODRIVER"])
+        }
+        val unset = mutableMapOf("PULSE_SERVER" to pulse)
+        BwrapSpawner.sdlAudioOnPulse(unset)
+        assertEquals(mapOf("PULSE_SERVER" to pulse), unset)
+    }
+
     @Test fun sourcesNamedByTheirKernelPathReachTheSessionsMounts() {
         val files = "/data/user/0/com.droiddeck.launcher/files"
         val kernel = "/data/data/com.droiddeck.launcher/files"
@@ -132,6 +157,28 @@ class BwrapSpawnerPlanTest {
         runtime.deleteRecursively()
     }
 
+    @Test fun anEnvToolStoredAsALinkStandInKeepsItsOwnName() {
+        val bin = File(dir, "usr/bin").apply { mkdirs() }
+        val coreutils = File(bin, "coreutils").apply { writeText("multicall") }
+        val env = File(bin, "env")
+        assertTrue(LinuxRuntimeInstaller.l2sLink(coreutils, env))
+        val program = env.canonicalFile
+        assertTrue(program.name.startsWith(".l2s.coreutils"))
+        val plan = BwrapSpawner.Plan(dir, listOf(Bind(env.path, "/run/droiddeck-fex/bin/env")), "/",
+            listOf("/run/droiddeck-fex/bin/FEX", "/usr/bin/ldconfig"), mapOf("A" to "1"), "/run/droiddeck-fex/bin/env")
+        val loader = File(dir, "usr/lib/ld-linux-aarch64.so.1")
+        assertEquals(listOf(loader.path, "--argv0", "env", program.path, "-i", "A=1", "/run/droiddeck-fex/bin/FEX", "/usr/bin/ldconfig"),
+            BwrapSpawner.envToolLaunch(loader, program, plan))
+    }
+
+    @Test fun anEnvToolStoredAsAPlainFileStartsAsBefore() {
+        val program = File(dir, "usr/bin/env").apply { parentFile?.mkdirs(); writeText("env") }
+        val plan = BwrapSpawner.Plan(dir, emptyList(), "/", listOf("/app/bin/game"), emptyMap())
+        val loader = File(dir, "usr/lib/ld-linux-aarch64.so.1")
+        assertEquals(listOf(loader.path, "--argv0", "env", program.canonicalPath, "-i", "/app/bin/game"),
+            BwrapSpawner.envToolLaunch(loader, program.canonicalFile, plan))
+    }
+
     private fun op(vararg pairs: Pair<String, Any>) = JSONObject().apply { pairs.forEach { (k, v) -> put(k, v) } }
 
     private fun request(vararg ops: JSONObject) = JSONObject()
@@ -168,10 +215,35 @@ class BwrapSpawnerPlanTest {
         assertTrue(BwrapSpawner.gpu(runtime.path, root, gamescope, true)!!.isNotEmpty())
         val unavailable = mutableMapOf("DD_DESKTOP" to "1")
         assertEquals(null, BwrapSpawner.gpu(runtime.path, root, unavailable, false))
-        assertEquals(mapOf("DD_DESKTOP" to "1"), unavailable)
+        assertEquals(mapOf("DD_DESKTOP" to "1", "LIBGL_ALWAYS_SOFTWARE" to "1"), unavailable)
         assertTrue(lib.delete())
-        assertEquals(null, BwrapSpawner.gpu(runtime.path, root, unavailable, true))
-        assertEquals(mapOf("DD_DESKTOP" to "1"), unavailable)
+        val missingDriver = mutableMapOf("DD_DESKTOP" to "1")
+        assertEquals(null, BwrapSpawner.gpu(runtime.path, root, missingDriver, true))
+        assertEquals(mapOf("DD_DESKTOP" to "1"), missingDriver)
+    }
+
+    @Test fun noKgslSandboxFallsBackToSoftwareGlUnlessTheSessionChoseARenderer() {
+        val root = File(dir, "root").apply { mkdirs() }
+        val env = mutableMapOf("DD_DESKTOP" to "1")
+        assertEquals(null, BwrapSpawner.gpu(runtime.path, root, env, false))
+        assertEquals("1", env["LIBGL_ALWAYS_SOFTWARE"])
+
+        for (choice in listOf(
+            mapOf("VK_DRIVER_FILES" to "/custom/icd.json"),
+            mapOf("VK_ICD_FILENAMES" to "/custom/icd.json"),
+            mapOf("MESA_LOADER_DRIVER_OVERRIDE" to "radeonsi"),
+            mapOf("GALLIUM_DRIVER" to "radeonsi"),
+            mapOf("LIBGL_ALWAYS_SOFTWARE" to "0"),
+        )) {
+            val chosen = (choice + ("DD_DESKTOP" to "1")).toMutableMap()
+            val original = chosen.toMap()
+            assertEquals(null, BwrapSpawner.gpu(runtime.path, root, chosen, false))
+            assertEquals(original, chosen)
+        }
+
+        val bridged = mutableMapOf("DD_DESKTOP" to "1", "VKBRIDGE_SOCKET" to "/no/such/socket")
+        assertEquals(null, BwrapSpawner.gpu(runtime.path, root, bridged, false))
+        assertEquals(mapOf("DD_DESKTOP" to "1", "VKBRIDGE_SOCKET" to "/no/such/socket"), bridged)
     }
 
     @Test fun theRuntimeGlExtensionVulkanDirectoryListsOnlyTheSessionDriver() {
@@ -251,6 +323,24 @@ class BwrapSpawnerPlanTest {
         }
     }
 
+    @Test fun sandboxedAppsReachTheGuestNameService() {
+        val context = RuntimeEnvironment.getApplication()
+        val service = File(LinuxRuntime.rootDir(context), GuestNameService.DIR)
+        try {
+            val without = BwrapSpawner.plan(context, request(op("t" to "dir", "dest" to "/tmp")), File(dir, "a"))
+            assertFalse(without.binds.any { it.guest == "/${GuestNameService.DIR}" })
+            service.mkdirs()
+            val plan = BwrapSpawner.plan(context, request(op("t" to "dir", "dest" to "/run")), File(dir, "b"))
+            assertEquals(service.path, plan.binds.single { it.guest == "/${GuestNameService.DIR}" }.host)
+            val fex = BwrapSpawner.plan(context, request(op("t" to "dir", "dest" to "/tmp"))
+                .put("envTool", "/run/droiddeck-fex/bin/env"), File(dir, "c"))
+            assertEquals(service.path, fex.binds.single { it.guest == "/${GuestNameService.DIR}" }.host)
+            assertTrue(fex.binds.none { it.guest.startsWith("/run/droiddeck-preload") })
+        } finally {
+            service.deleteRecursively()
+        }
+    }
+
     @Test fun sandboxesSwitchOnTheLseEmulatorWhenItIsPreloaded() {
         val context = RuntimeEnvironment.getApplication()
         val rootfs = LinuxRuntime.rootDir(context)
@@ -324,8 +414,26 @@ class BwrapSpawnerPlanTest {
         assertEquals(args, runShim("0", "another-electron-app"))
         assertEquals(listOf("--no-sandbox") + args, runShim(null, "code"))
         assertEquals(listOf("--no-sandbox") + args, runShim("", "another-electron-app"))
-        assertFalse(plan.binds.any { it.guest == "/app/bin/zypak-wrapper" })
+        assertEquals(shim.host, plan.binds.single { it.guest == "/app/bin/zypak-wrapper" }.host)
         assertTrue(File(app, "bin/zypak-wrapper.sh").readText().contains("zypak-helper"))
+        assertEquals("/app/bin/zypak-wrapper.sh", Files.readSymbolicLink(File(app, "bin/zypak-wrapper").toPath()).toString())
+    }
+
+    @Test fun zypakWrapperLinkThatDoesNotResolveOnTheHostGetsTheShim() {
+        val context = RuntimeEnvironment.getApplication()
+        val app = File(runtime, "app").apply { File(this, "bin").mkdirs() }
+        File(app, "bin/zypak-wrapper.sh").writeText("#!/usr/bin/bash\nexec zypak-helper host - \"\$@\"\n")
+        val dangling = java.nio.file.Paths.get(LinuxRuntime.rootDir(context).path, "app/bin/zypak-wrapper.sh")
+        Files.createSymbolicLink(File(app, "bin/zypak-wrapper").toPath(), dangling)
+        val plan = BwrapSpawner.plan(context, request(
+            op("t" to "bind", "src" to "/runtime-files/app", "dest" to "/app", "ro" to true),
+        ), dir)
+
+        assertFalse(Files.exists(dangling))
+        val shim = plan.binds.single { it.guest == "/app/bin/zypak-wrapper" }
+        assertTrue(shim.host.startsWith(dir.path))
+        assertTrue(File(shim.host).readText().contains("exec \"\$program\" --no-sandbox \"\$@\""))
+        assertEquals(shim.host, plan.binds.single { it.guest == "/app/bin/zypak-wrapper.sh" }.host)
     }
 
     @Test fun appsWithoutZypakKeepTheirFiles() {

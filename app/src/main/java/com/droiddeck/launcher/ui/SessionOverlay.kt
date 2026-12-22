@@ -264,7 +264,7 @@ class DrawerActions(
     val hudConfig: Map<String, String> = emptyMap(),
     val gpuClockPin: Boolean = false,
     val frameGen: FrameGen.Mode,
-    val liveFrameGen: FrameGen.Mode? = null,
+    val liveFrameGen: FrameGen.Profile? = null,
     val frameGenTargetGameId: String? = null,
     val frameGenTargetGameName: String? = null,
     val hasGameOverride: Boolean = false,
@@ -1037,6 +1037,7 @@ private fun DrawerFrameGenSettings(host: MenuHost, a: DrawerActions, track: (Str
             hasGameOverride = a.hasGameOverride,
             onResetGame = a.onFrameGenReset,
             onLsfgFlowScale = a.onLsfgFlowScale,
+            liveProfile = a.liveFrameGen,
             focusModifier = track("frame-generation"),
             sessionHost = host,
         )
@@ -1080,13 +1081,14 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
             val autoAfter = SessionPrefs.autoUpscaleOrderHint(
                 a.upscaler,
                 // What the compositor runs: a profile picked in the menu, or the game selected in Steam, need not be it.
-                a.liveFrameGen,
+                a.liveFrameGen?.mode,
                 // SteamVR runs the Cardboard pass too, and so does every glasses picture but a flat one in 2D mode.
                 // Which of them is on is not read here, so "after" is not named while glasses are plugged in.
                 // "Before" still is where Auto picks it: that line is true with or without the pass.
                 afterMayBeUnavailable = a.effects.any || a.cardboard.enabled || a.glassesPresent ||
                     a.steamVr == SteamVr.Status.RUNNING,
                 appliesToLiveOutput = a.screenEffectsAppliesToLiveOutput,
+                lsfg4 = FrameGen.lsfgModel(LocalContext.current) == FrameGen.LSFG_MODEL_4,
             )
             val orderHint = if (a.upscaleFrameGenOrder == SessionPrefs.UPSCALE_ORDER_AUTO) autoAfter?.let {
                 stringResource(if (it) R.string.display_upscale_order_auto_after else R.string.display_upscale_order_auto_before)
@@ -1242,10 +1244,10 @@ private fun DrawerSessionPage(host: MenuHost, a: DrawerActions, track: (String) 
         if (a.micAvailable) ToggleRow(host, "microphone", stringResource(R.string.mode_mic),
             stringResource(R.string.drawer_mic_hint), a.micEnabled,
             chipModifier = track("microphone"), onChange = a.onMicEnabled)
-        ChoiceRow(
-            host, "suspend", stringResource(R.string.mode_suspend), null, suspendChoices, a.suspendPolicy,
+        SuspendPolicyRow(
+            host, stringResource(R.string.mode_suspend), null, suspendChoices, a.suspendPolicy,
             note = stringResource(if (a.steam) R.string.mode_suspend_steam_note else R.string.mode_suspend_note),
-            chipModifier = track("suspend"), onPick = a.onSuspendPolicy,
+            steam = a.steam, chipModifier = track("suspend"), onPick = a.onSuspendPolicy,
         )
         if (a.steam && a.suspendPolicy != SessionPrefs.SUSPEND_NEVER) ToggleRow(
             host, "background-downloads", stringResource(R.string.mode_background_downloads),
