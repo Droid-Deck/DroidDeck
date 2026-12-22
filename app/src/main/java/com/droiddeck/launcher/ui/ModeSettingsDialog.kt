@@ -349,16 +349,16 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
             )
         }
         if (!steam && s.forceSoftwareRendering != null) {
-            if (s.forceSoftwareRenderingConflicted) LockedToggleRow(
-                host, "software-rendering", stringResource(R.string.display_software_rendering),
-                stringResource(R.string.display_software_rendering_hint),
-                checked = s.forceSoftwareRendering,
-                note = stringResource(R.string.display_software_rendering_locked),
-            ) else SettingsGroup(
+            SettingsGroup(
                 stringResource(R.string.display_desktop_compositor),
                 detail = stringResource(R.string.common_applies_next_session),
             ) {
-                ToggleRow(
+                if (s.forceSoftwareRenderingConflicted) LockedToggleRow(
+                    host, "software-rendering", stringResource(R.string.display_software_rendering),
+                    stringResource(R.string.display_software_rendering_hint),
+                    checked = s.forceSoftwareRendering,
+                    note = stringResource(R.string.display_software_rendering_locked),
+                ) else ToggleRow(
                     host, "software-rendering", stringResource(R.string.display_software_rendering),
                     stringResource(R.string.display_software_rendering_hint),
                     checked = s.forceSoftwareRendering, onChange = a.onForceSoftwareRendering,
