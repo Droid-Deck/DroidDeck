@@ -832,6 +832,8 @@
     <string name="drawer_relative_mouse_off">Aus</string>
     <string name="drawer_pc_keyboard">PC-Tastatur</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Textfelder auf dem Desktop</string>
+    <string name="drawer_desktop_keyboard_none">Nichts</string>
     <string name="drawer_second_screen">Zweiter Bildschirm</string>
     <string name="drawer_second_screen_shows">Zeigt</string>
     <string name="drawer_android_apps">Android-Apps</string>
