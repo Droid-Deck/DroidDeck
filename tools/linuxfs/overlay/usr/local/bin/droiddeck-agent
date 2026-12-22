@@ -1225,7 +1225,9 @@ def legacy_menu_action(helper, action, requested, timeout):
                     time.sleep(min(0.05, remaining))
         started = state / "started-ns"
         stopped = state / "stopped-ns"
+        launch = state / "menu-launch-ns"
         latest_start = int(started.read_text()) if started.exists() else 0
+        launched_at = int(launch.read_text()) if launch.exists() else latest_start
         latest_stop = int(stopped.read_text()) if stopped.exists() else 0
         if action == "start":
             if requested <= latest_stop or requested < latest_start:
@@ -1238,6 +1240,9 @@ def legacy_menu_action(helper, action, requested, timeout):
             if done.returncode == 0 and done.stdout.strip() == b"SteamVR start already in progress":
                 return 75
             if done.returncode == 0:
+                # Reusing vrstartup advances click order but its children inherit the original launch marker.
+                reused = done.stdout.strip() == b"DroidDeck SteamVR is already running"
+                write_json(launch, launched_at if reused else requested)
                 write_json(started, requested)
             return done.returncode
         if requested > latest_stop:
@@ -1254,7 +1259,7 @@ def legacy_menu_action(helper, action, requested, timeout):
             offset = time.time_ns() - time.clock_gettime_ns(time.CLOCK_BOOTTIME)
             # A clock rollback can put an existing marker in the future. Require boot-clock evidence.
             require_server = marked >= requested + offset
-        if not legacy_runtime_predates(requested, require_server=require_server, started=latest_start):
+        if not legacy_runtime_predates(requested, require_server=require_server, started=launched_at):
             return 75
         return subprocess.run(["sh", helper, "stop"], stdin=subprocess.DEVNULL, capture_output=True,
                               timeout=timeout, pass_fds=(lock.fileno(),)).returncode
@@ -1523,7 +1528,7 @@ def announce(agent_dir, can_focus):
     (agent_dir / "req").mkdir(parents=True, exist_ok=True)
     (agent_dir / "resp").mkdir(parents=True, exist_ok=True)
     write_json(agent_dir / "hello.json", {"pid": real_pid(), "version": VERSION, "started": int(time.time() * 1000),
-                                          "displays": displays(), "focus": can_focus, "orderedVrMenu": True})
+                                          "displays": displays(), "focus": can_focus, "orderedVrMenu": True, "ownedXr": True})
 
 
 IN_DELETE_SELF, IN_MOVE_SELF, IN_Q_OVERFLOW, IN_IGNORED = 0x400, 0x800, 0x4000, 0x8000

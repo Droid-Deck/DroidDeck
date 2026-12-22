@@ -928,7 +928,17 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             launchAndroidXr(requestedAtNs)
     }
 
+    private fun xrAgentReady(): Boolean {
+        val hello = AgentGuest.hello(this)
+        if (SteamVr.supportsOwnedXr(hello)) return true
+        Log.w(TAG, "Immersive SteamVR requires a running guest agent with XR ownership support")
+        Toast.makeText(this, if (hello == null) R.string.cardboard_steamvr_failed else R.string.apps_steam_restart,
+            Toast.LENGTH_LONG).show()
+        return false
+    }
+
     private fun launchAndroidXr(requestedAtNs: Long) {
+        if (!xrAgentReady()) return
         ++steamVrRequestGeneration
         auraMenuSessionId = SessionState.sessionId
         auraMenuHost = java.lang.ref.WeakReference(this)
@@ -7837,6 +7847,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (action == "stop") pendingXrStartNs = 0L
         if (action == "start" || action == "stop") auraMenuPresentation?.close()
         if (action == "start" && com.droiddeck.launcher.session.QuestExperimental.isSupported()) {
+            if (!xrAgentReady()) return
             startActivity(android.content.Intent(this, QuestXrActivity::class.java).putExtra(SteamVr.XR_REQUEST_NS, requestedAtNs))
             return
         }
@@ -7845,6 +7856,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (readiness.canProbe) {
                 val permission = "android.permission.HAND_TRACKING"
                 if (checkSelfPermission(permission) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    if (!xrAgentReady()) return
                     pendingXrStartNs = requestedAtNs
                     xrHandPermission.launch(permission)
                 } else launchAndroidXr(requestedAtNs)

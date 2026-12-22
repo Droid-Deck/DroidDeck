@@ -93,6 +93,10 @@ object SteamVr {
         runAttempt()
     }
 
+    // The first agent advertising orderedVrMenu already supported both owned XR commands.
+    internal fun supportsOwnedXr(hello: JSONObject?): Boolean =
+        hello?.optBoolean("ownedXr", hello.optBoolean("orderedVrMenu")) == true
+
     internal enum class XrStart {
         STARTED, BUSY, LOCK_TIMEOUT, REJECTED, FAILED;
 

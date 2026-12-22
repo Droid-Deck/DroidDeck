@@ -353,6 +353,26 @@ class AgentTest(unittest.TestCase):
                 self.assertEqual(0, self.ask(req)["exitCode"])
                 self.assertTrue(stopped.exists())
 
+    def test_reused_legacy_launch_keeps_original_marker_for_late_server(self):
+        proc = self.dir / "proc"
+        pid = proc / "100"
+        pid.mkdir(parents=True)
+        stopped = self.dir / "stopped"
+        self.vr_helper('case "$1" in lifecycle) exit 2 ;; start) '
+                       'if [ "$DROIDDECK_VR_MENU_START_NS" != 100 ]; then echo "DroidDeck SteamVR is already running"; fi ;; '
+                       'stop) touch "%s" ;; esac\n' % stopped)
+        original = agent.legacy_runtime_predates
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.dir / "runtime")}), patch.object(
+                agent, "legacy_runtime_predates", side_effect=lambda stamp, **kw: original(stamp, proc, **kw)):
+            for stamp in (100, 200, 300):
+                self.assertEqual(0, agent.main(["--steamvr-start", str(stamp)]))
+            (pid / "stat").write_text("100 (vrserver) S " + "0 " * 18 + "1 0")
+            (pid / "environ").write_bytes(b"DROIDDECK_VR_MENU_START_NS=100\0")
+            self.assertEqual(0, agent.main(["--steamvr-stop-before", "250"]))
+            self.assertFalse(stopped.exists())
+            self.assertEqual(0, agent.main(["--steamvr-stop-before", "400"]))
+            self.assertTrue(stopped.exists())
+
     def test_legacy_stop_recognizes_a_delayed_launch_but_not_a_replacement(self):
         proc = self.dir / "proc"
         pid = proc / "100"
@@ -955,6 +975,7 @@ class AgentTest(unittest.TestCase):
         hello = json.loads((agent_dir / "hello.json").read_text())
         self.assertEqual(server.pid, hello["pid"])
         self.assertTrue(hello["orderedVrMenu"])
+        self.assertTrue(hello["ownedXr"])
         self.assertFalse(hello["focus"])
         (agent_dir / "req" / "a.json.tmp").write_text(json.dumps({"kind": "ping"}))
         os.replace(agent_dir / "req" / "a.json.tmp", agent_dir / "req" / "a.json")

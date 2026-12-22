@@ -18,6 +18,15 @@ import kotlin.math.sqrt
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class CardboardTest {
+    @Test fun immersiveStartRequiresLiveAgentOwnershipSupport() {
+        assertFalse(SteamVr.supportsOwnedXr(null))
+        assertFalse(SteamVr.supportsOwnedXr(JSONObject().put("pid", 42)))
+        assertTrue(SteamVr.supportsOwnedXr(JSONObject().put("ownedXr", true)))
+        val previous = JSONObject().put("orderedVrMenu", true)
+        assertTrue(SteamVr.supportsOwnedXr(previous))
+        assertFalse(SteamVr.supportsOwnedXr(previous.put("ownedXr", false)))
+    }
+
     private val eps = 1e-4f
 
     private fun assertVec(expected: FloatArray, actual: FloatArray) = assertArrayEquals(expected, actual, eps)
