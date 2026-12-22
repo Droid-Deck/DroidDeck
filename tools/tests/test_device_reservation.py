@@ -223,7 +223,7 @@ class OnlineClaimTest(unittest.TestCase):
         self.stored = {name: {"boot": "a", "queue": [], "workers": []} for name in ("fit", "thor")}
         self.now = 100
         self.unreachable = set()
-        self.real_snapshot = lease.snapshot
+        self.real_snapshot, self.real_commit = lease.snapshot, lease.commit
         self.after_commit = None
         for name, value in (("devices", self.devices), ("snapshot", self.snapshot), ("commit", self.commit)):
             patcher = patch.object(lease, name, side_effect=value)
@@ -296,6 +296,15 @@ class OnlineClaimTest(unittest.TestCase):
         with self.assertRaisesRegex(lease.LeaseError, "expired before it was confirmed"):
             self.act("fit", "confirm-online")
 
+    def test_confirming_is_refused_on_the_device_after_the_deadline(self):
+        state = self.stored["fit"]
+        lease.change(state, 100, 1000, self.key("fit"), "online")
+        lease.change(state, 158, 1058, self.key("fit"), "confirm-online")
+        self.assertNotIn("pending", state["online"])
+        with patch.object(lease, "shell", return_value="retry") as shell:
+            self.assertFalse(self.real_commit("adb", "fit", "rev", state, "package", 158))
+        self.assertIn('-gt 163 ] || [ "${up%%.*}" -ge 160 ]', shell.call_args.args[2])
+
     def test_confirmed_claim_lasts_as_long_as_the_lease(self):
         self.claim("fit")
         self.now += 800
@@ -307,14 +316,6 @@ class OnlineClaimTest(unittest.TestCase):
         with patch.object(lease.time, "sleep", side_effect=lambda _: self.act("fit", "offline")):
             self.claim("thor", wait=60)
         self.assertIn("online", self.stored["thor"])
-
-    def test_other_accounts_do_not_conflict_and_unknown_ones_do(self):
-        self.claim("fit", account="one")
-        self.claim("thor", account="two")
-        self.act("thor", "offline")
-        for account in ("one", ""):
-            with self.assertRaises(lease.OnlineBusy):
-                self.claim("thor", account=account)
 
     def test_unreachable_device_is_named(self):
         self.unreachable.add("thor")

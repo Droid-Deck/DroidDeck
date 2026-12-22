@@ -1489,21 +1489,24 @@ def steam_call(adb: str, serial: str, op: str) -> dict:
     return {**response, **steam_summary(response)}
 
 
-def steam_account(response: dict) -> str:
-    name = response.get("account")
-    return hashlib.sha256(name.encode()).hexdigest()[:16] if name else ""
+def holds_online_claim(adb: str, serial: str) -> bool:
+    key = hashlib.sha256(os.getenv("DD_LEASE", "").encode()).hexdigest()
+    return leases.snapshot(adb, serial)[1].get("online", {}).get("id") == key
 
 
 def steam_offline(adb: str, serial: str, timeout: float = 30) -> dict:
-    """Set offline mode and wait for a running Steam to sign out."""
+    """Set offline mode. The online device also waits for Steam's log to say it signed out, then gives the claim up."""
+    holder = holds_online_claim(adb, serial)
     response = steam_call(adb, serial, "offline")
     deadline = time.monotonic() + timeout
-    while response.get("steamRunning") and response["signedIn"]:
+    while holder and response.get("steamRunning") and (response["signIn"] or {}).get("state") != "Logged Off":
         if time.monotonic() >= deadline:
-            raise ControlError("Steam is still signed in after switching to offline mode, so this device keeps its "
-                               "online claim. Retry `steam offline`, or `stop` the session.", "TIMEOUT")
+            raise ControlError("Steam has not confirmed signing out after switching to offline mode, so this device "
+                               "keeps its reservation and online claim. Retry `steam offline`, or `stop` the session "
+                               "first.", "TIMEOUT")
         time.sleep(2)
         response = steam_call(adb, serial, "status")
+    leases.guard(adb, serial, PACKAGE, "offline")
     return response
 
 
@@ -1511,18 +1514,12 @@ def steam(adb: str, serial: str, op: str, wait: int = 0) -> dict:
     if op == "status":
         return steam_call(adb, serial, op)
     if op == "offline":
-        response = steam_offline(adb, serial)
-        leases.guard(adb, serial, PACKAGE, "offline")
-        return response
-    before = steam_call(adb, serial, "status")
-    if op == "auto" and not before.get("steamRunning"):
+        return steam_offline(adb, serial)
+    if op == "auto" and not steam_call(adb, serial, "status").get("steamRunning"):
         return steam_call(adb, serial, op)
-    unchecked = leases.claim_online(adb, serial, PACKAGE, steam_account(before), wait)
-    try:
-        response = steam_call(adb, serial, op)
-    except ControlError:
-        leases.guard(adb, serial, PACKAGE, "offline")
-        raise
+    unchecked = leases.claim_online(adb, serial, PACKAGE, wait)
+    # A failed reply does not prove Steam stayed offline, so the claim stays until `steam offline`.
+    response = steam_call(adb, serial, op)
     if unchecked:
         response["warnings"].append("Could not ask these devices whether they are online: " + ", ".join(map(str, unchecked)))
     return {**response, "onlineClaim": True}
@@ -1531,27 +1528,21 @@ def steam(adb: str, serial: str, op: str, wait: int = 0) -> dict:
 def defer_to_online(adb: str, serial: str) -> None:
     """Refuse to bring Steam online here while another device holds the online claim."""
     try:
-        status = steam_call(adb, serial, "status")
+        if steam_call(adb, serial, "status").get("offlineNow"):
+            return
     except ControlError:
-        status = {}
-    if status.get("offlineNow"):
-        return
-    held, _ = leases.online_elsewhere(adb, serial, steam_account(status))
+        pass
+    held, _ = leases.online_elsewhere(adb, serial)
     if held:
         raise leases.online_busy(held)
 
 
 def release(adb: str, serial: str) -> dict:
     result = {"ok": True}
-    key = hashlib.sha256(os.getenv("DD_LEASE", "").encode()).hexdigest()
-    if (leases.snapshot(adb, serial)[1].get("online") or {}).get("id") == key:
-        try:
+    if holds_online_claim(adb, serial):
+        with leases.working(adb, serial, PACKAGE):
             steam_offline(adb, serial)
-            leases.guard(adb, serial, PACKAGE, "offline")
-            result["steamOffline"] = True
-        except ControlError as exc:
-            result["steamOffline"] = False
-            result["warnings"] = [f"{exc} Other devices keep deferring to this one until its session ends."]
+        result["steamOffline"] = True
     result["reservation"] = leases.guard(adb, serial, PACKAGE, "release")
     return result
 
@@ -1652,15 +1643,18 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
         return add_serial(wait_for_artifacts(adb, serial, state, args.artifact_timeout), serial)
 
     if command == "resume":
-        defer_to_online(adb, serial)
+        session = get_state(adb, serial).get("session") or {}
+        if session.get("suspended") and session.get("mode") == "steam":
+            defer_to_online(adb, serial)
         return add_serial(checked(provider_call(adb, serial, "resume"), "RESUME_FAILED"), serial)
 
     if command == "launch":
         if (args.app_id is None) == (args.game is None):
             raise ControlError("launch takes a Steam app id or --game, not both", "INVALID_ARGUMENTS")
-        defer_to_online(adb, serial)
         if args.game is not None:
             game = find_game(adb, serial, args.game)
+            if str(game.get("source", "steam")).casefold() == "steam":
+                defer_to_online(adb, serial)
             open_game_link(adb, serial, game["id"])
             response = {"ok": True, "command": "launch", "game": game}
             if args.wait:
@@ -1668,6 +1662,7 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
                                    lambda s: focused(s, None), args.timeout, 0.5)
                 response["focus"] = state["session"].get("focus")
             return add_serial(response, serial)
+        defer_to_online(adb, serial)
         response = checked(provider_call(adb, serial, "launch", request={"appId": str(args.app_id)}), "LAUNCH_FAILED")
         if args.wait:
             state = wait_until(adb, serial, f"app {args.app_id} to have focus",

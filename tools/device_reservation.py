@@ -153,6 +153,8 @@ def commit(adb, serial, revision, state, package, sampled):
     # Never hold the device lock across a network round trip. Compare revisions inside flock.
     mirrors = " ".join(shlex.quote(f"/sdcard/Android/data/{name}/files") for name in sorted({package, STANDARD}))
     label = state.get("lease", {})
+    deadline = int(label.get("until", sampled + 6))
+    deadline = min(deadline, state.get("_deadline", deadline))
     display = watermark(state)
     persistent = {k: v for k, v in state.items() if not k.startswith("_")}
     expected = shlex.quote(state.get("_control", ""))
@@ -164,7 +166,7 @@ flock -x 9
 control() {{ if [ -f {CONTROL} ]; then cat {CONTROL}; fi; }}
 if [ "$(control)" != {expected} ]; then echo retry; exit 0; fi
 read up rest < /proc/uptime
-if [ "${{up%%.*}}" -gt {sampled + 5} ] || [ "${{up%%.*}}" -ge {int(label.get("until", sampled + 6))} ]; then
+if [ "${{up%%.*}}" -gt {sampled + 5} ] || [ "${{up%%.*}}" -ge {deadline} ]; then
     echo retry
     exit 0
 fi
@@ -231,7 +233,7 @@ def public(state, now, wall):
     return result
 
 
-def change(state, now, wall, key, action, *, info=None, seconds=900, queue=False, adopt=False, account=""):
+def change(state, now, wall, key, action, *, info=None, seconds=900, queue=False, adopt=False):
     lease = state.get("lease")
     line = state["queue"]
     if action == "cancel":
@@ -266,11 +268,11 @@ def change(state, now, wall, key, action, *, info=None, seconds=900, queue=False
         if state.get("_requested"):
             raise LeaseError("Device handoff requested. Release instead of going online.")
         state["online"] = {"id": key, "owner": lease["owner"], "purpose": lease.get("purpose", ""),
-                           "since": wall, "account": account, "pending": now + 60}
+                           "since": wall, "pending": now + 60}
     elif action == "confirm-online":
         if state.get("online", {}).get("id") != key:
             raise LeaseError("The online claim expired before it was confirmed. Retry.")
-        state["online"].pop("pending", None)
+        state["_deadline"] = state["online"].pop("pending", now + 6)
     elif action == "offline":
         state.pop("online", None)
     elif action == "release":
@@ -338,7 +340,7 @@ def fleet(adb):
         return list(pool.map(lambda group: probe(adb, group), devices(adb)))
 
 
-def online_elsewhere(adb, serial, account=""):
+def online_elsewhere(adb, serial):
     """Online claims on the other connected devices, and the devices that could not be asked."""
     def ask(group):
         for transport in group["transports"] * 2:
@@ -354,8 +356,7 @@ def online_elsewhere(adb, serial, account=""):
         return [], []
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
         answers = list(pool.map(ask, others))
-    held = [shown for claim, shown in answers
-            if claim and not (account and claim.get("account") and claim["account"] != account)]
+    held = [shown for claim, shown in answers if claim]
     return held, [g.get("model") for g, (_, shown) in zip(others, answers) if shown is None]
 
 
@@ -367,7 +368,7 @@ def online_busy(held):
                       "`droiddeckctl steam offline`, or wait with `steam online --wait SECONDS`.")
 
 
-def claim_online(adb, serial, package, account="", wait=0):
+def claim_online(adb, serial, package, wait=0):
     """Claim, look again, then confirm. Two devices claiming at once both see the other and both step back.
 
     An unconfirmed claim expires, so losing the connection halfway does not leave one behind.
@@ -378,10 +379,10 @@ def claim_online(adb, serial, package, account="", wait=0):
         return []
     deadline = time.monotonic() + wait
     while True:
-        held, _ = online_elsewhere(adb, serial, account)
+        held, _ = online_elsewhere(adb, serial)
         if not held:
-            guard(adb, serial, package, "online", account=account)
-            held, unchecked = online_elsewhere(adb, serial, account)
+            guard(adb, serial, package, "online")
+            held, unchecked = online_elsewhere(adb, serial)
             if not held:
                 guard(adb, serial, package, "confirm-online")
                 return unchecked
@@ -479,8 +480,8 @@ def add_commands(commands):
     commands.add_parser("adb", help="run device adb under lease").add_argument("arguments", nargs=argparse.REMAINDER)
 
 
-def guard(adb, serial, package, action="touch", seconds=900, **options):
-    return update(adb, serial, package, os.getenv("DD_LEASE", ""), action, seconds=seconds, **options)
+def guard(adb, serial, package, action="touch", seconds=900):
+    return update(adb, serial, package, os.getenv("DD_LEASE", ""), action, seconds=seconds)
 
 
 def bounded_shell(adb, serial, command, seconds, *, capture=False):
