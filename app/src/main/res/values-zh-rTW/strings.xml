@@ -1394,7 +1394,7 @@
     <string name="redmagic_app_failed">無法讀取或設定紅魔的模式：%1$s</string>
     <string name="redmagic_live_hint_game">已為此遊戲儲存，因此其啟動設定也會變更。立即生效，工作階段結束後還原。</string>
     <string name="redmagic_live_hint_default">目前沒有遊戲在執行，因此這會變更所有遊戲的預設值。立即生效。</string>
-    <string name="redmagic_live_diablo">DroidDeck 已開啟 Diablo，因此模式需在紅魔懸浮視窗中設定。</string>
+    <string name="redmagic_live_diablo">DroidDeck 的 Diablo 模式已開啟，因此模式需在紅魔懸浮視窗中設定。</string>
     <string name="redmagic_live_not_listed">紅魔沒有為 DroidDeck 列出模式，因此沒有可變更的內容。</string>
     <string name="ctrl_dead_zone">搖桿死區</string>
     <string name="ctrl_steam_button">Steam 按鈕</string>

@@ -269,8 +269,12 @@ object RedmagicPerformance {
             }
             check(!inDiablo(read.diablo, app.packageName)) { "Diablo is on" }
             val saved = state(app)
-            if (!saved.getBoolean(APPLIED, false)) {
-                check(saved.edit().putBoolean(APPLIED, true).putString(PREVIOUS, first).commit()) { "previous mode not saved" }
+            if (!saved.getBoolean(APPLIED, false) &&
+                !saved.edit().putBoolean(APPLIED, true).putString(PREVIOUS, first).commit()
+            ) {
+                // A failed save still sets the flag in memory. Taken back, so the next try saves before it writes.
+                saved.edit().putBoolean(APPLIED, false).remove(PREVIOUS).apply()
+                error("previous mode not saved")
             }
             val kept = current.takeIf { !insist && pickedMeanwhile(first, it, mode.toString()) }
             if (kept == null) change(read, app.packageName, mode.toString())?.let { WirelessAdbFix.shell(app, writeCommand(it)) }
@@ -373,15 +377,21 @@ object RedmagicPerformance {
         watchDiablo(app)
         val previous = state(app).getString(PREVIOUS, null)
         runCatching {
-            if (previous == null) return@runCatching
-            val read = parse(WirelessAdbFix.shell(app, readCommand())) ?: error("the mode list could not be read")
-            when (val plan = putBack(read, app.packageName, previous)) {
-                is PutBack.Write -> WirelessAdbFix.shell(app, writeCommand(plan.list))
-                PutBack.Done -> Unit
-                is PutBack.Wait -> error(plan.why)
+            if (previous != null) {
+                val read = parse(WirelessAdbFix.shell(app, readCommand())) ?: error("the mode list could not be read")
+                when (val plan = putBack(read, app.packageName, previous)) {
+                    is PutBack.Write -> WirelessAdbFix.shell(app, writeCommand(plan.list))
+                    PutBack.Done -> Unit
+                    is PutBack.Wait -> error(plan.why)
+                }
+            }
+            if (!state(app).edit().putBoolean(APPLIED, false).remove(PREVIOUS).commit()) {
+                // Still owed on disk, so it stays owed in memory and the next try clears it again. That try
+                // finds the mode already back and writes nothing to the phone.
+                state(app).edit().putBoolean(APPLIED, true).putString(PREVIOUS, previous).apply()
+                error("the put-back was not recorded")
             }
         }.onSuccess {
-            state(app).edit().putBoolean(APPLIED, false).remove(PREVIOUS).commit()
             failures = 0
             dropRetry()
             unwatchDiablo(app)
