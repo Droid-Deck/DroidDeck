@@ -596,7 +596,15 @@ offered its clients the formats its own host accepts. The app's compositor takes
 and no float ones, so the layer refused the swapchain the game had just been offered, on every try. When the host takes
 10-bit output, gamescope now offers those formats too, never hands such a buffer to the host, and composites the frame
 into its 10-bit output. Without 10-bit output nothing changes. `tools/gamescope/tests/composite-only-format.cpp` covers
-the rule.
+the rule. Ship it with 0156, which keeps the formats out of the ordinary colour spaces.
+
+## 0156 WSI layer: HDR formats are listed only with their HDR colour space
+
+The driver lists every format gamescope accepts for a surface that skips Xwayland, so with 0155 float16 and
+`A2R10G10B10` would also appear with the ordinary colour spaces, with HDR switched off too. The layer leaves them out
+of the driver's list and adds them only as the HDR entries it already offered. It also returns the number of entries it
+wrote: before, a program that passed a larger array than needed got its own array size back and read entries nobody had
+filled. `tools/gamescope/tests/surface-format-list.cpp` covers both. The Bionic layer build applies this patch as well.
 
 ## 0998 Wayland backend: verified producer acquire fences for forwarded frames
 

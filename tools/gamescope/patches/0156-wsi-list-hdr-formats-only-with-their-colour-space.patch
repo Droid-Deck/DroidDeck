@@ -1,0 +1,169 @@
+diff --git a/layer/VkLayer_FROG_gamescope_wsi.cpp b/layer/VkLayer_FROG_gamescope_wsi.cpp
+index 5ce40c3..4f6b0b2 100644
+--- a/layer/VkLayer_FROG_gamescope_wsi.cpp
++++ b/layer/VkLayer_FROG_gamescope_wsi.cpp
+@@ -4,6 +4,7 @@
+ #include "vkroots.h"
+ #include "xcb_helpers.hpp"
+ #include "vulkan_operators.hpp"
++#include "surface_format_list.h"
+ #include "gamescope-swapchain-client-protocol.h"
+ #include "gamescope-limiter-client-protocol.h"
+ #include "../src/color_helpers.h"
+@@ -896,19 +897,12 @@ namespace GamescopeWSILayer {
+       return res;
+     }
+ 
+-    static constexpr std::array<VkSurfaceFormat2KHR, 3> s_ExtraHDRSurfaceFormat2s = {{
+-      { .surfaceFormat = { VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_COLOR_SPACE_HDR10_ST2084_EXT, } },
+-      { .surfaceFormat = { VK_FORMAT_A2R10G10B10_UNORM_PACK32, VK_COLOR_SPACE_HDR10_ST2084_EXT, } },
+-      { .surfaceFormat = { VK_FORMAT_R16G16B16A16_SFLOAT,      VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT, } },
++    static constexpr std::array<VkSurfaceFormatKHR, 3> s_ExtraHDRSurfaceFormats = {{
++      { VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_COLOR_SPACE_HDR10_ST2084_EXT },
++      { VK_FORMAT_A2R10G10B10_UNORM_PACK32, VK_COLOR_SPACE_HDR10_ST2084_EXT },
++      { VK_FORMAT_R16G16B16A16_SFLOAT,      VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT },
+     }};
+ 
+-    static constexpr auto s_ExtraHDRSurfaceFormats = []() {
+-      std::array<VkSurfaceFormatKHR, s_ExtraHDRSurfaceFormat2s.size()> array;
+-      for (size_t i = 0; i < s_ExtraHDRSurfaceFormat2s.size(); i++)
+-        array[i] = s_ExtraHDRSurfaceFormat2s[i].surfaceFormat;
+-      return array;
+-    }();
+-
+     static VkResult GetPhysicalDeviceSurfaceFormatsKHR(
+       const vkroots::VkInstanceDispatch* pDispatch,
+             VkPhysicalDevice             physicalDevice,
+@@ -924,17 +918,17 @@ namespace GamescopeWSILayer {
+ 
+       // HDR skips the Wine offscreen gate, so expose HDR formats whenever
+       // an HDR colorspace could bypass, even if SDR currently can't.
+-      if (!gamescopeSurface->shouldExposeHDR() ||
+-          !(canBypass || gamescopeSurface->canBypassXWayland(true)))
+-        return pDispatch->GetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, selectedSurface, pSurfaceFormatCount, pSurfaceFormats);
+-
+-      return vkroots::helpers::append(
+-        pDispatch->GetPhysicalDeviceSurfaceFormatsKHR,
+-        s_ExtraHDRSurfaceFormats,
++      const bool exposeHDR = gamescopeSurface->shouldExposeHDR() &&
++        (canBypass || gamescopeSurface->canBypassXWayland(true));
++
++      return SurfaceFormatList::list(
++        [&](uint32_t* pCount, VkSurfaceFormatKHR* pFormats) {
++          return pDispatch->GetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, selectedSurface, pCount, pFormats);
++        },
++        canBypass,
++        exposeHDR ? std::span<const VkSurfaceFormatKHR>(s_ExtraHDRSurfaceFormats) : std::span<const VkSurfaceFormatKHR>(),
+         pSurfaceFormatCount,
+-        pSurfaceFormats,
+-        physicalDevice,
+-        selectedSurface);
++        pSurfaceFormats);
+     }
+ 
+     static VkResult GetPhysicalDeviceSurfaceFormats2KHR(
+@@ -953,17 +947,17 @@ namespace GamescopeWSILayer {
+ 
+       // HDR skips the Wine offscreen gate, so expose HDR formats whenever
+       // an HDR colorspace could bypass, even if SDR currently can't.
+-      if (!gamescopeSurface->shouldExposeHDR() ||
+-          !(canBypass || gamescopeSurface->canBypassXWayland(true)))
+-        return pDispatch->GetPhysicalDeviceSurfaceFormats2KHR(physicalDevice, &surfaceInfo, pSurfaceFormatCount, pSurfaceFormats);
+-
+-      return vkroots::helpers::append(
+-        pDispatch->GetPhysicalDeviceSurfaceFormats2KHR,
+-        s_ExtraHDRSurfaceFormat2s,
++      const bool exposeHDR = gamescopeSurface->shouldExposeHDR() &&
++        (canBypass || gamescopeSurface->canBypassXWayland(true));
++
++      return SurfaceFormatList::list(
++        [&](uint32_t* pCount, VkSurfaceFormat2KHR* pFormats) {
++          return pDispatch->GetPhysicalDeviceSurfaceFormats2KHR(physicalDevice, &surfaceInfo, pCount, pFormats);
++        },
++        canBypass,
++        exposeHDR ? std::span<const VkSurfaceFormatKHR>(s_ExtraHDRSurfaceFormats) : std::span<const VkSurfaceFormatKHR>(),
+         pSurfaceFormatCount,
+-        pSurfaceFormats,
+-        physicalDevice,
+-        &surfaceInfo);
++        pSurfaceFormats);
+     }
+ 
+     static VkResult GetPhysicalDeviceSurfaceCapabilitiesKHR(
+diff --git a/layer/surface_format_list.h b/layer/surface_format_list.h
+new file mode 100644
+index 0000000..08d5de7
+--- /dev/null
++++ b/layer/surface_format_list.h
+@@ -0,0 +1,71 @@
++#pragma once
++
++#include <vulkan/vulkan_core.h>
++
++#include <algorithm>
++#include <cstddef>
++#include <cstdint>
++#include <span>
++#include <vector>
++
++namespace SurfaceFormatList {
++
++  inline bool isCompositeOnly(VkFormat format) {
++    return format == VK_FORMAT_R16G16B16A16_SFLOAT || format == VK_FORMAT_A2R10G10B10_UNORM_PACK32;
++  }
++
++  inline VkSurfaceFormatKHR& surfaceFormat(VkSurfaceFormatKHR& entry) { return entry; }
++  inline VkSurfaceFormatKHR& surfaceFormat(VkSurfaceFormat2KHR& entry) { return entry.surfaceFormat; }
++
++  inline void prepare(VkSurfaceFormatKHR& entry) { entry = {}; }
++  inline void prepare(VkSurfaceFormat2KHR& entry) { entry = { VK_STRUCTURE_TYPE_SURFACE_FORMAT_2_KHR, nullptr, {} }; }
++
++  inline bool shareChain(VkSurfaceFormatKHR&, const VkSurfaceFormatKHR&) { return false; }
++  inline bool shareChain(VkSurfaceFormat2KHR& to, const VkSurfaceFormat2KHR& from) {
++    to.pNext = from.pNext;
++    return from.pNext != nullptr;
++  }
++
++  template <typename Entry, typename Query>
++  VkResult list(Query&& query, bool hideCompositeOnly, std::span<const VkSurfaceFormatKHR> extras, uint32_t* pCount, Entry* pEntries) {
++    uint32_t baseCount = 0;
++    VkResult result = query(&baseCount, static_cast<Entry*>(nullptr));
++    if (result != VK_SUCCESS)
++      return result;
++
++    std::vector<Entry> base(baseCount);
++    for (Entry& entry : base)
++      prepare(entry);
++    result = query(&baseCount, base.data());
++    if (result < 0)
++      return result;
++
++    std::vector<size_t> kept;
++    for (size_t i = 0; i < baseCount; i++) {
++      if (!hideCompositeOnly || !isCompositeOnly(surfaceFormat(base[i]).format))
++        kept.push_back(i);
++    }
++
++    const uint32_t total = uint32_t(kept.size() + extras.size());
++    if (!pEntries) {
++      *pCount = total;
++      return VK_SUCCESS;
++    }
++
++    const uint32_t written = std::min(*pCount, total);
++    bool chained = false;
++    for (uint32_t i = 0; i < written && i < kept.size(); i++)
++      chained |= shareChain(base[kept[i]], pEntries[i]);
++    if (chained) {
++      result = query(&baseCount, base.data());
++      if (result < 0)
++        return result;
++    }
++
++    for (uint32_t i = 0; i < written; i++)
++      surfaceFormat(pEntries[i]) = i < kept.size() ? surfaceFormat(base[kept[i]]) : extras[i - kept.size()];
++    *pCount = written;
++    return written < total ? VK_INCOMPLETE : VK_SUCCESS;
++  }
++
++}
