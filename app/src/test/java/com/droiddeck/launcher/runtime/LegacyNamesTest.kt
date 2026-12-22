@@ -35,6 +35,37 @@ class LegacyNamesTest {
         assertEquals("droiddeck", link("etc/bannerlator"))
     }
 
+    @Test fun theEmptyStandInIsEmptiedAndThermalZonesGetTheirOwn() {
+        write("etc/droiddeck/empty/thermal_zone26/temp", "")
+        LegacyNames.migrateEtc(root)
+        assertEquals(emptyList<String>(), File(root, "etc/droiddeck/empty").list()!!.toList())
+        assertTrue(File(root, LegacyNames.NO_THERMAL).isDirectory)
+    }
+
+    @Test fun clearingTheEmptyStandInRemovesLinksWithoutTouchingWhatTheyPointAt() {
+        write("home/keep/file", "kept")
+        val links = File(root, "etc/droiddeck/empty").apply { mkdirs() }
+        val made = runCatching {
+            Files.createSymbolicLink(File(links, "dir").toPath(), File(root, "home/keep").toPath())
+            Files.createSymbolicLink(File(links, "dangling").toPath(), File(root, "missing").toPath())
+        }.isSuccess
+        org.junit.Assume.assumeTrue("this file system cannot make symbolic links", made)
+        LegacyNames.migrateEtc(root)
+        assertEquals(emptyList<String>(), links.list()!!.toList())
+        assertEquals("kept", File(root, "home/keep/file").readText())
+    }
+
+    @Test fun aLinkInPlaceOfTheEmptyStandInIsReplacedWithoutTouchingItsTarget() {
+        write("home/keep/file", "kept")
+        val empty = File(root, "etc/droiddeck/empty").also { it.parentFile!!.mkdirs() }
+        val made = runCatching { Files.createSymbolicLink(empty.toPath(), File(root, "home/keep").toPath()) }.isSuccess
+        org.junit.Assume.assumeTrue("this file system cannot make symbolic links", made)
+        LegacyNames.migrateEtc(root)
+        assertFalse(Files.isSymbolicLink(empty.toPath()))
+        assertEquals(emptyList<String>(), empty.list()!!.toList())
+        assertEquals("kept", File(root, "home/keep/file").readText())
+    }
+
     @Test fun aFreshRuntimeGetsNoOldNames() {
         write("usr/local/bin/droiddeck-session", "new")
         LegacyNames.migrateRootfs(root)
@@ -92,5 +123,42 @@ class LegacyNamesTest {
         assertEquals("[Desktop Entry]\nExec=droiddeck-steam-x64\n", File(root, "usr/share/applications/droiddeck-steam-x64.desktop").readText())
         assertEquals("Exec=env APPIMAGE_EXTRACT_AND_RUN=1 /opt/appimages/other.AppImage\n",
             File(root, "usr/share/applications/other.desktop").readText())
+    }
+
+    @Test fun homeMarkersKeepTheirStateAndRetiredLibrariesGo() {
+        write("root/.bl-lossless-asked", "1")
+        write("root/.bl-compat-pending", "550\n")
+        write("root/.dd-seed-beat", "new")
+        write("root/.bl-seed-beat", "old")
+        write("usr/local/lib/libblsession.so", "old")
+        write("usr/local/lib/droiddeck-fex/x86_64/libblsession.so", "old")
+        write("usr/local/lib/libddsession.so", "new")
+        LegacyNames.migrateRootfs(root)
+        assertEquals("1", File(root, "root/.dd-lossless-asked").readText())
+        assertEquals("550\n", File(root, "root/.dd-compat-pending").readText())
+        assertEquals("new", File(root, "root/.dd-seed-beat").readText())
+        assertFalse(File(root, "root/.bl-lossless-asked").exists())
+        assertFalse(File(root, "root/.bl-seed-beat").exists())
+        assertFalse(File(root, "usr/local/lib/libblsession.so").exists())
+        assertFalse(File(root, "usr/local/lib/droiddeck-fex/x86_64/libblsession.so").exists())
+        assertEquals("new", File(root, "usr/local/lib/libddsession.so").readText())
+    }
+
+    @Test fun queuedRequestsUnderBothNamesAreAllKept() {
+        write("root/.bl-proton-extra", "ge")
+        write("root/.dd-proton-extra", "em\n")
+        LegacyNames.migrateRootfs(root)
+        assertEquals("em\nge\n", File(root, "root/.dd-proton-extra").readText())
+        assertFalse(File(root, "root/.bl-proton-extra").exists())
+    }
+
+    @Test fun queuedRequestsStaySeparateWhenTheNewQueueIsUnterminated() {
+        write("root/.bl-proton-extra", "ge\n")
+        write("root/.dd-proton-extra", "cachyos")
+        write("root/.bl-steam-urls", "steam://run/440")
+        write("root/.dd-steam-urls", "steam://run/570")
+        LegacyNames.migrateRootfs(root)
+        assertEquals("cachyos\nge\n", File(root, "root/.dd-proton-extra").readText())
+        assertEquals("steam://run/570\nsteam://run/440\n", File(root, "root/.dd-steam-urls").readText())
     }
 }

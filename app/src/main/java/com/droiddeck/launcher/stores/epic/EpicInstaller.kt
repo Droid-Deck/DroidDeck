@@ -33,9 +33,11 @@ internal class EpicInstaller(
     private fun installLocale() = StoreLanguage.localeFor(item.extra[StoreLanguage.EXTRA], app)
 
     override fun run(handle: DownloadQueue.JobHandle): String? {
+        if (cancelled.get() || handle.isCancelled) return null
         handle.stage(DownloadStage.MANIFEST, app.getString(R.string.stores_sync_sign_in))
         val token = EpicCredentialStore.getValidAccessToken(app) ?: throw IllegalStateException("Not signed in to Epic Games")
         val cover = item.tallImageUrl ?: item.imageUrl
+        if (cancelled.get() || handle.isCancelled) return null
         StoreInstalls.begin(folder, Store.EPIC, item.id, item.title, cover, item.imageUrl)
         if (cancelled.get()) return null
 
@@ -54,6 +56,7 @@ internal class EpicInstaller(
             .put("maxWorkers", tier.networkWindow.coerceIn(1, 128))
             .put("processWorkers", tier.processWorkers)
             .put("caBundle", "")
+            .put("fileList", epicInstallFileList(app, item.id).absolutePath)
 
         val shown = AtomicLong(-1)
         val installing = AtomicBoolean(false)
@@ -136,6 +139,9 @@ internal class EpicInstaller(
             cover = cover, hero = item.imageUrl, extra = extra, logo = item.logoUrl,
         )
         StoreInstalls.complete(app, folder, sidecar, onStep = { done, steps -> handle.stageProgress(done.toLong(), steps.toLong()) })
+        EpicUpdates.applied(app, item.key)
+        runCatching { File(folder, ".egstore/${EpicClientLibrary.guid(item.id)}.manifest").delete() }
+            .onFailure { handle.log("epic: the .egstore manifest could not be refreshed (${it.javaClass.simpleName})") }
         val disk = result.optLong("diskBytes", 0L)
         if (disk > 0) prefs.edit().putLong("size_${item.id}", disk).apply()
         return folder.path
@@ -146,3 +152,6 @@ internal class EpicInstaller(
         if (deleteFiles) StoreInstalls.discard(app, folder, listOf(File(folder, ".chunks"), scratch()))
     }
 }
+
+internal fun epicInstallFileList(app: Context, id: String): File =
+    File(app.filesDir, "stores/epic/installs/$id.files")

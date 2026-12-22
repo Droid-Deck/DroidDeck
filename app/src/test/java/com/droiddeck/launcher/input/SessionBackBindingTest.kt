@@ -65,6 +65,7 @@ class SessionBackBindingTest {
 
     @After fun close() {
         ReflectionHelpers.getField<BackQamInput>(activity, "backQamInput").cancel()
+        ReflectionHelpers.getField<BackTaps>(activity, "backTaps").cancel()
         bindings.close()
         bridge.stop()
         SessionState.mode = previousMode
@@ -92,6 +93,41 @@ class SessionBackBindingTest {
         advance(1000)
         assertFalse(JoyConPadTest.RecordingWriter.pads[0]!!.isDown(PadState.QAM))
         assertTrue(events.isEmpty())
+    }
+
+    @Test fun steamSingleBackOpensTheDrawerAfterTheDoubleTapWindow() {
+        tapBack()
+        advance(499)
+        assertFalse(drawerOpen())
+        advance(1)
+        assertTrue(drawerOpen())
+        assertFalse(JoyConPadTest.RecordingWriter.pads[0]!!.isDown(PadState.QAM))
+    }
+
+    @Test fun steamDoubleBackOpensQuickAccessWithoutOpeningTheDrawerFirst() {
+        tapBack()
+        advance(100)
+        assertFalse(drawerOpen())
+        tapBack()
+        assertTrue(JoyConPadTest.RecordingWriter.pads[0]!!.isDown(PadState.QAM))
+        assertFalse(drawerOpen())
+        advance(500)
+        assertFalse(drawerOpen())
+    }
+
+    @Test fun desktopBackStillOpensImmediatelyAndDoesNotToggleTwice() {
+        SessionState.mode = SessionService.MODE_DESKTOP
+        val taps = ReflectionHelpers.getField<BackTaps>(activity, "backTaps")
+        taps.tap()
+        assertTrue(drawerOpen())
+        advance(100)
+        taps.tap()
+        assertTrue(drawerOpen())
+    }
+
+    private fun tapBack() {
+        assertTrue(activity.dispatchKeyEvent(event(true)))
+        assertTrue(activity.dispatchKeyEvent(event(false)))
     }
 
     @Test fun capturedProfileBindingTakesPrecedenceOverGlobalShortcut() {

@@ -1,8 +1,10 @@
 package com.droiddeck.launcher.wayland
 
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
+import android.util.Log
 import android.view.Choreographer
 import android.view.Surface
 import com.droiddeck.launcher.session.SessionPrefs
@@ -29,11 +31,28 @@ object CompositorHost {
     @Volatile
     private var vsyncGeneration = 0
 
-    private fun vsyncCallback(generation: Int) = object : Choreographer.FrameCallback {
-        override fun doFrame(frameTimeNanos: Long) {
-            if (generation != vsyncGeneration) return
+    private fun postVsync(generation: Int) {
+        val choreographer = Choreographer.getInstance()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            choreographer.postVsyncCallback { data ->
+                if (generation != vsyncGeneration) return@postVsyncCallback
+                val lines = data.frameTimelines
+                val line = data.preferredFrameTimeline
+                val period = if (lines.size > 1) {
+                    lines[1].expectedPresentationTimeNanos - lines[0].expectedPresentationTimeNanos
+                } else {
+                    0L
+                }
+                WaylandCompositor.nativeFrameTimeline(line.expectedPresentationTimeNanos, line.deadlineNanos, period)
+                WaylandCompositor.nativeVsync(data.frameTimeNanos)
+                if (vsyncRunning) postVsync(generation)
+            }
+            return
+        }
+        choreographer.postFrameCallback { frameTimeNanos ->
+            if (generation != vsyncGeneration) return@postFrameCallback
             WaylandCompositor.nativeVsync(frameTimeNanos)
-            if (vsyncRunning) Choreographer.getInstance().postFrameCallback(this)
+            if (vsyncRunning) postVsync(generation)
         }
     }
 
@@ -49,11 +68,15 @@ object CompositorHost {
         outputHeight: Int,
         refreshHz: Float,
         fpsLimit: Int,
+        layerFpsLimit: Int = fpsLimit,
+        frameRateVote: Float = refreshHz,
     ): Boolean {
-        WaylandCompositor.nativeSetClockControl(java.io.File(context.filesDir, "${com.droiddeck.launcher.runtime.LinuxRuntime.DIR}/tmp/.bl-clock").path)
+        WaylandCompositor.nativeSetClockControl(java.io.File(context.filesDir, "${com.droiddeck.launcher.runtime.LinuxRuntime.DIR}/tmp/.dd-clock").path)
         ownVsyncThread = SessionPrefs.vsyncThread(context)
         WaylandCompositor.nativeSetRenderOnCommit(SessionPrefs.renderOnCommit(context))
-        pace(refreshHz, fpsLimit)
+        blackFrameInsertion = SessionPrefs.blackFrameInsertion(context)
+        WaylandCompositor.nativeSetBlackFrameInsertion(blackFrameInsertion)
+        pace(refreshHz, fpsLimit, layerFpsLimit, frameRateVote)
         if (!SessionState.running) WaylandCompositor.nativeSetOutputSize(outputWidth, outputHeight)
         if (started) {
             attached = surface
@@ -64,7 +87,7 @@ object CompositorHost {
         com.droiddeck.launcher.gpu.TpUbwcHint.applyToProcess(context)
         WaylandCompositor.nativeStartWithSurface(
             surface, xdgRuntimeDir, driverPath, libraryName, nativeLibDir,
-            SessionPrefs.androidDriver(context).isEmpty(),
+            SessionPrefs.displayDriverFromAuto(context),
         )
         attached = surface
         started = true
@@ -72,16 +95,42 @@ object CompositorHost {
         return true
     }
 
-    private fun pace(refreshHz: Float, fpsLimit: Int) {
+    private var blackFrameInsertion = false
+    private var pictureHolds = 0
+
+    private fun pace(refreshHz: Float, fpsLimit: Int, layerFpsLimit: Int, frameRateVote: Float) {
         WaylandCompositor.nativeSetFpsLimit(fpsLimit)
-        WaylandCompositor.nativeSetLayerFrameRate(if (fpsLimit > 0) fpsLimit.toFloat() else refreshHz)
+        surfaceFrameRate = SessionPrefs.layerFrameRate(layerFpsLimit, frameRateVote, blackFrameInsertion)
+        applySurfaceFrameRate()
+        WaylandCompositor.nativeSetLayerFrameRate(surfaceFrameRate)
         WaylandCompositor.nativeSetOutputRefreshRate(refreshHz)
         SessionState.refreshHz = refreshHz
     }
 
     @Synchronized
-    fun updatePacing(refreshHz: Float, fpsLimit: Int) {
-        if (started) pace(refreshHz, fpsLimit)
+    fun updatePacing(refreshHz: Float, fpsLimit: Int, layerFpsLimit: Int = fpsLimit, frameRateVote: Float = refreshHz) {
+        if (started) pace(refreshHz, fpsLimit, layerFpsLimit, frameRateVote)
+    }
+
+    @Synchronized
+    fun setBlackFrameInsertion(on: Boolean, refreshHz: Float, fpsLimit: Int, layerFpsLimit: Int = fpsLimit, frameRateVote: Float = refreshHz) {
+        blackFrameInsertion = on
+        WaylandCompositor.nativeSetBlackFrameInsertion(on)
+        if (started) pace(refreshHz, fpsLimit, layerFpsLimit, frameRateVote)
+    }
+
+    /** Presents only pictures until the matching release; false when nothing is strobing. */
+    @Synchronized
+    fun holdPicture(): Boolean {
+        if (!started || !blackFrameInsertion) return false
+        if (pictureHolds++ == 0) WaylandCompositor.nativeSetPictureHold(true)
+        return true
+    }
+
+    @Synchronized
+    fun releasePicture() {
+        if (pictureHolds == 0) return
+        if (--pictureHolds == 0) WaylandCompositor.nativeSetPictureHold(false)
     }
 
     @Synchronized
@@ -102,7 +151,31 @@ object CompositorHost {
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(rearm, 600)
     }
 
+    private var surfaceFrameRate = 0f
+    private var appliedSurfaceFrameRate = Float.NaN
     private var attached: Surface? = null
+        set(value) {
+            field = value
+            appliedSurfaceFrameRate = Float.NaN
+            applySurfaceFrameRate()
+        }
+
+    private fun applySurfaceFrameRate() {
+        val surface = attached ?: return
+        if (Build.VERSION.SDK_INT < 30 || !surface.isValid || appliedSurfaceFrameRate == surfaceFrameRate) return
+        try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                surface.setFrameRate(surfaceFrameRate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT, Surface.CHANGE_FRAME_RATE_ALWAYS)
+            } else {
+                surface.setFrameRate(surfaceFrameRate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+            }
+            appliedSurfaceFrameRate = surfaceFrameRate
+        } catch (t: IllegalArgumentException) {
+            Log.w("CompositorHost", "surface frame rate", t)
+        } catch (t: IllegalStateException) {
+            Log.w("CompositorHost", "surface frame rate", t)
+        }
+    }
 
     @Synchronized
     fun attachXr() {
@@ -123,18 +196,27 @@ object CompositorHost {
 
     private fun resumeVsync() {
         if (vsyncRunning) return
-        val callback = vsyncCallback(++vsyncGeneration)
+        val generation = ++vsyncGeneration
         vsyncRunning = true
         WaylandCompositor.nativeLog("screen", if (ownVsyncThread) "screen tick runs on its own display-priority thread" else "screen tick runs on the main thread")
         if (!ownVsyncThread) {
-            Choreographer.getInstance().postFrameCallback(callback)
+            postVsync(generation)
             return
         }
-        vsyncHandler.post { Choreographer.getInstance().postFrameCallback(callback) }
+        vsyncHandler.post {
+            synchronized(this) {
+                if (!vsyncRunning || generation != vsyncGeneration) return@post
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || !WaylandCompositor.nativeStartVsync()) {
+                    postVsync(generation)
+                }
+            }
+        }
     }
 
     private fun pauseVsync() {
         vsyncRunning = false
+        ++vsyncGeneration
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) WaylandCompositor.nativeStopVsync()
     }
 
     @Synchronized
@@ -144,4 +226,9 @@ object CompositorHost {
     }
 
     val isStarted: Boolean get() = started
+
+    fun unusableForNewSession(
+        sessionRunning: Boolean,
+        deviceUnusable: () -> Boolean = WaylandCompositor::displayDeviceUnusable,
+    ): Boolean = started && !sessionRunning && deviceUnusable()
 }

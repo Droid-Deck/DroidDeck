@@ -13,11 +13,12 @@ object GamesFolderMigration {
 
     @Synchronized
     fun run(context: Context) {
+        repathInternalGuest(context)
         val dirs = SessionPrefs.addedGamesDirs(context)
         if (dirs.isEmpty()) return
         val roots = legacyRoots(SessionPrefs.gameFolderBinds(context).map { it.first } + dirs)
             .filter { root -> root.host.path in dirs }
-        SessionPrefs.setGameFolderBinds(context, SessionPrefs.gameFolderBinds(context) + roots.map { it.host.path to it.guest })
+        SessionPrefs.updateGameFolderBinds(context) { binds -> binds + roots.map { it.host.path to it.guest } }
         val removed = SessionPrefs.removedAddedGames(context).toSet()
         val entries = AddedExes.list(context).map { it.folder }.toMutableSet()
         val storeRoots = StoreInstallRoot.roots(context).map { it.absolutePath }
@@ -58,12 +59,33 @@ object GamesFolderMigration {
         SessionPrefs.setGamesFoldersMigrated(context)
     }
 
+    private fun repathInternalGuest(context: Context) {
+        if (SessionPrefs.gameFolderBinds(context).none { it.second == StoreInstallRoot.INTERNAL_GUEST }) return
+        SessionPrefs.updateGameFolderBinds(context, ::repathedBinds)
+    }
+
+    private fun repathedBinds(binds: List<Pair<String, String>>): List<Pair<String, String>> {
+        val hosts = binds.map { it.first }
+        val roots = legacyRoots(hosts).associateBy { it.host.path }
+        val taken = binds.map { it.second }.filter { it != StoreInstallRoot.INTERNAL_GUEST }.toMutableSet()
+        return binds.map { (host, guest) ->
+            if (guest != StoreInstallRoot.INTERNAL_GUEST) return@map host to guest
+            val base = roots.getValue(host).guest
+            var next = base
+            var n = 2
+            while (next in taken) next = "$base-${n++}"
+            taken.add(next)
+            host to next
+        }
+    }
+
     internal fun legacyRoots(paths: List<String>): List<AddedGames.Root> {
         val hosts = paths.distinct().map { File(it) }
         val names = hosts.groupingBy { it.name.lowercase() }.eachCount()
         return hosts.map { host ->
             val name = host.name.ifEmpty { "games" }
-            val guestName = if ((names[name.lowercase()] ?: 0) > 1) name + "-" + "%08x".format(CRC32().apply { update(host.path.toByteArray()) }.value).take(4) else name
+            val clash = (names[name.lowercase()] ?: 0) > 1 || "${AddedGames.GUEST_DIR}/$name" == StoreInstallRoot.INTERNAL_GUEST
+            val guestName = if (clash) name + "-" + "%08x".format(CRC32().apply { update(host.path.toByteArray()) }.value).take(4) else name
             AddedGames.Root(host, "${AddedGames.GUEST_DIR}/$guestName")
         }
     }

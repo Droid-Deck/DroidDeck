@@ -28,6 +28,7 @@ object SessionEvents {
             SessionState.guestPid = -1
             SessionState.installing = null
             SessionState.stopRequested = false
+            SessionState.gameLaunchPending = false
             SessionState.program = null
             SessionState.programArgs = emptyList()
             SessionState.steamUi = null

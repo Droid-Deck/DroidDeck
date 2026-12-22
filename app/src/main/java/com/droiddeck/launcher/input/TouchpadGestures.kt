@@ -9,6 +9,7 @@ import kotlin.math.hypot
 class TouchpadGestures(
     private val slopPx: Float,
     private val listener: PointerGestures.Listener,
+    private val holdDrags: Boolean = true,
 ) {
     var x = 0f
         private set
@@ -17,6 +18,11 @@ class TouchpadGestures(
     var bounds: android.graphics.RectF = android.graphics.RectF(0f, 0f, 1f, 1f)
     var sensitivity = 1.15f
     var desktop = false
+    var clicks = true
+        set(value) {
+            if (field != value) lastTapAt = 0L
+            field = value
+        }
 
     private val handler = Handler(Looper.getMainLooper())
     private var lastX = 0f
@@ -28,6 +34,7 @@ class TouchpadGestures(
     private var held = false
     private var secondDownAt = 0L
     private var secondWasTap = false
+    private var pressed = false
     private var twoFingers = false
     private var scrollAnchorX = 0f
     private var scrollAnchorY = 0f
@@ -50,12 +57,17 @@ class TouchpadGestures(
         held = true
         dragging = true
         listener.onLongPress()
-        listener.onButton(PointerGestures.BTN_LEFT, true, x, y)
+        press(PointerGestures.BTN_LEFT)
     }
     private val clickUp = Runnable { releaseClick() }
 
+    private fun press(button: Int) {
+        if (clicks) listener.onButton(button, true, x, y)
+    }
+
     private fun click(button: Int) {
         releaseClick()
+        if (!clicks) return
         listener.onButton(button, true, x, y)
         clicked = button
         handler.postDelayed(clickUp, TouchTiming.CLICK_MS)
@@ -80,6 +92,15 @@ class TouchpadGestures(
         lastTapAt = 0L
     }
 
+    fun buttonPressed() {
+        pressed = true
+        handler.removeCallbacks(longPress)
+        releaseClick()
+        travelled = slopPx + 1f
+        secondWasTap = false
+        lastTapAt = 0L
+    }
+
     fun place(px: Float, py: Float) {
         x = px.coerceIn(bounds.left, bounds.right)
         y = py.coerceIn(bounds.top, bounds.bottom)
@@ -90,7 +111,7 @@ class TouchpadGestures(
         val dy = py - lastY
         lastX = px; lastY = py
         travelled += abs(dx) + abs(dy)
-        if (travelled > slopPx) {
+        if ((!clicks && (dx != 0f || dy != 0f)) || travelled > slopPx) {
             handler.removeCallbacks(longPress)
             val speed = abs(dx) + abs(dy)
             val gain = sensitivity * (1f + minOf(speed / 40f, 1.5f))
@@ -105,15 +126,15 @@ class TouchpadGestures(
                 releaseClick()
                 lastX = event.x; lastY = event.y
                 downAt = event.eventTime
-                travelled = 0f; held = false; twoFingers = false; scrolled = false; secondWasTap = false
+                travelled = 0f; held = false; twoFingers = false; scrolled = false; secondWasTap = false; pressed = false
                 fingers = 1; pinching = false
                 anchorId = event.getPointerId(0); moverId = -1; holdDrag = false; scrollLocked = false
-                if (event.eventTime - lastTapAt < TouchTiming.DOUBLE_TAP_MS) {
+                if (clicks && event.eventTime - lastTapAt < TouchTiming.DOUBLE_TAP_MS) {
                     dragging = true
-                    listener.onButton(PointerGestures.BTN_LEFT, true, x, y)
+                    press(PointerGestures.BTN_LEFT)
                 } else {
                     dragging = false
-                    handler.postDelayed(longPress, TouchTiming.HOLD_MS)
+                    if (clicks && holdDrags) handler.postDelayed(longPress, TouchTiming.HOLD_MS)
                 }
                 return true
             }
@@ -132,7 +153,7 @@ class TouchpadGestures(
                 if (holdDrag) return true
                 twoFingers = true
                 secondDownAt = event.eventTime
-                secondWasTap = true
+                secondWasTap = !pressed
                 scrollAnchorX = (event.getX(0) + event.getX(1)) / 2f
                 scrollAnchorY = (event.getY(0) + event.getY(1)) / 2f
                 pinchSpan = span(event)
@@ -143,7 +164,7 @@ class TouchpadGestures(
                 val mi = if (moverId == -1) -1 else event.findPointerIndex(moverId)
                 if (ai >= 0 && mi >= 0) {
                     val mx = event.getX(mi); val my = event.getY(mi)
-                    if (!holdDrag && !scrolled && !scrollLocked) {
+                    if (holdDrags && !holdDrag && !scrolled && !scrollLocked) {
                         val anchorMoved = abs(event.getX(ai) - anchorStartX) + abs(event.getY(ai) - anchorStartY)
                         val moverMoved = abs(mx - moverStartX) + abs(my - moverStartY)
                         if (anchorMoved >= slopPx) {
@@ -153,7 +174,7 @@ class TouchpadGestures(
                             secondWasTap = false
                             if (!dragging) {
                                 dragging = true
-                                listener.onButton(PointerGestures.BTN_LEFT, true, x, y)
+                                press(PointerGestures.BTN_LEFT)
                             }
                         }
                     }
@@ -239,7 +260,9 @@ class TouchpadGestures(
                     lastX = event.getX(it); lastY = event.getY(it)
                 }
                 if (desktop && scrolled && event.pointerCount == 2) listener.onScrollEnd()
-                if (fingers >= 3) {
+                if (event.flags and MotionEvent.FLAG_CANCELED != 0) {
+                    secondWasTap = false
+                } else if (fingers >= 3) {
                     if (event.pointerCount == 2 && secondWasTap && !scrolled && event.eventTime - downAt < TouchTiming.TAP_MS * 2 &&
                         !listener.onThreeFingerTap())
                         click(PointerGestures.BTN_MIDDLE)
@@ -252,7 +275,10 @@ class TouchpadGestures(
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 handler.removeCallbacks(longPress)
-                val cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL
+                val cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL || event.flags and MotionEvent.FLAG_CANCELED != 0
+                // A cancel with two fingers still down ends the scroll that their lift would have ended.
+                if (desktop && scrolled && event.actionMasked == MotionEvent.ACTION_CANCEL && event.pointerCount >= 2)
+                    listener.onScrollEnd()
                 when {
                     dragging -> listener.onButton(PointerGestures.BTN_LEFT, false, x, y)
                     twoFingers -> {

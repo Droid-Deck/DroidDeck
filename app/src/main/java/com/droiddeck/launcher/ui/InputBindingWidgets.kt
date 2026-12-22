@@ -13,10 +13,10 @@ import com.droiddeck.launcher.R
 import com.droiddeck.launcher.input.*
 
 @Composable
-internal fun actionLabel(action: InputAction): String {
+internal fun actionLabel(action: InputAction, kit: PadKit? = null): String {
     val context = LocalContext.current
     return when (action) {
-        is InputAction.Native -> action.target?.let { stringResource(R.string.input_native_target, it.label) } ?: stringResource(R.string.input_native)
+        is InputAction.Native -> action.target?.let { stringResource(R.string.input_native_target, kit?.label(it) ?: it.label) } ?: stringResource(R.string.input_native)
         InputAction.Disabled -> stringResource(R.string.input_disabled)
         is InputAction.Keys -> action.codes.joinToString(" + ") { pcKeyLabel(context, it) }
         is InputAction.MouseButton -> stringResource(when (action.code) { 272 -> R.string.input_mouse_left; 273 -> R.string.input_mouse_right; else -> R.string.input_mouse_middle })
@@ -33,6 +33,8 @@ internal fun commandLabel(command: InputCommand) = stringResource(when (command)
     InputCommand.KEYBOARD -> R.string.input_command_keyboard
     InputCommand.STEAM -> R.string.input_command_steam
     InputCommand.QUICK_ACCESS -> R.string.input_command_qam
+    InputCommand.GAME_ZOOM_IN -> R.string.input_command_zoom_in
+    InputCommand.GAME_ZOOM_OUT -> R.string.input_command_zoom_out
 })
 
 @Composable

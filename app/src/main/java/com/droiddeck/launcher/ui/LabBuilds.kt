@@ -3,6 +3,9 @@ package com.droiddeck.launcher.ui
 import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,8 +29,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -41,7 +47,7 @@ import com.droiddeck.launcher.lab.LabOverlay
  * [onRebuild] offers to build a kept one again for this install, when something can.
  */
 @Composable
-internal fun LabBuilds(sessionRunning: Boolean = false, onRebuild: ((LabOverlay.Info) -> Unit)? = null) {
+internal fun LabBuilds(sessionRunning: Boolean = false, header: (@Composable () -> Unit)? = null, onRebuild: ((LabOverlay.Info) -> Unit)? = null) {
     val context = LocalContext.current
     var version by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
@@ -54,6 +60,7 @@ internal fun LabBuilds(sessionRunning: Boolean = false, onRebuild: ((LabOverlay.
     val paused = active == null && current != null && LabOverlay.skipped == LabOverlay.SKIPPED_APP_IMAGE
     val restartFailed = stringResource(R.string.lab_restart_failed)
     val canRestart = !busy && !sessionRunning
+    var showKept by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
 
     /** Android may have given the APK an app image again, which a Lab build cannot load over. */
     fun restart() {
@@ -73,8 +80,8 @@ internal fun LabBuilds(sessionRunning: Boolean = false, onRebuild: ((LabOverlay.
 
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
-    Column(Modifier.fillMaxWidth().padding(top = 18.dp)) {
-        Text(
+    Column(Modifier.fillMaxWidth().padding(top = if (header == null) 18.dp else 0.dp)) {
+        if (header != null) header() else Text(
             stringResource(R.string.lab_builds).uppercase(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.5.sp,
             color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 2.dp, top = 2.dp, bottom = 10.dp),
         )
@@ -99,7 +106,29 @@ internal fun LabBuilds(sessionRunning: Boolean = false, onRebuild: ((LabOverlay.
                     PrimaryButton(stringResource(R.string.lab_restart), compact = true, enabled = canRestart) { restart() }
                 }
             }
-            for (build in saved) rows += {
+            val foldKept = (current != null || pending != null) && saved.isNotEmpty()
+            if (foldKept) rows += {
+                val src = remember { MutableInteractionSource() }
+                val toggle = { showKept = !showKept }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().paneItem("lab:kept")
+                        .background(if (rememberHot(src)) pal.signal.copy(alpha = 0.14f) else Color.Transparent)
+                        .hoverable(src).clickable(interactionSource = src, indication = null, role = Role.Button, onClick = toggle)
+                        .controllerConfirm(onClick = toggle)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                ) {
+                    Text(
+                        pluralStringResource(R.plurals.lab_kept_count, saved.size, saved.size), fontSize = 14.sp,
+                        color = colors.onSurfaceVariant, modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        stringResource(if (showKept) R.string.common_hide else R.string.common_show), fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold, color = pal.signal,
+                    )
+                }
+            }
+            if (!foldKept || showKept) for (build in saved) rows += {
                 var armed by remember(build.dir) { mutableStateOf(false) }
                 val info = build.info
                 BuildRow(

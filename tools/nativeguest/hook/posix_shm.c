@@ -1,34 +1,25 @@
 // Part of libddnatv-hook.so, included by ddnatv-hook.c.
 //
-// shm_open() and shm_unlink() of glibc open /dev/shm/NAME with a system call of their own, which
-// the path hooks never see and Android has no /dev/shm for. They go through open() and unlink()
-// here, which map /dev/shm.
+// shm_open(), shm_unlink() and the named semaphores of glibc open /dev/shm/NAME with system calls
+// of their own, which the path hooks never see and Android has no /dev/shm for. They go through
+// open(), renameat2() and unlink() here, which map /dev/shm.
 
 #ifndef DDNATV_HOST_TEST
 
-static int posix_shm_path(const char *name, char *path, size_t size) {
-    if (!name) { errno = EINVAL; return -1; }
-    while (*name == '/') name++;
-    size_t len = strlen(name);
-    if (len == 0 || len > NAME_MAX || strchr(name, '/') || strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
-        errno = len > NAME_MAX ? ENAMETOOLONG : EINVAL;
-        return -1;
-    }
-    if (snprintf(path, size, "/dev/shm/%s", name) >= (int)size) { errno = ENAMETOOLONG; return -1; }
-    return 0;
-}
+#include "../../linuxfs/preload/named_semaphores.h"
 
 int shm_open(const char *name, int oflag, mode_t mode) {
     char path[PATH_MAX];
-    if (posix_shm_path(name, path, sizeof(path)) < 0) return -1;
+    if (posix_shm_path(name, "", path, sizeof(path)) < 0) return -1;
     return open(path, (oflag & (O_ACCMODE | O_CREAT | O_EXCL | O_TRUNC)) | O_NOFOLLOW | O_CLOEXEC, mode);
 }
 
 int shm_unlink(const char *name) {
     char path[PATH_MAX];
-    if (posix_shm_path(name, path, sizeof(path)) < 0) return -1;
+    if (posix_shm_path(name, "", path, sizeof(path)) < 0) return -1;
     return unlink(path);
 }
+
 
 #endif /* !DDNATV_HOST_TEST */
 
@@ -90,12 +81,31 @@ int posix_spawn_file_actions_addclosefrom_np(posix_spawn_file_actions_t *actions
     return e ? 0 : ENOMEM;
 }
 
+static const char *rewrite_spawn_action_path(const char *path, int follow, char *buf, size_t size) {
+    if (!path || path[0] != '/') return path;
+    int saved = errno;
+    const char *target = follow ? rewrite_path_follow(path, buf, size) : rewrite_path(path, buf, size);
+    errno = saved;
+    return target;
+}
+
 int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t *actions, int fd, const char *path, int oflag, mode_t mode) {
     static int (*orig)(posix_spawn_file_actions_t *, int, const char *, int, mode_t) = NULL;
     if (!orig) orig = (int (*)(posix_spawn_file_actions_t *, int, const char *, int, mode_t))dlsym(RTLD_NEXT, "posix_spawn_file_actions_addopen");
-    int ret = orig ? orig(actions, fd, path, oflag, mode) : ENOSYS;
+    char buf[PATH_MAX];
+    int follow = !(oflag & O_NOFOLLOW) && ((oflag & (O_CREAT | O_EXCL)) != (O_CREAT | O_EXCL));
+    const char *target = rewrite_spawn_action_path(path, follow, buf, sizeof(buf));
+    int ret = orig ? orig(actions, fd, target, oflag, mode) : ENOSYS;
     if (ret == 0) closefrom_note_target(actions, fd);
     return ret;
+}
+
+int posix_spawn_file_actions_addchdir_np(posix_spawn_file_actions_t *actions, const char *path) {
+    static int (*orig)(posix_spawn_file_actions_t *, const char *) = NULL;
+    if (!orig) orig = (int (*)(posix_spawn_file_actions_t *, const char *))dlsym(RTLD_NEXT, "posix_spawn_file_actions_addchdir_np");
+    char buf[PATH_MAX];
+    const char *target = rewrite_spawn_action_path(path, 1, buf, sizeof(buf));
+    return orig ? orig(actions, target) : ENOSYS;
 }
 
 int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t *actions, int fd, int newfd) {

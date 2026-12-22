@@ -23,8 +23,8 @@ cat() {
 }
 '''
         paths = ' '.join(f'/sys/devices/system/cpu/cpu{i}/cpufreq/cpuinfo_max_freq' for i in range(8))
-        function = function.replace('/sys/devices/system/cpu/cpu[0-9]*/cpufreq/cpuinfo_max_freq', paths)
-        env = dict(os.environ, mode=mode, BL_GAME_CPUS=cpus, BL_PIN_CORES=pin)
+        function = function.replace('"$root"/cpu[0-9]*/cpufreq/cpuinfo_max_freq', paths)
+        env = dict(os.environ, mode=mode, DD_GAME_CPUS=cpus, DD_PIN_CORES=pin)
         result = subprocess.run(['bash', '-c', script + function + '\nprogram_cores\n'],
                                 env=env, capture_output=True, text=True, timeout=10)
         self.assertEqual(0, result.returncode, result.stderr)
@@ -40,8 +40,8 @@ cat() {
     def test_disabled_pinning_takes_precedence_over_explicit_cores(self):
         self.assertEqual('', self.cores('run', '6,7', pin='0'))
 
-    def test_desktop_keeps_its_fast_core_default(self):
-        self.assertEqual('6,7', self.cores('lxqt'))
+    def test_desktop_leaves_two_performance_clusters_unrestricted(self):
+        self.assertEqual('', self.cores('lxqt'))
 
     def test_desktop_preserves_an_explicit_core_selection(self):
         self.assertEqual('0,1,2', self.cores('lxqt', '0,1,2'))

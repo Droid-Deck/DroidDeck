@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.frontend.UserAppShortcuts
 import com.droiddeck.launcher.runtime.UserApps
 
 object UserAppsState {
@@ -43,7 +44,9 @@ object UserAppsState {
 
     fun remove(context: Context, target: UserApps.App) {
         updates = updates - target.key
-        run(context, target.name, R.string.user_apps_removed) { app, progress -> UserApps.remove(app, target, progress) }
+        run(context, target.name, R.string.user_apps_removed) { app, progress ->
+            UserAppShortcuts.afterRemoval(UserApps.remove(app, target, progress)) { UserAppShortcuts.disable(app, target) }
+        }
     }
 
     fun edit(context: Context, target: UserApps.App, name: String, icon: String?, fex: String? = null) =

@@ -445,12 +445,63 @@ static void load_app_ids(void) {
     __atomic_store_n(&g_app_uid, uid, __ATOMIC_RELAXED);
 }
 
+// DDNATV_USER=app: this process and what it starts run as the app's own user, an ordinary user
+// ("deck"), instead of root. Its ids, its files' owners and its peers' ids are then the kernel's,
+// so programs that refuse root (Firefox, Chromium, makepkg) or compare owners need no exception.
+// DDNATV_BECOME in a started program's environment ("root" for sudo, "app" for droiddeck-user)
+// changes the user for that program and everything it starts (env.c).
+static int g_user_mode = -1;
+
+static int app_user_mode(void) {
+    int mode = __atomic_load_n(&g_user_mode, __ATOMIC_RELAXED);
+    if (mode < 0) {
+        const char *value = getenv("DDNATV_USER");
+        mode = value && strcmp(value, "app") == 0;
+        __atomic_store_n(&g_user_mode, mode, __ATOMIC_RELAXED);
+    }
+    return mode;
+}
+
+static uid_t app_uid_now(void) {
+    if (__atomic_load_n(&g_app_uid, __ATOMIC_RELAXED) == (uid_t)-1) load_app_ids();
+    return __atomic_load_n(&g_app_uid, __ATOMIC_RELAXED);
+}
+
+static gid_t app_gid_now(void) {
+    if (__atomic_load_n(&g_app_uid, __ATOMIC_RELAXED) == (uid_t)-1) load_app_ids();
+    return __atomic_load_n(&g_app_gid, __ATOMIC_RELAXED);
+}
+
+// What the process calls its own user and group: root's, or the app's in app user mode
+static uid_t presented_uid(void) { return app_user_mode() ? app_uid_now() : 0; }
+static gid_t presented_gid(void) { return app_user_mode() ? app_gid_now() : 0; }
+
+// Whether a set*id() call may set these ids (-1 leaves one as it is): root may set any; an ordinary
+// user only the one it has, as there is no other to have
+static int may_set_ids(int group, uint32_t a, uint32_t b, uint32_t c) {
+    if (!app_user_mode()) return 1;
+    uint32_t own = group ? (uint32_t)app_gid_now() : (uint32_t)app_uid_now();
+    uint32_t ids[3] = {a, b, c};
+    for (int i = 0; i < 3; i++) {
+        if (ids[i] != UINT32_MAX && ids[i] != own) return 0;
+    }
+    return 1;
+}
+
+#define ANDROID_MEDIA_RW_GID ((gid_t)1023)
+
 static void present_owner_as_root(uid_t *uid, gid_t *gid) {
     if (__atomic_load_n(&g_app_uid, __ATOMIC_RELAXED) == (uid_t)-1) load_app_ids();
     uid_t app_uid = __atomic_load_n(&g_app_uid, __ATOMIC_RELAXED);
     gid_t app_gid = __atomic_load_n(&g_app_gid, __ATOMIC_RELAXED);
     if (app_uid == (uid_t)-1) return;
+    if (app_user_mode()) {
+        // Shared storage is the user's, as it is root's otherwise
+        if (uid && gid && *gid == ANDROID_MEDIA_RW_GID) *uid = app_uid;
+        return;
+    }
     if (uid && *uid == app_uid) *uid = 0;
+    if (uid && gid && *gid == ANDROID_MEDIA_RW_GID) *uid = 0;
     if (gid && *gid == app_gid) *gid = 0;
 }
 

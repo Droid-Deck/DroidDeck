@@ -13,7 +13,7 @@ object ComponentUpdates {
     const val BOOTED_SECONDS = 60L
     const val FAILED_BOOTS_BEFORE_ROLLBACK = 2
 
-    data class Line(val key: String, val comp: String, val prefix: String)
+    data class Line(val key: String, val comp: String, val prefix: String, val release: String = ComponentsManager.DD_NIGHTLY)
 
     val LINES = listOf(
         Line("dxvk", "dxvk", "DD-dxvk-"),
@@ -21,11 +21,18 @@ object ComponentUpdates {
         Line("vkd3d", "vkd3d", "DD-vkd3d-proton-"),
         Line("vkd3d-arm64ec", "vkd3d", "DD-vkd3d-proton-arm64ec-"),
         Line("fex", "fex", "DD-FEXCore-"),
+        Line("fex-bionic", "fex", "FEXCore-", ComponentsManager.DD_BIONIC),
     )
 
     private val OWN_PREFIX = ProtonExtras.tools.first { it.id == ProtonExtras.OWN }.prefix
 
     fun follows(p: ComponentsManager.Proton): Boolean = !p.valve && p.dir.name.startsWith(OWN_PREFIX)
+
+    fun autoFollows(p: ComponentsManager.Proton, comp: String): Boolean =
+        follows(p) || (comp == "fex" && !p.valve && ComponentsManager.bionicTool(p.dir.name))
+
+    fun fexLine(p: ComponentsManager.Proton): Line =
+        if (ComponentsManager.bionicTool(p.dir.name)) LINES.first { it.release == ComponentsManager.DD_BIONIC } else line("fex", false)
 
     fun ownId(protonId: String): Boolean = protonId.startsWith(ComponentsManager.safeName(OWN_PREFIX))
 
@@ -34,8 +41,8 @@ object ComponentUpdates {
         choices: Map<String, Map<String, ComponentsManager.Choice>>,
         placed: Set<String>,
     ): List<Pair<ComponentsManager.Proton, String>> =
-        protons.filterNot(::follows).flatMap { p ->
-            choices[p.id].orEmpty().filter { (_, c) -> !c.auto && c.protonVersion == p.version && c.file in placed }.keys.map { p to it }
+        protons.flatMap { p ->
+            choices[p.id].orEmpty().filter { (comp, c) -> !autoFollows(p, comp) && !c.auto && c.protonVersion == p.version && c.file in placed }.keys.map { p to it }
         }
 
     fun unseen(
@@ -53,13 +60,14 @@ object ComponentUpdates {
 
     fun pick(items: List<ComponentsManager.CatalogItem>, line: Line, bad: Set<String>): ComponentsManager.CatalogItem? {
         val newestBad = bad.filter { belongs(it, line) }.maxWithOrNull { a, b -> ProtonExtras.compareVersions(a, b) }
-        return items.filter { it.release == ComponentsManager.DD_NIGHTLY && it.comp == line.comp && belongs(it.file, line) }
+        return items.filter { it.release == line.release && it.comp == line.comp && belongs(it.file, line) }
             .filter { newestBad == null || ProtonExtras.compareVersions(it.file, newestBad) > 0 }
             .maxWithOrNull { a, b -> ProtonExtras.compareVersions(a.file, b.file) }
     }
 
     fun belongs(file: String, line: Line): Boolean =
-        file.startsWith(line.prefix) && file.removePrefix(line.prefix).firstOrNull()?.isDigit() == true
+        file.startsWith(line.prefix) && file.removePrefix(line.prefix).firstOrNull()?.isDigit() == true &&
+            (line.comp != "fex" || ComponentsManager.bionicFex(file) == (line.release == ComponentsManager.DD_BIONIC))
 
     fun arm64ec(pe: ByteArray): Boolean? = runCatching {
         val b = ByteBuffer.wrap(pe).order(ByteOrder.LITTLE_ENDIAN)
@@ -97,29 +105,59 @@ object ComponentUpdates {
     fun needsArm64x(line: Line, stocks: List<Boolean?>): Boolean =
         line.key.endsWith("-arm64ec") && stocks.any { it != false }
 
-    data class Launch(val app: String, val tool: String, val start: String, val seconds: Long)
+    data class Launch(
+      val app: String, val tool: String, val start: String, val seconds: Long,
+      val processId: Long? = null, val occurrence: Int = 1,
+    ) {
+      val boundaryKey get() = "$tool/$app" + (processId?.let { "/$it" } ?: "")
+      val startKey get() = "$app $start $processId"
+    }
 
     private val PROCESS = Regex("""^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)] Game process (added|removed)\s*: AppID (\d+)(?: "(.*))?""")
     private val TOOL = Regex("""compatibilitytools\.d/([^/'"]+)['"]?/|steamapps/common/([^/'"]+)['"]?/proton""")
 
-    fun launches(log: Sequence<String>, after: String): List<Launch> {
-        val format = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
-        val open = HashMap<String, Pair<String, String>>()
-        val out = ArrayList<Launch>()
+    private val START_PID = Regex("""", ProcID (\d+)(?:, IP [^"]*)?$""")
+
+    private fun launchStart(process: MatchResult): Launch? {
+      val command = process.groupValues[4]
+      val tool = TOOL.find(command)?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } } ?: return null
+      val pid = START_PID.find(command)?.groupValues?.get(1)?.toLongOrNull()
+      return Launch(process.groupValues[3], tool, process.groupValues[1], 0, pid)
+    }
+
+    internal fun startsAt(log: List<String>, stamp: String) = log.asSequence()
+      .filter { it.startsWith("[$stamp]") }
+      .mapNotNull { PROCESS.find(it) }
+      .filter { it.groupValues[2] == "added" }
+      .mapNotNull(::launchStart)
+      .groupingBy { it.boundaryKey }.eachCount()
+
+    internal fun openStarts(log: Sequence<String>, after: String, closed: (Launch, String) -> Unit = { _, _ -> }): Collection<Launch> {
+        val open = HashMap<String, Launch>()
+        val counts = HashMap<String, Int>()
         for (line in log) {
             val m = PROCESS.find(line) ?: continue
             val (time, what, app) = m.destructured
             if (time <= after) continue
             if (what == "added") {
-                val tool = TOOL.find(m.groupValues[4])?.let { t -> t.groupValues[1].ifEmpty { t.groupValues[2] } } ?: continue
-                open[app] = time to tool
+                val launch = launchStart(m) ?: continue
+                val key = "$time/${launch.boundaryKey}"
+                val occurrence = (counts[key] ?: 0) + 1
+                counts[key] = occurrence
+                open[app] = launch.copy(occurrence = occurrence)
             } else {
-                val (start, tool) = open.remove(app) ?: continue
-                val seconds = runCatching { (format.parse(time)!!.time - format.parse(start)!!.time) / 1000 }.getOrNull() ?: continue
-                out += Launch(app, tool, start, seconds)
+                open.remove(app)?.let { closed(it, time) }
             }
         }
-        return out
+        return open.values
+    }
+
+    fun launches(log: Sequence<String>, after: String): List<Launch> = buildList {
+      val format = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+      openStarts(log, after) { launch, end ->
+        val seconds = runCatching { (format.parse(end)!!.time - format.parse(launch.start)!!.time) / 1000 }.getOrNull()
+        if (seconds != null) add(launch.copy(seconds = seconds))
+      }
     }
 
     data class Trial(
@@ -132,12 +170,12 @@ object ComponentUpdates {
 
     data class Verdict(val booted: Map<String, String>, val failed: Map<String, Int>, val rollBack: Boolean)
 
-    fun judge(trial: Trial, runs: List<Launch>): Verdict {
+    fun judge(trial: Trial, runs: List<Launch>, buildOf: ((Launch) -> String)? = null): Verdict {
         val booted = trial.booted.toMutableMap()
         val failed = trial.failed.toMutableMap()
         var rollBack = false
         for (run in runs) {
-            val build = if (trial.since.isNotEmpty() && run.start > trial.since) trial.current else trial.previous
+            val build = buildOf?.invoke(run) ?: if (trial.since.isNotEmpty() && run.start > trial.since) trial.current else trial.previous
             if (run.seconds >= BOOTED_SECONDS) {
                 booted[run.app] = build
                 if (build == trial.current) failed.remove(run.app)
@@ -161,7 +199,7 @@ object ComponentUpdates {
     fun stale(line: Line?, owned: Set<String>, stored: List<String>, keep: Set<String>, current: String, bad: Set<String> = emptySet()): List<String> {
         val ranked = line?.takeIf { belongs(current, it) }
         fun newer(file: String) = ranked != null && belongs(file, ranked) && ProtonExtras.compareVersions(file, current) > 0
-        return (owned + stored.filter { ranked != null && belongs(it, ranked) })
+        return (owned + stored.filter { ranked != null && ranked.release == ComponentsManager.DD_NIGHTLY && belongs(it, ranked) })
             .filter { it !in keep && ((it in bad && it in owned) || !newer(it)) }.distinct()
     }
 }

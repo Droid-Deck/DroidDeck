@@ -16,7 +16,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusGroup
@@ -76,11 +75,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -112,14 +111,15 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import com.droiddeck.launcher.HomeApp
 import com.droiddeck.launcher.HomeFolders
-import com.droiddeck.launcher.HomeFavorites
 import com.droiddeck.launcher.HomeHidden
+import com.droiddeck.launcher.HomeLibrary
 import com.droiddeck.launcher.HomeIcons
 import com.droiddeck.launcher.HomePins
 import com.droiddeck.launcher.IconPack
 import android.content.pm.ShortcutInfo
 import android.graphics.Bitmap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.withContext
 import com.droiddeck.launcher.HomeWidgets
@@ -152,14 +152,9 @@ private sealed interface AppEntry : AppEntryKey {
     }
 }
 
-private val FavoriteGold = Color(0xFFF5C542)
+private fun isFavoriteApp(app: HomeApp.LaunchableApp, favorites: Set<String>) = ANDROID_ENTRY + app.key in favorites
 
-private fun AppEntry.isFavorite(favorites: Set<String>) = this is AppEntry.App && app.key in favorites
-
-private fun List<AppEntry>.favoritesFirst(favorites: Set<String>): List<AppEntry> {
-    val (top, rest) = partition { it.isFavorite(favorites) }
-    return top + rest
-}
+private fun AppEntry.isFavorite(favorites: Set<String>) = this is AppEntry.App && isFavoriteApp(app, favorites)
 
 /** The focus id of the tile an entry is shown as. */
 private fun tileId(entry: AppEntry): String = "tile:" + if (entry is AppEntry.App) entry.app.key else entry.key
@@ -185,7 +180,7 @@ internal fun Context.findActivity(): Activity? {
     return null
 }
 
-private fun Modifier.menuKey(onMenu: () -> Unit): Modifier = onPreviewKeyEvent { event ->
+internal fun Modifier.menuKey(onMenu: () -> Unit): Modifier = onPreviewKeyEvent { event ->
     val k = event.nativeKeyEvent
     if (k.keyCode != KeyEvent.KEYCODE_BUTTON_Y && k.keyCode != KeyEvent.KEYCODE_MENU) false
     else {
@@ -302,7 +297,7 @@ internal interface AppEntryKey {
 @Composable
 internal fun AndroidAppsPage(s: FrontEndState, a: FrontEndActions, modifier: Modifier, onLaunch: (HomeApp.LaunchableApp) -> Unit) {
     val ctx = LocalContext.current
-    remember { HomeFolders.load(ctx); HomeWidgets.load(ctx); HomeHidden.load(ctx); HomeFavorites.load(ctx); AppsView.load(ctx); AppsGrid.load(ctx); true }
+    remember { HomeFolders.load(ctx); HomeWidgets.load(ctx); HomeHidden.load(ctx); HomeLibrary.load(ctx); LibraryFavorites.load(ctx); AppsView.load(ctx); AppsGrid.load(ctx); true }
     val colors = MaterialTheme.colorScheme
     val narrow = LocalNarrowPane.current
     val padH = if (narrow) 16.dp else 22.dp
@@ -321,10 +316,10 @@ internal fun AndroidAppsPage(s: FrontEndState, a: FrontEndActions, modifier: Mod
     val member: (String) -> HomeApp.LaunchableApp? = { byKey[it] ?: byPkg[it] }
     val pins = HomePins.pinned
     val hidden = HomeHidden.keys
-    val favorites = HomeFavorites.keys
     val q = query.trim()
     val filter = AppsView.filter
     val sort = AppsView.sort
+    val favorites = if (q.isEmpty() && filter != AppsView.HIDDEN) LibraryFavorites.keys else emptySet()
     val entries: List<AppEntry> = remember(s.androidApps, folders, q, filter, sort, pins, hidden, favorites) {
         val kept = s.androidApps.filter { AppsView.keeps(it) }
         val shortcuts = if (filter == AppsView.ALL) pins.map { AppEntry.Shortcut(it) } else emptyList()
@@ -333,18 +328,22 @@ internal fun AndroidAppsPage(s: FrontEndState, a: FrontEndActions, modifier: Mod
                 .sortedWith(compareBy<Pair<Int, AppEntry>> { it.first }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.second.label })
                 .map { it.second }
         } else if (filter != AppsView.ALL) {
-            kept.map { AppEntry.App(it) }.sortedWith(AppsView.comparator()).favoritesFirst(favorites)
+            kept.map { AppEntry.App(it) }.sortedWith(AppsView.comparator()).sortedByDescending { it.isFavorite(favorites) }
         } else {
             val folderEntries = folders.mapNotNull { f ->
                 val apps = f.apps.mapNotNull(member).filter { it.key !in hidden }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
                 if (apps.isEmpty()) null else AppEntry.Folder(f, apps)
             }
             val grouped = folderEntries.flatMap { f -> f.apps.map { it.key } }.toSet()
-            (folderEntries + kept.filter { it.key !in grouped || it.key in favorites }.map { AppEntry.App(it) } + shortcuts).sortedWith(AppsView.comparator()).favoritesFirst(favorites)
+            (folderEntries + kept.filter { it.key !in grouped || isFavoriteApp(it, favorites) }.map { AppEntry.App(it) } + shortcuts)
+                .sortedWith(AppsView.comparator()).sortedByDescending { it.isFavorite(favorites) }
         }
     }
-    val favoriteCount = if (q.isEmpty()) entries.takeWhile { it.isFavorite(favorites) }.size else 0
+    val sections = AppSections(entries.count { it.isFavorite(favorites) }, entries.size)
     val grid = rememberLazyGridState()
+    // The grid holds on to its first item in view, which would leave a section added above it off screen.
+    val atTop = remember(favorites) { Snapshot.withoutReadObservation { grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset == 0 } }
+    LaunchedEffect(favorites) { if (atTop) grid.scrollToItem(0) }
     LaunchedEffect(q, filter, sort) { grid.scrollToItem(0) }
     val widgetsShown = q.isEmpty() && filter == AppsView.ALL && HomeWidgets.widgets.isNotEmpty()
     val leadItems = if (widgetsShown) 1 else 0
@@ -402,31 +401,62 @@ internal fun AndroidAppsPage(s: FrontEndState, a: FrontEndActions, modifier: Mod
             }
             val front = LocalFrontFocus.current
             val steer = rememberCoroutineScope()
-            // Down goes to the tile straight below. The grid's own search only sees the tiles laid out so far, so above a short or
+            // The tile a move is heading to, by its id so that a list update cannot shift it, and the number of the latest move.
+            val aim = remember { arrayOfNulls<String>(1) }
+            val moves = remember { intArrayOf(0) }
+            val move = remember { arrayOfNulls<Job>(1) }
+            // Up and Down go to the tile straight above or below. The grid's own search works from where the tiles are drawn at that
+            // moment, so while a scroll is still catching up with fast presses it skips a row or drifts a column, and above a short or
             // unseen last row it lands on a tile further left; above a gap in a short last row the row's last tile takes it.
+            // Presses aim from the tile a move is already heading to, so none is lost before the focus lands.
             Box(Modifier.weight(1f).fillMaxWidth().onPreviewKeyEvent { event ->
                 val k = event.nativeKeyEvent
-                if (k.keyCode != KeyEvent.KEYCODE_DPAD_DOWN || front == null) return@onPreviewKeyEvent false
-                val from = entries.indexOfFirst { tileId(it) == front.last } - favoriteCount
+                val down = k.keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                if ((!down && k.keyCode != KeyEvent.KEYCODE_DPAD_UP) || front == null) return@onPreviewKeyEvent false
+                val aimed = aim[0]?.let { id -> entries.indexOfFirst { tileId(it) == id } } ?: -1
+                if (aim[0] != null && aimed < 0) {
+                    // The tile a move was heading to has left the list: that move is dropped and the press aims from the focus.
+                    move[0]?.cancel()
+                    aim[0] = null
+                }
+                val from = aimed.takeIf { it >= 0 } ?: entries.indexOfFirst { tileId(it) == front.last }
                 val columns = (grid.layoutInfo.visibleItemsInfo.maxOfOrNull { it.column } ?: 0) + 1
-                if (from < 0 || from / columns == (entries.lastIndex - favoriteCount) / columns) return@onPreviewKeyEvent false
+                if (from < 0) return@onPreviewKeyEvent false
+                // At the first or last row the press leaves the grid, unless a move has not landed yet: then it waits for it.
+                val to = (if (down) sections.below(from, columns) else sections.above(from, columns))
+                    ?: return@onPreviewKeyEvent aim[0] != null
                 if (k.action == KeyEvent.ACTION_DOWN) {
-                    val id = tileId(entries[favoriteCount + minOf(from + columns, entries.lastIndex - favoriteCount)])
-                    val shown = (front.attached[id] ?: 0) > 0
-                    if (!shown || runCatching { front.items.getValue(id).requestFocus() }.isFailure) steer.launch {
-                        // The row below is not laid out yet: bring it in, then take it.
-                        if (!shown) grid.scrollBy((grid.layoutInfo.visibleItemsInfo.firstOrNull { it.index == from + leadItems + (if (favoriteCount > 0) 1 else 0) }?.size?.height ?: 0).toFloat())
-                        focusSoon { front.items.getValue(id) }
+                    val id = tileId(entries[to])
+                    aim[0] = id
+                    val mine = ++moves[0]
+                    // A newer move replaces the one still on its way, so an older target cannot take focus after it lands.
+                    move[0]?.cancel()
+                    move[0] = steer.launch {
+                        try {
+                            // Show the row before it takes focus. The grid composes rows ahead of the view without placing them, and a
+                            // tile focused there neither scrolls in nor has a place for the next search to start from.
+                            // The first row of all brings the favorites header back with it.
+                            if (sections.favorites > 0 && sections.above(to, columns) == null) grid.reveal(leadItems)
+                            grid.reveal(leadItems + sections.gridIndex(to))
+                            if (moves[0] != mine) return@launch
+                            focusSoon { front.items.getValue(id) }
+                        } finally {
+                            // Also when a touch scroll cancels the reveal, so the edge rows do not keep waiting for a move that ended.
+                            // Only the latest move clears it: a cancelled one finishing late must not clear a newer move's target.
+                            if (moves[0] == mine) aim[0] = null
+                        }
                     }
                 }
                 true
             }) {
-                val scroller = q.isEmpty() && byName && entries.size - favoriteCount > 16
+                val scroller = q.isEmpty() && byName && entries.size - sections.favorites > 16
                 val tile: @Composable (AppEntry) -> Unit = { entry ->
                     when (entry) {
                         is AppEntry.App -> AppTile(
-                            entry.app, folderId = folders.firstOrNull { entry.app.key in it.apps }?.id, onLaunch = onLaunch, onNewFolder = newFolder, onChangeIcon = { iconFor = it },
-                            first = entry === entries.first(),
+                            entry.app, onLaunch = onLaunch, onNewFolder = newFolder,
+                            // Only a favorite is shown both in its folder and here.
+                            folderId = if (entry.isFavorite(favorites)) folders.firstOrNull { entry.app.key in it.apps }?.id else null,
+                            onChangeIcon = { iconFor = it }, first = entry === entries.first(),
                         )
                         is AppEntry.Shortcut -> PinnedTile(entry.pinned, first = entry === entries.first())
                         is AppEntry.Folder -> FolderTile(entry, first = entry === entries.first(), onOpen = { renameOnOpen = false; openFolder = entry.folder.id }) {
@@ -464,22 +494,18 @@ internal fun AndroidAppsPage(s: FrontEndState, a: FrontEndActions, modifier: Mod
                             },
                         )
                     }
-                    if (favoriteCount > 0) item(key = "favorites", span = { GridItemSpan(maxLineSpan) }) {
-                        BoxWithConstraints(
-                            Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(Shape12)
-                                .background(FavoriteGold.copy(alpha = 0.08f)).border(1.dp, FavoriteGold.copy(alpha = 0.3f), Shape12).padding(10.dp),
-                        ) {
-                            val cell = (if (narrow) 84 else 96).dp + AppsGrid.spacing.dp
-                            val count = ((maxWidth + 10.dp) / (cell + 10.dp)).toInt().coerceAtLeast(1)
-                            val width = with(LocalDensity.current) { ((constraints.maxWidth - 10.dp.roundToPx() * (count - 1)) / count).toDp() }
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                for (e in entries.take(favoriteCount)) key(e.key) { Box(Modifier.width(width)) { tile(e) } }
-                            }
+                    if (sections.favorites > 0) {
+                        item(key = "header:favorites", span = { GridItemSpan(maxLineSpan) }) {
+                            SectionHeader(stringResource(R.string.soundtracks_favorites), FavoritesColours.dot)
+                        }
+                        items(entries.take(sections.favorites), key = { it.key }) { tile(it) }
+                        if (sections.favorites < entries.size) item(key = "header:rest", span = { GridItemSpan(maxLineSpan) }) {
+                            SectionHeader(stringResource(R.string.apps_filter_all), colors.onSurfaceVariant)
                         }
                     }
-                    items(entries.drop(favoriteCount), key = { it.key }) { tile(it) }
+                    items(entries.drop(sections.favorites), key = { it.key }) { tile(it) }
                 }
-                if (scroller) AlphabetScroller(entries, favoriteCount, grid, leadItems, Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 4.dp, top = 8.dp, bottom = 8.dp))
+                if (scroller) AlphabetScroller(entries, sections, grid, leadItems, Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(end = 4.dp, top = 8.dp, bottom = 8.dp))
             }
         }
 
@@ -492,7 +518,7 @@ internal fun AndroidAppsPage(s: FrontEndState, a: FrontEndActions, modifier: Mod
             var last by remember { mutableStateOf(folder) }
             if (folder != null) last = folder
             last?.let { f ->
-                FolderSheet(f, f.apps.mapNotNull(member).filter { it.key !in hidden }.sortedWith(compareByDescending<HomeApp.LaunchableApp> { it.key in favorites }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.label }), renameOnOpen, onLaunch, newFolder, { iconFor = it }, onHoldFocus = { holdFocus = f.id }) {
+                FolderSheet(f, f.apps.mapNotNull(member).filter { it.key !in hidden }.sortedWith(compareByDescending<HomeApp.LaunchableApp> { isFavoriteApp(it, LibraryFavorites.keys) }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.label }), renameOnOpen, onLaunch, newFolder, { iconFor = it }, onHoldFocus = { holdFocus = f.id }) {
                     openFolder = null
                     renameOnOpen = false
                 }
@@ -512,6 +538,10 @@ internal fun AndroidAppsPage(s: FrontEndState, a: FrontEndActions, modifier: Mod
         }
     }
 }
+
+@Composable
+private fun SectionHeader(text: String, color: Color) =
+    Text(text, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = color, maxLines = 1, modifier = Modifier.padding(start = 2.dp))
 
 @Composable
 internal fun SwipeLock() {
@@ -586,23 +616,41 @@ private fun HeaderChoiceButton(
     }
 }
 
+/** Scrolls the least that shows item [index] whole inside the padding, a row at a time while it is still outside the laid out items. */
+private suspend fun LazyGridState.reveal(index: Int) {
+    repeat(4) {
+        val info = layoutInfo
+        val shown = info.visibleItemsInfo
+        val item = shown.firstOrNull { it.index == index }
+        val by = when {
+            item != null -> {
+                val bottom = item.offset.y + item.size.height - (info.viewportEndOffset - info.afterContentPadding)
+                if (item.offset.y < 0) item.offset.y else maxOf(bottom, 0)
+            }
+            index > (shown.lastOrNull() ?: return).index -> shown.last().size.height
+            index < shown.first().index -> -shown.first().size.height
+            else -> return
+        }
+        if (by == 0) return
+        scrollBy(by.toFloat())
+    }
+}
+
 @Composable
-private fun AlphabetScroller(entries: List<AppEntry>, favoriteCount: Int, grid: LazyGridState, leadItems: Int, modifier: Modifier) {
+private fun AlphabetScroller(entries: List<AppEntry>, sections: AppSections, grid: LazyGridState, leadItems: Int, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     val scope = rememberCoroutineScope()
-    val firstAt = remember(entries, favoriteCount) {
+    val firstAt = remember(entries, sections) {
         val map = LinkedHashMap<String, Int>()
-        entries.forEachIndexed { i, e -> if (i >= favoriteCount) map.putIfAbsent(indexLetter(e.label), i) }
+        entries.forEachIndexed { i, e -> if (i >= sections.favorites) map.putIfAbsent(indexLetter(e.label), i) }
         map
     }
     val letters = remember(firstAt) { firstAt.keys.toList() }
     var dragging by remember { mutableStateOf<String?>(null) }
-    val current by remember(entries, leadItems, favoriteCount) {
+    val current by remember(entries, sections, leadItems) {
         derivedStateOf {
-            val i = grid.firstVisibleItemIndex - leadItems
-            if (favoriteCount > 0 && i < 1) null
-            else entries.getOrNull((i + (if (favoriteCount > 0) favoriteCount - 1 else 0)).coerceIn(0, (entries.size - 1).coerceAtLeast(0)))?.let { indexLetter(it.label) }
+            sections.entryAt(grid.firstVisibleItemIndex - leadItems)?.let { entries.getOrNull(it) }?.let { indexLetter(it.label) }
         }
     }
     var height by remember { mutableIntStateOf(1) }
@@ -612,7 +660,7 @@ private fun AlphabetScroller(entries: List<AppEntry>, favoriteCount: Int, grid: 
         if (letter != dragging) {
             dragging = letter
             val at = firstAt[letter] ?: 0
-            scope.launch { grid.scrollToItem(if (at == 0) 0 else leadItems + at - (if (favoriteCount > 0) favoriteCount - 1 else 0)) }
+            scope.launch { grid.scrollToItem(if (at == 0) 0 else leadItems + sections.gridIndex(at)) }
         }
     }
     Box(modifier.width(22.dp)) {
@@ -622,7 +670,7 @@ private fun AlphabetScroller(entries: List<AppEntry>, favoriteCount: Int, grid: 
                 .clip(RoundedCornerShape(11.dp))
                 .background(if (dragging != null) colors.surface.copy(alpha = 0.85f) else Color.Transparent)
                 .onSizeChanged { height = it.height.coerceAtLeast(1) }
-                .pointerInput(firstAt, leadItems) {
+                .pointerInput(firstAt, sections, leadItems) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         down.consume()
@@ -702,11 +750,11 @@ private fun AppIcon(app: HomeApp.LaunchableApp, size: androidx.compose.ui.unit.D
 private fun AppTile(
     app: HomeApp.LaunchableApp, folderId: String?, first: Boolean,
     onLaunch: (HomeApp.LaunchableApp) -> Unit, onNewFolder: (HomeApp.LaunchableApp) -> Unit,
-    onChangeIcon: (HomeApp.LaunchableApp) -> Unit, modifier: Modifier = Modifier,
+    onChangeIcon: (HomeApp.LaunchableApp) -> Unit, modifier: Modifier = Modifier, focusId: String = app.key,
 ) {
     var menu by remember { mutableStateOf(false) }
     Box(modifier) {
-        TileFrame(app.key, first, onClick = { onLaunch(app) }, onMenu = { menu = true }) {
+        TileFrame(focusId, first, onClick = { onLaunch(app) }, onMenu = { menu = true }) {
             AppIcon(app, AppsGrid.iconDp.dp)
             if (AppsGrid.labels) TileLabel(app.label)
         }
@@ -732,7 +780,8 @@ private fun AppMenu(
         }
     }
     val isHidden = app.key in HomeHidden.keys
-    val isFavorite = app.key in HomeFavorites.keys
+    val inLibrary = HomeLibrary.includes(app)
+    val favorite = ANDROID_ENTRY + app.key in LibraryFavorites.keys
     AnchoredMenu(open, onDismiss = onDismiss, title = app.label, compact = true, minWidth = 200.dp) { first ->
         if (choosing) {
             val others = HomeFolders.folders.filter { it.id != folderId }
@@ -761,12 +810,7 @@ private fun AppMenu(
                 }
             }
             if (shortcuts.isNotEmpty()) Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(LocalPalette.current.line))
-            if (!isHidden) MenuItem(stringResource(if (isFavorite) R.string.apps_unfavorite else R.string.apps_favorite), checked = false,
-                focusRequester = if (shortcuts.isEmpty()) first else null) {
-                onDismiss()
-                HomeFavorites.set(ctx, app.key, !isFavorite)
-            }
-            if (!isHidden) MenuItem(stringResource(R.string.apps_add_to_folder), checked = false) { choosing = true }
+            if (!isHidden) MenuItem(stringResource(R.string.apps_add_to_folder), checked = false, focusRequester = if (shortcuts.isEmpty()) first else null) { choosing = true }
             if (folderId != null) MenuItem(stringResource(R.string.apps_remove_from_folder), checked = false) {
                 HomeFolders.remove(ctx, app.key)
                 onDismiss()
@@ -774,8 +818,15 @@ private fun AppMenu(
             MenuItem(stringResource(if (isHidden) R.string.apps_unhide else R.string.apps_hide), checked = false,
                 focusRequester = if (isHidden && shortcuts.isEmpty()) first else null) {
                 onDismiss()
-                if (!isHidden) HomeFavorites.set(ctx, app.key, false)
                 HomeHidden.set(ctx, app.key, !isHidden)
+            }
+            MenuItem(stringResource(if (inLibrary) R.string.library_remove else R.string.library_add), checked = false) {
+                onDismiss()
+                HomeLibrary.set(ctx, app, !inLibrary)
+            }
+            if (!isHidden || inLibrary) MenuItem(stringResource(if (favorite) R.string.fm_favorite_remove else R.string.fm_favorite_add), checked = false) {
+                onDismiss()
+                LibraryFavorites.toggle(ctx, ANDROID_ENTRY + app.key)
             }
             if (IconPack.active(ctx) != null) MenuItem(stringResource(R.string.apps_change_icon), checked = false) {
                 onDismiss()
@@ -784,6 +835,17 @@ private fun AppMenu(
             if (app.key in HomeIcons.overrides) MenuItem(stringResource(R.string.apps_reset_icon), checked = false) {
                 onDismiss()
                 HomeIcons.clear(ctx, app.key)
+            }
+            val steamApps = com.droiddeck.launcher.frontend.AndroidSteamApps
+            if (!app.work && steamApps.supports(app.packageName)) {
+                val added = steamApps.contains(ctx, app.packageName)
+                MenuItem(stringResource(if (added) R.string.apps_remove_from_steam else R.string.apps_add_to_steam), checked = false) {
+                    onDismiss()
+                    steamApps.set(ctx, app.packageName, !added)
+                    val message = if (!added && !com.droiddeck.launcher.core.WirelessAdbFix.hasSavedPairing(ctx))
+                        R.string.apps_steam_pairing_required else R.string.apps_steam_restart
+                    android.widget.Toast.makeText(ctx, message, android.widget.Toast.LENGTH_LONG).show()
+                }
             }
             MenuItem(stringResource(R.string.apps_app_info), checked = false) {
                 onDismiss()
@@ -884,13 +946,28 @@ private fun FolderSheet(
         renaming = false
     }
     val firstApp = remember { FocusRequester() }
+    val title = remember { FocusRequester() }
+    var toTitle by remember { mutableStateOf(false) }
+    var titleFocused by remember { mutableStateOf(false) }
+    val sheetView = androidx.compose.ui.platform.LocalView.current
+    val leaveName = {
+        if (renaming) {
+            (ctx.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)
+                ?.hideSoftInputFromWindow(sheetView.windowToken, 0)
+            toTitle = true
+            commit()
+        }
+    }
     val inputMode = LocalInputModeManager.current.inputMode
     val ff = LocalFrontFocus.current
     val grid = rememberLazyGridState()
     var closing by remember { mutableStateOf(false) }
     var inside by remember { mutableStateOf(false) }
     LaunchedEffect(renaming, inputMode) {
-        if (!renaming && !closing && inputMode == InputMode.Keyboard && apps.isNotEmpty()) {
+        if (!renaming && !closing && toTitle) {
+            focusWithinFrames({ titleFocused || closing }) { title }
+            toTitle = false
+        } else if (!renaming && !closing && inputMode == InputMode.Keyboard && apps.isNotEmpty()) {
             grid.scrollToItem(0)
             androidx.compose.runtime.withFrameNanos { }
             // After touch, focus starts outside the page and the first request is turned to the page's own entry, behind the sheet. Ask until it is in here.
@@ -921,6 +998,12 @@ private fun FolderSheet(
                     .clip(Shape16).background(pal.surfaceVariant.copy(alpha = 0.97f))
                     .glideBorder(false, Shape16, pal.signal, pal.signal.copy(alpha = 0.22f))
                     .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false).consume() } }
+                    .onPreviewKeyEvent { event ->
+                        val k = event.nativeKeyEvent
+                        if (!renaming || k.keyCode != KeyEvent.KEYCODE_BUTTON_B) return@onPreviewKeyEvent false
+                        if (k.action == KeyEvent.ACTION_DOWN && k.repeatCount == 0) leaveName()
+                        true
+                    }
                     .controllerBack(close)
                     .onFocusChanged { inside = it.hasFocus }
                     .focusProperties {
@@ -937,7 +1020,7 @@ private fun FolderSheet(
                         AdbTextField(
                             value = name, onValueChange = { name = it.take(40) }, label = stringResource(R.string.apps_folder_name),
                             keyboardType = KeyboardType.Text, imeAction = ImeAction.Done, compact = true, showLabel = false,
-                            placeholder = folder.name, focusOnShow = true, onDone = { commit() },
+                            placeholder = folder.name, focusOnShow = true, onDone = { commit() }, onBack = leaveName,
                         )
                     } else {
                         val src = remember { MutableInteractionSource() }
@@ -950,6 +1033,8 @@ private fun FolderSheet(
                             modifier = Modifier.clip(Shape12)
                                 .background(if (hot) pal.signal.copy(alpha = 0.12f) else colors.onBackground.copy(alpha = 0.07f))
                                 .glideBorder(hot, Shape12, pal.signal)
+                                .focusRequester(title)
+                                .onFocusChanged { titleFocused = it.isFocused }
                                 .hoverable(src)
                                 .clickable(interactionSource = src, indication = LocalIndication.current, onClickLabel = stringResource(R.string.apps_folder_rename), role = Role.Button, onClick = rename)
                                 .controllerConfirm(onClick = rename)
@@ -967,6 +1052,8 @@ private fun FolderSheet(
                         AppTile(
                             app, folderId = folder.id, first = false, onLaunch = { onClose(); onLaunch(it) }, onNewFolder = onNewFolder, onChangeIcon = onChangeIcon,
                             modifier = if (app === apps.first()) Modifier.focusRequester(firstApp) else Modifier,
+                            // A favorite is also a tile in the grid behind the sheet, and the two must not share a focus id.
+                            focusId = if (isFavoriteApp(app, LibraryFavorites.keys)) "in-folder:" + app.key else app.key,
                         )
                     }
                 }

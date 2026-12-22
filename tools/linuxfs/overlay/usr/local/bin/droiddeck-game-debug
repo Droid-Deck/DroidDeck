@@ -1,13 +1,20 @@
 #!/usr/bin/python3
+import contextlib
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
+import threading
+import time
 from pathlib import Path
 
 GAME_DEBUG_CHANNELS = (
     "timestamp", "pid", "tid", "seh", "unwind", "threadname", "debugstr", "loaddll", "mscoree",
 )
+NOISY_GAME_DEBUG_CHANNELS = ("seh", "unwind")
+PROTON_RUN_LOGS = "proton-runs"
 WINE_DEBUG_SELECTOR = re.compile(r"(?:(trace|warn|err|fixme))?([+-])([A-Za-z_][A-Za-z0-9_]*)")
 
 
@@ -24,14 +31,35 @@ def game_debug_channels(*values):
             key = (match[1] or "", match[3])
             selectors.pop(key, None)
             selectors[key] = part
-    for channel in GAME_DEBUG_CHANNELS:
-        key = ("", channel)
-        selectors.pop(key, None)
-        selectors[key] = "+" + channel
-    formatted = ",".join(selectors.values())
-    if len(formatted) > 8192:
-        formatted = ",".join("+" + channel for channel in GAME_DEBUG_CHANNELS)
-    return formatted
+    replacing = {key: value for key, value in selectors.items()
+                 if key[0] and key[1] in NOISY_GAME_DEBUG_CHANNELS and "+" in value}
+    replaced = {channel for _, channel in replacing}
+    required = {("", channel): "+" + channel for channel in GAME_DEBUG_CHANNELS if channel not in replaced}
+
+    def render(chosen):
+        merged = {key: value for key, value in chosen.items() if key not in required}
+        merged.update(required)
+        return ",".join(merged.values())
+
+    defaults = {("", "all"): "-all", ("err", "all"): "err+all"}
+
+    def trim(chosen, keep):
+        length = len(render(chosen))
+        trimmed = dict(chosen)
+        for key, value in chosen.items():
+            if length <= 8192:
+                break
+            if key in required or key in keep or key in replacing:
+                continue
+            del trimmed[key]
+            length -= len(value) + 1
+        return trimmed, length
+
+    if not any(channel == "all" for _, channel in selectors):
+        trimmed, _ = trim({**defaults, **selectors}, defaults)
+        return render(trimmed)
+    trimmed, length = trim(selectors, {key for key in selectors if key[1] == "all"})
+    return render(trimmed) if length <= 8192 else render({**defaults, **replacing})
 
 
 def load_config():
@@ -44,7 +72,32 @@ def load_config():
 
 
 def session_debug_dir(env):
-    return env.get("BL_DEBUG_DIR", "")
+    return env.get("DD_DEBUG_DIR", "")
+
+
+def proton_log_free(folder, game_id):
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return False
+    if game_id:
+        return "steam-%s.log" % game_id not in names
+    return not any(name.startswith("steam-") and name.endswith(".log") for name in names)
+
+
+def proton_log_dir(env, debug_dir):
+    game_id = env.get("SteamGameId")
+    runs = os.path.join(debug_dir, PROTON_RUN_LOGS)
+    current = env.get("PROTON_LOG_DIR")
+    if isinstance(current, str) and os.path.dirname(current) == runs and proton_log_free(current, game_id):
+        return current
+    if proton_log_free(debug_dir, game_id):
+        return debug_dir
+    try:
+        os.makedirs(runs, exist_ok=True)
+        return tempfile.mkdtemp(prefix=time.strftime("%H%M%S-"), dir=runs)
+    except OSError:
+        return None
 
 
 def apply_game_debug_logs(env, config=None, debug_dir=None):
@@ -58,14 +111,259 @@ def apply_game_debug_logs(env, config=None, debug_dir=None):
             or not os.path.isabs(debug_dir) or not os.path.isdir(debug_dir)):
         print("droiddeck-game-env: game debug logs skipped; session log directory unavailable", file=sys.stderr)
         return env
+    log_dir = proton_log_dir(env, debug_dir)
     result = dict(env)
     result.update({
         "PROTON_LOG": "1",
-        "PROTON_LOG_DIR": debug_dir,
-        "PROTON_CRASH_REPORT_DIR": debug_dir,
-        "DXVK_LOG_PATH": debug_dir,
+        "PROTON_LOG_DIR": log_dir,
+        "PROTON_CRASH_REPORT_DIR": log_dir or debug_dir,
+        "DXVK_LOG_PATH": log_dir or debug_dir,
         "DXVK_LOG_LEVEL": "debug",
-        "VKD3D_DEBUG": "info",
+        "VKD3D_DEBUG": "warn",
+        "VKD3D_SHADER_DEBUG": "warn",
         "WINEDEBUG": game_debug_channels(env.get("WINEDEBUG"), env.get("PROTON_LOG")),
     })
+    if log_dir is None:
+        print("droiddeck-game-env: Proton log skipped; no free log directory", file=sys.stderr)
+        del result["PROTON_LOG"], result["PROTON_LOG_DIR"]
     return result
+
+
+PROTON_LOG_CAP = 64 * 1024 * 1024
+PROTON_LOG_CHECK_S = 1
+CAP_WATCH = r"""
+import os, stat, sys, time
+marker = b"\n<Proton log cut while the game ran: start and latest output retained>"
+pid, limit, every, paths = int(sys.argv[1]), max(int(sys.argv[2]), 4 * len(marker)), float(sys.argv[3]), sys.argv[4:]
+keep = max(limit // 4, 1)
+chunk = 1 << 20
+kept = {}
+
+
+def range_collapser():
+    try:
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        fallocate = getattr(libc, "fallocate64", None) or libc.fallocate
+    except (ImportError, OSError, AttributeError):
+        return None
+    fallocate.argtypes = (ctypes.c_int, ctypes.c_int, ctypes.c_int64, ctypes.c_int64)
+
+    def collapse(fd, offset, length):
+        if fallocate(fd, 8, offset, length):
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error))
+
+    return collapse
+
+
+collapse = range_collapser()
+
+
+def write_all(fd, data, offset):
+    view = memoryview(data)
+    while view:
+        written = os.pwrite(fd, view, offset)
+        if written <= 0:
+            raise OSError("short write")
+        view = view[written:]
+        offset += written
+
+
+def last_line_end(fd, end):
+    while end > 0:
+        start = max(end - chunk, 0)
+        found = os.pread(fd, end - start, start).rfind(b"\n")
+        if found >= 0:
+            return start + found + 1
+        end = start
+    return 0
+
+
+def newline_at(fd, offset, size):
+    while offset < size:
+        data = os.pread(fd, min(chunk, size - offset), offset)
+        if not data:
+            break
+        found = data.find(b"\n")
+        if found >= 0:
+            return offset + found
+        offset += len(data)
+    return size
+
+
+def block_size(fd):
+    if collapse is None:
+        return 0
+    try:
+        return os.fstatvfs(fd).f_bsize
+    except OSError:
+        return 0
+
+
+def retained_end(fd, path, info, block):
+    known = kept.get(path)
+    if (known is not None and known[0] == (info.st_dev, info.st_ino) and known[2] <= info.st_size
+            and os.pread(fd, len(marker), known[1]) == marker):
+        return known[2]
+    start = last_line_end(fd, keep)
+    end = start + len(marker)
+    if block:
+        padded = end + -end % block
+        cut = newline_at(fd, max(info.st_size - keep, padded), info.st_size) // block * block
+        if padded < cut and padded + keep + block <= limit:
+            end = padded
+    write_all(fd, marker.ljust(end - start), start)
+    kept[path] = ((info.st_dev, info.st_ino), start, end)
+    return end
+
+
+def collapse_middle(fd, target, source, size, block):
+    start = source // block * block if block and not target % block else 0
+    if source >= size or start <= target:
+        return False
+    write_all(fd, b" " * (source - start), start)
+    try:
+        collapse(fd, target, start - target)
+    except OSError:
+        return False
+    return True
+
+
+def compact(path):
+    info = os.lstat(path)
+    if not stat.S_ISREG(info.st_mode) or info.st_size <= limit:
+        return
+    fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size <= limit:
+            return
+        block = block_size(fd)
+        target = retained_end(fd, path, info, block)
+        end = info.st_size
+        source = newline_at(fd, max(end - keep, target), end)
+        if collapse_middle(fd, target, source, end, block):
+            return
+        if source >= end:
+            write_all(fd, b"\n", target)
+            target += 1
+        while True:
+            if source >= end:
+                end = os.fstat(fd).st_size
+                if source >= end:
+                    break
+            data = os.pread(fd, min(chunk, end - source), source)
+            if not data:
+                break
+            write_all(fd, data, target)
+            source += len(data)
+            target += len(data)
+        os.ftruncate(fd, target)
+    finally:
+        os.close(fd)
+
+
+while os.path.isdir("/proc/%d" % pid):
+    for path in paths:
+        try:
+            compact(path)
+        except OSError:
+            pass
+    time.sleep(every)
+"""
+
+
+def proton_log_paths(env):
+    if env.get("PROTON_LOG", "0") in ("", "0"):
+        return []
+    folder = env.get("PROTON_LOG_DIR") or env.get("HOME") or os.environ.get("HOME") or "/root"
+    paths = [os.path.join(folder, "steam-proton.log")]
+    if env.get("SteamGameId"):
+        paths.insert(0, os.path.join(folder, "steam-%s.log" % env["SteamGameId"]))
+    return paths
+
+
+def cap_proton_log(env, pid=None, limit=PROTON_LOG_CAP, every=PROTON_LOG_CHECK_S, popen=subprocess.Popen):
+    """Keep Proton's log under `limit` bytes while process `pid` (this launcher, which becomes Proton) runs."""
+    paths = proton_log_paths(env)
+    if not paths:
+        return None
+    try:
+        return popen([sys.executable, "-c", CAP_WATCH, str(pid or os.getpid()), str(limit), str(every)] + paths,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
+    except OSError as error:
+        print("droiddeck-game-env: Proton log size limit unavailable (%s)" % error, file=sys.stderr)
+        return None
+
+
+def capped_log(path, limit, mirror=False):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    handle = open(path, "wb")
+    try:
+        read, write = os.pipe()
+    except OSError:
+        handle.close()
+        raise
+
+    def pump():
+        remaining = limit
+        mirror_ok = mirror
+        with os.fdopen(read, "rb") as source, handle:
+            while True:
+                chunk = source.read1(65536)
+                if not chunk:
+                    break
+                saved = chunk[:remaining]
+                remaining -= len(saved)
+                if saved:
+                    try:
+                        handle.write(saved)
+                        handle.flush()
+                    except (OSError, ValueError):
+                        remaining = 0
+                if mirror_ok:
+                    try:
+                        sys.stderr.write(chunk.decode("utf-8", "replace"))
+                        sys.stderr.flush()
+                    except (OSError, ValueError):
+                        mirror_ok = False
+
+    thread = threading.Thread(target=pump, daemon=True)
+    thread.start()
+    return write, thread
+
+
+@contextlib.contextmanager
+def desktop_program_logs(env):
+    program = env.get("DROIDDECK_DESKTOP_PROGRAM")
+    if program:
+        env = dict(env)
+        env.pop("DROIDDECK_DESKTOP_PROGRAM", None)
+    if not program or env.get("PROTON_LOG", "0") not in ("", "0"):
+        yield env, None
+        return
+    folder = session_debug_dir(env)
+    try:
+        if not os.path.isabs(folder) or not os.path.isdir(folder):
+            raise OSError("session log directory unavailable")
+        fd, path = tempfile.mkstemp(prefix="desktop-program-", suffix=".log", dir=folder)
+        os.close(fd)
+        output, thread = capped_log(path, 1024 * 1024, mirror=True)
+    except OSError as error:
+        print("droiddeck-game-env: desktop diagnostics unavailable (%s)" % error, file=sys.stderr)
+        yield env, None
+        return
+    try:
+        if env.get("WINEDEBUG", "-all") in ("", "-all"):
+            env["WINEDEBUG"] = "-all,err+all,+mscoree,+loaddll"
+        try:
+            print("droiddeck-game-env: desktop program %s; first 1048576 diagnostic bytes: %s" % (program, path),
+                  file=sys.stderr, flush=True)
+        except OSError:
+            pass
+        yield env, output
+    finally:
+        os.close(output)
+        thread.join(timeout=1)

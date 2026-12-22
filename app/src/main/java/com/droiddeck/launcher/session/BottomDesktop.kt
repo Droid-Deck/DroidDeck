@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
@@ -13,6 +14,7 @@ import android.os.Message
 import android.os.Messenger
 import android.util.Log
 import android.view.Surface
+import com.droiddeck.launcher.core.DeviceSupport
 import com.droiddeck.launcher.core.HostProcess
 import com.droiddeck.launcher.runtime.DesktopCatalog
 import com.droiddeck.launcher.runtime.LinuxRuntime
@@ -40,6 +42,7 @@ object BottomDesktop {
         val generation: Int,
         val installed: Boolean,
         val nativeUserland: Boolean,
+        val sharedStorage: File?,
     )
 
     @Volatile private var launch: Launch? = null
@@ -91,10 +94,11 @@ object BottomDesktop {
         sessionDir: File,
         generation: Int,
         nativeUserland: Boolean,
+        sharedStorage: File?,
         stillCurrent: () -> Boolean,
     ) {
         val prepared = Launch(ArrayList(guest), ArrayList(binds), sessionRoot, hostEnvironment.copyOf(), root, sessionDir, generation,
-            DesktopCatalog.desktopInstalled(root), nativeUserland)
+            DesktopCatalog.desktopInstalled(root), nativeUserland, sharedStorage)
         synchronized(launchLock) { if (stillCurrent()) launch = prepared }
     }
 
@@ -217,6 +221,14 @@ object BottomDesktop {
 
     fun sendText(text: String) {
         val target = service ?: return
+        val keys = com.droiddeck.launcher.input.GuestKeys.softControlKeys(text)
+        if (keys != null) {
+            for (evdev in keys) {
+                sendKey(evdev, true)
+                sendKey(evdev, false)
+            }
+            return
+        }
         send(target, Message.obtain(null, Comp.MSG_TEXT).apply { data = Bundle().apply { putString(Comp.KEY_TEXT, text) } })
     }
 
@@ -313,13 +325,14 @@ object BottomDesktop {
             val runtime = runtimeDir(context).apply { mkdirs() }
             val imeDir = File(current.sessionRoot, "bottom-desktop-ime")
             main.post { if (generation == guestGeneration) watchIme(imeDir) }
-            val binds = LinuxRuntime.binds(context, current.sessionRoot, runtime, Environment.getExternalStorageDirectory(), current.binds)
-            val guest = ArrayList(current.guest).apply {
-                add("BL_WIDTH=$width")
-                add("BL_HEIGHT=$height")
-                add("BL_DEBUG_DIR=" + dir.path)
-                add("BL_TOP_SESSION=" + SessionState.mode)
-                add("BL_IME_DIR=" + imeDir.path)
+            val binds = LinuxRuntime.binds(context, current.sessionRoot, runtime, current.sharedStorage, current.binds)
+            val guest = bottomDesktopEnvironment(context, current.guest, current.sessionDir).apply {
+                if (DeviceSupport.mali()) SessionFiles.guardMaliRedraw(context, current.root, this)
+                add("DD_WIDTH=$width")
+                add("DD_HEIGHT=$height")
+                add("DD_DEBUG_DIR=" + dir.path)
+                add("DD_TOP_SESSION=" + SessionState.mode)
+                add("DD_IME_DIR=" + imeDir.path)
                 add(SCRIPT)
             }
             val command = if (current.nativeUserland) {
@@ -328,7 +341,8 @@ object BottomDesktop {
                 LinuxRuntime.commandWithBinds(context, current.root, binds, guest)
             }
             val environment = if (current.nativeUserland) {
-                com.droiddeck.launcher.runtime.NativeGuest.sessionEnvironment(current.root, binds, SessionPrefs.guestHostname(context))
+                val lseEmu = current.guest.lastOrNull { it.startsWith("LSE_EMU=") }?.substringAfter('=')
+                com.droiddeck.launcher.runtime.NativeGuest.sessionEnvironment(current.root, binds, guest.first(), SessionPrefs.guestHostname(context), lseEmu)
                     .map { (k, v) -> "$k=$v" }.toTypedArray()
             } else current.hostEnvironment
             val line = command.joinToString(" ") { it.replace("\\", "\\\\").replace(" ", "\\ ") }
@@ -367,6 +381,13 @@ object BottomDesktop {
             }
         }, "bottom-desktop-start").start()
     }
+}
+
+internal fun bottomDesktopEnvironment(
+    context: Context, parent: List<String>, sessionDir: File,
+    mali: Boolean = DeviceSupport.mali(), device: String = Build.DEVICE,
+) = ArrayList(parent).apply {
+    SessionPrefs.xwaylandRedraw(context).addToGuestEnvironment(this, mali, device, sessionDir)
 }
 
 internal fun desktopOutputSize(width: Int, height: Int, fullResolution: Boolean, targetShortSide: Float): Pair<Int, Int> {
