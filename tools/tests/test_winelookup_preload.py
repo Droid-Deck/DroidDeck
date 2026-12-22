@@ -194,8 +194,22 @@ int main(void) {
         syscall(SYS_exit_group, stat(line + 2, &other) == 0);
       }
       int status = 0;
-      waitpid(child, &status, 0);
-      printf("%d\n", WEXITSTATUS(status));
+      int ended = child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status);
+      printf("%d\n", ended ? WEXITSTATUS(status) : -1);
+    } else if (line[0] == 'd') {
+      char *to = strchr(path, ' ');
+      int from = -1, onto = -1;
+      *to++ = 0;
+      for (int i = 3; i < 700; i++) {
+        char name[64], target[4096];
+        snprintf(name, sizeof(name), "/proc/self/fd/%d", i);
+        ssize_t n = readlink(name, target, sizeof(target) - 1);
+        if (n <= 0) continue;
+        target[n] = 0;
+        if (strcmp(target, path) == 0) from = i;
+        if (strcmp(target, to) == 0) onto = i;
+      }
+      printf("%d\n", from >= 0 && onto >= 0 ? dup2(from, onto) : -1);
     } else if (strchr("yz23q", line[0])) {
       static int own[64], n_own, was;
       char name[64], target[4096];
@@ -277,7 +291,8 @@ int main(void) {
 """
 
 
-LIMITS = (512, 1024)
+HARD_LIMIT = resource.getrlimit(resource.RLIMIT_NOFILE)[1] if sys.platform == "linux" else 0
+LIMITS = [n for n in (512, 1024) if HARD_LIMIT == resource.RLIM_INFINITY or n <= HARD_LIMIT]
 
 
 @unittest.skipUnless(sys.platform == "linux" and shutil.which("cc"), "needs Linux and a C compiler")
@@ -376,6 +391,27 @@ class WineLookupTest(unittest.TestCase):
         self.assertEqual(self.tell("x", str(self.library / "steamapps/common/Other")), ["1"])
         self.assertEqual(self.ask(f"{self.drive}/hl2/Pak.vpk")[0], "file")
         self.assertEqual(self.tell("w", f"{self.drive}/hl2/Pak.vpk"), ["both", "x"])
+
+    def test_a_known_folder_put_on_the_number_of_another_is_not_taken_for_it(self):
+        self.start()
+        self.warm()
+        (self.game / "hl2/save.sav").write_text("a")
+        (self.game / "hl2/materials/save.sav").write_text("b")
+        self.assertEqual(self.ask(f"{self.drive}/hl2/save.sav")[0], "file")
+        self.assertEqual(self.ask(f"{self.drive}/hl2/materials")[0], "dir")
+        self.assertEqual(self.ask(f"{self.drive}/hl2/materials/save.sav")[0], "file")
+        self.assertGreaterEqual(int(self.tell("d", f"{self.game}/hl2 {self.game}/hl2/materials")[0]), 0)
+        self.assertEqual(self.tell("w", f"{self.drive}/hl2/materials/save.sav"), ["both", "b"])
+        self.assertEqual((self.game / "hl2/save.sav").read_text(), "a")
+
+    def test_a_known_folder_put_on_the_number_of_the_watch_stays_open(self):
+        self.start()
+        self.warm()
+        self.assertEqual(self.ask(f"{self.drive}/hl2/Pak.vpk")[0], "file")
+        fd = int(self.tell("d", f"{self.game}/hl2 anon_inode:inotify")[0])
+        self.assertGreaterEqual(fd, 0)
+        self.assertEqual(self.ask(f"{self.drive}/hl2/other")[0], "missing")
+        self.assertEqual(os.readlink(f"/proc/{self.process.pid}/fd/{fd}"), str(self.game / "hl2"))
 
     def test_real_paths_match_the_system(self):
         self.start()

@@ -12,6 +12,7 @@
 #include <sys/inotify.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
+#include <sys/sysmacros.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -38,7 +39,8 @@
 #define BUCKETS 2048
 #define MAX_NAMES 8192
 #define MAX_ALL_NAMES 262144
-#define OWN_SIGNAL 63
+#define FOLDER_SIGNAL 63
+#define WATCH_SIGNAL 62
 #define MAX_OPEN 128
 
 struct dir {
@@ -145,16 +147,26 @@ static void forget_names(struct dir *d) {
 }
 
 /* A program may close descriptors it did not open, and the number then names something else. */
-static int still(int fd) { return fcntl(fd, F_GETSIG) == OWN_SIGNAL && fcntl(fd, F_GETOWN) == 0; }
+static int still(int fd, int mark) { return fcntl(fd, F_GETSIG) == mark && fcntl(fd, F_GETOWN) == 0; }
+
+static int still_folder(const struct dir *d) {
+  struct statx x;
+  if (!still(d->fd, FOLDER_SIGNAL)) return 0;
+  if (statx(d->fd, "", AT_EMPTY_PATH | AT_STATX_DONT_SYNC, STATX_INO, &x) != 0) {
+    struct stat st;
+    return errno != EBADF && fstat(d->fd, &st) == 0 && st.st_ino == d->st.st_ino && st.st_dev == d->st.st_dev;
+  }
+  return x.stx_ino == d->st.st_ino && makedev(x.stx_dev_major, x.stx_dev_minor) == d->st.st_dev;
+}
 
 /* The next file a program opens gets the lowest free number, so a number up here is not soon its own. */
-static int out_of_the_way(int fd) {
+static int out_of_the_way(int fd, int mark) {
   int high = fd < 0 ? -1 : fcntl(fd, F_DUPFD_CLOEXEC, 512);
   if (high >= 0) {
     close(fd);
     fd = high;
   }
-  if (fd >= 0 && fcntl(fd, F_SETSIG, OWN_SIGNAL) != 0) {
+  if (fd >= 0 && fcntl(fd, F_SETSIG, mark) != 0) {
     close(fd);
     return -1;
   }
@@ -167,14 +179,14 @@ static void reset(void) {
       struct dir *d = buckets[i];
       buckets[i] = d->next;
       forget_names(d);
-      if (d->fd >= 0 && still(d->fd)) close(d->fd);
+      if (d->fd >= 0 && still_folder(d)) close(d->fd);
       free(d->path);
       free(d->real);
       free(d);
     }
   }
   ndirs = nopen = 0;
-  if (notify >= 0 && still(notify)) close(notify);
+  if (notify >= 0 && still(notify, WATCH_SIGNAL)) close(notify);
   notify = -1;
 }
 
@@ -187,8 +199,11 @@ static struct dir *watched_by(int wd) {
 
 static void pump(void) {
   char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
-  if (notify >= 0 && !still(notify)) reset();
   while (notify >= 0) {
+    if (!still(notify, WATCH_SIGNAL)) {
+      reset();
+      return;
+    }
     ssize_t n = read(notify, buf, sizeof(buf));
     if (n < 0 && errno == EINTR) continue;
     if (n < 0 && errno == EAGAIN) return;
@@ -247,6 +262,10 @@ static int fresh(struct dir *d, long long now) {
   return 1;
 }
 
+static int watch(const char *path, uint32_t what) {
+  return still(notify, WATCH_SIGNAL) ? inotify_add_watch(notify, path, what) : -1;
+}
+
 static struct dir *add(const char *path, size_t len, struct dir *parent, long long now) {
   struct statfs fs;
   struct dir *d;
@@ -254,7 +273,7 @@ static struct dir *add(const char *path, size_t len, struct dir *parent, long lo
     reset();
     return NULL;
   }
-  if (notify == -1 && (notify = out_of_the_way(inotify_init1(IN_NONBLOCK | IN_CLOEXEC))) < 0) {
+  if (notify == -1 && (notify = out_of_the_way(inotify_init1(IN_NONBLOCK | IN_CLOEXEC), WATCH_SIGNAL)) < 0) {
     __atomic_store_n(&off, 1, __ATOMIC_RELAXED);
     return NULL;
   }
@@ -276,9 +295,9 @@ static struct dir *add(const char *path, size_t len, struct dir *parent, long lo
       fast_drives[nfast++ % 32] = hash_exact(path, len);
       goto no;
     }
-    d->wd = inotify_add_watch(notify, inside, WATCHED);
+    d->wd = watch(inside, WATCHED);
   } else {
-    d->wd = inotify_add_watch(notify, d->path, WATCHED | IN_DONT_FOLLOW);
+    d->wd = watch(d->path, WATCHED | IN_DONT_FOLLOW);
   }
   if (d->wd < 0 || (d->root ? next_stat : next_lstat)(d->path, &d->st) != 0 || !S_ISDIR(d->st.st_mode) ||
       (parent && d->st.st_dev != parent->st.st_dev))
@@ -290,7 +309,7 @@ static struct dir *add(const char *path, size_t len, struct dir *parent, long lo
   ndirs++;
   return d;
 no:
-  if (d->wd >= 0 && watched_by(d->wd) == NULL) inotify_rm_watch(notify, d->wd);
+  if (d->wd >= 0 && watched_by(d->wd) == NULL && still(notify, WATCH_SIGNAL)) inotify_rm_watch(notify, d->wd);
   free(d->path);
   free(d);
   return NULL;
@@ -345,13 +364,13 @@ static int lacks(const struct dir *d, const char *name, size_t n) {
 static int folder(struct dir *d) {
   struct stat st;
   int fd;
-  if (d->fd >= 0 && still(d->fd)) return d->fd;
+  if (d->fd >= 0 && still_folder(d)) return d->fd;
   if (d->fd >= 0) {
     d->fd = -1;
     nopen--;
   }
   if (nopen >= MAX_OPEN) return -1;
-  fd = out_of_the_way(next_openat(AT_FDCWD, d->path, O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+  fd = out_of_the_way(next_openat(AT_FDCWD, d->path, O_RDONLY | O_DIRECTORY | O_CLOEXEC), FOLDER_SIGNAL);
   if (fd < 0) return -1;
   if (fstat(fd, &st) != 0 || st.st_dev != d->st.st_dev || st.st_ino != d->st.st_ino) {
     close(fd);
