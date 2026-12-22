@@ -432,6 +432,12 @@ static int64_t frame_ready_ns(int fence, int64_t now) {
     return now + g_finish_mean_ns;
 }
 
+/* Two unfinished frames aimed too early finish before the same refresh, and only the newer one is shown. */
+static int64_t after_finish(int64_t target, int64_t ready_ns, int64_t now, int64_t period) {
+    for (int i = 0; ready_ns > now && i < 4 && target < ready_ns; i++) target += period;
+    return target;
+}
+
 /* ready_ns: when the frame will be finished, 0 for one that is. */
 static void apply_present_time(ASurfaceTransaction *tx, int game, int64_t ready_ns) {
     pthread_mutex_lock(&g_lock);
@@ -451,8 +457,7 @@ static void apply_present_time(ASurfaceTransaction *tx, int game, int64_t ready_
     g_timeline_late = slack < (g_timeline_late ? period * 5 / 8 : period / 8);
     if (g_timeline_late) { ahead++; g_stat_aimed_later++; } else g_stat_aimed_next++;
     int64_t target = present + ahead * period;
-    /* Two unfinished frames aimed too early finish before the same refresh, and only the newer one is shown. */
-    for (int i = 0; ready_ns > now && i < 4 && target < ready_ns; i++) target += period;
+    target = after_finish(target, ready_ns, now, period);
     if (game && g_group_index > 0) {
         int64_t steps = (g_group_index * g_cadence_gap_ns / g_group_frames + period / 2) / period;
         if (steps < g_group_index || g_group_cut) steps = g_group_index;
