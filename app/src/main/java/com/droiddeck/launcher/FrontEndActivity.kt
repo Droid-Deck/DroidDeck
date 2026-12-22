@@ -997,6 +997,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             if (fresh && request.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) com.droiddeck.launcher.nexus.NexusOAuth.receive(this, uri)
             navRequest = com.droiddeck.launcher.ui.NEXUS_TAB
             request.data = null
+            request.action = Intent.ACTION_MAIN
             gameLinkReading = false
             syncDualPanel()
             return
@@ -1005,12 +1006,14 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             com.droiddeck.launcher.nexus.NexusInstaller.incoming = link
             navRequest = com.droiddeck.launcher.ui.NEXUS_TAB
             request.data = null
+            request.action = Intent.ACTION_MAIN
             gameLinkReading = false
             syncDualPanel()
             return
         }
         com.droiddeck.launcher.update.UpdateLink.parse(request.data)?.let { link ->
             request.data = null
+            request.action = Intent.ACTION_MAIN
             gameLinkReading = false
             if (fresh && request.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
                 navRequest = "updates"
@@ -1026,6 +1029,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             navRequest = if (section in tabs) section
                 else "settings:" + (com.droiddeck.launcher.ui.SettingsSection.of(section) ?: com.droiddeck.launcher.ui.SettingsSection.OVERVIEW).key
             request.data = null
+            request.action = Intent.ACTION_MAIN
             gameLinkReading = false
             syncDualPanel()
             return
