@@ -149,6 +149,18 @@ int main(int argc, char **argv) {
     waitpid(pid, &status, 0);
     return 0;
   }
+  if (!strncmp(how, "spawn-as-", 9)) {
+    posix_spawnattr_t attr;
+    pid_t pid;
+    int status, real = !strncmp(how + 9, "root", 4) ? 0 : 65534;
+    posix_spawnattr_init(&attr);
+    if (strstr(how, "-reset")) posix_spawnattr_setflags(&attr, POSIX_SPAWN_RESETIDS);
+    if (setresgid(real, 65534 - real, 0) || setresuid(real, 65534 - real, 0)) return 9;
+    int error = posix_spawn(&pid, file, NULL, &attr, args, environ);
+    if (error) printf("%d\n", error);
+    else waitpid(pid, &status, 0);
+    return 0;
+  }
   if (!strcmp(how, "execve-empty")) {
     char *none[] = {NULL};
     execve(file, none, environ);
@@ -1166,6 +1178,20 @@ int access(const char *path, int mode) {
                                   env=self.environment(False, DD_APPIMAGE_EXEC="1"), capture_output=True, text=True, timeout=30)
             self.assertIn(str(errno.EACCES), done.stdout, (how, done))
             self.assertIsNone(self.handed())
+
+    @unittest.skipUnless(os.getuid() == 0, "needs root, to run the program as two users")
+    def test_an_appimage_started_with_its_ids_reset_is_judged_for_the_user_it_runs_as(self):
+        image = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
+        for d in (self.tmp, self.dir):
+            d.chmod(0o777 if d == self.dir else 0o755)
+        image.chmod(0o744)
+        # the real user is the one named, the effective one the other
+        for how, routed in (("spawn-as-nobody", True), ("spawn-as-nobody-reset", False), ("spawn-as-root", False), ("spawn-as-root-reset", True)):
+            with self.subTest(how=how):
+                self.log.unlink(missing_ok=True)
+                _, out, handed = self.run_program(how, image, desktop=False, DD_APPIMAGE_EXEC="1")
+                self.assertEqual("" if routed else str(errno.EACCES), out)
+                self.assertEqual(routed, handed is not None)
 
     def test_the_appimage_launcher_goes_past_a_program_whose_interpreter_cannot_start(self):
         first, second = self.path_dirs(2)

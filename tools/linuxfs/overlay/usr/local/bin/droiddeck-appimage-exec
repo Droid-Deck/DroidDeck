@@ -18,7 +18,7 @@ import time
 
 FEX = "/usr/local/bin/droiddeck-fex"
 URUNTIME = "/usr/local/lib/droiddeck/uruntime"
-ENTRY = re.compile(r"[0-9a-f]{16}|[0-9a-f]+(-[0-9a-f]+){4}|\.unpack\..+|\.trash\..+")
+ENTRY = re.compile(r"[0-9a-f]{16}|[0-9a-f]+(-[0-9a-f]+){4}(\.[0-9]+)?|\.unpack\..+|\.trash\..+")
 SIGNALS = ("SIGPIPE", "SIGXFSZ")  # Python ignores them, and an exec would hand that on
 # Rust's whitespace, which has no U+001C to U+001F
 SPACE = "".join(c for c in map(chr, range(0x3001)) if c.isspace() and not "\x1c" <= c <= "\x1f")
@@ -169,10 +169,20 @@ def in_use_by_an_older_version(entry):
     return False
 
 
-def clean(cache, keep):
+def newest(cache, key):
+    """The number of the last folder for `key`: one that was damaged stays, under its path, for the apps that run from it"""
+    numbers = [0]
+    for name in os.listdir(cache):
+        start, _, number = name.partition(".")
+        if start == key and number.isdecimal():
+            numbers.append(int(number))
+    return max(numbers)
+
+
+def clean(cache, key):
     for name in os.listdir(cache):
         entry = os.path.join(cache, name)
-        if name == keep or not ENTRY.fullmatch(name):
+        if not ENTRY.fullmatch(name) or (name.partition(".")[0] == key and is_complete(entry)):
             continue
         try:
             lock = lock_folder(entry, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -180,7 +190,7 @@ def clean(cache, keep):
                 continue
             source = source_of(entry)
             try:
-                current = not name.startswith(".") and source is not None and identity(os.stat(source[0])) == source[1]
+                current = not name.startswith(".") and is_complete(entry) and identity(os.stat(source[0])) == source[1]
             except (OSError, ValueError):
                 current = False
             if not current and not in_use_by_an_older_version(entry):
@@ -190,9 +200,8 @@ def clean(cache, keep):
             say("could not clean %s: %s" % (entry, error.strerror))
 
 
-def unpack(image, name, entry, lock):
+def unpack(image, name, entry, lock, before):
     say("unpacking %s" % name, who="== appimage: ")
-    before = os.fstat(image)
     done = subprocess.run([FEX, "extract", "/proc/self/fd/%d" % image], cwd=entry, stdout=2, pass_fds=(image, lock)).returncode
     after = os.fstat(image)
     if done != 0 or not os.path.lexists(os.path.join(entry, "squashfs-root", "AppRun")):
@@ -211,9 +220,11 @@ def unpacked(image, name, env):
     cache = cache_folder(env)
     st = os.fstat(image)
     key = "-".join("%x" % (part & (1 << 64) - 1) for part in (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
-    entry = os.path.join(cache, key)
     clean(cache, key)
+    damaged = -1
     while True:
+        number = max(newest(cache, key), damaged + 1)
+        entry = os.path.join(cache, "%s.%d" % (key, number) if number else key)
         os.makedirs(entry, mode=0o700, exist_ok=True)
         lock = lock_folder(entry, fcntl.LOCK_SH)
         if lock is None:
@@ -228,14 +239,25 @@ def unpacked(image, name, env):
                 os.close(unpacking)
                 return entry, lock
             if os.listdir(entry) == ["unpacking"]:
+                if identity(os.fstat(image)) != identity(st):  # while this waited: the folder is for what it was
+                    delete(set_aside(entry))
+                    os.close(unpacking)
+                    os.close(lock)
+                    return unpacked(image, name, env)
                 try:
-                    unpack(image, name, entry, lock)
+                    unpack(image, name, entry, lock, st)
                 except OSError as error:
                     delete(set_aside(entry))
                     fail("could not start %s: %s" % (name, error.strerror))
                 os.close(unpacking)
                 return entry, lock
-            set_aside(entry)  # cut short, or damaged since
+            # cut short, or damaged since
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if still_at(lock, entry):
+                    delete(set_aside(entry))
+            except BlockingIOError:
+                damaged = number
         os.close(unpacking)
         os.close(lock)
         clean(cache, key)
@@ -414,6 +436,14 @@ def read_arguments(args):
     return found, left, isolation
 
 
+def isolation_in(env):
+    """The variable that asks for isolation, or None"""
+    for variable in ("APPIMAGE_UNSHARE_ROOT", "APPIMAGE_UNSHARE_UID", "APPIMAGE_UNSHARE_GID"):
+        if env.get(variable) and (variable != "APPIMAGE_UNSHARE_ROOT" or env[variable] == "1"):
+            return variable
+    return None
+
+
 def path_of(image, given):
     if given.startswith(("/proc/", "/dev/")):
         name = os.readlink("/proc/self/fd/%d" % image)
@@ -490,6 +520,8 @@ def main(argv):
             start(URUNTIME, [URUNTIME] + args, dict(env, TARGET_APPIMAGE=name if option in BESIDE_IMAGE else held), ignored)
         start_itself(held, name, args, env, ignored)
 
+    # the image's settings may take the caller's request out of the environment
+    isolation = isolation or isolation_in(env)
     if isolation:
         fail("%s was not started: %s is not supported here" % (name, isolation), 126)
     entry, lock = unpacked(image, name, env)
@@ -498,9 +530,9 @@ def main(argv):
     if not os.path.isfile(run):
         fail("%s has no AppRun" % name)
     take_settings(image, name, env)
-    for variable in ("APPIMAGE_UNSHARE_ROOT", "APPIMAGE_UNSHARE_UID", "APPIMAGE_UNSHARE_GID"):
-        if env.get(variable) and (variable != "APPIMAGE_UNSHARE_ROOT" or env[variable] == "1"):
-            fail("%s was not started: %s is not supported here" % (name, variable), 126)
+    isolation = isolation_in(env)
+    if isolation:
+        fail("%s was not started: %s is not supported here" % (name, isolation), 126)
     header = os.pread(image, 64, 0)
     wide = header[4] == 2
     table, size, count = struct.unpack_from("<Q", header, 0x28)[0] if wide else struct.unpack_from("<I", header, 0x20)[0], \

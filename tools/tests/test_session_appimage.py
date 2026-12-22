@@ -363,13 +363,46 @@ class AppImageExecTest(unittest.TestCase):
                 (entry / "squashfs-root/used").touch()
                 (entry / missing).unlink()
                 running = self.hold(entry)
+                unpacks = len(self.unpacks.read_text().splitlines())
                 try:
-                    self.assertEqual("apprun", self.native()[1])
-                    self.assertTrue(os.path.exists("/proc/self/fd/%d/squashfs-root/used" % running))
+                    for _ in range(2):
+                        ran = self.native()
+                        self.assertEqual("apprun", ran[1])
+                        self.assertNotIn("APPDIR=%s/" % entry, ran[0])
+                        self.assertTrue((entry / "squashfs-root/used").exists())
+                    self.assertEqual(unpacks + 1, len(self.unpacks.read_text().splitlines()))
                 finally:
                     os.close(running)
                 self.native()
-                self.assertEqual([entry], self.unpacked_dirs())
+                self.assertFalse(entry.exists())
+                [entry] = self.unpacked_dirs()
+
+    def test_an_image_changed_while_its_start_waits_is_unpacked_as_what_it_is_now(self):
+        self.reader()
+        self.image_of(b"first.")
+        self.cache = self.dir / "cache"
+        parts = [int(part, 16 if i < 2 else 10) for i, part in enumerate(identity(self.image).split(":"))]
+        entry = self.cache / "droiddeck-appimage" / "-".join("%x" % part for part in parts)
+        entry.mkdir(parents=True)
+        self.addCleanup(os.close, self.hold(entry))
+        out = []
+        with open(entry / "unpacking", "w") as unpacking:
+            fcntl.flock(unpacking, fcntl.LOCK_EX)
+            start = threading.Thread(target=lambda: out.append(self.launch(checked=self.image)))
+            start.start()
+            waiting = re.compile(r"-> FLOCK .*:%d " % os.fstat(unpacking.fileno()).st_ino)
+            for _ in range(200):
+                if waiting.search(Path("/proc/locks").read_text()):
+                    break
+                time.sleep(0.02)
+            else:
+                self.fail("the start does not wait")
+            self.image.write_bytes(self.image.read_bytes().replace(b"first.", b"later."))
+        start.join()
+        self.assertEqual([["later.", str(self.image), "--no-gui"]], out)
+        [entry] = self.unpacked_dirs()
+        self.assertEqual(identity(self.image), (entry / "source").read_bytes().rpartition(b"\0")[2].decode())
+        self.assertEqual("-".join("%x" % int(part, 16 if i < 2 else 10) for i, part in enumerate(identity(self.image).split(":"))), entry.name)
 
     def test_an_app_is_not_started_without_the_isolation_it_was_to_have(self):
         self.unpacker()
@@ -381,6 +414,18 @@ class AppImageExecTest(unittest.TestCase):
                 self.assertIn("is not supported here", ran.stderr)
         self.assertEqual("uruntime", self.launch(checked=self.image, args=("--appimage-unshare-root", "--appimage-extract"))[1])
         self.assertEqual("apprun", self.launch(checked=self.image, args=("--appimage-unshare",), APPIMAGE_UNSHARE_ROOT="0")[1])
+
+    def test_an_images_settings_do_not_take_back_the_isolation_its_caller_asked_for(self):
+        self.unpacker()
+        settings = Path("%s.env" % self.image)
+        for text in ("unset APPIMAGE_UNSHARE_ROOT APPIMAGE_UNSHARE_UID\n", "APPIMAGE_UNSHARE_ROOT=0\nAPPIMAGE_UNSHARE_UID=\n"):
+            settings.write_text(text)
+            for extra in ({"APPIMAGE_UNSHARE_UID": "5"}, {"APPIMAGE_UNSHARE_ROOT": "1"}):
+                with self.subTest(text=text, extra=extra):
+                    ran = self.start(checked=self.image, **extra)
+                    self.assertEqual((126, ""), (ran.returncode, ran.stdout))
+        settings.write_text("APPIMAGE_UNSHARE_ROOT=1\n")
+        self.assertEqual(126, self.start(checked=self.image).returncode)
 
     def test_two_starts_at_once_unpack_an_image_once(self):
         self.unpacker()

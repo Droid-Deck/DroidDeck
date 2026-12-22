@@ -3367,7 +3367,7 @@ class SessionService : Service() {
 
         /** Android 12 and later cut a toast off after two lines. */
         internal fun toastName(path: String): String {
-            val name = path.substringAfterLast('/').ifEmpty { path }
+            val name = path.substringAfterLast('/').ifEmpty { path }.replace(Regex("[\\s\\p{Cntrl}\\u0085\\u2028\\u2029]+"), " ").trim()
             return if (name.length <= 24) name else name.take(11).trimEnd(Char::isHighSurrogate) + "…" + name.takeLast(12).trimStart(Char::isLowSurrogate)
         }
 

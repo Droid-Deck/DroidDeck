@@ -23,6 +23,7 @@ class DeniedAppImageTest {
 
     @Test fun aLongNameLeavesRoomForTheReason() {
         assertEquals("My App.AppImage", SessionService.toastName("/root/Games/My App.AppImage"))
+        assertEquals("A .AppImage", SessionService.toastName("/root/A\n\r\n\u2028.AppImage"))
         assertEquals("A-very-long…h64.AppImage", SessionService.toastName("/root/A-very-long-name-1.2.3-aarch64.AppImage"))
         assertEquals("123.AppImage", SessionService.toastName("0123456789\uD83D\uDE00-long-name-123.AppImage").substringAfter('…'))
         assertEquals("0123456789", SessionService.toastName("0123456789\uD83D\uDE00-long-name-123.AppImage").substringBefore('…'))

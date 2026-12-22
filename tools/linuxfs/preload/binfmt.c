@@ -84,11 +84,17 @@ static int appimage(int fd, const unsigned char *head, ssize_t n) {
   return pread(fd, magic, sizeof magic, at) == (ssize_t)sizeof magic && (!memcmp(magic, "hsqs", 4) || !memcmp(magic, "DWARFS", 6));
 }
 
-// Whether the caller may execute `path` now: this library's own access() may answer from before (pathcache.c), and
-// access() judges the real user, where the kernel starts a program for the effective one
-static int access_now(const char *path) {
+// Whom a file is started for: the effective user, or the real one after POSIX_SPAWN_RESETIDS
+enum starter { ANYONE, EFFECTIVE, REAL };
+
+static uid_t user_of(enum starter who) { return who == REAL ? getuid() : geteuid(); }
+static gid_t group_of(enum starter who) { return who == REAL ? getgid() : getegid(); }
+
+// Whether `who` may execute `path` now: this library's own access() may answer from before (pathcache.c), and it judges
+// the real user
+static int access_now(const char *path, enum starter who) {
   static int (*real)(const char *, int), (*real_at)(int, const char *, int, int);
-  if (getuid() == geteuid() && getgid() == getegid()) {
+  if (who == REAL || (getuid() == geteuid() && getgid() == getegid())) {
     if (!real) real = (int (*)(const char *, int))dlsym(RTLD_NEXT, "access");
     return real(path, X_OK);
   }
@@ -103,23 +109,23 @@ struct acl_entry {
 
 enum { ACL_USER = 0x02, ACL_GROUP_OBJ = 0x04, ACL_GROUP = 0x08, ACL_MASK = 0x10, ACL_OTHER = 0x20 };
 
-static int has_group(gid_t gid, const gid_t *groups, int n) {
-  if (gid == getegid()) return 1;
+static int has_group(gid_t gid, enum starter who, const gid_t *groups, int n) {
+  if (gid == group_of(who)) return 1;
   for (int i = 0; i < n; i++)
     if (groups[i] == gid) return 1;
   return 0;
 }
 
 // As the kernel judges a file's mode and access list (posix_acl_permission)
-static int list_allows(const struct stat *st, const struct acl_entry *list, int entries, const gid_t *groups, int n) {
+static int list_allows(const struct stat *st, const struct acl_entry *list, int entries, enum starter who, const gid_t *groups, int n) {
   unsigned mask = 1;
   int member = 0;
   for (int i = 0; i < entries; i++)
     if (list[i].tag == ACL_MASK) mask = list[i].perm;
   for (int i = 0; i < entries; i++) {
     const struct acl_entry *entry = &list[i];
-    if (entry->tag == ACL_USER && entry->id == geteuid()) return entry->perm & mask & 1;
-    if ((entry->tag == ACL_GROUP_OBJ && has_group(st->st_gid, groups, n)) || (entry->tag == ACL_GROUP && has_group(entry->id, groups, n))) {
+    if (entry->tag == ACL_USER && entry->id == user_of(who)) return entry->perm & mask & 1;
+    if ((entry->tag == ACL_GROUP_OBJ && has_group(st->st_gid, who, groups, n)) || (entry->tag == ACL_GROUP && has_group(entry->id, who, groups, n))) {
       if (entry->perm & mask & 1) return 1;
       member = 1;
     }
@@ -128,15 +134,15 @@ static int list_allows(const struct stat *st, const struct acl_entry *list, int 
   return 0;
 }
 
-// Whether the caller may execute the file: storage mounted noexec, where the kernel refuses every file, does not count against it
-static int may_execute(int fd, const struct stat *st) {
+// Whether `who` may execute the file: storage mounted noexec, where the kernel refuses every file, does not count against it
+static int may_execute(int fd, const struct stat *st, enum starter who) {
   char path[32];
   snprintf(path, sizeof path, "/proc/self/fd/%d", fd);  // the open file: its name may lead to another by now
-  if (access_now(path) == 0) return 1;
+  if (access_now(path, who) == 0) return 1;
   struct statvfs vfs;
   if (fstatvfs(fd, &vfs) != 0 || !(vfs.f_flag & ST_NOEXEC)) return 0;
-  if (geteuid() == 0) return (st->st_mode & 0111) != 0;
-  if (st->st_uid == geteuid()) return (st->st_mode & S_IXUSR) != 0;
+  if (user_of(who) == 0) return (st->st_mode & 0111) != 0;
+  if (st->st_uid == user_of(who)) return (st->st_mode & S_IXUSR) != 0;
   int allowed = 0;
   // not malloc(): execve() may be called where another thread holds its lock for good
   size_t room = NGROUPS_MAX * sizeof(gid_t) + XATTR_SIZE_MAX;
@@ -146,8 +152,8 @@ static int may_execute(int fd, const struct stat *st) {
   int n = getgroups(NGROUPS_MAX, groups);
   if (n >= 0) {
     ssize_t size = fgetxattr(fd, "system.posix_acl_access", acl, XATTR_SIZE_MAX);
-    if (size >= 4) allowed = list_allows(st, (const struct acl_entry *)(acl + 4), (int)((size - 4) / (ssize_t)sizeof(struct acl_entry)), groups, n);
-    else if (size < 0 && (errno == ENODATA || errno == EOPNOTSUPP)) allowed = (st->st_mode & (has_group(st->st_gid, groups, n) ? S_IXGRP : S_IXOTH)) != 0;
+    if (size >= 4) allowed = list_allows(st, (const struct acl_entry *)(acl + 4), (int)((size - 4) / (ssize_t)sizeof(struct acl_entry)), who, groups, n);
+    else if (size < 0 && (errno == ENODATA || errno == EOPNOTSUPP)) allowed = (st->st_mode & (has_group(st->st_gid, who, groups, n) ? S_IXGRP : S_IXOTH)) != 0;
   }
   munmap(groups, room);
   return allowed;
@@ -206,14 +212,14 @@ static void close_file(int fd, int starting) {
   if (starting) fcntl(fd, F_SETFD, 0);
 }
 
-// An AppImage at `path` from the folder `at`, open; -1 when there is none. executable: only one the caller may execute.
-static int open_appimage(int at, const char *path, int executable, int starting) {
+// An AppImage at `path` from the folder `at`, open; -1 when there is none. who: only one that they may execute.
+static int open_appimage(int at, const char *path, enum starter who, int starting) {
   int fd = open_file(at, path);
   if (fd < 0) return -1;
   struct stat st;
   unsigned char head[sizeof(Elf64_Ehdr)];
   ssize_t n = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) ? pread(fd, head, sizeof head, 0) : -1;
-  if (n >= (ssize_t)sizeof head && !memcmp(head, ELFMAG, SELFMAG) && appimage(fd, head, n) && (!executable || may_execute(fd, &st))) return fd;
+  if (n >= (ssize_t)sizeof head && !memcmp(head, ELFMAG, SELFMAG) && appimage(fd, head, n) && (who == ANYONE || may_execute(fd, &st, who))) return fd;
   close_file(fd, starting);
   return -1;
 }
@@ -238,7 +244,7 @@ static int is_incomplete(int fd) {
 // Tells the app (SessionService's launch directory watch) that an AppImage may not run, by a link that leads to its path;
 // the caller keeps its process and gets its error.
 static void report_denied(int at, const char *path) {
-  int saved = errno, fd = open_appimage(at, path, 0, 0);
+  int saved = errno, fd = open_appimage(at, path, ANYONE, 0);
   const char *dir = getenv("DD_LAUNCH_DIR");
   static int seq;
   struct timespec now;
@@ -409,7 +415,7 @@ static int quietly(void) {
 
 // Starts the AppImage at `path`. Returns 0 when there is none, or an errno.
 static int exec_appimage(const char *path, char *const argv[], char *const envp[]) {
-  int image = routing_appimages() && path ? open_appimage(AT_FDCWD, path, 1, 1) : -1;
+  int image = routing_appimages() && path ? open_appimage(AT_FDCWD, path, EFFECTIVE, 1) : -1;
   if (image < 0) return 0;
   struct stat st;
   int error = fstat(image, &st) != 0 ? errno : being_written(image) || is_incomplete(image) ? ETXTBSY : 0;
@@ -492,7 +498,7 @@ static int try_candidate(const char *candidate, void *data) {
   }
   search->error = errno;
   if (search->error == EACCES) {
-    int cancel = quietly(), image = *search->denied ? -1 : open_appimage(AT_FDCWD, candidate, 0, 0);
+    int cancel = quietly(), image = *search->denied ? -1 : open_appimage(AT_FDCWD, candidate, ANYONE, 0);
     if (image >= 0) {
       snprintf(search->denied, PATH_MAX, "%s", candidate);
       close_file(image, 0);
@@ -673,6 +679,7 @@ static int spawn_appimage(int image, const char *path, char *const argv[], char 
 
 struct candidates {
   int at;
+  enum starter who;
   int before;            // there is something before the first AppImage, which may start instead
   int image;             // that AppImage, open
   int denied, after;     // it may not run; there is something after it
@@ -684,14 +691,14 @@ static int look_at_candidate(const char *candidate, void *data) {
   struct stat st;
   if (fstatat(found->at, candidate, &st, 0) != 0 && goes_on(errno) && errno != EACCES) return 0;
   if (found->denied) return found->after = 1;
-  int image = open_appimage(found->at, candidate, 0, 0);
+  int image = open_appimage(found->at, candidate, ANYONE, 0);
   if (image < 0) {
     found->before = 1;
     return 0;
   }
   snprintf(found->path, sizeof found->path, "%s", candidate);
   close_file(image, 0);
-  found->image = open_appimage(found->at, candidate, 1, 0);
+  found->image = open_appimage(found->at, candidate, found->who, 0);
   found->denied = found->image < 0;
   return !found->denied || found->before;
 }
@@ -710,12 +717,14 @@ static int route_spawn(const char *file, int search, char *const argv[], char *c
   if (through >= 0 && descriptor_of_child(a, n, through) < 0) at = descriptor_of_child(a, n, through);
   else if (!search && changes_folder(a, n) && in_own_folder(file)) at = UNSEEN;
   else if (search ? relative_search() : file[0] != '/') at = folder_of_child(a, n);
-  struct candidates found = {.at = at, .image = -1};
+  short flags = 0;
+  if (spawn->attr) posix_spawnattr_getflags(spawn->attr, &flags);
+  struct candidates found = {.at = at, .who = flags & POSIX_SPAWN_RESETIDS ? REAL : EFFECTIVE, .image = -1};
   if (at == AT_FDCWD || at >= 0) {
     if (search) {
       along_path(file, look_at_candidate, &found);
     } else {
-      found.image = open_appimage(at, file, 1, 0);
+      found.image = open_appimage(at, file, found.who, 0);
       if (found.image < 0) found.denied = 1;
     }
   }
