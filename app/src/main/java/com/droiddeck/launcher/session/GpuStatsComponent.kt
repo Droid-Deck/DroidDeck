@@ -553,7 +553,8 @@ class GpuStatsComponent(
             val now = System.currentTimeMillis()
             val lastMod = target.lastModified()
             if (!force && lastMod in 1L..now && now - lastMod < intervalMs) return true
-            return target.setLastModified(maxOf(now, lastMod + 1L))
+            val updated = if (force && lastMod == now) now + 1L else now
+            return target.setLastModified(updated)
         }
 
         private fun mhz(raw: Long): Long? = when {

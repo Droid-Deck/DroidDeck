@@ -102,6 +102,13 @@ class GpuAndHwmonWritesTest {
         assertTrue("perf_now mtime should refresh for MangoReadings freshness", perfFile.lastModified() > staleMs + 3_000L)
         assertEquals(staleMs, busyFile.lastModified())
 
+        // A future mtime (e.g. after a device clock rollback) is normalized back to current wall time.
+        val futureMs = System.currentTimeMillis() + 60_000L
+        assertTrue(perfFile.setLastModified(futureMs))
+        gpu.refresh()
+        assertEquals(writesAfterPrepare, gpu.diskWrites)
+        assertTrue("future perf_now mtime should reset after clock rollback", perfFile.lastModified() < futureMs - 30_000L)
+
         // Out-of-band longer content and deletion are both repaired on an unchanged tick.
         busyFile.writeText("999999999 %\n")
         assertTrue(perfFile.delete())
