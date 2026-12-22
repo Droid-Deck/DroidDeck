@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import struct
 import subprocess
 import tempfile
 import threading
@@ -95,6 +96,19 @@ int main(int argc, char **argv) {
     close(fd);
     stat(argv[2], &st);
     printf("%lld\n", (long long)st.st_size);
+  } else if (!strcmp(op, "identity")) {
+    int fd = open(argv[2], O_WRONLY | O_CREAT, 0644), other = open(argv[3], O_WRONLY | O_CREAT, 0644);
+    if (fd < 0 || other < 0) { printf("open %d\n", errno); return 1; }
+    for (int i = 0; i < 3; i++) {
+      struct stat a, b, c;
+      if (i && mkdir(argv[4], 0755) != 0) { printf("mkdir %d\n", errno); return 1; }
+      if (fstat(fd, &a) || stat(argv[2], &b) || fstat(other, &c)) return 1;
+      printf("%d%d ", a.st_dev == b.st_dev && a.st_ino == b.st_ino, c.st_ino == b.st_ino);
+    }
+    if (write(fd, "123456", 6) != 6) return 1;
+    struct stat st;
+    stat(argv[2], &st);
+    printf("%lld\n", (long long)st.st_size);
   }
   return 0;
 }
@@ -111,6 +125,7 @@ class FakeBridge:
         self.sock.listen(16)
         self.seen = []
         self.unhooked = []
+        self.replace = None  # the file whose placeholder each MKDIR replaces, in place of making a folder
         threading.Thread(target=self.serve, daemon=True).start()
 
     def close(self):
@@ -131,6 +146,15 @@ class FakeBridge:
         os.truncate(shadow, st.st_size)
         os.utime(shadow, ns=(st.st_atime_ns, st.st_mtime_ns))
         os.chmod(shadow, 0)
+
+    def replaced(self, shadow):
+        """PhoneFolderBridge.putInPlace"""
+        part = shadow.with_name(".dd-part-new")
+        part.touch(mode=0)
+        old, new = shadow.stat().st_ino, part.stat().st_ino
+        part.rename(shadow)
+        with open(str(self.base) + ".replaced", "ab") as f:
+            f.write(struct.pack("<QQ", old, new))
 
     def answer(self, fields):
         op = fields[0]
@@ -155,6 +179,9 @@ class FakeBridge:
                 return e.errno, None
             self.placeholder(real, shadow)
             return 0, fd
+        if op == "MKDIR" and self.replace:
+            self.replaced(self.base / self.replace)
+            return 0, None
         if op == "MKDIR":
             try:
                 real.mkdir()
@@ -356,6 +383,13 @@ class NativeHookPhoneFoldersTest(unittest.TestCase):
         self.assertEqual((self.real / "raw.txt").read_text(), "raw")
         self.assertTrue((self.real / "rawdir").is_dir())
         self.assertEqual(self.shadow_written(), [])
+
+    def test_an_open_file_is_still_its_name_when_its_placeholder_was_replaced(self):
+        self.bridge.replace = "k/save.dat"
+        # of another time, and of an inode number this file may get
+        Path(str(self.base) + ".replaced").write_bytes(struct.pack("<QQ", 1, 2) * 100)
+        result = self.run_program("identity", "/phone/k/save.dat", "/phone/k/other.dat", "/phone/k/again")
+        self.assertEqual(result.stdout, "10 10 10 6\n", result)
 
     def test_stat_after_writing_shows_the_file_s_size(self):
         result = self.run_program("writestat", "/phone/k/new.bin")

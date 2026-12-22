@@ -66,6 +66,7 @@ class PhoneFolderBridge private constructor(
 
     private fun start() {
         PhoneFolderLimits.reset()
+        runCatching { replacedFile.writeText("") }.onFailure { Log.w(TAG, "phone folder: could not start the list of replaced placeholders", it) }
         runCatching { finishJournal() }.onFailure { Log.w(TAG, "phone folder: could not finish the renames left from before", it) }
         for (root in roots.values) {
             root.shadow.mkdirs()
@@ -484,7 +485,7 @@ class PhoneFolderBridge private constructor(
             try {
                 Os.ftruncate(fd, e.size)
                 if (e.modified > 0) part.setLastModified(e.modified)
-                Os.rename(part.path, file.path)
+                putInPlace(part, file)
             } catch (x: Exception) {
                 Os.close(fd)
                 part.delete()
@@ -542,7 +543,7 @@ class PhoneFolderBridge private constructor(
      * The descriptors placeholders were made with, opened for writing before they were made unreadable: a
      * placeholder's size is changed through one, as it never may be opened for writing again (a moment's
      * mode that allowed it would let a program write it). The latest are kept; one whose name now holds
-     * another file is let go, and a placeholder without one is replaced when it changes.
+     * another file is let go, and a placeholder without one is replaced when it changes ([putInPlace]).
      */
     private val keptFds = object : LinkedHashMap<String, FileDescriptor>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, FileDescriptor>): Boolean =
@@ -563,6 +564,28 @@ class PhoneFolderBridge private constructor(
         keptFds.put(file.path, fd)?.let { if (it !== fd) runCatching { Os.close(it) } }
     }
 
+    /**
+     * Gives the placeholder [part] the name [file]. One it replaces is noted in [replacedFile] as the two inodes:
+     * a program that has the file open shows it as the old one, and learns there that it is the new one now
+     * (phone_follow_replaced). The old inode is held until then, so that no other file can have its number.
+     */
+    private fun putInPlace(part: File, file: File) {
+        val old = runCatching { Os.open(file.path, O_PATH or OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC, 0) }.getOrNull()
+        try {
+            val before = old?.let { Os.fstat(it) }?.takeIf { placeholder(it) }
+            val after = Os.lstat(part.path)
+            Os.rename(part.path, file.path)
+            if (before == null) return
+            val pair = java.nio.ByteBuffer.allocate(16).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(before.st_ino).putLong(after.st_ino).array()
+            runCatching { java.io.FileOutputStream(replacedFile, true).use { it.write(pair) } }
+                .onFailure { Log.w(TAG, "phone folder: could not note that the placeholder ${file.path} was replaced", it) }
+        } finally {
+            old?.let { runCatching { Os.close(it) } }
+        }
+    }
+
+    private val replacedFile = File(shadowBase.path + ".replaced")
+
     /** A kept descriptor follows its placeholder to its new name. */
     private fun keptMoved(from: File, to: File) = synchronized(keptFds) {
         keptFds.remove(from.path)?.let { fd -> keptFds.put(to.path, fd)?.let { runCatching { Os.close(it) } } }
@@ -578,7 +601,7 @@ class PhoneFolderBridge private constructor(
         try {
             Os.ftruncate(fd, size)
             if (modified > 0) part.setLastModified(modified)
-            Os.rename(part.path, file.path)
+            putInPlace(part, file)
         } catch (e: Exception) {
             Os.close(fd)
             part.delete()
@@ -1018,6 +1041,7 @@ class PhoneFolderBridge private constructor(
         private const val OPEN_DIR_MODE = 0b111_000_000
         private const val RESCUE_TICK_MS = 500L
         private const val KEPT_FDS = 256
+        private const val O_PATH = 0x200000 // not in OsConstants
 
         private fun placeholderStat(st: android.system.StructStat) =
             OsConstants.S_ISREG(st.st_mode) && st.st_mode and 0xfff == 0 && st.st_blocks == 0L

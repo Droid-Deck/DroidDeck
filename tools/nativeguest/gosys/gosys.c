@@ -41,7 +41,7 @@ enum {
     NR_SETREUID = 145, NR_SETUID = 146, NR_SETRESUID = 147, NR_GETRESUID = 148, NR_SETRESGID = 149,
     NR_GETRESGID = 150, NR_SETGROUPS = 159, NR_GETUID = 174, NR_GETEUID = 175, NR_GETGID = 176,
     NR_GETEGID = 177, NR_FSTAT = 80, NR_SOCKET = 198, NR_SENDTO = 206, NR_RECVMSG = 212, NR_CLOSE = 57,
-    NR_READ = 63, NR_FTRUNCATE = 46, NR_FCNTL = 25, NR_CLOCK_GETTIME = 113,
+    NR_READ = 63, NR_PREAD64 = 67, NR_FTRUNCATE = 46, NR_FCNTL = 25, NR_CLOCK_GETTIME = 113,
 };
 
 __attribute__((section(".hdr"), used))
@@ -467,6 +467,8 @@ struct ph_state {
     u64 listed_at[PH_LISTED];
     u32 fds_lock, fds_used;
     struct ph_fd fds[PH_FDS];
+    u64 replaced_seen;
+    char replaced[512 + 16];  // hook/phonefolders.c phone_follow_replaced
 };
 
 _Static_assert(GOSYS_PHONE_OFF + sizeof(struct ph_state) <= GOSYS_STATE_SIZE, "the phone folders fit the state area");
@@ -496,6 +498,8 @@ static void ph_parse(struct ph_state *st, const char *v, u64 len) {
     mcopy(st->base, v + b, i - b);
     st->base[i - b] = '\0';
     st->base_len = (u32)(i - b);
+    mcopy(st->replaced, st->base, st->base_len);
+    mcopy(st->replaced + st->base_len, ".replaced", 10);
     while (i < len && st->n < PH_MAX_MOUNTS) {
         u64 g = ++i;
         // <guest path>=<tree>: the tree's name is hex, the path may hold '=' itself
@@ -956,11 +960,38 @@ static int ph_fd_live(const struct ph_fd *f) {
     return sc(NR_FSTAT, f->fd, (i64)sb, 0, 0, 0, 0) == 0 && sb[0] == f->real_dev && sb[1] == f->real_ino;
 }
 
+// As hook/phonefolders.c phone_follow_replaced, with the lock
+static void ph_follow_replaced(struct ph_state *st) {
+    u64 sb[16], tree[16];
+    if (sc(NR_NEWFSTATAT, AT_FDCWD, (i64)st->replaced, (i64)sb, 0, 0, 0) != 0) return;
+    u64 entries = sb[6] / 16;
+    if (entries < st->replaced_seen) st->replaced_seen = 0;
+    if (!st->fds_used) st->replaced_seen = entries;
+    if (entries == st->replaced_seen || sc(NR_NEWFSTATAT, AT_FDCWD, (i64)st->base, (i64)tree, 0, 0, 0) != 0) return;
+    i64 fd = sc(NR_OPENAT, AT_FDCWD, (i64)st->replaced, O_CLOEXEC_, 0, 0, 0);
+    if (fd < 0) return;
+    u64 pair[8][2];
+    while (st->replaced_seen < entries) {
+        i64 n = sc(NR_PREAD64, fd, (i64)pair, sizeof(pair), (i64)(st->replaced_seen * 16), 0, 0);
+        if (n < 16) break;
+        for (i64 k = 0; k < n / 16; k++)
+            for (u32 i = 0; i < st->fds_used; i++)
+                if (st->fds[i].shadow_dev == tree[0] && st->fds[i].shadow_ino == pair[k][0]) st->fds[i].shadow_ino = pair[k][1];
+        st->replaced_seen += (u64)(n / 16);
+    }
+    sc(NR_CLOSE, fd, 0, 0, 0, 0, 0);
+}
+
 // stat() of the shadow and fstat() of the file the app sent must agree, as in hook/phonefolders.c
 static void ph_note_fd(struct ph_state *st, i64 fd, const char *host) {
     u64 real[16], shadow[16];
-    if (sc(NR_FSTAT, fd, (i64)real, 0, 0, 0, 0) != 0 || sc(NR_NEWFSTATAT, AT_FDCWD, (i64)host, (i64)shadow, 0, 0, 0) != 0) return;
+    if (sc(NR_FSTAT, fd, (i64)real, 0, 0, 0, 0) != 0) return;
     ph_lock(st);
+    ph_follow_replaced(st);
+    if (sc(NR_NEWFSTATAT, AT_FDCWD, (i64)host, (i64)shadow, 0, 0, 0) != 0) {
+        ph_unlock(st);
+        return;
+    }
     u32 slot = PH_FDS;
     for (u32 i = 0; i < st->fds_used && slot == PH_FDS; i++)
         if (st->fds[i].real_dev == real[0] && st->fds[i].real_ino == real[1]) slot = i;
@@ -986,6 +1017,7 @@ static void ph_present_written(struct ph_state *st, char *line, const char *host
     u64 real[16];
     int live = 0, found = 0;
     ph_lock(st);
+    ph_follow_replaced(st);
     for (u32 i = 0; i < st->fds_used && !found; i++) {
         if (st->fds[i].stale || st->fds[i].shadow_dev != sb[0] || st->fds[i].shadow_ino != sb[1]) continue;
         found = 1;
@@ -1003,6 +1035,7 @@ static void ph_present_written(struct ph_state *st, char *line, const char *host
 static void ph_present_identity(struct ph_state *st, u64 *sb) {
     if (!__atomic_load_n(&st->fds_used, __ATOMIC_RELAXED)) return;
     ph_lock(st);
+    ph_follow_replaced(st);
     for (u32 i = 0; i < st->fds_used; i++) {
         if (st->fds[i].real_dev != sb[0] || st->fds[i].real_ino != sb[1]) continue;
         sb[0] = st->fds[i].shadow_dev;

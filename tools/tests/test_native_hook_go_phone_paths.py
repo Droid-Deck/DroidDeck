@@ -19,7 +19,35 @@ import (
 	"syscall"
 )
 
+func identity(name string, again string) {
+	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE, 0644)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	for i := 0; i < 3; i++ {
+		if i > 0 {
+			if err := os.Mkdir(again, 0755); err != nil {
+				fmt.Println(err)
+				return
+			}
+		}
+		a, _ := f.Stat()
+		b, err := os.Stat(name)
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		fmt.Print(os.SameFile(a, b), " ")
+	}
+	fmt.Println()
+}
+
 func main() {
+	if os.Args[1] == "identity" {
+		identity(os.Args[2], os.Args[3])
+		return
+	}
 	for _, p := range os.Args[1:] {
 		_, err := os.Stat(p)
 		var e syscall.Errno
@@ -126,6 +154,25 @@ class NativeHookGoPhonePathsTest(unittest.TestCase):
         # a file, or a name the phone does not have, is still not walked through
         result = self.stat(bridge, f"{DOCS}/sub/deep/file/../../../save.txt", f"{DOCS}/sub/deep/none/../../../save.txt")
         self.assertNotIn("0", result.stdout.split(), result)
+
+    @unittest.skipUnless(os.getuid() == 0 and shutil.which("setpriv"), "needs root, to run the program as another user")
+    def test_an_open_file_is_still_its_name_when_its_placeholder_was_replaced(self):
+        base, real = self.base.with_name("phone-replaced"), self.base.with_name("real-replaced")
+        (base / "k").mkdir(parents=True)
+        (base / "k").chmod(0o555)
+        real.mkdir()
+        self.base.parent.chmod(0o755)
+        # its copy, which has the code, is made here
+        shutil.rmtree(self.root / "var", ignore_errors=True)
+        (self.root / "var/cache").mkdir(parents=True)
+        (self.root / "var/cache").chmod(0o777)
+        name = "ddtest-replaced-%d" % os.getpid()
+        app = FakeBridge(name, base, real)
+        app.replace = "k/save.dat"
+        self.addCleanup(app.close)
+        self.prefix = ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", *self.prefix]
+        result = self.stat("%s|%s|%s=k" % (name, base, DOCS), "identity", f"{DOCS}/save.dat", f"{DOCS}/again")
+        self.assertEqual(result.stdout.split(), ["true"] * 3, result)
 
 
 if __name__ == "__main__":

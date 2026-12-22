@@ -93,11 +93,43 @@ static int phone_fd_live(int i) {
            st.st_dev == g_phone_fds[i].real_dev && st.st_ino == g_phone_fds[i].real_ino;
 }
 
+// The placeholders the app had to replace, "<old inode><new inode>" each, in the order it did
+// (PhoneFolderBridge.putInPlace): what is noted here of the old one is the new one's. Called with the lock.
+static uint64_t g_phone_replaced_seen;
+
+static void phone_follow_replaced(void) {
+    char path[PATH_MAX + 16];
+    snprintf(path, sizeof(path), "%s.replaced", g_phone_base);
+    struct stat st;
+    if (raw_fstatat(AT_FDCWD, path, &st, 0) != 0) return;
+    uint64_t entries = (uint64_t)st.st_size / 16;
+    if (entries < g_phone_replaced_seen) g_phone_replaced_seen = 0;
+    if (!g_phone_fds_used) g_phone_replaced_seen = entries;
+    if (entries == g_phone_replaced_seen) return;
+    int fd = (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)path, O_RDONLY | O_CLOEXEC, 0, 0, 0);
+    if (fd < 0) return;
+    uint64_t pair[64][2];
+    while (g_phone_replaced_seen < entries) {
+        long n = call_orig_syscall(SYS_pread64, (unsigned long)fd, (unsigned long)pair, sizeof(pair), (unsigned long)(g_phone_replaced_seen * 16), 0, 0);
+        if (n < 16) break;
+        for (long k = 0; k < n / 16; k++)
+            for (int i = 0; i < g_phone_fds_used; i++)
+                if (g_phone_fds[i].shadow_dev == g_phone_dev && g_phone_fds[i].shadow_ino == pair[k][0]) g_phone_fds[i].shadow_ino = pair[k][1];
+        g_phone_replaced_seen += (uint64_t)(n / 16);
+    }
+    call_orig_syscall(SYS_close, (unsigned long)fd, 0, 0, 0, 0, 0);
+}
+
 static void phone_note_fd(int fd, const char *host) {
     struct stat real, shadow;
     if (call_orig_syscall(SYS_fstat, (unsigned long)fd, (unsigned long)&real, 0, 0, 0, 0) != 0) return;
-    if (raw_fstatat(AT_FDCWD, host, &shadow, 0) != 0) return;
     pthread_mutex_lock(&g_phone_fds_lock);
+    // before the shadow is looked at: one replaced after this is in a later entry
+    phone_follow_replaced();
+    if (raw_fstatat(AT_FDCWD, host, &shadow, 0) != 0) {
+        pthread_mutex_unlock(&g_phone_fds_lock);
+        return;
+    }
     int slot = -1;
     for (int i = 0; i < g_phone_fds_used; i++)
         if (g_phone_fds[i].real_dev == real.st_dev && g_phone_fds[i].real_ino == real.st_ino) { slot = i; break; }
@@ -120,7 +152,10 @@ static void phone_note_fd(int fd, const char *host) {
 // A real file the app opened, described as its shadow (only the identity: size and times are the file's)
 static void phone_present_identity(dev_t *dev, ino_t *ino) {
     if (!__atomic_load_n(&g_phone_fds_used, __ATOMIC_RELAXED)) return;
+    int saved = errno;
     pthread_mutex_lock(&g_phone_fds_lock);
+    phone_follow_replaced();
+    errno = saved;
     for (int i = 0; i < g_phone_fds_used; i++) {
         if (g_phone_fds[i].real_dev != *dev || g_phone_fds[i].real_ino != *ino) continue;
         *dev = g_phone_fds[i].shadow_dev;
@@ -422,7 +457,8 @@ static int phone_target_node(int dirfd) {
 
 // Whether an open in a shadow tree goes to the app before the kernel: one that creates, writes or
 // truncates. The kernel must not hand out a descriptor that writes a shadow: the app keeps
-// placeholders unwritable but for a moment while it changes their size (PhoneFolderBridge.reopened).
+// placeholders unwritable.
+
 // stat() of a file this process wrote through the app: the shadow follows the file a moment later
 // (PhoneFolderBridge.followWritten), so its size and times are the file's, read from it while it is
 // open, and brought into the shadow by the app once it is closed.
@@ -433,6 +469,7 @@ static void phone_present_written(struct stat *st, int dirfd, const char *path) 
     struct stat real;
     int live = 0, found = 0;
     pthread_mutex_lock(&g_phone_fds_lock);
+    phone_follow_replaced();
     for (int i = 0; i < g_phone_fds_used && !found; i++) {
         if (g_phone_fds[i].stale || g_phone_fds[i].shadow_dev != st->st_dev || g_phone_fds[i].shadow_ino != st->st_ino) continue;
         found = 1;
