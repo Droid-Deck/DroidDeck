@@ -16,6 +16,7 @@ import com.droiddeck.launcher.runtime.FlatpakManager
 import com.droiddeck.launcher.session.ComponentsManager
 import com.droiddeck.launcher.session.ProtonExtras
 import com.droiddeck.launcher.session.ProtonOnCard
+import com.droiddeck.launcher.session.SessionArtifacts
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.stores.StoreGameSidecar
@@ -443,7 +444,7 @@ object StorageState {
             CleanItem.UNUSED_COMPONENTS -> report.unusedComponents.forEach { deleteComponent(appContext!!, it) }
             CleanItem.LEFTOVERS -> report.leftovers.filter { it.safe }.forEach(::deleteLeftover)
             CleanItem.LEFTOVERS_UNSURE -> report.leftovers.filter { !it.safe }.forEach(::deleteLeftover)
-            CleanItem.LOGS -> report.logs.forEach { FileOps.delete(it) }
+            CleanItem.LOGS -> SessionArtifacts.deleteFolders(report.logs) { FileOps.delete(it) }
             CleanItem.SHADERS -> report.games.flatMap { it.shaderDirs }.forEach { FileOps.delete(it) }
             CleanItem.SYSTEM_CACHES -> report.systemCaches.flatMap { it.files }.forEach { FileOps.delete(it) }
         }
