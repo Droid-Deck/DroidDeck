@@ -1,0 +1,34 @@
+name: Prebuilt binary inventory
+
+# Runs without path filters so a binary added under docs/ (which Build APK ignores) is still checked.
+# Build APK also runs the same gate before its build jobs.
+on:
+  pull_request:
+    branches: [ main ]
+    types: [ opened, synchronize, reopened, ready_for_review ]
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prebuilt-inventory-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  inventory:
+    name: Prebuilt binary inventory
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The checker reads every tracked file, including release media.
+          persist-credentials: false
+      - name: Verify checked-in binary provenance
+        run: |
+          # With the blobs local, use the index for media so checkout filters cannot change the bytes verified.
+          git sparse-checkout set --no-cone '/*' '!/docs/releases/media/'
+          python3 tools/provenance/check.py

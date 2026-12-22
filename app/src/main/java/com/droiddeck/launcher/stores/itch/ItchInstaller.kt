@@ -31,6 +31,7 @@ internal class ItchInstaller(
     private val unpacker = StoreArchiveUnpacker(app, cancelled, "itch.io", R.string.stores_itch_archive, R.string.stores_itch_extract_failed, "itch-unrar")
 
     override fun run(handle: DownloadQueue.JobHandle): String? {
+        if (cancelled.get() || handle.isCancelled) return null
         val key = ItchAuth.key(app)
         if (key.isBlank()) throw IllegalStateException(app.getString(R.string.stores_sync_sign_in))
         val downloadKeyId = item.extra["downloadKeyId"].orEmpty()
@@ -40,6 +41,7 @@ internal class ItchInstaller(
         previous = before
         updating = before != null && (before.isInstalled || before.state == StoreGameSidecar.STATE_UPDATING)
         val resuming = before?.let { it.state == StoreGameSidecar.STATE_INSTALLING && it.id == item.id } == true
+        if (cancelled.get() || handle.isCancelled) return null
         StoreInstalls.begin(folder, Store.ITCH, item.id, item.title, item.imageUrl, item.imageUrl)
         handle.stage(DownloadStage.MANIFEST)
         val uploads = ItchApi.uploads(key, gameId, downloadKeyId)

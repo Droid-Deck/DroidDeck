@@ -75,6 +75,7 @@ static void send_toplevel_configure(struct surface *s) { (void)s; resizes++; }
 #define deliver_touch(m) ((void)0)
 #define deliver_pen(m) ((void)0)
 #define deliver_pointer(m) (pointers++)
+#define deliver_scene_pointer(x, y) ((void)0)
 static void on_vsync(int64_t ns) { assert(ns > 0); ticks++; }
 static void vk_present_set_scale_mode(int mode, int alignment) {
     scale_changes++; scale_mode = mode; scale_alignment = alignment;

@@ -119,12 +119,28 @@ object LogRedactor {
 
     private const val ACCOUNT_VALUE = "(\"[^\"<\\r\\n]+\"|'[^'<\\r\\n]+'|[^\\s\"'<>&;,}]+)"
     private val ACCOUNT_KV = Regex(
-        "(?i)(?<![A-Za-z0-9_])(account[_-]?name|account[_-]?id|user[_-]?name|epicusername)" +
+        "(?i)(?<![A-Za-z0-9_])(account[_-]?name|account[_\\s-]?id|family[_\\s-]?group[_\\s-]?id|user[_-]?name|epicusername)" +
             "([\"']?\\s*[=:]\\s*|[\"']\\s+)" + ACCOUNT_VALUE
     )
+    private val ACCOUNT_PATH = Regex("(?i)(\\buserdata[/\\\\]|\\bSteam Controller Configs[/\\\\])([1-9][0-9]*)(?![0-9])")
     private val LOGIN_KV = Regex(
         "(?i)(?<![A-Za-z0-9_])(login)(\\s*=\\s*|[\"']\\s*[=:]\\s*|[\"']\\s+)" + ACCOUNT_VALUE
     )
+
+    private val STEAM_CLOUD_SYNC_ID = Regex("(\\bFile is in sync\\s+)(\\d+)(?=/)")
+    private val STEAM_ACCOUNT_PROSE = Regex(
+        "(?i)(\\b(?:for\\s+(?:account|user)|preferred\\s+owner|current\\s+player)\\s+)(?!0\\b)(\\d+)"
+    )
+    private val STEAM_FAMILY_GROUP_ID = Regex("(?i)(\\bgroupID\\s*=\\s*)(\\d+)")
+    private val STEAM_FAMILY_GROUP_NAME = Regex(
+        "(Loaded cached family info[^\\r\\n]*?\\bname\\s*=\\s*)(?:\"((?:\\\\.|[^\"\\\\\\r\\n])*?)([\"'](?=\\s*[,)]|\\s*$)|\")|'((?:\\\\.|[^'\\\\\\r\\n])*?)([\"'](?=\\s*[,)]|\\s*$)|'))"
+    )
+    private val STEAM_PEER_HOST = Regex("(Adding peer server\\s+[\"'])([^\"'\\r\\n]+)([\"'])")
+    private val STEAM_REMOTE_CLIENT = Regex(
+        "((?:Received broadcast message from client|Client)\\s+)(\\d+)(\\s*\\()([^)\\r\\n]+)(\\))"
+    )
+    private val STEAM_CLIENT_ID = Regex("(?i)(\\bLoaded client id\\s*:\\s*)(\\d+)")
+    private val STEAM_CLIENT_PORT = Regex("\\b\\d{15,20}(?=:27036\\b)")
 
     private class Learned(val regex: Regex, val needs: String?)
 
@@ -278,7 +294,7 @@ object LogRedactor {
         true
     }
 
-    const val RULES_VERSION = 3
+    const val RULES_VERSION = 5
 
     private val LAN_IPV4 = Regex(
         "(?<![\\d.])(?:10\\.\\d{1,3}|192\\.168|172\\.(?:1[6-9]|2\\d|3[01])|169\\.254)\\.\\d{1,3}\\.\\d{1,3}(?!\\.?\\d)"
@@ -390,6 +406,7 @@ object LogRedactor {
                 if (count < 0) break
                 if (shouldStop()) return false
                 for (i in 0 until count) {
+                    if (shouldStop()) return false
                     val char = chunk[i]
                     if (pendingCarriageReturn) {
                         emit()
@@ -481,6 +498,9 @@ object LogRedactor {
             }
             if (out.has("guard", "factor", "2fa")) out.set(replaceMatches(out.text, GUARD_CODE) { "${it.group(1)}<redacted:code>" })
             if (out.hasRun(32, ::isHex)) out.set(replaceMatches(out.text, WEBAPI_KEY, "<redacted:key>"))
+            if (out.has("userdata", "controller configs")) {
+                out.set(replaceMatches(out.text, ACCOUNT_PATH) { "${it.group(1)}<redacted:account>" })
+            }
             if ("76561" in out.text) out.set(replaceMatches(out.text, STEAMID64) { "${it.group(1)}********${it.group(3)}" })
             if ("[U:1:" in out.text) out.set(replaceMatches(out.text, STEAMID3) { m ->
                 val id = m.group(1)
@@ -490,8 +510,30 @@ object LogRedactor {
             for (r in own) if (r.needs == null || out.has(r.needs)) out.set(replaceMatches(out.text, r.regex, "<redacted:ip>"))
             if (out.has("onloginstatechange")) out.set(replaceMatches(out.text, LOGIN_STATE) { "${it.group(1)}<redacted:account>" })
             if ("OnLoginUsersChanged " in out.text) out.set(replaceMatches(out.text, LOGIN_USERS) { "${it.group(1)}<redacted:account>" })
-            if (out.has("account", "user")) {
+            if (out.has("account", "user", "family")) {
                 out.set(replaceMatches(out.text, ACCOUNT_KV) { "${it.group(1)}${it.group(2)}${quoted(it.group(3))}" })
+            }
+            if ("File is in sync " in out.text) {
+                out.set(replaceMatches(out.text, STEAM_CLOUD_SYNC_ID) { "${it.group(1)}<redacted:account>" })
+            }
+            if (out.has("account ", "user ", "owner ", "player ")) {
+                out.set(replaceMatches(out.text, STEAM_ACCOUNT_PROSE) { "${it.group(1)}<redacted:account>" })
+            }
+            if (out.has("groupid", "family info")) {
+                out.set(replaceMatches(out.text, STEAM_FAMILY_GROUP_ID) { "${it.group(1)}<redacted:family>" })
+                out.set(replaceMatches(out.text, STEAM_FAMILY_GROUP_NAME) {
+                    val q = if (it.group(2) != null) "\"" else "'"
+                    val close = it.group(3) ?: it.group(5)
+                    "${it.group(1)}$q<redacted:family>$close"
+                })
+            }
+            if (out.has("peer server", "broadcast message from client", "client ") || ":27036" in out.text) {
+                out.set(replaceMatches(out.text, STEAM_PEER_HOST) { "${it.group(1)}<redacted:host>${it.group(3)}" })
+                out.set(replaceMatches(out.text, STEAM_REMOTE_CLIENT) {
+                    "${it.group(1)}<redacted:client>${it.group(3)}<redacted:host>${it.group(5)}"
+                })
+                out.set(replaceMatches(out.text, STEAM_CLIENT_ID) { "${it.group(1)}<redacted:client>" })
+                out.set(replaceMatches(out.text, STEAM_CLIENT_PORT, "<redacted:client>"))
             }
             if (out.has("login")) out.set(replaceMatches(out.text, LOGIN_KV) { "${it.group(1)}${it.group(2)}${quoted(it.group(3))}" })
             for (r in accounts) if (r.needs == null || out.has(r.needs)) out.set(replaceMatches(out.text, r.regex, "<redacted:account>"))

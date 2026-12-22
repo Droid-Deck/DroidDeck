@@ -18,26 +18,27 @@ class SteamTouchDevice private constructor(private val buffer: ByteBuffer) {
     )
 
     private val report = ByteArray(REPORT_BYTES)
+    private val scratch = ByteArray(REPORT_BYTES)
     private var reportSeq = 0L
 
     @Synchronized
     fun setControls(buttons: Long, sticks: ShortArray, pads: ShortArray) {
-        val next = report.copyOf()
-        for (i in 0 until 8) next[i] = (buttons ushr (8 * i)).toByte()
-        for (i in 0 until 4) putShort(next, 8 + 2 * i, sticks[i])
-        for (i in 0 until 6) putShort(next, 16 + 2 * i, pads[i])
-        publish(next)
+        report.copyInto(scratch)
+        for (i in 0 until 8) scratch[i] = (buttons ushr (8 * i)).toByte()
+        for (i in 0 until 4) putShort(scratch, 8 + 2 * i, sticks[i])
+        for (i in 0 until 6) putShort(scratch, 16 + 2 * i, pads[i])
+        publish(scratch)
     }
 
     @Synchronized
     fun setMotion(accel: ShortArray, gyro: ShortArray) {
         if (!plugged || !gyroRequested || !motionEnabled) return
-        val next = report.copyOf()
+        report.copyInto(scratch)
         for (i in 0 until 3) {
-            putShort(next, 28 + 2 * i, accel[i])
-            putShort(next, 34 + 2 * i, (gyro[i] * 2).coerceIn(-32767, 32767).toShort())
+            putShort(scratch, 28 + 2 * i, accel[i])
+            putShort(scratch, 34 + 2 * i, (gyro[i] * 2).coerceIn(-32767, 32767).toShort())
         }
-        publish(next)
+        publish(scratch)
     }
 
     val gyroRequested get() = buffer.getInt(OFF_SETTING30) != 0
@@ -46,9 +47,9 @@ class SteamTouchDevice private constructor(private val buffer: ByteBuffer) {
         set(value) {
             field = value
             if (!value) synchronized(this) {
-                val next = report.copyOf()
-                for (i in 28 until 40) next[i] = 0
-                publish(next)
+                report.copyInto(scratch)
+                scratch.fill(0, 28, 40)
+                publish(scratch)
             }
         }
 
@@ -69,7 +70,10 @@ class SteamTouchDevice private constructor(private val buffer: ByteBuffer) {
         get() = buffer.getInt(OFF_PLUGGED) != 0
         set(value) {
             if (value == plugged) return
-            if (!value) synchronized(this) { publish(ByteArray(REPORT_BYTES)) }
+            if (!value) synchronized(this) {
+                scratch.fill(0)
+                publish(scratch)
+            }
             buffer.putInt(OFF_PLUGGED, if (value) 1 else 0)
             Log.i(TAG, "steam touch: " + if (value) "plugged in" else "unplugged")
         }

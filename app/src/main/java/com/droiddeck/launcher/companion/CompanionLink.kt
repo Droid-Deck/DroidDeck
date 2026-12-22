@@ -37,10 +37,15 @@ class CompanionLink(private val port: Int, private val path: String = "/") {
                 delay(RETRY_MS)
                 continue
             }
+            // The greeting goes out before the page can send, so it is always the first message.
+            if (hello != null && runCatching { ws.send(hello) }.isFailure) {
+                ws.abort()
+                delay(RETRY_MS)
+                continue
+            }
             socket.set(ws)
             onConnected(true)
             try {
-                hello?.let { runCatching { ws.send(it) } }
                 readUntilClosed(ws, onText)
             } finally {
                 socket.set(null)

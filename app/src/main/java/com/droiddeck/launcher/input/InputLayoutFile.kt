@@ -3,7 +3,6 @@ package com.droiddeck.launcher.input
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
-import kotlin.math.roundToInt
 
 internal object InputLayoutFile {
     private val NAMES: Map<Int, String> = mapOf(
@@ -75,6 +74,7 @@ internal object InputLayoutFile {
             elements.put(JSONObject()
                 .put("type", when (e.kind) { InputElementKind.DPAD -> "D_PAD"; InputElementKind.STICK -> "STICK"; else -> "BUTTON" })
                 .put("shape", shape).put("customColor", 0).put("bindings", binds).put("scale", scale.toDouble())
+                .apply { if (!directional && shape != "CIRCLE") put("aspect", (e.width * width / sizePx).toDouble()) }
                 .put("x", (e.x + e.width / 2).toDouble()).put("y", (e.y + e.height / 2).toDouble())
                 .put("toggleSwitch", e.toggle).put("swipeable", false)
                 .put("text", if (e.icon != 0 || e.image.isNotEmpty()) "" else e.name).put("iconId", 0)
@@ -115,10 +115,11 @@ internal object InputLayoutFile {
                 else -> 4f * snap * scale
             }
             fun coordinate(name: String) = element.optDouble(name, .5).toFloat().takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: .5f
-            keys += LegacyScreenKey(codes, coordinate("x"), coordinate("y"), (sizePx / density).roundToInt().coerceIn(24, 140).toFloat(),
+            keys += LegacyScreenKey(codes, coordinate("x"), coordinate("y"), (sizePx / density).takeIf { it.isFinite() && it > 0f } ?: 8f,
                 text = element.optString("text").trim().take(24),
                 opacity = element.optDouble("opacity", 1.0).toFloat().takeIf { it.isFinite() }?.coerceIn(.2f, 1f) ?: 1f,
-                shape = shape, toggle = element.optBoolean("toggleSwitch"))
+                shape = shape, toggle = element.optBoolean("toggleSwitch"),
+                ratio = if (shape == 3 || shape == 0) element.optDouble("aspect", 2.0).toFloat().takeIf { it.isFinite() && it > 0f } ?: 2f else 0f)
             // Preserve main's import behavior: accept the first 64 usable controls.
             if (keys.size == 64) break
         }

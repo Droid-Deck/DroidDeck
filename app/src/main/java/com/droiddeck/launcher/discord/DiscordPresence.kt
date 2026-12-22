@@ -72,7 +72,7 @@ object DiscordPresence {
             val id = AgentGuest.activeSteamAppId(context, ids)
             val game = id?.let { active -> games.firstOrNull { it.profileKey == active.toString() } }
             if (game == null) Status(null, context.getString(R.string.discord_presence_steam), null)
-            else Status(game.name, null, game.appId.takeIf { game.source == Library.SOURCE_STEAM && game.library != Library.ADDED })
+            else Status(game.name, null, game.appId.takeIf { Library.fromSteamClient(game) })
         }
         SessionService.MODE_DESKTOP -> Status(null, context.getString(R.string.discord_presence_desktop), null)
         else -> SessionState.program.let { program ->

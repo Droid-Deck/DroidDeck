@@ -15,6 +15,18 @@ class MangoReadingsTest {
 
     private fun readings() = MangoReadings(tmp.root, tmp.root)
 
+    @Test fun chipTemperatureUsesWarmerHudReading() {
+        assertEquals(58, hotterHudTemperature(58, 43))
+        assertEquals(68, hotterHudTemperature(58, 68))
+        assertEquals(105, hotterHudTemperature(105, 68))
+    }
+
+    @Test fun chipTemperatureDoesNotInventMissingSensorReadings() {
+        assertEquals(58, hotterHudTemperature(58, null))
+        assertEquals(43, hotterHudTemperature(null, 43))
+        assertNull(hotterHudTemperature(null, null))
+    }
+
     @Test fun cpuLoadFollowsMangoHudsFormulaAndTruncates() {
         val stat = File(tmp.root, "stat")
         val m = readings()
@@ -130,5 +142,36 @@ class MangoReadingsTest {
     @Test fun gpuLoadIsTheLeadingNumber() {
         val f = File(tmp.root, "perf_now").apply { writeText("  6 %\n") }
         assertEquals(6.0, MangoReadings.leadingNumber(f)!!, 0.0)
+        f.writeText("  -12.5 MHz\nsecond line\n")
+        assertEquals(-12.5, MangoReadings.leadingNumber(f)!!, 0.0)
+        f.writeText("42. units\n")
+        assertEquals(42.0, MangoReadings.leadingNumber(f)!!, 0.0)
+        f.writeText(" -abc\n")
+        assertNull(MangoReadings.leadingNumber(f))
+    }
+
+    @Test fun memoryReadsFieldsInOnePassAndHandlesMissingSwap() {
+        val meminfo = File(tmp.root, "meminfo")
+        meminfo.writeText(
+            "MemTotal:       1000 kB\n" +
+                "MemFree:         200 kB\n" +
+                "MemAvailable:    400 kB\n" +
+                "SwapTotal:       500 kB\n" +
+                "SwapFree:        300 kB\n" +
+                "HugePages_Total: 0\n",
+        )
+        val m = readings().memory(meminfo)!!
+        assertEquals(600L * 1024, m.usedBytes)
+        assertEquals(1000L * 1024, m.totalBytes)
+        assertEquals(200L * 1024, m.swapUsedBytes)
+        assertEquals(500L * 1024, m.swapTotalBytes)
+
+        meminfo.writeText("MemTotal: 100 kB\nMemAvailable: 25 kB\n")
+        val noSwap = readings().memory(meminfo)!!
+        assertEquals(75L * 1024, noSwap.usedBytes)
+        assertEquals(0L, noSwap.swapTotalBytes)
+
+        meminfo.writeText("MemTotal: 100 kB\n")
+        assertNull(readings().memory(meminfo))
     }
 }

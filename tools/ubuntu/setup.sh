@@ -189,6 +189,8 @@ EOF
 apt-get update
 [[ $(apt-cache policy firefox) == *packages.mozilla.org* ]] || { echo "packages.mozilla.org is unreachable" >&2; exit 1; }
 
+[ ! -f /etc/dpkg/dpkg.cfg.d/excludes ] ||
+  sed -i -e '/^# Drop all translations$/d' -e '\#^path-exclude=/usr/share/locale/\*/LC_MESSAGES/\*\.mo$#d' /etc/dpkg/dpkg.cfg.d/excludes
 grep -v '^$' "$here/packages-desktop.txt" | xargs apt-get install -y firefox
 install_held
 build_package droiddeck-desktop "$here/overlay-desktop" "$here/protected-desktop.txt" "DroidDeck's Plasma desktop"

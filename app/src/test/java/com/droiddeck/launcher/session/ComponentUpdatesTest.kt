@@ -121,6 +121,69 @@ class ComponentUpdatesTest {
 
     private val trial = ComponentUpdates.Trial("new.wcp", ComponentUpdates.ORIGINAL, "2026-11-05 12:00:00", emptyMap(), emptyMap())
 
+    @Test fun aTrialAlreadyStartedAtTheFallbackBoundaryStillCounts() {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val state = JSONObject()
+      val console = File(ComponentsManager.steamLogs(context), "console_log.txt")
+      console.parentFile.mkdirs()
+      val previous = run("100", "2026-11-05 13:00:00", 4)
+      val fallback = previous.copy(app = "200")
+      fun added(launch: ComponentUpdates.Launch) =
+        "[${launch.start}] Game process added : AppID ${launch.app} \"/compatibilitytools.d/${launch.tool}/proton\"\n"
+      console.writeText(added(previous))
+      ComponentUpdater.recordFallbacks(context, state, setOf(previous.tool to "fex"))
+      console.appendText(added(fallback))
+      ComponentUpdater.recordFallbacks(context, state, emptySet())
+      val history = state.getJSONObject("trialFallbacks")
+      assertFalse(ComponentUpdater.usedFallback(context, history, "fex", previous))
+      assertTrue(ComponentUpdater.usedFallback(context, history, "fex", fallback))
+      assertFalse(ComponentUpdater.usedFallback(context, history, "fex", previous.copy(app = "300")))
+    }
+
+    @Test fun aSameSecondRetryUsesTheFallbackButTheFirstLaunchStillCounts() {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val console = File(ComponentsManager.steamLogs(context), "console_log.txt")
+      console.parentFile!!.mkdirs()
+      val tool = "DroidDeck-Proton 11-12.1"
+      val date = "[2026-11-05 13:00:00]"
+      val added = "$date Game process added : AppID 100 \"/compatibilitytools.d/$tool/proton\""
+      val removed = "$date Game process removed: AppID 100 \"x\", ProcID 999\r\n"
+      for (pid in listOf(true, false)) {
+        val state = JSONObject()
+        fun start(number: Int) = added + (if (pid) ", ProcID $number, IP 0.0.0.0:0" else "") + "\r\n"
+        console.writeText(start(123) + removed)
+        ComponentUpdater.recordFallbacks(context, state, setOf(tool to "fex"))
+        console.appendText(start(456) + removed)
+        ComponentUpdater.recordFallbacks(context, state, emptySet())
+        console.appendText(start(789) + removed)
+        val history = state.getJSONObject("trialFallbacks")
+        val actual = ComponentUpdates.launches(console.readLines().asSequence(), "")
+        assertEquals(listOf(false, true, false), actual.map { ComponentUpdater.usedFallback(context, history, "fex", it) })
+      }
+    }
+
+    @Test fun aFallbackBootCannotClearTrialFailuresEvenAfterRepair() {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val state = JSONObject()
+      val console = File(ComponentsManager.steamLogs(context), "console_log.txt")
+      console.parentFile.mkdirs()
+      val before = run("100", "2026-11-05 13:00:00", 4)
+      val fallback = run("100", "2026-11-05 13:03:00", 600)
+      val after = run("100", "2026-11-05 13:20:00", 4)
+      console.writeText("[2026-11-05 13:01:00] before fallback")
+      ComponentUpdater.recordFallbacks(context, state, setOf(before.tool to "fex"))
+      val active = state.getJSONObject("trialFallbacks")
+      assertTrue(ComponentUpdater.usedFallback(context, active, "fex", fallback))
+      assertFalse(ComponentUpdater.usedFallback(context, active, "dxvk", fallback))
+      assertFalse(ComponentUpdater.usedFallback(context, active, "fex", fallback.copy(tool = "other")))
+      console.writeText("[2026-11-05 13:14:00] after fallback")
+      ComponentUpdater.recordFallbacks(context, state, emptySet())
+      val history = state.getJSONObject("trialFallbacks")
+      val eligible = listOf(before, fallback, after).filterNot { ComponentUpdater.usedFallback(context, history, "fex", it) }
+      assertEquals(listOf(before, after), eligible)
+      assertTrue(ComponentUpdates.judge(trial.copy(booted = mapOf("100" to trial.previous)), eligible).rollBack)
+    }
+
     @Test fun aGameThatBootedOnThePreviousBuildAndTwiceFailsOnTheNewOneRollsTheLineBack() {
         val verdict = ComponentUpdates.judge(trial, listOf(
             run("100", "2026-11-05 10:00:00", 900),
@@ -170,6 +233,18 @@ class ComponentUpdatesTest {
         assertEquals(true, ComponentsManager.arm64ec(context, proton, "dxvk"))
         active("Test-Proton-2")
         assertNull(ComponentsManager.arm64ec(context, proton, "dxvk"))
+    }
+
+    @Test fun anIncompatibleRedownloadIsRejectedAndAFailedOneIsNot() {
+        val ls = JSONObject()
+        val old = "DD-dxvk-3.1.1+188-nightly.wcp"
+        assertNull(ComponentUpdater.redownload(ls, old) { throw java.io.IOException("offline") })
+        assertNull(ls.optJSONArray("bad"))
+
+        assertEquals(false, ComponentUpdater.redownload(ls, old) { false })
+        assertEquals(old, ls.getJSONArray("bad").getString(0))
+        val next = ComponentUpdates.pick(catalog, ComponentUpdates.line("dxvk", false), setOf(old))
+        assertEquals("DD-dxvk-3.1.1+190-nightly.wcp", next?.file)
     }
 
     @Test fun aFailedSaveKeepsTheLastGoodStateAndTheNextSaveReplacesItWhole() {
@@ -548,8 +623,8 @@ class ComponentUpdatesTest {
 
     @Test fun aSourceThatFailsToListKeepsItsPreviousPackages() {
         val previous = JSONArray()
-            .put(JSONObject().put("file", "DD-dxvk-arm64ec-3.1.1+198-nightly.wcp").put("release", ComponentsManager.DD_NIGHTLY))
-            .put(JSONObject().put("file", "dxvk-3.1.1-linux.wcp").put("release", "Dxvk-Linux"))
+            .put(listed("DD-dxvk-arm64ec-3.1.1+198-nightly.wcp", ComponentsManager.DD_NIGHTLY))
+            .put(listed("dxvk-3.1.1-linux.wcp", "Dxvk-Linux"))
         val into = JSONArray()
         ComponentsManager.keepSource(previous, ComponentsManager.DD_NIGHTLY, into)
         assertEquals(1, into.length())
@@ -558,6 +633,19 @@ class ComponentUpdatesTest {
         assertEquals(1, into.length())
     }
 
+    @Test fun aListingWithPackagesFromAnotherRepositoryKeepsAskingForARefresh() {
+        val old = listed("dxvk-3.1.1-linux.wcp", "Dxvk-Linux", "https://github.com/The412Banner/Nightlies/releases/download/Dxvk-Linux/dxvk-3.1.1-linux.wcp")
+        val current = JSONArray().put(listed("dxvk-3.2.1-linux.wcp", "Dxvk-Linux"))
+        assertFalse(ComponentsManager.hasForeignItems(JSONObject().put("items", current)))
+        assertTrue(ComponentsManager.hasForeignItems(JSONObject().put("items", JSONArray().put(old))))
+        val into = JSONArray()
+        ComponentsManager.keepSource(JSONArray().put(old).put(current.getJSONObject(0)), "Dxvk-Linux", into)
+        assertTrue(ComponentsManager.hasForeignItems(JSONObject().put("items", into)))
+    }
+
+    private fun listed(file: String, release: String, url: String = "https://github.com/${ComponentsManager.DD_COMPONENTS}/releases/download/$release/$file") =
+        JSONObject().put("file", file).put("release", release).put("url", url)
+
     @Test fun everyBuildAutoEverPlacedCountsAsItsOwn() {
         val state = JSONObject().put("lines", JSONObject()
             .put("dxvk", JSONObject().put("current", "b.wcp").put("previous", ComponentUpdates.ORIGINAL)
@@ -565,6 +653,15 @@ class ComponentUpdatesTest {
             .put("fex", JSONObject().put("current", "f2.wcp").put("previous", "f1.wcp")))
         assertEquals(setOf("a.wcp", "b.wcp", "c.wcp", "f1.wcp", "f2.wcp"), ComponentUpdater.placed(state))
         assertEquals(emptySet<String>(), ComponentUpdater.placed(JSONObject()))
+    }
+
+    @Test fun theBuildsAutoAppliedAreListedPerProton() {
+        val state = JSONObject().put("lines", JSONObject()
+            .put("dxvk-arm64ec", JSONObject().put("current", "b.wcp").put("applied", JSONObject().put("dd-proton", "b.wcp").put("other", "")))
+            .put("fex", JSONObject().put("applied", JSONObject().put("dd-proton", "f.wcp")))
+            .put("vkd3d", JSONObject().put("current", "v.wcp")))
+        assertEquals(mapOf("dd-proton" to setOf("b.wcp", "f.wcp")), ComponentUpdater.applied(state))
+        assertEquals(emptyMap<String, Set<String>>(), ComponentUpdater.applied(JSONObject()))
     }
 
     @Test fun aBuildAutoMovedPastStillCountsUntilTheHandBackCompletes() {

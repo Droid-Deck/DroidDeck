@@ -157,11 +157,18 @@ pub fn choose_account<'a>(
     accounts.iter().max_by_key(|a| a.timestamp)
 }
 
+const CONNECT_CACHE_KEY_SUFFIX: &str = "1";
+
+fn account_crc(account_name: &str) -> u32 {
+    crc32fast::hash(account_name.to_lowercase().as_bytes())
+}
+
 pub fn connect_cache_key_prefix(account_name: &str) -> String {
-    format!(
-        "{:08x}",
-        crc32fast::hash(account_name.to_lowercase().as_bytes())
-    )
+    format!("{:08x}", account_crc(account_name))
+}
+
+fn connect_cache_unpadded_key(account_name: &str) -> String {
+    format!("{:x}{CONNECT_CACHE_KEY_SUFFIX}", account_crc(account_name))
 }
 
 /// The hex blob for `account_name` in a parsed `local.vdf`.
@@ -177,6 +184,8 @@ pub fn connect_cache_blob(local: &KVNode, account_name: &str) -> Option<String> 
         ],
     )?;
     let prefix = connect_cache_key_prefix(account_name);
+    let unpadded = connect_cache_unpadded_key(account_name);
+    let value = |entry: &KVNode| Some(entry.as_string("")).filter(|value| !value.is_empty());
     cache
         .children
         .iter()
@@ -186,8 +195,14 @@ pub fn connect_cache_blob(local: &KVNode, account_name: &str) -> Option<String> 
                 .get(..prefix.len())
                 .is_some_and(|p| p.eq_ignore_ascii_case(&prefix))
         })
-        .map(|entry| entry.as_string(""))
-        .filter(|value| !value.is_empty())
+        .and_then(value)
+        .or_else(|| {
+            cache
+                .children
+                .iter()
+                .find(|entry| entry.name.eq_ignore_ascii_case(&unpadded))
+                .and_then(value)
+        })
 }
 
 fn decode_hex(text: &str) -> Option<Vec<u8>> {
@@ -382,6 +397,44 @@ mod tests {
             format!("{:08x}", crc32fast::hash(b"ada"))
         );
         assert_eq!(connect_cache_key_prefix("x").len(), 8);
+    }
+
+    #[test]
+    fn loads_a_saved_login_whose_cache_key_has_no_leading_zero() {
+        assert_eq!(crc32fast::hash(b"ada11"), 0x08a2_6f2b);
+        assert_eq!(connect_cache_key_prefix("Ada11"), "08a26f2b");
+        assert_eq!(connect_cache_unpadded_key("Ada11"), "8a26f2b1");
+        let token = jwt_for(ID);
+        let users = format!("\"users\"\n{{\n{}}}\n", user_block(ID, "Ada11", ""));
+        for key in ["8a26f2b1", "8A26F2B1", "08a26f2b1"] {
+            let root = temp_dir("unpadded");
+            let entry = format!("\t\t\t\t\t\"{key}\"\t\t\"{}\"\n", encrypt_blob(&token, "Ada11"));
+            write_root(&root, &users, &entry);
+            let login = load_saved_login(std::slice::from_ref(&root), None).unwrap();
+            assert_eq!(login.steam_id, ID, "{key}");
+            assert_eq!(login.token.as_str(), token, "{key}");
+            let _ = fs::remove_dir_all(&root);
+        }
+    }
+
+    #[test]
+    fn an_unpadded_key_never_matches_a_longer_crc_that_starts_with_it() {
+        let root = temp_dir("longer");
+        let entry = format!(
+            "\t\t\t\t\t\"8a26f2b51\"\t\t\"{}\"\n\t\t\t\t\t\"8a26f2b\"\t\t\"{}\"\n",
+            encrypt_blob(&jwt_for(ID), "Ada11"),
+            encrypt_blob(&jwt_for(ID), "Ada11")
+        );
+        write_root(
+            &root,
+            &format!("\"users\"\n{{\n{}}}\n", user_block(ID, "Ada11", "")),
+            &entry,
+        );
+        assert_eq!(
+            load_saved_login(std::slice::from_ref(&root), None).unwrap_err(),
+            SigninError::RememberMeOff
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

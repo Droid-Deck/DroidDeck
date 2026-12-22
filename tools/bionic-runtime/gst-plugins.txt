@@ -33,7 +33,6 @@ videofilter
 wavparse
 flac
 videoparsersbad
-libav
 asf
 dvdsub
 mpegpsdemux
