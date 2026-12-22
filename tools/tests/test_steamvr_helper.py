@@ -386,6 +386,20 @@ class SteamVrHelperTest(unittest.TestCase):
         self.assertEqual(0, self.timed_action('launch'))
         self.assertEqual('200', (state / 'xr-request').read_text().strip())
 
+    def test_idle_quest_replay_preserves_a_newer_ordinary_start_against_delayed_stop(self):
+        state = self.runtime / 'droiddeck-steamvr'
+        self.assertEqual(0, self.timed_action('start-quest', 'first', '100', '110'))
+        self.executable(self.commands / 'pgrep', 'if [ "$2" = vrserver ]; then echo "$PPID"; fi')
+        self.assertEqual(0, self.timed_action('start', '300'))
+        self.assertEqual('300', (state / 'started-ns').read_text().strip())
+        self.executable(self.commands / 'pgrep', 'exit 1')
+        self.assertEqual(0, self.timed_action('start-quest', 'replay', '100', '350'))
+        self.assertEqual('300', (state / 'started-ns').read_text().strip())
+        self.menu_stop(200)
+        self.assertEqual('replay', (state / 'active').read_text())
+        self.menu_stop(400)
+        self.assertFalse((state / 'active').exists())
+
     def test_idle_quest_rejects_an_older_request_even_with_a_newer_claim(self):
         state = self.runtime / 'droiddeck-steamvr'
         self.assertEqual(0, self.timed_action('start-quest', 'new', '300', '310'))

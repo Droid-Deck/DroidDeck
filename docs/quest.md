@@ -136,8 +136,8 @@ updating, restart Steam within five minutes of the click and choose Try again.
 All retry prompts expire five minutes after the original click, including
 prompts kept only in the current session. Cancel, Stop, a newer launch and a
 headset reboot discard the offer. A menu launch replaces the offer only when
-SteamVR reports that it is running. If startup times out or the guest declines
-a confirmed retry, you can try again in the same Steam session. Each retry
+SteamVR reports that it is running. If the initial Library launch times out
+or a retry fails, you can try again in the same Steam session. Each retry
 needs your confirmation.
 An unclaimed Library click also expires after five minutes in standby.
 

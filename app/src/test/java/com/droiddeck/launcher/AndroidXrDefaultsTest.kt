@@ -230,6 +230,40 @@ class AndroidXrDefaultsTest {
         }
     }
 
+    @Test fun aFailedFirstLibraryLaunchWaitsForConfirmationAndHonorsLaterDecisions() {
+        val dir = Files.createTempDirectory("quest-first-start").toFile()
+        try {
+            QuestSteamVrLaunch.beginSession(dir, 9, true, 50)
+            fun launch(stamp: Long) {
+                File(dir, "xr-request").writeText(stamp.toString())
+                assertEquals(stamp, QuestSteamVrLaunch.claimRequest(dir, now = stamp))
+                assertTrue(QuestSteamVrLaunch.prepareGuest(stamp))
+                File(dir, "quest-request-ns").writeText(stamp.toString())
+                File(dir, "started-ns").writeText(stamp.toString())
+                QuestSteamVrLaunch.guestResult(stamp, SteamVr.XrStart.STARTED)
+                assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, stamp + 1))
+            }
+            launch(100)
+            QuestSteamVrLaunch.guestResult(100, SteamVr.XrStart.FAILED)
+            assertEquals(100L, QuestSteamVrLaunch.pendingRetry(dir, 150))
+            assertEquals(null, QuestSteamVrLaunch.claimRequest(dir, now = 160))
+            assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir, 100, now = 170))
+            assertTrue(QuestSteamVrLaunch.prepareGuest(100))
+            QuestSteamVrLaunch.runtimeRunning(100)
+            QuestSteamVrLaunch.guestResult(100, SteamVr.XrStart.FAILED)
+            assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, 180))
+            launch(200)
+            launch(300)
+            QuestSteamVrLaunch.guestResult(200, SteamVr.XrStart.FAILED)
+            assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, 350))
+            QuestSteamVrLaunch.menuRequest(400, starting = false)
+            QuestSteamVrLaunch.guestResult(300, SteamVr.XrStart.FAILED)
+            assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, 450))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun leavingDuringQuestLockContentionReoffersAnInMemoryRetry() {
         val dir = Files.createTempDirectory("quest-lock-retry").toFile()
         try {
@@ -374,6 +408,48 @@ class AndroidXrDefaultsTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test fun incompleteFallbackFromAnInterruptedWriteIsReplacedOnTheNextMenuStart() {
+        val dir = Files.createTempDirectory("quest-partial").toFile()
+        try {
+            QuestSteamVrLaunch.beginSession(dir, 9, true, 50)
+            File(dir, "xr-request").writeText("100")
+            assertEquals(null, QuestSteamVrLaunch.claimRequest(dir, now = 150, ready = { false }))
+            val marker = File(dir, "xr-fallback-ns")
+            val staged = File(dir, "xr-fallback-ns.tmp")
+            for (partial in listOf("", "1", "invalid")) {
+                marker.writeText(partial)
+                staged.writeText("10")
+                QuestSteamVrLaunch.beginSession(dir, 9, true, 160)
+                assertTrue(QuestSteamVrLaunch.prepareGuest(200))
+                assertEquals("100", marker.readText())
+                assertFalse(staged.exists())
+                assertEquals(100L, QuestSteamVrLaunch.pendingRetry(dir, 250))
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun fallbackDistinguishesARolledBackQuestStartFromALastingUnrelatedStart() {
+        fun eligible(rolledBack: Long, currentQuest: Long): Boolean {
+            var quest = 100L
+            var started = 300L
+            return QuestSteamVrLaunch.notSuperseded(100, retry = true) { name ->
+                when (name) {
+                    "xr-fallback-ns" -> 100L
+                    "quest-request-ns" -> quest.also { quest = currentQuest }
+                    "started-ns" -> started.also { started = rolledBack }
+                    else -> 0L
+                }
+            }
+        }
+        assertTrue(eligible(100, 100))
+        assertTrue(eligible(200, 200))
+        assertTrue(eligible(300, 300))
+        assertFalse(eligible(300, 100))
+        assertFalse(eligible(400, 200))
     }
 
     @Test fun aReplacementNeverBypassesStopANewerLibraryClickOrAnUnrelatedStart() {

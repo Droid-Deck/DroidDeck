@@ -25,7 +25,7 @@ object QuestSteamVrLaunch {
     private var interruptedStart: Long? = null
     private var inFlight: Long? = null
     private var retryOffer: Long? = null
-    private var confirmedRetry: Long? = null
+    private var awaitingRuntime: Long? = null
     private var refusal = SteamVr.QuestHelper.UNAVAILABLE
 
     fun publish(context: Context) {
@@ -52,7 +52,7 @@ object QuestSteamVrLaunch {
         interruptedStart = null
         inFlight = null
         retryOffer = null
-        confirmedRetry = null
+        awaitingRuntime = null
         retryMarker = null
         refusal = SteamVr.QuestHelper.UNAVAILABLE
         val marker = File(dir, RETRY)
@@ -88,13 +88,13 @@ object QuestSteamVrLaunch {
 
     internal fun readClock(file: File): Long? = runCatching {
         if (!file.isFile) return null
-        val size = file.length().takeIf { it in 1L..20L } ?: return null
-        val bytes = ByteArray(size.toInt())
         file.inputStream().use { input ->
+            val size = input.channel.size().takeIf { it in 1L..20L } ?: return null
+            val bytes = ByteArray(size.toInt())
             java.io.DataInputStream(input).readFully(bytes)
             if (input.read() != -1) return null
+            bytes.toString(Charsets.US_ASCII).trimEnd('\n').toLongOrNull()
         }
-        bytes.toString(Charsets.US_ASCII).trimEnd('\n').toLongOrNull()
     }.getOrNull()
 
     fun hasRequest(context: Context) = File(File(context.filesDir, DIR), REQUEST).isFile
@@ -121,19 +121,29 @@ object QuestSteamVrLaunch {
     @Synchronized
     internal fun prepareGuest(stamp: Long): Boolean {
         if (receiverChecked(stamp, ready = true)) return true
-        val original = retryOffer ?: confirmedRetry ?: return true
+        val original = retryOffer ?: awaitingRuntime ?: return true
         val dir = retryMarker?.parentFile ?: return true
         if (original >= stamp || !currentClaim(dir, original)) return true
         // A killed guest helper cannot roll back its timestamps. Keep the eligible click until vrserver runs.
-        if (confirmedRetry == original) {
+        if (awaitingRuntime == original) {
             inFlight = null
             offerRetry(original, restartable = false)
         }
-        val fallback = File(dir, FALLBACK)
-        if (readClock(fallback) == original) return true
+        return publishClock(File(dir, FALLBACK), original)
+    }
+
+    private fun publishClock(target: File, stamp: Long): Boolean {
+        if (readClock(target) == stamp) return true
         return runCatching {
-            Files.write(fallback.toPath(), original.toString().toByteArray(), java.nio.file.StandardOpenOption.CREATE_NEW)
-        }.onFailure { Log.w("DroidDeckXR", "Cannot preserve the Quest Library request", it) }.isSuccess
+            val staged = target.toPath().resolveSibling(target.name + ".tmp")
+            Files.deleteIfExists(staged)
+            try {
+                Files.write(staged, stamp.toString().toByteArray(), java.nio.file.StandardOpenOption.CREATE_NEW)
+                Files.move(staged, target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                Files.deleteIfExists(staged)
+            }
+        }.onFailure { Log.w("DroidDeckXR", "Cannot publish ${target.name}", it) }.isSuccess
     }
 
     @Synchronized
@@ -149,19 +159,14 @@ object QuestSteamVrLaunch {
     internal fun guestResult(stamp: Long, result: SteamVr.XrStart) {
         when (result) {
             SteamVr.XrStart.STARTED, SteamVr.XrStart.LOCK_TIMEOUT -> Unit
-            else -> if (confirmedRetry == stamp && inFlight == null) offerRetry(stamp, restartable = false)
+            else -> if (awaitingRuntime == stamp && inFlight == null) offerRetry(stamp, restartable = false)
         }
     }
 
     private fun offerRetry(stamp: Long, restartable: Boolean) {
-        confirmedRetry = null
+        awaitingRuntime = null
         retryOffer = stamp
-        if (!restartable) return
-        val marker = retryMarker ?: return
-        if (readClock(marker) == stamp) return
-        runCatching {
-            Files.write(marker.toPath(), stamp.toString().toByteArray(), java.nio.file.StandardOpenOption.CREATE_NEW)
-        }.onFailure { Log.w("DroidDeckXR", "Could not retain the Quest retry across a Steam restart", it) }
+        if (restartable) retryMarker?.let { publishClock(it, stamp) }
     }
 
     @Synchronized
@@ -174,9 +179,9 @@ object QuestSteamVrLaunch {
 
     @Synchronized
     internal fun cancelRetry(stamp: Long) {
-        if (retryOffer != stamp && confirmedRetry != stamp) return
+        if (retryOffer != stamp && awaitingRuntime != stamp) return
         if (inFlight == stamp) inFlight = null
-        confirmedRetry = null
+        awaitingRuntime = null
         retryOffer = null
         retryMarker?.let {
             it.delete()
@@ -196,7 +201,7 @@ object QuestSteamVrLaunch {
 
     private fun supersedeRetry(stamp: Long) {
         inFlight = inFlight?.takeIf { it > stamp }
-        confirmedRetry = confirmedRetry?.takeIf { it > stamp }
+        awaitingRuntime = awaitingRuntime?.takeIf { it > stamp }
         retryOffer?.takeIf { it <= stamp }?.let { cancelRetry(it) }
         val marker = retryMarker ?: return
         for (file in listOf(marker, File(marker.parentFile, FALLBACK))) {
@@ -221,14 +226,23 @@ object QuestSteamVrLaunch {
 
     private fun recent(stamp: Long, now: Long) = stamp in 1..now && now - stamp <= RESTART_WINDOW_NS
 
-    private fun notSuperseded(dir: File, stamp: Long, retry: Boolean = false): Boolean {
-        if (stamp <= (readClock(File(dir, "stopped-ns")) ?: 0L)) return false
-        val quest = readClock(File(dir, "quest-request-ns")) ?: 0L
-        val latestStart = maxOf(readClock(File(dir, "started-ns")) ?: 0L, quest)
-        if (stamp > latestStart || (retry && stamp == latestStart)) return true
-        if (!retry || readClock(File(dir, FALLBACK)) != stamp) return false
-        // A Quest launch publishes its request before started-ns and rolls it back last.
-        return latestStart == quest || (readClock(File(dir, "quest-request-ns")) ?: 0L) >= latestStart
+    private fun notSuperseded(dir: File, stamp: Long, retry: Boolean = false) =
+        notSuperseded(stamp, retry) { readClock(File(dir, it)) ?: 0L }
+
+    internal fun notSuperseded(stamp: Long, retry: Boolean, clock: (String) -> Long): Boolean {
+        if (stamp <= clock("stopped-ns")) return false
+        val quest = clock("quest-request-ns")
+        val started = clock("started-ns")
+        val latest = maxOf(started, quest)
+        if (stamp > latest || (retry && stamp == latest)) return true
+        if (!retry || clock(FALLBACK) != stamp) return false
+        if (quest >= started) return true
+        // A replacement can publish and roll back both clocks between two reads of the Quest request.
+        val confirmedQuest = clock("quest-request-ns")
+        if (confirmedQuest >= started) return true
+        val confirmedStart = clock("started-ns")
+        return confirmedStart <= maxOf(stamp, confirmedQuest) ||
+            (confirmedStart != started && confirmedStart <= clock("quest-request-ns"))
     }
 
     private fun currentClaim(dir: File, stamp: Long) = !File(dir, REQUEST).exists() &&
@@ -251,7 +265,7 @@ object QuestSteamVrLaunch {
             }
         }
         retryOffer = null
-        confirmedRetry = null
+        awaitingRuntime = null
         if (retry == null) {
             retryMarker = File(dir, RETRY).also { it.delete() }
             File(dir, FALLBACK).delete()
@@ -276,7 +290,7 @@ object QuestSteamVrLaunch {
             offerRetry(stamp, restartable = true)
             return null
         }
-        confirmedRetry = retry
+        awaitingRuntime = stamp
         inFlight = stamp
         return stamp
     }
