@@ -593,6 +593,80 @@ class KeyboardHostTest {
         assertTrue(keys.isEmpty())
     }
 
+    @Config(sdk = [28])
+    @Test fun physicalTypingWaitsForConfirmedLegacyImeVisibility() {
+        host.show()
+        idle()
+        ReflectionHelpers.setField(host, "imeShowing", false)
+        assertFalse("a show request must not mark a pre-R keyboard visible before confirmation",
+            host.visible)
+        assertFalse(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
+        ReflectionHelpers.setField(host, "imeShowing", true)
+        assertTrue(host.visible)
+    }
+
+    @Config(sdk = [33])
+    @Test fun cancelledHardwarePressKeepsItsReleaseSuppressed() {
+        host.show()
+        ReflectionHelpers.setField(host, "imeShowing", true)
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
+        host.cancelHardwareTyping()
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, repeat = 1)))
+        assertTrue("the matching release must stay swallowed after cancellation",
+            host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A)))
+        idle()
+        assertEquals(listOf("a"), texts)
+        assertTrue(keys.isEmpty())
+    }
+
+    @Config(sdk = [33])
+    @Test fun hardwarePressIdentityIncludesTheInputDevice() {
+        host.show()
+        ReflectionHelpers.setField(host, "imeShowing", true)
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, deviceId = 42)))
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, deviceId = 43)))
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, deviceId = 42)))
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, deviceId = 43)))
+        idle()
+        assertEquals(listOf("a", "a"), texts)
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalEnterFlushesAndBackspaceEditsPendingComposition() {
+        host.show()
+        ReflectionHelpers.setField(host, "imeShowing", true)
+        val connection = connection()
+        connection.setComposingText("中文", 1)
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)))
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER)))
+        idle()
+        assertEquals(listOf("中文", "\r"), texts)
+
+        texts.clear()
+        connection.setComposingText("ab", 2)
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)))
+        assertTrue(host.typeHardwareKey(hardwareKey(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL)))
+        idle()
+        assertTrue("backspace edits the pending composition instead of deleting guest text", texts.isEmpty())
+        assertTrue(connection.finishComposingText())
+        idle()
+        assertEquals(listOf("a"), texts)
+    }
+
+    @Config(sdk = [33])
+    @Test fun physicalAltGrCharacterUsesTheAndroidTextRoute() {
+        host.show()
+        ReflectionHelpers.setField(host, "imeShowing", true)
+        val down = KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_AT, 0,
+            KeyEvent.META_ALT_RIGHT_ON, 42, 0, 0, InputDevice.SOURCE_KEYBOARD)
+        assertTrue(host.typeHardwareKey(down))
+        assertTrue(host.typeHardwareKey(KeyEvent(0L, 0L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_AT, 0,
+            KeyEvent.META_ALT_RIGHT_ON, 42, 0, 0, InputDevice.SOURCE_KEYBOARD)))
+        idle()
+        assertEquals(listOf("@"), texts)
+        assertTrue(keys.isEmpty())
+    }
+
     @Config(sdk = [33])
     @Test fun physicalReleaseAfterTheKeyboardHidesIsStillConsumed() {
         host.show()
@@ -607,8 +681,9 @@ class KeyboardHostTest {
         assertTrue(keys.isEmpty())
     }
 
-    private fun hardwareKey(action: Int, keyCode: Int, metaState: Int = 0, repeat: Int = 0) =
-        KeyEvent(0L, 0L, action, keyCode, repeat, metaState, 42, 0, 0, InputDevice.SOURCE_KEYBOARD)
+    private fun hardwareKey(action: Int, keyCode: Int, metaState: Int = 0, repeat: Int = 0,
+                            deviceId: Int = 42) =
+        KeyEvent(0L, 0L, action, keyCode, repeat, metaState, deviceId, 0, 0, InputDevice.SOURCE_KEYBOARD)
 
     private fun keyEvent(action: Int, keyCode: Int, metaState: Int = 0, repeat: Int = 0) =
         KeyEvent(0L, 0L, action, keyCode, repeat, metaState)

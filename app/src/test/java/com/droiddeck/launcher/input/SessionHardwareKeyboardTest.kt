@@ -60,6 +60,17 @@ class SessionHardwareKeyboardTest {
         assertTrue("physical typing must not take the IME key route", CompositorShadow.orderedKeys.isEmpty())
     }
 
+    @Test fun physicalKeyHiddenDownThenShownRepeatKeepsTheGuestRoute() {
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
+        showAndroidKeyboard()
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, repeat = 1)))
+        assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A)))
+
+        assertTrue("a press owned by the guest must not start typing after the keyboard appears",
+            CompositorShadow.texts.isEmpty())
+        assertEquals(listOf(30 to 1, 30 to 0), CompositorShadow.keys)
+    }
+
     @Test fun physicalKeyUsesGuestKeyEventsWhenTheAndroidKeyboardIsHidden() {
         assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
         assertTrue(activity.dispatchKeyEvent(physical(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A)))
@@ -113,8 +124,8 @@ class SessionHardwareKeyboardTest {
         ReflectionHelpers.setField(keyboard, "imeShowing", true)
     }
 
-    private fun physical(action: Int, keyCode: Int, metaState: Int = 0) =
-        KeyEvent(0L, 0L, action, keyCode, 0, metaState, 42, 0, 0, InputDevice.SOURCE_KEYBOARD)
+    private fun physical(action: Int, keyCode: Int, metaState: Int = 0, repeat: Int = 0) =
+        KeyEvent(0L, 0L, action, keyCode, repeat, metaState, 42, 0, 0, InputDevice.SOURCE_KEYBOARD)
 
     @Implements(value = WaylandCompositor::class, isInAndroidSdk = false)
     class CompositorShadow {
