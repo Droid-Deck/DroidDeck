@@ -89,7 +89,8 @@ object LogRedactor {
         "(?i)(\\b(?:access[_-]?token|refresh[_-]?token|auth[_-]?token|authtoken|token|authcode|" +
             "auth[_-]?ticket|ticket|sessionid|steamloginsecure|webapikey|api[_-]?key|" +
             "machine[_-]?auth(?:[_-]?token)?|machineauth|password|passwd|pwd|secret)[\"']?\\s*[=:]\\s*)" +
-            "(?:([\"'])((?:\\\\.|(?!\\2)[^\\\\\\r\\n]){4,})\\2|([^\\s\"'<>&;,]{4,}))"
+            "(?:(\"(?=[^\"\\\\]*+(?:\\\\.[^\"\\\\]*+)*+\\\\?$)|'(?=[^'\\\\]*+(?:\\\\.[^'\\\\]*+)*+\\\\?$)).+|" +
+            "([\"'])((?:\\\\.|(?!\\3)[^\\\\\\r\\n]){4,})\\3|([^\\s\"'<>&;,]{4,}))"
     )
     private val GUARD_CODE = Regex(
         "(?i)((?:steam\\s*)?guard\\s*code[\\s:=]*|two[\\s-]?factor[\\s:=]*|2fa[\\s:=]*)([A-Za-z0-9]{5})"
@@ -491,8 +492,8 @@ object LogRedactor {
             if ("ey" in out.text) out.set(replaceMatches(out.text, JWT_BASE64, "<redacted:jwt>"))
             if (out.has("token", "auth", "ticket", "sessionid", "steamloginsecure", "api", "machine", "pass", "pwd", "secret")) {
                 out.set(replaceMatches(out.text, SECRET_KV) {
-                    val quote = it.group(2).orEmpty()
-                    "${it.group(1)}${quote}<redacted:token>${quote}"
+                    val quote = it.group(3).orEmpty()
+                    "${it.group(1)}${it.group(2) ?: quote}<redacted:token>$quote"
                 })
 
             }

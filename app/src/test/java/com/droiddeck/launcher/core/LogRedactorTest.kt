@@ -470,6 +470,46 @@ class LogRedactorTest {
         }
     }
 
+    @Test fun aSecretCutBeforeItsClosingQuoteIsMaskedToTheEnd() {
+        val cases = mapOf(
+            "sessionid=\"abcd1234" to "sessionid=\"<redacted:token>",
+            "sessionid='abcd1234" to "sessionid='<redacted:token>",
+            "sessionid=\"ab" to "sessionid=\"<redacted:token>",
+            "password = \"two words & more; than" to "password = \"<redacted:token>",
+            "pwd='it is \"quoted\" here" to "pwd='<redacted:token>",
+            "pwd=\"a \\\" b" to "pwd=\"<redacted:token>",
+            "pwd=\"abcd\\" to "pwd=\"<redacted:token>",
+            "{\"token\":\"abcd1234\",\"password\":\"efgh56" to
+                "{\"token\":\"<redacted:token>\",\"password\":\"<redacted:token>",
+        )
+        for ((line, masked) in cases) {
+            assertEquals(masked, LogRedactor.redact(line))
+            assertEquals(masked, LogRedactor.redact(masked))
+        }
+    }
+
+    @Test fun aClosedSecretKeepsTheRestOfItsLine() {
+        val cases = mapOf(
+            "sessionid=\"abcd1234\" next=1" to "sessionid=\"<redacted:token>\" next=1",
+            "sessionid='abcd1234' it's fine" to "sessionid='<redacted:token>' it's fine",
+            "pwd=\"abc\" next=1" to "pwd=\"abc\" next=1",
+            "pwd=\"\" next=1" to "pwd=\"\" next=1",
+            "pwd=\"" to "pwd=\"",
+            "pwd=\"ab\\\"cd\" next=1" to "pwd=\"<redacted:token>\" next=1",
+        )
+        for ((line, masked) in cases) assertEquals(masked, LogRedactor.redact(line))
+    }
+
+    @Test(timeout = 10_000) fun longLinesWithOpenQuotesAreMaskedQuickly() {
+        val size = LogRedactor.MAX_LINE_LENGTH - 16
+        assertEquals("pwd=\"<redacted:token>", LogRedactor.redact("pwd=\"" + "a b".repeat(size / 3)))
+        assertEquals("pwd=\"<redacted:token>", LogRedactor.redact("pwd=\"" + "\\\"".repeat(size / 2)))
+        val short = "pwd=\"a\" ".repeat(size / 9)
+        assertEquals(short, LogRedactor.redact(short))
+        val many = "pwd=\"a\" pwd='".repeat(size / 14)
+        assertTrue(LogRedactor.redact(many).startsWith("pwd=\"a\" pwd='"))
+    }
+
     @Test fun learnedAccountsComeFromBothClients() {
         val root = java.nio.file.Files.createTempDirectory("redactor").toFile()
         try {
