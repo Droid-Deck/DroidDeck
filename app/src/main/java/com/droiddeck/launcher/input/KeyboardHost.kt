@@ -2,6 +2,7 @@ package com.droiddeck.launcher.input
 
 import android.app.Activity
 import android.content.Context
+import android.graphics.Rect
 import android.os.Build
 import android.text.InputType
 import android.view.KeyCharacterMap
@@ -34,9 +35,11 @@ class KeyboardHost(
     val hideMeansDismissal: Boolean
         get() = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || (shown && imeShowing)
     private data class HardwareKey(val deviceId: Int, val keyCode: Int)
-    private class HardwarePress(val downTime: Long, var cancelled: Boolean = false)
+    private class HardwarePress(val downTime: Long, val connectionId: Int,
+                                var cancelled: Boolean = false)
     private val hardwarePresses = HashMap<HardwareKey, HardwarePress>()
     private var activeConnection: KeyConnection? = null
+    private var activeConnectionId = 0
     private var deadAccent = 0
 
     init {
@@ -44,6 +47,11 @@ class KeyboardHost(
         isFocusableInTouchMode = false
         visibility = VISIBLE
         layoutParams = android.widget.FrameLayout.LayoutParams(1, 1)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            viewTreeObserver.addOnGlobalLayoutListener {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) updateLegacyImeVisibility()
+            }
+        }
     }
 
     override fun onCheckIsTextEditor(): Boolean = shown
@@ -53,21 +61,39 @@ class KeyboardHost(
         outAttrs.inputType = InputType.TYPE_CLASS_TEXT
         outAttrs.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_FULLSCREEN or
             EditorInfo.IME_FLAG_NO_EXTRACT_UI
-        return KeyConnection().also { activeConnection = it }
+        return KeyConnection().also {
+            activeConnection = it
+            activeConnectionId += 1
+            cancelHardwareTyping()
+        }
     }
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
-        @Suppress("DEPRECATION")
-        val visible = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            insets.isVisible(WindowInsets.Type.ime())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            setImeVisible(insets.isVisible(WindowInsets.Type.ime()))
         } else {
-            insets.systemWindowInsetBottom > 0
-        }
-        if (visible != imeShowing) {
-            imeShowing = visible
-            onImeChanged?.invoke(visible)
+            updateLegacyImeVisibility()
         }
         return super.onApplyWindowInsets(insets)
+    }
+
+    private fun setImeVisible(visible: Boolean) {
+        if (visible == imeShowing) return
+        imeShowing = visible
+        if (!visible) cancelHardwareTyping()
+        onImeChanged?.invoke(visible)
+    }
+
+    private fun updateLegacyImeVisibility() {
+        val rootView = rootView
+        val display = resources.displayMetrics
+        if (display.heightPixels <= 0) return
+        val frame = Rect()
+        rootView.getWindowVisibleDisplayFrame(frame)
+        if (frame.bottom <= 0) return
+        val hidden = display.heightPixels - frame.bottom
+        val threshold = maxOf((display.heightPixels * 0.15f).toInt(), (display.density * 96f).toInt())
+        setImeVisible(hidden > threshold)
     }
 
     override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
@@ -87,6 +113,7 @@ class KeyboardHost(
         rootWindowInsets?.isVisible(WindowInsets.Type.ime()) != false
 
     fun show() {
+        cancelHardwareTyping()
         shown = true
         isFocusable = true
         isFocusableInTouchMode = true
@@ -96,6 +123,7 @@ class KeyboardHost(
     }
 
     fun hide() {
+        cancelHardwareTyping()
         shown = false
         imm.hideSoftInputFromWindow(windowToken, 0)
         isFocusable = false
@@ -124,7 +152,8 @@ class KeyboardHost(
         val existing = hardwarePresses[key]
         if (event.repeatCount > 0) {
             val press = existing ?: return false
-            if (press.cancelled || press.downTime != event.downTime) return true
+            if (press.cancelled || press.connectionId != activeConnectionId ||
+                press.downTime != event.downTime) return true
             if (!visible) return true
             sendHardwareEvent(event)
             return true
@@ -133,7 +162,7 @@ class KeyboardHost(
         if (existing != null) hardwarePresses.remove(key)
         if (!visible || !canTypeHardware(event)) return false
         if (!sendHardwareEvent(event)) return false
-        hardwarePresses[key] = HardwarePress(event.downTime)
+        hardwarePresses[key] = HardwarePress(event.downTime, activeConnectionId)
         return true
     }
 
@@ -145,7 +174,7 @@ class KeyboardHost(
         if (event.isCtrlPressed && !altGr) return false
         if (event.isAltPressed && !altGr) return false
         val control = hardwareControl(event.keyCode)
-        if (control != null) return !event.isShiftPressed
+        if (control != null) return !event.isShiftPressed && !event.isAltPressed
         val ch = event.unicodeChar
         if ((ch and KeyCharacterMap.COMBINING_ACCENT) != 0) return true
         return ch > 0 && !Character.isISOControl(ch)
@@ -169,6 +198,11 @@ class KeyboardHost(
                 }
                 type(control.toString())
                 return true
+            }
+            if (deadAccent != 0) {
+                val accent = deadAccent
+                deadAccent = 0
+                type(String(Character.toChars(accent)))
             }
             activeConnection?.finishComposingText()
             type(control.toString())

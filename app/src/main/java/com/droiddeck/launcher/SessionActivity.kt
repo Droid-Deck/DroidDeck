@@ -4820,7 +4820,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         if (previous != null) hardwarePresses.remove(key)
         val host = visibleAndroidKeyboard()
-        if (host != null && host.handlesHardwareKey(event) && host.typeHardwareKey(event)) {
+        if (host != null && host.typeHardwareKey(event)) {
             hardwarePresses[key] = HardwarePress(HardwareRoute.TEXT, event.downTime, host)
             return true
         }
