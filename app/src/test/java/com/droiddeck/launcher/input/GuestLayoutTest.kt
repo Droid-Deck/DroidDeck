@@ -25,7 +25,7 @@ class GuestLayoutTest {
             val ralt = meta and KeyEvent.META_ALT_RIGHT_ON != 0
             return levels[(if (shift) 1 else 0) + (if (ralt) 2 else 0)]
         }
-        fun build(deviceId: Int = 7) = GuestLayout.build(deviceId, null, ::keyCodeAt, ::charOf)
+        fun build(deviceId: Int = 7) = GuestLayout.build(deviceId, null, ::keyCodeAt, charOf = ::charOf)
     }
 
     private fun us(): MutableMap<Int, IntArray> {
@@ -56,6 +56,27 @@ class GuestLayoutTest {
 
     @Test fun usKeyboardsKeepTheSessionKeymap() {
         assertNull(Layout(emptyMap(), us()).build())
+    }
+
+    private fun unsetKeyboard(): MutableMap<Int, IntArray> {
+        val chars = us()
+        chars[KeyEvent.KEYCODE_C] = intArrayOf('c'.code, 'C'.code, 0xe7, 0xc7)
+        chars[KeyEvent.KEYCODE_E] = intArrayOf('e'.code, 'E'.code, 0xb4 or KeyCharacterMap.COMBINING_ACCENT, 0xb4 or KeyCharacterMap.COMBINING_ACCENT)
+        return chars
+    }
+
+    @Test fun aKeyboardWithoutALayoutKeepsTheSessionKeymap() {
+        val unset = Layout(emptyMap(), unsetKeyboard())
+        assertNull(GuestLayout.build(7, null, unset::keyCodeAt, unset::charOf, unset::charOf))
+    }
+
+    @Test fun aLayoutWithItsOwnRightAltCharactersIsUsed() {
+        val unset = Layout(emptyMap(), unsetKeyboard())
+        val chosen = Layout(emptyMap(), unsetKeyboard().apply { put(KeyEvent.KEYCODE_Q, intArrayOf('q'.code, 'Q'.code, 0xe4, 0xc4)) })
+        val symbols = GuestLayout.build(7, null, chosen::keyCodeAt, unset::charOf, chosen::charOf)!!.symbols
+        assertTrue(symbols, symbols.contains("key <AD01> { [ 0x71, 0x51, 0xe4, 0xc4 ] };"))
+        assertTrue(symbols, symbols.contains("key <AC03> { [ 0x64, 0x44 ] };"))
+        assertTrue(symbols, symbols.contains("include \"level3(ralt_switch)\""))
     }
 
     @Test fun layoutCharactersLandOnTheirPhysicalKeys() {

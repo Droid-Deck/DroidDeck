@@ -101,7 +101,13 @@ class GuestLayout private constructor(
 
         private fun letter(c: Char) = KeyEvent.KEYCODE_A + (c - 'A')
 
-        fun build(deviceId: Int, descriptor: String?, keyCodeAt: (Int) -> Int, charOf: (Int, Int) -> Int): GuestLayout? {
+        fun build(
+            deviceId: Int,
+            descriptor: String?,
+            keyCodeAt: (Int) -> Int,
+            unsetCharOf: (Int, Int) -> Int = { _, _ -> 0 },
+            charOf: (Int, Int) -> Int,
+        ): GuestLayout? {
             val positions = LinkedHashMap<Int, Int>()
             val typed = LinkedHashMap<Int, Int>()
             val keys = ArrayList<Pair<String, IntArray>>()
@@ -121,7 +127,7 @@ class GuestLayout private constructor(
             for (location in LOCATIONS) {
                 val keyCode = keyCodeAt(location.keyCode).takeIf { it > 0 } ?: continue
                 val chars = place(keyCode, location.evdev, location.name) ?: continue
-                if (keyCode != location.keyCode || !usChars(location.keyCode, chars)) standard = false
+                if (keyCode != location.keyCode || !usChars(location.keyCode, chars, unsetCharOf)) standard = false
             }
             val extra = when {
                 KeyEvent.KEYCODE_BACKSLASH !in positions -> KeyEvent.KEYCODE_BACKSLASH
@@ -134,8 +140,8 @@ class GuestLayout private constructor(
             return GuestLayout(deviceId, descriptor, symbols(keys, level3, latin), positions, typed)
         }
 
-        private fun usChars(keyCode: Int, chars: IntArray): Boolean {
-            if (chars[2] != 0 || chars[3] != 0) return false
+        private fun usChars(keyCode: Int, chars: IntArray, unsetCharOf: (Int, Int) -> Int): Boolean {
+            if ((2..3).any { chars[it] != 0 && chars[it] != unsetCharOf(keyCode, LEVELS[it]) }) return false
             if (EvdevKeys.keycodeForChar(chars[0]) != keyCode) return false
             return EvdevKeys.unshiftedChar(chars[1]) == chars[0]
         }
@@ -168,7 +174,8 @@ class GuestLayout private constructor(
         fun forKeyboard(device: InputDevice): GuestLayout? {
             val kcm = device.keyCharacterMap
             val keyCodeAt: (Int) -> Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) { k -> device.getKeyCodeForKeyLocation(k) } else { k -> k }
-            return build(device.id, device.descriptor, keyCodeAt) { keyCode, meta -> kcm.get(keyCode, meta) }
+            val unset = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)
+            return build(device.id, device.descriptor, keyCodeAt, unset::get) { keyCode, meta -> kcm.get(keyCode, meta) }
         }
 
         fun physicalKeyboard(context: Context): InputDevice? {
