@@ -6517,8 +6517,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun forwardTouch(event: MotionEvent, rect: android.graphics.RectF): Boolean {
         val swipeX = lockedSwipeX
         val swipeY = lockedSwipeY
+        val deadzone = if (screenTapsClick) touchSlop else 0f
         if (programLocksPointer() && event.actionMasked == MotionEvent.ACTION_MOVE && !lockedSwipeUsed &&
-            abs(event.x - swipeX) <= touchSlop && abs(event.y - swipeY) <= touchSlop) return true
+            abs(event.x - swipeX) <= deadzone && abs(event.y - swipeY) <= deadzone) return true
         val anchor = if (event.actionMasked == MotionEvent.ACTION_POINTER_UP && event.actionIndex == 0 && event.pointerCount > 1) 1 else 0
         lockedSwipeX = event.getX(anchor)
         lockedSwipeY = event.getY(anchor)
