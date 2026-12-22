@@ -575,6 +575,20 @@ class SteamVrHelperTest(unittest.TestCase):
         self.assertEqual(0, self.xr('stop', 'owner').returncode)
         self.assertFalse(active.exists())
 
+    def test_quest_stop_can_retry_when_vrstartup_survives_the_deadline(self):
+        self.assertEqual(0, self.timed_action('start-quest', 'owner', '100', '110'))
+        self.helper.write_text(self.helper.read_text().replace('kill ', 'true '))
+        self.executable(self.commands / 'pgrep', 'case "$2" in *vrstartup*) echo "$PPID";; esac')
+        active = self.runtime / 'droiddeck-steamvr/active'
+        self.assertEqual(1, self.timed_action('stop-quest', 'owner'))
+        self.assertEqual('owner', active.read_text())
+        self.assertEqual(0, self.timed_action('stop-quest', 'older'))
+        self.assertEqual(1, self.timed_action('stop-quest', 'owner'))
+        self.assertEqual('owner', active.read_text())
+        self.executable(self.commands / 'pgrep', 'exit 1')
+        self.assertEqual(0, self.timed_action('stop-quest', 'owner'))
+        self.assertFalse(active.exists())
+
     def test_lingering_startup_allows_preference_restore_but_not_a_fresh_launch(self):
         self.environment['DROIDDECK_VR_PRESENT'] = 'questwsi'
         self.assertEqual(0, self.xr('start', 'owner').returncode)

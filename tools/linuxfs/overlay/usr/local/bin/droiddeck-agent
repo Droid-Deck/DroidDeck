@@ -1433,14 +1433,15 @@ def legacy_menu_action(helper, action, requested, timeout):
                                                 started=launched_at if session else None):
                     return None, ""
                 require_server = False
-            else:
-                fcntl.flock(lock, fcntl.LOCK_UN)
         predates = legacy_runtime_predates(requested, require_server=require_server, started=launched_at,
                                            helper=helper if custom else None, session=session)
         if predates is None:
             return None, ""
         if not predates:
             return 75, ""
+        if custom:
+            # A custom helper can take start.lock itself during shutdown.
+            fcntl.flock(lock, fcntl.LOCK_UN)
         done = subprocess.run(["sh", helper, "stop"], stdin=subprocess.DEVNULL, capture_output=True,
                               timeout=max(0, deadline - time.monotonic()), pass_fds=() if custom else (lock.fileno(),))
         if custom and done.returncode == 0 and requested > latest_stop:
@@ -1517,6 +1518,9 @@ def steamvr(req):
                     raise
                 code, output = 124, "SteamVR start timed out"
             if code is None:
+                if action == "stop-before" and helper != VR_HELPER:
+                    # A later unqualified Stop could reach a direct launch outside menu.lock.
+                    return {"action": action, "exitCode": 75, "output": "Retry Stop after the current launch settles"}
                 return {"action": action, "exitCode": 76, "lockTimedOut": True, "output": ""}
             return {"action": action, "exitCode": code, "output": output}
         if not ordered:

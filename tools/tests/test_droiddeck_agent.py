@@ -266,6 +266,21 @@ class AgentTest(unittest.TestCase):
                 self.assertEqual(["start", "stop"], log.read_text().splitlines())
                 log.unlink()
 
+    def test_custom_stop_keeps_the_start_lock_through_the_runtime_check(self):
+        import fcntl
+        runtime = self.dir / "runtime"
+        state = runtime / "droiddeck-steamvr"
+        state.mkdir(parents=True)
+        self.vr_helper('case "$1" in lifecycle) exit 2 ;; stop) flock -n "$XDG_RUNTIME_DIR/droiddeck-steamvr/start.lock" true ;; esac\n')
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime)}), (state / "start.lock").open("a") as direct:
+            def check(*args, **kwargs):
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(direct, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return True
+            with patch.object(agent, "legacy_runtime_predates", side_effect=check) as observed:
+                self.assertEqual(0, agent.main(["--steamvr-stop-before", "123"]))
+                observed.assert_called_once()
+
     def test_custom_legacy_stop_can_lock_and_only_commits_a_successful_stop(self):
         runtime = self.dir / "runtime"
         state = runtime / "droiddeck-steamvr"
@@ -513,7 +528,7 @@ class AgentTest(unittest.TestCase):
                 while not (state / "active").exists() and time.monotonic() < deadline:
                     time.sleep(0.01)
                 self.assertTrue((state / "active").exists())
-                self.assertEqual(76, agent.main(["--steamvr-stop-before", "100"]))
+                self.assertEqual(75, agent.main(["--steamvr-stop-before", "100"]))
                 time.sleep(2 / os.sysconf("SC_CLK_TCK"))
                 requested = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
                 self.assertEqual(0, agent.main(["--steamvr-stop-before", str(requested)]))
@@ -521,7 +536,7 @@ class AgentTest(unittest.TestCase):
             finally:
                 (state / "cancel").touch()
 
-    def test_legacy_override_retries_when_an_unidentified_launch_holds_start_lock(self):
+    def test_unidentified_legacy_lock_holder_requires_a_fresh_stop(self):
         import fcntl
         runtime = self.dir / "runtime"
         state = runtime / "droiddeck-steamvr"
@@ -533,8 +548,9 @@ class AgentTest(unittest.TestCase):
             (state / "active").touch()
             request = {"kind": "vr", "action": "stop-before", "requestedAtNs": 100}
             result = self.ask(request)
-            self.assertEqual(76, result["exitCode"])
-            self.assertTrue(result["lockTimedOut"])
+            self.assertEqual(75, result["exitCode"])
+            self.assertNotIn("lockTimedOut", result)
+            self.assertEqual(75, agent.main(["--steamvr-stop-before", "100"]))
             self.assertFalse(stopped.exists())
             self.assertFalse((state / "stopped-ns").exists())
             (state / "started-ns").write_text("200")
@@ -595,7 +611,7 @@ class AgentTest(unittest.TestCase):
                 self.assertEqual(0, self.ask(req)["exitCode"])
                 self.assertTrue(stopped.exists())
 
-    def test_legacy_stop_retries_transient_handoff_but_refuses_replacement(self):
+    def test_legacy_stop_refuses_automatic_retry_during_handoff_and_spares_replacements(self):
         proc = self.dir / "proc"
         proc.mkdir()
         runtime = self.dir / "runtime"
@@ -607,11 +623,11 @@ class AgentTest(unittest.TestCase):
             self.assertEqual(0, agent.main(["--steamvr-start", "100"]))
             (runtime / "droiddeck-steamvr/active").touch()
             stop = ["--steamvr-stop-before", "200"]
-            self.assertEqual(76, agent.main(stop))
+            self.assertEqual(75, agent.main(stop))
             pid = proc / "100"
             pid.mkdir()
             (pid / "stat").write_text("100 (vrstartup) S " + "0 " * 18 + "1 0")
-            self.assertEqual(76, agent.main(stop))
+            self.assertEqual(75, agent.main(stop))
             (pid / "stat").write_text("100 (vrserver) S " + "0 " * 18 + "1 0")
             (pid / "environ").write_bytes(b"DROIDDECK_VR_MENU_START_NS=300\0")
             self.assertEqual(75, agent.main(stop))
