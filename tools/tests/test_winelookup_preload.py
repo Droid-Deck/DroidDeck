@@ -1,5 +1,6 @@
 import errno
 import os
+import resource
 from pathlib import Path
 import shutil
 import subprocess
@@ -195,8 +196,7 @@ int main(void) {
       int status = 0;
       waitpid(child, &status, 0);
       printf("%d\n", WEXITSTATUS(status));
-    } else if (line[0] == 'y' || line[0] == 'z' || line[0] == 'q') {
-      /* The program closes every number it did not open, as a daemon does, and then opens its own. */
+    } else if (strchr("yz23q", line[0])) {
       static int own[64], n_own, was;
       char name[64], target[4096];
       if (line[0] != 'q') {
@@ -206,11 +206,15 @@ int main(void) {
           if (n <= 0) continue;
           target[n] = 0;
           int is_notify = strcmp(target, "anon_inode:inotify") == 0;
-          if (is_notify ? line[0] == 'z' : line[0] == 'y' || strstr(target, "steamapps") == NULL) continue;
-          close(i);
+          if (is_notify ? line[0] != 'y' : line[0] == 'y' || strstr(target, "steamapps") == NULL) continue;
+          if (line[0] == 'y' || line[0] == 'z') close(i);
           int fd = is_notify ? inotify_init1(IN_NONBLOCK) : open(target, O_RDONLY | O_DIRECTORY);
           if (is_notify) was = inotify_add_watch(fd, path, IN_CREATE);
-          if (fd != i) { dup2(fd, i); close(fd); }
+          if (fd != i) {
+            if (line[0] == '3') dup3(fd, i, O_CLOEXEC);
+            else dup2(fd, i);
+            close(fd);
+          }
           own[n_own++] = i;
         }
         printf("%d\n", n_own);
@@ -273,6 +277,9 @@ int main(void) {
 """
 
 
+LIMITS = (512, 1024)
+
+
 @unittest.skipUnless(sys.platform == "linux" and shutil.which("cc"), "needs Linux and a C compiler")
 class WineLookupTest(unittest.TestCase):
     @classmethod
@@ -306,10 +313,12 @@ class WineLookupTest(unittest.TestCase):
         (self.devices / "c:").symlink_to(self.library)
         self.drive = f"{self.devices}/s:/steamapps/common/Game"
 
-    def start(self, **env):
+    def start(self, files=None, **env):
         at = Path(self.build.name)
+        limit = (lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (files, files))) if files else None
         self.process = subprocess.Popen(
             [at / "program"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+            preexec_fn=limit,
             env={**os.environ, "LD_PRELOAD": f"{at / 'lookup.so'} {at / 'fake.so'}", **env},
         )
         self.addCleanup(self.process.stdout.close)
@@ -395,33 +404,41 @@ class WineLookupTest(unittest.TestCase):
         self.assertEqual(self.tell("e", f"{self.drive}/hl2/none" + "/abcdefg" * 520), [str(errno.ENAMETOOLONG)])
 
     def test_a_program_that_reuses_the_watch_descriptor_keeps_its_file(self):
-        self.start()
-        self.warm()
         (self.game / "own").write_text("")
-        fd = self.tell("n", str(self.game / "own"))[0]
-        self.assertGreaterEqual(int(fd), 512, "a number the program is not given next")
-        self.assertEqual(self.ask(f"{self.drive}/hl2/Pak.vpk")[0], "file")
-        self.assertEqual(self.ask(f"{self.drive}/hl2/other")[0], "missing")
-        self.assertEqual(os.readlink(f"/proc/{self.process.pid}/fd/{fd}"), str(self.game / "own"))
+        for files in LIMITS:
+            with self.subTest(files=files):
+                self.start(files)
+                self.warm()
+                fd = int(self.tell("n", str(self.game / "own"))[0])
+                self.assertEqual(fd >= 512, files > 512, "a number the program is not given next")
+                self.assertEqual(self.ask(f"{self.drive}/hl2/Pak.vpk")[0], "file")
+                self.assertEqual(self.ask(f"{self.drive}/hl2/other")[0], "missing")
+                self.assertEqual(os.readlink(f"/proc/{self.process.pid}/fd/{fd}"), str(self.game / "own"))
 
     def test_folders_the_program_opened_at_a_reused_number_stay_open(self):
-        self.start()
-        self.warm()
-        (self.game / "gone").mkdir()
-        self.assertEqual(self.ask(f"{self.drive}/hl2/Pak.vpk")[0], "file")
-        self.assertEqual(self.ask(f"{self.drive}/gone")[0], "dir")
-        self.assertGreaterEqual(int(self.tell("z", str(self.game))[0]), 1)
-        (self.game / "gone").rmdir()
-        self.ask(f"{self.drive}/hl2/other")
-        self.assertEqual(self.tell("q", "-")[0], "0")
+        for files in LIMITS:
+            for how in ("z", "2", "3"):
+                with self.subTest(files=files, how=how):
+                    self.start(files)
+                    self.warm()
+                    (self.game / "gone").mkdir()
+                    self.assertEqual(self.ask(f"{self.drive}/hl2/Pak.vpk")[0], "file")
+                    self.assertEqual(self.ask(f"{self.drive}/gone")[0], "dir")
+                    self.assertGreaterEqual(int(self.tell(how, str(self.game))[0]), 1)
+                    (self.game / "gone").rmdir()
+                    self.ask(f"{self.drive}/hl2/other")
+                    self.assertEqual(self.tell("q", "-")[0], "0")
 
     def test_a_watch_the_program_opened_at_a_reused_number_keeps_its_events(self):
-        self.start()
-        self.warm()
-        self.assertEqual(self.tell("y", str(self.game)), ["1"])
-        (self.game / "made").write_text("")
-        self.ask(f"{self.drive}/hl2/other")
-        self.assertEqual(self.tell("q", "-"), ["0", "1"])
+        for files in LIMITS:
+            with self.subTest(files=files):
+                self.start(files)
+                self.warm()
+                self.assertEqual(self.tell("y", str(self.game)), ["1"])
+                (self.game / "made").write_text("")
+                self.ask(f"{self.drive}/hl2/other")
+                self.assertEqual(self.tell("q", "-"), ["0", "1"])
+                (self.game / "made").unlink()
 
     def test_a_child_forked_without_the_library_leaves_the_changes_to_its_parent(self):
         self.start()
