@@ -92,8 +92,6 @@ class GpuAndHwmonWritesTest {
         assertEquals(busySnap, snapshot(busyFile))
         assertEquals(perfSnap, snapshot(perfFile))
 
-        // Aging perf_now past HEARTBEAT_MS refreshes its mtime on an unchanged tick without rewriting bytes,
-        // while gpu_busy_percentage stays untouched.
         val staleMs = System.currentTimeMillis() - 6_000L
         assertTrue(perfFile.setLastModified(staleMs))
         assertTrue(busyFile.setLastModified(staleMs))
@@ -102,7 +100,6 @@ class GpuAndHwmonWritesTest {
         assertTrue("perf_now mtime should refresh for MangoReadings freshness", perfFile.lastModified() > staleMs + 3_000L)
         assertEquals(staleMs, busyFile.lastModified())
 
-        // A future mtime (e.g. after a device clock rollback) is normalized back to current wall time.
         val futureMs = System.currentTimeMillis() + 60_000L
         assertTrue(perfFile.setLastModified(futureMs))
         val beforeRollbackMs = System.currentTimeMillis()
@@ -112,7 +109,6 @@ class GpuAndHwmonWritesTest {
         assertTrue("future perf_now mtime should reset near current wall time", normalizedMs >= beforeRollbackMs - 2_000L)
         assertTrue("future perf_now mtime should reset after clock rollback", normalizedMs < futureMs - 30_000L)
 
-        // Out-of-band longer content and deletion are both repaired on an unchanged tick.
         busyFile.writeText("999999999 %\n")
         assertTrue(perfFile.delete())
         gpu.refresh()
@@ -120,7 +116,6 @@ class GpuAndHwmonWritesTest {
         assertEquals(" 42 %\n", busyFile.readText())
         assertEquals("42 %  \n", perfFile.readText())
 
-        // Changed value updates both files once.
         usage = 85
         gpu.refresh()
         assertEquals(writesAfterPrepare + 4, gpu.diskWrites)
@@ -133,7 +128,6 @@ class GpuAndHwmonWritesTest {
         val kgslRoot = tmp.newFolder("kgsl")
         val procRoot = tmp.newFolder("proc")
 
-        // 1. Readable kgsl/proc directory reads only listed GPU PIDs.
         File(kgslRoot, "proc/123").mkdirs()
         File(kgslRoot, "proc/123/gpumem_mapped").writeText("4096\n")
         File(kgslRoot, "proc/123/gpumem_unmapped").writeText("1024\n")
@@ -149,7 +143,6 @@ class GpuAndHwmonWritesTest {
         assertEquals(1, gpuMem.diskWrites)
         assertEquals(snap, snapshot(out))
 
-        // Aging gpu-mem past HEARTBEAT_MS refreshes its mtime without rewriting or renaming a .tmp file.
         val staleMs = System.currentTimeMillis() - 8_000L
         assertTrue(out.setLastModified(staleMs))
         val staleKey = snapshot(out).second
@@ -167,13 +160,11 @@ class GpuAndHwmonWritesTest {
         assertEquals(3, gpuMem.diskWrites)
         assertEquals("8192\n", out.readText())
 
-        // 2. Missing kgsl/proc falls back cleanly to /proc/<pid>/maps.
         File(kgslRoot, "proc").deleteRecursively()
         File(procRoot, "456").mkdirs()
         File(procRoot, "456/maps").writeText("10000000-10100000 rw-s 00000000 00:0f 123 /dev/kgsl-3d0\n")
         assertEquals(1024L * 1024L, gpuMem.sample())
 
-        // 3. page_alloc takes precedence when present.
         File(kgslRoot, "page_alloc").writeText("2097152\n")
         assertEquals(2_097_152L, gpuMem.sample())
     }

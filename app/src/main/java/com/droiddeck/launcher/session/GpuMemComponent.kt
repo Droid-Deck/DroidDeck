@@ -56,7 +56,6 @@ class GpuMemComponent(
         } catch (_: NoSuchFileException) {
             true
         } catch (_: Throwable) {
-            // Preserve fallback on SELinux-restricted execute-only directories where stat is denied.
             false
         }
         if (!kgslProcMissing) {
