@@ -773,6 +773,29 @@ int main() {
         _, env = self.pad_ring(PAD_TYPE_STEAM)
         self.assert_opened_by_steam_and_remote_play_only("/dev/hidraw19", "28de:1302 report 42\n", env)
 
+    def test_paired_steam_controller_with_builtin_pad_and_slot_zero_hidden(self):
+        ring, env = self.pad_ring(PAD_TYPE_DECK, triton_connected=True)
+        env.pop("FAKE_EVDEV_DECK")
+        env.pop("FAKE_EVDEV_MEMFD_PATHS")
+        env["FAKE_EVDEV_TRITON_RING"] = str(ring)
+        (Path(env["FAKE_EVDEV_DIR"]) / "event0").unlink()
+        self.assert_opened_by_steam_and_remote_play_only("/dev/hidraw18", "28de:1303 report 45\n", env)
+        library, probe = self.build("-m64", HIDRAW_PROBE, "no-builtin-probe")
+        env["LD_PRELOAD"] = str(library)
+        for path in ("/dev/hidraw16", "/dev/hidraw19", "/dev/hidraw20", "/dev/hidraw21"):
+            with self.subTest(path=path):
+                run = subprocess.run([self.as_process(probe, "steam"), path], capture_output=True,
+                                     text=True, timeout=10, env=env)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(run.stdout, "refused\n")
+        data = bytearray(ring.read_bytes())
+        struct.pack_into("<I", data, RING_SIZE + DECK_IMU + 4, 0)
+        ring.write_bytes(data)
+        run = subprocess.run([self.as_process(probe, "steam"), "/dev/hidraw18"], capture_output=True,
+                             text=True, timeout=10, env=env)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout, "refused\n")
+
     def test_the_touch_controller_opens_in_steam_and_its_remote_play_client_only(self):
         _, env = self.pad_ring(PAD_TYPE_DECK)
         touch = self.tmp / "touchctl"
