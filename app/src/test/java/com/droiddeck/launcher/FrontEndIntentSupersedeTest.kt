@@ -202,13 +202,33 @@ class FrontEndIntentSupersedeTest {
     }
 
     @Test
-    fun aHandledSettingsLinkDoesNotStartTheStartupSession() {
+    fun aHandledSettingsLinkDoesNotStartTheStartupSession() = assertNoStartupSessionAfter("droiddeck://settings/launcher")
+
+    @Test
+    fun aHandledUpdateLinkDoesNotStartTheStartupSession() = assertNoStartupSessionAfter("droiddeck://update/pr-1")
+
+    @Test
+    fun aNexusSignInLinkDoesNotStartTheStartupSession() =
+        assertNoStartupSessionAfter(com.droiddeck.launcher.nexus.NexusOAuth.REDIRECT + "?code=c&state=s")
+
+    @Test
+    fun aNexusModLinkDoesNotStartTheStartupSession() {
+        try {
+            assertNoStartupSessionAfter("nxm://skyrimspecialedition/mods/1/files/2?key=k&expires=3&user_id=4")
+        } finally {
+            com.droiddeck.launcher.nexus.NexusInstaller.incoming = null
+        }
+    }
+
+    /** Marked as coming from Recents, so the sign-in and update links are handled without going online. */
+    private fun assertNoStartupSessionAfter(url: String) {
         com.droiddeck.launcher.session.SessionPrefs.setStartupSession(activity, com.droiddeck.launcher.session.SessionPrefs.STARTUP_STEAM)
         try {
-            val link = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("droiddeck://settings/launcher"))
+            val link = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)
             activity.intent = link
 
             read(link)
+            assertEquals(Intent.ACTION_MAIN, link.action)
             ReflectionHelpers.callInstanceMethod<Void>(activity, "startSteamAtStartupIfEnabled",
                 ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType!!, false))
 
