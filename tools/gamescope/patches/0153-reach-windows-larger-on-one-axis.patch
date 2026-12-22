@@ -1,9 +1,9 @@
 diff --git a/src/screen_fit.h b/src/screen_fit.h
 new file mode 100644
-index 0000000..d2b2b3e
+index 0000000..d18615e
 --- /dev/null
 +++ b/src/screen_fit.h
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,129 @@
 +#pragma once
 +
 +#include <algorithm>
@@ -61,7 +61,6 @@ index 0000000..d2b2b3e
 +	static constexpr uint64_t k_ulTimeout = 1'000'000'000ul;
 +
 +	screen_size_t base;
-+	screen_size_t grown;
 +	screen_size_t wanted;
 +	screen_size_t refused;
 +	unsigned long window = 0;
@@ -84,7 +83,7 @@ index 0000000..d2b2b3e
 +		case screen_fit_step::grow:
 +			base = base_size( root );
 +			window = new_window;
-+			target = grown = { fit.width, fit.height };
++			target = { fit.width, fit.height };
 +			break;
 +		case screen_fit_step::restore:
 +			window = 0;
@@ -110,6 +109,8 @@ index 0000000..d2b2b3e
 +		refused = {};
 +		if ( size == wanted )
 +			deadline = 0;
++		else if ( !pending() )
++			base = {};
 +		settle( size );
 +	}
 +
@@ -128,7 +129,7 @@ index 0000000..d2b2b3e
 +
 +	void settle( screen_size_t size )
 +	{
-+		if ( !pending() && ( size == base ? !window : !( size == grown ) ) )
++		if ( !pending() && size == base )
 +			base = {};
 +	}
 +};
