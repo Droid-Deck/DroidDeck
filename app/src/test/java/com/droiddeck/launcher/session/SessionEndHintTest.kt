@@ -6,6 +6,7 @@ import com.droiddeck.launcher.SessionActivity
 import com.droiddeck.launcher.gpu.GpuInfo
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -137,6 +138,29 @@ class SessionEndHintTest {
         val hint = exitHint(-1)
         assertNotNull(hint)
         assertEquals("x", ReflectionHelpers.getField<String>(hint, "text"))
+        assertFalse(ReflectionHelpers.getField(hint, "appInfo"))
+    }
+
+    @Test
+    fun inetBlockedStartFailureOffersAppInfo() {
+        SessionState.failureCode = InetSocketProbe.FAILURE_CODE
+        SessionState.failureMessage = activity.getString(R.string.session_end_inet_blocked)
+        val hint = exitHint(-1)
+        assertNotNull(hint)
+        assertEquals(activity.getString(R.string.session_end_inet_blocked), ReflectionHelpers.getField<String>(hint, "text"))
+        assertTrue(ReflectionHelpers.getField(hint, "appInfo"))
+    }
+
+    @Test
+    fun steamSocketEpermLogShowsNetworkBlockedHintAndOffersAppInfo() {
+        val result = hint(log(
+            "== STEP 12:00:00 starting the Steam client\n" +
+                "src/common/processpipe_posix.cpp (307) : Assertion Failed: socket creation failed: Operation not permitted\n" +
+                "== steam exited rc=139\n",
+        ))
+        assertNotNull(result)
+        assertEquals(activity.getString(R.string.session_end_inet_blocked), ReflectionHelpers.getField<String>(result, "text"))
+        assertTrue(ReflectionHelpers.getField(result, "appInfo"))
     }
 
     @Test
@@ -144,6 +168,39 @@ class SessionEndHintTest {
         SessionState.failureCode = "GUEST_EXIT"
         SessionState.failureMessage = "Session guest exited with status 1"
         assertNull(exitHint(1))
+    }
+
+    @Test
+    fun fexMissingInFailedSessionWinsOverGpuDeviceLost() {
+        val prevProgram = SessionState.program
+        SessionState.program = null
+        try {
+            val expectedFex = activity.getString(R.string.session_end_fex_missing, activity.getString(R.string.session_end_program))
+            assertEquals(
+                expectedFex,
+                hintText(log("== droiddeck-session Thu Dec 10 10:00:00 mode=steam\ndroiddeck-fex: x86 Linux programs need FEX\n[gamescope] [Error] vulkan: vk.WaitSemaphores( device(), &waitInfo, ~0ull ) failed! (VkResult: -4)\n")),
+            )
+            assertEquals(
+                "test GPU\n" + activity.getString(R.string.session_end_gpu_device_lost),
+                hintText(log("== droiddeck-session Thu Dec 10 10:00:00 mode=steam\ndroiddeck-fex: x86 Linux programs need FEX\n== droiddeck-session Thu Dec 10 10:01:00 mode=steam\n[gamescope] [Error] vulkan: vk.WaitSemaphores( device(), &waitInfo, ~0ull ) failed! (VkResult: -4)\n")),
+            )
+        } finally {
+            SessionState.program = prevProgram
+        }
+    }
+
+    @Test
+    fun gpuDeviceLostDoesNotSuggestVenusWhenAlreadyEnabledInPrefs() {
+        val prevVenus = SessionPrefs.venus(activity)
+        SessionPrefs.setVenus(activity, true)
+        try {
+            assertEquals(
+                "test GPU\n" + activity.getString(R.string.session_end_gpu_device_lost),
+                hintText(log("[gamescope] [Error] vulkan: vk.WaitSemaphores( device(), &waitInfo, ~0ull ) failed! (VkResult: -4)\n")),
+            )
+        } finally {
+            SessionPrefs.setVenus(activity, prevVenus)
+        }
     }
 
     @Test

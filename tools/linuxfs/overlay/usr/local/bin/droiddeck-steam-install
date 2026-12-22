@@ -70,6 +70,7 @@ if [ -n "$repair" ]; then
     mkdir -p "$parts" && : > "$parts/.repair"
   fi
   rm -f "$stamp" "$legacy_stamp" "$steam_root/.crash" "$steam_root/steam.pid" \
+    "$steam_root/package/droiddeck-cdn" \
     "$steam_root"/package/steam_client_*.manifest "$steam_root"/package/steam_client_*.installed
   for part in "$steam_root"/package/*.zip.*; do
     [ -f "$part" ] || continue
@@ -339,6 +340,29 @@ fetch_manifest() {
     "$(awk -F'"' '/^\t"/ && NF >= 3 && $4 == "" { printf "%s ", $2 }' "$work/manifest")" >&2
   return 1
 }
+# The CDN that answers the manifest first is not always the fastest, so measure the opening of the largest component.
+rank_cdns() {
+  local probe_file fastest="" fastest_speed=0 candidate speed
+
+  probe_file=$(sort -k4 -rn "$work/parts" | head -1 | awk '{ print $2 }')
+  for candidate in $cdn_list; do
+    # Exit 28 is the time limit: a slow source still reports what it moved.
+    speed=$(curl -fsSL --connect-timeout 8 --max-time 8 -r 0-2097151 -o /dev/null \
+      -w '%{speed_download}' "$candidate/$probe_file" 2>/dev/null) || [ $? = 28 ] || speed=0
+    speed=${speed%%.*}
+    case $speed in ''|*[!0-9]*) speed=0 ;; esac
+    if [ "$speed" -gt "$fastest_speed" ]; then
+      fastest_speed=$speed
+      fastest=$candidate
+    fi
+  done
+  [ -n "$fastest" ] || fastest=$cdn
+  echo "steam client source: ${fastest#https://} ($((fastest_speed / 1024)) KB/s)"
+  cdn_order=("$fastest")
+  for candidate in $cdn_list; do
+    [ "$candidate" = "$fastest" ] || cdn_order+=("$candidate")
+  done
+}
 if [ -n "$sync" ]; then
   matched=""
   unchecked=()
@@ -373,6 +397,7 @@ if [ -n "$cache_only" ]; then
   cache=$steam_root/package
   cached=$cache/droiddeck-cached
   [ "$(cat "$cached" 2>/dev/null)" = "$version" ] && exit 0
+  rank_cdns
   awk -F'"' '
     /^\t"/ && NF >= 3 && $4 == "" { block = $2 }
     $2 == "file" { file[block] = $4 }
@@ -435,6 +460,7 @@ if [ -n "$sync" ]; then
   echo "$version" > "$syncing"
 fi
 if [ -z "$applied" ]; then
+rank_cdns
 total=$(grep -c . "$work/parts" 2>/dev/null || echo 0)
 total_bytes=$(awk '{ n += $4 } END { print n + 0 }' "$work/parts")
 
@@ -470,6 +496,8 @@ while read -r block file sum size; do
   done_bytes=$((done_bytes + size))
 done < "$work/parts"
 fi
+# After a plain install the client downloads its packages itself; the session points that first run at this source.
+[ -n "$sync" ] || echo "${cdn_order[0]#https://}/" > "$steam_root/package/droiddeck-cdn"
 fi
 find "$steam_root" -depth -name '*\\*' | while read -r odd; do
   fixed=${odd//\\//}

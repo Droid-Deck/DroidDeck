@@ -125,6 +125,7 @@ internal class XrPanelWindow(
             window?.setBackgroundDrawableResource(android.R.color.transparent)
             window?.addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED)
             val compose = ComposeView(context).apply {
+                defaultFocusHighlightEnabled = false
                 owner.own(this)
                 setContent {
                     CompositionLocalProvider(
@@ -134,10 +135,14 @@ internal class XrPanelWindow(
                 }
             }
             val frame = FrameLayout(context).apply {
+                defaultFocusHighlightEnabled = false
                 addView(compose, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             }
             setContentView(frame)
-            window?.decorView?.let(owner::own)
+            window?.decorView?.let {
+                it.defaultFocusHighlightEnabled = false
+                owner.own(it)
+            }
         }
     }
 

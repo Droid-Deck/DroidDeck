@@ -56,7 +56,8 @@ import com.droiddeck.launcher.session.SessionPrefs
 
 /**
  * Inside the session menu every top-level settings group folds to its header and a summary of its values.
- * Groups start folded; a group the player opens or folds stays that way across sessions.
+ * Groups start folded; a group the player opens or folds stays that way across sessions. A group holding a question
+ * that blocks the rest of its page is pinned open until it is answered.
  */
 internal object DrawerSectionState {
     private val chosen = mutableStateMapOf<String, Boolean>()
@@ -90,17 +91,17 @@ internal val LocalDrawerSections = compositionLocalOf<DrawerSections?> { null }
 
 @Composable
 internal fun DrawerSection(
-    sections: DrawerSections, key: String, title: String, summary: String?, tag: String?,
+    sections: DrawerSections, key: String, title: String, summary: String?, tag: String?, pinnedOpen: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
-    val open = DrawerSectionState.isOpen(key)
+    val open = pinnedOpen || DrawerSectionState.isOpen(key)
     val source = remember { MutableInteractionSource() }
     val hot = source.collectIsFocusedAsState().value || source.collectIsHoveredAsState().value
     val rotation by animateFloatAsState(if (open) 180f else 0f, Motion.tw(180), label = "sectionArrow")
     val state = stringResource(if (open) R.string.widgets_expanded else R.string.widgets_collapsed)
-    val toggle = { DrawerSectionState.toggle(sections.context, key) }
+    val toggle = { if (!pinnedOpen) DrawerSectionState.toggle(sections.context, key) }
     val shape = RoundedCornerShape(14.dp)
     Column(
         Modifier.fillMaxWidth().padding(top = 6.dp).clip(shape)

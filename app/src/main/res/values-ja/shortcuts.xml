@@ -2,6 +2,7 @@
 <resources>
     <string name="shortcuts_title">物理ボタンのショートカット</string>
     <string name="shortcuts_dd_menu">DroidDeck メニュー</string>
+    <string name="input_corner_tap">右上隅をダブルタップしてゲーム内メニューを開く</string>
     <string name="shortcuts_capture">割り当て：%1$s</string>
     <string name="shortcuts_press">ボタンを押して離してください。割り当ては自動的に保存されます。</string>
     <string name="shortcuts_release">ボタンを離して続行してください。</string>

@@ -50,6 +50,7 @@ static struct wl_event_source *wl_event_loop_add_idle(void *loop, void (*func)(v
 static struct wl_event_source *wl_event_loop_add_timer(void *loop, int (*func)(void *), void *data) { return &timer_source; }
 static int wl_event_source_timer_update(struct wl_event_source *source, int ms) { timers_armed++; return 0; }
 static int vkp_framegen_active(void) { return framegen; }
+static int vkp_framegen_armed(void) { return framegen; }
 static int vkp_apply_window_request(void) { return window_requests; }
 static void vkp_retry_backdrop(int64_t now) {}
 static int parked, idle_ticks, retry_pending;

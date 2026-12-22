@@ -16,7 +16,8 @@ class InputSurfaceSource(private val pad: PadBridge, private val role: InputRole
     private val gestureWheel = if (element.mouseGestures) router?.channel(role, InputControl.RIGHT_PAD, fixedAction = InputAction.Scroll()) else null
     private val gestureRight = if (element.mouseGestures) router?.channel(role, InputControl.A, fixedAction = InputAction.MouseButton(273)) else null
     private val gestureMiddle = if (element.mouseGestures) router?.channel(role, InputControl.A, fixedAction = InputAction.MouseButton(274)) else null
-    val mouseGestures get() = element.mouseGestures && route?.action is InputAction.Pointer
+    val pointer get() = route?.action is InputAction.Pointer
+    val mouseGestures get() = element.mouseGestures && pointer
     val directions get() = route?.action as? InputAction.Directions
 
     fun gestureContact(touching: Boolean) { if (!closed) route?.update(0f, 0f, touching) }
@@ -131,6 +132,14 @@ class InputSurfaceSource(private val pad: PadBridge, private val role: InputRole
         if (toDeck || clickDeckActive) clickDeck.native(if (toDeck) target else null, if (down) 1f else 0f, 0f, false)
         clickPad = toPad; clickDeckActive = toDeck
         InputTiming.end(timing)
+    }
+
+    fun cancelClick() {
+        if (closed) return
+        if (clickPad) pad.releaseTouch(clickOwner)
+        if (clickDeckActive) clickDeck.release()
+        clickPad = false; clickDeckActive = false
+        clickRoute?.release()
     }
 
     private fun writePad(owner: Any, target: InputControl?, mutation: (PadState) -> Unit) {

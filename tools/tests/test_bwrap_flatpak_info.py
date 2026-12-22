@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -9,16 +10,20 @@ BWRAP = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin/dro
 
 PROBE = """
 import json, os
-print(json.dumps({"pid": os.getpid(), "binds": os.environ.get("DDNATV_BINDS")}))
+binds = os.environ.get("DDNATV_BINDS")
+src = (binds or "").split("|")[-1].split(":")[0]
+link = src.replace("/proc/%d/" % os.getpid(), "/proc/self/")
+target = os.readlink(link) if link.startswith("/proc/self/fd/") else None
+print(json.dumps({"pid": os.getpid(), "binds": binds, "target": target}))
 """
 
 INFO = b"[Application]\nname=org.example.App\n\n[Instance]\ninstance-id=42\n"
 
 
 class BwrapFlatpakInfoInPlaceTest(unittest.TestCase):
-    def run_shim(self, env):
+    def run_shim(self, env, info=INFO):
         read, write = os.pipe()
-        os.write(write, INFO)
+        os.write(write, info)
         os.close(write)
         self.addCleanup(os.close, read)
         full = {k: v for k, v in os.environ.items() if not k.startswith("DDNATV_")}
@@ -62,6 +67,35 @@ class BwrapFlatpakInfoInPlaceTest(unittest.TestCase):
                              timeout=30)
         self.assertEqual(0, out.returncode, out.stderr)
         self.assertEqual(INFO, out.stdout)
+
+    def runtime_with_info(self, instance, data):
+        runtime = tempfile.TemporaryDirectory()
+        self.addCleanup(runtime.cleanup)
+        info = Path(runtime.name) / ".flatpak" / instance / "info"
+        info.parent.mkdir(parents=True)
+        info.write_bytes(data)
+        return runtime.name, info
+
+    def test_the_instance_info_file_is_bound_instead_of_a_memory_file(self):
+        runtime, info = self.runtime_with_info("42", INFO)
+        got = self.run_shim({"DDNATV_ROOT": "/data/rootfs", "XDG_RUNTIME_DIR": runtime})
+        self.file_bind(got["binds"], got["pid"])
+        self.assertEqual(str(info.resolve()), os.path.realpath(got["target"]))
+
+    def test_an_instance_file_with_other_contents_is_not_bound(self):
+        runtime, _ = self.runtime_with_info("42", INFO + b"extra\n")
+        got = self.run_shim({"DDNATV_ROOT": "/data/rootfs", "XDG_RUNTIME_DIR": runtime})
+        self.file_bind(got["binds"], got["pid"])
+        self.assertTrue(got["target"].startswith("/memfd:"), got["target"])
+
+    def test_an_instance_id_that_is_not_a_number_is_not_followed(self):
+        data = INFO.replace(b"=42", b"=../42")
+        runtime, _ = self.runtime_with_info("42", data)
+        (Path(runtime) / "42").mkdir()
+        (Path(runtime) / "42" / "info").write_bytes(data)
+        got = self.run_shim({"DDNATV_ROOT": "/data/rootfs", "XDG_RUNTIME_DIR": runtime}, data)
+        self.file_bind(got["binds"], got["pid"])
+        self.assertTrue(got["target"].startswith("/memfd:"), got["target"])
 
     def test_without_the_native_hook_nothing_is_added(self):
         got = self.run_shim({})

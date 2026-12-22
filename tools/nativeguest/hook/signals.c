@@ -60,14 +60,124 @@ static long sigsys_id_change(int nr, const unsigned long long *regs, long ret_va
 }
 #endif
 
+#if defined(__aarch64__)
+static int sigsys_path_regs(int nr, int which[2]) {
+    switch (nr) {
+    case 27: case 33: case 34: case 35: case 48: case 53: case 54: case 56:
+    case 78: case 79: case 88: case 291: case 439: case 452:
+        which[0] = 1;
+        return 1;
+    case 37: case 38: case 276:
+        which[0] = 1;
+        which[1] = 3;
+        return 2;
+    case 36:
+        which[0] = 2;
+        return 1;
+    case 45: case 49:
+        which[0] = 0;
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+static __thread char g_sigsys_scratch[PATH_MAX];
+
+static int sigsys_read_path(unsigned long long addr, char *out) {
+    int fds[2];
+    int kept_errno = errno;
+    size_t total = 0;
+    int found = 0;
+    if (call_orig_syscall(SYS_pipe2, (unsigned long)fds, O_NONBLOCK | O_CLOEXEC, 0, 0, 0, 0) < 0) {
+        errno = kept_errno;
+        return 0;
+    }
+    while (!found && total < PATH_MAX) {
+        unsigned long long at = addr + total;
+        size_t want = 4096 - (size_t)(at & 4095);
+        if (want > PATH_MAX - total) want = PATH_MAX - total;
+        long wrote = call_orig_syscall(SYS_write, (unsigned long)fds[1], (unsigned long)at, want, 0, 0, 0);
+        if (wrote <= 0) break;
+        long got = call_orig_syscall(SYS_read, (unsigned long)fds[0], (unsigned long)(out + total), (unsigned long)wrote, 0, 0, 0);
+        if (got != wrote) break;
+        found = memchr(out + total, '\0', (size_t)got) != NULL;
+        total += (size_t)got;
+    }
+    call_orig_syscall(SYS_close, (unsigned long)fds[0], 0, 0, 0, 0, 0);
+    call_orig_syscall(SYS_close, (unsigned long)fds[1], 0, 0, 0, 0, 0);
+    errno = kept_errno;
+    return found;
+}
+#endif
+
+static void call_app_sigsys(int sig, siginfo_t *info, void *ctx) {
+#if defined(__aarch64__)
+    unsigned long long *regs = ((ucontext_t *)ctx)->uc_mcontext.regs;
+    int which[2] = {0, 0};
+    unsigned long long saved[2] = {0, 0};
+    unsigned long long placed[2] = {0, 0};
+    size_t placed_len[2] = {0, 0};
+    size_t host_prefix[2] = {0, 0};
+    size_t guest_prefix[2] = {0, 0};
+    int n = info->si_arch == DDNATV_HOST_AUDIT_ARCH ? sigsys_path_regs(info->si_syscall, which) : 0;
+    for (int i = 0; i < n; i++) {
+        char host[PATH_MAX];
+        saved[i] = regs[which[i]];
+        if (!saved[i] || !sigsys_read_path(saved[i], host) || host[0] != '/' ||
+            !guest_path_of_host_dir(host, g_sigsys_scratch, PATH_MAX))
+            continue;
+        size_t len = strlen(g_sigsys_scratch) + 1;
+        char *guest = __builtin_alloca(len);
+        memcpy(guest, g_sigsys_scratch, len);
+        regs[which[i]] = (unsigned long long)guest;
+        placed[i] = (unsigned long long)guest;
+        placed_len[i] = len;
+        size_t host_len = strlen(host) + 1;
+        size_t suffix = 0;
+        while (suffix < host_len && suffix < len && host[host_len - 1 - suffix] == guest[len - 1 - suffix])
+            suffix++;
+        host_prefix[i] = host_len - suffix;
+        guest_prefix[i] = len - suffix;
+    }
+#endif
+    uint64_t sigsys = 1ULL << (SIGSYS - 1);
+    int nodefer = (g_app_sigsys.sa_flags & SA_NODEFER) != 0 && !sigismember(&g_app_sigsys.sa_mask, SIGSYS);
+    int kept_errno = errno;
+    if (nodefer) call_orig_syscall(SYS_rt_sigprocmask, SIG_UNBLOCK, (unsigned long)&sigsys, 0, sizeof(sigsys), 0, 0);
+    errno = kept_errno;
+    if (g_app_sigsys.sa_flags & SA_SIGINFO) g_app_sigsys.sa_sigaction(sig, info, ctx);
+    else g_app_sigsys.sa_handler(sig);
+    kept_errno = errno;
+    if (nodefer) call_orig_syscall(SYS_rt_sigprocmask, SIG_BLOCK, (unsigned long)&sigsys, 0, sizeof(sigsys), 0, 0);
+    errno = kept_errno;
+#if defined(__aarch64__)
+    for (int j = 0; j < n; j++) {
+        unsigned long long now = regs[which[j]];
+        for (int i = 0; i < n; i++) {
+            if (!placed[i]) continue;
+            if (now == placed[i]) {
+                regs[which[j]] = saved[i];
+                break;
+            }
+            if (now > placed[i] && now < placed[i] + placed_len[i]) {
+                size_t offset = now - placed[i];
+                regs[which[j]] = saved[i] + (offset >= guest_prefix[i] ? host_prefix[i] + offset - guest_prefix[i]
+                                                                       : (offset < host_prefix[i] ? offset : host_prefix[i]));
+                break;
+            }
+        }
+    }
+#endif
+}
+
 // Intercept SECCOMP blocked syscalls (SIGSYS), resolve sandbox/landlock gracefully, and advance PC
 static void ddnatv_sigsys_handler(int sig, siginfo_t *info, void *ctx) {
     if (!ctx || !info) return;
     if (clockshift_sigsys(info, (ucontext_t *)ctx)) return;
     int host_trap = info->si_code == SYS_SECCOMP && info->si_errno == 0 && info->si_arch == DDNATV_HOST_AUDIT_ARCH;
     if (!host_trap && g_app_sigsys_set) {
-        if (g_app_sigsys.sa_flags & SA_SIGINFO) g_app_sigsys.sa_sigaction(sig, info, ctx);
-        else g_app_sigsys.sa_handler(sig);
+        call_app_sigsys(sig, info, ctx);
         return;
     }
     if (!host_trap) {
@@ -228,6 +338,35 @@ static int ddnatv_apply_sigchld(int (*real_sig)(int, const struct sigaction *, s
     return real_sig(SIGCHLD, &k, NULL);
 }
 
+static int ddnatv_borrowed_sigchld_action(int (*real_sig)(int, const struct sigaction *, struct sigaction *),
+                                          const struct sigaction *act, struct sigaction *oldact) {
+    struct sigaction prev;
+    if (t_borrowed_setup == DDNATV_SETUP_RUNS) {
+        unsigned latest;
+        struct sigaction left;
+        if (ddnatv_left_sigchld(&left, &latest)) real_sig(SIGCHLD, &left, NULL);
+    }
+    if (real_sig(SIGCHLD, act, &prev) != 0) return -1;
+    if (act) __atomic_store_n(&g_borrowed_action, 1, __ATOMIC_RELEASE);
+    if (act && t_borrowed_setup) t_borrowed_setup = DDNATV_SETUP_SET_SIGCHLD;
+    if (oldact) *oldact = prev.sa_sigaction == ddnatv_sigchld_handler ? g_app_sigchld : prev;
+    return 0;
+}
+
+static int ddnatv_keeps_sigchld(void) {
+    struct sigaction k;
+    return g_sigchld_managed && get_real_sigaction()(SIGCHLD, NULL, &k) == 0 && k.sa_sigaction == ddnatv_sigchld_handler;
+}
+
+static void ddnatv_adopt_sigchld(int alone) {
+    int (*real_sig)(int, const struct sigaction *, struct sigaction *) = get_real_sigaction();
+    struct sigaction k;
+    if (!g_sigchld_managed || !real_sig || real_sig(SIGCHLD, NULL, &k) != 0 || k.sa_sigaction == ddnatv_sigchld_handler) return;
+    if (!alone && (k.sa_handler == SIG_DFL || k.sa_handler == SIG_IGN || (k.sa_flags & SA_NOCLDWAIT))) return;
+    g_app_sigchld = k;
+    ddnatv_apply_sigchld(real_sig);
+}
+
 static int ddnatv_sigchld_action(int (*real_sig)(int, const struct sigaction *, struct sigaction *),
                                  const struct sigaction *act, struct sigaction *oldact) {
     struct sigaction prev = g_app_sigchld;
@@ -244,8 +383,16 @@ static int ddnatv_sigchld_action(int (*real_sig)(int, const struct sigaction *, 
     return 0;
 }
 
+static void ddnatv_set_sigchld(const struct sigaction *act) {
+    int (*real_sig)(int, const struct sigaction *, struct sigaction *) = get_real_sigaction();
+    if (!real_sig) return;
+    if (g_sigchld_managed) ddnatv_sigchld_action(real_sig, act, NULL);
+    else real_sig(SIGCHLD, act, NULL);
+}
+
 // From the hook's start (handoff.c), once the parents file is open
 static void ddnatv_manage_sigchld(void) {
+    ddnatv_track_memory_owner();
     if (!getenv("DD_PARENTS")) return;
     int (*real_sig)(int, const struct sigaction *, struct sigaction *) = get_real_sigaction();
     if (!real_sig || real_sig(SIGCHLD, NULL, &g_app_sigchld) != 0) return;
@@ -258,7 +405,12 @@ int sigaction(int signum, const struct sigaction *act, struct sigaction *oldact)
     int (*real_sig)(int, const struct sigaction *, struct sigaction *) = get_real_sigaction();
     if (!real_sig) return -1;
 
-    if (signum == SIGCHLD && g_sigchld_managed) return ddnatv_sigchld_action(real_sig, act, oldact);
+    if (signum == SIGCHLD) {
+        if (ddnatv_borrows_memory()) return ddnatv_borrowed_sigchld_action(real_sig, act, oldact);
+        ddnatv_take_sigchld();
+        if (__atomic_load_n(&g_borrowed_action, __ATOMIC_ACQUIRE)) ddnatv_adopt_sigchld(!ddnatv_memory_owner());
+        if (g_sigchld_managed) return ddnatv_sigchld_action(real_sig, act, oldact);
+    }
     if (signum == SIGSYS) {
         if (act && act->sa_sigaction == ddnatv_sigsys_handler) {
             return real_sig(signum, act, oldact);
@@ -273,7 +425,7 @@ int rt_sigaction(int signum, const struct sigaction *act, struct sigaction *olda
     static int (*orig_rt_sigaction)(int, const struct sigaction *, struct sigaction *, size_t) = NULL;
     if (!orig_rt_sigaction) orig_rt_sigaction = (int (*)(int, const struct sigaction *, struct sigaction *, size_t))dlsym(RTLD_NEXT, "rt_sigaction");
 
-    if (signum == SIGCHLD && g_sigchld_managed) return sigaction(signum, act, oldact);
+    if (signum == SIGCHLD) return sigaction(signum, act, oldact);
     if (signum == SIGSYS) {
         if (act && act->sa_sigaction == ddnatv_sigsys_handler) {
             return orig_rt_sigaction ? orig_rt_sigaction(signum, act, oldact, sigsetsize) : 0;
@@ -292,7 +444,7 @@ typedef void (*sighandler_t)(int);
 sighandler_t signal(int signum, sighandler_t handler) {
     static sighandler_t (*orig_signal)(int, sighandler_t) = NULL;
     if (!orig_signal) orig_signal = (sighandler_t (*)(int, sighandler_t))dlsym(RTLD_NEXT, "signal");
-    if (signum == SIGCHLD && g_sigchld_managed) {
+    if (signum == SIGCHLD) {
         // glibc's signal(): BSD semantics
         struct sigaction act, old;
         memset(&act, 0, sizeof(act));
