@@ -24,6 +24,24 @@ import java.nio.file.Files
 @Config(sdk = [34], manifest = Config.NONE, instrumentedPackages = ["com.droiddeck.launcher.input.FakeInputWriter"],
     shadows = [JoyConPadTest.RecordingWriter::class, SessionInputPointerTest.CompositorShadow::class])
 class InputSurfaceViewTest {
+    @Test fun accessibilityNamesFollowTheArtworkAndKeepCustomLabels() {
+        val buttons = listOf(InputControl.A, InputControl.B, InputControl.X, InputControl.Y).map {
+            InputSurfaceElement(it, .2f, .2f, .2f, .2f)
+        }
+        val custom = InputSurfaceElement(InputControl.LB, .5f, .5f, .2f, .2f, name = "Jump")
+        val panel = InputSurfaceView(RuntimeEnvironment.getApplication(), customLayout = buttons + custom)
+        val views = (buttons + custom).map { requireNotNull(panel.findViewWithTag<View>(it)) }
+        fun labels() = views.map { it.contentDescription.toString() }
+
+        assertEquals(listOf("A", "B", "X", "Y", "Jump"), labels())
+        panel.updateStyle(InputSurfaceStyle(), PadKit.SWITCH_PRO)
+        assertEquals(listOf("B", "A", "Y", "X", "Jump"), labels())
+        panel.updateStyle(InputSurfaceStyle(), PadKit.DUALSENSE)
+        assertEquals(listOf("Cross", "Circle", "Square", "Triangle", "Jump"), labels())
+        panel.updateStyle(InputSurfaceStyle())
+        assertEquals(listOf("A", "B", "X", "Y", "Jump"), labels())
+    }
+
     @Test fun customControlsReleaseOnDetachAndWorkWhenTheSameViewReturns() {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()

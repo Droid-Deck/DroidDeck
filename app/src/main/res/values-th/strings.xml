@@ -313,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">สลับ A/B และ X/Y</string>
+    <string name="switch_pro_input_hint">สำหรับผู้เล่น 1: เลือกคอนโทรลเลอร์ที่ส่ง A จากด้านขวาและ X จากด้านบน ปิดไว้หากใช้ลำดับปุ่มแบบ Xbox</string>
     <string name="mode_controller_x360">คอนโทรลเลอร์ Xbox 360</string>
     <string name="mode_controller_note">Deck: ปุ่ม Quick Access และไจโร Steam Controller: เหมือนกัน พร้อมเซนเซอร์แรงจับที่ปุ่มด้านหลัง DualShock 4 และ DualSense: ไจโร และแทร็กแพดทำหน้าที่เป็นทัชแพด Xbox 360: เปิด Quick Access ด้วย Guide+A</string>
     <string name="mode_back">กลับ</string>
