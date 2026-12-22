@@ -450,7 +450,7 @@ public final class PadBridge {
     /** Pairing two Joy-Cons releases what either one holds, so a waiting pair joins before its input counts. */
     private int inputSlotFor(InputDevice device) {
         if (controllersSettling) {
-            if (playerSlot(device.getId()) < 0 && waitingControllersOutnumberSlots()) return -1;
+            if (playerSlot(device.getId()) < 0 && earlierControllersFillSlots(device)) return -1;
             pairWaitingJoyCon(device);
         }
         return slotFor(device);
@@ -473,17 +473,22 @@ public final class PadBridge {
         return controllersSettling && !excluded.test(device.getId()) ? inputSlotFor(device) : -1;
     }
 
-    private boolean waitingControllersOutnumberSlots() {
+    /** Device ids rise in connection order; a Joy-Con shares its slot with one of the other side. */
+    private boolean earlierControllersFillSlots(InputDevice device) {
+        int side = JoyCon.side(device);
         int free = 0;
         for (int slot = firstPlayerSlot(); slot < SLOTS; slot++) {
-            if (owners[slot] == NO_CONTROLLER || InputDevice.getDevice(owners[slot]) == null) free++;
+            InputDevice owner = owners[slot] == NO_CONTROLLER ? null : InputDevice.getDevice(owners[slot]);
+            if (owner == null) free++;
+            else if (side >= 0 && partners[slot] == NO_CONTROLLER && JoyCon.side(owner) == 1 - side) return false;
         }
-        if (free == 0) return false;
-        int waiting = 0;
+        int earlier = 0;
         for (int deviceId : InputDevice.getDeviceIds()) {
-            if (isFromController(InputDevice.getDevice(deviceId)) && !excluded.test(deviceId) && playerSlot(deviceId) < 0) waiting++;
+            InputDevice other = InputDevice.getDevice(deviceId);
+            if (deviceId >= device.getId() || !isFromController(other) || excluded.test(deviceId) || playerSlot(deviceId) >= 0) continue;
+            if (side < 0 || JoyCon.side(other) != 1 - side) earlier++;
         }
-        return waiting > free;
+        return earlier >= free;
     }
 
     private int playerSlot(int deviceId) {

@@ -369,6 +369,16 @@ class JoyConPadTest {
         assertFalse(bridge.resumeDiscovery())
     }
 
+    @Test fun aSettlingJoyConPairSharesTheLastPlayerSlot() {
+        repeat(3) { tap(controller(0x045e, 0x0b13), KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH) }
+        bridge.controllerAdded()
+        assertTrue(press(right, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH))
+        assertEquals(left.id, PadBridge.joyConForSlot(3, JoyCon.LEFT))
+        assertEquals(right.id, PadBridge.joyConForSlot(3, JoyCon.RIGHT))
+        settle()
+        assertTrue(pad(3).isDown(PadState.A))
+    }
+
     @Test fun inputFromACompletePairDoesNotSeatAThirdJoyConEarly() {
         pair()
         joyCon(LEFT_PRODUCT, MotionEvent.AXIS_X, MotionEvent.AXIS_Y)

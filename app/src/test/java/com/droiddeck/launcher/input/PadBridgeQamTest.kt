@@ -414,6 +414,19 @@ class PadBridgeQamTest {
         assertEquals(first.id, PadBridge.controllerForSlot(3))
     }
 
+    @Test fun theControllerThatGetsTheLastPlayerSlotDoesNotWaitForIt() {
+        for (id in 10..12) bridge.onKeyEvent(key(controller(id = id), KeyEvent.KEYCODE_BUTTON_X))
+        val first = controller(id = 13, product = 1)
+        val node = touchpad(first)
+        val second = controller(id = 14)
+        bridge.controllerAdded()
+        assertFalse(bridge.onKeyEvent(key(second, KeyEvent.KEYCODE_BUTTON_X)))
+        assertTrue(bridge.onTouchpadButton(touchpadButton(node, MotionEvent.ACTION_BUTTON_PRESS)))
+        assertTrue(bridge.onKeyEvent(key(first, KeyEvent.KEYCODE_BUTTON_X)))
+        assertEquals(first.id, PadBridge.controllerForSlot(3))
+        assertFalse(bridge.onKeyEvent(key(second, KeyEvent.KEYCODE_BUTTON_X)))
+    }
+
     @Test fun inputFromAPlayerDoesNotSeatSettlingControllersEarly() {
         val player = controller(id = 10)
         bridge.onKeyEvent(key(player, KeyEvent.KEYCODE_BUTTON_X))
