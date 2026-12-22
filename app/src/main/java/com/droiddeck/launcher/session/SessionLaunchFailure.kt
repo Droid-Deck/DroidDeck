@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 enum class SessionLaunchFailure {
+    INET_SOCKET_BLOCKED,
     STEAM_ILLEGAL_INSTRUCTION,
     VULKAN_DEVICE_MISSING;
 
@@ -10,6 +11,7 @@ enum class SessionLaunchFailure {
 
         fun find(lines: Sequence<String>): SessionLaunchFailure? {
             var steamStarted = false
+            var inetBlocked = false
             var illegalInstruction = false
             var missingDevice = false
             lines.forEach { raw ->
@@ -17,15 +19,23 @@ enum class SessionLaunchFailure {
                 when {
                     line.startsWith("== droiddeck-session ") -> {
                         steamStarted = false
+                        inetBlocked = false
                         illegalInstruction = false
                         missingDevice = false
                     }
                     line.startsWith("== STEP ") && line.contains("starting the Steam client") -> {
                         steamStarted = true
+                        inetBlocked = false
                         illegalInstruction = false
                     }
-                    STEAM_EXIT.matches(line) && steamStarted ->
-                        illegalInstruction = STEAM_EXIT.matchEntire(line)?.groupValues?.get(1) == "132"
+                    steamStarted && (line.contains("socket creation failed: Operation not permitted") ||
+                        line.contains("CreatePlatformSocket() failed: Operation not permitted")) ->
+                        inetBlocked = true
+                    STEAM_EXIT.matches(line) && steamStarted -> {
+                        val code = STEAM_EXIT.matchEntire(line)?.groupValues?.get(1)
+                        illegalInstruction = code == "132"
+                        if (code == "0") inetBlocked = false
+                    }
                     line.startsWith("[gamescope]") && line.contains("vulkan:") -> when {
                         line.contains("failed to find physical device") -> missingDevice = true
                         line.contains("selecting physical device") -> missingDevice = false
@@ -33,6 +43,7 @@ enum class SessionLaunchFailure {
                 }
             }
             return when {
+                inetBlocked -> INET_SOCKET_BLOCKED
                 illegalInstruction -> STEAM_ILLEGAL_INSTRUCTION
                 missingDevice -> VULKAN_DEVICE_MISSING
                 else -> null
