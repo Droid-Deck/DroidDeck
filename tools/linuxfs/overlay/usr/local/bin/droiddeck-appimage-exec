@@ -1,18 +1,17 @@
 #!/bin/bash
 set -u
 seen=
-case ${1:-} in
-  --seen) [ $# -gt 2 ] && { seen=$2; shift 2; } ;;
-  --) [ $# -gt 1 ] && shift ;;  # before a file whose name starts with "-"
-esac
+[ "${1:-}" = --seen ] && [ $# -gt 2 ] && { seen=$2; shift 2; }
 image=${1:?usage: droiddeck-appimage-exec <AppImage> [args...]}
 shift
 # execve() and posix_spawn() take a bare name from the current folder; "exec" here would look along PATH
 case $image in */*) ;; *) image=./$image ;; esac
-# the preload looked at another file, in the folder this was started from: it looks at this one now
-if [ -n "$seen" ] && [ "$(stat -Lc %d:%i -- "$image" 2>/dev/null)" != "$seen" ]; then
+# the preload looked at another file, replaced since: it looks at this one now. Once: some storage numbers a file anew each time
+if [ -n "$seen" ] && [ "${DD_APPIMAGE_AGAIN:-}" != "$image" ] && [ "$(stat -Lc %d:%i -- "$image" 2>/dev/null)" != "$seen" ]; then
+  export DD_APPIMAGE_AGAIN=$image
   exec -- "$image" "$@"
 fi
+unset DD_APPIMAGE_AGAIN
 export APPIMAGE_EXTRACT_AND_RUN=1
 unset DD_APPIMAGE_EXEC
 imports=/opt/appimages/user

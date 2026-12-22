@@ -100,7 +100,10 @@ static int may_execute(int fd, const char *path, const struct stat *st) {
   return (st->st_mode & (member ? S_IXGRP : S_IXOTH)) != 0;
 }
 
-static int appimage_file(const char *path, int executable) {
+// "device:inode" of the file that was looked at
+#define SEEN_SIZE 48
+
+static int appimage_file(const char *path, int executable, char *seen) {
   if (!path || !routing_appimages() || !strcmp(path, APPIMAGE_HANDLER)) return 0;
   // nonblocking: a FIFO would wait for a writer before fstat could turn it away
   int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
@@ -109,16 +112,17 @@ static int appimage_file(const char *path, int executable) {
   unsigned char head[sizeof(Elf64_Ehdr)];
   ssize_t n = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (!executable || may_execute(fd, path, &st)) ? read(fd, head, sizeof head) : -1;
   int found = n >= (ssize_t)sizeof head && !memcmp(head, ELFMAG, SELFMAG) && appimage(fd, head, n);
+  if (found && seen) snprintf(seen, SEEN_SIZE, "%llu:%llu", (unsigned long long)st.st_dev, (unsigned long long)st.st_ino);
   close(fd);
   return found;
 }
 
-static int routed_appimage(const char *path) {
-  return appimage_file(path, 1);
+static int routed_appimage(const char *path, char *seen) {
+  return appimage_file(path, 1, seen);
 }
 
 static int denied_appimage(const char *path, int error) {
-  return error == EACCES && appimage_file(path, 0);
+  return error == EACCES && appimage_file(path, 0, NULL);
 }
 
 // Tells the app (SessionService's launch directory watch) that an AppImage may not run; the caller
@@ -177,8 +181,8 @@ static int count(char *const argv[]) {
 }
 
 // The handler for a path about to be run, NULL when it runs as it is. Asked once: the file may change meanwhile.
-static const char *handler_of(const char *path) {
-  if (routed_appimage(path)) return APPIMAGE_HANDLER;
+static const char *handler_of(const char *path, char *seen) {
+  if (routed_appimage(path, seen)) return APPIMAGE_HANDLER;
   return handing_off() && foreign(path, ENOEXEC) ? BINFMT_HANDLER : NULL;
 }
 
@@ -186,12 +190,8 @@ static void handler_args(const char *handler, char **args, const char *path, con
   int i = 0;
   if (!strcmp(handler, APPIMAGE_HANDLER)) {
     args[i++] = "droiddeck-appimage-exec";
-    if (seen) {
-      args[i++] = "--seen";
-      args[i++] = (char *)seen;
-    } else if (path[0] == '-') {
-      args[i++] = "--";
-    }
+    args[i++] = "--seen";
+    args[i++] = (char *)seen;
   } else {
     args[i++] = "droiddeck-open";
     args[i++] = "--exec";
@@ -201,46 +201,107 @@ static void handler_args(const char *handler, char **args, const char *path, con
   args[i] = NULL;
 }
 
-static void hand_off(const char *handler, const char *path, char *const argv[], char *const envp[]) {
+static void hand_off(const char *handler, const char *path, const char *seen, char *const argv[], char *const envp[]) {
   static int (*real)(const char *, char *const[], char *const[]);
   if (!real) real = (int (*)(const char *, char *const[], char *const[]))dlsym(RTLD_NEXT, "execve");
   int n = count(argv);
-  char *args[n + 4];
-  handler_args(handler, args, path, NULL, argv, n);
+  char *args[n + 6];
+  handler_args(handler, args, path, seen, argv, n);
   real(handler, args, envp);
 }
 
-static int spawn_handler(const char *handler, pid_t *pid, const char *path, const posix_spawn_file_actions_t *fa, const posix_spawnattr_t *attr,
-                         char *const argv[], char *const envp[], spawn_fn real) {
+// The folder file actions have the child change to, kept in the part of them glibc leaves unused, which
+// posix_spawn_file_actions_init() clears. NULL: none; unknown_dir: one that is only known by its descriptor.
+static char unknown_dir[1];
+#define CHILD_DIR(fa) (&(fa)->__pad[sizeof (fa)->__pad / sizeof *(fa)->__pad - 4])
+
+static char *child_dir(const posix_spawn_file_actions_t *fa) {
+  char *dir;
+  memcpy(&dir, CHILD_DIR(fa), sizeof dir);
+  return dir;
+}
+
+static void set_child_dir(posix_spawn_file_actions_t *fa, char *dir) {
+  char *before = child_dir(fa);
+  if (before != unknown_dir) free(before);
+  memcpy(CHILD_DIR(fa), &dir, sizeof dir);
+}
+
+static int add_chdir(const char *name, posix_spawn_file_actions_t *fa, const char *path) {
+  int (*real)(posix_spawn_file_actions_t *, const char *) = (int (*)(posix_spawn_file_actions_t *, const char *))dlsym(RTLD_NEXT, name);
+  int error = real ? real(fa, path) : ENOSYS;
+  if (error) return error;
+  char *before = child_dir(fa), *dir = NULL;
+  if (*path == '/' || (*path && !before)) dir = strdup(path);
+  else if (*path && before != unknown_dir && asprintf(&dir, "%s/%s", before, path) < 0) dir = NULL;
+  set_child_dir(fa, dir ? dir : unknown_dir);
+  return 0;
+}
+
+static int add_fchdir(const char *name, posix_spawn_file_actions_t *fa, int fd) {
+  int (*real)(posix_spawn_file_actions_t *, int) = (int (*)(posix_spawn_file_actions_t *, int))dlsym(RTLD_NEXT, name);
+  int error = real ? real(fa, fd) : ENOSYS;
+  if (!error) set_child_dir(fa, unknown_dir);
+  return error;
+}
+
+int posix_spawn_file_actions_addchdir_np(posix_spawn_file_actions_t *fa, const char *path) {
+  return add_chdir("posix_spawn_file_actions_addchdir_np", fa, path);
+}
+
+int posix_spawn_file_actions_addfchdir_np(posix_spawn_file_actions_t *fa, int fd) {
+  return add_fchdir("posix_spawn_file_actions_addfchdir_np", fa, fd);
+}
+
+// The same under their POSIX.1-2024 names, in newer versions of glibc
+int posix_spawn_file_actions_addchdir(posix_spawn_file_actions_t *fa, const char *path) {
+  return add_chdir("posix_spawn_file_actions_addchdir", fa, path);
+}
+
+int posix_spawn_file_actions_addfchdir(posix_spawn_file_actions_t *fa, int fd) {
+  return add_fchdir("posix_spawn_file_actions_addfchdir", fa, fd);
+}
+
+int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t *fa) {
+  static int (*real)(posix_spawn_file_actions_t *);
+  if (!real) real = (int (*)(posix_spawn_file_actions_t *))dlsym(RTLD_NEXT, "posix_spawn_file_actions_destroy");
+  set_child_dir(fa, NULL);
+  return real(fa);
+}
+
+// Where the file the child finds at `path` is from here, NULL when that is not known
+static const char *from_here(const char *path, const posix_spawn_file_actions_t *fa, char *out) {
+  char *dir = fa && path && path[0] != '/' ? child_dir(fa) : NULL;
+  if (!dir) return path;
+  return dir != unknown_dir && snprintf(out, PATH_MAX, "%s/%s", dir, path) < PATH_MAX ? out : NULL;
+}
+
+static int spawn_handler(const char *handler, pid_t *pid, const char *path, const char *seen, const posix_spawn_file_actions_t *fa,
+                         const posix_spawnattr_t *attr, char *const argv[], char *const envp[], spawn_fn real) {
   int n = count(argv);
   char *args[n + 6];
-  // the file actions may change the folder a relative path is looked up in: the handler, in the child, is told
-  // which file was looked at here
-  char seen[48];
-  struct stat st;
-  int tell = fa && path[0] != '/' && stat(path, &st) == 0;
-  if (tell) snprintf(seen, sizeof seen, "%llu:%llu", (unsigned long long)st.st_dev, (unsigned long long)st.st_ino);
-  handler_args(handler, args, path, tell ? seen : NULL, argv, n);
+  handler_args(handler, args, path, seen, argv, n);
   return real(pid, handler, fa, attr, args, envp);
 }
 
 __attribute__((visibility("hidden"))) void dd_binfmt_before(const char *path, char *const argv[], char *const envp[]) {
-  const char *handler = handler_of(path);
-  if (handler) hand_off(handler, path, argv, envp);
+  char seen[SEEN_SIZE];
+  const char *handler = handler_of(path, seen);
+  if (handler) hand_off(handler, path, seen, argv, envp);
 }
 
 __attribute__((visibility("hidden"))) int dd_binfmt_retry(const char *path, char *const argv[], char *const envp[], int error) {
-  if (wanted(path, error)) hand_off(BINFMT_HANDLER, path, argv, envp);
+  if (wanted(path, error)) hand_off(BINFMT_HANDLER, path, NULL, argv, envp);
   else if (denied_appimage(path, error)) report_denied(path);
   errno = error;
   return -1;
 }
 
 __attribute__((visibility("hidden"))) void dd_binfmt_before_search(const char *file, char *const argv[], char *const envp[]) {
-  char path[PATH_MAX];
+  char path[PATH_MAX], seen[SEEN_SIZE];
   if (file && *file && !strchr(file, '/') && routing_appimages()) {
     // the search may reach an AppImage after a program that cannot start (posix_spawnp below)
-    if (along_path(file, stops_search, path) == 1 && routed_appimage(path)) hand_off(APPIMAGE_HANDLER, path, argv, envp);
+    if (along_path(file, stops_search, path) == 1 && routed_appimage(path, seen)) hand_off(APPIMAGE_HANDLER, path, seen, argv, envp);
     return;
   }
   if (watching() && dd_program_lookup(file, path, sizeof path)) dd_binfmt_before(path, argv, envp);
@@ -263,11 +324,13 @@ __attribute__((visibility("hidden"))) int dd_binfmt_runnable(const char *path, i
 __attribute__((visibility("hidden"))) int dd_binfmt_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *fa,
                                                           const posix_spawnattr_t *attr, char *const argv[], char *const envp[],
                                                           spawn_fn real) {
-  const char *handler = handler_of(path);
-  if (handler) return spawn_handler(handler, pid, path, fa, attr, argv, envp, real);
+  char joined[PATH_MAX], seen[SEEN_SIZE];
+  const char *here = from_here(path, fa, joined);
+  const char *handler = handler_of(here, seen);
+  if (handler) return spawn_handler(handler, pid, path, seen, fa, attr, argv, envp, real);
   int error = real(pid, path, fa, attr, argv, envp);
-  if (error && wanted(path, error)) return spawn_handler(BINFMT_HANDLER, pid, path, fa, attr, argv, envp, real);
-  if (error && denied_appimage(path, error)) report_denied(path);
+  if (error && wanted(here, error)) return spawn_handler(BINFMT_HANDLER, pid, path, NULL, fa, attr, argv, envp, real);
+  if (error && denied_appimage(here, error)) report_denied(here);
   return error;
 }
 
@@ -403,13 +466,13 @@ static int how_it_runs(const char *path, int depth) {
 // that starts or that ends the search with its error (execvp gives one that is ENOEXEC to the shell). An AppImage
 // DroidDeck routes starts through its handler, whatever interpreter it names.
 static int stops_search(const char *candidate, void *data) {
-  if (!routed_appimage(candidate) && how_it_runs(candidate, 0) == RUN_SKIPPED) return 0;
+  if (!routed_appimage(candidate, NULL) && how_it_runs(candidate, 0) == RUN_SKIPPED) return 0;
   snprintf((char *)data, PATH_MAX, "%s", candidate);
   return 1;
 }
 
-// Set in file actions that open a program for writing: the child then has it open when it is to start. glibc leaves
-// __pad unused, and posix_spawn_file_actions_init() clears it.
+// Set, beside CHILD_DIR, in file actions that open a program for writing, or a relative path, which may be one in the
+// child's folder: the child then has it open when it is to start.
 #define WRITES_PROGRAM(fa) ((fa)->__pad[sizeof (fa)->__pad / sizeof *(fa)->__pad - 1])
 
 int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t *fa, int fd, const char *path, int flags, mode_t mode) {
@@ -417,7 +480,8 @@ int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t *fa, int fd, con
   if (!real) real = (int (*)(posix_spawn_file_actions_t *, int, const char *, int, mode_t))dlsym(RTLD_NEXT, "posix_spawn_file_actions_addopen");
   struct stat st;
   int saved = errno;
-  if ((flags & O_ACCMODE) != O_RDONLY && routing_appimages() && stat(path, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & 0111))
+  if ((flags & O_ACCMODE) != O_RDONLY && routing_appimages() &&
+      (path[0] != '/' || (stat(path, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & 0111))))
     WRITES_PROGRAM(fa) = 1;
   errno = saved;
   return real(fa, fd, path, flags, mode);
@@ -448,16 +512,17 @@ int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t 
   if (!spawn) spawn = (spawn_fn)dlsym(RTLD_NEXT, "posix_spawn");
   // the search may reach an AppImage after a program that cannot start: it is routed when it is the one that
   // would start. Looked at, not tried: each try would carry out the file actions again (an O_EXCL open fails).
-  char starting[PATH_MAX];
+  char starting[PATH_MAX], joined[PATH_MAX], seen[SEEN_SIZE];
   int searching = found && routing_appimages() && !strchr(file, '/');
-  if (searching && along_path(file, !fa ? stops_search : WRITES_PROGRAM(fa) ? starts_writing : starts, starting) == 1 && routed_appimage(starting))
-    return spawn_handler(APPIMAGE_HANDLER, pid, starting, fa, attr, (char *const *)adjusted, envp, spawn);
-  if (found && !searching && !handing_off() && routed_appimage(path))
-    return spawn_handler(APPIMAGE_HANDLER, pid, path, fa, attr, (char *const *)adjusted, envp, spawn);
+  if (searching && along_path(file, !fa ? stops_search : WRITES_PROGRAM(fa) ? starts_writing : starts, starting) == 1 && routed_appimage(starting, seen))
+    return spawn_handler(APPIMAGE_HANDLER, pid, starting, seen, fa, attr, (char *const *)adjusted, envp, spawn);
+  const char *here = found ? from_here(path, fa, joined) : NULL;
+  if (found && !searching && !handing_off() && routed_appimage(here, seen))
+    return spawn_handler(APPIMAGE_HANDLER, pid, path, seen, fa, attr, (char *const *)adjusted, envp, spawn);
   // only AppImages are routed: anything else keeps posix_spawnp's own search, which goes on along PATH past a program that fails
   if (!found || searching || !handing_off()) {
     int error = real(pid, file, fa, attr, (char *const *)adjusted, envp);
-    if (error && found && denied_appimage(path, error)) report_denied(path);
+    if (error && found && denied_appimage(here, error)) report_denied(here);
     return error;
   }
   return dd_binfmt_spawn(pid, path, fa, attr, (char *const *)adjusted, envp, spawn);

@@ -1047,7 +1047,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             shortcutLaunch = true
             request.data = null
             request.action = Intent.ACTION_MAIN
-            handleUserAppLink(userAppKey, request)
+            handleUserAppLink(userAppKey)
             return
         }
         val soundtrackId = com.droiddeck.launcher.frontend.SoundtrackShortcuts.read(request)
@@ -1426,10 +1426,10 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
     }
 
-    private fun launchUserApp(app: com.droiddeck.launcher.runtime.UserApps.App) {
-        // the launch may wait for a migration, which a newer intent or launch supersedes
-        val waiting = UserAppLaunch(beginUiLaunch())
-        userAppLaunch = waiting
+    /** The launch may wait for its app or for a migration, which a newer intent or launch supersedes. */
+    private fun beginUserAppLaunch() = UserAppLaunch(beginUiLaunch()).also { userAppLaunch = it }
+
+    private fun launchUserApp(app: com.droiddeck.launcher.runtime.UserApps.App, waiting: UserAppLaunch = beginUserAppLaunch()) {
         com.droiddeck.launcher.store.UserAppsState.launch(this, app) {
             if (userAppLaunch !== waiting) return@launch
             userAppLaunch = null
@@ -1443,15 +1443,20 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (com.droiddeck.launcher.store.UserAppsState.migrationAsk == null) userAppLaunch = null
     }
 
-    private fun handleUserAppLink(key: String, request: Intent) {
+    private fun handleUserAppLink(key: String) {
         val context = applicationContext
+        val waiting = beginUserAppLaunch()
         Thread({
             val app = runCatching { com.droiddeck.launcher.runtime.UserApps.list(context) }.getOrDefault(emptyList())
                 .firstOrNull { it.key == key }
             ui.post {
-                if (intent !== request || isFinishing || isDestroyed) return@post
-                if (app == null) android.widget.Toast.makeText(this, R.string.user_apps_gone, android.widget.Toast.LENGTH_LONG).show()
-                else launchUserApp(app)
+                if (userAppLaunch !== waiting) return@post
+                if (app != null && launchCoordinator.isCurrent(waiting.ticket) && !isFinishing && !isDestroyed) {
+                    launchUserApp(app, waiting)
+                    return@post
+                }
+                userAppLaunch = null
+                if (app == null && !isFinishing && !isDestroyed) android.widget.Toast.makeText(this, R.string.user_apps_gone, android.widget.Toast.LENGTH_LONG).show()
             }
         }, "user-app-link").start()
     }

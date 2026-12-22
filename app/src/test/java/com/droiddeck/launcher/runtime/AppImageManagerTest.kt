@@ -127,6 +127,24 @@ class AppImageManagerTest {
         assertEquals("old", File(dir, "image.AppImage").readText())
     }
 
+    @Test fun anUpdateThatDoesNotBecomeTheCurrentAppIsNotDone() {
+        val work = File(dir, ".import-1")
+        File(dir, "app-1").mkdirs()
+        Files.createSymbolicLink(File(dir, "app").toPath(), java.nio.file.Paths.get("app-1"))
+        File(dir, "image.AppImage").writeText("old")
+        File(work, "app/new").mkdirs()
+        File(work, "image.AppImage").writeText("new")
+        // a folder in the new link's place: it cannot be made
+        val blocked = File(dir, ".app.new/x").apply { mkdirs() }
+        assertTrue(!AppImageManager.putInPlace(work, dir))
+        assertEquals("app-1", File(dir, "app").canonicalFile.name)
+        assertTrue(File(dir, ".pending").exists())
+        blocked.parentFile!!.deleteRecursively()
+        AppImageManager.settle(dir)
+        assertEquals(listOf("new"), File(dir, "app").list()!!.toList())
+        assertTrue(!File(dir, ".pending").exists())
+    }
+
     @Test fun anUpdateStoppedAnywhereIsTheOldReleaseOrTheNewOne() {
         for (moves in 0..3) {
             val dir = File(dir, "stopped$moves")

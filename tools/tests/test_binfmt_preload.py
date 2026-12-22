@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 PRELOAD = Path(__file__).resolve().parents[1] / "linuxfs/preload"
+EXEC = PRELOAD.parent / "overlay/usr/local/bin/droiddeck-appimage-exec"
 
 PROGRAM = r"""
 #define _GNU_SOURCE
@@ -42,7 +43,7 @@ int main(int argc, char **argv) {
   }
   if (!strcmp(how, "spawn") || !strcmp(how, "spawnp") || !strcmp(how, "spawn-node") ||
       !strcmp(how, "spawnp-node") || !strcmp(how, "spawnp-excl") || !strcmp(how, "spawnp-chdir") || !strcmp(how, "spawn-chdir") || !strcmp(how, "spawnp-write") ||
-      !strcmp(how, "spawnp-written-before")) {
+      !strcmp(how, "spawnp-written-before") || !strcmp(how, "spawnp-chdir-write") || !strcmp(how, "spawn-fchdir")) {
     pid_t pid;
     int spawnp = !strcmp(how, "spawnp") || !strcmp(how, "spawnp-node") || !strncmp(how, "spawnp-", 7);
     posix_spawn_file_actions_t actions, *fa = NULL;
@@ -66,6 +67,17 @@ int main(int argc, char **argv) {
     if (!strcmp(how, "spawnp-chdir") || !strcmp(how, "spawn-chdir")) {
       posix_spawn_file_actions_init(&actions);
       posix_spawn_file_actions_addchdir_np(&actions, getenv("CHDIR"));
+      fa = &actions;
+    }
+    if (!strcmp(how, "spawnp-chdir-write")) {
+      posix_spawn_file_actions_init(&actions);
+      posix_spawn_file_actions_addchdir_np(&actions, getenv("CHDIR"));
+      posix_spawn_file_actions_addopen(&actions, 9, getenv("WRITTEN"), O_WRONLY | O_APPEND, 0);
+      fa = &actions;
+    }
+    if (!strcmp(how, "spawn-fchdir")) {
+      posix_spawn_file_actions_init(&actions);
+      posix_spawn_file_actions_addfchdir_np(&actions, open(getenv("CHDIR"), O_RDONLY | O_DIRECTORY));
       fa = &actions;
     }
     if (getenv("BUSY") && open(getenv("BUSY"), O_WRONLY | O_APPEND | O_CLOEXEC) < 0) return 2;
@@ -150,7 +162,18 @@ class BinfmtPreloadTest(unittest.TestCase):
         return env
 
     def handed(self):
-        return self.log.read_text().splitlines() if self.log.exists() else None
+        """What the handler was given; the file an AppImage was seen to be is in `seen`"""
+        given = self.log.read_text().splitlines() if self.log.exists() else None
+        self.seen = None
+        if given and given[0] == "appimage":
+            self.assertEqual("--seen", given[1])
+            self.seen = given[2]
+            del given[1:3]
+        return given
+
+    def identity(self, path):
+        st = path.stat()
+        return "%d:%d" % (st.st_dev, st.st_ino)
 
     def run_program(self, how, target, *args, desktop=True, **extra):
         done = subprocess.run([str(self.program), how, str(target)] + list(args), env=self.environment(desktop, **extra),
@@ -225,7 +248,7 @@ class BinfmtPreloadTest(unittest.TestCase):
         for how in ("execve", "spawn"):
             self.log.unlink(missing_ok=True)
             self.assertEqual(self.run_program(how, "--seen", "x", "y", desktop=False, DD_APPIMAGE_EXEC="1")[2],
-                             ["appimage", "--", "--seen", "x", "y"])
+                             ["appimage", "--seen", "x", "y"])
 
     def test_the_appimage_launcher_leaves_other_programs_alone(self):
         self.assertEqual(self.run_program("execve", self.x86(), desktop=False, DD_APPIMAGE_EXEC="1"), (0, "", None))
@@ -481,20 +504,45 @@ int access(const char *path, int mode) {
             with self.subTest(how):
                 self.log.unlink(missing_ok=True)
                 image = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
-                later = self.file("later", b"#!/bin/sh\nexit 0\n")
+                looked_at = self.identity(image)
+                later = self.file("later", b"#!/bin/sh\necho later \"$@\"\n")
                 self.run_program(how, image, "y", desktop=False, DD_APPIMAGE_EXEC="1", LATER=str(later),
                                  LD_PRELOAD=f"{self.library} {swap}")
                 self.assertEqual(["appimage", str(image), "y"], self.handed())
+                self.assertEqual(looked_at, self.seen)
+                ran = subprocess.run(["bash", str(EXEC), "--seen", self.seen, str(image), "y"], capture_output=True, text=True, timeout=30)
+                self.assertEqual("later y\n", ran.stdout)
 
-    def test_the_appimage_launcher_is_told_which_file_a_relative_path_was(self):
-        image = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
-        relative = os.path.relpath(image)
-        self.assertIn("/", relative)
-        st = image.stat()
-        self.assertEqual(self.run_program("spawn-chdir", relative, "y", desktop=False, DD_APPIMAGE_EXEC="1", CHDIR=os.getcwd()),
-                         (0, "exit 7", ["appimage", "--seen", "%d:%d" % (st.st_dev, st.st_ino), relative, "y"]))
-        self.assertEqual(self.run_program("spawn", relative, "y", desktop=False, DD_APPIMAGE_EXEC="1"),
-                         (0, "exit 7", ["appimage", relative, "y"]))
+    def test_a_relative_path_is_the_file_in_the_folder_the_child_changes_to(self):
+        here, there = self.path_dirs(2)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(here)
+        image = self.arm64_appimage("App.AppImage", b"hsqs\0\0").rename(there / "App.AppImage")
+        for how in ("spawn-chdir", "spawnp-chdir"):
+            for folder in (there, "../b"):
+                with self.subTest(how=how, folder=folder):
+                    self.log.unlink(missing_ok=True)
+                    self.assertEqual(self.run_program(how, "./App.AppImage", "y", desktop=False, DD_APPIMAGE_EXEC="1", CHDIR=str(folder)),
+                                     (0, "exit 7", ["appimage", "./App.AppImage", "y"]))
+                    self.assertEqual(self.identity(image), self.seen)
+        # only in the folder of the program that starts it: the child does not find it
+        self.log.unlink()
+        image.rename(here / "App.AppImage")
+        for how in ("spawn-chdir", "spawnp-chdir", "spawn-fchdir"):
+            with self.subTest(how=how, missing=True):
+                self.assertEqual(self.run_program(how, "./App.AppImage", desktop=False, DD_APPIMAGE_EXEC="1", CHDIR=str(there)),
+                                 (3, "errno %d" % errno.ENOENT, None))
+
+    def test_the_appimage_launcher_leaves_a_program_written_in_the_childs_folder_to_the_child(self):
+        first, second = self.path_dirs(2)
+        busy = first / "tool"
+        busy.write_text("#!/nonexistent/interpreter\n")
+        busy.chmod(0o755)
+        self.arm64_appimage("tool", b"hsqs\0\0").rename(second / "tool")
+        extra = {"PATH": "%s:%s:/usr/bin:/bin" % (first, second), "CHDIR": str(first), "WRITTEN": "tool"}
+        native = self.run_program("spawnp-chdir-write", "tool", desktop=False, **extra)
+        self.assertEqual(native, (3, "errno %d" % errno.ETXTBSY, None))
+        self.assertEqual(self.run_program("spawnp-chdir-write", "tool", desktop=False, DD_APPIMAGE_EXEC="1", **extra), native)
 
     def test_the_appimage_launcher_leaves_a_relative_interpreter_to_the_child(self):
         first, second = self.path_dirs(2)

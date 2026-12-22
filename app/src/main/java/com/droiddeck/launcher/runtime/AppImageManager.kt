@@ -410,7 +410,7 @@ object AppImageManager {
             return false
         }
         settle(dir)
-        return File(dir, "app").isDirectory
+        return version.isDirectory && File(dir, "app").canonicalFile == version.canonicalFile
     }
 
     /** Completes a [putInPlace] in [dir] that was stopped, or drops what it left when it had not moved the image. */

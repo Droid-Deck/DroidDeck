@@ -201,6 +201,10 @@ class AppImageExecTest(unittest.TestCase):
         self.assertEqual(["other", "--no-gui"], seen(other, self.image.stat()))
         self.assertEqual(["TARGET=%s EXTRACT=1" % self.image, "uruntime", "--no-gui"], seen(self.image, self.image.stat()))
 
+    def test_a_file_numbered_anew_each_time_is_looked_at_again_only_once(self):
+        self.assertEqual(["TARGET=%s EXTRACT=1" % self.image, "uruntime", "--no-gui"],
+                         self.launch(before=("--seen", "0:0"), DD_APPIMAGE_AGAIN=str(self.image)))
+
     def test_a_bare_name_is_the_file_in_the_current_folder(self):
         self.uruntime.unlink()
         elsewhere = self.dir / "elsewhere"
@@ -221,7 +225,8 @@ class AppImageExecTest(unittest.TestCase):
         tool.chmod(0o755)
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.dir)
-        self.assertEqual(["started", "--no-gui"], self.launch(before=("--",), image="--seen"))
+        st = tool.stat()
+        self.assertEqual(["started", "--no-gui"], self.launch(before=("--seen", "%d:%d" % (st.st_dev, st.st_ino)), image="--seen"))
 
     def test_the_session_starts_images_through_the_shared_launcher(self):
         script = ("set -u\n"
