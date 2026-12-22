@@ -820,6 +820,9 @@ class RequestTest(Temp):
             self.assertTrue(BNET["serve_requests"]("/p/pfx", self.UP, str(self.tmp)))
             (self.tmp / "battlenet-request.00000000000000000003").write_text("launch\nWTCG;reboot\n")
             self.assertFalse(BNET["serve_requests"]("/p/pfx", self.UP, str(self.tmp)))
+        with mock.patch.dict(BNET, {"spawn": lambda exe, verb, args=(): 127}):
+            (self.tmp / "battlenet-request.00000000000000000004").write_text("launch\nWTCG\n")
+            self.assertFalse(BNET["serve_requests"]("/p/pfx", self.UP, str(self.tmp)))
         client = "/p/pfx/drive_c/Program Files (x86)/Battle.net/Battle.net.exe"
         self.assertEqual(calls, [(client, "run", ["--install", "--game=hs_beta"]), (client, "run", ["--exec=launch WTCG"])])
         self.assertEqual(list(self.tmp.iterdir()), [])
@@ -1218,17 +1221,61 @@ class LaunchTest(Harness):
         asks = []
         times = iter([0, 16, 32, 33, 34, 50, 70])
         with mock.patch.object(BNET["time"], "monotonic", lambda: next(times)):
-            self.assertTrue(BNET["follow"]("/pfx", poll=0, grace=15, ask=lambda: asks.append(1)))
+            self.assertTrue(BNET["follow"]("/pfx", poll=0, grace=15, ask=lambda code: asks.append(1)))
         self.assertEqual(len(asks), 2)
 
-    def test_battle_net_is_asked_at_most_three_times(self):
+    def test_battle_net_keeps_asking_across_slow_agent_warmup_until_launch_window(self):
+        up = self.clients()
+        game = (40, self.GAME + ["-uid", "wowf"])
+        self.states = [up] * 9 + [up + [game], [game], [], []]
+        asks = []
+        times = iter([0, 15, 30, 45, 60, 75, 90, 105, 120, 125, 126, 130, 150])
+        with mock.patch.object(BNET["time"], "monotonic", lambda: next(times)):
+            self.assertTrue(BNET["follow"]("/pfx", poll=0, grace=15, ask=lambda code: asks.append(1)))
+        self.assertEqual(len(asks), 8)
+
+    def test_battle_net_stops_asking_once_the_launch_window_expires(self):
         up = self.clients()
         self.states = [up] * 6 + [[], []]
         asks = []
-        times = iter([0, 20, 40, 60, 80, 100, 101, 130])
+        times = iter([0, 100, 200, 300, 320, 340, 341, 360])
         with mock.patch.object(BNET["time"], "monotonic", lambda: next(times)):
-            self.assertFalse(BNET["follow"]("/pfx", poll=0, grace=15, ask=lambda: asks.append(1)))
-        self.assertEqual(len(asks), 2)
+            self.assertFalse(BNET["follow"]("/pfx", poll=0, grace=15, ask=lambda code: asks.append(1)))
+        self.assertEqual(len(asks), 3)
+
+    def followed(self, code, states, times, served=None):
+        self.states = states
+        asks = []
+        clock = iter(times)
+        patches = {}
+        if served is not None:
+            answers = iter(served)
+            patches["serve_requests"] = lambda *a, **k: next(answers)
+        with mock.patch.object(BNET["time"], "monotonic", lambda: next(clock)), mock.patch.dict(BNET, patches):
+            self.assertFalse(BNET["follow"]("/pfx", code, poll=0, grace=15, ask=asks.append))
+        return asks
+
+    def test_the_same_game_pressed_again_during_warm_up_is_still_asked_for(self):
+        up = self.clients()
+        self.assertEqual(self.followed("WoWF", [up, up, up, [], []], [0, 10, 26, 30, 50],
+                                       served=[False, "WoWF", False, False, False]), ["WoWF"])
+
+    def test_a_different_game_takes_over_the_retries_with_a_new_window(self):
+        up = self.clients()
+        self.assertEqual(self.followed("WoWF", [up, up, up, [], []], [0, 200, 400, 401, 420],
+                                       served=[False, "OSI", False, False, False]), ["OSI"])
+
+    def test_an_install_request_does_not_cancel_the_retries(self):
+        up = self.clients() + [(30, self.AGENT)]
+        os.environ["DD_LAUNCH_DIR"] = str(self.tmp)
+        (self.tmp / "battlenet-request.00000000000000000001").write_text("install-game\nhs_beta\n")
+        self.assertEqual(self.followed("Fen", [up, up, [], []], [0, 16, 20, 40]), ["Fen"])
+
+    def test_the_older_game_is_not_asked_for_while_a_newer_one_waits(self):
+        up = self.clients()
+        os.environ["DD_LAUNCH_DIR"] = str(self.tmp)
+        (self.tmp / "battlenet-request.00000000000000000001").write_text("launch\nOSI\n")
+        self.assertEqual(self.followed("Fen", [up, up, [], []], [0, 16, 20, 40]), [])
 
     def test_the_wallpaper_is_droiddecks_logo_on_its_dark_gradient(self):
         bmp = BNET["wallpaper_bmp"](192, 108)
