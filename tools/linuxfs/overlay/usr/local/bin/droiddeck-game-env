@@ -1879,12 +1879,11 @@ def upscale_scan(exe):
     deadline = time_now() + UPSCALE_SCAN_BUDGET
     try:
         for root, max_depth in upscale_scan_roots(exe_dir):
-            queue = [(root, 0)]
+            queue = [(root, 0, os.path.realpath(root))]
             while queue:
                 if dirs >= UPSCALE_SCAN_MAX_DIRS or time_now() > deadline:
                     return sorted(found)
-                folder, depth = queue.pop(0)
-                key = os.path.realpath(folder)
+                folder, depth, key = queue.pop(0)
                 if seen.get(key, -1) >= max_depth - depth:
                     continue
                 seen[key] = max_depth - depth
@@ -1897,11 +1896,12 @@ def upscale_scan(exe):
                     name = entry.name.lower()
                     try:
                         is_dir = entry.is_dir()
+                        real = os.path.realpath(entry.path) if entry.is_symlink() else os.path.join(key, entry.name)
                     except OSError:
                         continue
                     if is_dir:
                         if depth < max_depth and name not in UPSCALE_SCAN_SKIP:
-                            queue.append((entry.path, depth + 1))
+                            queue.append((entry.path, depth + 1, real))
                     elif name in wanted:
                         found.add(name)
     except Exception:
@@ -1925,6 +1925,27 @@ def upscale_scan_record(app_id, files, on, run=None, xess=False):
         pass
 
 
+def upscale_scan_later(app_id, exe):
+    """The scan for the in-game menu alone, in a process of its own: it can take a second and the launch needs none of it."""
+    try:
+        os.unlink(os.path.join(UPSCALE_RUN, "game"))
+    except OSError:
+        pass
+    try:
+        child = os.fork()
+    except (OSError, AttributeError):
+        upscale_scan_record(app_id, upscale_scan(exe), False)
+        return
+    if child:
+        os.waitpid(child, 0)
+        return
+    try:
+        if os.fork() == 0:
+            upscale_scan_record(app_id, upscale_scan(exe), False)
+    finally:
+        os._exit(0)
+
+
 def upscale_npu_now(env):
     """NPU engines can run: the app said so at session start, or the NPU was switched on since (FastRPC is there now)."""
     if env.get("DROIDDECK_UPSCALE_NPU") == "1":
@@ -1940,7 +1961,8 @@ def upscale_settings(env, prefix, exe=None, app_id=None):
     stored = (env.get("DROIDDECK_UPSCALE_MODE") or "").strip().lower()
     # Opt-in: nothing stored is off; Auto (on when the game folder has upscaler DLLs) only when picked.
     auto = stored == "auto"
-    files = upscale_scan(exe) if exe else []
+    later = bool(app_id and exe) and not auto and stored not in UPSCALE_MODES
+    files = upscale_scan(exe) if exe and not later else []
     if auto:
         mode = ("dlss" if any(f in UPSCALE_SCAN_DLSS for f in files) else "fsr") if files else None
     else:
@@ -1953,7 +1975,10 @@ def upscale_settings(env, prefix, exe=None, app_id=None):
         auto_note = ("in-game upscaler auto: the game has %s%s" % (", ".join(files), "" if mode == "dlss" else " (no DLSS files: no NVIDIA spoof)")
                      if files else "in-game upscaler auto: off (no DLSS / XeSS / FSR files in the game folder)")
     if mode is None or not installed:
-        upscale_scan_record(app_id, files, False)
+        if later:
+            upscale_scan_later(app_id, exe)
+        else:
+            upscale_scan_record(app_id, files, False)
         if prefix:
             try:
                 upscale_ngx_files(prefix, bridges, False)
@@ -2120,6 +2145,45 @@ SHARED_DATA = "pfx/drive_c/ProgramData"
 MACHINE_ID = "/etc/machine-id"
 PE = runpy.run_path(str(Path(__file__).resolve().parent / "droiddeck-wine-pe"))
 pe_machine = PE["pe_machine"]
+SEEN_MACHINES = ".droiddeck-dll-machines.json"
+
+
+class SeenMachines:
+    """pe_machine() for a prefix's DLLs, read again only for a file that changed since the last launch."""
+
+    def __init__(self, prefix):
+        self.path = os.path.join(prefix, SEEN_MACHINES)
+        self.now = {}
+        try:
+            with open(self.path, encoding="utf-8") as source:
+                self.before = json.load(source)
+        except (OSError, ValueError):
+            self.before = {}
+        if not isinstance(self.before, dict):
+            self.before = {}
+
+    def machine(self, name, path):
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None
+        stamp = [st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns]
+        known = self.before.get(name)
+        same = isinstance(known, list) and len(known) == 5 and known[:4] == stamp and type(known[4]) is int
+        machine = known[4] if same else pe_machine(path)
+        self.now[name] = stamp + [machine]
+        return machine
+
+    def save(self):
+        if self.now == self.before:
+            return
+        staged = "%s.%d" % (self.path, os.getpid())
+        try:
+            with open(staged, "w", encoding="utf-8") as out:
+                json.dump(self.now, out)
+            os.replace(staged, self.path)
+        except OSError:
+            pass
 
 
 def prefix_system_dlls(prefix, proton, env=None, *, backups_only=False):
@@ -2215,13 +2279,14 @@ def zeroed_fex_copy(path, source, machines):
 
 def repair_foreign_system_dlls(prefix, proton, env=None):
     repaired = []
+    seen = SeenMachines(prefix)
     for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env):
         if path.is_symlink():
             if not relative_link_to(path, source):
                 continue
             reason = "relative link"
         elif path.is_file():
-            machine = pe_machine(path)
+            machine = seen.machine("%s/%s" % (folder, name), path)
             if machine is None:
               try:
                 if not zeroed_fex_copy(path, source, machines):
@@ -2264,6 +2329,7 @@ def repair_foreign_system_dlls(prefix, proton, env=None):
                 backup.unlink()
             continue
         repaired.append("%s/%s (%s)" % (folder, name, reason))
+    seen.save()
     return repaired
 
 
@@ -3059,11 +3125,22 @@ def exec_proton(command, env):
     os.execvpe(command[0], command, env)
 
 
+def full_env(env):
+    """What the Proton wrapper's dd_light() took away while it ran its own commands."""
+    env = dict(env)
+    for name, held in (("LD_PRELOAD", "DD_FULL_PRELOAD"), ("LD_LIBRARY_PATH", "DD_FULL_LIBRARY_PATH")):
+        value = env.pop(held, "")
+        os.environ.pop(held, None)
+        if value:
+            env[name] = value
+    return env
+
+
 def main():
     command = sys.argv[1:]
     if not command:
         return 2
-    env = game_gpu(os.environ.copy())
+    env = game_gpu(full_env(os.environ))
     session_env = {name: env[name] for name in ("LANG", "LANGUAGE") if name in env}
     mic_enabled = env.get("DD_MIC_ENABLED")
     debug_dir = session_debug_dir(env)
