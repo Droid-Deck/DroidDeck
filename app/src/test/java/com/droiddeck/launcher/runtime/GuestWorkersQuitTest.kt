@@ -6,6 +6,7 @@ import android.os.DeadObjectException
 import android.os.IBinder
 import android.os.Parcel
 import android.os.Process
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -43,5 +44,22 @@ class GuestWorkersQuitTest {
     fun theQuitCodeIsNotTheRunCode() {
         assertFalse(GuestWorker.QUIT == GuestWorker.RUN)
         assertTrue(GuestWorker.QUIT <= IBinder.LAST_CALL_TRANSACTION)
+    }
+
+    @Test
+    fun launchWorkersScaleWithLiveAvailableMemoryAndShedOnLowMemory() {
+        val threshold = 256L shl 20
+        assertEquals(2, GuestWorkers.launchWorkersForHeadroom(GuestWorkers.MemoryHeadroom(1L shl 30, threshold, false)))
+        assertEquals(4, GuestWorkers.launchWorkersForHeadroom(GuestWorkers.MemoryHeadroom(2L shl 30, threshold, false)))
+        assertEquals(10, GuestWorkers.launchWorkersForHeadroom(GuestWorkers.MemoryHeadroom(4L shl 30, threshold, false)))
+        assertEquals(16, GuestWorkers.launchWorkersForHeadroom(GuestWorkers.MemoryHeadroom(8L shl 30, threshold, false)))
+        assertEquals(2, GuestWorkers.launchWorkersForHeadroom(GuestWorkers.MemoryHeadroom(4L shl 30, threshold, true)))
+        assertEquals(16, GuestWorkers.launchWorkersForHeadroom(null))
+
+        assertEquals(0, GuestWorkers.warmCapForHeadroom(GuestWorkers.MemoryHeadroom(2L shl 30, threshold, true), 16))
+        assertEquals(4, GuestWorkers.warmCapForHeadroom(GuestWorkers.MemoryHeadroom(2L shl 30, threshold, false), 16))
+        assertEquals(2, GuestWorkers.warmCapForHeadroom(GuestWorkers.MemoryHeadroom(2L shl 30, threshold, false), 2))
+        assertEquals(0, GuestWorkers.warmCapForHeadroom(GuestWorkers.MemoryHeadroom(8L shl 30, threshold, false), 0))
+        assertEquals(16, GuestWorkers.warmCapForHeadroom(null, 16))
     }
 }

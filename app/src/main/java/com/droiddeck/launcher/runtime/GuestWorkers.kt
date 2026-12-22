@@ -471,11 +471,15 @@ object GuestWorkers {
         issued += session
         session
     }
+    internal data class MemoryHeadroom(val availBytes: Long, val thresholdBytes: Long, val lowMemory: Boolean)
+
     private val warming = java.util.concurrent.atomic.AtomicBoolean(false)
     private const val WARM_WORKERS = 2
     // A game's start hands off a burst of programs (Wine's services, the agent's checks) within a few
     // seconds: bound ahead while the client starts it, not forked while the game draws its first frames.
     private const val LAUNCH_WORKERS = 16
+    internal const val WORKER_HEADROOM_FLOOR_BYTES = 1L shl 30
+    internal const val WORKER_HEADROOM_STEP_BYTES = 384L shl 20
     private const val LAUNCH_MS = 20_000L
     @Volatile private var launchUntil = 0L
     private val launches = java.util.concurrent.atomic.AtomicInteger()
@@ -746,28 +750,46 @@ object GuestWorkers {
         null
     }
 
-    /** Brings the warm workers back up to [warmTarget], one at a time, off the caller's thread. */
+    /** Brings the warm workers back up to [warmTarget], capped by live available memory, off the caller's thread. */
     private fun refill(app: Context) {
         if (warmTarget == 0 || !warming.compareAndSet(false, true)) return
         Thread({
             try {
                 while (true) {
-                    val missing = warmTarget - synchronized(slots) { warm.size }
+                    val headroom = memoryHeadroom(app)
+                    var excess = emptyList<Slot>()
+                    val missing = synchronized(slots) {
+                        val effective = warmCapForHeadroom(headroom, warmTarget)
+                        if (warm.size > effective) {
+                            excess = List(warm.size - effective) { warm.removeLast() }
+                            0
+                        } else {
+                            effective - warm.size
+                        }
+                    }
+                    if (excess.isNotEmpty()) {
+                        excess.forEach { dismiss(app, it) }
+                        break
+                    }
                     if (missing <= 0) break
                     // all at once: the zygote forks them in parallel
                     val fresh = (1..missing).mapNotNull { bind(app) }
                     if (fresh.isEmpty()) break
+                    var keptAny = false
                     for (slot in fresh) {
                         if (!slot.connected.await(10, TimeUnit.SECONDS)) {
                             release(app, slot)
                             continue
                         }
+                        val liveHeadroom = memoryHeadroom(app)
                         // decided once, under the lock: kept warm, or released
                         val kept = synchronized(slots) {
-                            (slots[slot.index] === slot && warmTarget > 0).also { if (it) warm.addLast(slot) }
+                            val cap = warmCapForHeadroom(liveHeadroom, warmTarget)
+                            (slots[slot.index] === slot && warmTarget > 0 && warm.size < cap).also { if (it) warm.addLast(slot) }
                         }
-                        if (!kept) dismiss(app, slot)
+                        if (kept) keptAny = true else dismiss(app, slot)
                     }
+                    if (!keptAny) break
                 }
             } finally {
                 warming.set(false)
@@ -775,10 +797,33 @@ object GuestWorkers {
         }, "guest-worker-warm").apply { isDaemon = true; start() }
     }
 
-    /** A game is about to start: [LAUNCH_WORKERS] bound ahead, back to [WARM_WORKERS] once it is up. */
+    internal fun launchWorkersForHeadroom(headroom: MemoryHeadroom?): Int {
+        if (headroom == null) return LAUNCH_WORKERS
+        if (headroom.lowMemory) return WARM_WORKERS
+        val floor = maxOf(headroom.thresholdBytes, WORKER_HEADROOM_FLOOR_BYTES)
+        val spare = (headroom.availBytes - floor).coerceAtLeast(0L)
+        return (WARM_WORKERS + (spare / WORKER_HEADROOM_STEP_BYTES).toInt()).coerceIn(WARM_WORKERS, LAUNCH_WORKERS)
+    }
+
+    internal fun warmCapForHeadroom(headroom: MemoryHeadroom?, desired: Int): Int {
+        if (desired <= 0 || headroom == null) return desired
+        if (headroom.lowMemory) return 0
+        return minOf(desired, launchWorkersForHeadroom(headroom))
+    }
+
+    private fun memoryHeadroom(context: Context): MemoryHeadroom? = runCatching {
+        val info = ActivityManager.MemoryInfo()
+        val am = context.getSystemService(ActivityManager::class.java) ?: return null
+        am.getMemoryInfo(info)
+        if (info.availMem <= 0L && info.totalMem <= 0L) null
+        else MemoryHeadroom(info.availMem, info.threshold, info.lowMemory)
+    }.getOrNull()
+
+    /** A game is about to start: workers bound ahead, back to [WARM_WORKERS] once it is up. */
     fun expectLaunch(context: Context) {
         val app = context.applicationContext
-        val raised = synchronized(slots) { (warmTarget > 0).also { if (it) warmTarget = LAUNCH_WORKERS } }
+        val target = launchWorkersForHeadroom(memoryHeadroom(app))
+        val raised = synchronized(slots) { (warmTarget > 0).also { if (it) warmTarget = target } }
         if (!raised) return
         launchUntil = android.os.SystemClock.elapsedRealtime() + LAUNCH_MS
         val launch = launches.incrementAndGet()
@@ -791,7 +836,7 @@ object GuestWorkers {
             }
             if (launches.get() != launch) return@Thread
             val extra = synchronized(slots) {
-                if (warmTarget != LAUNCH_WORKERS) emptyList()
+                if (warmTarget <= WARM_WORKERS) emptyList()
                 else {
                     warmTarget = WARM_WORKERS
                     List((warm.size - WARM_WORKERS).coerceAtLeast(0)) { warm.removeLast() }
