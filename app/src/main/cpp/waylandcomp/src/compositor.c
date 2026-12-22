@@ -58,10 +58,13 @@
 
 static FILE *g_log;
 
-#define PRELOG_MAX 32
+#define OPENING_MAX 64
 static pthread_mutex_t g_log_lock = PTHREAD_MUTEX_INITIALIZER;
-static char *g_prelog[PRELOG_MAX];
-static int g_prelog_n;
+static char *g_opening[OPENING_MAX];
+static int g_opening_n;
+static int g_opening_done;
+static int g_log_started;
+static char g_log_path[256];
 
 void droiddeck_log(const char *tag, const char *fmt, ...) {
     char msg[512];
@@ -79,31 +82,28 @@ void droiddeck_log(const char *tag, const char *fmt, ...) {
              ts.tv_nsec / 1000000, tag, msg);
     pthread_mutex_lock(&g_log_lock);
     if (g_log) fputs(line, g_log);
-    else if (g_prelog_n < PRELOG_MAX) g_prelog[g_prelog_n++] = strdup(line);
+    if ((!g_opening_done || strcmp(tag, "dmabuf") == 0) &&
+        g_opening_n < OPENING_MAX && (g_opening[g_opening_n] = strdup(line))) g_opening_n++;
     pthread_mutex_unlock(&g_log_lock);
 }
 
-static void open_session_log(void) {
-    char path[256], stamp[32];
+static void end_opening_lines(void) {
+    pthread_mutex_lock(&g_log_lock);
+    g_opening_done = 1;
+    pthread_mutex_unlock(&g_log_lock);
+}
+
+static int open_log_file(const char *path) {
+    char stamp[32];
     time_t now = time(NULL);
     struct tm tm;
-    FILE *f;
+    FILE *f, *old;
 
-    localtime_r(&now, &tm);
-    strftime(stamp, sizeof(stamp), "%Y-%m-%d_%H-%M-%S", &tm);
-    const char *given = getenv("DD_WAYLAND_LOG");
-    if (given && *given) {
-        snprintf(path, sizeof(path), "%s", given);
-    } else {
-        mkdir("/storage/emulated/0/Download", 0775);
-        if (mkdir(SESSION_LOG_DIR, 0775) != 0 && errno != EEXIST)
-            WLOGE("can't create %s: %s", SESSION_LOG_DIR, strerror(errno));
-        snprintf(path, sizeof(path), "%s/wayland-%s.log", SESSION_LOG_DIR, stamp);
-    }
-    if (!(f = fopen(path, "w"))) {
+    if (!(f = fopen(path, "we"))) {
         WLOGE("can't open session log %s: %s", path, strerror(errno));
-        return;
+        return 0;
     }
+    localtime_r(&now, &tm);
     setvbuf(f, NULL, _IOLBF, 0);
     strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tm);
     fprintf(f,
@@ -117,11 +117,51 @@ static void open_session_log(void) {
             "------------  --------  -----------------------------------------------------\n",
             stamp, path);
     pthread_mutex_lock(&g_log_lock);
-    for (int i = 0; i < g_prelog_n; i++) { fputs(g_prelog[i], f); free(g_prelog[i]); g_prelog[i] = NULL; }
-    g_prelog_n = 0;
+    old = g_log;
+    for (int i = 0; i < g_opening_n; i++)
+        if (!old || !strstr(g_opening[i], "DD_PRESENT_FAULT")) fputs(g_opening[i], f);
+    if (fflush(f) != 0 || ferror(f)) {
+        pthread_mutex_unlock(&g_log_lock);
+        fclose(f);
+        WLOGE("can't write session log %s", path);
+        return 0;
+    }
     g_log = f;
+    snprintf(g_log_path, sizeof(g_log_path), "%s", path);
     pthread_mutex_unlock(&g_log_lock);
+    if (old) fclose(old);
     WLOGI("session log: %s", path);
+    return 1;
+}
+
+static void open_session_log(void) {
+    char path[256], stamp[32];
+    time_t now = time(NULL);
+    struct tm tm;
+
+    localtime_r(&now, &tm);
+    strftime(stamp, sizeof(stamp), "%Y-%m-%d_%H-%M-%S", &tm);
+    const char *given = getenv("DD_WAYLAND_LOG");
+    if (given && *given) {
+        snprintf(path, sizeof(path), "%s", given);
+    } else {
+        mkdir("/storage/emulated/0/Download", 0775);
+        if (mkdir(SESSION_LOG_DIR, 0775) != 0 && errno != EEXIST)
+            WLOGE("can't create %s: %s", SESSION_LOG_DIR, strerror(errno));
+        snprintf(path, sizeof(path), "%s/wayland-%s.log", SESSION_LOG_DIR, stamp);
+    }
+    open_log_file(path);
+    pthread_mutex_lock(&g_log_lock);
+    g_log_started = 1;
+    pthread_mutex_unlock(&g_log_lock);
+}
+
+void droiddeck_log_switch(const char *path) {
+    pthread_mutex_lock(&g_log_lock);
+    int wanted = g_log_started && (!g_log || strcmp(g_log_path, path) != 0 || access(path, F_OK) != 0);
+    pthread_mutex_unlock(&g_log_lock);
+    if (wanted && open_log_file(path))
+        droiddeck_log("display", "new session: the compositor kept running, the lines above are from its start");
 }
 
 static int log_budget(void) {
@@ -5459,6 +5499,7 @@ int droiddeck_wayland_run(void) {
         wl_event_source_timer_update(g_stats_timer, 10000);
 
     g_output_announced_refresh_mhz = atomic_load(&g_output_refresh_mhz);
+    end_opening_lines();
     wl_display_run(display);
 
     wl_display_destroy(display);
