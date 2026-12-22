@@ -1134,6 +1134,43 @@ class SystemGraphicsLaunchTest(unittest.TestCase):
             self.assertEqual(actual_env["DD_SYNC_PACK"], "selected")
 
 
+class SlayTheSpire2LaunchTest(unittest.TestCase):
+    def test_automatic_flag_reaches_the_real_proton_launch_entry_point(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            proton = home / "proton"
+            proton.write_text("#!" + sys.executable + "\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+            proton.chmod(0o755)
+            cases = (
+                ("2868840", "waitforexitandrun", r"C:\Games\Slay the Spire 2\SlayTheSpire2.exe",
+                 [], ["--accessibility", "disabled"]),
+                ("2868840", "waitforexitandrun", "/games/Slay the Spire 2/SlayTheSpire2.exe",
+                 ["--accessibility", "always", "--rendering-driver", "vulkan", "--accessibility=auto",
+                  "--", "--accessibility", "mod value"],
+                 ["--rendering-driver", "vulkan", "--accessibility", "disabled", "--", "--accessibility", "mod value"]),
+                ("2868840", "waitforexitandrun", "SlayTheSpire2.exe",
+                 ["--accessibility", "disabled", "++", "a b"],
+                 ["--accessibility", "disabled", "++", "a b"]),
+                ("2868840", "waitforexitandrun", "SlayTheSpire2.exe",
+                 ["--accessibility", "--no-vsync"],
+                 ["--no-vsync", "--accessibility", "disabled"]),
+                ("42", "waitforexitandrun", "SlayTheSpire2.exe", [], []),
+                ("2868840", "waitforexitandrun", "setup.exe", [], []),
+                ("2868840", "waitforexitandrun", "SlayTheSpire2.x86_64", [], []),
+                ("2868840", "run", "SlayTheSpire2.exe", [], []),
+            )
+            for app_id, verb, exe, args, expected in cases:
+                with self.subTest(app_id=app_id, verb=verb, exe=exe, args=args):
+                    result = subprocess.run(
+                        [sys.executable, str(BIN / "droiddeck-game-env"), str(proton), verb, exe, *args],
+                        env={"HOME": tmp, "PATH": os.defpath, "DROIDDECK_FASTEST_CORES": "0",
+                             "STEAM_COMPAT_DATA_PATH": str(home / "compatdata" / app_id)},
+                        text=True, capture_output=True,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(json.loads(result.stdout), [verb, exe, *expected])
+
+
 class GameDebugLoggingTest(unittest.TestCase):
     def test_maintenance_precision_survives_run_with_performance_game_settings(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1277,6 +1314,24 @@ class GameDebugLoggingTest(unittest.TestCase):
         other = ",".join("+other_" + str(i) for i in range(550))
         self.assertLessEqual(len(MODULE["game_debug_channels"](oversized, other)), 8192)
         self.assertTrue(MODULE["game_debug_channels"](oversized, other).endswith("+loaddll,+mscoree"))
+
+    def test_wine_debug_defaults_keep_fixme_off_and_respect_explicit_all_selectors(self):
+        tail = "+timestamp,+pid,+tid,+seh,+unwind,+threadname,+debugstr,+loaddll,+mscoree"
+        self.assertEqual(MODULE["game_debug_channels"](), "-all,err+all," + tail)
+        self.assertEqual(MODULE["game_debug_channels"]("+relay"), "-all,err+all,+relay," + tail)
+        self.assertEqual(MODULE["game_debug_channels"]("+all"), "+all," + tail)
+        self.assertEqual(MODULE["game_debug_channels"]("fixme+all"), "fixme+all," + tail)
+        boundary = "+relay," + ",".join("+channel_%d" % n for n in range(632))
+        kept = MODULE["game_debug_channels"](boundary)
+        self.assertTrue(kept.startswith("-all,err+all,"))
+        self.assertTrue(kept.endswith(tail))
+        self.assertLessEqual(len(kept), 8192)
+        explicit = "fixme+all," + ",".join("+channel_%d" % n for n in range(634))
+        self.assertLessEqual(len(explicit), 8192)
+        kept = MODULE["game_debug_channels"](explicit)
+        self.assertTrue(kept.startswith("fixme+all,"))
+        self.assertTrue(kept.endswith(tail))
+        self.assertLessEqual(len(kept), 8192)
 
     def test_game_debug_logs_require_opt_in_and_a_real_session_log_directory(self):
         env = {"PROTON_LOG": "user", "CUSTOM": "keep"}
@@ -2559,26 +2614,37 @@ class GameEnvironmentTest(unittest.TestCase):
             other_bat.touch()
             self.assertEqual(resolve(str(other_bat)), str(other_bat))
 
-    def test_split_second_gets_x87_fip_unless_the_game_sets_jit_features(self):
+    def test_securom_executables_get_x87_fip_unless_the_game_sets_jit_features(self):
         with tempfile.TemporaryDirectory() as tmp:
-            game = Path(tmp) / "SplitSecond"
-            game.mkdir()
-            exe = game / "SplitSecond.exe"
-            exe.touch()
-            for app_id in ("297860", ""):
-                env, extra, notes = MODULE["engine_fixes"](str(exe), [], app_id)
-                self.assertEqual((env, extra), ({"FEX_JITFEATURES": "enablex87fip"}, []))
-                self.assertTrue(notes)
-            other = Path(tmp) / "Other/Game.exe"
-            other.parent.mkdir()
-            other.touch()
-            self.assertEqual(MODULE["engine_fixes"](str(other), [], "297860")[0], {"FEX_JITFEATURES": "enablex87fip"})
-            self.assertEqual(MODULE["engine_fixes"](str(other), [], "42"), ({}, [], []))
+            fip = {"FEX_JITFEATURES": "enablex87fip"}
+            exes = []
+            for index, section in enumerate((b".cms_t", b".cms_d", b".securom")):
+                game = Path(tmp) / ("Protected%d" % index)
+                game.mkdir()
+                exes.append(loader(game / "Game.exe", section=section))
+            for exe in exes:
+                for app_id in ("", "42"):
+                    env, extra, notes = MODULE["engine_fixes"](exe, [], app_id)
+                    self.assertEqual((env, extra), (fip, []))
+                    self.assertTrue(notes)
+            late = Path(tmp) / "Late"
+            late.mkdir()
+            self.assertEqual(MODULE["engine_fixes"](loader(late / "Game.exe", section=b".cms_t", pe=0xF00, data=0x1200),
+                                                    [], ""), (fip, [], mock.ANY))
+            plain = Path(tmp) / "Plain"
+            plain.mkdir()
+            for name, section in (("Game.exe", b".text"), ("Rsrc.exe", b".rsrc")):
+                self.assertEqual(MODULE["engine_fixes"](loader(plain / name, section=section), [], "297860"),
+                                 ({}, [], []))
+            (plain / "Stub.exe").write_bytes(b"MZ")
+            self.assertEqual(MODULE["engine_fixes"](str(plain / "Stub.exe"), [], ""), ({}, [], []))
+            self.assertEqual(MODULE["engine_fixes"](str(plain / "Missing.exe"), [], ""), ({}, [], []))
             config = {"version": 1, "shared": {"FEX_X87REDUCEDPRECISION": "1"}}
-            self.assertEqual(MODULE["apply_config"]({}, config, "297860", env),
+            env = MODULE["engine_fixes"](exes[0], [], "")[0]
+            self.assertEqual(MODULE["apply_config"]({}, config, "42", env),
                              {"FEX_X87REDUCEDPRECISION": "1", "FEX_JITFEATURES": "enablex87fip"})
-            config["games"] = {"297860": {"FEX_JITFEATURES": "off"}}
-            self.assertEqual(MODULE["apply_config"]({}, config, "297860", env)["FEX_JITFEATURES"], "off")
+            config["games"] = {"42": {"FEX_JITFEATURES": "off"}}
+            self.assertEqual(MODULE["apply_config"]({}, config, "42", env)["FEX_JITFEATURES"], "off")
 
     def test_inno_setup_installers_get_the_stability_preset_over_the_default(self):
         stability = {"FEX_TSOENABLED": "1", "FEX_VECTORTSOENABLED": "1", "FEX_MEMCPYSETTSOENABLED": "1",

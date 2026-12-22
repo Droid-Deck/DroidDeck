@@ -18,6 +18,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
 #include <sys/wait.h>
@@ -25,25 +26,13 @@
 
 #if defined(__aarch64__)
 
-#define PM_MAGIC 0x70616d6469706464ULL  // "ddpidmap"
-#define PM_ENTRIES 16384
-#define PM_FRESH_BASE 0x400000
+#include "pidmap.h"
 #ifndef PM_PATH
 #define PM_PATH "/tmp/.dd-pidmap"
 #endif
 
-struct pm_entry {
-  int32_t virt, real;
-};
-
-struct pm_table {
-  uint64_t magic;
-  int32_t count;
-  int32_t fresh;
-  struct pm_entry e[PM_ENTRIES];
-};
-
 static struct pm_table *pm;
+static int pm_has_starts;
 
 static long pm_raw(long n, long a, long b, long c, long d, long e, long f) {
   register long x8 __asm__("x8") = n;
@@ -101,8 +90,10 @@ static int32_t pm_to_virtual(int32_t r) {
 }
 
 static long pm_pid_arg(long pid) {
+  // A variadic syscall can pass a negative pid_t in the low 32 bits with zeroes above it.
+  pid = (int32_t)pid;
   if (pid > 0) return pm_to_real((int32_t)pid);
-  if (pid < -1) return -(long)pm_to_real((int32_t)-pid);
+  if (pid < -1 && pid != INT32_MIN) return -(long)pm_to_real((int32_t)-pid);
   return pid;
 }
 
@@ -293,6 +284,11 @@ int dd_pid_virtual(int real) __attribute__((visibility("default")));
 int dd_pid_virtual(int real) { return pm_to_virtual(real); }
 int dd_pid_real(int virt) __attribute__((visibility("default")));
 int dd_pid_real(int virt) { return pm_to_real(virt); }
+long dd_pid_start(int virt, long live) __attribute__((visibility("default")));
+long dd_pid_start(int virt, long live) {
+  if (!pm || !pm_has_starts || live <= 0) return live;
+  return (long)pm_start_time(pm->starts, virt, pm_to_real(virt), (uint64_t)live);
+}
 
 // A /proc listing (of processes, or of a process's threads) entry with its id in old ids.
 struct dirent64 *dd_pid_dirent(DIR *d, struct dirent64 *e) __attribute__((visibility("hidden")));
@@ -320,12 +316,15 @@ struct dirent64 *dd_pid_dirent(DIR *d, struct dirent64 *e) {
 }
 
 static int pm_map(int fd) {
+  struct stat st;
+  if (SYS(SYS_fstat, fd, &st) || st.st_size < (off_t)offsetof(struct pm_table, starts)) return -1;
   long p = SYS(SYS_mmap, 0, sizeof(struct pm_table), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
   if ((unsigned long)p > -4096UL) return -1;
   if (((struct pm_table *)p)->magic != PM_MAGIC) {
     SYS(SYS_munmap, p, sizeof(struct pm_table));
     return -1;
   }
+  pm_has_starts = st.st_size >= (off_t)sizeof(struct pm_table);
   pm = (struct pm_table *)p;
   return 0;
 }

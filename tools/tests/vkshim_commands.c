@@ -134,9 +134,66 @@ static void swapchain_replay(int reuse) {
   if (reuse) handle_died((uintptr_t)old);
 }
 
+static int pair[2], replacement;
+
+int __wrap_connect(int fd, const struct sockaddr *addr, socklen_t size) {
+  assert(addr->sa_family == AF_UNIX);
+  return dup2(pair[0], fd) == fd ? 0 : -1;
+}
+
+static VkResult memory_fd(VkDevice dev, const VkMemoryGetFdInfoKHR *info, int *fd) {
+  *fd = dup(replacement);
+  return *fd < 0 ? VK_ERROR_OUT_OF_HOST_MEMORY : VK_SUCCESS;
+}
+
+static void expect_request(uint32_t op, uint64_t ino) {
+  struct broker_msg m;
+  assert(recv(pair[1], &m, sizeof(m), MSG_WAITALL) == sizeof(m));
+  assert(m.op == op && m.ino == ino);
+}
+
+static void shared_memory(void) {
+  assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
+  down.vkGetMemoryFdKHR = memory_fd;
+  broker_up = 1;
+  struct shim_steer exported = {.handle = 41}, imported = {.handle = 42};
+  struct shim_rec source = {.made = &exported, .nmade = 1};
+  VkImportMemoryFdInfoKHR im = {.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR};
+  VkMemoryAllocateInfo info = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = &im};
+  struct rec_vkAllocateMemory allocation = {.pAllocateInfo = &info};
+  struct shim_rec *sink = (struct shim_rec *)&allocation;
+  sink->made = &imported;
+  sink->nmade = 1;
+  struct obj_state *out = state_get(exported.handle, 1);
+  uint64_t key = 123;
+  out->export_ino = sink->import_ino = key;
+  for (int pass = 0; pass < 2; pass++) {
+    replacement = memfd_create("replacement", MFD_CLOEXEC);
+    assert(replacement >= 0);
+    assert(!reexport(&source));
+    expect_request(1, key);
+    assert(!broker_send(pair[1], 1, 0, key, replacement));
+    assert(reimport(sink) == 1);
+    expect_request(2, key);
+    uint64_t current = import_ino_of(&im, NULL);
+    assert(current && current != key);
+    assert(out->export_ino == current && sink->import_ino == current);
+    key = current;
+    close(im.fd);
+    close(replacement);
+  }
+  assert(!broker_send(pair[1], 0, 0, key, -1));
+  assert(!reimport(sink) && !info.pNext && !sink->import_ino);
+  expect_request(2, key);
+  close(pair[0]);
+  close(pair[1]);
+  broker_up = 0;
+}
+
 int main(void) {
   queue_replay(0);
   queue_replay(1);
+  shared_memory();
   swapchain_replay(0);
   swapchain_replay(1);
   VkCommandBuffer a = (VkCommandBuffer)1, b = (VkCommandBuffer)2;
