@@ -30,6 +30,29 @@ class GameEnvironmentTest {
         assertEquals("0", GameEnvironment.withKnownGames(shared).games["12100"]?.get("FEX_X87REDUCEDPRECISION"))
     }
 
+    @Test fun assassinsCreedKeepsFullX87PrecisionUnderAFastPreset() {
+        val shared = GameEnvironment.Config(shared = mapOf("FEX_X87REDUCEDPRECISION" to "1", "FEX_MULTIBLOCK" to "1"))
+        val game = GameEnvironment.effective(shared, "EXTREME_TSO", "15100")
+        assertEquals("0", game["FEX_X87REDUCEDPRECISION"])
+        assertEquals("1", game["FEX_MULTIBLOCK"])
+        assertEquals("1", GameEnvironment.effective(shared, "EXTREME_TSO", "15101")["FEX_X87REDUCEDPRECISION"])
+        val picked = GameEnvironment.withGameFexPreset(GameEnvironment.Config(), "15100", "EXTREME_TSO")
+        assertEquals("0", GameEnvironment.effective(picked, "PERFORMANCE_TSO", "15100")["FEX_X87REDUCEDPRECISION"])
+        assertEquals("EXTREME_TSO", GameEnvironment.gameFexPreset(picked, "15100"))
+        val own = shared.withEntries("15100", mapOf("FEX_X87REDUCEDPRECISION" to "1"))
+        assertEquals("1", GameEnvironment.effective(own, "EXTREME_TSO", "15100")["FEX_X87REDUCEDPRECISION"])
+    }
+
+    @Test fun blasphemousRunsWithoutFexMonoHacks() {
+        val none = GameEnvironment.Config()
+        assertEquals("0", GameEnvironment.effective(none, "PERFORMANCE_TSO", "774361")["FEX_MONOHACKS"])
+        assertFalse(GameEnvironment.effective(none, "PERFORMANCE_TSO", "12100").containsKey("FEX_MONOHACKS"))
+        assertEquals("0", GameEnvironment.withKnownGames(none).games["774361"]?.get("FEX_MONOHACKS"))
+        val picked = GameEnvironment.withGameFexPreset(none, "774361", "STABILITY")
+        assertEquals("0", GameEnvironment.effective(picked, "PERFORMANCE_TSO", "774361")["FEX_MONOHACKS"])
+        assertEquals("STABILITY", GameEnvironment.gameFexPreset(picked, "774361"))
+    }
+
     @Test fun aGamePresetKeepsTheGamesKnownFix() {
         val picked = GameEnvironment.withGameFexPreset(GameEnvironment.Config(), "12100", "PERFORMANCE")
         assertEquals("0", GameEnvironment.effective(picked, "PERFORMANCE_TSO", "12100")["FEX_X87REDUCEDPRECISION"])
@@ -90,6 +113,12 @@ class GameEnvironmentTest {
         assertEquals("custom_token", GameEnvironmentOptions.toggle("fps,custom_token", "fps"))
         assertEquals("", GameEnvironmentOptions.toggle("fps", "fps"))
         assertEquals("fps", GameEnvironmentOptions.toggle("", "fps"))
+    }
+
+    @Test fun turnipExperimentalFeaturesAreOfferedButNotDefault() {
+        assertEquals(listOf("descriptor_heap"), GameEnvironmentOptions.find("TU_EXPERIMENTAL")?.choices)
+        assertFalse("TU_EXPERIMENTAL" in GameEnvironment.defaults(""))
+        assertFalse("TU_EXPERIMENTAL" in GameEnvironment.effective(GameEnvironment.Config(), "", "43"))
     }
 
     @Test fun switchingPresetDropsOldPresetOnlyVariables() {

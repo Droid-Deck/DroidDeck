@@ -48,6 +48,11 @@ internal fun DownloadsPage(s: FrontEndState, a: FrontEndActions, modifier: Modif
     androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().onGloballyPositioned { hostAt = it.positionInRoot() }) {
     Column(modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         PageHeader(stringResource(R.string.stores_tab_downloads)) {
+            val hop = Hops.origin?.takeIf { it.dest == "downloads" }
+            if (hop != null) {
+                val show = LocalShowSection.current
+                HopBackChip { Hops.back { show(hop.rail) } }
+            }
             Spacer(Modifier.weight(1f))
             androidx.compose.foundation.layout.Box(Modifier.onGloballyPositioned { gearAt = it.boundsInRoot() }) {
                 SmallIconButton(Icons.Filled.Settings, stringResource(R.string.downloads_settings), tint = MaterialTheme.colorScheme.onSurfaceVariant) {

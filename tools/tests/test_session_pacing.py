@@ -23,6 +23,7 @@ class SessionPacingTest(unittest.TestCase):
 set -u
 mode=steam
 pipewire_stub() { return 1; }
+pipewire_stub start & pipewire_start=$!
 run_gamescope() { printf 'ARG:%s\\n' "$@"; printf 'FOLLOW:%s\\n' "${GAMESCOPE_NESTED_REFRESH_FOLLOWS_HOST:-}"; }
 ''' + block
             result = subprocess.run(['bash', '-c', script], env=env, capture_output=True,

@@ -39,6 +39,13 @@ class MouseMenuHoldTest {
         assertEquals(0, menus)
     }
 
+    @Test fun slowDraggingAddsUpItsFractionsOfAPixel() {
+        hold.onButton(MouseMenuHold.MIDDLE, true)
+        repeat(200) { hold.onTravel(0.25f) }
+        assertNull(pending)
+        assertEquals(0, menus)
+    }
+
     @Test fun otherButtonsDoNothing() {
         hold.onButton(0, true)
         hold.onButton(1, true)
