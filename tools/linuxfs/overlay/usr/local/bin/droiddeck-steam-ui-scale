@@ -8,8 +8,16 @@ import tempfile
 
 
 DISPLAY = "External: gamescope|||Windowed"
+HANDHELD_SCALE = 1.3281567096710205
+SCALE_MARKER = 'droiddeck-ui-scale-initialized'
+MANAGED_SCALE = 'scale:'
+PENDING_SCALE = 'pending:'
 NATIVE_RESOLUTION = "EnableSteamNativeExternalResolution"
+GAME_RESOLUTION = ("Gamescope", "GameResolutionGlobal")
+GAME_LINES = 720
+STEAM_ID_BASE = 76561197960265728
 SCREENSAVER_IN_GAME = ("Customization", "Screensaver", "WhileInGame")
+SCREENSAVER_CURRENT = ("Customization", "Screensaver", "CurrentScreensaver")
 TOKEN = re.compile(r'\s+|//[^\n]*|"(?:\\.|[^"\\])*"|[{}]')
 
 
@@ -73,7 +81,26 @@ def parse(text):
 def initial_scale(width, height):
     if not 320 <= width <= 16384 or not 320 <= height <= 16384:
         raise ValueError("invalid session size")
-    return 1.3281567096710205 * math.sqrt(width * height / (1280 * 720))
+    long, short = sorted((width, height), reverse=True)
+    return HANDHELD_SCALE * min(long / 1280, short / 720)
+
+
+def legacy_scales(width, height):
+    long, short = sorted((width, height), reverse=True)
+    capped = min(short, 720)
+    old_width = int(capped * max(long / short, 16 / 9)) & ~1
+    return (
+        HANDHELD_SCALE,
+        HANDHELD_SCALE * math.sqrt(old_width * capped / (1280 * 720)),
+        HANDHELD_SCALE * math.sqrt(long * short / (1280 * 720)),
+    )
+
+
+def same_scale(value, expected):
+    try:
+        return math.isclose(float(value), float(expected), rel_tol=1e-7)
+    except (ValueError, TypeError):
+        return False
 
 
 def seed_text(text, scale):
@@ -103,10 +130,10 @@ def seed_text(text, scale):
     return text[:at] + insertion + text[at:], True
 
 
-def seed_value(text, path, value):
-    root = parse(text).get('InstallConfigStore')
+def seed_value(text, path, value, store='InstallConfigStore'):
+    root = parse(text).get(store)
     if not isinstance(root, Block):
-        raise ValueError("missing InstallConfigStore")
+        raise ValueError("missing " + store)
     *sections, name = path
     block, depth = root, 1
     while sections:
@@ -137,6 +164,10 @@ def seed_no_screensaver_in_game(text):
     return seed_value(text, SCREENSAVER_IN_GAME, '0')
 
 
+def seed_bouncing_logo(text):
+    return seed_value(text, SCREENSAVER_CURRENT, 'steam-bouncinglogo')
+
+
 def atomic_write(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix='.' + path.name, dir=path.parent)
@@ -149,10 +180,54 @@ def atomic_write(path, text):
             os.unlink(temporary)
 
 
+def update_managed_scale(text, scale, prior_values):
+    root = parse(text).get('InstallConfigStore')
+    ui = root.get('UI') if isinstance(root, Block) else None
+    display = ui.get('display') if isinstance(ui, Block) else None
+    entry = display.get(DISPLAY) if isinstance(display, Block) else None
+    current = entry.get('ScaleFactor') if isinstance(entry, Block) else None
+    if not any(same_scale(current, old) for old in prior_values):
+        return text, False
+    if same_scale(current, scale):
+        return text, True
+    start = entry.offset('ScaleFactor')
+    end = TOKEN.match(text, start).end()
+    return text[:start] + f'"{scale:.9f}"' + text[end:], True
+
+
 def initialize(steam_root, width, height):
     scale = initial_scale(width, height)
-    return seed_once(steam_root, 'droiddeck-ui-scale-initialized', lambda text: seed_text(text, scale),
-                     f'== steam: initial handheld UI scale {scale:.3f}')
+    config = Path(steam_root) / 'config/config.vdf'
+    marker = config.with_name(SCALE_MARKER)
+    saved_marker = marker.read_text().strip() if marker.exists() else None
+    previous = saved_marker
+    text = config.read_text() if config.exists() else '"InstallConfigStore"\n{\n}\n'
+    if previous is not None and previous.startswith(PENDING_SCALE):
+        target, _, before = previous.removeprefix(PENDING_SCALE).partition('\n')
+        # A stopped launch can leave either side of the config replacement on disk.
+        _, committed = update_managed_scale(text, scale, (target,))
+        previous = MANAGED_SCALE + target if committed else (before or None)
+    if previous is not None and previous != '1' and not previous.startswith(MANAGED_SCALE):
+        return False
+    root = parse(text).get('InstallConfigStore')
+    gamescope = root.get('Gamescope') if isinstance(root, Block) else None
+    if isinstance(gamescope, Block) and gamescope.get(NATIVE_RESOLUTION) == '0':
+        return False
+    if previous is None:
+        updated, managed = seed_text(text, scale)
+    else:
+        # Steam may serialize the same float with different precision. Any other value (including Auto) is the user's.
+        old = legacy_scales(width, height) if previous == '1' else (previous.removeprefix(MANAGED_SCALE),)
+        updated, managed = update_managed_scale(text, scale, old)
+    if updated != text:
+        atomic_write(marker, f'{PENDING_SCALE}{scale:.9f}\n{previous or ""}\n')
+        atomic_write(config, updated)
+        print(f'== steam: handheld UI scale {scale:.3f} for {width}x{height}')
+    # The legacy marker does not identify the size it was written for.
+    marker_value = f'{MANAGED_SCALE}{scale:.9f}' if managed else ('1' if previous == '1' else 'user')
+    if marker_value != saved_marker or updated != text:
+        atomic_write(marker, marker_value + '\n')
+    return updated != text
 
 
 def seed_once(steam_root, marker_name, seed, message):
@@ -179,6 +254,54 @@ def initialize_screensaver(steam_root):
                      '== steam: no screensaver over a running game')
 
 
+def initialize_screensaver_choice(steam_root):
+    return seed_once(steam_root, 'droiddeck-screensaver-choice-initialized', seed_bouncing_logo,
+                     '== steam: bouncing logo screensaver')
+
+
+def game_resolution(width, height):
+    """Steam's Maximum Game Resolution for a session output: 720 lines in its shape, never narrower than 16:9."""
+    if width < height or height <= GAME_LINES:
+        return None
+    width = max(round(GAME_LINES * width / height / 2) * 2, (GAME_LINES * 16 + 4) // 9 // 2 * 2)
+    return f'{width}x{GAME_LINES}'
+
+
+def account_dir(steam_root):
+    try:
+        users = parse(Path(steam_root, 'config/loginusers.vdf').read_text(errors='replace')).get('users')
+    except (OSError, ValueError):
+        users = None
+    recent = [name for name, entry in users.pairs if name.isdecimal() and isinstance(entry, Block)
+              and entry.get('MostRecent') == '1'] if isinstance(users, Block) else []
+    if len(recent) == 1:
+        return Path(steam_root, 'userdata', str(int(recent[0]) - STEAM_ID_BASE))
+    try:
+        accounts = [d.name for d in Path(steam_root, 'userdata').iterdir() if d.name.isdecimal() and d.name != '0']
+    except OSError:
+        accounts = []
+    return Path(steam_root, 'userdata', accounts[0]) if len(accounts) == 1 else None
+
+
+def initialize_game_resolution(steam_root, width, height):
+    # Steam keeps this per account in localconfig.vdf, which exists only after the account's first session.
+    size = game_resolution(width, height)
+    account = account_dir(steam_root)
+    if size is None or account is None:
+        return False
+    config = account / 'config/localconfig.vdf'
+    marker = config.with_name('droiddeck-game-resolution-initialized')
+    if marker.exists() or not config.exists():
+        return False
+    text = config.read_text()
+    updated, changed = seed_value(text, GAME_RESOLUTION, size, 'UserLocalConfigStore')
+    if changed:
+        atomic_write(config, updated)
+        print(f'== steam: Maximum Game Resolution {size} for a {width}x{height} session')
+    atomic_write(marker, '1\n')
+    return changed
+
+
 if __name__ == '__main__':
     status = 0
     try:
@@ -186,7 +309,12 @@ if __name__ == '__main__':
     except (OSError, ValueError, RecursionError) as error:
         print('== steam: left UI scale unchanged: ' + str(error), file=sys.stderr)
         status = 1
-    for what, step in (('native resolution', initialize_native_resolution), ('screensaver', initialize_screensaver)):
+    try:
+        initialize_game_resolution(sys.argv[1], int(sys.argv[2]), int(sys.argv[3]))
+    except (OSError, ValueError, RecursionError) as error:
+        print('== steam: left Maximum Game Resolution unchanged: ' + str(error), file=sys.stderr)
+        status = 1
+    for what, step in (('native resolution', initialize_native_resolution), ('screensaver', initialize_screensaver), ('screensaver choice', initialize_screensaver_choice)):
         try:
             step(sys.argv[1])
         except (OSError, ValueError, RecursionError) as error:

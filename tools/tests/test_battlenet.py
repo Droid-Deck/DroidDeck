@@ -5,8 +5,9 @@ from pathlib import Path
 import re
 import runpy
 import shutil
+import stat
+import struct
 import tempfile
-import threading
 import time
 import unittest
 from unittest import mock
@@ -56,7 +57,7 @@ class StoreDebugEnvironmentTest(Temp):
     def env(self, values=None):
         debug_dir = self.tmp / "session"
         debug_dir.mkdir(exist_ok=True)
-        base = {"HOME": str(self.tmp), "BL_DEBUG_DIR": str(debug_dir)}
+        base = {"HOME": str(self.tmp), "DD_DEBUG_DIR": str(debug_dir)}
         base.update(values or {})
         return base
 
@@ -68,6 +69,16 @@ class StoreDebugEnvironmentTest(Temp):
         self.assertEqual(result["DXVK_LOG_LEVEL"], "debug")
         self.assertEqual(result["PROTON_LOG_DIR"], str(self.tmp / "session"))
         self.assertIn("+seh", result["WINEDEBUG"])
+
+    def test_store_handoff_does_not_replace_the_running_clients_proton_log(self):
+        self.config(True)
+        with mock.patch.dict(os.environ, self.env({"SteamGameId": "11150221161898442752"}), clear=True):
+            client = BNET["proton_env"]()
+            (self.tmp / "session/steam-11150221161898442752.log").write_text("client\n")
+            handoff = BNET["proton_env"]()
+        self.assertEqual(client["PROTON_LOG_DIR"], str(self.tmp / "session"))
+        self.assertEqual(Path(handoff["PROTON_LOG_DIR"]).parent, self.tmp / "session/proton-runs")
+        self.assertEqual(handoff["DXVK_LOG_PATH"], handoff["PROTON_LOG_DIR"])
 
     def test_store_proton_command_keeps_debug_off_when_disabled(self):
         self.config(False)
@@ -93,8 +104,6 @@ class IdTest(unittest.TestCase):
         self.assertEqual(int(BNET["APP_ID"]), zlib.crc32(b'"droiddeck-battlenet"Battle.net') | 0x80000000)
         found = re.search(r"const val APP_ID = (\d+)L", KOTLIN.read_text())
         self.assertEqual(found.group(1), BNET["APP_ID"])
-        for name in ("FEX_REQUEST", "FEX_RESULT"):
-            self.assertIn('const val %s = "%s"' % (name, BNET[name]), KOTLIN.read_text())
 
 
 class ProtonRunOptionsTest(Temp):
@@ -109,6 +118,8 @@ class ProtonRunOptionsTest(Temp):
         self.write("Steam/compatibilitytools.d/droiddeck-proton-arm64/toolmanifest.vdf",
                    '"manifest"\n{\n  "commandline" "/droiddeck-proton %verb%"\n}\n')
         self.write("Steam/compatibilitytools.d/droiddeck-proton-arm64/droiddeck-proton", b"#!/bin/sh\n", 0o755)
+        self.write("Steam/steamapps/common/Proton Experimental (ARM64)/proton", b"#!/bin/sh\n", 0o755)
+        self.write("Steam/steamapps/common/Proton Experimental (ARM64)/files/bin-arm64/wine", b"#!/bin/sh\n", 0o755)
         self.entry = str(folder / "droiddeck-proton")
         patcher = mock.patch.dict(RUN, {"EXTRA_LIBRARIES": (), "SYSTEM_TOOLS": (), "STATE": str(self.tmp / "state.json"),
                                         "say": lambda message: None})
@@ -180,7 +191,7 @@ class ConfigAndMenuTest(Temp):
         self.assertEqual(config["Client"]["Streaming"]["StreamingEnabled"], "false")
         self.assertEqual(config["Client"]["GameLaunchWindowBehavior"], "2")
         self.assertIsNone(BNET["write_config"](root))
-        path.write_text('{"Client": {"HardwareAcceleration": "false", "GameLaunchWindowBehavior": "0"}, "Games": {"osi": {}}}')
+        path.write_text('{"Client": {"HardwareAcceleration": "false"}, "Games": {"osi": {}}}')
         self.assertEqual(BNET["write_config"](root), "launch 32-bit")
         config = json.loads(path.read_text())
         self.assertEqual(config, {"Client": {"HardwareAcceleration": "false", "GameLaunchWindowBehavior": "2"},
@@ -188,6 +199,29 @@ class ConfigAndMenuTest(Temp):
         path.write_text('{"Client": {"HardwareAcceleration": "true", "GameLaunchWindowBehavior": "2"}}')
         self.assertEqual(BNET["write_config"](root), "acceleration 32-bit")
         self.assertEqual(json.loads(path.read_text())["Client"]["HardwareAcceleration"], "false")
+
+    def test_a_launch_behavior_the_player_chose_is_kept(self):
+        root = str(self.tmp)
+        path = self.config_path()
+        path.parent.mkdir(parents=True)
+        for behavior in ("0", "1"):
+            with self.subTest(behavior):
+                path.write_text('{"Client": {"HardwareAcceleration": "false", "GameLaunchWindowBehavior": "%s"}, '
+                                '"Games": {"s1": {"Run64Bit": "false", "Run64BitSet": "true"}}}' % behavior)
+                self.assertIsNone(BNET["write_config"](root))
+                self.assertEqual(json.loads(path.read_text())["Client"]["GameLaunchWindowBehavior"], behavior)
+                self.assertTrue(BNET["keeps_open"](root))
+
+    def test_only_a_launch_behavior_other_than_exit_keeps_battle_net_open(self):
+        root = str(self.tmp)
+        self.assertFalse(BNET["keeps_open"](root))
+        path = self.config_path()
+        path.parent.mkdir(parents=True)
+        for text in ("{not json", "[1, 2]", '{"Client": "x"}', '{"Client": {}}',
+                     '{"Client": {"GameLaunchWindowBehavior": "2"}}'):
+            with self.subTest(text):
+                path.write_text(text)
+                self.assertFalse(BNET["keeps_open"](root))
 
     def test_starcraft_starts_its_32_bit_client_until_a_player_picks_one(self):
         root = str(self.tmp)
@@ -275,6 +309,37 @@ class DriveTest(Temp):
         self.assertEqual(BNET["install_path"](self.root, str(self.card)), "D:\\")
         self.assertEqual(sorted(os.listdir(self.devices)), ["d:"])
 
+    def test_a_folder_chosen_in_battlenet_on_the_library_drive_is_kept(self):
+        path = Path(BNET["drive_c"](self.root)).joinpath(*BNET["CONFIG"])
+        BNET["write_config"](self.root)
+        self.assertEqual(BNET["write_config"](self.root, str(self.library)), "library")
+        (self.card / "Battle.net").mkdir()
+        config = json.loads(path.read_text())
+        config["Client"]["Install"]["DefaultInstallPath"] = "D:\\Battle.net"
+        path.write_text(json.dumps(config))
+        self.assertIsNone(BNET["write_config"](self.root, str(self.library)))
+        self.assertEqual(json.loads(path.read_text())["Client"]["Install"]["DefaultInstallPath"], "D:\\Battle.net")
+
+    def test_a_chosen_folder_inside_the_native_rootfs_is_not_kept_whatever_its_spacing(self):
+        BNET["write_config"](self.root, str(self.library))
+        rootfs = self.card / "files/linuxfs"
+        (rootfs / "Games").mkdir(parents=True)
+        with mock.patch.dict(os.environ, {"DDNATV_ROOT": str(rootfs)}):
+            for current in ("D:\\files\\linuxfs\\Games", "  D:\\files\\linuxfs\\Games"):
+                self.assertFalse(BNET["chosen_folder"](self.root, current, str(self.library)))
+
+    def test_a_folder_on_another_drive_or_missing_moves_to_the_library(self):
+        path = Path(BNET["drive_c"](self.root)).joinpath(*BNET["CONFIG"])
+        BNET["write_config"](self.root, str(self.library))
+        internal = self.tmp / "root/Games/Stores/Battle.net"
+        internal.mkdir(parents=True)
+        for current in ("Z:" + str(internal), "D:\\Gone"):
+            config = json.loads(path.read_text())
+            config["Client"]["Install"]["DefaultInstallPath"] = current
+            path.write_text(json.dumps(config))
+            self.assertEqual(BNET["write_config"](self.root, str(self.library)), "library")
+            self.assertEqual(json.loads(path.read_text())["Client"]["Install"]["DefaultInstallPath"], "D:\\Games\\Battle.net")
+
     def test_drives_in_use_and_the_ones_proton_owns_are_left_alone(self):
         self.devices.mkdir(parents=True)
         os.symlink("/somewhere/else", self.devices / "d:")
@@ -355,6 +420,134 @@ class DriveTest(Temp):
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         self.assertEqual(os.readlink(self.devices / "d:"), str(self.card))
         self.assertFalse(BNET["move_installs"](self.root))
+
+    def test_the_volume_holding_the_native_rootfs_gets_no_drive(self):
+        rootfs = self.card / "files/linuxfs"
+        library = rootfs / "root/Games/Stores/Battle.net"
+        library.mkdir(parents=True)
+        with mock.patch.dict(os.environ, {"DDNATV_ROOT": str(rootfs)}):
+            self.assertEqual(BNET["install_path"](self.root, str(library)), "Z:/root/Games/Stores/Battle.net")
+            self.assertEqual(BNET["install_path"](self.root, str(self.library)), "Z:" + str(self.library))
+        self.assertFalse(self.devices.exists())
+        self.assertEqual(BNET["install_path"](self.root, str(self.library)), "D:\\Games\\Battle.net")
+
+    def test_games_moved_to_a_drive_holding_the_native_rootfs_go_back_to_the_root_drive(self):
+        rootfs = self.card / "files/linuxfs"
+        game = rootfs / "root/Games/Stores/Battle.net/World of Warcraft"
+        game.mkdir(parents=True)
+        card = self.tmp / "sd"
+        (card / "Diablo").mkdir(parents=True)
+        self.devices.mkdir(parents=True)
+        os.symlink(str(self.card), self.devices / "d:")
+        os.symlink(str(card), self.devices / "e:")
+        client = self.product("battle.net", "C:/Program Files (x86)/Battle.net")
+        sd = self.product("d3", "E:/Diablo")
+        gone = self.product("gone", "D:/files/linuxfs/root/Games/Missing")
+        path = self.database(client, self.product("wowf", "D:/files/linuxfs/root/Games/Stores/Battle.net/World of Warcraft"), sd, gone)
+        before = path.read_bytes()
+        self.assertFalse(BNET["move_installs"](self.root))
+        self.assertEqual(path.read_bytes(), before)
+        with mock.patch.dict(os.environ, {"DDNATV_ROOT": str(rootfs)}):
+            self.assertTrue(BNET["move_installs"](self.root))
+            self.assertEqual(path.read_bytes(), client + self.product("wowf", "Z:/root/Games/Stores/Battle.net/World of Warcraft")
+                             + sd + gone + self.field(7, b"tail"))
+            self.assertFalse(BNET["move_installs"](self.root))
+
+    def rootfs_prefix(self):
+        rootfs = self.card / "files/linuxfs"
+        game = rootfs / "root/Games/Stores/Battle.net/World of Warcraft"
+        game.mkdir(parents=True)
+        card = self.tmp / "sd"
+        card.mkdir()
+        self.devices.mkdir(parents=True)
+        for letter, target in (("d", self.card), ("e", card), ("s", self.card)):
+            os.symlink(str(target), self.devices / (letter + ":"))
+        pfx = self.devices.parent
+        system = pfx / "system.reg"
+        system.write_text('[Software\\\\Uninstall\\\\wow] 1\n'
+                          '"InstallLocation"="D:\\\\files\\\\linuxfs\\\\root\\\\Games\\\\Stores\\\\Battle.net\\\\World of Warcraft"\n'
+                          '"DisplayIcon"="\\"d:\\\\files\\\\linuxfs\\\\root\\\\Games\\\\Wow.exe\\""\n'
+                          '"Card"="E:\\\\Diablo"\n"Other"="AD:\\\\files\\\\linuxfs\\\\x"\n')
+        system.chmod(0o640)
+        config = Path(BNET["drive_c"](self.root)).joinpath(*BNET["CONFIG"])
+        config.parent.mkdir(parents=True)
+        config.write_text(json.dumps({"Client": {"Install": {"DefaultInstallPath": "D:\\files\\linuxfs\\root\\Games\\Stores\\Battle.net"}}}))
+        self.database(self.product("wowf", "D:/files/linuxfs/root/Games/Stores/Battle.net/World of Warcraft"))
+        return rootfs, system, config
+
+    def test_an_unused_drive_holding_the_native_rootfs_is_removed_once_its_paths_use_the_root_drive(self):
+        rootfs, system, config = self.rootfs_prefix()
+        before = system.read_text()
+        self.assertEqual(BNET["drop_rootfs_drives"](self.root), [])
+        self.assertEqual(system.read_text(), before)
+        with mock.patch.dict(os.environ, {"DDNATV_ROOT": str(rootfs)}):
+            self.running = [(5, ["C:\\ProgramData\\Battle.net\\Agent\\Agent.exe"])]
+            self.assertEqual(BNET["drop_rootfs_drives"](self.root), [])
+            self.running = []
+            self.assertEqual(BNET["drop_rootfs_drives"](self.root), [])
+            self.assertTrue(os.path.islink(self.devices / "d:"))
+            self.assertTrue(BNET["move_installs"](self.root))
+            self.assertEqual(BNET["drop_rootfs_drives"](self.root), ["d"])
+        self.assertEqual(sorted(os.listdir(self.devices)), ["e:", "s:"])
+        self.assertEqual(system.read_text(), before.replace("D:\\\\files\\\\linuxfs\\\\root", "Z:\\\\root")
+                         .replace("d:\\\\files\\\\linuxfs\\\\root", "Z:\\\\root"))
+        self.assertEqual(system.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(json.loads(config.read_text())["Client"]["Install"]["DefaultInstallPath"], "Z:\\root\\Games\\Stores\\Battle.net")
+        self.assertTrue(self.card.is_dir())
+        self.assertTrue((rootfs / "root/Games/Stores/Battle.net/World of Warcraft").is_dir())
+
+    def test_a_drive_holding_the_native_rootfs_stays_while_a_path_outside_the_runtime_uses_it(self):
+        rootfs, system, _ = self.rootfs_prefix()
+        system.write_text(system.read_text() + '"Elsewhere"="D:\\\\Other\\\\Game"\n')
+        with mock.patch.dict(os.environ, {"DDNATV_ROOT": str(rootfs)}):
+            self.assertTrue(BNET["move_installs"](self.root))
+            self.assertEqual(BNET["drop_rootfs_drives"](self.root), [])
+        self.assertTrue(os.path.islink(self.devices / "d:"))
+        self.assertIn('"InstallLocation"="Z:\\\\root\\\\Games', system.read_text())
+        self.assertIn('"Elsewhere"="D:\\\\Other\\\\Game"', system.read_text())
+
+    def test_a_drive_holding_the_native_rootfs_stays_while_a_game_outside_the_runtime_is_installed_on_it(self):
+        rootfs, _, _ = self.rootfs_prefix()
+        for folder in ("D:/Other/" + "x" * 40, "D:\\Other\\" + "x" * 39, " D:/Other/" + "x" * 39):
+            with self.subTest(folder=folder):
+                self.database(self.product("wowf", "D:/files/linuxfs/root/Games/Stores/Battle.net/World of Warcraft"),
+                              self.product("other", folder))
+                with mock.patch.dict(os.environ, {"DDNATV_ROOT": str(rootfs)}):
+                    BNET["move_installs"](self.root)
+                    self.assertEqual(BNET["drop_rootfs_drives"](self.root), [])
+                self.assertTrue(os.path.islink(self.devices / "d:"))
+
+    def test_a_path_that_climbs_out_of_the_runtime_keeps_its_drive(self):
+        rootfs, system, _ = self.rootfs_prefix()
+        up = '"Up"="D:\\\\files\\\\linuxfs\\\\root\\\\..\\\\..\\\\Other"\n'
+        system.write_text(system.read_text() + up)
+        with mock.patch.dict(os.environ, {"DDNATV_ROOT": str(rootfs)}):
+            BNET["move_installs"](self.root)
+            self.assertEqual(BNET["drop_rootfs_drives"](self.root), [])
+        self.assertTrue(os.path.islink(self.devices / "d:"))
+        self.assertIn(up, system.read_text())
+        self.assertIn('"InstallLocation"="Z:\\\\root\\\\Games', system.read_text())
+
+    def test_a_config_path_with_escaped_characters_keeps_its_drive(self):
+        rootfs, _, config = self.rootfs_prefix()
+        with mock.patch.dict(os.environ, {"DDNATV_ROOT": str(rootfs)}):
+            BNET["move_installs"](self.root)
+            settings = config.read_text()
+            for text in (settings[:-1] + ', "Other": "D:\\/Other\\/Game"}', settings[:-1] + ', "Other": "D\\u003a/Other/Game"}', '{"Client": '):
+                with self.subTest(text=text):
+                    config.write_text(text)
+                    self.assertEqual(BNET["drop_rootfs_drives"](self.root), [])
+                    self.assertTrue(os.path.islink(self.devices / "d:"))
+            config.write_text(settings)
+            self.assertEqual(BNET["drop_rootfs_drives"](self.root), ["d"])
+
+    def test_an_unreadable_database_keeps_the_drive(self):
+        rootfs, _, _ = self.rootfs_prefix()
+        path = Path(BNET["drive_c"](self.root)) / "ProgramData/Battle.net/Agent/product.db"
+        path.write_bytes(b"\x0a\xff")
+        with mock.patch.dict(os.environ, {"DDNATV_ROOT": str(rootfs)}):
+            self.assertEqual(BNET["drop_rootfs_drives"](self.root), [])
+        self.assertTrue(os.path.islink(self.devices / "d:"))
 
     def test_registrations_stay_while_the_prefix_runs_or_the_database_is_unreadable(self):
         game = self.library / "World of Warcraft"
@@ -656,6 +849,7 @@ class TidyTest(unittest.TestCase):
             "say": lambda message: None,
             "stop": lambda found, wait=0: self.stopped.append(sorted(pid for pid, _ in found)),
             "notify": lambda title, body, icon=None: self.notified.append(title),
+            "keeps_open": lambda root: False,
         })
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -671,6 +865,14 @@ class TidyTest(unittest.TestCase):
         self.assertEqual(closed, [False, False, False, True, False])
         self.assertEqual(self.stopped, [[1, 2, 3]])
         self.assertEqual(self.notified, [])
+
+    def test_battle_net_the_player_set_to_stay_open_is_left_open(self):
+        up = [self.CLIENT, self.PAGE, self.AGENT, self.WINE]
+        tidy = BNET["Tidy"](settle=20, gone=30)
+        with mock.patch.dict(BNET, {"keeps_open": lambda root: True}):
+            closed = self.run_tidy(tidy, [(0, up), (5, up + [self.GAME]), (25, up + [self.GAME]), (60, up + [self.GAME])])
+        self.assertEqual(closed, [False, False, False, False])
+        self.assertEqual(self.stopped, [])
 
     def test_battle_net_beside_a_game_signing_in_with_its_token_is_left_open(self):
         d4 = (6, ["C:\\Program Files (x86)\\Diablo IV\\Diablo IV.exe", "-nostreamline", "-sso", "-launch", "-uid", "fenris"])
@@ -729,36 +931,6 @@ class TidyTest(unittest.TestCase):
         self.assertEqual(self.stopped, [])
 
 
-class FexRequestTest(Temp):
-    def answer(self, text, delay=0.2):
-        def respond():
-            request = self.tmp / BNET["FEX_REQUEST"]
-            deadline = time.monotonic() + 5
-            while not request.exists() and time.monotonic() < deadline:
-                time.sleep(0.02)
-            self.requested = request.read_text()
-            request.unlink()
-            time.sleep(delay)
-            (self.tmp / (BNET["FEX_RESULT"] + ".tmp")).write_text(text + "\n")
-            os.replace(self.tmp / (BNET["FEX_RESULT"] + ".tmp"), self.tmp / BNET["FEX_RESULT"])
-        thread = threading.Thread(target=respond)
-        thread.start()
-        self.addCleanup(thread.join)
-
-    def test_the_apps_answer_comes_back(self):
-        (self.tmp / BNET["FEX_RESULT"]).write_text("ok an-old-answer\n")
-        self.answer("ok FEXCore-2610-d2rfix28-linux.wcp")
-        self.assertEqual(BNET["ask_fex"](str(self.tmp), wait=5), "ok FEXCore-2610-d2rfix28-linux.wcp")
-        self.assertEqual(self.requested, "appid=%s\n" % BNET["APP_ID"])
-        self.assertFalse((self.tmp / BNET["FEX_RESULT"]).exists())
-
-    def test_no_answer_or_no_session_starts_without_one(self):
-        with mock.patch.dict(BNET, {"say": lambda message: None}):
-            self.assertIsNone(BNET["ask_fex"](str(self.tmp), wait=0.3))
-            self.assertIsNone(BNET["ask_fex"](None))
-            self.assertIsNone(BNET["ask_fex"](str(self.tmp / "gone")))
-
-
 class OpenTest(Temp):
     def setUp(self):
         super().setUp()
@@ -767,7 +939,6 @@ class OpenTest(Temp):
         self.alive = []
         self.menu = self.tmp / "droiddeck-battlenet.desktop"
         patcher = mock.patch.dict(BNET, {
-            "ask_fex": lambda launch_dir, wait=0: "ok fex.wcp",
             "say": lambda message: None, "notify": lambda *a, **k: self.calls.append(("notify", a[0])),
             "wine_processes": lambda pfx, proc="/proc": list(self.alive),
             "stop": lambda processes, wait=0: self.calls.append(("stop", [pid for pid, _ in processes])) or self.alive.clear(),
@@ -871,7 +1042,7 @@ class OpenTest(Temp):
         self.alive.extend([(50, [str(client)]), (51, ["C:\\ProgramData\\Battle.net\\Agent\\Agent.9824\\Agent.exe"])])
         started = []
         with mock.patch.object(BNET["subprocess"], "Popen", lambda cmd, **kw: started.append((cmd, kw)) or mock.Mock()), \
-                mock.patch.dict(os.environ, {"BL_DESKTOP": "1"}), \
+                mock.patch.dict(os.environ, {"DD_DESKTOP": "1"}), \
                 mock.patch.dict(BNET, {"CACHE": str(self.tmp / "cache"), "acquire": lambda: self.fail("took the lock")}):
             self.assertIsNone(BNET["show"](self.root, wait=60, poll=0))
         cmd, kw = started[0]
@@ -956,7 +1127,6 @@ class Harness(Temp):
         self.states = []
         self.last = []
         patcher = mock.patch.dict(BNET, {
-            "ask_fex": lambda launch_dir, wait=0: self.calls.append(("fex",)) or "ok fex.wcp",
             "say": lambda message: None, "notify": lambda *a, **k: self.calls.append(("notify", a[0])),
             "wine_processes": self.processes,
             "stop": lambda processes, wait=0: self.calls.append(("stop", sorted(pid for pid, _ in processes))),
@@ -987,7 +1157,7 @@ class LaunchTest(Harness):
         self.states = [[], [], up, up + [(40, self.GAME)], up, up]
         self.assertEqual(BNET["launch"](self.root, "Fen"), 0)
         self.assertEqual(self.calls, [
-            ("fex",), ("start", "Battle.net Launcher.exe", None),
+            ("start", "Battle.net Launcher.exe", None),
             ("spawn", "Battle.net.exe", "run", ["--exec=launch Fen"]),
             ("stop", [10, 11, 12, 13, 14, 30]),
         ])
@@ -1002,7 +1172,7 @@ class LaunchTest(Harness):
         with mock.patch.dict(BNET, {"GAME_SETTLE": 0}):
             self.assertEqual(BNET["launch"](self.root, "Fen"), 0)
         self.assertEqual(self.calls, [
-            ("fex",), ("start", "Battle.net Launcher.exe", None),
+            ("start", "Battle.net Launcher.exe", None),
             ("spawn", "Battle.net.exe", "run", ["--exec=launch Fen"]),
             ("stop", [10, 11, 12, 13, 14, 30]),
             ("stop", [50]),
@@ -1076,7 +1246,7 @@ class LaunchTest(Harness):
         self.install()
         pfx = Path(self.root) / ("steamapps/compatdata/%s/pfx" % BNET["APP_ID"])
         (pfx / "user.reg").write_text("WINE REGISTRY Version 2\n")
-        with mock.patch.dict(os.environ, {"BL_WIDTH": "160", "BL_HEIGHT": "90"}), \
+        with mock.patch.dict(os.environ, {"DD_WIDTH": "160", "DD_HEIGHT": "90"}), \
                 mock.patch.dict(BNET, {"wallpaper_bmp": lambda w, h: b"BM%dx%d" % (w, h)}):
             self.assertTrue(BNET["wallpaper"](self.root))
             self.assertTrue(BNET["wallpaper"](self.root))
@@ -1092,7 +1262,7 @@ class LaunchTest(Harness):
         self.install()
         pfx = Path(self.root) / ("steamapps/compatdata/%s/pfx" % BNET["APP_ID"])
         (pfx / "user.reg").write_text("WINE REGISTRY Version 2\n")
-        with mock.patch.dict(os.environ, {"BL_WIDTH": "2560", "BL_HEIGHT": "1600"}), \
+        with mock.patch.dict(os.environ, {"DD_WIDTH": "2560", "DD_HEIGHT": "1600"}), \
                 mock.patch.dict(BNET, {"wallpaper_bmp": lambda w, h: b"BM%dx%d" % (w, h)}):
             self.assertTrue(BNET["wallpaper"](self.root))
         image = pfx / "drive_c/users/steamuser/AppData/Local/DroidDeck/wallpaper-1152x720.bmp"
@@ -1145,17 +1315,17 @@ class LaunchTest(Harness):
         sizes = {("1280", "720"): 96, ("1920", "1080"): 96, ("2400", "1504"): 120, ("2448", "1848"): 120,
                  ("1080", "2400"): 96, ("3840", "2160"): 192, ("2560", "1600"): 120}
         for (width, height), want in sizes.items():
-            with mock.patch.dict(os.environ, {"BL_WIDTH": width, "BL_HEIGHT": height}):
+            with mock.patch.dict(os.environ, {"DD_WIDTH": width, "DD_HEIGHT": height}):
                 self.assertEqual(BNET["desktop_dpi"](), want, (width, height))
 
     def test_battle_nets_desktop_scale_is_written_once_and_follows_the_size(self):
         self.install()
         pfx = Path(self.root) / ("steamapps/compatdata/%s/pfx" % BNET["APP_ID"])
         (pfx / "user.reg").write_text('WINE REGISTRY Version 2\n\n[Control Panel\\\\Desktop] 1\n"LogPixels"=dword:00000060\n')
-        with mock.patch.dict(os.environ, {"BL_WIDTH": "1280", "BL_HEIGHT": "720"}):
+        with mock.patch.dict(os.environ, {"DD_WIDTH": "1280", "DD_HEIGHT": "720"}):
             self.assertTrue(BNET["dpi"](self.root))
         self.assertEqual((pfx / "user.reg").read_text().count("LogPixels"), 1)
-        with mock.patch.dict(os.environ, {"BL_WIDTH": "2448", "BL_HEIGHT": "1848"}):
+        with mock.patch.dict(os.environ, {"DD_WIDTH": "2448", "DD_HEIGHT": "1848"}):
             self.assertTrue(BNET["dpi"](self.root))
             self.assertTrue(BNET["dpi"](self.root))
         reg = (pfx / "user.reg").read_text()
@@ -1206,10 +1376,10 @@ class LaunchTest(Harness):
                 self.assertFalse(BNET["is_game"](argv))
 
     def test_battle_net_shows_in_the_desktops_window_or_as_the_steam_launch(self):
-        with mock.patch.dict(os.environ, {"BL_DESKTOP": "1", "SteamGameId": "123"}):
+        with mock.patch.dict(os.environ, {"DD_DESKTOP": "1", "SteamGameId": "123"}):
             self.assertEqual(BNET["proton_options"](), ["--window"])
         with mock.patch.dict(os.environ, {"SteamGameId": "11151176786366644224"}):
-            os.environ.pop("BL_DESKTOP", None)
+            os.environ.pop("DD_DESKTOP", None)
             self.assertEqual(BNET["proton_options"](), ["--game-id", "11151176786366644224"])
             os.environ["SteamGameId"] = "0"
             self.assertEqual(BNET["proton_options"](), [])
@@ -1220,32 +1390,32 @@ class LaunchTest(Harness):
             with open(gpu, "w") as out:
                 out.write("#!/bin/sh\n")
             os.chmod(gpu, 0o755)
-            with mock.patch.dict(BNET, {"BIN": tmp}), mock.patch.dict(os.environ, {"BL_DESKTOP": "1"}):
-                os.environ.pop("BL_DESKTOP_GPU", None)
-                os.environ.pop("BL_DESKTOP_GPU_CHILD", None)
+            with mock.patch.dict(BNET, {"BIN": tmp}), mock.patch.dict(os.environ, {"DD_DESKTOP": "1"}):
+                os.environ.pop("DD_DESKTOP_GPU", None)
+                os.environ.pop("DD_DESKTOP_GPU_CHILD", None)
                 self.assertEqual(BNET["desktop_gpu"](), gpu)
                 for choice in ("off", "0", "No", "false"):
-                    os.environ["BL_DESKTOP_GPU"] = choice
+                    os.environ["DD_DESKTOP_GPU"] = choice
                     self.assertIsNone(BNET["desktop_gpu"]())
-                os.environ["BL_DESKTOP_GPU"] = "on"
-                os.environ["BL_DESKTOP_GPU_CHILD"] = "1"
+                os.environ["DD_DESKTOP_GPU"] = "on"
+                os.environ["DD_DESKTOP_GPU_CHILD"] = "1"
                 self.assertIsNone(BNET["desktop_gpu"]())
-                os.environ.pop("BL_DESKTOP_GPU_CHILD")
-                os.environ["BL_DESKTOP"] = "0"
+                os.environ.pop("DD_DESKTOP_GPU_CHILD")
+                os.environ["DD_DESKTOP"] = "0"
                 self.assertIsNone(BNET["desktop_gpu"]())
-                os.environ["BL_DESKTOP"] = "1"
+                os.environ["DD_DESKTOP"] = "1"
                 os.chmod(gpu, 0o644)
                 self.assertIsNone(BNET["desktop_gpu"]())
 
     def test_on_the_gpu_battle_net_fills_the_screen_instead_of_a_window(self):
-        with mock.patch.dict(os.environ, {"BL_DESKTOP": "1", "BL_DESKTOP_GPU_CHILD": "1", "BL_WIDTH": "1280", "BL_HEIGHT": "720", "SteamGameId": "0"}):
+        with mock.patch.dict(os.environ, {"DD_DESKTOP": "1", "DD_DESKTOP_GPU_CHILD": "1", "DD_WIDTH": "1280", "DD_HEIGHT": "720", "SteamGameId": "0"}):
             self.assertEqual(BNET["proton_options"](), ["--desktop", "1280x720"])
 
     def test_under_gamescope_battle_net_gets_a_desktop_of_the_screens_size(self):
-        with mock.patch.dict(os.environ, {"BL_WIDTH": "1280", "BL_HEIGHT": "720", "SteamGameId": "0"}):
-            os.environ.pop("BL_DESKTOP", None)
+        with mock.patch.dict(os.environ, {"DD_WIDTH": "1280", "DD_HEIGHT": "720", "SteamGameId": "0"}):
+            os.environ.pop("DD_DESKTOP", None)
             self.assertEqual(BNET["proton_options"](), ["--desktop", "1280x720"])
-            os.environ["BL_DESKTOP"] = "1"
+            os.environ["DD_DESKTOP"] = "1"
             self.assertEqual(BNET["proton_options"](), ["--window"])
 
     def test_the_library_comes_before_the_action(self):
@@ -1263,7 +1433,7 @@ class LaunchTest(Harness):
                     self.assertEqual(BNET["main"](argv), 2)
             self.assertEqual(BNET["main"](["launch", "Fen"]), 0)
         self.assertEqual(self.calls, [("launch", "Fen")])
-        self.assertEqual(os.environ.get("BL_BATTLENET"), "1")
+        self.assertEqual(os.environ.get("DD_BATTLENET"), "1")
 
 
 class InstallGameTest(Harness):
@@ -1368,6 +1538,133 @@ class AgentTest(Temp):
         self.assertIn('var patch = zone == "cn" ? "cn.patch.battlenet.com.cn" : zone + ".patch.battle.net";', script)
         self.assertIn("+ patch + ':1119/'", script)
 
+    def test_the_driver_maps_game_dir_errors_to_readable_reasons(self):
+        script = BNET["AGENT_SCRIPT"]
+        self.assertIn('if (code == 703) reason = "Battle.net could not access the game folder (error 703)";', script)
+        self.assertIn('if (code == 800) reason = "the game folder already holds a game";', script)
+
+
+class InstallFolderHealTest(Temp):
+    def test_stale_owners_in_the_install_folder_are_cleared(self):
+        roots, notes = [], []
+
+        def heal(root):
+            roots.append(root)
+            return ["Data"], [".", "Data"]
+
+        with mock.patch.object(BNET["runpy"], "run_path", return_value={"heal_shared_data_locked": heal}), \
+                mock.patch.dict(BNET, {"say": notes.append}):
+            BNET["heal_install_folder"](str(self.tmp / "install"))
+        self.assertEqual(roots, [self.tmp / "install"])
+        self.assertEqual(notes, ["cleared 2 stale Windows owners in the game folder; unlocked: Data"])
+
+    def test_a_folder_that_cannot_be_checked_does_not_stop_the_install(self):
+        for error in (OSError("xattrs"), KeyError("heal_shared_data_locked")):
+            with self.subTest(error=error), mock.patch.object(BNET["runpy"], "run_path", side_effect=error):
+                self.assertIsNone(BNET["heal_install_folder"](str(self.tmp / "install")))
+
+    def test_unreadable_install_folder_entries_are_made_writable(self):
+        folder = self.tmp / "install"
+        data = folder / "Data"
+        data.mkdir(parents=True)
+        blocked = data / "data"
+        blocked.write_bytes(b"x")
+        blocked.chmod(0o400)
+        data.chmod(0o500)
+        folder.chmod(0o500)
+        try:
+            with mock.patch.object(BNET["runpy"], "run_path", return_value={"heal_shared_data_locked": lambda root: ([], [])}):
+                BNET["heal_install_folder"](str(folder))
+            self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(data.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(blocked.stat().st_mode), 0o600)
+        finally:
+            folder.chmod(0o700)
+            data.chmod(0o700)
+            blocked.chmod(0o600)
+
+    def test_unreadable_descendants_are_repaired_before_windows_cleanup(self):
+        folder = self.tmp / "install"
+        data = folder / "Data"
+        data.mkdir(parents=True)
+        blocked = data / "payload"
+        blocked.write_bytes(b"x")
+        sibling = self.write("other/payload", "keep", 0o440)
+        linked = self.write("external/payload", "keep", 0o440)
+        (folder / "link").symlink_to(linked.parent, target_is_directory=True)
+        subs = (21, 0x0badf00d, 0x0ddba11, 10122, 1000)
+        sid = bytes([1, len(subs)]) + (5).to_bytes(6, "big") + struct.pack("<5I", *subs)
+        descriptor = b"\x01\x00" + struct.pack("<BBHIIII", 1, 0, 0x8004, len(sid), 0, 0, 0) + sid
+        try:
+            os.setxattr(blocked, "user.wine.sd", descriptor)
+        except OSError:
+            self.skipTest("needs user xattrs")
+        blocked.chmod(0)
+        data.chmod(0o300)
+        folder.chmod(0o2510)
+        scan = os.scandir
+
+        def checked_scan(path):
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode) & 0o700, 0o700)
+            return scan(path)
+
+        try:
+            with mock.patch.object(BNET["os"], "scandir", side_effect=checked_scan):
+                BNET["heal_install_folder"](str(folder))
+            self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o2710)
+            self.assertEqual(stat.S_IMODE(data.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(blocked.stat().st_mode), 0o600)
+            self.assertNotIn("user.wine.sd", os.listxattr(blocked))
+            self.assertEqual(stat.S_IMODE(sibling.stat().st_mode), 0o440)
+            self.assertEqual(stat.S_IMODE(linked.stat().st_mode), 0o440)
+        finally:
+            folder.chmod(0o700)
+            data.chmod(0o700)
+            blocked.chmod(0o600)
+
+    def test_failed_chmod_still_repairs_the_payload_below(self):
+        folder = self.tmp / "install"
+        payload = self.write("install/Data/payload", "x", 0o400)
+        real = os.chmod
+        failing = {str(folder / "Data")}
+
+        def chmod(path, mode, **kwargs):
+            if str(path) in failing:
+                raise PermissionError(1, "denied")
+            return real(path, mode, **kwargs)
+
+        (folder / "Data").chmod(0o500)
+        try:
+            with mock.patch.object(BNET["os"], "chmod", side_effect=chmod):
+                BNET["_heal_install_permissions"](str(folder))
+            self.assertEqual(stat.S_IMODE(payload.stat().st_mode), 0o600)
+        finally:
+            (folder / "Data").chmod(0o700)
+            payload.chmod(0o600)
+
+    def test_permissions_are_repaired_before_windows_owners_are_cleared(self):
+        folder = self.tmp / "install"
+        self.write("install/Data/payload", "x", 0o400)
+        order = []
+        with mock.patch.dict(BNET, {"_heal_install_permissions": lambda f: order.append("permissions")}), \
+                mock.patch.object(BNET["runpy"], "run_path",
+                                  return_value={"heal_shared_data_locked": lambda f: (order.append("owners"), ([], []))[1]}):
+            BNET["heal_install_folder"](str(folder))
+        self.assertEqual(order, ["permissions", "owners"])
+
+    def test_symlinked_roots_and_ancestors_are_not_repaired(self):
+        target = self.tmp / "external"
+        target.mkdir()
+        payload = self.write("external/install/payload", "keep", 0o400)
+        link = self.tmp / "link"
+        link.symlink_to(target, target_is_directory=True)
+        with mock.patch.object(BNET["runpy"], "run_path") as cleanup:
+            for folder in (link, link / "install"):
+                BNET["heal_install_folder"](str(folder))
+                BNET["_heal_install_permissions"](str(folder))
+            cleanup.assert_not_called()
+        self.assertEqual(stat.S_IMODE(payload.stat().st_mode), 0o400)
+
 
 class AgentJobTest(Harness):
     def setUp(self):
@@ -1395,6 +1692,7 @@ class AgentJobTest(Harness):
                                          "stop_leftovers": lambda pfx: True, "CACHE": str(self.tmp / "cache")})
         patcher.start()
         self.addCleanup(patcher.stop)
+        self.child = Child
         popen = mock.patch.object(BNET["subprocess"], "Popen", Child)
         popen.start()
         self.addCleanup(popen.stop)
@@ -1416,10 +1714,30 @@ class AgentJobTest(Harness):
         self.assertEqual(code, 0)
         self.assertTrue(os.path.isdir(folder))
         cmd = self.started[0]
-        self.assertEqual(cmd[:6], ["gamescope", "--backend", "headless", "-w", "640", "-h"])
+        self.assertEqual(cmd[:4], ["/usr/local/bin/droiddeck-headless", str(self.tmp / "cache" / "agent-runtime"), "--log",
+                                   str(self.tmp / "cache" / "agent.log")])
         self.assertEqual(cmd[cmd.index("--") + 2:-1], ["agent-serve", "install", "gryphon", "gryphon", "Z:" + folder, "enUS", "USA", "US"])
         self.assertEqual([kind for kind, _ in self.lines], ["STATE", "PROGRESS", "DONE"])
         self.assertEqual(json.loads(self.lines[-1][1]), {"install_dir": "Z:" + folder, "exe": "WarcraftRumble.exe", "version": "16.1.2.119725"})
+
+    def test_an_install_heals_stale_owners_before_it_starts_the_agent(self):
+        self.install()
+        folder = str(self.tmp / "Games/Battle.net/World of Warcraft")
+        self.files = {".json": json.dumps({"state": 1004, "download_complete": True}),
+                      ".game": json.dumps({"installed": True, "playable": True, "install_dir": "Z:" + folder,
+                                           "local_version": "1"})}
+        events = []
+
+        class Recording(self.child):
+            def __init__(self, cmd, **kwargs):
+                events.append("popen")
+                super().__init__(cmd, **kwargs)
+
+        with mock.patch.dict(BNET, {"heal_install_folder": lambda path: events.append(("heal", path))}), \
+                mock.patch.object(BNET["subprocess"], "Popen", Recording):
+            code = BNET["agent_job"](self.root, "install", "wow", "wow", folder, "enUS", "USA", "US", poll=0)
+        self.assertEqual(code, 0)
+        self.assertEqual(events, [("heal", folder), "popen"])
 
     def test_an_install_on_another_volume_is_handed_over_by_its_drive_once_the_prefix_is_stopped(self):
         self.install()
@@ -1471,7 +1789,9 @@ class AgentJobTest(Harness):
         self.install()
         self.files = {".json": json.dumps({"progress": 1.0}),
                       ".game": json.dumps({"installed": True, "playable": True, "install_dir": "Z:/g", "local_version": "2"})}
-        self.assertEqual(BNET["agent_job"](self.root, "update", "gryphon", poll=0), 0)
+        with mock.patch.dict(BNET, {"heal_install_folder": mock.Mock()}) as values:
+            self.assertEqual(BNET["agent_job"](self.root, "update", "gryphon", poll=0), 0)
+            values["heal_install_folder"].assert_not_called()
         self.assertIn("agent-serve", self.started[0])
         self.assertEqual(json.loads(self.lines[-1][1])["version"], "2")
 
@@ -1622,7 +1942,9 @@ class AgentJobTest(Harness):
     def test_an_uninstall_is_done_once_the_agent_no_longer_lists_it(self):
         self.install()
         self.files = {".json": json.dumps({}), ".game": json.dumps({"installed": False})}
-        self.assertEqual(BNET["agent_job"](self.root, "uninstall", "gryphon", poll=0), 0)
+        with mock.patch.dict(BNET, {"heal_install_folder": mock.Mock()}) as values:
+            self.assertEqual(BNET["agent_job"](self.root, "uninstall", "gryphon", poll=0), 0)
+            values["heal_install_folder"].assert_not_called()
         self.assertEqual(self.lines[-1], ("DONE", json.dumps({"uninstalled": "gryphon"})))
 
     def test_a_gamescope_that_cannot_start_is_reported(self):
@@ -1644,16 +1966,6 @@ class AgentJobTest(Harness):
         path.write_bytes(json.dumps({"state": 1004}).encode("utf-8"))
         self.assertEqual(BNET["read_status"](str(path)), {"state": 1004})
 
-    def test_a_large_agent_log_is_rotated_before_a_job(self):
-        self.install()
-        os.makedirs(self.tmp / "cache")
-        log = self.tmp / "cache" / "agent.log"
-        log.write_bytes(b"x" * (BNET["AGENT_LOG_LIMIT"] + 1))
-        self.files = {".game": json.dumps({"installed": False})}
-        BNET["agent_job"](self.root, "uninstall", "gryphon", poll=0)
-        self.assertEqual((self.tmp / "cache" / "agent.log.1").stat().st_size, BNET["AGENT_LOG_LIMIT"] + 1)
-        self.assertEqual(log.stat().st_size, 0)
-
     def test_it_queues_behind_another_battle_net_job(self):
         self.install()
         self.files = {".game": json.dumps({"installed": False})}
@@ -1668,7 +1980,9 @@ class AgentJobTest(Harness):
         self.assertEqual(BNET["agent_job"](self.root, "uninstall", "gryphon", poll=0), 1)
         self.assertEqual(self.lines[-1][0], "ERROR")
         self.files = {".game": json.dumps({})}
-        self.assertEqual(BNET["agent_job"](self.root, "uninstall", "gryphon", poll=0), 0)
+        with mock.patch.dict(BNET, {"heal_install_folder": mock.Mock()}) as values:
+            self.assertEqual(BNET["agent_job"](self.root, "uninstall", "gryphon", poll=0), 0)
+            values["heal_install_folder"].assert_not_called()
         self.assertEqual(self.lines[-1], ("DONE", json.dumps({"uninstalled": "gryphon"})))
 
     def test_without_battle_net_nothing_starts(self):
@@ -1680,17 +1994,17 @@ class AgentJobTest(Harness):
         self.install()
         self.states = [self.clients() + [(40, self.GAME)], [(40, self.GAME)], []]
         self.files = {".game": json.dumps({"installed": False})}
-        self.assertEqual(BNET["agent_job"](self.root, "uninstall", "gryphon", poll=0), 0)
+        with mock.patch.dict(BNET, {"heal_install_folder": mock.Mock()}) as values:
+            self.assertEqual(BNET["agent_job"](self.root, "uninstall", "gryphon", poll=0), 0)
+            values["heal_install_folder"].assert_not_called()
         self.assertEqual(self.lines[0], ("STATE", "waiting"))
         self.assertEqual(self.lines[1], ("STATE", "starting"))
 
-    def test_gamescope_gets_no_display_but_the_agent_keeps_the_one_gamescope_gives_it(self):
+    def test_the_agent_keeps_the_display_gamescope_gives_it_and_launches_through_the_shared_headless_helper(self):
         self.install()
-        os.environ.update(DISPLAY=":5", WAYLAND_DISPLAY="wayland-1")
         self.files = {".game": json.dumps({"installed": False})}
         BNET["agent_job"](self.root, "uninstall", "gryphon", poll=0)
-        self.assertNotIn("DISPLAY", self.envs[0])
-        self.assertNotIn("WAYLAND_DISPLAY", self.envs[0])
+        self.assertEqual(self.started[0][0], BNET["HEADLESS"])
         self.assertEqual(self.envs[0]["PROTON_USE_XALIA"], "0")
         os.environ["DISPLAY"] = ":0"
         self.assertEqual(BNET["agent_env"]()["DISPLAY"], ":0")

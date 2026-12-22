@@ -21,7 +21,6 @@
     <string name="input_edit_layout">화면에서 편집</string>
     <string name="input_saved_layouts">저장된 레이아웃…</string>
     <string name="input_saved_layouts_hint">레이아웃을 선택하거나 새로 만드세요</string>
-    <string name="input_second_screen_enable">보조 화면 세션 메뉴에서 프로필 컨트롤을 선택하세요. 컨트롤러 메뉴의 프로필 및 보조 화면 선택으로 표시할 컨트롤을 정합니다.</string>
     <string name="input_assign_actions">버튼 동작</string>
     <string name="input_shared_with">%1$s와(과) 공유 중입니다. 편집 내용은 해당 프로필에도 적용됩니다.</string>
     <string name="input_reuse">설정 재사용</string>
@@ -83,7 +82,6 @@
     <string name="input_profile">프로필</string>
     <string name="input_mouse_gestures">마우스 터치패드 제스처</string>
     <string name="input_mouse_gestures_hint">마우스 포인터에 할당된 경우: 탭하여 클릭, 길게 눌러 드래그, 두 손가락으로 스크롤합니다.</string>
-    <string name="input_quick_override_hint">%1$s에는 빠른 메뉴 재정의가 있습니다. 자동을 선택하면 기본 프로필과 저장된 세 부분을 모두 사용합니다.</string>
     <string name="input_route_local">DroidDeck 입력</string>
     <string name="input_axis_action_hint" formatted="false">스틱을 어느 방향으로든 움직이는 동안 유지됩니다: 55% 초과 시 누름, 35% 미만 시 해제. 방향 키로 각 방향을 따로 지정합니다. DroidDeck 명령은 기울기마다 한 번 실행됩니다. 스틱 클릭은 따로 설정합니다.</string>
     <string name="input_contact_action_hint">터치패드를 만지는 동안 유지되고 손을 떼면 해제됩니다. DroidDeck 명령은 터치마다 한 번 실행됩니다. 터치패드 클릭은 따로 설정합니다.</string>
@@ -103,7 +101,6 @@
     <string name="input_shortcut_back_modes">뒤로 · Steam에서는 두 번, 데스크톱에서는 한 번</string>
     <string name="input_shortcut_hold_hint">Steam 모드에서. 뒤로를 길게 누르면 빠른 액세스도 열립니다.</string>
     <string name="input_restore_shortcut">기본값으로 복원</string>
-    <string name="input_second_mode_hint">패널 선택이 기억됩니다. 데스크톱은 두 번째 작업 공간을 열 뿐 세션이나 입력 프로필을 전환하지 않습니다.</string>
     <string name="input_virtual_controller">가상 컨트롤러</string>
     <string name="input_virtual_controller_hint">Steam 또는 게임이 인식하는 컨트롤러 유형입니다.</string>
     <string name="input_touchscreen">터치스크린</string>
@@ -116,6 +113,8 @@
     <string name="input_back_taps_hint">첫 번째 동작: 한 번 탭. 두 번째 동작: 두 번 탭.</string>
     <string name="input_toggle_button">토글 버튼</string>
     <string name="input_toggle_button_hint">탭하여 유지, 다시 탭하여 해제. 메뉴를 열거나 프로필을 전환하면 버튼이 해제됩니다.</string>
+    <string name="input_turbo_button">연사</string>
+    <string name="input_turbo_button_hint">누르고 있는 동안 버튼을 초당 약 10번 누릅니다.</string>
     <string name="input_button_shape">모양</string>
     <string name="input_shape_rounded">둥근 모서리</string>
     <string name="input_shape_pill">알약</string>
@@ -129,4 +128,6 @@
     <string name="input_diagonal_neighbors">인접 방향</string>
     <string name="input_imported_keys_hint">이전 화면 키는 아래에 가져온 프로필로 저장되어 있습니다. 하나를 선택해 사용하거나 편집하세요. 현재 프로필 선택은 유지됩니다.</string>
     <string name="input_import_failed">이전 화면 키를 자동으로 가져올 수 없습니다. 원래 설정이 유지되었습니다.</string>
+    <string name="input_adaptive_capture">적응형 터치 영역</string>
+    <string name="input_library_recovery_saved">이전 컨트롤러 설정이 복구 사본에 저장되었습니다. 현재 프로필은 계속 편집할 수 있습니다.</string>
 </resources>

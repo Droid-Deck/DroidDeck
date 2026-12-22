@@ -1,8 +1,8 @@
 package com.droiddeck.launcher.core
 
+import android.content.Context
 import android.os.Process
 import android.util.Log
-import java.io.BufferedWriter
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
@@ -13,7 +13,7 @@ object SessionLogCapture {
     private const val TAG = "SessionLogCapture"
 
     private var pid = -1
-    private var writer: BufferedWriter? = null
+    private var writer: CappedLogWriter? = null
     private var target: File? = null
     private var syncer: Thread? = null
 
@@ -21,26 +21,21 @@ object SessionLogCapture {
     fun start(target: File, sinceMillis: Long) {
         stop()
         try {
-            val out = target.bufferedWriter()
-            out.write("The app's own log for this session (logcat, this process only).\n")
-            out.write("Lines the app wrote before the session folder existed are in logcat only.\n\n")
-            out.flush()
+            val out = CappedLogWriter(target, false)
+            out.line("The app's own log for this session (logcat, this process only).")
+            out.line("Lines the app wrote before the session folder existed are in logcat only.")
+            out.line("")
             writer = out
             this.target = target
-            pid = HostProcess.start(
+            pid = HostProcess.startUncounted(
                 command(Process.myPid(), sinceMillis),
                 null, target.parentFile, null,
-            ) { line ->
-                synchronized(this) {
-                    try {
-                        writer?.apply { write(line); newLine(); flush() }
-                    } catch (e: Exception) {
-                    }
-                }
-            }
+                onLine = { line ->
+                    synchronized(this) { writer?.line(line) }
+                },
+            )
             if (pid == -1) {
-                out.write("logcat could not be started; this ROM may not hand an app its own entries.\n")
-                out.flush()
+                out.line("logcat could not be started; this ROM may not hand an app its own entries.")
             }
             target.parentFile?.let { syncer = startSyncing(it) }
             Log.i(TAG, "app log -> $target (logcat pid $pid)")
@@ -80,10 +75,7 @@ object SessionLogCapture {
             }
             pid = -1
         }
-        try {
-            writer?.close()
-        } catch (e: Exception) {
-        }
+        writer?.close()
         writer = null
     }
 
@@ -113,7 +105,17 @@ object SessionLogCapture {
         }
     }
 
-    fun dumpMemoryPressure(target: File) {
+    internal const val LMKD_COMMAND = "logcat -d -b main,events -v threadtime -s lowmemorykiller:D killinfo:I" +
+        " | grep -v -E 'pgskip|zoneinfo_parse|polling check|thrashing:' | tail -n 120"
+
+    private fun lowMemoryKiller(context: Context?): String = when {
+        context == null -> "(not captured)\n"
+        !WirelessAdbFix.hasSavedPairing(context) -> "(not captured: pair DroidDeck with Wireless debugging in Settings > Diagnostics)\n"
+        else -> runCatching { WirelessAdbFix.shell(context, LMKD_COMMAND) }
+            .fold({ it.ifBlank { "(no lmkd lines in the log)\n" } }, { "(not captured: ${it.message})\n" })
+    }
+
+    fun dumpMemoryPressure(target: File, context: Context? = null) {
         var temporary: File? = null
         try {
             val staged = File.createTempFile(target.name, ".part", target.parentFile).also { temporary = it }
@@ -150,7 +152,8 @@ object SessionLogCapture {
                         body.isNotEmpty() -> body
                         else -> "(no readable events were returned)\n"
                     } +
-                    "\n/proc/pressure/memory:\n$pressure\n/proc/meminfo:\n$meminfo\n/sys/class/kgsl/kgsl/page_alloc:\n$gpu"
+                    "\n/proc/pressure/memory:\n$pressure\n/proc/meminfo:\n$meminfo\n/sys/class/kgsl/kgsl/page_alloc:\n$gpu" +
+                    "\nAndroid's low memory killer (lmkd), read over Wireless debugging:\n${lowMemoryKiller(context)}"
             )
             Files.move(
                 staged.toPath(), target.toPath(),

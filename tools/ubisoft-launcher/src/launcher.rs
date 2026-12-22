@@ -48,6 +48,7 @@ pub struct Config {
     pub chunks: Vec<(u32, String)>,
     /// Owned products and their ownership type (0 game, 1 add-on).
     pub products: Vec<(u32, u32)>,
+    pub cd_key: String,
 }
 
 fn s(j: &Json, k: &str) -> String {
@@ -67,6 +68,10 @@ impl Config {
         if !saves.ends_with('/') {
             saves.push('/');
         }
+        let cd_key = j.get("products").and_then(|v| v.as_array())
+            .and_then(|a| a.iter().find(|p| p.get("id").and_then(|i| i.as_u64()) == Some(product as u64)))
+            .map(|p| s(p, "cdKey"))
+            .unwrap_or_default();
         let c = Config {
             product,
             exe: s(&j, "exe"),
@@ -90,6 +95,7 @@ impl Config {
             products: j.get("products").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|p| {
                 Some((p.get("id")?.as_u64()? as u32, p.get("type").and_then(|t| t.as_u64()).unwrap_or(0) as u32))
             }).collect()).unwrap_or_default(),
+            cd_key,
         };
         if c.exe.is_empty() || c.ticket.is_empty() {
             return Err("config: exe and ticket are required".into());
@@ -161,7 +167,7 @@ impl Config {
             body = body.uint(5, *id as u64);
         }
         body = body
-            .msg(6, Msg::new().uint(1, self.product as u64).text(2, ""))
+            .msg(6, Msg::new().uint(1, self.product as u64).text(2, &self.cd_key))
             .uint(7, 0)
             .text(8, &self.ticket);
         if wants.map_or(true, |w| w.install) {
@@ -338,6 +344,8 @@ pub fn announced(body: &[u8]) -> Option<(Option<u32>, Option<u32>)> {
 pub enum AuxReq<'a> {
     Init(u64),
     Activate(u64, &'a [u8]),
+    Invalidate(u64),
+    BurnTicket(u64),
     Other(u64),
 }
 
@@ -348,8 +356,14 @@ pub fn aux_request(body: &[u8]) -> AuxReq<'_> {
     let Some(activate) = pb::sub(&f, 3) else {
         return if pb::has(&f, 2) { AuxReq::Init(rid) } else { AuxReq::Other(rid) };
     };
-    let token = pb::fields(activate)
-        .and_then(|a| pb::sub(&a, 2).and_then(pb::fields))
+    let Some(a) = pb::fields(activate) else { return AuxReq::Other(rid) };
+    if pb::has(&a, 1) && !pb::has(&a, 2) {
+        return AuxReq::Invalidate(rid);
+    }
+    if pb::has(&a, 3) && !pb::has(&a, 2) {
+        return AuxReq::BurnTicket(rid);
+    }
+    let token = pb::sub(&a, 2).and_then(pb::fields)
         .and_then(|t| t.iter().find_map(|(n, v)| match v { Value::Bytes(b) if *n == 2 => Some(*b), _ => None }));
     match token {
         Some(t) => AuxReq::Activate(rid, t),
@@ -365,6 +379,15 @@ pub fn aux_init(rid: u64, pid: u32) -> Vec<u8> {
     Msg::new().uint(1, rid).msg(2, init).0
 }
 
+pub fn aux_invalidated(rid: u64) -> Vec<u8> {
+    Msg::new().uint(1, rid).msg(3, Msg::new()).0
+}
+
+pub fn aux_no_burn_ticket(rid: u64) -> Vec<u8> {
+    let answer = Msg::new().uint(2, 3).uint(3, 3);
+    Msg::new().uint(1, rid).msg(3, Msg::new().msg(3, answer)).0
+}
+
 pub fn aux_token(rid: u64, game_token: &[u8]) -> Vec<u8> {
     let answer = Msg::new().uint(2, 1).uint(3, 0).bytes(4, game_token).bytes(5, b"");
     Msg::new().uint(1, rid).msg(3, Msg::new().msg(2, answer)).0
@@ -378,6 +401,32 @@ mod tests {
         Config::parse(r#"{"productId":109,"exe":"Z:/games/sc/system/splintercell.exe","workdir":"Z:/games/sc","ticket":"T",
             "account":{"userId":"u1","username":"name","nameOnPlatform":"name","email":"e@x","country":"US"},
             "owned":[82],"appId":"a-b","saves":"Z:/saves/u1/109","chunks":[{"id":0,"tags":""},{"id":64,"tags":"custo05"}]}"#).unwrap()
+    }
+
+    fn game_cd_keys(rsp: &[u8]) -> Vec<(Option<u64>, Option<Vec<u8>>)> {
+        let init = pb::fields(pb::sub(&pb::fields(rsp).unwrap(), 1).unwrap()).unwrap();
+        init.iter().filter(|(n, _)| *n == 6).map(|(_, v)| {
+            let key = pb::fields(match v { Value::Bytes(b) => b, _ => panic!() }).unwrap();
+            (pb::num(&key, 1), pb::sub(&key, 2).map(|k| k.to_vec()))
+        }).collect()
+    }
+
+    #[test]
+    fn the_session_hands_the_game_its_own_cd_key() {
+        let c = Config::parse(r#"{"productId":46,"exe":"Z:/games/fc3/bin/farcry3.exe","ticket":"T",
+            "products":[{"id":82,"type":1,"cdKey":"ADDON-KEY"},{"id":46,"type":0,"cdKey":"GAME-KEY"}]}"#).unwrap();
+        assert_eq!(c.cd_key, "GAME-KEY");
+        assert_eq!(game_cd_keys(&c.session(None)), vec![(Some(46), Some(b"GAME-KEY".to_vec()))]);
+        assert_eq!(c.products, vec![(82, 1), (46, 0)]);
+    }
+
+    #[test]
+    fn a_game_without_a_cd_key_keeps_an_empty_entry() {
+        let c = config();
+        assert_eq!(c.cd_key, "");
+        assert_eq!(game_cd_keys(&c.session(None)), vec![(Some(109), Some(Vec::new()))]);
+        let other = Config::parse(r#"{"productId":109,"exe":"x.exe","ticket":"T","products":[{"id":82,"type":0,"cdKey":"OTHER"}]}"#).unwrap();
+        assert_eq!(game_cd_keys(&other.session(None)), vec![(Some(109), Some(Vec::new()))]);
     }
 
     #[test]
@@ -474,6 +523,30 @@ mod tests {
         let activate = Msg::new().uint(1, 2).msg(3, Msg::new().msg(2, Msg::new().bytes(2, b"challenge").uint(3, 0)));
         assert!(matches!(aux_request(&activate.0), AuxReq::Activate(2, b"challenge")));
         assert!(matches!(aux_request(&Msg::new().uint(1, 1).msg(2, Msg::new().uint(1, 109)).0), AuxReq::Init(1)));
+    }
+
+    #[test]
+    fn an_invalidation_is_recognised_and_acknowledged_with_an_empty_activation() {
+        let req = Msg::new().uint(1, 5).msg(3, Msg::new().msg(1, Msg::new()));
+        assert!(matches!(aux_request(&req.0), AuxReq::Invalidate(5)));
+        let rsp = pb::fields(&aux_invalidated(5)).unwrap().into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+        assert_eq!(rsp, vec![1, 3]);
+        assert_eq!(pb::sub(&pb::fields(&aux_invalidated(5)).unwrap(), 3), Some(&b""[..]));
+        let burn = Msg::new().uint(1, 6).msg(3, Msg::new().msg(3, Msg::new().bytes(2, b"t")));
+        assert!(matches!(aux_request(&burn.0), AuxReq::BurnTicket(6)));
+    }
+
+    #[test]
+    fn a_burn_ticket_request_is_answered_with_a_connection_error() {
+        let rsp = aux_no_burn_ticket(6);
+        let top = pb::fields(&rsp).unwrap();
+        assert_eq!(pb::num(&top, 1), Some(6));
+        let activate = pb::fields(pb::sub(&top, 3).unwrap()).unwrap();
+        assert!(!pb::has(&activate, 2));
+        let burn = pb::fields(pb::sub(&activate, 3).unwrap()).unwrap();
+        assert_eq!(pb::num(&burn, 2), Some(3));
+        assert_eq!(pb::num(&burn, 3), Some(3));
+        assert!(!pb::has(&burn, 4));
     }
 
     #[test]

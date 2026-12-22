@@ -112,7 +112,15 @@ class PreloadSnapshotTest(unittest.TestCase):
 
     def test_x86_container_recipe_changes_rebuild_x86_only(self):
         script = self.root / 'tools/components/recipes/x86-preloads.sh'
-        script.write_text(script.read_text().replace('debian:bullseye', 'debian:bookworm'))
+        script.write_text(script.read_text().replace('linux/amd64', 'linux/arm64'))
+        result, _, _ = self.restore()
+        self.assertEqual(result, dict(arm64=True, x86=False))
+
+    def test_debian_image_pin_change_rebuilds_x86_only(self):
+        pin = self.root / 'tools/linuxfs/debian-image.env'
+        current = pin.read_text()
+        digest = current.split('@sha256:', 1)[1].strip()
+        pin.write_text(current.replace(digest, 'f' * 64))
         result, _, _ = self.restore()
         self.assertEqual(result, dict(arm64=True, x86=False))
 
@@ -123,7 +131,7 @@ class PreloadSnapshotTest(unittest.TestCase):
 
     def test_forged_binary_hash_cannot_prove_main_origin(self):
         data = copy.deepcopy(self.data)
-        data['outputs']['libblsession.so'] = 'f' * 64
+        data['outputs']['libddsession.so'] = 'f' * 64
         with patch.object(snapshots, 'artifact_bytes', return_value=self.binaries):
             with self.assertRaisesRegex(ValueError, 'original main APK'):
                 snapshots.prove_origin(data, self.root / 'cache', self.root)
@@ -179,7 +187,7 @@ class PreloadSnapshotTest(unittest.TestCase):
             snapshots.unpack(self.content + b'tampered', self.data)
 
     def test_missing_duplicate_or_traversal_entries_are_rejected(self):
-        for files in ({}, {'../escaped': b'bad'}, {'libblsession.so': b'wrong'}):
+        for files in ({}, {'../escaped': b'bad'}, {'libddsession.so': b'wrong'}):
             content = archive(files)
             data = dict(self.data, archive_sha256=snapshots.sha(content))
             with self.subTest(names=list(files)), self.assertRaises(ValueError):

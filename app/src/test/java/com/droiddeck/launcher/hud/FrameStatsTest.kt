@@ -6,6 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.random.Random
+import kotlin.math.roundToInt
 
 class FrameStatsTest {
     private class Mango {
@@ -82,7 +83,7 @@ class FrameStatsTest {
     }
 
     @Test fun guestFrameTimesMoveByThePausedSessionsClockShift() {
-        val control = java.io.File.createTempFile("bl-clock", null)
+        val control = java.io.File.createTempFile("dd-clock", null)
         try {
             control.writeBytes(java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(62_283_930_706L).array())
             val feed = GameFrameFeed(java.io.File("/nonexistent/droiddeck-hud/frames"), clockControl = control)
@@ -155,6 +156,26 @@ class FrameStatsTest {
         assertEquals(3000f, stats.graphMaxMs(), 0.01f)
     }
 
+    @Test fun lowsUseOnlyTheLastWindowAfterWrapAndReset() {
+        val stats = FrameStats()
+        val random = Random(29)
+        var now = 1_000_000_000L
+        for (count in listOf(FrameStats.LOWS_FRAMES + 137, 321)) {
+            stats.reset()
+            val samples = List(count) { random.nextLong(1_000_000, 80_000_000) }
+            for (time in samples) {
+                now += time
+                stats.add(time, now)
+            }
+            val sorted = samples.takeLast(FrameStats.LOWS_FRAMES).sorted()
+            fun fps(p: Double) = (1e9 / sorted[(sorted.lastIndex * p).roundToInt()]).toFloat()
+            val lows = stats.lows(now)
+            assertEquals(fps(0.99), lows.low1Fps, 0f)
+            assertEquals(fps(0.999), lows.low01Fps, 0f)
+            assertEquals(fps(0.9999), lows.low001Fps, 0f)
+        }
+    }
+
     @Test fun resetStartsOver() {
         val stats = FrameStats()
         var now = 1_000_000_000L
@@ -169,6 +190,7 @@ class FrameStatsTest {
         assertEquals("DXVK", GameFrameFeed.engineLabel("DXVK"))
         assertEquals("VKD3D", GameFrameFeed.engineLabel("vkd3d"))
         assertEquals("ZINK", GameFrameFeed.engineLabel("mesa zink"))
+        assertEquals("METAL", GameFrameFeed.engineLabel("Machlator"))
         assertEquals("GAMESCOPE", GameFrameFeed.engineLabel("gamescope"))
         assertEquals("GAMESCOPE", GameFrameFeed.engineLabel(""))
         assertEquals("VULKAN", GameFrameFeed.engineLabel("UnityEngine"))

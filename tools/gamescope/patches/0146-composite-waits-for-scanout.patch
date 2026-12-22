@@ -1,0 +1,106 @@
+diff --git a/src/output_image_pick.hpp b/src/output_image_pick.hpp
+new file mode 100644
+index 0000000..193d9de
+--- /dev/null
++++ b/src/output_image_pick.hpp
+@@ -0,0 +1,50 @@
++#pragma once
++#include <cstdint>
++#include <poll.h>
++
++namespace gamescope
++{
++struct OutputImagePick
++{
++    uint32_t image;
++    bool scanoutPending;
++};
++
++template <typename Held, typename Busy>
++inline OutputImagePick PickOutputImage( uint32_t count, uint32_t first, uint32_t last, uint32_t deferred,
++    Held &&held, Busy &&busy )
++{
++    for ( int pass = 0; pass < 2; pass++ )
++    {
++        for ( uint32_t i = 0; i < count; i++ )
++        {
++            const uint32_t image = ( first + i ) % count;
++            if ( count > 3 && ( image == last || image == deferred ) )
++                continue;
++            if ( held( image ) )
++                continue;
++            const bool pending = busy( image );
++            if ( pass == 0 && pending )
++                continue;
++            return { image, pending };
++        }
++    }
++    return { first, busy( first ) };
++}
++
++inline bool DmabufScanoutPending( int fd )
++{
++    if ( fd < 0 )
++        return false;
++    pollfd p = { .fd = fd, .events = POLLOUT, .revents = 0 };
++    return poll( &p, 1, 0 ) == 0;
++}
++
++inline void WaitDmabufScanout( int fd, int timeoutMs )
++{
++    if ( fd < 0 )
++        return;
++    pollfd p = { .fd = fd, .events = POLLOUT, .revents = 0 };
++    poll( &p, 1, timeoutMs );
++}
++}
+diff --git a/src/rendervulkan.cpp b/src/rendervulkan.cpp
+index 1d3a80c..3668a10 100644
+--- a/src/rendervulkan.cpp
++++ b/src/rendervulkan.cpp
+@@ -37,6 +37,7 @@
+ #include "steamcompmgr.hpp"
+ #include "log.hpp"
+ #include "Utils/Process.h"
++#include "output_image_pick.hpp"
+ 
+ #include "cs_composite_blit.h"
+ #include "cs_composite_blur.h"
+@@ -4297,18 +4298,29 @@ static bool vulkan_output_image_held( uint32_t nImage )
+ 	return false;
+ }
+ 
++static bool vulkan_output_image_scanout_pending( uint32_t nImage )
++{
++	for ( const auto &pImage : { g_output.outputImages[ nImage ], g_output.outputImagesPartialOverlay[ nImage ] } )
++	{
++		if ( pImage != nullptr && pImage->GetBackendFb() != nullptr && gamescope::DmabufScanoutPending( pImage->dmabuf().fd[0] ) )
++			return true;
++	}
++	return false;
++}
++
+ static uint32_t vulkan_free_output_image( uint32_t nFirst )
+ {
+-	const uint32_t uCount = g_output.outputImages.size();
+-	for ( uint32_t i = 0; i < uCount; i++ )
++	const gamescope::OutputImagePick pick = gamescope::PickOutputImage( g_output.outputImages.size(), nFirst,
++		g_output.nLastOutImage, g_output.nDeferredOutImage, vulkan_output_image_held, vulkan_output_image_scanout_pending );
++	if ( pick.scanoutPending )
+ 	{
+-		const uint32_t nImage = ( nFirst + i ) % uCount;
+-		if ( uCount > 3 && ( nImage == g_output.nLastOutImage || nImage == g_output.nDeferredOutImage ) )
+-			continue;
+-		if ( !vulkan_output_image_held( nImage ) )
+-			return nImage;
++		for ( const auto &pImage : { g_output.outputImages[ pick.image ], g_output.outputImagesPartialOverlay[ pick.image ] } )
++		{
++			if ( pImage != nullptr && pImage->GetBackendFb() != nullptr )
++				gamescope::WaitDmabufScanout( pImage->dmabuf().fd[0], 100 );
++		}
+ 	}
+-	return nFirst;
++	return pick.image;
+ }
+ 
+ std::optional<uint64_t> vulkan_composite( struct FrameInfo_t *frameInfo, gamescope::Rc<CVulkanTexture> pPipewireTexture, bool partial, gamescope::Rc<CVulkanTexture> pOutputOverride, bool increment, std::unique_ptr<CVulkanCmdBuffer> pInCommandBuffer )

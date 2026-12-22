@@ -205,6 +205,36 @@ class WinCompSourcesTest {
         assertEquals("GOG", picks.getValue("vcredist2015_dll").kind)
     }
 
+    @Test fun nativeD3dxSelectsItsEffectCompilersForEveryAutomaticSource() {
+        val catalog = listOf(ready("d3dx9"), ready("d3dcompiler_42"), ready("d3dcompiler_43")).associateBy { it.name }
+        for (origin in WinCompSources.Origin.values()) {
+            val finding = WinCompSources.Finding("d3dx9", "DirectX", origin, true)
+            val picks = AutoComponents.autoPicks(listOf(finding), catalog)
+            assertEquals(setOf("d3dx9", "d3dcompiler_42", "d3dcompiler_43"), picks.keys)
+            assertEquals(origin.name, picks.getValue("d3dcompiler_43").kind)
+            assertEquals(picks.getValue("d3dx9").args, picks.getValue("d3dcompiler_43").args)
+            assertEquals(setOf("d3dx9"), AutoComponents.autoPicks(listOf(finding), catalog, mapOf("d3dx9" to false)).keys)
+            assertTrue(AutoComponents.autoPicks(listOf(finding.copy(auto = false)), catalog).isEmpty())
+        }
+        assertEquals(setOf("d3dcompiler_42", "d3dcompiler_43"),
+            AutoComponents.autoPicks(emptyList(), catalog, mapOf("d3dx9" to true)).keys)
+        assertTrue(AutoComponents.autoPicks(emptyList(), catalog, mapOf("xact" to true)).isEmpty())
+    }
+
+    @Test fun effectCompilerSelectionKeepsIndependentFindingsAndSkipsUnavailableComponents() {
+        val catalog = listOf(ready("d3dx9"), ready("d3dcompiler_43"),
+            WinComponents.Component("d3dcompiler_42", "", "", "broken", emptyList(), emptyList())).associateBy { it.name }
+        val findings = listOf(
+            WinCompSources.Finding("d3dx9", "DirectX", WinCompSources.Origin.GOG, true),
+            WinCompSources.Finding("d3dcompiler_43", "Compiler", WinCompSources.Origin.STEAM, true),
+        )
+        val picks = AutoComponents.autoPicks(findings, catalog)
+        assertEquals(setOf("d3dx9", "d3dcompiler_43"), picks.keys)
+        assertEquals("STEAM", picks.getValue("d3dcompiler_43").kind)
+        assertEquals(picks.keys, AutoComponents.autoPicks(findings, catalog, mapOf("d3dx9" to false)).keys)
+        assertEquals(setOf("d3dx9"), AutoComponents.autoPicks(findings.take(1), catalog - "d3dcompiler_43").keys)
+    }
+
     @Test fun theUsersSwitchWinsOverAnAutoPickEitherWay() {
         val key = "12345"
         WinComponents.setAuto(app, key, mapOf("d3dx9" to WinComponents.AutoReason("GOG", listOf("DirectX")), "xact" to WinComponents.AutoReason("GOG", listOf("XACT"))))
@@ -277,6 +307,42 @@ class WinCompSourcesTest {
             AutoComponents.online = { c -> AutoComponents.isOnline(c) }
             AutoComponents.gameRunning = { false }
         }
+    }
+
+    @Test fun installedD3dxGainsCompilersWithoutReplacingUserChoices() = withFakeWorker {
+        AutoComponents.catalogOf = { _, _ -> catalog3 + ready("d3dcompiler_42") + ready("d3dcompiler_43") }
+        installedNow.addAll(catalog3.map { it.name })
+        val game = payback()
+        WinComponents.setUser(app, "1262580", "d3dcompiler_42", false)
+        AutoComponents.queueGame(app, game, asked = true)
+        assertEquals(listOf("d3dcompiler_43"), downloaded)
+        assertEquals(setOf("d3dx9", "vcredist2013_dll", "vcredist2019_dll", "d3dcompiler_43"), WinComponents.picks(app, "1262580").toSet())
+        assertEquals(mapOf("d3dcompiler_42" to false), WinComponents.selection(app, "1262580").user)
+        assertTrue(AutoComponents.Pending.ids(app, "1262580").isEmpty())
+        AutoComponents.queueGame(app, game, asked = true)
+        assertEquals(listOf("d3dcompiler_43"), downloaded)
+        WinComponents.setUser(app, "1262580", "d3dx9", false)
+        AutoComponents.queueGame(app, game, asked = true)
+        assertEquals(setOf("vcredist2013_dll", "vcredist2019_dll"), WinComponents.picks(app, "1262580").toSet())
+    }
+
+    @Test fun manuallySelectedD3dxQueuesCompilersBeforeLaunch() = withFakeWorker {
+        AutoComponents.catalogOf = { _, _ -> catalog3 + ready("d3dcompiler_42") + ready("d3dcompiler_43") }
+        installedNow.add("d3dx9")
+        val game = game(tmp.newFolder("ManualEffects"), Library.ADDED)
+        val key = AutoComponents.appKey(game)!!
+        WinComponents.setUser(app, key, "d3dx9", true)
+        WinComponents.setUser(app, key, "d3dcompiler_42", false)
+        session = true
+        gameUp = true
+        assertTrue(AutoComponents.prepareLaunch(app, game))
+        assertEquals(listOf("d3dcompiler_43"), AutoComponents.Pending.ids(app, key))
+        assertTrue(downloaded.isEmpty())
+        gameUp = false
+        AutoComponents.drain(app)
+        assertEquals(listOf("d3dcompiler_43"), downloaded)
+        assertEquals(setOf("d3dx9", "d3dcompiler_43"), WinComponents.picks(app, key).toSet())
+        assertTrue(AutoComponents.Pending.ids(app, key).isEmpty())
     }
 
     @Test fun anExplicitCheckRefreshesTheCatalogAndAnOfflineCheckUsesTheCache() = withFakeWorker {
@@ -706,9 +772,10 @@ class WinCompSourcesTest {
     }
 
 
-    private fun manifest(dir: File, appId: Int, state: Int, time: Long) =
+    private fun manifest(dir: File, appId: Int, state: Int, time: Long, build: String? = null) =
         File(dir, "appmanifest_$appId.acf").apply {
-            writeText("\"AppState\"\n{\n\t\"appid\"\t\t\"$appId\"\n\t\"name\"\t\t\"Audiosurf\"\n\t\"installdir\"\t\t\"Audiosurf\"\n\t\"StateFlags\"\t\t\"$state\"\n}\n")
+            val buildLine = build?.let { "\t\"buildid\"\t\t\"$it\"\n" }.orEmpty()
+            writeText("\"AppState\"\n{\n\t\"appid\"\t\t\"$appId\"\n\t\"name\"\t\t\"Audiosurf\"\n\t\"installdir\"\t\t\"Audiosurf\"\n\t\"StateFlags\"\t\t\"$state\"\n$buildLine}\n")
             setLastModified(time)
         }
 
@@ -717,14 +784,47 @@ class WinCompSourcesTest {
         manifest(steamapps, 12900, 1026, 1_000_000L)
         manifest(steamapps, 570, 4, 1_000_000L)
         val watch = SessionInstalls.Watch { listOf(steamapps) }
-        assertTrue(watch.poll().isEmpty())
-        assertTrue(watch.poll().isEmpty())
+        assertTrue(watch.poll().installed.isEmpty())
+        assertTrue(watch.poll().installed.isEmpty())
         manifest(steamapps, 12900, 4, 2_000_000L)
         manifest(steamapps, 440, 4, 2_000_000L)
-        val done = watch.poll()
+        val done = watch.poll().installed
         assertEquals(setOf(12900, 440), done.map { it.appId }.toSet())
         assertEquals(File(steamapps, "common/Audiosurf"), SessionInstalls.gameOf(done.first { it.appId == 12900 }).gameFiles)
-        assertTrue(watch.poll().isEmpty())
+        assertTrue(watch.poll().installed.isEmpty())
+    }
+
+    @Test fun aNewBuildFinishedBetweenPollsIsAnUpdateAndARewriteIsNothing() {
+        val steamapps = tmp.newFolder("steamapps")
+        manifest(steamapps, 4427310, 4, 1_000_000L, build = "100")
+        manifest(steamapps, 570, 4, 1_000_000L)
+        val watch = SessionInstalls.Watch { listOf(steamapps) }
+        watch.poll()
+        manifest(steamapps, 4427310, 4, 2_000_000L, build = "100")
+        manifest(steamapps, 570, 4, 2_000_000L)
+        watch.poll().let { assertTrue(it.installed.isEmpty()); assertTrue(it.updated.isEmpty()) }
+        manifest(steamapps, 4427310, 4, 3_000_000L, build = "200")
+        manifest(steamapps, 570, 4, 3_000_000L, build = "7")
+        watch.poll().let {
+            assertTrue(it.installed.isEmpty())
+            assertEquals(listOf(4427310), it.updated.map { m -> m.appId })
+            assertEquals("200", it.updated.single().buildId)
+        }
+        manifest(steamapps, 4427310, 6, 4_000_000L, build = "300")
+        watch.poll().let { assertTrue(it.installed.isEmpty()); assertTrue(it.updated.isEmpty()) }
+        manifest(steamapps, 4427310, 4, 5_000_000L, build = "300")
+        watch.poll().let { assertEquals(listOf(4427310), it.installed.map { m -> m.appId }); assertTrue(it.updated.isEmpty()) }
+    }
+
+    @Test fun aProtonFinishingInTheSessionIsToldApartFromAGame() {
+        val steamapps = tmp.newFolder("steamapps")
+        File(steamapps, "common/Proton Experimental (ARM64)/files/lib/wine").mkdirs()
+        File(steamapps, "common/Proton Experimental (ARM64)/proton").writeText("#!/bin/sh\n")
+        File(steamapps, "common/Audiosurf").mkdirs()
+        val proton = SessionInstalls.Manifest(4427310, "Proton Experimental (ARM64)", "Proton Experimental (ARM64)", true, steamapps)
+        assertTrue(SessionInstalls.isProton(proton))
+        assertFalse(SessionInstalls.isProton(SessionInstalls.Manifest(12900, "Audiosurf", "Audiosurf", true, steamapps)))
+        assertFalse(SessionInstalls.isProton(SessionInstalls.Manifest(1, "Gone", "Gone", true, steamapps)))
     }
 
     @Test fun anInSessionJobWaitsWhileAGameRunsThenReadiesItsComponents() = withFakeWorker {

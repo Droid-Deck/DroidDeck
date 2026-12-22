@@ -6,6 +6,8 @@ dpkg
 flatpak
 fontconfig
 gamescope
+gir1.2-ibus-1.0
+ibus
 libegl-mesa0
 libgl1-mesa-dri
 libluajit-5.1-2
@@ -16,4 +18,5 @@ mesa-libgallium
 mesa-vulkan-drivers
 python3
 python3-gi
+python3-ibus-1.0
 xwayland

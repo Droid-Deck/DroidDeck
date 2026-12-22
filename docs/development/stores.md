@@ -26,6 +26,7 @@ Library pages are `app:<appId>` for an installed game and `app:<store>:<id>` for
     .droiddeck-store.json      the sidecar (below)
     .droiddeck-launch.bat      only when the game needs arguments or environment (Epic, Amazon)
     .droiddeck-epic-code       one-shot, written right before an Epic launch, read and deleted by the .bat
+    .droiddeck-epic-ovt        Epic ownership token, rewritten with each code for games whose catalog item sets OwnershipToken
 ```
 
 The default root is the app's internal storage - the runtime's tree, `/root/Games/Stores`, no bind
@@ -197,6 +198,13 @@ The appid Steam derives (CRC32 of the quoted exe plus the name, high bit set) is
 listing carries, so the live add and the writer never disagree. Uninstall removes the folder and the
 listing drops the entry; the live client is asked to remove it too.
 
+`droiddeck-steam-shortcuts` merges each entry against the one Steam holds: a Target or Start In
+edited in Steam survives the client's restart. A target whose file is gone is not an edit to keep -
+it can only fail before the game starts - so the listing's exe replaces it, checked in the guest
+where the shortcut's paths live, as long as the folder holding it exists (a missing folder can be an
+unmounted card). #694 was a hand-typed Target that outlived the game update that removed its file,
+so every launch died with Wine's `Failed to create process ...: 2` before the game ran.
+
 `Library.SteamGame.source` is `steam`, `gog`, `epic`, `amazon` or `added`; the Library shows it as
 a chip on every tile and in the hero, and filters by it.
 
@@ -209,7 +217,11 @@ game that needs arguments or environment gets `.droiddeck-launch.bat` (`StoreLau
 `.droiddeck-epic-code` when present, deletes it, and passes
 `-AUTH_LOGIN=unused -AUTH_PASSWORD=<code> -AUTH_TYPE=exchangecode` on the game's command line only;
 the variable it read the code into is cleared on that same line, so nothing of it is left in the
-game's environment. A launcher from an earlier build is rewritten before the next Epic launch.
+game's environment. When the game's catalog item sets `OwnershipToken` (usually Denuvo titles),
+`StoreLaunch.epicCode` also fetches the account's ownership token, as the Epic
+client and Legendary do, into `.droiddeck-epic-ovt`, and the signed path adds
+`-epicovt="<that file>"`. Without it these games show "Please use the Epic launcher to start the
+game". A launcher from an earlier build is rewritten before the next Epic launch.
 
 The code is minted for every launch, wherever it starts. The game page calls
 `StoreLaunch.prepare` before they launch; the compat tool (`droiddeck-proton`,
@@ -217,7 +229,8 @@ The code is minted for every launch, wherever it starts. The game page calls
 client's Play button included. It finds the store launcher among Steam's arguments, reads the
 sidecar beside it, and for an Epic game asks the app through `<session>/stores/req` and `resp`
 (`StoreLaunchRequests` → `StoreLaunch.epicCode`), waiting up to 5 s; the app writes the code into
-the game's folder itself. Each attempt logs `epic launch id=… code=yes|no reason=…`, never the code.
+the game's folder itself, then claims the request so the wrapper keeps waiting while it fetches the
+ownership token, which is published by rename so the `.bat` never sees a partial file. Each attempt logs `epic launch id=… code=yes|no ownership=yes|no reason=…`, never the code.
 
 An Epic game's launch choices are the Epic card in its page's Launch tab - "Epic sign-in
 (EOS)" (on) and "Launch offline" (off), stored in the sidecar's `epic` block so both launch paths
@@ -245,13 +258,15 @@ self-extractor stops at "Path not found", so the values it installs are applied 
 `goggame-<id>.info`, and a script's own `setRegistry` entries always win over the built-in table.
 
 The script's `supportData` actions run right after: files and folders from the game folder
-(`{app}`) or its support files (`{supportDir}`, `support/<id>/`) are copied to `{userdocs}` and
-`{localappdata}` in the prefix, and `type: folder` without a source creates the folder. Mods such
-as one-click editions ship their `Plugins.txt` and INI files this way. Paths match without regard
+(`{app}`) or its support files (`{supportDir}`, `support/<id>/`) are copied to `{userdocs}`,
+`{localappdata}` or `{userappdata}` in the prefix, and `type: folder` without a source creates the
+folder. Mods such as one-click editions ship their `Plugins.txt` and INI files this way. The
+`savePath` action's `savePath` folder is created with the same path rules, including the common
+case where a one-click edition names it again as a `supportData` folder. Paths match without regard
 to case, links are copied as links, and a path outside those folders is refused. A file the
-player already has is replaced only when the action says `overwrite`. `.droiddeck-gog-support` in
-the prefix holds the actions' hash, so they run once per script revision and a player's later
-edits stay.
+player already has is replaced only when the action says `overwrite`. `.droiddeck-gog-support` and
+`.droiddeck-gog-save-path` in the prefix hold the actions' hashes, so they run once per script
+revision and a player's later edits stay.
 
 A GOG game's exe comes from its own manifest first: `goggame-<id>.info`'s play task in category
 `game` (`isPrimary` first), or a primary `launcher` task for launcher games, whose `path` stays
@@ -270,7 +285,7 @@ A game's web links reach Android: `droiddeck-store-launch` sets the prefix's
 `HKCU\Software\Wine\WineBrowser` `Browsers` to `/usr/local/bin/droiddeck-open-url`, which is also
 `xdg-open` first on the game's PATH, and hands http(s) addresses to the app, which opens them in
 Android's browser. EOS uses this when a sign-in needs a one-time step ("corrective action"): it
-falls back to a browser, the user approves on the phone, and the game signs in. `BL_DEBUG_BROWSER=1`
+falls back to a browser, the user approves on the phone, and the game signs in. `DD_DEBUG_BROWSER=1`
 in droiddeck-env adds `WINEDEBUG=+shell,+winebrowser`. Epic's EOS overlay is not provisioned (with
 it games exited while loading); an `OverlayPath` an earlier build wrote is removed at launch. The
 parked overlay work is on the branch `park/epic-eos-overlay`.
