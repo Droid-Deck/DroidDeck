@@ -39,6 +39,8 @@ object AppImageManager {
     private const val UNPACK_PREFIX = ".unpack."
     private val VERSION = Regex("app-[A-Za-z0-9-]+")
     private val lock = Any()
+    // taken last and only for as long as INSTANCE is read and written: the main thread waits for it
+    private val instanceLock = Any()
     // the imports and work folders that threads of this process are filling
     private val making = mutableSetOf<String>()
     private const val SHARP_ICON = 128
@@ -250,12 +252,12 @@ object AppImageManager {
     fun dir(context: Context, id: String) = File(root(context), id)
 
     /** What tells this import from a later one given the same id; one is made for an import from before they were kept. */
-    internal fun instance(dir: File): String? = synchronized(lock) {
-        FileUtils.readString(File(dir, INSTANCE))?.trim()?.takeIf { it.isNotEmpty() }
+    internal fun instance(dir: File): String? = synchronized(instanceLock) {
+        recordedInstance(dir)
             ?: UUID.randomUUID().toString().takeIf { dir.isDirectory && FileUtils.replaceString(File(dir, INSTANCE), it) }
     }
 
-    internal fun recordedInstance(dir: File): String? = FileUtils.readString(File(dir, INSTANCE))?.trim()?.takeIf { it.isNotEmpty() }
+    private fun recordedInstance(dir: File): String? = FileUtils.readString(File(dir, INSTANCE))?.trim()?.takeIf { it.isNotEmpty() }
 
     private fun isInstance(dir: File, instance: String?) = instance != null && recordedInstance(dir) == instance
 
@@ -279,8 +281,11 @@ object AppImageManager {
         val instance = UUID.randomUUID().toString()
         val dir = synchronized(lock) {
             File(base, idFor(name ?: file.name, base.list()?.toSet() ?: emptySet())).also {
-                it.mkdirs()
-                if (!FileUtils.replaceString(File(it, INSTANCE), instance)) {
+                val recorded = synchronized(instanceLock) {
+                    it.mkdirs()
+                    FileUtils.replaceString(File(it, INSTANCE), instance)
+                }
+                if (!recorded) {
                     FileUtils.delete(it)
                     return context.getString(R.string.appimg_import_failed)
                 }

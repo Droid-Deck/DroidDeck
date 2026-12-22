@@ -312,9 +312,23 @@ class FrontEndIntentSupersedeTest {
     }
 
     @Test
-    fun aLaunchWhoseImportIsNotToldIsNotSaved() = withMigratableApp("untold") { key ->
-        File(LinuxRuntime.rootDir(activity), "opt/appimages/user/untold/.instance").delete()
+    fun aLaunchOfAnImportWithoutAnInstanceIsSavedForThatImport() = withMigratableApp("untold") { key ->
+        val instance = File(LinuxRuntime.rootDir(activity), "opt/appimages/user/untold/.instance")
+        instance.delete()
         open(activity, key)
+        val state = saved(activity)
+        activity.finish()
+        val next = restored(state)
+        assertTrue(UserAppsState.migrationAsk != null)
+        UserAppsState.dropMigrationAsk(next)
+        instance.writeText("later")
+        assertNull(shadowOf(restored(state)).nextStartedActivity)
+        assertNull(UserAppsState.migrationAsk)
+    }
+
+    @Test
+    fun aLaunchOfNoImportIsNotSaved() {
+        open(activity, "appimage:none")
         assertFalse(saved(activity).containsKey("user_app_launch"))
     }
 
