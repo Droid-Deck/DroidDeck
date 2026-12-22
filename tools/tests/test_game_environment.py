@@ -1315,6 +1315,17 @@ class GameDebugLoggingTest(unittest.TestCase):
         self.assertLessEqual(len(MODULE["game_debug_channels"](oversized, other)), 8192)
         self.assertTrue(MODULE["game_debug_channels"](oversized, other).endswith("+loaddll,+mscoree"))
 
+    def test_class_qualified_seh_and_unwind_selectors_replace_the_forced_trace_channels(self):
+        formatted = MODULE["game_debug_channels"]("warn+seh,warn+unwind,+relay")
+        self.assertEqual(formatted, "-all,err+all,warn+seh,warn+unwind,+relay," +
+                         "+timestamp,+pid,+tid,+threadname,+debugstr,+loaddll,+mscoree")
+        self.assertEqual(MODULE["game_debug_channels"](formatted, "1"), formatted)
+        self.assertIn("+seh", MODULE["game_debug_channels"]("warn+seh,+seh").split(","))
+        self.assertIn("+unwind", MODULE["game_debug_channels"]("warn+seh").split(","))
+        negative = MODULE["game_debug_channels"]("warn-seh").split(",")
+        self.assertIn("warn-seh", negative)
+        self.assertIn("+seh", negative)
+
     def test_wine_debug_defaults_keep_fixme_off_and_respect_explicit_all_selectors(self):
         tail = "+timestamp,+pid,+tid,+seh,+unwind,+threadname,+debugstr,+loaddll,+mscoree"
         self.assertEqual(MODULE["game_debug_channels"](), "-all,err+all," + tail)
