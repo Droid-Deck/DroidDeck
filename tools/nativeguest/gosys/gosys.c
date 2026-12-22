@@ -40,7 +40,7 @@ enum {
     NR_OPENAT2 = 437, NR_FACCESSAT2 = 439, NR_FCHMODAT2 = 452, NR_SETREGID = 143, NR_SETGID = 144,
     NR_SETREUID = 145, NR_SETUID = 146, NR_SETRESUID = 147, NR_GETRESUID = 148, NR_SETRESGID = 149,
     NR_GETRESGID = 150, NR_SETGROUPS = 159, NR_GETUID = 174, NR_GETEUID = 175, NR_GETGID = 176,
-    NR_GETEGID = 177, NR_FSTAT = 80, NR_SOCKET = 198, NR_SENDTO = 206, NR_RECVMSG = 212, NR_CLOSE = 57,
+    NR_GETEGID = 177, NR_FSTAT = 80, NR_GETDENTS64 = 61, NR_SOCKET = 198, NR_SENDTO = 206, NR_RECVMSG = 212, NR_CLOSE = 57,
     NR_READ = 63, NR_MMAP = 222, NR_FTRUNCATE = 46, NR_FCNTL = 25, NR_CLOCK_GETTIME = 113,
 };
 
@@ -986,6 +986,23 @@ static u64 ph_shown_ino(const struct ph_state *st, u64 dev, u64 ino) {
     return ino;
 }
 
+// As hook/files.c phone_entries
+static void ph_entries(const struct ph_state *st, i64 fd, char *entries, i64 n) {
+    int looked = 0;
+    for (i64 at = 0; at + 18 < n;) {
+        u64 *ino = (u64 *)(entries + at), shown = ph_shown_ino(st, st->dev, *ino);
+        u16 length = *(u16 *)(entries + at + 16);
+        if (shown != *ino) {
+            u64 sb[16];
+            if (!looked && (sc(NR_FSTAT, fd, (i64)sb, 0, 0, 0, 0) != 0 || sb[0] != st->dev)) return;
+            looked = 1;
+            *ino = shown;
+        }
+        if (!length) return;
+        at += length;
+    }
+}
+
 // stat() of the shadow and fstat() of the file the app sent must agree, as in hook/phonefolders.c
 static void ph_note_fd(struct ph_state *st, i64 fd, const char *host) {
     u64 real[16], shadow[16];
@@ -1342,7 +1359,7 @@ static i64 handle(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i64 a1, 
     case NR_INOTIFY_ADD_WATCH: case NR_CHDIR: case NR_CHROOT: case NR_STATFS: case NR_TRUNCATE:
     case NR_SETXATTR: case NR_LSETXATTR: case NR_GETXATTR: case NR_LGETXATTR: case NR_LISTXATTR:
     case NR_LLISTXATTR: case NR_REMOVEXATTR: case NR_LREMOVEXATTR: case NR_RENAMEAT: case NR_RENAMEAT2:
-    case NR_LINKAT: case NR_SYMLINKAT: case NR_GETCWD: case NR_BIND: case NR_CONNECT: case NR_EXECVE: case NR_FSTAT:
+    case NR_LINKAT: case NR_SYMLINKAT: case NR_GETCWD: case NR_BIND: case NR_CONNECT: case NR_EXECVE: case NR_FSTAT: case NR_GETDENTS64:
     case NR_GETUID: case NR_GETEUID: case NR_GETGID: case NR_GETEGID: case NR_GETRESUID: case NR_GETRESGID:
     case NR_SETUID: case NR_SETGID: case NR_SETREUID: case NR_SETREGID: case NR_SETRESUID: case NR_SETRESGID:
     case NR_SETGROUPS:
@@ -1366,6 +1383,12 @@ static i64 handle(const struct gosys_hdr *h, u32 *held, i64 nr, i64 a0, i64 a1, 
         return with_paths(h, held, nr, a, 1, 3);
     case NR_SYMLINKAT: // the target is data, only the link is a path
         return with_paths(h, held, nr, a, 2, -1);
+    case NR_GETDENTS64: {
+        i64 r = sc(nr, a0, a1, a2, 0, 0, 0);
+        struct ph_state *st = ph(h);
+        if (r > 0 && __atomic_load_n(&st->known, __ATOMIC_ACQUIRE) == 2) ph_entries(st, a0, (char *)a1, r);
+        return r;
+    }
     case NR_FSTAT: {
         i64 r = sc(nr, a0, a1, 0, 0, 0, 0);
         struct ph_state *st = ph(h);

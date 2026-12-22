@@ -887,6 +887,13 @@ FILE *tmpfile64(void) {
 }
 #endif
 
+// With _FILE_OFFSET_BITS=64 (the 32-bit ARM build) the headers export readdir as readdir64
+#ifdef __USE_FILE_OFFSET64
+#define READDIR_NAME "readdir64"
+#else
+#define READDIR_NAME "readdir"
+#endif
+
 // Hook opendir
 DIR *opendir(const char *name) {
     static DIR *(*orig_opendir)(const char *) = NULL;
@@ -894,6 +901,58 @@ DIR *opendir(const char *name) {
     char buf[PATH_MAX];
     const char *target = rewrite_path_follow(name, buf, sizeof(buf));
     return orig_opendir(target);
+}
+
+// The entries of a chosen folder's shadow tree have the numbers stat gives them (phone_shown_ino).
+// `fd` is the directory's, looked at only for an entry whose number is in the table.
+static uint64_t phone_entry_ino(int fd, uint64_t ino) {
+    int saved = errno;
+    struct stat st;
+    uint64_t shown = g_phone_base_len ? (uint64_t)phone_shown_ino(g_phone_dev, (ino_t)ino) : ino;
+    if (shown != ino && (call_orig_syscall(SYS_fstat, (unsigned long)fd, (unsigned long)&st, 0, 0, 0, 0) != 0 || st.st_dev != g_phone_dev)) shown = ino;
+    errno = saved;
+    return shown;
+}
+
+// `n` bytes of struct linux_dirent64: d_ino (8), d_off (8), d_reclen (2)
+static void phone_entries(int fd, char *entries, long n) {
+    for (long at = 0; at + 18 < n;) {
+        uint64_t ino;
+        uint16_t length;
+        memcpy(&ino, entries + at, sizeof(ino));
+        memcpy(&length, entries + at + 16, sizeof(length));
+        uint64_t shown = phone_entry_ino(fd, ino);
+        if (shown != ino) memcpy(entries + at, &shown, sizeof(shown));
+        if (!length) break;
+        at += length;
+    }
+}
+
+// Hook readdir and readdir_r
+struct dirent *readdir(DIR *dir) {
+    static struct dirent *(*orig_readdir)(DIR *) = NULL;
+    if (!orig_readdir) orig_readdir = (struct dirent *(*)(DIR *))dlsym(RTLD_NEXT, READDIR_NAME);
+    struct dirent *entry = orig_readdir(dir);
+    if (entry) entry->d_ino = (ino_t)phone_entry_ino(dirfd(dir), entry->d_ino);
+    return entry;
+}
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+int readdir_r(DIR *dir, struct dirent *entry, struct dirent **result) {
+    static int (*orig_readdir_r)(DIR *, struct dirent *, struct dirent **) = NULL;
+    if (!orig_readdir_r) orig_readdir_r = (int (*)(DIR *, struct dirent *, struct dirent **))dlsym(RTLD_NEXT, READDIR_NAME "_r");
+    int r = orig_readdir_r(dir, entry, result);
+    if (r == 0 && *result) entry->d_ino = (ino_t)phone_entry_ino(dirfd(dir), entry->d_ino);
+    return r;
+}
+#pragma GCC diagnostic pop
+
+// Hook getdents64
+ssize_t getdents64(int fd, void *buffer, size_t length) {
+    long n = call_orig_syscall(SYS_getdents64, (unsigned long)fd, (unsigned long)buffer, length, 0, 0, 0);
+    if (n > 0) phone_entries(fd, buffer, n);
+    return n;
 }
 
 // Hook stat

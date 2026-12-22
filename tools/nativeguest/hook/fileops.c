@@ -964,7 +964,14 @@ int scandir(const char *dirp, struct dirent ***namelist,
                                int (*)(const struct dirent **, const struct dirent **)))dlsym(RTLD_NEXT, "scandir");
     char buf[PATH_MAX];
     const char *target = rewrite_path(dirp, buf, sizeof(buf));
-    return orig_scandir ? orig_scandir(target, namelist, filter, compar) : -1;
+    int n = orig_scandir ? orig_scandir(target, namelist, filter, compar) : -1;
+    // read by glibc's own readdir
+    int fd = n > 0 && g_phone_base_len ? open(dirp, O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
+    if (fd >= 0) {
+        for (int i = 0; i < n; i++) (*namelist)[i]->d_ino = (ino_t)phone_entry_ino(fd, (*namelist)[i]->d_ino);
+        close(fd);
+    }
+    return n;
 }
 
 #if defined(__LP64__)
@@ -985,6 +992,8 @@ __asm__(
     ".globl statfs64\n"    ".set statfs64, statfs\n"
     ".globl statvfs64\n"   ".set statvfs64, statvfs\n"
     ".globl scandir64\n"   ".set scandir64, scandir\n"
+    ".globl readdir64\n"   ".set readdir64, readdir\n"
+    ".globl readdir64_r\n" ".set readdir64_r, readdir_r\n"
     ".globl mkstemp64\n"   ".set mkstemp64, mkstemp\n"
     ".globl mkostemp64\n"  ".set mkostemp64, mkostemp\n"
     ".globl mkstemps64\n"  ".set mkstemps64, mkstemps\n"

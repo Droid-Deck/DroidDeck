@@ -646,6 +646,8 @@ long syscall(long number, ...) {
     }
 #endif
 
+    if (number == SYS_getdents64) return (long)getdents64((int)arg1, (void *)arg2, (size_t)arg3);
+
 #ifdef __NR_landlock_create_ruleset
     if (number == __NR_landlock_create_ruleset) {
         return (long)landlock_create_ruleset((const void *)arg1, (size_t)arg2, (uint32_t)arg3);

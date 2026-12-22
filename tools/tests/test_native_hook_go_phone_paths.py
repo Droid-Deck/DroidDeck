@@ -13,11 +13,34 @@ HOOK_BUILD = Path(__file__).resolve().parents[1] / "nativeguest/build.sh"
 MAIN = """package main
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"syscall"
 )
+
+// The number the file's directory gives it
+func entry(name string) uint64 {
+	dir, err := os.Open(filepath.Dir(name))
+	if err != nil {
+		return 0
+	}
+	buf := make([]byte, 8192)
+	for {
+		n, err := syscall.Getdents(int(dir.Fd()), buf)
+		if err != nil || n <= 0 {
+			return 0
+		}
+		for at := 0; at < n; at += int(binary.LittleEndian.Uint16(buf[at+16:])) {
+			if strings.HasPrefix(string(buf[at+19:n]), filepath.Base(name)+string([]byte{0})) {
+				return binary.LittleEndian.Uint64(buf[at:])
+			}
+		}
+	}
+}
 
 func identity(name string, again string) {
 	first, err := os.Stat(name)
@@ -45,6 +68,7 @@ func identity(name string, again string) {
 		}
 		fmt.Print(os.SameFile(a, b) && os.SameFile(first, b), " ")
 	}
+	fmt.Print(entry(name) == first.Sys().(*syscall.Stat_t).Ino)
 	fmt.Println()
 }
 
@@ -116,13 +140,13 @@ class NativeHookGoPhonePathsTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def stat(self, bridge, *paths):
+    def stat(self, bridge, *paths, wrap=()):
         hook_env = {"DDNATV_ROOT": str(self.root), "LD_PRELOAD": str(self.hook), "DDNATV_PHONE_BRIDGE": bridge}
         env = {k: v for k, v in os.environ.items() if k not in ("LD_PRELOAD", "DDNATV_ROOT")}
         if self.prefix:
-            cmd = list(self.prefix) + [a for k, v in hook_env.items() for a in ("-E", f"{k}={v}")]
+            cmd = [*wrap, *self.prefix] + [a for k, v in hook_env.items() for a in ("-E", f"{k}={v}")]
         else:
-            cmd = []
+            cmd = list(wrap)
             env.update(hook_env)
         return subprocess.run(cmd + [str(self.launcher), str(self.program), *paths], env=env, capture_output=True, text=True, timeout=120)
 
@@ -182,9 +206,9 @@ class NativeHookGoPhonePathsTest(unittest.TestCase):
         app = FakeBridge(name, base, real)
         app.replace = "k/save.dat"
         self.addCleanup(app.close)
-        self.prefix = ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", *self.prefix]
-        result = self.stat("%s|%s|%s=k" % (name, base, DOCS), "identity", f"{DOCS}/save.dat", f"{DOCS}/again")
-        self.assertEqual(result.stdout.split(), ["true"] * 3, result)
+        result = self.stat("%s|%s|%s=k" % (name, base, DOCS), "identity", f"{DOCS}/save.dat", f"{DOCS}/again",
+                           wrap=("setpriv", "--reuid=65534", "--regid=65534", "--clear-groups"))
+        self.assertEqual(result.stdout.split(), ["true"] * 4, result)
 
 
 if __name__ == "__main__":

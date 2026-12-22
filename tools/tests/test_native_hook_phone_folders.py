@@ -16,6 +16,7 @@ HOOK_BUILD = Path(__file__).resolve().parents[1] / "nativeguest/build.sh"
 
 PROGRAM = r"""
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -117,7 +118,26 @@ int main(int argc, char **argv) {
     if (write(fd, "123456", 6) != 6) return 1;
     struct stat st;
     stat(argv[2], &st);
-    printf("%lld\n", (long long)st.st_size);
+    printf("%lld ", (long long)st.st_size);
+    char dir[512], buf[8192];
+    snprintf(dir, sizeof(dir), "%s", argv[2]);
+    char *name = strrchr(dir, '/');
+    *name++ = 0;
+    ino_t seen[4] = {0};
+    DIR *d = opendir(dir);
+    for (struct dirent *e; (e = readdir(d));) if (!strcmp(e->d_name, name)) seen[0] = e->d_ino;
+    rewinddir(d);
+    for (long n; (n = getdents64(dirfd(d), buf, sizeof(buf))) > 0;)
+      for (long at = 0; at < n; at += ((struct dirent *)(buf + at))->d_reclen)
+        if (!strcmp(((struct dirent *)(buf + at))->d_name, name)) seen[1] = ((struct dirent *)(buf + at))->d_ino;
+    lseek(dirfd(d), 0, SEEK_SET);
+    for (long n; (n = syscall(SYS_getdents64, dirfd(d), buf, sizeof(buf))) > 0;)
+      for (long at = 0; at < n; at += ((struct dirent *)(buf + at))->d_reclen)
+        if (!strcmp(((struct dirent *)(buf + at))->d_name, name)) seen[2] = ((struct dirent *)(buf + at))->d_ino;
+    struct dirent **list;
+    for (int i = scandir(dir, &list, NULL, alphasort); i-- > 0;) if (!strcmp(list[i]->d_name, name)) seen[3] = list[i]->d_ino;
+    for (int i = 0; i < 4; i++) printf("%d", seen[i] == first.st_ino);
+    printf("\n");
   } else if (!strcmp(op, "race")) {
     struct stat first, a, b;
     long looks = 0, wrong = 0;
@@ -441,7 +461,7 @@ class NativeHookPhoneFoldersTest(unittest.TestCase):
         self.bridge.replace = "k/save.dat"
         (self.real / "save.dat").touch()
         result = self.run_program("identity", "/phone/k/save.dat", "/phone/k/other.dat", "/phone/k/again")
-        self.assertEqual(result.stdout, "10 10 10 6\n", result)
+        self.assertEqual(result.stdout, "10 10 10 6 1111\n", result)
 
     def test_a_file_has_one_number_while_its_placeholder_is_being_replaced(self):
         (self.real / "save.dat").touch()

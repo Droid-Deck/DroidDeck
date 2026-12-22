@@ -71,10 +71,12 @@ class PhoneFolderBridge private constructor(
         runCatching { finishJournal() }.onFailure { Log.w(TAG, "phone folder: could not finish the renames left from before", it) }
         for (root in roots.values) {
             root.shadow.mkdirs()
-            // what a program left there when the app was stopped is put on the phone; its mode tells it from a placeholder
             closeFolders(root.shadow)
-            dataIn(root.shadow).forEach { rescue(it) }
-            pool.execute { runCatching { list(root, "") } }
+            pool.execute {
+                // what a program left there when the app was stopped is put on the phone
+                runCatching { leftovers(root).forEach { rescue(it) } }.onFailure { Log.w(TAG, "phone folder: could not look for what programs left", it) }
+                runCatching { list(root, "") }
+            }
             val observer = object : ContentObserver(Handler(watcher.looper)) {
                 override fun onChange(selfChange: Boolean, uri: Uri?) {
                     if (closed) return
@@ -103,7 +105,7 @@ class PhoneFolderBridge private constructor(
         pool.shutdownNow()
         sizes.shutdownNow()
         runCatching { pool.awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS) }
-        rescuing.toList().forEach { runCatching { keepAside(File(it)) } }
+        rescuing.toList().forEach { runCatching { keepAll(File(it)) } }
         written.values.forEach { it.close() }
         written.clear()
         synchronized(keptFds) {
@@ -290,27 +292,55 @@ class PhoneFolderBridge private constructor(
      * is moved to the recovery folder and the user is told: it is never just removed.
      */
     private fun rescue(file: File) {
-        if (!rescuing.add(file.path)) return
+        // one at a time: of a folder and what is in it, the first has it all
+        synchronized(rescuing) {
+            if (rescued(file) || rescuing.any { it.startsWith(file.path + "/") }) return
+            rescuing.add(file.path)
+        }
         val started = runCatching {
             pool.execute {
                 try {
                     rescueNow(file)
                 } catch (e: InterruptedException) {
                     // the bridge is closing: kept before it is let go
-                    keepAside(file)
+                    keepAll(file)
                 } catch (e: Exception) {
                     Log.w(TAG, "phone folder: could not put ${file.path} on the phone", e)
-                    keepAside(file)
+                    keepAll(file)
                 } finally {
-                    // one that could not be kept stays the bridge's, for close() to try again
-                    if (!file.exists()) rescuing.remove(file.path)
+                    rescueEnded(file)
                 }
             }
         }
         if (started.isFailure) {
-            keepAside(file)
-            if (!file.exists()) rescuing.remove(file.path)
+            keepAll(file)
+            rescueEnded(file)
         }
+    }
+
+    /** Whether a rescue has [file], or a folder it is in. */
+    private fun rescued(file: File): Boolean =
+        generateSequence(file) { it.parentFile }.takeWhile { it.path.length > shadowBase.path.length }.any { it.path in rescuing }
+
+    /** Lets [file] go and lists it as the phone has it now; one that could not be kept stays the bridge's, for close() to try again. */
+    private fun rescueEnded(file: File) {
+        if (dataIn(file).isNotEmpty()) return
+        rescuing.remove(file.path)
+        if (closed) return
+        val root = roots.values.firstOrNull { file.path.startsWith(it.shadow.path + "/") } ?: return
+        val rel = file.path.removePrefix(root.shadow.path + "/")
+        runCatching { list(root, parentOf(rel)) }
+        if (file.isDirectory) runCatching { list(root, rel) }
+    }
+
+    /** What programs left in [root]'s tree: each file, or the first folder above it that the phone does not have. */
+    private fun leftovers(root: Root): List<File> {
+        val there = HashMap<String, Boolean>()
+        return dataIn(root.shadow).map { file ->
+            val folders = generateSequence(parentOf(file.path.removePrefix(root.shadow.path + "/"))) { parentOf(it) }.takeWhile { it.isNotEmpty() }
+            folders.toList().asReversed().firstOrNull { rel -> !there.getOrPut(rel) { query(root, rel)?.directory == true } }
+                ?.let { File(root.shadow, it) } ?: file
+        }.distinct()
     }
 
     private fun rescueNow(file: File) {
@@ -328,20 +358,16 @@ class PhoneFolderBridge private constructor(
             val made = if (existing?.directory == true) docUri(root, rel)
                 else DocumentsContract.createDocument(resolver, parent, Document.MIME_TYPE_DIR, nameOf(rel)) ?: throw FileNotFoundException(rel)
             val madeRel = DocumentsContract.getDocumentId(made).removePrefix(root.folder.docId).trimStart('/')
-            for (child in file.listFiles()?.toList() ?: emptyList()) {
-                rescuing.add(child.path)
-                try { rescueInto(root, made, child) } finally { rescuing.remove(child.path) }
-            }
+            file.listFiles()?.filter { !isPlaceholder(it) }?.forEach { rescueInto(root, made, it) }
             if (madeRel != rel) {
-                changing(file.parentFile!!) { wipe(file) }  // what could not go to the phone is kept
+                // what could not go to the phone is kept
+                dataIn(file).forEach { keepAside(it) }
+                if (dataIn(file).isEmpty()) changing(file.parentFile!!) { discard(file) }
                 notice(root, rel, madeRel)
             }
-            listed.remove(root.key + "/" + rel)
-            runCatching { list(root, parentOf(rel)) }
             return
         }
         rescueInto(root, parent, file)
-        runCatching { list(root, parentOf(rel)) }
     }
 
     /** [rescueNow] of [file] into the phone folder [parent]; what fails is kept by [keepAside]. */
@@ -353,7 +379,7 @@ class PhoneFolderBridge private constructor(
                 keepAside(file)
                 return
             }
-            file.listFiles()?.forEach { rescueInto(root, dir, it) }
+            file.listFiles()?.filter { !isPlaceholder(it) }?.forEach { rescueInto(root, dir, it) }
             if (file.list().isNullOrEmpty()) changing(file.parentFile!!) { discard(file) }
             return
         }
@@ -416,12 +442,23 @@ class PhoneFolderBridge private constructor(
         return changing(file.parentFile!!) { moveToRecovery(context, root.shadow, root.folder.name, file) }
     }
 
+    /** [keepAside] of what a program made in or as [file], without the placeholders that are in it. */
+    private fun keepAll(file: File) {
+        fun mixed(f: File): Boolean {
+            val st = runCatching { Os.lstat(f.path) }.getOrNull() ?: return false
+            return if (OsConstants.S_ISDIR(st.st_mode)) f.listFiles()?.any { mixed(it) } == true else f != file && placeholder(st)
+        }
+        if (mixed(file)) dataIn(file).forEach { keepAside(it) } else keepAside(file)
+    }
+
     private fun notice(root: Root, rel: String, savedAs: String) {
         Log.i(TAG, "phone folder: $rel that a program made was saved as $savedAs")
         PhoneFolderNotice.savedAs(context, root.folder.name, rel, savedAs)
     }
 
     private fun placeholder(st: android.system.StructStat) = placeholderStat(st)
+
+    private fun isPlaceholder(file: File) = runCatching { Os.lstat(file.path) }.getOrNull()?.let { placeholder(it) } == true
 
     private fun dataIn(file: File): List<File> = dataInTree(file)
 
@@ -439,7 +476,7 @@ class PhoneFolderBridge private constructor(
         val data = dataIn(file)
         val left = HashSet<String>()
         for (f in data) {
-            if (f.path in rescuing || !keepAside(f))
+            if (rescued(f) || !keepAside(f))
                 generateSequence(f) { it.parentFile }.takeWhile { it.path.length >= file.path.length }.forEach { left += it.path }
         }
         if (left.isEmpty()) {
@@ -465,7 +502,7 @@ class PhoneFolderBridge private constructor(
 
     /** [mirror] in a folder the caller opened with [changing]. */
     private fun mirrorIn(file: File, e: Entry) {
-        if (file.path in rescuing) return
+        if (closed || rescued(file)) return
         if (e.directory) {
             val st = runCatching { Os.lstat(file.path) }.getOrNull()
             if (st != null && !OsConstants.S_ISDIR(st.st_mode) && !wipe(file)) return
@@ -532,6 +569,8 @@ class PhoneFolderBridge private constructor(
         val shadow = runCatching { placeholder(shadowOf(root, rel), size, modified) }
             .onFailure { Log.w(TAG, "phone folder: no placeholder for $rel", it) }.getOrNull()
         written.put(key, Written(root, rel, copy, shadow))?.close()
+        // close() may have been through these already
+        if (closed) written.remove(key)?.close()
         return shadow != null
     }
 
@@ -571,7 +610,8 @@ class PhoneFolderBridge private constructor(
     }
 
     private fun keep(file: File, fd: FileDescriptor) = synchronized(keptFds) {
-        keptFds.put(file.path, fd)?.let { if (it !== fd) runCatching { Os.close(it) } }
+        if (closed) runCatching { Os.close(fd) }
+        else keptFds.put(file.path, fd)?.let { if (it !== fd) runCatching { Os.close(it) } }
     }
 
     /**
@@ -588,7 +628,8 @@ class PhoneFolderBridge private constructor(
             if (before != null) try {
                 synchronized(keptFds) {
                     val inode = Os.fstat(fd).st_ino
-                    if (held.size + pinned.size + 2 <= maxHeld) {
+                    if (closed) Unit  // the session is over, and its table with it
+                    else if (held.size + pinned.size + 2 <= maxHeld) {
                         val own = ParcelFileDescriptor.dup(fd)
                         // held even when the rest fails: the table may have its number
                         pinned[inode] = own
@@ -697,13 +738,13 @@ class PhoneFolderBridge private constructor(
             for (e in found) {
                 names += e.name
                 if (written.containsKey(root.key + "/" + (if (rel.isEmpty()) e.name else "$rel/${e.name}"))) continue
-                val path = File(dir, e.name).path
-                if (rescuing.any { it == path || it.startsWith("$path/") }) continue
-                mirrorIn(File(dir, e.name), e)
+                val file = File(dir, e.name)
+                if (rescuing.any { it.startsWith(file.path + "/") }) continue
+                mirrorIn(file, e)
             }
             // only what was there before: a name made while the folder is open is a program's (changing)
             val before = namesBefore[dir.path] ?: emptySet()
-            dir.listFiles()?.filter { it.name !in names && it.name in before && it.path !in rescuing }?.forEach {
+            dir.listFiles()?.filter { it.name !in names && it.name in before && !rescued(it) }?.forEach {
                 // left by a program earlier (a session that stopped before it was rescued): it goes to the phone
                 if (dataIn(it).isNotEmpty()) rescue(it) else wipe(it)
             }
