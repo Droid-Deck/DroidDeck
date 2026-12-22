@@ -975,6 +975,75 @@ class ReplayEnvRecordTest(unittest.TestCase):
                 self.launch(Path(tmp), DROIDDECK_POWERVR_RUNTIME="/runtime")
             self.assertFalse((Path(tmp) / "droiddeck-replay.env").exists())
 
+    def test_a_compiled_cache_is_used_when_steam_names_no_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            client = Path(tmp) / "Steam"
+            shader = client / "steamapps/shadercache/42"
+            (shader / "mesa_shader_cache_sf").mkdir(parents=True)
+            missing = Path(tmp) / "card/steamapps/shadercache/42"
+            select = MODULE["compiled_cache_env"]
+            env = {"STEAM_COMPAT_SHADER_PATH": str(missing), "STEAM_COMPAT_CLIENT_INSTALL_PATH": str(client),
+                   "MESA_SHADER_CACHE_DISABLE": "false"}
+            used = {**env, **MODULE["STEAM_CACHE_SETTINGS"],
+                    "MESA_SHADER_CACHE_DIR": str(shader), "MESA_GLSL_CACHE_DIR": str(shader)}
+            self.assertEqual(select(env), (used, False))
+            (shader / "droiddeck-shaders-prepared").write_text("x")
+            self.assertEqual(select(env), (used, True))
+            self.assertEqual(select({**env, "STEAM_COMPAT_SHADER_PATH": str(shader)}),
+                             ({**used, "STEAM_COMPAT_SHADER_PATH": str(shader)}, True))
+            self.assertEqual(select({**env, "MESA_SHADER_CACHE_MAX_SIZE": "1G"}),
+                             ({**used, "MESA_SHADER_CACHE_MAX_SIZE": "1G"}, True))
+            for name, value in (("MESA_SHADER_CACHE_DIR", "/chosen"), ("MESA_DISK_CACHE_SINGLE_FILE", "0"),
+                                ("MESA_SHADER_CACHE_DISABLE", "true"), ("DROIDDECK_POWERVR_RUNTIME", "/runtime"),
+                                ("STEAM_COMPAT_SHADER_PATH", str(missing.with_name("..")))):
+                changed = {**env, name: value}
+                self.assertEqual(select(changed), (changed, False))
+
+    def test_a_launch_without_steam_caching_stays_offered_but_lends_its_settings_to_no_other_game(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shader = Path(tmp) / "42"
+            shader.mkdir()
+            recorded = shader / "droiddeck-replay.env"
+            self.launch(shader, MESA_GLSL_CACHE_DIR=str(shader), **MODULE["STEAM_CACHE_SETTINGS"])
+            steam = recorded.read_text()
+            launched = self.launch(shader, MESA_SHADER_CACHE_DIR="")[1].call_args.args[2]
+            own_recorded = shader / "droiddeck-replay-own.env"
+            own_only = steam + "DROIDDECK_REPLAY_OWN_ONLY=1\n"
+            self.assertNotIn("DROIDDECK_REPLAY_OWN_ONLY", steam)
+            self.assertFalse(recorded.exists())
+            self.assertEqual(own_recorded.read_text(), own_only)
+            self.assertNotIn("MESA_DISK_CACHE_SINGLE_FILE", launched)
+            (shader / "mesa_shader_cache_sf").mkdir()
+            (shader / "droiddeck-shaders-prepared").write_text("x")
+            launched = self.launch(shader, MESA_SHADER_CACHE_DIR="")[1].call_args.args[2]
+            self.assertFalse(recorded.exists())
+            self.assertEqual(own_recorded.read_text(), own_only)
+            self.assertEqual(launched["MESA_DISK_CACHE_SINGLE_FILE"], "1")
+
+    def test_only_the_latest_launch_keeps_its_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shader = Path(tmp) / "42"
+            shader.mkdir()
+            recorded, own_recorded = shader / "droiddeck-replay.env", shader / "droiddeck-replay-own.env"
+            steam = {"MESA_GLSL_CACHE_DIR": str(shader), **MODULE["STEAM_CACHE_SETTINGS"]}
+            self.launch(shader, MESA_SHADER_CACHE_DIR="", TU_DEBUG="gmem")
+            self.assertFalse(recorded.exists())
+            self.assertIn("TU_DEBUG=gmem\n", own_recorded.read_text())
+            self.launch(shader, TU_DEBUG="sysmem", **steam)
+            self.assertFalse(own_recorded.exists())
+            self.assertIn("TU_DEBUG=sysmem\n", recorded.read_text())
+            self.assertNotIn("DROIDDECK_REPLAY_OWN_ONLY", recorded.read_text())
+            self.launch(shader, MESA_SHADER_CACHE_DIR="", TU_DEBUG="gmem")
+            self.assertFalse(recorded.exists())
+            self.assertIn("TU_DEBUG=gmem\n", own_recorded.read_text())
+            target = Path(tmp) / "target"
+            target.write_text("kept")
+            own_recorded.unlink()
+            own_recorded.symlink_to(target)
+            self.launch(shader, **steam)
+            self.assertTrue(own_recorded.is_symlink())
+            self.assertEqual(target.read_text(), "kept")
+
     def test_a_linked_settings_file_is_left_alone(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "target"
@@ -2336,6 +2405,42 @@ class GameEnvironmentTest(unittest.TestCase):
             self.assertEqual(offline(["proton", "run", command[2]],
                                      {"DROIDDECK_ANTICHEAT_OFFLINE": "1"}),
                              ["proton", "run", command[2]])
+
+    def test_renamed_easy_anti_cheat_bootstrapper_starts_the_game_offline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "Game/GameData"
+            (folder / "EasyAntiCheat").mkdir(parents=True)
+            (folder / "Binaries").mkdir()
+            game = folder / "Binaries/Game.exe"
+            game.write_bytes(b"MZ" + "EasyAntiCheat".encode("utf-16-le"))
+            (folder / "EasyAntiCheat/Settings.json").write_text('{ "executable" : "binaries\\\\game.exe" }')
+            on = {"DROIDDECK_ANTICHEAT_OFFLINE": "1"}
+            offline = MODULE["offline_without_anticheat"]
+            for mark in ("EasyAntiCheat\\EasyAntiCheat_x86.dll".encode("utf-16-le"),
+                         "Easy Anti-Cheat Bootstrapper (EOS)".encode("utf-16-le"), b"EasyAntiCheat_x64.dll"):
+                with self.subTest(mark=mark):
+                    launcher = folder / "rename.exe"
+                    launcher.write_bytes(b"MZ\0" + mark + b"\0")
+                    command = ["proton", "waitforexitandrun", str(launcher), "-arg"]
+                    self.assertEqual(offline(command, on), ["proton", "waitforexitandrun", str(game), "-arg"])
+                    self.assertEqual(offline(command, {"DROIDDECK_ANTICHEAT_OFFLINE": "0"}), command)
+                    self.assertEqual(offline(command, {}), command)
+                    self.assertEqual(offline(["proton", "run", str(launcher)], on), ["proton", "run", str(launcher)])
+            direct = ["proton", "waitforexitandrun", str(game)]
+            self.assertEqual(offline(direct, on), direct)
+            tool = folder / "Config.exe"
+            tool.write_bytes(b"MZ\0config tool\0")
+            self.assertEqual(offline(["proton", "waitforexitandrun", str(tool)], on),
+                             ["proton", "waitforexitandrun", str(tool)])
+            large = folder / "Large.exe"
+            with large.open("wb") as target:
+                target.write(b"MZ" + "Easy Anti-Cheat".encode("utf-16-le"))
+                target.truncate(MODULE["EAC_BOOTSTRAPPER_LIMIT"] + 1)
+            self.assertEqual(offline(["proton", "waitforexitandrun", str(large)], on),
+                             ["proton", "waitforexitandrun", str(large)])
+            (folder / "EasyAntiCheat/Settings.json").write_text('{ "executable" : "Binaries/Missing.exe" }')
+            command = ["proton", "waitforexitandrun", str(folder / "rename.exe")]
+            self.assertEqual(offline(command, on), command)
 
     def test_easy_anti_cheat_forwarding_through_entrypoint(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -5501,3 +5606,89 @@ class ForceSsbsTest(unittest.TestCase):
                 self.assertEqual(MODULE["force_ssbs"]([str(x86 / "proton")], on), on)
             finally:
                 g["SSBS_LIB"] = old
+
+
+class SteamRegistryHealTest(unittest.TestCase):
+    def make_prefix(self, tmp, with_x86=True, with_x64=False):
+        compat = Path(tmp) / "compat"
+        pfx = compat / "pfx"
+        pfx.mkdir(parents=True)
+        if with_x86:
+            steam = pfx / "drive_c/Program Files (x86)/Steam"
+            steam.mkdir(parents=True)
+            (steam / "steamclient.dll").write_bytes(b"MZ")
+        if with_x64:
+            steam64 = pfx / "drive_c/Program Files/Steam"
+            steam64.mkdir(parents=True)
+            (steam64 / "steamclient.dll").write_bytes(b"MZ")
+        return compat, pfx
+
+    def test_rewrites_mismatched_valve_steam_registry_paths_to_program_files_x86(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compat, pfx = self.make_prefix(tmp)
+            (pfx / "system.reg").write_text(
+                '[Software\\\\Wow6432Node\\\\Valve\\\\Steam] 1\n'
+                '"InstallPath"="C:\\\\Program Files\\\\Steam"\n'
+                '[Software\\\\Other\\\\App] 1\n'
+                '"InstallPath"="C:\\\\Program Files\\\\Steam"\n'
+            )
+            (pfx / "user.reg").write_text(
+                '[Software\\\\Valve\\\\Steam] 1\n'
+                '"SteamExe"="C:\\\\Program Files\\\\Steam\\\\Steam.exe"\n'
+                '"SteamPath"="c:/program files/steam"\n'
+                '[Software\\\\Valve\\\\Steam\\\\ActiveProcess] 1\n'
+                '"SteamClientDll"="C:\\\\Program Files\\\\Steam\\\\steamclient.dll"\n'
+                '"SteamClientDll64"="C:\\\\Program Files (x86)\\\\Steam\\\\steamclient64.dll"\n'
+                '"SteamPath"="C:\\\\Program Files\\\\Steam"\n'
+                '"OtherKey"="C:\\\\Program Files\\\\Steam"\n'
+            )
+            env = {"DD_WINE_SERVER_BASE": str(Path(tmp) / "wine")}
+            self.assertEqual(5, MODULE["heal_steam_registry"](str(compat), env))
+            sys_reg = (pfx / "system.reg").read_text()
+            self.assertIn('[Software\\\\Wow6432Node\\\\Valve\\\\Steam] 1\n"InstallPath"="C:\\\\Program Files (x86)\\\\Steam"\n', sys_reg)
+            self.assertIn('[Software\\\\Other\\\\App] 1\n"InstallPath"="C:\\\\Program Files\\\\Steam"\n', sys_reg)
+            user_reg = (pfx / "user.reg").read_text()
+            self.assertIn('"SteamExe"="C:\\\\Program Files (x86)\\\\Steam\\\\Steam.exe"\n', user_reg)
+            self.assertIn('"SteamPath"="c:/Program Files (x86)/steam"\n', user_reg)
+            self.assertIn('"SteamClientDll"="C:\\\\Program Files (x86)\\\\Steam\\\\steamclient.dll"\n', user_reg)
+            self.assertIn('"SteamClientDll64"="C:\\\\Program Files (x86)\\\\Steam\\\\steamclient64.dll"\n', user_reg)
+            self.assertIn('"SteamPath"="C:\\\\Program Files (x86)\\\\Steam"\n', user_reg)
+            self.assertIn('"OtherKey"="C:\\\\Program Files\\\\Steam"\n', user_reg)
+            # Second pass is a no-op.
+            self.assertEqual(0, MODULE["heal_steam_registry"](str(compat), env))
+
+    def test_skips_when_program_files_steam_exists_or_x86_stub_missing_or_wineserver_running(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compat1, pfx1 = self.make_prefix(Path(tmp) / "a", with_x86=True, with_x64=True)
+            (pfx1 / "system.reg").write_text('[Software\\\\Wow6432Node\\\\Valve\\\\Steam] 1\n"InstallPath"="C:\\\\Program Files\\\\Steam"\n')
+            env = {"DD_WINE_SERVER_BASE": str(Path(tmp) / "wine")}
+            self.assertEqual(0, MODULE["heal_steam_registry"](str(compat1), env))
+
+            compat1b, pfx1b = self.make_prefix(Path(tmp) / "a-empty", with_x86=True, with_x64=False)
+            (pfx1b / "drive_c/Program Files/Steam").mkdir(parents=True)
+            (pfx1b / "system.reg").write_text('[Software\\\\Wow6432Node\\\\Valve\\\\Steam] 1\n"InstallPath"="C:\\\\Program Files\\\\Steam"\n')
+            self.assertEqual(0, MODULE["heal_steam_registry"](str(compat1b), env))
+
+            compat2, pfx2 = self.make_prefix(Path(tmp) / "b", with_x86=False, with_x64=False)
+            (pfx2 / "system.reg").write_text('[Software\\\\Wow6432Node\\\\Valve\\\\Steam] 1\n"InstallPath"="C:\\\\Program Files\\\\Steam"\n')
+            self.assertEqual(0, MODULE["heal_steam_registry"](str(compat2), env))
+
+            compat3, pfx3 = self.make_prefix(Path(tmp) / "c", with_x86=True, with_x64=False)
+            (pfx3 / "system.reg").write_text('[Software\\\\Wow6432Node\\\\Valve\\\\Steam] 1\n"InstallPath"="C:\\\\Program Files\\\\Steam"\n')
+            st = os.stat(pfx3)
+            sock = Path(tmp) / "wine" / ("server-%x-%x" % (st.st_dev, st.st_ino)) / "socket"
+            sock.parent.mkdir(parents=True)
+            sock.write_text("")
+            self.assertEqual(0, MODULE["heal_steam_registry"](str(compat3), env))
+
+    def test_heal_prefix_runs_steam_registry_repair_and_logs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compat, pfx = self.make_prefix(tmp)
+            (pfx / "system.reg").write_text('[Software\\\\Wow6432Node\\\\Valve\\\\Steam] 1\n"InstallPath"="C:\\\\Program Files\\\\Steam"\n')
+            proton = Path(tmp) / "proton"
+            proton.write_text("")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                MODULE["heal_prefix"](str(compat), str(proton), {"DD_WINE_SERVER_BASE": str(Path(tmp) / "wine")})
+            self.assertIn("pointed 1 Steam registry path(s) to Program Files (x86)", err.getvalue())
+            self.assertIn('"InstallPath"="C:\\\\Program Files (x86)\\\\Steam"', (pfx / "system.reg").read_text())
