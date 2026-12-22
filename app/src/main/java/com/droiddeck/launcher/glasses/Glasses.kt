@@ -188,6 +188,7 @@ object Glasses {
         val server: SteamVr.Server? = null,
     ) {
         var retryOffered = false
+        var offUnconfirmed = false
     }
     private var vrNativeDof: NativeRestore? = null
     private var vrServers = emptyMap<String, SteamVr.Server>()
@@ -482,6 +483,7 @@ object Glasses {
             vrStereoRequested = false
             vrServers = emptyMap()
             nativeFallback = false
+            if (hostTrial?.restore?.temporary == true) hostTrial = null
             vrNativeDof?.takeUnless { it === hostTrial?.restore }?.let { restoreNativeTracking(it) }
         }
         if (s.vrActive == on) {
@@ -808,8 +810,9 @@ object Glasses {
             hostRequest++
             deferredHost = null
         }
-        val explicitTracking = (command == VitureSdk.CONTROL_NATIVE_DOF && dofAction == DofAction.USER) ||
-            (command == VitureSdk.CONTROL_NATIVE_MODE && value == 0f)
+        val explicitTracking = dofAction == DofAction.USER && (command == VitureSdk.CONTROL_NATIVE_DOF ||
+            (command == VitureSdk.CONTROL_NATIVE_MODE && (value == 0f || currentHostTrial() != null ||
+                vrNativeDof?.offUnconfirmed == true)))
         publish { it.copy(viture = old.copy(busy = true, error = null)) }
         val originReset = command == VitureSdk.CONTROL_CARINA_RESET || command == VitureSdk.CONTROL_CARINA_RECENTER
         val allowHandoff = command != VitureSdk.CONTROL_NATIVE_DOF
@@ -836,13 +839,21 @@ object Glasses {
         var linkOnlyRestore: NativeRestore? = null
         if (dofAction != DofAction.USER) {
             val mode = sdk.deviceValue(VitureSdk.VALUE_NATIVE_MODE)
-            val liveDof = if (mode == 1f) sdk.deviceValue(VitureSdk.VALUE_NATIVE_DOF) else null
+            // Only an acknowledged Off on this link can be rolled back without normal readback.
+            val rollback = dofAction == DofAction.RESTORE && vrNativeDof?.let {
+                it.offUnconfirmed && it.generation == linkGeneration && (it.key == null || it.key == nativeRestoreKey())
+            } == true
+            val liveDof = if (mode == 1f || (mode < 0f && rollback)) sdk.deviceValue(VitureSdk.VALUE_NATIVE_DOF) else null
             val anonymousHost = dofAction == DofAction.HOST && hostKey == null
             val dof = if (anonymousHost && !pausePoll && old.nativeTracking && liveDof != null && liveDof < 0f)
                 old.nativeDof?.toFloat() else liveDof
             val active = dof == 1f || dof == 2f
             val suspendNative = dofAction != DofAction.RESTORE
             if (mode == 0f || (suspendNative && dof == 0f) || (!suspendNative && active)) {
+                if (mode < 0f) {
+                    readAfterFailure()
+                    return true
+                }
                 val verified = old.copy(nativeMode = mode.toInt(), nativeDof = dof?.toInt(),
                     nativeModePending = false, busy = false, error = null)
                 readVitureDevice(sdk, verified, allowHandoff = false)
@@ -862,9 +873,7 @@ object Glasses {
                     vitureError(-10)
                     return false
                 }
-            } else if (dof != 0f && !(dofAction == DofAction.RESTORE && mode == 1f && dof != null && dof < 0f &&
-                    vrNativeDof?.let { !it.temporary && it.generation == linkGeneration &&
-                        (it.key == null || it.key == nativeRestoreKey()) } == true)) {
+            } else if (dof != 0f && !(rollback && dof != null && dof < 0f)) {
                 readAfterFailure()
                 vitureError(-10)
                 return false
@@ -884,6 +893,16 @@ object Glasses {
                 nativeFallback = false
                 // Without a serial the trial can roll back only on this connection.
                 linkOnlyRestore?.let { vrNativeDof = it }
+            }
+            if (dofAction == DofAction.SUSPEND || dofAction == DofAction.HOST) {
+                vrNativeDof?.let { disabled ->
+                    disabled.offUnconfirmed = true
+                    if (disabled.temporary) hostTrial = HostTrial(disabled, _settings.value, null)
+                    // Readback can stay unknown, or polling can start without ever producing a pose.
+                    handler.postDelayed({
+                        currentHostTrial()?.takeIf { it.restore === disabled }?.let(::failHostTrial)
+                    }, 10_000L)
+                }
             }
             if (explicitTracking) nativeChoiceWithoutSerial = vrNativeDof == null && nativeRestoreKey() == null
             val choiceSaved = !explicitTracking || explicitOff || clearNativeRestore(accepted = true)
@@ -1099,6 +1118,7 @@ object Glasses {
 
     private fun syncVitureTracking(device: VitureDeviceState, allowHandoff: Boolean = true) {
         if (!device.nativeTrackingKnown) return
+        vrNativeDof?.offUnconfirmed = false
         if (allowHandoff && device.supportsNative && vrNativeDof == null && !nativeChoiceWithoutSerial) {
             val key = nativeRestoreKey()
             val saved = key?.let(::savedNativeRestore)
@@ -1188,7 +1208,7 @@ object Glasses {
         val disabled = vrNativeDof?.takeIf { it !== previousRestore }
         val trial = disabled?.let {
             HostTrial(it, previous.copy(headTracking = savedHeadTracking), screenChoice.takeIf { screen })
-        } ?: hostTrial?.takeIf { it.restore === vrNativeDof }
+        } ?: currentHostTrial()?.takeUnless { it.restore.temporary }
         if (key != null && saved != null && saved in 1..2) {
             val editor = settingsEditor(next).remove("$key.replacing")
             if (trial == null) editor.remove(key)
@@ -1214,13 +1234,6 @@ object Glasses {
         nativeChoiceWithoutSerial = key == null
         hostTrial = trial
         vrNativeDof = trial?.restore
-        if (disabled != null) {
-            // A lost readback can keep the first poll and its timeout from ever starting.
-            handler.postDelayed({
-                val active = currentHostTrial()
-                if (active != null && active.restore === disabled && active.poll == null) failHostTrial(active)
-            }, 10_000L)
-        }
         if (nativeHostTracking != null) nativeHostTracking = true
         _settings.value = next
         updateImu()
@@ -1954,8 +1967,10 @@ object Glasses {
             if (generation != linkGeneration) return
             if (poll != null && hostTrial?.poll === poll) {
                 post(generation = generation) {
-                    if (currentHostTrial()?.poll !== poll || (link as? VitureDeviceLink)?.trackingEnabled != true) return@post
-                    if (!clearNativeRestore(accepted = true)) vitureError(-10)
+                    val trial = currentHostTrial() ?: return@post
+                    if (trial.poll !== poll || (link as? VitureDeviceLink)?.trackingEnabled != true) return@post
+                    if (trial.restore.temporary) hostTrial = null
+                    else if (!clearNativeRestore(accepted = true)) vitureError(-10)
                 }
             }
             imuPackets++
@@ -2368,12 +2383,14 @@ object Glasses {
     private fun failHostTrial(trial: HostTrial) {
         hostTrial = null
         if (_state.value.vrActive) nativeFallback = true
-        val previous = trial.previous
-        if (nativeHostTracking != null) nativeHostTracking = previous.headTracking
-        update {
-            if (trial.screen == screenChoice) it.copy(headTracking = previous.headTracking,
-                gameOnGlasses = previous.gameOnGlasses, picture3d = previous.picture3d)
-            else it.copy(headTracking = previous.headTracking)
+        if (!trial.restore.temporary) {
+            val previous = trial.previous
+            if (nativeHostTracking != null) nativeHostTracking = previous.headTracking
+            update {
+                if (trial.screen == screenChoice) it.copy(headTracking = previous.headTracking,
+                    gameOnGlasses = previous.gameOnGlasses, picture3d = previous.picture3d)
+                else it.copy(headTracking = previous.headTracking)
+            }
         }
         restoreNativeTracking(trial.restore)
         vitureError(-10)
@@ -2411,14 +2428,8 @@ object Glasses {
         if (trial != null) hostTrial = trial.copy(poll = poll)
         val accepted = if (l is VitureDeviceLink) l.setImu(want, poll)
             else l.send(VitureProtocol.MSG_IMU, byteArrayOf(if (want) 1 else 0))
-        if (poll != null && trial != null && l is VitureDeviceLink) {
-            if (!accepted || !l.trackingEnabled) return failHostTrial(trial)
-            // An accepted start does not guarantee a usable pose stream.
-            handler.postDelayed({
-                val active = currentHostTrial()
-                if (active != null && active.restore === trial.restore && link === l &&
-                    (active.poll === poll || (active.poll == null && !hasPoseConsumer()))) failHostTrial(active)
-            }, 10_000L)
+        if (poll != null && trial != null && l is VitureDeviceLink && (!accepted || !l.trackingEnabled)) {
+            return failHostTrial(trial)
         }
         if (want && !accepted) {
             val pending = vrNativeDof

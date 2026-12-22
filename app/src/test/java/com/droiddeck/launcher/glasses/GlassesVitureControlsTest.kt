@@ -140,8 +140,10 @@ class GlassesVitureControlsTest {
             clock.idle()
         }
 
+        field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
         Glasses.setVrActive(true)
         unavailable()
+        firstSdkPose()
         clock.idleFor(Duration.ofSeconds(29))
         unavailable()
         assertEquals(0f, device.nativeDof)
@@ -246,6 +248,69 @@ class GlassesVitureControlsTest {
         clock.idle()
         assertEquals(2f, device.nativeDof)
         assertFalse(state.value.vrTrackingRecovery)
+    }
+
+    private fun suspendForSteamVr(loseReadback: Boolean = false) {
+        field("linkDevice").set(null, glasses("serial-a"))
+        field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
+        device.nativeDof = 2f
+        finishInitialization()
+        if (loseReadback) device.beforeHandoff = {
+            device.nativeMode = -1f
+            device.failDofRead = true
+        }
+        Glasses.setVrActive(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0f, device.nativeDof)
+    }
+
+    @Test fun automaticHandoffRollsBackWhenBothNativeGettersStayUnreadable() {
+        suspendForSteamVr(loseReadback = true)
+        val clock = shadowOf(Looper.getMainLooper())
+        clock.idleFor(Duration.ofSeconds(11))
+        assertTrue(state.value.vrActive)
+        assertEquals(listOf(0f, 2f), device.controls.map { it.second })
+        assertTrue(device.trackingRequests.isEmpty())
+        assertNull(field("vrNativeDof").get(null))
+        assertNotNull(state.value.viture!!.error)
+        Glasses.setVrActive(true)
+        clock.idle()
+        assertEquals(2f, device.nativeDof)
+    }
+
+    @Test fun automaticHandoffNeedsAPoseFromTheCurrentPoll() {
+        suspendForSteamVr()
+        assertNotNull(device.trackingPoll)
+        sdkCallbacks().onPose(floatArrayOf(0f, 0f, 0f, 1f), 100L, Any())
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(11))
+        assertTrue(state.value.vrActive)
+        assertEquals(listOf(0f, 2f), device.controls.map { it.second })
+        assertFalse(device.trackingEnabled)
+        assertTrue(state.value.viture!!.nativeTracking)
+    }
+
+    @Test fun automaticPoseCommitsHostPollingButRetainsTheSteamVrExitRestore() {
+        suspendForSteamVr()
+        firstSdkPose()
+        val clock = shadowOf(Looper.getMainLooper())
+        clock.idleFor(Duration.ofSeconds(11))
+        assertNull(field("hostTrial").get(null))
+        assertTrue(device.trackingEnabled)
+        assertEquals(0f, device.nativeDof)
+        Glasses.setVrActive(false)
+        clock.idle()
+        assertEquals(listOf(0f, 2f), device.controls.map { it.second })
+    }
+
+    @Test fun automaticTimeoutCannotWriteToAReplacement() {
+        suspendForSteamVr(loseReadback = true)
+        reconnect("serial-b")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(11))
+        assertTrue(device.controls.isEmpty())
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        reconnect("serial-a")
+        assertEquals(2f, device.nativeDof)
     }
 
     @Test fun rejectedHostPollingRestoresNativeTrackingBeforeSteamVrStops() {
@@ -1273,6 +1338,50 @@ class GlassesVitureControlsTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(0f, device.nativeDof)
         assertNotNull(field("vrNativeDof").get(null))
+    }
+
+    @Test fun unreadableNativeModeStillAllowsRollbackOfTheAcknowledgedOff() {
+        startIdentifiedTrial(failRead = true)
+        device.nativeMode = -1f
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(11))
+        assertEquals(listOf(0f, 2f), device.controls.map { it.second })
+        assertTrue(device.trackingRequests.isEmpty())
+        assertFalse(settings.value.headTracking)
+        assertNull(field("vrNativeDof").get(null))
+    }
+
+    @Test fun unreadableNativeModeDoesNotOverrideANewerLiveDof() {
+        startIdentifiedTrial(failRead = true)
+        device.nativeMode = -1f
+        device.failDofRead = false
+        device.nativeDof = 1f
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(11))
+        assertEquals(listOf(0f), device.controls.map { it.second })
+        assertEquals(1f, device.nativeDof)
+    }
+
+    @Test fun acceptedNativeModeOnSupersedesAnExplicitHostTrial() {
+        attachGlasses()
+        startIdentifiedTrial()
+        Glasses.setVitureNativeMode(true)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(11))
+        assertNull(field("hostTrial").get(null))
+        assertNull(field("vrNativeDof").get(null))
+        assertTrue(settings.value.headTracking)
+        assertEquals(0f, device.nativeDof)
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DOF, VitureSdk.CONTROL_NATIVE_MODE), device.controls.map { it.first })
+    }
+
+    @Test fun rejectedNativeModeOnKeepsTheOriginalTrialDeadline() {
+        startIdentifiedTrial()
+        device.failNativeMode = true
+        Glasses.setVitureNativeMode(true)
+        val clock = shadowOf(Looper.getMainLooper())
+        clock.idle()
+        assertNotNull(field("hostTrial").get(null))
+        clock.idleFor(Duration.ofSeconds(11))
+        assertEquals(2f, device.nativeDof)
+        assertFalse(settings.value.headTracking)
     }
 
     @Test fun identifiedTrialRollsBackWhenReadbackNeverLetsPollingStart() {
@@ -3702,6 +3811,7 @@ class GlassesVitureControlsTest {
         var failPauseRestore = false
         var failRestore = false
         var failBypass = false
+        var failNativeMode = false
         var failHandoff = false
         var beforeHandoff: (() -> Unit)? = null
         var beforeDisplayLock: (() -> Unit)? = null
@@ -3745,7 +3855,7 @@ class GlassesVitureControlsTest {
         override fun deviceControl(command: Int, value: Float, extra: Int): Int {
             controls += command to value
             if (command == VitureSdk.CONTROL_NATIVE_DISPLAY) return displayResult
-            if (command == VitureSdk.CONTROL_NATIVE_MODE && value == 0f && failBypass) return -7
+            if (command == VitureSdk.CONTROL_NATIVE_MODE && (failNativeMode || value == 0f && failBypass)) return -7
             if (command == VitureSdk.CONTROL_CARINA_RECENTER && failRecenter) return -10
             if (command == VitureSdk.CONTROL_NATIVE_DOF) {
                 if (failRestore && value > 0f) return -7
