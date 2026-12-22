@@ -79,7 +79,7 @@ int main(void) {
   int rw = O_WRONLY | O_CREAT | O_TRUNC;
   if (run_case("abs", "/bin/showcwd", "/root/work", NULL, "/root/work/abs.txt", rw)) return 1;
   if (run_case("chained", "/bin/showcwd", "/root/work", "sub", "chained.txt", rw)) return 1;
-  if (run_case("link", "/bin/showcwd", "/root/link", NULL, "/root/link/link.txt", rw)) return 1;
+  if (run_case("link", "/bin/showcwd", "/root/link", NULL, "link.txt", rw)) return 1;
   if (run_case("bind", "/bin/showcwd", "/mnt/card/proj", NULL, "bind.txt", rw)) return 1;
   if (run_case("relexe", "./local_showcwd", "/root/work", NULL, "relexe.txt", rw)) return 1;
   if (run_case("nofollow", "/bin/showcwd", "/root/work", NULL, "/root/filelink", O_RDONLY | O_NOFOLLOW)) return 1;
