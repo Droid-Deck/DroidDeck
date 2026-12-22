@@ -1,0 +1,31 @@
+From 207bb88ebf8d971fdf2201b5954f5f2bc7529779 Mon Sep 17 00:00:00 2001
+From: maxjivi05 <maxjividen@gmail.com>
+Date: Mon, 21 Dec 2026 23:36:11 -0500
+Subject: [PATCH] LookupCache: Unmark the overcommit range before freeing it
+
+The destructor freed the address range first and removed it from the overcommit
+list after that. Thread exit does not hold the thread creation lock here, so a
+new thread could get the same range in between and mark it. The exiting thread
+then removed the new mark, and the first access to the new cache was an
+unhandled access violation.
+---
+ FEXCore/Source/Interface/Core/LookupCache.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/FEXCore/Source/Interface/Core/LookupCache.cpp b/FEXCore/Source/Interface/Core/LookupCache.cpp
+index 0b23030..340ac55 100644
+--- a/FEXCore/Source/Interface/Core/LookupCache.cpp
++++ b/FEXCore/Source/Interface/Core/LookupCache.cpp
+@@ -71,8 +71,8 @@ LookupCache::LookupCache(FEXCore::Context::ContextImpl* CTX)
+ }
+ 
+ LookupCache::~LookupCache() {
+-  FEXCore::Allocator::VirtualFree(reinterpret_cast<void*>(PagePointer), TotalCacheSize);
+   ctx->SyscallHandler->UnmarkOvercommitRange(PagePointer, TotalCacheSize);
++  FEXCore::Allocator::VirtualFree(reinterpret_cast<void*>(PagePointer), TotalCacheSize);
+ 
+   // No need to free BlockLinks map.
+   // These will get freed when their memory allocators are deallocated.
+-- 
+2.43.0
+
