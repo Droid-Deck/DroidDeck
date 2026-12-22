@@ -70,6 +70,8 @@ object CompositorHost {
         fpsLimit: Int,
         layerFpsLimit: Int = fpsLimit,
         frameRateVote: Float = refreshHz,
+        publishTextRecipient: Boolean = true,
+        textRecipientPath: String? = null,
     ): Boolean {
         WaylandCompositor.nativeSetClockControl(java.io.File(context.filesDir, "${com.droiddeck.launcher.runtime.LinuxRuntime.DIR}/tmp/.dd-clock").path)
         ownVsyncThread = SessionPrefs.vsyncThread(context)
@@ -85,6 +87,17 @@ object CompositorHost {
             return false
         }
         com.droiddeck.launcher.gpu.TpUbwcHint.applyToProcess(context)
+        // A new native compositor starts with no guest text input; its first report rebuilds the snapshot.
+        WaylandCompositor.resetTextInputState()
+        if (publishTextRecipient) {
+            val recipientDir = com.droiddeck.launcher.runtime.LinuxRuntime.sessionRoot(context)
+            recipientDir.mkdirs()
+            WaylandCompositor.setTextRecipientPath(java.io.File(recipientDir, "text-input-generation").path)
+        } else if (textRecipientPath != null) {
+            val recipientFile = java.io.File(textRecipientPath)
+            recipientFile.parentFile?.mkdirs()
+            WaylandCompositor.setTextRecipientPath(recipientFile.path)
+        }
         WaylandCompositor.nativeStartWithSurface(
             surface, xdgRuntimeDir, driverPath, libraryName, nativeLibDir,
             SessionPrefs.displayDriverFromAuto(context),
@@ -222,6 +235,7 @@ object CompositorHost {
     @Synchronized
     fun newSession() {
         WaylandCompositor.nativeSetClockControl(null)
+        WaylandCompositor.resetTextInputState()
         if (started) WaylandCompositor.nativeResetFirstFrame()
     }
 

@@ -29,6 +29,14 @@ object BottomDesktop {
     private const val TAG = "BottomDesktop"
     const val SCRIPT = "/usr/local/bin/droiddeck-bottom-desktop"
     private const val TARGET_SHORT_SIDE = 720f
+    private val keyTokens = java.util.concurrent.atomic.AtomicInteger(1)
+
+    private fun nextKeyToken(): Int {
+        val token = keyTokens.getAndIncrement()
+        if (token > 0) return token
+        keyTokens.set(2)
+        return 1
+    }
 
     enum class State { OFF, STARTING, RUNNING, ENDED, FAILED }
 
@@ -214,22 +222,63 @@ object BottomDesktop {
     /** False when the next attach starts a new compositor process, which needs a surface no earlier one used. */
     val connected: Boolean get() = service != null
 
-    fun sendKey(evdev: Int, down: Boolean) {
+    fun sendKey(evdev: Int, down: Boolean, recipient: Int = -1, targetEpoch: Int = -1, keyToken: Int = 0,
+                hardware: Boolean = false) {
         val target = service ?: return
-        send(target, Message.obtain(null, Comp.MSG_KEY, evdev, if (down) 1 else 0))
+        val msg = Message.obtain(null, Comp.MSG_KEY, evdev, if (down) 1 else 0)
+        if (recipient >= 0 || targetEpoch >= 0 || keyToken > 0 || hardware) {
+            msg.data = Bundle().apply {
+                if (recipient >= 0) putInt(Comp.KEY_GENERATION, recipient)
+                if (targetEpoch >= 0) putInt(Comp.KEY_TARGET_EPOCH, targetEpoch)
+                if (keyToken > 0) putInt(Comp.KEY_TOKEN, keyToken)
+                if (hardware) putBoolean(Comp.KEY_HARDWARE, true)
+            }
+        }
+        send(target, msg)
     }
 
-    fun sendText(text: String) {
+    /** Bottom compositor's current text-input recipient generation, published by its native side. */
+    fun textInputGeneration(context: Context): Int? =
+        runCatching { File(runtimeDir(context), "text-input-generation").readText().trim().toInt() }.getOrNull()
+
+    /** Whether a text-input-v3 client in the bottom compositor currently accepts committed text. */
+    fun textInputActive(context: Context): Boolean =
+        runCatching { File(runtimeDir(context), "text-input-active").readText().trim() == "1" }.getOrDefault(false)
+
+    /** Bottom compositor's live raw-key target epoch, so controls keep the sender's target. */
+    fun textInputTargetEpoch(context: Context): Int? =
+        runCatching { File(runtimeDir(context), "text-input-generation.target").readText().trim().toInt() }.getOrNull()
+
+    data class TextInputState(val generation: Int, val epoch: Int, val live: Boolean)
+
+    /** Atomic generation/epoch/liveness snapshot so a sender never tags half a recipient decision. */
+    fun textInputState(context: Context): TextInputState? {
+        val parts = runCatching {
+            File(runtimeDir(context), "text-input-generation.state").readText().trim().split(Regex("\\s+"))
+        }.getOrNull() ?: return null
+        if (parts.size != 3) return null
+        val generation = parts[0].toIntOrNull() ?: return null
+        val epoch = parts[1].toIntOrNull() ?: return null
+        val live = parts[2] == "1"
+        return TextInputState(generation, epoch, live)
+    }
+
+    fun sendText(text: String, recipient: Int = -1, targetEpoch: Int = -1, hardware: Boolean = false,
+                 batch: Int = 0) {
         val target = service ?: return
-        val keys = com.droiddeck.launcher.input.GuestKeys.softControlKeys(text)
-        if (keys != null) {
-            for (evdev in keys) {
-                sendKey(evdev, true)
-                sendKey(evdev, false)
+        val controls = text.isNotEmpty() &&
+            text.all { it == '\r' || it == '\n' || it == '\b' || it == '\u007f' || it == '\t' }
+        val softwareControls = controls && !hardware
+        send(target, Message.obtain(null, Comp.MSG_TEXT).apply {
+            data = Bundle().apply {
+                putString(Comp.KEY_TEXT, text)
+                if (recipient >= 0) putInt(Comp.KEY_GENERATION, recipient)
+                if (targetEpoch >= 0) putInt(Comp.KEY_TARGET_EPOCH, targetEpoch)
+                if (hardware) putBoolean(Comp.KEY_HARDWARE, true)
+                if (softwareControls) putBoolean(Comp.KEY_CONTROL_FALLBACK, true)
+                putInt(Comp.KEY_BATCH, batch)
             }
-            return
-        }
-        send(target, Message.obtain(null, Comp.MSG_TEXT).apply { data = Bundle().apply { putString(Comp.KEY_TEXT, text) } })
+        })
     }
 
     fun stop(context: Context, generation: Int? = null) {

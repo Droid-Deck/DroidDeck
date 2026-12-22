@@ -238,6 +238,27 @@ class SecondScreenImeTest {
             @JvmStatic @Implementation fun nativeSendKey(evdev: Int, state: Int) {
                 heldKeys += evdev to state
             }
+
+            @JvmStatic @Implementation fun textInputCommit(text: String, generation: Int) {
+                commits += text
+            }
+
+            @JvmStatic @Implementation fun textInputCommit(text: String, generation: Int, batch: Int) {
+                commits += text
+            }
+
+            @JvmStatic @Implementation fun textInputCommit(text: String, generation: Int, batch: Int, hardware: Boolean) {
+                commits += text
+            }
+
+            @JvmStatic @Implementation fun textInputCommit(text: String, generation: Int, targetEpoch: Int,
+                                                           batch: Int, hardware: Boolean) {
+                commits += text
+            }
+
+            @JvmStatic @Implementation fun textInputGeneration(): Int = 0
+
+            @JvmStatic @Implementation fun textInputTargetEpoch(): Int = 0
         }
     }
 }
