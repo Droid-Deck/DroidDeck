@@ -227,8 +227,6 @@ jobs:
     needs: [authorize, sign]
     runs-on: ubuntu-24.04
     outputs:
-      keep: ${{ steps.publish.outputs.keep }}
-      before: ${{ steps.publish.outputs.before }}
       release: ${{ steps.publish.outputs.release }}
       apk: ${{ steps.publish.outputs.apk }}
       trusted: ${{ steps.trusted-opener.outputs.trusted }}
@@ -324,15 +322,27 @@ jobs:
           if ! gh release view "$tag" -R "$repo" >/dev/null 2>&1; then
             gh release create "$tag" -R "$repo" --target main --title "PR #$PR_NUMBER" --notes "$notes" --prerelease
             first=true
-          else
-            before=$(gh api "repos/$repo/releases/tags/$tag" | jq -c '{release: .id, ids: [.assets[].id]}')
-            echo "before=$before" >> "$GITHUB_OUTPUT"
           fi
           echo "first=$first" >> "$GITHUB_OUTPUT"
-          cp pr-packs/* signed/ 2>/dev/null || true
+
+          # An alternate feed may start serving an older catalog at any time.
+          # Leave previous pushes on this release until retire_test_builds.py retires it.
+          # Reuse content-addressed packs without interrupting older APKs that rely on them.
+          shopt -s nullglob
+          packs=(pr-packs/*.tar.zst)
+          if (( ${#packs[@]} )); then
+            existing=$(gh release view "$tag" -R "$repo" --json assets)
+            for file in "${packs[@]}"; do
+              digest=$(sha256sum "$file" | cut -d' ' -f1)
+              if jq -e --arg name "${file##*/}" --arg digest "sha256:$digest" \
+                'any(.assets[]; .name == $name and .digest == $digest)' <<<"$existing" >/dev/null; then
+                continue
+              fi
+              gh release upload "$tag" "$file" -R "$repo"
+            done
+          fi
           gh release upload "$tag" signed/* -R "$repo" --clobber
           gh release edit "$tag" -R "$repo" --title "PR #$PR_NUMBER" --notes "$notes" --prerelease
-          echo "keep=$(cd signed && ls | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
 
           published=$(gh release view "$tag" -R "$repo" --json tagName,assets)
           jq -e --arg tag "$tag" '.tagName == $tag and (.assets | length) > 0' <<<"$published" >/dev/null
@@ -438,58 +448,3 @@ jobs:
           RELEASE: ${{ needs.publish.outputs.release }}
           APK: ${{ needs.publish.outputs.apk }}
         run: python3 tools/release/pr_discord.py publish
-
-  prune:
-    needs: [authorize, publish, catalog]
-    if: ${{ always() && needs.publish.result == 'success' && needs.catalog.result == 'success' && needs.publish.outputs.before != '' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/create-github-app-token@v2
-        id: ci-token
-        with:
-          app-id: ${{ vars.DROIDDECK_CI_APP_ID }}
-          private-key: ${{ secrets.DROIDDECK_CI_APP_KEY }}
-          owner: Droid-Deck
-          repositories: DroidDeck-CI
-      - name: Remove the previous push's files
-        env:
-          GH_TOKEN: ${{ steps.ci-token.outputs.token }}
-          PR_NUMBER: ${{ needs.authorize.outputs.pr_number }}
-          HEAD_SHA: ${{ needs.authorize.outputs.head_sha }}
-          BEFORE: ${{ needs.publish.outputs.before }}
-          KEEP: ${{ needs.publish.outputs.keep }}
-        run: |
-          set -euo pipefail
-          repo=Droid-Deck/DroidDeck-CI
-          tag="pr-$PR_NUMBER"
-          # An app that read the catalog just before it changed may still be starting that download.
-          sleep 300
-          if ! current=$(gh api -H "Accept: application/vnd.github.raw+json" "repos/$repo/contents/catalog.json?ref=main" |
-            jq -ce --argjson pr "$PR_NUMBER" --arg tag "$tag" --arg head "$HEAD_SHA" --argjson keep "$KEEP" '
-              [.tests[] | select(.pr == $pr or .tag == $tag)] | select(length == 1) | .[0] |
-              select(.pr == $pr and .tag == $tag and .commit == $head) |
-              [.apks[] | {name, digest: ("sha256:" + .sha256)}] | sort_by(.name) |
-              select(length > 0 and map(.name) == ($keep | map(select(endswith(".apk"))) | sort))'); then
-            echo "::warning::The main catalog does not confirm this build; keeping every file of $tag"
-            exit 0
-          fi
-          # A delayed job must never prune a replacement release or a later upload.
-          if ! stale=$(gh api "repos/$repo/releases/tags/$tag" |
-            jq -ce --arg tag "$tag" --arg head "$HEAD_SHA" --argjson before "$BEFORE" --argjson keep "$KEEP" --argjson current "$current" '
-              select(.id == $before.release and .tag_name == $tag and (.body | split("\n") | index("Commit: " + $head))) |
-              .assets | select(($keep - map(.name)) == []) |
-              select(($current - map({name, digest})) == []) |
-              map(select(.name as $n | $keep | index($n) | not)) | map(.id) |
-              select((. - $before.ids) == [])'); then
-            echo "::warning::The release changed; keeping every file of $tag"
-            exit 0
-          fi
-          # A second CI branch can still advertise an earlier APK and its pinned add-on packs.
-          if ! gh api "repos/$repo/branches?per_page=2" | jq -e 'map(.name) == ["main"]' >/dev/null; then
-            echo "::notice::Cannot confirm main is the only branch; keeping every file of $tag"
-            exit 0
-          fi
-          jq -r '.[]' <<<"$stale" | while IFS= read -r id; do
-            gh api --method DELETE "repos/$repo/releases/assets/$id" >/dev/null
-          done

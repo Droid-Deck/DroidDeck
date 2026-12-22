@@ -131,9 +131,31 @@ With Steam stopped, **Retry** can create a missing file but cannot repair an
 existing file that is unreadable or lacks the `InstallConfigStore → Software → Valve → Steam`
 section. Follow steps 1 and 2 again. From the independent shell, back up the
 current file separately, then restore a known-good copy from this installation
-with its original ownership and permissions. Reopen the current build, choose
-**Retry**, and repeat all three checks. If you have no trusted backup, keep
-the current build and leave the configuration and pending markers intact.
+with its original ownership and permissions.
+
+Without a trusted backup, you can start with a fresh Steam configuration.
+This resets settings and per-game compatibility mappings stored in that file
+and may require signing in again. If you need to keep them active, stay on
+the current build until you can recover the configuration.
+
+To start fresh, first confirm the file is malformed and that Steam and
+DroidDeck are stopped. Fix storage or permission errors before proceeding.
+From the independent shell, move the file into a new private backup directory
+on the same filesystem. Leave all Proton directories and pending markers intact.
+
+```sh
+cd "${APP_FILES:?Set APP_FILES to the stopped app files directory}/linuxfs/root/.local/share/Steam/config" &&
+  test -f config.vdf && test ! -L config.vdf &&
+  backup=$(mktemp -d ./config-backup.XXXXXXXX) &&
+  mv config.vdf "$backup/config.vdf" &&
+  printf 'Saved original in %s\n' "$backup"
+```
+
+If the move fails, stop and check the file and directory permissions.
+After restoring a good copy or moving the malformed file aside, reopen the
+current build and choose **Retry** before starting Steam. With no file, the
+guest creates a minimal configuration. Keep the backup for later recovery.
+Verify the install completes and repeat all three checks before downgrading.
 
 If the app restarts during the check or before the downgrade, repeat the
 steps. If **Retry** is unavailable or you cannot verify the stopped tree,
@@ -165,10 +187,11 @@ of the branch containing `catalog.json`.
 
 ## Retiring shared test builds
 
-When `main` is the only branch in the CI repository, a new PR build can
-prune older assets after five minutes once the release and catalog agree.
-If another branch exists or the branch check fails, earlier APKs and their
-PR-specific add-on packs remain on the release so older catalogs keep working.
+Each push can add APKs and PR-specific add-on packs to the same test
+release. Publishing a new commit keeps the earlier builds until the release
+itself expires. A branch can start serving an earlier catalog at any time,
+including while another branch is publishing. This uses more release
+storage for long-lived PRs. A new catalog lists the APKs for its chosen commit.
 
 Test releases and tags are shared across all catalog branches. Cleanup keeps
 them while the PR is open and for three full days after a merge. After that,

@@ -381,6 +381,14 @@ dd_auto_proton() {
   printf '%s\\t%s/%s\\n' "${v#[ -]}" "$PWD" "$1"
 }
 
+dd_anticheat_auto_tool() {
+  case "$1" in
+    DroidDeck-Proton*--dd-*) /usr/local/bin/steam-compatibility --is-builtin-own "$DD_AC_ROOT/compatibilitytools.d/$1" ;;
+    DroidDeck-Proton*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 dd_anticheat() {
   case ${verb:-} in waitforexitandrun | run) ;; *) return 0 ;; esac
   case ${DROIDDECK_ANTICHEAT:-auto} in off | 0 | false) return 0 ;; esac
@@ -392,19 +400,16 @@ dd_anticheat() {
   battleye=$(printf '%s\\n' "$markers" | grep -iv easyanticheat | grep . | head -n 1)
   found=${eac:-$battleye}
   [ -n "$found" ] || return 0
-  case ${DD_AC_TOOL:-DroidDeck-Proton} in
-    DroidDeck-Proton*) ;;
-    *)
-      echo "droiddeck-proton: anti-cheat files in ${found#$game/}; ${DD_AC_TOOL} was chosen for this game, so it runs as chosen" >&2
-      return 0
-      ;;
-  esac
+  DD_AC_ROOT=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-${XDG_DATA_HOME:-$HOME/.local/share}/Steam}
+  if ! dd_anticheat_auto_tool "${DD_AC_TOOL:-DroidDeck-Proton}"; then
+    echo "droiddeck-proton: anti-cheat files in ${found#$game/}; ${DD_AC_TOOL} was chosen for this game, so it runs as chosen" >&2
+    return 0
+  fi
   /usr/local/bin/droiddeck-fex update || true
   if ! grep -qx fixed-guest-memory-above-host-address-limit /usr/local/share/fex-emu/.droiddeck-patches 2>/dev/null; then
     echo "droiddeck-proton: anti-cheat files in ${found#$game/}; the installed FEX build cannot run anti-cheat, so this launch stays on ARM64" >&2
     return 0
   fi
-  DD_AC_ROOT=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-${XDG_DATA_HOME:-$HOME/.local/share}/Steam}
   tool=$(cd "$DD_AC_ROOT/compatibilitytools.d" 2>/dev/null && for d in DroidDeck-Proton*; do
     [ -x "$d/proton" ] && dd_x86_64_proton "$d" && dd_auto_proton "$d" --is-builtin-anticheat
   done | sort -V | tail -n 1 | cut -f 2-)

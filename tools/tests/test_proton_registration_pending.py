@@ -522,6 +522,33 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
             self.assertEqual("Pending Proton", json.loads(state.read_text())["default"])
             self.assertEqual("Pending Proton", COMPAT["read_config_mapping"](str(config))["0"])
 
+    def test_stopped_retry_can_recreate_config_after_operator_preserves_invalid_file(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            steam = Path(temporary) / "Steam"
+            tool = steam / "compatibilitytools.d/Committed"
+            write_tool(tool)
+            marker = tool / COMPAT["PUBLICATION_PENDING"]
+            marker.touch()
+            config = steam / "config/config.vdf"
+            config.parent.mkdir()
+            invalid = b'"InstallConfigStore" { "UserSetting" "preserve me" }'
+            config.write_bytes(invalid)
+
+            status, output = self.register(steam, tool)
+            self.assertEqual(1, status)
+            self.assertNotIn("registration confirmed", output)
+            self.assertEqual(invalid, config.read_bytes())
+            self.assertTrue(marker.exists())
+
+            backup = Path(tempfile.mkdtemp(dir=config.parent)) / config.name
+            config.rename(backup)
+            status, output = self.register(steam, tool)
+            self.assertIsNone(status)
+            self.assertIn("registration confirmed for " + tool.name, output)
+            self.assertTrue(COMPAT["config_can_publish_tools"](str(config)))
+            self.assertEqual(invalid, backup.read_bytes())
+            self.assertTrue(marker.exists())  # Only Android may commit the placement.
+
     def test_missing_steam_block_and_missing_live_catalog_cannot_confirm_registration(self):
         with tempfile.TemporaryDirectory() as temporary:
             steam = Path(temporary) / "Steam"

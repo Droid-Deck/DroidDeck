@@ -251,6 +251,36 @@ class AntiCheatRoutingTest(unittest.TestCase):
             self.assertIn("stayed", result.stdout)
             self.assertIn("%s was chosen for this game, so it runs as chosen" % chosen, result.stderr)
 
+    def test_qualified_arm64_selection_is_checked_before_routing_or_downloading(self):
+        self.file("EasyAntiCheat/Settings.json")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+
+        def build(repo, x86_64=False):
+            source = hashlib.sha256(repo.encode()).hexdigest()
+            digest = ("a" if x86_64 else "b") * 64
+            family = "anticheat" if x86_64 else "droiddeck"
+            path = self.tool(f"DroidDeck-Proton-11--dd-{source}-{digest}", x86_64=x86_64)
+            (path / ".droiddeck-source.json").write_text(json.dumps({
+                "schema": 1, "sourceId": source, "repository": repo, "sha256": digest,
+                "baseId": family, "toolId": family, "tag": "11-10",
+            }))
+            return path
+
+        def check_fork(fork):
+            result, routed = self.launch(extra={"DD_AC_TOOL": fork.name})
+            self.assertIsNone(routed)
+            self.assertIn("runs as chosen", result.stderr)
+            self.assertFalse(self.requests.exists())
+            self.assertFalse((self.root / "record.json.update").exists())
+
+        fork = build("example/proton")
+        official = build(COMPAT["OWN_PROTON_REPO"])
+        check_fork(fork)
+        x86 = build(COMPAT["OWN_PROTON_REPO"], x86_64=True)
+        check_fork(fork)
+        _, routed = self.launch(extra={"DD_AC_TOOL": official.name})
+        self.assertEqual(routed["argv"][1], str(x86 / "proton"))
+
     def test_droiddeck_proton_builds_still_route(self):
         self.file("EasyAntiCheat/Settings.json")
         newest = self.tool("DroidDeck-Proton-11.0-1-x86_64")
