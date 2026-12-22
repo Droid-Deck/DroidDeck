@@ -357,7 +357,7 @@ class ImportsTest(unittest.TestCase):
     def test_ownership_is_checked_while_a_game_runs_until_it_is_known(self):
         unavailable = Mock(returncode=1, stderr='Steam pipe unavailable', stdout='')
         owned = Mock(returncode=0, stdout='DROIDDECK_OWNERSHIP=' + json.dumps(dict(account='123', owned={'42': True})))
-        restart = self.run_watch(3, running=True, times=[0, 30, 90], results=[unavailable, owned])
+        restart = self.run_watch(3, running=True, times=[0, 0, 90, 120], results=[unavailable, owned])
         self.assertEqual(2, self.probes.call_count)
         self.assertTrue(imports.read_json(self.acct / 'config' / imports.STATE, {})['owned']['42'])
         self.assertEqual(0, restart.call_count)
