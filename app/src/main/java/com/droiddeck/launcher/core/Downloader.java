@@ -388,6 +388,31 @@ public final class Downloader {
         try { return Long.parseLong(value); } catch (NumberFormatException e) { return fallback; }
     }
 
+    /** Bytes of [dest] already fetched: a ranged partial has its full length before it is complete. */
+    public static long downloadedBytes(File dest) {
+        long length = dest.isFile() ? dest.length() : 0L;
+        Properties p = new Properties();
+        try (FileInputStream in = new FileInputStream(resumeFile(dest))) {
+            p.load(in);
+        } catch (IOException | IllegalArgumentException e) {
+            return length;
+        }
+        String doneHex = p.getProperty("done");
+        if (doneHex == null) return length;
+        long total = parseLongOr(p.getProperty("total"), -1L);
+        long chunkSize = parseLongOr(p.getProperty("chunkSize"), -1L);
+        if (total <= 0 || length != total || chunkSize < MIN_CHUNK_BYTES || chunkSize > MAX_CHUNK_BYTES) return 0L;
+        long chunks = (total - 1L) / chunkSize + 1L;
+        if (chunks > maxParallelChunks) return 0L;
+        BitSet done = decodeBitSet(doneHex, (int) chunks);
+        if (done == null) return 0L;
+        long bytes = 0L;
+        for (int i = done.nextSetBit(0); i >= 0; i = done.nextSetBit(i + 1)) {
+            bytes += chunkLength(i, total, chunkSize);
+        }
+        return bytes;
+    }
+
     private static int chunkCount(long total, long chunkSize) {
         return (int) ((total - 1L) / chunkSize + 1L);
     }
@@ -830,6 +855,7 @@ public final class Downloader {
         final AtomicBoolean abort = new AtomicBoolean(false);
         final AtomicBoolean rangeUnsupported = new AtomicBoolean(false);
         final AtomicBoolean crawling = new AtomicBoolean(false);
+        final AtomicBoolean throttled = new AtomicBoolean(false);
         final AtomicReference<String> firstError = new AtomicReference<>();
         final CrawlWatch crawl = new CrawlWatch(enforceCrawl);
         final Set<HttpURLConnection> activeConns = ConcurrentHashMap.newKeySet();
@@ -873,7 +899,7 @@ public final class Downloader {
                         }
                         runRangeWorker(sourceUrl, activeUrl, channel, destination, identity, expectedSha256,
                                 state, queueLock, downloaded, lastReported, crawl, abort,
-                                abortLatch, rangeUnsupported, crawling, firstError, activeConns,
+                                abortLatch, rangeUnsupported, crawling, throttled, firstError, activeConns,
                                 activeStreams, abortAll, cancelled, progress);
                     }));
                 } catch (RejectedExecutionException e) {
@@ -916,6 +942,12 @@ public final class Downloader {
             Log.w(TAG, "dropping crawling source " + sourceUrl);
             failed(sourceUrl, "crawling");
             return new AttemptResult(Outcome.CRAWLING, madeProgress);
+        }
+        if (throttled.get()) {
+            // The partial is kept until the plain GET is accepted.
+            Log.w(TAG, sourceUrl + " refuses ranges; using a single stream");
+            return attemptSingleStreamOnly(sourceUrl, destination, identity, expectedSha256,
+                    enforceCrawl, cancelled, progress);
         }
         synchronized (queueLock) {
             for (int s : state) {
@@ -1016,7 +1048,7 @@ public final class Downloader {
                                        AtomicLong lastReported, CrawlWatch crawl,
                                        AtomicBoolean abort, CountDownLatch abortLatch,
                                        AtomicBoolean rangeUnsupported, AtomicBoolean crawling,
-                                       AtomicReference<String> firstError,
+                                       AtomicBoolean throttled, AtomicReference<String> firstError,
                                        Set<HttpURLConnection> activeConns, Set<InputStream> activeStreams,
                                        Runnable abortAll, java.util.function.BooleanSupplier cancelled,
                                        MonotonicProgress progress) {
@@ -1032,6 +1064,7 @@ public final class Downloader {
             long end = start + len - 1L;
             boolean ok = false;
             boolean skipBackoff = false;
+            int refusal = 0;
 
             for (int retry = 0; retry <= CHUNK_MAX_RETRIES && !abort.get() && !isCancelled(cancelled); retry++) {
                 if (retry > 0 && !skipBackoff) {
@@ -1042,6 +1075,7 @@ public final class Downloader {
                     }
                 }
                 skipBackoff = false;
+                refusal = 0;
                 HttpURLConnection conn = null;
                 InputStream rawIn = null;
                 long writtenInAttempt = 0L;
@@ -1078,6 +1112,8 @@ public final class Downloader {
                     }
                     if (code != HttpURLConnection.HTTP_PARTIAL) {
                         firstError.compareAndSet(null, "HTTP " + code);
+                        // 429 Too Many Requests has no HttpURLConnection constant.
+                        if (code == 429 || code == HttpURLConnection.HTTP_UNAVAILABLE) refusal = code;
                         continue;
                     }
                     String cr = conn.getHeaderField("Content-Range");
@@ -1160,6 +1196,7 @@ public final class Downloader {
                 if (state[chunk] == CHUNK_IN_FLIGHT) state[chunk] = CHUNK_PENDING;
             }
             if (!abort.get() && !isCancelled(cancelled)) {
+                if (refusal != 0) throttled.set(true);
                 abortAll.run();
             }
             return;

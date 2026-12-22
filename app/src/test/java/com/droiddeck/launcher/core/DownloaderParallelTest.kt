@@ -231,6 +231,54 @@ class DownloaderParallelTest {
         }
     }
 
+    private fun refuseRanges(socket: Socket, request: RequestInfo): Boolean {
+        if (request.range == null) return false
+        socket.getOutputStream().write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+        socket.getOutputStream().flush()
+        return true
+    }
+
+    @Test fun serverRefusingRangesFallsBackToSingleStream() {
+        Downloader.parallelMinBytes = 2L shl 20
+        Downloader.parallelWorkers = 4
+        Downloader.chunkRetryBackoffMs = 10L
+        val data = ByteArray(6 * 1024 * 1024) { (it * 11 + 3).toByte() }
+        val ranges = CopyOnWriteArrayList<String?>()
+        val (srv, stop) = startServer(data, bytesPerSec = 4 * 1024 * 1024, rangesLog = ranges, customHandler = ::refuseRanges)
+        try {
+            val url = "http://127.0.0.1:${srv.localPort}/throttled.bin"
+            val dest = File(dir, "throttled.bin")
+            assertTrue(Downloader.downloadCandidates(url, listOf(url), dest, true, sha256(data), null))
+            assertArrayEquals(data, dest.readBytes())
+            assertEquals("expected the first request and one plain retry, got $ranges", 2, ranges.count { it == null })
+        } finally {
+            stop()
+        }
+    }
+
+    @Test fun refusedResumeKeepsTheChunkedPartialAndItsDownloadedBytes() {
+        Downloader.parallelWorkers = 2
+        Downloader.chunkRetryBackoffMs = 10L
+        val chunk = 1 shl 20
+        val data = ByteArray(4 * chunk) { (it * 5 + 9).toByte() }
+        val sha = sha256(data)
+        val (srv, stop) = startServer(data) { socket, _ ->
+            socket.getOutputStream().write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+            socket.getOutputStream().flush()
+            true
+        }
+        try {
+            val url = "http://127.0.0.1:${srv.localPort}/kept.bin"
+            val dest = File(dir, "kept.bin")
+            writeChunkedPartial(dest, data, url, "\"v1\"", sha, chunk, setOf(0, 2))
+            assertFalse(Downloader.downloadCandidates(url, listOf(url), dest, true, sha, null))
+            assertEquals(data.size.toLong(), dest.length())
+            assertEquals(2L * chunk, Downloader.downloadedBytes(dest))
+        } finally {
+            stop()
+        }
+    }
+
     @Test fun resumingChunkedPartialRequestsOnlyMissingChunks() {
         Downloader.parallelMinBytes = 2L shl 20
         Downloader.parallelWorkers = 2
