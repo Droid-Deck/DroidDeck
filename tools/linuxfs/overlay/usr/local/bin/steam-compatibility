@@ -401,14 +401,14 @@ dd_x86_64_proton() {
 dd_anticheat_root_files() {
   local prefix
   prefix=$(printf '%s' "$1" | sed 's/[][\\*?]/\\\\&/g')
-  find "$1" -maxdepth 2 \\( -ipath "$prefix/easyanticheat/settings.json" -o -ipath "$prefix/easyanticheat/easyanticheat_x64.so" \\
+  find "$1" -mindepth 1 -maxdepth 2 -type d ! -iname easyanticheat ! -iname battleye -prune -o \\( -ipath "$prefix/easyanticheat/settings.json" -o -ipath "$prefix/easyanticheat/easyanticheat_x64.so" \\
     -o -ipath "$prefix/battleye/beclient_x64.so" -o -ipath "$prefix/battleye/beservice_x64.exe" \\
     -o -not -path "$prefix/*/*" \\( -iname 'easyanticheat_x64.so' -o -iname 'beclient_x64.so' -o -iname 'beservice_x64.exe' \\) \\) -print 2>/dev/null
 }
 
 dd_anticheat_files() {
   local markers
-  markers=$(/usr/local/bin/droiddeck-anticheat-scan "$1") || {
+  markers=$(/usr/local/bin/droiddeck-anticheat-scan "$@") || {
     echo "droiddeck-proton: anti-cheat scan failed with status $?; searching with find" >&2
     markers=$(find "$1" -maxdepth 5 \\( -ipath '*/easyanticheat/settings.json' -o -iname 'easyanticheat_x64.so' \\
       -o -iname 'beclient_x64.so' -o -iname 'beservice_x64.exe' \\) -print 2>/dev/null)
@@ -425,7 +425,7 @@ dd_anticheat() {
     [ -d "$game" ] && [ "$game" != / ] || return 0
     game=$(CDPATH= cd -P -- "$game" 2>/dev/null && pwd -P) || return 0
     while :; do
-      if [ -f "$game/.droiddeck-store.json" ]; then markers=$(dd_anticheat_files "$game"); break; fi
+      if [ -f "$game/.droiddeck-store.json" ]; then markers=$(dd_anticheat_files "$game" 45; printf '\\n%s' "$near_markers"); break; fi
       if [ -z "$near_markers" ]; then
         near=$game
         near_markers=$(dd_anticheat_root_files "$game")
