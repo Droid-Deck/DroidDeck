@@ -2053,6 +2053,7 @@ struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t 
     }
 
     int dupfd = dup(fd);
+    if (dupfd < 0) { g_vk.DestroyImage(g_dev, img->image, NULL); free(img); return NULL; }
     uint32_t allowed = 0xffffffff;
     if (g_vk.GetMemoryFdPropertiesKHR) {
         VkMemoryFdPropertiesKHR fp = {.sType = VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR};
