@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 import os
+import re
 from pathlib import Path
 
 
@@ -74,6 +75,78 @@ def pe_has_arm64ec_metadata(path):
     except (OSError, OverflowError, ValueError):
         return False
     return False
+
+
+def pe_clr_version(path):
+    try:
+        with open(path, "rb") as image:
+            def read(at, size):
+                image.seek(at)
+                data = image.read(size)
+                if len(data) != size:
+                    raise ValueError
+                return data
+
+            def number(data, at, size=4):
+                return int.from_bytes(data[at:at + size], "little")
+
+            head = read(0, 64)
+            if head[:2] != b"MZ":
+                return None
+            pe_offset = number(head, 60)
+            header = read(pe_offset, 24)
+            if header[:4] != b"PE\0\0":
+                return None
+            optional = read(pe_offset + 24, number(header, 20, 2))
+            directories = 112 if number(optional, 0, 2) == 0x20B else 96
+            if number(optional, directories - 4) <= 14 or len(optional) < directories + 15 * 8:
+                return None
+            rva = number(optional, directories + 14 * 8)
+            if not rva:
+                return None
+            count = min(number(header, 6, 2), 96)
+            table = read(pe_offset + 24 + len(optional), count * 40)
+
+            def offset(address):
+                for at in range(0, len(table), 40):
+                    start = number(table, at + 12)
+                    if start <= address < start + max(number(table, at + 8), number(table, at + 16)):
+                        return address - start + number(table, at + 20)
+                raise ValueError
+
+            metadata = offset(number(read(offset(rva), 16), 8))
+            root = read(metadata, 16)
+            if root[:4] != b"BSJB":
+                return None
+            text = read(metadata + 16, min(number(root, 12), 255)).split(b"\0")[0]
+            found = re.match(rb"v(\d+)\.", text)
+            return int(found.group(1)) if found else None
+    except (OSError, OverflowError, ValueError):
+        return None
+
+
+def program_clr_version(path):
+    built = pe_clr_version(path)
+    if built is None or built >= 4:
+        return built
+    try:
+        with open(str(path) + ".config", "rb") as source:
+            config = re.sub(rb"<!--.*?-->", b"", source.read(1 << 20), flags=re.S)
+    except OSError:
+        return built
+    wanted = re.search(rb"<supportedRuntime\s[^>]*?version\s*=\s*[\"']v(\d+)", config)
+    return int(wanted.group(1)) if wanted else built
+
+
+def pe_file_version(path):
+    try:
+        image = Path(path).read_bytes()
+    except OSError:
+        return None
+    at = image.find(b"\xbd\x04\xef\xfe")
+    if at < 0 or at + 12 > len(image):
+        return None
+    return int.from_bytes(image[at + 10:at + 12], "little")
 
 
 def pe_imports(path):
