@@ -77,12 +77,15 @@ object StoresState {
 
     private val refreshRequests = java.util.concurrent.atomic.AtomicInteger()
 
+    internal fun resetRefreshForTest() { refreshRequests.set(0) }
+
     fun refresh(context: Context) {
         val app = context.applicationContext
         com.droiddeck.launcher.stores.download.SavedQueue.restore(app)
         if (refreshRequests.getAndIncrement() > 0) return
         var seen = 0
-        background("stores-refresh", onFailure = { if (refreshRequests.getAndSet(0) > seen) main.post { refresh(app) } }) {
+        try {
+            background("stores-refresh", onFailure = { if (refreshRequests.getAndSet(0) > seen) main.post { refresh(app) } }) {
             do {
                 seen = refreshRequests.get()
                 runCatching { com.droiddeck.launcher.stores.battlenet.BattleNetClient.syncAccount(app) }
@@ -107,6 +110,10 @@ object StoresState {
                     com.droiddeck.launcher.stores.gog.GogMaintenance.checkInstalled(app, onDisk)
                 }
             } while (!refreshRequests.compareAndSet(seen, 0))
+        }
+        } catch (t: Throwable) {
+            refreshRequests.set(0)
+            throw t
         }
     }
 
@@ -342,18 +349,23 @@ object StoresState {
         val app = context.applicationContext
         val key = "${game.sidecar.store.id}:${game.sidecar.id}"
         uninstalling[key] = 0f
-        background("stores-uninstall", onFailure = { main.post { uninstalling.remove(key); onDone() } }) {
-            if (!com.droiddeck.launcher.stores.download.DownloadQueue.stopForRemoval(app, key)) {
-                logLine("kept \"${game.sidecar.title}\": its download or update is still running")
-                main.post { uninstalling.remove(key); onDone() }
-                return@background
+        try {
+            background("stores-uninstall", onFailure = { main.post { uninstalling.remove(key); onDone() } }) {
+                if (!com.droiddeck.launcher.stores.download.DownloadQueue.stopForRemoval(app, key)) {
+                    logLine("kept \"${game.sidecar.title}\": its download or update is still running")
+                    main.post { uninstalling.remove(key); onDone() }
+                    return@background
+                }
+                try {
+                    StoreInstalls.awaitDiscard(game.folder)
+                    uninstallHeld(app, game, key, onDone)
+                } finally {
+                    com.droiddeck.launcher.stores.download.DownloadQueue.releaseRemoval(key)
+                }
             }
-            try {
-                StoreInstalls.awaitDiscard(game.folder)
-                uninstallHeld(app, game, key, onDone)
-            } finally {
-                com.droiddeck.launcher.stores.download.DownloadQueue.releaseRemoval(key)
-            }
+        } catch (t: Throwable) {
+            uninstalling.remove(key)
+            throw t
         }
     }
 
@@ -388,7 +400,10 @@ object StoresState {
                 if (game.sidecar.store == Store.HUMBLE) com.droiddeck.launcher.stores.humble.HumbleUpdates.applied(app, key)
             }
         })
-        main.post(onDone)
+        main.post {
+            uninstalling.remove(key)
+            onDone()
+        }
     }
 
     @Volatile var libraryListener: (() -> Unit)? = null
@@ -421,15 +436,17 @@ object StoresState {
 
     internal fun post(block: () -> Unit) = main.post(block)
 
+    internal var workerStarter: (name: String, block: () -> Unit) -> Unit = { name, block -> Thread(block, name).start() }
+
     private fun background(name: String, onFailure: () -> Unit = {}, block: () -> Unit) {
-        Thread({
+        workerStarter(name) {
             try {
                 block()
             } catch (e: Throwable) {
                 Log.w(TAG, "$name failed", e)
                 runCatching(onFailure)
             }
-        }, name).start()
+        }
     }
 }
 

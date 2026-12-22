@@ -37,7 +37,7 @@ object UbisoftLaunch {
             .put("country", me?.optString("country")?.takeIf { it.isNotEmpty() } ?: "US")
         val appId = runCatching { UbisoftAuth.request(ENTITLEMENTS, "GET", auth, s.sessionId) }.getOrNull()?.takeIf { it.ok }
             ?.let { applicationId(it.body, product) } ?: sidecar.extra["appId"].orEmpty()
-        StoresState.logLine("Ubisoft: launch ticket for $product ready (${native.optJSONArray("owned")?.length() ?: 0} products, appId ${if (appId.isEmpty()) "unknown" else "found"})")
+        StoresState.logLine("Ubisoft: launch ticket for $product ready (${native.optJSONArray("owned")?.length() ?: 0} products, appId ${if (appId.isEmpty()) "unknown" else "found"}, cd key ${if (cdKeyKnown(native, product)) "found" else "none"})")
         val language = sidecar.extra[LANGUAGE]?.takeIf { it.isNotEmpty() }
             ?: com.droiddeck.launcher.stores.StoreLanguage.ubisoftTag(com.droiddeck.launcher.stores.StoreLanguage.preferredCode(app))
         val cached = sidecar.extra[CHUNKS]?.let { runCatching { JSONArray(it) }.getOrNull() }
@@ -72,6 +72,12 @@ object UbisoftLaunch {
             .put("language", kept ?: language)
             .put("chunks", chunks ?: JSONArray())
             .put("registry", setup?.optJSONArray("registry") ?: JSONArray())
+    }
+
+    internal fun cdKeyKnown(native: JSONObject, product: Long): Boolean {
+        val products = native.optJSONArray("products") ?: return false
+        return (0 until products.length()).mapNotNull { products.optJSONObject(it) }
+            .any { it.optLong("id") == product && it.optString("cdKey").isNotEmpty() }
     }
 
     const val CHUNKS = "chunks"

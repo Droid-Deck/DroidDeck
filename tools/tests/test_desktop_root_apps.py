@@ -24,7 +24,7 @@ class DesktopRootAppsTest(unittest.TestCase):
 
     def test_the_sandbox_switches_are_set_before_plasma(self):
         self.assertLess(DESKTOP.index("export QTWEBENGINE_DISABLE_SANDBOX=1"),
-                        DESKTOP.index("dbus-run-session -- startplasma-wayland"))
+                        DESKTOP.index("droiddeck-session-bus -- startplasma-wayland"))
 
     def test_software_sources_gets_the_modules_it_imports(self):
         self.assertIn("software-properties-qt", PACKAGES)
