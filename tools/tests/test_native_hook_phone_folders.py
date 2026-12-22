@@ -317,12 +317,17 @@ class FakeBridge:
         self.ids, self.held = {}, []
         self.states = {}  # of placeholders, as in the table
         self.folders = threading.RLock()
+        self.answering = threading.Lock()
         with open(str(base) + ".ids", "wb") as f:
             f.truncate(IDS * 16 + FILES * 32)
         os.chmod(str(base) + ".ids", 0o644)
-        threading.Thread(target=self.serve, daemon=True).start()
+        self.accepting = threading.Thread(target=self.serve, daemon=True)
+        self.accepting.start()
 
     def close(self):
+        # its thread has left accept() before the next bridge's socket can have the same number
+        self.sock.shutdown(socket.SHUT_RDWR)
+        self.accepting.join()
         self.sock.close()
         for fd in self.held:
             os.close(fd)
@@ -497,25 +502,30 @@ class FakeBridge:
                 conn, _ = self.sock.accept()
             except OSError:
                 return
-            with conn:
-                data, folders = b"", []
-                while not data.endswith(b"\n"):
-                    chunk, came, _, _ = socket.recv_fds(conn, 4096, 2)
-                    folders += came
-                    if not chunk:
-                        break
-                    data += chunk
-                if not data:
-                    continue
+            # as in the app: a program whose signal handler asks too has not sent its first request yet
+            threading.Thread(target=self.serve_one, args=(conn,), daemon=True).start()
+
+    def serve_one(self, conn):
+        with conn:
+            data, folders = b"", []
+            while not data.endswith(b"\n"):
+                chunk, came, _, _ = socket.recv_fds(conn, 4096, 2)
+                folders += came
+                if not chunk:
+                    break
+                data += chunk
+            if not data:
+                return
+            with self.answering:
                 errno, fd = self.answer(data.decode().rstrip("\n").split("\t"), folders)
-                for folder in folders:
-                    os.close(folder)
-                reply = b"%d\n" % errno
-                if fd is None:
-                    conn.sendall(reply)
-                else:
-                    socket.send_fds(conn, [reply], [fd])
-                    os.close(fd)
+            for folder in folders:
+                os.close(folder)
+            reply = b"%d\n" % errno
+            if fd is None:
+                conn.sendall(reply)
+            else:
+                socket.send_fds(conn, [reply], [fd])
+                os.close(fd)
 
 
 def check_swapped_folders(test, bridge, real, run, guest):
