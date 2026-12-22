@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">Appar kan inte använda den här enhetens NPU</string>
     <string name="lsfg_npu_dll">Den här versionen av Lossless Scaling fungerar inte med NPU:n</string>
     <string name="lsfg_npu_failed">NPU-motorn startade inte</string>
+    <string name="lsfg_npu_lower_flow">Minnet räcker inte för att generera bildrutor med NPU:n. Prova att sänka flödesskalan till %1$d %%. Det kan fortfarande krävas lika mycket minne.</string>
+    <string name="lsfg_npu_lower_resolution">Minnet räcker inte för att generera bildrutor med NPU:n. Prova att sänka spelets upplösning.</string>
     <string name="lsfg_npu_hud_hold_title">HUD-låsning (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Skyddar statiska HUD-element från förvrängning med den neurala BacterIA-modellen på NPU:n.</string>
     <string name="lsfg_flow_scale">Flödesskala %1$d%%</string>
@@ -647,6 +649,9 @@
     <string name="perf_gpuclock">Håll GPU:n på dess högsta klockfrekvens</string>
     <string name="perf_menu_fan_off">Fläkten av i DroidDecks menyer</string>
     <string name="perf_menu_fan_off_hint">Game Space kör fläkten när DroidDeck är öppet. Det här håller den avstängd på startskärmen och i Steams menyer. Game Space fläktinställning gäller igen när ett spel startar.</string>
+    <string name="perf_graphics_memory_limit">Gräns för grafikminne</string>
+    <string name="perf_graphics_memory_limit_hint">Varje spel i sessionen ser högst så mycket videominne, så spel som anpassar sina texturer efter det använder mindre RAM. Spel kan fortfarande använda mer om de behöver. Gäller från nästa session.</string>
+    <string name="perf_graphics_memory_gb">%1$d GB</string>
     <string name="perf_fixes">Sessionsfixar</string>
     <string name="perf_sysmem">Turnip: sysmem-rendering</string>
     <string name="perf_sysmem_hint">Gäller Steam-klienten och spel. Krävs på Adreno 710/720/722.</string>
@@ -2773,6 +2778,7 @@
     <string name="bnet_dl_failed">Blizzards nedladdare stoppades: %1$s</string>
     <string name="bnet_dl_stalled">Blizzards nedladdare slutade göra framsteg.</string>
     <string name="bnet_dl_agent_error">Blizzard-fel %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard kunde inte komma åt spelmappen (fel 703). Kontrollera behörigheterna eller välj en annan mapp.</string>
     <string name="bnet_update">Uppdatera</string>
     <string name="bnet_store">Blizzard-spel</string>
     <string name="stores_resume_install">Återuppta installation</string>

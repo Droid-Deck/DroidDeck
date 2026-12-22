@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">Az alkalmazások nem használhatják az eszköz NPU-ját</string>
     <string name="lsfg_npu_dll">A Lossless Scaling ezen verziója nem működik az NPU-val</string>
     <string name="lsfg_npu_failed">Az NPU-motor nem indult el</string>
+    <string name="lsfg_npu_lower_flow">Nincs elég memória az NPU-s képkockageneráláshoz. Próbáld az áramlási léptéket %1$d%%-ra csökkenteni. A memóriaigény ettől még változatlan maradhat.</string>
+    <string name="lsfg_npu_lower_resolution">Nincs elég memória az NPU-s képkockageneráláshoz. Próbáld csökkenteni a játék felbontását.</string>
     <string name="lsfg_npu_hud_hold_title">HUD rögzítése (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Megvédi a statikus HUD-elemeket a torzulástól az NPU-n futó BacterIA neurális modellel.</string>
     <string name="lsfg_flow_scale">Áramlási lépték %1$d%%</string>
@@ -647,6 +649,9 @@
     <string name="perf_gpuclock">A GPU legmagasabb órajelen tartása</string>
     <string name="perf_menu_fan_off">Ventilátor kikapcsolva a DroidDeck menüiben</string>
     <string name="perf_menu_fan_off_hint">A Game Space járatja a ventilátort, amíg a DroidDeck nyitva van. Ez kikapcsolva tartja a kezdőképernyőn és a Steam menüiben. Amint elindul egy játék, ismét a Game Space ventilátorbeállítása érvényes.</string>
+    <string name="perf_graphics_memory_limit">Grafikus memória korlátja</string>
+    <string name="perf_graphics_memory_limit_hint">A munkamenet minden játéka legfeljebb ennyi videomemóriát lát, így a textúráikat ehhez igazító játékok kevesebb RAM-ot használnak. A játékok szükség esetén továbbra is használhatnak többet. A következő munkamenettől érvényes.</string>
+    <string name="perf_graphics_memory_gb">%1$d GB</string>
     <string name="perf_fixes">Munkamenet-javítások</string>
     <string name="perf_sysmem">Turnip: sysmem renderelés</string>
     <string name="perf_sysmem_hint">A Steam kliensre és a játékokra vonatkozik. Adreno 710/720/722-n szükséges.</string>
@@ -2773,6 +2778,7 @@
     <string name="bnet_dl_failed">A Blizzard letöltője leállt: %1$s</string>
     <string name="bnet_dl_stalled">A Blizzard letöltője nem halad tovább.</string>
     <string name="bnet_dl_agent_error">Blizzard-hiba: %1$s</string>
+    <string name="bnet_dl_folder_access">A Blizzard nem tudott hozzáférni a játékmappához (703-as hiba). Ellenőrizd a jogosultságait, vagy válassz másik mappát.</string>
     <string name="bnet_update">Frissítés</string>
     <string name="bnet_store">Blizzard-játékok</string>
     <string name="stores_resume_install">Telepítés folytatása</string>

@@ -64,6 +64,8 @@
     <string name="lsfg_npu_unavailable">Aplikacje nie mogą używać NPU tego urządzenia</string>
     <string name="lsfg_npu_dll">Ta wersja Lossless Scaling nie działa z NPU</string>
     <string name="lsfg_npu_failed">Silnik NPU nie uruchomił się</string>
+    <string name="lsfg_npu_lower_flow">Za mało pamięci, aby generować klatki za pomocą NPU. Spróbuj zmniejszyć skalę przepływu do %1$d%%. Ilość wymaganej pamięci może się nie zmniejszyć.</string>
+    <string name="lsfg_npu_lower_resolution">Za mało pamięci, aby generować klatki za pomocą NPU. Spróbuj zmniejszyć rozdzielczość gry.</string>
     <string name="lsfg_npu_hud_hold_title">Utrwalanie HUD (BacterIA)</string>
     <string name="lsfg_npu_hud_hold_hint">Chroni statyczne elementy HUD przed zniekształceniami za pomocą modelu neuronowego BacterIA na NPU.</string>
     <string name="lsfg_flow_scale">Skala przepływu %1$d%%</string>
@@ -651,6 +653,9 @@
     <string name="perf_gpuclock">Utrzymuj GPU na najwyższym taktowaniu</string>
     <string name="perf_menu_fan_off">Wentylator wyłączony w menu DroidDecka</string>
     <string name="perf_menu_fan_off_hint">Game Space włącza wentylator, gdy DroidDeck jest otwarty. Ta opcja utrzymuje go wyłączonym na ekranie głównym i w menu Steama. Ustawienie wentylatora w Game Space wraca, gdy zaczyna się gra.</string>
+    <string name="perf_graphics_memory_limit">Limit pamięci graficznej</string>
+    <string name="perf_graphics_memory_limit_hint">Każda gra w sesji widzi co najwyżej tyle pamięci wideo, więc gry dobierające według niej tekstury zużywają mniej RAM. W razie potrzeby gry nadal mogą użyć więcej. Obowiązuje od następnej sesji.</string>
+    <string name="perf_graphics_memory_gb">%1$d GB</string>
     <string name="perf_fixes">Poprawki sesji</string>
     <string name="perf_sysmem">Turnip: renderowanie sysmem</string>
     <string name="perf_sysmem_hint">Dotyczy klienta Steam i gier. Wymagane na Adreno 710/720/722.</string>
@@ -2827,6 +2832,7 @@
     <string name="bnet_dl_failed">Program pobierający Blizzarda zatrzymał się: %1$s</string>
     <string name="bnet_dl_stalled">Program pobierający Blizzarda przestał robić postępy.</string>
     <string name="bnet_dl_agent_error">Błąd Blizzarda %1$s</string>
+    <string name="bnet_dl_folder_access">Blizzard nie mógł uzyskać dostępu do folderu gry (błąd 703). Sprawdź jego uprawnienia lub wybierz inny folder.</string>
     <string name="bnet_update">Aktualizuj</string>
     <string name="bnet_store">Gry Blizzarda</string>
     <string name="stores_resume_install">Wznów instalację</string>
