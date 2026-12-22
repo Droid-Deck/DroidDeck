@@ -1768,7 +1768,7 @@ case $mode in
             return 0
           elif [ "$(_dd_focused)" = 769 ]; then
             echo "== steam: clearing the pending launch interstitial for $game (overview status $status)"
-            if /usr/local/bin/droiddeck-agent --steam-clear-pending-interstitial "$appid" >/dev/null 2>&1; then
+            if /usr/local/bin/droiddeck-agent --steam-clear-pending-interstitial "$appid" --answer-interstitials >/dev/null 2>&1; then
               continued=1
             elif [ -z "$continued" ]; then
               echo "== steam: launching the requested game again $game"

@@ -41,9 +41,11 @@ class SteamColdLaunchTest(unittest.TestCase):
         agent.write_text(
             "#!/bin/sh\n"
             "printf '%s\n' \"$@\" > \"$AGENT_ARGS\"\n"
+            "echo \"$*\" >> \"$HOME/agent-calls\"\n"
             "n=$(cat \"$AGENT_COUNT\" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > \"$AGENT_COUNT\"\n"
             "[ \"$1\" = --steam-ready ] && exit \"${READY_STATUS:-0}\"\n"
             "if [ \"$1\" = --wait-steam-shortcut-overview ] && [ -n \"$OVERVIEW_FOCUS\" ]; then echo \"$OVERVIEW_FOCUS\" > \"$HOME/overview-focus\"; fi\n"
+            "[ -z \"$AGENT_FAIL_AFTER\" ] || [ \"$n\" -le \"$AGENT_FAIL_AFTER\" ] || exit 1\n"
             "exit \"$AGENT_STATUS\"\n")
         agent.chmod(0o755)
         sleep = self.bin / "sleep"
@@ -58,13 +60,13 @@ class SteamColdLaunchTest(unittest.TestCase):
         pgrep.chmod(0o755)
         self.block = LAUNCH_BLOCK.replace("/usr/local/bin/droiddeck-agent", str(agent))
 
-    def run_launch(self, target, focus="769", helper_status=0, running_after=999, ready_status=0, overview_focus=""):
+    def run_launch(self, target, focus="769", helper_status=0, running_after=999, ready_status=0, overview_focus="", fail_after=""):
         env = dict(os.environ, HOME=str(self.root), DD_LAUNCH_DIR=str(self.launch_dir),
                    PATH=str(self.bin) + os.pathsep + os.environ["PATH"],
                    AGENT_ARGS=str(self.agent_args), SLEEP_ARGS=str(self.sleep_args),
                    AGENT_COUNT=str(self.agent_count), AGENT_STATUS=str(helper_status),
                    FOCUS=focus, FOCUS_COUNT=str(self.focus_count), RUNNING_AFTER=str(running_after),
-                   READY_STATUS=str(ready_status), OVERVIEW_FOCUS=overview_focus)
+                   READY_STATUS=str(ready_status), OVERVIEW_FOCUS=overview_focus, AGENT_FAIL_AFTER=str(fail_after))
         script = self.block + "\nprintf 'ARG:%s\n' \"$@\"\nwait\n"
         url = target if target.startswith("steam://") else "steam://rungameid/" + target
         result = subprocess.run(["bash", "-c", script, "cold-launch", url],
@@ -139,6 +141,22 @@ class SteamColdLaunchTest(unittest.TestCase):
         self.assertEqual(1, len(self.hand_offs(result)), result.stdout)
         self.assertEqual(121, int(self.agent_count.read_text()))
         self.assertEqual(["--steam-clear-pending-interstitial", "413150"], self.agent_args.read_text().splitlines())
+
+    def test_a_continued_step_is_not_followed_by_a_second_launch_when_a_later_probe_fails(self):
+        result = self.run_launch(SHORTCUT, focus="769", helper_status=0, fail_after=2)
+        self.assertIn("continued a pending launch step", result.stdout)
+        self.assertEqual(1, len(self.hand_offs(result)), result.stdout)
+        self.assertNotIn("launching the requested game again", result.stdout)
+
+    def test_only_the_shortcut_fallback_answers_interstitials(self):
+        for target, expected in ((SHORTCUT, 1), ("413150", 0)):
+            (self.root / "agent-calls").unlink(missing_ok=True)
+            self.focus_count.unlink(missing_ok=True)
+            self.agent_count.unlink(missing_ok=True)
+            self.run_launch(target)
+            calls = (self.root / "agent-calls").read_text().splitlines()
+            with self.subTest(target=target):
+                self.assertEqual(expected, sum(call.endswith("--answer-interstitials") for call in calls))
 
     def test_a_restart_for_a_game_uses_the_same_hand_off(self):
         loop = SOURCE[SOURCE.index('      if [ -s "$HOME/.dd-restart-game" ]; then'):SOURCE.index('      if [ -f "$HOME/.dd-restart-once" ]; then')]

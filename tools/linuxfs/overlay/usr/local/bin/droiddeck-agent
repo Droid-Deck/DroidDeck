@@ -1091,7 +1091,7 @@ def steam_ready(agent_dir):
     return cdp_eval(agent_dir, expression, await_promise=False, timeout=3).get("value") is True
 
 
-def steam_clear_pending_interstitial(agent_dir, app_id):
+def steam_clear_pending_interstitial(agent_dir, app_id, answer_interstitials=False):
     if not isinstance(app_id, str) or not app_id.isascii() or not app_id.isdigit() or int(app_id) <= 0:
         raise AgentError("INVALID_APP_ID", "appId must be a positive decimal Steam app id")
     expression = """(async () => {
@@ -1105,19 +1105,13 @@ def steam_clear_pending_interstitial(agent_dir, app_id):
             const appid = String(numericId > 0xffffffffn ? numericId >> 32n : numericId);
             if (appid !== %s || action?.strActionName !== 'LaunchApp' || action?.bWaitingForUI !== true) continue;
             const task = action.strTaskName;
-            let response;
-            if (task === 'ShowLaunchOption') {
-                response = String(Number.isInteger(action.nLaunchOption) && action.nLaunchOption >= 0 ? action.nLaunchOption : 0);
-            } else if (task === 'ShowInterstitials' || task === 'CreatingProcess') {
-                response = task;
-            } else {
-                continue;
-            }
-            apps.ContinueGameAction(action.nGameActionID, response);
+            if (!%s.includes(task)) continue;
+            apps.ContinueGameAction(action.nGameActionID, task);
             return true;
         }
         return false;
-    })()""" % json.dumps(app_id)
+    })()""" % (json.dumps(app_id), json.dumps(
+        ["CreatingProcess", "ShowInterstitials"] if answer_interstitials else ["CreatingProcess"]))
     return cdp_eval(agent_dir, expression, timeout=3).get("value") is True
 
 
@@ -1626,11 +1620,12 @@ def main(argv):
         except (AgentError, OSError, ValueError):
             return 1
     if argv and argv[0] == "--steam-clear-pending-interstitial":
-        if len(argv) != 2:
-            print("usage: droiddeck-agent --steam-clear-pending-interstitial <appid>", file=sys.stderr)
+        if len(argv) < 2 or argv[2:] not in ([], ["--answer-interstitials"]):
+            print("usage: droiddeck-agent --steam-clear-pending-interstitial <appid> [--answer-interstitials]",
+                  file=sys.stderr)
             return 2
         try:
-            return 0 if steam_clear_pending_interstitial(Path(base) / "agent", argv[1]) else 1
+            return 0 if steam_clear_pending_interstitial(Path(base) / "agent", argv[1], bool(argv[2:])) else 1
         except (AgentError, OSError, ValueError):
             return 1
     serve(Path(base) / "agent", focus="--no-focus" not in argv)

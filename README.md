@@ -89,6 +89,7 @@ DroidDeck is [GPL-3.0](LICENSE). Steam and Proton belong to Valve Corporation. V
 - Black Ops III and Dark Souls Remastered start without [umu-protonfixes](https://github.com/Open-Wine-Components/umu-protonfixes) (BSD-2-Clause), whose `311210.py` and `570940.py` fail under ARM64 Proton.
 - [ReSkate](https://github.com/Dingo-Shenanigans/ReSkate) (GPL-3.0) by Dingo Shenanigans uses the launch option from its README and D3D12 feature level 12_1.
 - The arm64 client's sign in was checked by reading Steam's saved token with the `ConnectCache` format from [deadlock-api-ingest](https://github.com/deadlock-api/deadlock-api-ingest).
+- Which launch steps Steam shows a prompt for, and which its interface answers itself, was checked in [ricewind012](https://github.com/ricewind012)'s [steam-ui-unobfuscated](https://github.com/ricewind012/steam-ui-unobfuscated), and the launch API's arguments in [decky-frontend-lib](https://github.com/SteamDeckHomebrew/decky-frontend-lib).
 
 </details>
 
