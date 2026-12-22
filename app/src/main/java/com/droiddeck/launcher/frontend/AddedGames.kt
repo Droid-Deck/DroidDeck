@@ -77,6 +77,7 @@ object AddedGames {
             if (path.startsWith("${lib.path}/")) return lib.guest + "/" + path.removePrefix("${lib.path}/")
         }
         GameStorage.effective(context)?.let { lib ->
+            if (path == lib.path) return LIBRARY
             if (path.startsWith("${lib.path}/")) return "$LIBRARY/" + path.removePrefix("${lib.path}/")
         }
         val runtime = LinuxRuntime.rootDir(context).absolutePath
@@ -226,7 +227,9 @@ object AddedGames {
             GameStorage.effective(context)?.let { File(it.path, "steamapps/common") },
         )
         val removed = SessionPrefs.removedAddedGames(context).toSet()
-        val entries = entryFolders(context)
+        val addedEntries = AddedExes.list(context)
+        val entries = addedEntries.mapTo(HashSet()) { it.folder }
+        val pickedEntries = addedEntries.filter { it.picked }.associateBy { canonical(File(it.folder)) }
         for (dir in folders.distinctBy { it.absolutePath }) {
             if (!dir.isDirectory) { Log.w(TAG, "$dir is not a folder; skipped"); continue }
             val steamInstalls = steamInstallDirs(dir)
@@ -234,10 +237,14 @@ object AddedGames {
                 if (folder.name.lowercase() in steamInstalls || isSteamLibraryFolder(folder.name)) continue
                 if (folder.path in removed) continue
                 if (folder.name == "Games" && StoreInstallRoot.roots(context).any { it.absolutePath == folder.absolutePath }) continue
-                timed(folder) { for (game in expand(folder, entries, reuse = true)) if (game.path !in removed) scanGame(context, game, out, reuse = true) }
+                timed(folder) {
+                    for (game in expand(folder, entries, reuse = true)) {
+                        if (game.path !in removed) scanGame(context, game, out, single = pickedEntries[canonical(game)], reuse = true)
+                    }
+                }
             }
         }
-        for (entry in AddedExes.list(context)) {
+        for (entry in addedEntries) {
             val folder = File(entry.folder)
             if (folder.path in removed || !folder.isDirectory) continue
             if (StoreGameSidecar.read(folder)?.isInstalled == false) continue
@@ -287,6 +294,7 @@ object AddedGames {
         val app = context.applicationContext
         val started = android.os.SystemClock.elapsedRealtime()
         val id = appId ?: SessionPrefs.addedGameStoredAppId(app, folder.path)
+        dropPendingLiveRestore(folder)
         SessionPrefs.setAddedGameRemoved(app, folder.path, true)
         LibraryCache.save(app, LibraryCache.load(app).filterNot { it.library == Library.ADDED && it.gameFiles?.path == folder.path })
         Log.i(TAG, "games: remove $name took ${android.os.SystemClock.elapsedRealtime() - started}ms")
@@ -374,13 +382,171 @@ object AddedGames {
             if (guestPath(app, exe) == null) return AddResult.Unreachable
         }
         val folder = owner ?: exe.parentFile ?: return AddResult.NotFound
-        SessionPrefs.setAddedGameRemoved(app, folder.path, false)
+        clearRemoved(app, folder)
         SessionPrefs.setAddedGameExe(app, folder.path, exe.path)
         AddedExes.put(app, AddedExes.Entry(folder.path, exe.path))
         val game = single(app, folder.path) ?: return AddResult.NotFound
         AddedGamesPublisher.later(app) { com.droiddeck.launcher.stores.SteamLiveShortcuts.sync(app, listOf(game)) { true } }
         Log.i(TAG, "added ${game.name} from its exe")
         return if (owner == null) AddResult.Added(game) else AddResult.Switched(game)
+    }
+
+    private val liveRestoreLock = Any()
+    private val pendingLiveRestore = LinkedHashSet<String>()
+
+    internal fun clearPendingLiveRestore() = synchronized(liveRestoreLock) { pendingLiveRestore.clear() }
+
+    private fun dropPendingLiveRestore(folder: File) {
+        val path = canonical(folder)
+        synchronized(liveRestoreLock) {
+            pendingLiveRestore.removeAll { it == folder.path || canonical(File(it)) == path }
+        }
+    }
+
+    fun restoreStorage(
+        context: Context,
+        path: String,
+        effective: String? = GameStorage.effective(context)?.path,
+        onFailure: (Throwable) -> Unit = {},
+    ): List<String> {
+        if (path == SessionPrefs.GAME_STORAGE_OFF) return emptyList()
+        val targets = listOfNotNull(path.takeIf { it.isNotEmpty() }, effective?.takeIf { it.isNotEmpty() }).distinct()
+        return targets.flatMap { restoreFolder(context, File(it), onFailure) }.distinct()
+    }
+
+    fun restoreFolder(context: Context, dir: File, onFailure: (Throwable) -> Unit = {}): List<String> {
+        val base = canonical(dir)
+        val candidates = SessionPrefs.removedAddedGames(context).filter { path ->
+            val target = canonical(File(path))
+            target == base || inside(target, base)
+        }
+        val entries = entryFolders(context).mapTo(HashSet()) { canonical(File(it)) }
+        val restored = ArrayList<String>(candidates.size)
+        for (path in candidates) {
+            val folder = File(path)
+            if (canonical(folder) == base && base !in entries) {
+                if (!folder.isDirectory) continue
+                if (guestPath(context, folder) == null) bindFolder(context, folder)
+                val best = SessionPrefs.addedGameExe(context, folder.path).takeIf { it.isNotEmpty() }?.let(::File)?.takeIf { it.isFile }
+                    ?: rank(folder).exes.firstOrNull()
+                if (best == null || guestPath(context, best) == null) continue
+                var caught = false
+                val saved = try {
+                    AddedExes.put(context, AddedExes.Entry(folder.path, best.path, picked = false))
+                    AddedExes.list(context).any { it.folder == folder.path }
+                } catch (e: Throwable) {
+                    Log.w(TAG, "could not save restored game entry for ${folder.path}", e)
+                    onFailure(e)
+                    caught = true
+                    false
+                }
+                if (!saved) {
+                    if (!caught) onFailure(java.io.IOException("could not save restored game entry for ${folder.path}"))
+                    continue
+                }
+                entries += base
+            }
+            SessionPrefs.setAddedGameRemoved(context, path, false)
+            restored += path
+        }
+        return restored
+    }
+
+    private fun usesLibrary(path: String): Boolean = path == LIBRARY || path.startsWith("$LIBRARY/")
+
+    private fun liveLibraryMatches(context: Context, game: Game, mountedLibrary: File?): Boolean {
+        if (!usesLibrary(game.guestDir) && !usesLibrary(game.guestExe)) return true
+        if (mountedLibrary == null) return false
+        val expected = GameStorage.effective(context)?.let {
+            com.droiddeck.launcher.session.SecondaryLibrary.contentPath(File(it.path))
+        } ?: return false
+        return canonical(mountedLibrary) == canonical(expected)
+    }
+
+    fun syncRestoredShortcuts(
+        context: Context,
+        restored: List<String>,
+        running: Boolean = com.droiddeck.launcher.session.SessionState.running,
+        mountedLibrary: File? = com.droiddeck.launcher.session.SessionState.steamLibraryMounts[LIBRARY],
+        sync: (Context, List<Game>) -> Boolean = { ctx, games -> com.droiddeck.launcher.stores.SteamLiveShortcuts.sync(ctx, games) { true } },
+    ): Boolean {
+        val paths = synchronized(liveRestoreLock) {
+            if (!running) {
+                pendingLiveRestore.clear()
+                return true
+            }
+            pendingLiveRestore.addAll(restored)
+            pendingLiveRestore.toList()
+        }
+        if (paths.isEmpty()) return true
+        val removed = SessionPrefs.removedAddedGames(context)
+        val removedCanonical = removed.mapTo(HashSet()) { canonical(File(it)) }
+        val dropped = paths.filterTo(HashSet()) { it in removed || canonical(File(it)) in removedCanonical }
+        val active = paths.filterNot { it in dropped }
+        val resolved = active.mapNotNull { p ->
+            single(context, p)?.takeIf { liveLibraryMatches(context, it, mountedLibrary) }?.let { p to it }
+        }
+        val resolvedPaths = resolved.mapTo(HashSet()) { it.first }
+        if (resolved.isEmpty()) {
+            if (dropped.isNotEmpty()) synchronized(liveRestoreLock) { pendingLiveRestore.removeAll(dropped) }
+            return active.isEmpty()
+        }
+        val ok = sync(context, resolved.map { it.second })
+        synchronized(liveRestoreLock) {
+            if (dropped.isNotEmpty()) pendingLiveRestore.removeAll(dropped)
+            if (ok) pendingLiveRestore.removeAll(resolvedPaths)
+        }
+        return ok && resolvedPaths.size == active.size
+    }
+
+    private fun clearRemoved(context: Context, folder: File, removed: Collection<String> = SessionPrefs.removedAddedGames(context)) {
+        val path = canonical(folder)
+        removed.filter { it == folder.path || canonical(File(it)) == path }
+            .forEach { SessionPrefs.setAddedGameRemoved(context, it, false) }
+    }
+
+    private class SingleTarget(val preferredExe: File? = null, val fallbackExe: File? = null)
+
+    private fun unrealPreferredExe(dir: File): File? {
+        val files = dir.listFiles() ?: return null
+        if (files.any { it.isFile && it.name.endsWith(".exe", ignoreCase = true) && !skipExe(it.name) }) return null
+        if (declaredExes(dir).isNotEmpty()) return null
+        val dirs = files.filter { it.isDirectory && !it.name.startsWith(".") && !isSteamLibraryFolder(it.name) }
+        if (dirs.none { it.name.equals("engine", ignoreCase = true) }) return null
+        val nonEngine = dirs.filter {
+            !it.name.equals("engine", ignoreCase = true) && !GameExePicker.auxiliaryDir(it) && rank(it).exes.isNotEmpty()
+        }
+        if (nonEngine.size != 1 || !isUnrealProjectSubdir(nonEngine.single())) return null
+        return rank(nonEngine.single()).exes.firstOrNull()
+    }
+
+    private fun singleGameTarget(dir: File, entries: Set<String>, removed: Set<String>): SingleTarget? {
+        val path = canonical(dir)
+        val recorded = entries.any { canonical(File(it)) == path } || removed.any { canonical(File(it)) == path }
+        if (groupGames(dir) != null) return null
+        val files = dir.listFiles() ?: return null
+        if (declaredExes(dir).isNotEmpty()) return SingleTarget()
+        val hasDirectExe = files.any { it.isFile && it.name.endsWith(".exe", ignoreCase = true) && !skipExe(it.name) }
+        val dirs = files.filter { it.isDirectory && !it.name.startsWith(".") && !isSteamLibraryFolder(it.name) }
+        if (hasDirectExe) {
+            val gameSubdirs = dirs.filter { it.name.lowercase() !in GAME_PARTS && !GameExePicker.auxiliaryDir(it) && rank(it).exes.isNotEmpty() }
+            val unrealBootstrap = dirs.any { it.name.equals("engine", ignoreCase = true) } &&
+                gameSubdirs.size == 1 && isUnrealProjectSubdir(gameSubdirs.single())
+            if (gameSubdirs.isNotEmpty() && !unrealBootstrap) return null
+        }
+        if (recorded) return SingleTarget(preferredExe = unrealPreferredExe(dir))
+        if (hasDirectExe) return if (rank(dir).exes.isNotEmpty()) SingleTarget() else null
+        if (dirs.none { it.name.lowercase() in GAME_PARTS }) return null
+        unrealPreferredExe(dir)?.let { return SingleTarget(preferredExe = it) }
+        val only = dirs.filter { !GameExePicker.auxiliaryDir(it) && rank(it).exes.isNotEmpty() }.singleOrNull() ?: return null
+        if (only.name.lowercase() !in GAME_PARTS) return null
+        return SingleTarget(fallbackExe = rank(only).exes.firstOrNull())
+    }
+
+    private fun isUnrealProjectSubdir(sub: File): Boolean {
+        val children = sub.listFiles() ?: return false
+        if (children.any { it.isFile && it.name.endsWith(".exe", ignoreCase = true) && !skipExe(it.name) }) return false
+        return children.any { it.isDirectory && it.name.equals("binaries", ignoreCase = true) }
     }
 
     class FolderResult(val added: List<Game>, val already: Int)
@@ -394,14 +560,24 @@ object AddedGames {
         var already = 0
         val fresh = ArrayList<String>()
         val added = ArrayList<Game>()
-        for (sub in dir.listFiles { f -> f.isDirectory && (showHidden || !f.name.startsWith(".")) }?.sortedBy { it.name.lowercase() }.orEmpty().flatMap { expand(it, entries) }) {
+        val singleTarget = singleGameTarget(dir, entries, removed)
+        val targets = if (singleTarget != null) listOf(dir)
+        else dir.listFiles { f -> f.isDirectory && (showHidden || !f.name.startsWith(".")) }
+            ?.sortedBy { it.name.lowercase() }.orEmpty().flatMap { expand(it, entries) }
+        for (sub in targets) {
             val path = canonical(sub)
             if (listed.any { it == path || inside(path, it) || inside(it, path) }) { already++; continue }
             onChecking(sub.name)
-            val best = rank(sub).exes.firstOrNull() ?: continue
+            val savedExe = SessionPrefs.addedGameExe(app, sub.path).takeIf { it.isNotEmpty() }?.let(::File)?.takeIf { it.isFile }
+            val target = if (singleTarget != null && sub == dir) singleTarget else null
+            val preferred = if (savedExe == null) target?.preferredExe else null
+            val rootBest = if (savedExe == null && preferred == null) rank(sub).exes.firstOrNull() else null
+            val fallback = if (savedExe == null && preferred == null && rootBest == null) target?.fallbackExe else null
+            val best = savedExe ?: preferred ?: rootBest ?: fallback ?: continue
             if (guestPath(app, best) == null) continue
-            if (sub.path in removed) SessionPrefs.setAddedGameRemoved(app, sub.path, false)
-            AddedExes.put(app, AddedExes.Entry(sub.path, best.path, picked = false))
+            AddedExes.put(app, AddedExes.Entry(sub.path, best.path, picked = savedExe != null || preferred != null || fallback != null))
+            if (AddedExes.list(app).none { it.folder == sub.path }) continue
+            clearRemoved(app, sub, removed)
             fresh.add(sub.path)
             single(app, sub.path)?.let { added.add(it); onGame(it) }
         }
