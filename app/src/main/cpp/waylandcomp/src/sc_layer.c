@@ -407,7 +407,7 @@ static int64_t fence_signalled_ns(int fd) {
 static struct { int fd; int64_t handed_ns; } g_unfinished[UNFINISHED_FRAMES];
 static unsigned g_unfinished_next;
 static int g_unfinished_ready;
-static int64_t g_finish_mean_ns, g_finish_dev_ns;
+static int64_t g_finish_mean_ns;
 
 /* When the GPU will probably be done with a frame handed over now: the display shows it at the refresh after that.
  * Learned from how long the frames before it took. fence stays the caller's. */
@@ -422,16 +422,14 @@ static int64_t frame_ready_ns(int fence, int64_t now) {
         close(g_unfinished[i].fd);
         g_unfinished[i].fd = -1;
         const int64_t took = done > g_unfinished[i].handed_ns ? done - g_unfinished[i].handed_ns : 0;
-        if (!g_finish_mean_ns) { g_finish_mean_ns = took; g_finish_dev_ns = took / 4; }
-        g_finish_dev_ns += (llabs(took - g_finish_mean_ns) - g_finish_dev_ns) / 8;
-        g_finish_mean_ns += (took - g_finish_mean_ns) / 8;
+        g_finish_mean_ns = g_finish_mean_ns ? g_finish_mean_ns + (took - g_finish_mean_ns) / 8 : took;
     }
     if (fence < 0 || fence_signalled(fence)) return now;
     const int slot = (int)(g_unfinished_next++ % UNFINISHED_FRAMES);
     if (g_unfinished[slot].fd >= 0) close(g_unfinished[slot].fd);
     g_unfinished[slot].fd = fcntl(fence, F_DUPFD_CLOEXEC, 0);
     g_unfinished[slot].handed_ns = now;
-    return now + g_finish_mean_ns + g_finish_dev_ns;
+    return now + g_finish_mean_ns;
 }
 
 /* ready_ns: when the frame will be finished, 0 for one that is. */
@@ -448,13 +446,13 @@ static void apply_present_time(ASurfaceTransaction *tx, int game, int64_t ready_
     pthread_mutex_unlock(&g_timeline_lock);
     const int64_t now = now_ns();
     if (period <= 0 || now - deadline > 4 * period) return;
-    int64_t ready = ready_ns > now ? ready_ns : now;
-    if (ready > now + 4 * period) ready = now + 4 * period;
-    int64_t ahead = ready > deadline ? (ready - deadline + period - 1) / period : -((deadline - ready) / period);
-    const int64_t slack = deadline + ahead * period - ready;
+    int64_t ahead = now > deadline ? (now - deadline + period - 1) / period : -((deadline - now) / period);
+    const int64_t slack = deadline + ahead * period - now;
     g_timeline_late = slack < (g_timeline_late ? period * 5 / 8 : period / 8);
     if (g_timeline_late) { ahead++; g_stat_aimed_later++; } else g_stat_aimed_next++;
     int64_t target = present + ahead * period;
+    /* Two unfinished frames aimed too early finish before the same refresh, and only the newer one is shown. */
+    for (int i = 0; ready_ns > now && i < 4 && target < ready_ns; i++) target += period;
     if (game && g_group_index > 0) {
         int64_t steps = (g_group_index * g_cadence_gap_ns / g_group_frames + period / 2) / period;
         if (steps < g_group_index || g_group_cut) steps = g_group_index;
