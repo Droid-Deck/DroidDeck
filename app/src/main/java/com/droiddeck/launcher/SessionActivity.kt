@@ -272,6 +272,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var stockInputProfile = InputProfile.defaults(InputProfile.GAME)
     private val inputMotion = InputMotion { inputRouter }
     private val heldKeys = HeldInput { code, down -> WaylandCompositor.nativeSendKey(code, if (down) 1 else 0) }
+    private val nextOrderedImeKeyToken = java.util.concurrent.atomic.AtomicInteger(1)
     private val heldButtons = HeldInput(::sendSceneButton)
     private val inputOutput = object : InputOutput {
         override fun key(code: Int, down: Boolean) { heldKeys.set(4, code, down) }
@@ -7477,17 +7478,30 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (SessionState.mode == SessionService.MODE_DESKTOP) {
             val keys = com.droiddeck.launcher.input.GuestKeys.softControlKeys(text)
             if (keys != null) {
+                val targetEpoch = if (epoch != null && epoch >= 0) epoch
+                    else WaylandCompositor.textInputTargetEpoch()
                 if (WaylandCompositor.textInputGeneration() != recipient) return
-                if (epoch != null && epoch >= 0 && WaylandCompositor.textInputTargetEpoch() != epoch) return
-                for (evdev in keys) {
-                    sendGuestKey(evdev, true, 16, orderedImeKey = true)
-                    sendGuestKey(evdev, false, 16, orderedImeKey = true)
-                }
+                if (targetEpoch >= 0 && WaylandCompositor.textInputTargetEpoch() != targetEpoch) return
+                for (evdev in keys) sendDesktopImeControl(evdev, recipient, targetEpoch)
                 return
             }
         }
         if (epoch != null) WaylandCompositor.textInputCommit(text, recipient, epoch, batch, hardware)
         else WaylandCompositor.textInputCommit(text, recipient, batch, hardware)
+    }
+
+    /** Queues a desktop soft control with the recipient/epoch it was authorized for. */
+    private fun sendDesktopImeControl(evdev: Int, recipient: Int, targetEpoch: Int) {
+        if (pipUi) return
+        val token = nextOrderedImeKeyToken.getAndIncrement()
+        val sender: (Int, Boolean) -> Unit = { code, down ->
+            if (targetEpoch >= 0)
+                WaylandCompositor.nativeSendKeyOrderedFrom(code, if (down) 1 else 0,
+                    recipient, targetEpoch, token)
+            else WaylandCompositor.nativeSendKeyOrdered(code, if (down) 1 else 0)
+        }
+        heldKeys.set(16, evdev, true, sender)
+        heldKeys.set(16, evdev, false, sender)
     }
 
     private fun sendGuestKey(key: Int, down: Boolean, owner: Int = 1, orderedImeKey: Boolean = false) {

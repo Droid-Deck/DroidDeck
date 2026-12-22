@@ -235,6 +235,12 @@ class SecondScreenImeTest {
                 keys += evdev to state
             }
 
+            @JvmStatic @Implementation
+            fun nativeSendKeyOrderedFrom(evdev: Int, state: Int, generation: Int,
+                                         targetEpoch: Int, keyToken: Int) {
+                keys += evdev to state
+            }
+
             @JvmStatic @Implementation fun nativeSendKey(evdev: Int, state: Int) {
                 heldKeys += evdev to state
             }

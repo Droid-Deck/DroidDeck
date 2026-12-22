@@ -151,6 +151,13 @@ class KeyboardHost(
         }
     }
 
+    private fun emitHardware(text: CharSequence?, recipient: Int, capturedEpoch: Int) {
+        if (capturedEpoch != Int.MIN_VALUE && capturedEpoch >= 0)
+            emit(text, recipient, true, capturedEpoch, checked = true)
+        else
+            emit(text, recipient, true)
+    }
+
     /** Whether [event] is text input for this Android keyboard: a character, dead key or plain editing key. */
     fun handlesHardwareKey(event: KeyEvent): Boolean {
         if (event.action != KeyEvent.ACTION_DOWN) return false
@@ -168,15 +175,17 @@ class KeyboardHost(
     /** Types a hardware key press through the Android keyboard; false when a deletion cannot be applied. */
     fun typeHardwareKey(event: KeyEvent, recipient: Int = recipientGeneration(),
                         capturedEpoch: Int = Int.MIN_VALUE): Boolean = batched {
+        if (capturedEpoch != Int.MIN_VALUE && capturedEpoch >= 0 &&
+            targetEpoch() != capturedEpoch) return@batched true
         val control = hardwareControl(event.keyCode)
         if (control != null) {
             if (control == BACKSPACE || control == FORWARD_DELETE) {
                 // A pending dead accent has nothing to delete yet, so the key only cancels it.
                 if (cancelDeadAccent(recipient)) return@batched true
                 return@batched if (control == BACKSPACE) {
-                    deleteSurroundingInCodePoints(1, 0, recipient, true)
+                    deleteSurroundingInCodePoints(1, 0, recipient, true, capturedEpoch)
                 } else {
-                    deleteSurroundingInCodePoints(0, 1, recipient, true)
+                    deleteSurroundingInCodePoints(0, 1, recipient, true, capturedEpoch)
                 }
             }
             val epoch = emitPendingText(recipient, true, capturedEpoch) ?: return@batched true
@@ -191,27 +200,27 @@ class KeyboardHost(
             // A successful composition consumes both dead keys; keep the second one only when it cannot compose.
             deadAccent = if (pending != 0 && composed > 0) 0 else next
             deadAccentRecipient = if (deadAccent != 0) recipient else 0
-            finishComposing(recipient, true)
+            finishComposing(recipient, true, capturedEpoch)
             if (pending != 0) {
                 val emitted = if (composed > 0) composed else pending
-                emit(String(Character.toChars(emitted)), recipient, true)
+                emitHardware(String(Character.toChars(emitted)), recipient, capturedEpoch)
             }
             return@batched true
         }
         val accent = if (deadAccent != 0 && deadAccentRecipient == recipient) deadAccent else 0
         deadAccent = 0
         deadAccentRecipient = 0
-        finishComposing(recipient, true)
+        finishComposing(recipient, true, capturedEpoch)
         if (accent != 0) {
             val composed = KeyEvent.getDeadChar(accent, ch)
             if (composed > 0) {
-                emit(String(Character.toChars(composed)), recipient, true)
+                emitHardware(String(Character.toChars(composed)), recipient, capturedEpoch)
                 return@batched true
             }
-            emit(String(Character.toChars(accent)), recipient, true)
+            emitHardware(String(Character.toChars(accent)), recipient, capturedEpoch)
         }
         if (ch > 0 && !Character.isISOControl(ch)) {
-            emit(String(Character.toChars(ch)), recipient, true)
+            emitHardware(String(Character.toChars(ch)), recipient, capturedEpoch)
             return@batched true
         }
         return@batched false
@@ -265,8 +274,11 @@ class KeyboardHost(
             deadAccentRecipient = 0
             return null
         }
-        val epoch = if (composingText.isNotEmpty() && composingTargetEpoch >= 0)
-            composingTargetEpoch else if (capturedEpoch != Int.MIN_VALUE) capturedEpoch else targetEpoch()
+        val epoch = when {
+            capturedEpoch != Int.MIN_VALUE -> capturedEpoch
+            composingText.isNotEmpty() && composingTargetEpoch >= 0 -> composingTargetEpoch
+            else -> targetEpoch()
+        }
         flushDeadAccent(recipient, hardware, epoch)
         if (!finishComposing(recipient, hardware, epoch)) return null
         return epoch
@@ -341,6 +353,7 @@ class KeyboardHost(
         afterLength: Int,
         recipient: Int,
         hardware: Boolean,
+        capturedEpoch: Int = Int.MIN_VALUE,
     ): Boolean {
         val before = beforeLength.coerceAtLeast(0)
         val after = afterLength.coerceAtLeast(0)
@@ -363,6 +376,7 @@ class KeyboardHost(
             after - consumedAfter,
             recipient,
             hardware,
+            capturedEpoch,
         )
     }
 
@@ -373,6 +387,7 @@ class KeyboardHost(
         guestAfter: Int,
         recipient: Int,
         hardware: Boolean,
+        capturedEpoch: Int = Int.MIN_VALUE,
     ): Boolean {
         if (guestBefore > 64 || guestAfter > 64) return false
         if (splitsPair(start) || splitsPair(end)) return false
@@ -383,7 +398,12 @@ class KeyboardHost(
         val controls = StringBuilder()
         repeat(guestBefore) { controls.append(BACKSPACE) }
         repeat(guestAfter) { controls.append(FORWARD_DELETE) }
-        if (controls.isNotEmpty()) emit(controls.toString(), recipient, hardware)
+        if (controls.isNotEmpty()) {
+            if (capturedEpoch != Int.MIN_VALUE && capturedEpoch >= 0)
+                emit(controls.toString(), recipient, hardware, capturedEpoch, checked = true)
+            else
+                emit(controls.toString(), recipient, hardware)
+        }
         return true
     }
 
