@@ -997,11 +997,14 @@ class GogMaintenanceTest {
             .put("2", JSONArray().put("https://cdn2.gog.com/p2"))
         val target = GogInstallRecord("1", "depot", generation = 2, products = listOf("1", "2"), files = files)
 
-        val plan = GogMaintenance.planParallelGen2(target, GogInstallRecord("1", "depot"), JSONArray(), links)!!
+        val folder = temporary.newFolder()
+        File(folder, "existing.bin.bhtmp").writeText("user data")
+        files.put(JSONObject().put("path", "existing.bin").put("size", 200L).put("md5", "a".repeat(32)).put("chunks", JSONArray().put(compChunk)).put("product", "1"))
+        val plan = GogMaintenance.planParallelGen2(target, GogInstallRecord("1", "depot"), JSONArray(), links, folder)!!
         assertEquals(listOf("1"), plan.batches.map { it.product })
         assertEquals(listOf("a.bin.bhtmp"), plan.batches[0].files.map { it.getString("path") })
         assertEquals(listOf("ok_empty.txt"), plan.emptyFiles)
-        assertEquals(listOf("a.bin", "bad_empty_md5.txt", "bad_empty_sha.txt"), plan.fallbackFiles.objects().map { it.getString("path") })
+        assertEquals(listOf("a.bin", "bad_empty_md5.txt", "bad_empty_sha.txt", "existing.bin"), plan.fallbackFiles.objects().map { it.getString("path") })
     }
 
     @Test fun transferParallelGen2IgnoresStageDeductionsInSpacePrecheck() {
@@ -1038,6 +1041,7 @@ class GogMaintenanceTest {
                     caBundlePath: String, maxWorkers: Int, processWorkers: Int, sortLargestFirst: Boolean, label: String, listener: GogNative.Listener,
                 ): Long {
                     started = true
+                    listener.onComplete(false, false, false, "unexpected start", 0L, 0)
                     return 1L
                 }
                 override fun cancel(handle: Long) {}
@@ -1058,6 +1062,71 @@ class GogMaintenanceTest {
             }.exceptionOrNull()
             assertTrue(err is IllegalStateException)
             assertFalse(started)
+        } finally {
+            org.robolectric.shadows.ShadowStatFs.reset()
+        }
+    }
+
+    @Test fun transferMixedPlanKeepsStageDeductionForFallbackSubsetOnly() {
+        val app = RuntimeEnvironment.getApplication()
+        val folder = temporary.newFolder()
+        val parallelSize = 50L * 1024L * 1024L
+        val parallelComp = 25L * 1024L * 1024L
+        val fallbackSize = 200L * 1024L * 1024L
+        val fallbackComp = 100L * 1024L * 1024L
+        val parallelChunk = JSONObject()
+            .put("md5", "a".repeat(32))
+            .put("compressedMd5", "b".repeat(32))
+            .put("size", parallelSize)
+            .put("compressedSize", parallelComp)
+        val fallbackChunk = JSONObject()
+            .put("md5", "c".repeat(32))
+            .put("compressedMd5", "d".repeat(32))
+            .put("size", fallbackSize)
+            .put("compressedSize", fallbackComp)
+        val files = JSONArray()
+            .put(JSONObject().put("path", "fast.pak").put("size", parallelSize).put("md5", "a".repeat(32)).put("product", "1").put("chunks", JSONArray().put(parallelChunk)))
+            .put(JSONObject().put("path", "sha_only.pak").put("size", fallbackSize).put("sha256", "e".repeat(64)).put("product", "1").put("chunks", JSONArray().put(fallbackChunk)))
+        val target = GogInstallRecord("1", "depot", generation = 2, products = listOf("1"), files = files)
+        val before = GogInstallRecord("1", "depot")
+        val stageDir = File(GogFiles.dir(folder), "stage").apply { mkdirs() }
+        val stamp = java.security.MessageDigest.getInstance("MD5").digest("sha_only.pak".toByteArray()).joinToString("") { "%02x".format(it) }
+        java.io.RandomAccessFile(File(stageDir, stamp), "rw").use { it.setLength(fallbackSize) }
+
+        val splitRequired = (parallelSize + parallelComp) + fallbackComp
+        val allWithoutStage = (parallelSize + parallelComp) + (fallbackSize + fallbackComp)
+        assertTrue(allWithoutStage > splitRequired)
+
+        val blockSize = 4096
+        val availableBlocks = ((splitRequired + 10L * 1024L * 1024L) / blockSize).toInt()
+        org.robolectric.shadows.ShadowStatFs.registerStats(folder, availableBlocks, availableBlocks, availableBlocks)
+        try {
+            val kinds = ArrayList<Int>()
+            val engine = object : GogMaintenance.NativeEngine {
+                override fun isAvailable(): Boolean = true
+                override fun start(
+                    kind: Int, depotManifests: Array<String>, cdnBases: Array<String>, installDir: String, skipPaths: Array<String>,
+                    caBundlePath: String, maxWorkers: Int, processWorkers: Int, sortLargestFirst: Boolean, label: String, listener: GogNative.Listener,
+                ): Long {
+                    kinds.add(kind)
+                    listener.onComplete(true, false, false, "", 0L, 1)
+                    return kinds.size.toLong()
+                }
+                override fun cancel(handle: Long) {}
+                override fun release(handle: Long) {}
+            }
+            val proposal = GogMaintenance.Proposal(folder, before, target, GogOperation.UPDATE, parallelComp + fallbackComp, parallelSize + fallbackSize)
+            GogMaintenance.transfer(
+                context = app,
+                proposal = proposal,
+                handle = null,
+                stop = AtomicBoolean(false),
+                precheckedRequired = splitRequired,
+                freshInstall = true,
+                engine = engine,
+                fetchLinks = { JSONObject().put("1", JSONArray().put("https://cdn1.gog.com/p1")) },
+            )
+            assertEquals(listOf(GogNative.KIND_GEN2_CHUNKS, GogNative.KIND_MAINTENANCE), kinds)
         } finally {
             org.robolectric.shadows.ShadowStatFs.reset()
         }

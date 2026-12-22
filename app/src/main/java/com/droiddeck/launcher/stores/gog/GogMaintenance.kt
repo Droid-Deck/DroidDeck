@@ -408,7 +408,13 @@ internal object GogMaintenance {
         return stageDir.list()?.isNotEmpty() ?: java.nio.file.Files.isDirectory(stageDir.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
     }
 
-    internal fun planParallelGen2(target: GogInstallRecord, before: GogInstallRecord, patches: JSONArray, links: JSONObject): ParallelGen2Plan? {
+    internal fun planParallelGen2(
+        target: GogInstallRecord,
+        before: GogInstallRecord,
+        patches: JSONArray,
+        links: JSONObject,
+        folder: File? = null,
+    ): ParallelGen2Plan? {
         if (target.generation != 2 || before.files.length() > 0 || patches.length() > 0) return null
         val occupiedPaths = HashSet<String>()
         for (file in target.files.objects()) {
@@ -439,7 +445,9 @@ internal object GogMaintenance {
             val bases = normalizedBases.getOrPut(product) {
                 links.optJSONArray(product)?.strings().orEmpty().mapNotNull(::normalizeCdnBase).distinct()
             }
-            val tmpCollision = "${normalizedTargetPath(path)}.bhtmp" in occupiedPaths
+            val tmpCollision = "${normalizedTargetPath(path)}.bhtmp" in occupiedPaths || (folder != null && runCatching {
+                java.nio.file.Files.exists(GogFiles.inside(folder, "$path.bhtmp").toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+            }.getOrDefault(true))
             if (!tmpCollision && bases.isNotEmpty() && isParallelGen2File(file)) {
                 byProduct.getOrPut(product) { ArrayList() }.add(file)
             } else {
@@ -563,10 +571,16 @@ internal object GogMaintenance {
             }.getOrElse { patches = JSONArray(); JSONObject() } else JSONObject()
             if (stop.get()) return
             val optimized = engine.isAvailable()
-            val parallel = if (freshInstall && optimized) planParallelGen2(proposal.target, proposal.before, patches, links) else null
-            val useStage = parallel == null
-            val remaining = if (attempt == 0 && precheckedRequired != null && (useStage || !hasStageFiles(proposal.folder))) precheckedRequired
-                else GogEstimate.calculate(proposal.folder, proposal.before, proposal.target, patches, reuseChunks = optimized, cancelled = stop, useStage = useStage).required
+            val parallel = if (freshInstall && optimized) planParallelGen2(proposal.target, proposal.before, patches, links, proposal.folder) else null
+            val remaining = if (attempt == 0 && precheckedRequired != null && (parallel == null || !hasStageFiles(proposal.folder))) precheckedRequired
+                else if (parallel == null) GogEstimate.calculate(proposal.folder, proposal.before, proposal.target, patches, reuseChunks = optimized, cancelled = stop).required
+                else {
+                    val parallelFiles = JSONArray()
+                    for (batch in parallel.batches) for (file in batch.files) parallelFiles.put(file)
+                    val fallbackRequired = GogEstimate.calculate(proposal.folder, proposal.before, proposal.target.copy(files = parallel.fallbackFiles), patches, reuseChunks = optimized, cancelled = stop).required
+                    val parallelRequired = GogEstimate.calculate(proposal.folder, proposal.before, proposal.target.copy(files = parallelFiles), patches, reuseChunks = optimized, cancelled = stop, useStage = false).required
+                    Math.addExact(fallbackRequired, parallelRequired)
+                }
             if (stop.get()) return
             check(!StoreInstallRoot.insufficientSpace(remaining, StoreInstallRoot.availableBytes(proposal.folder))) { "Not enough free space for remaining GOG maintenance" }
             handle?.diskSize(remaining)
