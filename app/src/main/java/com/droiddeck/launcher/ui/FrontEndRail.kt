@@ -47,9 +47,12 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SportsEsports
-import androidx.compose.material.icons.outlined.AcUnit
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Layers
@@ -58,6 +61,7 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -66,6 +70,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.shape.CircleShape
@@ -197,9 +202,10 @@ internal fun SideRail(
 internal fun railLabelIcon(key: String): Pair<Int, ImageVector> = when (key) {
     "steam" -> R.string.rail_steam to Icons.Filled.SportsEsports
     "games" -> R.string.rail_games to Icons.Filled.GridView
-    "frozen" -> R.string.frozen_session to Icons.Outlined.AcUnit
+    "frozen" -> R.string.frozen_session to Icons.Outlined.Save
     "soundtracks" -> R.string.rail_music to SoundtrackIcon
     "stores" -> R.string.rail_stores to Icons.Filled.LocalOffer
+    PORTS_TAB -> R.string.rail_ports to Icons.Filled.DataObject
     "downloads" -> R.string.stores_tab_downloads to Icons.Filled.Download
     "desktop" -> R.string.rail_desktop to Icons.Filled.DesktopWindows
     "components" -> R.string.rail_components to Icons.Filled.Layers
@@ -210,6 +216,9 @@ internal fun railLabelIcon(key: String): Pair<Int, ImageVector> = when (key) {
     "sync" -> R.string.rail_sync to Icons.Filled.Sync
     "decky" -> R.string.rail_decky to DeckyIcon
     "boot-movies" -> R.string.rail_boot_movies to Icons.Filled.Movie
+    "npu" -> R.string.rail_npu to Icons.Filled.Memory
+    COMPANIONS_TAB -> R.string.rail_companions to Icons.Filled.Extension
+    NEXUS_TAB -> R.string.rail_nexus to Icons.Filled.Build
     NavTabs.MORE -> R.string.rail_more to Icons.Filled.MoreHoriz
     else -> R.string.rail_updates to updatesIcon(RunningBuild.kind())
 }
@@ -221,6 +230,7 @@ internal fun railBadge(s: FrontEndState, key: String, setupNeedsAttention: Boole
     "setup" -> setupNeedsAttention
     "sync" -> com.droiddeck.launcher.sync.Syncthing.needsAttention
     "updates" -> s.updates.hasUpdate
+    PORTS_TAB -> com.droiddeck.launcher.ports.PortsState.updates.isNotEmpty()
     NavTabs.MORE -> NavTabs.more(s).any { it != NavTabs.MORE && railBadge(s, it, setupNeedsAttention) }
     else -> false
 }
@@ -288,7 +298,7 @@ private fun RailItem(
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .then(if (frontFocus != null) Modifier.focusRequester(frontFocus.railFor(key)) else Modifier)
+            .then(if (frontFocus != null) Modifier.focusRequester(frontFocus.railFor(key)).frontFocusAttach(frontFocus, FrontFocusSlot.RAIL, key) else Modifier)
             .testTag("rail-$key")
             .then(place(key))
             .landingPop(Hops.railLanded[key] ?: 0)

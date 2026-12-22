@@ -207,6 +207,7 @@ private val METRICS = listOf(
     HudMetric("showNet", R.string.hud_metric_network),
     HudMetric("showResolution", R.string.hud_metric_resolution),
     HudMetric("showProton", R.string.hud_metric_proton),
+    HudMetric("showUpscale", R.string.hud_metric_upscale),
     HudMetric("showSession", R.string.hud_metric_session),
     HudMetric("showClock", R.string.hud_metric_clock),
 )

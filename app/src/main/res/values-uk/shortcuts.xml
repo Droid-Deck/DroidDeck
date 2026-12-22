@@ -2,6 +2,7 @@
 <resources>
     <string name="shortcuts_title">Дії фізичних кнопок</string>
     <string name="shortcuts_dd_menu">Меню DroidDeck</string>
+    <string name="input_corner_tap">Двічі торкніться правого верхнього кута, щоб відкрити меню в грі</string>
     <string name="shortcuts_capture">Призначити: %1$s</string>
     <string name="shortcuts_press">Натисніть і відпустіть кнопку. Призначення збережеться автоматично.</string>
     <string name="shortcuts_release">Відпустіть кнопку, щоб продовжити.</string>

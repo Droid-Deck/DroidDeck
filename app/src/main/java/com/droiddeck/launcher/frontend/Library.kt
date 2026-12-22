@@ -6,6 +6,7 @@ import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.session.GameStorage
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SteamLibraries
+import com.droiddeck.launcher.stores.steam.SteamClient
 import com.droiddeck.launcher.session.SecondaryLibrary
 import java.io.File
 
@@ -96,12 +97,18 @@ object Library {
         val root = SessionPrefs.steamRoot(context, arch)
         val card = GameStorage.effective(context)
         val added = SteamLibraries.list(context).filter { it.host.isDirectory }
-        if (arch == "x86_64") return listOfNotNull(root to "internal", card?.let { File(it.path, GameStorage.X64_CARD_DIR) to it.label }) +
-            added.map { it.x64Host to it.label }
-        return listOfNotNull(
-            root to "internal",
-            card?.let { File(it.path) to it.label },
-        ) + added.map { it.host to it.label } + GameStorage.gamesFolderLibraries(context).map { it.host to it.label }
+        val configured = if (arch == SteamClient.X86_64) {
+            listOfNotNull(root to "internal", card?.let { File(it.path, GameStorage.X64_CARD_DIR) to it.label }) +
+                added.map { it.x64Host to it.label }
+        } else {
+            listOfNotNull(root to "internal", card?.let { File(it.path) to it.label }) +
+                added.map { it.host to it.label } + GameStorage.gamesFolderLibraries(context).map { it.host to it.label }
+        }
+        // Include folders created in Steam Storage itself. Shared games are read from the owning
+        // client below, rather than treating the synthetic symlink view as the source of truth.
+        val registered = SteamClient.libraries(context, arch).filter { !it.sharedView && it.host.isDirectory }
+            .map { it.host to it.label.ifBlank { File(it.guest).name } }
+        return (configured + registered).distinctBy { SteamLibraries.canonical(it.first) }
     }
 
     fun protonPrefix(

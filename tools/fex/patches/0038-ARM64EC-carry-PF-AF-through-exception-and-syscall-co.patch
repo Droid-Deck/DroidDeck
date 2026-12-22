@@ -1,0 +1,79 @@
+From a475664f6cd11449f96f444da647f5757a59d9e3 Mon Sep 17 00:00:00 2001
+From: Dmage22 <danny.sui.lee@gmail.com>
+Date: Wed, 23 Sep 2026 12:19:30 -0700
+Subject: [PATCH 07/14] ARM64EC: carry PF/AF through exception and syscall
+ contexts
+
+Pack PF/AF into the RES0 cpsr bits 26/27 of the packed EC context, and on
+continue trust them from the context when ntdll exports
+__wine_arm64ec_extended_eflags (Dmage22/proton-wine ow/eflags-pf-af).
+Previously PF after an exception came from whatever the handler left in
+the JIT state, so Overwatch_loader.dll's jp after a decrypt-on-demand
+fault took the wrong path. Stock ntdll keeps the old behaviour.
+Bump wcp to d2rfix11.
+---
+ Source/Windows/ARM64EC/Module.cpp | 20 +++++++++++++++-----
+ 1 file changed, 15 insertions(+), 5 deletions(-)
+
+diff --git a/Source/Windows/ARM64EC/Module.cpp b/Source/Windows/ARM64EC/Module.cpp
+index 8e5dbbf8c..bfff833ba 100644
+--- a/Source/Windows/ARM64EC/Module.cpp
++++ b/Source/Windows/ARM64EC/Module.cpp
+@@ -150,6 +150,7 @@ fextl::unique_ptr<FEX::DummyHandlers::DummySignalDelegator> SignalDelegator;
+ fextl::unique_ptr<Exception::ECSyscallHandler> SyscallHandler;
+ fextl::unique_ptr<FEX::Windows::StatAlloc> StatAllocHandler;
+ std::optional<FEX::Windows::InvalidationTracker> InvalidationTracker;
++bool NtDllExtendedEFlags {};
+ std::optional<FEX::Windows::CPUFeatures> CPUFeatures;
+ std::optional<FEX::Windows::OvercommitTracker> OvercommitTracker;
+ std::optional<FEX::Windows::ImageTracker> ImageTracker;
+@@ -618,8 +619,10 @@ static ARM64_NT_CONTEXT StoreStateToPackedECContext(FEXCore::Core::InternalThrea
+   ECContext.X24 = 0;
+   ECContext.X28 = 0;
+ 
+-  // NZCV+SS will be converted into EFlags by ntdll, the rest are lost during exception handling.
+-  // See HandleGuestException
++  // NZCV+SS will be converted into EFlags by ntdll. PF and AF have no AArch64 equivalent and ride in the RES0 cpsr
++  // bits 26/27, which a patched ntdll maps back (Dmage22/proton-wine ow/eflags-pf-af); stock ntdll ignores them.
++  // Without this, an exception or syscall round trip clears PF - Overwatch_loader.dll resumes a decrypt-on-demand
++  // fault on a jp and takes the wrong path. See HandleGuestException
+   uint32_t EFlags = CTX->ReconstructCompactedEFLAGS(Thread, false, nullptr, 0);
+   ECContext.Cpsr = 0;
+   ECContext.Cpsr |= (EFlags & (1U << FEXCore::X86State::RFLAG_TF_RAW_LOC)) ? (1U << 21) : 0;
+@@ -627,6 +630,8 @@ static ARM64_NT_CONTEXT StoreStateToPackedECContext(FEXCore::Core::InternalThrea
+   ECContext.Cpsr |= (EFlags & (1U << FEXCore::X86State::RFLAG_CF_RAW_LOC)) ? (1U << 29) : 0;
+   ECContext.Cpsr |= (EFlags & (1U << FEXCore::X86State::RFLAG_ZF_RAW_LOC)) ? (1U << 30) : 0;
+   ECContext.Cpsr |= (EFlags & (1U << FEXCore::X86State::RFLAG_SF_RAW_LOC)) ? (1U << 31) : 0;
++  ECContext.Cpsr |= (EFlags & (1U << FEXCore::X86State::RFLAG_PF_RAW_LOC)) ? (1U << 26) : 0;
++  ECContext.Cpsr |= (EFlags & (1U << FEXCore::X86State::RFLAG_AF_RAW_LOC)) ? (1U << 27) : 0;
+ 
+   ECContext.Fpcr = FPCR;
+   ECContext.Fpsr = FPSR;
+@@ -835,9 +840,13 @@ extern "C" void SyncThreadContext(CONTEXT* Context) {
+   auto* Thread = GetCPUArea().ThreadState();
+   // All other EFlags bits are lost when converting to/from an ARM64EC context, so merge them in from the current JIT state.
+   // This is advisable over dropping their values as thread suspend/resume uses this function, and that can happen at any point in guest code.
+-  static constexpr uint32_t ECValidEFlagsMask {(1U << FEXCore::X86State::RFLAG_OF_RAW_LOC) | (1U << FEXCore::X86State::RFLAG_CF_RAW_LOC) |
+-                                               (1U << FEXCore::X86State::RFLAG_ZF_RAW_LOC) | (1U << FEXCore::X86State::RFLAG_SF_RAW_LOC) |
+-                                               (1U << FEXCore::X86State::RFLAG_TF_RAW_LOC)};
++  // An ntdll exporting __wine_arm64ec_extended_eflags also carries PF and AF through the conversion.
++  static constexpr uint32_t ECBaseEFlagsMask {(1U << FEXCore::X86State::RFLAG_OF_RAW_LOC) | (1U << FEXCore::X86State::RFLAG_CF_RAW_LOC) |
++                                              (1U << FEXCore::X86State::RFLAG_ZF_RAW_LOC) | (1U << FEXCore::X86State::RFLAG_SF_RAW_LOC) |
++                                              (1U << FEXCore::X86State::RFLAG_TF_RAW_LOC)};
++  static constexpr uint32_t ECExtendedEFlagsMask {ECBaseEFlagsMask | (1U << FEXCore::X86State::RFLAG_PF_RAW_LOC) |
++                                                  (1U << FEXCore::X86State::RFLAG_AF_RAW_LOC)};
++  const uint32_t ECValidEFlagsMask = NtDllExtendedEFlags ? ECExtendedEFlagsMask : ECBaseEFlagsMask;
+ 
+   uint32_t StateEFlags = CTX->ReconstructCompactedEFLAGS(Thread, false, nullptr, 0);
+   Context->EFlags = (Context->EFlags & ECValidEFlagsMask) | (StateEFlags & ~ECValidEFlagsMask);
+@@ -868,6 +877,7 @@ NTSTATUS ProcessInit() {
+ 
+   const auto NtDll = GetModuleHandleW(L"ntdll.dll");
+   const bool IsWine = !!GetProcAddress(NtDll, "wine_get_version");
++  NtDllExtendedEFlags = !!GetProcAddress(NtDll, "__wine_arm64ec_extended_eflags");
+   OvercommitTracker.emplace(IsWine);
+ 
+   FEX::Windows::SetupEnvironmentVariableValues(NtDll);
+-- 
+2.53.0
+

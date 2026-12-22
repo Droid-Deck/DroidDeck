@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="android_xr_not_ready">Starta en Steam-session innan du går in i immersiv SteamVR.</string>
+</resources>

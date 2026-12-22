@@ -16,8 +16,8 @@ object SocNames {
         "SM6375" to "Snapdragon 695",
         "SM7150" to "Snapdragon 730/730G", "SM7150-AA" to "Snapdragon 730",
         "SM7150-AB" to "Snapdragon 730G", "SDM730" to "Snapdragon 730", "SDM730G" to "Snapdragon 730G",
-        // Handheld parts: AYANEO Pocket FIT (SG8350P), Retroid Pocket Duo (CQ7790S).
-        "SG8350P" to "Snapdragon G3 Gen 3", "CQ7790S" to "Dragonwing Q-7790",
+        // Handheld parts: AYANEO Pocket FIT (SG8350P), Retroid Pocket Duo (CQ7790S), AYN Odin 3 Portal (CQ8725S).
+        "SG8350P" to "Snapdragon G3 Gen 3", "CQ7790S" to "Dragonwing Q-7790", "CQ8725S" to "Dragonwing Q-8750",
     )
 
     private val PLATFORMS = mapOf(
