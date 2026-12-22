@@ -71,6 +71,21 @@ class GamescopeConvarSyncTest {
         assertEquals(listOf("debug_set_fps_limit" to 60, "debug_set_fps_limit" to 60), sent)
     }
 
+    @Test fun aFailedSetForgetsTheOldValue() {
+        wanted = 60
+        val sync = sync()
+        sync.restart()
+        accept = false
+        wanted = 30
+        sync.restart()
+        assertNull(sync.applied)
+        accept = true
+        wanted = 60
+        sync.restart()
+        assertEquals("debug_set_fps_limit" to 60, sent.last())
+        assertEquals(60, sync.applied)
+    }
+
     @Test fun clearingTheLimitIsSent() {
         wanted = 60
         val sync = sync()

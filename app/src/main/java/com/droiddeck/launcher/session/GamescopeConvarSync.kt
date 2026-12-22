@@ -16,15 +16,18 @@ internal class GamescopeConvarSync(
     }
 
     fun restart() {
-        retries = 0
-        request()
+        execute(Runnable { retries = 0; send() })
     }
 
     private fun send() {
         val value = wanted() ?: return
         if (applied == value) return
         if (set(name, value)) applied = value
-        else if (retries++ < maxRetries) retryLater(Runnable { request() })
+        else {
+            // A set that reports failure may still have reached gamescope.
+            applied = null
+            if (retries++ < maxRetries) retryLater(Runnable { request() })
+        }
         if (wanted() != value) request()
     }
 }
