@@ -1532,7 +1532,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     else -> null
                 }
                 com.droiddeck.launcher.ui.FloodBehind({ floodProgress }) {
-                val runtimeBlocked = runtimeChangesBlocked() || steamPreapplying
+                val runtimeBlocked = steamPreapplying || runtimeChangesBlocked()
                 FrontEndScreen(
                     FrontEndState(
                         installed = installed, ready = ready, available = available?.version, removalPending = removalPending, runtimeActionsBlocked = runtimeBlocked,
