@@ -15,6 +15,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 import xml.etree.ElementTree as ElementTree
 
@@ -1465,6 +1466,209 @@ def force_ssbs(command, env):
 
 
 EVALUATOR_SCRIPT = re.compile(r"(?:^|[\\/])evaluatorscript_[0-9]+\.vdf$", re.IGNORECASE)
+EA_APP_INSTALLER = re.compile(r"(?:eaapp|eadesktop|origin(?:thin)?setup)", re.IGNORECASE)
+EA_GUARDS = ".droiddeck-ea-guards"
+
+
+def load_store_launch():
+    return runpy.run_path(str(Path(__file__).with_name("droiddeck-store-launch")))
+
+
+def forget_ea_guards(prefix):
+    try:
+        Path(prefix, EA_GUARDS).unlink(missing_ok=True)
+    except OSError as error:
+        print("droiddeck-game-env: EA app install script record not removed (%s)" % error, file=sys.stderr)
+
+
+def can_skip_ea_install_script(env, install_paths=()):
+    compat_data = env.get("STEAM_COMPAT_DATA_PATH", "")
+    launch_dir = env.get("DD_LAUNCH_DIR", "")
+    if not compat_data or not launch_dir:
+        return None
+    try:
+        store = load_store_launch()
+    except (OSError, SyntaxError, ValueError):
+        return None
+    if (Path(compat_data) / "pfx" / store["STEAM_EA_CLIENT"]).is_file():
+        forget_ea_guards(Path(compat_data, "pfx"))
+        return None
+    candidates = []
+    for raw in [env.get("STEAM_COMPAT_INSTALL_PATH", ""), *install_paths]:
+        if len(raw) >= 3 and raw[0].lower() == "z" and raw[1] == ":" and raw[2] in ("\\", "/"):
+            raw = raw[2:].replace("\\", "/")
+        if raw and raw not in candidates:
+            candidates.append(raw)
+    supported = False
+    for raw in candidates:
+        folder = Path(raw)
+        if not folder.is_dir():
+            continue
+        manifest = store["ea_manifest"](folder)
+        if manifest is not None and manifest["exe"] is not None and manifest["contentIds"] and store["steam_ea_offers"](folder):
+            supported = True
+            break
+    if not supported:
+        return False
+    try:
+        answer = store["ask"](Path(launch_dir) / "stores", {"op": "ea-signed-in"}, timeout=5.0)
+    except OSError:
+        return None
+    signed_in = answer.get("signedIn") if isinstance(answer, dict) else None
+    return signed_in if isinstance(signed_in, bool) else None
+
+
+def _reg_escape(value):
+    return str(value).replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _guard_satisfied_in_view(values, view_lower, val_lower, expected):
+    actual = values.get((view_lower, val_lower))
+    if isinstance(expected, str):
+        return isinstance(actual, str) and actual.lower() == expected.lower()
+    return isinstance(actual, int) and not isinstance(actual, bool) and actual >= expected
+
+
+def seed_ea_install_guards(prefix, guards, env=None):
+    reg = Path(prefix) / "system.reg"
+    if not reg.is_file():
+        return False
+    try:
+        seen = registry_state(reg)
+        existing = registry_values(reg)
+    except OSError:
+        return False
+    now = int(time.time())
+    merged = {}
+    for key, val_name, expected in guards:
+        if expected is None or not key.lower().startswith("hkey_local_machine\\"):
+            continue
+        rel = key[len("hkey_local_machine\\"):]
+        views = [rel]
+        if rel.lower().startswith("software\\") and not rel.lower().startswith("software\\wow6432node\\"):
+            views.append("Software\\Wow6432Node\\" + rel[len("software\\"):])
+        for view in views:
+            dedup = (view.lower(), val_name.lower())
+            prev = merged.get(dedup)
+            if prev is None:
+                merged[dedup] = (view, val_name, expected)
+            elif (
+                isinstance(prev[2], int) and not isinstance(prev[2], bool)
+                and isinstance(expected, int) and not isinstance(expected, bool)
+                and expected > prev[2]
+            ):
+                merged[dedup] = (prev[0], prev[1], expected)
+    blocks, seeded = [], []
+    for (view_lower, val_lower), (view, val_name, expected) in merged.items():
+        if _guard_satisfied_in_view(existing, view_lower, val_lower, expected):
+            continue
+        seeded.append([view_lower, val_lower, expected])
+        encoded = '"%s"' % _reg_escape(expected) if isinstance(expected, str) else "dword:%08x" % expected
+        blocks.append('\n[%s] %d\n"%s"=%s\n' % (view.replace("\\", "\\\\"), now, _reg_escape(val_name), encoded))
+    if not blocks:
+        return False
+    staged = None
+    try:
+        with reg.open(encoding="utf-8", errors="surrogateescape", newline="") as source:
+            staged = stage_registry(reg, [*source, *blocks])
+        record = Path(prefix) / EA_GUARDS
+        before = record.read_bytes() if record.is_file() else None
+        kept = [entry for entry in seeded_ea_guards(prefix) if entry[:2] not in [new[:2] for new in seeded]]
+        write_ea_guards(prefix, json.dumps(kept + seeded).encode("utf-8"))
+        try:
+            swap_registry(reg, staged, seen, env)
+        except OSError:
+            if before is None:
+                forget_ea_guards(prefix)
+            else:
+                write_ea_guards(prefix, before)
+            raise
+        return True
+    except OSError as error:
+        if staged:
+            staged.unlink(missing_ok=True)
+        print("droiddeck-game-env: EA install script markers not written (%s)" % error, file=sys.stderr)
+        return False
+
+
+def registry_state(reg):
+    st = reg.stat()
+    return st.st_ino, st.st_size, st.st_mtime_ns
+
+
+def swap_registry(reg, staged, seen, env=None):
+    lock = prefix_lock(reg.parent.parent)
+    try:
+        if _wineserver_running(reg.parent, env):
+            raise OSError("wineserver is running")
+        if registry_state(reg) != seen:
+            raise OSError("registry changed meanwhile")
+        staged.replace(reg)
+    except OSError:
+        staged.unlink(missing_ok=True)
+        raise
+    finally:
+        if lock is not None:
+            os.close(lock)
+
+
+def stage_registry(reg, lines):
+    st = reg.stat()
+    staged = reg.with_name(reg.name + ".droiddeck-tmp")
+    try:
+        with staged.open("w", encoding="utf-8", errors="surrogateescape", newline="") as out:
+            out.writelines(lines)
+        os.chmod(staged, st.st_mode & 0o7777)
+        os.utime(staged, ns=(st.st_atime_ns, st.st_mtime_ns))
+    except OSError:
+        staged.unlink(missing_ok=True)
+        raise
+    return staged
+
+
+def write_ea_guards(prefix, data):
+    record = Path(prefix) / EA_GUARDS
+    staged = record.with_name(EA_GUARDS + ".tmp")
+    staged.write_bytes(data)
+    staged.replace(record)
+
+
+def seeded_ea_guards(prefix):
+    try:
+        entries = json.loads((Path(prefix) / EA_GUARDS).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [entry for entry in entries if isinstance(entry, list) and len(entry) == 3] if isinstance(entries, list) else []
+
+
+def drop_ea_install_guards(prefix, env=None):
+    seeded = {(key, name): value for key, name, value in seeded_ea_guards(prefix)}
+    if not seeded:
+        return False
+    reg = Path(prefix) / "system.reg"
+    try:
+        kept, section, dropped = [], None, False
+        seen = registry_state(reg)
+        with reg.open(encoding="utf-8", errors="surrogateescape", newline="") as source:
+            lines = source.readlines()
+        for line in lines:
+            if line.startswith("["):
+                section = registry_section(line)
+            elif section and line.startswith('"') and '"=' in line:
+                name, value = registry_value(line)
+                if value is not None and seeded.get((section, name)) == value:
+                    dropped = True
+                    continue
+            kept.append(line)
+        if not dropped:
+            forget_ea_guards(prefix)
+            return False
+        swap_registry(reg, stage_registry(reg, kept), seen, env)
+        forget_ea_guards(prefix)
+        return True
+    except OSError as error:
+        print("droiddeck-game-env: EA install script markers not removed (%s)" % error, file=sys.stderr)
+        return False
 
 
 def mark_install_scripts(command, env):
@@ -1475,13 +1679,28 @@ def mark_install_scripts(command, env):
     scripts = [path for path in scripts if os.path.isfile(path)]
     if not scripts:
         return []
+    ea_guards, ea_paths = [], []
+    for path in scripts:
+        try:
+            parsed = read_vdf(Path(path).read_text(encoding="utf-8", errors="replace"))
+        except (OSError, ValueError):
+            continue
+        guards, paths = ea_install_entries(parsed)
+        ea_guards.extend(guards)
+        for p in paths:
+            if p not in ea_paths:
+                ea_paths.append(p)
+    skip_ea = can_skip_ea_install_script(env, ea_paths) if ea_guards else None
+    need_ea = skip_ea is True
     data = env.get("STEAM_COMPAT_DATA_PATH")
+    if skip_ea is False and data and drop_ea_install_guards(os.path.join(data, "pfx"), env):
+        print("droiddeck-game-env: EA app install script offered again", file=sys.stderr)
     tool = os.path.dirname(command[0])
     new_prefix = data and not os.path.isfile(os.path.join(data, "pfx", "system.reg"))
     template = "default_pfx"
     if env.get("PROTON_USE_ARM64", "1") == "1" and platform.machine() == "aarch64" and os.path.isdir(os.path.join(tool, "files/bin-arm64")):
         template = "default_pfx_arm64"
-    if new_prefix and not os.path.isfile(os.path.join(tool, "files/share", template, "system.reg")):
+    if new_prefix and (need_ea or not os.path.isfile(os.path.join(tool, "files/share", template, "system.reg"))):
         try:
             subprocess.run([command[0], "run", "cmd.exe", "/c", "exit", "0"], env=env,
                            stdout=sys.stderr, stderr=sys.stderr, timeout=120, check=False)
@@ -1500,6 +1719,8 @@ def mark_install_scripts(command, env):
                        stdout=sys.stderr, timeout=60, check=False)
     except (OSError, subprocess.SubprocessError) as error:
         print("droiddeck-game-env: install scripts not marked (%s)" % error, file=sys.stderr)
+    if need_ea and data and seed_ea_install_guards(os.path.join(data, "pfx"), ea_guards, env):
+        print("droiddeck-game-env: marked EA app install script for native EA launch", file=sys.stderr)
     return scripts
 
 
@@ -1526,55 +1747,104 @@ def read_vdf(text):
     return block()
 
 
+def _entry_guards(name, value, appid):
+    has_run_key = next((v for n, v in value if n.lower() == "hasrunkey" and isinstance(v, str)), None)
+    has_run_str_key = next((v for n, v in value if n.lower() == "hasrunstringkey" and isinstance(v, str)), None)
+    has_run_str_val = next((v for n, v in value if n.lower() == "hasrunstringvalue" and isinstance(v, str)), None)
+    guards = []
+    if has_run_str_key is not None:
+        key_path, sep, val_name = has_run_str_key.rpartition("\\")
+        if sep and key_path and val_name and has_run_str_val is not None:
+            guards.append((key_path, val_name, has_run_str_val))
+        else:
+            guards.append((has_run_str_key, "", None))
+    if has_run_key is not None or has_run_str_key is None:
+        key = has_run_key if has_run_key is not None else "HKEY_LOCAL_MACHINE\\Software\\Valve\\Steam\\Apps\\" + appid
+        minimum = next((v for n, v in value if n.lower() == "minimumhasrunvalue" and isinstance(v, str)), "1")
+        try:
+            minimum = int(minimum.strip(), 0)
+        except ValueError:
+            minimum = int(minimum.strip()) if minimum.strip().isdigit() else 1
+        guards.append((key, name, minimum))
+    return guards
+
+
+def ea_install_entries(items, appid="", install_path=""):
+    appid = next((value for name, value in items if name.lower() == "appid" and isinstance(value, str)), appid)
+    install_path = next((value for name, value in items if name.lower() == "install_path" and isinstance(value, str)), install_path)
+    guards, paths = [], []
+    for name, value in items:
+        if not isinstance(value, list):
+            continue
+        procs = [v for n, v in value if isinstance(v, str) and re.fullmatch(r"process [0-9]+", n.lower())]
+        if procs and any(EA_APP_INSTALLER.search(os.path.basename(p.replace("\\", "/"))) for p in procs):
+            guards.extend(_entry_guards(name, value, appid))
+            if install_path and install_path not in paths:
+                paths.append(install_path)
+        sub_guards, sub_paths = ea_install_entries(value, appid, install_path)
+        guards.extend(sub_guards)
+        for path in sub_paths:
+            if path not in paths:
+                paths.append(path)
+    return guards, paths
+
+
 def run_keys(items, appid=""):
-    # (hasrunkey, value name, MinimumHasRunValue) of each "run process" entry; Steam runs the process unless the
-    # value is a DWORD of at least that minimum (1 when the script does not say)
+    # (key, value name, MinimumHasRunValue or HasRunStringValue) of each "run process" entry; Steam runs the
+    # process unless the guard DWORD is at least that minimum or the HasRunStringKey matches HasRunStringValue.
     appid = next((value for name, value in items if name.lower() == "appid" and isinstance(value, str)), appid)
     found = set()
     for name, value in items:
         if not isinstance(value, list):
             continue
         if any(isinstance(v, str) and re.fullmatch(r"process [0-9]+", n.lower()) for n, v in value):
-            key = next((v for n, v in value if n.lower() == "hasrunkey" and isinstance(v, str)),
-                       "HKEY_LOCAL_MACHINE\\Software\\Valve\\Steam\\Apps\\" + appid)
-            minimum = next((v for n, v in value if n.lower() == "minimumhasrunvalue" and isinstance(v, str)), "1")
-            try:
-                minimum = int(minimum.strip(), 0)
-            except ValueError:
-                minimum = int(minimum.strip()) if minimum.strip().isdigit() else 1
-            found.add((key.lower(), name.lower(), minimum))
+            for key, val_name, expected in _entry_guards(name, value, appid):
+                found.add((key.lower(), val_name.lower(), expected))
         found |= run_keys(value, appid)
     return found
 
 
+def registry_section(line):
+    return line[1:line.find("]")].replace("\\\\", "\\").lower() if "]" in line else None
+
+
+def registry_value(line):
+    name = line[1:line.index('"=')].replace("\\\\", "\\").lower()
+    data = line[line.index('"=') + 2:].strip()
+    val = None
+    if data.lower().startswith("dword:"):
+        try:
+            val = int(data[6:], 16)
+        except ValueError:
+            pass
+    elif len(data) >= 2 and data.startswith('"') and data.endswith('"'):
+        val = re.sub(r"\\(.)", r"\1", data[1:-1])
+    return name, val
+
+
 def registry_values(path):
-    # {(key, value name): DWORD, or None for a value of another type}
+    # {(key, value name): int (DWORD), str (REG_SZ), or None for another type}
     found, section = {}, None
     with open(path, encoding="utf-8", errors="replace") as reg:
         for line in reg:
             if line.startswith("["):
-                section = line[1:line.find("]")].replace("\\\\", "\\").lower() if "]" in line else None
+                section = registry_section(line)
             elif section and line.startswith('"') and '"=' in line:
-                name = line[1:line.index('"=')].replace("\\\\", "\\").lower()
-                data = line[line.index('"=') + 2:].strip()
-                dword = None
-                if data.lower().startswith("dword:"):
-                    try:
-                        dword = int(data[6:], 16)
-                    except ValueError:
-                        pass
-                found[(section, name)] = dword
+                name, value = registry_value(line)
+                found[(section, name)] = value
     return found
 
 
 def has_run(key, value, values, minimum=1):
+    if minimum is None:
+        return False
     path = key[len("hkey_local_machine\\"):] if key.startswith("hkey_local_machine\\") else None
     if path is None:
         return False
     views = [path]
-    if path.startswith("software\\"):
+    if path.startswith("software\\") and not path.startswith("software\\wow6432node\\"):
         views.append("software\\wow6432node\\" + path[len("software\\"):])
-    return any(isinstance(values.get((view, value)), int) and values[(view, value)] >= minimum for view in views)
+    return any(_guard_satisfied_in_view(values, view, value, minimum) for view in views)
 
 
 def scripts_digest(scripts):
@@ -1879,12 +2149,11 @@ def upscale_scan(exe):
     deadline = time_now() + UPSCALE_SCAN_BUDGET
     try:
         for root, max_depth in upscale_scan_roots(exe_dir):
-            queue = [(root, 0)]
+            queue = [(root, 0, os.path.realpath(root))]
             while queue:
                 if dirs >= UPSCALE_SCAN_MAX_DIRS or time_now() > deadline:
                     return sorted(found)
-                folder, depth = queue.pop(0)
-                key = os.path.realpath(folder)
+                folder, depth, key = queue.pop(0)
                 if seen.get(key, -1) >= max_depth - depth:
                     continue
                 seen[key] = max_depth - depth
@@ -1897,11 +2166,12 @@ def upscale_scan(exe):
                     name = entry.name.lower()
                     try:
                         is_dir = entry.is_dir()
+                        real = os.path.realpath(entry.path) if entry.is_symlink() else os.path.join(key, entry.name)
                     except OSError:
                         continue
                     if is_dir:
                         if depth < max_depth and name not in UPSCALE_SCAN_SKIP:
-                            queue.append((entry.path, depth + 1))
+                            queue.append((entry.path, depth + 1, real))
                     elif name in wanted:
                         found.add(name)
     except Exception:
@@ -1909,20 +2179,56 @@ def upscale_scan(exe):
     return sorted(found)
 
 
-def upscale_scan_record(app_id, files, on, run=None, xess=False):
+def upscale_scan_record(app_id, files, on, run=None, xess=False, launch=None):
     """UPSCALE_RUN/game for the app's in-game menu: which game, the upscaler DLLs it has, whether it runs with it and
-    whether Intel's XeSS runtime is in the system32 of the prefix it started from."""
+    whether Intel's XeSS runtime is in the system32 of the prefix it started from. With launch, only while that is
+    still the latest launch."""
     if not app_id:
         return
     run = run or UPSCALE_RUN
     try:
         os.makedirs(run, exist_ok=True)
-        staged = os.path.join(run, "game.%d" % os.getpid())
-        with open(staged, "w") as f:
-            f.write("app=%s\nfiles=%s\nupscaler=%d\nxess=%d\n" % (app_id, ",".join(files), 1 if on else 0, 1 if xess else 0))
-        os.replace(staged, os.path.join(run, "game"))
+        with open(os.path.join(run, "launch"), "a+") as latest:
+            fcntl.flock(latest, fcntl.LOCK_EX)
+            latest.seek(0)
+            if launch is None:
+                latest.truncate()
+            elif latest.read() != launch:
+                return
+            staged = os.path.join(run, "game.%d" % os.getpid())
+            with open(staged, "w") as f:
+                f.write("app=%s\nfiles=%s\nupscaler=%d\nxess=%d\n" % (app_id, ",".join(files), 1 if on else 0, 1 if xess else 0))
+            os.replace(staged, os.path.join(run, "game"))
     except OSError:
         pass
+
+
+def upscale_scan_later(app_id, exe):
+    """The scan for the in-game menu alone, in a process of its own: it can take a second and the launch needs none of it."""
+    launch = os.urandom(8).hex()
+    try:
+        os.makedirs(UPSCALE_RUN, exist_ok=True)
+        with open(os.path.join(UPSCALE_RUN, "launch"), "a+") as latest:
+            fcntl.flock(latest, fcntl.LOCK_EX)
+            latest.truncate(0)
+            latest.write(launch)
+            latest.flush()
+            os.unlink(os.path.join(UPSCALE_RUN, "game"))
+    except OSError:
+        pass
+    try:
+        child = os.fork()
+    except (OSError, AttributeError):
+        upscale_scan_record(app_id, upscale_scan(exe), False, launch=launch)
+        return
+    if child:
+        os.waitpid(child, 0)
+        return
+    try:
+        if os.fork() == 0:
+            upscale_scan_record(app_id, upscale_scan(exe), False, launch=launch)
+    finally:
+        os._exit(0)
 
 
 def upscale_npu_now(env):
@@ -1940,7 +2246,8 @@ def upscale_settings(env, prefix, exe=None, app_id=None):
     stored = (env.get("DROIDDECK_UPSCALE_MODE") or "").strip().lower()
     # Opt-in: nothing stored is off; Auto (on when the game folder has upscaler DLLs) only when picked.
     auto = stored == "auto"
-    files = upscale_scan(exe) if exe else []
+    later = bool(app_id and exe) and not auto and stored not in UPSCALE_MODES
+    files = upscale_scan(exe) if exe and not later else []
     if auto:
         mode = ("dlss" if any(f in UPSCALE_SCAN_DLSS for f in files) else "fsr") if files else None
     else:
@@ -1953,7 +2260,10 @@ def upscale_settings(env, prefix, exe=None, app_id=None):
         auto_note = ("in-game upscaler auto: the game has %s%s" % (", ".join(files), "" if mode == "dlss" else " (no DLSS files: no NVIDIA spoof)")
                      if files else "in-game upscaler auto: off (no DLSS / XeSS / FSR files in the game folder)")
     if mode is None or not installed:
-        upscale_scan_record(app_id, files, False)
+        if later:
+            upscale_scan_later(app_id, exe)
+        else:
+            upscale_scan_record(app_id, files, False)
         if prefix:
             try:
                 upscale_ngx_files(prefix, bridges, False)
@@ -2120,6 +2430,45 @@ SHARED_DATA = "pfx/drive_c/ProgramData"
 MACHINE_ID = "/etc/machine-id"
 PE = runpy.run_path(str(Path(__file__).resolve().parent / "droiddeck-wine-pe"))
 pe_machine = PE["pe_machine"]
+SEEN_MACHINES = ".droiddeck-dll-machines.json"
+
+
+class SeenMachines:
+    """pe_machine() for a prefix's DLLs, read again only for a file that changed since the last launch."""
+
+    def __init__(self, prefix):
+        self.path = os.path.join(prefix, SEEN_MACHINES)
+        self.now = {}
+        try:
+            with open(self.path, encoding="utf-8") as source:
+                self.before = json.load(source)
+        except (OSError, ValueError):
+            self.before = {}
+        if not isinstance(self.before, dict):
+            self.before = {}
+
+    def machine(self, name, path):
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None
+        stamp = [st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns]
+        known = self.before.get(name)
+        same = isinstance(known, list) and len(known) == 5 and known[:4] == stamp and type(known[4]) is int
+        machine = known[4] if same else pe_machine(path)
+        self.now[name] = stamp + [machine]
+        return machine
+
+    def save(self):
+        if self.now == self.before:
+            return
+        staged = "%s.%d" % (self.path, os.getpid())
+        try:
+            with open(staged, "w", encoding="utf-8") as out:
+                json.dump(self.now, out)
+            os.replace(staged, self.path)
+        except OSError:
+            pass
 
 
 def prefix_system_dlls(prefix, proton, env=None, *, backups_only=False):
@@ -2215,13 +2564,14 @@ def zeroed_fex_copy(path, source, machines):
 
 def repair_foreign_system_dlls(prefix, proton, env=None):
     repaired = []
+    seen = SeenMachines(prefix)
     for folder, name, path, source, machines, builtins, backups in prefix_system_dlls(prefix, proton, env):
         if path.is_symlink():
             if not relative_link_to(path, source):
                 continue
             reason = "relative link"
         elif path.is_file():
-            machine = pe_machine(path)
+            machine = seen.machine("%s/%s" % (folder, name), path)
             if machine is None:
               try:
                 if not zeroed_fex_copy(path, source, machines):
@@ -2264,6 +2614,7 @@ def repair_foreign_system_dlls(prefix, proton, env=None):
                 backup.unlink()
             continue
         repaired.append("%s/%s (%s)" % (folder, name, reason))
+    seen.save()
     return repaired
 
 
@@ -2383,7 +2734,13 @@ def _wineserver_running(pfx, env=None):
         return False
     source = env if env is not None else os.environ
     base = source.get("DD_WINE_SERVER_BASE") or "/tmp/.wine-%d" % os.getuid()
-    return (Path(base) / ("server-%x-%x" % (st.st_dev, st.st_ino)) / "socket").exists()
+    server = Path(base) / ("server-%x-%x" % (st.st_dev, st.st_ino))
+    try:
+        with (server / "lock").open("rb") as lock:
+            held = fcntl.fcntl(lock, fcntl.F_GETLK, struct.pack("hhqqi4x", fcntl.F_WRLCK, os.SEEK_SET, 0, 1, 0))
+        return struct.unpack("hhqqi4x", held)[0] != fcntl.F_UNLCK
+    except OSError:
+        return (server / "socket").exists()
 
 
 def heal_steam_registry(prefix_path, env=None):
@@ -3059,11 +3416,22 @@ def exec_proton(command, env):
     os.execvpe(command[0], command, env)
 
 
+def full_env(env):
+    """What the Proton wrapper's dd_light() took away while it ran its own commands."""
+    env = dict(env)
+    for name, held in (("LD_PRELOAD", "DD_FULL_PRELOAD"), ("LD_LIBRARY_PATH", "DD_FULL_LIBRARY_PATH")):
+        value = env.pop(held, None)
+        os.environ.pop(held, None)
+        if value is not None:
+            env[name] = value
+    return env
+
+
 def main():
     command = sys.argv[1:]
     if not command:
         return 2
-    env = game_gpu(os.environ.copy())
+    env = game_gpu(full_env(os.environ))
     session_env = {name: env[name] for name in ("LANG", "LANGUAGE") if name in env}
     mic_enabled = env.get("DD_MIC_ENABLED")
     debug_dir = session_debug_dir(env)

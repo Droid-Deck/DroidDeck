@@ -1174,17 +1174,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             SessionState.fpsLimit = SessionPrefs.savedFpsLimit(this, fpsLimitKey())
         }
         fpsLimit = SessionState.fpsLimit
-        com.droiddeck.launcher.power.PowerManager.setTargetListener { fps ->
-            runOnUiThread {
-                val value = if (fps > 0) fps else SessionPrefs.savedFpsLimit(this, fpsLimitKey())
-                if (SessionState.fpsLimit != value) {
-                    SessionState.fpsLimit = value
-                    fpsLimit = value
-                    applyOutputPacing()
-                    gamescopeFrameLimit.restart()
-                }
-            }
-        }
+        com.droiddeck.launcher.power.PowerManager.setTargetListener(fpsTargetListener)
         phoneOffRequested = SessionPrefs.monitorPhoneOff(this)
         applyOutputPacing()
         if (!SessionState.running) {
@@ -1263,7 +1253,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             bridge.setExcluded(vr::owns)
             joyConVr = vr
         }
-        SteamControllerBle.listener = { uiHandler.post { updatePadMotion(); refreshControls() } }
+        SteamControllerBle.listener = steamControllerListener
         steamController = SteamControllerBle(this, inputRouter).also { it.start() }
         padMotion = com.droiddeck.launcher.input.PadMotion(this) {
             @Suppress("DEPRECATION")
@@ -8792,6 +8782,18 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         closeAtOnce = true
         finish()
     }
+    private val steamControllerListener: () -> Unit = { uiHandler.post { updatePadMotion(); refreshControls() } }
+    private val fpsTargetListener: (Int) -> Unit = { fps ->
+        runOnUiThread {
+            val value = if (fps > 0) fps else SessionPrefs.savedFpsLimit(this, fpsLimitKey())
+            if (SessionState.fpsLimit != value) {
+                SessionState.fpsLimit = value
+                fpsLimit = value
+                applyOutputPacing()
+                gamescopeFrameLimit.restart()
+            }
+        }
+    }
     private val firstFrameListener = Runnable {
         // A thawed session that is up has begun to use its slot's staged GPU memory. First, and in place: nothing
         // here may delay the mark past a save that replaces the slot, which the generation read now stands for.
@@ -8812,7 +8814,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     override fun onDestroy() {
         com.droiddeck.launcher.session.KeepTopActivity.end()
         com.droiddeck.launcher.agent.AgentDrawer.detach(agentDrawerHost)
-        com.droiddeck.launcher.power.PowerManager.setTargetListener {}
+        com.droiddeck.launcher.power.PowerManager.clearTargetListener(fpsTargetListener)
+        if (SteamControllerBle.listener === steamControllerListener) SteamControllerBle.listener = null
         releaseFreezeHold()
         com.droiddeck.launcher.session.xr.XrPanels.clearMenuHost(this)
         if (drawerXr) com.droiddeck.launcher.session.xr.XrPanels.hideMenu()
