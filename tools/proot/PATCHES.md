@@ -197,7 +197,7 @@ Old kernel fixes:
   ID in the notification, normal setup is unchanged. No timers or background polling are added.
   Completely missing notifications and ambiguous matches for separate processes are not recovered.
 
-- `0029-guest-dns-port.patch` - a static program (Codex is one, built with musl) reads
+- `0030-guest-dns-port.patch` - a static program (one built with musl, for example) reads
   `/etc/resolv.conf`, finds `127.0.0.1` and sends its own DNS packets to port 53, where an app
   cannot listen. With `PROOT_DNS_PORT_FILE` naming the file the app's DNS server writes its port
   to, PRoot sends loopback port 53 traffic (`connect`, `sendto`, `sendmsg`) to that port and

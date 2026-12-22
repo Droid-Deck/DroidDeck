@@ -190,6 +190,25 @@ class GuestDnsServerTest {
         }
     }
 
+    @Test fun aKeptServerOutlivesSessionsAndPublishesItsPortAgain() {
+        val root = temporary.newFolder("kept")
+        val file = root.resolve(GuestDnsServer.PORT_FILE)
+        GuestDnsServer.keep(root)
+        val port = file.readText().trim().toInt()
+        try {
+            val session = LinuxNetworkLinkComponent(ApplicationProvider.getApplicationContext(), root)
+            session.start()
+            session.stop()
+            answersOn(port)
+            assertTrue(file.delete())
+            GuestDnsServer.keep(root)
+            assertEquals(port, file.readText().trim().toInt())
+        } finally {
+            GuestDnsServer.release(root)
+        }
+        assertFalse(file.exists())
+    }
+
     private fun holder(owner: java.io.File, port: Int? = null): Process {
         val source = temporary.root.resolve("Holder.java")
         source.writeText("""

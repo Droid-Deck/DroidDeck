@@ -14,6 +14,7 @@ union guest_dns_address {
 	struct sockaddr any;
 	struct sockaddr_in in;
 	struct sockaddr_in6 in6;
+	struct sockaddr_storage storage;
 };
 
 static inline in_port_t guest_dns_read_port(const char *path)
