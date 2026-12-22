@@ -67,13 +67,14 @@ class LsfgShaders;
 class Lsfg4Chain {
 public:
     LsfgImage input[2];
-    inline static int built, destroyed;
+    inline static int built, destroyed, restarts;
     Lsfg4Chain(const Device&, const LsfgShaders&, VkExtent2D, VkFormat, float) { ++built; }
     ~Lsfg4Chain() { ++destroyed; }
     bool Valid() const { return true; }
     LsfgImage& Input(uint64_t n) { return input[n % 2]; }
     VkExtent2D FlowExtent() const { return {16, 8}; }
     void ForgetTargets() {}
+    void Restart() { ++restarts; }
     void DispatchShared(VkCommandBuffer, uint64_t) {}
     bool SetTarget(const Device&, size_t, size_t, uint32_t, VkImageView) { return true; }
     bool DispatchGeneration(VkCommandBuffer, uint64_t, size_t, size_t, uint32_t, VkImage, VkExtent2D) { return true; }

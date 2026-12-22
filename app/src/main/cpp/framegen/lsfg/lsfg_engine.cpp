@@ -350,6 +350,11 @@ void Engine::process(VkCommandBuffer cmd, VkImage source, uint32_t width, uint32
     if (warm_ && (generations > 0 || followEveryFrame())) chain_->DispatchShared(cmd, count);
 }
 
+void Engine::historyLost() {
+    haveCopied_ = false;
+    if (chain4_) chain4_->Restart();
+}
+
 bool Engine::generateInto(VkCommandBuffer cmd, uint32_t generation, uint32_t targetIndex,
                           VkImage targetImage, VkImageView targetView,
                           uint32_t width, uint32_t height) {

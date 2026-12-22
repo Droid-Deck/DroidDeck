@@ -418,6 +418,8 @@ void vkp_framegen_presented(int n) {}
 void vkp_framegen_timing_submitted(void) {}
 void vkp_framegen_timing_completed(void) {}
 void vkp_framegen_timing_aborted(void) {}
+static int history_lost;
+void vkp_framegen_history_lost(void) { history_lost++; }
 /* The NPU route (main's queue for it) is off here: these frames are LSFG's own on the GPU. */
 int vkp_framegen_lsfg_npu(void) { return npu_selected; }
 int vkp_framegen_late_real(void) { return 0; }
@@ -996,7 +998,7 @@ static void history_only(int clip, int reject) {
     const int result = sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL, &submission);
     assert(result == (reject ? -1 : 0) && submission.dropped == !reject);
     assert(!submission.queued && !submission.submitted && layer_was_clipped() == clip);
-    assert(engine_frames == 1 && submitted == !reject && !nshown);
+    assert(engine_frames == 1 && submitted == !reject && !nshown && history_lost == reject);
     if (reject) {
         finish_feedback(reserved);
         assert(s.feedback.requests == 1 && !discarded && !vkp_queue_supported());

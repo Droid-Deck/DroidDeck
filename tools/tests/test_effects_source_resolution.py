@@ -361,6 +361,7 @@ static void vkp_framegen_completed(void) {}
 static void vkp_framegen_timing_submitted(void) {}
 static void vkp_framegen_timing_completed(void) {}
 static void vkp_framegen_timing_aborted(void) {}
+static void vkp_framegen_history_lost(void) {}
 static VkImage vkp_effects_run_generated(int cmd, int source, int w, int h, int ow, int oh,
                                          int slot, int *rw, int *rh) {
     assert(slot == post_count && slot < 4);

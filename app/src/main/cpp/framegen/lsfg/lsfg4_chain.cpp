@@ -619,6 +619,11 @@ bool Lsfg4Chain::DispatchGeneration(VkCommandBuffer cmdbuf, uint64_t frame_count
     return true;
 }
 
+void Lsfg4Chain::Restart() {
+    initialized = false;
+    for (LsfgImage& image : images) image.SetLayout(VK_IMAGE_LAYOUT_UNDEFINED);
+}
+
 void Lsfg4Chain::ForgetTargets() {
     for (auto& slot : generation_targets) {
         for (Target& entry : slot) entry.view = VK_NULL_HANDLE;

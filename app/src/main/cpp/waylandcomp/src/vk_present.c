@@ -4304,6 +4304,7 @@ static int send_queued_pass(VkCommandBuffer cmd, int gpu_wait) {
     if (r == VK_SUCCESS) r = g_vk.ResetFences(g_dev, 1, &g_flight[k].out_done);
     if (r == VK_SUCCESS) r = g_vk.QueueSubmit(g_queue, 1, &si, g_flight[k].out_done);
     if (r != VK_SUCCESS) {
+        if (gpu) vkp_framegen_history_lost();
         refuse_queue();
         if (r == VK_ERROR_DEVICE_LOST) device_lost("queued layer pass");
         else LOGE("layer: queued pass submit failed (%d)", (int)r);
@@ -4575,7 +4576,7 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
         if (post_upscale)
             src = vkp_effects_run_generated(cmd, src, g_pass.rw, g_pass.rh, g_pass.ow, g_pass.oh,
                                             from_queue && src == g_pass.result ? VKP_FX_QUEUED_SLOT : i, &sw, &sh);
-        if (!src) { g_pass.direct_gens = 0; vkp_framegen_timing_aborted(); zfg_discard_history_update(); return -1; }
+        if (!src) { if (g_pass.gpu_queued) vkp_framegen_history_lost(); g_pass.direct_gens = 0; vkp_framegen_timing_aborted(); zfg_discard_history_update(); return -1; }
         VkImageBlit blit = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                             .srcOffsets = {{0, 0, 0}, {sw, sh, 1}},
                             .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},

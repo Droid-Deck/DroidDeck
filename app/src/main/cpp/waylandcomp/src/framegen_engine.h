@@ -33,6 +33,7 @@ void fge_process(VkCommandBuffer cmd, VkImage source, VkImageView source_view,
 int fge_generate(VkCommandBuffer cmd, uint32_t g, uint32_t count, VkImage img, VkImageView view,
                  uint32_t w, uint32_t h);
 void fge_forget_targets(void);
+void fge_history_lost(void);
 void fge_timing_submitted(void);
 void fge_timing_completed(void);
 void fge_timing_aborted(void);

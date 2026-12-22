@@ -229,6 +229,7 @@ void fge_timing_submitted(void) { timing_submits++; }
 void fge_timing_completed(void) { timing_completes++; }
 void fge_timing_aborted(void) { timing_aborts++; }
 void fge_forget_targets(void) {}
+void fge_history_lost(void) {}
 void fge_set_layer_timing(int layer) { (void)layer; }
 void fge_set_phases(const float *phases, uint32_t count) { (void)phases; (void)count; }
 float fge_phase(uint32_t index, uint32_t count) { return (float)(index + 1) / (float)(count + 1); }

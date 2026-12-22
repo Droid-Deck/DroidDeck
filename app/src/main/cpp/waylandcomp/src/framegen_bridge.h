@@ -53,6 +53,8 @@ void vkp_framegen_completed(void);
 void vkp_framegen_timing_submitted(void);
 void vkp_framegen_timing_completed(void);
 void vkp_framegen_timing_aborted(void);
+/* The frame recorded last was never sent to the GPU: the engine copies a new one before it generates again. */
+void vkp_framegen_history_lost(void);
 /* A real frame the pacer timed for planned_ns was shown at shown_ns. */
 void vkp_framegen_real_shown(int64_t planned_ns, int64_t shown_ns);
 int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view, int w, int h,

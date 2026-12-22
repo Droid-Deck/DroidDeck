@@ -170,6 +170,7 @@ void vkp_framegen_completed(void) {
 void vkp_framegen_timing_submitted(void) { fge_timing_submitted(); }
 void vkp_framegen_timing_completed(void) { g_run_pending = 0; fge_timing_completed(); }
 void vkp_framegen_timing_aborted(void) { g_run_pending = 0; fge_timing_aborted(); }
+void vkp_framegen_history_lost(void) { if (g_engine_ok) fge_history_lost(); }
 
 void vkp_framegen_real_shown(int64_t planned_ns, int64_t shown_ns) { fge_pacer_shown(planned_ns, shown_ns); }
 

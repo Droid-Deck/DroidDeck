@@ -736,6 +736,7 @@ void vkp_framegen_completed(void) {}
 void vkp_framegen_timing_submitted(void) {}
 void vkp_framegen_timing_completed(void) {}
 void vkp_framegen_timing_aborted(void) {}
+void vkp_framegen_history_lost(void) {}
 void vkp_framegen_pacer_abort(void) {}
 void vkp_framegen_output_planned(int k, int gens, int64_t *planned) { *planned = 0; }
 void zfg_discard_history_update(void) {}

@@ -1328,6 +1328,13 @@ static void gpuHistory() {
     assert(engine.plan(1, frame + 2) == 1);
     engine.process((VkCommandBuffer)1, (VkImage)1, 64, 32, 1);
     assert(LsfgChain::sharedFrame == frame + 1);
+    assert(engine.plan(1, frame + 3) == 1);
+    engine.historyLost();
+    const int beforePrime = copyImageCalls;
+    assert(engine.plan(1, frame + 4) == 0);
+    engine.process((VkCommandBuffer)1, (VkImage)1, 64, 32, 0);
+    assert(copyImageCalls == beforePrime + 1);
+    assert(engine.plan(1, frame + 5) == 1);
 }
 
 static int idleWaits, destroyedBeforeWait;
@@ -1347,6 +1354,8 @@ static void lsfg4Rebuild() {
         engine.configure(2, 0, 1.0f, 60.0f, kModelLsfg4);
         assert(engine.prepare(64, 32, format) && Lsfg4Chain::built == 1 && idleWaits == 0);
         assert(engine.prepare(64, 32, format) && idleWaits == 0);
+        engine.historyLost();
+        assert(Lsfg4Chain::restarts == 1);
         assert(engine.prepare(128, 64, format));
         assert(idleWaits == 1 && destroyedBeforeWait == 0 && Lsfg4Chain::destroyed == 1 && Lsfg4Chain::built == 2);
         idleResult = VK_ERROR_OUT_OF_HOST_MEMORY;

@@ -58,6 +58,9 @@ public:
 
     void ForgetTargets();
 
+    // Clears the history again with the next frame: the commands that did may not have run.
+    void Restart();
+
 private:
     // What a translated shader binds, in order: constants, samplers, sampled images, storage images.
     struct PassLayout {
