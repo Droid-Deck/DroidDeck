@@ -24,17 +24,35 @@ class GameGpuLaunchersTest(unittest.TestCase):
         self.out = self.tmp / "env"
         self.tools = self.tmp / "tools"
         self.tools.mkdir()
-        self.app = self.tmp / "deploy"
+        self.app = self.tmp / "app/org.example.App/x86_64/stable/active"
         (self.app / "files/bin").mkdir(parents=True)
         self.report = self.tools / "report"
         self.report.write_text("#!/bin/sh\nfor k in %s; do eval \"echo $k=\\${$k-unset}\"; done > %s\n"
                                % (" ".join(KEYS), self.out))
         self.report.chmod(0o755)
         flatpak = self.tools / "flatpak"
+        self.permissions = self.tmp / "permissions"
+        self.args = self.tmp / "args"
+        self.overrides = self.tmp / "overrides"
+        self.overrides.mkdir()
         flatpak.write_text("#!/bin/sh\n"
-                           "if [ \"$1\" = info ]; then [ \"$3\" = org.example.App ] && echo %s; exit 0; fi\n"
+                           "if [ \"$1\" = override ]; then cat \"%s/${2#--}-${4:-global}\" 2>/dev/null; exit 0; fi\n"
+                           "if [ \"$1\" = info ]; then\n"
+                           "  shift; app=; show=; deployment=\n"
+                           "  for a; do case $a in\n"
+                           "    --arch=*) deployment=$deployment-${a#*=} ;;\n"
+                           "    --show-permissions) show=1 ;;\n"
+                           "    -*) ;;\n"
+                           "    *) if [ -z \"$app\" ]; then app=$a; else deployment=$deployment-$a; fi ;;\n"
+                           "  esac; done\n"
+                           "  case $app in app/*/*) app=${app#app/}; app=${app%%%%/*} ;; esac\n"
+                           "  [ \"$app\" = org.example.App ] || exit 0\n"
+                           "  if [ -n \"$show\" ]; then cat %s$deployment 2>/dev/null; else echo %s; fi\n"
+                           "  exit 0\n"
+                           "fi\n"
                            "printf %%s \"$XDG_DATA_DIRS\" > %s\n"
-                           "exec %s\n" % (self.app, self.tmp / "xdg", self.report))
+                           "printf '%%s\\n' \"$@\" > %s\n"
+                           "exec %s\n" % (self.overrides, self.permissions, self.app, self.tmp / "xdg", self.args, self.report))
         flatpak.chmod(0o755)
 
     def chromium(self):
@@ -55,8 +73,8 @@ class GameGpuLaunchersTest(unittest.TestCase):
     def wrapper(self, *args, session=SESSION):
         return self.run_env([sys.executable, str(BIN / "droiddeck-game-gpu"), *args, "--", str(self.report)], session)
 
-    def flatpak(self, session=SESSION):
-        return self.run_env(["bash", str(BIN / "droiddeck-flatpak-run"), "--command=app", "org.example.App"], session)
+    def flatpak(self, session=SESSION, options=(), app="org.example.App"):
+        return self.run_env(["bash", str(BIN / "droiddeck-flatpak-run"), *options, "--command=app", app], session)
 
     def test_missing_helper_preserves_flatpak_command_and_arguments(self):
         self.chromium()
@@ -166,6 +184,126 @@ class GameGpuLaunchersTest(unittest.TestCase):
 
     def test_a_flatpak_without_the_game_setting_is_unchanged(self):
         self.assertEqual("sysmem", self.flatpak({"TU_DEBUG": "sysmem"})["TU_DEBUG"])
+
+    def grant(self, filesystems, deployment=""):
+        Path("%s%s" % (self.permissions, deployment)).write_text(
+            "[Context]\nshared=network;ipc;\nfilesystems=%s\n" % filesystems)
+
+    def flatpak_filesystems(self, granted, options=()):
+        self.grant(granted)
+        self.flatpak(dict(SESSION, HOME="/root"), options=options)
+        return [a for a in self.args.read_text().splitlines() if a.startswith("--filesystem=")]
+
+    def test_host_access_reaches_the_home_folder_and_its_mounts(self):
+        self.assertEqual(["--filesystem=home:ro"],
+                         self.flatpak_filesystems("host:ro;xdg-run/gamescope-0:ro;xdg-desktop:create;"))
+        self.assertEqual(["--filesystem=home"], self.flatpak_filesystems("xdg-desktop;host;"))
+        self.assertEqual(["--filesystem=home"], self.flatpak_filesystems("host:create;"))
+
+    def test_apps_without_host_access_or_with_their_own_home_grant_are_unchanged(self):
+        self.assertEqual([], self.flatpak_filesystems("home:ro;host;"))
+        self.assertEqual([], self.flatpak_filesystems("host;home;"))
+        self.assertEqual([], self.flatpak_filesystems("host-os:ro;host-etc;xdg-download;"))
+        self.assertEqual([], self.flatpak_filesystems(""))
+        self.permissions.unlink()
+        self.flatpak()
+        args = self.args.read_text().splitlines()
+        self.assertEqual(["--command=app", "org.example.App"], args[-2:])
+        self.assertFalse([a for a in args if a.startswith("--filesystem=")])
+
+    def override(self, layer, filesystems):
+        (self.overrides / layer).write_text("[Context]\nfilesystems=%s\n" % filesystems)
+
+    def test_a_stored_home_denial_keeps_the_home_folder_hidden(self):
+        for layer in ("system-global", "system-org.example.App", "user-global", "user-org.example.App"):
+            self.override(layer, "xdg-download;!home;")
+            self.assertEqual([], self.flatpak_filesystems("host:ro;"), layer)
+            (self.overrides / layer).unlink()
+
+    def test_stored_overrides_without_a_home_denial_keep_the_home_grant(self):
+        self.override("user-org.example.App", "xdg-download;!xdg-music;")
+        self.override("system-global", "!home-extra;")
+        self.assertEqual(["--filesystem=home:ro"], self.flatpak_filesystems("host:ro;"))
+
+    def test_a_launch_time_host_or_home_denial_keeps_the_home_folder_hidden(self):
+        for denial in ("--nofilesystem=host", "--nofilesystem=host:reset", "--nofilesystem=home", "--nofilesystem=home:ro"):
+            self.assertEqual([], self.flatpak_filesystems("host;", options=(denial,)), denial)
+        self.assertEqual(["--filesystem=home"], self.flatpak_filesystems("host;", options=("--nofilesystem=xdg-music",)))
+
+    def test_a_denial_of_the_session_home_path_keeps_the_home_folder_hidden(self):
+        for layer in ("system-global", "user-org.example.App"):
+            self.override(layer, "!/root;")
+            self.assertEqual([], self.flatpak_filesystems("host:ro;"), layer)
+            (self.overrides / layer).unlink()
+        for denial in ("--nofilesystem=/root", "--nofilesystem=/root/", "--nofilesystem=~", "--nofilesystem=~/"):
+            self.assertEqual([], self.flatpak_filesystems("host;", options=(denial,)), denial)
+
+    def test_unrelated_path_denials_keep_the_home_grant(self):
+        self.override("user-org.example.App", "!/root/Games;!/home;")
+        self.assertEqual(["--filesystem=home"], self.flatpak_filesystems("host;"))
+        self.assertEqual(["--filesystem=home:ro"],
+                         self.flatpak_filesystems("host:ro;", options=("--nofilesystem=/root/ROMs/private",)))
+
+    def test_the_home_grant_follows_the_launch_time_host_mode(self):
+        self.assertEqual(["--filesystem=home:ro", "--filesystem=host:ro"],
+                         self.flatpak_filesystems("host;", options=("--filesystem=host:ro",)))
+        self.assertEqual(["--filesystem=home", "--filesystem=host"],
+                         self.flatpak_filesystems("host:ro;", options=("--filesystem=host",)))
+        self.assertEqual(["--filesystem=home:ro", "--filesystem=host:ro"],
+                         self.flatpak_filesystems("xdg-download;", options=("--filesystem=host:ro",)))
+        self.assertEqual(["--filesystem=home", "--filesystem=xdg-music:ro"],
+                         self.flatpak_filesystems("host;", options=("--filesystem=xdg-music:ro",)))
+
+    def test_an_explicit_launch_time_home_grant_is_left_alone(self):
+        for grant in ("--filesystem=home:ro", "--filesystem=/root:ro", "--filesystem=~"):
+            self.assertEqual([grant], self.flatpak_filesystems("host;", options=(grant,)), grant)
+        self.assertEqual(["--filesystem=host"], self.flatpak_filesystems("home:ro;host;", options=("--filesystem=host",)))
+
+    def test_the_home_grant_follows_the_launched_deployment(self):
+        self.grant("xdg-download;", "-x86_64")
+        self.assertEqual([], self.flatpak_filesystems("host:ro;", options=("--arch=x86_64",)))
+        self.grant("host:ro;", "-x86_64")
+        self.assertEqual(["--filesystem=home:ro"], self.flatpak_filesystems("xdg-download;", options=("--arch=x86_64",)))
+        self.grant("host;", "-beta")
+        self.assertEqual(["--filesystem=home"], self.flatpak_filesystems("", options=("--branch=beta",)))
+        self.grant("", "-x86_64-beta")
+        self.assertEqual([], self.flatpak_filesystems("host;", options=("--branch=beta", "--arch=x86_64")))
+        self.grant("host:ro;", "-stable")
+        self.assertEqual(["--filesystem=home:ro"], self.flatpak_filesystems("", options=("--user", "--branch=stable")))
+
+    def test_a_sandboxed_launch_ignores_the_stored_host_access(self):
+        self.override("user-org.example.App", "!home;")
+        self.assertEqual([], self.flatpak_filesystems("host;", options=("--sandbox",)))
+        self.assertEqual(["--filesystem=home:ro", "--filesystem=host:ro"],
+                         self.flatpak_filesystems("host;", options=("--sandbox", "--filesystem=host:ro")))
+        self.assertEqual(["--filesystem=host"],
+                         self.flatpak_filesystems("", options=("--sandbox", "--nofilesystem=home", "--filesystem=host")))
+        self.assertEqual([], self.flatpak_filesystems("host;", options=("--nofilesystem=xdg-music",)))
+
+    def test_a_launch_of_another_commit_gets_no_inferred_home_grant(self):
+        self.assertEqual([], self.flatpak_filesystems("host;", options=("--commit=old",)))
+        self.assertEqual(["--filesystem=host:ro"],
+                         self.flatpak_filesystems("", options=("--commit=old", "--filesystem=host:ro")))
+        self.assertEqual(["--filesystem=home"], self.flatpak_filesystems("host;", options=("--runtime-commit=old",)))
+
+    def test_the_game_setting_follows_the_launched_commit(self):
+        old = self.app.parent / "old/files/lib/browser"
+        old.mkdir(parents=True)
+        (old / "chrome_100_percent.pak").write_bytes(b"")
+        game = {"TU_DEBUG": "sysmem", "DROIDDECK_GAME_TU_DEBUG": "nolrz"}
+        self.assertEqual("nolrz", self.flatpak(game)["TU_DEBUG"])
+        self.assertEqual("sysmem", self.flatpak(game, options=("--commit=old",))["TU_DEBUG"])
+
+    def test_the_game_setting_follows_a_retained_removed_commit(self):
+        kept = self.tmp / ".removed/org.example.App-kept/files/lib/browser"
+        kept.mkdir(parents=True)
+        (kept / "chrome_100_percent.pak").write_bytes(b"")
+        game = {"TU_DEBUG": "sysmem", "DROIDDECK_GAME_TU_DEBUG": "nolrz"}
+        self.assertEqual("sysmem", self.flatpak(game, options=("--commit=kept",))["TU_DEBUG"])
+        self.assertEqual("nolrz", self.flatpak(game, options=("--commit=missing",))["TU_DEBUG"])
+        ref = "app/org.example.App/x86_64/stable"
+        self.assertEqual("sysmem", self.flatpak(game, options=("--commit=kept",), app=ref)["TU_DEBUG"])
+        self.assertEqual("nolrz", self.flatpak(game, options=("--commit=missing",), app=ref)["TU_DEBUG"])
 
     def test_a_flatpak_under_gamescope_runs_without_the_gamescope_wsi_layer(self):
         values = self.flatpak(dict(SESSION, GAMESCOPE_WAYLAND_DISPLAY="gamescope-0", vk_xwayland_wait_ready="false",
