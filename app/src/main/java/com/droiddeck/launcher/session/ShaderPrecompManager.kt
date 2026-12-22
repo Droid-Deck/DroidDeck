@@ -249,8 +249,9 @@ object ShaderPrecompManager {
         var names = attempted.getOrPut("") { HashSet() }
         list.drop(1).forEach { line -> if (line.startsWith(PROFILE_MARK)) names = attempted.getOrPut(line.removePrefix(PROFILE_MARK)) { HashSet() } else names.add(line) }
         fun known(name: String, profile: String) = name in attempted[profile].orEmpty() || (passes.size == 1 && name in attempted.getValue(""))
+        val profiled = passes.map { it.toSet() to passProfile(it) }
         return recordings.all { recording ->
-            val profiles = passes.filter { recording in it }.map { passProfile(it) }
+            val profiles = profiled.filter { recording in it.first }.map { it.second }
             profiles.isNotEmpty() && readEntries(recording) { name, tag, _ -> tag in APP_TAGS || profiles.all { known(name, it) } }
         }
     }
