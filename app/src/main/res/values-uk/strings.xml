@@ -3492,6 +3492,7 @@
     <string name="cardboard_steamvr_unavailable">Недоступно в цій сесії.</string>
     <string name="steamvr_restart_and_retry">Перезапустіть Steam і знову запустіть SteamVR.</string>
     <string name="steamvr_retry_stop">Можливо, SteamVR досі працює. Спробуйте зупинити його ще раз.</string>
+    <string name="steamvr_cleanup_unconfirmed">Не вдалося підтвердити завершення очищення SteamVR. Перевірте журнал сеансу.</string>
     <string name="cardboard_steamvr_failed">SteamVR не відповідає; перевірте журнал сесії.</string>
     <string name="drawer_component_downloads">Завантажити компоненти</string>
     <string name="drawer_component_downloads_hint">Завантаження спільні зі сторінкою «Компоненти». Виберіть вище завантажену версію, щоб використати її під час наступного запуску гри.</string>

@@ -3430,6 +3430,7 @@
     <string name="cardboard_steamvr_unavailable">Δεν είναι διαθέσιμο σε αυτή τη συνεδρία.</string>
     <string name="steamvr_restart_and_retry">Επανεκκινήστε το Steam και ανοίξτε ξανά το SteamVR.</string>
     <string name="steamvr_retry_stop">Το SteamVR ίσως εκτελείται ακόμα. Δοκιμάστε να το σταματήσετε ξανά.</string>
+    <string name="steamvr_cleanup_unconfirmed">Δεν ήταν δυνατή η επιβεβαίωση της ολοκλήρωσης της εκκαθάρισης του SteamVR. Ελέγξτε το αρχείο καταγραφής της συνεδρίας.</string>
     <string name="cardboard_steamvr_failed">Το SteamVR δεν αποκρίθηκε· ελέγξτε το αρχείο καταγραφής της συνεδρίας.</string>
     <string name="drawer_component_downloads">Λήψη στοιχείων</string>
     <string name="drawer_component_downloads_hint">Οι λήψεις είναι κοινές με τη σελίδα Στοιχεία. Επιλέξτε παραπάνω μια έκδοση που έχει ληφθεί για να χρησιμοποιηθεί στην επόμενη εκκίνηση παιχνιδιού.</string>

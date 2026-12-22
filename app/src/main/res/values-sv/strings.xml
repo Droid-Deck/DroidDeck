@@ -3430,6 +3430,7 @@
     <string name="cardboard_steamvr_unavailable">Inte tillgängligt i den här sessionen.</string>
     <string name="steamvr_restart_and_retry">Starta om Steam och öppna SteamVR igen.</string>
     <string name="steamvr_retry_stop">SteamVR kanske fortfarande körs. Försök att stoppa det igen.</string>
+    <string name="steamvr_cleanup_unconfirmed">Det gick inte att bekräfta att rensningen efter SteamVR är klar. Kontrollera sessionsloggen.</string>
     <string name="cardboard_steamvr_failed">SteamVR svarade inte; kontrollera sessionsloggen.</string>
     <string name="drawer_component_downloads">Ladda ned komponenter</string>
     <string name="drawer_component_downloads_hint">Nedladdningar delas med sidan Komponenter. Välj en nedladdad version ovan för att använda den nästa gång ett spel startas.</string>

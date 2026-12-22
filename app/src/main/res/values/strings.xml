@@ -966,6 +966,7 @@
     <string name="cardboard_steamvr_unavailable">Not available in this session.</string>
     <string name="steamvr_restart_and_retry">Restart Steam, then launch SteamVR again.</string>
     <string name="steamvr_retry_stop">SteamVR may still be running. Try stopping it again.</string>
+    <string name="steamvr_cleanup_unconfirmed">Could not confirm SteamVR cleanup. Check the session log.</string>
     <string name="cardboard_steamvr_failed">SteamVR did not respond; see the session log.</string>
     <string name="drawer_deband">Debanding</string>
     <string name="drawer_deband_strength">Debanding strength</string>

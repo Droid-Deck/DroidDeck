@@ -827,6 +827,7 @@
     <string name="cardboard_steamvr_unavailable">No disponible en esta sesión.</string>
     <string name="steamvr_restart_and_retry">Reinicia Steam y vuelve a abrir SteamVR.</string>
     <string name="steamvr_retry_stop">Es posible que SteamVR siga en ejecución. Intenta detenerlo de nuevo.</string>
+    <string name="steamvr_cleanup_unconfirmed">No se pudo confirmar que se completó la limpieza de SteamVR. Revisa el registro de la sesión.</string>
     <string name="cardboard_steamvr_failed">SteamVR no respondió; revisa el registro de la sesión.</string>
     <string name="drawer_deband">Reducción de bandas</string>
     <string name="drawer_deband_strength">Intensidad de reducción de bandas</string>

@@ -7939,7 +7939,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 val now = SteamVr.status(app)
                 uiHandler.post {
                     if (!ok && session == SessionState.sessionId && request == steamVrRequestGeneration) {
-                        Toast.makeText(app, SteamVr.menuFailureMessage(action), Toast.LENGTH_LONG).show()
+                        Toast.makeText(app, SteamVr.menuFailureMessage(action, now), Toast.LENGTH_LONG).show()
                     }
                     if (!currentRequest()) return@post
                     if (!ok && now != SteamVr.Status.RUNNING) {

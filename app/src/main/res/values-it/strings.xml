@@ -3449,6 +3449,7 @@
     <string name="cardboard_steamvr_unavailable">Non disponibile in questa sessione.</string>
     <string name="steamvr_restart_and_retry">Riavvia Steam, poi avvia di nuovo SteamVR.</string>
     <string name="steamvr_retry_stop">SteamVR potrebbe essere ancora in esecuzione. Prova a fermarlo di nuovo.</string>
+    <string name="steamvr_cleanup_unconfirmed">Impossibile confermare il completamento della pulizia di SteamVR. Controlla il registro della sessione.</string>
     <string name="cardboard_steamvr_failed">SteamVR non ha risposto; controlla il log della sessione.</string>
     <string name="drawer_component_downloads">Scarica componenti</string>
     <string name="drawer_component_downloads_hint">I download sono condivisi con la pagina Componenti. Scegli sopra una versione scaricata per usarla al prossimo avvio del gioco.</string>

@@ -76,8 +76,11 @@ object SteamVr {
         else -> MenuResult.FAILED
     }
 
-    internal fun menuFailureMessage(action: String) =
-        if (action == "stop") R.string.steamvr_retry_stop else R.string.cardboard_steamvr_failed
+    internal fun menuFailureMessage(action: String, status: Status) = when {
+        action != "stop" -> R.string.cardboard_steamvr_failed
+        status == Status.RUNNING -> R.string.steamvr_retry_stop
+        else -> R.string.steamvr_cleanup_unconfirmed
+    }
 
     internal fun runMenu(session: String, now: () -> Long, attempt: () -> MenuResult,
         pending: () -> Unit, enqueueRetry: (Runnable) -> Unit, complete: (Boolean) -> Unit) {
@@ -173,7 +176,7 @@ object SteamVr {
             if (!finished) {
                 android.util.Log.e("DroidDeckXR", "SteamVR shutdown unconfirmed. Preference restoration may be pending.")
                 android.os.Handler(context.mainLooper).post {
-                    android.widget.Toast.makeText(context, R.string.cardboard_steamvr_failed, android.widget.Toast.LENGTH_LONG).show()
+                    android.widget.Toast.makeText(context, R.string.steamvr_cleanup_unconfirmed, android.widget.Toast.LENGTH_LONG).show()
                 }
             }
         }, "xr-steamvr-cleanup").start()

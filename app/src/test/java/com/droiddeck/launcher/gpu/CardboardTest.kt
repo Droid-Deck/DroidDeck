@@ -143,13 +143,18 @@ class CardboardTest {
         assertEquals(SteamVr.MenuResult.FAILED, SteamVr.menuResult("stop", true, answer))
     }
 
-    @Test fun refusedStopTellsTheUserToTryAgain() {
+    @Test fun refusedStopOffersRetryOnlyWhenTheMenuStillShowsStop() {
         val answer = JSONObject().put("ok", true).put("exitCode", 75)
         for (bundled in listOf(false, true)) {
             assertEquals(SteamVr.MenuResult.FAILED, SteamVr.menuResult("stop", bundled, answer))
         }
-        assertEquals(com.droiddeck.launcher.R.string.steamvr_retry_stop, SteamVr.menuFailureMessage("stop"))
-        assertEquals(com.droiddeck.launcher.R.string.cardboard_steamvr_failed, SteamVr.menuFailureMessage("start"))
+        for (status in SteamVr.Status.entries) {
+            val message = if (status == SteamVr.Status.RUNNING) com.droiddeck.launcher.R.string.steamvr_retry_stop
+                else com.droiddeck.launcher.R.string.steamvr_cleanup_unconfirmed
+            assertEquals(message, SteamVr.menuFailureMessage("stop", status))
+            assertEquals(com.droiddeck.launcher.R.string.cardboard_steamvr_failed, SteamVr.menuFailureMessage("start", status))
+            assertEquals(com.droiddeck.launcher.R.string.cardboard_steamvr_failed, SteamVr.menuFailureMessage("install", status))
+        }
     }
 
     @Test fun menuStopYieldsTheWorkerAndAnnouncesContentionOnlyOnce() = inSession {

@@ -6,6 +6,7 @@ vrdir=${DROIDDECK_VR_DIR:-/usr/local/lib/droiddeck-vr}
 driver=$vrdir/droiddeck
 layer=$vrdir/layer
 logs=$HOME/.local/share/Steam/logs
+backup=$HOME/.local/share/droiddeck/steamvr-quest-settings.json
 state=${XDG_RUNTIME_DIR:-/tmp}/droiddeck-steamvr
 umask 077
 mkdir -p "$state"
@@ -28,7 +29,6 @@ runtime_processes='vrserver|vrcompositor|vrstartup'
 steamvr_processes="$runtime_processes|vrdashboard|vrwebhelper|vrmonitor"
 installed() { [ -x "$steamvr/bin/linuxarm64/vrstartup" ]; }
 quest_settings() {
-    backup=$HOME/.local/share/droiddeck/steamvr-quest-settings.json
     [ "$1" != restore ] || [ -f "$backup" ] || return 0
     python3 "${DROIDDECK_VR_SETTINGS_HELPER:-/usr/local/bin/droiddeck-steamvr-settings}" "$1" \
         "$HOME/.local/share/Steam/config/steamvr.vrsettings" "$backup"
@@ -100,6 +100,11 @@ retire_display() {
     else
         rm -f "$state/active"
     fi
+}
+
+restore_idle_settings() {
+    if alive "$steamvr_processes"; then return 75; fi
+    retire_display && restore_settings
 }
 
 unregister_if_idle() (
@@ -206,9 +211,7 @@ install)
 restore-settings)
     exec 9>"$state/start.lock"
     flock -n 9 || exit 75
-    if alive "$steamvr_processes"; then exit 75; fi
-    retire_display || exit 1
-    restore_settings || exit 1
+    restore_idle_settings || exit $?
     ;;
 stop|stop-quest|stop-android-xr|stop-before|stop-if-started)
     exec 9>"$state/start.lock"
@@ -225,7 +228,13 @@ stop|stop-quest|stop-android-xr|stop-before|stop-if-started)
             [ "$started" = "$2" ] && [ ! -s "$state/active" ] || exit 0
         else
             record_latest stopped-ns "$2" || exit 1
-            [ "$started" -le "$2" ] || exit 0
+            if [ "$started" -gt "$2" ]; then
+                # A newer launch can die after applying Quest preferences but before starting vrstartup.
+                [ -f "$backup" ] || exit 0
+                if alive "$runtime_processes"; then exit 0; fi
+                restore_idle_settings || exit 1
+                exit 0
+            fi
         fi
     fi
     if [ "$1" = stop-android-xr ] || [ "$1" = stop-quest ]; then
@@ -454,7 +463,7 @@ JSON
     ln -sf "$startup_log" "$state/vrstartup.log"
     # Keep the start lock until exec makes vrstartup visible to stop.
     python3 -I -c 'import subprocess
-subprocess.Popen(["./vrstartup"], start_new_session=True)' 8>&- 9>&- > "$startup_log" 2>&1 < /dev/null || exit 1
+subprocess.Popen(["./vrstartup"], start_new_session=True)' 8>&- > "$startup_log" 2>&1 < /dev/null || exit 1
     trap - EXIT
     echo "SteamVR starting; logs in $logs and $state/vrstartup.log"
     ;;
