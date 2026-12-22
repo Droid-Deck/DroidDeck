@@ -1524,6 +1524,8 @@ AUDIO_TIMING_KEYS = ("AUDIO_DIRECT_PERIOD_MS", "AUDIO_DIRECT_MS", "PULSE_LATENCY
 
 
 def apply_audio_timing(env, path=None):
+    if env.get("DROIDDECK_DESKTOP_PROGRAM"):
+        return env
     if path is None:
         launch_dir = env.get("DD_LAUNCH_DIR", "")
         if not launch_dir:

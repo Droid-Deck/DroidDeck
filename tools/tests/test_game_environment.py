@@ -1680,6 +1680,17 @@ class GameEnvironmentTest(unittest.TestCase):
                 self.assertEqual(profile.stdout.strip(), "AUDIO_DIRECT_MS=75 PULSE_LATENCY_MSEC=80", verb)
             config.unlink()
 
+            # Desktop programs (DROIDDECK_DESKTOP_PROGRAM) skip automatic audio timing while keeping explicit overrides.
+            desktop = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "waitforexitandrun"],
+                                     env=dict(base, WINE_AUDIO_DRIVER="pulse", DROIDDECK_DESKTOP_PROGRAM="notepad.exe"),
+                                     text=True, capture_output=True, check=True)
+            self.assertEqual(desktop.stdout.strip(), "")
+            desktop_explicit = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "waitforexitandrun"],
+                                              env=dict(base, WINE_AUDIO_DRIVER="pulse",
+                                                       DROIDDECK_DESKTOP_PROGRAM="notepad.exe", PULSE_LATENCY_MSEC="77"),
+                                              text=True, capture_output=True, check=True)
+            self.assertEqual(desktop_explicit.stdout.strip(), "PULSE_LATENCY_MSEC=77")
+
             # Non-launch verbs (getcompatpath) do not apply audio timing.
             compat = subprocess.run([sys.executable, str(BIN / "droiddeck-game-env"), str(probe), "getcompatpath"],
                                     env=dict(base, WINE_AUDIO_DRIVER="pulse"),
