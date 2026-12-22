@@ -1,9 +1,13 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <fts.h>
 #include <jni.h>
 #include <limits.h>
+#include <pthread.h>
 #include <linux/futex.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -13,6 +17,7 @@
 #include <sys/inotify.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 JNIEXPORT void JNICALL
@@ -27,6 +32,71 @@ Java_com_droiddeck_launcher_input_FakeInputWriter_nativeWake(JNIEnv *env, jclass
     (void)clazz;
     uint8_t *base = (*env)->GetDirectBufferAddress(env, buffer);
     if (base) syscall(SYS_futex, base + offset, FUTEX_WAKE, INT_MAX, NULL, NULL, 0);
+}
+
+// A read lease on fd: refused (EAGAIN) while anyone has the file open for writing; who opens it so then waits
+JNIEXPORT jint JNICALL
+Java_com_droiddeck_launcher_session_NativeFiles_take(JNIEnv *env, jclass clazz, jint fd) {
+    (void)env;
+    (void)clazz;
+    // sent when the lease is broken: SIGIO, its default, would end the app
+    if (fcntl(fd, F_SETSIG, SIGURG) != 0) return errno;
+    return fcntl(fd, F_SETLEASE, F_RDLCK) == 0 ? 0 : errno;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_droiddeck_launcher_session_NativeFiles_kept(JNIEnv *env, jclass clazz, jint fd) {
+    (void)env;
+    (void)clazz;
+    return fcntl(fd, F_GETLEASE) == F_RDLCK;
+}
+
+JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_session_NativeFiles_release(JNIEnv *env, jclass clazz, jint fd) {
+    (void)env;
+    (void)clazz;
+    fcntl(fd, F_SETLEASE, F_UNLCK);
+}
+
+// Older Androids end a process that makes a system call they do not let apps make: a child finds out.
+static pthread_once_t renameat2_once = PTHREAD_ONCE_INIT;
+static int renameat2_allowed;
+
+static void ask_renameat2(void) {
+    pid_t child = fork();
+    if (child == 0) {
+        signal(SIGSYS, SIG_DFL);
+        long r = syscall(__NR_renameat2, -1, "", -1, "", 0);
+        _exit(r != 0 && errno == ENOSYS ? 1 : 0);
+    }
+    int status = 1;
+    if (child > 0) while (waitpid(child, &status, 0) < 0 && errno == EINTR) {}
+    renameat2_allowed = child > 0 && status == 0;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_droiddeck_launcher_session_NativeFiles_rename(JNIEnv *env, jclass clazz, jstring from, jstring to, jint flags) {
+    (void)clazz;
+    pthread_once(&renameat2_once, ask_renameat2);
+    if (!renameat2_allowed) return ENOSYS;
+    const char *a = (*env)->GetStringUTFChars(env, from, NULL);
+    const char *b = a ? (*env)->GetStringUTFChars(env, to, NULL) : NULL;
+    int error = !b ? ENOMEM : syscall(__NR_renameat2, AT_FDCWD, a, AT_FDCWD, b, flags) == 0 ? 0 : errno;
+    if (b) (*env)->ReleaseStringUTFChars(env, to, b);
+    if (a) (*env)->ReleaseStringUTFChars(env, from, a);
+    return error;
+}
+
+// The modification and change times of fd's file: seconds and nanoseconds of each. StructStat has them from Android 8.1.
+JNIEXPORT jlongArray JNICALL
+Java_com_droiddeck_launcher_session_NativeFiles_times(JNIEnv *env, jclass clazz, jint fd) {
+    (void)clazz;
+    struct stat st;
+    if (fstat(fd, &st) != 0) return NULL;
+    jlong times[4] = { st.st_mtim.tv_sec, st.st_mtim.tv_nsec, st.st_ctim.tv_sec, st.st_ctim.tv_nsec };
+    jlongArray out = (*env)->NewLongArray(env, 4);
+    if (out) (*env)->SetLongArrayRegion(env, out, 0, 4, times);
+    return out;
 }
 
 JNIEXPORT jint JNICALL
