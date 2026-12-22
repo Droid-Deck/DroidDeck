@@ -229,7 +229,7 @@ class InputSurfaceView(
 
             override fun dispatchDraw(canvas: Canvas) {
                 val kit = artwork
-                if (kit != null && artworkDpad.isNotEmpty() && artworkDpad.none { it.outlined }) {
+                if (kit != null && artworkDpad.isNotEmpty()) {
                     val alpha = (artworkDpad.first().alpha * 255f).toInt()
                     val saved = if (alpha == 255) canvas.save()
                         else canvas.saveLayerAlpha(artworkDpadBounds, alpha)
@@ -262,7 +262,7 @@ class InputSurfaceView(
             val index = customLayout.indexOfFirst { element ->
                 element.control == direction && classic(element) && element.buttonShape == InputButtonShape.CIRCLE &&
                     element.name == direction.label && element.icon == 0 && element.image.isEmpty() &&
-                    element.showLabel && !element.toggle && element.opacity == 1f
+                    element.showLabel && !element.toggle && element.opacity == 1f && element.buttonStyle != InputButtonStyle.OUTLINE
             }
             canvas.getChildAt(index) as? HoldButton
         }
@@ -457,7 +457,6 @@ class InputSurfaceView(
         private val imageRect = RectF()
 
         val highlighted get() = if (element.toggle) source?.latched == true else down
-        val outlined get() = element.buttonStyle == InputButtonStyle.OUTLINE
 
         override fun onDraw(canvas: Canvas) {
             val lit = highlighted
