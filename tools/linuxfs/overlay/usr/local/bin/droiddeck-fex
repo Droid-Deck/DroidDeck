@@ -39,7 +39,7 @@ RUNTIMES = {SNIPER_APPID: ("sniper_platform_", "Steam Linux Runtime 3.0 (sniper"
             SLR4_APPID: ("steamrt4_platform_", "Steam Linux Runtime 4.0 (steamrt4")}
 MARKER = ".droiddeck-fex"
 LAYOUT = 1
-ROOTFS_LAYOUT = 10
+ROOTFS_LAYOUT = 11
 BLOB_DIRS = re.compile(r"^(?:\.ref|[0-9a-f]{2})$")
 ROOTFS_LIBRARY_DIRS = ("lib", "lib64")
 ARCH_DIRS = ("x86_64-linux-gnu", "i386-linux-gnu")
@@ -325,17 +325,24 @@ def provides_newer(base, provider):
     return True
 
 
-def clone(source, target, parents=()):
+def clone(source, target, parents=(), copies=None):
     real = os.path.realpath(source)
     if real in parents or not os.path.lexists(real):
         return
     if os.path.isdir(real):
         os.makedirs(target, exist_ok=True)
         for entry in os.listdir(real):
-            clone(os.path.join(real, entry), os.path.join(target, entry), parents + (real,))
+            clone(os.path.join(real, entry), os.path.join(target, entry), parents + (real,), copies)
         shutil.copystat(real, target)
         return
+    # FEX resolves rootfs symlinks inside the rootfs, so a second path to the same file links to the
+    # first copy rather than out to the runtime; Android refuses hard links in app data.
+    if copies is not None and real in copies:
+        os.symlink(os.path.relpath(copies[real], os.path.dirname(target)), target)
+        return
     shutil.copy2(real, target)
+    if copies is not None:
+        copies[real] = target
 
 
 def remove_tree(path):
@@ -354,11 +361,11 @@ def stays_in_libraries(root, target, link):
     return resolved.split(os.sep)[0] in ROOTFS_LIBRARY_DIRS
 
 
-def mirror(source, provider, name, target, root):
+def mirror(source, provider, name, target, root, copies=None):
     usable_provider = provider and all(os.path.exists(os.path.join(provider, needed))
                                        for needed in (name,) + PROVIDED_NEEDS.get(name, ()))
     if name in PROVIDED and usable_provider:
-        clone(os.path.join(provider, name), os.path.join(target, name))
+        clone(os.path.join(provider, name), os.path.join(target, name), copies=copies)
         return
     path = os.path.join(source, name)
     if not os.path.lexists(path):
@@ -373,7 +380,7 @@ def mirror(source, provider, name, target, root):
     if link and not link.startswith("/") and stays_in_libraries(root, target, link):
         os.symlink(link, os.path.join(target, name))
     else:
-        clone(path, os.path.join(target, name))
+        clone(path, os.path.join(target, name), copies=copies)
 
 
 def build_rootfs(base, provider):
@@ -402,18 +409,19 @@ def build_rootfs(base, provider):
         if entry not in ("lib", "lib64", "usr", MARKER) and not BLOB_DIRS.match(entry):
             clone(os.path.join(base_files, entry), os.path.join(tmp, entry))
     os.symlink(".", os.path.join(tmp, "usr"))
+    copies = {}
     for top in ("lib", "lib64"):
         source = os.path.join(base_files, top)
         os.makedirs(os.path.join(tmp, top))
-        for entry in os.listdir(source) if os.path.isdir(source) else ():
+        for entry in sorted(os.listdir(source)) if os.path.isdir(source) else ():
             path = os.path.join(source, entry)
             if entry in ARCH_DIRS and os.path.isdir(path) and not os.path.islink(path):
                 provided = os.path.join(provider_files, top, entry)
                 os.makedirs(os.path.join(tmp, top, entry))
-                for name in set(os.listdir(path)) | {name for name in PROVIDED if os.path.exists(os.path.join(provided, name))}:
-                    mirror(path, provided, name, os.path.join(tmp, top, entry), tmp)
+                for name in sorted(set(os.listdir(path)) | {name for name in PROVIDED if os.path.exists(os.path.join(provided, name))}):
+                    mirror(path, provided, name, os.path.join(tmp, top, entry), tmp, copies)
             else:
-                mirror(source, None, entry, os.path.join(tmp, top), tmp)
+                mirror(source, None, entry, os.path.join(tmp, top), tmp, copies)
     write_if_changed(os.path.join(tmp, MARKER), stamp)
     old = "%s.%d.old" % (rootfs, os.getpid())
     if os.path.lexists(rootfs):
