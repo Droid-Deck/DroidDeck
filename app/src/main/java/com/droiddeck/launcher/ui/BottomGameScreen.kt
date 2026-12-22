@@ -63,7 +63,8 @@ object GameScreenSwap {
         inPip: Boolean,
         glassesOutput: Boolean,
         bottomScreenFree: Boolean,
-    ): Boolean = requested && activityStarted && !sessionEnded && !inPip && !glassesOutput && bottomScreenFree
+        gameOnMonitor: Boolean = false,
+    ): Boolean = requested && (activityStarted || gameOnMonitor) && !sessionEnded && !inPip && !glassesOutput && bottomScreenFree
 
     /**
      * Whether the panel left on the session's own screen takes the mouse and keyboard shortcuts from the game.
