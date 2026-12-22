@@ -5264,6 +5264,9 @@
     <string name="npu_reset_title">Zresetować skalowanie gry %1$s?</string>
     <string name="npu_reset_body">Skalowanie dla tej gry zostanie wyłączone.</string>
     <string name="npu_recheck">Sprawdź NPU ponownie</string>
+    <string name="library_non_steam_games">Gry spoza Steam</string>
+    <string name="library_non_steam_game">Gra spoza Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Steam przechowuje te opcje dla własnych skrótów. Zmień je w Steam.</string>
     <string name="apps_add_to_steam">Dodaj do Steam</string>
     <string name="apps_remove_from_steam">Usuń ze Steam</string>
     <string name="apps_steam_pairing_required">Sparuj debugowanie przez Wi-Fi w ustawieniach DroidDeck → Wydajność → Pamięć, a następnie uruchom ponownie Steam.</string>
