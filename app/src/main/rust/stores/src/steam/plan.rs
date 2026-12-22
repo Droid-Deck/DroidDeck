@@ -6,6 +6,7 @@
 //! - `config.language` empty or the client language (english when the game has no depot for the
 //!   requested language but has english ones);
 //! - `config.lowviolence` depots skipped;
+//! - depots of another realm (`config.realm` without `steamglobal`, such as Steam China) skipped;
 //! - DLC depots (`dlcappid`) only when that DLC is owned;
 //! - `depotfromapp` / `sharedinstall` depots are shared depots of another app (e.g. 228980
 //!   Steamworks Common Redistributables) and go into that app's folder;
@@ -239,6 +240,14 @@ fn low_violence(config: Option<&KVNode>) -> bool {
     config.is_some_and(|c| str_at(c, &["lowviolence"]) == "1")
 }
 
+fn other_realm(config: Option<&KVNode>) -> bool {
+    let realm = config.map(|c| str_at(c, &["realm"])).unwrap_or_default();
+    !realm.trim().is_empty()
+        && !realm
+            .split(',')
+            .any(|r| r.trim().eq_ignore_ascii_case("steamglobal"))
+}
+
 struct Candidate<'a> {
     depot_id: u32,
     node: &'a KVNode,
@@ -346,7 +355,7 @@ pub fn plan_app_for(
             continue;
         }
         let config = depot.child("config");
-        if !os_ok(config, os) || low_violence(config) {
+        if !os_ok(config, os) || low_violence(config) || other_realm(config) {
             continue;
         }
         let dlc = uint_at(depot, &["dlcappid"]) as u32;
@@ -704,6 +713,20 @@ pub mod tests {
         assert_eq!(plan.depots[0].depot_id, 1);
         assert_eq!(plan.depots[0].manifest_id, 5);
         assert_eq!(plan.depots[0].size, 10);
+    }
+
+    #[test]
+    fn a_steam_china_depot_is_left_out() {
+        // Lossless Scaling (993090) ships the same files in a global and a Steam China depot.
+        let info = parse(
+            r#""appinfo" { "config" { "installdir" "Lossless Scaling" } "depots" {
+                "993091" { "config" { "realm" "steamglobal" } "manifests" { "public" { "gid" "1" "size" "1" } } }
+                "993092" { "config" { "realm" "steamchina" } "manifests" { "public" { "gid" "2" "size" "1" } } }
+                "993093" { "config" { "realm" "steamglobal,steamchina" } "manifests" { "public" { "gid" "3" "size" "1" } } } } }"#,
+        );
+        let plan = plan_app(993090, &info, &HashSet::new(), None, "english").unwrap();
+        let ids: Vec<u32> = plan.depots.iter().map(|d| d.depot_id).collect();
+        assert_eq!(ids, vec![993091, 993093]);
     }
 
     #[test]

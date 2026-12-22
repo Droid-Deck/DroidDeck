@@ -48,9 +48,10 @@ It enables `run`, `guest`, `cdp`, all `env` operations, `override`, `prefs`, `se
 `companion` ([companion packages](development/bottom-screen-companion-api.md#companion-packages)),
 and `glasses raw`. The
 toggle switches directly without a confirmation dialog. The bridge refuses to change it through `ui`
-or preference writes. The existing preference key, `setting-agent-commands` test tag, JSON command
-names, and `AGENT_COMMANDS_DISABLED` error code are unchanged. Refusals exit 7; `droiddeckctl access`
-reports whether commands are enabled.
+or preference writes. `prefs set` refuses to change the type a key is stored as; remove the key
+first. The existing preference key, `setting-agent-commands` test tag, JSON command names, and
+`AGENT_COMMANDS_DISABLED` error code are unchanged. Refusals exit 7; `droiddeckctl access` reports
+whether commands are enabled.
 
 Disabling the toggle clears queued and persistent agent environment settings and installed binary
 overrides. Disabled settings cannot apply at the next session start. Already running commands and
@@ -202,6 +203,7 @@ tools/droiddeckctl prefs get session
 tools/droiddeckctl prefs get session orientation dualScreenMode
 tools/droiddeckctl prefs set session some_key true
 tools/droiddeckctl prefs set session some_key 30 --type int
+tools/droiddeckctl prefs set session some_key --type remove
 tools/droiddeckctl companion push ./packages/isaac-duo --app 250900
 tools/droiddeckctl companion list|enable <id> <appid>|disable <appid>|remove <id>
 
@@ -264,6 +266,9 @@ looks the label up in the settings index (`SettingsIndex`, the index the setting
 opens the Setup page that holds it and scrolls to it; a setting of the session drawer is looked for
 on each drawer page in turn, which needs a running session. `--here` only looks at what is on
 screen. The answer has the control's `kind`, `previous` value, new `value` and `changed`.
+A choice the app holds for an on-screen confirmation (Background behavior → Never) fails with
+`NOT_APPLIED` and the old value stays; answer the prompt with `ui click` (`suspend-never-confirm`
+or `suspend-never-cancel`).
 `settings list [words]` lists the index (title, path, place, section) and `settings open <label>`
 opens a page without changing anything. `settings get` reads a value; `settings set` needs
 Setup > Developer > droiddeckctl. Debugging tools' own switch stays device-only.
@@ -317,6 +322,9 @@ compositor has no layer of its own; `--layer <substring>` measures any other lay
 the present-to-present histogram and the share of intervals off the usual cadence. A game's own fps
 counter counts frames handed over, not frames shown, so it can read 60 while one frame in four
 stays on screen for two refreshes.
+
+For paired tests on a rooted lab device, [session efficiency](https://github.com/Droid-Deck/DroidDeck/blob/main/docs/session-efficiency.md) measures displayed
+frames, USB input energy and CPU time outside the game in one capture. Replay works without a device.
 
 `thermal` reports the battery temperature (`dumpsys battery`), the thermal status
 (`dumpsys thermalservice`, 0 NONE to 6 SHUTDOWN) and each CPU policy's `scaling_max_freq` against

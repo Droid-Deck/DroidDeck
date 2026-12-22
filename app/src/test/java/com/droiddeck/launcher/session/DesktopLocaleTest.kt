@@ -34,6 +34,13 @@ class DesktopLocaleTest {
         assertEquals("de_DE.UTF-8", lang("de-XX"))
     }
 
+    @Test fun singaporeChineseUsesLocalFormatsAndSimplifiedTranslations() {
+        assertEquals("zh_SG.UTF-8", lang("zh-SG"))
+        assertEquals("zh_SG.UTF-8", lang("zh-Hans-SG"))
+        assertEquals("zh_TW.UTF-8", lang("zh-Hant-SG"))
+        assertEquals("zh_CN:zh", DesktopLocale.language(Locale.forLanguageTag("zh-SG")))
+    }
+
     @Test fun everyAppLanguageHasALocale() {
         AppLanguage.supported.forEach { assertTrue(it, lang(it) != DesktopLocale.DEFAULT) }
     }
