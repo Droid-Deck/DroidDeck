@@ -204,8 +204,8 @@ static void raised_limit(void) {
     arm();
     run(10, 30, 60000);
     assert(!held);
-    /* The probes so far were at about 3 and 9 s, so the next is due within 12 s. */
-    run(13, 60, 60000);
+    /* The probe at about 3 s saw a limited game, so the next is due 30 s after it. */
+    run(26, 60, 60000);
     assert(held && held_events == 1);
     run(30, 60, 60000);
     assert(held && held_events == 1 && !resume_events);
@@ -213,8 +213,10 @@ static void raised_limit(void) {
 
 static void capped_at_30(void) {
     arm();
-    run(600, 30, 60000);
-    assert(probes >= 5 && probes <= 9);
+    run(60, 30, 60000);
+    assert(probes == 2);
+    run(540, 30, 60000);
+    assert(probes >= 5 && probes <= 7);
     assert(longest_probe <= 7);
     assert(!held_events);
 }

@@ -15,6 +15,9 @@
 #define PROBE_NS 100000000LL
 #define FIRST_GAP_NS 3000000000LL
 #define MAX_GAP_NS 120000000000LL
+/* A game that keeps its pace through a probe is held by its own limit, which seldom changes. */
+#define LIMITED_GAP_NS 30000000000LL
+#define LIMITED_PERCENT 115
 
 enum { UNSET, MEASURE, FULL, GENERATE, IDLE, PROBE };
 
@@ -67,7 +70,7 @@ static void enter_generate(struct fg_hold *h, int64_t now_ns, enum fg_hold_event
 }
 
 /* The last few intervals are judged, not the average: the first frames may still arrive at the paced rate. */
-static void probe(struct fg_hold *h, int64_t now_ns, uint64_t game_frames, int new_frame,
+static void probe(struct fg_hold *h, int64_t now_ns, uint64_t game_frames, int new_frame, uint32_t multiplier,
                   enum fg_hold_event *event) {
     if (new_frame) {
         int64_t *slot = &h->probe_ns[h->probe_seen % FG_HOLD_PROBE_FRAMES];
@@ -87,6 +90,8 @@ static void probe(struct fg_hold *h, int64_t now_ns, uint64_t game_frames, int n
     }
     if (now_ns - h->probe_start_ns < probe_limit_ns(h)) return;
     restart_window(h, now_ns, game_frames);
+    if ((uint64_t)h->rate_mhz * multiplier * 100 < (uint64_t)h->refresh_mhz * LIMITED_PERCENT && h->gap_ns < LIMITED_GAP_NS)
+        h->gap_ns = LIMITED_GAP_NS;
     enter_generate(h, now_ns, event);
     *event = FG_HOLD_PROBE_FAILED;
 }
@@ -108,7 +113,7 @@ int fg_hold_update(struct fg_hold *h, int64_t now_ns, uint64_t game_frames, uint
     }
     if (game_frames == h->frames) {
         if (now_ns - h->frame_ns >= IDLE_NS) h->phase = IDLE;
-        else if (h->phase == PROBE) probe(h, now_ns, game_frames, 0, event);
+        else if (h->phase == PROBE) probe(h, now_ns, game_frames, 0, multiplier, event);
         return held(h);
     }
     const int stalled = h->phase == IDLE || now_ns - h->frame_ns >= STALL_NS;
@@ -119,7 +124,7 @@ int fg_hold_update(struct fg_hold *h, int64_t now_ns, uint64_t game_frames, uint
         return held(h);
     }
     if (h->phase == PROBE) {
-        probe(h, now_ns, game_frames, 1, event);
+        probe(h, now_ns, game_frames, 1, multiplier, event);
         return held(h);
     }
     const int64_t elapsed = now_ns - h->window_ns;
