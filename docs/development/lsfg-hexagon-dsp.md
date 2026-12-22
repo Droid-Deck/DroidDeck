@@ -7,8 +7,11 @@ instead. It is off by default.
 
 ## Using it
 
-In the frame generation menu, pick LSFG and turn on **Use the NPU**. The choice
-is saved with the frame generation mode, so each game can have its own.
+In the frame generation menu, pick LSFG, leave **LSFG 4** off and turn on
+**Use the NPU**. The choice is saved with the frame generation mode, so each
+game can have its own. Selecting LSFG 4 hides the NPU and flow scale controls
+and uses the GPU even if the engine falls back to 3.1. Switch LSFG 4 off
+to use your saved settings again.
 
 While **Use the NPU** is on, a second contextual toggle appears underneath it:
 **HUD hold (BacterIA)**. It is off by default, is saved globally and per game,
@@ -26,7 +29,15 @@ The switch is greyed out when the NPU can't be used:
 | Checking the NPU | The check is still running. |
 | Apps can't use this device's NPU | There is none, it is switched off, it has too little memory, or the system blocks apps from it. |
 | This version of Lossless Scaling doesn't work with the NPU | The engine can't read this `Lossless.dll`. |
-| The NPU engine didn't start | Anything else. The reason is in the log under `LsfgNpu`. |
+| The NPU engine didn't start | Anything else. The reason is in the log under `LsfgNpu`, and the last check's status and reason are in `graphics-report.txt` (`lsfg on the npu:`) of every later session's shared logs. |
+
+If the NPU runs out of memory while opening the frame pipeline (`0x7f02`),
+the in-game menu suggests trying the next lower **Flow scale**. This setting
+applies to all games. Two presets can use the same flow dimensions when
+parameters are available for only some sizes, so lowering the scale may
+leave memory requirements unchanged. At the lowest scale, try reducing the
+game's resolution.
+The switch stays on and the engine keeps retrying with your settings.
 
 DroidDeck checks by opening a session on the NPU while the switch is on screen.
 There is no list of chips to keep up to date.
@@ -284,7 +295,11 @@ The engine runs in the app's own process and needs no root. It does the same
 calculations as Lossless Scaling's motion estimation shaders and was written by
 analysing them. It contains none of their code or data. It reads the weights
 from the user's own `Lossless.dll`, on the device, which takes 2 to 3 seconds
-the first time.
+the first time. Up to Lossless Scaling 3.2 it reads the SPIR-V copies of the
+shaders that the DLL ships. From 3.3 the DLL ships only DXBC, so it reads the
+same DXVK translation of the DXBC that the GPU path runs. For 3.1's DLL both
+give the same weights, byte for byte, as its FP32 copies. 3.3 keeps 3.1's
+network, so the NPU runs LSFG 3.1 with either DLL. LSFG 4 runs on the GPU only.
 
 ## Where it works
 

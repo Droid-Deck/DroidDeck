@@ -12,7 +12,7 @@ class QuestBackdropTest(unittest.TestCase):
     def test_first_frame_requires_client_content(self):
         source = (ROOT / 'app/src/main/cpp/waylandcomp/src/vk_present.c').read_text()
         start = source.index('\nint vkp_render(')
-        end = source.index('\nint vkp_render_hdr(', start)
+        end = source.index('\n}', start) + 2
         with tempfile.TemporaryDirectory() as folder:
             work = Path(folder)
             (work / 'vkp_render_under_test.inc').write_text(source[start:end])
