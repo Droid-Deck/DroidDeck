@@ -43,6 +43,10 @@ object AgentAccess {
         uiCaller.get()?.let(::requireCommands)
     }
 
+    internal fun requireWearerApproval() {
+        if (uiCaller.get() != null) throw AgentException("PROTECTED_CONTROL", "Approve the SDK on the device")
+    }
+
     fun requireStart(context: Context, request: org.json.JSONObject) {
         if (request.optString("mode") == "run") requireCommands(context)
     }

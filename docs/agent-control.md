@@ -47,8 +47,11 @@ Player controls and observations work over authorized ADB on any build: `state`,
 It enables `run`, `guest`, `cdp`, all `env` operations, `override`, `prefs`, `settings set`, `steam`,
 `companion` ([companion packages](development/bottom-screen-companion-api.md#companion-packages)),
 `glasses raw`, `glasses set headTracking on` and `glasses set 3dof on`. Selecting host tracking
-can persistently disable built-in tracking on the glasses. The
-toggle switches directly without a confirmation dialog. The bridge refuses to change it through `ui`
+can persistently disable built-in tracking on the glasses. Agent UI clicks also require this
+opt-in to change tracking, start a VITURE import, delete the saved SDK or use the camera preview.
+Only the wearer can confirm installation of the selected SDK, even with commands enabled.
+
+The developer toggle switches directly without a confirmation dialog. The bridge refuses to change it through `ui`
 or preference writes. `prefs set` refuses to change the type a key is stored as; remove the key
 first. The existing preference key, `setting-agent-commands` test tag, JSON command names, and
 `AGENT_COMMANDS_DISABLED` error code are unchanged. Refusals exit 7; `droiddeckctl access` reports

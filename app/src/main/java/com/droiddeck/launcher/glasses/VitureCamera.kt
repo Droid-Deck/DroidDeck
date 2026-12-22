@@ -14,6 +14,7 @@ import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
+import com.droiddeck.launcher.agent.AgentAccess
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.atomic.AtomicLong
@@ -88,6 +89,7 @@ internal class VitureCamera(context: Context, private val vendorId: Int, private
     }
 
     @Synchronized fun select(source: Source) {
+        AgentAccess.requireCommandsForUiAction()
         if (!resumed || closed || source !== _source.value) return
         selected = source.path
         _source.value = null
@@ -101,6 +103,7 @@ internal class VitureCamera(context: Context, private val vendorId: Int, private
     }
 
     @Synchronized fun start() {
+        AgentAccess.requireCommandsForUiAction()
         if (closed) return
         resumed = true
         if (activeDevice != null) return

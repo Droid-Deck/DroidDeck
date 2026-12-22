@@ -17,11 +17,12 @@ import com.droiddeck.launcher.glasses.VitureDisplayMode
 import com.droiddeck.launcher.glasses.VitureSdk
 import java.util.Locale
 
-internal data class VitureDeviceActions(
-    val control: (Int, Float, Int) -> Unit = Glasses::setVitureControl,
-    val nativeMode: (Boolean) -> Unit = Glasses::setVitureNativeMode,
-    val displayMode: (Int) -> Unit = Glasses::setVitureDisplayMode,
-    val saveDisplay: () -> Unit = Glasses::saveVitureDefaultDisplay,
+internal class VitureDeviceActions(
+    generation: Long,
+    val control: (Int, Float, Int) -> Unit = { command, value, extra -> Glasses.setVitureControl(command, value, extra, generation) },
+    val nativeMode: (Boolean) -> Unit = { Glasses.setVitureNativeMode(it, generation) },
+    val displayMode: (Int) -> Unit = { Glasses.setVitureDisplayMode(it, generation) },
+    val saveDisplay: () -> Unit = { Glasses.saveVitureDefaultDisplay(generation) },
     val restoreDisplay: (VitureDeviceState) -> Unit = Glasses::restoreVitureDisplay,
     val restoreTracking: (VitureDeviceState) -> Unit = Glasses::restoreInterruptedTracking,
     val retryDisplay: (VitureDeviceState) -> Unit = Glasses::retryVitureDisplayVerification,
@@ -29,8 +30,9 @@ internal data class VitureDeviceActions(
 
 @Composable
 internal fun VitureDeviceControls(host: MenuHost, g: GlassesState, track: (String) -> Modifier = { Modifier },
-    actions: VitureDeviceActions = VitureDeviceActions()) {
+    overrideActions: VitureDeviceActions? = null) {
     val d = g.viture?.takeIf { g.canControl } ?: return
+    val actions = overrideActions ?: remember(d.linkGeneration) { VitureDeviceActions(d.linkGeneration) }
     val enabled = !d.busy
     if (!g.vrActive && g.displayVerificationPending) {
         DeviceAction(stringResource(R.string.glasses_display_mode), stringResource(R.string.viture_display_waiting),

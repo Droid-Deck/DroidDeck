@@ -53,7 +53,7 @@ class VitureDeviceControlsTest {
         compose.setContent {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 VitureDeviceControls(rememberMenuHost(), state.value,
-                    actions = VitureDeviceActions(retryDisplay = { retry = it }, restoreDisplay = { error("unexpected write") }))
+                    overrideActions = VitureDeviceActions(state.value.viture!!.linkGeneration, retryDisplay = { retry = it }, restoreDisplay = { error("unexpected write") }))
             }
         }
         compose.renderPendingChanges()
@@ -72,7 +72,7 @@ class VitureDeviceControlsTest {
         compose.setContent {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 VitureDeviceControls(rememberMenuHost(), state.value,
-                    actions = VitureDeviceActions(restoreDisplay = { restored = it }))
+                    overrideActions = VitureDeviceActions(state.value.viture!!.linkGeneration, restoreDisplay = { restored = it }))
             }
         }
         compose.renderPendingChanges()
@@ -91,7 +91,7 @@ class VitureDeviceControlsTest {
         compose.setContent {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 VitureDeviceControls(rememberMenuHost(), state.value,
-                    actions = VitureDeviceActions(restoreTracking = { restored += it.interruptedNativeDof }))
+                    overrideActions = VitureDeviceActions(state.value.viture!!.linkGeneration, restoreTracking = { restored += it.interruptedNativeDof }))
             }
         }
         compose.renderPendingChanges()
@@ -121,7 +121,7 @@ class VitureDeviceControlsTest {
             viture = VitureDeviceState(capabilities = VitureSdk.CAP_NATIVE, nativeMode = 1, nativeDof = 0, displayMode = 0x31)))
         compose.setContent {
             Column { VitureDeviceControls(rememberMenuHost(), state.value,
-                actions = VitureDeviceActions(nativeMode = { selected = it })) }
+                overrideActions = VitureDeviceActions(state.value.viture!!.linkGeneration, nativeMode = { selected = it })) }
         }
         compose.renderPendingChanges()
         compose.onNodeWithTag("setting-viture-native-mode").performClick()
@@ -139,7 +139,7 @@ class VitureDeviceControlsTest {
         compose.setContent {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 VitureDeviceControls(rememberMenuHost(), state.value,
-                    actions = VitureDeviceActions(control = { command, _, _ -> commands += command }))
+                    overrideActions = VitureDeviceActions(state.value.viture!!.linkGeneration, control = { command, _, _ -> commands += command }))
             }
         }
         compose.renderPendingChanges()

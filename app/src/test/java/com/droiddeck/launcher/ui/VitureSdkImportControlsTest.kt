@@ -11,7 +11,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.SessionActivity
+import com.droiddeck.launcher.agent.AgentAccess
+import com.droiddeck.launcher.agent.AgentException
+import com.droiddeck.launcher.agent.AgentUi
 import com.droiddeck.launcher.glasses.GlassesState
+import com.droiddeck.launcher.glasses.VitureDeviceState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -34,6 +38,36 @@ class VitureSdkImportControlsTest {
         compose.mainClock.autoAdvance = false
     }
 
+    private fun assertAgentDenied(tag: String, commands: Boolean = false, code: String = "AGENT_COMMANDS_DISABLED") {
+        val context = RuntimeEnvironment.getApplication()
+        val previous = AgentAccess.commandsEnabled(context)
+        val node = compose.onNodeWithTag(tag).fetchSemanticsNode()
+        try {
+            AgentAccess.setCommandsEnabled(context, commands)
+            compose.runOnIdle {
+                val failure = runCatching { AgentUi.click(context, node) }.exceptionOrNull()
+                assertEquals(code, (failure as? AgentException)?.code)
+            }
+        } finally {
+            AgentAccess.setCommandsEnabled(context, previous)
+        }
+    }
+
+    @Test fun cameraPreviewRequiresAgentOptInButStillOpensForTheWearer() {
+        compose.setContent {
+            Column {
+                VitureCameraControls(GlassesState(connected = true, controllable = true, vitureUsbName = "glasses",
+                    viture = VitureDeviceState(cameraVid = 1, cameraPid = 2)))
+            }
+        }
+        compose.renderPendingChanges()
+        assertAgentDenied("viture-camera-open")
+        compose.onNodeWithTag("viture-camera-preview").assertDoesNotExist()
+        compose.onNodeWithTag("viture-camera-open").performClick()
+        compose.renderPendingChanges()
+        compose.onNodeWithTag("viture-camera-preview").assertExists()
+    }
+
     @Test fun importOpensAndroidDocumentPickerAndRemainsAvailableAcrossTabs() {
         val displayTab = mutableStateOf(false)
         compose.setContent {
@@ -43,6 +77,7 @@ class VitureSdkImportControlsTest {
         compose.onNodeWithTag("viture-sdk-import").assertDoesNotExist()
         compose.runOnIdle { displayTab.value = true }
         compose.renderPendingChanges()
+        assertAgentDenied("viture-sdk-import")
         compose.onNodeWithTag("viture-sdk-import").performClick()
         val intent = shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity
         assertEquals(Intent.ACTION_OPEN_DOCUMENT, intent.action)
@@ -74,6 +109,7 @@ class VitureSdkImportControlsTest {
             Column { VitureSdkImportControls(state.value, visible = true) }
         }
         compose.renderPendingChanges()
+        assertAgentDenied("viture-sdk-remove")
         compose.onNodeWithTag("viture-sdk-remove").assertExists()
         compose.onNodeWithTag("viture-sdk-import").assertDoesNotExist()
         compose.runOnIdle { state.value = GlassesState(vitureSdkAvailable = true, vitureSdkRestartRequired = true) }
@@ -146,6 +182,9 @@ class VitureSdkImportControlsTest {
         assertEquals(0, installs)
         compose.runOnIdle { shown.value = true }
         compose.renderPendingChanges()
+        assertAgentDenied("viture-sdk-confirm", code = "PROTECTED_CONTROL")
+        assertAgentDenied("viture-sdk-confirm", commands = true, code = "PROTECTED_CONTROL")
+        assertEquals(0, installs)
         compose.onNodeWithTag("viture-sdk-confirm").performClick()
         compose.renderPendingChanges()
         assertEquals(1, installs)

@@ -7,6 +7,8 @@ import android.hardware.usb.UsbDevice
 import android.os.Handler
 import android.os.Looper
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.agent.AgentAccess
+import com.droiddeck.launcher.agent.AgentException
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.*
@@ -508,6 +510,12 @@ class GlassesVitureControlsTest {
             preview.start()
             assertEquals(VitureCamera.Status.SELECT, preview.status.value)
             val stale = checkNotNull(preview.source.value)
+            val denied = assertThrows(AgentException::class.java) {
+                AgentAccess.dispatchUiAction(app) { preview.select(stale) }
+            }
+            assertEquals("AGENT_COMMANDS_DISABLED", denied.code)
+            assertSame(stale, preview.source.value)
+            assertEquals(VitureCamera.Status.SELECT, preview.status.value)
             usb.addOrUpdateUsbDevice(other, true)
             preview.start()
             assertEquals(VitureCamera.Status.DISCONNECTED, preview.status.value)
@@ -788,6 +796,31 @@ class GlassesVitureControlsTest {
         assertFalse(prefs.all.keys.any { it.startsWith("nativeRestore.") })
         reconnect("serial-a")
         assertTrue(device.controls.isEmpty())
+    }
+
+    @Test fun queuedPanelWritesCannotReachReplacementGlasses() {
+        finishInitialization()
+        val panel = com.droiddeck.launcher.ui.VitureDeviceActions(state.value.viture!!.linkGeneration)
+        panel.nativeMode(false)
+        panel.control(VitureSdk.CONTROL_NATIVE_DOF, 1f, 0)
+        reconnect("serial-b")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(device.controls.isEmpty())
+        assertEquals(1, state.value.viture!!.nativeMode)
+        assertEquals(0, state.value.viture!!.nativeDof)
+    }
+
+    @Test fun stalePanelOffCannotCancelTheNewLinksPendingRestore() {
+        finishInitialization()
+        val panel = com.droiddeck.launcher.ui.VitureDeviceActions(state.value.viture!!.linkGeneration)
+        reconnectAfterRejectedRestore("serial-a", "serial-a", refuse = true)
+        val pending = checkNotNull(field("vrNativeDof").get(null))
+        panel.control(VitureSdk.CONTROL_NATIVE_DOF, 0f, 0)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertSame(pending, field("vrNativeDof").get(null))
+        device.failRestore = false
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(2f, device.nativeDof)
     }
 
     @Test fun explicitOffCancelsSuspendedTrackingWithoutAnotherUsbWrite() {

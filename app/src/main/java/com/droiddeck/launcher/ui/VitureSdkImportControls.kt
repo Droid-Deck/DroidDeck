@@ -26,6 +26,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.SessionActivity
+import com.droiddeck.launcher.agent.AgentAccess
 import com.droiddeck.launcher.glasses.Glasses
 import com.droiddeck.launcher.glasses.GlassesState
 import com.droiddeck.launcher.glasses.VitureSdkImport
@@ -99,6 +100,7 @@ internal fun VitureSdkImportControls(glasses: GlassesState, visible: Boolean) {
                 SettingsRow(stringResource(if (loaded) R.string.viture_sdk_ready else R.string.viture_sdk_title),
                     if (loaded) stringResource(R.string.viture_sdk_ready_hint) else null) {
                     SecondaryButton(stringResource(R.string.common_delete), modifier = Modifier.testTag("viture-sdk-remove")) {
+                        AgentAccess.requireCommandsForUiAction()
                         busy = true
                         scope.launch {
                             try {
@@ -126,6 +128,7 @@ internal fun VitureSdkImportControls(glasses: GlassesState, visible: Boolean) {
                     error = context.getString(R.string.viture_sdk_download_fallback)
                 }
             }) {
+                AgentAccess.requireCommandsForUiAction()
                 error = null
                 errorTitle = R.string.viture_sdk_import_failed
                 session?.vitureSdkPickerOpen = true
@@ -207,7 +210,10 @@ internal fun VitureSdkConfirmation(version: String, size: String, onDismiss: () 
             }
         },
         confirmButton = {
-            TextButton(onClick = onConfirm, modifier = Modifier.focusGlide(CircleShape).testTag("viture-sdk-confirm")) {
+            TextButton(onClick = {
+                AgentAccess.requireWearerApproval()
+                onConfirm()
+            }, modifier = Modifier.focusGlide(CircleShape).testTag("viture-sdk-confirm")) {
                 Text(stringResource(R.string.viture_sdk_install))
             }
         },

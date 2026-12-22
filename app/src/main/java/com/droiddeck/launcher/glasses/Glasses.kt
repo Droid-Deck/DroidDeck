@@ -563,13 +563,14 @@ object Glasses {
         sendFilm(on)
     }
 
-    fun setVitureTint(level: Int) = post {
+    fun setVitureTint(level: Int, generation: Long) = post(generation = generation) {
         val maximum = _state.value.viture?.filmMax?.takeIf { it > 0 } ?: return@post
         controlViture(VitureSdk.CONTROL_FILM, level.coerceIn(0, maximum).toFloat() / maximum)
     }
 
-    internal fun setVitureControl(command: Int, value: Float = 0f, extra: Int = 0) =
-        post(changesTracking = command == VitureSdk.CONTROL_NATIVE_DOF || command == VitureSdk.CONTROL_NATIVE_MODE) {
+    internal fun setVitureControl(command: Int, value: Float = 0f, extra: Int = 0, generation: Long = linkGeneration) =
+        post(generation = generation,
+            changesTracking = command == VitureSdk.CONTROL_NATIVE_DOF || command == VitureSdk.CONTROL_NATIVE_MODE) {
             controlViture(command, value, extra)
         }
 
@@ -583,7 +584,7 @@ object Glasses {
         controlViture(VitureSdk.CONTROL_NATIVE_DOF, saved.toFloat())
     }
 
-    fun setVitureNativeMode(native: Boolean) = post(changesTracking = true) {
+    fun setVitureNativeMode(native: Boolean, generation: Long = linkGeneration) = post(changesTracking = true, generation = generation) {
         val tall = _state.value.height == 1200
         controlViture(VitureSdk.CONTROL_NATIVE_MODE, if (native) 1f else 0f,
             if (native) { if (tall) 0x34 else 0x31 } else { if (tall) 0x41 else 0x31 })
@@ -594,7 +595,7 @@ object Glasses {
         modeState.manualDisplayAccepted()
     }
 
-    fun setVitureDisplayMode(mode: Int) = post {
+    fun setVitureDisplayMode(mode: Int, generation: Long = linkGeneration) = post(generation = generation) {
         val current = _state.value.viture ?: return@post
         if (current.displayModes.none { it.code == mode }) return@post
         if (current.nativeMode == 1) controlViture(VitureSdk.CONTROL_NATIVE_DISPLAY, mode.toFloat())
@@ -611,7 +612,7 @@ object Glasses {
         }
     }
 
-    fun saveVitureDefaultDisplay() = post {
+    fun saveVitureDefaultDisplay(generation: Long) = post(generation = generation) {
         val mode = (link as? VitureSdkLink)?.deviceDisplayMode() ?: return@post
         if (mode >= 0) controlViture(VitureSdk.CONTROL_DEFAULT_DISPLAY, mode.toFloat()) else vitureError(mode)
     }
@@ -846,6 +847,7 @@ object Glasses {
     private fun readVitureDevice(sdk: VitureDeviceLink, previous: VitureDeviceState? = _state.value.viture,
         allowHandoff: Boolean = true, width: Int = _state.value.width) {
         val readback = VitureDeviceState.read(sdk, previous, (model as? VitureProtocol.Model)?.family)
+            .copy(linkGeneration = linkGeneration)
         if (link !== sdk) return
         // Retained values are for presentation only. Reconcile pending writes against this read.
         val device = settleNativeDisplay(readback).retainingNativeTracking(previous).withTrackingRecovery()
@@ -1247,11 +1249,12 @@ object Glasses {
         return l.send(msgId, payload)
     }
 
-    private fun post(changesTracking: Boolean = false, block: () -> Unit) {
+    private fun post(changesTracking: Boolean = false, generation: Long? = null, block: () -> Unit) {
         // Compose invokes agent clicks synchronously. The glasses handler runs on a different thread.
         if (changesTracking) AgentAccess.requireCommandsForUiAction()
         if (!::handler.isInitialized) return
-        handler.post(block)
+        if (generation == null) handler.post(block)
+        else handler.post { if (generation == linkGeneration) block() }
     }
 
     private fun publish(transform: (GlassesState) -> GlassesState) {

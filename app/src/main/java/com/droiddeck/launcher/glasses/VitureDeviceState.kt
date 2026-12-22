@@ -30,6 +30,7 @@ data class VitureDeviceState(
     val busy: Boolean = false,
     val error: String? = null,
     val interruptedNativeDof: Int? = null,
+    internal val linkGeneration: Long = 0,
 ) {
     val supportsNative: Boolean get() = capabilities and 8 != 0
     val supportsDefaultDisplay: Boolean get() = capabilities and 16 != 0

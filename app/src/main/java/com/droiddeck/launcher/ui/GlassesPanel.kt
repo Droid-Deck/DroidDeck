@@ -284,7 +284,7 @@ internal fun GlassesGroups(
             modifier = track("glasses-volume")) { Glasses.setVolume(it) }
         if ((g.viture?.filmMax ?: 0) > 1 && g.viture?.filmLevel != null) SliderRow(stringResource(R.string.viture_tint), null,
             g.viture.filmLevel!!, 0..g.viture.filmMax!!, enabled = !g.viture.busy,
-            modifier = track("viture-tint").testTag("viture-tint")) { Glasses.setVitureTint(it) }
+            modifier = track("viture-tint").testTag("viture-tint")) { Glasses.setVitureTint(it, g.viture.linkGeneration) }
         else if (g.hasSunblock) ToggleRow(host, "glasses-sunblock", stringResource(R.string.glasses_sunblock), stringResource(R.string.glasses_sunblock_hint),
             g.sunblock, chipModifier = track("glasses-sunblock")) { Glasses.setSunblock(it) }
     }

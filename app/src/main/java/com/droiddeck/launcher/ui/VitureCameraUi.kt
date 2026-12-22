@@ -41,6 +41,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.agent.AgentAccess
 import com.droiddeck.launcher.glasses.GlassesState
 import com.droiddeck.launcher.glasses.VitureCamera
 
@@ -49,10 +50,13 @@ internal fun VitureCameraControls(glasses: GlassesState) {
     val device = glasses.viture ?: return
     val glassesName = glasses.vitureUsbName ?: return
     if (!glasses.canControl || device.cameraVid <= 0 || device.cameraPid <= 0) return
-    var preview by remember(glassesName, device.cameraVid, device.cameraPid) { mutableStateOf(false) }
+    var preview by remember(glassesName, device.linkGeneration, device.cameraVid, device.cameraPid) { mutableStateOf(false) }
     SettingsGroup(stringResource(R.string.viture_camera_title), key = "vr-viture-camera") {
         ActionRow(stringResource(R.string.viture_camera_live_view), stringResource(R.string.viture_camera_hint),
-            stringResource(R.string.viture_camera_open), { preview = true }, modifier = Modifier.testTag("viture-camera-open"))
+            stringResource(R.string.viture_camera_open), {
+                AgentAccess.requireCommandsForUiAction()
+                preview = true
+            }, modifier = Modifier.testTag("viture-camera-open"))
     }
     if (preview) VitureCameraPreview(device.cameraVid, device.cameraPid, glassesName) { preview = false }
 }
@@ -122,6 +126,7 @@ private fun VitureCameraPreview(vendorId: Int, productId: Int, glassesName: Stri
                     VitureCamera.Status.CAMERA_PERMISSION -> SecondaryButton(
                         stringResource(if (permissionDenied) R.string.viture_camera_settings else R.string.viture_camera_allow),
                         onClick = {
+                            AgentAccess.requireCommandsForUiAction()
                             if (permissionDenied) context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                                 Uri.parse("package:${context.packageName}")))
                             else permission.launch(Manifest.permission.CAMERA)
