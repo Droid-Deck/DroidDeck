@@ -3577,20 +3577,25 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         val effective = GameStorage.effective(this)?.path
         storageFat32 = effective?.let(GameStorage::isFat32) == true
         if (storageFat32) android.widget.Toast.makeText(this, R.string.main_storage_fat32, android.widget.Toast.LENGTH_LONG).show()
-        var restoreError: Throwable? = null
-        val restored = com.droiddeck.launcher.frontend.AddedGames.restoreStorage(this, path, effective) { e ->
-            if (restoreError == null) restoreError = e
-        }
-        restoreError?.let { e ->
-            android.widget.Toast.makeText(
-                this,
-                getString(R.string.main_storage_not_usable, e.message ?: e.javaClass.simpleName),
-                android.widget.Toast.LENGTH_LONG,
-            ).show()
-        }
+        val removed = SessionPrefs.removedAddedGames(this)
         com.droiddeck.launcher.frontend.AddedGamesPublisher.later(this) {
             if (path != SessionPrefs.GAME_STORAGE_OFF) {
-                com.droiddeck.launcher.frontend.AddedGames.syncRestoredShortcuts(this, restored)
+                var restoreError: Throwable? = null
+                val restored = com.droiddeck.launcher.frontend.AddedGames.restoreStorage(applicationContext, path, effective, removed) { e ->
+                    if (restoreError == null) restoreError = e
+                }
+                ui.post {
+                    if (isDestroyed) return@post
+                    restoreError?.let { e ->
+                        android.widget.Toast.makeText(
+                            this,
+                            getString(R.string.main_storage_not_usable, e.message ?: e.javaClass.simpleName),
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                    if (restored.isNotEmpty()) refresh()
+                }
+                com.droiddeck.launcher.frontend.AddedGames.syncRestoredShortcuts(applicationContext, restored)
             }
         }
         checkUsbLink()

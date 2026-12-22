@@ -403,22 +403,29 @@ object AddedGames {
         context: Context,
         path: String,
         effective: String? = GameStorage.effective(context)?.path,
+        removed: List<String> = SessionPrefs.removedAddedGames(context),
         onFailure: (Throwable) -> Unit = {},
     ): List<String> {
         if (path == SessionPrefs.GAME_STORAGE_OFF) return emptyList()
         val targets = listOfNotNull(path.takeIf { it.isNotEmpty() }, effective?.takeIf { it.isNotEmpty() }).distinct()
-        return targets.flatMap { restoreFolder(context, File(it), onFailure) }.distinct()
+        return targets.flatMap { restoreFolder(context, File(it), removed, onFailure) }.distinct()
     }
 
-    fun restoreFolder(context: Context, dir: File, onFailure: (Throwable) -> Unit = {}): List<String> {
+    fun restoreFolder(
+        context: Context,
+        dir: File,
+        removed: List<String> = SessionPrefs.removedAddedGames(context),
+        onFailure: (Throwable) -> Unit = {},
+    ): List<String> {
         val base = canonical(dir)
-        val candidates = SessionPrefs.removedAddedGames(context).filter { path ->
+        val candidates = removed.filter { path ->
             val target = canonical(File(path))
             target == base || inside(target, base)
         }
         val entries = entryFolders(context).mapTo(HashSet()) { canonical(File(it)) }
         val restored = ArrayList<String>(candidates.size)
         for (path in candidates) {
+            if (path !in SessionPrefs.removedAddedGames(context)) continue
             val folder = File(path)
             if (canonical(folder) == base && base !in entries) {
                 if (!folder.isDirectory) continue
@@ -428,7 +435,7 @@ object AddedGames {
                 if (best == null || guestPath(context, best) == null) continue
                 var caught = false
                 val saved = try {
-                    AddedExes.put(context, AddedExes.Entry(folder.path, best.path, picked = false))
+                    AddedExes.putIfAbsent(context, AddedExes.Entry(folder.path, best.path, picked = false))
                     AddedExes.list(context).any { it.folder == folder.path }
                 } catch (e: Throwable) {
                     Log.w(TAG, "could not save restored game entry for ${folder.path}", e)
@@ -587,15 +594,16 @@ object AddedGames {
     @Synchronized
     internal fun bindFolder(context: Context, dir: File) {
         if (!dir.isDirectory || !dir.canRead()) return
-        val binds = SessionPrefs.gameFolderBinds(context)
-        if (binds.any { it.first == dir.path }) return
-        val taken = binds.map { it.second }.toSet()
-        val base = GamesFolderMigration.legacyRoots(binds.map { it.first } + dir.path).last().guest
-        var guest = base
-        var n = 2
-        while (guest in taken) guest = "$base-${n++}"
-        SessionPrefs.setGameFolderBinds(context, binds + (dir.path to guest))
-        Log.i(TAG, "games: bound $dir at $guest")
+        SessionPrefs.updateGameFolderBinds(context) { binds ->
+            if (binds.any { it.first == dir.path }) return@updateGameFolderBinds binds
+            val taken = binds.map { it.second }.toSet()
+            val base = GamesFolderMigration.legacyRoots(binds.map { it.first } + dir.path).last().guest
+            var guest = base
+            var n = 2
+            while (guest in taken) guest = "$base-${n++}"
+            Log.i(TAG, "games: bound $dir at $guest")
+            binds + (dir.path to guest)
+        }
     }
 
     internal fun seededShortcutOrigins(context: Context): Map<String, String> {
