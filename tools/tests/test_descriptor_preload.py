@@ -74,6 +74,7 @@ PROGRAM = r"""
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/xattr.h>
 #include <unistd.h>
 
@@ -98,8 +99,17 @@ int main(int argc, char **argv) {
       printf("%s\n", remove(argv[++i]) == 0 ? "ok" : "failed");
       continue;
     }
-    if (!strcmp(op, "machine-id")) {
+    if (!strcmp(op, "machine-id") || !strcmp(op, "machine-id-last-descriptor")) {
+      struct rlimit limit;
+      getrlimit(RLIMIT_NOFILE, &limit);
+      if (op[10]) {
+        int next = open("/dev/null", O_RDONLY);
+        struct rlimit low = {(rlim_t)next + 1, limit.rlim_max};
+        close(next);
+        setrlimit(RLIMIT_NOFILE, &low);
+      }
       FILE *f = fopen("/etc/machine-id", "r");
+      setrlimit(RLIMIT_NOFILE, &limit);
       printf("%s\n", f ? "opened" : "missing");
       if (f) fclose(f);
       continue;
@@ -348,6 +358,8 @@ class DescriptorPreloadTest(unittest.TestCase):
         self.keep_natively(native, written)
         out = self.server("machine-id", "gethex", native)
         self.assertEqual(["opened", "=" + written.replace(DEFAULT_USER, current).hex()], out)
+        out = self.server("machine-id", "machine-id-last-descriptor", "gethex", native)
+        self.assertEqual(["opened", "opened", "=" + written.replace(DEFAULT_USER, current).hex()], out)
 
     def test_other_accounts_groups_and_unknown_entries_are_kept(self):
         others = [sid(21, 1, 2, os.getuid() + 1, 1000), sid(21, 1, 2, os.getuid(), 500),
