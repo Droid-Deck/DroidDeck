@@ -570,8 +570,9 @@ object SessionArtifacts {
         logs: File,
         dir: File,
         out: File,
+        shouldStop: () -> Boolean = { false },
         openWriter: (File) -> Writer = { it.bufferedWriter() },
-    ): List<File> = copySessionLogsResult(logs, dir, out, openWriter = openWriter) { false }.files
+    ): List<File> = copySessionLogsResult(logs, dir, out, openWriter = openWriter, shouldStop = shouldStop).files
 
     private fun copySessionLogsResult(
         logs: File,
@@ -599,19 +600,10 @@ object SessionArtifacts {
             val dst = File(out, src.name)
             val staging = File(out, ".${src.name}.copy")
             try {
+                val whole = size - from <= MAX_STEAM_LOG
                 val complete = openWriter(staging).use { w ->
-                    if (size - from <= MAX_STEAM_LOG) {
-                        scrubSteamLog(src, from, Long.MAX_VALUE, w, shouldStop)
-                    } else {
-                        val marker = EnhancedSessionLogShare.TRUNCATION_MARKER
-                        val (headEnd, tailStart) = RandomAccessFile(src, "r").use {
-                            GraphicsReport.headAndTail(it, from, MAX_STEAM_LOG - marker.length)
-                        }
-                        scrubSteamLog(src, from, headEnd, w, shouldStop) && run {
-                            w.write(marker)
-                            scrubSteamLog(src, tailStart, Long.MAX_VALUE, w, shouldStop)
-                        }
-                    }
+                    if (whole) scrubSteamLog(src, from, Long.MAX_VALUE, w, shouldStop)
+                    else scrubHeadAndTail(src, from, staging, w, shouldStop)
                 }
                 if (!complete) {
                     staging.delete()
@@ -635,6 +627,30 @@ object SessionArtifacts {
         return CopyResult(copied, failed, deferred)
     }
 
+    private fun scrubHeadAndTail(
+        src: File,
+        from: Long,
+        staging: File,
+        out: Writer,
+        shouldStop: () -> Boolean,
+    ): Boolean {
+        val marker = EnhancedSessionLogShare.TRUNCATION_MARKER.toByteArray()
+        val content = MAX_STEAM_LOG - marker.size
+        val (headEnd, tailStart) = RandomAccessFile(src, "r").use { GraphicsReport.headAndTail(it, from, content) }
+        if (!scrubSteamLog(src, from, headEnd, out, shouldStop)) return false
+        out.flush()
+        val headSize = staging.length()
+        out.write(EnhancedSessionLogShare.TRUNCATION_MARKER)
+        if (!scrubSteamLog(src, tailStart, Long.MAX_VALUE, out, shouldStop)) return false
+        out.flush()
+        RandomAccessFile(staging, "rw").use {
+            if (it.length() <= MAX_STEAM_LOG) return true
+            val (head, tail) = GraphicsReport.headAndTail(it, 0, content)
+            GraphicsReport.cutMiddle(it, minOf(head, headSize), maxOf(tail, headSize + marker.size), marker)
+        }
+        return true
+    }
+
     private fun scrubSteamLog(
         src: File,
         from: Long,
@@ -649,12 +665,17 @@ object SessionArtifacts {
             left -= skipped
         }
         var at = if (from > 0) from - 1 else 0L
-        if (from > 0) {
-            while (true) {
-                val c = input.read()
-                if (c < 0) break
-                at++
-                if (c == '\n'.code) break
+        var aligned = from == 0L
+        while (!aligned && at < until) {
+            if (shouldStop()) return@use false
+            val c = input.read()
+            if (c < 0) break
+            at++
+            aligned = c == '\n'.code
+            if (c == '\r'.code) {
+                input.mark(1)
+                aligned = input.read() != '\n'.code
+                input.reset()
             }
         }
         scrubSteamLog(object : FilterInputStream(input) {

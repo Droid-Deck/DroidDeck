@@ -22,7 +22,7 @@ class GraphicsReportTest {
 
     @Test fun gameLogsAreCutPerFileAndOldestLaunchesGoFirst() {
         val games = tmp.newFolder("games")
-        fun launch(name: String, bytes: Int) = File(games, name).apply { mkdirs() }.also { File(it, "steam-1.log").writeBytes(ByteArray(bytes)) }
+        fun launch(name: String, bytes: Int) = File(games, name).apply { mkdirs() }.also { File(it, "steam-1.log").writeText("\n".repeat(bytes)) }
         val old = launch("20261012-100000-1", 60)
         val mid = launch("20261012-110000-2", 60)
         val new = launch("20261012-120000-3", 200)
@@ -93,11 +93,24 @@ class GraphicsReportTest {
         assertTrue(text.endsWith("m\n" + EnhancedSessionLogShare.TRUNCATION_MARKER + last + "\n"))
     }
 
-    @Test fun aLogWithoutLineBreaksIsStillCutToTheLimit() {
+    @Test fun aLogWithoutLineBreaksKeepsNoPartOfItsLine() {
         val log = tmp.newFile("steam-1.log").apply { writeBytes(ByteArray(10_000) { 'a'.code.toByte() }) }
         GraphicsReport.keepHeadAndTail(log, 1_000)
-        assertEquals(1_000L, log.length())
-        assertTrue(log.readText().contains(EnhancedSessionLogShare.TRUNCATION_MARKER))
+        assertEquals(EnhancedSessionLogShare.TRUNCATION_MARKER, log.readText())
+    }
+
+    @Test fun everyLineEndingIsCutBetweenLines() {
+        listOf("\n", "\r\n", "\r").forEach { end ->
+            (900L..940L).forEach { max ->
+                val log = File(tmp.root, "steam-1.log").apply { writeText((1000..1999).joinToString("") { "line $it$end" }) }
+                GraphicsReport.keepHeadAndTail(log, max)
+                val (head, tail) = log.readText().split(EnhancedSessionLogShare.TRUNCATION_MARKER)
+                assertTrue(log.length() <= max)
+                assertTrue(head.startsWith("line 1000$end") && head.endsWith(end))
+                assertTrue(tail.startsWith("line ") && tail.endsWith("line 1999$end"))
+                assertTrue((head + tail).split(end).all { it.isEmpty() || it.length == 9 })
+            }
+        }
     }
 
     @Test fun desktopRouteRequiresTheLaunchersConfirmation() {

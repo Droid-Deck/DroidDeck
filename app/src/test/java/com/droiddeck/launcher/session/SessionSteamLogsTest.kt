@@ -99,7 +99,7 @@ class SessionSteamLogsTest {
             val text = "first\n" + secretLine + lines(size - 11 - 2 * secretLine.length) + secretLine + "last\n"
             assertEquals(size, text.length)
             val got = collect("before\n".repeat(1000), text)
-            assertTrue(got.length <= limit + 2 * LogRedactor.redact(secretLine).length)
+            assertTrue(got.toByteArray().size <= limit)
             assertTrue(got.length > limit * 9 / 10)
             assertTrue(got.startsWith("first\n"))
             assertTrue(got.endsWith("last\n"))
@@ -110,6 +110,51 @@ class SessionSteamLogsTest {
             assertTrue((head.lines() + tail.lines()).all { it in source || it.startsWith("GET /x?") })
             tmp.root.listFiles()!!.forEach { it.deleteRecursively() }
         }
+    }
+
+    @Test fun aSecretAcrossEitherCutIsNeverWritten() {
+        listOf("\n", "\r\n", "\r").forEach { end ->
+            (0..60 step 7).forEach { shift ->
+                val secret = "GET /x?sessionid=abcdef123456abcdef123456 200"
+                val text = "first" + "x".repeat(shift) + end + (secret + end).repeat(2 * limit / secret.length) + "last" + end
+                val got = collect("before$end", text)
+                val (head, tail) = got.split(EnhancedSessionLogShare.TRUNCATION_MARKER)
+                assertFalse(got.contains("123456"))
+                assertTrue(head.startsWith("first") && tail.endsWith("last\n"))
+                assertEquals(setOf(LogRedactor.redact(secret)), (head.lines().drop(1) + tail.lines()).toSet() - setOf("", "last"))
+                assertTrue(got.toByteArray().size <= limit)
+                tmp.root.listFiles()!!.forEach { it.deleteRecursively() }
+            }
+        }
+    }
+
+    @Test fun aLogOverTheLimitStaysUnderItWhenScrubbingMakesItLonger() {
+        val short = "sessionid=ab\n"
+        val grown = short.repeat(limit / short.length)
+        val plain = lines(limit)
+        listOf(grown + grown, grown + plain, plain + grown).forEach { middle ->
+            val got = collect("before\n", "first\n" + middle + "last\n")
+            val (head, tail) = got.split(EnhancedSessionLogShare.TRUNCATION_MARKER)
+            assertTrue(got.toByteArray().size <= limit)
+            assertTrue(got.length > limit * 9 / 10)
+            assertTrue(head.startsWith("first\n") && head.length > limit / 4)
+            assertTrue(tail.endsWith("last\n") && tail.length > limit / 4)
+            val allowed = plain.lines().toHashSet() + setOf("first", "last", LogRedactor.redact(short.trim()))
+            assertTrue((head.lines() + tail.lines()).all { it in allowed })
+            tmp.root.listFiles()!!.forEach { it.deleteRecursively() }
+        }
+    }
+
+    @Test fun skippingAnUnfinishedLineCanBeStopped() {
+        val logs = tmp.newFolder("logs")
+        val dir = tmp.newFolder("session")
+        val log = File(logs, "web.txt").apply { writeText("x") }
+        SessionArtifacts.markSteamLogs(dir, logs)
+        log.appendText("x".repeat(limit / 2) + "\nlast\n")
+        var asked = 0
+        val copied = SessionArtifacts.copySessionLogs(logs, dir, tmp.newFolder("out"), shouldStop = { ++asked > 1000 })
+        assertTrue(copied.isEmpty())
+        assertTrue(asked < 1100)
     }
 
     @Test fun aLineCutByTheMarkIsLeftOutOfALogOverTheLimit() {
