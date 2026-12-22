@@ -95,6 +95,10 @@ object SessionState {
     var program: String? = null
     @Volatile
     var programArgs: List<String> = emptyList()
+
+    /** The import of an AppImage the program is to be, when another may have been given its folder meanwhile. */
+    @Volatile
+    var programInstance: String? = null
     @Volatile
     var gameId: String? = null
     @Volatile

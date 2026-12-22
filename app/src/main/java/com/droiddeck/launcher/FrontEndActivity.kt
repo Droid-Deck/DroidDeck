@@ -1442,7 +1442,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             startActivity(Intent(this, SessionActivity::class.java)
                 .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_RUN)
                 .putExtra(SessionService.EXTRA_PROGRAM, app.program)
-                .putExtra(SessionService.EXTRA_PROGRAM_ARGS, app.args.toTypedArray()))
+                .putExtra(SessionService.EXTRA_PROGRAM_ARGS, app.args.toTypedArray())
+                .putExtra(SessionService.EXTRA_PROGRAM_INSTANCE, app.instance))
         }
         if (!waits) userAppLaunch = null
     }
@@ -1450,7 +1451,24 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     /** Only one that still waits: it may have gone ahead since [state] was saved. */
     private fun restoreUserAppLaunch(state: Bundle) {
         val key = state.getString(KEY_USER_APP_LAUNCH) ?: return
-        if (waitingUserAppLaunches.remove(state.getString(KEY_USER_APP_LAUNCH_ID))) handleUserAppLink(key)
+        val id = state.getString(KEY_USER_APP_LAUNCH_ID) ?: return
+        val age = System.currentTimeMillis() - state.getLong(KEY_USER_APP_LAUNCH_AT)
+        val waits = SavedUserAppLaunch.take(this, id)
+        // one of a process that ended is forgotten in time, like a queued launch
+        if (waits && (state.getString(STATE_PROCESS) == PROCESS || age in 0..USER_APP_LAUNCH_LIFETIME_MS)) handleUserAppLink(key)
+    }
+
+    /** The waiting launch a saved state holds, on disk: a process that ends must neither lose it nor start it twice. */
+    private object SavedUserAppLaunch {
+        private fun prefs(context: android.content.Context) = context.getSharedPreferences("user_app_launch", MODE_PRIVATE)
+
+        fun put(context: android.content.Context, id: String) { prefs(context).edit().putString("id", id).commit() }
+
+        fun take(context: android.content.Context, id: String): Boolean {
+            if (prefs(context).getString("id", null) != id) return false
+            prefs(context).edit().remove("id").commit()
+            return true
+        }
     }
 
     private fun handleUserAppLink(key: String) {
@@ -2286,11 +2304,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     private class UserAppLaunch(val key: String, var ticket: LaunchTicket) {
         val id = java.util.UUID.randomUUID().toString()
+        val at = System.currentTimeMillis()
     }
     private var userAppLaunch: UserAppLaunch? = null
         set(value) {
-            field?.let { waitingUserAppLaunches.remove(it.id) }
-            value?.let { waitingUserAppLaunches.add(it.id) }
+            field?.let { SavedUserAppLaunch.take(this, it.id) }
             field = value
         }
 
@@ -2784,6 +2802,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         userAppLaunch?.let {
             outState.putString(KEY_USER_APP_LAUNCH, it.key)
             outState.putString(KEY_USER_APP_LAUNCH_ID, it.id)
+            outState.putLong(KEY_USER_APP_LAUNCH_AT, it.at)
+            SavedUserAppLaunch.put(this, it.id)
         }
         switchingTo?.let {
             outState.putParcelable(KEY_SWITCHING_TO, it)
@@ -4390,8 +4410,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         private const val KEY_PENDING_SWITCH = "pending_switch"
         private const val KEY_USER_APP_LAUNCH = "user_app_launch"
         private const val KEY_USER_APP_LAUNCH_ID = "user_app_launch_id"
-        // of every launcher in this process
-        private val waitingUserAppLaunches = mutableSetOf<String?>()
+        private const val KEY_USER_APP_LAUNCH_AT = "user_app_launch_at"
+        private const val USER_APP_LAUNCH_LIFETIME_MS = 15 * 60_000L
         private const val KEY_COMPAT_LAUNCH = "compat_launch"
         private const val KEY_COMPAT_MENU_INSTALL = "compat_menu_install"
         private const val KEY_COMPAT_PROBLEM = "compat_problem"

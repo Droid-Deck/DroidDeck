@@ -225,7 +225,8 @@ class FrontEndIntentSupersedeTest {
         waitFor { UserAppsState.migrationAsk != null }
         val state = Bundle()
         ReflectionHelpers.callInstanceMethod<Void>(activity, "saveLauncherState", ReflectionHelpers.ClassParameter.from(Bundle::class.java, state))
-        UserAppsState.dropMigrationAsk(activity)
+        ReflectionHelpers.callInstanceMethod<Void>(activity, "onDestroy")
+        assertNull(UserAppsState.migrationAsk)
         val next = Robolectric.buildActivity(FrontEndActivity::class.java).get()
 
         ReflectionHelpers.callInstanceMethod<Void>(next, "restoreUserAppLaunch", ReflectionHelpers.ClassParameter.from(Bundle::class.java, state))
@@ -251,6 +252,35 @@ class FrontEndIntentSupersedeTest {
         waitFor { Thread.getAllStackTraces().keys.none { it.name == "user-app-link" || it.name == "user-apps-asked" } }
         assertNull(UserAppsState.migrationAsk)
         assertNull(shadowOf(next).nextStartedActivity)
+    }
+
+    @Test
+    fun aLaunchThatWaitedWhenTheProcessEndedIsAskedAboutAgain() = withMigratableApp("ended") { key ->
+        for ((age, asked) in listOf(0L to true, 16 * 60_000L to false)) {
+            open(activity, key)
+            waitFor { UserAppsState.migrationAsk != null }
+            val state = Bundle()
+            ReflectionHelpers.callInstanceMethod<Void>(activity, "saveLauncherState", ReflectionHelpers.ClassParameter.from(Bundle::class.java, state))
+            UserAppsState.dropMigrationAsk(activity)
+            state.putString("process", "another")
+            state.putLong("user_app_launch_at", state.getLong("user_app_launch_at") - age)
+            val next = Robolectric.buildActivity(FrontEndActivity::class.java).get()
+
+            ReflectionHelpers.callInstanceMethod<Void>(next, "restoreUserAppLaunch", ReflectionHelpers.ClassParameter.from(Bundle::class.java, state))
+            waitFor { Thread.getAllStackTraces().keys.none { it.name == "user-app-link" } }
+
+            assertEquals(asked, UserAppsState.migrationAsk != null)
+            UserAppsState.dropMigrationAsk(next)
+        }
+    }
+
+    @Test
+    fun aLaunchNamesTheImportItIsFor() = withMigratableApp("named") { key ->
+        open(activity, key)
+        waitFor { UserAppsState.migrationAsk != null }
+        UserAppsState.answerMigration(activity, false)
+        assertEquals("named", shadowOf(activity).nextStartedActivity?.getStringExtra(SessionService.EXTRA_PROGRAM_INSTANCE))
+        waitFor { Thread.getAllStackTraces().keys.none { it.name == "user-apps-asked" } }
     }
 
     private fun open(on: FrontEndActivity, key: String) {
