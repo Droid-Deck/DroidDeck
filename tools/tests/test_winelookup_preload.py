@@ -293,6 +293,7 @@ int main(void) {
 
 HARD_LIMIT = resource.getrlimit(resource.RLIMIT_NOFILE)[1] if sys.platform == "linux" else 0
 LIMITS = [n for n in (512, 1024) if HARD_LIMIT == resource.RLIM_INFINITY or n <= HARD_LIMIT]
+needs_file_limit = unittest.skipUnless(LIMITS, "needs a hard file limit of 512 or more")
 
 
 @unittest.skipUnless(sys.platform == "linux" and shutil.which("cc"), "needs Linux and a C compiler")
@@ -439,6 +440,7 @@ class WineLookupTest(unittest.TestCase):
         self.assertEqual(self.tell("e", f"{self.drive}/hl2/" + "a" * 256), [str(errno.ENAMETOOLONG)])
         self.assertEqual(self.tell("e", f"{self.drive}/hl2/none" + "/abcdefg" * 520), [str(errno.ENAMETOOLONG)])
 
+    @needs_file_limit
     def test_a_program_that_reuses_the_watch_descriptor_keeps_its_file(self):
         (self.game / "own").write_text("")
         for files in LIMITS:
@@ -451,6 +453,7 @@ class WineLookupTest(unittest.TestCase):
                 self.assertEqual(self.ask(f"{self.drive}/hl2/other")[0], "missing")
                 self.assertEqual(os.readlink(f"/proc/{self.process.pid}/fd/{fd}"), str(self.game / "own"))
 
+    @needs_file_limit
     def test_folders_the_program_opened_at_a_reused_number_stay_open(self):
         for files in LIMITS:
             for how in ("z", "2", "3"):
@@ -465,6 +468,7 @@ class WineLookupTest(unittest.TestCase):
                     self.ask(f"{self.drive}/hl2/other")
                     self.assertEqual(self.tell("q", "-")[0], "0")
 
+    @needs_file_limit
     def test_a_watch_the_program_opened_at_a_reused_number_keeps_its_events(self):
         for files in LIMITS:
             with self.subTest(files=files):
