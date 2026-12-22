@@ -391,6 +391,23 @@ class WinComponentsTest(unittest.TestCase):
                 self.apply()
                 self.assertEqual([(f.name, f.read_bytes()) for f in folder.iterdir()], [("Shared.dll", b"the player's")])
 
+    def test_a_backup_goes_back_when_its_folder_is_spelled_differently_or_gone(self):
+        for spelling in ("net", None):
+            with self.subTest(folder=spelling):
+                self.fresh()
+                windows = self.compat / "pfx/drive_c/windows"
+                (windows / (spelling or "")).mkdir(parents=True, exist_ok=True)
+                rel = "drive_c/windows/%s/Shared.dll"
+                saved = self.compat / MODULE["BACKUP"] / (rel % "net")
+                saved.parent.mkdir(parents=True)
+                saved.write_bytes(b"the player's")
+                MODULE["save_state"](self.compat, {"files": {rel % "NET": "dotnet40", rel % "net": "dotnet48"},
+                                                   "components": ["dotnet40", "dotnet48"]})
+                self.pick()
+                self.apply()
+                self.assertEqual([p.read_bytes() for p in windows.glob("[nN][eE][tT]/Shared.dll")], [b"the player's"])
+                self.assertFalse(saved.is_file())
+
     def earlier_record(self, own, own_name, copy_name, copy=b"older"):
         net = "drive_c/windows/Net/"
         folder = self.shared(own, net + own_name, net + copy_name)

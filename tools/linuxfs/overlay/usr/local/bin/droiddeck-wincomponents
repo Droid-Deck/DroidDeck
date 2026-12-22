@@ -682,7 +682,8 @@ def apply(compat_path, app_id, selection=SELECTION, store=STORE, pending=PENDING
                 if path is not None and not path.is_symlink():
                     path.unlink()
                 continue
-            target = path or (pfx / rel)
+            target = path or (spelled((pfx / rel).parent) / Path(rel).name)
+            target.parent.mkdir(parents=True, exist_ok=True)
             os.replace(saved, target)
             restored += 1
         elif path is not None and not path.is_symlink():
