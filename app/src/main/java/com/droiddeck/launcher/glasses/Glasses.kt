@@ -169,6 +169,9 @@ object Glasses {
     private val modeState = GlassesModeState(SBS_CONFIRM_MS)
     private val confirmMode = Runnable { refresh() }
     private val steamVrSpatialGate = SteamVrSpatialGate()
+    private val expireSteamVrStart = Runnable {
+        if (steamVrSpatialGate.waiting) cancelPreparedStart()
+    }
     private val resumeSteamVrSpatial = Runnable { updateSpatialMode() }
     private var glassesMode = 0
     private var autoModeSent = false
@@ -204,6 +207,7 @@ object Glasses {
         calibrationStore = RayNeoCalibrationStore(app.getSharedPreferences(PREFS, Context.MODE_PRIVATE))
         handler = Handler(HandlerThread("droiddeck-glasses").apply { start() }.looper)
         handler.post {
+            if (steamVrSpatialGate.waiting) scheduleSteamVrStartTimeout()
             runCatching {
                 restoreSdkOnAttach = VitureSdkImport.hasSavedSdk(app)
                 publish { it.copy(vitureSdkSaved = restoreSdkOnAttach) }
@@ -347,33 +351,46 @@ object Glasses {
             model?.resolutions?.isNotEmpty() == true) sendMode(s.sbs)
     }
 
-    fun prepareSteamVrStart(onPrepared: () -> Unit = {}) {
+    fun prepareSteamVrStart(onPrepared: (() -> Unit)? = null) {
         if (!::handler.isInitialized) {
             steamVrSpatialGate.prepare()
-            onPrepared()
+            onPrepared?.invoke()
             return
         }
         post {
-            if (steamVrSpatialGate.prepare()) {
+            val prepared = steamVrSpatialGate.prepare()
+            if (prepared) {
                 handler.removeCallbacks(resumeSteamVrSpatial)
                 updateSpatialMode()
             }
-            onPrepared()
+            if (prepared || onPrepared != null) scheduleSteamVrStartTimeout()
+            onPrepared?.invoke()
         }
     }
+
+    // Allow for the start RPC and initial status read before the normal startup grace period.
+    private fun scheduleSteamVrStartTimeout(delayMs: Long = 90_000L) {
+        handler.removeCallbacks(expireSteamVrStart)
+        if (steamVrSpatialGate.waiting) handler.postDelayed(expireSteamVrStart, delayMs)
+    }
+
+    internal fun steamVrStartReturned() = post { scheduleSteamVrStartTimeout(30_000L) }
 
     fun cancelSteamVrStart() {
         if (!::handler.isInitialized) {
             steamVrSpatialGate.cancel()
             return
         }
-        post {
-            val wasWaiting = steamVrSpatialGate.waiting
-            steamVrSpatialGate.cancel()
-            handler.removeCallbacks(resumeSteamVrSpatial)
-            updateSpatialMode()
-            if (wasWaiting && !_state.value.vrActive) resumePendingRestore()
-        }
+        post { cancelPreparedStart() }
+    }
+
+    private fun cancelPreparedStart() {
+        val wasWaiting = steamVrSpatialGate.waiting
+        steamVrSpatialGate.cancel()
+        handler.removeCallbacks(expireSteamVrStart)
+        handler.removeCallbacks(resumeSteamVrSpatial)
+        updateSpatialMode()
+        if (wasWaiting && !_state.value.vrActive) resumePendingRestore()
     }
 
     // A deferred restore may already be ahead of RUNNING in the glasses handler queue.
@@ -394,6 +411,7 @@ object Glasses {
         val manualAtExit = !on && pendingDisplay?.manual == true
         val trackingChanged = steamVrSpatialGate.setRunning(on, SystemClock.uptimeMillis())
         if (trackingChanged) {
+            handler.removeCallbacks(expireSteamVrStart)
             handler.removeCallbacks(resumeSteamVrSpatial)
             steamVrSpatialGate.deadline?.let {
                 Log.i(TAG, "SteamVR RUNNING; spatial resume scheduled at uptime ${it}ms")

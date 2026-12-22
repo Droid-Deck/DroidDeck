@@ -8059,7 +8059,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         Glasses.prepareSteamVrStart {
             uiHandler.post {
                 if (SessionState.steamVr && currentRequest()) steamVrWorker.execute {
-                    if (SessionState.steamVr && currentRequest()) run()
+                    if (SessionState.steamVr && currentRequest()) {
+                        run()
+                        if (currentRequest()) Glasses.steamVrStartReturned()
+                    }
                 }
             }
         }

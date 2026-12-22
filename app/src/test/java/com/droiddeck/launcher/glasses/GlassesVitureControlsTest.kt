@@ -1304,6 +1304,60 @@ class GlassesVitureControlsTest {
         assertEquals(listOf(0x37, 0x3d, 0x33), device.controls.map { it.second.toInt() })
     }
 
+    private fun acknowledgeStartWithDeferredRestore() {
+        stopWithUnconfirmedManualChoice()
+        val main = shadowOf(Looper.getMainLooper())
+        main.idleFor(Duration.ofSeconds(8))
+        Glasses.prepareSteamVrStart {}
+        device.displayResult = 0
+        device.nativeDisplay = 0x37
+        Glasses.retryVitureDisplayVerification(state.value.viture!!)
+        Glasses.steamVrStartReturned()
+        main.idle()
+        assertTrue(state.value.sbs)
+        assertFalse(state.value.displayVerificationPending)
+    }
+
+    @Test fun acknowledgedStartStuckAtReadyReleasesTheRestoreAfterTheGracePeriod() {
+        acknowledgeStartWithDeferredRestore()
+        val main = shadowOf(Looper.getMainLooper())
+        repeat(29) {
+            Glasses.setVrActive(false)
+            main.idleFor(Duration.ofSeconds(1))
+        }
+        assertTrue(state.value.sbs)
+        main.idleFor(Duration.ofSeconds(1))
+        assertFalse(state.value.sbs)
+        main.idleFor(Duration.ofSeconds(90))
+        assertEquals(listOf(0x37, 0x3d, 0x33), device.controls.map { it.second.toInt() })
+    }
+
+    @Test fun unavailableStatusCannotKeepTheRestoreBlockedOrExpireANewerLaunch() {
+        acknowledgeStartWithDeferredRestore()
+        val main = shadowOf(Looper.getMainLooper())
+        main.idleFor(Duration.ofSeconds(20))
+        Glasses.prepareSteamVrStart {}
+        Glasses.steamVrStartReturned()
+        main.idleFor(Duration.ofSeconds(20))
+        assertTrue(state.value.sbs)
+        main.idleFor(Duration.ofSeconds(10))
+        assertFalse(state.value.sbs)
+        assertFalse((field("steamVrSpatialGate").get(null) as SteamVrSpatialGate).waiting)
+    }
+
+    @Test fun runningCancelsTheStartupTimeoutUntilTheNewSessionStops() {
+        acknowledgeStartWithDeferredRestore()
+        val main = shadowOf(Looper.getMainLooper())
+        main.idleFor(Duration.ofSeconds(29))
+        Glasses.setVrActive(true)
+        main.idleFor(Duration.ofSeconds(90))
+        assertTrue(state.value.sbs)
+        assertEquals(listOf(0x37, 0x3d), device.controls.map { it.second.toInt() })
+        Glasses.setVrActive(false)
+        main.idle()
+        assertEquals(listOf(0x37, 0x3d, 0x33), device.controls.map { it.second.toInt() })
+    }
+
     @Test fun cancellingAPreparedStartResumesTheDeferredFlatWriteOnce() {
         stopWithUnconfirmedManualChoice()
         val main = shadowOf(Looper.getMainLooper())
