@@ -198,6 +198,7 @@ class AppFilesProvider : DocumentsProvider() {
     private fun holdsPrivate(f: File): Boolean {
         val paths = listOfNotNull(f.absoluteFile.normalize().path, runCatching { f.canonicalPath }.getOrNull())
         if (paths.any { path -> path.split('/').any { it == SessionPerformanceLog.FILE } }) return true
+        if (f.isDirectory && File(f, SessionPerformanceLog.FILE).exists()) return true
         return privatePaths.any { p -> paths.any { p.startsWith("$it/") } }
     }
 
