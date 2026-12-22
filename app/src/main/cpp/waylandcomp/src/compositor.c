@@ -195,9 +195,9 @@ static void log_protocol_error(void *data, enum wl_protocol_logger_type type,
 static void on_client_created(struct wl_listener *l, void *data) {
     struct wl_client *client = data;
     struct client_info *ci = calloc(1, sizeof(*ci));
-    char path[64], buf[256];
+    char path[64], buf[1024], exe[256];
     uid_t uid; gid_t gid;
-    int fd;
+    int fd, shell_name = 0, desktop_arg = 0, wine_exe = 0;
     ssize_t n;
 
     if (!ci) return;
@@ -207,18 +207,47 @@ static void on_client_created(struct wl_listener *l, void *data) {
     snprintf(path, sizeof(path), "/proc/%d/cmdline", (int)ci->pid);
     if ((fd = open(path, O_RDONLY | O_CLOEXEC)) >= 0) {
         if ((n = read(fd, buf, sizeof(buf) - 1)) > 0) {
-            char *base = buf, *p;
             buf[n] = 0;
-            for (p = buf; *p; p++) if (*p == '\\' || *p == '/') base = p + 1;
-            if (*base) snprintf(ci->name, sizeof(ci->name), "%s", base);
+            size_t off = 0;
+            int first = 1;
+            while (off < (size_t)n) {
+                const char *arg = buf + off;
+                size_t alen = strnlen(arg, (size_t)n - off);
+                if (alen) {
+                    if (first) {
+                        const char *base = arg;
+                        for (const char *p = arg; p < arg + alen; p++)
+                            if (*p == '\\' || *p == '/') base = p + 1;
+                        if (base < arg + alen) {
+                            snprintf(ci->name, sizeof(ci->name), "%.*s", (int)(arg + alen - base), base);
+                            shell_name = strcmp(ci->name, "explorer.exe") == 0;
+                        }
+                    }
+                    if (alen >= 19 && strncmp(arg, "/desktop=droiddeck,", 19) == 0)
+                        desktop_arg = 1;
+                }
+                first = 0;
+                off += alen;
+                if (off < (size_t)n) off++;
+            }
         }
         close(fd);
     }
+    snprintf(path, sizeof(path), "/proc/%d/exe", (int)ci->pid);
+    ssize_t en = readlink(path, exe, sizeof(exe) - 1);
+    if (en > 0) {
+        exe[en] = 0;
+        const char *base = strrchr(exe, '/');
+        base = base ? base + 1 : exe;
+        wine_exe = strncmp(base, "wine", 4) == 0;
+    }
+    ci->trusted_shell = shell_name && desktop_arg && wine_exe;
     ci->destroy.notify = on_client_destroyed;
     wl_client_add_destroy_listener(client, &ci->destroy);
     ci->next = g_clients;
     g_clients = ci;
-    droiddeck_log("program", "connected over Wayland: %s (pid %d)", ci->name, (int)ci->pid);
+    droiddeck_log("program", "connected over Wayland: %s (pid %d)%s", ci->name, (int)ci->pid,
+                  ci->trusted_shell ? " [desktop shell]" : "");
 }
 
 
@@ -2452,9 +2481,17 @@ static void bind_xdg_wm_base(struct wl_client *c, void *data, uint32_t ver, uint
 
 
 static void desktop_destroy_req(struct wl_client *c, struct wl_resource *r) { wl_resource_destroy(r); }
+static int caller_is_designated_shell(struct wl_client *c) {
+    const struct client_info *ci = client_info_of(c);
+    return ci && ci->trusted_shell && strcmp(ci->name, "explorer.exe") == 0;
+}
 static void desktop_set_desktop(struct wl_client *c, struct wl_resource *r, struct wl_resource *surface) {
     struct surface *s = wl_resource_get_user_data(surface);
     if (!s || (s->role != ROLE_NONE && s->role != ROLE_DESKTOP)) return;
+    if (!caller_is_designated_shell(c)) {
+        droiddeck_log("desktop", "%s tried to register a desktop without shell identity", client_name(c));
+        return;
+    }
     s->role = ROLE_DESKTOP;
     g_desktop = s;
     droiddeck_log("desktop", "Windows virtual desktop created by %s", client_name(c));
