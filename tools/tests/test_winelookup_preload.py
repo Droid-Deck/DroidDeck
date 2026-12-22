@@ -1,3 +1,4 @@
+import errno
 import os
 from pathlib import Path
 import shutil
@@ -42,7 +43,8 @@ int stat(const char *path, struct stat *st) {
 
 int lstat(const char *path, struct stat *st) {
   int (*next)(const char *, struct stat *) = dlsym(RTLD_NEXT, "lstat");
-  if (strstr(path, "/dosdevices/")) asked++;
+  /* The drive link itself is on internal storage. */
+  if (strstr(path, "/dosdevices/") && path[strlen(path) - 1] != ':') asked++;
   return next(path, st);
 }
 
@@ -171,6 +173,32 @@ int main(void) {
         closed++;
       }
       printf("%d\n", closed);
+    } else if (line[0] == 'n') {
+      int fd = -1;
+      for (int i = 3; i < 200; i++) {
+        char name[64], target[64];
+        snprintf(name, sizeof(name), "/proc/self/fd/%d", i);
+        ssize_t n = readlink(name, target, sizeof(target) - 1);
+        if (n > 0 && (target[n] = 0, strcmp(target, "anon_inode:inotify") == 0)) fd = i;
+      }
+      dup2(open(path, O_RDONLY), fd);
+      printf("%d\n", fd);
+    } else if (line[0] == 'v') {
+      char name[64], text[256];
+      int watches = 0;
+      for (int i = 3; i < 200; i++) {
+        snprintf(name, sizeof(name), "/proc/self/fdinfo/%d", i);
+        FILE *info = fopen(name, "r");
+        while (info && fgets(text, sizeof(text), info)) watches += strncmp(text, "inotify wd", 10) == 0;
+        if (info) fclose(info);
+      }
+      printf("%d\n", watches);
+    } else if (line[0] == 'e') {
+      struct stat got;
+      printf("%d\n", stat(path, &got) == 0 ? 0 : errno);
+    } else if (line[0] == 'm') {
+      struct stat got;
+      printf("%ld\n", stat(path, &got) == 0 ? (long)got.st_mtime : -1L);
     } else if (line[0] == 'c') {
       close(open(path, O_CREAT | O_WRONLY, 0644));
       printf("%s\n", ask(path, &st) == 0 ? "seen" : "unseen");
@@ -309,6 +337,70 @@ class WineLookupTest(unittest.TestCase):
             want = str((self.game / "hl2" / name).resolve())
             self.assertEqual(self.tell("r", f"{self.drive}/hl2/{name}"), [want, asked], name)
         self.assertEqual(self.tell("r", f"{self.drive}/hl2/other")[0], "-")
+
+    def test_a_folder_time_set_by_another_process(self):
+        self.start()
+        self.warm()
+        os.utime(self.game / "hl2", (1000, 1000))
+        self.assertEqual(self.tell("m", f"{self.drive}/hl2"), ["1000"])
+
+    def test_names_and_paths_that_are_too_long(self):
+        self.start()
+        self.warm()
+        self.assertEqual(self.tell("e", f"{self.drive}/hl2/" + "a" * 255), [str(errno.ENOENT)])
+        self.assertEqual(self.tell("e", f"{self.drive}/hl2/" + "a" * 256), [str(errno.ENAMETOOLONG)])
+        self.assertEqual(self.tell("e", f"{self.drive}/hl2/none" + "/abcdefg" * 520), [str(errno.ENAMETOOLONG)])
+
+    def test_a_program_that_reuses_the_watch_descriptor_keeps_its_file(self):
+        self.start()
+        self.warm()
+        (self.game / "own").write_text("")
+        fd = self.tell("n", str(self.game / "own"))[0]
+        self.assertNotEqual(fd, "-1")
+        self.assertEqual(self.ask(f"{self.drive}/hl2/Pak.vpk")[0], "file")
+        self.assertEqual(self.ask(f"{self.drive}/hl2/other")[0], "missing")
+        self.assertEqual(os.readlink(f"/proc/{self.process.pid}/fd/{fd}"), str(self.game / "own"))
+
+    def test_a_drive_pointed_elsewhere_is_followed_at_once(self):
+        self.start()
+        self.warm()
+        self.assertEqual(self.tell("r", f"{self.drive}/hl2/Pak.vpk")[0], str(self.game / "hl2/Pak.vpk"))
+        other = self.library / "steamapps/common/Second"
+        (other / "hl2").mkdir(parents=True)
+        (other / "hl2/Pak.vpk").write_text("second")
+        link = Path(self.drive)
+        while not link.name.endswith(":"):
+            link = link.parent
+        old = os.readlink(link)
+        inside = Path(self.drive).relative_to(link)
+        new = self.library.parent / "moved"
+        (new / inside).parent.mkdir(parents=True)
+        (new / inside).symlink_to(other)
+        link.unlink()
+        link.symlink_to(new)
+        self.assertNotEqual(old, str(new))
+        self.assertEqual(self.tell("w", f"{self.drive}/hl2/Pak.vpk")[0], "no")
+        self.assertEqual(self.tell("r", f"{self.drive}/hl2/Pak.vpk")[0], str(other / "hl2/Pak.vpk"))
+        self.assertEqual((self.game / "hl2/Pak.vpk").read_text(), "x")
+
+    def test_a_file_named_as_a_folder_leaves_no_watch(self):
+        self.start()
+        self.warm()
+        before = self.tell("v", "/")
+        for i in range(8):
+            (self.game / f"hl2/file{i}").write_text("")
+            self.assertEqual(self.tell("r", f"{self.drive}/hl2/file{i}/")[0], "-")
+        self.assertEqual(self.tell("v", "/"), before)
+
+    def test_a_link_below_the_drive_does_not_move_the_drive(self):
+        self.start()
+        self.warm()
+        far = self.library / "far/s"
+        far.mkdir(parents=True)
+        (far / "x").write_text("")
+        (self.game / "s").symlink_to(far)
+        self.assertEqual(self.tell("r", f"{self.drive}/s/x")[0], str(far / "x"))
+        self.assertEqual(self.tell("r", f"{self.drive}/hl2/Pak.vpk")[0], str(self.game / "hl2/Pak.vpk"))
 
     def test_a_trailing_slash_means_the_folder(self):
         self.start()
