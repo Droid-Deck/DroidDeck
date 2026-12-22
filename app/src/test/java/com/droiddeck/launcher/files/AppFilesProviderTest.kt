@@ -5,6 +5,7 @@ import android.content.pm.ProviderInfo
 import android.database.Cursor
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
+import com.droiddeck.launcher.session.SessionFiles
 import com.droiddeck.launcher.session.SessionPerformanceLog
 import com.droiddeck.launcher.session.SessionPrefs
 import org.junit.Assert.assertEquals
