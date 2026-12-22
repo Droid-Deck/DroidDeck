@@ -471,16 +471,35 @@ class ShortcutsTest(unittest.TestCase):
         (entry_dir / '.instance').write_text('first')
         (entry_dir / '.programs').mkdir()
         (entry_dir / '.programs/app-1a').write_text('AppRun\nusr/bin/Obsidian\n')
-        for version, target in (('app', entry_dir), ('app-2b', f'--instance first {entry_dir}'), ('app-1a', f'--instance first {entry_dir}')):
+        for version, target in (('app', entry_dir), ('app-2b', f'DD_APPIMAGE_INSTANCE=first %command% {entry_dir}'), ('app-1a', f'DD_APPIMAGE_INSTANCE=first %command% {entry_dir}')):
             entry = {'AppName': 'Obsidian', 'Exe': f'"{entry_dir}/{version}/usr/bin/Obsidian"', 'LaunchOptions': ''}
             routed = shortcuts.rewrite_appimage_shortcut(entry)
             self.assertEqual(f'"{shortcuts.APPIMAGE_LAUNCHER}"', routed['Exe'])
             self.assertEqual(str(target), routed['LaunchOptions'])
+        for opts, routed in (('--x', f'DD_APPIMAGE_INSTANCE=first %command% {entry_dir} --x'),
+                             ('A=1 %command% --x', f'DD_APPIMAGE_INSTANCE=first A=1 %command% {entry_dir} --x')):
+            entry = {'AppName': 'Obsidian', 'Exe': f'"{entry_dir}/app-2b/usr/bin/Obsidian"', 'LaunchOptions': opts}
+            self.assertEqual(routed, shortcuts.rewrite_appimage_shortcut(entry)['LaunchOptions'])
         # a version this import does not know of may have been of one before it
         entry = {'AppName': 'Obsidian', 'Exe': f'"{entry_dir}/app-9/usr/bin/Obsidian"', 'LaunchOptions': ''}
         self.assertEqual(entry, shortcuts.rewrite_appimage_shortcut(entry))
         helper = {'AppName': 'Helper', 'Exe': f'"{entry_dir}/app-2b/usr/bin/helper"', 'LaunchOptions': ''}
         self.assertEqual(helper, shortcuts.rewrite_appimage_shortcut(helper))
+
+    def test_a_version_lists_every_name_of_its_programs(self):
+        app = self.make_appimage_entry() / 'app'
+        (app / 'usr/bin/Obsidian').rename(app / 'usr/bin/real')
+        (app / 'usr/bin/Obsidian').symlink_to('real')
+        (app / 'usr/bin/again').symlink_to('Obsidian')
+        (app / 'bin').symlink_to('usr/bin')
+        (app / 'usr/bin/other').symlink_to('helper')
+        (app / 'usr/bin/loop').symlink_to('.')
+        names = shortcuts.program_names(str(app))
+        self.assertEqual('AppRun', names[0])
+        for name in ('Obsidian', 'real', 'again'):
+            self.assertIn('usr/bin/' + name, names)
+            self.assertIn('bin/' + name, names)
+        self.assertEqual([], [name for name in names if os.path.basename(name) in ('helper', 'other')])
 
     def test_a_shortcut_to_a_program_the_update_renamed_is_routed(self):
         entry_dir = self.make_appimage_entry()

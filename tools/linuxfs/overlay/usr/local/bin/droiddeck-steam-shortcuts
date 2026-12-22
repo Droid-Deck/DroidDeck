@@ -184,9 +184,23 @@ def appimage_programs(app):
 
 
 def program_names(app):
-    """What a version keeps in PROGRAMS: the paths of appimage_programs() in it, AppRun first."""
+    """What a version keeps in .droiddeck-programs: every path in it that leads to one of appimage_programs(), AppRun first."""
     root = os.path.realpath(app)
-    found = {os.path.relpath(path, root) for path in appimage_programs(app)}
+    names = {path for path in appimage_programs(app) if path.startswith(root + "/")}
+    links = []
+    for folder, folders, files in os.walk(root):
+        for name in folders + files:
+            path = os.path.join(folder, name)
+            if os.path.islink(path):
+                links.append((path, os.path.normpath(os.path.join(folder, os.readlink(path)))))
+    # a link may lead to another, or to a folder on the way; one to a folder it is in would go on for ever
+    for _ in range(8):
+        more = {link + name[len(target):] for link, target in links for name in names if under(name, target)}
+        more = {name for name in more if len(name) < 4096} - names
+        if not more or len(names) + len(more) > 4096:
+            break
+        names |= more
+    found = {os.path.relpath(path, root) for path in names}
     return ["AppRun"] + sorted(path for path in found if path != "AppRun" and "\n" not in path)
 
 
@@ -224,6 +238,7 @@ def rewrite_appimage_shortcut(entry):
     if os.path.realpath(norm) not in version_programs(entry_dir, parts[1], named):
         return entry
     target = shlex.quote(entry_dir)
+    meant = ""
     if parts[1] != "app":
         # a version is of one import: a later one given the same folder is not what this shortcut names
         try:
@@ -233,7 +248,8 @@ def rewrite_appimage_shortcut(entry):
             instance = ""
         if not instance:
             return entry
-        target = "--instance %s %s" % (shlex.quote(instance), target)
+        # not an argument: a droiddeck-appimage-run from before this would take that for the folder
+        meant = "DD_APPIMAGE_INSTANCE=%s " % shlex.quote(instance)
     updated = dict(entry)
     updated[exe_key] = '"%s"' % APPIMAGE_LAUNCHER
     start_key = _vdf_key(entry, "StartDir")
@@ -243,7 +259,9 @@ def rewrite_appimage_shortcut(entry):
     opts_key = _vdf_key(entry, "LaunchOptions")
     opts = entry.get(opts_key).strip() if isinstance(entry.get(opts_key), str) else ""
     if "%command%" in opts:
-        updated[opts_key] = opts.replace("%command%", "%command% " + target, 1)
+        updated[opts_key] = meant + opts.replace("%command%", "%command% " + target, 1)
+    elif meant:
+        updated[opts_key] = ("%s%%command%% %s %s" % (meant, target, opts)).rstrip()
     elif opts:
         updated[opts_key] = "%s %s" % (target, opts)
     else:

@@ -49,14 +49,14 @@ class AppImageRunTest(unittest.TestCase):
         (self.dir / ".instance").write_text("first")
         self.launch({}, "x")
         env = dict(os.environ, HOME=str(self.tmp / "home"), DBUS_SESSION_BUS_ADDRESS="unix:path=/dev/null")
-        for args, extra in ((["--instance", "first", str(self.dir)], {}), ([str(self.dir)], {"DD_APPIMAGE_INSTANCE": "first"})):
-            with self.subTest(args=args):
-                for instance, code in (("first", 0), ("second", 127)):
-                    (self.dir / ".instance").write_text(instance)
-                    self.out.unlink(missing_ok=True)
-                    result = subprocess.run(["bash", str(RUN), *args], env=dict(env, **extra), capture_output=True, text=True, timeout=30)
-                    self.assertEqual(code, result.returncode, result.stderr)
-                    self.assertEqual(code == 0, self.out.exists())
+        for instance, code in (("first", 0), ("second", 127)):
+            with self.subTest(instance=instance):
+                (self.dir / ".instance").write_text(instance)
+                self.out.unlink(missing_ok=True)
+                result = subprocess.run(["bash", str(RUN), str(self.dir)], env=dict(env, DD_APPIMAGE_INSTANCE="first"),
+                                        capture_output=True, text=True, timeout=30)
+                self.assertEqual(code, result.returncode, result.stderr)
+                self.assertEqual(code == 0, self.out.exists())
 
     def test_a_started_version_lists_what_it_starts_as_itself(self):
         self.launch({})
