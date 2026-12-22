@@ -78,7 +78,23 @@ object AppImageManager {
 
     private fun isShown(dir: File) = !isRemoved(dir) && isUnpacked(dir)
 
-    private fun isRemoved(dir: File) = File(dir, REMOVED).exists()
+    private fun isRemoved(dir: File) = File(dir, REMOVED).let { it.exists() || Files.isLink(it) }
+
+    /**
+     * Marks [dir], whose .lock is held, as removed. An earlier DroidDeck knows no mark, and has what it starts taken away
+     * in the same step: what becomes the mark is the link to the version, or the AppRun of an app from before versions.
+     * False when a frozen session needs that AppRun, or it could not be done.
+     */
+    private fun retire(context: Context, dir: File): Boolean {
+        val mark = File(dir, REMOVED)
+        val app = File(dir, "app")
+        val run = File(app, "AppRun")
+        return when {
+            Files.isLink(app) -> app.renameTo(mark)
+            run.exists() || Files.isLink(run) -> SessionSnapshots.unlessNeeded(context) { run.renameTo(mark) } == true
+            else -> isRemoved(dir) || FileUtils.replaceString(mark, "")
+        }
+    }
 
     /** Whether there is a version to run. While a folder from before versions becomes one, only the link to be has it. */
     private fun isUnpacked(dir: File) = listOf("app", NEW_LINK, "app").any { name ->
@@ -144,6 +160,7 @@ object AppImageManager {
 
     private fun deleteUnused(context: Context, dir: File) {
         menuEntry(context, dir.name).delete()
+        retire(context, dir)
         // in this order: a save begins while its session runs
         if (!mayRun() && !SessionSnapshots.needsFiles(context)) whileUnused(dir) { delete(dir) }
     }
@@ -405,6 +422,21 @@ object AppImageManager {
 
     private fun pendingWork(dir: File) = pendingRecord(dir)?.optString("work")
 
+    private fun releaseRecord(dir: File, stamp: String, meta: Map<String, String>): JSONObject {
+        val before = JSONObject()
+        meta.keys.forEach { before.put(it, FileUtils.readString(File(dir, it)) ?: JSONObject.NULL) }
+        return JSONObject().put("image", stamp).put("meta", JSONObject(meta)).put("before", before)
+    }
+
+    /** What is recorded in [dir] under [names], all of one release: the one before while another is not recorded whole. */
+    internal fun recorded(dir: File, vararg names: String): Map<String, String?> = synchronized(lock) {
+        val before = pendingRecord(dir)?.optJSONObject("before")
+        names.associateWith { name ->
+            val value = if (before?.has(name) == true) before.opt(name) as? String else FileUtils.readString(File(dir, name))
+            value?.trim()?.takeIf { it.isNotEmpty() }
+        }
+    }
+
     /**
      * Puts the image and app unpacked in [work] into [dir], as the release [meta]. The image's move decides: stopped
      * before it, the import is as it was; after it, [settle] completes the rest. False when the image was not moved.
@@ -412,7 +444,7 @@ object AppImageManager {
     internal fun putInPlace(work: File, dir: File, meta: Map<String, String> = emptyMap()): Boolean {
         val image = File(work, IMAGE)
         val version = File(dir, "app-${UUID.randomUUID()}")
-        val record = JSONObject().put("image", stamp(image)).put("work", work.name).put("version", version.name).put("meta", JSONObject(meta))
+        val record = releaseRecord(dir, stamp(image), meta).put("work", work.name).put("version", version.name)
         if (!image.isFile || !File(work, "app").renameTo(version)) return false
         if (!FileUtils.replaceString(File(dir, PENDING), record.toString()) || !image.renameTo(File(dir, IMAGE))) {
             File(dir, PENDING).delete()
@@ -425,6 +457,7 @@ object AppImageManager {
 
     /** Completes a [putInPlace] in [dir] that was stopped, or drops what it left when it had not moved the image. */
     internal fun settle(dir: File): Unit = synchronized(lock) {
+        if (isRemoved(dir)) return
         if (!File(dir, "app").exists()) File(dir, NEW_LINK).takeIf { it.isDirectory }?.renameTo(File(dir, "app"))
         val pending = File(dir, PENDING)
         val record = pendingRecord(dir) ?: return
@@ -447,6 +480,14 @@ object AppImageManager {
                 Log.w(TAG, "the release of $dir is recorded later")
                 return
             }
+        } else {
+            val before = record.optJSONObject("before") ?: JSONObject()
+            val restored = before.keys().asSequence().toList().map { name ->
+                val file = File(dir, name)
+                val value = before.opt(name) as? String
+                if (value == null) !file.isFile || file.delete() else FileUtils.readString(file) == value || FileUtils.replaceString(file, value)
+            }.all { it }
+            if (!restored) return
         }
         pending.delete()
         work?.let(FileUtils::delete)
@@ -492,7 +533,7 @@ object AppImageManager {
      * stopped, and drops it when the app has put another image there.
      */
     internal fun recordRelease(dir: File, stamp: String, meta: Map<String, String>): Boolean = synchronized(lock) {
-        val record = JSONObject().put("image", stamp).put("meta", JSONObject(meta))
+        val record = releaseRecord(dir, stamp, meta)
         if (File(dir, PENDING).exists() || !FileUtils.replaceString(File(dir, PENDING), record.toString())) return false
         settle(dir)
         FileUtils.readString(File(dir, INSTALLED))?.trim() == stamp
@@ -611,17 +652,21 @@ object AppImageManager {
      * The import the desktop made of the image [path] when its key was [key]. Those it made of earlier ones are removed,
      * when that is still the key of [file]: a request that comes late does not remove the import of a later image.
      */
-    fun desktopImport(context: Context, key: String, path: String, file: File): String? = synchronized(lock) {
+    fun desktopImport(context: Context, key: String, path: String, file: File): String? {
+        val (found, earlier) = desktopImports(context, key, path, file) ?: return null
+        earlier.forEach { (id, instance) -> remove(context, id, instance) }
+        return found
+    }
+
+    private fun desktopImports(context: Context, key: String, path: String, file: File): Pair<String, List<Pair<String, String?>>>? = synchronized(lock) {
         val made = root(context).listFiles().orEmpty().filter(::isShown).mapNotNull { dir ->
             FileUtils.readString(File(dir, UserApps.DESKTOP_IMPORT))?.lines()?.takeIf { it.getOrNull(1) == path || it.firstOrNull() == key }?.let { dir to it }
         }
         val found = made.firstOrNull { it.second.firstOrNull() == key }?.first ?: return@synchronized null
-        if (importKey(path, file) != key) return@synchronized found.name
+        if (importKey(path, file) != key) return@synchronized found.name to emptyList()
         fun age(dir: File) = File(dir, INSTANCE).lastModified()
-        made.forEach { (dir, asked) ->
-            if (asked.firstOrNull() != key && age(dir) < age(found)) remove(context, dir.name, FileUtils.readString(File(dir, INSTANCE))?.trim())
-        }
-        found.name
+        found.name to made.filter { (dir, asked) -> asked.firstOrNull() != key && age(dir) < age(found) }
+            .map { (dir, _) -> dir.name to FileUtils.readString(File(dir, INSTANCE))?.trim() }
     }
 
     /**
@@ -630,21 +675,19 @@ object AppImageManager {
      */
     fun remove(context: Context, id: String, instance: String?, removed: () -> Unit = {}): Boolean {
         if (id.isEmpty() || '/' in id || id.startsWith(".")) return false
-        return synchronized(lock) {
-            val dir = File(root(context), id)
+        val dir = File(root(context), id)
+        fun gone() = synchronized(lock) { !dir.isDirectory.also { if (!it) removed() } }
+        if (gone()) return true
+        return locked(dir) {
             // an import whose instance could not be recorded is still removed; a later one in its place is not
             val current = FileUtils.readString(File(dir, INSTANCE))?.trim()?.takeIf { it.isNotEmpty() }
-            if (!dir.isDirectory) {
-                removed()
-                return true
-            }
-            if (current != null && current != instance) return true
-            if (!FileUtils.replaceString(File(dir, REMOVED), "")) return false
+            if (current != null && current != instance) return@locked true
+            if (!retire(context, dir)) return@locked false
             menuEntry(context, id).delete()
             removed()
-            FileLock.take(File(dir, LOCK))?.use { deleteUnused(context, dir) }
+            deleteUnused(context, dir)
             true
-        }
+        } ?: gone()
     }
 
     private object Files {

@@ -20,7 +20,7 @@ cd -- "$dir" || fail "$dir cannot be opened; import the AppImage again"
 case ${dir##*/} in .import-of-*) dir=${dir%/*} ;; esac
 export DROIDDECK_APP_DIR=$dir
 exec 7>.lock && flock 7 || fail "$dir cannot be opened; import the AppImage again"
-[ "$dir/.lock" -ef .lock ] && [ ! -e .removed ] || fail "$dir was removed"
+[ "$dir/.lock" -ef .lock ] && [ ! -e .removed ] && [ ! -L .removed ] || fail "$dir was removed"
 [ -z "$instance" ] || [ "$(cat .instance 2>/dev/null)" = "$instance" ] || fail "$dir is another import now"
 export ARGV0=$(cat name 2>/dev/null || basename "$dir")
 image_state() { TZ=UTC0 stat -Lc '%s %y' -- "$1" 2>/dev/null; }

@@ -15,6 +15,7 @@ import com.droiddeck.launcher.core.Downloader
 import com.droiddeck.launcher.core.FileUtils
 import com.droiddeck.launcher.core.Hashes
 import com.droiddeck.launcher.session.SessionPrefs
+import com.droiddeck.launcher.session.SessionSnapshots
 import com.droiddeck.launcher.store.FlathubApi
 import org.json.JSONArray
 import org.json.JSONObject
@@ -109,11 +110,12 @@ object UserApps {
         }.orEmpty()
         val images = AppImageManager.list(context).map { item ->
             val dir = AppImageManager.dir(context, item.id)
+            val release = AppImageManager.recorded(dir, GITHUB_REPO, GITHUB_TAG, FEED)
             App(
                 "appimage:${item.id}", Kind.APPIMAGE, item.name, item.icon, item.comment, AppImageManager.LAUNCHER, listOf(item.guestDir),
-                repo = FileUtils.readString(File(dir, GITHUB_REPO))?.trim(), version = FileUtils.readString(File(dir, GITHUB_TAG))?.trim(),
+                repo = release[GITHUB_REPO], version = release[GITHUB_TAG],
                 fex = LinuxFex.mode(dir), arch = FileUtils.readString(File(dir, "arch"))?.trim()?.takeIf { it.isNotEmpty() },
-                feed = FileUtils.readString(File(dir, FEED))?.trim()?.takeIf { it.isNotEmpty() },
+                feed = release[FEED],
                 migratable = !File(dir, AppImageManager.IMAGE).isFile && File(dir, GITHUB_ASSET).isFile &&
                     (File(dir, GITHUB_REPO).isFile || File(dir, FEED).isFile),
                 migrateAsked = File(dir, MIGRATE_ASKED).exists(),
@@ -208,7 +210,11 @@ object UserApps {
                 }
                 null
             }
-            Kind.APPIMAGE -> if (AppImageManager.remove(context, id, app.instance, removed)) null else context.getString(R.string.gfiles_remove_failed, app.name)
+            Kind.APPIMAGE -> when {
+                AppImageManager.remove(context, id, app.instance, removed) -> null
+                SessionSnapshots.needsFiles(context) -> context.getString(R.string.appimg_in_use)
+                else -> context.getString(R.string.gfiles_remove_failed, app.name)
+            }
             Kind.FLATPAK -> FlatpakManager.uninstall(context, id, onProgress).also {
                 if (it == null) {
                     FileUtils.delete(overrides(context, id))
@@ -482,8 +488,9 @@ object UserApps {
         // before the release is looked up: an update the app makes meanwhile is then noticed
         val seen = AppImageManager.imageState(dir)
         fun compared(release: Release): UpdateCheck {
-            val published = FileUtils.readString(File(dir, GITHUB_PUBLISHED))?.trim().orEmpty()
-            val version = FileUtils.readString(File(dir, GITHUB_TAG))?.trim()
+            val installed = AppImageManager.recorded(dir, GITHUB_PUBLISHED, GITHUB_TAG)
+            val published = installed[GITHUB_PUBLISHED].orEmpty()
+            val version = installed[GITHUB_TAG]
             return if (!isNewer(release, published, version)) UpdateCheck.Current(version ?: release.tag)
             else UpdateCheck.Available(Release(release.tag, release.published, release.asset, release.url, release.sha256, release.sha512, seen))
         }
@@ -493,7 +500,7 @@ object UserApps {
             return compared(release)
         }
         val repo = app.repo ?: return UpdateCheck.Failed(context.getString(R.string.user_apps_update_failed))
-        val (release, problem) = latestRelease(context, repo, FileUtils.readString(File(dir, GITHUB_ASSET))?.trim()?.takeIf { it.isNotEmpty() })
+        val (release, problem) = latestRelease(context, repo, AppImageManager.recorded(dir, GITHUB_ASSET)[GITHUB_ASSET])
         if (release == null) return UpdateCheck.Failed(problem ?: context.getString(R.string.user_apps_update_failed))
         if (selfUpdatedTo(context, app, release, githubMeta(repo, release))) return UpdateCheck.Current(release.tag)
         return compared(release)
@@ -540,7 +547,7 @@ object UserApps {
     /** Imports from before images were kept: download the release again so the app can update itself in place. */
     fun migrate(context: Context, app: App, onProgress: (String, Int) -> Unit): String? {
         val dir = AppImageManager.dir(context, app.key.substringAfter(':'))
-        val asset = FileUtils.readString(File(dir, GITHUB_ASSET))?.trim()?.takeIf { it.isNotEmpty() }
+        val asset = AppImageManager.recorded(dir, GITHUB_ASSET)[GITHUB_ASSET]
         onProgress(context.getString(R.string.user_apps_github_checking, app.name), -1)
         val (release, meta) = app.feed?.let { feed ->
             val release = feedRelease(context, feed) ?: return context.getString(R.string.user_apps_update_failed)

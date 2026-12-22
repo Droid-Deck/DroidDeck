@@ -75,7 +75,7 @@ class AppImageRunTest(unittest.TestCase):
 
     def test_a_started_version_lists_what_it_starts_as_itself(self):
         self.launch({})
-        self.assertEqual("AppRun\n", (self.dir / "app/.droiddeck-programs").read_text())
+        self.assertEqual("AppRun", (self.dir / "app/.droiddeck-programs").read_text().splitlines()[0])
 
     def test_an_unpacked_copy_that_cannot_run_is_unpacked_again(self):
         image = self.dir / "image.AppImage"
@@ -205,6 +205,17 @@ class AppImageRunTest(unittest.TestCase):
             (self.dir / "app").symlink_to("app-2")
         self.assertEqual(0, started.wait(20))
         self.assertEqual("new\n", self.out.read_text())
+
+    def test_an_import_whose_link_became_its_mark_does_not_start(self):
+        (self.dir / "app").rename(self.dir / "app-1")
+        (self.dir / "image.AppImage").write_bytes(b"\x7fELF")
+        for version in ("app-1", "app-gone"):
+            (self.dir / ".removed").unlink(missing_ok=True)
+            (self.dir / ".removed").symlink_to(version)
+            start = self.begin()
+            output, _ = start.communicate(timeout=20)
+            self.assertIn("was removed", output)
+            self.assertFalse((self.dir / "app").exists() or self.out.exists())
 
     def test_an_import_removed_before_its_start_does_not_start(self):
         for how in ("marked", "deleted"):

@@ -375,7 +375,7 @@ class AppImageManagerTest {
         assertEquals("old", AppImageManager.desktopImport(context, oldKey, path, file))
         assertTrue(new.exists() && !File(new, ".removed").exists())
         duringASession { assertEquals("new", AppImageManager.desktopImport(context, newKey, path, file)) }
-        assertEquals("old", File(old, "app/AppRun").readText())
+        assertEquals("old", File(old, "app-1/AppRun").readText())
         assertEquals(listOf("new"), AppImageManager.list(context).map { it.id })
         assertTrue(!old.exists())
     }
@@ -467,10 +467,67 @@ class AppImageManagerTest {
         val blocked = File(dir, "github-published/x").apply { mkdirs() }
         assertTrue(!AppImageManager.recordRelease(dir, AppImageManager.stamp(image), meta))
         blocked.parentFile!!.deleteRecursively()
+        File(dir, "github-published").writeText("earlier")
         AppImageManager.settle(dir)
         assertEquals(listOf("2", "later"), recorded())
         assertNull(AppImageManager.replacedImage(dir))
         assertTrue(!File(dir, ".pending").exists())
+    }
+
+    @Test fun aReleaseThatIsNotRecordedWholeIsNotShown() = inRuntime { context ->
+        val dir = imported(context, "tool")
+        val image = File(dir, "image.AppImage")
+        File(dir, "github-tag").writeText("1")
+        val blocked = File(dir, "github-published/x").apply { mkdirs() }
+        assertTrue(!AppImageManager.recordRelease(dir, AppImageManager.stamp(image), linkedMapOf("github-tag" to "2", "github-published" to "later")))
+        assertEquals("1", AppImageManager.recorded(dir, "github-tag")["github-tag"])
+        assertEquals("1", UserApps.list(context).single { it.key == "appimage:tool" }.version)
+        // the app puts another image there before it is completed
+        image.writeText("newer yet")
+        AppImageManager.settle(dir)
+        assertEquals("1", File(dir, "github-tag").readText())
+        assertTrue(!File(dir, ".pending").exists())
+        assertTrue(blocked.exists())
+    }
+
+    /** Whether DroidDeck from before versions lists the app in [dir], and starts it. */
+    private fun isSeenByAnEarlierOne(dir: File) = File(dir, "app/AppRun").let { it.exists() || Files.isSymbolicLink(it.toPath()) }
+
+    @Test fun aRemovedAppInUseIsNoneToAnEarlierDroidDeck() = inRuntime { context ->
+        val dir = imported(context, "tool")
+        val old = imported(context, "old")
+        File(old, "app").delete()
+        assertTrue(File(old, "app-1").renameTo(File(old, "app")))
+        duringASession {
+            for (app in listOf(dir, old)) {
+                assertTrue(isSeenByAnEarlierOne(app))
+                assertTrue(AppImageManager.remove(context, app.name, "instance-${app.name}"))
+                assertTrue(!isSeenByAnEarlierOne(app))
+            }
+            assertEquals("old", File(dir, "app-1/AppRun").readText())
+            assertEquals(emptyList<String>(), AppImageManager.list(context).map { it.id })
+            AppImageManager.settle(dir)
+            assertTrue(!isSeenByAnEarlierOne(dir))
+        }
+        AppImageManager.list(context)
+        assertTrue(!dir.exists() && !old.exists())
+    }
+
+    @Test fun anAppFromBeforeVersionsIsNotRemovedFromAFrozenSession() = inRuntime { context ->
+        val dir = imported(context, "tool")
+        File(dir, "app").delete()
+        assertTrue(File(dir, "app-1").renameTo(File(dir, "app")))
+        val base = SessionSnapshots.hostDir(context)
+        SessionSnapshots.beginSave(base, "f2")
+        try {
+            assertTrue(!AppImageManager.remove(context, "tool", "instance-tool"))
+            assertEquals("old", File(dir, "app/AppRun").readText())
+            assertEquals(listOf("tool"), AppImageManager.list(context).map { it.id })
+        } finally {
+            SessionSnapshots.endSave(base, "f2")
+        }
+        assertTrue(AppImageManager.remove(context, "tool", "instance-tool"))
+        assertTrue(!dir.exists())
     }
 
     @Test fun anUpdateInstallsNoOtherReleaseThanTheOnePicked() = inRuntime { context ->
