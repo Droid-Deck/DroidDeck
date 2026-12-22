@@ -2422,7 +2422,17 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateComputePipelines(VkDevice device, VkPipelin
         find_stage_code(dev, &copies[i].stage, &code);
         if (code.capped.words) {
             rewrites[i].code[0] = code.capped;
-            use_stage_code(dev, &copies[i].stage, &rewrites[i], &code, 0);
+            VkResult sr = use_stage_code(dev, &copies[i].stage, &rewrites[i], &code, 0);
+            /* Inline SPIR-V version lowering is best-effort; use_stage_code already restored stage.pNext. */
+            if (sr != VK_SUCCESS && sr != VK_ERROR_UNKNOWN) {
+                for (uint32_t j = 0; j <= i; j++)
+                    undo_rewrite(dev, &rewrites[j]);
+                for (uint32_t j = 0; j < count; j++)
+                    pipelines[j] = VK_NULL_HANDLE;
+                free(rewrites);
+                free(copies);
+                return sr;
+            }
         }
     }
     VkResult result = dev->CreateComputePipelines(device, cache, count, copies, allocator, pipelines);

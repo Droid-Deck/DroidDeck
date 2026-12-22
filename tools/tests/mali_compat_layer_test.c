@@ -112,6 +112,8 @@ static const VkAllocationCallbacks *driver_last_create_pipeline_allocator;
 static const VkAllocationCallbacks *driver_last_create_compute_pipeline_allocator;
 static const VkAllocationCallbacks *driver_last_destroy_pipeline_allocator;
 static uint32_t driver_create_compute_pipelines_calls;
+static const void *driver_compute_stage_pnext[4];
+static uint32_t driver_compute_inline_spirv_version[4];
 static bool driver_destroy_saw_attached_state;
 static uint32_t driver_batch_count;
 static VkPipelineCreateFlags driver_batch_flags[32];
@@ -678,8 +680,21 @@ static VkResult VKAPI_CALL mock_create_compute_pipelines(VkDevice device, VkPipe
 {
     driver_create_compute_pipelines_calls++;
     driver_last_create_compute_pipeline_allocator = allocator;
-    for (uint32_t i = 0; i < count; i++)
+    for (uint32_t i = 0; i < count; i++) {
+        if (i < 4) {
+            driver_compute_stage_pnext[i] = infos[i].stage.pNext;
+            driver_compute_inline_spirv_version[i] = 0;
+            for (const VkBaseInStructure *s = infos[i].stage.pNext; s; s = s->pNext) {
+                if (s->sType == VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO) {
+                    const VkShaderModuleCreateInfo *m = (const VkShaderModuleCreateInfo *)s;
+                    if (m->pCode && m->codeSize >= 2 * sizeof(uint32_t))
+                        driver_compute_inline_spirv_version[i] = m->pCode[1];
+                    break;
+                }
+            }
+        }
         pipelines[i] = (VkPipeline)(uintptr_t)driver_next_pipeline++;
+    }
     return VK_SUCCESS;
 }
 
@@ -6211,6 +6226,76 @@ static void test_batch_compaction_base_pipeline_index(void)
     destroy_device(device);
 }
 
+static void test_compute_pipeline_inline_rewrite_fallback(void)
+{
+    VkDevice device;
+    assert(create_device((VkPhysicalDevice)&mock_lacking, NULL, NULL, &device) == VK_SUCCESS);
+
+    PFN_vkCreateComputePipelines create_compute =
+        (PFN_vkCreateComputePipelines)layer_gdpa(device, "vkCreateComputePipelines");
+
+    static const uint32_t comp_1_4[] = {
+        SpvMagicNumber, 0x00010400u, 0, 5, 0,
+        (2u << 16) | SpvOpCapability, SpvCapabilityShader,
+        (3u << 16) | SpvOpMemoryModel, SpvAddressingModelLogical, SpvMemoryModelGLSL450,
+        (5u << 16) | SpvOpEntryPoint, SpvExecutionModelGLCompute, 1, 0x6e69616d, 0,
+        (6u << 16) | SpvOpExecutionMode, 1, SpvExecutionModeLocalSize, 1, 1, 1,
+        (2u << 16) | SpvOpTypeVoid, 2,
+        (3u << 16) | SpvOpTypeFunction, 3, 2,
+        (5u << 16) | SpvOpFunction, 2, 1, 0, 3,
+        (2u << 16) | SpvOpLabel, 4,
+        (1u << 16) | SpvOpReturn,
+        (1u << 16) | SpvOpFunctionEnd,
+    };
+
+    VkShaderModuleCreateInfo mod0 = {
+        .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+        .codeSize = sizeof(comp_1_4),
+        .pCode = comp_1_4,
+    };
+    VkShaderModuleCreateInfo mod1 = mod0;
+    VkBaseOutStructure unknown_node = {
+        .sType = VK_STRUCTURE_TYPE_MAX_ENUM,
+        .pNext = (VkBaseOutStructure *)&mod1,
+    };
+
+    VkComputePipelineCreateInfo batch[2] = {
+        {
+            .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+            .stage = {
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                .pNext = &mod0,
+                .stage = VK_SHADER_STAGE_COMPUTE_BIT,
+                .pName = "main",
+            },
+        },
+        {
+            .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+            .stage = {
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                .pNext = &unknown_node,
+                .stage = VK_SHADER_STAGE_COMPUTE_BIT,
+                .pName = "main",
+            },
+        },
+    };
+    VkPipeline pipes[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
+    driver_create_compute_pipelines_calls = 0;
+    driver_compute_stage_pnext[0] = driver_compute_stage_pnext[1] = NULL;
+    driver_compute_inline_spirv_version[0] = driver_compute_inline_spirv_version[1] = 0;
+
+    assert(create_compute(device, VK_NULL_HANDLE, 2, batch, NULL, pipes) == VK_SUCCESS);
+    assert(driver_create_compute_pipelines_calls == 1);
+    assert(pipes[0] != VK_NULL_HANDLE && pipes[1] != VK_NULL_HANDLE);
+    assert(driver_compute_stage_pnext[0] != &mod0 && driver_compute_inline_spirv_version[0] == 0x00010300u);
+    assert(driver_compute_stage_pnext[1] == &unknown_node && driver_compute_inline_spirv_version[1] == 0x00010400u);
+    assert(batch[0].stage.pNext == &mod0 && batch[1].stage.pNext == &unknown_node);
+    assert(mod0.pCode == comp_1_4 && mod0.codeSize == sizeof(comp_1_4));
+    assert(mod1.pCode == comp_1_4 && mod1.codeSize == sizeof(comp_1_4));
+
+    destroy_device(device);
+}
+
 int main(int argc, char **argv)
 {
     test_spirv(argc > 1 ? argv[1] : NULL);
@@ -6257,6 +6342,7 @@ int main(int argc, char **argv)
     test_pipeline_custom_allocator();
     test_inherited_pre_rast_snapshot_and_siblings();
     test_batch_compaction_base_pipeline_index();
+    test_compute_pipeline_inline_rewrite_fallback();
 
     ((PFN_vkDestroyInstance)layer_gipa(instance, "vkDestroyInstance"))(instance, NULL);
     free(driver_code);

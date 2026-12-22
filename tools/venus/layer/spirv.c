@@ -1979,4 +1979,3 @@ enum spirv_rb_result spirv_swap_vertex_rb(const uint32_t *words, size_t count, u
     unload(&m);
     return SPIRV_RB_REWRITTEN;
 }
-
