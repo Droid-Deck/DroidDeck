@@ -377,6 +377,31 @@ class AppImageExecTest(unittest.TestCase):
                 self.assertFalse(entry.exists())
                 [entry] = self.unpacked_dirs()
 
+    def test_a_start_that_could_not_replace_a_damaged_copy_uses_the_one_that_replaced_it(self):
+        self.unpacker()
+        self.native()
+        [entry] = self.unpacked_dirs()
+        (entry / "squashfs-root/AppRun").unlink()
+        running = self.hold(entry)
+        inner = launcher()["unpacked"].__globals__
+        inner["FEX"] = str(self.fex)
+        clean, cleans, others = inner["clean"], [], []
+
+        def clean_after_another_start(cache, key):
+            cleans.append(key)
+            if len(cleans) == 2:
+                os.close(running)
+                others.append(self.native()[1])
+            clean(cache, key)
+
+        inner["clean"] = clean_after_another_start
+        with open(self.image, "rb") as image:
+            used, lock = inner["unpacked"](image.fileno(), str(self.image), {"XDG_CACHE_HOME": str(self.cache)})
+        os.close(lock)
+        self.assertEqual(["apprun"], others)
+        self.assertEqual([Path(used)], self.unpacked_dirs())
+        self.assertEqual(2, len(self.unpacks.read_text().splitlines()))
+
     def test_an_image_changed_while_its_start_waits_is_unpacked_as_what_it_is_now(self):
         self.reader()
         self.image_of(b"first.")

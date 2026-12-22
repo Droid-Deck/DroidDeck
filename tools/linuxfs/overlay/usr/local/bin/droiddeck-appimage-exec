@@ -179,6 +179,22 @@ def newest(cache, key):
     return max(numbers)
 
 
+def choose(cache, key):
+    """The folder every start of the image uses: the last, or a new one when that is damaged"""
+    held = os.open(cache, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        number = newest(cache, key)
+        for number in (number, number + 1):
+            entry = os.path.join(cache, "%s.%d" % (key, number) if number else key)
+            if not os.path.lexists(os.path.join(entry, "damaged")):
+                break
+        os.makedirs(entry, mode=0o700, exist_ok=True)
+        return entry
+    finally:
+        os.close(held)
+
+
 def clean(cache, key):
     for name in os.listdir(cache):
         entry = os.path.join(cache, name)
@@ -221,11 +237,8 @@ def unpacked(image, name, env):
     st = os.fstat(image)
     key = "-".join("%x" % (part & (1 << 64) - 1) for part in (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
     clean(cache, key)
-    damaged = -1
     while True:
-        number = max(newest(cache, key), damaged + 1)
-        entry = os.path.join(cache, "%s.%d" % (key, number) if number else key)
-        os.makedirs(entry, mode=0o700, exist_ok=True)
+        entry = choose(cache, key)
         lock = lock_folder(entry, fcntl.LOCK_SH)
         if lock is None:
             continue
@@ -252,12 +265,13 @@ def unpacked(image, name, env):
                 os.close(unpacking)
                 return entry, lock
             # cut short, or damaged since
+            os.close(os.open("damaged", os.O_WRONLY | os.O_CREAT, 0o600, dir_fd=lock))
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 if still_at(lock, entry):
                     delete(set_aside(entry))
             except BlockingIOError:
-                damaged = number
+                pass
         os.close(unpacking)
         os.close(lock)
         clean(cache, key)
