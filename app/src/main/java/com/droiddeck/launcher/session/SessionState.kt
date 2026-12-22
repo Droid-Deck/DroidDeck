@@ -50,6 +50,7 @@ object SessionState {
         get() = running && stopRequested
 
     val startLock = Any()
+    val launchLock = Any()
 
     @Volatile
     var running = false

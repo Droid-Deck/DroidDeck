@@ -1363,19 +1363,18 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         val poll = object : Runnable {
             override fun run() {
                 if (isDestroyed) return
-                if (SessionState.running || SessionState.phase !in SESSION_ENDED ||
-                    !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
-                    if (android.os.SystemClock.uptimeMillis() < deadline) ui.postDelayed(this, SESSION_SWITCH_POLL_MS)
-                    else {
+                val waiting = SessionState.running || SessionState.phase !in SESSION_ENDED ||
+                    !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+                val closeScreen = SessionState.closeEndedScreen.takeUnless { waiting }
+                if (waiting || closeScreen != null) {
+                    if (android.os.SystemClock.uptimeMillis() < deadline) {
+                        closeScreen?.invoke()
+                        ui.postDelayed(this, SESSION_SWITCH_POLL_MS)
+                    } else {
                         switchPoll = null
                         switchingTo = null
                         android.widget.Toast.makeText(this@FrontEndActivity, R.string.game_link_session_busy, android.widget.Toast.LENGTH_LONG).show()
                     }
-                    return
-                }
-                SessionState.closeEndedScreen?.let { close ->
-                    close()
-                    ui.postDelayed(this, SESSION_SWITCH_POLL_MS)
                     return
                 }
                 switchPoll = null
@@ -2236,13 +2235,13 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private fun clearUncommittedUiLaunch() {
         queuedLaunch.clear()
         showPhantomGate = false
-        switchPoll?.let { ui.removeCallbacks(it) }
-        switchPoll = null
-        switchingTo = null
         clearUndispatchedLaunch()
     }
 
     private fun clearUndispatchedLaunch() {
+        switchPoll?.let { ui.removeCallbacks(it) }
+        switchPoll = null
+        switchingTo = null
         pendingSwitch = null
         cancelCompatLaunch()
         if (flood != null) {

@@ -2376,13 +2376,23 @@ class SessionService : Service() {
                 returnAfterGame(gameId, gen, token, syncDeadline)
                 return@postDelayed
             }
+            val closing = synchronized(SessionState.launchLock) {
+                if (!SessionState.gameLaunchPending) SessionState.stopRequested = true
+                SessionState.stopRequested
+            }
+            if (!closing) {
+                returnAfterGame(gameId, gen, token, syncDeadline)
+                return@postDelayed
+            }
             val written = runCatching { File(session, "steam-stop").writeText("") }
                 .onFailure { Log.w(TAG, "could not ask the client to exit after game $gameId", it) }.isSuccess
-            if (!written) return@postDelayed
+            if (!written) {
+                SessionState.stopRequested = false
+                return@postDelayed
+            }
 
             SessionEvents.record("steam.return_after_game", mapOf("gameId" to gameId))
             Log.i(TAG, "game $gameId closed: asking the client to exit and returning to the launcher")
-            SessionState.stopRequested = true
             resumeSession(panelVisible = false)
         }, GAME_EXIT_CONFIRM_MS)
     }
@@ -3471,9 +3481,11 @@ class SessionService : Service() {
         }
 
         fun launchGame(context: Context, gameId: String): Boolean {
-            if (!GameLaunchLink.validId(gameId) || !SessionState.running ||
-                SessionState.mode != MODE_STEAM || SessionState.stopRequested) return false
-            SessionState.gameLaunchPending = true
+            synchronized(SessionState.launchLock) {
+                if (!GameLaunchLink.validId(gameId) || !SessionState.running ||
+                    SessionState.mode != MODE_STEAM || SessionState.stopRequested) return false
+                SessionState.gameLaunchPending = true
+            }
             return runCatching {
                 context.startService(
                     Intent(context, SessionService::class.java)

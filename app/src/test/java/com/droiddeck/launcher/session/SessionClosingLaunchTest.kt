@@ -7,6 +7,7 @@ import androidx.lifecycle.LifecycleRegistry
 import androidx.savedstate.SavedStateRegistryController
 import com.droiddeck.launcher.FrontEndActivity
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.core.SteamIntegration
 import com.droiddeck.launcher.frontend.Library
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import java.io.File
@@ -225,6 +226,55 @@ class SessionClosingLaunchTest {
         endSession()
         pass(5)
         assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test fun anEndedScreenThatNeverClosesShowsTheNormalFailure() {
+        val activity = screen()
+        endSession()
+        SessionState.closeEndedScreen = {}
+        play(activity, 42)
+        pass(125)
+        assertEquals(activity.getString(R.string.game_link_session_busy), ShadowToast.getTextOfLatestToast())
+        SessionState.closeEndedScreen = null
+        pass(5)
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test fun anotherRequestReplacesTheWaitingLaunch() {
+        val activity = screen()
+        SessionState.stopRequested = true
+        play(activity, 42)
+        activity.intent = Intent(SteamIntegration.ACTION_SETUP)
+        ReflectionHelpers.callInstanceMethod<Void>(activity, "supersedeUncommittedLaunch")
+        endSession()
+        pass(5)
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test fun bringingTheLauncherForwardKeepsTheWaitingLaunch() {
+        val activity = screen()
+        SessionState.stopRequested = true
+        play(activity, 42)
+        activity.intent = Intent(Intent.ACTION_MAIN)
+        ReflectionHelpers.callInstanceMethod<Void>(activity, "supersedeUncommittedLaunch")
+        endSession()
+        pass(5)
+        assertNotNull(started(activity))
+    }
+
+    @Test fun aLaunchCannotBeAcceptedWhileTheSessionDecidesToClose() {
+        val activity = screen()
+        val accepted = java.util.concurrent.atomic.AtomicReference<Boolean>()
+        val launch = Thread { accepted.set(SessionService.launchGame(activity, "43")) }
+        synchronized(SessionState.launchLock) {
+            launch.start()
+            while (launch.state != Thread.State.BLOCKED && launch.isAlive) Thread.yield()
+            assertNull(accepted.get())
+            SessionState.stopRequested = true
+        }
+        launch.join(5_000)
+        assertEquals(false, accepted.get())
+        assertFalse(SessionState.gameLaunchPending)
     }
 
     @Test fun aWaitingLaunchStaysBehindOtherApps() {
