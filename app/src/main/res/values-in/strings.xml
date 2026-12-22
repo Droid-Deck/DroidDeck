@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Mouse</string>
     <string name="mode_pen_touch">Sentuhan</string>
     <string name="mode_pen_button">Tombol samping</string>
+    <string name="mode_pen_palm">Penolakan telapak tangan</string>
     <string name="mode_osc">Kontrol di layar</string>
     <string name="mode_osc_note">Otomatis menampilkan kontrol saat tidak ada pengontrol yang terhubung.</string>
     <string name="osc_steam_touch">Sentuhan Steam (beta)</string>
@@ -312,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">Tukar A/B dan X/Y</string>
+    <string name="switch_pro_input_hint">Untuk pemain 1: pilih kontroler yang mengirim A dari kanan dan X dari atas. Biarkan nonaktif untuk urutan tombol Xbox.</string>
     <string name="mode_controller_x360">Pengontrol Xbox 360</string>
     <string name="mode_controller_note">Deck: tombol Quick Access dan giroskop. Steam Controller: sama, dengan grip sense pada tombol belakang. DualShock 4 dan DualSense: giroskop, dan trackpad sebagai touchpad-nya. Xbox 360: buka Quick Access dengan Guide+A.</string>
     <string name="mode_back">Kembali</string>
@@ -544,6 +547,7 @@
     <string name="game_settings_default">Default</string>
     <string name="game_settings_default_detail">Mengembalikan semua yang diubah untuk game ini ke setelan aplikasi.</string>
     <string name="game_sync_custom">Variabel sinkronisasi kustom</string>
+    <string name="game_locale_title">Wilayah</string>
     <string name="comp_game_proton_live">Pilihan Proton %1$s tersimpan dan sudah tersedia di Steam sekarang.</string>
     <string name="comp_game_proton_next">Pilihan Proton %1$s tersimpan. Mulai ulang Steam sebelum meluncurkan gim.</string>
     <string name="comp_game_proton_not_runnable">%1$s tidak dapat menggunakan Proton yang dipilih di perangkat ini.</string>
@@ -829,6 +833,8 @@
     <string name="drawer_relative_mouse_off">Nonaktif</string>
     <string name="drawer_pc_keyboard">Keyboard PC</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Kolom teks desktop</string>
+    <string name="drawer_desktop_keyboard_none">Tidak ada</string>
     <string name="drawer_second_screen">Layar kedua</string>
     <string name="drawer_second_screen_shows">Menampilkan</string>
     <string name="drawer_android_apps">Aplikasi Android</string>
@@ -883,6 +889,10 @@
     <string name="setup_gpu_untested">GPU belum diuji</string>
     <string name="setup_gpu_unsupported">GPU tidak didukung</string>
     <string name="setup_gpu_bridged">GPU melalui jembatan Mali</string>
+    <string name="setup_gpu_venus">GPU melalui Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s melalui virtualisasi Vulkan Venus</string>
+    <string name="setup_gpu_open_driver">GPU melalui driver terbuka</string>
+    <string name="setup_gpu_open_driver_detail">%s melalui driver GPU terbuka yang dipilih</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">Tidak ada backend grafis yang kompatibel untuk %1$s. Steam mungkin menampilkan layar hitam.</string>
@@ -2153,6 +2163,8 @@
     <string name="bottom_bar_show">Tampilkan bilah</string>
     <string name="bottom_brightness">Kecerahan layar bawah</string>
     <string name="bottom_screen_off">Matikan layar bawah</string>
+    <string name="phone_screen_off">Matikan layar ini</string>
+    <string name="phone_screen_keep_on">Biarkan layar ini menyala</string>
     <string name="bottom_page_guides">Panduan</string>
     <string name="bottom_guides_no_game">Mulai game untuk melihat panduan Steam-nya di sini.</string>
     <string name="bottom_guides_continue">Lanjutkan membaca</string>
@@ -2555,6 +2567,8 @@
     <string name="cmgr_nightly_replaced">Unduhan gagal: build nightly ini mungkin sudah diganti dengan yang lebih baru. Segarkan daftar lalu coba lagi.</string>
     <string name="cmgr_list_predates_checksums">Daftar paket ini dibuat sebelum adanya checksum - segarkan dan coba lagi</string>
     <string name="cmgr_checksum_mismatch">Checksum tidak cocok</string>
+    <string name="cmgr_recovery_mismatch">Tidak dapat dipastikan bahwa unduhan ini cocok dengan paket yang dipilih. Hapus penggantian khusus game atau pulihkan komponen asli sebelum mengunduh pengganti.</string>
+    <string name="cmgr_saved_session">Status tersimpan mungkin masih menggunakan file ini. Muat setiap status tersimpan, simpan di dalam game, lalu akhiri sesi. Setelah itu coba lagi.</string>
     <string name="sprefs_upscaler_linear">Linier</string>
     <string name="sprefs_upscaler_nearest">Terdekat</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (kualitas)</string>
@@ -2700,6 +2714,11 @@
     <string name="display_filter_live">Berlaku langsung. Digunakan bersama oleh Steam dan Desktop.</string>
     <string name="display_filter_note">FSR, GSR, dan NIS berlaku saat memperbesar gambar sesi. Hanya penajaman juga berfungsi tanpa pembesaran.</string>
     <string name="display_sharpness">Ketajaman filter</string>
+    <string name="display_desktop_compositor">Kompositor desktop</string>
+    <string name="display_software_rendering">Paksa rendering perangkat lunak</string>
+    <string name="display_software_rendering_hint">Mengaktifkan ini dapat memperbaiki layar hitam atau kesalahan rendering di mode desktop pada sebagian perangkat, tetapi dapat menurunkan performa.</string>
+    <string name="display_software_rendering_locked">Konflik konfigurasi; tidak dapat diubah</string>
+    <string name="display_software_rendering_failed">Rendering perangkat lunak tidak dapat diubah</string>
     <string name="display_look_filter">%1$s Mengatur skala ke %2$s.</string>
     <string name="display_match_screen">Sesuaikan layar (%1$d×%2$d)</string>
     <string name="display_follow_screen">Ikuti layar (ukuran berubah saat dilipat atau dibuka)</string>
@@ -3433,6 +3452,7 @@
     <string name="storage_other_apps">Aplikasi Android lain</string>
     <string name="storage_safe_now">Bisa dikosongkan sekarang</string>
     <string name="storage_safe_hint">Runtime yang tidak dipakai, sisa, log lama</string>
+    <string name="storage_safe_hint_protected">Perkiraan tidak mencakup prefiks game tersisa yang dilindungi; dialog pembersihan menampilkan ruang yang dapat dibebaskan saat perlindungan aktif.</string>
     <string name="storage_clean_up">Membersihkan…</string>
     <string name="storage_session_running">Hentikan sesi untuk membersihkan atau menghapus apa pun. Ukuran tetap terlihat.</string>
     <string name="storage_default_group">Lokasi instalasi</string>
@@ -3480,6 +3500,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Bersihkan</string>
     <string name="storage_clean_up_lede">Tidak ada di sini yang menyentuh gim terpasang atau unduhan yang berjalan.</string>
+    <string name="storage_keep_game_files">Simpan file game lokal</string>
+    <string name="storage_keep_game_files_detail">Melewati prefiks game tersisa dan cache shader. Nonaktifkan untuk menyertakannya dalam pembersihan.</string>
     <string name="storage_nothing_to_clean">Tidak ada yang perlu dibersihkan sekarang.</string>
     <string name="storage_selected">Dipilih: %1$s · %2$s → %3$s akan kosong</string>
     <string name="storage_cleaning">Membersihkan…</string>
@@ -4030,6 +4052,8 @@
     <string name="session_end_steam_try_x64">Anda dapat mencoba Setelan Steam → Klien Steam → x86-64 (eksperimental). Ini memerlukan unduhan tambahan dan mungkin berjalan lebih lambat.</string>
     <string name="session_end_fex_kernel">Kernel Linux pada perangkat ini (%1$s) tidak menyediakan register identifikasi CPU (cpuid), sehingga FEX tidak dapat menjalankan program x86 dan klien Steam x86-64.</string>
     <string name="session_end_vulkan_device">Driver grafis Linux tidak dapat menemukan perangkat Vulkan yang dapat digunakan. Pastikan driver GPU Linux yang dipilih mendukung GPU ini.</string>
+    <string name="session_end_gpu_device_lost">Driver grafis berhenti merespons (VK_ERROR_DEVICE_LOST). Coba matikan presentasi tanpa salin atau batasi kecepatan bingkai.</string>
+    <string name="session_end_gpu_device_lost_venus">Driver grafis berhenti merespons (VK_ERROR_DEVICE_LOST). Coba aktifkan Mali (Venus) di Penyiapan, matikan presentasi tanpa salin, atau batasi kecepatan bingkai.</string>
     <string name="session_end_gpu_unsupported">Sesi ini tidak dapat dimulai karena GPU ini tidak memiliki driver Vulkan Linux yang kompatibel dalam konfigurasi saat ini. Driver Adreno Turnip tidak dapat mengaktifkan dukungan untuk GPU MediaTek/Mali.</string>
     <string name="session_end_inet_blocked">Android memblokir akses jaringan DroidDeck, yang juga menghentikan koneksi lokal internal Steam. Izinkan akses jaringan atau data seluler untuk DroidDeck di Info aplikasi, lalu coba lagi.</string>
     <string name="setup_group_memory">Memori</string>
@@ -4264,6 +4288,7 @@
     <string name="wow_chat_voice">Ketik dengan suara</string>
     <string name="wow_chat_remember">Ingat pilihan ini</string>
     <string name="wow_chat_ask">Tanya setiap kali</string>
+    <string name="wow_chat_game">Ketik di dalam gim</string>
     <string name="wow_chat_send">Kirim</string>
     <string name="wow_chat_listening">Mendengarkan…</string>
     <string name="wow_chat_voice_unavailable">Ketik dengan suara tidak tersedia di perangkat ini.</string>
@@ -4676,14 +4701,9 @@
     <string name="drawer_open_steam_qam">Buka</string>
     <string name="report_problem">Laporkan masalah</string>
     <string name="report_problem_hint">Membagikan log sesi ini untuk laporan bug</string>
-    <string name="drawer_hint_steam">Kembali membuka menu ini · Kembali dua kali membuka menu Steam</string>
-    <string name="drawer_hint">Kembali membuka menu ini</string>
-    <string name="drawer_hint_button">%1$s membuka menu ini</string>
-    <string name="drawer_hint_steam_inverted">Kembali dua kali membuka menu ini · Kembali sekali membuka menu Steam</string>
     <string name="drawer_corner_tap">Ketukan sudut membuka menu ini</string>
     <string name="drawer_docked_menu_controller">Kontrol fisik dapat memakai layar bawah</string>
     <string name="drawer_corner_tap_hint">Ketuk dua kali sudut kanan atas, untuk perangkat tanpa tombol Kembali</string>
-    <string name="drawer_handle">Buka menu sesi</string>
     <string name="play_needs_you">Setelan menunggu Anda</string>
     <string name="library_accounts">Akun toko</string>
     <string name="library_account_sign_in">Masuk</string>
@@ -5135,6 +5155,9 @@
     <string name="npu_reset_title">Atur ulang penskala %1$s?</string>
     <string name="npu_reset_body">Penskala untuk gim ini akan dinonaktifkan.</string>
     <string name="npu_recheck">Periksa NPU lagi</string>
+    <string name="library_non_steam_games">Game non-Steam</string>
+    <string name="library_non_steam_game">Game non-Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Steam menyimpan opsi ini untuk pintasannya sendiri. Ubah di Steam.</string>
     <string name="apps_add_to_steam">Tambahkan ke Steam</string>
     <string name="apps_remove_from_steam">Hapus dari Steam</string>
     <string name="apps_steam_pairing_required">Pasangkan Debugging nirkabel di Setelan DroidDeck → Performa → Memori, lalu restart Steam.</string>

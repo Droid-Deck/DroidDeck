@@ -38,13 +38,15 @@ am start -n com.droiddeck.launcher/.FrontEndActivity -a android.intent.action.VI
 
 The data can be `droiddeck://game/<id>`, `steam://rungameid/<id>`, a bare id, or a `file://`, `content://` or absolute path to one of the files below.
 
+A non-Steam shortcut from Steam uses its 64-bit game ID, `(shortcut id << 32) | 0x02000000`, in links and `.steam` files.
+
 ## Game files
 
 **Frontend files** (the sync button at the top of the Games page) keeps a chosen folder filled with one file per installed game, named after the game, holding only its DroidDeck id. Steam and added games use `.steam`; store games use the store's own extension.
 
 | Extension | Games |
 | --- | --- |
-| `.steam` | Steam games and games added from a folder |
+| `.steam` | Steam games, non-Steam shortcuts from Steam and games added from a folder |
 | `.epic` `.gog` `.amazon` | Epic, GOG and Amazon games |
 | `.xbox` `.ubisoft` `.ea` `.rockstar` `.battlenet` `.itch` `.gamejolt` | Xbox, Ubisoft, EA, Rockstar, Battle.net, itch.io and Game Jolt games |
 
@@ -53,7 +55,7 @@ DroidDeck also reads files written by other apps:
 - A bare id in any of the extensions above, plus `.pcgame` and `.droiddeck`. For `.epic`, `.gog`, `.amazon` and `.pcgame`, an id DroidDeck does not know falls back to the store's product id (GOG) and then to the game's title from the file name.
 - Daijisho player templates (`.steamappid`) with a `[steamappid] <id>` line.
 - Windows Internet Shortcuts (`.url`) whose `URL=` is `steam://rungameid/<id>`.
-- `.exe` and `.bat` files. DroidDeck starts the library game whose folder holds the program. A program that belongs to no library game is not run; add its folder in DroidDeck first.
+- `.exe` and `.bat` files. DroidDeck starts the library game whose folder holds the program. A non-Steam shortcut from Steam never claims a program this way; it is reached by its game ID. A program that belongs to no library game is not run; add its folder in DroidDeck first.
 
 ## Frontend examples
 

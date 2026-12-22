@@ -24,6 +24,7 @@ class GameRequest(
     private fun owner(games: List<Library.SteamGame>, program: File): Library.SteamGame? {
         val path = program.path
         return games.mapNotNull { game ->
+            if (game.library == Library.STEAM_SHORTCUT) return@mapNotNull null
             val folder = game.gameFiles ?: return@mapNotNull null
             val dir = folder.absolutePath.takeIf { inside(path, it) }
                 ?: runCatching { folder.canonicalPath }.getOrNull()?.takeIf { inside(path, it) }

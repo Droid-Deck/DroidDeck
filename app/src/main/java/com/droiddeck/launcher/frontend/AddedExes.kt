@@ -26,6 +26,12 @@ object AddedExes {
     fun put(context: Context, entry: Entry) = write(context, list(context).filter { it.folder != entry.folder } + entry)
 
     @Synchronized
+    fun putIfAbsent(context: Context, entry: Entry) {
+        val entries = list(context)
+        if (entries.none { it.folder == entry.folder }) write(context, entries + entry)
+    }
+
+    @Synchronized
     fun drop(context: Context, folder: String) = write(context, list(context).filter { it.folder != folder })
 
     private fun write(context: Context, entries: List<Entry>) {

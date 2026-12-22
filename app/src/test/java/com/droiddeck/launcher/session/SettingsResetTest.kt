@@ -26,7 +26,7 @@ class SettingsResetTest {
     private val session get() = prefs("session")
 
     @Before fun clear() {
-        listOf("session", "controller", "input-profiles", "input-surfaces", "app-ui", "frame_gen", "steam_touch", "agent").forEach {
+        listOf("session", "controller", "input-profiles", "input-surfaces", "app-ui", "frame_gen", "steam_touch", "agent", "storage-cleanup").forEach {
             prefs(it).edit().clear().commit()
         }
     }
@@ -37,6 +37,7 @@ class SettingsResetTest {
         SessionPrefs.setDiskSpill(app, true)
         SessionPrefs.setPenSetting(app, "pen", SessionPrefs.PEN_TOUCH)
         SessionPrefs.setPenSetting(app, "penButton", SessionPrefs.PEN_BUTTON_OFF)
+        SessionPrefs.setPenPalm(app, false)
         SessionPrefs.setPenSeen(app)
         SessionPrefs.setUnfoldedControlsWithController(app, true)
         SessionPrefs.setNoXalia(app, false)
@@ -57,8 +58,12 @@ class SettingsResetTest {
         AppUiPrefs.setAndroidAppDisplay(app, AppUiPrefs.ANDROID_APP_DISPLAY_SECONDARY)
         FrameGen.set(app, FrameGen.Mode(FrameGen.ENGINE_DDFG, 3))
         prefs("steam_touch").edit().putBoolean("gyro", false).commit()
+        com.droiddeck.launcher.storage.StorageState.setKeepGameFiles(app, false)
 
         assertTrue(SettingsReset.resetAll(app, gameProfiles = false))
+
+        assertTrue(com.droiddeck.launcher.storage.StorageState.keepGameFiles)
+        assertTrue(prefs("storage-cleanup").getBoolean("keepGameFiles", false))
 
         assertEquals("graphite", SessionPrefs.theme(app))
         assertEquals(500, SessionPrefs.backDoubleTapMs(app))

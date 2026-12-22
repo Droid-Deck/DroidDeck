@@ -174,6 +174,18 @@ class DesktopSteamLaunchTest(unittest.TestCase):
         self.assertEqual(self.launch('desktop', 'bad').returncode, 64)
         self.assertFalse((self.session / 'steam-launch').exists())
 
+    def test_desktop_interface_shares_one_display_with_its_games(self):
+        source = (BIN / 'droiddeck-session').read_text()
+        setup = source[source.index('  [ "$mode" = steam ] && [ "${DD_STEAM_UI:-}" != desktop ] && args+=(-e)'):
+                       source.index('  [ "$mode" = steam ] && args+=(--default-touch-mode 4)')]
+        for ui, count, expected in [('', '', '-e --xwayland-count 2|1'), ('bigpicture', '', '-e --xwayland-count 2|1'),
+                                    ('desktop', '', '|'), ('desktop', '2', '--xwayland-count 2|1'), ('', '1', '-e|')]:
+            with self.subTest(ui=ui, count=count):
+                env = dict(self.env, DD_STEAM_UI=ui, DD_XWAYLAND_COUNT=count)
+                env.pop('STEAM_MULTIPLE_XWAYLANDS', None)
+                script = 'mode=steam; args=(); ' + setup + 'echo "${args[*]}|${STEAM_MULTIPLE_XWAYLANDS:-}"'
+                self.assertEqual(subprocess.check_output(['bash', '-c', script], env=env, text=True).strip(), expected)
+
     def test_cef_software_is_scoped_to_the_kde_client(self):
         source = (BIN / 'droiddeck-session').read_text()
         setup = source[source.index('    _dd_ui=(-gamepadui)'):source.index('    if [ "${DD_STEAM_UI:-}" != desktop ]; then')]
@@ -184,3 +196,21 @@ class DesktopSteamLaunchTest(unittest.TestCase):
                                                  env=env, text=True)
                 self.assertEqual('-cef-disable-gpu' in result, software)
                 self.assertEqual('-cef-use-angle=vulkan' in result, not software)
+
+    def test_the_arm64_desktop_client_runs_as_a_steam_deck_so_it_keeps_the_deck_channel(self):
+        source = (BIN / 'droiddeck-session').read_text()
+        setup = source[source.index('    _dd_ui=(-gamepadui)'):source.index('    export STEAMOS_STEAM_SHUTDOWN_SENTINEL=')]
+        cases = [
+            ('0', '1', 'desktop', ['-nobigpicture', '-steamdeck']),
+            ('0', '', 'desktop', ['-steamdeck']),
+            ('0', '1', 'bigpicture', ['-gamepadui', '-steamdeck', '-steamos3']),
+            ('1', '1', 'desktop', ['-nobigpicture']),
+            ('1', '1', 'bigpicture', ['-gamepadui', '-steamdeck', '-steamos3']),
+        ]
+        for x64, desktop, ui, flags in cases:
+            with self.subTest(x64=x64, desktop=desktop, ui=ui):
+                env = dict(self.env, steam_x64=x64, DD_DESKTOP=desktop, DD_STEAM_UI=ui, DD_VKBRIDGE='0')
+                env.pop('DD_X64_DECK', None)
+                result = subprocess.check_output(['bash', '-c', setup + '\nprintf "%s\\n" "${_dd_ui[@]}"'],
+                                                 env=env, text=True)
+                self.assertEqual(flags, [line for line in result.splitlines() if line.startswith('-')])
