@@ -8051,7 +8051,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         override fun run() {
             uiHandler.postDelayed(this, 1000)
             val session = SessionState.sessionId ?: return
-            if (checking || !eligible() || questRetryDialog != null) return
+            if (checking || !eligible()) return
+            questRetryDialog?.let { dialog ->
+                if (mailbox.pendingRetry(this@SessionActivity) == null) dialog.dismiss()
+                return
+            }
+            if (mailbox.takeInterruption(this@SessionActivity)) {
+                Toast.makeText(this@SessionActivity, R.string.steamvr_start_interrupted, Toast.LENGTH_LONG).show()
+            }
             val offer = mailbox.pendingRetry(this@SessionActivity)
             if (questInstallingFor != offer?.first) questInstallingFor = null
             if (offer != null) {
@@ -8185,12 +8192,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun steamVrAction(action: String, requestedAtNs: Long = SystemClock.elapsedRealtimeNanos()) {
-        if (action == "stop") {
-            pendingXrStartNs = 0L
-            questInstallingFor?.let { com.droiddeck.launcher.session.QuestSteamVrLaunch.cancelRetry(it) }
-            questInstallingFor = null
+        if (action == "stop") pendingXrStartNs = 0L
+        if (action == "start" || action == "stop") {
+            auraMenuPresentation?.close()
+            if (com.droiddeck.launcher.session.QuestExperimental.isSupported()) {
+                com.droiddeck.launcher.session.QuestSteamVrLaunch.menuRequest(requestedAtNs)
+                questInstallingFor = null
+                questRetryDialog?.dismiss()
+            }
         }
-        if (action == "start" || action == "stop") auraMenuPresentation?.close()
         if (action == "start" && com.droiddeck.launcher.session.QuestExperimental.isSupported()) {
             val session = SessionState.sessionId ?: return
             val generation = ++steamVrRequestGeneration
@@ -8198,7 +8208,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 if (session != SessionState.sessionId || generation != steamVrRequestGeneration ||
                     ended || isFinishing || isDestroyed || !SessionState.running || SessionState.stopRequested) return@checkQuestHelper
                 if (!resumed) {
-                    Log.i(TAG, "Quest SteamVR launch cancelled while the session screen was paused. Select Start again.")
+                    com.droiddeck.launcher.session.QuestSteamVrLaunch.menuStartInterrupted(requestedAtNs)
                     return@checkQuestHelper
                 }
                 if (helper == SteamVr.QuestHelper.READY && xrAgentReady()) launchQuestXr(requestedAtNs)

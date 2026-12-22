@@ -3450,6 +3450,7 @@
     <string name="cardboard_steamvr_unavailable">इस सेशन में उपलब्ध नहीं है।</string>
     <string name="steamvr_restart_and_retry">Steam को फिर से शुरू करें और SteamVR दोबारा खोलें।</string>
     <string name="steamvr_launch_not_ready">SteamVR तैयार नहीं है। दोबारा कोशिश करने पर भी समस्या बनी रहे तो Steam को फिर से शुरू करें।</string>
+    <string name="steamvr_start_interrupted">SteamVR शुरू होने में रुकावट आई। फिर से शुरू करें चुनें।</string>
     <string name="steamvr_quest_helper_override">DROIDDECK_VR_HELPER हटाएँ या ordered-v2 का समर्थन करने वाला सहायक प्रोग्राम इस्तेमाल करें, फिर Steam को फिर से शुरू करें।</string>
     <string name="steamvr_retry_stop">SteamVR अब भी चल रहा हो सकता है। इसे फिर से रोकने की कोशिश करें।</string>
     <string name="steamvr_cleanup_unconfirmed">SteamVR की सफ़ाई पूरी होने की पुष्टि नहीं हो सकी। सत्र का लॉग देखें।</string>

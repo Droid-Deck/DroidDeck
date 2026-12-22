@@ -3450,6 +3450,7 @@
     <string name="cardboard_steamvr_unavailable">Δεν είναι διαθέσιμο σε αυτή τη συνεδρία.</string>
     <string name="steamvr_restart_and_retry">Επανεκκινήστε το Steam και ανοίξτε ξανά το SteamVR.</string>
     <string name="steamvr_launch_not_ready">Το SteamVR δεν είναι έτοιμο. Αν αποτύχει και η επόμενη προσπάθεια, επανεκκινήστε το Steam.</string>
+    <string name="steamvr_start_interrupted">Η εκκίνηση του SteamVR διακόπηκε. Επιλέξτε ξανά «Έναρξη».</string>
     <string name="steamvr_quest_helper_override">Καταργήστε το DROIDDECK_VR_HELPER ή χρησιμοποιήστε βοηθητικό πρόγραμμα που υποστηρίζει ordered-v2 και επανεκκινήστε το Steam.</string>
     <string name="steamvr_retry_stop">Το SteamVR ίσως εκτελείται ακόμα. Δοκιμάστε να το σταματήσετε ξανά.</string>
     <string name="steamvr_cleanup_unconfirmed">Δεν ήταν δυνατή η επιβεβαίωση της ολοκλήρωσης της εκκαθάρισης του SteamVR. Ελέγξτε το αρχείο καταγραφής της συνεδρίας.</string>

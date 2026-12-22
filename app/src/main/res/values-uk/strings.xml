@@ -3512,6 +3512,7 @@
     <string name="cardboard_steamvr_unavailable">Недоступно в цій сесії.</string>
     <string name="steamvr_restart_and_retry">Перезапустіть Steam і знову запустіть SteamVR.</string>
     <string name="steamvr_launch_not_ready">SteamVR ще не готовий. Якщо повторна спроба не допоможе, перезапустіть Steam.</string>
+    <string name="steamvr_start_interrupted">Запуск SteamVR перервано. Знову виберіть «Запустити».</string>
     <string name="steamvr_quest_helper_override">Видаліть DROIDDECK_VR_HELPER або скористайтеся допоміжною програмою з підтримкою ordered-v2, а потім перезапустіть Steam.</string>
     <string name="steamvr_retry_stop">Можливо, SteamVR досі працює. Спробуйте зупинити його ще раз.</string>
     <string name="steamvr_cleanup_unconfirmed">Не вдалося підтвердити завершення очищення SteamVR. Перевірте журнал сеансу.</string>

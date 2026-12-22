@@ -133,7 +133,7 @@ class AndroidXrDefaultsTest {
         }
     }
 
-    @Test fun stagingRefusalSurvivesOneRecentSteamRestartOnlyAsAConfirmation() {
+    @Test fun stagingRefusalSurvivesInterruptedRestartsUntilTheReceiverAcceptsTheRetry() {
         val dir = Files.createTempDirectory("quest-restart").toFile()
         try {
             QuestSteamVrLaunch.beginSession(dir, 9, true, 50)
@@ -147,14 +147,59 @@ class AndroidXrDefaultsTest {
             QuestSteamVrLaunch.beginSession(dir, 9, true, 300)
             assertEquals(100L, QuestSteamVrLaunch.pendingRetry(dir))
             QuestSteamVrLaunch.beginSession(dir, 9, true, 400)
+            assertEquals(100L, QuestSteamVrLaunch.pendingRetry(dir))
+            assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir, 100))
+            QuestSteamVrLaunch.beginSession(dir, 9, true, 500)
+            assertEquals(null, QuestSteamVrLaunch.claimRequest(dir))
+            assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir, 100))
+            assertTrue(QuestSteamVrLaunch.receiverChecked(100, ready = true))
+            QuestSteamVrLaunch.beginSession(dir, 9, true, 600)
             assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir))
         } finally {
             dir.deleteRecursively()
         }
     }
 
+    @Test fun recoveredRetryExpiresEvenWhileThePromptIsVisible() {
+        val dir = Files.createTempDirectory("quest-expiry").toFile()
+        try {
+            QuestSteamVrLaunch.beginSession(dir, 9, true, 50)
+            File(dir, "xr-request").writeText("100")
+            assertEquals(null, QuestSteamVrLaunch.claimRequest(dir, ready = { false }))
+            QuestSteamVrLaunch.beginSession(dir, 9, true, 200)
+            assertEquals(100L, QuestSteamVrLaunch.pendingRetry(dir, 300_000_000_100L))
+            assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, 300_000_000_101L))
+            assertFalse(File(dir, "xr-retry-ns").exists())
+            assertEquals(null, QuestSteamVrLaunch.claimRequest(dir, 100))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun interruptedMenuStartIsReportedOnceWithoutStartingOrSurvivingANewerRequest() {
+        val dir = Files.createTempDirectory("quest-interrupted").toFile()
+        try {
+            QuestSteamVrLaunch.beginSession(dir, 9, true, 50)
+            QuestSteamVrLaunch.menuStartInterrupted(100)
+            assertTrue(QuestSteamVrLaunch.takeInterruption(dir))
+            assertFalse(QuestSteamVrLaunch.takeInterruption(dir))
+            assertEquals(null, QuestSteamVrLaunch.claimRequest(dir))
+            QuestSteamVrLaunch.menuStartInterrupted(150)
+            QuestSteamVrLaunch.menuRequest(200)
+            assertFalse(QuestSteamVrLaunch.takeInterruption(dir))
+            QuestSteamVrLaunch.menuStartInterrupted(250)
+            File(dir, "stopped-ns").writeText("300")
+            assertFalse(QuestSteamVrLaunch.takeInterruption(dir))
+            QuestSteamVrLaunch.menuStartInterrupted(350)
+            QuestSteamVrLaunch.beginSession(dir, 9, true, 400)
+            assertFalse(QuestSteamVrLaunch.takeInterruption(dir))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun staleCancelledAndSupersededRetriesDoNotCrossSessions() {
-        for (reason in listOf("cancel", "stop", "click", "reboot", "unknown", "expired", "desktop")) {
+        for (reason in listOf("cancel", "stop", "click", "menu", "start", "reboot", "unknown", "expired", "desktop")) {
             val dir = Files.createTempDirectory("quest-stale").toFile()
             try {
                 QuestSteamVrLaunch.beginSession(dir, 9, true, 50)
@@ -163,6 +208,8 @@ class AndroidXrDefaultsTest {
                 when (reason) {
                     "cancel" -> QuestSteamVrLaunch.cancelRetry(100)
                     "stop" -> File(dir, "stopped-ns").writeText("150")
+                    "menu" -> QuestSteamVrLaunch.menuRequest(150)
+                    "start" -> File(dir, "quest-request-ns").writeText("150")
                     "click" -> File(dir, "xr-request").writeText("150")
                 }
                 val boot = when (reason) { "reboot" -> 10; "unknown" -> null; else -> 9 }

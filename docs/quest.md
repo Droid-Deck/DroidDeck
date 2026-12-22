@@ -133,8 +133,9 @@ Closing the immersive activity stops SteamVR. The panel remains available for
 returning to the normal Steam session.
 If the Steam Library cannot launch SteamVR because the guest helper needs
 updating, restart Steam within five minutes of the click and choose Try again.
-The prompt keeps the original click time for one Steam restart. Cancel, a newer
-Start or Stop, and a headset reboot discard the offer.
+The prompt keeps the original click time across restarts for up to five minutes.
+Cancel, a newer Start or Stop, and a headset reboot discard the offer. SteamVR
+opens only after you confirm the retry.
 
 The immersive activity belongs to the Steam session that opened it. Ending that
 session closes XR; a failed startup or stopped SteamVR also returns to the panel
