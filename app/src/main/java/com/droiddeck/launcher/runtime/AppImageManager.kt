@@ -249,6 +249,9 @@ object AppImageManager {
         return id
     }
 
+    /** Whether [id] can be that of an import: what comes from a link may be anything. */
+    internal fun isId(id: String) = id.isNotEmpty() && '/' !in id && !id.startsWith(".")
+
     fun dir(context: Context, id: String) = File(root(context), id)
 
     /** What tells this import from a later one given the same id; one is made for an import from before they were kept. */
@@ -690,7 +693,7 @@ object AppImageManager {
      * [removed] runs when no import has [id] any more, before another may be given it.
      */
     fun remove(context: Context, id: String, instance: String?, removed: () -> Unit = {}): Boolean {
-        if (id.isEmpty() || '/' in id || id.startsWith(".")) return false
+        if (!isId(id)) return false
         val dir = File(root(context), id)
         fun gone() = synchronized(lock) { !dir.isDirectory.also { if (!it) removed() } }
         if (gone()) return true

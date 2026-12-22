@@ -327,6 +327,15 @@ class FrontEndIntentSupersedeTest {
     }
 
     @Test
+    fun aLinkToWhatIsNoImportWritesNothing() = withMigratableApp("some") { _ ->
+        val imports = File(LinuxRuntime.rootDir(activity), "opt/appimages/user")
+        File(imports, "some/sub").mkdirs()
+        for (id in listOf("..", ".", "", "some/sub")) open(activity, "appimage:$id")
+        waitFor { Thread.getAllStackTraces().keys.none { it.name == "user-app-link" } }
+        for (dir in listOf(imports.parentFile, imports, File(imports, "some/sub"))) assertFalse(File(dir, ".instance").exists())
+    }
+
+    @Test
     fun aLaunchOfNoImportIsNotSaved() {
         open(activity, "appimage:none")
         assertFalse(saved(activity).containsKey("user_app_launch"))

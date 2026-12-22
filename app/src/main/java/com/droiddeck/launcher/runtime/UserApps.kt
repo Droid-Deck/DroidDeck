@@ -100,7 +100,7 @@ object UserApps {
 
     /** The import that has [key] now, null when there is none or that cannot be recorded. */
     fun instanceOf(context: Context, key: String): String? =
-        if (isImport(key)) AppImageManager.instance(AppImageManager.dir(context, key.substringAfter(':'))) else null
+        key.substringAfter(':').takeIf { isImport(key) && AppImageManager.isId(it) }?.let { AppImageManager.instance(AppImageManager.dir(context, it)) }
 
     fun launches(program: String?): Boolean =
         program == SCRIPT_LAUNCHER || program == AppImageManager.LAUNCHER || program == FlatpakManager.LAUNCHER
