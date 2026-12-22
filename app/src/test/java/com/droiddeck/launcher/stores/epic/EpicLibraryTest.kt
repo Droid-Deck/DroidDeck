@@ -131,6 +131,10 @@ class EpicLibraryTest {
         val kept = EpicLibrary.listing(records, known) { _, _ -> null }
         assertEquals(listOf("Old"), kept.games.map { it.appName })
         assertFalse(kept.complete)
+        val offline = mapOf("Old" to EpicGame("Old", "ns", "c", "Old Game", canRunOffline = false, thirdPartyManagedApp = "EA app"))
+        val unlisted = EpicLibrary.listing(records, offline) { _, _ -> JSONObject() }.games.single()
+        assertFalse(unlisted.canRunOffline)
+        assertEquals("EA app", unlisted.thirdPartyManagedApp)
         val untitled = EpicLibrary.listing(records, emptyMap()) { _, _ -> JSONObject() }
         assertTrue(untitled.games.isEmpty())
         assertTrue(untitled.complete)

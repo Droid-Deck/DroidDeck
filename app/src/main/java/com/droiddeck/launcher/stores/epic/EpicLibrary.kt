@@ -34,6 +34,7 @@ object EpicLibrary {
     const val KEY_CACHE = "library_cache"
     const val KEY_SYNCED_AT = "library_synced_at"
     private const val THROTTLE_MS = 6 * 60 * 60 * 1000L
+    private const val INCOMPLETE_RETRY_MS = 30 * 60 * 1000L
     private const val MAX_SIZE = 1L shl 40
     private val OPAQUE_APP_NAME = Regex("[0-9a-fA-F]{32}")
 
@@ -139,7 +140,7 @@ object EpicLibrary {
             appName = appName,
             namespace = record.optString("namespace"),
             catalogItemId = record.optString("catalogItemId"),
-            title = d.optString("title", "").takeIf { it.isNotBlank() } ?: before?.title?.takeIf { before.catalogTitleKnown } ?: appName,
+            title = d.optString("title", "").takeIf { it.isNotBlank() } ?: before?.takeIf { it.catalogTitleKnown }?.title ?: appName,
             catalogTitleKnown = hasCatalogTitle(details, before),
             artCover = pick("tall", before?.artCover.orEmpty()),
             artSquare = pick("wide", before?.artSquare.orEmpty()),
@@ -175,7 +176,7 @@ object EpicLibrary {
             val record = records.optJSONObject(i) ?: continue
             val details = lookUp(i, record)
             val previous = before[record.optString("appName")]
-            if (hasCatalogTitle(details, previous)) games += gameFrom(record, details, previous)
+            if (hasCatalogTitle(details, previous)) games += gameFrom(record, details?.takeIf { it.length() > 0 }, previous)
             else if (details == null) complete = false
         }
         return Listing(visible(games), complete)
@@ -212,9 +213,8 @@ object EpicLibrary {
             }
             val shown = listed.games
             if (!listed.complete && shown.isEmpty()) return SyncResult.Failed(app.getString(R.string.stores_sync_failed))
-            val edit = prefs.edit().putString(KEY_CACHE, toCacheJson(shown))
-            if (listed.complete) edit.putLong(KEY_SYNCED_AT, System.currentTimeMillis()) else edit.remove(KEY_SYNCED_AT)
-            edit.apply()
+            val syncedAgo = if (listed.complete) 0L else THROTTLE_MS - INCOMPLETE_RETRY_MS
+            prefs.edit().putString(KEY_CACHE, toCacheJson(shown)).putLong(KEY_SYNCED_AT, System.currentTimeMillis() - syncedAgo).apply()
             return SyncResult.Ok(shown)
         } catch (e: Exception) {
             return SyncResult.Failed(e.message ?: context.getString(R.string.stores_sync_failed))
