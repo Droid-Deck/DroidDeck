@@ -149,10 +149,6 @@ int sched_setaffinity(pid_t pid, size_t size, const cpu_set_t *set) {
   NEXT(sched_setaffinity);
   return next_sched_setaffinity((pid_t)pm_pid_arg(pid), size, set);
 }
-int sched_getaffinity(pid_t pid, size_t size, cpu_set_t *set) {
-  NEXT(sched_getaffinity);
-  return next_sched_getaffinity((pid_t)pm_pid_arg(pid), size, set);
-}
 int sched_setscheduler(pid_t pid, int policy, const struct sched_param *param) {
   NEXT(sched_setscheduler);
   return next_sched_setscheduler((pid_t)pm_pid_arg(pid), policy, param);

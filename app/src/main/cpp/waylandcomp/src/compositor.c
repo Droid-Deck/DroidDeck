@@ -1296,6 +1296,7 @@ static void note_game_frame_gap(void) {
 }
 
 uint64_t droiddeck_game_frames(void) { return g_game_frames; }
+uint32_t droiddeck_output_refresh_mhz(void) { return (uint32_t)atomic_load(&g_output_refresh_mhz); }
 
 struct dmabuf_buffer *droiddeck_dmabuf_from_resource(struct wl_resource *buffer) { return get_dmabuf(buffer); }
 int droiddeck_dmabuf_fd(const struct dmabuf_buffer *b) { return b && b->n_planes > 0 ? b->fd[0] : -1; }
@@ -3327,6 +3328,7 @@ static int on_pictures_finished(int fd, uint32_t mask, void *data) {
 
 static void render_scene(int64_t scene_clock_ns) {
     sc_layer_begin_scene();
+    vkp_framegen_pace();
     g_scene_due_ns = scene_next_due(scene_clock_ns, g_scene_due_ns, g_fps_limit);
     if (atomic_load(&g_stream_on)) {
         g_dirty_since_ns = 0;
@@ -3686,7 +3688,7 @@ static void on_commit_idle(void *data) {
 
 static const char *bfi_blocked(void) {
     if (atomic_load(&g_stream_on)) return "the picture is being streamed";
-    if (vkp_framegen_active()) return "frame generation is on";
+    if (vkp_framegen_armed()) return "frame generation is on";
     if (vkp_cardboard_active()) return "Cardboard VR is on";
     if (vkp_quest_layer_presentation()) return "this headset composes its own layers";
     if (g_scene_layer_only) return "the game's frames cannot be imported, so it is shown on its own display layer";
