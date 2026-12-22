@@ -50,8 +50,11 @@
 #include <ucontext.h>
 #include <unistd.h>
 
+#include "../linuxfs/preload/pidmap.h"
+#include "step.h"
+
 #define SNAP_MAGIC 0x33706e7364644444ULL  // "DDdsnp3"
-#define MAX_PROCS 256
+#define MAX_PROCS PM_PROCESSES
 #define MAX_THREADS 1024
 #define MAX_VMAS 65536
 // a process's descriptors: each needs a temporary one above RESTORER_FD_BASE during its restore (see the
@@ -142,6 +145,7 @@ struct snap_run {
 #define RUN_SWAPPED (1ULL << 63)
 
 static int32_t seen_as(int32_t real);
+static const struct pm_start *seen_starts;
 
 struct snap_fd {
   int32_t fd, kind, obj, status_flags, cloexec, pad;
@@ -179,7 +183,7 @@ struct snap_epoll {
 struct snap_proc {
   int32_t vpid, vppid, vpgid, vsid, parent;  // parent: index in the set, -1 when outside it
   int32_t nthreads, nvmas, nfds, nruns, umask_value;
-  uint32_t limits_read, pad;
+  uint32_t limits_read, start_lo;  // field 22 in the two former padding words, zero in older snapshots
   uint64_t brk;
   // The memory layout the kernel keeps for /proc/<pid>/cmdline, environ and the heap's growth: start_code,
   // end_code, start_data, end_data, start_brk, start_stack, arg_start, arg_end, env_start, env_end.
@@ -195,7 +199,8 @@ struct snap_proc {
   struct rlimit limits[RLIM_NLIMITS];
   char cwd[PATH_LEN];
   char comm[16];
-  int32_t cmdline_len, pad2;
+  int32_t cmdline_len;
+  uint32_t start_hi;
   char cmdline[2048];  // its arguments, NUL-separated: the restorer runs with them, so /proc/<pid>/cmdline shows them
 };
 
@@ -302,6 +307,7 @@ static void plan_clock_shift(int64_t saved_mono, int64_t saved_boot) {
 
 struct barrier {
   int32_t ready, go, failed, pad;
+  int32_t children[MAX_PROCS];
 };
 
 static struct snap_set set;
@@ -378,6 +384,8 @@ static void die(const char *fmt, ...) {
 #define EXIT_UNTOUCHED 75
 // The same, for a session that cannot be saved however often it is tried: the app does not try again.
 #define EXIT_REFUSED 76
+// A retry could publish the temporary register or signal state of a failed step.
+#define EXIT_INCOMPLETE 77
 
 static void give_up_with(int code, const char *fmt, va_list ap) {
   char line[512];
@@ -405,6 +413,13 @@ static void refuse(const char *fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
   give_up_with(EXIT_REFUSED, fmt, ap);
+  va_end(ap);
+}
+
+static void incomplete(const char *fmt, ...) {
+  va_list ap;
+  va_start(ap, fmt);
+  give_up_with(EXIT_INCOMPLETE, fmt, ap);
   va_end(ap);
 }
 
@@ -677,6 +692,14 @@ static int regs_set(pid_t tid, int type, void *buf, size_t len) {
 
 static long peek_mem(uint64_t addr, void *buf, size_t len) { return syscall(SYS_pread64, mem_fd, buf, len, addr); }
 
+static const char *dump_dir;
+static int objdata = -1;
+
+// SessionSnapshots can retry an interrupted inspection until the first step or injected call.
+static void begin_dump_changes(void) {
+  if (objdata < 0) objdata = open_out(dump_dir, "objects.data");
+}
+
 // Runs one system call in a stopped thread and puts its registers back.
 static long inject(pid_t tid, long nr, long a0, long a1, long a2, long a3) {
   struct user_pt_regs saved, regs;
@@ -692,23 +715,35 @@ static long inject(pid_t tid, long nr, long a0, long a1, long a2, long a3) {
   // the signal queued back afterwards, so neither the call's result nor the signal is lost.
   siginfo_t held[8];
   int nheld = 0, stepped = 0;
+  const char *failed = NULL;
+  begin_dump_changes();
   for (int attempt = 0; attempt < 8 && !stepped; attempt++) {
-    if (regs_set(tid, NT_PRSTATUS, &regs, sizeof(regs)) != 0) die("set regs of %d", tid);
-    if (ptrace(PTRACE_SINGLESTEP, tid, 0, 0) != 0) die("step %d", tid);
+    if (regs_set(tid, NT_PRSTATUS, &regs, sizeof(regs)) != 0) {
+      failed = "set regs";
+      break;
+    }
     int status;
-    if (waitpid(tid, &status, __WALL) != tid || !WIFSTOPPED(status)) die("thread %d left during a call", tid);
-    stepped = WSTOPSIG(status) == SIGTRAP;
+    stepped = step_stopped(tid, &status);
+    if (stepped < 0) {
+      failed = "single-step";
+      break;
+    }
     if (!stepped && ptrace(PTRACE_GETSIGINFO, tid, 0, &held[nheld]) == 0) nheld++;
   }
   struct user_pt_regs after;
-  if (regs_get(tid, NT_PRSTATUS, &after, sizeof(after)) != 0) die("regs of %d", tid);
-  if (regs_set(tid, NT_PRSTATUS, &saved, sizeof(saved)) != 0) die("restore regs of %d", tid);
+  if (!failed && regs_get(tid, NT_PRSTATUS, &after, sizeof(after)) != 0) failed = "read regs";
+  int error = errno;
+  int regs_lost = regs_set(tid, NT_PRSTATUS, &saved, sizeof(saved)) != 0;
+  if (regs_lost) error = errno;
   // A signal a kill or tgkill sent cannot be queued from another process with its siginfo; tgkill keeps it
   // pending, with this process named as its sender.
   for (int i = 0; i < nheld; i++)
     if (syscall(SYS_rt_tgsigqueueinfo, target, tid, held[i].si_signo, &held[i]) != 0 &&
         syscall(SYS_tgkill, target, tid, held[i].si_signo) != 0)
       say("thread %d: signal %d could not be given back: %s", tid, held[i].si_signo, strerror(errno));
+  if (regs_lost || stepped == STEP_MASK_LOST)
+    incomplete("thread %d: could not restore %s: %s", tid, regs_lost ? "registers" : "signal mask", strerror(error));
+  if (failed) die("thread %d: could not %s during a call: %s", tid, failed, strerror(error));
   return stepped ? (long)after.regs[0] : -EINTR;
 }
 
@@ -725,12 +760,17 @@ static int seized_has(pid_t tid) {
   return 0;
 }
 
-static int process_alive(pid_t pid) {
+static int process_state(pid_t pid) {
   char path[64], text[512];
   snprintf(path, sizeof(path), "/proc/%d/stat", pid);
   if (read_text(path, text, sizeof(text)) <= 0) return 0;
   char *s = strrchr(text, ')');
-  return s && s[2] != 'Z' && s[2] != 'X';
+  return s && s[1] == ' ' ? s[2] : 0;
+}
+
+static int process_alive(pid_t pid) {
+  int state = process_state(pid);
+  return state && state != 'Z' && state != 'X';
 }
 
 static int task_alive(pid_t pid, pid_t tid) {
@@ -960,9 +1000,11 @@ static void step_to_call(pid_t tid, struct user_pt_regs *r, uint64_t ranges[][2]
       if (n) say("thread %d stepped %d instructions on to a call (nr %llu)", tid, n, (unsigned long long)r->regs[8]);
       return;
     }
-    if (ptrace(PTRACE_SINGLESTEP, tid, 0, 0) != 0 || waitpid(tid, &status, __WALL) != tid || !WIFSTOPPED(status))
-      give_up("thread %d could not be stepped to a call: %s", tid, strerror(errno));
-    if (WSTOPSIG(status) != SIGTRAP) {
+    begin_dump_changes();
+    int stepped = step_stopped(tid, &status);
+    if (stepped == STEP_MASK_LOST) incomplete("thread %d: could not restore signal mask: %s", tid, strerror(errno));
+    if (stepped < 0) give_up("thread %d could not be stepped to a call: %s", tid, strerror(errno));
+    if (!stepped) {
       // let go of the thread with the signal it stopped for: delivered as it came, siginfo and all
       int sig = WSTOPSIG(status);
       if (ptrace(PTRACE_DETACH, tid, 0, (void *)(long)sig) != 0) {
@@ -1062,7 +1104,7 @@ static void dump_process_info(struct snap_proc *p) {
     p->vppid = seen_as(ppid);
     p->vpgid = seen_as(pgid);
     p->vsid = seen_as(sid);
-    // fields 26-28 and 45-51 of the line, counted from the state (field 3) after the name
+    // fields 22, 26-28 and 45-51 of the line, counted from the state (field 3) after the name
     unsigned long long f[52] = {0};
     int n = 3;
     for (char *t = s ? s + 2 : NULL; t && *t && n < 52; n++) {
@@ -1071,6 +1113,9 @@ static void dump_process_info(struct snap_proc *p) {
       if (t) t++;
     }
     if (n >= 52) {
+      uint64_t start = pm_start_time(seen_starts, p->vpid, target, f[22]);
+      p->start_lo = (uint32_t)start;
+      p->start_hi = (uint32_t)(start >> 32);
       const int at[10] = {26, 27, 45, 46, 47, 28, 48, 49, 50, 51};
       for (int i = 0; i < 10; i++) p->layout[i] = f[at[i]];
       p->layout_read = 1;
@@ -1225,10 +1270,10 @@ static int obj_new(int kind, uint64_t dev, uint64_t ino) {
   return set.nobjs++;
 }
 
-static int objdata = -1;
 static uint64_t objdata_off;
 
 static void obj_append(struct snap_obj *o, const void *buf, size_t len) {
+  begin_dump_changes();
   if (o->data_len == 0) o->data_off = objdata_off;
   write_all(objdata, buf, len);
   o->data_len += len;
@@ -2151,18 +2196,6 @@ static pid_t parent_of(pid_t pid) {
 // This process and the ones named with --exclude stay out of a dump, with their descendants.
 static pid_t excluded[17];
 static int nexcluded;
-// The preload's pid table (pidmap.c)
-struct pm_entry {
-  int32_t virt, real;
-};
-struct pm_table {
-  uint64_t magic;
-  int32_t count, fresh;
-  struct pm_entry e[16384];
-};
-#define PM_MAGIC 0x70616d6469706464ULL
-#define PM_FRESH_BASE 0x400000
-
 static pid_t dump_root;  // --root: the process the session was started as (its real id, or the one a restore's coordinator names)
 
 // A session that was restored before runs with new ids, while its programs go on seeing the ones they had
@@ -2178,8 +2211,10 @@ static void load_seen_ids(void) {
   int fd = open(path, O_RDONLY | O_CLOEXEC);
   if (fd < 0) return;
   struct pm_table *t = malloc(sizeof(*t));
-  if (t && read(fd, t, sizeof(*t)) >= (ssize_t)offsetof(struct pm_table, e) && t->magic == PM_MAGIC) {
-    nseen_ids = t->count < 16384 ? t->count : 16384;
+  ssize_t len = t ? read(fd, t, sizeof(*t)) : -1;
+  if (len >= (ssize_t)offsetof(struct pm_table, starts) && t->magic == PM_MAGIC) {
+    nseen_ids = t->count < PM_ENTRIES ? t->count : PM_ENTRIES;
+    if (len == sizeof(*t)) seen_starts = t->starts;
     seen_fresh = t->fresh;
     seen_ids = t->e;
     say("ids as the programs see them: %d from the last restore", nseen_ids);
@@ -2196,7 +2231,7 @@ static int32_t seen_as(int32_t real) {
   for (int32_t i = 0; i < nseen_ids; i++)
     if (seen_ids[i].virt == real) {
       // a new process with an id an old one is seen as: a fresh one, as the preload would give it
-      if (nseen_ids >= 16384) return real;
+      if (nseen_ids >= PM_ENTRIES) return real;
       seen_ids[nseen_ids].real = real;
       seen_ids[nseen_ids].virt = PM_FRESH_BASE + seen_fresh++;
       return seen_ids[nseen_ids++].virt;
@@ -2205,7 +2240,7 @@ static int32_t seen_as(int32_t real) {
 }
 #define ROOT_NAME "ddroot:"  // a restore's coordinator, named after the restored root it stands for
 
-// The session log's writer (droiddeck-log-writer, a bash script, and the gnudd it runs) stays out too: a
+// The session log's writer (including gnudd in older sessions) stays out too: a
 // restored session's output goes to the restorer's log.
 static int log_writer(pid_t pid) {
   char path[64], text[512] = "";
@@ -2493,9 +2528,9 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
   read_clock_shift(set.shift_ns);
   set.mono_ns = clock_ns(CLOCK_MONOTONIC) + set.shift_ns[0];
   set.boot_ns = clock_ns(CLOCK_BOOTTIME) + set.shift_ns[1];
+  dump_dir = dir;
   step_all_to_calls(list, count);
   note_shared_files(list, count);
-  objdata = open_out(dir, "objects.data");
   stopped = clock_ns(CLOCK_MONOTONIC);
   for (int i = 0; i < count; i++) {
     struct snap_proc *p = &procs[i];
@@ -2577,6 +2612,7 @@ static int cmd_dump(const char *dir, int kill_after, pid_t *roots, int nroots) {
       if (objs[i].kind == OBJ_SOCKET && sock_dups[i] >= 0)
         setsockopt(sock_dups[i], SOL_SOCKET, SO_LINGER, &(struct linger){1, 0}, sizeof(struct linger));
   pair_sockets();
+  begin_dump_changes();
   syscall(SYS_close, objdata);
   int out = open_out(dir, "set");
   write_all(out, &set, sizeof(set));
@@ -2758,6 +2794,7 @@ static void load_set(void) {
   int in = open_in(snapdir, "set");
   read_all(in, &set, sizeof(set), 0);
   if (set.magic != SNAP_MAGIC) die("%s is not a snapshot", snapdir);
+  if (set.nprocs < 1 || set.nprocs > MAX_PROCS) die("invalid snapshot process count %d", set.nprocs);
   procs = xcalloc((size_t)set.nprocs, sizeof(*procs));
   objs = xcalloc((size_t)set.nobjs + 1, sizeof(*objs));
   epolls = xcalloc((size_t)set.nepoll + 1, sizeof(*epolls));
@@ -3423,6 +3460,14 @@ static void stand_in_vdso(uint64_t live, uint64_t live_end, const struct snap_vm
 
 static struct pm_table *pm_table;
 
+static uint64_t live_start(void) {
+  char text[1024];
+  if (read_text("/proc/self/stat", text, sizeof(text)) <= 0) return 0;
+  char *s = strrchr(text, ')');
+  for (int field = 2; s && field < 22; field++) s = strchr(s + 1, ' ');
+  return s ? strtoull(s + 1, NULL, 10) : 0;
+}
+
 static void pm_register(int32_t virt, int32_t real) {
   if (!pm_table) {
     long p = syscall(SYS_mmap, 0, sizeof(struct pm_table), PROT_READ | PROT_WRITE, MAP_SHARED, PIDMAP_FD, 0);
@@ -3430,7 +3475,7 @@ static void pm_register(int32_t virt, int32_t real) {
     pm_table = (struct pm_table *)p;
   }
   int32_t i = __atomic_fetch_add(&pm_table->count, 1, __ATOMIC_ACQ_REL);
-  if (i < 16384) {
+  if (i < PM_ENTRIES) {
     pm_table->e[i].real = real;
     __atomic_store_n(&pm_table->e[i].virt, virt, __ATOMIC_RELEASE);
   }
@@ -3452,7 +3497,7 @@ static long reopen_pidfd(int32_t vpid) {
   if (!in_set || !pm_table) return syscall(SYS_pidfd_open, vpid, 0);
   for (int waited = 0; waited < 20000; waited += 5) {
     int32_t n = __atomic_load_n(&pm_table->count, __ATOMIC_ACQUIRE);
-    for (int32_t i = 0; i < n && i < 16384; i++)
+    for (int32_t i = 0; i < n && i < PM_ENTRIES; i++)
       if (__atomic_load_n(&pm_table->e[i].virt, __ATOMIC_ACQUIRE) == vpid)
         return syscall(SYS_pidfd_open, pm_table->e[i].real, 0);
     struct timespec ms = {0, 5000000};
@@ -3613,9 +3658,22 @@ static void restore_process(int index) {
   restore_in_place(index);
 }
 
+struct stack_room {
+  uint64_t start, end;
+};
+
+static int guest_mapping(uint64_t start, uint64_t end, struct stack_room room) {
+  // The kernel can keep the restorer's [stack] label. The next save must include
+  // the guest's extra stack pages even if they are a separate, unnamed mapping.
+  if (overlaps(start, end, room.start, room.end)) return 1;
+  for (int v = 0; v < nvmas; v++)
+    if (overlaps(start, end, vmas[v].start, vmas[v].end)) return 1;
+  return 0;
+}
+
 // Every mapping of this process that is not one of the saved process's is the restorer's own: listed for
 // the next save (see load_own_ranges). No libc here beyond syscall(): the process's own is in place.
-static void mark_own_memory(void) {
+static void mark_own_memory(struct stack_room room) {
   size_t size = 16 + (size_t)OWN_MAX * 16;
   long at = syscall(SYS_mmap, 0, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   if ((unsigned long)at > -4096UL) return;
@@ -3639,9 +3697,7 @@ static void mark_own_memory(void) {
         else if (ch >= 'a' && ch <= 'f') range[which] = range[which] * 16 + (uint64_t)(ch - 'a' + 10);
         else which++;
       }
-      int saved = 0;
-      for (int v = 0; v < nvmas && !saved; v++) saved = range[0] < vmas[v].end && range[1] > vmas[v].start;
-      if (!saved && n < OWN_MAX) {
+      if (!guest_mapping(range[0], range[1], room) && n < OWN_MAX) {
         table[1 + 2 * n] = range[0];
         table[2 + 2 * n] = range[1];
         n++;
@@ -3698,7 +3754,10 @@ static void restore_in_place(int index) {
   // Children are forked here, so the kernel sees the same parents.
   for (int c = 0; c < set.nprocs; c++)
     if (procs[c].parent == index) spawn_process(c);
-  pm_register(p->vpid, (int32_t)syscall(SYS_getpid));
+  int32_t real_pid = (int32_t)syscall(SYS_getpid);
+  pm_register(p->vpid, real_pid);
+  uint64_t saved_start = (uint64_t)p->start_hi << 32 | p->start_lo;
+  if (saved_start) pm_table->starts[index] = (struct pm_start){p->vpid, real_pid, saved_start, live_start()};
   if (p->vsid == p->vpid) syscall(SYS_setsid);
   else if (p->vpgid == p->vpid) syscall(SYS_setpgid, 0, 0);
 
@@ -3803,6 +3862,7 @@ static void restore_in_place(int index) {
   }
   // The kernel grew the main thread's stack on demand; the restored one is an ordinary mapping of the size
   // it had, so the room it may still grow into is reserved below it (a child forked later would overflow it).
+  struct stack_room extra = {0};
   for (int i = 0; i < nvmas; i++) {
     struct snap_vma *v = &vmas[i];
     if (v->kind != VMA_ANON || strcmp(v->path, "[stack]")) continue;
@@ -3815,6 +3875,7 @@ static void restore_in_place(int index) {
       long got = syscall(SYS_mmap, v->start - room, room, PROT_READ | PROT_WRITE,
                          MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
       if (got == (long)(v->start - room)) {
+        extra = (struct stack_room){v->start - room, v->start};
         say("stack %llx-%llx may grow by %llu KB", (unsigned long long)v->start, (unsigned long long)v->end,
             (unsigned long long)(room >> 10));
         break;
@@ -3874,7 +3935,7 @@ static void restore_in_place(int index) {
   }
   if (p->rewatch_addr) ((void (*)(void))p->rewatch_addr)();
   if (p->shift_addr) ((int (*)(int64_t, int64_t))p->shift_addr)(clock_shift[0], clock_shift[1]);
-  mark_own_memory();
+  mark_own_memory(extra);
   // glibc's own idea of the break, made the kernel's (raised above the saved heap at the start, see
   // raise_break()): its heap then grows from there as from a foreign sbrk, and shrinks only what it grew.
   if (kernel_break)
@@ -3961,6 +4022,19 @@ static void spawn_process(int index) {
     execv(self_path, args);
     die("exec: %s", strerror(errno));
   }
+  __atomic_store_n(&bar->children[index], (int32_t)pid, __ATOMIC_RELEASE);
+}
+
+// A restored parent waits for go and cannot reap a child that died before ready.
+// The coordinator cannot waitpid that child, and kill(pid, 0) succeeds for a zombie.
+static int failed_restore_child(void) {
+  for (int i = 0; i < set.nprocs; i++) {
+    pid_t pid = __atomic_load_n(&bar->children[i], __ATOMIC_ACQUIRE);
+    if (pid <= 0) continue;
+    int state = process_state(pid);
+    if (state == 'Z' || state == 'X' || (!state && kill(pid, 0) < 0 && errno == ESRCH)) return i;
+  }
+  return -1;
 }
 
 /* ------------------------------------------------------ dma-buf broker */
@@ -4531,10 +4605,13 @@ static int cmd_restore(void) {
   syscall(SYS_dup3, pmfd, PIDMAP_FD, 0);
   syscall(SYS_close, pmfd);
   int bfd = (int)syscall(SYS_memfd_create, "ddsnap-barrier", 0);
-  syscall(SYS_ftruncate, bfd, (long)sizeof(struct barrier));
-  syscall(SYS_dup3, bfd, BARRIER_FD, 0);
-  syscall(SYS_close, bfd);
+  if (bfd < 0 || syscall(SYS_ftruncate, bfd, (long)sizeof(struct barrier)) != 0) die("create the barrier");
+  if (bfd != BARRIER_FD) {
+    if (syscall(SYS_dup3, bfd, BARRIER_FD, 0) < 0) die("set the barrier fd");
+    syscall(SYS_close, bfd);
+  }
   bar = mmap(NULL, sizeof(struct barrier), PROT_READ | PROT_WRITE, MAP_SHARED, BARRIER_FD, 0);
+  if (bar == MAP_FAILED) die("map the barrier");
   create_objects();
   resume_directaudio();
   int broker = broker_listen();
@@ -4563,9 +4640,13 @@ static int cmd_restore(void) {
     if (ready >= set.nprocs) break;
     if (__atomic_load_n(&bar->failed, __ATOMIC_ACQUIRE)) die("a process could not be restored (its reason is above)");
     struct pollfd pfd = {service, POLLIN, 0};
-    if (poll(&pfd, 1, 200) > 0) {
+    int activity = poll(&pfd, 1, 200);
+    if (activity > 0) {
       int conn = accept4(service, NULL, NULL, SOCK_CLOEXEC);
       if (conn >= 0) serve_objects(conn);
+    } else if (!activity && ready == __atomic_load_n(&bar->ready, __ATOMIC_ACQUIRE)) {
+      int child = failed_restore_child();
+      if (child >= 0) die("child %d (%s) died while being restored", procs[child].vpid, procs[child].comm);
     }
     int status;
     if (waitpid(-1, &status, WNOHANG) > 0) die("a process died while being restored (status %x)", status);

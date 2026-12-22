@@ -1311,6 +1311,29 @@ class Ubisoft(unittest.TestCase):
         folder = store.windows_path(str(self.folder)).replace('\\', '\\\\')
         self.assertIn('"GamePath"="%s\\\\"' % folder, reg)
 
+    def test_manifest_registry_expands_install_dir_with_trailing_separator_or_subpath(self):
+        self.runtime()
+        registry = [
+            {'key': r"HKEY_LOCAL_MACHINE\SOFTWARE\Ubisoft\Assassin's Creed\InstallDir",
+             'values': [{'name': '$INSTALL_DIR\\', 'value': ''}]},
+            {'key': r"HKEY_LOCAL_MACHINE\SOFTWARE\Ubisoft\Assassin's Creed\GameUpdate\installdir",
+             'values': [{'name': '$INSTALL_DIR/', 'value': ''}]},
+            {'key': r"HKEY_LOCAL_MACHINE\SOFTWARE\Ubisoft\Assassin's Creed\ExePath",
+             'values': [{'name': r'$INSTALL_DIR\AssassinsCreed_Dx10.exe', 'value': ''}]},
+            {'key': r"HKEY_LOCAL_MACHINE\SOFTWARE\Ubisoft\Assassin's Creed\FallbackValue",
+             'values': [{'name': '', 'value': '$INSTALL_DIR\\'}]},
+        ]
+        answer = dict(self.answer(), registry=registry, language='en-US')
+        result = self.prepare(lambda *_a, **_k: answer)
+        self.assertEqual('runtime present, registered 109, 8 manifest value(s), session ready', result)
+        reg = (self.compat_data / 'pfx/system.reg').read_text()
+        folder = store.windows_path(str(self.folder)).replace('\\', '\\\\')
+        self.assertIn('"InstallDir"="%s\\\\"' % folder, reg)
+        self.assertIn('"installdir"="%s\\\\"' % folder, reg)
+        self.assertIn('"ExePath"="%s\\\\AssassinsCreed_Dx10.exe"' % folder, reg)
+        self.assertIn('"FallbackValue"="%s\\\\"' % folder, reg)
+        self.assertNotIn('$INSTALL_DIR', reg)
+
 
 class BattleNetLaunchOptions(unittest.TestCase):
     TOKEN = '01' * 120

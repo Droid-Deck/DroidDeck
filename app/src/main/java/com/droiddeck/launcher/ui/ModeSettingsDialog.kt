@@ -260,7 +260,9 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
         val landscapeChoice = sessionDisplay.effectiveChoice(s.resolution, s.resolutionPortrait, false)
         val portraitChoice = sessionDisplay.effectiveChoice(s.resolution, s.resolutionPortrait, true)
         val activeChoice = if (portraitWindow) portraitChoice else landscapeChoice
-        val displaySize = sessionDisplay.resolveChoice(s.panelSize, activeChoice, portrait)
+        val displaySize = if (controlsBelow && s.mode == SessionService.MODE_STEAM && activeChoice == sessionDisplay.MATCH_SCREEN)
+            sessionDisplay.steamControlsSize(if (portraitWindow) shortSide else longSide, if (portraitWindow) longSide else shortSide)
+        else sessionDisplay.resolveChoice(s.panelSize, activeChoice, portrait)
         SettingsGroup(stringResource(R.string.display_session)) {
             ResolutionRow(host, "resolution", stringResource(R.string.display_resolution_landscape), s.resolution, landscapeChoice,
                 com.droiddeck.launcher.session.SessionDisplay.LINK_PORTRAIT,
@@ -269,9 +271,7 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
             ResolutionRow(host, "resolution-portrait", stringResource(R.string.display_resolution_portrait), s.resolutionPortrait, portraitChoice,
                 com.droiddeck.launcher.session.SessionDisplay.LINK_LANDSCAPE,
                 if (sessionDisplay.isLink(s.resolution)) portraitChoice else sessionDisplay.orientCustom(s.resolution, true),
-                s.panelSize, a.onResolutionPortrait, portrait = true,
-                defaultChoice = if (s.mode == SessionService.MODE_STEAM) sessionDisplay.DEFAULT_STEAM_PORTRAIT_RESOLUTION
-                    else sessionDisplay.DEFAULT_RESOLUTION)
+                s.panelSize, a.onResolutionPortrait, portrait = true)
             s.picturePositionLandscape?.let { position ->
                 PicturePositionRow(host, position, key = "picture-position-landscape",
                     labelRes = R.string.display_picture_position_landscape) { a.onPicturePosition(false, it) }
@@ -325,7 +325,10 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
             if (SessionPrefs.upscalerIsSpatial(s.upscaler) && s.frameGen.engine != FrameGen.ENGINE_OFF) {
                 // This dialog reads no session's state, so the line states Auto's rule and names no order in use.
                 val orderHint = if (s.upscaleFrameGenOrder == SessionPrefs.UPSCALE_ORDER_AUTO) {
-                    stringResource(SessionPrefs.autoUpscaleOrderRule(s.upscaler, s.frameGen))
+                    stringResource(SessionPrefs.autoUpscaleOrderRule(
+                        s.upscaler, s.frameGen,
+                        lsfg4 = FrameGen.lsfgModel(LocalContext.current) == FrameGen.LSFG_MODEL_4,
+                    ))
                 } else null
                 ChoiceRow(
                     host, "upscale-framegen-order", stringResource(R.string.display_upscale_order), orderHint,
@@ -418,8 +421,8 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
     }
     if (tab == SheetTab.SESSION) {
         SettingsGroup(stringResource(R.string.mode_session)) {
-            ChoiceRow(
-                host, "suspend", stringResource(R.string.mode_suspend),
+            SuspendPolicyRow(
+                host, stringResource(R.string.mode_suspend),
                 stringResource(R.string.mode_suspend_hint),
                 listOf(
                     SessionPrefs.SUSPEND_AUTO to stringResource(R.string.common_auto),
@@ -430,14 +433,14 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 ) else emptyList(),
                 s.suspendPolicy,
                 note = stringResource(if (steam) R.string.mode_suspend_steam_note else R.string.mode_suspend_note),
-                onPick = a.onSuspendPolicy,
+                steam = steam, onPick = a.onSuspendPolicy,
             )
             if (steam && s.suspendPolicy != SessionPrefs.SUSPEND_NEVER) ToggleRow(
                 host, "background-downloads", stringResource(R.string.mode_background_downloads),
                 stringResource(R.string.mode_background_downloads_hint),
                 s.steamDownloadsInBackground, onChange = a.onSteamDownloadsInBackground,
             )
-            if (s.suspendPolicy != SessionPrefs.SUSPEND_NEVER || s.diskSpill) ToggleRow(
+            if (SessionPrefs.DISK_SPILL_AVAILABLE && (s.suspendPolicy != SessionPrefs.SUSPEND_NEVER || s.diskSpill)) ToggleRow(
                 host, "disk-spill", stringResource(R.string.mode_disk_spill),
                 stringResource(R.string.mode_disk_spill_hint), s.diskSpill, onChange = a.onDiskSpill,
             )

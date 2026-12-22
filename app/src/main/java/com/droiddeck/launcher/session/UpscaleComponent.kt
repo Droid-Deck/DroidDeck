@@ -634,7 +634,7 @@ object UpscaleComponent {
         val panel = SessionDisplay.panelSize(context)
         val mode = SessionPrefs.displayMode(context, if (noSteam) SessionService.MODE_RUN else SessionService.MODE_STEAM,
             if (noSteam) NoSteamLaunch.PROTON_RUN else null)
-        SessionDisplay.resolveChoice(panel, SessionPrefs.resolutionChoice(context, mode, panel))
+        SessionDisplay.resolveChoice(panel, SessionPrefs.resolutionChoice(context, mode, panel, nativeSteamDefault = !noSteam))
     }.getOrElse { SessionDisplay.screenSize(SessionDisplay.panelSize(context)) }
 
     /** What the layer reports, if it wrote in the last few seconds and since the last launch scan. */
