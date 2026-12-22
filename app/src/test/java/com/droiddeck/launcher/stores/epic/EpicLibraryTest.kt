@@ -166,6 +166,13 @@ class EpicLibraryTest {
         assertEquals(null, EpicLibrary.toCatalogItem(app, plain).logoUrl)
     }
 
+    @Test fun storeUrlResolvesFromCache() {
+        val plain = EpicGame("Old", "ns", "c", "Old")
+        EpicPrefs.get(app).edit().putString("url_Old", "https://store.epicgames.com/en-US/p/old-game").commit()
+        assertEquals("https://store.epicgames.com/en-US/p/old-game", EpicLibrary.toCatalogItem(app, plain).storeUrl)
+        assertEquals("https://store.epicgames.com/en-US/p/old-game", EpicLibrary.resolveStoreUrl(app, EpicLibrary.toCatalogItem(app, plain)))
+    }
+
     @Test fun signOutForgetsOnlyTheLibrary() {
         EpicPrefs.get(app).edit().putString(EpicLibrary.KEY_CACHE, "[]").putLong(EpicLibrary.KEY_SYNCED_AT, 1L)
             .putString("cloud_template_Fig", "{AppData}/x").commit()
