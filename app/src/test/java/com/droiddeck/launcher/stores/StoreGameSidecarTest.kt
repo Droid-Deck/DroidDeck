@@ -245,4 +245,26 @@ class StoreGameSidecarTest {
         assertEquals("\"two words\"", StoreLaunch.quoteArg("two words"))
         assertEquals("-x=\"a b\"", StoreLaunch.quoteArg("-x=\"a b\""))
     }
+
+    @Test fun anUpdateWaitsForTheRemovalAndDoesNotBringTheGameBack() {
+        val root = java.nio.file.Files.createTempDirectory("sidecar-removal").toFile()
+        try {
+            val game = java.io.File(root, "Celeste")
+            sample.write(game)
+            var saved: StoreGameSidecar? = sample
+            val update = Thread { saved = StoreGameSidecar.update(game) { it.copy(installVersion = "2.0") } }
+            StoreGameSidecar.withoutUpdates {
+                update.start()
+                update.join(200)
+                assertTrue(update.isAlive)
+                StoreInstalls.deleteTree(game)
+            }
+            update.join(5000)
+            assertFalse(update.isAlive)
+            assertNull(saved)
+            assertFalse(game.exists())
+        } finally {
+            StoreInstalls.deleteTree(root)
+        }
+    }
 }
