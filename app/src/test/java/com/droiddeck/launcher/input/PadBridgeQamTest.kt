@@ -427,6 +427,22 @@ class PadBridgeQamTest {
         assertFalse(bridge.onKeyEvent(key(second, KeyEvent.KEYCODE_BUTTON_X)))
     }
 
+    @Test fun stickMovementWaitsForAControllerToSettleButTheDpadDoesNot() {
+        val pad = controller(id = 10)
+        bridge.controllerAdded()
+        motion(pad, MotionEvent.AXIS_X, 0.8f)
+        assertEquals(PadBridge.NO_CONTROLLER, PadBridge.controllerForSlot(0))
+        motion(pad, MotionEvent.AXIS_HAT_X, 1f)
+        assertEquals(pad.id, PadBridge.controllerForSlot(0))
+        val second = controller(id = 11)
+        bridge.controllerAdded()
+        motion(second, MotionEvent.AXIS_X, 0.8f)
+        assertNull(JoyConPadTest.RecordingWriter.pads[1])
+        advance(PadBridge.CONTROLLER_SETTLE_MS)
+        motion(second, MotionEvent.AXIS_X, 0.8f)
+        assertEquals(second.id, PadBridge.controllerForSlot(1))
+    }
+
     @Test fun inputFromAPlayerDoesNotSeatSettlingControllersEarly() {
         val player = controller(id = 10)
         bridge.onKeyEvent(key(player, KeyEvent.KEYCODE_BUTTON_X))

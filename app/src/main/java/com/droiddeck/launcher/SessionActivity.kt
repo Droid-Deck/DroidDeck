@@ -1064,7 +1064,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             logInputDevice("connected", deviceId)
             if (!penSeen && InputDevice.getDevice(deviceId)?.let { PenStream.isPenDevice(it.sources) } == true) notePenSeen()
             joyConVr?.refresh()
-            padBridge?.controllerAdded()
+            if (InputDevice.getDevice(deviceId)?.let(PadBridge::isFromController) != false) padBridge?.controllerAdded()
             refreshControls()
             updatePointerCapture()
             requestRelativeMouse()

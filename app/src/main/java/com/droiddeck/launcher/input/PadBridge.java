@@ -475,20 +475,33 @@ public final class PadBridge {
 
     /** Device ids rise in connection order; a Joy-Con shares its slot with one of the other side. */
     private boolean earlierControllersFillSlots(InputDevice device) {
-        int side = JoyCon.side(device);
         int free = 0;
+        int[] lone = new int[2];
         for (int slot = firstPlayerSlot(); slot < SLOTS; slot++) {
             InputDevice owner = owners[slot] == NO_CONTROLLER ? null : InputDevice.getDevice(owners[slot]);
-            if (owner == null) free++;
-            else if (side >= 0 && partners[slot] == NO_CONTROLLER && JoyCon.side(owner) == 1 - side) return false;
+            InputDevice partner = partners[slot] == NO_CONTROLLER ? null : InputDevice.getDevice(partners[slot]);
+            if (owner != null && partner != null) continue;
+            InputDevice only = owner != null ? owner : partner;
+            if (only == null) free++;
+            else if (JoyCon.side(only) >= 0) lone[JoyCon.side(only)]++;
         }
-        int earlier = 0;
         for (int deviceId : InputDevice.getDeviceIds()) {
             InputDevice other = InputDevice.getDevice(deviceId);
             if (deviceId >= device.getId() || !isFromController(other) || excluded.test(deviceId) || playerSlot(deviceId) >= 0) continue;
-            if (side < 0 || JoyCon.side(other) != 1 - side) earlier++;
+            int side = JoyCon.side(other);
+            if (side >= 0 && lone[1 - side] > 0) {
+                lone[1 - side]--;
+                continue;
+            }
+            free--;
+            if (side >= 0) lone[side]++;
         }
-        return earlier >= free;
+        int side = JoyCon.side(device);
+        return free <= 0 && (side < 0 || lone[1 - side] == 0);
+    }
+
+    private static boolean pressesHat(MotionEvent event) {
+        return Math.abs(event.getAxisValue(MotionEvent.AXIS_HAT_X)) > 0.5f || Math.abs(event.getAxisValue(MotionEvent.AXIS_HAT_Y)) > 0.5f;
     }
 
     private int playerSlot(int deviceId) {
@@ -812,6 +825,7 @@ public final class PadBridge {
             return false;
         }
         if (event.getAction() != MotionEvent.ACTION_MOVE) return false;
+        if (controllersSettling && playerSlot(device.getId()) < 0 && !pressesHat(event)) return true;
         int slot = inputSlotFor(device);
         if (slot < 0) return false;
         if (event.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD) {
