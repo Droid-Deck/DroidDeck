@@ -10,4 +10,19 @@ int main()
 	assert( cursor_in_window( 930, 290, false ) == 640 );
 	assert( cursor_in_window( 10, -40, false ) == 50 );
 	assert( cursor_in_window( 640, 290, true ) == 640 );
+
+	const int origins[] = { 0, 290, -40 };
+	for ( int origin : origins )
+	{
+		for ( int position = origin; position <= origin + 900; position += 75 )
+		{
+			const int inside = cursor_in_window( position, origin, false );
+			const float scale = 1.5f, offset = 285.0f;
+			assert( cursor_on_output( inside, 900, scale, offset, false ) == inside * scale + offset );
+			const float picture = offset + zoom_shift( 900, inside, scale );
+			const float arrow = cursor_on_output( inside, 900, scale, offset, true );
+			assert( arrow == picture + inside * scale );
+			assert( arrow == 450 * scale + offset );
+		}
+	}
 }

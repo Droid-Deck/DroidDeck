@@ -593,8 +593,12 @@ input never moved the game pointer while direct touch (`SDL_FINGERDOWN`) still w
 
 Since upstream a563226 a game window keeps its X11 position while it is composited at the origin. The drawn cursor
 comes from `XQueryPointer` in screen coordinates, so it appeared shifted by the window's position and could not reach
-the window's top and left. `MouseCursor::paint` now subtracts that position. A constraint's cursor hint is already
-relative to its window and is used as it is. `tools/gamescope/tests/cursor-in-window.cpp` covers the rule.
+the window's top and left. `MouseCursor::paint` now works with the pointer's place inside the window. This undoes the
+cursor half of a563226, which took the origin as 0 for both; its other half, leaving the window where the game put it,
+stays. While zoomed, the picture was centred with the same screen coordinates, so the centre was off by the window's
+position; it now uses the place inside the window too, and the arrow and the picture agree. A constraint's cursor hint
+and the position kept while the cursor has no image are already relative to the window and are used as they are.
+`tools/gamescope/tests/cursor-in-window.cpp` covers the rule, zoomed and not.
 
 ## 0155 HDR formats the host cannot scan out are composited instead of refused
 

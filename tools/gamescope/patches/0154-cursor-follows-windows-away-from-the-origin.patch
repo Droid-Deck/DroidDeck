@@ -1,23 +1,90 @@
+diff --git a/src/cursor_in_window.h b/src/cursor_in_window.h
+new file mode 100644
+index 0000000..a799059
 --- /dev/null
 +++ b/src/cursor_in_window.h
-@@ -0,0 +1,6 @@
+@@ -0,0 +1,16 @@
 +#pragma once
 +
 +static inline int cursor_in_window( int position, int windowOrigin, bool bWindowLocal )
 +{
 +	return bWindowLocal ? position : position - windowOrigin;
 +}
++
++static inline float zoom_shift( int size, int cursorInWindow, float scale )
++{
++	return ( size / 2 - cursorInWindow ) * scale;
++}
++
++static inline float cursor_on_output( int cursorInWindow, int size, float scale, float offset, bool bZoomed )
++{
++	return cursorInWindow * scale + offset + ( bZoomed ? zoom_shift( size, cursorInWindow, scale ) : 0.0f );
++}
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 0bbe9aa..6e6270b 100644
 --- a/src/steamcompmgr.cpp
 +++ b/src/steamcompmgr.cpp
-@@ -86,6 +86,7 @@
+@@ -83,6 +83,7 @@
+ #include <inttypes.h>
+ 
+ #include "main.hpp"
++#include "cursor_in_window.h"
  #include "wlserver.hpp"
  #include "rendervulkan.hpp"
  #include "steamcompmgr.hpp"
-+#include "cursor_in_window.h"
- #include "focus_placement.h"
- #include "mangoapp_config.h"
- #include "vblankmanager.hpp"
-@@ -2546,13 +2547,8 @@
+@@ -2058,6 +2059,7 @@ void MouseCursor::UpdatePosition()
+ 	if ( pConstraint && pConstraint->current.cursor_hint.enabled )
+ 	{
+ 		m_bConstrained = true;
++		m_bWindowLocal = true;
+ 		m_x = pConstraint->current.cursor_hint.x;
+ 		m_y = pConstraint->current.cursor_hint.y;
+ 		wlserver_unlock();
+@@ -2068,6 +2070,7 @@ void MouseCursor::UpdatePosition()
+ 
+ 	if ( m_imageEmpty )
+ 	{
++		m_bWindowLocal = true;
+ 		m_x = wlserver.mouse_surface_cursorx;
+ 		m_y = wlserver.mouse_surface_cursory;
+ 		wlserver_unlock();
+@@ -2097,6 +2100,7 @@ void MouseCursor::UpdatePosition()
+ 	               &win_x, &win_y,
+ 	               &mask );
+ 
++	m_bWindowLocal = false;
+ 	if ( root_x != m_x || root_y != m_y )
+ 	{
+ 		m_x = root_x;
+@@ -2337,6 +2341,16 @@ int MouseCursor::y() const
+ 	return m_y;
+ }
+ 
++int MouseCursor::XInWindow( steamcompmgr_win_t *window ) const
++{
++	return cursor_in_window( m_x, window->GetGeometry().nX, m_bWindowLocal );
++}
++
++int MouseCursor::YInWindow( steamcompmgr_win_t *window ) const
++{
++	return cursor_in_window( m_y, window->GetGeometry().nY, m_bWindowLocal );
++}
++
+ bool MouseCursor::getTexture()
+ {
+ 	uint64_t ulConnectorId = 0;
+@@ -2508,8 +2522,8 @@ void MouseCursor::paint(steamcompmgr_win_t *window, steamcompmgr_win_t *fit, str
+ 	if ( !gamescope::CursorImageShouldBePainted( m_imageEmpty, wlserver.bCursorHidden ) )
+ 		return;
+ 
+-	int winX = x();
+-	int winY = y();
++	int winX = XInWindow( window );
++	int winY = YInWindow( window );
+ 
+ 	// Also need new texture
+ 	if (!getTexture()) {
+@@ -2546,19 +2560,8 @@ void MouseCursor::paint(steamcompmgr_win_t *window, steamcompmgr_win_t *fit, str
  	cursorOffsetY = (currentOutputHeight - sourceHeight * currentScaleRatio_y) / 2.0f;
  
  	// Actual point on scaled screen where the cursor hotspot should be.
@@ -28,8 +95,57 @@
 -	int32_t winOriginY = isFocusWindow ? 0 : window->GetGeometry().nY;
 -	scaledX = (winX - winOriginX) * currentScaleRatio_x + cursorOffsetX;
 -	scaledY = (winY - winOriginY) * currentScaleRatio_y + cursorOffsetY;
-+	scaledX = cursor_in_window( winX, window->GetGeometry().nX, m_bConstrained ) * currentScaleRatio_x + cursorOffsetX;
-+	scaledY = cursor_in_window( winY, window->GetGeometry().nY, m_bConstrained ) * currentScaleRatio_y + cursorOffsetY;
+-
+-	if ( zoomScaleRatio != 1.0 )
+-	{
+-		scaledX += ((sourceWidth / 2) - winX) * currentScaleRatio_x;
+-		scaledY += ((sourceHeight / 2) - winY) * currentScaleRatio_y;
+-	}
++	scaledX = cursor_on_output( winX, sourceWidth, currentScaleRatio_x, cursorOffsetX, zoomScaleRatio != 1.0 );
++	scaledY = cursor_on_output( winY, sourceHeight, currentScaleRatio_y, cursorOffsetY, zoomScaleRatio != 1.0 );
  
- 	if ( zoomScaleRatio != 1.0 )
- 	{
+ 	bool bNested = GetBackend()->GetCurrentMouseConnector() && GetBackend()->GetCurrentMouseConnector()->GetNestedHints();
+ 	if ( !bNested )
+@@ -2815,8 +2818,8 @@ paint_window_commit( const gamescope::Rc<commit_t> &lastCommit, steamcompmgr_win
+ 
+ 		if ( zoomScaleRatio != 1.0 )
+ 		{
+-			baseXOffset += (((int)baseWidth / 2) - (cursor ? cursor->x() : 0)) * baseScaleRatio_x;
+-			baseYOffset += (((int)baseHeight / 2) - (cursor ? cursor->y() : 0)) * baseScaleRatio_y;
++			baseXOffset += zoom_shift( baseWidth, cursor ? cursor->XInWindow( scaleW ) : 0, baseScaleRatio_x );
++			baseYOffset += zoom_shift( baseHeight, cursor ? cursor->YInWindow( scaleW ) : 0, baseScaleRatio_y );
+ 		}
+ 	}
+ 
+@@ -2835,8 +2838,8 @@ paint_window_commit( const gamescope::Rc<commit_t> &lastCommit, steamcompmgr_win
+ 
+ 		if ( zoomScaleRatio != 1.0 )
+ 		{
+-			drawXOffset += (((int)baseWidth / 2) - (cursor ? cursor->x() : 0)) * baseScaleRatio_x;
+-			drawYOffset += (((int)baseHeight / 2) - (cursor ? cursor->y() : 0)) * baseScaleRatio_y;
++			drawXOffset += zoom_shift( baseWidth, cursor ? cursor->XInWindow( scaleW ) : 0, baseScaleRatio_x );
++			drawYOffset += zoom_shift( baseHeight, cursor ? cursor->YInWindow( scaleW ) : 0, baseScaleRatio_y );
+ 		}
+ 	}
+ 
+diff --git a/src/steamcompmgr.hpp b/src/steamcompmgr.hpp
+index ae8716c..cc08cd5 100644
+--- a/src/steamcompmgr.hpp
++++ b/src/steamcompmgr.hpp
+@@ -104,6 +104,8 @@ public:
+ 	void WatchCornerPark();
+ 
+ 	bool IsConstrained() const { return m_bConstrained; }
++	int XInWindow( steamcompmgr_win_t *window ) const;
++	int YInWindow( steamcompmgr_win_t *window ) const;
+ private:
+ 
+ 	bool getTexture();
+@@ -119,6 +121,7 @@ private:
+ 
+ 	int m_x = 0, m_y = 0;
+ 	bool m_bConstrained = false;
++	bool m_bWindowLocal = false;
+ 	uint64_t m_ulLastPointerQuery = 0;
+ 	int m_hotspotX = 0, m_hotspotY = 0;
+ 
