@@ -198,6 +198,7 @@ class DesktopSteamLaunchTest(unittest.TestCase):
         for x64, desktop, ui, flags in cases:
             with self.subTest(x64=x64, desktop=desktop, ui=ui):
                 env = dict(self.env, steam_x64=x64, DD_DESKTOP=desktop, DD_STEAM_UI=ui, DD_VKBRIDGE='0')
+                env.pop('DD_X64_DECK', None)
                 result = subprocess.check_output(['bash', '-c', setup + '\nprintf "%s\\n" "${_dd_ui[@]}"'],
                                                  env=env, text=True)
                 self.assertEqual(flags, [line for line in result.splitlines() if line.startswith('-')])
