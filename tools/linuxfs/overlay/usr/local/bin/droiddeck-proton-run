@@ -524,6 +524,10 @@ def environment(env, target, tool_folder, root, window=False, game_id=None):
         env.update(SteamAppId="0", STEAM_COMPAT_APP_ID="0", SteamGameId=game, SteamOverlayGameId=game)
     if game_id:
         env.update(SteamGameId=game_id, SteamOverlayGameId=game_id)
+    # Wine sees DroidDeck's pads as Steam virtual pads (28de:11ff), and SDL2 ignores those unless Steam sets this.
+    # Setting it also makes SDL skip the ignore list, so a configured list wins.
+    if not env.get("SDL_GAMECONTROLLER_IGNORE_DEVICES"):
+        env.setdefault("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD", "1")
     if window:
         env.setdefault("PROTON_USE_WINED3D", "1")
         env.update(DESKTOP_GL)
@@ -622,7 +626,7 @@ def main(argv):
         return 69
     folder, command = available[name]
     os.makedirs(target.compatdata, exist_ok=True)
-    env = environment(os.environ, target, folder, root, window, game_id)
+    env = environment({**os.environ, **extra}, target, folder, root, window, game_id)
     env.update(extra)
     if not argv:
         install = env["STEAM_COMPAT_INSTALL_PATH"]
