@@ -30,7 +30,6 @@ internal class MangoReadings(
 
     private val cpuTimes = HashMap<String, LongArray>()
     private val cpuPercents = HashMap<String, Int>()
-    private val statFields = LongArray(10)
     private var primeCpu = false
 
     fun pauseCpu() {
@@ -46,6 +45,7 @@ internal class MangoReadings(
 
     @JvmOverloads
     fun cpu(stat: File = statFile()): Cpu? {
+        val statFields = LongArray(10)
         var total: Int? = null
         val cores = ArrayList<Int>()
         val ok = runCatching {
