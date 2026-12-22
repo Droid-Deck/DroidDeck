@@ -77,6 +77,31 @@ class BwrapSpawnerTest {
         assertEquals("x11", x11["SDL_VIDEODRIVER"])
     }
 
+    @Test fun sdlPinnedToPipewireUsesTheSessionsPulseServer() {
+        val pulse = "unix:/run/flatpak/pulse/native"
+        val pinned = mutableMapOf("SDL_AUDIODRIVER" to "pipewire", "PULSE_SERVER" to pulse)
+        BwrapSpawner.sdlAudioOnPulse(pinned)
+        assertEquals("pulseaudio", pinned["SDL_AUDIODRIVER"])
+        val sdl3 = mutableMapOf("SDL_AUDIO_DRIVER" to "PipeWire, alsa", "PULSE_SERVER" to pulse)
+        BwrapSpawner.sdlAudioOnPulse(sdl3)
+        assertEquals("pulseaudio,alsa", sdl3["SDL_AUDIO_DRIVER"])
+    }
+
+    @Test fun otherSdlAudioChoicesAreKept() {
+        val noPulse = mutableMapOf("SDL_AUDIODRIVER" to "pipewire")
+        BwrapSpawner.sdlAudioOnPulse(noPulse)
+        assertEquals(mapOf("SDL_AUDIODRIVER" to "pipewire"), noPulse)
+        val pulse = "unix:/run/flatpak/pulse/native"
+        for (choice in listOf("pipewire,pulseaudio", "alsa", "dummy")) {
+            val env = mutableMapOf("SDL_AUDIODRIVER" to choice, "PULSE_SERVER" to pulse)
+            BwrapSpawner.sdlAudioOnPulse(env)
+            assertEquals(choice, env["SDL_AUDIODRIVER"])
+        }
+        val unset = mutableMapOf("PULSE_SERVER" to pulse)
+        BwrapSpawner.sdlAudioOnPulse(unset)
+        assertEquals(mapOf("PULSE_SERVER" to pulse), unset)
+    }
+
     @Test fun sourcesNamedByTheirKernelPathReachTheSessionsMounts() {
         val files = "/data/user/0/com.droiddeck.launcher/files"
         val kernel = "/data/data/com.droiddeck.launcher/files"
