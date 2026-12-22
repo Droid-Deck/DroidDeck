@@ -3276,6 +3276,8 @@
     <string name="stores_sync_gog_unreachable">Неуспешно свързване с GOG</string>
     <string name="stores_sync_gog_unreadable">Библиотеката ви в GOG не можа да се прочете</string>
     <string name="stores_registering">Регистриране в Steam…</string>
+    <string name="mode_steam_deck_identity">Нека Steam разпознава това устройство като Steam Deck</string>
+    <string name="mode_steam_deck_identity_hint">Влиза в сила от следващата сесия. Приятелите може да виждат иконата на Steam Deck, а игрите да използват настройките му.</string>
     <string name="mode_client_arch">Клиент на Steam</string>
     <string name="mode_client_arch_fex">FEX %1$s</string>
     <string name="mode_client_arch_arm64">ARM64</string>

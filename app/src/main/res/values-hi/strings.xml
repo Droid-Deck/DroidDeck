@@ -3276,6 +3276,8 @@
     <string name="stores_sync_gog_unreachable">GOG से कनेक्ट नहीं हो सका</string>
     <string name="stores_sync_gog_unreadable">आपकी GOG लाइब्रेरी पढ़ी नहीं जा सकी</string>
     <string name="stores_registering">Steam में रजिस्टर हो रहा है…</string>
+    <string name="mode_steam_deck_identity">Steam को इस डिवाइस की पहचान Steam Deck के रूप में करने दें</string>
+    <string name="mode_steam_deck_identity_hint">अगले सत्र से लागू होगा। दोस्तों को Steam Deck का आइकन दिख सकता है और गेम इसकी सेटिंग्स इस्तेमाल कर सकते हैं।</string>
     <string name="mode_client_arch">Steam क्लाइंट</string>
     <string name="mode_client_arch_fex">FEX %1$s</string>
     <string name="mode_client_arch_arm64">ARM64</string>

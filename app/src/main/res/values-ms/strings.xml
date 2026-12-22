@@ -3246,6 +3246,8 @@
     <string name="stores_sync_gog_unreachable">Tidak dapat menyambung ke GOG</string>
     <string name="stores_sync_gog_unreadable">Pustaka GOG anda tidak dapat dibaca</string>
     <string name="stores_registering">Mendaftar dengan Steam…</string>
+    <string name="mode_steam_deck_identity">Benarkan Steam mengenal pasti peranti ini sebagai Steam Deck</string>
+    <string name="mode_steam_deck_identity_hint">Berkuat kuasa pada sesi seterusnya. Rakan boleh melihat ikon Steam Deck dan permainan mungkin menggunakan tetapan Steam Deck.</string>
     <string name="mode_client_arch">Klien Steam</string>
     <string name="mode_client_arch_fex">FEX %1$s</string>
     <string name="mode_client_arch_arm64">ARM64</string>

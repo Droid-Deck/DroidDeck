@@ -3265,6 +3265,8 @@
     <string name="stores_sync_gog_unreachable">GOG konnte nicht erreicht werden</string>
     <string name="stores_sync_gog_unreadable">Deine GOG-Bibliothek konnte nicht gelesen werden</string>
     <string name="stores_registering">Wird bei Steam registriert…</string>
+    <string name="mode_steam_deck_identity">Steam dieses Gerät als Steam Deck erkennen lassen</string>
+    <string name="mode_steam_deck_identity_hint">Gilt ab der nächsten Sitzung. Freunde können das Steam Deck-Symbol sehen und Spiele können Steam Deck-Einstellungen verwenden.</string>
     <string name="mode_client_arch">Steam-Client</string>
     <string name="mode_client_arch_fex">FEX %1$s</string>
     <string name="mode_client_arch_arm64">ARM64</string>

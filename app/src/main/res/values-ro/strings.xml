@@ -3307,6 +3307,8 @@
     <string name="stores_sync_gog_unreachable">Nu s-a putut contacta GOG</string>
     <string name="stores_sync_gog_unreadable">Biblioteca ta GOG nu a putut fi citită</string>
     <string name="stores_registering">Se înregistrează la Steam…</string>
+    <string name="mode_steam_deck_identity">Permite ca Steam să identifice acest dispozitiv ca Steam Deck</string>
+    <string name="mode_steam_deck_identity_hint">Se aplică de la următoarea sesiune. Prietenii pot vedea pictograma Steam Deck, iar jocurile pot folosi setările acestuia.</string>
     <string name="mode_client_arch">Client Steam</string>
     <string name="mode_client_arch_fex">FEX %1$s</string>
     <string name="mode_client_arch_arm64">ARM64</string>

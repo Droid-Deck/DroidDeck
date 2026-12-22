@@ -3246,6 +3246,8 @@
     <string name="stores_sync_gog_unreachable">เชื่อมต่อกับ GOG ไม่ได้</string>
     <string name="stores_sync_gog_unreadable">ไม่สามารถอ่านคลังเกม GOG ของคุณได้</string>
     <string name="stores_registering">กำลังลงทะเบียนกับ Steam…</string>
+    <string name="mode_steam_deck_identity">ให้ Steam ระบุว่าอุปกรณ์นี้เป็น Steam Deck</string>
+    <string name="mode_steam_deck_identity_hint">มีผลในเซสชันถัดไป เพื่อนอาจเห็นไอคอน Steam Deck และเกมอาจใช้การตั้งค่าของ Steam Deck</string>
     <string name="mode_client_arch">ไคลเอนต์ Steam</string>
     <string name="mode_client_arch_fex">FEX %1$s</string>
     <string name="mode_client_arch_arm64">ARM64</string>

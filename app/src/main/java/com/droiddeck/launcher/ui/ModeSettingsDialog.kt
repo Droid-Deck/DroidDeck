@@ -630,6 +630,15 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
             ) {
                 SecondaryButton(stringResource(R.string.mode_steam_repair_button), enabled = !s.steamRepairQueued, onClick = a.onSteamRepair)
             }
+            val context = LocalContext.current
+            var deckIdentity by remember(context) { mutableStateOf(SessionPrefs.steamDeckIdentity(context)) }
+            ToggleRow(
+                host, "steam-deck-identity", stringResource(R.string.mode_steam_deck_identity),
+                stringResource(R.string.mode_steam_deck_identity_hint), deckIdentity,
+            ) { enabled ->
+                SessionPrefs.setSteamDeckIdentity(context, enabled)
+                deckIdentity = enabled
+            }
             if (s.steamClientArch != null) ChoiceRow(
                 host, "clientArch", stringResource(R.string.mode_client_arch),
                 clientArchHint(stringResource(R.string.common_applies_next_session), x64FexVersion(LocalContext.current)),

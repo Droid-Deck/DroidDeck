@@ -1718,6 +1718,15 @@ class SessionService : Service() {
             binds.add(hwmon.dir.path + ":/sys/class/hwmon")
         }
         binds.addAll(CpuCacheSysfs.binds(File(filesDir, "session/sys/cpu-cache")))
+        if (SessionState.mode == MODE_STEAM) {
+            try {
+                binds.addAll(SteamDeckIdentity.binds(
+                    File(filesDir, "session/steam-deck-identity"), SessionState.steamClientArch, SessionPrefs.steamDeckIdentity(this),
+                ))
+            } catch (e: java.io.IOException) {
+                Log.w(TAG, "Could not prepare Steam Deck identity", e)
+            }
+        }
         val cpuStat = CpuStatComponent(File(filesDir, "session/proc-stat"))
         if (cpuStat.prepare()) {
             cpuStat.attach(this)

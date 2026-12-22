@@ -3276,6 +3276,8 @@
     <string name="stores_sync_gog_unreachable">Δεν ήταν δυνατή η σύνδεση με το GOG</string>
     <string name="stores_sync_gog_unreadable">Δεν ήταν δυνατή η ανάγνωση της βιβλιοθήκης σας στο GOG</string>
     <string name="stores_registering">Εγγραφή στο Steam…</string>
+    <string name="mode_steam_deck_identity">Να αναγνωρίζει το Steam αυτή τη συσκευή ως Steam Deck</string>
+    <string name="mode_steam_deck_identity_hint">Ισχύει από την επόμενη συνεδρία. Οι φίλοι μπορεί να βλέπουν το εικονίδιο του Steam Deck και τα παιχνίδια να χρησιμοποιούν τις ρυθμίσεις του.</string>
     <string name="mode_client_arch">Πελάτης Steam</string>
     <string name="mode_client_arch_fex">FEX %1$s</string>
     <string name="mode_client_arch_arm64">ARM64</string>

@@ -3246,6 +3246,8 @@
     <string name="stores_sync_gog_unreachable">GOG에 연결할 수 없습니다</string>
     <string name="stores_sync_gog_unreadable">GOG 라이브러리를 읽을 수 없습니다</string>
     <string name="stores_registering">Steam에 등록 중…</string>
+    <string name="mode_steam_deck_identity">Steam에서 이 기기를 Steam Deck으로 인식하도록 허용</string>
+    <string name="mode_steam_deck_identity_hint">다음 세션부터 적용됩니다. 친구에게 Steam Deck 아이콘이 표시되고 게임에 Steam Deck 설정이 적용될 수 있습니다.</string>
     <string name="mode_client_arch">Steam 클라이언트</string>
     <string name="mode_client_arch_fex">FEX %1$s</string>
     <string name="mode_client_arch_arm64">ARM64</string>

@@ -3239,6 +3239,8 @@
     <string name="stores_sync_gog_unreachable">無法連線至 GOG</string>
     <string name="stores_sync_gog_unreadable">無法讀取你的 GOG 遊戲庫</string>
     <string name="stores_registering">正在向 Steam 註冊…</string>
+    <string name="mode_steam_deck_identity">讓 Steam 將目前裝置識別為 Steam Deck</string>
+    <string name="mode_steam_deck_identity_hint">下次工作階段生效。好友可看到 Steam Deck 圖示，遊戲也可能套用 Steam Deck 設定。</string>
     <string name="mode_client_arch">Steam 用戶端</string>
     <string name="mode_client_arch_fex">FEX %1$s</string>
     <string name="mode_client_arch_arm64">ARM64</string>
