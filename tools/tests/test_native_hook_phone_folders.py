@@ -6,13 +6,16 @@ import struct
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 
 from tools.tests.test_usr2_preload import runner
 
+IDS = 32768
 HOOK_BUILD = Path(__file__).resolve().parents[1] / "nativeguest/build.sh"
 
 PROGRAM = r"""
+#define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -22,6 +25,7 @@ PROGRAM = r"""
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 int main(int argc, char **argv) {
@@ -97,18 +101,34 @@ int main(int argc, char **argv) {
     stat(argv[2], &st);
     printf("%lld\n", (long long)st.st_size);
   } else if (!strcmp(op, "identity")) {
+    struct stat first;
+    if (stat(argv[2], &first)) { printf("stat %d\n", errno); return 1; }
     int fd = open(argv[2], O_WRONLY | O_CREAT, 0644), other = open(argv[3], O_WRONLY | O_CREAT, 0644);
     if (fd < 0 || other < 0) { printf("open %d\n", errno); return 1; }
     for (int i = 0; i < 3; i++) {
       struct stat a, b, c;
+      struct statx x;
       if (i && mkdir(argv[4], 0755) != 0) { printf("mkdir %d\n", errno); return 1; }
       if (fstat(fd, &a) || stat(argv[2], &b) || fstat(other, &c)) return 1;
-      printf("%d%d ", a.st_dev == b.st_dev && a.st_ino == b.st_ino, c.st_ino == b.st_ino);
+      if (statx(AT_FDCWD, argv[2], 0, STATX_INO, &x)) return 1;
+      printf("%d%d ", a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_ino == first.st_ino && x.stx_ino == first.st_ino,
+             c.st_ino == b.st_ino);
     }
     if (write(fd, "123456", 6) != 6) return 1;
     struct stat st;
     stat(argv[2], &st);
     printf("%lld\n", (long long)st.st_size);
+  } else if (!strcmp(op, "race")) {
+    struct stat first, a, b;
+    long looks = 0, wrong = 0;
+    if (stat(argv[2], &first)) return 1;
+    int fd = open(argv[2], O_WRONLY | O_CREAT, 0644);
+    if (fd < 0) return 1;
+    for (time_t end = time(NULL) + 3; time(NULL) < end; looks++) {
+      if (stat(argv[2], &a) || fstat(fd, &b)) { printf("gone %d\n", errno); return 1; }
+      wrong += a.st_ino != first.st_ino || b.st_ino != first.st_ino;
+    }
+    printf("%ld %d\n", wrong, looks > 1000);
   }
   return 0;
 }
@@ -126,10 +146,16 @@ class FakeBridge:
         self.seen = []
         self.unhooked = []
         self.replace = None  # the file whose placeholder each MKDIR replaces, in place of making a folder
+        self.ids, self.held = {}, []
+        with open(str(base) + ".ids", "wb") as f:
+            f.truncate(IDS * 16)
+        os.chmod(str(base) + ".ids", 0o644)
         threading.Thread(target=self.serve, daemon=True).start()
 
     def close(self):
         self.sock.close()
+        for fd in self.held:
+            os.close(fd)
 
     def paths(self, host):
         rel = os.path.relpath(host, self.base).split("/", 1)
@@ -137,24 +163,46 @@ class FakeBridge:
         return self.real / rest, self.base / rel[0] / rest
 
     def placeholder(self, real, shadow):
+        # the folder's mode refuses this helper too, unless it runs as root
+        folder = shadow.parent
+        mode = folder.stat().st_mode & 0o7777
+        folder.chmod(mode | 0o700)
+        try:
+            self.make_placeholder(real, shadow)
+        finally:
+            folder.chmod(mode)
+
+    def make_placeholder(self, real, shadow):
         if real.is_dir():
             shadow.mkdir(mode=0o555, exist_ok=True)
             return
         if not shadow.exists():
             shadow.touch(mode=0)
         st = real.stat()
+        if os.geteuid() != 0:
+            os.chmod(shadow, 0o600)
         os.truncate(shadow, st.st_size)
         os.utime(shadow, ns=(st.st_atime_ns, st.st_mtime_ns))
         os.chmod(shadow, 0)
 
     def replaced(self, shadow):
-        """PhoneFolderBridge.putInPlace"""
+        """PhoneFolderBridge.putInPlace, with PhoneFolderIds.put"""
         part = shadow.with_name(".dd-part-new")
         part.touch(mode=0)
-        old, new = shadow.stat().st_ino, part.stat().st_ino
+        old, new = (os.open(p, os.O_PATH) for p in (shadow, part))
+        self.held += [old, new]
+        old, new = os.fstat(old).st_ino, os.fstat(new).st_ino
+        self.ids[new] = self.ids.get(old, old)
+        slot = ((new * 0x9E3779B97F4A7C15) % 2**64) >> 49
+        with open(str(self.base) + ".ids", "r+b") as f:
+            while True:
+                f.seek(slot * 16)
+                if f.read(8) == bytes(8):
+                    break
+                slot = (slot + 1) % IDS
+            f.seek(slot * 16)
+            f.write(struct.pack("<QQ", new, self.ids[new]))
         part.rename(shadow)
-        with open(str(self.base) + ".replaced", "ab") as f:
-            f.write(struct.pack("<QQ", old, new))
 
     def answer(self, fields):
         op = fields[0]
@@ -386,10 +434,29 @@ class NativeHookPhoneFoldersTest(unittest.TestCase):
 
     def test_an_open_file_is_still_its_name_when_its_placeholder_was_replaced(self):
         self.bridge.replace = "k/save.dat"
-        # of another time, and of an inode number this file may get
-        Path(str(self.base) + ".replaced").write_bytes(struct.pack("<QQ", 1, 2) * 100)
+        (self.real / "save.dat").touch()
         result = self.run_program("identity", "/phone/k/save.dat", "/phone/k/other.dat", "/phone/k/again")
         self.assertEqual(result.stdout, "10 10 10 6\n", result)
+
+    def test_a_file_has_one_number_while_its_placeholder_is_being_replaced(self):
+        (self.real / "save.dat").touch()
+        self.bridge.placeholder(self.real / "save.dat", self.base / "k/save.dat")
+        done = threading.Event()
+
+        def replace():
+            while not done.is_set() and len(self.bridge.held) < 800:
+                self.bridge.replaced(self.base / "k/save.dat")
+                time.sleep(0.005)
+
+        replacing = threading.Thread(target=replace)
+        replacing.start()
+        try:
+            result = self.run_program("race", "/phone/k/save.dat")
+        finally:
+            done.set()
+            replacing.join()
+        self.assertEqual(result.stdout, "0 1\n", result)
+        self.assertGreater(len(self.bridge.ids), 50)
 
     def test_stat_after_writing_shows_the_file_s_size(self):
         result = self.run_program("writestat", "/phone/k/new.bin")

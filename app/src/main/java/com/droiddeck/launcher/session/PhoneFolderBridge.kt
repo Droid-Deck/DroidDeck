@@ -66,7 +66,8 @@ class PhoneFolderBridge private constructor(
 
     private fun start() {
         PhoneFolderLimits.reset()
-        runCatching { replacedFile.writeText("") }.onFailure { Log.w(TAG, "phone folder: could not start the list of replaced placeholders", it) }
+        ids = runCatching { PhoneFolderIds(File(shadowBase.path + ".ids")) }
+            .onFailure { Log.w(TAG, "phone folder: could not make the table of file numbers", it) }.getOrNull()
         runCatching { finishJournal() }.onFailure { Log.w(TAG, "phone folder: could not finish the renames left from before", it) }
         for (root in roots.values) {
             root.shadow.mkdirs()
@@ -106,6 +107,12 @@ class PhoneFolderBridge private constructor(
         synchronized(keptFds) {
             keptFds.values.forEach { runCatching { Os.close(it) } }
             keptFds.clear()
+            held.forEach { runCatching { Os.close(it) } }
+            held.clear()
+            pinned.values.forEach { runCatching { it.close() } }
+            pinned.clear()
+            ids?.let { runCatching { it.close() } }
+            ids = null
         }
     }
 
@@ -485,7 +492,7 @@ class PhoneFolderBridge private constructor(
             try {
                 Os.ftruncate(fd, e.size)
                 if (e.modified > 0) part.setLastModified(e.modified)
-                putInPlace(part, file)
+                putInPlace(part, file, fd)
             } catch (x: Exception) {
                 Os.close(fd)
                 part.delete()
@@ -551,13 +558,14 @@ class PhoneFolderBridge private constructor(
     }
 
     private fun keptFd(file: File): FileDescriptor? = synchronized(keptFds) {
-        val fd = keptFds[file.path] ?: return null
-        val held = runCatching { Os.fstat(fd) }.getOrNull()
         val named = runCatching { Os.lstat(file.path) }.getOrNull()
-        if (held != null && named != null && held.st_dev == named.st_dev && held.st_ino == named.st_ino) return fd
-        keptFds.remove(file.path)
-        runCatching { Os.close(fd) }
-        null
+        keptFds[file.path]?.let { fd ->
+            val open = runCatching { Os.fstat(fd) }.getOrNull()
+            if (open != null && named != null && open.st_dev == named.st_dev && open.st_ino == named.st_ino) return fd
+            keptFds.remove(file.path)
+            runCatching { Os.close(fd) }
+        }
+        named?.let { pinned[it.st_ino]?.fileDescriptor }
     }
 
     private fun keep(file: File, fd: FileDescriptor) = synchronized(keptFds) {
@@ -565,26 +573,44 @@ class PhoneFolderBridge private constructor(
     }
 
     /**
-     * Gives the placeholder [part] the name [file]. One it replaces is noted in [replacedFile] as the two inodes:
-     * a program that has the file open shows it as the old one, and learns there that it is the new one now
-     * (phone_follow_replaced). The old inode is held until then, so that no other file can have its number.
+     * Gives the placeholder [part], which [fd] has open for writing, the name [file]. When it replaces one, programs
+     * are to see the same file: before it is in place it is given the number of the one it replaces ([ids]), and both
+     * are held until the bridge closes, so that no other file gets their numbers. It is not replaced again: its
+     * descriptor stays.
      */
-    private fun putInPlace(part: File, file: File) {
+    private fun putInPlace(part: File, file: File, fd: FileDescriptor) {
         val old = runCatching { Os.open(file.path, O_PATH or OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC, 0) }.getOrNull()
-        try {
-            val before = old?.let { Os.fstat(it) }?.takeIf { placeholder(it) }
-            val after = Os.lstat(part.path)
-            Os.rename(part.path, file.path)
-            if (before == null) return
-            val pair = java.nio.ByteBuffer.allocate(16).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(before.st_ino).putLong(after.st_ino).array()
-            runCatching { java.io.FileOutputStream(replacedFile, true).use { it.write(pair) } }
-                .onFailure { Log.w(TAG, "phone folder: could not note that the placeholder ${file.path} was replaced", it) }
-        } finally {
-            old?.let { runCatching { Os.close(it) } }
+        if (old != null) {
+            val before = runCatching { Os.fstat(old) }.getOrNull()?.takeIf { placeholder(it) }
+            var kept = false
+            if (before != null) try {
+                synchronized(keptFds) {
+                    val inode = Os.fstat(fd).st_ino
+                    if (held.size + pinned.size + 2 <= maxHeld) {
+                        val own = ParcelFileDescriptor.dup(fd)
+                        // held even when the rest fails: the table may have its number
+                        pinned[inode] = own
+                        held += old
+                        kept = true
+                        if (ids?.put(inode, before.st_ino) != true) Log.w(TAG, "phone folder: ${file.path} is shown as another file from now on")
+                    } else Log.w(TAG, "phone folder: too many placeholders replaced; ${file.path} is shown as another file from now on")
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "phone folder: ${file.path} is shown as another file from now on", e)
+            }
+            if (!kept) runCatching { Os.close(old) }
         }
+        Os.rename(part.path, file.path)
     }
 
-    private val replacedFile = File(shadowBase.path + ".replaced")
+    // guarded by keptFds: the placeholders [putInPlace] replaced, and by inode those it put in their place
+    private val held = ArrayList<FileDescriptor>()
+    private val pinned = HashMap<Long, ParcelFileDescriptor>()
+    private var ids: PhoneFolderIds? = null
+    private val maxHeld: Int by lazy {
+        val files = runCatching { File("/proc/self/limits").readLines().first { it.startsWith("Max open files") }.split(Regex("\\s{2,}"))[1].toInt() }
+        files.getOrDefault(1024) / 2
+    }
 
     /** A kept descriptor follows its placeholder to its new name. */
     private fun keptMoved(from: File, to: File) = synchronized(keptFds) {
@@ -601,7 +627,7 @@ class PhoneFolderBridge private constructor(
         try {
             Os.ftruncate(fd, size)
             if (modified > 0) part.setLastModified(modified)
-            putInPlace(part, file)
+            putInPlace(part, file, fd)
         } catch (e: Exception) {
             Os.close(fd)
             part.delete()

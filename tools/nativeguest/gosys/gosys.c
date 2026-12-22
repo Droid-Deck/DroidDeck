@@ -41,7 +41,7 @@ enum {
     NR_SETREUID = 145, NR_SETUID = 146, NR_SETRESUID = 147, NR_GETRESUID = 148, NR_SETRESGID = 149,
     NR_GETRESGID = 150, NR_SETGROUPS = 159, NR_GETUID = 174, NR_GETEUID = 175, NR_GETGID = 176,
     NR_GETEGID = 177, NR_FSTAT = 80, NR_SOCKET = 198, NR_SENDTO = 206, NR_RECVMSG = 212, NR_CLOSE = 57,
-    NR_READ = 63, NR_PREAD64 = 67, NR_FTRUNCATE = 46, NR_FCNTL = 25, NR_CLOCK_GETTIME = 113,
+    NR_READ = 63, NR_MMAP = 222, NR_FTRUNCATE = 46, NR_FCNTL = 25, NR_CLOCK_GETTIME = 113,
 };
 
 __attribute__((section(".hdr"), used))
@@ -406,6 +406,7 @@ static i64 with_execve(const struct gosys_hdr *h, u32 *held, i64 a0, i64 a1, i64
 #define PH_MAX_MOUNTS 40u  // 20 folders, each at its Android path and in /root/Storage (PhoneFolders.MAX_FOLDERS)
 #define PH_GUEST_MAX 256u  // PhoneFolders.MAX_PATH_BYTES keeps both of a folder's paths shorter
 #define PH_FDS 32u
+#define PH_IDS 32768u
 #define PH_KEY_MAX 20u
 #define PH_LISTED 64u
 #define PH_TMP SLOT_ENV           // 4K
@@ -467,8 +468,8 @@ struct ph_state {
     u64 listed_at[PH_LISTED];
     u32 fds_lock, fds_used;
     struct ph_fd fds[PH_FDS];
-    u64 replaced_seen;
-    char replaced[512 + 16];  // hook/phonefolders.c phone_follow_replaced
+    u64 dev;               // of the shadow dir
+    const u64 (*ids)[2];   // hook/phonefolders.c g_phone_ids, or 0
 };
 
 _Static_assert(GOSYS_PHONE_OFF + sizeof(struct ph_state) <= GOSYS_STATE_SIZE, "the phone folders fit the state area");
@@ -498,8 +499,6 @@ static void ph_parse(struct ph_state *st, const char *v, u64 len) {
     mcopy(st->base, v + b, i - b);
     st->base[i - b] = '\0';
     st->base_len = (u32)(i - b);
-    mcopy(st->replaced, st->base, st->base_len);
-    mcopy(st->replaced + st->base_len, ".replaced", 10);
     while (i < len && st->n < PH_MAX_MOUNTS) {
         u64 g = ++i;
         // <guest path>=<tree>: the tree's name is hex, the path may hold '=' itself
@@ -590,6 +589,20 @@ static struct ph_state *ph_get(const struct gosys_hdr *h, char *buf) {
                 st->kbase_len = (u32)n;
             }
             sc(NR_CLOSE, dfd, 0, 0, 0, 0, 0);
+        }
+    }
+    u64 sb[16];
+    if (have && sc(NR_NEWFSTATAT, AT_FDCWD, (i64)st->base, (i64)sb, 0, 0, 0) == 0) {
+        st->dev = sb[0];
+        mcopy(buf, st->base, st->base_len);
+        mcopy(buf + st->base_len, ".ids", 5);
+        i64 ids = sc(NR_OPENAT, AT_FDCWD, (i64)buf, O_CLOEXEC_, 0, 0, 0);
+        if (ids >= 0) {
+            if (sc(NR_FSTAT, ids, (i64)sb, 0, 0, 0, 0) == 0 && sb[6] >= PH_IDS * 16ul) {
+                i64 map = sc(NR_MMAP, 0, PH_IDS * 16, 1 /* PROT_READ */, 1 /* MAP_SHARED */, ids, 0);
+                if (map > 0) st->ids = (const u64 (*)[2])map;
+            }
+            sc(NR_CLOSE, ids, 0, 0, 0, 0, 0);
         }
     }
     __atomic_store_n(&st->known, have ? 2u : 1u, __ATOMIC_RELEASE);
@@ -960,38 +973,23 @@ static int ph_fd_live(const struct ph_fd *f) {
     return sc(NR_FSTAT, f->fd, (i64)sb, 0, 0, 0, 0) == 0 && sb[0] == f->real_dev && sb[1] == f->real_ino;
 }
 
-// As hook/phonefolders.c phone_follow_replaced, with the lock
-static void ph_follow_replaced(struct ph_state *st) {
-    u64 sb[16], tree[16];
-    if (sc(NR_NEWFSTATAT, AT_FDCWD, (i64)st->replaced, (i64)sb, 0, 0, 0) != 0) return;
-    u64 entries = sb[6] / 16;
-    if (entries < st->replaced_seen) st->replaced_seen = 0;
-    if (!st->fds_used) st->replaced_seen = entries;
-    if (entries == st->replaced_seen || sc(NR_NEWFSTATAT, AT_FDCWD, (i64)st->base, (i64)tree, 0, 0, 0) != 0) return;
-    i64 fd = sc(NR_OPENAT, AT_FDCWD, (i64)st->replaced, O_CLOEXEC_, 0, 0, 0);
-    if (fd < 0) return;
-    u64 pair[8][2];
-    while (st->replaced_seen < entries) {
-        i64 n = sc(NR_PREAD64, fd, (i64)pair, sizeof(pair), (i64)(st->replaced_seen * 16), 0, 0);
-        if (n < 16) break;
-        for (i64 k = 0; k < n / 16; k++)
-            for (u32 i = 0; i < st->fds_used; i++)
-                if (st->fds[i].shadow_dev == tree[0] && st->fds[i].shadow_ino == pair[k][0]) st->fds[i].shadow_ino = pair[k][1];
-        st->replaced_seen += (u64)(n / 16);
+// As hook/phonefolders.c phone_shown_ino
+static u64 ph_shown_ino(const struct ph_state *st, u64 dev, u64 ino) {
+    if (!st->ids || dev != st->dev) return ino;
+    u64 slot = (ino * 0x9E3779B97F4A7C15ull) >> 49;
+    for (u32 n = 0; n < PH_IDS; n++, slot = (slot + 1) % PH_IDS) {
+        u64 key = __atomic_load_n(&st->ids[slot][0], __ATOMIC_ACQUIRE);
+        if (!key) break;
+        if (key == ino) return st->ids[slot][1];
     }
-    sc(NR_CLOSE, fd, 0, 0, 0, 0, 0);
+    return ino;
 }
 
 // stat() of the shadow and fstat() of the file the app sent must agree, as in hook/phonefolders.c
 static void ph_note_fd(struct ph_state *st, i64 fd, const char *host) {
     u64 real[16], shadow[16];
-    if (sc(NR_FSTAT, fd, (i64)real, 0, 0, 0, 0) != 0) return;
+    if (sc(NR_FSTAT, fd, (i64)real, 0, 0, 0, 0) != 0 || sc(NR_NEWFSTATAT, AT_FDCWD, (i64)host, (i64)shadow, 0, 0, 0) != 0) return;
     ph_lock(st);
-    ph_follow_replaced(st);
-    if (sc(NR_NEWFSTATAT, AT_FDCWD, (i64)host, (i64)shadow, 0, 0, 0) != 0) {
-        ph_unlock(st);
-        return;
-    }
     u32 slot = PH_FDS;
     for (u32 i = 0; i < st->fds_used && slot == PH_FDS; i++)
         if (st->fds[i].real_dev == real[0] && st->fds[i].real_ino == real[1]) slot = i;
@@ -1005,7 +1003,7 @@ static void ph_note_fd(struct ph_state *st, i64 fd, const char *host) {
         f->real_dev = real[0];
         f->real_ino = real[1];
         f->shadow_dev = shadow[0];
-        f->shadow_ino = shadow[1];
+        f->shadow_ino = ph_shown_ino(st, shadow[0], shadow[1]);
     }
     ph_unlock(st);
 }
@@ -1016,10 +1014,10 @@ static void ph_present_written(struct ph_state *st, char *line, const char *host
     if ((ph_mode_of(sb) & S_IFMT_) != S_IFREG_) return;
     u64 real[16];
     int live = 0, found = 0;
+    u64 shown = ph_shown_ino(st, sb[0], sb[1]);
     ph_lock(st);
-    ph_follow_replaced(st);
     for (u32 i = 0; i < st->fds_used && !found; i++) {
-        if (st->fds[i].stale || st->fds[i].shadow_dev != sb[0] || st->fds[i].shadow_ino != sb[1]) continue;
+        if (st->fds[i].stale || st->fds[i].shadow_dev != sb[0] || st->fds[i].shadow_ino != shown) continue;
         found = 1;
         live = sc(NR_FSTAT, st->fds[i].fd, (i64)real, 0, 0, 0, 0) == 0 && real[0] == st->fds[i].real_dev && real[1] == st->fds[i].real_ino;
         if (!live) st->fds[i].stale = 1;
@@ -1033,9 +1031,9 @@ static void ph_present_written(struct ph_state *st, char *line, const char *host
 }
 
 static void ph_present_identity(struct ph_state *st, u64 *sb) {
+    sb[1] = ph_shown_ino(st, sb[0], sb[1]);
     if (!__atomic_load_n(&st->fds_used, __ATOMIC_RELAXED)) return;
     ph_lock(st);
-    ph_follow_replaced(st);
     for (u32 i = 0; i < st->fds_used; i++) {
         if (st->fds[i].real_dev != sb[0] || st->fds[i].real_ino != sb[1]) continue;
         sb[0] = st->fds[i].shadow_dev;
@@ -1313,6 +1311,17 @@ static i64 with_paths(const struct gosys_hdr *h, u32 *held, i64 nr, i64 *a, int 
     if (in_tree && r == 0 && nr == NR_NEWFSTATAT) {
         ph_present_written(st, slot + PH_LINE, slot + SLOT_ARGV, (u64 *)a[2]);  // the name ph_at_dir resolved
         ph_fix_mode((u32 *)((char *)a[2] + 16));
+    }
+    if (st && r == 0 && nr == NR_STATX && (((u32 *)a[4])[0] & 0x100u /* STATX_INO */)) {
+        u32 *sx = (u32 *)a[4];
+        u64 id[2] = { (sx[35] & 0xffu) | ((u64)sx[34] << 8) | ((u64)(sx[35] & ~0xffu) << 12), *(u64 *)(sx + 8) };
+        u64 dev = id[0];
+        ph_present_identity(st, id);
+        *(u64 *)(sx + 8) = id[1];
+        if (id[0] != dev) {
+            sx[34] = (u32)(id[0] >> 8) & 0xfffu;
+            sx[35] = (u32)(id[0] & 0xffu) | ((u32)(id[0] >> 12) & ~0xffu);
+        }
     }
     if (in_tree && r == 0 && nr == NR_STATX && (((u32 *)a[4])[0] & 2u /* STATX_MODE */)) {
         u32 m = ((u16 *)a[4])[14];

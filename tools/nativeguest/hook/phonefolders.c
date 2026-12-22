@@ -93,43 +93,46 @@ static int phone_fd_live(int i) {
            st.st_dev == g_phone_fds[i].real_dev && st.st_ino == g_phone_fds[i].real_ino;
 }
 
-// The placeholders the app had to replace, "<old inode><new inode>" each, in the order it did
-// (PhoneFolderBridge.putInPlace): what is noted here of the old one is the new one's. Called with the lock.
-static uint64_t g_phone_replaced_seen;
+// The numbers placeholders are shown with that the app had to replace: "<inode><shown inode>", 0 where there is
+// none, hashed by the inode (PhoneFolderIds.kt). The app writes one before it puts the placeholder in place and
+// keeps both inodes from being used again, so a file has one number however it is looked at, and when.
+#define PHONE_IDS 32768u
+static const uint64_t (*g_phone_ids)[2];
+static int g_phone_ids_loaded;
 
-static void phone_follow_replaced(void) {
-    char path[PATH_MAX + 16];
-    snprintf(path, sizeof(path), "%s.replaced", g_phone_base);
-    struct stat st;
-    if (raw_fstatat(AT_FDCWD, path, &st, 0) != 0) return;
-    uint64_t entries = (uint64_t)st.st_size / 16;
-    if (entries < g_phone_replaced_seen) g_phone_replaced_seen = 0;
-    if (!g_phone_fds_used) g_phone_replaced_seen = entries;
-    if (entries == g_phone_replaced_seen) return;
-    int fd = (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)path, O_RDONLY | O_CLOEXEC, 0, 0, 0);
-    if (fd < 0) return;
-    uint64_t pair[64][2];
-    while (g_phone_replaced_seen < entries) {
-        long n = call_orig_syscall(SYS_pread64, (unsigned long)fd, (unsigned long)pair, sizeof(pair), (unsigned long)(g_phone_replaced_seen * 16), 0, 0);
-        if (n < 16) break;
-        for (long k = 0; k < n / 16; k++)
-            for (int i = 0; i < g_phone_fds_used; i++)
-                if (g_phone_fds[i].shadow_dev == g_phone_dev && g_phone_fds[i].shadow_ino == pair[k][0]) g_phone_fds[i].shadow_ino = pair[k][1];
-        g_phone_replaced_seen += (uint64_t)(n / 16);
+static ino_t phone_shown_ino(dev_t dev, ino_t ino) {
+    if (!g_phone_base_len || dev != g_phone_dev) return ino;
+    if (!__atomic_load_n(&g_phone_ids_loaded, __ATOMIC_ACQUIRE)) {
+        char path[PATH_MAX + 8];
+        snprintf(path, sizeof(path), "%s.ids", g_phone_base);
+        int fd = (int)call_orig_syscall(SYS_openat, (unsigned long)AT_FDCWD, (unsigned long)path, O_RDONLY | O_CLOEXEC, 0, 0, 0);
+        if (fd >= 0) {
+            struct stat st;
+            size_t size = PHONE_IDS * sizeof(g_phone_ids[0]);
+            if (call_orig_syscall(SYS_fstat, (unsigned long)fd, (unsigned long)&st, 0, 0, 0, 0) == 0 && (uint64_t)st.st_size >= size) {
+                long map = call_orig_syscall(SYS_mmap, 0, size, PROT_READ, MAP_SHARED, (unsigned long)fd, 0);
+                if (map > 0) __atomic_store_n(&g_phone_ids, (const uint64_t (*)[2])map, __ATOMIC_RELEASE);
+            }
+            call_orig_syscall(SYS_close, (unsigned long)fd, 0, 0, 0, 0, 0);
+        }
+        __atomic_store_n(&g_phone_ids_loaded, 1, __ATOMIC_RELEASE);
     }
-    call_orig_syscall(SYS_close, (unsigned long)fd, 0, 0, 0, 0, 0);
+    const uint64_t (*ids)[2] = __atomic_load_n(&g_phone_ids, __ATOMIC_ACQUIRE);
+    if (!ids) return ino;
+    uint64_t slot = ((uint64_t)ino * 0x9E3779B97F4A7C15ull) >> 49;
+    for (unsigned n = 0; n < PHONE_IDS; n++, slot = (slot + 1) % PHONE_IDS) {
+        uint64_t key = __atomic_load_n(&ids[slot][0], __ATOMIC_ACQUIRE);
+        if (!key) break;
+        if (key == (uint64_t)ino) return (ino_t)ids[slot][1];
+    }
+    return ino;
 }
 
 static void phone_note_fd(int fd, const char *host) {
     struct stat real, shadow;
     if (call_orig_syscall(SYS_fstat, (unsigned long)fd, (unsigned long)&real, 0, 0, 0, 0) != 0) return;
+    if (raw_fstatat(AT_FDCWD, host, &shadow, 0) != 0) return;
     pthread_mutex_lock(&g_phone_fds_lock);
-    // before the shadow is looked at: one replaced after this is in a later entry
-    phone_follow_replaced();
-    if (raw_fstatat(AT_FDCWD, host, &shadow, 0) != 0) {
-        pthread_mutex_unlock(&g_phone_fds_lock);
-        return;
-    }
     int slot = -1;
     for (int i = 0; i < g_phone_fds_used; i++)
         if (g_phone_fds[i].real_dev == real.st_dev && g_phone_fds[i].real_ino == real.st_ino) { slot = i; break; }
@@ -145,17 +148,17 @@ static void phone_note_fd(int fd, const char *host) {
     g_phone_fds[slot].real_dev = real.st_dev;
     g_phone_fds[slot].real_ino = real.st_ino;
     g_phone_fds[slot].shadow_dev = shadow.st_dev;
-    g_phone_fds[slot].shadow_ino = shadow.st_ino;
+    g_phone_fds[slot].shadow_ino = phone_shown_ino(shadow.st_dev, shadow.st_ino);
     pthread_mutex_unlock(&g_phone_fds_lock);
 }
 
 // A real file the app opened, described as its shadow (only the identity: size and times are the file's)
 static void phone_present_identity(dev_t *dev, ino_t *ino) {
-    if (!__atomic_load_n(&g_phone_fds_used, __ATOMIC_RELAXED)) return;
     int saved = errno;
-    pthread_mutex_lock(&g_phone_fds_lock);
-    phone_follow_replaced();
+    *ino = phone_shown_ino(*dev, *ino);
     errno = saved;
+    if (!__atomic_load_n(&g_phone_fds_used, __ATOMIC_RELAXED)) return;
+    pthread_mutex_lock(&g_phone_fds_lock);
     for (int i = 0; i < g_phone_fds_used; i++) {
         if (g_phone_fds[i].real_dev != *dev || g_phone_fds[i].real_ino != *ino) continue;
         *dev = g_phone_fds[i].shadow_dev;
@@ -468,10 +471,10 @@ static void phone_present_written(struct stat *st, int dirfd, const char *path) 
     int saved = errno;
     struct stat real;
     int live = 0, found = 0;
+    ino_t shown = phone_shown_ino(st->st_dev, st->st_ino);
     pthread_mutex_lock(&g_phone_fds_lock);
-    phone_follow_replaced();
     for (int i = 0; i < g_phone_fds_used && !found; i++) {
-        if (g_phone_fds[i].stale || g_phone_fds[i].shadow_dev != st->st_dev || g_phone_fds[i].shadow_ino != st->st_ino) continue;
+        if (g_phone_fds[i].stale || g_phone_fds[i].shadow_dev != st->st_dev || g_phone_fds[i].shadow_ino != shown) continue;
         found = 1;
         // one fstat(): the descriptor can be closed and taken by another file between two
         live = call_orig_syscall(SYS_fstat, (unsigned long)g_phone_fds[i].fd, (unsigned long)&real, 0, 0, 0, 0) == 0 &&

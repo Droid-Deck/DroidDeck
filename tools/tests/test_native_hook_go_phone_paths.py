@@ -20,6 +20,11 @@ import (
 )
 
 func identity(name string, again string) {
+	first, err := os.Stat(name)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE, 0644)
 	if err != nil {
 		fmt.Println(err)
@@ -38,7 +43,7 @@ func identity(name string, again string) {
 			fmt.Println(err)
 			return
 		}
-		fmt.Print(os.SameFile(a, b), " ")
+		fmt.Print(os.SameFile(a, b) && os.SameFile(first, b), " ")
 	}
 	fmt.Println()
 }
@@ -153,7 +158,7 @@ class NativeHookGoPhonePathsTest(unittest.TestCase):
         self.assertIn("LIST", app.seen)
         # a file, or a name the phone does not have, is still not walked through
         result = self.stat(bridge, f"{DOCS}/sub/deep/file/../../../save.txt", f"{DOCS}/sub/deep/none/../../../save.txt")
-        self.assertNotIn("0", result.stdout.split(), result)
+        self.assertEqual((result.returncode, result.stdout.split()), (0, ["20", "2"]), result)
 
     @unittest.skipUnless(os.getuid() == 0 and shutil.which("setpriv"), "needs root, to run the program as another user")
     def test_an_open_file_is_still_its_name_when_its_placeholder_was_replaced(self):
@@ -161,6 +166,7 @@ class NativeHookGoPhonePathsTest(unittest.TestCase):
         (base / "k").mkdir(parents=True)
         (base / "k").chmod(0o555)
         real.mkdir()
+        (real / "save.dat").touch()
         self.base.parent.chmod(0o755)
         # its copy, which has the code, is made here
         shutil.rmtree(self.root / "var", ignore_errors=True)
