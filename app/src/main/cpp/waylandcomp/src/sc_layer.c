@@ -1393,14 +1393,8 @@ int sc_layer_present(struct vkp_image *src, int src_fence, int scene_w, int scen
         *over_shown = taken == 0 ? SC_OVERLAY_DROPPED : taken;
         if (taken > 0) blits[1].dst = ol->slots[over_idx].img;
     }
-    /* The copy takes the display's fence even when it fails; the buffer is still the display's then. */
-    const int in_use = blits[0].src_fd >= 0 && blits[0].wait_fd >= 0 ? fcntl(blits[0].wait_fd, F_DUPFD_CLOEXEC, 0) : -1;
     const int64_t t_copy = now_ns();
-    if (vkp_blit_images(blits, over_idx >= 0 ? 2 : 1) != 0) {
-        if (in_use >= 0) slot_keep_fence(&l->slots[idx], in_use);
-        return -1;
-    }
-    if (in_use >= 0) close(in_use);
+    if (vkp_blit_images(blits, over_idx >= 0 ? 2 : 1) != 0) return -1;
     const int64_t t_ready = fence_signalled_ns(src_fence);
     g_copy_ns = now_ns() - (t_ready > t_copy ? t_ready : t_copy);
     if (present_slot(l, idx, r, color, 0) != 0) return -1;
