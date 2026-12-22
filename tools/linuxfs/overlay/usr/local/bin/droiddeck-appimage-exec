@@ -14,8 +14,22 @@ fi
 unset DD_APPIMAGE_AGAIN
 export APPIMAGE_EXTRACT_AND_RUN=1
 unset DD_APPIMAGE_EXEC
-# on storage mounted noexec, -x fails whatever the mode
-[ -x "$image" ] || [ -n "$(find -L "$image" -maxdepth 0 -perm /111 2>/dev/null)" ] || chmod +x "$image" 2>/dev/null
+# Whether the user may run the image by its mode: on storage mounted noexec, -x fails whatever it is
+may_run() {
+  local mode uid gid bits=0001
+  [ -x "$image" ] && return
+  read -r mode uid gid < <(stat -Lc '%a %u %g' -- "$image" 2>/dev/null) || return
+  if [ "$EUID" = 0 ]; then bits=0111
+  elif [ "$uid" = "$EUID" ]; then bits=0100
+  else case " $(id -G) " in *" $gid "*) bits=0010 ;; esac
+  fi
+  [ $((0$mode & bits)) != 0 ]
+}
+if ! may_run; then
+  # started by a program, as itself, and not picked by the user: refused as the kernel does
+  [ -z "$seen" ] || { echo "droiddeck-appimage-exec: $image has no permission to run" >&2; exit 126; }
+  chmod +x "$image" 2>/dev/null
+fi
 if [ -x /usr/local/bin/droiddeck-fex ]; then
   case $(od -An -tu2 -j18 -N2 "$image" 2>/dev/null | tr -d ' ') in
     3|62) exec /usr/local/bin/droiddeck-fex run --mode on -- "$image" "$@" ;;

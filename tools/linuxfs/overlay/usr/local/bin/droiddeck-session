@@ -1973,7 +1973,9 @@ case $mode in
     export SDL_VIDEO_X11_DGAMOUSE=0
     # Android gives apps no FUSE, so an AppImage cannot mount itself. The preload sends the AppImages
     # Steam starts to droiddeck-appimage-exec; the x86 client's launches bypass it and extract instead.
-    export DD_APPIMAGE_EXEC=1 APPIMAGE_EXTRACT_AND_RUN=1
+    export APPIMAGE_EXTRACT_AND_RUN=1
+    # one left from an earlier DroidDeck, which could not be replaced, does not know what the preload gives it
+    if grep -q -e --seen /usr/local/bin/droiddeck-appimage-exec 2>/dev/null; then export DD_APPIMAGE_EXEC=1; else unset DD_APPIMAGE_EXEC; fi
     dd_steam_path="/usr/local/libexec/droiddeck-steam:$PATH"
     # CEF appends a private directory and SingletonSocket to TMPDIR. The Android
     # path to the guest's /tmp can fill sockaddr_un.sun_path before the first frame.

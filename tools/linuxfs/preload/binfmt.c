@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/personality.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
@@ -52,11 +53,12 @@ __attribute__((visibility("hidden"))) int dd_program_lookup(const char *file, ch
 
 static int along_path(const char *file, int (*each)(const char *candidate, void *data), void *data);
 static int stops_search(const char *candidate, void *data);
+static int reports_denied(const char *candidate, void *data);
 
 // Of the program a child with the file actions `fa` (NULL: none) starts; its path, as the child sees it, goes into `out`
 struct search {
   const posix_spawn_file_actions_t *fa;
-  char *out;  // PATH_MAX
+  char *out;  // PATH_MAX; NULL when it is not asked for
 };
 
 static int flag(const char *name) {
@@ -100,9 +102,13 @@ static int may_execute(int fd, const char *path, const struct stat *st) {
   if (geteuid() == 0) return (st->st_mode & 0111) != 0;
   if (st->st_uid == geteuid()) return (st->st_mode & S_IXUSR) != 0;
   int member = st->st_gid == getegid();
-  gid_t groups[256];
-  int n = getgroups(256, groups);
-  for (int i = 0; i < n && !member; i++) member = groups[i] == st->st_gid;
+  if (!member) {
+    gid_t *groups = malloc(NGROUPS_MAX * sizeof *groups);
+    int n = groups ? getgroups(NGROUPS_MAX, groups) : -1;
+    for (int i = 0; i < n && !member; i++) member = groups[i] == st->st_gid;
+    free(groups);
+    if (n < 0) return 0;  // not known: left to the kernel, which refuses it
+  }
   return (st->st_mode & (member ? S_IXGRP : S_IXOTH)) != 0;
 }
 
@@ -142,8 +148,8 @@ static int denied_appimage(const char *path, int error) {
   return error == EACCES && appimage_file(path, 0, NULL);
 }
 
-// Tells the app (SessionService's launch directory watch) that an AppImage may not run; the caller
-// keeps its process and gets its error.
+// Tells the app (SessionService's launch directory watch) that an AppImage may not run, by a link that leads to its path;
+// the caller keeps its process and gets its error.
 static void report_denied(const char *path) {
   int saved = errno;
   dprintf(2, "droiddeck-appimage-exec: %s has no permission to run\n", path);
@@ -153,13 +159,8 @@ static void report_denied(const char *path) {
   if (dir && dir[0] == '/' &&
       snprintf(notice, sizeof notice, "%s/appimage-denied-%d-%d.notice", dir, (int)getpid(), __atomic_add_fetch(&seq, 1, __ATOMIC_RELAXED)) < (int)sizeof notice &&
       snprintf(tmp, sizeof tmp, "%s.tmp", notice) < (int)sizeof tmp) {
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd >= 0) {
-      size_t n = strlen(path);
-      int ok = write(fd, path, n) == (ssize_t)n && write(fd, "\n", 1) == 1;
-      close(fd);
-      if (!ok || rename(tmp, notice) != 0) unlink(tmp);
-    }
+    unlink(tmp);
+    if (symlink(path, tmp) == 0 && rename(tmp, notice) != 0) unlink(tmp);
   }
   errno = saved;
 }
@@ -302,10 +303,30 @@ static char *descriptor_path(const struct child *child, int fd) {
 
 // Where the child finds `path`, from here; NULL when that is not known
 static char *child_path(const struct child *child, const char *path) {
-  int fd, end = 0;
-  if ((sscanf(path, "/proc/self/fd/%d%n", &fd, &end) == 1 || sscanf(path, "/dev/fd/%d%n", &fd, &end) == 1) && !path[end])
-    return descriptor_path(child, fd);
-  char *joined = NULL;
+  static const char *const folders[] = {"/proc/self/fd/%d%n", "/proc/thread-self/fd/%d%n", "/dev/fd/%d%n"};
+  static const char *const cwds[] = {"/proc/self/cwd", "/proc/thread-self/cwd"};
+  static const char *const streams[] = {"/dev/stdin", "/dev/stdout", "/dev/stderr"};
+  char *joined = NULL, *base = NULL;
+  const char *rest = NULL;
+  for (size_t i = 0; i < sizeof folders / sizeof *folders && !rest; i++) {
+    int fd, end = 0;
+    if (sscanf(path, folders[i], &fd, &end) != 1 || (path[end] && path[end] != '/')) continue;
+    rest = path + end;
+    base = descriptor_path(child, fd);
+  }
+  for (int fd = 0; fd < 3 && !rest; fd++)
+    if (!strcmp(path, streams[fd])) return descriptor_path(child, fd);
+  for (size_t i = 0; i < sizeof cwds / sizeof *cwds && !rest; i++) {
+    size_t n = strlen(cwds[i]);
+    if (strncmp(path, cwds[i], n) || (path[n] && path[n] != '/')) continue;
+    rest = path + n;
+    base = child->lost ? NULL : strdup(child->dir ? child->dir : ".");
+  }
+  if (rest) {
+    if (base && asprintf(&joined, "%s%s", base, rest) < 0) joined = NULL;
+    free(base);
+    return joined;
+  }
   if (path[0] == '/' || (!child->dir && !child->lost)) return strdup(path);
   return child->lost || asprintf(&joined, "%s/%s", child->dir, path) < 0 ? NULL : joined;
 }
@@ -512,7 +533,9 @@ __attribute__((visibility("hidden"))) int dd_binfmt_before_search(const char *fi
 
 __attribute__((visibility("hidden"))) int dd_binfmt_after_search(const char *file, char *const argv[], char *const envp[], int error) {
   char path[PATH_MAX];
-  if (watching() && dd_program_lookup(file, path, sizeof path)) return dd_binfmt_retry(path, argv, envp, error);
+  if (error == EACCES && file && *file && !strchr(file, '/') && routing_appimages()) {
+    along_path(file, reports_denied, &(struct search){NULL, NULL});
+  } else if (watching() && dd_program_lookup(file, path, sizeof path)) return dd_binfmt_retry(path, argv, envp, error);
   errno = error;
   return -1;
 }
@@ -597,9 +620,22 @@ static int executable_file(const char *path, const posix_spawn_file_actions_t *f
 
 #if defined(__aarch64__)
 #define NATIVE_MACHINE EM_AARCH64
+#define NATIVE_MACHINE32 EM_ARM
 #else
 #define NATIVE_MACHINE EM_X86_64
+#define NATIVE_MACHINE32 EM_386
 #endif
+
+// Whether the kernel runs 32-bit programs: to one that does not, they are ENOEXEC
+static int runs_32_bit(void) {
+#if defined(__aarch64__)
+  int now = personality(0xffffffff);
+  if (now == -1) return 1;
+  if (personality((now & ~PER_MASK) | PER_LINUX32) == -1) return errno != EINVAL;
+  personality((unsigned long)now);
+#endif
+  return 1;
+}
 
 // The kernel opens a "#!" line's interpreter, or an ELF program's PT_INTERP, and starts it in turn
 static int interpreter_runs(const char *name, const posix_spawn_file_actions_t *fa, int elf, int depth) {
@@ -656,6 +692,17 @@ static int how_it_runs(const char *path, const posix_spawn_file_actions_t *fa, i
       result = interpreter_runs(interp, fa, 1, depth);
       break;
     }
+  } else if (n >= (ssize_t)sizeof(Elf32_Ehdr) && !memcmp(head, ELFMAG, SELFMAG) && head[EI_CLASS] == ELFCLASS32) {
+    Elf32_Ehdr eh;
+    memcpy(&eh, head, sizeof eh);
+    for (int i = 0; eh.e_machine == NATIVE_MACHINE32 && eh.e_phentsize == sizeof(Elf32_Phdr) && i < eh.e_phnum && runs_32_bit(); i++) {
+      Elf32_Phdr ph;
+      if (pread(fd, &ph, sizeof ph, (off_t)eh.e_phoff + (off_t)i * eh.e_phentsize) != (ssize_t)sizeof ph) break;
+      if (ph.p_type != PT_INTERP) continue;
+      if (ph.p_filesz >= 2 && ph.p_filesz <= sizeof interp && pread(fd, interp, ph.p_filesz, (off_t)ph.p_offset) == (ssize_t)ph.p_filesz &&
+          !interp[ph.p_filesz - 1]) result = interpreter_runs(interp, fa, 1, depth);
+      break;
+    }
   }
   if (result == RUN_SKIPPED && being_written(fd)) result = RUN_ENDS;
   close(fd);
@@ -672,6 +719,15 @@ static int stops_search(const char *candidate, void *data) {
   if (!here) return -1;
   if (!routed_appimage(here, NULL) && how_it_runs(here, search->fa, 0) == RUN_SKIPPED) return 0;
   snprintf(search->out, PATH_MAX, "%s", candidate);
+  return 1;
+}
+
+// A search that ended with EACCES went past every candidate: reports the first that is an AppImage
+static int reports_denied(const char *candidate, void *data) {
+  char joined[PATH_MAX];
+  const char *here = from_here(candidate, ((struct search *)data)->fa, joined);
+  if (!here || !denied_appimage(here, EACCES)) return 0;
+  report_denied(here);
   return 1;
 }
 
@@ -697,7 +753,8 @@ int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t 
   // only AppImages are routed: anything else keeps posix_spawnp's own search, which goes on along PATH past a program that fails
   if (!found || searching || !handing_off()) {
     int error = real(pid, file, fa, attr, (char *const *)adjusted, envp);
-    if (error && found && denied_appimage(here, error)) report_denied(here);
+    if (error == EACCES && searching) along_path(file, reports_denied, &(struct search){fa, NULL});
+    else if (error && found && denied_appimage(here, error)) report_denied(here);
     return error;
   }
   return dd_binfmt_spawn(pid, path, fa, attr, (char *const *)adjusted, envp, spawn);

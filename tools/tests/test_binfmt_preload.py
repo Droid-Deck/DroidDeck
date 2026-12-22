@@ -2,6 +2,7 @@ import errno
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -417,9 +418,89 @@ char *realpath(const char *path, char *out) {
                 self.assertEqual(self.run_program(how, target, desktop=False, DD_APPIMAGE_EXEC="1", DD_LAUNCH_DIR=str(launch)),
                                  (3, "errno %d" % errno.EACCES, None))
                 notices = sorted(launch.glob("appimage-denied-*.notice"))
-                self.assertEqual([n.read_text() for n in notices], [str(program) + "\n"])
+                self.assertEqual([os.readlink(n) for n in notices], [str(program)])
                 self.assertEqual(sorted(launch.glob("*.tmp")), [])
                 shutil.rmtree(launch)
+
+    def test_a_denied_appimage_is_reported_wherever_along_path_it_is(self):
+        first, second = self.path_dirs(2)
+        (first / "tool").write_text("no program\n")
+        image = self.arm64_appimage("tool", b"hsqs\0\0").rename(second / "tool")
+        image.chmod(0o644)
+        launch = self.dir / "launch"
+        for how in ("execvp", "execvpe", "spawnp"):
+            with self.subTest(how=how):
+                launch.mkdir()
+                self.assertEqual(self.run_program(how, "tool", desktop=False, DD_APPIMAGE_EXEC="1", DD_LAUNCH_DIR=str(launch),
+                                                  PATH="%s:%s:/usr/bin:/bin" % (first, second)), (3, "errno %d" % errno.EACCES, None))
+                self.assertEqual([os.readlink(n) for n in launch.iterdir()], [str(image)])
+                shutil.rmtree(launch)
+
+    def test_an_appimage_is_found_through_what_the_child_opens(self):
+        there, = self.path_dirs(1)
+        image = self.arm64_appimage("App.AppImage", b"hsqs\0\0").rename(there / "App.AppImage")
+        for folder in ("/proc/self/fd/9", "/proc/thread-self/fd/9", "/dev/fd/9"):
+            with self.subTest(folder=folder):
+                self.log.unlink(missing_ok=True)
+                target = folder + "/App.AppImage"
+                self.assertEqual(self.run_program("spawn-opened:rk", target, "y", desktop=False, DD_APPIMAGE_EXEC="1", WRITTEN=str(there)),
+                                 (0, "exit 7", ["appimage", target, "y"]))
+                self.assertEqual(self.identity(image), self.seen)
+        for folder in ("/proc/self/cwd", "/proc/thread-self/cwd"):
+            with self.subTest(folder=folder):
+                self.log.unlink(missing_ok=True)
+                target = folder + "/App.AppImage"
+                self.assertEqual(self.run_program("spawn-chdir", target, desktop=False, DD_APPIMAGE_EXEC="1", CHDIR=str(there)),
+                                 (0, "exit 7", ["appimage", target]))
+        # closed again: the child does not find it
+        self.log.unlink()
+        native = self.run_program("spawn-opened:r", "/proc/self/fd/9/App.AppImage", desktop=False, WRITTEN=str(there))
+        self.assertEqual((3, "errno %d" % errno.ENOENT, None), native)
+        self.assertEqual(native, self.run_program("spawn-opened:r", "/proc/self/fd/9/App.AppImage", desktop=False, DD_APPIMAGE_EXEC="1",
+                                                  WRITTEN=str(there)))
+
+    def test_an_appimage_on_noexec_storage_is_judged_by_every_group_of_the_user(self):
+        source = self.dir / "groups.c"
+        source.write_text("""#define _GNU_SOURCE
+#include <errno.h>
+#include <stdlib.h>
+#include <sys/statvfs.h>
+#include <unistd.h>
+int access(const char *path, int mode) { (void)path, (void)mode; errno = EACCES; return -1; }
+int fstatvfs(int fd, struct statvfs *vfs) { (void)fd; vfs->f_flag = ST_NOEXEC; return 0; }
+uid_t geteuid(void) { return 4000000; }
+gid_t getegid(void) { return 4000000; }
+int getgroups(int size, gid_t *groups) {
+  if (getenv("NO_GROUPS") || (size && size < 300)) { errno = EINVAL; return -1; }
+  for (int i = 0; i < size; i++) groups[i] = i == 299 ? (gid_t)atoi(getenv("IMAGE_GROUP")) : 5000000u + i;
+  return 300;
+}
+""")
+        stubs = self.dir / "groups.so"
+        subprocess.run(["gcc", "-shared", "-fPIC", "-o", str(stubs), str(source)], check=True)
+        image = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
+        extra = {"LD_PRELOAD": "%s:%s" % (self.library, stubs), "IMAGE_GROUP": str(image.stat().st_gid), "DD_APPIMAGE_EXEC": "1"}
+        for mode, more, routed in ((0o650, {}, True), (0o641, {}, False), (0o651, {"NO_GROUPS": "1"}, False)):
+            with self.subTest(mode=oct(mode), more=more):
+                self.log.unlink(missing_ok=True)
+                image.chmod(mode)
+                self.run_program("execve", image, desktop=False, **extra, **more)
+                self.assertEqual(routed, self.log.exists())
+
+    def test_a_search_goes_on_past_a_32_bit_program_whose_interpreter_is_missing(self):
+        first, second = self.path_dirs(2)
+        name = b"/nonexistent/ld-linux.so.2\0"
+        program = struct.pack("<16sHHIIIIIHHHHHH", b"\x7fELF\1\1\1", 2, 3, 1, 0x8048000, 52, 0, 0, 52, 32, 1, 0, 0, 0)
+        program += struct.pack("<8I", 3, 84, 0, 0, len(name), len(name), 4, 1) + name
+        (first / "tool").write_bytes(program)
+        (first / "tool").chmod(0o755)
+        image = self.arm64_appimage("tool", b"hsqs\0\0").rename(second / "tool")
+        path = "%s:%s:/usr/bin:/bin" % (first, second)
+        for how, result in (("spawnp", (0, "exit 7")), ("execvp", (7, ""))):
+            with self.subTest(how=how):
+                self.log.unlink(missing_ok=True)
+                self.assertEqual(self.run_program(how, "tool", "y", desktop=False, DD_APPIMAGE_EXEC="1", PATH=path),
+                                 (*result, ["appimage", str(image), "y"]))
 
     def test_the_appimage_launcher_keeps_path_search_for_other_programs(self):
         first, second = self.dir / "a", self.dir / "b"
