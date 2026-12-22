@@ -1092,6 +1092,7 @@ object GuestWorkers {
             val args = spawnArgs(cwd, file, argv)
             val command = NativeGuest.command(root, shell, args)
             env["DDNATV_REAL_EXE"] = File(root, shell.removePrefix("/")).path
+            env["LD_PRELOAD"] = NativeGuest.preloadWithHook(root, env["LD_PRELOAD"])
             // The hook restores these in the program (tools/nativeguest/hook/handoff.c).
             if (request.has("sigign")) env["DDH_SIGIGN"] = request.getLong("sigign").toString()
             if (request.has("nofile")) {
