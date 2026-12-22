@@ -92,6 +92,8 @@ class StoreLanguageTest {
         assertEquals("pt-PT", StoreLanguage.ubisoftTag("pt"))
         assertEquals("es-419", StoreLanguage.ubisoftTag("es-419"))
         assertEquals("es-ES", StoreLanguage.ubisoftTag("es-ES"))
+        assertEquals("es-ES", StoreLanguage.ubisoftTag("es"))
+        assertEquals("es-ES", StoreLanguage.ubisoftTag("spanish"))
         assertEquals("ja-JP", StoreLanguage.ubisoftTag("ja"))
         assertEquals("de-DE", StoreLanguage.ubisoftTag("de"))
         assertEquals("en-US", StoreLanguage.ubisoftTag(""))

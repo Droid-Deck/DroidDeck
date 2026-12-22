@@ -73,7 +73,7 @@ object StoreLanguage {
         return when (language) {
             "zh" -> if (region == "tw" || region == "hk" || region == "mo" || raw == "zh-hant") "zh-TW" else "zh-CN"
             "pt" -> if (region == "br") "pt-BR" else "pt-PT"
-            "es" -> if (region == "es") "es-ES" else "es-419"
+            "es" -> if (region.isEmpty() || region == "es") "es-ES" else "es-419"
             else -> if (region.isNotEmpty()) "$language-${region.uppercase()}" else "$language-${UBI_REGION[language] ?: "US"}"
         }
     }
