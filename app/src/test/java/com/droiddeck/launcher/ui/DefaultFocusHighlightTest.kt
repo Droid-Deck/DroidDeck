@@ -117,7 +117,7 @@ class DefaultFocusHighlightTest {
 
     @Test fun bottomGameScreenDisablesDefaultFocusHighlight() {
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
-        val screen = BottomGameScreen(activity, presentationDisplay(activity), noopHolderCallback, { false }, { false })
+        val screen = BottomGameScreen(activity, presentationDisplay(activity), noopHolderCallback, { false }, { false }, { false })
         try {
             screen.create()
             assertFalse(screen.window!!.decorView.defaultFocusHighlightEnabled)
