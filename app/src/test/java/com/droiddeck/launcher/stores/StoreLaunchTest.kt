@@ -68,10 +68,12 @@ class StoreLaunchTest {
             asked += "token $namespace:$catalogItemId"
             return "ovt-$catalogItemId".toByteArray()
         }
-        var argumentRequests = 0
+        @Volatile var argumentRequests = 0
+        val argumentsAsked = java.util.concurrent.CountDownLatch(1)
         override fun launchArgsKnown(sidecar: StoreGameSidecar): Boolean = "read" in sidecar.extra
         override fun launchArgs(context: Context, folder: File, sidecar: StoreGameSidecar): StoreGameSidecar? {
             argumentRequests++
+            argumentsAsked.countDown()
             held?.await()
             val args = arguments ?: return null
             return StoreGameSidecar.update(folder) { it.copy(args = it.args + args, extra = it.extra + ("read" to "1")) }
@@ -165,12 +167,20 @@ class StoreLaunchTest {
     }
 
     @Test fun aSlowManifestNeverHoldsTheCodeBack() {
-        epicInstall("SlowManifest")
+        val folder = epicInstall("SlowManifest")
+        StoreGameSidecar.update(folder) { it.copy(launcher = StoreLaunch.LAUNCHER) }
         val held = java.util.concurrent.CountDownLatch(1)
         val backend = FakeEpic(requires = false, arguments = listOf("-store=here"), held = held)
         try {
             withEpic(backend) { assertTrue(StoreLaunch.epicCode(app, "SlowManifest", argumentsWaitMs = 50L).written) }
+            assertTrue(backend.argumentsAsked.await(5, java.util.concurrent.TimeUnit.SECONDS))
             assertEquals(1, backend.argumentRequests)
+            val launcher = File(folder, StoreLaunch.LAUNCHER)
+            assertFalse("-store=here" in launcher.readText())
+            held.countDown()
+            val until = System.nanoTime() + 5_000_000_000L
+            while ("-store=here" !in launcher.readText() && System.nanoTime() < until) Thread.sleep(10)
+            assertTrue("-store=here" in launcher.readText())
         } finally {
             held.countDown()
         }
@@ -182,6 +192,12 @@ class StoreLaunchTest {
         assertTrue("^\"-rate=50%%^\"" in text("-rate=50%"))
         assertTrue("^\"-dir=C:\\a b\\\\^\"" in text("-dir=C:\\a b\\"))
         assertTrue(" -plain \"-log=a b.txt\" -own=\"a&b\" %*" in text("-plain", "-log=a b.txt", "-own=\"a&b\""))
+    }
+
+    @Test fun aQuoteFromTheManifestStaysInItsArgument() {
+        val saved = StoreGameSidecar(Store.EPIC, "Fig", "Fig Game", exe = "Fig.exe", args = listOf("-own=\"a b\"", "-name=a\" b&c"),
+            extra = mapOf("launchArgs" to "-name=a\" b&c"))
+        assertTrue(" -own=\"a b\" ^\"-name=a\\^\" b^&c^\" %*" in StoreLaunch.launcherText(saved))
     }
 
     @Test fun manifestArgumentsAreNotFetchedOfflineOrForALaunchThatStoppedWaiting() {

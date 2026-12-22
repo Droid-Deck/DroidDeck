@@ -53,7 +53,8 @@ object StoreLaunch {
         if (sidecar.store != Store.ROCKSTAR) lines += "rem Written by DroidDeck for ${sidecar.store.label}: ${sidecar.title}. Steam's shortcut runs this file."
         lines += "cd /d \"%~dp0$dir\""
         for ((k, v) in sidecar.env) if (ENV_NAME.matches(k)) lines += "set \"$k=${v.replace("\"", "")}\""
-        val args = sidecar.args.joinToString(" ") { if (needsBatchArg(sidecar.store, it)) batchArg(it) else quoteArg(it) }
+        val fromStore = if (sidecar.store == Store.EPIC) com.droiddeck.launcher.stores.epic.EpicClientLibrary.savedLaunchArgs(sidecar) else emptyList()
+        val args = sidecar.args.joinToString(" ") { if (needsBatchArg(sidecar.store, it, it in fromStore)) batchArg(it) else quoteArg(it) }
         val run = "\"%~dp0$exe\"" + (if (args.isNotEmpty()) " $args" else "")
         if (sidecar.store == Store.EPIC || sidecar.store == Store.UBISOFT) {
             lines += "set \"$ROOT_VAR=Z:\""
@@ -118,10 +119,10 @@ object StoreLaunch {
 
     private val ENV_NAME = Regex("[A-Za-z_][A-Za-z0-9_]*")
 
-    private fun needsBatchArg(store: Store, arg: String): Boolean = when (store) {
+    private fun needsBatchArg(store: Store, arg: String, fromStore: Boolean): Boolean = when (store) {
         Store.ROCKSTAR -> true
         Store.GOG -> arg.isEmpty() || arg.any { it in BATCH_META } || ' ' in arg && arg.endsWith('\\')
-        Store.EPIC -> '"' !in arg && (arg.any { it in BATCH_META } || ' ' in arg && arg.endsWith('\\'))
+        Store.EPIC -> (fromStore || '"' !in arg) && (arg.any { it in BATCH_META } || ' ' in arg && arg.endsWith('\\'))
         else -> false
     }
 
@@ -272,7 +273,7 @@ object StoreLaunch {
                 if (support == null || known.epic.offline || support.launchArgsKnown(known) || !claimed) known
                 else manifestArguments(app, folder, known, support, argumentsWaitMs) ?: known
             }
-            sidecar?.let { refreshLauncher(folder, it) }
+            sidecar?.let { refreshSaved(folder, it) }
             val options = sidecar?.epic
             if (folder == null) CodeResult(false, "not-installed")
             else if (options != null && !options.wantsCode) {
@@ -305,8 +306,12 @@ object StoreLaunch {
         return result
     }
 
+    private fun refreshSaved(folder: File, sidecar: StoreGameSidecar) = synchronized(committing) {
+        refreshLauncher(folder, StoreGameSidecar.read(folder)?.takeIf { it.store == sidecar.store && it.id == sidecar.id } ?: sidecar)
+    }
+
     private fun manifestArguments(context: Context, folder: File, sidecar: StoreGameSidecar, support: EpicLaunchSupport, waitMs: Long): StoreGameSidecar? {
-        val read = FutureTask { support.launchArgs(context, folder, sidecar) }
+        val read = FutureTask { support.launchArgs(context, folder, sidecar)?.also { refreshSaved(folder, it) } }
         Thread(read, "epic-launch-arguments").apply { isDaemon = true }.start()
         return runCatching { read.get(waitMs, TimeUnit.MILLISECONDS) }.getOrNull()
     }

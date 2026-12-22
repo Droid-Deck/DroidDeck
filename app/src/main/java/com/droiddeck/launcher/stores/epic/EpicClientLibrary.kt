@@ -389,6 +389,9 @@ internal object EpicClientLibrary {
 
     internal fun launchArgsKnown(sidecar: StoreGameSidecar): Boolean = sidecar.extra.containsKey(LAUNCH_ARGS)
 
+    internal fun savedLaunchArgs(sidecar: StoreGameSidecar): List<String> =
+        sidecar.extra[LAUNCH_ARGS]?.split('\n')?.filter { it.isNotEmpty() }.orEmpty()
+
     internal fun launchArgs(folder: File, sidecar: StoreGameSidecar, token: () -> String?): List<String>? {
         runCatching { manifestArgs(folder, sidecar.installVersion, guid(sidecar.id)) }.getOrNull()?.let { return it }
         val namespace = sidecar.extra["namespace"].orEmpty()
@@ -420,7 +423,7 @@ internal object EpicClientLibrary {
     }
 
     internal fun withLaunchArgs(sidecar: StoreGameSidecar, args: List<String>): StoreGameSidecar {
-        val previous = sidecar.extra[LAUNCH_ARGS]?.split('\n')?.filter { it.isNotEmpty() }.orEmpty()
+        val previous = savedLaunchArgs(sidecar)
         val kept = sidecar.args.filterNot { it in previous }
         val added = args.filterNot { it in kept }
         val next = kept + added
