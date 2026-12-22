@@ -89,17 +89,30 @@ class AppFilesProviderTest {
     }
 
     @Test fun benchmarkTelemetryCannotBeOpenedThroughDocumentsProvider() {
-        val sessionCsv = file("files/logs/2026-12-22-01-steam/${SessionPerformanceLog.FILE}", "elapsed_ms")
-        val standalone = file("files/logs/${SessionPerformanceLog.BENCHMARKS_DIR}/run.recording", "elapsed_ms")
-        val shareCopy = file("cache/share/performance-benchmark-copy.csv", "elapsed_ms")
-        val exports = file("cache/diagnostic-exports/session.zip", "zip")
+        val logs = SessionFiles.logDirectory(app)
+        val sessionCsv = File(logs, "2026-12-22-01-steam/${SessionPerformanceLog.FILE}").apply {
+            parentFile!!.mkdirs()
+            writeText("elapsed_ms")
+        }
+        val standalone = File(logs, "${SessionPerformanceLog.BENCHMARKS_DIR}/run.recording").apply {
+            parentFile!!.mkdirs()
+            writeText("elapsed_ms")
+        }
+        val shareCopy = File(app.cacheDir, "share/performance-benchmark-copy.csv").apply {
+            parentFile!!.mkdirs()
+            writeText("elapsed_ms")
+        }
+        val exports = File(app.cacheDir, "diagnostic-exports/session.zip").apply {
+            parentFile!!.mkdirs()
+            writeText("zip")
+        }
 
         listOf(sessionCsv, standalone, shareCopy, exports).forEach { f ->
             assertThrows(FileNotFoundException::class.java) { provider.openDocument(f.absolutePath, "r", null) }
             assertThrows(FileNotFoundException::class.java) { provider.queryDocument(f.absolutePath, null) }
         }
-        assertFalse(children(File(base, "cache")).contains("share"))
-        assertFalse(children(File(base, "cache")).contains("diagnostic-exports"))
+        assertFalse(children(app.cacheDir).contains("share"))
+        assertFalse(children(app.cacheDir).contains("diagnostic-exports"))
     }
 
     @Test fun ordinaryFileStillOpens() {
