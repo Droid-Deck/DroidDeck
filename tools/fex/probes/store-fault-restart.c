@@ -24,6 +24,14 @@ static const struct instruction instructions[] = {
   {"pop word [esp]", 4, {0x66, 0x8f, 0x04, 0x24}, 2, 2, 1},
   {"pop dword [esp + 8]", 4, {0x8f, 0x44, 0x24, 0x08}, 4, 12, 1},
   {"pop word [esp + 8]", 5, {0x66, 0x8f, 0x44, 0x24, 0x08}, 2, 10, 1},
+  {"adc [ebx], eax", 2, {0x11, 0x03}, 0, 0, 0},
+  {"sbb [ebx], eax", 2, {0x19, 0x03}, 0, 0, 0},
+  {"rcl dword [ebx], 1", 2, {0xd1, 0x13}, 0, 0, 0},
+  {"rcr dword [ebx], 1", 2, {0xd1, 0x1b}, 0, 0, 0},
+  {"rcl dword [ebx], 3", 3, {0xc1, 0x13, 0x03}, 0, 0, 0},
+  {"rcr dword [ebx], 3", 3, {0xc1, 0x1b, 0x03}, 0, 0, 0},
+  {"rcl dword [ebx], cl", 2, {0xd3, 0x13}, 0, 0, 0},
+  {"rcr dword [ebx], cl", 2, {0xd3, 0x1b}, 0, 0, 0},
 };
 
 static struct registers result;

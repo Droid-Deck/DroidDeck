@@ -40,5 +40,22 @@ class MemoryPopTest(unittest.TestCase):
             self.assertIn(f'"{name}"', PROBE.read_text())
 
 
+class CarryTest(unittest.TestCase):
+    def test_add_and_subtract_with_carry_store_to_plain_memory_first(self):
+        text = after(body("0061"))
+        self.assertEqual(text.count("!DestRAX && !Op->Dest.IsGPR() && !DestIsLockedMem(Op);"), 2)
+        for operation in ("Add", "Sub"):
+            self.assertIn(f"StoreResultGPR(Op, {operation}(OpSize, Before, IncrementByCarry(OpSize, Src)));", text)
+
+    def test_rotates_store_to_memory_before_the_carry(self):
+        text = after(body("0061"))
+        self.assertEqual(text.count("if (!StoresToGPR) { StoreResultGPR(Op, Res); SetCFDirect("), 3)
+
+    def test_register_forms_keep_carry_first(self):
+        text = after(body("0061"))
+        self.assertEqual(text.count("if (StoresToGPR) { SetCFDirect("), 4)
+        self.assertEqual(text.count("if (StoresToGPR) { StoreResultGPR(Op, Res); }"), 3)
+
+
 if __name__ == "__main__":
     unittest.main()
