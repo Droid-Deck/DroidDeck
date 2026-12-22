@@ -468,7 +468,9 @@ fun ComponentsPage(
     val firstRow = remember { FocusRequester() }
     LaunchedEffect(requestInitialFocus, ComponentsEntry.asks) {
         if (!requestInitialFocus || selectedGame != null || inputMode.inputMode != InputMode.Keyboard) return@LaunchedEffect
+        val returns = ComponentsEntry.returns
         delay(Motion.ms(200).toLong())
+        if (ComponentsEntry.returns != returns) return@LaunchedEffect
         focusSoon { tabFocus.getValue(tab) }
     }
     var pageFocused by remember { mutableStateOf(false) }
@@ -1865,4 +1867,5 @@ private fun gpuCardValue(gpu: GpuDriversState, auto: String): String {
 
 internal object ComponentsEntry {
     var asks by androidx.compose.runtime.mutableIntStateOf(0)
+    var returns = 0
 }

@@ -684,7 +684,9 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
     }
     var railComponents by remember { mutableStateOf(false) }
     LaunchedEffect(s.pageKey) { if (s.pageKey != "components") railComponents = false }
-    val railPage = railComponents && s.pageKey == "components"
+    val inputModeManager = LocalInputModeManager.current
+    // Touch keeps the page's own Back, so it still closes.
+    val railPage = railComponents && s.pageKey == "components" && inputModeManager.inputMode == InputMode.Keyboard
     val pageBack = { if (!Hops.back(a.onPageBack)) a.onPageBack() }
     BackHandler(enabled = !processSettingsPageVisible && s.pageKey != null && page != null && !railPage) { pageBack() }
     LaunchedEffect(s.pageKey, selected) { Hops.forget(s.pageKey ?: selected) }
@@ -796,7 +798,6 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
         showRailPage(key, true)
         railPicks++
     }
-    val inputModeManager = LocalInputModeManager.current
     val window = LocalWindowInfo.current
     val androidContext = androidx.compose.ui.platform.LocalContext.current
     var anyFocused by remember { mutableStateOf(false) }
@@ -1075,6 +1076,7 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
             }
             else -> {
                 if (inputModeManager.inputMode != InputMode.Keyboard) inputModeManager.requestInputMode(InputMode.Keyboard)
+                ComponentsEntry.returns++
                 runCatching { frontFocus.railEntry(railSelection).requestFocus() }
             }
         }
