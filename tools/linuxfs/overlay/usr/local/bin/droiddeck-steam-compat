@@ -1189,18 +1189,6 @@ class Page:
         return events
 
 
-def gpu_compositing_status(status):
-    """Return GPU, software, or unknown from Chrome's reported compositor status."""
-    value = status.get("gpu_compositing") if isinstance(status, dict) else None
-    if not isinstance(value, str) or not value:
-        return None
-    if value.startswith("enabled"):
-        return True
-    if "software" in value:
-        return False
-    return None
-
-
 def gpu_compositing(port):
     """Chrome's own word on its compositor: True on the GPU, False on the CPU, None while it cannot tell. A web helper
     started without --disable-gpu can still composite on the CPU: on the Mali bridge its EGL window surface fails
@@ -1220,7 +1208,8 @@ def gpu_compositing(port):
         return None
     finally:
         page.ws.close()
-    return gpu_compositing_status(status)
+    value = status.get("gpu_compositing")
+    return value.startswith("enabled") if isinstance(value, str) and value else None
 
 
 def shared_context(port):
@@ -1676,8 +1665,9 @@ class Helper:
             return
         self.download_pause_next = time.monotonic() + 6
         if not self.wants(self.download_pause):
-            # Recover an owned pause even while Auto is waiting for a compositor answer.
-            if not self.download_pause_undone:
+            # Off (or Auto on the GPU): still undo a pause an earlier session left behind, once.
+            decided = self.download_pause == "0" or self.software_ui is not None
+            if decided and not self.download_pause_undone:
                 try:
                     undo = self.page.evaluate(DOWNLOAD_PAUSE_UNDO_JS)
                     if undo == "resumed":

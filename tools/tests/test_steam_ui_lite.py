@@ -183,15 +183,6 @@ class Target:
 
 
 class HelperTest(unittest.TestCase):
-    def test_gpu_compositing_status_requires_an_explicit_answer(self):
-        parse = LIVE["gpu_compositing_status"]
-        self.assertTrue(parse({"gpu_compositing": "enabled"}))
-        self.assertTrue(parse({"gpu_compositing": "enabled_on"}))
-        self.assertFalse(parse({"gpu_compositing": "disabled_software"}))
-        self.assertFalse(parse({"gpu_compositing": "unavailable_software"}))
-        self.assertIsNone(parse({"gpu_compositing": "disabled_off"}))
-        self.assertIsNone(parse({}))
-
     def helper(self, **env):
         with mock.patch.dict(os.environ, env, clear=True):
             return LIVE["Helper"]("/steam", 1)
@@ -229,8 +220,7 @@ class HelperTest(unittest.TestCase):
 
     def test_auto_stays_off_on_the_gpu_and_until_the_web_helper_runs(self):
         self.assertEqual(self.assert_idle(self.helper(), software=False), [LIVE["DOWNLOAD_PAUSE_UNDO_JS"]])
-        self.assertEqual(self.assert_idle(self.helper(), software=None), [LIVE["DOWNLOAD_PAUSE_UNDO_JS"]],
-                         "recover an owned pause before Auto is decided")
+        self.assertEqual(self.assert_idle(self.helper(), software=None), [], "nothing before Auto is decided")
 
     def test_auto_turns_both_on_for_a_software_web_helper(self):
         helper = self.helper()

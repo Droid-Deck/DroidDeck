@@ -637,7 +637,7 @@
     <string name="perf_client_ui">क्लाइंट इंटरफ़ेस</string>
     <string name="perf_steam_ui">Steam इंटरफ़ेस</string>
     <string name="perf_steam_ui_lite">हल्का Steam इंटरफ़ेस</string>
-    <string name="perf_steam_ui_lite_hint">जब Steam का इंटरफ़ेस सॉफ़्टवेयर द्वारा कंपोज़िट होता है, तब Big Picture का भार कम करने के लिए Steam का ब्लर और लंबे सजावटी एनिमेशन बंद करता है। ऑटो इसे तभी चालू करता है जब सॉफ़्टवेयर कंपोज़िटिंग की पुष्टि हो, और GPU कंपोज़िटिंग सक्रिय होने पर बंद रहता है। Steam शुरू होने पर लागू होता है।</string>
+    <string name="perf_steam_ui_lite_hint">Steam का ब्लर और लंबे सजावटी एनिमेशन बंद करता है, जो Steam के GPU के बिना ड्रॉ करने पर (ज़्यादातर Mali डिवाइस) Big Picture को धीमा करते हैं। ऑटो वहाँ इन्हें बंद करता है। Steam शुरू होने पर लागू होता है।</string>
     <string name="perf_steam_download_pause">कंट्रोल इस्तेमाल करते समय डाउनलोड रोकें</string>
     <string name="perf_steam_download_pause_hint">बटन दबाने पर Steam डाउनलोड रुक जाते हैं और आखिरी बार दबाने के 30 सेकंड बाद फिर चलते हैं, ताकि Big Picture तेज़ बना रहे। डाउनलोड पेज खुला होने पर नहीं। ऑटो ऐसा तब करता है जब Steam GPU के बिना ड्रॉ करता है। Steam शुरू होने पर लागू होता है।</string>
     <string name="perf_glthread">थ्रेडेड GL</string>

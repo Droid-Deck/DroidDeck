@@ -635,7 +635,7 @@
     <string name="perf_client_ui">客户端界面</string>
     <string name="perf_steam_ui">Steam 界面</string>
     <string name="perf_steam_ui_lite">更轻量的 Steam 界面</string>
-    <string name="perf_steam_ui_lite_hint">当 Steam 界面由软件合成时，关闭模糊效果和较长的装饰动画，以减轻 Big Picture 的负担。自动仅在确认使用软件合成时启用此功能；GPU 正在合成界面时则保持关闭。Steam 启动时生效。</string>
+    <string name="perf_steam_ui_lite_hint">关闭 Steam 的模糊效果和较长的装饰动画。当 Steam 不使用 GPU 绘制时（大多数 Mali 设备），它们会拖慢 Big Picture。自动会在这种情况下关闭它们。在 Steam 启动时生效。</string>
     <string name="perf_steam_download_pause">使用按键时暂停下载</string>
     <string name="perf_steam_download_pause_hint">按下按键时 Steam 下载会暂停，并在最后一次按下 30 秒后继续，让 Big Picture 保持流畅。下载页面打开时除外。自动会在 Steam 不使用 GPU 绘制时这样做。在 Steam 启动时生效。</string>
     <string name="perf_glthread">线程化 GL</string>

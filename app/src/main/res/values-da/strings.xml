@@ -637,7 +637,7 @@
     <string name="perf_client_ui">Klientgrænseflade</string>
     <string name="perf_steam_ui">Steam-grænseflade</string>
     <string name="perf_steam_ui_lite">Lettere Steam-grænseflade</string>
-    <string name="perf_steam_ui_lite_hint">undefined</string>
+    <string name="perf_steam_ui_lite_hint">Slår Steams sløring og lange dekorative animationer fra, når brugerfladen sammensættes i software, så Big Picture belastes mindre. I Auto-tilstand aktiveres denne indstilling kun, når softwarekompositering er bekræftet; den forbliver deaktiveret, når GPU’en sammensætter brugerfladen. Gælder fra Steam starter.</string>
     <string name="perf_steam_download_pause">Sæt downloads på pause, mens du bruger knapperne</string>
     <string name="perf_steam_download_pause_hint">Steam-downloads sættes på pause, når du trykker på en knap, og fortsætter 30 sekunder efter dit sidste tryk, så Big Picture kan følge med. Ikke mens siden Downloads er åben. Auto gør dette, når Steam tegner uden GPU’en. Træder i kraft, når Steam starter.</string>
     <string name="perf_glthread">Threaded GL</string>
