@@ -2701,6 +2701,8 @@
     <string name="cmgr_nightly_replaced">فشل التنزيل: ربما استُبدل هذا الإصدار الليلي بإصدار أحدث. حدّث القائمة وحاول مرة أخرى.</string>
     <string name="cmgr_list_predates_checksums">قائمة الحزم هذه أقدم من إضافة المجاميع الاختبارية - حدِّثها وحاوِل مرة أخرى</string>
     <string name="cmgr_checksum_mismatch">عدم تطابق المجموع الاختباري</string>
+    <string name="cmgr_recovery_mismatch">يتعذّر التأكد من أن هذا التنزيل يطابق الحزمة المحددة. امسح التجاوز الخاص باللعبة أو استعد المكوّن الأصلي قبل تنزيل بديل.</string>
+    <string name="cmgr_saved_session">لا تزال هناك حالة محفوظة قد تستخدم هذه الملفات. حمّل كل حالة محفوظة، واحفظ داخل اللعبة ثم أنهِ الجلسة. بعد ذلك أعد المحاولة.</string>
     <string name="sprefs_upscaler_linear">خطي</string>
     <string name="sprefs_upscaler_nearest">الأقرب</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (جودة)</string>
@@ -4478,6 +4480,7 @@
     <string name="wow_chat_voice">الكتابة بالصوت</string>
     <string name="wow_chat_remember">تذكّر هذا الاختيار</string>
     <string name="wow_chat_ask">السؤال في كل مرة</string>
+    <string name="wow_chat_game">الكتابة داخل اللعبة</string>
     <string name="wow_chat_send">إرسال</string>
     <string name="wow_chat_listening">جارٍ الاستماع…</string>
     <string name="wow_chat_voice_unavailable">الكتابة بالصوت غير متاحة على هذا الجهاز.</string>

@@ -2620,6 +2620,8 @@
     <string name="cmgr_nightly_replaced">Descărcarea a eșuat: această versiune nightly poate fi fost înlocuită cu una mai nouă. Reîmprospătează lista și încearcă din nou.</string>
     <string name="cmgr_list_predates_checksums">Această listă de pachete e anterioară sumelor de control - reîmprospătează-o și încearcă din nou</string>
     <string name="cmgr_checksum_mismatch">Sumă de control incorectă</string>
+    <string name="cmgr_recovery_mismatch">Nu se poate confirma că această descărcare corespunde pachetului selectat. Ștergeți setarea specifică jocului sau restaurați componenta originală înainte de a descărca un înlocuitor.</string>
+    <string name="cmgr_saved_session">O stare salvată poate folosi încă aceste fișiere. Încărcați fiecare stare salvată, salvați în joc și închideți sesiunea. Apoi încercați din nou.</string>
     <string name="sprefs_upscaler_linear">Liniar</string>
     <string name="sprefs_upscaler_nearest">Cel mai apropiat</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (calitate)</string>
@@ -4355,6 +4357,7 @@
     <string name="wow_chat_voice">Tastare vocală</string>
     <string name="wow_chat_remember">Ține minte această alegere</string>
     <string name="wow_chat_ask">Întreabă de fiecare dată</string>
+    <string name="wow_chat_game">Tastare în joc</string>
     <string name="wow_chat_send">Trimite</string>
     <string name="wow_chat_listening">Se ascultă…</string>
     <string name="wow_chat_voice_unavailable">Tastarea vocală nu este disponibilă pe acest dispozitiv.</string>

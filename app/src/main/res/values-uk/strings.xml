@@ -2647,6 +2647,8 @@
     <string name="cmgr_nightly_replaced">Не вдалося завантажити: можливо, цю нічну збірку замінено новішою. Оновіть список і спробуйте ще раз.</string>
     <string name="cmgr_list_predates_checksums">Цей список пакетів створено до появи контрольних сум - оновіть його і спробуйте ще раз</string>
     <string name="cmgr_checksum_mismatch">Контрольна сума не збіглася</string>
+    <string name="cmgr_recovery_mismatch">Неможливо підтвердити, що це завантаження відповідає вибраному пакету. Перш ніж завантажувати заміну, скиньте налаштування для гри або відновіть оригінальний компонент.</string>
+    <string name="cmgr_saved_session">Ці файли ще може використовувати збережений стан. Завантажте кожен збережений стан, збережіться в грі та завершіть сеанс. Потім повторіть спробу.</string>
     <string name="sprefs_upscaler_linear">Лінійний</string>
     <string name="sprefs_upscaler_nearest">Найближчий</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (якість)</string>
@@ -4396,6 +4398,7 @@
     <string name="wow_chat_voice">Голосове введення</string>
     <string name="wow_chat_remember">Запам\'ятати цей вибір</string>
     <string name="wow_chat_ask">Питати щоразу</string>
+    <string name="wow_chat_game">Введення в грі</string>
     <string name="wow_chat_send">Надіслати</string>
     <string name="wow_chat_listening">Слухаю…</string>
     <string name="wow_chat_voice_unavailable">Голосове введення недоступне на цьому пристрої.</string>

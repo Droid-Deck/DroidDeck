@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.frontend.UserAppShortcuts
 import com.droiddeck.launcher.runtime.UserApps
 import com.droiddeck.launcher.session.SessionState
 
@@ -55,7 +56,9 @@ object UserAppsState {
     fun remove(context: Context, target: UserApps.App) {
         // another app may be given this one's key
         forgetCheck(target.key)
-        run(context, target.name, R.string.user_apps_removed, key = target.key) { app, progress -> UserApps.remove(app, target, progress) }
+        run(context, target.name, R.string.user_apps_removed, key = target.key) { app, progress ->
+            UserAppShortcuts.afterRemoval(UserApps.remove(app, target, progress)) { UserAppShortcuts.disable(app, target) }
+        }
     }
 
     /** Drops what a check found for [key], and a check that still runs: it was of the release before. */

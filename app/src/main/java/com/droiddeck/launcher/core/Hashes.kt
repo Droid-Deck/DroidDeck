@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.core
 
 import java.io.File
+import java.io.InputStream
 import java.security.MessageDigest
 
 object Hashes {
@@ -8,6 +9,8 @@ object Hashes {
 
     @JvmStatic
     fun sha256(file: File): String = hex(file, "SHA-256")
+
+    internal fun sha256(input: InputStream): String = hex(input, "SHA-256")
 
     @JvmStatic
     fun sha512(file: File): String = hex(file, "SHA-512")
@@ -23,7 +26,7 @@ object Hashes {
 
     private fun hex(file: File, algorithm: String): String = file.inputStream().buffered(1 shl 16).use { hex(it, algorithm) }
 
-    fun hex(input: java.io.InputStream, algorithm: String): String {
+    fun hex(input: InputStream, algorithm: String): String {
         val digest = MessageDigest.getInstance(algorithm)
         val buffer = ByteArray(1 shl 20)
         while (true) {

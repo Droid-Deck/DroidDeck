@@ -2593,6 +2593,8 @@
     <string name="cmgr_nightly_replaced">Lataus epäonnistui: tämä yöversio on ehkä korvattu uudemmalla. Päivitä luettelo ja yritä uudelleen.</string>
     <string name="cmgr_list_predates_checksums">Tämä pakettiluettelo on tarkistussummia vanhempi - päivitä se ja yritä uudelleen</string>
     <string name="cmgr_checksum_mismatch">Tarkistussumma ei täsmää</string>
+    <string name="cmgr_recovery_mismatch">Ei voida varmistaa, että tämä lataus vastaa valittua pakettia. Poista pelikohtainen ohitus tai palauta alkuperäinen komponentti ennen korvaavan lataamista.</string>
+    <string name="cmgr_saved_session">Tallennettu tila voi yhä käyttää näitä tiedostoja. Lataa jokainen tallennettu tila, tallenna pelissä ja lopeta istunto. Yritä sitten uudelleen.</string>
     <string name="sprefs_upscaler_linear">Lineaarinen</string>
     <string name="sprefs_upscaler_nearest">Lähin</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (laatu)</string>
@@ -4314,6 +4316,7 @@
     <string name="wow_chat_voice">Puhekirjoitus</string>
     <string name="wow_chat_remember">Muista tämä valinta</string>
     <string name="wow_chat_ask">Kysy joka kerta</string>
+    <string name="wow_chat_game">Kirjoitus pelissä</string>
     <string name="wow_chat_send">Lähetä</string>
     <string name="wow_chat_listening">Kuunnellaan…</string>
     <string name="wow_chat_voice_unavailable">Puhekirjoitus ei ole käytettävissä tällä laitteella.</string>

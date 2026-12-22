@@ -2593,6 +2593,8 @@
     <string name="cmgr_nightly_replaced">A letöltés sikertelen: lehet, hogy ezt a nightly buildet egy újabb váltotta. Frissítse a listát, és próbálja újra.</string>
     <string name="cmgr_list_predates_checksums">Ez a csomaglista régebbi, mint az ellenőrzőösszegek – frissítse, és próbálja újra</string>
     <string name="cmgr_checksum_mismatch">Az ellenőrzőösszeg nem egyezik</string>
+    <string name="cmgr_recovery_mismatch">Nem igazolható, hogy ez a letöltés megegyezik a kiválasztott csomaggal. A csere letöltése előtt töröld a játék egyedi beállítását, vagy állítsd vissza az eredeti összetevőt.</string>
+    <string name="cmgr_saved_session">Egy mentett állapot még használhatja ezeket a fájlokat. Tölts be minden mentett állapotot, ments a játékban, és lépj ki a munkamenetből. Utána próbáld újra.</string>
     <string name="sprefs_upscaler_linear">Lineáris</string>
     <string name="sprefs_upscaler_nearest">Legközelebbi</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (minőség)</string>
@@ -4314,6 +4316,7 @@
     <string name="wow_chat_voice">Hangalapú gépelés</string>
     <string name="wow_chat_remember">Választás megjegyzése</string>
     <string name="wow_chat_ask">Kérdezzen minden alkalommal</string>
+    <string name="wow_chat_game">Gépelés a játékban</string>
     <string name="wow_chat_send">Küldés</string>
     <string name="wow_chat_listening">Figyelés…</string>
     <string name="wow_chat_voice_unavailable">A hangalapú gépelés nem érhető el ezen az eszközön.</string>
