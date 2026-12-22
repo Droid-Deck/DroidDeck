@@ -308,15 +308,28 @@ class EpicClientTest {
         assertEquals(epicArgs + listOf("-PCStore=EGS", "-log=a b.txt"), updated.args)
         val dropped = EpicClientLibrary.withLaunchArgs(updated, emptyList())
         assertEquals(epicArgs, dropped.args)
-        assertFalse(dropped.extra.containsKey("launchArgs"))
+        assertEquals("", dropped.extra["launchArgs"])
         val reinstalled = first.copy(args = epicArgs)
         assertEquals(epicArgs + "-PCStore=EGS", EpicClientLibrary.withLaunchArgs(reinstalled, listOf("-PCStore=EGS")).args)
-        assertTrue(EpicClientLibrary.withLaunchArgs(installed, emptyList()) === installed)
+        assertFalse(EpicClientLibrary.launchArgsKnown(installed))
+        val without = EpicClientLibrary.withLaunchArgs(installed, emptyList())
+        assertEquals(epicArgs, without.args)
+        assertTrue(EpicClientLibrary.launchArgsKnown(without))
+        assertTrue(EpicClientLibrary.withLaunchArgs(without, emptyList()) === without)
         val own = installed.copy(args = epicArgs + "-PCStore=EGS")
-        assertTrue(EpicClientLibrary.withLaunchArgs(own, listOf("-PCStore=EGS")) === own)
+        assertEquals(own.args, EpicClientLibrary.withLaunchArgs(own, listOf("-PCStore=EGS")).args)
         val ownUpdated = EpicClientLibrary.withLaunchArgs(own, listOf("-PCStore=EGS", "-log=a b.txt"))
         assertEquals(epicArgs + listOf("-PCStore=EGS", "-log=a b.txt"), ownUpdated.args)
         assertEquals(epicArgs + "-PCStore=EGS", EpicClientLibrary.withLaunchArgs(ownUpdated, emptyList()).args)
+    }
+
+    @Test fun argumentsReadForAnEarlierInstallDoNotReachTheNewOne() {
+        val read = com.droiddeck.launcher.stores.StoreGameSidecar(
+            com.droiddeck.launcher.stores.Store.EPIC, "Fig", "Fig Game", exe = "Fig.exe", installVersion = "1", installedAt = 1L,
+        )
+        assertEquals(listOf("-a"), EpicClientLibrary.withLaunchArgsOf(read, read.copy(cloud = false), listOf("-a")).args)
+        for (newer in listOf(read.copy(installVersion = "2"), read.copy(installedAt = 2L)))
+            assertTrue(EpicClientLibrary.withLaunchArgsOf(read, newer, listOf("-a")) === newer)
     }
 
     @Test fun itemsDescribeTheInstallForTheLauncher() {

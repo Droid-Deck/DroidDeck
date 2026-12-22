@@ -3512,6 +3512,7 @@
     <string name="storage_other_apps">Alte aplicații Android</string>
     <string name="storage_safe_now">Se poate elibera acum</string>
     <string name="storage_safe_hint">Medii de execuție nefolosite, resturi, jurnale vechi</string>
+    <string name="storage_safe_hint_protected">Estimarea exclude prefixele de joc rămase protejate; fereastra de curățare arată ce poate fi eliberat cu protecția activată.</string>
     <string name="storage_clean_up">Se curăță…</string>
     <string name="storage_session_running">Oprește sesiunea pentru a curăța sau șterge ceva. Dimensiunile rămân vizibile.</string>
     <string name="storage_default_group">Locație de instalare</string>
@@ -3559,6 +3560,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Curăță</string>
     <string name="storage_clean_up_lede">Nimic de aici nu atinge jocurile instalate sau descărcările în curs.</string>
+    <string name="storage_keep_game_files">Păstrează fișierele locale ale jocurilor</string>
+    <string name="storage_keep_game_files_detail">Omite prefixele de joc rămase și cache-urile shaderelor. Dezactivează pentru a le include la curățare.</string>
     <string name="storage_nothing_to_clean">Nimic de curățat acum.</string>
     <string name="storage_selected">Selectat: %1$s · %2$s → se eliberează %3$s</string>
     <string name="storage_cleaning">Se curăță…</string>
@@ -5244,6 +5247,9 @@
     <string name="npu_reset_title">Resetezi scalarea pentru %1$s?</string>
     <string name="npu_reset_body">Scalarea pentru acest joc va fi oprită.</string>
     <string name="npu_recheck">Verifică din nou NPU</string>
+    <string name="library_non_steam_games">Jocuri non-Steam</string>
+    <string name="library_non_steam_game">Joc non-Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Aceste opțiuni sunt păstrate de Steam pentru propriile comenzi rapide. Modifică-le în Steam.</string>
     <string name="apps_add_to_steam">Adaugă în Steam</string>
     <string name="apps_remove_from_steam">Elimină din Steam</string>
     <string name="apps_steam_pairing_required">Perechează depanarea fără fir în Setări DroidDeck → Performanță → Memorie, apoi repornește Steam.</string>

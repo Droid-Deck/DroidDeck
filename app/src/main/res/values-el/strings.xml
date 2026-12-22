@@ -3481,6 +3481,7 @@
     <string name="storage_other_apps">Άλλες εφαρμογές Android</string>
     <string name="storage_safe_now">Μπορούν να ελευθερωθούν τώρα</string>
     <string name="storage_safe_hint">Αχρησιμοποίητα περιβάλλοντα, υπολείμματα, παλιά αρχεία καταγραφής</string>
+    <string name="storage_safe_hint_protected">Η εκτίμηση εξαιρεί τα προστατευμένα υπόλοιπα προθέματα παιχνιδιών· το παράθυρο καθαρισμού δείχνει τι μπορεί να ελευθερωθεί με ενεργή την προστασία.</string>
     <string name="storage_clean_up">Καθαρισμός…</string>
     <string name="storage_session_running">Σταμάτησε τη συνεδρία για να καθαρίσεις ή να διαγράψεις κάτι. Τα μεγέθη παραμένουν ορατά.</string>
     <string name="storage_default_group">Τοποθεσία εγκατάστασης</string>
@@ -3528,6 +3529,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Καθαρισμός</string>
     <string name="storage_clean_up_lede">Τίποτα εδώ δεν αγγίζει εγκατεστημένα παιχνίδια ή λήψεις σε εξέλιξη.</string>
+    <string name="storage_keep_game_files">Διατήρηση τοπικών αρχείων παιχνιδιών</string>
+    <string name="storage_keep_game_files_detail">Παραλείπει τα υπόλοιπα προθέματα παιχνιδιών και τις cache shader. Απενεργοποιήστε το για να συμπεριληφθούν στον καθαρισμό.</string>
     <string name="storage_nothing_to_clean">Δεν υπάρχει κάτι για καθάρισμα τώρα.</string>
     <string name="storage_selected">Επιλεγμένα: %1$s · %2$s → %3$s θα ελευθερωθούν</string>
     <string name="storage_cleaning">Καθαρισμός…</string>
@@ -5203,6 +5206,9 @@
     <string name="npu_reset_title">Επαναφορά της κλιμάκωσης του %1$s;</string>
     <string name="npu_reset_body">Η κλιμάκωση για αυτό το παιχνίδι θα απενεργοποιηθεί.</string>
     <string name="npu_recheck">Νέος έλεγχος NPU</string>
+    <string name="library_non_steam_games">Παιχνίδια εκτός Steam</string>
+    <string name="library_non_steam_game">Παιχνίδι εκτός Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Το Steam διατηρεί αυτές τις επιλογές για τις δικές του συντομεύσεις. Αλλάξτε τις στο Steam.</string>
     <string name="apps_add_to_steam">Προσθήκη στο Steam</string>
     <string name="apps_remove_from_steam">Αφαίρεση από το Steam</string>
     <string name="apps_steam_pairing_required">Ζεύγωση ασύρματης αποσφαλμάτωσης στις Ρυθμίσεις DroidDeck → Επιδόσεις → Μνήμη, και μετά επανεκκίνηση του Steam.</string>

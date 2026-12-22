@@ -133,11 +133,12 @@ internal class EpicInstaller(
         extra[WinCompSources.EPIC_PREREQ_NAME] = result.optString("prereqName")
         if (result.optBoolean("prereqRead", false)) extra[WinCompSources.LIST_READ] = "1"
 
-        val sidecar = StoreGameSidecar(
+        val installed = StoreGameSidecar(
             Store.EPIC, item.id, item.title, exe = picked.ifEmpty { "game.exe" }, args = args,
             installVersion = result.optString("buildVersion"), installedAt = System.currentTimeMillis(),
             cover = cover, hero = item.imageUrl, extra = extra, logo = item.logoUrl,
         )
+        val sidecar = EpicClientLibrary.argList(result)?.let { EpicClientLibrary.withLaunchArgs(installed, it) } ?: installed
         StoreInstalls.complete(app, folder, sidecar, onStep = { done, steps -> handle.stageProgress(done.toLong(), steps.toLong()) })
         EpicUpdates.applied(app, item.key)
         runCatching { File(folder, ".egstore/${EpicClientLibrary.guid(item.id)}.manifest").delete() }

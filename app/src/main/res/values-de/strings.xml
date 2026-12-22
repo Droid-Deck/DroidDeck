@@ -3481,6 +3481,7 @@
     <string name="storage_other_apps">Andere Android-Apps</string>
     <string name="storage_safe_now">Jetzt sicher freigebbar</string>
     <string name="storage_safe_hint">Ungenutzte Laufzeiten, Reste, alte Logs</string>
+    <string name="storage_safe_hint_protected">Die Schätzung schließt geschützte übrig gebliebene Spielpräfixe aus; der Bereinigungsdialog zeigt, was bei aktiviertem Schutz freigegeben werden kann.</string>
     <string name="storage_clean_up">Aufräumen…</string>
     <string name="storage_session_running">Beende die Sitzung, um aufzuräumen oder zu entfernen. Die Größen werden weiterhin angezeigt.</string>
     <string name="storage_default_group">Installationsort</string>
@@ -3528,6 +3529,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Aufräumen</string>
     <string name="storage_clean_up_lede">Installierte Spiele und laufende Downloads bleiben unberührt.</string>
+    <string name="storage_keep_game_files">Lokale Spieldateien behalten</string>
+    <string name="storage_keep_game_files_detail">Überspringt übrig gebliebene Spielpräfixe und Shader-Caches. Deaktivieren, um sie in die Bereinigung einzubeziehen.</string>
     <string name="storage_nothing_to_clean">Es gibt gerade nichts aufzuräumen.</string>
     <string name="storage_selected">Gewählt: %1$s · %2$s → %3$s frei</string>
     <string name="storage_cleaning">Wird aufgeräumt…</string>
@@ -5203,6 +5206,9 @@
     <string name="npu_reset_title">Hochskalierung von %1$s zurücksetzen?</string>
     <string name="npu_reset_body">Die Hochskalierung für dieses Spiel wird ausgeschaltet.</string>
     <string name="npu_recheck">NPU erneut prüfen</string>
+    <string name="library_non_steam_games">Nicht-Steam-Spiele</string>
+    <string name="library_non_steam_game">Nicht-Steam-Spiel</string>
+    <string name="edit_launch_options_shortcut_hint">Diese Startoptionen verwaltet Steam für seine eigenen Verknüpfungen. Ändere sie in Steam.</string>
     <string name="apps_add_to_steam">Zu Steam hinzufügen</string>
     <string name="apps_remove_from_steam">Von Steam entfernen</string>
     <string name="apps_steam_pairing_required">Kopple „Debugging über WLAN“ in den DroidDeck-Einstellungen → Leistung → Arbeitsspeicher und starte Steam dann neu.</string>

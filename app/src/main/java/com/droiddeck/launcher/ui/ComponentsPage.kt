@@ -1258,7 +1258,7 @@ fun ComponentsPage(
             selectedGame.gameFiles,
             winOpen,
             compat = selectedGame.protonPrefix,
-            steamAppId = selectedGame.appId.takeIf { selectedGame.library != Library.ADDED },
+            steamAppId = selectedGame.appId.takeIf { selectedGame.library != Library.ADDED && selectedGame.library != Library.STEAM_SHORTCUT },
             game = selectedGame,
         ) {
             winComponentsOpen = null

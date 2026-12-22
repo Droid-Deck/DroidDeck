@@ -59,7 +59,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -199,11 +201,13 @@ internal fun SetupPanel(
     }
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
-    val gpu = remember { com.droiddeck.launcher.gpu.GpuInfo.detect() }
+    var gpu by remember { mutableStateOf<com.droiddeck.launcher.gpu.GpuInfo?>(null) }
+    LaunchedEffect(Unit) { gpu = withContext(Dispatchers.IO) { com.droiddeck.launcher.gpu.GpuInfo.detect() } }
     val venusOk = com.droiddeck.launcher.session.VenusComponent.wanted(ctx)
     val openDriverOk = DeviceSupport.openDriverActive(ctx)
-    val gpuOk = gpu.support == com.droiddeck.launcher.gpu.GpuInfo.Support.TESTED || s.vkBridge ||
+    val gpuOk = gpu?.support == com.droiddeck.launcher.gpu.GpuInfo.Support.TESTED || s.vkBridge ||
         venusOk || openDriverOk
+    val gpuPending = gpu == null && !s.vkBridge && !venusOk && !openDriverOk
     val gpuName = remember { DeviceSupport.gpuName(ctx) }
     val limitBlocks = PhantomProcessLimit.blocksSteam(s.phantomProcessStatus)
     val signedIn = s.offlineAccount != null
@@ -295,22 +299,23 @@ internal fun SetupPanel(
                         val bridgeModeRow = !s.adreno && s.vkBridge && com.droiddeck.launcher.core.DeviceSupport.bridgeUsable()
                         val gpuCheck: @Composable (Boolean) -> Unit = { divider ->
                             CheckRow(
-                                if (gpuOk) CheckState.OK else CheckState.WARN,
+                                if (gpuPending) CheckState.BUSY else if (gpuOk) CheckState.OK else CheckState.WARN,
                                 when {
-                                    gpu.support == com.droiddeck.launcher.gpu.GpuInfo.Support.TESTED -> stringResource(R.string.setup_gpu_supported)
-                                    gpu.support == com.droiddeck.launcher.gpu.GpuInfo.Support.UNTESTED -> stringResource(R.string.setup_gpu_untested)
+                                    gpuPending -> stringResource(R.string.common_checking)
+                                    gpu?.support == com.droiddeck.launcher.gpu.GpuInfo.Support.TESTED -> stringResource(R.string.setup_gpu_supported)
+                                    gpu?.support == com.droiddeck.launcher.gpu.GpuInfo.Support.UNTESTED -> stringResource(R.string.setup_gpu_untested)
                                     s.vkBridge -> stringResource(R.string.setup_gpu_bridged)
                                     venusOk -> stringResource(R.string.setup_gpu_venus)
                                     openDriverOk -> stringResource(R.string.setup_gpu_open_driver)
                                     else -> stringResource(R.string.setup_gpu_unsupported)
                                 },
-                                when (gpu.support) {
-                                    com.droiddeck.launcher.gpu.GpuInfo.Support.TESTED -> stringResource(R.string.setup_gpu_detail, gpu.displayName(ctx), gpuName)
+                                if (gpuPending) gpuName else when (gpu?.support) {
+                                    com.droiddeck.launcher.gpu.GpuInfo.Support.TESTED -> stringResource(R.string.setup_gpu_detail, gpu?.displayName(ctx) ?: gpuName, gpuName)
                                     com.droiddeck.launcher.gpu.GpuInfo.Support.UNTESTED ->
-                                        if (!s.adreno && s.venus && s.venusHostVulkan != null) stringResource(R.string.setup_gpu_venus_host_too_old, gpu.displayName(ctx), s.venusHostVulkan)
-                                        else if (!s.adreno && s.vkBridge && !com.droiddeck.launcher.core.DeviceSupport.bridgeUsable()) stringResource(R.string.setup_gpu_bridge_unusable, gpu.displayName(ctx))
-                                        else if (!s.adreno && s.vkBridge && s.bridgeFellBack) stringResource(if (s.bridgeFellBackMemory) R.string.setup_gpu_bridge_no_memory_sharing else R.string.setup_gpu_bridge_fell_back, gpu.displayName(ctx))
-                                        else stringResource(R.string.setup_gpu_untested_detail, gpu.displayName(ctx), gpu.supportText(ctx).replaceFirstChar { it.lowercase() })
+                                        if (!s.adreno && s.venus && s.venusHostVulkan != null) stringResource(R.string.setup_gpu_venus_host_too_old, gpu?.displayName(ctx) ?: gpuName, s.venusHostVulkan)
+                                        else if (!s.adreno && s.vkBridge && !com.droiddeck.launcher.core.DeviceSupport.bridgeUsable()) stringResource(R.string.setup_gpu_bridge_unusable, gpu?.displayName(ctx) ?: gpuName)
+                                        else if (!s.adreno && s.vkBridge && s.bridgeFellBack) stringResource(if (s.bridgeFellBackMemory) R.string.setup_gpu_bridge_no_memory_sharing else R.string.setup_gpu_bridge_fell_back, gpu?.displayName(ctx) ?: gpuName)
+                                        else stringResource(R.string.setup_gpu_untested_detail, gpu?.displayName(ctx) ?: gpuName, gpu?.supportText(ctx).orEmpty().replaceFirstChar { it.lowercase() })
                                     else -> if (s.venus && s.venusHostVulkan != null) stringResource(R.string.setup_gpu_venus_host_too_old, gpuName, s.venusHostVulkan)
                                     else if (s.vkBridge && !com.droiddeck.launcher.core.DeviceSupport.bridgeUsable()) stringResource(R.string.setup_gpu_bridge_unusable, gpuName)
                                     else if (s.vkBridge && s.bridgeFellBack) stringResource(if (s.bridgeFellBackMemory) R.string.setup_gpu_bridge_no_memory_sharing else R.string.setup_gpu_bridge_fell_back, gpuName)
@@ -463,18 +468,19 @@ internal fun SetupPanel(
                         ReadinessCard(
                             passing, checks.size,
                             listOfNotNull(
-                                gpu.displayName(ctx),
+                                gpu?.displayName(ctx) ?: gpuName,
                                 s.installed?.let { stringResource(R.string.setup_ready_runtime, it) },
                                 stringResource(R.string.setup_ready_limit_off)
                                     .takeIf { !limitBlocks && s.phantomProcessStatus != PhantomProcessStatus.UNCOUNTED },
                                 s.offlineAccount?.takeIf { it.isNotEmpty() }?.let { stringResource(R.string.setup_ready_signed_in, it) },
                             ).joinToString(" · "),
                             open = showChecks, onDetails = { showChecks = !showChecks }, main = true,
+                            title = if (gpuPending) stringResource(R.string.common_checking) else null,
                         ) {
                             val shownChecks = all.filterIndexed { i, _ -> checks[i] }
                             shownChecks.forEachIndexed { i, check -> check(i < shownChecks.lastIndex) }
                         }
-                        val needsAttention = all.filterIndexed { i, _ -> !checks[i] && i != 1 }
+                        val needsAttention = all.filterIndexed { i, _ -> !checks[i] && i != 1 && !(i == 0 && gpuPending) }
                         if (needsAttention.isNotEmpty()) {
                             SectionTitle(stringResource(R.string.setup_needs_you), null)
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -962,13 +968,18 @@ private fun FrameGenMenu(s: FrontEndState, a: FrontEndActions, host: MenuHost) {
     FrameGenMenu(s.frameGen, s.lossless, a.onFrameGenPick, legacyButtons = true, installLossless = true)
 }
 
+internal fun windowsComponentsKey(game: com.droiddeck.launcher.frontend.Library.SteamGame?): String? = game?.takeIf {
+    if (it.library == com.droiddeck.launcher.frontend.Library.STEAM_SHORTCUT) it.shortcutDirect
+    else it.library == com.droiddeck.launcher.frontend.Library.ADDED || it.appId > 0
+}?.profileKey
+
 @Composable
 internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost, game: com.droiddeck.launcher.frontend.Library.SteamGame? = null, hopRail: String = "games") {
     val columns = if (LocalNarrowPane.current) 2 else 3
     val controller = a.controller
     val context = androidx.compose.ui.platform.LocalContext.current
     val inputMode = androidx.compose.ui.platform.LocalInputModeManager.current
-    val wincompKey = game?.takeIf { it.library == com.droiddeck.launcher.frontend.Library.ADDED || it.appId > 0 }?.profileKey
+    val wincompKey = windowsComponentsKey(game)
     val frameGenProfileKey = game?.profileKey?.takeIf { it.isNotBlank() }
     var gameFrameGenMode by remember(frameGenProfileKey) {
         mutableStateOf(frameGenProfileKey?.let {
@@ -1129,7 +1140,7 @@ internal fun LaunchSettings(s: FrontEndState, a: FrontEndActions, host: MenuHost
     val opened = wincompOpen
     if (opened != null && wincompKey != null && game != null) WinComponentsDialog(
         wincompKey, game.name, game.gameFiles, opened, compat = game.protonPrefix,
-        steamAppId = game.appId.takeIf { game.library != com.droiddeck.launcher.frontend.Library.ADDED },
+        steamAppId = game.appId.takeIf { game.library != com.droiddeck.launcher.frontend.Library.ADDED && game.library != com.droiddeck.launcher.frontend.Library.STEAM_SHORTCUT },
         game = game,
     ) { wincompOpen = null }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)) {

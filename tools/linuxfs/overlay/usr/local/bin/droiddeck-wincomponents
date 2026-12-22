@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+import filecmp
 import json
 import os
 import re
@@ -23,6 +24,7 @@ PENDING = Path.home() / ".config/droiddeck/wincomponents-pending.json"
 PENDING_WAIT = 10.0
 STATE = ".droiddeck-wincomponents.json"
 BACKUP = ".droiddeck-wincomponents-backup"
+EXTRA = ".droiddeck-wincomponents-extra"
 ARCH_DIRS = ("system32", "syswow64")
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 HIVES = {"HKLM": "system.reg", "HKCU": "user.reg"}
@@ -139,29 +141,77 @@ def expand(store, ids, saved=None):
     return out
 
 
-def same(src, dst):
+def same(src, dst, contents=False):
     try:
         if dst.is_symlink():
             return False
         a, b = src.stat(), dst.stat()
     except OSError:
         return False
-    return a.st_size == b.st_size and int(a.st_mtime) == int(b.st_mtime)
+    return a.st_size == b.st_size and int(a.st_mtime) == int(b.st_mtime) and \
+        (not contents or filecmp.cmp(src, dst, shallow=False))
 
 
 def builtin(path):
     return path.is_symlink() or PE["wine_builtin_image"](path)
 
 
-def place(src, target, backup=None):
+def keep_own(compat, rel):
+    target, backup = compat / "pfx" / rel, compat / BACKUP / rel
+    found = existing(target)
+    if found is None or backup.exists() or builtin(found):
+        return
+    backup.parent.mkdir(parents=True, exist_ok=True)
+    temp = compat / (BACKUP + ".tmp")
+    shutil.copy2(found, temp)
+    os.replace(temp, backup)
+
+
+def one_spelling(compat, store, files, order, wants):
+    names = {}
+    for rel in sorted(files, key=lambda rel: order.index(files[rel]) if files[rel] in order else len(order)):
+        names.setdefault(rel.lower(), []).append(rel)
+    if len(names) == len(files):
+        return dict(files)
+    shipped, missing = {}, set()
+    for cid in set(files.values()):
+        found = component(store, cid)
+        if found is None:
+            missing.add(cid)
+            continue
+        for rel, src in found[1]:
+            shipped.setdefault(rel.lower(), []).append(src)
+    out = {}
+    for name, rels in names.items():
+        saved = [compat / BACKUP / rel for rel in rels if (compat / BACKUP / rel).is_file()]
+        if len(rels) > 1 and saved:
+            copies = [b for b in saved if any(filecmp.cmp(b, src, shallow=False) for src in shipped.get(name, []))]
+            known = not any(files[rel] in missing for rel in rels)
+            own = next((b for b in saved if known and b not in copies), saved[0])
+            kept = compat / BACKUP / rels[0]
+            if own != kept:
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(own, kept)
+            for backup in saved:
+                if backup in (own, kept):
+                    continue
+                if backup in copies:
+                    backup.unlink()
+                    continue
+                extra = compat / EXTRA / backup.relative_to(compat / BACKUP)
+                extra.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(backup, extra)
+        held = [files[rel] for rel in rels if files[rel] in missing and files[rel] in wants]
+        out[rels[0]] = (held or [files[rels[-1]]])[-1]
+    return out
+
+
+def place(src, target, contents=False):
     target = spelled(target.parent) / target.name
     target.parent.mkdir(parents=True, exist_ok=True)
     found = existing(target)
-    if found is not None and same(src, found):
+    if found is not None and same(src, found, contents):
         return False
-    if found is not None and backup is not None and not backup.exists() and not builtin(found):
-        backup.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(found, backup)
     final = found or target
     temp = final.with_name(".%s.droiddeck" % final.name)
     shutil.copy2(src, temp)
@@ -548,6 +598,7 @@ def apply(compat_path, app_id, selection=SELECTION, store=STORE, pending=PENDING
     held = set()
     skipped = set()
     placed_stems = set()
+    chosen = {}
     machines = PE["proton_pe_machines"](proton, env) if proton else None
     dist = Path(proton).parent / "files/lib/wine" if proton else None
     saved_overrides = state.get("overrides") if isinstance(state.get("overrides"), dict) else {}
@@ -562,9 +613,16 @@ def apply(compat_path, app_id, selection=SELECTION, store=STORE, pending=PENDING
         if cid in guessed and component(store, cid) is None and cid in recorded:
             saved_requires = dict(saved_requires, **{cid: loose})
             inferred.add(cid)
+    wants = expand(store, ids, saved_requires)
+    state["files"] = one_spelling(compat, store, state["files"], recorded, wants)
+    for rel in state.pop("restoring", []):
+        if not (compat / BACKUP / rel).is_file():
+            state["files"].pop(rel, None)
+    placing = set(state.pop("placing", []))
+    spellings = {rel.lower(): rel for rel in state["files"]}
     kept_overrides, kept_requires = {}, {}
     mono = mono_assemblies(pfx, proton)
-    for cid in expand(store, ids, saved_requires):
+    for cid in wants:
         found = component(store, cid, mono)
         if found is None:
             if cid in saved_requires or cid in recorded or cid in owners or cid in registry_owners:
@@ -593,15 +651,26 @@ def apply(compat_path, app_id, selection=SELECTION, store=STORE, pending=PENDING
             foreign = foreign_component(rel, src, machines, dist)
             if foreign:
                 skipped.add(Path(rel).stem.lower())
-                changed = False
             else:
-                changed = place(src, pfx / rel, None if rel in state["files"] else compat / BACKUP / rel)
+                rel = spellings.setdefault(rel.lower(), rel)
+                chosen.pop(rel, None)
+                chosen[rel] = src
                 placed_stems.add(Path(rel).stem.lower())
-            if changed:
-                copied += 1
-            if not foreign:
                 keep[rel] = cid
+    compat.mkdir(parents=True, exist_ok=True)
+    added = {rel: keep[rel] for rel in chosen if rel not in state["files"]}
+    for rel in added:
+        keep_own(compat, rel)
+    placing.update(added)
+    if added:
+        save_state(compat, dict(state, files={**state["files"], **added}, placing=sorted(placing)))
+    for rel, src in chosen.items():
+        copied += place(src, pfx / rel, rel in placing or state["files"].get(rel) != keep[rel])
     removed = restored = 0
+    restoring = [rel for rel, cid in state["files"].items()
+                 if rel not in keep and cid not in held and (compat / BACKUP / rel).is_file()]
+    if restoring:
+        save_state(compat, dict(state, files={**state["files"], **added}, restoring=restoring))
     for rel, cid in state["files"].items():
         if rel in keep:
             continue
@@ -615,7 +684,8 @@ def apply(compat_path, app_id, selection=SELECTION, store=STORE, pending=PENDING
                 if path is not None and not path.is_symlink():
                     path.unlink()
                 continue
-            target = path or (pfx / rel)
+            target = path or (spelled((pfx / rel).parent) / Path(rel).name)
+            target.parent.mkdir(parents=True, exist_ok=True)
             os.replace(saved, target)
             restored += 1
         elif path is not None and not path.is_symlink():
@@ -630,7 +700,6 @@ def apply(compat_path, app_id, selection=SELECTION, store=STORE, pending=PENDING
     overrides = [entry for entry in overrides if override_name(entry) not in dropped]
     for cid in kept_overrides:
         kept_overrides[cid] = [entry for entry in kept_overrides[cid] if override_name(entry) not in dropped]
-    compat.mkdir(parents=True, exist_ok=True)
     new_state = {"files": keep, "components": installed + sorted(held), "overrides": kept_overrides,
                  "requires": kept_requires, "registry": state.get("registry", {})}
     if inferred:

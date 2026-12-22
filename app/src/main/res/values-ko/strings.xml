@@ -3451,6 +3451,7 @@
     <string name="storage_other_apps">다른 Android 앱</string>
     <string name="storage_safe_now">지금 안전하게 확보 가능</string>
     <string name="storage_safe_hint">사용하지 않는 런타임, 잔여물, 오래된 로그</string>
+    <string name="storage_safe_hint_protected">예상치에는 보호된 잔여 게임 프리픽스가 포함되지 않습니다. 보호가 켜져 있을 때 확보할 수 있는 공간은 정리 대화상자에서 확인할 수 있습니다.</string>
     <string name="storage_clean_up">정리…</string>
     <string name="storage_session_running">세션을 중지해야 정리하거나 제거할 수 있습니다. 용량은 계속 표시됩니다.</string>
     <string name="storage_default_group">설치 위치</string>
@@ -3498,6 +3499,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">정리</string>
     <string name="storage_clean_up_lede">설치된 게임이나 진행 중인 다운로드에는 영향을 주지 않습니다.</string>
+    <string name="storage_keep_game_files">로컬 게임 파일 유지</string>
+    <string name="storage_keep_game_files_detail">남은 게임 프리픽스와 셰이더 캐시를 건너뜁니다. 정리에 포함하려면 끄세요.</string>
     <string name="storage_nothing_to_clean">지금은 정리할 항목이 없습니다.</string>
     <string name="storage_selected">선택: %1$s · %2$s → 사용 가능 %3$s</string>
     <string name="storage_cleaning">정리 중…</string>
@@ -5172,6 +5175,9 @@
     <string name="npu_reset_title">%1$s의 업스케일러를 초기화하시겠습니까?</string>
     <string name="npu_reset_body">이 게임의 업스케일러가 꺼집니다.</string>
     <string name="npu_recheck">NPU 다시 확인</string>
+    <string name="library_non_steam_games">비 Steam 게임</string>
+    <string name="library_non_steam_game">비 Steam 게임</string>
+    <string name="edit_launch_options_shortcut_hint">이 옵션은 Steam이 자체 바로 가기용으로 보관합니다. Steam에서 변경하세요.</string>
     <string name="apps_add_to_steam">Steam에 추가</string>
     <string name="apps_remove_from_steam">Steam에서 제거</string>
     <string name="apps_steam_pairing_required">DroidDeck 설정 → 성능 → 메모리에서 무선 디버깅을 페어링한 다음 Steam을 다시 시작하세요.</string>

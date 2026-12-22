@@ -3451,6 +3451,7 @@
     <string name="storage_other_apps">แอป Android อื่น</string>
     <string name="storage_safe_now">ล้างได้ตอนนี้</string>
     <string name="storage_safe_hint">รันไทม์ที่ไม่ได้ใช้ เศษที่เหลือ ล็อกเก่า</string>
+    <string name="storage_safe_hint_protected">ค่าประมาณนี้ไม่รวมพรีฟิกซ์เกมที่เหลือและได้รับการปกป้อง กล่องโต้ตอบการล้างจะแสดงพื้นที่ที่คืนได้เมื่อเปิดการปกป้องไว้</string>
     <string name="storage_clean_up">กำลังล้าง…</string>
     <string name="storage_session_running">หยุดเซสชันเพื่อล้างหรือลบอะไรก็ตาม ขนาดจะยังแสดงอยู่</string>
     <string name="storage_default_group">ตำแหน่งติดตั้ง</string>
@@ -3498,6 +3499,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">ล้าง</string>
     <string name="storage_clean_up_lede">ไม่มีอะไรตรงนี้แตะเกมที่ติดตั้งหรือดาวน์โหลดที่กำลังทำงาน</string>
+    <string name="storage_keep_game_files">เก็บไฟล์เกมในเครื่องไว้</string>
+    <string name="storage_keep_game_files_detail">ข้ามพรีฟิกซ์เกมที่เหลือและแคชเชดเดอร์ ปิดตัวเลือกนี้เพื่อรวมรายการเหล่านี้ในการล้าง</string>
     <string name="storage_nothing_to_clean">ไม่มีอะไรให้ล้างตอนนี้</string>
     <string name="storage_selected">เลือกแล้ว: %1$s · %2$s → จะว่าง %3$s</string>
     <string name="storage_cleaning">กำลังล้าง…</string>
@@ -5172,6 +5175,9 @@
     <string name="npu_reset_title">รีเซ็ตตัวขยายภาพของ %1$s?</string>
     <string name="npu_reset_body">ตัวขยายภาพของเกมนี้จะถูกปิด</string>
     <string name="npu_recheck">ตรวจสอบ NPU อีกครั้ง</string>
+    <string name="library_non_steam_games">เกมที่ไม่ใช่ของ Steam</string>
+    <string name="library_non_steam_game">เกมที่ไม่ใช่ของ Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Steam เก็บตัวเลือกเหล่านี้ไว้สำหรับทางลัดของตัวเอง แก้ไขได้ใน Steam</string>
     <string name="apps_add_to_steam">เพิ่มลง Steam</string>
     <string name="apps_remove_from_steam">นำออกจาก Steam</string>
     <string name="apps_steam_pairing_required">จับคู่การดีบักไร้สายในการตั้งค่า DroidDeck → ประสิทธิภาพ → หน่วยความจำ แล้วเริ่ม Steam ใหม่</string>

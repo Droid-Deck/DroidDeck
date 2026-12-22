@@ -389,15 +389,59 @@ dd_anticheat_auto_tool() {
   esac
 }
 
+dd_anticheat_root_files() {
+  local prefix
+  prefix=$(printf '%s' "$1" | sed 's/[][\\*?]/\\\\&/g')
+  find "$1" -maxdepth 2 \\( -ipath "$prefix/easyanticheat/settings.json" -o -ipath "$prefix/easyanticheat/easyanticheat_x64.so" \\
+    -o -ipath "$prefix/battleye/beclient_x64.so" -o -ipath "$prefix/battleye/beservice_x64.exe" \\
+    -o -not -path "$prefix/*/*" \\( -iname 'easyanticheat_x64.so' -o -iname 'beclient_x64.so' -o -iname 'beservice_x64.exe' \\) \\) -print 2>/dev/null
+}
+
+dd_anticheat_files() {
+  local markers
+  markers=$(/usr/local/bin/droiddeck-anticheat-scan "$1") || {
+    echo "droiddeck-proton: anti-cheat scan failed with status $?; searching with find" >&2
+    markers=$(find "$1" -maxdepth 5 \\( -ipath '*/easyanticheat/settings.json' -o -iname 'easyanticheat_x64.so' \\
+      -o -iname 'beclient_x64.so' -o -iname 'beservice_x64.exe' \\) -print 2>/dev/null)
+  }
+  printf '%s' "$markers"
+}
+
 dd_anticheat() {
   case ${verb:-} in waitforexitandrun | run) ;; *) return 0 ;; esac
   case ${DROIDDECK_ANTICHEAT:-auto} in off | 0 | false) return 0 ;; esac
-  local game=${STEAM_COMPAT_INSTALL_PATH:-} found markers eac battleye tool runtime=
-  [ -d "$game" ] || return 0
-  markers=$(find "$game" -maxdepth 5 \\( -ipath '*/easyanticheat/settings.json' -o -iname 'easyanticheat_x64.so' \\
-    -o -iname 'beclient_x64.so' -o -iname 'beservice_x64.exe' \\) -print 2>/dev/null)
-  eac=$(printf '%s\\n' "$markers" | grep -i easyanticheat | head -n 1)
-  battleye=$(printf '%s\\n' "$markers" | grep -iv easyanticheat | grep . | head -n 1)
+  local game=${STEAM_COMPAT_INSTALL_PATH:-} found markers= near= near_markers= marker eac= battleye= tool runtime= up=0
+  if [ ! -d "$game" ] || [ "$game" = / ]; then
+    game=$(dirname -- "${1:-}")
+    [ -d "$game" ] && [ "$game" != / ] || return 0
+    game=$(CDPATH= cd -P -- "$game" 2>/dev/null && pwd -P) || return 0
+    while :; do
+      if [ -f "$game/.droiddeck-store.json" ]; then markers=$(dd_anticheat_files "$game"); break; fi
+      if [ -z "$near_markers" ]; then
+        near=$game
+        near_markers=$(dd_anticheat_root_files "$game")
+      fi
+      [ "$up" -lt 3 ] || break
+      case $game in / | "$HOME" | */steamapps | */steamapps/common | */drive_c) break ;; esac
+      case ${game%/*} in '' | "$HOME" | */steamapps | */steamapps/common | */drive_c) break ;; esac
+      game=${game%/*}
+      up=$((up + 1))
+    done
+    if [ -z "$markers" ]; then
+      game=$near
+      markers=$near_markers
+    fi
+  else
+    markers=$(dd_anticheat_files "$game")
+  fi
+  while IFS= read -r marker; do
+    [ -n "$marker" ] || continue
+    found=${marker##*/}
+    case ${found,,} in
+      beclient_x64.so | beservice_x64.exe) battleye=${battleye:-$marker} ;;
+      *) eac=${eac:-$marker} ;;
+    esac
+  done <<< "$markers"
   found=${eac:-$battleye}
   [ -n "$found" ] || return 0
   DD_AC_ROOT=${STEAM_COMPAT_CLIENT_INSTALL_PATH:-${XDG_DATA_HOME:-$HOME/.local/share}/Steam}

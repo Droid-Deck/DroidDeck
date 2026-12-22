@@ -3481,6 +3481,7 @@
     <string name="storage_other_apps">Andre Android-apps</string>
     <string name="storage_safe_now">Kan frigøres nu</string>
     <string name="storage_safe_hint">Ubrugte kørselsmiljøer, rester, gamle logfiler</string>
+    <string name="storage_safe_hint_protected">Estimatet udelader beskyttede resterende præfikser; oprydningsdialogen viser, hvad der kan frigøres med beskyttelsen slået til.</string>
     <string name="storage_clean_up">Rydder op…</string>
     <string name="storage_session_running">Stop sessionen for at rydde op eller slette noget. Størrelserne vises stadig.</string>
     <string name="storage_default_group">Installationsplacering</string>
@@ -3528,6 +3529,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Ryd op</string>
     <string name="storage_clean_up_lede">Intet her rører installerede spil eller igangværende hentninger.</string>
+    <string name="storage_keep_game_files">Behold lokale spilfiler</string>
+    <string name="storage_keep_game_files_detail">Springer resterende spilpræfikser og shadercaches over. Slå fra for at medtage dem i oprydningen.</string>
     <string name="storage_nothing_to_clean">Der er intet at rydde op lige nu.</string>
     <string name="storage_selected">Valgt: %1$s · %2$s → %3$s frigøres</string>
     <string name="storage_cleaning">Rydder op…</string>
@@ -5203,6 +5206,9 @@
     <string name="npu_reset_title">Nulstil %1$s’s opskalering?</string>
     <string name="npu_reset_body">Opskaleringen for dette spil slås fra.</string>
     <string name="npu_recheck">Tjek NPU igen</string>
+    <string name="library_non_steam_games">Ikke-Steam-spil</string>
+    <string name="library_non_steam_game">Ikke-Steam-spil</string>
+    <string name="edit_launch_options_shortcut_hint">Steam gemmer disse indstillinger til sine egne genveje. Ret dem i Steam.</string>
     <string name="apps_add_to_steam">Tilføj til Steam</string>
     <string name="apps_remove_from_steam">Fjern fra Steam</string>
     <string name="apps_steam_pairing_required">Par Trådløs fejlsøgning i DroidDeck-indstillinger → Ydeevne → Hukommelse, og genstart derefter Steam.</string>

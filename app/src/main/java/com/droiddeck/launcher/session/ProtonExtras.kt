@@ -1003,7 +1003,7 @@ object ProtonExtras {
         require(asset.size in 1..(2L * 1024 * 1024 * 1024)) { "Proton archive has an invalid size" }
         val archive = archiveFile(downloads, asset)
         if (asset.size > 0 && archive.length() > asset.size) archive.delete()
-        val missing = (asset.size - archive.length()).coerceAtLeast(0L)
+        val missing = (asset.size - Downloader.completedBytes(archive, asset.sha256)).coerceAtLeast(0L)
         if (StatFs(context.filesDir.path).availableBytes < NEED_BYTES + missing) return context.getString(R.string.pextra_no_space, tool.name)
         var problem = fetchArchive(context, tool, asset, archive, onProgress)
         if (!RepositorySources.isCurrent(context, SOURCE_SCOPE, sourceBuiltIns(), asset.sourceId, generation)) {
@@ -1063,7 +1063,7 @@ object ProtonExtras {
         require(listedAsset.size in 1..(2L * 1024 * 1024 * 1024)) { "Proton archive has an invalid size" }
         val archive = archiveFile(downloads, listedAsset)
         if (archive.length() > listedAsset.size) archive.delete()
-        val missing = (listedAsset.size - archive.length()).coerceAtLeast(0L)
+        val missing = (listedAsset.size - Downloader.completedBytes(archive, listedAsset.sha256)).coerceAtLeast(0L)
         if (StatFs(LinuxRuntime.rootDir(context).path).availableBytes < NEED_BYTES + missing) {
             return context.getString(R.string.pextra_no_space, tool.name)
         }

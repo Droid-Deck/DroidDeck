@@ -3481,6 +3481,7 @@
     <string name="storage_other_apps">Други приложения за Android</string>
     <string name="storage_safe_now">Може да се освободи сега</string>
     <string name="storage_safe_hint">Неизползвани среди, остатъци, стари логове</string>
+    <string name="storage_safe_hint_protected">Оценката не включва защитените остатъчни префикси; диалогът за почистване показва какво може да се освободи при включена защита.</string>
     <string name="storage_clean_up">Почистване…</string>
     <string name="storage_session_running">Спри сесията, за да почистиш или изтриеш нещо. Размерите остават видими.</string>
     <string name="storage_default_group">Място за инсталиране</string>
@@ -3528,6 +3529,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Почистване</string>
     <string name="storage_clean_up_lede">Нищо тук не засяга инсталирани игри или текущи изтегляния.</string>
+    <string name="storage_keep_game_files">Запазване на локалните файлове на игрите</string>
+    <string name="storage_keep_game_files_detail">Пропуска остатъчните префикси на игрите и кешовете на шейдърите. Изключете, за да ги включите в почистването.</string>
     <string name="storage_nothing_to_clean">В момента няма какво да се почисти.</string>
     <string name="storage_selected">Избрано: %1$s · %2$s → %3$s ще се освободят</string>
     <string name="storage_cleaning">Почистване…</string>
@@ -5203,6 +5206,9 @@
     <string name="npu_reset_title">Нулиране на мащабирането на %1$s?</string>
     <string name="npu_reset_body">Мащабирането за тази игра ще бъде изключено.</string>
     <string name="npu_recheck">Провери NPU отново</string>
+    <string name="library_non_steam_games">Игри извън Steam</string>
+    <string name="library_non_steam_game">Игра извън Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Тези настройки се пазят от Steam за собствените му преки пътища. Променете ги в Steam.</string>
     <string name="apps_add_to_steam">Добавяне в Steam</string>
     <string name="apps_remove_from_steam">Премахване от Steam</string>
     <string name="apps_steam_pairing_required">Свържете безжичното отстраняване на грешки в Настройки на DroidDeck → Производителност → Памет, след което рестартирайте Steam.</string>
