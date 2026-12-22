@@ -380,7 +380,7 @@ FRAME_LIMIT_JS = r"""
     const current = settings.clientSettings;
     const value = current.gamescope_app_target_framerate;
     if (value !== self.written) {
-      self.wanted = value;
+      self.wanted = value > 0 ? value : Infinity;
       self.written = null;
     }
     if (!current.gamescope_enable_app_target_framerate) return;

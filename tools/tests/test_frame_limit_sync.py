@@ -128,6 +128,10 @@ const change = async next => { rates = next; notify.forEach(callback => callback
   assert.strictEqual(settingsStore.clientSettings.gamescope_app_target_framerate, 36,
                      'a new manual selection equal to an old automatic write must stick');
   assert.deepStrictEqual(writes, writesBeforeManual);
+  settingsStore.clientSettings.gamescope_app_target_framerate = 0;
+  await change([36, 48, 144]);
+  await fire();
+  assert.deepStrictEqual(writes, [...writesBeforeManual, 144], 'an unset limit takes the panel rate, not the lowest one');
   delete window.__droiddeckFrameLimit;
   webpackChunksteamui.push = ([, , callback]) => callback(webpack({ 1: modules[1], 2: modules[2] }));
   assert.strictEqual(eval(script), 'unavailable');
