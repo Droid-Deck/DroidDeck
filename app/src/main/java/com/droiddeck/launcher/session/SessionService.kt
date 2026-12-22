@@ -955,6 +955,7 @@ class SessionService : Service() {
         if (restoring == null) File(LinuxRuntime.rootDir(this), "tmp/.dd-clock-shift").delete()
 
         val sharedStorage = LinuxRuntime.sharedStorage(this)
+        if (sharedStorage == null) guest.indexOf(LinuxRuntime.SESSION_SCRIPT).takeIf { it >= 0 }?.let { guest.add(it, "DD_SHARED_STORAGE=0") }
         val nativeUserland = NativeGuest.enabled(this)
         val fastPath = ProotFastPath.enabled(this, nativeUserland)
         val binds = sessionBinds(controllersOn, fakeInputDir, sessionDir, guest, sessionRoot, runtimeDir, sharedStorage, fastPath)
