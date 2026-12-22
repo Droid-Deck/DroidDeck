@@ -11,6 +11,7 @@ import android.util.Log
 import androidx.annotation.VisibleForTesting
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.session.WinComponents
+import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoreGameSidecar
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
@@ -238,26 +239,24 @@ object AutoComponents {
         val catalog = knownCatalog ?: (refreshed ?: catalogOf(context, false) ?: catalogOf(context, true))?.associateBy { it.name } ?: return
         val user = WinComponents.selection(context, key).user
         val wanted = autoPicks(findings, catalog, user)
-        val before = WinComponents.selection(context, key).auto
         val installed = installedOf(context)
-        val kept = LinkedHashMap<String, WinComponents.AutoReason>()
-        val missing = ArrayList<String>()
-        for ((id, reason) in wanted) {
-            if (user[id] == false) { kept[id] = reason; continue }
-            if (id in installed) { kept[id] = reason; continue }
-            if (id in before) kept[id] = reason
-            waitFor(game, id)
-            missing.add(id)
-        }
-        if (before.keys != kept.keys) {
-            WinComponents.setAuto(context, key, kept)
-            Log.i(TAG, "${game.name}: on by itself ${kept.keys.joinToString().ifEmpty { "(none)" }}")
-        }
+        saveAuto(context, game, key, wanted, user, installed)
+        val missing = wanted.keys.filter { user[it] != false && it !in installed }
+        missing.forEach { waitFor(game, it) }
         Pending.update(context, key, catalog.mapValues { it.value.revision }) { ids ->
             ids.filter { id -> user[id] != false && (id !in installed && id !in wanted || (Pending.revision(context, id) ?: 0) > (catalog[id]?.revision ?: 0)) } + missing
         }
         missing.forEach { id -> queueDownload(context, id, asked, inSession, catalog[id]?.revision) }
         changes.value = changes.value + 1
+    }
+
+    private fun saveAuto(context: Context, game: Library.SteamGame, key: String, wanted: Map<String, WinComponents.AutoReason>,
+        user: Map<String, Boolean>, installed: Collection<String>) {
+        val before = WinComponents.selection(context, key).auto
+        val kept = LinkedHashMap(wanted.filterKeys { user[it] == false || it in installed || it in before })
+        if (before.keys == kept.keys) return WinComponents.publish(context)
+        WinComponents.setAuto(context, key, kept)
+        Log.i(TAG, "${game.name}: on by itself ${kept.keys.joinToString().ifEmpty { "(none)" }}")
     }
 
     private fun download(context: Context, id: String, asked: Boolean, inSession: Boolean = false, requestedRevision: Int? = null) {
@@ -381,7 +380,7 @@ object AutoComponents {
 
 
     private const val FINDINGS = "wincomp-findings.json"
-    private const val DETECTORS = "d4"
+    private const val DETECTORS = "d6"
 
     internal fun signature(context: Context, game: Library.SteamGame): String {
         val folder = game.gameFiles
@@ -391,6 +390,7 @@ object AutoComponents {
             folder?.let { SteamRedists.manifest(it, game.appId)?.lastModified() },
             folder?.let { StoreGameSidecar.file(it).lastModified() },
             folder?.let { File(it, "fuel.json").lastModified() },
+            folder?.takeIf { Store.byId(game.source) == Store.XBOX }?.let(WinCompSources::xboxConfig)?.let { "${it.name}/${it.lastModified()}/${it.length()}" },
             folder?.listFiles { f -> f.name.lowercase().let { it.startsWith("installscript") && it.endsWith(".vdf") } }
                 ?.maxOfOrNull { it.lastModified() },
             SteamAppInfo.appinfoFile(context).lastModified(),
@@ -460,11 +460,11 @@ object AutoComponents {
             }
             return pendingSaved && pending.isEmpty()
         }
-        val selection = WinComponents.selection(context, key)
-        val user = selection.user
+        val user = WinComponents.selection(context, key).user
         val wanted = autoPicks(findings, catalog, user)
         val installed = installedOf(context)
-        val roots = selection.effective + wanted.keys.filter { user[it] != false }
+        saveAuto(context, game, key, wanted, user, installed)
+        val roots = WinComponents.selection(context, key).effective + wanted.keys.filter { user[it] != false }
         val required = withParts(roots.filter { WinComponents.validId(it) }, catalog)
         val missing = required.filter { user[it] != false && it !in installed }
         val pendingSaved = Pending.update(context, key, catalog.mapValues { it.value.revision }) { ids ->

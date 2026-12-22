@@ -12,6 +12,13 @@ object SessionState {
 
     @Volatile
     var sessionId: String? = null
+        set(value) {
+            field = value
+            sessionIdListener?.invoke()
+        }
+
+    @Volatile
+    var sessionIdListener: (() -> Unit)? = null
 
     @Volatile
     var lastTransitionAt = 0L
@@ -43,7 +50,14 @@ object SessionState {
     @Volatile
     var stopRequested = false
 
+    @Volatile
+    var gameLaunchPending = false
+
+    val closing: Boolean
+        get() = running && stopRequested
+
     val startLock = Any()
+    val launchLock = Any()
 
     @Volatile
     var running = false
@@ -165,7 +179,11 @@ object SessionState {
     var mode = "steam"
 
     @Volatile
-    var outputSize: Pair<Int, Int> = Pair(1920, 1080)
+    var output = SessionDisplay.Output(Pair(1920, 1080))
+
+    var outputSize: Pair<Int, Int>
+        get() = output.size
+        set(value) { output = SessionDisplay.Output(value) }
 
     @Volatile
     var followScales: Pair<Float?, Float?> = null to null
@@ -199,6 +217,8 @@ object SessionState {
 
     @Volatile
     var endListener: ((Int) -> Unit)? = null
+
+    var closeEndedScreen: (() -> Unit)? = null
 
     fun notifyEnded(status: Int) {
         endListener?.invoke(status)

@@ -3,6 +3,7 @@ package com.droiddeck.launcher.session
 import android.content.Context
 import android.util.Log
 import com.droiddeck.launcher.agent.AgentGuest
+import com.droiddeck.launcher.frontend.SteamAppInfo
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import java.io.File
 
@@ -22,7 +23,7 @@ object OfflineMode {
     private val PERSONA = Regex(""""PersonaName"\s*"([^"]*)"""")
     private const val EVAL_TIMEOUT_MS = 10_000L
 
-    private fun prefs(context: Context) = context.getSharedPreferences("session", Context.MODE_PRIVATE)
+    private fun prefs(context: Context) = TolerantPrefs.session(context)
 
     private fun loginUsers(root: File) = File(root, "root/.local/share/Steam/config/loginusers.vdf")
 
@@ -99,6 +100,9 @@ object OfflineMode {
     @Synchronized
     fun active(context: Context): Boolean =
         offline(enabled(context), isOnline(context), auto(context))
+
+    fun lacksAppInfo(context: Context, appId: Int): Boolean =
+        active(context) && SteamAppInfo.cached(SteamAppInfo.appinfoFile(context), appId) == false
 
     @Synchronized
     fun setMode(context: Context, mode: Mode) {

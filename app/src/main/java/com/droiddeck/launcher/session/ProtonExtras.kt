@@ -74,6 +74,19 @@ object ProtonExtras {
 
     fun installedAll(context: Context, tool: Tool): List<String> = installedIn(toolsDir(context), tool)
 
+    internal fun installedByApp(context: Context, tool: Tool): List<String> {
+        val recorded = readJson(releasesFile(context))
+        val dir = toolsDir(context)
+        return installedIn(dir, tool).filter { recorded.has(it) && !java.nio.file.Files.isSymbolicLink(File(dir, it).toPath()) }
+    }
+
+    /** The newest ARM64 DroidDeck-Proton folder: steam-compatibility's pick for its own Proton. */
+    fun newestOwn(context: Context): String? = installed(context, tools.first { it.id == OWN })
+
+    /** Every installed ARM64 DroidDeck-Proton build folder. */
+    fun ownBuildDirs(context: Context): List<File> =
+        installedAll(context, tools.first { it.id == OWN }).map { File(toolsDir(context), it) }
+
     /** DroidDeck-Bionic counts only without proot: with proot its launches fall back to DroidDeck-Proton. */
     fun ownProtonInstalled(context: Context): Boolean =
         installedAll(context, tools.first { it.id == OWN }).isNotEmpty() ||
@@ -130,7 +143,7 @@ object ProtonExtras {
 
     internal fun missing(context: Context, tool: Tool, antiCheat: () -> Boolean): String? = when {
         declined(context, tool.id) || installedAll(context, tool).isNotEmpty() -> null
-        tool.id == OWN || tool.id == ANTICHEAT && antiCheat() -> cachedLatest(context, tool)
+        tool.id == OWN || tool.id == ANTICHEAT && (queued(context, tool) || antiCheat()) -> cachedLatest(context, tool)
         else -> null
     }
 
@@ -163,6 +176,7 @@ object ProtonExtras {
 
     fun checkLatest(context: Context, force: Boolean = false, now: Long = System.currentTimeMillis()): Boolean {
         cleanRemoved(toolsDir(context))
+        forgetDeleted(context)
         keepBionicCurrent(context)
         val file = latestFile(context)
         val seen: Map<String, String>
@@ -196,19 +210,43 @@ object ProtonExtras {
         return true
     }
 
-    private fun record(context: Context, tool: Tool, dir: String?, tag: String) {
+    internal fun record(context: Context, tool: Tool, dir: String?, tag: String) {
         runCatching {
             synchronized(checkLock) {
                 val latest = readJson(latestFile(context))
                 if (recordLatest(latest, tool, tag, System.currentTimeMillis())) latestFile(context).writeText(latest.toString())
             }
-            if (dir != null) {
+            if (dir != null) synchronized(releasesLock) {
                 val releases = readJson(releasesFile(context))
-                val present = toolsDir(context).list()?.toSet() ?: emptySet()
-                releases.keys().asSequence().toList().filter { it !in present }.forEach { releases.remove(it) }
+                dropMissing(context, releases)
                 releasesFile(context).writeText(releases.put(dir, tag).toString())
+                publishBuilds(context)
             }
         }.onFailure { Log.w(TAG, "record ${tool.id} $tag", it) }
+    }
+
+    private val releasesLock = Any()
+
+    private fun dropMissing(context: Context, releases: JSONObject): Boolean {
+        val present = toolsDir(context).list()?.toSet() ?: return false
+        val gone = releases.keys().asSequence().filter { it !in present }.toList()
+        gone.forEach { releases.remove(it) }
+        return gone.isNotEmpty()
+    }
+
+    private fun publishBuilds(context: Context) = synchronized(releasesLock) {
+        if (toolsDir(context).list() != null) ProtonDefault.writeBuilds(context, tools.filter { it.id in REPLACED }.flatMap { installedByApp(context, it) })
+    }
+
+    internal fun forgetDeleted(context: Context) {
+        runCatching {
+            synchronized(releasesLock) {
+                val file = releasesFile(context)
+                val releases = if (file.exists()) JSONObject(file.readText()) else JSONObject()
+                if (dropMissing(context, releases)) file.writeText(releases.toString())
+                if (releases.length() > 0 || ProtonDefault.buildsPublished(context)) publishBuilds(context)
+            }
+        }.onFailure { Log.w(TAG, "forget deleted builds", it) }
     }
 
     private fun readJson(file: File): JSONObject =
@@ -216,6 +254,10 @@ object ProtonExtras {
 
     fun queued(context: Context, tool: Tool): Boolean =
         requestLines(context).any { it.trim() == tool.id || it.trim().startsWith(tool.id + " ") }
+
+    fun dropDeclinedRequests(context: Context) {
+        tools.filter { declined(context, it.id) && queued(context, it) }.forEach { unqueue(context, it) }
+    }
 
     fun unqueue(context: Context, tool: Tool) {
         val lines = requestLines(context).filterNot { it.trim() == tool.id || it.trim().startsWith(tool.id + " ") }
@@ -276,6 +318,7 @@ object ProtonExtras {
             val detached = synchronized(SessionState.startLock) { !SessionState.running && dir.renameTo(doomed) }
             if (!detached) return false
             ComponentsManager.forgetProton(context, name)
+            forgetDeleted(context)
             delete(doomed)
             if (trash.list()?.isEmpty() == true) trash.delete()
             true
@@ -316,19 +359,21 @@ object ProtonExtras {
 
     private fun replaceOlder(context: Context, tool: Tool) {
         if (heldBySave(context)) return
-        val all = installedAll(context, tool)
+        val all = installedByApp(context, tool)
         val newest = all.lastOrNull() ?: return
         val older = all.dropLast(1)
         if (older.isEmpty()) return
         replacing = true
         try {
+            if (runCatching { publishBuilds(context) }
+                    .onFailure { Log.w(TAG, "installed builds", it) }.isFailure) return
             for (old in older.asReversed()) {
                 if (SessionState.running || heldBySave(context)) break
                 if (runCatching { ComponentsManager.carryOver(context, old, newest) }.onFailure { Log.w(TAG, "components of $old", it) }.isFailure) continue
                 if (runCatching { keepUserSettings(context, old, newest) }.onFailure { Log.w(TAG, "user settings of $old", it) }.isFailure) continue
                 if (runCatching { ProtonDefault.moveGames(context, setOf(old), newest) }.onFailure { Log.w(TAG, "per-game picks of $old", it) }.isFailure) continue
-                // DroidDeck-Bionic and the x86-64 build: the guest finds no default for a deleted build and falls back to DroidDeck-Proton
-                if ((tool.id == BIONIC || tool.id == ANTICHEAT) && runCatching { ProtonDefault.moveDefault(context, setOf(old), newest) }.onFailure { Log.w(TAG, "default pick of $old", it) }.isFailure) continue
+                // the guest finds no default for a deleted build and falls back to DroidDeck-Proton
+                if (runCatching { ProtonDefault.moveDefault(context, setOf(old), newest) }.onFailure { Log.w(TAG, "default pick of $old", it) }.isFailure) continue
                 if (!deleteTool(context, old)) Log.w(TAG, "could not remove $old")
             }
         } finally {
@@ -348,11 +393,11 @@ object ProtonExtras {
 
     /** The older builds an install left in place, which [tidy] removes. */
     fun untidy(context: Context): Set<String> =
-        tools.filter { it.id in REPLACED }.flatMapTo(HashSet()) { installedAll(context, it).dropLast(1) }
+        tools.filter { it.id in REPLACED }.flatMapTo(HashSet()) { installedByApp(context, it).dropLast(1) }
 
     fun tidy(context: Context) {
         cleanRemoved(toolsDir(context))
-        for (tool in tools.filter { it.id in REPLACED }) if (installedAll(context, tool).size > 1) replaceOlder(context, tool)
+        for (tool in tools.filter { it.id in REPLACED }) replaceOlder(context, tool)
     }
 
     fun awaitReplacement(timeoutMs: Long) {
@@ -516,6 +561,7 @@ object ProtonExtras {
                 unqueue(context, tool)
                 record(context, tool, placed, asset.tag)
                 if (tool.id in REPLACED) replaceOlder(context, tool)
+                if (tool.id == OWN) ProtonOnCard.follow(context)
                 // SessionService fetches these in the background once startup reaches the service.
                 // The optional network fetch should not hold the startup worker or its install lock.
                 if (!startingSession && EsyncPacks.enabled(context)) EsyncPacks.fetchInBackground(context, root)

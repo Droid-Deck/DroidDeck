@@ -5,6 +5,7 @@ import com.droiddeck.launcher.stores.CloudSaves
 import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoreGameSidecar
 import com.droiddeck.launcher.stores.StoreLaunch
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -14,6 +15,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import java.io.File
 import java.nio.file.Files
 import java.time.LocalDate
@@ -309,9 +311,194 @@ class EaTest {
         val marked = com.droiddeck.launcher.stores.StoreFront.markOwned(shelves, listOf(owned), EaStore::sameGame)
         assertEquals("Origin.OFR.1", marked.deals.single().id)
         assertEquals("https://img/ultima-7-wide", marked.deals.single().imageUrl)
+        assertEquals("https://www.ea.com/games/f/ultima-7", marked.deals.single().storeUrl)
         val bf = CatalogItem(Store.EA, "Origin.OFR.50.0005511", "Battlefield™", null, owned = true, extra = mapOf("slug" to "glacier", "productName" to "Battlefield™ 6"))
         assertTrue(EaStore.sameGame(CatalogItem(Store.EA, "ea-store:battlefield-6", "Battlefield™ 6", null, extra = mapOf("slug" to "battlefield-6")), bf))
         assertFalse(EaStore.sameGame(CatalogItem(Store.EA, "ea-store:bf-2042", "Battlefield™ 2042", null), bf))
+    }
+
+    @Test fun cachedStoreCatalogEnrichesOwnedEaLibraryItems() {
+        val app = RuntimeEnvironment.getApplication()
+        val catalogJson = JSONObject()
+            .put("new", JSONArray().put("ea-store:jedi-fallen-order"))
+            .put("deals", JSONArray())
+            .put("free", JSONArray())
+            .put("trending", JSONArray().put("ea-store:jedi-fallen-order"))
+            .put("art", JSONArray())
+            .put(
+                "items",
+                JSONArray().put(
+                    JSONObject()
+                        .put("id", "ea-store:jedi-fallen-order")
+                        .put("title", "STAR WARS Jedi: Fallen Order™")
+                        .put("url", "https://www.ea.com/games/star-wars/jedi-fallen-order")
+                        .put("extra", JSONObject().put("slug", "star-wars-jedi-fallen-order")),
+                ),
+            )
+            .toString()
+        try {
+            EaPrefs.get(app).edit().putString("store_front_catalog", catalogJson).commit()
+            val game = EaGame("Origin.OFR.50.0002", "c2", "STAR WARS Jedi: Fallen Order", "star-wars-jedi-fallen-order")
+            val item = EaLibrary.toCatalogItem(app, game)
+            assertEquals("https://www.ea.com/games/star-wars/jedi-fallen-order", item.storeUrl)
+            assertEquals("https://www.ea.com/games/star-wars/jedi-fallen-order", EaStore.resolveStoreUrl(app, item.copy(storeUrl = EaLibrary.STORE_URL)))
+        } finally {
+            EaPrefs.get(app).edit().remove("store_front_catalog").commit()
+        }
+    }
+
+    @Test fun expiredCatalogRefreshesOnResolveStoreUrlMissWhileFreshCatalogDoesNot() {
+        val app = RuntimeEnvironment.getApplication()
+        val key = "test_ea_resolve_refresh"
+        val oldCatalogJson = JSONObject()
+            .put("new", JSONArray().put("ea-store:old-game"))
+            .put("deals", JSONArray())
+            .put("free", JSONArray())
+            .put("trending", JSONArray().put("ea-store:old-game"))
+            .put("art", JSONArray())
+            .put(
+                "items",
+                JSONArray().put(
+                    JSONObject()
+                        .put("id", "ea-store:old-game")
+                        .put("title", "Old Game")
+                        .put("url", "https://www.ea.com/games/old-game")
+                        .put("extra", JSONObject().put("slug", "old-game")),
+                ),
+            )
+            .toString()
+        val newItem = CatalogItem(
+            Store.EA, "ea-store:new-game", "New Game", null,
+            storeUrl = "https://www.ea.com/games/franchise/new-game",
+            extra = mapOf("slug" to "new-game"),
+        )
+        val missingOwned = CatalogItem(
+            Store.EA, "Origin.OFR.NEW", "New Game", null, owned = true,
+            storeUrl = EaLibrary.STORE_URL, extra = mapOf("slug" to "new-game"),
+        )
+        try {
+            var fetches = 0
+            EaPrefs.get(app).edit()
+                .putString(key, oldCatalogJson)
+                .putLong("${key}_at", System.currentTimeMillis())
+                .commit()
+            val freshFront = com.droiddeck.launcher.stores.StoreFront(
+                Store.EA, { EaPrefs.get(app) },
+                { fetches++; com.droiddeck.launcher.stores.StoreFront.Catalog(com.droiddeck.launcher.stores.StoreShelves(whatsNew = listOf(newItem)), listOf(newItem)) },
+                key = key,
+            )
+            assertNull(EaStore.resolveStoreUrl(app, missingOwned, freshFront, probe = { false }))
+            assertEquals(0, fetches)
+
+            EaPrefs.get(app).edit()
+                .putString(key, oldCatalogJson)
+                .putLong("${key}_at", System.currentTimeMillis() - 4 * 60 * 60 * 1000L)
+                .commit()
+            val expiredFront = com.droiddeck.launcher.stores.StoreFront(
+                Store.EA, { EaPrefs.get(app) },
+                { fetches++; com.droiddeck.launcher.stores.StoreFront.Catalog(com.droiddeck.launcher.stores.StoreShelves(whatsNew = listOf(newItem)), listOf(newItem)) },
+                key = key,
+            )
+            assertEquals("https://www.ea.com/games/franchise/new-game", EaStore.resolveStoreUrl(app, missingOwned, expiredFront, probe = { false }))
+            assertEquals(1, fetches)
+        } finally {
+            EaPrefs.get(app).edit().remove(key).remove("${key}_at").remove("product_url_new-game").commit()
+        }
+    }
+
+    @Test fun commerceProductProbeResolvesCachesAndHandlesFallbacksAndErrors() {
+        val app = RuntimeEnvironment.getApplication()
+        val key = "test_ea_commerce_probe"
+        val emptyFront = com.droiddeck.launcher.stores.StoreFront(
+            Store.EA, { EaPrefs.get(app) },
+            { com.droiddeck.launcher.stores.StoreFront.Catalog(com.droiddeck.launcher.stores.StoreShelves(), emptyList()) },
+            key = key,
+        )
+        val prefKeys = listOf(
+            key, "${key}_at",
+            "product_url_steamworld-dig",
+            "product_url_plants-vs-zombies",
+            "product_url_medal-of-honor-pacific-assault",
+            "product_url_edition-only-slug",
+            "product_url_base-game-slug",
+            "product_url_delisted-game",
+            "product_url_flaky-game",
+        )
+        try {
+            // 1. Owned EA titles absent from www.ea.com/games/library/pc-download resolve via store.ea.com and cache synchronously for toCatalogItem
+            for (slug in listOf("steamworld-dig", "plants-vs-zombies", "medal-of-honor-pacific-assault")) {
+                var probes = 0
+                val game = EaGame("Origin.OFR.$slug", "c", slug, slug)
+                val item = EaLibrary.toCatalogItem(app, game)
+                assertEquals(EaLibrary.STORE_URL, item.storeUrl)
+                val resolved = EaStore.resolveStoreUrl(app, item, emptyFront, probe = { url ->
+                    probes++
+                    url == "${EaStore.COMMERCE_PRODUCT}$slug"
+                })
+                assertEquals("${EaStore.COMMERCE_PRODUCT}$slug", resolved)
+                assertEquals(1, probes)
+                // Cached in EaPrefs: subsequent toCatalogItem and resolveStoreUrl hit cache without probing
+                assertEquals("${EaStore.COMMERCE_PRODUCT}$slug", EaLibrary.toCatalogItem(app, game).storeUrl)
+                assertEquals("${EaStore.COMMERCE_PRODUCT}$slug", EaStore.resolveStoreUrl(app, item, emptyFront, probe = { probes++; false }))
+                assertEquals(1, probes)
+            }
+
+            // 2. Edition slug 404 falls back to baseSlug 200
+            val editionGame = EaGame("Origin.OFR.ED", "c", "Edition Game", "edition-only-slug", baseSlug = "base-game-slug")
+            assertEquals(editionGame, EaGame.fromJson(editionGame.toJson()))
+            val editionItem = EaLibrary.toCatalogItem(app, editionGame)
+            val probedUrls = ArrayList<String>()
+            val editionResolved = EaStore.resolveStoreUrl(app, editionItem, emptyFront, probe = { url ->
+                probedUrls += url
+                url.endsWith("/base-game-slug")
+            })
+            assertEquals("${EaStore.COMMERCE_PRODUCT}base-game-slug", editionResolved)
+            assertEquals(
+                listOf("${EaStore.COMMERCE_PRODUCT}edition-only-slug", "${EaStore.COMMERCE_PRODUCT}base-game-slug"),
+                probedUrls,
+            )
+
+            // 3. Delisted 404 is negatively cached within TTL (returns null without re-probing)
+            var delistedProbes = 0
+            val delistedItem = CatalogItem(Store.EA, "Origin.OFR.DEL", "Delisted", null, storeUrl = EaLibrary.STORE_URL, extra = mapOf("slug" to "delisted-game"))
+            val t0 = 1_700_000_000_000L
+            assertNull(EaStore.resolveStoreUrl(app, delistedItem, emptyFront, probe = { delistedProbes++; false }, now = { t0 }))
+            assertEquals(1, delistedProbes)
+            assertNull(EaStore.resolveStoreUrl(app, delistedItem, emptyFront, probe = { delistedProbes++; true }, now = { t0 + 60_000L }))
+            assertEquals(1, delistedProbes)
+
+            // 4. Transient network failure or non-product 200 redirect (null) is NOT negatively cached so next call retries and succeeds
+            assertNull(EaStore.classifyProbeResponse(200, java.net.URL("https://captive.example/login")))
+            assertNull(EaStore.classifyProbeResponse(200, java.net.URL("https://www.ea.com/login")))
+            assertEquals(true, EaStore.classifyProbeResponse(200, java.net.URL("https://store.ea.com/commerce/app/products/flaky-game")))
+            assertEquals(false, EaStore.classifyProbeResponse(404, java.net.URL("https://store.ea.com/commerce/app/products/flaky-game")))
+            var flakyProbes = 0
+            val flakyItem = CatalogItem(Store.EA, "Origin.OFR.FLAKY", "Flaky", null, storeUrl = EaLibrary.STORE_URL, extra = mapOf("slug" to "flaky-game"))
+            assertNull(EaStore.resolveStoreUrl(app, flakyItem, emptyFront, probe = {
+                flakyProbes++
+                EaStore.classifyProbeResponse(200, java.net.URL("https://captive.example/login"))
+            }, now = { t0 }))
+            assertEquals(1, flakyProbes)
+            assertNull(EaPrefs.get(app).getString("product_url_flaky-game", null))
+            assertEquals(
+                "${EaStore.COMMERCE_PRODUCT}flaky-game",
+                EaStore.resolveStoreUrl(app, flakyItem, emptyFront, probe = {
+                    flakyProbes++
+                    EaStore.classifyProbeResponse(200, java.net.URL("https://store.ea.com/commerce/app/products/flaky-game"))
+                }, now = { t0 + 1_000L }),
+            )
+            assertEquals(2, flakyProbes)
+
+            // 5. Invalid slugs are rejected before probing
+            assertNull(EaStore.validSlug("../escape"))
+            assertNull(EaStore.validSlug("-leading"))
+            assertNull(EaStore.validSlug("has space"))
+            assertEquals("steamworld-dig", EaStore.validSlug(" SteamWorld-Dig "))
+        } finally {
+            val edit = EaPrefs.get(app).edit()
+            prefKeys.forEach { edit.remove(it) }
+            edit.commit()
+        }
     }
 
     @Test fun titlesMatchAcrossMarksAndAccentsButNeverWhenEmpty() {
@@ -335,6 +522,14 @@ class EaTest {
         assertEquals("2.0.11.0", offers.single().gameVersion)
         assertEquals("", offers.single().executeParameters)
         assertNotNull(EaApi.query("getPreloadedOwnedGames"))
+    }
+
+    @Test fun ownedGamesIncludeEpicCopiesTheEaAppInstallsButNotSteamCopies() {
+        val variables = EaApi.ownedVariables("0")
+        val storefronts = variables.getJSONArray("storefronts").let { a -> (0 until a.length()).map { a.getString(it) } }
+        assertEquals(listOf("EA", "EPIC"), storefronts)
+        assertEquals("0", variables.getString("next"))
+        assertEquals("PC", variables.getJSONArray("platforms").getString(0))
     }
 
     @Test fun launcherReadsTheSessionFileOnce() {

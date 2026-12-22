@@ -33,6 +33,7 @@ class SessionTerminalPanel(context: Context, private val keepShell: Boolean = fa
     init {
         orientation = VERTICAL
         setBackgroundColor(Color.BLACK)
+        defaultFocusHighlightEnabled = false
         build()
     }
 
@@ -43,6 +44,7 @@ class SessionTerminalPanel(context: Context, private val keepShell: Boolean = fa
             setTextSize(dp(14))
             isFocusable = true
             isFocusableInTouchMode = true
+            defaultFocusHighlightEnabled = false
         }
         terminalView = view
         val session = (if (keepShell) SessionTerminal.reuse(terminalClient) else null)
