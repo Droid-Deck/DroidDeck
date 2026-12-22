@@ -93,6 +93,7 @@
         android:theme="@style/AppTheme"
         android:hardwareAccelerated="true"
         android:largeHeap="true"
+        android:gwpAsanMode="always"
         android:extractNativeLibs="true"
         android:requestLegacyExternalStorage="true"
         android:appCategory="game"

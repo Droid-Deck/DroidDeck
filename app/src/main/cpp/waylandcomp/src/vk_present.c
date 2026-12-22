@@ -1857,6 +1857,11 @@ static void destroy_image_objects(struct vkp_image *img) {
     img->staged = 0; img->in_general = 0;
 }
 
+static void close_refused_import_fd(int dupfd, int fd) {
+    if (vkp_fds_name_same_file(dupfd, fd)) close(dupfd);
+    else droiddeck_log("error", "dmabuf: the driver closed the descriptor of an import it refused");
+}
+
 static int import_linear_dmabuf(struct vkp_image *img, int fd, const VkBufferImageCopy *copy, VkDeviceSize need) {
     int dupfd = dup(fd);
     if (dupfd < 0) return -1;
@@ -1930,7 +1935,7 @@ static int import_linear_dmabuf(struct vkp_image *img, int fd, const VkBufferIma
 fail:
     LOGE("dmabuf: %s the linear %dx%d buffer at its row pitch failed (%s)",
          img->blit_dst ? "writing" : "reading", img->w, img->h, vk_result_name(r));
-    if (dupfd >= 0) close(dupfd);
+    if (dupfd >= 0) close_refused_import_fd(dupfd, fd);
     destroy_image_objects(img);
     return -1;
 }
@@ -2078,7 +2083,7 @@ struct vkp_image *vkp_image_import_dmabuf(int fd, uint32_t drm_format, uint64_t 
         LOGE("%s: importing the %s dma-buf (%dx%d, pitch %u, offset %u, %llu bytes, memory type %d of image types "
              "%#x & fd types %#x) -> %s", as_blit_dst ? "layer" : "dmabuf", vkp_modifier_name(modifier), w, h,
              stride, offset, (unsigned long long)req.size, idx, req.memoryTypeBits, allowed, vk_result_name(mr));
-        g_vk.DestroyImage(g_dev, img->image, NULL); close(dupfd); free(img); return NULL;
+        g_vk.DestroyImage(g_dev, img->image, NULL); close_refused_import_fd(dupfd, fd); free(img); return NULL;
     }
     VkResult br = g_vk.BindImageMemory(g_dev, img->image, img->mem, 0);
     if (br != VK_SUCCESS) {
