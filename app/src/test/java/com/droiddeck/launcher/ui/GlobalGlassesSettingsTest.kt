@@ -37,7 +37,8 @@ import org.robolectric.annotation.LooperMode
 class GlobalGlassesSettingsTest {
     @get:Rule val compose = createRobolectricComposeRule()
     private val handler = Handler(Looper.getMainLooper())
-    private val connected = GlassesState(present = true, connected = true, controllable = true,
+    private val connected get() = GlassesState(present = true, connected = true, controllable = true,
+        linkGeneration = field("linkGeneration").getLong(null),
         displayId = 2, width = 1920, height = 1080, model = "VITURE Luma Ultra",
         supportsScreen3dof = true, supportsSpatial = true)
     private lateinit var stateBefore: GlassesState

@@ -1765,7 +1765,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         releaseDrawerDirection()
                     }
                 }
-                val glassesVr = glasses.usable && glasses.canControl
+                val glassesVr = (glasses.usable && glasses.canControl) ||
+                    (glasses.vrActive && glasses.viture?.supportsNative == true)
                 val steamVrRequested = SessionState.steamVr
                 val pollSteamVr = SteamVr.shouldPoll(steamVrStatus, cardboard.enabled,
                     steamVrSwitchedPicture, glassesVr, steamVrRequested) || (drawerOpen && drawerPage == SessionDrawerPage.VR)
@@ -8254,7 +8255,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun onSteamVrStatus(now: SteamVr.Status) {
         if (ended || isDestroyed) return
-        if (now != SteamVr.Status.UNAVAILABLE) Glasses.setVrActive(now == SteamVr.Status.RUNNING)
+        if (now == SteamVr.Status.UNAVAILABLE) {
+            Glasses.steamVrUnavailable(SessionState.suspended || SessionState.manualPause)
+        } else {
+            if (steamVrStatus == SteamVr.Status.UNAVAILABLE && !Glasses.state.value.vrActive) glasses3dForVr = false
+            Glasses.setVrActive(now == SteamVr.Status.RUNNING)
+        }
         val was = steamVrStatus
         steamVrStatus = now
         updateJoyConTracking()

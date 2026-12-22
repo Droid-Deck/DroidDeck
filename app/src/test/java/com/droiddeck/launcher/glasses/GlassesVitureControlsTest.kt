@@ -41,7 +41,7 @@ class GlassesVitureControlsTest {
     @Before fun prepare() {
         val context = RuntimeEnvironment.getApplication()
         context.getSharedPreferences("glasses", Context.MODE_PRIVATE).edit().clear().commit()
-        for (name in listOf("app", "handler", "model", "link", "linkDevice", "failedSdkDevice", "retriedSdkDevice", "linkGeneration", "sink", "nativeHostTracking", "vrNativeDof", "nativeFallback", "trackingChoice", "hostRequest", "screenChoice", "pendingDisplay", "vrDisplayRequest", "usb", "displays")) {
+        for (name in listOf("app", "handler", "model", "link", "linkDevice", "failedSdkDevice", "retriedSdkDevice", "linkGeneration", "sink", "nativeHostTracking", "vrNativeDof", "nativeFallback", "vrUnavailableSince", "trackingChoice", "hostRequest", "screenChoice", "pendingDisplay", "vrDisplayRequest", "usb", "displays")) {
             fieldsBefore[name] = field(name).get(null)
         }
         field("app").set(null, context)
@@ -51,6 +51,7 @@ class GlassesVitureControlsTest {
         field("pendingDisplay").set(null, null)
         field("vrNativeDof").set(null, null)
         field("nativeFallback").set(null, false)
+        field("vrUnavailableSince").set(null, null)
         field("sink").set(null, null)
         field("linkDevice").set(null, null)
         field("failedSdkDevice").set(null, null)
@@ -121,6 +122,43 @@ class GlassesVitureControlsTest {
         assertTrue(device.trackingEnabled)
         assertTrue(state.value.tracking)
         assertEquals(error, state.value.viture!!.error)
+    }
+
+    @Test fun onlySustainedStatusLossWithoutALiveServerReleasesNativeTracking() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        device.nativeDof = 2f
+        finishInitialization()
+        val clock = shadowOf(Looper.getMainLooper())
+        fun unavailable(paused: Boolean = false, live: Boolean = false) {
+            Glasses.steamVrUnavailable(paused) { live }
+            clock.idle()
+        }
+
+        Glasses.setVrActive(true)
+        unavailable()
+        clock.idleFor(Duration.ofSeconds(29))
+        unavailable()
+        assertEquals(0f, device.nativeDof)
+        Glasses.setVrActive(true)
+        clock.idleFor(Duration.ofSeconds(2))
+        unavailable()
+        clock.idleFor(Duration.ofSeconds(31))
+        unavailable(paused = true)
+        unavailable()
+        clock.idleFor(Duration.ofSeconds(31))
+        unavailable(live = true)
+        unavailable()
+        assertTrue(state.value.vrActive)
+        assertEquals(0f, device.nativeDof)
+        clock.idleFor(Duration.ofSeconds(30))
+        unavailable()
+        assertFalse(state.value.vrActive)
+        assertEquals(2f, device.nativeDof)
+        assertNull(field("vrNativeDof").get(null))
+        Glasses.setVrActive(true)
+        clock.idle()
+        assertTrue(state.value.vrActive)
+        assertEquals(0f, device.nativeDof)
     }
 
     @Test fun rejectedHostPollingRestoresNativeTrackingBeforeSteamVrStops() {
@@ -510,6 +548,46 @@ class GlassesVitureControlsTest {
         assertTrue(device.controls.isEmpty())
     }
 
+    @Test fun agentCannotLockThePhysicalDisplayButtonWithoutOptIn() {
+        val panel = com.droiddeck.launcher.ui.VitureDeviceActions(state.value.viture!!.linkGeneration)
+        val denied = assertThrows(AgentException::class.java) {
+            AgentAccess.dispatchUiAction(RuntimeEnvironment.getApplication()) {
+                panel.control(VitureSdk.CONTROL_DISPLAY_BUTTON, 0f, 0)
+            }
+        }
+        assertEquals("AGENT_COMMANDS_DISABLED", denied.code)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(device.controls.isEmpty())
+    }
+
+    @Test fun agentTrackingPreferencesStayAvailableOnAPlainLinkAndCannotCrossAHandoff() {
+        val plain = object : GlassesLink {
+            override val hasImu = true
+            override fun send(msgId: Int, payload: ByteArray) = true
+            override fun close() {}
+        }
+        field("link").set(null, plain)
+        state.value = state.value.copy(viture = null, supportsScreen3dof = true)
+        settings.value = settings.value.copy(headTracking = false)
+        val context = RuntimeEnvironment.getApplication()
+        AgentAccess.dispatchUiAction(context) { Glasses.setHeadTracking(true) }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(settings.value.headTracking)
+        AgentAccess.dispatchUiAction(context) { Glasses.set3dof(true) }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(settings.value.screen3dof)
+        Glasses.setHeadTracking(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        AgentAccess.dispatchUiAction(context) { Glasses.setHeadTracking(true) }
+        field("link").set(null, device)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(settings.value.headTracking)
+        assertTrue(device.controls.isEmpty())
+        assertThrows(AgentException::class.java) {
+            AgentAccess.dispatchUiAction(context) { Glasses.setHeadTracking(true) }
+        }
+    }
+
     @Test fun agentCannotReconfigureTrackingOrItsSensorsWithoutOptIn() {
         val app = RuntimeEnvironment.getApplication()
         for (operation in listOf(VitureSdk.CONTROL_CARINA_RECENTER, VitureSdk.CONTROL_CARINA_RESET,
@@ -769,6 +847,31 @@ class GlassesVitureControlsTest {
                 }
             }
         })
+    }
+
+    @Test fun rejectedExplicitHostPollingRestoresTheGlassesAndLeavesTheScreenChoiceUnchanged() {
+        field("linkDevice").set(null, glasses("serial-a"))
+        field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
+        device.nativeDof = 2f
+        device.failStart = true
+        settings.value = settings.value.copy(headTracking = false, gameOnGlasses = false)
+        state.value = state.value.copy(supportsScreen3dof = true)
+        finishInitialization()
+        Glasses.set3dof(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(device.trackingRequests.contains(true))
+        assertEquals(2f, device.nativeDof)
+        assertTrue(state.value.viture!!.nativeTracking)
+        assertNotNull(state.value.viture!!.error)
+        assertFalse(settings.value.gameOnGlasses)
+        assertFalse(settings.value.headTracking)
+        assertFalse(settings.value.screen3dof)
+        device.failStart = false
+        Glasses.setHeadTracking(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0f, device.nativeDof)
+        assertTrue(device.trackingEnabled)
+        assertTrue(settings.value.headTracking)
     }
 
     @Test fun failedHostCommitDuringSteamVrRestoresNewlyDiscoveredNativeTracking() {

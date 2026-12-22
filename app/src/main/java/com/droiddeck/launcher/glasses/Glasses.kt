@@ -181,6 +181,7 @@ object Glasses {
     private data class NativeRestore(val dof: Int, val generation: Long, val key: String?, val temporary: Boolean = true)
     private var vrNativeDof: NativeRestore? = null
     private var nativeFallback = false
+    private var vrUnavailableSince: Long? = null
     private var trackingChoice = 0L
     private var hostRequest = 0L
     private var screenChoice = 0L
@@ -423,7 +424,25 @@ object Glasses {
         if (!posted && on) queuedVrStarts.decrementAndGet()
     }
 
+    internal fun steamVrUnavailable(paused: Boolean, serverAlive: () -> Boolean = {
+        val focus = File(app.filesDir, ".wayland-rt/droiddeck-steamvr/scene-focus.json")
+        com.droiddeck.launcher.gpu.SteamVr.liveSceneFocus(focus) != null
+    }) = post {
+        val current = _state.value
+        if (paused || !current.vrActive || current.viture?.supportsNative != true || queuedVrStarts.get() != 0) {
+            vrUnavailableSince = null
+            return@post
+        }
+        val now = SystemClock.uptimeMillis()
+        val since = vrUnavailableSince ?: now.also { vrUnavailableSince = it }
+        // Guest status can time out while vrserver is still rendering.
+        if (now - since >= 30_000L) {
+            if (serverAlive()) vrUnavailableSince = null else updateVrActive(false)
+        }
+    }
+
     private fun updateVrActive(on: Boolean) {
+        vrUnavailableSince = null
         val s = _state.value
         val manualAtExit = !on && pendingDisplay?.manual == true
         val trackingChanged = steamVrSpatialGate.setRunning(on, SystemClock.uptimeMillis())
@@ -574,7 +593,7 @@ object Glasses {
             VitureSdk.CONTROL_NATIVE_DOF, VitureSdk.CONTROL_NATIVE_MODE, VitureSdk.CONTROL_NATIVE_RECENTER,
             VitureSdk.CONTROL_CARINA_RESET, VitureSdk.CONTROL_CARINA_RECENTER, VitureSdk.CONTROL_IMU_RATE,
             VitureSdk.CONTROL_CARINA_AUTO_EXPOSURE, VitureSdk.CONTROL_CARINA_MANUAL_EXPOSURE,
-            VitureSdk.CONTROL_DEFAULT_DISPLAY -> true
+            VitureSdk.CONTROL_DEFAULT_DISPLAY, VitureSdk.CONTROL_DISPLAY_BUTTON -> true
             else -> false
         }) {
             controlViture(command, value, extra)
@@ -786,6 +805,7 @@ object Glasses {
         val rc = if (explicitOff) explicitNativeOff(sdk) else sdk.deviceControl(command, value, extra)
         val handoff = command == VitureSdk.CONTROL_NATIVE_MODE && value == 1f && !old.nativeTracking
         if (rc == 0) {
+            if (dofAction == DofAction.HOST) nativeFallback = false
             val choiceSaved = !explicitTracking || explicitOff || clearNativeRestore(accepted = true)
             if (command == VitureSdk.CONTROL_NATIVE_MODE || command == VitureSdk.CONTROL_NATIVE_DOF) trackingChoice++
             if (command == VitureSdk.CONTROL_NATIVE_DISPLAY || command == VitureSdk.CONTROL_NATIVE_MODE) pendingDisplay = null
@@ -1048,10 +1068,12 @@ object Glasses {
         }
         val saved = key?.let(::savedNativeRestore)
         if (key != null && saved != null && saved in 1..2) {
-            if (!settingsEditor(next).remove(key).remove("$key.replacing").commit()) {
+            val disabled = vrNativeDof?.takeIf { it !== previousRestore }
+            val imuMissing = disabled != null && hasPoseConsumer() && (link as? VitureDeviceLink)?.trackingEnabled != true
+            if (imuMissing || !settingsEditor(next).remove(key).remove("$key.replacing").commit()) {
                 settingsEditor(previous.copy(headTracking = savedHeadTracking))
                     .remove("$key.replacing").putInt(key, saved).apply()
-                vrNativeDof?.takeIf { it !== previousRestore }?.let { pending ->
+                disabled?.let { pending ->
                     // SteamVR must not immediately suspend the mode restored by this rollback.
                     if (_state.value.vrActive) nativeFallback = true
                     restoreNativeTracking(pending)
@@ -1095,8 +1117,15 @@ object Glasses {
             )
         }
     }
-    fun set3dof(on: Boolean, generation: Long = linkGeneration) = post(requiresCommands = on, generation = generation) {
-        if (!_state.value.supportsScreen3dof) return@post
+    private fun postTrackingChoice(on: Boolean, generation: Long, block: () -> Unit) {
+        val target = link
+        post(requiresCommands = on && (target == null || target is VitureDeviceLink), generation = generation) {
+            if (link === target) block()
+        }
+    }
+
+    fun set3dof(on: Boolean, generation: Long = linkGeneration) = postTrackingChoice(on, generation) {
+        if (!_state.value.supportsScreen3dof) return@postTrackingChoice
         screenChoice++
         if (on) enableHostTracking(screen = true)
         else update { it.copy(picture3d = if (it.picture3d == GlassesSettings.PICTURE_SCREEN)
@@ -1130,8 +1159,8 @@ object Glasses {
         if (_state.value.spatialConnected && _settings.value.positionalTracking) { closeLink(); refresh() }
     }
 
-    fun setHeadTracking(on: Boolean, generation: Long = linkGeneration) = post(requiresCommands = on, generation = generation) {
-        if (on) return@post enableHostTracking()
+    fun setHeadTracking(on: Boolean, generation: Long = linkGeneration) = postTrackingChoice(on, generation) {
+        if (on) return@postTrackingChoice enableHostTracking()
         hostRequest++
         if (nativeHostTracking != null) nativeHostTracking = false
         update { it.copy(headTracking = false) }
@@ -2130,12 +2159,14 @@ object Glasses {
             publish { it.copy(sunblock = on) }
     }
 
+    private fun hasPoseConsumer() =
+        sink != null || poseObservers.isNotEmpty() || probe != null || _calibration.value.running || SpatialTracking.enabled
+
     private fun updateImu() {
         val l = link ?: return
         if (!l.ready) return
         if (_state.value.viture?.nativeTrackingKnown == false) return
-        val want = (sink != null || poseObservers.isNotEmpty() || probe != null || _calibration.value.running || SpatialTracking.enabled) &&
-            l.hasImu && _state.value.viture?.nativeTracking != true
+        val want = hasPoseConsumer() && l.hasImu && _state.value.viture?.nativeTracking != true
         if (l !is VitureV2Link && want == _state.value.tracking) return
         if (want && nativeFallback && vrNativeDof != null) return
         val accepted = l.send(VitureProtocol.MSG_IMU, byteArrayOf(if (want) 1 else 0))

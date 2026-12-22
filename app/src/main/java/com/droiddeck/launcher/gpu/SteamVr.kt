@@ -3,6 +3,7 @@ package com.droiddeck.launcher.gpu
 import android.content.Context
 import com.droiddeck.launcher.agent.AgentGuest
 import org.json.JSONObject
+import java.io.File
 
 object SteamVr {
     const val APP_ID = "250820"
@@ -14,6 +15,13 @@ object SteamVr {
         READY,
         RUNNING,
     }
+
+    internal fun liveSceneFocus(state: File, proc: File = File("/proc")): JSONObject? = runCatching {
+        if (!state.isFile || state.length() > 4096) return@runCatching null
+        val focus = JSONObject(state.readText())
+        val server = focus.getInt("serverPid")
+        focus.takeIf { server > 0 && File(proc, "$server/comm").readText().trim() == "vrserver" }
+    }.getOrNull()
 
     internal fun shouldPoll(status: Status?, cardboardEnabled: Boolean, pictureSwitched: Boolean,
                             glassesControl: Boolean, requested: Boolean): Boolean =
