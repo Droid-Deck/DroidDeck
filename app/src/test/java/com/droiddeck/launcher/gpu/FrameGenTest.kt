@@ -21,6 +21,43 @@ class FrameGenTest {
         context.getSharedPreferences("frame_gen", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
+    @Test fun liveFrameGenerationBelongsOnlyToTheAppliedGameAndMode() {
+        val mode = FrameGen.Mode(FrameGen.ENGINE_LSFG, npu = true)
+        val live = FrameGen.Profile("101", mode)
+        assertTrue(live.matches("101", mode.copy(), FrameGen.LSFG_MODEL_31))
+        assertFalse(live.matches("202", mode, FrameGen.LSFG_MODEL_31))
+        assertFalse(live.matches(null, mode, FrameGen.LSFG_MODEL_31))
+        assertFalse(live.matches("101", mode.copy(npu = false), FrameGen.LSFG_MODEL_31))
+        val switched = live.copy(gameId = "202")
+        assertFalse(switched.matches("101", mode, FrameGen.LSFG_MODEL_31))
+        assertTrue(switched.matches("202", mode, FrameGen.LSFG_MODEL_31))
+    }
+
+    @Test fun switchingGamesRequiresANewNpuApplyEvenAtTheSameRefreshRate() {
+        val live = FrameGen.Profile("101", FrameGen.Mode(FrameGen.ENGINE_LSFG, npu = true))
+        assertTrue(live.canReuse(live.copy()))
+        assertFalse(live.canReuse(null))
+        assertFalse(live.copy(gameId = "202").canReuse(live))
+        assertFalse(live.copy(gameId = null).canReuse(live))
+        val gpu = live.copy(mode = live.mode.copy(npu = false))
+        assertTrue(gpu.copy(gameId = "202").canReuse(gpu))
+    }
+
+    @Test fun aModelSwitchNeedsANewApplyEvenWithTheSameGameAndNpuPreference() {
+        val mode = FrameGen.Mode(FrameGen.ENGINE_LSFG, npu = true)
+        FrameGen.setForGame(context, "101", mode)
+        val first = FrameGen.profile(context, "101")
+        FrameGen.setLsfgModel(context, FrameGen.LSFG_MODEL_4)
+        val gpu = FrameGen.profile(context, "101")
+        assertFalse(gpu.canReuse(first))
+        assertFalse(first.canReuse(gpu))
+        assertFalse(gpu.matches("101", mode, FrameGen.LSFG_MODEL_31))
+        assertTrue(gpu.canReuse(gpu.copy()))
+        assertEquals(mode, gpu.mode)
+        FrameGen.setLsfgModel(context, FrameGen.LSFG_MODEL_31)
+        assertEquals(first, FrameGen.profile(context, "101"))
+    }
+
     @Test fun offUntilPicked() {
         assertEquals(FrameGen.Mode.OFF, FrameGen.mode(context))
     }
@@ -73,6 +110,29 @@ class FrameGenTest {
     @Test fun anUnknownLsfgFlowScaleFallsBackToTheDefault() {
         context.getSharedPreferences("frame_gen", Context.MODE_PRIVATE).edit().putInt("lsfg_flow", 37).commit()
         assertEquals(80, FrameGen.lsfgFlowPercent(context))
+    }
+
+    @Test fun lsfgModelDefaultsToLsfg31() {
+        assertEquals(FrameGen.LSFG_MODEL_31, FrameGen.lsfgModel(context))
+    }
+
+    @Test fun lsfgModelStaysGlobalAcrossGameProfiles() {
+        FrameGen.setLsfgModel(context, FrameGen.LSFG_MODEL_4)
+        FrameGen.setForGame(context, "42", FrameGen.Mode(FrameGen.ENGINE_LSFG, 3))
+        FrameGen.clearGlobal(context)
+        assertEquals(FrameGen.LSFG_MODEL_4, FrameGen.lsfgModel(context))
+    }
+
+    @Test fun anUnknownLsfgModelFallsBackToLsfg31() {
+        context.getSharedPreferences("frame_gen", Context.MODE_PRIVATE).edit().putInt("lsfg_model", 7).commit()
+        assertEquals(FrameGen.LSFG_MODEL_31, FrameGen.lsfgModel(context))
+    }
+
+    @Test fun lsfg4HidesTheNpuTag() {
+        val mode = FrameGen.Mode(FrameGen.ENGINE_LSFG, 2, npu = true)
+        assertTrue(FrameGen.label(context, mode).endsWith(" · NPU"))
+        FrameGen.setLsfgModel(context, FrameGen.LSFG_MODEL_4)
+        assertFalse(FrameGen.label(context, mode).contains("NPU"))
     }
 
     @Test fun aSavedWinFgChoiceBecomesDdFg() {

@@ -94,7 +94,7 @@ class PadMotion(private val context: Context, private val rotation: () -> Int) :
 
     private fun still() {
         gyro.fill(0)
-        FakeInputWriter.writeMotion(SLOT, accel, gyro)
+        FakeInputWriter.writeMotion(SLOT, accel, gyro, false)
         SteamTouchDevice.current?.setMotion(accel, gyro)
     }
 
@@ -124,7 +124,7 @@ class PadMotion(private val context: Context, private val rotation: () -> Int) :
         target[0] = counts(x * scale)
         target[1] = counts(-z * scale)
         target[2] = counts(y * scale)
-        FakeInputWriter.writeMotion(SLOT, accel, gyro)
+        FakeInputWriter.writeMotion(SLOT, accel, gyro, true)
         SteamTouchDevice.current?.setMotion(accel, gyro)
     }
 
