@@ -39,6 +39,18 @@ struct LsfgVkDispatch {
     PFN_vkMapMemory                   MapMemory                   = nullptr;
     PFN_vkUnmapMemory                 UnmapMemory                 = nullptr;
     PFN_vkUpdateDescriptorSets        UpdateDescriptorSets        = nullptr;
+
+    // Not required: only the compute DSP path uses them.
+    PFN_vkCmdCopyBufferToImage        CmdCopyBufferToImage        = nullptr;
+    PFN_vkCmdCopyImageToBuffer        CmdCopyImageToBuffer        = nullptr;
+    PFN_vkWaitForFences               WaitForFences               = nullptr;
+    PFN_vkGetPhysicalDeviceFormatProperties GetPhysicalDeviceFormatProperties = nullptr;
+    PFN_vkGetPhysicalDeviceImageFormatProperties GetPhysicalDeviceImageFormatProperties = nullptr;
+    PFN_vkGetImageSubresourceLayout   GetImageSubresourceLayout   = nullptr;
+    PFN_vkGetMemoryFdPropertiesKHR    GetMemoryFdPropertiesKHR    = nullptr;
+
+    // Not required: only LSFG 4 uses it.
+    PFN_vkCmdClearColorImage          CmdClearColorImage          = nullptr;
 };
 
 extern LsfgVkDispatch vkd;

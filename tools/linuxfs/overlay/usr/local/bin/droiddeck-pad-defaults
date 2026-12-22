@@ -4,8 +4,8 @@ import os
 import sys
 import time
 
-HOME = os.environ.get("HOME", "/root")
-CONFIG = os.environ.get("XDG_CONFIG_HOME", os.path.join(HOME, ".config"))
+HOME = os.environ.get("HOME") or "/root"
+CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
 
 
 def seed(path, text, what, done="Player 1 on the controller"):
@@ -91,35 +91,65 @@ def rpcs3_shader_mode():
 
 
 
-def ini_section(lines, name):
+def _ini_sections(lines, name, case_insensitive=False):
+    target = name.lower() if case_insensitive else name
+    spans = []
     start = None
     for i, l in enumerate(lines):
         t = l.strip()
         if t.startswith("[") and t.endswith("]"):
             if start is not None:
-                return start, i
-            if t[1:-1].strip() == name:
+                spans.append((start, i))
+                start = None
+            sec = t[1:-1].strip()
+            if (sec.lower() if case_insensitive else sec) == target:
                 start = i + 1
-    return (start, len(lines)) if start is not None else None
+    if start is not None:
+        spans.append((start, len(lines)))
+    return spans
 
 
-def patch_ini_section(path, section, body, what, needle="SDL-", require=None, done="Player 1 on the controller"):
+def ini_section(lines, name, case_insensitive=False):
+    spans = _ini_sections(lines, name, case_insensitive=case_insensitive)
+    return spans[0] if spans else None
+
+
+def _is_ini_comment(line):
+    t = line.lstrip()
+    return t.startswith(";") or t.startswith("#")
+
+
+def patch_ini_section(path, section, body, what, needle="SDL-", require=None, done="Player 1 on the controller",
+                      case_insensitive=False):
     if not os.path.isfile(path):
         return
-    with open(path, encoding="utf-8", errors="replace") as f:
+    with open(path, encoding="utf-8-sig", errors="replace") as f:
         text = f.read()
     if require and require not in text:
         return
     lines = text.splitlines()
-    span = ini_section(lines, section)
-    if span and any(needle in l for l in lines[span[0]:span[1]]):
+    spans = _ini_sections(lines, section, case_insensitive=True) if case_insensitive else (
+        [s] if (s := ini_section(lines, section)) else []
+    )
+    if spans and any(not _is_ini_comment(l) and needle in l for s0, s1 in spans for l in lines[s0:s1]):
         return
     new = body.strip("\n").splitlines()
-    if span:
-        have = {l.split("=", 1)[0].strip() for l in lines[span[0]:span[1]] if "=" in l}
-        new = [l for l in new if not (l.split("=", 1)[0].strip() == "Type" and "Type" in have)]
-        end = span[1]
-        while end > span[0] and not lines[end - 1].strip():
+    if spans:
+        have = {
+            (l.split("=", 1)[0].strip().lower() if case_insensitive else l.split("=", 1)[0].strip())
+            for s0, s1 in spans for l in lines[s0:s1]
+            if not _is_ini_comment(l) and "=" in l
+        }
+        type_key = "type" if case_insensitive else "Type"
+        new = [
+            l for l in new
+            if not (
+                (l.split("=", 1)[0].strip().lower() if case_insensitive else l.split("=", 1)[0].strip()) == type_key
+                and type_key in have
+            )
+        ]
+        start, end = spans[0]
+        while end > start and not lines[end - 1].strip():
             end -= 1
         lines[end:end] = new
     else:
@@ -161,35 +191,51 @@ SmallMotor = SDL-0/SmallMotor
 """
 
 
-def ini_get(path, section, key):
+def ini_get(path, section, key, case_insensitive=False):
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
             lines = f.read().splitlines()
     except OSError:
         return None
-    span = ini_section(lines, section)
-    if not span:
+    spans = _ini_sections(lines, section, case_insensitive=True) if case_insensitive else (
+        [s] if (s := ini_section(lines, section)) else []
+    )
+    if not spans:
         return None
-    for l in lines[span[0]:span[1]]:
-        if "=" in l and l.split("=", 1)[0].strip() == key:
-            return l.split("=", 1)[1].strip()
+    target = key.lower() if case_insensitive else key
+    for start, end in spans:
+        for l in lines[start:end]:
+            if "=" in l:
+                k = l.split("=", 1)[0].strip()
+                if (k.lower() if case_insensitive else k) == target:
+                    return l.split("=", 1)[1].strip()
     return None
 
 
-def ini_set(path, section, key, value):
-    with open(path, encoding="utf-8", errors="replace") as f:
+def ini_set(path, section, key, value, case_insensitive=False):
+    with open(path, encoding="utf-8-sig", errors="replace") as f:
         lines = f.read().splitlines()
-    span = ini_section(lines, section)
-    if span is None:
+    spans = _ini_sections(lines, section, case_insensitive=True) if case_insensitive else (
+        [s] if (s := ini_section(lines, section)) else []
+    )
+    if not spans:
         lines += ["", f"[{section}]", f"{key} = {value}"]
     else:
-        for i in range(span[0], span[1]):
-            if "=" in lines[i] and lines[i].split("=", 1)[0].strip() == key:
-                lines[i] = f"{key} = {value}"
-                break
+        target = key.lower() if case_insensitive else key
+        matches = [
+            i for start, end in spans for i in range(start, end)
+            if "=" in lines[i] and (
+                lines[i].split("=", 1)[0].strip().lower() if case_insensitive else lines[i].split("=", 1)[0].strip()
+            ) == target
+        ]
+        if matches:
+            lines[matches[0]] = f"{key} = {value}"
+            if case_insensitive:
+                for i in reversed(matches[1:]):
+                    del lines[i]
         else:
-            end = span[1]
-            while end > span[0] and not lines[end - 1].strip():
+            start, end = spans[0]
+            while end > start and not lines[end - 1].strip():
                 end -= 1
             lines.insert(end, f"{key} = {value}")
     with open(path + ".tmp", "w", encoding="utf-8") as f:
@@ -308,7 +354,7 @@ SmallMotor = SDL-0/SmallMotor
 
 def pcsx2():
     patch_ini_section(os.path.join(CONFIG, "PCSX2/inis/PCSX2.ini"), "Pad1", PCSX2_PAD1, "PCSX2",
-                      require="SettingsVersion")
+                      require="SettingsVersion", case_insensitive=True)
 
 
 
@@ -382,12 +428,159 @@ def ps2_folder():
     return os.path.join(ROMS, "ps2")
 
 
+def _romdir_has_romver(f, offset, limit=8 << 20):
+    f.seek(offset)
+    cur = offset
+    while cur + 16 <= limit:
+        entry = f.read(16)
+        if len(entry) < 16:
+            return False, cur + len(entry)
+        cur += 16
+        if entry[0] == 0:
+            return False, cur
+        name = entry[:10]
+        if b"\x00" not in name:
+            return False, cur
+        if name.startswith(b"ROMVER\x00"):
+            return True, cur
+    return False, cur
+
+
+def has_ps2_romdir(path):
+    limit = 8 << 20
+    try:
+        with open(path, "rb") as f:
+            pos = 0
+            carry = b""
+            while pos < limit:
+                to_read = min(65536, limit - (pos + len(carry)))
+                if to_read <= 0:
+                    break
+                data = f.read(to_read)
+                if not data:
+                    break
+                buf = carry + data
+                usable = len(buf) - (len(buf) % 16)
+                chunk = buf[:usable]
+                carry = buf[usable:]
+                idx = chunk.find(b"RESET\x00")
+                advanced = False
+                while idx != -1:
+                    if idx % 16 == 0:
+                        saved = f.tell()
+                        found, stop = _romdir_has_romver(f, pos + idx, limit)
+                        if found:
+                            return True
+                        if stop >= pos + usable:
+                            pos = stop
+                            carry = b""
+                            f.seek(pos)
+                            advanced = True
+                            break
+                        f.seek(saved)
+                        idx = chunk.find(b"RESET\x00", max(idx + 1, stop - pos))
+                        continue
+                    idx = chunk.find(b"RESET\x00", idx + 1)
+                if not advanced:
+                    pos += usable
+    except OSError:
+        return False
+    return False
+
+
+def is_ps2_bios_dump(path):
+    try:
+        return os.path.isfile(path) and (4 << 20) <= os.path.getsize(path) <= (8 << 20) and has_ps2_romdir(path)
+    except OSError:
+        return False
+
+
+def ps2_bios_dumps(folder):
+    try:
+        entries = sorted(os.listdir(folder))
+    except OSError:
+        return []
+    return [f for f in entries if is_ps2_bios_dump(os.path.join(folder, f))]
+
+
+def _matching_subdirs(base, names):
+    found = []
+    for name in names:
+        d = os.path.join(base, name)
+        if os.path.isdir(d):
+            found.append(d)
+    lower = {n.lower() for n in names}
+    try:
+        for entry in sorted(os.listdir(base)):
+            if entry.lower() in lower:
+                d = os.path.join(base, entry)
+                if os.path.isdir(d):
+                    found.append(d)
+    except OSError:
+        pass
+    return found
+
+
+def _bios_tree(directory, max_depth=2):
+    out = [directory]
+    if not os.path.isdir(directory):
+        return out
+    for cur, dirs, _ in os.walk(directory):
+        rel = os.path.relpath(cur, directory)
+        depth = 0 if rel == "." else rel.count(os.sep) + 1
+        dirs.sort()
+        if depth >= max_depth:
+            dirs[:] = []
+            continue
+        for sub in dirs:
+            out.append(os.path.join(cur, sub))
+    return out
+
+
+def ps2_bios_candidates(root=None):
+    raw = []
+    ps2_dirs = _matching_subdirs(ROMS, ("ps2", "PS2"))
+    for ps2_dir in ps2_dirs:
+        for d in _matching_subdirs(ps2_dir, ("bios", "BIOS", "firmware")):
+            raw.extend(_bios_tree(d))
+    raw.extend(ps2_dirs)
+    for d in _matching_subdirs(ROMS, ("bios", "BIOS", "firmware")):
+        raw.extend(_bios_tree(d))
+    raw.append(ROMS)
+    if root:
+        raw.extend(_bios_tree(os.path.join(root, "bios")))
+    out = []
+    seen = set()
+    for d in raw:
+        norm = os.path.normpath(d)
+        if not os.path.isdir(norm):
+            continue
+        try:
+            st = os.stat(norm)
+            key = (st.st_dev, st.st_ino)
+        except OSError:
+            key = norm
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(norm)
+    return out
+
+
 def ps2_bios_folder():
+    for d in ps2_bios_candidates():
+        if ps2_bios_dumps(d):
+            return d
     base = ps2_folder()
     for name in ("bios", "BIOS", "firmware"):
         d = os.path.join(base, name)
         if os.path.isdir(d):
             return d
+    if not os.path.isdir(base):
+        for name in ("bios", "BIOS", "firmware"):
+            d = os.path.join(ROMS, name)
+            if os.path.isdir(d):
+                return d
     d = os.path.join(base, "bios")
     if os.path.isdir(ROMS):
         try:
@@ -419,7 +612,7 @@ def armsx2():
                   "[Pad1]\n" + ARMSX2_PAD1, "ARMSX2", "first-time setup, BIOS from " + bios)
         armsx2_bios(ini)
         return
-    patch_ini_section(ini, "Pad1", ARMSX2_PAD1, "ARMSX2", require="SettingsVersion")
+    patch_ini_section(ini, "Pad1", ARMSX2_PAD1, "ARMSX2", require="SettingsVersion", case_insensitive=True)
     with open(ini, encoding="utf-8", errors="replace") as f:
         lines = f.read().splitlines()
     kept = [l for l in lines if l.replace(" ", "") != "Analog=SDL-0/Guide"]
@@ -428,33 +621,53 @@ def armsx2():
             f.write("\n".join(kept) + "\n")
         os.replace(ini + ".tmp", ini)
     patch_ini_section(ini, "Hotkeys", "OpenPauseMenu = SDL-0/Guide\n", "ARMSX2", needle="SDL-0/Guide",
-                      require="SettingsVersion", done="the guide button opens the pause menu")
+                      require="SettingsVersion", done="the guide button opens the pause menu", case_insensitive=True)
     patch_ini_section(ini, "GameList", f"RecursivePaths = {ps2_folder()}\n", "ARMSX2", needle=ROMS,
-                      require="SettingsVersion", done="games listed from the ROMs folder")
-    if ini_get(ini, "UI", "SetupWizardIncomplete") == "true":
-        ini_set(ini, "UI", "SetupWizardIncomplete", "false")
+                      require="SettingsVersion", done="games listed from the ROMs folder", case_insensitive=True)
+    if ini_get(ini, "UI", "SetupWizardIncomplete", case_insensitive=True) == "true":
+        ini_set(ini, "UI", "SetupWizardIncomplete", "false", case_insensitive=True)
         print("droiddeck-pad-defaults: ARMSX2: first-time setup already done here")
     armsx2_bios(ini)
 
 
 def armsx2_bios(ini):
-    folder = ini_get(ini, "Folders", "Bios") or ps2_bios_folder()
-    if not os.path.isabs(folder):
-        folder = os.path.join(os.path.dirname(os.path.dirname(ini)), folder)
-    current = ini_get(ini, "Filenames", "BIOS")
-    if current and os.path.isfile(os.path.join(folder, current)):
+    root = os.path.dirname(os.path.dirname(ini))
+    raw_folder = ini_get(ini, "Folders", "Bios", case_insensitive=True)
+    if raw_folder:
+        configured = raw_folder if os.path.isabs(raw_folder) else os.path.join(root, raw_folder)
+    else:
+        configured = os.path.join(root, "bios")
+    configured = os.path.normpath(configured)
+    current = ini_get(ini, "Filenames", "BIOS", case_insensitive=True)
+    if current and not os.path.isabs(current) and is_ps2_bios_dump(os.path.join(configured, current)):
         return
-    try:
-        dumps = sorted(f for f in os.listdir(folder)
-                       if os.path.isfile(os.path.join(folder, f)) and 4 << 20 <= os.path.getsize(os.path.join(folder, f)) <= 8 << 20)
-    except OSError:
+    candidates = []
+    seen = set()
+    for d in [configured] + ps2_bios_candidates(root):
+        norm = os.path.normpath(d)
+        if not os.path.isdir(norm):
+            continue
+        try:
+            st = os.stat(norm)
+            key = (st.st_dev, st.st_ino)
+        except OSError:
+            key = norm
+        if key in seen:
+            continue
+        seen.add(key)
+        candidates.append(norm)
+    for folder in candidates:
+        dumps = ps2_bios_dumps(folder)
+        if not dumps:
+            continue
+        us = [f for f in dumps if any(t in f.lower() for t in ("usa", "(us)", "(us,", "ntsc-u"))]
+        pick = (us or dumps)[0]
+        if folder != configured:
+            ini_set(ini, "Folders", "Bios", folder, case_insensitive=True)
+        if pick != current:
+            ini_set(ini, "Filenames", "BIOS", pick, case_insensitive=True)
+        print(f"droiddeck-pad-defaults: ARMSX2: BIOS {pick} ({folder})")
         return
-    if not dumps:
-        return
-    us = [f for f in dumps if any(t in f.lower() for t in ("usa", "(us)", "(us,", "ntsc-u"))]
-    pick = (us or dumps)[0]
-    ini_set(ini, "Filenames", "BIOS", pick)
-    print(f"droiddeck-pad-defaults: ARMSX2: BIOS {pick}")
 
 
 DOLPHIN_GUIDE = "`SDL/0/Xbox 360 Controller:Guide`"

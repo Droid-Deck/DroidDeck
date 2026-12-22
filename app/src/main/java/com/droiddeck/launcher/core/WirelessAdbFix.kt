@@ -119,7 +119,7 @@ object WirelessAdbFix {
      * socket table, and mDNS often advertises nothing, so the ephemeral range Linux gives adbd is
      * scanned on loopback (closed ports refuse at once) and the open ports are tried with our key.
      */
-    private fun loopbackAdbPort(app: Context): Int? {
+    private fun loopbackAdbPort(app: Context, exclude: Int? = null): Int? {
         val open = java.util.concurrent.ConcurrentLinkedQueue<Int>()
         val workers = 32
         val range = EPHEMERAL_PORTS
@@ -127,7 +127,7 @@ object WirelessAdbFix {
             Thread {
                 var port = range.first + worker
                 while (port <= range.last) {
-                    if (answers(LOOPBACK, port, 150)) open += port
+                    if (port != exclude && answers(LOOPBACK, port, 150)) open += port
                     port += workers
                 }
             }.apply { start() }
@@ -162,8 +162,28 @@ object WirelessAdbFix {
     }.getOrDefault(address is Inet4Address)
 
     fun localConnectPort(context: Context): Int? =
-        tlsPortProperty()
-            ?: findConnectPort(context, LOOPBACK)
+        discoverConnectPort(context, LOOPBACK)
+
+    private fun discoverConnectPort(context: Context, host: String, exclude: Int? = null): Int? =
+        chooseConnectPort(host, exclude,
+            property = ::tlsPortProperty,
+            advertised = { acceptable -> findConnectPort(context, host, accept = acceptable) },
+            answers = { port -> answers(host, port) },
+            // Some local devices never advertise their connect port. Try only
+            // loopback and require the app's existing paired key to authenticate.
+            authenticatedLocal = { loopbackAdbPort(context.applicationContext, exclude) },
+        )
+
+    internal fun chooseConnectPort(
+        host: String, exclude: Int?,
+        property: () -> Int?, advertised: ((Int) -> Boolean) -> Int?,
+        answers: (Int) -> Boolean, authenticatedLocal: () -> Int?,
+    ): Int? {
+        val local = host == LOOPBACK
+        val acceptable: (Int) -> Boolean = { port -> port != exclude && (!local || answers(port)) }
+        val propertyPort = if (local) property()?.takeIf(acceptable) else null
+        return propertyPort ?: advertised(acceptable) ?: if (local) authenticatedLocal() else null
+    }
 
     private fun tlsPortProperty(): Int? = runCatching {
         Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
@@ -301,14 +321,14 @@ object WirelessAdbFix {
         if (cachedPort != null) {
             val cachedResult = runCatching { action(appContext, saved.host, cachedPort) }
             if (cachedResult.isSuccess) return
-            val discoveredPort = findConnectPort(appContext, saved.host)
+            val discoveredPort = discoverConnectPort(appContext, saved.host, exclude = cachedPort)
             if (discoveredPort != null && discoveredPort != cachedPort) {
                 action(appContext, saved.host, discoveredPort)
             } else {
                 cachedResult.getOrThrow()
             }
         } else {
-            val discoveredPort = findConnectPort(appContext, saved.host)
+            val discoveredPort = discoverConnectPort(appContext, saved.host)
                 ?: error(appContext.getString(R.string.adbfix_enter_address))
             action(appContext, saved.host, discoveredPort)
         }

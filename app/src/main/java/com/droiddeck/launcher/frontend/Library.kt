@@ -6,6 +6,7 @@ import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.session.GameStorage
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SteamLibraries
+import com.droiddeck.launcher.stores.steam.SteamClient
 import com.droiddeck.launcher.session.SecondaryLibrary
 import java.io.File
 
@@ -20,9 +21,10 @@ object Library {
         val logo: File? = null,
         val installedAt: Long = 0L,
         val soundtrack: Boolean = false,
+        internal val addedShortcutOrigin: String? = null,
     ) {
         fun withArt(art: File?, hero: File?, icon: File?, logo: File? = this.logo) =
-            SteamGame(appId, name, art, library, gameId, hero, lastPlayed, gameFiles, protonPrefix, icon, source, storeId, logo, installedAt, soundtrack)
+            SteamGame(appId, name, art, library, gameId, hero, lastPlayed, gameFiles, protonPrefix, icon, source, storeId, logo, installedAt, soundtrack, addedShortcutOrigin)
 
         val gameIdString: String get() = java.lang.Long.toUnsignedString(gameId)
         val launchKey: String get() = if (storeId != null) "$source:$storeId" else gameIdString
@@ -95,12 +97,18 @@ object Library {
         val root = SessionPrefs.steamRoot(context, arch)
         val card = GameStorage.effective(context)
         val added = SteamLibraries.list(context).filter { it.host.isDirectory }
-        if (arch == "x86_64") return listOfNotNull(root to "internal", card?.let { File(it.path, GameStorage.X64_CARD_DIR) to it.label }) +
-            added.map { it.x64Host to it.label }
-        return listOfNotNull(
-            root to "internal",
-            card?.let { File(it.path) to it.label },
-        ) + added.map { it.host to it.label } + GameStorage.gamesFolderLibraries(context).map { it.host to it.label }
+        val configured = if (arch == SteamClient.X86_64) {
+            listOfNotNull(root to "internal", card?.let { File(it.path, GameStorage.X64_CARD_DIR) to it.label }) +
+                added.map { it.x64Host to it.label }
+        } else {
+            listOfNotNull(root to "internal", card?.let { File(it.path) to it.label }) +
+                added.map { it.host to it.label } + GameStorage.gamesFolderLibraries(context).map { it.host to it.label }
+        }
+        // Include folders created in Steam Storage itself. Shared games are read from the owning
+        // client below, rather than treating the synthetic symlink view as the source of truth.
+        val registered = SteamClient.libraries(context, arch).filter { !it.sharedView && it.host.isDirectory }
+            .map { it.host to it.label.ifBlank { File(it.guest).name } }
+        return (configured + registered).distinctBy { SteamLibraries.canonical(it.first) }
     }
 
     fun protonPrefix(
@@ -138,6 +146,7 @@ object Library {
         val libraries = steamLibraries(context, arch)
         val roots = libraries.map { it.first }
         val out = LinkedHashMap<Int, SteamGame>()
+        val seededOrigins by lazy(LazyThreadSafetyMode.NONE) { AddedGames.seededShortcutOrigins(context) }
         for ((library, label) in libraries) {
             val steamapps = File(library, "steamapps")
             val manifests = steamapps.listFiles { f -> f.isFile && f.name.startsWith("appmanifest_") && f.name.endsWith(".acf") }
@@ -154,6 +163,10 @@ object Library {
                     val installDir = INSTALL_DIR.find(text)?.groupValues?.get(1)?.trim()
                         ?.takeIf { it.isNotEmpty() && it != "." && it != ".." && '/' !in it && '\\' !in it }
                     val gameFiles = installDir?.let { File(steamapps, "common/$it").takeIf(File::isDirectory) }
+                    // A seeded install can use a guest symlink that Android cannot follow.
+                    val addedOrigin = if (installDir == "DroidDeck-$appId") runCatching {
+                        java.nio.file.Files.readSymbolicLink(File(steamapps, "common/$installDir").toPath()).toString()
+                    }.getOrNull()?.let { seededOrigins[it] } else null
                     val musicFiles = if (gameFiles == null) installDir?.let { File(steamapps, "music/$it").takeIf(File::isDirectory) } else null
                     if (musicFiles != null && !soundtracks) return@forEach
                     if (soundtracksOnly && musicFiles == null) return@forEach
@@ -167,6 +180,7 @@ object Library {
                         protonPrefix = protonPrefix(context, appId.toLong(), library, roots),
                         icon = images.icon(),
                         logo = images.find(STEAM_LOGOS),
+                        addedShortcutOrigin = addedOrigin,
                     ))
                 }
         }

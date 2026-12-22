@@ -6,7 +6,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import org.junit.Rule
 import org.junit.Before
@@ -36,6 +43,37 @@ class NavigationSelectionTest {
         verify("First", "Second")
     }
 
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+    @Test fun sheetChipsRestoreFocusOnLayoutChangeButDoNotStealOutsideFocus() {
+        val dropdown = mutableStateOf(false)
+        val selected = mutableIntStateOf(0)
+        lateinit var inputMode: InputModeManager
+        compose.setContent {
+            DroidDeckTheme {
+                inputMode = LocalInputModeManager.current
+                Column {
+                    SheetChips(listOf("First", "Second", "Third"), selected.intValue,
+                        useDropdown = { dropdown.value }) { selected.intValue = it }
+                    Button(onClick = {}, modifier = Modifier.testTag("outside-tabs")) { Text("Outside tabs") }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(100)
+        compose.runOnIdle { inputMode.requestInputMode(InputMode.Keyboard) }
+        compose.onNodeWithText("First").requestFocus().assertIsFocused()
+        compose.runOnIdle { dropdown.value = true }
+        compose.mainClock.advanceTimeBy(200)
+        compose.onNodeWithTag("tab-menu").assertIsFocused()
+        compose.runOnIdle { dropdown.value = false }
+        compose.mainClock.advanceTimeBy(200)
+        compose.onNodeWithText("First").assertIsFocused()
+        compose.onNodeWithTag("outside-tabs").requestFocus().assertIsFocused()
+        compose.runOnIdle { dropdown.value = true }
+        compose.mainClock.advanceTimeBy(200)
+        compose.onNodeWithTag("outside-tabs").assertIsFocused()
+        compose.onNodeWithTag("tab-menu").assertIsNotFocused()
+    }
+
     @Test fun segmentedTabsHaveOneTabRoleAndAnnounceTheirGroup() {
         val selected = mutableIntStateOf(0)
         compose.setContent { DroidDeckTheme { SegmentedTabs(listOf(0 to "First", 1 to "Second"), selected.intValue) { selected.intValue = it } } }
@@ -49,7 +87,7 @@ class NavigationSelectionTest {
             DroidDeckTheme {
                 SideRail(FrontEndState(
                     installed = "r9", ready = true, available = null, busy = false, stage = "", percent = -1,
-                    desktopInstalled = true, offlineAccount = null, offline = false, frameGenLabel = "",
+                    desktopInstalled = true, offlineAccount = null, frameGenLabel = "",
                     romsDir = null, logsEnabled = false, steamGames = emptyList(), emulators = emptyList(), running = null,
                 ), selected.value, { selected.value = it }, {}, actions, Modifier.size(300.dp, 600.dp))
             }
@@ -93,7 +131,7 @@ class NavigationSelectionTest {
         onRom = {}, onResume = {}, onSteamSettings = {}, onDesktopSettings = {},
         onInstallPackage = {}, onRemovePackage = {}, onRuntime = {}, onFrameGenPick = {},
         onProtons = {}, onComponents = {}, onPerformance = {},
-        onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
+        onRoms = {}, onFiles = {}, onLogs = {},
         
         onSetPhantomProcessLimit = { _, _ -> },
     )

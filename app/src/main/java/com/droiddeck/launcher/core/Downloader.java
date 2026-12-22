@@ -129,8 +129,14 @@ public final class Downloader {
     }
 
     public static String downloadDirect(String url) {
+        return downloadDirect(url, null);
+    }
+
+    public static String downloadDirect(String url, java.util.function.BooleanSupplier cancelled) {
         LAST_FAILURE.remove();
-        return fetch(url).body;
+        if (isCancelled(cancelled)) return null;
+        Fetch result = fetch(url, cancelled);
+        return isCancelled(cancelled) ? null : result.body;
     }
 
     public static boolean downloadFile(String url, File destination, boolean resume,
