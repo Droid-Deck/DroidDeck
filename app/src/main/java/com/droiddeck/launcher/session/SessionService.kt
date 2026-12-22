@@ -38,6 +38,7 @@ import com.droiddeck.launcher.core.CpuCores
 import com.droiddeck.launcher.core.DeviceReport
 import com.droiddeck.launcher.core.HostEnvironment
 import com.droiddeck.launcher.core.DeviceSupport
+import com.droiddeck.launcher.core.DownloadSource
 import com.droiddeck.launcher.core.SessionLogCapture
 import com.droiddeck.launcher.core.NetworkReport
 import com.droiddeck.launcher.core.SessionPart
@@ -1464,6 +1465,7 @@ class SessionService : Service() {
             }
         }
         ComponentUpdater.fexLinux(this)?.let { guest.addAll(FexCatalog.environment(it)) }
+        if (DownloadSource.mode(this) == DownloadSource.MODE_DIRECT) guest.add("DD_DIRECT_DOWNLOADS=1")
         if (SessionState.mode == MODE_STEAM) {
             guest.add("DD_GAMESCOPE_STRETCH_16X9=" + (if (SessionPrefs.stretch16x9(this)) "1" else "0"))
         }
