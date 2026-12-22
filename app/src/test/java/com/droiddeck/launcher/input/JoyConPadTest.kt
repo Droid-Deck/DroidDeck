@@ -362,9 +362,22 @@ class JoyConPadTest {
         bridge.pauseDiscovery()
         settle()
         assertEquals(PadBridge.NO_CONTROLLER, PadBridge.joyConForSlot(0, JoyCon.LEFT))
-        bridge.resumeDiscovery()
+        assertTrue(bridge.resumeDiscovery())
+        assertNull(RecordingWriter.pads[0])
         settle()
         assertEquals(left.id, PadBridge.joyConForSlot(0, JoyCon.LEFT))
+        assertFalse(bridge.resumeDiscovery())
+    }
+
+    @Test fun inputFromACompletePairDoesNotSeatAThirdJoyConEarly() {
+        pair()
+        joyCon(LEFT_PRODUCT, MotionEvent.AXIS_X, MotionEvent.AXIS_Y)
+        bridge.controllerAdded()
+        assertTrue(press(right, KeyEvent.KEYCODE_BUTTON_A, BTN_SOUTH))
+        assertNull(RecordingWriter.pads[1])
+        settle()
+        assertNotNull(RecordingWriter.pads[1])
+        assertTrue(pad(0).isDown(PadState.A))
     }
 
     private fun settle() =

@@ -407,6 +407,7 @@ class PadBridgeQamTest {
         val second = controller(id = 14)
         bridge.controllerAdded()
         assertFalse(bridge.onKeyEvent(key(second, KeyEvent.KEYCODE_BUTTON_X)))
+        assertNull(JoyConPadTest.RecordingWriter.pads[3])
         advance(PadBridge.CONTROLLER_SETTLE_MS)
         assertFalse(bridge.onKeyEvent(key(second, KeyEvent.KEYCODE_BUTTON_X)))
         assertTrue(bridge.onKeyEvent(key(first, KeyEvent.KEYCODE_BUTTON_X)))

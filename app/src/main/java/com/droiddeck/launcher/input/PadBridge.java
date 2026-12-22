@@ -434,10 +434,12 @@ public final class PadBridge {
         mainHandler.removeCallbacks(settledSync);
     }
 
-    public synchronized void resumeDiscovery() {
-        if (!controllersSettling) return;
+    /** @return whether a scan is waiting for new controllers to settle */
+    public synchronized boolean resumeDiscovery() {
+        if (!controllersSettling) return false;
         mainHandler.removeCallbacks(settledSync);
         mainHandler.postDelayed(settledSync, CONTROLLER_SETTLE_MS);
+        return true;
     }
 
     private synchronized void controllersSettled() {
@@ -448,10 +450,23 @@ public final class PadBridge {
     /** Pairing two Joy-Cons releases what either one holds, so a waiting pair joins before its input counts. */
     private int inputSlotFor(InputDevice device) {
         if (controllersSettling) {
-            if (playerSlot(device.getId()) < 0 && waitingControllersOutnumberSlots()) syncConnectedControllers();
-            else if (JoyCon.side(device) >= 0) syncConnectedControllers(other -> JoyCon.side(other) >= 0);
+            if (playerSlot(device.getId()) < 0 && waitingControllersOutnumberSlots()) return -1;
+            pairWaitingJoyCon(device);
         }
         return slotFor(device);
+    }
+
+    private void pairWaitingJoyCon(InputDevice device) {
+        int side = JoyCon.side(device);
+        if (side < 0) return;
+        for (int deviceId : InputDevice.getDeviceIds()) {
+            InputDevice other = InputDevice.getDevice(deviceId);
+            if (!isFromController(other) || JoyCon.side(other) != 1 - side || excluded.test(deviceId) || playerSlot(deviceId) >= 0) continue;
+            int slot = slotFor(device);
+            if (slot < 0 || partners[slot] != NO_CONTROLLER) return;
+            int joined = slotFor(other);
+            if (joined >= 0) publish(joined);
+        }
     }
 
     private int waitingSlotFor(InputDevice device) {
