@@ -109,7 +109,8 @@ internal object PortRedistDlls {
 
         for (dllName in missing) {
             if (cancelled.get()) break
-            val found = findInWinComponents(winComponentsRoot, dllName, prefer32)
+            val found = findCaseInsensitive(source, dllName)?.takeIf { isNativeDll(it, prefer32) }
+                ?: findInWinComponents(winComponentsRoot, dllName, prefer32)
                 ?: findInPrefixes(prefixDirs, dllName, prefer32)
             if (found != null) {
                 copyAtomically(found, File(target, dllName))
@@ -136,12 +137,15 @@ internal object PortRedistDlls {
         return supplied
     }
 
+    private fun namedIn(need: PortCatalog.DataNeed): List<String> =
+        PortCatalog.spanNamesIn(need.label + "\n" + need.instructions)
+
     internal fun missingDllNames(need: PortCatalog.DataNeed, target: File): List<String> {
         val existing = target.listFiles().orEmpty()
             .filter { it.isFile && it.length() > 0 }
             .map { it.name.lowercase() }
             .toSet()
-        return need.names.filter { name ->
+        return namedIn(need).filter { name ->
             name.endsWith(".dll", ignoreCase = true) &&
                 '/' !in name && '\\' !in name && ".." !in name &&
                 name.lowercase() !in existing
@@ -149,7 +153,7 @@ internal object PortRedistDlls {
     }
 
     internal fun want32Bit(need: PortCatalog.DataNeed, source: File, target: File): Boolean? {
-        val namedMachines = need.names
+        val namedMachines = namedIn(need)
             .filter { it.endsWith(".exe", ignoreCase = true) }
             .mapNotNull { name -> findCaseInsensitive(target, name) ?: findCaseInsensitive(source, name) }
             .mapNotNull(::peMachine)

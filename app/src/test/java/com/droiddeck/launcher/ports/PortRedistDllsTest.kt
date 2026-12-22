@@ -124,6 +124,40 @@ class PortRedistDllsTest {
         assertArrayEquals(nativeX3d, File(target, "X3DAudio1_7.dll").readBytes())
     }
 
+    @Test fun recognisesGameFoldersByTheSameNamesWhileSeeingEveryCodeSpan() {
+        fun check(instructions: String, recognised: List<String>, hidden: List<String>) {
+            assertEquals(recognised, PortCatalog.namesIn(instructions))
+            assertTrue(PortCatalog.spanNamesIn(instructions).containsAll(recognised + hidden))
+            val dir = temp.newFolder()
+            recognised.forEach { File(dir, it).writeText("x") }
+            val need = PortCatalog.DataNeed(
+                "game", "Game files", instructions, PortCatalog.Delivery.SHARED_FOLDER, null, null, true,
+                names = PortCatalog.namesIn(instructions),
+            )
+            assertTrue(PortMatch.holdsGame(dir, need) { false })
+        }
+        // As in sonic-rsdkv4, ygo-fm-recomp and bo1-ascension-arm64: a path in a code span hides the spans after it.
+        check("Copy `Data.rsdk` to `RSDKv4/sonic1`, or to `sonic2`, with `SGame.bin`.", listOf("Data.rsdk"), listOf("sonic2", "SGame.bin"))
+        check("Copy `SLUS_014.11`. Cards go to `memcards/`, not `saves`.", listOf("SLUS_014.11"), listOf("saves"))
+        check("Copy `zone` to `/sdcard/BO1`; there is no need to `adb push`.", listOf("zone"), listOf("adb push"))
+    }
+
+    @Test fun suppliesTheGameFoldersOwnDllBeforeAnyOther() {
+        val source = temp.newFolder("skyrim-src-own")
+        val target = temp.newFolder("skyrim-dst-own")
+        File(target, "TESV.exe").writeBytes(fakePe(0x014c))
+        File(target, "binkw32.dll").writeBytes(fakePe(0x014c))
+        val own = fakePe(0x014c) + byteArrayOf(1)
+        File(source, "d3dx9_42.dll").writeBytes(own)
+        val winComp = temp.newFolder("wincomponents-own")
+        File(winComp, "d3dx9/syswow64").apply { mkdirs(); File(this, "d3dx9_42.dll").writeBytes(fakePe(0x014c) + byteArrayOf(2)) }
+
+        val supplied = PortRedistDlls.supplyMissing(skyrimNeed(), source, target, winComp, emptyList(), emptyList(), { _, _, _ -> null })
+
+        assertEquals(listOf("d3dx9_42.dll"), supplied)
+        assertArrayEquals(own, File(target, "d3dx9_42.dll").readBytes())
+    }
+
     @Test fun usesNativePrefixDllWhenValid() {
         val source = temp.newFolder("skyrim-src-3")
         val target = temp.newFolder("skyrim-dst-3")
