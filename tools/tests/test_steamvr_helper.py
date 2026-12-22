@@ -368,6 +368,7 @@ class SteamVrHelperTest(unittest.TestCase):
             'config': ['/opt/other-config'],
             'log': ['/opt/other-log'],
             'other': {'kept': True},
+            'empty': [],
             'version': [1],
             'jsonid': ['vrpathreg'],
         }
