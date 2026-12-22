@@ -6,7 +6,6 @@ from pathlib import Path
 import subprocess
 import sys
 import tarfile
-import shutil
 from zipfile import ZipFile
 
 
@@ -58,9 +57,10 @@ def copied(root):
     # check_session_assets.py, so they are neither preparation inputs nor prepared outputs.
     if str(Path(__file__).resolve().parent) not in sys.path:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from check_session_assets import OVERLAY, source_assets
-    found = source_assets() if root == ROOT else source_assets(root / OVERLAY.relative_to(ROOT))
-    return {source.relative_to(root).as_posix(): 'app/src/main/' + asset for source, asset in found.items()}
+    from check_session_assets import OVERLAY, helper_assets
+    overlay = root / OVERLAY.relative_to(ROOT)
+    return {source.relative_to(root).as_posix(): 'app/src/main/' + asset
+            for source, asset in helper_assets(overlay).items()}
 
 
 def sources(root, paths=SOURCE_PATHS):
@@ -82,9 +82,16 @@ def mali_sources(inputs):
             if any(name == path or name.startswith(path + '/') for path in MALI_SOURCE_PATHS)}
 
 
+def staged_paths(copies):
+    # APK staging migrates old component copies out of src/main. Do not attest them as
+    # runtime outputs even if record runs before staging in a reused worktree.
+    from check_session_assets import mali_component
+    return set(copies.values()) | {'app/src/main/assets/' + name for name in mali_component().MEMBERS}
+
+
 def outputs(root):
     result = {}
-    skipped = set(copied(root).values())
+    skipped = staged_paths(copied(root))
     for tree in ['linuxfs', 'directaudio', 'droiddeck-esync', 'desktop-removal', 'hybris']:
         base = root / 'app/src/main/assets' / tree
         for path in base.rglob('*'):
@@ -185,11 +192,8 @@ def verify_powervr(root):
 
 def record(root=ROOT, *, expected_mali=None):
     if root == ROOT:
-        from check_session_assets import source_assets
-        for source, asset in source_assets().items():
-            target = root / 'app/src/main' / asset
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, target)
+        from check_session_assets import stage
+        stage(helpers_only=True)
     paths = outputs(root)
     missing = [name for name in required() if name not in paths or not (root / paths[name]).is_file()]
     if missing:
@@ -228,9 +232,10 @@ def verify(root=ROOT, stale_sources_ok=False):
     if data.get('version') != 1:
         raise ValueError('Runtime sources changed since preparation. Run tools/build_local.sh.')
     copies = copied(root)
+    staged = staged_paths(copies)
     data['sources'] = {name: value for name, value in (data.get('sources') or {}).items() if name not in copies}
     data['outputs'] = {name: output for name, output in (data.get('outputs') or {}).items()
-                       if output.get('path') not in copies.values()}
+                       if output.get('path') not in staged}
     current = sources(root)
     if data.get('sources') != current:
         if not stale_sources_ok:

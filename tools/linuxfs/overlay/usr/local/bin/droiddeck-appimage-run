@@ -77,11 +77,7 @@ started=$(mktemp "${TMPDIR:-/tmp}/droiddeck-appimage.XXXXXX")
 case ${DBUS_SESSION_BUS_ADDRESS:-} in
   unix:*) "${run[@]}" "${flags[@]}" "$@" ;;
   *) unset DBUS_SESSION_BUS_ADDRESS
-     if command -v dbus-run-session >/dev/null 2>&1; then
-       dbus-run-session -- "${run[@]}" "${flags[@]}" "$@"
-     else
-       "${run[@]}" "${flags[@]}" "$@"
-     fi ;;
+     "${BASH_SOURCE[0]%/*}/droiddeck-session-bus" -- "${run[@]}" "${flags[@]}" "$@" ;;
 esac
 rc=$?
 if [ "$rc" -gt 128 ]; then
@@ -98,22 +94,86 @@ if [ "$rc" -ne 0 ] && [ -n "$started" ]; then
     done
 fi
 rm -f "$started"
-image_running() {
-  local p exe arg cwd
-  for p in /proc/[0-9]*; do
-    [ -e "$p/exe" ] || continue
-    exe=$(readlink "$p/exe" 2>/dev/null) || continue
-    case $exe in "$APPDIR"/*) return 0 ;; esac
-    case $exe in
-      */FEX|*/FEXInterpreter)
-        arg=$(tr '\0' '\n' < "$p/cmdline" 2>/dev/null | sed -n 2p)
-        cwd=$(readlink "$p/cwd" 2>/dev/null)
-        case $arg in "$APPDIR"/*) return 0 ;; esac
-        case $cwd in "$APPDIR"|"$APPDIR"/*) return 0 ;; esac
-        ;;
-    esac
-  done
-  return 1
-}
-while image_running; do sleep 2; done
+wait_rc=1
+if command -v python3 >/dev/null 2>&1; then
+  python3 - "$APPDIR" "$$" <<'PY'
+import os, sys, time
+
+root = sys.argv[1].rstrip("/") or "/"
+prefix = "/" if root == "/" else root + "/"
+prefix_b = os.fsencode(prefix)
+skip = {str(os.getpid()), sys.argv[2]}
+proc = "/proc"
+
+
+def matches(pid):
+    pdir = os.path.join(proc, pid)
+    try:
+        exe = os.readlink(os.path.join(pdir, "exe"))
+    except OSError:
+        return False
+    if exe.startswith(prefix):
+        return True
+    if exe.endswith(("/FEX", "/FEXInterpreter")):
+        try:
+            with open(os.path.join(pdir, "cmdline"), "rb") as f:
+                parts = f.read(262144).split(b"\0", 2)
+            if len(parts) > 1 and parts[1].startswith(prefix_b):
+                return True
+        except OSError:
+            pass
+        try:
+            cwd = os.readlink(os.path.join(pdir, "cwd"))
+            if cwd == root or cwd.startswith(prefix):
+                return True
+        except OSError:
+            pass
+    return False
+
+
+last = None
+try:
+    while True:
+        if last is not None and matches(last):
+            time.sleep(2)
+            continue
+        last = None
+        try:
+            with os.scandir(proc) as it:
+                for entry in it:
+                    name = entry.name
+                    if name.isdigit() and name not in skip and matches(name):
+                        last = name
+                        break
+        except OSError:
+            break
+        if last is None:
+            break
+        time.sleep(2)
+except KeyboardInterrupt:
+    sys.exit(130)
+PY
+  wait_rc=$?
+  [ "$wait_rc" -ge 128 ] && exit "$wait_rc"
+fi
+if [ "$wait_rc" -ne 0 ]; then
+  image_running() {
+    local p exe arg cwd
+    for p in /proc/[0-9]*; do
+      [ -e "$p/exe" ] || continue
+      exe=$(readlink "$p/exe" 2>/dev/null) || continue
+      case $exe in "$APPDIR"/*) return 0 ;; esac
+      case $exe in
+        */FEX|*/FEXInterpreter)
+          arg=$(tr '\0' '\n' < "$p/cmdline" 2>/dev/null | sed -n 2p)
+          cwd=$(readlink "$p/cwd" 2>/dev/null)
+          case $arg in "$APPDIR"/*) return 0 ;; esac
+          case $cwd in "$APPDIR"|"$APPDIR"/*) return 0 ;; esac
+          ;;
+      esac
+    done
+    return 1
+  }
+  while image_running; do sleep 2; done
+fi
 exit $rc

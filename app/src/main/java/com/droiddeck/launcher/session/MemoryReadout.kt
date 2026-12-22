@@ -11,20 +11,50 @@ internal object MemoryReadout {
     data class Split(val gameKb: Long, val droiddeckKb: Long, val gpuKb: Long?, val kgslGpuKb: Long? = null)
 
     fun parseMeminfo(text: String): Device? {
-        fun field(name: String) = Regex("""(?m)^$name:\s+(\d+) kB""").find(text)?.groupValues?.get(1)?.toLongOrNull()
-        val total = field("MemTotal") ?: return null
-        val available = field("MemAvailable") ?: return null
-        return Device(total, available, field("SwapTotal") ?: 0, field("SwapFree") ?: 0)
+        var total = -1L
+        var available = -1L
+        var swapTotal = -1L
+        var swapFree = -1L
+        var pos = 0
+        val len = text.length
+        while (pos < len) {
+            val nl = text.indexOf('\n', pos).let { if (it < 0) len else it }
+            when {
+                total < 0 && text.regionMatches(pos, "MemTotal:", 0, 9) ->
+                    total = parseKbField(text, pos + 9, nl) ?: -1L
+                available < 0 && text.regionMatches(pos, "MemAvailable:", 0, 13) ->
+                    available = parseKbField(text, pos + 13, nl) ?: -1L
+                swapTotal < 0 && text.regionMatches(pos, "SwapTotal:", 0, 10) ->
+                    swapTotal = parseKbField(text, pos + 10, nl) ?: -1L
+                swapFree < 0 && text.regionMatches(pos, "SwapFree:", 0, 9) ->
+                    swapFree = parseKbField(text, pos + 9, nl) ?: -1L
+            }
+            if (total >= 0 && available >= 0 && swapTotal >= 0 && swapFree >= 0) break
+            pos = nl + 1
+        }
+        if (total < 0 || available < 0) return null
+        return Device(total, available, swapTotal.coerceAtLeast(0), swapFree.coerceAtLeast(0))
     }
 
-    private val rssAnon = Regex("""(?m)^RssAnon:\s+(\d+) kB""")
-    private val rssShmem = Regex("""(?m)^RssShmem:\s+(\d+) kB""")
-    private val uidLine = Regex("""(?m)^Uid:\s+(\d+)""")
     private val winePrefix = "WINEPREFIX=".toByteArray()
 
     fun residentKb(status: String): Long {
-        fun field(pattern: Regex) = pattern.find(status)?.groupValues?.get(1)?.toLongOrNull() ?: 0
-        return field(rssAnon) + field(rssShmem)
+        var anon = -1L
+        var shmem = -1L
+        var pos = 0
+        val len = status.length
+        while (pos < len) {
+            val nl = status.indexOf('\n', pos).let { if (it < 0) len else it }
+            when {
+                anon < 0 && status.regionMatches(pos, "RssAnon:", 0, 8) ->
+                    anon = parseKbField(status, pos + 8, nl) ?: -1L
+                shmem < 0 && status.regionMatches(pos, "RssShmem:", 0, 9) ->
+                    shmem = parseKbField(status, pos + 9, nl) ?: -1L
+            }
+            if (anon >= 0 && shmem >= 0) break
+            pos = nl + 1
+        }
+        return anon.coerceAtLeast(0) + shmem.coerceAtLeast(0)
     }
 
     fun inWinePrefix(environ: ByteArray): Boolean {
@@ -46,7 +76,26 @@ internal object MemoryReadout {
 
     fun device(): Device? = runCatching { parseMeminfo(File("/proc/meminfo").readText()) }.getOrNull()
 
-    private fun ownedBy(status: String, uid: Int): Boolean = uidLine.find(status)?.groupValues?.get(1)?.toIntOrNull() == uid
+    private fun readOwnedResidentKb(statusFile: File, uid: Int): Long? {
+        var matchedUid = false
+        var anon = -1L
+        var shmem = -1L
+        statusFile.bufferedReader().use { reader ->
+            while (true) {
+                val line = reader.readLine() ?: break
+                if (!matchedUid && line.startsWith("Uid:")) {
+                    if (parseFirstLong(line, 4, line.length) != uid.toLong()) return null
+                    matchedUid = true
+                } else if (anon < 0 && line.startsWith("RssAnon:")) {
+                    anon = parseKbField(line, 8, line.length) ?: -1L
+                } else if (shmem < 0 && line.startsWith("RssShmem:")) {
+                    shmem = parseKbField(line, 9, line.length) ?: -1L
+                }
+                if (matchedUid && anon >= 0 && shmem >= 0) break
+            }
+        }
+        return if (matchedUid) anon.coerceAtLeast(0) + shmem.coerceAtLeast(0) else null
+    }
 
     fun split(): Split = split(File("/proc"), android.os.Process.myPid(), android.os.Process.myUid(), gpuKb())
 
@@ -56,10 +105,8 @@ internal object MemoryReadout {
         val owned = ArrayList<File>()
         proc.listFiles()?.forEach { dir ->
             val pid = dir.name.toIntOrNull() ?: return@forEach
-            val status = runCatching { File(dir, "status").readText() }.getOrNull() ?: return@forEach
-            if (!ownedBy(status, uid)) return@forEach
+            val kb = runCatching { readOwnedResidentKb(File(dir, "status"), uid) }.getOrNull() ?: return@forEach
             owned.add(dir)
-            val kb = residentKb(status)
             val windows = pid != self && runCatching { inWinePrefix(File(dir, "environ").readBytes()) }.getOrDefault(false)
             if (windows) game += kb else droiddeck += kb
         }
@@ -73,7 +120,9 @@ internal object MemoryReadout {
                 val dash = line.indexOf('-')
                 val space = line.indexOf(' ')
                 if (dash > 0 && space > dash) {
-                    bytes += line.substring(dash + 1, space).toLong(16) - line.substring(0, dash).toLong(16)
+                    val start = parseHexLong(line, 0, dash)
+                    val end = parseHexLong(line, dash + 1, space)
+                    if (start >= 0 && end >= start) bytes += end - start
                 }
             }
         }
@@ -85,8 +134,57 @@ internal object MemoryReadout {
             .takeIf { it > 0 }
 
     private fun gpuKb(): Long? = runCatching {
-        File("/sys/class/kgsl/kgsl/page_alloc").readText().trim().split(Regex("\\s+"))[0].toLong() / 1024
+        val text = File("/sys/class/kgsl/kgsl/page_alloc").readText()
+        parseFirstLong(text, 0, text.length)?.div(1024)
     }.getOrNull()
+
+    private fun parseKbField(text: String, start: Int, end: Int): Long? {
+        var i = start
+        while (i < end && (text[i] == ' ' || text[i] == '\t')) i++
+        if (i == start || i >= end) return null
+        var value = 0L
+        var digits = 0
+        while (i < end && text[i] in '0'..'9') {
+            val d = (text[i] - '0').toLong()
+            if (value > (Long.MAX_VALUE - d) / 10L) return null
+            value = value * 10L + d
+            digits++
+            i++
+        }
+        if (digits == 0) return null
+        return if (i + 3 <= end && text[i] == ' ' && text[i + 1] == 'k' && text[i + 2] == 'B') value else null
+    }
+
+    private fun parseFirstLong(text: String, start: Int, end: Int): Long? {
+        var i = start
+        while (i < end && text[i] <= ' ') i++
+        var value = 0L
+        var digits = 0
+        while (i < end && text[i] in '0'..'9') {
+            val d = (text[i] - '0').toLong()
+            if (value > (Long.MAX_VALUE - d) / 10L) return null
+            value = value * 10L + d
+            digits++
+            i++
+        }
+        return if (digits > 0) value else null
+    }
+
+    private fun parseHexLong(text: String, start: Int, end: Int): Long {
+        if (start >= end) return -1L
+        var value = 0L
+        for (i in start until end) {
+            val c = text[i]
+            val d = when (c) {
+                in '0'..'9' -> c - '0'
+                in 'a'..'f' -> c - 'a' + 10
+                in 'A'..'F' -> c - 'A' + 10
+                else -> return -1L
+            }
+            value = (value shl 4) or d.toLong()
+        }
+        return value
+    }
 }
 
 object MemoryLog {
