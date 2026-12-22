@@ -115,7 +115,7 @@ object AppImageManager {
                 deleteUnused(context, dir)
                 return@synchronized
             }
-            settle(dir)
+            settleUnused(context, dir)
             if (!File(dir, PENDING).exists()) {
                 if (!mayRun() && !isUnpacked(dir) && !File(dir, IMAGE).exists() && dir.list().orEmpty().all { it.startsWith(".") || VERSION.matches(it) }) {
                     // a first import that was stopped before its image was in place
@@ -393,10 +393,11 @@ object AppImageManager {
             var problem: String? = context.getString(R.string.appimg_in_use)
             locked(dir) {
                 // one stopped before, whose record this one's would replace
-                settle(dir)
+                val settled = settleUnused(context, dir)
                 var put = false
                 problem = when {
                     !isInstance(dir, instance) || isRemoved(dir) -> gone
+                    !settled -> context.getString(R.string.appimg_in_use)
                     File(dir, PENDING).exists() -> context.getString(R.string.appimg_extract_failed)
                     // a frozen session has the paths of its files, which change
                     isUnversioned(dir) && SessionSnapshots.needsFiles(context) -> context.getString(R.string.appimg_in_use)
@@ -503,6 +504,22 @@ object AppImageManager {
         }
         settle(dir)
         return version.isDirectory && File(dir, "app").canonicalFile == version.canonicalFile
+    }
+
+    /** [settle], unless that moves the files of an unversioned app a session may have open: false when it is left for later. */
+    private fun settleUnused(context: Context, dir: File): Boolean {
+        if (isUnversioned(dir) && File(dir, PENDING).exists()) {
+            var settled = false
+            whileUnused(dir) {
+                if (!SessionSnapshots.needsFiles(context)) {
+                    settle(dir)
+                    settled = true
+                }
+            }
+            return settled
+        }
+        settle(dir)
+        return true
     }
 
     /** Completes a [putInPlace] in [dir] that was stopped, or drops what it left when it had not moved the image. */

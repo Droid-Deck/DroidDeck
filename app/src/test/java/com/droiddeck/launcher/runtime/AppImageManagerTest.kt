@@ -471,6 +471,30 @@ class AppImageManagerTest {
         assertTrue(!dir.exists())
     }
 
+    @Test fun anUpdateOfAnAppFromBeforeVersionsIsNotCompletedWhileASessionMayHaveItsFiles() = inRuntime { context ->
+        val dir = imported(context, "tool")
+        assertTrue(File(dir, "app").delete() && File(dir, "app-1").renameTo(File(dir, "app")))
+        File(dir, "app-2").mkdirs()
+        File(dir, "app-2/AppRun").writeText("new")
+        val image = File(dir, "image.AppImage").apply { writeText("new image") }
+        File(dir, ".pending").writeText(JSONObject().put("image", "${image.length()} ${image.lastModified()}")
+            .put("work", ".import-1").put("version", "app-2").put("meta", JSONObject(mapOf("version" to "2"))).toString())
+        val untouched = {
+            AppImageManager.list(context)
+            assertTrue(File(dir, "app").isDirectory && !Files.isSymbolicLink(File(dir, "app").toPath()))
+            assertEquals("old", File(dir, "app/AppRun").readText())
+            assertTrue(File(dir, ".pending").exists() && File(dir, "app-2").exists())
+        }
+        duringASession { untouched() }
+        val base = SessionSnapshots.hostDir(context)
+        SessionSnapshots.beginSave(base, "f2")
+        try { untouched() } finally { SessionSnapshots.endSave(base, "f2") }
+        AppImageManager.list(context)
+        assertEquals("new", File(dir, "app/AppRun").readText())
+        assertEquals("2", File(dir, "version").readText())
+        assertTrue(!File(dir, ".pending").exists())
+    }
+
     @Test fun nothingIsDeletedOnceASessionStarts() = inRuntime { context ->
         for (removed in listOf(false, true)) {
             val dir = imported(context, "tool$removed")

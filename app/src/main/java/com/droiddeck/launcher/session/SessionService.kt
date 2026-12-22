@@ -396,7 +396,8 @@ class SessionService : Service() {
             }
         }
         if (com.droiddeck.launcher.runtime.LinuxRuntimeInstaller.isMaintaining()) {
-            stopSelf(startId)
+            startForeground(NOTIFICATION_ID, buildNotification())
+            startAfterMaintenance(intent, flags, startId)
             return START_NOT_STICKY
         }
         startForeground(NOTIFICATION_ID, buildNotification())
@@ -3110,7 +3111,24 @@ class SessionService : Service() {
         super.onTaskRemoved(rootIntent)
     }
 
+    /** Unless the start is given up or superseded meanwhile. */
+    private fun startAfterMaintenance(intent: Intent?, flags: Int, startId: Int) {
+        val session = SessionState.sessionId
+        val phase = SessionState.phase
+        Thread({
+            com.droiddeck.launcher.runtime.LinuxRuntimeInstaller.attach(null)
+            mainHandler.post {
+                if (destroyed) return@post
+                if (SessionState.running || SessionState.sessionId == session && SessionState.phase == phase) onStartCommand(intent, flags, startId)
+                else stopSelf(startId)
+            }
+        }, "session-after-maintenance").start()
+    }
+
+    private var destroyed = false
+
     override fun onDestroy() {
+        destroyed = true
         stopSession(0)
         GameThreadHints.stop()
         runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStop(this) }
