@@ -195,6 +195,7 @@ internal class GuestDnsServer private constructor(
         }
 
         private val shared = mutableMapOf<String, Shared>()
+        private val kept = mutableSetOf<String>()
 
         fun acquire(root: File): Unit = synchronized(shared) {
             val entry = shared.getOrPut(root.absolutePath) { Shared() }
@@ -204,6 +205,11 @@ internal class GuestDnsServer private constructor(
             } catch (e: IOException) {
                 Log.w(TAG, UNAVAILABLE, e)
             }
+        }
+
+        fun keep(root: File): Unit = synchronized(shared) {
+            acquire(root)
+            if (!kept.add(root.absolutePath)) release(root)
         }
 
         fun release(root: File): Unit = synchronized(shared) {
