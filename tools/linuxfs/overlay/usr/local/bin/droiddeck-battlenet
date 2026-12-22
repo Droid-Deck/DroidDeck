@@ -1104,6 +1104,8 @@ def serve_requests(pfx, processes=None, launch_dir=None):
                 pass
             say("the app asked for %s" % " ".join(args))
             served = True
+        else:
+            break
     return served
 
 

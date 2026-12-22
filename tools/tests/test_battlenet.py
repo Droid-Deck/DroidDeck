@@ -810,17 +810,22 @@ class RequestTest(Temp):
             self.assertFalse(BNET["serve_requests"]("/p/pfx", self.UP, str(self.tmp)))
         with mock.patch.dict(BNET, {"spawn": lambda exe, verb, args=(): 127}):
             failed = self.tmp / "battlenet-request.00000000000000000004"
+            later = self.tmp / "battlenet-request.00000000000000000005"
             failed.write_text("launch\nWTCG\n")
+            later.write_text("launch\nOSI\n")
             self.assertFalse(BNET["serve_requests"]("/p/pfx", self.UP, str(self.tmp)))
             self.assertTrue(failed.exists())
+            self.assertTrue(later.exists())
         with mock.patch.dict(BNET, {"spawn": lambda exe, verb, args=(): calls.append((exe, verb, list(args))) or 0}):
             self.assertTrue(BNET["serve_requests"]("/p/pfx", self.UP, str(self.tmp)))
             self.assertFalse(failed.exists())
+            self.assertFalse(later.exists())
         client = "/p/pfx/drive_c/Program Files (x86)/Battle.net/Battle.net.exe"
         self.assertEqual(calls, [
             (client, "run", ["--install", "--game=hs_beta"]),
             (client, "run", ["--exec=launch WTCG"]),
             (client, "run", ["--exec=launch WTCG"]),
+            (client, "run", ["--exec=launch OSI"]),
         ])
         self.assertEqual(list(self.tmp.iterdir()), [])
 
