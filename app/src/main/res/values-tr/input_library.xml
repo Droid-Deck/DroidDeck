@@ -128,4 +128,6 @@
     <string name="input_diagonal_neighbors">Komşu yönler</string>
     <string name="input_imported_keys_hint">Eski ekran tuşlarınız aşağıda içe aktarılmış profiller olarak kaydedildi. Kullanmak veya düzenlemek için birini seçin. Geçerli profil seçimleriniz korundu.</string>
     <string name="input_import_failed">Eski ekran tuşları otomatik olarak içe aktarılamadı. Özgün ayarlar korundu.</string>
+    <string name="input_adaptive_capture">Uyarlanabilir dokunma alanı</string>
+    <string name="input_library_recovery_saved">Önceki denetleyici ayarları bir kurtarma kopyasına kaydedildi. Mevcut profillerinizi düzenlemeye devam edebilirsiniz.</string>
 </resources>

@@ -276,6 +276,8 @@ static float fsr_halton(int32_t index, int32_t base) {
 }
 
 static float fsr_quality_ratio(uint32_t mode) {
+    float forced = dd_render_scale(); /* DroidDeck Render size */
+    if (forced > 0.0f && mode <= 4u) return forced;
     switch (mode) {
         case 0: return 1.0f; /* Native AA */
         case 1: return 1.5f; /* Quality */

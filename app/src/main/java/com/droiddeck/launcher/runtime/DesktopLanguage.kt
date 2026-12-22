@@ -12,7 +12,6 @@ import java.util.Locale
 
 object DesktopLanguage {
     private const val TAG = "DesktopLanguage"
-    private const val INDEX = "desktop-kde.i18n.txt"
     private const val ABSENT = "absent"
 
     class Pack(val locale: String, val sha256: String, val size: Long)
@@ -25,15 +24,18 @@ object DesktopLanguage {
 
     /** KDE ships region packs (pt_BR, zh_TW) beside bare-language ones (pt, es). */
     internal fun candidates(locale: Locale): List<String> {
-        val region = DesktopLocale.lang(locale).removeSuffix(".UTF-8")
-        if (region == DesktopLocale.DEFAULT.removeSuffix(".UTF-8") || region.startsWith("en")) return emptyList()
-        return listOfNotNull(region, "zh_TW".takeIf { region == "zh_HK" }, region.substringBefore('_')).distinct()
+        val language = DesktopLocale.language(locale) ?: return emptyList()
+        if (language.startsWith("en_")) return emptyList()
+        return language.split(':')
     }
 
     internal fun baseUrl(desktopUrl: String) = desktopUrl.substringBeforeLast('/') + "/"
 
+    internal fun packPrefix(desktopUrl: String) = desktopUrl.substringAfterLast('/').removeSuffix(".tar.zst")
+
     /** The index carries every pack's sha256, so it never goes through a download mirror. */
-    internal fun fetchIndex(base: String): Map<String, Pack>? = Downloader.downloadDirect(base + INDEX)?.let(::parseIndex)
+    internal fun fetchIndex(base: String, prefix: String): Map<String, Pack>? =
+        Downloader.downloadDirect("$base$prefix.i18n.txt")?.let(::parseIndex)
 
     private fun marker(root: File, tag: String, name: String) = File(root, ".droiddeck-i18n-$tag-$name")
 
@@ -46,8 +48,9 @@ object DesktopLanguage {
         val tag = "${entry.version}-${BuildConfig.DESKTOP_KDE_TAG}"
         val pending = candidates(locale).filterNot { marker(root, tag, it).isFile }
         if (pending.isEmpty()) return true
-        val base = baseUrl(BuildConfig.DESKTOP_KDE_URL)
-        val index = fetchIndex(base) ?: return false
+        val base = baseUrl(entry.url)
+        val prefix = packPrefix(entry.url)
+        val index = fetchIndex(base, prefix) ?: return false
         var complete = true
         for (name in pending) {
             val pack = index[name]
@@ -58,7 +61,7 @@ object DesktopLanguage {
             val download = File(context.cacheDir, "i18n-$name-${pack.sha256.take(12)}.download")
             try {
                 val ok = Downloader.downloadFile(
-                    base + "desktop-kde-i18n-$name.tar.zst", download, true, pack.sha256, java.util.function.Consumer<Float> { },
+                    "$base$prefix-i18n-$name.tar.zst", download, true, pack.sha256, java.util.function.Consumer<Float> { },
                 ) && pack.sha256.equals(Hashes.sha256(download), ignoreCase = true) &&
                     LinuxRuntimeInstaller.extract(context, download, root, null)
                 if (ok) FileUtils.writeString(marker(root, tag, name), pack.sha256) else complete = false

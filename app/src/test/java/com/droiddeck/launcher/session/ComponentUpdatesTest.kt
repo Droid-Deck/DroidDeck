@@ -548,8 +548,8 @@ class ComponentUpdatesTest {
 
     @Test fun aSourceThatFailsToListKeepsItsPreviousPackages() {
         val previous = JSONArray()
-            .put(JSONObject().put("file", "DD-dxvk-arm64ec-3.1.1+198-nightly.wcp").put("release", ComponentsManager.DD_NIGHTLY))
-            .put(JSONObject().put("file", "dxvk-3.1.1-linux.wcp").put("release", "Dxvk-Linux"))
+            .put(listed("DD-dxvk-arm64ec-3.1.1+198-nightly.wcp", ComponentsManager.DD_NIGHTLY))
+            .put(listed("dxvk-3.1.1-linux.wcp", "Dxvk-Linux"))
         val into = JSONArray()
         ComponentsManager.keepSource(previous, ComponentsManager.DD_NIGHTLY, into)
         assertEquals(1, into.length())
@@ -557,6 +557,19 @@ class ComponentUpdatesTest {
         ComponentsManager.keepSource(null, ComponentsManager.DD_NIGHTLY, into)
         assertEquals(1, into.length())
     }
+
+    @Test fun aListingWithPackagesFromAnotherRepositoryKeepsAskingForARefresh() {
+        val old = listed("dxvk-3.1.1-linux.wcp", "Dxvk-Linux", "https://github.com/The412Banner/Nightlies/releases/download/Dxvk-Linux/dxvk-3.1.1-linux.wcp")
+        val current = JSONArray().put(listed("dxvk-3.2.1-linux.wcp", "Dxvk-Linux"))
+        assertFalse(ComponentsManager.hasForeignItems(JSONObject().put("items", current)))
+        assertTrue(ComponentsManager.hasForeignItems(JSONObject().put("items", JSONArray().put(old))))
+        val into = JSONArray()
+        ComponentsManager.keepSource(JSONArray().put(old).put(current.getJSONObject(0)), "Dxvk-Linux", into)
+        assertTrue(ComponentsManager.hasForeignItems(JSONObject().put("items", into)))
+    }
+
+    private fun listed(file: String, release: String, url: String = "https://github.com/${ComponentsManager.DD_COMPONENTS}/releases/download/$release/$file") =
+        JSONObject().put("file", file).put("release", release).put("url", url)
 
     @Test fun everyBuildAutoEverPlacedCountsAsItsOwn() {
         val state = JSONObject().put("lines", JSONObject()
