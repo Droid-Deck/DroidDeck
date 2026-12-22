@@ -50,7 +50,7 @@ private fun fill(sample: PowerSample) {
     ui.ceilings = emptyList()
     ui.current = hw.stock()
     ui.status = AutoStatus.HOLDING
-    ui.live = PowerLive(fps = 60.0, socC = 68.0, fanPercent = 44, watts = 11.8, clustersMhz = listOf(1113, 1536, 1708), batteryC = 36.0, hoursLeft = 2.4)
+    ui.live = PowerLive(fps = 60.0, socC = 68.0, displayChipC = 68, fanPercent = 44, watts = 11.8, clustersMhz = listOf(1113, 1536, 1708), batteryC = 36.0, hoursLeft = 2.4)
     ui.deviceMode = if (sample == PowerSample.READ_ONLY) null else 0
     ui.menus = sample == PowerSample.AUTO
     ui.onMenus = false
@@ -63,7 +63,7 @@ private fun fill(sample: PowerSample) {
         PowerSample.CURVE -> auto.copy(mode = PowerMode.CUSTOM, budget = 70, fan = FanMode.CURVE, fanCurve = FanCurve.DEFAULT)
         else -> auto
     }
-    if (sample == PowerSample.READ_ONLY) ui.live = PowerLive(fps = 34.0, socC = 74.0, watts = 6.2, batteryC = 41.0, hoursLeft = 1.6, thermalStatus = 2)
+    if (sample == PowerSample.READ_ONLY) ui.live = PowerLive(fps = 34.0, socC = 74.0, displayChipC = 74, watts = 6.2, batteryC = 41.0, hoursLeft = 1.6, thermalStatus = 2)
     if (sample == PowerSample.AUTO || sample == PowerSample.PAUSED) {
         ui.active = true
         ui.ceilings = listOf(9, 10, 11, 4)

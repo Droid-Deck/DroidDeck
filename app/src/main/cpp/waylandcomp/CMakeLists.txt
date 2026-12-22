@@ -10,6 +10,7 @@ add_library(droiddeckwayland SHARED
         src/ahb_swapchain.c
         src/display_buffers.c
         src/waylandcomp_jni.c
+        src/vsync_jni.c
         src/gpu_clock_pin.c
         src/droiddeck_ext.c
         src/wl_dmabuf.c
@@ -78,6 +79,7 @@ if (TARGET dxbc AND EXISTS ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_engine.cpp
             ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_delta.cpp
             ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_generate.cpp
             ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_chain.cpp
+            ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg4_chain.cpp
             ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_pacer.cpp
             ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_engine.cpp
             ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_governor.cpp

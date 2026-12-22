@@ -1,0 +1,29 @@
+Subject: zink: skip pre_sync_transfer_barrier for foreign-queue images
+
+When a tiled GPU enables track_renderpasses, unbind_fb_surface() calls
+pre_sync_transfer_barrier() whenever a color attachment with
+VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT is unbound. For an exportable dma-buf
+that was just released to VK_QUEUE_FAMILY_FOREIGN_EXT at flush time (such
+as a DRI3 backbuffer with LIBGL_KOPPER_DISABLE=true), that speculative
+barrier prematurely acquires the image from VK_QUEUE_FAMILY_FOREIGN_EXT,
+calls DMA_BUF_IOCTL_EXPORT_SYNC_FILE before the compositor has attached its
+release fence, and resets res->queue to VK_QUEUE_FAMILY_IGNORED without
+re-adding the resource to bs->dmabuf_exports. On the next render into that
+buffer, zink_resource_image_barrier() skips exporting the dma-buf sync file
+and submits GPU writes without waiting on the compositor's scanout release
+fence.
+
+Skip pre_sync_transfer_barrier() when res->queue is already
+VK_QUEUE_FAMILY_FOREIGN_EXT.
+
+--- a/src/gallium/drivers/zink/zink_context.c
++++ b/src/gallium/drivers/zink/zink_context.c
+@@ -3889,6 +3889,8 @@
+ static void
+ pre_sync_transfer_barrier(struct zink_context *ctx, struct zink_resource *res, bool unsync)
+ {
++   if (res->queue == VK_QUEUE_FAMILY_FOREIGN_EXT)
++      return;
+    struct zink_screen *screen = zink_screen(ctx->base.screen);
+    VkImageLayout layout = screen->driver_workarounds.general_layout ? VK_IMAGE_LAYOUT_GENERAL :
+                            /* assume that all depth buffers which are not swapchain images will be used for sampling to avoid splitting renderpasses */

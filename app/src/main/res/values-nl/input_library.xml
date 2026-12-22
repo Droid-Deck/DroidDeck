@@ -128,4 +128,6 @@
     <string name="input_diagonal_neighbors">Aangrenzende richtingen</string>
     <string name="input_imported_keys_hint">Je oude schermtoetsen zijn hieronder opgeslagen als geïmporteerde profielen. Selecteer er een om te gebruiken of te bewerken. Je huidige profielkeuzes zijn behouden.</string>
     <string name="input_import_failed">De oude schermtoetsen konden niet automatisch worden geïmporteerd. De oorspronkelijke instellingen zijn behouden.</string>
+    <string name="input_adaptive_capture">Adaptief aanraakgebied</string>
+    <string name="input_library_recovery_saved">De vorige controllerinstellingen zijn opgeslagen in een herstelkopie. Je kunt je huidige profielen blijven bewerken.</string>
 </resources>
