@@ -115,6 +115,29 @@ internal class ProtonMenu(
         }, "install-proton-$id").start()
     }
 
+    fun cancelInstall(id: String, directory: String) {
+        if (protonBusyId != null || ProtonExtras.installInProgress || SessionState.running) return
+        val tool = ProtonExtras.displayTools(activity).firstOrNull { it.id == id } ?: return
+        protonBusyId = id
+        protonProblem = null
+        protonStage = activity.getString(R.string.main_removing_named, tool.name)
+        protonPercent = -1
+        Thread({
+            val cancelled = runCatching { ProtonExtras.cancelPending(activity, tool, directory) }
+                .onFailure { Log.w("ProtonMenu", "cancel pending install $id", it) }.getOrDefault(false)
+            ui.post {
+                protonBusyId = null
+                protonStage = null
+                if (!cancelled) {
+                    protonProblem = activity.getString(R.string.proton_cancel_install_failed)
+                    android.widget.Toast.makeText(activity, R.string.proton_cancel_install_failed, android.widget.Toast.LENGTH_LONG).show()
+                }
+                refreshProtons()
+                if (cancelled && id == ProtonExtras.OWN) Onboarding.recheck(activity)
+            }
+        }, "cancel-proton-$id").start()
+    }
+
     fun removeProton(id: String, dir: String? = null, older: Boolean = false) {
         val tool = ProtonExtras.displayTools(activity).firstOrNull { it.id == id } ?: return
         if (protonBusyId != null || SessionState.running) return
@@ -306,7 +329,7 @@ internal class ProtonMenu(
         }
         val attempts = activity.getSharedPreferences("proton-auto-updates", android.content.Context.MODE_PRIVATE)
         val (tool, update) = ProtonExtras.availableTools(activity).firstNotNullOfOrNull { tool ->
-            val update = ProtonExtras.update(activity, tool) ?: ProtonExtras.missing(activity, tool) ?: return@firstNotNullOfOrNull null
+            val update = ProtonExtras.automaticOffer(activity, tool) ?: return@firstNotNullOfOrNull null
             val previous = attempts.getLong("${tool.id}.at", 0L)
             if (attempts.getString("${tool.id}.tag", null) != update || now - previous !in 0 until 15L * 60 * 1000) tool to update else null
         } ?: run {
@@ -332,5 +355,5 @@ internal class ProtonMenu(
     }
 
     private fun autoUpdatePending(): Boolean =
-        ProtonExtras.availableTools(activity).any { ProtonExtras.update(activity, it) != null || ProtonExtras.missing(activity, it) != null }
+        ProtonExtras.availableTools(activity).any { ProtonExtras.automaticOffer(activity, it) != null }
 }

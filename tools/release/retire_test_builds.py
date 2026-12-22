@@ -30,6 +30,63 @@ def retired(pull: dict, now_millis: int | None = None) -> bool:
     return merged_grace_expired(merged_at, now_millis)
 
 
+def current(ci: GitHub, path: str) -> dict | None:
+    try:
+        return ci.get(path)
+    except ApiError as error:
+        if error.status != 404:
+            raise
+        return None
+
+
+def tag_target(ci: GitHub, repo: str, tag: str) -> str | None:
+    ref = current(ci, f"/repos/{repo}/git/ref/tags/{q(tag)}")
+    if not isinstance(ref, dict) or ref.get("ref") != f"refs/tags/{tag}" or not isinstance(ref.get("object"), dict):
+        return None
+    sha = ref["object"].get("sha")
+    return sha if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha) else None
+
+
+def same_release(listed: dict, live: dict | None) -> bool:
+    if not isinstance(live, dict) or not listed.get("updated_at") or type(listed.get("id")) is not int:
+        return False
+    if any(live.get(key) != listed.get(key) for key in ("id", "tag_name", "target_commitish", "updated_at", "body")):
+        return False
+    for release in (listed, live):
+        if not isinstance(release.get("assets"), list) or any(
+                not isinstance(a, dict) or type(a.get("id")) is not int for a in release["assets"]):
+            return False
+
+    # A republish can reuse the release ID. Asset downloads change counts independently.
+    def assets(release):
+        return {a["id"]: (a.get("name"), a.get("updated_at"), a.get("digest")) for a in release["assets"]}
+
+    return assets(listed) == assets(live)
+
+
+def retire_release(source: GitHub, pull_path: str, ci: GitHub, repo: str, release: dict) -> None:
+    tag = release["tag_name"]
+    by_tag = f"/repos/{repo}/releases/tags/{q(tag)}"
+    target = tag_target(ci, repo, tag)
+    if (not target or not same_release(release, current(ci, by_tag))
+            or tag_target(ci, repo, tag) != target or not retired(source.get(pull_path))):
+        print(f"Keeping {tag}: release, tag or PR eligibility changed")
+        return
+    ci.request("DELETE", f"/repos/{repo}/releases/{release['id']}")
+
+    # GitHub deletes a ref by name. A replacement release can reuse the same tag and commit.
+    if (current(ci, by_tag) is not None or tag_target(ci, repo, tag) != target
+            or not retired(source.get(pull_path))):
+        print(f"Deleted release {tag}, skipping tag cleanup because its state changed")
+        return
+    try:
+        ci.request("DELETE", f"/repos/{repo}/git/refs/tags/{q(tag)}")
+    except ApiError as error:
+        if error.status not in (404, 422):
+            raise
+    print(f"Deleted {tag}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--source-repo", default=os.environ.get("GITHUB_REPOSITORY", "Droid-Deck/DroidDeck"))
@@ -50,17 +107,11 @@ def main() -> int:
             continue
         number = int(match.group(1))
         try:
-            pull = source.get(f"/repos/{args.source_repo}/pulls/{number}")
-            if not retired(pull):
+            pull_path = f"/repos/{args.source_repo}/pulls/{number}"
+            if not retired(source.get(pull_path)):
                 print(f"Keeping {tag}: PR #{number} is open or its retention period has not expired")
                 continue
-            ci.request("DELETE", f"/repos/{args.ci_repo}/releases/{release['id']}")
-            try:
-                ci.request("DELETE", f"/repos/{args.ci_repo}/git/refs/tags/{q(tag)}")
-            except ApiError as e:
-                if e.status not in (404, 422):
-                    raise
-            print(f"Deleted {tag}")
+            retire_release(source, pull_path, ci, args.ci_repo, release)
         except ApiError as e:
             print(f"{tag}: {e}", file=sys.stderr)
             failed = True

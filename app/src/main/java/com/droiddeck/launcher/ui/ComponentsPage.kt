@@ -651,7 +651,18 @@ fun ComponentsPage(
                         progress = if (protons.busyId == row.id) protons.percent else null,
                         stage = if (protons.busyId == row.id) protons.stage else null,
                         enabled = idle,
-                        onCancel = if (row.queued && protons.busyId == null && !protons.sessionRunning) ({ protonActions.onCancel(row.id) }) else null,
+                        onCancel = when {
+                            row.retryDirectory != null && idle -> ({
+                                ask(
+                                    ctx.getString(R.string.proton_cancel_install_title),
+                                    ctx.getString(R.string.proton_cancel_install_body),
+                                    R.string.proton_cancel_install,
+                                ) { protonActions.onCancelInstall(row.id, row.retryDirectory) }
+                            })
+                            row.retryDirectory == null && row.queued && protons.busyId == null && !protons.sessionRunning -> ({ protonActions.onCancel(row.id) })
+                            else -> null
+                        },
+                        cancelAction = if (row.retryDirectory != null) stringResource(R.string.proton_cancel_install) else null,
                         action = when {
                             row.retryDirectory != null -> stringResource(R.string.stores_dl_retry)
                             row.update != null -> stringResource(R.string.common_update)
@@ -1743,7 +1754,7 @@ internal fun DeleteButton(name: String, modifier: Modifier = Modifier, enabled: 
 @Composable
 private fun GetLine(
     name: String, detail: String, progress: Int?, enabled: Boolean,
-    badge: String? = null, stage: String? = null, onCancel: (() -> Unit)? = null, action: String? = null,
+    badge: String? = null, stage: String? = null, onCancel: (() -> Unit)? = null, cancelAction: String? = null, action: String? = null,
     channel: (@Composable () -> Unit)? = null, onGet: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -1758,7 +1769,7 @@ private fun GetLine(
         }
         if (progress != null) ProgressBit(progress)
         else {
-            if (onCancel != null) FocusText(stringResource(R.string.proton_cancel_queued), pal.signal, onClick = onCancel)
+            if (onCancel != null) FocusText(cancelAction ?: stringResource(R.string.proton_cancel_queued), pal.signal, onClick = onCancel)
             channel?.invoke()
             SmallButton(action ?: stringResource(R.string.comp_get), enabled = enabled, accent = true, onClick = onGet)
         }
@@ -1895,6 +1906,7 @@ class ProtonsState(
 class ProtonsActions(
     val onInstall: (ProtonRow) -> Unit = {},
     val onCancel: (String) -> Unit = {},
+    val onCancelInstall: (String, String) -> Unit = { _, _ -> },
     val onRemove: (String, String) -> Unit = { _, _ -> },
     val onRemoveOlder: (String) -> Unit = {},
     val onExperimentalFile: () -> Unit = {},

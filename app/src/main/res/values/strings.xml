@@ -1955,6 +1955,10 @@
     <string name="proton_remove_body">Games set to this version must be switched to another Proton.</string>
     <string name="proton_install_now">Install now</string>
     <string name="proton_cancel_queued">Cancel queued</string>
+    <string name="proton_cancel_install">Cancel install</string>
+    <string name="proton_cancel_install_title">Cancel unfinished install?</string>
+    <string name="proton_cancel_install_body">Removes only the unfinished Proton install. Other installed builds, repair backups and Steam settings stay in place.</string>
+    <string name="proton_cancel_install_failed">Couldn\'t cancel the unfinished Proton install.</string>
     <string name="pckb_android">Android keyboard</string>
     <string name="pckb_hide">Hide  ✕</string>
     <string name="pckb_size">Size on screen</string>

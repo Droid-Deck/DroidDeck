@@ -3031,6 +3031,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             ),
             protonActions = com.droiddeck.launcher.ui.ProtonsActions(
                 onInstall = { row -> protons.installProton(row.id, retryDirectory = row.retryDirectory) },
+                onCancelInstall = protons::cancelInstall,
                 onCancel = { id -> ProtonExtras.displayTools(this).firstOrNull { it.id == id }?.let { ProtonExtras.unqueue(this, it) }; protons.refreshProtons() },
                 onRemove = { id, dir -> protons.removeProton(id, dir) },
                 onRemoveOlder = { id -> protons.removeProton(id, older = true) },

@@ -224,6 +224,10 @@ jobs:
     if: ${{ needs.authorize.outputs.skip != 'true' }}
 
   publish:
+    concurrency:
+      group: droiddeck-test-release-writes
+      cancel-in-progress: false
+      queue: max
     needs: [authorize, sign]
     runs-on: ubuntu-24.04
     outputs:
@@ -331,12 +335,20 @@ jobs:
           shopt -s nullglob
           packs=(pr-packs/*.tar.zst)
           if (( ${#packs[@]} )); then
-            existing=$(gh release view "$tag" -R "$repo" --json assets)
+            existing=$(gh api "repos/$repo/releases/tags/$tag")
             for file in "${packs[@]}"; do
               digest=$(sha256sum "$file" | cut -d' ' -f1)
-              if jq -e --arg name "${file##*/}" --arg digest "sha256:$digest" \
-                'any(.assets[]; .name == $name and .digest == $digest)' <<<"$existing" >/dev/null; then
-                continue
+              asset=$(jq -c --arg name "${file##*/}" '.assets[] | select(.name == $name)' <<<"$existing")
+              if [[ -n "$asset" ]]; then
+                if jq -e --arg digest "sha256:$digest" '.state == "uploaded" and .digest == $digest' <<<"$asset" >/dev/null; then
+                  continue
+                fi
+                # A failed upload can leave an empty placeholder. Never clobber a completed pack.
+                id=$(jq -er 'select(.state == "starter" and .size == 0) | .id | numbers | select(. > 0)' <<<"$asset")
+                endpoint="repos/$repo/releases/assets/$id"
+                gh api "$endpoint" | jq -e --arg name "${file##*/}" --argjson id "$id" \
+                  '.id == $id and .name == $name and .state == "starter" and .size == 0' >/dev/null
+                gh api --method DELETE "$endpoint" >/dev/null
               fi
               gh release upload "$tag" "$file" -R "$repo"
             done

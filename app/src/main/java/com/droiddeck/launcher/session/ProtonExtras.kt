@@ -389,6 +389,11 @@ object ProtonExtras {
 
     fun update(context: Context, tool: Tool): String? = updateFor(installedTags(context, tool), cachedLatest(context, tool))
 
+    internal fun automaticOffer(context: Context, tool: Tool): String? {
+        val offer = update(context, tool) ?: missing(context, tool) ?: return null
+        return offer.takeUnless { choices(context).getString("${tool.id}.cancelledTag", null) == it }
+    }
+
     fun missing(context: Context, tool: Tool): String? = missing(context, tool) { antiCheatRuntimeInstalled(context) }
 
     internal fun missing(context: Context, tool: Tool, antiCheat: () -> Boolean): String? = when {
@@ -638,6 +643,40 @@ object ProtonExtras {
     fun remove(context: Context, tool: Tool, dir: String? = null) {
         val name = if (dir != null) dir.takeIf { it in installedAll(context, tool) } ?: return else installed(context, tool) ?: return
         deleteTool(context, name)
+    }
+
+    // Cancel only this unfinished placement. Never turn a stale dialog into removal of a committed tool.
+    internal fun cancelPending(context: Context, tool: Tool, directory: String): Boolean {
+        if (!installLock.tryLock()) return false
+        try {
+            if (installInProgress || prefetching || !removeLock.tryLock()) return false
+            try {
+                val pending = pendingPlacement(context, tool)?.takeIf { it.directory == directory } ?: return false
+                val placed = existingPlacement(context, directory) ?: return false
+                val trash = File(toolsDir(context), REMOVED)
+                if (!realDirectory(trash) && !trash.mkdir()) return false
+                val detached = File(trash, directory)
+                synchronized(SessionState.startLock) {
+                    if (SessionState.running || SessionState.guestPid > 1 || heldBySave(context) ||
+                        SessionState.phase !in setOf(SessionPhase.IDLE, SessionPhase.FAILED) ||
+                        present(detached) || !registrationPending(placed) ||
+                        !adoptedPlacementMatches(context, directory, pending.selected, pending.asset)) return false
+                    Files.move(placed.toPath(), detached.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                    unqueue(context, tool)
+                    choices(context).edit().putString("${tool.id}.cancelledTag", pending.asset.tag).apply()
+                    if (tool.id in setOf(OWN, ANTICHEAT) && installedAll(context, tool).isEmpty()) {
+                        setDeclined(context, true, tool.id)
+                    }
+                }
+                // If cleanup is interrupted, cleanRemoved handles the detached tree on the next pass.
+                deleteTree(detached, null)
+                return true
+            } finally {
+                removeLock.unlock()
+            }
+        } finally {
+            installLock.unlock()
+        }
     }
 
     internal fun cleanRemoved(context: Context, cancelled: BooleanSupplier? = null) {
@@ -1167,6 +1206,7 @@ object ProtonExtras {
                 else "Proton source changed while installing"
         }
         unqueue(context, tool)
+        choices(context).edit().remove("${tool.id}.cancelledTag").apply()
         if (tool.baseId in REPLACED) replaceOlder(context, selected)
         if (tool.id == OWN) ProtonOnCard.follow(context)
         if (!startingSession && EsyncPacks.enabled(context)) EsyncPacks.fetchInBackground(context, LinuxRuntime.rootDir(context))

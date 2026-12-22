@@ -197,11 +197,39 @@ class ComponentsPageProfileTest {
         }
     }
 
+    @Test fun anUnfinishedProtonInstallCanBeSetAsideAfterConfirmation() {
+        val context = RuntimeEnvironment.getApplication()
+        val retry = "GE-Proton-pending"
+        var cancelled: Pair<String, String>? = null
+        var installs = 0
+        show(
+            protons = ProtonsState(rows = listOf(ProtonRow("ge", "GE-Proton", "GE-Proton-old", false, retryDirectory = retry))),
+            protonActions = ProtonsActions(
+                onInstall = { installs++ },
+                onCancelInstall = { id, directory -> cancelled = id to directory },
+            ),
+        )
+
+        compose.onNodeWithText(context.getString(R.string.stores_dl_retry)).assertExists()
+        compose.onNodeWithText(context.getString(R.string.proton_cancel_install)).performClick()
+        compose.onNodeWithText(context.getString(R.string.proton_cancel_install_title)).assertExists()
+        compose.onNodeWithText(context.getString(R.string.proton_cancel_install_body)).assertExists()
+        compose.runOnIdle { assertEquals(null, cancelled) }
+
+        compose.onAllNodesWithText(context.getString(R.string.proton_cancel_install)).onLast().performClick()
+        compose.runOnIdle {
+            assertEquals("ge" to retry, cancelled)
+            assertEquals(0, installs)
+        }
+    }
+
     private fun show(
         downloads: Map<String, ComponentsManager.DownloadProgress> = emptyMap(),
         comp: String = PROTON_TAB,
         gpu: GpuDriversState = GpuDriversState(),
         catalog: List<ComponentsManager.CatalogItem> = emptyList(),
+        protons: ProtonsState = ProtonsState(),
+        protonActions: ProtonsActions = ProtonsActions(),
         initialGameKey: () -> String? = { null },
     ) {
         compose.setContent {
@@ -231,6 +259,8 @@ class ComponentsPageProfileTest {
                     initialGameKey = initialGameKey(),
                     requestInitialFocus = false,
                     gpu = gpu,
+                    protons = protons,
+                    protonActions = protonActions,
                 )
             }
         }

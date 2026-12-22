@@ -305,6 +305,27 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
             self.assertIn("adopted " + current.name, install("2.0"))
             self.assertTrue(backup.is_dir())
 
+    def test_cancelling_a_repair_preserves_settings_for_a_later_reinstall(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            install, current, _ = self.make_archive(Path(temporary))
+            install("1.0")
+            self.authorize(current)
+            self.commit(current)
+            (current / "user_settings.py").write_text("custom = True")
+            (current / "bin/my proton").unlink()
+            install("2.0")
+            self.authorize(current)
+            self.commit(current)
+            (current / COMPAT["PUBLICATION_PENDING"]).touch()
+            # Android moves the unconfirmed tree away without exposing the broken original.
+            current.rename(Path(temporary) / "cancelled")
+            backup = current.parent / ".droiddeck-repair" / current.name
+            self.assertEqual("custom = True", (backup / "user_settings.py").read_text())
+            self.assertNotIn(current.name, EXTRA["installed"](str(current.parent)))
+            self.assertIn("installed " + current.name, install("2.0"))
+            self.assertEqual("custom = True", (staged(current) / "user_settings.py").read_text())
+            self.assertTrue(os.access(staged(current) / "bin/my proton", os.X_OK))
+
     def test_repair_preserves_user_edits_over_archive_defaults_and_keeps_the_backup(self):
         with tempfile.TemporaryDirectory() as temporary:
             tools = Path(temporary)
@@ -522,6 +543,36 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
             self.assertEqual("Pending Proton", json.loads(state.read_text())["default"])
             self.assertEqual("Pending Proton", COMPAT["read_config_mapping"](str(config))["0"])
 
+    def test_stopped_retry_requires_complete_config_but_not_an_existing_mapping(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            steam = Path(temporary) / "Steam"
+            tool = steam / "compatibilitytools.d/Committed"
+            write_tool(tool)
+            marker = tool / COMPAT["PUBLICATION_PENDING"]
+            marker.touch()
+            config = steam / "config/config.vdf"
+            config.parent.mkdir()
+            start = '"InstallConfigStore" { "Software" { "Valve" { "Steam" {'
+            end = ' } } } }'
+            for text in (start, start + ' "CompatToolMapping" {} } } }', start + end + '}',
+                         start + ' "orphan"' + end, start + end + ' "unterminated'):
+                with self.subTest(invalid=text):
+                    config.write_text(text)
+                    status, output = self.register(steam, tool)
+                    self.assertEqual(1, status)
+                    self.assertNotIn("registration confirmed", output)
+                    self.assertEqual(text, config.read_text())
+                    self.assertTrue(marker.exists())
+                    self.assertFalse(Path(COMPAT["state_path"]("state.json")).exists())
+            for contents in ('', ' "CompatToolMapping" {}'):
+                with self.subTest(valid=contents):
+                    text = start + contents + end
+                    config.write_text(text)
+                    status, output = self.register(steam, tool)
+                    self.assertIsNone(status)
+                    self.assertIn("registration confirmed for " + tool.name, output)
+                    self.assertEqual(text, config.read_text())
+
     def test_stopped_retry_can_recreate_config_after_operator_preserves_invalid_file(self):
         with tempfile.TemporaryDirectory() as temporary:
             steam = Path(temporary) / "Steam"
@@ -557,13 +608,15 @@ class ProtonRegistrationPendingTest(unittest.TestCase):
             config = steam / "config/config.vdf"
             self.assertTrue(COMPAT["initialize_config"](str(config)))
 
-            def replace_config(path):
-                config.write_text('"InstallConfigStore" {}')
-                return True
+            for invalid in ('"InstallConfigStore" {}', '"InstallConfigStore" { "Software" { "Valve" { "Steam" {'):
+                def replace_config(path):
+                    config.write_text(invalid)
+                    return True
 
-            status, output = self.register(steam, tool, config_can_publish_tools=replace_config)
-            self.assertEqual(1, status)
-            self.assertNotIn("registration confirmed", output)
+                status, output = self.register(steam, tool, config_can_publish_tools=replace_config)
+                self.assertEqual(1, status)
+                self.assertNotIn("registration confirmed", output)
+                self.assertEqual(invalid, config.read_text())
             status, output = self.register(steam, tool, live_helper_running=lambda: True, write_json=lambda *_: False)
             self.assertEqual(1, status)
             self.assertNotIn("registration confirmed", output)

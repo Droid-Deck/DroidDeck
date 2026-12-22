@@ -125,6 +125,23 @@ removed the tool’s source, open **Sources**, add the same GitHub
 Choose **Retry** for the interrupted install, wait for it to finish, and
 repeat all three steps.
 
+### Cancel an unfinished install on the device
+
+You can abandon an unfinished install without a shell or a Steam backup.
+With Steam stopped, open **Components → Proton** on the current build.
+Choose **Cancel install** beside **Retry** and confirm. This removes only
+the unfinished placement. It keeps the previous installed build, any repair
+backup, and your Steam settings. You can still start the install manually.
+If you cancel a repair, the old copy was already unable to run. It stays
+in the repair backup so a later reinstall can recover its user settings.
+If the source was removed, add it back first so DroidDeck can match its receipt.
+If you have a saved session, resume it and exit normally before cancelling.
+
+Cancellation does not fix a damaged Steam configuration. If you plan to
+downgrade, check for other unfinished installs as described above.
+
+### Recover a Steam configuration
+
 If the log says `steam-compatibility: cannot confirm the Steam catalog`,
 check `$APP_FILES/linuxfs/root/.local/share/Steam/config/config.vdf`.
 With Steam stopped, **Retry** can create a missing file but cannot repair an
@@ -197,6 +214,12 @@ Test releases and tags are shared across all catalog branches. Cleanup keeps
 them while the PR is open and for three full days after a merge. After that,
 the next cleanup can delete them even if no replacement Preview exists.
 A PR closed without merging is eligible for immediate cleanup.
+
+The bundled workflows serialize publication and cleanup in the source
+repository using the `droiddeck-test-release-writes` job group. Cleanup
+rechecks the PR, release and tag before deletion. If you run cleanup manually,
+avoid overlapping it with publication or another cleanup of the same CI
+repository. Separate repositories do not share Actions concurrency groups.
 
 A catalog can stop listing a merged test build earlier, once its Preview
 contains the merge. This does not delete the GitHub release or tag. A

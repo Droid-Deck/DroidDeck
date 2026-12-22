@@ -937,12 +937,14 @@ exit "$game_rc"
 TOKEN = re.compile(r'\s*(?:"((?:[^"\\]|\\.)*)"|([{}])|//[^\n]*)')
 
 
-def tokenize(text):
+def tokenize(text, *, complete=False):
     tokens = []
     pos = 0
     while pos < len(text):
         m = TOKEN.match(text, pos)
         if not m or m.end() == pos:
+            if complete and text[pos:].strip():
+                return []
             break
         pos = m.end()
         if m.group(2):
@@ -2685,21 +2687,31 @@ def read_mapping(tokens, mapping):
     return current
 
 
+def config_tokens(text):
+    """A complete VDF must pair each key with a value or a closed block."""
+    tokens = tokenize(text, complete=True)
+    depth = 0
+    needs_value = False
+    for token in tokens:
+        if token == "{":
+            if not needs_value:
+                return []
+            depth += 1
+            needs_value = False
+        elif token == "}":
+            if needs_value or depth == 0:
+                return []
+            depth -= 1
+        else:
+            needs_value = not needs_value
+    return tokens if depth == 0 and not needs_value else []
+
+
 def read_config_mapping(config_path):
     try:
         with open(config_path, encoding="utf-8", errors="replace") as f:
-            tokens = tokenize(f.read())
+            tokens = config_tokens(f.read())
     except OSError:
-        return None
-    depth = 0
-    for token in tokens:
-        if token == "{":
-            depth += 1
-        elif token == "}":
-            depth -= 1
-            if depth < 0:
-                return None
-    if depth != 0:
         return None
     steam = find_block(tokens, ["InstallConfigStore", "Software", "Valve", "Steam"])
     if steam is None:
@@ -2709,11 +2721,7 @@ def read_config_mapping(config_path):
 
 
 def config_can_publish_tools(config_path):
-    try:
-        with open(config_path, encoding="utf-8", errors="replace") as source:
-            return mapping_block(tokenize(source.read())) is not None
-    except OSError:
-        return False
+    return read_config_mapping(config_path) is not None
 
 
 def initialize_config(config_path):
@@ -2876,7 +2884,7 @@ def register_default(config_path, apps=(), protect=(), default=None, catalog=Non
         state = read_json(state_path("state.json", directory))
         with open(config_path, encoding="utf-8", errors="replace") as f:
             original = f.read()
-        tokens = tokenize(original)
+        tokens = config_tokens(original) if require_catalog else tokenize(original)
         mapping = mapping_block(tokens)
         if mapping is None:
             return None if require_catalog else state.get("default") or TOOL

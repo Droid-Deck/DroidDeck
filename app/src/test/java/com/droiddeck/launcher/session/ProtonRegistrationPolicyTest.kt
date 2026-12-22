@@ -149,6 +149,56 @@ class ProtonRegistrationPolicyTest {
         }
     }
 
+    @Test fun cancellingAPendingPublicationPreservesTheInstalledBuildAndSteamConfig() {
+        val generation = ProtonExtras.sourceGeneration(context)
+        RepositorySources.bind(context, ProtonExtras.SOURCE_SCOPE, ProtonExtras.sourceBuiltIns(), source, 42, generation)
+        val placement = pendingTool()
+        val config = File(tools.parentFile, "config/config.vdf").apply {
+            parentFile!!.mkdirs()
+            writeText("\"InstallConfigStore\" {")
+        }
+        val older = File(tools, "${tool.prefix}-v0").apply {
+            mkdirs()
+            resolve("proton").apply { writeText("#!/bin/sh"); check(setExecutable(true)) }
+            resolve("toolmanifest.vdf").writeText(""""manifest" { "commandline" "/proton %verb%" }""")
+            resolve("compatibilitytool.vdf").writeText(""""from_oslist" "windows"""")
+        }
+        val backup = File(tools, ".droiddeck-repair/${placement.name}/user_settings.py").apply {
+            parentFile!!.mkdirs()
+            writeText("my settings")
+        }
+        ProtonExtras.settleLatest(context, tool, asset.tag)
+        assertTrue(ProtonExtras.commitRegistration(context, tool, placement, true, generation, null, asset) { false })
+        val pending = File(tools, placement.name)
+        assertFalse(ProtonExtras.cancelPending(context, tool, older.name))
+        assertFalse(ProtonExtras.cancelPending(context, tool, "../" + placement.name))
+        SessionState.running = true
+        try {
+            assertFalse(ProtonExtras.cancelPending(context, tool, placement.name))
+        } finally {
+            SessionState.running = false
+        }
+        assertTrue(pending.isDirectory)
+        assertTrue(ProtonExtras.cancelPending(context, tool, pending.name))
+        assertFalse(pending.exists())
+        assertEquals(null, ProtonExtras.pendingPlacement(context, tool))
+        assertEquals(listOf(older.name), ProtonExtras.installedAll(context, tool))
+        assertEquals(asset.tag, ProtonExtras.update(context, tool))
+        assertEquals(null, ProtonExtras.automaticOffer(context, tool))
+        assertEquals("\"InstallConfigStore\" {", config.readText())
+        assertEquals("my settings", backup.readText())
+    }
+
+    @Test fun aStaleCancellationCannotRemoveANowCommittedBuild() {
+        val generation = ProtonExtras.sourceGeneration(context)
+        RepositorySources.bind(context, ProtonExtras.SOURCE_SCOPE, ProtonExtras.sourceBuiltIns(), source, 42, generation)
+        val placement = pendingTool()
+        assertTrue(ProtonExtras.commitRegistration(context, tool, placement, true, generation, null, asset) { false })
+        assertTrue(ProtonExtras.publishAndRecord(context, tool, placement.name, asset, generation, null, null) { true })
+        assertFalse(ProtonExtras.cancelPending(context, tool, placement.name))
+        assertEquals(listOf(placement.name), ProtonExtras.installedAll(context, tool))
+    }
+
     @Test fun failedPublicationSurvivesRediscoveryAndTidyUntilTheReceiptIsRecorded() {
         val generation = ProtonExtras.sourceGeneration(context)
         RepositorySources.bind(context, ProtonExtras.SOURCE_SCOPE, ProtonExtras.sourceBuiltIns(), source, 42, generation)

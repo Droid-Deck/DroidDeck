@@ -1,6 +1,8 @@
 import contextlib
 import io
 import os
+from pathlib import Path
+import re
 import unittest
 from unittest.mock import Mock, call, patch
 
@@ -32,8 +34,20 @@ def pull(state="closed", merged_at=MERGED, draft=False, base="main"):
 class RetireTestBuildsTest(unittest.TestCase):
     def sweep(self, releases, pulls, *options, now=NOW):
         source, ci = Mock(), Mock()
+        releases = [{"updated_at": MERGED, "assets": [{"id": 100}], **release} for release in releases]
         ci.get_all.return_value = releases
-        ci.get.side_effect = AssertionError("Cleanup must be independent of every feed")
+
+        def ci_get(path):
+            tag = path.rsplit("/", 1)[-1]
+            if path == f"/repos/example/ci/git/ref/tags/{tag}":
+                return {"ref": f"refs/tags/{tag}", "object": {"sha": "a" * 40}}
+            self.assertEqual(f"/repos/example/ci/releases/tags/{tag}", path)
+            release = next(item for item in releases if item["tag_name"] == tag)
+            if call("DELETE", f"/repos/example/ci/releases/{release['id']}") in ci.request.call_args_list:
+                raise retirement.ApiError(404, "deleted")
+            return release
+
+        ci.get.side_effect = ci_get
 
         def source_get(path):
             self.assertTrue(path.startswith("/repos/example/app/pulls/"))
@@ -46,8 +60,62 @@ class RetireTestBuildsTest(unittest.TestCase):
                 patch("time.time", return_value=now / 1000), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(0, retirement.main())
         ci.get_all.assert_called_once_with("/repos/example/ci/releases")
-        ci.get.assert_not_called()
         return ci.request.call_args_list
+
+    def test_shared_writer_lock_covers_only_mutation_jobs(self):
+        workflows = Path(__file__).resolve().parents[2] / ".github/workflows"
+        for path, job in (("build.yml", "retire-tests"), ("pr-release-publish.yml", "publish"),
+                          ("pr-release-sweep.yml", "sweep"), ("pr-release-cleanup.yml", "cleanup")):
+            with self.subTest(workflow=path):
+                text = (workflows / path).read_text()
+                self.assertEqual(1, text.count("group: droiddeck-test-release-writes"))
+                selected = text.split(f"\n  {job}:\n", 1)[1]
+                selected = re.split(r"\n  [a-z-]+:\n", selected, maxsplit=1)[0]
+                self.assertIn("    concurrency:\n      group: droiddeck-test-release-writes\n"
+                              "      cancel-in-progress: false\n      queue: max", selected)
+
+    @patch("time.time", return_value=NOW / 1000)
+    def test_reopened_pr_or_replaced_release_or_tag_preserves_the_shared_assets(self, _clock):
+        listed = {"id": 42, "tag_name": "pr-17", "updated_at": MERGED, "assets": [{"id": 25}]}
+        ref = {"ref": "refs/tags/pr-17", "object": {"sha": "a" * 40}}
+        moved = dict(ref, object={"sha": "b" * 40})
+        closed = pull(merged_at=None)
+        opened = pull("open", None)
+        missing = retirement.ApiError(404, "missing")
+        for live, target, eligibility in (
+                (listed, ref, opened), (listed, ref, pull()), (listed, moved, closed),
+                (listed, missing, closed), (missing, ref, closed),
+                (dict(listed, id=99), ref, closed), (dict(listed, tag_name="pr-18"), ref, closed),
+                (dict(listed, body="another build"), ref, closed), (dict(listed, assets=[{}]), ref, closed),
+                (dict(listed, updated_at="changed"), ref, closed), (dict(listed, assets=[{"id": 26}]), ref, closed)):
+            with self.subTest(live=live, target=target, eligibility=eligibility):
+                source, ci = Mock(), Mock()
+                source.get.return_value = eligibility
+                ci.get.side_effect = [ref, live, target]
+                with contextlib.redirect_stdout(io.StringIO()):
+                    retirement.retire_release(source, "/repos/example/app/pulls/17", ci, "example/ci", listed)
+                ci.request.assert_not_called()
+
+    def test_download_count_changes_do_not_prevent_expiry(self):
+        listed = {"id": 42, "tag_name": "pr-17", "updated_at": MERGED, "assets": [{"id": 25, "download_count": 1}]}
+        self.assertTrue(retirement.same_release(listed, dict(listed, assets=[{"id": 25, "download_count": 2}])))
+
+    def test_tag_delete_rechecks_ref_pr_and_absence_of_a_new_release(self):
+        listed = {"id": 42, "tag_name": "pr-17", "updated_at": MERGED, "assets": [{"id": 25}]}
+        ref = {"ref": "refs/tags/pr-17", "object": {"sha": "a" * 40}}
+        missing = retirement.ApiError(404, "deleted")
+        closed = pull(merged_at=None)
+        for release, target, eligibility in (
+                (dict(listed, id=99), ref, closed),
+                (missing, dict(ref, object={"sha": "b" * 40}), closed),
+                (missing, ref, pull("open", None))):
+            with self.subTest(release=release, target=target, eligibility=eligibility):
+                source, ci = Mock(), Mock()
+                source.get.side_effect = [closed, eligibility]
+                ci.get.side_effect = [ref, listed, ref, release, target]
+                with contextlib.redirect_stdout(io.StringIO()):
+                    retirement.retire_release(source, "/repos/example/app/pulls/17", ci, "example/ci", listed)
+                ci.request.assert_called_once_with("DELETE", "/repos/example/ci/releases/42")
 
     def test_published_merge_can_leave_the_catalog_but_keep_the_shared_release(self):
         merged = pull()

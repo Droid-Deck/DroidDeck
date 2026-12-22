@@ -16,6 +16,10 @@ concurrency:
 
 jobs:
   sweep:
+    concurrency:
+      group: droiddeck-test-release-writes
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
