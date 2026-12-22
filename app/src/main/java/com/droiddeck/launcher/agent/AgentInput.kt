@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.agent
 
+import com.droiddeck.launcher.input.LabelKeys
 import com.droiddeck.launcher.input.PadBridge
 import com.droiddeck.launcher.input.PadState
 import com.droiddeck.launcher.session.SessionState
@@ -10,6 +11,7 @@ object AgentInput {
     private const val TOUCH_ID = 9
     private const val TOUCH_SCALE_X = 1919f
     private const val TOUCH_SCALE_Y = 1079f
+    private val namedKeys = LabelKeys(sendKey = ::sendRaw)
 
     fun handle(request: JSONObject): JSONObject {
         if (!SessionState.running || !SessionState.firstFrameSeen) {
@@ -27,8 +29,11 @@ object AgentInput {
         }.put("ok", true).put("command", "input").put("type", request.optString("type"))
     }
 
+    private fun sendRaw(code: Int, down: Boolean) = WaylandCompositor.nativeSendKey(code, if (down) 1 else 0)
+
     private fun key(request: JSONObject): JSONObject {
         val name = request.optString("key")
+        val send: (Int, Boolean) -> Unit = if (name.uppercase() in KEYS) namedKeys::key else ::sendRaw
         val code = KEYS[name.uppercase()] ?: name.toIntOrNull()
             ?: throw AgentException("INVALID_INPUT", "Unknown key '$name' (a name such as ENTER or an evdev code)")
         val modifiers = request.optJSONArray("modifiers")?.let { array ->
@@ -37,14 +42,14 @@ object AgentInput {
             }
         }.orEmpty()
         when (val action = request.optString("action", "tap")) {
-            "down" -> WaylandCompositor.nativeSendKey(code, 1)
-            "up" -> WaylandCompositor.nativeSendKey(code, 0)
+            "down" -> send(code, true)
+            "up" -> send(code, false)
             "tap" -> {
-                modifiers.forEach { WaylandCompositor.nativeSendKey(it, 1) }
-                WaylandCompositor.nativeSendKey(code, 1)
+                modifiers.forEach { send(it, true) }
+                send(code, true)
                 hold(request, 40)
-                WaylandCompositor.nativeSendKey(code, 0)
-                modifiers.asReversed().forEach { WaylandCompositor.nativeSendKey(it, 0) }
+                send(code, false)
+                modifiers.asReversed().forEach { send(it, false) }
             }
             else -> throw AgentException("INVALID_INPUT", "Key action '$action' is not tap, down or up")
         }
@@ -60,12 +65,13 @@ object AgentInput {
         val missing = text.filter { TYPED[it] == null }
         if (missing.isNotEmpty()) throw AgentException("INVALID_INPUT", "Cannot type '${missing.toSet().joinToString("")}' as keys; use commit")
         val delay = request.optLong("delayMs", 15)
+        val typed = LabelKeys(WaylandCompositor::textInputCommit, sendKey = ::sendRaw)
         for (ch in text) {
             val (code, shift) = TYPED.getValue(ch)
-            if (shift) WaylandCompositor.nativeSendKey(KEYS.getValue("LEFTSHIFT"), 1)
-            WaylandCompositor.nativeSendKey(code, 1)
-            WaylandCompositor.nativeSendKey(code, 0)
-            if (shift) WaylandCompositor.nativeSendKey(KEYS.getValue("LEFTSHIFT"), 0)
+            if (shift) typed.key(KEYS.getValue("LEFTSHIFT"), true)
+            typed.key(code, true)
+            typed.key(code, false)
+            if (shift) typed.key(KEYS.getValue("LEFTSHIFT"), false)
             Thread.sleep(delay)
         }
         return JSONObject().put("length", text.length).put("via", "keys")

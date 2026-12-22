@@ -346,6 +346,84 @@ class GuestLayoutTest {
         for (key in listOf(1, 14, 15, 28, 57, 59, 103, 111)) assertEquals(listOf(key to true, key to false), german.tap(key))
     }
 
+    private fun french(): Layout {
+        val chars = us()
+        chars[KeyEvent.KEYCODE_1] = intArrayOf('&'.code, '1'.code, 0, 0)
+        chars[KeyEvent.KEYCODE_COMMA] = intArrayOf(';'.code, '.'.code, 0, 0)
+        chars[KeyEvent.KEYCODE_SEMICOLON] = intArrayOf('m'.code, 'M'.code, 0, 0)
+        chars[KeyEvent.KEYCODE_M] = intArrayOf(','.code, '?'.code, 0, 0)
+        val remap = mapOf(KeyEvent.KEYCODE_A to KeyEvent.KEYCODE_Q, KeyEvent.KEYCODE_Q to KeyEvent.KEYCODE_A,
+            KeyEvent.KEYCODE_W to KeyEvent.KEYCODE_Z, KeyEvent.KEYCODE_Z to KeyEvent.KEYCODE_W)
+        return Layout(remap, chars)
+    }
+
+    private fun bound(layout: GuestLayout?, vararg keys: Pair<Int, Boolean>): List<Pair<Int, Boolean>> {
+        val sent = mutableListOf<Pair<Int, Boolean>>()
+        val bound = LabelKeys(layout = { layout }) { code, down -> sent += code to down }
+        keys.forEach { (code, down) -> bound.key(code, down) }
+        return sent
+    }
+
+    @Test fun boundKeysFollowTheirLabel() {
+        val german = german().build()
+        assertEquals(listOf(44 to true, 44 to false), bound(german, 21 to true, 21 to false))
+        assertEquals(listOf(21 to true, 21 to false), bound(german, 44 to true, 44 to false))
+        val french = french().build()
+        assertEquals(listOf(44 to true, 44 to false), bound(french, 17 to true, 17 to false))
+        assertEquals(listOf(16 to true, 16 to false), bound(french, 30 to true, 30 to false))
+        assertEquals(listOf(42 to true, 44 to true, 44 to false, 42 to false), bound(french, 42 to true, 17 to true, 17 to false, 42 to false))
+    }
+
+    @Test fun aBoundKeyTheLayoutCannotTypeKeepsItsPosition() {
+        assertEquals(listOf(21 to true, 21 to false), bound(russian().build(), 21 to true, 21 to false))
+    }
+
+    @Test fun boundKeysMatchTheirCodesWithoutALayout() {
+        for (code in 1..255) assertEquals(listOf(code to true, code to false), bound(null, code to true, code to false))
+        assertEquals(listOf(42 to true, 3 to true, 3 to false, 42 to false), bound(null, 42 to true, 3 to true, 3 to false, 42 to false))
+    }
+
+    @Test fun boundKeysHeldTogetherAreReleasedOnTheirOwn() {
+        val german = german().build()
+        assertEquals(listOf(44 to true, 21 to true, 44 to false, 21 to false),
+            bound(german, 21 to true, 44 to true, 21 to false, 44 to false))
+    }
+
+    @Test fun aLateReleaseLeavesAnotherLabelsKeyDown() {
+        val sent = mutableListOf<Pair<Int, Boolean>>()
+        val layout = german().build()
+        val bound = LabelKeys(layout = { layout }) { code, down -> sent += code to down }
+        bound.key(44, true)
+        bound.key(21, false)
+        assertEquals(listOf(21 to true), sent)
+        bound.key(44, false)
+        assertEquals(listOf(21 to true, 21 to false), sent)
+    }
+
+    @Test fun aBoundKeyKeepsItsReleaseWhenTheLayoutChangesMidHold() {
+        for ((from, to) in listOf(german().build() to null, null to german().build(), german().build() to french().build())) {
+            var layout = from
+            val sent = mutableListOf<Pair<Int, Boolean>>()
+            val bound = LabelKeys(layout = { layout }) { code, down -> sent += code to down }
+            bound.key(21, true)
+            layout = to
+            bound.key(21, false)
+            assertEquals(2, sent.size)
+            assertEquals(sent[0].first to false, sent[1])
+        }
+    }
+
+    @Test fun clearedKeysForgetTheirModifiers() {
+        val sent = mutableListOf<Pair<Int, Boolean>>()
+        val layout = german().build()
+        val bound = LabelKeys(layout = { layout }) { code, down -> sent += code to down }
+        bound.key(29, true)
+        bound.clear()
+        sent.clear()
+        bound.key(26, true)
+        assertEquals(listOf(100 to true, 9 to true, 100 to false), sent)
+    }
+
     @Test fun aPanelKeyIsReleasedWhereItWentDown() {
         var layout = german().build()
         val sent = mutableListOf<Pair<Int, Boolean>>()

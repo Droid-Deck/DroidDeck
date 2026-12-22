@@ -267,8 +267,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val inputMotion = InputMotion { inputRouter }
     private val heldKeys = HeldInput { code, down -> WaylandCompositor.nativeSendKey(code, if (down) 1 else 0) }
     private val heldButtons = HeldInput(::sendSceneButton)
+    private val boundKeys = com.droiddeck.launcher.input.LabelKeys { code, down -> heldKeys.set(4, code, down) }
+    private val gestureKeys = com.droiddeck.launcher.input.LabelKeys { code, down -> heldKeys.set(2, code, down) }
     private val inputOutput = object : InputOutput {
-        override fun key(code: Int, down: Boolean) { heldKeys.set(4, code, down) }
+        override fun key(code: Int, down: Boolean) = boundKeys.key(code, down)
         override fun button(code: Int, down: Boolean) { heldButtons.set(4, code, down) }
         override fun pointer(dx: Float, dy: Float) {
             if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -4963,7 +4965,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
         override fun key(code: Int, down: Boolean) {
             if (down) gestureKeysDown.add(code) else gestureKeysDown.remove(code)
-            heldKeys.set(2, code, down)
+            gestureKeys.key(code, down)
         }
         override fun wheel(steps: Int) { sendSceneWheel(steps) }
         override fun showKeyboard() { uiHandler.post { touchscreenGestures.cancel(); togglePcKeyboard() } }
@@ -6846,8 +6848,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (bottomOutputActive) null else drawnRect()?.also { it.offset((surfaceView.left - view.left).toFloat(), (surfaceView.top - view.top).toFloat()) }
         }
         view.onPaste = {
-            sendGuestKey(29, true); sendGuestKey(47, true)
-            sendGuestKey(47, false); sendGuestKey(29, false)
+            panelKeys.key(29, true); panelKeys.key(47, true)
+            panelKeys.key(47, false); panelKeys.key(29, false)
         }
         view.onSaved = {
             device.plugged = false
@@ -7041,9 +7043,15 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         heldButtons.release(1 or 2 or 8 or 16)
     }
 
+    private fun clearHeldKeys() {
+        heldKeys.clear()
+        listOf(boundKeys, gestureKeys, panelKeys).forEach { it.clear() }
+    }
+
     private fun releaseHeldKeys() {
         guestKeysDown.toList().forEach { sendGuestKey(it, false) }
         heldKeys.release(8 or 16 or 32)
+        panelKeys.clear()
     }
 
     private fun releaseHeldGuestInput() {
@@ -7330,7 +7338,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             twoFingerGestures.cancel()
             cancelPen()
             guestKeysDown.toList().forEach { sendGuestKey(it, false) }
-            heldKeys.clear()
+            clearHeldKeys()
             heldButtons.clear()
             hidePrimaryKeyboard()
             sessionClipboard.stop()
@@ -7660,7 +7668,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             inputSettingsOpen = false
         }
         releasePads()
-        heldKeys.clear()
+        clearHeldKeys()
         heldButtons.clear()
         if (!screenOff) {
             val menuUp = menuShownOnBottom()
@@ -8390,7 +8398,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         DeckControls.clearRouter(inputRouter)
         inputRouter = null
         cancelPen()
-        heldKeys.clear()
+        clearHeldKeys()
         heldButtons.clear()
         steamController?.stop()
         if (SessionState.padBridge === padBridge) SessionState.padBridge = null
