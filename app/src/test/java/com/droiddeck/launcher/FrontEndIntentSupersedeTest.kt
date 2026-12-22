@@ -188,6 +188,42 @@ class FrontEndIntentSupersedeTest {
         }
     }
 
+    /** The system hands the same intent back when it rebuilds the activity, for example on rotation. */
+    @Test
+    fun aHandledSettingsLinkIsNotReadAsAGameLinkWhenTheActivityIsRebuilt() {
+        val link = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("droiddeck://settings/launcher"))
+
+        read(link)
+        assertEquals(Intent.ACTION_MAIN, link.action)
+        read(link)
+
+        assertFalse(ReflectionHelpers.getField(activity, "gameLinkReading"))
+    }
+
+    @Test
+    fun aHandledSettingsLinkDoesNotStartTheStartupSession() {
+        com.droiddeck.launcher.session.SessionPrefs.setStartupSession(activity, com.droiddeck.launcher.session.SessionPrefs.STARTUP_STEAM)
+        try {
+            val link = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("droiddeck://settings/launcher"))
+            activity.intent = link
+
+            read(link)
+            ReflectionHelpers.callInstanceMethod<Void>(activity, "startSteamAtStartupIfEnabled",
+                ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType!!, false))
+
+            assertNull(shadowOf(activity).nextStartedActivity)
+            assertTrue(ReflectionHelpers.getField(activity, "shortcutLaunch"))
+        } finally {
+            com.droiddeck.launcher.session.SessionPrefs.setStartupSession(activity, com.droiddeck.launcher.session.SessionPrefs.STARTUP_OFF)
+        }
+    }
+
+    private fun read(intent: Intent) {
+        ReflectionHelpers.callInstanceMethod<Void>(activity, "readGameIntent",
+            ReflectionHelpers.ClassParameter.from(Intent::class.java, intent),
+            ReflectionHelpers.ClassParameter.from(Boolean::class.javaPrimitiveType!!, true))
+    }
+
     private fun supersede() {
         ReflectionHelpers.callInstanceMethod<Void>(activity, "supersedeUncommittedLaunch")
     }
