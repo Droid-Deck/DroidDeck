@@ -58,6 +58,8 @@ object SessionDisplay {
         return if (isLink(other)) DEFAULT_RESOLUTION else orientCustom(other, forPortrait)
     }
 
+    data class Output(val size: Pair<Int, Int>, val unscaled: Pair<Int, Int> = size)
+
     fun screenSize(panel: Pair<Int, Int>): Pair<Int, Int> =
         (maxOf(panel.first, panel.second) and 1.inv()) to (minOf(panel.first, panel.second) and 1.inv())
 
@@ -71,6 +73,11 @@ object SessionDisplay {
         else orient(resolve(panel, 720, SessionPrefs.SHAPE_AUTO))
     }
 
+    fun resolveOutput(panel: Pair<Int, Int>, choice: String, portrait: Boolean = false): Output {
+        val size = resolveChoice(panel, choice, portrait)
+        return if (isFollow(choice)) Output(size, resolveChoice(panel, MATCH_SCREEN, portrait)) else Output(size)
+    }
+
     fun resolutionOptions(panel: Pair<Int, Int>): List<String> {
         val panelHeight = minOf(panel.first, panel.second)
         return PRESET_HEIGHTS.filter { it <= panelHeight }.map { "${it}p" }
@@ -81,6 +88,9 @@ object SessionDisplay {
         if (width <= 0 || height <= 0 ||
             (if (controlsBelow) width else minOf(width, height)) < FOLLOW_MIN_SIDE) null
         else scaledDown(width to height, scale)
+
+    fun followOutput(width: Int, height: Int, controlsBelow: Boolean = false, scale: Float = 1f): Output? =
+        followSize(width, height, controlsBelow, scale)?.let { Output(it, width to height) }
 
     private fun scaledDown(size: Pair<Int, Int>, scale: Float): Pair<Int, Int> =
         (Math.round(size.first / scale) and 1.inv()) to (Math.round(size.second / scale) and 1.inv())
