@@ -387,7 +387,23 @@ class SessionInputPointerTest {
                 arrayOf(MotionEvent.PointerProperties().apply { id = 0 }),
                 arrayOf(MotionEvent.PointerCoords().apply { setAxisValue(MotionEvent.AXIS_HAT_X, 1f) }),
                 0, 0, 1f, 1f, pad.id, 0, InputDevice.SOURCE_JOYSTICK, 0)
-            try { assertTrue(activity.dispatchGenericMotionEvent(motion)) } finally { motion.recycle() }
+            try {
+                val achievements = state<Boolean>("achievementsOpen")
+                achievements.value = true
+                try {
+                    activity.dispatchGenericMotionEvent(motion)
+                    for (code in listOf(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B)) {
+                        for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                            activity.dispatchKeyEvent(KeyEvent(1, 2, action, code, 0, 0, pad.id, 0, 0, InputDevice.SOURCE_GAMEPAD))
+                        }
+                    }
+                    assertEquals(listOf("settings", "retry"), actions)
+                    assertEquals(KeyEvent.KEYCODE_UNKNOWN, ReflectionHelpers.getField<Int>(activity, "drawerDirectionKey"))
+                } finally {
+                    achievements.value = false
+                }
+                assertTrue(activity.dispatchGenericMotionEvent(motion))
+            } finally { motion.recycle() }
             key(KeyEvent.KEYCODE_BUTTON_A, true)
             assertEquals(listOf("settings", "retry", "settings"), actions)
             assertTrue(CompositorShadow.keys.isEmpty())

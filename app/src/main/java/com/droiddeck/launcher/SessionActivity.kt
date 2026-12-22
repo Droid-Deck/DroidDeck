@@ -891,6 +891,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var thawImage by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
     private var trackingRecovery by mutableStateOf<TrackingRecovery?>(null)
     private var recoveryInput by mutableStateOf<TrackingRecoveryView?>(null)
+    private val activeRecoveryInput get() = if (achievementsOpen) null else recoveryInput
     private var glasses3dForVr = false
     private var ended = false
     private var glassesPresent = false
@@ -1538,7 +1539,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 if (bottomOutputActive && !loading.visible) SwappedTopPanel()
                 val phonePanel = glassesOutputActive && !loading.visible && !drawerOpen && !pcKeyboardOpen
                 if (phonePanel) GlassesPhonePanel(glasses, steamVrStatus == SteamVr.Status.RUNNING, headTracking)
-                if (trackingRecovery != null && !drawerOpen && !pcKeyboardOpen && !loading.visible) {
+                if (trackingRecovery != null && !drawerOpen && !pcKeyboardOpen && !achievementsOpen && !loading.visible) {
                     androidx.compose.ui.viewinterop.AndroidView(
                         factory = { TrackingRecoveryView(it, onSettings = ::openGlassesSettings) },
                         modifier = Modifier.fillMaxSize(),
@@ -4663,7 +4664,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 return super.dispatchKeyEvent(event)
             }
         }
-        if (!appTextFocus && event.keyCode != KeyEvent.KEYCODE_BACK) recoveryInput?.let { view ->
+        if (!appTextFocus && event.keyCode != KeyEvent.KEYCODE_BACK) activeRecoveryInput?.let { view ->
             if (event.action == KeyEvent.ACTION_UP) {
                 physicalInputBindings?.onKey(event, enabled = false)
                 physicalShortcuts.onKey(event, enabled = false, steam = false) {}
@@ -4842,7 +4843,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         notePalmPen(event)
         if (pipUi) return true
         notePress(event)
-        if (recoveryInput != null && PadBridge.isControllerMotionEvent(event)) {
+        if (activeRecoveryInput != null && PadBridge.isControllerMotionEvent(event)) {
             if (inputRouter != null) padBridge?.onMotionEvent(event)
             if (appTextFocus || SessionState.suspended || SessionState.manualPause) releaseDrawerDirection()
             else if (event.actionMasked == MotionEvent.ACTION_MOVE) dispatchDrawerDirection(event)
@@ -5004,7 +5005,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             repeatCount, 0, drawerDirectionDeviceId, 0, 0, InputDevice.SOURCE_DPAD,
         )
         recoveryInput?.let {
-            if (!appTextFocus && !SessionState.suspended && !SessionState.manualPause) it.navigate(event)
+            if (!achievementsOpen && !appTextFocus && !SessionState.suspended && !SessionState.manualPause) it.navigate(event)
             return
         }
         if (action == KeyEvent.ACTION_DOWN && repeatCount == 0) {

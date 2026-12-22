@@ -39,7 +39,7 @@ class GlassesVitureControlsTest {
     @Before fun prepare() {
         val context = RuntimeEnvironment.getApplication()
         context.getSharedPreferences("glasses", Context.MODE_PRIVATE).edit().clear().commit()
-        for (name in listOf("app", "handler", "model", "link", "linkDevice", "failedSdkDevice", "retriedSdkDevice", "linkGeneration", "sink", "nativeHostTracking", "vrNativeDof", "trackingChoice", "pendingDisplay", "vrDisplayRequest", "usb", "displays")) {
+        for (name in listOf("app", "handler", "model", "link", "linkDevice", "failedSdkDevice", "retriedSdkDevice", "linkGeneration", "sink", "nativeHostTracking", "vrNativeDof", "trackingChoice", "screenChoice", "pendingDisplay", "vrDisplayRequest", "usb", "displays")) {
             fieldsBefore[name] = field(name).get(null)
         }
         field("app").set(null, context)
@@ -121,6 +121,7 @@ class GlassesVitureControlsTest {
     }
 
     @Test fun rejectedHandoffKeepsRuntimeActiveAndNativeTrackingUntilRetry() {
+        field("linkDevice").set(null, glasses("serial-a"))
         device.nativeDof = 2f
         device.failHandoff = true
         field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
@@ -144,6 +145,7 @@ class GlassesVitureControlsTest {
     }
 
     @Test fun nativeTrackingDiscoveredDuringVrIsSuspendedAndRestoredOnStop() {
+        field("linkDevice").set(null, glasses("serial-a"))
         prepareUnknownNativeMode()
         state.value = state.value.copy(vrActive = true)
         finishInitialization()
@@ -160,6 +162,7 @@ class GlassesVitureControlsTest {
     }
 
     @Test fun choosingHostTrackingDuringSteamVrCancelsThePendingNativeRestore() {
+        field("linkDevice").set(null, glasses("serial-a"))
         device.nativeDof = 2f
         state.value = state.value.copy(viture = state.value.viture!!.copy(nativeDof = 2))
         Glasses.setVrActive(true)
@@ -309,6 +312,7 @@ class GlassesVitureControlsTest {
 
     @Test fun delayedNativeDisplayReadDuringVrHandsTrackingBackToTheHostOnce() {
         attachGlasses()
+        ReflectionHelpers.setField(field("linkDevice").get(null), "mSerialNumber", "serial-a")
         state.value = state.value.copy(vrActive = true, tracking = true,
             viture = state.value.viture!!.copy(nativeMode = 0, nativeDof = null))
         device.trackingEnabled = true
@@ -566,6 +570,7 @@ class GlassesVitureControlsTest {
     }
 
     private fun rejectTrackingRestore() {
+        if (field("linkDevice").get(null) == null) field("linkDevice").set(null, glasses("serial-a"))
         device.nativeDof = 2f
         state.value = state.value.copy(viture = state.value.viture!!.copy(nativeDof = 2))
         Glasses.setVrActive(true)
@@ -997,8 +1002,29 @@ class GlassesVitureControlsTest {
         assertTrue(device.controls.isEmpty())
     }
 
+    @Test fun steamVrLeavesNativeTrackingOnUntilThePairCanBeIdentified() {
+        field("linkDevice").set(null, glasses(null))
+        field("sink").set(null, Glasses.PoseSink { _, _, _, _, _ -> })
+        device.nativeDof = 2f
+        state.value = state.value.copy(viture = state.value.viture!!.copy(nativeDof = 2))
+        Glasses.setVrActive(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(2f, device.nativeDof)
+        assertTrue(device.controls.isEmpty())
+        assertFalse(state.value.tracking)
+        assertNotNull(state.value.viture!!.error)
+        assertNull(field("vrNativeDof").get(null))
+        field("linkDevice").set(null, glasses("serial-a"))
+        Glasses.setVrActive(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0f, device.nativeDof)
+        Glasses.setVrActive(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(2f, device.nativeDof)
+    }
+
     @Test fun noSerialDoesNotTransferTrackingAfterReconnect() {
-        reconnectAfterRejectedRestore(null, null)
+        reconnectAfterRejectedRestore("serial-a", null)
         assertTrue(device.controls.isEmpty())
     }
 
@@ -2291,6 +2317,56 @@ class GlassesVitureControlsTest {
         assertFalse(state.value.tracking)
     }
 
+    @Test fun explicitTrackingRetriesAfterInitializationReadsExpire() {
+        prepareUnknownNativeMode()
+        finishInitialization()
+        val clock = shadowOf(Looper.getMainLooper())
+        clock.idleFor(Duration.ofSeconds(2))
+        Glasses.setHeadTracking(false)
+        Glasses.setHeadTracking(true)
+        clock.idle()
+        assertEquals(4, device.stateReads)
+        assertTrue(device.trackingRequests.isEmpty())
+        device.nativeMode = 1f
+        clock.idleFor(Duration.ofSeconds(1))
+        assertEquals(5, device.stateReads)
+        assertEquals(listOf(true), device.trackingRequests)
+        assertTrue(settings.value.headTracking)
+        assertTrue(state.value.tracking)
+    }
+
+    @Test fun explicitTrackingReadsAreBoundedAndCancelledByANewerChoice() {
+        prepareUnknownNativeMode()
+        val clock = shadowOf(Looper.getMainLooper())
+        Glasses.setHeadTracking(true)
+        clock.idleFor(Duration.ofSeconds(2))
+        assertEquals(3, device.stateReads)
+        assertTrue(device.trackingRequests.isEmpty())
+        assertNotNull(state.value.viture!!.error)
+        Glasses.setHeadTracking(true)
+        Glasses.setHeadTracking(false)
+        clock.idle()
+        device.nativeMode = 1f
+        clock.idleFor(Duration.ofSeconds(1))
+        assertEquals(4, device.stateReads)
+        assertTrue(device.trackingRequests.isEmpty())
+        assertFalse(settings.value.headTracking)
+    }
+
+    @Test fun disablingTheVirtualScreenCancelsItsPendingTrackingRead() {
+        prepareUnknownNativeMode()
+        state.value = state.value.copy(supportsScreen3dof = true)
+        val clock = shadowOf(Looper.getMainLooper())
+        Glasses.set3dof(true)
+        Glasses.set3dof(false)
+        clock.idle()
+        device.nativeMode = 1f
+        clock.idleFor(Duration.ofSeconds(1))
+        assertEquals(1, device.stateReads)
+        assertFalse(settings.value.screen3dof)
+        assertTrue(device.trackingRequests.isEmpty())
+    }
+
     @Test fun delayedInitializationDoesNotReadOrStartADetachedLink() {
         prepareUnknownNativeMode()
         finishInitialization()
@@ -2304,8 +2380,8 @@ class GlassesVitureControlsTest {
     }
 
     private fun prepareSavedStereoFailure() {
-        val usb = Shadow.newInstanceOf(UsbDevice::class.java)
-        ReflectionHelpers.setField(usb, "mProductId", 0x1104)
+        val usb = vitureUsb(0x1104)
+        ReflectionHelpers.setField(usb, "mSerialNumber", "serial-a")
         field("linkDevice").set(null, usb)
         val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("glasses", Context.MODE_PRIVATE)
         prefs.edit().putStringSet("sbsFailed", setOf("1104", "1019")).commit()

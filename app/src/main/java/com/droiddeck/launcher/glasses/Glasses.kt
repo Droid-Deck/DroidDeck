@@ -179,6 +179,7 @@ object Glasses {
     private data class NativeRestore(val dof: Int, val generation: Long, val key: String?)
     private var vrNativeDof: NativeRestore? = null
     private var trackingChoice = 0L
+    private var screenChoice = 0L
     private data class PendingDisplay(val code: Int, val forVr: Boolean, val manual: Boolean,
         val ownerKey: String? = null, val inherited: Boolean = false,
         val readbackExhausted: Boolean = false, val awaitingEvidence: Boolean = false, val onApplied: () -> Unit)
@@ -860,7 +861,7 @@ object Glasses {
     }
 
     private fun saveNativeRestore(pending: NativeRestore): Boolean =
-        pending.key == null || app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        pending.key != null && app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().remove("${pending.key}.replacing").putInt(pending.key, pending.dof).commit()
 
     private fun savedNativeRestore(key: String): Int {
@@ -951,7 +952,23 @@ object Glasses {
         updateImu()
     }
 
-    private fun enableHostTracking(screen: Boolean = false) {
+    private fun enableHostTracking(screen: Boolean = false, readsLeft: Int = 3) {
+        if (_state.value.viture?.nativeTrackingKnown == false) {
+            val sdk = link as? VitureDeviceLink ?: return
+            val choice = ++trackingChoice
+            val screenRequest = screenChoice
+            readVitureDevice(sdk, _state.value.viture?.copy(error = null), allowHandoff = false)
+            if (link !== sdk || choice != trackingChoice) return
+            if (_state.value.viture?.nativeTrackingKnown != true) {
+                if (readsLeft == 1) vitureError(-10)
+                else handler.postDelayed({
+                    if (link === sdk && choice == trackingChoice && (!screen || screenChoice == screenRequest)) {
+                        enableHostTracking(screen, readsLeft - 1)
+                    }
+                }, 300)
+                return
+            }
+        }
         val device = _state.value.viture
         val previous = _settings.value
         val savedHeadTracking = nativeHostTracking ?: previous.headTracking
@@ -1011,7 +1028,10 @@ object Glasses {
         rememberSbs(s)
     }
     fun setGameOnGlasses(on: Boolean) = post {
-        if (!on) vrDisplayRequest = null
+        if (!on) {
+            screenChoice++
+            vrDisplayRequest = null
+        }
         val s = _state.value
         if (!on && s.canControl && (s.sbs || modeState.pendingStereo || pendingDisplay?.forVr == true)) {
             sendMode(false, manual = true)
@@ -1026,6 +1046,7 @@ object Glasses {
     }
     fun set3dof(on: Boolean) = post {
         if (!_state.value.supportsScreen3dof) return@post
+        screenChoice++
         if (on) enableHostTracking(screen = true)
         else update { it.copy(picture3d = if (it.picture3d == GlassesSettings.PICTURE_SCREEN)
             GlassesSettings.PICTURE_AUTO else it.picture3d) }
@@ -1066,7 +1087,10 @@ object Glasses {
         updateImu()
     }
     fun setAuto3d(on: Boolean) = post { update { it.copy(auto3d = on) } }
-    fun setPicture3d(picture: Int) = post { update { it.copy(picture3d = picture.coerceIn(0, 2)) } }
+    fun setPicture3d(picture: Int) = post {
+        screenChoice++
+        update { it.copy(picture3d = picture.coerceIn(0, 2)) }
+    }
     fun setScreenWidthDm(dm: Int) = post { update { it.copy(screenWidthDm = dm.coerceIn(5, 200)) } }
     fun setScreenDistanceDm(dm: Int) = post { update { it.copy(screenDistanceDm = dm.coerceIn(5, 200)) } }
     fun setVrFovDeg(deg: Int) = post { update { it.copy(vrFovDeg = deg.coerceIn(GlassesSettings.VR_FOV_MIN, GlassesSettings.VR_FOV_MAX)) } }
