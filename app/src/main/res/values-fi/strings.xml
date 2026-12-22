@@ -3431,6 +3431,7 @@
     <string name="steamvr_restart_and_retry">Käynnistä Steam uudelleen ja avaa sitten SteamVR uudelleen.</string>
     <string name="steamvr_retry_stop">SteamVR saattaa olla yhä käynnissä. Yritä pysäyttää se uudelleen.</string>
     <string name="steamvr_cleanup_unconfirmed">SteamVR:n siivouksen valmistumista ei voitu vahvistaa. Tarkista istunnon loki.</string>
+    <string name="steamvr_stop_after_start">SteamVR saattaa vielä käynnistyä. Jos se käynnistyy, valitse Pysäytä.</string>
     <string name="cardboard_steamvr_failed">SteamVR ei vastannut; tarkista istunnon loki.</string>
     <string name="drawer_component_downloads">Lataa komponentteja</string>
     <string name="drawer_component_downloads_hint">Lataukset jaetaan Komponentit-sivun kanssa. Valitse yltä ladattu versio, niin sitä käytetään seuraavalla pelin käynnistyksellä.</string>

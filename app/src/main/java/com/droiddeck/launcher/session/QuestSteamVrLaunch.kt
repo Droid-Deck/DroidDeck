@@ -66,9 +66,13 @@ object QuestSteamVrLaunch {
         bytes.toString(Charsets.US_ASCII).trimEnd('\n').toLongOrNull()
     }.getOrNull()
 
-    fun takeRequest(context: Context): Long? {
+    fun hasRequest(context: Context) = File(File(context.filesDir, DIR), REQUEST).isFile
+
+    fun takeRequest(context: Context, staged: Boolean): Long? {
         if (!QuestExperimental.isSupported()) return null
-        return claimRequest(File(context.filesDir, DIR), ready = { SteamVr.supportsOwnedXr(AgentGuest.hello(context)) }) {
+        return claimRequest(File(context.filesDir, DIR), ready = {
+            staged && SteamVr.supportsOwnedXr(AgentGuest.hello(context))
+        }) {
             android.widget.Toast.makeText(context, com.droiddeck.launcher.R.string.steamvr_restart_and_retry,
                 android.widget.Toast.LENGTH_LONG).show()
         }

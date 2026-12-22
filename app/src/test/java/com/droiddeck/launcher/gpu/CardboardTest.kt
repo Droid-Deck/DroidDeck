@@ -140,20 +140,23 @@ class CardboardTest {
         assertEquals(SteamVr.MenuResult.LOCK_TIMEOUT, SteamVr.menuResult("stop", false, answer))
         assertEquals(SteamVr.MenuResult.FAILED, SteamVr.menuResult("start", true, answer))
         answer.put("exitCode", 75)
-        assertEquals(SteamVr.MenuResult.FAILED, SteamVr.menuResult("stop", true, answer))
+        assertEquals(SteamVr.MenuResult.STOP_REFUSED, SteamVr.menuResult("stop", true, answer))
     }
 
     @Test fun refusedStopOffersRetryOnlyWhenTheMenuStillShowsStop() {
         val answer = JSONObject().put("ok", true).put("exitCode", 75)
         for (bundled in listOf(false, true)) {
-            assertEquals(SteamVr.MenuResult.FAILED, SteamVr.menuResult("stop", bundled, answer))
+            assertEquals(SteamVr.MenuResult.STOP_REFUSED, SteamVr.menuResult("stop", bundled, answer))
+            assertEquals(SteamVr.MenuResult.FAILED, SteamVr.menuResult("start", bundled, answer))
         }
         for (status in SteamVr.Status.entries) {
             val message = if (status == SteamVr.Status.RUNNING) com.droiddeck.launcher.R.string.steamvr_retry_stop
                 else com.droiddeck.launcher.R.string.steamvr_cleanup_unconfirmed
-            assertEquals(message, SteamVr.menuFailureMessage("stop", status))
-            assertEquals(com.droiddeck.launcher.R.string.cardboard_steamvr_failed, SteamVr.menuFailureMessage("start", status))
-            assertEquals(com.droiddeck.launcher.R.string.cardboard_steamvr_failed, SteamVr.menuFailureMessage("install", status))
+            assertEquals(message, SteamVr.menuFailureMessage("stop", status, SteamVr.MenuResult.FAILED))
+            val refused = if (status == SteamVr.Status.RUNNING) message else com.droiddeck.launcher.R.string.steamvr_stop_after_start
+            assertEquals(refused, SteamVr.menuFailureMessage("stop", status, SteamVr.MenuResult.STOP_REFUSED))
+            assertEquals(com.droiddeck.launcher.R.string.cardboard_steamvr_failed, SteamVr.menuFailureMessage("start", status, SteamVr.MenuResult.FAILED))
+            assertEquals(com.droiddeck.launcher.R.string.cardboard_steamvr_failed, SteamVr.menuFailureMessage("install", status, SteamVr.MenuResult.FAILED))
         }
     }
 
@@ -169,14 +172,14 @@ class CardboardTest {
         queue.removeFirst().run()
         queue.removeFirst().run()
         assertTrue(queue.isEmpty())
-        assertEquals(listOf("pending", "new action", "done true"), events)
+        assertEquals(listOf("pending", "new action", "done DONE"), events)
     }
 
     @Test fun menuStopHasADeadlineAndCannotEscapeItsSession() = inSession {
         var now = 0L
         var calls = 0
         val queue = ArrayDeque<Runnable>()
-        val finished = mutableListOf<Boolean>()
+        val finished = mutableListOf<SteamVr.MenuResult>()
         fun stop() = SteamVr.runMenu("original", { now }, {
             calls++
             SteamVr.MenuResult.LOCK_TIMEOUT
@@ -184,13 +187,13 @@ class CardboardTest {
         stop()
         now += 60_000L
         queue.removeFirst().run()
-        assertEquals(listOf(false), finished)
+        assertEquals(listOf(SteamVr.MenuResult.FAILED), finished)
         stop()
         SessionState.sessionId = "replacement"
         queue.removeFirst().run()
         stop()
         assertEquals(2, calls)
-        assertEquals(listOf(false), finished)
+        assertEquals(listOf(SteamVr.MenuResult.FAILED), finished)
         assertTrue(queue.isEmpty())
     }
 

@@ -7813,14 +7813,31 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private val questSteamVrRequest = object : Runnable {
+        private var checking = false
+
+        private fun eligible() = resumed && !ended && !isFinishing && !isDestroyed && SessionState.running &&
+            !SessionState.stopRequested && SessionState.mode == SessionService.MODE_STEAM
+
         override fun run() {
-            if (SessionState.running && !SessionState.stopRequested && SessionState.mode == SessionService.MODE_STEAM) {
-                com.droiddeck.launcher.session.QuestSteamVrLaunch.takeRequest(this@SessionActivity)?.let {
-                    auraMenuPresentation?.close()
-                    launchQuestXr(it)
+            uiHandler.postDelayed(this, 1000)
+            val session = SessionState.sessionId ?: return
+            val mailbox = com.droiddeck.launcher.session.QuestSteamVrLaunch
+            if (checking || !eligible() || !mailbox.hasRequest(this@SessionActivity)) return
+            checking = true
+            val app = applicationContext
+            steamVrWorker.execute {
+                val staged = runCatching {
+                    com.droiddeck.launcher.session.SessionFiles.xrGuestReady(app, requireClockReaders = false)
+                }.getOrDefault(false)
+                uiHandler.post {
+                    checking = false
+                    if (session != SessionState.sessionId || !eligible()) return@post
+                    mailbox.takeRequest(this@SessionActivity, staged)?.let {
+                        auraMenuPresentation?.close()
+                        launchQuestXr(it)
+                    }
                 }
             }
-            uiHandler.postDelayed(this, 1000)
         }
     }
 
@@ -7940,11 +7957,13 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     }
                 },
                 enqueueRetry = { retry -> uiHandler.postDelayed({ steamVrWorker.execute(retry) }, 500L) },
-            ) { ok ->
+            ) { result ->
+                val ok = result == SteamVr.MenuResult.DONE
                 val now = SteamVr.status(app)
+                if (!ok) Log.w(TAG, "SteamVR $action returned $result, status after request: $now")
                 uiHandler.post {
                     if (!ok && session == SessionState.sessionId && request == steamVrRequestGeneration) {
-                        Toast.makeText(app, SteamVr.menuFailureMessage(action, now), Toast.LENGTH_LONG).show()
+                        Toast.makeText(app, SteamVr.menuFailureMessage(action, now, result), Toast.LENGTH_LONG).show()
                     }
                     if (!currentRequest()) return@post
                     if (!ok && now != SteamVr.Status.RUNNING) {

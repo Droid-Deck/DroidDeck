@@ -3431,6 +3431,7 @@
     <string name="steamvr_restart_and_retry">Genstart Steam, og start SteamVR igen.</string>
     <string name="steamvr_retry_stop">SteamVR kører muligvis stadig. Prøv at stoppe det igen.</string>
     <string name="steamvr_cleanup_unconfirmed">Det kunne ikke bekræftes, at oprydningen efter SteamVR er færdig. Se sessionsloggen.</string>
+    <string name="steamvr_stop_after_start">SteamVR er muligvis stadig ved at starte. Vælg Stop, hvis det starter.</string>
     <string name="cardboard_steamvr_failed">SteamVR svarede ikke; se sessionsloggen.</string>
     <string name="drawer_component_downloads">Download komponenter</string>
     <string name="drawer_component_downloads_hint">Downloads deles med siden Komponenter. Vælg en downloadet version ovenfor for at bruge den fra næste spilstart.</string>

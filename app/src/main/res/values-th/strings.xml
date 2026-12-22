@@ -3401,6 +3401,7 @@
     <string name="steamvr_restart_and_retry">รีสตาร์ท Steam แล้วเปิด SteamVR อีกครั้ง</string>
     <string name="steamvr_retry_stop">SteamVR อาจยังทำงานอยู่ ลองหยุดอีกครั้ง</string>
     <string name="steamvr_cleanup_unconfirmed">ไม่สามารถยืนยันได้ว่า SteamVR ล้างข้อมูลชั่วคราวเสร็จแล้ว โปรดตรวจสอบบันทึกเซสชัน</string>
+    <string name="steamvr_stop_after_start">SteamVR อาจยังอยู่ระหว่างเริ่มทำงาน หากเริ่มทำงานแล้ว ให้เลือกหยุด</string>
     <string name="cardboard_steamvr_failed">SteamVR ไม่ตอบสนอง ตรวจสอบบันทึกเซสชัน</string>
     <string name="drawer_component_downloads">ดาวน์โหลดคอมโพเนนต์</string>
     <string name="drawer_component_downloads_hint">ไฟล์ที่ดาวน์โหลดใช้ร่วมกับหน้า Components เลือกเวอร์ชันที่ดาวน์โหลดแล้วด้านบนเพื่อใช้ในการเปิดเกมครั้งถัดไป</string>

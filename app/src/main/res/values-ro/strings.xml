@@ -3462,6 +3462,7 @@
     <string name="steamvr_restart_and_retry">Repornește Steam, apoi lansează din nou SteamVR.</string>
     <string name="steamvr_retry_stop">Este posibil ca SteamVR să ruleze încă. Încearcă să-l oprești din nou.</string>
     <string name="steamvr_cleanup_unconfirmed">Nu s-a putut confirma finalizarea curățării după închiderea SteamVR. Verifică jurnalul sesiunii.</string>
+    <string name="steamvr_stop_after_start">Este posibil ca SteamVR să fie încă în curs de pornire. Dacă pornește, selectează Oprește.</string>
     <string name="cardboard_steamvr_failed">SteamVR nu a răspuns; verifică jurnalul sesiunii.</string>
     <string name="drawer_component_downloads">Descarcă componente</string>
     <string name="drawer_component_downloads_hint">Descărcările sunt comune cu pagina Componente. Alege mai sus o versiune descărcată pentru a o folosi la următoarea lansare a jocului.</string>

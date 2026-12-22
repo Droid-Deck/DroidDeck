@@ -43,7 +43,7 @@ object SteamVr {
         parse(AgentGuest.call(context, JSONObject().put("kind", "vr").put("action", "status"), STATUS_TIMEOUT_MS))
     }.getOrDefault(Status.UNAVAILABLE)
 
-    internal enum class MenuResult { DONE, LOCK_TIMEOUT, FAILED }
+    internal enum class MenuResult { DONE, LOCK_TIMEOUT, STOP_REFUSED, FAILED }
 
     internal fun menuAction(context: Context, action: String, requestedAtNs: Long, session: String): MenuResult = runCatching {
         val request = menuRequest(action, requestedAtNs, AgentGuest.hello(context)) {
@@ -71,19 +71,21 @@ object SteamVr {
 
     internal fun menuResult(action: String, bundled: Boolean, answer: JSONObject): MenuResult = when {
         succeeded(action, answer) -> MenuResult.DONE
+        action == "stop" && answer.optBoolean("ok") && answer.optInt("exitCode", -1) == 75 -> MenuResult.STOP_REFUSED
         action == "stop" && answer.optBoolean("ok") && answer.optInt("exitCode", -1) == 76 &&
             (bundled || answer.optBoolean("lockTimedOut")) -> MenuResult.LOCK_TIMEOUT
         else -> MenuResult.FAILED
     }
 
-    internal fun menuFailureMessage(action: String, status: Status) = when {
+    internal fun menuFailureMessage(action: String, status: Status, result: MenuResult) = when {
         action != "stop" -> R.string.cardboard_steamvr_failed
         status == Status.RUNNING -> R.string.steamvr_retry_stop
+        result == MenuResult.STOP_REFUSED -> R.string.steamvr_stop_after_start
         else -> R.string.steamvr_cleanup_unconfirmed
     }
 
     internal fun runMenu(session: String, now: () -> Long, attempt: () -> MenuResult,
-        pending: () -> Unit, enqueueRetry: (Runnable) -> Unit, complete: (Boolean) -> Unit) {
+        pending: () -> Unit, enqueueRetry: (Runnable) -> Unit, complete: (MenuResult) -> Unit) {
         val deadline = now() + 60_000L
         var announced = false
         fun runAttempt() {
@@ -94,7 +96,7 @@ object SteamVr {
                 if (!announced) pending()
                 announced = true
                 enqueueRetry(Runnable { runAttempt() })
-            } else complete(result == MenuResult.DONE)
+            } else complete(result)
         }
         runAttempt()
     }

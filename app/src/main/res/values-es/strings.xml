@@ -3455,6 +3455,7 @@
     <string name="steamvr_restart_and_retry">Reinicia Steam y vuelve a abrir SteamVR.</string>
     <string name="steamvr_retry_stop">Puede que SteamVR siga en ejecución. Intenta detenerlo de nuevo.</string>
     <string name="steamvr_cleanup_unconfirmed">No se pudo confirmar que se completara la limpieza de SteamVR. Consulta el registro de la sesión.</string>
+    <string name="steamvr_stop_after_start">Puede que SteamVR siga iniciándose. Si se inicia, selecciona Detener.</string>
     <string name="cardboard_steamvr_failed">SteamVR no respondió; revisa el registro de la sesión.</string>
     <string name="drawer_component_downloads">Descargar componentes</string>
     <string name="drawer_component_downloads_hint">Las descargas se comparten con la página Componentes. Elige arriba una versión descargada para usarla al iniciar el próximo juego.</string>

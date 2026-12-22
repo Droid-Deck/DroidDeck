@@ -3401,6 +3401,7 @@
     <string name="steamvr_restart_and_retry">Khởi động lại Steam rồi mở lại SteamVR.</string>
     <string name="steamvr_retry_stop">SteamVR có thể vẫn đang chạy. Hãy thử dừng lại lần nữa.</string>
     <string name="steamvr_cleanup_unconfirmed">Không thể xác nhận SteamVR đã hoàn tất việc dọn dẹp. Hãy kiểm tra nhật ký phiên.</string>
+    <string name="steamvr_stop_after_start">SteamVR có thể vẫn đang khởi động. Nếu SteamVR khởi động, hãy chọn Dừng.</string>
     <string name="cardboard_steamvr_failed">SteamVR không phản hồi; hãy xem nhật ký phiên.</string>
     <string name="drawer_component_downloads">Tải thành phần</string>
     <string name="drawer_component_downloads_hint">Bản tải xuống được dùng chung với trang Components. Chọn một phiên bản đã tải ở trên để dùng vào lần khởi chạy game kế tiếp.</string>

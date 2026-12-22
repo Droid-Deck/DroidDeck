@@ -3499,6 +3499,7 @@
     <string name="steamvr_restart_and_retry">Перезапустите Steam и снова запустите SteamVR.</string>
     <string name="steamvr_retry_stop">Возможно, SteamVR всё ещё работает. Попробуйте остановить его ещё раз.</string>
     <string name="steamvr_cleanup_unconfirmed">Не удалось подтвердить завершение очистки SteamVR. Проверьте журнал сеанса.</string>
+    <string name="steamvr_stop_after_start">Возможно, SteamVR ещё запускается. Если он запустится, выберите «Остановить».</string>
     <string name="cardboard_steamvr_failed">SteamVR не отвечает; проверьте журнал сессии.</string>
     <string name="drawer_component_downloads">Скачать компоненты</string>
     <string name="drawer_component_downloads_hint">Загрузки общие со страницей «Компоненты». Выберите выше скачанную версию, чтобы использовать её при следующем запуске игры.</string>

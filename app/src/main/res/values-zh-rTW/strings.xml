@@ -3406,6 +3406,7 @@
     <string name="steamvr_restart_and_retry">請重新啟動 Steam，然後再次啟動 SteamVR。</string>
     <string name="steamvr_retry_stop">SteamVR 可能仍在執行。請再試一次停止 SteamVR。</string>
     <string name="steamvr_cleanup_unconfirmed">無法確認 SteamVR 是否已完成清理。請查看工作階段記錄。</string>
+    <string name="steamvr_stop_after_start">SteamVR 可能仍在啟動。啟動後，請選擇「停止」。</string>
     <string name="cardboard_steamvr_failed">SteamVR 沒有回應；請查看工作階段記錄。</string>
     <string name="drawer_component_downloads">下載元件</string>
     <string name="drawer_component_downloads_hint">下載內容與「元件」頁面共用。在上方選擇已下載的版本，即可在下次啟動遊戲時使用。</string>

@@ -3493,6 +3493,7 @@
     <string name="steamvr_restart_and_retry">Restartujte Steam a znovu spusťte SteamVR.</string>
     <string name="steamvr_retry_stop">SteamVR možná stále běží. Zkuste ho znovu zastavit.</string>
     <string name="steamvr_cleanup_unconfirmed">Dokončení úklidu po ukončení SteamVR se nepodařilo ověřit. Zkontrolujte protokol relace.</string>
+    <string name="steamvr_stop_after_start">SteamVR se možná ještě spouští. Pokud se spustí, vyberte Zastavit.</string>
     <string name="cardboard_steamvr_failed">SteamVR neodpovídá; zkontrolujte protokol relace.</string>
     <string name="drawer_component_downloads">Stáhnout komponenty</string>
     <string name="drawer_component_downloads_hint">Stažené soubory se sdílejí se stránkou Komponenty. Výběrem stažené verze výše ji použijete při dalším spuštění hry.</string>

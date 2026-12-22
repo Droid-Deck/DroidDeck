@@ -3431,6 +3431,7 @@
     <string name="steamvr_restart_and_retry">Steam को फिर से शुरू करें और SteamVR दोबारा खोलें।</string>
     <string name="steamvr_retry_stop">SteamVR अब भी चल रहा हो सकता है। इसे फिर से रोकने की कोशिश करें।</string>
     <string name="steamvr_cleanup_unconfirmed">SteamVR की सफ़ाई पूरी होने की पुष्टि नहीं हो सकी। सत्र का लॉग देखें।</string>
+    <string name="steamvr_stop_after_start">हो सकता है कि SteamVR अभी शुरू हो रहा हो। शुरू होने पर रोकें चुनें।</string>
     <string name="cardboard_steamvr_failed">SteamVR ने जवाब नहीं दिया; सेशन लॉग देखें।</string>
     <string name="drawer_component_downloads">कंपोनेंट डाउनलोड करें</string>
     <string name="drawer_component_downloads_hint">डाउनलोड Components पेज के साथ साझा होते हैं। अगली बार गेम शुरू होने पर इस्तेमाल करने के लिए ऊपर डाउनलोड किया गया वर्शन चुनें।</string>

@@ -42,10 +42,18 @@ class SessionFilesXrTest {
         assertTrue(SessionFiles.xrGuestReady(app, root))
         val helper = File(root, "usr/local/bin/droiddeck-steamvr")
         helper.appendText("old")
+        val request = File(root, "xr-request").apply { writeText("100") }
+        fun poll() = QuestSteamVrLaunch.claimRequest(root, ready = {
+            SessionFiles.xrGuestReady(app, root, requireClockReaders = false)
+        })
+        assertTrue(poll() == null)
+        assertTrue(request.isFile)
         assertFalse(SessionFiles.xrGuestReady(app, root, requireClockReaders = false))
         assertFalse(SessionFiles.xrGuestReady(app, root))
         ledger.writeText("$identity\n$scripts\n$driver\n$layer\n" + stage("usr/local/bin/droiddeck-steamvr"))
         assertTrue(SessionFiles.xrGuestReady(app, root))
+        assertTrue(poll() == 100L)
+        assertFalse(request.exists())
         File(root, "usr/local/lib/droiddeck-vr/layer/libVkLayer_droiddeck_vr.so").appendText("changed")
         assertFalse(SessionFiles.xrGuestReady(app, root))
     }

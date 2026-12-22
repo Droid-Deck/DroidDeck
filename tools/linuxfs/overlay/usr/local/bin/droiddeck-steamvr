@@ -95,6 +95,7 @@ claim_display() {
 
 retire_display() {
     # Only active enables the Vulkan display stand-in. A restore retry needs the owner alone.
+    rm -f "$state/preparing" || return 1
     if [ -s "$state/active" ]; then
         mv -f "$state/active" "$state/restore-owner"
     else
@@ -107,11 +108,15 @@ restore_idle_settings() {
     retire_display && restore_settings
 }
 
+recent_display() {
+    [ -f "$state/active" ] && [ -z "$(find "$state/active" -mmin +2 2>/dev/null)" ]
+}
+
 unregister_if_idle() (
     flock -n 9 || exit 0
     if alive 'vrserver|vrstartup'; then exit 0; fi
     if [ -f "$state/active" ]; then
-        [ -n "$(find "$state/active" -mmin +2 2>/dev/null)" ] || exit 0
+        if recent_display; then exit 0; fi
         if ! alive "$runtime_processes"; then retire_display || exit 1; fi
     fi
     unregister
@@ -232,6 +237,8 @@ stop|stop-quest|stop-android-xr|stop-before|stop-if-started)
                 # A newer launch can die after applying Quest preferences but before starting vrstartup.
                 [ -f "$backup" ] || exit 0
                 if alive "$runtime_processes"; then exit 0; fi
+                # vrstartup can disappear before vrserver is visible. Preserve a recent handoff.
+                if [ ! -f "$state/preparing" ] && recent_display; then exit 1; fi
                 restore_idle_settings || exit 1
                 exit 0
             fi
@@ -346,6 +353,7 @@ start|start-quest|start-android-xr)
     }
     trap rollback_start EXIT
     if [ "$settings_applied" = 1 ]; then rm -f "$state/restore-owner" || exit 1; fi
+    : > "$state/preparing" || exit 1
     record_time started-ns "$started" || exit 1
     mkdir -p "$HOME/.config/openvr" "$HOME/.config/openxr/1" "$logs" "$HOME/.local/share/Steam/config"
     python3 - "$HOME/.local/share/Steam/config/steamvr.vrsettings" <<'PY'
@@ -461,6 +469,7 @@ JSON
     cd "$steamvr/bin/linuxarm64" || exit 1
     startup_log=$logs/droiddeck-vrstartup.log
     ln -sf "$startup_log" "$state/vrstartup.log"
+    rm -f "$state/preparing" || exit 1
     # Keep the start lock until exec makes vrstartup visible to stop.
     python3 -I -c 'import subprocess
 subprocess.Popen(["./vrstartup"], start_new_session=True)' 8>&- > "$startup_log" 2>&1 < /dev/null || exit 1
