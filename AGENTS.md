@@ -1,6 +1,12 @@
 # Rules
 
-- Comments should be rare, factual, and explain only non-obvious external constraints or business invariants.
+- Comments should be rare, short, factual, in English and explain only non-obvious external constraints, compatibility requirements or business invariants. (MOST IMPORTANT RULE FOR COMMENTS)
+- Do not narrate the code, repeat a function or variable name in prose, state the obvious, or add speculative, conversational, promotional, or commentary.
+- Do not use empty comments, comment-only blank lines, decorative separator bars, and redundant section banners for decoration and formatting.
+- Preserve legally required copyright and license notices, attribution/provenance notices, required tool directives, test markers, and comments consumed by scripts or generators. Verify their purpose before changing them.
+- Do not add a comment merely to describe a simple implementation. Prefer clearer code or naming when that is sufficient.
+- Keep comment-only cleanup separate from functional changes where practical. Do not alter executable code, formatting unrelated to the comment, or behavior during a comment-style pass.
+- Before finishing, inspect the diff for malformed comments, accidental code changes, duplicated explanations, trailing whitespace, and empty or decorative comment lines. Run `git diff --check` when a local checkout is available.
 
 # Building and testing
 
@@ -32,6 +38,7 @@
 - Change settings with `droiddeckctl settings set "<label>" <value>` (it opens the page or drawer page that holds the setting and runs the app's own code), not by tapping through pages or `prefs set`. `drawer open|close|page <page>` drives the in-game menu; `steam status|online|offline` covers Steam offline mode, sign-in and cloud sync.
 - Wait on state, not `sleep`: `ui wait <tag>`, `wait frames --count N`, `wait screen-change`, `--wait-change` on `input`/`android`. Reach the bottom screen with `ui click`/`ui tap` or `android tap|key --display bottom`, and DroidDeck itself with `app front|restart`.
 - A stream has started only when the session state reads `Streaming`. `SteamClient.Apps.StreamGame` alone can leave Steam on its menu, so open the game page and press Stream.
+- Test devices share a Steam account, so only one may be online. Claim it with `tools/droiddeckctl steam online` and run `steam offline` when done (`docs/device-reservations.md`). On `ONLINE_ELSEWHERE`, stay offline or wait.
 - Test controller navigation with `tools/droiddeckctl input gamepad ...`, a real uinput pad. `adb shell input keyevent DPAD_*` does not arrive as a joystick event and hides d-pad/stick bugs.
 - A release-signed build installs over a release-signed install with `adb install -r`. Don't back up, uninstall or clear data to update. Scope `pm` and permission resets to `com.droiddeck.launcher`, never the whole device.
 
