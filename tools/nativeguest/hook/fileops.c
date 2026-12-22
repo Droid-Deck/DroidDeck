@@ -112,8 +112,10 @@ int unlink(const char *pathname) {
     static int (*orig_unlink)(const char *) = NULL;
     if (!orig_unlink) orig_unlink = (int (*)(const char *))dlsym(RTLD_NEXT, "unlink");
     char buf[PATH_MAX];
-    const char *target = rewrite_path(pathname, buf, sizeof(buf));
-    unlink_mapped_unix_socket(target);
+    char stable[PATH_MAX];
+    int alias = pathname && ctx_sock_stable_path(pathname, stable, sizeof(stable));
+    const char *target = alias ? stable : rewrite_path(pathname, buf, sizeof(buf));
+    if (!alias) unlink_mapped_unix_socket(target);
     dev_t hl_dev = 0;
     ino_t hl_ino = 0;
     int hardlinked = lookup_emulated_hardlink_at(AT_FDCWD, target, &hl_dev, &hl_ino);
@@ -133,12 +135,15 @@ int unlinkat(int dirfd, const char *pathname, int flags) {
     if (!orig_unlinkat) orig_unlinkat = (int (*)(int, const char *, int))dlsym(RTLD_NEXT, "unlinkat");
     DDNATV_AT_REMAP(dirfd, pathname);
     char buf[PATH_MAX];
-    const char *target = (pathname && pathname[0] == '/') ? rewrite_path(pathname, buf, sizeof(buf)) : pathname;
+    char stable[PATH_MAX];
+    int alias = pathname && ctx_sock_stable_path(pathname, stable, sizeof(stable));
+    const char *target = alias ? stable : ((pathname && pathname[0] == '/') ? rewrite_path(pathname, buf, sizeof(buf)) : pathname);
+    if (alias) dirfd = AT_FDCWD;
     dev_t hl_dev = 0;
     ino_t hl_ino = 0;
     int hardlinked = 0;
     if (target) {
-        unlink_mapped_unix_socket(target);
+        if (!alias) unlink_mapped_unix_socket(target);
         hardlinked = lookup_emulated_hardlink_at(dirfd, target, &hl_dev, &hl_ino);
     }
     int ret = orig_unlinkat ? orig_unlinkat(dirfd, target, flags) : -1;
