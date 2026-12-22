@@ -71,11 +71,16 @@ steam_ui_priority() {
     return "$status"
 }
 
-edit_openvr_paths() {
+registrable() { installed && [ -f "$driver/bin/linuxarm64/driver_droiddeck.so" ]; }
+
+sync_openvr() {
+    registrable || [ -e "$HOME/.config/openvr/openvrpaths.vrpath" ] || { [ "${1:-}" != force ]; return; }
     mkdir -p "$HOME/.config/openvr"
     (
     flock -w 5 6 || { echo "OpenVR registry is locked; not editing it" >&2; exit 1; }
-    python3 - "$1" "$HOME/.config/openvr/openvrpaths.vrpath" "$HOME/.local/share/Steam/config" "$driver" "$logs" "$steamvr" <<'PY'
+    mode=${1:-register}
+    registrable || mode=unregister
+    python3 - "$mode" "$HOME/.config/openvr/openvrpaths.vrpath" "$HOME/.local/share/Steam/config" "$driver" "$logs" "$steamvr" <<'PY'
 import json
 import os
 import sys
@@ -87,8 +92,9 @@ try:
         data = json.load(f)
 except (FileNotFoundError, ValueError):
     data = {}
-except OSError:
-    sys.exit(0)
+except OSError as error:
+    print("Could not read the OpenVR registry: " + str(error), file=sys.stderr)
+    sys.exit(1)
 if not isinstance(data, dict):
     data = {}
 
@@ -149,18 +155,8 @@ except BaseException:
         pass
     raise
 PY
+    [ $? = 0 ] && { [ "${1:-}" != force ] || [ "$mode" = force ]; }
     ) 6>"$HOME/.config/openvr/.openvrpaths.lock"
-}
-
-register_openvr() {
-    installed || { unregister_openvr; return; }
-    [ -f "$driver/bin/linuxarm64/driver_droiddeck.so" ] || { unregister_openvr; return; }
-    edit_openvr_paths "${1:-register}"
-}
-
-unregister_openvr() {
-    [ -f "$HOME/.config/openvr/openvrpaths.vrpath" ] || return 0
-    edit_openvr_paths unregister
 }
 
 unregister_openxr() {
@@ -216,7 +212,7 @@ status)
     i=0; installed && i=1
     r=0; running && r=1
     if [ "$r" = 0 ] && [ -n "$(find "$state/active" -mmin +2 2>/dev/null)" ]; then rm -f "$state/active"; fi
-    if [ "$i" = 1 ]; then register_openvr; else unregister_openvr; fi
+    sync_openvr
     if idle; then unregister_openxr; fi
     n=0; [ -f "$state/installing" ] && n=1
     d=0; [ -f "$driver/bin/linuxarm64/driver_droiddeck.so" ] && [ -f "$layer/libVkLayer_droiddeck_vr.so" ] && d=1
@@ -225,7 +221,11 @@ status)
 install)
     exec 7>"$state/install.lock"
     flock -n 7 || { echo "already installing"; exit 0; }
-    installed && { echo "SteamVR is already in $steamvr"; exit 0; }
+    if installed; then
+        sync_openvr || { note "SteamVR is in $steamvr but could not be registered with OpenVR"; exit 1; }
+        echo "SteamVR is already in $steamvr"
+        exit 0
+    fi
     : > "$state/installing"
     trap 'rm -f "$state/installing"' EXIT
     cache=$(dirname "$pkg")
@@ -251,7 +251,7 @@ install)
     zstd -dc "$pkg" 2>>"$install_log" | tar -x -C "$tmp" opt/steamvr 2>>"$install_log" || { note "extract failed"; rm -rf "$tmp"; exit 1; }
     mkdir -p "$(dirname "$steamvr")"
     rm -rf "$steamvr" && mv "$tmp/opt/steamvr" "$steamvr" && rm -rf "$tmp" "$pkg" || { note "could not move SteamVR into $steamvr"; exit 1; }
-    register_openvr || { note "SteamVR is in $steamvr but could not be registered with OpenVR"; exit 1; }
+    sync_openvr || { note "SteamVR is in $steamvr but could not be registered with OpenVR"; exit 1; }
     note "SteamVR installed in $steamvr"
     ;;
 stop)
@@ -260,7 +260,7 @@ stop)
 unregister)
     result=0
     if idle; then unregister_openxr || result=1; fi
-    if installed; then register_openvr || result=1; else unregister_openvr || result=1; fi
+    sync_openvr || result=1
     exit "$result"
     ;;
 start)
@@ -321,7 +321,7 @@ except FileNotFoundError:
 except OSError as error:
     print("Could not remove SteamVR's crash marker: " + str(error), file=sys.stderr)
 PY
-    register_openvr force || { echo "could not register SteamVR with OpenVR; not starting"; exit 1; }
+    sync_openvr force || { echo "could not register SteamVR with OpenVR; not starting"; exit 1; }
     ln -sf "$steamvr/steamxr_linuxarm64.json" "$HOME/.config/openxr/1/active_runtime.json"
     chaperone=$HOME/.local/share/Steam/config/chaperone_info.vrchap
     [ -s "$chaperone" ] || cat > "$chaperone" <<'JSON'

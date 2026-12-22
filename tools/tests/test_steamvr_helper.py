@@ -280,11 +280,20 @@ class SteamVrHelperTest(unittest.TestCase):
         vrpath_data = json.loads(vrpath.read_text())
         self.assertEqual(vrpath_data['runtime'], [str(self.steamvr)])
 
-    def test_an_unreadable_registry_is_left_alone(self):
+    def test_an_unreadable_registry_is_left_alone_and_reported(self):
         vrpath, xr = self.registration()
         vrpath.mkdir(parents=True)
-        self.helper_action('status')
+        status = self.run_helper('status')
+        self.assertEqual(status.returncode, 0, status.stderr)
+        self.assertIn('installed=1', status.stdout)
+        self.assertIn('Could not read the OpenVR registry', status.stderr)
+        for action in ('start', 'install', 'unregister'):
+            with self.subTest(action=action):
+                result = self.run_helper(action)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Could not read the OpenVR registry', result.stderr)
         self.assertTrue(vrpath.is_dir())
+        self.assertFalse(xr.is_symlink())
 
     def test_status_removes_openvr_path_when_not_installed(self):
         vrpath, xr = self.registration()
@@ -305,13 +314,76 @@ class SteamVrHelperTest(unittest.TestCase):
             self.helper_action('status')
             self.assertEqual(json.loads(vrpath.read_text())['runtime'], [str(self.steamvr)], content)
 
+    def helper_process(self, action):
+        process = subprocess.Popen(['sh', str(self.helper), action], env=self.environment,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(process.communicate)
+        self.addCleanup(process.kill)
+        return process
+
+    def finish(self, process):
+        output, errors = process.communicate(timeout=30)
+        self.assertEqual(process.returncode, 0, output + errors)
+
     def test_concurrent_status_and_forced_start_registration_keep_steamvr_first(self):
         vrpath, xr = self.registration()
-        vrpath.parent.mkdir(parents=True, exist_ok=True)
-        vrpath.write_text(json.dumps({'runtime': ['/opt/other-runtime', str(self.steamvr)]}))
-        self.helper_action('status')
-        self.assertEqual(json.loads(vrpath.read_text())['runtime'][0], '/opt/other-runtime')
-        self.assertTrue((vrpath.parent / '.openvrpaths.lock').is_file())
+        vrpath.parent.mkdir(parents=True)
+        original = json.dumps({'runtime': ['/opt/other-runtime', str(self.steamvr)]})
+        vrpath.write_text(original)
+        with open(vrpath.parent / '.openvrpaths.lock', 'w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            processes = [self.helper_process(action) for action in ('status', 'start')]
+            time.sleep(1)
+            self.assertEqual([p.poll() for p in processes], [None, None])
+            self.assertEqual(vrpath.read_text(), original)
+        for process in processes:
+            self.finish(process)
+        self.assertEqual(json.loads(vrpath.read_text())['runtime'], [str(self.steamvr), '/opt/other-runtime'])
+
+    def test_a_waiting_status_does_not_withdraw_a_registration_made_meanwhile(self):
+        vrpath, xr = self.owned_registration()
+        original = vrpath.read_text()
+        vrstartup = self.steamvr / 'bin/linuxarm64/vrstartup'
+        hidden = vrstartup.with_name('vrstartup.hidden')
+        vrstartup.rename(hidden)
+        with open(vrpath.parent / '.openvrpaths.lock', 'w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            process = self.helper_process('status')
+            time.sleep(1)
+            self.assertIsNone(process.poll())
+            hidden.rename(vrstartup)
+        self.finish(process)
+        self.assertEqual(json.loads(vrpath.read_text())['runtime'], json.loads(original)['runtime'])
+
+    def test_forced_start_fails_when_the_driver_disappears_before_registration(self):
+        for registered in (False, True):
+            with self.subTest(registered=registered):
+                shutil.rmtree(self.home, ignore_errors=True)
+                driver = self.driver / 'driver_droiddeck.so'
+                driver.touch()
+                if registered:
+                    self.owned_registration()
+                vrpath, xr = self.registration()
+                self.executable(self.commands / 'sleep', 'rm -f ' + shlex.quote(str(driver)))
+                result = self.run_helper('start')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('could not register SteamVR with OpenVR', result.stdout)
+                self.assertFalse((self.runtime / 'droiddeck-steamvr/active').exists())
+                self.assertFalse((self.home / '.local/share/Steam/logs/droiddeck-vrstartup.log').exists())
+                if registered:
+                    self.assertEqual(json.loads(vrpath.read_text())['runtime'], ['/opt/other-runtime'])
+                else:
+                    self.assertFalse(vrpath.exists())
+
+    def test_install_retries_the_registration_of_an_extracted_steamvr(self):
+        vrpath, xr = self.registration()
+        self.executable(self.commands / 'python3', 'exit 1')
+        self.assertEqual(self.install().returncode, 1)
+        self.assertIn('could not be registered with OpenVR', self.install_log())
+        (self.commands / 'python3').unlink()
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(vrpath.read_text())['runtime'], [str(self.steamvr)])
 
     def test_unregister_leaves_another_runtime_alone(self):
         vrpath, xr = self.registration()
