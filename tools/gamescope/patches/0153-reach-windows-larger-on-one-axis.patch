@@ -1,9 +1,9 @@
 diff --git a/src/screen_fit.h b/src/screen_fit.h
 new file mode 100644
-index 0000000..10712bd
+index 0000000..12221f1
 --- /dev/null
 +++ b/src/screen_fit.h
-@@ -0,0 +1,21 @@
+@@ -0,0 +1,26 @@
 +#pragma once
 +
 +#include <algorithm>
@@ -13,6 +13,11 @@ index 0000000..10712bd
 +	int width, height;
 +	bool fits;
 +};
++
++static inline bool screen_fit_single_axis( bool steam_session, bool has_app_id, bool override_redirect )
++{
++	return !( steam_session && has_app_id ) && !override_redirect;
++}
 +
 +static inline screen_fit_t screen_fit( int x, int y, int w, int h, int base_w, int base_h, bool single_axis )
 +{
@@ -26,7 +31,7 @@ index 0000000..10712bd
 +	return { std::max( w, base_w ), std::max( h, base_h ), false };
 +}
 diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
-index 0bbe9aa..c38b451 100644
+index 0bbe9aa..49c96f1 100644
 --- a/src/steamcompmgr.cpp
 +++ b/src/steamcompmgr.cpp
 @@ -87,6 +87,7 @@
@@ -43,7 +48,7 @@ index 0bbe9aa..c38b451 100644
  	const int nBaseHeight = ctx->nFitRestoreWidth ? ctx->nFitRestoreHeight : ctx->root_height;
 -	const bool bCoversBase = nWindowX == 0 && nWindowY == 0 && nWindowWidth >= nBaseWidth && nWindowHeight >= nBaseHeight;
 -	const bool bPlausible = nWindowWidth <= 8192 && nWindowHeight <= 8192;
-+	const bool bDesktopApp = bGame && !win_has_game_id( w ) && !win_is_override_redirect( w );
++	const bool bDesktopApp = bGame && screen_fit_single_axis( steamMode, win_has_game_id( w ), win_is_override_redirect( w ) );
 +	const screen_fit_t fit = screen_fit( nWindowX, nWindowY, nWindowWidth, nWindowHeight, nBaseWidth, nBaseHeight, bDesktopApp );
  
  	int nWidth = 0;

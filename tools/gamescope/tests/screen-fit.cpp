@@ -9,6 +9,12 @@ static void expect( screen_fit_t fit, int width, int height, bool fits )
 
 int main()
 {
+	assert( screen_fit_single_axis( false, true, false ) );
+	assert( screen_fit_single_axis( false, false, false ) );
+	assert( screen_fit_single_axis( true, false, false ) );
+	assert( !screen_fit_single_axis( true, true, false ) );
+	assert( !screen_fit_single_axis( false, true, true ) );
+
 	expect( screen_fit( 0, 0, 900, 800, 1280, 720, true ), 1280, 800, false );
 	expect( screen_fit( 190, -40, 900, 800, 1280, 720, true ), 1280, 800, false );
 	expect( screen_fit( 0, 0, 1500, 600, 1280, 720, true ), 1500, 720, false );

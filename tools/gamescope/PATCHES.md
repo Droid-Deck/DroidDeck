@@ -593,8 +593,8 @@ input never moved the game pointer while direct touch (`SDL_FINGERDOWN`) still w
 
 0130 grows the X screen only for a window that covers all of it. A desktop app's 900x800 window on a 1280x720 screen is
 larger on one axis only, so it was scaled to fit and fully drawn, while X kept the pointer out of its last 80 rows. The
-screen now also grows on the axis such a window overflows. This applies to windows without a Steam game ID, so games keep
-the screen size they had. The window is placed after the screen has its new size, which brings a window centred past the
+screen now also grows on the axis such a window overflows. Steam games keep the screen size they had. Outside a Steam
+session every window has its own ID as app ID, so the rule applies to all of them there. The window is placed after the screen has its new size, which brings a window centred past the
 top edge back to the origin. `tests/screen-fit.cpp` covers the sizes.
 
 ## 0155 HDR formats the host cannot scan out are composited instead of refused
