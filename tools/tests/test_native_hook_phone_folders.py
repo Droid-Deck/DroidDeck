@@ -145,6 +145,7 @@ class FakeBridge:
         self.sock.listen(16)
         self.seen = []
         self.unhooked = []
+        self.refused = []
         self.replace = None  # the file whose placeholder each MKDIR replaces, in place of making a folder
         self.ids, self.held = {}, []
         with open(str(base) + ".ids", "wb") as f:
@@ -210,6 +211,10 @@ class FakeBridge:
         if op == "UNHOOKED":
             self.unhooked.append(fields[1])
             return 0, None
+        # PhoneFolderBridge.locate: plain names only
+        if {".", ".."} & set(fields[1].split("/")):
+            self.refused.append(fields[1])
+            return 13, None
         real, shadow = self.paths(fields[1])
         if op == "LIST":
             if not real.exists():

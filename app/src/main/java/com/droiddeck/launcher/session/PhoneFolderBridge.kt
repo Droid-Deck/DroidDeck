@@ -71,7 +71,9 @@ class PhoneFolderBridge private constructor(
         runCatching { finishJournal() }.onFailure { Log.w(TAG, "phone folder: could not finish the renames left from before", it) }
         for (root in roots.values) {
             root.shadow.mkdirs()
-            root.shadow.walkTopDown().forEach { runCatching { Os.chmod(it.path, if (it.isDirectory) DIR_MODE else 0) } }
+            // what a program left there when the app was stopped is put on the phone; its mode tells it from a placeholder
+            closeFolders(root.shadow)
+            dataIn(root.shadow).forEach { rescue(it) }
             pool.execute { runCatching { list(root, "") } }
             val observer = object : ContentObserver(Handler(watcher.looper)) {
                 override fun onChange(selfChange: Boolean, uri: Uri?) {
@@ -882,7 +884,13 @@ class PhoneFolderBridge private constructor(
                 (clear && shadowFrom.renameTo(shadowTo)).also { if (it) keptMoved(shadowFrom, shadowTo); wipe(shadowFrom) }
             }
         }
-        if (!moved) runCatching { list(root, parentOf(to)) }
+        if (!moved) {
+            runCatching { list(root, parentOf(to)) }
+            // what a program left at the name would be read in place of the document: it is moved away when it can be
+            if (dataIn(shadowTo).isNotEmpty()) unfinished += "clear the old $to" to {
+                (dataIn(shadowTo).isEmpty() || changing(shadowTo.parentFile!!) { wipe(shadowTo) }).also { if (it) list(root, parentOf(to)) }
+            }
+        }
         return 0
     }
 
@@ -1071,6 +1079,14 @@ class PhoneFolderBridge private constructor(
 
         private fun placeholderStat(st: android.system.StructStat) =
             OsConstants.S_ISREG(st.st_mode) && st.st_mode and 0xfff == 0 && st.st_blocks == 0L
+
+        /** Gives [dir] and the folders in it the mode Linux sees them with, links not followed. */
+        private fun closeFolders(dir: File) {
+            val st = runCatching { Os.lstat(dir.path) }.getOrNull() ?: return
+            if (!OsConstants.S_ISDIR(st.st_mode)) return
+            runCatching { Os.chmod(dir.path, DIR_MODE) }
+            dir.listFiles()?.forEach { closeFolders(it) }
+        }
 
         /** What a program left in or as [file] in a shadow tree: all but folders and placeholders, links not followed. */
         private fun dataInTree(file: File): List<File> {

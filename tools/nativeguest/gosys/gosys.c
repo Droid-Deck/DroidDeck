@@ -614,6 +614,7 @@ static u32 ph_mode_of(const u64 *sb);
 // What a path lookup may ask the app for: listings that bring a node into its shadow tree
 struct ph_look { struct ph_state *st; char *line; };
 static i64 ph_stat_listed(const struct ph_look *lk, char *p, u64 *sb);
+static int ph_clean(const struct ph_look *lk, char *p, int making_dir);
 
 static const struct ph_mount *ph_deepest(const struct ph_state *st, const char *path) {
     // the deepest folder, as the hook's binds: a folder chosen inside another has its own tree
@@ -662,7 +663,7 @@ static const char *ph_map(const struct ph_look *lk, const char *path, char *out,
         }
         if (!climb) break;
         u64 sb[16];
-        if (!ph_shadow_of(st, m, tmp, climb - m->guest_len, out, cap) || ph_stat_listed(lk, out, sb) != 0 ||
+        if (!ph_shadow_of(st, m, tmp, climb - m->guest_len, out, cap) || !ph_clean(lk, out, 0) || ph_stat_listed(lk, out, sb) != 0 ||
             (ph_mode_of(sb) & S_IFMT_) != S_IFDIR_)
             break;
         // the folder's guest path without its last name, then what follows the ".."

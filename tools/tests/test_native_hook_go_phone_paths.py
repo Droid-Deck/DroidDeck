@@ -156,6 +156,12 @@ class NativeHookGoPhonePathsTest(unittest.TestCase):
         result = self.stat(bridge, f"{DOCS}/sub/deep/nested/../../../save.txt")
         self.assertEqual(result.stdout.split(), ["0"], result)
         self.assertIn("LIST", app.seen)
+        # below folders not listed yet, by way of others
+        (real / "one/two").mkdir(parents=True)
+        (real / "three/four").mkdir(parents=True)
+        result = self.stat(bridge, f"{DOCS}/sub/one/two/../../three/./four/../../../save.txt")
+        self.assertEqual(result.stdout.split(), ["0"], result)
+        self.assertEqual(app.refused, [])
         # a file, or a name the phone does not have, is still not walked through
         result = self.stat(bridge, f"{DOCS}/sub/deep/file/../../../save.txt", f"{DOCS}/sub/deep/none/../../../save.txt")
         self.assertEqual((result.returncode, result.stdout.split()), (0, ["20", "2"]), result)
