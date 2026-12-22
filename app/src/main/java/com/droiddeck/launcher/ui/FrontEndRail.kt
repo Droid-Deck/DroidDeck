@@ -70,6 +70,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.shape.CircleShape
@@ -297,7 +298,7 @@ private fun RailItem(
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .then(if (frontFocus != null) Modifier.focusRequester(frontFocus.railFor(key)) else Modifier)
+            .then(if (frontFocus != null) Modifier.focusRequester(frontFocus.railFor(key)).frontFocusAttach(frontFocus, FrontFocusSlot.RAIL, key) else Modifier)
             .testTag("rail-$key")
             .then(place(key))
             .landingPop(Hops.railLanded[key] ?: 0)

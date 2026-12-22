@@ -504,9 +504,12 @@ fun ValueChip(text: String, open: Boolean, enabled: Boolean = true, modifier: Mo
 }
 
 @Composable
-fun SettingsGroup(title: String, compact: Boolean = false, detail: String? = null, key: String? = null, tag: String? = null, content: @Composable ColumnScope.() -> Unit) {
+fun SettingsGroup(
+    title: String, compact: Boolean = false, detail: String? = null, key: String? = null, tag: String? = null,
+    pinnedOpen: Boolean = false, content: @Composable ColumnScope.() -> Unit,
+) {
     LocalDrawerSections.current?.let { sections ->
-        DrawerSection(sections, key ?: title, title, detail, tag, content)
+        DrawerSection(sections, key ?: title, title, detail, tag, pinnedOpen, content)
         return
     }
     val tight = compact || LocalCompactSettings.current
@@ -593,7 +596,7 @@ internal fun <T> ChoiceChip(host: MenuHost, key: String, label: String, options:
             modifier = modifier.testTag("setting-$key")) { host.open = if (open) null else key }
         AnchoredMenu(open, onDismiss = { if (host.open == key) host.open = null }, title = label, note = note) { firstItemFocus ->
             options.forEachIndexed { index, (value, text) ->
-                MenuItem(text, checked = value == selected, focusRequester = if (index == 0) firstItemFocus else null) {
+                MenuItem(text, checked = value == selected, enabled = enabled, focusRequester = if (index == 0) firstItemFocus else null) {
                     onPick(value)
                     host.open = null
                 }
@@ -892,6 +895,10 @@ fun SettingsPage(
     }
 }
 
+// A white ring unless it blends into the selected pill. 2.5 rather than 3 keeps it white on Graphite's blue (2.8:1).
+internal fun selectedSegmentFocusColor(fill: Color, fallback: Color): Color =
+    if (ThemeColors.contrast(fill, Color.White) >= 2.5f) Color.White else fallback
+
 @Composable
 fun <T> SegmentedTabs(options: List<Pair<T, String>>, selected: T?, modifier: Modifier = Modifier,
     tabModifier: (T) -> Modifier = { Modifier }, enabled: Boolean = true, onPick: (T) -> Unit) {
@@ -934,7 +941,12 @@ fun <T> SegmentedTabs(options: List<Pair<T, String>>, selected: T?, modifier: Mo
                         contentAlignment = Alignment.Center,
                         modifier = tabModifier(value).width(segment).fillMaxHeight()
                             .clip(pillShape)
-                            .glideBorder(hot, pillShape, if (chosen) pal.onSignal else pal.signal)
+                            .glideBorder(
+                                hot, pillShape,
+                                if (chosen) selectedSegmentFocusColor(pal.signal, pal.onSignal) else pal.signal,
+                                // Keep the selected pill fill unchanged so the ring retains its contrast.
+                                hotFillAlpha = if (chosen) 0f else DEFAULT_FOCUS_RING_FILL,
+                            )
                             .hoverable(src)
                             .selectable(selected = chosen, enabled = enabled, role = Role.Tab, interactionSource = src, indication = LocalIndication.current, onClick = pick)
                             .controllerConfirm(enabled = enabled, onClick = pick),

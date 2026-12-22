@@ -3,7 +3,8 @@
 /* lsfg_npu_params: the flow engine's parameter blob ("TFP2", one per flow size) made from the user's own
  * Lossless.dll, on the device, in C11 with libc and libm only.
  *
- * It reads the frame-generation shader modules out of the DLL's RCDATA resources (the FP16 twins, resource id + 49),
+ * It reads the frame-generation shader modules out of the DLL's RCDATA resources (the FP16 twins, resource id + 49,
+ * or the FP32 ones at + 98; a DLL with neither, Lossless Scaling 3.3 on, through DXVK's translation of the DXBC),
  * evaluates each pass symbolically into weights, biases and warp coefficients, rounds them to the 8-bit layers and
  * integer parameters the engine's kernels take, and writes the records the engine reads: PASS0 (1, 5), D5 (8),
  * CHAIN (10), ALPHA (32), BETA (33), TSTEP (34). A shader that does not have the expected form is refused with a
