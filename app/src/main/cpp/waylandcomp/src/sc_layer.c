@@ -381,7 +381,61 @@ static int64_t separate_present_target(int64_t target, int64_t period, int64_t g
     return target;
 }
 
-static void apply_present_time(ASurfaceTransaction *tx, int game) {
+static int fence_wait(int fd, int timeout_ms) {
+    struct pollfd p = {.fd = fd, .events = POLLIN};
+    int r;
+    do { r = poll(&p, 1, timeout_ms); } while (r < 0 && errno == EINTR);
+    return r;
+}
+
+static int fence_signalled(int fd) {
+    return fence_wait(fd, 0) > 0;
+}
+
+/* When a fence signalled, 0 when that is not known. */
+static int64_t fence_signalled_ns(int fd) {
+    struct sync_fence_info fences[8] = {0};
+    struct sync_file_info info = {.num_fences = 8, .sync_fence_info = (uintptr_t)fences};
+    int64_t at = 0;
+    if (fd < 0 || ioctl(fd, SYNC_IOC_FILE_INFO, &info) != 0 || info.status != 1) return 0;
+    for (uint32_t i = 0; i < info.num_fences && i < 8; i++)
+        if ((int64_t)fences[i].timestamp_ns > at) at = (int64_t)fences[i].timestamp_ns;
+    return at;
+}
+
+#define UNFINISHED_FRAMES 6
+static struct { int fd; int64_t handed_ns; } g_unfinished[UNFINISHED_FRAMES];
+static unsigned g_unfinished_next;
+static int g_unfinished_ready;
+static int64_t g_finish_mean_ns, g_finish_dev_ns;
+
+/* When the GPU will probably be done with a frame handed over now: the display shows it at the refresh after that.
+ * Learned from how long the frames before it took. fence stays the caller's. */
+static int64_t frame_ready_ns(int fence, int64_t now) {
+    if (!g_unfinished_ready) {
+        g_unfinished_ready = 1;
+        for (int i = 0; i < UNFINISHED_FRAMES; i++) g_unfinished[i].fd = -1;
+    }
+    for (int i = 0; i < UNFINISHED_FRAMES; i++) {
+        const int64_t done = g_unfinished[i].fd >= 0 ? fence_signalled_ns(g_unfinished[i].fd) : 0;
+        if (!done) continue;
+        close(g_unfinished[i].fd);
+        g_unfinished[i].fd = -1;
+        const int64_t took = done > g_unfinished[i].handed_ns ? done - g_unfinished[i].handed_ns : 0;
+        if (!g_finish_mean_ns) { g_finish_mean_ns = took; g_finish_dev_ns = took / 4; }
+        g_finish_dev_ns += (llabs(took - g_finish_mean_ns) - g_finish_dev_ns) / 8;
+        g_finish_mean_ns += (took - g_finish_mean_ns) / 8;
+    }
+    if (fence < 0 || fence_signalled(fence)) return now;
+    const int slot = (int)(g_unfinished_next++ % UNFINISHED_FRAMES);
+    if (g_unfinished[slot].fd >= 0) close(g_unfinished[slot].fd);
+    g_unfinished[slot].fd = fcntl(fence, F_DUPFD_CLOEXEC, 0);
+    g_unfinished[slot].handed_ns = now;
+    return now + g_finish_mean_ns + g_finish_dev_ns;
+}
+
+/* ready_ns: when the frame will be finished, 0 for one that is. */
+static void apply_present_time(ASurfaceTransaction *tx, int game, int64_t ready_ns) {
     pthread_mutex_lock(&g_lock);
     const int64_t planned = game ? g_planned_next_ns : 0;
     if (game) {
@@ -394,8 +448,10 @@ static void apply_present_time(ASurfaceTransaction *tx, int game) {
     pthread_mutex_unlock(&g_timeline_lock);
     const int64_t now = now_ns();
     if (period <= 0 || now - deadline > 4 * period) return;
-    int64_t ahead = now > deadline ? (now - deadline + period - 1) / period : -((deadline - now) / period);
-    const int64_t slack = deadline + ahead * period - now;
+    int64_t ready = ready_ns > now ? ready_ns : now;
+    if (ready > now + 4 * period) ready = now + 4 * period;
+    int64_t ahead = ready > deadline ? (ready - deadline + period - 1) / period : -((deadline - ready) / period);
+    const int64_t slack = deadline + ahead * period - ready;
     g_timeline_late = slack < (g_timeline_late ? period * 5 / 8 : period / 8);
     if (g_timeline_late) { ahead++; g_stat_aimed_later++; } else g_stat_aimed_next++;
     int64_t target = present + ahead * period;
@@ -866,17 +922,6 @@ static int alloc_slot(struct layer *l, struct slot *s, int w, int h, uint32_t fm
     return -1;
 }
 
-static int fence_wait(int fd, int timeout_ms) {
-    struct pollfd p = {.fd = fd, .events = POLLIN};
-    int r;
-    do { r = poll(&p, 1, timeout_ms); } while (r < 0 && errno == EINTR);
-    return r;
-}
-
-static int fence_signalled(int fd) {
-    return fence_wait(fd, 0) > 0;
-}
-
 static void slot_keep_fence(struct slot *s, int fd) {
     pthread_mutex_lock(&g_lock);
     if (s->release_fd < 0) s->release_fd = fd; else close(fd);
@@ -1200,7 +1245,7 @@ static int present_slot_xform(struct layer *l, int idx, const int r[8], const st
     l->cur_slot = idx;
     l->cur_t2_in_slot = -1;
     pthread_mutex_unlock(&g_lock);
-    apply_present_time(tx, l == &g_layers[SC_LAYER_GAME]);
+    apply_present_time(tx, l == &g_layers[SC_LAYER_GAME], 0);
     apply_covered(tx, cover);
     l->cur_token = NULL;
     if (!l->shown) { l->shown = 1; droiddeck_log("layer", "%s: layer shown", l->name); }
@@ -1245,7 +1290,7 @@ static int present_t2_in_slot(struct layer *l, int t2_idx, const int r[8]) {
     l->cur_slot = -1;
     l->cur_t2_in_slot = t2_idx;
     pthread_mutex_unlock(&g_lock);
-    apply_present_time(tx, l == &g_layers[SC_LAYER_GAME]);
+    apply_present_time(tx, l == &g_layers[SC_LAYER_GAME], 0);
     apply_covered(tx, cover);
     l->cur_token = NULL;
     if (!l->shown) { l->shown = 1; droiddeck_log("layer", "%s: layer shown", l->name); }
@@ -1303,6 +1348,8 @@ int sc_layer_present_ahb(AHardwareBuffer *ahb, int w, int h, int acquire_fd, voi
     const float hr_applied = l->hr_applied;
     ASurfaceControl *old = swap_sc_begin(l);
     if (old) api.setZOrder(tx, l->sc, l->z);
+    /* The transaction owns the fence from here on. */
+    const int64_t ready_ns = frame_ready_ns(acquire_fd, now_ns());
     api.setBuffer(tx, l->sc, ahb, acquire_fd);
     if (api.setEnableBackPressure) api.setEnableBackPressure(tx, l->sc, true);
     api.setBufferTransparency(tx, l->sc, ASC_TRANSPARENCY_OPAQUE);
@@ -1318,7 +1365,7 @@ int sc_layer_present_ahb(AHardwareBuffer *ahb, int w, int h, int acquire_fd, voi
     apply_geometry(tx, l, r);
     apply_frame_rate(tx, l);
     apply_colour(tx, l, color);
-    apply_present_time(tx, 1);
+    apply_present_time(tx, 1, ready_ns);
     apply_covered(tx, cover);
     pthread_mutex_lock(&g_lock);
     l->cur_slot = -1;
@@ -1338,17 +1385,6 @@ unavailable:
 static int64_t g_copy_ns;
 
 int64_t sc_layer_copy_ns(void) { return g_copy_ns; }
-
-/* When a fence signalled, 0 when that is not known. */
-static int64_t fence_signalled_ns(int fd) {
-    struct sync_fence_info fences[8] = {0};
-    struct sync_file_info info = {.num_fences = 8, .sync_fence_info = (uintptr_t)fences};
-    int64_t at = 0;
-    if (fd < 0 || ioctl(fd, SYNC_IOC_FILE_INFO, &info) != 0 || info.status != 1) return 0;
-    for (uint32_t i = 0; i < info.num_fences && i < 8; i++)
-        if ((int64_t)fences[i].timestamp_ns > at) at = (int64_t)fences[i].timestamp_ns;
-    return at;
-}
 
 /* The copy waits for src_fence, which stays the caller's, on the GPU. Its time counts from when the frame was finished. */
 int sc_layer_present(struct vkp_image *src, int src_fence, int scene_w, int scene_h, const struct vkp_draw *draw,
