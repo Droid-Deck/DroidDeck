@@ -477,30 +477,53 @@ class ShaderPrecompManagerTest {
         }
     }
 
-    @Test fun onlyGamesNeedingMorePassesArePreparedAgain() {
+    @Test fun aRecordingWithoutPipelinesNeverSelectsTheDevice() {
         val foz = recordings("904")
+        val desktop = foz.put("steamapprun_pipeline_cache.ddd.1.foz", listOf(Profile(1, vulkan14)), 3 to 16)
+        val download = foz.put("steam_pipeline_cache.foz", listOf(Profile(5, vulkan13)), 7 to 10)
+        val recording = foz.put("steamapprun_pipeline_cache.aaa/steamapp_pipeline_cache.foz", listOf(Profile(10, vulkan13)), 6 to 24)
+
+        assertEquals(listOf(listOf(recording)), ShaderPrecompManager.replayPasses(listOf(recording, desktop)))
+        assertEquals(listOf(listOf(download, recording)), ShaderPrecompManager.replayPasses(listOf(download, recording, desktop)))
+    }
+
+    private fun released(stamp: String) = stamp.lines().filter { it != "replay-passes-1" }.joinToString("\n")
+
+    @Test fun onlyGamesReplayedOnTheWrongDeviceArePreparedAgain() {
+        val foz = recordings("906")
         val shader = foz.parentFile!!
-        val driver = ShaderPrecompManager.Driver(emptyMap(), "driver")
-        val env = mapOf("TU_DEBUG" to "sysmem")
-        fun header(vararg recorded: File) = ShaderPrecompManager.stamp(driver, env, shader, recorded.toList()).lines().first()
-        fun released(format: String) = java.security.MessageDigest.getInstance("SHA-256")
-            .digest(format.toByteArray()).joinToString("") { "%02x".format(it) }
-        val single = released("replay-inputs-2\ndriver\nTU_DEBUG=sysmem\n")
-        val mixed = released("replay-inputs-2\nrecorded-profile-3\ndriver\nTU_DEBUG=sysmem\n")
         val download = foz.put("steam_pipeline_cache.foz", listOf(Profile(5, vulkan13)), 7 to 10)
         val first = foz.put("steamapprun_pipeline_cache.aaa.1.foz", listOf(Profile(10, vulkan13)), 6 to 24)
         val again = foz.put("steamapprun_pipeline_cache.aaa.2.foz", listOf(Profile(10, vulkan13)), 6 to 24)
         val other = foz.put("steamapprun_pipeline_cache.bbb.1.foz", listOf(Profile(11, vulkan13)), 6 to 24)
+        val desktop = foz.put("steamapprun_pipeline_cache.ddd.1.foz", listOf(Profile(1, vulkan14)), 3 to 16)
+        fun pending(archives: List<File>, old: Boolean): List<File> {
+            val stamp = ShaderPrecompManager.stamp(ShaderPrecompManager.Driver(emptyMap(), "driver"), emptyMap(), shader, archives)
+            return ShaderPrecompManager.pendingArchives(if (old) released(stamp) else stamp, stamp, shader, archives)
+        }
 
-        assertEquals(single, header(first))
-        assertEquals(mixed, header(download, first))
-        assertEquals(mixed, header(download, first, again))
-        assertFalse(mixed == header(download, first, other))
-        val recorded = listOf(download, first, other)
-        val stamp = ShaderPrecompManager.stamp(driver, env, shader, recorded)
-        val old = (listOf(mixed) + stamp.lines().drop(1)).joinToString("\n")
-        assertEquals(recorded, ShaderPrecompManager.pendingArchives(old, stamp, shader, recorded))
-        assertEquals(emptyList<File>(), ShaderPrecompManager.pendingArchives(stamp, stamp, shader, recorded))
+        for (archives in listOf(listOf(download), listOf(first), listOf(download, first), listOf(download, first, again)))
+            assertEquals(emptyList<File>(), pending(archives, old = true))
+        for (archives in listOf(listOf(download, first, other), listOf(first, desktop))) {
+            assertEquals(archives, pending(archives, old = true))
+            assertEquals(emptyList<File>(), pending(archives, old = false))
+        }
+    }
+
+    @Test fun knownPipelinesRecordedForAnotherDeviceArePreparedAgain() {
+        val foz = recordings("907")
+        val shader = foz.parentFile!!
+        val driver = ShaderPrecompManager.Driver(emptyMap(), "driver")
+        fun stamp(archives: List<File>) = ShaderPrecompManager.stamp(driver, emptyMap(), shader, archives)
+        val download = foz.put("steam_pipeline_cache.foz", listOf(Profile(5, vulkan13)), 7 to 10)
+        val first = foz.put("steamapprun_pipeline_cache.aaa.1.foz", listOf(Profile(10, vulkan13)), 6 to 24)
+        val done = stamp(listOf(download, first))
+        ShaderPrecompManager.writeStamp(shader, ShaderPrecompManager.attempted(done, listOf(download, first)), ShaderPrecompManager.ATTEMPTED_FILE)
+        val again = foz.put("steamapprun_pipeline_cache.aaa.2.foz", listOf(Profile(10, vulkan13)), 6 to 24)
+        val other = foz.put("steamapprun_pipeline_cache.bbb.1.foz", listOf(Profile(11, vulkan13)), 6 to 24)
+
+        assertEquals(emptyList<File>(), ShaderPrecompManager.pendingArchives(done, stamp(listOf(download, first, again)), shader, listOf(download, first, again)))
+        assertEquals(listOf(other), ShaderPrecompManager.pendingArchives(done, stamp(listOf(download, first, other)), shader, listOf(download, first, other)))
     }
 
     @Test fun pipelinesOfEveryPassAreCountedUpFront() {
