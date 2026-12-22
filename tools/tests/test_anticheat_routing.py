@@ -142,6 +142,28 @@ class AntiCheatRoutingTest(unittest.TestCase):
         self.assertIsNotNone(routed)
         self.assertIn("search unfinished", result.stderr)
 
+    def test_an_unfinished_search_adds_to_the_files_near_the_program(self):
+        self.file("Data/Bin/x64/EasyAntiCheat/Settings.json")
+        self.file("BattlEye/BEClient_x64.so")
+        (self.game / ".droiddeck-store.json").write_text("{}")
+        self.tool("DroidDeck-Proton-11.0-1-x86_64")
+        runtime = self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        self.limit = 0
+        result, routed = self.launch(extra={"STEAM_COMPAT_INSTALL_PATH": ""}, program=self.game / "Data/Bin/x64/game.exe")
+        self.assertIn("search unfinished", result.stderr)
+        self.assertIsNotNone(routed)
+        self.assertEqual(routed["eac"], str(runtime))
+
+    def test_a_store_game_folder_reached_through_a_link_is_searched(self):
+        self.file("Data/Bin/x64/EasyAntiCheat/Settings.json")
+        (self.game / ".droiddeck-store.json").write_text("{}")
+        self.tool("DroidDeck-Proton-11.0-1-x86_64")
+        self.runtime("Proton EasyAntiCheat Runtime", "easyanticheat_x64.so")
+        link = self.root / "moved"
+        link.symlink_to(self.game)
+        _, routed = self.launch(extra={"STEAM_COMPAT_INSTALL_PATH": ""}, program=link / ".droiddeck-launch.bat")
+        self.assertIsNotNone(routed)
+
     @unittest.skipIf(os.geteuid() == 0, "root can list every folder")
     def test_the_search_near_the_program_does_not_list_other_folders(self):
         self.file("BattlEye/BEClient_x64.so")

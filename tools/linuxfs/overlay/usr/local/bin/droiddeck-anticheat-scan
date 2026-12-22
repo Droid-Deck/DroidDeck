@@ -223,6 +223,14 @@ def save(path, folder, build, folders):
     forget_removed_games()
 
 
+def reached_by_a_link(folder, relative):
+    while relative:
+        if os.path.islink(os.path.join(folder, relative)):
+            return True
+        relative = os.path.dirname(relative)
+    return False
+
+
 def anticheat_files(folder, limit=None):
     if os.path.islink(folder):
         return []
@@ -243,7 +251,8 @@ def anticheat_files(folder, limit=None):
         print("droiddeck-anticheat-scan: search unfinished after %g s and %d folders so far; the next launch continues it" % (limit, len(folders)), file=sys.stderr)
     if folders != known:
         save(path, folder, manifests, folders)
-    found.update(os.path.join(folder, relative, name) for relative, entry in folders.items() for name in entry[2])
+    found.update(os.path.join(folder, relative, name) for relative, entry in folders.items()
+                 if entry[2] and not reached_by_a_link(folder, relative) for name in entry[2])
     return sorted(found, key=lambda name: (name.count("/"), name))
 
 

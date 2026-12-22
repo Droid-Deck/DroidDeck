@@ -354,6 +354,31 @@ class AntiCheatScanTest(unittest.TestCase):
         added = self.file("a/b/c/BEClient_x64.so")
         self.assertEqual(self.limited(None), ([str(added)], False))
 
+    def test_a_folder_replaced_by_a_link_after_an_unfinished_search_does_not_count(self):
+        self.file("a/b/c/BEClient_x64.so")
+        self.file("d/e/f/g/BEClient_x64.so")
+        self.settle()
+        self.assertEqual(len(self.limited(None)[0]), 2)
+        saved = next(self.cache.glob("*.json"))
+        state = json.loads(saved.read_text())
+        del state["folders"]["d/e/f/g"]
+        saved.write_text(json.dumps(state))
+        for name in ("a", "d"):
+            moved = self.root / ("moved-" + name)
+            (self.game / name).rename(moved)
+            (self.game / name).symlink_to(moved)
+        for limit in (0, None):
+            self.assertEqual(self.limited(limit)[0], [])
+
+    def test_a_game_in_a_linked_library_is_searched(self):
+        self.file("a/b/c/BEClient_x64.so")
+        self.settle()
+        linked = self.root / "card"
+        linked.symlink_to(self.library)
+        folder = linked / "common/Some Game"
+        self.assertEqual(self.scan(folder), [str(folder / "a/b/c/BEClient_x64.so")])
+        self.assertEqual(self.scan(folder), [str(folder / "a/b/c/BEClient_x64.so")])
+
     def test_a_damaged_unfinished_state_starts_over(self):
         deep = self.file("a/b/BEClient_x64.so")
         self.settle()
