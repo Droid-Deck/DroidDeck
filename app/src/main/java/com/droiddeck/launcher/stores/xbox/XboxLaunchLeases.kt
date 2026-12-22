@@ -45,6 +45,11 @@ internal class XboxLaunchLeases(private val now: () -> Long) {
         val lease = leases[token] ?: return false
         return lease.id == id && lease.account == account && lease.session == session && (suspended || lease.expires > now())
     }
+    @Synchronized fun admit(token: String, id: String, account: StoreAccounts.AccountState, session: String?): Boolean =
+        when (account) {
+            is StoreAccounts.AccountState.SignedIn -> renew(token, id, account, session)
+            StoreAccounts.AccountState.Unavailable, StoreAccounts.AccountState.SignedOut -> false
+        }
     @Synchronized fun renew(token: String, id: String, account: StoreAccounts.AccountState, session: String?): Boolean {
         val lease = leases[token] ?: return false
         if (lease.id != id || lease.session != session || lease.expires <= now()) return false

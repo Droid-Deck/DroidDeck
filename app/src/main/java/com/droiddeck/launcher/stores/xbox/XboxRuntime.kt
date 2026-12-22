@@ -20,6 +20,8 @@ internal object XboxRuntime {
     fun released(token: String) { runCatching { launches.release(token)?.close() } }
     fun renew(app: Context, id: String, token: String): Boolean = launches.renew(token, id,
         StoreAccounts.accountState(app, Store.XBOX), SessionState.sessionId.takeIf { SessionState.running })
+    private fun admit(app: Context, id: String, token: String): Boolean = launches.admit(token, id,
+        StoreAccounts.accountState(app, Store.XBOX), SessionState.sessionId.takeIf { SessionState.running })
 
     private data class Authorization(val account: String, val token: String, val runtime: Long, val credentials: String)
 
@@ -64,7 +66,7 @@ internal object XboxRuntime {
             }
             Thread(result, "xbox-launch-view").start()
             val view = result.get(90, java.util.concurrent.TimeUnit.SECONDS)
-            check(renew(app, id, token) && synchronized(state) { generation == current }) { "Xbox launch was cancelled" }
+            check(admit(app, id, token) && synchronized(state) { generation == current }) { "Xbox launch was cancelled" }
             val titleId = runCatching { XboxManifest.read(game.first).titleId }.getOrDefault("")
             val presenceBridge = if (titleId.isNotEmpty()) {
                 val lifecycle = {
