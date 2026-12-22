@@ -340,7 +340,7 @@ class BattleNetTest {
 
     private fun uninstalledByCancel(asked: Boolean): List<String> {
         val install = com.droiddeck.launcher.stores.battlenet.BattleNetInstall
-        if (asked) install.agentInstalls.add("s1") else install.agentInstalls.remove("s1")
+        install.setAgentInstalling(context, "s1", asked)
         val folder = File(context.filesDir, "cancelled-$asked").apply { mkdirs() }
         val calls = java.util.Collections.synchronizedList(mutableListOf<String>())
         val item = com.droiddeck.launcher.stores.CatalogItem(
