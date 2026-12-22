@@ -53,9 +53,10 @@ internal fun sampleState(
     frozen: androidx.compose.ui.graphics.ImageBitmap? = null,
     storesSort: String = com.droiddeck.launcher.session.SessionPrefs.STORES_SORTS.first(),
     pageKey: String? = null,
+    offlineAccount: String? = null,
 ): FrontEndState = FrontEndState(
     installed = "ubuntu-r1", ready = ready, available = "ubuntu-r1", busy = false, stage = "", percent = 0,
-    desktopInstalled = true, offlineAccount = null, frameGenLabel = "Off", romsDir = null, logsEnabled = true,
+    desktopInstalled = true, offlineAccount = offlineAccount, frameGenLabel = "Off", romsDir = null, logsEnabled = true,
     steamGames = games, emulators = emptyList(), running = if (frozen != null) "Sonic Mania" else null, navigate = navigate,
     frozenSessions = if (frozen != null) listOf(FrozenEntry("slot-1", "Sonic Mania", System.currentTimeMillis() - 12 * 60_000, 2_100_000_000L, frozen)) else emptyList(),
     sessionSnapshots = frozen != null, sessionRunning = frozen != null, storesSort = storesSort, pageKey = pageKey,

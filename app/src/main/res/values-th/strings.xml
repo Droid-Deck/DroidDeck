@@ -4695,14 +4695,9 @@
     <string name="drawer_open_steam_qam">เปิด</string>
     <string name="report_problem">รายงานปัญหา</string>
     <string name="report_problem_hint">แชร์บันทึกของเซสชันนี้เพื่อรายงานข้อบกพร่อง</string>
-    <string name="drawer_hint_steam">กดกลับเปิดเมนูนี้ · กดกลับสองครั้งเปิดเมนูของ Steam</string>
-    <string name="drawer_hint">กดกลับเพื่อเปิดเมนูนี้</string>
-    <string name="drawer_hint_button">%1$s เปิดเมนูนี้</string>
-    <string name="drawer_hint_steam_inverted">กดกลับสองครั้งเปิดเมนูนี้ · กดกลับครั้งเดียวเปิดเมนูของ Steam</string>
     <string name="drawer_corner_tap">แตะมุมเพื่อเปิดเมนูนี้</string>
     <string name="drawer_docked_menu_controller">คอนโทรลเลอร์จริงใช้หน้าจอล่างได้</string>
     <string name="drawer_corner_tap_hint">แตะสองครั้งที่มุมขวาบน สำหรับอุปกรณ์ที่ไม่มีปุ่มกลับ</string>
-    <string name="drawer_handle">เปิดเมนูเซสชัน</string>
     <string name="play_needs_you">การตั้งค่าต้องให้คุณดำเนินการ</string>
     <string name="library_accounts">บัญชีสโตร์</string>
     <string name="library_account_sign_in">ลงชื่อเข้าใช้</string>

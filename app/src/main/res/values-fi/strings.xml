@@ -4726,14 +4726,9 @@
     <string name="drawer_open_steam_qam">Avaa</string>
     <string name="report_problem">Raportoi ongelma</string>
     <string name="report_problem_hint">Jakaa tämän istunnon lokit virheraporttia varten</string>
-    <string name="drawer_hint_steam">Takaisin avaa tämän valikon · kaksi painallusta avaa Steam-valikon</string>
-    <string name="drawer_hint">Takaisin avaa tämän valikon</string>
-    <string name="drawer_hint_button">%1$s avaa tämän valikon</string>
-    <string name="drawer_hint_steam_inverted">Kaksi painallusta avaa tämän valikon · yksi painallus avaa Steam-valikon</string>
     <string name="drawer_corner_tap">Kulman napautus avaa tämän valikon</string>
     <string name="drawer_docked_menu_controller">Fyysiset ohjaimet voivat käyttää alaruutua</string>
     <string name="drawer_corner_tap_hint">Kaksoisnapauta oikeaa yläkulmaa. Laitteille, joissa ei ole Takaisin-painiketta</string>
-    <string name="drawer_handle">Avaa istunnon valikko</string>
     <string name="play_needs_you">Asetukset odottavat sinua</string>
     <string name="library_accounts">Kauppojen tilit</string>
     <string name="library_account_sign_in">Kirjaudu sisään</string>

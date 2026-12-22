@@ -4767,14 +4767,9 @@
     <string name="drawer_open_steam_qam">Deschide</string>
     <string name="report_problem">Raportează o problemă</string>
     <string name="report_problem_hint">Partajează jurnalele acestei sesiuni pentru un raport de eroare</string>
-    <string name="drawer_hint_steam">Înapoi deschide acest meniu · De două ori Înapoi deschide meniul Steam</string>
-    <string name="drawer_hint">Înapoi deschide acest meniu</string>
-    <string name="drawer_hint_button">%1$s deschide acest meniu</string>
-    <string name="drawer_hint_steam_inverted">De două ori Înapoi deschide acest meniu · O dată Înapoi deschide meniul Steam</string>
     <string name="drawer_corner_tap">Atingerea colțului deschide acest meniu</string>
     <string name="drawer_docked_menu_controller">Comenzile fizice pot folosi ecranul de jos</string>
     <string name="drawer_corner_tap_hint">Atinge de două ori colțul din dreapta sus, pentru dispozitivele fără buton Înapoi</string>
-    <string name="drawer_handle">Deschide meniul sesiunii</string>
     <string name="play_needs_you">Setările au nevoie de tine</string>
     <string name="library_accounts">Conturi de magazin</string>
     <string name="library_account_sign_in">Conectează-te</string>

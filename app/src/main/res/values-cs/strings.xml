@@ -4808,14 +4808,9 @@
     <string name="drawer_open_steam_qam">Otevřít</string>
     <string name="report_problem">Nahlásit problém</string>
     <string name="report_problem_hint">Sdílí protokoly této relace pro nahlášení chyby</string>
-    <string name="drawer_hint_steam">Zpět otevře tuto nabídku · Dvakrát Zpět otevře nabídku Steamu</string>
-    <string name="drawer_hint">Zpět otevře tuto nabídku</string>
-    <string name="drawer_hint_button">%1$s otevře tuto nabídku</string>
-    <string name="drawer_hint_steam_inverted">Dvakrát Zpět otevře tuto nabídku · Jednou Zpět otevře nabídku Steamu</string>
     <string name="drawer_corner_tap">Klepnutí do rohu otevře tuto nabídku</string>
     <string name="drawer_docked_menu_controller">Fyzické ovládání může používat spodní obrazovku</string>
     <string name="drawer_corner_tap_hint">Dvojité klepnutí do pravého horního rohu, pro zařízení bez tlačítka Zpět</string>
-    <string name="drawer_handle">Otevřít nabídku relace</string>
     <string name="play_needs_you">Nastavení vyžadují vaši pozornost</string>
     <string name="library_accounts">Účty obchodů</string>
     <string name="library_account_sign_in">Přihlásit se</string>

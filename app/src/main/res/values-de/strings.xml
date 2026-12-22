@@ -4726,14 +4726,9 @@
     <string name="drawer_open_steam_qam">Öffnen</string>
     <string name="report_problem">Problem melden</string>
     <string name="report_problem_hint">Teilt die Logs dieser Sitzung für einen Fehlerbericht</string>
-    <string name="drawer_hint_steam">Zurück öffnet dieses Menü · Zurück zweimal öffnet Steams Menü</string>
-    <string name="drawer_hint">Zurück öffnet dieses Menü</string>
-    <string name="drawer_hint_button">%1$s öffnet dieses Menü</string>
-    <string name="drawer_hint_steam_inverted">Zurück zweimal öffnet dieses Menü · Zurück einmal öffnet Steams Menü</string>
     <string name="drawer_corner_tap">Tippen auf die Ecke öffnet dieses Menü</string>
     <string name="drawer_docked_menu_controller">Physische Steuerungen können den unteren Bildschirm nutzen</string>
     <string name="drawer_corner_tap_hint">Doppeltipp auf die obere rechte Ecke, für Geräte ohne Zurück-Taste</string>
-    <string name="drawer_handle">Sitzungsmenü öffnen</string>
     <string name="play_needs_you">Einstellungen brauchen dich</string>
     <string name="library_accounts">Store-Konten</string>
     <string name="library_account_sign_in">Anmelden</string>

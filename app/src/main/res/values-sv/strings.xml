@@ -4726,14 +4726,9 @@
     <string name="drawer_open_steam_qam">Öppna</string>
     <string name="report_problem">Rapportera ett problem</string>
     <string name="report_problem_hint">Delar den här sessionens loggar för en felrapport</string>
-    <string name="drawer_hint_steam">Bakåt öppnar den här menyn · Bakåt två gånger öppnar Steams meny</string>
-    <string name="drawer_hint">Bakåt öppnar den här menyn</string>
-    <string name="drawer_hint_button">%1$s öppnar den här menyn</string>
-    <string name="drawer_hint_steam_inverted">Bakåt två gånger öppnar den här menyn · Bakåt en gång öppnar Steams meny</string>
     <string name="drawer_corner_tap">Ett tryck på hörnet öppnar den här menyn</string>
     <string name="drawer_docked_menu_controller">Fysiska kontroller kan använda den nedre skärmen</string>
     <string name="drawer_corner_tap_hint">Dubbeltryck på det övre högra hörnet, för enheter utan bakåtknapp</string>
-    <string name="drawer_handle">Öppna sessionsmenyn</string>
     <string name="play_needs_you">Inställningar behöver dig</string>
     <string name="library_accounts">Butikskonton</string>
     <string name="library_account_sign_in">Logga in</string>

@@ -4726,14 +4726,9 @@
     <string name="drawer_open_steam_qam">Άνοιγμα</string>
     <string name="report_problem">Αναφορά προβλήματος</string>
     <string name="report_problem_hint">Κοινοποιεί τα αρχεία καταγραφής αυτής της συνεδρίας για αναφορά σφάλματος</string>
-    <string name="drawer_hint_steam">Το Πίσω ανοίγει αυτό το μενού · Δύο πατήματα Πίσω ανοίγουν το μενού Steam</string>
-    <string name="drawer_hint">Το Πίσω ανοίγει αυτό το μενού</string>
-    <string name="drawer_hint_button">Το %1$s ανοίγει αυτό το μενού</string>
-    <string name="drawer_hint_steam_inverted">Δύο πατήματα Πίσω ανοίγουν αυτό το μενού · Ένα πάτημα Πίσω ανοίγει το μενού Steam</string>
     <string name="drawer_corner_tap">Το πάτημα της γωνίας ανοίγει αυτό το μενού</string>
     <string name="drawer_docked_menu_controller">Τα φυσικά χειριστήρια μπορούν να χρησιμοποιούν την κάτω οθόνη</string>
     <string name="drawer_corner_tap_hint">Διπλό πάτημα στην πάνω δεξιά γωνία, για συσκευές χωρίς κουμπί Πίσω</string>
-    <string name="drawer_handle">Άνοιγμα του μενού συνεδρίας</string>
     <string name="play_needs_you">Οι ρυθμίσεις χρειάζονται εσάς</string>
     <string name="library_accounts">Λογαριασμοί καταστημάτων</string>
     <string name="library_account_sign_in">Σύνδεση</string>

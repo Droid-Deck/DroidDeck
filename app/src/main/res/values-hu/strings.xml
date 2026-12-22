@@ -4726,14 +4726,9 @@
     <string name="drawer_open_steam_qam">Megnyitás</string>
     <string name="report_problem">Hiba jelentése</string>
     <string name="report_problem_hint">Megosztja e munkamenet naplóit hibajelentéshez</string>
-    <string name="drawer_hint_steam">A Vissza megnyitja ezt a menüt · Kétszeri Vissza a Steam menüjét nyitja</string>
-    <string name="drawer_hint">A Vissza megnyitja ezt a menüt</string>
-    <string name="drawer_hint_button">%1$s nyitja meg ezt a menüt</string>
-    <string name="drawer_hint_steam_inverted">Kétszeri Vissza nyitja ezt a menüt · Egyszeri Vissza a Steam menüjét nyitja</string>
     <string name="drawer_corner_tap">Sarokkoppintás nyitja ezt a menüt</string>
     <string name="drawer_docked_menu_controller">A fizikai vezérlők használhatják az alsó képernyőt</string>
     <string name="drawer_corner_tap_hint">Koppintson duplán a jobb felső sarokra; eszközökön, amelyeken nincs Vissza gomb</string>
-    <string name="drawer_handle">Munkamenet menü megnyitása</string>
     <string name="play_needs_you">A beállítások Önre várnak</string>
     <string name="library_accounts">Áruházfiókok</string>
     <string name="library_account_sign_in">Bejelentkezés</string>

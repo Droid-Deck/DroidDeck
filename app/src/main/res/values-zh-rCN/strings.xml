@@ -4699,14 +4699,9 @@
     <string name="drawer_open_steam_qam">打开</string>
     <string name="report_problem">报告问题</string>
     <string name="report_problem_hint">分享本次会话的日志以便提交问题</string>
-    <string name="drawer_hint_steam">按返回打开此菜单 · 按两次返回打开 Steam 菜单</string>
-    <string name="drawer_hint">按返回打开此菜单</string>
-    <string name="drawer_hint_button">%1$s 打开此菜单</string>
-    <string name="drawer_hint_steam_inverted">按两次返回打开此菜单 · 按一次返回打开 Steam 菜单</string>
     <string name="drawer_corner_tap">点按角落打开此菜单</string>
     <string name="drawer_docked_menu_controller">物理手柄可使用下屏</string>
     <string name="drawer_corner_tap_hint">双击右上角，适用于没有返回键的设备</string>
-    <string name="drawer_handle">打开会话菜单</string>
     <string name="play_needs_you">设置需要你处理</string>
     <string name="library_accounts">商店账户</string>
     <string name="library_account_sign_in">登录</string>

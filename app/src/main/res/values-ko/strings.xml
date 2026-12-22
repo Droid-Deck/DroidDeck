@@ -4695,14 +4695,9 @@
     <string name="drawer_open_steam_qam">열기</string>
     <string name="report_problem">문제 신고</string>
     <string name="report_problem_hint">버그 신고를 위해 이 세션의 로그를 공유합니다</string>
-    <string name="drawer_hint_steam">뒤로로 이 메뉴 · 두 번 누르면 Steam 메뉴가 열립니다</string>
-    <string name="drawer_hint">뒤로를 누르면 이 메뉴가 열립니다</string>
-    <string name="drawer_hint_button">%1$s을(를) 누르면 이 메뉴가 열립니다</string>
-    <string name="drawer_hint_steam_inverted">뒤로 두 번으로 이 메뉴 · 한 번 누르면 Steam 메뉴가 열립니다</string>
     <string name="drawer_corner_tap">모서리를 탭하면 이 메뉴가 열립니다</string>
     <string name="drawer_docked_menu_controller">물리 컨트롤러로 아래 화면을 쓸 수 있습니다</string>
     <string name="drawer_corner_tap_hint">뒤로 버튼이 없는 기기용으로 오른쪽 위 모서리를 두 번 탭합니다</string>
-    <string name="drawer_handle">세션 메뉴 열기</string>
     <string name="play_needs_you">설정 확인이 필요합니다</string>
     <string name="library_accounts">스토어 계정</string>
     <string name="library_account_sign_in">로그인</string>

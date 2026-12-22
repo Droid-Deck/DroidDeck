@@ -4808,14 +4808,9 @@
     <string name="drawer_open_steam_qam">Открыть</string>
     <string name="report_problem">Сообщить о проблеме</string>
     <string name="report_problem_hint">Отправляет журналы этой сессии для отчёта об ошибке</string>
-    <string name="drawer_hint_steam">Назад открывает это меню · Двойное «Назад» открывает меню Steam</string>
-    <string name="drawer_hint">Назад открывает это меню</string>
-    <string name="drawer_hint_button">%1$s открывает это меню</string>
-    <string name="drawer_hint_steam_inverted">Двойное «Назад» открывает это меню · Одно «Назад» открывает меню Steam</string>
     <string name="drawer_corner_tap">Касание угла открывает это меню</string>
     <string name="drawer_docked_menu_controller">Физическое управление может задействовать нижний экран</string>
     <string name="drawer_corner_tap_hint">Двойное касание правого верхнего угла — для устройств без кнопки «Назад»</string>
-    <string name="drawer_handle">Открыть меню сессии</string>
     <string name="play_needs_you">Настройки ждут вас</string>
     <string name="library_accounts">Аккаунты магазинов</string>
     <string name="library_account_sign_in">Войти</string>

@@ -4695,14 +4695,9 @@
     <string name="drawer_open_steam_qam">開く</string>
     <string name="report_problem">問題を報告</string>
     <string name="report_problem_hint">不具合報告のためにこのセッションのログを共有します</string>
-    <string name="drawer_hint_steam">戻るでこのメニュー · 戻る2回で Steam のメニューが開きます</string>
-    <string name="drawer_hint">戻るでこのメニューが開きます</string>
-    <string name="drawer_hint_button">%1$s でこのメニューが開きます</string>
-    <string name="drawer_hint_steam_inverted">戻る2回でこのメニュー · 戻る1回で Steam のメニューが開きます</string>
     <string name="drawer_corner_tap">角をタップするとこのメニューが開きます</string>
     <string name="drawer_docked_menu_controller">物理コントローラーで下画面を使えます</string>
     <string name="drawer_corner_tap_hint">戻るボタンのない端末向けに、右上隅をダブルタップします</string>
-    <string name="drawer_handle">セッションメニューを開く</string>
     <string name="play_needs_you">設定の対応が必要です</string>
     <string name="library_accounts">ストアアカウント</string>
     <string name="library_account_sign_in">サインイン</string>
