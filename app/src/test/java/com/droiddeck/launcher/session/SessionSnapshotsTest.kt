@@ -242,6 +242,22 @@ class SessionSnapshotsTest {
         assertFalse(crashed.final)
     }
 
+    @Test fun anInterruptedDumpCannotPublishARetryWithTemporaryThreadState() {
+        val fresh = File(base, "test.new").apply { mkdirs() }
+        for (exit in listOf(null, 137)) {
+            assertFalse(SessionSnapshots.dumpFailure(exit, "", fresh).final)
+        }
+        assertTrue(SessionSnapshots.dumpFailure(77, "", fresh).final)
+        File(fresh, "objects.data").createNewFile()
+        for (exit in listOf(null, 137, 77)) {
+            val interrupted = SessionSnapshots.dumpFailure(exit, "", fresh)
+            assertFalse(interrupted.untouched)
+            assertTrue(interrupted.final)
+        }
+        assertFalse(SessionSnapshots.dumpFailure(75, "", fresh).final)
+        assertFalse(SessionSnapshots.dumpFailure(1, "", fresh).final)
+    }
+
     @Test fun aSaveWithTooLittleStorageIsRefusedBeforeAnythingIsStopped() {
         assertFalse(SessionSnapshots.roomToSave(2L shl 30))
         assertTrue(SessionSnapshots.roomToSave(3L shl 30))
@@ -255,6 +271,8 @@ class SessionSnapshotsTest {
         val preflight = SessionSnapshots.Failure("the native userland is not available", untouched = true)
         assertFalse(SessionSnapshots.retried(dumpFailed, preflight)!!.untouched)
         assertTrue(SessionSnapshots.retried(preflight, preflight)!!.untouched)
+        val refused = SessionSnapshots.dumpFailure(76, "")
+        assertTrue(SessionSnapshots.retried(dumpFailed, refused)!!.final)
         assertNull(SessionSnapshots.retried(dumpFailed, null))
     }
 }
