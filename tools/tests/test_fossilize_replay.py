@@ -1,4 +1,7 @@
-"""Set FOSSILIZE_CLI to the host CLI build directory and use glslc and a Vulkan 1.3 ICD."""
+"""Set FOSSILIZE_CLI to the host CLI build directory and use glslc and a Vulkan 1.3 ICD.
+
+Set CAP_DRIVER to a Vulkan driver library to test a GPU with an older API version than the recording.
+"""
 import json
 import os
 from pathlib import Path
@@ -29,6 +32,8 @@ def set_profile(archive, minor, key, application=None):
 
 @unittest.skipUnless(os.environ.get("FOSSILIZE_CLI"), "requires a host Fossilize build")
 class RecordedApplicationTest(unittest.TestCase):
+    environment = {}
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -55,12 +60,17 @@ void main() { result = value; }
         subprocess.run([synth, "--comp", shader, "--spec", "0", "u32", "8",
                         "--multi-spec", "0", str(count - 1), "--output", path], check=True)
 
-    def replay(self, *files):
+    def run_replay(self, *files, **environment):
         tool = Path(os.environ["FOSSILIZE_CLI"]) / "fossilize-replay"
         args = [tool, "--progress", "--num-threads", "2", "--timeout-seconds", "8",
                 "--replayer-cache", self.root / "replayed", *files]
-        run = subprocess.run(args, env=dict(os.environ, MESA_SHADER_CACHE_DIR=str(self.root)),
-                             text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30, check=True)
+        return subprocess.run(args, env=dict(os.environ, MESA_SHADER_CACHE_DIR=str(self.root),
+                                             **{**self.environment, **environment}),
+                              text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
+
+    def replay(self, *files):
+        run = self.run_replay(*files)
+        self.assertEqual(run.returncode, 0, run.stdout)
         counts = re.search(r"Compile compute\s+(\d+) / (\d+), skipped (\d+), cached (\d+)", run.stdout)
         self.assertIsNotNone(counts, run.stdout)
         return tuple(map(int, counts.groups()))
@@ -131,6 +141,46 @@ void main() { result = value; }
     def test_unsupported_recording_falls_back_to_the_original_profile(self):
         set_profile(self.local, 127, (1 << 64) - 1)
         self.assertEqual(self.replay(self.download, self.local), (3, 11, 8, 0))
+
+    def test_no_driver_reports_why_the_workers_exited(self):
+        manifest = self.root / "missing.json"
+        manifest.write_text("{}")
+        run = self.run_replay(self.download, VK_DRIVER_FILES=str(manifest))
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertRegex(run.stdout, r"ERROR: Worker exited with code 1 \| .*Failed to create Vulkan device")
+
+    def test_skipped_pipelines_report_one_reason_for_all_workers(self):
+        self.synthesize(self.download, "1.3", 3000)
+        set_profile(self.download, 1, 1)
+        run = self.run_replay(self.download)
+        self.assertEqual(run.returncode, 0, run.stdout)
+        messages = [line for line in run.stdout.splitlines() if "Worker" in line]
+        self.assertTrue(messages, run.stdout)
+        self.assertLess(sum(map(len, messages)), 2500)
+        self.assertIn("SPIR-V 1.6 is only supported in Vulkan 1.3", messages[0])
+
+    def test_complete_replay_reports_no_worker(self):
+        self.assertNotIn("Worker", self.run_replay(self.download, self.local).stdout)
+
+
+@unittest.skipUnless(os.environ.get("CAP_DRIVER"), "requires a Vulkan driver library to cap")
+class OlderDriverTest(RecordedApplicationTest):
+    def setUp(self):
+        super().setUp()
+        library = self.root / "libcap.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-o", library, Path(__file__).with_name("vulkan_version_cap.c"),
+                        "-ldl"], check=True)
+        manifest = self.root / "cap.json"
+        manifest.write_text(json.dumps({"file_format_version": "1.0.1",
+                                        "ICD": {"library_path": str(library), "api_version": "1.4.0"}}))
+        self.environment = {"VK_DRIVER_FILES": str(manifest), "CAP_MINOR": "3"}
+
+    def test_dead_worker_reports_the_signal(self):
+        for number, message in ((9, "killed by signal 9"), (11, r"exited with code 2 \| .*signal 11")):
+            with self.subTest(signal=number):
+                run = self.run_replay(self.download, CAP_SIGNAL=str(number))
+                self.assertEqual(run.returncode, 1, run.stdout)
+                self.assertRegex(run.stdout, "Worker " + message)
 
 
 if __name__ == "__main__":
