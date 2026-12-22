@@ -107,6 +107,19 @@ class InputSurfaceGesturesTest {
         assertEquals(listOf("button:272:true", "button:272:false"), events)
     }
 
+    @Test fun cancelledFingersDoNotClickThroughThePanel() {
+        val second = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
+        touch(MotionEvent.ACTION_DOWN, viaPanel = true)
+        touch(MotionEvent.ACTION_POINTER_DOWN or second, fingers = 2, viaPanel = true)
+        touch(MotionEvent.ACTION_POINTER_UP or second, fingers = 2, flags = MotionEvent.FLAG_CANCELED, viaPanel = true)
+        touch(MotionEvent.ACTION_UP, viaPanel = true)
+        time += 1000
+        touch(MotionEvent.ACTION_DOWN, viaPanel = true)
+        touch(MotionEvent.ACTION_UP, flags = MotionEvent.FLAG_CANCELED, viaPanel = true)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1000))
+        assertTrue(events.toString(), events.isEmpty())
+    }
+
     @Test fun diagonalDragUsesUniformSensitivityAcrossAspectRatios() {
         val totals = listOf(2100 to 900, 900 to 2100, 900 to 900).map { (w, h) ->
             panel.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
@@ -218,16 +231,16 @@ class InputSurfaceGesturesTest {
         }
     }
 
-    private fun touch(action: Int, y: Float = 200f, fingers: Int = 1) {
+    private fun touch(action: Int, y: Float = 200f, fingers: Int = 1, flags: Int = 0, viaPanel: Boolean = false) {
         val points = Array(fingers) { i -> (200f + 100 * i) to y }
-        touchAt(pad, action, *points)
+        touchAt(if (viaPanel) panel else pad, action, *points, flags = flags, dispatch = viaPanel)
     }
 
-    private fun touchAt(target: View, action: Int, vararg points: Pair<Float, Float>) {
+    private fun touchAt(target: View, action: Int, vararg points: Pair<Float, Float>, flags: Int = 0, dispatch: Boolean = false) {
         val properties = Array(points.size) { i -> MotionEvent.PointerProperties().apply { id = i; toolType = MotionEvent.TOOL_TYPE_FINGER } }
         val coords = Array(points.size) { i -> MotionEvent.PointerCoords().apply { x = points[i].first; y = points[i].second; pressure = 1f; size = 1f } }
-        val event = MotionEvent.obtain(time - 20, time, action, points.size, properties, coords, 0, 0, 1f, 1f, 0, 0, 0, 0)
-        try { assertTrue(target.onTouchEvent(event)) } finally { event.recycle(); time += 10 }
+        val event = MotionEvent.obtain(time - 20, time, action, points.size, properties, coords, 0, 0, 1f, 1f, 0, 0, 0, flags)
+        try { assertTrue(if (dispatch) target.dispatchTouchEvent(event) else target.onTouchEvent(event)) } finally { event.recycle(); time += 10 }
     }
     private fun descendants(view: View): Sequence<View> = sequence {
         yield(view)
