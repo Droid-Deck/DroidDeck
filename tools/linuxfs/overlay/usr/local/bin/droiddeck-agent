@@ -1185,12 +1185,12 @@ def legacy_start_process(helper, custom, env, requested):
             os.close(marker)
 
 
-def legacy_launch_fd(entry, started):
-    expected = f"/memfd:droiddeck-vr-{started} (deleted)"
+def legacy_launch_fd(entry, launches):
+    expected = {f"/memfd:droiddeck-vr-{stamp} (deleted)" for stamp, _ in launches}
     try:
         for fd in (entry / "fd").iterdir():
             try:
-                if os.readlink(fd) == expected:
+                if os.readlink(fd) in expected:
                     return True
             except OSError:
                 continue
@@ -1204,10 +1204,11 @@ def legacy_start_shell(entry, helper):
     return os.path.basename(argv[0]) in (b"sh", b"bash", b"dash") and argv[1:3] == [os.fsencode(helper), b"start"]
 
 
-def legacy_launch_child(proc, fields, requested, ticks, helper, session):
+def legacy_launch_child(proc, fields, requested, ticks, helper, launches):
     if not helper:
         return False
-    if session and int(fields[3]) == session:
+    session = int(fields[3])
+    if any(session == pid for _, pid in launches):
         leader = proc / str(session) / "stat"
         try:
             began = int(leader.read_bytes().rpartition(b")")[2].split()[19])
@@ -1235,7 +1236,11 @@ def legacy_launch_child(proc, fields, requested, ticks, helper, session):
     return False
 
 
-def legacy_runtime_predates(requested, proc=Path("/proc"), require_server=False, started=0, helper=None, session=None):
+def legacy_runtime_predates(requested, proc=Path("/proc"), require_server=False, started=0, helper=None, launches=()):
+    stamps = {stamp for stamp, _ in launches}
+    if 0 < started <= requested:
+        stamps.add(started)
+    allowed = {f"DROIDDECK_VR_MENU_START_NS={stamp}".encode() for stamp in stamps}
     ticks = os.sysconf("SC_CLK_TCK")
     older_server = False
     later_compositor = False
@@ -1264,10 +1269,10 @@ def legacy_runtime_predates(requested, proc=Path("/proc"), require_server=False,
                     return False
                 markers = [item for item in env if item.startswith(b"DROIDDECK_VR_MENU_START_NS=")]
                 if markers:
-                    if not 0 < started <= requested or markers != [f"DROIDDECK_VR_MENU_START_NS={started}".encode()]:
+                    if len(markers) != 1 or markers[0] not in allowed:
                         return False
-                elif not legacy_launch_child(proc, fields, requested, ticks, helper, session):
-                    if not (session and 0 < started <= requested and legacy_launch_fd(entry, started)):
+                elif not legacy_launch_child(proc, fields, requested, ticks, helper, launches):
+                    if not (launches and legacy_launch_fd(entry, launches)):
                         return None if env == [b""] and 0 < started <= requested else False
                 older_server = True
             else:
@@ -1299,7 +1304,9 @@ def legacy_helper_holds_lock(pid, lock):
     return False
 
 
-def legacy_launch_holds_lock(leader, lock, helper, requested, completed=None, started=None):
+def legacy_launch_holds_lock(leader, lock, helper, requested, launches=()):
+    sessions = {pid for _, pid in launches}
+    allowed = {f"DROIDDECK_VR_MENU_START_NS={stamp}".encode() for stamp, _ in launches}
     if leader and legacy_helper_holds_lock(leader, lock):
         return True
     # Workers may create their own session or outlive the original shell.
@@ -1317,14 +1324,14 @@ def legacy_launch_holds_lock(leader, lock, helper, requested, completed=None, st
         except (OSError, IndexError, ValueError):
             continue
         pid = int(entry.name)
-        if session == leader or (session == completed and not (entry.parent / str(session)).exists()):
+        if session == leader or (session in sessions and not (entry.parent / str(session)).exists()):
             pending.append(pid)
-        elif started and legacy_helper_holds_lock(pid, lock):
+        elif launches and legacy_helper_holds_lock(pid, lock):
             try:
                 env = (entry / "environ").read_bytes().split(b"\0")
                 markers = [item for item in env if item.startswith(b"DROIDDECK_VR_MENU_START_NS=")]
-                if markers == [f"DROIDDECK_VR_MENU_START_NS={started}".encode()] or (
-                        not markers and legacy_launch_fd(entry, started)):
+                if (len(markers) == 1 and markers[0] in allowed) or (
+                        not markers and legacy_launch_fd(entry, launches)):
                     return True
             except OSError:
                 pass
@@ -1377,8 +1384,6 @@ def legacy_menu_action(helper, action, requested, timeout):
             starting = json.loads(pending.read_text())
             if starting[0] != helper:
                 return None, ""
-            if requested < starting[1]:
-                return 0, ""
         started = state / "started-ns"
         stopped = state / "stopped-ns"
         launch = state / "menu-launch-ns"
@@ -1386,7 +1391,17 @@ def legacy_menu_action(helper, action, requested, timeout):
         latest_start = int(started.read_text()) if started.exists() else 0
         launched_at = int(launch.read_text()) if launch.exists() else latest_start
         latest_stop = int(stopped.read_text()) if stopped.exists() else 0
+        if starting and requested < starting[1]:
+            if requested > latest_stop:
+                write_json(stopped, requested)
+            return 0, ""
         accepted = state / "menu-accepted"
+        workers = state / "menu-workers"
+        launches = []
+        if custom and workers.exists():
+            owner, attempts = json.loads(workers.read_text())
+            if owner == helper:
+                launches = attempts
 
         def record_start(stamp, origin, session):
             if session:
@@ -1402,6 +1417,10 @@ def legacy_menu_action(helper, action, requested, timeout):
                 record_start(stamp, origin, session)
                 latest_start, launched_at = stamp, origin
             accepted.unlink()
+        if custom and not launches and latest_stop < launched_at <= latest_start and override.exists():
+            record = json.loads(override.read_text())
+            if isinstance(record, list) and len(record) == 3 and record[:2] == [helper, launched_at]:
+                launches.append(record[1:])
         if action == "start":
             if requested <= latest_stop or requested < latest_start:
                 return 75, ""
@@ -1413,6 +1432,9 @@ def legacy_menu_action(helper, action, requested, timeout):
                     if custom:
                         # Stop must be able to cancel a blocking Start. Keep other Starts serialized.
                         write_json(pending, [helper, requested, child.pid])
+                        # A timed-out helper can leave workers, and a later Start can silently reuse any of them.
+                        launches.append([requested, child.pid])
+                        write_json(workers, [helper, launches])
                         fcntl.flock(menu, fcntl.LOCK_UN)
                     stdout, stderr = child.communicate(timeout=max(0, deadline - time.monotonic()))
                 except (OSError, subprocess.TimeoutExpired):
@@ -1450,24 +1472,21 @@ def legacy_menu_action(helper, action, requested, timeout):
             offset = time.time_ns() - time.clock_gettime_ns(time.CLOCK_BOOTTIME)
             # A clock rollback can put an existing marker in the future. Require boot-clock evidence.
             require_server = marked >= requested + offset
-        session = None
         if starting and latest_stop < starting[1]:
-            launched_at, session = starting[1:]
-        elif custom and latest_stop < launched_at <= latest_start and override.exists():
-            record = json.loads(override.read_text())
-            if isinstance(record, list) and len(record) == 3 and record[:2] == [helper, launched_at]:
-                session = record[2]
+            launched_at = starting[1]
+            if starting[1:] not in launches:
+                launches.append(starting[1:])
+        later = [entry for entry in launches if entry[0] > requested]
+        launches = [(stamp, pid) for stamp, pid in launches if 0 < stamp <= requested]
         if custom:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                if not legacy_launch_holds_lock(starting[2] if starting else None, lock, helper, requested,
-                                                completed=None if starting else session,
-                                                started=launched_at if session else None):
+                if not legacy_launch_holds_lock(starting[2] if starting else None, lock, helper, requested, launches):
                     return None, ""
                 require_server = False
         predates = legacy_runtime_predates(requested, require_server=require_server, started=launched_at,
-                                           helper=helper if custom else None, session=session)
+                                           helper=helper if custom else None, launches=launches)
         if predates is None:
             return None, ""
         if not predates:
@@ -1477,8 +1496,13 @@ def legacy_menu_action(helper, action, requested, timeout):
             fcntl.flock(lock, fcntl.LOCK_UN)
         done = subprocess.run(["sh", helper, "stop"], stdin=subprocess.DEVNULL, capture_output=True,
                               timeout=max(0, deadline - time.monotonic()), pass_fds=() if custom else (lock.fileno(),))
-        if custom and done.returncode == 0 and requested > latest_stop:
-            write_json(stopped, requested)
+        if custom and done.returncode == 0:
+            if requested > latest_stop:
+                write_json(stopped, requested)
+            if later:
+                write_json(workers, [helper, later])
+            elif launches:
+                workers.unlink(missing_ok=True)
         return done.returncode, ""
 
 

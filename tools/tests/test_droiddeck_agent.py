@@ -476,6 +476,58 @@ class AgentTest(unittest.TestCase):
                         time.sleep(0.01)
                 self.assertTrue((state / "done").exists())
 
+    def test_skipped_stop_outlives_failed_pending_start(self):
+        runtime = self.dir / "runtime"
+        state = runtime / "droiddeck-steamvr"
+        helper = self.vr_helper('state="$XDG_RUNTIME_DIR/droiddeck-steamvr"\n'
+                                'case "$1" in start) touch "$state/ready"; '
+                                'for i in $(seq 1 250); do test ! -e "$state/fail" || exit 9; sleep 0.02; done ;; '
+                                'stop) touch "$state/cancel" ;; esac\n')
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime)}):
+            results = []
+            worker = threading.Thread(target=lambda: results.append(agent.legacy_menu_action(str(helper), "start", 300, 8)))
+            worker.start()
+            try:
+                deadline = time.monotonic() + 4
+                while not (state / "ready").exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertTrue((state / "ready").exists())
+                for stamp in (200, 150):
+                    self.assertEqual(0, agent.legacy_menu_action(str(helper), "stop-before", stamp, 2)[0])
+                self.assertFalse((state / "cancel").exists())
+            finally:
+                (state / "fail").touch()
+                worker.join(timeout=6)
+            self.assertEqual([(9, "")], results)
+            self.assertEqual("200", (state / "stopped-ns").read_text())
+            self.assertEqual(75, agent.legacy_menu_action(str(helper), "start", 100, 1)[0])
+
+    def test_timeout_keeps_worker_identity_until_stop_succeeds(self):
+        runtime = self.dir / "runtime"
+        state = runtime / "droiddeck-steamvr"
+        helper = self.vr_helper('state="$XDG_RUNTIME_DIR/droiddeck-steamvr"\n'
+                                'case "$1" in stop) test -e "$state/retry" || exit 9; touch "$state/cancel" ;; start)\n'
+                                'setsid sh -c \'exec 9>"$1/start.lock"; flock -n 9 || exit 89; touch "$1/ready"; '
+                                'for i in $(seq 1 300); do test ! -e "$1/cancel" || break; sleep 0.02; done; '
+                                'touch "$1/done"\' worker "$state" >/dev/null 2>&1 &\nwait ;; esac\n')
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime)}):
+            try:
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    agent.legacy_menu_action(str(helper), "start", 100, 1)
+                self.assertTrue((state / "ready").exists())
+                self.assertFalse((state / "started-ns").exists())
+                self.assertEqual(9, agent.legacy_menu_action(str(helper), "stop-before", 200, 2)[0])
+                self.assertFalse((state / "stopped-ns").exists())
+                (state / "retry").touch()
+                self.assertEqual(0, agent.legacy_menu_action(str(helper), "stop-before", 300, 2)[0])
+                self.assertTrue((state / "cancel").exists())
+                self.assertFalse((state / "menu-workers").exists())
+            finally:
+                (state / "cancel").touch()
+                deadline = time.monotonic() + 3
+                while not (state / "done").exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+
     def test_legacy_start_reacquire_shares_the_request_deadline(self):
         import fcntl
         runtime = self.dir / "runtime"
@@ -578,7 +630,7 @@ class AgentTest(unittest.TestCase):
                 agent, "VR_HELPER", os.environ["DROIDDECK_VR_HELPER"]), patch.object(
                 agent, "legacy_runtime_predates", return_value=False) as older:
             self.assertEqual(75, self.ask(req)["exitCode"])
-            older.assert_called_once_with(123, require_server=False, started=0, helper=None, session=None)
+            older.assert_called_once_with(123, require_server=False, started=0, helper=None, launches=[])
             self.assertFalse(stopped.exists())
             older.return_value = True
             with (runtime / "droiddeck-steamvr/start.lock").open("a") as lock:
@@ -646,14 +698,20 @@ class AgentTest(unittest.TestCase):
             self.assertEqual(0, agent.main(stop))
             self.assertTrue(stopped.exists())
 
+    def test_silent_repeat_start_keeps_the_original_launch_marker(self):
+        self.check_reused_launch("")
+
     def test_reused_legacy_launch_keeps_original_marker_for_late_server(self):
+        self.check_reused_launch("DroidDeck SteamVR is already running")
+
+    def check_reused_launch(self, message):
         proc = self.dir / "proc"
         pid = proc / "100"
         pid.mkdir(parents=True)
         stopped = self.dir / "stopped"
         self.vr_helper('case "$1" in lifecycle) exit 2 ;; start) '
-                       'if [ "$DROIDDECK_VR_MENU_START_NS" != 100 ]; then echo "DroidDeck SteamVR is already running"; fi ;; '
-                       'stop) touch "%s" ;; esac\n' % stopped)
+                       'if [ "$DROIDDECK_VR_MENU_START_NS" != 100 ]; then printf "%%s" "%s"; fi ;; '
+                       'stop) touch "%s" ;; esac\n' % (message, stopped))
         original = agent.legacy_runtime_predates
         with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.dir / "runtime")}), patch.object(
                 agent, "legacy_runtime_predates", side_effect=lambda stamp, **kw: original(stamp, proc, **kw)):

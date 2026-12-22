@@ -928,8 +928,16 @@ public final class PadBridge {
             return false;
         }
         if (event.getAction() != MotionEvent.ACTION_MOVE) return false;
+        float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
+        float hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
+        if (capture != null) {
+            if (capture.suppressHat(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, hatX, menu)) hatX = 0f;
+            if (capture.suppressHat(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, hatY, menu)) hatY = 0f;
+        }
+        boolean waiting = controllersSettling && playerSlot(device.getId()) < 0 && !pressesHat(hatX, hatY);
+        if (waiting && capture == null) return true;
         int side = JoyCon.side(device);
-        boolean rxRyStick = side < 0 && Boolean.TRUE.equals(rightStickUsesRxRy(event, device, rightStickLayouts));
+        boolean rxRyStick = side < 0 && Boolean.TRUE.equals(rightStickUsesRxRy(event, device, rightStickLayouts, !waiting));
         float lx = event.getAxisValue(MotionEvent.AXIS_X);
         float ly = event.getAxisValue(MotionEvent.AXIS_Y);
         float rx = event.getAxisValue(rxRyStick ? MotionEvent.AXIS_RX : MotionEvent.AXIS_Z);
@@ -947,8 +955,6 @@ public final class PadBridge {
                 || hasAxis(device, source, MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS));
         float lt = hasLeft ? triggerValue(event, device, wired, rxRyStick, true) : 0f;
         float rt = hasRight ? triggerValue(event, device, wired, rxRyStick, false) : 0f;
-        float hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X);
-        float hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y);
         if (capture != null) {
             // A Joy-Con can switch from VR input to PadBridge while its stick is captured.
             float captureDeadZone = side >= 0 ? joyConCaptureDeadZone() : stickDeadZone;
@@ -956,11 +962,8 @@ public final class PadBridge {
             if (side < 0 && capture.suppressStick(RIGHT_STICK, rx, ry, stickDeadZone, menu)) rx = ry = 0f;
             if (hasLeft && capture.suppressAxis(KeyEvent.KEYCODE_BUTTON_L2, lt != 0f, menu)) lt = 0f;
             if (hasRight && capture.suppressAxis(KeyEvent.KEYCODE_BUTTON_R2, rt != 0f, menu)) rt = 0f;
-            if (capture.suppressHat(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, hatX, menu)) hatX = 0f;
-            if (capture.suppressHat(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, hatY, menu)) hatY = 0f;
-            if (menu || !focused) return true;
+            if (waiting || menu || !focused) return true;
         }
-        if (controllersSettling && playerSlot(device.getId()) < 0 && !pressesHat(hatX, hatY)) return true;
         int slot = inputSlotFor(device);
         if (slot < 0) return false;
         if (event.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD) {
@@ -1111,6 +1114,11 @@ public final class PadBridge {
     }
 
     public static Boolean rightStickUsesRxRy(MotionEvent event, InputDevice device, Map<Integer, Boolean> layouts) {
+        return rightStickUsesRxRy(event, device, layouts, true);
+    }
+
+    private static Boolean rightStickUsesRxRy(MotionEvent event, InputDevice device, Map<Integer, Boolean> layouts,
+                                              boolean remember) {
         int source = event.getSource();
         if (wiredXboxLayout(device, source)) return true;
         boolean hasRxRy = hasAxis(device, source, MotionEvent.AXIS_RX)
@@ -1127,7 +1135,7 @@ public final class PadBridge {
                 && nearCentre(device, source, event, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ);
         if (rxRyEvidence == zRzEvidence) return null;
         boolean useRxRy = rxRyEvidence;
-        layouts.put(device.getId(), useRxRy);
+        if (remember) layouts.put(device.getId(), useRxRy);
         return useRxRy;
     }
 

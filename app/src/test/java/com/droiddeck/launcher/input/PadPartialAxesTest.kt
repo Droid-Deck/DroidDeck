@@ -126,6 +126,19 @@ class PadPartialAxesTest {
         assertEquals(-0.6f, pad().rightY)
     }
 
+    @Test fun ignoredMotionDuringDiscoveryCannotChooseTheRightStickLayout() {
+        val device = device(MotionEvent.AXIS_RX, MotionEvent.AXIS_RY, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ)
+        bridge.controllerAdded()
+        motion(device, MotionEvent.AXIS_Z to -1f, MotionEvent.AXIS_RZ to -1f)
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(PadBridge.CONTROLLER_SETTLE_MS))
+        motion(device, MotionEvent.AXIS_RX to -1f, MotionEvent.AXIS_RY to -1f)
+        assertEquals(0f, pad().rightX)
+        assertEquals(0f, pad().rightY)
+        motion(device, MotionEvent.AXIS_Z to 0.7f, MotionEvent.AXIS_RZ to -0.8f)
+        assertEquals(0.7f, pad().rightX)
+        assertEquals(-0.8f, pad().rightY)
+    }
+
     @Test fun bothPairsUseThePairAtRestNearCentreAsTheStick() {
         val device = device(MotionEvent.AXIS_RX, MotionEvent.AXIS_RY, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ)
         motion(device, MotionEvent.AXIS_RX to -1f, MotionEvent.AXIS_RY to -1f,
