@@ -81,6 +81,17 @@ class PortsTest {
         PortsState.markDelivered(app, key, target.path)
         shadowOf(android.os.Looper.getMainLooper()).idle()
         assertTrue(PortsState.deliveredAny("folder-only", listOf(need), apk))
+        val zipNamedDir = tmp.newFolder("MGR.zip")
+        assertTrue(PortData.acceptsDelivery(zipNamedDir.path, need, apk))
+        PortsState.markDelivered(app, key, zipNamedDir.path)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertTrue(PortsState.deliveredAny("folder-only", listOf(need), apk))
+        PortsState.markDelivered(app, key, target.path)
+        val nested = target.resolve("GameData/sub").apply { mkdirs() }
+        PortsState.markPartial(app, nested.path)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertFalse(PortsState.deliveredAny("folder-only", listOf(need), apk))
+        assertFalse(PortMatch.holdsGame(target, need) { PortPartial.isTreePartial(PortsState.partial, it) })
     }
 
     @get:Rule val tmp = TemporaryFolder()

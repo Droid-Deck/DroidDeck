@@ -37,7 +37,7 @@ object PortData {
         need?.zipOk != false || (need.fileName == null && openSa2UsesZip(apk))
 
     internal fun acceptsDelivery(path: String, need: PortCatalog.DataNeed?, apk: PortCatalog.Apk?): Boolean =
-        !path.endsWith(".zip", ignoreCase = true) || allowsZip(need, apk) ||
+        File(path).isDirectory || !path.endsWith(".zip", ignoreCase = true) || allowsZip(need, apk) ||
             need?.fileName?.substringAfterLast('/')?.equals(File(path).name, ignoreCase = true) == true
 
     internal data class OpenSa2Input(val file: File, val isZip: Boolean)

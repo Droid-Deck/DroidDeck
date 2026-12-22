@@ -50,8 +50,10 @@ object PortsState {
 
     fun deliveredAny(portId: String, needs: List<PortCatalog.DataNeed> = emptyList(), apk: PortCatalog.Apk? = null) =
         delivered.any { (key, path) ->
-            key.startsWith("$portId|") && !isPartial(path) &&
-                PortData.acceptsDelivery(path, needs.firstOrNull { deliveryKey(portId, it) == key }, apk)
+            if (!key.startsWith("$portId|")) return@any false
+            val need = needs.firstOrNull { deliveryKey(portId, it) == key }
+            val incomplete = if (need?.wholeFolder == true) PortPartial.isTreePartial(partial, path) else isPartial(path)
+            !incomplete && PortData.acceptsDelivery(path, need, apk)
         }
 
     var partial by mutableStateOf<Set<String>>(emptySet())

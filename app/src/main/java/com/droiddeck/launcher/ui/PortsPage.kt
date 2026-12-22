@@ -788,11 +788,12 @@ private fun rememberFiles(row: PortRow, need0: PortCatalog.DataNeed?, apk: PortC
         } else {
             onDisk = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching {
+                    val dirPartial = if (need?.wholeFolder == true) { path: String -> PortPartial.isTreePartial(unfinished, path) } else partial
                     val delivered = recorded?.let(::File)?.takeIf {
-                        if (it.isDirectory) PortMatch.holdsGame(it, need, partial) else need?.wholeFolder != true && !partial(it.path)
+                        if (it.isDirectory) PortMatch.holdsGame(it, need, dirPartial) else need?.wholeFolder != true && !partial(it.path)
                     }
                     delivered?.path
-                        ?: listOfNotNull(portTarget, staging).firstOrNull { PortMatch.holdsGame(it, need, partial) }?.path
+                        ?: listOfNotNull(portTarget, staging).firstOrNull { PortMatch.holdsGame(it, need, dirPartial) }?.path
                         ?: zip.takeIf { !partial(it.path) && zipFits && zipHoldsGame(it, need) }?.path
                 }.getOrNull()
             }
