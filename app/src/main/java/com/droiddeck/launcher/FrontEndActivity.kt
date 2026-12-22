@@ -1041,10 +1041,18 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         } else shortcutLibraryScanning = false
         gameLinkReading = false
         gameLinkTried = false
-        soundtrackLaunch = false
+        shortcutLaunch = false
+        val userAppKey = com.droiddeck.launcher.frontend.UserAppShortcuts.read(request)
+        if (userAppKey != null) {
+            shortcutLaunch = true
+            request.data = null
+            request.action = Intent.ACTION_MAIN
+            handleUserAppLink(userAppKey, request)
+            return
+        }
         val soundtrackId = com.droiddeck.launcher.frontend.SoundtrackShortcuts.read(request)
         if (soundtrackId != null) {
-            soundtrackLaunch = true
+            shortcutLaunch = true
             navRequest = if ("soundtracks" !in com.droiddeck.launcher.ui.NavTabs.hidden) "sound:$soundtrackId" else "app:$soundtrackId"
             request.data = null
             request.action = Intent.ACTION_MAIN
@@ -1418,6 +1426,24 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
     }
 
+    private fun launchUserApp(app: com.droiddeck.launcher.runtime.UserApps.App) {
+        app.args.firstOrNull()?.let { Library.flatpakNames[it] = app.name }
+        launchProgram(app.program, app.args.toTypedArray())
+    }
+
+    private fun handleUserAppLink(key: String, request: Intent) {
+        val context = applicationContext
+        Thread({
+            val app = runCatching { com.droiddeck.launcher.runtime.UserApps.list(context) }.getOrDefault(emptyList())
+                .firstOrNull { it.key == key }
+            ui.post {
+                if (intent !== request || isFinishing || isDestroyed) return@post
+                if (app == null) android.widget.Toast.makeText(this, R.string.user_apps_gone, android.widget.Toast.LENGTH_LONG).show()
+                else launchUserApp(app)
+            }
+        }, "user-app-link").start()
+    }
+
     private fun chooseGameShortcut(game: Library.SteamGame) {
         setResult(RESULT_OK, com.droiddeck.launcher.frontend.GameShortcuts.result(this, game))
         finish()
@@ -1709,10 +1735,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         },
                         onDesktop = { startDesktopSession() },
                         onEmulator = { e -> launchProgram(e.program) },
-                        onUserApp = { app ->
-                            app.args.firstOrNull()?.let { Library.flatpakNames[it] = app.name }
-                            launchProgram(app.program, app.args.toTypedArray())
-                        },
+                        onUserApp = { app -> launchUserApp(app) },
+                        onUserAppShortcut = { app -> com.droiddeck.launcher.frontend.UserAppShortcuts.pin(this, app) },
                         onBattleNet = { openBattleNet() },
                         onFlatpakApp = { id, name ->
                             Library.flatpakNames[id] = name
@@ -2247,14 +2271,14 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
     }
 
-    private var soundtrackLaunch = false
+    private var shortcutLaunch = false
 
     // A restarted launcher starts before the old one stops, so each clears the hooks only if they are still its own.
     private val libraryHook: () -> Unit = { refreshAddedGames(); refresh() }
     private val battleNetHook: (List<String>) -> Unit = { args -> openBattleNet(args) }
 
     private fun startSteamAtStartupIfEnabled(cold: Boolean = false) {
-        if (soundtrackLaunch || intent.getBooleanExtra(EXTRA_RESTARTED, false)) return
+        if (shortcutLaunch || intent.getBooleanExtra(EXTRA_RESTARTED, false)) return
         if (intent.action != Intent.ACTION_MAIN && !(cold && intent.action == null)) return
         if (isFinishing || isDestroyed) return
         // The automatic start must not replace a start the user already asked for.
