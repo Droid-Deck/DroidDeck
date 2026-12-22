@@ -1494,6 +1494,12 @@ def online_record(adb: str, serial: str) -> dict:
     return leases.snapshot(adb, serial)[1].get("online") or {}
 
 
+def steam_alive(adb: str, serial: str) -> bool:
+    """Whether a Steam client process exists, whatever the app's session is doing."""
+    return leases.shell(adb, serial, """all=$(ps -A -o ARGS) && [ -n "$all" ] || exit 1
+if echo "$all" | grep -qE '(^|/)steam( |$)'; then echo yes; else echo no; fi""") != "no"
+
+
 def steam_offline(adb: str, serial: str, timeout: float = 30) -> dict:
     """Set offline mode. The online device also waits for Steam's log to say it signed out, then gives the claim up."""
     claim = online_record(adb, serial)
@@ -1514,8 +1520,8 @@ def steam_offline(adb: str, serial: str, timeout: float = 30) -> dict:
         entry = response["signIn"] or {}
         if entry.get("state") == "Logged Off" and entry != claim["before"]:
             return True
-        # Steam is reported as not running before it has exited, and a desktop session can start or run it meanwhile.
-        return not response.get("steamRunning") and get_state(adb, serial)["session"].get("phase") in {"IDLE", "FAILED"}
+        # The app reports Steam as not running before it has exited, and while a desktop session runs it.
+        return not response.get("steamRunning") and not steam_alive(adb, serial)
 
     while claim and not signed_out():
         if time.monotonic() >= deadline:

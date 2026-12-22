@@ -166,7 +166,8 @@ class OnlineDeviceTest(unittest.TestCase):
     def setUp(self):
         self.status = {"ok": True, "steamRunning": True, "offlineNow": False}
         self.sign_in("Logged On")
-        self.requests, self.held, self.session, self.record = [], [], {"phase": "IDLE"}, {"id": "any"}
+        self.requests, self.held, self.session, self.record = [], [], {}, {"id": "any"}
+        self.alive = False
         self.log_after_switch = None
         self.guard = unittest.mock.Mock(return_value={"status": "available"})
         self.claim = unittest.mock.Mock(return_value=[])
@@ -176,6 +177,7 @@ class OnlineDeviceTest(unittest.TestCase):
                                    (ctl.time, "monotonic", lambda: next(clock)),
                                    (ctl, "online_record", lambda *_: self.record),
                                    (ctl, "open_game_link", lambda *_: None),
+                                   (ctl, "steam_alive", lambda *_: self.alive),
                                    (ctl.leases, "online_elsewhere", lambda *_: (self.held, []))):
             patcher = unittest.mock.patch.object(owner, name, value)
             patcher.start()
@@ -269,13 +271,15 @@ class OnlineDeviceTest(unittest.TestCase):
         with self.assertRaisesRegex(ctl.ControlError, "not confirmed signing out"):
             ctl.steam_offline("adb", "s")
 
-    def test_a_stopping_or_newer_session_is_not_signed_out_yet(self):
+    def test_a_steam_client_that_is_still_exiting_is_not_signed_out_yet(self):
         self.status["steamRunning"] = False
-        for phase in ("STOPPING", "STARTING_GUEST", "READY"):
+        self.alive = True
+        for phase in ("STOPPING", "READY", "IDLE", "FAILED"):
             self.session = {"phase": phase, "mode": "lxqt"}
             with self.assertRaisesRegex(ctl.ControlError, "not confirmed signing out"):
                 ctl.release("adb", "s")
-        self.session = {"phase": "IDLE"}
+        self.alive = False
+        self.session = {"phase": "READY", "mode": "lxqt"}
         self.assertTrue(ctl.release("adb", "s")["steamOffline"])
 
     def test_claim_made_in_another_build_is_not_cleared_through_this_one(self):
@@ -312,6 +316,19 @@ class OnlineDeviceTest(unittest.TestCase):
             self.run_command("resume")
         self.status["offlineNow"] = True
         self.run_command("launch", app_id=7)
+
+
+class SteamAliveTest(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux"), "runs the device's script")
+    def test_only_the_client_itself_counts(self):
+        wrapper = "gamescopereaper -- /data/x/bin/droiddeck-session steam"
+        for lines, alive in ((["steam -gamepadui -steamdeck"], True), (["FEX /root/steamrt64/steam -silent"], True),
+                             ([wrapper, "python3 /data/x/steam-compatibility /root/Steam"], False)):
+            def run(adb, serial, script):
+                table = "ps() { cat <<'EOF'" + chr(10) + chr(10).join(lines) + chr(10) + "EOF" + chr(10) + "}" + chr(10)
+                return subprocess.run(["sh", "-c", table + script], capture_output=True, text=True, check=True).stdout.strip()
+            with unittest.mock.patch.object(ctl.leases, "shell", side_effect=run):
+                self.assertEqual(alive, ctl.steam_alive("adb", "s"), lines)
 
 
 DUMP = {"ok": True, "windows": [
