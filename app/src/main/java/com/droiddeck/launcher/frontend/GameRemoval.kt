@@ -10,10 +10,11 @@ import java.io.File
 import java.util.Locale
 
 object GameRemoval {
-    enum class Kind { STORE, SHORTCUT, LAUNCHER }
+    enum class Kind { STORE, SHORTCUT, LAUNCHER, FOREIGN }
 
     fun kind(game: Library.SteamGame): Kind = when {
         game.library == Library.EPIC_LAUNCHER || game.library == Library.BATTLENET_LAUNCHER -> Kind.LAUNCHER
+        game.library == Library.STEAM_SHORTCUT -> Kind.FOREIGN
         game.library == Library.ADDED && game.source == Library.ADDED -> Kind.SHORTCUT
         else -> Kind.STORE
     }

@@ -5182,6 +5182,9 @@
     <string name="npu_reset_title">Hochskalierung von %1$s zurücksetzen?</string>
     <string name="npu_reset_body">Die Hochskalierung für dieses Spiel wird ausgeschaltet.</string>
     <string name="npu_recheck">NPU erneut prüfen</string>
+    <string name="library_non_steam_games">Nicht-Steam-Spiele</string>
+    <string name="library_non_steam_game">Nicht-Steam-Spiel</string>
+    <string name="edit_launch_options_shortcut_hint">Diese Startoptionen verwaltet Steam für seine eigenen Verknüpfungen. Ändere sie in Steam.</string>
     <string name="apps_add_to_steam">Zu Steam hinzufügen</string>
     <string name="apps_remove_from_steam">Von Steam entfernen</string>
     <string name="apps_steam_pairing_required">Kopple „Debugging über WLAN“ in den DroidDeck-Einstellungen → Leistung → Arbeitsspeicher und starte Steam dann neu.</string>
