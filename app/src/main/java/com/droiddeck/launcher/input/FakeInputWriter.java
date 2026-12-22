@@ -97,6 +97,7 @@ public class FakeInputWriter {
     public static final int PAD_TYPE_XBOX = 2;
     public static final int PAD_TYPE_DS4 = 3;
     public static final int PAD_TYPE_DUALSENSE = 4;
+    public static final int PAD_TYPE_SWITCH_PRO = 6;
     public static final int PAD_TYPE_MOUSE = 5;
 
     public static final short REL_X = 0x00;
@@ -747,15 +748,21 @@ public class FakeInputWriter {
 
         try {
             eventFile.getParentFile().mkdirs();
-            if (!eventFile.exists()) {
-                eventFile.createNewFile();
-            }
+            boolean existed = eventFile.exists();
             if (!activateRingSlot()) {
                 if (eventFile.exists()) {
                     eventFile.delete();
                 }
                 Log.e(TAG, "Failed to open fake input mmap ring: " + eventFile.getAbsolutePath());
                 return false;
+            }
+            if (!existed) {
+                try {
+                    eventFile.createNewFile();
+                } catch (IOException e) {
+                    deactivateRingSlot();
+                    throw e;
+                }
             }
             isOpen = true;
             Log.i(TAG, "Opened fake input: " + eventFile.getAbsolutePath());
@@ -850,6 +857,10 @@ public class FakeInputWriter {
 
     public synchronized void destroy() {
         destroyed = true;
+        release();
+    }
+
+    public synchronized void release() {
         reset();
         close();
         deactivateRingSlot();

@@ -60,6 +60,7 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | Swipe between pages | Settings › Launcher (`droiddeck://settings/launcher`) | gesture |
 | Controller haptics | Settings › Launcher (`droiddeck://settings/launcher`) | vibration, rumble |
 | Dual screen launcher | Settings › Launcher (`droiddeck://settings/launcher`) | thor, second screen, bottom screen |
+| Android app screen | Settings › Launcher (`droiddeck://settings/launcher`) | android apps, primary screen, secondary screen, ask, launch |
 | Warn when storage is low | Settings › Launcher (`droiddeck://settings/launcher`) |  |
 | Show my game on Discord | Settings › Launcher (`droiddeck://settings/launcher`) | discord, rich presence, status, activity |
 | SteamGridDB API key | Settings › Launcher (`droiddeck://settings/launcher`) | artwork, steamgriddb |
@@ -114,6 +115,7 @@ Links of the form `droiddeck://settings/<section>` open a Settings section direc
 | On-screen layout | In-game menu › Controller | touch layout, edit layout, on-screen, osc |
 | Controller mappings | In-game menu › Controller | remap, mapping, bindings, buttons, per game, profile |
 | PC keyboard | In-game menu › Controller | keyboard, typing |
+| Desktop text fields | In-game menu › Controller | desktop, keyboard, pc, android, default, ime |
 | Report a problem | In-game menu › Session | logs, log, bug, crash, share, zip |
 | Background behavior | In-game menu › Session | sleep, background, native, resume |
 

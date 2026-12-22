@@ -145,6 +145,7 @@ internal object SettingsIndex {
         s(SettingsSection.LAUNCHER, R.string.setup_page_swipe, "gesture"),
         s(SettingsSection.LAUNCHER, R.string.setup_controller_haptics, "vibration", "rumble"),
         s(SettingsSection.LAUNCHER, R.string.setup_dual_screen_launcher, "thor", "second screen", "bottom screen"),
+        s(SettingsSection.LAUNCHER, R.string.setup_android_app_display, "android apps", "primary screen", "secondary screen", "ask", "launch"),
         s(SettingsSection.LAUNCHER, R.string.setup_low_storage_warning),
         SettingsEntry(
             SettingsPlace.SETTINGS, R.string.setup_discord_presence, section = SettingsSection.LAUNCHER,
@@ -184,6 +185,7 @@ internal object SettingsIndex {
         d(R.string.drawer_page_controller, R.string.flow_layout, "touch layout", "edit layout", "on-screen", "osc"),
         d(R.string.drawer_page_controller, R.string.flow_buttons, "remap", "mapping", "bindings", "buttons", "per game", "profile"),
         d(R.string.drawer_page_controller, R.string.drawer_pc_keyboard, "keyboard", "typing"),
+        d(R.string.drawer_page_controller, R.string.drawer_desktop_keyboard, "desktop", "keyboard", "pc", "android", "default", "ime"),
         d(R.string.mode_session, R.string.report_problem, "logs", "log", "bug", "crash", "share", "zip"),
         d(R.string.mode_session, R.string.mode_suspend, "sleep", "background", "native", "resume"),
 

@@ -190,15 +190,32 @@ internal class XrealControl(
         require(model.supportsDisplayMode(mode))
         val stereo = mode == 5
         set(XrealProtocol.SET_INPUT, if (stereo) 1 else 0)
+        if (model === XrealModel.ONE) {
+            switchOne(stereo)
+            return mode
+        }
         val current = awaitDisplay { (it == 5) == stereo }
         if (current == mode || stereoOnly) return current
         set(XrealProtocol.SET_DISPLAY, mode)
         return awaitDisplay { it == mode }
     }
-    private fun awaitDisplay(matches: (Int) -> Boolean): Int {
+    // The One can keep its 2D display mode after SET_INPUT. It reports busy (error 5001) while that is pending.
+    private fun switchOne(stereo: Boolean) {
+        var requested = false
+        awaitDisplay(fromInput = false) { current ->
+            if ((current == 5) == stereo) return@awaitDisplay true
+            if (stereo && !requested) {
+                val reply = exchange(XrealProtocol.SET_DISPLAY, 5)
+                if (XrealProtocol.acknowledged(reply)) requested = true
+                else if (!XrealProtocol.busy(reply)) notAcknowledged(XrealProtocol.SET_DISPLAY, reply)
+            }
+            false
+        }
+    }
+    private fun awaitDisplay(fromInput: Boolean = stereoOnly, matches: (Int) -> Boolean): Int {
         val deadline = System.nanoTime() + 8_000_000_000L
         repeat(40) {
-            if (stereoOnly) {
+            if (fromInput) {
                 stereoDisplay().let { if (matches(it)) return it }
             } else {
                 val reply = exchange(XrealProtocol.GET_DISPLAY)
@@ -214,7 +231,9 @@ internal class XrealControl(
     }
     fun set(command: Int, value: Int) {
         val reply = exchange(command, value)
-        if (!XrealProtocol.acknowledged(reply)) throw IOException("XREAL command %04x was not acknowledged: %s".format(
-            command, reply.take(32).joinToString("") { "%02x".format(it) }))
+        if (!XrealProtocol.acknowledged(reply)) notAcknowledged(command, reply)
     }
+    private fun notAcknowledged(command: Int, reply: ByteArray): Nothing =
+        throw IOException("XREAL command %04x was not acknowledged: %s".format(
+            command, reply.take(32).joinToString("") { "%02x".format(it) }))
 }

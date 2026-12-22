@@ -78,7 +78,20 @@ ship gamescope's WSI layer (Moonlight lists the host's in its manifest) run it w
 the sandbox it stopped Moonlight at its first swapchain with "Creating swapchain for
 non-Gamescope swapchain". Without the layer Mesa waits for Xwayland before presenting again
 (`vk_xwayland_wait_ready=true`), as gamescope turns that wait off for its children. The
-launcher also starts a session bus when there is none. On the Linux desktop, the apps' exported
+launcher also starts a session bus when there is none.
+
+Flatpak's `host` permission skips `/root`,
+since a desktop's homes live under `/home`, but the session's home is `/root`. An app granted `host`
+and not `home` is therefore also given `home` in the same mode, which brings in the session's mounts
+there, such as `/root/ROMs`. A `host` mode given at launch wins over the stored one. It is not given
+when the app's permissions, a stored override or the launch arguments already grant or deny `home`
+or the session's home path (`/root`, `~`), or the launch arguments deny `host`. The permissions
+are read from the deployment being launched, with the same `--arch`, `--branch` and installation options.
+With `--sandbox`, Flatpak drops the stored permissions and overrides, so only the launch arguments count.
+`flatpak info` cannot read another commit's permissions, so a `--commit` launch gets no `home` grant.
+The GPU wrapper checks that commit's deployment, in the branch directory or, for a commit an update
+retired while in use, in the installation's `.removed/<app id>-<commit>`, as Flatpak resolves it.
+On the Linux desktop, the apps' exported
 menu entries appear in Plasma's launcher. Games are wrapped through `droiddeck-gpu` like the
 rootfs's own, since the desktop composites in software.
 
@@ -102,6 +115,7 @@ comment and icon come from the image's own desktop entry. A menu entry goes to
 `droiddeck-appimage-run` starts it:
 
 - `APPIMAGE` stays unset, so apps don't offer to add themselves to the menu or update in place.
+- `DROIDDECK_APP_DIR` is exported with the imported entry directory (`/opt/appimages/user/<id>`), so an app that writes a Steam shortcut or relaunches itself can run `/usr/local/bin/droiddeck-appimage-run "$DROIDDECK_APP_DIR"`.
 - Firefox forks get the same sandbox switches as Flatpaks.
 - Electron apps (a `chrome-sandbox` beside them) get `--no-sandbox` and X11.
 - A session bus is started when the session has none.

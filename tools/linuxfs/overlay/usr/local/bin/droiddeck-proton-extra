@@ -10,11 +10,15 @@ import urllib.error
 import urllib.request
 
 RELEASES = "https://api.github.com/repos/%s/releases"
+RELEASE_PAGE_SIZE = 15
+RELEASE_PAGES = 5
+NO_BUILD = 3
 SOURCES = {
     "ge": ("GloriousEggroll/proton-ge-custom", re.compile(r"aarch64\.tar\.(gz|xz)$")),
     "cachyos": ("CachyOS/proton-cachyos", re.compile(r"arm64\.tar\.(gz|xz)$")),
     "droiddeck": ("Droid-Deck/DroidDeck-Proton", re.compile(r"^DroidDeck-Proton-.*aarch64\.tar\.(gz|xz)$")),
     "bionic": ("Droid-Deck/DroidDeck-Proton", re.compile(r"^DroidDeck-Bionic-.*aarch64\.tar\.(gz|xz)$")),
+    "anticheat": ("Droid-Deck/DroidDeck-Proton", re.compile(r"^DroidDeck-Proton-.*x86_64\.tar\.(gz|xz)$")),
 }
 PRERELEASES = {"bionic"}
 USER_AGENT = "droiddeck-proton-extra"
@@ -34,9 +38,17 @@ def fetch_json(url):
         return json.load(r)
 
 
+def releases(repo):
+    for page in range(1, RELEASE_PAGES + 1):
+        found = fetch_json(RELEASES % repo + "?per_page=%d&page=%d" % (RELEASE_PAGE_SIZE, page))
+        yield from found
+        if len(found) < RELEASE_PAGE_SIZE:
+            return
+
+
 def pick_asset(source):
     repo, pattern = SOURCES[source]
-    for release in fetch_json(RELEASES % repo + "?per_page=15"):
+    for release in releases(repo):
         if release.get("draft") or (release.get("prerelease") and source not in PRERELEASES):
             continue
         assets = {a["name"]: a["browser_download_url"] for a in release.get("assets", ())}
@@ -57,7 +69,7 @@ def release_asset(source, tag):
             sums = [u for n, u in assets.items()
                     if n.startswith(name.split(".tar")[0]) and "sha512" in n]
             return tag, assets[name], (sums[0] if sums else None)
-    raise SystemExit("droiddeck-proton-extra: %s has no ARM64 asset" % tag)
+    raise SystemExit("droiddeck-proton-extra: %s has no %s asset" % (tag, source))
 
 
 def sources(url):
@@ -157,7 +169,7 @@ def installed(tools):
 def main():
     argv = sys.argv[1:]
     if not argv:
-        raise SystemExit(__doc__ or "usage: droiddeck-proton-extra <steam root> ge|cachyos|droiddeck|<url>")
+        raise SystemExit(__doc__ or "usage: droiddeck-proton-extra <steam root> ge|cachyos|droiddeck|bionic|anticheat|<url>")
     steam_root = argv.pop(0)
     tools = os.path.join(steam_root, "compatibilitytools.d")
     os.makedirs(tools, exist_ok=True)
@@ -177,7 +189,8 @@ def main():
     if what in SOURCES:
         tag, url, sums = release_asset(what, tag) if tag else pick_asset(what)
         if not url:
-            raise SystemExit("droiddeck-proton-extra: no ARM64 build published for %s" % what)
+            log("no build published for %s" % what)
+            raise SystemExit(NO_BUILD)
         log("%s -> %s" % (what, tag))
     elif what.startswith("http"):
         url, sums = what, None
@@ -186,7 +199,7 @@ def main():
         log("using %s" % what)
     else:
         raise SystemExit(
-            "droiddeck-proton-extra: expected ge, cachyos, droiddeck, a URL or a tarball path, got %r" % what)
+            "droiddeck-proton-extra: expected %s, a URL or a tarball path, got %r" % (", ".join(SOURCES), what))
 
     free = shutil.disk_usage(tools).free
     if free < NEED_BYTES:
