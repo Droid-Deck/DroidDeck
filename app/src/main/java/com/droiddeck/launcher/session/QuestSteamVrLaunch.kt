@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import com.droiddeck.launcher.agent.AgentGuest
+import com.droiddeck.launcher.gpu.SteamVr
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -16,6 +18,7 @@ object QuestSteamVrLaunch {
     private const val DIR = ".wayland-rt/droiddeck-steamvr"
     private const val MARKER = "quest-immersive"
     private const val REQUEST = "xr-request"
+    private var notifiedRequest: Long? = null
 
     fun publish(context: Context) {
         val dir = File(context.filesDir, DIR)
@@ -30,7 +33,9 @@ object QuestSteamVrLaunch {
         }
     }
 
+    @Synchronized
     fun beginSession(context: Context) {
+        notifiedRequest = null
         val dir = File(context.filesDir, DIR)
         File(dir, REQUEST).delete()
         val boot = runCatching { Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT) }.getOrNull()
@@ -63,16 +68,25 @@ object QuestSteamVrLaunch {
 
     fun takeRequest(context: Context): Long? {
         if (!QuestExperimental.isSupported()) return null
-        return claimRequest(File(context.filesDir, DIR)) {
+        return claimRequest(File(context.filesDir, DIR), ready = { SteamVr.supportsOwnedXr(AgentGuest.hello(context)) }) {
             android.widget.Toast.makeText(context, com.droiddeck.launcher.R.string.steamvr_restart_and_retry,
                 android.widget.Toast.LENGTH_LONG).show()
         }
     }
 
     @Synchronized
-    internal fun claimRequest(dir: File, rejected: () -> Unit = {}): Long? {
+    internal fun claimRequest(dir: File, ready: () -> Boolean = { true }, rejected: () -> Unit = {}): Long? {
         val request = File(dir, REQUEST)
         if (!request.isFile) return null
+        if (!ready()) {
+            val pending = readClock(request) ?: 0L
+            if (pending != notifiedRequest) {
+                notifiedRequest = pending
+                rejected()
+            }
+            return null
+        }
+        notifiedRequest = null
         val claimed = File(dir, "xr-request-ns")
         try {
             Files.move(request.toPath(), claimed.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
@@ -87,7 +101,8 @@ object QuestSteamVrLaunch {
             claimed.delete()
             Log.w("DroidDeckXR", "Missing or invalid Quest request time. Restart the Steam session.")
             rejected()
+            return null
         }
-        return stamp
+        return stamp.takeIf { it > (readClock(File(dir, "stopped-ns")) ?: 0L) }
     }
 }

@@ -72,6 +72,34 @@ class AndroidXrDefaultsTest {
         }
     }
 
+    @Test fun questWaitsForACapableAgentWithoutLosingTheLibraryClickOrRepeatingTheWarning() {
+        val dir = Files.createTempDirectory("quest-agent").toFile()
+        try {
+            val request = File(dir, "xr-request").apply { writeText("100") }
+            var rejected = 0
+            fun poll() = QuestSteamVrLaunch.claimRequest(dir, ready = { false }) { rejected++ }
+            repeat(2) { assertEquals(null, poll()) }
+            assertEquals(1, rejected)
+            assertEquals("100", request.readText())
+            assertFalse(File(dir, "xr-request-ns").exists())
+            assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir))
+            assertEquals(null, QuestSteamVrLaunch.claimRequest(dir))
+            request.writeText("200")
+            assertEquals(null, poll())
+            File(dir, "stopped-ns").writeText("250")
+            assertEquals(null, QuestSteamVrLaunch.claimRequest(dir))
+            assertFalse(request.exists())
+            request.writeText("300")
+            assertEquals(null, poll())
+            request.writeText("400")
+            assertEquals(null, poll())
+            assertEquals(4, rejected)
+            assertEquals(400L, QuestSteamVrLaunch.claimRequest(dir))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun claimingTheQuestMailboxKeepsTheLatestPublishedTimestamp() {
         val dir = Files.createTempDirectory("vr-mailbox").toFile()
         try {

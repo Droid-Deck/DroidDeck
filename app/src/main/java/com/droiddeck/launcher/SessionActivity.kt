@@ -7816,7 +7816,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         override fun run() {
             if (SessionState.running && !SessionState.stopRequested && SessionState.mode == SessionService.MODE_STEAM) {
                 com.droiddeck.launcher.session.QuestSteamVrLaunch.takeRequest(this@SessionActivity)?.let {
-                    steamVrAction("start", it)
+                    auraMenuPresentation?.close()
+                    launchQuestXr(it)
                 }
             }
             uiHandler.postDelayed(this, 1000)
@@ -7879,12 +7880,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         updateHeadTracker()
     }
 
+    private fun launchQuestXr(requestedAtNs: Long) {
+        startActivity(android.content.Intent(this, QuestXrActivity::class.java).putExtra(SteamVr.XR_REQUEST_NS, requestedAtNs))
+    }
+
     private fun steamVrAction(action: String, requestedAtNs: Long = SystemClock.elapsedRealtimeNanos()) {
         if (action == "stop") pendingXrStartNs = 0L
         if (action == "start" || action == "stop") auraMenuPresentation?.close()
         if (action == "start" && com.droiddeck.launcher.session.QuestExperimental.isSupported()) {
             if (!xrAgentReady()) return
-            startActivity(android.content.Intent(this, QuestXrActivity::class.java).putExtra(SteamVr.XR_REQUEST_NS, requestedAtNs))
+            launchQuestXr(requestedAtNs)
             return
         }
         if (action == "start" && com.droiddeck.launcher.xr.XrPlatform.current(this) == com.droiddeck.xr.XrPlatform.ANDROID_XR) {
