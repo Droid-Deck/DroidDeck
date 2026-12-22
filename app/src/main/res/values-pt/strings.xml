@@ -5224,6 +5224,9 @@
     <string name="npu_reset_title">Redefinir o upscaler de %1$s?</string>
     <string name="npu_reset_body">O upscaler deste jogo será desativado.</string>
     <string name="npu_recheck">Verificar a NPU novamente</string>
+    <string name="library_non_steam_games">Jogos que não são da Steam</string>
+    <string name="library_non_steam_game">Jogo que não é da Steam</string>
+    <string name="edit_launch_options_shortcut_hint">A Steam guarda estas opções para os próprios atalhos. Altere-as na Steam.</string>
     <string name="apps_add_to_steam">Adicionar ao Steam</string>
     <string name="apps_remove_from_steam">Remover do Steam</string>
     <string name="apps_steam_pairing_required">Pareie a depuração sem fio nas Configurações do DroidDeck → Desempenho → Memória e reinicie o Steam.</string>

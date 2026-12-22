@@ -5222,6 +5222,9 @@
     <string name="npu_reset_title">Repor a ampliação de %1$s?</string>
     <string name="npu_reset_body">A ampliação deste jogo será desativada.</string>
     <string name="npu_recheck">Verificar a NPU novamente</string>
+    <string name="library_non_steam_games">Jogos que não são do Steam</string>
+    <string name="library_non_steam_game">Jogo que não é do Steam</string>
+    <string name="edit_launch_options_shortcut_hint">O Steam guarda estas opções para os seus próprios atalhos. Altera-as no Steam.</string>
     <string name="apps_add_to_steam">Adicionar ao Steam</string>
     <string name="apps_remove_from_steam">Remover do Steam</string>
     <string name="apps_steam_pairing_required">Pareie a depuração sem fio nas Definições do DroidDeck → Desempenho → Memória e reinicie o Steam.</string>

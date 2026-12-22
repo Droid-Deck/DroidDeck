@@ -5183,6 +5183,9 @@
     <string name="npu_reset_title">Επαναφορά της κλιμάκωσης του %1$s;</string>
     <string name="npu_reset_body">Η κλιμάκωση για αυτό το παιχνίδι θα απενεργοποιηθεί.</string>
     <string name="npu_recheck">Νέος έλεγχος NPU</string>
+    <string name="library_non_steam_games">Παιχνίδια εκτός Steam</string>
+    <string name="library_non_steam_game">Παιχνίδι εκτός Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Το Steam διατηρεί αυτές τις επιλογές για τις δικές του συντομεύσεις. Αλλάξτε τις στο Steam.</string>
     <string name="apps_add_to_steam">Προσθήκη στο Steam</string>
     <string name="apps_remove_from_steam">Αφαίρεση από το Steam</string>
     <string name="apps_steam_pairing_required">Ζεύγωση ασύρματης αποσφαλμάτωσης στις Ρυθμίσεις DroidDeck → Επιδόσεις → Μνήμη, και μετά επανεκκίνηση του Steam.</string>

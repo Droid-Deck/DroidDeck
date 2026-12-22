@@ -5183,6 +5183,9 @@
     <string name="npu_reset_title">Nulstil %1$s’s opskalering?</string>
     <string name="npu_reset_body">Opskaleringen for dette spil slås fra.</string>
     <string name="npu_recheck">Tjek NPU igen</string>
+    <string name="library_non_steam_games">Ikke-Steam-spil</string>
+    <string name="library_non_steam_game">Ikke-Steam-spil</string>
+    <string name="edit_launch_options_shortcut_hint">Steam gemmer disse indstillinger til sine egne genveje. Ret dem i Steam.</string>
     <string name="apps_add_to_steam">Tilføj til Steam</string>
     <string name="apps_remove_from_steam">Fjern fra Steam</string>
     <string name="apps_steam_pairing_required">Par Trådløs fejlsøgning i DroidDeck-indstillinger → Ydeevne → Hukommelse, og genstart derefter Steam.</string>

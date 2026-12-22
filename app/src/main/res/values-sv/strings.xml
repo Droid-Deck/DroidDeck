@@ -5183,6 +5183,9 @@
     <string name="npu_reset_title">Återställ %1$s:s uppskalning?</string>
     <string name="npu_reset_body">Uppskalningen för det här spelet stängs av.</string>
     <string name="npu_recheck">Kontrollera NPU igen</string>
+    <string name="library_non_steam_games">Icke-Steam-spel</string>
+    <string name="library_non_steam_game">Icke-Steam-spel</string>
+    <string name="edit_launch_options_shortcut_hint">Steam sparar dessa alternativ för sina egna genvägar. Ändra dem i Steam.</string>
     <string name="apps_add_to_steam">Lägg till i Steam</string>
     <string name="apps_remove_from_steam">Ta bort från Steam</string>
     <string name="apps_steam_pairing_required">Para ihop Trådlös felsökning i DroidDeck-inställningarna → Prestanda → Minne och starta sedan om Steam.</string>

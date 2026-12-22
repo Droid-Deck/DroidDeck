@@ -509,6 +509,12 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("libraryShowUninstalled", show).apply()
     }
 
+    fun libraryShowNonSteamGames(context: Context): Boolean = prefs(context).getBoolean("libraryShowNonSteamGames", true)
+
+    fun setLibraryShowNonSteamGames(context: Context, show: Boolean) {
+        prefs(context).edit().putBoolean("libraryShowNonSteamGames", show).apply()
+    }
+
     fun libraryFavorites(context: Context): Set<String> = prefs(context).getStringSet("libraryFavorites", null)?.toSet().orEmpty()
 
     fun setLibraryFavorites(context: Context, keys: Set<String>) {
@@ -2123,6 +2129,9 @@ object SessionPrefs {
     /** The per-app rate Android holds this window to (Game Mode's FPS override), or 0 when the panel's rate applies. */
     fun hostFrameCap(overrideHz: Float, panelHz: Float): Int =
         if (overrideHz > 1f && panelHz - overrideHz > 1f) Math.round(overrideHz) else 0
+
+    fun gamescopeFrameLimit(noSteamSession: Boolean, sessionLimit: Int): Int? =
+        if (noSteamSession) sessionLimit.coerceAtLeast(0) else null
 
     val upscalerChoices = listOf(
         2 to "Nearest", 0 to "Linear", 4 to "AMD FSR 1", 3 to "Snapdragon GSR",

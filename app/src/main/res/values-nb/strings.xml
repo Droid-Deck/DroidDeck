@@ -5183,6 +5183,9 @@
     <string name="npu_reset_title">Nullstille oppskalereren til %1$s?</string>
     <string name="npu_reset_body">Oppskalereren for dette spillet slås av.</string>
     <string name="npu_recheck">Sjekk NPU igjen</string>
+    <string name="library_non_steam_games">Ikke-Steam-spill</string>
+    <string name="library_non_steam_game">Ikke-Steam-spill</string>
+    <string name="edit_launch_options_shortcut_hint">Steam lagrer disse alternativene for sine egne snarveier. Endre dem i Steam.</string>
     <string name="apps_add_to_steam">Legg til i Steam</string>
     <string name="apps_remove_from_steam">Fjern fra Steam</string>
     <string name="apps_steam_pairing_required">Par Trådløs feilsøking i DroidDeck-innstillingene → Ytelse → Minne, og start deretter Steam på nytt.</string>

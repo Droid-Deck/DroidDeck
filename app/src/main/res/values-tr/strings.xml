@@ -5183,6 +5183,9 @@
     <string name="npu_reset_title">%1$s ölçekleyicisi sıfırlansın mı?</string>
     <string name="npu_reset_body">Bu oyunun ölçekleyicisi kapatılır.</string>
     <string name="npu_recheck">NPU\'yu yeniden kontrol et</string>
+    <string name="library_non_steam_games">Steam dışı oyunlar</string>
+    <string name="library_non_steam_game">Steam dışı oyun</string>
+    <string name="edit_launch_options_shortcut_hint">Bu seçenekleri Steam kendi kısayolları için saklar. Bunları Steam\'de değiştirin.</string>
     <string name="apps_add_to_steam">Steam\'e ekle</string>
     <string name="apps_remove_from_steam">Steam\'den kaldır</string>
     <string name="apps_steam_pairing_required">DroidDeck Ayarları → Performans → Bellek bölümündeki Kablosuz hata ayıklamayı eşleştirin, ardından Steam\'i yeniden başlatın.</string>

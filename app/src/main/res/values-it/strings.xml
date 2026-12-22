@@ -5223,6 +5223,9 @@
     <string name="npu_reset_title">Reimpostare l\'upscaler di %1$s?</string>
     <string name="npu_reset_body">L\'upscaler di questo gioco verrà disattivato.</string>
     <string name="npu_recheck">Controlla di nuovo la NPU</string>
+    <string name="library_non_steam_games">Giochi non Steam</string>
+    <string name="library_non_steam_game">Gioco non Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Steam gestisce queste opzioni per i propri collegamenti. Modificale in Steam.</string>
     <string name="apps_add_to_steam">Aggiungi a Steam</string>
     <string name="apps_remove_from_steam">Rimuovi da Steam</string>
     <string name="apps_steam_pairing_required">Abbina il debug wireless in Impostazioni DroidDeck → Prestazioni → Memoria, poi riavvia Steam.</string>

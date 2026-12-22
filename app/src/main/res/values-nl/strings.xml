@@ -5183,6 +5183,9 @@
     <string name="npu_reset_title">Opschaler van %1$s resetten?</string>
     <string name="npu_reset_body">De opschaler voor deze game wordt uitgeschakeld.</string>
     <string name="npu_recheck">NPU opnieuw controleren</string>
+    <string name="library_non_steam_games">Niet-Steam-spellen</string>
+    <string name="library_non_steam_game">Niet-Steam-spel</string>
+    <string name="edit_launch_options_shortcut_hint">Steam beheert deze opties voor zijn eigen snelkoppelingen. Wijzig ze in Steam.</string>
     <string name="apps_add_to_steam">Toevoegen aan Steam</string>
     <string name="apps_remove_from_steam">Verwijderen uit Steam</string>
     <string name="apps_steam_pairing_required">Koppel Draadloos debuggen in de DroidDeck-instellingen → Prestaties → Geheugen en start Steam daarna opnieuw op.</string>

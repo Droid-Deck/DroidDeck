@@ -1,6 +1,8 @@
 package com.droiddeck.launcher.input
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FakeInputImuModeTest {
@@ -28,6 +30,20 @@ class FakeInputImuModeTest {
     @Test fun aRemotePlayClientThatHasGoneIsIgnored() {
         assertEquals(0, ImuModes.combine(set(0), set(0x18), GONE))
         assertEquals(-1, ImuModes.combine(0, set(0x18), GONE))
+    }
+
+    @Test fun inspectTracksLiveNonZeroRemotePlayRequest() {
+        val active = ImuModes.inspect(set(0x18), set(0x10), RUNNING)
+        assertEquals(0x18, active.mode)
+        assertTrue(active.remoteWanted)
+
+        val remoteOff = ImuModes.inspect(set(0x18), set(0), RUNNING)
+        assertEquals(0x18, remoteOff.mode)
+        assertFalse(remoteOff.remoteWanted)
+
+        val remoteGone = ImuModes.inspect(set(0x18), set(0x18), GONE)
+        assertEquals(0x18, remoteGone.mode)
+        assertFalse(remoteGone.remoteWanted)
     }
 
     private companion object {

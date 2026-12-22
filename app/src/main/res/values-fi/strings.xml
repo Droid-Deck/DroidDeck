@@ -5183,6 +5183,9 @@
     <string name="npu_reset_title">Palautetaanko %1$s:n skaalain?</string>
     <string name="npu_reset_body">Tämän pelin skaalain kytketään pois päältä.</string>
     <string name="npu_recheck">Tarkista NPU uudelleen</string>
+    <string name="library_non_steam_games">Ei-Steam-pelit</string>
+    <string name="library_non_steam_game">Ei-Steam-peli</string>
+    <string name="edit_launch_options_shortcut_hint">Steam tallentaa nämä asetukset omille pikakuvakkeilleen. Muuta niitä Steamissä.</string>
     <string name="apps_add_to_steam">Lisää Steamiin</string>
     <string name="apps_remove_from_steam">Poista Steamista</string>
     <string name="apps_steam_pairing_required">Pariuta langaton virheenkorjaus DroidDeck-asetuksissa → Suorituskyky → Muisti ja käynnistä Steam uudelleen.</string>
