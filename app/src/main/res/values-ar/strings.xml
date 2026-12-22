@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">الفأرة</string>
     <string name="mode_pen_touch">اللمس</string>
     <string name="mode_pen_button">الزر الجانبي</string>
+    <string name="mode_pen_palm">تجاهل راحة اليد</string>
     <string name="mode_osc">عناصر التحكم على الشاشة</string>
     <string name="mode_osc_note">يعرض الخيار «تلقائي» عناصر التحكم عند عدم توصيل وحدة تحكم.</string>
     <string name="osc_steam_touch">لمس Steam (تجريبي)</string>
@@ -990,6 +991,9 @@
     <string name="setup_home_game_space_first">في إضافة الألعاب، اضبط DroidDeck على تضمين</string>
     <string name="setup_orientation">الاتجاه</string>
     <string name="setup_launcher_orientation">اتجاه المشغّل</string>
+    <string name="setup_android_app_display">شاشة تطبيقات Android</string>
+    <string name="setup_android_app_display_hint">تُستخدم الشاشة الأساسية إذا لم تتوفر شاشة ثانوية.</string>
+    <string name="setup_android_app_display_ask">اسأل</string>
     <string name="setup_launcher_orientation_auto">اتّباع تدوير الجهاز</string>
     <string name="setup_orientation_portrait">عمودي</string>
     <string name="setup_session_orientation">اتجاه الجلسة</string>
@@ -2830,6 +2834,11 @@
     <string name="display_filter_live">يُطبَّق فوريًا. مشترك بين Steam وسطح المكتب.</string>
     <string name="display_filter_note">تُطبَّق FSR و GSR و NIS عند تكبير صورة الجلسة. ويعمل خيار «زيادة الحدة فقط» أيضًا دون تكبير.</string>
     <string name="display_sharpness">حدّة المرشِّح</string>
+    <string name="display_desktop_compositor">مركِّب سطح المكتب</string>
+    <string name="display_software_rendering">فرض التصيير البرمجي</string>
+    <string name="display_software_rendering_hint">قد يساعد تفعيل هذا الخيار في إصلاح الشاشة السوداء أو أخطاء التصيير في وضع سطح المكتب على بعض الأجهزة، لكنه قد يقلل الأداء.</string>
+    <string name="display_software_rendering_locked">تعارض في الإعدادات؛ لا يمكن تغييره</string>
+    <string name="display_software_rendering_failed">تعذّر تغيير التصيير البرمجي</string>
     <string name="display_look_filter">%1$s يضبط أسلوب التكبير على %2$s.</string>
     <string name="display_match_screen">مطابقة الشاشة (%1$d×%2$d)</string>
     <string name="display_follow_screen">اتباع الشاشة (يُغيَّر الحجم عند الطي أو الفتح)</string>

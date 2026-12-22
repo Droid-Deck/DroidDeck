@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Souris</string>
     <string name="mode_pen_touch">Tactile</string>
     <string name="mode_pen_button">Bouton latéral</string>
+    <string name="mode_pen_palm">Rejet de la paume</string>
     <string name="mode_osc">Commandes à l\'écran</string>
     <string name="mode_osc_note">Le mode automatique affiche les commandes à l\'écran lorsqu\'aucune manette n\'est connectée.</string>
     <string name="osc_steam_touch">Tactile Steam (bêta)</string>
@@ -981,6 +982,9 @@
     <string name="setup_home_game_space_first">Dans Ajouter des jeux, réglez DroidDeck sur Inclure</string>
     <string name="setup_orientation">Orientation</string>
     <string name="setup_launcher_orientation">Orientation du lanceur</string>
+    <string name="setup_android_app_display">Écran des applications Android</string>
+    <string name="setup_android_app_display_hint">Utilise l\'écran principal si aucun écran secondaire n\'est disponible.</string>
+    <string name="setup_android_app_display_ask">Demander</string>
     <string name="setup_launcher_orientation_auto">Suivre la rotation de l\'appareil</string>
     <string name="setup_orientation_portrait">Portrait</string>
     <string name="setup_session_orientation">Orientation de la session</string>
@@ -2748,6 +2752,11 @@
     <string name="display_filter_live">S\'applique en direct. Partagé entre Steam et le bureau.</string>
     <string name="display_filter_note">FSR, GSR et NIS s\'appliquent lors de l\'agrandissement de l\'image de la session. « Netteté seule » fonctionne aussi sans agrandissement.</string>
     <string name="display_sharpness">Netteté du filtre</string>
+    <string name="display_desktop_compositor">Compositeur du bureau</string>
+    <string name="display_software_rendering">Forcer le rendu logiciel</string>
+    <string name="display_software_rendering_hint">Activer cette option peut corriger un écran noir ou des erreurs de rendu en mode bureau sur certains appareils, mais peut réduire les performances.</string>
+    <string name="display_software_rendering_locked">Conflit de configuration ; impossible à modifier</string>
+    <string name="display_software_rendering_failed">Impossible de modifier le rendu logiciel</string>
     <string name="display_look_filter">%1$s Règle la mise à l\'échelle sur %2$s.</string>
     <string name="display_match_screen">Adapter à l\'écran (%1$d×%2$d)</string>
     <string name="display_follow_screen">Suivre l\'écran (s\'adapte au pliage et au dépliage)</string>

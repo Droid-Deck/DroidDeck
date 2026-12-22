@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Мышь</string>
     <string name="mode_pen_touch">Сенсорный ввод</string>
     <string name="mode_pen_button">Боковая кнопка</string>
+    <string name="mode_pen_palm">Защита от касаний ладонью</string>
     <string name="mode_osc">Экранные элементы управления</string>
     <string name="mode_osc_note">Автоматический режим показывает экранные элементы управления, если контроллер не подключен.</string>
     <string name="osc_steam_touch">Сенсорное управление Steam (бета)</string>
@@ -984,6 +985,9 @@
     <string name="setup_home_game_space_first">В разделе «Добавить игры» переключите DroidDeck на «Включить»</string>
     <string name="setup_orientation">Ориентация</string>
     <string name="setup_launcher_orientation">Ориентация лаунчера</string>
+    <string name="setup_android_app_display">Экран для приложений Android</string>
+    <string name="setup_android_app_display_hint">Использует главный экран, если дополнительный экран недоступен.</string>
+    <string name="setup_android_app_display_ask">Спрашивать</string>
     <string name="setup_launcher_orientation_auto">Следовать повороту устройства</string>
     <string name="setup_orientation_portrait">Портретная</string>
     <string name="setup_session_orientation">Ориентация сессии</string>
@@ -2777,6 +2781,11 @@
     <string name="display_filter_live">Применяется сразу. Общий для Steam и рабочего стола.</string>
     <string name="display_filter_note">FSR, GSR и NIS работают при увеличении изображения сессии. «Sharpen only» работает и без увеличения.</string>
     <string name="display_sharpness">Резкость фильтра</string>
+    <string name="display_desktop_compositor">Композитор рабочего стола</string>
+    <string name="display_software_rendering">Принудительная программная отрисовка</string>
+    <string name="display_software_rendering_hint">Включение может устранить чёрный экран или ошибки отрисовки в режиме рабочего стола на некоторых устройствах, но может снизить производительность.</string>
+    <string name="display_software_rendering_locked">Конфликт настроек; изменить нельзя</string>
+    <string name="display_software_rendering_failed">Не удалось изменить программную отрисовку</string>
     <string name="display_look_filter">%1$s Устанавливает масштабирование: %2$s.</string>
     <string name="display_match_screen">По размеру экрана (%1$d×%2$d)</string>
     <string name="display_follow_screen">По экрану (меняется при складывании и раскладывании)</string>

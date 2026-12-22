@@ -291,6 +291,7 @@ class DrawerActions(
     val touchAuto: String,
     val pen: SessionPrefs.Pen? = null,
     val onPen: (key: String, value: String) -> Unit = { _, _ -> },
+    val onPenPalm: (Boolean) -> Unit = {},
     val fexPreset: String,
     val upscaler: Int = 0,
     val upscaleSharpness: Int = 75,
@@ -753,7 +754,11 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                         SessionDrawerPage.VR -> DrawerVrPage(host, a, glasses, glassesSettings, track)
                         SessionDrawerPage.SESSION -> DrawerSessionPage(host, a, track) { app ->
                             host.open = null
-                            if (a.secondScreenDisplays.isEmpty()) a.onLaunchAndroidApp(app, null) else appToChooseDisplay = app
+                            launchAndroidAppOnDisplay(
+                                drawerContext, a.secondScreenDisplays.firstOrNull { it.id == a.selectedSecondScreenDisplay }
+                                    ?: a.secondScreenDisplays.firstOrNull(),
+                                onLaunch = { a.onLaunchAndroidApp(app, it) }, onAsk = { appToChooseDisplay = app },
+                            )
                         }
                         SessionDrawerPage.MORE -> DrawerMorePage(host, pages.inMore(), a, { host.open = null; onPageChange(it) }, { host.open = null; managing = true }, track)
                         SessionDrawerPage.ACHIEVEMENTS -> a.achievementsGame?.let { DrawerAchievementsPage(it, a.achievementsTitle, track) }
@@ -920,7 +925,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
             chipModifier = track("evdev-mouse"), onChange = a.onEvdevMouse)
         if (a.touchActive != SessionPrefs.TOUCH_PAD) RelativeMouseRow(host, a, track("relative-mouse"))
     }
-    a.pen?.let { PenSettingsGroup(host, it, track = track, onPick = a.onPen) }
+    a.pen?.let { PenSettingsGroup(host, it, track = track, onPick = a.onPen, onPalm = a.onPenPalm) }
     val backOrders = listOf(false to stringResource(SessionPrefs.BACK_MENU_THEN_QAM), true to stringResource(SessionPrefs.BACK_QAM_THEN_MENU))
     SettingsGroup(stringResource(R.string.shortcuts_title), key = "controller-shortcuts",
         detail = if (a.steam) summary(backOrders.labelOf(a.backActionsInverted), stringResource(R.string.back_tap_ms, a.backDoubleTapMs)) else null) {

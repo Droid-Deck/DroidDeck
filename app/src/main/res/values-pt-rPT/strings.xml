@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Rato</string>
     <string name="mode_pen_touch">Toque</string>
     <string name="mode_pen_button">Botão lateral</string>
+    <string name="mode_pen_palm">Rejeição da palma</string>
     <string name="mode_osc">Controlos no ecrã</string>
     <string name="mode_osc_note">Em Automático, os controlos aparecem quando não há nenhum comando ligado.</string>
     <string name="osc_steam_touch">Controlos táteis do Steam (beta)</string>
@@ -973,6 +974,9 @@
     <string name="setup_home_game_space_first">Em Adicionar jogos, define o DroidDeck como Incluir</string>
     <string name="setup_orientation">Orientação</string>
     <string name="setup_launcher_orientation">Orientação do iniciador</string>
+    <string name="setup_android_app_display">Ecrã das aplicações Android</string>
+    <string name="setup_android_app_display_hint">Utiliza o ecrã principal se não estiver disponível um ecrã secundário.</string>
+    <string name="setup_android_app_display_ask">Perguntar</string>
     <string name="setup_launcher_orientation_auto">Seguir a rotação do dispositivo</string>
     <string name="setup_orientation_portrait">Vertical</string>
     <string name="setup_session_orientation">Orientação da sessão</string>
@@ -2754,6 +2758,11 @@
     <string name="display_filter_live">Aplica-se em tempo real. Partilhado pelo Steam e pelo Ambiente de trabalho.</string>
     <string name="display_filter_note">FSR, GSR e NIS aplicam-se ao ampliar a imagem da sessão. «Só nitidez» também funciona sem ampliação.</string>
     <string name="display_sharpness">Nitidez do filtro</string>
+    <string name="display_desktop_compositor">Compositor do ambiente de trabalho</string>
+    <string name="display_software_rendering">Forçar renderização por software</string>
+    <string name="display_software_rendering_hint">Ativar esta opção pode corrigir o ecrã preto ou erros de renderização no modo de ambiente de trabalho em alguns dispositivos, mas pode reduzir o desempenho.</string>
+    <string name="display_software_rendering_locked">Conflito de configuração; não é possível alterar</string>
+    <string name="display_software_rendering_failed">Não foi possível alterar a renderização por software</string>
     <string name="display_look_filter">%1$s Define a escala como %2$s.</string>
     <string name="display_match_screen">Igual ao ecrã (%1$d×%2$d)</string>
     <string name="display_follow_screen">Seguir o ecrã (redimensiona ao dobrar ou desdobrar)</string>

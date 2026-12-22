@@ -26,6 +26,7 @@ object StoreLaunch {
         "9d2d0eb64d5c44529cece33fe2a46482", "8769e24080ea413b8ebca3f1b8c50951", "Heather",
         "c180bd9859624278aa20f1333918498a", "0828ecd4297c4f89bfcc45420e695b67",
         "e5f031908d2e460b8757387d1a136e48", "afd9f29c1af44610b9e0f9b69742e257",
+        "7133a8c315324112a3eee2458f0a8242",
     )
     const val EA_ENV = ".droiddeck-ea-env"
     /** A sleeping stand-in that the launch hook installs; older EA SDKs require a running Origin process. */
@@ -50,7 +51,7 @@ object StoreLaunch {
         if (sidecar.store != Store.ROCKSTAR) lines += "rem Written by DroidDeck for ${sidecar.store.label}: ${sidecar.title}. Steam's shortcut runs this file."
         lines += "cd /d \"%~dp0$dir\""
         for ((k, v) in sidecar.env) if (ENV_NAME.matches(k)) lines += "set \"$k=${v.replace("\"", "")}\""
-        val args = sidecar.args.joinToString(" ") { if (sidecar.store == Store.ROCKSTAR) batchArg(it) else quoteArg(it) }
+        val args = sidecar.args.joinToString(" ") { if (sidecar.store == Store.ROCKSTAR || sidecar.store == Store.GOG && (it.isEmpty() || it.any { c -> c in BATCH_META } || ' ' in it && it.endsWith('\\'))) batchArg(it) else quoteArg(it) }
         val run = "\"%~dp0$exe\"" + (if (args.isNotEmpty()) " $args" else "")
         if (sidecar.store == Store.EPIC || sidecar.store == Store.UBISOFT) {
             lines += "set \"$ROOT_VAR=Z:\""
@@ -109,6 +110,8 @@ object StoreLaunch {
         return lines.joinToString("\r\n") + "\r\n"
     }
 
+    private const val BATCH_META = "%^&|<>()\""
+
     private val ENV_NAME = Regex("[A-Za-z_][A-Za-z0-9_]*")
 
     private fun batchArg(arg: String): String {
@@ -146,6 +149,7 @@ object StoreLaunch {
     }
 
     fun adopt(folder: File, sidecar: StoreGameSidecar): StoreGameSidecar {
+        if (sidecar.store == Store.GOG) return com.droiddeck.launcher.stores.gog.GogBackend.adoptPlayTask(folder, sidecar)
         if (sidecar.store !in listOf(Store.UBISOFT, Store.ROCKSTAR) || !sidecar.isInstalled) return sidecar
         if (sidecar.store == Store.ROCKSTAR && java.nio.file.Files.isSymbolicLink(File(folder, LAUNCHER).toPath())) return sidecar.copy(launcher = null)
         val wrongExe = !sidecar.exeFile(folder).isFile || sidecar.exe.contains("installer", ignoreCase = true) || sidecar.exe.contains("autorun", ignoreCase = true)

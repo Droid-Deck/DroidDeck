@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Muis</string>
     <string name="mode_pen_touch">Aanraken</string>
     <string name="mode_pen_button">Zijknop</string>
+    <string name="mode_pen_palm">Handpalmherkenning</string>
     <string name="mode_osc">Schermbediening</string>
     <string name="mode_osc_note">Automatisch toont de bediening als er geen controller is verbonden.</string>
     <string name="osc_steam_touch">Steam-aanraakbediening (bèta)</string>
@@ -978,6 +979,9 @@
     <string name="setup_home_game_space_first">Zet DroidDeck bij Games toevoegen op Opnemen</string>
     <string name="setup_orientation">Oriëntatie</string>
     <string name="setup_launcher_orientation">Oriëntatie van launcher</string>
+    <string name="setup_android_app_display">Scherm voor Android-apps</string>
+    <string name="setup_android_app_display_hint">Gebruikt het hoofdscherm als er geen tweede scherm beschikbaar is.</string>
+    <string name="setup_android_app_display_ask">Vragen</string>
     <string name="setup_launcher_orientation_auto">Apparaatrotatie volgen</string>
     <string name="setup_orientation_portrait">Staand</string>
     <string name="setup_session_orientation">Oriëntatie van sessie</string>
@@ -2722,6 +2726,11 @@
     <string name="display_filter_live">Wordt direct toegepast. Gedeeld door Steam en Desktop.</string>
     <string name="display_filter_note">FSR, GSR en NIS worden toegepast bij het vergroten van het sessiebeeld. Alleen verscherpen werkt ook zonder vergroting.</string>
     <string name="display_sharpness">Filterscherpte</string>
+    <string name="display_desktop_compositor">Bureaubladcompositor</string>
+    <string name="display_software_rendering">Software-rendering forceren</string>
+    <string name="display_software_rendering_hint">Dit inschakelen kan op sommige apparaten een zwart scherm of weergavefouten in de bureaubladmodus verhelpen, maar kan de prestaties verminderen.</string>
+    <string name="display_software_rendering_locked">Configuratieconflict; kan niet worden gewijzigd</string>
+    <string name="display_software_rendering_failed">Software-rendering kon niet worden gewijzigd</string>
     <string name="display_look_filter">%1$s Zet schaling op %2$s.</string>
     <string name="display_match_screen">Schermformaat (%1$d×%2$d)</string>
     <string name="display_follow_screen">Scherm volgen (past formaat aan bij vouwen of uitvouwen)</string>

@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">เมาส์</string>
     <string name="mode_pen_touch">การสัมผัส</string>
     <string name="mode_pen_button">ปุ่มด้านข้าง</string>
+    <string name="mode_pen_palm">ป้องกันการสัมผัสจากฝ่ามือ</string>
     <string name="mode_osc">ปุ่มควบคุมบนหน้าจอ</string>
     <string name="mode_osc_note">อัตโนมัติจะแสดงปุ่มควบคุมเมื่อไม่มีคอนโทรลเลอร์เชื่อมต่ออยู่</string>
     <string name="osc_steam_touch">การสัมผัสของ Steam (ทดลอง)</string>
@@ -975,6 +976,9 @@
     <string name="setup_home_game_space_first">ในเพิ่มเกม ให้ตั้ง DroidDeck เป็นรวม</string>
     <string name="setup_orientation">การวางแนว</string>
     <string name="setup_launcher_orientation">การวางแนวของตัวเปิดใช้</string>
+    <string name="setup_android_app_display">หน้าจอแอป Android</string>
+    <string name="setup_android_app_display_hint">ใช้หน้าจอหลักหากไม่มีหน้าจอที่สองพร้อมใช้งาน</string>
+    <string name="setup_android_app_display_ask">ถาม</string>
     <string name="setup_launcher_orientation_auto">หมุนตามอุปกรณ์</string>
     <string name="setup_orientation_portrait">แนวตั้ง</string>
     <string name="setup_session_orientation">การวางแนวของเซสชัน</string>
@@ -2696,6 +2700,11 @@
     <string name="display_filter_live">มีผลทันที ใช้ร่วมกันระหว่าง Steam และเดสก์ท็อป</string>
     <string name="display_filter_note">FSR, GSR และ NIS จะมีผลเมื่อขยายภาพของเซสชัน เพิ่มความคมชัดเท่านั้นทำงานได้โดยไม่ต้องขยายภาพด้วย</string>
     <string name="display_sharpness">ความคมชัดของตัวกรอง</string>
+    <string name="display_desktop_compositor">คอมโพสิเตอร์เดสก์ท็อป</string>
+    <string name="display_software_rendering">บังคับการเรนเดอร์ด้วยซอฟต์แวร์</string>
+    <string name="display_software_rendering_hint">การเปิดตัวเลือกนี้อาจช่วยแก้หน้าจอดำหรือข้อผิดพลาดในการเรนเดอร์ในโหมดเดสก์ท็อปบนอุปกรณ์บางรุ่นได้ แต่อาจลดประสิทธิภาพ</string>
+    <string name="display_software_rendering_locked">การตั้งค่าขัดแย้งกัน จึงแก้ไขไม่ได้</string>
+    <string name="display_software_rendering_failed">ไม่สามารถเปลี่ยนการเรนเดอร์ด้วยซอฟต์แวร์ได้</string>
     <string name="display_look_filter">%1$s ตั้งการปรับขนาดเป็น %2$s</string>
     <string name="display_match_screen">พอดีหน้าจอ (%1$d×%2$d)</string>
     <string name="display_follow_screen">ตามหน้าจอ (ปรับขนาดเมื่อพับหรือกาง)</string>

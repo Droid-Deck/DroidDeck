@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Миша</string>
     <string name="mode_pen_touch">Сенсорне введення</string>
     <string name="mode_pen_button">Бічна кнопка</string>
+    <string name="mode_pen_palm">Захист від дотиків долонею</string>
     <string name="mode_osc">Екранне керування</string>
     <string name="mode_osc_note">«Авто» показує екранне керування, коли контролер не під’єднано.</string>
     <string name="osc_steam_touch">Сенсорне керування Steam (бета)</string>
@@ -984,6 +985,9 @@
     <string name="setup_home_game_space_first">У розділі «Додати ігри» перемкніть DroidDeck на «Включити»</string>
     <string name="setup_orientation">Орієнтація</string>
     <string name="setup_launcher_orientation">Орієнтація лаунчера</string>
+    <string name="setup_android_app_display">Екран для застосунків Android</string>
+    <string name="setup_android_app_display_hint">Використовує основний екран, якщо додатковий екран недоступний.</string>
+    <string name="setup_android_app_display_ask">Запитувати</string>
     <string name="setup_launcher_orientation_auto">Слідувати повороту пристрою</string>
     <string name="setup_orientation_portrait">Книжкова</string>
     <string name="setup_session_orientation">Орієнтація сеансу</string>
@@ -2776,6 +2780,11 @@
     <string name="display_filter_live">Застосовується відразу. Спільний для Steam і Робочого столу.</string>
     <string name="display_filter_note">FSR, GSR і NIS застосовуються під час збільшення зображення сеансу. «Лише різкість» працює і без збільшення.</string>
     <string name="display_sharpness">Різкість фільтра</string>
+    <string name="display_desktop_compositor">Композитор робочого столу</string>
+    <string name="display_software_rendering">Примусове програмне відтворення</string>
+    <string name="display_software_rendering_hint">Увімкнення може виправити чорний екран або помилки відтворення в режимі робочого столу на деяких пристроях, але може знизити продуктивність.</string>
+    <string name="display_software_rendering_locked">Конфлікт налаштувань; змінити неможливо</string>
+    <string name="display_software_rendering_failed">Не вдалося змінити програмне відтворення</string>
     <string name="display_look_filter">%1$s Встановлює масштабування на %2$s.</string>
     <string name="display_match_screen">Під екран (%1$d×%2$d)</string>
     <string name="display_follow_screen">Слідувати за екраном (змінює розмір при згортанні чи розгортанні)</string>

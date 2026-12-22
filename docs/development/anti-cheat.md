@@ -35,6 +35,15 @@ Without the x86-64 tool or the runtime files the launch stays on ARM64 and the l
 `DROIDDECK_ANTICHEAT=off` in the game's launch options keeps it on ARM64. Picking the x86-64 tool for a
 game in Steam always runs it under FEX.
 
+## Getting the x86-64 tool
+
+The app downloads the x86-64 DroidDeck-Proton while no session runs, once an anti-cheat runtime manifest is in a Steam
+library or the tool is requested in `/root/.dd-proton-extra`. A launch that stays on ARM64 only because the tool is
+missing adds `anticheat` to that file. The app then installs it the next time it is idle, or the next session installs
+it before Steam starts (`droiddeck-proton-extra <steam root> anticheat`). The Proton page shows the request and can
+cancel it. A request made while no release carries an x86-64 build is dropped at the next session start,
+and the next such launch queues it again. When the user removed the last x86-64 build, the app drops the request at session start.
+
 ## Why the x86-64 build needs its own Wine patches
 
 Android kernels use 39-bit user address spaces. Easy Anti-Cheat's launcher maps fixed memory at

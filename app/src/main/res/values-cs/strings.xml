@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Myš</string>
     <string name="mode_pen_touch">Dotyk</string>
     <string name="mode_pen_button">Boční tlačítko</string>
+    <string name="mode_pen_palm">Odmítání dlaně</string>
     <string name="mode_osc">Ovládání na obrazovce</string>
     <string name="mode_osc_note">Automaticky zobrazí ovládání, pokud není připojen žádný ovladač.</string>
     <string name="osc_steam_touch">Dotykové ovládání Steamu (beta)</string>
@@ -984,6 +985,9 @@
     <string name="setup_home_game_space_first">V Přidat hry nastavte DroidDeck na Zahrnout</string>
     <string name="setup_orientation">Orientace</string>
     <string name="setup_launcher_orientation">Orientace launcheru</string>
+    <string name="setup_android_app_display">Obrazovka aplikací pro Android</string>
+    <string name="setup_android_app_display_hint">Pokud není k dispozici druhá obrazovka, použije se hlavní obrazovka.</string>
+    <string name="setup_android_app_display_ask">Zeptat se</string>
     <string name="setup_launcher_orientation_auto">Podle otočení zařízení</string>
     <string name="setup_orientation_portrait">Na výšku</string>
     <string name="setup_session_orientation">Orientace relace</string>
@@ -2776,6 +2780,11 @@
     <string name="display_filter_live">Použije se okamžitě. Sdíleno Steamem a Plochou.</string>
     <string name="display_filter_note">FSR, GSR a NIS se použijí při zvětšování obrazu relace. Jen zaostření funguje i bez zvětšení.</string>
     <string name="display_sharpness">Ostrost filtru</string>
+    <string name="display_desktop_compositor">Kompozitor plochy</string>
+    <string name="display_software_rendering">Vynutit softwarové vykreslování</string>
+    <string name="display_software_rendering_hint">Zapnutí může na některých zařízeních odstranit černou obrazovku nebo chyby vykreslování v režimu plochy, ale může snížit výkon.</string>
+    <string name="display_software_rendering_locked">Konflikt nastavení; nelze změnit</string>
+    <string name="display_software_rendering_failed">Softwarové vykreslování se nepodařilo změnit</string>
     <string name="display_look_filter">%1$s Nastaví škálování na %2$s.</string>
     <string name="display_match_screen">Podle obrazovky (%1$d×%2$d)</string>
     <string name="display_follow_screen">Sledovat obrazovku (změní velikost při složení nebo rozložení)</string>

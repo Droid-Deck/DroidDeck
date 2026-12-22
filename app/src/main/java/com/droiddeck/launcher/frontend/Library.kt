@@ -21,11 +21,12 @@ object Library {
         val logo: File? = null,
         val installedAt: Long = 0L,
         val soundtrack: Boolean = false,
+        val isAlternateProgram: Boolean = false,
         internal val addedShortcutOrigin: String? = null,
         val manifest: File? = null,
     ) {
         fun withArt(art: File?, hero: File?, icon: File?, logo: File? = this.logo) =
-            SteamGame(appId, name, art, library, gameId, hero, lastPlayed, gameFiles, protonPrefix, icon, source, storeId, logo, installedAt, soundtrack, addedShortcutOrigin, manifest)
+            SteamGame(appId, name, art, library, gameId, hero, lastPlayed, gameFiles, protonPrefix, icon, source, storeId, logo, installedAt, soundtrack, isAlternateProgram, addedShortcutOrigin, manifest)
 
         val gameIdString: String get() = java.lang.Long.toUnsignedString(gameId)
         val launchKey: String get() = if (storeId != null) "$source:$storeId" else gameIdString
@@ -43,6 +44,7 @@ object Library {
     const val XBOX_CLOUD = "xbox-cloud"
     const val SOURCE_STEAM = "steam"
     const val SOURCE_COLLECTION = "collection"
+    const val SOURCE_ANDROID = "android"
 
     class Rom(val name: String, val hostPath: File, val guestPath: String, val emulatorId: String, val art: File? = null)
     class Emulator(val id: String, val name: String, val system: String, val program: String, val installed: Boolean, val games: List<Rom>) {
@@ -264,7 +266,7 @@ object Library {
         if (runCatching { SteamGrid.sync(context, targets) }.getOrDefault(false)) steam = steamGames(context, strictRead, arch)
         val claimed = claimedFolders(steam)
         val own = list.filter { g ->
-            g.steamAppId != null || claimed.isEmpty() ||
+            g.steamAppId != null || !g.steamProgram || claimed.isEmpty() ||
                 (runCatching { g.folder.canonicalPath }.getOrDefault(g.folder.absolutePath) !in claimed &&
                     AddedGames.guestPath(context, g.folder).let { it == null || it !in claimed })
         }
@@ -297,6 +299,13 @@ object Library {
         }?.toMap()
     }.getOrNull().orEmpty()
 
+    internal fun mergeQuickSteamGames(
+        quick: List<SteamGame>, previous: List<SteamGame>, claimed: Set<String>,
+    ): List<SteamGame> = (quick + previous.filter { game ->
+        game.library == ADDED && (game.isAlternateProgram ||
+            game.gameFiles?.absolutePath.let { it == null || it !in claimed })
+    }).distinctBy { it.gameId }
+
     fun claimedFolders(steam: List<SteamGame>): Set<String> = steam.filter(::fromSteamClient).flatMap { g ->
         val dir = g.gameFiles ?: return@flatMap emptyList()
         listOfNotNull(
@@ -320,6 +329,7 @@ object Library {
                 source = g.source, storeId = g.storeId,
                 logo = art.logo,
                 installedAt = g.folder.lastModified(),
+                isAlternateProgram = !g.steamProgram,
             )
         }
 

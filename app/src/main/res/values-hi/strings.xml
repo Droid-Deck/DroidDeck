@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">माउस</string>
     <string name="mode_pen_touch">टच</string>
     <string name="mode_pen_button">साइड बटन</string>
+    <string name="mode_pen_palm">हथेली अनदेखी</string>
     <string name="mode_osc">ऑन-स्क्रीन कंट्रोल</string>
     <string name="mode_osc_note">कोई कंट्रोलर कनेक्ट न होने पर ऑटो कंट्रोल दिखाता है।</string>
     <string name="osc_steam_touch">Steam टच (बीटा)</string>
@@ -978,6 +979,9 @@
     <string name="setup_home_game_space_first">गेम जोड़ें में DroidDeck को शामिल करें पर सेट करें</string>
     <string name="setup_orientation">ओरिएंटेशन</string>
     <string name="setup_launcher_orientation">लॉन्चर ओरिएंटेशन</string>
+    <string name="setup_android_app_display">Android ऐप की स्क्रीन</string>
+    <string name="setup_android_app_display_hint">सेकेंडरी स्क्रीन उपलब्ध न होने पर प्राइमरी स्क्रीन का इस्तेमाल होता है।</string>
+    <string name="setup_android_app_display_ask">पूछें</string>
     <string name="setup_launcher_orientation_auto">डिवाइस रोटेशन के अनुसार</string>
     <string name="setup_orientation_portrait">पोर्ट्रेट</string>
     <string name="setup_session_orientation">सेशन ओरिएंटेशन</string>
@@ -2722,6 +2726,11 @@
     <string name="display_filter_live">लाइव लागू होता है। Steam और डेस्कटॉप में साझा।</string>
     <string name="display_filter_note">FSR, GSR और NIS सेशन इमेज को बड़ा करने पर लागू होते हैं। सिर्फ़ शार्पन बिना बड़ा किए भी काम करता है।</string>
     <string name="display_sharpness">फ़िल्टर शार्पनेस</string>
+    <string name="display_desktop_compositor">डेस्कटॉप कम्पोज़िटर</string>
+    <string name="display_software_rendering">सॉफ़्टवेयर रेंडरिंग बाध्य करें</string>
+    <string name="display_software_rendering_hint">इसे चालू करने से कुछ डिवाइस पर डेस्कटॉप मोड में काली स्क्रीन या रेंडरिंग त्रुटियाँ ठीक हो सकती हैं, लेकिन प्रदर्शन कम हो सकता है।</string>
+    <string name="display_software_rendering_locked">कॉन्फ़िगरेशन टकराव; इसे बदला नहीं जा सकता</string>
+    <string name="display_software_rendering_failed">सॉफ़्टवेयर रेंडरिंग बदली नहीं जा सकी</string>
     <string name="display_look_filter">%1$s स्केलिंग को %2$s पर सेट करता है।</string>
     <string name="display_match_screen">स्क्रीन से मिलाएँ (%1$d×%2$d)</string>
     <string name="display_follow_screen">Follow screen (खुलने या बंद होने पर आकार बदलता है)</string>

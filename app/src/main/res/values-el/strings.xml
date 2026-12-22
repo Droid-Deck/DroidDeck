@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Ποντίκι</string>
     <string name="mode_pen_touch">Αφή</string>
     <string name="mode_pen_button">Πλαϊνό κουμπί</string>
+    <string name="mode_pen_palm">Απόρριψη παλάμης</string>
     <string name="mode_osc">Χειριστήρια στην οθόνη</string>
     <string name="mode_osc_note">Το Αυτόματο εμφανίζει τα χειριστήρια όταν δεν είναι συνδεδεμένο χειριστήριο.</string>
     <string name="osc_steam_touch">Αφή Steam (beta)</string>
@@ -978,6 +979,9 @@
     <string name="setup_home_game_space_first">Στην Προσθήκη παιχνιδιών, ορίστε το DroidDeck σε Συμπερίληψη</string>
     <string name="setup_orientation">Προσανατολισμός</string>
     <string name="setup_launcher_orientation">Προσανατολισμός launcher</string>
+    <string name="setup_android_app_display">Οθόνη εφαρμογών Android</string>
+    <string name="setup_android_app_display_hint">Χρησιμοποιεί την κύρια οθόνη αν δεν υπάρχει διαθέσιμη δευτερεύουσα οθόνη.</string>
+    <string name="setup_android_app_display_ask">Να γίνεται ερώτηση</string>
     <string name="setup_launcher_orientation_auto">Ακολουθεί την περιστροφή της συσκευής</string>
     <string name="setup_orientation_portrait">Κατακόρυφος</string>
     <string name="setup_session_orientation">Προσανατολισμός συνεδρίας</string>
@@ -2722,6 +2726,11 @@
     <string name="display_filter_live">Εφαρμόζεται σε πραγματικό χρόνο. Κοινό για το Steam και την Επιφάνεια εργασίας.</string>
     <string name="display_filter_note">Τα FSR, GSR και NIS εφαρμόζονται κατά τη μεγέθυνση της εικόνας συνεδρίας. Το Μόνο όξυνση λειτουργεί και χωρίς μεγέθυνση.</string>
     <string name="display_sharpness">Οξύτητα φίλτρου</string>
+    <string name="display_desktop_compositor">Συνθέτης επιφάνειας εργασίας</string>
+    <string name="display_software_rendering">Εξαναγκασμός απόδοσης λογισμικού</string>
+    <string name="display_software_rendering_hint">Η ενεργοποίηση μπορεί να διορθώσει μαύρη οθόνη ή σφάλματα απόδοσης στη λειτουργία επιφάνειας εργασίας σε ορισμένες συσκευές, αλλά μπορεί να μειώσει τις επιδόσεις.</string>
+    <string name="display_software_rendering_locked">Σύγκρουση ρυθμίσεων· δεν μπορεί να αλλάξει</string>
+    <string name="display_software_rendering_failed">Δεν ήταν δυνατή η αλλαγή της απόδοσης λογισμικού</string>
     <string name="display_look_filter">%1$s Ορίζει την κλιμάκωση σε %2$s.</string>
     <string name="display_match_screen">Αντιστοίχιση οθόνης (%1$d×%2$d)</string>
     <string name="display_follow_screen">Ακολούθηση οθόνης (αλλάζει μέγεθος όταν διπλώνει ή ξεδιπλώνει)</string>

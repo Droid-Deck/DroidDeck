@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Mus</string>
     <string name="mode_pen_touch">Berøring</string>
     <string name="mode_pen_button">Sideknapp</string>
+    <string name="mode_pen_palm">Håndflateavvisning</string>
     <string name="mode_osc">Skjermkontroller</string>
     <string name="mode_osc_note">Auto viser kontrollene når ingen kontroller er tilkoblet.</string>
     <string name="osc_steam_touch">Steam-berøring (beta)</string>
@@ -978,6 +979,9 @@
     <string name="setup_home_game_space_first">I Legg til spill setter du DroidDeck til Inkluder</string>
     <string name="setup_orientation">Retning</string>
     <string name="setup_launcher_orientation">Retning for launcheren</string>
+    <string name="setup_android_app_display">Skjerm for Android-apper</string>
+    <string name="setup_android_app_display_hint">Bruker hovedskjermen hvis ingen sekundær skjerm er tilgjengelig.</string>
+    <string name="setup_android_app_display_ask">Spør</string>
     <string name="setup_launcher_orientation_auto">Følg enhetens rotasjon</string>
     <string name="setup_orientation_portrait">Stående</string>
     <string name="setup_session_orientation">Retning for sesjonen</string>
@@ -2722,6 +2726,11 @@
     <string name="display_filter_live">Gjelder live. Delt av Steam og Skrivebord.</string>
     <string name="display_filter_note">FSR, GSR og NIS gjelder ved forstørring av sesjonsbildet. Bare skarphet fungerer også uten forstørring.</string>
     <string name="display_sharpness">Filterskarphet</string>
+    <string name="display_desktop_compositor">Skrivebordskompositor</string>
+    <string name="display_software_rendering">Tving programvaregjengivelse</string>
+    <string name="display_software_rendering_hint">Å slå dette på kan fikse svart skjerm eller gjengivelsesfeil i skrivebordsmodus på enkelte enheter, men det kan redusere ytelsen.</string>
+    <string name="display_software_rendering_locked">Konflikt i konfigurasjonen; kan ikke endres</string>
+    <string name="display_software_rendering_failed">Kunne ikke endre programvaregjengivelsen</string>
     <string name="display_look_filter">%1$s Setter skalering til %2$s.</string>
     <string name="display_match_screen">Tilpass skjerm (%1$d×%2$d)</string>
     <string name="display_follow_screen">Følg skjermen (endrer størrelse ved sammenslåing eller utbretting)</string>

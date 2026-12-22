@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Mouse</string>
     <string name="mode_pen_touch">Toque</string>
     <string name="mode_pen_button">Botão lateral</string>
+    <string name="mode_pen_palm">Rejeição da palma</string>
     <string name="mode_osc">Controles na tela</string>
     <string name="mode_osc_note">No Automático, os controles na tela aparecem quando não há um controle conectado.</string>
     <string name="osc_steam_touch">Toque da Steam (beta)</string>
@@ -980,6 +981,9 @@
     <string name="setup_home_game_space_first">Em Adicionar jogos, defina o DroidDeck como Incluir</string>
     <string name="setup_orientation">Orientação</string>
     <string name="setup_launcher_orientation">Orientação do launcher</string>
+    <string name="setup_android_app_display">Tela dos apps Android</string>
+    <string name="setup_android_app_display_hint">Usa a tela principal se nenhuma tela secundária estiver disponível.</string>
+    <string name="setup_android_app_display_ask">Perguntar</string>
     <string name="setup_launcher_orientation_auto">Seguir a rotação do dispositivo</string>
     <string name="setup_orientation_portrait">Retrato</string>
     <string name="setup_session_orientation">Orientação da sessão</string>
@@ -2765,6 +2769,11 @@
     <string name="display_filter_live">Aplicado na hora. Compartilhado entre Steam e Área de trabalho.</string>
     <string name="display_filter_note">FSR, GSR e NIS são aplicados ao ampliar a imagem da sessão. Só nitidez também funciona sem ampliação.</string>
     <string name="display_sharpness">Nitidez do filtro</string>
+    <string name="display_desktop_compositor">Compositor da área de trabalho</string>
+    <string name="display_software_rendering">Forçar renderização por software</string>
+    <string name="display_software_rendering_hint">Ativar esta opção pode corrigir a tela preta ou erros de renderização no modo área de trabalho em alguns dispositivos, mas pode reduzir o desempenho.</string>
+    <string name="display_software_rendering_locked">Conflito de configuração; não é possível alterar</string>
+    <string name="display_software_rendering_failed">Não foi possível alterar a renderização por software</string>
     <string name="display_look_filter">%1$s Define a escala como %2$s.</string>
     <string name="display_match_screen">Igual à tela (%1$d×%2$d)</string>
     <string name="display_follow_screen">Seguir a tela (redimensiona ao dobrar ou desdobrar)</string>

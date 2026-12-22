@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Egér</string>
     <string name="mode_pen_touch">Érintés</string>
     <string name="mode_pen_button">Oldalsó gomb</string>
+    <string name="mode_pen_palm">Tenyérfelismerés</string>
     <string name="mode_osc">Képernyőn megjelenő vezérlők</string>
     <string name="mode_osc_note">Az Automatikus megjeleníti a vezérlőket, ha nincs csatlakoztatott kontroller.</string>
     <string name="osc_steam_touch">Steam érintés (béta)</string>
@@ -978,6 +979,9 @@
     <string name="setup_home_game_space_first">A Játékok hozzáadása részben állítsd a DroidDecket Belefoglalásra</string>
     <string name="setup_orientation">Tájolás</string>
     <string name="setup_launcher_orientation">Az indító tájolása</string>
+    <string name="setup_android_app_display">Android-alkalmazások képernyője</string>
+    <string name="setup_android_app_display_hint">Az elsődleges képernyőt használja, ha nincs elérhető másodlagos képernyő.</string>
+    <string name="setup_android_app_display_ask">Rákérdezés</string>
     <string name="setup_launcher_orientation_auto">Az eszköz elforgatásának követése</string>
     <string name="setup_orientation_portrait">Álló</string>
     <string name="setup_session_orientation">Munkamenet tájolása</string>
@@ -2722,6 +2726,11 @@
     <string name="display_filter_live">Élőben érvénybe lép. A Steam és az Asztal közösen használja.</string>
     <string name="display_filter_note">Az FSR, a GSR és a NIS a munkamenet képének felnagyításakor lép érvénybe. A Csak élesítés nagyítás nélkül is működik.</string>
     <string name="display_sharpness">Szűrőélesség</string>
+    <string name="display_desktop_compositor">Asztali kompozitor</string>
+    <string name="display_software_rendering">Szoftveres renderelés kényszerítése</string>
+    <string name="display_software_rendering_hint">Bekapcsolása bizonyos eszközökön kijavíthatja az asztali mód fekete képernyőjét vagy renderelési hibáit, de ronthatja a teljesítményt.</string>
+    <string name="display_software_rendering_locked">Beállításütközés; nem módosítható</string>
+    <string name="display_software_rendering_failed">A szoftveres renderelés nem módosítható</string>
     <string name="display_look_filter">%1$s A méretezést erre állítja: %2$s.</string>
     <string name="display_match_screen">Képernyőhöz illesztés (%1$d×%2$d)</string>
     <string name="display_follow_screen">Képernyő követése (átméreteződik össze- vagy kinyitáskor)</string>

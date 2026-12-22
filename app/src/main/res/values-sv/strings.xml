@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Mus</string>
     <string name="mode_pen_touch">Pekskärm</string>
     <string name="mode_pen_button">Sidoknapp</string>
+    <string name="mode_pen_palm">Handflatsavvisning</string>
     <string name="mode_osc">Skärmkontroller</string>
     <string name="mode_osc_note">Auto visar kontrollerna när ingen handkontroll är ansluten.</string>
     <string name="osc_steam_touch">Steam-pekstyrning (beta)</string>
@@ -978,6 +979,9 @@
     <string name="setup_home_game_space_first">Under Lägg till spel ställer du DroidDeck på Inkludera</string>
     <string name="setup_orientation">Orientering</string>
     <string name="setup_launcher_orientation">Launcherns orientering</string>
+    <string name="setup_android_app_display">Skärm för Android-appar</string>
+    <string name="setup_android_app_display_hint">Använder den primära skärmen om ingen sekundär skärm är tillgänglig.</string>
+    <string name="setup_android_app_display_ask">Fråga</string>
     <string name="setup_launcher_orientation_auto">Följ enhetens rotation</string>
     <string name="setup_orientation_portrait">Stående</string>
     <string name="setup_session_orientation">Sessionens orientering</string>
@@ -2722,6 +2726,11 @@
     <string name="display_filter_live">Tillämpas direkt. Delas av Steam och skrivbordet.</string>
     <string name="display_filter_note">FSR, GSR och NIS tillämpas när sessionens bild förstoras. Endast skärpa fungerar även utan förstoring.</string>
     <string name="display_sharpness">Filterskärpa</string>
+    <string name="display_desktop_compositor">Skrivbordskompositör</string>
+    <string name="display_software_rendering">Tvinga programvarurendering</string>
+    <string name="display_software_rendering_hint">Om detta slås på kan det åtgärda en svart skärm eller renderingsfel i skrivbordsläget på vissa enheter, men prestandan kan försämras.</string>
+    <string name="display_software_rendering_locked">Konflikt i konfigurationen; kan inte ändras</string>
+    <string name="display_software_rendering_failed">Det gick inte att ändra programvarurenderingen</string>
     <string name="display_look_filter">%1$s Ställer in skalning till %2$s.</string>
     <string name="display_match_screen">Matcha skärmen (%1$d×%2$d)</string>
     <string name="display_follow_screen">Följ skärmen (ändrar storlek vid vikning)</string>
