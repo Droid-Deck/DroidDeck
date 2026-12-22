@@ -255,7 +255,7 @@ dd_game_cpus() {
   fi
   [ -n "${DD_GAME_CPUS:-}" ] || return 0
   command -v taskset >/dev/null 2>&1 || return 0
-  DD_TASKSET="taskset -c $DD_GAME_CPUS"
+  DD_TASKSET=(bash -c 'taskset -cp "$1" "$$" >/dev/null 2>&1 || printf "droiddeck-proton: CPU affinity refused; using inherited cores\n" >&2; shift; exec "$@"' -- "$DD_GAME_CPUS")
   echo "droiddeck-proton: game cores $DD_GAME_CPUS" >&2
 }
 """
@@ -386,7 +386,7 @@ dd_anticheat() {
   dd_game_cpus
   declare -F dd_components >/dev/null && dd_components "$tool"
   echo "droiddeck-proton: anti-cheat files in ${found#$game/}; running ${tool##*/} under FEX" >&2
-  exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex proton "$tool/proton" "$verb" "$@"
+  exec "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-fex proton "$tool/proton" "$verb" "$@"
 }
 """
 
@@ -553,7 +553,7 @@ if [ -n "$depot" ]; then
   DD_STORE_PROTON="$depot/proton"; export DD_STORE_PROTON
   dd_store_launch "$@"
   DD_STORE_ARGS=("$@")
-  dd_run ${DD_TASKSET:-} /usr/local/bin/droiddeck-game-env "$depot/proton" "$verb" "$@" "${DD_EXTRA_ARGS[@]}"
+  dd_run "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-game-env "$depot/proton" "$verb" "$@" "${DD_EXTRA_ARGS[@]}"
 fi
 echo "droiddeck-proton: no ARM64 Proton depot yet - the client downloads one as this tool's dependency; retry the launch once it has" >&2
 exit 1
@@ -601,7 +601,7 @@ if [ -n "${PROOT_FP_KEY:-}" ] && [ -f "$audit" ]; then
 fi
 if dd_x86_64_proton "$here"; then
   dd_game_cpus
-  exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex proton "$here/%s" "$verb" "$@"
+  exec "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-fex proton "$here/%s" "$verb" "$@"
 fi
 DD_AC_TOOL=$(basename "$(cd "$here" && pwd -P)") dd_anticheat "$@"
 dd_components "$here"
@@ -613,7 +613,7 @@ dd_libpath
 DD_STORE_PROTON="$here/%s"; export DD_STORE_PROTON
 dd_store_launch "$@"
 DD_STORE_ARGS=("$@")
-dd_run ${DD_TASKSET:-} /usr/local/bin/droiddeck-game-env "$DD_STORE_PROTON" "$verb" "$@" "${DD_EXTRA_ARGS[@]}"
+dd_run "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-game-env "$DD_STORE_PROTON" "$verb" "$@" "${DD_EXTRA_ARGS[@]}"
 """
 
 
@@ -669,9 +669,9 @@ esac
 """ + DD_UNPACK_GAME + DD_DESKTOP_GPU_SETUP + DD_GAME_CPUS_SETUP + """
 dd_game_cpus
 if [ -x /usr/local/bin/droiddeck-steamvr-flat ] && /usr/local/bin/droiddeck-steamvr-flat "$verb"; then
-  exec /usr/local/bin/droiddeck-steamvr-game ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex steam "$verb" "$@"
+  exec /usr/local/bin/droiddeck-steamvr-game "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-fex steam "$verb" "$@"
 fi
-exec ${DD_TASKSET:-} /usr/local/bin/droiddeck-fex steam "$verb" "$@"
+exec "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-fex steam "$verb" "$@"
 """
 
 # Machlator runs a game's macOS arm64 build: "from_oslist" "macos" makes Steam install the title's macOS depot when the
@@ -746,7 +746,7 @@ fi
 if [ -z "$account" ]; then
   [ -z "${SteamAppId:-}" ] ||
     echo "$SteamAppId $$ $(sed 's/.*) //' /proc/$$/stat | cut -d' ' -f20)" >> "${DD_MACHLATOR_APPS:-/tmp/droiddeck-machlator-apps}"
-  exec ${DD_TASKSET:-} @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1
+  exec "${DD_TASKSET[@]}" @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1
 fi
 # A stop reaches whichever of the sync, the game or the sync after it is running.
 child=
@@ -795,7 +795,7 @@ playing=$(sed 's/.*) //' "/proc/$$/stat" 2>/dev/null | cut -d' ' -f20)
 if [ -n "${DD_LAUNCH_DIR:-}" ] && [ -s "$data/windows-cloud/account" ]; then
   printf %s "$data" > "$DD_LAUNCH_DIR/machlator-cloud-pending"
 fi
-${DD_TASKSET:-} @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1 9>&- &
+"${DD_TASKSET[@]}" @RUNTIME@ --data "$data" "$@" > "$data/logs/last-run.txt" 2>&1 9>&- &
 started $!
 # droiddeck-session passes touches through to the games listed here while their process lives (Machlator makes a
 # finger the mouse). The game's pid and its start time (/proc/<pid>/stat field 22) tell it from a later process given
