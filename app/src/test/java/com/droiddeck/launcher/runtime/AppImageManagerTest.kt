@@ -2,6 +2,7 @@ package com.droiddeck.launcher.runtime
 
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.session.SessionPhase
+import com.droiddeck.launcher.session.SessionSnapshots
 import com.droiddeck.launcher.session.SessionState
 import java.io.File
 import java.nio.file.Files
@@ -222,6 +223,31 @@ class AppImageManagerTest {
         assertEquals(listOf("app-2"), versions(dir))
     }
 
+    @Test fun whatAFrozenSessionMayNeedStaysUntilItIsDiscarded() = inRuntime { context ->
+        val dir = imported(context, "tool")
+        val gone = imported(context, "gone")
+        File(dir, "app-2").mkdirs()
+        File(dir, "app-2/AppRun").writeText("new")
+        assertTrue(File(dir, "app").delete())
+        Files.createSymbolicLink(File(dir, "app").toPath(), java.nio.file.Paths.get("app-2"))
+        val slot = File(SessionSnapshots.hostDir(context), "f1").apply { mkdirs() }
+        File(slot, "set").writeText("x")
+        File(slot, "meta.json").writeText(
+            JSONObject().put("build", com.droiddeck.launcher.BuildConfig.SOURCE_COMMIT).put("savedAt", 1L).toString())
+        assertTrue(AppImageManager.remove(context, "gone", "instance-gone"))
+        assertEquals(listOf("tool"), AppImageManager.list(context).map { it.id })
+        assertEquals("old", File(dir, "app-1/AppRun").readText())
+        assertEquals("old", File(gone, "app-1/AppRun").readText())
+        assertTrue(SessionSnapshots.purge(context, "f1"))
+        val base = SessionSnapshots.hostDir(context)
+        SessionSnapshots.beginSave(base, "f2")
+        try { AppImageManager.list(context) } finally { SessionSnapshots.endSave(base, "f2") }
+        assertTrue(File(dir, "app-1").exists() && gone.exists())
+        AppImageManager.list(context)
+        assertEquals(listOf("app-2"), versions(dir))
+        assertTrue(!gone.exists())
+    }
+
     @Test fun nothingIsTouchedWhileTheLauncherWorksInTheFolder() = inRuntime { context ->
         val dir = imported(context, "tool")
         File(dir, ".unpack.abc").mkdirs()
@@ -260,8 +286,13 @@ class AppImageManagerTest {
         val first = File(dir.parentFile, "first").apply { mkdirs() }
         File(first, ".instance").writeText("x")
         File(first, ".import-2/app").mkdirs()
+        val moved = File(dir.parentFile, "moved").apply { mkdirs() }
+        File(moved, ".instance").writeText("y")
+        File(moved, ".import-3").mkdirs()
+        File(moved, "app-3").mkdirs()
+        File(moved, "app-3/AppRun").writeText("new")
         AppImageManager.list(context)
-        assertTrue(!File(dir, ".import-1").exists() && !first.exists() && dir.exists())
+        assertTrue(!File(dir, ".import-1").exists() && !first.exists() && !moved.exists() && dir.exists())
     }
 
     @Test fun anAppFromBeforeVersionsBecomesOne() {

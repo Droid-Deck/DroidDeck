@@ -41,7 +41,8 @@ int main(int argc, char **argv) {
     execve(file, args, environ);
   }
   if (!strcmp(how, "spawn") || !strcmp(how, "spawnp") || !strcmp(how, "spawn-node") ||
-      !strcmp(how, "spawnp-node") || !strcmp(how, "spawnp-excl") || !strcmp(how, "spawnp-chdir") || !strcmp(how, "spawn-chdir") || !strcmp(how, "spawnp-write")) {
+      !strcmp(how, "spawnp-node") || !strcmp(how, "spawnp-excl") || !strcmp(how, "spawnp-chdir") || !strcmp(how, "spawn-chdir") || !strcmp(how, "spawnp-write") ||
+      !strcmp(how, "spawnp-written-before")) {
     pid_t pid;
     int spawnp = !strcmp(how, "spawnp") || !strcmp(how, "spawnp-node") || !strncmp(how, "spawnp-", 7);
     posix_spawn_file_actions_t actions, *fa = NULL;
@@ -53,6 +54,13 @@ int main(int argc, char **argv) {
     if (!strcmp(how, "spawnp-write")) {
       posix_spawn_file_actions_init(&actions);
       posix_spawn_file_actions_addopen(&actions, 9, getenv("WRITTEN"), O_WRONLY | O_APPEND, 0);
+      fa = &actions;
+    }
+    if (!strcmp(how, "spawnp-written-before")) {
+      posix_spawn_file_actions_init(&actions);
+      posix_spawn_file_actions_addopen(&actions, 9, getenv("WRITTEN"), O_WRONLY | O_APPEND, 0);
+      posix_spawn_file_actions_destroy(&actions);
+      posix_spawn_file_actions_init(&actions);
       fa = &actions;
     }
     if (!strcmp(how, "spawnp-chdir") || !strcmp(how, "spawn-chdir")) {
@@ -433,6 +441,16 @@ class BinfmtPreloadTest(unittest.TestCase):
         native = self.run_program("spawnp-write", "tool", desktop=False, PATH=path, WRITTEN=str(busy))
         self.assertEqual(native, (3, "errno %d" % errno.ETXTBSY, None))
         self.assertEqual(self.run_program("spawnp-write", "tool", desktop=False, DD_APPIMAGE_EXEC="1", PATH=path, WRITTEN=str(busy)), native)
+
+    def test_the_appimage_launcher_forgets_what_earlier_file_actions_wrote(self):
+        first, second = self.path_dirs(2)
+        broken = first / "tool"
+        broken.write_text("#!/nonexistent/interpreter\n")
+        broken.chmod(0o755)
+        image = self.arm64_appimage("tool", b"hsqs\0\0").rename(second / "tool")
+        self.assertEqual(self.run_program("spawnp-written-before", "tool", desktop=False, DD_APPIMAGE_EXEC="1",
+                                          PATH="%s:%s:/usr/bin:/bin" % (first, second), WRITTEN=str(broken)),
+                         (0, "exit 7", ["appimage", str(image)]))
 
     def test_a_file_changed_while_it_is_looked_at_goes_to_the_handler_it_was_found_to_need(self):
         source = self.dir / "swap.c"

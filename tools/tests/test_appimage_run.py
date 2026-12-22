@@ -77,9 +77,9 @@ class AppImageRunTest(unittest.TestCase):
         self.assertFalse((self.dir / "app/.droiddeck-image").exists())
         self.assertEqual([], list(self.dir.glob(".old.*")) + list(self.dir.glob(".unpack.*")))
 
-    def refresh(self, extract, **extra):
+    def refresh(self, extract, image=b"\x7fELF", **extra):
         """The launcher with an image to unpack, by an extractor that runs `extract`"""
-        (self.dir / "image.AppImage").write_bytes(b"\x7fELF")
+        (self.dir / "image.AppImage").write_bytes(image)
         tool = self.tmp / "droiddeck-fex"
         tool.write_text("#!/bin/bash\n" + extract)
         tool.chmod(0o755)
@@ -207,6 +207,30 @@ class AppImageRunTest(unittest.TestCase):
         self.assertEqual("two\n", self.out.read_text(), result)
         self.assertEqual(self.state_of(image), (self.dir / "app/.droiddeck-image").read_text())
         self.assertEqual([], list(self.dir.glob(".old.*")) + list(self.dir.glob(".unpack.*")))
+
+    def update_to_x86(self, mv):
+        """A start of an arm64 app that was given an x86_64 image, with `mv` in front of the real one"""
+        (self.dir / "arch").write_text("arm64\n")
+        (self.dir / "app/AppRun").write_text(f"#!/bin/bash\necho before > {self.out}\n")
+        tools = self.tmp / "tools"
+        tools.mkdir()
+        (tools / "mv").write_text("#!/bin/bash\n%s\nexec /bin/mv \"$@\"\n" % mv)
+        (tools / "mv").chmod(0o755)
+        return self.refresh("mkdir squashfs-root && echo '#!/bin/bash' > squashfs-root/AppRun && chmod 755 squashfs-root/AppRun\n",
+                            image=b"\x7fELF".ljust(18, b"\0") + b"\x3e\0", PATH=f"{tools}:{os.environ['PATH']}")
+
+    def test_the_architecture_stays_that_of_the_copy_when_the_new_one_is_not_switched_to(self):
+        (self.dir / "app").rename(self.dir / "app-1")
+        (self.dir / "app").symlink_to("app-1")
+        result = self.update_to_x86('case "$*" in *.app.new*) exit 1 ;; esac')
+        self.assertIn("could not be put in place", result.stdout, result)
+        self.assertEqual("before\n", self.out.read_text())
+        self.assertEqual("arm64", (self.dir / "arch").read_text().strip())
+
+    def test_the_architecture_follows_a_new_copy(self):
+        result = self.update_to_x86(":")
+        self.assertEqual(0, result.returncode, result)
+        self.assertEqual("x86_64", (self.dir / "arch").read_text().strip())
 
     def test_an_old_copy_put_over_an_update_is_not_taken_for_it(self):
         # DroidDeck puts its update in place between the two moves of a start that unpacked the image before

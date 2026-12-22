@@ -406,8 +406,9 @@ static int stops_search(const char *candidate, void *data) {
   return 1;
 }
 
-// Whether a file action was given a program to open for writing: the child then has it open when it is to start
-static int writes_program;
+// Set in file actions that open a program for writing: the child then has it open when it is to start. glibc leaves
+// __pad unused, and posix_spawn_file_actions_init() clears it.
+#define WRITES_PROGRAM(fa) ((fa)->__pad[sizeof (fa)->__pad / sizeof *(fa)->__pad - 1])
 
 int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t *fa, int fd, const char *path, int flags, mode_t mode) {
   static int (*real)(posix_spawn_file_actions_t *, int, const char *, int, mode_t);
@@ -415,7 +416,7 @@ int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t *fa, int fd, con
   struct stat st;
   int saved = errno;
   if ((flags & O_ACCMODE) != O_RDONLY && routing_appimages() && stat(path, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & 0111))
-    __atomic_store_n(&writes_program, 1, __ATOMIC_RELAXED);
+    WRITES_PROGRAM(fa) = 1;
   errno = saved;
   return real(fa, fd, path, flags, mode);
 }
@@ -426,9 +427,13 @@ static int starts(const char *candidate, void *data) {
   if (candidate[0] != '/') return -1;
   relative_interpreter = 0;
   int found = stops_search(candidate, data);
-  // ETXTBSY, if it is the program the child writes
-  if (!found && __atomic_load_n(&writes_program, __ATOMIC_RELAXED) && executable_file(candidate) == RUN_STARTS) return -1;
   return relative_interpreter ? -1 : found;
+}
+
+// starts() for file actions that open a program for writing: ETXTBSY, if it is this one
+static int starts_writing(const char *candidate, void *data) {
+  int found = starts(candidate, data);
+  return !found && executable_file(candidate) == RUN_STARTS ? -1 : found;
 }
 
 int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t *fa, const posix_spawnattr_t *attr,
@@ -443,7 +448,7 @@ int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t 
   // would start. Looked at, not tried: each try would carry out the file actions again (an O_EXCL open fails).
   char starting[PATH_MAX];
   int searching = found && routing_appimages() && !strchr(file, '/');
-  if (searching && along_path(file, fa ? starts : stops_search, starting) == 1 && routed_appimage(starting))
+  if (searching && along_path(file, !fa ? stops_search : WRITES_PROGRAM(fa) ? starts_writing : starts, starting) == 1 && routed_appimage(starting))
     return spawn_handler(APPIMAGE_HANDLER, pid, starting, fa, attr, (char *const *)adjusted, envp, spawn);
   if (found && !searching && !handing_off() && routed_appimage(path))
     return spawn_handler(APPIMAGE_HANDLER, pid, path, fa, attr, (char *const *)adjusted, envp, spawn);

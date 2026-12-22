@@ -2,7 +2,9 @@ import contextlib
 import os
 from pathlib import Path
 import runpy
+import select
 import shutil
+import signal
 import struct
 import subprocess
 import tempfile
@@ -285,20 +287,30 @@ class ImportTest(Temp):
             ready, go = os.pipe(), os.pipe()
             pid = os.fork()
             if pid == 0:
+                status = 1
                 try:
+                    os.close(ready[0])
+                    os.close(go[1])
                     start()
                     os.write(ready[1], b"x")
-                    os.close(go[1])
                     os.read(go[0], 1)
+                    status = 0
                 finally:
-                    os._exit(0)
-            os.read(ready[0], 1)
+                    os._exit(status)
+            os.close(ready[1])
+            os.close(go[0])
+            told = select.select([ready[0]], [], [], 30)[0] and os.read(ready[0], 1)
+            os.close(ready[0])
+            if told != b"x":
+                os.kill(pid, signal.SIGKILL)
+                os.close(go[1])
+                self.fail("the child did not start: status %d" % os.waitpid(pid, 0)[1])
             first, = (self.tmp / "cache/appimages").iterdir()
             folders.append(first)
             start()
             self.assertTrue((first / "app/AppRun").exists())
             os.close(go[1])
-            os.waitpid(pid, 0)
+            self.assertEqual(os.waitpid(pid, 0)[1], 0)
             # one of a session that was saved has its files open again, but no lock
             with open(first / "app/AppRun") as kept:
                 restored = subprocess.Popen(["sleep", "60"], stdin=kept)
@@ -311,8 +323,6 @@ class ImportTest(Temp):
             start()
             self.assertFalse(first.exists() or stopped.exists())
             self.assertTrue((folders[-1] / "app/AppRun").exists())
-        for fd in (*ready, go[0]):
-            os.close(fd)
 
     def test_an_earlier_import_is_found_by_its_key(self):
         self.write("user/eden/desktop-import", "0123456789abcdef\n/root/Storage/Eden.AppImage")

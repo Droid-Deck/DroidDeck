@@ -11,6 +11,7 @@ import androidx.annotation.StringRes
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.FileUtils
 import com.droiddeck.launcher.session.SessionPhase
+import com.droiddeck.launcher.session.SessionSnapshots
 import com.droiddeck.launcher.session.SessionState
 import java.io.File
 import java.io.FileInputStream
@@ -56,7 +57,7 @@ object AppImageManager {
     /*
      * Each unpacked version is a folder app-*, and "app" a link to the current one, which changes in one step. Links and
      * folders change under .lock, here and in droiddeck-appimage-run, which holds a shared lock on the version it runs from
-     * until nothing of the app is left; versions are deleted here only.
+     * until nothing of the app is left; versions are deleted here only, and not while a frozen session may need them.
      */
 
     fun list(context: Context): List<Item> {
@@ -93,12 +94,12 @@ object AppImageManager {
             }
             settle(dir)
             if (!mayRun() && !File(dir, PENDING).exists()) {
-                if (!isUnpacked(dir) && !File(dir, IMAGE).exists() && dir.list().orEmpty().all { it.startsWith(".") }) {
-                    // a first import that was stopped while it unpacked
+                if (!isUnpacked(dir) && !File(dir, IMAGE).exists() && dir.list().orEmpty().all { it.startsWith(".") || VERSION.matches(it) }) {
+                    // a first import that was stopped before its image was in place
                     delete(dir)
                     return@synchronized
                 }
-                dropUnusedVersions(dir)
+                dropUnusedVersions(context, dir)
             }
             finishImport(context, dir)
         }
@@ -106,10 +107,10 @@ object AppImageManager {
 
     private fun versions(dir: File) = dir.listFiles { f -> VERSION.matches(f.name) && f.isDirectory && !Files.isLink(f) }.orEmpty().toList()
 
-    private fun dropUnusedVersions(dir: File) {
+    private fun dropUnusedVersions(context: Context, dir: File) {
         val current = linkOf(File(dir, "app"))
         // without a link there is nothing to tell which one is used
-        if (current != null) versions(dir).filter { it.name != current }.forEach { version ->
+        if (current != null && !SessionSnapshots.needsFiles(context)) versions(dir).filter { it.name != current }.forEach { version ->
             FileLock.take(version)?.use { FileUtils.delete(version) }
         }
         dir.listFiles { f ->
@@ -136,7 +137,8 @@ object AppImageManager {
 
     private fun deleteUnused(context: Context, dir: File) {
         menuEntry(context, dir.name).delete()
-        whileUnused(dir) { delete(dir) }
+        // in this order: a save begins while its session runs
+        if (!mayRun() && !SessionSnapshots.needsFiles(context)) whileUnused(dir) { delete(dir) }
     }
 
     /** Takes the name away first: a deletion that is stopped does not leave half an app. */
@@ -335,7 +337,7 @@ object AppImageManager {
                     put -> null
                     else -> context.getString(R.string.appimg_extract_failed)
                 }
-                if (put && !File(dir, PENDING).exists()) dropUnusedVersions(dir)
+                if (put && !File(dir, PENDING).exists()) dropUnusedVersions(context, dir)
             }
             return problem
         } finally {

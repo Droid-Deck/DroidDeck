@@ -8,6 +8,7 @@ export DROIDDECK_APP_DIR=$dir
 fail() { echo "droiddeck-appimage-run: $*" >&2; exit 127; }
 FEX_TOOL=/usr/local/bin/droiddeck-fex
 STATE=.droiddeck-image
+ARCH=.droiddeck-arch
 # Each unpacked version is a folder app-*, which a start holds a shared lock on, and "app" a link to the current one.
 # Links and folders change under .lock, here and in AppImageManager.kt, which alone deletes versions, and only ones no
 # start holds. Everything is done in the folder itself: another import may be given its name meanwhile.
@@ -42,16 +43,16 @@ refresh_image() {
     if (cd -- "$work" && "$FEX_TOOL" extract "$image" >/dev/null) && root=$(readlink -f "$work/squashfs-root") \
        && [ -x "$root/AppRun" ] && chmod u+w "$root" && printf '%s\n' "$state" > "$root/$STATE"; then
       version=$(mktemp -u app-XXXXXXXXXX)
+      case $(od -An -tu2 -j18 -N2 image.AppImage 2>/dev/null | tr -d ' ') in
+        183) echo arm64 ;;
+        62) echo x86_64 ;;
+        3) echo i386 ;;
+      esac > "$root/$ARCH"
       if [ "$(image_state image.AppImage)" != "$state" ]; then
         rm -rf -- "$work"
         continue
       fi
       if mv -T -- "$root" "$version"; then
-        case $(od -An -tu2 -j18 -N2 image.AppImage 2>/dev/null | tr -d ' ') in
-          183) echo arm64 ;;
-          62) echo x86_64 ;;
-          3) echo i386 ;;
-        esac > .arch.part && [ -s .arch.part ] && mv -f -- .arch.part arch
         if switch_to "$version"; then
           rm -rf -- "$work"
           continue
@@ -75,6 +76,11 @@ version=$(readlink app) && [ -x "$version/AppRun" ] || fail "$dir/app/AppRun is 
 export APPDIR=$dir/$version
 exec 8<"$version" && flock -s 8 || fail "$APPDIR cannot be locked"
 arch=$(cat arch 2>/dev/null)
+unpacked_arch=$(cat "$version/$ARCH" 2>/dev/null)
+if [ -n "$unpacked_arch" ] && [ "$unpacked_arch" != "$arch" ]; then
+  arch=$unpacked_arch
+  printf '%s\n' "$arch" > .arch.part && mv -f -- .arch.part arch
+fi
 qt=$(cat qt 2>/dev/null)
 fex=$(cat fex 2>/dev/null)
 if [ "$arch" = arm64 ]; then
