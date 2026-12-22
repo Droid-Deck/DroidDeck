@@ -3536,6 +3536,7 @@
     <string name="storage_other_apps">Outros apps Android</string>
     <string name="storage_safe_now">Dá para liberar agora</string>
     <string name="storage_safe_hint">Runtimes sem uso, restos, logs antigos</string>
+    <string name="storage_safe_hint_protected">A estimativa não inclui os prefixos de jogos restantes protegidos; a janela de limpeza mostra o que pode ser liberado com a proteção ativada.</string>
     <string name="storage_clean_up">Limpar…</string>
     <string name="storage_session_running">Encerre a sessão para limpar ou remover algo. Os tamanhos continuam visíveis.</string>
     <string name="storage_default_group">Local de instalação</string>
@@ -3583,6 +3584,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Limpeza</string>
     <string name="storage_clean_up_lede">Aqui nada toca nos jogos instalados nem nos downloads em andamento.</string>
+    <string name="storage_keep_game_files">Manter arquivos locais dos jogos</string>
+    <string name="storage_keep_game_files_detail">Ignora os prefixos de jogos restantes e os caches de shaders. Desative para incluí-los na limpeza.</string>
     <string name="storage_nothing_to_clean">Nada para limpar agora.</string>
     <string name="storage_selected">Selecionado: %1$s · %2$s → %3$s livres</string>
     <string name="storage_cleaning">Limpando…</string>
