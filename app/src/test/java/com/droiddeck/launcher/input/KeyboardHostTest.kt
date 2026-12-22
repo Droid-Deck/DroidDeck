@@ -915,7 +915,7 @@ class KeyboardHostTest {
     }
 
     @Config(sdk = [33])
-    @Test fun hardwareControlRepeatsKeepTheCapturedTargetEpoch() {
+    @Test fun staleHardwareControlRepeatIsSwallowedNotRetagged() {
         var epoch = 3
         val sentEpochs = mutableListOf<Int>()
         val bound = KeyboardHost(activity, { true }, { text, _, _, _ -> texts += text },
@@ -931,8 +931,31 @@ class KeyboardHostTest {
         assertTrue(bound.typeHardwareKey(repeat, recipient = 9, capturedEpoch = 3))
         idle()
 
-        assertEquals("a held control must keep the epoch from its initial press",
-            listOf(3, 3), sentEpochs)
+        assertEquals("a stale held control must not be retagged with the replacement target epoch",
+            listOf(3), sentEpochs)
+    }
+
+    @Config(sdk = [33])
+    @Test fun hardwarePrintableAndDeleteCarryTheCapturedTargetEpoch() {
+        var epoch = 3
+        val sentEpochs = mutableListOf<Int>()
+        val bound = KeyboardHost(activity, { true }, { text, _, _, _ -> texts += text },
+            { text, _, _, _, value -> texts += text; sentEpochs += value }, { epoch })
+        activity.setContentView(FrameLayout(activity).apply { addView(bound) })
+        bound.show()
+        idle()
+
+        assertTrue(bound.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A),
+            recipient = 9, capturedEpoch = 3))
+        assertTrue(bound.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL),
+            recipient = 9, capturedEpoch = 3))
+        epoch = 4
+        assertTrue(bound.typeHardwareKey(hardwareKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, repeat = 1),
+            recipient = 9, capturedEpoch = 3))
+        idle()
+
+        assertEquals(listOf(3, 3), sentEpochs)
+        assertEquals(listOf("a", "\b"), texts)
     }
 
     @Config(sdk = [33])
