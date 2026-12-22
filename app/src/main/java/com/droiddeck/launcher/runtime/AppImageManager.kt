@@ -14,6 +14,7 @@ import java.io.FileInputStream
 import java.io.InputStream
 import java.io.RandomAccessFile
 import java.util.UUID
+import org.json.JSONObject
 
 object AppImageManager {
     private const val TAG = "AppImageManager"
@@ -22,6 +23,8 @@ object AppImageManager {
     const val IMAGE = "image.AppImage"
     private const val INSTALLED = "image.installed"
     private const val IMAGE_STATE = ".droiddeck-image"
+    private const val PENDING = ".pending"
+    private const val WORK_PREFIX = ".import-"
     private const val INSTANCE = ".instance"
     private val lock = Any()
     private const val SHARP_ICON = 128
@@ -37,7 +40,7 @@ object AppImageManager {
     private fun root(context: Context) = File(LinuxRuntime.rootDir(context), GUEST_DIR.substring(1))
 
     fun list(context: Context): List<Item> =
-        root(context).listFiles()?.filter { File(it, "app/AppRun").exists() || Files.isLink(File(it, "app/AppRun")) }
+        root(context).listFiles()?.onEach(::settle)?.filter { File(it, "app/AppRun").exists() || Files.isLink(File(it, "app/AppRun")) }
             ?.map { dir ->
                 Item(
                     dir.name,
@@ -114,14 +117,12 @@ object AppImageManager {
         // another import may have been made there since, after this one was removed
         fun discard() = synchronized(lock) { if (isInstance(dir, instance)) FileUtils.delete(dir) }
         try {
-            extract(context, dir, instance, file, onProgress)?.let { discard(); return it }
+            extract(context, dir, instance, file, meta, onProgress)?.let { discard(); return it }
             synchronized(lock) {
                 if (!isInstance(dir, instance)) return context.getString(R.string.appimg_gone)
-                LinuxFex.writeArch(dir, LinuxFex.elfMachine(file))
                 describe(dir, file)
                 if (name != null) FileUtils.writeString(File(dir, "name"), name)
                 if (icon != null && !UserApps.saveIcon(icon, File(dir, "icon.png"))) Log.w(TAG, "icon ${icon.path} could not be read")
-                meta.forEach { (k, v) -> FileUtils.writeString(File(dir, k), v) }
                 writeMenuEntry(context, dir)
             }
             return null
@@ -142,14 +143,7 @@ object AppImageManager {
             return context.getString(R.string.appimg_no_space_update, FileUtils.sizeToString(file.length() * 3))
         }
         return try {
-            extract(context, dir, instance, file, onProgress) ?: run {
-                synchronized(lock) {
-                    if (!isInstance(dir, instance)) return context.getString(R.string.appimg_gone)
-                    LinuxFex.writeArch(dir, LinuxFex.elfMachine(file))
-                    meta.forEach { (k, v) -> FileUtils.writeString(File(dir, k), v) }
-                }
-                null
-            }
+            extract(context, dir, instance, file, meta, onProgress)
         } catch (e: Exception) {
             Log.e(TAG, "replace $id", e)
             e.message ?: context.getString(R.string.appimg_update_failed)
@@ -157,11 +151,11 @@ object AppImageManager {
     }
 
     /**
-     * Unpacks [file] beside the import [instance] in [dir], and puts it in its place when that is still the import
+     * Unpacks [file], the release [meta], beside the import [instance] in [dir], and puts it in its place when that is still the import
      * there: another may have been made under the id while this one was unpacked.
      */
-    private fun extract(context: Context, dir: File, instance: String?, file: File, onProgress: (String) -> Unit): String? {
-        val work = File(dir, ".import-" + UUID.randomUUID())
+    private fun extract(context: Context, dir: File, instance: String?, file: File, meta: Map<String, String>, onProgress: (String) -> Unit): String? {
+        val work = File(dir, WORK_PREFIX + UUID.randomUUID())
         val gone = context.getString(R.string.appimg_gone)
         if (!work.mkdir()) return gone
         val image = File(work, IMAGE)
@@ -190,7 +184,7 @@ object AppImageManager {
             return synchronized(lock) {
                 when {
                     !isInstance(dir, instance) -> gone
-                    !putInPlace(work, dir) -> context.getString(R.string.appimg_extract_failed)
+                    !putInPlace(work, dir, meta) -> context.getString(R.string.appimg_extract_failed)
                     else -> null
                 }
             }
@@ -199,19 +193,50 @@ object AppImageManager {
         }
     }
 
-    /** Moves the app and image unpacked in [work] into [dir]; false, with what was there before still there, when it cannot. */
-    internal fun putInPlace(work: File, dir: File): Boolean {
-        val app = File(dir, "app")
-        val old = File(work, "old")
-        if (app.exists() && !app.renameTo(old)) return false
-        if (!File(work, "app").renameTo(app) || !File(work, IMAGE).renameTo(File(dir, IMAGE))) {
-            FileUtils.delete(app)
-            if (old.exists() && !old.renameTo(app)) Log.e(TAG, "the app in $dir could not be put back")
+    /**
+     * Puts the image and app unpacked in [work] into [dir], as the release [meta]. The image's move decides: stopped
+     * before it, the import is as it was; after it, [settle] completes the rest. False when the image was not moved.
+     */
+    internal fun putInPlace(work: File, dir: File, meta: Map<String, String> = emptyMap()): Boolean {
+        val image = File(work, IMAGE)
+        val pending = File(work, PENDING)
+        val record = JSONObject().put("image", stamp(image)).put("work", work.name).put("meta", JSONObject(meta))
+        if (!image.isFile || !File(work, "app").isDirectory || !FileUtils.writeString(pending, record.toString()) ||
+            !pending.renameTo(File(dir, PENDING))) return false
+        if (!image.renameTo(File(dir, IMAGE))) {
+            File(dir, PENDING).delete()
             return false
         }
-        FileUtils.delete(File(dir, "bundled-gl"))
-        FileUtils.writeString(File(dir, INSTALLED), stamp(File(dir, IMAGE)))
-        return true
+        val app = File(dir, "app")
+        if (!app.exists() || app.renameTo(File(work, "old"))) File(work, "app").renameTo(app)
+        settle(dir)
+        return app.isDirectory
+    }
+
+    /** Completes a [putInPlace] in [dir] that was stopped, or drops what it left when it had not moved the image. */
+    internal fun settle(dir: File): Unit = synchronized(lock) {
+        val pending = File(dir, PENDING)
+        val record = FileUtils.readString(pending)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
+        val image = File(dir, IMAGE)
+        val app = File(dir, "app")
+        val work = File(dir, File(record.optString("work")).name).takeIf { it.name.startsWith(WORK_PREFIX) }
+        if (work != null && !app.exists() && !File(work, "app").renameTo(app) && !File(work, "old").renameTo(app)) {
+            Log.e(TAG, "the app in $dir could not be put back")
+            return
+        }
+        if (image.isFile && stamp(image) == record.optString("image")) {
+            // when the app is still the one before, droiddeck-appimage-run sees that it is not of this image
+            FileUtils.delete(File(dir, "bundled-gl"))
+            LinuxFex.writeArch(dir, LinuxFex.elfMachine(image))
+            val meta = record.optJSONObject("meta") ?: JSONObject()
+            val written = meta.keys().asSequence().toList().map { FileUtils.writeString(File(dir, it), meta.getString(it)) }.all { it }
+            if (!written || !FileUtils.writeString(File(dir, INSTALLED), stamp(image))) {
+                Log.w(TAG, "the release of $dir is recorded later")
+                return
+            }
+        }
+        pending.delete()
+        work?.let(FileUtils::delete)
     }
 
     private fun stamp(image: File) = "${image.length()} ${image.lastModified()}"

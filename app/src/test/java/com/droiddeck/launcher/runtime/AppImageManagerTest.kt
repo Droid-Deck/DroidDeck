@@ -3,13 +3,19 @@ package com.droiddeck.launcher.runtime
 import com.droiddeck.launcher.R
 import java.io.File
 import java.nio.file.Files
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], manifest = Config.NONE)
 class AppImageManagerTest {
     private lateinit var dir: File
 
@@ -76,6 +82,46 @@ class AppImageManagerTest {
         assertTrue(!AppImageManager.putInPlace(work, dir))
         assertEquals(listOf("old"), File(dir, "app").list()!!.toList())
         assertEquals("old", File(dir, "image.AppImage").readText())
+    }
+
+    @Test fun anUpdateStoppedAnywhereIsTheOldReleaseOrTheNewOne() {
+        for (moves in 0..4) {
+            val dir = File(dir, "stopped$moves")
+            val work = File(dir, ".import-1")
+            File(dir, "app").mkdirs()
+            File(dir, "app/old").createNewFile()
+            File(dir, "image.AppImage").writeText("old")
+            File(dir, "version").writeText("1")
+            File(work, "app").mkdirs()
+            File(work, "app/new").createNewFile()
+            val image = File(work, "image.AppImage").apply { writeText("new image") }
+            File(dir, ".pending").writeText(JSONObject().put("image", "${image.length()} ${image.lastModified()}")
+                .put("work", work.name).put("meta", JSONObject(mapOf("version" to "2"))).toString())
+            if (moves > 0) assertTrue(image.renameTo(File(dir, "image.AppImage")))
+            if (moves > 1) assertTrue(File(dir, "app").renameTo(File(work, "old")))
+            if (moves > 2) assertTrue(File(work, "app").renameTo(File(dir, "app")))
+            if (moves > 3) assertTrue(work.deleteRecursively())
+            AppImageManager.settle(dir)
+            val updated = moves > 0
+            assertEquals("$moves", if (updated) "2" else "1", File(dir, "version").readText())
+            assertEquals("$moves", if (updated) "new image" else "old", File(dir, "image.AppImage").readText())
+            // with the app of the image before, the launcher unpacks the new one
+            assertEquals("$moves", listOf(if (moves > 1) "new" else "old"), File(dir, "app").list()!!.toList())
+            assertTrue("$moves", !work.exists() && !File(dir, ".pending").exists())
+            if (updated) assertNull("$moves", AppImageManager.replacedImage(dir))
+        }
+    }
+
+    @Test fun aReleaseThatCannotBeRecordedIsRecordedLater() {
+        val work = File(dir, ".import-1")
+        File(work, "app").mkdirs()
+        File(work, "image.AppImage").writeText("new")
+        File(dir, "version").mkdirs()
+        assertTrue(AppImageManager.putInPlace(work, dir, mapOf("version" to "2")))
+        assertTrue(File(dir, "version").delete())
+        AppImageManager.settle(dir)
+        assertEquals("2", File(dir, "version").readText())
+        assertTrue(!File(dir, ".pending").exists())
     }
 
     @Test fun anImportKeepsTheInstanceItWasGiven() {
