@@ -426,10 +426,6 @@ pub fn read(bytes: &[u8]) -> Result<SaveManifest, String> {
     Ok(manifest)
 }
 
-/// Serialises a save manifest exactly the way EGL lays it out, always with an uncompressed
-/// body (`flags = 0`), which is what EGL itself uploads. Reading accepts compressed
-/// manifests, but writing normalises them: `read(write(read(x))) == read(x)` holds for
-/// every readable manifest, and `write(read(x)) == x` holds whenever `x` was uncompressed.
 fn fstr_encoded_len(text: &str) -> Result<usize, String> {
     if text.is_empty() {
         Ok(4)
@@ -476,6 +472,10 @@ fn estimated_body_len(m: &SaveManifest) -> Result<usize, String> {
     Ok(total)
 }
 
+/// Serialises a save manifest exactly the way EGL lays it out, always with an uncompressed
+/// body (`flags = 0`), which is what EGL itself uploads. Reading accepts compressed
+/// manifests, but writing normalises them: `read(write(read(x))) == read(x)` holds for
+/// every readable manifest, and `write(read(x)) == x` holds whenever `x` was uncompressed.
 pub fn write(m: &SaveManifest) -> Result<Vec<u8>, String> {
     validate_manifest(m)?;
     let est = estimated_body_len(m)?;
