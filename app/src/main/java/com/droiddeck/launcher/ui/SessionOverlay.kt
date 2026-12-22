@@ -911,7 +911,7 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
                 com.droiddeck.launcher.input.DeckPanel.entries.map { it to stringResource(it.label) }, panel,
                 chipModifier = track("deck-panel"), onPick = a.onDeckPanel)
         }
-        if (a.steam && (a.unfoldedControls == true || a.controlsBelow == SessionPrefs.ControlsBelow.HALF_FOLDED)) ToggleRow(host, "unfolded-controls-with-controller",
+        if (a.steam && (a.unfoldedControls == true || (a.controlsBelow ?: SessionPrefs.ControlsBelow.OFF) != SessionPrefs.ControlsBelow.OFF)) ToggleRow(host, "unfolded-controls-with-controller",
             stringResource(R.string.unfolded_controls_with_controller),
             stringResource(R.string.unfolded_controls_with_controller_hint), a.unfoldedControlsWithController,
             chipModifier = track("unfolded-controls-with-controller"),

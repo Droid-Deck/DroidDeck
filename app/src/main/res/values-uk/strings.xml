@@ -1630,6 +1630,7 @@
     <string name="game_env_eyebrow">Ігри Proton</string>
     <string name="pip_title">Картинка в картинці</string>
     <string name="pip_auto">Автоматично вмикати режим PiP</string>
+    <string name="menu_controls">Керування в меню</string>
     <string name="deck_controls_when_half_folded">Напівзгорнуто</string>
     <string name="unfolded_controls">Керування на розгорнутому екрані</string>
     <string name="unfolded_controls_hint">У розгорнутому стані гра розташована над трекпадами й задніми кнопками Steam Deck. У складеному — гра на весь екран.</string>

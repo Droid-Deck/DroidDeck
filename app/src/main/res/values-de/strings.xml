@@ -1604,6 +1604,7 @@
     <string name="game_env_eyebrow">Proton-Spiele</string>
     <string name="pip_title">Bild im Bild</string>
     <string name="pip_auto">Automatisch zu Bild im Bild wechseln</string>
+    <string name="menu_controls">Steuerung in den Menüs</string>
     <string name="deck_controls_when_half_folded">Halb zugeklappt</string>
     <string name="unfolded_controls">Steuerung auf dem aufgeklappten Bildschirm</string>
     <string name="unfolded_controls_hint">Aufgeklappt liegt das Spiel über den Steam Deck-Trackpads und den hinteren Griffen. Zugeklappt läuft es im Vollbild.</string>

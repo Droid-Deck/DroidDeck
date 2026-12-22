@@ -1612,6 +1612,7 @@
     <string name="game_env_eyebrow">Proton-spel</string>
     <string name="pip_title">Bild-i-bild</string>
     <string name="pip_auto">Öppna bild-i-bild automatiskt</string>
+    <string name="menu_controls">Kontroller i menyerna</string>
     <string name="deck_controls_when_half_folded">Halvvikt</string>
     <string name="unfolded_controls">Kontroller på den uppfällda skärmen</string>
     <string name="unfolded_controls_hint">Uppfälld ligger spelet ovanför Steam Decks styrplattor och greppknappar. Hopfälld visas spelet i helskärm.</string>

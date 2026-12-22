@@ -132,6 +132,7 @@ class ModeSettings(
     val unfoldedControls: Boolean? = null,
     val unfoldedControlsWithController: Boolean = false,
     val controlsBelow: SessionPrefs.ControlsBelow? = null,
+    val menuControls: SessionPrefs.ControlsBelow? = null,
     val startupSession: String = SessionPrefs.STARTUP_OFF,
     val bootMovie: String? = null,
     val bootMovieSound: Boolean = true,
@@ -202,6 +203,7 @@ class ModeSettingsActions(
     val onUnfoldedControls: (Boolean) -> Unit = {},
     val onUnfoldedControlsWithController: (Boolean) -> Unit = {},
     val onControlsBelow: (SessionPrefs.ControlsBelow) -> Unit = {},
+    val onMenuControls: (SessionPrefs.ControlsBelow) -> Unit = {},
     val onStartupSession: (String) -> Unit = {},
     val onBootMovie: (String) -> Unit = {},
     val onBootMovieSound: (Boolean) -> Unit = {},
@@ -444,7 +446,12 @@ fun ModeSheetRows(s: ModeSettings, a: ModeSettingsActions, tab: String, extras: 
                 stringResource(R.string.unfolded_controls_hint),
                 s.unfoldedControls, onChange = a.onUnfoldedControls,
             )
-            if (steam && (s.unfoldedControls == true || s.controlsBelow == SessionPrefs.ControlsBelow.HALF_FOLDED)) ToggleRow(
+            if (steam && s.menuControls != null) ChoiceRow(
+                host, "menu-controls", stringResource(R.string.menu_controls), null,
+                SessionPrefs.ControlsBelow.entries.map { it to stringResource(it.label) },
+                s.menuControls, onPick = a.onMenuControls,
+            )
+            if (steam && (s.unfoldedControls == true || listOfNotNull(s.controlsBelow, s.menuControls).any { it != SessionPrefs.ControlsBelow.OFF })) ToggleRow(
                 host, "unfolded-controls-with-controller", stringResource(R.string.unfolded_controls_with_controller),
                 stringResource(R.string.unfolded_controls_with_controller_hint),
                 s.unfoldedControlsWithController, onChange = a.onUnfoldedControlsWithController,

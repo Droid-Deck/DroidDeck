@@ -2662,7 +2662,7 @@ object SessionPrefs {
 
     fun controlsBelowWanted(context: Context, mode: String, width: Int, height: Int, pip: Boolean = false): Boolean =
         SessionDisplay.unfoldedControlsWanted(
-            enabled = unfoldedControls(context),
+            enabled = unfoldedControls(context) && (!SessionDisplay.foldable(context) || controlsBelow(context).allows(width, height)),
             foldable = SessionDisplay.foldable(context),
             controllerConnected = controllerConnected(),
             keepWithController = unfoldedControlsWithController(context),
@@ -2676,23 +2676,37 @@ object SessionPrefs {
             com.droiddeck.launcher.input.SteamControllerBle.connected
 
     enum class ControlsBelow(val label: Int) {
-        OFF(R.string.widgets_off), HALF_FOLDED(R.string.deck_controls_when_half_folded), ALWAYS(R.string.common_always)
+        OFF(R.string.widgets_off), HALF_FOLDED(R.string.deck_controls_when_half_folded),
+        LANDSCAPE(R.string.setup_orientation_landscape), ALWAYS(R.string.common_always);
+
+        val whenFlat get() = this == LANDSCAPE || this == ALWAYS
+
+        fun allows(width: Int, height: Int) = this == ALWAYS || this == LANDSCAPE && width > height
     }
 
     fun controlsBelow(context: Context): ControlsBelow = when {
-        unfoldedControls(context) -> ControlsBelow.ALWAYS
+        unfoldedControls(context) -> if (prefs(context).getBoolean("unfoldedControlsLandscape", false)) ControlsBelow.LANDSCAPE else ControlsBelow.ALWAYS
         prefs(context).getBoolean("halfFoldControls", true) -> ControlsBelow.HALF_FOLDED
         else -> ControlsBelow.OFF
     }
 
     fun setControlsBelow(context: Context, choice: ControlsBelow) {
         prefs(context).edit()
-            .putBoolean("unfoldedControls", choice == ControlsBelow.ALWAYS)
+            .putBoolean("unfoldedControls", choice.whenFlat)
+            .putBoolean("unfoldedControlsLandscape", choice == ControlsBelow.LANDSCAPE)
             .putBoolean("halfFoldControls", choice != ControlsBelow.OFF)
             .apply()
     }
 
-    fun menuControlsWanted(context: Context): Boolean = controlsBelow(context) != ControlsBelow.OFF &&
+    fun menuControls(context: Context): ControlsBelow =
+        prefs(context).getString("menuControls", null)?.let { saved -> ControlsBelow.entries.firstOrNull { it.name == saved } }
+            ?: ControlsBelow.HALF_FOLDED
+
+    fun setMenuControls(context: Context, choice: ControlsBelow) {
+        prefs(context).edit().putString("menuControls", choice.name).apply()
+    }
+
+    fun menuControlsWanted(context: Context): Boolean = menuControls(context) != ControlsBelow.OFF &&
         (unfoldedControlsWithController(context) || !controllerConnected())
 
     fun halfFoldControlsWanted(context: Context, mode: String, pip: Boolean): Boolean =

@@ -14,6 +14,12 @@ class FoldMenusTest {
         assertEquals(setOf(KeyEvent.KEYCODE_DPAD_UP), FoldMenus.padDirections(0f, -1f))
     }
 
+    @Test fun landscapeLeavesPortraitAlone() {
+        val choices = com.droiddeck.launcher.session.SessionPrefs.ControlsBelow.entries
+        assertEquals(listOf("LANDSCAPE", "ALWAYS"), choices.filter { it.allows(2184, 1968) }.map { it.name })
+        assertEquals(listOf("ALWAYS"), choices.filter { it.allows(1968, 2184) }.map { it.name })
+    }
+
     @Test fun aSmallTiltDoesNothing() {
         assertEquals(emptySet<Int>(), FoldMenus.padDirections(.5f, -.5f))
     }

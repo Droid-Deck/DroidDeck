@@ -3273,6 +3273,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 controlsBelow = controlsBelow.takeIf {
                     mode == SessionService.MODE_STEAM && com.droiddeck.launcher.session.SessionDisplay.foldable(this)
                 },
+                menuControls = menuControls.takeIf {
+                    mode == SessionService.MODE_STEAM && com.droiddeck.launcher.session.SessionDisplay.foldable(this)
+                },
                 oscMode = if (mode == SessionService.MODE_STEAM) oscMode else null,
                 backHold = backHold,
                 backActionsInverted = backActionsInverted,
@@ -3362,7 +3365,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 onControlsBelow = { choice ->
                     SessionPrefs.setControlsBelow(this, choice)
                     controlsBelow = choice
-                    unfoldedControls = choice == SessionPrefs.ControlsBelow.ALWAYS
+                    unfoldedControls = choice.whenFlat
+                },
+                onMenuControls = { choice ->
+                    SessionPrefs.setMenuControls(this, choice)
+                    menuControls = choice
                     foldMenus.update()
                 },
                 onUnfoldedControlsWithController = { on ->
@@ -3690,6 +3697,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
     private var unfoldedControls by mutableStateOf(false)
     private var unfoldedControlsWithController by mutableStateOf(false)
     private var controlsBelow by mutableStateOf(SessionPrefs.ControlsBelow.HALF_FOLDED)
+    private var menuControls by mutableStateOf(SessionPrefs.ControlsBelow.HALF_FOLDED)
     private var shaderPrecacheGeneration = 0
 
     private fun loadShaderPrecache(mode: String) {
@@ -3719,6 +3727,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         pipAutoEnter = SessionPrefs.pipAutoEnter(this)
         unfoldedControls = SessionPrefs.unfoldedControls(this)
         controlsBelow = SessionPrefs.controlsBelow(this)
+        menuControls = SessionPrefs.menuControls(this)
         unfoldedControlsWithController = SessionPrefs.unfoldedControlsWithController(this)
         loadResolutions(mode)
         fexPreset = SessionPrefs.fexPreset(this)

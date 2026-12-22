@@ -1604,6 +1604,7 @@
     <string name="game_env_eyebrow">เกม Proton</string>
     <string name="pip_title">ภาพซ้อนภาพ</string>
     <string name="pip_auto">เข้าสู่ภาพซ้อนภาพโดยอัตโนมัติ</string>
+    <string name="menu_controls">การควบคุมในเมนู</string>
     <string name="deck_controls_when_half_folded">เมื่อพับครึ่ง</string>
     <string name="unfolded_controls">การควบคุมบนหน้าจอที่กางออก</string>
     <string name="unfolded_controls_hint">เมื่อกางออก เกมจะอยู่เหนือแทร็กแพดและปุ่มด้านหลังของ Steam Deck เมื่อพับ เกมจะแสดงเต็มจอ</string>

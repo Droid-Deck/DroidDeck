@@ -6101,7 +6101,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun chooseControlsBelow(choice: SessionPrefs.ControlsBelow) {
         SessionPrefs.setControlsBelow(this, choice)
         controlsBelow = choice
-        unfoldedControls = choice == SessionPrefs.ControlsBelow.ALWAYS
+        unfoldedControls = choice.whenFlat
         applyUnfoldedControls()
     }
 

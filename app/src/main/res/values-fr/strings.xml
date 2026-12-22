@@ -1620,6 +1620,7 @@
     <string name="game_env_eyebrow">Jeux Proton</string>
     <string name="pip_title">Picture-in-Picture (PiP)</string>
     <string name="pip_auto">Passer automatiquement en PiP</string>
+    <string name="menu_controls">Commandes dans les menus</string>
     <string name="deck_controls_when_half_folded">À moitié plié</string>
     <string name="unfolded_controls">Commandes sur l\'écran déplié</string>
     <string name="unfolded_controls_hint">Déplié, le jeu s\'affiche au-dessus des pavés tactiles et des poignées arrière du Steam Deck. Plié, le jeu est en plein écran.</string>

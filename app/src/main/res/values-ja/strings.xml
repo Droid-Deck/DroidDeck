@@ -1604,6 +1604,7 @@
     <string name="game_env_eyebrow">Protonゲーム</string>
     <string name="pip_title">ピクチャーインピクチャー</string>
     <string name="pip_auto">自動でピクチャーインピクチャー</string>
+    <string name="menu_controls">メニューのコントロール</string>
     <string name="deck_controls_when_half_folded">半分折りたたんだとき</string>
     <string name="unfolded_controls">開いた状態の画面のコントロール</string>
     <string name="unfolded_controls_hint">開いた状態では、ゲームがSteam Deckのトラックパッドと背面グリップの上に表示されます。折りたたんだ状態では、ゲームが全画面で表示されます。</string>

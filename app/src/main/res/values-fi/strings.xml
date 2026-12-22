@@ -1612,6 +1612,7 @@
     <string name="game_env_eyebrow">Proton-pelit</string>
     <string name="pip_title">Kuva kuvassa</string>
     <string name="pip_auto">Siirry automaattisesti kuva kuvassa -tilaan</string>
+    <string name="menu_controls">Ohjaimet valikoissa</string>
     <string name="deck_controls_when_half_folded">Puoliksi taitettuna</string>
     <string name="unfolded_controls">Ohjaimet avattuna näytöllä</string>
     <string name="unfolded_controls_hint">Avattuna peli sijaitsee Steam Deckin kosketuslevyjen ja takakahvojen yläpuolella. Taitettuna peli on koko näytön kokoinen.</string>

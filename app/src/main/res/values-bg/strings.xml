@@ -1612,6 +1612,7 @@
     <string name="game_env_eyebrow">Proton игри</string>
     <string name="pip_title">Картина в картината</string>
     <string name="pip_auto">Автоматично влизане в „Картина в картината“</string>
+    <string name="menu_controls">Контроли в менютата</string>
     <string name="deck_controls_when_half_folded">Полусгънат</string>
     <string name="unfolded_controls">Контроли на разгънатия екран</string>
     <string name="unfolded_controls_hint">Разгънат, играта стои над тракпадите и задните захвати на Steam Deck. Сгънат, играта е на цял екран.</string>

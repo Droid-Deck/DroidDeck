@@ -87,7 +87,7 @@ internal class FoldMenus(private val activity: FrontEndActivity, private val scr
         val height = decor.height
         if (width <= 0 || height <= 0 || !SessionDisplay.foldable(activity) || !SessionPrefs.menuControlsWanted(activity)) return null
         hinge.hinge?.let { return SessionDisplay.halfFold(height, it.top, it.bottom) }
-        if (SessionPrefs.controlsBelow(activity) != SessionPrefs.ControlsBelow.ALWAYS ||
+        if (!SessionPrefs.menuControls(activity).allows(width, height) ||
             activity.resources.configuration.smallestScreenWidthDp < SessionDisplay.UNFOLDED_MIN_DP) return null
         val top = SessionDisplay.unfoldedGameHeight(width, height)
         return SessionDisplay.HalfFold(top, height - top)

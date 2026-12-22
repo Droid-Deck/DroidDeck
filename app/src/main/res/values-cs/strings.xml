@@ -1630,6 +1630,7 @@
     <string name="game_env_eyebrow">Hry přes Proton</string>
     <string name="pip_title">Obraz v obraze</string>
     <string name="pip_auto">Automaticky přejít do PiP</string>
+    <string name="menu_controls">Ovládání v nabídkách</string>
     <string name="deck_controls_when_half_folded">Napůl složeno</string>
     <string name="unfolded_controls">Ovládání na rozložené obrazovce</string>
     <string name="unfolded_controls_hint">Po rozložení je hra zobrazena nad trackpady a zadními rukojeťmi Steam Decku. Po složení je hra na celou obrazovku.</string>
