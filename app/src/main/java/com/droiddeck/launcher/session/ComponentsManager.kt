@@ -780,6 +780,8 @@ object ComponentsManager {
         requireSelectable(context, info.comp)
         requireFits(p, info)
         val state = loadState(context)
+        val waiting = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(info.comp)
+        if (auto && manualQueued(waiting)) return "${LABEL[info.comp]}: ${p.name} keeps ${waiting?.optString("label")}"
         if (inUse(context, p)) {
             state.sub("queued").sub(p.id).put(info.comp, JSONObject().put("kind", "package").put("file", wcp.name).put("label", info.version)
                 .apply { if (auto) put("auto", true) })
@@ -1375,6 +1377,16 @@ object ComponentsManager {
     internal const val DXVK_FOR_VULKAN_1_1 = "dxvk-1.10.3-linux.wcp"
     internal const val DXVK_FOR_VULKAN_1_3_NO_INT64 = "dxvk-2.6.2-linux.wcp"
 
+    internal val FORCED_ASSETS = listOf(
+        nightlyAsset(DXVK_FOR_VULKAN_1_1, "Dxvk-Linux", 2820271, "sha256:215b8b9715f2d51b4c93c166d92e0b68afcdce41ec5c8cbac093f8cc86051a77"),
+        nightlyAsset(DXVK_FOR_VULKAN_1_3_NO_INT64, "Dxvk-Linux", 3880066, "sha256:62f3dcafafd94d1e28776dadb5589a55fb08660a24736200e5f0638f59a84845"),
+        nightlyAsset("dxvk-gplasync-3.2.1-a6xx-1-linux.wcp", "Dxvk-gplasync-Linux", 8724379, "sha256:5cf0f3ddd5d48e704cf43ce0ea8233884f945ae2a6bb8adef2af2aae4cabfaaf"),
+        nightlyAsset("dxvk-gplasync-arm64ec-3.2.1-a6xx-1-linux.wcp", "Dxvk-gplasync-Linux", 6551296, "sha256:6bcdc07c803cc51fee0599db00e40105a8aa13dc418d56c711d959b63080045d"),
+    )
+
+    private fun nightlyAsset(file: String, release: String, size: Long, digest: String) =
+        CatalogItem(file, RELEASES.getValue(release), release, "https://github.com/$DD_COMPONENTS/releases/download/$release/$file", size, digest)
+
     private data class ForcedRule(
         val pkg: ForcedPackage,
         val auto: Boolean,
@@ -1395,6 +1407,8 @@ object ComponentsManager {
         }
         if (changed) saveState(context, state)
     }
+
+    internal fun manualQueued(entry: JSONObject?): Boolean = entry != null && !entry.optBoolean("auto")
 
     internal fun autoChoiceStale(entry: JSONObject?, wantedFile: String?): Boolean =
         entry != null && entry.optBoolean("auto") && entry.optString("file") != wantedFile
@@ -1479,21 +1493,39 @@ object ComponentsManager {
             }
         }
         for ((rule, auto, covers, replaces, label) in rules) {
-            val state = loadState(context)
-            val targets = installed.filter { p ->
+            fun wanted(state: JSONObject, p: Proton): Boolean {
                 val active = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
                 val current = active?.optString("protonVersion") == p.version
-                covers(p) && (forcedPackageWanted(active?.optString("file"), current) ||
+                val queued = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
+                return covers(p) && !manualQueued(queued) && (forcedPackageWanted(active?.optString("file"), current) ||
                     (auto && autoChoiceStale(active, rule.file)) || (replaces.isNotEmpty() && current && active?.optString("file").orEmpty() in replaces))
             }
+            val selected = loadState(context)
+            val targets = installed.filter { wanted(selected, it) }
             if (targets.isEmpty()) continue
-            val missing = missingPackage(context, rule, lookup, fetch)
+            val missing = runCatching { missingPackage(context, rule, lookup, fetch) }.getOrElse { e ->
+                Log.w(TAG, "${rule.file}: ${e.message}", e)
+                "${rule.file} could not be downloaded: ${e.message ?: e.javaClass.simpleName}"
+            }
             if (missing != null) {
                 lines.add(missing)
                 continue
             }
             if (label != null) lines.add(label)
-            lines.add(targets.joinToString("; ") { p -> if (auto) each(p) { applyAuto(p.id, rule.file) } else apply(p.id, rule.file) })
+            lines.add(targets.joinToString("; ") { p ->
+                synchronized(lock) {
+                    val state = loadState(context)
+                    when {
+                        !wanted(state, p) -> {
+                            val kept = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(rule.comp)?.takeIf { manualQueued(it) }
+                                ?: state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(rule.comp)
+                            "${LABEL[rule.comp]}: ${p.name} keeps ${kept?.optString("label").orEmpty()}"
+                        }
+                        auto -> each(p) { applyAuto(p.id, rule.file) }
+                        else -> apply(p.id, rule.file)
+                    }
+                }
+            })
         }
         return lines.filter { it.isNotEmpty() }.joinToString("; ").ifEmpty { null }
     }
@@ -1521,7 +1553,7 @@ object ComponentsManager {
         release: String,
         cached: () -> List<CatalogItem>,
         refresh: () -> List<CatalogItem>,
-    ): CatalogItem? = catalogMatch(cached(), file, release) ?: catalogMatch(refresh(), file, release)
+    ): CatalogItem? = catalogMatch(cached(), file, release) ?: catalogMatch(refresh(), file, release) ?: catalogMatch(FORCED_ASSETS, file, release)
 
     fun download(context: Context, item: CatalogItem, progress: (Int) -> Unit): Package {
         require(allowedDownload(item.url)) { context.getString(R.string.cmgr_nightlies_only) }

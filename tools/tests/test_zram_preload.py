@@ -356,6 +356,8 @@ int main(int argc, char **argv) {
       for (int i = 0; i < 2; i++) pthread_join(t[i], NULL);
       printf("idle %d\n", workers());
       request('1');
+      // The worker writes its acknowledgement before it exits.
+      for (int i = 0; i < 500 && workers() != 0; i++) usleep(10000);
       printf("after %d\n", workers());
       return 0;
     } else if (!strcmp(argv[4], "trim")) {

@@ -1482,7 +1482,7 @@ int dd_ntsync_open(const char *path, int flags) {
   int fd = (int)syscall(SYS_openat, AT_FDCWD, path, flags, 0);
   if (fd >= 0) {
     int saved_errno = errno;
-    if (ns_probe_kernel(fd)) {
+    if (ns_note_device(fd) || ns_probe_kernel(fd)) {
       errno = saved_errno;
       return fd;
     }

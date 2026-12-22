@@ -69,7 +69,7 @@ else
   set -- "${options[@]}" "$@"
 fi
 echo "== flatpak run ${socket[*]} $*"
-if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
-  exec "${gpu[@]}" -- dbus-run-session -- flatpak run "${socket[@]}" "$@"
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+  exec "${gpu[@]}" -- "${BASH_SOURCE[0]%/*}/droiddeck-session-bus" -- flatpak run "${socket[@]}" "$@"
 fi
 exec "${gpu[@]}" -- flatpak run "${socket[@]}" "$@"
