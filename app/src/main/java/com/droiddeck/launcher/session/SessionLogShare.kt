@@ -36,17 +36,41 @@ object SessionLogShare {
 
     fun latest(context: Context): File? = sessions(context).lastOrNull()
 
-    fun performanceCsv(context: Context): File? {
+    fun preparePerformanceCsv(context: Context, done: (File?) -> Unit) {
+        if (progress != null) return
+        progress = 0f
+        Thread({
+            val csv = runCatching { performanceCsv(context) }
+                .onFailure { Log.w("SessionLogShare", "could not find performance benchmark CSV", it) }
+                .getOrNull()
+            main.post { progress = null; done(csv) }
+        }, "share-performance-csv").start()
+    }
+
+    internal fun performanceCsv(context: Context): File? {
         SessionPerformanceLog.recoverInterrupted(context)
-        val sessionCsvs = sessions(context).mapNotNull { folder ->
-            File(folder, SessionPerformanceLog.FILE).takeIf { csv ->
-                csv.isFile && SessionPerformanceLog.validateAndRepairCsv(csv).also { if (!it) csv.delete() }
+        fun validCandidate(csv: File): File? {
+            if (!csv.isFile) return null
+            return try {
+                when (SessionPerformanceLog.validateForSharing(csv)) {
+                    true -> csv
+                    false -> {
+                        if (!csv.delete()) Log.w("SessionLogShare", "could not remove invalid benchmark CSV $csv")
+                        null
+                    }
+                    null -> null // Active recording: never repair, truncate, or delete it.
+                }
+            } catch (failure: Exception) {
+                Log.w("SessionLogShare", "could not validate benchmark CSV $csv; skipping it", failure)
+                null
             }
         }
+        val sessionCsvs = sessions(context).mapNotNull { folder ->
+            validCandidate(File(folder, SessionPerformanceLog.FILE))
+        }
         val standaloneDir = File(SessionFiles.logDirectory(context), SessionPerformanceLog.BENCHMARKS_DIR)
-        val standaloneCsvs = standaloneDir.listFiles { file -> file.isFile && file.extension == "csv" }?.filter { csv ->
-            SessionPerformanceLog.validateAndRepairCsv(csv).also { if (!it) csv.delete() }
-        }.orEmpty()
+        val standaloneCsvs = standaloneDir.listFiles { file -> file.isFile && file.extension == "csv" }
+            ?.mapNotNull(::validCandidate).orEmpty()
         return (sessionCsvs + standaloneCsvs).maxByOrNull { it.lastModified() }
     }
 
