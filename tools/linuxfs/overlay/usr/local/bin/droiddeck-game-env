@@ -2467,6 +2467,7 @@ def compiled_cache_env(env):
 
 
 REPLAY_ENV_FILE = "droiddeck-replay.env"
+REPLAY_ENV_OWN_FILE = "droiddeck-replay-own.env"
 REPLAY_ENV_OWN_ONLY = "DROIDDECK_REPLAY_OWN_ONLY=1\n"
 REPLAY_ENV_KEYS = ("VK_ICD_FILENAMES", "VK_DRIVER_FILES")
 REPLAY_ENV_PREFIXES = ("TU_", "FD_", "IR3_", "MESA_")
@@ -2492,7 +2493,7 @@ def record_replay_env(env, own_only=False):
         if real in seen:
             continue
         seen.add(real)
-        path = os.path.join(folder, REPLAY_ENV_FILE)
+        path = os.path.join(folder, REPLAY_ENV_OWN_FILE if own_only else REPLAY_ENV_FILE)
         staged = path + ".tmp"
         try:
             if os.path.islink(path) or os.path.islink(staged):
