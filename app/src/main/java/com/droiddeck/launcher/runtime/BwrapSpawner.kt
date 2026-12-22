@@ -235,7 +235,16 @@ object BwrapSpawner {
     ): List<Bind>? {
         env["VKBRIDGE_SOCKET"]?.let { sock -> if (File(sock).exists()) return bridgeGpu(rootfs, root, env, sock, glIcd) }
         val driver = runtimeLib(rootfs, "libvulkan_freedreno.so")
-        if (driver == null || !kgslAvailable) return null
+        if (driver == null || !kgslAvailable) {
+            if (!kgslAvailable
+                && !env.containsKey("VKBRIDGE_SOCKET")
+                && !env.containsKey("VK_ICD_FILENAMES") && !env.containsKey("VK_DRIVER_FILES")
+                && !env.containsKey("MESA_LOADER_DRIVER_OVERRIDE") && !env.containsKey("GALLIUM_DRIVER")
+                && !env.containsKey("LIBGL_ALWAYS_SOFTWARE")) {
+                env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+            }
+            return null
+        }
         if (env.containsKey("VK_ICD_FILENAMES") || env.containsKey("VK_DRIVER_FILES")) return null
         if (env["LIBGL_ALWAYS_SOFTWARE"] == "1" && env["GAMESCOPE_WAYLAND_DISPLAY"] == null) return null
         val binds = arrayListOf(Bind(driver.canonicalPath, "$GPU_DIR/libvulkan_freedreno.so"))
@@ -288,12 +297,26 @@ object BwrapSpawner {
     }
 
     private fun preload(session: List<Bind>, rootfs: String, env: MutableMap<String, String>): List<Bind> {
-        val libs = FileUtils.readString(File(rootfs, "etc/ld.so.preload"))?.lines()
-            ?.map { it.trim() }?.filter { it.startsWith("/") && File(rootfs + it).isFile } ?: return emptyList()
-        if (libs.isEmpty()) return emptyList()
+        val configured = FileUtils.readString(File(rootfs, "etc/ld.so.preload"))?.lines()
+            ?.map { it.trim() }?.filter { it.startsWith("/") && File(rootfs + it).isFile } ?: emptyList()
+        val lseDisabled = env["LSE_EMU"] == "0"
+        val libs = configured.filterNot { lseDisabled && it.endsWith("/liblse_emu.so") }
+        val inherited = env["LD_PRELOAD"]?.split(Regex("[\\s:]+"))
+            ?.filter { it.isNotEmpty() && !(lseDisabled && it.substringAfterLast('/') == "liblse_emu.so") }
+            ?: emptyList()
+        if (libs.isEmpty()) {
+            if (lseDisabled) {
+                if (inherited.isEmpty()) env.remove("LD_PRELOAD")
+                else env["LD_PRELOAD"] = inherited.joinToString(":")
+            }
+            return emptyList()
+        }
         val binds = ArrayList<Bind>()
         val paths = libs.map { lib -> "$PRELOAD_DIR/${lib.substringAfterLast('/')}".also { binds.add(Bind(rootfs + lib, it)) } }
-        env["LD_PRELOAD"] = (paths + listOfNotNull(env["LD_PRELOAD"]?.takeIf { it.isNotBlank() })).joinToString(":")
+        env["LD_PRELOAD"] = (paths + inherited).joinToString(":")
+        if (libs.any { it.endsWith("/liblse_emu.so") }) {
+            env.putIfAbsent("LSE_EMU", "1")
+        }
         File(rootfs, NET_LINK).takeIf { it.isFile }?.let { binds.add(Bind(it.path, "/$NET_LINK")) }
         env["FAKE_EVDEV_DIR"]?.let { File(it).parent }?.let { dev ->
             binds.addAll(bindsFor(session, rootfs, dev, dev))
@@ -325,12 +348,12 @@ object BwrapSpawner {
     private const val PRELOAD_DIR = "/run/droiddeck-preload"
     private const val NET_LINK = "etc/droiddeck-net"
 
-    private const val ZYPAK_SHIM = "#!/bin/sh\nprogram=\$1\nshift\nexec \"\$program\" --no-sandbox \"\$@\"\n"
+    private const val ZYPAK_SHIM = "#!/bin/sh\nprogram=\$1\nshift\nif [ -n \"\${ELECTRON_RUN_AS_NODE:-}\" ]; then\n  exec \"\$program\" \"\$@\"\nfi\nexec \"\$program\" --no-sandbox \"\$@\"\n"
 
     private fun zypakShims(binds: List<Bind>, root: File, dir: File): List<Bind> {
         val wrappers = listOf("/app/bin/zypak-wrapper.sh", "/app/bin/zypak-wrapper").filter { guest ->
-            val host = File(hostPath(binds, root.path, guest))
-            host.isFile && !Files.isSymbolicLink(host.toPath())
+            val host = File(hostPath(binds, root.path, guest)).toPath()
+            Files.isRegularFile(host, java.nio.file.LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(host)
         }
         if (wrappers.isEmpty()) return emptyList()
         val shim = File(dir, "zypak-wrapper")
@@ -430,12 +453,12 @@ object BwrapSpawner {
         val program = host(plan.envTool).canonicalFile.takeIf { it.isFile } ?: return null
         if (!linkMounts(plan)) return null
         writeRunpathConf(plan, ::host)
-        val launch = listOf(loader.path, "--argv0", program.name, program.path, "-i") +
-            plan.env.map { (k, v) -> "$k=$v" } + plan.argv
+        val launch = envToolLaunch(loader, program, plan)
         val env = linkedMapOf(
             "DDNATV_ROOT" to sandbox,
             "DDNATV_EXEC" to NativeGuest.execLoader.orEmpty(),
             "DDNATV_LINK_ROOT" to rootfs.path,
+            "DDNATV_REAL_EXE" to program.path,
             "DDNATV_BINDS" to plan.binds.joinToString("|") { "${it.host}:${it.guest}" },
             "DDNATV_HOSTNAME" to SessionPrefs.guestHostname(context),
             "LD_LIBRARY_PATH" to SANDBOX_LIB_DIRS.map(::host).filter { it.isDirectory }.joinToString(":") { it.path },
@@ -443,6 +466,10 @@ object BwrapSpawner {
         ).filterValues { it.isNotEmpty() }
         return (NativeGuest.simulator(rootfs)?.let { it + launch } ?: (NativeGuest.execPrefix(loader.path) + launch)) to env
     }
+
+    internal fun envToolLaunch(loader: File, program: File, plan: Plan): List<String> =
+        listOf(loader.path, "--argv0", File(plan.envTool).name, program.path, "-i") +
+            plan.env.map { (k, v) -> "$k=$v" } + plan.argv
 
     private val runpathDirs = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
 
@@ -562,12 +589,15 @@ object BwrapSpawner {
 
     private fun run(context: Context, plan: Plan, client: LocalSocket, out: DataOutputStream, id: Int) {
         val verbose = plan.env["DROIDDECK_PROOT_VERBOSE"]?.toIntOrNull()
-        val native = if (NativeGuest.forSession(context)) nativeLaunch(context, plan) else null
+        val nativeSession = NativeGuest.forSession(context)
+        val native = if (nativeSession) nativeLaunch(context, plan) else null
         val builder = if (native != null) {
             ProcessBuilder(native.first).redirectErrorStream(true)
                 .directory(File(hostPath(plan.binds, plan.root.path, plan.cwd)).takeIf { it.isDirectory } ?: plan.root)
                 .also { b -> b.environment().apply { clear(); putAll(native.second) } }
         } else {
+            val reason = if (nativeSession) "sandbox native launch unavailable" else "parent guest uses PRoot"
+            Log.i(TAG, "Flatpak: using PRoot ($reason)")
             val cmd = LinuxRuntime.prootPrefix(context, plan.root, plan.cwd)
             if (verbose != null) { cmd.add("-v"); cmd.add(verbose.toString()) }
             plan.binds.forEach { cmd.add("-b"); cmd.add(it.spec) }
@@ -584,7 +614,6 @@ object BwrapSpawner {
                     putAll(prootEnvironment(plan, envTool))
                     put("PROOT_LOADER", LinuxRuntime.prootLoader(context).path)
                     put("PROOT_TMP_DIR", LinuxRuntime.prootTempDir(context).path)
-                    if (SessionPrefs.prootNoSeccomp(context)) put("PROOT_NO_SECCOMP", "1")
                     LinuxRuntime.prootLibraryPath(context).takeIf { it.isNotEmpty() }?.let { put("LD_LIBRARY_PATH", it) }
                 }
             }

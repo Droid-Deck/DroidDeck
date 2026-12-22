@@ -46,6 +46,9 @@ cd "$WORK"
 g++ -std=c++17 -Wall -Wextra -Werror -UNDEBUG -I pkg/arch/src/gamescope/src \
   tools/gamescope/tests/nested-swapchain.cpp -o pkg/test-nested-swapchain
 pkg/test-nested-swapchain
+g++ -std=c++17 -Wall -Wextra -Werror -UNDEBUG -I pkg/arch/src/gamescope/src \
+  tools/gamescope/tests/producer-acquire.cpp -o pkg/test-producer-acquire
+env -u GAMESCOPE_DROIDDECK_PRODUCER_ACQUIRE pkg/test-producer-acquire
 rm -rf out && mkdir -p out/usr/local/bin
 PKG=$(ls pkg/arch/gamescope-*.pkg.tar.* | grep -v -- '-debug-' | head -1)
 tar -xf "$PKG" -C out --strip-components=2 usr/bin/gamescope
@@ -60,6 +63,11 @@ echo "NEEDED: $NEEDED"
 MISSING=""
 for lib in $NEEDED; do grep -qx "$lib" tools/gamescope/runtime-sonames.txt || MISSING="$MISSING $lib"; done
 if [ -n "$MISSING" ]; then echo "ERROR: not in the runtime:$MISSING"; exit 3; fi
+# The signed APK can distinguish the negotiated release from earlier Gamescope
+# assets; leave the feature unavailable rather than relying on a filename.
+LC_ALL=C grep -aFq 'GAMESCOPE_DROIDDECK_PRODUCER_ACQUIRE' out/usr/local/bin/gamescope
+mkdir -p out/usr/local/share/droiddeck
+printf 'droiddeck-producer-acquire-v1\n' > out/usr/local/share/droiddeck/gamescope-producer-acquire-v1
 (cd out && tar --use-compress-program='zstd -19' -cf ../gamescope.tzst usr)
 sha256sum gamescope.tzst | tee gamescope.tzst.sha256
 ls -l gamescope.tzst out/usr/local/bin/gamescope

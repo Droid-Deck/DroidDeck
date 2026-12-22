@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.BatteryManager
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -13,6 +14,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
@@ -34,6 +36,23 @@ class ClockLogComponentTest {
         val updatedDeadline = System.currentTimeMillis() + 5_000
         while (!log.readText().contains("| battery 42.3 C") && System.currentTimeMillis() < updatedDeadline) Thread.sleep(20)
         assertTrue(log.readText(), log.readText().contains("| battery 42.3 C"))
+    }
+
+    @Test fun aSuspendedSessionTakesNoSamplesUntilItResumes() {
+        val context = RuntimeEnvironment.getApplication()
+        context.sendStickyBroadcast(Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_TEMPERATURE, 412))
+        val log = tmp.newFile("suspended-clocks.log")
+        val suspended = AtomicBoolean(true)
+        clocks = ClockLogComponent(log) { suspended.get() }.also { it.attach(context); it.start() }
+        val headerDeadline = System.currentTimeMillis() + 5_000
+        while (!log.readText().contains("gpu floor:") && System.currentTimeMillis() < headerDeadline) Thread.sleep(20)
+        assertTrue(log.readText(), log.readText().contains("gpu floor:"))
+        Thread.sleep(500)
+        assertFalse(log.readText(), log.readText().contains("| battery"))
+        suspended.set(false)
+        val resumedDeadline = System.currentTimeMillis() + 5_000
+        while (!log.readText().contains("| battery 41.2 C") && System.currentTimeMillis() < resumedDeadline) Thread.sleep(20)
+        assertTrue(log.readText(), log.readText().contains("| battery 41.2 C"))
     }
 
     @Test fun stoppedComponentCannotStartFromAnEarlierSnapshot() {

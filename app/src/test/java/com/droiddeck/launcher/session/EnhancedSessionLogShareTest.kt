@@ -14,6 +14,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -94,6 +95,22 @@ class EnhancedSessionLogShareTest {
                     .single { it.optString("entry") == expected.getValue(category) }
                 assertEquals("captured", record.getString("status"))
             }
+        }
+        SessionLogShare.clear(app)
+    }
+
+    @Test fun aBionicGameLogIsSharedWithTheGamesUnderItsName() {
+        val session = tmp.newFolder("2026-11-22-09-steam")
+        session.resolve("session.log").writeText("startup ok\n")
+        val launch = session.resolve("games/2026-11-22-201105-bionic-341940").apply { mkdirs() }
+        launch.resolve("droiddeck-bionic.log").writeText("20:11:05 waitforexitandrun Hatred.exe\n")
+
+        val games = EnhancedSessionLogShare.create(app, session).single { it.name.endsWith("-games.zip") }
+
+        ZipFile(games).use { archive ->
+            val entry = archive.getEntry("${session.name}/games/2026-11-22-201105-bionic-341940/droiddeck-bionic.log")
+            assertTrue(entry != null)
+            assertEquals("20:11:05 waitforexitandrun Hatred.exe\n", archive.getInputStream(entry).bufferedReader().readText())
         }
         SessionLogShare.clear(app)
     }
@@ -401,6 +418,70 @@ class EnhancedSessionLogShareTest {
         assertFalse(gameEntries.contains("${session.name}/session.log"))
         assertFalse(gameEntries.contains("${session.name}/wayland.log"))
         SessionLogShare.clear(app)
+    }
+
+    @Test fun rpcs3LogIsSharedByNameWithTheGameLogs() {
+        val session = tmp.newFolder("2026-11-24-05-rpcs3")
+        session.resolve("session.log").writeText("session\n")
+        session.resolve("rpcs3").mkdirs()
+        session.resolve("rpcs3/RPCS3.log").writeText("PPU: compiling\n")
+
+        val zips = EnhancedSessionLogShare.create(app, session)
+        fun entries(suffix: String) = ZipFile(zips.single { it.name.endsWith("-$suffix.zip") }).use { archive ->
+            archive.entries().toList().map { it.name }
+        }
+
+        assertTrue(entries("games").contains("${session.name}/rpcs3/RPCS3.log"))
+        assertTrue(entries("session").contains("${session.name}/session.log"))
+        assertFalse(entries("games").contains("${session.name}/session.log"))
+        SessionLogShare.clear(app)
+    }
+
+    @Test fun theRunningSessionsGameLogIsSharedBeforeSteamsWholeClientLogs() {
+        val previousLogsEnabled = SessionPrefs.logsEnabled(app)
+        val steamLog = File(SessionPrefs.activeSteamRoot(app), "logs/console_log.txt")
+        var started: File? = null
+        try {
+            SessionPrefs.setLogsEnabled(app, true)
+            val session = SessionPaths.beginOrCurrent(app, "live-steam").also { started = it }
+            session.resolve("session.log").writeText("session\n")
+            session.resolve("steam-239250.log").writeText("wine: game log\n")
+            steamLog.apply { parentFile!!.mkdirs(); writeText("steam client history\n".repeat(400)) }
+            val limits = EnhancedShareLimits(maxFilesPerArchive = 16, maxBytesPerFile = 8192, maxBytesTotal = 4096)
+
+            val zip = EnhancedSessionLogShare.createLegacy(app, session, limits = limits)!!
+
+            ZipFile(zip).use { archive ->
+                assertEquals(
+                    "wine: game log\n",
+                    archive.getInputStream(archive.getEntry("${session.name}/steam-239250.log")).bufferedReader().readText(),
+                )
+                val manifest = JSONObject(archive.getInputStream(archive.getEntry("diagnostics-manifest.json"))
+                    .bufferedReader().readText())
+                val entries = manifest.getJSONArray("entries")
+                val records = (0 until entries.length()).map { entries.getJSONObject(it) }
+                assertEquals("captured", records.single { it.optString("entry") == "${session.name}/steam-239250.log" }.getString("status"))
+                val steam = records.single { it.optString("entry") == "${session.name}/steam/console_log.txt" }
+                assertEquals("live-steam", steam.getString("origin"))
+                assertEquals("truncated", steam.getString("status"))
+                assertTrue(archive.getEntry("${session.name}/steam/console_log.txt") != null)
+            }
+
+            val roomy = EnhancedSessionLogShare.createLegacy(app, session)!!
+
+            ZipFile(roomy).use { archive ->
+                assertEquals(
+                    "steam client history\n".repeat(400),
+                    archive.getInputStream(archive.getEntry("${session.name}/steam/console_log.txt")).bufferedReader().readText(),
+                )
+            }
+        } finally {
+            SessionPaths.take()?.let { SessionPaths.release(app, it) }
+            started?.deleteRecursively()
+            steamLog.delete()
+            SessionPrefs.setLogsEnabled(app, previousLogsEnabled)
+            SessionLogShare.clear(app)
+        }
     }
 
     @Test fun unreadableDiscoverySubtreeKeepsOtherLogsAndMarksTheManifestPartial() {

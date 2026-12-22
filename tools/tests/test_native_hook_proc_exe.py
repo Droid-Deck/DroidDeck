@@ -19,6 +19,13 @@ int main(int argc, char **argv) {
   for (int i = 1; i < argc; i++) {
     char buf[4096];
     ssize_t n;
+    if (strncmp(argv[i], "fill:", 5) == 0 || strncmp(argv[i], "short:", 6) == 0) {
+      size_t size = argv[i][0] == 'f' ? sizeof(buf) : 256;
+      memset(buf, '/', sizeof(buf));
+      n = readlink(strchr(argv[i], ':') + 1, buf, size);
+      printf("%s\t%s\n", argv[i], n > 0 && (size_t)n < size && buf[n] == 0 ? "ends" : "runs on");
+      continue;
+    }
     if (strncmp(argv[i], "at:", 3) == 0) {
       int dfd = open(argv[i] + 3, O_RDONLY | O_DIRECTORY);
       n = dfd >= 0 ? readlinkat(dfd, "exe", buf, sizeof(buf) - 1) : -1;
@@ -57,6 +64,7 @@ class NativeHookProcExeTest(unittest.TestCase):
         (cls.root / "usr/bin").mkdir(parents=True)
         cls.kwin = cls.root / "usr/bin/kwin_wayland"
         shutil.copy(tmp / "sleeper", cls.kwin)
+        (cls.root / "compositor").symlink_to("usr/bin/kwin_wayland")
         cls.runtime = tmp / "runtime"
         cls.runtime.mkdir()
         cls.bound = cls.runtime / "chrome"
@@ -74,8 +82,8 @@ class NativeHookProcExeTest(unittest.TestCase):
             shutil.copy(shutil.which(cls.prefix[0]), cls.loader)
             cls.loader_args = list(cls.prefix[1:])
         else:
-            ld = next(p for p in ("/lib/ld-linux-aarch64.so.1", "/lib64/ld-linux-aarch64.so.1") if os.path.exists(p))
-            shutil.copy(ld, cls.loader)
+            cls.ld_so = next(p for p in ("/lib/ld-linux-aarch64.so.1", "/lib64/ld-linux-aarch64.so.1") if os.path.exists(p))
+            shutil.copy(cls.ld_so, cls.loader)
             cls.loader_args = []
 
     @classmethod
@@ -83,11 +91,13 @@ class NativeHookProcExeTest(unittest.TestCase):
         cls.tmp.cleanup()
 
     def start(self, loader, real_exe=None, program=None):
-        env = {k: v for k, v in os.environ.items() if k not in ("LD_PRELOAD", "DDNATV_REAL_EXE")}
-        if real_exe:
-            env["DDNATV_REAL_EXE"] = real_exe
         program = program or Path(self.tmp.name) / "sleeper"
         cmd = ([str(self.loader), *self.loader_args] if loader else list(self.prefix)) + [str(program)]
+        return self.spawn(cmd, {"DDNATV_REAL_EXE": real_exe} if real_exe else {})
+
+    def spawn(self, cmd, extra_env):
+        env = {k: v for k, v in os.environ.items() if k not in ("LD_PRELOAD", "DDNATV_ROOT", "DDNATV_REAL_EXE")}
+        env.update(extra_env)
         child = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, text=True)
         self.addCleanup(child.stdout.close)
         self.addCleanup(child.wait)
@@ -140,6 +150,22 @@ class NativeHookProcExeTest(unittest.TestCase):
         pid = self.start(loader=False, real_exe=str(self.kwin))
         link = f"/proc/{pid}/exe"
         self.assertEqual(os.readlink(link), self.readlink(link)[link])
+
+    @unittest.skipIf(runner()[1], "qemu answers /proc/self/cmdline from its own copy of the arguments")
+    def test_a_program_whose_hook_moved_its_arguments_is_still_named(self):
+        cmd = [self.ld_so, "--preload", str(self.hook), "--argv0", self.kwin.name, str(self.kwin)]
+        pid = self.spawn(cmd, {"DDNATV_ROOT": str(self.root), "DDNATV_REAL_EXE": str(self.kwin)})
+        self.assertEqual(b"kwin_wayland", Path(f"/proc/{pid}/cmdline").read_bytes().rstrip(b"\0"))
+        link = f"/proc/{pid}/exe"
+        self.assertEqual("/usr/bin/kwin_wayland", self.readlink(link)[link])
+
+    def test_the_own_program_answer_ends_where_the_name_ends(self):
+        key = "fill:/proc/self/exe"
+        self.assertEqual("ends", self.readlink(key)[key])
+
+    def test_a_link_read_into_a_short_buffer_ends_where_its_target_ends(self):
+        key = "short:/compositor"
+        self.assertEqual("ends", self.readlink(key)[key])
 
     def test_a_loader_without_a_known_program_keeps_the_kernel_link(self):
         pid = self.start(loader=True)

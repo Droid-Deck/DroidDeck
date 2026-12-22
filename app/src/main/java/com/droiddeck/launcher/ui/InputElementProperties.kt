@@ -39,6 +39,7 @@ internal fun InputElementProperties(element: InputSurfaceElement, action: InputA
             }
         }
         ToggleRow(host, "element-toggle", stringResource(R.string.input_toggle_button), stringResource(R.string.input_toggle_button_hint), element.toggle) { onChange(element.copy(toggle = it)) }
+        ToggleRow(host, "element-turbo", stringResource(R.string.input_turbo_button), stringResource(R.string.input_turbo_button_hint), element.turbo) { onChange(element.copy(turbo = it)) }
         ChoiceRow(host, "element-shape", stringResource(R.string.input_button_shape), null,
             InputButtonShape.entries.map { it to stringResource(when (it) { InputButtonShape.ROUNDED -> R.string.input_shape_rounded; InputButtonShape.PILL -> R.string.input_shape_pill; InputButtonShape.CIRCLE -> R.string.input_shape_circle; InputButtonShape.RECTANGLE -> R.string.input_shape_rectangle }) },
             element.buttonShape) { onChange(element.copy(buttonShape = it)) }
@@ -67,8 +68,18 @@ internal fun InputElementProperties(element: InputSurfaceElement, action: InputA
     }
     if (element.kind == InputElementKind.STICK) {
         val host = rememberMenuHost()
-        ToggleRow(host, "element-floating", stringResource(R.string.input_floating_stick), null, element.floating) { onChange(element.copy(floating = it)) }
-        ToggleRow(host, "element-hide-idle", stringResource(R.string.input_hide_idle), null, element.hideWhenIdle) { onChange(element.copy(hideWhenIdle = it)) }
+        val adaptive = element.adaptiveCapture ?: element.adaptiveStick
+        ToggleRow(host, "element-floating", stringResource(R.string.input_floating_stick), null, element.floating) {
+            onChange(element.copy(floating = it, hideWhenIdle = element.hideStickAtRest, adaptiveCapture = adaptive))
+        }
+        if (element.floating) {
+            ToggleRow(host, "element-adaptive-capture", stringResource(R.string.input_adaptive_capture), null, element.adaptiveStick) {
+                onChange(element.copy(hideWhenIdle = element.hideStickAtRest, adaptiveCapture = it))
+            }
+        }
+        ToggleRow(host, "element-hide-idle", stringResource(R.string.input_hide_idle), null, element.hideStickAtRest) {
+            onChange(element.copy(hideWhenIdle = it, adaptiveCapture = adaptive))
+        }
     }
     val host = rememberMenuHost()
     if ((element.kind == InputElementKind.BUTTON || element.kind == InputElementKind.TRIGGER) && element.icon == 0 && element.image.isEmpty() ||
