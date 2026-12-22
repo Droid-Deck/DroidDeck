@@ -37,11 +37,13 @@ class CompositorLogTest(unittest.TestCase):
         self.assertIn('first session 99', first)
         self.assertNotIn('second session', first)
         self.assertIn('second session', second)
-        self.assertNotIn('first session 99', second)
+        self.assertNotIn('first session', second)
+        self.assertNotIn('still first', second)
 
     def test_later_session_keeps_the_compositor_start(self):
         _, second = self.run_sessions()
         self.assertEqual(second.count('driver loaded'), 1)
+        self.assertEqual(second.count('formats known'), 1)
         self.assertLess(second.index('size known'), second.index('the compositor kept running'))
 
     def test_earlier_fault_is_not_carried_over(self):
@@ -55,11 +57,21 @@ class CompositorLogTest(unittest.TestCase):
         self.assertEqual(first.count('driver loaded'), 1)
         self.assertIn('still first', first)
         self.assertIn('after a failed switch', first)
+        self.assertIn('after a full disk', first)
 
     def test_deleted_log_with_the_same_name_is_made_again(self):
         _, second = self.run_sessions('deleted')
         self.assertIn('third session', second)
         self.assertNotIn('second session', second)
+
+    def test_later_session_recovers_when_the_first_log_never_opened(self):
+        for blocked in ('/nonexistent/wayland.log', '/dev/full'):
+            second = Path(tempfile.mkdtemp(dir=self.temp.name)) / 'second.log'
+            subprocess.run([str(self.binary), blocked, str(second), 'recovers'], check=True)
+            text = second.read_text()
+            self.assertEqual(text.count('driver loaded'), 1)
+            self.assertIn('second session', text)
+            self.assertNotIn('first session', text)
 
 
 if __name__ == '__main__':
