@@ -93,8 +93,9 @@ pub fn details_of(entry: &Value) -> Value {
     })
 }
 
-pub fn details(access_token: &str, namespace: &str, item_id: &str) -> Option<Value> {
-    fetch(access_token, namespace, item_id, true).ok().flatten().map(|e| details_of(&e))
+/// `Ok(None)` is an answer with no entry for the item, `Err` a lookup that failed.
+pub(crate) fn details(access_token: &str, namespace: &str, item_id: &str) -> Result<Option<Value>, ()> {
+    Ok(fetch(access_token, namespace, item_id, true)?.map(|e| details_of(&e)))
 }
 
 pub fn attribute(access_token: &str, namespace: &str, item_id: &str, name: &str) -> Option<String> {
