@@ -2485,6 +2485,7 @@ def record_replay_env(env, own_only=False):
     text = "".join("%s=%s\n" % item for item in sorted(replay_env(env).items()))
     if own_only:
         text += REPLAY_ENV_OWN_ONLY
+    name, other = (REPLAY_ENV_OWN_FILE, REPLAY_ENV_FILE) if own_only else (REPLAY_ENV_FILE, REPLAY_ENV_OWN_FILE)
     seen = set()
     for folder in folders:
         if not folder.startswith("/") or not os.path.isdir(folder):
@@ -2493,7 +2494,7 @@ def record_replay_env(env, own_only=False):
         if real in seen:
             continue
         seen.add(real)
-        path = os.path.join(folder, REPLAY_ENV_OWN_FILE if own_only else REPLAY_ENV_FILE)
+        path = os.path.join(folder, name)
         staged = path + ".tmp"
         try:
             if os.path.islink(path) or os.path.islink(staged):
@@ -2501,6 +2502,9 @@ def record_replay_env(env, own_only=False):
             with open(staged, "w", encoding="utf-8") as out:
                 out.write(text)
             os.replace(staged, path)
+            replaced = os.path.join(folder, other)
+            if os.path.isfile(replaced) and not os.path.islink(replaced):
+                os.remove(replaced)
         except OSError as error:
             print("droiddeck-game-env: shader replay settings not saved (%s)" % error, file=sys.stderr)
 

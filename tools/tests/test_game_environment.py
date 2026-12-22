@@ -1010,15 +1010,39 @@ class ReplayEnvRecordTest(unittest.TestCase):
             own_recorded = shader / "droiddeck-replay-own.env"
             own_only = steam + "DROIDDECK_REPLAY_OWN_ONLY=1\n"
             self.assertNotIn("DROIDDECK_REPLAY_OWN_ONLY", steam)
-            self.assertEqual(recorded.read_text(), steam)
+            self.assertFalse(recorded.exists())
             self.assertEqual(own_recorded.read_text(), own_only)
             self.assertNotIn("MESA_DISK_CACHE_SINGLE_FILE", launched)
             (shader / "mesa_shader_cache_sf").mkdir()
             (shader / "droiddeck-shaders-prepared").write_text("x")
             launched = self.launch(shader, MESA_SHADER_CACHE_DIR="")[1].call_args.args[2]
-            self.assertEqual(recorded.read_text(), steam)
+            self.assertFalse(recorded.exists())
             self.assertEqual(own_recorded.read_text(), own_only)
             self.assertEqual(launched["MESA_DISK_CACHE_SINGLE_FILE"], "1")
+
+    def test_only_the_latest_launch_keeps_its_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shader = Path(tmp) / "42"
+            shader.mkdir()
+            recorded, own_recorded = shader / "droiddeck-replay.env", shader / "droiddeck-replay-own.env"
+            steam = {"MESA_GLSL_CACHE_DIR": str(shader), **MODULE["STEAM_CACHE_SETTINGS"]}
+            self.launch(shader, MESA_SHADER_CACHE_DIR="", TU_DEBUG="gmem")
+            self.assertFalse(recorded.exists())
+            self.assertIn("TU_DEBUG=gmem\n", own_recorded.read_text())
+            self.launch(shader, TU_DEBUG="sysmem", **steam)
+            self.assertFalse(own_recorded.exists())
+            self.assertIn("TU_DEBUG=sysmem\n", recorded.read_text())
+            self.assertNotIn("DROIDDECK_REPLAY_OWN_ONLY", recorded.read_text())
+            self.launch(shader, MESA_SHADER_CACHE_DIR="", TU_DEBUG="gmem")
+            self.assertFalse(recorded.exists())
+            self.assertIn("TU_DEBUG=gmem\n", own_recorded.read_text())
+            target = Path(tmp) / "target"
+            target.write_text("kept")
+            own_recorded.unlink()
+            own_recorded.symlink_to(target)
+            self.launch(shader, **steam)
+            self.assertTrue(own_recorded.is_symlink())
+            self.assertEqual(target.read_text(), "kept")
 
     def test_a_linked_settings_file_is_left_alone(self):
         with tempfile.TemporaryDirectory() as tmp:
