@@ -69,6 +69,27 @@ class InputSettingsTest {
         compose.runOnIdle { assertNull(SettingsJump.target) }
     }
 
+    @Test fun controllerSearchResultsOpenTheirRows() {
+        val queries = mapOf(
+            "rumble" to R.string.ctrl_rumble,
+            "dead zone" to R.string.ctrl_dead_zone,
+            "joycon" to R.string.ctrl_joycon_vr,
+            "guide button" to R.string.drawer_steam_menu,
+            "qam" to R.string.drawer_open_qam,
+            "droiddeck menu" to R.string.shortcuts_dd_menu,
+            "input lag" to R.string.input_measure,
+        )
+        compose.setContent { DroidDeckTheme { InputSettingsPage(onBack = {}, embedded = true) } }
+        for ((query, title) in queries) {
+            val result = SettingsIndex.search(context, query).single { it.title == title }
+            assertEquals(SettingsSection.CONTROLLER, result.section)
+            val label = context.getString(result.title)
+            compose.runOnIdle { SettingsJump.to(label) }
+            compose.onNodeWithText(label).assertIsDisplayed()
+            compose.runOnIdle { assertNull(SettingsJump.target) }
+        }
+    }
+
     @Test @Config(qualifiers = "nb-rNO-w1000dp-h900dp")
     fun cornerTapIsSearchableByNorwegianCorner() {
         val result = SettingsIndex.search(context, "hjørne").single { it.title == R.string.input_corner_tap }
