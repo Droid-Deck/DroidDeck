@@ -1514,8 +1514,8 @@ def steam_offline(adb: str, serial: str, timeout: float = 30) -> dict:
         entry = response["signIn"] or {}
         if entry.get("state") == "Logged Off" and entry != claim["before"]:
             return True
-        # A stopping session is no longer reported as running, but Steam exits during that phase.
-        return not response.get("steamRunning") and get_state(adb, serial)["session"].get("phase") != "STOPPING"
+        # Steam is reported as not running before it has exited, and a desktop session can start or run it meanwhile.
+        return not response.get("steamRunning") and get_state(adb, serial)["session"].get("phase") in {"IDLE", "FAILED"}
 
     while claim and not signed_out():
         if time.monotonic() >= deadline:

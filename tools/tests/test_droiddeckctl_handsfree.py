@@ -166,7 +166,7 @@ class OnlineDeviceTest(unittest.TestCase):
     def setUp(self):
         self.status = {"ok": True, "steamRunning": True, "offlineNow": False}
         self.sign_in("Logged On")
-        self.requests, self.held, self.session, self.record = [], [], {}, {"id": "any"}
+        self.requests, self.held, self.session, self.record = [], [], {"phase": "IDLE"}, {"id": "any"}
         self.log_after_switch = None
         self.guard = unittest.mock.Mock(return_value={"status": "available"})
         self.claim = unittest.mock.Mock(return_value=[])
@@ -269,11 +269,12 @@ class OnlineDeviceTest(unittest.TestCase):
         with self.assertRaisesRegex(ctl.ControlError, "not confirmed signing out"):
             ctl.steam_offline("adb", "s")
 
-    def test_a_stopping_session_is_not_signed_out_yet(self):
+    def test_a_stopping_or_newer_session_is_not_signed_out_yet(self):
         self.status["steamRunning"] = False
-        self.session = {"phase": "STOPPING"}
-        with self.assertRaisesRegex(ctl.ControlError, "not confirmed signing out"):
-            ctl.release("adb", "s")
+        for phase in ("STOPPING", "STARTING_GUEST", "READY"):
+            self.session = {"phase": phase, "mode": "lxqt"}
+            with self.assertRaisesRegex(ctl.ControlError, "not confirmed signing out"):
+                ctl.release("adb", "s")
         self.session = {"phase": "IDLE"}
         self.assertTrue(ctl.release("adb", "s")["steamOffline"])
 
