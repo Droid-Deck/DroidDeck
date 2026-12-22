@@ -1,3 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -87,7 +90,7 @@ class AntiCheatScanTest(unittest.TestCase):
 
         module["os"].scandir = scandir
         self.addCleanup(setattr, os, "scandir", original)
-        found = module["scan"](str(self.game), known, set())
+        found, _ = module["scan"](str(self.game), known, set())
         os.scandir = original
         return found, sorted(listed)
 
@@ -291,6 +294,133 @@ class AntiCheatScanTest(unittest.TestCase):
         saved.write_text(json.dumps({"folder": str(self.game), "build": [],
                                      "folders": {"": [[1], "a", None], "a": [None, [1], []]}}))
         self.assertEqual(self.scan(), [str(marker)])
+
+    def limited(self, limit, delay=0.02, meanwhile=None, repeat=0, settled=None):
+        module = runpy.run_path(str(SCAN), run_name="scan")
+        scope = module["scan"].__globals__
+        read = module["read_folder"]
+        scope["CACHE"] = self.cache
+        scope["SETTLED_NS"] = scope["SETTLED_NS"] if settled is None else settled
+        scope["read_folder"] = lambda folder, relative, known, now: time.sleep(repeat if known else delay) or read(folder, relative, known, now)
+        if meanwhile:
+            search = module["scan"]
+            scope["scan"] = lambda *given: (search(*given), meanwhile())[0]
+        with contextlib.redirect_stderr(io.StringIO()) as log:
+            found = module["anticheat_files"](str(self.game), limit)
+        return found, "search unfinished" in log.getvalue()
+
+    def test_a_limited_search_still_covers_the_top_folders(self):
+        top = self.file("BattlEye/BEClient_x64.so")
+        self.file("a/b/c/BEClient_x64.so")
+        self.settle()
+        self.assertEqual(self.limited(0), ([str(top)], True))
+
+    def test_an_unfinished_search_continues_until_it_finds_deep_files(self):
+        for number in range(40):
+            self.file("Data/%02d/x/y" % number)
+        deep = self.file("Data/39/x/BEClient_x64.so")
+        self.settle()
+        rounds = [self.limited(0.12) for _ in range(12)]
+        self.assertEqual(rounds[0], ([], True))
+        self.assertEqual(rounds[-1], ([str(deep)], False))
+        first = next(at for at, (found, _) in enumerate(rounds) if found)
+        self.assertTrue(all(found == [str(deep)] for found, _ in rounds[first:]))
+        self.assertTrue(all(unfinished for found, unfinished in rounds[:first]))
+
+    def test_checking_known_folders_does_not_hold_up_an_unfinished_search(self):
+        for number in range(40):
+            (self.game / ("Data/%02d/x/y" % number)).mkdir(parents=True)
+        deep = self.file("Data/39/x/BEClient_x64.so")
+        self.settle()
+        counts = []
+        for _ in range(12):
+            found, _ = self.limited(0.12, repeat=0.02)
+            counts.append(len(json.loads(next(self.cache.glob("*.json")).read_text())["folders"]))
+        self.assertEqual(counts, sorted(counts))
+        self.assertEqual((found, counts[-1]), ([str(deep)], 122))
+
+    def test_an_unfinished_search_keeps_what_an_earlier_one_found(self):
+        deep = self.file("a/b/c/BEClient_x64.so")
+        self.settle()
+        self.assertEqual(self.limited(None), ([str(deep)], False))
+        self.assertEqual(self.limited(0), ([str(deep)], True))
+        deep.unlink()
+        self.assertEqual(self.limited(0), ([], True))
+        self.assertEqual(self.limited(None), ([], False))
+
+    def test_a_folder_changed_after_an_unfinished_search_is_searched(self):
+        (self.game / "a/b").mkdir(parents=True)
+        self.settle()
+        self.assertEqual(self.limited(0), ([], True))
+        added = self.file("a/b/c/BEClient_x64.so")
+        self.assertEqual(self.limited(None), ([str(added)], False))
+
+    def test_a_folder_moved_away_during_an_unfinished_search_and_back_is_read_again(self):
+        marker = self.file("a/b/c/BEClient_x64.so")
+        (self.game / "d/e/f").mkdir(parents=True)
+        self.settle()
+        self.assertEqual(self.limited(None, settled=0), ([str(marker)], False))
+        (self.game / "a").rename(self.root / "away")
+        self.assertEqual(self.limited(0, settled=0), ([], True))
+        (self.root / "away").rename(self.game / "a")
+        self.assertEqual(self.limited(None, settled=0), ([str(marker)], False))
+
+    def test_a_folder_replaced_by_a_link_after_an_unfinished_search_does_not_count(self):
+        self.file("a/b/c/BEClient_x64.so")
+        self.file("d/e/f/g/BEClient_x64.so")
+        self.settle()
+        self.assertEqual(len(self.limited(None)[0]), 2)
+        saved = next(self.cache.glob("*.json"))
+        state = json.loads(saved.read_text())
+        del state["folders"]["d/e/f/g"]
+        saved.write_text(json.dumps(state))
+        for name in ("a", "d"):
+            moved = self.root / ("moved-" + name)
+            (self.game / name).rename(moved)
+            (self.game / name).symlink_to(moved)
+        for limit in (0, None):
+            self.assertEqual(self.limited(limit)[0], [])
+
+    def test_a_game_in_a_linked_library_is_searched(self):
+        self.file("a/b/c/BEClient_x64.so")
+        self.settle()
+        linked = self.root / "card"
+        linked.symlink_to(self.library)
+        folder = linked / "common/Some Game"
+        self.assertEqual(self.scan(folder), [str(folder / "a/b/c/BEClient_x64.so")])
+        self.assertEqual(self.scan(folder), [str(folder / "a/b/c/BEClient_x64.so")])
+
+    def test_a_damaged_unfinished_state_starts_over(self):
+        deep = self.file("a/b/BEClient_x64.so")
+        self.settle()
+        self.assertEqual(self.limited(0), ([], True))
+        saved = next(self.cache.glob("*.json"))
+        for broken in ("", "{", saved.read_text()[:-9], json.dumps({"folder": str(self.game), "build": [], "folders": {"": None, "a": 3}})):
+            with self.subTest(broken=broken[:12]):
+                saved.write_text(broken)
+                self.assertEqual(self.limited(None), ([str(deep)], False))
+
+    def test_an_unfinished_search_keeps_what_another_one_saved_meanwhile(self):
+        deep = self.file("a/b/c/BEClient_x64.so")
+        self.settle()
+        self.assertEqual(self.limited(0, meanwhile=self.scan), ([str(deep)], True))
+        self.assertEqual(self.limited(0), ([str(deep)], True))
+
+    def test_two_limited_searches_at_once_leave_a_usable_state(self):
+        deep = self.file("a/b/BEClient_x64.so")
+        for number in range(30):
+            (self.game / ("a/%02d/x" % number)).mkdir(parents=True)
+        self.settle()
+        with ThreadPoolExecutor(2) as pool:
+            self.assertEqual([code for code, _ in pool.map(lambda _: self.limited_process(0.001), range(2))], [0, 0])
+        self.assertEqual(len(list(self.cache.iterdir())), 1)
+        json.loads(next(self.cache.glob("*.json")).read_text())
+        self.assertEqual(self.scan(), [str(deep)])
+
+    def limited_process(self, limit):
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.root)}
+        result = subprocess.run([str(SCAN), str(self.game), str(limit)], env=env, capture_output=True, text=True, timeout=30)
+        return result.returncode, result.stdout
 
     def test_works_without_a_writable_cache(self):
         (self.root / ".cache").write_text("")
