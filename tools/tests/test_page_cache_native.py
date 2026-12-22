@@ -101,7 +101,7 @@ class PageCacheNative {
     static int collect(byte[] root, long minimum, ArrayList<byte[]> results, java.util.function.BooleanSupplier active) {
         return collect(root, minimum, results, active, null);
     }
-    static native int fadviseDontNeed(byte[] path);
+    static native int fadviseDontNeed(byte[] path, long minimum);
 
     static void expect(String root, int status, String... expected) {
         ArrayList<byte[]> paths = new ArrayList<>();
@@ -190,10 +190,24 @@ class PageCacheNative {
         if (collect("alias".getBytes(), 4, paths, () -> true) != COMPLETE || paths.size() != 2) throw new AssertionError("complete");
         boolean raw = false;
         for (byte[] path : paths) {
-            if (fadviseDontNeed(path) != 0) throw new AssertionError();
+            if (fadviseDontNeed(path, 4) != 0) throw new AssertionError();
             raw |= path[path.length - 1] == -1;
         }
         if (!raw) throw new AssertionError();
+        Path target = Path.of("root/large");
+        byte[] retained = "alias/large".getBytes();
+        Files.delete(target);
+        if (fadviseDontNeed(retained, 4) == 0) throw new AssertionError("missing file");
+        Files.writeString(target, "123");
+        long beforeAdvice = openCount();
+        if (fadviseDontNeed(retained, 4) == 0) throw new AssertionError("smaller replacement");
+        Files.delete(target);
+        Files.createDirectory(target);
+        if (fadviseDontNeed(retained, 4) == 0) throw new AssertionError("directory replacement");
+        Files.delete(target);
+        Files.writeString(target, "1234");
+        if (fadviseDontNeed(retained, 4) != 0) throw new AssertionError("recovered file at threshold");
+        if (openCount() != beforeAdvice) throw new AssertionError("advice descriptor leak");
         Files.createDirectory(Path.of("root/unreadable"));
         Files.writeString(Path.of("root/unreadable/hidden"), "12345");
         paths.clear();
@@ -286,6 +300,96 @@ class ThreadSignals {
             "import signal; assert signal.getsignal(36) == signal.SIG_IGN, signal.getsignal(36)"
         ).inheritIO().start();
         if (child.waitFor() != 0) throw new AssertionError("SIG_IGN not inherited across exec");
+    }
+}
+""")
+            subprocess.run(["javac", "-d", work, source], check=True)
+            subprocess.run(["java", "-Xcheck:jni", "-Djava.library.path=.", "com.droiddeck.launcher.session.ThreadSignals"],
+                           cwd=work, check=True, timeout=10)
+
+    def test_thread_signals_affinity_propagates_from_peer_across_exec(self):
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            include = Path(shutil.which("javac")).resolve().parents[1] / "include"
+            subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
+                            "-I", include, "-I", include / "linux",
+                            NATIVE, "-o", work / "libsdnative.so"], check=True)
+            source = work / "ThreadSignals.java"
+            source.write_text("""
+package com.droiddeck.launcher.session;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.util.Arrays;
+
+class ThreadSignals {
+    static native byte[] getAffinity(int pid);
+    static native int setAffinity(byte[] mask);
+
+    static int firstAllowedCpu(byte[] mask) {
+        for (int i = 0; i < mask.length; i++) {
+            int b = mask[i] & 0xff;
+            if (b != 0) return i * 8 + Integer.numberOfTrailingZeros(b);
+        }
+        return -1;
+    }
+
+    static int secondAllowedCpu(byte[] mask, int first) {
+        for (int cpu = first + 1; cpu < mask.length * 8; cpu++) {
+            if (((mask[cpu / 8] & 0xff) & (1 << (cpu % 8))) != 0) return cpu;
+        }
+        return first;
+    }
+
+    public static void main(String[] args) throws Exception {
+        System.loadLibrary("sdnative");
+        if (getAffinity(-1) != null || getAffinity(Integer.MAX_VALUE) != null)
+            throw new AssertionError("invalid pid accepted");
+        if (setAffinity(null) == 0 || setAffinity(new byte[0]) == 0 || setAffinity(new byte[3]) == 0
+                || setAffinity(new byte[8]) == 0 || setAffinity(new byte[136]) == 0)
+            throw new AssertionError("invalid affinity mask accepted");
+
+        byte[] original = getAffinity(0);
+        if (original == null || original.length == 0)
+            throw new AssertionError("getAffinity(0) failed");
+        int first = firstAllowedCpu(original);
+        int target = secondAllowedCpu(original, first);
+
+        // Pin a peer process to a single CPU, read its mask via getAffinity(peerPid), apply it to
+        // ourselves with setAffinity(), and verify an exec'd child inherits that exact CPU.
+        Process peer = new ProcessBuilder(
+            "python3", "-c",
+            "import os, sys; os.sched_setaffinity(0, {" + target + "}); print('ready', flush=True); sys.stdin.read()"
+        ).start();
+        try {
+            String ready = new BufferedReader(new InputStreamReader(peer.getInputStream())).readLine();
+            if (!"ready".equals(ready)) throw new AssertionError("peer did not start: " + ready);
+            byte[] peerMask = getAffinity((int) peer.pid());
+            if (peerMask == null) throw new AssertionError("getAffinity(peer) returned null");
+            byte[] expected = new byte[peerMask.length];
+            expected[target / 8] = (byte) (1 << (target % 8));
+            if (!Arrays.equals(expected, peerMask))
+                throw new AssertionError("peer mask mismatch: " + Arrays.toString(peerMask));
+
+            int rc = setAffinity(peerMask);
+            if (rc != 0) throw new AssertionError("setAffinity(peerMask) failed: " + rc);
+            try {
+                if (!Arrays.equals(peerMask, getAffinity(0)))
+                    throw new AssertionError("self mask did not update");
+                Process child = new ProcessBuilder(
+                    "python3", "-c",
+                    "import os; cpus = os.sched_getaffinity(0); assert cpus == {" + target + "}, cpus"
+                ).inheritIO().start();
+                if (child.waitFor() != 0) throw new AssertionError("affinity not inherited across exec");
+            } finally {
+                if (setAffinity(original) != 0) throw new AssertionError("restore affinity failed");
+            }
+            if (!Arrays.equals(original, getAffinity(0)))
+                throw new AssertionError("restored mask mismatch");
+        } finally {
+            peer.destroyForcibly();
+            peer.waitFor();
+        }
     }
 }
 """)

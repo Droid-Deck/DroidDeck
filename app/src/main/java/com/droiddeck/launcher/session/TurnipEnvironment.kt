@@ -6,9 +6,10 @@ internal object TurnipEnvironment {
     fun gameEnvironment(
         tuOverride: String?,
         tuDriver: Boolean,
+        tuSysmem: Boolean,
         extra: List<String>,
     ): List<String> = if (extra.none { it.startsWith("TU_DEBUG=") }) {
-        listOf("$GAME_TU_DEBUG=${tuOverride ?: if (tuDriver) "sysmem" else ""}")
+        listOf("$GAME_TU_DEBUG=${tuOverride ?: if (tuDriver || tuSysmem) "sysmem" else ""}")
     } else {
         emptyList()
     }

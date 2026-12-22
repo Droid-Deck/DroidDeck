@@ -319,6 +319,7 @@ public final class LinuxRuntime {
         if (extraBinds != null) {
             for (String spec : extraBinds) bind(cmd, spec);
         }
+        for (String path : com.droiddeck.launcher.session.ProtonOnCard.bindPaths(context)) bind(cmd, path + ":" + path);
         if (sharedStoragePath != null) {
             // Keep /root/Storage ahead of this alias for conversions from host paths.
             bind(cmd, sharedStoragePath + ":/sdcard");
