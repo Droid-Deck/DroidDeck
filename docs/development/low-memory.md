@@ -188,6 +188,10 @@ still leaves three fifths of zRAM for the client. It does not stop
 other swap use from crossing those lines: a game and launcher with enough memory of their own can
 still take free swap below 30.5% on such a device.
 
+A forced pass keeps the same reserve. An exception that let it compress the client down to one
+eighth was tried on a 7.5 GiB device with zRAM filled past three fifths before the game started:
+the session ended after about the same amount of extra memory use with and without it.
+
 ## Measurements behind the levels
 
 
