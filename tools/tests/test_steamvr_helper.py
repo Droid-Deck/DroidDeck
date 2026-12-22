@@ -368,6 +368,8 @@ class SteamVrHelperTest(unittest.TestCase):
             'config': ['/opt/other-config'],
             'log': ['/opt/other-log'],
             'other': {'kept': True},
+            'version': [1],
+            'jsonid': ['vrpathreg'],
         }
         for key, value in foreign.items():
             with self.subTest(key=key):
