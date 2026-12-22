@@ -4218,7 +4218,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             // could not be read says nothing either way.
             return FrameGenTarget(
                 FrameGen.Profile(null, FrameGen.Mode.OFF), null,
-                gameKnown = focus != null && (focusedAppId <= 0 || focusedAppId == 769L),
+                gameKnown = focus?.isNull("focusedApp") == false && (focusedAppId <= 0 || focusedAppId == 769L),
             )
         }
         val gameId = activeAppId.toString()

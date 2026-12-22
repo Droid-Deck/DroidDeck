@@ -276,6 +276,7 @@ object RedmagicPerformance {
                 saved.edit().putBoolean(APPLIED, false).remove(PREVIOUS).apply()
                 error("previous mode not saved")
             }
+            if (mine != ticket) return
             val kept = current.takeIf { !insist && pickedMeanwhile(first, it, mode.toString()) }
             if (kept == null) change(read, app.packageName, mode.toString())?.let { WirelessAdbFix.shell(app, writeCommand(it)) }
             kept
