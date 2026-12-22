@@ -79,11 +79,21 @@ class SteamOverlayLayer(unittest.TestCase):
         own.unlink()
         self.assertTrue(self.register())
 
+    def test_a_truncated_library_removes_the_stale_file(self):
+        for size in (6, 18, 19):
+            with self.subTest(size=size):
+                self.library.write_bytes(elf(64, 183))
+                self.assertTrue(self.register())
+                self.library.write_bytes(elf(64, 183)[:size])
+                self.assertFalse(self.register())
+                self.assertFalse(self.target.exists())
+
     def test_unreadable_layer_files_are_skipped(self):
         self.library.write_bytes(elf(64, 183))
         (self.steam_layers / "broken.json").write_text("{")
         (self.steam_layers / "list.json").write_text("[]")
         (self.steam_layers / "null.json").write_text('{"layer": null}')
+        (self.steam_layers / "nested.json").write_text('{"layer": ' + "[" * 200000)
         self.assertTrue(self.register())
 
 

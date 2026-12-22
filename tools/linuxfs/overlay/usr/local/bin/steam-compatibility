@@ -1947,7 +1947,7 @@ def read_json(path):
     try:
         with open(path, encoding="utf-8") as f:
             value = json.load(f)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return value if isinstance(value, dict) else {}
 
@@ -2781,7 +2781,7 @@ def arm64_library(path):
             head = f.read(20)
     except OSError:
         return False
-    return head[:6] == b"\x7fELF\x02\x01" and struct.unpack_from("<H", head, 18)[0] == 183
+    return head[:6] == b"\x7fELF\x02\x01" and head[18:] == b"\xb7\x00"
 
 
 def steam_layer_libraries(home):
