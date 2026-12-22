@@ -152,6 +152,83 @@ int main(void) {
 }
 """
 
+NTSYNC_HEADER = r"""
+#include <stdint.h>
+#include <sys/ioctl.h>
+struct ntsync_wait_args { uint64_t timeout, objs; uint32_t count, index, flags, owner, alert, pad; };
+#define WAIT_ANY _IOWR('N', 0x82, struct ntsync_wait_args)
+#define WAIT_ALL _IOWR('N', 0x83, struct ntsync_wait_args)
+"""
+
+# Stands in for the kernel: it waits on the real clocks and signals object 7 of a wait that names objects.
+# Owner 2 finds it abandoned.
+NTSYNC_KERNEL = NTSYNC_HEADER + r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <stdarg.h>
+#include <time.h>
+
+int ioctl(int fd, unsigned long request, ...) {
+  int (*sleep_until)(clockid_t, int, const struct timespec *, struct timespec *) = dlsym(RTLD_NEXT, "clock_nanosleep");
+  va_list ap;
+  va_start(ap, request);
+  struct ntsync_wait_args *args = va_arg(ap, void *);
+  va_end(ap);
+  if (request != WAIT_ANY && request != WAIT_ALL) { errno = ENOTTY; return -1; }
+  if (args->count) {
+    args->index = 7;
+    if (args->owner != 2) return 0;
+    errno = EOWNERDEAD;
+    return -1;
+  }
+  struct timespec ts = {(time_t)(args->timeout / 1000000000ull), (long)(args->timeout % 1000000000ull)};
+  sleep_until((args->flags & 1) ? CLOCK_REALTIME : CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL);
+  errno = ETIMEDOUT;
+  return -1;
+}
+"""
+
+NTSYNC_PROGRAM = NTSYNC_HEADER + r"""
+#include <errno.h>
+#include <stdio.h>
+#include <time.h>
+
+static uint64_t ns(clockid_t clock) {
+  struct timespec ts;
+  clock_gettime(clock, &ts);
+  return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+static void timed(const char *name, unsigned long request, clockid_t clock) {
+  struct ntsync_wait_args args = {ns(clock) + 60000000ull, 0, 0, 0, clock == CLOCK_REALTIME, 1, 0, 0};
+  uint64_t deadline = args.timeout, start = ns(CLOCK_BOOTTIME);
+  int rc = ioctl(0, request, &args);
+  int expired = rc == -1 && errno == ETIMEDOUT;
+  printf("%s %llu\n", name, (unsigned long long)((ns(CLOCK_BOOTTIME) - start) / 1000000ull));
+  printf("%s_ok %d\n", name, expired && args.timeout == deadline);
+}
+
+static void signaled(const char *name, unsigned long request, uint64_t timeout, uint32_t owner) {
+  struct ntsync_wait_args args = {timeout, 0, 1, 0, 0, owner, 0, 0};
+  int rc = ioctl(0, request, &args);
+  int acquired = owner == 2 ? rc == -1 && errno == EOWNERDEAD : rc == 0;
+  printf("%s_ok %d\n", name, acquired && args.index == 7 && args.timeout == timeout);
+}
+
+int main(void) {
+  timed("any", WAIT_ANY, CLOCK_MONOTONIC);
+  timed("all", WAIT_ALL, CLOCK_MONOTONIC);
+  timed("wall", WAIT_ANY, CLOCK_REALTIME);
+  signaled("any_signaled", WAIT_ANY, ns(CLOCK_MONOTONIC) + 60000000ull, 1);
+  signaled("all_signaled", WAIT_ALL, ns(CLOCK_MONOTONIC) + 60000000ull, 1);
+  signaled("any_abandoned", WAIT_ANY, ns(CLOCK_MONOTONIC) + 60000000ull, 2);
+  signaled("all_abandoned", WAIT_ALL, ns(CLOCK_MONOTONIC) + 60000000ull, 2);
+  signaled("forever", WAIT_ANY, UINT64_MAX, 1);
+  return 0;
+}
+"""
+
 SHIFT_MS = 10000
 
 
@@ -180,6 +257,12 @@ class ClockPausePreloadTest(unittest.TestCase):
         cls.early = build / "early_program"
         subprocess.run(["cc", "-O2", "-pthread", "-o", str(cls.early), str(build / "early_program.c"),
                         "-L", str(build), "-learly", "-Wl,-rpath," + str(build)], check=True)
+        (build / "kernel.c").write_text(NTSYNC_KERNEL)
+        (build / "ntsync.c").write_text(NTSYNC_PROGRAM)
+        cls.kernel = build / "libkernel.so"
+        subprocess.run(["cc", "-shared", "-fPIC", "-O2", "-o", str(cls.kernel), str(build / "kernel.c"), "-ldl"], check=True)
+        cls.ntsync = build / "ntsync"
+        subprocess.run(["cc", "-O2", "-o", str(cls.ntsync), str(build / "ntsync.c")], check=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -204,6 +287,19 @@ class ClockPausePreloadTest(unittest.TestCase):
         for name in ("cond_mono", "cond_real", "clockwait", "sem", "nanosleep", "timerfd", "futex"):
             self.assertGreaterEqual(paused[name], 50, name)
             self.assertLess(paused[name], 1000, name)
+
+    def test_kernel_ntsync_waits_last_as_long_as_asked_after_a_pause(self):
+        for shift in (0, SHIFT_MS):
+            self.control.write_bytes(struct.pack("<q", shift * 1000000))
+            env = dict(os.environ, LD_PRELOAD=f"{self.preload}:{self.kernel}")
+            result = subprocess.run([str(self.ntsync)], env=env, capture_output=True, text=True, check=True, timeout=60)
+            waited = {name: int(value) for name, value in (line.split() for line in result.stdout.splitlines())}
+            for name in ("any", "all", "wall"):
+                self.assertGreaterEqual(waited[name], 50, (name, shift))
+                self.assertLess(waited[name], 1000, (name, shift))
+                self.assertEqual(waited[name + "_ok"], 1, (name, shift))
+            for name in ("any_signaled", "all_signaled", "any_abandoned", "all_abandoned", "forever"):
+                self.assertEqual(waited[name + "_ok"], 1, (name, shift))
 
     def test_clock_read_inside_a_library_constructor_does_not_reenter_the_program(self):
         plain = self.run_program(self.early, 0)
