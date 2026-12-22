@@ -715,6 +715,7 @@ class XboxNativePlayerActivity : ComponentActivity() {
     }
 
     private fun setFrameGen(mode: String): XboxCloudSettings? {
+        val before = settings
         val next = XboxCloudSettings.load(this).copy(frameGen = mode)
         if (!XboxCloudSettings.save(this, next)) {
             android.widget.Toast.makeText(this, R.string.xbox_cloud_settings_save_failed, android.widget.Toast.LENGTH_SHORT).show()
@@ -722,6 +723,8 @@ class XboxNativePlayerActivity : ComponentActivity() {
         }
         settings = next
         applyFrameGen()
+        if (next.fpsTarget != before.fpsTarget) { applyDisplayRate(next.fpsTarget); video?.setFpsTarget(next.fpsTarget); applyRoute() }
+        applyOverlay()
         return next
     }
 
