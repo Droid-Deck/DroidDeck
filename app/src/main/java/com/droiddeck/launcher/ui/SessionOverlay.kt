@@ -1011,6 +1011,18 @@ private fun DrawerPerformancePage(host: MenuHost, a: DrawerActions, track: (Stri
             stringResource(R.string.drawer_low_latency_hint), a.lowLatency,
             chipModifier = track("low-latency"), onChange = a.onLowLatency)
     }
+    SettingsGroup(stringResource(R.string.drawer_section_mouse), key = "performance-mouse",
+        detail = summary("${a.cursorSizePercent}%")) {
+        SettingsRow(stringResource(R.string.perf_cursor_size), stringResource(R.string.perf_cursor_size_hint)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (percent in listOf(100, 150, 200, 300)) {
+                    DrawerOutlineButton("$percent%", modifier = Modifier.weight(1f)) {
+                        a.onCursorSizePercent(percent)
+                    }
+                }
+            }
+        }
+    }
     DroidDeckHudSettings(host, a, track)
 }
 
