@@ -929,6 +929,98 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual(page.sets, [])
         self.assertEqual(state["native_choices"], [app])
 
+    def test_a_cleared_dual_platform_game_whose_steam_default_is_valve_proton_gets_the_default(self):
+        app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})
+        page.mapping[app] = ""
+        with mock.patch.dict(COMPAT, {"valve_proton_picks": lambda _root: [app]}):
+            state = self.reconcile(page)
+            self.assertEqual(page.sets, [(app, TOOL)])
+            self.assertEqual(state["auto"][app], TOOL)
+            self.assertEqual(state["native_choices"], [])
+
+            page.mapping[app] = ""
+            page.sets.clear()
+            state = self.reconcile(page)
+        self.assertEqual(page.sets, [(app, TOOL)])
+        self.assertEqual(state["native_choices"], [])
+
+    def test_a_tool_picked_live_for_a_cleared_valve_proton_game_is_kept_before_the_client_writes_its_config(self):
+        app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})
+        page.known.append(COMPAT["FEX_TOOL"])
+        with mock.patch.dict(COMPAT, {"valve_proton_picks": lambda _root: [app]}):
+            for config in (True, False):
+                if not config:
+                    (self.steam / "config/config.vdf").unlink()
+                    (self.state / "state.json").write_text(json.dumps(
+                        {"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": [app]}))
+                page.mapping[app] = COMPAT["FEX_TOOL"]
+                page.sets.clear()
+                self.reconcile(page)
+                self.assertEqual(page.sets, [], config)
+                self.assertEqual(page.mapping[app], COMPAT["FEX_TOOL"], config)
+
+    def test_a_custom_proton_named_tool_picked_live_for_a_cleared_valve_proton_game_is_kept(self):
+        app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})
+        build = "proton-cachyos-10.0-arm64"
+        (self.steam / "compatibilitytools.d" / build).mkdir(parents=True)
+        (self.steam / "compatibilitytools.d" / build / COMPAT["EXTRA_WRAPPER"]).write_text("")
+        page.known.append(build)
+        with mock.patch.dict(COMPAT, {"valve_proton_picks": lambda _root: [app]}):
+            for config in (True, False):
+                if not config:
+                    (self.steam / "config/config.vdf").unlink()
+                (self.state / "state.json").write_text(json.dumps(
+                    {"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": [app]}))
+                page.mapping[app] = build
+                page.sets.clear()
+                state = self.reconcile(page)
+                self.assertEqual(page.sets, [], config)
+                self.assertEqual(page.mapping[app], build, config)
+                self.assertNotIn(app, state["auto"], config)
+                self.assertEqual(state["native_choices"], [], config)
+
+    def test_the_default_picked_live_for_a_cleared_valve_proton_game_stays_picked_and_does_not_follow(self):
+        app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})
+        with mock.patch.dict(COMPAT, {"valve_proton_picks": lambda _root: [app]}):
+            for config in (True, False):
+                if not config:
+                    (self.steam / "config/config.vdf").unlink()
+                (self.state / "state.json").write_text(json.dumps(
+                    {"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": [app]}))
+                page.mapping[app] = TOOL
+                page.sets.clear()
+                state = self.reconcile(page)
+                self.assertEqual(page.sets, [], config)
+                self.assertNotIn(app, state["auto"], config)
+                self.assertEqual(state["native_choices"], [], config)
+                self.assertIn(app, state["picked"], config)
+
+    def test_a_cleared_game_without_a_valve_proton_pick_showing_the_default_stays_native(self):
+        app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})
+        (self.steam / "config/config.vdf").unlink()
+        page.mapping[app] = TOOL
+        with mock.patch.dict(COMPAT, {"valve_proton_picks": lambda _root: ["10"]}):
+            state = self.reconcile(page)
+        self.assertNotIn(app, state["auto"])
+        self.assertEqual(state["native_choices"], [app])
+
+    def test_a_cleared_valve_proton_game_showing_its_inherited_valve_proton_gets_the_default(self):
+        app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})
+        page.known.append("proton_11")
+        page.mapping[app] = "proton_11"
+        with mock.patch.dict(COMPAT, {"valve_proton_picks": lambda _root: [app]}):
+            state = self.reconcile(page)
+        self.assertEqual(page.sets, [(app, TOOL)])
+        self.assertEqual(state["native_choices"], [])
+
+    def test_a_cleared_dual_platform_game_without_a_valve_proton_pick_stays_native(self):
+        app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}, "native_choices": ["892970"]})
+        page.mapping[app] = ""
+        with mock.patch.dict(COMPAT, {"valve_proton_picks": lambda _root: ["10"]}):
+            state = self.reconcile(page)
+        self.assertEqual(page.sets, [])
+        self.assertEqual(state["native_choices"], [app])
+
     def test_clearing_a_tool_picked_in_steam_keeps_the_native_build(self):
         app, page = self.dual_platform_game({"default": TOOL, "auto": {"10": TOOL, "11": TOOL}})
         page.known.append(COMPAT["FEX_TOOL"])
@@ -1078,6 +1170,44 @@ class ReconcileTest(unittest.TestCase):
             self.assertEqual(COMPAT["read_config_mapping"](str(config)), {"0": TOOL})
         finally:
             COMPAT["native_targets"] = original_native_targets
+
+    def test_factorio_defaults_to_fex_live_and_migrates_auto_proton(self):
+        app = "427520"
+        fex = COMPAT["FEX_TOOL"]
+        (self.steam / ("steamapps/appmanifest_%s.acf" % app)).write_text("")
+        config = self.steam / "config/config.vdf"
+        config.parent.mkdir(parents=True)
+        config.write_text(
+            '"InstallConfigStore" { "Software" { "Valve" { "Steam" { '
+            '"CompatToolMapping" { "0" { "name" "%s" } } } } } }' % TOOL)
+        (self.state / "state.json").write_text(json.dumps({"default": TOOL, "auto": {}}))
+
+        platforms = {app: ({"linux", "macos", "windows"}, "", "game")}
+        with mock.patch.dict(COMPAT["native_targets"].__globals__, {
+            "appinfo_platforms": lambda _path, wanted: {a: m for a, m in platforms.items() if a in wanted},
+        }):
+            page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL, app: "proton"}, [TOOL, TOOL_11, fex])
+            state = self.reconcile(page)
+            self.assertEqual(page.sets, [(app, fex)])
+            self.assertEqual(state["auto"][app], fex)
+
+            config.write_text(
+                '"InstallConfigStore" { "Software" { "Valve" { "Steam" { '
+                '"CompatToolMapping" { "0" { "name" "%s" } "%s" { "name" "%s" } } } } } }' % (TOOL, app, TOOL))
+            (self.state / "state.json").write_text(json.dumps({"default": TOOL, "auto": {app: TOOL}}))
+            page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL, app: TOOL}, [TOOL, TOOL_11, fex])
+            state = self.reconcile(page)
+            self.assertEqual(page.sets, [(app, fex)])
+            self.assertEqual(state["auto"][app], fex)
+
+            config.write_text(
+                '"InstallConfigStore" { "Software" { "Valve" { "Steam" { '
+                '"CompatToolMapping" { "0" { "name" "%s" } "%s" { "name" "GE-Proton11-7" } } } } } }' % (TOOL, app))
+            (self.state / "state.json").write_text(json.dumps({"default": TOOL, "auto": {}}))
+            page = FakePage({"0": TOOL, "10": TOOL, "11": TOOL, app: "GE-Proton11-7"}, [TOOL, TOOL_11, fex])
+            state = self.reconcile(page)
+            self.assertEqual(page.sets, [])
+            self.assertEqual(page.mapping[app], "GE-Proton11-7")
 
     def test_missing_per_game_proton_stays_deferred_live(self):
         page = FakePage({"0": TOOL, "10": "GE-Proton9-1", "11": TOOL_11}, [TOOL, TOOL_11])

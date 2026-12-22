@@ -32,6 +32,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -79,48 +81,6 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.testTag
 
-
-@Composable
-fun HudText(text: String, color: String = "mint", opacity: Int = 70) {
-    if (text.isEmpty()) return
-    val accent = hudInk(color)
-    val wash = (opacity.coerceIn(30, 100) / 100f)
-    val ink = accent.copy(alpha = (0.5f + wash * 0.5f).coerceIn(0.62f, 1f))
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopEnd) {
-        Column(
-            horizontalAlignment = Alignment.End,
-            modifier = Modifier
-                .padding(12.dp)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(accent.copy(alpha = wash * 0.28f), Color.Black.copy(alpha = wash * 0.72f)),
-                    ),
-                    RoundedCornerShape(8.dp),
-                )
-                .padding(horizontal = 8.dp, vertical = 5.dp),
-        ) {
-            Text(
-                text,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 12.sp,
-                color = ink,
-                textAlign = TextAlign.End,
-            )
-        }
-    }
-}
-
-private fun hudInk(color: String): Color = Color(
-    when (color) {
-        "white" -> 0xFFF2F5F8
-        "sky" -> 0xFF66C0F4
-        "amber" -> 0xFFFFB74D
-        "violet" -> 0xFFD0A2FF
-        else -> 0xFF3DDC84
-    }.toInt(),
-)
-
-
 private class LoadStage(@androidx.annotation.StringRes val label: Int, @androidx.annotation.StringRes val detail: Int)
 
 private fun loadStages(steam: Boolean): List<LoadStage> = if (steam) listOf(
@@ -151,6 +111,7 @@ fun LoadingOverlay(
     endedDetail: String? = null,
     onRetry: (() -> Unit)? = null,
     onRepair: (() -> Unit)? = null,
+    onAppInfo: (() -> Unit)? = null,
     onShareLogs: (() -> Unit)? = null,
     onClose: (() -> Unit)? = null,
     flood: Color? = null,
@@ -216,7 +177,7 @@ fun LoadingOverlay(
                 textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 12.dp).widthIn(max = 520.dp),
             )
-            if (ended) EndedActions(onRetry, onRepair, onShareLogs, onClose)
+            if (ended) EndedActions(onRetry, onRepair, onAppInfo, onShareLogs, onClose)
         }
         if (!ended && hint.isNotEmpty()) Text(
             hint, fontSize = 13.sp, lineHeight = 18.sp, color = colors.onSurfaceVariant.copy(alpha = 0.8f), textAlign = TextAlign.Center,
@@ -231,20 +192,33 @@ fun LoadingOverlay(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EndedActions(onRetry: (() -> Unit)?, onRepair: (() -> Unit)?, onShareLogs: (() -> Unit)?, onClose: (() -> Unit)?) {
+private fun EndedActions(
+    onRetry: (() -> Unit)?,
+    onRepair: (() -> Unit)?,
+    onAppInfo: (() -> Unit)?,
+    onShareLogs: (() -> Unit)?,
+    onClose: (() -> Unit)?,
+) {
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         androidx.compose.runtime.withFrameNanos { }
         runCatching { first.requestFocus() }
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 22.dp)) {
+    val hasPrimaryAction = onRepair != null || onAppInfo != null
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.padding(top = 22.dp),
+    ) {
         var firstUsed = false
         fun claim(): Modifier = if (firstUsed) Modifier else { firstUsed = true; Modifier.focusRequester(first) }
-        if (onRepair != null) PrimaryButton(stringResource(R.string.runtime_repair), modifier = claim(), onClick = onRepair)
+        if (onRepair != null) PrimaryButton(stringResource(R.string.runtime_repair), modifier = claim().controllerConfirm(onClick = onRepair), onClick = onRepair)
+        if (onAppInfo != null) PrimaryButton(stringResource(R.string.integration_app_info), modifier = claim().controllerConfirm(onClick = onAppInfo), onClick = onAppInfo)
         if (onRetry != null) {
-            if (onRepair != null) SecondaryButton(stringResource(R.string.store_try_again), modifier = claim(), onClick = onRetry)
-            else PrimaryButton(stringResource(R.string.store_try_again), modifier = claim(), onClick = onRetry)
+            if (hasPrimaryAction) SecondaryButton(stringResource(R.string.store_try_again), modifier = claim(), onClick = onRetry)
+            else PrimaryButton(stringResource(R.string.store_try_again), modifier = claim().controllerConfirm(onClick = onRetry), onClick = onRetry)
         }
         if (onShareLogs != null) SecondaryButton(stringResource(R.string.report_problem), modifier = claim(),
             progress = com.droiddeck.launcher.session.SessionLogShare.progress, onClick = onShareLogs)
