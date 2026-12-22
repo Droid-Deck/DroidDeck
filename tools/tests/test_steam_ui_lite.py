@@ -183,6 +183,15 @@ class Target:
 
 
 class HelperTest(unittest.TestCase):
+    def test_gpu_compositing_status_requires_an_explicit_answer(self):
+        parse = LIVE["gpu_compositing_status"]
+        self.assertTrue(parse({"gpu_compositing": "enabled"}))
+        self.assertTrue(parse({"gpu_compositing": "enabled_on"}))
+        self.assertFalse(parse({"gpu_compositing": "disabled_software"}))
+        self.assertFalse(parse({"gpu_compositing": "unavailable_software"}))
+        self.assertIsNone(parse({"gpu_compositing": "disabled_off"}))
+        self.assertIsNone(parse({}))
+
     def helper(self, **env):
         with mock.patch.dict(os.environ, env, clear=True):
             return LIVE["Helper"]("/steam", 1)
