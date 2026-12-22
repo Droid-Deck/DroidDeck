@@ -43,6 +43,13 @@ def client_environment():
 
 
 class SessionGuestCommandTest(unittest.TestCase):
+    def test_optional_deck_identity_uses_only_capacity_left_after_library_mounts(self):
+        source = SERVICE.read_text()
+        mounts = source.index("val binds = sessionBinds(")
+        identity = source.index("SteamDeckIdentity.binds(")
+        self.assertLess(mounts, identity)
+        self.assertLess(identity, source.index("ProotFastPath.key(", mounts))
+
     def test_env_is_the_executable_for_every_package(self):
         for package in PACKAGES:
             with self.subTest(package=package):

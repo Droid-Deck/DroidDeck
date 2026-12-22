@@ -963,6 +963,22 @@ class SessionService : Service() {
         val fastPath = ProotFastPath.enabled(this, nativeUserland)
         val binds = sessionBinds(controllersOn, fakeInputDir, sessionDir, guest, sessionRoot, runtimeDir, sharedStorage, fastPath)
         activeNpu?.let { binds.add(it.layerBind) }
+        if (SessionState.mode == MODE_STEAM) {
+            val enabled = SessionPrefs.steamDeckIdentity(this)
+            // Steam unregisters managed libraries omitted from the session inventory.
+            val room = if (enabled && fastPath) {
+                ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
+            } else Int.MAX_VALUE
+            try {
+                val identity = SteamDeckIdentity.binds(
+                    File(filesDir, "session/steam-deck-identity"), SessionState.steamClientArch, enabled, room,
+                )
+                if (enabled && identity.isEmpty()) Log.w(TAG, "Steam Deck identity unavailable this session")
+                binds.addAll(identity)
+            } catch (e: java.io.IOException) {
+                Log.w(TAG, "Could not prepare Steam Deck identity", e)
+            }
+        }
         synchronized(stopLock) {
             if (gen == sessionGen && SessionState.running) com.droiddeck.launcher.runtime.NativeGuest.sessionMode = nativeUserland
         }
@@ -1718,15 +1734,6 @@ class SessionService : Service() {
             binds.add(hwmon.dir.path + ":/sys/class/hwmon")
         }
         binds.addAll(CpuCacheSysfs.binds(File(filesDir, "session/sys/cpu-cache")))
-        if (SessionState.mode == MODE_STEAM) {
-            try {
-                binds.addAll(SteamDeckIdentity.binds(
-                    File(filesDir, "session/steam-deck-identity"), SessionState.steamClientArch, SessionPrefs.steamDeckIdentity(this),
-                ))
-            } catch (e: java.io.IOException) {
-                Log.w(TAG, "Could not prepare Steam Deck identity", e)
-            }
-        }
         val cpuStat = CpuStatComponent(File(filesDir, "session/proc-stat"))
         if (cpuStat.prepare()) {
             cpuStat.attach(this)

@@ -19,6 +19,18 @@ class SteamDeckIdentityBindsTest {
         assertFalse(dir.exists())
     }
 
+    @Test fun identityNeedsBothFreeSlotsAfterLibraryMounts() {
+        for (arch in listOf("arm64", "x86_64")) {
+            val target = File(dir, arch)
+            for (room in -1..1) {
+                assertTrue(SteamDeckIdentity.binds(target, arch, true, room).isEmpty())
+                assertFalse(target.exists())
+            }
+            assertEquals(2, SteamDeckIdentity.binds(target, arch, true, 2).size)
+            assertTrue(SteamDeckIdentity.binds(target, arch, true, 1).isEmpty())
+        }
+    }
+
     @Test fun armReadsNulTerminatedDeviceTreeProperties() {
         val binds = SteamDeckIdentity.binds(dir, "arm64", true)
         assertEquals(mapOf("/proc/device-tree/compatible" to "Valve\u0000",

@@ -3,7 +3,7 @@ package com.droiddeck.launcher.session
 import java.io.File
 
 internal object SteamDeckIdentity {
-    fun binds(dir: File, arch: String?, enabled: Boolean): List<String> {
+    fun binds(dir: File, arch: String?, enabled: Boolean, room: Int = Int.MAX_VALUE): List<String> {
         if (!enabled) return emptyList()
         // Steam reads NUL-terminated device tree properties on ARM and DMI text on x86.
         val properties = when (arch) {
@@ -17,6 +17,7 @@ internal object SteamDeckIdentity {
             )
             else -> return emptyList()
         }
+        if (properties.size > room) return emptyList()
         dir.mkdirs()
         return properties.map { (path, value) ->
             val file = File(dir, path.substringAfterLast('/'))
