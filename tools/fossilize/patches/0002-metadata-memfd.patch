@@ -1,0 +1,36 @@
+diff --git a/fossilize_db.cpp b/fossilize_db.cpp
+index 6aa3e5c..3c6a424 100644
+--- a/fossilize_db.cpp
++++ b/fossilize_db.cpp
+@@ -364,18 +364,22 @@ intptr_t DatabaseInterface::export_metadata_to_os_handle(const char *name)
+ 	UnmapViewOfFile(mapped);
+ 	return reinterpret_cast<intptr_t>(mapping_handle);
+ #elif !defined(ANDROID)
+-	int fd = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
++	int fd = memfd_create(name + 1, MFD_CLOEXEC);
+ 	if (fd < 0)
+ 	{
+-		LOGE_LEVEL("Failed to create shared memory.\n");
+-		return invalid_metadata_handle();
+-	}
++		fd = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
++		if (fd < 0)
++		{
++			LOGE_LEVEL("Failed to create shared memory.\n");
++			return invalid_metadata_handle();
++		}
+ 
+-	if (shm_unlink(name) < 0)
+-	{
+-		LOGE_LEVEL("Failed to unlink SHM block.\n");
+-		close(fd);
+-		return invalid_metadata_handle();
++		if (shm_unlink(name) < 0)
++		{
++			LOGE_LEVEL("Failed to unlink SHM block.\n");
++			close(fd);
++			return invalid_metadata_handle();
++		}
+ 	}
+ 
+ 	if (ftruncate(fd, size) < 0)

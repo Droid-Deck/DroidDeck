@@ -10,6 +10,7 @@ import com.droiddeck.launcher.session.SessionPrefs
 internal enum class SessionDrawerPage(val firstControl: String) {
     CONTROLLER("section-controller-input"),
     HUD("section-performance-pacing"),
+    POWER("section-power-manage"),
     FRAMEGEN("fg"),
     DISPLAY("section-display"),
     EFFECTS("section-effects-look"),
@@ -89,6 +90,10 @@ internal fun offeredDrawerPages(
 internal fun sessionDrawerPages(
     hasAchievements: Boolean = false, hasAgent: Boolean = com.droiddeck.launcher.agent.AgentTab.shown,
 ): List<SessionDrawerPage> = offeredDrawerPages(hasAchievements, hasAgent).filter { it !in DrawerPages.hidden }
+
+internal fun defaultDrawerPage(
+    hasAchievements: Boolean = false, hasAgent: Boolean = com.droiddeck.launcher.agent.AgentTab.shown,
+): SessionDrawerPage = sessionDrawerPages(hasAchievements, hasAgent).strip().first()
 
 /** The pages shown as tabs: everything up to and including the More tab. */
 internal fun List<SessionDrawerPage>.strip(): List<SessionDrawerPage> {

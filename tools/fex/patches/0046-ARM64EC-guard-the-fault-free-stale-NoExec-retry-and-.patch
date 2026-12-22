@@ -1,0 +1,84 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maxjivi05 <maxjividen@gmail.com>
+Date: Mon, 30 Nov 2026 00:17:41 -0500
+Subject: [PATCH 14/14] ARM64EC: guard the fault-free stale NoExec retry and
+ keep the next-page fetch fault
+
+Upstream main reaches SynchronousExceptionHandler from the fault-free
+synchronous fault stub with a plain branch, so InSyscallCallback is clear.
+Dropping a stale NoExec block there decommits lookup cache pages with the
+code invalidation mutex held; ntdll then calls NotifyMemoryFree, which takes
+ThreadCreationMutex and the non-recursive invalidation mutex again on the
+same thread and the process hangs. Set InSyscallCallback around the retry
+and restore the previous value.
+
+Upstream's partial-decode support fills SynchronousFaultData.FaultAddress
+with the instruction start for a full NoExec fault, which hides the page
+that could not be fetched when an instruction runs off an unlocked page
+into the next one. Report the next page in that case and use the decoder's
+address only when it points inside the instruction.
+
+Ported from Dmage22's FEX-D2 (2d8b53d39, ba05439d6).
+---
+ Source/Windows/ARM64EC/Module.cpp |  7 ++++++-
+ Source/Windows/Common/Exception.h | 15 +++++++++++++--
+ 2 files changed, 19 insertions(+), 3 deletions(-)
+
+diff --git a/Source/Windows/ARM64EC/Module.cpp b/Source/Windows/ARM64EC/Module.cpp
+index fcfc1673d..e7df9a51f 100644
+--- a/Source/Windows/ARM64EC/Module.cpp
++++ b/Source/Windows/ARM64EC/Module.cpp
+@@ -761,7 +761,12 @@ static void SynchronousExceptionHandler(FEXCore::Context::Context* CTX, FEXCore:
+   __asm volatile("mrs %[fpsr], fpsr" : [fpsr] "=r"(FPSR));
+ 
+   auto Context = StoreStateToPackedECContext(Thread, static_cast<uint32_t>(FPCR), static_cast<uint32_t>(FPSR));
+-  if (DropStaleNoExecBlock(Thread)) {
++  const auto CPUArea = GetCPUArea();
++  const bool PrevInSyscallCallback = CPUArea.Area->InSyscallCallback;
++  CPUArea.Area->InSyscallCallback = true;
++  const bool Dropped = DropStaleNoExecBlock(Thread);
++  CPUArea.Area->InSyscallCallback = PrevInSyscallCallback;
++  if (Dropped) {
+     NtContinueNative(&Context, false);
+     ERROR_AND_DIE_FMT("NtContinue returned");
+   }
+diff --git a/Source/Windows/Common/Exception.h b/Source/Windows/Common/Exception.h
+index 7d50fc8b7..157bf4752 100644
+--- a/Source/Windows/Common/Exception.h
++++ b/Source/Windows/Common/Exception.h
+@@ -6,6 +6,7 @@
+ #include <winternl.h>
+ 
+ #include <FEXCore/Utils/LogManager.h>
++#include <FEXCore/Utils/TypeDefines.h>
+ #include <FEXCore/Debug/InternalThreadState.h>
+ 
+ namespace FEX::Windows {
+@@ -96,15 +97,25 @@ static inline EXCEPTION_RECORD HandleGuestException(FEXCore::Core::CpuStateFrame
+       }
+       break;
+     case FEXCore::X86State::X86_TRAPNO_OF: Dst.ExceptionCode = EXCEPTION_INT_OVERFLOW; return Dst;
+-    case FEXCore::X86State::X86_TRAPNO_PF:
++    case FEXCore::X86State::X86_TRAPNO_PF: {
+       // A page-fault raised by an explicit break in JIT code is always an execute fault
++      uint64_t FaultAddress = Rip;
++      const uint64_t RipPage = Rip & FEXCore::Utils::FEX_PAGE_MASK;
++      constexpr ULONG ExecProt = PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
++      MEMORY_BASIC_INFORMATION Info;
++      if (VirtualQuery(reinterpret_cast<LPCVOID>(RipPage), &Info, sizeof(Info)) && Info.State == MEM_COMMIT &&
++          (Info.Protect & ExecProt)) {
++        FaultAddress = RipPage + FEXCore::Utils::FEX_PAGE_SIZE;
++      }
++
+       // Set the code explicitly like every other case: the host trap that got us here is not necessarily an
+       // access violation (on Windows the SIGSEGV trampoline raises it with hlt).
+       Dst.ExceptionCode = EXCEPTION_ACCESS_VIOLATION;
+       Dst.NumberParameters = 2;
+       Dst.ExceptionInformation[0] = EXCEPTION_EXECUTE_FAULT;
+-      Dst.ExceptionInformation[1] = Fault.FaultAddress ? Fault.FaultAddress : Rip;
++      Dst.ExceptionInformation[1] = (Fault.FaultAddress && Fault.FaultAddress != Rip) ? Fault.FaultAddress : FaultAddress;
+       return Dst;
++    }
+     default: LogMan::Msg::EFmt("Unknown SIGSEGV trap: {}", Fault.TrapNo); break;
+     }
+     break;

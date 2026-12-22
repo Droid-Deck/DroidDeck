@@ -37,6 +37,10 @@ import java.util.concurrent.TimeUnit
 open class GuestWorker : Service() {
     private val binder = object : Binder() {
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+            if (code == QUIT && Binder.getCallingUid() == Process.myUid()) {
+                Process.killProcess(Process.myPid())
+                return true
+            }
             if (code != RUN) return super.onTransact(code, data, reply, flags)
             val argv = data.createStringArray() ?: return false
             val env = data.createStringArray() ?: return false
@@ -44,7 +48,7 @@ open class GuestWorker : Service() {
             val targets = data.createIntArray() ?: IntArray(fds.size) { it }
             val fillBinderFd = data.readInt() != 0
             val go = data.readFileDescriptor()
-            val nice = data.readInt()
+            val (nice, affinity) = readRunScheduling(data)
             val pid = Process.myPid()
             reply?.writeInt(pid)
             // Optional fixed-size receipt, on the exact local, non-exported worker's Binder.
@@ -76,7 +80,7 @@ open class GuestWorker : Service() {
                     byte(GO_TIMEOUT_MS) == 1 && Os.write(go.fileDescriptor, byteArrayOf(1), 0, 1) == 1 && byte(-1) == 1
                 }.getOrElse { why = it.toString(); false }
                 go.close()
-                if (committed) exec(argv, env, fds, targets, fillBinderFd, nice)
+                if (committed) exec(argv, env, fds, targets, fillBinderFd, nice, affinity)
                 else {
                     Log.w(TAG, "launch not committed ($why): not running ${argv.firstOrNull()}")
                     Process.killProcess(Process.myPid())
@@ -86,22 +90,41 @@ open class GuestWorker : Service() {
         }
     }
 
-    override fun onBind(intent: Intent): IBinder = binder
+    override fun onBind(intent: Intent): IBinder {
+        runCatching { com.droiddeck.launcher.session.ThreadSignals.prepare() }
+        return binder
+    }
 
     private fun exec(argv: Array<String>, env: Array<String>, fds: List<ParcelFileDescriptor?>, targets: IntArray, fillBinderFd: Boolean,
-                     nice: Int) {
+                     nice: Int, affinity: ByteArray?) {
         try {
             val top = targets.maxOrNull() ?: 2
-            val (binderTop, binderFd) = keepBinderOpen(maxOf(BINDER_FDS, top + 1))
+            val (binderTop, binderFd, liveBinderFds) = keepBinderOpen(maxOf(BINDER_FDS, top + 1))
             // Out of the way first, so that placing one fd cannot overwrite another not yet placed.
             val above = maxOf(MOVED_FDS, top + 1, binderTop + 1)
             val moved = fds.map { pfd -> pfd?.let { Os.fcntlInt(it.fileDescriptor, OsConstants.F_DUPFD, above) } }
+            // A guest handoff's shell places every fd (PLACE_FDS): between the dup2 below and the
+            // exec, another thread of the app can close a low number (Wine's server socket at 5).
+            val deferAll = env.any { it.startsWith("$DEFER_FDS_VAR=") }
+            val deferred = ArrayList<String>()
+            // The exit report table is found by the number DDH_TABLE names, before the spawn shell runs
+            // (hook/handoff.c closes other tables): when it cannot be placed, DDH_TABLE names where it is.
+            val tableSpec = env.firstOrNull { it.startsWith("DDH_TABLE=") }
+            val tableTarget = tableSpec?.removePrefix("DDH_TABLE=")?.substringBefore(':')?.toIntOrNull()
+            var tableAt: Int? = null
             moved.forEachIndexed { i, fd ->
                 if (fd == null || i >= targets.size) return@forEachIndexed
                 val source = ParcelFileDescriptor.adoptFd(fd).also { kept.add(it) }.fileDescriptor
+                // A guest's shell places its fds after the exec: replacing one libbinder's threads use
+                // wakes them onto the program's fd, and libbinder aborts the process before the exec.
+                if (!fillBinderFd && (deferAll || targets[i] in liveBinderFds)) {
+                    if (targets[i] == tableTarget) tableAt = fd else deferred.add("${targets[i]}:$fd")
+                    return@forEachIndexed
+                }
                 Os.dup2(source, targets[i])
                 Os.fcntlInt(source, OsConstants.F_SETFD, OsConstants.FD_CLOEXEC)
             }
+            val moves = if (deferred.isEmpty()) emptyList() else listOf("$FD_MOVES_VAR=${deferred.joinToString(" ")}")
             // A session of its own: in zygote's process group, a program signalling its group
             // (kill(0, sig)) would reach every process of the app.
             runCatching { Os.setsid() }
@@ -120,8 +143,24 @@ open class GuestWorker : Service() {
             // BIND_IMPORTANT is scheduled as the top app); the program and its threads would keep it and
             // run ahead of the game. They get the asker's priority instead, as a forked child would.
             runCatching { Process.setThreadPriority(nice) }
+            // Keep the asker's CPU affinity across handoff, as a forked child would inherit it.
+            if (affinity != null && affinity.isNotEmpty()) {
+                runCatching { com.droiddeck.launcher.session.ThreadSignals.setAffinity(affinity) }
+            }
+            // Workers fork from Android's zygote with signal 36 (Android's platform profiler signal)
+            // caught, which execve resets to SIG_DFL. Ignore it before execve so the launch shell,
+            // BASH_ENV, PLACE_FDS, and the exec'd guest program all inherit SIG_IGN.
+            runCatching { com.droiddeck.launcher.session.ThreadSignals.ignoreSignal(ANDROID_PROFILER_SIGNAL) }
+            val table = tableAt?.let { at -> "DDH_TABLE=$at:" + tableSpec!!.removePrefix("DDH_TABLE=").substringAfter(':') }
+            // bash reads BASH_ENV before the spawn shell's first step: with fds still to place, the shell gets it
+            // under another name and reads it once they are in place.
+            val startup = { v: String -> if (deferred.isNotEmpty() && v.startsWith("BASH_ENV=")) "$BASH_ENV_VAR=" + v.removePrefix("BASH_ENV=") else v }
             Os.execve(argv[0], argv.map(fill).toTypedArray(),
-                env.filterNot { it.startsWith("DDH_WORKER_PID=") }.map(fill).toTypedArray() + mask +
+                env.filterNot {
+                    it.startsWith("DDH_WORKER_PID=") || it.startsWith("$DEFER_FDS_VAR=") ||
+                        (table != null && it.startsWith("DDH_TABLE="))
+                }
+                    .map(fill).map(startup).toTypedArray() + listOfNotNull(table) + mask + moves +
                     "DDH_WORKER_PID=${Process.myPid()}")
         } catch (e: ErrnoException) {
             Log.e(TAG, "could not exec ${argv.firstOrNull()}", e)
@@ -131,12 +170,13 @@ open class GuestWorker : Service() {
 
     /**
      * Binder fds stay open across the exec, at [from] or above, where no fd of the program goes.
-     * Returns the highest fd used and the one on /dev/binder, whose closing Android takes for
-     * the death of this process.
+     * Returns the highest fd used, the one on /dev/binder, whose closing Android takes for
+     * the death of this process, and the numbers of the binder fds copied.
      */
-    private fun keepBinderOpen(from: Int): Pair<Int, Int> {
+    private fun keepBinderOpen(from: Int): Triple<Int, Int, Set<Int>> {
         var highest = from - 1
         var binder = -1
+        val live = HashSet<Int>()
         File("/proc/self/fd").listFiles()?.forEach { link ->
             val target = runCatching { Os.readlink(link.path) }.getOrNull() ?: return@forEach
             if (target !in BINDER_DEVICES && !target.startsWith("/dev/binderfs/")) return@forEach
@@ -146,26 +186,44 @@ open class GuestWorker : Service() {
             val kept = Os.fcntlInt(copy.fileDescriptor, OsConstants.F_DUPFD, from)
             highest = maxOf(highest, kept)
             if (target.substringAfterLast('/') == "binder") binder = kept
+            live.add(link.name.toInt())
             copy.close()
         }
-        return highest to binder
+        return Triple(highest, binder, live)
     }
 
     companion object {
         const val RUN = IBinder.FIRST_CALL_TRANSACTION
+        /** Ends a worker that was given no program: only unbound, Android keeps it as a cached process. */
+        const val QUIT = IBinder.FIRST_CALL_TRANSACTION + 1
         /** An argument, or a variable's whole value, in an app launch: replaced by the number of its kept binder fd. */
         const val BINDER_FD_TOKEN = "@DDH_WORKER_BINDER_FD@"
+        /** "target:fd ...": fds a guest's spawn shell moves into place after the exec. */
+        const val FD_MOVES_VAR = "DDH_FD_MOVES"
+        /** BASH_ENV, held back from the spawn shell until its fds are in place. */
+        const val BASH_ENV_VAR = "DDH_BASH_ENV"
+        /** A guest handoff whose shell places every fd, not the worker before its exec. */
+        const val DEFER_FDS_VAR = "DDH_DEFER_FDS"
         // Longer than the app may wait for the hook's "go" (GuestWorkers.ACK_TIMEOUT_MS) before it commits
         private const val GO_TIMEOUT_MS = 15000
         private val BINDER_DEVICES = setOf("/dev/binder", "/dev/hwbinder", "/dev/vndbinder")
         private const val BINDER_FDS = 900
         private const val MOVED_FDS = 1200
+        private const val ANDROID_PROFILER_SIGNAL = 36
         private const val TAG = "GuestWorker"
         private val kept = ArrayList<ParcelFileDescriptor>()
 
         fun isWorkerProcess(context: Context, process: String?): Boolean =
             process != null && process.startsWith(context.packageName + ":g") &&
                 process.substring(context.packageName.length + 2).all { it.isDigit() }
+
+        internal fun writeRunScheduling(data: Parcel, nice: Int, affinity: ByteArray?) {
+            data.writeInt(nice)
+            data.writeByteArray(affinity)
+        }
+
+        internal fun readRunScheduling(data: Parcel): Pair<Int, ByteArray?> =
+            data.readInt() to data.createByteArray()
     }
 }
 
@@ -375,8 +433,44 @@ object GuestWorkers {
     @Volatile private var session = 0
     // The latest session whose teardown has begun
     @Volatile private var stopped = 0
-    // Held for a launch's last word and for marking a session stopped
+    // A session restored from a snapshot: its programs still name the number of the session they were
+    // saved from, which may be stopped, or not yet reached, in this run of the app. Kept once that
+    // session stops, so that its late requests resolve to a stopped owner; serve() never hands out a key.
+    private val aliases = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+    // An alias whose number an older session of this run still owns: taken up once that one's teardown ends
+    private val pendingAliases = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+    // The numbers serve() handed out in this run (it skips alias keys)
+    private val issued = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+    // The sessions of this run whose teardown (stopGuests) has ended
+    private val retired = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
+    // Held for a launch's last word, for marking a session stopped, and for registering an alias
     private val authorizing = Any()
+
+    /** Treats requests naming [old] (a restored session's number when it was saved) as [current]'s. */
+    fun alias(old: Int, current: Int) {
+        if (old <= 0 || old == current) return
+        synchronized(authorizing) {
+            // a startup that was stopped before it got here must not take the alias from the next one
+            if (current <= stopped) return
+            synchronized(slots) {
+                if (old in issued && old !in retired) {
+                    // That older session has stopped running but may still be sending requests: they are refused
+                    // from now on, and the alias waits until its teardown has ended its programs.
+                    stopped = maxOf(stopped, old)
+                    pendingAliases[old] = current
+                } else aliases[old] = current
+            }
+        }
+    }
+
+    internal fun ownerOf(named: Int): Int = aliases[named] ?: named
+
+    /** The next session's number: never one a restored session's requests name. */
+    internal fun nextSession(): Int = synchronized(slots) {
+        do ++session while (aliases.containsKey(session))
+        issued += session
+        session
+    }
     private val warming = java.util.concurrent.atomic.AtomicBoolean(false)
     private const val WARM_WORKERS = 2
     // A game's start hands off a burst of programs (Wine's services, the agent's checks) within a few
@@ -391,6 +485,43 @@ object GuestWorkers {
     // argv and the environment of one exec, with room: Linux caps them at a quarter of the stack
     private const val MAX_REQUEST_BYTES = 8 shl 20
     private const val MAX_RECEIVING = 32
+    /** The spawn shell's first step: the fds the worker could not place before its exec (GuestWorker.FD_MOVES_VAR). */
+    // Its own names are DDH_ ones, which a request cannot set: the program keeps the environment it asked for.
+    private const val PLACE_FDS = "for DDH_FD_MOVE in \${${GuestWorker.FD_MOVES_VAR}-}; do " +
+        "eval \"exec \${DDH_FD_MOVE%%:*}<&\${DDH_FD_MOVE#*:} \${DDH_FD_MOVE#*:}<&-\"; done; " +
+        "unset ${GuestWorker.FD_MOVES_VAR} DDH_FD_MOVE; " +
+        "if [ -n \"\${${GuestWorker.BASH_ENV_VAR}+x}\" ]; then export BASH_ENV=\"\$${GuestWorker.BASH_ENV_VAR}\"; " +
+        // as bash's own startup: a file that is not there is skipped, and errexit does not end the shell in it
+        "unset ${GuestWorker.BASH_ENV_VAR}; if [ -r \"\$BASH_ENV\" ]; then . \"\$BASH_ENV\" || :; fi; fi;"
+
+    /**
+     * A program that clears LD_PRELOAD still gets the hook back on a local exec (hook/env.c); without it
+     * the worker's shell resolves guest paths against Android's root and the exec fails with 127.
+     */
+    internal fun prepareHandoffEnvironment(
+        env: MutableMap<String, String>, root: File, file: String, argv: List<String>,
+    ) {
+        // Bionic's handoff.c moves loader variables into Android env's argv so the worker's glibc shell
+        // does not load them or translate the already-host-side program and working directory.
+        if (file == "/system/bin/env" && argv.firstOrNull() == file &&
+            argv.getOrNull(1)?.let { it.startsWith("LD_PRELOAD=") || it.startsWith("LD_LIBRARY_PATH=") } == true) return
+        val current = env["LD_PRELOAD"].orEmpty().split(':', ' ').filter { it.isNotEmpty() }
+        val hook = NativeGuest.HOOK.substringAfterLast('/')
+        if (current.any { it == hook || it.endsWith("/$hook") }) return
+        val session = NativeGuest.sessionEnvironment(root, emptyList(), "/usr/bin/bash", lseEmu = env["LSE_EMU"])
+        env["LD_PRELOAD"] = (listOfNotNull(session["LD_PRELOAD"]) + current).joinToString(":")
+        session["DDNATV_PRELOAD"]?.let { env.putIfAbsent("DDNATV_PRELOAD", it) }
+    }
+
+    // Belt-and-suspenders alongside GuestWorker.exec ignoring signal 36 before execve; placed
+    // before PLACE_FDS so deferred BASH_ENV also runs with signal 36 ignored.
+    internal fun spawnArgs(cwd: String, file: String, argv: List<String>): List<String> =
+        if (file.isNotEmpty()) {
+            listOf("-c", "trap '' 36; $PLACE_FDS unset DDH_WRAPPER; cd -- \"\$1\" 2>/dev/null; a=\$2; f=\$3; shift 3; exec -a \"\$a\" \"\$f\" \"\$@\"",
+                "droiddeck-spawn", cwd, argv[0], file) + argv.drop(1)
+        } else {
+            listOf("-c", "trap '' 36; $PLACE_FDS unset DDH_WRAPPER; cd -- \"\$1\" 2>/dev/null; shift; exec \"\$@\"", "droiddeck-spawn", cwd) + argv
+        }
     private val receiving = java.util.concurrent.atomic.AtomicInteger()
     private val connections = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "guest-worker-binder").apply { isDaemon = true } }
     @Volatile private var server: Thread? = null
@@ -447,6 +578,7 @@ object GuestWorkers {
                       guest: Boolean, onExit: (Int) -> Unit, commit: (Int) -> Boolean = { true },
                       confirmed: () -> Boolean = { true }, owner: Int = session,
                       nice: Int = Process.getThreadPriority(Process.myTid()),
+                      affinity: ByteArray? = null,
                       testWorker: FrameAcquireWorkerProbe.Qualified? = null): Int {
         val app = context.applicationContext
         if (guest && owner <= stopped) {
@@ -482,7 +614,7 @@ object GuestWorkers {
             data.writeIntArray(targets)
             data.writeInt(if (guest) 0 else 1)
             data.writeFileDescriptor(go[0].fileDescriptor)
-            data.writeInt(nice)
+            GuestWorker.writeRunScheduling(data, nice, affinity)
             val service = checkNotNull(slot.service)
             if (testWorker != null) data.writeInt(FrameAcquireWorkerProbe.RECEIPT_TAG)
             check(service.transact(GuestWorker.RUN, data, reply, 0))
@@ -620,7 +752,7 @@ object GuestWorkers {
                         val kept = synchronized(slots) {
                             (slots[slot.index] === slot && warmTarget > 0).also { if (it) warm.addLast(slot) }
                         }
-                        if (!kept) release(app, slot)
+                        if (!kept) dismiss(app, slot)
                     }
                 }
             } finally {
@@ -651,9 +783,25 @@ object GuestWorkers {
                     List((warm.size - WARM_WORKERS).coerceAtLeast(0)) { warm.removeLast() }
                 }
             }
-            extra.forEach { release(app, it) }
+            extra.forEach { dismiss(app, it) }
             refill(app)
         }, "guest-worker-launch").apply { isDaemon = true; start() }
+    }
+
+    /** Ends a worker no program was given to. Its death then releases the slot, as a program's end does. */
+    private fun dismiss(app: Context, slot: Slot) {
+        if (!quit(slot.service)) release(app, slot)
+    }
+
+    internal fun quit(worker: IBinder?): Boolean {
+        val data = Parcel.obtain()
+        return try {
+            worker?.transact(GuestWorker.QUIT, data, null, IBinder.FLAG_ONEWAY) == true
+        } catch (e: android.os.RemoteException) {
+            false
+        } finally {
+            data.recycle()
+        }
     }
 
     private fun release(app: Context, slot: Slot) {
@@ -670,7 +818,50 @@ object GuestWorkers {
 
     private fun reportEnd(app: Context, slot: Slot) {
         val onExit = slot.onExit ?: return
-        Thread({ onExit(exitStatus(app, slot.pid)) }, "guest-worker-exit").start()
+        Thread({
+            val status = exitStatus(app, slot.pid)
+            Log.i(TAG, "worker ${slot.index} (pid ${slot.pid}) ended: ${endCause(app, slot.pid, status)}")
+            onExit(status)
+        }, "guest-worker-exit").start()
+    }
+
+    // Android's kill reports for a worker (am_kill "empty #1") come after the program is already gone:
+    // what ended it is in its exit record (the low-memory killer, a signal, its own exit).
+    private fun endCause(app: Context, pid: Int, status: Int): String {
+        if (android.os.Build.VERSION.SDK_INT < 30) return endCode(status, false)
+        val info = runCatching {
+            app.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(app.packageName, pid, 1).firstOrNull()
+        }.getOrNull() ?: return endCode(status, false)
+        val code = endCode(status, status == OsConstants.SIGKILL && waitStatus(info.reason, info.status) == null)
+        val reason = when (info.reason) {
+            android.app.ApplicationExitInfo.REASON_EXIT_SELF -> "exited"
+            android.app.ApplicationExitInfo.REASON_SIGNALED -> "signaled"
+            android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "low-memory killer"
+            android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "native crash"
+            android.app.ApplicationExitInfo.REASON_OTHER -> "killed by Android"
+            else -> "reason ${info.reason}"
+        }
+        return "$code, $reason" + (info.description?.let { " ($it)" } ?: "")
+    }
+
+    internal fun endCode(status: Int, assumedKill: Boolean): String = when {
+        status < 0 -> "status unknown"
+        assumedKill -> "killed, no signal recorded"
+        status and 0x7f == 0 -> "exit ${(status shr 8) and 0xff}"
+        else -> "signal ${status and 0x7f}"
+    }
+
+    /**
+     * A wait status from an exit record, or null while Android may still complete it. Android records
+     * the death first and the zygote's status later: as UNKNOWN, 0, or, when the app unbound the worker
+     * before Android saw its program exit, as its own kill of an empty process (OTHER, "too many
+     * empty", 0), and then EXIT_SELF with the exit code or the signal.
+     */
+    internal fun waitStatus(reason: Int, status: Int): Int? = when {
+        // an exit code only when the process exited itself; a signal number otherwise (a native crash)
+        reason == android.app.ApplicationExitInfo.REASON_EXIT_SELF -> (status and 0xff) shl 8
+        status in 1..64 -> status and 0x7f
+        else -> null
     }
 
     /** The worker's exit as a wait status (exit code << 8, or the signal), -1 when unknown. */
@@ -681,12 +872,7 @@ object GuestWorkers {
         repeat(20) {
             am.getHistoricalProcessExitReasons(app.packageName, pid, 1).firstOrNull()?.let {
                 recorded = true
-                // an exit code only when the process exited itself; a signal number otherwise (a native crash)
-                if (it.reason == android.app.ApplicationExitInfo.REASON_EXIT_SELF) return (it.status and 0xff) shl 8
-                if (it.status in 1..64) return it.status and 0x7f
-                // Android records the death first and the zygote's status later (as UNKNOWN, 0, then
-                // EXIT_SELF): a reason without a status may still be completed
-                if (it.reason != android.app.ApplicationExitInfo.REASON_UNKNOWN) return OsConstants.SIGKILL
+                waitStatus(it.reason, it.status)?.let { status -> return status }
             }
             Thread.sleep(50)
         }
@@ -698,6 +884,14 @@ object GuestWorkers {
     fun guestPids(of: Int = session): List<Int> =
         synchronized(slots) { slots.mapNotNull { s -> s?.takeIf { it.guest && it.session == of }?.pid?.takeIf { it > 0 } } }
 
+    /** Ends session [of]'s guest programs at once: asked to end, a Python bundle deletes the files a frozen session still maps. */
+    fun killGuests(of: Int = session) {
+        // Stopped first: no launch of the session is authorized after this, and one authorized before
+        // already has its pid recorded, so the list below has it.
+        synchronized(authorizing) { synchronized(slots) { stopped = maxOf(stopped, of) } }
+        guestPids(of).forEach { Process.killProcess(it) }
+    }
+
     /** Ends session [of]'s guest programs that are still running, and, for the latest session, the warm workers. */
     fun stopGuests(of: Int = session) {
         // the check and the reset together: a new session's serve() may be under way
@@ -707,13 +901,18 @@ object GuestWorkers {
                 if (of != session) emptyList() else { warmTarget = 0; warm.toList().also { warm.clear() } }
             }
         }
-        context?.let { app -> drained.forEach { release(app, it) } }
+        context?.let { app -> drained.forEach { dismiss(app, it) } }
         FrameAcquireWorkerProbe.revoke(of)
         val pids = guestPids(of)
-        if (pids.isEmpty()) return
-        pids.forEach { Process.sendSignal(it, OsConstants.SIGTERM) }
-        Thread.sleep(500)
-        pids.forEach { Process.killProcess(it) }
+        if (pids.isNotEmpty()) {
+            pids.forEach { Process.sendSignal(it, OsConstants.SIGTERM) }
+            Thread.sleep(500)
+            pids.forEach { Process.killProcess(it) }
+        }
+        synchronized(authorizing) {
+            retired += of
+            pendingAliases.remove(of)?.let { current -> if (current > stopped) aliases[of] = current }
+        }
     }
 
     /** Listens for `droiddeck-spawn` requests from the session's guests. */
@@ -747,7 +946,10 @@ object GuestWorkers {
     fun serve(context: Context): Int {
         val app = context.applicationContext
         this.context = app
-        val number = synchronized(slots) { warmTarget = WARM_WORKERS; ++session }
+        val number = synchronized(slots) {
+            warmTarget = WARM_WORKERS
+            nextSession()
+        }
         refill(app)
         keepPriorities()
         synchronized(this) {
@@ -885,13 +1087,9 @@ object GuestWorkers {
                 out.write("error no guest root or program\n".toByteArray())
                 return
             }
+            prepareHandoffEnvironment(env, root, file, argv)
             val shell = listOf("/usr/bin/bash", "/bin/bash").first { File(root, it.removePrefix("/")).isFile }
-            val args = if (file.isNotEmpty()) {
-                listOf("-c", "unset DDH_WRAPPER; cd -- \"\$1\" 2>/dev/null; a=\$2; f=\$3; shift 3; exec -a \"\$a\" \"\$f\" \"\$@\"",
-                    "droiddeck-spawn", cwd, argv[0], file) + argv.drop(1)
-            } else {
-                listOf("-c", "unset DDH_WRAPPER; cd -- \"\$1\" 2>/dev/null; shift; exec \"\$@\"", "droiddeck-spawn", cwd) + argv
-            }
+            val args = spawnArgs(cwd, file, argv)
             val command = NativeGuest.command(root, shell, args)
             env["DDNATV_REAL_EXE"] = File(root, shell.removePrefix("/")).path
             // The hook restores these in the program (tools/nativeguest/hook/handoff.c).
@@ -909,6 +1107,8 @@ object GuestWorkers {
             // The shell above: the hook restores nothing there (bash changes its own signal mask),
             // only in the program it execs, which no longer has this.
             env["DDH_WRAPPER"] = "1"
+            // The worker's shell places the program's fds (PLACE_FDS), not the worker before its exec.
+            env[GuestWorker.DEFER_FDS_VAR] = "1"
             val child = request.optInt("child", -1)
             val exited = CountDownLatch(1)
             var status = -1
@@ -923,11 +1123,13 @@ object GuestWorkers {
             // older one's guests are still sending, and that older one's teardown must find its programs.
             // A request that names none is refused (start() runs nothing for session 0): the hook and
             // droiddeck-spawn always name it, and which session's it is cannot be told otherwise.
-            val owner = request.optInt("session", 0).coerceAtLeast(0)
-            // The sender is the forked child (or droiddeck-spawn): its priority is the one the program would inherit
-            val nice = runCatching { Process.getThreadPriority(client.peerCredentials.pid) }.getOrDefault(Process.THREAD_PRIORITY_DEFAULT)
+            val owner = ownerOf(request.optInt("session", 0).coerceAtLeast(0))
+            // The sender is the forked child (or droiddeck-spawn): its priority and CPU affinity are what the program would inherit.
+            val peerPid = client.peerCredentials.pid
+            val nice = runCatching { Process.getThreadPriority(peerPid) }.getOrDefault(Process.THREAD_PRIORITY_DEFAULT)
+            val affinity = if (peerPid > 0) runCatching { com.droiddeck.launcher.session.ThreadSignals.getAffinity(peerPid) }.getOrNull() else null
             val testWorker = FrameAcquireWorkerProbe.match(owner, root, file, argv, ack)
-            val pid = start(app, command, env.map { (k, v) -> "$k=$v" }, programFds, targets, true, owner = owner, nice = nice, onExit = { code ->
+            val pid = start(app, command, env.map { (k, v) -> "$k=$v" }, programFds, targets, true, owner = owner, nice = nice, affinity = affinity, onExit = { code ->
                 if (testWorker != null && worker > 1) FrameAcquireWorkerProbe.revoke(owner, worker)
                 status = code
                 if (table != null && slot >= 0) reportExit(table, slot, code, parent, child, worker)

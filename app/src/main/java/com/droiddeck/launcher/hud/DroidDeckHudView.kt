@@ -98,9 +98,7 @@ class DroidDeckHudView(context: Context) : View(context) {
     private var showClockTime = true
     private var showLatency = true
     private var showAvg = true
-    private var showDisplay = true
     private var showHdr = true
-    private var storedOrder: List<String> = emptyList()
     private var showPerCore = true
     private var showSwap = true
     private var showNet = true
@@ -109,11 +107,12 @@ class DroidDeckHudView(context: Context) : View(context) {
     private var showSession = true
 
     private var engineLabel = ""
-    private var displayServer = ""
+    private var displayServer = hudDisplayServer(null)
     private var hdrState = DroidDeckHudHdr.NONE
     private var gpuModel = ""
     private var gpuSpoofName = ""
     private var wineVersion = ""
+    private var upscaleText = ""
     private var graphicsWrapper = ""
     private var dxvkVersion = ""
     private var vkd3dVersion = ""
@@ -122,8 +121,6 @@ class DroidDeckHudView(context: Context) : View(context) {
     private var fpsNow = 0f
     private var fpsAvg = 0f
     private var lows: FrameStats.Lows = FrameStats.Lows.EMPTY
-    private var graphMinMs = 0f
-    private var graphMaxMs = 0f
     private val graphBuf = FloatArray(FrameStats.GRAPH_FRAMES)
     private val graphPath = Path()
     private var resolution = ""
@@ -281,8 +278,15 @@ class DroidDeckHudView(context: Context) : View(context) {
     internal val dockPreviewBlend: Float get() = previewBlend
 
     fun setEngineLabel(s: String?) { if ((s ?: "") != engineLabel) { engineLabel = s ?: ""; post { rebuildAndInvalidate() } } }
+    fun setDisplayServer(server: String) {
+        if (server == displayServer) return
+        displayServer = server
+        post { rebuildAndInvalidate() }
+    }
     fun setGpuModel(s: String?) { if ((s ?: "") != gpuModel) { gpuModel = s ?: ""; post { rebuildAndInvalidate() } } }
     fun setWineVersion(s: String?) { if ((s ?: "") != wineVersion) { wineVersion = s ?: ""; post { rebuildAndInvalidate() } } }
+    /** The in-game upscaler's backend and its time per frame (empty: not running). */
+    fun setUpscale(s: String?) { if ((s ?: "") != upscaleText) { upscaleText = s ?: ""; post { rebuildAndInvalidate() } } }
 
     fun setResolution(s: String?) { resolution = s ?: "" }
 
@@ -313,8 +317,13 @@ class DroidDeckHudView(context: Context) : View(context) {
         rebuildAndInvalidate()
     }
 
+    private var configuredRows = size.rows.filter(::switchOn)
+    internal val enabledRows: List<String>
+        get() = if (dock == DroidDeckHudDock.NONE) configuredRows else emptyList()
+
     private fun refreshOrder() {
-        storedOrder = DroidDeckHudConfig.storedOrder(mapOf("hudOrder" to cfg.get("hudOrder", "")), size)
+        val storedOrder = DroidDeckHudConfig.storedOrder(mapOf("hudOrder" to cfg.get("hudOrder", "")), size)
+        configuredRows = size.rowsIn(storedOrder).filter(::switchOn)
     }
 
     private fun switchOn(key: String): Boolean =
@@ -345,7 +354,6 @@ class DroidDeckHudView(context: Context) : View(context) {
         showAvg = switchOn("showAvg")
         showLow1 = switchOn("showLow1")
         showLow01 = switchOn("showLow01")
-        showDisplay = switchOn("showDisplay")
         showHdr = switchOn("showHdr")
         refreshOrder()
         showPerCore = switchOn("showPerCore")
@@ -398,15 +406,16 @@ class DroidDeckHudView(context: Context) : View(context) {
             while (isActive) {
                 val stats = frames
                 val now = System.nanoTime()
+                val rows = enabledRows
                 val collected = withContext(Dispatchers.IO) {
-                    Pair(metrics.snapshot(), stats?.lows(now) ?: FrameStats.Lows.EMPTY)
+                    val needLows = "showLow1" in rows || "showLow01" in rows || "showLow001" in rows
+                    Pair(metrics.snapshot(rows), if (needLows) stats?.lows(now) else null)
                 }
+                if (rows != enabledRows) continue
                 snap = collected.first
-                lows = collected.second
+                lows = collected.second ?: FrameStats.Lows.EMPTY
                 fpsNow = stats?.fps ?: 0f
                 fpsAvg = stats?.averageFps() ?: 0f
-                graphMinMs = stats?.graphMinMs() ?: 0f
-                graphMaxMs = stats?.graphMaxMs() ?: 0f
                 onRefresh?.run()
                 rebuildAndInvalidate()
                 withTimeoutOrNull(REFRESH_MS) { periodDone.receive() }
@@ -428,14 +437,23 @@ class DroidDeckHudView(context: Context) : View(context) {
         colGraph = lighten(accent, 0.3f)
     }
 
+    private fun isRgbThemeActive(): Boolean {
+        val theme = SessionPrefs.theme(context)
+        return theme == Themes.INNER_GAMER || (theme == Themes.CUSTOM && Themes.customRgbEnabled)
+    }
+
     private fun startHueCycle() {
+        if (!isRgbThemeActive()) {
+            applyPalette(Themes.current(context))
+            rebuildAndInvalidate()
+            return
+        }
         if (hueJob?.isActive == true) return
-        if (SessionPrefs.theme(context) != Themes.INNER_GAMER) return
         hueJob = scope.launch {
             var hue = Themes.rgbHue
             var shown = Float.NaN
             var last = SystemClock.uptimeMillis()
-            while (isActive && SessionPrefs.theme(context) == Themes.INNER_GAMER) {
+            while (isActive && isRgbThemeActive()) {
                 val now = SystemClock.uptimeMillis()
                 val cycle = Themes.rgbCycleMillis(Themes.rgbSpeed).toFloat()
                 if (Motion.scale == 0f) {
@@ -449,7 +467,7 @@ class DroidDeckHudView(context: Context) : View(context) {
                 if (stepped != shown) {
                     shown = stepped
                     Themes.moveRgbHue(stepped)
-                    applyPalette(Themes.innerGamer(stepped))
+                    applyPalette(Themes.current(context))
                     rebuildAndInvalidate()
                 }
                 delay((cycle * Themes.RGB_HUE_STEP / 360f).toLong().coerceAtLeast(16L))
@@ -775,10 +793,11 @@ class DroidDeckHudView(context: Context) : View(context) {
         "showLow01" -> "0.1%" to colLo
         "showLow001" -> "0.01%" to colLo
         "showEngine" -> "API" to colFps
-        "showDisplay" -> "DISP" to colDisp
+        "showDisplayServer" -> "DISP" to colDisp
         "showHdr" -> "HDR" to colHdr
         "showResolution" -> "RES" to colDim
         "showProton" -> "PROTON" to colVram
+        "showUpscale" -> "UPSCALE" to colFps
         "showSession" -> "TIME" to colDim
         else -> key.removePrefix("show") to colDim
     }
@@ -812,10 +831,11 @@ class DroidDeckHudView(context: Context) : View(context) {
             "showLow01" -> numUnit(lowText(lows.low01Fps), "", valuePx, unitPx)
             "showLow001" -> numUnit(lowText(lows.low001Fps), "", valuePx, unitPx)
             "showEngine" -> listOf(Span(engineLabel.ifBlank { "—" }, colValue, valuePx))
-            "showDisplay" -> listOf(Span(displayServer.ifBlank { "—" }, colDisp, valuePx))
+            "showDisplayServer" -> listOf(Span(displayServer, colDisp, valuePx))
             "showHdr" -> if (showHdrLine()) hdrValue(valuePx) else listOf(Span("off", colDim, valuePx))
             "showResolution" -> listOf(Span(resolutionString(), colValue, valuePx))
             "showProton" -> listOf(Span(wineVersion.ifBlank { "—" }, colVram, valuePx))
+            "showUpscale" -> listOf(Span(upscaleText.ifBlank { "—" }, colValue, valuePx))
             "showSession" -> listOf(Span(elapsedString(), colValue, valuePx))
             else -> listOf(Span("—", colDim, valuePx))
         }
@@ -829,7 +849,7 @@ class DroidDeckHudView(context: Context) : View(context) {
         val unitPx = sp(if (st.unit > 0f) st.unit else st.row * 0.62f)
         val basePx = sp(if (st.sub > 0f) st.sub else st.row)
 
-        val keys = size.rowsIn(storedOrder).filter { switchOn(it) }
+        val keys = enabledRows
         if (keys.isEmpty()) { contentW = 0f; contentH = 0f; return }
         val hero = (size == DroidDeckHudSize.PILL || size == DroidDeckHudSize.MINIMAL) && keys.firstOrNull() == "showFPS"
         val tiles = size == DroidDeckHudSize.TILES
@@ -965,8 +985,7 @@ class DroidDeckHudView(context: Context) : View(context) {
         val unitPx = sp(style.unit)
         val lineGap = sp(style.lineGap)
         var y = dDividerTop + sp(6f)
-        for (key in size.rowsIn(storedOrder)) {
-            if (!switchOn(key)) continue
+        for (key in enabledRows) {
             if (key == "showFPSGraph") {
                 val height = sp(15f)
                 graphRect = RectF(left, y, right, y + height)
@@ -993,7 +1012,7 @@ class DroidDeckHudView(context: Context) : View(context) {
         val rowPx = sp(11.5f); val unitPx = rowPx * 0.8f; val fpsPx = sp(15f)
         val padX = sp(10f); val groupGap = sp(13f)
         val h = sp(26f)
-        val w = ((parent as? View)?.width?.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels).toFloat()
+        val w = ((parent as? View)?.let { it.width - it.paddingLeft - it.paddingRight }?.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels).toFloat()
         val mid = h / 2f
         val baseline = mid + capHeight(fpsPx) / 2f
 
@@ -1011,8 +1030,7 @@ class DroidDeckHudView(context: Context) : View(context) {
         }
 
         val generating = differs(fpsNow)
-        for (key in size.rowsIn(storedOrder)) {
-            if (!switchOn(key)) continue
+        for (key in enabledRows) {
             if (key == "showFPSGraph") {
                 val gw = sp(72f); val gh = h * 0.55f
                 if (x + gw > right) break

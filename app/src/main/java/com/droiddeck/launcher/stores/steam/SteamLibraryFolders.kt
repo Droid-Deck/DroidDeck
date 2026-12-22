@@ -11,7 +11,10 @@ internal object SteamLibraryFolders {
         val guest: String = guest.trimEnd('/')
     }
 
-    data class Library(val guest: String, val host: File, val label: String, val main: Boolean)
+    data class Library(val guest: String, val host: File, val label: String, val main: Boolean) {
+        // The cross-client view contains synthetic manifests and symlinks, not a destination for new games.
+        val sharedView: Boolean get() = guest == "/root/.droiddeck-x64/shared" || guest.startsWith("/root/.droiddeck-x64/shared/")
+    }
 
     data class Installed(val appId: Int, val name: String, val installDir: String?, val library: Library, val sizeOnDisk: Long)
 
@@ -65,6 +68,22 @@ internal object SteamLibraryFolders {
             if (blocks.size == 2) { path = null; label = "" }
         })
         return out
+    }
+
+    /** Steam keeps a second copy. Prefer steamapps so stale config entries cannot bring back a removed library. */
+    fun read(steamRoot: File): List<Folder> =
+        parse(runCatching { File(steamRoot, "steamapps/libraryfolders.vdf").readText() }.getOrDefault(""))
+            .ifEmpty { parse(runCatching { File(steamRoot, "config/libraryfolders.vdf").readText() }.getOrDefault("")) }
+
+    /** A folder set up in DroidDeck is not an install destination until Steam lists it. */
+    internal fun awaitingRegistration(
+        configured: List<Library>, registered: List<Library>,
+        identity: (File) -> String,
+    ): List<Library> {
+        val guests = registered.mapNotNull { normalize(it.guest) }.toSet()
+        val hosts = registered.map { identity(it.host) }.toSet()
+        return configured.filter { normalize(it.guest) !in guests && identity(it.host) !in hosts }
+            .distinctBy { identity(it.host) }
     }
 
     fun normalize(path: String): String? {

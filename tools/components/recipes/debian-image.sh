@@ -1,18 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 . tools/linuxfs/debian-image.env
-image=public.ecr.aws/docker/library/debian:bullseye
-if gh release download "$DEBIAN_IMAGE_TAG" -R "$GITHUB_REPOSITORY" -p "$DEBIAN_IMAGE_ASSET" -O /tmp/debian-image.tar.zst \
-   && { [ -z "$DEBIAN_IMAGE_SHA256" ] || echo "$DEBIAN_IMAGE_SHA256  /tmp/debian-image.tar.zst" | sha256sum -c -; }; then
-  zstd -dc /tmp/debian-image.tar.zst | docker load
-  rm -f /tmp/debian-image.tar.zst
-else
-  echo "::warning::the hosted Debian image could not be fetched; pulling from the registry instead"
-  for attempt in 1 2 3 4 5; do
-    docker pull "$image" && break
-    [ "$attempt" -lt 5 ] || { echo "::error::could not pull $image after $attempt attempts"; exit 1; }
-    echo "pull attempt $attempt failed (registry busy?); retrying in $((attempt * 30)) s"
-    sleep $((attempt * 30))
+digest=${DEBIAN_IMAGE##*@}
+local_image=droiddeck-debian:${digest#sha256:}
+sources=("$DEBIAN_IMAGE" "mirror.gcr.io/library/debian@$digest" "docker.io/library/debian@$digest")
+for attempt in 1 2 3; do
+  for source in "${sources[@]}"; do
+    if docker pull --platform linux/amd64 "$source"; then
+      docker tag "$source" "$local_image"
+      exit 0
+    fi
+    echo "::warning::could not pull $source (attempt $attempt)"
   done
-fi
-docker image ls "$image"
+  [ "$attempt" -lt 3 ] || { echo "::error::could not pull the pinned Debian image $digest from ${sources[*]}"; exit 1; }
+  sleep $((attempt * 30))
+done

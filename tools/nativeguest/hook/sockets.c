@@ -186,6 +186,19 @@ ssize_t sendto(int sockfd, const void *buf, size_t len, int flags,
 #define DDNATV_NR_REAL_GETGID __NR_getgid
 #endif
 
+// The kernel's pid, not the one a process restored from a session snapshot is shown (getpid() and the
+// hook's own system calls translate to that).
+static pid_t kernel_pid(void) {
+#if defined(__aarch64__)
+    register long x8 __asm__("x8") = __NR_getpid;
+    register long x0 __asm__("x0");
+    __asm__ volatile("svc #0" : "=r"(x0) : "r"(x8) : "memory");
+    return (pid_t)x0;
+#else
+    return (pid_t)syscall(__NR_getpid);
+#endif
+}
+
 // Credentials sent over a Unix socket (SCM_CREDENTIALS) have to be the process's own: the kernel
 // refuses others with EPERM, and programs fill them in with getuid(), which is root's 0 here.
 // PulseAudio's clients send them on every connection, which then failed ("Connection terminated").
@@ -206,7 +219,7 @@ static int real_scm_credentials(const struct msghdr *msg, struct msghdr *mod, ch
         if (c->cmsg_len > mod->msg_controllen - (size_t)((char *)c - ctrl)) break;
         struct ucred cred;
         memcpy(&cred, CMSG_DATA(c), sizeof(cred));
-        cred.pid = getpid();
+        cred.pid = kernel_pid();
         cred.uid = (uid_t)call_orig_syscall(DDNATV_NR_REAL_GETUID, 0, 0, 0, 0, 0, 0);
         cred.gid = (gid_t)call_orig_syscall(DDNATV_NR_REAL_GETGID, 0, 0, 0, 0, 0, 0);
         memcpy(CMSG_DATA(c), &cred, sizeof(cred));

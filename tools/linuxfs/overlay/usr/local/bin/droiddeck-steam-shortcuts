@@ -377,6 +377,17 @@ def main():
     routing = importlib.util.module_from_spec(spec)
     loader.exec_module(routing)
     games, routes = routing.route(steam_root, acct, games)
+    android_apps = os.environ.get("DD_ANDROID_APPS")
+    if android_apps:
+        try:
+            with open(android_apps, encoding="utf-8") as f:
+                apps = json.load(f)
+            if not isinstance(apps, list):
+                raise ValueError("not a list")
+            games.extend(apps)
+        except (OSError, ValueError) as e:
+            print("droiddeck-steam-shortcuts: could not read the Android apps (%s); keeping the file unchanged" % e)
+            return 1
     wanted, seen = {}, {}
     for game in games:
         if game.get("exe") and game.get("name"):
@@ -414,7 +425,8 @@ def main():
                 protect = compat.adopt_extras(tools)
             owned = [str(int(g["appid"]) & 0xFFFFFFFF) for g in games if g.get("exe") and not g.get("native")]
             used = compat.register_default(cfg, apps=owned + [str(appid) for appid in set(routes.values())],
-                                           protect=protect, owned=owned, **own)
+                                           protect=protect, owned=owned,
+                                           linux=[str(int(g["appid"]) & 0xFFFFFFFF) for g in games if g.get("exe") and g.get("linux")], **own)
             print("droiddeck-steam-shortcuts: mapped them to %s" % used)
     except Exception as e:
         print("droiddeck-steam-shortcuts: compat mapping skipped (%s)" % e)

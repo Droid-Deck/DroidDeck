@@ -91,6 +91,10 @@ internal object SteamEngine {
 
     fun library(context: Context): JSONObject = signedCall(context, "library") { SteamNative.nativeLibrary() }
 
+    /** The plan of a download of another OS's build or branch, with the app's branches. */
+    fun planFor(context: Context, appId: Int, language: String, os: String, branch: String): JSONObject =
+        signedCall(context, "planFor") { SteamNative.nativePlanFor(appId, language, os, branch) }
+
     fun plan(context: Context, appId: Int, language: String): JSONObject =
         signedCall(context, "plan") { SteamNative.nativePlan(appId, language) }
 
