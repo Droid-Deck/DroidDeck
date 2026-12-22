@@ -165,6 +165,7 @@ object SessionPerformanceLog {
         recordings.forEach { source ->
             if (source == output) return@forEach
             runCatching {
+                val recordingModified = source.lastModified()
                 if (!validateAndRepairCsv(source)) {
                     source.delete()
                     return@runCatching
@@ -186,6 +187,7 @@ object SessionPerformanceLog {
                         pending.delete()
                     }
                 }
+                published.setLastModified(recordingModified)
             }.onFailure {
                 // Keep a validated source if publication failed for an I/O reason; a later
                 // start or share can retry. Invalid CSVs are deleted by validation above.
