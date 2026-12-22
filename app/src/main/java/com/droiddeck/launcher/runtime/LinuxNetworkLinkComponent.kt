@@ -46,6 +46,7 @@ class LinuxNetworkLinkComponent(
     private var scanRequestStamp = 0L
     private var lastScanRequest = -SCAN_INTERVAL_MS
     @Volatile private var lastNamesAllowed = false
+    private var sharesDns = false
     private val scanRequests = object : Runnable {
         override fun run() {
             if (wifiReceiver == null) return
@@ -74,6 +75,8 @@ class LinuxNetworkLinkComponent(
 
     override fun start() {
         GuestNameService.ensureStarted(rootDir)
+        if (!sharesDns) GuestDnsServer.acquire(rootDir)
+        sharesDns = true
         val registered = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) = synchronized(lock) {
                 currentNetwork = network
@@ -127,6 +130,8 @@ class LinuxNetworkLinkComponent(
     }
 
     override fun stop() {
+        if (sharesDns) GuestDnsServer.release(rootDir)
+        sharesDns = false
         scanHandler.removeCallbacks(scanRequests)
         wifiReceiver?.let { receiver ->
             try {
@@ -252,22 +257,6 @@ class LinuxNetworkLinkComponent(
         }
     }
 
-    /**
-     * Writes [text] to [file] through a staged copy. The copy is synced before the rename, or a
-     * crash or power cut can keep the rename and lose the data, leaving a file of NUL bytes.
-     */
-    private fun replace(file: File, text: String) {
-        synchronized(WRITES) {
-            if (runCatching { file.isFile && file.readText() == text }.getOrDefault(false)) return
-            val staged = File(file.path + ".staged")
-            java.io.FileOutputStream(staged).use { out ->
-                out.write(text.toByteArray())
-                out.fd.sync()
-            }
-            if (!staged.renameTo(file)) throw IOException("Could not replace $file")
-        }
-    }
-
     private fun writeResolver() {
         try {
             val etc = File(rootDir, "etc")
@@ -315,6 +304,22 @@ class LinuxNetworkLinkComponent(
         seededMac { Settings.Secure.getString(appContext.contentResolver, Settings.Secure.ANDROID_ID) }
 
     companion object {
+        /**
+         * Writes [text] to [file] through a staged copy. The copy is synced before the rename, or a
+         * crash or power cut can keep the rename and lose the data, leaving a file of NUL bytes.
+         */
+        internal fun replace(file: File, text: String) {
+            synchronized(WRITES) {
+                if (runCatching { file.isFile && file.readText() == text }.getOrDefault(false)) return
+                val staged = File(file.path + ".staged")
+                java.io.FileOutputStream(staged).use { out ->
+                    out.write(text.toByteArray())
+                    out.fd.sync()
+                }
+                if (!staged.renameTo(file)) throw IOException("Could not replace $file")
+            }
+        }
+
         private val WRITES = Any()
         internal const val GUEST_RESOLVER = "# Host lookups use Android DNS; edits are overwritten.\n" +
             "nameserver 127.0.0.1\noptions timeout:1 attempts:1\n"
