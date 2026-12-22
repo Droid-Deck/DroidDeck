@@ -1236,6 +1236,28 @@ class GlassesVitureControlsTest {
         assertNull(field("pendingDisplay").get(null))
     }
 
+    @Test fun delayedReadbackDefersTheFlatRestoreUntilTheRestartedVrSessionExits() {
+        stopWithUnconfirmedManualChoice()
+        val main = shadowOf(Looper.getMainLooper())
+        main.idleFor(Duration.ofSeconds(1))
+        assertTrue(state.value.displayVerificationPending)
+        Glasses.setVrActive(true)
+        Glasses.set3dForVr(true)
+        main.idle()
+        device.displayResult = 0
+        device.nativeDisplay = 0x37
+        main.idleFor(Duration.ofSeconds(2))
+        assertTrue(state.value.vrActive)
+        assertTrue(state.value.sbs)
+        assertFalse(state.value.displayVerificationPending)
+        assertEquals(listOf(0x37, 0x3d), device.controls.map { it.second.toInt() })
+        Glasses.setVrActive(false)
+        Glasses.set3dForVr(false)
+        main.idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(0x37, 0x3d, 0x33), device.controls.map { it.second.toInt() })
+        assertFalse(state.value.sbs)
+    }
+
     private fun stopAfterManualReadbacksExpire(display: Int) {
         startUnconfirmedVrStereo()
         device.displayResult = VitureSdk.NATIVE_DISPLAY_UNCONFIRMED

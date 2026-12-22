@@ -1909,7 +1909,7 @@ object Glasses {
         val m = model ?: return
         if (!s.canControl || !s.supportsDisplayModeControl) return
         if (modeState.restorePending) {
-            if (pendingDisplay?.manual == true) return
+            if (s.vrActive || pendingDisplay?.manual == true) return
             sendMode(false)
             return
         }
