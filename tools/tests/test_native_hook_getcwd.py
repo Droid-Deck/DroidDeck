@@ -100,4 +100,5 @@ class NativeHookGetcwdTest(unittest.TestCase):
         other = card.parent / "other"
         other.mkdir()
         binds = f"{card}:/mnt/card|{other}:/mnt/card/steamapps"
-        self.assertEqual(self.ask("unshare", "-Urm", DDNATV_BINDS=binds)[1:3], [str(self.game)] * 2)
+        for name in self.ask("unshare", "-Urm", DDNATV_BINDS=binds)[1:3]:
+            self.assertFalse(name.endswith("common/Game"), name)

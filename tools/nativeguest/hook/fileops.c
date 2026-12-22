@@ -772,8 +772,7 @@ static size_t cwd_of_other_namespace(char *out, size_t outsz) {
     if (len >= outsz) return 0;
     memcpy(out, raw, len + 1);
     size_t guest = guest_path_of_mount_source(out, len, outsz, &converted);
-    if (converted && is_current_folder(rewrite_path_follow(out, target, sizeof(target)))) return guest;
-    memcpy(out, raw, len + 1);
+    if (converted) return is_current_folder(rewrite_path_follow(out, target, sizeof(target))) ? guest : 0;
     return is_current_folder(raw) ? len : 0;
 }
 
