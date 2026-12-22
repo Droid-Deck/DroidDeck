@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.Log
 import com.droiddeck.launcher.R
 import com.droiddeck.launcher.core.FileUtils
+import com.droiddeck.launcher.session.SessionFiles
+import java.io.DataInputStream
 import java.io.File
 import java.util.zip.GZIPInputStream
 
@@ -65,11 +67,10 @@ internal object DesktopRemoval {
         val removing = context.getString(R.string.desktop_removing)
         val result = DesktopFileRemoval.remove(root, entries, keep) { listener.onProgress(removing, it) }
         DesktopFileRemoval.removeRecords(root, records)
-        for ((asset, path) in com.droiddeck.launcher.session.SessionFiles.DESKTOP_FILES) {
+        for ((asset, path) in SessionFiles.allDesktopAssets) {
             val target = DesktopFileRemoval.safeFile(root, path) ?: continue
             if (!isRegularFile(target)) continue
-            val content = context.assets.open("linuxfs/$asset").use { it.readBytes() }
-            if (target.length() == content.size.toLong() && target.inputStream().use { it.readBytes() }.contentEquals(content)) {
+            if (matchesAsset(context, asset, target)) {
                 if (!target.delete()) error("Could not remove $path")
             }
         }
@@ -90,7 +91,7 @@ internal object DesktopRemoval {
         check(pending.isFile) { "Could not reserve desktop removal" }
         if (marker.exists() && !marker.delete()) error("Could not clear desktop marker")
         val removing = context.getString(R.string.desktop_removing)
-        for ((_, path) in com.droiddeck.launcher.session.SessionFiles.DESKTOP_FILES) {
+        for ((_, path) in SessionFiles.allDesktopAssets) {
             DesktopFileRemoval.safeFile(root, path)?.takeIf { isRegularFile(it) }?.delete()
         }
         for (path in DESKTOP_STATE) DesktopPack.inside(root, path)?.let(FileUtils::delete)
@@ -106,6 +107,25 @@ internal object DesktopRemoval {
     }
 
     private val DESKTOP_STATE = listOf("var/lib/PackageKit", "var/cache/swcatalog")
+
+    // Legacy removals preserve local edits. Compare large Mesa libraries with bounded memory.
+    private fun matchesAsset(context: Context, asset: String, target: File): Boolean {
+        context.assets.open("linuxfs/$asset").use { source ->
+            DataInputStream(target.inputStream()).use { file ->
+                val expected = ByteArray(64 * 1024)
+                val actual = ByteArray(expected.size)
+                var remaining = target.length()
+                while (true) {
+                    val n = source.read(expected)
+                    if (n == -1) return remaining == 0L
+                    if (n > remaining) return false
+                    file.readFully(actual, 0, n)
+                    if (!expected.contentEquals(actual)) return false
+                    remaining -= n
+                }
+            }
+        }
+    }
 
     private fun isRegularFile(file: File) = java.nio.file.Files.isRegularFile(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
 }
