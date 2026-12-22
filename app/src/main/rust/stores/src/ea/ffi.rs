@@ -10,14 +10,14 @@ use serde_json::json;
 use super::install;
 use crate::amazon::install::{Events, Stop};
 
-fn read_string(env: &mut JNIEnv, value: &JString) -> String {
+pub(crate) fn read_string(env: &mut JNIEnv, value: &JString) -> String {
     if value.is_null() {
         return String::new();
     }
     env.get_string(value).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-fn new_string(env: &mut JNIEnv, text: &str) -> jstring {
+pub(crate) fn new_string(env: &mut JNIEnv, text: &str) -> jstring {
     env.new_string(text).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 
@@ -46,9 +46,9 @@ pub extern "system" fn Java_com_droiddeck_launcher_stores_ea_EaNative_nativeCall
     }
 }
 
-struct Listener {
-    vm: JavaVM,
-    target: GlobalRef,
+pub(crate) struct Listener {
+    pub(crate) vm: JavaVM,
+    pub(crate) target: GlobalRef,
 }
 
 impl Listener {
@@ -88,7 +88,7 @@ impl Listener {
         });
     }
 
-    fn complete(&self, success: bool, cancelled: bool, error: &str, result: &str) {
+    pub(crate) fn complete(&self, success: bool, cancelled: bool, error: &str, result: &str) {
         self.with_env((), |env| {
             let (Ok(e), Ok(r)) = (env.new_string(error), env.new_string(result)) else { return };
             let (e, r) = (JObject::from(e), JObject::from(r));

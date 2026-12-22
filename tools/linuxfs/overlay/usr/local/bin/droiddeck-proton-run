@@ -5,6 +5,7 @@ import re
 import runpy
 import shlex
 import struct
+import subprocess
 import sys
 import zlib
 
@@ -14,6 +15,7 @@ BIN_DIR = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HOME, ".local", "share", "droiddeck-compat", "state.json")
 EXTRA_LIBRARIES = ("/mnt/droiddeck", "/mnt/droiddeck-sd")
 SYSTEM_TOOLS = ("/usr/share/steam/compatibilitytools.d", "/usr/local/share/steam/compatibilitytools.d")
+FEX = "/usr/local/bin/droiddeck-fex"
 DESKTOP_GL = {"LIBGL_ALWAYS_SOFTWARE": "1", "GALLIUM_DRIVER": "llvmpipe"}
 NOT_DESKTOP_GL = ("MESA_LOADER_DRIVER_OVERRIDE", "LIBGL_KOPPER_DRI2")
 VERB = "waitforexitandrun"
@@ -181,7 +183,10 @@ def choose_tool(appid, current, available):
     newest = newest_of("own", available)
     if newest:
         return newest, "the newest DroidDeck-Proton"
-    return (sorted(available)[0], "the only one installed") if available else (None, None)
+    if available:
+        native = sorted(n for n, (folder, _) in available.items() if not x86_64_tool(folder))
+        return (native[0] if native else sorted(available)[0]), "the only one installed"
+    return None, None
 
 
 class Target:
@@ -441,6 +446,42 @@ def steam_launch(appid, root):
     return None
 
 
+def launch_command(folder, command, verb, args):
+    entry = os.path.join(folder, command)
+    argv = [entry, verb] + args
+    if x86_64_tool(folder) and os.path.basename(command) != compat()["EXTRA_WRAPPER"]:
+        return FEX, [FEX, "proton"] + argv
+    return entry, argv
+
+
+def x86_64_tool(folder):
+    """The wrap hands an x86-64 Proton straight to FEX, before its store step could take a steam2ea:// link."""
+    return os.path.isdir(os.path.join(folder, "files", "lib", "wine", "x86_64-unix")) and \
+        not os.path.isdir(os.path.join(folder, "files", "bin-arm64"))
+
+
+def anticheat_route(install, env):
+    """The wrap's dd_anticheat may hand a game with these files to x86-64 Proton before its store step runs."""
+    if (env.get("DROIDDECK_ANTICHEAT") or "auto") in ("off", "0", "false"):
+        return False
+    search = compat()["DD_ANTICHEAT_SETUP"].replace("/usr/local/bin/", BIN_DIR + "/") + 'dd_anticheat_files "$1"\n'
+    return bool(subprocess.run(["bash", "-c", search, "anticheat", install], stdout=subprocess.PIPE).stdout)
+
+
+def steam_ea_link(appid, install, compatdata):
+    """Steam hands its EA copies over as a steam2ea:// link, which droiddeck-store-launch turns into the game itself."""
+    try:
+        store = runpy.run_path(os.path.join(BIN_DIR, "droiddeck-store-launch"))
+    except (OSError, SyntaxError):
+        return None
+    if os.path.isfile(os.path.join(compatdata, "pfx", store["STEAM_EA_CLIENT"])):
+        return None
+    manifest = store["ea_manifest"](install)
+    if manifest is None or manifest["exe"] is None or not manifest["contentIds"] or not store["steam_ea_offers"](install):
+        return None
+    return "steam2ea://launchgame/%s?platform=steam" % appid
+
+
 def shortcut_target(appid, program, start, root):
     appid = int(appid) % 2 ** 32
     return Target(str(appid), prefix_folder(root, appid), os.path.dirname(program), root,
@@ -474,6 +515,10 @@ def environment(env, target, tool_folder, root, window=False, game_id=None):
         env.update(SteamAppId="0", STEAM_COMPAT_APP_ID="0", SteamGameId=game, SteamOverlayGameId=game)
     if game_id:
         env.update(SteamGameId=game_id, SteamOverlayGameId=game_id)
+    # Wine sees DroidDeck's pads as Steam virtual pads (28de:11ff), and SDL2 ignores those unless Steam sets this.
+    # Setting it also makes SDL skip the ignore list, so a configured list wins.
+    if not env.get("SDL_GAMECONTROLLER_IGNORE_DEVICES"):
+        env.setdefault("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD", "1")
     if window:
         env.setdefault("PROTON_USE_WINED3D", "1")
         env.update(DESKTOP_GL)
@@ -553,7 +598,6 @@ def main(argv):
             say("Steam game %s is not installed, or has no Windows launch option" % app)
             return 2
         target, program, own = found
-        args = own + args
     else:
         program = os.path.abspath(argv[0])
         if not os.path.isfile(program):
@@ -573,8 +617,19 @@ def main(argv):
         return 69
     folder, command = available[name]
     os.makedirs(target.compatdata, exist_ok=True)
-    env = environment(os.environ, target, folder, root, window, game_id)
+    env = environment({**os.environ, **extra}, target, folder, root, window, game_id)
     env.update(extra)
+    if not argv:
+        install = env["STEAM_COMPAT_INSTALL_PATH"]
+        handoff = verb == VERB and desktop is None and os.path.isabs(install) and not x86_64_tool(folder) \
+            and not anticheat_route(install, env)
+        link = steam_ea_link(app, install, env["STEAM_COMPAT_DATA_PATH"]) if handoff else None
+        if link:
+            say("%s is an EA game from Steam: DroidDeck's EA step starts it, as with the Steam client" % app)
+            program = link
+            env["DROIDDECK_STEAM_EA_FALLBACK"] = "1"
+        else:
+            args = own + args
     if app is None and verb == VERB:
         env["DROIDDECK_DESKTOP_PROGRAM"] = program
     say("%s with %s (%s), %s prefix %s%s" % (program, name, why, target.kind, target.compatdata,
@@ -582,9 +637,9 @@ def main(argv):
     try:
         os.chdir(target.start)
     except OSError:
-        os.chdir(os.path.dirname(program))
-    entry = os.path.join(folder, command)
-    os.execve(entry, [entry, verb] + arguments(program, args, desktop, target.compatdata), env)
+        os.chdir(os.path.dirname(program) if os.path.isfile(program) else target.install)
+    entry, argv = launch_command(folder, command, verb, arguments(program, args, desktop, target.compatdata))
+    os.execve(entry, argv, env)
 
 
 if __name__ == "__main__":

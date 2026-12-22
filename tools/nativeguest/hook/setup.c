@@ -15,9 +15,11 @@ static char g_exec_loader[PATH_MAX] = {0};
 static char *g_preload_guest = NULL;
 static char *g_preload_host = NULL;
 static int g_initialized = 0;
+static __thread int t_initializing = 0;
 
 static void init_ddnatv_hook(void) {
-    if (g_initialized) return;
+    if (g_initialized || t_initializing) return;
+    t_initializing = 1;
     const char *root = getenv("DDNATV_ROOT");
     if (root && strlen(root) > 0) {
         size_t len = strlen(root);
@@ -133,6 +135,7 @@ static void init_ddnatv_hook(void) {
         }
     }
     g_initialized = 1;
+    t_initializing = 0;
 }
 
 // Before the program runs: init_ddnatv_hook() sets variables, and setenv() may move the block the
@@ -415,6 +418,7 @@ static int proc_view_of(pid_t pid, char **root, char **binds) {
 static const char *proc_view_path(const char *root, char *binds, const char *guest, char *buf, size_t size) {
     const char *best_src = NULL, *best_dst = NULL;
     size_t best_len = 0;
+    int entries = 0, storage_mounted = 0;
     char *save = NULL;
     for (char *entry = binds ? strtok_r(binds, "|", &save) : NULL; entry; entry = strtok_r(NULL, "|", &save)) {
         char *colon = strchr(entry, ':');
@@ -422,6 +426,8 @@ static const char *proc_view_path(const char *root, char *binds, const char *gue
         if (colon) *colon = '\0';
         size_t len = strlen(dst);
         while (len > 1 && dst[len - 1] == '/') len--;
+        entries++;
+        if ((!colon || strcmp(entry, dst) == 0) && is_internal_storage_root(dst, len)) storage_mounted = 1;
         if (entry[0] != '/' || dst[0] != '/' || len < 2 || len <= best_len || !is_path_prefix(guest, dst, len)) continue;
         best_src = entry;
         best_dst = dst;
@@ -434,7 +440,7 @@ static const char *proc_view_path(const char *root, char *binds, const char *gue
             ? ddnatv_copy_cstr(buf, size, best_src)
             : ddnatv_kernel_path(best_src, strlen(best_src), buf, size);
         ddnatv_append(buf, size, n, guest + best_len, strlen(guest + best_len));
-    } else if (is_android_host_path(guest)) {
+    } else if (is_android_host_path_in(guest, entries > 0 && !storage_mounted)) {
         ddnatv_copy_cstr(buf, size, guest);
     } else {
         size_t n = ddnatv_copy_cstr(buf, size, root);

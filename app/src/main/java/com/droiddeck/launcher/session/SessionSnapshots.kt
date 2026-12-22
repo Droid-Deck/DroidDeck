@@ -6,6 +6,7 @@ import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.runtime.NativeGuest
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 
 /**
@@ -67,7 +68,7 @@ object SessionSnapshots {
 
     data class Saved(
         val id: String, val savedAt: Long, val spawnSession: Int, val gameId: String?, val gameTitle: String?,
-        val bytes: Long, val frame: File?,
+        val bytes: Long, val frame: File?, val keyboardLayout: String? = null,
     )
 
     /** The session's last picture (JPEG), set before a save is asked for; the save keeps it beside the snapshot. */
@@ -146,6 +147,7 @@ object SessionSnapshots {
                 dir.name, o.getLong("savedAt"), o.optInt("spawnSession", 0),
                 o.optString("gameId").takeIf { it.isNotEmpty() }, o.optString("gameTitle").takeIf { it.isNotEmpty() },
                 o.optLong("bytes", 0L), File(dir, FRAME).takeIf { it.isFile },
+                o.optString("keyboardLayout").takeIf { it.isNotEmpty() },
             )
         }.getOrNull()
     }
@@ -315,7 +317,7 @@ object SessionSnapshots {
 
     /**
      * Why a save failed; [untouched]: it failed before ddsnap ended anything, and the session runs on as it was;
-     * [final]: trying again cannot help (the session cannot be saved, or the storage is short).
+     * [final]: another attempt would be unsafe or cannot help.
      */
     class Failure(val why: String, val untouched: Boolean, val final: Boolean = false)
 
@@ -324,6 +326,8 @@ object SessionSnapshots {
 
     // ... and when it will not save this session however often it is asked.
     private const val DDSNAP_REFUSED = 76
+
+    private const val DDSNAP_INCOMPLETE = 77
 
     // A slot is the memory of the session's programs: 1.7 to 2.8 GB for the games tried. A save that runs out
     // of storage part way has already stopped the session.
@@ -335,14 +339,23 @@ object SessionSnapshots {
         Failure("not enough storage to freeze: ${usableBytes shr 20} MB free, ${MIN_FREE_BYTES shr 20} MB needed", untouched = true, final = true)
 
     /** Why a ddsnap dump that ended with [exit] (null: timed out) failed, from its [output]. */
-    internal fun dumpFailure(exit: Int?, output: String): Failure {
+    internal fun dumpFailure(exit: Int?, output: String, fresh: File? = null): Failure {
         val why = output.lines().lastOrNull { it.startsWith("ddsnap:") } ?: "exit ${exit ?: "timeout"}"
-        return Failure(why, untouched = exit == DDSNAP_UNTOUCHED || exit == DDSNAP_REFUSED, final = exit == DDSNAP_REFUSED)
+        // ddsnap creates objects.data before it can change a thread's mask or registers for a step.
+        val killedDuringDump = (exit == null || exit >= 128) &&
+            (fresh == null || !Files.notExists(File(fresh, "objects.data").toPath()))
+        return Failure(
+            why,
+            untouched = exit == DDSNAP_UNTOUCHED || exit == DDSNAP_REFUSED,
+            final = killedDuringDump || exit == DDSNAP_INCOMPLETE || exit == DDSNAP_REFUSED,
+        )
     }
 
     /** How a second attempt after [first] ended: a session the first one partly ended is not left as it was. */
     fun retried(first: Failure, second: Failure?): Failure? =
-        if (second != null && second.untouched && !first.untouched) Failure(second.why, untouched = false) else second
+        if (second != null && second.untouched && !first.untouched) {
+            Failure(second.why, untouched = false, final = second.final)
+        } else second
 
     /**
      * Saves the running session into slot [id] and ends its processes. [root] is the pid the session was
@@ -351,12 +364,12 @@ object SessionSnapshots {
      */
     fun save(
         context: Context, id: String, root: Int, spawnSession: Int, gameId: String?, gameTitle: String?,
-        inputDir: File?, onProgress: (Float) -> Unit = {}, frame: ByteArray? = null,
+        inputDir: File?, onProgress: (Float) -> Unit = {}, frame: ByteArray? = null, keyboardLayout: String? = null,
     ): Failure? {
         val base = hostDir(context).apply { mkdirs() }
         val staged = beginSave(base, id)
         return try {
-            dump(context, base, staged, id, root, spawnSession, gameId, gameTitle, inputDir, onProgress, frame)
+            dump(context, base, staged, id, root, spawnSession, gameId, gameTitle, inputDir, onProgress, frame, keyboardLayout)
         } catch (e: Exception) {
             Log.w(TAG, "saving the session failed", e)
             File(base, "$id.new").deleteRecursively()
@@ -389,7 +402,7 @@ object SessionSnapshots {
 
     private fun dump(
         context: Context, base: File, staged: File, id: String, root: Int, spawnSession: Int, gameId: String?,
-        gameTitle: String?, inputDir: File?, onProgress: (Float) -> Unit, frame: ByteArray?,
+        gameTitle: String?, inputDir: File?, onProgress: (Float) -> Unit, frame: ByteArray?, keyboardLayout: String?,
     ): Failure? {
         val rootfs = LinuxRuntime.rootDir(context)
         if (!NativeGuest.available(rootfs)) return Failure("the native userland is not available", untouched = true)
@@ -429,13 +442,13 @@ object SessionSnapshots {
         output.lines().filter { it.startsWith("ddsnap:") || it.contains("GPU state") }.forEach { Log.i(TAG, it) }
         runCatching { File(base, "dump.log").writeText(output.toString()) }
         if (!finished || process.exitValue() != 0) {
+            val failure = dumpFailure(if (finished) process.exitValue() else null, output.toString(), fresh)
             fresh.deleteRecursively()
-            val failure = dumpFailure(if (finished) process.exitValue() else null, output.toString())
             Log.w(TAG, "saving the session failed after $ms ms: ${failure.why}")
             return failure
         }
         if (inputDir != null && input.isDirectory) refreshInput(input, inputDir)
-        val failure = place(base, staged, id, startedAt, spawnSession, gameId, gameTitle, input, frame)
+        val failure = place(base, staged, id, startedAt, spawnSession, gameId, gameTitle, input, frame, keyboardLayout)
         if (failure == null) Log.i(TAG, "session saved in $ms ms (slot $id)")
         return failure
     }
@@ -443,7 +456,7 @@ object SessionSnapshots {
     /** Puts what ddsnap wrote to `[id].new` in place as slot [id], with the staged GPU memory and the pads. */
     internal fun place(
         base: File, staged: File, id: String, startedAt: Long, spawnSession: Int, gameId: String?, gameTitle: String?,
-        input: File, frame: ByteArray? = null,
+        input: File, frame: ByteArray? = null, keyboardLayout: String? = null,
     ): Failure? {
         val fresh = File(base, "$id.new")
         synchronized(lock) {
@@ -478,6 +491,7 @@ object SessionSnapshots {
                 .put("gameId", gameId ?: "")
                 .put("gameTitle", gameTitle ?: "")
                 .put("bytes", bytes)
+                .put("keyboardLayout", keyboardLayout ?: "")
                 .toString(),
         )
         frame?.let { runCatching { File(fresh, FRAME).writeBytes(it) } }

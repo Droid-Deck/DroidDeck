@@ -120,6 +120,7 @@ typedef struct {
     char *report; size_t report_n, report_len;   // the self-test also gathers its lines here
     int sock;                                    // the served end (-1: none)
     char dll_bad[200];                           // why the DLL was refused: not asked again on this connection
+    int flow_memory;
     int no_params;                               // the last net_make failed for want of parameters (another size may be offered)
     int keyed;                                   // params_dir is the DLL's own folder inside the one given (dll_dir)
     size_t page;
@@ -127,6 +128,7 @@ typedef struct {
     lsfg_npu_engine *eng; uint8_t *mem; size_t mem_size; int fd;
     int cur_corner, corner_cool, corner_t2_active;
     int slot0_mapped, frun_fd_ok, t2_ok;
+    size_t bac_in_off, bac_out_off, bac_in_cap, bac_out_cap;
     int t2_fds[TF_FD_SLOTS];
     region_t mip[LSFG_NPU_LEVELS], alpha[LSFG_NPU_LEVELS][2], beta[LSFG_NPU_BETAS], motion[3]; uint32_t nmotion;
     lsfg_npu_msg lay; uint32_t w, h; int made;
@@ -473,7 +475,7 @@ static int net_open_gate(void *ctx, int at) {
 // Prepares w x h: the block, the engine, READY's layout
 static int net_make(server *s, uint32_t w, uint32_t h) {
     const double t0 = now_s();
-    s->w = w; s->h = h; s->no_params = 0;
+    s->w = w; s->h = h; s->no_params = s->flow_memory = 0;
     if (s->dll_path && !s->keyed) {   // (once per connection: the DLL may have been replaced since the last one)
         char dir[PATH_MAX], why[200] = "";
         char *d = s->dll_bad[0] ? NULL : dll_dir(s->dll_path, s->params_dir, dir, sizeof dir, why, sizeof why) ? strdup(dir) : NULL;
@@ -516,6 +518,14 @@ static int net_make(server *s, uint32_t w, uint32_t h) {
         for (int k = 0; k < 2; k++) { snprintf(nm, sizeof nm, "feat%d%s", l, k ? "b" : "a"); shape(&s->alpha[l][k], nm, oh[l], ow[l], 4, 1, 1.0f / 255.0f, 0); all[nall++] = &s->alpha[l][k]; }
     for (int k = 0; k < LSFG_NPU_BETAS; k++) { snprintf(nm, sizeof nm, "beta%d", k); shape(&s->beta[k], nm, lvl(oh[0], k), lvl(ow[0], k), 1, 1, 1.0f / 255.0f, 0); all[nall++] = &s->beta[k]; }
     for (size_t i = first_out; i < nall; i++) { all[i]->off = off; off += round_up(all[i]->bytes, LSFG_NPU_LOCAL_SLOT); }
+    // Reserve dedicated page-aligned BacterIA Tier 1 scratch inside slot 0 (1.5 MB input + 0.5 MB w4 output, covers up to 2560x1440).
+    off = round_up(off + s->page, s->page);
+    s->bac_in_off = off;
+    s->bac_in_cap = (size_t)1536 * 1024;
+    off += s->bac_in_cap;
+    s->bac_out_off = off;
+    s->bac_out_cap = (size_t)512 * 1024;
+    off += s->bac_out_cap;
     s->mem_size = round_up(off + s->page, s->page);   // (a page past the last output: the engine's vector stores may run past a row's end)
     if (s->mem_size > LSFG_NPU_LOCAL_MEM_MAX) { say(s, "%ux%u needs %zu bytes of shared memory: too much", w, h, s->mem_size); s->mem_size = 0; return 0; }
     if (!handle_begin(&s->gen)) { say(s, "the DSP session killed after a call that did not return still has handles open: %ux%u not prepared", w, h); return 0; }
@@ -539,14 +549,20 @@ static int net_make(server *s, uint32_t w, uint32_t h) {
     fo.sleep_latency = 0; fo.duty_active_ms = 0; fo.duty_period_ms = 0;
     char err[200] = {0};
     open_gate g = {s, 2, 0};
-    int rc = lsfg_npu_engine_open_frame_gated(s->rpc, &s->eng, (int)w, (int)h, params, &fo, net_open_gate, &g, err, sizeof err);
+    int pipeline_rc = 0;
+    int rc = lsfg_npu_engine_open_frame_gated(s->rpc, &s->eng, (int)w, (int)h, params, &fo, net_open_gate, &g, &pipeline_rc, err, sizeof err);
     if (g.entered == 1) { call_end(s); open_done(&s->opening); }
     if (g.entered == 0 || g.entered == -1) {
         say(s, g.entered ? "another DSP open is still under way: %ux%u not prepared" : "the DSP session was killed while %ux%u was being prepared: not opened", w, h);
         return 0;
     }
     if (g.killed || (g.entered == 1 && handle_dead(s->gen))) { say(s, "the DSP session was killed while %ux%u was being opened: not opened", w, h); return 0; }
-    if (rc) { say(s, "the engine's frame pipeline did not open for %ux%u (%d: %s)", w, h, rc, err); s->eng = NULL; return 0; }
+    if (rc) {
+        say(s, "the engine's frame pipeline did not open for %ux%u (%d: %s)", w, h, rc, err);
+        s->flow_memory = pipeline_rc == LSFG_NPU_FAIL_FLOW_MEMORY;
+        s->eng = NULL;
+        return 0;
+    }
     int fw[7], fh[7], bw[6], bh[6];
     lsfg_npu_engine_sizes(s->eng, fw, fh, bw, bh);
     int fits = 1;
@@ -573,6 +589,12 @@ static int net_make(server *s, uint32_t w, uint32_t h) {
     if (lsfg_npu_engine_out_f16(s->eng)) L->plan |= 1u << LSFG_NPU_PLAN_F16;
     if (s->t2_ok) L->plan |= 1u << LSFG_NPU_PLAN_TIER2;
     L->t2[0] = lsfg_npu_engine_threads(s->eng);
+    if (s->t2_ok && s->slot0_mapped) {
+        L->plan |= 1u << LSFG_NPU_PLAN_BACTERIA;
+        L->t2[1] = (int32_t)s->bac_in_off;
+        L->t2[2] = (int32_t)s->bac_out_off;
+        L->t2[3] = (int32_t)s->bac_in_cap;
+    }
     // the other timestamps: offered only when the parameter file has every timestamp of a multiplier above 2
     { int tn[8], td[8]; const int nts = lsfg_npu_engine_timesteps(s->eng, tn, td); s->mult_bits = mult_bits_of(nts, tn, td); }
     if (s->mult_bits) { L->plan |= 1u << LSFG_NPU_PLAN_AGAIN; L->status = s->mult_bits; }
@@ -585,8 +607,9 @@ static int net_make(server *s, uint32_t w, uint32_t h) {
     if (s->mult_bits)
         say(s, "the parameter file has the timestamps of%s%s%s: a game frame there is the frame call and one more call for each further generated frame",
             (s->mult_bits >> 3) & 1 ? " x3" : "", (s->mult_bits >> 4) & 1 ? " x4" : "", s->mult_bits >> 5 ? " (and higher)" : "");
-    say(s, "prepared %ux%u in %.0f ms: %d HVX threads, out_f16 %d, fd_slot0 %d, tier2 %d, %zu bytes shared (rpcmem, mapped %s); corner %d%s, sleep between calls %s",
-        w, h, (now_s() - t0) * 1e3, lsfg_npu_engine_threads(s->eng), lsfg_npu_engine_out_f16(s->eng), s->slot0_mapped, s->t2_ok,
+    say(s, "prepared %ux%u in %.0f ms: %d HVX threads, %u MB VTCM, out_f16 %d, fd_slot0 %d, tier2 %d, %zu bytes shared (rpcmem, mapped %s); corner %d%s, sleep between calls %s",
+        w, h, (now_s() - t0) * 1e3, lsfg_npu_engine_threads(s->eng), (unsigned)(lsfg_npu_engine_vtcm_bytes(s->eng) >> 20),
+        lsfg_npu_engine_out_f16(s->eng), s->slot0_mapped, s->t2_ok,
         s->mem_size, s->map_static ? "once for the session if FastRPC can" : "by the call", s->cur_corner, s->corner < 0 ? " (auto)" : "",
         s->allow_sleep ? "allowed" : "off");
     s->made = 1;
@@ -763,21 +786,21 @@ static int net_run_t2(server *s, const lsfg_npu_msg *m, lsfg_npu_msg *d) {
     if (cur_slot != -1 && !t2_slot_ok(s, cur_slot)) return 0;
     if (out_slot != -1 && !t2_slot_ok(s, out_slot)) return 0;
     if (real_rot_slot != -1 && !t2_slot_ok(s, real_rot_slot)) return 0;
-    const int req_bits = args[TFG_ARG_FLAGS] & (TFG_DO_MIPMAPS | TFG_DO_GENERATE | TFG_CACHE_INV_CUR | TFG_CACHE_INV_PREV | TFG_CACHE_FLUSH_OUT);
+    const int req_bits = args[TFG_ARG_FLAGS] & (TFG_DO_MIPMAPS | TFG_DO_GENERATE | TFG_CACHE_INV_CUR | TFG_CACHE_INV_PREV | TFG_CACHE_FLUSH_OUT | TFG_DO_BACTERIA);
     int flags = req_bits;
     if (!again) {
         s->history = s->history && m->frame == s->last_frame + 1 ? (s->history < 1000000 ? s->history + 1 : s->history) : 1;
         s->last_frame = m->frame;
         if (s->history == 1) flags |= TFR_RESET;
         if (s->history < 3 || prev_slot < 0 || out_slot < 0) {
-            flags &= ~(TFG_DO_GENERATE | TFG_CACHE_INV_PREV | TFG_CACHE_FLUSH_OUT);
+            flags &= ~(TFG_DO_GENERATE | TFG_CACHE_INV_PREV | TFG_CACHE_FLUSH_OUT | TFG_DO_BACTERIA);
             args[TFG_ARG_PREV_SLOT] = -1;
             args[TFG_ARG_OUT_SLOT] = -1;
         }
         if (cur_slot < 0) return 0;
     } else {
         if (prev_slot < 0 || cur_slot < 0 || out_slot < 0) return 0;
-        flags = (flags & (TFG_DO_GENERATE | TFG_CACHE_FLUSH_OUT)) | TFR_GEN_ONLY | TFG_DO_GENERATE;
+        flags = (flags & (TFG_DO_GENERATE | TFG_CACHE_FLUSH_OUT | TFG_DO_BACTERIA)) | TFR_GEN_ONLY | TFG_DO_GENERATE;
         args[TFG_ARG_REAL_ROT_SLOT] = -1;
         args[TFG_ARG_REAL_ROT_STRIDE] = 0;
     }
@@ -993,7 +1016,7 @@ static void *serve(void *arg) {
                 if (s->no_params) frame_offer(s, m.w, m.h, &ow, &oh);
                 if (ow && (ow != m.w || oh != m.h)) say(s, "offered a %ux%u flow instead of %ux%u", ow, oh, m.w, m.h); else ow = oh = 0;
                 if (atomic_exchange(&s->hello_until, 0) < 0) break;
-                fail(fd, 0, 2, ow, oh);
+                fail(fd, 0, s->flow_memory ? LSFG_NPU_FAIL_FLOW_MEMORY : 2, ow, oh);
                 continue;
             }
             if (s->counted && handle_dead(s->gen)) {
@@ -1089,6 +1112,48 @@ static void *serve(void *arg) {
             if (!net_run_t2(s, &m, &d)) { fail(fd, m.seq, 3, 0, 0); continue; }
             send_msg(fd, &d, -1);
             if (!again && s->pre_runs % 600 == 0) stats(s, "running (Tier 2)");
+        } else if (m.type == LSFG_NPU_BAC_T1) {
+            if (s->made && s->counted && handle_dead(s->gen)) { say(s, "the DSP session was killed: the engine is closed until the next HELLO"); net_free(s); }
+            const uint32_t iw = m.w, ih = m.h;
+            const uint32_t qw = iw >> 2, qh = ih >> 2;
+            const size_t in_b = (size_t)qw * (size_t)qh * 5u;
+            const size_t out_b = (size_t)qw * (size_t)qh;
+            if (!s->made || !s->eng || !s->t2_ok || !s->slot0_mapped ||
+                iw < 4 || ih < 4 || iw > 8192 || ih > 8192 || (iw & 3u) || (ih & 3u) ||
+                in_b > s->bac_in_cap || out_b > s->bac_out_cap) {
+                fail(fd, m.seq, 4, 0, 0);
+                continue;
+            }
+            int args[TFG_ARGS_N];
+            memset(args, 0, sizeof args);
+            args[TFG_ARG_FLAGS] = TFG_BAC_TIER1_ONLY | TFG_CACHE_INV_CUR | (m.status ? TFR_RESET : 0);
+            args[TFG_ARG_PREV_SLOT] = -1;
+            args[TFG_ARG_CUR_SLOT] = 0;
+            args[TFG_ARG_CUR_OFF] = (int)s->bac_in_off;
+            args[TFG_ARG_CUR_STRIDE] = (int)(qw * 5u);
+            args[TFG_ARG_OUT_SLOT] = 0;
+            args[TFG_ARG_OUT_OFF] = (int)s->bac_out_off;
+            args[TFG_ARG_OUT_STRIDE] = (int)qw;
+            args[TFG_ARG_IMG_W] = (int)iw;
+            args[TFG_ARG_IMG_H] = (int)ih;
+            int64_t st[TFF_ST_N];
+            memset(st, 0, sizeof st);
+            const double t0 = now_s();
+            call_begin(s);
+            const int rc = lsfg_npu_engine_frame_gen_fd(s->eng, args, st, TFF_ST_N);
+            call_end(s);
+            const double dt = now_s() - t0;
+            if (rc) {
+                say(s, "BacterIA Tier 1 failed (%d)", rc);
+                fail(fd, m.seq, 4, 0, 0);
+                continue;
+            }
+            lsfg_npu_msg d;
+            memset(&d, 0, sizeof d);
+            d.magic = LSFG_NPU_MAGIC; d.version = LSFG_NPU_VERSION; d.type = LSFG_NPU_DONE; d.seq = m.seq;
+            d.exec_us[0] = (uint32_t)(dt * 1e6);
+            d.exec_us[1] = (uint32_t)((double)st[TFF_ST_TOTAL] / 19.2);
+            send_msg(fd, &d, -1);
         }
     }
     const int had_engine = s->eng != NULL;
