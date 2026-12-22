@@ -360,10 +360,14 @@ internal object EpicClientLibrary {
                 runCatching { egstore(install, guid) { token } }.onFailure { Log.w(TAG, "${install.appName}: .egstore not written (${it.javaClass.simpleName})") }
                 after.put(install.appName, JSONObject().put("guid", guid).put("signature", install.signature).apply { if (ownership != null) put("ownership", ownership) })
                 StoreGameSidecar.read(install.folder)?.let { sidecar ->
-                    val next = runCatching { manifestArgs(install.folder, install.version, guid) }.getOrNull()?.let { withLaunchArgs(sidecar, it) } ?: sidecar
-                    if (next !== sidecar) next.write(install.folder)
-                    StoreLaunch.refreshLauncher(install.folder, next)
+                    runCatching { manifestArgs(install.folder, install.version, guid) }.getOrNull()?.let { args ->
+                        StoreGameSidecar.update(install.folder) { current ->
+                            current.takeIf { it.store == Store.EPIC && it.id == install.appName && it.installVersion == install.version }
+                                ?.let { withLaunchArgsOf(sidecar, it, args) }?.takeIf { it !== current }
+                        }
+                    }
                 }
+                StoreGameSidecar.read(install.folder)?.let { StoreLaunch.refreshLauncher(install.folder, it) }
             }
             for (name in before.keys().asSequence().toList()) {
                 if (after.has(name)) continue
@@ -386,7 +390,7 @@ internal object EpicClientLibrary {
     internal fun launchArgsKnown(sidecar: StoreGameSidecar): Boolean = sidecar.extra.containsKey(LAUNCH_ARGS)
 
     internal fun launchArgs(folder: File, sidecar: StoreGameSidecar, token: () -> String?): List<String>? {
-        manifestArgs(folder, sidecar.installVersion, guid(sidecar.id))?.let { return it }
+        runCatching { manifestArgs(folder, sidecar.installVersion, guid(sidecar.id)) }.getOrNull()?.let { return it }
         val namespace = sidecar.extra["namespace"].orEmpty()
         val item = sidecar.extra["catalogItemId"].orEmpty()
         if (namespace.isEmpty() || item.isEmpty()) return null
@@ -424,6 +428,9 @@ internal object EpicClientLibrary {
         if (next == sidecar.args && extra == sidecar.extra) return sidecar
         return sidecar.copy(args = next, extra = extra)
     }
+
+    internal fun withLaunchArgsOf(read: StoreGameSidecar, current: StoreGameSidecar, args: List<String>): StoreGameSidecar =
+        if (current.installVersion == read.installVersion && current.installedAt == read.installedAt) withLaunchArgs(current, args) else current
 
     private fun ownershipToken(token: String, install: Install): Boolean? =
         runCatching { EpicApiClient.requiresOwnershipToken(token, install.namespace, install.catalogItemId) }.getOrNull()

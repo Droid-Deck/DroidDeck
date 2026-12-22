@@ -123,7 +123,7 @@ object EpicBackend : StoreBackend, EpicLaunchSupport {
         StoresState.logLine("Epic: launch arguments for ${sidecar.id}: ${args?.size ?: "not read"}")
         if (args == null) return null
         return StoreGameSidecar.update(folder) { current ->
-            current.takeIf { it.store == Store.EPIC && it.id == sidecar.id }?.let { EpicClientLibrary.withLaunchArgs(it, args) }
+            current.takeIf { it.store == Store.EPIC && it.id == sidecar.id }?.let { EpicClientLibrary.withLaunchArgsOf(sidecar, it, args) }
         }
     }
 

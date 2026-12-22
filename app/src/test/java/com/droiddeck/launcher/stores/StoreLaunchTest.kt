@@ -49,7 +49,7 @@ class StoreLaunchTest {
         assertNull(StoreLaunch.installedGame(app, Store.XBOX, "OTHERPRODUCT"))
     }
 
-    private class FakeEpic(val requires: Boolean?, val code: String? = "code", val arguments: List<String>? = null) : StoreBackend, EpicLaunchSupport {
+    private class FakeEpic(val requires: Boolean?, val code: String? = "code", val arguments: List<String>? = null, val held: java.util.concurrent.CountDownLatch? = null) : StoreBackend, EpicLaunchSupport {
         val asked = mutableListOf<String>()
         override val store = Store.EPIC
         override fun signIn(context: Context) {}
@@ -72,6 +72,7 @@ class StoreLaunchTest {
         override fun launchArgsKnown(sidecar: StoreGameSidecar): Boolean = "read" in sidecar.extra
         override fun launchArgs(context: Context, folder: File, sidecar: StoreGameSidecar): StoreGameSidecar? {
             argumentRequests++
+            held?.await()
             val args = arguments ?: return null
             return StoreGameSidecar.update(folder) { it.copy(args = it.args + args, extra = it.extra + ("read" to "1")) }
         }
@@ -161,6 +162,26 @@ class StoreLaunchTest {
         val backend = FakeEpic(requires = false)
         withEpic(backend) { repeat(2) { assertTrue(StoreLaunch.epicCode(app, "NoAnswer").written) } }
         assertEquals(2, backend.argumentRequests)
+    }
+
+    @Test fun aSlowManifestNeverHoldsTheCodeBack() {
+        epicInstall("SlowManifest")
+        val held = java.util.concurrent.CountDownLatch(1)
+        val backend = FakeEpic(requires = false, arguments = listOf("-store=here"), held = held)
+        try {
+            withEpic(backend) { assertTrue(StoreLaunch.epicCode(app, "SlowManifest", argumentsWaitMs = 50L).written) }
+            assertEquals(1, backend.argumentRequests)
+        } finally {
+            held.countDown()
+        }
+    }
+
+    @Test fun epicArgumentsKeepBatchCharactersInOneArgument() {
+        fun text(vararg args: String) = StoreLaunch.launcherText(StoreGameSidecar(Store.EPIC, "Fig", "Fig Game", exe = "Fig.exe", args = args.toList()))
+        assertTrue("^\"-tag=a^&b^\"" in text("-tag=a&b"))
+        assertTrue("^\"-rate=50%%^\"" in text("-rate=50%"))
+        assertTrue("^\"-dir=C:\\a b\\\\^\"" in text("-dir=C:\\a b\\"))
+        assertTrue(" -plain \"-log=a b.txt\" -own=\"a&b\" %*" in text("-plain", "-log=a b.txt", "-own=\"a&b\""))
     }
 
     @Test fun manifestArgumentsAreNotFetchedOfflineOrForALaunchThatStoppedWaiting() {

@@ -323,6 +323,15 @@ class EpicClientTest {
         assertEquals(epicArgs + "-PCStore=EGS", EpicClientLibrary.withLaunchArgs(ownUpdated, emptyList()).args)
     }
 
+    @Test fun argumentsReadForAnEarlierInstallDoNotReachTheNewOne() {
+        val read = com.droiddeck.launcher.stores.StoreGameSidecar(
+            com.droiddeck.launcher.stores.Store.EPIC, "Fig", "Fig Game", exe = "Fig.exe", installVersion = "1", installedAt = 1L,
+        )
+        assertEquals(listOf("-a"), EpicClientLibrary.withLaunchArgsOf(read, read.copy(cloud = false), listOf("-a")).args)
+        for (newer in listOf(read.copy(installVersion = "2"), read.copy(installedAt = 2L)))
+            assertTrue(EpicClientLibrary.withLaunchArgsOf(read, newer, listOf("-a")) === newer)
+    }
+
     @Test fun itemsDescribeTheInstallForTheLauncher() {
         val install = EpicClientLibrary.Install(
             "Fig", "ns1", "item1", "Fig Game", "1.0.5", "Binaries/Win64/Fig.exe", "/root/Games/Stores/Epic/Fig Game",
