@@ -38,7 +38,7 @@ pipewire() {
 
     def test_desktop_serves_pipewire_before_plasma_and_stops_it_after(self):
         start = DESKTOP.index(HELPER + ' start')
-        plasma = DESKTOP.index('dbus-run-session -- startplasma-wayland')
+        plasma = DESKTOP.index('droiddeck-session-bus -- startplasma-wayland')
         stop = DESKTOP.index(HELPER + ' stop')
         self.assertLess(start, plasma)
         self.assertLess(plasma, stop)
