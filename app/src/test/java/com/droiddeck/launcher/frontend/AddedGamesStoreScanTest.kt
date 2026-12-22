@@ -133,17 +133,16 @@ class AddedGamesStoreScanTest {
         val first = File(folder, "First.exe").apply { writeText("first") }
         val second = File(folder, "bin/Second.exe").apply { parentFile!!.mkdirs(); writeText("second") }
         AddedGameEdits.setExe(app, folder.path, first)
-        val launcher = File(folder, StoreLaunch.LAUNCHER)
-        launcher.setWritable(false)
+        folder.setWritable(false)
         try {
-            org.junit.Assume.assumeFalse(launcher.canWrite())
+            org.junit.Assume.assumeFalse(folder.canWrite())
             SessionPrefs.setAddedGameExe(app, folder.path, second.path)
             assertFalse(StoreLaunch.refreshLauncher(app, folder, StoreGameSidecar.read(folder)!!))
             val game = AddedGames.scan(app).single { it.folder.absolutePath == folder.absolutePath }
             assertTrue(game.guestExe.endsWith("/bin/Second.exe"))
             assertTrue(launcherText(folder).contains("\"%~dp0First.exe\" %*"))
         } finally {
-            launcher.setWritable(true)
+            folder.setWritable(true)
         }
     }
 
