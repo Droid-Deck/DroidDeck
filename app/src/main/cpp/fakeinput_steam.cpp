@@ -80,6 +80,8 @@ enum class Next : size_t {
   ioctl,
   poll,
   ppoll,
+  usleep,
+  nanosleep,
   select,
   stat,
   stat64,
@@ -101,12 +103,16 @@ enum class Next : size_t {
   count
 };
 
-static const char *const next_names[] = {"open", "openat", "close", "write", "ioctl", "poll", "ppoll", "select", "stat", "stat64", "fstat", "fstat64", "__xstat", "__xstat64", "__fxstat", "__fxstat64", "statx", "statfs", "fstatfs", "access", "faccessat", "opendir", "scandir", "inotify_add_watch", "fork"};
+static const char *const next_names[] = {"open", "openat", "close", "write", "ioctl", "poll", "ppoll", "usleep", "nanosleep", "select", "stat", "stat64", "fstat", "fstat64", "__xstat", "__xstat64", "__fxstat", "__fxstat64", "statx", "statfs", "fstatfs", "access", "faccessat", "opendir", "scandir", "inotify_add_watch", "fork"};
 static_assert(sizeof(next_names) / sizeof(next_names[0]) == static_cast<size_t>(Next::count), "next_names");
 static SymbolSlot next_slots[static_cast<size_t>(Next::count)];
 
 template <typename Fn> static Fn next_symbol(Next which) {
   return resolved_symbol<Fn>(next_slots[static_cast<size_t>(which)], RTLD_NEXT, next_names[static_cast<size_t>(which)]);
+}
+
+static int real_nanosleep(const struct timespec *wait, struct timespec *left) {
+  return next_symbol<decltype(&::nanosleep)>(Next::nanosleep)(wait, left);
 }
 
 static void resolve_next_symbols() {
@@ -398,7 +404,7 @@ public:
           busy_ = true;
           break;
         }
-        nanosleep(&pause, nullptr);
+        real_nanosleep(&pause, nullptr);
       }
     }
     if (busy_) {
@@ -525,8 +531,12 @@ __attribute__((constructor)) static void library_init() {
   controller_map();
 }
 
+__attribute__((visibility("hidden"))) static uint64_t monotonic_us();
+static std::atomic<uint64_t> haptics_us{0};
+
 __attribute__((visibility("hidden"))) static void
 send_vibration(int strong, int weak, uint16_t duration_ms, uint16_t slot) {
+  haptics_us.store(monotonic_us(), std::memory_order_relaxed);
   if (!fake_vibration_enabled())
     return;
 
@@ -741,7 +751,7 @@ __attribute__((visibility("hidden"))) static int ring_wait(const FakeInputRingHe
       errno == EAGAIN || errno == ETIMEDOUT)
     return 0;
   if (errno == EINTR) return -1;
-  return nanosleep(&wait, nullptr);
+  return real_nanosleep(&wait, nullptr);
 }
 
 __attribute__((visibility("hidden"))) static void ring_wake(const FakeInputRingHeader *ring) {
@@ -1597,7 +1607,7 @@ __attribute__((visibility("hidden"))) static int controller_report_interval_us(i
 
 __attribute__((visibility("hidden"))) static void sleep_us(int us) {
   struct timespec interval = {0, us * 1000L};
-  nanosleep(&interval, nullptr);
+  real_nanosleep(&interval, nullptr);
 }
 
 __attribute__((visibility("hidden"))) static void
@@ -2638,7 +2648,7 @@ __attribute__((visibility("hidden"))) static void *pad_type_thread(void *) {
     Logger::log("pad: built-in pad off, paired Steam Controller %s at start\n", paired ? "connected" : "disconnected");
   for (;;) {
     struct timespec interval = {0, 50 * 1000 * 1000};
-    nanosleep(&interval, nullptr);
+    real_nanosleep(&interval, nullptr);
     bool connected = fake_triton_enabled() && triton_connected();
     if (connected != paired) {
       paired = connected;
@@ -2652,7 +2662,7 @@ __attribute__((visibility("hidden"))) static void *pad_type_thread(void *) {
     if (now == was || now > PAD_TYPE_LAST) continue;
     int removed = pad_type_uevent(was, "remove");
     struct timespec settle = {0, 300 * 1000 * 1000};
-    nanosleep(&settle, nullptr);
+    real_nanosleep(&settle, nullptr);
     int added = pad_type_uevent(now, "add");
     bool shared = process_is_steam_client();
     if (shared && was != PAD_TYPE_XBOX) poke_hidraw_watchers(pad_type_minor(was));
@@ -2661,7 +2671,7 @@ __attribute__((visibility("hidden"))) static void *pad_type_thread(void *) {
       std::string node = std::string(fake_hook_dir()) + "/event0";
       std::string aside = std::string(fake_hook_dir()) + "/.event0-switching";
       if (rename(node.c_str(), aside.c_str()) == 0) {
-        nanosleep(&settle, nullptr);
+        real_nanosleep(&settle, nullptr);
         if (rename(aside.c_str(), node.c_str()) != 0)
           Logger::log("pad: event0 not put back (%s)\n", strerror(errno));
       } else {
@@ -2686,7 +2696,7 @@ __attribute__((visibility("hidden"))) static void *touch_plug_thread(void *) {
   Logger::log("touch: %s at start\n", was ? "plugged in" : "unplugged");
   for (;;) {
     struct timespec interval = {0, 50 * 1000 * 1000};
-    nanosleep(&interval, nullptr);
+    real_nanosleep(&interval, nullptr);
     bool now = touch_plugged();
     if (now == was) continue;
     was = now;
@@ -3012,6 +3022,9 @@ ioctl_deck(DeckHidraw &deck, ioctl_request_t op, void *argp) {
 
 __attribute__((visibility("hidden"))) static void triton_queue_output(DeckHidraw &triton, const uint8_t *data,
                                                                          size_t size, bool feature) {
+  // Steam also sends haptics as feature reports: a pulse, a haptic command and rumble.
+  if (!feature || (data && size > 1 && (data[1] == 0x8f || data[1] == 0xea || data[1] == 0xeb)))
+    haptics_us.store(monotonic_us(), std::memory_order_relaxed);
   if (!data || !size || size > 64 || triton.mapping_size < TRITON_SHARED_OFFSET + TRITON_SHARED_BLOCK_SIZE) return;
   auto *shared = reinterpret_cast<TritonSharedData *>(reinterpret_cast<uint8_t *>(triton.ring) + TRITON_SHARED_OFFSET);
   if (__atomic_load_n(&shared->magic, __ATOMIC_ACQUIRE) != TRITON_SHARED_MAGIC) return;
@@ -3026,7 +3039,7 @@ __attribute__((visibility("hidden"))) static void triton_queue_output(DeckHidraw
        __atomic_load_n(&shared->connected, __ATOMIC_ACQUIRE) != 0 && waited < TRITON_OUTPUT_TIMEOUT_MS * 4;
        waited++) {
     struct timespec interval = {0, 250 * 1000L};
-    nanosleep(&interval, nullptr);
+    real_nanosleep(&interval, nullptr);
   }
   uint64_t seq = __atomic_load_n(&shared->output_seq, __ATOMIC_RELAXED);
   if (seq & 1) seq++;
@@ -3083,7 +3096,7 @@ __attribute__((visibility("hidden"))) static int triton_get_feature(DeckHidraw &
       return static_cast<int>(copied);
     }
     struct timespec interval = {0, 250 * 1000L};
-    nanosleep(&interval, nullptr);
+    real_nanosleep(&interval, nullptr);
   }
   static std::atomic<unsigned> failures;
   unsigned n = ++failures;
@@ -3891,7 +3904,7 @@ static bool wait_snapshot(std::shared_ptr<FakeController> fake,
     if (read_snapshot(fake->ring, snap)) return true;
     guard.unlock();
     struct timespec wait = {0, 1000000};
-    int result = nanosleep(&wait, nullptr);
+    int result = real_nanosleep(&wait, nullptr);
     int saved_errno = errno;
     guard.lock();
     if (result < 0) {
@@ -4284,7 +4297,7 @@ static ssize_t read_input(int fd, void *buf, size_t count) {
     pthread_testcancel();
 #endif
     struct timespec sleep_time = {0, backoff_ns};
-    int result = idle ? ring_wait(ring, seen, backoff_ns) : nanosleep(&sleep_time, nullptr);
+    int result = idle ? ring_wait(ring, seen, backoff_ns) : real_nanosleep(&sleep_time, nullptr);
     guard.lock();
     if (result < 0) return -1;
     if (low_latency(LATENCY_CONTROLLER)) backoff_ns = kLowLatencyRingWaitUs * 1000;
@@ -4536,13 +4549,155 @@ static int poll_fake(struct pollfd *fds, nfds_t nfds, int timeout,
   }
 }
 
+#ifdef __GLIBC__
+// Steam's controller thread checks each pad with a zero-timeout poll and then sleeps 2 ms, 500 times a second
+// for the whole session. While every pad is at rest, that sleep waits on the descriptors just checked instead:
+// a report ends it at once, and the thread's other work still runs every idle_poll_ms(). A turn that polls in
+// any other way, leaves out a pad or follows recent haptics, which have no descriptor, keeps its own sleep.
+struct PadPollLoop {
+  static constexpr int MAX_FDS = 8;
+  static constexpr uint64_t MAX_SLEEP_US = 5000;
+  // A pad at rest reports every 100 ms, one in use every 4 to 8 ms.
+  static constexpr uint64_t BUSY_GAP_US = 50000;
+  static constexpr uint64_t REST_US = 2000000;
+  static constexpr uint64_t FORGET_US = 1000000;
+
+  struct Checked {
+    int fd;
+    short events;
+    bool this_turn;
+    uint64_t seen_us;
+    uint64_t report_us;
+  };
+  Checked checked[MAX_FDS];
+  int count;
+  bool other;
+  uint64_t busy_us;
+
+  void note(const struct pollfd &p, bool ready) {
+    const uint64_t now = monotonic_us();
+    int i = 0;
+    while (i < count && checked[i].fd != p.fd) i++;
+    if (i == count) {
+      i = 0;
+      while (i < count && now - checked[i].seen_us < FORGET_US) i++;
+      if (i == MAX_FDS) {
+        other = true;
+        return;
+      }
+      if (i == count) count++;
+      checked[i] = {p.fd, p.events, false, 0, 0};
+    }
+    Checked &c = checked[i];
+    if (watched(p.fd) && now - c.seen_us >= FORGET_US) busy_us = now;
+    c.events = p.events;
+    c.this_turn = true;
+    c.seen_us = now;
+    if (!ready) return;
+    if (now - c.report_us < BUSY_GAP_US) busy_us = now;
+    c.report_us = now;
+  }
+
+  // Ends a turn of the loop. Fills fds and returns how many to wait on, or 0 to sleep as asked.
+  int take(uint64_t us, struct pollfd *fds) {
+    const uint64_t now = monotonic_us();
+    int n = 0;
+    bool pad = false, waits = !other && us > 0 && us <= MAX_SLEEP_US && now - busy_us >= REST_US &&
+                              now - std::min(now, haptics_us.load(std::memory_order_relaxed)) >= REST_US;
+    for (int i = 0; i < count; i++) {
+      Checked &c = checked[i];
+      if (c.this_turn) {
+        fds[n++] = {c.fd, c.events, 0};
+        pad = pad || watched(c.fd);
+      } else if (watched(c.fd) && now - c.seen_us < FORGET_US) {
+        waits = false;
+      }
+      c.this_turn = false;
+    }
+    other = false;
+    return waits && pad ? n : 0;
+  }
+};
+static __thread PadPollLoop pad_poll_loop __attribute__((tls_model("initial-exec")));
+
+static int idle_poll_ms() {
+  static std::atomic<int> cached{-1};
+  int ms = cached.load(std::memory_order_relaxed);
+  if (ms >= 0) return ms;
+  if (!env_ready()) return 0;
+  const char *set = getenv("FAKE_EVDEV_IDLE_POLL_MS");
+  ms = process_is_steam_client() && fake_hid_enabled() ? std::clamp(set ? atoi(set) : 16, 0, 100) : 0;
+  cached.store(ms, std::memory_order_relaxed);
+  return ms;
+}
+
+// The emulated HID pads are sockets the kernel can wait on; evdev pads are rings it cannot.
+static bool only_hid_pads(const struct pollfd *fds, int n) {
+  std::lock_guard<std::recursive_mutex> guard(controller_mutex());
+  for (int i = 0; i < n; i++)
+    if (watched(fds[i].fd) && !deck_map().count(fds[i].fd)) return false;
+  return true;
+}
+
+enum class PadWait { NotTaken, Done, Interrupted };
+
+static PadWait wait_for_pads(uint64_t us) {
+  if (pad_poll_loop.count == 0) return PadWait::NotTaken;
+  struct pollfd fds[PadPollLoop::MAX_FDS];
+  const int n = pad_poll_loop.take(us, fds);
+  if (n == 0 || low_latency(LATENCY_CONTROLLER) || !only_hid_pads(fds, n)) return PadWait::NotTaken;
+  if (next_symbol<decltype(&::poll)>(Next::poll)(fds, n, idle_poll_ms()) < 0)
+    return errno == EINTR ? PadWait::Interrupted : PadWait::NotTaken;
+  for (int i = 0; i < n; i++)
+    if (fds[i].revents & (POLLERR | POLLHUP | POLLNVAL)) return PadWait::NotTaken;
+  return PadWait::Done;
+}
+
+EXPORT int usleep(useconds_t us) {
+  const int saved_errno = errno;
+  const PadWait waited = wait_for_pads(us);
+  if (waited == PadWait::Interrupted) return -1;
+  errno = saved_errno;
+  return waited == PadWait::Done ? 0 : next_symbol<decltype(&::usleep)>(Next::usleep)(us);
+}
+
+EXPORT int nanosleep(const struct timespec *wait, struct timespec *left) {
+  if (pad_poll_loop.count == 0) return real_nanosleep(wait, left);
+  const int saved_errno = errno;
+  // Every sleep ends the turn, so one too long or invalid to replace passes 0.
+  const bool brief = wait && wait->tv_sec == 0 && wait->tv_nsec > 0 && wait->tv_nsec < 1000000000L;
+  const uint64_t began = monotonic_us(), us = brief ? wait->tv_nsec / 1000 : 0;
+  const PadWait waited = wait_for_pads(us);
+  if (waited == PadWait::Interrupted) {
+    const uint64_t slept = monotonic_us() - began;
+    if (left) *left = {0, static_cast<long>(slept < us ? us - slept : 0) * 1000L};
+    errno = EINTR;
+    return -1;
+  }
+  errno = saved_errno;
+  return waited == PadWait::Done ? 0 : real_nanosleep(wait, left);
+}
+#endif
+
 EXPORT int poll(struct pollfd *fds, nfds_t nfds, int timeout) {
-  return poll_fake(fds, nfds, timeout, nullptr);
+  const int ready = poll_fake(fds, nfds, timeout, nullptr);
+#ifdef __GLIBC__
+  if (any_watched() && idle_poll_ms() > 0) {
+    const int saved_errno = errno;
+    if (timeout == 0 && nfds == 1 && ready >= 0) pad_poll_loop.note(fds[0], ready > 0);
+    else pad_poll_loop.other = true;
+    errno = saved_errno;
+  }
+#endif
+  return ready;
 }
 
 EXPORT int ppoll(struct pollfd *fds, nfds_t nfds,
                  const struct timespec *timeout, const sigset_t *sigmask) {
   const auto my_ppoll = next_symbol<decltype(&::ppoll)>(Next::ppoll);
+#ifdef __GLIBC__
+  pad_poll_loop.other = true;
+#endif
   for (nfds_t i = 0; any_watched() && i < nfds; ++i) {
     if (!is_fake_input_fd(fds[i].fd)) continue;
     if (timeout && (timeout->tv_sec < 0 || timeout->tv_nsec < 0 || timeout->tv_nsec >= 1000000000L)) {
@@ -4581,6 +4736,9 @@ EXPORT int __ppoll_chk(struct pollfd *fds, nfds_t nfds, const struct timespec *t
 EXPORT int select(int nfds, fd_set *readfds, fd_set *writefds,
                   fd_set *exceptfds, struct timeval *timeout) {
   const auto my_select = next_symbol<decltype(&::select)>(Next::select);
+#ifdef __GLIBC__
+  pad_poll_loop.other = true;
+#endif
   if (!any_watched())
     return my_select ? my_select(nfds, readfds, writefds, exceptfds, timeout) : -1;
 
@@ -4802,7 +4960,7 @@ using dlsym_fn = void *(*)(void *, const char *);
 
 static const char *const interposed_names[] = {
     "open", "open64", "openat", "openat64", "close", "read", "readv", "write", "writev", "ioctl",
-    "poll", "ppoll", "select", "stat", "stat64", "fstat", "fstat64", "__xstat", "__xstat64",
+    "poll", "ppoll", "usleep", "nanosleep", "select", "stat", "stat64", "fstat", "fstat64", "__xstat", "__xstat64",
     "__fxstat", "__fxstat64", "statx", "statfs", "statfs64", "fstatfs", "fstatfs64", "access",
     "faccessat", "opendir", "scandir", "inotify_add_watch",
 };
