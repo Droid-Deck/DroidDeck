@@ -430,7 +430,7 @@ object PowerManager {
             Log.w(TAG, "could not restore all the state left over from an earlier session; trying again next time")
             return false
         }
-        w.exec("rm -f $WATCH_MARKER $WATCH_FILE $WATCH_LOOP")
+        w.exec("rm -f $WATCH_MARKER $WATCH_FILE $WATCH_LOOP $WATCH_LOOP.p")
         PowerStore.setSnapshot(context, null)
         Log.w(TAG, "restored state left over from an earlier session")
         return true
@@ -823,7 +823,7 @@ object PowerManager {
             if (appliedDeviceMode != null) before.performanceMode?.let { ok = PowerDevice.set(w, it) && ok }
             if (touchedFan) before.fan?.let { ok = PowerFan.restore(w, it) && ok }
             // A restore that did not fully run keeps the watchdog and the snapshot, so a later start tries again.
-            if (ok) w.exec("rm -f $WATCH_MARKER $WATCH_FILE $WATCH_LOOP")
+            if (ok) w.exec("rm -f $WATCH_MARKER $WATCH_FILE $WATCH_LOOP $WATCH_LOOP.p")
         } else if (before != null) {
             ok = false
         } else if (PowerStore.snapshot(context) != null) {

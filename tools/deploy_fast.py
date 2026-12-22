@@ -59,7 +59,10 @@ def is_ignored(path):
 
 
 def graft_targets():
-    return {source.relative_to(ROOT).as_posix(): asset for source, asset in source_assets().items()}
+    # The full APK inventory also lists generated components, even on an empty cache.
+    # Only source helpers under tools/ may be replaced in a donor APK.
+    return {source.relative_to(ROOT).as_posix(): asset for source, asset in source_assets().items()
+            if source.is_relative_to(ROOT / 'tools')}
 
 
 def changed_paths(donor_commit):

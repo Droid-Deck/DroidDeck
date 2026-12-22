@@ -639,6 +639,30 @@ class ProtonRunTest(Temp):
         self.assertEqual(RUN["newest_of"]("x86_64", available), "DroidDeck-Proton-11-14.5-x86_64")
         self.assertEqual(RUN["newest_of"]("bionic", available), "DroidDeck-Bionic-14.1-r223-Proton")
 
+    def test_fallback_prefers_native_tool_over_x86_64_build(self):
+        self.own_tool("DroidDeck-Proton 11-14.5 x86-64", "DroidDeck-Proton-11-14.5-x86_64", x86_64=True)
+        self.own_tool("GE-Proton11-15-aarch64", "GE-Proton11-15-aarch64", x86_64=False)
+        available = {
+            k: v for k, v in RUN["tools"](str(self.root)).items()
+            if k in ("DroidDeck-Proton-11-14.5-x86_64", "GE-Proton11-15-aarch64")
+        }
+        self.assertEqual(RUN["choose_tool"]("70", {}, available), ("GE-Proton11-15-aarch64", "the only one installed"))
+
+    def test_unwrapped_x86_64_proton_execs_under_fex(self):
+        self.own_tool("DroidDeck-Proton 11-14.5 x86-64", "DroidDeck-Proton-11-14.5-x86_64", x86_64=True)
+        self.own_tool("DroidDeck-Proton 11-14.5", "DroidDeck-Proton-11-14.5", x86_64=False)
+        x64_dir = str(self.root / "compatibilitytools.d/DroidDeck-Proton 11-14.5 x86-64")
+        arm_dir = str(self.root / "compatibilitytools.d/DroidDeck-Proton 11-14.5")
+        entry, argv = RUN["launch_command"](x64_dir, "proton", "waitforexitandrun", ["/game.exe"])
+        self.assertEqual(entry, RUN["FEX"])
+        self.assertEqual(argv, [RUN["FEX"], "proton", x64_dir + "/proton", "waitforexitandrun", "/game.exe"])
+        wrapped_entry, wrapped_argv = RUN["launch_command"](x64_dir, "droiddeck-proton-wrap", "waitforexitandrun", ["/game.exe"])
+        self.assertEqual(wrapped_entry, x64_dir + "/droiddeck-proton-wrap")
+        self.assertEqual(wrapped_argv, [x64_dir + "/droiddeck-proton-wrap", "waitforexitandrun", "/game.exe"])
+        arm_entry, arm_argv = RUN["launch_command"](arm_dir, "proton", "waitforexitandrun", ["/game.exe"])
+        self.assertEqual(arm_entry, arm_dir + "/proton")
+        self.assertEqual(arm_argv, [arm_dir + "/proton", "waitforexitandrun", "/game.exe"])
+
     def test_a_steam_games_program_uses_its_prefix(self):
         program = self.game("413150", "Stardew Valley", "Stardew Valley.exe")
         target = RUN["locate"](str(program), str(self.root))

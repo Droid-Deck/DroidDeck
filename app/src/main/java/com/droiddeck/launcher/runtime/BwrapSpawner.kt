@@ -190,6 +190,7 @@ object BwrapSpawner {
         val env = LinkedHashMap<String, String>()
         request.optJSONObject("env")?.let { e -> e.keys().forEach { k -> env[k] = e.getString(k) } }
         withoutRootfsSettings(env, rootfs)
+        sdlAudioOnPulse(env)
         val envTool = request.optString("envTool").takeIf { it.startsWith("/") }
         if (envTool == null && binds.any { it.guest == "/dev" }) {
             val glIcd = coveringBind(GL_ICD_DIR) != null && File(hostPath(binds, root.path, GL_ICD_DIR)).isDirectory
@@ -198,6 +199,7 @@ object BwrapSpawner {
         val libc = listOf("/usr/lib/aarch64-linux-gnu/libc.so.6", "/lib/aarch64-linux-gnu/libc.so.6").map { hostPath(binds, root.path, it) }
         if (envTool == null && preloadFits(rootfs, libc.firstOrNull { File(it).isFile } ?: libc.first())) preload(session, rootfs, env).forEach { addBind(it) }
         zypakShims(binds, root, dir).forEach { addBind(it) }
+        File(rootfs, GuestNameService.DIR).takeIf { it.isDirectory }?.let { addBind(Bind(it.path, "/${GuestNameService.DIR}")) }
         browserSandboxes(env)
         return Plan(root, binds, request.optString("cwd", "/").ifEmpty { "/" }, argv, env, envTool ?: "/usr/bin/env")
     }
@@ -220,6 +222,17 @@ object BwrapSpawner {
         }
     }
 
+    private val SDL_AUDIO_DRIVER_KEYS = listOf("SDL_AUDIODRIVER", "SDL_AUDIO_DRIVER")
+
+    internal fun sdlAudioOnPulse(env: MutableMap<String, String>) {
+        if (env["PULSE_SERVER"].isNullOrEmpty()) return
+        for (key in SDL_AUDIO_DRIVER_KEYS) {
+            val drivers = env[key]?.split(',')?.map { it.trim() } ?: continue
+            if (drivers.none { it.equals("pipewire", true) } || drivers.any { it.equals("pulseaudio", true) }) continue
+            env[key] = drivers.map { if (it.equals("pipewire", true)) "pulseaudio" else it }.joinToString(",")
+        }
+    }
+
     private const val GPU_DIR = "/run/droiddeck-gpu"
     private const val GL_ICD_DIR = "/usr/lib/aarch64-linux-gnu/GL/vulkan/icd.d"
 
@@ -235,7 +248,16 @@ object BwrapSpawner {
     ): List<Bind>? {
         env["VKBRIDGE_SOCKET"]?.let { sock -> if (File(sock).exists()) return bridgeGpu(rootfs, root, env, sock, glIcd) }
         val driver = runtimeLib(rootfs, "libvulkan_freedreno.so")
-        if (driver == null || !kgslAvailable) return null
+        if (driver == null || !kgslAvailable) {
+            if (!kgslAvailable
+                && !env.containsKey("VKBRIDGE_SOCKET")
+                && !env.containsKey("VK_ICD_FILENAMES") && !env.containsKey("VK_DRIVER_FILES")
+                && !env.containsKey("MESA_LOADER_DRIVER_OVERRIDE") && !env.containsKey("GALLIUM_DRIVER")
+                && !env.containsKey("LIBGL_ALWAYS_SOFTWARE")) {
+                env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+            }
+            return null
+        }
         if (env.containsKey("VK_ICD_FILENAMES") || env.containsKey("VK_DRIVER_FILES")) return null
         if (env["LIBGL_ALWAYS_SOFTWARE"] == "1" && env["GAMESCOPE_WAYLAND_DISPLAY"] == null) return null
         val binds = arrayListOf(Bind(driver.canonicalPath, "$GPU_DIR/libvulkan_freedreno.so"))
@@ -343,8 +365,8 @@ object BwrapSpawner {
 
     private fun zypakShims(binds: List<Bind>, root: File, dir: File): List<Bind> {
         val wrappers = listOf("/app/bin/zypak-wrapper.sh", "/app/bin/zypak-wrapper").filter { guest ->
-            val host = File(hostPath(binds, root.path, guest))
-            host.isFile && !Files.isSymbolicLink(host.toPath())
+            val host = File(hostPath(binds, root.path, guest)).toPath()
+            Files.isRegularFile(host, java.nio.file.LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(host)
         }
         if (wrappers.isEmpty()) return emptyList()
         val shim = File(dir, "zypak-wrapper")

@@ -726,6 +726,10 @@ UBISOFT_RUNTIME = ("uplay_r1.dll", "uplay_r164.dll", "uplay_aux_r1.dll", "uplay_
                    "UbisoftGameLauncher.exe", "UbisoftGameLauncher64.exe", "discord-rpc.x86.dll",
                    "discord-rpc.x64.dll", "steam_api.dll", "steam_api64.dll", "overlay.dll", "overlay64.dll")
 UBISOFT_VIEWS = ("[Software\\\\Ubisoft\\\\Launcher%s]", "[Software\\\\Wow6432Node\\\\Ubisoft\\\\Launcher%s]")
+UBISOFT_UNINSTALL_VIEWS = (
+    "[Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\Uplay]",
+    "[Software\\\\Wow6432Node\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\Uplay]",
+)
 MIN_INSTALLER = 1 << 20
 
 
@@ -809,10 +813,24 @@ def register_ubisoft(folder, product, compat_data):
     for view in UBISOFT_VIEWS:
         set_value(reg, view % "", "InstallDir", UBISOFT_WINDOWS_DIR)
         set_value(reg, view % ("\\\\Installs\\\\%d" % product), "InstallDir", ubisoft_install_dir(folder))
+    for view in UBISOFT_UNINSTALL_VIEWS:
+        set_value(reg, view, "DisplayName", "Ubisoft Connect")
+        set_value(reg, view, "DisplayVersion", "160.0")
+        set_value(reg, view, "InstallLocation", UBISOFT_WINDOWS_DIR)
+        set_value(reg, view, "UninstallString", UBISOFT_WINDOWS_DIR + "Uninstall.exe")
     return "registered %d" % product
 
 
 UBISOFT_HIVES = {"HKEY_LOCAL_MACHINE": "system.reg", "HKEY_CURRENT_USER": "user.reg"}
+
+
+def expand_install_dir(text, folder):
+    if "$INSTALL_DIR" not in text:
+        return text
+    base = windows_path(str(folder)).rstrip("\\")
+    if text == "$INSTALL_DIR":
+        return base + "\\"
+    return text.replace("$INSTALL_DIR", base).replace("/", "\\")
 
 
 def manifest_value(values, folder, language):
@@ -821,9 +839,10 @@ def manifest_value(values, folder, language):
     entries = [v for v in values if isinstance(v, dict)]
     if not entries:
         return None
-    names = [str(v.get("name") or "") for v in entries]
-    if "$INSTALL_DIR" in names:
-        return windows_path(str(folder)).rstrip("\\") + "\\"
+    for v in entries:
+        name = str(v.get("name") or "")
+        if "$INSTALL_DIR" in name:
+            return expand_install_dir(name, folder)
     for v in entries:
         if str(v.get("value") or "").lower() == language.lower():
             return str(v.get("value"))
@@ -831,7 +850,7 @@ def manifest_value(values, folder, language):
     for v in entries:
         if str(v.get("value") or "").lower().split("-")[0] == prefix:
             return str(v.get("value"))
-    return str(entries[0].get("value") or entries[0].get("name") or "")
+    return expand_install_dir(str(entries[0].get("value") or entries[0].get("name") or ""), folder)
 
 
 def apply_manifest_registry(compat_data, registry, folder, language):
@@ -1810,6 +1829,15 @@ STEAM_EA_FALLBACK = "DROIDDECK_STEAM_EA_FALLBACK"
 STEAM_EA_CLIENT = "drive_c/Program Files/Electronic Arts/EA Desktop/EA Desktop/EADesktop.exe"
 STEAM_EA_OFFER = re.compile(r"^(Origin\.OFR\.[0-9]+\.[0-9]+)\.dat$", re.IGNORECASE)
 REPLACED = 13
+STEAM_EA_LOCALES = {
+    "arabic": ("ar_SA",), "brazilian": ("pt_BR",), "bulgarian": ("bg_BG",), "czech": ("cs_CZ",), "danish": ("da_DK",),
+    "dutch": ("nl_NL",), "english": ("en_US",), "finnish": ("fi_FI",), "french": ("fr_FR",), "german": ("de_DE",),
+    "greek": ("el_GR",), "hungarian": ("hu_HU",), "indonesian": ("id_ID",), "italian": ("it_IT",), "japanese": ("ja_JP",),
+    "koreana": ("ko_KR",), "latam": ("es_MX",), "malay": ("ms_MY",), "norwegian": ("no_NO", "nb_NO"), "polish": ("pl_PL",),
+    "portuguese": ("pt_PT",), "romanian": ("ro_RO",), "russian": ("ru_RU",), "schinese": ("zh_CN",), "spanish": ("es_ES",),
+    "swedish": ("sv_SE",), "tchinese": ("zh_TW", "zh_HK"), "thai": ("th_TH",), "turkish": ("tr_TR",), "ukrainian": ("uk_UA",),
+    "vietnamese": ("vi_VN",),
+}
 
 
 def steam_ea_link(argv):
@@ -1839,6 +1867,7 @@ def ea_manifest(folder):
     launcher = next((l for l in launchers if not l[2]), launchers[0] if launchers else None)
     version = root.find("buildMetaData/gameVersion")
     titles = {e.get("locale"): (e.text or "").strip() for e in root.iter("gameTitle") if e.get("locale")}
+    listed = [l.strip() for l in (root.findtext("installMetaData/locales") or "").split(",") if l.strip()]
     exe = None
     if launcher is not None:
         relative = re.sub(r"^\[[^\]]*\]", "", launcher[0]).replace("{installLocation}", "").lstrip("\\/")
@@ -1849,6 +1878,7 @@ def ea_manifest(folder):
         "parameters": launcher[1] if launcher else "",
         "version": version.get("version", "") if version is not None else "",
         "title": titles.get("en_US") or next(iter(titles.values()), "") or Path(folder).name,
+        "locales": listed or list(titles),
     }
 
 
@@ -1859,6 +1889,27 @@ def steam_ea_offers(folder):
     except OSError:
         names = []
     return [m.group(1) for m in map(STEAM_EA_OFFER.match, names) if m]
+
+
+def steam_game_language(folder, appid):
+    try:
+        text = decode_output((Path(folder).parent.parent / ("appmanifest_%s.acf" % appid)).read_bytes())
+    except OSError:
+        text = ""
+    found = re.search(r'"UserConfig"\s*\{[^{}]*?"language"\s*"([^"]+)"', text, re.IGNORECASE)
+    return found.group(1) if found else os.environ.get("DD_STEAM_LANGUAGE", "")
+
+
+def steam_ea_locale(available, language):
+    wanted = STEAM_EA_LOCALES.get(language.strip().lower(), ("en_US",))
+    for want in wanted:
+        exact = [l for l in available if l.casefold() == want.casefold()]
+        if exact:
+            return exact[0]
+    prefix = lambda l: l.casefold().split("_", 1)[0]
+    same = [l for l in available if prefix(l) == prefix(wanted[0])]
+    english = [l for l in available if prefix(l) == "en"]
+    return (same or english or ["en_US"])[0]
 
 
 def batch_text(value):
@@ -1941,10 +1992,11 @@ def steam_ea_session(argv, compat_data, launch_dir):
         log("steam ea: no channel to DroidDeck, left to the EA app")
         return 0
     exe = manifest["exe"]
+    locale = steam_ea_locale(manifest["locales"], steam_game_language(folder, steam_ea_app_id(argv)))
     sidecar = {"store": "ea", "id": offers[0], "title": manifest["title"],
-               "extra": {"contentIds": ",".join(manifest["contentIds"]), "displayName": manifest["title"], "locale": "en_US"}}
+               "extra": {"contentIds": ",".join(manifest["contentIds"]), "displayName": manifest["title"], "locale": locale}}
     steam = {"folder": str(folder), "offers": offers, "contentIds": manifest["contentIds"], "title": manifest["title"],
-             "version": manifest["version"], "locale": "en_US", "exe": str(exe.relative_to(folder))}
+             "version": manifest["version"], "locale": locale, "exe": str(exe.relative_to(folder))}
     answer = prepare_ea(folder, sidecar, compat_data, launch_dir, steam)
     env = answer.get("env") if answer and answer.get("ok") else None
     if not isinstance(env, dict):
@@ -1963,7 +2015,7 @@ def steam_ea_session(argv, compat_data, launch_dir):
     except OSError as error:
         log("steam ea: launcher not written (%s), left to the EA app" % type(error).__name__)
         return 0
-    log("steam ea: %s starts %s directly as %s" % (manifest["title"], exe.name, game))
+    log("steam ea: %s starts %s directly as %s in %s" % (manifest["title"], exe.name, game, locale))
     steam_ea_cloud(launch_dir, "down", game, steam_ea_app_id(argv), folder)
     return REPLACED
 
@@ -2271,7 +2323,7 @@ def main(argv):
         elif not launch_dir:
             log("epic launch id=%s code=no reason=no-channel" % game)
         else:
-            answer = ask(Path(launch_dir) / "stores", {"op": "epic-code", "store": store, "id": game, "prefix": prefix_id})
+            answer = ask(Path(launch_dir) / "stores", {"op": "epic-code", "store": store, "id": game, "prefix": prefix_id}, claim=True)
             if answer is None:
                 log("epic launch id=%s code=no reason=timeout" % game)
             else:

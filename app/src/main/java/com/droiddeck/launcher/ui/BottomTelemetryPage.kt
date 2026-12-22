@@ -153,7 +153,7 @@ fun BottomTelemetryPage(fps: () -> Float?, runningGame: () -> String? = { null }
     var gpuName by remember { mutableStateOf("") }
     var proton by remember { mutableStateOf<String?>(null) }
     var playedSeconds by remember { mutableStateOf<Long?>(null) }
-    var cover by remember { mutableStateOf<File?>(null) }
+    var cover by remember(running) { mutableStateOf<File?>(null) }
     var coreGroups by remember { mutableStateOf<List<CoreGroup>>(emptyList()) }
     var thresholds by remember { mutableStateOf<Map<HudMetrics.TempSensor, HudMetrics.Thresholds>>(emptyMap()) }
     val tempDisplay = remember { HudMetrics.TempDisplay.from(KeyValueSet(DroidDeckHudConfig.encode(DroidDeckHudConfig.load(context)))) }
@@ -315,6 +315,7 @@ fun BottomTelemetryPage(fps: () -> Float?, runningGame: () -> String? = { null }
                         } else "",
                         refreshHz = hz, proton = proton, device = device, gpuName = gpuName, fanRpm = fanRpm,
                         title = title, cover = cover, played = playedSeconds?.let(::playedText), clock = clock,
+                        steamClient = running == null && steamClient != null,
                         fpsHistory = fpsHistory.snapshot(), cpuHistory = cpuHistory.snapshot(), gpuHistory = gpuHistory.snapshot(),
                         historySeconds = maxOf(fpsHistory.spanSeconds(), cpuHistory.spanSeconds(), gpuHistory.spanSeconds()),
                         graphEnd = graphEnd,
