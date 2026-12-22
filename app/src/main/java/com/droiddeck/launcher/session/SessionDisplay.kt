@@ -1,12 +1,16 @@
 package com.droiddeck.launcher.session
 
 import android.content.Context
+import android.os.Build
 import android.view.Display
 import android.view.WindowManager
 
 object SessionDisplay {
     const val MATCH_SCREEN = "screen"
     const val FOLLOW_SCREEN = "follow"
+    const val MONITOR_DEFAULT = "monitor/default"
+    // A 4K monitor's native size took an Adreno 750 to about 25 fps, so it is only a choice.
+    private const val MONITOR_DEFAULT_MAX_HEIGHT = 1440
     const val FOLLOW_MIN_SIDE = 480
     val FOLLOW_SCALES = listOf(1.5f, 2f, 2.5f, 3f, 4f)
     const val FOLLOW_CUSTOM = "follow/custom"
@@ -63,14 +67,14 @@ object SessionDisplay {
     fun screenSize(panel: Pair<Int, Int>): Pair<Int, Int> =
         (maxOf(panel.first, panel.second) and 1.inv()) to (minOf(panel.first, panel.second) and 1.inv())
 
-    fun resolveChoice(panel: Pair<Int, Int>, choice: String, portrait: Boolean = false): Pair<Int, Int> {
+    fun resolveChoice(panel: Pair<Int, Int>, choice: String, portrait: Boolean = false, shape: String = SessionPrefs.SHAPE_AUTO): Pair<Int, Int> {
         fun orient(size: Pair<Int, Int>) = if (portrait) size.second to size.first else size
         if (choice == MATCH_SCREEN) return orient(screenSize(panel))
         followScale(choice)?.let { return orient(scaledDown(screenSize(panel), it)) }
-        presetHeight(choice)?.let { return orient(resolve(panel, it, SessionPrefs.SHAPE_AUTO)) }
+        presetHeight(choice)?.let { return orient(resolve(panel, it, shape)) }
         val parts = choice.split('x').map { it.toIntOrNull() }
         return if (parts.size == 2 && parts.all { it != null && it > 0 }) parts[0]!! to parts[1]!!
-        else orient(resolve(panel, 720, SessionPrefs.SHAPE_AUTO))
+        else orient(resolve(panel, 720, shape))
     }
 
     fun resolveOutput(panel: Pair<Int, Int>, choice: String, portrait: Boolean = false): Output {
@@ -78,11 +82,48 @@ object SessionDisplay {
         return if (isFollow(choice)) Output(size, resolveChoice(panel, MATCH_SCREEN, portrait)) else Output(size)
     }
 
-    fun resolutionOptions(panel: Pair<Int, Int>): List<String> {
+    fun resolutionOptions(panel: Pair<Int, Int>, shape: String = SessionPrefs.SHAPE_AUTO): List<String> {
         val panelHeight = minOf(panel.first, panel.second)
         return PRESET_HEIGHTS.filter { it <= panelHeight }.map { "${it}p" }
-            .filter { resolveChoice(panel, it) != screenSize(panel) } + MATCH_SCREEN + FOLLOW_SCREEN + FOLLOW_SCALES.map(::followScaled)
+            .filter { resolveChoice(panel, it, shape = shape) != screenSize(panel) } + MATCH_SCREEN + FOLLOW_SCREEN + FOLLOW_SCALES.map(::followScaled)
     }
+
+    fun monitorChoices(panel: Pair<Int, Int>): List<String> =
+        resolutionOptions(panel, SessionPrefs.SHAPE_EXACT).filter { presetHeight(it) != null } + MONITOR_DEFAULT +
+            listOfNotNull(MATCH_SCREEN.takeIf { monitorDefault(panel) != MATCH_SCREEN })
+
+    private fun monitorDefault(panel: Pair<Int, Int>): String =
+        if (minOf(panel.first, panel.second) > MONITOR_DEFAULT_MAX_HEIGHT) "${MONITOR_DEFAULT_MAX_HEIGHT}p" else MATCH_SCREEN
+
+    fun monitorKey(display: Display): String {
+        val product = if (Build.VERSION.SDK_INT >= 31) display.deviceProductInfo else null
+        val modes = display.supportedModes.map { it.physicalWidth to it.physicalHeight }
+        return monitorKey(display.name, product?.manufacturerPnpId, product?.productId, modes)
+    }
+
+    internal fun monitorKey(name: String, manufacturer: String?, product: String?, modes: List<Pair<Int, Int>>): String {
+        // Product information distinguishes displays reporting the same generic label; the mode
+        // inventory provides a stable fallback when Android does not expose product information.
+        val sizes = modes.distinct().sortedWith(compareBy({ it.first }, { it.second }))
+            .joinToString(",") { "${it.first}x${it.second}" }
+        val identity = if (!manufacturer.isNullOrBlank() && !product.isNullOrBlank())
+            listOf("product", manufacturer, product) else listOf("display", name, sizes)
+        return identity.joinToString("|") { "${it.length}:$it" }
+    }
+
+    internal fun monitorSelection(monitor: Pair<Int, Int>, savedChoice: String?): String =
+        savedChoice?.takeIf { it in monitorChoices(monitor) } ?: MONITOR_DEFAULT
+
+    internal fun externalMonitorSize(monitor: Pair<Int, Int>, savedChoice: String?): Pair<Int, Int> {
+        val choice = monitorSelection(monitor, savedChoice)
+        return resolveChoice(monitor, if (choice == MONITOR_DEFAULT) monitorDefault(monitor) else choice,
+            portrait = monitor.second > monitor.first, shape = SessionPrefs.SHAPE_EXACT)
+    }
+
+    internal fun <T : Any> attachedOutputSize(
+        live: T?, previous: T, running: Boolean, restoringAfterMonitor: Boolean,
+        defaultSize: () -> T,
+    ): T = live ?: if (running && !restoringAfterMonitor) previous else defaultSize()
 
     fun followSize(width: Int, height: Int, controlsBelow: Boolean = false, scale: Float = 1f): Pair<Int, Int>? =
         if (width <= 0 || height <= 0 ||
