@@ -1293,10 +1293,10 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
     val resKey = "game-settings-res"
     val resolution = current?.let { com.droiddeck.launcher.core.GameEnvironment.gameResolution(it, scope) }
     val screen = remember { com.droiddeck.launcher.session.SessionDisplay.screenSize(com.droiddeck.launcher.session.SessionDisplay.panelSize(appContext)) }
-    val launchSize = remember(host.open == resKey, host.open == GAME_SETTINGS_MENU, current) {
-        com.droiddeck.launcher.session.UpscaleComponent.gameSessionOutput(appContext, current, scope).unscaled
+    val sessionOutput = remember(host.open == resKey, host.open == GAME_SETTINGS_MENU, current) {
+        com.droiddeck.launcher.session.UpscaleComponent.gameSessionOutput(appContext, current, scope)
     }
-    val matchScreen = stringResource(R.string.display_match_screen, screen.first, screen.second)
+    val matchScreen = stringResource(R.string.display_match_screen, sessionOutput.size.first, sessionOutput.size.second)
     val scaledLabels = com.droiddeck.launcher.core.GameResolution.scales.associateWith {
         stringResource(R.string.display_follow_screen_scaled, com.droiddeck.launcher.core.GameResolution.formatScale(it))
     }
@@ -1305,7 +1305,7 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
         null -> matchScreen
         is com.droiddeck.launcher.core.GameResolution.Scaled -> (scaledLabels[choice.scale]
             ?: "÷" + com.droiddeck.launcher.core.GameResolution.formatScale(choice.scale)) +
-            " · " + sizeLabel(com.droiddeck.launcher.core.GameResolution.resolve(choice, launchSize))
+            " · " + sizeLabel(com.droiddeck.launcher.core.GameResolution.resolve(choice, sessionOutput.unscaled))
         is com.droiddeck.launcher.core.GameResolution.Fixed -> sizeLabel(choice.width to choice.height)
     }
     fun pickResolution(choice: com.droiddeck.launcher.core.GameResolution.Choice?) {
@@ -1542,7 +1542,7 @@ internal fun GameSettingsMenus(host: MenuHost, game: com.droiddeck.launcher.fron
         com.droiddeck.launcher.core.GameResolution.scales.forEach { scale ->
             val choice = com.droiddeck.launcher.core.GameResolution.Scaled(scale)
             MenuItem(scaledLabels.getValue(scale), checked = resolution == choice, enabled = ready,
-                detail = sizeLabel(com.droiddeck.launcher.core.GameResolution.resolve(choice, launchSize))) { pickResolution(choice) }
+                detail = sizeLabel(com.droiddeck.launcher.core.GameResolution.resolve(choice, sessionOutput.unscaled))) { pickResolution(choice) }
         }
         com.droiddeck.launcher.core.GameResolution.aspects.forEach { aspect ->
             val sizes = com.droiddeck.launcher.core.GameResolution.sizesFor(aspect, screen)
