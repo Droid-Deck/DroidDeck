@@ -685,8 +685,8 @@ private fun FrontEndScreenBody(s: FrontEndState, a: FrontEndActions, page: (@Com
     var railComponents by remember { mutableStateOf(false) }
     LaunchedEffect(s.pageKey) { if (s.pageKey != "components") railComponents = false }
     val inputModeManager = LocalInputModeManager.current
-    // Touch keeps the page's own Back, so it still closes.
-    val railPage = railComponents && s.pageKey == "components" && inputModeManager.inputMode == InputMode.Keyboard
+    // Touch keeps the page's own Back, and so does the dual-screen launcher, whose rail is on the other display.
+    val railPage = railComponents && !s.dualScreen && s.pageKey == "components" && inputModeManager.inputMode == InputMode.Keyboard
     val pageBack = { if (!Hops.back(a.onPageBack)) a.onPageBack() }
     BackHandler(enabled = !processSettingsPageVisible && s.pageKey != null && page != null && !railPage) { pageBack() }
     LaunchedEffect(s.pageKey, selected) { Hops.forget(s.pageKey ?: selected) }
