@@ -159,6 +159,9 @@ object VirtualHaptics {
 
     private fun supportsPrimitiveTick(vibrator: Vibrator): Boolean =
         Build.VERSION.SDK_INT >= 31 &&
-            runCatching { vibrator.arePrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK).firstOrNull() == true }
-                .getOrDefault(false)
+            runCatching {
+                val tick = VibrationEffect.Composition.PRIMITIVE_TICK
+                // Some vibrators list the tick as supported but give it no duration, and then ignore it.
+                vibrator.areAllPrimitivesSupported(tick) && vibrator.getPrimitiveDurations(tick).first() > 0
+            }.getOrDefault(false)
 }
