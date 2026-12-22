@@ -27,7 +27,7 @@ import java.util.zip.CRC32
 internal object AndroidSteamApps {
     const val MIN_ANDROID = 35
     private const val TAG = "AndroidSteamApps"
-    private const val LAUNCHER = "/usr/local/bin/droiddeck-android-app"
+    const val LAUNCHER = "/usr/local/bin/droiddeck-android-app"
     private val packagePattern = Regex("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+")
 
     private fun prefs(context: Context) =

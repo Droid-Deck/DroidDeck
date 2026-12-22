@@ -257,4 +257,96 @@ class InputRouterTest {
         assertEquals(listOf("key 29 true"), output.events)
         held.clear(); assertEquals("key 29 false", output.events.last())
     }
+
+    @Test fun desktopTrackpadFlickCoastsWithInertiaAndDecaysToStop() {
+        var now = 1_000_000_000L
+        val out = Output()
+        val timed = InputRouter(out) { now }
+        timed.setProfile(InputProfile.defaults(InputProfile.DESKTOP))
+        val pad = timed.channel(InputRole.PHYSICAL, InputControl.RIGHT_PAD)
+
+        pad.update(0f, 0f, true)
+        now += 10_000_000L
+        pad.update(0.05f, 0.02f, true)
+        now += 10_000_000L
+        pad.update(0.10f, 0.04f, true)
+        now += 5_000_000L
+        out.events.clear()
+
+        pad.update(0f, 0f, false)
+        assertEquals(listOf("motion"), out.events)
+        // Repeated idle updates while coasting (e.g. other HID reports) must not stop the spin.
+        pad.update(0f, 0f, false)
+
+        val steps = mutableListOf<Pair<Float, Float>>()
+        var ticks = 0
+        while (ticks < 200 && timed.tick(0.016f)) {
+            val parts = out.events.last().split(' ')
+            assertEquals("pointer", parts[0])
+            steps += parts[1].toFloat() to parts[2].toFloat()
+            ticks++
+        }
+        assertTrue("expected trackball to coast for multiple frames", steps.size > 5)
+        assertTrue("expected trackball to decay and stop cleanly", ticks < 200)
+        assertTrue("expected positive X coast", steps.first().first > 10f)
+        assertTrue("expected negative Y coast (trackpad Y is inverted)", steps.first().second < -2f)
+        assertTrue("expected later coast step to decay", steps.last().first < steps.first().first * 0.25f)
+        assertFalse(timed.tick(0.016f))
+    }
+
+    @Test fun trackpadTouchDownAndReleaseAllCancelTrackballCoastImmediately() {
+        var now = 1_000_000_000L
+        val out = Output()
+        val timed = InputRouter(out) { now }
+        timed.setProfile(InputProfile.defaults(InputProfile.DESKTOP))
+        val pad = timed.channel(InputRole.SECONDARY, InputControl.RIGHT_PAD)
+
+        pad.update(0f, 0f, true)
+        now += 10_000_000L
+        pad.update(0.08f, 0f, true)
+        now += 10_000_000L
+        pad.update(0.16f, 0f, true)
+        now += 5_000_000L
+        pad.update(0f, 0f, false)
+        assertTrue(timed.tick(0.016f))
+
+        // Touching the trackpad again stops the virtual trackball immediately.
+        pad.update(0.2f, 0.2f, true)
+        out.events.clear()
+        assertFalse(timed.tick(0.016f))
+        assertTrue(out.events.isEmpty())
+
+        // Flick via gesture pointerDelta also coasts and is cleared by releaseAll().
+        now += 10_000_000L
+        pad.pointerDelta(0.08f, 0.04f)
+        now += 10_000_000L
+        pad.pointerDelta(0.08f, 0.04f)
+        now += 5_000_000L
+        pad.update(0f, 0f, false)
+        assertTrue(timed.tick(0.016f))
+        timed.releaseAll()
+        out.events.clear()
+        assertFalse(timed.tick(0.016f))
+        assertTrue(out.events.isEmpty())
+    }
+
+    @Test fun pausedOrSlowTrackpadLiftDoesNotCoast() {
+        var now = 1_000_000_000L
+        val out = Output()
+        val timed = InputRouter(out) { now }
+        timed.setProfile(InputProfile.defaults(InputProfile.DESKTOP))
+        val pad = timed.channel(InputRole.PHYSICAL, InputControl.RIGHT_PAD)
+
+        // Fast swipe followed by a 100 ms pause before lifting must not coast.
+        pad.update(0f, 0f, true)
+        now += 10_000_000L
+        pad.update(0.08f, 0f, true)
+        now += 10_000_000L
+        pad.update(0.16f, 0f, true)
+        now += 100_000_000L
+        out.events.clear()
+        pad.update(0f, 0f, false)
+        assertTrue(out.events.isEmpty())
+        assertFalse(timed.tick(0.016f))
+    }
 }
