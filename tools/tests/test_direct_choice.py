@@ -25,7 +25,7 @@ static void run(double seconds, int slow_every) {
         const int slow = slow_every && ++copies % slow_every == 0;
         if (!slow_every) copies++;
         slow_copies += slow;
-        turns += dd_direct_copied(&c, now, slow ? 12000000 : 700000);
+        turns += dd_direct_copied(&c, now, slow ? 12000000 : 5000000);
     }
 }
 
@@ -39,7 +39,7 @@ int main(int argc, char **argv) {
         run(60, 6);
         assert(!directs && !turns);
         break;
-    case 1: /* heavy: direct after the fourth slow copy, then two slow copies per try, ever more seldom */
+    case 1: /* heavy: direct after a few slow copies, then fewer per try, ever more seldom */
         run(1, 1);
         assert(slow_copies == DD_COPY_SLOW_MAX && turns == 1);
         count_from_here();
@@ -60,8 +60,8 @@ int main(int argc, char **argv) {
         run(1, 1);
         assert(c.direct && c.gap_ns == DD_TRY_FIRST_NS);
         break;
-    case 4: /* a third of the copies wait: that is enough */
-        run(5, 3);
+    case 4: /* half of the copies wait: that is enough */
+        run(5, 2);
         assert(turns >= 1 && directs > copies);
         break;
     }

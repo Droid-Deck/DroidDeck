@@ -5,10 +5,11 @@
 /* Whether a game's frame, whose fence came with it, goes to the display itself or as a copy. A copy gives the buffer
  * back to the game at once, which keeps a light game steadier. In a heavy one it waits behind the game's next frame on
  * the GPU, and the buffer itself is faster by far. The time the copies take tells the two apart. */
-#define DD_COPY_SLOW_NS 3000000LL
+/* A copy takes 4 to 6 ms on an Adreno 740 that a light game leaves at a low clock, and 14 ms or more behind a busy one. */
+#define DD_COPY_SLOW_NS 8000000LL
 #define DD_COPY_SEEN 16
-#define DD_COPY_SLOW_MAX 4
-#define DD_TRY_SLOW_MAX 2
+#define DD_COPY_SLOW_MAX 6
+#define DD_TRY_SLOW_MAX 3
 #define DD_TRY_FIRST_NS 3000000000LL
 #define DD_TRY_GAP_MAX_NS 120000000000LL
 #define DD_COPY_SETTLED_NS 30000000000LL
