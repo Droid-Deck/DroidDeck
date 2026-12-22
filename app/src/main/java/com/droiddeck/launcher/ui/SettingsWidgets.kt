@@ -960,4 +960,3 @@ fun <T> SegmentedTabs(options: List<Pair<T, String>>, selected: T?, modifier: Mo
 }
 
 internal fun localeLabel(tag: String) = GameEnvironment.localeName(tag) ?: tag
-
