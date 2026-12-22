@@ -3518,6 +3518,7 @@
     <string name="storage_other_apps">Altre app Android</string>
     <string name="storage_safe_now">Liberabile ora</string>
     <string name="storage_safe_hint">Runtime inutilizzati, residui, vecchi log</string>
+    <string name="storage_safe_hint_protected">La stima esclude i prefissi di gioco residui protetti; la finestra di pulizia mostra cosa si può liberare con la protezione attiva.</string>
     <string name="storage_clean_up">Pulisci…</string>
     <string name="storage_session_running">Interrompi la sessione per pulire o rimuovere qualcosa. Le dimensioni restano visibili.</string>
     <string name="storage_default_group">Posizione di installazione</string>
@@ -3565,6 +3566,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Pulizia</string>
     <string name="storage_clean_up_lede">Qui nulla tocca i giochi installati o i download in corso.</string>
+    <string name="storage_keep_game_files">Mantieni i file di gioco locali</string>
+    <string name="storage_keep_game_files_detail">Salta i prefissi di gioco residui e le cache degli shader. Disattiva per includerli nella pulizia.</string>
     <string name="storage_nothing_to_clean">Al momento non c\'è nulla da pulire.</string>
     <string name="storage_selected">Selezionato: %1$s · %2$s → %3$s liberi</string>
     <string name="storage_cleaning">Pulizia…</string>
@@ -5240,6 +5243,9 @@
     <string name="npu_reset_title">Reimpostare l\'upscaler di %1$s?</string>
     <string name="npu_reset_body">L\'upscaler di questo gioco verrà disattivato.</string>
     <string name="npu_recheck">Controlla di nuovo la NPU</string>
+    <string name="library_non_steam_games">Giochi non Steam</string>
+    <string name="library_non_steam_game">Gioco non Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Steam gestisce queste opzioni per i propri collegamenti. Modificale in Steam.</string>
     <string name="apps_add_to_steam">Aggiungi a Steam</string>
     <string name="apps_remove_from_steam">Rimuovi da Steam</string>
     <string name="apps_steam_pairing_required">Abbina il debug wireless in Impostazioni DroidDeck → Prestazioni → Memoria, poi riavvia Steam.</string>

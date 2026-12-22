@@ -141,6 +141,7 @@ import com.droiddeck.launcher.session.DesktopKeyboard
 import com.droiddeck.launcher.session.FullscreenMode
 import com.droiddeck.launcher.session.SessionDisplay
 import com.droiddeck.launcher.session.SessionPrefs
+import com.droiddeck.launcher.session.GamescopeConvarSync
 import com.droiddeck.launcher.session.SessionEvents
 import com.droiddeck.launcher.session.SessionArtifacts
 import com.droiddeck.launcher.session.SessionLogShare
@@ -372,6 +373,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val palmFilter = PalmFilter(palmGate, ::deliverTouch)
     private val bottomPalmFilter = PalmFilter(palmGate) { bottomGame?.deliverTouch(it) ?: false }
     private var keyboard: KeyboardHost? = null
+    private data class HardwarePressKey(val deviceId: Int, val keyCode: Int, val scanCode: Int = 0)
+    private enum class HardwareRoute { GUEST, TEXT, SWALLOW }
+    private class HardwarePress(val route: HardwareRoute, val downTime: Long, val host: KeyboardHost? = null)
+    private val hardwarePresses = HashMap<HardwarePressKey, HardwarePress>()
     private var desktopKeyboardButton: com.droiddeck.launcher.input.DesktopKeyboardButton? = null
     private var lastUserPressMs = 0L
     private var topTakenBackAt = 0L
@@ -411,13 +416,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var steamImportAnswered: String? = null
     private var directHoldBehavior by mutableStateOf(com.droiddeck.launcher.input.TouchGestureConfig.MOUSE_BEHAVIOR_CLICK)
     private var relativeMouseMode by mutableIntStateOf(0)
-    @Volatile private var appliedRelativeMouseMode: Int? = null
     private val agentReadyListener: () -> Unit = {
-        relativeMouseRetries = 0
-        requestRelativeMouse()
-        appliedOverlayPlanes = null
-        overlayPlanesRetries = 0
-        requestOverlayPlanes()
+        relativeMouse.restart()
+        overlayPlanes.applied = null
+        overlayPlanes.restart()
+        gamescopeFrameLimit.applied = null
+        gamescopeFrameLimit.restart()
     }
     private val appTextFocus get() = wowChat.request != null
     private val wowChat by lazy { com.droiddeck.launcher.ui.WowChat(this, ::sendWowChat, ::cancelWowChat, ::readGameField, ::returnGameField) }
@@ -1197,6 +1201,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     SessionState.fpsLimit = value
                     fpsLimit = value
                     applyOutputPacing()
+                    gamescopeFrameLimit.restart()
                 }
             }
         }
@@ -2173,6 +2178,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         fpsLimit = fps
         SessionPrefs.saveFpsLimit(this@SessionActivity, fpsLimitKey(), fps)
         applyOutputPacing()
+        gamescopeFrameLimit.restart()
     }
     private val menuOnCardboard: (Cardboard) -> Unit = { c -> SessionPrefs.setCardboard(this@SessionActivity, c); applyCardboard(c) }
     private val menuOnGlassesRecenter: () -> Unit = {
@@ -4994,6 +5000,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         val keyboardKey = event.keyCode != KeyEvent.KEYCODE_BACK ||
             com.droiddeck.launcher.input.GuestKeys.isKeyboardEscape(event.keyCode, event.scanCode)
         if (CompositorHost.isStarted && keyboardKey && !fromController) {
+            if (!orderedImeKey && event.deviceId > 0 && routeHardwareKey(event)) return true
             val down = event.action == KeyEvent.ACTION_DOWN
             if (down && event.repeatCount > 0) {
                 com.droiddeck.launcher.input.GuestKeys.repeatText(event, sendText = WaylandCompositor::textInputCommit)
@@ -5003,6 +5010,53 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             if (com.droiddeck.launcher.input.GuestKeys.send(event, sendText = WaylandCompositor::textInputCommit) { code, pressed -> sendGuestKey(code, pressed, owner, orderedImeKey) }) return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    private fun hardwarePressKey(event: KeyEvent): HardwarePressKey =
+        HardwarePressKey(
+            event.deviceId,
+            event.keyCode,
+            if (event.keyCode == KeyEvent.KEYCODE_UNKNOWN) event.scanCode else 0,
+        )
+
+    private fun visibleAndroidKeyboard(): KeyboardHost? {
+        val primary = keyboard
+        if (primary != null && primary.visible) return primary
+        val second = secondScreenPresentation?.visibleKeyboardHost()
+        if (second != null && second.visible) return second
+        return null
+    }
+
+    /** Keeps the first-down route for a physical press across repeats and release. */
+    private fun routeHardwareKey(event: KeyEvent): Boolean {
+        val key = hardwarePressKey(event)
+        if (event.action == KeyEvent.ACTION_UP) {
+            val press = hardwarePresses.remove(key) ?: return false
+            press.host?.typeHardwareKey(event)
+            return press.route != HardwareRoute.GUEST
+        }
+        if (event.action != KeyEvent.ACTION_DOWN) return false
+        val previous = hardwarePresses[key]
+        if (previous != null && previous.downTime == event.downTime) {
+            if (event.repeatCount == 0) return previous.route != HardwareRoute.GUEST
+            return when (previous.route) {
+                HardwareRoute.GUEST -> false
+                HardwareRoute.SWALLOW -> true
+                HardwareRoute.TEXT -> {
+                    val host = previous.host ?: return false
+                    if (host.visible) host.typeHardwareKey(event)
+                    true
+                }
+            }
+        }
+        if (previous != null) hardwarePresses.remove(key)
+        val host = visibleAndroidKeyboard()
+        if (host != null && host.typeHardwareKey(event)) {
+            hardwarePresses[key] = HardwarePress(HardwareRoute.TEXT, event.downTime, host)
+            return true
+        }
+        hardwarePresses[key] = HardwarePress(HardwareRoute.GUEST, event.downTime)
+        return false
     }
 
     private fun sendToTopDesktop(event: KeyEvent): Boolean {
@@ -5247,21 +5301,26 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val gamescopeConvarRequests = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "gamescope-convar").apply { isDaemon = true }
     }
-    @Volatile private var desiredRelativeMouseMode = 0
+    private fun gamescopeConvar(name: String, applied: Int?, wanted: () -> Int?) = GamescopeConvarSync(
+        name, wanted,
+        execute = { runCatching { gamescopeConvarRequests.execute(it) } },
+        retryLater = { uiHandler.postDelayed(it, 2_000) },
+        set = { convar, value -> AgentGuest.setGamescopeConvar(this, convar, value) },
+        maxRetries = RELATIVE_MOUSE_MAX_RETRIES,
+        applied = applied,
+    )
 
-    @Volatile private var relativeMouseRetries = 0
+    @Volatile private var desiredRelativeMouseMode = 0
+    private val relativeMouse = gamescopeConvar("relative_mouse", null, ::relativeMouseConvar)
 
     private fun setRelativeMouse(mode: Int) {
         desiredRelativeMouseMode = mode
-        relativeMouseRetries = 0
-        requestRelativeMouse()
+        relativeMouse.restart()
     }
 
-    private fun requestRelativeMouse() {
-        runCatching { gamescopeConvarRequests.execute { applyRelativeMouse() } }
-    }
+    private fun requestRelativeMouse() = relativeMouse.request()
 
-    private fun applyRelativeMouse() {
+    private fun relativeMouseConvar(): Int {
         val wanted = desiredRelativeMouseMode
         val touchpadRoute = com.droiddeck.launcher.input.TouchRouter.decide(com.droiddeck.launcher.input.TouchRouter.Snapshot(
             uiBlocking = false,
@@ -5270,16 +5329,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             steamSession = SessionState.mode == SessionService.MODE_STEAM,
             steamDesktopUi = SessionState.steamUi == "desktop",
         )) == com.droiddeck.launcher.input.TouchRouter.Route.TOUCHPAD
-        val mode = com.droiddeck.launcher.input.TouchGestureConfig.gamescopeRelativeMouse(wanted, pointerAttached(), touchpadRoute)
-        if (appliedRelativeMouseMode == mode) return
-        if (AgentGuest.setGamescopeConvar(this, "relative_mouse", mode)) appliedRelativeMouseMode = mode
-        else if (relativeMouseRetries++ < RELATIVE_MOUSE_MAX_RETRIES) uiHandler.postDelayed({ requestRelativeMouse() }, 2_000)
-        if (desiredRelativeMouseMode != wanted) requestRelativeMouse()
+        return com.droiddeck.launcher.input.TouchGestureConfig.gamescopeRelativeMouse(wanted, pointerAttached(), touchpadRoute)
     }
 
     @Volatile private var desiredOverlayPlanes = -1
-    @Volatile private var appliedOverlayPlanes: Int? = -1
-    @Volatile private var overlayPlanesRetries = 0
+    private val overlayPlanes = gamescopeConvar("wayland_overlay_planes", -1) { desiredOverlayPlanes }
+    private val gamescopeFrameLimit = gamescopeConvar("debug_set_fps_limit", null) {
+        SessionPrefs.gamescopeFrameLimit(noSteamSession(), SessionState.fpsLimit)
+    }
     @Volatile private var guestRefresh = 0
     @Volatile private var guestFrameRate = 0
     private var pacedFrameGenMode: FrameGen.Mode? = null
@@ -5308,20 +5365,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private val overlayPlanesListener = WaylandCompositor.OverlayPlanesListener { planes ->
         desiredOverlayPlanes = planes
-        overlayPlanesRetries = 0
-        requestOverlayPlanes()
-    }
-
-    private fun requestOverlayPlanes() {
-        runCatching { gamescopeConvarRequests.execute { applyOverlayPlanes() } }
-    }
-
-    private fun applyOverlayPlanes() {
-        val wanted = desiredOverlayPlanes
-        if (appliedOverlayPlanes == wanted) return
-        if (AgentGuest.setGamescopeConvar(this, "wayland_overlay_planes", wanted)) appliedOverlayPlanes = wanted
-        else if (overlayPlanesRetries++ < RELATIVE_MOUSE_MAX_RETRIES) uiHandler.postDelayed({ requestOverlayPlanes() }, 2_000)
-        if (desiredOverlayPlanes != wanted) requestOverlayPlanes()
+        overlayPlanes.restart()
     }
 
     private fun refreshGestureConfig() {
@@ -7541,6 +7585,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun releaseHeldKeys() {
         guestKeysDown.toList().forEach { sendGuestKey(it, false) }
         heldKeys.release(8 or 16 or 32)
+        for ((key, press) in hardwarePresses)
+            hardwarePresses[key] = HardwarePress(HardwareRoute.SWALLOW, press.downTime, press.host)
+        keyboard?.cancelHardwareTyping()
+        secondScreenPresentation?.cancelHardwareTyping()
         panelKeys.clear()
         com.droiddeck.launcher.input.GuestLayout.active?.clearHeld()
     }

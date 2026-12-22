@@ -3458,6 +3458,7 @@
     <string name="storage_other_apps">其他 Android 应用</string>
     <string name="storage_safe_now">现在可安全释放</string>
     <string name="storage_safe_hint">未使用的运行时、残留、旧日志</string>
+    <string name="storage_safe_hint_protected">此估算不包括受保护的残留游戏前缀；开启保护时，可在清理对话框中查看可释放的空间。</string>
     <string name="storage_clean_up">清理…</string>
     <string name="storage_session_running">停止会话后才能清理或移除。容量仍会显示。</string>
     <string name="storage_default_group">安装位置</string>
@@ -3505,6 +3506,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">清理</string>
     <string name="storage_clean_up_lede">此处不会影响已安装的游戏或进行中的下载。</string>
+    <string name="storage_keep_game_files">保留本地游戏文件</string>
+    <string name="storage_keep_game_files_detail">跳过残留游戏前缀和着色器缓存。关闭后会将其纳入清理。</string>
     <string name="storage_nothing_to_clean">目前没有可清理的内容。</string>
     <string name="storage_selected">已选：%1$s · %2$s → 可用 %3$s</string>
     <string name="storage_cleaning">正在清理…</string>
@@ -5169,6 +5172,9 @@
     <string name="npu_reset_title">重置 %1$s 的放大引擎？</string>
     <string name="npu_reset_body">此游戏的放大引擎将被关闭。</string>
     <string name="npu_recheck">重新检查 NPU</string>
+    <string name="library_non_steam_games">非 Steam 游戏</string>
+    <string name="library_non_steam_game">非 Steam 游戏</string>
+    <string name="edit_launch_options_shortcut_hint">这些选项由 Steam 为其自己的快捷方式保存。请在 Steam 中更改。</string>
     <string name="apps_add_to_steam">添加到 Steam</string>
     <string name="apps_remove_from_steam">从 Steam 移除</string>
     <string name="apps_steam_pairing_required">在 DroidDeck 设置 → 性能 → 内存 中配对无线调试，然后重启 Steam。</string>

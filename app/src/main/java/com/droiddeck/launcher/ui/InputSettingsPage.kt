@@ -368,7 +368,7 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
                             exporter.launch(InputLayoutFile.fileName(layout))
                         }
                         if (layout.editable) {
-                            if (PadKit.forOverlay(context, layout).let { kit -> role != InputRole.PRIMARY || kit == null || layout.elements.any { !kit.artwork(it) } }) {
+                            if (PadKit.forOverlay(context, layout).let { kit -> role != InputRole.PRIMARY || kit == null || layout.elements.any { !kit.artwork(it) || it.stickShape == InputStickShape.DPAD } }) {
                                 InputColorRow(host, layout.style.tint) { color -> update { it.withLayout(layout.copy(style = layout.style.copy(tint = color))) } }
                             }
                             if (!library.isGameOwnedLayout(layout.id)) {

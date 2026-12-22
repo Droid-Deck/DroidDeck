@@ -3459,6 +3459,7 @@
     <string name="storage_other_apps">Aplikasi Android lain</string>
     <string name="storage_safe_now">Bisa dikosongkan sekarang</string>
     <string name="storage_safe_hint">Runtime yang tidak dipakai, sisa, log lama</string>
+    <string name="storage_safe_hint_protected">Perkiraan tidak mencakup prefiks game tersisa yang dilindungi; dialog pembersihan menampilkan ruang yang dapat dibebaskan saat perlindungan aktif.</string>
     <string name="storage_clean_up">Membersihkan…</string>
     <string name="storage_session_running">Hentikan sesi untuk membersihkan atau menghapus apa pun. Ukuran tetap terlihat.</string>
     <string name="storage_default_group">Lokasi instalasi</string>
@@ -3506,6 +3507,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Bersihkan</string>
     <string name="storage_clean_up_lede">Tidak ada di sini yang menyentuh gim terpasang atau unduhan yang berjalan.</string>
+    <string name="storage_keep_game_files">Simpan file game lokal</string>
+    <string name="storage_keep_game_files_detail">Melewati prefiks game tersisa dan cache shader. Nonaktifkan untuk menyertakannya dalam pembersihan.</string>
     <string name="storage_nothing_to_clean">Tidak ada yang perlu dibersihkan sekarang.</string>
     <string name="storage_selected">Dipilih: %1$s · %2$s → %3$s akan kosong</string>
     <string name="storage_cleaning">Membersihkan…</string>
@@ -5170,6 +5173,9 @@
     <string name="npu_reset_title">Atur ulang penskala %1$s?</string>
     <string name="npu_reset_body">Penskala untuk gim ini akan dinonaktifkan.</string>
     <string name="npu_recheck">Periksa NPU lagi</string>
+    <string name="library_non_steam_games">Game non-Steam</string>
+    <string name="library_non_steam_game">Game non-Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Steam menyimpan opsi ini untuk pintasannya sendiri. Ubah di Steam.</string>
     <string name="apps_add_to_steam">Tambahkan ke Steam</string>
     <string name="apps_remove_from_steam">Hapus dari Steam</string>
     <string name="apps_steam_pairing_required">Pasangkan Debugging nirkabel di Setelan DroidDeck → Performa → Memori, lalu restart Steam.</string>

@@ -3519,6 +3519,7 @@
     <string name="storage_other_apps">Otras apps de Android</string>
     <string name="storage_safe_now">Se puede liberar ahora</string>
     <string name="storage_safe_hint">Runtimes sin usar, restos, registros antiguos</string>
+    <string name="storage_safe_hint_protected">La estimación excluye los prefijos de juegos protegidos que quedan; el diálogo de limpieza muestra qué se puede liberar con la protección activada.</string>
     <string name="storage_clean_up">Limpiar…</string>
     <string name="storage_session_running">Detén la sesión para limpiar o eliminar algo. Los tamaños se siguen mostrando.</string>
     <string name="storage_default_group">Ubicación de instalación</string>
@@ -3566,6 +3567,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Limpiar</string>
     <string name="storage_clean_up_lede">Nada de aquí afecta a tus juegos instalados ni a las descargas en curso.</string>
+    <string name="storage_keep_game_files">Conservar archivos locales de juegos</string>
+    <string name="storage_keep_game_files_detail">Omite los prefijos de juegos restantes y las cachés de sombreadores. Desactívalo para incluirlos en la limpieza.</string>
     <string name="storage_nothing_to_clean">Ahora mismo no hay nada que limpiar.</string>
     <string name="storage_selected">Seleccionado: %1$s · %2$s → %3$s libres</string>
     <string name="storage_cleaning">Limpiando…</string>
@@ -5241,6 +5244,9 @@
     <string name="npu_reset_title">¿Restablecer el escalador de %1$s?</string>
     <string name="npu_reset_body">Se desactivará el escalador de este juego.</string>
     <string name="npu_recheck">Volver a comprobar la NPU</string>
+    <string name="library_non_steam_games">Juegos que no son de Steam</string>
+    <string name="library_non_steam_game">Juego que no es de Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Steam guarda estas opciones para sus propios accesos directos. Cámbialas en Steam.</string>
     <string name="apps_add_to_steam">Añadir a Steam</string>
     <string name="apps_remove_from_steam">Quitar de Steam</string>
     <string name="apps_steam_pairing_required">Vincula la depuración inalámbrica en Ajustes de DroidDeck → Rendimiento → Memoria y luego reinicia Steam.</string>

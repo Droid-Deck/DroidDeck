@@ -3518,6 +3518,7 @@
     <string name="storage_other_apps">Autres applications Android</string>
     <string name="storage_safe_now">Libérable maintenant</string>
     <string name="storage_safe_hint">Environnements d\'exécution inutilisés, résidus, anciens journaux</string>
+    <string name="storage_safe_hint_protected">L’estimation exclut les préfixes de jeux restants protégés ; la fenêtre de nettoyage indique ce qui peut être libéré lorsque la protection est activée.</string>
     <string name="storage_clean_up">Nettoyer…</string>
     <string name="storage_session_running">Arrêtez la session pour nettoyer ou supprimer quoi que ce soit. Les tailles restent affichées.</string>
     <string name="storage_default_group">Emplacement d\'installation</string>
@@ -3565,6 +3566,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Nettoyage</string>
     <string name="storage_clean_up_lede">Rien ici ne touche à vos jeux installés ni aux téléchargements en cours.</string>
+    <string name="storage_keep_game_files">Conserver les fichiers de jeu locaux</string>
+    <string name="storage_keep_game_files_detail">Ignore les préfixes de jeux restants et les caches de shaders. Désactivez cette option pour les inclure dans le nettoyage.</string>
     <string name="storage_nothing_to_clean">Rien à nettoyer pour le moment.</string>
     <string name="storage_selected">Sélectionné : %1$s · %2$s → %3$s libres</string>
     <string name="storage_cleaning">Nettoyage…</string>
@@ -5239,6 +5242,9 @@
     <string name="npu_reset_title">Réinitialiser la mise à l’échelle de %1$s ?</string>
     <string name="npu_reset_body">La mise à l’échelle de ce jeu sera désactivée.</string>
     <string name="npu_recheck">Vérifier à nouveau le NPU</string>
+    <string name="library_non_steam_games">Jeux non-Steam</string>
+    <string name="library_non_steam_game">Jeu non-Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Steam gère ces options pour ses propres raccourcis. Modifiez-les dans Steam.</string>
     <string name="apps_add_to_steam">Ajouter à Steam</string>
     <string name="apps_remove_from_steam">Retirer de Steam</string>
     <string name="apps_steam_pairing_required">Appairez le débogage sans fil dans Paramètres DroidDeck → Performances → Mémoire, puis redémarrez Steam.</string>

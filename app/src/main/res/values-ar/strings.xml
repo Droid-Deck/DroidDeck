@@ -3612,6 +3612,7 @@
     <string name="storage_other_apps">تطبيقات Android الأخرى</string>
     <string name="storage_safe_now">يمكن تحريره الآن</string>
     <string name="storage_safe_hint">بيئات تشغيل غير مستخدمة وبقايا وسجلات قديمة</string>
+    <string name="storage_safe_hint_protected">تستثني التقديرات بادئات الألعاب المتبقية المحمية؛ يعرض مربع التنظيف ما يمكن تحريره مع تفعيل الحماية.</string>
     <string name="storage_clean_up">جارٍ التنظيف…</string>
     <string name="storage_session_running">أوقف الجلسة لتنظيف التخزين أو حذف شيء. تبقى الأحجام ظاهرة.</string>
     <string name="storage_default_group">موقع التثبيت</string>
@@ -3659,6 +3660,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">التنظيف</string>
     <string name="storage_clean_up_lede">لا يمس أي شيء هنا الألعاب المثبَّتة ولا التنزيلات الجارية.</string>
+    <string name="storage_keep_game_files">الاحتفاظ بملفات الألعاب المحلية</string>
+    <string name="storage_keep_game_files_detail">يتخطى بادئات الألعاب المتبقية وذاكرة تظليل الشيدر. أوقفه لتضمينها في التنظيف.</string>
     <string name="storage_nothing_to_clean">لا يوجد ما يُنظَّف الآن.</string>
     <string name="storage_selected">المحدد: %1$s · %2$s ← %3$s ستُحرَّر</string>
     <string name="storage_cleaning">جارٍ التنظيف…</string>
@@ -5364,6 +5367,9 @@
     <string name="npu_reset_title">هل تريد إعادة تعيين تكبير %1$s؟</string>
     <string name="npu_reset_body">سيتم إيقاف التكبير لهذه اللعبة.</string>
     <string name="npu_recheck">فحص NPU مرة أخرى</string>
+    <string name="library_non_steam_games">ألعاب من خارج Steam</string>
+    <string name="library_non_steam_game">لعبة من خارج Steam</string>
+    <string name="edit_launch_options_shortcut_hint">يحتفظ Steam بهذه الخيارات لاختصاراته الخاصة. غيّرها من Steam.</string>
     <string name="apps_add_to_steam">إضافة إلى Steam</string>
     <string name="apps_remove_from_steam">إزالة من Steam</string>
     <string name="apps_steam_pairing_required">اربط التنقيح اللاسلكي في إعدادات DroidDeck ← الأداء ← الذاكرة، ثم أعد تشغيل Steam.</string>

@@ -3551,6 +3551,7 @@
     <string name="storage_other_apps">Другие приложения Android</string>
     <string name="storage_safe_now">Можно освободить сейчас</string>
     <string name="storage_safe_hint">Неиспользуемые среды выполнения, остатки, старые журналы</string>
+    <string name="storage_safe_hint_protected">Оценка не включает защищённые оставшиеся префиксы игр; окно очистки показывает, что можно освободить при включённой защите.</string>
     <string name="storage_clean_up">Очистить…</string>
     <string name="storage_session_running">Остановите сессию, чтобы очистить или удалить что-либо. Размеры останутся видны.</string>
     <string name="storage_default_group">Место установки</string>
@@ -3598,6 +3599,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Очистка</string>
     <string name="storage_clean_up_lede">Здесь ничего не трогает установленные игры и текущие загрузки.</string>
+    <string name="storage_keep_game_files">Сохранять локальные файлы игр</string>
+    <string name="storage_keep_game_files_detail">Пропускает оставшиеся префиксы игр и кэш шейдеров. Отключите, чтобы включить их в очистку.</string>
     <string name="storage_nothing_to_clean">Сейчас чистить нечего.</string>
     <string name="storage_selected">Выбрано: %1$s · %2$s → свободно %3$s</string>
     <string name="storage_cleaning">Очистка…</string>
@@ -5282,6 +5285,9 @@
     <string name="npu_reset_title">Сбросить масштабирование %1$s?</string>
     <string name="npu_reset_body">Масштабирование для этой игры будет выключено.</string>
     <string name="npu_recheck">Проверить NPU ещё раз</string>
+    <string name="library_non_steam_games">Игры не из Steam</string>
+    <string name="library_non_steam_game">Игра не из Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Эти параметры хранит сам Steam для своих ярлыков. Измените их в Steam.</string>
     <string name="apps_add_to_steam">Добавить в Steam</string>
     <string name="apps_remove_from_steam">Удалить из Steam</string>
     <string name="apps_steam_pairing_required">Сопрягите отладку по Wi-Fi в настройках DroidDeck → Производительность → Память, затем перезапустите Steam.</string>

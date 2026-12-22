@@ -21,6 +21,8 @@ object AgentGuest {
 
     var focusRevision by mutableIntStateOf(0)
         @androidx.annotation.VisibleForTesting internal set
+    @Volatile var focusedApp: Long? = null
+        @androidx.annotation.VisibleForTesting internal set
 
     /** Called on the observer's thread whenever the window in front of the session changes. */
     @Volatile var focusChanged: (() -> Unit)? = null
@@ -57,6 +59,7 @@ object AgentGuest {
             observer?.stopWatching()
             observer = null
             lastFocusKey = null
+            focusedApp = null
             main.post { steamKeyboard = false; desktopTextField = false; gameTextField = false; gameProgram = null }
             val dir = dir(context)
             dir.deleteRecursively()
@@ -87,6 +90,7 @@ object AgentGuest {
         synchronized(lock) {
             observer?.stopWatching()
             observer = null
+            focusedApp = null
             main.post { steamKeyboard = false; desktopTextField = false; gameTextField = false; gameProgram = null }
         }
     }
@@ -155,6 +159,9 @@ object AgentGuest {
         SessionEvents.record("game.ime.changed", mapOf("textField" to focused, "program" to program, "seq" to snapshot.optInt("seq")))
     }
 
+    internal fun nextFocusedApp(current: Long?, hasFocused: Boolean, focused: Long?): Long? =
+        if (hasFocused) focused else current
+
     private fun recordFocus(source: FileObserver, snapshot: JSONObject, onGameFocus: ((Long) -> Unit)?) {
         val fields = linkedMapOf<String, Any?>(
             "focusedApp" to snapshot.opt("focusedApp"),
@@ -162,11 +169,14 @@ object AgentGuest {
             "baselayerAppIds" to snapshot.optJSONArray("baselayerAppIds")?.toString(),
         )
         val key = fields.values.joinToString("|")
+        val hasFocused = snapshot.has("focusedApp")
+        val focused = snapshot.optLong("focusedApp").takeIf { hasFocused && !snapshot.isNull("focusedApp") }
         synchronized(lock) {
             // a read that finished after the next session's agent was started is that session's no longer
             if (source !== observer) return
             if (key == lastFocusKey) return
             lastFocusKey = key
+            focusedApp = nextFocusedApp(focusedApp, hasFocused, focused)
         }
         main.post { focusRevision++ }
         focusChanged?.invoke()
