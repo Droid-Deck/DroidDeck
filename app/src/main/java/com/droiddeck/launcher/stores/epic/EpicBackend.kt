@@ -9,12 +9,14 @@ import com.droiddeck.launcher.stores.InstalledStoreGame
 import com.droiddeck.launcher.stores.LoginFlows
 import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoreBackend
+import com.droiddeck.launcher.stores.StoreGameSidecar
 import com.droiddeck.launcher.stores.StoreInstallRoot
 import com.droiddeck.launcher.stores.StoreLoginActivity
 import com.droiddeck.launcher.stores.StoresState
 import com.droiddeck.launcher.stores.download.DownloadEntry
 import com.droiddeck.launcher.stores.download.DownloadQueue
 import com.droiddeck.launcher.stores.mergeItems
+import java.io.File
 
 object EpicBackend : StoreBackend, EpicLaunchSupport {
     override val store: Store = Store.EPIC
@@ -73,6 +75,8 @@ object EpicBackend : StoreBackend, EpicLaunchSupport {
         }, "epic-shelves").start()
     }
 
+    override fun resolveStoreUrl(context: Context, item: CatalogItem): String? = EpicLibrary.resolveStoreUrl(context, item)
+
     override fun install(context: Context, item: CatalogItem, root: java.io.File) {
         val app = context.applicationContext
         if (item.extra["namespace"].isNullOrEmpty() || item.extra["catalogItemId"].isNullOrEmpty()) {
@@ -92,7 +96,9 @@ object EpicBackend : StoreBackend, EpicLaunchSupport {
         DownloadQueue.enqueue(app, entry) { EpicInstaller(app, item, folder) }
     }
 
-    override fun uninstall(context: Context, game: InstalledStoreGame) {}
+    override fun uninstall(context: Context, game: InstalledStoreGame) {
+        epicInstallFileList(context.applicationContext, game.sidecar.id).delete()
+    }
 
     override fun exchangeCode(context: Context): String? {
         val token = EpicCredentialStore.getValidAccessToken(context) ?: return null
@@ -108,6 +114,17 @@ object EpicBackend : StoreBackend, EpicLaunchSupport {
         val token = EpicCredentialStore.getValidAccessToken(context) ?: return null
         val account = EpicCredentialStore.load(context)?.accountId?.ifEmpty { null } ?: return null
         return EpicApiClient.ownershipToken(token, account, namespace, catalogItemId)
+    }
+
+    override fun launchArgsKnown(sidecar: StoreGameSidecar): Boolean = EpicClientLibrary.launchArgsKnown(sidecar)
+
+    override fun launchArgs(context: Context, folder: File, sidecar: StoreGameSidecar): StoreGameSidecar? {
+        val args = EpicClientLibrary.launchArgs(folder, sidecar) { EpicCredentialStore.getValidAccessToken(context) }
+        StoresState.logLine("Epic: launch arguments for ${sidecar.id}: ${args?.size ?: "not read"}")
+        if (args == null) return null
+        return StoreGameSidecar.update(folder) { current ->
+            current.takeIf { it.store == Store.EPIC && it.id == sidecar.id }?.let { EpicClientLibrary.withLaunchArgsOf(sidecar, it, args) }
+        }
     }
 
     override fun signInExpired(context: Context): Boolean = EpicCredentialStore.expired(context)

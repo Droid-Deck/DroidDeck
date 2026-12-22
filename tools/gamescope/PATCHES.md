@@ -589,6 +589,34 @@ input never moved the game pointer while direct touch (`SDL_FINGERDOWN`) still w
 `bAlwaysWarpCursor = true`, matching 0111; real finger events stay `false` so 0143 still applies.
 `tools/tests/test_gamescope_sdl_pointer_warp.py` covers the patch and its interaction with 0141 and 0143.
 
+## 0153 steamcompmgr: reach windows larger than the screen on one axis
+
+0130 grows the X screen only for a window that covers all of it. A desktop app's 900x800 window on a 1280x720 screen is
+larger on one axis only, so it was scaled to fit and fully drawn, while X kept the pointer out of its last 80 rows. The
+screen now also grows on the axis such a window overflows. Steam games keep the screen size they had. Outside a Steam
+session every window has its own ID as app ID, so the rule applies to all of them there. The window is placed after the
+screen has its new size, which brings a window centred past the top edge back to the origin. A desktop window that fills
+the screen is not resized either until then, or it would be cut back to the old size. The screen goes back to its own
+size for a window that fits, and for another window that may not grow it. It stays for the window it grew for, so moving
+that window off the origin does not make the screen flap. A request in flight counts as the current size, so focus that
+moves on before the screen has followed asks for the right size again. The wait ends when the screen reports the size
+asked for, or after a second with the size it really has; a size the screen refused is not asked for again until the
+screen changes or another size is needed. The size to go back to is kept until the screen reports it, or until the
+screen changes to a size nobody asked for here. When gamescope itself sets the size for another reason (Steam's mode
+control or a new output size), it forgets both the size to go back to and the request in flight.
+`tests/screen-fit.cpp` covers the sizes and these steps.
+
+## 0154 The drawn cursor follows windows away from the screen origin
+
+Since upstream a563226 a game window keeps its X11 position while it is composited at the origin. The drawn cursor
+comes from `XQueryPointer` in screen coordinates, so it appeared shifted by the window's position and could not reach
+the window's top and left. `MouseCursor::paint` now works with the pointer's place inside the window. This undoes the
+cursor half of a563226, which took the origin as 0 for both; its other half, leaving the window where the game put it,
+stays. While zoomed, the picture was centred with the same screen coordinates, so the centre was off by the window's
+position; it now uses the place inside the window too, and the arrow and the picture agree. A constraint's cursor hint
+and the position kept while the cursor has no image are already relative to the window and are used as they are.
+`tools/gamescope/tests/cursor-in-window.cpp` covers the rule, zoomed and not.
+
 ## 0155 HDR formats the host cannot scan out are composited instead of refused
 
 The WSI layer offers HDR games `R16G16B16A16_SFLOAT` and `A2R10G10B10` next to `A2B10G10R10`, but gamescope only

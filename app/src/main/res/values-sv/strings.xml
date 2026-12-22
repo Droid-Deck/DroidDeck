@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Mus</string>
     <string name="mode_pen_touch">Pekskärm</string>
     <string name="mode_pen_button">Sidoknapp</string>
+    <string name="mode_pen_palm">Handflatsavvisning</string>
     <string name="mode_osc">Skärmkontroller</string>
     <string name="mode_osc_note">Auto visar kontrollerna när ingen handkontroll är ansluten.</string>
     <string name="osc_steam_touch">Steam-pekstyrning (beta)</string>
@@ -312,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">Byt A/B och X/Y</string>
+    <string name="switch_pro_input_hint">För spelare 1: välj den handkontroll som skickar A från höger och X uppifrån. Låt vara av för Xbox-knappordningen.</string>
     <string name="mode_controller_x360">Xbox 360-kontroll</string>
     <string name="mode_controller_note">Deck: snabbåtkomstknappen och gyro. Steam Controller: samma, med greppkänsla på bakknapparna. DualShock 4 och DualSense: gyro, och styrplattorna som deras pekplatta. Xbox 360: öppna snabbåtkomst med Guide+A.</string>
     <string name="mode_back">Bakåt</string>
@@ -546,6 +549,7 @@
     <string name="game_settings_default">Standard</string>
     <string name="game_settings_default_detail">Återställer allt som ändrats för det här spelet till appens inställningar.</string>
     <string name="game_sync_custom">Anpassade synkvariabler</string>
+    <string name="game_locale_title">Region</string>
     <string name="comp_game_proton_live">%1$s:s Proton-val är sparat och tillgängligt i Steam nu.</string>
     <string name="comp_game_proton_next">%1$s:s Proton-val är sparat. Starta om Steam innan du startar spelet.</string>
     <string name="comp_game_proton_not_runnable">%1$s kan inte använda den valda Proton på den här enheten.</string>
@@ -840,6 +844,8 @@
     <string name="drawer_relative_mouse_off">Av</string>
     <string name="drawer_pc_keyboard">PC-tangentbord</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Textfält på skrivbordet</string>
+    <string name="drawer_desktop_keyboard_none">Inget</string>
     <string name="drawer_second_screen">Andra skärmen</string>
     <string name="drawer_second_screen_shows">Visar</string>
     <string name="drawer_android_apps">Android-appar</string>
@@ -895,6 +901,10 @@
     <string name="setup_gpu_untested">Otestad GPU</string>
     <string name="setup_gpu_unsupported">GPU stöds inte</string>
     <string name="setup_gpu_bridged">GPU via Mali-bryggan</string>
+    <string name="setup_gpu_venus">GPU via Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s via Venus Vulkan-virtualisering</string>
+    <string name="setup_gpu_open_driver">GPU via öppen drivrutin</string>
+    <string name="setup_gpu_open_driver_detail">%s via vald öppen GPU-drivrutin</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">Ingen kompatibel grafikbackend är tillgänglig för %1$s. Steam kan visa en svart skärm.</string>
@@ -987,6 +997,9 @@
     <string name="setup_home_game_space_first">Under Lägg till spel ställer du DroidDeck på Inkludera</string>
     <string name="setup_orientation">Orientering</string>
     <string name="setup_launcher_orientation">Launcherns orientering</string>
+    <string name="setup_android_app_display">Skärm för Android-appar</string>
+    <string name="setup_android_app_display_hint">Använder den primära skärmen om ingen sekundär skärm är tillgänglig.</string>
+    <string name="setup_android_app_display_ask">Fråga</string>
     <string name="setup_launcher_orientation_auto">Följ enhetens rotation</string>
     <string name="setup_orientation_portrait">Stående</string>
     <string name="setup_session_orientation">Sessionens orientering</string>
@@ -1389,6 +1402,20 @@
     <string name="air_trigger_rate_low">Låg</string>
     <string name="air_trigger_rate_normal">Normal</string>
     <string name="air_trigger_rate_high">Hög</string>
+    <string name="redmagic_perf_title">Prestandaläge</string>
+    <string name="redmagic_perf_leave">Överlåt till RedMagic</string>
+    <string name="redmagic_perf_default">Använd standard (%1$s)</string>
+    <string name="redmagic_perf_hint">RedMagics prestandaläge medan ett spel körs. Återställs när sessionen avslutas. Diablo finns kvar i RedMagic-överlägget.</string>
+    <string name="redmagic_perf_unpaired">Kräver att trådlös felsökning är parkopplad. Tills dess överlåts läget till RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Kräver parkoppling</string>
+    <string name="redmagic_app_reading">Läser RedMagics läge…</string>
+    <string name="redmagic_app_held">RedMagic har: %1$s</string>
+    <string name="redmagic_app_other">RedMagics eget värde (%1$s)</string>
+    <string name="redmagic_app_failed">Det gick inte att läsa eller ställa in RedMagics läge: %1$s</string>
+    <string name="redmagic_live_hint_game">Sparas för det här spelet, så dess startinställning ändras också. Gäller nu och återställs när sessionen avslutas.</string>
+    <string name="redmagic_live_hint_default">Inget spel körs, så det här ändrar standardvärdet för alla spel. Gäller nu.</string>
+    <string name="redmagic_live_diablo">Diablo är på för DroidDeck, så läget ställs in i RedMagic-överlägget.</string>
+    <string name="redmagic_live_not_listed">RedMagic har inget läge angivet för DroidDeck, så det finns inget att ändra.</string>
     <string name="ctrl_dead_zone">Styrspakens dödzon</string>
     <string name="ctrl_steam_button">Steam-knappen</string>
     <string name="ctrl_qam_button">QAM-knappen</string>
@@ -2183,6 +2210,8 @@
     <string name="bottom_bar_show">Visa fältet</string>
     <string name="bottom_brightness">Ljusstyrka för nedre skärmen</string>
     <string name="bottom_screen_off">Stäng av den nedre skärmen</string>
+    <string name="phone_screen_off">Stäng av den här skärmen</string>
+    <string name="phone_screen_keep_on">Håll den här skärmen på</string>
     <string name="bottom_page_guides">Guider</string>
     <string name="bottom_guides_no_game">Starta ett spel för att se dess Steam-guider här.</string>
     <string name="bottom_guides_continue">Fortsätt läsa</string>
@@ -2586,6 +2615,8 @@
     <string name="cmgr_nightly_replaced">Nedladdningen misslyckades: det här nattbygget kan ha ersatts av ett nyare. Uppdatera listan och försök igen.</string>
     <string name="cmgr_list_predates_checksums">Den här paketlistan är från innan kontrollsummor fanns - uppdatera den och försök igen</string>
     <string name="cmgr_checksum_mismatch">Kontrollsumman stämmer inte</string>
+    <string name="cmgr_recovery_mismatch">Det går inte att bekräfta att nedladdningen motsvarar det valda paketet. Rensa spelets åsidosättning eller återställ originalkomponenten innan du laddar ned en ersättning.</string>
+    <string name="cmgr_saved_session">Ett sparat tillstånd kan fortfarande använda dessa filer. Läs in varje sparat tillstånd, spara i spelet och avsluta sessionen. Försök sedan igen.</string>
     <string name="sprefs_upscaler_linear">Linjär</string>
     <string name="sprefs_upscaler_nearest">Närmaste</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (kvalitet)</string>
@@ -2731,6 +2762,11 @@
     <string name="display_filter_live">Tillämpas direkt. Delas av Steam och skrivbordet.</string>
     <string name="display_filter_note">FSR, GSR och NIS tillämpas när sessionens bild förstoras. Endast skärpa fungerar även utan förstoring.</string>
     <string name="display_sharpness">Filterskärpa</string>
+    <string name="display_desktop_compositor">Skrivbordskompositör</string>
+    <string name="display_software_rendering">Tvinga programvarurendering</string>
+    <string name="display_software_rendering_hint">Om detta slås på kan det åtgärda en svart skärm eller renderingsfel i skrivbordsläget på vissa enheter, men prestandan kan försämras.</string>
+    <string name="display_software_rendering_locked">Konflikt i konfigurationen; kan inte ändras</string>
+    <string name="display_software_rendering_failed">Det gick inte att ändra programvarurenderingen</string>
     <string name="display_look_filter">%1$s Ställer in skalning till %2$s.</string>
     <string name="display_match_screen">Matcha skärmen (%1$d×%2$d)</string>
     <string name="display_follow_screen">Följ skärmen (ändrar storlek vid vikning)</string>
@@ -3468,6 +3504,7 @@
     <string name="storage_other_apps">Andra Android-appar</string>
     <string name="storage_safe_now">Kan frigöras nu</string>
     <string name="storage_safe_hint">Oanvända körmiljöer, rester, gamla loggar</string>
+    <string name="storage_safe_hint_protected">Uppskattningen exkluderar skyddade kvarvarande spelprefix; rensningsdialogen visar vad som kan frigöras när skyddet är aktiverat.</string>
     <string name="storage_clean_up">Rensar…</string>
     <string name="storage_session_running">Stoppa sessionen för att rensa eller ta bort något. Storlekarna syns fortfarande.</string>
     <string name="storage_default_group">Installationsplats</string>
@@ -3515,6 +3552,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Rensa</string>
     <string name="storage_clean_up_lede">Inget här rör installerade spel eller pågående hämtningar.</string>
+    <string name="storage_keep_game_files">Behåll lokala spelfiler</string>
+    <string name="storage_keep_game_files_detail">Hoppar över kvarvarande spelprefix och shadercache. Stäng av för att ta med dem i rensningen.</string>
     <string name="storage_nothing_to_clean">Det finns inget att rensa just nu.</string>
     <string name="storage_selected">Valt: %1$s · %2$s → %3$s frigörs</string>
     <string name="storage_cleaning">Rensar…</string>
@@ -4064,6 +4103,8 @@
     <string name="session_end_steam_try_x64">Du kan prova Steam-inställningar → Steam-klient → x86-64 (experimentellt). Det kräver en extra nedladdning och kan gå långsammare.</string>
     <string name="session_end_fex_kernel">x86-program och x86-64-Steamklienten körs via FEX, som inte kan köras på den här enhetens Linuxkärna (%1$s) eftersom kärnan inte exponerar CPU-ID-register (cpuid).</string>
     <string name="session_end_vulkan_device">Linux-grafikdrivrutinen hittade ingen användbar Vulkan-enhet. Kontrollera att den valda Linux-GPU-drivrutinen stöder den här GPU:n.</string>
+    <string name="session_end_gpu_device_lost">Grafikdrivrutinen slutade svara (VK_ERROR_DEVICE_LOST). Prova att stänga av presentation utan kopiering eller begränsa bildfrekvensen.</string>
+    <string name="session_end_gpu_device_lost_venus">Grafikdrivrutinen slutade svara (VK_ERROR_DEVICE_LOST). Prova att aktivera Mali (Venus) i konfigurationen, stänga av presentation utan kopiering eller begränsa bildfrekvensen.</string>
     <string name="session_end_gpu_unsupported">Sessionen kan inte starta eftersom den här GPU:n saknar en kompatibel Linux Vulkan-drivrutin i den aktuella konfigurationen. Adreno Turnip-drivrutiner kan inte aktivera stöd för MediaTek/Mali-GPU:er.</string>
     <string name="session_end_inet_blocked">Android blockerar DroidDecks nätverksåtkomst, vilket även stoppar Steams interna lokala anslutningar. Tillåt nätverks- eller mobildataåtkomst för DroidDeck i Appinfo och försök igen.</string>
     <string name="setup_group_memory">Minne</string>
@@ -4300,6 +4341,7 @@
     <string name="wow_chat_voice">Röstinmatning</string>
     <string name="wow_chat_remember">Kom ihåg det här valet</string>
     <string name="wow_chat_ask">Fråga varje gång</string>
+    <string name="wow_chat_game">Inmatning i spelet</string>
     <string name="wow_chat_send">Skicka</string>
     <string name="wow_chat_listening">Lyssnar…</string>
     <string name="wow_chat_voice_unavailable">Röstinmatning är inte tillgänglig på den här enheten.</string>
@@ -4712,14 +4754,9 @@
     <string name="drawer_open_steam_qam">Öppna</string>
     <string name="report_problem">Rapportera ett problem</string>
     <string name="report_problem_hint">Delar den här sessionens loggar för en felrapport</string>
-    <string name="drawer_hint_steam">Bakåt öppnar den här menyn · Bakåt två gånger öppnar Steams meny</string>
-    <string name="drawer_hint">Bakåt öppnar den här menyn</string>
-    <string name="drawer_hint_button">%1$s öppnar den här menyn</string>
-    <string name="drawer_hint_steam_inverted">Bakåt två gånger öppnar den här menyn · Bakåt en gång öppnar Steams meny</string>
     <string name="drawer_corner_tap">Ett tryck på hörnet öppnar den här menyn</string>
     <string name="drawer_docked_menu_controller">Fysiska kontroller kan använda den nedre skärmen</string>
     <string name="drawer_corner_tap_hint">Dubbeltryck på det övre högra hörnet, för enheter utan bakåtknapp</string>
-    <string name="drawer_handle">Öppna sessionsmenyn</string>
     <string name="play_needs_you">Inställningar behöver dig</string>
     <string name="library_accounts">Butikskonton</string>
     <string name="library_account_sign_in">Logga in</string>
@@ -5171,6 +5208,9 @@
     <string name="npu_reset_title">Återställ %1$s:s uppskalning?</string>
     <string name="npu_reset_body">Uppskalningen för det här spelet stängs av.</string>
     <string name="npu_recheck">Kontrollera NPU igen</string>
+    <string name="library_non_steam_games">Icke-Steam-spel</string>
+    <string name="library_non_steam_game">Icke-Steam-spel</string>
+    <string name="edit_launch_options_shortcut_hint">Steam sparar dessa alternativ för sina egna genvägar. Ändra dem i Steam.</string>
     <string name="apps_add_to_steam">Lägg till i Steam</string>
     <string name="apps_remove_from_steam">Ta bort från Steam</string>
     <string name="apps_steam_pairing_required">Para ihop Trådlös felsökning i DroidDeck-inställningarna → Prestanda → Minne och starta sedan om Steam.</string>
@@ -5225,4 +5265,21 @@
         <item quantity="one">Den här installationen kan radera %d sparat tillstånd. För att behålla progressen, avbryt, ladda tillståndet och spara i spelet. Vanliga sparningar i spelet påverkas inte.</item>
         <item quantity="other">Den här installationen kan radera %d sparade tillstånd. För att behålla progressen, avbryt, ladda varje tillstånd och spara i spelet. Vanliga sparningar i spelet påverkas inte.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Vibration för virtuell handkontroll</string>
+    <string name="ctrl_virtual_haptics_hint">Vibrera även för skärmkontroller ovanpå spelet, med varje knapps styrka från layoutredigeraren. Kontroller på den andra skärmen vibrerar alltid.</string>
+    <string name="ctrl_rumble_left_min">Vänster motor, minimum</string>
+    <string name="ctrl_rumble_left_max">Vänster motor, maximum</string>
+    <string name="ctrl_rumble_right_min">Höger motor, minimum</string>
+    <string name="ctrl_rumble_right_max">Höger motor, maximum</string>
+    <string name="ctrl_rumble_min_hint">Förstärker svag vibration så att den känns. Intervall %1$d till %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Begränsar den starkaste vibrationen. 0 stänger av motorn.</string>
+    <string name="input_haptics_title">Knappvibration (standard %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Vibrationsstyrka</string>
+    <string name="input_haptics_strength_hint">0 stänger av vibrationen för den här knappen</string>
+    <string name="input_haptics_duration">Vibrationstid</string>
+    <string name="input_haptics_off">Av</string>
+    <string name="input_haptics_light">Lätt</string>
+    <string name="input_haptics_crisp">Skarp</string>
+    <string name="input_haptics_heavy">Kraftig</string>
+    <string name="input_haptics_reset">Standard</string>
 </resources>

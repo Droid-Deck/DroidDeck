@@ -246,10 +246,12 @@ fun ComponentsPage(
                     ComponentsManager.gameComponents(ctx, game.profileKey),
                 )
             }
+            val current = withContext(Dispatchers.IO) { GameEnvironmentStore.read(ctx) }
             if (profileLoadGeneration == generation && selectedGameKey == game.profileKey) {
                 gameProtonChoice = choice
                 gameProtonId = id
                 gameComponents = components
+                environment = current
             }
         } catch (error: CancellationException) {
             throw error
@@ -1197,7 +1199,7 @@ fun ComponentsPage(
             selectedGame.gameFiles,
             winOpen,
             compat = selectedGame.protonPrefix,
-            steamAppId = selectedGame.appId.takeIf { selectedGame.library != Library.ADDED },
+            steamAppId = selectedGame.appId.takeIf { selectedGame.library != Library.ADDED && selectedGame.library != Library.STEAM_SHORTCUT },
             game = selectedGame,
         ) {
             winComponentsOpen = null

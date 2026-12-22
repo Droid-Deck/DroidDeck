@@ -45,6 +45,10 @@ def compilation_state(run, jobs):
     return "failure" if run["status"] == "completed" else "pending"
 
 
+def skipped_for_draft(pr, run):
+    return bool(pr and pr.get("draft") is True and run["status"] == "completed" and run["conclusion"] == "skipped")
+
+
 def run_state(run):
     if run["status"] != "completed":
         return "pending"
@@ -188,10 +192,13 @@ def main():
             description = "Source validated; no APK source changes"
             return
         build_state = tests_state = "pending"
+        not_built = False
         latest = latest_run(repo, "build.yml", sha, source_event)
         if latest:
-            jobs = api(f"repos/{repo}/actions/runs/{latest['id']}/jobs?per_page=100")["jobs"]
-            build_state = compilation_state(latest, jobs)
+            not_built = skipped_for_draft(pr, latest)
+            if not not_built:
+                jobs = api(f"repos/{repo}/actions/runs/{latest['id']}/jobs?per_page=100")["jobs"]
+                build_state = compilation_state(latest, jobs)
             target = latest["html_url"]
         tests = latest_run(repo, "unit-tests.yml", sha, source_event)
         if tests:
@@ -202,10 +209,12 @@ def main():
                     state = "pending"
                     description = "APK and unit tests must run against the same main commit"
                     return
-            tests_state = run_state(tests)
+            tests_state = "pending" if skipped_for_draft(pr, tests) else run_state(tests)
             if tests_state == "failure" and build_state != "failure":
                 target = tests["html_url"]
         state, description = combined_state(build_state, tests_state)
+        if state == "pending" and not_built:
+            description = "Draft pull request; APK not built"
     finally:
         if pr_number and not refreshed and not superseded:
             try:
