@@ -964,7 +964,7 @@ internal fun RemoveButton(title: String, game: Library.SteamGame?, installed: In
     val g = game ?: return
     val kind = GameRemoval.kind(g)
     val leftover = remember(g) { g.gameFiles == null && GameRemoval.steamFiles(g) != null }
-    if (kind == GameRemoval.Kind.LAUNCHER || (g.gameFiles?.isDirectory != true && !leftover)) return
+    if (kind == GameRemoval.Kind.LAUNCHER || kind == GameRemoval.Kind.FOREIGN || (g.gameFiles?.isDirectory != true && !leftover)) return
     var asking by remember(g.gameId) { mutableStateOf(false) }
     val shortcut = kind == GameRemoval.Kind.SHORTCUT
     val label = stringResource(if (shortcut) R.string.edit_remove else R.string.common_uninstall)
@@ -1076,7 +1076,7 @@ private fun LaunchTab(game: Library.SteamGame, s: FrontEndState, a: FrontEndActi
     Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
         LaunchSettings(s, a, host, game, hopRail ?: GameRef.key(game))
         if (canEditSteamLaunchOptions(game, s.shortcutPicker)) {
-            SteamLaunchOptionsPanel(game.appId)
+            SteamLaunchOptionsPanel(game.appId, shortcut = game.library == Library.STEAM_SHORTCUT)
             SteamInputOverridePanel(game.appId)
         }
         val folder = game.gameFiles
