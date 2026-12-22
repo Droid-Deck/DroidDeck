@@ -240,8 +240,9 @@ static int hand_off(const char *handler, const char *path, const char *seen, cha
 // What file actions do to a descriptor of the child: `path` is the file it is then open on, as seen from here, NULL for
 // none (or one that is not known)
 struct descriptor {
-  int fd, from;      // from: all from `fd` on
-  int writes, makes; // open for writing; made executable when it is not there yet
+  int fd, from;         // from: all from `fd` on
+  int writes, empties;  // open for writing; truncated by the open
+  mode_t makes;         // the mode it is created with when it is not there yet
   char *path;
 };
 
@@ -332,7 +333,7 @@ int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t *fa, int fd, int
   struct child *child = error || fd == newfd ? NULL : child_for(fa);
   if (child) {
     const struct descriptor *source = changed(child, fd);
-    changes(child, (struct descriptor){.fd = newfd, .writes = source && source->writes, .makes = source && source->makes, .path = descriptor_path(child, fd)});
+    changes(child, (struct descriptor){.fd = newfd, .writes = source && source->writes, .path = descriptor_path(child, fd)});
   }
   return error;
 }
@@ -342,7 +343,8 @@ int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t *fa, int fd, con
   if (!real) real = (int (*)(posix_spawn_file_actions_t *, int, const char *, int, mode_t))dlsym(RTLD_NEXT, "posix_spawn_file_actions_addopen");
   int error = real(fa, fd, path, flags, mode);
   struct child *child = error ? NULL : child_for(fa);
-  if (child) changes(child, (struct descriptor){.fd = fd, .writes = (flags & O_ACCMODE) != O_RDONLY, .makes = (flags & O_CREAT) && (mode & 0111), .path = child_path(child, path)});
+  if (child) changes(child, (struct descriptor){.fd = fd, .writes = (flags & O_ACCMODE) != O_RDONLY, .empties = (flags & O_TRUNC) != 0,
+                                                  .makes = flags & O_CREAT ? mode : 0, .path = child_path(child, path)});
   return error;
 }
 
@@ -405,16 +407,43 @@ static const char *from_here(const char *path, const posix_spawn_file_actions_t 
   return n < PATH_MAX ? out : NULL;
 }
 
-// Whether the child has the file at `here` open for writing when it starts a program: ETXTBSY, if it is this one
-static int child_writes(const posix_spawn_file_actions_t *fa, const char *here) {
+static mode_t current_umask(void) {
+  unsigned mask = 0;
+  char line[256];
+  FILE *status = fopen("/proc/self/status", "re");
+  while (status && fgets(line, sizeof line, status) && sscanf(line, "Umask: %o", &mask) != 1) {}
+  if (status) fclose(status);
+  return (mode_t)mask;
+}
+
+// Whether a file that is created as `missing` with `mode` may be executed by the one who creates it
+static int made_executable(const char *missing, mode_t mode) {
+  char folder[PATH_MAX];
+  struct statvfs vfs;
+  snprintf(folder, sizeof folder, "%s", missing);
+  char *slash = strrchr(folder, '/');
+  if (slash) slash[slash == folder] = 0;
+  return (mode & ~current_umask() & (geteuid() == 0 ? 0111 : 0100)) && !(statvfs(slash ? folder : ".", &vfs) == 0 && (vfs.f_flag & ST_NOEXEC));
+}
+
+// Whether the file actions make an executable file at `here` one that the kernel refuses with an error that ends a search
+// along PATH: open for writing when it is to start (ETXTBSY), or emptied or created by them (ENOEXEC).
+static int child_spoils(const posix_spawn_file_actions_t *fa, const char *here) {
   const struct child *child = here ? child_of(fa) : NULL;
   struct stat file, open;
+  char missing[PATH_MAX], made[PATH_MAX];
   int there = child && stat(here, &file) == 0;
+  // for a file that is not there, realpath() leaves the path it would have
+  if (child && !there && (errno != ENOENT || realpath(here, missing) || errno != ENOENT)) return 0;
   for (int i = 0; child && i < child->n; i++) {
     const struct descriptor *change = &child->changes[i];
-    if (!change->writes || !change->path || changed(child, change->fd) != change) continue;
-    if (there ? stat(change->path, &open) == 0 && open.st_dev == file.st_dev && open.st_ino == file.st_ino
-              : change->makes && !strcmp(change->path, here)) return 1;
+    if (!change->path) continue;
+    if (there) {
+      if ((change->empties || (change->writes && changed(child, change->fd) == change)) &&
+          stat(change->path, &open) == 0 && open.st_dev == file.st_dev && open.st_ino == file.st_ino) return 1;
+    } else if (change->makes && !realpath(change->path, made) && errno == ENOENT && !strcmp(made, missing) && made_executable(missing, change->makes)) {
+      return 1;
+    }
   }
   return 0;
 }
@@ -429,10 +458,10 @@ static int too_long(const posix_spawn_file_actions_t *fa) {
   return 0;
 }
 
-// The same for a spawn, with the file at `here` from here
+// The same for a spawn, with the file at `here` from here. One its own file actions spoil is left to the kernel to refuse.
 static const char *spawn_handler_of(const char *here, const posix_spawn_file_actions_t *fa, char *seen) {
   const char *handler = handler_of(here, seen);
-  return handler && !strcmp(handler, APPIMAGE_HANDLER) && child_writes(fa, here) ? busy : handler;
+  return handler && child_spoils(fa, here) ? NULL : handler;
 }
 
 static int spawn_handler(const char *handler, pid_t *pid, const char *path, const char *seen, const posix_spawn_file_actions_t *fa,
@@ -545,12 +574,16 @@ static int refused(int error) {
   }
 }
 
-// RUN_STARTS when `path` is a file the caller may execute
-static int executable_file(const char *path) {
+// RUN_STARTS when `path` is a file the caller may execute, and its file actions `fa` leave it one
+static int executable_file(const char *path, const posix_spawn_file_actions_t *fa) {
   struct stat st;
-  if (stat(path, &st) != 0) return refused(errno);
+  if (stat(path, &st) != 0) {
+    int error = errno;
+    return child_spoils(fa, path) ? RUN_ENDS : refused(error);
+  }
   if (!S_ISREG(st.st_mode)) return RUN_SKIPPED;  // EACCES
-  return access_now(path) == 0 ? RUN_STARTS : refused(errno);
+  if (access_now(path) != 0) return refused(errno);
+  return child_spoils(fa, path) ? RUN_ENDS : RUN_STARTS;
 }
 
 #if defined(__aarch64__)
@@ -564,7 +597,7 @@ static int interpreter_runs(const char *name, const posix_spawn_file_actions_t *
   char joined[PATH_MAX];
   const char *interp = from_here(name, fa, joined);
   if (!interp) return RUN_ENDS;
-  int found = executable_file(interp);
+  int found = executable_file(interp, fa);
   if (found != RUN_STARTS) return found;
   if (!elf) return how_it_runs(interp, fa, depth + 1);
   int fd = open(interp, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
@@ -578,7 +611,7 @@ static int interpreter_runs(const char *name, const posix_spawn_file_actions_t *
 // `path` is seen from here
 static int how_it_runs(const char *path, const posix_spawn_file_actions_t *fa, int depth) {
   if (depth > 5) return RUN_ENDS;  // ELOOP, as the kernel counts nested interpreters
-  int found = executable_file(path);
+  int found = executable_file(path, fa);
   if (found != RUN_STARTS) return found;
   int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
   if (fd < 0) return RUN_STARTS;  // execute-only: the kernel starts it all the same
@@ -615,7 +648,7 @@ static int how_it_runs(const char *path, const posix_spawn_file_actions_t *fa, i
       break;
     }
   }
-  if (result == RUN_SKIPPED && (being_written(fd) || child_writes(fa, path))) result = RUN_ENDS;
+  if (result == RUN_SKIPPED && being_written(fd)) result = RUN_ENDS;
   close(fd);
   return result;
 }
@@ -628,9 +661,7 @@ static int stops_search(const char *candidate, void *data) {
   char joined[PATH_MAX];
   const char *here = from_here(candidate, search->fa, joined);
   if (!here) return -1;
-  struct stat st;
-  int made = search->fa && stat(here, &st) != 0 && errno == ENOENT && child_writes(search->fa, here);
-  if (!made && !routed_appimage(here, NULL) && how_it_runs(here, search->fa, 0) == RUN_SKIPPED) return 0;
+  if (!routed_appimage(here, NULL) && how_it_runs(here, search->fa, 0) == RUN_SKIPPED) return 0;
   snprintf(search->out, PATH_MAX, "%s", candidate);
   return 1;
 }
