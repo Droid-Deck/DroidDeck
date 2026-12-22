@@ -6,6 +6,7 @@ import android.os.Looper
 import com.droiddeck.launcher.core.SteamIntegration
 import com.droiddeck.launcher.frontend.GameRequest
 import com.droiddeck.launcher.session.LaunchCoordinator
+import com.droiddeck.launcher.session.LaunchTicket
 import com.droiddeck.launcher.session.QueuedLaunch
 import com.droiddeck.launcher.session.SessionService
 import java.time.Duration
@@ -186,6 +187,28 @@ class FrontEndIntentSupersedeTest {
         } finally {
             ReflectionHelpers.getField<Handler>(activity, "ui").removeCallbacks(poll)
         }
+    }
+
+    @Test
+    fun aSupersededPreparationKeepsTheMarkerOfTheNewerOne() {
+        val older = coordinator.beginLaunch()
+        val newer = coordinator.beginLaunch()
+        ReflectionHelpers.callInstanceMethod<Void>(activity, "setPreparingLaunches",
+            ReflectionHelpers.ClassParameter.from(Map::class.java, mapOf("game" to newer)))
+
+        finishPreparing(older)
+        assertEquals(mapOf("game" to newer), preparing())
+        finishPreparing(newer)
+        assertTrue(preparing().isEmpty())
+    }
+
+    private fun preparing(): Map<String, LaunchTicket> =
+        ReflectionHelpers.callInstanceMethod(activity, "getPreparingLaunches")
+
+    private fun finishPreparing(ticket: LaunchTicket) {
+        ReflectionHelpers.callInstanceMethod<Void>(activity, "finishPreparing",
+            ReflectionHelpers.ClassParameter.from(String::class.java, "game"),
+            ReflectionHelpers.ClassParameter.from(LaunchTicket::class.java, ticket))
     }
 
     private fun supersede() {
