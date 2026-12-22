@@ -5283,4 +5283,21 @@
         <item quantity="one">Questa installazione può eliminare %d stato salvato. Per mantenere i progressi, annulla, carica lo stato e salva nel gioco. I salvataggi normali nel gioco non sono interessati.</item>
         <item quantity="other">Questa installazione può eliminare %d stati salvati. Per mantenere i progressi, annulla, carica ogni stato e salva nel gioco. I salvataggi normali nel gioco non sono interessati.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Vibrazione del controller virtuale</string>
+    <string name="ctrl_virtual_haptics_hint">Vibra anche con i comandi su schermo sopra il gioco, con l\'intensità di ogni pulsante impostata nell\'editor del layout. I comandi del secondo schermo vibrano sempre.</string>
+    <string name="ctrl_rumble_left_min">Minimo del motore sinistro</string>
+    <string name="ctrl_rumble_left_max">Massimo del motore sinistro</string>
+    <string name="ctrl_rumble_right_min">Minimo del motore destro</string>
+    <string name="ctrl_rumble_right_max">Massimo del motore destro</string>
+    <string name="ctrl_rumble_min_hint">Rafforza le vibrazioni deboli perché si sentano. Intervallo da %1$d a %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Limita la vibrazione più forte. 0 spegne questo motore.</string>
+    <string name="input_haptics_title">Vibrazione del pulsante (predefinito %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Intensità della vibrazione</string>
+    <string name="input_haptics_strength_hint">0 disattiva la vibrazione di questo pulsante</string>
+    <string name="input_haptics_duration">Durata della vibrazione</string>
+    <string name="input_haptics_off">Spenta</string>
+    <string name="input_haptics_light">Leggera</string>
+    <string name="input_haptics_crisp">Netta</string>
+    <string name="input_haptics_heavy">Forte</string>
+    <string name="input_haptics_reset">Predefinita</string>
 </resources>

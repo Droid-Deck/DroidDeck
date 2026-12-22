@@ -5210,4 +5210,21 @@
     <plurals name="upd_save_states_warning">
         <item quantity="other">本次安装可能会丢弃 %d 个即时存档。若要保留进度，请取消安装，读取每个存档并在游戏内保存。常规游戏内存档不受影响。</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">虚拟手柄震动</string>
+    <string name="ctrl_virtual_haptics_hint">游戏画面上的屏幕按键也会震动，力度采用布局编辑器中每个按键的设置。第二屏幕上的按键始终震动。</string>
+    <string name="ctrl_rumble_left_min">左马达最小值</string>
+    <string name="ctrl_rumble_left_max">左马达最大值</string>
+    <string name="ctrl_rumble_right_min">右马达最小值</string>
+    <string name="ctrl_rumble_right_max">右马达最大值</string>
+    <string name="ctrl_rumble_min_hint">增强微弱震动，使其可被感知。范围 %1$d 至 %2$d。</string>
+    <string name="ctrl_rumble_max_hint">限制最强震动。设为 0 可关闭此马达。</string>
+    <string name="input_haptics_title">按键震动（默认 %1$d，%2$d 毫秒）</string>
+    <string name="input_haptics_strength">震动强度</string>
+    <string name="input_haptics_strength_hint">设为 0 可关闭此按键的震动</string>
+    <string name="input_haptics_duration">震动时长</string>
+    <string name="input_haptics_off">关闭</string>
+    <string name="input_haptics_light">轻</string>
+    <string name="input_haptics_crisp">清脆</string>
+    <string name="input_haptics_heavy">重</string>
+    <string name="input_haptics_reset">默认</string>
 </resources>

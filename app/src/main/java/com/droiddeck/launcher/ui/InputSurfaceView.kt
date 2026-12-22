@@ -34,6 +34,8 @@ import com.droiddeck.launcher.input.pointerSubset
 import com.droiddeck.launcher.input.InputSurfaceSource
 import com.droiddeck.launcher.input.InputElementKind
 import com.droiddeck.launcher.input.InputAction
+import com.droiddeck.launcher.input.VirtualHaptics
+import com.droiddeck.launcher.input.ControllerPrefs
 import com.droiddeck.launcher.input.InputButtonIcons
 import com.droiddeck.launcher.input.InputButtonShape
 import com.droiddeck.launcher.input.InputButtonStyle
@@ -427,7 +429,12 @@ class InputSurfaceView(
         return y
     }
 
-    private fun feedback(view: View, type: Int) { if (haptics) view.performHapticFeedback(type) }
+    private fun feedback(view: View, type: Int, click: Boolean = false) {
+        val element = view.tag as? InputSurfaceElement
+        if (ControllerPrefs.virtualHapticsEnabled(context) || haptics && element != null && VirtualHaptics.tuned(element, click))
+            VirtualHaptics.playForElement(context, view, element, click = click, fallbackType = type)
+        else if (haptics) view.performHapticFeedback(type)
+    }
 
     private abstract class Surface(context: Context) : View(context) {
         var tint: Int? = null
@@ -596,7 +603,7 @@ class InputSurfaceView(
             }
             override fun onButton(button: Int, pressed: Boolean, x: Float, y: Float) { source?.gestureButton(button, pressed) }
             override fun onWheel(steps: Int) { source?.gestureWheel(steps) }
-            override fun onLongPress() { feedback(this@TrackpadView, HapticFeedbackConstants.LONG_PRESS) }
+            override fun onLongPress() { feedback(this@TrackpadView, HapticFeedbackConstants.LONG_PRESS, click = true) }
         }).apply { bounds = RectF(-1e9f, -1e9f, 1e9f, 1e9f) }
 
         private var touching = false
@@ -716,7 +723,7 @@ class InputSurfaceView(
         private fun click(down: Boolean) {
             if (clicked == down) return
             clicked = down
-            if (down) feedback(this, HapticFeedbackConstants.VIRTUAL_KEY)
+            if (down) feedback(this, HapticFeedbackConstants.VIRTUAL_KEY, click = true)
             source?.click(down)
             invalidate()
         }
@@ -863,7 +870,7 @@ class InputSurfaceView(
         private fun setClick(down: Boolean) {
             if (clicking == down) return
             clicking = down
-            if (down) feedback(this, HapticFeedbackConstants.VIRTUAL_KEY)
+            if (down) feedback(this, HapticFeedbackConstants.VIRTUAL_KEY, click = true)
             source?.click(down)
         }
 

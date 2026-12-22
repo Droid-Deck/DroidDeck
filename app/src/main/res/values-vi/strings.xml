@@ -5210,4 +5210,21 @@
     <plurals name="upd_save_states_warning">
         <item quantity="other">Lần cài đặt này có thể bỏ %d trạng thái đã lưu. Để giữ tiến trình, hãy hủy, tải trạng thái và lưu trong trò chơi. Các lần lưu trong trò chơi thông thường không bị ảnh hưởng.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Rung tay cầm ảo</string>
+    <string name="ctrl_virtual_haptics_hint">Rung cả khi dùng các nút trên màn hình phủ lên trò chơi, theo độ mạnh của từng nút trong trình chỉnh bố cục. Nút trên màn hình thứ hai luôn rung.</string>
+    <string name="ctrl_rumble_left_min">Mức tối thiểu mô-tơ trái</string>
+    <string name="ctrl_rumble_left_max">Mức tối đa mô-tơ trái</string>
+    <string name="ctrl_rumble_right_min">Mức tối thiểu mô-tơ phải</string>
+    <string name="ctrl_rumble_right_max">Mức tối đa mô-tơ phải</string>
+    <string name="ctrl_rumble_min_hint">Tăng rung yếu để bạn cảm nhận được. Khoảng %1$d đến %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Giới hạn độ rung mạnh nhất. 0 sẽ tắt mô-tơ này.</string>
+    <string name="input_haptics_title">Rung nút (mặc định %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Độ mạnh rung</string>
+    <string name="input_haptics_strength_hint">0 sẽ tắt rung cho nút này</string>
+    <string name="input_haptics_duration">Thời lượng rung</string>
+    <string name="input_haptics_off">Tắt</string>
+    <string name="input_haptics_light">Nhẹ</string>
+    <string name="input_haptics_crisp">Gọn</string>
+    <string name="input_haptics_heavy">Mạnh</string>
+    <string name="input_haptics_reset">Mặc định</string>
 </resources>

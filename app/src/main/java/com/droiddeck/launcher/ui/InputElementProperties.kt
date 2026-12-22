@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun InputElementProperties(element: InputSurfaceElement, action: InputAction? = null, onChange: (InputSurfaceElement) -> Unit) {
     val current by rememberUpdatedState(element)
@@ -108,4 +109,43 @@ internal fun InputElementProperties(element: InputSurfaceElement, action: InputA
         ToggleRow(host, "element-label", stringResource(R.string.input_show_label), null, element.showLabel) { onChange(element.copy(showLabel = it)) }
     SliderRow(stringResource(R.string.ctrl_opacity), null, (element.opacity * 100).roundToInt().coerceIn(20, 100), 20..100, step = 5,
         format = { "$it%" }, modifier = Modifier.testTag("setting-element-opacity")) { onChange(element.copy(opacity = it / 100f)) }
+
+    val hapticContext = LocalContext.current
+    val editClick = element.hasClick
+    val effectiveHaptic = VirtualHaptics.effectiveSpec(element, click = editClick)
+    val defaultHaptic = VirtualHaptics.defaultFor(element, click = editClick)
+    fun applyHaptic(amp: Int, ms: Int, preferPrimitive: Boolean = false) {
+        val clampedAmp = amp.coerceIn(0, 255)
+        val clampedMs = ms.coerceIn(2, 40)
+        onChange(element.copy(hapticAmplitude = clampedAmp, hapticDurationMs = clampedMs))
+        if (clampedAmp > 0) VirtualHaptics.play(hapticContext, null, clampedAmp, clampedMs, preferPrimitive = preferPrimitive)
+    }
+    Spacer(Modifier.height(8.dp))
+    Text(stringResource(R.string.input_haptics_title, defaultHaptic.amp, defaultHaptic.ms),
+        style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+    val offLabel = stringResource(R.string.input_haptics_off)
+    SliderRow(stringResource(R.string.input_haptics_strength),
+        stringResource(R.string.input_haptics_strength_hint),
+        effectiveHaptic.amp, 0..255, step = VirtualHaptics.AMP_STEP,
+        format = { if (it == 0) offLabel else "$it" },
+        modifier = Modifier.testTag("setting-element-haptic-amp")) { amp ->
+        applyHaptic(amp, effectiveHaptic.ms)
+    }
+    SliderRow(stringResource(R.string.input_haptics_duration), null,
+        effectiveHaptic.ms, 2..40, step = VirtualHaptics.MS_STEP,
+        format = { "${it}ms" },
+        modifier = Modifier.testTag("setting-element-haptic-ms")) { ms ->
+        applyHaptic(effectiveHaptic.amp, ms)
+    }
+    FlowRow(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SecondaryButton(offLabel) { applyHaptic(VirtualHaptics.PRESET_OFF.amp, VirtualHaptics.PRESET_OFF.ms) }
+        SecondaryButton(stringResource(R.string.input_haptics_light)) { applyHaptic(VirtualHaptics.PRESET_LIGHT.amp, VirtualHaptics.PRESET_LIGHT.ms) }
+        SecondaryButton(stringResource(R.string.input_haptics_crisp)) { applyHaptic(VirtualHaptics.PRESET_CRISP.amp, VirtualHaptics.PRESET_CRISP.ms) }
+        SecondaryButton(stringResource(R.string.input_haptics_heavy)) { applyHaptic(VirtualHaptics.PRESET_HEAVY.amp, VirtualHaptics.PRESET_HEAVY.ms) }
+        SecondaryButton(stringResource(R.string.input_haptics_reset)) {
+            onChange(element.copy(hapticAmplitude = null, hapticDurationMs = null))
+            if (defaultHaptic.amp > 0) VirtualHaptics.play(hapticContext, null, defaultHaptic.amp, defaultHaptic.ms)
+        }
+    }
 }
