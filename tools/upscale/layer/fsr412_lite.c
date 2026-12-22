@@ -7,6 +7,7 @@
 #include "fsr412_lite.h"
 #include "fsr4_qnn.h"
 #include "fsr_gpu_timer.h"
+#include "fsr_npu_guard.h"
 
 #include "dd_upscale_compat.h"
 #include <errno.h>
@@ -261,6 +262,7 @@ struct WlFsr412Lite {
     uint32_t npu_slot_epoch[2];
     // Set once both slots held a result: a failed job then always has one to stand in for its output.
     volatile int npu_out_ready;
+    WlNpuGuard npu_guard;
     uint32_t npu_jobs_failed;   // NPU jobs that failed or timed out (worker adds, recording thread reads)
     uint32_t npu_fail_seen;     // recording thread: npu_jobs_failed at the last frame
     uint32_t npu_fail_frames;   // recording thread: frames left whose reason names a failed NPU job
@@ -615,6 +617,24 @@ static int l4_npu_out_has(WlFsr412Lite *c, int s, uint32_t e) {
     return __atomic_load_n(&c->npu_out_pub[s], __ATOMIC_ACQUIRE) == (((uint64_t)e << 1) | 1u);
 }
 
+static int l4_npu_resume(WlFsr412Lite *c) {
+    pthread_mutex_lock(&c->npu_mu);
+    const int idle = c->npu_q_head == c->npu_q_tail && !c->npu_guard.busy;
+    if (idle) {
+        for (int s = 0; s < 2; s++) {
+            c->npu_out_ok[s] = 0;
+            __atomic_store_n(&c->npu_out_pub[s], 0u, __ATOMIC_RELEASE);
+            c->npu_slot_submitted[s] = 0;
+            c->npu_slot_meta_valid[s] = 0;
+        }
+        __atomic_store_n(&c->npu_out_ready, 0, __ATOMIC_RELEASE);
+        wl_npu_guard_resume(&c->npu_guard);
+    }
+    pthread_mutex_unlock(&c->npu_mu);
+    if (idle) L4_LOGI("FSR 4.1.2 Lite NPU resumes");
+    return idle;
+}
+
 static void *l4_npu_exec_worker(void *arg) {
     WlFsr412Lite *c = (WlFsr412Lite *)arg;
     wl_fsr4_pin_worker_non_prime("fsr412_lite_npu");
@@ -672,6 +692,7 @@ static void *l4_npu_exec_worker(void *arg) {
         uint32_t seq = c->npu_q_seq[qi];
         uint32_t epoch = c->npu_q_epoch[qi];
         c->npu_q_head++;
+        c->npu_guard.busy = 1;
         pthread_mutex_unlock(&c->npu_mu);
 
         // Align HTP power profile to Sync vs Async and wake cleanly from idle vote drop
@@ -746,18 +767,9 @@ static void *l4_npu_exec_worker(void *arg) {
             }
         } else if (c->npu_retire_buf.mapped) {
             // Async mode: 1 ms initial sleep + 250 us adaptive poll (~99% fewer CPU timer wakeups!)
-            volatile uint32_t *rp = (volatile uint32_t *)c->npu_retire_buf.mapped;
             // GPU-wait mode: nothing blocks on the CPU here, so allow ~2 s for a slow or queued-up GPU frame.
-            const int max_iter = c->gpu_wait ? 8000 : 1000;
-            for (int iter = 0; iter < max_iter && !c->npu_stop; iter++) {
-                uint32_t cur_seq = __atomic_load_n(&rp[slot], __ATOMIC_ACQUIRE);
-                if ((int32_t)(cur_seq - seq) >= 0) {
-                    gpu_ready = 1;
-                    break;
-                }
-                struct timespec ts = { 0, (iter == 0) ? 1000000L : 250000L };
-                clock_nanosleep(CLOCK_MONOTONIC, 0, &ts, NULL);
-            }
+            gpu_ready = wl_npu_guard_wait_prepass(&c->npu_guard, &c->vk, c->npu_retire_buf.mapped, c->ev_done,
+                                                  slot, seq, c->gpu_wait, &c->npu_stop);
         }
 
         int exec_ok = 0;
@@ -828,14 +840,11 @@ static void *l4_npu_exec_worker(void *arg) {
             if (exec_ok) { exec_fail_run = 0u; timeout_run = 0u; }
             else if (prepass_timeout) timeout_run++;
             else { exec_fail_run++; timeout_run = 0u; }
-            int has_out = c->npu_stop ? 0 : l4_npu_settle_out(c, slot, seq, epoch, gpu_ready && c->npu_qnn, exec_ok);
-            if (timeout_run >= L4_NPU_FAIL_MAX) {
-                __atomic_store_n(&c->npu_out_ready, 0, __ATOMIC_RELEASE);
-                for (int i = 0; i < 2; i++) {
-                    c->npu_out_ok[i] = 0;
-                    __atomic_store_n(&c->npu_out_pub[i], 0u, __ATOMIC_RELEASE);
-                }
-                has_out = 0;
+            const int has_out = c->npu_stop ? 0 : l4_npu_settle_out(c, slot, seq, epoch, gpu_ready && c->npu_qnn, exec_ok);
+            wl_npu_guard_job_done(&c->npu_guard, slot, seq, !is_sync && prepass_timeout, exec_ok);
+            if (timeout_run >= L4_NPU_FAIL_MAX && wl_npu_guard_pause(&c->npu_guard)) {
+                L4_LOGW("FSR 4.1.2 Lite NPU jobs waited too long for the GPU %u times in a row, GPU DP4a stands in until it catches up",
+                        timeout_run);
             }
             if (!exec_ok) {
                 const uint32_t n = __atomic_add_fetch(&c->npu_jobs_failed, 1u, __ATOMIC_RELAXED);
@@ -864,6 +873,7 @@ static void *l4_npu_exec_worker(void *arg) {
         pthread_mutex_lock(&c->npu_mu);
         c->npu_slot_ok[slot] = exec_ok;
         c->npu_slot_done[slot] = 1;
+        c->npu_guard.busy = 0;
         pthread_cond_broadcast(&c->npu_done_cv);
         pthread_mutex_unlock(&c->npu_mu);
     }
@@ -1446,6 +1456,14 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
         } else if (st == 2) {
             if (l4_bind_npu_vk(c)) active_npu = 1;
         }
+    }
+
+    int npu_resting = 0;
+    if (active_npu && wl_npu_guard_paused(&c->npu_guard) &&
+        (!wl_npu_guard_caught_up(&c->npu_guard, c->npu_retire_buf.mapped) ||
+         !l4_npu_resume(c))) {
+        npu_resting = 1;
+        active_npu = 0;
     }
 
     wl_retire_poll(vk->retire);
@@ -2048,6 +2066,7 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
                        VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
     }
 
+    if (npu_resting) wl_npu_guard_mark(&c->npu_guard, vk, cb, c->npu_retire_buf.buf);
     wl_gpu_timer_end(&c->timer, vk, cb, tslot);
 
     c->dispatches++;
@@ -2068,9 +2087,9 @@ int wl_fsr412_lite_dispatch(WlFsr412Lite *c, VkCommandBuffer cb,
     if (out_reason) {
         if (npu_out && c->npu_fail_frames) *out_reason = use_sync ? "ok_fsr412_lite_npu_sync_job_failed" : "ok_fsr412_lite_npu_async_job_failed";
         else if (npu_out) *out_reason = use_sync ? "ok_fsr412_lite_npu_sync" : "ok_fsr412_lite_npu_async";
-        else if ((npu_job || active_npu || npu_q_full) && c->npu_fail_frames) *out_reason = "ok_fsr412_lite_gpu_npu_job_failed";
+        else if ((npu_job || active_npu || npu_resting || npu_q_full) && c->npu_fail_frames) *out_reason = "ok_fsr412_lite_gpu_npu_job_failed";
         else if (npu_job) *out_reason = "ok_fsr412_lite_gpu_npu_warmup";
-        else if (active_npu || npu_q_full) *out_reason = "ok_fsr412_lite_gpu_npu_busy";
+        else if (active_npu || npu_resting || npu_q_full) *out_reason = "ok_fsr412_lite_gpu_npu_busy";
         else if (color_no_copy) *out_reason = "ok_fsr412_lite_gpu_color_no_transfer";
         else if (use_npu && __atomic_load_n(&c->npu_init_state, __ATOMIC_ACQUIRE) < 0) *out_reason = "ok_fsr412_lite_gpu_npu_failed";
         else if (use_npu) *out_reason = "ok_fsr412_lite_gpu_while_npu_init";

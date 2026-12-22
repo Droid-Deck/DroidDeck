@@ -14,6 +14,7 @@
 #include "fsr411_full_gpu.h"
 #include "fsr4_qnn.h"
 #include "fsr_gpu_timer.h"
+#include "fsr_npu_guard.h"
 
 #include "dd_upscale_compat.h"
 #include <errno.h>
@@ -182,6 +183,7 @@ struct WlFsr411FullGpu {
     uint32_t npu_slot_epoch[2];
     // Set once both slots held a result: a failed job then always has one to stand in for its output.
     volatile int npu_out_ready;
+    WlNpuGuard npu_guard;
     uint32_t npu_jobs_failed;   // NPU jobs that failed or timed out (worker adds, recording thread reads)
     uint32_t npu_fail_seen;     // recording thread: npu_jobs_failed at the last frame
     uint32_t npu_fail_frames;   // recording thread: frames left whose reason names a failed NPU job
@@ -588,6 +590,24 @@ static int f411_npu_out_has(WlFsr411FullGpu *p, int s, uint32_t e) {
     return __atomic_load_n(&p->npu_out_pub[s], __ATOMIC_ACQUIRE) == (((uint64_t)e << 1) | 1u);
 }
 
+static int f411_npu_resume(WlFsr411FullGpu *p) {
+    pthread_mutex_lock(&p->npu_mu);
+    const int idle = p->npu_q_head == p->npu_q_tail && !p->npu_guard.busy;
+    if (idle) {
+        for (int s = 0; s < 2; s++) {
+            p->npu_out_ok[s] = 0;
+            __atomic_store_n(&p->npu_out_pub[s], 0u, __ATOMIC_RELEASE);
+            p->npu_slot_submitted[s] = 0;
+            p->npu_slot_meta_valid[s] = 0;
+        }
+        __atomic_store_n(&p->npu_out_ready, 0, __ATOMIC_RELEASE);
+        wl_npu_guard_resume(&p->npu_guard);
+    }
+    pthread_mutex_unlock(&p->npu_mu);
+    if (idle) F411_LOGI("FSR 4.1.1 Full NPU resumes");
+    return idle;
+}
+
 static void *f411_npu_exec_worker(void *arg) {
     WlFsr411FullGpu *p = (WlFsr411FullGpu *)arg;
     wl_fsr4_pin_worker_non_prime("fsr411_full_npu");
@@ -645,6 +665,7 @@ static void *f411_npu_exec_worker(void *arg) {
         uint32_t seq = p->npu_q_seq[qi];
         uint32_t epoch = p->npu_q_epoch[qi];
         p->npu_q_head++;
+        p->npu_guard.busy = 1;
         pthread_mutex_unlock(&p->npu_mu);
 
         // Align HTP power profile to Sync vs Async and wake cleanly from idle vote drop
@@ -719,18 +740,9 @@ static void *f411_npu_exec_worker(void *arg) {
             }
         } else if (p->npu_retire_buf.mapped) {
             // Async mode: 1 ms initial sleep + 250 us adaptive poll (~99% fewer CPU timer wakeups!)
-            volatile uint32_t *rp = (volatile uint32_t *)p->npu_retire_buf.mapped;
             // GPU-wait mode: nothing blocks on the CPU here, so allow ~2 s for a slow or queued-up GPU frame.
-            const int max_iter = p->gpu_wait ? 8000 : 1000;
-            for (int iter = 0; iter < max_iter && !p->npu_stop; iter++) {
-                uint32_t cur_seq = __atomic_load_n(&rp[slot], __ATOMIC_ACQUIRE);
-                if ((int32_t)(cur_seq - seq) >= 0) {
-                    gpu_ready = 1;
-                    break;
-                }
-                struct timespec ts = { 0, (iter == 0) ? 1000000L : 250000L };
-                clock_nanosleep(CLOCK_MONOTONIC, 0, &ts, NULL);
-            }
+            gpu_ready = wl_npu_guard_wait_prepass(&p->npu_guard, &p->vk, p->npu_retire_buf.mapped, p->ev_done,
+                                                  slot, seq, p->gpu_wait, &p->npu_stop);
         }
 
         int exec_ok = 0;
@@ -802,14 +814,11 @@ static void *f411_npu_exec_worker(void *arg) {
             if (exec_ok) { exec_fail_run = 0u; timeout_run = 0u; }
             else if (prepass_timeout) timeout_run++;
             else { exec_fail_run++; timeout_run = 0u; }
-            int has_out = p->npu_stop ? 0 : f411_npu_settle_out(p, slot, seq, epoch, gpu_ready && p->npu_qnn, exec_ok);
-            if (timeout_run >= F411_NPU_FAIL_MAX) {
-                __atomic_store_n(&p->npu_out_ready, 0, __ATOMIC_RELEASE);
-                for (int i = 0; i < 2; i++) {
-                    p->npu_out_ok[i] = 0;
-                    __atomic_store_n(&p->npu_out_pub[i], 0u, __ATOMIC_RELEASE);
-                }
-                has_out = 0;
+            const int has_out = p->npu_stop ? 0 : f411_npu_settle_out(p, slot, seq, epoch, gpu_ready && p->npu_qnn, exec_ok);
+            wl_npu_guard_job_done(&p->npu_guard, slot, seq, !is_sync && prepass_timeout, exec_ok);
+            if (timeout_run >= F411_NPU_FAIL_MAX && wl_npu_guard_pause(&p->npu_guard)) {
+                F411_LOGW("FSR 4.1.1 Full NPU jobs waited too long for the GPU %u times in a row, GPU DP4a stands in until it catches up",
+                        timeout_run);
             }
             if (!exec_ok) {
                 const uint32_t n = __atomic_add_fetch(&p->npu_jobs_failed, 1u, __ATOMIC_RELAXED);
@@ -838,6 +847,7 @@ static void *f411_npu_exec_worker(void *arg) {
         pthread_mutex_lock(&p->npu_mu);
         p->npu_slot_ok[slot] = exec_ok;
         p->npu_slot_done[slot] = 1;
+        p->npu_guard.busy = 0;
         pthread_cond_broadcast(&p->npu_done_cv);
         pthread_mutex_unlock(&p->npu_mu);
     }
@@ -1481,6 +1491,13 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
             active_npu = 1;
         }
     }
+    int npu_resting = 0;
+    if (active_npu && wl_npu_guard_paused(&p->npu_guard) &&
+        (!wl_npu_guard_caught_up(&p->npu_guard, p->npu_retire_buf.mapped) ||
+         !f411_npu_resume(p))) {
+        npu_resting = 1;
+        active_npu = 0;
+    }
     // Sync alternates both ping-pong slots and needs every event. Without them run on the GPU, not Async.
     int use_sync = active_npu && npu_sync && p->vk.CmdSetEvent && p->vk.CmdWaitEvents &&
                    p->vk.SetEvent && p->vk.ResetEvent && p->vk.GetEventStatus &&
@@ -1522,7 +1539,7 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
     WlRetireToken tok = wl_retire_mark(p->vk.retire, cb);
 
     // NPU graph uses performance (1080p) weights; GPU mode selects quality or performance by ratio
-    int preset = (active_npu || npu_q_full || color_no_copy) ? 1 : ((frame_ow * 10u >= rw * 18u) ? 1 : 0);
+    int preset = (active_npu || npu_resting || npu_q_full || color_no_copy) ? 1 : ((frame_ow * 10u >= rw * 18u) ? 1 : 0);
     if (!f411_load_preset(p, preset)) {
         if (!active_npu && f411_load_preset(p, preset ^ 1)) {
             preset ^= 1;
@@ -2271,6 +2288,7 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
     f411_img_bar2(p, cb, motion_img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, m_old,
                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
 
+    if (npu_resting) wl_npu_guard_mark(&p->npu_guard, &p->vk, cb, p->npu_retire_buf.buf);
     wl_gpu_timer_end(&p->timer, &p->vk, cb, tslot);
     p->last_preset = preset;
     p->dispatches++;
@@ -2291,9 +2309,9 @@ int wl_fsr411_full_gpu_dispatch(WlFsr411FullGpu *p, VkCommandBuffer cb,
     if (out_reason) {
         if (npu_out && p->npu_fail_frames) *out_reason = use_sync ? "ok_fsr411_full_npu_sync_job_failed" : "ok_fsr411_full_npu_async_job_failed";
         else if (npu_out) *out_reason = use_sync ? "ok_fsr411_full_npu_sync" : "ok_fsr411_full_npu_async";
-        else if ((npu_job || active_npu || npu_q_full) && p->npu_fail_frames) *out_reason = "ok_fsr411_full_gpu_npu_job_failed";
+        else if ((npu_job || active_npu || npu_resting || npu_q_full) && p->npu_fail_frames) *out_reason = "ok_fsr411_full_gpu_npu_job_failed";
         else if (npu_job) *out_reason = "ok_fsr411_full_gpu_npu_warmup";
-        else if (active_npu || npu_q_full) *out_reason = "ok_fsr411_full_gpu_npu_busy";
+        else if (active_npu || npu_resting || npu_q_full) *out_reason = "ok_fsr411_full_gpu_npu_busy";
         else if (color_no_copy) *out_reason = "ok_fsr411_full_gpu_color_no_transfer";
         else if (use_npu && __atomic_load_n(&p->npu_init_state, __ATOMIC_ACQUIRE) < 0) *out_reason = "ok_fsr411_full_gpu_npu_failed";
         else *out_reason = (preset == 0) ? "ok_fsr411_full_gpu_qual" : "ok_fsr411_full_gpu_perf";
