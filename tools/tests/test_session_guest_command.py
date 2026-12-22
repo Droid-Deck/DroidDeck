@@ -47,8 +47,11 @@ class SessionGuestCommandTest(unittest.TestCase):
         source = SERVICE.read_text()
         mounts = source.index("val binds = sessionBinds(")
         identity = source.index("SteamDeckIdentity.binds(")
-        self.assertLess(mounts, identity)
-        self.assertLess(identity, source.index("ProotFastPath.key(", mounts))
+        key = source.index("ProotFastPath.key(", mounts)
+        capacity = " ".join(source[mounts:identity].split())
+        self.assertIn("val room = if (enabled && fastPath) { ProotFastPath.MAX_BINDS - "
+                      "LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size", capacity)
+        self.assertRegex(source[identity:key], r"^SteamDeckIdentity\.binds\([^{}]*,\s*enabled,\s*room,?\s*\)")
 
     def test_env_is_the_executable_for_every_package(self):
         for package in PACKAGES:
