@@ -229,7 +229,8 @@ class HelperTest(unittest.TestCase):
 
     def test_auto_stays_off_on_the_gpu_and_until_the_web_helper_runs(self):
         self.assertEqual(self.assert_idle(self.helper(), software=False), [LIVE["DOWNLOAD_PAUSE_UNDO_JS"]])
-        self.assertEqual(self.assert_idle(self.helper(), software=None), [], "nothing before Auto is decided")
+        self.assertEqual(self.assert_idle(self.helper(), software=None), [LIVE["DOWNLOAD_PAUSE_UNDO_JS"]],
+                         "recover an owned pause before Auto is decided")
 
     def test_auto_turns_both_on_for_a_software_web_helper(self):
         helper = self.helper()
