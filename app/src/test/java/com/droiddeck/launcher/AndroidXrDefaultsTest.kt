@@ -158,7 +158,7 @@ class AndroidXrDefaultsTest {
             assertEquals(null, QuestSteamVrLaunch.claimRequest(dir))
             assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir, 100))
             assertTrue(QuestSteamVrLaunch.receiverChecked(100, ready = true))
-            QuestSteamVrLaunch.guestAccepted(100)
+            QuestSteamVrLaunch.guestResult(100, SteamVr.XrStart.STARTED)
             QuestSteamVrLaunch.beginSession(dir, 9, true, 700)
             assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir))
         } finally {
@@ -176,12 +176,12 @@ class AndroidXrDefaultsTest {
                 assertEquals(stamp, QuestSteamVrLaunch.claimRequest(dir, stamp))
                 assertTrue(QuestSteamVrLaunch.receiverChecked(stamp, ready = true))
             }
-            QuestSteamVrLaunch.guestAccepted(100)
+            QuestSteamVrLaunch.guestResult(100, SteamVr.XrStart.STARTED)
             QuestSteamVrLaunch.beginSession(dir, 9, true, 300)
             assertEquals(200L, QuestSteamVrLaunch.pendingRetry(dir))
             assertEquals(200L, QuestSteamVrLaunch.claimRequest(dir, 200))
             assertTrue(QuestSteamVrLaunch.receiverChecked(200, ready = true))
-            QuestSteamVrLaunch.menuRequest(400)
+            QuestSteamVrLaunch.menuRequest(400, starting = false)
             QuestSteamVrLaunch.beginSession(dir, 9, true, 500)
             assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir))
         } finally {
@@ -205,10 +205,69 @@ class AndroidXrDefaultsTest {
             assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir, 100))
             assertTrue(QuestSteamVrLaunch.receiverChecked(100, ready = true))
             QuestSteamVrLaunch.beginSession(dir, 9, true, 300)
-            QuestSteamVrLaunch.guestAccepted(100)
+            QuestSteamVrLaunch.guestResult(100, SteamVr.XrStart.STARTED)
             assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir))
             File(dir, "xr-request").writeText("100")
             assertEquals(null, QuestSteamVrLaunch.claimRequest(dir))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun aLibraryClickLeftUnclaimedDuringStandbyExpiresAtTheWindowBoundary() {
+        val dir = Files.createTempDirectory("quest-standby").toFile()
+        try {
+            val request = File(dir, "xr-request")
+            request.writeText("100")
+            assertEquals(null, QuestSteamVrLaunch.claimRequest(dir, now = 300_000_000_101L))
+            assertFalse(request.exists())
+            assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, 300_000_000_101L))
+            request.writeText("200")
+            assertEquals(200L, QuestSteamVrLaunch.claimRequest(dir, now = 300_000_000_200L))
+            assertTrue(QuestSteamVrLaunch.receiverChecked(200, ready = true))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun guestRefusalReturnsOnlyTheRetainedClickAndWaitsForConfirmation() {
+        val dir = Files.createTempDirectory("quest-declined").toFile()
+        try {
+            QuestSteamVrLaunch.beginSession(dir, 9, true, 50)
+            File(dir, "xr-request").writeText("100")
+            assertEquals(null, QuestSteamVrLaunch.claimRequest(dir, now = 150, ready = { false }))
+            for (failure in listOf(SteamVr.XrStart.REJECTED, SteamVr.XrStart.BUSY, SteamVr.XrStart.FAILED)) {
+                assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir, 100, now = 200))
+                assertTrue(QuestSteamVrLaunch.receiverChecked(100, ready = true))
+                QuestSteamVrLaunch.guestResult(100, SteamVr.XrStart.LOCK_TIMEOUT)
+                assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, 250))
+                QuestSteamVrLaunch.guestResult(100, failure)
+                assertEquals(100L, QuestSteamVrLaunch.pendingRetry(dir, 300))
+                assertEquals(null, QuestSteamVrLaunch.claimRequest(dir, now = 300))
+            }
+            QuestSteamVrLaunch.cancelRetry(100)
+            QuestSteamVrLaunch.guestResult(100, SteamVr.XrStart.FAILED)
+            assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, 400))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun refusedMenuStartRetainsTheOfferUntilAnotherLaunchSucceeds() {
+        val dir = Files.createTempDirectory("quest-menu-refused").toFile()
+        try {
+            QuestSteamVrLaunch.beginSession(dir, 9, true, 50)
+            File(dir, "xr-request").writeText("100")
+            assertEquals(null, QuestSteamVrLaunch.claimRequest(dir, now = 150, ready = { false }))
+            QuestSteamVrLaunch.menuRequest(200, starting = true)
+            assertEquals(100L, QuestSteamVrLaunch.pendingRetry(dir, 250))
+            QuestSteamVrLaunch.guestResult(200, SteamVr.XrStart.REJECTED)
+            QuestSteamVrLaunch.beginSession(dir, 9, true, 300)
+            assertEquals(100L, QuestSteamVrLaunch.pendingRetry(dir, 350))
+            QuestSteamVrLaunch.menuRequest(400, starting = true)
+            QuestSteamVrLaunch.guestResult(400, SteamVr.XrStart.STARTED)
+            assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, 450))
+            assertFalse(File(dir, "xr-retry-ns").exists())
         } finally {
             dir.deleteRecursively()
         }
@@ -239,7 +298,7 @@ class AndroidXrDefaultsTest {
             assertFalse(QuestSteamVrLaunch.takeInterruption(dir))
             assertEquals(null, QuestSteamVrLaunch.claimRequest(dir))
             QuestSteamVrLaunch.menuStartInterrupted(150)
-            QuestSteamVrLaunch.menuRequest(200)
+            QuestSteamVrLaunch.menuRequest(200, starting = false)
             assertFalse(QuestSteamVrLaunch.takeInterruption(dir))
             QuestSteamVrLaunch.menuStartInterrupted(250)
             File(dir, "stopped-ns").writeText("300")
@@ -264,7 +323,7 @@ class AndroidXrDefaultsTest {
                     "stop" -> File(dir, "stopped-ns").writeText("150")
                     "equalStop" -> File(dir, "stopped-ns").writeText("100")
                     "newerStart" -> File(dir, "started-ns").writeText("150")
-                    "menu" -> QuestSteamVrLaunch.menuRequest(150)
+                    "menu" -> QuestSteamVrLaunch.menuRequest(150, starting = false)
                     "start" -> File(dir, "quest-request-ns").writeText("150")
                     "click" -> File(dir, "xr-request").writeText("150")
                 }

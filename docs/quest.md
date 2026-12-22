@@ -134,8 +134,10 @@ returning to the normal Steam session.
 If the Steam Library cannot launch SteamVR because the guest helper needs
 updating, restart Steam within five minutes of the click and choose Try again.
 The prompt keeps the original click time across restarts for up to five minutes.
-Cancel, a newer Start or Stop, and a headset reboot discard the offer. SteamVR
-opens only after you confirm the retry.
+Cancel, Stop, a newer launch and a headset reboot discard the offer. A failed
+menu check keeps the offer. If the guest declines a confirmed retry, you can
+try again in the same Steam session. Each retry needs your confirmation.
+An unclaimed Library click also expires after five minutes in standby.
 
 The immersive activity belongs to the Steam session that opened it. Ending that
 session closes XR; a failed startup or stopped SteamVR also returns to the panel

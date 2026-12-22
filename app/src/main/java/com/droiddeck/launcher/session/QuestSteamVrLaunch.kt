@@ -113,11 +113,14 @@ object QuestSteamVrLaunch {
     }
 
     @Synchronized
-    internal fun guestAccepted(stamp: Long) {
-        val marker = retryMarker ?: return
-        if (readClock(marker) == stamp) {
-            if (retryOffer == stamp) retryOffer = null
-            marker.delete()
+    internal fun guestResult(stamp: Long, result: SteamVr.XrStart) {
+        when (result) {
+            SteamVr.XrStart.STARTED -> supersedeRetry(stamp)
+            SteamVr.XrStart.LOCK_TIMEOUT -> Unit
+            else -> {
+                val marker = retryMarker ?: return
+                if (inFlight == null && retryOffer == null && readClock(marker) == stamp) retryOffer = stamp
+            }
         }
     }
 
@@ -151,12 +154,16 @@ object QuestSteamVrLaunch {
         pendingRetry(File(context.filesDir, DIR))?.let { it to refusal.message }
 
     @Synchronized
-    internal fun menuRequest(stamp: Long) {
+    internal fun menuRequest(stamp: Long, starting: Boolean) {
         interruptedStart = null
+        if (!starting) supersedeRetry(stamp)
+    }
+
+    private fun supersedeRetry(stamp: Long) {
         retryOffer?.takeIf { it <= stamp }?.let { cancelRetry(it) }
-        retryMarker?.let { marker ->
-            if ((readClock(marker) ?: Long.MAX_VALUE) <= stamp) marker.delete()
-        }
+        val marker = retryMarker ?: return
+        val saved = readClock(marker) ?: return
+        if (saved <= stamp) marker.delete()
     }
 
     @Synchronized
@@ -187,11 +194,12 @@ object QuestSteamVrLaunch {
         readClock(File(dir, "xr-request-ns")) == stamp && notSuperseded(dir, stamp, retry = true)
 
     @Synchronized
-    internal fun claimRequest(dir: File, retry: Long? = null, ready: () -> Boolean = { true }, rejected: () -> Unit = {}): Long? {
+    internal fun claimRequest(dir: File, retry: Long? = null, now: Long? = null,
+        ready: () -> Boolean = { true }, rejected: () -> Unit = {}): Long? {
         val request = File(dir, REQUEST)
         val claimed = File(dir, "xr-request-ns")
         if (retry != null) {
-            if (inFlight != null || pendingRetry(dir) != retry) return null
+            if (inFlight != null || pendingRetry(dir, now ?: SystemClock.elapsedRealtimeNanos()) != retry) return null
         } else {
             if (!request.isFile) return null
             try {
@@ -205,8 +213,8 @@ object QuestSteamVrLaunch {
         if (retry == null) retryMarker = File(dir, RETRY).also { it.delete() }
         refusal = SteamVr.QuestHelper.UNAVAILABLE
         inFlight = null
-        val now = SystemClock.elapsedRealtimeNanos()
-        val stamp = readClock(claimed)?.takeIf { it in 1..now }
+        val claimedAt = now ?: SystemClock.elapsedRealtimeNanos()
+        val stamp = readClock(claimed)?.takeIf { it in 1..claimedAt }
         if (stamp == null) {
             // A legacy empty marker has no click time and must not supersede a later Stop.
             claimed.delete()
@@ -214,7 +222,8 @@ object QuestSteamVrLaunch {
             rejected()
             return null
         }
-        if ((retry != null && retry != stamp) || !notSuperseded(dir, stamp, retry = retry != null)) {
+        val valid = if (retry == null) recent(stamp, claimedAt) else retry == stamp
+        if (!valid || !notSuperseded(dir, stamp, retry = retry != null)) {
             retryMarker?.delete()
             return null
         }

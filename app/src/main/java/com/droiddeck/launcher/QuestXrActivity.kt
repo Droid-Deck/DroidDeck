@@ -94,7 +94,7 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
                                         QuestMailbox.receiverChecked(requestedAtNs, ready = true)
                                     }
                                     SteamVr.startQuest(this, owner, requestedAtNs).also { result ->
-                                        if (result == SteamVr.XrStart.STARTED) QuestMailbox.guestAccepted(requestedAtNs)
+                                        QuestMailbox.guestResult(requestedAtNs, result)
                                     }
                                 }
                             }

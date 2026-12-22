@@ -8076,6 +8076,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private var questRetryDialog: android.app.AlertDialog? = null
+    private var questMenuCheck: Long? = null
     private val questSteamVrRequest = object : Runnable {
         private val mailbox = com.droiddeck.launcher.session.QuestSteamVrLaunch
         private var checking = false
@@ -8086,7 +8087,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         override fun run() {
             uiHandler.postDelayed(this, 1000)
             val session = SessionState.sessionId ?: return
-            if (checking || !eligible()) return
+            if (checking || questMenuCheck == steamVrRequestGeneration || !eligible()) return
             questRetryDialog?.let { dialog ->
                 if (mailbox.pendingRetry(this@SessionActivity) == null) dialog.dismiss()
                 return
@@ -8231,7 +8232,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (action == "start" || action == "stop") {
             auraMenuPresentation?.close()
             if (com.droiddeck.launcher.session.QuestExperimental.isSupported()) {
-                com.droiddeck.launcher.session.QuestSteamVrLaunch.menuRequest(requestedAtNs)
+                com.droiddeck.launcher.session.QuestSteamVrLaunch.menuRequest(requestedAtNs, starting = action == "start")
                 questInstallingFor = null
                 questRetryDialog?.dismiss()
             }
@@ -8239,15 +8240,23 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (action == "start" && com.droiddeck.launcher.session.QuestExperimental.isSupported()) {
             val session = SessionState.sessionId ?: return
             val generation = ++steamVrRequestGeneration
+            questMenuCheck = generation
             checkQuestHelper { helper, _ ->
+                if (questMenuCheck == generation) questMenuCheck = null
                 if (session != SessionState.sessionId || generation != steamVrRequestGeneration ||
                     ended || isFinishing || isDestroyed || !SessionState.running || SessionState.stopRequested) return@checkQuestHelper
                 if (!resumed) {
                     com.droiddeck.launcher.session.QuestSteamVrLaunch.menuStartInterrupted(requestedAtNs)
                     return@checkQuestHelper
                 }
-                if (helper == SteamVr.QuestHelper.READY && xrAgentReady()) launchQuestXr(requestedAtNs)
-                else if (helper != SteamVr.QuestHelper.READY) Toast.makeText(this, helper.message, Toast.LENGTH_LONG).show()
+                if (helper == SteamVr.QuestHelper.READY && xrAgentReady()) {
+                    try {
+                        launchQuestXr(requestedAtNs)
+                    } catch (e: android.content.ActivityNotFoundException) {
+                        Log.w(TAG, "Quest activity unavailable", e)
+                        Toast.makeText(this, R.string.steamvr_start_interrupted, Toast.LENGTH_LONG).show()
+                    }
+                } else if (helper != SteamVr.QuestHelper.READY) Toast.makeText(this, helper.message, Toast.LENGTH_LONG).show()
             }
             return
         }
