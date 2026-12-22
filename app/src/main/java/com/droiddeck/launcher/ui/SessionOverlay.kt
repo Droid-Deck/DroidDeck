@@ -179,6 +179,7 @@ import com.droiddeck.launcher.gpu.ScreenEffectLooks
 import com.droiddeck.launcher.gpu.Cardboard
 import com.droiddeck.launcher.gpu.SteamVr
 import com.droiddeck.launcher.gpu.ScreenEffects
+import com.droiddeck.launcher.session.DesktopKeyboard
 import com.droiddeck.launcher.session.FullscreenMode
 import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.ComponentsManager
@@ -352,6 +353,7 @@ class DrawerActions(
     val onHdr: (Boolean) -> Unit = {},
     val onKeyboard: () -> Unit,
     val onHardwareKeyboard: () -> Unit,
+    val onDesktopKeyboard: (String) -> Unit = {},
     val wowChatShown: Boolean = false,
     val wowChat: String? = null,
     val onWowChat: (String?) -> Unit = {},
@@ -950,6 +952,17 @@ private fun DrawerControllerPage(host: MenuHost, a: DrawerActions, padConnected:
     remember { PcKeyboardPrefs.load(keyboardContext) }
     SettingsGroup(stringResource(R.string.drawer_section_keyboard_layout), key = "controller-keyboard",
         detail = summary("${PcKeyboardPrefs.size}%", "${PcKeyboardPrefs.opacity}%")) {
+        var desktopKeyboardDefault by remember { mutableStateOf(SessionPrefs.desktopKeyboard(keyboardContext)) }
+        ChoiceRow(host, "desktop-keyboard", stringResource(R.string.drawer_desktop_keyboard), null,
+            listOf(
+                DesktopKeyboard.PC to stringResource(R.string.drawer_pc_keyboard),
+                DesktopKeyboard.ANDROID to stringResource(R.string.drawer_android_keyboard),
+                DesktopKeyboard.NONE to stringResource(R.string.drawer_desktop_keyboard_none),
+            ),
+            desktopKeyboardDefault, chipModifier = track("desktop-keyboard")) {
+            desktopKeyboardDefault = it
+            a.onDesktopKeyboard(it)
+        }
         if (a.wowChatShown) ChoiceRow(
             host, "wow-chat", stringResource(R.string.wow_chat_title), null,
             listOf(

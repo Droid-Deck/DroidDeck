@@ -832,6 +832,8 @@
     <string name="drawer_relative_mouse_off">Ανενεργό</string>
     <string name="drawer_pc_keyboard">Πληκτρολόγιο PC</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Πεδία κειμένου επιφάνειας εργασίας</string>
+    <string name="drawer_desktop_keyboard_none">Τίποτα</string>
     <string name="drawer_second_screen">Δεύτερη οθόνη</string>
     <string name="drawer_second_screen_shows">Εμφανίζει</string>
     <string name="drawer_android_apps">Εφαρμογές Android</string>
