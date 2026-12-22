@@ -32,4 +32,10 @@ class ShaderPrecachePrefsTest {
         assertNull(SessionPrefs.pendingShaderPrecache(context))
         assertEquals(true, SessionPrefs.shaderPrecache(context))
     }
+
+    @Test fun shaderCompileStartsManualAndKeepsAnExplicitAutomaticChoice() {
+        assertEquals(true, SessionPrefs.shaderPrepManual(context))
+        context.getSharedPreferences("session", Context.MODE_PRIVATE).edit().putBoolean("shaderPrepManual", false).commit()
+        assertEquals(false, SessionPrefs.shaderPrepManual(context))
+    }
 }

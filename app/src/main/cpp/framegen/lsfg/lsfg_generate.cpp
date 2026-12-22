@@ -101,7 +101,118 @@ void LsfgGenerate::ForgetTargets() {
         for (auto& entry : generation.targets) {
             entry.view = VK_NULL_HANDLE;
         }
+        for (auto& flight : generation.queue_targets) {
+            for (auto& qt : flight) {
+                qt.view = VK_NULL_HANDLE;
+                qt.last_used = 0;
+            }
+        }
     }
+}
+
+void LsfgGenerate::DropQueue() {
+    for (auto& generation : generations) {
+        for (auto& flight : generation.queue_targets) {
+            for (auto& qt : flight) {
+                qt.set = VK_NULL_HANDLE;
+                qt.view = VK_NULL_HANDLE;
+                qt.last_used = 0;
+            }
+        }
+    }
+    queue_imgs = {};
+    queue_allocated = false;
+}
+
+bool LsfgGenerate::InitQueue(const Device& device, VkDescriptorPool descriptor_pool,
+                             std::array<LsfgImagePair, 3>& queue_frames) {
+    if (!Valid()) return false;
+    for (size_t k = 0; k < kQueueFlights; ++k) {
+        queue_imgs[k] = &queue_frames[k / 2][k % 2];
+    }
+    if (queue_allocated) {
+        ForgetTargets();
+        return true;
+    }
+    const uint32_t total =
+        static_cast<uint32_t>(LSFG_GENERATION_SLOTS * kQueueFlights * kQueueTargets);
+    const std::vector<VkDescriptorSet> sets =
+        AllocateLsfgDescriptorSets(device, descriptor_pool, pass.SetLayout(), total);
+    if (sets.size() != total) return false;
+
+    size_t next = 0;
+    for (size_t slot = 0; slot < LSFG_GENERATION_SLOTS; ++slot) {
+        for (size_t k = 0; k < kQueueFlights; ++k) {
+            for (size_t t = 0; t < kQueueTargets; ++t) {
+                generations[slot].queue_targets[k][t].set = sets[next++];
+                generations[slot].queue_targets[k][t].view = VK_NULL_HANDLE;
+                generations[slot].queue_targets[k][t].last_used = 0;
+            }
+        }
+    }
+    queue_allocated = true;
+    return true;
+}
+
+void LsfgGenerate::DispatchQueued(const Device& device, VkCommandBuffer cmdbuf, size_t queue_slot,
+                                  size_t slot, VkImage image, VkImageView view, VkExtent2D extent) {
+    if (!queue_allocated) return;
+    const size_t cur_k = queue_slot % kQueueFlights;
+    const size_t prev_k = (cur_k + kQueueFlights - 1) % kQueueFlights;
+    auto& cache = generations[slot].queue_targets[cur_k];
+
+    QueueTarget* chosen = nullptr;
+    for (auto& qt : cache) {
+        if (qt.view == view) {
+            chosen = &qt;
+            break;
+        }
+    }
+    if (!chosen) {
+        for (auto& qt : cache) {
+            if (qt.view == VK_NULL_HANDLE) {
+                chosen = &qt;
+                break;
+            }
+            if (!chosen || qt.last_used < chosen->last_used) {
+                chosen = &qt;
+            }
+        }
+        chosen->view = view;
+        LsfgDescriptorWriter(chosen->set)
+            .AddUniformBuffer(generations[slot].buffer, LsfgResources::BufferSize())
+            .AddSampler(sampler)
+            .AddSampler(edge_sampler)
+            .AddSampledImage(*queue_imgs[prev_k])
+            .AddSampledImage(*queue_imgs[cur_k])
+            .AddSampledImage(*motion)
+            .AddSampledImage(*detail1)
+            .AddSampledImage(*detail2)
+            .AddStorageView(view)
+            .Build(device);
+    }
+    chosen->last_used = ++queue_use_tick;
+
+    LsfgBarriers(cmdbuf)
+        .WriteToRead(*queue_imgs[prev_k])
+        .WriteToRead(*queue_imgs[cur_k])
+        .WriteToRead(*motion)
+        .WriteToRead(*detail1)
+        .WriteToRead(*detail2)
+        .DiscardToWrite(image)
+        .Build();
+
+    pass.Bind(cmdbuf, chosen->set);
+    vkd.CmdDispatch(cmdbuf, GroupCount(extent.width), GroupCount(extent.height), 1);
+
+    const VkImageMemoryBarrier after = MakeTargetBarrier(
+        image, VK_ACCESS_SHADER_WRITE_BIT,
+        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT,
+        VK_IMAGE_LAYOUT_GENERAL);
+    vkd.CmdPipelineBarrier(cmdbuf, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                         VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                             VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         0, 0, nullptr, 0, nullptr, 1, &after);
 }
 
 void LsfgGenerate::Dispatch(VkCommandBuffer cmdbuf, uint64_t frame_count, size_t slot,

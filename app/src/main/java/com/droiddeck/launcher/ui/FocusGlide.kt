@@ -4,6 +4,7 @@ import android.view.View
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
@@ -58,7 +59,8 @@ internal class GlideSource {
     var shape: Shape by mutableStateOf<Shape>(androidx.compose.ui.graphics.RectangleShape)
     var color by mutableStateOf(Color.Transparent)
     var width by mutableStateOf(2.dp)
-    var fillAlpha by mutableFloatStateOf(RING_FILL)
+    var fillAlpha by mutableFloatStateOf(DEFAULT_FOCUS_RING_FILL)
+    var beckon by mutableStateOf(false)
     val requester = androidx.compose.ui.focus.FocusRequester()
 }
 
@@ -93,6 +95,8 @@ internal class FocusGlide(view: View?) {
 }
 
 internal val LocalFocusGlide = staticCompositionLocalOf<FocusGlide?> { null }
+
+internal val LocalRingBeckon = staticCompositionLocalOf { false }
 
 internal object RingVeil {
     private var state = mutableIntStateOf(0)
@@ -134,7 +138,7 @@ internal fun Modifier.glideBorder(
     restColor: Color = Color.Transparent,
     hotWidth: Dp = 2.dp,
     restWidth: Dp = 1.dp,
-    hotFillAlpha: Float = RING_FILL,
+    hotFillAlpha: Float = DEFAULT_FOCUS_RING_FILL,
 ): Modifier {
     val glide = LocalFocusGlide.current
     if (glide == null || !glide.accepts(LocalView.current)) {
@@ -145,6 +149,7 @@ internal fun Modifier.glideBorder(
     src.color = hotColor
     src.width = hotWidth
     src.fillAlpha = hotFillAlpha
+    src.beckon = LocalRingBeckon.current
     DisposableEffect(glide, hot) {
         if (hot) glide.claim(src)
         onDispose { glide.release(src) }
@@ -163,9 +168,14 @@ private const val SETTLE_MS = 450L
 private const val STILL_MS = 120L
 private const val TRACK_MAX_MS = 2_000L
 
-private const val RING_FILL = 0.14f
+internal const val DEFAULT_FOCUS_RING_FILL = 0.14f
 
 private const val REPEAT_MS = 180L
+
+private const val PING_MS = 1100
+private const val PING_GAP_MS = 700L
+private const val PING_LAG = 0.3f
+private val PING_REACH = 12.dp
 
 private val FAR = 360.dp
 
@@ -215,8 +225,20 @@ private fun Modifier.focusGlideOverlay(glide: FocusGlide): Modifier {
     val color by animateColorAsState(cur?.color ?: lastColor, Motion.tw(160), label = "glideColor")
     var width by remember { mutableStateOf(2.dp) }
     if (cur != null) width = cur.width
-    var fillAlpha by remember { mutableFloatStateOf(RING_FILL) }
+    var fillAlpha by remember { mutableFloatStateOf(DEFAULT_FOCUS_RING_FILL) }
     if (cur != null) fillAlpha = cur.fillAlpha
+    val ping = remember { Animatable(0f) }
+    val beckoning = cur?.beckon == true && glide.hidden.not() && RingVeil.count == 0
+    LaunchedEffect(cur, beckoning, Motion.scale) {
+        ping.snapTo(0f)
+        if (!beckoning || Motion.scale == 0f) return@LaunchedEffect
+        delay(Motion.ms(SETTLE_MS.toInt()).toLong())
+        while (true) {
+            ping.snapTo(0f)
+            ping.animateTo(1f + PING_LAG, Motion.tw((PING_MS * (1f + PING_LAG)).toInt(), easing = LinearEasing))
+            delay(Motion.ms(PING_GAP_MS.toInt()).toLong())
+        }
+    }
 
     LaunchedEffect(glide, Motion.scale) {
         var shown: GlideSource? = null
@@ -416,6 +438,16 @@ private fun Modifier.focusGlideOverlay(glide: FocusGlide): Modifier {
                     val inner = ringRect(l + w / 2f, t + w / 2f, sw, sh, radii, w / 2f)
                     drawPath(inner, color, alpha = a * (1f - f) * fillAlpha)
                     drawPath(inner, color, style = Stroke(w), alpha = a)
+                }
+                val reach = PING_REACH.toPx()
+                for (lag in floatArrayOf(0f, PING_LAG)) {
+                    val p = (ping.value - lag).coerceIn(0f, 1f)
+                    if (p <= 0f || p >= 1f) continue
+                    val e = FastOutSlowInEasing.transform(p)
+                    val g = reach * e
+                    val pw = w * (1.6f - e)
+                    val wave = ringRect(l - g + pw / 2f, t - g + pw / 2f, r - l + 2 * g - pw, b - t + 2 * g - pw, FloatArray(4) { radii[it] + g }, pw / 2f)
+                    drawPath(wave, color, style = Stroke(pw), alpha = a * 0.75f * (1f - p))
                 }
             }
 }

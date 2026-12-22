@@ -9,11 +9,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.droiddeck.launcher.R
 import com.droiddeck.launcher.files.FileOps
+import com.droiddeck.launcher.gpu.LosslessInstall
 import com.droiddeck.launcher.runtime.FlatpakManager
 import com.droiddeck.launcher.session.ComponentsManager
+import com.droiddeck.launcher.session.ProtonExtras
+import com.droiddeck.launcher.session.ProtonOnCard
+import com.droiddeck.launcher.session.SessionArtifacts
+import com.droiddeck.launcher.session.SessionPrefs
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.stores.StoreGameSidecar
+import java.io.File
 
 enum class CleanItem { OLD_TOOLS, LEFTOVERS, LEFTOVERS_UNSURE, LOGS, SYSTEM_CACHES, UNUSED_CUSTOM, UNUSED_COMPONENTS, SHADERS }
 
@@ -26,6 +33,8 @@ object StorageState {
         private set
     var scanning by mutableStateOf(false)
         private set
+    var scanError by mutableStateOf<String?>(null)
+        private set
     var cleaning by mutableStateOf(false)
         private set
     var storeBatch by mutableStateOf(false)
@@ -34,6 +43,37 @@ object StorageState {
     private var refreshAgain = false
     val storeSizes = androidx.compose.runtime.mutableStateMapOf<String, Long>()
     private var measuringStores = false
+    internal var scanner: (Context) -> StorageReport = { scan(it) }
+
+    private fun errorMessage(t: Throwable): String = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
+
+    internal fun resetForTest() {
+        report = null
+        saved = null
+        scanning = false
+        scanError = null
+        cleaning = false
+        storeBatch = false
+        refreshAgain = false
+        measuringStores = false
+        measuringCards = false
+        cardGeneration = 0
+        cardsPublishedAt = 0L
+        cardSizes.clear()
+        cardFailures.clear()
+        lastFreed = null
+        progress = null
+        lastError = null
+        storeSizes.clear()
+        scanner = { scan(it) }
+    }
+
+    internal fun setTestSnapshot(report: StorageReport? = null, saved: StorageSummary? = null, scanning: Boolean = false, scanError: String? = null) {
+        this.report = report
+        this.saved = saved
+        this.scanning = scanning
+        this.scanError = scanError
+    }
 
     private fun sizeKey(usage: StoreGameUsage): String = with(usage.game) {
         "${folder.path}|${sidecar.installVersion}|${sidecar.installedAt}|${StoreGameSidecar.file(folder).lastModified()}"
@@ -47,19 +87,86 @@ object StorageState {
         val wanted = current.storeGames.filter { it.bytes < 0 && sizeKey(it) !in storeSizes }.map { sizeKey(it) to it.game.folder }
         if (wanted.isEmpty()) return
         measuringStores = true
-        Thread({
-            val started = android.os.SystemClock.elapsedRealtime()
-            for ((key, folder) in wanted) {
-                val bytes = runCatching { StorageScan.measure(folder) }.getOrDefault(0L)
-                main.post { storeSizes[key] = bytes }
-            }
-            Log.i(TAG, "measured ${wanted.size} store games on removable storage in ${android.os.SystemClock.elapsedRealtime() - started} ms")
-            main.post {
-                measuringStores = false
-                measureStoreGames(app)
-            }
-        }, "storage-store-sizes").start()
+        try {
+            Thread({
+                try {
+                    val started = android.os.SystemClock.elapsedRealtime()
+                    for ((key, folder) in wanted) {
+                        val bytes = runCatching { StorageScan.measure(folder) }.getOrDefault(0L)
+                        main.post { storeSizes[key] = bytes }
+                    }
+                    Log.i(TAG, "measured ${wanted.size} store games on removable storage in ${android.os.SystemClock.elapsedRealtime() - started} ms")
+                } finally {
+                    main.post {
+                        measuringStores = false
+                        measureStoreGames(app)
+                    }
+                }
+            }, "storage-store-sizes").start()
+        } catch (t: Throwable) {
+            Log.w(TAG, "could not measure store games", t)
+            measuringStores = false
+        }
     }
+
+    /** Game bytes, workshop bytes and when they were measured, by [StorageScan.sizeKey]. */
+    private val cardSizes = java.util.concurrent.ConcurrentHashMap<String, LongArray>()
+    /** The report generation in which a card folder could not be read; the next report tries it again. */
+    private val cardFailures = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private var cardGeneration = 0
+    private var cardsPublishedAt = 0L
+    private var measuringCards = false
+
+    // The manifest does not change when files inside the install folder do, so each report measures sizes that were
+    // already old when it was published again, once.
+    private fun cardSizeWanted(key: String): Boolean =
+        cardFailures[key] != cardGeneration && cardSizes[key].let { it == null || it[2] <= cardsPublishedAt - FRESH_MS }
+
+    private fun measureCardGames() {
+        val current = report ?: return
+        if (measuringCards) return
+        val wanted = current.games.mapNotNull { g -> g.sizeKey?.takeIf { cardSizeWanted(it) }?.let { it to g } }
+        if (wanted.isEmpty()) return
+        measuringCards = true
+        val generation = cardGeneration
+        try {
+            Thread({
+                try {
+                    val started = android.os.SystemClock.elapsedRealtime()
+                    for ((key, g) in wanted) {
+                        val game = g.gameDir.let { if (it == null) 0L else StorageScan.measureFolder(it) }
+                        val workshop = g.workshopDir.let { if (it == null) 0L else StorageScan.measureFolder(it) }
+                        if (game == null || workshop == null) {
+                            cardFailures[key] = generation
+                            continue
+                        }
+                        cardSizes[key] = longArrayOf(game, workshop, System.currentTimeMillis())
+                        main.post { fillCardSizes() }
+                    }
+                    Log.i(TAG, "measured ${wanted.size} Steam games on removable storage in ${android.os.SystemClock.elapsedRealtime() - started} ms")
+                } finally {
+                    main.post {
+                        measuringCards = false
+                        measureCardGames()
+                    }
+                }
+            }, "storage-card-sizes").start()
+        } catch (t: Throwable) {
+            Log.w(TAG, "could not measure card games", t)
+            measuringCards = false
+        }
+    }
+
+    private fun fillCardSizes() {
+        val current = report ?: return
+        val games = current.games.map { g ->
+            g.sizeKey?.let { cardSizes[it] }?.takeIf { it[0] != g.game || it[1] != g.workshop }?.let { g.withSizes(it[0], it[1]) } ?: g
+        }
+        if (games.indices.all { games[it] === current.games[it] }) return
+        report = current.withGames(games.sortedByDescending { it.total })
+    }
+
+    private fun scan(app: Context): StorageReport = StorageScan.scan(app, cardSizes)
 
     /** The last scan's overview from disk, shown until this run's first scan lands. */
     var saved by mutableStateOf<StorageSummary?>(null)
@@ -75,6 +182,13 @@ object StorageState {
         val live = result.storeGames.mapTo(HashSet()) { sizeKey(it) }
         storeSizes.keys.retainAll(live)
         measureStoreGames(app)
+        val cards = result.games.mapNotNullTo(HashSet()) { it.sizeKey }
+        cardSizes.keys.retainAll(cards)
+        cardFailures.keys.retainAll(cards)
+        cardGeneration++
+        cardsPublishedAt = System.currentTimeMillis()
+        fillCardSizes()
+        measureCardGames()
     }
     var lastFreed by mutableStateOf<Long?>(null)
     var progress by mutableStateOf<String?>(null)
@@ -108,15 +222,40 @@ object StorageState {
         refreshAgain = false
         val app = context.applicationContext
         scanning = true
-        Thread({
-            val result = runCatching { StorageScan.scan(app) }
-                .onFailure { Log.w(TAG, "storage scan failed", it) }.getOrNull()
-            main.post {
-                if (result != null) publish(app, result)
-                scanning = false
-                if (refreshAgain) refresh(app, force = true)
-            }
-        }, "storage-scan").start()
+        scanError = null
+        try {
+            Thread({
+                var result: StorageReport? = null
+                var failure: String? = null
+                try {
+                    result = scanner(app)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "storage scan failed", t)
+                    failure = errorMessage(t)
+                } finally {
+                    main.post {
+                        try {
+                            if (result != null) {
+                                scanError = null
+                                publish(app, result)
+                            } else {
+                                scanError = failure ?: "scan failed"
+                            }
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "could not publish storage report", t)
+                            scanError = errorMessage(t)
+                        } finally {
+                            scanning = false
+                        }
+                        if (refreshAgain) refresh(app, force = true)
+                    }
+                }
+            }, "storage-scan").start()
+        } catch (t: Throwable) {
+            Log.w(TAG, "could not start storage scan", t)
+            scanning = false
+            scanError = errorMessage(t)
+        }
     }
 
     fun freeBytes(context: Context): Long = runCatching { StatFs(context.filesDir.path).availableBytes }.getOrDefault(Long.MAX_VALUE)
@@ -146,52 +285,164 @@ object StorageState {
         val app = context.applicationContext
         appContext = app
         cleaning = true
-        Thread({
-            val before = freeBytes(app)
-            val fresh = runCatching { StorageScan.scan(app) }.onFailure { Log.w(TAG, "storage scan before cleanup failed", it) }.getOrNull()
-            if (fresh != null && !SessionState.running) {
-                for (item in items) runCatching { cleanItem(fresh, item) }.onFailure { Log.w(TAG, "could not clean $item", it) }
-            }
-            val freed = if (fresh == null) null else (freeBytes(app) - before).coerceAtLeast(0)
-            Log.i(TAG, "cleaned ${items.joinToString()} and freed $freed bytes")
-            finish(app, freed, onDone)
-        }, "storage-clean").start()
+        lastError = null
+        try {
+            Thread({
+                var freed: Long? = null
+                try {
+                    val before = freeBytes(app)
+                    val fresh = runCatching { scanner(app) }.onFailure {
+                        Log.w(TAG, "storage scan before cleanup failed", it)
+                        main.post { lastError = errorMessage(it) }
+                    }.getOrNull()
+                    if (fresh != null && !SessionState.running) {
+                        for (item in items) runCatching { cleanItem(app, fresh, item) }.onFailure { Log.w(TAG, "could not clean $item", it) }
+                        ProtonExtras.forgetDeleted(app)
+                    }
+                    freed = if (fresh == null) null else (freeBytes(app) - before).coerceAtLeast(0)
+                    Log.i(TAG, "cleaned ${items.joinToString()} and freed $freed bytes")
+                } catch (t: Throwable) {
+                    Log.w(TAG, "cleanup failed", t)
+                    main.post { lastError = errorMessage(t) }
+                } finally {
+                    finish(app, freed, onDone)
+                }
+            }, "storage-clean").start()
+        } catch (t: Throwable) {
+            Log.w(TAG, "could not start cleanup", t)
+            cleaning = false
+            lastError = errorMessage(t)
+            onDone(null)
+        }
     }
 
     fun removeTool(context: Context, tool: ToolUsage, onDone: (Long?) -> Unit) {
         if (tool.state != ToolState.UNUSED || busy || SessionState.running) { onDone(null); return }
         val app = context.applicationContext
         cleaning = true
-        Thread({
-            val before = freeBytes(app)
-            val current = runCatching { StorageScan.scan(app) }.getOrNull()?.tools?.firstOrNull { it.key == tool.key }
-            val freed = if (current?.state == ToolState.UNUSED && !SessionState.running) {
-                runCatching { deleteTool(current) }.onFailure { Log.w(TAG, "could not remove ${tool.key}", it) }
-                (freeBytes(app) - before).coerceAtLeast(0)
-            } else {
-                Log.w(TAG, "kept ${tool.key}: it is in use now or could not be checked")
-                null
-            }
-            finish(app, freed, onDone)
-        }, "storage-remove-tool").start()
+        lastError = null
+        try {
+            Thread({
+                var freed: Long? = null
+                try {
+                    val before = freeBytes(app)
+                    val current = runCatching { scanner(app) }.getOrNull()?.tools?.firstOrNull { it.key == tool.key }
+                    freed = if (current?.state == ToolState.UNUSED && !SessionState.running) {
+                        runCatching { deleteTool(current) }.onFailure { Log.w(TAG, "could not remove ${tool.key}", it) }
+                        ProtonExtras.forgetDeleted(app)
+                        (freeBytes(app) - before).coerceAtLeast(0)
+                    } else {
+                        Log.w(TAG, "kept ${tool.key}: it is in use now or could not be checked")
+                        null
+                    }
+                } catch (t: Throwable) {
+                    Log.w(TAG, "could not remove ${tool.key}", t)
+                    main.post { lastError = errorMessage(t) }
+                } finally {
+                    finish(app, freed, onDone)
+                }
+            }, "storage-remove-tool").start()
+        } catch (t: Throwable) {
+            Log.w(TAG, "could not start removing ${tool.key}", t)
+            cleaning = false
+            lastError = errorMessage(t)
+            onDone(null)
+        }
     }
 
-    private fun act(context: Context, name: String, action: (Context, StorageReport) -> Boolean, onDone: (Long?) -> Unit = {}) {
+    private fun act(
+        context: Context, name: String, action: (Context, StorageReport) -> Boolean, onDone: (Long?) -> Unit = {},
+        volume: File? = null, measure: Boolean = true,
+    ) {
         if (busy || SessionState.running) { onDone(null); return }
         val app = context.applicationContext
         appContext = app
         cleaning = true
         lastError = null
-        Thread({
-            val before = freeBytes(app)
-            val fresh = runCatching { StorageScan.scan(app) }.getOrNull()
-            val done = fresh != null && !SessionState.running &&
-                runCatching { action(app, fresh) }.onFailure { Log.w(TAG, "$name failed", it); main.post { lastError = it.message } }.getOrDefault(false)
-            val freed = if (done) (freeBytes(app) - before).coerceAtLeast(0) else null
-            Log.i(TAG, "$name: freed $freed bytes")
-            main.post { progress = null }
-            finish(app, freed, onDone)
-        }, "storage-$name").start()
+        try {
+            Thread({
+                var freed: Long? = null
+                try {
+                    val free = { volume?.let { v -> runCatching { StatFs(v.path).availableBytes }.getOrDefault(0L) } ?: freeBytes(app) }
+                    val before = free()
+                    val fresh = runCatching { scanner(app) }.onFailure {
+                        Log.w(TAG, "$name scan failed", it)
+                        main.post { lastError = errorMessage(it) }
+                    }.getOrNull()
+                    val done = fresh != null && !SessionState.running &&
+                        runCatching { action(app, fresh) }.onFailure { Log.w(TAG, "$name failed", it); main.post { lastError = errorMessage(it) } }.getOrDefault(false)
+                    freed = if (done && measure) (free() - before).coerceAtLeast(0) else null
+                    Log.i(TAG, "$name: freed $freed bytes")
+                } catch (t: Throwable) {
+                    Log.w(TAG, "$name failed", t)
+                    main.post { lastError = errorMessage(t) }
+                } finally {
+                    main.post { progress = null }
+                    finish(app, freed, onDone)
+                }
+            }, "storage-$name").start()
+        } catch (t: Throwable) {
+            Log.w(TAG, "could not start $name", t)
+            cleaning = false
+            lastError = errorMessage(t)
+            onDone(null)
+        }
+    }
+
+    fun protonOnCard(context: Context, on: Boolean, onDone: (Long?) -> Unit) = act(context, "proton-card", { app, _ ->
+        try {
+            ProtonOnCard.apply(app, on, { SessionState.running }) { pct ->
+                main.post { progress = app.getString(R.string.storage_proton_card_moving, pct) }
+            }
+            SessionPrefs.setProtonOnCard(app, on)
+            // Bringing the files back frees nothing worth reporting.
+            on
+        } catch (e: ProtonOnCard.NoSpace) {
+            main.post { lastError = app.getString(R.string.storage_proton_card_no_space, format(e.needed)) }
+            false
+        }
+    }, onDone)
+
+    /**
+     * The x86-64 client starts native games through droiddeck-direct, which cannot unpack them. Frame generation reads
+     * Lossless Scaling's files directly, without starting it.
+     */
+    fun canPack(game: GameUsage) = !game.x64 && game.gameDir != null && game.appId != LosslessInstall.APP_ID
+
+    fun packGame(context: Context, game: GameUsage) { if (canPack(game)) gamePack(context, game, pack = true) }
+
+    fun unpackGame(context: Context, game: GameUsage) = gamePack(context, game, pack = false)
+
+    private fun gamePack(context: Context, game: GameUsage, pack: Boolean) {
+        val dir = game.gameDir ?: return
+        act(context, (if (pack) "pack-" else "unpack-") + game.appId, { app, fresh ->
+            val current = fresh.games.firstOrNull { it.appId == game.appId && it.x64 == game.x64 && it.gameDir == dir } ?: return@act false
+            val build = GamePack.build(dir, current.appId)
+            val step = if (pack) R.string.storage_compressing else R.string.storage_uncompressing
+            val shown = { pct: Int -> main.post { progress = app.getString(step, current.name, pct) }; Unit }
+            val stop = { SessionState.running }
+            // A save state reopens the game's mapped files directly, without the launcher that unpacks them.
+            val held = { ProtonExtras.heldBySave(app) }
+            if (pack && held()) {
+                main.post { lastError = app.getString(R.string.storage_compress_saved) }
+                return@act false
+            }
+            try {
+                if (pack) GamePack.pack(dir, build, stop, { place ->
+                    synchronized(SessionState.startLock) { !SessionState.running && !held() && run { place(); true } }
+                }, shown) > 0
+                else GamePack.unpack(dir, build, stop, shown)
+            } catch (e: GamePack.NoSpace) {
+                main.post { lastError = app.getString(R.string.storage_unpack_no_space, format(e.needed)) }
+                false
+            } catch (e: GamePack.NativeArm) {
+                main.post { lastError = app.getString(R.string.storage_compress_native, current.name) }
+                false
+            } finally {
+                // A run that stopped partway keeps its archive, and so its size key, with other files in the folder.
+                current.sizeKey?.let { cardSizes.remove(it) }
+            }
+        }, volume = dir, measure = pack)
     }
 
     fun clearShaders(context: Context, appId: Int, x64: Boolean = false) = act(context, "shaders-$appId", { _, fresh ->
@@ -244,7 +495,15 @@ object StorageState {
             refresh(app, force = true)
             return
         }
-        com.droiddeck.launcher.stores.StoresState.uninstall(app, next.game) { uninstallNext(app, rest.drop(1)) }
+        try {
+            com.droiddeck.launcher.stores.StoresState.uninstall(app, next.game) { uninstallNext(app, rest.drop(1)) }
+        } catch (t: Throwable) {
+            Log.w(TAG, "could not uninstall ${next.game.key}", t)
+            storeBatch = false
+            lastError = errorMessage(t)
+            com.droiddeck.launcher.stores.StoresState.notifyLibraryChanged(app)
+            refresh(app, force = true)
+        }
     }
 
     /** Clears one cache, as found by a fresh scan, so a file that became busy since stays. */
@@ -302,32 +561,63 @@ object StorageState {
     }
 
     private fun finish(app: Context, freed: Long?, onDone: (Long?) -> Unit) {
-        val rescanned = runCatching { StorageScan.scan(app) }.getOrNull()
+        var rescanned: StorageReport? = null
+        var rescanError: String? = null
+        try {
+            rescanned = scanner(app)
+        } catch (t: Throwable) {
+            Log.w(TAG, "storage rescan after cleanup failed", t)
+            rescanError = errorMessage(t)
+        }
         main.post {
-            if (rescanned != null) publish(app, rescanned)
-            cleaning = false
+            try {
+                if (rescanned != null) {
+                    scanError = null
+                    publish(app, rescanned)
+                } else {
+                    scanError = rescanError ?: "scan failed"
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "could not publish storage report", t)
+                scanError = errorMessage(t)
+            } finally {
+                cleaning = false
+                progress = null
+            }
             lastFreed = freed
-            onDone(freed)
+            runCatching { onDone(freed) }.onFailure { Log.w(TAG, "storage action callback failed", it) }
             if (refreshAgain) refresh(app, force = true)
         }
     }
 
-    private fun cleanItem(report: StorageReport, item: CleanItem) {
+    private fun cleanItem(app: Context, report: StorageReport, item: CleanItem) {
         when (item) {
             CleanItem.OLD_TOOLS -> report.unusedTools.filter { it.reason != ToolReason.CUSTOM }.forEach(::deleteTool)
             CleanItem.UNUSED_CUSTOM -> report.unusedTools.filter { it.reason == ToolReason.CUSTOM }.forEach(::deleteTool)
-            CleanItem.UNUSED_COMPONENTS -> report.unusedComponents.forEach { deleteComponent(appContext!!, it) }
+            CleanItem.UNUSED_COMPONENTS -> report.unusedComponents.forEach { deleteComponent(app, it) }
             CleanItem.LEFTOVERS -> report.leftovers.filter { it.safe }.forEach(::deleteLeftover)
             CleanItem.LEFTOVERS_UNSURE -> report.leftovers.filter { !it.safe }.forEach(::deleteLeftover)
-            CleanItem.LOGS -> report.logs.forEach { FileOps.delete(it) }
+            CleanItem.LOGS -> SessionArtifacts.deleteFolders(report.logs) { FileOps.delete(it) }
             CleanItem.SHADERS -> report.games.flatMap { it.shaderDirs }.forEach { FileOps.delete(it) }
             CleanItem.SYSTEM_CACHES -> report.systemCaches.flatMap { it.files }.forEach { FileOps.delete(it) }
         }
     }
 
-    private fun deleteTool(tool: ToolUsage) {
-        tool.manifests.forEach { check(!it.exists() || it.delete()) { "cannot delete $it" } }
-        tool.dirs.forEach { FileOps.delete(it) }
+    // A session could start mid-delete and find half a tool, so it is moved aside under the start lock first. The
+    // aside folder is one level up, where Steam does not look for tools, and on the same volume.
+    internal fun deleteTool(tool: ToolUsage) {
+        val aside = tool.dirs.map { File(File(it.parentFile?.parentFile, ".droiddeck-removing"), it.name) }
+        aside.forEach { FileOps.delete(it) }
+        synchronized(SessionState.startLock) {
+            check(!SessionState.running) { "a session started" }
+            tool.manifests.forEach { check(!it.exists() || it.delete()) { "cannot delete $it" } }
+            tool.dirs.zip(aside).forEach { (dir, to) ->
+                to.parentFile?.mkdirs()
+                check(!dir.exists() || dir.renameTo(to)) { "cannot move $dir aside" }
+            }
+        }
+        aside.forEach { FileOps.delete(it) }
+        aside.mapNotNull { it.parentFile }.distinct().forEach { if (it.list()?.isEmpty() == true) it.delete() }
     }
 
     private fun deleteLeftover(leftover: Leftover) {

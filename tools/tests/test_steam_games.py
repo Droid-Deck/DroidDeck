@@ -6,7 +6,9 @@ from pathlib import Path
 import shutil
 import subprocess
 import runpy
+import shlex
 import tempfile
+import time
 import unittest
 import zlib
 from unittest.mock import Mock, patch
@@ -327,7 +329,7 @@ class ImportsTest(unittest.TestCase):
         snapshot = imports.read_json(self.acct / 'config' / imports.STATE, {})
         self.assertTrue(snapshot['owned']['42'])
 
-    def run_watch(self, beats, routes=None, busy=False, answer=True, started=False):
+    def run_watch(self, beats, routes=None, busy=False, answer=True, started=False, running=False, times=None, results=None):
         listing = self.root / 'games.json'
         listing.write_text(json.dumps([self.game]))
         if routes is not None:
@@ -338,18 +340,36 @@ class ImportsTest(unittest.TestCase):
         idle = imports.downloads_idle
         result = Mock(returncode=0, stdout='DROIDDECK_OWNERSHIP=' + json.dumps(dict(account='123', owned={'42': True})))
         with patch.object(imports, 'identify', return_value=42), \
-             patch.object(imports, 'game_running', return_value=False), \
+             patch.object(imports, 'game_running', return_value=running), \
              patch.object(imports, 'request_restart') as restart, \
              patch.object(imports, 'ask_restart', return_value=answer) as asked, \
              patch.object(imports, 'downloads_idle', side_effect=lambda root: idle(root) and not (started and asked.called)), \
-             patch.object(imports, 'time', Mock(monotonic=Mock(side_effect=list(range(0, 30 * beats, 30))),
+             patch.object(imports, 'time', Mock(monotonic=Mock(side_effect=times or list(range(0, 30 * beats, 30))),
                                                sleep=Mock(side_effect=[None] * (beats - 1) + [RuntimeError('stop')]))), \
-             patch.object(imports.subprocess, 'run', return_value=result), \
+             patch.object(imports.subprocess, 'run', side_effect=results or [result] * beats) as probes, \
              patch('builtins.print'):
             with self.assertRaisesRegex(RuntimeError, 'stop'):
                 imports.watch(self.steam, listing)
         self.asked = asked
+        self.probes = probes
         return restart
+
+    def test_ownership_is_checked_while_a_game_runs_until_it_is_known(self):
+        unavailable = Mock(returncode=1, stderr='Steam pipe unavailable', stdout='')
+        owned = Mock(returncode=0, stdout='DROIDDECK_OWNERSHIP=' + json.dumps(dict(account='123', owned={'42': True})))
+        restart = self.run_watch(3, running=True, times=[0, 0, 90, 120], results=[unavailable, owned])
+        self.assertEqual(2, self.probes.call_count)
+        self.assertTrue(imports.read_json(self.acct / 'config' / imports.STATE, {})['owned']['42'])
+        self.assertEqual(0, restart.call_count)
+        self.assertEqual(0, self.asked.call_count)
+
+    def test_known_ownership_is_not_checked_again_while_a_game_runs(self):
+        self.run_watch(3, running=True, times=[0, 301, 602])
+        self.assertEqual(1, self.probes.call_count)
+
+    def test_known_ownership_is_checked_again_when_no_game_runs(self):
+        self.run_watch(3, answer=False, times=[0, 301, 602])
+        self.assertEqual(3, self.probes.call_count)
 
     def test_newly_owned_game_restarts_the_client_once(self):
         self.assertEqual(1, self.run_watch(3).call_count)
@@ -894,6 +914,54 @@ class SteamProbeTest(unittest.TestCase):
         self.assertEqual({'42': True, '43': False}, result['owned'])
         self.assertEqual([('user', 7, 9), ('pipe', 7)], calls)
         library.CreateInterface.assert_called_once_with(b'SteamClient020', None)
+
+
+def gone(pid):
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z"
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+
+
+class ClientLibraryTest(unittest.TestCase):
+    def setUp(self):
+        env = patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("DD_STEAMCLIENT", None)
+        os.environ.pop("DD_STEAMCLIENT_FROM", None)
+
+    def test_the_selected_client_supplies_its_own_library(self):
+        self.assertEqual(Path("/steam/steamrtarm64/steamclient.so"), imports.client_library("/steam"))
+
+    def test_another_client_is_reached_through_the_library_its_build_names(self):
+        with patch.dict(os.environ, {"DD_STEAMCLIENT_FROM": "echo /matched/linuxarm64"}):
+            self.assertEqual(Path("/matched/linuxarm64/steamclient.so"), imports.client_library("/steam"))
+
+    def test_a_library_resolved_by_the_watcher_is_used_as_given(self):
+        with patch.dict(os.environ, {"DD_STEAMCLIENT": "/given/steamclient.so", "DD_STEAMCLIENT_FROM": "false"}):
+            self.assertEqual(Path("/given/steamclient.so"), imports.client_library("/steam"))
+
+    def test_a_selection_past_its_deadline_is_stopped_with_everything_it_started(self):
+        with tempfile.TemporaryDirectory() as work:
+            pid = Path(work) / "pid"
+            source = f"""sh -c 'sleep 30 & echo $! > "$1"; wait' sh {shlex.quote(str(pid))}"""
+            with patch.dict(os.environ, {"DD_STEAMCLIENT_FROM": source}), patch.object(imports, "SDK_DEADLINE", 1):
+                with self.assertRaises(RuntimeError):
+                    imports.client_library("/steam")
+            child = int(pid.read_text())
+            for _ in range(50):
+                if gone(child):
+                    break
+                time.sleep(0.1)
+            self.assertTrue(gone(child))
+
+    def test_no_library_is_loaded_when_none_matches_the_running_client(self):
+        for source in ("false", "true"):
+            with patch.dict(os.environ, {"DD_STEAMCLIENT_FROM": source}), patch.object(imports.C, "CDLL") as loaded:
+                with self.assertRaises(RuntimeError):
+                    imports.probe("/steam", [1])
+                loaded.assert_not_called()
 
 
 if __name__ == '__main__':

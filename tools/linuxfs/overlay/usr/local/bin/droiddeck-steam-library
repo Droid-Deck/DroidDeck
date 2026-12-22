@@ -65,20 +65,36 @@ def installdirs(libraries):
                 continue
             try:
                 with open(os.path.join(steamapps, name), encoding="utf-8", errors="replace") as f:
-                    m = re.search(r'"installdir"\s+"([^"]*)"', f.read(), re.I)
+                    m = re.search(r'"installdir"\s+"((?:\\.|[^"\\])*)"', f.read(), re.I)
             except OSError:
                 continue
             if m:
-                found.add(m.group(1))
+                raw = m.group(1)
+                found.add(raw)
+                unescaped = raw.replace('\\"', '"').replace("\\\\", "\\")
+                if unescaped != raw and os.path.isdir(os.path.join(library, "steamapps", "common", unescaped)) and not os.path.isdir(os.path.join(library, "steamapps", "common", raw)):
+                    found.add(unescaped)
     return found
 
 
 def populated(path):
-    try:
-        with os.scandir(path) as entries:
-            return next(entries, None) is not None
-    except OSError:
-        return False
+    pending = [path]
+    while pending:
+        try:
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            pending.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_size > 0:
+                            return True
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return False
 
 
 def adoptable(library, known):
@@ -87,7 +103,7 @@ def adoptable(library, known):
         names = sorted(os.listdir(common))
     except OSError:
         return []
-    return [n for n in names if n not in known and not n.startswith(".")
+    return [n for n in names if n not in known and not n.startswith(".") and "\n" not in n and "\r" not in n
             and os.path.isdir(os.path.join(common, n)) and populated(os.path.join(common, n))]
 
 
@@ -240,10 +256,12 @@ def registered(steam_root):
 
 def main():
     steam_root = sys.argv[1]
-    for library in RETIRED:
-        forget(steam_root, library)
-    for old, new in RENAMED:
-        rename(steam_root, old, new)
+    x64 = sys.argv[2:] == ["--x64"]
+    if not x64:
+        for library in RETIRED:
+            forget(steam_root, library)
+        for old, new in RENAMED:
+            rename(steam_root, old, new)
     relabel(steam_root, steam_root, MAIN_LABEL)
     libraries = wanted()
     managed = libraries is not None
@@ -254,7 +272,9 @@ def main():
             relabel(steam_root, library, label)
         else:
             forget(steam_root, library)
-    if managed:
+    # The x64 startup script already prunes its own mounts in both registry copies.
+    # Do not apply ARM's broader namespace rules to libraries Steam created in x64.
+    if managed and not x64:
         keep = {library for library, _ in libraries}
         for library in registered(steam_root):
             if library not in keep and (library == LIBRARIES[0][0] or library.startswith((GAMES_DIR, ADDED_DIR))):

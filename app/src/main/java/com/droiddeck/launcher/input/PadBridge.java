@@ -57,6 +57,9 @@ public final class PadBridge {
     private volatile java.util.function.IntPredicate excluded = id -> false;
     private final FakeInputWriter[] playerWriters = new FakeInputWriter[SLOTS];
     private final PadState[] playerStates = new PadState[SLOTS];
+    private final boolean[] physicalSelect = new boolean[SLOTS];
+    private final boolean[] touchpadSelect = new boolean[SLOTS];
+    private final int[] touchpadDevices = new int[SLOTS];
     private final float[][] rawSticks = new float[SLOTS][4];
     private final Map<Integer, Boolean> rightStickLayouts = new HashMap<>();
     private final TriggerKey[][] keyTriggers = TriggerKey.slots(SLOTS);
@@ -93,6 +96,20 @@ public final class PadBridge {
     private final PadState liveReport = new PadState();
     private boolean backQamAxesBlocked;
     private final java.util.Set<Runnable> backQamWrites = new java.util.HashSet<>();
+    private final java.util.Map<Runnable, PadState> queuedReports = new java.util.HashMap<>();
+    private static final class QueuedTouchpad {
+        final int device, mask;
+        final boolean physicalSelect;
+        QueuedTouchpad(int device, int mask, boolean physicalSelect) {
+            this.device = device;
+            this.mask = mask;
+            this.physicalSelect = physicalSelect;
+        }
+    }
+    private final java.util.Map<Runnable, QueuedTouchpad> queuedTouchpad = new java.util.HashMap<>();
+    private final PadState beforeTouchpad = new PadState();
+    private int touchpadMask;
+    private boolean releaseWithoutLead;
     private long backQamDelayMs, backQamWriteAt;
     private boolean qamChordActive;
     private int chordButton = -1;
@@ -140,6 +157,7 @@ public final class PadBridge {
         writer = new FakeInputWriter(fakeInputDir.getAbsolutePath(), 0);
         Arrays.fill(owners, NO_CONTROLLER);
         Arrays.fill(partners, NO_CONTROLLER);
+        Arrays.fill(touchpadDevices, NO_CONTROLLER);
         for (int slot = 1; slot < SLOTS; slot++) playerStates[slot] = new PadState();
     }
 
@@ -277,12 +295,27 @@ public final class PadBridge {
         return lower.startsWith("uinput-") || lower.startsWith("uinput_") || lower.equals("ui-input-xiaomi");
     }
 
+    private static boolean isVirtualInput(InputDevice device) {
+        // scrcpy's UHID pad is internal and reports the wired Xbox 360 USB identity.
+        return device.isVirtual() || isSystemVirtualInputName(device.getName())
+                || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !device.isExternal()
+                && device.getVendorId() == 0x045e && device.getProductId() == 0x028e
+                && "Microsoft X-Box 360 Pad".equals(device.getName()));
+    }
+
+    private static boolean isDigitizer(InputDevice device) {
+        return device.supportsSource(InputDevice.SOURCE_TOUCHSCREEN)
+                || device.supportsSource(InputDevice.SOURCE_STYLUS)
+                || device.supportsSource(InputDevice.SOURCE_BLUETOOTH_STYLUS);
+    }
+
     public static boolean isFromController(InputDevice device) {
         if (device == null) return false;
-        if (device.isVirtual() || isSystemVirtualInputName(device.getName())) return false;
-        int sources = device.getSources();
-        if ((sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD) return true;
-        if ((sources & InputDevice.SOURCE_JOYSTICK) != InputDevice.SOURCE_JOYSTICK) return false;
+        if (isVirtualInput(device)) return false;
+        if (device.supportsSource(InputDevice.SOURCE_GAMEPAD)) return true;
+        // Touch/stylus digitizers (e.g. Xiaomi tablet stylus nodes) can also advertise SOURCE_JOYSTICK.
+        if (isDigitizer(device)) return false;
+        if (!device.supportsSource(InputDevice.SOURCE_JOYSTICK)) return false;
         if (device.getKeyboardType() != InputDevice.KEYBOARD_TYPE_ALPHABETIC) return true;
         for (int axis : JOYSTICK_AXES) {
             InputDevice.MotionRange range = device.getMotionRange(axis, InputDevice.SOURCE_JOYSTICK);
@@ -299,10 +332,10 @@ public final class PadBridge {
     }
 
     static boolean isControllerKeyEvent(KeyEvent event, InputDevice device) {
-        if (device == null || device.isVirtual() || isSystemVirtualInputName(device.getName())) return false;
+        if (device == null || isVirtualInput(device)) return false;
         if (KeyEvent.isGamepadButton(event.getKeyCode())) {
             return device.supportsSource(InputDevice.SOURCE_GAMEPAD)
-                    || device.supportsSource(InputDevice.SOURCE_JOYSTICK);
+                    || (device.supportsSource(InputDevice.SOURCE_JOYSTICK) && !isDigitizer(device));
         }
         switch (event.getKeyCode()) {
             case KeyEvent.KEYCODE_DPAD_UP:
@@ -327,10 +360,9 @@ public final class PadBridge {
     }
 
     static boolean isControllerMotionEvent(MotionEvent event, InputDevice device) {
-        return event.isFromSource(InputDevice.SOURCE_JOYSTICK) && device != null && !device.isVirtual()
-                && !isSystemVirtualInputName(device.getName())
+        return event.isFromSource(InputDevice.SOURCE_JOYSTICK) && device != null && !isVirtualInput(device)
                 && (device.supportsSource(InputDevice.SOURCE_GAMEPAD)
-                || device.supportsSource(InputDevice.SOURCE_JOYSTICK));
+                || (device.supportsSource(InputDevice.SOURCE_JOYSTICK) && !isDigitizer(device)));
     }
 
     public static boolean isPadKey(int keyCode, int keyboardType) {
@@ -357,9 +389,13 @@ public final class PadBridge {
     }
 
     public synchronized void syncConnectedControllers() {
+        syncConnectedControllers(device -> true);
+    }
+
+    public synchronized void syncConnectedControllers(java.util.function.Predicate<InputDevice> accepts) {
         for (int deviceId : InputDevice.getDeviceIds()) {
             InputDevice device = InputDevice.getDevice(deviceId);
-            if (!isFromController(device) || excluded.test(deviceId)) continue;
+            if (!isFromController(device) || excluded.test(deviceId) || !accepts.test(device)) continue;
             int slot = slotFor(device);
             if (slot >= 0) publish(slot);
         }
@@ -404,7 +440,10 @@ public final class PadBridge {
             case KeyEvent.KEYCODE_BUTTON_L1: pad.press(4, pressed); break;
             case KeyEvent.KEYCODE_BUTTON_R1: pad.press(5, pressed); break;
             case KeyEvent.KEYCODE_BUTTON_SELECT:
-            case KeyEvent.KEYCODE_BACK: pad.press(6, pressed); break;
+            case KeyEvent.KEYCODE_BACK:
+                physicalSelect[slot] = pressed;
+                pad.press(6, pressed || touchpadSelect[slot]);
+                break;
             case KeyEvent.KEYCODE_BUTTON_START:
             case KeyEvent.KEYCODE_MENU: pad.press(7, pressed); break;
             case KeyEvent.KEYCODE_BUTTON_THUMBL: pad.press(8, pressed); break;
@@ -413,18 +452,18 @@ public final class PadBridge {
             case KeyEvent.KEYCODE_HOME:
             case KeyEvent.KEYCODE_MOVE_HOME: pad.press(PadState.GUIDE, pressed); break;
             case KeyEvent.KEYCODE_BUTTON_Z:
-                if (isPrimary(event)) DeckControls.INSTANCE.setGrip(isNovaController(device) ? DeckControls.R4 : DeckControls.L4, pressed);
+                if (isPrimary(event)) DeckControls.INSTANCE.setGrip(hasSwappedBackPaddles(device) ? DeckControls.R4 : DeckControls.L4, pressed);
                 break;
             case KeyEvent.KEYCODE_BUTTON_C:
-                if (isPrimary(event)) DeckControls.INSTANCE.setGrip(isNovaController(device) ? DeckControls.L4 : DeckControls.R4, pressed);
+                if (isPrimary(event)) DeckControls.INSTANCE.setGrip(hasSwappedBackPaddles(device) ? DeckControls.L4 : DeckControls.R4, pressed);
                 break;
             case KeyEvent.KEYCODE_BUTTON_L2:
                 pad.leftTrigger = keyTrigger(pad.leftTrigger, pressed, event.getRepeatCount(),
-                        analogTrigger(device, MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_BRAKE), keyTriggers[slot], 0);
+                        analogTrigger(device, event.getDeviceId(), rightStickLayouts, true), keyTriggers[slot], 0);
                 break;
             case KeyEvent.KEYCODE_BUTTON_R2:
                 pad.rightTrigger = keyTrigger(pad.rightTrigger, pressed, event.getRepeatCount(),
-                        analogTrigger(device, MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_GAS), keyTriggers[slot], 1);
+                        analogTrigger(device, event.getDeviceId(), rightStickLayouts, false), keyTriggers[slot], 1);
                 break;
             case KeyEvent.KEYCODE_DPAD_UP: pad.up = pressed; break;
             case KeyEvent.KEYCODE_DPAD_RIGHT: pad.right = pressed; break;
@@ -440,6 +479,106 @@ public final class PadBridge {
         publish(slot);
         InputTiming.end(timing);
         return true;
+    }
+
+    public synchronized boolean onTouchpadButton(MotionEvent event) {
+        InputDevice pad = event.getDevice();
+        if (pad == null || (pad.getSources() & InputDevice.SOURCE_TOUCHPAD) != InputDevice.SOURCE_TOUCHPAD) return false;
+        int action = event.getActionMasked();
+        if (action != MotionEvent.ACTION_BUTTON_PRESS && action != MotionEvent.ACTION_BUTTON_RELEASE) return false;
+        boolean pressed = action == MotionEvent.ACTION_BUTTON_PRESS;
+        int slot = pressed ? touchpadSlot(pad) : heldTouchpadSlot(pad.getId());
+        if (slot < 0) return false;
+        boolean capture = slot == 0 && pressed && !touchpadSelect[0];
+        if (capture) beforeTouchpad.copyFrom(liveReport);
+        touchpadSelect[slot] = pressed;
+        touchpadDevices[slot] = pressed ? pad.getId() : NO_CONTROLLER;
+        stateFor(slot).press(6, pressed || physicalSelect[slot]);
+        if (pressed) {
+            noteChordInput(slot);
+            notePlayerInput();
+        }
+        publish(slot);
+        if (capture) {
+            touchpadMask = 0;
+            for (int i = 0; i < 10; i++) if (liveReport.isDown(i) && !beforeTouchpad.isDown(i)) touchpadMask |= 1 << i;
+        }
+        return true;
+    }
+
+    private int heldTouchpadSlot(int deviceId) {
+        for (int slot = 0; slot < SLOTS; slot++) if (touchpadSelect[slot] && touchpadDevices[slot] == deviceId) return slot;
+        return -1;
+    }
+
+    public synchronized void cancelTouchpadButtons() {
+        stripQueuedTouchpad(NO_CONTROLLER);
+        for (int slot = 0; slot < SLOTS; slot++) {
+            if (!touchpadSelect[slot]) continue;
+            touchpadSelect[slot] = false;
+            touchpadDevices[slot] = NO_CONTROLLER;
+            stateFor(slot).press(6, physicalSelect[slot]);
+            publishWithoutLead(slot);
+        }
+    }
+
+    private void stripQueuedTouchpad(int deviceId) {
+        java.util.Iterator<java.util.Map.Entry<Runnable, QueuedTouchpad>> it = queuedTouchpad.entrySet().iterator();
+        while (it.hasNext()) {
+            java.util.Map.Entry<Runnable, QueuedTouchpad> entry = it.next();
+            QueuedTouchpad held = entry.getValue();
+            if (deviceId != NO_CONTROLLER && held.device != deviceId) continue;
+            PadState report = queuedReports.get(entry.getKey());
+            if (report != null) {
+                for (int i = 0; i < 10; i++) {
+                    if ((held.mask & (1 << i)) != 0) report.press(i, i == 6 && held.physicalSelect);
+                }
+            }
+            it.remove();
+        }
+    }
+
+    private void publishWithoutLead(int slot) {
+        releaseWithoutLead = true;
+        try {
+            publish(slot);
+        } finally {
+            releaseWithoutLead = false;
+        }
+    }
+
+    static boolean sameControllerFamily(InputDevice pad, InputDevice owner) {
+        if (pad.getVendorId() != owner.getVendorId() || pad.getProductId() != owner.getProductId()) return false;
+        return controllerName(pad.getName()).equals(controllerName(owner.getName()));
+    }
+
+    private static String controllerName(String name) {
+        if (name == null) return "";
+        String trimmed = name.trim();
+        return trimmed.endsWith(" Touchpad") ? trimmed.substring(0, trimmed.length() - " Touchpad".length()) : trimmed;
+    }
+
+    private int touchpadSlot(InputDevice pad) {
+        boolean combined = isFromController(pad);
+        int id = pad.getId();
+        for (int slot = 0; slot < SLOTS; slot++) {
+            if (owners[slot] == id || partners[slot] == id) return slot;
+        }
+        if (combined) return -1;
+        int family = 0;
+        for (int deviceId : InputDevice.getDeviceIds()) {
+            InputDevice device = InputDevice.getDevice(deviceId);
+            if (device != null && isFromController(device) && sameControllerFamily(pad, device)) family++;
+        }
+        if (family != 1) return -1;
+        for (int slot = 0; slot < SLOTS; slot++) {
+            for (int member : new int[] {owners[slot], partners[slot]}) {
+                if (member == NO_CONTROLLER) continue;
+                InputDevice owner = InputDevice.getDevice(member);
+                if (owner != null && sameControllerFamily(pad, owner)) return slot;
+            }
+        }
+        return -1;
     }
 
     public synchronized void setStickDeadZone(int percent) {
@@ -482,6 +621,9 @@ public final class PadBridge {
 
     private void clearPlayerState(int slot) {
         stateFor(slot).clear();
+        physicalSelect[slot] = false;
+        touchpadSelect[slot] = false;
+        touchpadDevices[slot] = NO_CONTROLLER;
         retainedSticks[slot] = 0;
         Arrays.fill(rawSticks[slot], 0f);
         for (TriggerKey key : keyTriggers[slot]) key.reset();
@@ -643,9 +785,19 @@ public final class PadBridge {
         return value;
     }
 
-    static boolean analogTrigger(InputDevice device, int... axes) {
-        return wiredXboxLayout(device, InputDevice.SOURCE_JOYSTICK)
-                || hasAxis(device, InputDevice.SOURCE_JOYSTICK, axes);
+    static boolean analogTrigger(InputDevice device, int deviceId, Map<Integer, Boolean> layouts, boolean left) {
+        int source = InputDevice.SOURCE_JOYSTICK;
+        int dedicated = left ? MotionEvent.AXIS_LTRIGGER : MotionEvent.AXIS_RTRIGGER;
+        int alternate = left ? MotionEvent.AXIS_BRAKE : MotionEvent.AXIS_GAS;
+        int signed = left ? MotionEvent.AXIS_Z : MotionEvent.AXIS_RZ;
+        boolean hasRxRy = hasAxis(device, source, MotionEvent.AXIS_RX)
+                && hasAxis(device, source, MotionEvent.AXIS_RY);
+        boolean hasZRz = hasAxis(device, source, MotionEvent.AXIS_Z)
+                && hasAxis(device, source, MotionEvent.AXIS_RZ);
+        boolean rxRyStick = hasRxRy && (!hasZRz || Boolean.TRUE.equals(layouts.get(deviceId)));
+        return wiredXboxLayout(device, source)
+                || hasAxis(device, source, dedicated, alternate)
+                || (rxRyStick && hasAxis(device, source, signed));
     }
 
     static boolean hasAxis(InputDevice device, int source, int... axes) {
@@ -868,6 +1020,13 @@ public final class PadBridge {
     public synchronized void onDeviceRemoved(int deviceId) {
         for (int slot = 0; slot < SLOTS; slot++) {
             if (owners[slot] == deviceId || partners[slot] == deviceId) leave(slot, deviceId);
+            if (slot == 0) stripQueuedTouchpad(deviceId);
+            if (touchpadSelect[slot] && touchpadDevices[slot] == deviceId) {
+                touchpadSelect[slot] = false;
+                touchpadDevices[slot] = NO_CONTROLLER;
+                stateFor(slot).press(6, physicalSelect[slot]);
+                publishWithoutLead(slot);
+            }
         }
     }
 
@@ -954,6 +1113,8 @@ public final class PadBridge {
     private void clearBackQamWrites() {
         for (Runnable pending : backQamWrites) mainHandler.removeCallbacks(pending);
         backQamWrites.clear();
+        queuedReports.clear();
+        queuedTouchpad.clear();
         backQamDelayMs = backQamWriteAt = 0;
         lastBackQamReport.clear();
         lastWrittenReport.clear();
@@ -972,12 +1133,16 @@ public final class PadBridge {
             @Override public void run() {
                 synchronized (PadBridge.this) {
                     if (!backQamWrites.remove(this)) return;
+                    queuedReports.remove(this);
+                    queuedTouchpad.remove(this);
                     writeReport(queued, true);
                     if (backQamWrites.isEmpty() && !hasButtons(lastBackQamReport)) backQamDelayMs = 0;
                 }
             }
         };
         backQamWrites.add(pending);
+        queuedReports.put(pending, queued);
+        if (touchpadSelect[0]) queuedTouchpad.put(pending, new QueuedTouchpad(touchpadDevices[0], touchpadMask, physicalSelect[0]));
         backQamWriteAt = at;
         mainHandler.postAtTime(pending, at);
     }
@@ -986,7 +1151,8 @@ public final class PadBridge {
         liveReport.copyFrom(report);
         if (backQamAxesBlocked && !hasQamAxes()) backQamAxesBlocked = false;
         long at = android.os.SystemClock.uptimeMillis();
-        if (backQamPressed || homeGuidePressed || !backQamWrites.isEmpty()) at += backQamDelayMs;
+        if (releaseWithoutLead) at = Math.max(at, backQamWriteAt);
+        else if (backQamPressed || homeGuidePressed || !backQamWrites.isEmpty()) at += backQamDelayMs;
         writeBackQamReport(report, at);
     }
 
@@ -1151,10 +1317,16 @@ public final class PadBridge {
         return slot == 0 ? state : playerStates[slot];
     }
 
-    private static boolean isNovaController(InputDevice device) {
-        return "Retroid Pocket Nova".equalsIgnoreCase(Build.MODEL)
-                && device.getVendorId() == 0x2022
-                && (device.getProductId() == 0x3001 || device.getProductId() == 0x3002);
+    private static boolean hasSwappedBackPaddles(InputDevice device) {
+        int vendor = device.getVendorId();
+        int product = device.getProductId();
+        if ("Retroid Pocket Nova".equalsIgnoreCase(Build.MODEL)) {
+            return vendor == 0x2022 && (product == 0x3001 || product == 0x3002);
+        }
+        if ("Odin3".equalsIgnoreCase(Build.MODEL)) {
+            return vendor == 0x2020 && (product == 0x0111 || product == 0x0112);
+        }
+        return false;
     }
 
     private boolean isPrimary(KeyEvent event) {
