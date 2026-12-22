@@ -626,7 +626,7 @@ def main(argv):
         return 69
     folder, command = available[name]
     os.makedirs(target.compatdata, exist_ok=True)
-    env = environment(os.environ, target, folder, root, window, game_id)
+    env = environment({**os.environ, **extra}, target, folder, root, window, game_id)
     env.update(extra)
     if not argv:
         install = env["STEAM_COMPAT_INSTALL_PATH"]
