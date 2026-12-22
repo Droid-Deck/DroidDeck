@@ -55,10 +55,11 @@ class HdrLiveSwitchTest(unittest.TestCase):
         self.assertIn("nativeSetHdrOutput(on)", helper)
         self.assertIn("nativeSetZeroCopy(on || SessionPrefs.zeroCopy(context, mode))", helper)
         self.assertIn("SessionPrefs.prefMode(SessionState.mode) != mode", helper)
-        for name in ("SessionActivity.kt", "FrontEndActivity.kt"):
+        for name, handler in (("SessionActivity.kt", r"menuOnHdr: \(Boolean\) -> Unit"), ("FrontEndActivity.kt", "onHdr")):
             text = (APP / name).read_text()
-            self.assertEqual(len(re.findall(r"onHdr = \{ on -> com\.droiddeck\.launcher\.session\.SessionHdr\.set\(", text)), 1, name)
+            self.assertEqual(len(re.findall(handler + r" = \{ on -> com\.droiddeck\.launcher\.session\.SessionHdr\.set\(", text)), 1, name)
             self.assertNotIn("SessionPrefs.setHdr(", text, name)
+        self.assertEqual((APP / "SessionActivity.kt").read_text().count("onHdr = menuOnHdr,"), 1)
 
     def test_a_saved_opt_out_applies_before_the_gate_opens(self):
         native = (ROOT / "app/src/main/cpp/waylandcomp/src/wl_color_mgmt.c").read_text()
