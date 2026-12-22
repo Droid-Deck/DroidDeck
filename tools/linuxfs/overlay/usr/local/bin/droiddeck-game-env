@@ -1474,6 +1474,13 @@ def load_store_launch():
     return runpy.run_path(str(Path(__file__).with_name("droiddeck-store-launch")))
 
 
+def forget_ea_guards(prefix):
+    try:
+        Path(prefix, EA_GUARDS).unlink(missing_ok=True)
+    except OSError as error:
+        print("droiddeck-game-env: EA app install script record not removed (%s)" % error, file=sys.stderr)
+
+
 def can_skip_ea_install_script(env, install_paths=()):
     compat_data = env.get("STEAM_COMPAT_DATA_PATH", "")
     launch_dir = env.get("DD_LAUNCH_DIR", "")
@@ -1484,7 +1491,7 @@ def can_skip_ea_install_script(env, install_paths=()):
     except (OSError, SyntaxError, ValueError):
         return None
     if (Path(compat_data) / "pfx" / store["STEAM_EA_CLIENT"]).is_file():
-        Path(compat_data, "pfx", EA_GUARDS).unlink(missing_ok=True)
+        forget_ea_guards(Path(compat_data, "pfx"))
         return None
     candidates = []
     for raw in [env.get("STEAM_COMPAT_INSTALL_PATH", ""), *install_paths]:
@@ -1610,6 +1617,7 @@ def drop_ea_install_guards(prefix):
         os.chmod(staged, st.st_mode & 0o7777)
         os.utime(staged, ns=(st.st_atime_ns, st.st_mtime_ns))
         staged.replace(reg)
+        forget_ea_guards(prefix)
         return True
     except OSError as error:
         print("droiddeck-game-env: EA install script markers not removed (%s)" % error, file=sys.stderr)

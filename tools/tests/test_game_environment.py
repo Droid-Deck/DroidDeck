@@ -2446,6 +2446,23 @@ class GameEnvironmentTest(unittest.TestCase):
                 self.assertEqual(reg.read_bytes(), expected)
                 self.assertEqual(int(reg.stat().st_mtime), 1_700_000_000)
                 self.assertFalse(MODULE["install_scripts_done"](scripts, env))
+                record = prefix / MODULE["EA_GUARDS"]
+                self.assertEqual(record.exists(), case in ("no_answer", "older_app"))
+                if case == "signed_out":
+                    reg.write_bytes(rewritten)
+                    with patch.dict(MODULE["mark_install_scripts"].__globals__, {"load_store_launch": lambda: store}), \
+                         patch.object(MODULE["mark_install_scripts"].__globals__["subprocess"], "run"):
+                        MODULE["mark_install_scripts"](evaluator, env)
+                    self.assertEqual(reg.read_bytes(), rewritten)
+
+    def test_an_ea_marker_record_that_cannot_be_removed_does_not_stop_the_launch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            record = Path(tmp) / MODULE["EA_GUARDS"]
+            record.mkdir()
+            with contextlib.redirect_stderr(io.StringIO()) as log:
+                MODULE["forget_ea_guards"](tmp)
+            self.assertTrue(record.is_dir())
+            self.assertIn("EA app install script record not removed", log.getvalue())
 
     def test_seed_ea_install_guards_combines_duplicate_dword_minima(self):
         for order in ((1, 2), (2, 1)):
