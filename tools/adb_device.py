@@ -37,8 +37,14 @@ def _device_lines(adb: str) -> list[tuple[str, dict[str, str]]]:
 
 
 def unavailable(adb: str) -> list[str]:
-    """Transports ADB still lists but cannot use. They may be stale entries of a device it reaches another way."""
-    result = _run(adb, "devices")
+    """Transports ADB still lists but cannot use. They may be stale entries of a device it reaches another way.
+
+    Only used for a warning, so a failed lookup lists nothing.
+    """
+    try:
+        result = _run(adb, "devices")
+    except DeviceResolutionError:
+        return []
     found = []
     for words in map(str.split, result.stdout.splitlines()[1:]):
         if len(words) > 1 and words[-1] in ("offline", "unauthorized", "authorizing", "connecting"):

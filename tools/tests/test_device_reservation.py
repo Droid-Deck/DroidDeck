@@ -384,10 +384,13 @@ class OnlineClaimTest(unittest.TestCase):
     def test_offline_transports_are_named(self):
         with patch.object(lease, "unavailable", return_value=["192.0.2.1:5555"]):
             self.assertEqual(["192.0.2.1:5555"], self.claim("fit"))
+            self.assertEqual(["192.0.2.1:5555"], self.claim("fit"))
         listing = subprocess.CompletedProcess([], 0, chr(10).join(
             ("List of devices attached", "a (2)._adb" + chr(9) + "offline", "b" + chr(9) + "device", "")), "")
         with patch("adb_device._run", return_value=listing):
             self.assertEqual(["a (2)._adb"], lease.sys.modules["adb_device"].unavailable("adb"))
+        with patch("adb_device._run", side_effect=lease.DeviceResolutionError("adb timed out")):
+            self.assertEqual([], lease.sys.modules["adb_device"].unavailable("adb"))
 
     def test_adopting_an_online_device_takes_its_claim_over(self):
         self.claim("fit")
@@ -396,11 +399,49 @@ class OnlineClaimTest(unittest.TestCase):
         state.pop("lease")
         lease.change(state, 100, 1000, self.key("next"), "reserve", adopt=True,
                      info={"owner": "next-agent", "purpose": "Next", "human": False})
-        with patch.dict(lease.os.environ, DD_LEASE="next"):
-            self.assertEqual([], lease.claim_online("adb", "fit", "package"))
-        claim = self.stored["fit"]["online"]
+        state["workers"] = []  # Stopping the session does not end the new owner's duty to sign out.
+        claim = self.snapshot("adb", "fit")[1]["online"]
         self.assertEqual((self.key("next"), "next-agent", "package"), (claim["id"], claim["owner"], claim["package"]))
         self.assertNotIn("pending", claim)
+        with patch.dict(lease.os.environ, DD_LEASE="next"):
+            self.assertEqual([], lease.claim_online("adb", "fit", "package"))
+
+    def test_adopting_does_not_take_an_unconfirmed_claim_over(self):
+        self.act("fit", "online", attempt="old")
+        state = self.stored["fit"]
+        state["workers"] = ["session"]
+        state.pop("lease")
+        lease.change(state, 100, 1000, self.key("next"), "reserve", adopt=True, info={"owner": "next", "human": False})
+        self.assertNotIn("online", state)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "runs the device's commit script")
+    def test_taking_a_claim_over_is_refused_on_the_device_once_the_session_ended(self):
+        self.claim("fit")
+        state = self.stored["fit"]
+        state.update(boot=Path("/proc/sys/kernel/random/boot_id").read_text().strip(), workers=["7"])
+        del state["lease"], state["_deadline"]
+        now = int(float(Path("/proc/uptime").read_text().split()[0]))
+        lease.change(state, now, 1000, self.key("next"), "reserve", adopt=True, info={"owner": "next", "human": False})
+        for name, saved in (("com.droiddeck.launcher:g1", True), ("com.other", False)):
+            with tempfile.TemporaryDirectory() as root, patch.object(lease, "ROOT", root + "/state-dir"):
+                for tool, line in (("ps", "7 " + name), ("dumpsys", "")):
+                    Path(root, tool).write_text(chr(10).join(("#!/bin/sh", "echo '" + line + "'", "")))
+                    Path(root, tool).chmod(0o755)
+
+                def run(adb, serial, script):
+                    path = root + ":" + lease.os.environ["PATH"]
+                    return subprocess.run(["sh", "-c", script], capture_output=True, text=True,
+                                          env=dict(lease.os.environ, PATH=path)).stdout.strip()
+
+                with patch.object(lease, "shell", side_effect=run):
+                    self.assertEqual(saved, self.real_commit("adb", "fit", "empty", state, "package", now))
+                self.assertEqual(saved, Path(root, "state-dir", "state").exists())
+
+    def test_going_online_again_keeps_the_sign_out_baseline(self):
+        self.claim("fit")
+        self.act("fit", "signing-out", baseline={"state": "Logged Off"})
+        self.claim("fit")
+        self.assertEqual({"state": "Logged Off"}, self.stored["fit"]["online"]["before"])
 
     def test_claim_needs_the_lease_and_no_handoff(self):
         with self.assertRaises(lease.LeaseError):

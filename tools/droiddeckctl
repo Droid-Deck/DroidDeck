@@ -1500,11 +1500,13 @@ def steam_offline(adb: str, serial: str, timeout: float = 30) -> dict:
     if claim.get("package", PACKAGE) != PACKAGE:
         raise ControlError(f"Steam went online in {claim['package']}. Set DROIDDECK_PACKAGE to it for this command.",
                            "INVALID_REQUEST")
-    if claim and "before" not in claim:
-        # The log keeps lines from earlier runs. A retry compares with the entry from before the first attempt.
+    if claim:
+        # The log keeps lines from earlier runs. A retry finds offline mode already on and compares with the entry
+        # from before the first attempt.
         status = steam_call(adb, serial, "status")
-        claim["before"] = None if status.get("offlineNow") else status["signIn"] or {}
-        leases.guard(adb, serial, PACKAGE, "signing-out", baseline=claim["before"])
+        if not status.get("offlineNow") or "before" not in claim:
+            claim["before"] = None if status.get("offlineNow") else status["signIn"] or {}
+            leases.guard(adb, serial, PACKAGE, "signing-out", baseline=claim["before"])
     response = steam_call(adb, serial, "offline")
     deadline = time.monotonic() + timeout
 

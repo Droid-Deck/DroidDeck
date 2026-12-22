@@ -248,7 +248,6 @@ class OnlineDeviceTest(unittest.TestCase):
 
     def test_a_retry_still_needs_a_sign_out_newer_than_the_first_attempt(self):
         self.sign_in("Logged Off")
-        self.guard.side_effect = lambda *args, **options: self.record.setdefault("before", options.get("baseline"))
         for _ in range(2):
             with self.assertRaisesRegex(ctl.ControlError, "not confirmed signing out"):
                 ctl.steam_offline("adb", "s")
@@ -256,6 +255,10 @@ class OnlineDeviceTest(unittest.TestCase):
         self.sign_in("Logged Off", "08:39:00")
         ctl.steam_offline("adb", "s")
         self.assertEqual("offline", self.actions()[-1])
+        self.assertEqual(1, self.actions().count("signing-out"))
+        self.status["offlineNow"] = False  # Online again since: the earlier baseline no longer applies.
+        with self.assertRaisesRegex(ctl.ControlError, "not confirmed signing out"):
+            ctl.steam_offline("adb", "s")
 
     def test_claim_made_in_another_build_is_not_cleared_through_this_one(self):
         self.record = {"id": "any", "package": "com.droiddeck.other"}

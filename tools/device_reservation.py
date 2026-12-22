@@ -41,12 +41,13 @@ class UnconfirmedClaim(DeviceResolutionError):
 ROOT = "/data/local/tmp/droiddeck-reservations"
 STANDARD = "com.droiddeck.launcher"
 CONTROL = f"/sdcard/Android/data/{STANDARD}/files/.dd-personal"
+WORKERS = """workers=$(ps -A -o PID,NAME | awk '$2 ~ /^com[.]droiddeck[.].*:g[0-9]+$/ {printf "%s,", $1}')
+sessions=$(dumpsys activity services SessionService | awk '/ServiceRecord.*com[.]droiddeck[.].*session[.]SessionService/ {printf "%s,", $2}')"""
 SNAPSHOT = f"""set -e
 read up rest < /proc/uptime
 boot=$(cat /proc/sys/kernel/random/boot_id)
 [ -n "$boot" ]
-workers=$(ps -A -o PID,NAME | awk '$2 ~ /^com[.]droiddeck[.].*:g[0-9]+$/ {{printf "%s,", $1}}')
-sessions=$(dumpsys activity services SessionService | awk '/ServiceRecord.*com[.]droiddeck[.].*session[.]SessionService/ {{printf "%s,", $2}}')
+{WORKERS}
 echo "${{up%%.*}} $boot $(date +%s) pids:$workers$sessions"
 if [ -f {ROOT}/state ]; then cat {ROOT}/state; else echo empty; fi
 echo
@@ -131,6 +132,12 @@ def online_claim(state):
     return None
 
 
+def take_claim(state, claim, key):
+    # Another owner's claim only counts while its session runs, so the commit checks that again on the device.
+    state["_inherited"] = claim.get("id", key) != key
+    state["online"] = dict(claim, id=key, owner=state["lease"]["owner"], purpose=state["lease"].get("purpose", ""))
+
+
 def encode(data):
     return base64.b64encode(json.dumps(data, separators=(",", ":")).encode()).decode()
 
@@ -158,6 +165,8 @@ def commit(adb, serial, revision, state, package, sampled):
     display = watermark(state)
     persistent = {k: v for k, v in state.items() if not k.startswith("_")}
     expected = shlex.quote(state.get("_control", ""))
+    session = f"""{WORKERS}
+if [ -z "$workers$sessions" ]; then echo retry; exit 0; fi""" if state.get("_inherited") else ""
     script = f"""set -e
 mkdir -p {ROOT}
 cd {ROOT}
@@ -176,6 +185,7 @@ if [ "$rev" != {shlex.quote(revision)} ] || [ "$(cat /proc/sys/kernel/random/boo
     echo retry
     exit 0
 fi
+{session}
 echo {secrets.token_hex(12)} > next
 echo {encode(persistent)} | base64 -d >> next
 mv next state
@@ -257,6 +267,9 @@ def change(state, now, wall, key, action, *, info=None, seconds=900, queue=False
         state.pop("releasedWorkers", None)
         state["lease"] = dict(info, id=key, startedAt=wall, until=now + seconds, beat=now,
                               generation=state.get("_generation", ""), claim=secrets.token_hex(12))
+        claim = state.pop("online", None)
+        if claim and "pending" not in claim:
+            take_claim(state, claim, key)
     elif not lease or lease["id"] != key:
         raise LeaseError(f"Reservation missing, expired or owned by another session: {public(state, now, wall)}")
     elif action == "admit" and (line or state.get("_requested") or "_personal" in state):
@@ -273,16 +286,14 @@ def change(state, now, wall, key, action, *, info=None, seconds=900, queue=False
             claim = {"since": wall, "package": package, "pending": now + 60, "attempt": attempt}
         elif claim.get("package", package) != package:
             raise LeaseError(f"Steam is already online in {claim['package']} on this device. Take that offline first.")
-        # A confirmed claim stays confirmed: this device is the online one, also after a new owner adopts it.
-        state["online"] = dict(claim, id=key, owner=lease["owner"], purpose=lease.get("purpose", ""))
-        state["online"].pop("before", None)
+        take_claim(state, claim, key)
     elif action == "withdraw-online":
         claim = state.get("online", {})
         if "pending" in claim and claim["attempt"] == attempt:
             state.pop("online")
     elif action == "signing-out":
         if "online" in state:
-            state["online"].setdefault("before", baseline)
+            state["online"]["before"] = baseline
     elif action == "confirm-online":
         claim = state.get("online", {})
         if claim.get("id") != key or ("pending" in claim and claim["attempt"] != attempt):
@@ -398,7 +409,7 @@ def claim_online(adb, serial, package, wait=0, ignore_unreachable=False):
     """
     current = snapshot(adb, serial)[1].get("online")
     if current and "pending" not in current and guard(adb, serial, package, "online")["online"]["confirmed"]:
-        return []
+        return unavailable(adb)
     deadline = time.monotonic() + wait
     while True:
         held, unchecked = online_elsewhere(adb, serial)
@@ -411,7 +422,7 @@ def claim_online(adb, serial, package, wait=0, ignore_unreachable=False):
                 return unchecked + unavailable(adb)
             left = guard(adb, serial, package, "withdraw-online", attempt=attempt)
             if left.get("online", {}).get("confirmed"):
-                return []  # Another command under this lease confirmed the claim meanwhile.
+                return unavailable(adb)  # Another command under this lease confirmed the claim meanwhile.
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise online_refusal(held, unchecked)
