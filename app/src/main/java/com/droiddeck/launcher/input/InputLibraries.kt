@@ -158,7 +158,7 @@ object InputLibraries {
                 if (layout.id != layoutId || !layout.editable) layout
                 else {
                     fun updateSticks(elements: List<InputSurfaceElement>) = elements.map {
-                        if (it.kind == InputElementKind.STICK) it.copy(floating = on, hideWhenIdle = it.hideStickAtRest, adaptiveCapture = on)
+                        if (it.kind == InputElementKind.STICK && it.stickShape == InputStickShape.STICK) it.copy(floating = on, hideWhenIdle = it.hideStickAtRest, adaptiveCapture = on)
                         else it
                     }
                     layout.copy(elements = updateSticks(layout.elements), rotated = updateSticks(layout.rotated))
@@ -344,14 +344,19 @@ object InputLibraries {
 
     private fun encodeElements(list: List<InputSurfaceElement>) = JSONArray().also { elements ->
         for (e in list) {
-            val obj = JSONObject().put("id", e.id).put("kind", e.kind.name)
+            val o = JSONObject().put("id", e.id).put("kind", e.kind.name)
                 .put("control", e.control.id).put("name", e.name).put("x", e.x.toDouble()).put("y", e.y.toDouble())
                 .put("width", e.width.toDouble()).put("height", e.height.toDouble()).put("floating", e.floating).put("hideWhenIdle", e.hideWhenIdle).put("mouseGestures", e.mouseGestures).put("toggle", e.toggle).put("icon", e.icon).put("image", e.image)
                 .put("elementOpacity", e.opacity.toDouble()).put("buttonShape", e.buttonShape.name).put("showLabel", e.showLabel).put("alwaysShown", e.alwaysShown)
-                .put("adaptiveCapture", e.adaptiveCapture).put("turbo", e.turbo)
-            e.hapticAmplitude?.let { obj.put("hapticAmp", it) }
-            e.hapticDurationMs?.let { obj.put("hapticMs", it) }
-            elements.put(obj)
+            if (e.adaptiveCapture != null) o.put("adaptiveCapture", e.adaptiveCapture)
+            if (e.buttonStyle != InputButtonStyle.SOLID) o.put("buttonStyle", e.buttonStyle.name)
+            if (e.stickShape != InputStickShape.STICK) o.put("stickShape", e.stickShape.name)
+            if (e.dpadWays != InputDpadWays.EIGHT) o.put("dpadWays", e.dpadWays.name)
+            if (e.dpadStyle != InputDpadStyle.CROSS) o.put("dpadStyle", e.dpadStyle.name)
+            if (e.turbo) o.put("turbo", e.turbo)
+            e.hapticAmplitude?.let { o.put("hapticAmp", it) }
+            e.hapticDurationMs?.let { o.put("hapticMs", it) }
+            elements.put(o)
         }
     }
 
@@ -360,8 +365,12 @@ object InputLibraries {
             e.getDouble("y").toFloat(), e.getDouble("width").toFloat(), e.getDouble("height").toFloat(),
             e.getString("id"), InputElementKind.valueOf(e.getString("kind")), e.getString("name"),
             e.optBoolean("floating", true), e.optBoolean("hideWhenIdle", false), e.optBoolean("mouseGestures", false), e.optBoolean("toggle", false), e.optInt("icon", 0), e.optString("image", ""),
-            e.optDouble("elementOpacity", 1.0).toFloat(), InputButtonShape.valueOf(e.optString("buttonShape", InputButtonShape.ROUNDED.name)), e.optBoolean("showLabel", true), e.optBoolean("alwaysShown", false),
+            e.optDouble("elementOpacity", 1.0).toFloat(), InputButtonShape.valueOf(e.optString("buttonShape", InputButtonShape.ROUNDED.name)),
+            runCatching { InputButtonStyle.valueOf(e.optString("buttonStyle", InputButtonStyle.SOLID.name)) }.getOrDefault(InputButtonStyle.SOLID), e.optBoolean("showLabel", true), e.optBoolean("alwaysShown", false),
             if (e.isNull("adaptiveCapture")) null else e.optBoolean("adaptiveCapture", false), e.optBoolean("turbo", false),
+            runCatching { InputStickShape.valueOf(e.optString("stickShape", InputStickShape.STICK.name)) }.getOrDefault(InputStickShape.STICK),
+            runCatching { InputDpadWays.valueOf(e.optString("dpadWays", InputDpadWays.EIGHT.name)) }.getOrDefault(InputDpadWays.EIGHT),
+            runCatching { InputDpadStyle.valueOf(e.optString("dpadStyle", InputDpadStyle.CROSS.name)) }.getOrDefault(InputDpadStyle.CROSS),
             if (e.isNull("hapticAmp")) null else e.optInt("hapticAmp").coerceIn(0, 255),
             if (e.isNull("hapticMs")) null else e.optInt("hapticMs").coerceIn(2, 40))
     }

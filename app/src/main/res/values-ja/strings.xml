@@ -3451,6 +3451,7 @@
     <string name="storage_other_apps">その他の Android アプリ</string>
     <string name="storage_safe_now">今すぐ安全に解放できます</string>
     <string name="storage_safe_hint">未使用のランタイム、残留、古いログ</string>
+    <string name="storage_safe_hint_protected">この推定には保護された残存ゲームプレフィックスは含まれません。保護が有効な場合に解放できる容量は、クリーンアップ画面で確認できます。</string>
     <string name="storage_clean_up">クリーンアップ…</string>
     <string name="storage_session_running">セッションを停止するとクリーンアップや削除ができます。容量は引き続き表示されます。</string>
     <string name="storage_default_group">インストール先</string>
@@ -3498,6 +3499,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">クリーンアップ</string>
     <string name="storage_clean_up_lede">インストール済みのゲームや進行中のダウンロードには影響しません。</string>
+    <string name="storage_keep_game_files">ローカルのゲームファイルを保持</string>
+    <string name="storage_keep_game_files_detail">残存ゲームプレフィックスとシェーダーキャッシュを対象外にします。クリーンアップに含めるにはオフにしてください。</string>
     <string name="storage_nothing_to_clean">クリーンアップできるものはありません。</string>
     <string name="storage_selected">選択中：%1$s · %2$s → 空き %3$s</string>
     <string name="storage_cleaning">クリーンアップしています…</string>
@@ -5151,6 +5154,9 @@
     <string name="npu_reset_title">%1$sのアップスケーラーをリセットしますか？</string>
     <string name="npu_reset_body">このゲームのアップスケーラーはオフになります。</string>
     <string name="npu_recheck">NPU を再確認</string>
+    <string name="library_non_steam_games">Steam 以外のゲーム</string>
+    <string name="library_non_steam_game">Steam 以外のゲーム</string>
+    <string name="edit_launch_options_shortcut_hint">これらのオプションは Steam が自身のショートカット用に保持しています。変更は Steam で行ってください。</string>
     <string name="apps_add_to_steam">Steam に追加</string>
     <string name="apps_remove_from_steam">Steam から削除</string>
     <string name="apps_steam_pairing_required">DroidDeck の設定 → パフォーマンス → メモリ でワイヤレスデバッグをペアリングし、Steam を再起動してください。</string>

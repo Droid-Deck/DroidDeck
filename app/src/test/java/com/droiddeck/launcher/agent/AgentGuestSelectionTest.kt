@@ -85,4 +85,12 @@ class AgentGuestSelectionTest {
     @Test fun missingFocusSnapshotIsIgnored() {
         assertNull(AgentGuest.focusedInstalledSteamAppId(null, installedAppIds))
     }
+
+    @Test fun nextFocusedAppPreservesCacheOnMissingFieldAndUpdatesExplicitValues() {
+        assertEquals(413150L, AgentGuest.nextFocusedApp(413150L, hasFocused = false, focused = null))
+        assertNull(AgentGuest.nextFocusedApp(413150L, hasFocused = true, focused = null))
+        assertEquals(0L, AgentGuest.nextFocusedApp(413150L, hasFocused = true, focused = 0L))
+        assertEquals(769L, AgentGuest.nextFocusedApp(413150L, hasFocused = true, focused = 769L))
+        assertEquals(413150L, AgentGuest.nextFocusedApp(769L, hasFocused = true, focused = 413150L))
+    }
 }

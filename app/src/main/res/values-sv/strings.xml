@@ -3481,6 +3481,7 @@
     <string name="storage_other_apps">Andra Android-appar</string>
     <string name="storage_safe_now">Kan frigöras nu</string>
     <string name="storage_safe_hint">Oanvända körmiljöer, rester, gamla loggar</string>
+    <string name="storage_safe_hint_protected">Uppskattningen exkluderar skyddade kvarvarande spelprefix; rensningsdialogen visar vad som kan frigöras när skyddet är aktiverat.</string>
     <string name="storage_clean_up">Rensar…</string>
     <string name="storage_session_running">Stoppa sessionen för att rensa eller ta bort något. Storlekarna syns fortfarande.</string>
     <string name="storage_default_group">Installationsplats</string>
@@ -3528,6 +3529,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Rensa</string>
     <string name="storage_clean_up_lede">Inget här rör installerade spel eller pågående hämtningar.</string>
+    <string name="storage_keep_game_files">Behåll lokala spelfiler</string>
+    <string name="storage_keep_game_files_detail">Hoppar över kvarvarande spelprefix och shadercache. Stäng av för att ta med dem i rensningen.</string>
     <string name="storage_nothing_to_clean">Det finns inget att rensa just nu.</string>
     <string name="storage_selected">Valt: %1$s · %2$s → %3$s frigörs</string>
     <string name="storage_cleaning">Rensar…</string>
@@ -5182,6 +5185,9 @@
     <string name="npu_reset_title">Återställ %1$s:s uppskalning?</string>
     <string name="npu_reset_body">Uppskalningen för det här spelet stängs av.</string>
     <string name="npu_recheck">Kontrollera NPU igen</string>
+    <string name="library_non_steam_games">Icke-Steam-spel</string>
+    <string name="library_non_steam_game">Icke-Steam-spel</string>
+    <string name="edit_launch_options_shortcut_hint">Steam sparar dessa alternativ för sina egna genvägar. Ändra dem i Steam.</string>
     <string name="apps_add_to_steam">Lägg till i Steam</string>
     <string name="apps_remove_from_steam">Ta bort från Steam</string>
     <string name="apps_steam_pairing_required">Para ihop Trådlös felsökning i DroidDeck-inställningarna → Prestanda → Minne och starta sedan om Steam.</string>
