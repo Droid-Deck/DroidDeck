@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Надширокий</string>
     <string name="viture_tint">Затемнення лінз</string>
     <string name="viture_device_display_hint">Виберіть обробку зображення, роздільну здатність і вбудоване відстеження на вкладці «Додатково».</string>
+    <string name="viture_display_waiting">Очікування перевірки режиму відображення перед поверненням до 2D.</string>
     <string name="viture_display_identifying">Триває визначення окулярів. Повторіть спробу трохи згодом.</string>
     <string name="viture_display_identity_unknown">Не вдалося ідентифікувати окуляри. Перевірте режим відображення.</string>
     <string name="viture_display_confirmed_tracking_failed">Режим відображення підтверджено. Помилка відстеження.</string>

@@ -1221,12 +1221,18 @@ class GlassesVitureControlsTest {
         assertFalse(state.value.sbs)
     }
 
-    @Test fun unreadableManualSelectionDoesNotBlockAnOwedRestoreForever() {
+    @Test fun unreadableManualSelectionWaitsForEvidenceAndCanBeRetried() {
         stopWithUnconfirmedManualChoice()
         device.displayResult = 0
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(8))
+        assertEquals(listOf(0x37, 0x3d), device.controls.map { it.second.toInt() })
+        assertTrue(state.value.displayVerificationPending)
+        device.nativeDisplay = 0x37
+        Glasses.retryVitureDisplayVerification(state.value.viture!!)
+        shadowOf(Looper.getMainLooper()).idle()
         assertEquals(listOf(0x37, 0x3d, 0x33), device.controls.map { it.second.toInt() })
         assertFalse(state.value.sbs)
+        assertFalse(state.value.displayVerificationPending)
         assertNull(field("pendingDisplay").get(null))
     }
 
@@ -1244,9 +1250,16 @@ class GlassesVitureControlsTest {
         shadowOf(Looper.getMainLooper()).idle()
     }
 
-    @Test fun lateStopRestoresWhenManualReadbackIsStillUnavailable() {
+    @Test fun lateStopWaitsForReadbackBeforeOverwritingAnAppliedChoice() {
         stopAfterManualReadbacksExpire(-7)
-        assertEquals(listOf(0x37, 0x3d, 0x33), device.controls.map { it.second.toInt() })
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(8))
+        assertTrue(state.value.displayVerificationPending)
+        device.nativeDisplay = 0x3d
+        Glasses.set3dForVr(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(0x37, 0x3d), device.controls.map { it.second.toInt() })
+        assertTrue(state.value.viture!!.displaySelected)
+        assertFalse(state.value.displayVerificationPending)
     }
 
     @Test fun lateStopPreservesANewlyConfirmedManualChoice() {
@@ -1289,10 +1302,16 @@ class GlassesVitureControlsTest {
         shadowOf(Looper.getMainLooper()).idle()
     }
 
-    @Test fun verifiedReopenRestoresAfterUnansweredManualReadbacks() {
+    @Test fun verifiedReopenRestoresOnlyAfterRetryConfirmsStereo() {
         stopWithUnconfirmedManualChoice()
         reopenWithDisplay("serial-a", -7)
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(8))
+        assertTrue(state.value.displayVerificationPending)
+        assertTrue(device.controls.isEmpty())
+        device.nativeDisplay = 0x37
+        Glasses.retryVitureDisplayVerification(state.value.viture!!)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(state.value.displayVerificationPending)
         assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x33.toFloat()), device.controls)
         assertNull(field("pendingDisplay").get(null))
     }
@@ -1303,6 +1322,9 @@ class GlassesVitureControlsTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
         assertTrue(device.controls.isEmpty())
         field("linkDevice").set(null, glasses("serial-a"))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+        assertTrue(device.controls.isEmpty())
+        device.nativeDisplay = 0x37
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
         assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x33.toFloat()), device.controls)
     }
@@ -1577,6 +1599,28 @@ class GlassesVitureControlsTest {
         field("linkDevice").set(null, glasses("serial-a"))
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
         assertEquals(listOf(0x33, 0x33), device.controls.map { it.second.toInt() })
+    }
+
+    @Test fun expiredOwnerWaitStillBlocksSettersAndRetryCannotWriteToUnverifiedGlasses() {
+        assertNoRestoreAfterManualIdentityTimeout(-7, "sdk-a")
+        reopenWithDisplay(null, 0x37)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(27))
+        val before = settings.value
+        Glasses.setSbsHz(90)
+        Glasses.setRefreshHz(60)
+        Glasses.setResolution(GlassesDisplayProfile.THREE_D, "1920x1080")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(before, settings.value)
+        Glasses.retryVitureDisplayVerification(state.value.viture!!)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(device.controls.isEmpty())
+        assertTrue(state.value.displayVerificationPending)
+        device.displayIdentity = "sdk-a"
+        field("linkDevice").set(null, glasses("serial-a"))
+        Glasses.retryVitureDisplayVerification(state.value.viture!!)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x33.toFloat()), device.controls)
+        assertFalse(state.value.displayVerificationPending)
     }
 
     @Test fun identityWaitRejectsUnsatisfiedRateAndResolutionChanges() {
@@ -1940,7 +1984,22 @@ class GlassesVitureControlsTest {
         assertTrue(state.value.viture!!.ultrawide)
     }
 
+    @Test fun bypassFallbackRefreshesNativeTrackingAndDisplayWithoutAnSdkEvent() {
+        state.value = state.value.copy(width = 3840, sbs = true,
+            viture = state.value.viture!!.copy(nativeMode = 0, displayMode = 0x45))
+        device.nativeMode = 1f
+        device.nativeDof = 2f
+        device.nativeDisplay = 0x3a
+        Glasses.setSbsHz(90)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(0x45), device.displays)
+        assertEquals(1, state.value.viture!!.nativeMode)
+        assertEquals(0x3a, state.value.viture!!.displayMode)
+        assertTrue(state.value.viture!!.nativeTracking)
+    }
+
     @Test fun stereoRefreshPreservesBypassResolution() {
+        device.nativeMode = 0f
         state.value = state.value.copy(width = 3840, sbs = true,
             viture = state.value.viture!!.copy(nativeMode = 0, displayMode = 0x45))
         settings.value = settings.value.copy(resolution3d = "1920x1080")
@@ -2147,7 +2206,7 @@ class GlassesVitureControlsTest {
             else -> -4f
         }
 
-        override fun deviceDisplayMode() = 0x41
+        override fun deviceDisplayMode() = displays.lastOrNull() ?: 0x41
 
         override fun deviceControl(command: Int, value: Float, extra: Int): Int {
             controls += command to value

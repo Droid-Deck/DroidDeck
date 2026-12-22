@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Ultrabreed</string>
     <string name="viture_tint">Lenstint</string>
     <string name="viture_device_display_hint">Kies beeldverwerking, resolutie en ingebouwde tracking op het tabblad Geavanceerd.</string>
+    <string name="viture_display_waiting">Wachten op bevestiging van de weergavemodus voordat 2D wordt hersteld.</string>
     <string name="viture_display_identifying">De bril wordt geïdentificeerd. Probeer het zo weer.</string>
     <string name="viture_display_identity_unknown">De bril kon niet worden geïdentificeerd. Controleer de weergavemodus.</string>
     <string name="viture_display_confirmed_tracking_failed">Weergavemodus bevestigd. Volgen mislukt.</string>

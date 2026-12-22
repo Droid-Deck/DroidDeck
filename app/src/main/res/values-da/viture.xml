@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Ultrabred</string>
     <string name="viture_tint">Linsetoning</string>
     <string name="viture_device_display_hint">Vælg billedbehandling, opløsning og indbygget sporing på fanen Avanceret.</string>
+    <string name="viture_display_waiting">Venter på at bekræfte visningstilstanden før skift tilbage til 2D.</string>
     <string name="viture_display_identifying">Brillerne identificeres. Prøv igen om lidt.</string>
     <string name="viture_display_identity_unknown">Brillerne kunne ikke identificeres. Kontrollér visningstilstanden.</string>
     <string name="viture_display_confirmed_tracking_failed">Visningstilstanden er bekræftet. Sporingen mislykkedes.</string>

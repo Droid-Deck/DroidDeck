@@ -24,6 +24,7 @@ internal data class VitureDeviceActions(
     val saveDisplay: () -> Unit = Glasses::saveVitureDefaultDisplay,
     val restoreDisplay: (VitureDeviceState) -> Unit = Glasses::restoreVitureDisplay,
     val restoreTracking: (VitureDeviceState) -> Unit = Glasses::restoreInterruptedTracking,
+    val retryDisplay: (VitureDeviceState) -> Unit = Glasses::retryVitureDisplayVerification,
 )
 
 @Composable
@@ -31,6 +32,10 @@ internal fun VitureDeviceControls(host: MenuHost, g: GlassesState, track: (Strin
     actions: VitureDeviceActions = VitureDeviceActions()) {
     val d = g.viture?.takeIf { g.canControl } ?: return
     val enabled = !d.busy
+    if (!g.vrActive && g.displayVerificationPending) {
+        DeviceAction(stringResource(R.string.glasses_display_mode), stringResource(R.string.viture_display_waiting),
+            stringResource(R.string.store_try_again), "viture-display-retry", enabled) { actions.retryDisplay(d) }
+    }
     d.error?.let { error ->
         if (!g.vrActive && d.selectedDisplayMode?.stereo == true && error == stringResource(R.string.viture_display_identity_unknown)) {
             DeviceAction(stringResource(R.string.glasses_output_2d), error, stringResource(R.string.common_restore),

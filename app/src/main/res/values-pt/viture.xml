@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Ultralargo</string>
     <string name="viture_tint">Tonalidade das lentes</string>
     <string name="viture_device_display_hint">Escolha o processamento de imagem, a resolução e o rastreamento integrado na aba Avançado.</string>
+    <string name="viture_display_waiting">Aguardando a verificação do modo de exibição antes de voltar ao 2D.</string>
     <string name="viture_display_identifying">Identificando os óculos. Tente novamente em instantes.</string>
     <string name="viture_display_identity_unknown">Não foi possível identificar os óculos. Verifique o modo de exibição.</string>
     <string name="viture_display_confirmed_tracking_failed">Modo de exibição confirmado. Falha no rastreamento.</string>

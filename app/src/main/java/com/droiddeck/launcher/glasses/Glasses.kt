@@ -70,6 +70,7 @@ data class GlassesState(
     val vitureSdkRestartRequired: Boolean = false,
     val vitureSdkSessionOnly: Boolean = false,
     val viture: VitureDeviceState? = null,
+    val displayVerificationPending: Boolean = false,
     val vitureUsbName: String? = null,
 ) {
     val hasDisplay: Boolean get() = displayId != Display.INVALID_DISPLAY
@@ -306,7 +307,8 @@ object Glasses {
     }
 
     private fun waitingForDisplayIdentity(): Boolean {
-        if (modeState.identityDeadline == null || expireDisplayChoice()) return false
+        expireDisplayChoice()
+        if (modeState.identityDeadline == null) return false
         publish { it.copy(viture = it.viture?.copy(error = app.getString(R.string.viture_display_identifying))) }
         return true
     }
@@ -464,16 +466,26 @@ object Glasses {
     private fun stopVrDisplay(): Boolean {
         vrDisplayRequest = null
         if (pendingDisplay?.forVr == true) pendingDisplay = null
-        return modeState.stopVr() && !manualBlocksRestore()
+        val restore = modeState.stopVr()
+        val pending = pendingDisplay?.takeIf { it.manual } ?: return restore
+        if (pending.awaitingEvidence || (restore && pending.readbackExhausted)) {
+            if (!pending.awaitingEvidence) pendingDisplay = pending.copy(awaitingEvidence = true)
+            verifyPendingDisplay()
+        }
+        return false
     }
 
-    private fun manualBlocksRestore(): Boolean {
-        val pending = pendingDisplay?.takeIf { it.manual } ?: return false
-        if (!pending.inherited && pending.readbackExhausted && _state.value.viture?.nativeMode == 1) {
-            // A late Stop gets one fresh read before overriding an unconfirmed choice on this link.
-            (link as? VitureDeviceLink)?.let { reconcileNativeDisplay(it, pending, retries = 0) }
-        }
-        return true
+    internal fun retryVitureDisplayVerification(device: VitureDeviceState) = post {
+        val state = _state.value
+        if (state.viture !== device || state.vrActive || !state.canControl || device.busy) return@post
+        verifyPendingDisplay()
+    }
+
+    private fun verifyPendingDisplay() {
+        if (pendingDisplay?.awaitingEvidence != true) return
+        val sdk = link as? VitureDeviceLink ?: return
+        readVitureDevice(sdk)
+        retryDisplayEvidence()
     }
 
     fun setBrightness(level: Int) = post {
@@ -566,7 +578,7 @@ object Glasses {
         val device = if (readback.error != null && readback.error == app.getString(R.string.viture_display_identifying))
             readback.copy(error = null) else readback
         val pending = pendingDisplay ?: return device
-        if (pending.awaitingEvidence) {
+        if (pending.awaitingEvidence && pending.inherited) {
             val owner = modeState.vrOwnerKey ?: return device
             if (verifiedVrGeneration != linkGeneration || lookupDisplayOwner(owner) != owner) return device
             val manualOwner = pending.ownerKey?.let { lookupDisplayOwner(it) }
@@ -575,6 +587,8 @@ object Glasses {
                 modeState.manualDisplayAccepted()
                 return device
             }
+        }
+        if (pending.awaitingEvidence) {
             if (device.nativeMode == 0 || (device.nativeMode == 1 && device.selectedDisplayMode?.stereo == false && device.displayMode != pending.code)) {
                 pendingDisplay = null
                 modeState.manualDisplayAccepted()
@@ -585,15 +599,12 @@ object Glasses {
         if (device.nativeMode == 0) {
             pendingDisplay = null
             if (pending.manual) resumePendingRestore()
+            return device
         }
-        if (device.nativeMode != 1) return device
-        if (device.displayMode == null) {
-            // Reopen invalidated the old callbacks. Only a verified pair can resume the deferred restore.
-            if (pending.inherited && verifiedVrGeneration == linkGeneration && modeState.vrOwnerKey != null) {
-                val sdk = link as? VitureDeviceLink ?: return device
-                val resumed = pending.copy(inherited = false, readbackExhausted = false)
-                pendingDisplay = resumed
-                retryNativeDisplay(sdk, resumed, 1)
+        if (device.nativeMode != 1 || device.selectedDisplayMode == null) {
+            if (pending.manual && pending.inherited && verifiedVrGeneration == linkGeneration && modeState.vrOwnerKey != null) {
+                pendingDisplay = pending.copy(awaitingEvidence = true)
+                retryDisplayEvidence()
             }
             return device
         }
@@ -614,13 +625,12 @@ object Glasses {
         val device = settleNativeDisplay(previous.copy(displayMode = actual, busy = false,
             error = app.getString(R.string.viture_display_unconfirmed)))
         publish { it.copy(viture = device, sbs = isStereoDisplay(it.width, device), switching3d = modeState.pendingStereo) }
-        if (actual == null && retries > 0) {
+        if (pendingDisplay !== pending) return
+        if (retries > 0) {
             retryNativeDisplay(sdk, pending, retries - 1)
-        } else if (actual == null && pending.manual && pendingDisplay === pending) {
-            if (modeState.restorePending) {
-                pendingDisplay = null
-                resumePendingRestore()
-            } else pendingDisplay = pending.copy(readbackExhausted = true)
+        } else if (pending.manual) {
+            pendingDisplay = pending.copy(readbackExhausted = true, awaitingEvidence = modeState.restorePending)
+            retryDisplayEvidence()
         }
     }
 
@@ -1142,7 +1152,9 @@ object Glasses {
     }
 
     private fun publish(transform: (GlassesState) -> GlassesState) {
-        _state.value = transform(_state.value)
+        val next = transform(_state.value)
+        val waiting = next.viture != null && pendingDisplay?.awaitingEvidence == true
+        _state.value = if (next.displayVerificationPending == waiting) next else next.copy(displayVerificationPending = waiting)
     }
 
     private fun update(transform: (GlassesSettings) -> GlassesSettings) {
@@ -1795,6 +1807,7 @@ object Glasses {
         val generation = linkGeneration
         if (evidenceRetry === pending) return
         evidenceRetry = pending
+        publish { it }
         fun retry(remaining: Int) {
             handler.postDelayed({
                 if (evidenceRetry !== pending) return@postDelayed
@@ -1896,7 +1909,7 @@ object Glasses {
         val m = model ?: return
         if (!s.canControl || !s.supportsDisplayModeControl) return
         if (modeState.restorePending) {
-            if (manualBlocksRestore()) return
+            if (pendingDisplay?.manual == true) return
             sendMode(false)
             return
         }
@@ -1963,6 +1976,7 @@ object Glasses {
                 else modeState.startVr()
             }
             recordModeSent(mode, sbs, manual)
+            if (sdk != null && device?.supportsNative == true && device.nativeMode == 0) readVitureDevice(sdk)
         }
     }
 

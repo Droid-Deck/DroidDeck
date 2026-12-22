@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Сверхширокий</string>
     <string name="viture_tint">Затемнение линз</string>
     <string name="viture_device_display_hint">Выберите обработку изображения, разрешение и встроенное отслеживание на вкладке «Дополнительно».</string>
+    <string name="viture_display_waiting">Ожидание проверки режима отображения перед возвратом в 2D.</string>
     <string name="viture_display_identifying">Идёт определение очков. Повторите попытку чуть позже.</string>
     <string name="viture_display_identity_unknown">Не удалось идентифицировать очки. Проверьте режим отображения.</string>
     <string name="viture_display_confirmed_tracking_failed">Режим отображения подтверждён. Сбой отслеживания.</string>

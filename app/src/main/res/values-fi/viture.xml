@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Ultraleveä</string>
     <string name="viture_tint">Linssien sävytys</string>
     <string name="viture_device_display_hint">Valitse kuvankäsittely, tarkkuus ja sisäinen seuranta Lisäasetukset-välilehdellä.</string>
+    <string name="viture_display_waiting">Odotetaan näyttötilan vahvistusta ennen paluuta 2D-tilaan.</string>
     <string name="viture_display_identifying">Laseja tunnistetaan. Yritä hetken kuluttua uudelleen.</string>
     <string name="viture_display_identity_unknown">Lasien tunnistaminen epäonnistui. Tarkista näyttötila.</string>
     <string name="viture_display_confirmed_tracking_failed">Näyttötila vahvistettu. Seuranta epäonnistui.</string>

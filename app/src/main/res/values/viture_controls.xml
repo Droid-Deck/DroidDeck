@@ -49,6 +49,7 @@
     <string name="viture_ultrawide">Ultrawide</string>
     <string name="viture_tint">Lens tint</string>
     <string name="viture_device_display_hint">Choose display processing, resolution and built-in tracking in the Advanced tab.</string>
+    <string name="viture_display_waiting">Waiting to verify the display mode before restoring 2D.</string>
     <string name="viture_display_identifying">Identifying glasses. Try again shortly.</string>
     <string name="viture_display_identity_unknown">Could not identify the glasses. Check the display mode.</string>
     <string name="viture_display_confirmed_tracking_failed">Display mode confirmed. Tracking failed.</string>

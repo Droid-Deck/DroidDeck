@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Ultrabreit</string>
     <string name="viture_tint">Gläsertönung</string>
     <string name="viture_device_display_hint">Bildverarbeitung, Auflösung und integriertes Tracking im Tab „Erweitert“ auswählen.</string>
+    <string name="viture_display_waiting">Vor der Rückkehr zu 2D muss der Anzeigemodus bestätigt werden.</string>
     <string name="viture_display_identifying">Die Brille wird identifiziert. Versuche es gleich noch einmal.</string>
     <string name="viture_display_identity_unknown">Die Brille konnte nicht identifiziert werden. Überprüfe den Anzeigemodus.</string>
     <string name="viture_display_confirmed_tracking_failed">Anzeigemodus bestätigt. Tracking fehlgeschlagen.</string>

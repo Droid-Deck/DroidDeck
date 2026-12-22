@@ -45,6 +45,25 @@ class VitureDeviceControlsTest {
         }
     }
 
+    @Test fun waitingForDisplayVerificationOffersReadOnlyRetryOutsideVr() {
+        val device = VitureDeviceState(capabilities = VitureSdk.CAP_NATIVE, nativeMode = 1)
+        val state = mutableStateOf(GlassesState(connected = true, controllable = true, viture = device,
+            displayVerificationPending = true))
+        var retry: VitureDeviceState? = null
+        compose.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                VitureDeviceControls(rememberMenuHost(), state.value,
+                    actions = VitureDeviceActions(retryDisplay = { retry = it }, restoreDisplay = { error("unexpected write") }))
+            }
+        }
+        compose.renderPendingChanges()
+        compose.onNodeWithTag("viture-display-retry").performScrollTo().performClick()
+        assertEquals(device, retry)
+        compose.runOnIdle { state.value = state.value.copy(vrActive = true) }
+        compose.renderPendingChanges()
+        compose.onNodeWithTag("viture-display-retry").assertDoesNotExist()
+    }
+
     @Test fun unidentifiedStereoOffersExplicitDisplayRecoveryOutsideVr() {
         val device = VitureDeviceState(capabilities = VitureSdk.CAP_NATIVE, nativeMode = 1, displayMode = 0x37,
             error = RuntimeEnvironment.getApplication().getString(R.string.viture_display_identity_unknown))

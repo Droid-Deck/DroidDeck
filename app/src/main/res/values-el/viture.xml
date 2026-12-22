@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Υπερευρεία</string>
     <string name="viture_tint">Σκούρυνση φακών</string>
     <string name="viture_device_display_hint">Επιλέξτε επεξεργασία εικόνας, ανάλυση και ενσωματωμένη παρακολούθηση στην καρτέλα Για προχωρημένους.</string>
+    <string name="viture_display_waiting">Αναμονή επαλήθευσης της λειτουργίας προβολής πριν από την επιστροφή σε 2D.</string>
     <string name="viture_display_identifying">Γίνεται αναγνώριση των γυαλιών. Δοκιμάστε ξανά σε λίγο.</string>
     <string name="viture_display_identity_unknown">Δεν ήταν δυνατή η αναγνώριση των γυαλιών. Ελέγξτε τη λειτουργία προβολής.</string>
     <string name="viture_display_confirmed_tracking_failed">Η λειτουργία προβολής επιβεβαιώθηκε. Η παρακολούθηση απέτυχε.</string>

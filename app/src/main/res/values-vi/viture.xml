@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Siêu rộng</string>
     <string name="viture_tint">Độ tối của tròng kính</string>
     <string name="viture_device_display_hint">Chọn xử lý hình ảnh, độ phân giải và theo dõi tích hợp trong thẻ Nâng cao.</string>
+    <string name="viture_display_waiting">Đang chờ xác minh chế độ hiển thị trước khi quay lại 2D.</string>
     <string name="viture_display_identifying">Đang nhận dạng kính. Vui lòng thử lại sau giây lát.</string>
     <string name="viture_display_identity_unknown">Không thể nhận dạng kính. Hãy kiểm tra chế độ hiển thị.</string>
     <string name="viture_display_confirmed_tracking_failed">Đã xác nhận chế độ hiển thị. Theo dõi thất bại.</string>

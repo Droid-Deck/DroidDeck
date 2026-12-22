@@ -4471,6 +4471,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             cancelTouchGestures()
             padMouseOn = false
             if (::padMouse.isInitialized) padMouse.reset()
+            com.droiddeck.launcher.input.SystemKeyCapture.releaseHeld(this)
             releaseHeldGuestInput()
             releasePads()
             padBridge?.setInputEnabled(false)

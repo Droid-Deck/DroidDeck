@@ -50,6 +50,7 @@
     <string name="viture_ultrawide">Ultralat</string>
     <string name="viture_tint">Nuanța lentilelor</string>
     <string name="viture_device_display_hint">Alege procesarea imaginii, rezoluția și urmărirea integrată în fila Avansat.</string>
+    <string name="viture_display_waiting">Se așteaptă verificarea modului de afișare înainte de revenirea la 2D.</string>
     <string name="viture_display_identifying">Se identifică ochelarii. Încearcă din nou în curând.</string>
     <string name="viture_display_identity_unknown">Ochelarii nu au putut fi identificați. Verifică modul de afișare.</string>
     <string name="viture_display_confirmed_tracking_failed">Mod de afișare confirmat. Urmărirea a eșuat.</string>
