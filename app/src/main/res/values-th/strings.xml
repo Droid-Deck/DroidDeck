@@ -3398,6 +3398,8 @@
     <string name="cardboard_steamvr_start">เริ่ม</string>
     <string name="cardboard_steamvr_stop">หยุด</string>
     <string name="cardboard_steamvr_unavailable">ใช้ไม่ได้ในเซสชันนี้</string>
+    <string name="steamvr_restart_and_retry">รีสตาร์ท Steam แล้วเปิด SteamVR อีกครั้ง</string>
+    <string name="steamvr_retry_stop">SteamVR อาจยังทำงานอยู่ ลองหยุดอีกครั้ง</string>
     <string name="cardboard_steamvr_failed">SteamVR ไม่ตอบสนอง ตรวจสอบบันทึกเซสชัน</string>
     <string name="drawer_component_downloads">ดาวน์โหลดคอมโพเนนต์</string>
     <string name="drawer_component_downloads_hint">ไฟล์ที่ดาวน์โหลดใช้ร่วมกับหน้า Components เลือกเวอร์ชันที่ดาวน์โหลดแล้วด้านบนเพื่อใช้ในการเปิดเกมครั้งถัดไป</string>

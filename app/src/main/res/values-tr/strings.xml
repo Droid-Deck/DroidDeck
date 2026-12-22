@@ -3417,6 +3417,8 @@
     <string name="cardboard_steamvr_start">Başlat</string>
     <string name="cardboard_steamvr_stop">Durdur</string>
     <string name="cardboard_steamvr_unavailable">Bu oturumda kullanılamaz.</string>
+    <string name="steamvr_restart_and_retry">Steam’i yeniden başlatın ve SteamVR’ı tekrar açın.</string>
+    <string name="steamvr_retry_stop">SteamVR hâlâ çalışıyor olabilir. Tekrar durdurmayı deneyin.</string>
     <string name="cardboard_steamvr_failed">SteamVR yanıt vermedi; oturum günlüğünü kontrol et.</string>
     <string name="drawer_component_downloads">Bileşenleri indir</string>
     <string name="drawer_component_downloads_hint">İndirmeler Bileşenler sayfasıyla paylaşılır. Bir sonraki oyun başlatmada kullanmak için yukarıdan indirilmiş bir sürüm seç.</string>

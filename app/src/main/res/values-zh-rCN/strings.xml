@@ -3406,6 +3406,8 @@
     <string name="cardboard_steamvr_start">启动</string>
     <string name="cardboard_steamvr_stop">停止</string>
     <string name="cardboard_steamvr_unavailable">此会话中不可用。</string>
+    <string name="steamvr_restart_and_retry">请重启 Steam，然后再次启动 SteamVR。</string>
+    <string name="steamvr_retry_stop">SteamVR 可能仍在运行。请再次尝试停止它。</string>
     <string name="cardboard_steamvr_failed">SteamVR 未响应；请查看会话日志。</string>
     <string name="drawer_component_downloads">下载组件</string>
     <string name="drawer_component_downloads_hint">下载内容与“组件”页面共享。在上方选择已下载的版本，即可在下次启动游戏时使用。</string>

@@ -64,7 +64,7 @@ object QuestSteamVrLaunch {
     fun takeRequest(context: Context): Long? {
         if (!QuestExperimental.isSupported()) return null
         return claimRequest(File(context.filesDir, DIR)) {
-            android.widget.Toast.makeText(context, com.droiddeck.launcher.R.string.apps_steam_restart,
+            android.widget.Toast.makeText(context, com.droiddeck.launcher.R.string.steamvr_restart_and_retry,
                 android.widget.Toast.LENGTH_LONG).show()
         }
     }

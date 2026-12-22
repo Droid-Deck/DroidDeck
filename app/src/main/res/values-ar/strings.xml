@@ -3552,6 +3552,8 @@
     <string name="cardboard_steamvr_start">بدء</string>
     <string name="cardboard_steamvr_stop">إيقاف</string>
     <string name="cardboard_steamvr_unavailable">غير متوفر في هذه الجلسة.</string>
+    <string name="steamvr_restart_and_retry">أعد تشغيل Steam ثم شغّل SteamVR مجددًا.</string>
+    <string name="steamvr_retry_stop">قد لا يزال SteamVR قيد التشغيل. حاول إيقافه مجددًا.</string>
     <string name="cardboard_steamvr_failed">لم يستجب SteamVR؛ تحقّق من سجل الجلسة.</string>
     <string name="drawer_component_downloads">تنزيل المكوّنات</string>
     <string name="drawer_component_downloads_hint">التنزيلات مشتركة مع صفحة «المكوّنات». اختر نسخة منزّلة أعلاه لاستخدامها عند التشغيل التالي للعبة.</string>

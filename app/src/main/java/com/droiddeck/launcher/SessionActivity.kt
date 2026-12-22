@@ -7814,9 +7814,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private val questSteamVrRequest = object : Runnable {
         override fun run() {
-            val requestedAtNs = com.droiddeck.launcher.session.QuestSteamVrLaunch.takeRequest(this@SessionActivity)
-            if (requestedAtNs != null && SessionState.running && SessionState.mode == SessionService.MODE_STEAM)
-                steamVrAction("start", requestedAtNs)
+            if (SessionState.running && !SessionState.stopRequested && SessionState.mode == SessionService.MODE_STEAM) {
+                com.droiddeck.launcher.session.QuestSteamVrLaunch.takeRequest(this@SessionActivity)?.let {
+                    steamVrAction("start", it)
+                }
+            }
             uiHandler.postDelayed(this, 1000)
         }
     }
@@ -7937,7 +7939,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 val now = SteamVr.status(app)
                 uiHandler.post {
                     if (!ok && session == SessionState.sessionId && request == steamVrRequestGeneration) {
-                        Toast.makeText(app, R.string.cardboard_steamvr_failed, Toast.LENGTH_LONG).show()
+                        Toast.makeText(app, SteamVr.menuFailureMessage(action), Toast.LENGTH_LONG).show()
                     }
                     if (!currentRequest()) return@post
                     if (!ok && now != SteamVr.Status.RUNNING) {

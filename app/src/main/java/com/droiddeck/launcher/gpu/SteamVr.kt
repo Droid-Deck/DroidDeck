@@ -76,6 +76,9 @@ object SteamVr {
         else -> MenuResult.FAILED
     }
 
+    internal fun menuFailureMessage(action: String) =
+        if (action == "stop") R.string.steamvr_retry_stop else R.string.cardboard_steamvr_failed
+
     internal fun runMenu(session: String, now: () -> Long, attempt: () -> MenuResult,
         pending: () -> Unit, enqueueRetry: (Runnable) -> Unit, complete: (Boolean) -> Unit) {
         val deadline = now() + 60_000L
@@ -101,9 +104,7 @@ object SteamVr {
         val hello = AgentGuest.hello(context)
         if (supportsOwnedXr(hello)) return true
         android.util.Log.w("DroidDeckXR", "Immersive SteamVR requires a running guest agent with XR ownership support")
-        android.widget.Toast.makeText(context,
-            if (hello == null) R.string.cardboard_steamvr_failed else R.string.apps_steam_restart,
-            android.widget.Toast.LENGTH_LONG).show()
+        android.widget.Toast.makeText(context, R.string.steamvr_restart_and_retry, android.widget.Toast.LENGTH_LONG).show()
         return false
     }
 
@@ -156,16 +157,21 @@ object SteamVr {
         fun stop() = runCatching {
             succeeded(request.getString("action"), AgentGuest.call(context, request, ACTION_TIMEOUT_MS))
         }.getOrDefault(false)
+        fun current() = sessionId != null && SessionState.sessionId == sessionId &&
+            SessionState.running && !SessionState.stopRequested
+        if (!current()) {
+            android.util.Log.w("DroidDeckXR", "Session ended before SteamVR cleanup. Preference restoration may be pending.")
+            return
+        }
         if (stop()) return
         android.util.Log.w("DroidDeckXR", "Retrying SteamVR shutdown and preference restoration")
         Thread({
             val finished = retryXrCleanup(
-                current = { sessionId != null && SessionState.sessionId == sessionId &&
-                    SessionState.running && !SessionState.stopRequested },
+                current = ::current,
                 wait = { Thread.sleep(it) }, stop = ::stop,
             )
             if (!finished) {
-                android.util.Log.e("DroidDeckXR", "SteamVR shutdown or preference restoration failed after retries")
+                android.util.Log.e("DroidDeckXR", "SteamVR shutdown unconfirmed. Preference restoration may be pending.")
                 android.os.Handler(context.mainLooper).post {
                     android.widget.Toast.makeText(context, R.string.cardboard_steamvr_failed, android.widget.Toast.LENGTH_LONG).show()
                 }
@@ -176,7 +182,8 @@ object SteamVr {
     internal fun retryXrCleanup(current: () -> Boolean, wait: (Long) -> Unit, stop: () -> Boolean): Boolean {
         for (delay in listOf(500L, 2000L)) {
             wait(delay)
-            if (!current() || stop()) return true
+            if (!current()) return false
+            if (stop()) return true
         }
         return false
     }

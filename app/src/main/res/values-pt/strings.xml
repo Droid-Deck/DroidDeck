@@ -3472,6 +3472,8 @@
     <string name="cardboard_steamvr_start">Iniciar</string>
     <string name="cardboard_steamvr_stop">Parar</string>
     <string name="cardboard_steamvr_unavailable">Indisponível nesta sessão.</string>
+    <string name="steamvr_restart_and_retry">Reinicie o Steam e abra o SteamVR novamente.</string>
+    <string name="steamvr_retry_stop">O SteamVR pode estar em execução. Tente pará-lo novamente.</string>
     <string name="cardboard_steamvr_failed">O SteamVR não respondeu; veja o registro da sessão.</string>
     <string name="drawer_component_downloads">Baixar componentes</string>
     <string name="drawer_component_downloads_hint">Os downloads são compartilhados com a página Componentes. Escolha acima uma versão baixada para usá-la na próxima vez que um jogo for aberto.</string>

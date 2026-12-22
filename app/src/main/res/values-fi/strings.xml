@@ -3428,6 +3428,8 @@
     <string name="cardboard_steamvr_start">Käynnistä</string>
     <string name="cardboard_steamvr_stop">Pysäytä</string>
     <string name="cardboard_steamvr_unavailable">Ei käytettävissä tässä istunnossa.</string>
+    <string name="steamvr_restart_and_retry">Käynnistä Steam uudelleen ja avaa sitten SteamVR uudelleen.</string>
+    <string name="steamvr_retry_stop">SteamVR saattaa olla yhä käynnissä. Yritä pysäyttää se uudelleen.</string>
     <string name="cardboard_steamvr_failed">SteamVR ei vastannut; tarkista istunnon loki.</string>
     <string name="drawer_component_downloads">Lataa komponentteja</string>
     <string name="drawer_component_downloads_hint">Lataukset jaetaan Komponentit-sivun kanssa. Valitse yltä ladattu versio, niin sitä käytetään seuraavalla pelin käynnistyksellä.</string>

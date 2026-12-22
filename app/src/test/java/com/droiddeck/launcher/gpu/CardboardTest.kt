@@ -93,7 +93,13 @@ class CardboardTest {
         var calls = 0
         assertTrue(SteamVr.retryXrCleanup({ true }, {}) { ++calls == 2 })
         assertEquals(2, calls)
-        assertTrue(SteamVr.retryXrCleanup({ false }, {}) { error("session changed") })
+        assertFalse(SteamVr.retryXrCleanup({ false }, {}) { error("session changed") })
+        var current = true
+        assertFalse(SteamVr.retryXrCleanup({ current }, {}) {
+            check(current)
+            current = false
+            false
+        })
         assertFalse(SteamVr.retryXrCleanup({ true }, {}) { calls++; false })
         assertEquals(4, calls)
     }
@@ -135,6 +141,15 @@ class CardboardTest {
         assertEquals(SteamVr.MenuResult.FAILED, SteamVr.menuResult("start", true, answer))
         answer.put("exitCode", 75)
         assertEquals(SteamVr.MenuResult.FAILED, SteamVr.menuResult("stop", true, answer))
+    }
+
+    @Test fun refusedStopTellsTheUserToTryAgain() {
+        val answer = JSONObject().put("ok", true).put("exitCode", 75)
+        for (bundled in listOf(false, true)) {
+            assertEquals(SteamVr.MenuResult.FAILED, SteamVr.menuResult("stop", bundled, answer))
+        }
+        assertEquals(com.droiddeck.launcher.R.string.steamvr_retry_stop, SteamVr.menuFailureMessage("stop"))
+        assertEquals(com.droiddeck.launcher.R.string.cardboard_steamvr_failed, SteamVr.menuFailureMessage("start"))
     }
 
     @Test fun menuStopYieldsTheWorkerAndAnnouncesContentionOnlyOnce() = inSession {

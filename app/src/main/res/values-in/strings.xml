@@ -3399,6 +3399,8 @@
     <string name="cardboard_steamvr_start">Mulai</string>
     <string name="cardboard_steamvr_stop">Hentikan</string>
     <string name="cardboard_steamvr_unavailable">Tidak tersedia di sesi ini.</string>
+    <string name="steamvr_restart_and_retry">Mulai ulang Steam, lalu jalankan SteamVR lagi.</string>
+    <string name="steamvr_retry_stop">SteamVR mungkin masih berjalan. Coba hentikan lagi.</string>
     <string name="cardboard_steamvr_failed">SteamVR tidak merespons; periksa log sesi.</string>
     <string name="drawer_component_downloads">Unduh komponen</string>
     <string name="drawer_component_downloads_hint">Unduhan dipakai bersama halaman Komponen. Pilih versi yang sudah diunduh di atas untuk memakainya pada peluncuran gim berikutnya.</string>

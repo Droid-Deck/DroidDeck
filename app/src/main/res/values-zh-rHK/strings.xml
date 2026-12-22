@@ -3403,6 +3403,8 @@
     <string name="cardboard_steamvr_start">啟動</string>
     <string name="cardboard_steamvr_stop">停止</string>
     <string name="cardboard_steamvr_unavailable">此工作階段中無法使用。</string>
+    <string name="steamvr_restart_and_retry">請重新啟動 Steam，然後再次啟動 SteamVR。</string>
+    <string name="steamvr_retry_stop">SteamVR 可能仍在執行。請嘗試再次停止。</string>
     <string name="cardboard_steamvr_failed">SteamVR 沒有回應；請查看工作階段日誌。</string>
     <string name="drawer_component_downloads">下載元件</string>
     <string name="drawer_component_downloads_hint">下載內容與「元件」頁面共用。在上方選擇已下載的版本，即可在下次啟動遊戲時使用。</string>
