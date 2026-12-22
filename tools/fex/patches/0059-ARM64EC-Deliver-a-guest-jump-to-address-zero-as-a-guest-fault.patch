@@ -1,0 +1,55 @@
+From 028876d00d9378d005583ad301aa5b51a229bbe8 Mon Sep 17 00:00:00 2001
+From: maxjivi05 <maxjividen@gmail.com>
+Date: Mon, 21 Dec 2026 17:58:44 -0500
+Subject: [PATCH] ARM64EC: Deliver a guest jump to address zero as a guest
+ fault
+
+Empty L1 and call-return stack entries hold guest address zero with no host
+code. A guest call or return to address zero matches them and branches the
+host to zero while the emulator stack is active. That fault is not in JIT
+code, so it was passed on without the guest state.
+
+Send it to the dispatcher with a guest RIP of zero. The dispatcher skips L2
+entries without host code and raises the guest fault.
+
+Invalidated L1 entries keep their old host code, so tag them with an address
+that belongs to another slot instead of zero.
+---
+ FEXCore/Source/Interface/Core/LookupCache.h | 2 +-
+ Source/Windows/ARM64EC/Module.cpp           | 7 +++++++
+ 2 files changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/FEXCore/Source/Interface/Core/LookupCache.h b/FEXCore/Source/Interface/Core/LookupCache.h
+index 228d039..1579807 100644
+--- a/FEXCore/Source/Interface/Core/LookupCache.h
++++ b/FEXCore/Source/Interface/Core/LookupCache.h
+@@ -324,7 +324,7 @@ public:
+     // Do L1
+     auto& L1Entry = reinterpret_cast<LookupCacheEntry*>(L1Pointer)[Address & L1PointerMask];
+     if (L1Entry.GuestCode == Address) {
+-      L1Entry.GuestCode = 0;
++      L1Entry.GuestCode = ~Address;
+       // Leave L1Entry.HostCode as is, so that concurrent lookups won't read a null pointer
+       // This is a soft guarantee for cross thread invalidation, as atomics are not used
+       // and it hasn't been thoroughly tested
+diff --git a/Source/Windows/ARM64EC/Module.cpp b/Source/Windows/ARM64EC/Module.cpp
+index c994789..c14e937 100644
+--- a/Source/Windows/ARM64EC/Module.cpp
++++ b/Source/Windows/ARM64EC/Module.cpp
+@@ -1073,6 +1073,13 @@ bool ResetToConsistentStateImpl(const ThreadCPUArea CPUArea, EXCEPTION_RECORD* E
+       return true;
+     }
+ 
++    if (!NativeContext->Pc && NativeContext->X28 == reinterpret_cast<uint64_t>(Thread->CurrentFrame) &&
++        IsEmulatorStackAddress(CPUArea, NativeContext->Sp)) {
++      Thread->CurrentFrame->State.rip = 0;
++      NativeContext->Pc = Thread->CurrentFrame->Pointers.DispatcherLoopTop;
++      return true;
++    }
++
+     if (FEX::Windows::JITGuardPage::HandleJITGuardPage(Thread, reinterpret_cast<void*>(FaultAddress), NativeContext->X,
+                                                        reinterpret_cast<__uint128_t*>(NativeContext->V), &NativeContext->Pc)) {
+       return true;
+-- 
+2.43.0
+
