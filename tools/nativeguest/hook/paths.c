@@ -110,14 +110,15 @@ static void ddnatv_load_binds(const char *spec, const char *known) {
     char *save = NULL;
     size_t count = 1;
     for (const char *c = spec; *c; c++) count += *c == '|';
-    g_binds = calloc(count, sizeof(*g_binds));
+    struct ddnatv_bind *binds = calloc(count, sizeof(*binds));
+    int n = 0;
     const char **given = calloc(count, sizeof(*given));
-    if (!g_binds || !given) { free(g_binds); g_binds = NULL; free(given); free(raw); free(copy); return; }
+    if (!binds || !given) { free(binds); free(given); free(raw); free(copy); return; }
     char hash[17];
     snprintf(hash, sizeof(hash), "%016llx", (unsigned long long)ddnatv_hash(spec));
     char *cache = known && strncmp(known, hash, 16) == 0 && known[16] == '|' ? strdup(known + 17) : NULL;
     char *next = cache;
-    for (char *entry = strtok_r(copy, "|", &save); entry && (size_t)g_nbinds < count; entry = strtok_r(NULL, "|", &save)) {
+    for (char *entry = strtok_r(copy, "|", &save); entry && (size_t)n < count; entry = strtok_r(NULL, "|", &save)) {
         char *colon = strchr(entry, ':');
         const char *src = entry;
         const char *dst = colon ? colon + 1 : entry;
@@ -129,8 +130,8 @@ static void ddnatv_load_binds(const char *spec, const char *known) {
             if (bar) *bar = '\0';
             next = bar ? bar + 1 : NULL;
         }
-        int index = g_nbinds++;
-        struct ddnatv_bind *b = &g_binds[index];
+        int index = n++;
+        struct ddnatv_bind *b = &binds[index];
         given[index] = src;
         char kernel_src[PATH_MAX];
         if (strcmp(src, dst) != 0) {
@@ -139,8 +140,8 @@ static void ddnatv_load_binds(const char *spec, const char *known) {
                 b->resolved = 1;
             } else {
                 for (int j = 0; j < index && !b->resolved; j++) {
-                    if (g_binds[j].resolved && strcmp(given[j], src) == 0) {
-                        src = g_binds[j].src;
+                    if (binds[j].resolved && strcmp(given[j], src) == 0) {
+                        src = binds[j].src;
                         b->resolved = 1;
                     }
                 }
@@ -155,6 +156,11 @@ static void ddnatv_load_binds(const char *spec, const char *known) {
         }
         b->src = strdup(src);
         b->dst = strdup(dst);
+        if (!b->src || !b->dst) {
+            for (int i = 0; i < n; i++) { free(binds[i].src); free(binds[i].dst); }
+            free(binds); free(given); free(cache); free(raw); free(copy);
+            return;
+        }
         b->src_len = strlen(src);
         b->dst_len = strlen(dst);
         while (b->dst_len > 1 && b->dst[b->dst_len - 1] == '/') b->dst[--b->dst_len] = '\0';
@@ -163,14 +169,14 @@ static void ddnatv_load_binds(const char *spec, const char *known) {
         b->order = index;
     }
     size_t size = 17;
-    for (int i = 0; i < g_nbinds; i++) size += 1 + (g_binds[i].resolved ? g_binds[i].src_len : 0);
+    for (int i = 0; i < n; i++) size += 1 + (binds[i].resolved ? binds[i].src_len : 0);
     long page = sysconf(_SC_PAGESIZE);
     char *table = size + 21 <= (size_t)(page > 0 ? page : 4096) * 32 ? malloc(size + 1) : NULL;
     if (table) {
         size_t used = ddnatv_append(table, size + 1, 0, hash, 16);
-        for (int i = 0; i < g_nbinds; i++) {
+        for (int i = 0; i < n; i++) {
             used = ddnatv_append(table, size + 1, used, "|", 1);
-            if (g_binds[i].resolved) used = ddnatv_append(table, size + 1, used, g_binds[i].src, g_binds[i].src_len);
+            if (binds[i].resolved) used = ddnatv_append(table, size + 1, used, binds[i].src, binds[i].src_len);
         }
         if (!known || strcmp(known, table) != 0) setenv("DDNATV_BINDS_KERNEL", table, 1);
         g_binds_kernel = table;
@@ -178,7 +184,9 @@ static void ddnatv_load_binds(const char *spec, const char *known) {
     free(cache);
     free(given);
     free(copy);
-    qsort(g_binds, (size_t)g_nbinds, sizeof(g_binds[0]), ddnatv_bind_longer_first);
+    qsort(binds, (size_t)n, sizeof(binds[0]), ddnatv_bind_longer_first);
+    g_binds = binds;
+    g_nbinds = n;
     g_binds_raw = raw;
 }
 
