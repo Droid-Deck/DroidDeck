@@ -1355,9 +1355,16 @@ class SessionService : Service() {
         guest.add("XDG_SESSION_TYPE=wayland")
         guest.add("WAYLAND_DISPLAY=wayland-0")
         val restoring = restoreFrom
-        val keyboardLayout = if (restoring != null) com.droiddeck.launcher.input.GuestLayout.restore(restoring.keyboardLayout, runtimeDir)
-            else com.droiddeck.launcher.input.GuestLayout.prepare(this, runtimeDir, customEnvironment + agentEnvironment,
+        val builtLayout = if (restoring != null) null
+            else com.droiddeck.launcher.input.GuestLayout.forSession(this, customEnvironment + agentEnvironment,
                 com.droiddeck.launcher.input.GuestLayout.guestSettings(LinuxRuntime.rootDir(this)).takeIf { SessionState.mode == MODE_DESKTOP })
+        val keyboardLayout = synchronized(stopLock) {
+            when {
+                gen != sessionGen || !SessionState.running -> null
+                restoring != null -> com.droiddeck.launcher.input.GuestLayout.restore(restoring.keyboardLayout, runtimeDir)
+                else -> com.droiddeck.launcher.input.GuestLayout.publish(builtLayout, runtimeDir)
+            }
+        }
         keyboardLayout?.let {
             guest.add("XKB_CONFIG_EXTRA_PATH=${LinuxRuntime.GUEST_RUNTIME_DIR}/xkb")
             guest.add("XKB_DEFAULT_LAYOUT=" + com.droiddeck.launcher.input.GuestLayout.NAME)

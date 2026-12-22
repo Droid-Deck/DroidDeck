@@ -217,10 +217,13 @@ class GuestLayout private constructor(
             }
         }
 
-        fun prepare(context: Context, runtimeDir: File, environment: List<String>, guestSettings: File? = null): GuestLayout? = runCatching {
+        fun forSession(context: Context, environment: List<String>, guestSettings: File? = null): GuestLayout? = runCatching {
             if (environment.any { it.startsWith("XKB_") }) null
-            else physicalKeyboard(context)?.let(::forKeyboard)?.withGuestSettings(guestSettings)?.also { it.writeTo(runtimeDir) }
-        }.getOrNull().also { active = it }
+            else physicalKeyboard(context)?.let(::forKeyboard)?.withGuestSettings(guestSettings)
+        }.getOrNull()
+
+        fun publish(layout: GuestLayout?, runtimeDir: File): GuestLayout? =
+            layout?.takeIf { runCatching { it.writeTo(runtimeDir) }.isSuccess }.also { active = it }
 
         fun load(saved: String): GuestLayout {
             val json = JSONObject(saved)

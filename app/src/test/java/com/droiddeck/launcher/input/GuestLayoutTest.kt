@@ -18,6 +18,20 @@ class GuestLayoutTest {
         GuestLayout.active = null
     }
 
+    @Test fun publishingALayoutMakesItActiveOnlyWithItsSymbolsWritten() {
+        val dir = java.nio.file.Files.createTempDirectory("layout").toFile()
+        val layout = german().build()!!
+        assertSame(layout, GuestLayout.publish(layout, dir))
+        assertSame(layout, GuestLayout.active)
+        assertEquals(layout.symbols, File(dir, "xkb/symbols/${GuestLayout.NAME}").readText())
+        val blocked = File(dir, "blocked").apply { writeText("") }
+        assertNull(GuestLayout.publish(layout, blocked))
+        assertNull(GuestLayout.active)
+        GuestLayout.active = layout
+        assertNull(GuestLayout.publish(null, dir))
+        assertNull(GuestLayout.active)
+    }
+
     private class Layout(val remap: Map<Int, Int>, val chars: Map<Int, IntArray>) {
         fun keyCodeAt(location: Int) = remap[location] ?: location
         fun charOf(keyCode: Int, meta: Int): Int {
