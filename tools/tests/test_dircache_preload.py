@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -1058,11 +1059,15 @@ int main(void) {
 """
 
 
-@unittest.skipUnless(shutil.which("cc"), "needs a C compiler")
+@unittest.skipUnless(shutil.which("cc") and sys.maxsize > 2**32, "needs a 64-bit C compiler")
 class DirCacheIndexTest(unittest.TestCase):
     def compile_and_run(self, extra_flags=(), allow_missing_sanitizer=False):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            probe = root / "ptr8.c"
+            probe.write_text("#if __SIZEOF_POINTER__ != 8\n#error not 64-bit\n#endif\n")
+            if subprocess.run(["cc", "-E", str(probe)], capture_output=True).returncode != 0:
+                self.skipTest("dircache index requires a 64-bit C compiler target")
             harness = root / "harness.c"
             binary = root / "harness"
             harness.write_text(INDEX_HARNESS_C)

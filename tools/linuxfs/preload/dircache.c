@@ -190,6 +190,13 @@ static void stamp(struct listing *l, const struct stat *st) {
   l->ctime = st->st_ctim;
 }
 
+static void idx_reset(struct listing *l) {
+  free(l->idx);
+  l->idx = NULL;
+  l->idx_mask = 0;
+  l->idx_non_ascii = 0;
+}
+
 static void destroy(struct listing *l) {
   for (size_t i = 0; i < l->n; i++) free(l->e[i].name);
   free(l->e);
@@ -229,6 +236,7 @@ static void detach(struct listing *l) {
   __atomic_sub_fetch(&cached_listings, 1, __ATOMIC_RELEASE);
   if (l->blind || l->where == NULL) blind_listings--;
   l->detached = 1;
+  idx_reset(l);
   if (l->refs == 0) destroy(l);
 }
 
@@ -328,13 +336,6 @@ static uint32_t folded_hash_len(const char *s, size_t *out_len, int *out_ascii) 
   *out_len = (size_t)(p - (const unsigned char *)s);
   if (out_ascii) *out_ascii = non_ascii == 0;
   return h;
-}
-
-static void idx_reset(struct listing *l) {
-  free(l->idx);
-  l->idx = NULL;
-  l->idx_mask = 0;
-  l->idx_non_ascii = 0;
 }
 
 static inline size_t idx_slot(uint32_t h, size_t mask) {
@@ -1057,6 +1058,7 @@ static int patch(struct side *s, int what, uint32_t event, int ok, int error, co
     stamp(copy, &s->before);
     table[slot] = copy;
     l->detached = 1;
+    idx_reset(l);
     l = copy;
   }
   free(l->recs);
