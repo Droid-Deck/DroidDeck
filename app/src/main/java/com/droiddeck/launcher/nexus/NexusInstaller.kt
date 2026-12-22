@@ -64,6 +64,9 @@ object NexusInstaller {
     var note by mutableStateOf<String?>(null)
         private set
 
+    /** Lets the user put away the last result once it has stopped being useful. */
+    fun dismissNote() { note = null }
+
     /** The game [note] is about, so another game's page does not show it. */
     var noteFor by mutableStateOf<Long?>(null)
         private set

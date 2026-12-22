@@ -161,12 +161,14 @@ internal fun SetupPanel(
     val frostRow = s.frostSupported && s.theme != Themes.TRUE_BLACK
     var steamOrientation by remember { mutableStateOf(SessionPrefs.orientation(ctx, "steam")) }
     var desktopOrientation by remember { mutableStateOf(SessionPrefs.orientation(ctx, "desktop")) }
+    var xwaylandRedraw by remember { mutableStateOf(SessionPrefs.xwaylandRedraw(ctx)) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, ctx) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 steamOrientation = SessionPrefs.orientation(ctx, "steam")
                 desktopOrientation = SessionPrefs.orientation(ctx, "desktop")
+                xwaylandRedraw = SessionPrefs.xwaylandRedraw(ctx)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -323,6 +325,33 @@ internal fun SetupPanel(
                                         )
                                     }
                                 } },
+                            )
+                            if (DeviceSupport.mali()) CheckRow(
+                                CheckState.OK,
+                                stringResource(R.string.setup_xwayland_redraw),
+                                stringResource(R.string.setup_xwayland_redraw_detail),
+                                detailLines = 4,
+                                divider = divider || bridgeModeRow,
+                                action = {
+                                    Box {
+                                        val key = "xwayland-redraw"
+                                        ValueChip(stringResource(xwaylandRedraw.label), host.open == key,
+                                            modifier = Modifier.testTag(key)) {
+                                            host.open = if (host.open == key) null else key
+                                        }
+                                        AnchoredMenu(host.open == key, onDismiss = { host.open = null },
+                                            title = stringResource(R.string.setup_xwayland_redraw)) { focus ->
+                                            SessionPrefs.XwaylandRedraw.entries.forEachIndexed { index, mode ->
+                                                MenuItem(stringResource(mode.label), checked = mode == xwaylandRedraw,
+                                                    focusRequester = if (index == 0) focus else null) {
+                                                    SessionPrefs.setXwaylandRedraw(ctx, mode)
+                                                    xwaylandRedraw = mode
+                                                    host.open = null
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
                             )
                             if (bridgeModeRow) CheckRow(
                                 CheckState.OK,
@@ -874,15 +903,6 @@ private fun MemoryGroup(s: FrontEndState, a: FrontEndActions, host: MenuHost, on
             ),
             s.backgroundAppLimit, enabled = s.adbPaired || s.backgroundAppLimit != com.droiddeck.launcher.core.BackgroundAppLimit.OFF,
             onPick = a.onBackgroundAppLimit, sideBySide = true,
-        )
-        ChoiceRow(
-            host, "memory-hud", stringResource(R.string.setup_memory_hud), stringResource(R.string.setup_memory_hud_hint),
-            listOf(
-                com.droiddeck.launcher.session.SessionPrefs.MEMORY_HUD_OFF to stringResource(R.string.game_env_off),
-                com.droiddeck.launcher.session.SessionPrefs.MEMORY_HUD_SIMPLE to stringResource(R.string.setup_memory_hud_simple),
-                com.droiddeck.launcher.session.SessionPrefs.MEMORY_HUD_ADVANCED to stringResource(R.string.setup_memory_hud_advanced),
-            ),
-            s.memoryHud, onPick = a.onMemoryHud, sideBySide = true,
         )
         if (!s.adbPaired) ActionRow(
             stringResource(R.string.setup_adb_pair), stringResource(R.string.setup_adb_pair_hint),
