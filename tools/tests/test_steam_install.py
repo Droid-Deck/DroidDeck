@@ -11,6 +11,9 @@ import zipfile
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'linuxfs/overlay/usr/local/bin/droiddeck-steam-install'
+CDNS = ['https://client-update.steamstatic.com',
+        'https://client-update.akamai.steamstatic.com',
+        'https://client-update.fastly.steamstatic.com']
 
 
 class SteamInstallTest(unittest.TestCase):
@@ -37,10 +40,12 @@ url = next(a for a in args if a.startswith('https://'))
 out = args[args.index('-o') + 1]
 name = url.rsplit('/', 1)[1]
 offset = os.path.getsize(out) if '-C' in args and os.path.exists(out) else 0
-with open(os.environ['TEST_REQUESTS'], 'a') as log:
+probe = out == '/dev/null'
+with open(os.environ['TEST_REQUESTS'] + ('.probes' if probe else ''), 'a') as log:
     log.write(url + '\\n')
-with open(os.environ['TEST_REQUESTS'] + '.offsets', 'a') as log:
-    log.write(f'{name} {offset}\\n')
+if not probe:
+    with open(os.environ['TEST_REQUESTS'] + '.offsets', 'a') as log:
+        log.write(f'{name} {offset}\\n')
 def done(status, code='200'):
     if '-w' in args:
         sys.stdout.write(code)
@@ -48,9 +53,12 @@ def done(status, code='200'):
 host_fail = os.environ.get('TEST_FAIL_HOST')
 if host_fail and host_fail in url:
     done(22, '000')
+fast = os.environ.get('TEST_FAST_HOST')
+if probe and fast and fast in url:
+    done(28, '5000000')
 action = []
 plan = os.environ.get('TEST_PLAN')
-if plan and os.path.exists(plan):
+if plan and os.path.exists(plan) and '-r' not in args:
     import fcntl
     with open(plan + '.lock', 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -137,22 +145,20 @@ done(28 if end < len(data) else 0)
         self.assertEqual(channel, client.read_text())
         self.assertEqual((self.steam / 'linuxarm64').resolve(), (self.home / '.steam/sdkarm64').resolve())
         if expected is None:
-            expected = [
-                'https://client-update.steamstatic.com/steam_client_' + channel + '_linuxarm64',
-                'https://client-update.steamstatic.com/' + channel + '.zip',
-            ]
+            expected = ([CDNS[0] + '/steam_client_' + channel + '_linuxarm64']
+                        + [CDNS[0] + '/' + channel + '.zip'])
         self.assertEqual(expected, self.requests.read_text().splitlines())
         return result
 
     def test_downloads_the_deck_beta_client(self):
         self.assert_installed()
+        self.assertEqual([cdn + '/steamdeck_publicbeta.zip' for cdn in CDNS], self.probed())
 
     def test_a_cdn_that_does_not_answer_hands_over_to_the_next_one(self):
-        akamai = 'https://client-update.akamai.steamstatic.com'
         self.assert_installed(fail_host='client-update.steamstatic.com', expected=[
-            'https://client-update.steamstatic.com/steam_client_steamdeck_publicbeta_linuxarm64',
-            akamai + '/steam_client_steamdeck_publicbeta_linuxarm64',
-            akamai + '/steamdeck_publicbeta.zip',
+            CDNS[0] + '/steam_client_steamdeck_publicbeta_linuxarm64',
+            CDNS[1] + '/steam_client_steamdeck_publicbeta_linuxarm64',
+            CDNS[1] + '/steamdeck_publicbeta.zip',
         ])
 
     def test_an_install_from_another_branch_is_left_for_steam_to_move(self):
@@ -225,6 +231,10 @@ done(28 if end < len(data) else 0)
         if beta_manifest:
             stable.insert(0, 'https://client-update.steamstatic.com/steam_client_steamdeck_publicbeta_linuxarm64')
         return stable
+
+    def probed(self):
+        log = Path(str(self.requests) + '.probes')
+        return log.read_text().splitlines() if log.exists() else []
 
     def test_a_repaired_beta_client_that_still_shows_nothing_falls_back_to_stable(self):
         package = self.break_client(2)
@@ -449,6 +459,36 @@ done(28 if end < len(data) else 0)
         self.assertEqual(b'plain-package', (package / 'a.zip.1111').read_bytes())
         self.assertFalse(list(package.glob('*.installed')))
         self.assertFalse(list(package.glob('*.manifest')))
+
+    def test_a_plain_install_uses_the_fastest_cdn_and_records_it_for_the_first_start(self):
+        for parallel in ('1', '4'):
+            with self.subTest(parallel=parallel):
+                shutil.rmtree(self.data, ignore_errors=True)
+                self.requests.write_text('')
+                result = self.install(TEST_FAST_HOST='fastly', DD_STEAM_PARALLEL=parallel)
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual(CDNS[2] + '/steamdeck_publicbeta.zip', self.requests.read_text().splitlines()[-1])
+                self.assertEqual('client-update.fastly.steamstatic.com/\n',
+                                 (self.steam / 'package/droiddeck-cdn').read_text())
+
+    def test_the_cache_pass_downloads_from_the_fastest_cdn(self):
+        self.cache_manifest()
+        result = self.install(None, '--cache', TEST_FAST_HOST='fastly')
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual([CDNS[2] + '/a.zip.1111', CDNS[2] + '/b.zip.vz.2222_14'],
+                         sorted(self.requests.read_text().splitlines()[1:]))
+        self.assertFalse((self.steam / 'package/droiddeck-cdn').exists())
+
+    def test_the_recorded_cdn_is_passed_to_one_start_only(self):
+        session = SCRIPT.with_name('droiddeck-session').read_text()
+        start = session.index('      package_source=()')
+        snippet = session[start:session.index('\n      fi\n', start) + len('\n      fi\n')]
+        package = self.steam / 'package'
+        package.mkdir(parents=True)
+        (package / 'droiddeck-cdn').write_text('host.example/\n')
+        run = 'steam_root=$1\n' + (snippet + 'echo "${package_source[@]}"\n') * 2
+        result = subprocess.run(['bash', '-c', run, 'sh', str(self.steam)], text=True, capture_output=True)
+        self.assertEqual(['-overridepackageurl https://host.example/', ''], result.stdout.splitlines(), result.stderr)
 
     def test_the_cache_pass_is_not_repeated_for_the_same_client_version(self):
         self.cache_manifest()

@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.session
 
+import android.content.Intent
 import android.os.Bundle
 import android.os.Looper
 import com.droiddeck.launcher.FrontEndActivity
@@ -10,6 +11,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
@@ -125,6 +127,140 @@ class DesktopLockPromptTest {
         assertEquals(SecondScreenMode.DESKTOP.id, SessionPrefs.secondScreenPanel(activity, false))
         assertTrue(DesktopLock.clear(activity, "2468"))
         assertEquals(SecondScreenMode.DESKTOP.id, SessionPrefs.secondScreenPanel(activity, false))
+    }
+
+    @Test fun newerLaunchDiscardsApprovalStillBeingVerified() {
+        val activity = launcher()
+        var launches = 0
+        call(activity, "whenUnlocked", { launches++ })
+        submit(activity, "2468")
+        call(activity, "beginUiLaunch")
+        awaitWork()
+        assertEquals(0, launches)
+        call(activity, "askHandoff", request)
+        submit(activity, "2468")
+        call(activity, "beginUiLaunch")
+        awaitWork()
+        assertNull(pending(activity))
+    }
+
+    @Test fun approvedActionMayItselfBeginALaunchAndReplacesEarlierOnes() {
+        val activity = launcher()
+        val earlier = call(activity, "beginUiLaunch")
+        var launches = 0
+        call(activity, "whenUnlocked", { call(activity, "beginUiLaunch"); launches++ })
+        assertFalse(isCurrent(activity, earlier))
+        submit(activity, "2468")
+        awaitWork()
+        assertEquals(1, launches)
+    }
+
+    @Test fun handoffNotIssuedByTheRunningSessionIsIgnored() {
+        val activity = launcher()
+        val running = SessionState.running
+        val instance = SessionState.instanceId
+        SessionState.running = true
+        SessionState.instanceId = "issued"
+        try {
+            for (source in listOf(null, "forged")) {
+                call(activity, "acceptHandoff", request.copy(source = source).put(Intent()))
+                assertNull(prompt(activity))
+            }
+            call(activity, "acceptHandoff", request.copy(source = "issued").put(Intent()))
+            assertNotNull(prompt(activity))
+        } finally {
+            SessionState.running = running
+            SessionState.instanceId = instance
+        }
+    }
+
+    @Test fun refusedSuccessorKeepsTheRunningSession() {
+        val activity = launcher()
+        val running = SessionState.running
+        val instance = SessionState.instanceId
+        SessionState.running = true
+        SessionState.instanceId = "source"
+        val app = shadowOf(RuntimeEnvironment.getApplication())
+        app.clearStartedServices()
+        try {
+            SessionState.installing = "package"
+            call(activity, "askHandoff", request)
+            submit(activity, "2468")
+            awaitWork()
+            assertNull(app.nextStartedService)
+            SessionState.installing = null
+            call(activity, "askHandoff", request)
+            submit(activity, "2468")
+            awaitWork()
+            assertEquals(SessionService.ACTION_STOP, app.nextStartedService?.action)
+        } finally {
+            SessionState.installing = null
+            SessionState.running = running
+            SessionState.instanceId = instance
+        }
+    }
+
+    @Test fun toggleResyncsWhenTheWriteOutlivesItsPrompt() {
+        val activity = launcher()
+        assertTrue(DesktopLock.clear(activity, "2468"))
+        call(activity, "toggleDesktopLock", true)
+        submit(activity, "2468")
+        submit(activity, "2468")
+        call(activity, "stopPinPrompt")
+        awaitWork()
+        assertEquals(true, call(activity, "getDesktopLock"))
+    }
+
+    @Test fun recoveryOfAGatedLaunchAsksForThePinOnce() {
+        val activity = launcher()
+        DesktopLock.recover(Intent().putExtra(SessionService.EXTRA_MODE, SessionService.MODE_DESKTOP))
+        call(activity, "readRecovery")
+        assertNotNull(prompt(activity))
+        assertNull(DesktopLock.takeRecovery())
+        assertTrue(DesktopLock.gated(Intent().putExtra(DesktopLock.EXTRA_GATED, true)))
+        assertFalse(DesktopLock.gated(Intent().putExtra(SessionService.EXTRA_MODE, SessionService.MODE_RUN)))
+    }
+
+    @Test
+    @Config(shadows = [com.droiddeck.launcher.input.SessionInputPointerTest.WriterShadow::class])
+    fun enablingTheLockRefreshesAnOpenDesktopPanel() {
+        val previousMode = SessionState.secondScreenMode
+        SessionState.secondScreenMode = SecondScreenMode.DESKTOP
+        val activity = Robolectric.buildActivity(SessionActivity::class.java).get()
+        @Suppress("UNCHECKED_CAST")
+        val listener = SessionActivity::class.java.getDeclaredField("desktopLockChanged")
+            .apply { isAccessible = true }.get(activity) as () -> Unit
+        DesktopLock.addListener(listener)
+        try {
+            DesktopLock.set(activity, "2468")
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(SecondScreenMode.KEYBOARD_TRACKPAD, SessionState.secondScreenMode)
+        } finally {
+            DesktopLock.removeListener(listener)
+            SessionState.secondScreenMode = previousMode
+        }
+    }
+
+    @Test
+    @Config(shadows = [com.droiddeck.launcher.input.SessionInputPointerTest.WriterShadow::class])
+    fun retryOfALockedDesktopGoesBackThroughTheLauncher() {
+        val app = shadowOf(RuntimeEnvironment.getApplication())
+        for ((mode, gated) in listOf(SessionService.MODE_DESKTOP to true, SessionService.MODE_STEAM to false)) {
+            val activity = Robolectric.buildActivity(SessionActivity::class.java,
+                Intent().putExtra(SessionService.EXTRA_MODE, mode)).get()
+            DesktopLock.set(activity, "2468")
+            app.clearNextStartedActivities()
+            call(activity, "retrySession")
+            val started = app.nextStartedActivity.component?.className
+            assertEquals(if (gated) FrontEndActivity::class.java.name else null,
+                started.takeIf { it == FrontEndActivity::class.java.name })
+            assertEquals(gated, DesktopLock.takeRecovery() != null)
+        }
+    }
+
+    private fun isCurrent(activity: FrontEndActivity, ticket: Any?): Boolean {
+        val coordinator = FrontEndActivity::class.java.getDeclaredField("launchCoordinator").apply { isAccessible = true }.get(activity)
+        return call(coordinator!!, "isCurrent", ticket) as Boolean
     }
 
     private fun launcher(): FrontEndActivity = Robolectric.buildActivity(FrontEndActivity::class.java).get().also {

@@ -100,6 +100,9 @@ class ProtonMenuAutoTest {
         File(this, "toolmanifest.vdf").writeText("\"manifest\" { \"commandline\" \"/proton %verb%\" }")
         File(this, "compatibilitytool.vdf").writeText("\"from_oslist\" \"windows\"")
         File(this, "proton").apply { writeText(""); setExecutable(true) }
+        val installs = File(activity.filesDir, "proton-extras.json")
+        val recorded = if (installs.isFile) JSONObject(installs.readText()) else JSONObject()
+        installs.writeText(recorded.put(name, name).toString())
     }
 
     private fun prerelease(tag: String) = ExperimentalProtons.Release(tag, "$tag.tar.xz", "https://github.com/o/r/releases/download/$tag/$tag.tar.xz", null, 1L)
@@ -179,12 +182,11 @@ class ProtonMenuAutoTest {
             parentFile!!.mkdirs()
             writeText("{\"seq\":1,\"dir\":\"DroidDeck-Proton-11-11.1\",\"valve\":false}")
         }
-        val before = request.readText()
         assertFalse(ProtonExtras.checkLatest(activity))
         menu.checkUpdates()
         waitUntil { menu.protonRows.singleOrNull { it.id == "droiddeck" }?.installed == "DroidDeck-Proton-11-12" && menu.protonBusyId == null && !older.exists() }
         assertEquals(listOf("DroidDeck-Proton-11-12"), ProtonExtras.installedAll(activity, ProtonExtras.tools.first { it.id == "droiddeck" }))
-        assertEquals(before, request.readText())
+        assertEquals("DroidDeck-Proton-11-12", JSONObject(request.readText()).getString("dir"))
         assertTrue(ProtonExtras.installedAll(activity, ProtonExtras.tools.first { it.id == "ge" }).isEmpty())
         assertTrue(ProtonExtras.installedAll(activity, ProtonExtras.tools.first { it.id == "cachyos" }).isEmpty())
     }
@@ -472,6 +474,24 @@ class ProtonMenuAutoTest {
         menu.installProton("droiddeck")
         waitUntil { menu.protonBusyId == null }
         assertFalse(ProtonExtras.declined(activity))
+    }
+
+    @Test fun aFailedAutomaticInstallKeepsTheLaunchRequestAndAManualOneTakesIt() {
+        install("DroidDeck-Proton-11-12")
+        val requests = File(root, "root/.dd-proton-extra").apply { writeText("ge\nanticheat\n") }
+        val antiCheat = ProtonExtras.tools.first { it.id == ProtonExtras.ANTICHEAT }
+        ProtonExtras.setDeclined(activity, false, ProtonExtras.ANTICHEAT)
+        menu.installer = { tool, _, _ -> attempts.add(tool.id); "failed" }
+        menu.ensureAutoUpdates()
+        waitUntil { menu.protonBusyId == null }
+        assertEquals(listOf(ProtonExtras.ANTICHEAT), attempts)
+        assertTrue(ProtonExtras.queued(activity, antiCheat))
+        assertEquals("ge\nanticheat\n", requests.readText())
+        menu.installProton(ProtonExtras.ANTICHEAT)
+        waitUntil { menu.protonBusyId == null }
+        assertFalse(ProtonExtras.queued(activity, antiCheat))
+        assertEquals("ge\n", requests.readText())
+        requests.delete()
     }
 
     @Test fun aPendingAnimatedLaunchPreventsAnAutomaticInstall() {

@@ -14,6 +14,7 @@ object DesktopLock {
     const val EXTRA_UNLOCK_UI = "com.droiddeck.launcher.extra.DESKTOP_UNLOCK_UI"
     const val EXTRA_UNLOCK_URL = "com.droiddeck.launcher.extra.DESKTOP_UNLOCK_URL"
     const val EXTRA_UNLOCK_SOURCE = "com.droiddeck.launcher.extra.DESKTOP_UNLOCK_SOURCE"
+    const val EXTRA_GATED = "com.droiddeck.launcher.extra.DESKTOP_PROGRAM"
     private const val PREFS = "desktop_lock"
     private const val SALT = "salt"
     private const val HASH = "hash"
@@ -57,6 +58,19 @@ object DesktopLock {
         return found?.copy(source = source)
     }
 
+    private var recovery: Intent? = null
+    private val listeners = java.util.concurrent.CopyOnWriteArraySet<() -> Unit>()
+
+    fun recover(next: Intent) { recovery = next }
+
+    fun takeRecovery(): Intent? = recovery.also { recovery = null }
+
+    fun gated(intent: Intent): Boolean = entersDesktop(intent) || intent.getBooleanExtra(EXTRA_GATED, false)
+
+    fun addListener(listener: () -> Unit) { listeners.add(listener) }
+
+    fun removeListener(listener: () -> Unit) { listeners.remove(listener) }
+
     private fun prefs(context: Context): SharedPreferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     private data class Credentials(val salt: String?, val hash: String?)
@@ -73,6 +87,7 @@ object DesktopLock {
             throw java.io.IOException()
         }
         saved[p] = next
+        listeners.forEach { it() }
         return true
     }
 

@@ -201,7 +201,8 @@ static int g_first_frame_done;
 static int g_base_black;
 static int g_fifo_backdrop;
 static int g_fifo_fault;
-static int64_t g_backdrop_retry_ns;
+static int64_t g_backdrop_retry_ns, g_backdrop_wait_ns;
+static int g_backdrop_wait_w, g_backdrop_wait_h;
 
 int vkp_quest_layer_presentation(void) {
     static int enabled = -1;
@@ -514,6 +515,10 @@ int vkp_has_window(void) {
 
 int vkp_device_lost(void) { return g_dev_state == -2; }
 int vkp_completion_unknown(void) { return g_dev_state == -3; }
+int vkp_device_unusable(void) {
+    int state = __atomic_load_n(&g_dev_state, __ATOMIC_RELAXED);
+    return state == -1 || state == -3 || (state == -2 && __atomic_load_n(&g_recovery_attempted, __ATOMIC_RELAXED));
+}
 
 void vk_present_set_scale_mode(int mode, int alignment) {
     if (mode < VKP_MODE_OFF || mode > VKP_MODE_INTEGER) mode = VKP_MODE_FIT;
@@ -1109,7 +1114,8 @@ static void suspend_client_images(void) {
     for (struct vkp_image *img = g_client_images; img; img = img->next) {
         if (img->source_type == VKP_IMAGE_SOURCE_SHM && !img->recovery_pixels)
             img->source_type = VKP_IMAGE_SOURCE_NONE;
-        if (img->map && g_vk.UnmapMemory && g_dev) g_vk.UnmapMemory(g_dev, img->mem);
+        if (img->map && g_vk.UnmapMemory && g_dev && g_dev_state != -2 && g_dev_state != -3)
+            g_vk.UnmapMemory(g_dev, img->mem);
         img->map = NULL;
         destroy_image_objects(img);
     }
@@ -1839,6 +1845,9 @@ static int optimal_sampled(VkFormat fmt) {
 }
 
 static void destroy_image_objects(struct vkp_image *img) {
+    if (img->map && g_dev && g_vk.UnmapMemory && img->mem && g_dev_state != -2 && g_dev_state != -3)
+        g_vk.UnmapMemory(g_dev, img->mem);
+    img->map = NULL;
     if (img->image) g_vk.DestroyImage(g_dev, img->image, NULL);
     if (img->mem) g_vk.FreeMemory(g_dev, img->mem, NULL);
     if (img->linear_buf) g_vk.DestroyBuffer(g_dev, img->linear_buf, NULL);
@@ -2399,6 +2408,7 @@ VkImage vkp_image_vk_handle(const struct vkp_image *img) {
 
 int vkp_image_width(const struct vkp_image *img) { return img ? img->w : 0; }
 int vkp_image_height(const struct vkp_image *img) { return img ? img->h : 0; }
+int vkp_image_mapped(const struct vkp_image *img) { return img && img->map != NULL; }
 
 void vkp_image_destroy(struct vkp_image *img) {
     if (!img) return;
@@ -2406,7 +2416,6 @@ void vkp_image_destroy(struct vkp_image *img) {
     if (g_dev_state == -3) return;
     if (g_dev) {
         blendp_forget_image(img->image);
-        if (img->map) g_vk.UnmapMemory(g_dev, img->mem);
         destroy_image_objects(img);
     }
     image_unregister(img);
@@ -2785,6 +2794,8 @@ static void device_lost(const char *where) {
     }
 
     g_dev_state = -2;
+    for (struct vkp_image *img = g_client_images; img; img = img->next)
+        img->map = NULL;
     g_base_black = 0;
     vkp_framegen_device_lost();
     vkp_gpu_busy_device_lost();
@@ -3499,8 +3510,23 @@ static int cover_fifo_backdrop(void) {
     return r;
 }
 
+static int backdrop_waits_for_layer(int scene_w, int scene_h) {
+    if (g_base_black || !g_swapchain || vkp_quest_layer_presentation() || !sc_layer_game_arriving()) return 0;
+    const int64_t now = perf_now();
+    if (!g_backdrop_retry_ns) g_backdrop_wait_ns = now;
+    if (now - g_backdrop_wait_ns >= 100000000LL) return 0;
+    g_backdrop_wait_w = scene_w;
+    g_backdrop_wait_h = scene_h;
+    g_backdrop_retry_ns = now + 4000000LL;
+    return 1;
+}
+
 int vkp_child_backdrop(int scene_w, int scene_h) {
-    if (!g_fifo_backdrop) return current_base_black(scene_w, scene_h);
+    if (!g_fifo_backdrop) {
+        if (backdrop_waits_for_layer(scene_w, scene_h)) return 0;
+        g_backdrop_retry_ns = 0;
+        return current_base_black(scene_w, scene_h);
+    }
     if (g_dev_state != 1 || !g_window) return -1;
     /* Preserve queue acceptance. Its first child transaction carries the cover. */
     if (!sc_layer_needs_backdrop()) return sc_layer_scene_queued() ? 0 : -1;
@@ -3511,6 +3537,10 @@ int vkp_backdrop_pending(void) { return g_backdrop_retry_ns != 0; }
 
 void vkp_retry_backdrop(int64_t now) {
     if (!g_backdrop_retry_ns || now < g_backdrop_retry_ns) return;
+    if (!g_fifo_backdrop && g_dev_state == 1 && g_window && (sc_layer_needs_backdrop() || sc_layer_game_arriving())) {
+        vkp_child_backdrop(g_backdrop_wait_w, g_backdrop_wait_h);
+        return;
+    }
     g_backdrop_retry_ns = 0;
     if (g_fifo_backdrop && g_dev_state == 1 && g_window && sc_layer_needs_backdrop()) cover_fifo_backdrop();
 }

@@ -39,6 +39,7 @@ add_library(droiddeckwayland SHARED
         generated/droiddeck-ahb-v1-protocol.c
         generated/droiddeck-refresh-v1-protocol.c
         src/framegen_bridge.c
+        src/framegen_hold.c
         src/framegen_jni.c
         src/hudframes.c
         src/hudframes_jni.c
@@ -79,6 +80,7 @@ if (TARGET dxbc AND EXISTS ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_engine.cpp
             ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_delta.cpp
             ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_generate.cpp
             ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_chain.cpp
+            ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg4_chain.cpp
             ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_pacer.cpp
             ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_engine.cpp
             ${DROIDDECK_FRAMEGEN_LSFG_DIR}/lsfg_governor.cpp
@@ -119,9 +121,7 @@ else()
     message(STATUS "droiddeckwayland: frame-generation engines NOT built in (standalone build): stub")
     target_sources(droiddeckwayland PRIVATE src/framegen_engine_stub.c)
 endif()
-add_library(wayland-server SHARED IMPORTED)
-set_target_properties(wayland-server PROPERTIES IMPORTED_LOCATION
-        ${CMAKE_CURRENT_SOURCE_DIR}/prebuilt/lib/libwayland-server.so)
+add_subdirectory(wayland-server)
 target_link_libraries(droiddeckwayland
         wayland-server
         adrenotools

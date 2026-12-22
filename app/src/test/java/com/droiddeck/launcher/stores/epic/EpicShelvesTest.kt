@@ -43,16 +43,20 @@ class EpicShelvesTest {
     }
 
     @Test fun ownedShelfEntriesBecomeTheLibraryItem() {
-        val shelf = EpicShelves.fromJson(JSONObject().put("free", JSONArray().put(item("offer", "x,c2", mature = false))).toString())!!
+        val shelf = EpicShelves.fromJson(JSONObject().put("free", JSONArray().put(item("offer", "x,c2", mature = false).put("url", "https://store.epicgames.com/en-US/p/fig"))).toString())!!
         val owned = CatalogItem(Store.EPIC, "FigApp", "Fig", imageUrl = null, owned = true, developer = "",
-            publisher = "Lib Pub", extra = mapOf("namespace" to "ns", "catalogItemId" to "c2"))
+            publisher = "Lib Pub", storeUrl = "https://store.epicgames.com/en-US/browse?q=Fig",
+            extra = mapOf("namespace" to "ns", "catalogItemId" to "c2"))
         val marked = EpicShelves.markOwned(shelf, listOf(owned))
         val entry = marked.free.single()
         assertEquals("FigApp", entry.id)
         assertTrue(entry.owned)
         assertEquals("w", entry.imageUrl)
+        assertEquals("https://store.epicgames.com/en-US/p/fig", entry.storeUrl)
         assertEquals("D", entry.developer)
         assertEquals("Lib Pub", entry.publisher)
+        val alreadyCanonical = owned.copy(storeUrl = "https://store.epicgames.com/en-US/p/fig-canonical")
+        assertEquals("https://store.epicgames.com/en-US/p/fig-canonical", EpicShelves.markOwned(shelf, listOf(alreadyCanonical)).free.single().storeUrl)
         assertEquals(StoreShelves().isEmpty, EpicShelves.markOwned(StoreShelves(), listOf(owned)).isEmpty)
     }
 }
