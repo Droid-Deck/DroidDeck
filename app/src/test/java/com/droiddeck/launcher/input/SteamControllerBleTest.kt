@@ -6,6 +6,9 @@ import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothGattService
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.PackageManager
 import android.os.Handler
 import com.droiddeck.launcher.input.steamcontroller.Sc2015ReportParser
 import com.droiddeck.launcher.input.steamcontroller.Sc2015State
@@ -25,6 +28,7 @@ import org.robolectric.annotation.Implements
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.shadows.ShadowBluetoothGatt
 import java.io.File
+import java.time.Duration
 import java.util.ArrayDeque
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -94,6 +98,41 @@ class SteamControllerBleTest {
         assertEquals(connections, Writer.connections)
         assertEquals(0, Writer.features)
         assertEquals(listOf(57 to true, 57 to false), keys)
+    }
+
+    @Test fun deniedBluetoothSkipsServiceLookupsAndRecoversAfterGrant() {
+        val context = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
+            var allowed = false
+            var lookups = 0
+            override fun checkSelfPermission(permission: String): Int =
+                if (permission != android.Manifest.permission.BLUETOOTH_CONNECT) super.checkSelfPermission(permission)
+                else if (allowed) PackageManager.PERMISSION_GRANTED else PackageManager.PERMISSION_DENIED
+
+            override fun getSystemService(name: String): Any? {
+                if (name != Context.BLUETOOTH_SERVICE) return super.getSystemService(name)
+                lookups++
+                return null
+            }
+        }
+        val retrying = SteamControllerBle(context)
+        val looper = ReflectionHelpers.getField<Handler>(retrying, "handler").looper
+        val clock = shadowOf(looper)
+        clock.pause()
+        try {
+            assertFalse(SteamControllerBle.hasPairedController(context))
+            retrying.start()
+            clock.idle()
+            clock.idleFor(Duration.ofSeconds(10))
+            assertEquals(0, context.lookups)
+            context.allowed = true
+            clock.idleFor(Duration.ofSeconds(5))
+            assertEquals(1, context.lookups)
+            assertFalse(SteamControllerBle.hasPairedController(context))
+            assertEquals(2, context.lookups)
+        } finally {
+            retrying.stop()
+            drain(looper)
+        }
     }
 
     @Test fun stoppingBeforeQueuedStartPreservesAnotherSourcesHeldKey() {

@@ -1,9 +1,11 @@
 package com.droiddeck.launcher.session
 
 import com.droiddeck.launcher.core.AddonPack
+import com.droiddeck.launcher.frontend.SteamInputOverride
 import com.droiddeck.launcher.gpu.LinuxVulkanDriver
 import com.droiddeck.launcher.gpu.LinuxVulkanDriverManager
 import com.droiddeck.launcher.gpu.SystemVulkanDriver
+import com.droiddeck.launcher.hud.HudMetrics
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -78,6 +80,8 @@ class SessionService : Service() {
     private val downloadMonitorExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "steam-download-monitor").apply { isDaemon = true } }
     private var downloadMonitorTask: Runnable? = null
     private var downloadActive = false
+    // Leaving Never mid-download starts the watch with no answer yet; suspending before it would cut the download.
+    private var downloadFirstPollPending = false
     private var clientInstallActive = false
     private var steamLibraryMounts: Map<String, File>
         get() = SessionState.steamLibraryMounts
@@ -114,6 +118,8 @@ class SessionService : Service() {
     private var suspendOperationPending = false
     private var pipTask = false
     private var suspendAttemptFailed = false
+    private val resumeRecovery = SuspendRecovery()
+    private val retryResume = Runnable { updateSuspendPolicy() }
     private var freezePending = false
     private var freezeCancelled = false
     private var pendingSteamGameId: String? = null
@@ -140,7 +146,9 @@ class SessionService : Service() {
     }
     private var displayListenerRegistered = false
     private val displayListener = object : DisplayManager.DisplayListener {
-        override fun onDisplayAdded(displayId: Int) {}
+        override fun onDisplayAdded(displayId: Int) {
+            updateBridgeNoFramePauseState()
+        }
         override fun onDisplayRemoved(displayId: Int) {
             if (displayId == sessionDisplayId) {
                 sessionDisplayId = Display.DEFAULT_DISPLAY
@@ -150,6 +158,7 @@ class SessionService : Service() {
                 suspendAttemptFailed = false
                 updateSuspendPolicy()
             }
+            updateBridgeNoFramePauseState()
         }
         override fun onDisplayChanged(displayId: Int) {
             if (displayId == sessionDisplayId && displayId != Display.DEFAULT_DISPLAY) refreshScreenOn()
@@ -275,6 +284,7 @@ class SessionService : Service() {
                 activityDisplayId = intent.getIntExtra(EXTRA_ACTIVITY_DISPLAY_ID, activityDisplayId)
                 sessionDisplayId = intent.getIntExtra(EXTRA_DISPLAY_ID, sessionDisplayId)
                 screenOn = readScreenOn()
+                updateBridgeNoFramePauseState()
                 suspendDownloadNow = false
                 resumeSteamSleepOnReturn()
                 suspendAttemptFailed = false
@@ -284,11 +294,13 @@ class SessionService : Service() {
             ACTION_ACTIVITY_DISPLAY -> {
                 sessionDisplayId = intent.getIntExtra(EXTRA_DISPLAY_ID, sessionDisplayId)
                 refreshScreenOn()
+                updateBridgeNoFramePauseState()
                 return START_NOT_STICKY
             }
             ACTION_ACTIVITY_DISPLAY_CHANGED -> {
                 activityDisplayId = intent.getIntExtra(EXTRA_ACTIVITY_DISPLAY_ID, activityDisplayId)
                 resumeSteamSleepOnReturn()
+                updateBridgeNoFramePauseState()
                 suspendAttemptFailed = false
                 updateSuspendPolicy()
                 return START_NOT_STICKY
@@ -297,17 +309,20 @@ class SessionService : Service() {
                 activityVisible = false
                 browserHandoff.sessionHidden()
                 activityDisplayId = intent.getIntExtra(EXTRA_ACTIVITY_DISPLAY_ID, activityDisplayId)
+                updateBridgeNoFramePauseState()
                 suspendAttemptFailed = false
                 updateSuspendPolicy()
                 return START_NOT_STICKY
             }
             ACTION_XR_ACTIVITY_VISIBLE -> {
                 xrActivityVisible = true
-                resumeSession(panelVisible = false)
+                updateBridgeNoFramePauseState()
+                resumeSession(panelVisible = false, restartRecovery = false)
                 return START_NOT_STICKY
             }
             ACTION_XR_ACTIVITY_HIDDEN -> {
                 xrActivityVisible = false
+                updateBridgeNoFramePauseState()
                 suspendAttemptFailed = false
                 updateSuspendPolicy()
                 return START_NOT_STICKY
@@ -348,8 +363,9 @@ class SessionService : Service() {
             }
             ACTION_SUSPEND_POLICY_CHANGED -> {
                 if (!SessionState.running) return START_NOT_STICKY
-                suspendPolicy = SessionPrefs.suspendPolicy(this, SessionState.mode)
-                steamDownloadsInBackground = SessionPrefs.steamDownloadsInBackground(this)
+                val active = readSuspendSettings()
+                SessionEvents.record("session.suspend_policy", mapOf(
+                    "policy" to active.policy, "keepDownloads" to active.keepDownloads))
                 updateDownloadMonitoring()
                 suspendAttemptFailed = false
                 updateSuspendPolicy()
@@ -414,8 +430,7 @@ class SessionService : Service() {
         // or is put where the one being thawed looks for it.
         restoreStageFailed = restoreFrom?.let { !SessionSnapshots.linkStage(this, it.id) } ?: run { SessionSnapshots.clearStage(this); false }
         SessionState.fpsLimit = 0
-        suspendPolicy = SessionPrefs.suspendPolicy(this, SessionState.mode)
-        steamDownloadsInBackground = SessionPrefs.steamDownloadsInBackground(this)
+        readSuspendSettings()
         activityVisible = true
         xrActivityVisible = false
         signInHold = false
@@ -434,6 +449,8 @@ class SessionService : Service() {
         suspendOperationPending = false
         freezePending = false
         suspendAttemptFailed = false
+        resumeRecovery.reset()
+        mainHandler.removeCallbacks(retryResume)
         suspendController = null
         SessionState.micAvailable = false
         SessionState.micEnabled = false
@@ -473,18 +490,22 @@ class SessionService : Service() {
             SessionPrefs.screenEffectsProfileId(SessionState.mode, resolvedGameId, SessionState.program),
         )
         com.droiddeck.launcher.stores.battlenet.BattleNetClient.clearRequests(LinuxRuntime.sessionRoot(this))
+        File(LinuxRuntime.sessionRoot(this), MACHLATOR_SYNC).delete()
         QuestSteamVrLaunch.clearRequest(this)
         val gen = synchronized(SessionState.startLock) {
             synchronized(stopLock) {
                 SessionState.steamClientArch = null
                 SessionState.gameZoom = 1.0f
                 SessionState.running = true
+                // where the generation is taken: an older generation's startup thread can no longer clear a newer session's record
+                com.droiddeck.launcher.gpu.VkBridgeComponent.newSession()
                 ++sessionGen
             }
         }
         val trimGen = gen
         PageCacheTrim.start(
-            roots = { listOfNotNull(File(filesDir, "linuxfs"), GameStorage.effective(applicationContext)?.let { File(it.path) }).filter(File::isDirectory) },
+            localRoot = File(filesDir, "linuxfs"),
+            libraryRoot = { GameStorage.effective(applicationContext)?.let { File(it.path) } },
             alive = { SessionState.running && sessionGen == trimGen },
         )
         if (SessionState.stopRequested) {
@@ -508,17 +529,27 @@ class SessionService : Service() {
         Thread({
             OrphanReaper.reap("session starting")
             ProtonExtras.awaitReplacement(120_000)
+            if (SessionState.mode == MODE_STEAM) {
+                val appId = resolvedGameId?.removePrefix("steam://rungameid/")?.substringBefore('/')?.toIntOrNull()
+                if (appId != null) SteamInputOverride.clearEmptyGamepadOverrides(this, appId)
+            }
             runSession(gen, launchSteamUrl, frontendSteamGame)
         }, "session-start").start()
         return START_NOT_STICKY
     }
 
     private fun collectSessionArtifacts(dir: File, steamArch: String?) {
+        var collected = false
         SessionLogCapture.stopFor(dir)
         try {
-            GraphicsReport.finish(dir)
-            SessionArtifacts.collect(this, dir, "session stopped", steamArch)
+            GraphicsReport.recordBridgeFallback(this, dir)
+            val cancelled = SessionArtifacts.cancellationCheck(dir)
+            if (!cancelled()) GraphicsReport.finish(dir, cancelled)
+            collected = true
+            SessionArtifacts.collect(this, dir, "session stopped", steamArch, alreadyStarted = true)
+            SessionArtifacts.prune(this)
         } finally {
+            if (!collected) SessionArtifacts.collectionDone(dir)
             SessionPaths.release(this, dir)
         }
     }
@@ -574,6 +605,13 @@ class SessionService : Service() {
             stopSession(-1, gen)
             return
         }
+        if (SessionState.mode == MODE_STEAM && InetSocketProbe.isBlocked()) {
+            val message = getString(R.string.session_end_inet_blocked)
+            Log.e(TAG, "AF_INET socket creation blocked (EPERM/EACCES); per-app network access prevents Steam loopback IPC")
+            failSession(gen, InetSocketProbe.FAILURE_CODE, message, -1)
+            stopSession(-1, gen)
+            return
+        }
         SessionPrefs.ensurePowerVrAutoDriversAfterGpuQuery(this)
         if (!com.droiddeck.launcher.core.DeviceSupport.adreno()) {
             com.droiddeck.launcher.gpu.VulkanInfo.query()["api"]?.let { SessionPrefs.setHostVulkanApi(this, it) }
@@ -616,6 +654,10 @@ class SessionService : Service() {
             mainHandler.post {
                 Toast.makeText(this, R.string.session_directaudio_missing, Toast.LENGTH_LONG).show()
             }
+        }
+        if (runCatching { ProtonOnCard.missing(this) }.getOrDefault(false)) {
+            Log.w(TAG, "DroidDeck-Proton has files on an SD card that is not mounted")
+            mainHandler.post { Toast.makeText(this, R.string.storage_proton_card_missing, Toast.LENGTH_LONG).show() }
         }
         if (!LinuxRuntime.patchedProot(this)) {
             if (LinuxRuntime.stockProotAllowed(this)) {
@@ -663,6 +705,7 @@ class SessionService : Service() {
         com.droiddeck.launcher.agent.AgentGuest.reset(this, gameFocusListener)
         com.droiddeck.launcher.stores.gog.GogComet.begin()
         com.droiddeck.launcher.stores.StoreLaunchRequests.start(this)
+        com.droiddeck.launcher.discord.DiscordPresence.start(this)
 
         val sessionDir = openSessionFolder()
         try {
@@ -687,7 +730,8 @@ class SessionService : Service() {
         Log.i(TAG, SessionEvents.step("thread-hints") { GameThreadHints.start(this) })
         runCatching { com.droiddeck.launcher.power.PowerManager.onSessionStart(this) }.onFailure { Log.w(TAG, "power", it) }
 
-        val size = SessionState.outputSize
+        val output = SessionState.output
+        val size = output.size
         val guest = ArrayList<String>()
         val steamHere = SessionState.mode == MODE_STEAM || SessionState.mode == MODE_DESKTOP
         runCatching { SessionEvents.step("components-xbox") { XboxBackCompatComponents.ensure(this) } }
@@ -696,13 +740,16 @@ class SessionService : Service() {
         runCatching { SessionEvents.step("components-republish") { ComponentsManager.republish(this) } }
             .onSuccess { if (it) Log.i(TAG, "component selections published for the installed Proton builds") }
             .onFailure { Log.w(TAG, "component selections", it) }
-        if (steamHere) {
+        if (windowsGames()) {
             runCatching { SessionEvents.step("components-forced") { ComponentsManager.ensureForcedPackages(this) } }
                 .onSuccess { if (it != null) Log.i(TAG, it) }
                 .onFailure { Log.w(TAG, "forced components", it) }
         }
         try {
             SessionEvents.step("client-environment") { addClientEnvironment(guest, steamHere, agentEnvironment, customEnvironment) }
+            if (SessionState.mode == MODE_DESKTOP && DeviceSupport.mali()) {
+                SessionFiles.guardMaliRedraw(this, root, guest)
+            }
         } catch (e: IllegalStateException) {
             Log.e(TAG, "Could not resolve the selected Linux Vulkan driver", e)
             failSession(gen, "VULKAN_DRIVER_UNAVAILABLE", e.message ?: "Selected Linux Vulkan driver is unavailable", -1)
@@ -715,6 +762,20 @@ class SessionService : Service() {
 
         val pulse = SessionEvents.step("audio") { startAudio(guest, sessionDir, directAudioPack) }
         SessionEvents.step("vk-bridge") { startVkBridge(guest, sessionDir) }
+        val tegraSteam = SessionState.mode == MODE_STEAM && SessionPrefs.steamClientArch(this) == "arm64"
+        val tegraVirglEnabled = android.provider.Settings.Global.getInt(contentResolver, "droiddeck_tegra_virgl", 0) == 1
+        if ((tegraSteam || SessionState.mode == MODE_RUN) && com.droiddeck.launcher.core.DeviceSupport.switchTegra() &&
+            SessionPrefs.androidDriver(this).isEmpty() && SessionPrefs.linuxDriver(this).isEmpty()) {
+            guest.add("DD_TEGRA_XWAYLAND=1")
+            if (tegraVirglEnabled) {
+                guest.add("DD_TEGRA_VIRGL=1")
+                val socket = File(runtimeDir, "tegra-vtest-${android.os.Process.myPid()}-$gen.sock")
+                val virgl = TegraVirglComponent(socket, File(sessionDir, "tegra-virgl.log"))
+                virgl.attach(this)
+                components.add(virgl)
+                guest.add("DD_TEGRA_VIRGL_SOCKET=${LinuxRuntime.GUEST_RUNTIME_DIR}/${socket.name}")
+            }
+        }
         if (VenusComponent.wanted(this)) {
             components.add(VenusComponent(File(sessionDir, "venus.log")).also { it.attach(this) })
         }
@@ -728,12 +789,16 @@ class SessionService : Service() {
             it.attach(this)
             components.add(it)
         }
+        UpscaleLogComponent(File(sessionDir, "upscaler.log")).let {
+            it.attach(this)
+            components.add(it)
+        }
 
         guest.add("DD_WIDTH=" + size.first)
         guest.add("DD_HEIGHT=" + size.second)
         if (noSteamGame()) runCatching {
             val scope = NoSteamLaunch.scopeOf(SessionState.program, SessionState.programArgs) { NoSteamLaunch.battleNetTitleScope(this, it) }
-            NoSteamLaunch.resolution(GameEnvironmentStore.read(this), scope, size)
+            NoSteamLaunch.resolution(GameEnvironmentStore.read(this), scope, output.unscaled)
         }.onFailure { Log.w(TAG, "game resolution", it) }.getOrNull()?.let { (w, h) ->
             guest.add("DD_GAME_WIDTH=$w")
             guest.add("DD_GAME_HEIGHT=$h")
@@ -786,6 +851,9 @@ class SessionService : Service() {
                 SessionEvents.step("added-games-listing") { com.droiddeck.launcher.frontend.AddedGames.writeListing(this, added) }
             }
             guest.add("DD_ADDED_GAMES=" + listing.path)
+            if (steamHere) runCatching {
+                guest.addAll(com.droiddeck.launcher.frontend.AndroidSteamApps.sessionEnvironment(this, sessionDir))
+            }.onFailure { Log.w(TAG, "Android Steam shortcuts", it) }
             if (OfflineMode.active(this)) guest.add("DD_STEAM_OFFLINE=1")
             if (com.droiddeck.launcher.gpu.Lossless.owned(this)) guest.add("DD_LOSSLESS_OWNED=1")
         }
@@ -887,6 +955,7 @@ class SessionService : Service() {
         if (restoring == null) File(LinuxRuntime.rootDir(this), "tmp/.dd-clock-shift").delete()
 
         val sharedStorage = LinuxRuntime.sharedStorage(this)
+        if (sharedStorage == null) guest.indexOf(LinuxRuntime.SESSION_SCRIPT).takeIf { it >= 0 }?.let { guest.add(it, "DD_SHARED_STORAGE=0") }
         val nativeUserland = NativeGuest.enabled(this)
         val fastPath = ProotFastPath.enabled(this, nativeUserland)
         val binds = sessionBinds(controllersOn, fakeInputDir, sessionDir, guest, sessionRoot, runtimeDir, sharedStorage, fastPath)
@@ -1053,10 +1122,19 @@ class SessionService : Service() {
                 syncWatcher?.stopWatching()
                 syncWatcher = null
             }
-            abandonStart(gen, sessionDir, started)
+            // The bridge server goes after the guest's programs (the session root's and its workers'): stopped first, it ends
+            // every Vulkan client with a device loss, and the logs of a session stopped by hand read like a crash.
+            val stopLast = abandonStart(gen, sessionDir, started, bridgeLater = true)
             val workers = ownWorkers
-            if (pid > 1) Thread({ teardown(pid, workerSession = workers) }, "session-teardown").start()
-            else com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workers)
+            if (pid > 1) {
+                Thread({
+                    teardown(pid, workerSession = workers)
+                    stopLast.forEach { runCatching { it.stop() } }
+                }, "session-teardown").start()
+            } else {
+                com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workers)
+                stopLast.forEach { runCatching { it.stop() } }
+            }
             return
         }
         sessionPid = pid
@@ -1152,9 +1230,13 @@ class SessionService : Service() {
         }
     }
 
-    private fun abandonStart(gen: Int, sessionDir: File, started: List<SessionPart> = emptyList()) {
+    /** [bridgeLater]: the bridge server is not stopped here but returned, for the caller to stop after the guest's
+     *  programs (VkBridgeComponent.stopOrder); otherwise nothing is returned. */
+    private fun abandonStart(
+        gen: Int, sessionDir: File, started: List<SessionPart> = emptyList(), bridgeLater: Boolean = false,
+    ): List<SessionPart> {
         val (ended, endedArch) = synchronized(stopLock) {
-            if (gen != sessionGen || SessionState.running) return
+            if (gen != sessionGen || SessionState.running) return emptyList()
             components.clear()
             GpuClockPin.stop(this)
             GameThreadHints.stop()
@@ -1167,7 +1249,9 @@ class SessionService : Service() {
             if (ended != null) SessionArtifacts.collectionStarted(ended)
             ended to SessionState.steamClientArch
         }
-        started.asReversed().forEach {
+        val (stopFirst, bridge) = com.droiddeck.launcher.gpu.VkBridgeComponent.stopOrder(started)
+        val stopNow = if (bridgeLater) stopFirst else stopFirst + bridge
+        stopNow.forEach {
             try {
                 it.stop()
             } catch (e: Exception) {
@@ -1175,6 +1259,18 @@ class SessionService : Service() {
             }
         }
         if (ended != null) Thread({ collectSessionArtifacts(ended, endedArch) }, "session-collect").start()
+        return if (bridgeLater) bridge else emptyList()
+    }
+
+    /** The session-start thread reads this pair for the report while the main thread may replace it. */
+    private fun readSuspendSettings(): DeviceReport.ActiveSuspend {
+        val policy = SessionPrefs.suspendPolicy(this, SessionState.mode)
+        val keep = SessionPrefs.steamDownloadsInBackground(this)
+        synchronized(stopLock) {
+            suspendPolicy = policy
+            steamDownloadsInBackground = keep
+        }
+        return DeviceReport.ActiveSuspend(policy, keep)
     }
 
     private fun openSessionFolder(): File {
@@ -1186,7 +1282,8 @@ class SessionService : Service() {
         SessionState.eventsFile = File(sessionDir, "events.jsonl")
         SessionEvents.record("session.logs_ready", mapOf("logDir" to sessionDir.path))
         if (EnhancedDiagnostics.isActive(this, sessionDir)) SessionEvents.record("diagnostics.enhanced", mapOf("schema" to 1))
-        DeviceReport.write(this, File(sessionDir, "device.txt"), SessionState.mode)
+        val active = synchronized(stopLock) { DeviceReport.ActiveSuspend(suspendPolicy, steamDownloadsInBackground) }
+        DeviceReport.write(this, File(sessionDir, "device.txt"), SessionState.mode, active)
         NetworkReport.write(this, File(sessionDir, "network.txt"))
         SessionLogCapture.start(File(sessionDir, "app.log"), SessionPaths.startedAt(sessionDir))
         MemoryLog.start()
@@ -1209,6 +1306,7 @@ class SessionService : Service() {
         guest.add("PATH=" + LinuxRuntime.GUEST_PATH)
         guest.add("TERM=xterm-256color")
         if (SessionState.mode == MODE_DESKTOP) {
+            SessionPrefs.xwaylandRedraw(this).addToGuestEnvironment(guest, DeviceSupport.mali(), Build.DEVICE)
             val appLocale = com.droiddeck.launcher.core.AppLanguage.effective(this)
             guest.add("LANG=" + DesktopLocale.lang(appLocale))
             DesktopLocale.language(appLocale)?.let { guest.add("LANGUAGE=$it") }
@@ -1219,7 +1317,9 @@ class SessionService : Service() {
             com.droiddeck.launcher.core.AppLanguage.effective(this),
             com.droiddeck.launcher.core.AppLanguage.system(this).country,
         ))
-        guest.add("TZ=" + java.util.TimeZone.getDefault().id)
+        val timeZone = java.util.TimeZone.getDefault().id
+        guest.add("TZ=$timeZone")
+        guest.add("WINE_HOST_TZ=$timeZone")
         if (SessionState.mode == MODE_STEAM) SessionPrefs.pendingShaderPrecache(this)?.let { guest.add("DD_SHADER_PRECACHE=" + if (it) "1" else "0") }
         guest.add("DD_VALVE_PROTON=" + if (SessionPrefs.ownProtonFirst(this)) "0" else "1")
         guest.add("XDG_RUNTIME_DIR=" + LinuxRuntime.GUEST_RUNTIME_DIR)
@@ -1245,8 +1345,9 @@ class SessionService : Service() {
             linuxDriverId,
         )
         val bridge = com.droiddeck.launcher.core.DeviceSupport.vkBridge(this)
-        if (!bridge && !venus && SystemVulkanDriver.usesDefault(linuxDriverId)) {
+        if (SessionPrefs.systemDriverSteamPath(bridge, venus, linuxDriverId)) {
             SystemVulkanDriver.addEnvironment(this, guest)
+            if (SessionPrefs.steamGpuCompositingChosen(this, SessionState.mode)) guest.add("DD_STEAM_GPU_COMPOSITING=1")
         }
         com.droiddeck.launcher.wayland.WaylandCompositor.nativeSetDisplayBufferDriver(
             !bridge && !venus && LinuxVulkanDriverManager(this).rendersToDisplayBuffers(linuxDriverId),
@@ -1278,8 +1379,8 @@ class SessionService : Service() {
                 Log.i(TAG, "steam: software web compositing for the open driver pair (GPU raster kept)")
             }
             guest.add("DD_OPEN_DRIVER=1")
-            LinuxRuntime.gpuStandIn(this)?.takeIf { it == LinuxRuntime.MALI_DEVICE }?.let { guest.add("DD_DRM_STANDIN=$it") }
         }
+        if (!bridge) LinuxRuntime.gpuStandIn(this)?.takeIf { it == LinuxRuntime.MALI_DEVICE }?.let { guest.add("DD_DRM_STANDIN=$it") }
         val tuOverride = tuDebugOverride()
         val tuDriver = sysmemDriver(linuxDriverId)
         if (!venus && com.droiddeck.launcher.core.DeviceSupport.adreno()) (tuOverride ?: "sysmem".takeIf { tuDriver || SessionPrefs.tuSysmem(this) })?.let { guest.add("TU_DEBUG=$it") }
@@ -1291,6 +1392,12 @@ class SessionService : Service() {
         if (SessionPrefs.noGlError(this)) guest.add("MESA_NO_ERROR=1")
         guest.add("MESA_DISK_CACHE_DATABASE=1")
         guest.addAll(GpuStatsComponent.guestEnv(LinuxRuntime.rootDir(this)))
+        SessionPrefs.graphicsMemoryLimitMb(this).let { mb ->
+            guest.addAll(VramCap.guestEnv(mb))
+            if (mb > VramCap.OFF) Log.i(TAG, "graphics memory limit: Vulkan reports at most $mb MB of device-local memory")
+        }
+        guest.addAll(UpscaleComponent.guestEnv(this))
+        UpscaleComponent.prepare(this)
         guest.add("GLIBC_TUNABLES=glibc.pthread.rseq=0:glibc.malloc.top_pad=16777216")
         if (SessionState.mode == MODE_STEAM) guest.add("DD_MANGOAPP=" + (if (SessionPrefs.mangoapp(this)) "1" else "0"))
         if (SessionState.mode == MODE_STEAM) guest.addAll(SessionPrefs.steamUiEnvironment(this))
@@ -1303,7 +1410,7 @@ class SessionService : Service() {
                 SessionArtifacts.markSteamLogs(it, File(SessionPrefs.steamRoot(this, arch), "logs"))
             }
         }
-        FexCatalog.cached(this)?.let { guest.addAll(FexCatalog.environment(it)) }
+        ComponentUpdater.fexLinux(this)?.let { guest.addAll(FexCatalog.environment(it)) }
         if (SessionState.mode == MODE_STEAM) {
             guest.add("DD_GAMESCOPE_STRETCH_16X9=" + (if (SessionPrefs.stretch16x9(this)) "1" else "0"))
         }
@@ -1332,13 +1439,64 @@ class SessionService : Service() {
             .takeIf { it.isNotEmpty() }?.let { guest.add("DD_GAME_CPUS=$it") }
     }
 
+    private val bridgeNoFrameLock = Any()
+    private var bridgeStartedAt = 0L
+    private var bridgePauseStartedAt = 0L
+    private var bridgePausedMs = 0L
+    private fun hasPresentationOutput(): Boolean {
+        if (xrActivityVisible) return true
+        val displays = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        if (activityVisible && (activityDisplayId == Display.DEFAULT_DISPLAY ||
+                displays?.getDisplay(activityDisplayId) != null)) return true
+        return sessionDisplayId != Display.DEFAULT_DISPLAY &&
+            displays?.getDisplay(sessionDisplayId) != null
+    }
+    private fun bridgeNoFrameShouldPause(): Boolean =
+        SessionState.suspended || !hasPresentationOutput()
+
+    private fun updateBridgeNoFramePauseState() {
+        synchronized(bridgeNoFrameLock) {
+            if (bridgeStartedAt <= 0L || SessionState.firstFrameSeen) return
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (bridgeNoFrameShouldPause()) {
+                if (bridgePauseStartedAt == 0L) bridgePauseStartedAt = now
+            } else if (bridgePauseStartedAt > 0L) {
+                bridgePausedMs += now - bridgePauseStartedAt
+                bridgePauseStartedAt = 0L
+            }
+        }
+    }
+
+    private fun resetBridgeNoFrameTimer() {
+        synchronized(bridgeNoFrameLock) {
+            bridgeStartedAt = android.os.SystemClock.elapsedRealtime()
+            bridgePausedMs = 0L
+            bridgePauseStartedAt = if (bridgeNoFrameShouldPause()) bridgeStartedAt else 0L
+        }
+    }
+    private fun bridgeNoFrameElapsedMs(): Long = synchronized(bridgeNoFrameLock) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        now - bridgeStartedAt - bridgePausedMs -
+            (if (bridgePauseStartedAt > 0L) now - bridgePauseStartedAt else 0L)
+    }
+
+    private var clientInstallPendingNow = false
+    private var clientInstallWasPending = false
+
     private fun startVkBridge(guest: MutableList<String>, sessionDir: File) {
         if (!com.droiddeck.launcher.core.DeviceSupport.vkBridge(this)) return
+        clientInstallPendingNow = false
+        clientInstallWasPending = false
+        resetBridgeNoFrameTimer()
         val socket = File(filesDir, "vkbridge/server.sock")
         val bridge = com.droiddeck.launcher.gpu.VkBridgeComponent(socket, File(sessionDir, "vkbridge-server.log"))
         bridge.attach(this)
         components.add(bridge)
         guest.add("DD_VKBRIDGE=1")
+        // The Mali compat layer (an implicit layer for the Venus route, on in every Wine process) stays out of bridge sessions:
+        // it would sit over the bridge's own ICD. The loader does not load it at all.
+        MaliCompatLayer.env(true).forEach { guest.add(it) }
+        Log.i(TAG, MaliCompatLayer.BRIDGE_LINE)
         if (SessionPrefs.steamGpuCompositing(this)) guest.add("DD_STEAM_GPU_COMPOSITING=1")
         SessionPrefs.linuxDriver(this).takeIf { it.isNotEmpty() }
             ?.let { runCatching { LinuxVulkanDriver.resolveIcdPath(this, it) }.getOrNull() }
@@ -1352,12 +1510,13 @@ class SessionService : Service() {
         }
         Log.i(TAG, "vkbridge: on (${com.droiddeck.launcher.core.DeviceSupport.gpuName(this)}, ${SessionPrefs.vkBridgeMode(this)} mode), socket $socket")
     }
-    private fun noSteamGame(): Boolean =
-        SessionState.mode == MODE_RUN && SessionState.program in setOf(NoSteamLaunch.PROTON_RUN, NoSteamLaunch.EPIC, NoSteamLaunch.BATTLENET)
+    private fun noSteamGame(): Boolean = NoSteamLaunch.running(SessionState.mode, SessionState.program)
+
+    private fun windowsGames(): Boolean = NoSteamLaunch.windowsGames(SessionState.mode, SessionState.program)
 
     private fun startAudio(guest: MutableList<String>, sessionDir: File, directAudioPack: Boolean): PulseAudioComponent {
         val wantsDirectAudio = directAudioPack &&
-            (SessionState.mode == MODE_STEAM || SessionState.mode == MODE_DESKTOP || noSteamGame()) &&
+            windowsGames() &&
             SessionPrefs.directAudio(this)
         val wantsMic = SessionPrefs.micEnabled(this) &&
             checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -1423,14 +1582,19 @@ class SessionService : Service() {
         guest.add("FAKE_EVDEV_IDENTITY=xbox360")
         guest.add("FAKE_EVDEV_VIBRATION=1")
         val uinput = !File(Environment.getExternalStorageDirectory(), NO_UINPUT_SWITCH).exists()
-        val wantsDeck = uinput && builtinPad && SessionState.mode == MODE_STEAM &&
+        val nativePads = uinput && SessionState.mode == MODE_STEAM &&
             SessionState.steamUi != "desktop" &&
             !File(Environment.getExternalStorageDirectory(), NO_DECK_PAD_SWITCH).exists()
+        val wantsDeck = nativePads && builtinPad
         val wantsTouch = wantsDeck && !File(Environment.getExternalStorageDirectory(), NO_STEAM_TOUCH_SWITCH).exists()
-        val wantsTriton = wantsDeck && SteamControllerBle.hasPairedController(this)
-        deckBinds = if (wantsDeck) SteamDeckPad.prepare(this, fakeInputDir.parentFile!!.parentFile!!, wantsTouch, wantsTriton,
-            SessionPrefs.padType(SessionPrefs.steamController(this))) else emptyList()
-        SessionState.deckPad = deckBinds.isNotEmpty()
+        // Slot zero's auxiliary block carries the Bluetooth Steam Controller independently of evdev player slots.
+        val tritonRing = SteamDeckPad.pairedControllerRing(rings, nativePads,
+            nativePads && SteamControllerBle.hasPairedController(this))
+        val wantsTriton = tritonRing != null
+        deckBinds = if (wantsDeck || wantsTriton) SteamDeckPad.prepare(this, fakeInputDir.parentFile!!.parentFile!!,
+            wantsTouch, wantsTriton, SessionPrefs.padType(SessionPrefs.steamController(this)), builtin = wantsDeck) else emptyList()
+        SessionState.deckPad = wantsDeck && deckBinds.isNotEmpty()
+        val tritonAvailable = wantsTriton && deckBinds.isNotEmpty()
         if (wantsDeck && !SessionState.deckPad) Log.w(TAG, "deck pad: not available this session; the pad stays an Xbox 360 controller")
         logControllersAtStart()
         com.droiddeck.launcher.input.FakeInputWriter.setLowLatency(SessionPrefs.lowLatency(this))
@@ -1438,7 +1602,6 @@ class SessionService : Service() {
             guest.add("FAKE_EVDEV_UINPUT=1")
             if (SessionState.deckPad) {
                 guest.add("FAKE_EVDEV_DECK=1")
-                if (wantsTriton) guest.add("FAKE_EVDEV_TRITON=1")
                 val padType = SessionPrefs.steamController(this)
                 guest.add("FAKE_EVDEV_PAD_TYPE=$padType")
                 com.droiddeck.launcher.input.FakeInputWriter.setPadType(SessionPrefs.padType(padType))
@@ -1446,14 +1609,19 @@ class SessionService : Service() {
                 if (wantsTouch) com.droiddeck.launcher.input.SteamTouchDevice.prepare(fakeInputDir)?.let {
                     guest.add("FAKE_TOUCHCTL_RING=" + it.path)
                 }
-                guest.add("FAKE_DECK_SYSFS_LISTING=" + SteamDeckPad.listingDir(fakeInputDir.parentFile!!.parentFile!!).path)
             }
+            if (tritonAvailable) {
+                guest.add("FAKE_EVDEV_TRITON=1")
+                guest.add("FAKE_EVDEV_TRITON_RING=$tritonRing")
+            }
+            if (SessionState.deckPad || tritonAvailable)
+                guest.add("FAKE_DECK_SYSFS_LISTING=" + SteamDeckPad.listingDir(fakeInputDir.parentFile!!.parentFile!!).path)
         } else if (SessionState.mode == MODE_STEAM) {
             guest.add("FAKE_EVDEV_STEAM_VIRTUAL=1")
         }
         guest.add("SDL_JOYSTICK_DISABLE_UDEV=1")
         guest.add("SDL_HIDAPI_JOYSTICK_DISABLE_UDEV=1")
-        if (!SessionState.deckPad) guest.add("SDL_JOYSTICK_HIDAPI=0")
+        if (!SessionState.deckPad && !tritonAvailable) guest.add("SDL_JOYSTICK_HIDAPI=0")
         guest.add("FAKE_EVDEV_LOG=1")
         guest.add("FAKE_EVDEV_LOG_FILE=" + File(sessionDir, "pad.log").path)
         inputSysfs = InputSysfsComponent(fakeInputDir, File(fakeInputDir.parentFile!!.parentFile!!, "sys/input"),
@@ -1506,7 +1674,7 @@ class SessionService : Service() {
             gpuMem.attach(this)
             components.add(gpuMem)
         }
-        val gpuStats = GpuStatsComponent(File(filesDir, "session/sys/kgsl-3d0"), LinuxRuntime.rootDir(this))
+        val gpuStats = GpuStatsComponent(File(filesDir, "session/sys/kgsl-3d0"), LinuxRuntime.rootDir(this), HudMetrics(this))
         if (gpuStats.prepare()) {
             gpuStats.attach(this)
             components.add(gpuStats)
@@ -1543,7 +1711,7 @@ class SessionService : Service() {
                 File(LinuxRuntime.rootDir(this), "mnt/bannerlator-sd").mkdirs()
                 try {
                     val configured = File(library.path)
-                    val content = SecondaryLibrary.contentPath(configured)
+                    val content = SecondaryLibrary.contentPath(configured) { Log.i(TAG, "game storage: native card path not used: $it") }
                     binds.addAll(SecondaryLibrary.binds(filesDir, configured, content = content))
                     storageDiagnosticLibrary = content
                     steamLibraryMounts = SecondaryLibrary.CARD_GUESTS.associateWith { content }
@@ -1650,7 +1818,7 @@ class SessionService : Service() {
                 val room = if (fastPath) {
                     ProotFastPath.MAX_BINDS - LinuxRuntime.binds(this, sessionRoot, runtimeDir, sharedStorage, binds).size
                 } else Int.MAX_VALUE
-                val content = SecondaryLibrary.contentPath(entry.host)
+                val content = SecondaryLibrary.contentPath(entry.host) { Log.i(TAG, "added steam library: native card path not used: $it") }
                 val extra = SecondaryLibrary.binds(filesDir, entry.host, listOf(entry.guest), content = content)
                 if (extra.size > room) {
                     Log.w(TAG, "added steam library: ${entry.path} needs ${extra.size} binds, $room left for the fast path; not a library this session")
@@ -2033,7 +2201,7 @@ class SessionService : Service() {
             return
         }
         if (SessionState.suspended) {
-            resumeSession()
+            resumeSession(restartRecovery = false)
             mainHandler.postDelayed(flushSteamGame, GAME_LAUNCH_RETRY_MS)
             return
         }
@@ -2092,7 +2260,7 @@ class SessionService : Service() {
                     }
                 }
                 gamePid = SteamGameProcess.runningPid(gameId, gamePid)
-                if (gamePid != null) {
+                if (gamePid != null || gameWindowOpen(gameId)) {
                     if (!seen) {
                         Log.i(TAG, "game $gameId started; tracking its exit")
                         mainHandler.post {
@@ -2163,7 +2331,12 @@ class SessionService : Service() {
         SessionPrefs.screenEffects(this, null).push(SessionPrefs.screenEffectsUpscaler(this, null))
     }
 
-    private fun returnAfterGame(gameId: String, gen: Int, token: Int) {
+    private fun returnAfterGame(
+        gameId: String,
+        gen: Int,
+        token: Int,
+        syncDeadline: Long = SystemClock.elapsedRealtime() + MACHLATOR_SYNC_TIMEOUT_MS
+    ) {
         mainHandler.postDelayed({
             if (token != gameExitWatchToken || gen != sessionGen || !SessionState.running ||
                 SessionState.stopRequested || SessionState.mode != MODE_STEAM ||
@@ -2190,7 +2363,13 @@ class SessionService : Service() {
                 return@postDelayed
             }
 
-            val written = runCatching { File(LinuxRuntime.sessionRoot(this), "steam-stop").writeText("") }
+            val session = LinuxRuntime.sessionRoot(this)
+            // The save upload uses the running Steam client's connection. Explicit Stop still exits immediately.
+            if (SystemClock.elapsedRealtime() < syncDeadline && File(session, MACHLATOR_SYNC).isFile) {
+                returnAfterGame(gameId, gen, token, syncDeadline)
+                return@postDelayed
+            }
+            val written = runCatching { File(session, "steam-stop").writeText("") }
                 .onFailure { Log.w(TAG, "could not ask the client to exit after game $gameId", it) }.isSuccess
             if (!written) return@postDelayed
 
@@ -2200,10 +2379,17 @@ class SessionService : Service() {
     }
 
     private fun steamGameRunning(gameId: String): Boolean =
-        SteamGameProcess.running(gameId)
+        SteamGameProcess.running(gameId) || gameWindowOpen(gameId)
 
-    private fun resumeSession(panelVisible: Boolean = true) {
-        if (SessionState.suspended) SessionState.resumeRequested = true
+    private fun gameWindowOpen(gameId: String): Boolean =
+        SteamGameProcess.windowOpen(gameId, com.droiddeck.launcher.agent.AgentGuest.focus(this))
+
+    private fun resumeSession(panelVisible: Boolean = true, restartRecovery: Boolean = true) {
+        // An explicit resume restarts the pacing; an automatic one (XR visibility, a queued launch) only marks a
+        // request when an attempt is due, so an exhausted budget leaves the paused overlay idle.
+        if (resumeRecovery.request(restartRecovery, SystemClock.elapsedRealtime()) && SessionState.suspended) {
+            SessionState.resumeRequested = true
+        }
         if (panelVisible) activityVisible = true
         screenOn = readScreenOn()
         manualPauseRequested = false
@@ -2399,7 +2585,7 @@ class SessionService : Service() {
     private fun updateSuspendPolicy() {
         if (!SessionState.running) return
         val hidden = !hasVisibleSurface
-        val downloadsBlockingSuspend = downloadsKeepAwake() && hidden && !suspendDownloadNow
+        val downloadsBlockingSuspend = (downloadsKeepAwake() || downloadFirstPollPending) && hidden && !suspendDownloadNow
         if (suspendPolicy == SessionPrefs.SUSPEND_MANUAL && hidden && !downloadsBlockingSuspend) {
             manualPauseRequested = true
         } else if (!hidden && !SessionState.suspended) {
@@ -2432,7 +2618,12 @@ class SessionService : Service() {
             controller.cancelFreeze()
         }
         if (shouldSuspend && SessionState.suspended && !suspendOperationPending) SessionState.resumeRequested = false
-        if (suspendOperationPending || suspendAttemptFailed || shouldSuspend == SessionState.suspended) return
+        // A session still held after a failed suspend or resume is released by paced resumes, whatever clears or
+        // sets the latch; only an explicit resume (resumeSession) restarts the pacing.
+        val held = SessionState.suspended && SessionState.resumeFailed && !shouldSuspend
+        if (!suspendOperationPending && resumeRecovery.holds(held, SystemClock.elapsedRealtime())) return
+        val recovering = suspendAttemptFailed && held
+        if (suspendOperationPending || (suspendAttemptFailed && !recovering) || shouldSuspend == SessionState.suspended) return
         val gen = sessionGen
         suspendOperationPending = true
         SessionEvents.record(if (shouldSuspend) "session.suspend_requested" else "session.resume_requested", mapOf(
@@ -2449,6 +2640,7 @@ class SessionService : Service() {
             val freezeNativeToken = nativeSleepToken
             val pageOut = steamSleepToken != null || nativeSleepToken != null || !activityVisible || !screenOn
             controller.freeze(pageOut = pageOut, spill = pageOut && SessionPrefs.diskSpill(this)) { success ->
+                val rollbackPending = !success && controller.rollbackPending
                 mainHandler.post {
                     if (gen != sessionGen || !SessionState.running) return@post
                     SessionState.suspending = false
@@ -2456,7 +2648,10 @@ class SessionService : Service() {
                     freezePending = false
                     if (success) {
                         SessionState.suspended = true
+                        updateBridgeNoFramePauseState()
                         SessionState.resumeFailed = false
+                        runCatching { com.droiddeck.launcher.power.PowerManager.onSuspendChanged(this, true) }
+                        resumeRecovery.reset()
                         SessionEvents.transition(SessionPhase.SUSPENDED, "session.suspended")
                         releaseLocks()
                         refreshNotification()
@@ -2471,6 +2666,14 @@ class SessionService : Service() {
                             SessionState.manualPause = false
                             Log.w(TAG, "could not confirm that the session stopped")
                         }
+                        // Some processes are still held: only a resume can release them.
+                        if (rollbackPending) {
+                            SessionState.suspended = true
+                            updateBridgeNoFramePauseState()
+                            SessionState.resumeFailed = true
+                            Log.w(TAG, "could not return the session to running after the suspend failed")
+                            refreshNotification()
+                        }
                     }
                     updateSuspendPolicy()
                 }
@@ -2479,6 +2682,8 @@ class SessionService : Service() {
             acquireLocks()
             SessionState.resuming = true
             controller.resume { success ->
+                // A loss with another spill still reading back is retried for that one; the loss is kept.
+                val lost = !success && controller.guestLost && !controller.restoreOutstanding
                 mainHandler.post {
                     if (gen != sessionGen || !SessionState.running) return@post
                     suspendOperationPending = false
@@ -2486,14 +2691,34 @@ class SessionService : Service() {
                     SessionState.resumeRequested = false
                     if (success) {
                         SessionState.suspended = false
+                        updateBridgeNoFramePauseState()
                         SessionState.resumeFailed = false
+                        runCatching { com.droiddeck.launcher.power.PowerManager.onSuspendChanged(this, false) }
+                        suspendAttemptFailed = false
+                        resumeRecovery.reset()
+                        mainHandler.removeCallbacks(retryResume)
                         SessionEvents.transition(SessionEvents.resumePhase(), "session.resumed")
+                        refreshNotification()
+                    } else if (lost) {
+                        // Everything was continued, but a game ended without its memory back: no retry restores
+                        // it, and the failure stays reported.
+                        SessionState.suspended = false
+                        SessionState.resumeFailures++
+                        SessionState.resumeFailed = true
+                        suspendAttemptFailed = false
+                        resumeRecovery.reset()
+                        mainHandler.removeCallbacks(retryResume)
+                        updateBridgeNoFramePauseState()
+                        runCatching { com.droiddeck.launcher.power.PowerManager.onSuspendChanged(this, false) }
+                        SessionEvents.transition(SessionEvents.resumePhase(), "session.resume_lost_guest")
+                        Log.w(TAG, "a game ended before its memory was read back from storage")
                         refreshNotification()
                     } else {
                         suspendAttemptFailed = true
                         SessionState.resumeFailures++
                         SessionState.resumeFailed = true
                         Log.w(TAG, "could not confirm that the session resumed")
+                        resumeRecovery.failed(SystemClock.elapsedRealtime())?.let { mainHandler.postDelayed(retryResume, it) }
                     }
                     updateSuspendPolicy()
                 }
@@ -2618,6 +2843,7 @@ class SessionService : Service() {
                 com.droiddeck.launcher.glasses.Glasses.cancelSteamVrStart()
                 com.droiddeck.launcher.glasses.Glasses.setVrActive(false)
                 com.droiddeck.launcher.glasses.Glasses.set3dForVr(false)
+                com.droiddeck.launcher.gpu.AutoDriverTrial.sessionEnded()
                 SessionState.notifyEnded(status)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -2687,6 +2913,18 @@ class SessionService : Service() {
             com.droiddeck.launcher.runtime.GuestWorkers.sessionRootUncounted = null
             if (!SessionState.running) return
             if (relaunch) SessionState.confirmRelaunchStop()
+            synchronized(bridgeNoFrameLock) {
+                if (bridgeStartedAt > 0L) {
+                    updateBridgeNoFramePauseState()
+                    if (!SessionState.firstFrameSeen && !clientInstallPendingNow && !clientInstallWasPending &&
+                        !(SessionState.mode == MODE_STEAM && SteamDownloadMonitor.clientInstallPending(LinuxRuntime.rootDir(this))) &&
+                        bridgeNoFrameElapsedMs() > BRIDGE_NO_FRAME_MS) {
+                        Log.w(TAG, "Mali bridge: no first frame in ${BRIDGE_NO_FRAME_MS / 1000} s after client bootstrap; Auto will use Venus")
+                        SessionPrefs.setBridgeNoFrame(this, true)
+                    }
+                    bridgeStartedAt = 0L
+                }
+            }
             SessionEvents.record("guest.exited", mapOf("status" to status))
             SessionEvents.transition(SessionPhase.STOPPING, "session.stopping", mapOf("status" to status))
             SessionState.running = false
@@ -2696,6 +2934,7 @@ class SessionService : Service() {
         }
         SessionState.micAvailable = false
         SessionState.micEnabled = false
+        com.droiddeck.launcher.discord.DiscordPresence.stop()
         xrActivityVisible = false
         updateDownloadMonitoring()
         val stoppedGen = sessionGen
@@ -2726,13 +2965,15 @@ class SessionService : Service() {
         if (ended != null) {
             VacDiagnostics.snapshot(this, ended)
         }
-        components.reversed().forEach {
+        val (stopFirst, stopLast) = com.droiddeck.launcher.gpu.VkBridgeComponent.stopOrder(components)
+        fun stopPart(part: com.droiddeck.launcher.core.SessionPart) {
             try {
-                it.stop()
+                part.stop()
             } catch (e: Exception) {
-                Log.w(TAG, "stopping ${it.javaClass.simpleName}", e)
+                Log.w(TAG, "stopping ${part.javaClass.simpleName}", e)
             }
         }
+        stopFirst.forEach(::stopPart)
         components.clear()
         val collectEnded = {
             if (ended != null) Thread({ collectSessionArtifacts(ended, endedArch) }, "session-collect").start()
@@ -2749,6 +2990,7 @@ class SessionService : Service() {
                     if (prootPid > 1) teardown(prootPid, workerSession = workers)
                     else com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workers)
                     killGuestLeftovers(ended)
+                    stopLast.forEach(::stopPart)
                     pruneSystemVulkanRuntime()
                     finishSessionStop(status, stoppedGen, collectEnded)
                     if (launcherEnded) importLauncherGames()
@@ -2757,6 +2999,7 @@ class SessionService : Service() {
                 Thread({ pruneSystemVulkanRuntime() }, "system-vulkan-prune").start()
                 Thread({
                     com.droiddeck.launcher.runtime.GuestWorkers.stopGuests(workers)
+                    stopLast.forEach(::stopPart)  // after the guest's programs in workers (see above)
                     com.droiddeck.launcher.stores.gog.GogComet.end(stoppedSession)
                     finishSessionStop(status, stoppedGen, collectEnded)
                     if (launcherEnded) importLauncherGames()
@@ -2776,9 +3019,13 @@ class SessionService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        // The agent's start trampoline finishes once it has started the session; Android removes its task a moment
+        // later, often after the service is already up.
         if (rootIntent?.component?.className in setOf(
+                com.droiddeck.launcher.agent.AgentStartActivity::class.java.name,
                 com.droiddeck.launcher.ui.DualScreenActivity::class.java.name,
-                com.droiddeck.launcher.ui.SessionTypingActivity::class.java.name)) return
+                com.droiddeck.launcher.ui.SessionTypingActivity::class.java.name,
+                KeepTopActivity::class.java.name)) return
         if (pipTask || xrActivityVisible) {
             Log.i(TAG, "panel task dismissed - retaining the session under its active surface policy")
             activityVisible = false
@@ -2943,6 +3190,7 @@ class SessionService : Service() {
             downloadMonitorTask = null
             runOnDownloadMonitor { steamDownloadMonitor.reset() }
             downloadActive = false
+            downloadFirstPollPending = false
             if (clientInstallActive) SessionEvents.record("steam.client_download", mapOf("active" to false))
             clientInstallActive = false
             if (wasActive) refreshNotification()
@@ -2961,8 +3209,16 @@ class SessionService : Service() {
                 val root = LinuxRuntime.rootDir(this@SessionService)
                 val wasActive = downloadActive
                 val wasInstalling = clientInstallActive
+                clientInstallWasPending = clientInstallPendingNow
+                clientInstallPendingNow = SteamDownloadMonitor.clientInstallPending(root)
+                if (clientInstallPendingNow) {
+                    clientInstallWasPending = true
+                } else if (clientInstallWasPending && bridgeStartedAt > 0L) {
+                    resetBridgeNoFrameTimer()
+                    clientInstallWasPending = false
+                }
                 clientInstallActive = !SessionState.firstFrameSeen &&
-                    (clientInstallActive || SteamDownloadMonitor.clientInstallPending(root))
+                    (clientInstallActive || clientInstallPendingNow)
                 val receivedBytes = TrafficStats.getUidRxBytes(android.os.Process.myUid())
                 val client = SessionState.steamClientArch
                 val mounts = steamLibraryMounts
@@ -2972,8 +3228,12 @@ class SessionService : Service() {
                         downloadActive = clientInstallActive || monitored
                         if (wasInstalling != clientInstallActive) {
                             SessionEvents.record("steam.client_download", mapOf("active" to clientInstallActive))
+                            if (wasInstalling && !clientInstallActive && bridgeStartedAt > 0L) {
+                                resetBridgeNoFrameTimer()
+                            }
                         }
                         if (wasActive != downloadActive) refreshNotification()
+                        downloadFirstPollPending = false
                         updateSuspendPolicy()
                         mainHandler.postDelayed(self, DOWNLOAD_POLL_MS)
                     }
@@ -2990,6 +3250,7 @@ class SessionService : Service() {
             }
         }
         downloadMonitorTask = poll
+        downloadFirstPollPending = steamDownloadsInBackground
         mainHandler.post(poll)
     }
 
@@ -3059,6 +3320,7 @@ class SessionService : Service() {
         private val STRAGGLERS = listOf("droiddeck-session", "gamescope", "Xwayland", "steamrtarm64",
             "steamwebhelper", "linuxfs/opt/android-host/proot", "/libproot.so", "pulseaudio/libpulseaudio.so")
         private const val GRACE_MS = 1200L
+        private const val BRIDGE_NO_FRAME_MS = 60_000L
         private const val WINE_SAVE_MS = 3000L
         private const val STEAM_PICKUP_MS = 1500L
         private const val STEAM_EXIT_MS = 10_000L
@@ -3069,6 +3331,8 @@ class SessionService : Service() {
         private const val GAME_START_TIMEOUT_MS = 20 * 60_000L
         private const val GAME_EXIT_GRACE_MS = 10_000L
         private const val GAME_EXIT_CONFIRM_MS = 2_000L
+        private const val MACHLATOR_SYNC = "machlator-cloud-pending"
+        private const val MACHLATOR_SYNC_TIMEOUT_MS = 120_000L
         private const val GAME_EXIT_POLL_MS = 2_000L
         private const val NO_PAD_SWITCH = "Download/droiddeck-no-pad"
         private const val NO_UINPUT_SWITCH = "Download/droiddeck-no-uinput"

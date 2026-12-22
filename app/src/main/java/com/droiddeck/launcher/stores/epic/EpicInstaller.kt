@@ -33,9 +33,11 @@ internal class EpicInstaller(
     private fun installLocale() = StoreLanguage.localeFor(item.extra[StoreLanguage.EXTRA], app)
 
     override fun run(handle: DownloadQueue.JobHandle): String? {
+        if (cancelled.get() || handle.isCancelled) return null
         handle.stage(DownloadStage.MANIFEST, app.getString(R.string.stores_sync_sign_in))
         val token = EpicCredentialStore.getValidAccessToken(app) ?: throw IllegalStateException("Not signed in to Epic Games")
         val cover = item.tallImageUrl ?: item.imageUrl
+        if (cancelled.get() || handle.isCancelled) return null
         StoreInstalls.begin(folder, Store.EPIC, item.id, item.title, cover, item.imageUrl)
         if (cancelled.get()) return null
 

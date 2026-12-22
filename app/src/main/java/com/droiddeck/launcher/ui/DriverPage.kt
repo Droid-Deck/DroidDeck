@@ -65,7 +65,7 @@ fun DriverPage(
     downloads: List<DownloadRow>,
     status: String,
     checking: Boolean,
-    importLabel: String,
+    importLabel: String?,
     checkedAt: Long = Long.MAX_VALUE,
     canRestore: Boolean,
     onSelect: (String) -> Unit,
@@ -75,6 +75,9 @@ fun DriverPage(
     onImport: () -> Unit,
     onRestore: () -> Unit,
     onBack: () -> Unit,
+    installedTitle: String? = null,
+    showAvailable: Boolean = true,
+    restoreLabel: String? = null,
 ) {
     val host = rememberMenuHost()
     val colors = MaterialTheme.colorScheme
@@ -96,7 +99,7 @@ fun DriverPage(
     val refreshSrc = remember { MutableInteractionSource() }
     val refreshHot = refreshSrc.collectIsFocusedAsState().value || refreshSrc.collectIsHoveredAsState().value
     SettingsPage(
-        host, title = title, onBack = onBack, lede = "$hint\n$status",
+        host, title = title, onBack = onBack, lede = listOf(hint, status).filter { it.isNotEmpty() }.joinToString("\n"),
         modifier = Modifier.onFocusChanged { pageFocused = it.hasFocus }.focusGroup(),
         action = {
             Box(
@@ -113,7 +116,7 @@ fun DriverPage(
             }
         },
     ) {
-        SettingsGroup(stringResource(R.string.driver_installed)) {
+        SettingsGroup(installedTitle ?: stringResource(R.string.driver_installed)) {
             val focusRow = rows.firstOrNull { it.id == selected } ?: rows.firstOrNull()
             rows.forEachIndexed { i, row ->
                 InstalledRow(
@@ -124,7 +127,7 @@ fun DriverPage(
                 )
             }
         }
-        SettingsGroup(stringResource(R.string.driver_available)) {
+        if (showAvailable) SettingsGroup(stringResource(R.string.driver_available)) {
             if (downloads.isEmpty()) Text(
                 stringResource(R.string.driver_nothing_new),
                 fontSize = 12.5.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
@@ -140,9 +143,9 @@ fun DriverPage(
                 }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 14.dp)) {
-            SecondaryButton(importLabel, onClick = onImport)
-            if (canRestore) FocusText(stringResource(R.string.driver_restore_builtin), pal.signal, onClick = onRestore)
+        if (importLabel != null || canRestore) Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 14.dp)) {
+            if (importLabel != null) SecondaryButton(importLabel, onClick = onImport)
+            if (canRestore) FocusText(restoreLabel ?: stringResource(R.string.driver_restore_builtin), pal.signal, onClick = onRestore)
         }
     }
     confirm?.let { row ->

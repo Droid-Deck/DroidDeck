@@ -35,12 +35,24 @@ def parse_cores(text):
     return cores
 
 
+def allowed_cores(tid, proc=Path("/proc")):
+    # sched_getaffinity can omit temporarily parked cores on Android.
+    with (proc / (str(tid) if tid else "thread-self") / "status").open("rb") as status:
+        for line in status:
+            if line.startswith(b"Cpus_allowed_list:"):
+                return parse_cores(line.split(b":", 1)[1].decode("ascii"))
+    raise OSError("missing Cpus_allowed_list")
+
+
 def efficient_cores(cpu=Path("/sys/devices/system/cpu"), own=None):
     try:
         online = parse_cores((cpu / "online").read_text())
     except (OSError, ValueError):
         online = set(range(os.cpu_count() or 0))
-    online &= own if own is not None else os.sched_getaffinity(0)
+    try:
+        online &= own if own is not None else allowed_cores(0)
+    except OSError:
+        return set()
     for name in ("cpu_capacity", "cpufreq/cpuinfo_max_freq"):
         try:
             speed = {core: int((cpu / f"cpu{core}/{name}").read_text()) for core in online}
@@ -102,7 +114,7 @@ def paced_interval(intervals):
 class Cores:
 
     def get(self, tid):
-        return os.sched_getaffinity(tid)
+        return allowed_cores(tid)
 
     def set(self, tid, cpus):
         os.sched_setaffinity(tid, cpus)
@@ -197,7 +209,7 @@ class Governor:
         if self.parker.pid is None:
             self.consider(now)
         else:
-            self.watch(now)
+            self.watch(now, intervals)
 
     def consider(self, now):
         self.window = [entry for entry in self.window if entry[0] >= now - SETTLE]
@@ -218,8 +230,11 @@ class Governor:
         else:
             self.parker.release()
 
-    def watch(self, now):
+    def watch(self, now, latest):
         self.parker.park(self.pid)
+        if len(latest) >= 8 and median(latest) > SLOWER * self.held:
+            self.release(now, "frames fell behind")
+            return
         self.window = [entry for entry in self.window if entry[0] >= now - WINDOW]
         intervals = [value for _, value in self.window]
         if now - self.since < WINDOW:

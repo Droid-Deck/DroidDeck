@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Log
+import com.droiddeck.launcher.core.SteamIntegration
 import com.droiddeck.launcher.input.steamcontroller.Sc2015PacketReassembler
 import com.droiddeck.launcher.input.steamcontroller.Sc2015ReportParser
 import com.droiddeck.launcher.input.steamcontroller.Sc2015State
@@ -111,7 +112,7 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
 
     private fun connect() {
         if (stopped || slotOwner !== this || !running || gatt != null) return
-        if (SessionState.suspended) {
+        if (SessionState.suspended || !SteamIntegration.bluetoothAllowed(context)) {
             handler.postDelayed(::connect, RETRY_MS)
             return
         }
@@ -130,7 +131,7 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
             return
         }
         reportedNone = false
-        Log.i(TAG, "connecting to \"${device.name}\" (${device.address})")
+        Log.i(TAG, "connecting to \"${device.name}\"")
         gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE, BluetoothDevice.PHY_LE_1M_MASK, handler)
     }
 
@@ -556,6 +557,7 @@ class SteamControllerBle(private val context: Context, router: InputRouter? = nu
 
         @JvmStatic
         fun hasPairedController(context: Context): Boolean {
+            if (!SteamIntegration.bluetoothAllowed(context)) return false
             val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter ?: return false
             return runCatching { adapter.isEnabled && adapter.bondedDevices.any(::isSteamController) }
                 .onFailure { Log.w(TAG, "paired devices unreadable", it) }
