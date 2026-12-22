@@ -314,8 +314,8 @@ def prepare(apk, rebuilt_dir, gamescope, llvm_strip=None, rebuilt_vr=None, vk_in
     else:
         vr_files, vr_manifest = vr_build.validate(rebuilt_vr, vk_include, root=ROOT)
     ime_files, ime_manifest = prepare_ime(vr_image)
-    helpers = source_assets()
-    helper_assets = set(helpers.values())
+    inventory = source_assets()
+    helpers = {source: asset for source, asset in inventory.items() if source.is_relative_to(ROOT / 'tools')}
     plan = {}
     origins = {}
     with ZipFile(apk) as package:
@@ -325,7 +325,7 @@ def prepare(apk, rebuilt_dir, gamescope, llvm_strip=None, rebuilt_vr=None, vk_in
         tracked = validate_tracked_assets(package, llvm_strip)
         excluded = {'assets/linuxfs/' + name for name in REBUILT}
         excluded.update('assets/linuxfs/' + name for name in gamescope_files)
-        excluded.update(helper_assets)
+        excluded.update(inventory.values())
         for name in names:
             if name.endswith('/') or name in excluded or name.startswith(VR_PREFIX):
                 continue
@@ -364,7 +364,9 @@ def prepare(apk, rebuilt_dir, gamescope, llvm_strip=None, rebuilt_vr=None, vk_in
         checked_output(target)
         plan[target] = data
         origins[target] = 'regenerated from checksum-pinned RPMs; never reused from donor'
-    expected = set(plan) | {'app/src/main/' + name for name in helper_assets}
+    # Leave legacy copies at exact component paths for APK staging to verify and migrate.
+    # They are excluded from the donor plan and never counted as prepared outputs.
+    expected = set(plan) | {'app/src/main/' + name for name in inventory.values()}
     for tree in ('linuxfs', 'directaudio', 'droiddeck-esync'):
         base = ROOT / 'app/src/main/assets' / tree
         for path in base.rglob('*'):
@@ -373,6 +375,8 @@ def prepare(apk, rebuilt_dir, gamescope, llvm_strip=None, rebuilt_vr=None, vk_in
                     raise ValueError('Unexpected existing generated asset: ' + str(path))
     for source in helpers:
         data = source.read_bytes()
+        if b'\0' in data:
+            continue
         normalized = data.replace(b'\r\n', b'\n')
         if data != normalized:
             source.write_bytes(normalized)
