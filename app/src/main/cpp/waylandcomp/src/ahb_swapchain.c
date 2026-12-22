@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "ahb_swapchain.h"
+#include "direct_choice.h"
 #include "droiddeck_color.h"
 #include "droiddeck_ext.h"
 #include "sc_layer.h"
@@ -198,12 +199,31 @@ int ahb_swapchain_has_ahb(const struct dmabuf_buffer *b) {
     return b && *droiddeck_dmabuf_ahb_slot((struct dmabuf_buffer *)b) != NULL;
 }
 
+static struct dd_direct_choice g_choice;
+static struct surface *g_choice_for;
+
+void ahb_swapchain_copied(int64_t took_ns) {
+    if (dd_direct_copied(&g_choice, now_ns(), took_ns))
+        droiddeck_log("layer", "zero-copy: copies wait for the GPU (%.1f ms): the game's own buffers are shown, next try in %d s",
+                      took_ns / 1e6, (int)(g_choice.gap_ns / 1000000000LL));
+}
+
 int ahb_swapchain_present(struct dmabuf_buffer *b, struct surface *s, int scene_w, int scene_h, const struct vkp_draw *draw) {
     struct ahb_buf *ab = b ? *droiddeck_dmabuf_ahb_slot(b) : NULL;
     if (!ab) return -1;
     int dmabuf_fd = droiddeck_dmabuf_fd(b);
     int acquire = droiddeck_surface_dup_acquire(s, b);
     if (acquire == -2) return -1;
+    if (acquire >= 0 && draw && !(s && droiddeck_surface_color(s) && droiddeck_surface_color(s)->dataspace)) {
+        if (g_choice_for != s) {
+            g_choice_for = s;
+            g_choice = (struct dd_direct_choice){0};
+        }
+        if (!dd_direct_wanted(&g_choice, now_ns())) {
+            close(acquire);
+            return AHB_COPY_CHOSEN;
+        }
+    }
 #ifdef DROIDDECK_FRAME_ACQUIRE_PROBE
     const int explicit_acquire = acquire >= 0;
 #endif
@@ -274,6 +294,7 @@ void ahb_swapchain_surface_gone(struct surface *s) {
     struct ahb_buf *ab;
     wl_list_for_each(ab, &g_bufs, link)
         if (ab->surface == s) ab->surface = NULL;
+    if (g_choice_for == s) g_choice_for = NULL;
 }
 
 unsigned ahb_swapchain_stats_take(void) {
