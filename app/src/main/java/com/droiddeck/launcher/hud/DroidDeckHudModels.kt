@@ -75,12 +75,13 @@ enum class DroidDeckHudSize(val token: String, val label: String) {
             FULL to listOf(
                 "showFPS", "showFPSGraph", "showGpuModel", "showDisplay", "showHdr", "showGPULoad", "showGpuTemp",
                 "showCPUUsage", "showTemp", "showVram", "showRAM", "showBattery", "showBatteryTemp", "showBatteryTime",
-                "showPower", "showLatency", "showAvg", "showLow1", "showLow01", "showLow001",
+                "showPower", "showLatency", "showAvg", "showLow1", "showLow01", "showLow001", "showUpscale",
             ),
             TILES to listOf(
                 "showFPS", "showFPSGraph", "showLatency", "showGPULoad", "showGpuTemp", "showCPUUsage", "showTemp",
                 "showVram", "showRAM", "showEngine", "showDisplay", "showHdr", "showAvg", "showLow1",
                 "showLow01", "showLow001", "showGpuModel", "showBattery", "showBatteryTemp", "showBatteryTime", "showPower",
+                "showUpscale",
             ),
             PILL to listOf(
                 "showFPS", "showFPSGraph", "showGpuModel", "showGPULoad", "showGpuTemp", "showCPUUsage", "showTemp",

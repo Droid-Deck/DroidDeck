@@ -249,6 +249,7 @@ internal val SecondScreenMode.icon: ImageVector get() = when (this) {
     SecondScreenMode.CHAT_VOICE -> Icons.Filled.People
     SecondScreenMode.GUIDES -> Icons.Outlined.MenuBook
     SecondScreenMode.MIRROR -> Icons.Outlined.CropFree
+    SecondScreenMode.COMPANION -> Icons.Outlined.Extension
     SecondScreenMode.STEAM_QAM -> Icons.Outlined.ViewSidebar
     SecondScreenMode.ART -> Icons.Outlined.Wallpaper
     SecondScreenMode.DESKTOP -> Icons.Outlined.DesktopWindows

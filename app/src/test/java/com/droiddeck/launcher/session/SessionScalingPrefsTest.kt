@@ -53,7 +53,9 @@ class SessionScalingPrefsTest {
     @Test fun userAppsTakeTheDesktopResolutionOnceItIsChosen() {
         val context = RuntimeEnvironment.getApplication()
         val script = com.droiddeck.launcher.runtime.UserApps.SCRIPT_LAUNCHER
-        assertEquals("steam", SessionPrefs.displayMode(context, "run", script))
+        val defaultMode = SessionPrefs.displayMode(context, "run", script)
+        assertEquals("steam", defaultMode)
+        assertEquals("720p", SessionPrefs.resolutionChoice(context, defaultMode, 1920 to 1080, nativeSteamDefault = false))
         SessionPrefs.setResolutionChoice(context, "lxqt", SessionDisplay.MATCH_SCREEN)
         assertEquals("lxqt", SessionPrefs.displayMode(context, "run", script))
         assertEquals("lxqt", SessionPrefs.displayMode(context, "run", com.droiddeck.launcher.runtime.AppImageManager.LAUNCHER))
@@ -63,9 +65,12 @@ class SessionScalingPrefsTest {
         assertEquals("steam", SessionPrefs.displayMode(context, "steam", script))
     }
 
-    @Test fun freshSettingsUseTheConcreteDefaultAndCustomSizesAreNormalized() {
+    @Test fun freshSteamUsesThePanelAndCustomSizesAreNormalized() {
         val context = RuntimeEnvironment.getApplication()
-        assertEquals(SessionDisplay.DEFAULT_RESOLUTION, SessionPrefs.resolutionChoice(context, "steam", 2400 to 1080))
+        val panel = 2400 to 1080
+        val choice = SessionPrefs.resolutionChoice(context, "steam", panel)
+        assertEquals(SessionDisplay.MATCH_SCREEN, choice)
+        assertEquals(panel, SessionDisplay.resolveChoice(panel, choice))
         SessionPrefs.setResolutionChoice(context, "steam", "900p")
         assertEquals("900p", SessionPrefs.resolutionChoice(context, "steam", 2400 to 1080))
         SessionPrefs.setResolutionChoice(context, "steam", "1025×769")
@@ -111,6 +116,22 @@ class SessionScalingPrefsTest {
         assertEquals(4, prefs.getInt("upscaler", -1))
         SessionPrefs.setUpscaler(context, 1)
         assertEquals(0, prefs.getInt("upscaler", -1))
+    }
+
+    @Test fun upscaleFrameGenOrderPersistsClampsAndResets() {
+        val context = RuntimeEnvironment.getApplication()
+        val prefs = context.getSharedPreferences("session", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        assertEquals(SessionPrefs.UPSCALE_ORDER_AUTO, SessionPrefs.upscaleFrameGenOrder(context))
+        SessionPrefs.setUpscaleFrameGenOrder(context, SessionPrefs.UPSCALE_ORDER_BEFORE_FRAMEGEN)
+        assertEquals(SessionPrefs.UPSCALE_ORDER_BEFORE_FRAMEGEN, SessionPrefs.upscaleFrameGenOrder(context))
+        SessionPrefs.setUpscaleFrameGenOrder(context, SessionPrefs.UPSCALE_ORDER_AFTER_FRAMEGEN)
+        assertEquals(SessionPrefs.UPSCALE_ORDER_AFTER_FRAMEGEN, SessionPrefs.upscaleFrameGenOrder(context))
+        SessionPrefs.setUpscaleFrameGenOrder(context, 99)
+        assertEquals(SessionPrefs.UPSCALE_ORDER_AFTER_FRAMEGEN, SessionPrefs.upscaleFrameGenOrder(context))
+        SessionPrefs.setUpscaleFrameGenOrder(context, -5)
+        assertEquals(SessionPrefs.UPSCALE_ORDER_AUTO, SessionPrefs.upscaleFrameGenOrder(context))
+        assertTrue(SettingsReset.isSessionSetting("upscaleFrameGenOrder"))
     }
 
     private fun fpsContext(): Context = RuntimeEnvironment.getApplication().also {

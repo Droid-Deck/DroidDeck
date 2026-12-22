@@ -21,7 +21,6 @@
     <string name="input_edit_layout">Modifica su schermo</string>
     <string name="input_saved_layouts">Layout salvati…</string>
     <string name="input_saved_layouts_hint">Scegli un layout o creane uno tuo</string>
-    <string name="input_second_screen_enable">Scegli Controlli profilo nel menu sessione dello schermo secondario. I selettori Profilo e Schermo secondario nel menu del controller scelgono i controlli da mostrare.</string>
     <string name="input_assign_actions">Azioni dei pulsanti</string>
     <string name="input_shared_with">Condiviso con %1$s. Le modifiche valgono anche per quei profili.</string>
     <string name="input_reuse">Riusa impostazioni</string>
@@ -83,7 +82,6 @@
     <string name="input_profile">Profilo</string>
     <string name="input_mouse_gestures">Gesti del touchpad del mouse</string>
     <string name="input_mouse_gestures_hint">Se assegnato al puntatore del mouse: tocca per fare clic, tieni premuto per trascinare e scorri con due dita.</string>
-    <string name="input_quick_override_hint">%1$s ha una sostituzione del menu rapido. Seleziona Auto per usare il suo profilo predefinito e tutte e tre le parti salvate.</string>
     <string name="input_route_local">Input DroidDeck</string>
     <string name="input_axis_action_hint" formatted="false">Mantenuto mentre lo stick è mosso in qualsiasi direzione: pressione sopra il 55%, rilascio sotto il 35%. Usa Tasti direzionali per assegnare ogni direzione separatamente. I comandi DroidDeck vengono eseguiti una volta per deflessione. Il clic dello stick si configura a parte.</string>
     <string name="input_contact_action_hint">Mantenuto mentre tocchi il touchpad; rilasciato quando sollevi il dito. I comandi DroidDeck vengono eseguiti una volta per tocco. Il clic del touchpad si configura a parte.</string>
@@ -115,6 +113,8 @@
     <string name="input_back_taps_hint">Prima azione: tocco singolo. Seconda azione: doppio tocco.</string>
     <string name="input_toggle_button">Pulsante a interruttore</string>
     <string name="input_toggle_button_hint">Tocca per tenere premuto, tocca di nuovo per rilasciare. Aprire un menu o cambiare profilo rilascia il pulsante.</string>
+    <string name="input_turbo_button">Turbo</string>
+    <string name="input_turbo_button_hint">Preme il pulsante circa dieci volte al secondo finché lo tieni premuto.</string>
     <string name="input_button_shape">Forma</string>
     <string name="input_shape_rounded">Arrotondata</string>
     <string name="input_shape_pill">Pillola</string>
@@ -128,4 +128,6 @@
     <string name="input_diagonal_neighbors">Direzioni vicine</string>
     <string name="input_imported_keys_hint">I tuoi vecchi tasti a schermo sono salvati come profili importati qui sotto. Selezionane uno per usarlo o modificarlo. Le selezioni di profilo attuali sono state mantenute.</string>
     <string name="input_import_failed">I vecchi tasti a schermo non sono stati importati automaticamente. Le impostazioni originali sono state conservate.</string>
+    <string name="input_adaptive_capture">Area touch adattiva</string>
+    <string name="input_library_recovery_saved">Le impostazioni del controller precedenti sono state salvate in una copia di ripristino. Puoi continuare a modificare i profili attuali.</string>
 </resources>

@@ -6,6 +6,7 @@ import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.runtime.NativeGuest
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 
 /**
@@ -313,21 +314,47 @@ object SessionSnapshots {
                 .onFailure { Log.w(TAG, "controller ${file.name} of slot $id could not be put back", it) }.isSuccess
         }
 
-    /** Why a save failed; [untouched]: it failed before ddsnap was started, and the session runs on as it was. */
-    class Failure(val why: String, val untouched: Boolean)
+    /**
+     * Why a save failed; [untouched]: it failed before ddsnap ended anything, and the session runs on as it was;
+     * [final]: another attempt would be unsafe or cannot help.
+     */
+    class Failure(val why: String, val untouched: Boolean, val final: Boolean = false)
 
     // ddsnap's exit status when it gave the save up before it saved or ended anything: the session runs on.
     private const val DDSNAP_UNTOUCHED = 75
 
+    // ... and when it will not save this session however often it is asked.
+    private const val DDSNAP_REFUSED = 76
+
+    private const val DDSNAP_INCOMPLETE = 77
+
+    // A slot is the memory of the session's programs: 1.7 to 2.8 GB for the games tried. A save that runs out
+    // of storage part way has already stopped the session.
+    private const val MIN_FREE_BYTES = 3L shl 30
+
+    internal fun roomToSave(usableBytes: Long): Boolean = usableBytes >= MIN_FREE_BYTES
+
+    internal fun noRoomFailure(usableBytes: Long): Failure =
+        Failure("not enough storage to freeze: ${usableBytes shr 20} MB free, ${MIN_FREE_BYTES shr 20} MB needed", untouched = true, final = true)
+
     /** Why a ddsnap dump that ended with [exit] (null: timed out) failed, from its [output]. */
-    internal fun dumpFailure(exit: Int?, output: String): Failure {
+    internal fun dumpFailure(exit: Int?, output: String, fresh: File? = null): Failure {
         val why = output.lines().lastOrNull { it.startsWith("ddsnap:") } ?: "exit ${exit ?: "timeout"}"
-        return Failure(why, untouched = exit == DDSNAP_UNTOUCHED)
+        // ddsnap creates objects.data before it can change a thread's mask or registers for a step.
+        val killedDuringDump = (exit == null || exit >= 128) &&
+            (fresh == null || !Files.notExists(File(fresh, "objects.data").toPath()))
+        return Failure(
+            why,
+            untouched = exit == DDSNAP_UNTOUCHED || exit == DDSNAP_REFUSED,
+            final = killedDuringDump || exit == DDSNAP_INCOMPLETE || exit == DDSNAP_REFUSED,
+        )
     }
 
     /** How a second attempt after [first] ended: a session the first one partly ended is not left as it was. */
     fun retried(first: Failure, second: Failure?): Failure? =
-        if (second != null && second.untouched && !first.untouched) Failure(second.why, untouched = false) else second
+        if (second != null && second.untouched && !first.untouched) {
+            Failure(second.why, untouched = false, final = second.final)
+        } else second
 
     /**
      * Saves the running session into slot [id] and ends its processes. [root] is the pid the session was
@@ -379,6 +406,8 @@ object SessionSnapshots {
         val rootfs = LinuxRuntime.rootDir(context)
         if (!NativeGuest.available(rootfs)) return Failure("the native userland is not available", untouched = true)
         val fresh = File(base, "$id.new").apply { deleteRecursively() }
+        // what the old attempt left counts as free: it was just deleted
+        if (!roomToSave(base.usableSpace)) return noRoomFailure(base.usableSpace)
         // Taken while the session still runs, to find out whether the pads can be saved at all: once ddsnap
         // has ended its processes, a save that fails loses it. Brought up to date after the dump.
         val input = File(base, "$id$INPUT_SUFFIX").apply { deleteRecursively() }
@@ -412,8 +441,8 @@ object SessionSnapshots {
         output.lines().filter { it.startsWith("ddsnap:") || it.contains("GPU state") }.forEach { Log.i(TAG, it) }
         runCatching { File(base, "dump.log").writeText(output.toString()) }
         if (!finished || process.exitValue() != 0) {
+            val failure = dumpFailure(if (finished) process.exitValue() else null, output.toString(), fresh)
             fresh.deleteRecursively()
-            val failure = dumpFailure(if (finished) process.exitValue() else null, output.toString())
             Log.w(TAG, "saving the session failed after $ms ms: ${failure.why}")
             return failure
         }
