@@ -179,7 +179,15 @@ class ProtonRegistrationPolicyTest {
             SessionState.running = false
         }
         assertTrue(pending.isDirectory)
+        val queue = File(LinuxRuntime.rootDir(context), "root/.dd-proton-extra")
+        assertTrue(queue.mkdir())
+        assertFalse(ProtonExtras.cancelPending(context, tool, pending.name))
+        assertTrue(pending.resolve(ProtonExtras.PUBLICATION_PENDING).isFile)
+        assertEquals(pending.name, ProtonExtras.pendingPlacement(context, tool)?.directory)
+        assertTrue(queue.delete())
+        queue.writeText("${tool.id} --tag v1\ncachyos\n${tool.id}\t--tag v1\n")
         assertTrue(ProtonExtras.cancelPending(context, tool, pending.name))
+        assertEquals("cachyos\n", queue.readText())
         assertFalse(pending.exists())
         assertEquals(null, ProtonExtras.pendingPlacement(context, tool))
         assertEquals(listOf(older.name), ProtonExtras.installedAll(context, tool))
@@ -338,14 +346,18 @@ class ProtonRegistrationPolicyTest {
         val original = "ge --tag v2\ncachyos\n"
         queue.writeText(original)
         var attempted = false
-        ProtonExtras.removeQueuedRequest(queue, "ge") { _, _ ->
+        assertFalse(ProtonExtras.removeQueuedRequest(queue, "ge") { _, _ ->
             attempted = true
             throw IOException("queue unavailable")
-        }
+        })
         assertTrue(attempted)
         assertEquals(original, queue.readText())
-        ProtonExtras.removeQueuedRequest(queue, "ge")
+        assertFalse(ProtonExtras.removeQueuedRequest(queue, "ge") { _, _ -> })
+        assertTrue(ProtonExtras.removeQueuedRequest(queue, "ge"))
         assertEquals("cachyos\n", queue.readText())
+        assertTrue(ProtonExtras.removeQueuedRequest(queue, "cachyos"))
+        assertFalse(queue.exists())
+        assertTrue(ProtonExtras.removeQueuedRequest(queue, "cachyos"))
     }
 
     @Test fun detachedCleanupRetriesTheOriginalPathAfterForgetFails() {

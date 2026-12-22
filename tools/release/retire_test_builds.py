@@ -32,19 +32,26 @@ def retired(pull: dict, now_millis: int | None = None) -> bool:
 
 def current(ci: GitHub, path: str) -> dict | None:
     try:
-        return ci.get(path)
+        value = ci.get(path)
     except ApiError as error:
         if error.status != 404:
             raise
         return None
+    if not isinstance(value, dict):
+        raise ValueError(f"Invalid response for {path}")
+    return value
 
 
 def tag_target(ci: GitHub, repo: str, tag: str) -> str | None:
     ref = current(ci, f"/repos/{repo}/git/ref/tags/{q(tag)}")
-    if not isinstance(ref, dict) or ref.get("ref") != f"refs/tags/{tag}" or not isinstance(ref.get("object"), dict):
+    if ref is None:
         return None
+    if ref.get("ref") != f"refs/tags/{tag}" or not isinstance(ref.get("object"), dict):
+        raise ValueError(f"Unknown tag identity for {tag}")
     sha = ref["object"].get("sha")
-    return sha if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha) else None
+    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ValueError(f"Unknown tag target for {tag}")
+    return sha
 
 
 def same_release(listed: dict, live: dict | None) -> bool:
@@ -64,27 +71,53 @@ def same_release(listed: dict, live: dict | None) -> bool:
     return assets(listed) == assets(live)
 
 
-def retire_release(source: GitHub, pull_path: str, ci: GitHub, repo: str, release: dict) -> None:
+def still_eligible(source: GitHub, pull_path: str, tag: str) -> bool:
+    pull = source.get(pull_path)
+    if isinstance(pull, dict) and retired(pull):
+        return True
+    if isinstance(pull, dict) and pull.get("state") == "open":
+        print(f"::error::PR reopened during cleanup of {tag}. Check the reopened Build APK run. "
+              "If automatic publishing does not restore the build, run PR Release Publish for this PR.")
+    else:
+        print(f"::warning::Keeping {tag}: PR eligibility unconfirmed")
+    return False
+
+
+def retire_tag(source: GitHub, pull_path: str, ci: GitHub, repo: str, tag: str, target: str) -> bool:
+    # A release may be recreated with the same tag and commit. Only a 404 confirms absence.
+    if current(ci, f"/repos/{repo}/releases/tags/{q(tag)}") is not None:
+        print(f"::warning::Keeping {tag}: could not confirm the release is absent")
+        return False
+    live = tag_target(ci, repo, tag)
+    if live is None:
+        print(f"Tag {tag} already absent")
+        return True
+    if live != target:
+        print(f"::warning::Keeping {tag}: its target changed")
+        return False
+    if not still_eligible(source, pull_path, tag):
+        return False
+    try:
+        ci.request("DELETE", f"/repos/{repo}/git/refs/tags/{q(tag)}")
+    except ApiError as error:
+        if error.status not in (404, 422) or tag_target(ci, repo, tag) is not None:
+            raise
+    print(f"Deleted tag {tag}")
+    return True
+
+
+def retire_release(source: GitHub, pull_path: str, ci: GitHub, repo: str, release: dict) -> bool:
     tag = release["tag_name"]
     by_tag = f"/repos/{repo}/releases/tags/{q(tag)}"
     target = tag_target(ci, repo, tag)
     if (not target or not same_release(release, current(ci, by_tag))
             or tag_target(ci, repo, tag) != target or not retired(source.get(pull_path))):
         print(f"Keeping {tag}: release, tag or PR eligibility changed")
-        return
+        return True
+    print(f"Retiring {repo} release {release['id']} for {pull_path}. "
+          f"If tag cleanup is interrupted, retry with --resume-tag {tag}@{target}", flush=True)
     ci.request("DELETE", f"/repos/{repo}/releases/{release['id']}")
-
-    # GitHub deletes a ref by name. A replacement release can reuse the same tag and commit.
-    if (current(ci, by_tag) is not None or tag_target(ci, repo, tag) != target
-            or not retired(source.get(pull_path))):
-        print(f"Deleted release {tag}, skipping tag cleanup because its state changed")
-        return
-    try:
-        ci.request("DELETE", f"/repos/{repo}/git/refs/tags/{q(tag)}")
-    except ApiError as error:
-        if error.status not in (404, 422):
-            raise
-    print(f"Deleted {tag}")
+    return still_eligible(source, pull_path, tag) and retire_tag(source, pull_path, ci, repo, tag, target)
 
 
 def main() -> int:
@@ -93,12 +126,26 @@ def main() -> int:
     parser.add_argument("--ci-repo", default=OFFICIAL_CI_REPO)
     parser.add_argument("--branch", action="append", default=[], type=str.strip,
                         help="Accepted for compatibility. Catalog branches do not affect retention.")
-    parser.add_argument("--pr", type=int, help="only this PR's test build")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--pr", type=int, help="only this PR's test build")
+    mode.add_argument("--resume-tag", help="retry only a logged pr-N@<tag SHA> after release deletion")
     args = parser.parse_args()
     if "" in args.branch:
         parser.error("--branch must name a branch")
+    if args.resume_tag is not None:
+        tag, _, target = args.resume_tag.partition("@")
+        match = TEST_TAG.fullmatch(tag)
+        if not match or not re.fullmatch(r"[0-9a-f]{40}", target):
+            parser.error("--resume-tag must be the logged pr-N@<40 lowercase hex digits>")
     source = GitHub(os.environ.get("SOURCE_GITHUB_TOKEN", ""))
     ci = GitHub(os.environ["CI_GITHUB_TOKEN"])
+    if args.resume_tag is not None:
+        pull_path = f"/repos/{args.source_repo}/pulls/{match.group(1)}"
+        try:
+            return 0 if retire_tag(source, pull_path, ci, args.ci_repo, tag, target) else 1
+        except (ApiError, ValueError, OSError) as e:
+            print(f"Cannot complete tag cleanup for {tag}: {e}", file=sys.stderr)
+            return 1
     failed = False
     for release in ci.get_all(f"/repos/{args.ci_repo}/releases"):
         tag = release.get("tag_name") or ""
@@ -111,8 +158,9 @@ def main() -> int:
             if not retired(source.get(pull_path)):
                 print(f"Keeping {tag}: PR #{number} is open or its retention period has not expired")
                 continue
-            retire_release(source, pull_path, ci, args.ci_repo, release)
-        except ApiError as e:
+            if not retire_release(source, pull_path, ci, args.ci_repo, release):
+                failed = True
+        except (ApiError, ValueError, OSError) as e:
             print(f"{tag}: {e}", file=sys.stderr)
             failed = True
     return 1 if failed else 0

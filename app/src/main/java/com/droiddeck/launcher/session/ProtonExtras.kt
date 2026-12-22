@@ -619,7 +619,10 @@ object ProtonExtras {
         runCatching { JSONObject(FileUtils.readString(file) ?: "{}") }.getOrDefault(JSONObject())
 
     fun queued(context: Context, tool: Tool): Boolean =
-        requestLines(context).any { it.trim() == tool.id || it.trim().startsWith(tool.id + " ") }
+        requestLines(context).any { requestFor(it, tool.id) }
+
+    private fun requestFor(line: String, id: String): Boolean =
+        line.trimStart().takeWhile { it != ' ' && it != '\t' } == id
 
     fun dropDeclinedRequests(context: Context) {
         tools.filter { declined(context, it.id) && queued(context, it) }.forEach { unqueue(context, it) }
@@ -628,16 +631,17 @@ object ProtonExtras {
     fun unqueue(context: Context, tool: Tool) = removeQueuedRequest(requests(context), tool.id)
 
     @Synchronized
-    internal fun removeQueuedRequest(file: File, id: String, write: (File, ByteArray) -> Unit = RepositorySources::atomicWrite) {
-        if (!file.isFile) return
-        // A failed rewrite must leave both the committed installation and the original queue usable.
-        runCatching {
+    internal fun removeQueuedRequest(file: File, id: String, write: (File, ByteArray) -> Unit = RepositorySources::atomicWrite): Boolean {
+        if (Files.notExists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return true
+        if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return false
+        return runCatching {
             val lines = file.readLines()
-            val remaining = lines.filterNot { it.trim() == id || it.trim().startsWith("$id ") }
-            if (remaining.size == lines.size) return
-            if (remaining.isEmpty()) check(file.delete() || !file.exists()) { "Could not clear the Proton queue" }
+            val remaining = lines.filterNot { requestFor(it, id) }
+            if (remaining.size == lines.size) return true
+            if (remaining.isEmpty()) Files.deleteIfExists(file.toPath())
             else write(file, remaining.joinToString("\n", postfix = "\n").toByteArray(Charsets.UTF_8))
-        }.onFailure { Log.w(TAG, "remove queued request for $id", it) }
+            Files.notExists(file.toPath(), LinkOption.NOFOLLOW_LINKS) || file.readLines().none { requestFor(it, id) }
+        }.onFailure { Log.w(TAG, "remove queued request for $id", it) }.getOrDefault(false)
     }
 
     fun remove(context: Context, tool: Tool, dir: String? = null) {
@@ -661,12 +665,14 @@ object ProtonExtras {
                         SessionState.phase !in setOf(SessionPhase.IDLE, SessionPhase.FAILED) ||
                         present(detached) || !registrationPending(placed) ||
                         !adoptedPlacementMatches(context, directory, pending.selected, pending.asset)) return false
-                    Files.move(placed.toPath(), detached.toPath(), StandardCopyOption.ATOMIC_MOVE)
-                    unqueue(context, tool)
-                    choices(context).edit().putString("${tool.id}.cancelledTag", pending.asset.tag).apply()
+                    // Keep Retry and Cancel available until both sources of automatic work are cleared.
+                    if (!unqueue(context, tool)) return false
+                    val cancellation = choices(context).edit().putString("${tool.id}.cancelledTag", pending.asset.tag)
                     if (tool.id in setOf(OWN, ANTICHEAT) && installedAll(context, tool).isEmpty()) {
-                        setDeclined(context, true, tool.id)
+                        cancellation.putBoolean("${tool.id}.declined", true)
                     }
+                    if (!cancellation.commit()) return false
+                    Files.move(placed.toPath(), detached.toPath(), StandardCopyOption.ATOMIC_MOVE)
                 }
                 // If cleanup is interrupted, cleanRemoved handles the detached tree on the next pass.
                 deleteTree(detached, null)

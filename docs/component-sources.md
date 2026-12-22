@@ -221,6 +221,19 @@ rechecks the PR, release and tag before deletion. If you run cleanup manually,
 avoid overlapping it with publication or another cleanup of the same CI
 repository. Separate repositories do not share Actions concurrency groups.
 
+If cleanup deletes the release but leaves its tag, copy the exact
+`pr-N@SHA` value logged before deletion. In **Actions → PR Release Sweep →
+Run workflow**, paste it in `resume_tag` in the same source repository.
+For a manual run, pass `--resume-tag pr-N@SHA` with the original repository
+arguments. Recovery removes only that tag when its target is unchanged,
+the release is absent, and the PR is still eligible. A blank workflow
+input runs the normal sweep.
+
+GitHub cannot make a PR reopen and a separate repository’s release deletion
+atomic. Reopening an eligible PR triggers **Build APK**. If automatic
+publishing does not restore the APKs and packs, run **PR Release Publish**
+for the reopened PR. Retrying tag cleanup cannot restore assets.
+
 A catalog can stop listing a merged test build earlier, once its Preview
 contains the merge. This does not delete the GitHub release or tag. A
 catalog entry alone cannot prove that the Preview APK can update every
