@@ -186,6 +186,36 @@ class FrameStatsTest {
         assertEquals(FrameStats.Lows.EMPTY, stats.lows(now))
     }
 
+    @Test fun minHeapLowsMatchFullSortAcrossEdgeSizesAndDistributions() {
+        val stats = FrameStats()
+        val random = Random(99)
+        var now = 1_000_000_000L
+        val cases = listOf(
+            listOf(10_000_000L, 20_000_000L),
+            listOf(30_000_000L, 10_000_000L, 20_000_000L),
+            List(100) { (it + 1) * 1_000_000L },
+            List(101) { (101 - it) * 1_000_000L },
+            List(FrameStats.LOWS_FRAMES) { 16_666_667L },
+            List(FrameStats.LOWS_FRAMES) { random.nextLong(1_000_000L, 120_000_000L) },
+            List(FrameStats.LOWS_FRAMES + 2500) { random.nextLong(2_000_000L, 90_000_000L) },
+        )
+        for (samples in cases) {
+            stats.reset()
+            for (ft in samples) {
+                now += ft
+                stats.add(ft, now)
+            }
+            val sorted = samples.takeLast(FrameStats.LOWS_FRAMES).sorted()
+            fun fps(p: Double) = (1e9 / sorted[(sorted.lastIndex * p).roundToInt()]).toFloat()
+            val lows = stats.lows(now)
+            assertEquals(fps(0.99), lows.low1Fps, 0f)
+            assertEquals(fps(0.999), lows.low01Fps, 0f)
+            assertEquals(fps(0.9999), lows.low001Fps, 0f)
+            // Without new frames, a later read returns the exact cached instance.
+            assertTrue(stats.lows(now + 10_000_000_000L) === lows)
+        }
+    }
+
     @Test fun engineNamesFollowMangoHud() {
         assertEquals("DXVK", GameFrameFeed.engineLabel("DXVK"))
         assertEquals("VKD3D", GameFrameFeed.engineLabel("vkd3d"))
