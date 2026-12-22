@@ -4764,14 +4764,9 @@
     <string name="drawer_open_steam_qam">Ouvrir</string>
     <string name="report_problem">Signaler un problème</string>
     <string name="report_problem_hint">Partage les journaux de cette session pour un rapport de bug</string>
-    <string name="drawer_hint_steam">Retour ouvre ce menu · Retour deux fois ouvre le menu de Steam</string>
-    <string name="drawer_hint">Retour ouvre ce menu</string>
-    <string name="drawer_hint_button">%1$s ouvre ce menu</string>
-    <string name="drawer_hint_steam_inverted">Retour deux fois ouvre ce menu · Retour une fois ouvre le menu de Steam</string>
     <string name="drawer_corner_tap">Toucher le coin ouvre ce menu</string>
     <string name="drawer_docked_menu_controller">Les commandes physiques peuvent utiliser l\'écran inférieur</string>
     <string name="drawer_corner_tap_hint">Touchez deux fois le coin en haut à droite, pour les appareils sans bouton Retour</string>
-    <string name="drawer_handle">Ouvrir le menu de session</string>
     <string name="play_needs_you">Des réglages vous attendent</string>
     <string name="library_accounts">Comptes de boutiques</string>
     <string name="library_account_sign_in">Se connecter</string>

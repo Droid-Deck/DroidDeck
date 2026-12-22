@@ -4725,14 +4725,9 @@
     <string name="drawer_open_steam_qam">Openen</string>
     <string name="report_problem">Probleem melden</string>
     <string name="report_problem_hint">Deelt de logs van deze sessie voor een bugrapport</string>
-    <string name="drawer_hint_steam">Terug opent dit menu · Twee keer Terug opent Steams menu</string>
-    <string name="drawer_hint">Terug opent dit menu</string>
-    <string name="drawer_hint_button">%1$s opent dit menu</string>
-    <string name="drawer_hint_steam_inverted">Twee keer Terug opent dit menu · Een keer Terug opent Steams menu</string>
     <string name="drawer_corner_tap">Tikken in de hoek opent dit menu</string>
     <string name="drawer_docked_menu_controller">Fysieke bediening kan het onderste scherm gebruiken</string>
     <string name="drawer_corner_tap_hint">Tik dubbel op de hoek rechtsboven, voor apparaten zonder terugknop</string>
-    <string name="drawer_handle">Sessiemenu openen</string>
     <string name="play_needs_you">Instellingen wachten op jou</string>
     <string name="library_accounts">Winkelaccounts</string>
     <string name="library_account_sign_in">Inloggen</string>

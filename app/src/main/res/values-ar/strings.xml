@@ -4889,14 +4889,9 @@
     <string name="drawer_open_steam_qam">فتح</string>
     <string name="report_problem">الإبلاغ عن مشكلة</string>
     <string name="report_problem_hint">مشاركة سجلات هذه الجلسة لتقرير خلل</string>
-    <string name="drawer_hint_steam">رجوع يفتح هذه القائمة · رجوع مرتين يفتح قائمة Steam</string>
-    <string name="drawer_hint">رجوع يفتح هذه القائمة</string>
-    <string name="drawer_hint_button">%1$s يفتح هذه القائمة</string>
-    <string name="drawer_hint_steam_inverted">رجوع مرتين يفتح هذه القائمة · رجوع مرة واحدة يفتح قائمة Steam</string>
     <string name="drawer_corner_tap">النقر على الزاوية يفتح هذه القائمة</string>
     <string name="drawer_docked_menu_controller">يمكن لعناصر التحكم المادية استخدام الشاشة السفلية</string>
     <string name="drawer_corner_tap_hint">انقر نقرًا مزدوجًا على الزاوية العلوية اليمنى، للأجهزة التي لا تحتوي على زر رجوع</string>
-    <string name="drawer_handle">فتح قائمة الجلسة</string>
     <string name="play_needs_you">الإعدادات تحتاج تدخّلك</string>
     <string name="library_accounts">حسابات المتاجر</string>
     <string name="library_account_sign_in">تسجيل الدخول</string>

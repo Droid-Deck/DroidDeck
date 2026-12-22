@@ -4725,14 +4725,9 @@
     <string name="drawer_open_steam_qam">खोलें</string>
     <string name="report_problem">समस्या रिपोर्ट करें</string>
     <string name="report_problem_hint">बग रिपोर्ट के लिए इस सेशन के लॉग शेयर करता है</string>
-    <string name="drawer_hint_steam">बैक यह मेनू खोलता है · बैक दो बार Steam का मेनू खोलता है</string>
-    <string name="drawer_hint">बैक यह मेनू खोलता है</string>
-    <string name="drawer_hint_button">%1$s यह मेनू खोलता है</string>
-    <string name="drawer_hint_steam_inverted">बैक दो बार यह मेनू खोलता है · बैक एक बार Steam का मेनू खोलता है</string>
     <string name="drawer_corner_tap">कोने में टैप यह मेनू खोलता है</string>
     <string name="drawer_docked_menu_controller">फ़िज़िकल कंट्रोल नीचे की स्क्रीन इस्तेमाल कर सकते हैं</string>
     <string name="drawer_corner_tap_hint">ऊपर-दाएं कोने में डबल-टैप करें, जिन डिवाइस के पास बैक बटन नहीं है उनके लिए</string>
-    <string name="drawer_handle">सेशन मेनू खोलें</string>
     <string name="play_needs_you">सेटिंग को आपकी ज़रूरत है</string>
     <string name="library_accounts">स्टोर अकाउंट</string>
     <string name="library_account_sign_in">साइन इन</string>

@@ -4725,14 +4725,9 @@
     <string name="drawer_open_steam_qam">Åbn</string>
     <string name="report_problem">Rapportér et problem</string>
     <string name="report_problem_hint">Deler denne sessions logge til en fejlrapport</string>
-    <string name="drawer_hint_steam">Tilbage åbner denne menu · Tilbage to gange åbner Steams menu</string>
-    <string name="drawer_hint">Tilbage åbner denne menu</string>
-    <string name="drawer_hint_button">%1$s åbner denne menu</string>
-    <string name="drawer_hint_steam_inverted">Tilbage to gange åbner denne menu · Tilbage én gang åbner Steams menu</string>
     <string name="drawer_corner_tap">Tryk i hjørnet åbner denne menu</string>
     <string name="drawer_docked_menu_controller">Fysiske kontroller kan bruge nederste skærm</string>
     <string name="drawer_corner_tap_hint">Dobbelttryk hjørnet øverst til højre, til enheder uden tilbageknap</string>
-    <string name="drawer_handle">Åbn sessionsmenuen</string>
     <string name="play_needs_you">Indstillingerne venter på dig</string>
     <string name="library_accounts">Butikskonti</string>
     <string name="library_account_sign_in">Log ind</string>

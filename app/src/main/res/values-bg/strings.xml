@@ -4725,14 +4725,9 @@
     <string name="drawer_open_steam_qam">Отвори</string>
     <string name="report_problem">Докладване на проблем</string>
     <string name="report_problem_hint">Споделя дневниците на тази сесия за доклад за грешка</string>
-    <string name="drawer_hint_steam">Назад отваря това меню · Двукратно Назад отваря менюто на Steam</string>
-    <string name="drawer_hint">Назад отваря това меню</string>
-    <string name="drawer_hint_button">%1$s отваря това меню</string>
-    <string name="drawer_hint_steam_inverted">Двукратно Назад отваря това меню · Еднократно Назад отваря менюто на Steam</string>
     <string name="drawer_corner_tap">Докосването в ъгъла отваря това меню</string>
     <string name="drawer_docked_menu_controller">Физическите контроли могат да ползват долния екран</string>
     <string name="drawer_corner_tap_hint">Двойно докосване в горния десен ъгъл, за устройства без бутон Назад</string>
-    <string name="drawer_handle">Отваряне на менюто на сесията</string>
     <string name="play_needs_you">Настройките се нуждаят от вас</string>
     <string name="library_accounts">Профили в магазините</string>
     <string name="library_account_sign_in">Вход</string>
