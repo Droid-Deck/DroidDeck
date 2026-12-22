@@ -51,6 +51,7 @@ if test "$id" = MIXED; then printf 'driverID = DRIVER_ID_ARM_PROPRIETARY\\n'; fi
             end = DESKTOP.index("\nfi", start)
             block = DESKTOP[start:end].replace("/run/droiddeck/kwin", str(root / "bin")).replace(
                 "/usr/local/bin/droiddeck-kwin-vulkan", str(helper))
+            block = block.replace("/usr/local/bin/droiddeck-xwayland-redraw", "/bin/false")
             script = block + '\nprintf "%s\\n" "$VK_DRIVER_FILES" "${VKBRIDGE_SOCKET:-unset}"'
             env = dict(os.environ, XDG_RUNTIME_DIR=folder, DD_VKBRIDGE=bridge,
                        VK_DRIVER_FILES=BRIDGE, VKBRIDGE_SOCKET=str(endpoint),
