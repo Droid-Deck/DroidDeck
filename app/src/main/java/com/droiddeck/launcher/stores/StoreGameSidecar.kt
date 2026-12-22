@@ -90,6 +90,8 @@ class StoreGameSidecar(
 
         private val lock = Any()
 
+        fun <T> withoutUpdates(block: () -> T): T = synchronized(lock, block)
+
         fun update(folder: File, change: (StoreGameSidecar) -> StoreGameSidecar?): StoreGameSidecar? = synchronized(lock) {
             read(folder)?.let(change)?.also { next ->
                 runCatching { next.write(folder, create = false) }.onFailure { if (folder.isDirectory) throw it }
