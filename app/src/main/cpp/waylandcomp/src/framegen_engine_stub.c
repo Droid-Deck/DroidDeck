@@ -35,9 +35,10 @@ void fge_process(VkCommandBuffer cmd, VkImage source, VkImageView source_view, u
                  VkFormat fmt, uint64_t sequence, uint32_t gens) {
     (void)cmd; (void)source; (void)source_view; (void)w; (void)h; (void)fmt; (void)sequence; (void)gens;
 }
-void fge_generate(VkCommandBuffer cmd, uint32_t g, uint32_t count, VkImage img, VkImageView view,
-                  uint32_t w, uint32_t h) {
+int fge_generate(VkCommandBuffer cmd, uint32_t g, uint32_t count, VkImage img, VkImageView view,
+                 uint32_t w, uint32_t h) {
     (void)cmd; (void)g; (void)count; (void)img; (void)view; (void)w; (void)h;
+    return 0;
 }
 void fge_forget_targets(void) {}
 void fge_set_layer_timing(int layer) { (void)layer; }

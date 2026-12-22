@@ -264,6 +264,9 @@ looks the label up in the settings index (`SettingsIndex`, the index the setting
 opens the Setup page that holds it and scrolls to it; a setting of the session drawer is looked for
 on each drawer page in turn, which needs a running session. `--here` only looks at what is on
 screen. The answer has the control's `kind`, `previous` value, new `value` and `changed`.
+A choice the app holds for an on-screen confirmation (Background behavior → Never) fails with
+`NOT_APPLIED` and the old value stays; answer the prompt with `ui click` (`suspend-never-confirm`
+or `suspend-never-cancel`).
 `settings list [words]` lists the index (title, path, place, section) and `settings open <label>`
 opens a page without changing anything. `settings get` reads a value; `settings set` needs
 Setup > Developer > droiddeckctl. Debugging tools' own switch stays device-only.

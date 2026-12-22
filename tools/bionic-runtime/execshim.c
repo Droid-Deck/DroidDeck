@@ -12,15 +12,19 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <linux/ioctl.h>
 #if __has_include(<spawn.h>)
 #include <spawn.h>
 #else  // old Android headers (e.g. Termux's): bionic's own definitions, both opaque pointers
 typedef struct __posix_spawnattr *posix_spawnattr_t;
 typedef struct __posix_spawn_file_actions *posix_spawn_file_actions_t;
 #endif
+#include <stdarg.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #define LINKER "/system/bin/linker64"
@@ -126,7 +130,12 @@ typedef char *(*realpath_fn)(const char *, char *);
 typedef int (*execve_fn)(const char *, char *const[], char *const[]);
 typedef int (*spawn_fn)(pid_t *, const char *, const posix_spawn_file_actions_t *, const posix_spawnattr_t *,
                         char *const[], char *const[]);
+typedef int (*open_fn)(const char *, int, ...);
+typedef int (*openat_fn)(int, const char *, int, ...);
+typedef int (*open2_fn)(const char *, int);
+typedef int (*openat2_fn)(int, const char *, int);
 static void *slot_readlink, *slot_realpath, *slot_execve, *slot_spawn, *slot_spawnp;
+static void *slot_open, *slot_openat, *slot_open_2, *slot_openat_2;
 
 static void *bound(void **slot, const char *name) {
     void *p = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
@@ -141,6 +150,10 @@ static void *bound(void **slot, const char *name) {
 #define real_execve ((execve_fn)bound(&slot_execve, "execve"))
 #define real_spawn ((spawn_fn)bound(&slot_spawn, "posix_spawn"))
 #define real_spawnp ((spawn_fn)bound(&slot_spawnp, "posix_spawnp"))
+#define real_open ((open_fn)bound(&slot_open, "open"))
+#define real_openat ((openat_fn)bound(&slot_openat, "openat"))
+#define real_open_2 ((open2_fn)bound(&slot_open_2, "__open_2"))
+#define real_openat_2 ((openat2_fn)bound(&slot_openat_2, "__openat_2"))
 
 __attribute__((constructor)) static void bind_libc(void) {
     (void)real_readlink;
@@ -148,6 +161,187 @@ __attribute__((constructor)) static void bind_libc(void) {
     (void)real_execve;
     (void)real_spawn;
     (void)real_spawnp;
+    (void)real_open;
+    (void)real_openat;
+    (void)real_open_2;
+    (void)real_openat_2;
+}
+
+struct ddb_ntsync_sem_args { uint32_t count; uint32_t max; };
+struct ddb_ntsync_mutex_args { uint32_t owner; uint32_t count; };
+struct ddb_ntsync_event_args { uint32_t manual; uint32_t signaled; };
+struct ddb_ntsync_wait_args {
+    uint64_t timeout;
+    uint64_t objs;
+    uint32_t count;
+    uint32_t index;
+    uint32_t flags;
+    uint32_t owner;
+    uint32_t alert;
+    uint32_t pad;
+};
+
+#define DDB_NS_CREATE_SEM _IOW('N', 0x80, struct ddb_ntsync_sem_args)
+#define DDB_NS_WAIT_ANY _IOWR('N', 0x82, struct ddb_ntsync_wait_args)
+#define DDB_NS_CREATE_MUTEX _IOW('N', 0x84, struct ddb_ntsync_mutex_args)
+#define DDB_NS_CREATE_EVENT _IOW('N', 0x87, struct ddb_ntsync_event_args)
+#define DDB_NS_SEM_READ _IOR('N', 0x8b, struct ddb_ntsync_sem_args)
+#define DDB_NS_MUTEX_READ _IOR('N', 0x8c, struct ddb_ntsync_mutex_args)
+#define DDB_NS_EVENT_READ _IOR('N', 0x8d, struct ddb_ntsync_event_args)
+
+static int ddb_fd_open(int fd) {
+    return fd >= 0 && fcntl(fd, F_GETFD) >= 0;
+}
+
+/* Verify a host /dev/ntsync speaks the mainline Linux 6.14 ioctl ABI; if not, hiding it with
+ * ENOENT lets bionic Wine fall back to its file-backed userspace NTSYNC_SHM. */
+static int ntsync_probe_kernel(int dev) {
+    int zero_open = ddb_fd_open(0);
+    struct ddb_ntsync_sem_args sem = { 1, 1 };
+    int sfd = (int)syscall(SYS_ioctl, dev, (unsigned long)DDB_NS_CREATE_SEM, &sem);
+    if (sfd < 0 || (sfd == 0 && zero_open)) return 0;
+    struct ddb_ntsync_sem_args sread = { 0, 0 };
+    int ok = (int)syscall(SYS_ioctl, sfd, (unsigned long)DDB_NS_SEM_READ, &sread) == 0
+             && sread.count == 1 && sread.max == 1;
+    (void)syscall(SYS_close, sfd);
+    if (!ok) return 0;
+
+    zero_open = ddb_fd_open(0);
+    struct ddb_ntsync_mutex_args mtx = { 1, 1 };
+    int mfd = (int)syscall(SYS_ioctl, dev, (unsigned long)DDB_NS_CREATE_MUTEX, &mtx);
+    if (mfd < 0 || (mfd == 0 && zero_open)) return 0;
+    struct ddb_ntsync_mutex_args mread = { 0, 0 };
+    ok = (int)syscall(SYS_ioctl, mfd, (unsigned long)DDB_NS_MUTEX_READ, &mread) == 0
+         && mread.owner == 1 && mread.count == 1;
+    (void)syscall(SYS_close, mfd);
+    if (!ok) return 0;
+
+    zero_open = ddb_fd_open(0);
+    struct ddb_ntsync_event_args ev = { 1, 1 };
+    int efd = (int)syscall(SYS_ioctl, dev, (unsigned long)DDB_NS_CREATE_EVENT, &ev);
+    if (efd < 0 || (efd == 0 && zero_open)) return 0;
+    struct ddb_ntsync_event_args eread = { 0, 0 };
+    uint32_t obj = (uint32_t)efd;
+    struct ddb_ntsync_wait_args w = { 0, (uint64_t)(uintptr_t)&obj, 1, 0xdead, 0, 1, 0, 0 };
+    ok = (int)syscall(SYS_ioctl, efd, (unsigned long)DDB_NS_EVENT_READ, &eread) == 0
+         && eread.manual == 1 && eread.signaled == 1
+         && (int)syscall(SYS_ioctl, dev, (unsigned long)DDB_NS_WAIT_ANY, &w) == 0
+         && w.index == 0;
+    (void)syscall(SYS_close, efd);
+    return ok;
+}
+
+static int ntsync_open_check(int dirfd, const char *path, int flags, mode_t mode) {
+    if (!path || strcmp(path, "/dev/ntsync") != 0) return -2;
+    const char *no_nt = getenv("PROTON_NO_NTSYNC");
+    const char *win_nt = getenv("WINENTSYNC");
+    if ((no_nt && no_nt[0] != '\0' && strcmp(no_nt, "0") != 0)
+        || (win_nt && strcmp(win_nt, "0") == 0)) {
+        errno = ENOENT;
+        return -1;
+    }
+    int fd = (int)syscall(SYS_openat, dirfd, path, flags, mode);
+    if (fd < 0) return -1;
+    int saved = errno;
+    if (ntsync_probe_kernel(fd)) {
+        errno = saved;
+        return fd;
+    }
+    (void)syscall(SYS_close, fd);
+    errno = ENOENT;
+    return -1;
+}
+
+static int open_needs_mode(int flags) {
+    return (flags & O_CREAT) != 0
+#ifdef O_TMPFILE
+           || (flags & O_TMPFILE) == O_TMPFILE
+#endif
+        ;
+}
+
+int open(const char *path, int flags, ...) {
+    mode_t mode = 0;
+    int has_mode = open_needs_mode(flags);
+    if (has_mode) {
+        va_list ap;
+        va_start(ap, flags);
+        mode = (mode_t)va_arg(ap, unsigned int);
+        va_end(ap);
+    }
+    int fd = ntsync_open_check(AT_FDCWD, path, flags, mode);
+    if (fd != -2) return fd;
+    open_fn real = real_open;
+    if (!real) {
+        errno = ENOSYS;
+        return -1;
+    }
+    return has_mode ? real(path, flags, mode) : real(path, flags);
+}
+
+int openat(int dirfd, const char *path, int flags, ...) {
+    mode_t mode = 0;
+    int has_mode = open_needs_mode(flags);
+    if (has_mode) {
+        va_list ap;
+        va_start(ap, flags);
+        mode = (mode_t)va_arg(ap, unsigned int);
+        va_end(ap);
+    }
+    int fd = ntsync_open_check(dirfd, path, flags, mode);
+    if (fd != -2) return fd;
+    openat_fn real = real_openat;
+    if (!real) {
+        errno = ENOSYS;
+        return -1;
+    }
+    return has_mode ? real(dirfd, path, flags, mode) : real(dirfd, path, flags);
+}
+
+int open64(const char *path, int flags, ...) {
+    mode_t mode = 0;
+    int has_mode = open_needs_mode(flags);
+    if (has_mode) {
+        va_list ap;
+        va_start(ap, flags);
+        mode = (mode_t)va_arg(ap, unsigned int);
+        va_end(ap);
+    }
+#ifdef O_LARGEFILE
+    flags |= O_LARGEFILE;
+#endif
+    return has_mode ? open(path, flags, mode) : open(path, flags);
+}
+
+int openat64(int dirfd, const char *path, int flags, ...) {
+    mode_t mode = 0;
+    int has_mode = open_needs_mode(flags);
+    if (has_mode) {
+        va_list ap;
+        va_start(ap, flags);
+        mode = (mode_t)va_arg(ap, unsigned int);
+        va_end(ap);
+    }
+#ifdef O_LARGEFILE
+    flags |= O_LARGEFILE;
+#endif
+    return has_mode ? openat(dirfd, path, flags, mode) : openat(dirfd, path, flags);
+}
+
+int __open_2(const char *path, int flags) {
+    int fd = ntsync_open_check(AT_FDCWD, path, flags, 0);
+    if (fd != -2) return fd;
+    open2_fn real = real_open_2;
+    if (real) return real(path, flags);
+    return open(path, flags);
+}
+
+int __openat_2(int dirfd, const char *path, int flags) {
+    int fd = ntsync_open_check(dirfd, path, flags, 0);
+    if (fd != -2) return fd;
+    openat2_fn real = real_openat_2;
+    if (real) return real(dirfd, path, flags);
+    return openat(dirfd, path, flags);
 }
 
 // The program linker64 runs, when this process is such a start; 0 otherwise.
