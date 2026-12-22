@@ -154,11 +154,13 @@ object SteamVr {
             !needsCleanup && latest > attempted
     }
 
-    internal inline fun awaitXrStart(start: () -> XrStart): XrStart {
-        while (true) {
+    internal inline fun awaitXrStart(now: () -> Long = { System.nanoTime() / 1_000_000L }, start: () -> XrStart): XrStart {
+        val deadline = now() + 60_000L
+        repeat(4) {
             val result = start()
-            if (result != XrStart.LOCK_TIMEOUT) return result
+            if (result != XrStart.LOCK_TIMEOUT || now() >= deadline) return result
         }
+        return XrStart.LOCK_TIMEOUT
     }
 
     internal fun xrStartResult(answer: JSONObject): XrStart = when {

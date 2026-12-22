@@ -99,6 +99,9 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
                                     }
                                 }
                             }
+                            if (result == SteamVr.XrStart.LOCK_TIMEOUT) {
+                                QuestMailbox.guestResult(launch.attemptedNs, SteamVr.XrStart.REJECTED)
+                            }
                             if (!launch.shouldWatch(result)) {
                                 runOnUiThread {
                                     if (closing || isFinishing || isDestroyed) return@runOnUiThread

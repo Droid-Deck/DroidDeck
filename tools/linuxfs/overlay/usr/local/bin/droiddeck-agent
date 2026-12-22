@@ -1253,7 +1253,8 @@ def legacy_menu_action(helper, action, requested, timeout):
                 write_json(state / "non-quest-started-ns", requested)
                 write_json(started, requested)
             return done.returncode
-        if requested > latest_stop:
+        custom = helper != VR_HELPER
+        if not custom and requested > latest_stop:
             write_json(stopped, requested)
         if requested < latest_start:
             return 0
@@ -1272,8 +1273,14 @@ def legacy_menu_action(helper, action, requested, timeout):
             return None
         if not predates:
             return 75
-        return subprocess.run(["sh", helper, "stop"], stdin=subprocess.DEVNULL, capture_output=True,
-                              timeout=timeout, pass_fds=(lock.fileno(),)).returncode
+        if custom:
+            # An override can acquire start.lock itself. Keep menu.lock across the handoff.
+            fcntl.flock(lock, fcntl.LOCK_UN)
+        done = subprocess.run(["sh", helper, "stop"], stdin=subprocess.DEVNULL, capture_output=True,
+                              timeout=timeout, pass_fds=() if custom else (lock.fileno(),))
+        if custom and done.returncode == 0 and requested > latest_stop:
+            write_json(stopped, requested)
+        return done.returncode
 
 
 def report_pending_steamvr_restore():
@@ -1325,17 +1332,21 @@ def steamvr(req):
         raise AgentError("UNAVAILABLE", "this runtime has no " + helper)
     xr = action in ("start-quest", "stop-quest", "start-android-xr", "stop-android-xr")
     if xr or action in ("stop-before", "stop-if-started") or (action == "start" and "requestedAtNs" in req):
-        probe = vr_lifecycle(helper)
-        legacy = probe.returncode == 2 or (helper != VR_HELPER and probe.returncode > 0)
-        if action in ("start", "stop-before") and legacy:
+        supported = (b"ordered-v2", b"ordered-v3") if xr else (b"ordered-v1", b"ordered-v2", b"ordered-v3")
+        if action == "start-quest":
+            supported = (b"ordered-v3",)
+        try:
+            probe = vr_lifecycle(helper)
+        except subprocess.TimeoutExpired:
+            probe = None
+        ordered = probe is not None and probe.returncode == 0 and probe.stdout.strip() in supported
+        legacy = helper != VR_HELPER or (probe is not None and probe.returncode == 2)
+        if not ordered and action in ("start", "stop-before") and legacy:
             code = legacy_menu_action(helper, action, requested, request_timeout(req, 30))
             if code is None:
                 return {"action": action, "exitCode": 76, "lockTimedOut": True, "output": ""}
             return {"action": action, "exitCode": code, "output": ""}
-        supported = (b"ordered-v2", b"ordered-v3") if xr else (b"ordered-v1", b"ordered-v2", b"ordered-v3")
-        if action == "start-quest":
-            supported = (b"ordered-v3",)
-        if probe.returncode or probe.stdout.strip() not in supported:
+        if not ordered:
             raise AgentError("UNAVAILABLE", "SteamVR helper does not support ordered start and stop")
     if action == "install":
         state = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "droiddeck-steamvr"

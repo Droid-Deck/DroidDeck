@@ -241,12 +241,48 @@ class AgentTest(unittest.TestCase):
         self.assertFalse(answer["ok"])
         self.assertEqual("INVALID_REQUEST", answer["error"]["code"])
 
-    def test_timed_start_refuses_an_unrecognized_lifecycle_response(self):
+    def test_packaged_timed_start_refuses_an_unrecognized_lifecycle_response(self):
         log = self.dir / "launched"
-        self.vr_helper('if [ "$1" = start ]; then touch "%s"; fi\n' % log)
-        answer = self.ask({"kind": "vr", "action": "start", "requestedAtNs": 123})
+        helper = self.vr_helper('if [ "$1" = start ]; then touch "%s"; fi\n' % log)
+        with patch.object(agent, "VR_HELPER", str(helper)):
+            answer = self.ask({"kind": "vr", "action": "start", "requestedAtNs": 123})
         self.assertEqual("UNAVAILABLE", answer["error"]["code"])
         self.assertFalse(log.exists())
+
+    def test_custom_legacy_menu_accepts_empty_usage_and_timed_out_probes(self):
+        log = self.dir / "actions"
+        self.vr_helper('echo "$@" >> "%s"\n' % log)
+        for index, probe in enumerate((b"", b"Usage: start|stop", subprocess.TimeoutExpired("lifecycle", 3))):
+            def lifecycle(helper):
+                if isinstance(probe, Exception):
+                    raise probe
+                return subprocess.CompletedProcess([helper, "lifecycle"], 0, stdout=probe)
+            with self.subTest(index=index), patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.dir / str(index))}), \
+                    patch.object(agent, "vr_lifecycle", side_effect=lifecycle), \
+                    patch.object(agent, "legacy_runtime_predates", return_value=True):
+                self.assertEqual(0, self.ask({"kind": "vr", "action": "start", "requestedAtNs": 100})["exitCode"])
+                self.assertEqual(0, agent.main(["--steamvr-stop-before", "200"]))
+                self.assertFalse(self.ask({"kind": "vr", "action": "check-quest"})["compatible"])
+                self.assertEqual(["start", "stop"], log.read_text().splitlines())
+                log.unlink()
+
+    def test_custom_legacy_stop_can_lock_and_only_commits_a_successful_stop(self):
+        runtime = self.dir / "runtime"
+        state = runtime / "droiddeck-steamvr"
+        self.vr_helper('test "$1" = stop || exit 2\n'
+                       'exec 9>"$XDG_RUNTIME_DIR/droiddeck-steamvr/start.lock"\n'
+                       'flock -n 9 || exit 88\n'
+                       'exec 8>"$XDG_RUNTIME_DIR/droiddeck-steamvr/menu.lock"\n'
+                       'if flock -n 8; then exit 89; fi\n'
+                       'exit "$STOP_CODE"\n')
+        req = {"kind": "vr", "action": "stop-before", "requestedAtNs": 123}
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime), "STOP_CODE": "1"}), patch.object(
+                agent, "legacy_runtime_predates", return_value=True):
+            self.assertEqual(1, self.ask(req)["exitCode"])
+            self.assertFalse((state / "stopped-ns").exists())
+            os.environ["STOP_CODE"] = "0"
+            self.assertEqual(0, self.ask(req)["exitCode"])
+            self.assertEqual(123, int((state / "stopped-ns").read_text()))
 
     def test_vr_menu_requests_forward_only_valid_boot_clock_timestamps(self):
         self.vr_helper('if [ "$1" = lifecycle ]; then echo ordered-v1; else echo "$@"; fi\n')

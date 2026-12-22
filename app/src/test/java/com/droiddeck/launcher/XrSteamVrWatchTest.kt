@@ -1,5 +1,6 @@
 package com.droiddeck.launcher
 
+import com.droiddeck.launcher.gpu.SteamVr
 import com.droiddeck.launcher.gpu.SteamVr.Status
 import com.droiddeck.launcher.gpu.SteamVr.XrStart
 import org.junit.Assert.assertEquals
@@ -51,6 +52,28 @@ class XrSteamVrWatchTest {
         assertEquals(null, launch.runningRequest(Status.UNAVAILABLE, paused = false))
         assertEquals(300L, launch.takeUnconfirmed())
         assertEquals(null, launch.takeUnconfirmed())
+    }
+
+    @Test fun repeatedGuestLockTimeoutsHaveAnOverallDeadlineAndAnAttemptLimit() {
+        var now = 0L
+        var calls = 0
+        val result = SteamVr.awaitXrStart({ now }) {
+            calls++
+            now += 20_000L
+            XrStart.LOCK_TIMEOUT
+        }
+        assertEquals(XrStart.LOCK_TIMEOUT, result)
+        assertEquals(3, calls)
+        val launch = QuestSteamVrLaunch()
+        calls = 0
+        val fast = launch.publish({ 100L }) { calls++; XrStart.LOCK_TIMEOUT }
+        assertEquals(XrStart.LOCK_TIMEOUT, fast)
+        assertEquals(4, calls)
+        assertFalse(launch.needsCleanup)
+        assertFalse(launch.shouldWatch(fast))
+        launch.publish({ 200L }) { XrStart.STARTED }
+        assertTrue(launch.shouldWatch(launch.publish({ 300L }) { XrStart.LOCK_TIMEOUT }))
+        assertTrue(launch.needsCleanup)
     }
 
     @Test fun lockContentionRetainsTheQuestRequestUntilAdmissionOrCancellation() {

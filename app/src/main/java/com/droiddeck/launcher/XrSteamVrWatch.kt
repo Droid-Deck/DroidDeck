@@ -16,7 +16,7 @@ internal class QuestSteamVrLaunch {
     fun takeUnconfirmed(): Long? = awaitingRunning.also { awaitingRunning = null }
 
     fun shouldWatch(result: SteamVr.XrStart): Boolean = result == SteamVr.XrStart.STARTED ||
-        (started && (result == SteamVr.XrStart.FAILED || result == SteamVr.XrStart.REJECTED))
+        (started && result != SteamVr.XrStart.BUSY)
 
     fun publish(latest: () -> Long, start: (Long) -> SteamVr.XrStart): SteamVr.XrStart {
         while (true) {
