@@ -966,6 +966,7 @@
     <string name="cardboard_steamvr_unavailable">Not available in this session.</string>
     <string name="steamvr_restart_and_retry">Restart Steam, then launch SteamVR again.</string>
     <string name="steamvr_launch_not_ready">SteamVR isn’t ready. If trying again doesn’t work, restart Steam.</string>
+    <string name="steamvr_quest_helper_override">Remove DROIDDECK_VR_HELPER or use an ordered-v2 helper, then restart Steam.</string>
     <string name="steamvr_retry_stop">SteamVR may still be running. Try stopping it again.</string>
     <string name="steamvr_cleanup_unconfirmed">Could not confirm SteamVR cleanup. Check the session log.</string>
     <string name="steamvr_stop_after_start">SteamVR may still be starting. If it starts, select Stop.</string>

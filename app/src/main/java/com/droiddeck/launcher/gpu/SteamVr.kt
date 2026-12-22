@@ -113,6 +113,23 @@ object SteamVr {
         return false
     }
 
+    internal enum class QuestHelper(val message: Int) {
+        READY(0), UNAVAILABLE(R.string.steamvr_launch_not_ready), INCOMPATIBLE_OVERRIDE(R.string.steamvr_quest_helper_override)
+    }
+
+    internal fun questHelperResult(answer: JSONObject): QuestHelper = when {
+        !answer.optBoolean("ok") || answer.optString("action") != "check-quest" -> QuestHelper.UNAVAILABLE
+        answer.optBoolean("compatible") -> QuestHelper.READY
+        answer.optBoolean("override") -> QuestHelper.INCOMPATIBLE_OVERRIDE
+        else -> QuestHelper.UNAVAILABLE
+    }
+
+    internal fun questHelper(context: Context): QuestHelper = runCatching {
+        if (!supportsOwnedXr(AgentGuest.hello(context))) return QuestHelper.UNAVAILABLE
+        val request = JSONObject().put("kind", "vr").put("action", "check-quest")
+        questHelperResult(AgentGuest.call(context, request, STATUS_TIMEOUT_MS))
+    }.getOrDefault(QuestHelper.UNAVAILABLE)
+
     internal enum class XrStart {
         STARTED, BUSY, LOCK_TIMEOUT, REJECTED, FAILED;
 

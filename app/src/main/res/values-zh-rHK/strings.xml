@@ -3405,6 +3405,7 @@
     <string name="cardboard_steamvr_unavailable">此工作階段中無法使用。</string>
     <string name="steamvr_restart_and_retry">請重新啟動 Steam，然後再次啟動 SteamVR。</string>
     <string name="steamvr_launch_not_ready">SteamVR 尚未就緒。如果重試仍然失敗，請重新啟動 Steam。</string>
+    <string name="steamvr_quest_helper_override">移除 DROIDDECK_VR_HELPER 或使用支援 ordered-v2 的輔助程式，然後重新啟動 Steam。</string>
     <string name="steamvr_retry_stop">SteamVR 可能仍在執行。請嘗試再次停止。</string>
     <string name="steamvr_cleanup_unconfirmed">無法確認 SteamVR 是否已完成清理。請查看工作階段記錄。</string>
     <string name="steamvr_stop_after_start">SteamVR 可能仍在啟動。啟動後，請選擇「停止」。</string>

@@ -7825,15 +7825,17 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             uiHandler.postDelayed(this, 1000)
             val session = SessionState.sessionId ?: return
             if (checking || !eligible() || questRetryDialog != null) return
-            val retry = mailbox.takeRetryOffer(this@SessionActivity)
-            if (retry != null) {
+            val offer = mailbox.pendingRetry(this@SessionActivity)
+            if (offer != null) {
+                val (retry, message) = offer
                 questRetryDialog = android.app.AlertDialog.Builder(this@SessionActivity)
                     .setTitle(R.string.steamvr_title)
-                    .setMessage(R.string.steamvr_launch_not_ready)
+                    .setMessage(message)
                     .setPositiveButton(R.string.store_try_again) { _, _ ->
                         if (session == SessionState.sessionId && eligible()) checkRequest(session, retry)
                     }
-                    .setNegativeButton(R.string.common_cancel, null)
+                    .setNegativeButton(R.string.common_cancel) { _, _ -> mailbox.cancelRetry(retry) }
+                    .setOnCancelListener { mailbox.cancelRetry(retry) }
                     .setOnDismissListener { questRetryDialog = null }
                     .show()
             } else if (mailbox.hasRequest(this@SessionActivity)) checkRequest(session, null)
@@ -7841,25 +7843,31 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
         private fun checkRequest(session: String, retry: Long?) {
             checking = true
-            val app = applicationContext
-            steamVrWorker.execute {
-                val staged = runCatching {
-                    com.droiddeck.launcher.session.SessionFiles.xrGuestReady(app, requireClockReaders = false)
-                }.getOrDefault(false)
-                uiHandler.post {
-                    checking = false
-                    if (session != SessionState.sessionId || !eligible()) return@post
-                    mailbox.takeRequest(this@SessionActivity, staged, retry)?.let { stamp ->
-                        auraMenuPresentation?.close()
-                        try {
-                            launchQuestXr(stamp)
-                        } catch (e: android.content.ActivityNotFoundException) {
-                            Log.w(TAG, "Quest activity unavailable", e)
-                            mailbox.receiverChecked(stamp, ready = false)
-                        }
+            val generation = steamVrRequestGeneration
+            checkQuestHelper { helper ->
+                checking = false
+                if (session != SessionState.sessionId || generation != steamVrRequestGeneration || !eligible()) return@checkQuestHelper
+                mailbox.takeRequest(this@SessionActivity, helper, retry)?.let { stamp ->
+                    auraMenuPresentation?.close()
+                    try {
+                        launchQuestXr(stamp)
+                    } catch (e: android.content.ActivityNotFoundException) {
+                        Log.w(TAG, "Quest activity unavailable", e)
+                        mailbox.receiverChecked(stamp, ready = false)
                     }
                 }
             }
+        }
+    }
+
+    private fun checkQuestHelper(done: (SteamVr.QuestHelper) -> Unit) {
+        val app = applicationContext
+        steamVrWorker.execute {
+            val staged = runCatching {
+                com.droiddeck.launcher.session.SessionFiles.xrGuestReady(app, requireClockReaders = false)
+            }.getOrDefault(false)
+            val helper = if (staged) SteamVr.questHelper(app) else SteamVr.QuestHelper.UNAVAILABLE
+            uiHandler.post { done(helper) }
         }
     }
 
@@ -7927,8 +7935,14 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (action == "stop") pendingXrStartNs = 0L
         if (action == "start" || action == "stop") auraMenuPresentation?.close()
         if (action == "start" && com.droiddeck.launcher.session.QuestExperimental.isSupported()) {
-            if (!xrAgentReady()) return
-            launchQuestXr(requestedAtNs)
+            val session = SessionState.sessionId ?: return
+            val generation = ++steamVrRequestGeneration
+            checkQuestHelper { helper ->
+                if (session != SessionState.sessionId || generation != steamVrRequestGeneration ||
+                    !resumed || ended || isFinishing || isDestroyed || !SessionState.running || SessionState.stopRequested) return@checkQuestHelper
+                if (helper == SteamVr.QuestHelper.READY && xrAgentReady()) launchQuestXr(requestedAtNs)
+                else if (helper != SteamVr.QuestHelper.READY) Toast.makeText(this, helper.message, Toast.LENGTH_LONG).show()
+            }
             return
         }
         if (action == "start" && com.droiddeck.launcher.xr.XrPlatform.current(this) == com.droiddeck.xr.XrPlatform.ANDROID_XR) {

@@ -1165,7 +1165,7 @@ def quit_game(agent_dir, app_id, timeout):
 
 
 VR_HELPER = "/usr/local/bin/droiddeck-steamvr"
-VR_ACTIONS = ("status", "install", "start", "start-quest", "start-android-xr", "stop", "stop-quest", "stop-android-xr", "stop-before", "stop-if-started")
+VR_ACTIONS = ("status", "check-quest", "install", "start", "start-quest", "start-android-xr", "stop", "stop-quest", "stop-android-xr", "stop-before", "stop-if-started")
 
 
 def legacy_runtime_predates(requested, proc=Path("/proc"), require_server=False, started=0):
@@ -1283,11 +1283,22 @@ def report_pending_steamvr_restore():
             "a known-good copy from this installation before retrying.")
 
 
+def vr_lifecycle(helper):
+    return subprocess.run(["sh", helper, "lifecycle"], stdin=subprocess.DEVNULL, capture_output=True, timeout=3)
+
+
 def steamvr(req):
     action = req.get("action", "status")
     if action not in VR_ACTIONS:
         raise AgentError("INVALID_REQUEST", "vr action must be one of " + ", ".join(VR_ACTIONS))
     helper = os.environ.get("DROIDDECK_VR_HELPER", VR_HELPER)
+    if action == "check-quest":
+        try:
+            probe = vr_lifecycle(helper) if os.path.isfile(helper) else None
+            compatible = probe is not None and probe.returncode == 0 and probe.stdout.strip() == b"ordered-v2"
+        except (OSError, subprocess.TimeoutExpired):
+            compatible = False
+        return {"action": action, "compatible": compatible, "override": helper != VR_HELPER}
     args = ["sh", helper, action]
     if action in ("start-android-xr", "stop-android-xr"):
         if helper != VR_HELPER or os.environ.get("DROIDDECK_VR_DIR") not in (None, "", "/usr/local/lib/droiddeck-vr"):
@@ -1312,7 +1323,7 @@ def steamvr(req):
         raise AgentError("UNAVAILABLE", "this runtime has no " + helper)
     xr = action in ("start-quest", "stop-quest", "start-android-xr", "stop-android-xr")
     if xr or action in ("stop-before", "stop-if-started") or (action == "start" and "requestedAtNs" in req):
-        probe = subprocess.run(["sh", helper, "lifecycle"], stdin=subprocess.DEVNULL, capture_output=True, timeout=3)
+        probe = vr_lifecycle(helper)
         if action in ("start", "stop-before") and probe.returncode == 2:
             code = legacy_menu_action(helper, action, requested, request_timeout(req, 30))
             if code is None:

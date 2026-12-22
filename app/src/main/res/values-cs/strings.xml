@@ -3492,6 +3492,7 @@
     <string name="cardboard_steamvr_unavailable">V této relaci není k dispozici.</string>
     <string name="steamvr_restart_and_retry">Restartujte Steam a znovu spusťte SteamVR.</string>
     <string name="steamvr_launch_not_ready">SteamVR není připraven. Pokud se nezdaří ani další pokus, restartujte Steam.</string>
+    <string name="steamvr_quest_helper_override">Odeberte DROIDDECK_VR_HELPER nebo použijte pomocný program s podporou ordered-v2 a restartujte Steam.</string>
     <string name="steamvr_retry_stop">SteamVR možná stále běží. Zkuste ho znovu zastavit.</string>
     <string name="steamvr_cleanup_unconfirmed">Dokončení úklidu po ukončení SteamVR se nepodařilo ověřit. Zkontrolujte protokol relace.</string>
     <string name="steamvr_stop_after_start">SteamVR se možná ještě spouští. Pokud se spustí, vyberte Zastavit.</string>

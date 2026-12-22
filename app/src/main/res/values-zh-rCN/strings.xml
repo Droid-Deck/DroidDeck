@@ -3408,6 +3408,7 @@
     <string name="cardboard_steamvr_unavailable">此会话中不可用。</string>
     <string name="steamvr_restart_and_retry">请重启 Steam，然后再次启动 SteamVR。</string>
     <string name="steamvr_launch_not_ready">SteamVR 尚未就绪。如果重试仍然失败，请重启 Steam。</string>
+    <string name="steamvr_quest_helper_override">移除 DROIDDECK_VR_HELPER 或使用支持 ordered-v2 的辅助程序，然后重启 Steam。</string>
     <string name="steamvr_retry_stop">SteamVR 可能仍在运行。请再次尝试停止它。</string>
     <string name="steamvr_cleanup_unconfirmed">无法确认 SteamVR 清理是否完成。请查看会话日志。</string>
     <string name="steamvr_stop_after_start">SteamVR 可能仍在启动。启动后，请选择“停止”。</string>

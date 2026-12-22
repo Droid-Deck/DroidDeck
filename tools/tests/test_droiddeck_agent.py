@@ -183,6 +183,24 @@ class AgentTest(unittest.TestCase):
                         else os.environ.__setitem__("DROIDDECK_VR_HELPER", old))
         return helper
 
+    def test_quest_check_probes_only_the_selected_helpers_lifecycle(self):
+        marker = self.dir / "started"
+        req = {"kind": "vr", "action": "check-quest"}
+        helper = self.vr_helper('case "$1" in lifecycle) echo ordered-v1 ;; *) touch "%s" ;; esac\n' % marker)
+        result = self.ask(req)
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["override"])
+        self.assertFalse(result["compatible"])
+        self.assertFalse(marker.exists())
+        helper.write_text('test "$1" = lifecycle && echo ordered-v2\n')
+        self.assertTrue(self.ask(req)["compatible"])
+        with patch.object(agent, "VR_HELPER", str(helper)):
+            self.assertFalse(self.ask(req)["override"])
+            with patch.object(agent, "vr_lifecycle", side_effect=subprocess.TimeoutExpired("lifecycle", 3)):
+                self.assertFalse(self.ask(req)["compatible"])
+        helper.unlink()
+        self.assertFalse(self.ask(req)["compatible"])
+
     def test_android_xr_uses_only_the_checked_driver_directory(self):
         helper = self.vr_helper('if [ "$1" = lifecycle ]; then echo ordered-v2; else echo "$@"; fi\n')
         req = {"kind": "vr", "action": "start-android-xr", "owner": "a" * 36}

@@ -19,7 +19,24 @@ class XrSteamVrWatchTest {
         }
         assertEquals(listOf(100L, 300L), calls)
         assertEquals(XrStart.BUSY, result)
+        assertFalse(launch.shouldWatch(result))
         assertTrue(launch.needsCleanup)
+    }
+
+    @Test fun repeatStartTransportFailureKeepsWatchingTheEstablishedOwner() {
+        for (failure in listOf(XrStart.FAILED, XrStart.REJECTED)) {
+            val first = QuestSteamVrLaunch()
+            assertFalse(first.shouldWatch(first.publish({ 100L }) { failure }))
+            val launch = QuestSteamVrLaunch()
+            assertTrue(launch.shouldWatch(launch.publish({ 100L }) { XrStart.STARTED }))
+            assertTrue(launch.shouldWatch(launch.publish({ 200L }) { failure }))
+            assertEquals(200L, launch.attemptedNs)
+            assertTrue(launch.needsCleanup)
+            val watch = XrSteamVrWatch(1_000)
+            assertFalse(watch.stopped(2_000, Status.UNAVAILABLE, false))
+            assertFalse(watch.stopped(3_000, Status.RUNNING, false))
+            assertTrue(watch.stopped(8_000, Status.READY, false))
+        }
     }
 
     @Test fun lockContentionRetainsTheQuestRequestUntilAdmissionOrCancellation() {

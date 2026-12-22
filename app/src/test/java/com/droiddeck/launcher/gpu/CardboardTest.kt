@@ -27,6 +27,16 @@ class CardboardTest {
         assertFalse(SteamVr.supportsOwnedXr(previous.put("ownedXr", false)))
     }
 
+    @Test fun questPreflightRequiresTheSelectedHelperToConfirmOwnedLaunches() {
+        val reply = JSONObject().put("ok", true).put("compatible", true)
+        assertEquals(SteamVr.QuestHelper.UNAVAILABLE, SteamVr.questHelperResult(reply))
+        reply.put("action", "check-quest").put("override", true)
+        assertEquals(SteamVr.QuestHelper.READY, SteamVr.questHelperResult(reply))
+        assertEquals(SteamVr.QuestHelper.INCOMPATIBLE_OVERRIDE, SteamVr.questHelperResult(reply.put("compatible", false)))
+        assertEquals(SteamVr.QuestHelper.UNAVAILABLE, SteamVr.questHelperResult(reply.put("override", false)))
+        assertEquals(SteamVr.QuestHelper.UNAVAILABLE, SteamVr.questHelperResult(reply.put("ok", false).put("compatible", true)))
+    }
+
     private val eps = 1e-4f
 
     private fun assertVec(expected: FloatArray, actual: FloatArray) = assertArrayEquals(expected, actual, eps)

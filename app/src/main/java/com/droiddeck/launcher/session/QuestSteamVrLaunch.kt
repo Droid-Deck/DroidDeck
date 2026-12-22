@@ -20,6 +20,7 @@ object QuestSteamVrLaunch {
     private const val REQUEST = "xr-request"
     private var inFlight: Long? = null
     private var retryOffer: Long? = null
+    private var refusal = SteamVr.QuestHelper.UNAVAILABLE
 
     fun publish(context: Context) {
         val dir = File(context.filesDir, DIR)
@@ -70,10 +71,11 @@ object QuestSteamVrLaunch {
 
     fun hasRequest(context: Context) = File(File(context.filesDir, DIR), REQUEST).isFile
 
-    fun takeRequest(context: Context, staged: Boolean, retry: Long?): Long? {
+    internal fun takeRequest(context: Context, helper: SteamVr.QuestHelper, retry: Long?): Long? {
         if (!QuestExperimental.isSupported()) return null
         return claimRequest(File(context.filesDir, DIR), retry, ready = {
-            staged && SteamVr.supportsOwnedXr(AgentGuest.hello(context))
+            if (helper == SteamVr.QuestHelper.INCOMPATIBLE_OVERRIDE) refusal = helper
+            helper == SteamVr.QuestHelper.READY && SteamVr.supportsOwnedXr(AgentGuest.hello(context))
         }) {
             android.widget.Toast.makeText(context, com.droiddeck.launcher.R.string.steamvr_restart_and_retry,
                 android.widget.Toast.LENGTH_LONG).show()
@@ -89,13 +91,21 @@ object QuestSteamVrLaunch {
     }
 
     @Synchronized
-    internal fun takeRetryOffer(dir: File): Long? {
+    internal fun pendingRetry(dir: File): Long? {
         val stamp = retryOffer ?: return null
+        if (currentClaim(dir, stamp)) return stamp
         retryOffer = null
-        return stamp.takeIf { currentClaim(dir, it) }
+        return null
     }
 
-    fun takeRetryOffer(context: Context) = takeRetryOffer(File(context.filesDir, DIR))
+    @Synchronized
+    internal fun cancelRetry(stamp: Long) {
+        if (retryOffer == stamp) retryOffer = null
+    }
+
+    @Synchronized
+    internal fun pendingRetry(context: Context): Pair<Long, Int>? =
+        pendingRetry(File(context.filesDir, DIR))?.let { it to refusal.message }
 
     private fun currentClaim(dir: File, stamp: Long) = !File(dir, REQUEST).exists() &&
         readClock(File(dir, "xr-request-ns")) == stamp &&
@@ -106,7 +116,7 @@ object QuestSteamVrLaunch {
         val request = File(dir, REQUEST)
         val claimed = File(dir, "xr-request-ns")
         if (retry != null) {
-            if (inFlight != null || !currentClaim(dir, retry)) return null
+            if (inFlight != null || pendingRetry(dir) != retry) return null
         } else {
             if (!request.isFile) return null
             try {
@@ -117,6 +127,7 @@ object QuestSteamVrLaunch {
             }
         }
         retryOffer = null
+        refusal = SteamVr.QuestHelper.UNAVAILABLE
         inFlight = null
         val now = SystemClock.elapsedRealtimeNanos()
         val stamp = readClock(claimed)?.takeIf { it in 1..now }

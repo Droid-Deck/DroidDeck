@@ -19,6 +19,7 @@ import java.util.UUID
 
 class QuestXrActivity : NativeActivity(), XrLayerSource {
     private var steamVrStarted = false
+    private val handoffLock = Any()
     @Volatile private var launchRequestedAtNs = 0L
     @Volatile private var closing = false
     @Volatile private var steamVrStatus = SteamVr.Status.UNAVAILABLE
@@ -88,12 +89,14 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
                         if (launchRequestedAtNs > launch.attemptedNs) {
                             val result = launch.publish({ launchRequestedAtNs }) { requestedAtNs ->
                                 synchronized(steamVrLock) {
-                                    if (closing || !sessionAlive()) return@publish SteamVr.XrStart.REJECTED
-                                    QuestMailbox.receiverChecked(requestedAtNs, ready = true)
+                                    synchronized(handoffLock) {
+                                        if (closing || !sessionAlive()) return@publish SteamVr.XrStart.REJECTED
+                                        QuestMailbox.receiverChecked(requestedAtNs, ready = true)
+                                    }
                                     SteamVr.startQuest(this, owner, requestedAtNs)
                                 }
                             }
-                            if (result != SteamVr.XrStart.STARTED) {
+                            if (!launch.shouldWatch(result)) {
                                 runOnUiThread {
                                     if (closing || isFinishing || isDestroyed) return@runOnUiThread
                                     if (sessionAlive() && result.canRetryNewerStart(launch.attemptedNs, launchRequestedAtNs))
@@ -102,6 +105,8 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
                                 }
                                 break
                             }
+                            if (result != SteamVr.XrStart.STARTED)
+                                Log.w("DroidDeckXR", "Quest repeat Start returned $result; checking the existing runtime")
                             watch = XrSteamVrWatch(SystemClock.elapsedRealtime())
                             continue
                         }
@@ -167,7 +172,11 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
     private external fun nativeSetOrbImage(image: android.graphics.Bitmap)
 
     override fun onDestroy() {
-        closing = true
+        // Do not wait for the guest RPC on the UI thread.
+        synchronized(handoffLock) {
+            closing = true
+            if (!isChangingConfigurations) QuestMailbox.receiverChecked(launchRequestedAtNs, ready = false)
+        }
         XrPanels.detach()
         SessionService.setXrActivityVisible(this, false)
         super.onDestroy()

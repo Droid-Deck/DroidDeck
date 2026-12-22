@@ -48,7 +48,7 @@ class SessionFilesXrTest {
         })
         assertTrue(poll() == null)
         assertFalse(request.exists())
-        val retry = QuestSteamVrLaunch.takeRetryOffer(root)
+        val retry = QuestSteamVrLaunch.pendingRetry(root)
         assertTrue(retry == 100L)
         assertFalse(SessionFiles.xrGuestReady(app, root, requireClockReaders = false))
         assertFalse(SessionFiles.xrGuestReady(app, root))

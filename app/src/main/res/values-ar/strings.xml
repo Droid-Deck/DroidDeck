@@ -3554,6 +3554,7 @@
     <string name="cardboard_steamvr_unavailable">غير متوفر في هذه الجلسة.</string>
     <string name="steamvr_restart_and_retry">أعد تشغيل Steam ثم شغّل SteamVR مجددًا.</string>
     <string name="steamvr_launch_not_ready">‏SteamVR غير جاهز. إذا لم تنجح إعادة المحاولة، فأعد تشغيل Steam.</string>
+    <string name="steamvr_quest_helper_override">أزِل DROIDDECK_VR_HELPER أو استخدم أداة مساعدة تدعم ordered-v2، ثم أعد تشغيل Steam.</string>
     <string name="steamvr_retry_stop">قد لا يزال SteamVR قيد التشغيل. حاول إيقافه مجددًا.</string>
     <string name="steamvr_cleanup_unconfirmed">تعذّر التأكد من اكتمال تنظيف SteamVR. راجع سجل الجلسة.</string>
     <string name="steamvr_stop_after_start">قد يكون SteamVR قيد التشغيل. عند بدء تشغيله، اختر إيقاف.</string>

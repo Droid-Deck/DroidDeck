@@ -7,6 +7,10 @@ internal class QuestSteamVrLaunch {
         private set
     var needsCleanup = false
         private set
+    private var started = false
+
+    fun shouldWatch(result: SteamVr.XrStart): Boolean = result == SteamVr.XrStart.STARTED ||
+        (started && (result == SteamVr.XrStart.FAILED || result == SteamVr.XrStart.REJECTED))
 
     fun publish(latest: () -> Long, start: (Long) -> SteamVr.XrStart): SteamVr.XrStart {
         while (true) {
@@ -14,6 +18,7 @@ internal class QuestSteamVrLaunch {
                 attemptedNs = latest()
                 start(attemptedNs)
             }
+            if (result == SteamVr.XrStart.STARTED) started = true
             needsCleanup = needsCleanup || result.needsCleanup
             if (result == SteamVr.XrStart.FAILED || latest() <= attemptedNs) return result
         }
