@@ -57,6 +57,7 @@ class SessionClosingLaunchTest {
         SessionState.running = false
         SessionState.stopRequested = false
         SessionState.gameLaunchPending = false
+        SessionState.closeEndedScreen = null
         SessionState.suspended = false
         SessionState.phase = SessionPhase.IDLE
         SessionState.gameId = null
@@ -161,6 +162,33 @@ class SessionClosingLaunchTest {
         endSession()
         pass(5)
         assertEquals("steam://rungameid/43", started(activity)?.getStringExtra(SessionService.EXTRA_STEAM_URL))
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test fun playWaitsUntilTheEndedScreenIsGone() {
+        val activity = screen()
+        var closes = 0
+        SessionState.stopRequested = true
+        play(activity, 42)
+        endSession()
+        SessionState.closeEndedScreen = { closes++ }
+        pass(2)
+        assertTrue(closes > 0)
+        assertNull(shadowOf(activity).nextStartedActivity)
+        SessionState.closeEndedScreen = null
+        pass(1)
+        assertNotNull(started(activity))
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test fun playAfterTheEndClosesTheEndedScreenFirst() {
+        val activity = screen()
+        endSession()
+        SessionState.closeEndedScreen = { SessionState.closeEndedScreen = null }
+        assertTrue(play(activity, 42))
+        assertNull(shadowOf(activity).nextStartedActivity)
+        pass(1)
+        assertEquals("steam://rungameid/42", started(activity)?.getStringExtra(SessionService.EXTRA_STEAM_URL))
         assertNull(shadowOf(activity).nextStartedActivity)
     }
 

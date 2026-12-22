@@ -4184,6 +4184,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun onSessionEnded(status: Int) {
         recordFexKernelRejection(SessionState.logFile)
         ended = true
+        SessionState.closeEndedScreen = closeEndedScreen
         runOnUiThread { com.droiddeck.launcher.session.KeepTopActivity.end() }
         runOnUiThread { refreshAirTriggers() }
         ++steamVrRequestGeneration
@@ -8341,6 +8342,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private val endListener: (Int) -> Unit = { status -> onSessionEnded(status) }
+    private val closeEndedScreen: () -> Unit = {
+        closeAtOnce = true
+        finish()
+    }
     private val firstFrameListener = Runnable {
         // A thawed session that is up has begun to use its slot's staged GPU memory. First, and in place: nothing
         // here may delay the mark past a save that replaces the slot, which the generation read now stands for.
@@ -8422,6 +8427,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         padMotion?.stop()
         if (SessionState.deckPadListener === deckPadListener) SessionState.deckPadListener = null
         if (SessionState.endListener === endListener) SessionState.endListener = null
+        if (SessionState.closeEndedScreen === closeEndedScreen) SessionState.closeEndedScreen = null
         WaylandCompositor.clearFirstFrameListener(firstFrameListener)
         WaylandCompositor.clearPointerLockListener(pointerLockListener)
         WaylandCompositor.clearOverlayPlanesListener(overlayPlanesListener)

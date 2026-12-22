@@ -1373,6 +1373,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     }
                     return
                 }
+                SessionState.closeEndedScreen?.let { close ->
+                    close()
+                    ui.postDelayed(this, SESSION_SWITCH_POLL_MS)
+                    return
+                }
                 switchPoll = null
                 switchingTo = null
                 if (com.droiddeck.launcher.stores.epic.EpicClient.uninstalling && opensEpicLauncher(next)) return
@@ -3979,7 +3984,8 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
 
     private fun startSession(intent: Intent, steamSession: Boolean = false, queueIfBlocked: Boolean = false): Boolean {
         if (busy || LinuxRuntimeInstaller.isBusy()) return false
-        if (SessionState.closing) {
+        if (SessionState.closing ||
+            (!SessionState.running && SessionState.phase in SESSION_ENDED && SessionState.closeEndedScreen != null)) {
             awaitSessionEnd(intent, android.os.SystemClock.uptimeMillis() + SESSION_CLOSE_WAIT_MS)
             return true
         }

@@ -210,6 +210,8 @@ object SessionState {
     @Volatile
     var endListener: ((Int) -> Unit)? = null
 
+    var closeEndedScreen: (() -> Unit)? = null
+
     fun notifyEnded(status: Int) {
         endListener?.invoke(status)
     }
