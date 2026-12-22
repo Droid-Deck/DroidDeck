@@ -2431,6 +2431,7 @@ MACHINE_ID = "/etc/machine-id"
 PE = runpy.run_path(str(Path(__file__).resolve().parent / "droiddeck-wine-pe"))
 pe_machine = PE["pe_machine"]
 SEEN_MACHINES = ".droiddeck-dll-machines.json"
+FEX_LOADERS = ("libarm64ecfex.dll", "libwow64fex.dll")
 
 
 class SeenMachines:
@@ -2455,6 +2456,7 @@ class SeenMachines:
         stamp = [st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns]
         known = self.before.get(name)
         same = isinstance(known, list) and len(known) == 5 and known[:4] == stamp and type(known[4]) is int
+        same = same and os.path.basename(path).lower() not in FEX_LOADERS
         machine = known[4] if same else pe_machine(path)
         self.now[name] = stamp + [machine]
         return machine
@@ -2554,7 +2556,7 @@ def relative_link_to(path, source):
 
 
 def zeroed_fex_copy(path, source, machines):
-  if path.name.lower() not in ("libarm64ecfex.dll", "libwow64fex.dll") or source.parent.name != "aarch64-windows":
+  if path.name.lower() not in FEX_LOADERS or source.parent.name != "aarch64-windows":
     return False
   if not PE["machine_compatible"](source, machines) or not path.stat().st_size:
     return False
