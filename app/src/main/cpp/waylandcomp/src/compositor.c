@@ -192,12 +192,55 @@ static void log_protocol_error(void *data, enum wl_protocol_logger_type type,
                   m->arguments[1].u, message ? message : "");
 }
 
+static size_t base_offset(const char *arg, size_t len) {
+    size_t base = 0;
+    for (size_t i = 0; i < len; i++)
+        if (arg[i] == '\\' || arg[i] == '/') base = i + 1;
+    return base;
+}
+
+static int base_is(const char *arg, size_t len, const char *want) {
+    size_t base = base_offset(arg, len);
+    size_t n = len - base;
+    return n == strlen(want) && memcmp(arg + base, want, n) == 0;
+}
+
+static int base_is_explorer(const char *arg, size_t len) {
+    size_t base = base_offset(arg, len);
+    size_t n = len - base;
+    static const char want[] = "explorer.exe";
+    if (n != sizeof(want) - 1) return 0;
+    for (size_t i = 0; i < n; i++) {
+        char c = arg[base + i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        if (c != want[i]) return 0;
+    }
+    return 1;
+}
+
+static int is_wine_loader(const char *arg, size_t len, int require_path) {
+    static const char *const loaders[] = {"wine", "wine64", "wine-preloader", "wine64-preloader"};
+    if (require_path && !memchr(arg, '/', len)) return 0;
+    for (size_t i = 0; i < sizeof(loaders) / sizeof(loaders[0]); i++)
+        if (base_is(arg, len, loaders[i])) return 1;
+    return 0;
+}
+
+static int is_trusted_loader_image(const char *base) {
+    if (!base || !*base) return 0;
+    if (is_wine_loader(base, strlen(base), 0)) return 1;
+    if (strcmp(base, "FEX") == 0 || strcmp(base, "FEXInterpreter") == 0) return 1;
+    if (strncmp(base, "ld-linux", 8) == 0 || strcmp(base, "ld.so") == 0) return 1;
+    return strcmp(base, "libddexec.so") == 0;
+}
+
 static void on_client_created(struct wl_listener *l, void *data) {
     struct wl_client *client = data;
     struct client_info *ci = calloc(1, sizeof(*ci));
-    char path[64], buf[1024], exe[256];
+    char path[64], buf[4096], exe[256];
     uid_t uid; gid_t gid;
-    int fd, shell_name = 0, desktop_arg = 0, wine_exe = 0;
+    int fd, has_explorer = 0, desktop_arg = 0, wine_guest = 0;
+    int loader_image = 0;
     ssize_t n;
 
     if (!ci) return;
@@ -215,16 +258,14 @@ static void on_client_created(struct wl_listener *l, void *data) {
                 size_t alen = strnlen(arg, (size_t)n - off);
                 if (alen) {
                     if (first) {
-                        const char *base = arg;
-                        for (const char *p = arg; p < arg + alen; p++)
-                            if (*p == '\\' || *p == '/') base = p + 1;
-                        if (base < arg + alen) {
-                            snprintf(ci->name, sizeof(ci->name), "%.*s", (int)(arg + alen - base), base);
-                            shell_name = strcmp(ci->name, "explorer.exe") == 0;
-                        }
+                        size_t base = base_offset(arg, alen);
+                        if (base < alen)
+                            snprintf(ci->name, sizeof(ci->name), "%.*s", (int)(alen - base), arg + base);
                     }
+                    if (base_is_explorer(arg, alen)) has_explorer = 1;
                     if (alen >= 19 && strncmp(arg, "/desktop=droiddeck,", 19) == 0)
                         desktop_arg = 1;
+                    if (is_wine_loader(arg, alen, 1)) wine_guest = 1;
                 }
                 first = 0;
                 off += alen;
@@ -239,9 +280,14 @@ static void on_client_created(struct wl_listener *l, void *data) {
         exe[en] = 0;
         const char *base = strrchr(exe, '/');
         base = base ? base + 1 : exe;
-        wine_exe = strncmp(base, "wine", 4) == 0;
+        loader_image = is_trusted_loader_image(base);
+        if (is_wine_loader(base, strlen(base), 0)) wine_guest = 1;
     }
-    ci->trusted_shell = shell_name && desktop_arg && wine_exe;
+    /* FEX reports the emulated guest in cmdline while /proc/pid/exe is FEX; the native
+     * hook runs Wine through ld.so, so the peer exe is the linker.  In both cases the
+     * kernel command line must still name an actual Wine loader plus the shell arguments. */
+    ci->trusted_shell = loader_image && wine_guest && has_explorer && desktop_arg;
+    if (ci->trusted_shell) snprintf(ci->name, sizeof(ci->name), "explorer.exe");
     ci->destroy.notify = on_client_destroyed;
     wl_client_add_destroy_listener(client, &ci->destroy);
     ci->next = g_clients;
@@ -2483,7 +2529,7 @@ static void bind_xdg_wm_base(struct wl_client *c, void *data, uint32_t ver, uint
 static void desktop_destroy_req(struct wl_client *c, struct wl_resource *r) { wl_resource_destroy(r); }
 static int caller_is_designated_shell(struct wl_client *c) {
     const struct client_info *ci = client_info_of(c);
-    return ci && ci->trusted_shell && strcmp(ci->name, "explorer.exe") == 0;
+    return ci && ci->trusted_shell;
 }
 static void desktop_set_desktop(struct wl_client *c, struct wl_resource *r, struct wl_resource *surface) {
     struct surface *s = wl_resource_get_user_data(surface);
