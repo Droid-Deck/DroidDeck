@@ -15,7 +15,7 @@
 #include <stdint.h>
 
 #ifndef GOSYS_VERSION
-#define GOSYS_VERSION 6u  // raised when the code or its header changes: patched programs are patched again
+#define GOSYS_VERSION 6u // raised when the code or its header changes: patched programs are patched again
 #endif
 
 // The scratch memory for rewritten paths: a small state area and 64 slots, in zero-filled memory the
@@ -68,7 +68,7 @@ struct gosys_trailer {
     uint32_t text_index;         // their numbers in the program header table
     uint32_t rw_index;
     uint32_t text_orig_flags;
-    uint32_t reserved;
+    uint32_t appended;
     uint64_t site_file_off;      // the instruction that was replaced (a "svc #0")
     uint64_t reserved2;
 };

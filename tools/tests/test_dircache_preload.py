@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -896,6 +897,202 @@ class DirCachePreloadTest(unittest.TestCase):
     def test_can_be_turned_off(self):
         out = self.run_program("list", self.staging, "list", self.staging, "opens", env={"DD_NO_DIR_CACHE": "1"})
         self.assertEqual("2", out[-1])
+
+    def test_indexed_large_directory_absent_lookups_and_mutations(self):
+        s = self.staging
+        for i in range(60):
+            (s / f"Item_{i:03d}.pak").touch()
+        out = self.run_program(
+            "list", s,
+            "access", s / "missing_001.pak",
+            "access", s / "missing_002.pak",
+            "accesses",
+            "access", s / "ITEM_042.PAK",
+            "accesses",
+            "create", s / "new_001.pak",
+            "access", s / "new_001.pak",
+            "rename", s / "Item_011.pak", s / "moved_011.pak",
+            "access", s / "Item_011.pak",
+            "access", s / "moved_011.pak",
+            "unlink", s / "Item_010.pak",
+            "access", s / "Item_010.pak",
+            "accesses",
+            "opens",
+            env={"COARSE": "1"},
+        )
+        # Missing names answered from the indexed listing without filesystem calls;
+        # case-variant ITEM_042.PAK, newly created new_001.pak, and renamed moved_011.pak reach the filesystem (3 real accesses),
+        # while removed/renamed-away Item_011.pak and Item_010.pak are answered ENOENT directly from dircache.
+        self.assertEqual("-1 2", out[1])
+        self.assertEqual("-1 2", out[2])
+        self.assertEqual("0", out[3])
+        self.assertEqual("-1 2", out[4])
+        self.assertEqual("1", out[5])
+        self.assertEqual("0 0", out[6])
+        self.assertEqual("-1 2", out[7])
+        self.assertEqual("0 0", out[8])
+        self.assertEqual("-1 2", out[9])
+        self.assertEqual("3", out[10])
+        self.assertEqual("1", out[11])
+
+
+INDEX_HARNESS_C = r"""
+#define _GNU_SOURCE
+#include <assert.h>
+#include <dirent.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "dircache.c"
+
+struct dirent64 *dd_pid_dirent(DIR *d, struct dirent64 *e) { (void)d; return e; }
+int dd_descriptor_unlink(const char *p, int (*r)(const char *)) { return r(p); }
+int dd_descriptor_rmdir(const char *p, int (*r)(const char *)) { return r(p); }
+int dd_descriptor_remove(const char *p, int (*r)(const char *)) { return r(p); }
+int dd_descriptor_rename(const char *a, const char *b, int (*r)(const char *, const char *)) { return r(a, b); }
+int dd_link_lock(const char *a, const char *b, int r) { (void)a; (void)b; return r; }
+
+int main(void) {
+  struct listing *l = calloc(1, sizeof(*l));
+  assert(l != NULL);
+
+  /* Below IDX_MIN_ENTRIES: linear hash-filtered lookup without allocating idx */
+  for (int i = 0; i < 8; i++) {
+    char name[32];
+    snprintf(name, sizeof(name), "Small_%d", i);
+    assert(push(l, (ino_t)(i + 1), DT_REG, name) == 0);
+  }
+  size_t nl; int asc; uint32_t h;
+  h = folded_hash_len("small_5", &nl, &asc);
+  assert(asc && named(l, "small_5", nl, h) == 1);
+  assert(l->idx == NULL);
+  h = folded_hash_len("small_99", &nl, &asc);
+  assert(asc && named(l, "small_99", nl, h) == 0);
+
+  /* Grow well past IDX_MIN_ENTRIES and across multiple rehash thresholds, including case-variant twins and UTF-8 */
+  assert(push(l, 9001, DT_REG, "CaseTwin") == 0);
+  assert(push(l, 9002, DT_REG, "casetwin") == 0);
+  assert(push(l, 9003, DT_REG, "caf\xc3\xa9.dat") == 0);
+  for (int i = 0; i < 600; i++) {
+    char name[48];
+    snprintf(name, sizeof(name), "Shader_%04d.bin", i);
+    size_t exact, folded;
+    find_entry(l, name, 1, &exact, &folded);
+    assert(exact == l->n && folded == l->n);
+    assert(push(l, (ino_t)(10000 + i), DT_REG, name) == 0);
+    if (l->idx != NULL) {
+      size_t budget = IDX_MAX_INSERT_PROBES;
+      if (!l->e[l->n - 1].ascii || l->n * 2 > l->idx_mask + 1) idx_reset(l);
+      else if (!idx_insert_bounded(l->idx, l->idx_mask, l->e[l->n - 1].hash, (uint32_t)l->n, &budget)) {
+        idx_reset(l);
+        l->idx_disabled = 1;
+      }
+    }
+  }
+
+  /* Verify indexed lookups for exact, case-folded, missing, and twin entries */
+  h = folded_hash_len("SHADER_0599.BIN", &nl, &asc);
+  assert(asc && named(l, "SHADER_0599.BIN", nl, h) == 1);
+  assert(l->idx != NULL && l->idx_non_ascii == 1);
+  h = folded_hash_len("SHADER_9999.BIN", &nl, &asc);
+  assert(asc && named(l, "SHADER_9999.BIN", nl, h) == 0);
+
+  size_t exact, folded;
+  find_entry(l, "casetwin", 0, &exact, &folded);
+  assert(exact < l->n && strcmp(l->e[exact].name, "casetwin") == 0);
+  find_entry(l, "CASETWIN", 0, &exact, &folded);
+  assert(exact == l->n && folded < l->n && strcasecmp(l->e[folded].name, "casetwin") == 0);
+  find_entry(l, "caf\xc3\xa9.dat", 0, &exact, &folded);
+  assert(exact < l->n && strcmp(l->e[exact].name, "caf\xc3\xa9.dat") == 0);
+
+  /* Verify records() layout, names, offsets, and zeroed alignment padding */
+  assert(records(l) == 0);
+  size_t off = 0, count = 0;
+  while (off < l->len) {
+    const struct dirent64 *r = (const struct dirent64 *)(l->recs + off);
+    assert(r->d_ino == l->e[count].ino);
+    assert(r->d_type == l->e[count].type);
+    assert(strcmp(r->d_name, l->e[count].name) == 0);
+    size_t used = offsetof(struct dirent64, d_name) + strlen(r->d_name) + 1;
+    assert(r->d_reclen >= used && (r->d_reclen & 7) == 0);
+    for (size_t z = used; z < r->d_reclen; z++) assert(((const char *)r)[z] == 0);
+    off += r->d_reclen;
+    assert((size_t)r->d_off == off);
+    count++;
+  }
+  assert(count == l->n && off == l->len);
+
+  /* Verify removal invalidates idx and subsequent lookup rebuilds cleanly */
+  find_entry(l, "Shader_0250.bin", 0, &exact, &folded);
+  assert(exact < l->n);
+  free(l->e[exact].name);
+  memmove(&l->e[exact], &l->e[exact + 1], (l->n - exact - 1) * sizeof(l->e[0]));
+  l->n--;
+  idx_reset(l);
+  h = folded_hash_len("Shader_0250.bin", &nl, &asc);
+  assert(named(l, "Shader_0250.bin", nl, h) == 0);
+  h = folded_hash_len("Shader_0251.bin", &nl, &asc);
+  assert(named(l, "Shader_0251.bin", nl, h) == 1);
+
+  /* Pathological same-fold cluster exhausts idx_ensure budget and falls back cleanly without quadratic work */
+  struct listing *clustered = calloc(1, sizeof(*clustered));
+  assert(clustered != NULL);
+  for (int mask = 0; mask < 128; mask++) {
+    char variant[8];
+    for (int bit = 0; bit < 7; bit++) variant[bit] = (mask & (1 << bit)) ? (char)('A' + bit) : (char)('a' + bit);
+    variant[7] = '\0';
+    assert(push(clustered, (ino_t)(20000 + mask), DT_REG, variant) == 0);
+  }
+  h = folded_hash_len("abcdefg", &nl, &asc);
+  assert(named(clustered, "abcdefg", nl, h) == 1);
+  assert(clustered->idx == NULL && clustered->idx_disabled == 1);
+  h = folded_hash_len("zzzzzzz", &nl, &asc);
+  assert(named(clustered, "zzzzzzz", nl, h) == 0);
+  destroy(clustered);
+
+  destroy(l);
+  return 0;
+}
+"""
+
+
+@unittest.skipUnless(shutil.which("cc") and sys.maxsize > 2**32, "needs a 64-bit C compiler")
+class DirCacheIndexTest(unittest.TestCase):
+    def compile_and_run(self, extra_flags=(), probe_flags=()):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            probe = root / "ptr8.c"
+            probe.write_text("#if __SIZEOF_POINTER__ != 8\n#error not 64-bit\n#endif\n")
+            if subprocess.run(["cc", "-E", str(probe)], capture_output=True).returncode != 0:
+                self.skipTest("dircache index requires a 64-bit C compiler target")
+            if probe_flags:
+                san_src = root / "san_probe.c"
+                san_bin = root / "san_probe"
+                san_src.write_text("int main(void) { return 0; }\n")
+                san_probe = subprocess.run(["cc", *probe_flags, str(san_src), "-o", str(san_bin)],
+                                           capture_output=True, text=True)
+                if san_probe.returncode != 0:
+                    self.skipTest(f"sanitizer toolchain unavailable: {san_probe.stderr.strip()}")
+            harness = root / "harness.c"
+            binary = root / "harness"
+            harness.write_text(INDEX_HARNESS_C)
+            flags = ["-O2", "-Wall", "-Wextra", "-Werror", *extra_flags, "-I", str(PRELOAD),
+                     str(harness), "-o", str(binary), "-pthread", "-ldl"]
+            build = subprocess.run(["cc", *flags], capture_output=True, text=True)
+            if build.returncode != 0:
+                self.fail(build.stderr)
+            run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stderr)
+
+    def test_hash_index_semantics_and_records_padding(self):
+        self.compile_and_run()
+
+    def test_hash_index_sanitizers(self):
+        san_flags = ("-fsanitize=address,undefined", "-fno-sanitize-recover=undefined")
+        self.compile_and_run(extra_flags=san_flags, probe_flags=san_flags)
 
 
 if __name__ == "__main__":
