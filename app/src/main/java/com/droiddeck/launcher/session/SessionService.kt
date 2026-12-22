@@ -1402,11 +1402,9 @@ class SessionService : Service() {
         guest.add("DD_GAMESCOPE_REALTIME=" + (if (SessionPrefs.gamescopeRealtime(this)) "1" else "0"))
         val relativeMouseMode = relativeMouseForSession()
         if (SessionPrefs.cursorComposite(this)) guest.add("DD_CURSOR_COMPOSITE=1")
-        // Gamescope needs its own cursor size when compositing is enabled or relative mouse mode forces it to draw the cursor.
-        if (SessionState.mode == MODE_STEAM &&
-            (SessionPrefs.cursorComposite(this) || relativeMouseMode == 1)
-        ) {
-            guest.add("XCURSOR_SIZE=${24 * SessionPrefs.cursorSizePercent(this) / 100}")
+        // Gamescope owns cursor scaling for Steam sessions; Desktop keeps Plasma's cursor setting.
+        if (SessionState.mode == MODE_STEAM) {
+            guest.add("DD_CURSOR_SIZE_PERCENT=${SessionPrefs.cursorSizePercent(this)}")
         }
         relativeMouseMode.takeIf { it != 0 }?.let { guest.add("gamescope_relative_mouse=$it") }
         if (com.droiddeck.launcher.core.ZramSupport.supported()) {
