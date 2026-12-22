@@ -418,12 +418,16 @@ int dd_kgsl_poll(int (*real)(int, unsigned long, void *), int fd, unsigned long 
                  void *arg, int *rc) __attribute__((visibility("hidden")));
 void dd_kgsl_track(int (*real)(int, unsigned long, void *), int fd, unsigned long request,
                    void *arg, int *rc) __attribute__((visibility("hidden")));
+void dd_kgsl_pace(int (*real)(int, unsigned long, void *), int fd, unsigned long request, void *arg)
+    __attribute__((visibility("hidden")));
 int dd_ntsync_ioctl(int fd, unsigned long request, void *arg, int *rc) __attribute__((visibility("hidden")));
 int dd_drm_gem_close(int fd, unsigned long request, void *arg, int *rc) __attribute__((visibility("hidden")));
 int dd_venc_ioctl(int fd, unsigned long request, void *arg, int *rc) __attribute__((visibility("hidden")));
 int dd_vdec_ioctl(int fd, unsigned long request, void *arg, int *rc) __attribute__((visibility("hidden")));
 int dd_winebus_rumble_ioctl(int (*real)(int, unsigned long, void *), int fd, unsigned long request,
                             void *arg, void *caller, int *rc) __attribute__((visibility("hidden")));
+void dd_ring_pad_sdl_id(int fd, unsigned long request, void *arg, void *caller, int rc)
+    __attribute__((visibility("hidden")));
 int dd_writewatch_ioctl(int (*real)(int, unsigned long, void *), int fd, unsigned long request, void *arg,
                         int *rc) __attribute__((visibility("hidden")));
 
@@ -443,7 +447,9 @@ int ioctl(int fd, unsigned long request, ...) {
     if (real == NULL) real = (ioctl_fn) dlsym(RTLD_NEXT, "ioctl");
     if (dd_winebus_rumble_ioctl(real, fd, request, arg, __builtin_return_address(0), &rc)) return rc;
     if (dd_writewatch_ioctl(real, fd, request, arg, &rc)) return rc;
+    dd_kgsl_pace(real, fd, request, arg);
     if (!dd_kgsl_poll(real, fd, request, arg, &rc)) rc = quest_kgsl_ioctl(real, fd, request, arg);
+    dd_ring_pad_sdl_id(fd, request, arg, __builtin_return_address(0), rc);
     dd_kgsl_track(real, fd, request, arg, &rc);
     dd_kgsl_chip_id_fixup(request, arg, rc);
     if (arg == NULL || !is_link_query(request)) return rc;
@@ -2242,28 +2248,15 @@ ssize_t send(int fd, const void *buffer, size_t length, int flags) {
     return real(fd, buffer, length, flags);
 }
 
-ssize_t write(int fd, const void *buffer, size_t length) {
-    static ssize_t (*real)(int, const void *, size_t);
-    ssize_t rc;
-    if (dd_nl_owns(fd) && deliver(fd, buffer, length, 0, &rc)) return rc;
-    if (real == NULL) real = (ssize_t (*)(int, const void *, size_t)) dlsym(RTLD_NEXT, "write");
-    if (real == NULL) {
-        errno = ENOSYS;
-        return -1;
-    }
-    return real(fd, buffer, length);
+__attribute__((visibility("hidden"))) int dd_nl_write(int fd, const void *buffer, size_t length, ssize_t *rc) {
+    return dd_nl_owns(fd) && deliver(fd, buffer, length, 0, rc);
 }
 
-ssize_t writev(int fd, const struct iovec *iov, int iovcnt) {
-    static ssize_t (*real)(int, const struct iovec *, int);
-    if (iovcnt >= 0 && dd_nl_owns(fd)) {
-        struct msghdr msg = { .msg_iov = (struct iovec *) iov, .msg_iovlen = (size_t) iovcnt };
-        return sendmsg_request(fd, &msg, 0);
-    }
-    if (real == NULL) real = (ssize_t (*)(int, const struct iovec *, int)) dlsym(RTLD_NEXT, "writev");
-    if (real == NULL) {
-        errno = ENOSYS;
-        return -1;
-    }
-    return real(fd, iov, iovcnt);
+__attribute__((visibility("hidden"))) int dd_nl_writev(int fd, const struct iovec *iov, int iovcnt, ssize_t *rc) {
+    if (iovcnt < 0 || !dd_nl_owns(fd)) return 0;
+    struct msghdr msg = { .msg_iov = (struct iovec *) iov, .msg_iovlen = (size_t) iovcnt };
+    *rc = sendmsg_request(fd, &msg, 0);
+    return 1;
 }
+
+

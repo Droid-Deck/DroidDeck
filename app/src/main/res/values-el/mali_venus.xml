@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drivers_mali_venus_auto">Η γέφυρα Mali δεν εμφάνισε εικόνα σε αυτό το τηλέφωνο: χρησιμοποιείται το Mali (Venus) αντί γι’ αυτήν.</string>
+</resources>

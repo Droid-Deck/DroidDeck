@@ -60,6 +60,14 @@ class GlassesPanelTest {
         compose.onNodeWithTag("setting-glasses-3d-hz").assertExists()
     }
 
+    @Test fun stereoResolutionMenuShowsTheFullSideBySideSignal() {
+        show(stereo = true)
+        compose.onNodeWithTag("setting-glasses-resolution-three_d").performScrollTo().performClick()
+        compose.onNodeWithText("3840 × 1080").assertExists()
+        compose.onNodeWithText("3840 × 1200").assertExists()
+        compose.onNodeWithText("1920 × 1200").assertDoesNotExist()
+    }
+
     @Test fun vrResolutionDoesNotEditTheOrdinaryStereoPreference() {
         show(stereo = true, steamVrRunning = true, tab = GlassesTab.VR)
         compose.onNodeWithTag("setting-glasses-resolution-vr").performScrollTo().performClick()

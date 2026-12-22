@@ -18,7 +18,7 @@ for arch in x86_64 i386; do
   $GCC $bits -shared -fPIC -O2 -Wall -pthread \
     -o "$out/$arch/libddsession.so" tools/linuxfs/preload/*.c -ldl
   $GXX $bits -shared -fPIC -O2 -Wall -Wno-attributes -Wno-nonnull-compare \
-    -pthread -std=c++17 -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL \
+    -pthread -std=c++17 -fno-exceptions -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL \
     -o "$out/$arch/libfakeinput.so" app/src/main/cpp/fakeinput_steam.cpp -ldl
   $STRIP --strip-unneeded "$out/$arch/libddsession.so" "$out/$arch/libfakeinput.so"
   for lib in "$out/$arch/libddsession.so" "$out/$arch/libfakeinput.so"; do

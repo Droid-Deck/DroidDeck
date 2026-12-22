@@ -667,9 +667,17 @@ object SessionArtifacts {
             val am = context.getSystemService(android.app.ActivityManager::class.java) ?: return false
             am.getHistoricalProcessExitReasons(context.packageName, 0, 3)
                 .firstOrNull { it.processName == context.packageName }
-                ?.reason == android.app.ApplicationExitInfo.REASON_LOW_MEMORY
+                ?.let { memoryKill(it.reason, it.description) } == true
         }.getOrDefault(false)
     }
+
+    // ApplicationExitInfo.REASON_MEMORY_LIMITER (API 37.2), newer than compileSdk.
+    private const val REASON_MEMORY_LIMITER = 17
+
+    // The Android 17 behavior changes page instead documents REASON_OTHER with the limiter named in the description.
+    internal fun memoryKill(reason: Int, description: String?): Boolean =
+        reason == android.app.ApplicationExitInfo.REASON_LOW_MEMORY || reason == REASON_MEMORY_LIMITER ||
+            reason == android.app.ApplicationExitInfo.REASON_OTHER && description?.contains("MemoryLimiter") == true
 
     private fun exitReasons(context: Context): String {
         if (android.os.Build.VERSION.SDK_INT < 30) return ""
@@ -691,6 +699,7 @@ object SessionArtifacts {
 
     private fun reasonName(reason: Int): String = when (reason) {
         android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY (killed for memory)"
+        REASON_MEMORY_LIMITER -> "MEMORY_LIMITER (over the app memory limit)"
         android.app.ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED"
         android.app.ApplicationExitInfo.REASON_CRASH -> "CRASH"
         android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE"
@@ -704,11 +713,29 @@ object SessionArtifacts {
         else -> reason.toString()
     }
 
+    private val packaging = HashMap<String, Int>()
+
+    private fun packagingKey(folder: File) = folder.absoluteFile.normalize().path
+
+    /** Runs [block] with [folder] kept out of [prune] until it returns. */
+    fun <T> keeping(folder: File, block: () -> T): T {
+        val key = packagingKey(folder)
+        synchronized(packaging) { packaging[key] = (packaging[key] ?: 0) + 1 }
+        try {
+            return block()
+        } finally {
+            synchronized(packaging) {
+                val left = (packaging[key] ?: 1) - 1
+                if (left > 0) packaging[key] = left else packaging.remove(key)
+            }
+        }
+    }
+
     @Synchronized
-    fun prune(context: Context) {
+    fun prune(context: Context): Unit = synchronized(packaging) {
         val current = SessionPaths.current()
         val finished = SessionPaths.sessionFolders(context).filter { it != current && File(it, COMPLETE_MARKER).exists() }
-        val old = finished.dropLast(SessionPaths.KEEP_SESSIONS)
+        val old = finished.dropLast(SessionPaths.KEEP_SESSIONS).filter { packagingKey(it) !in packaging }
         old.forEach { com.droiddeck.launcher.core.FileUtils.delete(it) }
         if (old.isNotEmpty()) Log.i(TAG, "deleted ${old.size} session folder(s) past the newest ${SessionPaths.KEEP_SESSIONS}")
     }

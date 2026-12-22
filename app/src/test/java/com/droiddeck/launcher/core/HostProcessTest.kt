@@ -2,6 +2,7 @@ package com.droiddeck.launcher.core
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -34,4 +35,38 @@ class HostProcessTest {
         assertEquals(0, exitCode)
         assertEquals(listOf("guest output", "tracer stdout", "tracer stderr"), log.readLines())
     }
+
+    @Test fun readsThePidOfAStartedProcess() {
+        assumeFalse(System.getProperty("os.name").orEmpty().startsWith("Windows"))
+        val process = ProcessBuilder("/bin/sh", "-c", "echo \$\$").start()
+        val printed = process.inputStream.bufferedReader().readLine().trim().toInt()
+        assertTrue(process.waitFor(5, TimeUnit.SECONDS))
+        assertEquals(printed, HostProcess.pidOf(process))
+    }
+
+    @Test fun readsThePidFieldWhenProcessHasNoPublicPid() {
+        assertEquals(4321, HostProcess.pidOf(FieldPidProcess(4321)))
+    }
+
+    @Test fun readsThePrintedPidWhenTheFieldIsBlocked() {
+        assertEquals(5678, HostProcess.pidOf(PrintedPidProcess("Process[pid=5678, exitValue=\"not exited\"]")))
+    }
+
+    @Test fun reportsNoPidWhenNothingNamesOne() {
+        assertEquals(-1, HostProcess.pidOf(PrintedPidProcess("Process[running]")))
+        assertEquals(-1, HostProcess.pidOf(FieldPidProcess(0)))
+    }
+
+    private open class PrintedPidProcess(private val printed: String) : Process() {
+        override fun getOutputStream(): java.io.OutputStream = java.io.ByteArrayOutputStream()
+        override fun getInputStream(): java.io.InputStream = java.io.ByteArrayInputStream(ByteArray(0))
+        override fun getErrorStream(): java.io.InputStream = java.io.ByteArrayInputStream(ByteArray(0))
+        override fun waitFor(): Int = 0
+        override fun exitValue(): Int = 0
+        override fun destroy() {}
+        override fun toString(): String = printed
+    }
+
+    @Suppress("unused")
+    private class FieldPidProcess(private val pid: Int) : PrintedPidProcess("Process[running]")
 }

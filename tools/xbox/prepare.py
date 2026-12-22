@@ -12,7 +12,7 @@ local_patches = ['droiddeck-credentials.patch', 'droiddeck-launch-view.patch', '
                  'droiddeck-credential-fallback.patch', 'droiddeck-credential-diagnostics.patch', 'droiddeck-cloud-token.patch',
                  'droiddeck-licensing-device-ticket.patch', 'droiddeck-dlc-mount.patch',
                  'droiddeck-legacy-packages.patch', 'droiddeck-legacy-install.patch', 'droiddeck-legacy-run.patch',
-                 'droiddeck-msixvc2.patch']
+                 'droiddeck-msixvc2.patch', 'droiddeck-legacy-offer-parent.patch', 'droiddeck-legacy-admission.patch']
 identity = hashlib.sha256((recipe / 'backend.lock.json').read_bytes() + b''.join((recipe / name).read_bytes() for name in local_patches)).hexdigest()
 source = cache / ('source-' + identity[:16])
 if not (source / '.prepared').is_file():

@@ -1,0 +1,41 @@
+From 1301d63ed321dce639ace990710962d7f1270028 Mon Sep 17 00:00:00 2001
+From: K11MCH1 <81425424+K11MCH1@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:22:04 +0900
+Subject: [PATCH] Frontend: report a partial decode at the first unreadable
+ byte
+
+An instruction that runs into a non-executable page is decoded with zero
+in place of each unreadable byte. DecodeInstruction then reports
+PARTIAL_DECODE_INST with InstSize set to the bytes it could read, so the
+fault is raised at the first unreadable byte, as on x86.
+
+InstSize was only recorded when the decode itself succeeded. When the
+substituted zero makes the instruction invalid, such as a VEX prefix
+whose opcode byte is on the next page, the decoder returned early,
+InstSize stayed 0, and the fault was raised at the start of the
+instruction, on the page that is executable. InstructionSize counts the
+readable bytes in every case, so it is the offset to report.
+
+Helldivers 2's protection keeps its code pages inaccessible and unlocks
+the page a fault names. A VEX instruction in wwise_pluginw64_release.dll
+that starts 2 bytes before such a page made it unlock the page it had
+already unlocked, again and again, and the game never left its loading
+screen.
+---
+ FEXCore/Source/Interface/Core/Frontend.cpp | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/FEXCore/Source/Interface/Core/Frontend.cpp b/FEXCore/Source/Interface/Core/Frontend.cpp
+index 7b2bdae..6265b08 100644
+--- a/FEXCore/Source/Interface/Core/Frontend.cpp
++++ b/FEXCore/Source/Interface/Core/Frontend.cpp
+@@ -1149,7 +1149,8 @@ Decoder::DecodedBlockStatus Decoder::DecodeInstruction(uint64_t PC) {
+     // A decode error can be caused by substituting zero for an inaccessible
+     // instruction byte, so the instruction fetch fault takes priority.
+     if (HitNonExecutableRange) {
+-      return DecodeInst->InstSize ? DecodedBlockStatus::PARTIAL_DECODE_INST : DecodedBlockStatus::NOEXEC_INST;
++      DecodeInst->InstSize = InstructionSize;
++      return InstructionSize ? DecodedBlockStatus::PARTIAL_DECODE_INST : DecodedBlockStatus::NOEXEC_INST;
+     }
+ 
+     // Keep InstSize around for PARTIAL_DECODE_INST so we can get the offset where it partial decoded.

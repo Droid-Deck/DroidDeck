@@ -55,7 +55,7 @@ class LaunchSettingsComponentsTest {
                 LaunchSettings(
                     FrontEndState(
                         installed = null, ready = false, available = null, busy = false, stage = "", percent = -1,
-                        desktopInstalled = false, offlineAccount = null, offline = false, frameGenLabel = "",
+                        desktopInstalled = false, offlineAccount = null, frameGenLabel = "",
                         romsDir = null, logsEnabled = false, steamGames = listOfNotNull(game),
                         emulators = emptyList(), running = null,
                     ),
@@ -63,9 +63,9 @@ class LaunchSettingsComponentsTest {
                         onPlay = {}, onPlayDesktopUi = {}, onSteamGame = {}, onDesktop = {}, onEmulator = {},
                         onRom = {}, onResume = {}, onSteamSettings = {}, onDesktopSettings = {},
                         onInstallPackage = {}, onRemovePackage = {}, onRuntime = {}, onFrameGenPick = {},
-                        onImportLossless = {}, onProtons = {}, onComponents = { defaultOpens++ },
+                        onProtons = {}, onComponents = { defaultOpens++ },
                         onGameComponents = { openedGame = it }, onPerformance = {},
-                        onRoms = {}, onFiles = {}, onLogs = {}, onOffline = {},
+                        onRoms = {}, onFiles = {}, onLogs = {},
                         
                         onSetPhantomProcessLimit = { _, _ -> },
                     ),

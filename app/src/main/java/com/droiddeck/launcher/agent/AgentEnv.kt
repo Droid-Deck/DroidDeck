@@ -245,6 +245,18 @@ object AgentPrefs {
         validateFile(file)
         val all = context.getSharedPreferences(file, Context.MODE_PRIVATE).all
         return JSONObject().put("file", file).put("values", JSONObject(all.mapValues { it.value ?: JSONObject.NULL }))
+            .put("types", JSONObject(all.mapValues { typeName(it.value) }))
+    }
+
+    /** JSON numbers lose Int/Long/Float, so `get` reports each stored type for `set` to keep. */
+    internal fun typeName(value: Any?): String = when (value) {
+        is Boolean -> "bool"
+        is Int -> "int"
+        is Long -> "long"
+        is Float -> "float"
+        is String -> "string"
+        is Set<*> -> "stringSet"
+        else -> "null"
     }
 
     private fun validateFile(file: String) {

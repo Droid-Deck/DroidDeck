@@ -15,12 +15,40 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetFrameGenArmed(JNI
 }
 
 JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetFrameGenPacer(JNIEnv *env, jclass clazz, jboolean on) {
+    (void)env; (void)clazz;
+    vkp_framegen_set_pacer(on ? 1 : 0);
+}
+
+JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetLsfgCachePath(JNIEnv *env, jclass clazz, jstring path) {
     (void)clazz;
     if (!path) { vkp_framegen_set_lsfg_cache_path(NULL); return; }
     const char *c = (*env)->GetStringUTFChars(env, path, NULL);
     vkp_framegen_set_lsfg_cache_path(c);
     if (c) (*env)->ReleaseStringUTFChars(env, path, c);
+}
+
+JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetLsfgNpu(JNIEnv *env, jclass clazz, jboolean on,
+                                                                   jstring dspDir, jstring paramsDir) {
+    (void)clazz;
+    const char *dsp = NULL, *params = NULL;
+    if (dspDir && !(dsp = (*env)->GetStringUTFChars(env, dspDir, NULL))) return;
+    if (paramsDir && !(params = (*env)->GetStringUTFChars(env, paramsDir, NULL))) {
+        if (dsp) (*env)->ReleaseStringUTFChars(env, dspDir, dsp);
+        return;
+    }
+    vkp_framegen_set_lsfg_npu(on && dsp && params, dsp, params);
+    if (dsp) (*env)->ReleaseStringUTFChars(env, dspDir, dsp);
+    if (params) (*env)->ReleaseStringUTFChars(env, paramsDir, params);
+}
+
+JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetLsfgNpuHudHold(JNIEnv *env, jclass clazz,
+                                                                               jboolean on) {
+    (void)env; (void)clazz;
+    vkp_framegen_set_lsfg_npu_hud_hold(on ? 1 : 0);
 }
 
 JNIEXPORT void JNICALL
@@ -35,6 +63,13 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetDdFgTuning(JNIEnv
                                                                       jint model, jint perfPreset) {
     (void)env; (void)clazz;
     vkp_framegen_set_ddfg_tuning((int)model, (int)perfPreset);
+}
+
+JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetLsfgModel(JNIEnv *env, jclass clazz,
+                                                                     jint model) {
+    (void)env; (void)clazz;
+    vkp_framegen_set_lsfg_model((int)model);
 }
 
 JNIEXPORT jint JNICALL

@@ -5,6 +5,7 @@ import com.droiddeck.launcher.ui.focusGlide
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.media.AudioAttributes
 import android.os.Build
 import android.os.Bundle
 import android.os.VibrationEffect
@@ -75,6 +76,7 @@ class XboxNativePlayerActivity : ComponentActivity() {
     @Volatile private var connectedOnce = false
     @Volatile private var endedInBackground = false
     private var backgroundEnd: Runnable? = null
+    private lateinit var art: XboxLaunchArt
     private var notice: androidx.compose.ui.platform.ComposeView? = null
     @Volatile private var regionNames = emptyList<String>()
     @Volatile private var serverName: String? = null
@@ -103,7 +105,10 @@ class XboxNativePlayerActivity : ComponentActivity() {
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         surfaceView = SurfaceView(this)
         root.addView(surfaceView, FrameLayout.LayoutParams(-1, -1))
-        status = TextView(this).apply { setTextColor(Color.WHITE); textSize = 16f; gravity = Gravity.CENTER }
+        art = XboxLaunchArt(this) { log(it) }
+        root.addView(art.view(intent.getStringExtra("title").orEmpty()) { cancelLaunch() }, FrameLayout.LayoutParams(-1, -1))
+        art.load(intent.getStringExtra("product").orEmpty())
+        status = TextView(this).apply { setTextColor(Color.WHITE); textSize = 16f; gravity = Gravity.CENTER; setShadowLayer(10f, 0f, 0f, Color.BLACK) }
         root.addView(status, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = 120 })
         overlay = TextView(this).apply {
             setTextColor(Color.WHITE); textSize = 12f; typeface = android.graphics.Typeface.MONOSPACE
@@ -118,6 +123,7 @@ class XboxNativePlayerActivity : ComponentActivity() {
 
         val egl = EglBase.create().also { eglBase = it }
         val nativeVideo = XboxNativeVideo(this, egl) { log(it) }.also { video = it }
+        nativeVideo.onFirstFrame = { hideArt() }
         surfaceView.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {}
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -137,9 +143,12 @@ class XboxNativePlayerActivity : ComponentActivity() {
 
     private fun log(text: String) = com.droiddeck.launcher.stores.StoresState.logLine("Xbox: native player: ${text.take(240)}")
     private fun show(text: String) = runOnUiThread { status.text = text; status.visibility = if (text.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE }
+    private fun hideArt() { if (art.shown) { art.hide(); show("") } }
+    private fun cancelLaunch() { if (!isFinishing) { log("launch cancelled"); finish() } }
 
     private fun fail(stage: String, detail: String) {
         log("failed at $stage: $detail")
+        art.hide()
         if (closed) return
         if (connectedOnce) showNotice("The connection to the cloud console was lost",
             "The stream stopped reaching this device ($detail). Restart the stream to play again: the game starts over, " +
@@ -232,12 +241,14 @@ class XboxNativePlayerActivity : ComponentActivity() {
         val active = (shared ?: XboxCloudSession.get(applicationContext, account)).forStream(settings.region, settings.osName)
         regionNames = active.regionList.map { it.name }
         serverName = active.regionList.firstOrNull { it.baseUri == active.baseUri }?.name
-        val title = XboxCloudSession.titles(active)[product] ?: error("This game can't be streamed with this account here.")
+        val title = XboxCloudSession.titleFor(active, product, cached?.title ?: intent.getStringExtra("title").orEmpty()) { log(it) }
+            ?: error("This game can't be streamed with this account here.")
         val signals = XboxCloudSignalling(active, title, settings).also { signalling = it }
         log("$product -> $title, region ${java.net.URI(active.baseUri).host}, frame gen ${settings.frameGen}")
 
         show("Starting the game on Xbox Cloud Gaming…")
         expect("start", signals.start())
+        if (closed) { runCatching { signals.stop() }.onSuccess { log("cancelled: session closed ${it?.status}") }; return }
         var connected = false
         var waited = 0
         while (!closed) {
@@ -270,7 +281,15 @@ class XboxNativePlayerActivity : ComponentActivity() {
         log("latency: instant input ${settings.instantInput}, small buffer ${settings.smallBuffer}, fast decoder ${settings.fastDecoder}, " +
             "zero-copy ${zeroSurface != null}")
         val f = PeerConnectionFactory.builder()
-            .setAudioDeviceModule(JavaAudioDeviceModule.builder(applicationContext).createAudioDeviceModule())
+            // WebRTC defaults to voice-call audio (mono, speaker/earpiece only); game audio follows
+            // the normal output (HDMI, USB, Bluetooth) and keeps the stream's stereo.
+            .setAudioDeviceModule(JavaAudioDeviceModule.builder(applicationContext)
+                .setAudioAttributes(AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_GAME)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                    .build())
+                .setUseStereoOutput(true)
+                .createAudioDeviceModule())
             .setVideoDecoderFactory(org.webrtc.DroidDeckLowLatencyDecoderFactory(egl.eglBaseContext, settings.fastDecoder, zeroSurface) { zeroCopyFrames++ }
                 .also { decoders = it })
             .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true))
@@ -365,7 +384,7 @@ class XboxNativePlayerActivity : ComponentActivity() {
             when (state) {
                 PeerConnection.PeerConnectionState.CONNECTED -> {
                     connectedOnce = true
-                    show("")
+                    if (art.shown) root.postDelayed({ hideArt() }, 6000) else show("")
                     video?.setFpsTarget(settings.fpsTarget)
                     video?.setFrameGeneration(effectiveFrameGen())
                 }
@@ -426,6 +445,10 @@ class XboxNativePlayerActivity : ComponentActivity() {
                 return true
             }
             return super.dispatchKeyEvent(event)
+        }
+        if (art.shown && (event.keyCode == KeyEvent.KEYCODE_BUTTON_B || event.keyCode == KeyEvent.KEYCODE_BACK)) {
+            if (event.action == KeyEvent.ACTION_UP) cancelLaunch()
+            return true
         }
         if (isGuide(event)) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
@@ -511,7 +534,9 @@ class XboxNativePlayerActivity : ComponentActivity() {
                 if (ms >= 0) decodeMs = ms
             }
             val fg = video?.stats()
-            val fgOn = fg != null && settings.frameGen != XboxNativeVideo.FG_OFF && fg[2] > 1f
+            val generating = XboxNativeVideo.generates(settings.frameGen, settings.fpsTarget)
+            // Generation shows only while the latest pair planned generated frames (fg[0]), not from smoothed rates.
+            val fgOn = fg != null && generating && fg[0] >= 1f && fg[2] > 1f
             val fgWaitMs = if (fgOn) 1000.0 / fg!![2] else 0.0
             val fgGpuMs = if (fgOn && fg!![5] > 0f) fg[5].toDouble() else 0.0
             @Suppress("DEPRECATION") val refreshMs = 1000.0 / windowManager.defaultDisplay.refreshRate
@@ -520,11 +545,12 @@ class XboxNativePlayerActivity : ComponentActivity() {
             val handed = (submitted - lastSubmitted).toInt().also { lastSubmitted = submitted }
             val shownFps = when {
                 zeroCopy -> (zeroCopyFrames - lastZeroCopyFrames).toInt().also { lastZeroCopyFrames = zeroCopyFrames }
-                fgOn -> fg!![3].toInt()
+                // While an engine is armed, the compositor's output rate counts what was shown, drops included.
+                fg != null && generating && fg[3] > 1f -> fg[3].toInt()
                 else -> handed
             }
             val items = buildList {
-                add("native · " + if (settings.frameGen == XboxNativeVideo.FG_OFF) "no frame gen" else XboxNativeVideo.modeName(settings.frameGen))
+                add("native · " + if (!generating) "no frame gen" else XboxNativeVideo.modeName(settings.frameGen))
                 add("$shownFps fps" + if (zeroCopy) " zero-copy" else "")
                 if (fgOn) add("${settings.frameGen} ${fg!![2].toInt()} → ${fg[3].toInt()}")
                 if (level >= 2) { add(size); add(if (rttMs >= 0) "ping ${rttMs.toInt()} ms" else "ping –") }
@@ -550,17 +576,18 @@ class XboxNativePlayerActivity : ComponentActivity() {
         menuPage = ""
         val regions = regionNames
         val lsfg = XboxNativeVideo.lsfgReady(this)
+        val fgModes = XboxNativeVideo.modes(lsfg)
         val view = androidx.compose.ui.platform.ComposeView(this)
         view.setContent {
             com.droiddeck.launcher.ui.DroidDeckTheme {
                 var current by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(settings) }
                 val entries = androidx.compose.runtime.remember { List(7) { androidx.compose.ui.focus.FocusRequester() } }
-                val choices = androidx.compose.runtime.remember { List(5) { androidx.compose.ui.focus.FocusRequester() } }
+                val choices = androidx.compose.runtime.remember { List(fgModes.size) { androidx.compose.ui.focus.FocusRequester() } }
                 androidx.compose.runtime.LaunchedEffect(menuPage) {
                     androidx.compose.runtime.withFrameNanos { }
                     runCatching {
                         if (menuPage.isEmpty()) entries[lastMainEntry.coerceIn(0, 6)].requestFocus()
-                        else if (menuPage == "framegen") choices[FG_MODES.indexOf(current.frameGen).coerceIn(0, if (lsfg) 4 else 1)].requestFocus()
+                        else if (menuPage == "framegen") choices[fgModes.indexOf(current.frameGen).coerceIn(0, fgModes.size - 1)].requestFocus()
                     }
                 }
                 val cs = androidx.compose.material3.MaterialTheme.colorScheme
@@ -572,10 +599,7 @@ class XboxNativePlayerActivity : ComponentActivity() {
                     androidx.compose.material3.Text("${intent.getStringExtra("title").orEmpty()} · native",
                         style = androidx.compose.material3.MaterialTheme.typography.titleMedium, color = cs.onSurface,
                         modifier = androidx.compose.ui.Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-                    fun fgName(mode: String) = when (mode) {
-                        XboxNativeVideo.FG_DDFG -> "DDFG 2×"; XboxNativeVideo.FG_LSFG -> "LSFG 2×"
-                        XboxNativeVideo.FG_LSFG3 -> "LSFG 3×"; XboxNativeVideo.FG_LSFG4 -> "LSFG 4×"; else -> "Off"
-                    }
+                    fun fgName(mode: String) = XboxNativeVideo.modeName(mode)
                     fun fpsName(s: XboxCloudSettings) = if (s.fpsTarget == 0) "the screen's rate" else "${s.fpsTarget} fps"
                     when (menuPage) {
                         "" -> {
@@ -595,16 +619,17 @@ class XboxNativePlayerActivity : ComponentActivity() {
                         }
                         "framegen" -> {
                             XboxMenuEntry("‹  Back", null) { menuPage = "" }
-                            val modes = if (lsfg) FG_MODES else FG_MODES.take(2)
-                            modes.forEachIndexed { i, mode ->
+                            fgModes.forEachIndexed { i, mode ->
                                 XboxMenuEntry((if (current.frameGen == mode) "✓  " else "") + fgName(mode), when (mode) {
                                     XboxNativeVideo.FG_DDFG -> "DroidDeck's own frame generation (DDFG); doubles the shown frame rate"
+                                    XboxNativeVideo.FG_ZEROFG, XboxNativeVideo.FG_ZEROFG3, XboxNativeVideo.FG_ZEROFG4 ->
+                                        "ZeroFG frame generation, built into DroidDeck; the frame-rate target caps the output"
                                     XboxNativeVideo.FG_LSFG, XboxNativeVideo.FG_LSFG3, XboxNativeVideo.FG_LSFG4 ->
-                                        "Lossless Scaling frame generation (the Lossless.dll DroidDeck uses for games); the frame-rate target caps the output"
+                                        "Lossless Scaling frame generation from the Steam installation; the frame-rate target caps the output"
                                     else -> "Show the stream's own frames only"
                                 }, choices[i]) { current = current.copy(frameGen = mode); setFrameGen(mode) }
                             }
-                            if (!lsfg) androidx.compose.material3.Text("LSFG appears here once DroidDeck has the Lossless.dll (frame generation settings).",
+                            if (!lsfg) androidx.compose.material3.Text("LSFG appears here once Lossless Scaling is installed through Steam.",
                                 style = androidx.compose.material3.MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
                                 modifier = androidx.compose.ui.Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                             if (current.zeroCopy) androidx.compose.material3.Text(
@@ -769,7 +794,6 @@ class XboxNativePlayerActivity : ComponentActivity() {
 
     companion object {
         private const val BACKGROUND_GRACE_MS = 45_000L
-        private val FG_MODES = listOf(XboxNativeVideo.FG_OFF, XboxNativeVideo.FG_DDFG, XboxNativeVideo.FG_LSFG, XboxNativeVideo.FG_LSFG3, XboxNativeVideo.FG_LSFG4)
 
         fun supported(): Boolean = Build.VERSION.SDK_INT >= 29
     }
