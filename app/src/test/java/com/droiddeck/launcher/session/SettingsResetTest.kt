@@ -34,6 +34,7 @@ class SettingsResetTest {
     @Test fun settingsGoBackToTheirDefaults() {
         SessionPrefs.setTheme(app, "ocean")
         SessionPrefs.setBackDoubleTapMs(app, 100)
+        SessionPrefs.setDiskSpill(app, true)
         SessionPrefs.setPenSetting(app, "pen", SessionPrefs.PEN_TOUCH)
         SessionPrefs.setPenSetting(app, "penButton", SessionPrefs.PEN_BUTTON_OFF)
         SessionPrefs.setPenSeen(app)
@@ -48,7 +49,6 @@ class SettingsResetTest {
         SessionPrefs.setHudShowFps(app, false)
         SessionPrefs.setHudShowBattery(app, false)
         SessionPrefs.setHudShowGraph(app, false)
-        SessionPrefs.setHudColor(app, "amber")
         SessionPrefs.setHudOpacity(app, 40)
         SessionPrefs.setDroidDeckHudConfig(app, "hudSize=mega,showFPSGraph=0")
         SessionPrefs.setDroidDeckHudPosition(app, 120f, 40f)
@@ -62,6 +62,7 @@ class SettingsResetTest {
 
         assertEquals("graphite", SessionPrefs.theme(app))
         assertEquals(500, SessionPrefs.backDoubleTapMs(app))
+        assertFalse(SessionPrefs.diskSpill(app))
         assertEquals(SessionPrefs.Pen(), SessionPrefs.pen(app))
         assertTrue(SessionPrefs.penSeen(app))
         assertFalse(SessionPrefs.unfoldedControlsWithController(app))
@@ -78,7 +79,6 @@ class SettingsResetTest {
         assertTrue(SessionPrefs.hudShowFps(app))
         assertTrue(SessionPrefs.hudShowBattery(app))
         assertTrue(SessionPrefs.hudShowGraph(app))
-        assertEquals(SessionPrefs.HUD_COLOR_MINT, SessionPrefs.hudColor(app))
         assertEquals(SessionPrefs.HUD_OPACITY_DEFAULT, SessionPrefs.hudOpacity(app))
         assertNull(SessionPrefs.droidDeckHudConfig(app))
         assertNull(SessionPrefs.droidDeckHudPosition(app))

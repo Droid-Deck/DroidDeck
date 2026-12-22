@@ -348,12 +348,15 @@ def exited(argv, code=0):
     compat_data = os.environ.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
     if found is None and launch_dir and compat_data and steam_ea_link(argv):
         try:
-            game = str(json.loads((Path(compat_data) / STEAM_EA_STATE).read_text()).get("id") or "")
+            state = json.loads((Path(compat_data) / STEAM_EA_STATE).read_text())
+            game = str(state.get("id") or "")
         except (OSError, ValueError, AttributeError):
-            game = ""
+            state, game = {}, ""
         if game:
             ask(Path(launch_dir) / "stores", {"op": "ea-exited", "store": "ea", "id": game}, timeout=1.0)
             log("steam ea %s exited" % game)
+            if state.get("folder"):
+                steam_ea_cloud(launch_dir, "up", game, state.get("appId") or steam_ea_app_id(argv), state["folder"])
         return 0
     if found is not None and launch_dir and str(found[1].get("store")) == "rockstar":
         ask(Path(launch_dir) / "stores", {"op": "rockstar-exited", "store": "rockstar", "id": str(found[1].get("id"))}, timeout=1.0)
@@ -812,15 +815,25 @@ def register_ubisoft(folder, product, compat_data):
 UBISOFT_HIVES = {"HKEY_LOCAL_MACHINE": "system.reg", "HKEY_CURRENT_USER": "user.reg"}
 
 
+def expand_install_dir(text, folder):
+    if "$INSTALL_DIR" not in text:
+        return text
+    base = windows_path(str(folder)).rstrip("\\")
+    if text == "$INSTALL_DIR":
+        return base + "\\"
+    return text.replace("$INSTALL_DIR", base).replace("/", "\\")
+
+
 def manifest_value(values, folder, language):
     """The value Connect writes for a manifest registry entry: the install folder, the entry for the
     language being played, or the only entry there is."""
     entries = [v for v in values if isinstance(v, dict)]
     if not entries:
         return None
-    names = [str(v.get("name") or "") for v in entries]
-    if "$INSTALL_DIR" in names:
-        return windows_path(str(folder)).rstrip("\\") + "\\"
+    for v in entries:
+        name = str(v.get("name") or "")
+        if "$INSTALL_DIR" in name:
+            return expand_install_dir(name, folder)
     for v in entries:
         if str(v.get("value") or "").lower() == language.lower():
             return str(v.get("value"))
@@ -828,7 +841,7 @@ def manifest_value(values, folder, language):
     for v in entries:
         if str(v.get("value") or "").lower().split("-")[0] == prefix:
             return str(v.get("value"))
-    return str(entries[0].get("value") or entries[0].get("name") or "")
+    return expand_install_dir(str(entries[0].get("value") or entries[0].get("name") or ""), folder)
 
 
 def apply_manifest_registry(compat_data, registry, folder, language):
@@ -918,6 +931,196 @@ def prepare_ubisoft(folder, sidecar, compat_data, launch_dir, proton="", ask_app
     tmp.write_text(json.dumps(ubisoft_launch(folder, sidecar, product, compat_data, answer)))
     os.replace(tmp, launch)
     return "runtime %s, %s, %d manifest value(s), session ready" % (runtime, registry, written)
+
+BATTLENET_OPTIONS = "[Software\\\\Blizzard Entertainment\\\\Battle.net\\\\Launch Options\\\\%s]"
+BATTLENET_ASK_WAIT = 45.0
+BATTLENET_CODE = re.compile(r"[A-Za-z0-9_]{1,16}")
+BATTLENET_HEX = re.compile(r"(?:[0-9a-f]{2}){16,4096}")
+BATTLENET_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,31}")
+
+
+def prefix_user(compat_data):
+    """The Windows user whose name Wine's DPAPI mixes into the key: Proton's is steamuser."""
+    try:
+        names = sorted(p.name for p in (Path(compat_data) / "pfx/drive_c/users").iterdir()
+                       if p.is_dir() and p.name.lower() != "public")
+    except OSError:
+        names = []
+    return "steamuser" if not names or "steamuser" in names else names[0]
+
+
+def set_line(reg, key, name, line, now=None):
+    inside, last = False, None
+    for row in reg.read_text(errors="replace").splitlines():
+        if row.startswith("["):
+            inside = row.startswith(key + " ") or row == key
+        elif inside and row.startswith('"%s"=' % name):
+            last = row
+    if last != line:
+        with open(reg, "a") as out:
+            out.write("\n%s %d\n%s\n" % (key, int(now if now is not None else time.time()), line))
+
+
+def battlenet_lines(values):
+    """The registry lines for the app's [name, "sz" | "hex", value] list, or None when one is not plainly valid."""
+    if not isinstance(values, list) or not values:
+        return None
+    lines = []
+    for item in values:
+        if not isinstance(item, list) or len(item) != 3:
+            return None
+        name, kind, value = (str(part) for part in item)
+        if not BATTLENET_NAME.fullmatch(name):
+            return None
+        if kind == "hex" and BATTLENET_HEX.fullmatch(value):
+            lines.append((name, '"%s"=hex:%s' % (name, ",".join(value[i:i + 2] for i in range(0, len(value), 2)))))
+        elif kind == "sz" and not any(c in value for c in '"\\\r\n'):
+            lines.append((name, '"%s"="%s"' % (name, value)))
+        else:
+            return None
+    return lines
+
+
+def battlenet_options(compat_data, answer):
+    """The game's launch options, then the other keys the app sends (the Battle.net app's own)."""
+    keys = [{"code": answer.get("code"), "values": answer.get("values")}]
+    extra = answer.get("keys")
+    if extra is not None:
+        if not isinstance(extra, list) or not all(isinstance(k, dict) for k in extra):
+            return "answer-unusable"
+        keys += extra
+    written = []
+    for entry in keys:
+        code = str(entry.get("code") or "")
+        lines = battlenet_lines(entry.get("values"))
+        if not BATTLENET_CODE.fullmatch(code) or lines is None:
+            return "answer-unusable"
+        written.append((code, lines))
+    reg = Path(compat_data) / "pfx" / "user.reg"
+    set_lines(reg, [(BATTLENET_OPTIONS % code, lines) for code, lines in written])
+    return "launch options for %s written (%d values, %d keys)" % (written[0][0], len(written[0][1]), len(written))
+
+
+def set_lines(reg, entries, now=None):
+    """Appends every changed value of every key in one write, so a reader sees all of a launch's options or none."""
+    current, inside = {}, None
+    for row in reg.read_text(errors="replace").splitlines():
+        if row.startswith("["):
+            inside = row.rsplit(" ", 1)[0] if row.rsplit(" ", 1)[-1].isdigit() else row
+        elif inside is not None and row.startswith('"') and "=" in row:
+            current[(inside, row.split("=", 1)[0])] = row
+    stamp = int(now if now is not None else time.time())
+    blob = ""
+    for key, lines in entries:
+        changed = [line for name, line in lines if current.get((key, '"%s"' % name)) != line]
+        if changed:
+            blob += "\n%s %d\n%s\n" % (key, stamp, "\n".join(changed))
+    if blob:
+        replace_registry(reg, reg.read_text(errors="replace") + blob)
+
+
+def replace_registry(reg, text):
+    """Swaps in a whole new registry file: a write that fails leaves the live one as it was."""
+    tmp = reg.with_name(reg.name + ".droiddeck-tmp")
+    try:
+        with open(tmp, "w") as out:
+            out.write(text)
+            out.flush()
+            os.fsync(out.fileno())
+        shutil.copymode(reg, tmp)
+        os.replace(tmp, reg)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def clear_launch_options(reg):
+    """Removes every Battle.net launch-options key, so a launch that cannot sign in starts with no earlier account's token."""
+    prefix = BATTLENET_OPTIONS.split("%s")[0]
+    kept, skipping, removed = [], False, False
+    for row in reg.read_text(errors="replace").splitlines(keepends=True):
+        if row.startswith("["):
+            skipping = row.startswith(prefix)
+        if skipping:
+            removed = True
+        else:
+            kept.append(row)
+    if removed:
+        replace_registry(reg, "".join(kept))
+    return removed
+
+
+class prefix_lock:
+    """One launch at a time prepares a prefix: a second launch of the same prefix waits for the first."""
+
+    def __init__(self, compat_data):
+        self.path = Path(compat_data) / "pfx" / ".droiddeck-launch.lock"
+
+    def __enter__(self):
+        import fcntl
+        self.handle = open(self.path, "a")
+        fcntl.flock(self.handle, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *exc):
+        import fcntl
+        fcntl.flock(self.handle, fcntl.LOCK_UN)
+        self.handle.close()
+
+
+def prepare_battlenet(folder, sidecar, compat_data, launch_dir, proton="", ask_app=None):
+    """Hands the game Battle.net's sign-in the way the Battle.net app does, through its launch options."""
+    if not compat_data:
+        return "no-prefix"
+    if not launch_dir:
+        # Nobody can hand over a sign-in: the options an earlier launch left must not carry over. A
+        # prefix with no registry yet has none, and none is made for a launch that cannot use it.
+        if not (Path(compat_data) / "pfx/user.reg").is_file():
+            return "no-channel"
+        with prefix_lock(compat_data):
+            if not wait_for_server(Path(compat_data) / "pfx"):
+                return "%s: prefix-in-use, so the options of an earlier launch could not be cleared" % STALE_TOKEN
+            return clear_or_stale(compat_data, "no-channel")
+    made = create_prefix(compat_data, proton) if not (Path(compat_data) / "pfx/user.reg").is_file() else "present"
+    if made not in ("present", "created"):
+        return "prefix " + made
+    with prefix_lock(compat_data):
+        return prepare_battlenet_locked(sidecar, compat_data, launch_dir, ask_app)
+
+
+STALE_TOKEN = "stale-token"
+
+
+def prepare_battlenet_locked(sidecar, compat_data, launch_dir, ask_app):
+    if not wait_for_server(Path(compat_data) / "pfx"):
+        return "%s: prefix-in-use, so the options of an earlier launch could not be replaced" % STALE_TOKEN
+    extra = sidecar.get("extra") if isinstance(sidecar.get("extra"), dict) else {}
+    answer = (ask_app or ask)(Path(launch_dir) / "stores", {"op": "battlenet-launch", "store": "battlenet", "id": str(sidecar.get("id")),
+                                                          "user": prefix_user(compat_data), "locale": str(extra.get("locale") or "")},
+                              timeout=BATTLENET_ASK_WAIT)
+    if not isinstance(answer, dict) or not answer.get("ok"):
+        if answer is None:
+            reason = "timeout"
+        elif isinstance(answer, dict):
+            reason = str(answer.get("reason") or "refused")
+        else:
+            reason = "unusable-answer"
+        return clear_or_stale(compat_data, "sign-in " + reason)
+    state = battlenet_options(compat_data, answer)
+    return clear_or_stale(compat_data, state) if state == "answer-unusable" else state
+
+
+def clear_or_stale(compat_data, why):
+    """Fresh options could not be written: the last account's must not stay behind, or the launch is stopped."""
+    try:
+        clear_launch_options(Path(compat_data) / "pfx" / "user.reg")
+    except OSError as e:
+        return "%s: %s and the earlier account's launch options could not be cleared (%s)" % (STALE_TOKEN, why, type(e).__name__)
+    return "%s (earlier launch options cleared)" % why
+
 
 COMET_DIR = Path("/usr/local/lib/droiddeck-comet")
 
@@ -1613,6 +1816,7 @@ STEAM_EA_LINK = re.compile(r"(?i)^steam2ea://launchgame/([0-9]+)")
 STEAM_EA_LAUNCHER = "droiddeck-ea-steam.bat"
 STEAM_EA_ENV = ".droiddeck-ea-steam-env"
 STEAM_EA_STATE = ".droiddeck-ea-steam.json"
+STEAM_EA_FALLBACK = "DROIDDECK_STEAM_EA_FALLBACK"
 STEAM_EA_CLIENT = "drive_c/Program Files/Electronic Arts/EA Desktop/EA Desktop/EADesktop.exe"
 STEAM_EA_OFFER = re.compile(r"^(Origin\.OFR\.[0-9]+\.[0-9]+)\.dat$", re.IGNORECASE)
 REPLACED = 13
@@ -1697,6 +1901,40 @@ def steam_ea_launcher(folder, exe, parameters, compat_data):
 
 def prepare_steam_ea(argv, compat_data, launch_dir):
     """Steam's copies of EA games start through the EA app, which does not install here: start the game itself."""
+    fallback = os.environ.get(STEAM_EA_FALLBACK) == "1" and bool(compat_data)
+    try:
+        result = steam_ea_session(argv, compat_data, launch_dir)
+    except OSError as error:
+        if not fallback:
+            raise
+        log("steam ea: the EA step failed (%s)" % type(error).__name__)
+        result = 0
+    if result == REPLACED or not fallback:
+        return result
+    return steam_ea_fallback(compat_data)
+
+
+def steam_ea_fallback(compat_data):
+    """Without the Steam client nothing else takes the link: start the game bare so it shows its own EA error.
+    When even that cannot be set up, the launch fails (the session ends with an error) instead of passing the link on."""
+    folder = Path(os.environ.get("STEAM_COMPAT_INSTALL_PATH") or os.getcwd())
+    manifest = ea_manifest(folder)
+    if manifest is None or manifest["exe"] is None:
+        log("steam ea: %s has no EA launcher to start, the launch fails" % folder)
+        return RAN_FAILED
+    data = Path(compat_data)
+    try:
+        for stale in (STEAM_EA_ENV, STEAM_EA_STATE):
+            (data / stale).unlink(missing_ok=True)
+        (data / STEAM_EA_LAUNCHER).write_bytes(steam_ea_launcher(folder, manifest["exe"], manifest["parameters"], compat_data).encode())
+    except OSError as error:
+        log("steam ea: fallback launcher not written (%s), the launch fails" % type(error).__name__)
+        return RAN_FAILED
+    log("steam ea: no EA session, %s starts without one and shows its own EA message" % manifest["exe"].name)
+    return REPLACED
+
+
+def steam_ea_session(argv, compat_data, launch_dir):
     folder = Path(os.environ.get("STEAM_COMPAT_INSTALL_PATH") or os.getcwd())
     if not compat_data:
         log("steam ea: no prefix, left to the EA app")
@@ -1730,12 +1968,43 @@ def prepare_steam_ea(argv, compat_data, launch_dir):
         os.chmod(secret, 0o600)
         os.replace(secret, data / STEAM_EA_ENV)
         (data / STEAM_EA_LAUNCHER).write_bytes(steam_ea_launcher(folder, exe, manifest["parameters"], compat_data).encode())
-        (data / STEAM_EA_STATE).write_text(json.dumps({"id": str(answer.get("id") or offers[0])}))
+        game = str(answer.get("id") or offers[0])
+        (data / STEAM_EA_STATE).write_text(json.dumps({"id": game, "appId": steam_ea_app_id(argv), "folder": str(folder)}))
     except OSError as error:
         log("steam ea: launcher not written (%s), left to the EA app" % type(error).__name__)
         return 0
-    log("steam ea: %s starts %s directly as %s" % (manifest["title"], exe.name, answer.get("id") or offers[0]))
+    log("steam ea: %s starts %s directly as %s" % (manifest["title"], exe.name, game))
+    steam_ea_cloud(launch_dir, "down", game, steam_ea_app_id(argv), folder)
     return REPLACED
+
+
+def steam_ea_app_id(argv):
+    link = steam_ea_link(argv)
+    found = STEAM_EA_LINK.match(link.strip().strip('"')) if link else None
+    return int(found.group(1)) if found else 0
+
+
+def steam_ea_cloud(launch_dir, way, game, app_id, folder):
+    """EA cloud saves for Steam's copy: the app finds the prefix from the Steam app id and the offer's rules from EA."""
+    request = {"op": "cloud-" + way, "store": "ea", "id": game, "steam": {"appId": app_id, "folder": str(folder)}}
+    channel = Path(launch_dir) / "stores"
+    if way == "up":
+        try:
+            ask(channel, request, timeout=1.0)
+        except OSError as error:
+            log("cloud ea %s up not requested (%s)" % (game, type(error).__name__))
+            return
+        log("cloud ea %s up requested" % game)
+        return
+    try:
+        answer = ask(channel, request, timeout=CLOUD_TIMEOUT, claim=True)
+    except OSError as error:
+        log("cloud ea %s down result=failed reason=%s" % (game, type(error).__name__))
+        return
+    if answer is None:
+        log("cloud ea %s down result=timeout" % game)
+    else:
+        log("cloud ea %s down result=%s files=%s reason=%s" % (game, answer.get("result", "?"), answer.get("files", 0), answer.get("reason", "")))
 
 
 def gog_script_actions(folder, name):
@@ -2021,6 +2290,16 @@ def main(argv):
         log("epic prefix=%s %s" % (prefix_id or "?", provision_prefix(compat_data)))
     if store == "ea":
         prepare_ea(folder, sidecar, compat_data, launch_dir)
+    if store == "battlenet":
+        try:
+            state = prepare_battlenet(folder, sidecar, compat_data, launch_dir, os.environ.get("DD_STORE_PROTON", ""))
+            log("battlenet %s: %s" % (game, state))
+            if state.startswith(STALE_TOKEN):
+                return RAN_FAILED
+        except Exception as e:
+            # The options of an earlier launch may still be in the prefix: the game does not start with them.
+            log("battlenet %s: launch options not written (%s)" % (game, type(e).__name__))
+            return RAN_FAILED
     if not cloud_on(sidecar):
         if store in CLOUD_STORES:
             log("cloud %s %s down result=skipped reason=off" % (store, game))

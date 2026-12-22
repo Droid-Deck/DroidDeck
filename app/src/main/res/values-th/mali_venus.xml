@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drivers_mali_venus_auto">Mali bridge ไม่แสดงภาพบนโทรศัพท์เครื่องนี้ จึงเปลี่ยนไปใช้ Mali (Venus) แทน</string>
+</resources>

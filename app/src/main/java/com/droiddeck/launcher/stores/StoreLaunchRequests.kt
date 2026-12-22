@@ -108,10 +108,22 @@ object StoreLaunchRequests {
                         .getOrElse { JSONObject().put("ok", false).put("reason", it.javaClass.simpleName) }
                 }
             }
+            "battlenet-launch" -> {
+                val id = request.optString("id")
+                if (id.isEmpty()) JSONObject().put("ok", false).put("reason", "no-id")
+                else {
+                    lastLaunched = Store.BATTLENET to id
+                    runCatching { com.droiddeck.launcher.stores.battlenet.BattleNetLaunch.prepare(app, request) }
+                        .getOrElse { JSONObject().put("ok", false).put("reason", it.javaClass.simpleName) }
+                }
+            }
             "cloud-down" -> {
                 val store = Store.byId(request.optString("store"))
                 val id = request.optString("id")
+                val steam = request.optJSONObject("steam")
                 if (store == null || id.isEmpty()) JSONObject().put("ok", false).put("reason", "no-game")
+                else if (store == Store.EA && steam != null)
+                    CloudSaves.steamDownload(app, id, steam, claim).let { JSONObject().put("ok", it.ok).put("result", it.result).put("files", it.files).put("reason", it.reason) }
                 else {
                     lastLaunched = store to id
                     CloudSaves.markDirty(app, store, id)
@@ -121,7 +133,9 @@ object StoreLaunchRequests {
             "cloud-up" -> {
                 val store = Store.byId(request.optString("store"))
                 val id = request.optString("id")
-                if (store != null && id.isNotEmpty()) Thread({ CloudSaves.uploadDirty(app, store, id, "exit") }, "cloud-up").start()
+                val steam = request.optJSONObject("steam")
+                if (store == Store.EA && id.isNotEmpty() && steam != null) Thread({ CloudSaves.steamUpload(app, id, steam) }, "cloud-up").start()
+                else if (store != null && id.isNotEmpty()) Thread({ CloudSaves.uploadDirty(app, store, id, "exit") }, "cloud-up").start()
                 JSONObject().put("ok", true)
             }
             "open-url" -> {

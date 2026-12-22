@@ -68,7 +68,7 @@ class SessionActivityProtonSeedTest {
         val install = body(file, "private fun installNow(")
         assertTrue(entry.contains("installNow(context, tool, cancelled, startingSession, onProgress)"))
         val guard = install.indexOf("if (!startingSession && EsyncPacks.enabled(context))")
-        assertTrue(guard >= 0 && guard < install.indexOf("EsyncPacks.fetchWanted("))
+        assertTrue(guard >= 0 && guard < install.indexOf("EsyncPacks.fetchInBackground(context, root)"))
         val service = File("src/main/java/com/droiddeck/launcher/session/SessionService.kt").readText()
         assertTrue(service.contains("EsyncPacks.fetchInBackground(this, root)"))
     }

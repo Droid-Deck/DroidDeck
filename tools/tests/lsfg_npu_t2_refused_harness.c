@@ -23,6 +23,8 @@ static uint32_t admit_w = 1280, admit_h = 720;
 static char said_text[4096];      /* the log lines of the frame in hand */
 static const char *prop;
 static int images_alive;
+static unsigned switch_during_configure;
+static int refuse_configure;
 
 const void *fge_probe(PFN_vkGetInstanceProcAddr g, VkInstance i, VkPhysicalDevice p, VkFormat f) {
     (void)g; (void)i; (void)p; (void)f; n.engine++; return NULL;
@@ -46,7 +48,11 @@ int fge_unavailable(void) { n.engine++; return 0; }
 int fge_configure(uint32_t multiplier, uint32_t target_fps, float flow_scale, float refresh_hz, int model, int preset) {
     (void)target_fps; (void)flow_scale; (void)refresh_hz; (void)model; (void)preset;
     n.engine++; n.configure++; eng_mult = multiplier;
-    return 1;
+    if (switch_during_configure) {
+        vkp_framegen_set_lsfg_game(switch_during_configure);
+        switch_during_configure = 0;
+    }
+    return !refuse_configure;
 }
 int fge_prepare(uint32_t w, uint32_t h, VkFormat fmt) {
     assert(eng_started && fmt == RGBA8);
@@ -61,8 +67,9 @@ uint32_t fge_plan(uint32_t capacity, uint64_t source_frames, float presented_rat
 void fge_process(VkCommandBuffer c, VkImage s, VkImageView v, uint32_t w, uint32_t h, VkFormat f, uint64_t q, uint32_t g) {
     (void)c; (void)s; (void)v; (void)w; (void)h; (void)f; (void)q; (void)g; assert(!"the NPU path does not draw here");
 }
-void fge_generate(VkCommandBuffer c, uint32_t g, uint32_t k, VkImage i, VkImageView v, uint32_t w, uint32_t h) {
+int fge_generate(VkCommandBuffer c, uint32_t g, uint32_t k, VkImage i, VkImageView v, uint32_t w, uint32_t h) {
     (void)c; (void)g; (void)k; (void)i; (void)v; (void)w; (void)h; assert(!"the NPU path does not draw here");
+    return 0;
 }
 void fge_forget_targets(void) { n.engine++; n.forget++; }
 void fge_timing_submitted(void) { n.engine++; }
@@ -110,6 +117,7 @@ uint32_t fge_lsfg_npu_queue_out(VkCommandBuffer c, const VkImage *i, const VkIma
 void fge_lsfg_npu_queue_drop(void) { n.engine++; n.t2_other++; }
 int fge_lsfg_npu_answer_fd(void) { n.engine++; return -1; }
 void fge_lsfg_npu_set_t2_callbacks(const fge_t2_callbacks *cb) { (void)cb; n.engine++; n.t2_other++; }
+void fge_lsfg_npu_set_hud_hold(int on) { (void)on; n.engine++; }
 void fge_lsfg_npu_t2_set_rot(int rot) { n.engine++; n.t2_rot++; eng_rot = rot; }
 /* The engine's own check asks for a chain of this size, and for the rotation to have been said first. */
 int fge_lsfg_npu_t2_supported(uint32_t w, uint32_t h) {
@@ -175,6 +183,8 @@ int vkp_effects_upscaling(void) { return 1; }
 int vkp_effects_sharpening(void) { return 1; }
 int vkp_effects_postprocessing(void) { return 0; }
 int vkp_effects_light_upscaler(void) { return 0; }
+/* Upscale order Auto: the rule for LSFG on the NPU decides, as before the setting existed. */
+int vkp_effects_framegen_order(void) { return 0; }
 int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h) {
     (void)in_w; (void)in_h; (void)out_w; (void)out_h; return 1;
 }
@@ -531,7 +541,37 @@ static int presenter_size(void) {
     return 0;
 }
 
+static int game_switch(void) {
+    start(3, "0");
+    vkp_framegen_set_lsfg_game(1);
+    frame(1920, 1080);
+    assert(vkp_framegen_applied_lsfg_game() == 1);
+
+    vkp_framegen_set_lsfg_game(2);
+    assert(vkp_framegen_applied_lsfg_game() == 1);
+    switch_during_configure = 3;
+    frame(1920, 1080);
+    assert(vkp_framegen_applied_lsfg_game() == 2);
+    refuse_configure = 1;
+    frame(1920, 1080);
+    assert(vkp_framegen_applied_lsfg_game() == 2);
+    refuse_configure = 0;
+    frame(1920, 1080);
+    assert(vkp_framegen_applied_lsfg_game() == 3);
+
+    rearm(2, "1");
+    vkp_framegen_set_lsfg_game(4);
+    vkp_framegen_set_lsfg_game(5);
+    assert(atomic_exchange(&g_cfg_dirty, 0));
+    assert(sync_engine_config(3));
+    assert(vkp_framegen_applied_lsfg_game() == 3);
+    struct frame f = frame(1280, 720);
+    assert(f.tier2 && vkp_framegen_applied_lsfg_game() == 5);
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "game-switch")) return game_switch();
     if (argc == 2 && !strcmp(argv[1], "refused")) return refused();
     if (argc == 2 && !strcmp(argv[1], "off")) return off();
     if (argc == 2 && !strcmp(argv[1], "two-sizes")) return two_sizes();
