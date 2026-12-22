@@ -1,42 +1,49 @@
 #version 450
 
-// =============================================================================
-//  CRT (chromatic aberration + scanlines) post effect.
-//
-//  Ported verbatim from the OpenGL CRTEffect.java shader. GL sampled with the
-//  varying vUV; here fragTexCoord IS that uv. All constants unchanged. Runs LAST
-//  in the canonical chain (the physical tube emulation, after NTSC's analog
-//  signal). Does not need the resolution, but the PC carries it for a uniform
-//  effect-PC layout.
-//
-//  Conventions match upscale.vert: combined-image-sampler at binding 0, the
-//  push-constant block leads with vec4 ndc (offset 0), fragTexCoord in [0,1].
-// =============================================================================
-
 layout(binding = 0) uniform sampler2D InputTexture;
 
 layout(push_constant) uniform PC {
-    vec4 ndc;        // quad NDC rect, consumed by upscale.vert (offset 0)
-    vec2 resolution; // input texture size in px (unused; layout uniformity)
+    vec4 ndc;
+    vec2 resolution;
+    vec2 srcResolution;
+    float curvature;
 } pc;
 
 layout(location = 0) in  vec2 fragTexCoord;
 layout(location = 0) out vec4 outColor;
 
+#define PI 3.14159265359
 #define CA_AMOUNT 1.0025
-#define SCANLINE_INTENSITY_X 0.125
-#define SCANLINE_INTENSITY_Y 0.375
-#define SCANLINE_SIZE 1024.0
+
+vec2 applyCurvature(vec2 uv) {
+    if (pc.curvature < 0.5) return uv;
+    vec2 c = uv * 2.0 - 1.0;
+    vec2 offset = c.yx / vec2(5.5, 4.5);
+    c += c * offset * offset;
+    return c * 0.5 + 0.5;
+}
 
 void main() {
-    vec2 vUV = fragTexCoord;
+    vec2 vUV = applyCurvature(fragTexCoord);
+    if (vUV.x < 0.0 || vUV.x > 1.0 || vUV.y < 0.0 || vUV.y > 1.0) {
+        outColor = vec4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
+
     vec4 finalColor = texture(InputTexture, vUV);
     finalColor.rgb = vec3(
         texture(InputTexture, (vUV - 0.5) * CA_AMOUNT + 0.5).r,
         finalColor.g,
         texture(InputTexture, (vUV - 0.5) / CA_AMOUNT + 0.5).b
     );
-    float scanlineX = abs(sin(vUV.x * SCANLINE_SIZE) * 0.5 * SCANLINE_INTENSITY_X);
-    float scanlineY = abs(sin(vUV.y * SCANLINE_SIZE) * 0.5 * SCANLINE_INTENSITY_Y);
-    outColor = vec4(mix(finalColor.rgb, vec3(0.0), scanlineX + scanlineY), finalColor.a);
+
+    vec2 srcRes = max(pc.srcResolution, vec2(1.0));
+    vec2 outRes = max(pc.resolution, vec2(1.0));
+    float targetLines = min(srcRes.y, 320.0);
+    float scanPitch = max(floor(outRes.y / targetLines + 0.5), 3.0);
+    float scanLines = outRes.y / scanPitch;
+    // Bright phosphor center, deep dark inter-scanline gap.
+    float wave = 0.5 + 0.5 * cos(vUV.y * scanLines * 2.0 * PI - PI);
+    float scan = mix(0.42, 1.14, pow(wave, 0.75));
+    outColor = vec4(clamp(finalColor.rgb * scan, 0.0, 1.0), finalColor.a);
 }
