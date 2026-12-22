@@ -56,6 +56,26 @@ class ProtonExtraTest(unittest.TestCase):
                              ("DroidDeck-Proton-11-14.5", stem + ".tar.gz", stem + ".sha512sum"))
             self.assertEqual(EXTRA["pick_asset"]("droiddeck")[1].rsplit("/", 1)[1], "DroidDeck-Proton-11-14.5-aarch64.tar.gz")
 
+    def test_an_asset_past_the_first_page_of_releases_is_found(self):
+        older = droiddeck_release("11-14.1")
+        stem = "DroidDeck-Proton-11-14.1-x86_64"
+        older["assets"] += [asset(stem + ".sha512sum"), asset(stem + ".tar.gz")]
+        pages = [[droiddeck_release("11-%d" % i) for i in range(15)], [older]]
+        asked = []
+        with mock.patch.dict(GLOBALS, {"fetch_json": lambda url: asked.append(url) or pages[len(asked) - 1]}):
+            self.assertEqual(EXTRA["pick_asset"]("anticheat")[0], "DroidDeck-Proton-11-14.1")
+        self.assertEqual([url.rsplit("?", 1)[1] for url in asked], ["per_page=15&page=1", "per_page=15&page=2"])
+
+    def test_no_published_build_has_its_own_exit_code_after_five_pages(self):
+        asked = []
+        full = [droiddeck_release("11-%d" % i) for i in range(15)]
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            with mock.patch.dict(GLOBALS, {"fetch_json": lambda url: asked.append(url) or full}):
+                with mock.patch.object(GLOBALS["sys"], "argv", ["droiddeck-proton-extra", tmp, "anticheat"]):
+                    with self.assertRaises(SystemExit) as raised:
+                        EXTRA["main"]()
+        self.assertEqual((raised.exception.code, len(asked)), (3, 5))
+
     def test_bionic_takes_its_prerelease(self):
         stem = "DroidDeck-Bionic-12.8-r3-aarch64"
         releases = [{"tag_name": "DroidDeck-Bionic-12.8-r3", "prerelease": True, "draft": False,

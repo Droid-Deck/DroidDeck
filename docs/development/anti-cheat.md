@@ -30,7 +30,8 @@ The app downloads the x86-64 DroidDeck-Proton while no session runs, once an ant
 library or the tool is requested in `/root/.dd-proton-extra`. A launch that stays on ARM64 only because the tool is
 missing adds `anticheat` to that file. The app then installs it the next time it is idle, or the next session installs
 it before Steam starts (`droiddeck-proton-extra <steam root> anticheat`). The Proton page shows the request and can
-cancel it. When the user removed the last x86-64 build, the app drops the request at session start.
+cancel it. A request made while no release carries an x86-64 build is dropped at the next session start,
+and the next such launch queues it again. When the user removed the last x86-64 build, the app drops the request at session start.
 `DROIDDECK_ANTICHEAT=off` in the game's launch options keeps it on ARM64. Picking the x86-64 tool for a
 game in Steam always runs it under FEX.
 

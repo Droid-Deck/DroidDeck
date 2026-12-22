@@ -1052,6 +1052,9 @@ case $mode in
         if droiddeck-proton-extra "$_dd_proton_root" $_dd_extra; then
           _dd_got_proton=1
           step "installed Proton '$_dd_extra'"
+        elif [ $? = 3 ] && [ "${_dd_extra%% *}" = anticheat ]; then
+          # The next anti-cheat launch queues it again.
+          step "no build of Proton '$_dd_extra' is published; request dropped"
         else
           step "Proton '$_dd_extra' failed; will retry next session"
           echo "$_dd_extra" >> "$_dd_left"
