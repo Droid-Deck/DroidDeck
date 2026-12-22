@@ -991,6 +991,32 @@ class SteamClientPreapplyTest {
         }
     }
 
+    @Test fun openHttpThrowsCancelledWhenAbortFiresBeforeOrAfterRegistration() {
+        val accepted = AtomicBoolean(false)
+        val server = ServerSocket(0)
+        val accept = Thread {
+            runCatching {
+                server.accept().use { accepted.set(true) }
+            }
+        }.apply { isDaemon = true; start() }
+        try {
+            val immediate = assertThrows(IOException::class.java) {
+                SteamClientPrefetch.openHttp("http://127.0.0.1:${server.localPort}/pkg", 1000, 1000) { true }
+            }
+            assertEquals("cancelled", immediate.message)
+            var checks = 0
+            val afterRegister = assertThrows(IOException::class.java) {
+                SteamClientPrefetch.openHttp("http://127.0.0.1:${server.localPort}/pkg", 1000, 1000) { ++checks >= 2 }
+            }
+            assertEquals("cancelled", afterRegister.message)
+            assertEquals(2, checks)
+            assertFalse("aborted openHttp must not connect", accepted.get())
+        } finally {
+            server.close()
+            accept.interrupt()
+        }
+    }
+
     @Test fun parseManifestAndHandoffRejectUnsafePackageFilenames() {
         val traversalManifest = """
             "linuxarm64"

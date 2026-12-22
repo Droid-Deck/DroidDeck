@@ -797,7 +797,7 @@ object SteamClientPrefetch {
                 part.delete()
                 have = 0L
             }
-            conn = openHttp(url, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS)
+            conn = openHttp(url, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, abort)
             if (have > 0L) conn.setRequestProperty("Range", "bytes=$have-")
             val code = conn.responseCode
             if (code == 416) {
@@ -975,8 +975,13 @@ object SteamClientPrefetch {
         }
     }
 
-    internal fun openHttp(url: String, connectMs: Int, readMs: Int): HttpURLConnection {
-        if (isCancelled()) throw IOException("cancelled")
+    internal fun openHttp(
+        url: String,
+        connectMs: Int,
+        readMs: Int,
+        abort: () -> Boolean = { false },
+    ): HttpURLConnection {
+        if (isCancelled() || abort()) throw IOException("cancelled")
         val proxy = DownloadSource.httpProxy()
         val conn = (if (proxy != null) URL(url).openConnection(proxy) else URL(url).openConnection()) as HttpURLConnection
         conn.connectTimeout = connectMs
@@ -984,7 +989,7 @@ object SteamClientPrefetch {
         conn.instanceFollowRedirects = true
         conn.setRequestProperty("User-Agent", "DroidDeck-Android")
         activeConnections.add(conn)
-        if (isCancelled()) {
+        if (isCancelled() || abort()) {
             activeConnections.remove(conn)
             runCatching { conn.disconnect() }
             throw IOException("cancelled")
