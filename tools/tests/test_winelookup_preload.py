@@ -90,7 +90,10 @@ PROGRAM = r"""
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
+#include <sys/inotify.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -183,6 +186,46 @@ int main(void) {
       }
       dup2(open(path, O_RDONLY), fd);
       printf("%d\n", fd);
+    } else if (line[0] == 'k') {
+      pid_t child = syscall(SYS_clone, SIGCHLD, 0, 0, 0, 0);
+      if (child == 0) {
+        struct stat other;
+        syscall(SYS_exit_group, stat(line + 2, &other) == 0);
+      }
+      int status = 0;
+      waitpid(child, &status, 0);
+      printf("%d\n", WEXITSTATUS(status));
+    } else if (line[0] == 'y' || line[0] == 'z' || line[0] == 'q') {
+      /* The program closes every number it did not open, as a daemon does, and then opens its own. */
+      static int own[64], n_own, was;
+      char name[64], target[4096];
+      if (line[0] != 'q') {
+        for (int i = 3; i < 700; i++) {
+          snprintf(name, sizeof(name), "/proc/self/fd/%d", i);
+          ssize_t n = readlink(name, target, sizeof(target) - 1);
+          if (n <= 0) continue;
+          target[n] = 0;
+          int is_notify = strcmp(target, "anon_inode:inotify") == 0;
+          if (is_notify ? line[0] == 'z' : line[0] == 'y' || strstr(target, "steamapps") == NULL) continue;
+          close(i);
+          int fd = is_notify ? inotify_init1(IN_NONBLOCK) : open(target, O_RDONLY | O_DIRECTORY);
+          if (is_notify) was = inotify_add_watch(fd, path, IN_CREATE);
+          if (fd != i) { dup2(fd, i); close(fd); }
+          own[n_own++] = i;
+        }
+        printf("%d\n", n_own);
+      } else {
+        int lost = 0, events = -1;
+        char buf[4096];
+        for (int i = 0; i < n_own; i++) {
+          snprintf(name, sizeof(name), "/proc/self/fd/%d", own[i]);
+          ssize_t n = readlink(name, target, sizeof(target) - 1);
+          if (n <= 0) { lost++; continue; }
+          target[n] = 0;
+          if (was && strcmp(target, "anon_inode:inotify") == 0) events = read(own[i], buf, sizeof(buf)) > 0;
+        }
+        printf("%d %d\n", lost, events);
+      }
     } else if (line[0] == 'v') {
       char name[64], text[256];
       int watches = 0;
@@ -360,6 +403,33 @@ class WineLookupTest(unittest.TestCase):
         self.assertEqual(self.ask(f"{self.drive}/hl2/Pak.vpk")[0], "file")
         self.assertEqual(self.ask(f"{self.drive}/hl2/other")[0], "missing")
         self.assertEqual(os.readlink(f"/proc/{self.process.pid}/fd/{fd}"), str(self.game / "own"))
+
+    def test_folders_the_program_opened_at_a_reused_number_stay_open(self):
+        self.start()
+        self.warm()
+        (self.game / "gone").mkdir()
+        self.assertEqual(self.ask(f"{self.drive}/hl2/Pak.vpk")[0], "file")
+        self.assertEqual(self.ask(f"{self.drive}/gone")[0], "dir")
+        self.assertGreaterEqual(int(self.tell("z", str(self.game))[0]), 1)
+        (self.game / "gone").rmdir()
+        self.ask(f"{self.drive}/hl2/other")
+        self.assertEqual(self.tell("q", "-")[0], "0")
+
+    def test_a_watch_the_program_opened_at_a_reused_number_keeps_its_events(self):
+        self.start()
+        self.warm()
+        self.assertEqual(self.tell("y", str(self.game)), ["1"])
+        (self.game / "made").write_text("")
+        self.ask(f"{self.drive}/hl2/other")
+        self.assertEqual(self.tell("q", "-"), ["0", "1"])
+
+    def test_a_child_forked_without_the_library_leaves_the_changes_to_its_parent(self):
+        self.start()
+        self.warm()
+        self.assertEqual(self.ask(f"{self.drive}/hl2/new.dat")[0], "missing")
+        (self.game / "hl2/new.dat").write_text("x")
+        self.assertEqual(self.tell("k", f"{self.drive}/hl2/other"), ["0"])
+        self.assertEqual(self.ask(f"{self.drive}/hl2/new.dat")[0], "file")
 
     def test_a_drive_pointed_elsewhere_is_followed_at_once(self):
         self.start()

@@ -12,8 +12,6 @@
 #include <sys/inotify.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
-#include <sys/syscall.h>
-#include <sys/sysmacros.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -40,6 +38,7 @@
 #define BUCKETS 2048
 #define MAX_NAMES 8192
 #define MAX_ALL_NAMES 262144
+#define OWN_SIGNAL 63
 #define MAX_OPEN 128
 
 struct dir {
@@ -68,6 +67,7 @@ static int ndirs;
 static int nopen;
 static size_t all_names;
 static int notify = -1;
+static pid_t owner;
 static int off = -1;
 static int slow_lookups;
 static uint64_t fast_drives[32];
@@ -145,29 +145,20 @@ static void forget_names(struct dir *d) {
 }
 
 /* A program may close descriptors it did not open, and the number then names something else. */
-static int still(const struct dir *d) {
-  struct statx x;
-  if (statx(d->fd, "", AT_EMPTY_PATH | AT_STATX_DONT_SYNC, STATX_INO, &x) != 0) {
-    struct stat st;
-    return errno != EBADF && fstat(d->fd, &st) == 0 && st.st_ino == d->st.st_ino && st.st_dev == d->st.st_dev;
-  }
-  return x.stx_ino == d->st.st_ino && makedev(x.stx_dev_major, x.stx_dev_minor) == d->st.st_dev;
-}
+static int still(int fd) { return fcntl(fd, F_GETSIG) == OWN_SIGNAL && fcntl(fd, F_GETOWN) == 0; }
 
 /* The next file a program opens gets the lowest free number, so a number up here is not soon its own. */
 static int out_of_the_way(int fd) {
   int high = fd < 0 ? -1 : fcntl(fd, F_DUPFD_CLOEXEC, 512);
-  if (high < 0) return fd;
-  close(fd);
-  return high;
-}
-
-static int still_notify(void) {
-  char name[32], target[32];
-  ssize_t n;
-  snprintf(name, sizeof(name), "/proc/self/fd/%d", notify);
-  n = syscall(SYS_readlinkat, AT_FDCWD, name, target, sizeof(target));
-  return n == 18 && memcmp(target, "anon_inode:inotify", 18) == 0;
+  if (high >= 0) {
+    close(fd);
+    fd = high;
+  }
+  if (fd >= 0 && fcntl(fd, F_SETSIG, OWN_SIGNAL) != 0) {
+    close(fd);
+    return -1;
+  }
+  return fd;
 }
 
 static void reset(void) {
@@ -176,14 +167,14 @@ static void reset(void) {
       struct dir *d = buckets[i];
       buckets[i] = d->next;
       forget_names(d);
-      if (d->fd >= 0 && still(d)) close(d->fd);
+      if (d->fd >= 0 && still(d->fd)) close(d->fd);
       free(d->path);
       free(d->real);
       free(d);
     }
   }
   ndirs = nopen = 0;
-  if (notify >= 0 && still_notify()) close(notify);
+  if (notify >= 0 && still(notify)) close(notify);
   notify = -1;
 }
 
@@ -196,7 +187,7 @@ static struct dir *watched_by(int wd) {
 
 static void pump(void) {
   char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
-  if (notify >= 0 && !still_notify()) reset();
+  if (notify >= 0 && !still(notify)) reset();
   while (notify >= 0) {
     ssize_t n = read(notify, buf, sizeof(buf));
     if (n < 0 && errno == EINTR) continue;
@@ -354,7 +345,7 @@ static int lacks(const struct dir *d, const char *name, size_t n) {
 static int folder(struct dir *d) {
   struct stat st;
   int fd;
-  if (d->fd >= 0 && still(d)) return d->fd;
+  if (d->fd >= 0 && still(d->fd)) return d->fd;
   if (d->fd >= 0) {
     d->fd = -1;
     nopen--;
@@ -440,10 +431,11 @@ static size_t ours(const char *path) {
     const char *no = getenv("DD_NO_WINE_LOOKUP_CACHE");
     int stop = no && no[0] == '1';
     if (!stop) pthread_atfork(NULL, NULL, after_fork);
+    owner = getpid();
     __atomic_store_n(&off, stop, __ATOMIC_RELAXED);
     if (stop) return 0;
   }
-  return well_formed(path + drive) ? drive : 0;
+  return owner == getpid() && well_formed(path + drive) ? drive : 0;
 }
 
 static int worth_learning(int result, int error, const struct stat *st) {
