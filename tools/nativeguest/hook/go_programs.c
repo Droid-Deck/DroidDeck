@@ -300,19 +300,15 @@ static int go_write_sites(int wfd, const int64_t *site_off, const uint32_t *to_t
     return 0;
 }
 
-static int go_note_is_go(int fd, const struct go_ph *p) {
-    unsigned char note[16];
-    return pread(fd, note, sizeof(note), (off_t)p->offset) == (ssize_t)sizeof(note) && rd32(note) == 4 &&
-           memcmp(note + 12, "Go\0\0", 4) == 0;
-}
-
 static int go_spare_header(int fd, const struct go_ph *ph, int n) {
-    int spare = -1;
+    int spare = -1, spare_is_go = 0;
     for (int i = 0; i < n; i++) {
         if (ph[i].type == GO_PT_NULL) return i;
-        if (ph[i].type == GO_PT_NOTE && (spare < 0 || go_note_is_go(fd, &ph[spare]))) spare = i;
+        if (ph[i].type != GO_PT_NOTE || (spare >= 0 && !spare_is_go)) continue;
+        spare = i;
+        spare_is_go = elf_note_is_go(fd, ph[i].offset, ph[i].filesz);
     }
-    return spare;
+    return spare_is_go && !elf_has_go_section(fd) ? -1 : spare;
 }
 
 static int go_append_segment(int fd, int wfd, const struct go_ph *ph, int n, const int *order, int nl,

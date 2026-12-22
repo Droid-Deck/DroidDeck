@@ -62,14 +62,50 @@ int main(int argc, char **argv) {
 """
 
 
-def without_note_or_padding(source, target):
+def with_only_a_go_note(source, target):
+    data = bytearray(source.read_bytes())
+    table, = struct.unpack_from("<Q", data, 32)
+    count, = struct.unpack_from("<H", data, 56)
+    kept = 0
+    for i in range(count):
+        kind, _, offset, _, _, filesz = struct.unpack_from("<IIQQQQ", data, table + i * 56)
+        if kind != 4:
+            continue
+        if b"Go\0\0" in data[offset:offset + filesz]:
+            kept += 1
+        else:
+            struct.pack_into("<I", data, table + i * 56, 0x6fffff00)
+    struct.pack_into("<Q", data, 40, 0)
+    struct.pack_into("<HH", data, 60, 0, 0)
+    target.write_bytes(data)
+    target.chmod(0o755)
+    return kept
+
+
+def with_unused_go_section_name(program):
+    data = bytearray(program.read_bytes())
+    table, = struct.unpack_from("<Q", data, 40)
+    count, names_index = struct.unpack_from("<HH", data, 60)
+    names, = struct.unpack_from("<Q", data, table + names_index * 64 + 24)
+    wanted = b".go.buildinfo\0"
+    renamed = 0
+    for i in range(count):
+        name, = struct.unpack_from("<I", data, table + i * 64)
+        if data[names + name:names + name + len(wanted)] == wanted:
+            struct.pack_into("<I", data, table + i * 64, name + 1)
+            renamed += 1
+    program.write_bytes(data)
+    return renamed
+
+
+def without_note_or_padding(source, target, keep_note=False):
     data = bytearray(source.read_bytes())
     table, = struct.unpack_from("<Q", data, 32)
     count, = struct.unpack_from("<H", data, 56)
     loads = []
     for i in range(count):
         kind, flags, offset, _, _, filesz, memsz = struct.unpack_from("<IIQQQQQ", data, table + i * 56)
-        if kind == 4:
+        if kind == 4 and not keep_note:
             data[offset:offset + filesz] = data[offset:offset + filesz].replace(b"Go\0\0", b"XX\0\0")
         elif kind == 1:
             loads.append((offset, flags, filesz))
@@ -194,6 +230,24 @@ class NativeHookGoIdentityTest(unittest.TestCase):
 
     def test_dynamic_go_program_without_note_or_padding(self):
         self.check_without_note_or_padding("dynamic")
+
+    def test_a_program_known_only_by_its_go_note_keeps_it(self):
+        for name, plain in self.packed.items():
+            with self.subTest(name=name):
+                packed = plain.with_name(f"go-{name}-only-note")
+                without_note_or_padding(plain, packed, keep_note=True)
+                self.assertEqual(with_only_a_go_note(packed, packed), 1)
+                before = packed.read_bytes()
+                self.assertFalse(self.prepare(packed))
+                self.assertEqual(packed.read_bytes(), before)
+
+    def test_an_unused_go_section_name_does_not_make_a_go_program(self):
+        for name, plain in self.packed.items():
+            with self.subTest(name=name):
+                packed = plain.with_name(f"go-{name}-other-section")
+                without_note_or_padding(plain, packed)
+                self.assertEqual(with_unused_go_section_name(packed), 1)
+                self.assertFalse(self.prepare(packed))
 
 
 if __name__ == "__main__":

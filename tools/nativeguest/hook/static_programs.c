@@ -224,26 +224,35 @@ static int elf_has_go_section(int fd) {
     char *names = (char *)malloc(names_len);
     if (!names) return 0;
     static const char want[] = ".go.buildinfo";
-    int found = pread(fd, names, names_len, (off_t)names_off) == (ssize_t)names_len &&
-                memmem(names, names_len, want, sizeof(want)) != NULL;
+    int found = 0;
+    if (pread(fd, names, names_len, (off_t)names_off) == (ssize_t)names_len) {
+        for (uint16_t i = 0; i < shnum && !found; i++) {
+            if (pread(fd, sh, sizeof(sh), (off_t)(shoff + (uint64_t)i * sizeof(sh))) != (ssize_t)sizeof(sh)) break;
+            uint32_t name = rd32(sh);
+            found = name < names_len && names_len - name >= sizeof(want) && memcmp(names + name, want, sizeof(want)) == 0;
+        }
+    }
     free(names);
     return found;
 }
 
+static int elf_note_is_go(int fd, uint64_t offset, uint64_t filesz) {
+    for (uint64_t at = 0; at + 16 <= filesz;) {
+        unsigned char note[16];
+        if (pread(fd, note, sizeof(note), (off_t)(offset + at)) != (ssize_t)sizeof(note)) break;
+        uint32_t namesz = rd32(note), descsz = rd32(note + 4);
+        if (namesz == 4 && memcmp(note + 12, "Go\0\0", 4) == 0) return 1;
+        uint64_t next = at + 12 + (((uint64_t)namesz + 3) & ~3ull) + (((uint64_t)descsz + 3) & ~3ull);
+        if (next <= at || next > filesz) break;
+        at = next;
+    }
+    return 0;
+}
+
 // Whether the ELF has a Go build-ID note: Go programs make their own system calls and never these.
 static int elf_is_go(int fd, const struct ddnatv_phdr *ph, int n) {
-    for (int i = 0; i < n; i++) {
-        if (ph[i].type != 4 /* PT_NOTE */ || ph[i].filesz < 16) continue;
-        for (uint64_t at = 0; at + 16 <= ph[i].filesz;) {
-            unsigned char note[16];
-            if (pread(fd, note, sizeof(note), (off_t)(ph[i].offset + at)) != (ssize_t)sizeof(note)) break;
-            uint32_t namesz = rd32(note), descsz = rd32(note + 4);
-            if (namesz == 4 && memcmp(note + 12, "Go\0\0", 4) == 0) return 1;
-            uint64_t next = at + 12 + (((uint64_t)namesz + 3) & ~3ull) + (((uint64_t)descsz + 3) & ~3ull);
-            if (next <= at || next > ph[i].filesz) break;
-            at = next;
-        }
-    }
+    for (int i = 0; i < n; i++)
+        if (ph[i].type == 4 /* PT_NOTE */ && elf_note_is_go(fd, ph[i].offset, ph[i].filesz)) return 1;
     return elf_has_go_section(fd);
 }
 
