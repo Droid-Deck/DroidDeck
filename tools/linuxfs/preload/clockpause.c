@@ -7,6 +7,7 @@
 #include <semaphore.h>
 #include <stdint.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -288,6 +289,35 @@ __attribute__((visibility("hidden"))) int dd_clock_syscall(long number, const lo
   return 0;
 }
 
+struct cp_ntsync_wait {
+  uint64_t timeout;
+  uint64_t objs;
+  uint32_t count;
+  uint32_t index;
+  uint32_t flags;
+  uint32_t owner;
+  uint32_t alert;
+  uint32_t pad;
+};
+
+#define CP_NTSYNC_WAIT_ANY _IOWR('N', 0x82, struct cp_ntsync_wait)
+#define CP_NTSYNC_WAIT_ALL _IOWR('N', 0x83, struct cp_ntsync_wait)
+#define CP_NTSYNC_WAIT_REALTIME 1u
+
+// The kernel's ntsync compares a wait's absolute deadline with its own monotonic clock.
+__attribute__((visibility("hidden"))) int dd_clock_ntsync_wait(int (*real)(int, unsigned long, void *), int fd,
+                                                               unsigned long request, void *arg, int *rc) {
+  struct cp_ntsync_wait *wait = arg, moved;
+  int64_t shift;
+  if ((request != CP_NTSYNC_WAIT_ANY && request != CP_NTSYNC_WAIT_ALL) || !wait || !(shift = cp_offset())) return 0;
+  moved = *wait;
+  if ((moved.flags & CP_NTSYNC_WAIT_REALTIME) || moved.timeout >= UINT64_MAX - (uint64_t)shift) return 0;
+  moved.timeout += (uint64_t)shift;
+  *rc = real(fd, request, &moved);
+  wait->index = moved.index;
+  return 1;
+}
+
 #else
 
 __attribute__((visibility("hidden"))) int dd_clock_syscall(long number, const long *args, long (*real)(long, ...), long *ret) {
@@ -295,6 +325,16 @@ __attribute__((visibility("hidden"))) int dd_clock_syscall(long number, const lo
   (void)args;
   (void)real;
   (void)ret;
+  return 0;
+}
+
+__attribute__((visibility("hidden"))) int dd_clock_ntsync_wait(int (*real)(int, unsigned long, void *), int fd,
+                                                               unsigned long request, void *arg, int *rc) {
+  (void)real;
+  (void)fd;
+  (void)request;
+  (void)arg;
+  (void)rc;
   return 0;
 }
 
