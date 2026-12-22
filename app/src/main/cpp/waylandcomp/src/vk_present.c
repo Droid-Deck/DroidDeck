@@ -1227,6 +1227,7 @@ static void release_lost_device(void) {
         if (g_flight[i].finished) g_vk.DestroySemaphore(g_dev, g_flight[i].finished, NULL);
     }
     memset(g_flight, 0, sizeof(g_flight));
+    g_flights_out += FLIGHTS;   /* An older serial must not name one of the next device's fences. */
     g_flights_state = g_gpu_export_failed = g_unsettled = 0;
     if (g_fence) g_vk.DestroyFence(g_dev, g_fence, NULL);
     g_fence = VK_NULL_HANDLE;

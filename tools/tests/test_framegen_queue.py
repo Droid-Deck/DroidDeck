@@ -332,9 +332,12 @@ class FramegenQueueTest(unittest.TestCase):
         self.check('backlog-cancel')
 
     def test_first_accepted_picture_retires_the_older_waiting_original(self):
-        for case in ('backlog-none', 'backlog-partial', 'backlog-all'):
+        for case in ('backlog-none', 'backlog-partial', 'backlog-all', 'backlog-original'):
             with self.subTest(case=case):
                 self.check(case)
+
+    def test_a_serial_from_before_a_device_recovery_does_not_name_a_new_fence(self):
+        self.check('gpu-query-recovered')
 
     def test_failed_replacement_keeps_a_completed_crop_unless_both_are_cancelled(self):
         self.check('backlog-replacement')

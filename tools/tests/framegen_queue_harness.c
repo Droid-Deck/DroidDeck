@@ -6,6 +6,7 @@
 struct vkp_image;
 struct vkp_image *test_image(uintptr_t image, int dmabuf);
 void present_setup(void);
+void present_recover(void);
 void use_fifo_backdrop(void);
 int layer_covered(void);
 int send_npu_output(void);
@@ -56,6 +57,11 @@ void present_setup(void) {
     g_vk.CreateSemaphore(g_dev, &si, NULL, &g_wait_sem);
     g_vk.CreateFence(g_dev, &fi, NULL, &g_fence);
     g_vk.AllocateCommandBuffers(g_dev, &ai, g_cmds);
+}
+void present_recover(void) {
+    g_dev_state = -2;
+    release_lost_device();
+    present_setup();
 }
 
 #elif defined(PART_LAYER)
@@ -1116,6 +1122,27 @@ static void gpu_query_failure(void) {
     probe_failure = VK_SUCCESS;
 }
 
+static void lost_fence(VkDevice d, VkFence f, const VkAllocationCallbacks *a) {}
+static void lost_sem(VkDevice d, VkSemaphore s, const VkAllocationCallbacks *a) {}
+static void lost_device(VkDevice d, const VkAllocationCallbacks *a) {}
+static void gpu_query_recovered(void) {
+    frame();
+    const uint64_t old = vkp_output_serial();
+    assert(vkp_output_status(old, 0) == VK_TIMEOUT);
+    finish(1);
+    g_vk.DestroyFence = lost_fence;
+    g_vk.DestroySemaphore = lost_sem;
+    g_vk.DestroyDevice = lost_device;
+    present_recover();
+    assert(vkp_queue_supported() && vkp_output_status(old, 0) == VK_ERROR_UNKNOWN);
+    gpu_query_error = 1;
+    sc_layer_queue_pump(0);
+    assert(!nshown && sc_layer_queue_fd() < 0);
+    frame();
+    between(1);
+    assert(nshown == 3 && shown[2] == 29);
+}
+
 static void gpu_query_pending(int request, int cancel) {
     struct surface s = {0};
     tracked_frame(&s, request);
@@ -1974,6 +2001,28 @@ static void backlog_submission(int failure) {
     assert(presented == (failure == 1 ? 1 : failure == 2 ? 0 : 2));
 }
 
+static void backlog_original(void) {
+    struct surface s = {0};
+    generations = 0;
+    for (int i = 0; i < 8; i++) {
+        tracked_frame(&s, 0);
+        finish(1);
+        sc_layer_queue_pump(0);
+    }
+    tracked_frame(&s, 1);
+    finish(1);
+    sc_layer_queue_pump(0);
+    assert(nshown == 8 && sc_layer_queue_needs_retry());
+    tracked_frame(&s, 2);
+    /* Room for both by the time the newer one is ready. */
+    refresh(); refresh();
+    finish(1);
+    sc_layer_queue_pump(0);
+    assert(nshown == 9 && shown[8] == 109 && discarded == 1 && !sc_layer_queue_needs_retry());
+    drain();
+    assert(nshown == 9 && presented == 2 && discarded == 1);
+}
+
 static void backlog_replacement(int cancel) {
     struct surface s = {0};
     generations = 0;
@@ -2111,10 +2160,12 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "backlog-none")) backlog_submission(1);
     else if (!strcmp(name, "backlog-partial")) backlog_submission(2);
     else if (!strcmp(name, "backlog-all")) backlog_submission(0);
+    else if (!strcmp(name, "backlog-original")) backlog_original();
     else if (!strcmp(name, "backlog-cancel-both")) backlog_replacement(1);
     else if (!strcmp(name, "display-mode-switch")) display_mode_switch();
     else if (!strcmp(name, "backlog-cancel")) backlog_crop(1);
     else if (!strcmp(name, "gpu-query")) gpu_query_failure();
+    else if (!strcmp(name, "gpu-query-recovered")) gpu_query_recovered();
     else if (!strcmp(name, "gpu-pending")) gpu_query_pending(1, 0);
     else if (!strcmp(name, "gpu-pending-no-request")) gpu_query_pending(0, 0);
     else if (!strcmp(name, "gpu-pending-cancel")) gpu_query_pending(1, 1);
