@@ -159,7 +159,7 @@ class CurseForgeAppTest {
         assertTrue(text.startsWith("(() => { const w = require('electron').BrowserWindow.getAllWindows()"))
         assertTrue(text.contains("desktop.html"))
         assertTrue(text.contains("executeJavaScript("))
-        assertTrue(text.contains("let m = globalThis.__droiddeckServices; if (!m || !m[\\\"ProjectAppService\\\"]) m = globalThis.__droiddeckServices = "))
+        assertTrue(text.contains("let m = globalThis.__droiddeckServices; if (!m || !m[\\\"ProjectAppService\\\"] || !m[\\\"CoreService\\\"]) m = globalThis.__droiddeckServices = "))
         assertFalse(text.contains("show()"))
         val probe = CurseForgeApp.expression("InstalledProjectsAppService", "installAddon", null)
         assertFalse(probe.contains("await s["))

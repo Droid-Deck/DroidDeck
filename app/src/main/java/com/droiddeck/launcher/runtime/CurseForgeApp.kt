@@ -96,8 +96,9 @@ object CurseForgeApp {
         val name = JSONObject.quote(method)
         val run = if (args == null) "true" else "($pick)(await s[$name](...$args))"
         val key = JSONObject.quote(service)
+        val core = if (connect && args != null) " || !m[$CORE]" else ""
         val link = if (connect && args != null) "const c = m[$CORE]; if (!c || typeof c.connect !== 'function') return { missing: true }; await c.connect(); " else ""
-        val inner = "(async () => { let m = globalThis.$CACHE; if (!m || !m[$key]) m = globalThis.$CACHE = $SERVICES; const s = m[$key]; " +
+        val inner = "(async () => { let m = globalThis.$CACHE; if (!m || !m[$key]$core) m = globalThis.$CACHE = $SERVICES; const s = m[$key]; " +
             "if (!s || typeof s[$name] !== 'function') return { missing: true }; " +
             link + "return { value: $run }; })()"
         return "(() => { const w = require('electron').BrowserWindow.getAllWindows()" +
