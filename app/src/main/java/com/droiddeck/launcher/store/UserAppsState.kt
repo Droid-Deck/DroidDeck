@@ -81,7 +81,10 @@ object UserAppsState {
      */
     fun launch(context: Context, target: UserApps.App, launch: () -> Unit): Boolean {
         if (workingKey == target.key) {
-            if (waitingLaunch == null) return false
+            if (waitingLaunch == null) {
+                Toast.makeText(context, context.getString(R.string.add_app_busy, target.name), Toast.LENGTH_LONG).show()
+                return false
+            }
             waitingLaunch = launch
             return true
         }

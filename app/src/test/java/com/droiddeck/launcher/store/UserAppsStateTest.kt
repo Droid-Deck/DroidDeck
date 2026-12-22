@@ -28,6 +28,20 @@ class UserAppsStateTest {
         assertEquals(listOf("again"), launched)
     }
 
+    @Test fun aLaunchDuringOtherWorkOnTheAppSaysWhatItWaitsFor() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val app = UserApps.App("appimage:busy", UserApps.Kind.APPIMAGE, "Busy", null, null, "/run", emptyList())
+        set("setWorkingKey", String::class.java, app.key)
+        try {
+            var launched = false
+            assertEquals(false, UserAppsState.launch(context, app) { launched = true })
+            assertEquals(false, launched)
+            assertEquals(context.getString(com.droiddeck.launcher.R.string.add_app_busy, "Busy"), org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+        } finally {
+            set("setWorkingKey", String::class.java, null)
+        }
+    }
+
     @Test fun whatACheckFoundIsDroppedForThatAppOnly() {
         val other = UserApps.UpdateCheck.Current("3")
         set("setUpdates", Map::class.java, mapOf("appimage:a" to UserApps.UpdateCheck.Current("1"), "appimage:b" to other))
