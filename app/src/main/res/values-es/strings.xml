@@ -892,6 +892,10 @@
     <string name="setup_gpu_untested">GPU sin probar</string>
     <string name="setup_gpu_unsupported">GPU no compatible</string>
     <string name="setup_gpu_bridged">GPU a través del puente Mali</string>
+    <string name="setup_gpu_venus">GPU mediante Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s mediante la virtualización Vulkan de Venus</string>
+    <string name="setup_gpu_open_driver">GPU mediante controlador abierto</string>
+    <string name="setup_gpu_open_driver_detail">%s mediante el controlador de GPU abierto seleccionado</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">No hay un motor gráfico compatible disponible; %1$s puede mostrar una pantalla negra</string>
@@ -4109,6 +4113,8 @@
     <string name="session_end_steam_try_x64">Puedes probar Ajustes de Steam → Cliente de Steam → x86-64 (experimental). Requiere una descarga adicional y puede ir más lento.</string>
     <string name="session_end_fex_kernel">Los programas x86 y el cliente de Steam x86-64 se ejecutan mediante FEX, que no puede funcionar porque el kernel de Linux de este dispositivo (%1$s) no expone los registros de identificación de CPU (falta cpuid).</string>
     <string name="session_end_vulkan_device">El controlador gráfico de Linux no ha encontrado un dispositivo Vulkan utilizable. Comprueba que el controlador de GPU de Linux seleccionado sea compatible con esta GPU.</string>
+    <string name="session_end_gpu_device_lost">El controlador gráfico ha dejado de responder (VK_ERROR_DEVICE_LOST). Prueba a desactivar la presentación sin copia o a limitar la tasa de fotogramas.</string>
+    <string name="session_end_gpu_device_lost_venus">El controlador gráfico ha dejado de responder (VK_ERROR_DEVICE_LOST). Prueba a activar Mali (Venus) en la configuración, desactivar la presentación sin copia o limitar la tasa de fotogramas.</string>
     <string name="session_end_gpu_unsupported">Esta sesión no puede iniciarse porque esta GPU no tiene un controlador Vulkan de Linux compatible en la configuración actual. Los controladores Turnip de Adreno no pueden habilitar la compatibilidad con GPU MediaTek/Mali.</string>
     <string name="session_end_inet_blocked">Android está bloqueando el acceso a la red de DroidDeck, lo que también impide las conexiones locales internas de Steam. Permite el acceso a la red o a los datos móviles para DroidDeck en Información de la aplicación e inténtalo de nuevo.</string>
     <string name="setup_group_memory">Memoria</string>

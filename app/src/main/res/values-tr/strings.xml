@@ -889,6 +889,10 @@
     <string name="setup_gpu_untested">Test edilmemiş GPU</string>
     <string name="setup_gpu_unsupported">GPU desteklenmiyor</string>
     <string name="setup_gpu_bridged">Mali köprüsü üzerinden GPU</string>
+    <string name="setup_gpu_venus">Mali (Venus) üzerinden GPU</string>
+    <string name="setup_gpu_venus_detail">Venus Vulkan sanallaştırması üzerinden %s</string>
+    <string name="setup_gpu_open_driver">Açık sürücü üzerinden GPU</string>
+    <string name="setup_gpu_open_driver_detail">Seçilen açık GPU sürücüsü üzerinden %s</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">%1$s için uyumlu bir grafik arka ucu yok. Steam siyah ekran gösterebilir.</string>
@@ -4066,6 +4070,8 @@
     <string name="session_end_steam_try_x64">Steam ayarları → Steam istemcisi → x86-64 (deneysel) seçeneğini deneyebilirsiniz. Ek bir indirme gerektirir ve daha yavaş çalışabilir.</string>
     <string name="session_end_fex_kernel">x86 programları ve x86-64 Steam istemcisi FEX üzerinden çalışır; bu cihazın Linux çekirdeği (%1$s) CPU kimlik kayıtlarını sunmadığı için FEX çalışamaz (cpuid eksik).</string>
     <string name="session_end_vulkan_device">Linux grafik sürücüsü kullanılabilir bir Vulkan cihazı bulamadı. Seçilen Linux GPU sürücüsünün bu GPU\'yu desteklediğini kontrol edin.</string>
+    <string name="session_end_gpu_device_lost">Grafik sürücüsü yanıt vermeyi bıraktı (VK_ERROR_DEVICE_LOST). Kopyasız sunumu kapatmayı veya kare hızını sınırlamayı deneyin.</string>
+    <string name="session_end_gpu_device_lost_venus">Grafik sürücüsü yanıt vermeyi bıraktı (VK_ERROR_DEVICE_LOST). Kurulumda Mali (Venus) seçeneğini açmayı, kopyasız sunumu kapatmayı veya kare hızını sınırlamayı deneyin.</string>
     <string name="session_end_gpu_unsupported">Bu GPU için geçerli kurulumda uyumlu bir Linux Vulkan sürücüsü olmadığından bu oturum başlatılamıyor. Adreno Turnip sürücüleri MediaTek/Mali GPU\'lar için destek sağlayamaz.</string>
     <string name="session_end_inet_blocked">Android, DroidDeck\'in ağ erişimini engelliyor; bu durum Steam\'in dahili yerel bağlantılarını da durduruyor. Uygulama bilgileri içinden DroidDeck için ağ veya mobil veri erişimine izin verip tekrar deneyin.</string>
     <string name="setup_group_memory">Bellek</string>

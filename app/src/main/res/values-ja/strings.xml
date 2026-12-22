@@ -886,6 +886,10 @@
     <string name="setup_gpu_untested">未テストのGPU</string>
     <string name="setup_gpu_unsupported">GPUはサポートされていません</string>
     <string name="setup_gpu_bridged">Mali ブリッジ経由の GPU</string>
+    <string name="setup_gpu_venus">Mali (Venus) 経由の GPU</string>
+    <string name="setup_gpu_venus_detail">%s（Venus の Vulkan 仮想化経由）</string>
+    <string name="setup_gpu_open_driver">オープンドライバー経由の GPU</string>
+    <string name="setup_gpu_open_driver_detail">%s（選択したオープン GPU ドライバー経由）</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s：%2$s</string>
     <string name="setup_gpu_unsupported_detail">利用できる互換グラフィックスバックエンドがありません。%1$sでは画面が真っ暗になる可能性があります。</string>
@@ -4037,6 +4041,8 @@
     <string name="session_end_steam_try_x64">Steamの設定 → Steamクライアント → x86-64（試験運用）を試すことができます。追加のダウンロードが必要で、動作が遅くなる場合があります。</string>
     <string name="session_end_fex_kernel">x86プログラムとx86-64版SteamクライアントはFEXで動作しますが、このデバイスのLinuxカーネル（%1$s）はCPU IDレジスタ（cpuid）を公開しないため、FEXは動作できません。</string>
     <string name="session_end_vulkan_device">Linuxグラフィックスドライバーが使用可能なVulkanデバイスを見つけられませんでした。選択したLinux GPUドライバーがこのGPUに対応しているか確認してください。</string>
+    <string name="session_end_gpu_device_lost">グラフィックスドライバーが応答しなくなりました (VK_ERROR_DEVICE_LOST)。ゼロコピー表示をオフにするか、フレームレートを制限してください。</string>
+    <string name="session_end_gpu_device_lost_venus">グラフィックスドライバーが応答しなくなりました (VK_ERROR_DEVICE_LOST)。セットアップで Mali (Venus) を有効にするか、ゼロコピー表示をオフにするか、フレームレートを制限してください。</string>
     <string name="session_end_gpu_unsupported">現在の構成ではこのGPUに対応するLinux Vulkanドライバーがないため、このセッションを開始できません。Adreno TurnipドライバーではMediaTek/Mali GPUに対応させることはできません。</string>
     <string name="session_end_inet_blocked">Android が DroidDeck のネットワークアクセスをブロックしているため、Steam の内部ローカル接続も停止しています。アプリ情報で DroidDeck のネットワークまたはモバイルデータ通信を許可してから、もう一度お試しください。</string>
     <string name="tracking_recovery_look">明るい部屋でゆっくりと周囲を見回してください。\nトラッキングカメラを遮るものがないように、家具などの見えるものに顔を向けてください。</string>
