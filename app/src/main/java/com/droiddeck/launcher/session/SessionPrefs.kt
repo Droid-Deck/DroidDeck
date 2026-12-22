@@ -1706,21 +1706,21 @@ object SessionPrefs {
         SessionDisplay.followScale(resolutionChoice(context, mode, panel, false, nativeSteamDefault)) to
             SessionDisplay.followScale(resolutionChoice(context, mode, panel, true, nativeSteamDefault))
 
-    private const val LOW_RAM_MB = 9L * 1024
+    internal const val LOW_RAM_BYTES = 9L shl 30
 
-    private fun totalRamMb(context: Context): Long = runCatching {
+    private fun totalRamBytes(context: Context): Long = runCatching {
         val info = android.app.ActivityManager.MemoryInfo()
         context.getSystemService(android.app.ActivityManager::class.java)?.getMemoryInfo(info)
-        info.totalMem shr 20
+        info.totalMem
     }.getOrDefault(0L)
 
-    internal fun allowNativeSteamDefault(totalRamMb: Long): Boolean = totalRamMb !in 1L..LOW_RAM_MB
+    internal fun allowNativeSteamDefault(totalRamBytes: Long): Boolean = totalRamBytes !in 1L..LOW_RAM_BYTES
 
     fun resolutionStored(
         context: Context, mode: String, panel: Pair<Int, Int>, portrait: Boolean, nativeSteamDefault: Boolean = true,
     ): String {
         val steam = mode == SessionService.MODE_STEAM
-        val panelDefault = steam && nativeSteamDefault && allowNativeSteamDefault(totalRamMb(context))
+        val panelDefault = steam && nativeSteamDefault && allowNativeSteamDefault(totalRamBytes(context))
         if (!portrait) return landscapeResolutionStored(context, mode, panel, panelDefault)
         val fallback = when {
             panelDefault -> SessionDisplay.MATCH_SCREEN

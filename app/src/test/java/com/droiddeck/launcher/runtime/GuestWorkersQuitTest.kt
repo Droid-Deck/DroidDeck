@@ -48,11 +48,11 @@ class GuestWorkersQuitTest {
 
     @Test
     fun launchWorkersScaleDownOnEightGbAndSmallerDevices() {
-        assertEquals(4, GuestWorkers.launchWorkersForRamMb(4096))
-        assertEquals(4, GuestWorkers.launchWorkersForRamMb(7500))
-        assertEquals(4, GuestWorkers.launchWorkersForRamMb(GuestWorkers.LOW_RAM_THRESHOLD_MB))
-        assertEquals(16, GuestWorkers.launchWorkersForRamMb(GuestWorkers.LOW_RAM_THRESHOLD_MB + 1))
-        assertEquals(16, GuestWorkers.launchWorkersForRamMb(12_000))
-        assertEquals(16, GuestWorkers.launchWorkersForRamMb(0))
+        assertEquals(4, GuestWorkers.launchWorkersForRamBytes(4096L shl 20))
+        assertEquals(4, GuestWorkers.launchWorkersForRamBytes(7500L shl 20))
+        assertEquals(4, GuestWorkers.launchWorkersForRamBytes(GuestWorkers.LOW_RAM_THRESHOLD_BYTES))
+        assertEquals(16, GuestWorkers.launchWorkersForRamBytes(GuestWorkers.LOW_RAM_THRESHOLD_BYTES + 1L))
+        assertEquals(16, GuestWorkers.launchWorkersForRamBytes(12_000L shl 20))
+        assertEquals(16, GuestWorkers.launchWorkersForRamBytes(0L))
     }
 }

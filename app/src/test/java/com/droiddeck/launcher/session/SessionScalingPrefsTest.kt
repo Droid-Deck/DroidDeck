@@ -157,10 +157,12 @@ class SessionScalingPrefsTest {
     }
 
     @Test fun lowRamDevicesDefaultSteamTo720pWithoutOverridingExplicitChoices() {
-        assertFalse(SessionPrefs.allowNativeSteamDefault(4096))
-        assertFalse(SessionPrefs.allowNativeSteamDefault(7500))
-        assertTrue(SessionPrefs.allowNativeSteamDefault(11_500))
-        assertTrue(SessionPrefs.allowNativeSteamDefault(0))
+        assertFalse(SessionPrefs.allowNativeSteamDefault(4096L shl 20))
+        assertFalse(SessionPrefs.allowNativeSteamDefault(7500L shl 20))
+        assertFalse(SessionPrefs.allowNativeSteamDefault(SessionPrefs.LOW_RAM_BYTES))
+        assertTrue(SessionPrefs.allowNativeSteamDefault(SessionPrefs.LOW_RAM_BYTES + 1L))
+        assertTrue(SessionPrefs.allowNativeSteamDefault(11_500L shl 20))
+        assertTrue(SessionPrefs.allowNativeSteamDefault(0L))
 
         val context = RuntimeEnvironment.getApplication()
         val am = context.getSystemService(ActivityManager::class.java)!!

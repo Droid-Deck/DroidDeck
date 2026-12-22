@@ -215,7 +215,7 @@ _dd_pids=(10 20) _dd_client=(10 20) _dd_game=1 _dd_focus=0 _dd_saving=500
 '''
 
     def relieve(self, body):
-        return self.run_policy(self.RELIEVE + body, 'dd_memory_relieve', 'dd_memory_note', 'dd_largest_first', 'dd_trim_group')
+        return self.run_policy(self.RELIEVE + body, 'dd_memory_relieve', 'dd_memory_note', 'dd_largest_first', 'dd_trim_group', 'dd_game_focused')
 
     def test_a_fall_trims_the_client_behind_a_game_by_what_zram_gives_back(self):
         self.assertEqual(['trim:2:326:10 20', f'{196 * MB} {334506 * 600 // 1000} 334506'], self.relieve(
@@ -340,6 +340,18 @@ _dd_pids=(10 20) _dd_client=(10 20) _dd_game=1 _dd_focus=0 _dd_saving=500
             with self.subTest(state=state):
                 self.assertEqual(['step:memory: available 400 MB and zRAM has no room left'], self.relieve(
                     f'{state}\n' + self.sample(total=7168, available=400, zram=(6144, 4200)) + 'relieve 400\n'))
+
+    def test_low_ram_forced_reclaim_rechecks_live_focus_before_past_two_fifths_reserve(self):
+        launch_dir = self.root / 'launch'
+        (launch_dir / 'agent').mkdir(parents=True)
+        focus_file = launch_dir / 'agent' / 'focus.json'
+        focus_file.write_text('{"focusedApp":769}\n')
+        setup = f'DD_LAUNCH_DIR={launch_dir} _dd_apps=" 400 " _dd_game=1 _dd_focus=0\n'
+        self.assertEqual(['step:memory: available 400 MB and zRAM has no room left'], self.relieve(
+            setup + self.sample(total=7168, available=400, zram=(6144, 4200)) + 'relieve 400\n'))
+        focus_file.write_text('{"focusedApp":400}\n')
+        self.assertEqual(['trim:3:826:10 20'], self.relieve(
+            setup + self.sample(total=7168, available=400, zram=(6144, 4200)) + f'paged={128 * MB}; relieve 400\n'))
 
     def test_low_ram_forced_reclaim_still_stops_at_one_eighth_reserve(self):
         self.assertEqual(['step:memory: available 400 MB and zRAM has no room left'], self.relieve(

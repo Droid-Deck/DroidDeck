@@ -477,7 +477,7 @@ object GuestWorkers {
     // seconds: bound ahead while the client starts it, not forked while the game draws its first frames.
     private const val LAUNCH_WORKERS = 16
     private const val LOW_RAM_LAUNCH_WORKERS = 4
-    internal const val LOW_RAM_THRESHOLD_MB = 9L * 1024
+    internal const val LOW_RAM_THRESHOLD_BYTES = 9L shl 30
     private const val LAUNCH_MS = 20_000L
     @Volatile private var launchUntil = 0L
     private val launches = java.util.concurrent.atomic.AtomicInteger()
@@ -777,19 +777,19 @@ object GuestWorkers {
         }, "guest-worker-warm").apply { isDaemon = true; start() }
     }
 
-    internal fun launchWorkersForRamMb(totalRamMb: Long): Int =
-        if (totalRamMb in 1L..LOW_RAM_THRESHOLD_MB) LOW_RAM_LAUNCH_WORKERS else LAUNCH_WORKERS
+    internal fun launchWorkersForRamBytes(totalRamBytes: Long): Int =
+        if (totalRamBytes in 1L..LOW_RAM_THRESHOLD_BYTES) LOW_RAM_LAUNCH_WORKERS else LAUNCH_WORKERS
 
-    private fun totalRamMb(context: Context): Long = runCatching {
+    private fun totalRamBytes(context: Context): Long = runCatching {
         val info = ActivityManager.MemoryInfo()
         context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info)
-        info.totalMem shr 20
+        info.totalMem
     }.getOrDefault(0L)
 
     /** A game is about to start: workers bound ahead, back to [WARM_WORKERS] once it is up. */
     fun expectLaunch(context: Context) {
         val app = context.applicationContext
-        val target = launchWorkersForRamMb(totalRamMb(app))
+        val target = launchWorkersForRamBytes(totalRamBytes(app))
         val raised = synchronized(slots) { (warmTarget > 0).also { if (it) warmTarget = target } }
         if (!raised) return
         launchUntil = android.os.SystemClock.elapsedRealtime() + LAUNCH_MS
