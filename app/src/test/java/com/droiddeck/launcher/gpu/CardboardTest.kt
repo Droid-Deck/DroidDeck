@@ -122,6 +122,27 @@ class CardboardTest {
         }
     }
 
+    @Test fun androidXrReentryRetriesOnlyPendingOwnersAndKeepsUnconfirmedStops() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val original = java.util.UUID.randomUUID().toString()
+        val next = java.util.UUID.randomUUID().toString()
+        SteamVr.recoverAndroidXrStops(context) { error("no shutdown requested") }
+        SteamVr.rememberAndroidXrStop(context, original)
+        val attempts = mutableListOf<String>()
+        SteamVr.recoverAndroidXrStops(context) {
+            attempts.add(it)
+            false
+        }
+        SteamVr.recoverAndroidXrStops(context) {
+            attempts.add(it)
+            SteamVr.rememberAndroidXrStop(context, next)
+            true
+        }
+        SteamVr.recoverAndroidXrStops(context) { attempts.add(it) }
+        SteamVr.recoverAndroidXrStops(context) { error("already confirmed") }
+        assertEquals(listOf(original, original, next), attempts)
+    }
+
     @Test fun xrCleanupRetriesOnlyForTheOriginalSessionAndStopsAtTheLimit() {
         var calls = 0
         assertTrue(SteamVr.retryXrCleanup({ true }, {}) { ++calls == 2 })

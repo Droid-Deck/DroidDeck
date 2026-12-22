@@ -1244,13 +1244,28 @@ def legacy_runtime_predates(requested, proc=Path("/proc"), require_server=False,
     return older_server or (not require_server and not later_compositor)
 
 
+def legacy_helper_holds_lock(pid, lock):
+    # flock(1) can exit while its shell still owns the locked file description.
+    entry = Path("/proc") / str(pid)
+    try:
+        for fd in (entry / "fd").iterdir():
+            if fd.samefile(lock.name):
+                info = (entry / "fdinfo" / fd.name).read_text()
+                if any(line.startswith("lock:") and line.split()[2:5] == ["FLOCK", "ADVISORY", "WRITE"]
+                       for line in info.splitlines()):
+                    return True
+    except OSError:
+        pass
+    return False
+
+
 def legacy_menu_action(helper, action, requested, timeout):
     import fcntl
 
     state = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "droiddeck-steamvr"
     state.mkdir(parents=True, exist_ok=True)
-    # Legacy Start takes start.lock itself. Serialize menu operations across that handoff.
-    with (state / "menu.lock").open("a") as menu, (state / "start.lock").open("a") as lock:
+    with (state / "menu.lock").open("a") as menu, (state / "start.lock").open("a") as lock, \
+            (state / "menu-start.lock").open("a") as start_lock:
         deadline = time.monotonic() + min(2, timeout / 2)
         custom = helper != VR_HELPER
         # A legacy override may need Stop to cancel a launch that still owns start.lock.
@@ -1265,6 +1280,18 @@ def legacy_menu_action(helper, action, requested, timeout):
                     if remaining <= 0:
                         return None, ""
                     time.sleep(min(0.05, remaining))
+        pending = state / "menu-starting"
+        starting = None
+        try:
+            fcntl.flock(start_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if not custom or action == "start":
+                return None, ""
+            starting = json.loads(pending.read_text())
+            if starting[0] != helper:
+                return None, ""
+            if requested < starting[1]:
+                return 0, ""
         started = state / "started-ns"
         stopped = state / "stopped-ns"
         launch = state / "menu-launch-ns"
@@ -1281,11 +1308,20 @@ def legacy_menu_action(helper, action, requested, timeout):
             with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                   env=env, start_new_session=custom) as child:
                 try:
+                    if custom:
+                        # Stop must be able to cancel a blocking Start. Keep other Starts serialized.
+                        write_json(pending, [helper, requested, child.pid])
+                        fcntl.flock(menu, fcntl.LOCK_UN)
                     stdout, stderr = child.communicate(timeout=timeout)
-                except subprocess.TimeoutExpired:
+                except (OSError, subprocess.TimeoutExpired):
                     child.kill()
                     raise
                 done = subprocess.CompletedProcess(args, child.returncode, stdout, stderr)
+            if custom:
+                fcntl.flock(menu, fcntl.LOCK_EX)
+                if (stopped.exists() and requested <= int(stopped.read_text())) or (
+                        started.exists() and requested < int(started.read_text())):
+                    return 75, ""
             # The original helper reports a lost start.lock race as success.
             if done.returncode == 0 and done.stdout.strip() == b"SteamVR start already in progress":
                 return 75, ""
@@ -1312,15 +1348,19 @@ def legacy_menu_action(helper, action, requested, timeout):
             offset = time.time_ns() - time.clock_gettime_ns(time.CLOCK_BOOTTIME)
             # A clock rollback can put an existing marker in the future. Require boot-clock evidence.
             require_server = marked >= requested + offset
-        if custom and require_server:
+        if custom:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
+                if not starting or not legacy_helper_holds_lock(starting[2], lock):
+                    return None, ""
                 require_server = False
             else:
                 fcntl.flock(lock, fcntl.LOCK_UN)
         session = None
-        if custom and latest_stop < launched_at <= latest_start and override.exists():
+        if starting and latest_stop < starting[1]:
+            launched_at, session = starting[1:]
+        elif custom and latest_stop < launched_at <= latest_start and override.exists():
             record = json.loads(override.read_text())
             if isinstance(record, list) and len(record) == 3 and record[:2] == [helper, launched_at]:
                 session = record[2]

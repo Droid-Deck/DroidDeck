@@ -384,7 +384,36 @@ class AgentTest(unittest.TestCase):
         self.vr_helper('case "$1" in lifecycle) echo ordered-v2 ;; stop-before) exit 1 ;; esac\n')
         self.assertNotIn("lockTimedOut", self.ask(req))
 
-    def test_legacy_override_can_cancel_a_launch_still_holding_start_lock(self):
+    def test_legacy_override_can_cancel_its_own_blocking_start(self):
+        runtime = self.dir / "runtime"
+        state = runtime / "droiddeck-steamvr"
+        self.vr_helper('state="$XDG_RUNTIME_DIR/droiddeck-steamvr"\n'
+                       'case "$1" in lifecycle) exit 2 ;; stop) touch "$state/cancel" ;; start)\n'
+                       'exec 9>"$state/start.lock"; flock -n 9 || exit 89\n'
+                       'touch "$state/active"\n'
+                       'for i in $(seq 1 400); do test ! -e "$state/cancel" || exit 0; sleep 0.02; done\n'
+                       'exit 1 ;; esac\n')
+        results = []
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime)}):
+            worker = threading.Thread(target=lambda: results.append(agent.main(["--steamvr-start", "200"])))
+            worker.start()
+            try:
+                deadline = time.monotonic() + 4
+                while not (state / "active").exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertTrue((state / "active").exists())
+                self.assertEqual(0, agent.main(["--steamvr-stop-before", "100"]))
+                self.assertFalse((state / "cancel").exists())
+                self.assertEqual(0, agent.main(["--steamvr-stop-before", "300"]))
+                self.assertTrue((state / "cancel").exists())
+            finally:
+                (state / "cancel").touch()
+                worker.join(timeout=4)
+        self.assertEqual([75], results)
+        self.assertFalse((state / "started-ns").exists())
+        self.assertEqual("300", (state / "stopped-ns").read_text())
+
+    def test_legacy_override_retries_when_an_unidentified_launch_holds_start_lock(self):
         import fcntl
         runtime = self.dir / "runtime"
         state = runtime / "droiddeck-steamvr"
@@ -394,8 +423,16 @@ class AgentTest(unittest.TestCase):
         with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime)}), (state / "start.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             (state / "active").touch()
-            self.assertEqual(0, self.ask({"kind": "vr", "action": "stop-before", "requestedAtNs": 100})["exitCode"])
-            self.assertTrue(stopped.exists())
+            request = {"kind": "vr", "action": "stop-before", "requestedAtNs": 100}
+            result = self.ask(request)
+            self.assertEqual(76, result["exitCode"])
+            self.assertTrue(result["lockTimedOut"])
+            self.assertFalse(stopped.exists())
+            self.assertFalse((state / "stopped-ns").exists())
+            (state / "started-ns").write_text("200")
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            self.assertEqual(0, self.ask(request)["exitCode"])
+            self.assertFalse(stopped.exists())
 
     def test_packaged_legacy_menu_stop_holds_the_start_lock_and_spares_replacements(self):
         import fcntl

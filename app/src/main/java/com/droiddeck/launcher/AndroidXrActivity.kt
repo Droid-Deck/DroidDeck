@@ -229,6 +229,10 @@ open class AndroidXrActivity : NativeActivity() {
                         if (!closing) leaveXr(getString(R.string.session_graphics_runtime_failed), sessionAlive())
                         return@Thread
                     }
+                    synchronized(steamVrLock) {
+                        if (closing || !sessionAlive()) return@Thread
+                        SteamVr.recoverAndroidXrStops(applicationContext)
+                    }
                     val result = SteamVr.awaitXrStart {
                         synchronized(steamVrLock) {
                             if (closing || !sessionAlive()) return@Thread

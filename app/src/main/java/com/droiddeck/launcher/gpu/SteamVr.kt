@@ -184,17 +184,40 @@ object SteamVr {
         xrStartResult(AgentGuest.call(context, request, ACTION_TIMEOUT_MS))
     }.getOrDefault(XrStart.FAILED)
 
-    internal fun stopAndroidXr(context: Context, owner: String, sessionId: String?, completed: (Boolean) -> Unit) =
-        stopXr(context, sessionId, "stop-android-xr", owner, completed)
+    private fun pendingStops(context: Context) = context.getSharedPreferences("android_xr_cleanup", Context.MODE_PRIVATE)
+
+    internal fun rememberAndroidXrStop(context: Context, owner: String) {
+        if (!pendingStops(context).edit().putBoolean(owner, true).commit())
+            android.util.Log.w("DroidDeckXR", "Could not persist pending SteamVR shutdown")
+    }
+
+    internal fun recoverAndroidXrStops(context: Context, stop: (String) -> Boolean = {
+        stopOwner(context, "stop-android-xr", it)
+    }) {
+        val pending = pendingStops(context)
+        for (owner in pending.all.keys) {
+            if (stop(owner)) pending.edit().remove(owner).commit()
+        }
+    }
+
+    internal fun stopAndroidXr(context: Context, owner: String, sessionId: String?, completed: (Boolean) -> Unit) {
+        rememberAndroidXrStop(context, owner)
+        stopXr(context, sessionId, "stop-android-xr", owner) { confirmed ->
+            if (confirmed) pendingStops(context).edit().remove(owner).commit()
+            completed(confirmed)
+        }
+    }
 
     internal fun stopQuest(context: Context, owner: String, sessionId: String?) =
         stopXr(context, sessionId, "stop-quest", owner)
 
+    private fun stopOwner(context: Context, action: String, owner: String) = runCatching {
+        succeeded(action, AgentGuest.stopOwnedXr(context, action, owner, ACTION_TIMEOUT_MS))
+    }.getOrDefault(false)
+
     private fun stopXr(context: Context, sessionId: String?, action: String, owner: String,
                        completed: (Boolean) -> Unit = {}) {
-        fun stop() = runCatching {
-            succeeded(action, AgentGuest.stopOwnedXr(context, action, owner, ACTION_TIMEOUT_MS))
-        }.getOrDefault(false)
+        fun stop() = stopOwner(context, action, owner)
         fun current() = sessionId != null && SessionState.sessionId == sessionId &&
             SessionState.running && !SessionState.stopRequested
         // The guest matches the launch owner, even if the Android session ended during the start RPC.
