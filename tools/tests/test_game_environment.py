@@ -1765,6 +1765,23 @@ class GameEnvironmentTest(unittest.TestCase):
                                             text=True, capture_output=True, check=True)
                     self.assertEqual(result.stdout.splitlines(), expected)
 
+    def test_inside_a_gamescope_session_desktop_games_hand_off_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gpu = Path(tmp) / "droiddeck-gpu"
+            shutil.copyfile(BIN.parents[3] / "desktop/droiddeck-gpu", gpu)
+            gpu.chmod(0o755)
+            launcher = Path(tmp) / "launcher"
+            setup = COMPAT["DD_DESKTOP_GPU_SETUP"].replace("/usr/local/bin/droiddeck-gpu", str(gpu))
+            launcher.write_text("#!/bin/bash\nverb=$1; shift\n" + setup + "echo \"game $verb $* LD_PRELOAD=${LD_PRELOAD-unset} saved=${DD_GPU_SAVED_LD_PRELOAD-unset}\"\n")
+            launcher.chmod(0o755)
+            env = {key: value for key, value in os.environ.items() if not key.startswith("DD_")}
+            env.update(LD_PRELOAD="overlay.so", DD_DESKTOP="1", GAMESCOPE_WAYLAND_DISPLAY="gamescope-0")
+            result = subprocess.run([str(launcher), "waitforexitandrun", "game.exe"], env=env,
+                                    text=True, capture_output=True, check=True, timeout=30)
+            lines = result.stdout.splitlines()
+            self.assertEqual(sum("already in gamescope" in line for line in lines), 1)
+            self.assertEqual(lines[-1], "game waitforexitandrun game.exe LD_PRELOAD=overlay.so saved=unset")
+
     def test_the_install_script_evaluator_gets_its_scripts_marked_first(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -3750,7 +3767,7 @@ class GameEnvironmentTest(unittest.TestCase):
         self.assertIn('dd_directaudio "$here" "$@"', COMPAT["extra_wrapper_sh"]("proton"))
         for script in (COMPAT["LAUNCHER_SH"], COMPAT["extra_wrapper_sh"]("proton")):
             subprocess.run(["bash", "-n"], input=script, text=True, check=True)
-            self.assertIn('dd_run ${DD_TASKSET:-} /usr/local/bin/droiddeck-game-env', script)
+            self.assertIn('dd_run "${DD_TASKSET[@]}" /usr/local/bin/droiddeck-game-env', script)
 
     def test_both_proton_wrappers_answer_steams_driver_query_without_wine(self):
         scripts = (COMPAT["launcher_sh"](), COMPAT["extra_wrapper_sh"]("proton"))
@@ -5301,6 +5318,165 @@ class ForeignSystemDllTest(unittest.TestCase):
             self.assertEqual([], self.run_repair(compat, proton))
             self.assertEqual(0x8664, MODULE["pe_machine"](windows / "system32/ucrtbase.dll"))
             self.assertEqual([], self.run_repair(Path(tmp) / "missing", proton))
+
+
+def wine_image(mark=b"Wine builtin DLL"):
+    return pe_image(0xAA64)[:64] + mark + pe_image(0xAA64)[64 + len(mark):]
+
+
+class OtherWineBuiltinTest(unittest.TestCase):
+    def tool(self, root, name, libraries=("kernel32.dll", "winedmo.dll"), default_pfx=True):
+        proton = Path(root) / name / "proton"
+        lib = proton.parent / "files/lib/wine"
+        for libdir in ("aarch64-windows", "i386-windows"):
+            (lib / libdir).mkdir(parents=True)
+            for library in libraries:
+                (lib / libdir / library).write_bytes(wine_image())
+        if default_pfx:
+            for folder in ("system32", "syswow64"):
+                system = proton.parent / "files/share/default_pfx_arm64/drive_c/windows" / folder
+                system.mkdir(parents=True)
+                for library in libraries:
+                    (system / library).write_bytes(wine_image())
+        return proton
+
+    def prefix(self, tmp):
+        compat = Path(tmp) / "compat"
+        windows = compat / "pfx/drive_c/windows"
+        for folder in ("system32", "syswow64"):
+            (windows / folder).mkdir(parents=True)
+        return compat, windows
+
+    def run_removal(self, compat, proton, env=None):
+        return MODULE["remove_other_wine_builtins"](str(compat), str(proton), env)
+
+    def test_libraries_another_proton_left_are_removed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = self.tool(tmp, "DroidDeck-Proton")
+            other = self.tool(tmp, "GE-Proton", ("kernel32.dll", "winedmo.dll", "mpg4c32.dll", "ir50_32.dll"))
+            compat, windows = self.prefix(tmp)
+            other_lib = other.parent / "files/lib/wine"
+            (windows / "system32/mpg4c32.dll").write_bytes(wine_image())
+            (windows / "syswow64/mpg4c32.dll").symlink_to(other_lib / "i386-windows/mpg4c32.dll")
+            (windows / "system32/IR50_32.DLL").symlink_to(Path(tmp) / "removed/files/lib/wine/aarch64-windows/ir50_32.dll")
+            (windows / "syswow64/ir50_32.dll").write_bytes(wine_image(b"Wine placeholder DLL"))
+            self.assertEqual(["system32/IR50_32.DLL", "system32/mpg4c32.dll", "syswow64/ir50_32.dll", "syswow64/mpg4c32.dll"],
+                             self.run_removal(compat, proton))
+            for folder in ("system32", "syswow64"):
+                self.assertEqual([], os.listdir(windows / folder))
+            self.assertTrue((other_lib / "i386-windows/mpg4c32.dll").is_file())
+            self.assertEqual([], self.run_removal(compat, proton))
+
+    def test_own_native_and_unrelated_files_are_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = self.tool(tmp, "DroidDeck-Proton")
+            files = proton.parent / "files"
+            (files / "lib/wine/i386-windows/winsock.dll16").write_bytes(wine_image())
+            (files / "share/default_pfx_arm64/drive_c/windows/syswow64/libvkd3d-1.dll").write_bytes(wine_image())
+            compat, windows = self.prefix(tmp)
+            kept = {
+                "system32/winedmo.dll": wine_image(),
+                "system32/KERNEL32.DLL": wine_image(),
+                "syswow64/winsock.dll": wine_image(b"Wine placeholder DLL"),
+                "syswow64/libvkd3d-1.dll": wine_image(),
+                "system32/xgameruntime.dll": wine_image(b"DroidDeck native"),
+                "system32/game_plugin.dll": pe_image(0x8664),
+                "system32/mpg4c32.dll.foreign-arch": wine_image(),
+                "system32/helper.exe": wine_image(),
+                "system32/notes.txt": b"Wine builtin DLL",
+            }
+            for name, data in kept.items():
+                (windows / name).write_bytes(data)
+            (windows / "system32/d3d11.dll").symlink_to(Path(tmp) / "dxvk/x64/d3d11.dll")
+            self.assertEqual([], self.run_removal(compat, proton))
+            for name, data in kept.items():
+                self.assertEqual(data, (windows / name).read_bytes())
+            self.assertTrue((windows / "system32/d3d11.dll").is_symlink())
+
+    def test_libraries_on_the_wine_dll_path_are_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = self.tool(tmp, "DroidDeck-Proton")
+            audio = Path(tmp) / "directaudio/lib/wine"
+            (audio / "aarch64-windows").mkdir(parents=True)
+            (audio / "aarch64-windows/winedirectaudio.drv").write_bytes(wine_image())
+            compat, windows = self.prefix(tmp)
+            link = windows / "system32/winedirectaudio.drv"
+            link.symlink_to(audio / "aarch64-windows/winedirectaudio.drv")
+            self.assertEqual([], self.run_removal(compat, proton, {"WINEDLLPATH": "%s:/missing" % audio}))
+            self.assertTrue(link.is_symlink())
+
+    def test_upscaler_bridges_and_directaudio_drivers_are_kept_whether_on_or_off(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = self.tool(tmp, "DroidDeck-Proton")
+            upscale = Path(tmp) / "droiddeck-upscale"
+            bridges = upscale / "bridges/x86_64-windows"
+            bridges.mkdir(parents=True)
+            audio = Path(tmp) / "directaudio"
+            drivers = audio / "linux-wine11/lib/wine/aarch64-windows"
+            drivers.mkdir(parents=True)
+            (drivers / "winedirectaudio.drv").write_bytes(wine_image())
+            compat, windows = self.prefix(tmp)
+            names = ("libxess.dll", "amd_fidelityfx_dx12.dll", "nvapi64.dll", "_nvngx.dll", "nvngx.dll", "nvngx_dlss.dll")
+            for name in names:
+                (bridges / name).write_bytes(wine_image())
+                (windows / "system32" / name).write_bytes(wine_image())
+            link = windows / "system32/winedirectaudio.drv"
+            link.symlink_to(drivers / "winedirectaudio.drv")
+            (windows / "system32/mpg4c32.dll").write_bytes(wine_image())
+            on = {"WINEDLLPATH": "%s:%s" % (upscale / "bridges", audio / "linux-wine11/lib/wine"),
+                  "DD_DIRECTAUDIO": str(audio)}
+            roots = {"UPSCALE_ROOT": str(upscale), "DIRECTAUDIO_ROOT": str(audio)}
+            with patch.dict(MODULE["remove_other_wine_builtins"].__globals__, roots):
+                self.assertEqual(["system32/mpg4c32.dll"], self.run_removal(compat, proton, on))
+                self.assertEqual([], self.run_removal(compat, proton, {}))
+            for name in names:
+                self.assertEqual(wine_image(), (windows / "system32" / name).read_bytes())
+            self.assertTrue(link.is_symlink())
+
+    def test_proton_without_a_default_prefix_leaves_the_prefix_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = self.tool(tmp, "Unbuilt-Proton", default_pfx=False)
+            compat, windows = self.prefix(tmp)
+            (windows / "system32/mpg4c32.dll").write_bytes(wine_image())
+            self.assertEqual([], self.run_removal(compat, proton))
+            self.assertTrue((windows / "system32/mpg4c32.dll").is_file())
+            self.assertEqual([], self.run_removal(Path(tmp) / "missing", self.tool(tmp, "DroidDeck-Proton")))
+
+    def test_wine_copies_beside_the_controller_dlls_are_kept(self):
+        copies = ("dd-directcontroller-wine-dinput.dll", "dd-directcontroller-wine-dinput8.dll",
+                  "dd-directcontroller-wine-xinput.dll")
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = self.tool(tmp, "DroidDeck-Proton")
+            compat, windows = self.prefix(tmp)
+            for folder in ("system32", "syswow64"):
+                (windows / folder / "dinput8.dll").write_bytes(pe_image(0x8664) + b"dd-directcontroller")
+                for name in copies:
+                    (windows / folder / name).write_bytes(wine_image())
+            self.assertEqual([], self.run_removal(compat, proton))
+            (windows / "syswow64/dinput8.dll").write_bytes(pe_image(0x8664))
+            self.assertEqual(["syswow64/%s" % name for name in copies], self.run_removal(compat, proton))
+            self.assertEqual(sorted(("dinput8.dll", *copies)), sorted(os.listdir(windows / "system32")))
+
+    def test_wine_ddraw_beside_d7vk_is_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = self.tool(tmp, "DroidDeck-Proton")
+            compat, windows = self.prefix(tmp)
+            (windows / "syswow64/ddraw_.dll").write_bytes(wine_image())
+            (windows / "system32/ddraw_.dll").write_bytes(wine_image())
+            self.assertEqual(["system32/ddraw_.dll"], self.run_removal(compat, proton))
+            self.assertTrue((windows / "syswow64/ddraw_.dll").is_file())
+
+    def test_prefix_heal_removes_libraries_another_proton_left(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proton = self.tool(tmp, "DroidDeck-Proton")
+            compat, windows = self.prefix(tmp)
+            (windows / "system32/mpg4c32.dll").write_bytes(wine_image())
+            (windows / "system32/winedmo.dll").write_bytes(wine_image())
+            log = io.StringIO()
+            with contextlib.redirect_stderr(log):
+                MODULE["heal_prefix"](str(compat), str(proton), {})
+            self.assertEqual(["winedmo.dll"], os.listdir(windows / "system32"))
+            self.assertIn("this Proton does not ship: system32/mpg4c32.dll", log.getvalue())
 
 
 class SharedDataHealTest(unittest.TestCase):
