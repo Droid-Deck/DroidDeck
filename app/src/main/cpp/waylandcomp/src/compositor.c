@@ -829,10 +829,22 @@ static int is_steam_client_surface(const struct surface *s) {
 }
 
 static struct surface *toplevel_by_hwnd(uint32_t hwnd) {
-    struct surface *s;
-    wl_list_for_each(s, &g_toplevels, toplevel_link)
-        if (s->hwnd == hwnd) return s;
-    return NULL;
+    struct surface *s, *found = NULL;
+    wl_list_for_each(s, &g_toplevels, toplevel_link) {
+        if (s->hwnd != hwnd) continue;
+        /* A duplicated HWND is ambiguous; never redirect layout/input to either window. */
+        if (found) return NULL;
+        found = s;
+    }
+    return found;
+}
+
+static int hwnd_claimed_elsewhere(const struct surface *s, uint32_t hwnd) {
+    if (!hwnd) return 0;
+    struct surface *other;
+    wl_list_for_each(other, &g_surfaces, link)
+        if (other != s && other->hwnd == hwnd) return 1;
+    return 0;
 }
 
 static void raise_kept_on_top(void);
@@ -2468,6 +2480,10 @@ static void desktop_set_window(struct wl_client *c, struct wl_resource *r, struc
         char name[160];
         describe(s, name, sizeof(name));
         droiddeck_log("window", "moved %s to %d,%d", name, x, y);
+    }
+    if (hwnd_claimed_elsewhere(s, hwnd)) {
+        droiddeck_log("window", "%s reported conflicting HWND %#x; keeping both claims ambiguous",
+                      client_name(c), hwnd);
     }
     s->hwnd = hwnd;
     s->x = x;
