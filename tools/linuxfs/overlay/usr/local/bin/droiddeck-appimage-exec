@@ -6,43 +6,57 @@ image=${1:?usage: droiddeck-appimage-exec <AppImage> [args...]}
 shift
 # execve() and posix_spawn() take a bare name from the current folder; "exec" here would look along PATH
 case $image in */*) ;; *) image=./$image ;; esac
-# the preload holds open the file it checked: that one is started, whatever its path leads to by now
-is_held() { [ "$1" -ef "/proc/self/fd/$held" ]; }
+# The preload holds open the file it checked: that one is read, and "image" only names it to the app
+file=$image
 if [ -n "$held" ]; then
-  case $image in /proc/*|/dev/*) named= ;; *) is_held "$image" && named=1 || named= ;; esac
-  [ -n "$named" ] || image=$(readlink "/proc/self/fd/$held")
-  is_held "$image" || image=/proc/self/fd/$held
+  file=/proc/self/fd/$held
+  case $image in /proc/*|/dev/*) image=$(readlink "$file") ;; esac
+  [ "$image" -ef "$file" ] || image=$(readlink "$file")
+  [ "$image" -ef "$file" ] || image=${image% (deleted)}
 fi
-[ -z "$held" ] || [ "$image" = "/proc/self/fd/$held" ] || exec {held}<&-
 export APPIMAGE_EXTRACT_AND_RUN=1
 unset DD_APPIMAGE_EXEC
 # on storage mounted noexec, -x fails whatever the mode
 [ -n "$held" ] || [ -x "$image" ] || [ -n "$(find -L "$image" -maxdepth 0 -perm /111 2>/dev/null)" ] || chmod +x "$image" 2>/dev/null
 if [ -x /usr/local/bin/droiddeck-fex ]; then
-  case $(od -An -tu2 -j18 -N2 "$image" 2>/dev/null | tr -d ' ') in
-    3|62) exec /usr/local/bin/droiddeck-fex run --mode on -- "$image" "$@" ;;
+  case $(od -An -tu2 -j18 -N2 "$file" 2>/dev/null | tr -d ' ') in
+    3|62)
+      # FEX and the image's own runtime find it by name
+      [ "$image" -ef "$file" ] || image=$file
+      [ -z "$held" ] || [ "$image" = "$file" ] || exec {held}<&-
+      exec /usr/local/bin/droiddeck-fex run --mode on -- "$image" "$@"
+      ;;
   esac
 fi
-if [ -n "${DDNATV_ROOT:-}" ]; then
-  [ "$image" = "/proc/self/fd/$held" ] || image=$(realpath -- "$image") || exit 127
+if [ -n "${DDNATV_ROOT:-}$held" ]; then
+  image=$(realpath -m -- "$image") || exit 127
+  [ -n "$held" ] || file=$image
   cache=${XDG_CACHE_HOME:-${HOME:-/root}/.cache}/droiddeck-appimage
   mkdir -p "$cache" || exit 1
   exec 9>"$cache/.lock"
   flock 9 || exit 1
-  state() { printf '%s\n%s' "$1" "$(TZ=UTC0 stat -Lc '%s %y' -- "$1" 2>/dev/null)"; }
+  # %i: a file that no longer has its name is told apart from the one that does
+  state() {
+    local what='%s %y %z'
+    [ "$1" -ef "$2" ] || what+=' %i'
+    printf '%s\n%s' "$1" "$(TZ=UTC0 stat -Lc "$what" -- "$2" 2>/dev/null)"
+  }
   for dir in "$cache"/*/; do
     dir=${dir%/}
     [ ! -L "$dir" ] && [ -f "$dir/source" ] || continue
-    [ "$(cat "$dir/source")" = "$(state "$(head -n 1 "$dir/source")")" ] && continue
+    name=$(head -n 1 "$dir/source")
+    [ "$(cat "$dir/source")" = "$(state "$name" "$name")" ] && continue
     (flock -n 7 && rm -rf -- "${dir:?}") 7<"$dir/source"
   done
   find "$cache" -mindepth 1 -maxdepth 1 -name '.unpack.*' -mmin +60 -exec rm -rf -- {} + 2>/dev/null
-  source=$(state "$image")
+  source=$(state "$image" "$file")
   unpacked=$cache/$(printf '%s' "$source" | md5sum | cut -c1-16)
   if [ "$(cat "$unpacked/source" 2>/dev/null)" != "$source" ] || [ ! -e "$unpacked/squashfs-root/AppRun" ]; then
     echo "== appimage: unpacking $image"
+    content() { stat -Lc '%s %y' -- "$file" 2>/dev/null; }
+    before=$(content)
     work=$(mktemp -d "$cache/.unpack.XXXXXX") || exit 1
-    if ! (cd "$work" && /usr/local/bin/droiddeck-fex extract "$image") || [ ! -e "$work/squashfs-root/AppRun" ]; then
+    if ! (cd "$work" && /usr/local/bin/droiddeck-fex extract "$file") || [ ! -e "$work/squashfs-root/AppRun" ] || [ "$(content)" != "$before" ]; then
       rm -rf -- "${work:?}"
       echo "droiddeck-appimage-exec: could not unpack $image" >&2
       exit 1
@@ -54,6 +68,17 @@ if [ -n "${DDNATV_ROOT:-}" ]; then
   exec 8<"$unpacked/source"
   flock -s 8 || exit 1
   exec 9>&-
+  [ -z "$held" ] || exec {held}<&-
+  # the folders beside the image that keep an app's data, as the shipped runtime takes them
+  if [ -n "$held" ]; then
+    for folder in share:XDG_DATA_HOME:.local/share config:XDG_CONFIG_HOME:.config cache:XDG_CACHE_HOME:.cache home:HOME:; do
+      IFS=: read -r suffix name usual <<<"$folder"
+      [ -d "$image.$suffix" ] || continue
+      real=REAL_$name
+      [ -n "${!real:-}" ] || export "$real=${!name:-${HOME:-/root}/$usual}"
+      export "$name=$image.$suffix"
+    done
+  fi
   export APPIMAGE=$image APPDIR=$unpacked/squashfs-root ARGV0=$image OWD=$PWD
   exec "$APPDIR/AppRun" "$@"
 fi

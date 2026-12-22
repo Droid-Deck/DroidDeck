@@ -198,40 +198,104 @@ class AppImageExecTest(unittest.TestCase):
         self.cache = self.dir / "cache"
         self.assertEqual(["TARGET= EXTRACT=1", "fex", "run", "--mode", "on", "--", str(self.image), "--no-gui"], self.native())
 
+    def reader(self):
+        """Unpacks an AppRun that prints what the image given to it held"""
+        self.unpacker(apprun="#!/bin/sh\ncat \"$APPDIR/read\"\nprintf '%s\\n' \"$APPIMAGE\" \"$@\"\n")
+        self.fex.write_text(self.fex.read_text() + "tail -c 6 \"$2\" > squashfs-root/read\necho >> squashfs-root/read\n")
+
+    def held_launch(self, held, **extra):
+        out = self.launch(held=held, XDG_CACHE_HOME=str(self.cache), **extra)
+        return out[1:] if out and out[0].startswith("== ") else out
+
+    def image_of(self, text):
+        self.image.unlink(missing_ok=True)
+        self.machine(183)
+        self.image.write_bytes(self.image.read_bytes() + text)
+        os.utime(self.image, (1, 1))
+
     def test_the_file_the_preload_checked_is_started_wherever_its_path_leads(self):
-        started = ["TARGET=%s EXTRACT=1" % self.image, "uruntime", "--no-gui"]
-        other = self.dir / "other"
-        other.write_text("#!/bin/sh\necho other\n")
+        self.reader()
+        self.image_of(b"first.")
         with self.image.open("rb") as held:
-            self.assertEqual(started, self.launch(held=held))
-            self.assertEqual(started, self.launch(image=other, held=held))
-            self.assertEqual(started, self.launch(image="/proc/self/fd/99", held=held))
+            for given in (self.image, "/proc/self/fd/99", self.dir / "other"):
+                with self.subTest(given=given):
+                    self.assertEqual(["first.", str(self.image), "--no-gui"], self.held_launch(held, image=given))
+            # replaced by one of the same size and time, which the app is still named by
+            self.image_of(b"second")
+            self.assertEqual(["first.", str(self.image), "--no-gui"], self.held_launch(held))
+        with self.image.open("rb") as held:
+            self.assertEqual(["second", str(self.image), "--no-gui"], self.held_launch(held))
+
+    def test_a_file_replaced_once_it_was_compared_is_not_the_one_that_is_read(self):
+        self.reader()
+        self.image_of(b"first.")
+        tools = self.dir / "tools"
+        tools.mkdir()
+        (tools / "flock").write_text(f'#!/bin/sh\n[ -e "{self.dir}/new" ] && mv "{self.dir}/new" "{self.image}"\nexec {shutil.which("flock")} "$@"\n')
+        (tools / "flock").chmod(0o755)
+        with self.image.open("rb") as held:
+            shutil.copy2(self.image, self.dir / "new")
+            (self.dir / "new").write_bytes(self.image.read_bytes()[:-6] + b"second")
+            self.assertEqual(["first.", str(self.image), "--no-gui"], self.held_launch(held, PATH="%s:%s" % (tools, os.environ["PATH"])))
+
+    def test_two_files_without_a_name_do_not_share_an_unpacked_copy(self):
+        self.reader()
+        handles = []
+        for text in (b"first.", b"second"):
+            self.image_of(text)
+            handles.append(self.image.open("rb"))
+            self.addCleanup(handles[-1].close)
             self.image.unlink()
-            [target, *rest] = self.launch(held=held)
-        self.assertRegex(target, r"^TARGET=/proc/self/fd/\d+ EXTRACT=1$")
-        self.assertEqual(["uruntime", "--no-gui"], rest)
+        for held, text in zip(handles, ("first.", "second")):
+            self.assertEqual([text, str(self.image), "--no-gui"], self.held_launch(held))
+
+    def test_an_image_written_to_while_it_is_unpacked_is_not_started(self):
+        self.reader()
+        self.image_of(b"first.")
+        self.fex.write_text(self.fex.read_text() + 'printf more >> "$2"\n'.replace('"$2"', '"%s"' % self.image))
+        with self.image.open("rb") as held:
+            self.assertNotIn("first.", self.held_launch(held))
+        self.assertEqual([], self.unpacked_dirs())
+
+    def test_an_image_replaced_while_it_is_unpacked_is_started(self):
+        self.reader()
+        self.image_of(b"first.")
+        shutil.copy(self.image, self.dir / "new")
+        self.fex.write_text(self.fex.read_text() + 'mv "%s" "%s"\n' % (self.dir / "new", self.image))
+        with self.image.open("rb") as held:
+            self.assertEqual(["first.", str(self.image), "--no-gui"], self.held_launch(held))
+
+    def test_the_folders_beside_an_image_keep_its_data(self):
+        self.unpacker(apprun="#!/bin/sh\nprintf '%s\\n' \"$HOME\" \"$XDG_CONFIG_HOME\" \"$REAL_HOME\" \"$REAL_XDG_CONFIG_HOME\" \"${REAL_XDG_DATA_HOME-none}\"\n")
+        for suffix in ("home", "config"):
+            Path("%s.%s" % (self.image, suffix)).mkdir()
+        with self.image.open("rb") as held:
+            self.assertEqual(["%s.home" % self.image, "%s.config" % self.image, "/users", "/users/.config", "none"],
+                             [line for line in self.held_launch(held, HOME="/users", XDG_CONFIG_HOME="/users/.config") if line])
 
     def test_the_held_file_is_not_left_open_in_the_program(self):
-        self.uruntime.write_text("#!/bin/sh\nfor f in /proc/$$/fd/*; do readlink $f; done; echo \"FD=${DD_APPIMAGE_FD:-}\"\n")
+        self.unpacker(apprun="#!/bin/sh\nfor f in /proc/$$/fd/*; do readlink $f; done; echo \"FD=${DD_APPIMAGE_FD:-}\"\n")
         with self.image.open("rb") as held:
-            out = self.launch(held=held)
+            out = self.held_launch(held)
         self.assertNotIn(str(self.image), out)
         self.assertEqual("FD=", out[-1])
 
-    def test_an_image_a_program_starts_is_not_given_permission_to_run(self):
-        self.image.chmod(0o644)
+    def test_a_held_x86_image_still_starts_under_fex(self):
+        self.machine(62)
         with self.image.open("rb") as held:
-            self.launch(held=held)
+            self.assertEqual(["TARGET= EXTRACT=1", "fex", "run", "--mode", "on", "--", str(self.image), "--no-gui"], self.launch(held=held))
+            self.image.unlink()
+            self.assertRegex(self.launch(held=held)[6], r"^/proc/self/fd/\d+$")
+
+    def test_an_image_is_given_permission_to_run_only_when_the_user_picks_it(self):
+        self.image.chmod(0o644)
+        self.unpacker()
+        # the preload judged the file as it opened it, as the kernel judges a program once
+        with self.image.open("rb") as held:
+            self.assertIn("apprun", self.held_launch(held))
         self.assertEqual(0o644, self.image.stat().st_mode & 0o777)
-        # one the user picks is
         self.assertEqual(["TARGET=%s EXTRACT=1" % self.image, "uruntime", "--no-gui"], self.launch())
         self.assertEqual(0o755, self.image.stat().st_mode & 0o777)
-
-    def test_without_proot_a_held_image_whose_file_is_gone_is_unpacked(self):
-        self.unpacker()
-        with self.image.open("rb") as held:
-            self.image.unlink()
-            self.assertEqual("apprun", self.launch(held=held, DDNATV_ROOT=str(self.dir / "rootfs"), XDG_CACHE_HOME=str(self.cache))[2])
 
     def test_a_bare_name_is_the_file_in_the_current_folder(self):
         self.uruntime.unlink()

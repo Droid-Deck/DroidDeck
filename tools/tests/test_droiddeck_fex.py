@@ -1206,6 +1206,32 @@ class ExtractTest(FexTestCase):
         self.assertIn("uruntime could not extract it (status 1)", said)
         self.assertEqual("/usr/bin/7z", commands[-1][0])
 
+    def test_every_unpacker_can_read_an_image_given_as_a_descriptor(self):
+        self.write(self.image, elf(183) + b"payload", 0o755)
+        copied = self.tmp / "copied"
+        tool = self.uruntime('cat "$TARGET_APPIMAGE" > "%s"\nexit 1\n' % copied)
+        fallback = self.tmp / "fallback"
+        self.write(fallback, ('#!/bin/sh\nfor image; do case $image in /proc/*) break ;; esac; done\nmkdir squashfs-root && cat "$image" > squashfs-root/AppRun\n').encode(), 0o755)
+        content = Path(self.image).read_bytes()
+        for name in ("unsquashfs", "7z", "fex"):
+            with self.subTest(name=name), open(self.image, "rb") as held:
+                os.set_inheritable(held.fileno(), True)
+                self.write(self.image, (elf(62) if name == "fex" else elf(183)) + b"payload", 0o755)
+                content = Path(self.image).read_bytes()
+                shutil.rmtree(self.work / "squashfs-root", ignore_errors=True)
+                with mock.patch.dict(G, {
+                    "URUNTIME": tool,
+                    "prepare": lambda: {"bin": str(fallback)} if name == "fex" else None,
+                    "guest_environment": lambda fex, env: env,
+                    "fex_install": lambda: None,
+                    "steam_running": lambda: False,
+                    "want_fex": lambda: None,
+                }), mock.patch("shutil.which", side_effect=lambda wanted: str(fallback) if wanted == name else None):
+                    status, said = self.quiet(FEX["extract"], "/proc/self/fd/%d" % held.fileno())
+                self.assertEqual(status, 0, said)
+                self.assertEqual(content, copied.read_bytes())
+                self.assertEqual(content, (self.work / "squashfs-root/AppRun").read_bytes())
+
     def test_unsquashfs_is_preferred_over_7zip(self):
         tool = self.uruntime("exit 1\n")
         status, said, commands = self.seven_zip(tool, {"unsquashfs": "/usr/bin/unsquashfs", "7z": "/usr/bin/7z"})

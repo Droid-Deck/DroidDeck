@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <dlfcn.h>
 #include <elf.h>
 #include <errno.h>
@@ -124,7 +125,9 @@ static int list_allows(const struct stat *st, const struct acl_entry *list, int 
 }
 
 // Whether the caller may execute the file: storage mounted noexec, where the kernel refuses every file, does not count against it
-static int may_execute(int fd, const char *path, const struct stat *st) {
+static int may_execute(int fd, const struct stat *st) {
+  char path[32];
+  snprintf(path, sizeof path, "/proc/self/fd/%d", fd);  // the open file: its name may lead to another by now
   if (access_now(path) == 0) return 1;
   struct statvfs vfs;
   if (fstatvfs(fd, &vfs) != 0 || !(vfs.f_flag & ST_NOEXEC)) return 0;
@@ -161,7 +164,7 @@ static int open_appimage(const char *path, int executable) {
   if (fd < 0) return -1;
   struct stat st;
   unsigned char head[sizeof(Elf64_Ehdr)];
-  ssize_t n = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (!executable || may_execute(fd, path, &st)) ? read(fd, head, sizeof head) : -1;
+  ssize_t n = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (!executable || may_execute(fd, &st)) ? read(fd, head, sizeof head) : -1;
   if (n >= (ssize_t)sizeof head && !memcmp(head, ELFMAG, SELFMAG) && appimage(fd, head, n)) return fd;
   close(fd);
   return -1;
@@ -194,7 +197,6 @@ static int is_appimage(const char *path) {
 // the caller keeps its process and gets its error.
 static void report_denied(const char *path) {
   int saved = errno;
-  dprintf(2, "droiddeck-appimage-exec: %s has no permission to run\n", path);
   const char *dir = getenv("DD_LAUNCH_DIR");
   static int seq;
   char notice[PATH_MAX], tmp[PATH_MAX];
@@ -265,7 +267,7 @@ static void start_appimage(int image, const char *path, char *const argv[], char
   int held = fcntl(image, F_DUPFD, 10);  // above those a shell script uses by number
   if (held < 0) return;
   int n = count(argv), vars = count(envp);
-  char *args[n + 2], *env[vars + 2], number[32];
+  char *args[n + 3], *env[vars + 2], number[32];
   args[0] = "droiddeck-appimage-exec";
   args[1] = (char *)path;
   int i = 2;
@@ -444,15 +446,39 @@ static int names_descriptor(const struct action *a, int n, int fd) {
 
 // Moves the pipe's end to a descriptor that no file action names; -1 when there is none
 static int out_of_the_way(int fd, const struct action *a, int n) {
-  int first = fcntl(fd, F_DUPFD_CLOEXEC, 1000), moved = first;
-  if (first < 0) moved = fcntl(fd, F_DUPFD_CLOEXEC, 3);
-  while (moved >= 0 && names_descriptor(a, n, moved)) {
-    int next = fcntl(fd, F_DUPFD_CLOEXEC, moved + 1);
-    close(moved);
-    moved = next;
+  int moved = -1;
+  for (int from = 1000; from >= 0 && moved < 0; from = from == 1000 ? 3 : -1) {
+    moved = fcntl(fd, F_DUPFD_CLOEXEC, from);
+    while (moved >= 0 && names_descriptor(a, n, moved)) {
+      int next = fcntl(fd, F_DUPFD_CLOEXEC, moved + 1), error = errno;
+      close(moved);
+      errno = error;
+      moved = next;
+    }
   }
   if (moved >= 0) close(fd);
   return moved;
+}
+
+// close_range() where the system may refuse it: what is open is closed one by one then
+static int close_between(unsigned first, unsigned last) {
+  if (first > last || close_range(first, last, 0) == 0) return 0;
+  DIR *open_now = opendir("/proc/self/fd");
+  if (!open_now) return -1;
+  int closed;
+  do {
+    closed = 0;
+    rewinddir(open_now);
+    for (struct dirent *entry; (entry = readdir(open_now));) {
+      char *end;
+      unsigned long fd = strtoul(entry->d_name, &end, 10);
+      if (end == entry->d_name || *end || fd < first || fd > last || fd == (unsigned long)dirfd(open_now)) continue;
+      close((int)fd);
+      closed = 1;
+    }
+  } while (closed);
+  closedir(open_now);
+  return 0;
 }
 
 // What glibc's child does before its exec (posix/spawni.c); the errno of what failed, or 0
@@ -505,8 +531,8 @@ static int prepare_child(const struct action *a, int n, const posix_spawnattr_t 
       case DO_CHDIR: done = chdir(a[i].chdir.path); break;
       case DO_FCHDIR: done = fchdir(fd); break;
       case DO_CLOSEFROM:
-        if (fd < report) close_range((unsigned)fd, (unsigned)report - 1, 0);
-        close_range((unsigned)(fd > report ? fd : report + 1), ~0u, 0);
+        if (fd < report) done = close_between((unsigned)fd, (unsigned)report - 1);
+        if (done == 0) done = close_between((unsigned)(fd > report ? fd : report + 1), ~0u);
         break;
       case DO_TCSETPGRP: done = tcsetpgrp(fd, getpgrp()); break;
     }

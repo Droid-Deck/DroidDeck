@@ -1,5 +1,6 @@
 import errno
 import os
+import resource
 from pathlib import Path
 import shutil
 import struct
@@ -54,6 +55,10 @@ int main(int argc, char **argv) {
     snprintf(path, sizeof path, "/proc/self/fd/%d", fd);
     if (getenv("UNLINK")) unlink(file);
     execve(path, args, environ);
+  }
+  if (!strcmp(how, "execve-empty")) {
+    char *none[] = {NULL};
+    execve(file, none, environ);
   }
   if (!strcmp(how, "chmod-execve")) {
     printf("access %d\n", access(file, X_OK));
@@ -137,6 +142,7 @@ int main(int argc, char **argv) {
     }
     posix_spawnattr_t attributes, *attr = NULL;
     if (!strcmp(how, "spawn-report")) {
+      if (getenv("LEAKED")) dup2(1, 1100);
       sigset_t none, blocked;
       signal(SIGUSR1, SIG_IGN);
       signal(SIGUSR2, SIG_IGN);
@@ -609,6 +615,71 @@ ssize_t fgetxattr(int fd, const char *name, void *value, size_t size) {
                 self.assertEqual(self.run_program("spawnp", "tool", desktop=False, DD_APPIMAGE_EXEC="1", PATH=path),
                                  (3, "errno %d" % errno.ENOEXEC, None))
 
+    def test_an_appimage_replaced_by_an_executable_one_is_judged_by_its_own_mode(self):
+        source = self.dir / "swap.c"
+        source.write_text("""#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+int access(const char *path, int mode) {
+  int (*real)(const char *, int) = (int (*)(const char *, int))dlsym(RTLD_NEXT, "access");
+  rename(getenv("LATER"), getenv("IMAGE"));
+  return real(path, mode);
+}
+""")
+        swap = self.dir / "swap.so"
+        subprocess.run(["gcc", "-shared", "-fPIC", "-o", str(swap), str(source), "-ldl"], check=True)
+        image = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
+        image.chmod(0o644)
+        later = self.file("later", b"#!/bin/sh\nexit 5\n")
+        self.assertIsNone(self.run_program("execve", image, desktop=False, DD_APPIMAGE_EXEC="1", LATER=str(later), IMAGE=str(image),
+                                           LD_PRELOAD=f"{self.library} {swap}")[2])
+
+    def test_an_appimage_started_without_any_arguments_reaches_the_launcher(self):
+        checked = self.dir / "checked.so"
+        subprocess.run(["gcc", "-shared", "-fPIC", "-O1", "-fsanitize=bounds", "-fsanitize-undefined-trap-on-error", "-DBINFMT_TEST",
+                        '-DAPPIMAGE_HANDLER="%s"' % self.appimage_handler, "-o", str(checked), "-pthread"]
+                       + [str(PRELOAD / name) for name in ("binfmt.c", "net.c", "udevmon.c", "pathcache.c", "perms.c", "webhelper.c")]
+                       + [str(Path(__file__).with_name("netlink_stubs.c")), "-ldl"], check=True)
+        image = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
+        self.assertEqual((7, "", ["appimage", str(image)]),
+                         self.run_program("execve-empty", image, desktop=False, DD_APPIMAGE_EXEC="1", LD_PRELOAD=str(checked)))
+
+    def test_descriptors_are_closed_where_close_range_is_refused(self):
+        refusing = self.dir / "refusing.so"
+        source = self.dir / "refusing.c"
+        source.write_text("#include <errno.h>\nint close_range(unsigned a, unsigned b, int c) { (void)a, (void)b, (void)c; errno = ENOSYS; return -1; }\n")
+        subprocess.run(["gcc", "-shared", "-fPIC", "-o", str(refusing), str(source)], check=True)
+        launcher = self.file("launcher", b"#!/bin/sh\nexec %s report x\n" % bytes(self.program))
+        extra = {"DD_APPIMAGE_EXEC": "1", "LEAKED": "1"}
+        native = self.run_program("spawn-report", launcher, desktop=False, LEAKED="1")
+        self.assertNotIn(" 1100", native[1])
+        self.assertEqual(native, self.run_program("spawn-report", launcher, desktop=False, LD_PRELOAD=f"{self.library} {refusing}", **extra))
+
+    def test_a_spawn_finds_a_descriptor_for_its_report_below_the_ones_in_use(self):
+        launcher = self.file("launcher", b"#!/bin/sh\nexec %s report x\n" % bytes(self.program))
+        limit = lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (1001, 1001))
+        done = subprocess.run([str(self.program), "spawn-report", str(launcher)], env=self.environment(False, DD_APPIMAGE_EXEC="1"),
+                              stdout=subprocess.PIPE, text=True, timeout=30, preexec_fn=limit)
+        self.assertTrue(done.stdout.startswith("1 1 1 1 "), done)
+
+    def test_a_refused_spawn_does_not_wait_for_a_reader_of_its_output(self):
+        image = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
+        image.chmod(0o644)
+        read, write = os.pipe()
+        self.addCleanup(os.close, read)
+        os.set_blocking(write, False)
+        try:
+            while os.write(write, b"x" * 4096):
+                pass
+        except BlockingIOError:
+            pass
+        os.set_blocking(write, True)
+        with os.fdopen(write, "wb", closefd=True) as full:
+            done = subprocess.run([str(self.program), "spawn", str(image)], env=self.environment(False, DD_APPIMAGE_EXEC="1"),
+                                  stdout=subprocess.PIPE, stderr=full, text=True, timeout=10)
+        self.assertEqual("errno %d\n" % errno.EACCES, done.stdout)
+
     def test_a_file_action_that_fails_before_another_gives_its_own_error(self):
         program = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
         for extra in ({}, {"DD_APPIMAGE_EXEC": "1"}):
@@ -621,14 +692,14 @@ ssize_t fgetxattr(int fd, const char *name, void *value, size_t size) {
             with self.subTest(unlink=unlink):
                 image = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
                 identity = self.identity(image)
-                then = self.file("then", EXEC.read_bytes().replace(b"/usr/local/lib/droiddeck/uruntime", str(self.dir / "uruntime").encode()))
-                self.file("uruntime", b"#!/bin/sh\necho \"$TARGET_APPIMAGE\"; stat -Lc %d:%i \"$TARGET_APPIMAGE\"\n")
+                then = self.file("then", EXEC.read_bytes().replace(b"/usr/local/bin/droiddeck-fex", str(self.dir / "fex").encode()))
+                self.file("fex", b"#!/bin/sh\nmkdir squashfs-root && printf '#!/bin/sh\\necho \"$APPIMAGE\" %s\\n' $(stat -Lc %d:%i \"$2\") > squashfs-root/AppRun\n"
+                                 b"chmod +x squashfs-root/AppRun\n")
                 code, out, given = self.run_program("fd-execve", image, desktop=False, DD_APPIMAGE_EXEC="1", THEN=str(then),
+                                                    XDG_CACHE_HOME=str(self.dir / "cache"),
                                                     **({"UNLINK": "1"} if unlink else {}))
                 self.assertEqual((0, "appimage", identity), (code, given[0], self.seen))
-                target, found = out.splitlines()
-                self.assertEqual(identity, found)
-                self.assertEqual(unlink, target != str(image))
+                self.assertEqual("%s %s" % (image, identity), out.splitlines()[-1])
 
     def test_a_spawned_program_gets_the_signals_group_and_descriptors_it_was_given(self):
         launcher = self.file("launcher", b"#!/bin/sh\nexec %s report x\n" % bytes(self.program))
@@ -859,7 +930,7 @@ ssize_t fgetxattr(int fd, const char *name, void *value, size_t size) {
 int access(const char *path, int mode) {
   int (*real)(const char *, int) = (int (*)(const char *, int))dlsym(RTLD_NEXT, "access");
   int result = real(path, mode);
-  if (strstr(path, "App.AppImage")) rename(getenv("LATER"), path);
+  if (strstr(path, "/proc/self/fd/")) rename(getenv("LATER"), getenv("IMAGE"));
   return result;
 }
 """)
@@ -871,7 +942,7 @@ int access(const char *path, int mode) {
                 image = self.arm64_appimage("App.AppImage", b"hsqs\0\0")
                 looked_at = self.identity(image)
                 later = self.file("later", b"#!/bin/sh\necho later \"$@\"\n")
-                ran = self.run_program(how, image, "y", desktop=False, DD_APPIMAGE_EXEC="1", LATER=str(later),
+                ran = self.run_program(how, image, "y", desktop=False, DD_APPIMAGE_EXEC="1", LATER=str(later), IMAGE=str(image),
                                        LD_PRELOAD=f"{self.library} {swap}")
                 self.assertEqual(["appimage", str(image), "y"], self.handed())
                 self.assertEqual(looked_at, self.seen)
