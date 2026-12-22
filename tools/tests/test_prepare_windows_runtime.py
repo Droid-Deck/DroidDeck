@@ -69,11 +69,32 @@ class WindowsRuntimePreparationTest(unittest.TestCase):
             self.assertIn('compiled by Gradle', classifications[entry])
 
     def test_preparation_excludes_all_donor_vr_files_and_records_replacement_origin(self):
+        self._check_preparation()
+
+    def test_old_mali_copy_is_reserved_for_apk_staging_and_not_reused(self):
+        self._check_preparation(existing='Xwayland')
+
+    def test_unexpected_file_next_to_a_reserved_asset_is_still_rejected(self):
+        with self.assertRaisesRegex(ValueError, 'Unexpected existing generated asset'):
+            self._check_preparation(existing='unrelated')
+
+    def _check_preparation(self, existing=None):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             apk = root / 'donor.apk'
             vr_name = 'layer/libVkLayer_droiddeck_vr.so'
+            asset = 'assets/linuxfs/usr/local/libexec/droiddeck-panvk-x11/Xwayland'
+            generated = root / 'build/mali-xwayland/pin/unpacked' / asset.removeprefix('assets/')
+            legacy = root / 'app/src/main' / asset
+            if existing:
+                legacy.parent.mkdir(parents=True)
+                legacy.with_name(existing).write_bytes(b'local server')
+            source = root / 'tools/linuxfs/overlay/usr/local/bin/droiddeck-helper'
+            source.parent.mkdir(parents=True)
+            source.write_bytes(b'local\r\n')
+            helpers = {generated: asset, source: 'assets/linuxfs/usr/local/bin/droiddeck-helper'}
             with ZipFile(apk, 'w') as package:
+                package.writestr(asset, b'old server')
                 package.writestr(prepare.VR_PREFIX + vr_name, b'old library')
                 package.writestr(prepare.VR_PREFIX + 'obsolete.so', b'obsolete donor file')
                 package.writestr('assets/linuxfs/unchanged.so', b'unchanged component')
@@ -86,7 +107,7 @@ class WindowsRuntimePreparationTest(unittest.TestCase):
                     mock.patch.object(prepare, 'REBUILT', {}), \
                     mock.patch.object(prepare, 'JNI', ()), mock.patch.object(prepare, 'PREPARED', ()), \
                     mock.patch.object(prepare, 'LOCAL_BUILD_PLUMBING', set()), \
-                    mock.patch.object(prepare, 'source_assets', return_value={}), \
+                    mock.patch.object(prepare, 'source_assets', return_value=helpers) as inventory, \
                     mock.patch.object(prepare, 'read_gamescope', return_value=({}, {
                         'GAMESCOPE_REPO': 'repo', 'GAMESCOPE_TAG': 'tag', 'GAMESCOPE_SHA256': 'hash'})), \
                     mock.patch.object(prepare, 'validate_tracked_assets', return_value={}), \
@@ -96,12 +117,20 @@ class WindowsRuntimePreparationTest(unittest.TestCase):
                     mock.patch.object(prepare.vr_build, 'build', return_value=({vr_name: b'new library'}, vr_manifest)) as build:
                 prepare.prepare(apk, root, root, llvm_strip=root / 'bin/llvm-strip')
             build.assert_called_once()
+            inventory.assert_called_once_with()
+            self.assertEqual(b'local\n', source.read_bytes())
+            self.assertFalse(generated.exists())
+            if existing:
+                self.assertEqual(legacy.read_bytes(), b'local server')
+            else:
+                self.assertFalse(legacy.exists())
             vr_folder = root / 'app/src/main' / prepare.VR_PREFIX
             self.assertEqual((vr_folder / vr_name).read_bytes(), b'new library')
             self.assertFalse((vr_folder / 'obsolete.so').exists())
             import json
             provenance = json.loads((root / 'app/build/windows-runtime-provenance.json').read_text())
             self.assertEqual(provenance['vr_build'], vr_manifest)
+            self.assertNotIn('app/src/main/' + asset, provenance['outputs'])
             self.assertIn('VR rebuilt', provenance['outputs']['app/src/main/' + prepare.VR_PREFIX + vr_name]['origin'])
 
     def test_invalid_cached_vr_stops_before_reading_or_staging_the_donor(self):

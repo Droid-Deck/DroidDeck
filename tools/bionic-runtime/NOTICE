@@ -13,6 +13,10 @@ Built from source in this pack:
 - preload/libnotag.so, bin/gstag: DroidDeck (GPL-3.0).
 - layer/libVkLayer_droiddeck_gpuload.so: DroidDeck's HUD GPU-load Vulkan layer (tools/gpuload, GPL-3.0), built for the
   bionic userland.
+- lib/gstreamer-1.0/libgstlibav.so: gst-libav (LGPL-2.1 or later, https://gstreamer.freedesktop.org/src/gst-libav/)
+  at the pinned release, linked against the imagefs's GStreamer and FFmpeg 7.1 libraries and compiled with the
+  GLib (LGPL-2.1 or later), GStreamer (LGPL-2.1 or later) and FFmpeg (LGPL-2.1 or later) headers of Debian's
+  libgio-2.0-dev, libgstreamer1.0-dev, libgstreamer-plugins-base1.0-dev and libav*-dev packages (snapshot.debian.org).
 
 Taken unchanged from The412Banner's Bannerlator (GPL-3.0, https://github.com/The412Banner/Bannerlator):
 - lib/: Android builds of open-source libraries from Bannerlator's base imagefs

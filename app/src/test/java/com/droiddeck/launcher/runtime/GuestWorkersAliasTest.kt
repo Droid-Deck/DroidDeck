@@ -1,9 +1,18 @@
 package com.droiddeck.launcher.runtime
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GuestWorkersAliasTest {
+    @Test
+    fun spawnArgsIgnoresAndroidProfilerSignal36() {
+        val withFile = GuestWorkers.spawnArgs("/tmp", "/usr/bin/game", listOf("game", "--flag"))
+        val withoutFile = GuestWorkers.spawnArgs("/tmp", "", listOf("/usr/bin/game", "--flag"))
+        assertTrue(withFile[1].startsWith("trap '' 36;"))
+        assertTrue(withoutFile[1].startsWith("trap '' 36;"))
+    }
+
     @Test
     fun aSkippedAliasKeyIsReplacedAtOnceAndAnIssuedOneAfterItsTeardown() {
         val first = GuestWorkers.nextSession()

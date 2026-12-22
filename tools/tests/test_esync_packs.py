@@ -510,7 +510,7 @@ class SelectTest(SyncTestCase):
         tool = make_tool(self.tools, "Proton Experimental (ARM64)", fsync=True)
         command, env, said = self.select(tool, self.env(DD_SYNC="0"))
         self.assertEqual(command, [str(tool / "proton"), "waitforexitandrun", "game.exe"])
-        self.assertEqual(env, self.env(DD_SYNC="0", DD_FSYNC="1", WINEFSYNC="1"))
+        self.assertEqual(env, self.env(DD_SYNC="0", DD_FSYNC="1", WINEFSYNC="1", PROTON_NO_NTSYNC="1"))
         self.assertEqual(said, "droiddeck-fsync: no pack for Proton Experimental (ARM64) (%s, ntdll %s); "
                          "stock binaries with Proton's fsync\n" % (VALVE_LINE, sha(tool / NTDLL)[:12]))
         fields = (root / "launches.log").read_text().splitlines()[-1].split("\t")
@@ -616,7 +616,7 @@ class SelectTest(SyncTestCase):
             command, env, said = self.select(tool, self.env(DD_SYNC="0", WINEFSYNC=None))
         self.assertEqual(running, [prefix])
         self.assertEqual(command[0], str(tool / "proton"))
-        self.assertEqual(env, self.env(DD_SYNC="0", DD_FSYNC="1", WINEFSYNC="1"))
+        self.assertEqual(env, self.env(DD_SYNC="0", DD_FSYNC="1", WINEFSYNC="1", PROTON_NO_NTSYNC="1"))
         self.assertEqual(said, "droiddeck-esync: Wine is still running in this prefix; keeping its sync choice (droiddeck-fsync)\n")
         command, env, said = self.select(tool, self.env())
         self.assertEqual((command[0], env["DD_SYNC_PACK"]), (str(dist / "proton"), pack["id"]))
@@ -771,6 +771,29 @@ class SelectTest(SyncTestCase):
         self.assertEqual(said, "droiddeck-esync: DroidDeck-Proton 11-7.5 has esync built in\n")
         self.assertFalse((root / "wanted.tsv").exists())
         self.assertFalse((root / "dist").exists())
+
+    def test_esync_and_fsync_disable_kernel_ntsync(self):
+        root = self.store()
+        builtin = make_tool(self.tools, "DroidDeck-Proton 11-14.6", "1796000000 DroidDeck-Proton-11-14.6", builtin=True, ge=True, fsync=True)
+        _, env, _ = self.select(builtin, self.env(DD_SYNC="0"))
+        self.assertEqual((env["DD_SYNC"], env["PROTON_NO_NTSYNC"], env["PROTON_NO_FSYNC"]), ("0", "1", "1"))
+        _, env, _ = self.select(builtin, self.env(DD_SYNC="1"))
+        self.assertEqual(env["DD_SYNC"], "1")
+        self.assertNotIn("PROTON_NO_NTSYNC", env)
+        _, env, _ = self.select(builtin, self.env(DD_SYNC="0", PROTON_NO_NTSYNC="0", PROTON_NO_FSYNC="0"))
+        self.assertEqual((env["PROTON_NO_NTSYNC"], env["PROTON_NO_FSYNC"]), ("0", "0"))
+        _, env, _ = self.select(builtin, self.env(DD_SYNC="0", DD_FSYNC_FIRST="1"))
+        self.assertEqual((env["DD_FSYNC"], env["DD_SYNC"], env["PROTON_NO_NTSYNC"]), ("1", "0", "1"))
+        _, env, _ = self.select(builtin, self.env(DD_SYNC="0", DD_FSYNC_FIRST="1", PROTON_NO_NTSYNC="0"))
+        self.assertEqual((env["DD_FSYNC"], env["PROTON_NO_NTSYNC"]), ("1", "0"))
+        tool = make_tool(self.tools, "Proton Experimental (ARM64)")
+        pack = make_pack(root, tool, "valve-experimental-r1")
+        _, env, _ = self.select(tool, self.env(DD_SYNC="0"))
+        self.assertEqual((env["DD_SYNC_PACK"], env["WINEESYNC"], env["PROTON_NO_NTSYNC"], env["PROTON_NO_FSYNC"]),
+                         (pack["id"], "1", "1", "1"))
+        _, env, _ = self.select(tool, self.env(DD_SYNC="1"))
+        self.assertEqual((env["DD_SYNC_PACK"], env["DD_SYNC"]), (pack["id"], "1"))
+        self.assertNotIn("PROTON_NO_NTSYNC", env)
 
     def test_wanted_rows_are_deduplicated(self):
         root = self.store()

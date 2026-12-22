@@ -4,6 +4,8 @@
 // Path translation: Ubuntu paths (/usr, /etc, ...) mapped into the rootfs, Android's own mounts
 // left alone, and the library directories of the rootfs.
 
+#include "../root_alias.h"
+
 // ---- Path translation -------------------------------------------------------------------
 // Pure string functions (no syscalls), so tests/native can check them directly. They run on
 // every file-system call, so they avoid snprintf and compute the rootfs prefix length once.
@@ -78,6 +80,40 @@ static struct ddnatv_bind *g_binds = NULL;
 static int g_nbinds = 0;
 static char *g_binds_raw = NULL;
 static char *g_binds_kernel = NULL;
+// The phone's internal storage is mounted at its own path only when the user lets Linux see it
+static int g_shared_storage_hidden = 0;
+
+// /storage/emulated/<user>, where the session mounts the whole of it
+static int is_internal_storage_root(const char *dst, size_t len) {
+    if (len <= 18 || strncmp(dst, "/storage/emulated/", 18) != 0) return 0;
+    for (size_t i = 18; i < len; i++)
+        if (dst[i] < '0' || dst[i] > '9') return 0;
+    return 1;
+}
+
+// Whether path is prefix or below it, however its parts are separated ("/storage//./emulated");
+// the kernel resolves every spelling to the same folder.
+static int is_loose_path_prefix(const char *path, const char *prefix) {
+    while (*prefix) {
+        if (*prefix == '/') {
+            if (*path != '/') return 0;
+            for (;;) {
+                while (*path == '/') path++;
+                if (path[0] == '.' && (path[1] == '/' || path[1] == '\0')) path++;
+                else break;
+            }
+            prefix++;
+        } else if (*path++ != *prefix++) {
+            return 0;
+        }
+    }
+    return *path == '/' || *path == '\0';
+}
+
+static int is_internal_storage_path(const char *path) {
+    return is_loose_path_prefix(path, "/sdcard") || is_loose_path_prefix(path, "/storage/emulated") ||
+           is_loose_path_prefix(path, "/storage/self");
+}
 // The session's host name (DDNATV_HOSTNAME), what proot put in uname(): Android's kernel says "localhost"
 static char g_hostname[65];
 // A Flatpak sandbox's: the session's rootfs (DDNATV_LINK_ROOT), whose hook stored absolute guest
@@ -110,14 +146,15 @@ static void ddnatv_load_binds(const char *spec, const char *known) {
     char *save = NULL;
     size_t count = 1;
     for (const char *c = spec; *c; c++) count += *c == '|';
-    g_binds = calloc(count, sizeof(*g_binds));
+    struct ddnatv_bind *binds = calloc(count, sizeof(*binds));
+    int n = 0;
     const char **given = calloc(count, sizeof(*given));
-    if (!g_binds || !given) { free(g_binds); g_binds = NULL; free(given); free(raw); free(copy); return; }
+    if (!binds || !given) { free(binds); free(given); free(raw); free(copy); return; }
     char hash[17];
     snprintf(hash, sizeof(hash), "%016llx", (unsigned long long)ddnatv_hash(spec));
     char *cache = known && strncmp(known, hash, 16) == 0 && known[16] == '|' ? strdup(known + 17) : NULL;
     char *next = cache;
-    for (char *entry = strtok_r(copy, "|", &save); entry && (size_t)g_nbinds < count; entry = strtok_r(NULL, "|", &save)) {
+    for (char *entry = strtok_r(copy, "|", &save); entry && (size_t)n < count; entry = strtok_r(NULL, "|", &save)) {
         char *colon = strchr(entry, ':');
         const char *src = entry;
         const char *dst = colon ? colon + 1 : entry;
@@ -129,8 +166,8 @@ static void ddnatv_load_binds(const char *spec, const char *known) {
             if (bar) *bar = '\0';
             next = bar ? bar + 1 : NULL;
         }
-        int index = g_nbinds++;
-        struct ddnatv_bind *b = &g_binds[index];
+        int index = n++;
+        struct ddnatv_bind *b = &binds[index];
         given[index] = src;
         char kernel_src[PATH_MAX];
         if (strcmp(src, dst) != 0) {
@@ -139,8 +176,8 @@ static void ddnatv_load_binds(const char *spec, const char *known) {
                 b->resolved = 1;
             } else {
                 for (int j = 0; j < index && !b->resolved; j++) {
-                    if (g_binds[j].resolved && strcmp(given[j], src) == 0) {
-                        src = g_binds[j].src;
+                    if (binds[j].resolved && strcmp(given[j], src) == 0) {
+                        src = binds[j].src;
                         b->resolved = 1;
                     }
                 }
@@ -155,6 +192,11 @@ static void ddnatv_load_binds(const char *spec, const char *known) {
         }
         b->src = strdup(src);
         b->dst = strdup(dst);
+        if (!b->src || !b->dst) {
+            for (int i = 0; i < n; i++) { free(binds[i].src); free(binds[i].dst); }
+            free(binds); free(given); free(cache); free(raw); free(copy);
+            return;
+        }
         b->src_len = strlen(src);
         b->dst_len = strlen(dst);
         while (b->dst_len > 1 && b->dst[b->dst_len - 1] == '/') b->dst[--b->dst_len] = '\0';
@@ -163,14 +205,14 @@ static void ddnatv_load_binds(const char *spec, const char *known) {
         b->order = index;
     }
     size_t size = 17;
-    for (int i = 0; i < g_nbinds; i++) size += 1 + (g_binds[i].resolved ? g_binds[i].src_len : 0);
+    for (int i = 0; i < n; i++) size += 1 + (binds[i].resolved ? binds[i].src_len : 0);
     long page = sysconf(_SC_PAGESIZE);
     char *table = size + 21 <= (size_t)(page > 0 ? page : 4096) * 32 ? malloc(size + 1) : NULL;
     if (table) {
         size_t used = ddnatv_append(table, size + 1, 0, hash, 16);
-        for (int i = 0; i < g_nbinds; i++) {
+        for (int i = 0; i < n; i++) {
             used = ddnatv_append(table, size + 1, used, "|", 1);
-            if (g_binds[i].resolved) used = ddnatv_append(table, size + 1, used, g_binds[i].src, g_binds[i].src_len);
+            if (binds[i].resolved) used = ddnatv_append(table, size + 1, used, binds[i].src, binds[i].src_len);
         }
         if (!known || strcmp(known, table) != 0) setenv("DDNATV_BINDS_KERNEL", table, 1);
         g_binds_kernel = table;
@@ -178,8 +220,13 @@ static void ddnatv_load_binds(const char *spec, const char *known) {
     free(cache);
     free(given);
     free(copy);
-    qsort(g_binds, (size_t)g_nbinds, sizeof(g_binds[0]), ddnatv_bind_longer_first);
+    qsort(binds, (size_t)n, sizeof(binds[0]), ddnatv_bind_longer_first);
+    g_binds = binds;
+    g_nbinds = n;
     g_binds_raw = raw;
+    g_shared_storage_hidden = g_nbinds > 0;
+    for (int i = 0; i < g_nbinds; i++)
+        if (g_binds[i].identity && is_internal_storage_root(g_binds[i].dst, g_binds[i].dst_len)) g_shared_storage_hidden = 0;
 }
 
 // Appends s[0..len) to out[0..used) and NUL-terminates, truncating like snprintf.
@@ -243,7 +290,7 @@ static int is_identity_bound_path(const char *path) {
 
 // Android's own mounts and files, which must never be redirected into the rootfs.
 // `path` starts with '/'; a prefix can only match when its second character does.
-static int is_android_host_path(const char *path) {
+static int is_android_host_path_in(const char *path, int storage_hidden) {
     switch (path[1]) {
     case 'a': return is_path_prefix(path, "/apex", 5);
     case 'c': return is_path_prefix(path, "/config", 7);
@@ -252,13 +299,18 @@ static int is_android_host_path(const char *path) {
     case 'l': return is_path_prefix(path, "/linkerconfig", 13);
     case 'o': return is_path_prefix(path, "/odm", 4) || is_path_prefix(path, "/oem", 4);
     case 'p': return is_path_prefix(path, "/proc", 5) || is_path_prefix(path, "/product", 8);
-    case 's': return strcmp(path, "/sbin/su") == 0 || strcmp(path, "/su") == 0 ||
+    case 's': if (storage_hidden && is_internal_storage_path(path)) return 0;
+              return strcmp(path, "/sbin/su") == 0 || strcmp(path, "/su") == 0 ||
                      is_path_prefix(path, "/sys", 4) || is_path_prefix(path, "/system", 7) ||
                      is_path_prefix(path, "/system_ext", 11) || is_path_prefix(path, "/sdcard", 7) ||
                      is_path_prefix(path, "/storage", 8);
     case 'v': return is_path_prefix(path, "/vendor", 7);
     default:  return 0;
     }
+}
+
+static int is_android_host_path(const char *path) {
+    return is_android_host_path_in(path, g_shared_storage_hidden);
 }
 
 static const char *rewrite_path_in_root(const char *path, char *buffer, size_t bufsize);
@@ -686,7 +738,7 @@ static const char *rewrite_normalized_in_root(const char *path, char *buffer, si
     return buffer;
 }
 
-static const char *rewrite_path_in_root(const char *path, char *buffer, size_t bufsize) {
+static const char *rewrite_at_in_root(const char *path, char *buffer, size_t bufsize, int fd, size_t base_len) {
     if (!path) return NULL;
     if (path[0] != '/' || g_ddnatv_root_len == 0) return path;
 
@@ -730,6 +782,10 @@ static const char *rewrite_path_in_root(const char *path, char *buffer, size_t b
             n = ddnatv_append(buffer, bufsize, n, path + b->dst_len, strlen(path + b->dst_len));
 #if defined(__aarch64__)
             if (bind_holds_no_links(&g_binds[i])) {
+                // A recorded mount ancestor can be renamed while its descriptor is still open.
+                if (fd >= 0 && b->dst_len <= base_len && n + 1 < bufsize &&
+                    !strstr(path, "/.") && !strstr(path, "//") && !is_path_prefix(path, "/proc", 5) &&
+                    fd_is_at(fd, buffer, b->src_len + base_len - b->dst_len)) return NULL;
                 t_plain_host = buffer;
                 t_plain_len = n;
                 return buffer;
@@ -739,8 +795,9 @@ static const char *rewrite_path_in_root(const char *path, char *buffer, size_t b
         }
     }
 
-    // Already inside The native userland rootfs
-    const char *sub = get_rootfs_subpath(path);
+    // The primary user's lexical and kernel spellings refer to the same rooted file.
+    const char *alias = ddnatv_root_alias_suffix(path, g_ddnatv_root);
+    const char *sub = alias ? alias : get_rootfs_subpath(path);
     if (sub != NULL) {
         if (sub[0] == '/' && t_bind_link_depth < 8) {
             for (int i = 0; i < g_nbinds; i++) {
@@ -754,6 +811,14 @@ static const char *rewrite_path_in_root(const char *path, char *buffer, size_t b
                 t_bind_link_depth--;
                 return buffer;
             }
+        }
+        if (alias) {
+            size_t suffix_len = strlen(alias);
+            // Keep the original path if reconstruction cannot preserve it in full.
+            if (g_ddnatv_root_len >= bufsize || suffix_len >= bufsize - g_ddnatv_root_len) return path;
+            size_t len = ddnatv_append(buffer, bufsize, 0, g_ddnatv_root, g_ddnatv_root_len);
+            ddnatv_append(buffer, bufsize, len, alias, suffix_len);
+            return resolve_drive_links(buffer, buffer, bufsize);
         }
         return resolve_drive_links(path, buffer, bufsize);
     }
@@ -783,6 +848,10 @@ static const char *rewrite_path_in_root(const char *path, char *buffer, size_t b
     size_t n = ddnatv_append(buffer, bufsize, 0, g_ddnatv_root, g_ddnatv_root_len);
     ddnatv_append(buffer, bufsize, n, path, strlen(path));
     return resolve_drive_links(buffer, buffer, bufsize);
+}
+
+static const char *rewrite_path_in_root(const char *path, char *buffer, size_t bufsize) {
+    return rewrite_at_in_root(path, buffer, bufsize, -1, 0);
 }
 
 // A link target the session's hook stored as a path in its rootfs, given back as the guest path it
@@ -1264,7 +1333,7 @@ static const char *map_parent_walk(int dirfd, const char *rel, char *buf, size_t
 #endif
 
 // The absolute host path for `rel` given relative to `dirfd`, or NULL when the call needs no change.
-static const char *map_at(int dirfd, const char *rel, char *buf, size_t size) {
+static const char *map_at_impl(int dirfd, const char *rel, char *buf, size_t size, int lookup) {
 #if defined(__aarch64__)
     if (!rel || rel[0] == '\0' || rel[0] == '/') return NULL;
 #ifndef DDNATV_HOST_TEST
@@ -1285,24 +1354,34 @@ static const char *map_at(int dirfd, const char *rel, char *buf, size_t size) {
         char guest[PATH_MAX];
         const char *base = g_at_dirs[i].guest;
         if (base[1] && climbs_past_root(base, rel)) return NULL;
-        size_t used = ddnatv_append(guest, sizeof(guest), 0, base, strlen(base));
+        size_t base_len = strlen(base);
+        size_t used = ddnatv_append(guest, sizeof(guest), 0, base, base_len);
         if (used > 1) used = ddnatv_append(guest, sizeof(guest), used, "/", 1);
-        ddnatv_append(guest, sizeof(guest), used, rel, strlen(rel));
-        const char *mapped = rewrite_path_in_root(guest, buf, size);
+        size_t len = strlen(rel);
+        ddnatv_append(guest, sizeof(guest), used, rel, len);
+        int fd = lookup && used + len < sizeof(guest) ? dirfd : -1;
+        const char *mapped = rewrite_at_in_root(guest, buf, size, fd, base_len);
+        if (!mapped) return NULL;
         if (mapped != buf) ddnatv_copy_cstr(buf, size, mapped);
         return buf;
     }
 #else
-    (void)dirfd; (void)rel; (void)buf; (void)size;
+    (void)dirfd; (void)rel; (void)buf; (void)size; (void)lookup;
 #endif
     return NULL;
 }
 
-#define DDNATV_AT_REMAP_NAMED(dirfd, pathname, buf)                               \
+static const char *map_at(int dirfd, const char *rel, char *buf, size_t size) {
+    return map_at_impl(dirfd, rel, buf, size, 0);
+}
+
+#define DDNATV_AT_REMAP_IMPL(dirfd, pathname, buf, lookup)                        \
     char buf[PATH_MAX];                                                           \
-    if (map_at((dirfd), (pathname), buf, sizeof(buf))) {                          \
+    if (map_at_impl((dirfd), (pathname), buf, sizeof(buf), (lookup))) {           \
         (dirfd) = AT_FDCWD;                                                       \
         (pathname) = buf;                                                         \
     }
+#define DDNATV_AT_REMAP_NAMED(dirfd, pathname, buf) DDNATV_AT_REMAP_IMPL(dirfd, pathname, buf, 0)
+#define DDNATV_AT_LOOKUP(dirfd, pathname, lookup) DDNATV_AT_REMAP_IMPL(dirfd, pathname, ddnatv_at_buf, lookup)
 #define DDNATV_AT_REMAP(dirfd, pathname) DDNATV_AT_REMAP_NAMED(dirfd, pathname, ddnatv_at_buf)
 #endif /* !DDNATV_HOST_TEST */
