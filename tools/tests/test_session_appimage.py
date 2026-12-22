@@ -214,6 +214,15 @@ class AppImageExecTest(unittest.TestCase):
         for before in ((), ("--seen", "0:0")):
             self.assertEqual([self.dir.name], self.launch(before=before, image="tool", PATH="%s:/usr/bin:/bin" % elsewhere))
 
+    def test_a_file_named_like_an_option_is_started(self):
+        self.uruntime.unlink()
+        tool = self.dir / "--seen"
+        tool.write_text("#!/bin/sh\nprintf '%s\\n' started \"$@\"\n")
+        tool.chmod(0o755)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.dir)
+        self.assertEqual(["started", "--no-gui"], self.launch(before=("--",), image="--seen"))
+
     def test_the_session_starts_images_through_the_shared_launcher(self):
         script = ("set -u\n"
                   "run_program() { printf '%%s\\n' \"$@\"; exit 0; }\n"

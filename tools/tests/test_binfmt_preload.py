@@ -218,6 +218,15 @@ class BinfmtPreloadTest(unittest.TestCase):
                 self.assertEqual(self.run_program(how, target, "y", desktop=False, DD_APPIMAGE_EXEC="1"),
                                  (0, "exit 7", ["appimage", str(program), "y"]))
 
+    def test_an_appimage_named_like_an_option_is_told_apart(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.dir)
+        self.arm64_appimage("--seen", b"hsqs\0\0")
+        for how in ("execve", "spawn"):
+            self.log.unlink(missing_ok=True)
+            self.assertEqual(self.run_program(how, "--seen", "x", "y", desktop=False, DD_APPIMAGE_EXEC="1")[2],
+                             ["appimage", "--", "--seen", "x", "y"])
+
     def test_the_appimage_launcher_leaves_other_programs_alone(self):
         self.assertEqual(self.run_program("execve", self.x86(), desktop=False, DD_APPIMAGE_EXEC="1"), (0, "", None))
         runtime = self.arm64_appimage("uruntime", bytes(6))

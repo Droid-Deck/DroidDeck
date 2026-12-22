@@ -171,7 +171,7 @@ object UserApps {
             if (fex != null && app.kind != Kind.FLATPAK && !LinuxFex.setMode(dir, fex)) return context.getString(R.string.user_apps_failed)
             when (app.kind) {
                 Kind.SCRIPT -> writeScriptEntry(context, dir)
-                Kind.APPIMAGE -> AppImageManager.writeMenuEntry(context, dir)
+                Kind.APPIMAGE -> if (!AppImageManager.writeMenuEntry(context, dir)) return context.getString(R.string.user_apps_failed)
                 Kind.FLATPAK -> {}
             }
             return ""

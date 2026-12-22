@@ -189,6 +189,8 @@ static void handler_args(const char *handler, char **args, const char *path, con
     if (seen) {
       args[i++] = "--seen";
       args[i++] = (char *)seen;
+    } else if (path[0] == '-') {
+      args[i++] = "--";
     }
   } else {
     args[i++] = "droiddeck-open";

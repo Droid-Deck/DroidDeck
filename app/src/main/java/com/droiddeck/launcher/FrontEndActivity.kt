@@ -1711,15 +1711,19 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                         onEmulator = { e -> launchProgram(e.program) },
                         onUserApp = { app ->
                             // the launch may wait for a migration, which a newer intent or launch supersedes
-                            val ticket = beginUiLaunch()
+                            val waiting = UserAppLaunch(beginUiLaunch())
+                            userAppLaunch = waiting
                             com.droiddeck.launcher.store.UserAppsState.launch(this, app) {
-                                if (!launchCoordinator.isCurrent(ticket) || isFinishing || isDestroyed) return@launch
+                                if (userAppLaunch !== waiting) return@launch
+                                userAppLaunch = null
+                                if (!launchCoordinator.isCurrent(waiting.ticket) || isFinishing || isDestroyed) return@launch
                                 app.args.firstOrNull()?.let { Library.flatpakNames[it] = app.name }
                                 startActivity(Intent(this, SessionActivity::class.java)
                                     .putExtra(SessionService.EXTRA_MODE, SessionService.MODE_RUN)
                                     .putExtra(SessionService.EXTRA_PROGRAM, app.program)
                                     .putExtra(SessionService.EXTRA_PROGRAM_ARGS, app.args.toTypedArray()))
                             }
+                            if (com.droiddeck.launcher.store.UserAppsState.migrationAsk == null) userAppLaunch = null
                         },
                         onBattleNet = { openBattleNet() },
                         onFlatpakApp = { id, name ->
@@ -2228,7 +2232,11 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (intent.action == SteamIntegration.ACTION_SETUP || GameLaunchIntent.accepts(intent.action)) {
             clearUndispatchedLaunch()
         } else {
-            thawFlight?.let { it.ticket = launchCoordinator.beginLaunch() }
+            if (thawFlight != null || userAppLaunch != null) {
+                val ticket = launchCoordinator.beginLaunch()
+                thawFlight?.ticket = ticket
+                userAppLaunch?.ticket = ticket
+            }
         }
     }
 
@@ -2241,7 +2249,12 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         clearUndispatchedLaunch()
     }
 
+    private class UserAppLaunch(var ticket: LaunchTicket)
+    private var userAppLaunch: UserAppLaunch? = null
+
     private fun clearUndispatchedLaunch() {
+        userAppLaunch = null
+        com.droiddeck.launcher.store.UserAppsState.dropMigrationAsk(this)
         pendingSwitch = null
         cancelCompatLaunch()
         if (flood != null) {
@@ -2266,7 +2279,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (intent.action != Intent.ACTION_MAIN && !(cold && intent.action == null)) return
         if (isFinishing || isDestroyed) return
         // The automatic start must not replace a start the user already asked for.
-        if (switchingTo != null || pendingSwitch != null || flood != null || compatLaunch != null || thawFlight != null ||
+        if (switchingTo != null || pendingSwitch != null || flood != null || compatLaunch != null || thawFlight != null || userAppLaunch != null ||
             queuedLaunch.current(System.currentTimeMillis()) != null) return
         when (SessionPrefs.startupSession(this)) {
             SessionPrefs.STARTUP_STEAM -> startSteamSession()

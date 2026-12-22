@@ -198,7 +198,13 @@ def rewrite_appimage_shortcut(entry):
         return entry
     entry_dir = os.path.join(root, parts[0])
     app = os.path.join(entry_dir, "app")
-    if not os.access(os.path.join(app, "AppRun"), os.X_OK) or os.path.realpath(os.path.join(app, *parts[2:])) not in appimage_programs(app):
+    if not os.access(os.path.join(app, "AppRun"), os.X_OK):
+        return entry
+    named = os.path.join(entry_dir, parts[1])
+    current = os.path.join(app, *parts[2:])
+    # deleted by an update that has no such file any more: nothing else can start this shortcut
+    gone = not os.path.isdir(named) and not os.path.exists(current)
+    if not gone and os.path.realpath(current) not in appimage_programs(app) and os.path.realpath(norm) not in appimage_programs(named):
         return entry
     updated = dict(entry)
     updated[exe_key] = '"%s"' % APPIMAGE_LAUNCHER

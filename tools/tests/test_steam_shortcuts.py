@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -473,6 +474,21 @@ class ShortcutsTest(unittest.TestCase):
             self.assertEqual(str(entry_dir), routed['LaunchOptions'])
         helper = {'AppName': 'Helper', 'Exe': f'"{entry_dir}/app-2b/usr/bin/helper"', 'LaunchOptions': ''}
         self.assertEqual(helper, shortcuts.rewrite_appimage_shortcut(helper))
+
+    def test_a_shortcut_to_a_program_the_update_renamed_is_routed(self):
+        entry_dir = self.make_appimage_entry()
+        (entry_dir / 'app').rename(entry_dir / 'app-1')
+        shutil.copytree(entry_dir / 'app-1', entry_dir / 'app-2')
+        (entry_dir / 'app').symlink_to('app-2')
+        (entry_dir / 'app-2/usr/bin/Obsidian').rename(entry_dir / 'app-2/usr/bin/Obsidian2')
+        (entry_dir / 'app-2/obsidianlauncher.desktop').write_text('[Desktop Entry]\nName=Obsidian\nExec=Obsidian2 %U\n')
+        entry = {'AppName': 'Obsidian', 'Exe': f'"{entry_dir}/app-1/usr/bin/Obsidian"', 'LaunchOptions': ''}
+        helper = {'AppName': 'Helper', 'Exe': f'"{entry_dir}/app-1/usr/bin/helper"', 'LaunchOptions': ''}
+        for cleaned in (False, True):
+            if cleaned:
+                shutil.rmtree(entry_dir / 'app-1')
+            self.assertEqual(f'"{shortcuts.APPIMAGE_LAUNCHER}"', shortcuts.rewrite_appimage_shortcut(entry)['Exe'])
+            self.assertEqual(helper, shortcuts.rewrite_appimage_shortcut(helper))
 
     def test_untagged_appimage_shortcut_claimed_by_wanted_is_not_duplicated(self):
         entry_dir = self.make_appimage_entry()

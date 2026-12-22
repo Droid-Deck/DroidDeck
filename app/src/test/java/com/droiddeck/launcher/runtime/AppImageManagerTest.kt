@@ -207,6 +207,19 @@ class AppImageManagerTest {
         }
     }
 
+    @Test fun anImportWithoutItsMenuEntryIsCompletedLater() = inRuntime { context ->
+        val dir = imported(context, "tool")
+        assertTrue(File(dir, "name").delete())
+        val entry = File(LinuxRuntime.rootDir(context), "usr/local/share/applications/droiddeck-appimage-tool.desktop")
+        // a folder in its place: the entry cannot be written
+        File(entry, "x").mkdirs()
+        AppImageManager.list(context)
+        assertTrue(!File(dir, "name").exists())
+        entry.deleteRecursively()
+        AppImageManager.list(context)
+        assertTrue(entry.isFile && File(dir, "name").exists())
+    }
+
     @Test fun aReplacedVersionStaysWhileSomethingRunsFromIt() = inRuntime { context ->
         val dir = imported(context, "tool")
         File(dir, "app-2").mkdirs()

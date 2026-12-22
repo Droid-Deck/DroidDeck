@@ -187,7 +187,7 @@ object AppImageManager {
     private fun finishImport(context: Context, dir: File) {
         if (File(dir, "name").exists() || File(dir, PENDING).exists() || !File(dir, IMAGE).isFile || !File(dir, "app").isDirectory) return
         val name = describe(dir, dir.name)
-        writeMenuEntry(context, dir, name)
+        if (!writeMenuEntry(context, dir, name)) return
         FileUtils.replaceString(File(dir, "name"), name)
     }
 
@@ -266,8 +266,11 @@ object AppImageManager {
                 if (!isInstance(dir, instance) || isRemoved(dir)) return context.getString(R.string.appimg_gone)
                 val title = describe(dir, file.name.substringBeforeLast('.')).let { name ?: it }
                 if (icon != null && !UserApps.saveIcon(icon, File(dir, "icon.png"))) Log.w(TAG, "icon ${icon.path} could not be read")
-                writeMenuEntry(context, dir, title)
-                FileUtils.replaceString(File(dir, "name"), title)
+                if (!writeMenuEntry(context, dir, title) || !FileUtils.replaceString(File(dir, "name"), title)) {
+                    menuEntry(context, dir.name).delete()
+                    discard()
+                    return context.getString(R.string.appimg_import_failed)
+                }
             }
             return null
         } catch (e: Exception) {
@@ -559,12 +562,12 @@ object AppImageManager {
     private fun menuEntry(context: Context, id: String) =
         File(LinuxRuntime.rootDir(context), "usr/local/share/applications/droiddeck-appimage-$id.desktop")
 
-    internal fun writeMenuEntry(context: Context, dir: File, name: String = FileUtils.readString(File(dir, "name"))?.trim() ?: dir.name) {
+    internal fun writeMenuEntry(context: Context, dir: File, name: String = FileUtils.readString(File(dir, "name"))?.trim() ?: dir.name): Boolean {
         val id = dir.name
         val categories = FileUtils.readString(File(dir, "categories"))?.trim()?.takeIf { it.isNotEmpty() } ?: "Utility;"
         val icon = if (File(dir, "icon.png").isFile) "$GUEST_DIR/$id/icon.png" else "application-x-executable"
         val entry = menuEntry(context, id).also { it.parentFile?.mkdirs() }
-        FileUtils.replaceString(entry,
+        return FileUtils.replaceString(entry,
             "[Desktop Entry]\nType=Application\nName=$name\nExec=$LAUNCHER $GUEST_DIR/$id %U\nIcon=$icon\n" +
             "Terminal=false\nCategories=$categories\nX-DroidDeck-AppImage=$id\n")
     }
