@@ -427,6 +427,42 @@ class ProtonExtrasTest {
     }
 
     @Test
+    fun aDeletedBuildsNameIsFreeForACustomBuild() {
+        val context = RuntimeEnvironment.getApplication()
+        val tools = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
+        val name = "DroidDeck-Proton 11-11.4"
+        val newest = "DroidDeck-Proton 11-11.5"
+        val deletions = listOf<(File) -> Unit>(
+            { ProtonExtras.deleteTool(context, it.name) },
+            { it.deleteRecursively(); ProtonExtras.forgetDeleted(context) },
+        )
+        for (delete in deletions) {
+            tools.deleteRecursively()
+            val official = installTool(tools, name)
+            installTool(tools, newest)
+            recordInstalls(name, newest)
+            delete(official)
+            assertFalse(official.exists())
+            installTool(tools, name)
+            assertEquals(listOf(newest), ProtonExtras.installedByApp(context, tool("droiddeck")))
+            ProtonExtras.tidy(context)
+            assertEquals(setOf(name, newest), tools.list()?.toSet())
+        }
+    }
+
+    @Test
+    fun installRecordsStayWhenTheBuildFolderCannotBeRead() {
+        val context = RuntimeEnvironment.getApplication()
+        val tools = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")
+        val build = "DroidDeck-Proton 11-11.5"
+        tools.deleteRecursively()
+        recordInstalls(build)
+        ProtonExtras.forgetDeleted(context)
+        installTool(tools, build)
+        assertEquals(listOf(build), ProtonExtras.installedByApp(context, tool("droiddeck")))
+    }
+
+    @Test
     fun aCustomDefaultStaysWhenOfficialBuildsAreReplaced() {
         val context = RuntimeEnvironment.getApplication()
         val tools = File(LinuxRuntime.rootDir(context), "root/.local/share/Steam/compatibilitytools.d")

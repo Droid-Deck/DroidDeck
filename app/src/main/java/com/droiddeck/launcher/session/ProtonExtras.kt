@@ -176,6 +176,7 @@ object ProtonExtras {
 
     fun checkLatest(context: Context, force: Boolean = false, now: Long = System.currentTimeMillis()): Boolean {
         cleanRemoved(toolsDir(context))
+        forgetDeleted(context)
         keepBionicCurrent(context)
         val file = latestFile(context)
         val seen: Map<String, String>
@@ -215,13 +216,30 @@ object ProtonExtras {
                 val latest = readJson(latestFile(context))
                 if (recordLatest(latest, tool, tag, System.currentTimeMillis())) latestFile(context).writeText(latest.toString())
             }
-            if (dir != null) {
+            if (dir != null) synchronized(releasesLock) {
                 val releases = readJson(releasesFile(context))
-                val present = toolsDir(context).list()?.toSet() ?: emptySet()
-                releases.keys().asSequence().toList().filter { it !in present }.forEach { releases.remove(it) }
+                dropMissing(context, releases)
                 releasesFile(context).writeText(releases.put(dir, tag).toString())
             }
         }.onFailure { Log.w(TAG, "record ${tool.id} $tag", it) }
+    }
+
+    private val releasesLock = Any()
+
+    private fun dropMissing(context: Context, releases: JSONObject): Boolean {
+        val present = toolsDir(context).list()?.toSet() ?: return false
+        val gone = releases.keys().asSequence().filter { it !in present }.toList()
+        gone.forEach { releases.remove(it) }
+        return gone.isNotEmpty()
+    }
+
+    internal fun forgetDeleted(context: Context) {
+        runCatching {
+            synchronized(releasesLock) {
+                val releases = readJson(releasesFile(context))
+                if (dropMissing(context, releases)) releasesFile(context).writeText(releases.toString())
+            }
+        }.onFailure { Log.w(TAG, "forget deleted builds", it) }
     }
 
     private fun readJson(file: File): JSONObject =
@@ -289,6 +307,7 @@ object ProtonExtras {
             val detached = synchronized(SessionState.startLock) { !SessionState.running && dir.renameTo(doomed) }
             if (!detached) return false
             ComponentsManager.forgetProton(context, name)
+            forgetDeleted(context)
             delete(doomed)
             if (trash.list()?.isEmpty() == true) trash.delete()
             true

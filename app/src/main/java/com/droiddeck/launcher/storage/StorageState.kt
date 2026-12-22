@@ -328,6 +328,7 @@ object StorageState {
                     val current = runCatching { scanner(app) }.getOrNull()?.tools?.firstOrNull { it.key == tool.key }
                     freed = if (current?.state == ToolState.UNUSED && !SessionState.running) {
                         runCatching { deleteTool(current) }.onFailure { Log.w(TAG, "could not remove ${tool.key}", it) }
+                        ProtonExtras.forgetDeleted(app)
                         (freeBytes(app) - before).coerceAtLeast(0)
                     } else {
                         Log.w(TAG, "kept ${tool.key}: it is in use now or could not be checked")
