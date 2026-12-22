@@ -139,35 +139,45 @@ public final class WaylandCompositor {
     }
 
     public interface RefreshTargetListener {
-        void onRefreshTarget(int refresh, int frameRate, boolean ownerDestroyed);
+        void onRefreshTargetChanged(boolean changed);
     }
 
-    private static final class RefreshTargetState {
-        final int refresh;
-        final int frameRate;
-        final boolean ownerDestroyed;
+    private static final com.droiddeck.launcher.session.GuestRefreshTarget guestRefreshTarget =
+            new com.droiddeck.launcher.session.GuestRefreshTarget();
+    private static RefreshTargetListener refreshTargetListener;
 
-        RefreshTargetState(int refresh, int frameRate, boolean ownerDestroyed) {
-            this.refresh = refresh;
-            this.frameRate = frameRate;
-            this.ownerDestroyed = ownerDestroyed;
+    public static synchronized void setRefreshTargetListener(RefreshTargetListener l) {
+        refreshTargetListener = l;
+        if (l != null) {
+            boolean flushed = guestRefreshTarget.flushPendingWithdrawal();
+            boolean hasTarget = guestRefreshTarget.getRefresh() != 0 || guestRefreshTarget.getFrameRate() != 0;
+            if (flushed || hasTarget || guestRefreshTarget.pendingWithdrawalDelayMs() != null) {
+                l.onRefreshTargetChanged(flushed || hasTarget);
+            }
         }
     }
 
-    private static volatile RefreshTargetListener refreshTargetListener;
-    private static volatile RefreshTargetState refreshTarget = new RefreshTargetState(0, 0, false);
-
-    public static void setRefreshTargetListener(RefreshTargetListener l) {
-        refreshTargetListener = l;
-        RefreshTargetState state = refreshTarget;
-        if (l != null) l.onRefreshTarget(state.refresh, state.frameRate, state.ownerDestroyed);
+    public static com.droiddeck.launcher.session.GuestRefreshTarget.Snapshot refreshTargetSnapshot() {
+        return guestRefreshTarget.snapshot();
     }
 
     public static int refreshTargetFrameRate() {
-        return refreshTarget.frameRate;
+        return guestRefreshTarget.getFrameRate();
     }
 
-    public static void clearRefreshTargetListener(RefreshTargetListener l) {
+    public static void notePanelRefreshTarget(boolean cadenceActive, int selectedHz, int baseHz) {
+        guestRefreshTarget.notePanelTarget(cadenceActive, selectedHz, baseHz);
+    }
+
+    public static boolean flushPendingRefreshWithdrawal() {
+        return guestRefreshTarget.flushPendingWithdrawal();
+    }
+
+    public static Long pendingRefreshWithdrawalDelayMs() {
+        return guestRefreshTarget.pendingWithdrawalDelayMs();
+    }
+
+    public static synchronized void clearRefreshTargetListener(RefreshTargetListener l) {
         if (refreshTargetListener == l) refreshTargetListener = null;
     }
 
@@ -192,10 +202,13 @@ public final class WaylandCompositor {
     }
 
     @SuppressWarnings("unused")
-    static void onRefreshTarget(int refresh, int frameRate, boolean ownerDestroyed) {
-        refreshTarget = new RefreshTargetState(refresh, frameRate, ownerDestroyed);
+    static synchronized void onRefreshTarget(int refresh, int frameRate, int ownerId) {
+        boolean hadPending = guestRefreshTarget.pendingWithdrawalDelayMs() != null;
+        boolean changed = guestRefreshTarget.update(refresh, frameRate, ownerId);
         RefreshTargetListener l = refreshTargetListener;
-        if (l != null) l.onRefreshTarget(refresh, frameRate, ownerDestroyed);
+        if (l != null && (changed || hadPending || guestRefreshTarget.pendingWithdrawalDelayMs() != null)) {
+            l.onRefreshTargetChanged(changed);
+        }
     }
 
     public interface ClipboardListener {

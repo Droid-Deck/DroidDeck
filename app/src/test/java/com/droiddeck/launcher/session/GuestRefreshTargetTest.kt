@@ -104,44 +104,68 @@ class GuestRefreshTargetTest {
     @Test
     fun ownerDestructionImmediatelyClearsTargetDuringCadenceAndGrace() {
         val t = target()
-        assertTrue(t.update(120, 0))
+        assertTrue(t.update(120, 0, owner = 1))
         t.notePanelTarget(cadenceActive = true, selectedHz = 90, baseHz = 120)
 
-        assertTrue(t.update(0, 0, ownerDestroyed = true))
+        assertTrue(t.update(0, 0, owner = GuestRefreshTarget.OWNER_DESTROYED))
         assertEquals(0, t.refresh)
         assertEquals(0, t.frameRate)
         assertNull(t.pendingWithdrawalDelayMs())
 
         // Also during grace.
-        assertTrue(t.update(120, 0))
+        assertTrue(t.update(120, 0, owner = 2))
         t.notePanelTarget(cadenceActive = true, selectedHz = 90, baseHz = 120)
         t.notePanelTarget(cadenceActive = false, selectedHz = 120, baseHz = 120)
-        assertTrue(t.update(0, 0, ownerDestroyed = true))
+        assertTrue(t.update(0, 0, owner = GuestRefreshTarget.OWNER_DESTROYED))
         assertEquals(0, t.refresh)
         assertEquals(0, t.frameRate)
     }
 
     @Test
-    fun explicitZeroWithdrawalWithoutFollowingEchoFlushesAfterDeferWindow() {
+    fun replacementOwnerOverridesPreviousTargetEvenAtCadenceRate() {
         val t = target()
-        assertTrue(t.update(120, 0))
+        assertTrue(t.update(120, 0, owner = 1))
         t.notePanelTarget(cadenceActive = true, selectedHz = 90, baseHz = 120)
 
-        // Client explicitly sends (0, 0) without destroying its resource and sends no follow-up echo.
+        // A distinct Wayland resource takes ownership with 90 Hz; not an echo of resource 1.
+        assertTrue(t.update(90, 0, owner = 2))
+        assertEquals(90, t.refresh)
+        assertEquals(0, t.frameRate)
+    }
+
+    @Test
+    fun explicitZeroWithdrawalFlushesAndRetainsGraceEchoProtection() {
+        val t = target()
+        assertTrue(t.update(165, 0))
+        t.notePanelTarget(cadenceActive = true, selectedHz = 120, baseHz = 165)
+        t.notePanelTarget(cadenceActive = false, selectedHz = 165, baseHz = 165)
+
+        // Client sends (0, 0) during grace; withdrawal flushes after WITHDRAWAL_DEFER_MS.
+        nowMs += 100L
         assertFalse(t.update(0, 0))
         assertEquals(GuestRefreshTarget.WITHDRAWAL_DEFER_MS, t.pendingWithdrawalDelayMs())
-        assertEquals(120, t.refresh)
+        assertEquals(165, t.refresh)
 
         nowMs += GuestRefreshTarget.WITHDRAWAL_DEFER_MS - 1L
         assertFalse(t.flushPendingWithdrawal())
         assertEquals(1L, t.pendingWithdrawalDelayMs())
-        assertEquals(120, t.refresh)
+        assertEquals(165, t.refresh)
 
         nowMs += 1L
         assertTrue(t.flushPendingWithdrawal())
         assertNull(t.pendingWithdrawalDelayMs())
         assertEquals(0, t.refresh)
         assertEquals(0, t.frameRate)
+
+        // Delayed 120 Hz cadence echo still arriving inside the remaining grace window is rejected.
+        nowMs += 100L
+        assertFalse(t.update(120, 0))
+        assertEquals(0, t.refresh)
+
+        // Once the grace window expires, 120 Hz is accepted as a genuine preference.
+        nowMs += GuestRefreshTarget.ECHO_GRACE_MS
+        assertTrue(t.update(120, 0))
+        assertEquals(120, t.refresh)
     }
 
     @Test
