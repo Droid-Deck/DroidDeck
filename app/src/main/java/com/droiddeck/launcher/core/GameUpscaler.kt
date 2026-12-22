@@ -15,8 +15,29 @@ object GameUpscaler {
     const val SHARPNESS = "DROIDDECK_UPSCALE_SHARPNESS"
     const val NPU_SYNC = "DROIDDECK_UPSCALE_NPU_SYNC"
     const val SIGFIX = "DROIDDECK_UPSCALE_SIGFIX"
+    /** The game draws at a fixed share of its output instead of the size its own quality menu picks. */
+    const val RENDER = "DROIDDECK_UPSCALE_RENDER"
 
-    val keys = listOf(MODE, ENGINE, SHARPNESS, NPU_SYNC, SIGFIX)
+    val keys = listOf(MODE, ENGINE, SHARPNESS, NPU_SYNC, SIGFIX, RENDER)
+
+    /**
+     * Render size: output / render ratios the bridges answer every quality query with (tools/upscale/bridges dd_env.h
+     * dd_render_scale; the same ratios as their own Quality / Balanced / Performance / Ultra performance).
+     */
+    enum class RenderSize(val id: String, val ratio: Float) {
+        QUALITY("quality", 1.5f),
+        BALANCED("balanced", 1.7f),
+        PERFORMANCE("performance", 2.0f),
+        ULTRA("ultra", 3.0f);
+
+        /** The render size for [output], rounded down to even sizes like the DLSS bridge does. */
+        fun size(output: Pair<Int, Int>): Pair<Int, Int> =
+            ((output.first / ratio).toInt() and 1.inv()).coerceAtLeast(2) to ((output.second / ratio).toInt() and 1.inv()).coerceAtLeast(2)
+
+        companion object {
+            fun byId(id: String?): RenderSize? = entries.firstOrNull { it.id == id?.trim()?.lowercase() }
+        }
+    }
 
     /** Which of the game's upscalers are replaced, and what GPU the game is shown. */
     enum class Mode(val id: String) {
@@ -72,6 +93,8 @@ object GameUpscaler {
         val sharpness: Int = DEFAULT_SHARPNESS,
         val npuSync: Boolean = false,
         val signatureFix: Boolean = true,
+        /** Null: the game's own quality choice decides its render size. */
+        val render: RenderSize? = null,
     )
 
     /** The game's setting: null when it is switched off ([OFF], or a value this build does not know). */
@@ -84,8 +107,10 @@ object GameUpscaler {
             mode = mode,
             engine = Engine.byId(entries[ENGINE]) ?: DEFAULT_ENGINE,
             sharpness = entries[SHARPNESS]?.toIntOrNull()?.coerceIn(0, 100) ?: DEFAULT_SHARPNESS,
-            npuSync = entries[NPU_SYNC] == "1",
+            // NPU sync is gone (only ever slower; Winlator-NeuralScale v6 dropped it too): a stored "1" is ignored.
+            npuSync = false,
             signatureFix = entries[SIGFIX] != "0",
+            render = RenderSize.byId(entries[RENDER]),
         )
     }
 
@@ -96,7 +121,7 @@ object GameUpscaler {
             put(MODE, choice.mode.id)
             put(ENGINE, choice.engine.id)
             put(SHARPNESS, choice.sharpness.coerceIn(0, 100).toString())
-            if (choice.npuSync) put(NPU_SYNC, "1")
+            choice.render?.let { put(RENDER, it.id) }
             // DLSS games need NGX to accept the bridge DLLs; on unless the player switched it off (stored as "0").
             // Auto runs a game with DLSS files in DLSS mode, so it keeps the choice too.
             if (choice.mode == Mode.DLSS || choice.mode == Mode.AUTO) put(SIGFIX, if (choice.signatureFix) "1" else "0")

@@ -168,6 +168,7 @@ object NativeGuest {
      * Rescanned when dpkg's state or a library directory changes.
      */
     fun syncLibraryDirs(root: File) {
+        includeRunpathConf(root)
         val conf = File(root, RUNPATH_CONF)
         val signature = (listOf("var/lib/dpkg/status", "usr/lib", "usr/local/lib", "usr/lib/aarch64-linux-gnu")
             .joinToString(",") { File(root, it).lastModified().toString() }) + "," + conf.parentFile.list()?.size
@@ -185,6 +186,31 @@ object NativeGuest {
         stamp.writeText(signature)
     }
 
+    private fun includeRunpathConf(root: File) {
+        val ldConf = File(root, "etc/ld.so.conf")
+        val text = if (ldConf.isFile) ldConf.readText() else ""
+        if (ldConfIncludes(text, "/$RUNPATH_CONF")) return
+        ldConf.parentFile?.mkdirs()
+        ldConf.writeText(text + (if (text.isEmpty() || text.endsWith("\n")) "" else "\n") + "include /$RUNPATH_CONF\n")
+    }
+
+    internal fun ldConfIncludes(text: String, file: String): Boolean {
+        val targetDir = java.nio.file.Paths.get(file.substringBeforeLast('/'))
+        val targetName = java.nio.file.Paths.get(file.substringAfterLast('/'))
+        return text.lineSequence().map { it.substringBefore('#').trim() }
+            .filter { it.length > 8 && it.startsWith("include") && it[7].isWhitespace() }
+            .flatMap { it.substring(8).trim().split(Regex("\\s+")).asSequence() }
+            .map { if (it.startsWith("/")) it else "/etc/$it" }
+            .any { pattern ->
+                val slash = pattern.lastIndexOf('/')
+                val dir = pattern.substring(0, slash)
+                val name = pattern.substring(slash + 1).replace("{", "\\{").replace("}", "\\}")
+                slash > 0 && dir.none { it in "*?[" } &&
+                    java.nio.file.Paths.get(dir).normalize() == targetDir &&
+                    runCatching { java.nio.file.FileSystems.getDefault().getPathMatcher("glob:$name").matches(targetName) }.getOrDefault(false)
+            }
+    }
+
     /** What a rootfs needs before anything runs in it natively; cheap once done. */
     @Synchronized
     fun prepare(context: Context, root: File) {
@@ -192,7 +218,39 @@ object NativeGuest {
         if (relinked > 0) android.util.Log.i(TAG, "native userland: $relinked absolute symlinks made relative")
         val patched = patchForSeccomp(root)
         if (patched > 0) android.util.Log.i(TAG, "native userland: $patched system call sites in ld.so and libc answer Android's blocked calls")
+        prepareNameService(root)
+        prepareProotNameService(root)
         syncLibraryDirs(root)
+    }
+
+    // glibc loads name-service modules by filename. Use the already loaded guest hook.
+    internal fun prepareNameService(root: File) {
+        val hook = hook(root).toPath()
+        stageNameService(hook, hook.resolveSibling("libnss_droiddeck_android.so.2"))
+    }
+
+    internal fun prepareProotNameService(root: File) {
+        stageNameService(
+            root.resolve("usr/local/lib/libddsession.so").toPath(),
+            root.resolve("usr/lib/aarch64-linux-gnu/libnss_droiddeck_proot.so.2").toPath(),
+        )
+    }
+
+    private fun stageNameService(target: java.nio.file.Path, module: java.nio.file.Path) {
+        if (!Files.isRegularFile(target)) return
+        val relative = module.parent.relativize(target)
+        runCatching {
+            if (Files.isSymbolicLink(module) && Files.readSymbolicLink(module) == relative) return
+            Files.createDirectories(module.parent)
+            val staged = module.resolveSibling(".${module.fileName}.staged")
+            Files.deleteIfExists(staged)
+            try {
+                Files.createSymbolicLink(staged, relative)
+                Files.move(staged, module, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                Files.deleteIfExists(staged)
+            }
+        }.onFailure { android.util.Log.w(TAG, "Could not stage the Android name service ${module.fileName}", it) }
     }
 
     /** See [ElfSeccompPatch]: the linker and libc must survive Android's seccomp filter before the hook loads. */
@@ -217,6 +275,82 @@ object NativeGuest {
     private val HOST_LINK_TARGETS = listOf("/proc", "/dev", "/sys", "/sdcard", "/storage", "/data", "/system", "/vendor", "/apex",
         "/system_ext", "/product", "/odm", "/linkerconfig", "/mnt", "/root/Storage")
 
+    private val RELINK_SKIP_DIRS = setOf(
+        listOf("proc"),
+        listOf("sys"),
+        listOf("dev"),
+        listOf("var", "cache"),
+        listOf("root", ".cache"),
+        listOf("root", ".droiddeck-x64", ".cache"),
+        listOf("root", ".local", "share", "flatpak", "repo"),
+        listOf("root", "ROMs"),
+        listOf("root", "Games", "Stores"),
+    )
+
+    private val STEAM_ROOTS = listOf(
+        listOf("root", ".local", "share", "Steam"),
+        listOf("root", ".droiddeck-x64", ".local", "share", "Steam"),
+    )
+
+    private val STEAM_SKIP_SUBDIRS = setOf(
+        listOf("appcache"),
+        listOf("config", "htmlcache"),
+        listOf("steamapps", "shadercache"),
+        listOf("steamapps", "workshop"),
+        listOf("steamapps", "downloading"),
+        listOf("steamapps", "temp"),
+    )
+
+    private val COMPATDATA_SKIP_DRIVE_C_DIRS = setOf(
+        "Program Files",
+        "Program Files (x86)",
+        "ProgramData",
+    )
+
+    private val COMPATDATA_SKIP_USER_DIRS = setOf(
+        "AppData",
+        "Documents",
+        "Saved Games",
+    )
+
+    private fun isSteamRuntimeOrToolDir(name: String): Boolean {
+        val lower = name.lowercase(java.util.Locale.ROOT)
+        return lower.startsWith("steamlinuxruntime") ||
+            lower.startsWith("steam linux runtime") ||
+            lower.startsWith("proton") ||
+            lower == "steamworks shared" ||
+            lower == "steamvr"
+    }
+
+    internal fun shouldSkipRelinkDir(relative: java.nio.file.Path): Boolean {
+        val count = relative.nameCount
+        if (count == 0) return false
+        val parts = List(count) { relative.getName(it).toString() }
+        if (parts in RELINK_SKIP_DIRS) return true
+        val rest = STEAM_ROOTS.firstNotNullOfOrNull { prefix ->
+            if (parts.size > prefix.size && parts.subList(0, prefix.size) == prefix) {
+                parts.subList(prefix.size, parts.size)
+            } else {
+                null
+            }
+        } ?: return false
+        if (rest in STEAM_SKIP_SUBDIRS) return true
+        // Enter steamapps/common so direct-child game symlinks (droiddeck-steam-share,
+        // droiddeck-steam-games) are still rewritten, and leave runtime/Proton tools unpruned.
+        if (rest.size == 3 && rest[0] == "steamapps" && rest[1] == "common") {
+            return !isSteamRuntimeOrToolDir(rest[2])
+        }
+        // Keep compatdata/<id>/pfx/dosdevices, drive_c/windows, and user-folder symlinks visited;
+        // prune bulk Windows program/user data directories inside each prefix.
+        if (rest.size >= 6 && rest[0] == "steamapps" && rest[1] == "compatdata" &&
+            rest[3] == "pfx" && rest[4] == "drive_c"
+        ) {
+            if (rest.size == 6 && rest[5] in COMPATDATA_SKIP_DRIVE_C_DIRS) return true
+            if (rest.size == 8 && rest[5] == "users" && rest[7] in COMPATDATA_SKIP_USER_DIRS) return true
+        }
+        return false
+    }
+
     /**
      * Symbolic links the kernel follows by itself (ld.so, Steam, anything that skips the hook) read
      * their absolute target on Android's own filesystem. The image's links were made for proot,
@@ -230,6 +364,16 @@ object NativeGuest {
         val rootPath = root.toPath()
         var rewritten = 0
         Files.walkFileTree(rootPath, object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+            override fun preVisitDirectory(
+                dir: java.nio.file.Path,
+                attrs: java.nio.file.attribute.BasicFileAttributes,
+            ): java.nio.file.FileVisitResult {
+                if (dir != rootPath && shouldSkipRelinkDir(rootPath.relativize(dir))) {
+                    return java.nio.file.FileVisitResult.SKIP_SUBTREE
+                }
+                return java.nio.file.FileVisitResult.CONTINUE
+            }
+
             override fun visitFile(file: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
                 if (attrs.isSymbolicLink) {
                     try {

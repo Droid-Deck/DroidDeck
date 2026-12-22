@@ -14,7 +14,8 @@ else
   what="[\`${GITHUB_SHA::7}\`]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA): $subject"
 fi
 get=$(printf 'Download: [standard APK](<%s>) · [all variants](<%s>)' "$APK" "$RELEASE")
-content=$(printf '**New signed Preview build** `main-%s`\n%s\nIn the app: **Updates → Preview**\n%s' "${GITHUB_SHA::7}" "$what" "$get")
+install="https://droid-deck.dev/install/?build=main-${GITHUB_SHA::7}"
+content=$(printf '**New signed Preview build** `main-%s`\n%s\n**[Install in DroidDeck](<%s>)** · in the app: Updates → Preview\n%s' "${GITHUB_SHA::7}" "$what" "$install" "$get")
 jq -n --arg content "$content" '{content: $content, allowed_mentions: {parse: []}}' |
   curl -fsS -H 'Content-Type: application/json' -d @- "$WEBHOOK" -o /dev/null
 echo "Posted: $content"

@@ -257,9 +257,8 @@ public final class LinuxRuntime {
             bind(cmd, runtimeDir.getPath() + ":" + GUEST_RUNTIME_DIR);
         }
         if (sessionRoot != null) bind(cmd, sessionRoot.getPath());
-        if (externalStorage != null && externalStorage.isDirectory()) {
-            bind(cmd, externalStorage.getPath());
-        }
+        String sharedStoragePath = externalStorage != null && externalStorage.isDirectory() ? externalStorage.getPath() : null;
+        if (sharedStoragePath != null) bind(cmd, sharedStoragePath);
         File shm = new File(liveDir(context), "shm");
         shm.mkdirs();
         bind(cmd, shm.getPath() + ":/dev/shm");
@@ -275,6 +274,7 @@ public final class LinuxRuntime {
             }
         }
         String[][] seeded = {
+                {"filesystems", ""},
                 {"file-max", "9223372036854775807\n"},
                 {"overcommit_memory", "0\n"},
         };
@@ -287,6 +287,7 @@ public final class LinuxRuntime {
             }
         }
         String[][] procFiles = {
+                {"filesystems", "/proc/filesystems"},
                 {"pci_devices", "/proc/bus/pci/devices"},
                 {"stat", "/proc/stat"},
                 {"version", "/proc/version"},
@@ -319,6 +320,11 @@ public final class LinuxRuntime {
         bindCpuTemps(cmd, root);
         if (extraBinds != null) {
             for (String spec : extraBinds) bind(cmd, spec);
+        }
+        for (String path : com.droiddeck.launcher.session.ProtonOnCard.bindPaths(context)) bind(cmd, path + ":" + path);
+        if (sharedStoragePath != null) {
+            // Keep /root/Storage ahead of this alias for conversions from host paths.
+            bind(cmd, sharedStoragePath + ":/sdcard");
         }
         List<String> specs = new ArrayList<>();
         for (int i = 0; i + 1 < cmd.size(); i += 2) specs.add(cmd.get(i + 1));
@@ -369,10 +375,23 @@ public final class LinuxRuntime {
     };
 
     public static String gpuStandIn(Context context) {
-        if (new File(KGSL_DEVICE).exists()) return KGSL_DEVICE;
-        if (com.droiddeck.launcher.core.DeviceSupport.INSTANCE.openDriverActive(context) && new File(MALI_DEVICE).exists()) return MALI_DEVICE;
-        if (!com.droiddeck.launcher.core.DeviceSupport.INSTANCE.vkBridge(context)) return null;
-        return bridgeStandIn(path -> new File(path).exists());
+        return gpuStandIn(path -> new File(path).exists(),
+                () -> maliGuestDriver(com.droiddeck.launcher.core.DeviceSupport.INSTANCE.openDriverActive(context),
+                        () -> com.droiddeck.launcher.session.VenusComponent.wanted(context),
+                        com.droiddeck.launcher.session.SessionState.INSTANCE.getMode()),
+                () -> com.droiddeck.launcher.core.DeviceSupport.INSTANCE.vkBridge(context));
+    }
+
+    static boolean maliGuestDriver(boolean openDriver, java.util.function.BooleanSupplier venus, String sessionMode) {
+        return openDriver || (com.droiddeck.launcher.session.SessionService.MODE_DESKTOP.equals(sessionMode) && venus.getAsBoolean());
+    }
+
+    static String gpuStandIn(java.util.function.Predicate<String> exists, java.util.function.BooleanSupplier maliGuestDriver,
+            java.util.function.BooleanSupplier bridge) {
+        if (exists.test(KGSL_DEVICE)) return KGSL_DEVICE;
+        if (maliGuestDriver.getAsBoolean() && exists.test(MALI_DEVICE)) return MALI_DEVICE;
+        if (!bridge.getAsBoolean()) return null;
+        return bridgeStandIn(exists);
     }
 
     static String bridgeStandIn(java.util.function.Predicate<String> exists) {

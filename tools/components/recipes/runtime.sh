@@ -14,6 +14,9 @@ done
 for f in tools/linuxfs/overlay/usr/bin/* tools/linuxfs/overlay/usr/bin/steamos-polkit-helpers/*; do
   [ -f "$f" ] && install -Dm644 "$f" "$D/${f#tools/linuxfs/overlay/}"
 done
+for f in tools/linuxfs/overlay/usr/share/drirc.d/*; do
+  [ -f "$f" ] && install -Dm644 "$f" "$D/usr/share/drirc.d/$(basename "$f")"
+done
 mkdir -p app/build/ime-packages
 python3 tools/ime/prepare.py --packages app/build/ime-packages --download --output "$D"
 if [ -f tools/gamescope/release.env ]; then
@@ -30,6 +33,7 @@ echo "${URUNTIME_SHA256}  uruntime" | sha256sum -c -
 install -Dm644 uruntime "$D/usr/local/lib/droiddeck/uruntime"
 install -Dm644 tools/linuxfs/licenses/uruntime-LICENSE "$D/usr/local/share/licenses/uruntime/LICENSE"
 rm uruntime
+bash tools/tegra/prepare-virgl.sh app/src/main/jniLibs/arm64-v8a "$D/usr/local/share/licenses/droiddeck-tegra"
 curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o dwarfs-wrapper "https://github.com/mhx/dwarfs/releases/download/${DWARFS_VERSION}/${DWARFS_ASSET}"
 echo "${DWARFS_SHA256}  dwarfs-wrapper" | sha256sum -c -
 bash tools/linuxfs/unwrap-dwarfs.sh dwarfs-wrapper dwarfsextract

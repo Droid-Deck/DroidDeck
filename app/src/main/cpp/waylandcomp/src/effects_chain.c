@@ -3,6 +3,7 @@
 #include "blend_pass.h"
 #include "vk_loader.h"
 #include "vk_present.h"
+#include "vsync_idle.h"
 #include "framegen_bridge.h"
 #include <pthread.h>
 #include <stdio.h>
@@ -55,6 +56,7 @@ static int g_scene_is_pq;
 struct fx_settings {
     int scaling;
     int sharp_pct;
+    int fg_order;
     int cas_on, cas_pct;
     int hdr_on;
     int deband_on, deband_pct;
@@ -75,7 +77,11 @@ static struct fx_settings g_generated_settings;
 static int g_cur_valid;
 
 static void set_begin(void) { pthread_mutex_lock(&g_lock); }
-static void set_end(void) { g_changed = 1; pthread_mutex_unlock(&g_lock); }
+static void set_end(void) {
+    g_changed = 1;
+    pthread_mutex_unlock(&g_lock);
+    droiddeck_vsync_wake();
+}
 
 void vkp_effects_set_scaling(int mode) {
     if (mode < 0 || mode > 8) mode = 0;
@@ -85,6 +91,10 @@ void vkp_effects_set_upscale_sharpness(int pct) {
     if (pct < 0) pct = 0;
     if (pct > 100) pct = 100;
     set_begin(); g_set.sharp_pct = pct; set_end();
+}
+void vkp_effects_set_framegen_order(int order) {
+    if (order < VKP_FX_FG_ORDER_AUTO || order > VKP_FX_FG_ORDER_AFTER) order = VKP_FX_FG_ORDER_AUTO;
+    set_begin(); g_set.fg_order = order; set_end();
 }
 void vkp_effects_set_cas(int enabled, int pct) {
     if (pct < 0) pct = 0;
@@ -139,6 +149,10 @@ static void log_settings(const struct fx_settings *s) {
     }
     n = snprintf(line, sizeof(line), "scaling=%s", scaling_name(s->scaling));
     if (spatial_mode(s->scaling)) n += snprintf(line + n, sizeof(line) - n, " %d%%", s->sharp_pct);
+    if (spatial_mode(s->scaling) && s->scaling != 6 && s->fg_order != VKP_FX_FG_ORDER_AUTO) {
+        n += snprintf(line + n, sizeof(line) - n, ", order=%s",
+                      s->fg_order == VKP_FX_FG_ORDER_BEFORE ? "before-fg" : "after-fg");
+    }
     if (cas_active(s)) n += snprintf(line + n, sizeof(line) - n, ", CAS on %d%%", s->cas_pct);
     else n += snprintf(line + n, sizeof(line) - n, ", CAS off");
     n += snprintf(line + n, sizeof(line) - n, ", Look=\"%s\"", s->look);
@@ -1146,6 +1160,11 @@ VkImage vkp_effects_run(VkCommandBuffer cmd, VkImage scene, int scene_w, int sce
 int vkp_effects_light_upscaler(void) {
     vkp_effects_sync();
     return g_cur.scaling == 3 || g_cur.scaling == 8;
+}
+
+int vkp_effects_framegen_order(void) {
+    vkp_effects_sync();
+    return g_cur.fg_order;
 }
 
 int vkp_effects_prepare_generated(int in_w, int in_h, int out_w, int out_h) {
