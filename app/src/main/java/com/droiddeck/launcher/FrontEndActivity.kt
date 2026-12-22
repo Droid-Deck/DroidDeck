@@ -2245,7 +2245,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         if (intent.action != Intent.ACTION_MAIN && !(cold && intent.action == null)) return
         if (isFinishing || isDestroyed) return
         // The automatic start must not replace a start the user already asked for.
-        if (switchingTo != null || pendingSwitch != null || compatLaunch != null || thawFlight != null ||
+        if (switchingTo != null || pendingSwitch != null || flood != null || compatLaunch != null || thawFlight != null ||
             queuedLaunch.current(System.currentTimeMillis()) != null) return
         when (SessionPrefs.startupSession(this)) {
             SessionPrefs.STARTUP_STEAM -> startSteamSession()
