@@ -213,6 +213,17 @@ private fun InputSettingsContent(onBack: () -> Unit, onChanged: () -> Unit, embe
             onBack = ::back, showBack = !(embedded && page == InputPage.HOME), compactLayout = true) {
             when (page) {
                 InputPage.HOME -> {
+                    if (embedded) SettingsGroup(stringResource(R.string.drawer_section_mouse)) {
+                        ChoiceRow(
+                            host, "cursor-size", stringResource(R.string.perf_cursor_size),
+                            stringResource(R.string.perf_cursor_size_hint),
+                            listOf(100, 150, 200, 300).map { it to "$it%" }, cursorSizePercent,
+                            onPick = { percent ->
+                                SessionPrefs.setCursorSizePercent(context, percent)
+                                cursorSizePercent = percent
+                            },
+                        )
+                    }
                     if (InputLibraries.hasPendingScreenKeyMigration(context)) InputHint(stringResource(R.string.input_import_failed))
                     if (InputLibraries.hasLibraryRecovery(context)) InputHint(stringResource(R.string.input_library_recovery_saved))
                     if (library.profiles.any { it.id.startsWith("migrated.screenkeys.") }) Text(stringResource(R.string.input_imported_keys_hint),
