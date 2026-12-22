@@ -74,21 +74,8 @@ public final class RuntimeFileTree {
             throw new IOException("Cannot make directory removable: " + dir);
     }
 
-    static final String CUSTOM_PRESERVE_FILE = "root/.config/droiddeck/preserve-paths";
-    private static final long MAX_CUSTOM_PRESERVE_BYTES = 64 * 1024;
-    private static final java.util.Set<String> PROTECTED_ROOTS = new java.util.HashSet<>(java.util.Arrays.asList(
-            ".version", "bin", "boot", "dev", "etc", "lib", "lib32", "lib64", "libx32",
-            "proc", "root", "run", "sbin", "sys", "tmp", "usr", "var"));
-
     static java.util.List<String> userPaths(File tree) throws IOException {
-        java.util.List<String> paths = builtinUserPaths(tree);
-        paths.addAll(customPreservePaths(tree));
-        return dedupeOverlappingPaths(paths);
-    }
-
-    private static java.util.List<String> builtinUserPaths(File tree) throws IOException {
-        java.util.List<String> paths = new java.util.ArrayList<>(java.util.Arrays.asList(
-                "root", "home/linuxbrew", "opt/appimages/user", "opt/droiddeck-apps", "opt/droiddeck/wincomponents"));
+        java.util.List<String> paths = new java.util.ArrayList<>(java.util.Arrays.asList("root", "home/linuxbrew", "opt/appimages/user", "opt/droiddeck-apps", "opt/droiddeck/wincomponents"));
         for (String n : children(new File(tree, "usr/local/share/applications"))) {
             if (n.endsWith(".desktop") && (n.startsWith("droiddeck-app-") || n.startsWith("droiddeck-appimage-")))
                 paths.add("usr/local/share/applications/" + n);
@@ -113,96 +100,6 @@ public final class RuntimeFileTree {
                 paths.add(n);
         }
         return paths;
-    }
-
-    static java.util.List<String> customPreservePaths(File tree) throws IOException {
-        if (!hasValidParents(tree, CUSTOM_PRESERVE_FILE)) return java.util.Collections.emptyList();
-        Path file = new File(tree, CUSTOM_PRESERVE_FILE).toPath();
-        BasicFileAttributes attrs;
-        try { attrs = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS); }
-        catch (NoSuchFileException e) { return java.util.Collections.emptyList(); }
-        if (!attrs.isRegularFile() || attrs.size() > MAX_CUSTOM_PRESERVE_BYTES)
-            return java.util.Collections.emptyList();
-        byte[] raw = Files.readAllBytes(file);
-        if (raw.length > MAX_CUSTOM_PRESERVE_BYTES)
-            return java.util.Collections.emptyList();
-        java.nio.charset.CharsetDecoder decoder = java.nio.charset.StandardCharsets.UTF_8.newDecoder()
-                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
-                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT);
-        java.util.List<String> paths = new java.util.ArrayList<>();
-        int start = 0;
-        for (int i = 0; i <= raw.length; i++) {
-            boolean atEnd = i == raw.length;
-            boolean isLf = !atEnd && raw[i] == '\n';
-            boolean isCr = !atEnd && raw[i] == '\r';
-            if (!atEnd && !isLf && !isCr) continue;
-            if (i > start) {
-                decoder.reset();
-                try {
-                    String line = decoder.decode(java.nio.ByteBuffer.wrap(raw, start, i - start)).toString();
-                    String normalized = normalizeCustomPath(line);
-                    if (normalized != null && hasValidParents(tree, normalized)) paths.add(normalized);
-                } catch (java.nio.charset.CharacterCodingException ignored) {
-                }
-            }
-            if (isCr && i + 1 < raw.length && raw[i + 1] == '\n') i++;
-            start = i + 1;
-        }
-        return paths;
-    }
-
-    private static boolean hasValidParents(File tree, String rel) throws IOException {
-        Path relative = java.nio.file.Paths.get(rel);
-        Path current = tree.toPath();
-        for (int i = 0; i < relative.getNameCount() - 1; i++) {
-            current = current.resolve(relative.getName(i));
-            try {
-                BasicFileAttributes attrs = Files.readAttributes(current, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-                if (!attrs.isDirectory()) return false;
-            } catch (NoSuchFileException ignored) {
-                return true;
-            }
-        }
-        return true;
-    }
-
-    static String normalizeCustomPath(String raw) {
-        if (raw == null) return null;
-        String trimmed = raw.trim();
-        if (trimmed.isEmpty() || trimmed.startsWith("#")) return null;
-        if (trimmed.indexOf('\0') >= 0 || trimmed.indexOf('\\') >= 0) return null;
-        java.util.List<String> parts = new java.util.ArrayList<>();
-        for (String part : trimmed.split("/")) {
-            if (part.isEmpty()) continue;
-            if (part.equals(".") || part.equals("..")) return null;
-            parts.add(part);
-        }
-        if (parts.isEmpty()) return null;
-        String first = parts.get(0);
-        if (PROTECTED_ROOTS.contains(first) || first.startsWith(".droiddeck-")) return null;
-        if (first.equals("opt")) {
-            if (parts.size() < 2) return null;
-            String second = parts.get(1);
-            if (second.equals("droiddeck") || second.equals("appimages")) return null;
-        }
-        return String.join("/", parts);
-    }
-
-    // Drop any path covered by an ancestor in the same carry list so move() never deletes an already-carried child.
-    private static java.util.List<String> dedupeOverlappingPaths(java.util.Collection<String> paths) {
-        java.util.List<String> unique = new java.util.ArrayList<>(new java.util.LinkedHashSet<>(paths));
-        java.util.List<String> out = new java.util.ArrayList<>(unique.size());
-        for (String candidate : unique) {
-            boolean covered = false;
-            for (String other : unique) {
-                if (!other.equals(candidate) && candidate.startsWith(other + "/")) {
-                    covered = true;
-                    break;
-                }
-            }
-            if (!covered) out.add(candidate);
-        }
-        return out;
     }
 
     static java.util.List<String> existingUserPaths(File from, File to) throws IOException {
@@ -256,15 +153,9 @@ public final class RuntimeFileTree {
     }
 
     private static java.util.Set<String> userPaths(File from, File to) throws IOException {
-        java.util.Set<String> paths = new java.util.LinkedHashSet<>(builtinUserPaths(from));
-        paths.addAll(builtinUserPaths(to));
-        for (String rel : customPreservePaths(from)) {
-            if (hasValidParents(to, rel)) paths.add(rel);
-        }
-        for (String rel : customPreservePaths(to)) {
-            if (hasValidParents(from, rel)) paths.add(rel);
-        }
-        return new java.util.LinkedHashSet<>(dedupeOverlappingPaths(paths));
+        java.util.Set<String> paths = new java.util.LinkedHashSet<>(userPaths(from));
+        paths.addAll(userPaths(to));
+        return paths;
     }
 
     static boolean hasUserData(File from, File to) throws IOException {
