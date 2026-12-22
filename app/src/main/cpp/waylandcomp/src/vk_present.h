@@ -60,6 +60,7 @@ void vkp_image_upload_shm(struct vkp_image *img, const void *data, int stride);
 
 int vkp_image_width(const struct vkp_image *img);
 int vkp_image_height(const struct vkp_image *img);
+int vkp_image_mapped(const struct vkp_image *img);
 VkImageView vkp_image_storage_view(struct vkp_image *img);
 void vkp_image_forget_storage_view(struct vkp_image *img);
 VkImage vkp_image_vk_handle(const struct vkp_image *img);
@@ -91,6 +92,7 @@ int vkp_render(int scene_w, int scene_h, const struct vkp_draw *draws, int n);
 int vkp_try_fifo_copy(int scene_w, int scene_h, const struct vkp_draw *draws, int n);
 int vkp_child_backdrop(int scene_w, int scene_h);
 void vkp_retry_backdrop(int64_t now);
+int vkp_backdrop_pending(void);
 int vkp_fifo_backdrop_size(int *width, int *height);
 int vkp_fifo_available(void);
 int vkp_render_plain(int scene_w, int scene_h);

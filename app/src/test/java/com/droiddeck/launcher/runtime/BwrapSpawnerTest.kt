@@ -190,10 +190,35 @@ class BwrapSpawnerPlanTest {
         assertTrue(BwrapSpawner.gpu(runtime.path, root, gamescope, true)!!.isNotEmpty())
         val unavailable = mutableMapOf("DD_DESKTOP" to "1")
         assertEquals(null, BwrapSpawner.gpu(runtime.path, root, unavailable, false))
-        assertEquals(mapOf("DD_DESKTOP" to "1"), unavailable)
+        assertEquals(mapOf("DD_DESKTOP" to "1", "LIBGL_ALWAYS_SOFTWARE" to "1"), unavailable)
         assertTrue(lib.delete())
-        assertEquals(null, BwrapSpawner.gpu(runtime.path, root, unavailable, true))
-        assertEquals(mapOf("DD_DESKTOP" to "1"), unavailable)
+        val missingDriver = mutableMapOf("DD_DESKTOP" to "1")
+        assertEquals(null, BwrapSpawner.gpu(runtime.path, root, missingDriver, true))
+        assertEquals(mapOf("DD_DESKTOP" to "1"), missingDriver)
+    }
+
+    @Test fun noKgslSandboxFallsBackToSoftwareGlUnlessTheSessionChoseARenderer() {
+        val root = File(dir, "root").apply { mkdirs() }
+        val env = mutableMapOf("DD_DESKTOP" to "1")
+        assertEquals(null, BwrapSpawner.gpu(runtime.path, root, env, false))
+        assertEquals("1", env["LIBGL_ALWAYS_SOFTWARE"])
+
+        for (choice in listOf(
+            mapOf("VK_DRIVER_FILES" to "/custom/icd.json"),
+            mapOf("VK_ICD_FILENAMES" to "/custom/icd.json"),
+            mapOf("MESA_LOADER_DRIVER_OVERRIDE" to "radeonsi"),
+            mapOf("GALLIUM_DRIVER" to "radeonsi"),
+            mapOf("LIBGL_ALWAYS_SOFTWARE" to "0"),
+        )) {
+            val chosen = (choice + ("DD_DESKTOP" to "1")).toMutableMap()
+            val original = chosen.toMap()
+            assertEquals(null, BwrapSpawner.gpu(runtime.path, root, chosen, false))
+            assertEquals(original, chosen)
+        }
+
+        val bridged = mutableMapOf("DD_DESKTOP" to "1", "VKBRIDGE_SOCKET" to "/no/such/socket")
+        assertEquals(null, BwrapSpawner.gpu(runtime.path, root, bridged, false))
+        assertEquals(mapOf("DD_DESKTOP" to "1", "VKBRIDGE_SOCKET" to "/no/such/socket"), bridged)
     }
 
     @Test fun theRuntimeGlExtensionVulkanDirectoryListsOnlyTheSessionDriver() {
@@ -346,8 +371,26 @@ class BwrapSpawnerPlanTest {
         assertEquals(args, runShim("0", "another-electron-app"))
         assertEquals(listOf("--no-sandbox") + args, runShim(null, "code"))
         assertEquals(listOf("--no-sandbox") + args, runShim("", "another-electron-app"))
-        assertFalse(plan.binds.any { it.guest == "/app/bin/zypak-wrapper" })
+        assertEquals(shim.host, plan.binds.single { it.guest == "/app/bin/zypak-wrapper" }.host)
         assertTrue(File(app, "bin/zypak-wrapper.sh").readText().contains("zypak-helper"))
+        assertEquals("/app/bin/zypak-wrapper.sh", Files.readSymbolicLink(File(app, "bin/zypak-wrapper").toPath()).toString())
+    }
+
+    @Test fun zypakWrapperLinkThatDoesNotResolveOnTheHostGetsTheShim() {
+        val context = RuntimeEnvironment.getApplication()
+        val app = File(runtime, "app").apply { File(this, "bin").mkdirs() }
+        File(app, "bin/zypak-wrapper.sh").writeText("#!/usr/bin/bash\nexec zypak-helper host - \"\$@\"\n")
+        val dangling = java.nio.file.Paths.get(LinuxRuntime.rootDir(context).path, "app/bin/zypak-wrapper.sh")
+        Files.createSymbolicLink(File(app, "bin/zypak-wrapper").toPath(), dangling)
+        val plan = BwrapSpawner.plan(context, request(
+            op("t" to "bind", "src" to "/runtime-files/app", "dest" to "/app", "ro" to true),
+        ), dir)
+
+        assertFalse(Files.exists(dangling))
+        val shim = plan.binds.single { it.guest == "/app/bin/zypak-wrapper" }
+        assertTrue(shim.host.startsWith(dir.path))
+        assertTrue(File(shim.host).readText().contains("exec \"\$program\" --no-sandbox \"\$@\""))
+        assertEquals(shim.host, plan.binds.single { it.guest == "/app/bin/zypak-wrapper.sh" }.host)
     }
 
     @Test fun appsWithoutZypakKeepTheirFiles() {

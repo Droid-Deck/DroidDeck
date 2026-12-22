@@ -64,6 +64,38 @@ class MacGamesTest {
     }
 
     @Test
+    fun thePacksLibrariesAreStagedBesideTheRuntimeAndReplacedWithIt() {
+        val first = tmp.newFolder("aaaa")
+        File(first, "machlator").writeText("one")
+        File(first, "version").writeText("0.4.58-1\n")
+        File(first, "lib").mkdir()
+        File(first, "lib/libavcodec.so.62").writeText("codec")
+        File(first, "lib/libavutil.so.60").writeText("util")
+        val target = File(tmp.root, "rootfs/" + MacGames.DIR)
+        target.parentFile!!.mkdirs()
+
+        assertTrue(MacGames.stageFrom(first, target))
+        assertEquals("codec", File(target, "lib/libavcodec.so.62").readText())
+        assertEquals("util", File(target, "lib/libavutil.so.60").readText())
+        assertFalse(File(target, "lib.staged").exists())
+
+        val second = tmp.newFolder("bbbb")
+        File(second, "machlator").writeText("two")
+        File(second, "version").writeText("0.4.59-1\n")
+        File(second, "lib").mkdir()
+        File(second, "lib/libavcodec.so.62").writeText("codec 2")
+        assertTrue(MacGames.stageFrom(second, target))
+        assertEquals("codec 2", File(target, "lib/libavcodec.so.62").readText())
+        assertFalse(File(target, "lib/libavutil.so.60").exists())
+
+        val bare = tmp.newFolder("cccc")
+        File(bare, "machlator").writeText("three")
+        File(bare, "version").writeText("0.4.60-1\n")
+        assertTrue(MacGames.stageFrom(bare, target))
+        assertFalse(File(target, "lib").exists())
+    }
+
+    @Test
     fun aRootfsMovedAwayByARuntimeUpdateIsNotRecreated() {
         val pack = tmp.newFolder("pack")
         File(pack, "machlator").writeText("one")

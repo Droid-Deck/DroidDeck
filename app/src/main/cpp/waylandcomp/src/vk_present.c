@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "vk_present.h"
+#include "vsync_idle.h"
 #include "vk_loader.h"
 #include "vk_external_image_sync.h"
 #include "vk_linear_dmabuf.h"
@@ -442,6 +443,7 @@ void vk_present_set_window(ANativeWindow *window) {
     if (!window) g_req_detached = 1;
     pthread_mutex_unlock(&g_req_lock);
     if (superseded) ANativeWindow_release(superseded);
+    droiddeck_vsync_wake();
 }
 
 static void window_request_applied(uint64_t generation) {
@@ -1107,7 +1109,8 @@ static void suspend_client_images(void) {
     for (struct vkp_image *img = g_client_images; img; img = img->next) {
         if (img->source_type == VKP_IMAGE_SOURCE_SHM && !img->recovery_pixels)
             img->source_type = VKP_IMAGE_SOURCE_NONE;
-        if (img->map && g_vk.UnmapMemory && g_dev) g_vk.UnmapMemory(g_dev, img->mem);
+        if (img->map && g_vk.UnmapMemory && g_dev && g_dev_state != -2 && g_dev_state != -3)
+            g_vk.UnmapMemory(g_dev, img->mem);
         img->map = NULL;
         destroy_image_objects(img);
     }
@@ -1837,6 +1840,9 @@ static int optimal_sampled(VkFormat fmt) {
 }
 
 static void destroy_image_objects(struct vkp_image *img) {
+    if (img->map && g_dev && g_vk.UnmapMemory && img->mem && g_dev_state != -2 && g_dev_state != -3)
+        g_vk.UnmapMemory(g_dev, img->mem);
+    img->map = NULL;
     if (img->image) g_vk.DestroyImage(g_dev, img->image, NULL);
     if (img->mem) g_vk.FreeMemory(g_dev, img->mem, NULL);
     if (img->linear_buf) g_vk.DestroyBuffer(g_dev, img->linear_buf, NULL);
@@ -2397,6 +2403,7 @@ VkImage vkp_image_vk_handle(const struct vkp_image *img) {
 
 int vkp_image_width(const struct vkp_image *img) { return img ? img->w : 0; }
 int vkp_image_height(const struct vkp_image *img) { return img ? img->h : 0; }
+int vkp_image_mapped(const struct vkp_image *img) { return img && img->map != NULL; }
 
 void vkp_image_destroy(struct vkp_image *img) {
     if (!img) return;
@@ -2404,7 +2411,6 @@ void vkp_image_destroy(struct vkp_image *img) {
     if (g_dev_state == -3) return;
     if (g_dev) {
         blendp_forget_image(img->image);
-        if (img->map) g_vk.UnmapMemory(g_dev, img->mem);
         destroy_image_objects(img);
     }
     image_unregister(img);
@@ -2783,6 +2789,8 @@ static void device_lost(const char *where) {
     }
 
     g_dev_state = -2;
+    for (struct vkp_image *img = g_client_images; img; img = img->next)
+        img->map = NULL;
     g_base_black = 0;
     vkp_framegen_device_lost();
     vkp_gpu_busy_device_lost();
@@ -3504,6 +3512,8 @@ int vkp_child_backdrop(int scene_w, int scene_h) {
     if (!sc_layer_needs_backdrop()) return sc_layer_scene_queued() ? 0 : -1;
     return cover_fifo_backdrop();
 }
+
+int vkp_backdrop_pending(void) { return g_backdrop_retry_ns != 0; }
 
 void vkp_retry_backdrop(int64_t now) {
     if (!g_backdrop_retry_ns || now < g_backdrop_retry_ns) return;
