@@ -1078,7 +1078,20 @@ class PhoneFolderBridge private constructor(
         private const val O_PATH = 0x200000 // not in OsConstants
 
         private fun placeholderStat(st: android.system.StructStat) =
-            OsConstants.S_ISREG(st.st_mode) && st.st_mode and 0xfff == 0 && st.st_blocks == 0L
+            OsConstants.S_ISREG(st.st_mode) && st.st_mode and 0xfff == 0 && st.st_blocks <= emptyBlocks
+
+        /** The blocks a file with no data has here: Android's security label takes one of its own on ext4. */
+        @Volatile private var emptyBlocks = 0L
+
+        private fun measureEmptyBlocks(base: File): Boolean {
+            val probe = File(base.parentFile, "phonefolders.probe")
+            return runCatching {
+                probe.delete()
+                val fd = Os.open(probe.path, OsConstants.O_CREAT or OsConstants.O_EXCL or OsConstants.O_WRONLY or OsConstants.O_CLOEXEC, 0)
+                emptyBlocks = try { Os.fstat(fd).st_blocks } finally { Os.close(fd) }
+                probe.delete()
+            }.onFailure { Log.w(TAG, "phone folders: could not start, as placeholders cannot be told from programs' files", it) }.isSuccess
+        }
 
         /** Gives [dir] and the folders in it the mode Linux sees them with, links not followed. */
         private fun closeFolders(dir: File) {
@@ -1136,6 +1149,7 @@ class PhoneFolderBridge private constructor(
             }
             running = null
             val base = File(context.filesDir, "phonefolders").apply { mkdirs() }
+            if (!measureEmptyBlocks(base)) return null
             val roots = LinkedHashMap<String, Root>()
             val mounts = ArrayList<Mount>()
             val names = HashSet<String>()
