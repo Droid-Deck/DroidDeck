@@ -603,7 +603,7 @@ class AgentTest(unittest.TestCase):
 
     def test_pending_interstitial_is_continued_by_steam(self):
         with patch.object(agent, "cdp_eval", return_value={"value": True}) as evaluate:
-            self.assertTrue(agent.steam_clear_pending_interstitial(self.dir, "3551182975", True))
+            self.assertTrue(agent.steam_clear_pending_interstitial(self.dir, "3551182975"))
         expression = evaluate.call_args.args[1]
         self.assertIn("ContinueGameAction", expression)
         self.assertIn("ShowInterstitials", expression)
@@ -615,29 +615,26 @@ class AgentTest(unittest.TestCase):
             agent.steam_clear_pending_interstitial(self.dir, "0")
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
-    def test_pending_launch_responses_match_the_waiting_task(self):
-        interstitials = {"strTaskName": "ShowInterstitials"}
+    def test_only_a_waiting_interstitial_of_the_requested_app_is_continued(self):
         cgameid = str((413150 << 32) | 0x02000000)
+        answered = [[7, "ShowInterstitials"]]
         cases = [
-            (False, {"strTaskName": "CreatingProcess"}, [[7, "CreatingProcess"]]),
-            (False, {"strTaskName": "CreatingProcess", "gameid": cgameid}, [[7, "CreatingProcess"]]),
-            (False, interstitials, []),
-            (True, interstitials, [[7, "ShowInterstitials"]]),
-            (True, dict(interstitials, gameid=cgameid), [[7, "ShowInterstitials"]]),
-            (True, {"strTaskName": "CreatingProcess"}, [[7, "CreatingProcess"]]),
-            (True, dict(interstitials, gameid="invalid"), []),
-            (True, dict(interstitials, gameid="123"), []),
-            (True, dict(interstitials, bWaitingForUI=False), []),
-            (True, dict(interstitials, strActionName="VerifyApp"), []),
+            ({}, answered),
+            ({"gameid": cgameid}, answered),
+            ({"gameid": "invalid"}, []),
+            ({"gameid": "123"}, []),
+            ({"bWaitingForUI": False}, []),
+            ({"strActionName": "VerifyApp"}, []),
         ]
-        for answer_interstitials in (False, True):
-            for task, option in (("ShowLaunchOption", -1), ("ShowLaunchOption", 0), ("ShowLaunchOption", 2),
-                                 ("SynchronizingCloud", 0), ("ShowEula", 0), ("DownloadingDepots", 0)):
-                cases.append((answer_interstitials, {"strTaskName": task, "nLaunchOption": option}, []))
-        for answer_interstitials, changes, expected in cases:
-            with patch.object(agent, "cdp_eval", return_value={"value": False}) as evaluate:
-                agent.steam_clear_pending_interstitial(self.dir, "413150", answer_interstitials)
-            action = dict(nGameActionID=7, gameid="413150", strActionName="LaunchApp", bWaitingForUI=True)
+        for task, option in (("ShowLaunchOption", -1), ("ShowLaunchOption", 0), ("ShowLaunchOption", 2),
+                             ("CreatingProcess", 0), ("SynchronizingCloud", 0), ("ShowEula", 0),
+                             ("DownloadingDepots", 0)):
+            cases.append(({"strTaskName": task, "nLaunchOption": option}, []))
+        with patch.object(agent, "cdp_eval", return_value={"value": False}) as evaluate:
+            agent.steam_clear_pending_interstitial(self.dir, "413150")
+        for changes, expected in cases:
+            action = dict(nGameActionID=7, gameid="413150", strActionName="LaunchApp",
+                          strTaskName="ShowInterstitials", bWaitingForUI=True)
             action.update(changes)
             harness = """
                 const calls = [];
@@ -650,19 +647,9 @@ class AgentTest(unittest.TestCase):
                     process.stdout.write(JSON.stringify({result, calls}));
                 })().catch(error => { console.error(error); process.exit(1); });
             """ % (json.dumps([action]), evaluate.call_args.args[1])
-            with self.subTest(answer_interstitials=answer_interstitials, changes=changes):
+            with self.subTest(changes=changes):
                 result = subprocess.run(["node", "-e", harness], text=True, capture_output=True, check=True, timeout=5)
                 self.assertEqual({"result": bool(expected), "calls": expected}, json.loads(result.stdout))
-
-    def test_the_command_answers_interstitials_only_when_asked(self):
-        base = ["--steam-clear-pending-interstitial", "413150"]
-        with patch.dict(os.environ, {"DD_LAUNCH_DIR": str(self.dir.parent)}), \
-                patch.object(agent, "steam_clear_pending_interstitial", return_value=True) as clear:
-            self.assertEqual(0, agent.main(base))
-            self.assertFalse(clear.call_args.args[2])
-            self.assertEqual(0, agent.main(base + ["--answer-interstitials"]))
-            self.assertTrue(clear.call_args.args[2])
-            self.assertEqual(2, agent.main(base + ["--unknown"]))
 
     def test_asleep_command_reports_steams_own_sleep_state(self):
         with patch.dict(os.environ, {"DD_LAUNCH_DIR": str(self.dir.parent)}):
