@@ -1199,6 +1199,26 @@ def legacy_launch_fd(entry, launches):
     return False
 
 
+def legacy_worker_alive(stamp, session, proc=Path("/proc")):
+    marker = str(stamp).encode()
+    attempt = [(stamp, session)]
+    ticks = os.sysconf("SC_CLK_TCK")
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            fields = (entry / "stat").read_bytes().rpartition(b")")[2].split()
+            if fields[0] == b"Z" or (int(fields[19]) + 1) * 1_000_000_000 <= stamp * ticks:
+                continue
+            if int(fields[3]) == session:
+                return True
+        except (OSError, IndexError, ValueError):
+            continue
+        if process_env(entry.name, proc).get(b"DROIDDECK_VR_MENU_START_NS") == marker or legacy_launch_fd(entry, attempt):
+            return True
+    return False
+
+
 def legacy_start_shell(entry, helper):
     argv = (entry / "cmdline").read_bytes().split(b"\0")
     return os.path.basename(argv[0]) in (b"sh", b"bash", b"dash") and argv[1:3] == [os.fsencode(helper), b"start"]
@@ -1236,14 +1256,7 @@ def legacy_launch_child(proc, fields, requested, ticks, helper, launches):
     return False
 
 
-def legacy_runtime_predates(requested, proc=Path("/proc"), require_server=False, started=0, helper=None, launches=()):
-    stamps = {stamp for stamp, _ in launches}
-    if 0 < started <= requested:
-        stamps.add(started)
-    allowed = {f"DROIDDECK_VR_MENU_START_NS={stamp}".encode() for stamp in stamps}
-    ticks = os.sysconf("SC_CLK_TCK")
-    older_server = False
-    later_compositor = False
+def legacy_runtime_processes(proc=Path("/proc")):
     for entry in proc.iterdir():
         if not entry.name.isdigit():
             continue
@@ -1257,6 +1270,18 @@ def legacy_runtime_predates(requested, proc=Path("/proc"), require_server=False,
         fields = tail.split()
         if fields[0] == b"Z":
             continue
+        yield entry, name, fields
+
+
+def legacy_runtime_predates(requested, proc=Path("/proc"), require_server=False, started=0, helper=None, launches=()):
+    stamps = {stamp for stamp, _ in launches}
+    if 0 < started <= requested:
+        stamps.add(started)
+    allowed = {f"DROIDDECK_VR_MENU_START_NS={stamp}".encode() for stamp in stamps}
+    ticks = os.sysconf("SC_CLK_TCK")
+    older_server = False
+    later_compositor = False
+    for entry, name, fields in legacy_runtime_processes(proc):
         # /proc stat field 22 is boot time in ticks. An overlapping tick is ambiguous.
         if (int(fields[19]) + 1) * 1_000_000_000 > requested * ticks:
             if name != b"vrcompositor":
@@ -1402,8 +1427,9 @@ def legacy_menu_action(helper, action, requested, timeout):
         if starting and requested < starting[1]:
             if requested > latest_stop:
                 write_json(stopped, requested)
-            # A newer attempt may still fail, leaving a prior runtime to shut down.
-            if 0 < latest_start <= requested or any(stamp <= requested for stamp, _ in launches):
+            # An earlier agent may have left a running server without a launch record.
+            if 0 < latest_start <= requested or any(stamp <= requested for stamp, _ in launches) or any(
+                    legacy_runtime_processes()):
                 return None, ""
             return 0, ""
 
@@ -1446,9 +1472,17 @@ def legacy_menu_action(helper, action, requested, timeout):
                     raise
                 done = subprocess.CompletedProcess(child.args, child.returncode, stdout, stderr)
             # The original helper reports a lost start.lock race as success.
-            if done.returncode == 0 and done.stdout.strip() == b"SteamVR start already in progress":
-                return 75, ""
-            if done.returncode == 0:
+            ignored = done.returncode == 0 and done.stdout.strip() == b"SteamVR start already in progress"
+            if done.returncode != 0 or ignored:
+                if custom and not legacy_worker_alive(requested, child.pid) and acquire(menu, deadline):
+                    # Stop may already have removed the whole list while the helper was running.
+                    if workers.exists() and len(launches) > 1:
+                        write_json(workers, [helper, launches[:-1]])
+                    else:
+                        workers.unlink(missing_ok=True)
+                if ignored:
+                    return 75, ""
+            else:
                 # Reusing vrstartup advances click order but its children inherit the original launch marker.
                 reused = done.stdout.strip() == b"DroidDeck SteamVR is already running"
                 origin = launched_at if reused else requested

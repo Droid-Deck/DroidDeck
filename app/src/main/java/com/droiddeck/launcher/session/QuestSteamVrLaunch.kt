@@ -176,7 +176,9 @@ object QuestSteamVrLaunch {
     private fun offerRetry(stamp: Long, restartable: Boolean) {
         awaitingRuntime = null
         retryOffer = stamp
-        if (restartable) retryMarker?.let { publishClock(it, stamp) }
+        if (restartable && retryMarker?.let { publishClock(it, stamp) } != true) {
+            Log.w("DroidDeckXR", "SteamVR retry is available in this session but will be lost on restart")
+        }
     }
 
     @Synchronized

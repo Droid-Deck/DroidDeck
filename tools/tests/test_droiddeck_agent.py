@@ -494,12 +494,18 @@ class AgentTest(unittest.TestCase):
                 self.assertTrue((state / "ready").exists())
                 for stamp in (200, 150):
                     self.assertEqual(0, agent.legacy_menu_action(str(helper), "stop-before", stamp, 2)[0])
+                server = self.dir / "proc/111"
+                server.mkdir(parents=True)
+                (server / "stat").write_text("111 (vrserver) S " + "0 " * 18 + "1 0")
+                processes = agent.legacy_runtime_processes(server.parent)
+                with patch.object(agent, "legacy_runtime_processes", return_value=processes):
+                    self.assertIsNone(agent.legacy_menu_action(str(helper), "stop-before", 250, 2)[0])
                 self.assertFalse((state / "cancel").exists())
             finally:
                 (state / "fail").touch()
                 worker.join(timeout=6)
             self.assertEqual([(9, "")], results)
-            self.assertEqual("200", (state / "stopped-ns").read_text())
+            self.assertEqual("250", (state / "stopped-ns").read_text())
             self.assertEqual(75, agent.legacy_menu_action(str(helper), "start", 100, 1)[0])
 
     def test_stop_reports_busy_when_a_newer_pending_start_may_leave_an_old_runtime(self):
@@ -519,6 +525,44 @@ class AgentTest(unittest.TestCase):
                 self.assertFalse((runtime / "stopped").exists())
             self.assertEqual(0, agent.main(["--steamvr-stop-before", "400"]))
             self.assertTrue((runtime / "stopped").exists())
+
+    def test_failed_or_ignored_start_without_a_worker_does_not_block_delayed_stop(self):
+        helper = self.vr_helper('case "$1" in start) test "$DROIDDECK_VR_MENU_START_NS" = 100 && exit 0\n'
+                                'if test "$DROIDDECK_VR_MENU_START_NS" = 300; then exit 9; fi\n'
+                                'echo "SteamVR start already in progress" ;; stop) touch "$XDG_RUNTIME_DIR/stopped" ;; esac\n')
+        runtime = self.dir / "runtime"
+        state = runtime / "droiddeck-steamvr"
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime)}):
+            self.assertEqual(0, agent.legacy_menu_action(str(helper), "start", 100, 3)[0])
+            workers = (state / "menu-workers").read_text()
+            self.assertEqual(9, agent.legacy_menu_action(str(helper), "start", 300, 3)[0])
+            self.assertEqual(75, agent.legacy_menu_action(str(helper), "start", 400, 3)[0])
+            self.assertEqual(workers, (state / "menu-workers").read_text())
+            self.assertEqual(0, agent.legacy_menu_action(str(helper), "stop-before", 200, 3)[0])
+            self.assertTrue((runtime / "stopped").exists())
+            self.assertFalse((state / "menu-workers").exists())
+
+    def test_failed_start_with_a_live_worker_keeps_its_stop_protection(self):
+        runtime = self.dir / "runtime"
+        state = runtime / "droiddeck-steamvr"
+        helper = self.vr_helper('state="$XDG_RUNTIME_DIR/droiddeck-steamvr"\n'
+                                'case "$1" in stop) touch "$state/cancel" ;; start)\n'
+                                'setsid sh -c \'touch "$1/ready"; for i in $(seq 1 300); do '
+                                'test ! -e "$1/cancel" || break; sleep 0.02; done; touch "$1/done"\' '
+                                'worker "$state" >/dev/null 2>&1 &\n'
+                                'for i in $(seq 1 100); do test ! -e "$state/ready" || exit 9; sleep 0.01; done; exit 8 ;; esac\n')
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime)}):
+            try:
+                self.assertEqual(9, agent.legacy_menu_action(str(helper), "start", 300, 3)[0])
+                self.assertIsNone(agent.legacy_menu_action(str(helper), "stop-before", 200, 3)[0])
+                self.assertFalse((state / "cancel").exists())
+                self.assertEqual(0, agent.legacy_menu_action(str(helper), "stop-before", 400, 3)[0])
+                self.assertTrue((state / "cancel").exists())
+            finally:
+                (state / "cancel").touch()
+                deadline = time.monotonic() + 3
+                while not (state / "done").exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
 
     def test_stop_does_not_cancel_a_newer_timed_out_worker(self):
         runtime = self.dir / "runtime"

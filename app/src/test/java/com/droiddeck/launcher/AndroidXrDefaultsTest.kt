@@ -12,6 +12,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class)
@@ -140,6 +141,28 @@ class AndroidXrDefaultsTest {
             assertTrue(QuestSteamVrLaunch.receiverChecked(100, ready = true))
             assertFalse(QuestSteamVrLaunch.receiverChecked(100, ready = false))
             assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, now = 500))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun failedRetryPersistenceWarnsButKeepsTheInSessionOffer() {
+        val dir = Files.createTempDirectory("quest-retry-write-failure").toFile()
+        try {
+            QuestSteamVrLaunch.beginSession(dir, 9, true, 50)
+            File(dir, "xr-request").writeText("100")
+            assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir, now = 120))
+            val blocked = File(dir, "xr-retry-ns.tmp")
+            assertTrue(blocked.mkdir())
+            File(blocked, "occupied").writeText("busy")
+            assertTrue(QuestSteamVrLaunch.receiverChecked(100, ready = false, restartable = true))
+            assertTrue(ShadowLog.getLogsForTag("DroidDeckXR").any {
+                it.type == android.util.Log.WARN && it.msg.contains("lost on restart")
+            })
+            assertEquals(100L, QuestSteamVrLaunch.pendingRetry(dir, 150))
+            assertFalse(File(dir, "xr-retry-ns").exists())
+            QuestSteamVrLaunch.beginSession(dir, 9, true, 200)
+            assertEquals(null, QuestSteamVrLaunch.pendingRetry(dir, 250))
         } finally {
             dir.deleteRecursively()
         }
