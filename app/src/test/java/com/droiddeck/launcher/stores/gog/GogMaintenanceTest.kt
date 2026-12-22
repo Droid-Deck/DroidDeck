@@ -1170,7 +1170,7 @@ class GogMaintenanceTest {
                             listener.onProgress(0L, 400L, 1, 2, "part1.bin", 200L, true)
                             listener.onBytes(50L, 400L)
                             listener.onProgress(200L, 400L, 2, 2, "part2.bin", 200L, false)
-                            listener.onBytes(200L, 400L)
+                            listener.onBytes(450L, 400L)
                             listener.onComplete(true, false, false, "", 200L, 2)
                         }
                     } else {
@@ -1195,7 +1195,9 @@ class GogMaintenanceTest {
             )
             assertEquals(2, gen2Attempts)
             assertTrue(byteReports.contains(250L to 600L))
+            assertTrue(byteReports.contains(400L to 600L))
             assertTrue(byteReports.contains(500L to 600L))
+            assertTrue(byteReports.none { it.first > 600L || it.second > 600L })
             assertEquals(600L to 600L, byteReports.last())
         } finally {
             org.robolectric.shadows.ShadowStatFs.reset()

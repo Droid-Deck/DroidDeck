@@ -642,7 +642,7 @@ internal object GogMaintenance {
                             handle?.stageProgress(done.toLong(), totalFiles.toLong(), done, totalFiles)
                             callback?.onStage(if (verified) "verify" else "install", done.toLong(), totalFiles.toLong(), done, totalFiles)
                         },
-                        onBytes = { bytesDone, _ -> publishBytes(baseBytes + bytesDone, totalDisk) },
+                        onBytes = { bytesDone, _ -> publishBytes((baseBytes + bytesDone).coerceAtMost(completedBytes + batch.diskBytes), totalDisk) },
                         onLog = { line -> handle?.log(line); callback?.onLog(line) },
                         onMaintenance = { _, reused, applied -> handle?.maintenance(reused, applied) },
                     )
