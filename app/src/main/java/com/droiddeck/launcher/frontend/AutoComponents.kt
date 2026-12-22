@@ -11,6 +11,7 @@ import android.util.Log
 import androidx.annotation.VisibleForTesting
 import com.droiddeck.launcher.session.SessionState
 import com.droiddeck.launcher.session.WinComponents
+import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoreGameSidecar
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
@@ -25,6 +26,7 @@ object AutoComponents {
         when {
             game.source == com.droiddeck.launcher.stores.Store.BATTLENET.id -> game.profileKey
             game.library == Library.ADDED -> Integer.toUnsignedString(game.appId)
+            game.library == Library.STEAM_SHORTCUT -> game.profileKey.takeIf { game.shortcutDirect }
             else -> game.appId.takeIf { it > 0 }?.toString()
         }
 
@@ -253,7 +255,7 @@ object AutoComponents {
         user: Map<String, Boolean>, installed: Collection<String>) {
         val before = WinComponents.selection(context, key).auto
         val kept = LinkedHashMap(wanted.filterKeys { user[it] == false || it in installed || it in before })
-        if (before.keys == kept.keys) return
+        if (before.keys == kept.keys) return WinComponents.publish(context)
         WinComponents.setAuto(context, key, kept)
         Log.i(TAG, "${game.name}: on by itself ${kept.keys.joinToString().ifEmpty { "(none)" }}")
     }
@@ -379,7 +381,7 @@ object AutoComponents {
 
 
     private const val FINDINGS = "wincomp-findings.json"
-    private const val DETECTORS = "d5"
+    private const val DETECTORS = "d6"
 
     internal fun signature(context: Context, game: Library.SteamGame): String {
         val folder = game.gameFiles
@@ -389,6 +391,7 @@ object AutoComponents {
             folder?.let { SteamRedists.manifest(it, game.appId)?.lastModified() },
             folder?.let { StoreGameSidecar.file(it).lastModified() },
             folder?.let { File(it, "fuel.json").lastModified() },
+            folder?.takeIf { Store.byId(game.source) == Store.XBOX }?.let(WinCompSources::xboxConfig)?.let { "${it.name}/${it.lastModified()}/${it.length()}" },
             folder?.listFiles { f -> f.name.lowercase().let { it.startsWith("installscript") && it.endsWith(".vdf") } }
                 ?.maxOfOrNull { it.lastModified() },
             SteamAppInfo.appinfoFile(context).lastModified(),
@@ -438,7 +441,8 @@ object AutoComponents {
 
 
     internal fun prepareLaunch(context: Context, game: Library.SteamGame): Boolean {
-        val key = appKey(game) ?: return false
+        // A Linux shortcut has no Windows components to prepare.
+        val key = appKey(game) ?: return game.library == Library.STEAM_SHORTCUT
         val findings = findings(context, game)
         val cached = catalogOf(context, false)
         val current = if (online(context)) catalogOf(context, true) else null
@@ -530,7 +534,8 @@ object AutoComponents {
     }
 
     private fun steamAppOf(context: Context, game: Library.SteamGame): Int? =
-        if (game.library != Library.ADDED) game.appId.takeIf { it > 0 }
+        if (game.library == Library.STEAM_SHORTCUT) null
+        else if (game.library != Library.ADDED) game.appId.takeIf { it > 0 }
         else game.gameFiles?.let { SteamMatch.get(context, it.path) }?.appId
 
     fun isOnline(context: Context): Boolean {

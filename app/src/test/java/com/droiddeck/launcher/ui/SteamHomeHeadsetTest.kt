@@ -90,6 +90,12 @@ class SteamHomeHeadsetTest {
         compose.onNodeWithTag("drop-open").assertExists()
     }
 
+    @Test fun signedInPlayerCanLaunchSteamWithoutTheIntegrationPrompt() {
+        show(offlineAccount = "")
+        compose.onNodeWithTag("play-steam").assertIsEnabled()
+        compose.onAllNodesWithTag("integration-suggestion").assertCountEquals(0)
+    }
+
     private fun headset(state: GlassesState) {
         val field = Glasses::class.java.getDeclaredField("_state").apply { isAccessible = true }
         @Suppress("UNCHECKED_CAST")
@@ -98,7 +104,7 @@ class SteamHomeHeadsetTest {
 
     private fun settle() = compose.mainClock.advanceTimeBy(2_000)
 
-    private fun show() {
+    private fun show(offlineAccount: String? = null) {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             DroidDeckTheme {
@@ -106,7 +112,7 @@ class SteamHomeHeadsetTest {
                     FocusGlideHost {
                         SteamHome(FrontEndState(
                             installed = "r9", ready = true, available = null, busy = false, stage = "", percent = -1,
-                            desktopInstalled = true, offlineAccount = null, frameGenLabel = "",
+                            desktopInstalled = true, offlineAccount = offlineAccount, frameGenLabel = "",
                             romsDir = null, logsEnabled = false, steamGames = emptyList(), emulators = emptyList(), running = null,
                         ), FrontEndActions(
                             onPlay = {}, onPlaySteamVr = { vrStarts++ }, onPlayDesktopUi = {}, onSteamGame = {}, onDesktop = {}, onEmulator = {},

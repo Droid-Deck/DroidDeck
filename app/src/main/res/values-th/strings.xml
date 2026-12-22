@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">เมาส์</string>
     <string name="mode_pen_touch">การสัมผัส</string>
     <string name="mode_pen_button">ปุ่มด้านข้าง</string>
+    <string name="mode_pen_palm">ป้องกันการสัมผัสจากฝ่ามือ</string>
     <string name="mode_osc">ปุ่มควบคุมบนหน้าจอ</string>
     <string name="mode_osc_note">อัตโนมัติจะแสดงปุ่มควบคุมเมื่อไม่มีคอนโทรลเลอร์เชื่อมต่ออยู่</string>
     <string name="osc_steam_touch">การสัมผัสของ Steam (ทดลอง)</string>
@@ -312,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">สลับ A/B และ X/Y</string>
+    <string name="switch_pro_input_hint">สำหรับผู้เล่น 1: เลือกคอนโทรลเลอร์ที่ส่ง A จากด้านขวาและ X จากด้านบน ปิดไว้หากใช้ลำดับปุ่มแบบ Xbox</string>
     <string name="mode_controller_x360">คอนโทรลเลอร์ Xbox 360</string>
     <string name="mode_controller_note">Deck: ปุ่ม Quick Access และไจโร Steam Controller: เหมือนกัน พร้อมเซนเซอร์แรงจับที่ปุ่มด้านหลัง DualShock 4 และ DualSense: ไจโร และแทร็กแพดทำหน้าที่เป็นทัชแพด Xbox 360: เปิด Quick Access ด้วย Guide+A</string>
     <string name="mode_back">กลับ</string>
@@ -544,6 +547,7 @@
     <string name="game_settings_default">ค่าเริ่มต้น</string>
     <string name="game_settings_default_detail">คืนทุกอย่างที่เปลี่ยนสำหรับเกมนี้กลับเป็นการตั้งค่าของแอป</string>
     <string name="game_sync_custom">ตัวแปรซิงก์แบบกำหนดเอง</string>
+    <string name="game_locale_title">ภูมิภาค</string>
     <string name="comp_game_proton_live">บันทึกการเลือก Proton ของ %1$s แล้ว และพร้อมใช้งานใน Steam ตอนนี้</string>
     <string name="comp_game_proton_next">บันทึกการเลือก Proton ของ %1$s แล้ว รีสตาร์ท Steam ก่อนเปิดเกม</string>
     <string name="comp_game_proton_not_runnable">%1$s ไม่สามารถใช้ Proton ที่เลือกบนอุปกรณ์นี้ได้</string>
@@ -829,6 +833,8 @@
     <string name="drawer_relative_mouse_off">ปิด</string>
     <string name="drawer_pc_keyboard">แป้นพิมพ์พีซี</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">ช่องข้อความบนเดสก์ท็อป</string>
+    <string name="drawer_desktop_keyboard_none">ไม่เปิดอะไร</string>
     <string name="drawer_second_screen">หน้าจอที่สอง</string>
     <string name="drawer_second_screen_shows">แสดง</string>
     <string name="drawer_android_apps">แอป Android</string>
@@ -883,6 +889,10 @@
     <string name="setup_gpu_untested">GPU ที่ยังไม่ผ่านการทดสอบ</string>
     <string name="setup_gpu_unsupported">ไม่รองรับ GPU นี้</string>
     <string name="setup_gpu_bridged">GPU ผ่านบริดจ์ Mali</string>
+    <string name="setup_gpu_venus">GPU ผ่าน Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s ผ่านการจำลอง Vulkan ของ Venus</string>
+    <string name="setup_gpu_open_driver">GPU ผ่านไดรเวอร์แบบเปิด</string>
+    <string name="setup_gpu_open_driver_detail">%s ผ่านไดรเวอร์ GPU แบบเปิดที่เลือก</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">ไม่มีแบ็กเอนด์กราฟิกที่เข้ากันได้สำหรับ %1$s Steam อาจแสดงหน้าจอสีดำ</string>
@@ -975,6 +985,9 @@
     <string name="setup_home_game_space_first">ในเพิ่มเกม ให้ตั้ง DroidDeck เป็นรวม</string>
     <string name="setup_orientation">การวางแนว</string>
     <string name="setup_launcher_orientation">การวางแนวของตัวเปิดใช้</string>
+    <string name="setup_android_app_display">หน้าจอแอป Android</string>
+    <string name="setup_android_app_display_hint">ใช้หน้าจอหลักหากไม่มีหน้าจอที่สองพร้อมใช้งาน</string>
+    <string name="setup_android_app_display_ask">ถาม</string>
     <string name="setup_launcher_orientation_auto">หมุนตามอุปกรณ์</string>
     <string name="setup_orientation_portrait">แนวตั้ง</string>
     <string name="setup_session_orientation">การวางแนวของเซสชัน</string>
@@ -2149,6 +2162,8 @@
     <string name="bottom_bar_show">แสดงแถบ</string>
     <string name="bottom_brightness">ความสว่างของหน้าจอล่าง</string>
     <string name="bottom_screen_off">ปิดหน้าจอล่าง</string>
+    <string name="phone_screen_off">ปิดหน้าจอนี้</string>
+    <string name="phone_screen_keep_on">เปิดหน้าจอนี้ค้างไว้</string>
     <string name="bottom_page_guides">คู่มือ</string>
     <string name="bottom_guides_no_game">เริ่มเกมเพื่อดูคู่มือ Steam ของเกมที่นี่</string>
     <string name="bottom_guides_continue">อ่านต่อ</string>
@@ -2551,6 +2566,8 @@
     <string name="cmgr_nightly_replaced">ดาวน์โหลดไม่สำเร็จ: บิลด์ nightly นี้อาจถูกแทนที่ด้วยบิลด์ที่ใหม่กว่า รีเฟรชรายการแล้วลองอีกครั้ง</string>
     <string name="cmgr_list_predates_checksums">รายการแพ็กเกจนี้เก่ากว่าระบบค่าตรวจสอบ - รีเฟรชแล้วลองใหม่</string>
     <string name="cmgr_checksum_mismatch">ค่าตรวจสอบไม่ตรงกัน</string>
+    <string name="cmgr_recovery_mismatch">ยืนยันไม่ได้ว่าไฟล์ที่ดาวน์โหลดนี้ตรงกับแพ็กเกจที่เลือก ให้ล้างการตั้งค่าเฉพาะเกมหรือกู้คืนคอมโพเนนต์เดิมก่อนดาวน์โหลดไฟล์ทดแทน</string>
+    <string name="cmgr_saved_session">อาจมีเซฟสเตทที่ยังใช้ไฟล์เหล่านี้อยู่ โหลดเซฟสเตทแต่ละรายการ บันทึกในเกม แล้วออกจากเซสชัน จากนั้นลองอีกครั้ง</string>
     <string name="sprefs_upscaler_linear">เชิงเส้น</string>
     <string name="sprefs_upscaler_nearest">ใกล้ที่สุด</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (คุณภาพ)</string>
@@ -2696,6 +2713,11 @@
     <string name="display_filter_live">มีผลทันที ใช้ร่วมกันระหว่าง Steam และเดสก์ท็อป</string>
     <string name="display_filter_note">FSR, GSR และ NIS จะมีผลเมื่อขยายภาพของเซสชัน เพิ่มความคมชัดเท่านั้นทำงานได้โดยไม่ต้องขยายภาพด้วย</string>
     <string name="display_sharpness">ความคมชัดของตัวกรอง</string>
+    <string name="display_desktop_compositor">คอมโพสิเตอร์เดสก์ท็อป</string>
+    <string name="display_software_rendering">บังคับการเรนเดอร์ด้วยซอฟต์แวร์</string>
+    <string name="display_software_rendering_hint">การเปิดตัวเลือกนี้อาจช่วยแก้หน้าจอดำหรือข้อผิดพลาดในการเรนเดอร์ในโหมดเดสก์ท็อปบนอุปกรณ์บางรุ่นได้ แต่อาจลดประสิทธิภาพ</string>
+    <string name="display_software_rendering_locked">การตั้งค่าขัดแย้งกัน จึงแก้ไขไม่ได้</string>
+    <string name="display_software_rendering_failed">ไม่สามารถเปลี่ยนการเรนเดอร์ด้วยซอฟต์แวร์ได้</string>
     <string name="display_look_filter">%1$s ตั้งการปรับขนาดเป็น %2$s</string>
     <string name="display_match_screen">พอดีหน้าจอ (%1$d×%2$d)</string>
     <string name="display_follow_screen">ตามหน้าจอ (ปรับขนาดเมื่อพับหรือกาง)</string>
@@ -3429,6 +3451,7 @@
     <string name="storage_other_apps">แอป Android อื่น</string>
     <string name="storage_safe_now">ล้างได้ตอนนี้</string>
     <string name="storage_safe_hint">รันไทม์ที่ไม่ได้ใช้ เศษที่เหลือ ล็อกเก่า</string>
+    <string name="storage_safe_hint_protected">ค่าประมาณนี้ไม่รวมพรีฟิกซ์เกมที่เหลือและได้รับการปกป้อง กล่องโต้ตอบการล้างจะแสดงพื้นที่ที่คืนได้เมื่อเปิดการปกป้องไว้</string>
     <string name="storage_clean_up">กำลังล้าง…</string>
     <string name="storage_session_running">หยุดเซสชันเพื่อล้างหรือลบอะไรก็ตาม ขนาดจะยังแสดงอยู่</string>
     <string name="storage_default_group">ตำแหน่งติดตั้ง</string>
@@ -3476,6 +3499,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">ล้าง</string>
     <string name="storage_clean_up_lede">ไม่มีอะไรตรงนี้แตะเกมที่ติดตั้งหรือดาวน์โหลดที่กำลังทำงาน</string>
+    <string name="storage_keep_game_files">เก็บไฟล์เกมในเครื่องไว้</string>
+    <string name="storage_keep_game_files_detail">ข้ามพรีฟิกซ์เกมที่เหลือและแคชเชดเดอร์ ปิดตัวเลือกนี้เพื่อรวมรายการเหล่านี้ในการล้าง</string>
     <string name="storage_nothing_to_clean">ไม่มีอะไรให้ล้างตอนนี้</string>
     <string name="storage_selected">เลือกแล้ว: %1$s · %2$s → จะว่าง %3$s</string>
     <string name="storage_cleaning">กำลังล้าง…</string>
@@ -4025,6 +4050,8 @@
     <string name="session_end_steam_try_x64">คุณสามารถลองการตั้งค่า Steam → ไคลเอนต์ Steam → x86-64 (ทดลอง) ต้องดาวน์โหลดเพิ่มเติมและอาจทำงานช้าลง</string>
     <string name="session_end_fex_kernel">โปรแกรม x86 และไคลเอนต์ Steam x86-64 ทำงานผ่าน FEX ซึ่งไม่สามารถทำงานได้ เนื่องจากเคอร์เนล Linux ของอุปกรณ์นี้ (%1$s) ไม่เปิดเผยรีจิสเตอร์ระบุ CPU (ไม่มี cpuid)</string>
     <string name="session_end_vulkan_device">ไดรเวอร์กราฟิก Linux ไม่พบอุปกรณ์ Vulkan ที่ใช้งานได้ ตรวจสอบว่าไดรเวอร์ GPU ของ Linux ที่เลือกรองรับ GPU นี้</string>
+    <string name="session_end_gpu_device_lost">ไดรเวอร์กราฟิกหยุดตอบสนอง (VK_ERROR_DEVICE_LOST) ลองปิดการแสดงผลแบบไม่คัดลอกหรือจำกัดอัตราเฟรม</string>
+    <string name="session_end_gpu_device_lost_venus">ไดรเวอร์กราฟิกหยุดตอบสนอง (VK_ERROR_DEVICE_LOST) ลองเปิด Mali (Venus) ในการตั้งค่า ปิดการแสดงผลแบบไม่คัดลอก หรือจำกัดอัตราเฟรม</string>
     <string name="session_end_gpu_unsupported">เซสชันนี้เริ่มไม่ได้เพราะ GPU นี้ไม่มีไดรเวอร์ Linux Vulkan ที่เข้ากันได้ในการตั้งค่าปัจจุบัน ไดรเวอร์ Adreno Turnip ไม่สามารถเปิดการรองรับ GPU ของ MediaTek/Mali ได้</string>
     <string name="session_end_inet_blocked">Android กำลังบล็อกการเข้าถึงเครือข่ายของ DroidDeck ซึ่งหยุดการเชื่อมต่อภายในเครื่องของ Steam ด้วย อนุญาตการเข้าถึงเครือข่ายหรือข้อมูลมือถือสำหรับ DroidDeck ในข้อมูลแอป แล้วลองอีกครั้ง</string>
     <string name="setup_group_memory">หน่วยความจำ</string>
@@ -4260,6 +4287,7 @@
     <string name="wow_chat_voice">พิมพ์ด้วยเสียง</string>
     <string name="wow_chat_remember">จดจำตัวเลือกนี้</string>
     <string name="wow_chat_ask">ถามทุกครั้ง</string>
+    <string name="wow_chat_game">พิมพ์ในเกม</string>
     <string name="wow_chat_send">ส่ง</string>
     <string name="wow_chat_listening">กำลังฟัง…</string>
     <string name="wow_chat_voice_unavailable">อุปกรณ์นี้ไม่รองรับการพิมพ์ด้วยเสียง</string>
@@ -4672,14 +4700,9 @@
     <string name="drawer_open_steam_qam">เปิด</string>
     <string name="report_problem">รายงานปัญหา</string>
     <string name="report_problem_hint">แชร์บันทึกของเซสชันนี้เพื่อรายงานข้อบกพร่อง</string>
-    <string name="drawer_hint_steam">กดกลับเปิดเมนูนี้ · กดกลับสองครั้งเปิดเมนูของ Steam</string>
-    <string name="drawer_hint">กดกลับเพื่อเปิดเมนูนี้</string>
-    <string name="drawer_hint_button">%1$s เปิดเมนูนี้</string>
-    <string name="drawer_hint_steam_inverted">กดกลับสองครั้งเปิดเมนูนี้ · กดกลับครั้งเดียวเปิดเมนูของ Steam</string>
     <string name="drawer_corner_tap">แตะมุมเพื่อเปิดเมนูนี้</string>
     <string name="drawer_docked_menu_controller">คอนโทรลเลอร์จริงใช้หน้าจอล่างได้</string>
     <string name="drawer_corner_tap_hint">แตะสองครั้งที่มุมขวาบน สำหรับอุปกรณ์ที่ไม่มีปุ่มกลับ</string>
-    <string name="drawer_handle">เปิดเมนูเซสชัน</string>
     <string name="play_needs_you">การตั้งค่าต้องให้คุณดำเนินการ</string>
     <string name="library_accounts">บัญชีสโตร์</string>
     <string name="library_account_sign_in">ลงชื่อเข้าใช้</string>
@@ -5131,6 +5154,9 @@
     <string name="npu_reset_title">รีเซ็ตตัวขยายภาพของ %1$s?</string>
     <string name="npu_reset_body">ตัวขยายภาพของเกมนี้จะถูกปิด</string>
     <string name="npu_recheck">ตรวจสอบ NPU อีกครั้ง</string>
+    <string name="library_non_steam_games">เกมที่ไม่ใช่ของ Steam</string>
+    <string name="library_non_steam_game">เกมที่ไม่ใช่ของ Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Steam เก็บตัวเลือกเหล่านี้ไว้สำหรับทางลัดของตัวเอง แก้ไขได้ใน Steam</string>
     <string name="apps_add_to_steam">เพิ่มลง Steam</string>
     <string name="apps_remove_from_steam">นำออกจาก Steam</string>
     <string name="apps_steam_pairing_required">จับคู่การดีบักไร้สายในการตั้งค่า DroidDeck → ประสิทธิภาพ → หน่วยความจำ แล้วเริ่ม Steam ใหม่</string>

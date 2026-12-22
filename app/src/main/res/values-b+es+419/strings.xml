@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Ratón</string>
     <string name="mode_pen_touch">Táctil</string>
     <string name="mode_pen_button">Botón lateral</string>
+    <string name="mode_pen_palm">Rechazo de palma</string>
     <string name="mode_osc">Controles en pantalla</string>
     <string name="mode_osc_note">Auto muestra los controles en pantalla cuando no hay ningún control conectado.</string>
     <string name="osc_steam_touch">Táctil de Steam (beta)</string>
@@ -312,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">Intercambiar A/B y X/Y</string>
+    <string name="switch_pro_input_hint">Para el jugador 1: elige el control que envía A desde la derecha y X desde arriba. Déjalo desactivado para el orden de botones de Xbox.</string>
     <string name="mode_controller_x360">Control de Xbox 360</string>
     <string name="mode_controller_note">Deck: botón de Quick Access y giroscopio. Steam Controller: lo mismo, con detección de agarre en los botones traseros. DualShock 4 y DualSense: giroscopio, y los trackpads como su panel táctil. Xbox 360: abre Quick Access con Guide+A.</string>
     <string name="mode_back">Atrás</string>
@@ -857,6 +860,8 @@
     <string name="drawer_relative_mouse_off">Desactivado</string>
     <string name="drawer_pc_keyboard">Teclado de PC</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Campos de texto del escritorio</string>
+    <string name="drawer_desktop_keyboard_none">Nada</string>
     <string name="drawer_second_screen">Segunda pantalla</string>
     <string name="drawer_second_screen_shows">Muestra</string>
     <string name="drawer_android_apps">Apps de Android</string>
@@ -916,6 +921,10 @@
     <string name="setup_gpu_untested">GPU sin probar</string>
     <string name="setup_gpu_unsupported">GPU no compatible</string>
     <string name="setup_gpu_bridged">GPU a través del puente Mali</string>
+    <string name="setup_gpu_venus">GPU mediante Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s mediante la virtualización Vulkan de Venus</string>
+    <string name="setup_gpu_open_driver">GPU mediante controlador abierto</string>
+    <string name="setup_gpu_open_driver_detail">%s mediante el controlador de GPU abierto seleccionado</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">No hay un motor gráfico compatible disponible para %1$s. Steam puede mostrar una pantalla negra.</string>
@@ -1008,6 +1017,9 @@
     <string name="setup_home_game_space_first">En Agregar juegos, cambia DroidDeck a Incluir</string>
     <string name="setup_orientation">Orientación</string>
     <string name="setup_launcher_orientation">Orientación del launcher</string>
+    <string name="setup_android_app_display">Pantalla de las apps de Android</string>
+    <string name="setup_android_app_display_hint">Usa la pantalla principal si no hay una pantalla secundaria disponible.</string>
+    <string name="setup_android_app_display_ask">Preguntar</string>
     <string name="setup_launcher_orientation_auto">Seguir la rotación del dispositivo</string>
     <string name="setup_orientation_portrait">Vertical</string>
     <string name="setup_session_orientation">Orientación de la sesión</string>
@@ -2270,6 +2282,8 @@
     <string name="bottom_bar_show">Mostrar barra</string>
     <string name="bottom_brightness">Brillo de la pantalla inferior</string>
     <string name="bottom_screen_off">Apagar la pantalla inferior</string>
+    <string name="phone_screen_off">Apagar esta pantalla</string>
+    <string name="phone_screen_keep_on">Mantener esta pantalla encendida</string>
     <string name="bottom_page_guides">Guías</string>
     <string name="bottom_guides_no_game">Inicia un juego para ver aquí sus guías de Steam.</string>
     <string name="bottom_guides_continue">Seguir leyendo</string>
@@ -2674,6 +2688,8 @@
     <string name="cmgr_nightly_replaced">Falló la descarga: es posible que esta compilación nocturna se haya reemplazado por una más nueva. Actualiza la lista e inténtalo de nuevo.</string>
     <string name="cmgr_list_predates_checksums">Esta lista de paquetes es anterior a las sumas de verificación - actualízala e inténtalo de nuevo</string>
     <string name="cmgr_checksum_mismatch">La suma de verificación no coincide</string>
+    <string name="cmgr_recovery_mismatch">No se puede confirmar que esta descarga coincida con el paquete seleccionado. Quita la configuración específica del juego o restaura el componente original antes de descargar un reemplazo.</string>
+    <string name="cmgr_saved_session">Un estado guardado todavía puede usar estos archivos. Carga cada estado guardado, guarda dentro del juego y cierra la sesión. Después, vuelve a intentarlo.</string>
     <string name="sprefs_upscaler_linear">Lineal</string>
     <string name="sprefs_upscaler_nearest">Más cercano</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (calidad)</string>
@@ -2819,6 +2835,11 @@
     <string name="display_filter_live">Se aplica al instante. Compartido por Steam y Escritorio.</string>
     <string name="display_filter_note">FSR, GSR y NIS se aplican al ampliar la imagen de la sesión. Solo nitidez también funciona sin ampliar.</string>
     <string name="display_sharpness">Nitidez del filtro</string>
+    <string name="display_desktop_compositor">Compositor del escritorio</string>
+    <string name="display_software_rendering">Forzar renderizado por software</string>
+    <string name="display_software_rendering_hint">Activar esta opción puede solucionar la pantalla negra o los errores de renderizado del modo escritorio en algunos dispositivos, pero puede reducir el rendimiento.</string>
+    <string name="display_software_rendering_locked">Conflicto de configuración; no se puede cambiar</string>
+    <string name="display_software_rendering_failed">No se pudo cambiar el renderizado por software</string>
     <string name="display_look_filter">%1$s Cambia el escalado a %2$s.</string>
     <string name="display_match_screen">Igual a la pantalla (%1$d×%2$d)</string>
     <string name="display_follow_screen">Seguir la pantalla (cambia de tamaño al plegar o desplegar)</string>
@@ -3456,6 +3477,7 @@
     <string name="storage_other_apps">Otras apps de Android</string>
     <string name="storage_safe_now">Se puede liberar ahora</string>
     <string name="storage_safe_hint">Runtimes sin usar, restos, registros antiguos</string>
+    <string name="storage_safe_hint_protected">La estimación excluye los prefijos de juegos protegidos que quedan; el diálogo de limpieza muestra qué se puede liberar con la protección activada.</string>
     <string name="storage_clean_up">Limpiar…</string>
     <string name="storage_session_running">Detén la sesión para limpiar o eliminar algo. Los tamaños se siguen mostrando.</string>
     <string name="storage_default_group">Ubicación de instalación</string>
@@ -3503,6 +3525,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Limpiar</string>
     <string name="storage_clean_up_lede">Nada de aquí afecta a tus juegos instalados ni a las descargas en curso.</string>
+    <string name="storage_keep_game_files">Conservar archivos locales de juegos</string>
+    <string name="storage_keep_game_files_detail">Omite los prefijos de juegos restantes y las cachés de sombreadores. Desactívalo para incluirlos en la limpieza.</string>
     <string name="storage_nothing_to_clean">Ahora mismo no hay nada que limpiar.</string>
     <string name="storage_selected">Seleccionado: %1$s · %2$s → %3$s libres</string>
     <string name="storage_cleaning">Limpiando…</string>
@@ -4096,6 +4120,8 @@
     <string name="session_end_steam_try_x64">Puedes probar Ajustes de Steam → Cliente de Steam → x86-64 (experimental). Requiere una descarga adicional y puede ir más lento.</string>
     <string name="session_end_fex_kernel">Los programas x86 y el cliente de Steam x86-64 se ejecutan mediante FEX, que no puede funcionar porque el kernel de Linux de este dispositivo (%1$s) no expone los registros de identificación de CPU (falta cpuid).</string>
     <string name="session_end_vulkan_device">El controlador gráfico de Linux no encontró un dispositivo Vulkan utilizable. Comprueba que el controlador de GPU de Linux seleccionado sea compatible con esta GPU.</string>
+    <string name="session_end_gpu_device_lost">El controlador gráfico dejó de responder (VK_ERROR_DEVICE_LOST). Prueba desactivar la presentación sin copia o limitar la velocidad de fotogramas.</string>
+    <string name="session_end_gpu_device_lost_venus">El controlador gráfico dejó de responder (VK_ERROR_DEVICE_LOST). Prueba activar Mali (Venus) en la configuración, desactivar la presentación sin copia o limitar la velocidad de fotogramas.</string>
     <string name="session_end_gpu_unsupported">Esta sesión no puede iniciarse porque esta GPU no tiene un controlador Vulkan de Linux compatible en la configuración actual. Los controladores Turnip de Adreno no pueden habilitar la compatibilidad con GPU MediaTek/Mali.</string>
     <string name="session_end_inet_blocked">Android está bloqueando el acceso a la red de DroidDeck, lo que también impide las conexiones locales internas de Steam. Permite el acceso a la red o a los datos móviles para DroidDeck en Información de la app y vuelve a intentarlo.</string>
     <string name="setup_group_memory">Memoria</string>
@@ -4332,6 +4358,7 @@
     <string name="wow_chat_voice">Dictado por voz</string>
     <string name="wow_chat_remember">Recordar esta selección</string>
     <string name="wow_chat_ask">Preguntar cada vez</string>
+    <string name="wow_chat_game">Escribir en el juego</string>
     <string name="wow_chat_send">Enviar</string>
     <string name="wow_chat_listening">Escuchando…</string>
     <string name="wow_chat_voice_unavailable">El dictado por voz no está disponible en este dispositivo.</string>
@@ -4744,14 +4771,9 @@
     <string name="drawer_open_steam_qam">Abrir</string>
     <string name="report_problem">Informar de un problema</string>
     <string name="report_problem_hint">Comparte los registros de esta sesión para un reporte de errores</string>
-    <string name="drawer_hint_steam">Atrás abre este menú · Atrás dos veces abre el menú de Steam</string>
-    <string name="drawer_hint">Atrás abre este menú</string>
-    <string name="drawer_hint_button">%1$s abre este menú</string>
-    <string name="drawer_hint_steam_inverted">Atrás dos veces abre este menú · Atrás una vez abre el menú de Steam</string>
     <string name="drawer_corner_tap">Tocar la esquina abre este menú</string>
     <string name="drawer_docked_menu_controller">Los controles físicos pueden usar la pantalla inferior</string>
     <string name="drawer_corner_tap_hint">Doble toque en la esquina superior derecha, para dispositivos sin botón Atrás</string>
-    <string name="drawer_handle">Abrir el menú de sesión</string>
     <string name="play_needs_you">Ajustes pendientes</string>
     <string name="library_accounts">Cuentas de tiendas</string>
     <string name="library_account_sign_in">Iniciar sesión</string>
@@ -5203,6 +5225,10 @@
     <string name="npu_reset_title">¿Restablecer el escalado de %1$s?</string>
     <string name="npu_reset_body">Se desactivará el escalado de este juego.</string>
     <string name="npu_recheck">Volver a revisar la NPU</string>
+    <string name="library_non_steam_games">Juegos que no son de Steam</string>
+    <string name="library_non_steam_game">Juego que no es de Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Steam guarda estas opciones para sus propios accesos directos. Cámbialas en Steam.</string>
+    <string name="game_locale_title">Región</string>
     <string name="apps_add_to_steam">Añadir a Steam</string>
     <string name="apps_remove_from_steam">Quitar de Steam</string>
     <string name="apps_steam_pairing_required">Vincula la depuración inalámbrica en Ajustes de DroidDeck → Rendimiento → Memoria y luego reinicia Steam.</string>

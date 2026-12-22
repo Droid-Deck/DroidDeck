@@ -561,8 +561,9 @@ object GuestWorkers {
      * fds in [stdio] as its 0, 1 and 2. Returns its pid, or -1. Blocks: not for the main thread.
      * [onExit] runs once the process is gone.
      */
-    fun start(context: Context, argv: List<String>, env: List<String>, stdio: List<ParcelFileDescriptor>, onExit: (Int) -> Unit): Int =
-        start(context, argv, env, stdio, IntArray(stdio.size) { it }, onExit)
+    fun start(context: Context, argv: List<String>, env: List<String>, stdio: List<ParcelFileDescriptor>,
+              trackInWatchdog: Boolean = true, onExit: (Int) -> Unit): Int =
+        start(context, argv, env, stdio, IntArray(stdio.size) { it }, false, onExit, trackInWatchdog = trackInWatchdog)
 
     /** As [start], with the fds in [fds] placed at the numbers in [targets]. */
     fun start(context: Context, argv: List<String>, env: List<String>, fds: List<ParcelFileDescriptor>, targets: IntArray,
@@ -579,7 +580,8 @@ object GuestWorkers {
                       confirmed: () -> Boolean = { true }, owner: Int = session,
                       nice: Int = Process.getThreadPriority(Process.myTid()),
                       affinity: ByteArray? = null,
-                      testWorker: FrameAcquireWorkerProbe.Qualified? = null): Int {
+                      testWorker: FrameAcquireWorkerProbe.Qualified? = null,
+                      trackInWatchdog: Boolean = true): Int {
         val app = context.applicationContext
         if (guest && owner <= stopped) {
             Log.w(TAG, (if (owner == 0) "a request naming no session" else "session $owner is stopping") +
@@ -616,7 +618,8 @@ object GuestWorkers {
             data.writeFileDescriptor(go[0].fileDescriptor)
             GuestWorker.writeRunScheduling(data, nice, affinity)
             val service = checkNotNull(slot.service)
-            if (testWorker != null) data.writeInt(FrameAcquireWorkerProbe.RECEIPT_TAG)
+            val receipt = testWorker != null || trackInWatchdog
+            if (receipt) data.writeInt(FrameAcquireWorkerProbe.RECEIPT_TAG)
             check(service.transact(GuestWorker.RUN, data, reply, 0))
             // The worker has its own copy: with ours closed (and the request's, which holds one too),
             // a worker that gave up leaves no reader
@@ -624,7 +627,7 @@ object GuestWorkers {
             data = null
             go[0].close()
             val pid = reply.readInt()
-            val startTicks = if (testWorker != null) {
+            val startTicks = if (receipt) {
                 val size = reply.dataAvail()
                 if (size == FrameAcquireWorkerProbe.RECEIPT_BYTES)
                     FrameAcquireWorkerProbe.validReceipt(pid, reply.readInt(), reply.readLong(), size)
@@ -638,9 +641,20 @@ object GuestWorkers {
                 release(app, slot)
                 return -1
             }
+            // From the worker itself: /proc hides it from the app until it execs.
+            val track = trackInWatchdog && startTicks > 0L
+            if (trackInWatchdog && !track) {
+                Log.w(TAG, "worker ${slot.index} (pid $pid) sent no start time: watchdog cannot track ${argv.firstOrNull()}")
+            }
             // launching, not started yet: an end before the last word is reported only if the launch ran
             val live = synchronized(slots) {
-                (slots[slot.index] === slot && !stopping()).also { if (it) { slot.pid = pid; slot.launching = true } }
+                (slots[slot.index] === slot && !stopping()).also {
+                    if (it) {
+                        slot.pid = pid
+                        slot.launching = true
+                        if (track) HostWatchdog.trackWorker(slot.index, pid, startTicks)
+                    }
+                }
             }
             if (!live) {
                 Log.w(TAG, "worker ${slot.index} ended, or its session is stopping, before running ${argv.firstOrNull()}")
@@ -809,7 +823,12 @@ object GuestWorkers {
         val removed = synchronized(slots) {
             warm.remove(slot)
             if (slot.launching) slot.endedLaunching = true else report = slot.started
-            (slots[slot.index] === slot).also { if (it) slots[slot.index] = null }
+            (slots[slot.index] === slot).also {
+                if (it) {
+                    slots[slot.index] = null
+                    if (slot.pid > 1) HostWatchdog.clearWorker(slot.index, slot.pid)
+                }
+            }
         }
         if (!removed) return
         runCatching { app.unbindService(slot.connection) }
@@ -1092,6 +1111,7 @@ object GuestWorkers {
             val args = spawnArgs(cwd, file, argv)
             val command = NativeGuest.command(root, shell, args)
             env["DDNATV_REAL_EXE"] = File(root, shell.removePrefix("/")).path
+            env["LD_PRELOAD"] = NativeGuest.preloadWithHook(root, env["LD_PRELOAD"])
             // The hook restores these in the program (tools/nativeguest/hook/handoff.c).
             if (request.has("sigign")) env["DDH_SIGIGN"] = request.getLong("sigign").toString()
             if (request.has("nofile")) {
