@@ -955,5 +955,85 @@ class UserProfiles(unittest.TestCase):
         self.assertEqual('cloud', (self.users / 'steamuser/Saved Games/Hades II/Profile1.sav').read_text())
 
 
+class InterruptedPrefixSetup(unittest.TestCase):
+    PROTON = '11.0-100'
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.compat = self.root / 'compatdata/10'
+        self.pfx = self.compat / 'pfx'
+        self.system32 = self.pfx / 'drive_c/windows/system32'
+        self.system32.mkdir(parents=True)
+        (self.pfx / 'system.reg').write_text('')
+        (self.compat / 'version').write_text(self.PROTON + '\n')
+        self.builtins = self.root / 'tool/files/lib/wine/aarch64-windows'
+        self.builtins.mkdir(parents=True)
+        for name in ('a.dll', 'b.dll'):
+            (self.builtins / name).write_text('bionic')
+            (self.system32 / name).write_text('Wine builtin DLL proton')
+
+    def prepare(self, wine='true', link=''):
+        text = LAUNCH.read_text()
+        block = text[text.index('is_builtin() {'):text.index('programs_left() {')]
+        return subprocess.run(
+            ['sh', '-c', f'wine_() {{ {wine}; }}\nwineserver_() {{ true; }}\n{block}\n{link}\nprepare_prefix\n'],
+            env=dict(os.environ, COMPAT=str(self.compat), VERSION='bionic-2', F=str(self.root / 'tool/files'),
+                     TOOL=str(self.root / 'tool')),
+            capture_output=True, text=True, check=False).returncode
+
+    def version(self):
+        return (self.compat / 'version').read_text().strip()
+
+    def stamp(self):
+        return self.pfx / '.droiddeck-bionic'
+
+    def linked(self):
+        return [n for n in ('a.dll', 'b.dll') if (self.system32 / n).is_symlink()]
+
+    def test_killed_after_linking_no_longer_claims_the_other_proton(self):
+        self.assertNotEqual(0, self.prepare(wine='kill -9 $$'))
+        self.assertEqual(['a.dll', 'b.dll'], self.linked())
+        self.assertNotEqual(self.PROTON, self.version())
+        self.assertTrue((self.compat / 'tracked_files').exists())
+        self.assertFalse(self.stamp().exists())
+
+    def test_killed_while_linking_is_finished_by_the_next_launch(self):
+        half = 'link_dir() { ln -sf "$F/lib/wine/aarch64-windows/a.dll" "$W/system32/a.dll"; kill -9 $$; }'
+        self.assertNotEqual(0, self.prepare(link=half))
+        self.assertEqual(['a.dll'], self.linked())
+        self.assertNotEqual(self.PROTON, self.version())
+        self.assertEqual(0, self.prepare())
+        self.assertEqual(['a.dll', 'b.dll'], self.linked())
+        self.assertEqual('bionic-2', self.stamp().read_text().strip())
+
+    def test_old_stamp_does_not_hide_an_interrupted_return_to_this_tool(self):
+        self.stamp().write_text('bionic-2\n')
+        self.assertNotEqual(0, self.prepare(link='link_dir() { kill -9 $$; }'))
+        self.assertEqual([], self.linked())
+        self.assertEqual(0, self.prepare())
+        self.assertEqual(['a.dll', 'b.dll'], self.linked())
+
+    def test_finished_prefix_is_left_alone(self):
+        self.assertEqual(0, self.prepare())
+        self.assertEqual(0, self.prepare(wine='kill -9 $$', link='link_dir() { kill -9 $$; }'))
+
+    def test_shipped_windows_builtins_are_read_only_except_restored_fex(self):
+        build = (TOOLS / 'bionic-runtime/build.sh').read_text()
+        line = next(l for l in build.splitlines() if l.startswith('find ') and 'chmod a-w' in l)
+        tool = self.root / 'tool'
+        files = {'aarch64-windows/a.dll': False, 'dxvk/i386-windows/d3d9.dll': False,
+                 'aarch64-windows/libarm64ecfex.dll': True, 'aarch64-unix/ntdll.so': True}
+        for rel in files:
+            path = tool / 'files/lib/wine' / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('x')
+            path.chmod(0o644)
+        subprocess.run(['sh', '-c', line], env=dict(os.environ, T=str(tool)), check=True)
+        for rel, writable in files.items():
+            self.assertEqual(writable, bool((tool / 'files/lib/wine' / rel).stat().st_mode & 0o222), rel)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -414,6 +414,12 @@ prepare_prefix() {
   unify_user_profiles "$P"
   if [ -f "$P/.droiddeck-bionic" ] && [ "$(cat "$P/.droiddeck-bionic")" = "$VERSION" ] && \
      [ "$(cat "$COMPAT/version" 2>/dev/null)" = "$VERSION" ]; then return 0; fi
+  rm -f "$P/.droiddeck-bionic"
+  echo "$VERSION" > "$COMPAT/version"
+  # Proton (DroidDeck-Proton, GE, ...) reads tracked_files when it takes this prefix over; one this tool made has
+  # none. The version above is not a Proton prefix version, so Proton updates the prefix and never treats it as
+  # one from a newer Proton (which would delete its tracked files).
+  [ -e "$COMPAT/tracked_files" ] || : > "$COMPAT/tracked_files"
   if [ ! -f "$P/system.reg" ]; then
     echo "$(date +%H:%M:%S) new prefix from the layer's template"
     mkdir -p "$P" && cp -a "$F/default_pfx/." "$P/"
@@ -433,11 +439,6 @@ prepare_prefix() {
   wine_ regedit /S "$(winpath "$TOOL/bionic/desktop.reg")"
   wineserver_ -w
   echo "$VERSION" > "$P/.droiddeck-bionic"
-  echo "$VERSION" > "$COMPAT/version"
-  # Proton (DroidDeck-Proton, GE, ...) reads tracked_files when it takes this prefix over; one this tool made has
-  # none. The version above is not a Proton prefix version, so Proton updates the prefix and never treats it as
-  # one from a newer Proton (which would delete its tracked files).
-  [ -e "$COMPAT/tracked_files" ] || : > "$COMPAT/tracked_files"
   echo "$(date +%H:%M:%S) prefix ready"
 }
 
