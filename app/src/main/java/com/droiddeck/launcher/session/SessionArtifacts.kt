@@ -7,6 +7,8 @@ import com.droiddeck.launcher.core.SessionLogCapture
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import java.io.File
+import java.io.FilterInputStream
+import java.io.RandomAccessFile
 import java.io.Writer
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -593,29 +595,28 @@ object SessionArtifacts {
             }
             val size = src.length()
             val from = marks?.let { startOf(src, size, it) } ?: 0L
-            if (marks != null && from == size || size - from >= MAX_STEAM_LOG) continue
+            if (marks != null && from == size || marks == null && size >= MAX_STEAM_LOG) continue
             val dst = File(out, src.name)
             val staging = File(out, ".${src.name}.copy")
             try {
-                src.inputStream().buffered().use { input ->
-                    var left = if (from > 0) from - 1 else 0L
-                    while (left > 0) {
-                        val skipped = input.skip(left)
-                        if (skipped <= 0) break
-                        left -= skipped
-                    }
-                    if (from > 0 && input.read() != '\n'.code) {
-                        while (true) {
-                            val c = input.read()
-                            if (c < 0 || c == '\n'.code) break
+                val complete = openWriter(staging).use { w ->
+                    if (size - from <= MAX_STEAM_LOG) {
+                        scrubSteamLog(src, from, Long.MAX_VALUE, w, shouldStop)
+                    } else {
+                        val marker = EnhancedSessionLogShare.TRUNCATION_MARKER
+                        val (headEnd, tailStart) = RandomAccessFile(src, "r").use {
+                            GraphicsReport.headAndTail(it, from, MAX_STEAM_LOG - marker.length)
+                        }
+                        scrubSteamLog(src, from, headEnd, w, shouldStop) && run {
+                            w.write(marker)
+                            scrubSteamLog(src, tailStart, Long.MAX_VALUE, w, shouldStop)
                         }
                     }
-                    val complete = openWriter(staging).use { w -> scrubSteamLog(input, w, shouldStop) }
-                    if (!complete) {
-                        staging.delete()
-                        failed = true
-                        deferred = true
-                    }
+                }
+                if (!complete) {
+                    staging.delete()
+                    failed = true
+                    deferred = true
                 }
                 if (deferred) break
                 Files.move(
@@ -632,6 +633,36 @@ object SessionArtifacts {
             }
         }
         return CopyResult(copied, failed, deferred)
+    }
+
+    private fun scrubSteamLog(
+        src: File,
+        from: Long,
+        until: Long,
+        out: Writer,
+        shouldStop: () -> Boolean,
+    ): Boolean = src.inputStream().buffered().use { input ->
+        var left = if (from > 0) from - 1 else 0L
+        while (left > 0) {
+            val skipped = input.skip(left)
+            if (skipped <= 0) break
+            left -= skipped
+        }
+        var at = if (from > 0) from - 1 else 0L
+        if (from > 0) {
+            while (true) {
+                val c = input.read()
+                if (c < 0) break
+                at++
+                if (c == '\n'.code) break
+            }
+        }
+        scrubSteamLog(object : FilterInputStream(input) {
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (at >= until) return -1
+                return super.read(b, off, minOf(len.toLong(), until - at).toInt()).also { if (it > 0) at += it }
+            }
+        }, out, shouldStop)
     }
 
     private fun scrubSteamLog(

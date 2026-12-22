@@ -292,11 +292,7 @@ object GraphicsReport {
                 file.setLength(max)
                 return
             }
-            var headEnd = lastLineEnd(file, 0, content / 2) ?: firstLineEnd(file, 0, content) ?: (content / 2)
-            val nearTail = firstLineEnd(file, size - (content - headEnd) - 1, size - 1)
-            val lastLine = if (nearTail == null) lastLineEnd(file, size - content - 1, size - 1) else null
-            if (lastLine != null) headEnd = lastLineEnd(file, 0, content - (size - lastLine)) ?: 0
-            val tailStart = nearTail ?: lastLine ?: (size - (content - headEnd))
+            val (headEnd, tailStart) = headAndTail(file, 0, content)
             file.seek(headEnd)
             file.write(marker)
             var dest = headEnd + marker.size
@@ -313,6 +309,18 @@ object GraphicsReport {
             }
             file.setLength(dest)
         }
+    }
+
+    internal fun headAndTail(file: RandomAccessFile, from: Long, content: Long): Pair<Long, Long> {
+        val size = file.length()
+        val headEnd = lastLineEnd(file, from, from + content / 2)
+            ?: firstLineEnd(file, from, from + content)
+            ?: (from + content / 2)
+        val nearTail = firstLineEnd(file, size - (content - (headEnd - from)) - 1, size - 1)
+        if (nearTail != null) return headEnd to nearTail
+        val lastLine = lastLineEnd(file, size - content - 1, size - 1)
+            ?: return headEnd to size - (content - (headEnd - from))
+        return (lastLineEnd(file, from, from + content - (size - lastLine)) ?: from) to lastLine
     }
 
     private const val LINE_SCAN = 64 * 1024

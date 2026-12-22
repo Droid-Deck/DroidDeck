@@ -1,5 +1,6 @@
 package com.droiddeck.launcher.session
 
+import com.droiddeck.launcher.core.LogRedactor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -61,6 +62,78 @@ class SessionSteamLogsTest {
         val copied = SessionArtifacts.copySessionLogs(logs, tmp.newFolder("session"), out)
         assertEquals(listOf("web.txt"), names(copied))
         assertFalse(File(out, "web.txt").readText().contains("abcdef123456"))
+    }
+
+    private val limit = 8 * 1024 * 1024
+    private val secretLine = "GET /x?sessionid=abcdef123456 200\n"
+
+    private fun collect(before: String, session: String): String {
+        val logs = tmp.newFolder("logs")
+        val dir = tmp.newFolder("session")
+        val log = File(logs, "web.txt").apply { writeText(before) }
+        SessionArtifacts.markSteamLogs(dir, logs)
+        log.appendText(session)
+        val copied = SessionArtifacts.copySessionLogs(logs, dir, tmp.newFolder("out"))
+        assertEquals(listOf("web.txt"), names(copied))
+        assertEquals(before + session, log.readText())
+        return copied.single().readText()
+    }
+
+    private fun lines(size: Int, name: String = "line") = buildString {
+        var n = 0
+        while (length + 40 < size) append("$name ${n++}\n")
+        append("x".repeat(size - length - 1)).append('\n')
+    }
+
+    @Test fun aSessionLogUnderOrAtTheLimitIsCollectedWhole() {
+        listOf(limit - 1, limit).forEach { size ->
+            val text = lines(size)
+            assertEquals(size, text.length)
+            assertEquals(text, collect("", text))
+            tmp.root.listFiles()!!.forEach { it.deleteRecursively() }
+        }
+    }
+
+    @Test fun aSessionLogOverTheLimitKeepsItsStartAndItsEnd() {
+        listOf(limit + 1, 3 * limit).forEach { size ->
+            val text = "first\n" + secretLine + lines(size - 11 - 2 * secretLine.length) + secretLine + "last\n"
+            assertEquals(size, text.length)
+            val got = collect("before\n".repeat(1000), text)
+            assertTrue(got.length <= limit + 2 * LogRedactor.redact(secretLine).length)
+            assertTrue(got.length > limit * 9 / 10)
+            assertTrue(got.startsWith("first\n"))
+            assertTrue(got.endsWith("last\n"))
+            assertFalse(got.contains("before"))
+            assertFalse(got.contains("abcdef123456"))
+            val (head, tail) = got.split(EnhancedSessionLogShare.TRUNCATION_MARKER)
+            val source = text.lines().toHashSet()
+            assertTrue((head.lines() + tail.lines()).all { it in source || it.startsWith("GET /x?") })
+            tmp.root.listFiles()!!.forEach { it.deleteRecursively() }
+        }
+    }
+
+    @Test fun aLineCutByTheMarkIsLeftOutOfALogOverTheLimit() {
+        val got = collect("old\nGET /x?sessionid=", "abcdef123456 200\nfirst\n" + lines(2 * limit) + "last\n")
+        assertTrue(got.startsWith("first\n"))
+        assertTrue(got.endsWith("last\n"))
+        assertFalse(got.contains("abcdef123456"))
+    }
+
+    @Test fun aLongLineAcrossTheCutIsNeverSplit() {
+        val half = limit / 2
+        fun long(size: Int) = "secretsecret ".repeat(size / 13 + 1) + "\n"
+        listOf(
+            lines(half - 20_000) + long(40_000) + lines(limit) + long(40_000) + lines(half - 20_000),
+            lines(1000) + long(2 * limit) + lines(1000),
+            long(limit - 5_000) + long(2 * limit).trimEnd('\n'),
+            long(2 * limit).trimEnd('\n'),
+        ).forEach { text ->
+            val got = collect("before\n", text)
+            val source = text.lines().toHashSet()
+            val (head, tail) = got.split(EnhancedSessionLogShare.TRUNCATION_MARKER)
+            assertTrue((head.lines() + tail.lines()).all { it.isEmpty() || it in source || it == LogRedactor.OVERSIZED_LINE })
+            tmp.root.listFiles()!!.forEach { it.deleteRecursively() }
+        }
     }
 
     private fun rpcs3Root(): Pair<File, File> {
