@@ -434,6 +434,7 @@ public final class PadBridge {
     /** Removals go unheard while the session is paused, so no controller may become a player then. */
     public synchronized void pauseDiscovery() {
         mainHandler.removeCallbacks(settledSync);
+        dropWaitingMotion();
     }
 
     /** @return whether a scan is waiting for new controllers to settle */
@@ -465,6 +466,15 @@ public final class PadBridge {
         waitingMotion.clear();
     }
 
+    private void replayWaitingMotion(MotionEvent event) {
+        int active = activeControllerId;
+        int reinjected = reinjectedDevice;
+        reinjectedDevice = NO_CONTROLLER;
+        onMotionEvent(event);
+        if (active != NO_CONTROLLER) activeControllerId = active;
+        if (reinjected != NO_CONTROLLER) reinjectedDevice = reinjected;
+    }
+
     private void applyWaitingMotion() {
         if (waitingMotion.isEmpty()) return;
         for (int deviceId : waitingMotion.keySet().toArray(new Integer[0])) {
@@ -472,7 +482,7 @@ public final class PadBridge {
             MotionEvent event = waitingMotion.remove(deviceId);
             if (event == null) continue;
             InputDevice device = motionDevice(event);
-            if (device != null && device.getId() == deviceId) onMotionEvent(event);
+            if (device != null && device.getId() == deviceId) replayWaitingMotion(event);
             event.recycle();
         }
     }
