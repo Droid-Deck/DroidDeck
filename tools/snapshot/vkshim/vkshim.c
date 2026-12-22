@@ -51,7 +51,9 @@ struct dc_chunk {
 void *dc_alloc(struct dc *a, size_t n) {
   n = (n + 15) & ~(size_t)15;
   if (n > a->left) {
-    size_t size = n > 4096 ? n : 4096;
+    // Keep ordinary chunks in glibc's 1 KiB bin, including the header and alignment slack.
+    const size_t payload = 1024 - 32;
+    size_t size = n > payload ? n : payload;
     struct dc_chunk *c = malloc(sizeof(*c) + size + 16);
     if (!c) {
       a->failed = 1;
@@ -337,7 +339,7 @@ static pthread_mutex_t recs_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct shim_rec *recs_head, *recs_tail;
 static uint64_t recs_seq;
 // A call that succeeded without a complete record (out of memory): a restore could not rebuild its object.
-static int recs_incomplete;
+static _Atomic int recs_incomplete;
 
 // handle -> the record that made it (open addressing)
 struct hent {
@@ -403,7 +405,7 @@ struct obj_state {
   uint64_t saved_at;       // device memory: where the staging file has them, plus one
   int64_t status;          // fences and events: signaled; timeline semaphores: value
   int sem_signaled;
-  struct shim_rec *cb_first, *cb_last;  // command buffers: commands since begin
+  struct shim_commands *commands;
   struct shim_rec *begin;
   int ended;
   uint64_t pool;           // command buffers and descriptor sets: their pool
@@ -877,12 +879,34 @@ static uint64_t create_info_pool(struct shim_rec *r) {
   return 0;
 }
 
-static void cb_clear(struct obj_state *st) {
-  for (struct shim_rec *c = st->cb_first, *n; c; c = n) {
-    n = c->cb_next;
-    rec_free(c);
+void *shim_cmd_new(int cmd, size_t size, uint64_t owner, struct shim_commands **commands) {
+  // Vulkan requires external synchronization of a command buffer. Only the handle table can move
+  // under us. The begin record and its arena stay put until the buffer is reset or freed.
+  pthread_mutex_lock(&recs_lock);
+  struct obj_state *st = state_get(owner, 0);
+  *commands = st ? st->commands : NULL;
+  pthread_mutex_unlock(&recs_lock);
+  if (!*commands) return NULL;
+  // An earlier failed copy already set recs_incomplete if its command succeeded; a rejected one must not taint this call.
+  (*commands)->arena->failed = 0;
+  struct shim_command *r = dc_alloc((*commands)->arena, size);
+  if (r) *r = (struct shim_command){.cmd = cmd};
+  return r;
+}
+
+void shim_cmd_recorded(struct shim_commands *commands, struct shim_command *r, VkResult res) {
+  if (res < 0) return;
+  if (!r || commands->arena->failed) {
+    recs_incomplete = 1;
+    return;
   }
-  st->cb_first = st->cb_last = NULL;
+  if (commands->last) commands->last->next = r;
+  else commands->first = r;
+  commands->last = r;
+}
+
+static void cb_clear(struct obj_state *st) {
+  st->commands = NULL;
   rec_free(st->begin);
   st->begin = NULL;
   st->ended = 0;
@@ -1165,6 +1189,9 @@ void shim_recorded(struct shim_rec *r, VkResult res) {
       struct obj_state *st = state_get(r->owner, 1);
       cb_clear(st);
       st->begin = r;
+      st->commands = dc_alloc(&r->dc, sizeof(*st->commands));
+      if (st->commands) *st->commands = (struct shim_commands){.arena = &r->dc};
+      else recs_incomplete = 1;
       keep = 1;
       break;
     }
@@ -1233,17 +1260,6 @@ void shim_recorded(struct shim_rec *r, VkResult res) {
       updates_tail = r;
       keep = 1;
       if (++updates_count >= updates_prune_at) updates_prune();
-      break;
-    }
-    default: {
-      if (shim_cmd_kind[r->cmd] == SHIM_CMD) {
-        struct obj_state *st = state_get(r->owner, 1);
-        r->cb_next = NULL;
-        if (st->cb_last) st->cb_last->cb_next = r;
-        else st->cb_first = r;
-        st->cb_last = r;
-        keep = 1;
-      }
       break;
     }
   }
@@ -1905,22 +1921,37 @@ static int reimport(struct shim_rec *r) {
   }
   // an allocation that became a plain one at an earlier restore has nothing to import into
   if (fd >= 0 && !placed) close(fd);
+  // The current broker uses the saved identities. The next save must agree with any new
+  // exports and imports made while this session runs, which see the replacement buffer.
+  r->import_ino = placed ? import_ino_of(m->pAllocateInfo->pNext, NULL) : 0;
+  if (placed && !r->import_ino) {
+    close(fd);
+    return -1;
+  }
+  if (st) st->import_ino = r->import_ino;
   return placed;
 }
 
-static void reexport(struct shim_rec *r) {
+static int reexport(struct shim_rec *r) {
   struct obj_state *st = state_get(r->made[0].handle, 0);
-  if (!st || !st->export_ino || !down.vkGetMemoryFdKHR) return;
+  if (!st || !st->export_ino || !down.vkGetMemoryFdKHR) return 0;
   VkExternalMemoryHandleTypeFlagBits types[] = {VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
   for (int i = 0; i < 2; i++) {
     VkMemoryGetFdInfoKHR gi = {VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR, NULL, (VkDeviceMemory)(uintptr_t)r->made[0].handle, types[i]};
     int fd = -1;
     if (down.vkGetMemoryFdKHR((VkDevice)(uintptr_t)r->owner, &gi, &fd) == VK_SUCCESS && fd >= 0) {
+      struct stat sb;
+      if (fstat(fd, &sb) != 0) {
+        close(fd);
+        return -1;
+      }
       broker_offer(st->export_ino, fd);
+      st->export_ino = dmabuf_identity((uint64_t)sb.st_ino);
       close(fd);
-      return;
+      return 0;
     }
   }
+  return 0;
 }
 
 /* ------------------------------------------------- presentation */
@@ -2239,6 +2270,24 @@ static VkResult replay_bind(struct shim_rec *r) {
 
 static int replay_create(struct shim_rec *r) {
   VkObjectType t = shim_cmd_objtype[r->cmd];
+  if (t == VK_OBJECT_TYPE_QUEUE) {
+    // A queue lives in its device's allocations, outside made[]. Replay bypasses the loader
+    // trampoline that normally installs the device's dispatch table on the returned queue.
+    uint64_t queue = *(uint64_t *)r->out;
+    shim_replay(r);
+    if (*(uint64_t *)r->out != queue) {
+      shim_log("%s: queue address changed on replay", shim_cmd_names[r->cmd]);
+      return -1;
+    }
+    if (queue) *(uint64_t *)(uintptr_t)queue = *(uint64_t *)(uintptr_t)r->owner;
+    return 0;
+  }
+  if (r->cmd == SHIM_vkCreateSwapchainKHR) {
+    // The driver may dereference oldSwapchain. Only pass it if that same swapchain was rebuilt.
+    struct rec_vkCreateSwapchainKHR *sc = (struct rec_vkCreateSwapchainKHR *)r;
+    VkSwapchainCreateInfoKHR *info = (VkSwapchainCreateInfoKHR *)sc->pCreateInfo;
+    if (!made_before((uint64_t)(uintptr_t)info->oldSwapchain, r)) info->oldSwapchain = VK_NULL_HANDLE;
+  }
   // the loader's dispatch pointers, which a fresh object would not have
   size_t n = dispatchable(t) ? r->nmade : 0;
   uint64_t first_small[64], *first = n <= 64 ? first_small : malloc(n * sizeof(*first));
@@ -2477,7 +2526,10 @@ static int restore(int alone) {
           failures++;
           break;
         }
-        reexport(r);
+        if (reexport(r) != 0) {
+          failures++;
+          break;
+        }
       }
       if (is_type(r, VK_OBJECT_TYPE_SWAPCHAIN_KHR))
         for (size_t i = 0; i < r->nmade; i++)
@@ -2501,13 +2553,17 @@ static int restore(int alone) {
       if (!stab[i].handle || !hget(stab[i].handle)) continue;
       struct obj_state *st = &stab[i].st;
       if (!st->begin) continue;
+      if (!st->commands) {
+        failures++;
+        break;
+      }
       shim_replay(st->begin);
       if (st->begin->replay_result < 0) {
         shim_log("restore: command buffer %llx did not begin: %d", (unsigned long long)stab[i].handle, st->begin->replay_result);
         failures++;
         break;
       }
-      for (struct shim_rec *c = st->cb_first; c; c = c->cb_next) shim_replay(c);
+      for (struct shim_command *c = st->commands->first; c; c = c->next) shim_replay_command(c);
       VkResult end = st->ended ? down.vkEndCommandBuffer((VkCommandBuffer)(uintptr_t)stab[i].handle) : VK_SUCCESS;
       if (end < 0) {
         shim_log("restore: command buffer %llx did not end: %d", (unsigned long long)stab[i].handle, end);

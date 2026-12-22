@@ -21,7 +21,8 @@
 #define DISPLAY_BUFFERS_ALLOC 1u
 #define DISPLAY_BUFFERS_FREE 2u
 #define DISPLAY_BUFFERS_MAX_SIDE 16384u
-#define DISPLAY_BUFFERS_MAX_PER_CLIENT 256
+#define DISPLAY_BUFFERS_MAX_PER_CLIENT 4096
+#define DISPLAY_BUFFERS_MAX_BYTES_PER_CLIENT (2ull << 30)
 #define DISPLAY_BUFFERS_PROBE_W 1280u
 #define DISPLAY_BUFFERS_PROBE_H 720u
 #define ALIGN_UP(v, a) (((v) + (a) - 1) / (a) * (a))
@@ -43,6 +44,7 @@ struct peer {
     int fd;
     pid_t pid;
     int count;
+    uint64_t bytes;
     int logged_w, logged_h;
     uint32_t logged_format;
     struct wl_event_source *src;
@@ -54,7 +56,7 @@ struct entry {
     ino_t ino;
     AHardwareBuffer *ahb;
     uint32_t format, stride, width, height;
-    uint64_t modifier;
+    uint64_t modifier, bytes;
     struct peer *peer;
     struct wl_list link;
 };
@@ -118,6 +120,7 @@ static uint64_t ubwc_size(uint32_t w, uint32_t h, uint32_t stride) {
 static void entry_free(struct entry *e) {
     wl_list_remove(&e->link);
     e->peer->count--;
+    e->peer->bytes -= e->bytes;
     AHardwareBuffer_release(e->ahb);
     free(e);
 }
@@ -241,8 +244,11 @@ static void handle_alloc(struct peer *p, const struct display_buffers_request *q
                                   : q->offset == 0 && q->size >= (uint64_t)q->stride * q->height &&
                                     q->size <= (uint64_t)q->stride * DISPLAY_BUFFERS_MAX_SIDE;
     const int wanted = compressed ? g_ubwc_promised : g_zero_copy;
-    if (sane && wanted && ahb_swapchain_advertised() && p->count < DISPLAY_BUFFERS_MAX_PER_CLIENT)
+    const int over_cap = p->count >= DISPLAY_BUFFERS_MAX_PER_CLIENT ||
+                         p->bytes + q->size > DISPLAY_BUFFERS_MAX_BYTES_PER_CLIENT;
+    if (sane && wanted && !over_cap && ahb_swapchain_advertised()) {
         ahb = compressed ? allocate_ubwc(q->width, q->height, format, q->stride, &fd, &need) : allocate(q, format, &fd);
+    }
     if (ahb && fstat(fd, &st) == 0) e = calloc(1, sizeof(*e));
     if (e) {
         e->id = r.id = g_next_id++;
@@ -252,7 +258,9 @@ static void handle_alloc(struct peer *p, const struct display_buffers_request *q
         e->width = q->width; e->height = q->height;
         e->modifier = q->modifier;
         e->peer = p;
+        e->bytes = q->size;
         p->count++;
+        p->bytes += q->size;
         wl_list_insert(&g_entries, &e->link);
         r.status = 0;
         r.size = (uint64_t)lseek(fd, 0, SEEK_END);
@@ -278,8 +286,8 @@ static void handle_alloc(struct peer *p, const struct display_buffers_request *q
         static unsigned refused_count;
         static int refused_limit_logged;
         uint32_t reason = !sized ? 1u : !sane ? 2u : !wanted ? 3u :
-                          !ahb_swapchain_advertised() ? 4u :
-                          p->count >= DISPLAY_BUFFERS_MAX_PER_CLIENT ? 5u : 6u;
+                          !ahb_swapchain_advertised() ? 4u : over_cap ? 5u :
+                          6u;
         int seen = 0;
         for (unsigned i = 0; i < refused_count; i++) {
             if (refused[i].pid == p->pid && refused[i].width == q->width && refused[i].height == q->height &&

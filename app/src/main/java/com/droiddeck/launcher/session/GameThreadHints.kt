@@ -5,13 +5,13 @@ import android.os.Build
 import android.os.PerformanceHintManager
 import android.os.PowerManager
 import android.os.Process
+import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
 import com.droiddeck.launcher.gpu.SocNames
 import com.droiddeck.launcher.wayland.WaylandCompositor
 import java.io.File
-import java.io.FileInputStream
 import java.io.IOException
 import kotlin.math.abs
 
@@ -59,32 +59,38 @@ object GameThreadHints {
         var boosted = emptySet<Int>()
         val frames = ArrayDeque<Long>()
         var pacedFor = 0
-        var tick = 0
         try {
             while (!Thread.currentThread().isInterrupted) {
-                if (tick++ % SCAN_EVERY == 0) {
-                    val busy = scanner.sample()
-                    frames.addLast(WaylandCompositor.gameFrameCount())
-                    if (frames.size > PACE_WINDOW_S + 1) frames.removeFirst()
-                    val fps = (frames.last() - frames.first()).toDouble() / (frames.size - 1).coerceAtLeast(1)
-                    val paced = frames.size > PACE_WINDOW_S && holdsPace(fps, SessionState.refreshHz.toDouble(), frameLimit())
-                    pacedFor = if (paced) pacedFor + 1 else 0
-                    val spare = pm.isPowerSaveMode || pm.currentThermalStatus >= PowerManager.THERMAL_STATUS_CRITICAL
-                    val next = when {
-                        spare || pacedFor >= PACE_LEAVE_S -> emptySet()
-                        paced -> pick(boosted, busy.filterKeys { it in boosted })
-                        else -> pick(boosted, busy)
-                    }
-                    if (next != boosted) {
-                        session = update(hm, session, next)
-                        boosted = if (session == null) emptySet() else next
-                        Log.i(TAG, (if (session == null && next.isNotEmpty()) "no session for " else "boosting ") +
-                            next.joinToString { "${readName("/proc/$it/comm")}/$it ${((busy[it] ?: 0.0) * 100).toInt()}%" }.ifEmpty { "nothing" } +
-                            " (game ${fps.toInt()} fps${if (paced) ", holding pace" else ""})")
+                val busy = scanner.sample()
+                frames.addLast(WaylandCompositor.gameFrameCount())
+                if (frames.size > PACE_WINDOW_S + 1) frames.removeFirst()
+                val fps = (frames.last() - frames.first()).toDouble() / (frames.size - 1).coerceAtLeast(1)
+                val paced = frames.size > PACE_WINDOW_S && holdsPace(fps, SessionState.refreshHz.toDouble(), frameLimit())
+                pacedFor = if (paced) pacedFor + 1 else 0
+                val spare = pm.isPowerSaveMode || pm.currentThermalStatus >= PowerManager.THERMAL_STATUS_CRITICAL
+                val next = when {
+                    spare || pacedFor >= PACE_LEAVE_S -> emptySet()
+                    paced -> pick(boosted, busy.filterKeys { it in boosted })
+                    else -> pick(boosted, busy)
+                }
+                if (next != boosted) {
+                    session = update(hm, session, next)
+                    boosted = if (session == null) emptySet() else next
+                    Log.i(TAG, (if (session == null && next.isNotEmpty()) "no session for " else "boosting ") +
+                        next.joinToString { "${readName("/proc/$it/comm")}/$it ${((busy[it] ?: 0.0) * 100).toInt()}%" }.ifEmpty { "nothing" } +
+                        " (game ${fps.toInt()} fps${if (paced) ", holding pace" else ""})")
+                }
+
+                val active = session
+                if (active == null) {
+                    Thread.sleep(REPORT_MS * SCAN_EVERY)
+                } else {
+                    repeat(SCAN_EVERY) {
+                        if (Thread.currentThread().isInterrupted) return
+                        active.reportActualWorkDuration(TARGET_NS * 3 / 2)
+                        Thread.sleep(REPORT_MS)
                     }
                 }
-                session?.reportActualWorkDuration(TARGET_NS * 3 / 2)
-                Thread.sleep(REPORT_MS)
             }
         } catch (_: InterruptedException) {
         } catch (t: Throwable) {
@@ -173,8 +179,15 @@ object GameThreadHints {
         private val stat = ByteArray(2048)
 
         private fun cpuTicks(path: String): Long? = try {
-            val size = FileInputStream(path).use { it.read(stat) }
+            val fd = Os.open(path, OsConstants.O_RDONLY or OsConstants.O_CLOEXEC, 0)
+            val size = try {
+                Os.read(fd, stat, 0, stat.size)
+            } finally {
+                Os.close(fd)
+            }
             parseCpuTicks(stat, size)
+        } catch (_: ErrnoException) {
+            null
         } catch (_: IOException) {
             null
         } catch (_: SecurityException) {
