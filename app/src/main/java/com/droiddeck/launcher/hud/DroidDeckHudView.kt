@@ -98,7 +98,6 @@ class DroidDeckHudView(context: Context) : View(context) {
     private var showClockTime = true
     private var showLatency = true
     private var showAvg = true
-    private var showDisplay = true
     private var showHdr = true
     private var showPerCore = true
     private var showSwap = true
@@ -108,7 +107,7 @@ class DroidDeckHudView(context: Context) : View(context) {
     private var showSession = true
 
     private var engineLabel = ""
-    private var displayServer = ""
+    private var displayServer = hudDisplayServer(null)
     private var hdrState = DroidDeckHudHdr.NONE
     private var gpuModel = ""
     private var gpuSpoofName = ""
@@ -279,6 +278,11 @@ class DroidDeckHudView(context: Context) : View(context) {
     internal val dockPreviewBlend: Float get() = previewBlend
 
     fun setEngineLabel(s: String?) { if ((s ?: "") != engineLabel) { engineLabel = s ?: ""; post { rebuildAndInvalidate() } } }
+    fun setDisplayServer(server: String) {
+        if (server == displayServer) return
+        displayServer = server
+        post { rebuildAndInvalidate() }
+    }
     fun setGpuModel(s: String?) { if ((s ?: "") != gpuModel) { gpuModel = s ?: ""; post { rebuildAndInvalidate() } } }
     fun setWineVersion(s: String?) { if ((s ?: "") != wineVersion) { wineVersion = s ?: ""; post { rebuildAndInvalidate() } } }
     /** The in-game upscaler's backend and its time per frame (empty: not running). */
@@ -350,7 +354,6 @@ class DroidDeckHudView(context: Context) : View(context) {
         showAvg = switchOn("showAvg")
         showLow1 = switchOn("showLow1")
         showLow01 = switchOn("showLow01")
-        showDisplay = switchOn("showDisplay")
         showHdr = switchOn("showHdr")
         refreshOrder()
         showPerCore = switchOn("showPerCore")
@@ -790,7 +793,7 @@ class DroidDeckHudView(context: Context) : View(context) {
         "showLow01" -> "0.1%" to colLo
         "showLow001" -> "0.01%" to colLo
         "showEngine" -> "API" to colFps
-        "showDisplay" -> "DISP" to colDisp
+        "showDisplayServer" -> "DISP" to colDisp
         "showHdr" -> "HDR" to colHdr
         "showResolution" -> "RES" to colDim
         "showProton" -> "PROTON" to colVram
@@ -828,7 +831,7 @@ class DroidDeckHudView(context: Context) : View(context) {
             "showLow01" -> numUnit(lowText(lows.low01Fps), "", valuePx, unitPx)
             "showLow001" -> numUnit(lowText(lows.low001Fps), "", valuePx, unitPx)
             "showEngine" -> listOf(Span(engineLabel.ifBlank { "—" }, colValue, valuePx))
-            "showDisplay" -> listOf(Span(displayServer.ifBlank { "—" }, colDisp, valuePx))
+            "showDisplayServer" -> listOf(Span(displayServer, colDisp, valuePx))
             "showHdr" -> if (showHdrLine()) hdrValue(valuePx) else listOf(Span("off", colDim, valuePx))
             "showResolution" -> listOf(Span(resolutionString(), colValue, valuePx))
             "showProton" -> listOf(Span(wineVersion.ifBlank { "—" }, colVram, valuePx))
