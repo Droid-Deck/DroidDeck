@@ -820,11 +820,36 @@ class RequestTest(Temp):
             self.assertTrue(BNET["serve_requests"]("/p/pfx", self.UP, str(self.tmp)))
             (self.tmp / "battlenet-request.00000000000000000003").write_text("launch\nWTCG;reboot\n")
             self.assertFalse(BNET["serve_requests"]("/p/pfx", self.UP, str(self.tmp)))
-        with mock.patch.dict(BNET, {"spawn": lambda exe, verb, args=(): 127}):
-            (self.tmp / "battlenet-request.00000000000000000004").write_text("launch\nWTCG\n")
+        failed_attempts = []
+        with mock.patch.dict(BNET, {"spawn": lambda exe, verb, args=(): failed_attempts.append(list(args)) or 127}):
+            failed = self.tmp / "battlenet-request.00000000000000000004"
+            later = self.tmp / "battlenet-request.00000000000000000005"
+            failed.write_text("launch\nWTCG\n")
+            later.write_text("launch\nOSI\n")
             self.assertFalse(BNET["serve_requests"]("/p/pfx", self.UP, str(self.tmp)))
+            self.assertEqual(failed_attempts, [["--exec=launch WTCG"]])
+            self.assertTrue(failed.exists())
+            self.assertTrue(later.exists())
+        with mock.patch.dict(BNET, {"spawn": lambda exe, verb, args=(): calls.append((exe, verb, list(args))) or 0}):
+            self.assertTrue(BNET["serve_requests"]("/p/pfx", self.UP, str(self.tmp)))
+            self.assertFalse(failed.exists())
+            self.assertFalse(later.exists())
         client = "/p/pfx/drive_c/Program Files (x86)/Battle.net/Battle.net.exe"
-        self.assertEqual(calls, [(client, "run", ["--install", "--game=hs_beta"]), (client, "run", ["--exec=launch WTCG"])])
+        self.assertEqual(calls, [
+            (client, "run", ["--install", "--game=hs_beta"]),
+            (client, "run", ["--exec=launch WTCG"]),
+            (client, "run", ["--exec=launch WTCG"]),
+            (client, "run", ["--exec=launch OSI"]),
+        ])
+        self.assertEqual(list(self.tmp.iterdir()), [])
+
+    def test_a_request_that_never_spawns_is_dropped(self):
+        attempts = []
+        (self.tmp / "battlenet-request.00000000000000000001").write_text("launch\nWTCG\n")
+        with mock.patch.dict(BNET, {"spawn": lambda exe, verb, args=(): attempts.append(list(args)) or 127}):
+            for _ in range(BNET["REQUEST_TRIES"] + 2):
+                self.assertFalse(BNET["serve_requests"]("/p/pfx", self.UP, str(self.tmp)))
+        self.assertEqual(len(attempts), BNET["REQUEST_TRIES"])
         self.assertEqual(list(self.tmp.iterdir()), [])
 
     def test_requests_left_before_the_poll_are_all_served_in_order(self):

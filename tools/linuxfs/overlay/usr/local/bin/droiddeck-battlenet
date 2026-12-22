@@ -59,6 +59,7 @@ CLIENT_WAIT = 300
 GAME_GRACE = 15
 LAUNCH_WAIT = 15
 LAUNCH_WINDOW = CLIENT_WAIT
+REQUEST_TRIES = 5
 CLIENT_PATH = re.compile(r"[a-z]:\\(program files \(x86\)\\battle\.net\\([^\\]+$|battle\.net\.\d+\\)|programdata\\battle\.net\\)")
 IDLE = {"agent.exe", "conhost.exe", "explorer.exe", "lsass.exe", "plugplay.exe", "rpcss.exe", "services.exe",
         "start.exe", "steam.exe", "svchost.exe", "tabtip.exe", "winedevice.exe", "wineserver"}
@@ -1144,6 +1145,9 @@ def launch_queued(launch_dir=None):
     return False
 
 
+failed_requests = {}
+
+
 def serve_requests(pfx, processes=None, launch_dir=None):
     launch_dir = launch_dir or os.environ.get("DD_LAUNCH_DIR")
     names = queued_requests(launch_dir) if launch_dir else []
@@ -1156,7 +1160,6 @@ def serve_requests(pfx, processes=None, launch_dir=None):
         try:
             with open(path, encoding="utf-8") as f:
                 args = [line for line in f.read().splitlines() if line]
-            os.unlink(path)
         except OSError:
             continue
         if len(args) == 2 and args[0] == "install-game" and GAME_UID.fullmatch(args[1]):
@@ -1165,10 +1168,29 @@ def serve_requests(pfx, processes=None, launch_dir=None):
             status = spawn(client, "run", ["--exec=launch %s" % args[1]])
         else:
             say("not a request: %s" % " ".join(args))
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
             continue
         if status == 0:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
             say("the app asked for %s" % " ".join(args))
+            failed_requests.pop(path, None)
             served = args[1] if args[0] == "launch" else served or True
+        else:
+            failed_requests[path] = failed_requests.get(path, 0) + 1
+            if failed_requests[path] < REQUEST_TRIES:
+                break
+            del failed_requests[path]
+            say("giving up on %s" % " ".join(args))
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
     return served
 
 
