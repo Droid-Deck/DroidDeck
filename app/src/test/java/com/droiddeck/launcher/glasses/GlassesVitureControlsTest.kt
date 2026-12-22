@@ -654,6 +654,16 @@ class GlassesVitureControlsTest {
         reconnect(replacement, refuse)
     }
 
+    @Test fun disablingHostTrackingKeepsThePendingHardwareRestore() {
+        rejectTrackingRestore()
+        Glasses.setHeadTracking(false)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals(2f, device.nativeDof)
+        assertEquals(2, device.controls.count { it == VitureSdk.CONTROL_NATIVE_DOF to 2f })
+        assertFalse(settings.value.headTracking)
+        assertNull(field("vrNativeDof").get(null))
+    }
+
     @Test fun reconnectRetriesRejectedTrackingRestoreWithoutAnotherStop() {
         reconnectAfterRejectedRestore("serial-a", "serial-a", refuse = true)
         assertEquals(0f, device.nativeDof)
@@ -1954,6 +1964,8 @@ class GlassesVitureControlsTest {
         assertNoRestoreAfterManualIdentityTimeout(-7, "sdk-a")
         reopenWithDisplay(null, 0x37)
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(27))
+        val unknown = RuntimeEnvironment.getApplication().getString(R.string.viture_display_identity_unknown)
+        assertEquals(unknown, state.value.viture!!.error)
         val before = settings.value
         Glasses.setSbsHz(90)
         Glasses.setRefreshHz(60)
@@ -1964,12 +1976,14 @@ class GlassesVitureControlsTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(device.controls.isEmpty())
         assertTrue(state.value.displayVerificationPending)
+        assertEquals(unknown, state.value.viture!!.error)
         device.displayIdentity = "sdk-a"
         field("linkDevice").set(null, glasses("serial-a"))
         Glasses.retryVitureDisplayVerification(state.value.viture!!)
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x33.toFloat()), device.controls)
         assertFalse(state.value.displayVerificationPending)
+        assertNull(state.value.viture!!.error)
     }
 
     @Test fun identityWaitRejectsUnsatisfiedRateAndResolutionChanges() {
@@ -2440,6 +2454,24 @@ class GlassesVitureControlsTest {
         assertEquals(listOf(0x45), device.displays)
         assertEquals(0x45, state.value.viture!!.displayMode)
         assertTrue(device.controls.isEmpty())
+    }
+
+    @Test fun resolutionCanBeRetriedOnceTheNativeDisplayModeIsKnown() {
+        val previous = state.value.viture!!
+        state.value = state.value.copy(viture = previous.copy(nativeMode = null))
+        val before = settings.value
+        Glasses.setResolution(GlassesDisplayProfile.TWO_D, "1920x1080")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(before, settings.value)
+        assertNotNull(state.value.viture!!.error)
+        assertTrue(device.controls.isEmpty())
+        assertTrue(device.displays.isEmpty())
+
+        state.value = state.value.copy(viture = previous)
+        Glasses.setResolution(GlassesDisplayProfile.TWO_D, "1920x1080")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("1920x1080", settings.value.resolution2d)
+        assertEquals(listOf(VitureSdk.CONTROL_NATIVE_DISPLAY to 0x33.toFloat()), device.controls)
     }
 
     @Test fun explicitVrResolutionStillChangesTheAdvancedDisplayShape() {

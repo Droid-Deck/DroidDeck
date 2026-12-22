@@ -314,7 +314,7 @@ object Glasses {
     }
 
     private fun waitingForDisplayIdentity(): Boolean {
-        expireDisplayChoice()
+        if (expireDisplayChoice()) return modeState.identityDeadline != null
         if (modeState.identityDeadline == null) return false
         publish { it.copy(viture = it.viture?.copy(error = app.getString(R.string.viture_display_identifying))) }
         return true
@@ -339,6 +339,10 @@ object Glasses {
     fun setResolution(profile: GlassesDisplayProfile, value: String) = post {
         if (waitingForDisplayIdentity()) return@post
         val s = _state.value
+        if (s.viture?.supportsNative == true && s.viture.displayModes.isEmpty()) {
+            vitureError(-10)
+            return@post
+        }
         val choice = if (value == "auto") "" else value
         if (choice.isNotEmpty() && s.resolutions.none { it.key == choice }) return@post
         if (GlassesDisplayModes.choice(_settings.value, profile) == choice) return@post
@@ -610,15 +614,19 @@ object Glasses {
         val local = pendingDisplay?.takeIf { it.manual && !it.inherited }
         val localResult = local != null && (readback.nativeMode == 0 ||
             (readback.nativeMode == 1 && readback.displayMode != null))
-        if (!localResult && modeState.identityDeadline != null) {
+        val verifyingOwner = modeState.identityDeadline != null
+        if (!localResult && verifyingOwner) {
             if (expireDisplayChoice()) {
-                if (local == null && modeState.vrOwnerKey == null) return readback.copy(error = app.getString(R.string.viture_display_identity_unknown))
+                if (local == null && (modeState.vrOwnerKey == null || modeState.identityDeadline != null)) {
+                    return readback.copy(error = app.getString(R.string.viture_display_identity_unknown))
+                }
             } else {
                 resumeDisplayChoice(returningDisplayOwners() ?: return readback)
             }
         }
-        val device = if (readback.error != null && readback.error == app.getString(R.string.viture_display_identifying))
-            readback.copy(error = null) else readback
+        val clearError = readback.error != null && (readback.error == app.getString(R.string.viture_display_identifying) ||
+            (verifyingOwner && modeState.identityDeadline == null && readback.error == app.getString(R.string.viture_display_identity_unknown)))
+        val device = if (clearError) readback.copy(error = null) else readback
         val pending = pendingDisplay ?: return device
         if (pending.awaitingEvidence && pending.inherited) {
             val owner = modeState.vrOwnerKey ?: return device
@@ -1098,7 +1106,6 @@ object Glasses {
     fun setHeadTracking(on: Boolean) = post {
         if (on) return@post enableHostTracking()
         hostRequest++
-        trackingChoice++
         if (nativeHostTracking != null) nativeHostTracking = false
         update { it.copy(headTracking = false) }
         updateImu()
@@ -1853,7 +1860,10 @@ object Glasses {
         val manual = pendingDisplay?.takeIf { it.inherited }
         val owner = modeState.vrOwnerKey
         val current = owner?.let(::lookupDisplayOwner)
-        if (manual?.awaitingEvidence == true && owner != null && current == null) return true
+        if (manual?.awaitingEvidence == true && owner != null && current == null) {
+            publish { it.copy(viture = it.viture?.copy(error = app.getString(R.string.viture_display_identity_unknown))) }
+            return true
+        }
         if (manual != null) pendingDisplay = null
         val manualOwner = manual?.ownerKey?.let(::lookupDisplayOwner)
         if (manual != null && owner != null && current == owner &&
