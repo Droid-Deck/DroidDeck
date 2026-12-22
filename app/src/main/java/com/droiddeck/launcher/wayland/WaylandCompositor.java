@@ -36,14 +36,23 @@ public final class WaylandCompositor {
 
     private static volatile GameListener gameListener;
 
-    public static void setGameListener(GameListener l) { gameListener = l; }
+    private static String gameWindow;
+    private static String gameGpuName;
+
+    // The compositor reports a surface only when it changes, so a late listener gets the current one.
+    public static synchronized void setGameListener(GameListener l) {
+        gameListener = l;
+        if (l != null) l.onGameSurface(gameWindow, gameGpuName);
+    }
 
     public static synchronized void clearGameListener(GameListener l) {
         if (gameListener == l) gameListener = null;
     }
 
     @SuppressWarnings("unused")
-    static void onGameSurface(String window, String gpuName) {
+    static synchronized void onGameSurface(String window, String gpuName) {
+        gameWindow = window;
+        gameGpuName = gpuName;
         GameListener l = gameListener;
         if (l != null) l.onGameSurface(window, gpuName);
     }
