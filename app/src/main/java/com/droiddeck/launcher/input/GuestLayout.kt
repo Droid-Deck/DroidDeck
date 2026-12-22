@@ -241,10 +241,14 @@ class GuestLayout private constructor(
             else -> ch
         }
 
+        private fun virtual(press: Long) = (press shr 32) <= 0
+
         fun sendTyped(layout: GuestLayout, event: KeyEvent, sendKey: (code: Int, down: Boolean) -> Unit): Boolean {
             val id = event.deviceId.toLong() shl 32 or event.keyCode.toLong()
             if (event.action != KeyEvent.ACTION_DOWN) {
-                val (evdev, shared) = synchronized(layout.held) { layout.held.remove(id)?.let { it to (it in layout.held.values) } } ?: return false
+                val (evdev, shared) = synchronized(layout.held) {
+                    layout.held.remove(id)?.let { evdev -> evdev to layout.held.any { (other, code) -> code == evdev && virtual(other) == virtual(id) } }
+                } ?: return false
                 if (!shared) sendKey(evdev, false)
                 return true
             }

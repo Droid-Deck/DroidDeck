@@ -317,6 +317,20 @@ class GuestLayoutTest {
         }
     }
 
+    @Test fun aKeyHeldOnBothKindsOfKeyboardIsReleasedByEachOfThem() {
+        val layout = german().build()!!
+        val sent = mutableListOf<Pair<Int, Boolean>>()
+        val held = HeldInput { code, down -> sent += code to down }
+        fun send(action: Int, deviceId: Int) =
+            GuestKeys.send(event(action, KeyEvent.KEYCODE_Y, deviceId), layout) { code, down -> held.set(if (deviceId <= 0) 16 else 8, code, down) }
+        send(KeyEvent.ACTION_DOWN, 9)
+        send(KeyEvent.ACTION_DOWN, KeyCharacterMap.VIRTUAL_KEYBOARD)
+        send(KeyEvent.ACTION_UP, 9)
+        assertEquals(listOf(44 to true), sent)
+        send(KeyEvent.ACTION_UP, KeyCharacterMap.VIRTUAL_KEYBOARD)
+        assertEquals(listOf(44 to true, 44 to false), sent)
+    }
+
     @Test fun aFreshPressForgetsAPressThatNeverGotItsRelease() {
         val settings = File.createTempFile("kxkbrc", null).apply { deleteOnExit(); writeText("") }
         val layout = german().build()!!.withGuestSettings(settings)
