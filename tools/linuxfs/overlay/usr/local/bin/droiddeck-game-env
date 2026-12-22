@@ -514,6 +514,16 @@ def little_nightmares_threads(game):
 
 
 @fix
+def detroit_become_human_vk_vendor(game):
+    if game.app_id == "1222140" or game.stem == "detroitbecomehuman":
+        return (
+            {"force_vk_vendor": "0x1002"},
+            [],
+            "Detroit: Become Human: spoof AMD Vulkan vendor ID (skips the unsupported GPU warning dialog on non-desktop GPUs)",
+        )
+
+
+@fix
 def redacted_spoof_steaminput_vidpid(game):
     if game.app_id != "2229940" and (
         game.stem == "redacted-win64-shipping"
