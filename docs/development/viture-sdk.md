@@ -133,7 +133,10 @@ glasses. Reconnect with a readable serial to retry automatically, or explicitly
 select host tracking to make a lasting change. If the glasses reconnect during
 SteamVR, DroidDeck requests the same handoff when the device reports its
 tracking mode. If the glasses reject it, SteamVR stays active and the glasses
-keep tracking until a successful handoff. Choosing **Off** for host tracking
+keep tracking until a successful handoff. If the host pose stream fails to open
+after suspension, DroidDeck tries to restore built-in tracking immediately.
+Reconnect the glasses or restart SteamVR to try the handoff again.
+Choosing **Off** for host tracking
 while native tracking is active also changes the saved preference.
 
 Older firmware rejecting a bypass mode can fall back to the native table,

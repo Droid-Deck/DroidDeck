@@ -176,8 +176,9 @@ object Glasses {
     private var glassesMode = 0
     private var autoModeSent = false
     private var nativeHostTracking: Boolean? = null
-    private data class NativeRestore(val dof: Int, val generation: Long, val key: String?)
+    private data class NativeRestore(val dof: Int, val generation: Long, val key: String?, val temporary: Boolean = true)
     private var vrNativeDof: NativeRestore? = null
+    private var nativeFallback = false
     private var trackingChoice = 0L
     private var hostRequest = 0L
     private var screenChoice = 0L
@@ -422,7 +423,10 @@ object Glasses {
         }
         if (s.vrActive != on) publish { it.copy(vrActive = on) }
         if (on && s.viture?.nativeTracking == true) syncVitureTracking(s.viture)
-        if (!on) vrNativeDof?.let { restoreNativeTracking(it) }
+        if (!on) {
+            nativeFallback = false
+            vrNativeDof?.let { restoreNativeTracking(it) }
+        }
         if (s.vrActive == on) {
             if (trackingChanged) updateSpatialMode()
             return
@@ -688,7 +692,8 @@ object Glasses {
         val sdk = link as? VitureDeviceLink ?: return false
         val old = _state.value.viture ?: return false
         if (!value.isFinite()) return false
-        if (_state.value.vrActive && command == VitureSdk.CONTROL_NATIVE_DOF && value > 0) {
+        if (_state.value.vrActive && command == VitureSdk.CONTROL_NATIVE_DOF && value > 0 &&
+            !(dofAction == DofAction.RESTORE && nativeFallback)) {
             vitureError(-10)
             return false
         }
@@ -732,7 +737,8 @@ object Glasses {
             }
             if (suspendNative && active) {
                 // Stopping the IMU may have changed the mode since the last notification.
-                val pending = NativeRestore(checkNotNull(dof).toInt(), linkGeneration, hostKey ?: nativeRestoreKey())
+                val pending = NativeRestore(checkNotNull(dof).toInt(), linkGeneration, hostKey ?: nativeRestoreKey(),
+                    temporary = dofAction == DofAction.SUSPEND)
                 if (!saveNativeRestore(pending)) {
                     readAfterFailure()
                     vitureError(-10)
@@ -927,7 +933,7 @@ object Glasses {
     }
 
     private fun restoreNativeTracking(pending: NativeRestore, retries: Int = 2) {
-        if (vrNativeDof !== pending || linkGeneration != pending.generation || _state.value.vrActive) return
+        if (vrNativeDof !== pending || linkGeneration != pending.generation || (_state.value.vrActive && !nativeFallback)) return
         val choice = trackingChoice
         if (controlViture(VitureSdk.CONTROL_NATIVE_DOF, pending.dof.toFloat(), dofAction = DofAction.RESTORE)) {
             clearNativeRestore()
@@ -955,7 +961,7 @@ object Glasses {
                 } else clearNativeRestore()
             }
         }
-        if (allowHandoff && _state.value.vrActive && device.nativeTracking) {
+        if (allowHandoff && _state.value.vrActive && !nativeFallback && device.nativeTracking) {
             controlViture(VitureSdk.CONTROL_NATIVE_DOF, 0f, dofAction = DofAction.SUSPEND)
             return
         }
@@ -1937,6 +1943,7 @@ object Glasses {
         nativeHostTracking?.let { saved -> update { it.copy(headTracking = saved) } }
         nativeHostTracking = null
         vrNativeDof = null
+        nativeFallback = false
         publish { it.copy(connected = false, tracking = false, supportsScreen3dof = false, supportsSpatial = false, viture = null, vitureUsbName = null) }
         Log.i(TAG, "link closed")
     }
@@ -2089,8 +2096,19 @@ object Glasses {
         val want = (sink != null || poseObservers.isNotEmpty() || probe != null || _calibration.value.running || SpatialTracking.enabled) &&
             l.hasImu && _state.value.viture?.nativeTracking != true
         if (l !is VitureV2Link && want == _state.value.tracking) return
+        if (want && nativeFallback && vrNativeDof != null) return
         val accepted = l.send(VitureProtocol.MSG_IMU, byteArrayOf(if (want) 1 else 0))
-        if (want && !accepted) return
+        if (want && !accepted) {
+            val pending = vrNativeDof
+            if (_state.value.vrActive && l is VitureDeviceLink && !l.trackingEnabled &&
+                pending?.temporary == true && pending.generation == linkGeneration) {
+                // Restoring triggers readback and device events. Neither may start another handoff.
+                nativeFallback = true
+                restoreNativeTracking(pending)
+                vitureError(-10)
+            }
+            return
+        }
         if (want) l.send(VitureProtocol.MSG_IMU_RATE, byteArrayOf(VitureProtocol.IMU_RATE_240.toByte()))
         publish { it.copy(tracking = if (l is VitureV2Link) l.trackingActive else want) }
     }
