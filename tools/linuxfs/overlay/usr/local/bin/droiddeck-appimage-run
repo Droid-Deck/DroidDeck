@@ -5,6 +5,7 @@ shift
 export APPDIR=$dir/app
 export ARGV0=$(cat "$dir/name" 2>/dev/null || basename "$dir")
 FEX_TOOL=/usr/local/bin/droiddeck-fex
+STATE=.droiddeck-image
 image_state() { TZ=UTC0 stat -Lc '%s %y' -- "$1" 2>/dev/null; }
 in_use() {
   local p
@@ -24,13 +25,16 @@ refresh_image() (
     [ -d "$old" ] && ! in_use "$dir/$old" && rm -rf -- "$old"
   done
   rm -rf -- .unpack.*
-  # taken before unpacking: an image replaced meanwhile is unpacked again next time
-  state=$(image_state image.AppImage)
-  if [ "$(cat image.state 2>/dev/null)" != "$state" ] || [ ! -x app/AppRun ]; then
+  # DroidDeck and the app itself may put another image there at any moment: what is unpacked names its image in
+  # $STATE, moves together with it, and is looked at again once it is in place
+  for _ in 1 2 3; do
+    state=$(image_state image.AppImage)
+    [ -n "$state" ] || break
+    [ "$(cat "app/$STATE" 2>/dev/null)" = "$state" ] && [ -x app/AppRun ] && break
     echo "== appimage $ARGV0: $image changed; unpacking it again"
     work=$(mktemp -d .unpack.XXXXXX) || exit 0
     if (cd "$work" && "$FEX_TOOL" extract "$image" >/dev/null) && root=$(readlink -f "$work/squashfs-root") \
-       && [ -x "$root/AppRun" ]; then
+       && [ -x "$root/AppRun" ] && chmod u+w "$root" && printf '%s\n' "$state" > "$root/$STATE"; then
       old=$(mktemp -u .old.XXXXXX)
       if { [ ! -e app ] || mv -T -- app "$old"; } && mv -T -- "$root" app; then
         rm -rf -- bundled-gl
@@ -39,17 +43,18 @@ refresh_image() (
           62) echo x86_64 > arch ;;
           3) echo i386 > arch ;;
         esac
-        printf '%s\n' "$state" > image.state
         [ -e "$old" ] && ! in_use "$dir/$old" && rm -rf -- "$old"
-      else
-        echo "== appimage $ARGV0: the new copy could not be put in place; starting the one unpacked before"
-        [ ! -e app ] && [ -e "$old" ] && mv -T -- "$old" app
+        rm -rf -- "$work"
+        continue
       fi
+      echo "== appimage $ARGV0: the new copy could not be put in place; starting the one unpacked before"
+      [ ! -e app ] && [ -e "$old" ] && mv -T -- "$old" app
     else
       echo "== appimage $ARGV0: $image could not be unpacked; starting the copy unpacked before"
     fi
     rm -rf -- "$work"
-  fi
+    break
+  done
 )
 image=$dir/image.AppImage
 if [ -f "$image" ]; then

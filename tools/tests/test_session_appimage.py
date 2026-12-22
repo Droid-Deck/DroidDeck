@@ -63,6 +63,11 @@ class AppImageExecTest(unittest.TestCase):
     def test_an_arm64_image_runs_through_the_shipped_runtime(self):
         self.assertEqual(["TARGET=%s EXTRACT=1" % self.image, "uruntime", "--no-gui"], self.launch())
 
+    def test_an_image_that_may_run_keeps_its_mode(self):
+        self.image.chmod(0o744)
+        self.launch()
+        self.assertEqual(0o744, self.image.stat().st_mode & 0o777)
+
     def test_without_the_shipped_runtime_the_image_runs_itself(self):
         self.uruntime.unlink()
         self.image.write_text(REPORT % "own")

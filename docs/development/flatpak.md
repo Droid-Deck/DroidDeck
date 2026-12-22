@@ -87,7 +87,7 @@ into the store's progress bar. Store commands run in a proot of their own, and
 checks its ELF header first, so an x86_64 image is refused with a message saying so. It then copies the
 image in, because shared storage is noexec, and extracts it once to `/opt/appimages/user/<id>/app`.
 proot has no FUSE, and extracting at every start would cost the whole image each time. The copy stays
-beside it as `image.AppImage`, with `image.state` recording what was unpacked, so the app can update
+beside it as `image.AppImage`, with `app/.droiddeck-image` recording what was unpacked, so the app can update
 itself in place. The name, comment and icon come from the image's own desktop entry. A menu entry goes to
 `/usr/local/share/applications`, where the desktop's GPU wrapper picks it up.
 
@@ -95,7 +95,7 @@ itself in place. The name, comment and icon come from the image's own desktop en
 
 - `APPIMAGE` is the kept `image.AppImage`. For an image opened from the desktop it is the opened file,
   unless that is on noexec storage, where it stays unset.
-- When `image.AppImage` no longer matches `image.state`, the app has updated it, and it is unpacked again
+- When `image.AppImage` no longer matches `app/.droiddeck-image`, the app has updated it, and it is unpacked again
   before the start. The copy unpacked before stays until nothing runs from it.
 - `DD_APPIMAGE_EXEC=1` makes the preload hand an exec of an AppImage to `droiddeck-appimage-exec`, which
   sends an imported `image.AppImage` back to its own import. On the desktop, `droiddeck-open` does the

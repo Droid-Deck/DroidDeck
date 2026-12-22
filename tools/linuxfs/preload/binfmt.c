@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -323,8 +324,17 @@ static int interpreter_runs(const char *interp, int elf, int depth) {
   return n == SELFMAG && !memcmp(magic, ELFMAG, SELFMAG) ? RUN_STARTS : RUN_ENDS;  // ELIBBAD
 }
 
+// Whether a program has the file open for writing: the kernel starts no such file (ETXTBSY). It gives a read lease
+// under the same condition, and only to the file's owner.
+static int being_written(int fd) {
+  fcntl(fd, F_SETSIG, SIGURG);  // sent when the lease is broken: SIGIO, its default, would end this program
+  if (fcntl(fd, F_SETLEASE, F_RDLCK) != 0) return errno == EAGAIN;
+  fcntl(fd, F_SETLEASE, F_UNLCK);
+  return 0;
+}
+
 static int how_it_runs(const char *path, int depth) {
-  if (depth > 4) return RUN_ENDS;  // ELOOP, as the kernel counts nested interpreters
+  if (depth > 5) return RUN_ENDS;  // ELOOP, as the kernel counts nested interpreters
   int found = executable_file(path);
   if (found != RUN_STARTS) return found;
   int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
@@ -355,13 +365,14 @@ static int how_it_runs(const char *path, int depth) {
       Elf64_Phdr ph;
       if (pread(fd, &ph, sizeof ph, (off_t)(eh.e_phoff + (uint64_t)i * eh.e_phentsize)) != (ssize_t)sizeof ph) break;
       if (ph.p_type != PT_INTERP) continue;
-      if (ph.p_filesz == 0 || ph.p_filesz >= sizeof interp) break;
-      if (pread(fd, interp, ph.p_filesz, (off_t)ph.p_offset) != (ssize_t)ph.p_filesz) break;
-      interp[ph.p_filesz] = 0;
+      result = RUN_ENDS;  // ENOEXEC, EIO
+      if (ph.p_filesz < 2 || ph.p_filesz > sizeof interp) break;
+      if (pread(fd, interp, ph.p_filesz, (off_t)ph.p_offset) != (ssize_t)ph.p_filesz || interp[ph.p_filesz - 1]) break;
       result = interpreter_runs(interp, 1, depth);
       break;
     }
   }
+  if (result == RUN_SKIPPED && being_written(fd)) result = RUN_ENDS;
   close(fd);
   return result;
 }
@@ -375,8 +386,8 @@ static int stops_search(const char *candidate, void *data) {
   return 1;
 }
 
-// stops_search() for posix_spawnp: a PATH entry that is not absolute is searched by the child, after file actions
-// that may change its folder, so that search is left to it (-1)
+// stops_search() for a posix_spawnp with file actions: they may change the folder in which the child looks up a
+// PATH entry that is not absolute, so that search is left to it (-1)
 static int starts(const char *candidate, void *data) {
   return candidate[0] == '/' ? stops_search(candidate, data) : -1;
 }
@@ -392,10 +403,10 @@ int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t 
   // the search may reach an AppImage after a program that cannot start: it is routed when it is the one that
   // would start. Looked at, not tried: each try would carry out the file actions again (an O_EXCL open fails).
   char starting[PATH_MAX];
-  int stops = found && routing_appimages() && !strchr(file, '/') && along_path(file, starts, starting) == 1;
-  if (stops && routed_appimage(starting)) return dd_binfmt_spawn(pid, starting, fa, attr, (char *const *)adjusted, envp, spawn);
+  int searching = found && routing_appimages() && !strchr(file, '/');
+  if (searching && along_path(file, fa ? starts : stops_search, starting) == 1 && routed_appimage(starting)) return dd_binfmt_spawn(pid, starting, fa, attr, (char *const *)adjusted, envp, spawn);
   // only AppImages are routed: anything else keeps posix_spawnp's own search, which goes on along PATH past a program that fails
-  if (!found || stops || !watching() || (!handing_off() && !routed_appimage(path))) {
+  if (!found || searching || !watching() || (!handing_off() && !routed_appimage(path))) {
     int error = real(pid, file, fa, attr, (char *const *)adjusted, envp);
     if (error && found && denied_appimage(path, error)) report_denied(path);
     return error;

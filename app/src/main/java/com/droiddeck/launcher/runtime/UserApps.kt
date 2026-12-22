@@ -478,7 +478,7 @@ object UserApps {
     }
 
     fun markMigrationAsked(context: Context, app: App) {
-        FileUtils.writeString(File(AppImageManager.dir(context, app.key.substringAfter(':')), MIGRATE_ASKED), "")
+        AppImageManager.mark(AppImageManager.dir(context, app.key.substringAfter(':')), app.instance, MIGRATE_ASKED)
     }
 
     /** Imports from before images were kept: download the release again so the app can update itself in place. */

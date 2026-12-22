@@ -59,11 +59,11 @@ class AppImageManagerTest {
         File(work, "app").mkdirs()
         File(work, "app/new").createNewFile()
         File(work, "image.AppImage").writeText("new")
-        File(work, "image.state").writeText("state")
+        File(work, "app/.droiddeck-image").writeText("state")
         assertTrue(AppImageManager.putInPlace(work, dir))
-        assertEquals(listOf("new"), File(dir, "app").list()!!.toList())
+        assertEquals(listOf(".droiddeck-image", "new"), File(dir, "app").list()!!.sorted())
         assertEquals("new", File(dir, "image.AppImage").readText())
-        assertEquals("state", File(dir, "image.state").readText())
+        assertEquals("state", File(dir, "app/.droiddeck-image").readText())
         assertNull(AppImageManager.replacedImage(dir))
     }
 
@@ -82,6 +82,18 @@ class AppImageManagerTest {
         val first = AppImageManager.instance(dir)
         assertTrue(first != null)
         assertEquals(first, AppImageManager.instance(dir))
+    }
+
+    @Test fun anAnswerGivenForAnImportIsNotKeptForALaterOne() {
+        val first = AppImageManager.instance(dir)
+        assertTrue(AppImageManager.mark(dir, first, "asked"))
+        assertTrue(File(dir, "asked").delete())
+        File(dir, ".instance").writeText("another")
+        assertTrue(!AppImageManager.mark(dir, first, "asked"))
+        assertTrue(!File(dir, "asked").exists())
+        dir.deleteRecursively()
+        assertTrue(!AppImageManager.mark(dir, first, "asked"))
+        assertTrue(!dir.exists())
     }
 
     @Test fun aLaterImportUnderTheSameIdIsAnotherInstance() {

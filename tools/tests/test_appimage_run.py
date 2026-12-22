@@ -48,7 +48,7 @@ class AppImageRunTest(unittest.TestCase):
         image.write_bytes(b"\x7fELF")
         state = subprocess.run(["stat", "-Lc", "%s %y", "--", str(image)], env=dict(os.environ, TZ="UTC0"),
                                capture_output=True, text=True, check=True).stdout
-        (self.dir / "image.state").write_text(state)
+        (self.dir / "app/.droiddeck-image").write_text(state)
         (self.dir / "app/AppRun").chmod(0o644)
         result = subprocess.run(["bash", str(RUN), str(self.dir)], env=dict(os.environ, HOME=str(self.tmp / "home")),
                                 capture_output=True, text=True, timeout=30)
@@ -72,7 +72,7 @@ class AppImageRunTest(unittest.TestCase):
                                 env=dict(os.environ, HOME=str(self.tmp / "home"), PATH=f"{tools}:{os.environ['PATH']}"))
         self.assertIn("could not be put in place", result.stdout, result)
         self.assertTrue((self.dir / "app/AppRun").is_file(), result)
-        self.assertFalse((self.dir / "image.state").exists())
+        self.assertFalse((self.dir / "app/.droiddeck-image").exists())
         self.assertEqual([], list(self.dir.glob(".old.*")) + list(self.dir.glob(".unpack.*")))
 
     def refresh(self, extract, **extra):
@@ -101,7 +101,7 @@ class AppImageRunTest(unittest.TestCase):
         (new / "app").mkdir(parents=True)
         (new / "app/AppRun").write_text(f"#!/bin/bash\necho new > {self.out}\n")
         (new / "app/AppRun").chmod(0o755)
-        (new / "image.state").write_text("new state\n")
+        (new / "app/.droiddeck-image").write_text("new state\n")
         tools = self.tmp / "tools"
         tools.mkdir()
         # once the new copy is in place, before its state is written
@@ -109,9 +109,42 @@ class AppImageRunTest(unittest.TestCase):
                                   f"/bin/mv {self.dir} {self.tmp}/removed && /bin/mv {new} {self.dir} && rm -r {self.tmp}/removed ;; esac\n")
         (tools / "mv").chmod(0o755)
         self.refresh("mkdir squashfs-root && install -m755 /dev/null squashfs-root/AppRun\n", PATH=f"{tools}:{os.environ['PATH']}")
-        self.assertEqual("new state\n", (self.dir / "image.state").read_text())
+        self.assertEqual("new state\n", (self.dir / "app/.droiddeck-image").read_text())
         self.assertEqual("new\n", self.out.read_text())
-        self.assertEqual(["app", "image.state"], sorted(p.name for p in self.dir.iterdir()))
+        self.assertEqual(["app"], sorted(p.name for p in self.dir.iterdir()))
+
+    def state_of(self, image):
+        return subprocess.run(["stat", "-Lc", "%s %y", "--", str(image)], env=dict(os.environ, TZ="UTC0"),
+                              capture_output=True, text=True, check=True).stdout
+
+    # an extractor whose copy says which image it is of
+    TELLS = ("mkdir squashfs-root && { echo '#!/bin/bash'; echo \"echo $(tail -c 3 \"$2\") > %s\"; } > squashfs-root/AppRun"
+             " && chmod 755 squashfs-root/AppRun && chmod 555 squashfs-root\n")
+
+    def test_an_image_replaced_while_it_is_unpacked_is_unpacked_again(self):
+        image = self.dir / "image.AppImage"
+        once = f"[ -e {self.tmp}/once ] || {{ touch {self.tmp}/once; printf '\\x7fELF two' > {self.tmp}/two; mv {self.tmp}/two {image}; }}\n"
+        result = self.refresh(self.TELLS % self.out + once)
+        self.assertEqual("two\n", self.out.read_text(), result)
+        self.assertEqual(self.state_of(image), (self.dir / "app/.droiddeck-image").read_text())
+        self.assertEqual([], list(self.dir.glob(".old.*")) + list(self.dir.glob(".unpack.*")))
+
+    def test_an_old_copy_put_over_an_update_is_not_taken_for_it(self):
+        # DroidDeck puts its update in place between the two moves of a start that unpacked the image before
+        image, update = self.dir / "image.AppImage", self.tmp / "update"
+        (update / "app").mkdir(parents=True)
+        (update / "image.AppImage").write_bytes(b"\x7fELF new")
+        (update / "app/AppRun").write_text(f"#!/bin/bash\necho new > {self.out}\n")
+        (update / "app/AppRun").chmod(0o755)
+        (update / "app/.droiddeck-image").write_text(self.state_of(update / "image.AppImage"))
+        tools = self.tmp / "tools"
+        tools.mkdir()
+        (tools / "mv").write_text('#!/bin/bash\ncase "$*" in *.unpack.*) [ -d %s/app ] && { rm -rf %s/app\n/bin/mv "$@" || exit\n'
+                                  '/bin/mv %s/image.AppImage %s; exit; } ;; esac\nexec /bin/mv "$@"\n' % (update, update, update, image))
+        (tools / "mv").chmod(0o755)
+        result = self.refresh(self.TELLS % self.out, PATH=f"{tools}:{os.environ['PATH']}")
+        self.assertEqual("new\n", self.out.read_text(), result)
+        self.assertEqual(self.state_of(image), (self.dir / "app/.droiddeck-image").read_text())
 
     def test_desktop_without_the_optional_helper_clears_the_marker_and_continues(self):
         script = (RUN.parents[4] / "desktop/droiddeck-desktop").read_text()

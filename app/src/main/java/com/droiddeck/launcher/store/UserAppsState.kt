@@ -36,6 +36,8 @@ object UserAppsState {
     // the activity whose launch [migrationAsk] continues
     private var askOwner: Any? = null
     private var listing = 0
+    // the check whose result is still wanted
+    private var check: Any? = null
     private val migrationAsked = mutableSetOf<String>()
 
     fun refresh(context: Context) {
@@ -52,6 +54,11 @@ object UserAppsState {
 
     fun remove(context: Context, target: UserApps.App) {
         updates = updates - target.key
+        // another app may be given this one's key
+        if (checking == target.key) {
+            checking = null
+            check = null
+        }
         run(context, target.name, R.string.user_apps_removed, key = target.key) { app, progress -> UserApps.remove(app, target, progress) }
     }
 
@@ -97,8 +104,10 @@ object UserAppsState {
         run(context, target.name, R.string.user_apps_migrated, then, target.key) { app, progress -> UserApps.migrate(app, target, progress) }
 
     fun checkUpdate(context: Context, target: UserApps.App) {
-        if (checking != null) return
+        if (checking != null || workingKey == target.key) return
         val app = context.applicationContext
+        val current = Any()
+        check = current
         checking = target.key
         updates = updates - target.key
         Thread({
@@ -108,6 +117,8 @@ object UserAppsState {
                 UserApps.UpdateCheck.Failed(e.message ?: e.toString())
             }
             main.post {
+                if (check !== current) return@post
+                check = null
                 checking = null
                 updates = updates + (target.key to result)
                 // a check can adopt the release an app updated itself to, which changes the version shown

@@ -21,7 +21,7 @@ object AppImageManager {
     const val LAUNCHER = "/usr/local/bin/droiddeck-appimage-run"
     const val IMAGE = "image.AppImage"
     private const val INSTALLED = "image.installed"
-    private const val IMAGE_STATE = "image.state"
+    private const val IMAGE_STATE = ".droiddeck-image"
     private const val INSTANCE = ".instance"
     private val lock = Any()
     private const val SHARP_ICON = 128
@@ -87,6 +87,10 @@ object AppImageManager {
 
     private fun isInstance(dir: File, instance: String?) =
         instance != null && FileUtils.readString(File(dir, INSTANCE))?.trim() == instance
+
+    /** Writes [name] in [dir] while [instance] is still the import there. */
+    internal fun mark(dir: File, instance: String?, name: String): Boolean =
+        synchronized(lock) { isInstance(dir, instance) && FileUtils.writeString(File(dir, name), "") }
 
     fun import(
         context: Context, file: File, name: String?, icon: File?, meta: Map<String, String> = emptyMap(), onProgress: (String) -> Unit,
@@ -170,12 +174,12 @@ object AppImageManager {
             val unpack = if (LinuxFex.isX86(LinuxFex.elfMachine(image))) "${LinuxFex.TOOL} extract ./$IMAGE"
                 else "./$IMAGE --appimage-extract || { rm -rf squashfs-root AppDir; ${LinuxFex.TOOL} extract ./$IMAGE; }"
             val out = StringBuilder()
-            // image.state is what droiddeck-appimage-run compares the image with to tell that the app updated it.
+            // droiddeck-appimage-run compares the image with this to tell that it changed; it moves together with the tree it is of.
             val status = GuestCommand.run(context, listOf(
                 "/bin/bash", "-c",
                 "cd \"$1\" && { $unpack; } >/dev/null && " +
                     "tree=$(readlink -f squashfs-root) && { [ -x \"\$tree/AppRun\" ] || { echo \"AppRun is missing or cannot run\"; false; }; } && " +
-                    "mv \"\$tree\" app && TZ=UTC0 stat -Lc '%s %y' -- $IMAGE > $IMAGE_STATE",
+                    "mv \"\$tree\" app && chmod u+w app && TZ=UTC0 stat -Lc '%s %y' -- $IMAGE > app/$IMAGE_STATE",
                 "extract", "$GUEST_DIR/${dir.name}/${work.name}",
             ), logName = "appimage-import", linkDir = links) { line -> if (out.length < 2000) out.appendLine(line) }
             if (status != 0 || !File(work, "app").isDirectory) {
@@ -206,7 +210,6 @@ object AppImageManager {
             return false
         }
         FileUtils.delete(File(dir, "bundled-gl"))
-        if (!File(work, IMAGE_STATE).renameTo(File(dir, IMAGE_STATE))) Log.w(TAG, "$dir is unpacked again when it starts")
         FileUtils.writeString(File(dir, INSTALLED), stamp(File(dir, IMAGE)))
         return true
     }
@@ -240,7 +243,7 @@ object AppImageManager {
             synchronized(lock) {
                 if (!isInstance(dir, instance)) return false
                 if (!same(current(), opened) || !same(opened(), opened) || stamp(image) != stamp || guestState(image) != state) return false
-                if (!sameState(FileUtils.readString(File(dir, IMAGE_STATE))?.trim(), state)) return false
+                if (!sameState(FileUtils.readString(File(dir, "app/$IMAGE_STATE"))?.trim(), state)) return false
                 return meta.map { (k, v) -> FileUtils.writeString(File(dir, k), v) }.all { ok -> ok } &&
                     FileUtils.writeString(File(dir, INSTALLED), stamp)
             }
