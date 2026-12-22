@@ -51,7 +51,8 @@ int sched_getaffinity(pid_t pid, size_t size, cpu_set_t *set) {
   const int saved = errno;
   char path[48] = "/proc/thread-self/status";
   cpu_set_t allowed, online;
-  if (real > 0) snprintf(path, sizeof(path), "/proc/%ld/status", real);
+  // The hook translates /proc/<pid> once more, but not behind a dot.
+  if (real > 0) snprintf(path, sizeof(path), "/proc/./%ld/status", real);
   read_cpus(path, "\nCpus_allowed_list:", &allowed);
   read_cpus(CPUS_ONLINE, "", &online);
   for (size_t cpu = 0; cpu < CPU_SETSIZE && cpu < size * 8; cpu++)
