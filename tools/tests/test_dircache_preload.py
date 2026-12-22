@@ -717,6 +717,22 @@ class DirCachePreloadTest(unittest.TestCase):
                               "access", s / "x.bundle", "accesses", "opens", between=churn)
         self.assertEqual([s.name, "a.bundle,b.bundle", s.name, "a.bundle,b.bundle", "-1 2", "0", "3"], out)
 
+    def test_a_name_this_program_deleted_or_moved_is_missing_at_once(self):
+        s = self.staging
+        (s / "sub").mkdir()
+        (s / "tree").mkdir()
+        (s / "tree/leaf").touch()
+        for env in (None, {"DD_NO_DIR_CACHE": "1"}):
+            for change, path in ((("unlink", s / "a.bundle"), s / "a.bundle"), (("remove", s / "b.bundle"), s / "b.bundle"),
+                                 (("rmdir", s / "sub"), s / "sub"), (("rename", s / "tree", s / "moved"), s / "tree/leaf")):
+                with self.subTest(change=change[0], env=env):
+                    out = self.run_program("access", path, *change, "access", path, env=env)
+                    self.assertEqual(["0 0", "-1 2"], out)
+            for name in ("a.bundle", "b.bundle"):
+                (s / name).touch()
+            (s / "sub").mkdir()
+            (s / "moved").rename(s / "tree")
+
     def test_absolute_paths_checked_against_a_descriptor_are_answered_from_the_listing(self):
         s = self.staging
         out = self.run_program("list", s, "accessat", s / "x.bundle", "accessat", s / "y.bundle", "accesses",
