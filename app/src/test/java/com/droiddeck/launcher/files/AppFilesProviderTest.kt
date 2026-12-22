@@ -5,6 +5,7 @@ import android.content.pm.ProviderInfo
 import android.database.Cursor
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
+import com.droiddeck.launcher.session.SessionPerformanceLog
 import com.droiddeck.launcher.session.SessionPrefs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -85,6 +86,20 @@ class AppFilesProviderTest {
             assertThrows(FileNotFoundException::class.java) { provider.deleteDocument(f.absolutePath) }
         }
         assertTrue(key.exists())
+    }
+
+    @Test fun benchmarkTelemetryCannotBeOpenedThroughDocumentsProvider() {
+        val sessionCsv = file("files/logs/2026-12-22-01-steam/${SessionPerformanceLog.FILE}", "elapsed_ms")
+        val standalone = file("files/logs/${SessionPerformanceLog.BENCHMARKS_DIR}/run.recording", "elapsed_ms")
+        val shareCopy = file("cache/share/performance-benchmark-copy.csv", "elapsed_ms")
+        val exports = file("cache/diagnostic-exports/session.zip", "zip")
+
+        listOf(sessionCsv, standalone, shareCopy, exports).forEach { f ->
+            assertThrows(FileNotFoundException::class.java) { provider.openDocument(f.absolutePath, "r", null) }
+            assertThrows(FileNotFoundException::class.java) { provider.queryDocument(f.absolutePath, null) }
+        }
+        assertFalse(children(File(base, "cache")).contains("share"))
+        assertFalse(children(File(base, "cache")).contains("diagnostic-exports"))
     }
 
     @Test fun ordinaryFileStillOpens() {
