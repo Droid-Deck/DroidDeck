@@ -756,10 +756,47 @@ int fchdir(int fd) {
     return orig_fchdir ? orig_fchdir(fd) : -1;
 }
 
+static int is_current_folder(const char *path) {
+    struct stat named, here;
+    return call_orig_syscall(SYS_newfstatat, (unsigned long)AT_FDCWD, (unsigned long)path, (unsigned long)&named, 0, 0, 0) == 0 &&
+        call_orig_syscall(SYS_newfstatat, (unsigned long)AT_FDCWD, (unsigned long)".", (unsigned long)&here, 0, 0, 0) == 0 &&
+        named.st_dev == here.st_dev && named.st_ino == here.st_ino;
+}
+
+// Android gives each app process its own mount namespace, so a folder that one guest process opened and
+// another made its current one (wineserver opens a game's folders) is "(unreachable)" to the kernel.
+// glibc then looks for its name by listing every folder up to "/". 0 when the name is not that folder here.
+static size_t cwd_of_other_namespace(char *out, size_t outsz) {
+    static const char mark[] = "(unreachable)";
+    char given[PATH_MAX], target[PATH_MAX];
+    int converted = 0;
+    long n = call_orig_syscall(SYS_getcwd, (unsigned long)given, sizeof(given), 0, 0, 0, 0);
+    if (n <= (long)sizeof(mark) || memcmp(given, mark, sizeof(mark) - 1) != 0 || given[sizeof(mark) - 1] != '/') return 0;
+    const char *raw = given + sizeof(mark) - 1;
+    size_t len = strnlen(raw, (size_t)n - (sizeof(mark) - 1));
+    if (len >= outsz) return 0;
+    memcpy(out, raw, len + 1);
+    size_t guest = guest_path_of_mount_source(out, len, outsz, &converted);
+    if (converted) return is_current_folder(rewrite_path_follow(out, target, sizeof(target))) ? guest : 0;
+    return is_current_folder(raw) ? len : 0;
+}
+
 // Hook getcwd
 char *getcwd(char *buf, size_t size) {
     static char *(*orig_getcwd)(char *, size_t) = NULL;
     if (!orig_getcwd) orig_getcwd = (char *(*)(char *, size_t))dlsym(RTLD_NEXT, "getcwd");
+    char other[PATH_MAX];
+    int saved = errno;
+    size_t len = buf && !size ? 0 : cwd_of_other_namespace(other, sizeof(other));
+    errno = saved;
+    if (len) {
+        if (size && len >= size) {
+            errno = ERANGE;
+            return NULL;
+        }
+        if (!buf && !(buf = malloc(size ? size : len + 1))) return NULL;
+        return memcpy(buf, other, len + 1);
+    }
     char *res = orig_getcwd ? orig_getcwd(buf, size) : NULL;
     if (res && !buf) return guest_path_of_allocated_mount_source(res);
     if (res) guest_path_of_mount_source(res, strlen(res), size, NULL);
