@@ -398,6 +398,8 @@ static int go_append_segment(int fd, int wfd, const struct go_ph *ph, int n, con
 // there was nothing to do (not a Go program of a kind the code can serve, or already done), -1 when
 // the file could not be changed (it is started as it is).
 static int prepare_go_program(int fd, const char *path, const struct stat *st) {
+    // Two first starts at once would each edit the header table the other one read. close(fd) unlocks.
+    while (syscall(SYS_flock, fd, LOCK_EX) != 0 && errno == EINTR) {}
     struct go_ph ph[GO_MAX_PH];
     uint16_t etype = 0, machine = 0;
     int n = go_read_phdrs(fd, ph, &etype, &machine);
