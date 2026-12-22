@@ -85,7 +85,8 @@ class AppImageRunTest(unittest.TestCase):
         tool.chmod(0o755)
         local = self.tmp / "bin/droiddeck-appimage-run"
         local.parent.mkdir()
-        (local.parent / "droiddeck-game-gpu").symlink_to(RUN.with_name("droiddeck-game-gpu"))
+        for name in ("droiddeck-game-gpu", "droiddeck-session-bus"):
+            (local.parent / name).symlink_to(RUN.with_name(name))
         local.write_text(RUN.read_text().replace("FEX_TOOL=/usr/local/bin/droiddeck-fex", f"FEX_TOOL={tool}"))
         return subprocess.run(["bash", str(local), str(self.dir)], capture_output=True, text=True, timeout=30,
                               env=dict(os.environ, HOME=str(self.tmp / "home"), **extra))

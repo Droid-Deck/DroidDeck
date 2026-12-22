@@ -201,6 +201,19 @@ class AppImageExecTest(unittest.TestCase):
         self.assertEqual(["other", "--no-gui"], seen(other, self.image.stat()))
         self.assertEqual(["TARGET=%s EXTRACT=1" % self.image, "uruntime", "--no-gui"], seen(self.image, self.image.stat()))
 
+    def test_a_bare_name_is_the_file_in_the_current_folder(self):
+        self.uruntime.unlink()
+        elsewhere = self.dir / "elsewhere"
+        elsewhere.mkdir()
+        for folder in (self.dir, elsewhere):
+            tool = folder / "tool"
+            tool.write_text("#!/bin/sh\necho %s\n" % folder.name)
+            tool.chmod(0o755)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.dir)
+        for before in ((), ("--seen", "0:0")):
+            self.assertEqual([self.dir.name], self.launch(before=before, image="tool", PATH="%s:/usr/bin:/bin" % elsewhere))
+
     def test_the_session_starts_images_through_the_shared_launcher(self):
         script = ("set -u\n"
                   "run_program() { printf '%%s\\n' \"$@\"; exit 0; }\n"

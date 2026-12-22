@@ -4,6 +4,8 @@ seen=
 [ "${1:-}" = --seen ] && [ $# -gt 2 ] && { seen=$2; shift 2; }
 image=${1:?usage: droiddeck-appimage-exec <AppImage> [args...]}
 shift
+# execve() and posix_spawn() take a bare name from the current folder; "exec" here would look along PATH
+case $image in */*) ;; *) image=./$image ;; esac
 # the preload looked at another file, in the folder this was started from: it looks at this one now
 if [ -n "$seen" ] && [ "$(stat -Lc %d:%i -- "$image" 2>/dev/null)" != "$seen" ]; then
   exec -- "$image" "$@"
