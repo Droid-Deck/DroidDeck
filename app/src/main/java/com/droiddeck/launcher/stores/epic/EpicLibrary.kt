@@ -27,7 +27,6 @@ data class EpicGame(
     val isDlc: Boolean = false,
     val artLogo: String = "",
     val thirdPartyManagedApp: String = "",
-    val storeUrl: String = "",
 )
 
 object EpicLibrary {
@@ -57,7 +56,6 @@ object EpicLibrary {
                 .apply {
                     if (g.artLogo.isNotEmpty()) put("artLogo", g.artLogo)
                     if (g.thirdPartyManagedApp.isNotEmpty()) put("thirdPartyManagedApp", g.thirdPartyManagedApp)
-                    if (g.storeUrl.isNotEmpty()) put("storeUrl", g.storeUrl)
                 },
         )
     }.toString()
@@ -83,7 +81,6 @@ object EpicLibrary {
                 publisher = o.optString("publisher", ""),
                 artLogo = o.optString("artLogo", ""),
                 thirdPartyManagedApp = o.optString("thirdPartyManagedApp", ""),
-                storeUrl = o.optString("storeUrl", ""),
             )
         }
         return tidy(games)
@@ -103,8 +100,7 @@ object EpicLibrary {
         val wide = game.artSquare.ifEmpty { null }
         val tall = game.artCover.ifEmpty { null }
         val title = game.title.ifEmpty { game.appName }
-        val resolvedUrl = game.storeUrl
-            .ifEmpty { prefs.getString("url_${game.appName}", "").orEmpty() }
+        val resolvedUrl = prefs.getString("url_${game.appName}", "").orEmpty()
             .ifEmpty { EpicShelves.cachedStoreUrl(context, game.catalogItemId).orEmpty() }
         return CatalogItem(
             store = Store.EPIC,
@@ -133,7 +129,6 @@ object EpicLibrary {
         val prefs = EpicPrefs.get(context)
         prefs.getString("url_${item.id}", null)?.takeIf { it.contains("/p/") }?.let { return it }
         val cachedGame = cached(context).firstOrNull { it.appName == item.id }
-        cachedGame?.storeUrl?.takeIf { it.contains("/p/") }?.let { return it }
         val namespace = item.extra["namespace"].orEmpty().ifEmpty { cachedGame?.namespace.orEmpty() }
         val catalogItemId = item.extra["catalogItemId"].orEmpty().ifEmpty { cachedGame?.catalogItemId.orEmpty() }
         EpicShelves.cachedStoreUrl(context, catalogItemId)?.let { url ->
@@ -168,7 +163,6 @@ object EpicLibrary {
             isDlc = d.optBoolean("dlc", false),
             artLogo = pick("logo", before?.artLogo.orEmpty()),
             thirdPartyManagedApp = details?.optString("thirdPartyManagedApp", "") ?: before?.thirdPartyManagedApp.orEmpty(),
-            storeUrl = pick("storeUrl", before?.storeUrl.orEmpty()),
         )
     }
 
