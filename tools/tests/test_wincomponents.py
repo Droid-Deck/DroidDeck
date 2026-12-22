@@ -427,6 +427,52 @@ class WinComponentsTest(unittest.TestCase):
                         self.apply()
                         self.assertEqual((folder / "Shared.dll").read_bytes(), own)
 
+    def test_a_second_backup_nobody_can_identify_is_set_aside(self):
+        net = "drive_c/windows/Net/"
+        folder = self.earlier_record(b"the player's", "Shared.dll", "shared.dll", b"another one")
+        self.pick("dotnet40", "dotnet48")
+        self.apply()
+        self.assertEqual((self.compat / MODULE["EXTRA"] / net / "shared.dll").read_bytes(), b"another one")
+        self.pick()
+        self.apply()
+        (folder / "Shared.dll").write_bytes(b"the player's next one")
+        for picks in (("dotnet40", "dotnet48"), ()):
+            self.pick(*picks)
+            self.apply()
+        self.assertEqual((folder / "Shared.dll").read_bytes(), b"the player's next one")
+        self.assertEqual((self.compat / MODULE["EXTRA"] / net / "shared.dll").read_bytes(), b"another one")
+
+    def test_a_missing_component_keeps_a_file_another_one_spelled_differently(self):
+        for gone, names in (("dotnet40", ("Shared.dll", "shared.dll")), ("dotnet48", ("shared.dll", "Shared.dll"))):
+            with self.subTest(gone=gone):
+                self.fresh()
+                folder = self.earlier_record(b"the player's", *names)
+                shutil.rmtree(self.store / gone)
+                state = MODULE["load_state"](self.compat)
+                MODULE["save_state"](self.compat, dict(state, requires={}))
+                self.pick(gone)
+                for _ in range(2):
+                    self.apply()
+                    self.assertEqual((folder / "Shared.dll").read_bytes(), b"newer one")
+                self.pick()
+                self.apply()
+                self.assertEqual((folder / "Shared.dll").read_bytes(), b"the player's")
+
+    def test_backing_up_one_file_leaves_every_other_backup_alone(self):
+        net = "drive_c/windows/Net/"
+        names = (".Shared.dll.droiddeck", "Shared.dll")
+        self.component("dotnet40", [], {net + name: b"new " + name.encode() for name in names})
+        folder = self.pfx / "Net"
+        folder.mkdir(parents=True)
+        for name in names:
+            (folder / name).write_bytes(b"own " + name.encode())
+        self.pick("dotnet40")
+        self.apply()
+        self.assertEqual({f.name for f in (self.compat / MODULE["BACKUP"] / net).iterdir()}, set(names))
+        for name in names:
+            self.assertEqual((self.compat / MODULE["BACKUP"] / net / name).read_bytes(), b"own " + name.encode())
+        self.assertFalse((self.compat / (MODULE["BACKUP"] + ".tmp")).exists())
+
     def test_a_kept_backup_moves_into_a_folder_that_does_not_exist_yet(self):
         first, second = "drive_c/windows/NET/Shared.dll", "drive_c/windows/net/Shared.dll"
         self.component("dotnet40", [], {first: b"older"})

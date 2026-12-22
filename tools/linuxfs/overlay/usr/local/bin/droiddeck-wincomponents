@@ -24,6 +24,7 @@ PENDING = Path.home() / ".config/droiddeck/wincomponents-pending.json"
 PENDING_WAIT = 10.0
 STATE = ".droiddeck-wincomponents.json"
 BACKUP = ".droiddeck-wincomponents-backup"
+EXTRA = ".droiddeck-wincomponents-extra"
 BUILTIN_MARKS = (b"Wine builtin DLL", b"Wine placeholder DLL")
 ARCH_DIRS = ("system32", "syswow64")
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -163,17 +164,18 @@ def builtin(path):
     return any(mark in head for mark in BUILTIN_MARKS)
 
 
-def keep_own(target, backup):
+def keep_own(compat, rel):
+    target, backup = compat / "pfx" / rel, compat / BACKUP / rel
     found = existing(target)
     if found is None or backup.exists() or builtin(found):
         return
     backup.parent.mkdir(parents=True, exist_ok=True)
-    temp = backup.with_name(".%s.droiddeck" % backup.name)
+    temp = compat / (BACKUP + ".tmp")
     shutil.copy2(found, temp)
     os.replace(temp, backup)
 
 
-def one_spelling(compat, store, files, order):
+def one_spelling(compat, store, files, order, wants):
     names = {}
     for rel in sorted(files, key=lambda rel: order.index(files[rel]) if files[rel] in order else len(order)):
         names.setdefault(rel.lower(), []).append(rel)
@@ -198,10 +200,17 @@ def one_spelling(compat, store, files, order):
             if own != kept:
                 kept.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(own, kept)
-            for backup in copies:
-                if backup not in (own, kept):
+            for backup in saved:
+                if backup in (own, kept):
+                    continue
+                if backup in copies:
                     backup.unlink()
-        out[rels[0]] = files[rels[-1]]
+                    continue
+                extra = compat / EXTRA / backup.relative_to(compat / BACKUP)
+                extra.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(backup, extra)
+        held = [files[rel] for rel in rels if files[rel] in missing and files[rel] in wants]
+        out[rels[0]] = (held or [files[rels[-1]]])[-1]
     return out
 
 
@@ -604,11 +613,6 @@ def apply(compat_path, app_id, selection=SELECTION, store=STORE, pending=PENDING
     saved_requires = state.get("requires") if isinstance(state.get("requires"), dict) else {}
     recorded = [c for c in state.get("components", []) if isinstance(c, str) and valid_id(c)]
     owners = set(state["files"].values())
-    state["files"] = one_spelling(compat, store, state["files"], recorded)
-    for rel in state.pop("restoring", []):
-        if not (compat / BACKUP / rel).is_file():
-            state["files"].pop(rel, None)
-    spellings = {rel.lower(): rel for rel in state["files"]}
     registry_owners = {r.get("cid") for r in (state.get("registry") or {}).values() if isinstance(r, dict)}
     inferred = set()
     guessed = set(state.get("guessed") or []) if "requires" in state else set(ids)
@@ -617,9 +621,15 @@ def apply(compat_path, app_id, selection=SELECTION, store=STORE, pending=PENDING
         if cid in guessed and component(store, cid) is None and cid in recorded:
             saved_requires = dict(saved_requires, **{cid: loose})
             inferred.add(cid)
+    wants = expand(store, ids, saved_requires)
+    state["files"] = one_spelling(compat, store, state["files"], recorded, wants)
+    for rel in state.pop("restoring", []):
+        if not (compat / BACKUP / rel).is_file():
+            state["files"].pop(rel, None)
+    spellings = {rel.lower(): rel for rel in state["files"]}
     kept_overrides, kept_requires = {}, {}
     mono = mono_assemblies(pfx, proton)
-    for cid in expand(store, ids, saved_requires):
+    for cid in wants:
         found = component(store, cid, mono)
         if found is None:
             if cid in saved_requires or cid in recorded or cid in owners or cid in registry_owners:
@@ -657,7 +667,7 @@ def apply(compat_path, app_id, selection=SELECTION, store=STORE, pending=PENDING
     compat.mkdir(parents=True, exist_ok=True)
     added = {rel: keep[rel] for rel in chosen if rel not in state["files"]}
     for rel in added:
-        keep_own(pfx / rel, compat / BACKUP / rel)
+        keep_own(compat, rel)
     if added:
         save_state(compat, dict(state, files={**state["files"], **added}))
     for rel, src in chosen.items():
