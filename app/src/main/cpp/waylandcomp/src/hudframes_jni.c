@@ -1,3 +1,4 @@
+#include <android/native_window_jni.h>
 #include <jni.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -66,4 +67,16 @@ Java_com_droiddeck_launcher_hud_HudFrames_nativeInfo(JNIEnv *env, jclass clazz, 
     if (!hud_frames_info(reader->frames, values, engine, sizeof(engine))) return NULL;
     (*env)->SetIntArrayRegion(env, info, 0, 5, (const jint *)values);
     return (*env)->NewStringUTF(env, engine);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_droiddeck_launcher_hud_HudFrames_nativeSetBuffers(JNIEnv *env, jclass clazz, jobject surface,
+                                                           jint width, jint height, jint transform) {
+    (void)clazz;
+    ANativeWindow *window = surface ? ANativeWindow_fromSurface(env, surface) : NULL;
+    if (!window) return JNI_FALSE;
+    int ok = ANativeWindow_setBuffersGeometry(window, width, height, WINDOW_FORMAT_RGBA_8888) == 0 &&
+             ANativeWindow_setBuffersTransform(window, transform) == 0;
+    ANativeWindow_release(window);
+    return ok ? JNI_TRUE : JNI_FALSE;
 }

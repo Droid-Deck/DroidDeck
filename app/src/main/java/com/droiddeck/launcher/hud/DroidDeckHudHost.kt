@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.animation.ValueAnimator
 import android.view.Choreographer
 import android.view.View
@@ -26,6 +27,7 @@ class DroidDeckHudHost(context: Context) {
     private val feed = GameFrameFeed.forRoot(LinuxRuntime.rootDir(this.context))
     private val readings = MangoReadings(File(this.context.filesDir, "session"), LinuxRuntime.rootDir(this.context))
     private var view: DroidDeckHudView? = null
+    private var graph: HudGraphSurface? = null
     private var parent: ViewGroup? = null
     private var running = false
     private var hidden = false
@@ -119,7 +121,10 @@ class DroidDeckHudHost(context: Context) {
             if (!running || !polling) return
             val added = feed.poll(System.nanoTime())
             reconcileGameActivity()
-            if (added && view?.visibility == View.VISIBLE) view?.onFrames()
+            view?.let { hud ->
+                graph?.place(hud.graphArea(), SystemClock.uptimeMillis(), hud::graphLook)
+                if (added && hud.visibility == View.VISIBLE) hud.onFrames()
+            }
             Choreographer.getInstance().postFrameCallback(this)
         }
     }
@@ -186,6 +191,10 @@ class DroidDeckHudHost(context: Context) {
             leftMargin = margin
             topMargin = margin
         })
+        graph = HudGraphSurface(root.context).also {
+            root.addView(it, index + 1, FrameLayout.LayoutParams(0, 0))
+            hud.graphSurface = it
+        }
         SessionPrefs.droidDeckHudPosition(context)?.let { (x, y) -> wantX = x; wantY = y; hud.post { keepOnScreen(hud) } }
         view = hud
         parent = root
@@ -220,6 +229,7 @@ class DroidDeckHudHost(context: Context) {
         WaylandCompositor.clearGameListener(listener)
         feed.close()
         view?.visibility = View.GONE
+        graph?.hide()
     }
 
     fun setHidden(hide: Boolean) {
@@ -246,6 +256,7 @@ class DroidDeckHudHost(context: Context) {
         val gameActive = isGameActive()
         val show = !hidden && !backgrounded && (!onlyDuringGame || gameActive)
         view?.visibility = if (show) View.VISIBLE else View.GONE
+        if (!show) graph?.hide()
         visibleRows = if (show) view?.enabledRows.orEmpty() else emptyList()
         lastVisibilityGameActive = gameActive
         val shouldPoll = !hidden && !backgrounded && (show || onlyDuringGame)
