@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import runpy
 import socket
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -396,6 +397,68 @@ class XboxLaunchTest(unittest.TestCase):
                     patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0)) as child:
                 xbox['run_install_actions']('/p', prefix / 'other', str(game / 'first.exe'), {})
             self.assertEqual(child.call_count, 2)
+
+    def test_steam_game_that_loads_the_runtime_gets_it_in_its_prefix(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            runtime = root / 'runtime'
+            (runtime / 'windows').mkdir(parents=True)
+            for name in xbox['DLLS']:
+                (runtime / 'windows' / name).write_bytes(b'dll')
+            prefix = root / 'data/pfx'
+            prefix.mkdir(parents=True)
+            (prefix / 'system.reg').write_text('')
+            wanting = root / 'Wanting.exe'
+            wanting.write_bytes(b'MZ' + b'\0' * 9 + 'XGameRuntime.dll'.encode('utf-16-le'))
+            plain = root / 'Plain.exe'
+            plain.write_bytes(b'MZ' + b'\0' * 100)
+            for exe, staged in ((plain, False), (wanting, True)):
+                env = {'STEAM_COMPAT_DATA_PATH': str(root / 'data')}
+                with patch.dict(xbox['stage_for_steam'].__globals__, {'RUNTIME': runtime}), \
+                     patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0)):
+                    xbox['stage_for_steam'](['/proton', 'waitforexitandrun', str(exe)], env)
+                self.assertEqual((prefix / 'drive_c/windows/system32/xgameruntime.dll').is_file(), staged)
+                self.assertEqual('xgameruntime=n' in env.get('WINEDLLOVERRIDES', ''), staged)
+
+    def test_steam_staging_initializes_a_fresh_prefix_and_survives_failures(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            runtime = root / 'runtime'
+            (runtime / 'windows').mkdir(parents=True)
+            for name in xbox['DLLS']:
+                (runtime / 'windows' / name).write_bytes(b'dll')
+            exe = root / 'Wanting.exe'
+            exe.write_bytes(b'MZ' + b'\0' * 9 + 'xgameruntime.dll'.encode('utf-16-le'))
+            prefix = root / 'data/pfx'
+            def create(argv, **kwargs):
+                if argv[2] == 'cmd':
+                    prefix.mkdir(parents=True)
+                    (prefix / 'system.reg').write_text('')
+                return subprocess.CompletedProcess(argv, 0)
+            env = {'STEAM_COMPAT_DATA_PATH': str(root / 'data')}
+            with patch.dict(xbox['stage_for_steam'].__globals__, {'RUNTIME': runtime}), \
+                 patch('subprocess.run', side_effect=create):
+                xbox['stage_for_steam'](['/proton', 'waitforexitandrun', str(exe)], env)
+            self.assertTrue((prefix / 'drive_c/windows/system32/xgameruntime.dll').is_file())
+            self.assertIn('xgameruntime=n', env['WINEDLLOVERRIDES'])
+            system = prefix / 'drive_c/windows/system32'
+            (system / 'xgameruntime.dll').write_bytes(b'existing')
+            copied = shutil.copyfile
+            def fail_late(source, target, **kwargs):
+                if Path(source).name == xbox['DLLS'][-1]:
+                    raise OSError('full')
+                return copied(source, target, **kwargs)
+            env = {'STEAM_COMPAT_DATA_PATH': str(root / 'data')}
+            with patch.dict(xbox['stage_for_steam'].__globals__, {'RUNTIME': runtime}), \
+                 patch('shutil.copyfile', side_effect=fail_late):
+                xbox['stage_for_steam'](['/proton', 'waitforexitandrun', str(exe)], env)
+            self.assertEqual((system / 'xgameruntime.dll').read_bytes(), b'existing')
+            self.assertEqual(sorted(p.name for p in system.iterdir()), sorted(xbox['DLLS']))
+            env = {'STEAM_COMPAT_DATA_PATH': str(root / 'data')}
+            with patch.dict(xbox['stage_for_steam'].__globals__, {'RUNTIME': runtime}), \
+                 patch('shutil.copyfile', side_effect=OSError('full')):
+                xbox['stage_for_steam'](['/proton', 'waitforexitandrun', str(exe)], env)
+            self.assertNotIn('WINEDLLOVERRIDES', env)
 
     def test_missing_runtime_classes_are_registered_once(self):
         with tempfile.TemporaryDirectory() as root:
