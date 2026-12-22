@@ -1,6 +1,7 @@
 import json
 import os
 import runpy
+import shutil
 import tempfile
 import time
 import unittest
@@ -337,6 +338,96 @@ class WinComponentsTest(unittest.TestCase):
         self.pick("dotnet40")
         self.apply()
         self.assertEqual([(f.name, f.read_bytes()) for f in folder.iterdir()], [("System.configuration.dll", b"older")])
+
+    def shared(self, own, older="drive_c/windows/Net/Shared.dll", newer="drive_c/windows/Net/Shared.dll"):
+        folder = self.pfx / "Net"
+        folder.mkdir(parents=True)
+        self.component("dotnet40", [], {older: b"older"})
+        self.component("dotnet48", [], {newer: b"newer one"})
+        for cid, rel in (("dotnet40", older), ("dotnet48", newer)):
+            os.utime(self.store / cid / rel, (1000, 1000))
+        (folder / "Shared.dll").write_bytes(own)
+        os.utime(folder / "Shared.dll", (1000, 1000))
+        return folder
+
+    def fresh(self):
+        self.tearDown()
+        self.setUp()
+
+    def test_the_players_own_file_comes_back_whichever_component_goes_first(self):
+        spellings = ("drive_c/windows/Net/Shared.dll", "drive_c/windows/Net/shared.dll")
+        for own in (b"the player's", b"older", b"newer one"):
+            for older, newer in ((spellings[0], spellings[0]), spellings, spellings[::-1]):
+                for kept, left in (("dotnet40", b"older"), ("dotnet48", b"newer one")):
+                    with self.subTest(own=own, older=older, newer=newer, kept=kept):
+                        self.fresh()
+                        folder = self.shared(own, older, newer)
+                        for picks, data in ((("dotnet40", "dotnet48"), b"newer one"), ((kept,), left), ((), own)):
+                            self.pick(*picks)
+                            self.apply()
+                            self.assertEqual([(f.name, f.read_bytes()) for f in folder.iterdir()], [("Shared.dll", data)])
+
+    def test_the_players_own_file_comes_back_after_one_component(self):
+        folder = self.shared(b"older")
+        for picks in (("dotnet40",), ()):
+            self.pick(*picks)
+            self.apply()
+        self.assertEqual((folder / "Shared.dll").read_bytes(), b"older")
+
+    def test_an_earlier_record_with_two_spellings_gives_the_players_file_back(self):
+        for own_name, copy_name in (("Shared.dll", "shared.dll"), ("shared.dll", "Shared.dll")):
+            with self.subTest(own=own_name):
+                self.fresh()
+                net = "drive_c/windows/Net/"
+                folder = self.shared(b"the player's", net + own_name, net + copy_name)
+                (folder / "Shared.dll").write_bytes(b"newer one")
+                backup = self.compat / MODULE["BACKUP"] / net
+                backup.mkdir(parents=True)
+                (backup / own_name).write_bytes(b"the player's")
+                (backup / copy_name).write_bytes(b"older")
+                MODULE["save_state"](self.compat, {"files": {net + own_name: "dotnet40", net + copy_name: "dotnet48"},
+                                                   "components": ["dotnet40", "dotnet48"]})
+                self.pick()
+                self.apply()
+                self.assertEqual([(f.name, f.read_bytes()) for f in folder.iterdir()], [("Shared.dll", b"the player's")])
+
+    def test_a_launch_cut_short_at_any_write_loses_nothing(self):
+        copy, replace = shutil.copy2, os.replace
+        for own in (b"the player's", b"newer one", None):
+            stop, finished = 0, False
+            while not finished:
+                with self.subTest(own=own, stop=stop):
+                    self.fresh()
+                    folder = self.shared(own or b"")
+                    if own is None:
+                        (folder / "Shared.dll").unlink()
+                    calls = []
+
+                    def cut(work, partial):
+                        def run(source, target):
+                            if len(calls) == stop:
+                                if partial:
+                                    Path(target).write_bytes(b"new")
+                                raise KeyboardInterrupt
+                            calls.append(target)
+                            return work(source, target)
+                        return run
+
+                    self.pick("dotnet40", "dotnet48")
+                    try:
+                        with mock.patch("shutil.copy2", cut(copy, True)), mock.patch("os.replace", cut(replace, False)):
+                            self.apply()
+                        finished = True
+                    except KeyboardInterrupt:
+                        pass
+                    self.apply()
+                    self.assertEqual((folder / "Shared.dll").read_bytes(), b"newer one")
+                    self.pick()
+                    self.apply()
+                    left = {f.name: f.read_bytes() for f in folder.iterdir() if f.name[0] != "."}
+                    self.assertEqual(left, {"Shared.dll": own} if own else {})
+                stop += 1
+            self.assertGreater(stop, 2)
 
     def test_replaces_a_proton_builtin_symlink_and_keeps_the_prefix_spelling(self):
         self.component("xaudio", ["xaudio2_7"], {"syswow64/xaudio2_7.dll": b"native"})
