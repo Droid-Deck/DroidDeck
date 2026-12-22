@@ -4342,8 +4342,9 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         val release = LinuxRuntimeInstaller.fetchRelease()
         Log.i(TAG, "catalog: " + (release?.version ?: "unreachable"))
         ui.post {
+            if (isDestroyed) return@post
             if (release == null) {
-                if (!catalogFresh && installed == null && !OfflineMode.enabled(this) && com.droiddeck.launcher.core.DeviceSupport.canDraw(this) &&
+                if (!catalogFresh && !LinuxRuntime.isInstalled(this) && !OfflineMode.enabled(this) && com.droiddeck.launcher.core.DeviceSupport.canDraw(this) &&
                     com.droiddeck.launcher.runtime.RuntimeAutoUpdate.installsItself(this))
                     com.droiddeck.launcher.session.Onboarding.cannotStart(com.droiddeck.launcher.session.Onboarding.Step.RUNTIME)
                 return@post

@@ -218,12 +218,15 @@ public final class Downloader {
         int waited = 0;
         LAST_REJECTED.remove();
         MonotonicProgress reporter = new MonotonicProgress(progress, cancelled);
+        long most = resume ? completedBytes(destination, expectedSha256) : 0L;
         while (true) {
-            long before = resume ? completedBytes(destination, expectedSha256) : 0L;
             Transfer result = transfer(url, sources, destination, resume, expectedSha256, cancelled, reporter);
             if (result != Transfer.FAILED || !resume) return result == Transfer.DONE;
             long kept = completedBytes(destination, expectedSha256);
-            if (kept > before) waited = 0;
+            if (kept > most) {
+                most = kept;
+                waited = 0;
+            }
             if (kept > 0L) LAST_REJECTED.remove();
             // Without kept bytes there is nothing to protect, so the caller hears about the failure at once.
             if (kept <= 0L || waited >= waits.length || !resumeFile(destination).isFile()) return false;

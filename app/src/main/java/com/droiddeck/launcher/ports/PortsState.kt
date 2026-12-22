@@ -357,6 +357,8 @@ object PortsState {
         override fun cancel(deleteFiles: Boolean) = inner.cancel(deleteFiles)
     }
 
+    private val SHA256 = Regex("[0-9a-fA-F]{64}")
+
     fun installApk(context: Context, port: PortCatalog.Port, apk: PortCatalog.Apk) {
         val app = context.applicationContext
         // Asked before the download, so granting it doesn't cost a second one.
@@ -370,7 +372,7 @@ object PortsState {
                 private val discard = AtomicBoolean(false)
                 private var running = false
                 // With a known checksum the partial file outlives this attempt, so the next one continues it.
-                private val kept = apk.sha256?.takeIf { it.isNotEmpty() }?.let { sha -> File(File(app.cacheDir, "port-downloads/%08x".format(port.id.hashCode())), sha) }
+                private val kept = apk.sha256?.takeIf(SHA256::matches)?.let { sha -> File(File(app.cacheDir, "port-downloads/%08x".format(port.id.hashCode())), sha) }
 
                 override fun run(handle: DownloadQueue.JobHandle): String? {
                     synchronized(this) { running = true }
@@ -432,9 +434,11 @@ object PortsState {
                         return download.path
                     } finally {
                         dir.deleteRecursively()
+                        // Asked outside the job's lock: the queue holds its own while it cancels a job.
+                        val discarded = DownloadQueue.isDiscarded(handle.key)
                         synchronized(this) {
                             running = false
-                            if (downloaded || discard.get()) dropKept()
+                            if (downloaded || discarded || discard.get()) dropKept()
                         }
                         synchronized(stagingDirs) { stagingDirs -= dir.name }
                     }

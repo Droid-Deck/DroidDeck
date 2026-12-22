@@ -42,6 +42,8 @@ class DownloaderRecoveryTest {
     }
 
     private inner class Origin(@Volatile var etag: String = "\"same\"", @Volatile var status: Int = 200, val pauseMs: Long = 1L, val onRequest: () -> Unit = {}) {
+        /** Bytes each answer sends before it breaks off, in turn; every answer then starts from the first byte. */
+        @Volatile var breaksAfter: List<Int> = emptyList()
         val socket = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
         val url = "http://127.0.0.1:${socket.localPort}/file.tar.zst"
         val requests = CopyOnWriteArrayList<String?>()
@@ -69,13 +71,15 @@ class DownloaderRecoveryTest {
             onRequest()
             val out = it.getOutputStream()
             if (status != 200) { out.write("HTTP/1.1 $status No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); return@use }
-            val spec = range?.takeIf { ifRange == null || ifRange == etag }?.removePrefix("bytes=")
+            val end = breaksAfter.takeIf { b -> b.isNotEmpty() }?.let { b -> b[(requests.size - 1) % b.size] }
+            val spec = range?.takeIf { end == null }?.takeIf { ifRange == null || ifRange == etag }?.removePrefix("bytes=")
             val from = spec?.substringBefore('-')?.toInt() ?: 0
             val to = spec?.substringAfter('-')?.toIntOrNull() ?: (data.size - 1)
             val head = if (spec == null) "HTTP/1.1 200 OK\r\n" else "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes $from-$to/${data.size}\r\n"
             out.write("${head}Accept-Ranges: bytes\r\nETag: $etag\r\nContent-Length: ${to - from + 1}\r\nConnection: close\r\n\r\n".toByteArray())
             var at = from
             while (at <= to) {
+                if (end != null && at >= end) return@use
                 if (offline || sent.get() >= cutAfter) { offline = true; it.setSoLinger(true, 0); return@use }
                 val n = minOf(16 * 1024, to - at + 1)
                 out.write(data, at, n)
@@ -220,6 +224,21 @@ class DownloaderRecoveryTest {
         val started = System.nanoTime()
         assertFalse(Downloader.downloadFile(direct.url, File(dir, "file.tar.zst"), true, sha256, null, null))
         assertTrue(System.nanoTime() - started < 2_000_000_000L)
+    }
+
+    @Test fun aServerThatKeepsStartingOverIsGivenUp() {
+        val waits = Downloader.recoveryWaitsMs
+        Downloader.recoveryWaitsMs = longArrayOf(1L, 1L, 1L)
+        Downloader.parallelWorkers = 1
+        try {
+            val direct = Origin(pauseMs = 0L)
+            direct.breaksAfter = listOf(MB + MB / 2, 2 * MB + MB / 2)
+            val stop = System.nanoTime() + 20_000_000_000L
+            assertFalse(Downloader.downloadFile(direct.url, File(dir, "file.tar.zst"), true, sha256, { System.nanoTime() > stop }, null))
+            assertTrue("gave up by itself after ${direct.requests.size} requests", System.nanoTime() < stop)
+        } finally {
+            Downloader.recoveryWaitsMs = waits
+        }
     }
 
     @Test fun startingOverDoesNotMoveProgressBack() {
