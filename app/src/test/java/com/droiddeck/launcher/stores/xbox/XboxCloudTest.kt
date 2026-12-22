@@ -17,6 +17,8 @@ class XboxCloudTest {
         assertEquals(100, wild.volume); assertEquals(4, wild.statsLevel); assertEquals(3f, wild.gamma)
         assertEquals("right", XboxCloudSettings.decode("""{"statsCorner":"middle"}""").statsCorner)
         assertEquals("ddfg", XboxCloudSettings.decode("""{"frameGen":"winfg"}""").frameGen)
+        assertEquals("zerofg3", XboxCloudSettings.decode("""{"frameGen":"zerofg3"}""").frameGen)
+        assertEquals("ddfg", XboxCloudSettings.decode("""{"frameGen":"zerofg9"}""").frameGen)
         assertEquals(0, XboxCloudSettings.decode("""{"fpsLimit":77,"fpsCustom":500}""").fpsLimit)
         assertEquals(165, XboxCloudSettings.decode("""{"fpsCustomOn":true,"fpsCustom":500}""").fpsTarget)
         assertEquals(XboxCloudSettings(), XboxCloudSettings.decode("not json"))

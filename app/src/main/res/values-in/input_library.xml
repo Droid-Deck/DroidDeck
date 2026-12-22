@@ -128,4 +128,6 @@
     <string name="input_diagonal_neighbors">Arah tetangga</string>
     <string name="input_imported_keys_hint">Tombol layar lama Anda disimpan sebagai profil impor di bawah. Pilih satu untuk dipakai atau diedit. Pilihan profil Anda saat ini dipertahankan.</string>
     <string name="input_import_failed">Tombol layar lama tidak dapat diimpor otomatis. Setelan asli dipertahankan.</string>
+    <string name="input_adaptive_capture">Area sentuh adaptif</string>
+    <string name="input_library_recovery_saved">Setelan pengontrol sebelumnya disimpan dalam salinan pemulihan. Anda dapat terus mengedit profil saat ini.</string>
 </resources>

@@ -111,7 +111,7 @@ class TouchpadGestures(
         val dy = py - lastY
         lastX = px; lastY = py
         travelled += abs(dx) + abs(dy)
-        if (travelled > slopPx) {
+        if ((!clicks && (dx != 0f || dy != 0f)) || travelled > slopPx) {
             handler.removeCallbacks(longPress)
             val speed = abs(dx) + abs(dy)
             val gain = sensitivity * (1f + minOf(speed / 40f, 1.5f))
@@ -260,7 +260,9 @@ class TouchpadGestures(
                     lastX = event.getX(it); lastY = event.getY(it)
                 }
                 if (desktop && scrolled && event.pointerCount == 2) listener.onScrollEnd()
-                if (fingers >= 3) {
+                if (event.flags and MotionEvent.FLAG_CANCELED != 0) {
+                    secondWasTap = false
+                } else if (fingers >= 3) {
                     if (event.pointerCount == 2 && secondWasTap && !scrolled && event.eventTime - downAt < TouchTiming.TAP_MS * 2 &&
                         !listener.onThreeFingerTap())
                         click(PointerGestures.BTN_MIDDLE)
@@ -273,7 +275,10 @@ class TouchpadGestures(
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 handler.removeCallbacks(longPress)
-                val cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL
+                val cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL || event.flags and MotionEvent.FLAG_CANCELED != 0
+                // A cancel with two fingers still down ends the scroll that their lift would have ended.
+                if (desktop && scrolled && event.actionMasked == MotionEvent.ACTION_CANCEL && event.pointerCount >= 2)
+                    listener.onScrollEnd()
                 when {
                     dragging -> listener.onButton(PointerGestures.BTN_LEFT, false, x, y)
                     twoFingers -> {

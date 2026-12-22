@@ -14,6 +14,16 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
 class PointerCaptureTest {
+    @Test fun aFullscreenSessionOrADesktopWindowCapturesTheMouse() {
+        assertTrue(PointerCapture.relativeAllowed(multiWindow = false, desktopDisplay = false))
+        assertTrue(PointerCapture.relativeAllowed(multiWindow = false, desktopDisplay = true))
+        assertTrue(PointerCapture.relativeAllowed(multiWindow = true, desktopDisplay = true))
+    }
+
+    @Test fun aSplitScreenWindowOnThePhoneLeavesTheMouseAlone() {
+        assertFalse(PointerCapture.relativeAllowed(multiWindow = true, desktopDisplay = false))
+    }
+
     @Test fun aCapturedMouseReportsItsPositionAsMovement() {
         val event = event(MotionEvent.ACTION_MOVE, InputDevice.SOURCE_MOUSE_RELATIVE, x = 12f, y = -7f)
         try {
@@ -30,6 +40,17 @@ class PointerCaptureTest {
         try {
             event.addBatch(1L, arrayOf(MotionEvent.PointerCoords().apply { x = 2f; y = 4f }), 0)
             assertArrayEquals(floatArrayOf(5f, -1f), PointerCapture.delta(event), 0.001f)
+        } finally {
+            event.recycle()
+        }
+    }
+
+    @Test fun motionThatCancelsOutWithinABatchStillTravels() {
+        val event = event(MotionEvent.ACTION_MOVE, InputDevice.SOURCE_MOUSE_RELATIVE, x = 60f, y = 0f)
+        try {
+            event.addBatch(1L, arrayOf(MotionEvent.PointerCoords().apply { x = -60f; y = 0f }), 0)
+            assertArrayEquals(floatArrayOf(0f, 0f), PointerCapture.delta(event), 0.001f)
+            assertEquals(120f, PointerCapture.travel(event), 0.001f)
         } finally {
             event.recycle()
         }
