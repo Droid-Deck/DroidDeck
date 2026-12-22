@@ -76,7 +76,7 @@ class QuestXrActivity : NativeActivity(), XrLayerSource {
                 try {
                     val staged = runCatching { SessionFiles.xrGuestReady(this, requireClockReaders = false) }.getOrDefault(false)
                     if (!staged) {
-                        val offered = QuestMailbox.receiverChecked(launchRequestedAtNs, ready = false)
+                        val offered = QuestMailbox.receiverChecked(launchRequestedAtNs, ready = false, restartable = true)
                         if (!closing) leaveXr("SteamVR guest scripts were not updated", !offered && sessionAlive())
                         return@Thread
                     }

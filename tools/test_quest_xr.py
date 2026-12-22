@@ -65,6 +65,20 @@ def collect_device_metrics(adb, package):
     return result
 
 
+def check_quest_helper(adb, package):
+    output = adb('shell', 'content', 'call', '--uri', f'content://{package}.agent', '--method', 'quest-preflight')
+    try:
+        result, _ = json.JSONDecoder().raw_decode(output.partition('json=')[2].lstrip())
+    except json.JSONDecodeError:
+        return 'Could not read Quest preflight. Check the installed DroidDeck build and shell access.'
+    if isinstance(result, dict) and result.get('ok') is True:
+        if result.get('questHelper') == 'READY':
+            return None
+        if result.get('questHelper') == 'INCOMPATIBLE_OVERRIDE':
+            return 'Remove DROIDDECK_VR_HELPER or select an ordered-v2 helper, then restart Steam.'
+    return 'Quest preflight failed. Restart Steam with the updated guest agent and SteamVR helper.'
+
+
 def main():
     parser = argparse.ArgumentParser(description='Validate immersive DroidDeck XR on a connected Quest')
     parser.add_argument('--adb', default=os.environ.get('ADB', 'adb'))
@@ -94,9 +108,11 @@ def main():
     metrics = {'before': collect_device_metrics(adb, package)} if args.metrics else None
     try:
         adb('shell', 'am', 'broadcast', '-a', 'com.oculus.vrpowermanager.prox_close')
-        adb(*launch)
+        failure = check_quest_helper(adb, package)
+        if not failure:
+            adb(*launch)
         deadline = time.monotonic() + args.seconds
-        while time.monotonic() < deadline:
+        while not failure and time.monotonic() < deadline:
             time.sleep(1)
             adb('shell', 'am', 'broadcast', '-a', 'com.oculus.vrpowermanager.prox_close')
             try:

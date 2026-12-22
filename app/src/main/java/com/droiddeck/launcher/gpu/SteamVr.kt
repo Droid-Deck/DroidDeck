@@ -125,7 +125,9 @@ object SteamVr {
     }
 
     internal fun questHelper(context: Context): QuestHelper = runCatching {
-        if (!supportsOwnedXr(AgentGuest.hello(context))) return QuestHelper.UNAVAILABLE
+        if (!supportsOwnedXr(AgentGuest.hello(context)) ||
+            !com.droiddeck.launcher.session.SessionFiles.xrGuestReady(context, requireClockReaders = false))
+            return QuestHelper.UNAVAILABLE
         val request = JSONObject().put("kind", "vr").put("action", "check-quest")
         questHelperResult(AgentGuest.call(context, request, STATUS_TIMEOUT_MS))
     }.getOrDefault(QuestHelper.UNAVAILABLE)

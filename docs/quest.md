@@ -127,6 +127,11 @@ The panel compositor detaches before OpenXR starts displaying guest frames.
 Session suspension accounts for the immersive activity while the panel is hidden.
 Closing the immersive activity stops SteamVR. The panel remains available for
 returning to the normal Steam session.
+If the Steam Library cannot launch SteamVR because the guest helper needs
+updating, restart Steam within five minutes of the click and choose Try again.
+The prompt keeps the original click time for one Steam restart. Cancel, a newer
+Start or Stop, and a headset reboot discard the offer.
+
 The immersive activity belongs to the Steam session that opened it. Ending that
 session closes XR; a failed startup or stopped SteamVR also returns to the panel
 with an error instead of leaving a black scene. Enter SteamVR can then start a
@@ -139,7 +144,9 @@ the scene restores the previous order if no other client has replaced it. This
 keeps keyboard/gamepad input with the VR scene without game-specific IDs.
 
 With Steam already running, `python3 tools/test_quest_xr.py --serial SERIAL`
-launches the immersive activity and verifies advancing owned images, tracked
+checks the selected SteamVR helper before launching the immersive activity. If
+`DROIDDECK_VR_HELPER` selects an incompatible helper, remove the override or use
+an `ordered-v2` helper and restart Steam. The validator checks advancing owned images, tracked
 6DoF, focus and SteamVR status. Add `--require-controllers` while holding both
 controllers. Results include telemetry and logcat in `build/questxr-validation`.
 Host tests and APK installation alone do not establish headset operation.

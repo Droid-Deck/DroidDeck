@@ -18,6 +18,9 @@ object QuestSteamVrLaunch {
     private const val DIR = ".wayland-rt/droiddeck-steamvr"
     private const val MARKER = "quest-immersive"
     private const val REQUEST = "xr-request"
+    private const val RETRY = "xr-retry-ns"
+    private const val RESTART_WINDOW_NS = 300_000_000_000L
+    private var retryMarker: File? = null
     private var inFlight: Long? = null
     private var retryOffer: Long? = null
     private var refusal = SteamVr.QuestHelper.UNAVAILABLE
@@ -37,13 +40,29 @@ object QuestSteamVrLaunch {
 
     @Synchronized
     fun beginSession(context: Context) {
+        val boot = runCatching { Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT) }.getOrNull()
+        beginSession(File(context.filesDir, DIR), boot, SessionState.mode == SessionService.MODE_STEAM, SystemClock.elapsedRealtimeNanos())
+    }
+
+    @Synchronized
+    internal fun beginSession(dir: File, boot: Int?, steam: Boolean, now: Long) {
         inFlight = null
         retryOffer = null
-        val dir = File(context.filesDir, DIR)
-        File(dir, REQUEST).delete()
-        val boot = runCatching { Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT) }.getOrNull()
-        runCatching { prepareClock(dir, boot) }
-            .onFailure { Log.e("DroidDeckXR", "Could not reset SteamVR request times", it) }
+        retryMarker = null
+        refusal = SteamVr.QuestHelper.UNAVAILABLE
+        val marker = File(dir, RETRY)
+        try {
+            prepareClock(dir, boot)
+            // Only the next Steam session may offer a retry. Never put the click back into the launch queue.
+            val stamp = readClock(marker)
+            if (steam && boot != null && stamp != null && stamp in 1..now && now - stamp <= RESTART_WINDOW_NS &&
+                currentClaim(dir, stamp) && marker.delete()) retryOffer = stamp
+        } catch (e: Exception) {
+            Log.e("DroidDeckXR", "Could not reset SteamVR request times", e)
+        } finally {
+            marker.delete()
+            File(dir, REQUEST).delete()
+        }
     }
 
     // The guest runtime directory persists across device reboots. Only the ordering records use uptime.
@@ -51,7 +70,7 @@ object QuestSteamVrLaunch {
         dir.mkdirs()
         val marker = File(dir, "clock-boot")
         if (boot != null && readClock(marker) == boot.toLong()) return
-        for (name in listOf("started-ns", "menu-launch-ns", "stopped-ns", "quest-claimed-ns", "quest-request-ns", "xr-request-ns", "clock-boot")) {
+        for (name in listOf(RETRY, "started-ns", "menu-launch-ns", "stopped-ns", "quest-claimed-ns", "quest-request-ns", "xr-request-ns", "clock-boot")) {
             val file = File(dir, name)
             check(!file.exists() || file.delete()) { "Cannot reset $name" }
         }
@@ -83,24 +102,35 @@ object QuestSteamVrLaunch {
     }
 
     @Synchronized
-    internal fun receiverChecked(stamp: Long, ready: Boolean): Boolean {
+    internal fun receiverChecked(stamp: Long, ready: Boolean, restartable: Boolean = false): Boolean {
         if (inFlight != stamp) return false
         inFlight = null
-        if (!ready) retryOffer = stamp
+        if (!ready) offerRetry(stamp, restartable)
         return true
+    }
+
+    private fun offerRetry(stamp: Long, restartable: Boolean) {
+        retryOffer = stamp
+        if (!restartable) return
+        val marker = retryMarker ?: return
+        runCatching {
+            Files.write(marker.toPath(), stamp.toString().toByteArray(), java.nio.file.StandardOpenOption.CREATE_NEW)
+        }.onFailure { Log.w("DroidDeckXR", "Could not retain the Quest retry across a Steam restart", it) }
     }
 
     @Synchronized
     internal fun pendingRetry(dir: File): Long? {
         val stamp = retryOffer ?: return null
         if (currentClaim(dir, stamp)) return stamp
-        retryOffer = null
+        cancelRetry(stamp)
         return null
     }
 
     @Synchronized
     internal fun cancelRetry(stamp: Long) {
-        if (retryOffer == stamp) retryOffer = null
+        if (retryOffer != stamp) return
+        retryOffer = null
+        retryMarker?.delete()
     }
 
     @Synchronized
@@ -127,6 +157,7 @@ object QuestSteamVrLaunch {
             }
         }
         retryOffer = null
+        retryMarker = File(dir, RETRY).also { it.delete() }
         refusal = SteamVr.QuestHelper.UNAVAILABLE
         inFlight = null
         val now = SystemClock.elapsedRealtimeNanos()
@@ -140,7 +171,7 @@ object QuestSteamVrLaunch {
         }
         if (stamp <= (readClock(File(dir, "stopped-ns")) ?: 0L)) return null
         if (!ready()) {
-            retryOffer = stamp
+            offerRetry(stamp, restartable = true)
             return null
         }
         inFlight = stamp

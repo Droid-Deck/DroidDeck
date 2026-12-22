@@ -7863,10 +7863,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun checkQuestHelper(done: (SteamVr.QuestHelper) -> Unit) {
         val app = applicationContext
         steamVrWorker.execute {
-            val staged = runCatching {
-                com.droiddeck.launcher.session.SessionFiles.xrGuestReady(app, requireClockReaders = false)
-            }.getOrDefault(false)
-            val helper = if (staged) SteamVr.questHelper(app) else SteamVr.QuestHelper.UNAVAILABLE
+            val helper = SteamVr.questHelper(app)
             uiHandler.post { done(helper) }
         }
     }
@@ -7939,7 +7936,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             val generation = ++steamVrRequestGeneration
             checkQuestHelper { helper ->
                 if (session != SessionState.sessionId || generation != steamVrRequestGeneration ||
-                    !resumed || ended || isFinishing || isDestroyed || !SessionState.running || SessionState.stopRequested) return@checkQuestHelper
+                    ended || isFinishing || isDestroyed || !SessionState.running || SessionState.stopRequested) return@checkQuestHelper
+                if (!resumed) {
+                    Log.i(TAG, "Quest SteamVR launch cancelled while the session screen was paused. Select Start again.")
+                    return@checkQuestHelper
+                }
                 if (helper == SteamVr.QuestHelper.READY && xrAgentReady()) launchQuestXr(requestedAtNs)
                 else if (helper != SteamVr.QuestHelper.READY) Toast.makeText(this, helper.message, Toast.LENGTH_LONG).show()
             }
