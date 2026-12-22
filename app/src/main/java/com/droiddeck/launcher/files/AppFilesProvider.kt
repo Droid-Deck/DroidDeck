@@ -15,6 +15,8 @@ import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
 import android.webkit.MimeTypeMap
 import com.droiddeck.launcher.R
+import com.droiddeck.launcher.session.SessionFiles
+import com.droiddeck.launcher.session.SessionPerformanceLog
 import com.droiddeck.launcher.session.SessionPrefs
 import java.io.File
 import java.io.FileNotFoundException
@@ -185,6 +187,7 @@ class AppFilesProvider : DocumentsProvider() {
     }
 
     private fun isPrivate(f: File): Boolean {
+        if (f.name == SessionPerformanceLog.FILE) return true
         val real = runCatching { f.canonicalPath }.getOrNull() ?: return true
         val paths = listOf(f.absoluteFile.normalize().path, real)
         return privatePaths.any { p -> paths.any { it == p || it.startsWith("$p/") } }
@@ -243,6 +246,9 @@ class AppFilesProvider : DocumentsProvider() {
                 File(context.dataDir, "shared_prefs"),
                 context.getDatabasePath("x").parentFile!!,
                 File(context.filesDir, "stores"),
+                File(context.cacheDir, "share"),
+                File(context.cacheDir, "diagnostic-exports"),
+                File(SessionFiles.logDirectory(context), SessionPerformanceLog.BENCHMARKS_DIR),
                 File(SessionPrefs.steamRoot(context, "arm64"), "config"),
                 File(SessionPrefs.steamRoot(context, "x86_64"), "config"),
             ).flatMap { listOf(it.absoluteFile.normalize().path, runCatching { it.canonicalPath }.getOrDefault(it.path)) }.distinct()
