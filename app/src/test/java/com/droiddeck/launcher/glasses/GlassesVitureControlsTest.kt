@@ -1338,6 +1338,32 @@ class GlassesVitureControlsTest {
 
     @Test fun missingManualSerialRequiresDisplayReadback() = assertNoRestoreAfterManualIdentityTimeout(-7, "sdk-a")
 
+    private fun readAfterManualIdentityTimeout(display: Int, identity: String = "sdk-a") {
+        assertNoRestoreAfterManualIdentityTimeout(-7, "sdk-a")
+        field("linkDevice").set(null, glasses("serial-a"))
+        device.displayIdentity = identity
+        device.nativeDisplay = display
+        Glasses.setVitureControl(VitureSdk.CONTROL_FILM, 0.5f)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+    }
+
+    @Test fun verifiedRestoreSurvivesMissingManualSerialAndDisplayUntilLaterReadback() {
+        readAfterManualIdentityTimeout(0x37)
+        assertEquals(listOf(VitureSdk.CONTROL_FILM to 0.5f, VitureSdk.CONTROL_NATIVE_DISPLAY to 0x33.toFloat()), device.controls)
+        assertNull(field("pendingDisplay").get(null))
+    }
+
+    @Test fun lateManualConfirmationCancelsVerifiedRestore() {
+        readAfterManualIdentityTimeout(0x3d)
+        assertEquals(listOf(VitureSdk.CONTROL_FILM to 0.5f), device.controls)
+        assertTrue(state.value.viture!!.displaySelected)
+    }
+
+    @Test fun lateReadbackCannotRestoreOnAnotherSdkOwner() {
+        readAfterManualIdentityTimeout(0x37, "sdk-b")
+        assertEquals(listOf(VitureSdk.CONTROL_FILM to 0.5f), device.controls)
+    }
+
     @Test fun mixedIdentitySourcesWaitForBothBeforeAcceptingManualChoice() {
         stopWithDifferentIdentitySources()
         reopenWithDisplay("serial-a", 0x3d)

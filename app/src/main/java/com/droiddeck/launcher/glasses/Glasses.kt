@@ -175,7 +175,7 @@ object Glasses {
     private var trackingChoice = 0L
     private data class PendingDisplay(val code: Int, val forVr: Boolean, val manual: Boolean,
         val ownerKey: String? = null, val inherited: Boolean = false,
-        val readbackExhausted: Boolean = false, val onApplied: () -> Unit)
+        val readbackExhausted: Boolean = false, val awaitingEvidence: Boolean = false, val onApplied: () -> Unit)
     private var pendingDisplay: PendingDisplay? = null
     private class VrDisplayRequest(val generation: Long, val deadline: Long) {
         var owner: String? = null
@@ -564,6 +564,22 @@ object Glasses {
         val device = if (readback.error != null && readback.error == app.getString(R.string.viture_display_identifying))
             readback.copy(error = null) else readback
         val pending = pendingDisplay ?: return device
+        if (pending.awaitingEvidence) {
+            val owner = modeState.vrOwnerKey ?: return device
+            if (verifiedVrGeneration != linkGeneration || lookupDisplayOwner(owner) != owner) return device
+            val manualOwner = pending.ownerKey?.let { lookupDisplayOwner(it) }
+            if (manualOwner != null && manualOwner != pending.ownerKey) {
+                pendingDisplay = null
+                modeState.manualDisplayAccepted()
+                return device
+            }
+            if (device.nativeMode == 0 || (device.nativeMode == 1 && device.selectedDisplayMode?.stereo == false && device.displayMode != pending.code)) {
+                pendingDisplay = null
+                modeState.manualDisplayAccepted()
+                return device
+            }
+            if (device.nativeMode != 1 || device.selectedDisplayMode == null) return device
+        }
         if (device.nativeMode == 0) {
             pendingDisplay = null
             if (pending.manual) resumePendingRestore()
@@ -1202,7 +1218,7 @@ object Glasses {
         val height = mode?.physicalHeight ?: 0
         if (controllable && device != null && !permitted && (ask || !asked) && _state.value.permission != Permission.ASKING) askPermission(device)
         if (device != null && permitted && link == null) openLink(device, width, device == directRecovery)
-        if (modeState.identityDeadline != null && identity?.serial != null) {
+        if ((modeState.identityDeadline != null || pendingDisplay?.awaitingEvidence == true) && identity?.serial != null) {
             (link as? VitureDeviceLink)?.let { readVitureDevice(it, width = width) }
         }
         val m = when (link) {
@@ -1724,13 +1740,19 @@ object Glasses {
         if (manual != null && owner != null && verifiedVrGeneration == linkGeneration && lookupDisplayOwner(owner) == owner) {
             // A missing manual identity cannot cancel a verified restore unless its display change applied.
             val sdk = link as? VitureDeviceLink
-            if (sdk?.deviceValue(VitureSdk.VALUE_NATIVE_MODE) == 1f) {
-                val actual = sdk.deviceValue(VitureSdk.VALUE_NATIVE_DISPLAY)
-                if (actual != manual.code.toFloat() && VitureDeviceState.NATIVE_MODES.any { it.stereo && it.code.toFloat() == actual }) {
-                    modeState.linkOpened(owner, SystemClock.uptimeMillis())
-                    resumePendingRestore()
-                    return true
-                }
+            val native = sdk?.deviceValue(VitureSdk.VALUE_NATIVE_MODE)
+            val actual = if (native == 1f) sdk?.deviceValue(VitureSdk.VALUE_NATIVE_DISPLAY) else null
+            val mode = VitureDeviceState.NATIVE_MODES.find { it.code.toFloat() == actual }
+            if (native != 0f && mode == null) {
+                // Stop polling at the deadline, but keep the verified restore behind a conclusive read.
+                modeState.linkOpened(owner, SystemClock.uptimeMillis())
+                pendingDisplay = manual.copy(awaitingEvidence = true)
+                return true
+            }
+            if (mode?.stereo == true && mode.code != manual.code) {
+                modeState.linkOpened(owner, SystemClock.uptimeMillis())
+                resumePendingRestore()
+                return true
             }
         }
         modeState.manualDisplayAccepted()
