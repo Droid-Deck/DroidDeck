@@ -392,41 +392,69 @@ class PhoneFolderBridge private constructor(
             keepAside(file)
             return
         }
+        // copied again when a program wrote it meanwhile
+        while (!rescueFile(root, parent, file)) Log.i(TAG, "phone folder: ${file.path} changed while it was copied to the phone")
+    }
+
+    private fun writtenState(st: android.system.StructStat) = listOf(st.st_dev, st.st_ino, st.st_size, st.st_mtim.tv_sec, st.st_mtim.tv_nsec)
+
+    /** [rescueInto] of a file; false when a program changed it or opened it again before it was taken out of the shadow tree. */
+    private fun rescueFile(root: Root, parent: Uri, file: File): Boolean {
+        fun state() = runCatching { Os.lstat(file.path) }.getOrNull()
         // the program may still be writing it: copied once no process has it open and it is not changing
-        var last = Triple(st.st_size, st.st_mtime, st.st_ctime)
+        var last = writtenState(state() ?: return true)
         while (true) {
             Thread.sleep(RESCUE_TICK_MS)
             if (closed) throw InterruptedException()
-            val now = runCatching { Os.lstat(file.path) }.getOrNull() ?: return
-            val seen = Triple(now.st_size, now.st_mtime, now.st_ctime)
+            val now = state() ?: return true
+            val seen = writtenState(now)
             if (seen == last && !openElsewhere(now)) break
             last = seen
         }
+        fun asCopied(st: android.system.StructStat?) = st != null && writtenState(st) == last && !openElsewhere(st)
         // it has its name once it is whole; until then the journal says it is only a part
         val folder = DocumentsContract.getDocumentId(parent).removePrefix(root.folder.docId).trimStart('/')
         val part = stagingName()
         val entry = journal(root, "RESCUING", part, folder, folder, file.name, file.name)
         var made: Uri? = null
+        fun drop() {
+            made?.let { runCatching { DocumentsContract.deleteDocument(resolver, it) } }
+            settle(entry)
+        }
         val doc = try {
             val uri = DocumentsContract.createDocument(resolver, parent, mimeOf(part), part) ?: throw FileNotFoundException(file.path)
             made = uri
             resolver.openFileDescriptor(uri, "w")?.use { out ->
                 java.io.FileInputStream(file).use { input -> java.io.FileOutputStream(out.fileDescriptor).use { input.copyTo(it) } }
             } ?: throw FileNotFoundException(file.path)
+            if (!asCopied(state())) {
+                drop()
+                return false
+            }
             // never over a file of the phone's: the provider gives a name it does not have yet
             (DocumentsContract.renameDocument(resolver, uri, file.name) ?: throw FileNotFoundException(file.path)).also { settle(entry) }
         } catch (e: Exception) {
-            made?.let { runCatching { DocumentsContract.deleteDocument(resolver, it) } }
-            settle(entry)
+            drop()
             Log.w(TAG, "phone folder: could not copy ${file.path} to the phone", e)
             keepAside(file)
-            return
+            return true
         }
         val savedAs = DocumentsContract.getDocumentId(doc).removePrefix(root.folder.docId).trimStart('/')
         val rel = file.path.removePrefix(root.shadow.path + "/")
         Log.i(TAG, "phone folder: put ${file.path} that a program made on the phone as $savedAs")
         if (nameOf(savedAs) != file.name) notice(root, rel, savedAs)
-        changing(file.parentFile!!) { discard(file) }
+        return changing(file.parentFile!!) {
+            // under a name no program opens, what is written to it can no longer change unseen
+            val taken = File(file.parentFile, ".dd-part-" + UUID.randomUUID())
+            ours(taken)
+            ours(file)
+            when {
+                !file.renameTo(taken) -> { keepAside(file); true }
+                asCopied(runCatching { Os.lstat(taken.path) }.getOrNull()) -> { discard(taken); true }
+                file.exists() || !taken.renameTo(file) -> { keepAside(taken); true }
+                else -> false
+            }
+        }
     }
 
     /** Whether a process other than this one has the file of [st] open (the programs run as this app's user). */
