@@ -39,12 +39,14 @@ _Static_assert(offsetof(struct dirent64, d_name) ==
                "dirent64 header has padding");
 
 #define IDX_MIN_ENTRIES 16
+#define IDX_MAX_INSERT_PROBES 64
 
 struct entry {
   ino_t ino;
   uint32_t hash;
   uint16_t namelen;
   unsigned char type;
+  unsigned char ascii;
   char *name;
 };
 
@@ -65,6 +67,9 @@ struct listing {
   struct entry *e;
   uint32_t *idx;
   size_t idx_mask;
+  size_t non_ascii_count;
+  size_t idx_non_ascii;
+  int idx_disabled;
   char *recs;
   size_t len;
   char *where;
@@ -329,35 +334,52 @@ static void idx_reset(struct listing *l) {
   free(l->idx);
   l->idx = NULL;
   l->idx_mask = 0;
+  l->idx_non_ascii = 0;
 }
 
 static inline size_t idx_slot(uint32_t h, size_t mask) {
   return (size_t)(h ^ (h >> 16)) & mask;
 }
 
-static void idx_insert(uint32_t *idx, size_t mask, uint32_t h, uint32_t pos1) {
+static int idx_insert_bounded(uint32_t *idx, size_t mask, uint32_t h, uint32_t pos1, size_t *budget) {
   size_t slot = idx_slot(h, mask);
-  while (idx[slot] != 0) slot = (slot + 1) & mask;
+  while (idx[slot] != 0) {
+    if (*budget == 0) return 0;
+    (*budget)--;
+    slot = (slot + 1) & mask;
+  }
   idx[slot] = pos1;
+  return 1;
 }
 
 static int idx_ensure(struct listing *l) {
   if (l->idx != NULL) return 1;
-  if (l->n < IDX_MIN_ENTRIES) return 0;
+  if (l->idx_disabled || l->n < IDX_MIN_ENTRIES) return 0;
   size_t cap = 32;
   while (cap < l->n * 2) cap <<= 1;
-  uint32_t *idx = calloc(cap, sizeof(*idx));
+  uint32_t *idx = calloc(cap + l->non_ascii_count, sizeof(*idx));
   if (idx == NULL) return 0;
   size_t mask = cap - 1;
-  for (size_t i = 0; i < l->n; i++) idx_insert(idx, mask, l->e[i].hash, (uint32_t)(i + 1));
+  size_t budget = l->n * 8;
+  size_t non_ascii_pos = 0;
+  for (size_t i = 0; i < l->n; i++) {
+    if (!idx_insert_bounded(idx, mask, l->e[i].hash, (uint32_t)(i + 1), &budget)) {
+      free(idx);
+      l->idx_disabled = 1;
+      return 0;
+    }
+    if (!l->e[i].ascii && non_ascii_pos < l->non_ascii_count) idx[cap + non_ascii_pos++] = (uint32_t)i;
+  }
   l->idx = idx;
   l->idx_mask = mask;
+  l->idx_non_ascii = non_ascii_pos;
   return 1;
 }
 
 static int push(struct listing *l, ino_t ino, unsigned char type, const char *name) {
   size_t namelen;
-  uint32_t h = folded_hash_len(name, &namelen, NULL);
+  int ascii;
+  uint32_t h = folded_hash_len(name, &namelen, &ascii);
   if (namelen > UINT16_MAX) return -1;
   if (l->n == l->cap) {
     size_t cap = l->cap ? l->cap * 2 : 256;
@@ -369,7 +391,8 @@ static int push(struct listing *l, ino_t ino, unsigned char type, const char *na
   char *copy = malloc(namelen + 1);
   if (copy == NULL) return -1;
   memcpy(copy, name, namelen + 1);
-  l->e[l->n++] = (struct entry){ino, h, (uint16_t)namelen, type, copy};
+  l->e[l->n++] = (struct entry){ino, h, (uint16_t)namelen, type, (unsigned char)ascii, copy};
+  if (!ascii) l->non_ascii_count++;
   return 0;
 }
 
@@ -499,11 +522,15 @@ static int named(struct listing *l, const char *name, size_t namelen, uint32_t h
       if (e->hash == h && e->namelen == (uint16_t)namelen && strcasecmp(e->name, name) == 0) return 1;
       slot = (slot + 1) & l->idx_mask;
     }
+    const uint32_t *non_ascii = l->idx + (l->idx_mask + 1);
+    for (size_t k = 0; k < l->idx_non_ascii; k++) {
+      if (strcasecmp(l->e[non_ascii[k]].name, name) == 0) return 1;
+    }
     return 0;
   }
   for (size_t i = 0; i < l->n; i++) {
     const struct entry *e = &l->e[i];
-    if (e->hash == h && e->namelen == (uint16_t)namelen && strcasecmp(e->name, name) == 0) return 1;
+    if ((!e->ascii || (e->hash == h && e->namelen == (uint16_t)namelen)) && strcasecmp(e->name, name) == 0) return 1;
   }
   return 0;
 }
@@ -962,12 +989,21 @@ static void find_entry(struct listing *l, const char *name, int build_idx, size_
       }
       slot = (slot + 1) & l->idx_mask;
     }
+    if (exact == l->n && folded == l->n && l->idx_non_ascii > 0) {
+      const uint32_t *non_ascii = l->idx + (l->idx_mask + 1);
+      for (size_t k = 0; k < l->idx_non_ascii; k++) {
+        size_t i = non_ascii[k];
+        if (strcasecmp(l->e[i].name, name) == 0) { folded = i; break; }
+      }
+    }
   } else {
     for (size_t i = 0; i < l->n; i++) {
       const struct entry *e = &l->e[i];
       if (e->hash == h && e->namelen == (uint16_t)namelen) {
         if (memcmp(e->name, name, namelen) == 0) { exact = i; break; }
         if (folded == l->n && strcasecmp(e->name, name) == 0) folded = i;
+      } else if (!e->ascii && folded == l->n && strcasecmp(e->name, name) == 0) {
+        folded = i;
       }
     }
   }
@@ -1036,16 +1072,24 @@ static int patch(struct side *s, int what, uint32_t event, int ok, int error, co
     } else {
       fine = l->n < MAX_ENTRIES && push(l, m->ino, m->type, s->name) == 0;
       if (fine && l->idx != NULL) {
-        if (l->n * 2 <= l->idx_mask + 1) idx_insert(l->idx, l->idx_mask, l->e[l->n - 1].hash, (uint32_t)l->n);
-        else idx_reset(l);
+        const struct entry *added = &l->e[l->n - 1];
+        size_t budget = IDX_MAX_INSERT_PROBES;
+        if (!added->ascii || l->n * 2 > l->idx_mask + 1) {
+          idx_reset(l);
+        } else if (!idx_insert_bounded(l->idx, l->idx_mask, added->hash, (uint32_t)l->n, &budget)) {
+          idx_reset(l);
+          l->idx_disabled = 1;
+        }
       }
     }
   } else if (exact < l->n) {
     *m = (struct made){1, l->e[exact].ino, l->e[exact].type};
+    if (!l->e[exact].ascii) l->non_ascii_count--;
     free(l->e[exact].name);
     memmove(&l->e[exact], &l->e[exact + 1], (l->n - exact - 1) * sizeof(l->e[0]));
     l->n--;
     idx_reset(l);
+    l->idx_disabled = 0;
   } else {
     fine = 0;
   }

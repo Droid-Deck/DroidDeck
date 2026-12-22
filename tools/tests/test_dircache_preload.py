@@ -983,15 +983,19 @@ int main(void) {
     assert(exact == l->n && folded == l->n);
     assert(push(l, (ino_t)(10000 + i), DT_REG, name) == 0);
     if (l->idx != NULL) {
-      if (l->n * 2 <= l->idx_mask + 1) idx_insert(l->idx, l->idx_mask, l->e[l->n - 1].hash, (uint32_t)l->n);
-      else idx_reset(l);
+      size_t budget = IDX_MAX_INSERT_PROBES;
+      if (!l->e[l->n - 1].ascii || l->n * 2 > l->idx_mask + 1) idx_reset(l);
+      else if (!idx_insert_bounded(l->idx, l->idx_mask, l->e[l->n - 1].hash, (uint32_t)l->n, &budget)) {
+        idx_reset(l);
+        l->idx_disabled = 1;
+      }
     }
   }
 
   /* Verify indexed lookups for exact, case-folded, missing, and twin entries */
   h = folded_hash_len("SHADER_0599.BIN", &nl, &asc);
   assert(asc && named(l, "SHADER_0599.BIN", nl, h) == 1);
-  assert(l->idx != NULL);
+  assert(l->idx != NULL && l->idx_non_ascii == 1);
   h = folded_hash_len("SHADER_9999.BIN", &nl, &asc);
   assert(asc && named(l, "SHADER_9999.BIN", nl, h) == 0);
 
@@ -1031,6 +1035,22 @@ int main(void) {
   assert(named(l, "Shader_0250.bin", nl, h) == 0);
   h = folded_hash_len("Shader_0251.bin", &nl, &asc);
   assert(named(l, "Shader_0251.bin", nl, h) == 1);
+
+  /* Pathological same-fold cluster exhausts idx_ensure budget and falls back cleanly without quadratic work */
+  struct listing *clustered = calloc(1, sizeof(*clustered));
+  assert(clustered != NULL);
+  for (int mask = 0; mask < 128; mask++) {
+    char variant[8];
+    for (int bit = 0; bit < 7; bit++) variant[bit] = (mask & (1 << bit)) ? (char)('A' + bit) : (char)('a' + bit);
+    variant[7] = '\0';
+    assert(push(clustered, (ino_t)(20000 + mask), DT_REG, variant) == 0);
+  }
+  h = folded_hash_len("abcdefg", &nl, &asc);
+  assert(named(clustered, "abcdefg", nl, h) == 1);
+  assert(clustered->idx == NULL && clustered->idx_disabled == 1);
+  h = folded_hash_len("zzzzzzz", &nl, &asc);
+  assert(named(clustered, "zzzzzzz", nl, h) == 0);
+  destroy(clustered);
 
   destroy(l);
   return 0;
