@@ -14,10 +14,26 @@ ROOT = Path(__file__).resolve().parents[2]
 BIN = ROOT / "tools/linuxfs/overlay/usr/local/bin"
 COMPAT = runpy.run_path(str(BIN / "steam-compatibility"))
 GAME_ENV = runpy.run_path(str(BIN / "droiddeck-game-env"))
+STORE = runpy.run_path(str(BIN / "droiddeck-store-launch"))
 OVERLAY = "/steam/steamrtarm64/gameoverlayrenderer.so"
 PRELOAD = "/none/libone.so:" + OVERLAY + ":/steam/bin32/gameoverlayrenderer.so"
 LIBRARIES = "/card/Game/bin:/steam/linuxarm64"
 STUB = '#!/bin/bash\nprintf "%s|%s|%s|%s\\n" "${0##*/}" "$LD_PRELOAD" "$LD_LIBRARY_PATH" "$DD_FULL_PRELOAD" >> "$SAID"\n'
+
+
+class BattleNetTest(unittest.TestCase):
+    def test_battlenet_starts_games_itself_so_it_gets_everything_back(self):
+        light = {"HOME": "/root", "LD_PRELOAD": "/none/libone.so", "DD_FULL_PRELOAD": PRELOAD, "DD_FULL_LIBRARY_PATH": LIBRARIES}
+        exe = "/x/compatdata/2596113170/pfx/drive_c/Program Files (x86)/Battle.net/Battle.net.exe"
+        with mock.patch.dict(os.environ, light, clear=True), mock.patch("subprocess.call", return_value=0) as call:
+            self.assertEqual(STORE["RAN"], STORE["main"]([exe, "--exec=launch WTCG"]))
+        env = call.call_args.kwargs["env"]
+        self.assertEqual((PRELOAD, LIBRARIES), (env["LD_PRELOAD"], env["LD_LIBRARY_PATH"]))
+        self.assertNotIn("DD_FULL_PRELOAD", env)
+
+    def test_an_ordinary_launch_of_battlenet_keeps_its_environment(self):
+        for env in ({"LD_PRELOAD": "/a.so"}, {"LD_LIBRARY_PATH": "/b"}, {}):
+            self.assertEqual(env, STORE["game_environment"](env))
 
 
 @unittest.skipIf(os.name == "nt", "runs the wrapper with bash")

@@ -338,6 +338,17 @@ def battlenet(argv, env=os.environ):
     return [BATTLENET, "launch", code] if code else [BATTLENET, "open"]
 
 
+def game_environment(env=os.environ):
+    """What Steam gave the wrapper, for a program that starts a game: the wrapper runs its helpers without Steam's overlay."""
+    env = dict(env)
+    preload, libraries = env.pop("DD_FULL_PRELOAD", ""), env.pop("DD_FULL_LIBRARY_PATH", None)
+    if preload:
+        env["LD_PRELOAD"] = preload
+        if libraries is not None:
+            env["LD_LIBRARY_PATH"] = libraries
+    return env
+
+
 def cloud_on(sidecar):
     return str(sidecar.get("store")) in CLOUD_STORES and sidecar.get("cloud", True) is not False
 
@@ -2354,7 +2365,7 @@ def main(argv):
     command = battlenet(argv)
     if command is not None:
         log("battlenet " + " ".join(command[1:]))
-        return RAN if subprocess.call(command) == 0 else RAN_FAILED
+        return RAN if subprocess.call(command, env=game_environment()) == 0 else RAN_FAILED
     found = find_store_game(argv)
     if found is None:
         compat_data = os.environ.get("STEAM_COMPAT_DATA_PATH", "").rstrip("/")
