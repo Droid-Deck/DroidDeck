@@ -278,6 +278,17 @@ class AntiCheatRoutingTest(unittest.TestCase):
             self.assertIn("the x86-64 build is queued for download", result.stderr)
         self.assertEqual(self.requests.read_text(), "ge\nanticheat\n")
 
+    def test_a_shortcut_without_an_install_path_queues_the_x86_64_build_once(self):
+        self.file("Binaries/Win64/EasyAntiCheat/Settings.json")
+        self.tool("DroidDeck-Proton-11.0-20", x86_64=False)
+        self.requests.write_text("ge\n")
+        program = self.game / "Binaries" / "Win64" / "game.exe"
+        for verb in ("run", "waitforexitandrun"):
+            result, routed = self.launch(verb=verb, program=program, extra={"STEAM_COMPAT_INSTALL_PATH": ""})
+            self.assertIsNone(routed)
+            self.assertIn("the x86-64 build is queued for download", result.stderr)
+        self.assertEqual(self.requests.read_text(), "ge\nanticheat\n")
+
     def test_only_a_launch_that_needs_the_x86_64_build_queues_it(self):
         def case(name, files=("EasyAntiCheat/Settings.json",), x86_64=False, runtime=False, patches=True, verb="waitforexitandrun",
                  extra=None):
