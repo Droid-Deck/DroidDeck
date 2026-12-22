@@ -1842,15 +1842,16 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                             }
                         },
                         onSharePerformanceBenchmarkCsv = {
-                            val csv = SessionLogShare.performanceCsv(this)
-                            if (csv == null) {
-                                android.widget.Toast.makeText(this, R.string.setup_performance_benchmark_csv_missing, android.widget.Toast.LENGTH_LONG).show()
-                            } else {
-                                runCatching { startActivity(SessionLogShare.shareCsvIntent(this, csv)) }
-                                    .onFailure {
-                                        Log.w("SessionLogShare", "could not share performance benchmark CSV", it)
-                                        android.widget.Toast.makeText(this, R.string.setup_log_export_failed, android.widget.Toast.LENGTH_LONG).show()
-                                    }
+                            SessionLogShare.preparePerformanceCsv(this) { csv ->
+                                if (csv == null) {
+                                    android.widget.Toast.makeText(this, R.string.setup_performance_benchmark_csv_missing, android.widget.Toast.LENGTH_LONG).show()
+                                } else {
+                                    runCatching { startActivity(SessionLogShare.shareCsvIntent(this, csv)) }
+                                        .onFailure {
+                                            Log.w("SessionLogShare", "could not share performance benchmark CSV", it)
+                                            android.widget.Toast.makeText(this, R.string.setup_log_export_failed, android.widget.Toast.LENGTH_LONG).show()
+                                        }
+                                }
                             }
                         },
                         onShareSessionLog = { folder ->
