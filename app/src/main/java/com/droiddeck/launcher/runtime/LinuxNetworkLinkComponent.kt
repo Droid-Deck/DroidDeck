@@ -52,9 +52,6 @@ class LinuxNetworkLinkComponent(
             if (wifiReceiver == null) return
             // A short-lived process such as Xbox sign-in may have owned the socket.
             GuestNameService.ensureStarted(rootDir)
-            if (!GuestDnsServer.isPublished(rootDir)) {
-                Thread({ GuestDnsServer.ensureStarted(rootDir) }, "guest-dns-start").apply { isDaemon = true; start() }
-            }
             if (canReadWifiNames() != lastNamesAllowed) {
                 synchronized(lock) { writeNetworkState(currentProperties, currentCapabilities) }
                 requestWifiScan()

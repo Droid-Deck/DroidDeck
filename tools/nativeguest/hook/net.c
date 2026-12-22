@@ -505,7 +505,7 @@ static inline int is_loopback_dns(const struct sockaddr *addr, socklen_t addrlen
 static in_port_t read_local_dns_port(void) {
     char path[PATH_MAX], text[16];
     snprintf(path, sizeof(path), "%s/run/nscd/dns-port", g_ddnatv_root);
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return 0;
     ssize_t n = read(fd, text, sizeof(text) - 1);
     close(fd);
@@ -515,7 +515,7 @@ static in_port_t read_local_dns_port(void) {
 }
 
 // The DNS servers in the rootfs resolv.conf (which the app writes from Android's network settings),
-// read again at most every 5 seconds.
+// read again at most every 5 seconds once it has named one.
 static int get_dns_servers(ddnatv_dns_server_t *out, int max, in_port_t *local) {
     static ddnatv_dns_server_t cached[DDNATV_DNS_MAX_SERVERS];
     static int cached_count = 0;
@@ -527,7 +527,7 @@ static int get_dns_servers(ddnatv_dns_server_t *out, int max, in_port_t *local) 
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     pthread_mutex_lock(&servers_mutex);
-    if (!checked || ts.tv_sec - last_check >= 5) {
+    if (!checked || !cached_count || ts.tv_sec - last_check >= 5) {
         checked = 1;
         last_check = ts.tv_sec;
         init_ddnatv_hook();
