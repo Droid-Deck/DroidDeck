@@ -234,7 +234,7 @@ class CompatLaunchTest {
         assertNull(protons.protonProblem)
     }
 
-    @Test fun aSteamLaunchCancelsAnAutomaticFirstTimeAntiCheatInstallWhenOwnProtonIsInstalled() {
+    @Test fun aSteamLaunchWaitsForAnAutomaticFirstTimeAntiCheatInstallWhenOwnProtonIsInstalled() {
         val tools = java.io.File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(activity), "root/.local/share/Steam/compatibilitytools.d")
         java.io.File(tools, "DroidDeck-Proton-11-11").apply {
             mkdirs()
@@ -242,19 +242,32 @@ class CompatLaunchTest {
             java.io.File(this, "compatibilitytool.vdf").writeText("\"from_oslist\" \"windows\"")
             java.io.File(this, "proton").apply { writeText(""); setExecutable(true) }
         }
+        val entered = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        var sawCancel = false
         protons.protonBusyId = null
         protons.installer = { _, cancelled, progress ->
             progress("Downloading", 10)
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-            while (!cancelled.asBoolean && System.nanoTime() < deadline) Thread.sleep(10)
-            if (cancelled.asBoolean) activity.getString(R.string.pextra_interrupted) else "not cancelled"
+            entered.countDown()
+            finish.await(5, TimeUnit.SECONDS)
+            sawCancel = cancelled.asBoolean
+            null
         }
-        protons.installProton(ProtonExtras.ANTICHEAT, automatic = true)
-        activity.startActivity(request("first"))
-        waitForInstall()
-        advance()
-        assertEquals("first", shadowOf(activity).nextStartedActivity.getStringExtra(SessionService.EXTRA_STEAM_URL))
-        assertNull(protons.protonProblem)
+        try {
+            protons.installProton(ProtonExtras.ANTICHEAT, automatic = true)
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            activity.startActivity(request("first"))
+            advance()
+            assertNull(shadowOf(activity).nextStartedActivity)
+            finish.countDown()
+            waitForInstall()
+            advance()
+            assertFalse(sawCancel)
+            assertEquals("first", shadowOf(activity).nextStartedActivity.getStringExtra(SessionService.EXTRA_STEAM_URL))
+        } finally {
+            finish.countDown()
+            waitForInstall()
+        }
     }
 
     @Test fun aSteamLaunchWaitsForFirstTimeOwnProtonWhenNoFallbackIsInstalled() {

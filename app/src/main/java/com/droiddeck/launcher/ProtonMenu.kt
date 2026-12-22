@@ -276,7 +276,7 @@ internal class ProtonMenu(
         val tool = ProtonExtras.tools.firstOrNull { it.id == id } ?: return
         val canYield = desktop ||
             ProtonExtras.installedAll(activity, tool).isNotEmpty() ||
-            (tool.id == ProtonExtras.OWN || tool.id == ProtonExtras.ANTICHEAT) && ProtonExtras.ownProtonInstalled(activity)
+            tool.id == ProtonExtras.OWN && ProtonExtras.ownProtonInstalled(activity)
         if (canYield) Operation.yielding = true
     }
 
