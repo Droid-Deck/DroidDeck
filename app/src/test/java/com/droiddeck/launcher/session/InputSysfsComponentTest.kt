@@ -1,6 +1,7 @@
 package com.droiddeck.launcher.session
 
 import com.droiddeck.launcher.input.FakeInputWriter
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -14,6 +15,24 @@ class InputSysfsComponentTest {
         assertEquals("Microsoft X-Box 360 pad 0", pad.name)
         assertEquals("", pad.phys)
         assertTrue(pad.uevent().startsWith("PRODUCT=3/28de/11ff/1\nNAME=\"Microsoft X-Box 360 pad 0\"\n"))
+    }
+
+    @Test fun onlySteamsOwnVirtualPadsStandForAPlayer() {
+        val nodes = kotlin.io.path.createTempDirectory().toFile()
+        fun publish(node: Int, product: String, name: String) =
+            File(nodes, ".uinput-event$node.uevent").writeText("PRODUCT=$product\nNAME=\"$name\"\n")
+        publish(16, "3/28de/11ff/1", "Microsoft X-Box 360 pad 1")
+        publish(17, "3/45e/28e/1", "Microsoft X-Box 360 pad 0")
+        publish(18, "3/28de/11ff/1", "Steam Virtual Keyboard")
+        try {
+            assertEquals(1, InputSysfsComponent.steamPadPlayer(nodes, 16))
+            assertNull(InputSysfsComponent.steamPadPlayer(nodes, 17))
+            assertNull(InputSysfsComponent.steamPadPlayer(nodes, 18))
+            assertNull(InputSysfsComponent.steamPadPlayer(nodes, 19))
+        } finally {
+            (16..18).forEach { File(nodes, ".uinput-event$it.uevent").delete() }
+            nodes.delete()
+        }
     }
 
     @Test fun anUnreadableDescriptionIsNotListed() {
