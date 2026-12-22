@@ -148,7 +148,7 @@ data class GpuInfo(
 
         private val PLATFORMS = mapOf(
             "msmnile" to 640, "kona" to 650, "lahaina" to 660, "taro" to 730, "cape" to 730,
-            "kalama" to 740, "pineapple" to 750, "sun" to 830,
+            "kalama" to 740, "pineapple" to 750, "sun" to 830, "canoe" to 840,
         )
 
         internal fun platformModel(
