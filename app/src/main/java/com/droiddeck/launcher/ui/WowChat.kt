@@ -46,6 +46,7 @@ class WowChat(
     private val onSend: (String, Boolean) -> Unit,
     private val onCancel: () -> Unit,
     private val readField: ((String?) -> Unit) -> Unit = {},
+    private val returnField: () -> Unit = {},
 ) {
     var request by mutableStateOf<TypingRequest?>(null)
         private set
@@ -88,7 +89,10 @@ class WowChat(
     fun choose(mode: String?) {
         SessionPrefs.setWowChatInput(context, mode)
         remembered = SessionPrefs.wowChatInput(context)
-        if (mode == SessionPrefs.WOW_CHAT_GAME) finish()
+        if (mode != SessionPrefs.WOW_CHAT_GAME) return
+        val wasOpen = request != null
+        finish()
+        if (wasOpen) returnField()
     }
 
     fun dismissChoice() {
