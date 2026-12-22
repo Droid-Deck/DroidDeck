@@ -374,6 +374,20 @@ class OnlineClaimTest(unittest.TestCase):
             with self.assertRaisesRegex(lease.LeaseError, "already online in package"):
                 lease.claim_online("adb", "fit", "other")
 
+    def test_second_build_does_not_share_a_claim_confirmed_meanwhile(self):
+        def other_build_confirms(thor_too):
+            with patch.dict(lease.os.environ, DD_LEASE="fit"):
+                lease.guard("adb", "fit", "other", "online", attempt="other")
+                lease.guard("adb", "fit", "other", "confirm-online", attempt="other")
+            if thor_too:
+                lease.change(self.stored["thor"], 100, 1000, self.key("thor"), "online")
+        for thor_too in (False, True):
+            self.stored["fit"].pop("online", None)
+            self.after_commit = lambda: other_build_confirms(thor_too)
+            with self.assertRaisesRegex(lease.LeaseError, "already online in other"):
+                self.claim("fit")
+            self.assertEqual("other", self.stored["fit"]["online"]["package"])
+
     def test_unidentified_transport_of_the_same_device_is_not_another_holder(self):
         alias = [{"model": "FIT", "transports": ["fit"]}, {"model": None, "transports": ["fit-alias"]}]
         real = self.snapshot

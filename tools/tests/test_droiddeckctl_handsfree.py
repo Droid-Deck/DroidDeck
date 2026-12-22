@@ -209,10 +209,19 @@ class OnlineDeviceTest(unittest.TestCase):
         self.claim.side_effect = ctl.leases.online_refusal([self.CLAIM])
         with self.assertRaisesRegex(ctl.leases.OnlineBusy, "FIT is the online device"):
             ctl.steam("adb", "s", "online")
-        self.assertEqual([], self.requests)
+        self.assertEqual(["status"], self.requests)
+
+    def test_app_that_refuses_steam_commands_is_not_claimed(self):
+        self.status = {"ok": False, "error": {"code": "DISABLED", "message": "developer commands are off"}}
+        with self.assertRaises(ctl.ControlError):
+            ctl.steam("adb", "s", "online")
+        self.claim.assert_not_called()
 
     def test_failed_switch_keeps_the_claim(self):
-        self.status = {"ok": False, "error": {"code": "ADB_FAILED", "message": "timed out"}}
+        def connection_drops(*_):
+            self.status = {"ok": False, "error": {"code": "ADB_FAILED", "message": "timed out"}}
+            return []
+        self.claim.side_effect = connection_drops
         with self.assertRaises(ctl.ControlError):
             ctl.steam("adb", "s", "online")
         self.claim.assert_called_once()
@@ -259,6 +268,14 @@ class OnlineDeviceTest(unittest.TestCase):
         self.status["offlineNow"] = False  # Online again since: the earlier baseline no longer applies.
         with self.assertRaisesRegex(ctl.ControlError, "not confirmed signing out"):
             ctl.steam_offline("adb", "s")
+
+    def test_a_stopping_session_is_not_signed_out_yet(self):
+        self.status["steamRunning"] = False
+        self.session = {"phase": "STOPPING"}
+        with self.assertRaisesRegex(ctl.ControlError, "not confirmed signing out"):
+            ctl.release("adb", "s")
+        self.session = {"phase": "IDLE"}
+        self.assertTrue(ctl.release("adb", "s")["steamOffline"])
 
     def test_claim_made_in_another_build_is_not_cleared_through_this_one(self):
         self.record = {"id": "any", "package": "com.droiddeck.other"}

@@ -1512,9 +1512,12 @@ def steam_offline(adb: str, serial: str, timeout: float = 30) -> dict:
 
     def signed_out() -> bool:
         entry = response["signIn"] or {}
-        return entry.get("state") == "Logged Off" and entry != claim["before"]
+        if entry.get("state") == "Logged Off" and entry != claim["before"]:
+            return True
+        # A stopping session is no longer reported as running, but Steam exits during that phase.
+        return not response.get("steamRunning") and get_state(adb, serial)["session"].get("phase") != "STOPPING"
 
-    while claim and response.get("steamRunning") and not signed_out():
+    while claim and not signed_out():
         if time.monotonic() >= deadline:
             raise ControlError("Steam has not confirmed signing out after switching to offline mode, so this device "
                                "keeps its reservation and online claim. Retry `steam offline`, or `stop` the session "
@@ -1530,7 +1533,8 @@ def steam(adb: str, serial: str, op: str, wait: int = 0, ignore_unreachable: boo
         return steam_call(adb, serial, op)
     if op == "offline":
         return steam_offline(adb, serial)
-    if op == "auto" and not steam_call(adb, serial, "status").get("steamRunning"):
+    # An app that refuses Steam commands fails here, before anything is claimed.
+    if not steam_call(adb, serial, "status").get("steamRunning") and op == "auto":
         return steam_call(adb, serial, op)
     unchecked = leases.claim_online(adb, serial, PACKAGE, wait, ignore_unreachable)
     # A failed reply does not prove Steam stayed offline, so the claim stays until `steam offline`.

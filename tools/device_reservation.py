@@ -247,6 +247,10 @@ def change(state, now, wall, key, action, *, info=None, seconds=900, queue=False
            attempt="", baseline=None):
     lease = state.get("lease")
     line = state["queue"]
+    online = state.get("online")
+    if (action in ("online", "confirm-online", "withdraw-online") and online and "pending" not in online
+            and online.get("package", package) != package):
+        raise LeaseError(f"Steam is already online in {online['package']} on this device. Take that offline first.")
     if action == "cancel":
         state["queue"] = [q for q in line if q["id"] != key]
     elif action == "reserve":
@@ -284,8 +288,6 @@ def change(state, now, wall, key, action, *, info=None, seconds=900, queue=False
         claim = state.get("online")
         if not claim or "pending" in claim:
             claim = {"since": wall, "package": package, "pending": now + 60, "attempt": attempt}
-        elif claim.get("package", package) != package:
-            raise LeaseError(f"Steam is already online in {claim['package']} on this device. Take that offline first.")
         take_claim(state, claim, key)
     elif action == "withdraw-online":
         claim = state.get("online", {})
