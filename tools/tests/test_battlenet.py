@@ -808,12 +808,14 @@ class RequestTest(Temp):
             self.assertTrue(BNET["serve_requests"]("/p/pfx", self.UP, str(self.tmp)))
             (self.tmp / "battlenet-request.00000000000000000003").write_text("launch\nWTCG;reboot\n")
             self.assertFalse(BNET["serve_requests"]("/p/pfx", self.UP, str(self.tmp)))
-        with mock.patch.dict(BNET, {"spawn": lambda exe, verb, args=(): 127}):
+        failed_attempts = []
+        with mock.patch.dict(BNET, {"spawn": lambda exe, verb, args=(): failed_attempts.append(list(args)) or 127}):
             failed = self.tmp / "battlenet-request.00000000000000000004"
             later = self.tmp / "battlenet-request.00000000000000000005"
             failed.write_text("launch\nWTCG\n")
             later.write_text("launch\nOSI\n")
             self.assertFalse(BNET["serve_requests"]("/p/pfx", self.UP, str(self.tmp)))
+            self.assertEqual(failed_attempts, [["--exec=launch WTCG"]])
             self.assertTrue(failed.exists())
             self.assertTrue(later.exists())
         with mock.patch.dict(BNET, {"spawn": lambda exe, verb, args=(): calls.append((exe, verb, list(args))) or 0}):
