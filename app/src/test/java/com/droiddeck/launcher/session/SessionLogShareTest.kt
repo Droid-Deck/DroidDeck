@@ -44,6 +44,22 @@ class SessionLogShareTest {
             "rules $rules\n" + files.joinToString("") { val f = File(folder, it); "${f.length()}\t${f.lastModified()}\t$it\n" })
     }
 
+    @Test fun interruptedBenchmarkOnlyRecordingIsRecoveredForSharing() {
+        val context = RuntimeEnvironment.getApplication()
+        val directory = File(SessionFiles.logDirectory(context), SessionPerformanceLog.BENCHMARKS_DIR).apply { mkdirs() }
+        val base = "interrupted-test-${java.util.UUID.randomUUID()}"
+        val source = File(directory, ".$base.recording")
+        source.writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
+        try {
+            SessionPerformanceLog.recoverInterrupted(context)
+            assertFalse(source.exists())
+            assertTrue(directory.listFiles { file -> file.name.startsWith("$base-") && file.extension == "csv" }?.isNotEmpty() == true)
+        } finally {
+            source.delete()
+            directory.listFiles { file -> file.name.startsWith("$base-") && file.extension == "csv" }?.forEach { it.delete() }
+        }
+    }
+
     @Test fun aLogPastTheInMemoryCapIsStillScrubbedIntoTheZip() {
         val folder = tmp.newFolder("2026-10-18-01-steam")
         val line = ("x".repeat(1023) + "\n").toByteArray()

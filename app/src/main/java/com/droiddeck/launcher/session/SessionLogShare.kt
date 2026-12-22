@@ -13,6 +13,7 @@ import androidx.core.content.FileProvider
 import com.droiddeck.launcher.R
 import java.io.File
 import java.util.ArrayList
+import java.util.UUID
 
 object SessionLogShare {
     data class Details(val sizeBytes: Long, val modifiedAt: Long)
@@ -34,6 +35,31 @@ object SessionLogShare {
     }
 
     fun latest(context: Context): File? = sessions(context).lastOrNull()
+
+    fun performanceCsv(context: Context): File? {
+        SessionPerformanceLog.recoverInterrupted(context)
+        val sessionCsvs = sessions(context).mapNotNull { folder ->
+            File(folder, SessionPerformanceLog.FILE).takeIf { it.isFile }
+        }
+        val standaloneDir = File(SessionFiles.logDirectory(context), SessionPerformanceLog.BENCHMARKS_DIR)
+        val standaloneCsvs = standaloneDir.listFiles { file -> file.isFile && file.extension == "csv" }?.toList().orEmpty()
+        return (sessionCsvs + standaloneCsvs).maxByOrNull { it.lastModified() }
+    }
+
+    fun shareCsvIntent(context: Context, csv: File): Intent {
+        val directory = shareDir(context).apply { mkdirs() }
+        val shared = File(directory, "performance-benchmark-${System.currentTimeMillis()}-${UUID.randomUUID()}.csv")
+        csv.copyTo(shared, overwrite = false)
+        val uri = FileProvider.getUriForFile(context, context.packageName + ".logs", shared)
+        val send = Intent(Intent.ACTION_SEND)
+            .setType("text/csv")
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .putExtra(Intent.EXTRA_SUBJECT, shared.nameWithoutExtension)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = ClipData.newRawUri(shared.name, uri)
+        return Intent.createChooser(send, context.getString(R.string.logshare_chooser))
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
 
     fun sessions(context: Context): List<File> {
         val current = SessionPaths.current()?.takeIf { it.isDirectory && SessionPaths.isSessionFolder(it) }
@@ -77,7 +103,7 @@ object SessionLogShare {
     }
 
 
-    fun zipFolder(context: Context, folder: File, out: File = shareDir(context), onProgress: ((Float) -> Unit)? = null): File? {
+    fun zipFolder(context: Context, folder: File, out: File = File(shareDir(context), "session-${System.currentTimeMillis()}-${UUID.randomUUID()}"), onProgress: ((Float) -> Unit)? = null): File? {
         return SessionArtifacts.keeping(folder) { EnhancedSessionLogShare.createLegacy(context, folder, onProgress, out) }
     }
 

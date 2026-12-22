@@ -109,6 +109,9 @@ internal class FrameStats {
     }
 
     @Synchronized
+    fun sessionFrameCount(): Long = sessionFrames
+
+    @Synchronized
     fun sessionSeconds(nowNs: Long): Float = if (sessionStartNs == 0L) 0f else (nowNs - sessionStartNs) / 1e9f
 
     @Synchronized
@@ -165,6 +168,8 @@ internal class GameFrameFeed(
     private val clockControl: File? = null,
 ) {
     private var handle = 0L
+    private var cumulativePresentedFrames = 0L
+    private var hasMeasurements = false
     private var nextOpenNs = 0L
     private var lastRingFrameNs = 0L
     private var lastInfoNs = 0L
@@ -195,9 +200,11 @@ internal class GameFrameFeed(
 
     val live: Boolean get() = fromGamescope
 
+    @Synchronized
     fun poll(nowNs: Long): Boolean {
         val compositorAdded = compositorFrames != seenCompositorFrames
         seenCompositorFrames = compositorFrames
+        if (compositorAdded) hasMeasurements = true
         if (handle == 0L) {
             if (nowNs < nextOpenNs) {
 
@@ -213,6 +220,8 @@ internal class GameFrameFeed(
         }
         val n = HudFrames.nativePoll(handle, frametimes, times)
         if (n > 0) {
+            hasMeasurements = true
+            cumulativePresentedFrames += n
             var shift = guestClockShift(nowNs, SHIFT_NS)
             if (nowNs - (times[n - 1] + shift) > LIVE_NS) shift = guestClockShift(nowNs, SHIFT_RECHECK_NS)
             for (i in 0 until n) times[i] += shift
@@ -257,6 +266,10 @@ internal class GameFrameFeed(
         }
     }
 
+    @Synchronized
+    fun sessionFrameCount(): Long? = cumulativePresentedFrames.takeIf { hasMeasurements }
+
+    @Synchronized
     fun close() {
         fromGamescope = false
         if (handle != 0L) HudFrames.nativeClose(handle)

@@ -207,7 +207,7 @@ internal object EnhancedSessionLogShare {
             limits.maxFilesPerArchive < 1 || limits.maxBytesPerFile < 1 || limits.maxBytesTotal < 1) {
             return emptyList()
         }
-        val out = SessionLogShare.shareDir(context).apply { deleteRecursively(); mkdirs() }
+        val out = File(SessionLogShare.shareDir(context), "diagnostics-${System.currentTimeMillis()}-${java.util.UUID.randomUUID()}").apply { mkdirs() }
         val stageLease = acquireDiagnosticStage(context, out.name)
         val stage = stageLease.directory
         return try {
@@ -260,7 +260,7 @@ internal object EnhancedSessionLogShare {
         context: Context,
         folder: File,
         onProgress: ((Float) -> Unit)? = null,
-        outputDirectory: File = SessionLogShare.shareDir(context),
+        outputDirectory: File = File(SessionLogShare.shareDir(context), "session-${System.currentTimeMillis()}-${java.util.UUID.randomUUID()}"),
         limits: EnhancedShareLimits = EnhancedShareLimits(maxFilesPerArchive = 512),
     ): File? {
         if (!folder.isDirectory || Files.isSymbolicLink(folder.toPath()) ||
@@ -733,7 +733,7 @@ internal object EnhancedSessionLogShare {
         sessionScan.files.forEach { file ->
             val relative = file.toPath().toAbsolutePath().normalize()
                 .let { folder.toPath().toAbsolutePath().normalize().relativize(it).joinToString("/") }
-            if (relative == EnhancedDiagnostics.MANIFEST_FILE) return@forEach
+            if (relative == EnhancedDiagnostics.MANIFEST_FILE || relative == SessionPerformanceLog.FILE) return@forEach
             add(file, folder, "${folder.name}/$relative", "session")
         }
         val antiCheat = prefixRoots(context, EAC_LOG_DIR)

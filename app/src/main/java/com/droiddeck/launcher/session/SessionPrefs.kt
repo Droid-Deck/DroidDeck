@@ -1607,6 +1607,40 @@ object SessionPrefs {
         prefs(context).edit().putBoolean("detailedGraphicsLogs", on).apply()
     }
 
+    /** Opt-in host performance sampling for each session; disabled by default. */
+    fun performanceBenchmarkLogs(context: Context): Boolean =
+        prefs(context).getBoolean("performanceBenchmarkLogs", false)
+
+    fun setPerformanceBenchmarkLogs(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("performanceBenchmarkLogs", on).apply()
+        if (!on) SessionPerformanceLog.disable(context)
+    }
+
+    private val performanceBenchmarkIntervals = setOf(10, 20, 30, 60)
+
+    fun performanceBenchmarkIntervalSeconds(context: Context): Int =
+        prefs(context).getInt("performanceBenchmarkIntervalSeconds", 10)
+            .takeIf { it in performanceBenchmarkIntervals } ?: 10
+
+    fun setPerformanceBenchmarkIntervalSeconds(context: Context, seconds: Int) {
+        require(seconds in performanceBenchmarkIntervals)
+        prefs(context).edit().putInt("performanceBenchmarkIntervalSeconds", seconds).apply()
+    }
+
+    private val performanceBenchmarkMetricKeys = setOf("fps", "cpu", "gpu", "memory", "battery", "thermal", "display", "framegen")
+
+    fun performanceBenchmarkMetrics(context: Context): Set<String> =
+        prefs(context).getStringSet("performanceBenchmarkMetrics", null)
+            ?.filterTo(mutableSetOf()) { it in performanceBenchmarkMetricKeys }
+            ?: performanceBenchmarkMetricKeys
+
+    fun setPerformanceBenchmarkMetric(context: Context, key: String, on: Boolean) {
+        require(key in performanceBenchmarkMetricKeys)
+        val selected = performanceBenchmarkMetrics(context).toMutableSet()
+        if (on) selected.add(key) else selected.remove(key)
+        prefs(context).edit().putStringSet("performanceBenchmarkMetrics", selected).apply()
+    }
+
     internal fun gameDebugLogsEffective(
         context: Context,
         logs: Boolean = logsEnabled(context),

@@ -907,19 +907,26 @@ object SessionArtifacts {
         if (old.isNotEmpty()) Log.i(TAG, "deleted ${old.size} session folder(s) past the newest ${SessionPaths.KEEP_SESSIONS}")
     }
 
-    fun clearAll(context: Context): Int {
+    data class ClearResult(val sessionFolders: Int, val benchmarkCsvs: Int)
+
+    fun clearAll(context: Context): ClearResult {
         val current = SessionPaths.current()
         val gone = SessionPaths.sessionFolders(context).filter { it != current }
+        val sessionBenchmarkFiles = gone.associateWith { folder ->
+            File(folder, SessionPerformanceLog.FILE).takeIf { it.isFile }
+        }
         val tools = File(LinuxRuntime.logDir(context), SessionPaths.TOOLS_DIR)
         var cleared = 0
         deleteFolders(gone + listOf(tools)) { dir ->
             com.droiddeck.launcher.core.FileUtils.delete(dir)
             if (dir != tools) cleared++
         }
-        Log.i(TAG, "cleared $cleared session folder(s)")
-        return cleared
+        val sessionBenchmarkCsvs = sessionBenchmarkFiles.count { (_, csv) -> csv != null && !csv.exists() }
+        val standaloneBenchmarkCsvs = SessionPerformanceLog.clearStandalone(context)
+        val benchmarkCsvs = sessionBenchmarkCsvs + standaloneBenchmarkCsvs
+        Log.i(TAG, "cleared $cleared session folder(s) and $benchmarkCsvs benchmark CSV(s)")
+        return ClearResult(cleared, benchmarkCsvs)
     }
-
     private fun bootedAt(): Long = System.currentTimeMillis() - android.os.SystemClock.elapsedRealtime()
 
     internal fun restartNote(sessionStartedAt: Long, bootedAt: Long): String? {

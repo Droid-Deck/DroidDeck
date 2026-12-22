@@ -1128,6 +1128,24 @@
     <string name="setup_agent_commands" translatable="false">droiddeckctl</string>
     <string name="setup_agent_commands_hint">Allow command-line control of DroidDeck sessions, input, and logs.</string>
     <string name="setup_graphics_logs">Detailed graphics logs</string>
+    <string name="setup_performance_benchmark_logs">Session performance benchmark log</string>
+    <string name="setup_performance_benchmark_logs_hint">Record device performance and game FPS/frametime in a session CSV. Turning this off stops and discards the active recording; turning it on applies to the next session. The CSV is retained separately when session logs are off.</string>
+    <string name="setup_performance_benchmark_interval">Measurement interval</string>
+    <string name="setup_performance_benchmark_interval_hint">Choose how often a benchmark row is written. Frame collection continues in the background for accurate FPS statistics.</string>
+    <string name="setup_performance_benchmark_interval_seconds">%1$d seconds</string>
+    <string name="setup_performance_benchmark_metric_hint">Include this group of measurements in the session CSV.</string>
+    <string name="setup_performance_benchmark_metric_fps">FPS and frametime</string>
+    <string name="setup_performance_benchmark_metric_cpu">CPU usage and clocks</string>
+    <string name="setup_performance_benchmark_metric_gpu">GPU usage and clocks</string>
+    <string name="setup_performance_benchmark_metric_memory">Memory and process usage</string>
+    <string name="setup_performance_benchmark_metric_battery">Battery and power</string>
+    <string name="setup_performance_benchmark_metric_thermal">Thermal status and throttling</string>
+    <string name="setup_performance_benchmark_metric_display">Display and session details</string>
+    <string name="setup_performance_benchmark_metric_framegen">Frame generation</string>
+    <string name="setup_performance_benchmark_csv">Share performance CSV</string>
+    <string name="setup_performance_benchmark_csv_hint">Share the latest session performance benchmark as a CSV file.</string>
+    <string name="setup_performance_benchmark_csv_missing">No performance CSV is available yet. Start a session with performance logging enabled.</string>
+    <string name="main_logs_cleared_details">Cleared %1$d session folder(s) and %2$d benchmark CSV(s).</string>
     <string name="setup_steam_gpu_drawing">Steam interface: GPU drawing</string>
     <string name="setup_steam_gpu_drawing_hint">With the Xclipse driver pair, Steam draws its pages in software (GPU drawing showed broken tiles). Turn on for a faster Steam interface if it looks right on this phone.</string>
     <string name="drivers_built_on">built %1$s</string>

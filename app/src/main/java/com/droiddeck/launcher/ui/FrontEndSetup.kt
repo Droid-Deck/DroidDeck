@@ -92,6 +92,17 @@ import com.droiddeck.launcher.stores.download.StoreDownloadTier
 import com.droiddeck.launcher.R
 
 
+private val PERFORMANCE_BENCHMARK_METRICS = listOf(
+    "fps" to R.string.setup_performance_benchmark_metric_fps,
+    "cpu" to R.string.setup_performance_benchmark_metric_cpu,
+    "gpu" to R.string.setup_performance_benchmark_metric_gpu,
+    "memory" to R.string.setup_performance_benchmark_metric_memory,
+    "battery" to R.string.setup_performance_benchmark_metric_battery,
+    "thermal" to R.string.setup_performance_benchmark_metric_thermal,
+    "display" to R.string.setup_performance_benchmark_metric_display,
+    "framegen" to R.string.setup_performance_benchmark_metric_framegen,
+)
+
 internal enum class CheckState { OK, WARN, BUSY }
 
 private val OVERVIEW_TAB = SettingsSection.OVERVIEW.ordinal
@@ -175,6 +186,7 @@ internal fun SetupPanel(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     var hideHomeFromRecents by remember { mutableStateOf(com.droiddeck.launcher.core.AppUiPrefs.hideHomeFromRecents(ctx)) }
+    var performanceBenchmarkMetrics by remember { mutableStateOf(SessionPrefs.performanceBenchmarkMetrics(ctx)) }
     var processLimitBusy by remember { mutableStateOf(false) }
     var processLimitMessage by remember { mutableStateOf<String?>(null) }
     val setProcessLimit: (Boolean) -> Unit = { enabled ->
@@ -805,9 +817,32 @@ internal fun SetupPanel(
                             ) { a.onGameDebugLogs() }
                             if (DeveloperTools.on) ToggleRow(host, "vacdiag", stringResource(R.string.setup_vac_diag), stringResource(R.string.setup_vac_diag_hint), s.vacDiagnostics, sideBySide = true) { a.onVacDiagnostics() }
                             if (DeveloperTools.on) ToggleRow(host, "graphics-logs", stringResource(R.string.setup_graphics_logs), stringResource(R.string.setup_graphics_logs_hint), s.graphicsLogs, sideBySide = true) { a.onGraphicsLogs() }
+                            if (DeveloperTools.on) ToggleRow(host, "performance-benchmark-logs", stringResource(R.string.setup_performance_benchmark_logs), stringResource(R.string.setup_performance_benchmark_logs_hint), s.performanceBenchmarkLogs, sideBySide = true) { a.onPerformanceBenchmarkLogs() }
+                            if (DeveloperTools.on && s.performanceBenchmarkLogs) ChoiceRow(
+                                host, "performance-benchmark-interval", stringResource(R.string.setup_performance_benchmark_interval),
+                                stringResource(R.string.setup_performance_benchmark_interval_hint),
+                                listOf(10, 20, 30, 60).map { it to stringResource(R.string.setup_performance_benchmark_interval_seconds, it) },
+                                s.performanceBenchmarkIntervalSeconds, sideBySide = true, onPick = a.onPerformanceBenchmarkIntervalSeconds,
+                            )
+                            if (DeveloperTools.on && s.performanceBenchmarkLogs) {
+                                for ((key, label) in PERFORMANCE_BENCHMARK_METRICS) ToggleRow(
+                                    host, "performance-benchmark-metric-$key", stringResource(label),
+                                    stringResource(R.string.setup_performance_benchmark_metric_hint),
+                                    key in performanceBenchmarkMetrics, sideBySide = true,
+                                ) { enabled ->
+                                    SessionPrefs.setPerformanceBenchmarkMetric(ctx, key, enabled)
+                                    performanceBenchmarkMetrics = SessionPrefs.performanceBenchmarkMetrics(ctx)
+                                }
+                            }
                             if (DeveloperTools.on && !s.adreno && com.droiddeck.launcher.session.SessionPrefs.steamGpuCompositingAllowed()) ToggleRow(host, "steam-gpu-drawing", stringResource(R.string.setup_steam_gpu_drawing), stringResource(R.string.setup_steam_gpu_drawing_hint), s.steamGpuDrawing, sideBySide = true) { a.onSteamGpuDrawing() }
                         }
                         SettingsGroup(stringResource(R.string.dev_group_log_files)) {
+                            if (s.performanceBenchmarkLogs) ActionRow(
+                                stringResource(R.string.setup_performance_benchmark_csv),
+                                stringResource(R.string.setup_performance_benchmark_csv_hint),
+                                stringResource(R.string.drawer_share_logs), a.onSharePerformanceBenchmarkCsv,
+                                sideBySide = true,
+                            )
                             ActionRow(stringResource(R.string.setup_latest_logs), stringResource(R.string.drawer_logs_hint), stringResource(R.string.drawer_share_logs), a.onShareLogs,
                                 progress = com.droiddeck.launcher.session.SessionLogShare.progress, sideBySide = true)
                             ActionRow(

@@ -69,6 +69,27 @@ class SessionLogShareZipTest {
         }
     }
 
+    @Test fun ordinaryArchivesExcludeBenchmarkCsvsAndUseUniquePaths() {
+        SessionLogShare.clear(app)
+        val session = File(LinuxRuntime.logDir(app), "2026-11-04-01-steam").apply { mkdirs() }
+        try {
+            File(session, "session.log").writeText("booted")
+            File(session, SessionPerformanceLog.FILE).writeText("benchmark")
+            val first = SessionLogShare.zipFolder(app, session)!!
+            val second = SessionLogShare.zipFolder(app, session)!!
+            assertTrue(first.parentFile != second.parentFile)
+            listOf(first, second).forEach { zip ->
+                ZipFile(zip).use { archive ->
+                    assertNotNull(archive.getEntry("${session.name}/session.log"))
+                    assertFalse(archive.entries().toList().any { it.name.endsWith(SessionPerformanceLog.FILE) })
+                }
+            }
+        } finally {
+            SessionLogShare.clear(app)
+            session.deleteRecursively()
+        }
+    }
+
     @Test fun anArchiveCanBeWrittenOutsideTheShareFolder() {
         SessionLogShare.clear(app)
         val session = File(LinuxRuntime.logDir(app), "2026-11-03-01-steam").apply { mkdirs() }
