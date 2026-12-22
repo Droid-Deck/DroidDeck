@@ -2566,6 +2566,8 @@
     <string name="cmgr_nightly_replaced">Muat turun gagal: binaan nightly ini mungkin telah diganti dengan yang lebih baharu. Segarkan semula senarai dan cuba lagi.</string>
     <string name="cmgr_list_predates_checksums">Senarai pakej ini mendahului checksum - segarkan dan cuba lagi</string>
     <string name="cmgr_checksum_mismatch">Checksum tidak sepadan</string>
+    <string name="cmgr_recovery_mismatch">Tidak dapat disahkan bahawa muat turun ini sepadan dengan pakej yang dipilih. Kosongkan tetapan khusus permainan atau pulihkan komponen asal sebelum memuat turun pengganti.</string>
+    <string name="cmgr_saved_session">Keadaan disimpan mungkin masih menggunakan fail ini. Muatkan setiap keadaan disimpan, simpan dalam permainan dan tamatkan sesi. Kemudian cuba lagi.</string>
     <string name="sprefs_upscaler_linear">Linear</string>
     <string name="sprefs_upscaler_nearest">Terdekat</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (kualiti)</string>
@@ -4283,6 +4285,7 @@
     <string name="wow_chat_voice">Taip dengan suara</string>
     <string name="wow_chat_remember">Ingat pilihan ini</string>
     <string name="wow_chat_ask">Tanya setiap kali</string>
+    <string name="wow_chat_game">Taip dalam permainan</string>
     <string name="wow_chat_send">Hantar</string>
     <string name="wow_chat_listening">Mendengar…</string>
     <string name="wow_chat_voice_unavailable">Taip dengan suara tidak tersedia pada peranti ini.</string>

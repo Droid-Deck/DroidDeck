@@ -2592,6 +2592,8 @@
     <string name="cmgr_nightly_replaced">Download mislykkedes: denne nightly kan være erstattet af en nyere build. Opdater listen, og prøv igen.</string>
     <string name="cmgr_list_predates_checksums">Denne pakkeliste er ældre end tjeksummer - opdater den, og forsøg igen</string>
     <string name="cmgr_checksum_mismatch">Tjeksum stemmer ikke</string>
+    <string name="cmgr_recovery_mismatch">Det kan ikke bekræftes, at denne download svarer til den valgte pakke. Ryd spillets tilsidesættelse, eller gendan den originale komponent, før du henter en erstatning.</string>
+    <string name="cmgr_saved_session">En gemt tilstand kan stadig bruge disse filer. Indlæs hver gemt tilstand, gem i spillet, og afslut sessionen. Prøv derefter igen.</string>
     <string name="sprefs_upscaler_linear">Lineær</string>
     <string name="sprefs_upscaler_nearest">Nærmeste</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (kvalitet)</string>
@@ -4314,6 +4316,7 @@
     <string name="wow_chat_voice">Stemmeindtastning</string>
     <string name="wow_chat_remember">Husk dette valg</string>
     <string name="wow_chat_ask">Spørg hver gang</string>
+    <string name="wow_chat_game">Indtastning i spillet</string>
     <string name="wow_chat_send">Send</string>
     <string name="wow_chat_listening">Lytter…</string>
     <string name="wow_chat_voice_unavailable">Stemmeindtastning er ikke tilgængelig på denne enhed.</string>

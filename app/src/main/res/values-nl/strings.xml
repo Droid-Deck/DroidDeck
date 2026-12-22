@@ -2592,6 +2592,8 @@
     <string name="cmgr_nightly_replaced">Download mislukt: deze nightly is mogelijk vervangen door een nieuwere build. Vernieuw de lijst en probeer het opnieuw.</string>
     <string name="cmgr_list_predates_checksums">Deze pakketlijst is ouder dan de checksums - vernieuw de lijst en probeer het opnieuw</string>
     <string name="cmgr_checksum_mismatch">Checksum komt niet overeen</string>
+    <string name="cmgr_recovery_mismatch">Kan niet bevestigen dat deze download overeenkomt met het geselecteerde pakket. Wis de instelling voor het spel of herstel het originele onderdeel voordat je een vervanging downloadt.</string>
+    <string name="cmgr_saved_session">Een opgeslagen status gebruikt deze bestanden mogelijk nog. Laad elke opgeslagen status, sla op in het spel en sluit de sessie af. Probeer het daarna opnieuw.</string>
     <string name="sprefs_upscaler_linear">Lineair</string>
     <string name="sprefs_upscaler_nearest">Dichtstbijzijnde</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (kwaliteit)</string>
@@ -4314,6 +4316,7 @@
     <string name="wow_chat_voice">Spraakinvoer</string>
     <string name="wow_chat_remember">Deze keuze onthouden</string>
     <string name="wow_chat_ask">Elke keer vragen</string>
+    <string name="wow_chat_game">Invoer in het spel</string>
     <string name="wow_chat_send">Verzenden</string>
     <string name="wow_chat_listening">Luisteren…</string>
     <string name="wow_chat_voice_unavailable">Spraakinvoer is niet beschikbaar op dit apparaat.</string>

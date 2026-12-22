@@ -2610,6 +2610,8 @@
     <string name="cmgr_nightly_replaced">Download non riuscito: questa build nightly potrebbe essere stata sostituita da una più recente. Aggiorna l’elenco e riprova.</string>
     <string name="cmgr_list_predates_checksums">Questo elenco di pacchetti è anteriore ai checksum - aggiornalo e riprova</string>
     <string name="cmgr_checksum_mismatch">Checksum non corrispondente</string>
+    <string name="cmgr_recovery_mismatch">Non è possibile confermare che questo download corrisponda al pacchetto selezionato. Rimuovi l’impostazione specifica del gioco o ripristina il componente originale prima di scaricare un sostituto.</string>
+    <string name="cmgr_saved_session">Uno stato salvato può ancora usare questi file. Carica ogni stato salvato, salva nel gioco e chiudi la sessione. Poi riprova.</string>
     <string name="sprefs_upscaler_linear">Lineare</string>
     <string name="sprefs_upscaler_nearest">Più vicino</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (qualità)</string>
@@ -4354,6 +4356,7 @@
     <string name="wow_chat_voice">Digitazione vocale</string>
     <string name="wow_chat_remember">Ricorda questa scelta</string>
     <string name="wow_chat_ask">Chiedi ogni volta</string>
+    <string name="wow_chat_game">Digitazione nel gioco</string>
     <string name="wow_chat_send">Invia</string>
     <string name="wow_chat_listening">In ascolto…</string>
     <string name="wow_chat_voice_unavailable">La digitazione vocale non è disponibile su questo dispositivo.</string>

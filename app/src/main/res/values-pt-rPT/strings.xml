@@ -2624,6 +2624,8 @@
     <string name="cmgr_nightly_replaced">A transferência falhou: esta versão nightly pode ter sido substituída por uma mais recente. Atualize a lista e tente novamente.</string>
     <string name="cmgr_list_predates_checksums">Esta lista de pacotes é anterior às somas de verificação - atualize-a e tente novamente</string>
     <string name="cmgr_checksum_mismatch">A soma de verificação não corresponde</string>
+    <string name="cmgr_recovery_mismatch">Não é possível confirmar que esta transferência corresponde ao pacote selecionado. Remova a definição específica do jogo ou restaure o componente original antes de transferir um substituto.</string>
+    <string name="cmgr_saved_session">Um estado guardado ainda pode usar estes ficheiros. Carregue cada estado guardado, guarde dentro do jogo e termine a sessão. Depois tente novamente.</string>
     <string name="sprefs_upscaler_linear">Linear</string>
     <string name="sprefs_upscaler_nearest">Mais próximo</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (qualidade)</string>
@@ -4368,6 +4370,7 @@
     <string name="wow_chat_voice">Escrita por voz</string>
     <string name="wow_chat_remember">Lembrar esta escolha</string>
     <string name="wow_chat_ask">Perguntar sempre</string>
+    <string name="wow_chat_game">Escrever no jogo</string>
     <string name="wow_chat_send">Enviar</string>
     <string name="wow_chat_listening">A ouvir…</string>
     <string name="wow_chat_voice_unavailable">A escrita por voz não está disponível neste dispositivo.</string>

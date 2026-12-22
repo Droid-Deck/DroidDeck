@@ -2688,6 +2688,8 @@
     <string name="cmgr_nightly_replaced">Falló la descarga: es posible que esta compilación nocturna se haya reemplazado por una más nueva. Actualiza la lista e inténtalo de nuevo.</string>
     <string name="cmgr_list_predates_checksums">Esta lista de paquetes es anterior a las sumas de verificación - actualízala e inténtalo de nuevo</string>
     <string name="cmgr_checksum_mismatch">La suma de verificación no coincide</string>
+    <string name="cmgr_recovery_mismatch">No se puede confirmar que esta descarga coincida con el paquete seleccionado. Quita la configuración específica del juego o restaura el componente original antes de descargar un reemplazo.</string>
+    <string name="cmgr_saved_session">Un estado guardado todavía puede usar estos archivos. Carga cada estado guardado, guarda dentro del juego y cierra la sesión. Después, vuelve a intentarlo.</string>
     <string name="sprefs_upscaler_linear">Lineal</string>
     <string name="sprefs_upscaler_nearest">Más cercano</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (calidad)</string>
@@ -4354,6 +4356,7 @@
     <string name="wow_chat_voice">Dictado por voz</string>
     <string name="wow_chat_remember">Recordar esta selección</string>
     <string name="wow_chat_ask">Preguntar cada vez</string>
+    <string name="wow_chat_game">Escribir en el juego</string>
     <string name="wow_chat_send">Enviar</string>
     <string name="wow_chat_listening">Escuchando…</string>
     <string name="wow_chat_voice_unavailable">El dictado por voz no está disponible en este dispositivo.</string>

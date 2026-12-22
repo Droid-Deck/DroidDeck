@@ -2566,6 +2566,8 @@
     <string name="cmgr_nightly_replaced">다운로드 실패: 이 나이틀리 빌드가 더 새로운 빌드로 교체되었을 수 있습니다. 목록을 새로 고친 후 다시 시도하세요.</string>
     <string name="cmgr_list_predates_checksums">이 패키지 목록은 체크섬 도입 이전의 것입니다. 새로 고친 후 다시 시도하세요</string>
     <string name="cmgr_checksum_mismatch">체크섬 불일치</string>
+    <string name="cmgr_recovery_mismatch">이 다운로드가 선택한 패키지와 일치하는지 확인할 수 없습니다. 대체 파일을 다운로드하기 전에 게임별 설정을 지우거나 원래 구성 요소를 복원하세요.</string>
+    <string name="cmgr_saved_session">저장된 상태가 아직 이 파일을 사용할 수 있습니다. 저장된 상태를 각각 불러와 게임 안에서 저장하고 세션을 종료한 다음 다시 시도하세요.</string>
     <string name="sprefs_upscaler_linear">선형</string>
     <string name="sprefs_upscaler_nearest">최근접</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR(품질)</string>
@@ -4283,6 +4285,7 @@
     <string name="wow_chat_voice">음성 입력</string>
     <string name="wow_chat_remember">이 선택 기억하기</string>
     <string name="wow_chat_ask">매번 묻기</string>
+    <string name="wow_chat_game">게임 내 입력</string>
     <string name="wow_chat_send">보내기</string>
     <string name="wow_chat_listening">듣는 중…</string>
     <string name="wow_chat_voice_unavailable">이 기기에서는 음성 입력을 사용할 수 없습니다.</string>
