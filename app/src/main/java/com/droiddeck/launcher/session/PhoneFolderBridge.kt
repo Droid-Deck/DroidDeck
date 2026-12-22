@@ -110,6 +110,7 @@ class PhoneFolderBridge private constructor(
         sizes.shutdownNow()
         runCatching { pool.awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS) }
         rescuing.toList().forEach { runCatching { keepAll(File(it)) } }
+        synchronized(retired) { while (retired.isNotEmpty()) keepWritten(retired.removeFirst()) }
         written.values.forEach { it.close() }
         written.clear()
         synchronized(keptFds) {
@@ -138,6 +139,10 @@ class PhoneFolderBridge private constructor(
             var file: ParcelFileDescriptor? = null
             if (unfinished.isNotEmpty()) synchronized(unfinished) { retryUnfinished() }
             val errno = if (line == null) OsConstants.EILSEQ else try {
+                when (fields[0]) {
+                    "OPEN", "UNLINK", "RMDIR" -> awaitPublished(fields[1])
+                    "RENAME", "RENAME_NOREPLACE" -> { awaitPublished(fields[1]); awaitPublished(fields[2]) }
+                }
                 when (fields[0]) {
                     "OPEN" -> open(fields[1], fields[2].toInt(), out = { file = it })
                     "LIST" -> list(fields[1])
@@ -392,68 +397,203 @@ class PhoneFolderBridge private constructor(
             keepAside(file)
             return
         }
-        // copied again when a program wrote it meanwhile
-        while (!rescueFile(root, parent, file)) Log.i(TAG, "phone folder: ${file.path} changed while it was copied to the phone")
+        // copied again when a program wrote it meanwhile, over the copy there is
+        val copy = RescueCopy()
+        while (!rescueFile(root, parent, file, copy)) Log.i(TAG, "phone folder: ${file.path} changed while it was copied to the phone")
     }
+
+    private class RescueCopy { var doc: Uri? = null }
 
     private fun writtenState(st: android.system.StructStat) = listOf(st.st_dev, st.st_ino, st.st_size, st.st_mtim.tv_sec, st.st_mtim.tv_nsec)
 
-    /** [rescueInto] of a file; false when a program changed it or opened it again before it was taken out of the shadow tree. */
-    private fun rescueFile(root: Root, parent: Uri, file: File): Boolean {
+    /**
+     * [rescueInto] of a file; false when a program wrote it before the copy was given its name. It gets it only once no
+     * program can write the file any more: none has it open for writing, which a lease of the kernel's tells and keeps so
+     * ([Lease]), and by its name it can no longer be opened (RESCUED_MODE), but through the bridge, which waits ([publishing]).
+     */
+    private fun rescueFile(root: Root, parent: Uri, file: File, copy: RescueCopy): Boolean {
         fun state() = runCatching { Os.lstat(file.path) }.getOrNull()
+        fun changes(st: android.system.StructStat) = writtenState(st) + listOf(st.st_ctim.tv_sec, st.st_ctim.tv_nsec)
+        val found = state() ?: return true
+        val folder = DocumentsContract.getDocumentId(parent).removePrefix(root.folder.docId).trimStart('/')
+        val stopped = found.st_mode and 0xfff == RESCUED_MODE
+        val mode = if (stopped) OWNER_RW else found.st_mode and 0xfff
+        if (stopped) Os.chmod(file.path, mode)
+        // the app was stopped after the copy got its name: it is that one
+        if (stopped && copy.doc == null) copy.doc = sameOnPhone(root, folder, file)
         // the program may still be writing it: copied once no process has it open and it is not changing
-        var last = writtenState(state() ?: return true)
+        var last = changes(state() ?: return true)
         while (true) {
             Thread.sleep(RESCUE_TICK_MS)
             if (closed) throw InterruptedException()
             val now = state() ?: return true
-            val seen = writtenState(now)
+            val seen = changes(now)
             if (seen == last && !openElsewhere(now)) break
             last = seen
         }
-        fun asCopied(st: android.system.StructStat?) = st != null && writtenState(st) == last && !openElsewhere(st)
-        // it has its name once it is whole; until then the journal says it is only a part
-        val folder = DocumentsContract.getDocumentId(parent).removePrefix(root.folder.docId).trimStart('/')
-        val part = stagingName()
-        val entry = journal(root, "RESCUING", part, folder, folder, file.name, file.name)
+        val done = java.util.concurrent.CountDownLatch(1)
+        publishing[file.path] = done
+        var input: FileDescriptor? = null
+        var entry: String? = null
         var made: Uri? = null
         fun drop() {
             made?.let { runCatching { DocumentsContract.deleteDocument(resolver, it) } }
             settle(entry)
         }
-        val doc = try {
-            val uri = DocumentsContract.createDocument(resolver, parent, mimeOf(part), part) ?: throw FileNotFoundException(file.path)
-            made = uri
-            resolver.openFileDescriptor(uri, "w")?.use { out ->
-                java.io.FileInputStream(file).use { input -> java.io.FileOutputStream(out.fileDescriptor).use { input.copyTo(it) } }
-            } ?: throw FileNotFoundException(file.path)
-            if (!asCopied(state())) {
-                drop()
-                return false
+        try {
+            val fd = Os.open(file.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC, 0)
+            input = fd
+            // it has its name once it is whole; until then the journal says it is only a part
+            val part = stagingName()
+            val target = copy.doc ?: run {
+                entry = journal(root, "RESCUING", part, folder, folder, file.name, file.name)
+                (DocumentsContract.createDocument(resolver, parent, mimeOf(part), part) ?: throw FileNotFoundException(file.path)).also { made = it }
             }
-            // never over a file of the phone's: the provider gives a name it does not have yet
-            (DocumentsContract.renameDocument(resolver, uri, file.name) ?: throw FileNotFoundException(file.path)).also { settle(entry) }
+            resolver.openFileDescriptor(target, "wt")?.use { out ->
+                java.io.FileInputStream(file).use { from -> java.io.FileOutputStream(out.fileDescriptor).use { from.copyTo(it) } }
+            } ?: throw FileNotFoundException(file.path)
+            Lease(fd).use { lease ->
+                if (!lease.taken || changes(Os.fstat(fd)) != last) {
+                    drop()
+                    return false
+                }
+                Os.fchmod(fd, RESCUED_MODE)
+                var replaced = false
+                try {
+                    // a program that was opening it when its mode changed is at the lease by then
+                    Thread.sleep(OPENING_MS)
+                    if (!lease.kept()) {
+                        drop()
+                        return false
+                    }
+                    if (copy.doc == null) {
+                        // never over a file of the phone's: the provider gives a name it does not have yet
+                        copy.doc = DocumentsContract.renameDocument(resolver, target, file.name) ?: throw FileNotFoundException(file.path)
+                        made = null
+                        settle(entry)
+                    }
+                    if (!lease.kept()) return false
+                    val savedAs = DocumentsContract.getDocumentId(copy.doc).removePrefix(root.folder.docId).trimStart('/')
+                    val rel = file.path.removePrefix(root.shadow.path + "/")
+                    Log.i(TAG, "phone folder: put ${file.path} that a program made on the phone as $savedAs")
+                    if (nameOf(savedAs) != file.name) notice(root, rel, savedAs)
+                    val there = if (savedAs == rel) query(root, rel) else null
+                    changing(file.parentFile!!) { if (there == null) discard(file) else replaceRescued(file, there) }
+                    replaced = true
+                    retire(root, rel, fd)
+                    input = null
+                } finally {
+                    if (!replaced) runCatching { Os.fchmod(fd, mode) }
+                }
+            }
+        } catch (e: InterruptedException) {
+            drop()
+            throw e
         } catch (e: Exception) {
             drop()
             Log.w(TAG, "phone folder: could not copy ${file.path} to the phone", e)
             keepAside(file)
-            return true
+        } finally {
+            input?.let { runCatching { Os.close(it) } }
+            publishing.remove(file.path)
+            done.countDown()
         }
-        val savedAs = DocumentsContract.getDocumentId(doc).removePrefix(root.folder.docId).trimStart('/')
-        val rel = file.path.removePrefix(root.shadow.path + "/")
-        Log.i(TAG, "phone folder: put ${file.path} that a program made on the phone as $savedAs")
-        if (nameOf(savedAs) != file.name) notice(root, rel, savedAs)
-        return changing(file.parentFile!!) {
-            // under a name no program opens, what is written to it can no longer change unseen
-            val taken = File(file.parentFile, ".dd-part-" + UUID.randomUUID())
-            ours(taken)
-            ours(file)
-            when {
-                !file.renameTo(taken) -> { keepAside(file); true }
-                asCopied(runCatching { Os.lstat(taken.path) }.getOrNull()) -> { discard(taken); true }
-                file.exists() || !taken.renameTo(file) -> { keepAside(taken); true }
-                else -> false
+        return true
+    }
+
+    /** The placeholder of [e] in the place of the file at [file], which is on the phone now: the name is there all the while. */
+    private fun replaceRescued(file: File, e: Entry) {
+        val part = File(file.parentFile, ".dd-part-" + UUID.randomUUID())
+        ours(part)
+        ours(file)
+        val fd = Os.open(part.path, OsConstants.O_CREAT or OsConstants.O_EXCL or OsConstants.O_WRONLY or OsConstants.O_CLOEXEC, 0)
+        try {
+            Os.ftruncate(fd, e.size)
+            if (e.modified > 0) part.setLastModified(e.modified)
+            putInPlace(part, file, fd)
+        } catch (x: Exception) {
+            Os.close(fd)
+            part.delete()
+            throw x
+        }
+        keep(file, fd)
+    }
+
+    /** The document in [folder] that a rescue of [file] made, by its name and all of its contents; null when there is none. */
+    private fun sameOnPhone(root: Root, folder: String, file: File): Uri? = runCatching {
+        val stem = file.name.substringBeforeLast('.')
+        children(root, folder).filter { !it.directory && it.size == file.length() && it.name.startsWith(stem) }
+            .map { docUri(root, if (folder.isEmpty()) it.name else "$folder/${it.name}") }
+            .firstOrNull { doc ->
+                resolver.openInputStream(doc)?.buffered()?.use { a ->
+                    file.inputStream().buffered().use { b ->
+                        var same = true
+                        while (same) {
+                            val x = a.read()
+                            same = x == b.read()
+                            if (x < 0) break
+                        }
+                        same
+                    }
+                } == true
             }
+    }.getOrNull()
+
+    /** A kernel lease on the file [fd] has open for reading: taken only while no one has it open for writing; who opens it so then waits. */
+    private inner class Lease(private val fd: FileDescriptor) : Closeable {
+        // null: there are none here
+        private val held: Boolean? = if (android.os.Build.VERSION.SDK_INT < 30) null else try {
+            // sent when another opens it: SIGIO, its default, would end the app
+            Os.fcntlInt(fd, F_SETSIG, SIGURG)
+            Os.fcntlInt(fd, F_SETLEASE, F_RDLCK)
+            true
+        } catch (e: ErrnoException) {
+            if (e.errno == OsConstants.EAGAIN) false else null.also { Log.w(TAG, "phone folder: no lease on a file a program left", e) }
+        }
+
+        val taken get() = held ?: !openElsewhere(Os.fstat(fd))
+
+        /** Whether no one has come to open it for writing since. */
+        fun kept(): Boolean = if (held == true && android.os.Build.VERSION.SDK_INT >= 30) Os.fcntlInt(fd, F_GETLEASE, 0) == F_RDLCK else taken
+
+        override fun close() {
+            if (held == true && android.os.Build.VERSION.SDK_INT >= 30) runCatching { Os.fcntlInt(fd, F_SETLEASE, F_UNLCK) }
+        }
+    }
+
+    private class Retired(val root: Root, val rel: String, val fd: FileDescriptor, val state: List<Long>)
+
+    // files that are on the phone now, until the session's programs have ended: what one still wrote to them is not lost
+    private val retired = java.util.ArrayDeque<Retired>()
+
+    private fun retire(root: Root, rel: String, fd: FileDescriptor) = synchronized(retired) {
+        retired += Retired(root, rel, fd, writtenState(Os.fstat(fd)))
+        if (retired.size > MAX_RETIRED) keepWritten(retired.removeFirst())
+    }
+
+    private fun keepWritten(r: Retired) {
+        try {
+            if (writtenState(Os.fstat(r.fd)) == r.state) return
+            val tree = File(shadowBase.parentFile, "phonefolders.late")
+            val file = File(tree, r.rel)
+            file.parentFile!!.mkdirs()
+            Os.lseek(r.fd, 0, OsConstants.SEEK_SET)
+            java.io.FileOutputStream(file).use { out -> java.io.FileInputStream(r.fd).copyTo(out) }
+            if (moveToRecovery(context, tree, r.root.folder.name, file)) tree.deleteRecursively()
+        } catch (e: Exception) {
+            Log.w(TAG, "phone folder: could not keep what was written late to ${r.rel}", e)
+        } finally {
+            runCatching { Os.close(r.fd) }
+        }
+    }
+
+    // the files whose copy is being made and given its name: what is asked of them waits for it
+    private val publishing = ConcurrentHashMap<String, java.util.concurrent.CountDownLatch>()
+
+    private fun awaitPublished(host: String) {
+        while (true) {
+            val (_, done) = publishing.entries.firstOrNull { (p, _) -> p == host || p.startsWith("$host/") }?.toPair() ?: return
+            done.await()
         }
     }
 
@@ -1171,6 +1311,18 @@ class PhoneFolderBridge private constructor(
         private const val DIR_MODE = 0b1_101_000_000
         private const val OPEN_DIR_MODE = 0b111_000_000
         private const val RESCUE_TICK_MS = 500L
+        private const val OPENING_MS = 50L
+        private const val MAX_RETIRED = 256
+        private const val OWNER_RW = 0b110_000_000
+        // not to be opened by its owner, and no placeholder's, which is 0
+        private const val RESCUED_MODE = 0b000_000_001
+        // fcntl(2); not in OsConstants
+        private const val F_SETSIG = 10
+        private const val F_SETLEASE = 1024
+        private const val F_GETLEASE = 1025
+        private const val F_RDLCK = 0
+        private const val F_UNLCK = 2
+        private const val SIGURG = 23
         private const val KEPT_FDS = 256
         private const val O_PATH = 0x200000 // not in OsConstants
 
