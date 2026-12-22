@@ -188,14 +188,9 @@ still leaves three fifths of zRAM for the client. It does not stop
 other swap use from crossing those lines: a game and launcher with enough memory of their own can
 still take free swap below 30.5% on such a device.
 
-When available memory drops to the forced level (below half the floor) and either falls below
-512 MiB or coincides with active memory stalls (at least 1% PSI) while a running game is
-confirmed focused in a non-desktop session, the monitor allows the background Steam client and
-hidden launchers alone (`_dd_client`) to compress down to a one-eighth reserve (at least 128 MiB),
-rather than leaving the idle client uncompressed into an `lmkd` kill when Android or the system UI
-already occupies more than three fifths of zRAM. Foreground or unknown-focus Steam, added
-background programs, proactive passes, session/game processes, and forced passes without low
-absolute headroom or stalls keep the two-fifths reserve.
+A forced pass keeps the same reserve. An exception that let it compress the client down to one
+eighth was tried on a 7.5 GiB device with zRAM filled past three fifths before the game started:
+the session ended after about the same amount of extra memory use with and without it.
 
 ## Measurements behind the levels
 
