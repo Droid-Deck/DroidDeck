@@ -242,6 +242,8 @@ static void route_tables_test(void) {
         const char *source = table_source(fileno(stream));
         size_t total = fread(text, 1, sizeof(text) - 1, stream);
         text[total] = 0;
+        require((fcntl(fileno(stream), F_GETFL) & O_ACCMODE) == O_RDONLY, "route table stream is read-only");
+        require(fwrite("X", 1, 1, stream) == 0, "route table stream refuses writes");
         require(strcmp(source, "link") || strstr(text, gateways[i]), "link table lists the default gateway");
         printf("%s ", source);
         fclose(stream);
@@ -1268,6 +1270,11 @@ ANDROID_ROUTE_TABLES = {
                   f"{ZERO_V6} 00 {ZERO_V6} 00 {ZERO_V6} ffffffff 00000001 00000000 00200200       lo\n",
 }
 
+REJECTED_ROUTE_TABLES = {
+    "route": ANDROID_ROUTE_TABLES["route"] + "lo\t00000000\t00000000\t0201\t0\t0\t0\t00000000\t0\t0\t0\n",
+    "ipv6_route": ANDROID_ROUTE_TABLES["ipv6_route"],
+}
+
 DEFAULT_ROUTE_TABLES = {
     "route": ANDROID_ROUTE_TABLES["route"] + "wlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n",
     "ipv6_route": ANDROID_ROUTE_TABLES["ipv6_route"]
@@ -1458,6 +1465,10 @@ class NetlinkPreloadTest(unittest.TestCase):
 
     def test_route_tables_without_a_default_route_answer_from_the_link(self):
         tables = self.route_tables("android-routes", ANDROID_ROUTE_TABLES)
+        self.assertEqual(["link"] * 4, self.run_program("route_tables", tables=tables))
+
+    def test_a_rejected_default_route_is_not_a_default_route(self):
+        tables = self.route_tables("rejected-routes", REJECTED_ROUTE_TABLES)
         self.assertEqual(["link"] * 4, self.run_program("route_tables", tables=tables))
 
     def test_route_tables_with_a_default_route_stay_real(self):

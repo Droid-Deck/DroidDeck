@@ -615,6 +615,17 @@ static FILE *synthesize(int table) {
     return out;
 }
 
+static int read_only_copy(FILE *f, int cloexec) {
+    char self[32];
+    snprintf(self, sizeof(self), "/proc/self/fd/%d", fileno(f));
+    int copy = open(self, O_RDONLY | cloexec);
+    if (copy < 0 && fcntl(fileno(f), F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL) == 0) {
+        copy = fcntl(fileno(f), cloexec ? F_DUPFD_CLOEXEC : F_DUPFD, 0);
+    }
+    fclose(f);
+    return copy;
+}
+
 static int link_has_gateway(int family) {
     struct link link;
     if (!load_link(&link)) return 0;
@@ -629,7 +640,7 @@ static int default_route_line(const char *line, int table) {
     if (table == ROUTE_TABLE) {
         unsigned destination, gateway, mask;
         return sscanf(line, "%*s %x %x %x %*d %*d %*d %x", &destination, &gateway, &flags, &mask) == 4
-                && destination == 0 && mask == 0 && (flags & RTF_UP);
+                && destination == 0 && mask == 0 && (flags & RTF_UP) && !(flags & RTF_REJECT);
     }
     char destination[33];
     return sscanf(line, "%32s %x %*s %*x %*s %*x %*x %*x %x", destination, &prefix, &flags) == 3
@@ -676,9 +687,14 @@ static FILE *open_stream(fopen_fn real, const char *path, const char *mode, cons
     f = real(path, mode);
     if (f && table >= 0 && misses_default_route(fileno(f), table)) {
         FILE *link_table = synthesize(table);
-        if (link_table == NULL) return f;
+        int copy = link_table ? read_only_copy(link_table, strchr(mode, 'e') ? O_CLOEXEC : 0) : -1;
+        FILE *stream = copy >= 0 ? fdopen(copy, "r") : NULL;
+        if (stream == NULL) {
+            if (copy >= 0) close(copy);
+            return f;
+        }
         fclose(f);
-        return link_table;
+        return stream;
     }
     if (f || table < 0) return f;
     int saved = errno;
@@ -702,13 +718,7 @@ int dd_net_open(const char *path, int flags, int fd) {
         errno = saved;
         return fd;
     }
-    char self[32];
-    snprintf(self, sizeof(self), "/proc/self/fd/%d", fileno(f));
-    int copy = open(self, O_RDONLY | (flags & O_CLOEXEC));
-    if (copy < 0 && fcntl(fileno(f), F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL) == 0) {
-        copy = fcntl(fileno(f), flags & O_CLOEXEC ? F_DUPFD_CLOEXEC : F_DUPFD, 0);
-    }
-    fclose(f);
+    int copy = read_only_copy(f, flags & O_CLOEXEC);
     if (copy < 0) {
         errno = saved;
         return fd;
