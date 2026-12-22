@@ -552,6 +552,50 @@ class SessionInputPointerTest {
         }
     }
 
+    @Test fun lockedTouchMovesImmediatelyWithoutDeadzoneWhenScreenTapsDoNotClick() {
+        SessionState.mode = SessionService.MODE_STEAM
+        ReflectionHelpers.setField(activity, "pointerLocked", true)
+        ReflectionHelpers.setField(activity, "touchSlop", 24f)
+        ReflectionHelpers.setField(activity, "screenTapsClick", false)
+        ReflectionHelpers.setField(activity, "directTouchHold", DirectTouchHold(24f,
+            ReflectionHelpers.getField(activity, "pointerListener"),
+            ReflectionHelpers.getField(activity, "directTouchSink")))
+        val rect = android.graphics.RectF(0f, 0f, 1000f, 600f)
+        forwardTouchEvent(MotionEvent.ACTION_DOWN, 500f, 300f, rect)
+        forwardTouchEvent(MotionEvent.ACTION_MOVE, 502f, 301f, rect)
+        assertTrue(ReflectionHelpers.getField<Boolean>(activity, "lockedSwipeUsed"))
+        assertTrue(CompositorShadow.events.any { it.first == WaylandCompositor.SCENE_POINTER_DELTA && it.second > 0 })
+    }
+
+    @Test fun lockedTouchStillHonorsTouchSlopWhenScreenTapsClick() {
+        SessionState.mode = SessionService.MODE_STEAM
+        ReflectionHelpers.setField(activity, "pointerLocked", true)
+        ReflectionHelpers.setField(activity, "touchSlop", 24f)
+        ReflectionHelpers.setField(activity, "screenTapsClick", true)
+        ReflectionHelpers.setField(activity, "directTouchHold", DirectTouchHold(24f,
+            ReflectionHelpers.getField(activity, "pointerListener"),
+            ReflectionHelpers.getField(activity, "directTouchSink")))
+        val rect = android.graphics.RectF(0f, 0f, 1000f, 600f)
+        forwardTouchEvent(MotionEvent.ACTION_DOWN, 500f, 300f, rect)
+        forwardTouchEvent(MotionEvent.ACTION_MOVE, 502f, 301f, rect)
+        assertFalse(ReflectionHelpers.getField<Boolean>(activity, "lockedSwipeUsed"))
+        assertTrue(CompositorShadow.events.none { it.first == WaylandCompositor.SCENE_POINTER_DELTA })
+    }
+
+    private fun forwardTouchEvent(action: Int, x: Float, y: Float, rect: android.graphics.RectF): Boolean {
+        val event = MotionEvent.obtain(0L, 10L, action, x, y, 0)
+        return try {
+            ReflectionHelpers.callInstanceMethod(
+                activity,
+                "forwardTouch",
+                ReflectionHelpers.ClassParameter.from(MotionEvent::class.java, event),
+                ReflectionHelpers.ClassParameter.from(android.graphics.RectF::class.java, rect),
+            )
+        } finally {
+            event.recycle()
+        }
+    }
+
     private fun refresh() = invoke("refreshInputProfile")
     private fun invoke(name: String) = ReflectionHelpers.callInstanceMethod<Unit>(activity, name)
     private fun <T> state(name: String): MutableState<T> = ReflectionHelpers.getField(activity, "$name\$delegate")
