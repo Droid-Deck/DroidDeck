@@ -1,6 +1,6 @@
 """Set FOSSILIZE_CLI to the host CLI build directory and use glslc and a Vulkan 1.3 ICD.
 
-Set CAP_DRIVER to a Vulkan driver library to test a GPU with an older API version than the recording.
+Set CAP_DRIVER to a Mesa Vulkan driver library to test a GPU with an older API version than the recording.
 """
 import json
 import os
@@ -229,7 +229,7 @@ class OlderDriverTest(RecordedApplicationTest):
         self.environment["CAP_MINOR"] = "2"
         self.assertEqual(self.replay(self.download), (3, 3, 0, 0))
         entries = self.cache_entries()
-        self.assertTrue(entries)
+        self.assertTrue(entries, "CAP_DRIVER must be a Mesa driver")
         for path in self.root.glob("replayed*"):
             path.unlink()
         self.environment["CAP_MINOR"] = "3"
@@ -237,11 +237,21 @@ class OlderDriverTest(RecordedApplicationTest):
         self.assertEqual(self.cache_entries(), entries)
 
     def test_dead_worker_reports_the_signal(self):
-        for number, message in ((9, "killed by signal 9"), (11, r"exited with code 2 \| .*signal 11")):
+        for number, message in ((9, "killed by signal 9"), (11, "crashed with signal 11")):
             with self.subTest(signal=number):
                 run = self.run_replay(self.download, CAP_SIGNAL=str(number))
                 self.assertEqual(run.returncode, 1, run.stdout)
                 self.assertRegex(run.stdout, "Worker " + message)
+
+    def test_long_messages_keep_the_reason_of_every_dead_worker(self):
+        self.environment["CAP_FILL_STDERR"] = "1"
+        for number, message in ((9, "killed by signal 9"), (11, "crashed with signal 11")):
+            with self.subTest(signal=number):
+                run = self.run_replay(self.download, CAP_SIGNAL=str(number))
+                self.assertEqual(run.returncode, 1, run.stdout)
+                self.assertRegex(run.stdout, rf"Worker {message} \| \w+")
+                self.assertRegex(run.stdout, rf"Worker {message}\n")
+                self.assertNotIn("exited with", run.stdout)
 
 
 if __name__ == "__main__":

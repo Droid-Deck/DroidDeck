@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 typedef void (*function)(void);
 typedef function (*get_proc)(void *, const char *);
@@ -35,9 +36,25 @@ static function driver(const char *name)
 	return (function)dlsym(library, name);
 }
 
+static void fill_stderr(void)
+{
+	char line[192];
+	ssize_t written = 1;
+	for (int number = 0; number < 100000 && written > 0; number++)
+	{
+		memset(line, 'z', sizeof(line));
+		for (int digit = 0, id = getpid() * 6 + number % 6; digit < 12; digit++, id /= 10)
+			line[digit] = (char)('k' + id % 10);
+		line[sizeof(line) - 1] = '\n';
+		written = write(STDERR_FILENO, line, sizeof(line));
+	}
+}
+
 static void cap(uint32_t *version)
 {
 	const uint32_t limit = (1u << 22) | ((uint32_t)atoi(getenv("CAP_MINOR")) << 12) | 0xfff;
+	if (getenv("CAP_SIGNAL") && getenv("CAP_FILL_STDERR"))
+		fill_stderr();
 	if (getenv("CAP_SIGNAL"))
 		raise(atoi(getenv("CAP_SIGNAL")));
 	if (*version > limit)

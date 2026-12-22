@@ -41,7 +41,7 @@ index 0959422..e647f69 100644
  			}
  			break;
 diff --git a/cli/fossilize_replay_linux.hpp b/cli/fossilize_replay_linux.hpp
-index 4959674..9ac8945 100644
+index 4959674..035300a 100644
 --- a/cli/fossilize_replay_linux.hpp
 +++ b/cli/fossilize_replay_linux.hpp
 @@ -120,12 +120,16 @@ struct ProcessProgress
@@ -61,7 +61,11 @@ index 4959674..9ac8945 100644
  	bool process_shutdown(int wstatus);
  	bool start_child_process(vector<ProcessProgress> &siblings);
  	void parse_raw(const char *str);
-@@ -140,6 +144,8 @@ struct ProcessProgress
+@@ -137,9 +141,12 @@ struct ProcessProgress
+ 	uint32_t index = 0;
+ 	bool stopped = false;
+ 	bool expect_kill = false;
++	int crash_signal = 0;
  
  	char module_uuid_path[2 * VK_UUID_SIZE + 1] = {};
  	std::string parse_buffer;
@@ -70,7 +74,15 @@ index 4959674..9ac8945 100644
  };
  
  void ProcessProgress::parse_raw(const char *str)
-@@ -299,6 +305,84 @@ bool ProcessProgress::process_once()
+@@ -159,6 +166,7 @@ void ProcessProgress::parse(const char *cmd)
+ {
+ 	if (strncmp(cmd, "CRASH", 5) == 0)
+ 	{
++		crash_signal = atoi(cmd + 5);
+ 		// We crashed ... Set up a timeout in case the process hangs while trying to recover.
+ 		close_and_remove_epoll_entry(timer_fd);
+ 		timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC);
+@@ -299,6 +307,96 @@ bool ProcessProgress::process_once()
  	return true;
  }
  
@@ -126,25 +138,37 @@ index 4959674..9ac8945 100644
 +{
 +	finish_log_line();
 +	const bool failed = !WIFEXITED(wstatus) || WEXITSTATUS(wstatus) != 0;
-+	std::string report;
-+	if (WIFSIGNALED(wstatus))
-+		report = "killed by signal " + std::to_string(WTERMSIG(wstatus));
++	std::string reason;
++	if (crash_signal)
++		reason = "crashed with signal " + std::to_string(crash_signal);
++	else if (WIFSIGNALED(wstatus))
++		reason = "killed by signal " + std::to_string(WTERMSIG(wstatus));
 +	else if (failed)
-+		report = "exited with code " + std::to_string(WEXITSTATUS(wstatus));
++		reason = "exited with code " + std::to_string(WEXITSTATUS(wstatus));
 +	else
-+		report = "finished with messages";
++		reason = "finished with messages";
++	std::string report = reason;
 +	for (auto &line : log_lines)
 +		report += " | " + line;
 +	report += "\n";
 +	const bool silent = !failed && log_lines.empty();
 +	log_lines.clear();
++	crash_signal = 0;
 +	if (!Global::control_block || silent)
 +		return;
 +
 +	auto &block = *Global::control_block;
 +	futex_wrapper_lock(&block.futex_lock);
 +	const std::string log(block.worker_log, block.worker_log_size);
-+	if (log.find(report) == std::string::npos && report.size() <= sizeof(block.worker_log) - log.size())
++	constexpr size_t ReasonSpace = 256;
++	bool fits = log.size() + report.size() + ReasonSpace <= sizeof(block.worker_log);
++	const bool known = log.find(report) != std::string::npos;
++	if (failed && !known && !fits)
++	{
++		report = reason + "\n";
++		fits = log.find(report) == std::string::npos && log.size() + report.size() <= sizeof(block.worker_log);
++	}
++	if (!known && fits)
 +	{
 +		memcpy(block.worker_log + log.size(), report.data(), report.size());
 +		block.worker_log_size += report.size();
@@ -155,7 +179,7 @@ index 4959674..9ac8945 100644
  void ProcessProgress::begin_heartbeat()
  {
  	close_and_remove_epoll_entry(watchdog_timer_fd);
-@@ -338,6 +422,8 @@ bool ProcessProgress::process_shutdown(int wstatus)
+@@ -338,6 +436,8 @@ bool ProcessProgress::process_shutdown(int wstatus)
  {
  	// Flush out all messages we got.
  	while (process_once());
@@ -164,7 +188,7 @@ index 4959674..9ac8945 100644
  	parse_buffer.clear();
  	heartbeats = -1;
  
-@@ -351,6 +437,9 @@ bool ProcessProgress::process_shutdown(int wstatus)
+@@ -351,6 +451,9 @@ bool ProcessProgress::process_shutdown(int wstatus)
  	auto wait_pid = pid;
  	pid = -1;
  
@@ -174,7 +198,7 @@ index 4959674..9ac8945 100644
  	// If application exited in normal manner, we are done.
  	if (WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0)
  		return false;
-@@ -529,6 +618,10 @@ bool ProcessProgress::start_child_process(vector<ProcessProgress> &siblings)
+@@ -529,6 +632,10 @@ bool ProcessProgress::start_child_process(vector<ProcessProgress> &siblings)
  	if (pipe(input_fds) < 0)
  		return false;
  
@@ -185,7 +209,7 @@ index 4959674..9ac8945 100644
  	pid_t parent_pid = getpid();
  	pid_t new_pid = fork(); // Fork off a child.
  	if (new_pid > 0)
-@@ -552,6 +645,19 @@ bool ProcessProgress::start_child_process(vector<ProcessProgress> &siblings)
+@@ -552,6 +659,19 @@ bool ProcessProgress::start_child_process(vector<ProcessProgress> &siblings)
  			return false;
  		}
  
@@ -205,7 +229,7 @@ index 4959674..9ac8945 100644
  		return true;
  	}
  	else if (new_pid == 0)
-@@ -604,6 +710,12 @@ bool ProcessProgress::start_child_process(vector<ProcessProgress> &siblings)
+@@ -604,6 +724,12 @@ bool ProcessProgress::start_child_process(vector<ProcessProgress> &siblings)
  				close(sibling.watchdog_timer_fd);
  				sibling.watchdog_timer_fd = -1;
  			}
@@ -218,7 +242,7 @@ index 4959674..9ac8945 100644
  		}
  
  		// Override stdin/stdout.
-@@ -615,15 +727,11 @@ bool ProcessProgress::start_child_process(vector<ProcessProgress> &siblings)
+@@ -615,15 +741,11 @@ bool ProcessProgress::start_child_process(vector<ProcessProgress> &siblings)
  		close(crash_fds[1]);
  		close(input_fds[0]);
  
@@ -238,7 +262,7 @@ index 4959674..9ac8945 100644
  		}
  
  		// Run the slave process.
-@@ -1296,7 +1404,7 @@ static int run_master_process(const VulkanDevice::Options &opts,
+@@ -1296,7 +1418,7 @@ static int run_master_process(const VulkanDevice::Options &opts,
  			{
  				if (e.data.u32 <= POLL_VALUE_MAX_CHILD)
  				{
@@ -247,7 +271,7 @@ index 4959674..9ac8945 100644
  
  					if (e.data.u32 & 0x80000000u)
  					{
-@@ -1328,6 +1436,8 @@ static int run_master_process(const VulkanDevice::Options &opts,
+@@ -1328,6 +1450,8 @@ static int run_master_process(const VulkanDevice::Options &opts,
  							}
  						}
  					}
@@ -256,7 +280,7 @@ index 4959674..9ac8945 100644
  					else if (proc.crash_fd >= 0)
  					{
  						if (!proc.process_once())
-@@ -1387,7 +1497,7 @@ static int run_master_process(const VulkanDevice::Options &opts,
+@@ -1387,7 +1511,7 @@ static int run_master_process(const VulkanDevice::Options &opts,
  			}
  			else if (e.events & EPOLLERR)
  			{
@@ -265,20 +289,23 @@ index 4959674..9ac8945 100644
  				{
  					auto &proc = child_processes[e.data.u32 & 0x7fffffffu];
  					close_and_remove_epoll_entry(proc.crash_fd);
-@@ -1525,8 +1635,12 @@ static void crash_handler(ThreadedReplayer &replayer, ThreadedReplayer::PerThrea
+@@ -1525,12 +1649,14 @@ static void crash_handler(ThreadedReplayer &replayer, ThreadedReplayer::PerThrea
  	replayer.emergency_teardown();
  }
  
 -static void crash_handler(int)
 +static void crash_handler(int signal)
  {
-+	char reason[32];
-+	sprintf(reason, "Crashed with signal %d\n", signal);
-+	write_all(STDERR_FILENO, reason);
-+
  	// stderr is reserved for generic logging.
  	// stdout/stdin is for IPC with master process.
  
+-	if (!write_all(crash_fd, "CRASH\n"))
++	char message[32];
++	sprintf(message, "CRASH %d\n", signal);
++	if (!write_all(crash_fd, message))
+ 		_exit(2);
+ 
+ 	// This might hang indefinitely if we are exceptionally unlucky,
 diff --git a/fossilize_external_replayer.cpp b/fossilize_external_replayer.cpp
 index d49e876..151030d 100644
 --- a/fossilize_external_replayer.cpp
