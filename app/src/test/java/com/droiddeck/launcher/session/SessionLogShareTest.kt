@@ -64,7 +64,7 @@ class SessionLogShareTest {
         val context = RuntimeEnvironment.getApplication()
         val session = File(SessionFiles.logDirectory(context), "2026-12-23-02-retained-benchmark").apply { mkdirs() }
         val retained = File(session, SessionPerformanceLog.FILE).apply {
-            writeText("elapsed_ms,interval_seconds,fps_current\\n1000,1,60\\n")
+            writeText("elapsed_ms,interval_seconds,fps_current\n1000,1,60\n")
         }
         val fileKey = java.nio.file.Files.readAttributes(
             retained.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java,
