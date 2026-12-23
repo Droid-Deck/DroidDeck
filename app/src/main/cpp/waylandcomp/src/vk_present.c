@@ -4730,6 +4730,9 @@ void vkp_pass_abort(void) {
     }
     const int from_queue = g_pass.from_queue;
     g_pass.active = g_pass.from_queue = g_pass.direct_gens = 0;
-    if (g_dev_state != 1) return;
+    if (g_dev_state != 1) {
+        split_clear();
+        return;
+    }
     pass_fail(g_cmds[0], from_queue);
 }
