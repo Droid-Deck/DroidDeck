@@ -13,6 +13,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
+import java.util.concurrent.BlockingQueue
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -161,7 +162,14 @@ internal object PageCacheTrim {
       }
     }
 
-    fun start(localRoot: File, libraryRoot: () -> File?, alive: () -> Boolean) {
+    // Nothing is listed again until a trim asks, because only a trim reads the lists.
+    internal fun awaitTrim(refresh: BlockingQueue<Unit>, active: BooleanSupplier, idle: () -> Unit) {
+      do {
+        idle()
+      } while (active.asBoolean && refresh.poll(1, TimeUnit.SECONDS) == null)
+    }
+
+    fun start(localRoot: File,libraryRoot: () -> File?, alive: () -> Boolean) {
         fun roots() = listOfNotNull(localRoot, libraryRoot()).filter(File::isDirectory)
         // A new service instance can start while the previous instance is still scanning.
         val id = synchronized(library) {
@@ -199,9 +207,7 @@ internal object PageCacheTrim {
                         watch.close()
                         Log.w(TAG, "scan failed: $it")
                     }
-                    do {
-                        watch.expire(SystemClock.elapsedRealtime())
-                    } while (active.asBoolean && refresh.poll(1, TimeUnit.SECONDS) == null)
+                    awaitTrim(refresh, active) { watch.expire(SystemClock.elapsedRealtime()) }
                 }
             }
         }, "page-cache-list").apply { isDaemon = true }.start()
