@@ -203,6 +203,7 @@ internal fun FileItemRow(
     val isDir = file.isDirectory
     val isExe = !isDir && file.name.lowercase().let { it.endsWith(".exe") || it.endsWith(".bat") || it.endsWith(".msi") || it.endsWith(".sh") }
     val isImage = !isDir && file.extension.lowercase() in IMAGE_THUMB_EXTS
+    val scarletSnow = LocalPalette.current.id == Themes.WHITE_RED
 
     var exeIcon by remember(file.absolutePath) { mutableStateOf<ImageBitmap?>(null) }
     if (!isDir && file.name.lowercase().endsWith(".exe")) {
@@ -222,12 +223,19 @@ internal fun FileItemRow(
             ),
         shape = RoundedCornerShape(10.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-            else MaterialTheme.colorScheme.surfaceContainer,
+            containerColor = when {
+                selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                scarletSnow -> Color(0xFF1C1012)
+                else -> MaterialTheme.colorScheme.surfaceContainer
+            },
         ),
         border = BorderStroke(
             1.dp,
-            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+            when {
+                selected -> MaterialTheme.colorScheme.primary
+                scarletSnow -> Color(0xFF3B1B20)
+                else -> MaterialTheme.colorScheme.outline
+            },
         ),
     ) {
         Row(
@@ -277,7 +285,7 @@ internal fun FileItemRow(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = file.name,
-                    color = MaterialTheme.colorScheme.onBackground,
+                    color = if (scarletSnow) Color.White else MaterialTheme.colorScheme.onBackground,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -288,7 +296,7 @@ internal fun FileItemRow(
                         if (!isDir) append(FileOps.formatBytes(context, file.length())).append("  \u2022  ")
                         append(dateFormat.format(Date(file.lastModified())))
                     },
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (scarletSnow) Color(0xFFD6C6C8) else MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 12.sp,
                 )
             }
