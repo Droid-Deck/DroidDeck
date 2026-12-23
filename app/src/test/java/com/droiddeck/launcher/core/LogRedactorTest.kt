@@ -531,6 +531,25 @@ class LogRedactorTest {
         }
     }
 
+    @Test fun aLongVolumeIdIsAlsoMaskedInTheLabelBesideItsPath() {
+        for ((line, masked) in listOf(
+            "added steam library: /mnt/media_rw/0123456789ABCDEF -> /mnt/droiddeck-lib/2 (\"0123456789ABCDEF (USB drive)\")" to
+                "added steam library: /mnt/media_rw/<redacted:volume-EF> -> /mnt/droiddeck-lib/2 (\"<redacted:volume-EF> (USB drive)\")",
+            "\"0123456789abcdef\" at /storage/0123456789ABCDEF/Games" to
+                "\"<redacted:volume-ef>\" at /storage/<redacted:volume-EF>/Games",
+            "/storage/0123456789ABCDEF /storage/FEDCBA9876543210 FEDCBA9876543210 0123456789ABCDEF" to
+                "/storage/<redacted:volume-EF> /storage/<redacted:volume-10> <redacted:volume-10> <redacted:volume-EF>",
+        )) assertEquals(masked, redacted(line))
+        for (line in listOf(
+            "/storage/0123456789ABCDEF key 0123456789ABCDEE at 0x0123456789ABCDEF",
+            "/storage/0123456789ABCDEF id 0123456789ABCDEF01",
+        )) assertEquals(line.replaceFirst("0123456789ABCDEF", "<redacted:volume-EF>"), redacted(line))
+        for (line in listOf(
+            "library \"0123456789ABCDEF (USB drive)\"",
+            "/storage/emulated/0/x hash 0123456789ABCDEF",
+        )) assertEquals(line, redacted(line))
+    }
+
     @Test fun textThatOnlyLooksLikeAVolumeIdIsKept() {
         for (line in listOf(
             "controller 12AB-34CD connected",
@@ -601,6 +620,19 @@ class LogRedactorTest {
             "serial=\"A 1\" port=\"2" to "serial=\"<redacted:serial>\" port=\"2",
             "username=bob path=C:\\x" to "username=<redacted:account> path=C:\\x",
         )) assertEquals(masked, redacted(line))
+    }
+
+    @Test fun aValueEndingInAnEscapedBackslashLeavesNothingPrivateVisible() {
+        for (key in listOf("account_name", "login", "serial", "password")) {
+            for (slashes in listOf("\\\\", "\\\\\\\\")) {
+                for (next in listOf("account_name", "login", "serial", "password")) {
+                    val line = "{\\\"$key\\\":\\\"first priv$slashes\\\",\\\"$next\\\":\\\"other priv\\\",\\\"n\\\":1}"
+                    val out = redacted(line)
+                    assertFalse("$line became $out", "priv" in out)
+                    assertTrue(out, out.endsWith("n\\\":1}"))
+                }
+            }
+        }
     }
 
     @Test fun repeatedUnclosedAndEscapedKeysStayFast() {

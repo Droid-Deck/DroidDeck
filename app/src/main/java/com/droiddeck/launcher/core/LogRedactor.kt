@@ -132,6 +132,7 @@ object LogRedactor {
     private val ACCOUNT_PATH = Regex("(?i)(\\buserdata[/\\\\]|\\bSteam Controller Configs[/\\\\])([1-9][0-9]*)(?![0-9])")
     private val VOLUME_ID = Regex("(?<![0-9A-Za-z-])[0-9A-F]{4}-[0-9A-F]{2}([0-9A-F]{2})(?=-[0-9a-f]{8}\\b|[^0-9A-Za-z-]|$)")
     private val LONG_VOLUME_ID = Regex("(?i)(?<=/(?:storage|media_rw|droiddeck-stores)/)[0-9A-F]{14}([0-9A-F]{2})(?![0-9A-Za-z])")
+    private val LONG_HEX_ID = Regex("(?i)(?<![0-9A-Za-z])[0-9A-F]{14}([0-9A-F]{2})(?![0-9A-Za-z])")
     private val COUNTRY = Regex("(\\bCOUNTRY=)[A-Z]{2}\\b")
     private val LOGIN_KV = Regex(
         "(?i)(?<![A-Za-z0-9_])(login)(\\s*=\\s*|\\\\*[\"']\\s*[=:]\\s*|\\\\*[\"']\\s++(?![=:]))" + ACCOUNT_VALUE
@@ -512,7 +513,14 @@ object LogRedactor {
             }
             if (out.has("/storage/", "/media_rw/", "/droiddeck-stores/", "/droiddeck-lib/")) {
                 out.set(replaceMatches(out.text, VOLUME_ID) { "<redacted:volume-${it.group(1)}>" })
-                out.set(replaceMatches(out.text, LONG_VOLUME_ID) { "<redacted:volume-${it.group(1)}>" })
+                val ids = LinkedHashSet<String>()
+                out.set(replaceMatches(out.text, LONG_VOLUME_ID) {
+                    ids += it.group().uppercase()
+                    "<redacted:volume-${it.group(1)}>"
+                })
+                if (ids.isNotEmpty()) out.set(replaceMatches(out.text, LONG_HEX_ID) {
+                    if (it.group().uppercase() in ids) "<redacted:volume-${it.group(1)}>" else it.group()
+                })
             }
             if ("COUNTRY=" in out.text) out.set(replaceMatches(out.text, COUNTRY) { "${it.group(1)}<redacted:country>" })
             if ("76561" in out.text) out.set(replaceMatches(out.text, STEAMID64) { "${it.group(1)}********${it.group(3)}" })
