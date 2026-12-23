@@ -1156,9 +1156,60 @@ object ComponentsManager {
         val result = synchronized(lock) {
             val state = loadState(context)
             val queued = state.sub("queued")
+            val all = protons(context)
+            var markerChanged = false
+            val pendingTrials = state.optJSONObject("pendingGuardedTrials")
+            for (pid in pendingTrials?.keys()?.asSequence()?.toList().orEmpty()) {
+                val p = all.firstOrNull { it.id == pid } ?: continue
+                val entries = pendingTrials?.optJSONObject(pid) ?: continue
+                for (comp in entries.keys().asSequence().toList()) {
+                    val marker = entries.optJSONObject(comp) ?: continue
+                    if (comp != "dxvk" || queued.optJSONObject(pid)?.has(comp) == true) continue
+                    val target = marker.optString("targetFile")
+                    if (marker.optString("expectedProtonVersion") != p.version) {
+                        entries.remove(comp)
+                        markerChanged = true
+                        continue
+                    }
+                    if (!File(packagesDir(context), target).isFile) continue
+                    val active = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)
+                    if (active?.optString("file") == target && active.optBoolean("auto") &&
+                        active.optString("protonVersion") == p.version) {
+                        val generation = active.optLong("trialGeneration",
+                            active.optLong("selectionGeneration", active.optLong("at", -1L) * 1000L))
+                        if (generation >= 0L) {
+                            active.put("trialGeneration", generation).put("trialPrevious", marker.optString("trialExpectedFile"))
+                            trials.add(ForcedDxvkTrial(p, marker.optString("trialExpectedFile"), target, generation))
+                        }
+                        continue
+                    }
+                    val expectedFile = marker.optString("trialExpectedFile")
+                    val expectedAt = marker.optLong("trialExpectedSelectionAt", -1L)
+                    val sameBaseline = if (expectedFile.isEmpty() && expectedAt == -1L) {
+                        active == null || (active.optString("file").isEmpty() && active.optLong("at", -1L) == -1L)
+                    } else active != null && active.optString("file") == expectedFile && active.optLong("at", -1L) == expectedAt
+                    if (!sameBaseline) {
+                        entries.remove(comp)
+                        markerChanged = true
+                        continue
+                    }
+                    if (target in rejectedNightlies || SessionPrefs.componentMode(context, comp) != ComponentUpdates.AUTO) {
+                        entries.remove(comp)
+                        markerChanged = true
+                        continue
+                    }
+                    queued.sub(pid).put(comp, JSONObject()
+                        .put("kind", "guardedTrial").put("file", ".droiddeck-guarded").put("targetFile", target)
+                        .put("label", target.removeSuffix(".wcp")).put("auto", true)
+                        .put("expectedProtonVersion", p.version).put("trialExpectedVersion", p.version)
+                        .put("trialExpectedFile", expectedFile).put("trialExpectedSelectionAt", expectedAt))
+                    markerChanged = true
+                }
+                if (entries.length() == 0) pendingTrials?.remove(pid)
+            }
+            if (markerChanged) saveState(context, state)
             if (queued.length() == 0) return@synchronized emptyList<String>()
             val done = mutableListOf<String>()
-            val all = protons(context)
             for (pid in queued.keys().asSequence().toList()) {
                 val p = all.firstOrNull { it.id == pid } ?: run { queued.remove(pid); null } ?: continue
                 if (inUse(context, p)) continue
@@ -1414,7 +1465,19 @@ object ComponentsManager {
             done
         }
 
-        trials.forEach { ComponentUpdater.recordForcedDxvkTrial(context, it.proton, it.previous, it.target, it.generation) }
+        trials.forEach { trial ->
+            if (ComponentUpdater.recordForcedDxvkTrial(context, trial.proton, trial.previous, trial.target, trial.generation)) {
+                synchronized(lock) {
+                    val state = loadState(context)
+                    val pending = state.optJSONObject("pendingGuardedTrials")?.optJSONObject(trial.proton.id)
+                    if (pending?.optJSONObject("dxvk")?.optString("targetFile") == trial.target) {
+                        pending.remove("dxvk")
+                        if (pending.length() == 0) state.optJSONObject("pendingGuardedTrials")?.remove(trial.proton.id)
+                        saveState(context, state)
+                    }
+                }
+            }
+        }
         return result
     }
 
