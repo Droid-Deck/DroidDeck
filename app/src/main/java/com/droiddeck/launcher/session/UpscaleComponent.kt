@@ -335,7 +335,7 @@ object UpscaleComponent {
 
     private fun download(context: Context, groups: Set<Group>): Boolean {
         val wanted = wantedFiles(groups, fileArch())
-        val missing = wanted.filter { f -> File(dataDir(context), f.relative).let { !it.isFile || it.length() != f.size } }
+        val missing = wanted.filter { f -> !dataFileReady(File(dataDir(context), f.relative), f) }
         val total = missing.sumOf { it.size }.coerceAtLeast(1L)
         var done = 0L
         stateOf(groups).value = State.Downloading(0f)
