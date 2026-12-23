@@ -201,7 +201,8 @@ class ScriptTest(unittest.TestCase):
             'removeItem: k => { delete store[k]; }',
             'removeItem: k => { if (scenario === "storage-failure") throw Error("blocked"); delete store[k]; }')
         r = self.node(harness, LIVE["DOWNLOAD_PAUSE_UNDO_JS"], "storage-failure", "1")
-        self.assertEqual(r["calls"], ["resume:0"])
+        self.assertEqual(r["first"], "unavailable")
+        self.assertEqual(r["calls"], [])
         self.assertEqual(r["flag"], "1")
     def test_cleanup_keeps_marker_if_resume_fails(self):
         harness = DOWNLOAD_HARNESS.replace(
@@ -217,7 +218,7 @@ class ScriptTest(unittest.TestCase):
         r = self.node(DOWNLOAD_HARNESS, script, "none", "1")
         self.assertEqual(r["first"], "deferred")
         self.assertEqual(r["calls"], [])
-        self.assertIsNone(r["flag"], "Auto cleanup must discard a marker that could later resume a newer user pause")
+        self.assertEqual(r["flag"], "1", "Auto must preserve the live owner's marker until the compositor decision")
 
     def test_pause_undo_stops_and_recovers_the_existing_handler(self):
         with tempfile.TemporaryDirectory() as tmp:
