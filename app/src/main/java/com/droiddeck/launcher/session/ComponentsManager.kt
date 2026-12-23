@@ -1545,6 +1545,14 @@ object ComponentsManager {
                 }
             }
         }
+        val pendingTrials = state.optJSONObject("pendingGuardedTrials")
+        for (pid in pendingTrials?.keys() ?: emptyList<String>().iterator()) {
+            val entries = pendingTrials?.optJSONObject(pid) ?: continue
+            for (comp in entries.keys()) {
+                val target = entries.optJSONObject(comp)?.optString("targetFile").orEmpty()
+                target.takeIf { it.isNotEmpty() && it != ComponentUpdates.ORIGINAL }?.let(names::add)
+            }
+        }
         val profiles = state.optJSONObject("profiles")
         for (scope in profiles?.keys() ?: emptyList<String>().iterator()) {
             val profile = profiles?.optJSONObject(scope) ?: continue
@@ -1594,6 +1602,11 @@ object ComponentsManager {
     }
 
     private fun checkPackageUnused(context: Context, state: JSONObject, name: String) {
+        check(state.optJSONObject("pendingGuardedTrials")?.keys()?.asSequence()?.none { pid ->
+            state.optJSONObject("pendingGuardedTrials")?.optJSONObject(pid)?.keys()?.asSequence()?.any { comp ->
+                state.optJSONObject("pendingGuardedTrials")?.optJSONObject(pid)?.optJSONObject(comp)?.optString("targetFile") == name
+            } == true
+        } != false) { context.getString(R.string.cmgr_package_in_use, name, "pending DXVK trial") }
         val tools = protons(context)
         checkCompanionUnused(context, state, tools, name)
         val installed = tools.groupBy { it.id }
@@ -1831,6 +1844,11 @@ object ComponentsManager {
         val state = loadState(context)
         val tools = protons(context)
         checkCompanionUnused(context, state, tools, name)
+        check(state.optJSONObject("pendingGuardedTrials")?.keys()?.asSequence()?.none { pid ->
+            state.optJSONObject("pendingGuardedTrials")?.optJSONObject(pid)?.keys()?.asSequence()?.any { comp ->
+                state.optJSONObject("pendingGuardedTrials")?.optJSONObject(pid)?.optJSONObject(comp)?.optString("targetFile") == name
+            } == true
+        } != false) { context.getString(R.string.cmgr_package_in_use, name, "pending DXVK trial") }
         val installed = tools.groupBy { it.id }
         var changed = false
         for (key in listOf("queued", "active")) {
