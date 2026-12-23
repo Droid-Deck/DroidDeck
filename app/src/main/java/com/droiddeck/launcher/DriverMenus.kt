@@ -51,7 +51,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
     var pairPercent by mutableIntStateOf(-1)
     var autoStatus by mutableStateOf("")
     var activeBundle by mutableStateOf<String?>(null)
-    private var lastAutoCheck = 0L
+    private var autoChecked = false
     private var pairModeOpen by mutableStateOf(false)
     var restartPending by mutableStateOf(false)
         private set
@@ -249,6 +249,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         }
         SessionPrefs.setGpuDriverMode(activity, mode)
         autoStatus = ""
+        if (!auto) noteAuto(null)
         if (returningToAuto) {
             AutoDriverTrial.reset(activity)
             lastAutoCheck = 0L
@@ -309,14 +310,17 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         }
         AutoDriverTrial.rollbackDue(activity)?.let { trial ->
             AutoDriverTrial.rollBack(activity, trial)
+            noteAuto("${trial.name} rolled back")
             autoStatus = activity.getString(R.string.drivers_rolled_back, trial.name)
             // The drivers before the trial on a Mali are the runtime's Turnip, which finds no GPU there.
             if (gpu.family.mali && maliHasNoRoute()) useMaliFallback(trial.name)
             refreshDrivers()
             return
         }
-        val interval = if (openLinuxDriverInstalled() || !DriverPairs.autoEligible(gpu)) RELEASE_CHECK_INTERVAL_MS else FIRST_PAIR_CHECK_INTERVAL_MS
-        if (!force && System.currentTimeMillis() - lastAutoCheck < interval) return
+        val firstPair = DriverPairs.autoEligible(gpu) && !pairInstalled()
+        val interval = if (firstPair) FIRST_PAIR_CHECK_INTERVAL_MS else RELEASE_CHECK_INTERVAL_MS
+        if (!force && (firstPair || autoChecked) && System.currentTimeMillis() - lastAutoCheck < interval) return
+        autoChecked = true
         lastAutoCheck = System.currentTimeMillis()
         val displayChanged = SessionPrefs.androidDriver(activity) != QuestExperimental.defaultAndroidDriver()
         if (QuestExperimental.applyAutoDrivers(activity)) {
@@ -365,7 +369,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                 }
                 ?: activity.getString(R.string.setup_offline)
             val holdBack = !force && com.droiddeck.launcher.frontend.AutoComponents.let {
-                if (openLinuxDriverInstalled()) it.constrained(activity) else it.metered(activity)
+                if (pairInstalled()) it.constrained(activity) else it.metered(activity)
             }
             runCatching { com.droiddeck.launcher.gpu.VulkanInfo.query() }
             ui.post {
@@ -378,6 +382,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                 val key = DriverPairs.recommendedKey(gpu, pairs)
                 val pair = pairs.firstOrNull { it.key == key }
                 val row = pairRows.firstOrNull { it.key == key }
+                if (pair == null || !pair.complete) noteAuto("$key unavailable: ${if (checkFailed) failureReason(problem, pair) else "not published"}")
                 when {
                     row?.active == true -> {
                         noteAuto("$key in use")
@@ -426,7 +431,6 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                         refreshDrivers()
                     }
                     pair == null || !pair.complete -> {
-                        noteAuto("$key unavailable: ${problem ?: "not published"}")
                         autoStatus = problem?.let { activity.getString(R.string.upd_couldnt_check, it) } ?: activity.getString(R.string.drivers_recommended_unpublished)
                     }
                     AutoDriverTrial.release(pair) in AutoDriverTrial.bad(activity) -> {
@@ -438,6 +442,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                         }
                     }
                     held() -> {
+                        lastAutoCheck = 0L
                         noteAuto("${pair.key} waits for the session to end")
                         autoStatus = activity.getString(R.string.drivers_auto_waits_for_session)
                     }
@@ -510,10 +515,16 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         return !openLinuxDriverInstalled()
     }
 
-    private fun noteAuto(state: String) {
+    private fun noteAuto(state: String?) {
         if (autoNote == state) return
         autoNote = state
-        Log.i(TAG, "auto: $state")
+        if (state != null) Log.i(TAG, "auto: $state")
+    }
+
+    private fun pairInstalled(): Boolean {
+        val display = SessionPrefs.androidDriver(activity)
+        return openLinuxDriverInstalled() &&
+            ((gpu.family.mali && display == TurnipDriver.AUTO) || TurnipDriver(activity).isInstalled(display))
     }
 
     private fun openLinuxDriverInstalled(): Boolean {
@@ -577,6 +588,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                     if (auto && SessionPrefs.gpuDriverMode(activity) != SessionPrefs.GPU_DRIVERS_AUTO) return@onSuccess
                     if (auto && held()) {
                         lastAutoCheck = 0L
+                        noteAuto("${pair.key} waits for the session to end")
                         autoStatus = activity.getString(R.string.drivers_auto_waits_for_session)
                         return@onSuccess
                     }
@@ -624,7 +636,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
                     Log.w(TAG, "driver pair ${pair.key}", e)
                     val why = if (e is IllegalArgumentException) e.message else activity.getString(R.string.comp_download_failed, e.message)
                     if (auto) {
-                        noteAuto("${pair.key} failed: ${e.message}")
+                        if (SessionPrefs.gpuDriverMode(activity) == SessionPrefs.GPU_DRIVERS_AUTO) noteAuto("${pair.key} failed: ${e.message}")
                         autoStatus = why ?: activity.getString(R.string.user_apps_download_failed)
                     } else android.widget.Toast.makeText(activity, why, android.widget.Toast.LENGTH_LONG).show()
                 }
@@ -732,10 +744,12 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
     }
 
     fun deleteDriver(id: String, linux: Boolean) {
+        val hadPair = pairInstalled()
         val bundle = DriverBundle.containing(activity, id, linux)
         if (bundle != null) {
             DriverBundle.remove(activity, bundle)
             TurnipReleases.forget(activity, bundle.id)
+            if (hadPair && !pairInstalled()) noteAuto(null)
             android.widget.Toast.makeText(activity, activity.getString(R.string.drivers_deleted_bundle, bundle.label), android.widget.Toast.LENGTH_SHORT).show()
             refreshDrivers()
             return
@@ -749,6 +763,7 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
             if (SessionPrefs.androidDriver(activity) == id) SessionPrefs.setAndroidDriver(activity, TurnipDriver.AUTO)
         }
         TurnipReleases.forget(activity, id)
+        if (hadPair && !pairInstalled()) noteAuto(null)
         android.widget.Toast.makeText(activity, activity.getString(R.string.drivers_deleted, id), android.widget.Toast.LENGTH_SHORT).show()
         refreshDrivers()
     }
@@ -835,6 +850,8 @@ internal class DriverMenus(private val activity: Activity, private val ui: Handl
         const val TAG = "MainActivity"
         const val RELEASE_CHECK_INTERVAL_MS = 3_600_000L
         const val FIRST_PAIR_CHECK_INTERVAL_MS = 60_000L
+
+        private var lastAutoCheck = 0L
 
         @Volatile
         var autoNote: String? = null
