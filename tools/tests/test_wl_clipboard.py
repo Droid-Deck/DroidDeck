@@ -183,7 +183,7 @@ struct wl_resource {
 };
 
 struct wl_event_source {
-    int kind; /* 1=fd, 2=timer */
+    int kind;
     int fd;
     wl_event_loop_fd_func_t fd_cb;
     wl_event_loop_timer_func_t timer_cb;
@@ -358,7 +358,6 @@ static int test_host_text_race_does_not_epipe(void) {
     int wfd = take_send_fd();
     CHECK(wfd >= 0);
 
-    /* Exact #4800 order: host text arrives before gamescope writes to the send pipe. */
     clipboard_host_text(strdup("123456"), 6);
     CHECK(g_reader == NULL);
     CHECK(g_active_fd_sources == 1);
@@ -389,7 +388,6 @@ static int test_superseded_selection_drains_old_and_reads_new(void) {
     CHECK(wfd2 >= 0);
     CHECK(g_active_fd_sources == 2);
 
-    /* Both clients write; stale pipe must succeed without EPIPE and not invoke callback. */
     CHECK(write(wfd1, "stale", 5) == 5);
     close(wfd1);
     CHECK(write(wfd2, "fresh", 5) == 5);
@@ -413,7 +411,6 @@ static int test_source_destroy_drains_without_epipe_or_uaf(void) {
     int wfd = take_send_fd();
     CHECK(wfd >= 0);
 
-    /* Source destroyed while client still holds write end. */
     wl_resource_destroy(src);
     CHECK(g_reader == NULL);
     CHECK(g_active_fd_sources == 1);
@@ -481,6 +478,7 @@ static int test_drain_yields_after_budget_and_timer_failure_aborts_reader(void) 
     set_selection(c, src);
     int wfd = take_send_fd();
     CHECK(wfd >= 0);
+    CHECK(fcntl(wfd, F_SETPIPE_SZ, CLIP_DRAIN_BUDGET) >= CLIP_DRAIN_BUDGET);
     CHECK(fcntl(wfd, F_SETFL, fcntl(wfd, F_GETFL) | O_NONBLOCK) == 0);
     clipboard_host_text(strdup("budget"), 6);
     CHECK(g_active_fd_sources == 1);
@@ -499,10 +497,9 @@ static int test_drain_yields_after_budget_and_timer_failure_aborts_reader(void) 
         }
     }
     close(wfd);
-    if (buffered >= CLIP_DRAIN_BUDGET) {
-        CHECK(pump_fd_sources() == 1);
-        CHECK(g_active_fd_sources == 1);
-    }
+    CHECK(buffered >= CLIP_DRAIN_BUDGET);
+    CHECK(pump_fd_sources() == 1);
+    CHECK(g_active_fd_sources == 1);
     while (pump_fd_sources() > 0) {}
     CHECK(g_active_fd_sources == 0);
     CHECK(g_active_timer_sources == 0);
@@ -525,7 +522,6 @@ static int test_silent_discarded_reader_cleans_up_on_timeout_and_display_destroy
     close(wfd);
     wl_resource_destroy(src);
 
-    /* Display destroy tears down any remaining draining readers cleanly. */
     src = make_text_source();
     set_selection(c, src);
     wfd = take_send_fd();
