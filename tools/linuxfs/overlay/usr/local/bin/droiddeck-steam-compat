@@ -625,6 +625,7 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
       try { localStorage.removeItem("droiddeckDownloadsPaused"); } catch (e) { return "unavailable"; }
     }
     if (window.__droiddeckDlPause === handler) delete window.__droiddeckDlPause;
+    if (window.__droiddeckDlPauseRecovery === handler) delete window.__droiddeckDlPauseRecovery;
     return flag ? "cleared" : "stopped";
   }
   if (!flag) return "";
