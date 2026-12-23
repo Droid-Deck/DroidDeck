@@ -143,6 +143,10 @@ object ComponentsManager {
                     else -> "guardedPackage"
                 }).put("file", ".droiddeck-guarded").put("targetFile", target)
                 if (guardedRollback) entry.put("guardedRequiresAuto", entry.optBoolean("auto"))
+                if (!entry.has("expectedProtonVersion")) {
+                    entry.optString("rollbackExpectedVersion").ifEmpty { entry.optString("protonVersion") }
+                        .takeIf { it.isNotEmpty() }?.let { entry.put("expectedProtonVersion", it) }
+                }
                 entry.remove("rollback")
                 entry.remove("trial")
                 migrated = true
