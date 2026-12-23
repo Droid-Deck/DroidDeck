@@ -1204,6 +1204,9 @@ class VrFocusTest(unittest.TestCase):
         self.assertEqual(signal.SIG_IGN, signal.getsignal(36))
 
 
+X_CLASS = agent.X
+
+
 class Recorder:
     def __init__(self):
         self.sent = []
@@ -1212,86 +1215,142 @@ class Recorder:
         self.sent.append(data)
 
 
+def shown_window(window, app=7, **more):
+    return dict({"window": window, "appId": app, "map": "viewable", "overrideRedirect": False, "inputOnly": False,
+                 "geometry": [0, 0, 1280, 720]}, **more)
+
+
 class SwitchWindowTest(unittest.TestCase):
-    def test_the_window_is_asked_of_the_window_manager(self):
-        x = agent.X.__new__(agent.X)
-        x.s = Recorder()
-        x.root = 0x900
-        x._atoms = {"_NET_ACTIVE_WINDOW": 0x1234}
-        x.active_window(0x45)
-        self.assertEqual(x.s.sent[0], struct.pack("<BxHI", 8, 2, 0x45))
-        self.assertEqual(x.s.sent[1], struct.pack("<BBHIHHI", 12, 0, 4, 0x45, 0x40, 0, 0))
-        self.assertEqual(x.s.sent[2], struct.pack("<BBHII", 42, 1, 3, 0x45, 0))
-        head = struct.unpack("<BBHII", x.s.sent[3][:12])
-        self.assertEqual(head, (25, 0, 11, 0x900, (1 << 19) | (1 << 20)))
-        event = struct.unpack("<BBHII5I", x.s.sent[3][12:])
-        self.assertEqual(event[:5], (33, 32, 0, 0x45, 0x1234))
-        self.assertEqual(event[5], 2)
+    """gamescope shows the window of an app that opened last: a trainer over its game."""
 
-    def test_the_manager_answer_is_waited_for(self):
-        x = agent.X.__new__(agent.X)
-        x.s = Recorder()
-        x.root = 0x900
-        x._atoms = {"_NET_ACTIVE_WINDOW": 0x1234}
-        x.prop = lambda window, name, length=1024: [0x45]
-        with patch.object(agent.time, "sleep"):
-            self.assertTrue(x.active_window_is(0x45))
-        x.prop = lambda window, name, length=1024: [0x99]
-        with patch.object(agent.time, "sleep"):
-            self.assertFalse(x.active_window_is(0x45))
-
-    def test_switching_reports_only_a_window_the_manager_took(self):
-        for answer, switched in ((True, True), (False, False)):
-            with self.subTest(switched=switched):
-                class FakeX:
-                    def __init__(self, display):
-                        self.activated = []
-
-                    def active_window(self, window):
-                        self.activated.append(window)
-
-                    def active_window_is(self, window):
-                        return answer
-
-                    def close(self):
-                        pass
-
-                with patch.object(agent, "X", FakeX), patch.object(agent, "displays", return_value=[":0"]):
-                    fake = FakeX(":0")
-                    with patch.object(agent, "X", lambda display: fake):
-                        reply = agent.switch_window(Path("/"), {"window": 9})
-                self.assertEqual(reply["window"], 9)
-                self.assertEqual(reply["switched"], switched)
-                self.assertEqual(fake.activated, [9])
-
-    def test_a_window_is_switched_to_on_its_own_display(self):
-        seen = []
+    def setUp(self):
+        test = self
+        self.writes = []
+        self.snap = {"baselayerAppIds": [7, 769], "baselayerWindow": None,
+                     "displays": {":0": [shown_window(1, 769)], ":1": [shown_window(20), shown_window(30)]}}
 
         class FakeX:
+            root = "root"
+
             def __init__(self, display):
                 self.display = display
 
-            def active_window(self, window):
-                seen.append((self.display, window))
+            def cardinals(self, window, name, values):
+                test.writes.append((self.display, window, name, values))
+                if (self.display, window) == (":0", "root"):
+                    test.snap["baselayerWindow"] = values[0]
 
-            def active_window_is(self, window, attempts=30):
-                return self.display == ":0"
+            def bring_forward(self, window):
+                test.raised = (self.display, window)
+
+            def attributes(self, window):
+                pass
+
+            def prop(self, window, name):
+                return [test.focused]
 
             def close(self):
                 pass
 
-        with patch.object(agent, "X", FakeX), patch.object(agent, "displays", return_value=[":0", ":1"]):
-            self.assertTrue(agent.switch_window(Path("/"), {"window": 9, "display": ":1"})["switched"])
-            self.assertEqual(seen, [(":1", 9)])
-            with self.assertRaises(agent.AgentError):
-                agent.switch_window(Path("/"), {"window": 9, "display": ":7"})
+        self.focused = 20
+        self.pin = agent.WindowPin()
+        for patcher in (patch.object(agent, "X", FakeX), patch.object(agent, "PIN", self.pin),
+                        patch.object(agent, "displays", return_value=[":0", ":1"]), patch.object(agent.time, "sleep"),
+                        patch.object(agent, "focus_snapshot", side_effect=lambda: self.snap)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def switch(self, window=20, **more):
+        reply = agent.switch_window(Path("/"), {"window": window, **more})
+        done, self.writes[:] = list(self.writes), []
+        return reply, done
+
+    def steered(self, window):
+        return [(display, "root", "GAMESCOPECTRL_BASELAYER_WINDOW", [window]) for display in (":0", ":1")]
+
+    def test_with_steam_gamescope_is_told_the_window(self):
+        reply, done = self.switch(display=":1")
+        self.assertTrue(reply["switched"])
+        self.assertEqual(done, self.steered(20))
+        self.assertEqual(self.raised, (":1", 20))
+        self.pin.follow(self.snap)
+        self.assertEqual(self.writes, [])
+
+    def test_the_display_is_found_when_it_is_not_given(self):
+        self.switch()
+        self.assertEqual(self.raised, (":1", 20))
+
+    def test_the_answer_says_when_gamescope_shows_another_window(self):
+        self.focused = 30
+        self.assertFalse(self.switch()[0]["switched"])
+
+    def test_steams_own_screen_comes_through_and_the_window_returns(self):
+        self.switch()
+        self.snap["baselayerAppIds"] = [769]
+        self.pin.follow(self.snap)
+        self.assertEqual(self.writes, self.steered(0))
+        self.writes.clear()
+        self.snap["baselayerAppIds"] = [7, 769]
+        self.pin.follow(self.snap)
+        self.assertEqual(self.writes, self.steered(20))
+
+    def test_a_new_window_or_the_end_of_this_one_ends_it(self):
+        for change in (lambda wins: wins.append(shown_window(40)), lambda wins: wins.pop(0)):
+            with self.subTest():
+                self.snap["displays"][":1"] = [shown_window(20), shown_window(30)]
+                self.switch()
+                change(self.snap["displays"][":1"])
+                self.pin.follow(self.snap)
+                self.assertEqual(self.writes, self.steered(0))
+                self.assertIsNone(self.pin.window)
+                self.writes.clear()
+
+    def test_tooltips_and_the_restored_game_do_not_end_it(self):
+        self.snap["displays"][":1"][0]["geometry"] = [0, 0, 160, 24]
+        self.switch()
+        self.snap["displays"][":1"][0]["geometry"] = [0, 0, 1280, 720]
+        self.snap["displays"][":1"].append(shown_window(50, overrideRedirect=True))
+        self.pin.follow(self.snap)
+        self.assertEqual((self.writes, self.pin.window), ([], 20))
+
+    def test_steams_own_choice_of_a_window_is_left_alone(self):
+        self.switch()
+        self.snap["baselayerWindow"] = 30
+        self.pin.follow(self.snap)
+        self.assertEqual((self.writes, self.pin.window), ([], None))
+
+    def test_without_steam_the_other_windows_give_up_their_app_for_the_time(self):
+        self.snap = {"baselayerAppIds": [], "displays": {":0": [shown_window(20), shown_window(30), shown_window(31, None),
+                                                                shown_window(32, overrideRedirect=True)]}}
+        _, done = self.switch()
+        self.assertEqual(done, [(":0", 30, "STEAM_GAME", [0]), (":0", 31, "STEAM_GAME", [0])])
+        self.snap["displays"][":0"] = [shown_window(20), shown_window(30, 0), shown_window(40)]
+        self.pin.follow(self.snap)
+        self.assertEqual(self.writes, [(":0", 30, "STEAM_GAME", [7])])
+
+    def test_another_switch_starts_from_the_windows_own_apps(self):
+        self.snap = {"baselayerAppIds": [], "displays": {":0": [shown_window(20), shown_window(30)]}}
+        self.switch()
+        _, done = self.switch(30)
+        self.assertEqual(done, [(":0", 30, "STEAM_GAME", [7]), (":0", 20, "STEAM_GAME", [0])])
+
+    def test_the_window_is_mapped_and_raised(self):
+        x = X_CLASS.__new__(X_CLASS)
+        x.s, x.root, x._atoms = Recorder(), 0x900, {"_NET_ACTIVE_WINDOW": 0x1234}
+        x.bring_forward(0x45)
+        self.assertEqual(x.s.sent[0], struct.pack("<BxHI", 8, 2, 0x45))
+        self.assertEqual(struct.unpack("<BBHII", x.s.sent[1][:12]), (25, 0, 11, 0x900, (1 << 19) | (1 << 20)))
+        self.assertEqual(struct.unpack("<BBHII5I", x.s.sent[1][12:])[:6], (33, 32, 0, 0x45, 0x1234, 2))
 
     def test_bad_requests_are_refused(self):
         with self.assertRaises(agent.AgentError):
             agent.switch_window(Path("/"), {"window": 0})
         with patch.object(agent, "displays", return_value=[]):
             with self.assertRaises(agent.AgentError):
-                agent.switch_window(Path("/"), {"window": 9})
+                agent.switch_window(Path("/"), {"window": 20})
+        for request in ({"window": 9}, {"window": 20, "display": ":7"}):
+            with self.assertRaises(agent.AgentError):
+                agent.switch_window(Path("/"), request)
 
 
 class RunProgramTest(unittest.TestCase):
