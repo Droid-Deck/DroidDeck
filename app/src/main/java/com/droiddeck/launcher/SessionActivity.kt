@@ -3760,6 +3760,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 frontendSteamGame = intent.getBooleanExtra(SessionService.EXTRA_FRONTEND_STEAM_GAME, false),
                 restore = intent.getBooleanExtra(SessionService.EXTRA_RESTORE_SNAPSHOT, false),
                 restoreSlot = intent.getStringExtra(SessionService.EXTRA_SNAPSHOT_SLOT),
+                trainers = intent.getStringExtra(SessionService.EXTRA_TRAINERS),
+                trainerGame = intent.getStringExtra(SessionService.EXTRA_TRAINER_GAME),
             )
             intent.getStringExtra(EXTRA_PLAYED_GAME)?.let { com.droiddeck.launcher.frontend.Library.recordPlayed(this, it) }
         }
