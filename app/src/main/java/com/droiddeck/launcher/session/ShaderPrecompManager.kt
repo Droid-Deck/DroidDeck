@@ -213,9 +213,10 @@ object ShaderPrecompManager {
         synchronized(skippedGames) { skippedGames[key]?.let { return it } }
         val found = passes.any { pass ->
             val own = lists.filter { it.name.startsWith("${replayedFile(pass)}.") || it.name.startsWith("$REPLAYED_FILE.") }
+            if (own.isEmpty()) return@any false
             val names = pipelineNames(pass)
             val devices = own.groupBy { REPLAYED_DEVICE.find(it.name)?.value ?: it.name }.values
-            own.isNotEmpty() && devices.maxOf { fragments -> pipelineNames(fragments).count { it in names } } * 2 < names.size
+            devices.maxOf { fragments -> pipelineNames(fragments).count { it in names } } * 2 < names.size
         }
         synchronized(skippedGames) { skippedGames[key] = found }
         return found
