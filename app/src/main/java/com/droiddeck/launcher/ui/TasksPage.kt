@@ -35,7 +35,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /** A window the session can switch to: the game's, a trainer's, or anything else that stayed on screen. */
-private class ShownWindow(val id: Int, val title: String, val detail: String, val pid: Int)
+private class ShownWindow(val id: Int, val display: String?, val title: String, val detail: String, val pid: Int)
 
 @Composable
 internal fun TasksPage(track: (String) -> Modifier) {
@@ -47,11 +47,13 @@ internal fun TasksPage(track: (String) -> Modifier) {
     var processes by remember { mutableStateOf<List<GuestProcesses.Proc>>(emptyList()) }
     var game by remember { mutableStateOf<AddedGames.Game?>(null) }
     var trainers by remember { mutableStateOf<List<Trainers.Trainer>>(emptyList()) }
+    var paths by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var trainerStatus by remember { mutableStateOf("") }
     var runOpen by remember { mutableStateOf(false) }
     var runError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
+        var known: List<Any?>? = null
         while (true) {
             val running = SessionState.running
             val pid = SessionState.guestPid
@@ -64,13 +66,20 @@ internal fun TasksPage(track: (String) -> Modifier) {
             windows = if (running) withContext(Dispatchers.IO) {
                 runCatching { shownWindows(AgentGuest.focus(app)) }.getOrDefault(emptyList())
             } else emptyList()
-            val added = withContext(Dispatchers.IO) {
-                runCatching { NoSteamLaunch.addedGame(app, SessionState.programArgs) }.getOrNull()
+            val playing = listOf(SessionState.mode, SessionState.gameId, SessionState.programArgs)
+            if (playing != known) {
+                game = withContext(Dispatchers.IO) { runCatching { currentGame(app) }.getOrNull() }
+                known = playing
             }
-            game = added
+            val added = game
             trainers = added?.let { withContext(Dispatchers.IO) {
                 runCatching { Trainers.load(app, it.folder.path) }.getOrDefault(emptyList())
             } }.orEmpty()
+            paths = withContext(Dispatchers.IO) {
+                (trainers.map { it.exe } + listOfNotNull(added?.exe?.path)).associateWith { exe ->
+                    runCatching { AddedGames.guestPath(app, java.io.File(exe)) }.getOrNull() ?: exe
+                }
+            }
             trainerStatus = withContext(Dispatchers.IO) {
                 runCatching {
                     java.io.File(com.droiddeck.launcher.runtime.LinuxRuntime.sessionRoot(app), "trainers.log")
@@ -84,10 +93,10 @@ internal fun TasksPage(track: (String) -> Modifier) {
     val switchFailed = stringResource(R.string.tasks_switch_failed)
     val notRunning = stringResource(R.string.tasks_not_running)
 
-    fun switchTo(window: Int) {
+    fun switchTo(window: ShownWindow) {
         scope.launch {
             val switched = withContext(Dispatchers.IO) {
-                runCatching { AgentGuest.switchWindow(app, window) }
+                runCatching { AgentGuest.switchWindow(app, window.id, window.display) }
                     .map { it.optBoolean("switched", false) }
                     .getOrDefault(false)
             }
@@ -95,26 +104,26 @@ internal fun TasksPage(track: (String) -> Modifier) {
         }
     }
 
-    fun endProc(exe: String) {
-        val leaf = leafName(exe)
-        val proc = processes.firstOrNull { it.name.equals(leaf, true) } ?: return
+    fun end(proc: GuestProcesses.Proc) {
         scope.launch { withContext(Dispatchers.IO) { GuestProcesses.kill(proc) } }
     }
 
+    fun processOf(exe: String) = GuestProcesses.running(processes, paths[exe] ?: exe)
+
     /** The window an exe owns: its own process's window first, then one whose title or class names it. */
-    fun windowFor(exe: String): Int? {
+    fun windowFor(exe: String): ShownWindow? {
         val leaf = leafName(exe)
         val stem = leaf.substringBeforeLast('.').lowercase()
-        val proc = processes.firstOrNull { it.name.equals(leaf, true) }
-        return windows.firstOrNull { proc != null && it.pid == proc.pid }?.id
-            ?: windows.firstOrNull { (stem.isNotEmpty() && it.title.lowercase().contains(stem)) || it.detail.lowercase().contains(leaf.lowercase()) }?.id
+        val proc = processOf(exe)
+        return windows.firstOrNull { proc != null && it.pid == proc.pid }
+            ?: windows.firstOrNull { (stem.isNotEmpty() && it.title.lowercase().contains(stem)) || it.detail.lowercase().contains(leaf.lowercase()) }
     }
 
     val added = game
     if (added != null) {
         SettingsGroup(stringResource(R.string.tasks_game)) {
-            val window = windowFor(added.guestExe)
-            SettingsRow(added.name, leafName(added.guestExe)) {
+            val window = windowFor(added.exe.path)
+            SettingsRow(added.name, added.exe.name) {
                 if (window != null) SecondaryButton(stringResource(R.string.tasks_switch), compact = true,
                     modifier = track("game:switch")) { switchTo(window) }
             }
@@ -123,7 +132,7 @@ internal fun TasksPage(track: (String) -> Modifier) {
             for (trainer in trainers) key(trainer.exe) {
                 val leaf = leafName(trainer.exe)
                 val window = windowFor(trainer.exe)
-                val proc = processes.firstOrNull { it.name.equals(leaf, true) }
+                val proc = processOf(trainer.exe)
                 val hint = when {
                     !trainer.enabled -> stringResource(R.string.trainer_off)
                     window != null || proc != null -> leaf
@@ -134,7 +143,7 @@ internal fun TasksPage(track: (String) -> Modifier) {
                         if (window != null) SecondaryButton(stringResource(R.string.tasks_switch), compact = true,
                             modifier = track("trainer:switch:${trainer.exe}")) { switchTo(window) }
                         if (proc != null) SecondaryButton(stringResource(R.string.tasks_end), compact = true,
-                            modifier = track("trainer:end:${trainer.exe}")) { endProc(leaf) }
+                            modifier = track("trainer:end:${trainer.exe}")) { end(proc) }
                     }
                 }
             }
@@ -146,10 +155,10 @@ internal fun TasksPage(track: (String) -> Modifier) {
             Text(stringResource(R.string.tasks_no_windows), fontSize = 12.sp, color = colors.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp))
         }
-        for (window in windows) key(window.id) {
+        for (window in windows) key(window.display, window.id) {
             SettingsRow(window.title, window.detail.takeIf { it.isNotEmpty() }) {
                 SecondaryButton(stringResource(R.string.tasks_switch), compact = true,
-                    modifier = track("window:${window.id}")) { switchTo(window.id) }
+                    modifier = track("window:${window.display}:${window.id}")) { switchTo(window) }
             }
         }
     }
@@ -164,42 +173,52 @@ internal fun TasksPage(track: (String) -> Modifier) {
         runOpen = false
         val command = value.trim()
         if (command.isEmpty()) return@TextEntryDialog
-        val attach = NoSteamLaunch.attach(SessionState.program, SessionState.programArgs)
         runError = null
         scope.launch {
             runError = withContext(Dispatchers.IO) {
-                runCatching { AgentGuest.launch(app, command, attach?.appId, attach?.dir) }
-                    .exceptionOrNull()?.message
+                runCatching {
+                    val attach = NoSteamLaunch.attach(SessionState.program, SessionState.programArgs)
+                        ?: currentGame(app)?.let { NoSteamLaunch.Attach(NoSteamLaunch.settingsId(it), it.guestDir) }
+                    launchError(AgentGuest.launch(app, command, attach?.appId, attach?.dir))
+                }.getOrElse { it.message }
             }
         }
     }
 }
 
+private fun currentGame(context: android.content.Context): AddedGames.Game? =
+    NoSteamLaunch.currentGame(context, SessionState.mode, SessionState.gameId, SessionState.programArgs)
+
+/** What the guest said when it could not start the program. */
+internal fun launchError(answer: JSONObject): String? = if (answer.optBoolean("ok", true)) null else
+    answer.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() } ?: answer.optString("error").ifBlank { "?" }
+
 /** Every window on the session's displays, with the focusable list for one it leaves out. */
 private fun shownWindows(focus: JSONObject?): List<ShownWindow> {
     if (focus == null) return emptyList()
     val out = ArrayList<ShownWindow>()
-    val seen = HashSet<Int>()
-    fun add(window: Int, title: String?, klass: String?, appId: Long, pid: Int) {
-        if (window <= 0 || !seen.add(window)) return
+    val seen = HashSet<Pair<String?, Int>>()
+    fun add(display: String?, window: Int, title: String?, klass: String?, appId: Long, pid: Int) {
+        if (window <= 0 || !seen.add(display to window)) return
         val detail = buildList {
             if (!klass.isNullOrBlank()) add(klass)
             if (appId > 0) add("app $appId")
         }.joinToString(" · ")
-        out.add(ShownWindow(window, title?.takeIf { it.isNotBlank() } ?: klass?.takeIf { it.isNotBlank() }
+        out.add(ShownWindow(window, display, title?.takeIf { it.isNotBlank() } ?: klass?.takeIf { it.isNotBlank() }
             ?: "Window $window", detail, pid))
     }
     focus.optJSONObject("displays")?.let { displays ->
         for (name in displays.keys()) displays.optJSONArray(name)?.let { arr ->
             for (index in 0 until arr.length()) arr.optJSONObject(index)?.let { obj ->
-                add(obj.optInt("window", 0), obj.optString("title").takeIf { it.isNotBlank() },
+                add(name, obj.optInt("window", 0), obj.optString("title").takeIf { it.isNotBlank() },
                     obj.optString("class").takeIf { it.isNotBlank() }, obj.optLong("appId", 0), obj.optInt("pid", 0))
             }
         }
     }
     focus.optJSONArray("focusableWindows")?.let { arr ->
         for (index in 0 until arr.length()) arr.optJSONObject(index)?.let { obj ->
-            add(obj.optInt("window", 0), null, null, obj.optLong("appId", 0), obj.optInt("pid", 0))
+            val window = obj.optInt("window", 0)
+            if (seen.none { it.second == window }) add(null, window, null, null, obj.optLong("appId", 0), obj.optInt("pid", 0))
         }
     }
     return out

@@ -24,6 +24,8 @@ WAIT_SECONDS = 900
 POLL = 0.5
 # A game counts as gone after this long without any of its programs.
 GONE = 10
+# In the environment of every trainer and, with that, of whatever a trainer starts.
+MARK = "DD_TRAINER_RUN"
 
 
 def say(message):
@@ -99,7 +101,7 @@ class Game:
                 self.seen = True
                 return pid
             if self.seen and self.folder and self.folder in path.replace("\\", "/").lower() \
-                    and leaf(path) not in self.trainers:
+                    and leaf(path) not in self.trainers and MARK not in environment(pid):
                 other = pid
         return other
 
@@ -156,7 +158,7 @@ def start(entry, prefix="", settings=None):
     for attempt in range(3):
         try:
             child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, start_new_session=True,
-                                     env={**os.environ, **(settings or {})})
+                                     env={**os.environ, **(settings or {}), MARK: str(os.getpid())})
         except OSError as error:
             say("%s did not start (%s)" % (name, error))
             return None
@@ -174,19 +176,31 @@ def start(entry, prefix="", settings=None):
     return None
 
 
-def stop(children):
+def running():
+    """The processes of the trainers this script started. One that only starts another program and quits, or a
+    helper of its own, is not a child of this script."""
+    own = str(os.getpid())
+    try:
+        entries = os.listdir("/proc")
+    except OSError:
+        return []
+    return [int(entry) for entry in entries
+            if entry.isdigit() and entry != own and environment(entry).get(MARK) == own]
+
+
+def stop():
     """A program left in the prefix keeps its wineserver up, and the game's next start would wait for it."""
     for sent in (signal.SIGTERM, signal.SIGKILL):
-        left = [child for child in children if child.poll() is None]
+        left = running()
         if not left:
             return
-        for child in left:
+        for pid in left:
             try:
-                os.killpg(child.pid, sent)
+                os.kill(pid, sent)
             except OSError:
                 pass
         deadline = time.monotonic() + 5
-        while time.monotonic() < deadline and any(child.poll() is None for child in left):
+        while time.monotonic() < deadline and running():
             time.sleep(0.1)
 
 
@@ -217,7 +231,6 @@ def main(argv):
     if not game.name or not game.wait(WAIT_SECONDS):
         say("the game did not start; trainers not started")
         return 0
-    children = []
     try:
         for entry in entries:
             try:
@@ -227,14 +240,11 @@ def main(argv):
             if not game.lasts(delay):
                 say("the game stopped; trainers not started")
                 return 0
-            child = start(entry, *joined(game.pid() or 0))
-            if child:
-                children.append(child)
-        while children and (game.pid() or game.wait(GONE)):
+            start(entry, *joined(game.pid() or 0))
+        while running() and (game.pid() or game.wait(GONE)):
             time.sleep(2)
-            children = [child for child in children if child.poll() is None]
     finally:
-        stop(children)
+        stop()
     return 0
 
 

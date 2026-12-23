@@ -55,6 +55,19 @@ object Trainers {
         return trainers.toMutableList().apply { add(to, removeAt(from)) }
     }
 
+    /** The game's own program in the session. A store game's [AddedGames.Game.guestExe] is the script that starts it. */
+    fun gameExe(context: Context, game: AddedGames.Game): String = AddedGames.guestPath(context, game.exe) ?: game.guestExe
+
+    /** [json] with every program under [from] moved to [to]. */
+    fun moved(json: String, from: String, to: String): String = runCatching {
+        val array = JSONArray(json)
+        for (index in 0 until array.length()) array.optJSONObject(index)?.let { entry ->
+            val exe = entry.optString("exe")
+            if (exe.startsWith("$from/")) entry.put("exe", to + exe.removePrefix(from))
+        }
+        array.toString()
+    }.getOrDefault(json)
+
     fun entries(context: Context, game: AddedGames.Game): List<Entry> {
         val appId = game.steamAppId?.toLong()?.takeIf { it > 0 } ?: game.appId
         return load(context, game.folder.path).asSequence()

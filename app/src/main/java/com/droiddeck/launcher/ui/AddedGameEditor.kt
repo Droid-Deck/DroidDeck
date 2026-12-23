@@ -616,7 +616,11 @@ internal fun AddedGameEditor(
             }
         }
     }
-    val updateTrainers: (List<Trainers.Trainer>) -> Unit = { list -> change { AddedGameEdits.setTrainers(app, folder, list) } }
+    val updateTrainers: (List<Trainers.Trainer>) -> Unit = { list ->
+        // At once, in the order they were made: the next edit builds on this list.
+        trainers = list
+        AddedGameEdits.setTrainers(app, folder, list)
+    }
     val openTrainer = trainers.firstOrNull { it.exe == trainerOpen }
     if (openTrainer != null) {
         val index = trainers.indexOfFirst { it.exe == openTrainer.exe }

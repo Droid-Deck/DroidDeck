@@ -2451,7 +2451,7 @@ case $mode in
             rm -f "$DD_LAUNCH_DIR/trainers-game"
             if [ -n "$trainer_game" ] && [ -f "$DD_LAUNCH_DIR/trainers.json" ]; then
               echo "== trainer: requested for $trainer_game in the running client"
-              local trainers_list="$DD_TRAINERS" trainers_target="$DD_TRAINER_GAME"
+              local trainers_list="${DD_TRAINERS:-}" trainers_target="${DD_TRAINER_GAME:-}"
               DD_TRAINERS="$DD_LAUNCH_DIR/trainers.json" DD_TRAINER_GAME="$trainer_game" start_trainers
               DD_TRAINERS="$trainers_list" DD_TRAINER_GAME="$trainers_target"
             fi

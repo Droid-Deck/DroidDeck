@@ -256,8 +256,10 @@ object AgentGuest {
         return call(context, request, 15_000)
     }
 
-    fun switchWindow(context: Context, window: Int): JSONObject {
-        return call(context, JSONObject().put("kind", "switch-window").put("window", window), 15_000)
+    fun switchWindow(context: Context, window: Int, display: String?): JSONObject {
+        val request = JSONObject().put("kind", "switch-window").put("window", window)
+        if (display != null) request.put("display", display)
+        return call(context, request, 15_000)
     }
 
     fun steamEval(context: Context, expression: String, timeoutMs: Long): JSONObject =

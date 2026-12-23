@@ -1138,8 +1138,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         val files = game.gameFiles?.takeIf { game.source == com.droiddeck.launcher.stores.Store.XBOX.id }
         val steamClient = Library.fromSteamClient(game)
         if (files == null && !steamClient) {
-            if (startGame(game, returnHome, onHandled, request)) onSettled()
-            else launchCoordinator.releaseHandling(request)
+            startGame(game, returnHome, onHandled, request, onSettled)
             return
         }
         val app = applicationContext
@@ -1160,42 +1159,43 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                     }
                     else -> {
                         if (uncached) android.widget.Toast.makeText(this, getString(R.string.game_steam_offline_uncached, game.name), android.widget.Toast.LENGTH_LONG).show()
-                        if (startGame(game, returnHome, onHandled, request)) onSettled()
-                        else launchCoordinator.releaseHandling(request)
+                        startGame(game, returnHome, onHandled, request, onSettled)
                     }
                 }
             }
         }, "game-launch-check").start()
     }
 
-    private fun startGame(game: Library.SteamGame, returnHome: Boolean, onHandled: () -> Unit, ticket: LaunchTicket): Boolean {
-        if (com.droiddeck.launcher.session.NoSteamLaunch.enabled(this, game)) return launchWithoutSteam(game, returnHome, onHandled, ticket)
-        // A Steam session starts the game through the client, so its trainers have to be handed to the session
-        // like the no-steam path hands them: the guest looks the added game up again only in run mode.
+    private fun startGame(
+        game: Library.SteamGame, returnHome: Boolean, onHandled: () -> Unit, ticket: LaunchTicket, onSettled: () -> Unit,
+    ) {
+        fun settle(started: Boolean) = if (started) onSettled() else launchCoordinator.releaseHandling(ticket)
+        if (com.droiddeck.launcher.session.NoSteamLaunch.enabled(this, game)) {
+            settle(launchWithoutSteam(game, returnHome, onHandled, ticket))
+            return
+        }
+        // Steam starts the game, so the session gets its trainers here, as in launchWithoutSteam.
         val app = applicationContext
         val folder = game.gameFiles?.path
         val wantsTrainers = folder != null &&
             runCatching { com.droiddeck.launcher.frontend.Trainers.load(app, folder).any { it.enabled } }.getOrDefault(false)
-        if (wantsTrainers && com.droiddeck.launcher.session.NoSteamLaunch.needsAddedGame(game)) {
-            Thread({
-                val added = runCatching { com.droiddeck.launcher.session.NoSteamLaunch.addedGame(app, game) }.getOrNull()
-                val trainers = runCatching {
-                    added?.let { com.droiddeck.launcher.frontend.Trainers.entriesJson(app, it) }.orEmpty()
-                }.getOrDefault("")
-                val trainerGame = added?.guestExe.orEmpty()
-                ui.post {
-                    onHandled()
-                    if (!launchCoordinator.isCurrent(ticket) || isFinishing || isDestroyed) {
-                        launchCoordinator.releaseHandling(ticket)
-                        return@post
-                    }
-                    if (!startWithSteam(game, returnHome, trainers, trainerGame)) launchCoordinator.releaseHandling(ticket)
-                }
-            }, "game-trainers").start()
-            return true
+        if (!wantsTrainers || !com.droiddeck.launcher.session.NoSteamLaunch.needsAddedGame(game)) {
+            onHandled()
+            settle(startWithSteam(game, returnHome))
+            return
         }
-        onHandled()
-        return startWithSteam(game, returnHome)
+        Thread({
+            val added = runCatching { com.droiddeck.launcher.session.NoSteamLaunch.addedGame(app, game) }.getOrNull()
+            val trainers = runCatching {
+                added?.let { com.droiddeck.launcher.frontend.Trainers.entriesJson(app, it) }.orEmpty()
+            }.getOrDefault("")
+            val trainerGame = added?.let { com.droiddeck.launcher.frontend.Trainers.gameExe(app, it) }.orEmpty()
+            ui.post {
+                onHandled()
+                settle(launchCoordinator.isCurrent(ticket) && !isFinishing && !isDestroyed &&
+                    startWithSteam(game, returnHome, trainers, trainerGame))
+            }
+        }, "game-trainers").start()
     }
 
     private fun startWithSteam(
@@ -1272,7 +1272,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
             val trainers = runCatching {
                 added?.let { com.droiddeck.launcher.frontend.Trainers.entriesJson(app, it) }.orEmpty()
             }.getOrDefault("")
-            val trainerGame = added?.guestExe.orEmpty()
+            val trainerGame = added?.let { com.droiddeck.launcher.frontend.Trainers.gameExe(app, it) }.orEmpty()
             ui.post {
                 onHandled()
                 if (!launchCoordinator.isCurrent(request) || isFinishing || isDestroyed) {

@@ -3,6 +3,7 @@ import os
 import runpy
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -17,7 +18,7 @@ def processes(*found):
     """The given command lines as the processes of /proc, numbered from 100."""
     table = {str(100 + at): list(words) for at, words in enumerate(found)}
     return mock.patch.multiple("os", listdir=lambda path: list(table)), \
-        mock.patch.dict(G, {"arguments": lambda pid: table[pid], "POLL": 0.01, "GONE": 0.05})
+        mock.patch.dict(G, {"arguments": lambda pid: table[pid], "environment": lambda pid: {}, "POLL": 0.01, "GONE": 0.05})
 
 
 class GameTest(unittest.TestCase):
@@ -51,6 +52,15 @@ class GameTest(unittest.TestCase):
         self.assertEqual(self.pid(game, ["Z:\\root\\Games\\Game\\Game.exe"]), "100")
         self.assertEqual(self.pid(game, real), "100")
         self.assertIsNone(self.pid(game, ["Z:\\root\\Games\\Game\\Trainer.exe"]))
+
+    def test_what_a_trainer_starts_is_not_the_game(self):
+        game = T["Game"](GAME, ["/root/Games/Game/Trainer.exe"])
+        self.pid(game, ["Z:\\root\\Games\\Game\\Game.exe"])
+        listing, table = processes(["Z:\\root\\Games\\Game\\Helper.exe"])
+        with listing, table:
+            self.assertEqual(game.pid(), "100")
+            with mock.patch.dict(G, {"environment": lambda pid: {G["MARK"]: "1"}}):
+                self.assertIsNone(game.pid())
 
     def test_the_game_is_gone(self):
         game = T["Game"](GAME)
@@ -93,9 +103,30 @@ class StartTest(unittest.TestCase):
             self.assertEqual(G["joined"]("7"), ("/data/1", {"PROTON_NO_FSYNC": "1"}))
 
     def test_a_trainer_does_not_outlive_its_game(self):
-        child = subprocess.Popen(["sleep", "60"], start_new_session=True)
-        G["stop"]([child])
-        self.assertIsNotNone(child.poll())
+        mark = {**os.environ, G["MARK"]: str(os.getpid())}
+        child = subprocess.Popen(["sleep", "60"], env=mark)
+        other = subprocess.Popen(["sleep", "60"], env={**os.environ, G["MARK"]: "1"})
+        try:
+            G["stop"]()
+            self.assertIsNotNone(child.wait(5))
+            self.assertIsNone(other.poll())
+        finally:
+            other.kill()
+            other.wait()
+
+    def test_a_program_the_trainer_left_behind_ends_too(self):
+        mark = {**os.environ, G["MARK"]: str(os.getpid())}
+        with subprocess.Popen(["sh", "-c", "setsid sleep 60 >/dev/null 2>&1 & echo $!"], env=mark,
+                              stdout=subprocess.PIPE, text=True) as starter:
+            starter.stdout.readline()
+        self.assertEqual(starter.returncode, 0)
+        for _ in range(50):
+            if G["running"]():
+                break
+            time.sleep(0.05)
+        self.assertTrue(G["running"]())
+        G["stop"]()
+        self.assertEqual(G["running"](), [])
 
 
 class MainTest(unittest.TestCase):
@@ -104,6 +135,9 @@ class MainTest(unittest.TestCase):
             listing = os.path.join(folder, "trainers.json")
             Path(listing).write_text(json.dumps(entries))
             started, stopped = [], []
+
+            def stop():
+                stopped.append(len(started))
             alive = iter(["7"] * 4)
 
             class Game:
@@ -122,17 +156,17 @@ class MainTest(unittest.TestCase):
                     return lasts
             with mock.patch("os.access", return_value=True), mock.patch("time.sleep"), \
                  mock.patch.dict(os.environ, {"DD_LAUNCH_DIR": folder}), \
-                 mock.patch.dict(G, {"Game": Game, "joined": lambda pid: ("", {}), "stop": stopped.extend,
-                                     "start": lambda entry, *more: started.append(entry["exe"]) or mock.Mock(poll=lambda: None)}):
+                 mock.patch.dict(G, {"Game": Game, "joined": lambda pid: ("", {}), "stop": stop, "running": lambda: list(started),
+                                     "start": lambda entry, *more: started.append(entry["exe"])}):
                 self.assertEqual(G["main"]([listing, GAME]), 0)
-            return started, len(stopped)
+            return started, stopped
 
     def test_they_start_in_order_and_end_with_the_game(self):
         self.assertEqual(self.run_list([{"exe": "/g/A.exe", "delay": 0, "app": "1"}, "junk", {"exe": "/g/B.exe", "delay": 0, "app": "1"}]),
-                         (["/g/A.exe", "/g/B.exe"], 2))
+                         (["/g/A.exe", "/g/B.exe"], [2]))
 
     def test_none_start_once_the_game_is_gone(self):
-        self.assertEqual(self.run_list([{"exe": "/g/A.exe", "app": "1"}], lasts=False), ([], 0))
+        self.assertEqual(self.run_list([{"exe": "/g/A.exe", "app": "1"}], lasts=False), ([], [0]))
 
 
 if __name__ == "__main__":

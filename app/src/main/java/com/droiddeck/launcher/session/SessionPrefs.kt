@@ -1992,7 +1992,8 @@ object SessionPrefs {
 
     internal fun movedAddedGame(all: Map<String, *>, from: String, to: String): Map<String, Pair<String, Any?>> =
         all.filterKeys { it.startsWith("added") && it.endsWith(":$from") }.mapValues { (name, value) ->
-            val moved = if (value is String && (value == from || value.startsWith("$from/"))) to + value.removePrefix(from) else value
+            val moved = if (value is String && name.startsWith("addedTrainers:")) com.droiddeck.launcher.frontend.Trainers.moved(value, from, to)
+                else if (value is String && (value == from || value.startsWith("$from/"))) to + value.removePrefix(from) else value
             name.removeSuffix(from) + to to moved
         }
 

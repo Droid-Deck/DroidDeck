@@ -153,8 +153,9 @@ class X:
         return struct.unpack_from("<hhHH", r, 12) if r else None
 
     def map_raised(self, window):
-        # XMapRaised (opcode 9): map the window if needed and raise it to the top.
-        self.s.sendall(struct.pack("<BxHI", 9, 2, window))
+        # XMapRaised: MapWindow (opcode 8), then ConfigureWindow (opcode 12) with StackMode (0x40) Above (0).
+        self.s.sendall(struct.pack("<BxHI", 8, 2, window))
+        self.s.sendall(struct.pack("<BxHIHxxI", 12, 4, window, 0x40, 0))
 
     def set_input_focus(self, window, revert=1):
         # XSetInputFocus (opcode 42): make the window the input focus.
@@ -1362,7 +1363,9 @@ def prefix_roots(app):
     if str(signed) != names[0]:
         names.append(str(signed))
     found, seen = [], set()
-    for library in steam_libraries(steam):
+    # The library the game is installed in first, as the runner does.
+    for library in sorted(steam_libraries(steam), key=lambda at: not os.path.isfile(
+            os.path.join(at, "steamapps", "appmanifest_%s.acf" % number))):
         for name in names:
             base = os.path.join(library, "steamapps", "compatdata", name)
             key = os.path.realpath(base)
@@ -1463,12 +1466,22 @@ def switch_window(agent_dir, req):
     shown = displays()
     if not shown:
         raise AgentError("NO_DISPLAY", "This session has no X display")
-    x = X(shown[0])
+    # Window ids are only unique within a display. gamescope names the focused window on its first one.
+    display = req.get("display")
+    if display is not None and display not in shown:
+        raise AgentError("INVALID_REQUEST", "display is not one of this session's")
+    x = X(display or shown[0])
     try:
         x.active_window(window)
         switched = x.active_window_is(window)
     finally:
         x.close()
+    if not switched and display not in (None, shown[0]):
+        x = X(shown[0])
+        try:
+            switched = x.active_window_is(window, 1)
+        finally:
+            x.close()
     if not switched:
         return {"window": window, "switched": False, "reason": "no window manager took the request"}
     return {"window": window, "switched": True}

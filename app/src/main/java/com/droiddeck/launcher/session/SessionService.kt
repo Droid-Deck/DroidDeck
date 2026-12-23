@@ -913,7 +913,7 @@ class SessionService : Service() {
                 .onFailure { Log.w(TAG, "could not read the game's trainers", it) }
                 .getOrDefault("")
         }.orEmpty()
-        val exe = launchTrainerGame?.takeIf { it.isNotEmpty() } ?: added?.guestExe.orEmpty()
+        val exe = launchTrainerGame?.takeIf { it.isNotEmpty() } ?: added?.let { com.droiddeck.launcher.frontend.Trainers.gameExe(this, it) }.orEmpty()
         val trainerList = File(sessionRoot, "trainers.json")
         if (trainers.isNotEmpty() && exe.isNotEmpty() && runCatching { trainerList.writeText(trainers) }.isSuccess) {
             guest.add("DD_TRAINERS=" + trainerList.path)

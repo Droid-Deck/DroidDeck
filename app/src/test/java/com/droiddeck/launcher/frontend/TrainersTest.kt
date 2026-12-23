@@ -89,4 +89,31 @@ class TrainersTest {
         assertFalse(Trainers.write(file, Trainers.entries(app, game)))
         assertFalse(file.exists())
     }
+
+    @Test fun theGamesOwnProgramIsWatchedNotTheStoreScript() {
+        val game = added(exe("Games/Game/Game.exe"))
+        val store = AddedGames.Game(game.folder, game.name, game.exe, "/root/Storage/Games/Game/.droiddeck-launch.bat",
+            game.guestDir, game.appId, game.gameId, game.candidates)
+        assertEquals("/root/Storage/Games/Game/Game.exe", Trainers.gameExe(app, store))
+    }
+
+    @Test fun trainersInTheGameFolderMoveWithIt() {
+        val list = """[{"exe":"/a/Game/Trainer.exe","args":"-x","delay":7},{"exe":"/a/Game 2/Other.exe","enabled":false}]"""
+        val key = "addedTrainers:/a/Game"
+        val moved = SessionPrefs.movedAddedGame(mapOf(key to list), "/a/Game", "/b/Game").getValue(key)
+        assertEquals("addedTrainers:/b/Game", moved.first)
+        SessionPrefs.setAddedGameTrainers(app, "/b/Game", moved.second as String)
+        val loaded = Trainers.load(app, "/b/Game")
+        assertEquals(listOf("/b/Game/Trainer.exe", "/a/Game 2/Other.exe"), loaded.map { it.exe })
+        assertEquals("-x", loaded[0].args)
+        assertEquals(7, loaded[0].delay)
+        assertFalse(loaded[1].enabled)
+    }
+
+    @Test fun aSteamSessionFindsItsAddedGame() {
+        val game = added(exe("Games/Game/Game.exe"))
+        val id = java.lang.Long.toUnsignedString(game.gameId)
+        assertEquals(game.folder.path, com.droiddeck.launcher.session.NoSteamLaunch.currentGame(app, "steam", id, emptyList())?.folder?.path)
+        assertEquals(null, com.droiddeck.launcher.session.NoSteamLaunch.currentGame(app, "steam", "620", emptyList()))
+    }
 }

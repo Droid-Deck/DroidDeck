@@ -10,6 +10,8 @@ object GuestProcesses {
     class Proc(
         val pid: Int, val name: String, val cpuPercent: Int, val memoryKb: Long, val depth: Int,
         val system: Boolean, internal val started: Long, internal val parentPid: Int,
+        /** The program's path as the process has it, Windows or Linux. */
+        val path: String = name,
     )
 
     private class Stat(val parent: Int, val started: Long, val ticks: Long)
@@ -40,11 +42,13 @@ object GuestProcesses {
     private val PROGRAM_EXTENSIONS = listOf(".exe", ".bat", ".cmd", ".com")
     private const val DELETED = " (deleted)"
 
-    /** The program a process runs: the file name its command line or executable names, never a bare
+    /** The program a process runs: the path its command line or executable names, never a bare
      * extension or a switch. Guest command lines are Windows or Linux paths in either separator, with
      * or without a drive letter and quotes. */
-    private fun baseName(pid: Int, cmdline: String, exe: String?): String {
-        val tokens = cmdline.split(' ', '\t').filter { it.isNotEmpty() }
+    internal fun programPath(arguments: List<String>, fallback: () -> String?): String {
+        // Some programs replace their arguments with one line of text.
+        val line = arguments.singleOrNull()?.takeIf { one -> PROGRAM_EXTENSIONS.none { one.trim('"', '\'').endsWith(it, true) } }
+        val tokens = line?.split(' ', '\t')?.filter { it.isNotEmpty() } ?: arguments
         var program: String? = null
         for (token in tokens) {
             val clean = token.trim('"', '\'')
@@ -52,16 +56,14 @@ object GuestProcesses {
             val extension = PROGRAM_EXTENSIONS.firstOrNull { clean.endsWith(it, true) } ?: continue
             if (leafName(clean).length > extension.length) program = program ?: clean
         }
-        val raw = program
+        return program
             ?: tokens.firstOrNull { !it.startsWith("-") && !it.contains("=") }
-            ?: exe?.removeSuffix(DELETED)
-            ?: commName(pid)
+            ?: fallback()
             ?: "?"
-        return leafName(raw).ifEmpty { "?" }
     }
 
     /** The last segment of a Windows or Linux path, without a drive letter or quotes. */
-    private fun leafName(path: String): String =
+    internal fun leafName(path: String): String =
         path.replace('\\', '/').substringAfterLast('/').substringAfter(':')
             .trim('"', '\'').removeSuffix(DELETED).trim()
 
@@ -90,11 +92,11 @@ object GuestProcesses {
                 val prior = previous[child]?.takeIf { it.first == stat.started }
                 val percent = if (prior == null || elapsed <= 0L) 0 else
                     ((stat.ticks - prior.second) * 1000L / elapsed).toInt().coerceIn(0, 1000)
-                val cmdline = cmdline(child)
-                val base = baseName(child, cmdline, exeName(child))
+                val program = programPath(arguments(child)) { exeName(child)?.removeSuffix(DELETED) ?: commName(child) }
+                val base = leafName(program).ifEmpty { "?" }
                 val name = PRETTY[base.lowercase()] ?: base.ifEmpty { "?" }
                 val isSystem = child in roots || base.lowercase() in SYSTEM
-                out.add(Proc(child, name, percent, memoryKb(child), depth, isSystem, stat.started, stat.parent))
+                out.add(Proc(child, name, percent, memoryKb(child), depth, isSystem, stat.started, stat.parent, program))
                 queue.add(child to depth + 1)
             }
         }
@@ -108,6 +110,8 @@ object GuestProcesses {
         val targets = ArrayList<Pair<Int, Long>>()
         targets.add(proc.pid to proc.started)
         val stats = stats()
+        // The number may belong to another process by now, with children of its own.
+        if (stats[proc.pid]?.started != proc.started) return
         val children = HashMap<Int, MutableList<Int>>()
         for ((pid, stat) in stats) children.getOrPut(stat.parent) { ArrayList() }.add(pid)
         val queue = ArrayDeque<Int>().apply { add(proc.pid) }
@@ -157,9 +161,19 @@ object GuestProcesses {
         return parent to started
     }
 
-    private fun cmdline(pid: Int): String =
-        runCatching { File("/proc/$pid/cmdline").readBytes().toString(Charsets.UTF_8).replace('\u0000', ' ').trim() }
-            .getOrDefault("")
+    private fun arguments(pid: Int): List<String> =
+        runCatching { File("/proc/$pid/cmdline").readBytes().toString(Charsets.UTF_8).split('\u0000').filter { it.isNotBlank() } }
+            .getOrDefault(emptyList())
+
+    /** The process that runs [exe], a path in the session. Programs with the same name are told apart by their folder. */
+    fun running(processes: List<Proc>, exe: String): Proc? {
+        val leaf = leafName(exe)
+        val found = processes.filter { leafName(it.path).equals(leaf, true) }
+        return found.firstOrNull { folderName(it.path).equals(folderName(exe), true) } ?: found.firstOrNull { '/' !in it.path.replace('\\', '/') }
+    }
+
+    private fun folderName(path: String): String =
+        path.replace('\\', '/').substringBeforeLast('/', "").substringAfterLast('/').substringAfter(':')
 
     /** The process's comm name (the short name shown in /proc/pid/comm). */
     private fun commName(pid: Int): String? =

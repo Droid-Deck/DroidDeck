@@ -1219,11 +1219,12 @@ class SwitchWindowTest(unittest.TestCase):
         x.root = 0x900
         x._atoms = {"_NET_ACTIVE_WINDOW": 0x1234}
         x.active_window(0x45)
-        self.assertEqual(x.s.sent[0], struct.pack("<BxHI", 9, 2, 0x45))
-        self.assertEqual(x.s.sent[1], struct.pack("<BBHII", 42, 1, 3, 0x45, 0))
-        head = struct.unpack("<BBHII", x.s.sent[2][:12])
+        self.assertEqual(x.s.sent[0], struct.pack("<BxHI", 8, 2, 0x45))
+        self.assertEqual(x.s.sent[1], struct.pack("<BBHIHHI", 12, 0, 4, 0x45, 0x40, 0, 0))
+        self.assertEqual(x.s.sent[2], struct.pack("<BBHII", 42, 1, 3, 0x45, 0))
+        head = struct.unpack("<BBHII", x.s.sent[3][:12])
         self.assertEqual(head, (25, 0, 11, 0x900, (1 << 19) | (1 << 20)))
-        event = struct.unpack("<BBHII5I", x.s.sent[2][12:])
+        event = struct.unpack("<BBHII5I", x.s.sent[3][12:])
         self.assertEqual(event[:5], (33, 32, 0, 0x45, 0x1234))
         self.assertEqual(event[5], 2)
 
@@ -1263,6 +1264,28 @@ class SwitchWindowTest(unittest.TestCase):
                 self.assertEqual(reply["switched"], switched)
                 self.assertEqual(fake.activated, [9])
 
+    def test_a_window_is_switched_to_on_its_own_display(self):
+        seen = []
+
+        class FakeX:
+            def __init__(self, display):
+                self.display = display
+
+            def active_window(self, window):
+                seen.append((self.display, window))
+
+            def active_window_is(self, window, attempts=30):
+                return self.display == ":0"
+
+            def close(self):
+                pass
+
+        with patch.object(agent, "X", FakeX), patch.object(agent, "displays", return_value=[":0", ":1"]):
+            self.assertTrue(agent.switch_window(Path("/"), {"window": 9, "display": ":1"})["switched"])
+            self.assertEqual(seen, [(":1", 9)])
+            with self.assertRaises(agent.AgentError):
+                agent.switch_window(Path("/"), {"window": 9, "display": ":7"})
+
     def test_bad_requests_are_refused(self):
         with self.assertRaises(agent.AgentError):
             agent.switch_window(Path("/"), {"window": 0})
@@ -1282,6 +1305,17 @@ class RunProgramTest(unittest.TestCase):
                              [str(found / "taskmgr.exe")])
             self.assertEqual(agent.resolve_exe(["/full/path/x.exe"], None, "123"), ["/full/path/x.exe"])
             self.assertEqual(agent.resolve_exe(["taskmgr.exe"], None, None), ["taskmgr.exe"])
+
+    def test_the_library_the_game_is_installed_in_comes_first(self):
+        with tempfile.TemporaryDirectory() as steam, tempfile.TemporaryDirectory() as library:
+            for root in (steam, library):
+                found = Path(root) / "steamapps" / "compatdata" / "123" / "pfx" / "drive_c" / "windows" / "system32"
+                found.mkdir(parents=True)
+                (found / "taskmgr.exe").write_bytes(b"")
+            (Path(library) / "steamapps" / "appmanifest_123.acf").write_text("")
+            (Path(steam) / "steamapps" / "libraryfolders.vdf").write_text('"libraryfolders" { "1" { "path" "%s" } }' % library)
+            with patch.dict(os.environ, {"STEAM_COMPAT_CLIENT_INSTALL_PATH": steam}):
+                self.assertEqual(agent.resolve_exe(["taskmgr.exe"], None, "123"), [str(found / "taskmgr.exe")])
 
     def test_a_bare_name_resolves_in_a_second_library_and_a_signed_prefix(self):
         with tempfile.TemporaryDirectory() as steam, tempfile.TemporaryDirectory() as library:
