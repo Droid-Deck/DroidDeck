@@ -11,7 +11,11 @@ import com.droiddeck.launcher.gpu.GpuInfo
 import com.droiddeck.launcher.gpu.SocNames
 import com.droiddeck.launcher.runtime.LinuxRuntime
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.security.MessageDigest
+import kotlin.math.abs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -37,6 +41,19 @@ object UpscaleComponent {
     private const val LOCAL_COPY = "droiddeck-upscale"
     internal const val LAYER_LIBRARY = "libVkLayer_droiddeck_upscale.so"
     private const val BRIDGES_STAMP = ".pack"
+    private const val RACY_MTIME_MS = 50L
+
+    private data class CachedFile<T>(
+        val path: String,
+        val lastModified: FileTime,
+        val size: Long,
+        val fileKey: Any?,
+        val value: T,
+    )
+
+    private val fileCacheLock = Any()
+    private var cachedLaunchScan: CachedFile<GameUpscaler.LaunchScan?>? = null
+    private var cachedStatus: CachedFile<GameUpscaler.Status?>? = null
 
     enum class Group { CORE, XESS, NPU }
 
@@ -518,10 +535,50 @@ object UpscaleComponent {
     }
 
     /** What droiddeck-game-env found at the last launch (UPSCALE_RUN/game), or null. */
-    fun launchScan(context: Context): GameUpscaler.LaunchScan? {
-        val file = File(runDir(context), "game")
-        if (!file.isFile) return null
-        return runCatching { GameUpscaler.parseLaunchScan(file.readText(), file.lastModified()) }.getOrNull()
+    fun launchScan(context: Context): GameUpscaler.LaunchScan? =
+        launchScanFile(File(runDir(context), "game"))
+
+    internal fun launchScanFile(
+        file: File,
+        nowMs: Long = System.currentTimeMillis(),
+        onRead: (() -> Unit)? = null,
+    ): GameUpscaler.LaunchScan? {
+        val attrs = statRegularFile(file)
+        if (attrs == null) {
+            synchronized(fileCacheLock) {
+                if (cachedLaunchScan?.path == file.path) cachedLaunchScan = null
+            }
+            return null
+        }
+        val mtime = attrs.lastModifiedTime()
+        val size = attrs.size()
+        val key = attrs.fileKey()
+        if (abs(nowMs - mtime.toMillis()) >= RACY_MTIME_MS) {
+            synchronized(fileCacheLock) {
+                cachedLaunchScan?.let { cached ->
+                    if (cached.path == file.path
+                        && cached.lastModified == mtime
+                        && cached.size == size
+                        && cached.fileKey == key
+                    ) {
+                        return cached.value
+                    }
+                }
+            }
+        }
+        onRead?.invoke()
+        val parsed = runCatching { GameUpscaler.parseLaunchScan(file.readText(), mtime.toMillis()) }.getOrNull()
+        val after = statRegularFile(file)
+        if (after != null
+            && after.lastModifiedTime() == mtime
+            && after.size() == size
+            && after.fileKey() == key
+        ) {
+            synchronized(fileCacheLock) {
+                cachedLaunchScan = CachedFile(file.path, mtime, size, key, parsed)
+            }
+        }
+        return parsed
     }
 
     /**
@@ -647,10 +704,63 @@ object UpscaleComponent {
         freshStatus(File(runDir(context), "status"), launchScan(context)?.timestampMs, nowMs)
 
     /** A status written before [launchedMs] is the previous game's: droiddeck-game-env leaves it at the next launch. */
-    internal fun freshStatus(file: File, launchedMs: Long?, nowMs: Long): GameUpscaler.Status? {
-        val modified = file.lastModified()
-        if (!file.isFile || nowMs - modified > 5000 || (launchedMs != null && modified < launchedMs)) return null
-        return runCatching { GameUpscaler.parseStatus(file.readText()) }.getOrNull()
+    internal fun freshStatus(
+        file: File,
+        launchedMs: Long?,
+        nowMs: Long,
+        onRead: (() -> Unit)? = null,
+    ): GameUpscaler.Status? {
+        val attrs = statRegularFile(file)
+        if (attrs == null) {
+            synchronized(fileCacheLock) {
+                if (cachedStatus?.path == file.path) cachedStatus = null
+            }
+            return null
+        }
+        val mtime = attrs.lastModifiedTime()
+        val modified = mtime.toMillis()
+        if (nowMs - modified > 5000 || (launchedMs != null && modified < launchedMs)) return null
+        val size = attrs.size()
+        val key = attrs.fileKey()
+        if (abs(nowMs - modified) >= RACY_MTIME_MS) {
+            synchronized(fileCacheLock) {
+                cachedStatus?.let { cached ->
+                    if (cached.path == file.path
+                        && cached.lastModified == mtime
+                        && cached.size == size
+                        && cached.fileKey == key
+                    ) {
+                        return cached.value
+                    }
+                }
+            }
+        }
+        onRead?.invoke()
+        val parsed = runCatching { GameUpscaler.parseStatus(file.readText()) }.getOrNull()
+        val after = statRegularFile(file)
+        if (after != null
+            && after.lastModifiedTime() == mtime
+            && after.size() == size
+            && after.fileKey() == key
+        ) {
+            synchronized(fileCacheLock) {
+                cachedStatus = CachedFile(file.path, mtime, size, key, parsed)
+            }
+        }
+        return parsed
+    }
+
+    internal fun clearFileCaches() {
+        synchronized(fileCacheLock) {
+            cachedLaunchScan = null
+            cachedStatus = null
+        }
+    }
+
+    private fun statRegularFile(file: File): BasicFileAttributes? = try {
+        Files.readAttributes(file.toPath(), BasicFileAttributes::class.java).takeIf { it.isRegularFile }
+    } catch (_: Exception) {
+        null
     }
 
     fun anyGame(config: GameEnvironment.Config): Boolean = config.games.keys.any { GameUpscaler.choice(config, it) != null }
