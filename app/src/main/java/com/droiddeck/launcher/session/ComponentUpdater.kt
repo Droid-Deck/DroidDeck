@@ -347,6 +347,7 @@ object ComponentUpdater {
         ComponentsManager.pendingForcedDxvkTrials(context).forEach { trial ->
             recordForcedDxvkTrial(context, trial.proton, trial.previous, trial.target, trial.generation)
         }
+        mergeForcedDxvkTrials(state, load(context))
         judge(context, state, protons, notes)
         trialFexLinux(context, state, notes)
         pinFexWindows(context, state)
