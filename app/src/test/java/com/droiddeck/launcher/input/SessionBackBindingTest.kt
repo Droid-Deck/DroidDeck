@@ -6,6 +6,7 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import androidx.compose.runtime.MutableState
 import com.droiddeck.launcher.SessionActivity
+import com.droiddeck.launcher.glasses.TrackingRecovery
 import com.droiddeck.launcher.ui.TrackingRecoveryView
 import com.droiddeck.launcher.session.LoadingState
 import com.droiddeck.launcher.session.SessionService
@@ -74,6 +75,34 @@ class SessionBackBindingTest {
         SessionState.firstFrameSeen = previousFrame
         SessionState.deckPad = previousDeck
         SessionState.suspended = previousSuspended
+    }
+
+    @Test fun recoveryBlocksHomeRelayUntilBothOverlaysClearAndCancelsHeldGuide() {
+        val problem = ReflectionHelpers.getField<MutableState<TrackingRecovery?>>(activity, "trackingRecovery\$delegate")
+        fun enabled() = ReflectionHelpers.callInstanceMethod<Boolean>(activity, "canRelayHome")
+        fun route(view: TrackingRecoveryView?) = ReflectionHelpers.callInstanceMethod<Unit>(activity,
+            "routeRecoveryInput", ReflectionHelpers.ClassParameter.from(TrackingRecoveryView::class.java, view))
+        val pressed = mutableListOf<Boolean>()
+        var cancelled = false
+        HomeButtonShortcuts.attach(activity, ::enabled, { pressed.add(it) }, { cancelled = true })
+        try {
+            assertTrue(enabled())
+            val input = ReflectionHelpers.getField<HomeGuideInput>(HomeButtonShortcuts, "input")
+            assertTrue(input.onKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_HOME), enabled()))
+            route(TrackingRecoveryView(activity, onSettings = {}))
+            assertEquals(listOf(true, false), pressed)
+            assertTrue(cancelled)
+            assertFalse(enabled())
+            problem.value = TrackingRecovery.READ_ERROR
+            route(null)
+            assertFalse(enabled())
+            problem.value = TrackingRecovery.RETRYING
+            assertFalse(enabled())
+            problem.value = null
+            assertTrue(enabled())
+        } finally {
+            HomeButtonShortcuts.detach(activity)
+        }
     }
 
     @Test fun recoveryReleasesHeldMappingsAndShortcutsWithoutRunningThem() {

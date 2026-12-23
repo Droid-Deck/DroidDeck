@@ -72,6 +72,18 @@ class TrackingRecoveryViewTest {
         }
     }
 
+    @Test fun aPendingPoseRetryKeepsTheOverlayWithoutOfferingDuplicateRetries() {
+        val view = view()
+        view.update(TrackingRecovery.READ_ERROR, false)
+        assertEquals(2, view.childCount)
+        view.update(TrackingRecovery.RETRYING, false)
+        assertEquals(View.VISIBLE, view.visibility)
+        assertTrue(view.contentDescription.contains("Checking"))
+        assertEquals(0, view.childCount)
+        view.update(TrackingRecovery.READ_ERROR, false)
+        assertEquals(2, view.childCount)
+    }
+
     @Test fun failedReadsOfferRetryAndSettingsWithoutRecentering() {
         var retries = 0
         var settings = 0

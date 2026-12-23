@@ -2824,12 +2824,16 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         }
     }
 
+    private fun canRelayHome() = resumed && !ended && !recoveryBlocksPointer && !drawerOpen && !pcKeyboardOpen &&
+        !achievementsOpen && !gestureSettingsOpen && !inputSettingsOpen && !pipUi && SessionState.running &&
+        !SessionState.suspended && SessionState.mode == SessionService.MODE_STEAM && padBridge != null
+
     private fun handleHomeGuideIntent(incoming: Intent?) {
         if (incoming?.action != SessionService.ACTION_HOME_GUIDE) return
         incoming.action = null
         setIntent(incoming)
         if (SessionState.suspended) SessionService.resume(this)
-        else if (SessionState.running && SessionState.mode == SessionService.MODE_STEAM) sendSteamGuide()
+        else if (!recoveryBlocksPointer && SessionState.running && SessionState.mode == SessionService.MODE_STEAM) sendSteamGuide()
     }
 
 
@@ -4692,6 +4696,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun blockRecoveryPointers() {
+        com.droiddeck.launcher.input.HomeButtonShortcuts.cancel(this)
         cancelTouchGestures()
         padMouseCheckedAt = 0L
         padMouseOn = false
@@ -7956,11 +7961,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         retryFieldKeyboard(hasWindowFocus())
         updateDesktopKeyboardButton()
         com.droiddeck.launcher.input.HomeButtonShortcuts.attach(this,
-            enabled = {
-                resumed && window.decorView.hasWindowFocus() && !ended && !drawerOpen && !pcKeyboardOpen &&
-                    !achievementsOpen && !gestureSettingsOpen && !inputSettingsOpen && !pipUi && SessionState.running && !SessionState.suspended &&
-                    SessionState.mode == SessionService.MODE_STEAM && padBridge != null
-            },
+            enabled = { canRelayHome() && window.decorView.hasWindowFocus() },
             setPressed = { padBridge?.setHomeGuidePressed(it) },
             onCancel = { padBridge?.cancelHomeGuide() },
         )

@@ -60,6 +60,7 @@ internal class TrackingRecoveryView(
             val (title, body, help) = when (it) {
                 TrackingRecovery.DISCONNECTED -> Triple(R.string.tracking_recovery_disconnected, R.string.tracking_recovery_connect, R.string.tracking_recovery_usb_help)
                 TrackingRecovery.READ_ERROR -> Triple(R.string.tracking_recovery_lost, R.string.tracking_recovery_read_error, R.string.tracking_recovery_automatic)
+                TrackingRecovery.RETRYING -> Triple(R.string.common_checking, R.string.tracking_recovery_stabilizing, R.string.tracking_recovery_automatic)
                 TrackingRecovery.LOST -> Triple(R.string.tracking_recovery_lost, R.string.tracking_recovery_look, R.string.tracking_recovery_restart_help)
                 TrackingRecovery.RECENTER -> Triple(R.string.tracking_recovery_recenter, R.string.tracking_recovery_recenter_steps, R.string.tracking_recovery_recenter_help)
                 TrackingRecovery.STABILIZING -> Triple(R.string.tracking_recovery_stabilizing, R.string.tracking_recovery_hold, R.string.tracking_recovery_automatic)

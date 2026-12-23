@@ -54,6 +54,7 @@ data class GlassesState(
     val hasSunblock: Boolean = true,
     val controlError: String? = null,
     val poseReadFailed: Boolean = false,
+    val poseRetryPending: Boolean = false,
     val tracking: Boolean = false,
     val diagonalFovDeg: Float = 46f,
     val noSignal: Boolean = false,
@@ -164,6 +165,7 @@ object Glasses {
     @Volatile private var linkGeneration = 0L
     private var linkDevice: UsbDevice? = null
     private var failedSdkDevice: UsbDevice? = null
+    private var recoveryPoll: Any? = null
     private var lostVrRestoreKey: String? = null
     private var retriedSdkDevice: UsbDevice? = null
     private var restoreSdkOnAttach = false
@@ -251,7 +253,7 @@ object Glasses {
     fun rescan() = post { refresh() }
 
     fun retryPoseReads() = post {
-        if (!_state.value.poseReadFailed || link?.hasImu == true) return@post
+        if (!_state.value.poseReadFailed || _state.value.poseRetryPending || currentHostTrial() != null) return@post
         retriedSdkDevice = null
         closeLink()
         refresh(ask = true)
@@ -1134,11 +1136,12 @@ object Glasses {
         }
         // A failed pose worker must stay stopped until the user retries tracking.
         runCatching {
-            val controls = open(owner() ?: return) ?: return@runCatching
+            val controls = open(owner() ?: return@runCatching) ?: return@runCatching
             try {
                 val mode = controls.deviceValue(VitureSdk.VALUE_NATIVE_MODE)
                 val dof = if (mode == 1f) controls.deviceValue(VitureSdk.VALUE_NATIVE_DOF) else null
-                if (owner() == null || savedNativeRestore(key) != saved || deferred()) return
+                if (owner() == null) return@runCatching
+                if (savedNativeRestore(key) != saved || deferred()) return
                 if (mode == 0f || dof == 1f || dof == 2f ||
                     (dof == 0f && controls.deviceControl(VitureSdk.CONTROL_NATIVE_DOF, saved.toFloat()) == 0)) {
                     if (clearNativeRestore(key = key)) lostVrRestoreKey = null
@@ -1148,7 +1151,7 @@ object Glasses {
                 controls.close()
             }
         }.onFailure { Log.w(TAG, "VITURE tracking restore after pose loss failed", it) }
-        if (retry) {
+        if (retry && lostVrRestoreKey == key) {
             val generation = linkGeneration
             handler.postDelayed({
                 if (generation == linkGeneration && lostVrRestoreKey == key) retryLostVrRestore(false, open)
@@ -1706,7 +1709,8 @@ object Glasses {
                     else -> Permission.NONE
                 },
                 connected = link?.ready == true,
-                poseReadFailed = it.poseReadFailed && device?.vendorId == VitureProtocol.VENDOR_ID && link?.hasImu != true,
+                poseReadFailed = it.poseReadFailed && failedSdkDevice != null,
+                poseRetryPending = it.poseRetryPending && failedSdkDevice != null,
                 controlError = when {
                     m is VitureProtocol.Model && m.needsSdk && !VitureSdk.available -> app.getString(R.string.viture_sdk_required)
                     device == null || link?.ready == true -> null
@@ -1883,8 +1887,7 @@ object Glasses {
         }
         link = opened
         lostVrRestoreKey = null
-        val controlsOnly = failedSdkDevice == device && opened is VitureLink && !opened.hasImu
-        if (!controlsOnly) failedSdkDevice = null
+        if (failedSdkDevice != device || failedSdkDevice?.productId != device.productId) failedSdkDevice = null
         if (opened is VitureSdkLink && opened.isCarina) SpatialTracking.connect(opened.sdkToken, linkGeneration,
             opened.spatialIdentity ?: runCatching { device.serialNumber }.getOrNull()?.takeIf { it.isNotBlank() }
                 ?.let { "${device.vendorId}:${device.productId}:$it" },
@@ -1898,7 +1901,7 @@ object Glasses {
         glassesMode = 0
         autoModeSent = false
         Log.i(TAG, "opened ${model?.name} pid=0x%04X imu=%s".format(device.productId, opened.hasImu))
-        publish { it.copy(connected = opened.ready, controlError = null, poseReadFailed = controlsOnly) }
+        publishOpenedLink(opened)
         if (opened is VitureSdkLink) readVitureDevice(opened, width = width)
         listOf(VitureProtocol.MSG_GET_BRIGHTNESS, VitureProtocol.MSG_GET_VOLUME, VitureProtocol.MSG_GET_DISPLAY).forEachIndexed { i, msg ->
             handler.postDelayed({ if (link === opened) opened.send(msg) }, VitureLink.COMMAND_GAP_MS * (i + 1))
@@ -1908,6 +1911,33 @@ object Glasses {
             _settings.value.sunblock?.let { sendFilm(it) }
             finishLinkInitialization(opened, 3)
         }, 300)
+    }
+
+    private fun publishOpenedLink(opened: GlassesLink) {
+        val recovering = failedSdkDevice != null
+        val waiting = recovering && (opened.hasImu || opened is VitureV2Link)
+        publish { it.copy(connected = opened.ready, controlError = null,
+            poseReadFailed = recovering, poseRetryPending = waiting) }
+        if (!waiting) return
+        val generation = linkGeneration
+        // A healthy USB open can still yield only zero timestamps from the SDK.
+        handler.postDelayed({
+            if (generation == linkGeneration && link === opened && _state.value.poseRetryPending) {
+                publish { it.copy(poseRetryPending = false, controlError = app.getString(R.string.tracking_recovery_read_error)) }
+            }
+        }, 10_000L)
+    }
+
+    private fun confirmRecoveredPose(generation: Long, poll: Any? = null) {
+        if (!_state.value.poseReadFailed || simulating.get() != null) return
+        post(generation = generation) {
+            val current = link ?: return@post
+            if (!_state.value.poseReadFailed || !current.ready || !current.hasImu) return@post
+            if (current is VitureDeviceLink && (poll == null || poll !== recoveryPoll || !current.trackingEnabled)) return@post
+            failedSdkDevice = null
+            recoveryPoll = null
+            publish { it.copy(poseReadFailed = false, poseRetryPending = false, controlError = null) }
+        }
     }
 
     private fun finishLinkInitialization(opened: GlassesLink, attempts: Int) {
@@ -2044,6 +2074,7 @@ object Glasses {
         }
         override fun onPose(q: FloatArray, timeNs: Long, poll: Any?) {
             if (generation != linkGeneration) return
+            confirmRecoveredPose(generation, poll)
             if (poll != null && hostTrial?.poll === poll) {
                 post(generation = generation) {
                     val trial = currentHostTrial() ?: return@post
@@ -2068,31 +2099,33 @@ object Glasses {
                 if (failed != null && failed == retriedSdkDevice && VitureProtocol.model(failed.productId, null)?.needsSdk == false)
                     refresh(directRecovery = failed)
             }
+            fun finishAfterRollback(pending: NativeRestore, retries: Int) {
+                if (vrNativeDof !== pending || retries == 0) return finishLoss()
+                val choice = trackingChoice
+                handler.postDelayed({
+                    if (generation != linkGeneration) return@postDelayed
+                    if (choice != trackingChoice || vrNativeDof !== pending ||
+                        (pending.key != null && (!nativeFallback || pending.key != nativeRestoreKey() ||
+                            savedNativeRestore(pending.key) != pending.dof))) {
+                        finishLoss()
+                        return@postDelayed
+                    }
+                    restoreNativeTracking(pending, retries = 0)
+                    finishAfterRollback(pending, retries - 1)
+                }, 300)
+            }
             val trial = currentHostTrial()
             if (trial != null) {
-                failHostTrial(trial)
-                finishLoss()
+                // Without a serial the live link is the only safe place to retry rollback.
+                failHostTrial(trial, retries = 0)
+                finishAfterRollback(trial.restore, if (trial.restore.key == null) 2 else 0)
                 return@post
             }
-            vrNativeDof?.takeIf { it.temporary && it.generation == generation && it.key != null &&
-                it.key == nativeRestoreKey() && savedNativeRestore(it.key) == it.dof }?.let { pending ->
-                // Pose reads can fail while the control channel still works.
-                nativeFallback = true
-                restoreNativeTracking(pending, retries = 0)
-                if (vrNativeDof === pending) {
-                    val choice = trackingChoice
-                    handler.postDelayed({
-                        if (generation != linkGeneration) return@postDelayed
-                        if (nativeFallback && choice == trackingChoice && pending.key == nativeRestoreKey() &&
-                            pending.key != null && savedNativeRestore(pending.key) == pending.dof) {
-                            restoreNativeTracking(pending, retries = 0)
-                        }
-                        finishLoss()
-                    }, 300)
-                    return@post
-                }
-            }
-            finishLoss()
+            val pending = vrNativeDof?.takeIf { it.temporary && it.generation == generation && it.key != null &&
+                it.key == nativeRestoreKey() && savedNativeRestore(it.key) == it.dof } ?: return@post finishLoss()
+            nativeFallback = true
+            restoreNativeTracking(pending, retries = 0)
+            finishAfterRollback(pending, 1)
         }
     }
 
@@ -2114,6 +2147,7 @@ object Glasses {
         }
         override fun onPose(raw: ByteArray, q: FloatArray, timeNs: Long) {
             if (generation != linkGeneration) return
+            confirmRecoveredPose(generation)
             imuPackets++
             probe?.invoke(raw, q)
             if (simulating.get() == null) deliver(q, timeNs)
@@ -2317,6 +2351,7 @@ object Glasses {
 
     private fun closeLink() {
         val l = link ?: return
+        recoveryPoll = null
         vrDisplayRequest?.takeIf { it.generation == linkGeneration && it.owner == null }?.owner = displayOwnerKey()
         settleNativeChoice()
         nativeChoiceWithoutSerial = false
@@ -2339,7 +2374,8 @@ object Glasses {
         vrNativeDof = null
         hostTrial = null
         nativeFallback = false
-        publish { it.copy(connected = false, tracking = false, supportsScreen3dof = false, supportsSpatial = false, viture = null, vitureUsbName = null) }
+        publish { it.copy(connected = false, tracking = false, poseRetryPending = false,
+            supportsScreen3dof = false, supportsSpatial = false, viture = null, vitureUsbName = null) }
         Log.i(TAG, "link closed")
     }
 
@@ -2487,14 +2523,14 @@ object Glasses {
     private fun awaitHostPose(pending: NativeRestore) {
         if (pending.temporary) hostTrial = HostTrial(pending, _settings.value, null)
         handler.postDelayed({
-            currentHostTrial()?.takeIf { it.restore === pending }?.let(::failHostTrial)
+            currentHostTrial()?.takeIf { it.restore === pending }?.let { failHostTrial(it) }
         }, 10_000L)
     }
 
     private fun currentHostTrial() =
         hostTrial?.takeIf { it.restore === vrNativeDof && it.restore.generation == linkGeneration }
 
-    private fun failHostTrial(trial: HostTrial) {
+    private fun failHostTrial(trial: HostTrial, retries: Int = 2) {
         hostTrial = null
         if (_state.value.vrActive) nativeFallback = true
         if (!trial.restore.temporary) {
@@ -2506,7 +2542,7 @@ object Glasses {
                 else it.copy(headTracking = previous.headTracking)
             }
         }
-        restoreNativeTracking(trial.restore)
+        restoreNativeTracking(trial.restore, retries)
         vitureError(-10)
     }
 
@@ -2539,7 +2575,9 @@ object Glasses {
         if (want && nativeFallback && vrNativeDof != null) return
         // Readback can request polling before the host preference commit has finished.
         if (want && vrNativeDof?.temporary == false && trial == null) return
-        val poll = if (want && trial != null) Any() else null
+        val recovering = l is VitureDeviceLink && _state.value.poseReadFailed
+        val poll = if (want && (trial != null || recovering)) Any() else null
+        recoveryPoll = if (recovering) poll else null
         if (trial != null) hostTrial = trial.copy(poll = poll)
         val accepted = if (l is VitureDeviceLink) l.setImu(want, poll)
             else l.send(VitureProtocol.MSG_IMU, byteArrayOf(if (want) 1 else 0))
@@ -2581,7 +2619,10 @@ object Glasses {
             imuPackets++
             probe?.invoke(payload, null)
             if (simulating.get() != null) return
-            VitureProtocol.imuQuaternion(payload)?.let { deliver(it, timeNs) }
+            VitureProtocol.imuQuaternion(payload)?.let {
+                confirmRecoveredPose(generation)
+                deliver(it, timeNs)
+            }
         }
 
         override fun onLost() = post {
