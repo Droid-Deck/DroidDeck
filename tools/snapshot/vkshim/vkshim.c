@@ -1065,18 +1065,29 @@ static void written_forget_set(uint64_t set) {
 
 struct slot_coord { uint32_t binding, element; };
 
-static int binding_names_sampler(uint64_t set, uint32_t binding) {
+static const VkDescriptorSetLayoutBinding *layout_binding(uint64_t set, uint32_t binding) {
   struct obj_state *st = state_get(set, 0);
   struct hent *e = st && st->layout ? hget(st->layout) : NULL;
-  if (!e || e->rec->cmd != SHIM_vkCreateDescriptorSetLayout) return 0;
+  if (!e || e->rec->cmd != SHIM_vkCreateDescriptorSetLayout) return NULL;
   const VkDescriptorSetLayoutCreateInfo *ci = ((struct rec_vkCreateDescriptorSetLayout *)e->rec)->pCreateInfo;
-  if (!ci || !ci->pBindings) return 0;
+  if (!ci || !ci->pBindings) return NULL;
   for (uint32_t i = 0; i < ci->bindingCount; i++)
-    if (ci->pBindings[i].binding == binding)
-      return (ci->pBindings[i].descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER ||
-              ci->pBindings[i].descriptorType == VK_DESCRIPTOR_TYPE_MUTABLE_EXT) &&
-             !ci->pBindings[i].pImmutableSamplers;
-  return 0;
+    if (ci->pBindings[i].binding == binding) return &ci->pBindings[i];
+  return NULL;
+}
+
+static int binding_names_sampler(uint64_t set, uint32_t binding) {
+  const VkDescriptorSetLayoutBinding *b = layout_binding(set, binding);
+  return b && !b->pImmutableSamplers &&
+         (b->descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER ||
+          b->descriptorType == VK_DESCRIPTOR_TYPE_MUTABLE_EXT);
+}
+
+static int binding_has_immutable_samplers(uint64_t set, uint32_t binding) {
+  const VkDescriptorSetLayoutBinding *b = layout_binding(set, binding);
+  return b && b->pImmutableSamplers &&
+         (b->descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER ||
+          b->descriptorType == VK_DESCRIPTOR_TYPE_SAMPLER);
 }
 
 struct range_iter {
@@ -1186,15 +1197,20 @@ static int set_has_known_layout(uint64_t set) {
 }
 
 static int binding_is_inline_uniform(uint64_t set, uint32_t binding) {
-  struct obj_state *st = state_get(set, 0);
-  struct hent *e = st && st->layout ? hget(st->layout) : NULL;
-  if (!e || e->rec->cmd != SHIM_vkCreateDescriptorSetLayout) return 0;
-  const VkDescriptorSetLayoutCreateInfo *ci = ((struct rec_vkCreateDescriptorSetLayout *)e->rec)->pCreateInfo;
-  if (!ci || !ci->pBindings) return 0;
-  for (uint32_t i = 0; i < ci->bindingCount; i++)
-    if (ci->pBindings[i].binding == binding)
-      return ci->pBindings[i].descriptorType == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK;
-  return 0;
+  const VkDescriptorSetLayoutBinding *b = layout_binding(set, binding);
+  return b && b->descriptorType == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK;
+}
+
+static int range_leaves_binding(const VkDescriptorSetLayoutBinding *b, uint32_t start, uint32_t count) {
+  return !b || start > b->descriptorCount || count > b->descriptorCount - start;
+}
+
+static int copy_may_read_inline(const VkCopyDescriptorSet *c, uint64_t set, uint32_t binding, int leaves_binding) {
+  if ((uint64_t)(uintptr_t)c->srcSet != set) return 0;
+  if (c->srcBinding == binding) return 1;
+  const VkDescriptorSetLayoutBinding *b = layout_binding(set, c->srcBinding);
+  if (b && b->descriptorCount && b->descriptorType != VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK) return 0;
+  return leaves_binding || range_leaves_binding(b, c->srcArrayElement, c->descriptorCount);
 }
 
 static int write_type_comparable(VkDescriptorType type) {
@@ -1262,6 +1278,7 @@ struct origin_ent {
   uint64_t val_id;
   const struct shim_rec *rec;
   const VkWriteDescriptorSet *write;
+  const struct shim_rec *by;
   uint32_t elem;
   uint8_t from_copy;
   uint8_t opaque;
@@ -1315,10 +1332,10 @@ static const struct origin_ent *origin_get(uint64_t set, uint32_t binding, uint3
 
 static void origin_put(uint64_t set, uint32_t binding, uint32_t element, uint64_t sr, uint64_t val_id,
                        const struct shim_rec *rec, const VkWriteDescriptorSet *w, uint32_t elem,
-                       uint8_t from_copy, uint8_t opaque) {
+                       uint8_t from_copy, uint8_t opaque, const struct shim_rec *by) {
   struct origin_ent *e = origin_slot(set, binding, element);
   if (e->round < origin_base) origin_count++;
-  *e = (struct origin_ent){set, sr, binding, element, val_id, rec, w, elem, from_copy, opaque};
+  *e = (struct origin_ent){set, sr, binding, element, val_id, rec, w, by, elem, from_copy, opaque};
 }
 
 static int origin_room(size_t more) {
@@ -1472,8 +1489,8 @@ static int updates_materialize_copies(void) {
       struct slot_coord coord;
       for (uint32_t j = 0; range_next(&it, &coord); j++) {
         uint64_t vid = ++origin_val_seq;
-        if (mat) origin_put(dst, coord.binding, coord.element, sr, vid, r, w, j, 0, 0);
-        else origin_put(dst, coord.binding, coord.element, sr, vid, NULL, NULL, 0, 0, 1);
+        if (mat) origin_put(dst, coord.binding, coord.element, sr, vid, r, w, j, 0, 0, r);
+        else origin_put(dst, coord.binding, coord.element, sr, vid, NULL, NULL, 0, 0, 1, r);
       }
     }
     int all_copies_noop = u->descriptorWriteCount == 0;
@@ -1544,9 +1561,28 @@ static int updates_materialize_copies(void) {
       struct obj_state *src_st = state_get(src, 0);
       int src_unknown = src_st && src_st->origin_unknown;
       struct slot_coord coord;
+      uint32_t sampler_binding = 0;
+      int immutable = 0;
       for (uint32_t j = 0; range_next(&src_it, &coord); j++) {
+        if (!j || coord.binding != sampler_binding) {
+          sampler_binding = coord.binding;
+          immutable = binding_has_immutable_samplers(src, coord.binding);
+        }
         const struct origin_ent *se = origin_get(src, coord.binding, coord.element);
-        if (se) {
+        if (immutable) {
+          if (se && se->from_copy && se->by == r) {
+            for (uint32_t k = 0; k < i; k++)
+              if (u->pDescriptorCopies[k].dstSet == c->srcSet && copy_lives(&u->pDescriptorCopies[k], r))
+                state_get((uint64_t)(uintptr_t)u->pDescriptorCopies[k].srcSet, 1)->copy_unpreserved = 1;
+          } else if (se && se->from_copy) {
+            struct shim_rec *m = materialize_before(origin_slot(src, coord.binding, coord.element), link, r, &oom);
+            if (m) {
+              prev = m;
+              link = &m->cb_next;
+            }
+          }
+          vals[j] = (struct origin_val){++origin_val_seq, NULL, NULL, 0, 1};
+        } else if (se) {
           vals[j] = (struct origin_val){se->val_id, se->rec, se->write, se->elem, se->opaque};
         } else if (src_unknown) {
           // Forgotten set may hold unknown live values; never mistake them for unwritten val_id 0.
@@ -1566,7 +1602,7 @@ static int updates_materialize_copies(void) {
         if (vals[j].opaque) state_get(src, 1)->copy_unpreserved = 1;
         if (vals[j].val_id)
           origin_put(dst, coord.binding, coord.element, dst_sr, vals[j].val_id, vals[j].rec, vals[j].write, vals[j].elem,
-                     vals[j].rec ? 1 : 0, vals[j].opaque);
+                     vals[j].rec ? 1 : 0, vals[j].opaque, r);
         else
           origin_erase(dst, coord.binding, coord.element);
       }
@@ -1607,6 +1643,7 @@ static int inline_range_covered(const struct shim_rec *cur, uint32_t write_from,
                                 uint64_t dst, uint32_t binding, uint32_t start, uint32_t count) {
   if (!count || start > UINT32_MAX - count) return 0;
   uint32_t lo = start, hi = start + count;
+  int leaves_binding = range_leaves_binding(layout_binding(dst, binding), start, count);
   for (int progress = 1; progress && lo < hi;) {
     progress = 0;
     for (const struct shim_rec *r = cur; r && lo < hi; r = (r == cur) ? updates_head : r->cb_next) {
@@ -1634,7 +1671,7 @@ static int inline_range_covered(const struct shim_rec *cur, uint32_t write_from,
       for (uint32_t i = c0; i < u->descriptorCopyCount && lo < hi; i++) {
         const VkCopyDescriptorSet *c = &u->pDescriptorCopies[i];
         if (!copy_lives(c, r)) continue;
-        if ((uint64_t)(uintptr_t)c->srcSet == dst && c->srcBinding == binding) {
+        if (copy_may_read_inline(c, dst, binding, leaves_binding)) {
           stopped = 1;
           break;
         }

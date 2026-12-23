@@ -1014,6 +1014,216 @@ static void descriptor_copy_and_mutable_updates(void) {
   for (int i = 0; i < 4; i++) CALL(vkDestroyBuffer)(dev, live_buf[i], NULL);
 }
 
+#define KEPT_SETS 4
+#define KEPT_BLOCK 8
+struct kept_slot {
+  VkSampler sampler;
+  VkImageView view;
+  uint8_t bytes[KEPT_BLOCK];
+};
+static VkDescriptorSet kept_sets[KEPT_SETS];
+static VkSampler kept_immutable[KEPT_SETS];
+static struct kept_slot kept_table[KEPT_SETS][2];
+
+static int kept_index(VkDescriptorSet set) {
+  for (int i = 0; i < KEPT_SETS; i++)
+    if (kept_sets[i] == set) return i;
+  assert(0);
+  return -1;
+}
+
+static void kept_apply(VkDevice dev, uint32_t nw, const VkWriteDescriptorSet *ws, uint32_t nc,
+                       const VkCopyDescriptorSet *cs) {
+  for (uint32_t i = 0; i < nw; i++) {
+    int s = kept_index(ws[i].dstSet);
+    struct kept_slot *slot = &kept_table[s][ws[i].dstBinding];
+    if (ws[i].descriptorType == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK) {
+      const VkWriteDescriptorSetInlineUniformBlock *block = ws[i].pNext;
+      for (uint32_t j = 0; j < ws[i].descriptorCount; j++) {
+        uint32_t at = ws[i].dstArrayElement + j;
+        slot[at / KEPT_BLOCK].bytes[at % KEPT_BLOCK] = ((const uint8_t *)block->pData)[j];
+      }
+    } else {
+      slot->view = ws[i].pImageInfo->imageView;
+      slot->sampler = kept_immutable[s] ? kept_immutable[s] : ws[i].pImageInfo->sampler;
+    }
+  }
+  for (uint32_t i = 0; i < nc; i++) {
+    int from = kept_index(cs[i].srcSet), to = kept_index(cs[i].dstSet);
+    if (cs[i].descriptorCount == 1) {
+      kept_table[to][cs[i].dstBinding] = kept_table[from][cs[i].srcBinding];
+      if (kept_immutable[to]) kept_table[to][cs[i].dstBinding].sampler = kept_immutable[to];
+      continue;
+    }
+    for (uint32_t j = 0; j < cs[i].descriptorCount; j++) {
+      uint32_t src = cs[i].srcArrayElement + j, dst = cs[i].dstArrayElement + j;
+      kept_table[to][cs[i].dstBinding + dst / KEPT_BLOCK].bytes[dst % KEPT_BLOCK] =
+          kept_table[from][cs[i].srcBinding + src / KEPT_BLOCK].bytes[src % KEPT_BLOCK];
+    }
+  }
+}
+
+static void kept_replay(void) {
+  updates_prune();
+  memset(kept_table, 0, sizeof(kept_table));
+  for (int i = 0; i < KEPT_SETS; i++) kept_table[i][0].sampler = kept_table[i][1].sampler = kept_immutable[i];
+  down.vkUpdateDescriptorSets = kept_apply;
+  for (struct shim_rec *r = updates_head; r; r = r->cb_next) assert(replay_update(r) == 0);
+  down.vkUpdateDescriptorSets = write_sets;
+}
+
+static VkDescriptorPool kept_begin(VkDevice dev, VkDescriptorType type, uint32_t count, const VkSampler *immutable) {
+  VkDescriptorPoolSize size = {type, 1024};
+  VkDescriptorPoolCreateInfo pci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+                                    .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT,
+                                    .maxSets = KEPT_SETS, .poolSizeCount = 1, .pPoolSizes = &size};
+  VkDescriptorPool pool;
+  assert(CALL(vkCreateDescriptorPool)(dev, &pci, NULL, &pool) == VK_SUCCESS);
+  for (int i = 0; i < KEPT_SETS; i++) {
+    int fixed = immutable && i == 1;
+    VkDescriptorSetLayoutBinding bindings[2] = {
+        {.binding = 0, .descriptorType = type, .descriptorCount = count, .pImmutableSamplers = fixed ? immutable : NULL},
+        {.binding = 1, .descriptorType = type, .descriptorCount = count, .pImmutableSamplers = fixed ? immutable : NULL},
+    };
+    VkDescriptorSetLayoutCreateInfo lci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+                                           .bindingCount = 2, .pBindings = bindings};
+    VkDescriptorSetLayout layout;
+    assert(CALL(vkCreateDescriptorSetLayout)(dev, &lci, NULL, &layout) == VK_SUCCESS);
+    VkDescriptorSetAllocateInfo info = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+                                        .descriptorPool = pool, .descriptorSetCount = 1, .pSetLayouts = &layout};
+    assert(CALL(vkAllocateDescriptorSets)(dev, &info, &kept_sets[i]) == VK_SUCCESS);
+    kept_immutable[i] = fixed ? *immutable : VK_NULL_HANDLE;
+  }
+  recs_incomplete = 0;
+  return pool;
+}
+
+static void kept_end(VkDevice dev, VkDescriptorPool pool) {
+  CALL(vkResetDescriptorPool)(dev, pool, 0);
+  updates_prune();
+  assert(updates_count == 0);
+  recs_incomplete = 0;
+}
+
+static VkCopyDescriptorSet kept_copy(int from, uint32_t src, int to, uint32_t dst, uint32_t count) {
+  return (VkCopyDescriptorSet){.sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = kept_sets[from],
+                               .srcBinding = src, .dstSet = kept_sets[to], .dstBinding = dst,
+                               .descriptorCount = count};
+}
+
+static void kept_image(VkDevice dev, int set, VkSampler sampler, VkImageView view) {
+  VkDescriptorImageInfo info = {sampler, view, VK_IMAGE_LAYOUT_GENERAL};
+  VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = kept_sets[set],
+                            .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                            .pImageInfo = &info};
+  CALL(vkUpdateDescriptorSets)(dev, 1, &w, 0, NULL);
+}
+
+static void kept_block(VkDevice dev, uint32_t binding, uint8_t value, uint32_t count) {
+  uint8_t data[2 * KEPT_BLOCK];
+  memset(data, value, sizeof(data));
+  VkWriteDescriptorSetInlineUniformBlock block = {
+      .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_INLINE_UNIFORM_BLOCK, .dataSize = count, .pData = data};
+  VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .pNext = &block, .dstSet = kept_sets[0],
+                            .dstBinding = binding, .descriptorCount = count,
+                            .descriptorType = VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK};
+  CALL(vkUpdateDescriptorSets)(dev, 1, &w, 0, NULL);
+}
+
+static VkResult create_sampler(VkDevice dev, const VkSamplerCreateInfo *info, const VkAllocationCallbacks *alloc,
+                               VkSampler *out) {
+  static uintptr_t next_sampler = 0x5a00;
+  *out = (VkSampler)next_sampler++;
+  return VK_SUCCESS;
+}
+
+static void copies_from_immutable_samplers(void) {
+  VkDevice dev = (VkDevice)4;
+  VkSamplerCreateInfo sci = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+  VkSampler fixed, plain;
+  down.vkCreateSampler = create_sampler;
+  assert(CALL(vkCreateSampler)(dev, &sci, NULL, &fixed) == VK_SUCCESS);
+  assert(CALL(vkCreateSampler)(dev, &sci, NULL, &plain) == VK_SUCCESS);
+  VkImageView view[3];
+  for (int i = 0; i < 3; i++) view[i] = make_live_image_view(dev);
+
+  VkDescriptorPool pool = kept_begin(dev, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, &fixed);
+  VkCopyDescriptorSet out = kept_copy(1, 0, 2, 0, 1);
+  kept_image(dev, 1, VK_NULL_HANDLE, view[0]);
+  CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &out);
+  kept_image(dev, 1, VK_NULL_HANDLE, view[1]);
+  kept_replay();
+  assert(kept_table[2][0].sampler == fixed && kept_table[2][0].view == view[0]);
+  assert(kept_table[1][0].sampler == fixed && kept_table[1][0].view == view[1]);
+
+  VkCopyDescriptorSet in = kept_copy(0, 0, 1, 0, 1);
+  kept_image(dev, 0, plain, view[2]);
+  CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &in);
+  CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &out);
+  CALL(vkFreeDescriptorSets)(dev, pool, 1, &kept_sets[0]);
+  kept_replay();
+  assert(kept_table[1][0].sampler == fixed && kept_table[1][0].view == view[2]);
+  assert(kept_table[2][0].sampler == fixed && kept_table[2][0].view == view[2]);
+  assert(!recs_incomplete);
+  CALL(vkFreeDescriptorSets)(dev, pool, 1, &kept_sets[1]);
+  assert(recs_incomplete);
+  kept_end(dev, pool);
+
+  pool = kept_begin(dev, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, &fixed);
+  VkCopyDescriptorSet first = kept_copy(3, 0, 1, 0, 1);
+  VkCopyDescriptorSet chain[3] = {kept_copy(1, 0, 2, 0, 1), kept_copy(0, 0, 1, 0, 1), kept_copy(1, 0, 2, 1, 1)};
+  kept_image(dev, 0, plain, view[0]);
+  kept_image(dev, 3, plain, view[1]);
+  CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &first);
+  CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 3, chain);
+  kept_replay();
+  assert(kept_table[2][0].sampler == fixed && kept_table[2][0].view == view[1]);
+  assert(kept_table[2][1].sampler == fixed && kept_table[2][1].view == view[0]);
+  CALL(vkFreeDescriptorSets)(dev, pool, 1, &kept_sets[3]);
+  kept_replay();
+  assert(kept_table[2][0].view == view[1] && kept_table[2][1].view == view[0] && !recs_incomplete);
+  CALL(vkFreeDescriptorSets)(dev, pool, 1, &kept_sets[0]);
+  assert(recs_incomplete);
+  kept_end(dev, pool);
+
+  pool = kept_begin(dev, VK_DESCRIPTOR_TYPE_SAMPLER, 1, &fixed);
+  for (int i = 0; i < 5000; i++) {
+    CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &(VkCopyDescriptorSet){
+        .sType = VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET, .srcSet = kept_sets[1], .dstSet = kept_sets[2],
+        .descriptorCount = 1});
+    assert(updates_count <= 1032);
+  }
+  kept_replay();
+  assert(updates_count == 1 && kept_table[2][0].sampler == fixed);
+  kept_end(dev, pool);
+}
+
+static void inline_copies_across_bindings(void) {
+  VkDevice dev = (VkDevice)4;
+  VkDescriptorPool pool = kept_begin(dev, VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK, KEPT_BLOCK, NULL);
+  VkCopyDescriptorSet both = kept_copy(0, 0, 1, 0, 2 * KEPT_BLOCK), second = kept_copy(0, 1, 2, 1, KEPT_BLOCK);
+  kept_block(dev, 0, 0x11, KEPT_BLOCK);
+  kept_block(dev, 1, 0x22, KEPT_BLOCK);
+  CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &both);
+  kept_block(dev, 1, 0x33, KEPT_BLOCK);
+  kept_replay();
+  assert(kept_table[1][0].bytes[0] == 0x11 && kept_table[1][1].bytes[0] == 0x22 && kept_table[0][1].bytes[0] == 0x33);
+
+  kept_block(dev, 0, 0x44, 2 * KEPT_BLOCK);
+  CALL(vkUpdateDescriptorSets)(dev, 0, NULL, 1, &second);
+  kept_block(dev, 0, 0x55, 2 * KEPT_BLOCK);
+  kept_replay();
+  assert(kept_table[2][1].bytes[KEPT_BLOCK - 1] == 0x44 && kept_table[0][1].bytes[0] == 0x55);
+  assert(kept_table[1][0].bytes[0] == 0x11 && kept_table[1][1].bytes[0] == 0x22);
+  kept_end(dev, pool);
+
+  pool = kept_begin(dev, VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK, KEPT_BLOCK, NULL);
+  for (int i = 0; i < 5000; i++) kept_block(dev, 0, (uint8_t)i, KEPT_BLOCK);
+  kept_replay();
+  assert(updates_count == 1 && kept_table[0][0].bytes[0] == (uint8_t)4999);
+  kept_end(dev, pool);
+}
+
 static void descriptor_updates(void) {
   VkDevice dev = (VkDevice)4;
   VkDescriptorSet set[2];
@@ -1114,6 +1324,8 @@ int main(void) {
   swapchain_replay(1);
   descriptor_updates();
   descriptor_copy_and_mutable_updates();
+  copies_from_immutable_samplers();
+  inline_copies_across_bindings();
   VkCommandBuffer a = (VkCommandBuffer)1, b = (VkCommandBuffer)2;
   VkCommandBufferBeginInfo start = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   down.vkBeginCommandBuffer = begin;
