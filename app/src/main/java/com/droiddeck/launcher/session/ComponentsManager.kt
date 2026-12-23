@@ -1025,18 +1025,19 @@ object ComponentsManager {
 
     internal fun rollbackAutoSelection(
         context: Context, protonId: String, comp: String, expectedFile: String, targetFile: String,
-        expectedGeneration: Long = -1L,
+        expectedGeneration: Long = -1L, expectedVersion: String = "", expectedSelectionGeneration: Long = -1L,
     ): Boolean = synchronized(lock) {
         val p = proton(context, protonId)
         val state = loadState(context)
         val active = state.optJSONObject("active")?.optJSONObject(p.id)?.optJSONObject(comp)
         val queued = state.optJSONObject("queued")?.optJSONObject(p.id)?.optJSONObject(comp)
+        val selectionGeneration = active?.optLong("selectionGeneration", active.optLong("at", -1L) * 1000L) ?: -1L
         if (active == null || active.optString("file") != expectedFile || !active.optBoolean("auto") ||
-            active.optString("protonVersion") != p.version || expectedGeneration < 0L ||
-            active.optLong("trialGeneration", -1L) != expectedGeneration ||
+            expectedVersion.isEmpty() || p.version != expectedVersion || active.optString("protonVersion") != expectedVersion ||
+            expectedGeneration < 0L || active.optLong("trialGeneration", -1L) != expectedGeneration ||
+            expectedSelectionGeneration < 0L || selectionGeneration != expectedSelectionGeneration ||
             SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO ||
             (queued != null && (!queued.optBoolean("auto") || queued.optBoolean("rollback")))) return@synchronized false
-        val selectionGeneration = active.optLong("selectionGeneration", active.optLong("at", -1L) * 1000L)
         if (inUse(context, p)) {
             state.sub("queued").sub(p.id).put(comp, JSONObject()
                 .put("kind", if (targetFile == ComponentUpdates.ORIGINAL) "original" else "package")
@@ -2298,7 +2299,7 @@ object ComponentsManager {
     fun ensureForcedPackages(context: Context): String? =
         ensureForcedPackages(context, ComponentUpdater.rejectedDxvkNightlies(context))
 
-    private fun pendingForcedDxvkTrials(context: Context): List<ForcedDxvkTrial> = synchronized(lock) {
+    internal fun pendingForcedDxvkTrials(context: Context): List<ForcedDxvkTrial> = synchronized(lock) {
         val state = loadState(context)
         val all = protons(context).associateBy { it.id }
         state.optJSONObject("active")?.keys()?.asSequence()?.flatMap { id ->
