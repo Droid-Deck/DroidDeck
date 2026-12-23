@@ -101,15 +101,26 @@ object ComponentUpdater {
         }
     }
 
-    internal fun withProtonRestoreGuard(context: Context, protonId: String, action: () -> Boolean): Boolean =
-        synchronized(lock) {
+    internal fun withProtonRestoreGuard(context: Context, protonId: String, action: () -> Boolean): Boolean {
+        // Give already-journaled recovery a chance to settle before deciding whether retirement is safe.
+        ensure(context, false)
+        return synchronized(lock) {
             if (hasPendingRestoreForProton(context, protonId)) false else action()
         }
+    }
 
     internal fun hasPendingComponentRestore(context: Context): Boolean {
-        val lines = load(context).optJSONObject("lines") ?: return false
+        val state = load(context)
+        val lines = state.optJSONObject("lines") ?: return false
+        val choices = ComponentsManager.activeChoices(context)
         return lines.keys().asSequence().filter { it.startsWith("dxvk") || it.startsWith("vkd3d") }.any { key ->
-            (lines.optJSONObject(key)?.optJSONObject("restoreTargets")?.length() ?: 0) > 0
+            val line = lines.optJSONObject(key) ?: return@any false
+            if ((line.optJSONObject("restoreTargets")?.length() ?: 0) > 0) return@any true
+            val comp = if (key.startsWith("vkd3d")) "vkd3d" else "dxvk"
+            val legacy = line.optJSONObject("restore") ?: return@any false
+            legacy.keys().asSequence().any { id ->
+                legacy.optString(id).isNotEmpty() && choices[id]?.get(comp)?.file == legacy.optString(id)
+            }
         }
     }
 
@@ -328,7 +339,10 @@ object ComponentUpdater {
         val notes = ArrayList<String>()
         val found = runCatching { ComponentsManager.protons(context) }.getOrNull()
         val protons = found ?: emptyList()
-        if (found != null) handBack(context, state, found)
+        if (found != null) {
+            handBack(context, state, found)
+            dropRemoved(state, protons)
+        }
         judge(context, state, protons, notes)
         trialFexLinux(context, state, notes)
         pinFexWindows(context, state)
@@ -345,12 +359,15 @@ object ComponentUpdater {
         }
         val due = force || System.currentTimeMillis() - state.optLong("checkedAt") >= CHECK_EVERY_MS
         val wanted = ComponentsManager.COMPONENTS.filter { managed(context, it) }
+        if (found == null) {
+            save(context, state)
+            return notes
+        }
         if (protons.isEmpty()) {
             save(context, state)
             return notes
         }
         try {
-            dropRemoved(state, protons)
             val checked = due && wanted.isNotEmpty() && check(context, state, protons, wanted, force, notes)
             apply(context, state, protons, wanted, notes)
             prune(context, state)
@@ -806,7 +823,13 @@ object ComponentUpdater {
         val initialNote = context.getString(R.string.comp_auto_rolled_back, ComponentsManager.LABEL[comp],
             bad.removeSuffix(".wcp"), back.ifEmpty { context.getString(R.string.comp_tag_original) }.removeSuffix(".wcp"))
         ls.put("pendingNote", initialNote)
-        if (!save(context, state)) return
+        if (!save(context, state)) {
+            // Never let apply consume targets that were only staged in memory and not durably journaled.
+            val persisted = load(context)
+            for (field in state.keys().asSequence().toList()) state.remove(field)
+            for (field in persisted.keys()) state.put(field, persisted.get(field))
+            return
+        }
         for (p in candidates) {
             val targetBack = intendedByProton.getValue(p.id)
             val attempt = runCatching {
