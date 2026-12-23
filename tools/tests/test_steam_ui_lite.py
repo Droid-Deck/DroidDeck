@@ -39,6 +39,14 @@ const update = async () => { report(); overviewCb(); await null; await null; };
 const [script, scenario, flag, prior] = process.argv.slice(1);
 if (flag) store.droiddeckDownloadsPaused = "1";
 (async () => {
+if (scenario === "reactivate-existing") {
+  const first = eval(require("fs").readFileSync(script, "utf8"));
+  window.__droiddeckDlPause.stopped = true;
+  const reactivated = eval(require("fs").readFileSync(script, "utf8"));
+  press(); await update();
+  console.log(JSON.stringify({ first, reactivated, calls, stopped: window.__droiddeckDlPause.stopped }));
+  return;
+}
 if (scenario === "undo-existing") {
   const first = eval(require("fs").readFileSync(prior, "utf8"));
   press(); await update();
@@ -237,6 +245,12 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(helper.page.evaluate.call_count, 2)
         self.assertTrue(helper.download_pause_undone)
 
+    def test_auto_reactivates_a_stopped_handler_after_software_is_confirmed(self):
+        r = self.download("reactivate-existing")
+        self.assertEqual((r["first"], r["reactivated"]), ("installed", "present"))
+        self.assertEqual(r["calls"], ["pause:0"])
+        self.assertFalse(r["stopped"])
+
     def test_pause_undo_stops_the_existing_handler_from_pausing_again(self):
         with tempfile.TemporaryDirectory() as tmp:
             undo = Path(tmp, "undo.js")
@@ -250,6 +264,14 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(r["left"], 0, "the stale handler must not claim the resumed app")
         self.assertTrue(r["stopped"])
         self.assertIsNone(r["flag"])
+
+    def test_undecided_auto_retries_pause_recovery(self):
+        helper = self.helper()
+        helper.page = mock.Mock(evaluate=mock.Mock(return_value=""))
+        helper.software_ui = None
+        with mock.patch.dict(helper.sync_download_pause.__globals__, {"say": mock.Mock()}):
+            helper.sync_download_pause()
+        self.assertFalse(helper.download_pause_undone)
 
     def test_auto_stays_off_on_the_gpu_and_until_the_web_helper_runs(self):
         self.assertEqual(self.assert_idle(self.helper(), software=False), [LIVE["DOWNLOAD_PAUSE_UNDO_JS"]])
