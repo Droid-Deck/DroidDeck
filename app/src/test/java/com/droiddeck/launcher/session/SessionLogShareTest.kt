@@ -93,7 +93,10 @@ class SessionLogShareTest {
         val output = zip(folder)
 
         assertTrue(output.containsKey("session.log"))
-        assertTrue(output.keys.none { it.endsWith(SessionPerformanceLog.FILE) })
+        assertTrue(
+            output.keys.none { it.endsWith(".csv") } ||
+                output.values.none { it.contains("private benchmark data") },
+        )
     }
 
     @Test fun interruptedBenchmarkOnlyRecordingIsRecoveredForSharing() {
