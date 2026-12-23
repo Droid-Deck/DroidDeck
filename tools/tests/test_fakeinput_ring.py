@@ -865,28 +865,31 @@ int main() {
     assert(monotonic_us() - published < 250000);
     leave.join();
 
-    // No signal is lost between a drain and the next one.
+    // A second event that lands while the first one's signal is being read is still heard of.
     int fourth;
     auto busy = plug(&fourth);
-    std::atomic<bool> done{false};
-    std::thread flood([&] {
-        while (!done) {
-            __atomic_add_fetch(&ring->write_seq, 1, __ATOMIC_SEQ_CST);
-            ring_wake(ring);
-            for (volatile int spin = 0; spin < 2000; spin = spin + 1) {}
+    PadWakes direct;
+    assert(direct.claim(busy));
+    std::atomic<uint64_t> read_to{ring_write_seq(ring)};
+    std::thread pairs([&] {
+        for (int i = 0; i < 5000; i++) {
+            for (int event = 0; event < 2; event++) {
+                __atomic_add_fetch(&ring->write_seq, 1, __ATOMIC_SEQ_CST);
+                ring_wake(ring);
+                for (volatile int spin = 0; spin < i % 100 * 40; spin = spin + 1) {}
+            }
+            while (read_to != ring_write_seq(ring)) sched_yield();
         }
     });
-    pollfd stream = {fourth, POLLIN, 0};
-    uint64_t slowest = 0;
-    for (int i = 0; i < 20000; i++) {
-        const uint64_t from = monotonic_us();
-        assert(poll(&stream, 1, 5000) == 1);
-        slowest = std::max(slowest, monotonic_us() - from);
-        busy->read_seq = ring_write_seq(ring);
+    const uint64_t end = read_to + 10000;
+    while (read_to != end) {
+        pollfd p = {busy->wake_read, POLLIN, 0};
+        assert(syscall(SYS_poll, &p, 1, 5000) == 1);
+        drain_pad_wake(*busy);
+        read_to = ring_write_seq(ring);
     }
-    done = true;
-    flood.join();
-    assert(slowest < 500000);
+    pairs.join();
+    direct.release();
 
     int third;
     auto closing = plug(&third);
