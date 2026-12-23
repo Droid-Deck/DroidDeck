@@ -2929,6 +2929,22 @@ class GameEnvironmentTest(unittest.TestCase):
                     kept = 0o444 if tool.startswith("DroidDeck-Bionic") else 0o644
                     self.assertEqual({"dxvk": kept, "vkd3d": kept, "fex": 0o644}, modes)
                     self.assertEqual(0o755, (root / tool / unix).stat().st_mode & 0o777)
+            bionic = root / tools[0]
+            for name in ("chmod", "mv"):
+                shims = root / ("bin-" + name)
+                shims.mkdir()
+                calls = shims / "calls"
+                (shims / name).write_text('#!/bin/sh\nfor f; do case "$f" in *.dll.dd-new) stat -c %%a "$f" >> "%s" ;; esac; done\nexit 1\n' % calls)
+                (shims / name).chmod(0o755)
+                subprocess.run(["bash", "-c", script, "test", str(bionic)], check=True, capture_output=True,
+                               env=dict(os.environ, HOME=str(root), STEAM_COMPAT_DATA_PATH="/steam/compatdata/43",
+                                        PATH="%s:%s" % (shims, os.environ["PATH"])))
+                self.assertEqual(3, len(calls.read_text().split()))
+                for comp, rel in files.items():
+                    self.assertEqual("%s-bionic-dll-game" % comp, (bionic / rel).read_text())
+                    self.assertEqual(0o644 if comp == "fex" else 0o444, (bionic / rel).stat().st_mode & 0o777)
+                self.assertEqual([], list(bionic.rglob("*.dd-new")))
+            self.assertEqual(["444", "444", "644"], sorted(calls.read_text().split()))
 
     def test_component_scope_matches_environment_scope_for_shortcut_ids(self):
         with tempfile.TemporaryDirectory() as tmp:
