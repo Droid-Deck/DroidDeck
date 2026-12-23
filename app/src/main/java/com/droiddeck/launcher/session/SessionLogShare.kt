@@ -79,7 +79,7 @@ object SessionLogShare {
         val source = (sessionCsvs + standaloneCsvs).maxByOrNull { it.lastModified() } ?: return null
         val snapshot = File(directory, "performance-benchmark-${System.currentTimeMillis()}-${UUID.randomUUID()}.csv")
         source.copyTo(snapshot, overwrite = false)
-        snapshot
+        return snapshot
     }
 
     fun shareCsvIntent(context: Context, csv: File): Intent {
