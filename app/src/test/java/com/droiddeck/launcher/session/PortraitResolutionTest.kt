@@ -9,6 +9,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowBuild
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
@@ -38,6 +39,36 @@ class PortraitResolutionTest {
         assertEquals(SessionDisplay.LINK_LANDSCAPE, SessionPrefs.resolutionStored(app, "lxqt", panel, true))
         SessionPrefs.setResolutionChoice(app, "steam", "900p")
         assertEquals(choice, SessionPrefs.resolutionChoice(app, "steam", panel, true))
+    }
+
+    private fun auraPuck() {
+        ShadowBuild.setManufacturer("XREAL")
+        ShadowBuild.setModel("Android XR Puck")
+        ShadowBuild.setDevice("axrpuck")
+    }
+
+    @Test fun auraSteamFollowsTheWindowAtLaunchAndAfterResizeInEitherOrientation() {
+        auraPuck()
+        assertEquals(SessionDisplay.FOLLOW_SCREEN, SessionPrefs.resolutionStored(app, "steam", panel, false))
+        assertEquals(SessionDisplay.FOLLOW_SCREEN, SessionPrefs.resolutionStored(app, "steam", panel, true))
+        val (landscape, portrait) = SessionPrefs.followScales(app, "steam", panel)
+        assertEquals(1440 to 960, SessionDisplay.followOutput(1440, 960, scale = requireNotNull(landscape))?.size)
+        assertEquals(1600 to 900, SessionDisplay.followOutput(1601, 901, scale = landscape)?.size)
+        assertEquals(900 to 1200, SessionDisplay.followOutput(900, 1200, scale = requireNotNull(portrait))?.size)
+    }
+
+    @Test fun auraKeepsSavedChoicesAndOtherLaunchDefaults() {
+        auraPuck()
+        assertEquals(null to null, SessionPrefs.followScales(app, "steam", panel, nativeSteamDefault = false))
+        assertEquals(null to null, SessionPrefs.followScales(app, "lxqt", panel))
+        app.getSharedPreferences("session", Context.MODE_PRIVATE).edit().putInt("resolutionCap.steam", 720).commit()
+        assertEquals("720p", SessionPrefs.resolutionChoice(app, "steam", panel))
+        SessionPrefs.setResolutionChoice(app, "steam", SessionDisplay.MATCH_SCREEN)
+        SessionPrefs.setResolutionChoice(app, "steam", "follow/2", portrait = true)
+        assertEquals(SessionDisplay.MATCH_SCREEN, SessionPrefs.resolutionChoice(app, "steam", panel))
+        assertEquals(null to 2f, SessionPrefs.followScales(app, "steam", panel))
+        SessionPrefs.setResolutionChoice(app, "steam", "1280x720")
+        assertEquals("1280x720", SessionPrefs.resolutionChoice(app, "steam", panel))
     }
 
     @Test fun nativeDefaultDoesNotReplaceALegacyResolutionCap() {

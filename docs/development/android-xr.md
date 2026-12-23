@@ -40,6 +40,17 @@ The existing `scene-focus.json` controls local glove visibility: only a live Ste
 
 Holding both runtime pinch values requests a system-button pulse after releasing trigger/grip. Ordinary gamepads route through PadBridge; View/Select + Menu/Start requests the same pulse. A gamepad does not become a tracked hand, and applications must support gamepad navigation. Orientation, drag and menu recall still need hardware acceptance.
 
+## Flat Steam windows on AURA
+
+On the XREAL AURA puck, Steam defaults to **Follow screen** in both orientations.
+DroidDeck uses the game surface inside the Android XR window at launch and updates
+the output when the window resizes. Steam's interface scale only changes the size
+of the interface. Games that lock their own aspect ratio can still show black bars.
+
+Saved resolutions take priority. To switch an existing setup, choose **Follow screen**
+for the relevant orientation in Steam's display settings in DroidDeck, then start
+a new session. This works with Smart glasses turned off.
+
 ## AURA Joy-Con settings and heading stabilization
 
 The **Joy-Cons as VR controllers** setting controls whether Android XR takes over Joy-Con

@@ -13,6 +13,7 @@ import com.droiddeck.launcher.gpu.ScreenEffects
 import com.droiddeck.launcher.gpu.SystemVulkanDriver
 import com.droiddeck.launcher.gpu.TurnipDriver
 import com.droiddeck.launcher.input.SecondScreenMode
+import com.droiddeck.launcher.xr.XrPlatform
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -1711,13 +1712,13 @@ object SessionPrefs {
         context: Context, mode: String, panel: Pair<Int, Int>, portrait: Boolean, nativeSteamDefault: Boolean = true,
     ): String {
         val steam = mode == SessionService.MODE_STEAM
-        val panelDefault = steam && nativeSteamDefault
-        if (!portrait) return landscapeResolutionStored(context, mode, panel, panelDefault)
         val fallback = when {
-            panelDefault -> SessionDisplay.MATCH_SCREEN
+            steam && nativeSteamDefault -> if (XrPlatform.isAuraPuck()) SessionDisplay.FOLLOW_SCREEN else SessionDisplay.MATCH_SCREEN
+            !portrait -> SessionDisplay.DEFAULT_RESOLUTION
             steam -> SessionDisplay.LEGACY_STEAM_PORTRAIT_RESOLUTION
             else -> SessionDisplay.LINK_LANDSCAPE
         }
+        if (!portrait) return landscapeResolutionStored(context, mode, panel, fallback)
         val value = prefs(context).getString("displayResolution.portrait.$mode", null) ?: return fallback
         if (value == SessionDisplay.LINK_LANDSCAPE || value == SessionDisplay.MATCH_SCREEN || SessionDisplay.isFollow(value) ||
             SessionDisplay.presetHeight(value) != null) return value
@@ -1729,7 +1730,7 @@ object SessionPrefs {
             ?.let { parseResolution("${it[1]}x${it[0]}") }?.let { it.second to it.first }
 
     private fun landscapeResolutionStored(
-        context: Context, mode: String, panel: Pair<Int, Int>, panelDefault: Boolean,
+        context: Context, mode: String, panel: Pair<Int, Int>, fallback: String,
     ): String {
         val saved = prefs(context)
         saved.getString("displayResolution.$mode", null)?.let { value ->
@@ -1737,8 +1738,7 @@ object SessionPrefs {
                 SessionDisplay.presetHeight(value) != null) return value
             parseResolution(value)?.let { return "${it.first}x${it.second}" }
         }
-        if (!resolutionChosen(context, mode) && !saved.contains("shape"))
-            return if (panelDefault) SessionDisplay.MATCH_SCREEN else SessionDisplay.DEFAULT_RESOLUTION
+        if (!resolutionChosen(context, mode) && !saved.contains("shape")) return fallback
         val custom = customResolution(context, mode)
         val legacy = SessionDisplay.resolve(panel, resolutionCap(context, mode), shapeMode(context), custom)
         return if (legacy == SessionDisplay.screenSize(panel)) SessionDisplay.MATCH_SCREEN
