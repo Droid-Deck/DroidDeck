@@ -208,7 +208,7 @@ class AppFilesProvider : DocumentsProvider() {
         if (abs != base.absolutePath && !abs.startsWith(base.absolutePath + "/")) return false
         val real = runCatching { f.canonicalPath }.getOrNull() ?: return false
         if (real != baseCanonical && !real.startsWith("$baseCanonical/")) return false
-        return !isPrivate(f)
+        return !isPrivate(f) && !SessionPerformanceLog.hasReservedMutationUnder(f)
     }
 
     private fun realName(f: File): String? = runCatching { f.canonicalFile.name }.getOrNull()
