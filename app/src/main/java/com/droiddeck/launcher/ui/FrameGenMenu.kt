@@ -324,7 +324,7 @@ internal fun FrameGenMenu(
                     contentColor = if (pacerEnabled) colors.primary else colors.onSurface,
                 ),
             ) {
-                Text((if (selectedEngine == FrameGen.ENGINE_DDFG) "DD-FG Pacer" else "ZeroPacer") + if (pacerEnabled) " ✓" else "")
+                Text("ZeroPacer" + if (pacerEnabled) " ✓" else "")
             }
         }
 
