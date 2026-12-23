@@ -591,28 +591,21 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
   let flag = null;
   try { flag = localStorage.getItem("droiddeckDownloadsPaused"); } catch (e) {}
   const handler = window.__droiddeckDlPause;
+  if (handler) handler.stopped = true;
   if (deferOwned) {
-    if (handler?.ours) return "owned";
-    if (flag) {
-      try { localStorage.removeItem("droiddeckDownloadsPaused"); } catch (e) { return "unavailable"; }
-      return "deferred";
-    }
-    return "";
+    if (handler?.ours && flag) return "owned";
+    return flag ? "deferred" : (handler ? "stopped" : "");
   }
-  if (handler?.ours) return "owned";
-  if (!flag) return "";
-  if (typeof SteamClient?.Downloads?.EnableAllDownloads !== "function") return "unavailable";
-  if (handler && !handler.ours) {
+  if (handler?.ours) return flag ? "owned" : "stopped";
+  if (handler) {
+    if (!flag) return "";
     try { localStorage.removeItem("droiddeckDownloadsPaused"); } catch (e) { return "unavailable"; }
     return "cleared";
   }
+  if (!flag) return "";
+  if (typeof SteamClient?.Downloads?.EnableAllDownloads !== "function") return "unavailable";
   try { SteamClient.Downloads.EnableAllDownloads(true, "0"); } catch (e) { return "unavailable"; }
   try { localStorage.removeItem("droiddeckDownloadsPaused"); } catch (e) {}
-  if (handler) {
-    handler.ours = false;
-    handler.sawPaused = false;
-    handler.stopped = true;
-  }
   return "resumed";
 })()
 """
