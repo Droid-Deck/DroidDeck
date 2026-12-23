@@ -212,19 +212,18 @@ class ScriptTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp, "undo.js")
             script.write_text(LIVE["DOWNLOAD_PAUSE_UNDO_JS"])
-            retry = `if (scenario === "retry-marker") {
+            retry = """if (scenario === "retry-marker") {
   const first = eval(require("fs").readFileSync(script, "utf8"));
   const second = eval(require("fs").readFileSync(script, "utf8"));
   console.log(JSON.stringify({ first, second, calls, flag: store.droiddeckDownloadsPaused ?? null }));
   return;
 }
-`;
+"""
         harness = harness.replace('if (scenario === "reactivate-existing") {', retry + 'if (scenario === "reactivate-existing") {')
         r = self.node(harness, LIVE["DOWNLOAD_PAUSE_UNDO_JS"], "retry-marker", "1")
         self.assertEqual((r["first"], r["second"]), ("unavailable", "resumed"))
         self.assertEqual(r["calls"], ["resume:0"])
         self.assertIsNone(r["flag"])
-        self.assertEqual(r["calls"], ["resume:0"])
 
     def test_cleanup_keeps_marker_if_resume_fails(self):
         harness = DOWNLOAD_HARNESS.replace(
