@@ -150,6 +150,11 @@ class QueuedFramesTest(unittest.TestCase):
         self.check('begin-frame-quarantine')
         self.check('queued-begin-frame-quarantine')
 
+    def test_a_frame_sent_in_two_halves_never_keeps_the_games_image(self):
+        for how in (1, 2, 3, 4):
+            with self.subTest(how=how):
+                self.check(f'split-{how}')
+
     def test_invalid_queued_recording_is_not_submitted(self):
         self.check('recording-refused')
 

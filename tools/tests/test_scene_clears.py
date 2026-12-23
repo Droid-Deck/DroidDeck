@@ -153,6 +153,7 @@ def build_harness(source, folder, compiler, headers, sanitize=False):
         names += ["static int upscale_after_generation("]
     names += ["static int effects_source_draw(", "static void effects_source_note(",
               "static void record_draw(", "static void effects_overlay_draws(",
+              "static VkImage run_effects(",
               "static int compose_hdr(", "static int pass_begin_impl(",
               "int vkp_pass_begin(", "int vkp_pass_begin_hdr("]
     (folder / "present_functions.inc").write_text(

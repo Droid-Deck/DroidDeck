@@ -31,7 +31,7 @@ class EffectsSourceResolutionTest(unittest.TestCase):
             'static int draw_to_scene_blit(', 'static int find_opaque_cover(',
             'static int scene_fully_replaced(', 'static int upscale_after_generation(', 'static int effects_source_draw(',
             'static void effects_source_note(',
-            'static void effects_overlay_draws(',
+            'static void effects_overlay_draws(', 'static VkImage run_effects(',
             'static int render_impl(', 'static int pass_begin_impl(', 'static int pass_finish(', 'int vkp_pass_copy_generated(',
             'int vkp_pass_t2_size('))
         # The lines of effects_run that decide whether a chain runs. One that runs hands back its target, made at the
@@ -280,6 +280,10 @@ static void check_surface_changed(int defer) {}
 static int dev_init(void) { return 0; }
 static int vkp_framegen_extra_images(void) { return 0; }
 static int swapchains_destroyed, lose_frame;
+static const struct vkp_draw *g_effects_draws;
+static int g_effects_draw_count;
+static const struct vkp_draw *effects_got_draws;
+static int effects_got_count;
 static void destroy_swapchain(void) { swapchains_destroyed++; }
 static int acquire_image(int k, int wait, uint32_t *image, VkResult *result, int poll_only) {
     assert(!poll_only || fifo_available);
@@ -335,6 +339,7 @@ static int chain_runs(int scene_w, int scene_h, int out_w, int out_h);
 static VkImage vkp_effects_run(int cmd, int source, int w, int h, int ow, int oh, int *rw, int *rh) {
     effects_count++; effects_w = w; effects_h = h; output_w = ow; output_h = oh;
     if (!hdr_count) assert(g_scene.w == w && g_scene.h == h);
+    effects_got_draws = g_effects_draws; effects_got_count = g_effects_draw_count;
     if (lose_frame) return VK_NULL_HANDLE;
     if (fail_effects || (chain_rule && !chain_runs(w, h, ow, oh))) { *rw = w; *rh = h; return source; }
     *rw = ow; *rh = oh; return 4;
@@ -494,6 +499,8 @@ static void check_lost_frame(void) {
     swapchains_destroyed = 0;
     assert(render_impl(1920, 1080, &draw, 1, NULL, NULL, 0) == -1);
     assert(swapchains_destroyed == 1 && !g_fifo_fault && screen_count == 0);
+    /* A split frame gives back the images of this frame, and knows of none once the effects are recorded. */
+    assert(effects_got_draws == &draw && effects_got_count == 1 && !g_effects_draws && !g_effects_draw_count);
     fifo_available = 1;
     assert(render_impl(1920, 1080, &draw, 1, NULL, NULL, 1) == -1);
     assert(swapchains_destroyed == 1 && g_fifo_fault);

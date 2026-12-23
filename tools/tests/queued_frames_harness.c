@@ -73,6 +73,7 @@ void present_setup(void) {
     const VkCommandBufferAllocateInfo ai = {.commandBufferCount = MAX_PRESENTS};
     g_vk.CreateSemaphore(g_dev, &si, NULL, &g_wait_sem);
     g_vk.CreateFence(g_dev, &fi, NULL, &g_fence);
+    g_vk.CreateFence(g_dev, &fi, NULL, &g_split_fence);
     g_vk.AllocateCommandBuffers(g_dev, &ai, g_cmds);
 }
 
@@ -292,12 +293,12 @@ struct vk_api g_vk;
 
 /* ---------- the GPU ---------- */
 enum { SCENE = 5, GAME = 6, RING = 500, PICTURE = 600, T2_IMG = 800, LAYER = 1000, IMAGES = 1200, HANDLES = 256, SUBMITS = 8192 };
-static struct { int recording, pending; } cmds[HANDLES];
+static struct { int recording, pending, client_images; } cmds[HANDLES];
 static struct { int signalled, pending; } fences[HANDLES];
 static struct { int signalled, pending, imported, fd; } sems[HANDLES];
 static struct { uintptr_t cmd, fence, sem; } subs[SUBMITS];
 static int next_cmd = 1, next_fence = 1, next_sem = 1, next_view = 1, next_t2_img = T2_IMG, next_mem = 1, submitted, completed;
-static int blocked, idles, exports, fail_export, fail_submit, fail_idle, fail_end;
+static int blocked, idles, exports, fail_export, fail_submit, fail_idle, fail_end, fail_begin;
 static int frozen;                            /* nothing may be recorded or submitted any more */
 static int tags[IMAGES], last_use[IMAGES];    /* what an image holds, and the submission that used it last */
 static int layer_blits, scene_blits, created_views, destroyed_views;
@@ -345,11 +346,13 @@ static VkResult export_fd(VkDevice d, const VkSemaphoreGetFdInfoKHR *i, int *fd)
 static PFN_vkVoidFunction proc(VkDevice d, const char *n) { return strcmp(n, "vkGetSemaphoreFdKHR") ? NULL : (PFN_vkVoidFunction)export_fd; }
 static VkResult reset_cmd(VkCommandBuffer c, VkCommandBufferResetFlags f) {
     assert(!cmds[(uintptr_t)c].pending && !frozen);
+    cmds[(uintptr_t)c].recording = cmds[(uintptr_t)c].client_images = 0;
     nuses = 0;
     return VK_SUCCESS;
 }
 static VkResult begin_cmd(VkCommandBuffer c, const VkCommandBufferBeginInfo *b) {
     assert(!cmds[(uintptr_t)c].pending && !cmds[(uintptr_t)c].recording && history_cmd != (uintptr_t)c && !frozen);
+    if (fail_begin) return VK_ERROR_OUT_OF_HOST_MEMORY;
     cmds[(uintptr_t)c].recording = 1;
     return VK_SUCCESS;
 }
@@ -361,7 +364,14 @@ static VkResult end_cmd(VkCommandBuffer c) {
 }
 static void record(VkCommandBuffer c) { assert(cmds[(uintptr_t)c].recording && !cmds[(uintptr_t)c].pending && !frozen); }
 static void barrier(VkCommandBuffer c, VkPipelineStageFlags s, VkPipelineStageFlags d, VkDependencyFlags f, uint32_t nm,
-                    const VkMemoryBarrier *m, uint32_t nb, const VkBufferMemoryBarrier *b, uint32_t ni, const VkImageMemoryBarrier *i) { record(c); }
+                    const VkMemoryBarrier *m, uint32_t nb, const VkBufferMemoryBarrier *b, uint32_t ni, const VkImageMemoryBarrier *i) {
+    record(c);
+    for (uint32_t k = 0; k < ni; k++) {
+        if ((uintptr_t)i[k].image != GAME) continue;
+        if (i[k].srcQueueFamilyIndex == VK_QUEUE_FAMILY_FOREIGN_EXT) assert(!cmds[(uintptr_t)c].client_images++);
+        if (i[k].dstQueueFamilyIndex == VK_QUEUE_FAMILY_FOREIGN_EXT) assert(!--cmds[(uintptr_t)c].client_images);
+    }
+}
 static void clear(VkCommandBuffer c, VkImage i, VkImageLayout l, const VkClearColorValue *v, uint32_t n, const VkImageSubresourceRange *r) { record(c); }
 static void blit(VkCommandBuffer c, VkImage s, VkImageLayout sl, VkImage d, VkImageLayout dl, uint32_t n, const VkImageBlit *b, VkFilter f) {
     record(c);
@@ -377,6 +387,8 @@ static VkResult submit(VkQueue q, uint32_t n, const VkSubmitInfo *s, VkFence f) 
     const uintptr_t c = (uintptr_t)s->pCommandBuffers[0], fence = (uintptr_t)f;
     assert(n == 1 && s->commandBufferCount == 1 && !cmds[c].recording && !cmds[c].pending && submitted < SUBMITS && !frozen);
     if (history_cmd == c) history_cmd = 0;
+    /* The producer gets its image back from the submission that took it: another one may not follow. */
+    assert(!cmds[c].client_images);
     if (fail_submit) return VK_ERROR_OUT_OF_HOST_MEMORY;
     if (s->waitSemaphoreCount) { const uintptr_t w = (uintptr_t)s->pWaitSemaphores[0]; assert(sems[w].imported); sems[w].imported = 0; }
     if (fence) { assert(!fences[fence].signalled && !fences[fence].pending); fences[fence].pending = 1; }
@@ -711,7 +723,21 @@ VkImage vkp_effects_run_generated(VkCommandBuffer c, VkImage i, int w, int h, in
 }
 VkFilter vkp_effects_blit_filter(void) { return VK_FILTER_NEAREST; }
 void vkp_effects_set_formats(VkFormat a, VkFormat b, int pq) {}
+enum { SPLIT = 1, SPLIT_FIRST_FAILS, SPLIT_BEGIN_FAILS, SPLIT_SECOND_FAILS };
+static int split, splits;
 VkImage vkp_effects_run(VkCommandBuffer c, VkImage i, int w, int h, int ow, int oh, int *rw, int *rh) {
+    if (split) {
+        const int client = cmds[(uintptr_t)c].client_images;
+        assert(client == 1);
+        splits++;
+        fail_submit = split == SPLIT_FIRST_FAILS;
+        fail_begin = split == SPLIT_BEGIN_FAILS;
+        const int failed = vkp_submit_recorded(c);
+        assert(!failed == (split == SPLIT || split == SPLIT_SECOND_FAILS));
+        if (failed) return VK_NULL_HANDLE;
+        assert(cmds[(uintptr_t)c].client_images == client);
+        fail_submit = split == SPLIT_SECOND_FAILS;
+    }
     *rw = filter ? ow : w; *rh = filter ? oh : h;
     return i;
 }
@@ -1236,6 +1262,24 @@ static void scene_quarantine(void) {
     assert(present_render(32, 32, &draw) == -1 && submitted == before);
 }
 
+/* An effect sends the frame's first half early. Whatever then fails, the game has its image back and the next frame is
+   drawn. */
+static void split_frame(int how) {
+    frame();
+    drain();
+    for (int i = 0; i < 2; i++) {
+        const int before = submitted, splits_before = splits;
+        split = how;
+        sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL);
+        assert(splits == splits_before + 1);
+        assert(submitted - before >= (how == SPLIT ? 2 : how != SPLIT_FIRST_FAILS));
+        split = fail_submit = fail_begin = 0;
+        const int good = submitted;
+        sc_layer_present_generated(&draw, 1, NULL, 64, 64, 1, NULL);
+        assert(submitted > good);
+    }
+}
+
 /* The effects' own wait at the start of a frame fails: nothing more is recorded or submitted. */
 static void begin_frame_quarantine(int queued) {
     frame();
@@ -1486,6 +1530,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(name, "no-engine")) no_engine();
     else if (!strncmp(name, "refused-", 8)) refused(name + 8);
     else if (!strcmp(name, "scene-quarantine")) scene_quarantine();
+    else if (!strncmp(name, "split-", 6)) split_frame(name[6] - '0');
     else if (!strcmp(name, "begin-frame-quarantine")) begin_frame_quarantine(0);
     else if (!strcmp(name, "queued-begin-frame-quarantine")) begin_frame_quarantine(1);
     else if (!strcmp(name, "framegen-resize-quarantine")) framegen_resize_quarantine();

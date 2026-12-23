@@ -1732,6 +1732,19 @@ static void release_external_client_draws(VkCommandBuffer cmd, const struct vkp_
     }
 }
 
+static void acquire_external_client_draws(VkCommandBuffer cmd, const struct vkp_draw *draws, int count) {
+    for (int i = 0; i < count; i++) {
+        struct vkp_external_client_barrier_pair pair;
+        const struct vkp_image *img = draws[i].img;
+        int seen = 0;
+        for (int j = 0; j < i; j++) if (draws[j].img == img) { seen = 1; break; }
+        if (seen || !img || !vkp_external_client_barrier_pair(img->image, g_qfam, foreign_image(img), img->blit_dst, &pair))
+            continue;
+        g_vk.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                0, 0, NULL, 0, NULL, 1, &pair.acquire);
+    }
+}
+
 static void stage_linear_dmabuf(VkCommandBuffer cmd, const struct vkp_image *img) {
     if (!img || !img->linear_buf) return;
     const VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
@@ -2542,10 +2555,16 @@ static int find_opaque_cover(const struct vkp_draw *draws, int n, int scene_w, i
     return 1;
 }
 
+/* The client images of the frame whose effects are being recorded. */
+static const struct vkp_draw *g_effects_draws;
+static int g_effects_draw_count;
+
 int vkp_submit_recorded(VkCommandBuffer cmd) {
     const VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd};
     const VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                          .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    /* Each half returns the client images it takes: the other one may never be sent. */
+    release_external_client_draws(cmd, g_effects_draws, g_effects_draw_count);
     if (g_vk.EndCommandBuffer(cmd) != VK_SUCCESS || !g_split_fence) return -1;
     g_vk.ResetFences(g_dev, 1, &g_split_fence);
     VkResult r = g_vk.QueueSubmit(g_queue, 1, &si, g_split_fence);
@@ -2555,7 +2574,19 @@ int vkp_submit_recorded(VkCommandBuffer cmd) {
         return -1;
     }
     g_vk.ResetCommandBuffer(cmd, 0);
-    return g_vk.BeginCommandBuffer(cmd, &bi) == VK_SUCCESS ? 0 : -1;
+    if (g_vk.BeginCommandBuffer(cmd, &bi) != VK_SUCCESS) return -1;
+    acquire_external_client_draws(cmd, g_effects_draws, g_effects_draw_count);
+    return 0;
+}
+
+static VkImage run_effects(VkCommandBuffer cmd, const struct vkp_draw *draws, int n, VkImage scene, int w, int h,
+                           int out_w, int out_h, int *rw, int *rh) {
+    g_effects_draws = draws;
+    g_effects_draw_count = n;
+    const VkImage result = vkp_effects_run(cmd, scene, w, h, out_w, out_h, rw, rh);
+    g_effects_draws = NULL;
+    g_effects_draw_count = 0;
+    return result;
 }
 
 int vkp_ahb_memory(void) { return g_ahb_import && g_vk.GetAndroidHardwareBufferPropertiesANDROID; }
@@ -3288,7 +3319,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
             vkp_effects_set_formats(scene_fmt, scene_fmt, hdr_how == 1 || hdr_unconverted);
             result = post_upscale
                          ? vkp_effects_run_before_generated(cmd, scene_img, input_w, input_h, &rw, &rh)
-                         : vkp_effects_run(cmd, scene_img, input_w, input_h, mapped_w, mapped_h, &rw, &rh);
+                         : run_effects(cmd, draws, n, scene_img, input_w, input_h, mapped_w, mapped_h, &rw, &rh);
             if (!result) {
                 /* Only a present or a new swapchain gives the acquired image back. */
                 if (fifo_copy) g_fifo_fault = 1;
@@ -4286,11 +4317,8 @@ int vkp_pass_begin_generate_t2(int scene_w, int scene_h, const struct vkp_draw *
         if (fx) vkp_effects_set_formats(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM, 0);
         if (!vkp_effects_sharpening()) { mapped_w = scene_w; mapped_h = scene_h; }
         int out_w = input_w, out_h = input_h;
-        VkImage result = vkp_effects_run(cmd, g_scene.img, input_w, input_h, mapped_w, mapped_h, &out_w, &out_h);
-        if (!result || g_dev_state != 1) {
-            g_vk.EndCommandBuffer(cmd);
-            return -1;
-        }
+        VkImage result = run_effects(cmd, draws, n, g_scene.img, input_w, input_h, mapped_w, mapped_h, &out_w, &out_h);
+        if (!result || g_dev_state != 1) return -1; /* a failed split has already ended cmd */
         effects_overlay_draws(cmd, result, out_w, out_h, scene_w, scene_h,
                               draws ? draws + overlay_start : NULL, n - overlay_start);
         release_external_client_draws(cmd, draws, n);
@@ -4511,8 +4539,8 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
         g_pass.oh = (int)(scene_h * g_map.ky + 0.5f);
         g_pass.result = vkp_effects_run_before_generated(cmd, scene_img, input_w, input_h, &g_pass.rw, &g_pass.rh);
     } else {
-        g_pass.result = vkp_effects_run(cmd, scene_img, input_w, input_h, mapped_w, mapped_h,
-                                        &g_pass.rw, &g_pass.rh);
+        g_pass.result = run_effects(cmd, draws, n, scene_img, input_w, input_h, mapped_w, mapped_h,
+                                    &g_pass.rw, &g_pass.rh);
         g_pass.ow = g_pass.rw;
         g_pass.oh = g_pass.rh;
     }
