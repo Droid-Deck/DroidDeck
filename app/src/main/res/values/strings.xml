@@ -4642,8 +4642,7 @@
     <string name="setup_bg_limit">Background apps during a session</string>
     <string name="setup_bg_limit_hint">While a session runs, Android keeps at most this many apps cached and closes the rest, so the game has their memory. DroidDeck puts the limit back as it was when the session ends. Wireless debugging must be on.</string>
     <string name="setup_bg_limit_4">At most 4</string>
-    <string name="setup_bg_limit_1">At most 1</string>
-    <string name="setup_bg_limit_0">None</string>
+    <string name="setup_bg_limit_2">At most 2</string>
     <string name="setup_adb_pair">Wireless debugging</string>
     <string name="setup_adb_pair_hint">Pairs DroidDeck with Android\'s Wireless debugging for the options above. The child-process limit stays off.</string>
     <string name="setup_adb_pair_button">Pair</string>

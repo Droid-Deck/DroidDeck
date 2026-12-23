@@ -4275,8 +4275,7 @@
     <string name="setup_bg_limit">التطبيقات في الخلفية أثناء الجلسة</string>
     <string name="setup_bg_limit_hint">أثناء تشغيل الجلسة، يُبقي Android هذا العدد من التطبيقات كحد أقصى في الذاكرة المؤقتة ويُغلق الباقي، لتحصل اللعبة على ذاكرتها. يُعيد DroidDeck الحد إلى ما كان عليه عند انتهاء الجلسة. يجب تفعيل تصحيح الأخطاء اللاسلكي.</string>
     <string name="setup_bg_limit_4">4 كحد أقصى</string>
-    <string name="setup_bg_limit_1">1 كحد أقصى</string>
-    <string name="setup_bg_limit_0">لا شيء</string>
+    <string name="setup_bg_limit_2">2 كحد أقصى</string>
     <string name="setup_adb_pair">تصحيح الأخطاء اللاسلكي</string>
     <string name="setup_adb_pair_hint">يُقرن DroidDeck بتصحيح الأخطاء اللاسلكي في Android للخيارات أعلاه. يبقى حد العمليات الفرعية متوقفًا.</string>
     <string name="setup_adb_pair_button">إقران</string>

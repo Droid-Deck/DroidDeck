@@ -4113,8 +4113,7 @@
     <string name="setup_bg_limit">Háttéralkalmazások munkamenet közben</string>
     <string name="setup_bg_limit_hint">Munkamenet közben az Android legfeljebb ennyi alkalmazást tart a gyorsítótárban, a többit bezárja, így azok memóriája a játéké lesz. A munkamenet végén a DroidDeck visszaállítja a korábbi korlátot. A vezeték nélküli hibakeresésnek bekapcsolva kell lennie.</string>
     <string name="setup_bg_limit_4">Legfeljebb 4</string>
-    <string name="setup_bg_limit_1">Legfeljebb 1</string>
-    <string name="setup_bg_limit_0">Nincs</string>
+    <string name="setup_bg_limit_2">Legfeljebb 2</string>
     <string name="setup_adb_pair">Vezeték nélküli hibakeresés</string>
     <string name="setup_adb_pair_hint">Párosítja a DroidDecket az Android vezeték nélküli hibakeresésével a fenti beállításokhoz. A gyermekfolyamat-korlát kikapcsolva marad.</string>
     <string name="setup_adb_pair_button">Párosítás</string>

@@ -4113,8 +4113,7 @@
     <string name="setup_bg_limit">Achtergrond-apps tijdens een sessie</string>
     <string name="setup_bg_limit_hint">Tijdens een sessie houdt Android maximaal dit aantal apps in de cache en sluit de rest, zodat de game hun geheugen krijgt. DroidDeck zet de limiet terug zoals hij was als de sessie eindigt. Draadloos debuggen moet aanstaan.</string>
     <string name="setup_bg_limit_4">Maximaal 4</string>
-    <string name="setup_bg_limit_1">Maximaal 1</string>
-    <string name="setup_bg_limit_0">Geen</string>
+    <string name="setup_bg_limit_2">Maximaal 2</string>
     <string name="setup_adb_pair">Draadloos debuggen</string>
     <string name="setup_adb_pair_hint">Koppelt DroidDeck aan Draadloos debuggen van Android voor de opties hierboven. De limiet voor subprocessen blijft uit.</string>
     <string name="setup_adb_pair_button">Koppelen</string>

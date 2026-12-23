@@ -4155,8 +4155,7 @@
     <string name="setup_bg_limit">Aplicații în fundal în timpul unei sesiuni</string>
     <string name="setup_bg_limit_hint">Cât timp rulează o sesiune, Android păstrează în cache cel mult atâtea aplicații și le închide pe celelalte, ca jocul să primească memoria lor. DroidDeck readuce limita la valoarea anterioară când se termină sesiunea. Depanarea wireless trebuie să fie activată.</string>
     <string name="setup_bg_limit_4">Cel mult 4</string>
-    <string name="setup_bg_limit_1">Cel mult 1</string>
-    <string name="setup_bg_limit_0">Niciuna</string>
+    <string name="setup_bg_limit_2">Cel mult 2</string>
     <string name="setup_adb_pair">Depanare wireless</string>
     <string name="setup_adb_pair_hint">Asociază DroidDeck cu Depanarea wireless din Android pentru opțiunile de mai sus. Limita proceselor-copil rămâne dezactivată.</string>
     <string name="setup_adb_pair_button">Asociază</string>

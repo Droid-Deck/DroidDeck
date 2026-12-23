@@ -4115,8 +4115,7 @@
     <string name="setup_bg_limit">Фонови приложения по време на сесия</string>
     <string name="setup_bg_limit_hint">Докато сесията работи, Android държи в кеша най-много толкова приложения и затваря останалите, за да получи играта тяхната памет. DroidDeck връща предишното ограничение, когато сесията приключи. Безжичното отстраняване на грешки трябва да е включено.</string>
     <string name="setup_bg_limit_4">Най-много 4</string>
-    <string name="setup_bg_limit_1">Най-много 1</string>
-    <string name="setup_bg_limit_0">Нито едно</string>
+    <string name="setup_bg_limit_2">Най-много 2</string>
     <string name="setup_adb_pair">Безжично отстраняване на грешки</string>
     <string name="setup_adb_pair_hint">Сдвоява DroidDeck с безжичното отстраняване на грешки на Android за опциите по-горе. Ограничението на дъщерните процеси остава изключено.</string>
     <string name="setup_adb_pair_button">Сдвояване</string>

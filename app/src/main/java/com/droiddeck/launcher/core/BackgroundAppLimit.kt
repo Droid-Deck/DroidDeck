@@ -7,7 +7,12 @@ import java.util.concurrent.Executors
 object BackgroundAppLimit {
     private const val TAG = "BackgroundAppLimit"
     const val OFF = -1
-    val CHOICES = listOf(OFF, 4, 1, 0)
+    // Below 2, Android can kill the app of a system job before the job is done and start it again several times a second.
+    private const val LOWEST = 2
+    val CHOICES = listOf(OFF, 4, LOWEST)
+
+    /** The choice a saved value stands for: older versions also offered 1 and 0. */
+    fun choice(saved: Int): Int = if (saved in 0 until LOWEST) LOWEST else saved.takeIf { it in CHOICES } ?: OFF
     private const val KEY = "max_cached_processes"
     private const val STATE = "background-app-limit"
     private const val APPLIED = "applied"
