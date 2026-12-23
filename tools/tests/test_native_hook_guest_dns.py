@@ -114,6 +114,7 @@ int main(int argc, char **argv) {
 PACKET_PROBE = r"""
 #define _GNU_SOURCE
 #include <arpa/inet.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -121,6 +122,7 @@ PACKET_PROBE = r"""
 #include <poll.h>
 #include <pthread.h>
 #include <resolv.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -215,8 +217,12 @@ static int descriptors(const char *mode, char **args) {
             _exit(0);
         }
         int status = 0;
-        waitpid(child, &status, 0);
-        puts(status ? "stuck" : "done");
+        pid_t waited;
+        do waited = waitpid(child, &status, 0);
+        while (waited < 0 && errno == EINTR);
+        if (child < 0 || waited != child) puts("failed");
+        else if (WIFSIGNALED(status) && WTERMSIG(status) == SIGALRM) puts("stuck");
+        else puts(WIFEXITED(status) && !WEXITSTATUS(status) ? "done" : "failed");
         fflush(stdout);
         _exit(0);
     } else if (!strcmp(mode, "fork")) {
