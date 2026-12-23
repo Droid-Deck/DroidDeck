@@ -160,7 +160,8 @@ int main(void) {
     }
     usleep(20000);
     for (int i = 0; i < 40; i++) assert(!ready(960, 540));
-    assert(!npu_sr_in_use());
+    /* The disabled graph remains loaded until its in-flight run returns and keeps its VTCM reservation. */
+    assert(npu_sr_in_use());
     npu_sr_set_dir("/data");
     wait_ready(960, 540);
     assert(npu_sr_in_use() && npu_sr_execute() == 1);
@@ -171,7 +172,8 @@ int main(void) {
     broken = 1;
     assert(npu_sr_execute() == 0);
     for (int i = 0; i < 40; i++) assert(!ready(1280, 720));
-    assert(!npu_sr_in_use() && builds == 2);
+    /* A failed inference disables this resolution, but its loaded graph still owns the NPU reservation. */
+    assert(npu_sr_in_use() && builds == 2);
     puts("PASS");
     return 0;
 }

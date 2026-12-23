@@ -394,7 +394,14 @@ static void vkp_framegen_presented(int frames) {}
 static const char *vk_result_name(int result) { return "success"; }
 static void droiddeck_on_first_frame(void) {}
 static void vkp_pass_abort(void) { g_pass.active = 0; }
+/* Source-resolution tests extract renderer entry points without the split-submit implementation. */
+static void split_track_draws(const struct vkp_draw *draws, int count, int pending_layouts) {
+    (void)draws; (void)count; (void)pending_layouts;
+}
+static void split_clear(void) {}
+static void split_abort(VkCommandBuffer cmd) { (void)cmd; }
 '''
+
 
 
 CASES = r'''
