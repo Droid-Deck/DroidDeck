@@ -60,7 +60,12 @@ object SessionPerformanceLog {
     private var suppressPreserveOnStop = false
     @Volatile private var disableRequested = false
 
-    internal data class ClearToken(val generation: Long, val output: File?, val standaloneFiles: Set<File>)
+    internal data class ClearToken(
+        val generation: Long,
+        val output: File?,
+        val standaloneFiles: Set<File>,
+        val outputFileKey: Any? = null,
+    )
 
     internal fun requestDisable() { disableRequested = true }
     internal fun cancelDisableRequest() { disableRequested = false }
@@ -70,7 +75,11 @@ object SessionPerformanceLog {
             file.isFile && (file.extension == "csv" || file.name.endsWith(".recording") ||
                 file.name.endsWith(".pending") || file.name.endsWith(".opted-out"))
         }?.toSet().orEmpty()
-        ClearToken(generation, output, files)
+        val currentOutput = output
+        val fileKey = currentOutput?.takeIf { it.exists() }?.let { file ->
+            runCatching { java.nio.file.Files.readAttributes(file.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java).fileKey() }.getOrNull()
+        }
+        ClearToken(generation, currentOutput, files, fileKey)
     }
 
     private fun optOutMarker(file: File) = File(file.parentFile, file.name + ".opted-out")
@@ -274,8 +283,16 @@ object SessionPerformanceLog {
             file.name.takeIf { file.name.startsWith(".") && file.name.endsWith(".csv.pending") }
                 ?.removePrefix(".")?.removeSuffix(".pending")
         }.toSet()
+        val detachedRetainedOutput = original?.takeIf { file ->
+            active == null && file.parentFile?.name != BENCHMARKS_DIR && file.isFile &&
+                token.outputFileKey != null &&
+                runCatching {
+                    java.nio.file.Files.readAttributes(file.toPath(), java.nio.file.attribute.BasicFileAttributes::class.java).fileKey()
+                }.getOrNull() == token.outputFileKey
+        }
         val candidates = LinkedHashSet<File>().apply {
             addAll(token.standaloneFiles)
+            detachedRetainedOutput?.let(::add)
             capturedPublishedNames.forEach { base ->
                 directory.listFiles { file ->
                     file.isFile && file.extension == "csv" && file.name.startsWith("$base-")
