@@ -133,10 +133,10 @@ index d4a3dc2..a062be5 100644
  		auto &per_thread_data = replayer.get_per_thread_data();
  		per_thread_data.expected_tag = tag;
 diff --git a/cli/fossilize_replay_linux.hpp b/cli/fossilize_replay_linux.hpp
-index 035300a..b9c09e3 100644
+index 035300a..58792ea 100644
 --- a/cli/fossilize_replay_linux.hpp
 +++ b/cli/fossilize_replay_linux.hpp
-@@ -1110,6 +1110,81 @@ static bool replay_made_progress()
+@@ -1110,6 +1110,84 @@ static bool replay_made_progress()
  	       block->cached_raytracing.load(std::memory_order_relaxed) != 0;
  }
  
@@ -188,12 +188,15 @@ index 035300a..b9c09e3 100644
 +
 +static bool probe_descriptor_set_mapping(const VulkanDevice::Options &opts)
 +{
++	const pid_t parent = getpid();
 +	const pid_t pid = fork();
 +	if (pid < 0)
 +		return false;
 +	if (pid == 0)
 +	{
 +		prctl(PR_SET_PDEATHSIG, SIGKILL);
++		if (getppid() != parent)
++			_exit(EXIT_FAILURE);
 +		setenv("MESA_SHADER_CACHE_DISABLE", "true", 1);
 +		_exit(device_maps_descriptor_sets(opts) ? EXIT_MAPS_SETS : EXIT_FAILURE);
 +	}
@@ -218,7 +221,7 @@ index 035300a..b9c09e3 100644
  static int run_master_process(const VulkanDevice::Options &opts,
                                const ThreadedReplayer::Options &replayer_opts,
                                const vector<const char *> &databases,
-@@ -1125,6 +1200,10 @@ static int run_master_process(const VulkanDevice::Options &opts,
+@@ -1125,6 +1203,10 @@ static int run_master_process(const VulkanDevice::Options &opts,
  	// Split shader cache overhead across all processes.
  	Global::base_replayer_options.shader_cache_size_mb /= max(Global::base_replayer_options.num_threads, 1u);
  	Global::base_replayer_options.num_threads = 1;
