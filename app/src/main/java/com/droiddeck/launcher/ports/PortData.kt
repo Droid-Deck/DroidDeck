@@ -272,14 +272,16 @@ object PortData {
         private var headerWritten = existingHeader
         private var dirty = false
 
-        fun record(rel: String, key: String) {
-            if (key.isEmpty()) return
+        fun record(rel: String, key: String): Boolean {
+            if (key.isEmpty()) return false
             entries[rel] = key
-            if (file == null) return
+            if (file == null) return true
             if (!appendEntry(rel, key)) {
                 dirty = true
                 closeStream()
+                return false
             }
+            return true
         }
 
         fun flushPending() {
@@ -455,7 +457,7 @@ object PortData {
         val record = readRecord(plan.record)
         val repaired = if (trackRepaired) savedRepaired.keys.toMutableSet() else mutableSetOf()
         if (trackRepaired && !matchedJournal) clearRepaired(plan.record)
-        val journal = if (trackRepaired && plan.move) {
+        val journal = if (trackRepaired && plan.move && plan.record != null) {
             RepairedJournal(repairedFile(plan.record), plan.source, plan.target, matchedJournal, savedRepaired)
         } else null
         var unsaved = 0
@@ -471,13 +473,13 @@ object PortData {
                     throw IOException("${item.rel} would be written outside ${plan.target}")
                 }
                 val taken = plan.move && item.rel !in plan.keep
-                // Before a source is deleted, its output must hold the same bytes, not only the same size.
-                if (alreadyCopied(dest, item, record) && (!taken || sameBytes(item.file, dest))) {
-                    if (trackRepaired) {
-                        repaired += item.rel
-                        journal?.record(item.rel, destKey(dest))
+                // Before a source is deleted or a whole-folder output is reported repaired, its output must hold the same bytes.
+                if (alreadyCopied(dest, item, record) && ((!taken && !trackRepaired) || sameBytes(item.file, dest))) {
+                    if (taken && journal != null && !journal.record(item.rel, destKey(dest))) {
+                        throw IOException("could not record repaired move path for ${item.rel}")
                     }
                     if (taken) remove(item.file)
+                    if (trackRepaired) repaired += item.rel
                     done += item.size; progress(Progress(done, total, item.rel)); continue
                 }
                 // Forget the old output before replacing it, so a stop between the two can't vouch for the new bytes.
@@ -485,7 +487,9 @@ object PortData {
                 // On one volume a move is a rename: instant, and the file is never in two places.
                 if (taken) {
                     val beforeKey = if (journal != null) destKey(item.file) else ""
-                    if (beforeKey.isNotEmpty()) journal?.record(item.rel, beforeKey)
+                    if (journal != null && (beforeKey.isEmpty() || !journal.record(item.rel, beforeKey))) {
+                        throw IOException("could not record repaired move path for ${item.rel}")
+                    }
                     if (rename(item.file, dest)) {
                         if (trackRepaired) {
                             repaired += item.rel
@@ -507,12 +511,12 @@ object PortData {
                 dest.setLastModified(item.file.lastModified())
                 record[item.rel] = before
                 if (++unsaved >= 50) { writeRecord(plan.record, record); unsaved = 0 }
-                if (trackRepaired) {
-                    repaired += item.rel
-                    journal?.record(item.rel, destKey(dest))
+                if (taken && journal != null && !journal.record(item.rel, destKey(dest))) {
+                    throw IOException("could not record repaired move path for ${item.rel}")
                 }
                 // Taken from the source only once its copy is in place, so a stop never loses a file.
                 if (taken) remove(item.file)
+                if (trackRepaired) repaired += item.rel
             }
         } finally {
             writeRecord(plan.record, record)

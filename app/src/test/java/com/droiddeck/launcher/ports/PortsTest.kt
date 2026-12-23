@@ -268,6 +268,41 @@ class PortsTest {
             onRepaired = { recovered = it },
         )
         assertEquals(setOf("X/x.bin", "Y/y.bin", "Z/z.bin"), recovered)
+
+        // A non-move whole-folder retry replaces a same-length corrupted output instead of reporting it repaired.
+        val verifySrc = tmp.newFolder("verify-src")
+        verifySrc.resolve("GameData").mkdirs()
+        verifySrc.resolve("GameData/a.bin").writeText("GOOD")
+        val verifyDst = tmp.newFolder("verify-dst")
+        val verifyRec = File(tmp.root, "verify-record.json")
+        PortData.copy(PortData.plan(port, need, verifySrc, verifyDst, PortData.Shape.FOLDER, record = verifyRec))
+        verifyDst.resolve("GameData/a.bin").writeText("BAD!")
+        var verifyRepaired = emptySet<String>()
+        PortData.copy(
+            PortData.plan(port, need, verifySrc, verifyDst, PortData.Shape.FOLDER, record = verifyRec),
+            onRepaired = { verifyRepaired = it },
+        )
+        assertEquals("GOOD", verifyDst.resolve("GameData/a.bin").readText())
+        assertEquals(setOf("GameData/a.bin"), verifyRepaired)
+
+        // If the move repair journal cannot be written, the move fails before removing the source file.
+        val failSrc = tmp.newFolder("journal-fail-src")
+        failSrc.resolve("GameData").mkdirs()
+        failSrc.resolve("GameData/a.bin").writeText("keep-me")
+        val failDst = tmp.newFolder("journal-fail-dst")
+        val failRec = File(tmp.root, "journal-fail.json")
+        val obstacle = PortData.repairedFile(failRec)!!
+        assertTrue(obstacle.mkdirs())
+        File(obstacle, "block").writeText("dir")
+        try {
+            assertThrows(java.io.IOException::class.java) {
+                PortData.copy(PortData.plan(port, need, failSrc, failDst, PortData.Shape.FOLDER, record = failRec, move = true))
+            }
+            assertTrue(failSrc.resolve("GameData/a.bin").isFile)
+            assertEquals("keep-me", failSrc.resolve("GameData/a.bin").readText())
+        } finally {
+            obstacle.deleteRecursively()
+        }
     }
 
     @Test fun partialAncestorFolderStaysPartialWhenUncoveredFilesRemainAndPartialSourcesAreRefused() {
