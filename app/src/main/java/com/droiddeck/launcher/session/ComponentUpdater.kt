@@ -141,7 +141,7 @@ object ComponentUpdater {
         ls.put("generation", generation).put("previous", predecessor)
              .put("current", target).put("since", trialBoundary).put("failed", JSONObject())
             .put("previousByProton", JSONObject().put(proton.id, predecessor))
-            .put("sinceByProton", JSONObject().put(proton.id, latestStamp(context)))
+            .put("sinceByProton", JSONObject().put(proton.id, trialBoundary))
             .put("generationByProton", JSONObject().put(proton.id, generation))
         ls.remove("note")
         save(context, state)
