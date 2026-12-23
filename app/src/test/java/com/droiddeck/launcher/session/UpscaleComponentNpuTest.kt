@@ -64,6 +64,19 @@ class UpscaleComponentNpuTest {
         assertEquals("v75", UpscaleComponent.packArch("", "pineapple"))
     }
 
+    @Test fun bundledNpuFilesAreVerifiedByContentNotOnlySize() {
+        val file = tmp.newFile("libQnnHtp.so")
+        val trusted = "trusted qnn library"
+        file.writeText(trusted)
+        val expected = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(trusted.toByteArray()).joinToString("") { "%02x".format(it) }
+        val data = UpscaleComponent.DataFile(UpscaleComponent.Group.NPU, file.name, "", expected, trusted.length.toLong())
+        assertTrue(UpscaleComponent.dataFileReady(file, data))
+        file.writeText("tampered qnn library")
+        assertEquals(trusted.length, file.length())
+        assertFalse(UpscaleComponent.dataFileReady(file, data))
+    }
+
     @Test fun onlyThisNpusStubAndSkelAreFetched() {
         val npu = setOf(UpscaleComponent.Group.NPU)
         val v73 = UpscaleComponent.wantedFiles(npu, "v73").map { it.relative.substringAfterLast('/') }

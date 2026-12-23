@@ -46,6 +46,9 @@ void lsfg_npu_local_config_init(lsfg_npu_local_config *c);
 // to its close, so a second one (in this process or another) cannot open until the first is closed.
 int lsfg_npu_local_connect(const lsfg_npu_local_config *cfg);
 
+// Wait until engines holding unrestricted VTCM have actually closed.
+int lsfg_npu_local_wait_full_vtcm_release(int timeout_ms);
+
 // The client side of a descriptor the caller connected (defined in lsfg_npu_client.c): sends HELLO, takes the
 // descriptor over (closed by lsfg_npu_close, or here when NULL is returned).
 lsfg_npu *lsfg_npu_open_fd(int fd, uint32_t w, uint32_t h);

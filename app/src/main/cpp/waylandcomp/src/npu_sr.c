@@ -5,6 +5,7 @@
 #include "npu_sr_graph.h"
 #include "vk_loader.h"
 #include "vk_present.h"
+#include "../../framegen/lsfg/npu/lsfg_npu_local.h"
 
 #include <android/hardware_buffer.h>
 #include <pthread.h>
@@ -43,6 +44,7 @@ static unsigned g_generation; /* of g_graph */
 static struct timespec g_used;
 static enum { RUN_NONE, RUN_ASKED, RUN_ACTIVE } g_run; /* the worker's, with g_graph, until it is RUN_NONE again */
 static int g_run_ok, g_run_late, g_late_runs, g_runs_in_time;
+static int g_timeout_disabled;
 static double g_run_ms;
 
 /* The compositor thread's. */
@@ -61,6 +63,10 @@ static double ms_between(const struct timespec *a, const struct timespec *b) {
 }
 
 static wl_fsr4_qnn *build(const char *dir, int w, int h) {
+    if (!lsfg_npu_local_wait_full_vtcm_release(2000)) {
+        droiddeck_log("error", "NPU upscaler: LSFG has not released its unrestricted VTCM reservation; FSR instead");
+        return NULL;
+    }
     size_t bytes = 0;
     uint8_t *pack = npu_sr_graph_build((uint32_t)w, (uint32_t)h, &bytes);
     if (!pack) return NULL;
@@ -170,12 +176,14 @@ void npu_sr_set_dir(const char *dir) {
     snprintf(g_dir, sizeof(g_dir), "%s", dir ? dir : "");
     g_failed_w = g_failed_h = 0;
     g_late_runs = 0;
+    g_runs_in_time = 0;
+    g_timeout_disabled = 0;
     pthread_mutex_unlock(&g_mu);
 }
 
 int npu_sr_in_use(void) {
     pthread_mutex_lock(&g_mu);
-    const int used = g_want_w || g_building || g_run != RUN_NONE || (g_graph && !(g_w == g_failed_w && g_h == g_failed_h));
+    const int used = g_want_w || g_building || g_run != RUN_NONE || g_graph != NULL;
     pthread_mutex_unlock(&g_mu);
     return used;
 }
@@ -298,7 +306,7 @@ int npu_sr_ready(VkDevice dev, const VkPhysicalDeviceMemoryProperties *mp, int w
     if (w < MIN_SIDE || h < MIN_SIDE || w > MAX_SIDE || h > MAX_SIDE || w * h > MAX_PIXELS) return 0;
     int ready = 0;
     pthread_mutex_lock(&g_mu);
-    if (g_dir[0] && !g_building && !g_want_w && g_run == RUN_NONE && !(w == g_failed_w && h == g_failed_h)) {
+    if (g_dir[0] && !g_timeout_disabled && !g_building && !g_want_w && g_run == RUN_NONE && !(w == g_failed_w && h == g_failed_h)) {
         if (!g_graph || w != g_w || h != g_h) {
             ask(w, h);
         } else if (import_graph(dev, mp) == 0) {
@@ -336,10 +344,7 @@ int npu_sr_execute(void) {
             g_run_late = 1;
             g_runs_in_time = 0;
             const int again = ++g_late_runs < LATE_RUNS_MAX;
-            if (!again) {
-                g_failed_w = g_w;
-                g_failed_h = g_h;
-            }
+            if (!again) g_timeout_disabled = 1;
             droiddeck_log("error", "NPU upscaler: no answer from the NPU in %d ms; FSR %s", RUN_LIMIT_MS,
                           again ? "until it answers" : "instead");
         }

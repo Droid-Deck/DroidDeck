@@ -132,7 +132,7 @@ typedef struct {
     int t2_fds[TF_FD_SLOTS];
     region_t mip[LSFG_NPU_LEVELS], alpha[LSFG_NPU_LEVELS][2], beta[LSFG_NPU_BETAS], motion[3]; uint32_t nmotion;
     lsfg_npu_msg lay; uint32_t w, h; int made;
-    int counted; unsigned gen;                   // this server's DSP handle is counted (handle_begin), opened after the gen-th kill
+    int counted, full_vtcm_counted; unsigned gen; // handle counted until its DSP engine is closed
     int opening;                                 // its open is the one under way (open_begin to open_done)
     _Atomic long long hello_until;               // HELLO deadline; -1 once the watcher has cancelled this connection
     _Atomic long long busy_ms;                   // when the DSP call under way began (now_ms; 0: none)
@@ -176,16 +176,23 @@ static void sleep_us(long us) { struct timespec t = {us / 1000000, (us % 1000000
 #define LSFG_NPU_LOCAL_REOPEN_WAIT_MS 2000
 #define LSFG_NPU_LOCAL_WATCH_MS 200
 static pthread_mutex_t kill_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t vtcm_cv = PTHREAD_COND_INITIALIZER;
+static int full_vtcm_handles;
 static unsigned kills;          // sessions killed in this process
 static int handles;             // compute-DSP handles counted open (from before their open to after their close)
 static int stale;               // of those, the ones open at the last kill and not closed yet
 static long long open_ms;       // when the open under way began (now_ms; 0: none)
 // Counts a handle about to be opened, or 0 when handles from before a kill are still open after the wait
-static int handle_begin(unsigned *gen) {
+static int handle_begin(unsigned *gen, int full_vtcm, int *full_counted) {
+    *full_counted = 0;
     for (int waited = 0;; waited += 50) {
         pthread_mutex_lock(&kill_mu);
         const int ok = !stale;
-        if (ok) { handles++; *gen = kills; }
+        if (ok) {
+            handles++;
+            *gen = kills;
+            if (full_vtcm) { full_vtcm_handles++; *full_counted = 1; }
+        }
         pthread_mutex_unlock(&kill_mu);
         if (ok) return 1;
         if (waited >= LSFG_NPU_LOCAL_REOPEN_WAIT_MS) return 0;
@@ -228,12 +235,33 @@ static void open_done(int *opening) {
     pthread_mutex_unlock(&kill_mu);
 }
 // The handle counted by handle_begin is closed (or was never opened)
-static void handle_end(unsigned gen, int *opening) {
+static void handle_end(unsigned gen, int *opening, int *full_counted) {
     pthread_mutex_lock(&kill_mu);
     if (*opening) { open_ms = 0; *opening = 0; }
     handles--;
     if (gen != kills && stale > 0) stale--;
+    if (*full_counted) {
+        full_vtcm_handles--;
+        *full_counted = 0;
+        pthread_cond_broadcast(&vtcm_cv);
+    }
     pthread_mutex_unlock(&kill_mu);
+}
+
+int lsfg_npu_local_wait_full_vtcm_release(int timeout_ms) {
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += timeout_ms / 1000;
+    until.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
+    if (until.tv_nsec >= 1000000000L) { until.tv_sec++; until.tv_nsec -= 1000000000L; }
+    pthread_mutex_lock(&kill_mu);
+    while (full_vtcm_handles > 0) {
+        const int r = pthread_cond_timedwait(&vtcm_cv, &kill_mu, &until);
+        if (r != 0) break;
+    }
+    const int released = full_vtcm_handles == 0;
+    pthread_mutex_unlock(&kill_mu);
+    return released;
 }
 static int handle_dead(unsigned gen) {
     pthread_mutex_lock(&kill_mu);
@@ -299,7 +327,7 @@ static void net_free(server *s) {
         if (s->t2_fds[i] >= 0) { close(s->t2_fds[i]); s->t2_fds[i] = -1; }
     }
     if (s->mem) s->rpc->mem_free(s->mem);   // (the descriptor is the block's own: freed with it)
-    if (s->counted) { handle_end(s->gen, &s->opening); s->counted = 0; }
+    if (s->counted) { handle_end(s->gen, &s->opening, &s->full_vtcm_counted); s->counted = 0; }
     s->mem = NULL; s->mem_size = 0; s->fd = -1;
     s->slot0_mapped = s->frun_fd_ok = s->t2_ok = 0;
     s->cur_corner = 0; s->corner_cool = 0; s->corner_t2_active = 0;
@@ -528,7 +556,7 @@ static int net_make(server *s, uint32_t w, uint32_t h) {
     off += s->bac_out_cap;
     s->mem_size = round_up(off + s->page, s->page);   // (a page past the last output: the engine's vector stores may run past a row's end)
     if (s->mem_size > LSFG_NPU_LOCAL_MEM_MAX) { say(s, "%ux%u needs %zu bytes of shared memory: too much", w, h, s->mem_size); s->mem_size = 0; return 0; }
-    if (!handle_begin(&s->gen)) { say(s, "the DSP session killed after a call that did not return still has handles open: %ux%u not prepared", w, h); return 0; }
+    if (!handle_begin(&s->gen, s->vtcm_bytes == 0, &s->full_vtcm_counted)) { say(s, "the DSP session killed after a call that did not return still has handles open: %ux%u not prepared", w, h); return 0; }
     s->counted = 1;
     // Omit TRY_MAP_STATIC when fastrpc_mmap is available: persistent slot 0 maps the fd once for the session
     // directly via fastrpc_mmap + HAP_mmap_get (TRY_MAP_STATIC causes fastrpc_mmap to return AEE_EFAILED).
@@ -1232,25 +1260,25 @@ static int probe_once(server *s, lsfg_npu_local_status *out) {
     }
     s->rpc = p;
     int opening = 0;
-    if (!handle_begin(&s->gen)) return settle(out, LSFG_NPU_LOCAL_FAILED, 0, "The DSP session is still being closed after a call that did not return.");
+    if (!handle_begin(&s->gen, s->vtcm_bytes == 0, &s->full_vtcm_counted)) return settle(out, LSFG_NPU_LOCAL_FAILED, 0, "The DSP session is still being closed after a call that did not return.");
     const unsigned gen = s->gen;
     const int entered = open_begin(gen, &opening);
     if (entered != 1) {
-        handle_end(gen, &opening);
+        handle_end(gen, &opening, &s->full_vtcm_counted);
         return settle(out, LSFG_NPU_LOCAL_FAILED, 0, entered ? "Another DSP open is still under way." : "The DSP session is still being closed after a call that did not return.");
     }
     lsfg_npu_rpc_unsigned u = {LSFG_NPU_RPC_CDSP, 1};
     call_begin(s);
     int rc = p->session_control(LSFG_NPU_RPC_SESSION_UNSIGNED_MODULE, &u, (uint32_t)sizeof u);
     call_end(s);
-    if (rc) { handle_end(gen, &opening); return settle(out, LSFG_NPU_LOCAL_NO_DSP, rc, "The compute DSP refused an app session (0x%x).", (unsigned)rc); }
-    if (!open_recheck(gen)) { handle_end(gen, &opening); return settle(out, LSFG_NPU_LOCAL_FAILED, 0, "The DSP session was killed while it was being opened."); }
+    if (rc) { handle_end(gen, &opening, &s->full_vtcm_counted); return settle(out, LSFG_NPU_LOCAL_NO_DSP, rc, "The compute DSP refused an app session (0x%x).", (unsigned)rc); }
+    if (!open_recheck(gen)) { handle_end(gen, &opening, &s->full_vtcm_counted); return settle(out, LSFG_NPU_LOCAL_FAILED, 0, "The DSP session was killed while it was being opened."); }
     uint64_t h = 0;
     call_begin(s);
     rc = lsfg_npu_thorflow_open(p, LSFG_NPU_THORFLOW_URI_CDSP, &h);
     call_end(s);
     open_done(&opening);
-    if (rc) handle_end(gen, &opening);
+    if (rc) handle_end(gen, &opening, &s->full_vtcm_counted);
     if (rc) {
         // Which code means what is read from the published codes, not from every device: the raw code is always in the text.
         // Seen on a device: 0x80000580 (0x180 past the DSP offset: the unsigned process image could not be started for
@@ -1276,7 +1304,7 @@ static int probe_once(server *s, lsfg_npu_local_status *out) {
     lsfg_npu_thorflow_close(p, h);
     call_end(s);
     const int dead = handle_dead(gen);
-    handle_end(gen, &opening);
+    handle_end(gen, &opening, &s->full_vtcm_counted);
     if (invalidated || dead) return settle(out, LSFG_NPU_LOCAL_FAILED, 0, "The DSP session closed during the settings check.");
     if (rc) return settle(out, LSFG_NPU_LOCAL_FAILED, rc, "The engine's DSP library did not answer (0x%x).", (unsigned)rc);
     out->have_dsp = 1;

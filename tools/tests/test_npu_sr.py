@@ -15,7 +15,7 @@ class NpuSrTest(unittest.TestCase):
     def test_preflight_uses_clamped_output_dimensions(self):
         source = (SOURCES / 'effects_chain.c').read_text()
         start = source.index('static int npu_upscale(')
-        end = source.index('\\n}', start) + 2
+        end = source.index('\n}', start) + 2
         preflight = source[start:end]
         self.assertIn('const int cw = out_w > FX_MAX_DIM ? FX_MAX_DIM : out_w < 1 ? 1 : out_w;', preflight)
         self.assertIn('const int ch = out_h > FX_MAX_DIM ? FX_MAX_DIM : out_h < 1 ? 1 : out_h;', preflight)

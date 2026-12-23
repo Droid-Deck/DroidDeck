@@ -286,8 +286,12 @@ object UpscaleComponent {
     )
     internal val BRIDGE_FILES = listOf("x86_64-windows", "aarch64-windows").flatMap { arch -> BRIDGE_NAMES.map { "$arch/$it" } }
 
+    internal fun dataFileReady(file: File, data: DataFile): Boolean =
+        file.isFile && file.length() == data.size &&
+            (data.group != Group.NPU || runCatching { sha256(file) == data.sha256 }.getOrDefault(false))
+
     fun filesReady(context: Context, groups: Set<Group>): Boolean =
-        wantedFiles(groups, fileArch()).all { f -> File(dataDir(context), f.relative).let { it.isFile && it.length() == f.size } }
+        wantedFiles(groups, fileArch()).all { f -> dataFileReady(File(dataDir(context), f.relative), f) }
 
     fun bridgesReady(context: Context): Boolean =
         BRIDGE_FILES.all { File(bridgesDir(context), it).let { f -> f.isFile && f.length() > 0 } }

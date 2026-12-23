@@ -184,6 +184,8 @@ static VkSemaphore g_acqs[MAX_PRESENTS];
 static VkSemaphore *g_rnds;
 static uint32_t g_rnd_count;
 static VkFence g_fence, g_split_fence;
+static const struct vkp_draw *g_split_draws;
+static int g_split_n, g_split_pending_layouts, g_split_submitted;
 static int g_swap_extra;
 #define SCENE_FMT VK_FORMAT_R8G8B8A8_UNORM
 static VkPhysicalDeviceMemoryProperties g_memprops;
@@ -2542,6 +2544,55 @@ static int find_opaque_cover(const struct vkp_draw *draws, int n, int scene_w, i
     return 1;
 }
 
+static void split_clear(void) {
+    g_split_draws = NULL;
+    g_split_n = g_split_pending_layouts = g_split_submitted = 0;
+}
+
+static void split_track_draws(const struct vkp_draw *draws, int n, int pending_layouts) {
+    g_split_draws = draws;
+    g_split_n = n;
+    g_split_pending_layouts = pending_layouts;
+    g_split_submitted = 0;
+}
+
+static void split_commit_layouts(void) {
+    if (!g_split_pending_layouts) return;
+    for (int i = 0; i < g_split_n; i++) {
+        struct vkp_image *im = g_split_draws[i].img;
+        if (im && !im->blit_dst && !foreign_image(im)) im->in_general = 1;
+    }
+}
+
+static void split_abort(VkCommandBuffer cmd) {
+    if (!g_split_submitted) {
+        split_clear();
+        return;
+    }
+    if (g_dev_state != 1 || !g_split_fence) {
+        split_clear();
+        return;
+    }
+    const VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                                         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    VkResult r = g_vk.ResetCommandBuffer(cmd, 0);
+    if (r == VK_SUCCESS) r = g_vk.BeginCommandBuffer(cmd, &bi);
+    if (r == VK_SUCCESS) {
+        release_external_client_draws(cmd, g_split_draws, g_split_n);
+        r = g_vk.EndCommandBuffer(cmd);
+    }
+    if (r == VK_SUCCESS) {
+        const VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                                 .commandBufferCount = 1, .pCommandBuffers = &cmd};
+        g_vk.ResetFences(g_dev, 1, &g_split_fence);
+        r = g_vk.QueueSubmit(g_queue, 1, &si, g_split_fence);
+        if (r == VK_SUCCESS) r = timed_wait(g_split_fence, 1000000000ULL);
+    }
+    if (r == VK_ERROR_DEVICE_LOST) device_lost("split client release");
+    else if (r != VK_SUCCESS) quarantine_pending_work(r, "split client release");
+    split_clear();
+}
+
 int vkp_submit_recorded(VkCommandBuffer cmd) {
     const VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cmd};
     const VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
@@ -2552,8 +2603,11 @@ int vkp_submit_recorded(VkCommandBuffer cmd) {
     if (r == VK_SUCCESS) r = timed_wait(g_split_fence, 1000000000ULL);
     if (r != VK_SUCCESS) {
         if (r == VK_ERROR_DEVICE_LOST) device_lost("split frame");
+        else quarantine_pending_work(r, "split frame");
         return -1;
     }
+    g_split_submitted = 1;
+    split_commit_layouts();
     g_vk.ResetCommandBuffer(cmd, 0);
     return g_vk.BeginCommandBuffer(cmd, &bi) == VK_SUCCESS ? 0 : -1;
 }
@@ -3271,6 +3325,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     VkImage gens[VKP_FG_MAX_GENERATIONS] = {VK_NULL_HANDLE};
     VkImage result = scene_img;
     int rw = input_w, rh = input_h;
+    split_track_draws(draws, n, pending_layouts);
     if (!pass) {
         VkImageMemoryBarrier b_present = {
             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -3290,6 +3345,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
                          ? vkp_effects_run_before_generated(cmd, scene_img, input_w, input_h, &rw, &rh)
                          : vkp_effects_run(cmd, scene_img, input_w, input_h, mapped_w, mapped_h, &rw, &rh);
             if (!result) {
+                split_abort(cmd);
                 /* Only a present or a new swapchain gives the acquired image back. */
                 if (fifo_copy) g_fifo_fault = 1;
                 else destroy_swapchain();
@@ -3326,6 +3382,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
             screen = vkp_effects_run_generated(cmd, screen, rw, rh, upscale_w, upscale_h,
                                                0, &screen_w, &screen_h);
         if (!screen) {
+            split_abort(cmd);
             if (history_staged) { vkp_framegen_timing_aborted(); zfg_discard_history_update(); }
             return -1;
         }
@@ -3379,6 +3436,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         if (img >= g_rnd_count || !g_rnds[img]) {
             droiddeck_log("error", "present: image index %u exceeds semaphore count %u",
                           img, g_rnd_count);
+            split_abort(cmd);
             if (history_staged || timing_submitted) vkp_framegen_timing_aborted();
             if (history_staged) zfg_discard_history_update();
             if (fifo_copy) g_fifo_fault = 1;
@@ -3390,6 +3448,8 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
                            .pCommandBuffers = &g_cmds[k], .signalSemaphoreCount = 1, .pSignalSemaphores = &g_rnds[img]};
         VkResult qr = g_vk.QueueSubmit(g_queue, 1, &si, last ? g_fence : VK_NULL_HANDLE);
         if (qr != VK_SUCCESS) {
+            if (k == 0 && qr != VK_ERROR_DEVICE_LOST) split_abort(cmd);
+            else if (k == 0) split_clear();
             if (history_staged || timing_submitted) vkp_framegen_timing_aborted();
             if (history_staged) zfg_discard_history_update();
             if (qr == VK_ERROR_DEVICE_LOST) device_lost("submit");
@@ -3409,6 +3469,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
                 if (im && !im->blit_dst && !foreign_image(im)) im->in_general = 1;
             }
         }
+        if (k == 0) split_clear();
         fence_submitted = last;
         if (k == 0 && history_staged) {
             vkp_framegen_timing_submitted();
@@ -4501,6 +4562,7 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
     if (generate && !vkp_effects_sharpening()) { mapped_w = scene_w; mapped_h = scene_h; }
     g_pass.rw = input_w; g_pass.rh = input_h;
     VkImageLayout result_layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    split_track_draws(draws, n, 0);
     if (direct_qimg) {
         g_pass.result = direct_qimg;
         g_pass.ow = g_pass.rw;
@@ -4516,7 +4578,10 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
         g_pass.ow = g_pass.rw;
         g_pass.oh = g_pass.rh;
     }
-    if (!g_pass.result) return -1;
+    if (!g_pass.result) {
+        split_abort(cmd);
+        return -1;
+    }
     if (g_pass.post_upscale)
         g_queued_upscale = (struct queued_upscale){g_pass.rw, g_pass.rh, g_pass.ow, g_pass.oh};
     else if (generate && g_pass.rw == g_queued_upscale.w && g_pass.rh == g_queued_upscale.h)
@@ -4549,6 +4614,7 @@ static int pass_begin_impl(int scene_w, int scene_h, const struct vkp_draw *draw
 
 /* A queued pass that is not shown is still sent: the next frame's generated images need the picture it copies. */
 static int pass_fail(VkCommandBuffer cmd, int from_queue) {
+    split_abort(cmd);
     zfg_discard_history_update();
     const int direct_gens = g_pass.direct_gens;
     g_pass.direct_gens = 0;
@@ -4601,6 +4667,8 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
     }
     if (from_queue) {
         const int r = send_queued_pass(cmd, gpu_wait);
+        if (r == 0) split_clear();
+        else split_abort(cmd);
         g_pass.direct_gens = 0;
         return r;
     }
@@ -4614,12 +4682,14 @@ static int pass_finish(const VkImage *srcs, VkImageLayout src_layout, struct vkp
     g_vk.ResetFences(g_dev, 1, &g_fence);
     VkResult qr = g_vk.QueueSubmit(g_queue, 1, &si, g_fence);
     if (qr != VK_SUCCESS) {
+        split_abort(cmd);
         vkp_framegen_timing_aborted();
         zfg_discard_history_update();
         if (qr == VK_ERROR_DEVICE_LOST) device_lost("layer pass");
         else LOGE("layer: effects pass submit failed (%d)", (int)qr);
         return -1;
     }
+    split_clear();
     vkp_framegen_timing_submitted();
     zfg_commit_history_update();
     VkResult fr = timed_wait(g_fence, 1000000000ULL);
@@ -4647,6 +4717,7 @@ int vkp_pass_copy_generated(struct vkp_image *const *dsts, int n, struct vkp_ima
 void vkp_pass_abort(void) {
     vkp_framegen_timing_aborted();
     zfg_discard_history_update();
+    split_abort(g_cmds[0]);
     if (!g_pass.active) return;
     const int from_queue = g_pass.from_queue;
     g_pass.active = g_pass.from_queue = g_pass.direct_gens = 0;

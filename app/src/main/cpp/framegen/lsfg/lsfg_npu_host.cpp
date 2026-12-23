@@ -211,6 +211,7 @@ int NpuHost::probe(const char* dspDir, const char* paramsDir, char* reason, size
     if (reason && n) reason[0] = 0;
     std::unique_lock<std::mutex> lock(g_gate, std::try_to_lock);
     if (!lock.owns_lock()) return kBusy;
+    if (npu_sr_in_use()) return kBusy;
     if (g_engaged.load()) {
         if (liveFlow == kCapabilityOnly) return kBusy;
         if (g_open.load()) return (int)LSFG_NPU_LOCAL_OK;
