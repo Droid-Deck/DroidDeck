@@ -949,6 +949,10 @@ object ComponentsManager {
                         put("trialExpectedVersion", p.version)
                         put("trialExpectedFile", active?.optString("file").orEmpty())
                         put("trialExpectedSelectionAt", active?.optLong("at", -1L) ?: -1L)
+                        state.sub("pendingGuardedTrials").sub(p.id).put(info.comp, JSONObject()
+                            .put("targetFile", wcp.name).put("expectedProtonVersion", p.version)
+                            .put("trialExpectedFile", active?.optString("file").orEmpty())
+                            .put("trialExpectedSelectionAt", active?.optLong("at", -1L) ?: -1L))
                     }
                     if (rollbackExpectedFile != null) put("rollbackExpectedFile", rollbackExpectedFile)
                     if (rollbackExpectedVersion != null) put("rollbackExpectedVersion", rollbackExpectedVersion)
