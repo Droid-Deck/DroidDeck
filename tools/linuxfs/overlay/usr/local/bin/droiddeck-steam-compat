@@ -531,6 +531,10 @@ UI_LITE_JS = r"""
 # minutes late (Chromium's budget for a hidden page), so the helper drives the resume through tick().
 DOWNLOAD_PAUSE_JS = r"""
 (() => {
+  if (window.__droiddeckDlPauseRecovery && !window.__droiddeckDlPause) {
+    window.__droiddeckDlPause = window.__droiddeckDlPauseRecovery;
+    delete window.__droiddeckDlPauseRecovery;
+  }
   if (window.__droiddeckDlPause) { window.__droiddeckDlPause.stopped = false; return "present"; }
   const overview = () => {
     const o = typeof downloadsStore === "object" ? downloadsStore.m_DownloadOverview : null;
@@ -608,6 +612,8 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
   }
   if (handler?.ours && flag) {
     handler.stopped = true;
+    window.__droiddeckDlPauseRecovery = handler;
+    if (window.__droiddeckDlPause === handler) delete window.__droiddeckDlPause;
     return "owned";
   }
   if (handler) {
@@ -1716,9 +1722,11 @@ class Helper:
                     undo = self.page.evaluate(script)
                     if undo == "owned":
                         state = self.page.evaluate(
-                            "(() => { const state = window.__droiddeckDlPause ? window.__droiddeckDlPause.tick() : 'missing'; "
-                            "if (state !== 'paused' && window.__droiddeckDlPause) { "
-                            "window.__droiddeckDlPause.stopped = true; delete window.__droiddeckDlPause; } return state; })()")
+                            "(() => { const handler = window.__droiddeckDlPauseRecovery || window.__droiddeckDlPause; "
+                            "const state = handler ? handler.tick() : 'missing'; "
+                            "if (state !== 'paused' && handler) { handler.stopped = true; "
+                            "if (window.__droiddeckDlPauseRecovery === handler) delete window.__droiddeckDlPauseRecovery; "
+                            "if (window.__droiddeckDlPause === handler) delete window.__droiddeckDlPause; } return state; })()")
                         if state != self.download_pause_state and state not in ("", "paused"):
                             say("download pause: %s" % state)
                         self.download_pause_state = state
