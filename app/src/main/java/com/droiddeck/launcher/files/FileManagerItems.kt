@@ -330,14 +330,17 @@ internal fun FileItemRow(
 
 @Composable
 internal fun ParentFolderRow(compact: Boolean = false, onTap: () -> Unit) {
+    val scarletSnow = LocalPalette.current.id == Themes.WHITE_RED
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 3.dp)
             .focusGlide(RoundedCornerShape(10.dp)).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onTap),
         shape = RoundedCornerShape(10.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        colors = CardDefaults.cardColors(
+            containerColor = if (scarletSnow) Color(0xFF1C1012) else MaterialTheme.colorScheme.surfaceContainer,
+        ),
+        border = BorderStroke(1.dp, if (scarletSnow) Color(0xFF3B1B20) else MaterialTheme.colorScheme.outline),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -353,13 +356,13 @@ internal fun ParentFolderRow(compact: Boolean = false, onTap: () -> Unit) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "..",
-                    color = MaterialTheme.colorScheme.onBackground,
+                    color = if (scarletSnow) Color.White else MaterialTheme.colorScheme.onBackground,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                 )
                 Text(
                     text = stringResource(R.string.fm_up_one_level),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (scarletSnow) Color(0xFFD6C6C8) else MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 12.sp,
                 )
             }
