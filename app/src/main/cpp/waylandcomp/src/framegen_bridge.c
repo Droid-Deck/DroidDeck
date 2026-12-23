@@ -732,7 +732,7 @@ int vkp_framegen_run(VkCommandBuffer cmd, VkImage scene, VkImageView scene_view,
             skipped_frames += skipped;
             if (!window_ns) window_ns = issue;
             if (issue - window_ns >= 10000000000LL) {
-                FGLOG("ZeroPacer last 10 s: %u pairs, %u held one refresh for an early game frame, %u generated frames "
+                FGLOG("FrameGen pacer last 10 s: %u pairs, %u held one refresh for an early game frame, %u generated frames "
                       "skipped", pairs, held_pairs, skipped_frames);
                 window_ns = issue;
                 pairs = held_pairs = skipped_frames = 0;
