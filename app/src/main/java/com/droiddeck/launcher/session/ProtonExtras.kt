@@ -369,12 +369,22 @@ object ProtonExtras {
                     .onFailure { Log.w(TAG, "installed builds", it) }.isFailure) return
             for (old in older.asReversed()) {
                 if (SessionState.running || heldBySave(context)) break
-                if (runCatching { ComponentsManager.carryOver(context, old, newest) }.onFailure { Log.w(TAG, "components of $old", it) }.isFailure) continue
-                if (runCatching { keepUserSettings(context, old, newest) }.onFailure { Log.w(TAG, "user settings of $old", it) }.isFailure) continue
-                if (runCatching { ProtonDefault.moveGames(context, setOf(old), newest) }.onFailure { Log.w(TAG, "per-game picks of $old", it) }.isFailure) continue
-                // the guest finds no default for a deleted build and falls back to DroidDeck-Proton
-                if (runCatching { ProtonDefault.moveDefault(context, setOf(old), newest) }.onFailure { Log.w(TAG, "default pick of $old", it) }.isFailure) continue
-                if (!deleteTool(context, old)) Log.w(TAG, "could not remove $old")
+                val retired = runCatching {
+                    ComponentUpdater.withProtonRestoreGuard(context, old) {
+                        if (SessionState.running || heldBySave(context)) return@withProtonRestoreGuard false
+                        if (runCatching { ComponentsManager.carryOver(context, old, newest) }
+                                .onFailure { Log.w(TAG, "components of $old", it) }.isFailure) return@withProtonRestoreGuard false
+                        if (runCatching { keepUserSettings(context, old, newest) }
+                                .onFailure { Log.w(TAG, "user settings of $old", it) }.isFailure) return@withProtonRestoreGuard false
+                        if (runCatching { ProtonDefault.moveGames(context, setOf(old), newest) }
+                                .onFailure { Log.w(TAG, "per-game picks of $old", it) }.isFailure) return@withProtonRestoreGuard false
+                        // the guest finds no default for a deleted build and falls back to DroidDeck-Proton
+                        if (runCatching { ProtonDefault.moveDefault(context, setOf(old), newest) }
+                                .onFailure { Log.w(TAG, "default pick of $old", it) }.isFailure) return@withProtonRestoreGuard false
+                        deleteTool(context, old)
+                    }
+                }.onFailure { Log.w(TAG, "replacement of $old", it) }.getOrDefault(false)
+                if (!retired) Log.w(TAG, "could not safely remove $old")
             }
         } finally {
             replacing = false
