@@ -60,11 +60,18 @@ object SessionPerformanceLog {
     private var suppressPreserveOnStop = false
     @Volatile private var disableRequested = false
 
-    internal data class ClearToken(val generation: Long, val output: File?)
+    internal data class ClearToken(val generation: Long, val output: File?, val standaloneFiles: Set<File>)
 
     internal fun requestDisable() { disableRequested = true }
     internal fun cancelDisableRequest() { disableRequested = false }
-    internal fun clearToken(): ClearToken = synchronized(lock) { ClearToken(generation, output) }
+    internal fun clearToken(context: Context): ClearToken = synchronized(lock) {
+        val directory = File(SessionFiles.logDirectory(context), BENCHMARKS_DIR)
+        val files = directory.listFiles()?.filter { file ->
+            file.isFile && (file.extension == "csv" || file.name.endsWith(".recording") ||
+                file.name.endsWith(".pending") || file.name.endsWith(".opted-out"))
+        }?.toSet().orEmpty()
+        ClearToken(generation, output, files)
+    }
 
     private fun optOutMarker(file: File) = File(file.parentFile, file.name + ".opted-out")
 
@@ -238,24 +245,23 @@ object SessionPerformanceLog {
     }
 
     /** Clears only recordings that existed when Clear Logs began. */
-    fun clearStandalone(context: Context, token: ClearToken = clearToken()): Int = synchronized(lock) {
+    fun clearStandalone(context: Context, token: ClearToken = clearToken(context)): Int = synchronized(lock) {
         val directory = File(SessionFiles.logDirectory(context), BENCHMARKS_DIR)
         val active = output
         val sameRecording = generation == token.generation && active != null && active == token.output
-        var deletedActiveCsv = 0
+        var deletedCsvs = 0
         if (sameRecording && active != null) {
             stopLocked()
-            if (active.isFile && active.delete() && active.extension == "csv") deletedActiveCsv = 1
+            if (active.isFile && active.delete() && active.extension == "csv") deletedCsvs++
         }
         val current = output
-        val entries = directory.listFiles().orEmpty()
-        val csvs = entries.filter { it.isFile && it.extension == "csv" && it != current }
-        csvs.forEach { it.delete() }
-        entries.filter { it.isFile && (it.name.endsWith(".recording") || it.name.endsWith(".pending")) && it != current }
-            .forEach { it.delete() }
-        entries.filter { it.isFile && it.name.endsWith(".opted-out") }.forEach { it.delete() }
+        token.standaloneFiles.forEach { file ->
+            if (file == current || !file.exists()) return@forEach
+            val isCsv = file.extension == "csv"
+            if (file.delete() && isCsv) deletedCsvs++
+        }
         if (directory.listFiles().isNullOrEmpty()) directory.delete()
-        deletedActiveCsv + csvs.count { !it.exists() }
+        deletedCsvs
     }
 
     private fun stopLocked(preserveOutputOnStop: Boolean = false) {

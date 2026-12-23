@@ -910,7 +910,7 @@ object SessionArtifacts {
     data class ClearResult(val sessionFolders: Int, val benchmarkCsvs: Int)
 
     fun clearAll(context: Context): ClearResult {
-        val benchmarkClearToken = SessionPerformanceLog.clearToken()
+        val benchmarkClearToken = SessionPerformanceLog.clearToken(context)
         val current = SessionPaths.current()
         val gone = SessionPaths.sessionFolders(context).filter { it != current }
         val sessionBenchmarkFiles = gone.associateWith { folder ->
