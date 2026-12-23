@@ -245,7 +245,7 @@ object SessionPerformanceLog {
     }
 
     /** Clears only recordings that existed when Clear Logs began. */
-    fun clearStandalone(context: Context, token: ClearToken = clearToken(context)): Int = synchronized(lock) {
+    internal fun clearStandalone(context: Context, token: ClearToken = clearToken(context)): Int = synchronized(lock) {
         val directory = File(SessionFiles.logDirectory(context), BENCHMARKS_DIR)
         val original = token.output
         val active = output
