@@ -239,6 +239,9 @@ internal class ProtonMenu(
             return
         }
         val untidy = ProtonExtras.untidy(activity)
+        if (untidy.isNotEmpty() && untidy == tidyLeft && !ComponentUpdater.hasPendingComponentRestore(activity)) {
+            tidyLeft = emptySet()
+        }
         val held = ProtonExtras.heldBySave(activity)
         if (held && untidy.isNotEmpty() && untidy != tidyLeft) retryAutoUpdatesLater()
         if (!held && untidy.isNotEmpty() && untidy != tidyLeft) {
@@ -247,9 +250,9 @@ internal class ProtonMenu(
             Thread({
                 ProtonExtras.tidy(activity)
                 val left = ProtonExtras.untidy(activity)
-                val restoreDeferred = ComponentUpdater.hasPendingDxvkRestore(activity)
-                // A deferred component restore means tidy has not completed; retry after its ledger settles.
-                if (!restoreDeferred && !SessionState.running && !ProtonExtras.heldBySave(activity)) tidyLeft = left
+                val restoreDeferred = ComponentUpdater.hasPendingComponentRestore(activity)
+                // Keep this installation set settled while a restore is pending; retry tidy once it clears.
+                if (!SessionState.running && !ProtonExtras.heldBySave(activity)) tidyLeft = left
                 ui.post {
                     protonBusyId = null
                     refreshProtons()
