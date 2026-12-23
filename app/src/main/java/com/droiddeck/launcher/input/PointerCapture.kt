@@ -71,17 +71,20 @@ object PointerCapture {
 
     fun turned(event: MotionEvent, turn: Int): MotionEvent {
         val properties = Array(event.pointerCount) { MotionEvent.PointerProperties().also { p -> event.getPointerProperties(it, p) } }
-        val coords = Array(event.pointerCount) { finger ->
+        val samples = event.historySize
+        fun coords(sample: Int) = Array(event.pointerCount) { finger ->
             MotionEvent.PointerCoords().also {
-                event.getPointerCoords(finger, it)
-                val x = event.getX(finger)
-                val y = event.getY(finger)
-                it.x = if (turn < 0) y else -y
+                if (sample < samples) event.getHistoricalPointerCoords(finger, sample, it) else event.getPointerCoords(finger, it)
+                val x = it.x
+                it.x = if (turn < 0) it.y else -it.y
                 it.y = if (turn < 0) -x else x
             }
         }
-        return MotionEvent.obtain(event.downTime, event.eventTime, event.action, event.pointerCount, properties, coords,
+        fun time(sample: Int) = if (sample < samples) event.getHistoricalEventTime(sample) else event.eventTime
+        val out = MotionEvent.obtain(event.downTime, time(0), event.action, event.pointerCount, properties, coords(0),
             event.metaState, event.buttonState, event.xPrecision, event.yPrecision, event.deviceId, event.edgeFlags,
             event.source, event.flags)
+        for (sample in 1..samples) out.addBatch(time(sample), coords(sample), event.metaState)
+        return out
     }
 }

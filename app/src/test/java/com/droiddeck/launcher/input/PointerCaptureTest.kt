@@ -135,6 +135,36 @@ class PointerCaptureTest {
         assertTrue(PointerCapture.isTouchpad(turned))
     }
 
+    @Test fun aTurnedTouchpadKeepsEveryBatchedSample() {
+        val wide = batched { along, across -> along to across }
+        val tall = batched { along, across -> -across to along }
+        val turned = PointerCapture.turned(tall, -90)
+        assertEquals(2, turned.historySize)
+        for (finger in 0..1) {
+            for (sample in 0..1) {
+                assertEquals(wide.getHistoricalX(finger, sample), turned.getHistoricalX(finger, sample), 0.001f)
+                assertEquals(wide.getHistoricalY(finger, sample), turned.getHistoricalY(finger, sample), 0.001f)
+            }
+            assertEquals(wide.getX(finger), turned.getX(finger), 0.001f)
+            assertEquals(wide.getY(finger), turned.getY(finger), 0.001f)
+        }
+        assertEquals(listOf(10L, 14L), (0..1).map(turned::getHistoricalEventTime))
+        assertEquals(18L, turned.eventTime)
+    }
+
+    private fun batched(place: (Float, Float) -> Pair<Float, Float>): MotionEvent {
+        val properties = Array(2) { MotionEvent.PointerProperties().apply { id = it; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+        fun coords(step: Int) = Array(2) { finger ->
+            val (px, py) = place(100f + finger * 50f + step * 7f, 300f + finger * 20f - step * 3f)
+            MotionEvent.PointerCoords().apply { x = px; y = py }
+        }
+        return MotionEvent.obtain(5L, 10L, MotionEvent.ACTION_MOVE, 2, properties, coords(0), 0, 0, 1f, 1f, 7, 0,
+            InputDevice.SOURCE_TOUCHPAD, 0).apply {
+            addBatch(14L, coords(1), 0)
+            addBatch(18L, coords(2), 0)
+        }
+    }
+
     private fun moved(pad: PointerCapture.Touchpad, rotation: Int, dx: Float, dy: Float): FloatArray {
         val event = event(MotionEvent.ACTION_MOVE, InputDevice.SOURCE_TOUCHPAD, dx, dy)
         val turn = pad.turn(rotation)
