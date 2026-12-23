@@ -270,7 +270,7 @@ class StartFolder(unittest.TestCase):
     def test_the_idle_yield_sleep_is_on_unless_the_player_sets_it(self):
         shown, linker = self.root / 'throttle', self.root / 'linker'
         linker.write_text(linker.read_text().replace('exit 0', f'echo "$WINE_SLEEP0_THROTTLE" > {shlex.quote(str(shown))}; exit 0'))
-        for given, expected in (({}, '400,50,50,500'), ({'WINE_SLEEP0_THROTTLE': '0'}, '0')):
+        for given, expected in (({}, '1500,50,10,500'), ({'WINE_SLEEP0_THROTTLE': '0'}, '0')):
             with self.subTest(given=given):
                 self.extra = given
                 self.start('waitforexitandrun', '/root/Quantum Break/dx11/QuantumBreak.exe', str(self.exe))

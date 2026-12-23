@@ -143,8 +143,8 @@ export HODLL=libwow64fex.dll WINEDEBUG=${WINEDEBUG:-err+all,fixme-all}
 # answered here, and the Paradox Launcher (Europa Universalis IV) waited on it forever.
 export WINE_NEW_NDIS=${WINE_NEW_NDIS:-1}
 # A game that waits for its next frame by calling Sleep(0) in a loop keeps a core busy. This Wine sleeps 250 us per
-# call only after 50000 such calls in a row, which a 60 fps wait never reaches; here 50 us after 400. 0 turns it off.
-export WINE_SLEEP0_THROTTLE=${WINE_SLEEP0_THROTTLE:-400,50,50,500}
+# call only after 50000 such calls in a row, which a 60 fps wait never reaches; here 50 us after 1500. 0 turns it off.
+export WINE_SLEEP0_THROTTLE=${WINE_SLEEP0_THROTTLE:-1500,50,10,500}
 export XENVIRONMENT=$TOOL/bionic/Xdefaults
 # The adapter's Wayland swapchain gets its buffers back from gamescope later than DroidDeck-Proton's Turnip does;
 # with gamescope's default three images the game waits for one about a fifth of the time at high frame rates.
