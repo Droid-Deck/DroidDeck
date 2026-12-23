@@ -529,10 +529,23 @@ UI_LITE_JS = r"""
 # late under load, so the user counts as having resumed only once the pause has shown and gone; Steam's download
 # updates are watched for that, so a resume between two ticks is seen too. The shared context's own timers run
 # minutes late (Chromium's budget for a hidden page), so the helper drives the resume through tick().
+DOWNLOAD_PAUSE_OWNED_STATE_JS = r"""
+(() => {
+  const handler = window.__droiddeckDlPause || window.__droiddeckDlPauseRecovery;
+  const state = handler ? handler.tick() : "missing";
+  if (state !== "paused" && handler?.ours) return "owned:" + state;
+  if (state !== "paused" && handler) {
+    handler.stopped = true;
+    if (window.__droiddeckDlPauseRecovery === handler) delete window.__droiddeckDlPauseRecovery;
+    if (window.__droiddeckDlPause === handler) delete window.__droiddeckDlPause;
+  }
+  return state;
+})()
+"""
 DOWNLOAD_PAUSE_JS = r"""
 (() => {
-  if (window.__droiddeckDlPauseRecovery && !window.__droiddeckDlPause) {
-    window.__droiddeckDlPause = window.__droiddeckDlPauseRecovery;
+  if (window.__droiddeckDlPauseRecovery) {
+    if (!window.__droiddeckDlPause) window.__droiddeckDlPause = window.__droiddeckDlPauseRecovery;
     delete window.__droiddeckDlPauseRecovery;
   }
   if (window.__droiddeckDlPause) { window.__droiddeckDlPause.stopped = false; return "present"; }
@@ -1723,13 +1736,7 @@ class Helper:
                     script = DOWNLOAD_PAUSE_UNDO_JS.replace("const deferOwned = false;", "const deferOwned = %s;" % json.dumps(defer_owned))
                     undo = self.page.evaluate(script)
                     if undo == "owned":
-                        state = self.page.evaluate(
-                            "(() => { const handler = window.__droiddeckDlPause || window.__droiddeckDlPauseRecovery; "
-                            "const state = handler ? handler.tick() : 'missing'; "
-                            "if (state !== 'paused' && handler?.ours) return 'owned:' + state; "
-                            "if (state !== 'paused' && handler) { handler.stopped = true; "
-                            "if (window.__droiddeckDlPauseRecovery === handler) delete window.__droiddeckDlPauseRecovery; "
-                            "if (window.__droiddeckDlPause === handler) delete window.__droiddeckDlPause; } return state; })()")
+                        state = self.page.evaluate(DOWNLOAD_PAUSE_OWNED_STATE_JS)
                         owned = state.startswith("owned:")
                         if owned:
                             state = state[len("owned:"):]
