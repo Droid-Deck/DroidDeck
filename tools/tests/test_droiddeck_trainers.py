@@ -10,83 +10,129 @@ from unittest import mock
 BIN = Path(__file__).resolve().parents[1] / "linuxfs/overlay/usr/local/bin"
 T = runpy.run_path(str(BIN / "droiddeck-trainers"))
 G = T["main"].__globals__
+GAME = "/root/Games/Game/Game.exe"
 
 
-class TrainersTest(unittest.TestCase):
-    def test_a_session_process_named_after_the_game_is_not_the_game(self):
-        lines = {
-            100: "/usr/bin/env -i BL_TRAINER_GAME=/root/Games/Game/Game.exe /usr/local/bin/droiddeck-session run",
-            200: "/usr/bin/env -i /root/Games/Game/Game.exe",
-            300: "/root/Games/Game/Game.exe",
-            400: "wineserver -p",
-        }
-        with mock.patch("os.listdir", return_value=[str(pid) for pid in lines]), \
-             mock.patch.dict(G, {"cmdline": lambda pid: lines[int(pid)]}):
-            self.assertTrue(G["running"]("Game.exe", {100, 200}))
-            self.assertFalse(G["running"]("Game.exe", {100, 200, 300}))
+def processes(*found):
+    """The given command lines as the processes of /proc, numbered from 100."""
+    table = {str(100 + at): list(words) for at, words in enumerate(found)}
+    return mock.patch.multiple("os", listdir=lambda path: list(table)), \
+        mock.patch.dict(G, {"arguments": lambda pid: table[pid], "POLL": 0.01, "GONE": 0.05})
 
-    def test_a_longer_program_name_is_not_the_game(self):
-        lines = {
-            100: "/root/Games/Other/MyGame.exe",
-            200: "/root/Games/Game/Game.exe",
-        }
-        with mock.patch("os.listdir", return_value=["100"]), \
-             mock.patch.dict(G, {"cmdline": lambda pid: lines[int(pid)]}):
-            self.assertFalse(G["running"]("Game.exe", set()))
-        with mock.patch("os.listdir", return_value=["100", "200"]), \
-             mock.patch.dict(G, {"cmdline": lambda pid: lines[int(pid)]}):
-            self.assertTrue(G["running"]("Game.exe", set()))
 
-    def test_a_trainer_joins_its_games_prefix_with_its_arguments(self):
+class GameTest(unittest.TestCase):
+    def pid(self, game, *found):
+        listing, table = processes(*found)
+        with listing, table:
+            return game.pid()
+
+    def test_what_only_carries_the_games_path_is_not_the_game(self):
+        for words in (
+            ["/usr/bin/env", "-i", "DD_TRAINER_GAME=" + GAME, "/usr/local/bin/droiddeck-session", "run"],
+            ["/usr/bin/python3", "/root/proton/proton", "waitforexitandrun", GAME],
+            ["/root/steam/reaper", "SteamLaunch", "AppId=1", "--", "/root/proton/proton", "waitforexitandrun", GAME],
+            ["droiddeck-trainers", "/root/session/trainers.json", GAME],
+            ["wineserver", "-p"],
+            ["C:\\windows\\system32\\steam.exe", "Z:\\root\\Games\\Game\\Game.exe"],
+            ["/root/proton/files/bin/wine64-preloader", "c:\\windows\\system32\\steam.exe", GAME],
+            ["Z:\\root\\Games\\Game\\MyGame.exe"],
+        ):
+            self.assertIsNone(self.pid(T["Game"](GAME), words), words)
+
+    def test_the_game_is_found_by_its_wine_process(self):
+        for words in (["Z:\\root\\Games\\Game\\Game.exe", "-windowed"], ["Z:\\root\\Games\\Game\\GAME.EXE"],
+                      ["/root/proton/files/bin/wine64-preloader", GAME]):
+            self.assertEqual(self.pid(T["Game"](GAME), words), "100")
+
+    def test_a_launcher_leaves_the_game_it_started(self):
+        game = T["Game"](GAME, ["/root/Games/Game/Trainer.exe"])
+        real = ["Z:\\root\\Games\\Game\\bin\\Real.exe"]
+        self.assertIsNone(self.pid(game, real))
+        self.assertEqual(self.pid(game, ["Z:\\root\\Games\\Game\\Game.exe"]), "100")
+        self.assertEqual(self.pid(game, real), "100")
+        self.assertIsNone(self.pid(game, ["Z:\\root\\Games\\Game\\Trainer.exe"]))
+
+    def test_the_game_is_gone(self):
+        game = T["Game"](GAME)
+        listing, table = processes()
+        with listing, table:
+            self.assertFalse(game.lasts(0.2))
+
+
+class StartTest(unittest.TestCase):
+    def start(self, children, entry, *more):
         calls = []
-        running = mock.Mock(wait=mock.Mock(side_effect=subprocess.TimeoutExpired("trainer", 2)))
-        with mock.patch("subprocess.Popen", side_effect=lambda argv, **kwargs: calls.append(argv) or running), \
-             mock.patch("os.path.isfile", return_value=True):
-            self.assertTrue(G["start"]({"exe": "/root/Games/Game/Trainer.exe", "args": "-hotkeys",
-                                        "delay": 5, "app": 2147483648, "dir": "/root/Games/Game"}))
-        self.assertEqual(calls, [[
-            G["RUNNER"], "--attach", "2147483648", "--dir", "/root/Games/Game",
+
+        def popen(argv, **options):
+            calls.append((argv, options["env"]))
+            return children[min(len(calls), len(children)) - 1]
+        with mock.patch("subprocess.Popen", side_effect=popen), mock.patch("os.path.isfile", return_value=True), \
+             mock.patch("time.sleep"):
+            return G["start"](entry, *more), calls
+
+    def test_a_trainer_joins_its_game_with_its_arguments_and_settings(self):
+        runs = mock.Mock(wait=mock.Mock(side_effect=subprocess.TimeoutExpired("trainer", 2)))
+        child, calls = self.start([runs], {"exe": "/root/Games/Game/Trainer.exe", "args": "-hotkeys", "app": 2147483648,
+                                           "dir": "/root/Games/Game"}, "/data/1", {"PROTON_NO_ESYNC": "1"})
+        self.assertIs(child, runs)
+        self.assertEqual(calls[0][0], [
+            G["RUNNER"], "--attach", "2147483648", "--compatdata", "/data/1", "--dir", "/root/Games/Game",
             "--", "/root/Games/Game/Trainer.exe", "-hotkeys",
-        ]])
+        ])
+        self.assertEqual(calls[0][1]["PROTON_NO_ESYNC"], "1")
 
-    def test_a_trainer_that_dies_after_a_launch_is_tried_again(self):
-        running = mock.Mock(wait=mock.Mock(side_effect=subprocess.TimeoutExpired("trainer", 2)))
-        dead = mock.Mock(wait=mock.Mock(return_value=1))
-        with mock.patch("subprocess.Popen", side_effect=[dead, running]) as popen, \
-             mock.patch("os.path.isfile", return_value=True), mock.patch("time.sleep"):
-            self.assertTrue(G["start"]({"exe": "/g/Trainer.exe", "app": "1"}))
-        self.assertEqual(popen.call_count, 2)
+    def test_one_that_fails_at_once_is_tried_again(self):
+        runs = mock.Mock(wait=mock.Mock(side_effect=subprocess.TimeoutExpired("trainer", 2)))
+        child, calls = self.start([mock.Mock(wait=mock.Mock(return_value=1)), runs], {"exe": "/g/Trainer.exe", "app": "1"})
+        self.assertIs(child, runs)
+        self.assertEqual(len(calls), 2)
 
-    def test_the_proton_wrapper_is_not_the_game(self):
-        lines = {
-            100: "/usr/bin/python3 /root/proton/proton run /root/Games/Game/Game.exe",
-            150: "droiddeck-trainers /root/session/trainers.json /root/Games/Game/Game.exe",
-            200: "/root/proton/files/bin/wine64-preloader /root/Games/Game/Game.exe",
-        }
-        with mock.patch("os.listdir", return_value=["100", "150"]), \
-             mock.patch.dict(G, {"cmdline": lambda pid: lines[int(pid)]}):
-            self.assertFalse(G["running"]("Game.exe", set()))
-        with mock.patch("os.listdir", return_value=["100", "200"]), \
-             mock.patch.dict(G, {"cmdline": lambda pid: lines[int(pid)]}):
-            self.assertTrue(G["running"]("Game.exe", set()))
+    def test_the_games_prefix_and_proton_settings_are_taken_from_its_process(self):
+        found = {"STEAM_COMPAT_DATA_PATH": "/data/1", "PROTON_NO_FSYNC": "1", "PATH": "/bin"}
+        with mock.patch.dict(G, {"environment": lambda pid: found}):
+            self.assertEqual(G["joined"]("7"), ("/data/1", {"PROTON_NO_FSYNC": "1"}))
 
-    def test_the_list_starts_in_order_once_the_game_is_running(self):
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as listing:
-            json.dump([{"exe": "/g/A.exe", "delay": 0, "app": "1"},
-                       {"exe": "/g/B.exe", "delay": 0, "app": "1"}], listing)
-        started = []
-        try:
-            with mock.patch("os.access", return_value=True), \
-                 mock.patch.dict(G, {
-                     "launchers": lambda: {1},
-                     "wait_for": lambda name, skip, seconds: True,
-                     "pause": lambda seconds, name, skip: True,
-                     "start": lambda entry: started.append(entry["exe"]),
-                 }):
-                self.assertEqual(G["main"]([listing.name, "/root/Games/Game/Game.exe"]), 0)
-        finally:
-            os.unlink(listing.name)
-        self.assertEqual(started, ["/g/A.exe", "/g/B.exe"])
+    def test_a_trainer_does_not_outlive_its_game(self):
+        child = subprocess.Popen(["sleep", "60"], start_new_session=True)
+        G["stop"]([child])
+        self.assertIsNotNone(child.poll())
+
+
+class MainTest(unittest.TestCase):
+    def run_list(self, entries, lasts=True):
+        with tempfile.TemporaryDirectory() as folder:
+            listing = os.path.join(folder, "trainers.json")
+            Path(listing).write_text(json.dumps(entries))
+            started, stopped = [], []
+            alive = iter(["7"] * 4)
+
+            class Game:
+                name = "game.exe"
+
+                def __init__(self, path, trainers):
+                    pass
+
+                def wait(self, seconds):
+                    return next(alive, None)
+
+                def pid(self):
+                    return next(alive, None)
+
+                def lasts(self, seconds):
+                    return lasts
+            with mock.patch("os.access", return_value=True), mock.patch("time.sleep"), \
+                 mock.patch.dict(os.environ, {"DD_LAUNCH_DIR": folder}), \
+                 mock.patch.dict(G, {"Game": Game, "joined": lambda pid: ("", {}), "stop": stopped.extend,
+                                     "start": lambda entry, *more: started.append(entry["exe"]) or mock.Mock(poll=lambda: None)}):
+                self.assertEqual(G["main"]([listing, GAME]), 0)
+            return started, len(stopped)
+
+    def test_they_start_in_order_and_end_with_the_game(self):
+        self.assertEqual(self.run_list([{"exe": "/g/A.exe", "delay": 0, "app": "1"}, "junk", {"exe": "/g/B.exe", "delay": 0, "app": "1"}]),
+                         (["/g/A.exe", "/g/B.exe"], 2))
+
+    def test_none_start_once_the_game_is_gone(self):
+        self.assertEqual(self.run_list([{"exe": "/g/A.exe", "app": "1"}], lasts=False), ([], 0))
 
 
 if __name__ == "__main__":

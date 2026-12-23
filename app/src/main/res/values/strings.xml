@@ -5378,13 +5378,12 @@
     <string name="input_haptics_heavy">Heavy</string>
     <string name="input_haptics_reset">Default</string>
     <string name="trainer_title">Trainers</string>
-    <string name="trainer_none">No trainers. Add one to start it after the game.</string>
     <string name="trainer_add">Add trainer</string>
     <string name="trainer_off">Off</string>
     <string name="trainer_program">Program</string>
     <string name="trainer_args">Arguments</string>
     <string name="trainer_delay">Delay</string>
-    <string name="trainer_delay_value">%1$d s after the previous step</string>
+    <string name="trainer_delay_value">%1$d s</string>
     <string name="trainer_enabled">Run with the game</string>
     <string name="trainer_move_up">Move up</string>
     <string name="trainer_move_down">Move down</string>

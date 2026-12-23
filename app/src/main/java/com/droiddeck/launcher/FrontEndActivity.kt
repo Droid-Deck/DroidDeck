@@ -1281,7 +1281,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
                 }
                 // The shortcut can no longer be started directly, such as when its ID became shared; Steam still can.
                 if (command == null && game.library == Library.STEAM_SHORTCUT) {
-                    if (!startWithSteam(game, returnHome)) launchCoordinator.releaseHandling(request)
+                    if (!startWithSteam(game, returnHome, trainers, trainerGame)) launchCoordinator.releaseHandling(request)
                     return@post
                 }
                 if (command == null) {

@@ -984,13 +984,13 @@ fi
 # The game's trainers, started by the app for this launch. A run session has the added game's own
 # program; a Steam session only gets the list and the game's executable to wait for.
 start_trainers() {
-  [ -n "${BL_TRAINERS:-}" ] || return 0
-  if [ -f "$BL_TRAINERS" ] && [ -x /usr/local/bin/droiddeck-trainers ]; then
-    /usr/local/bin/droiddeck-trainers "$BL_TRAINERS" "${BL_TRAINER_GAME:-}" &
+  [ -n "${DD_TRAINERS:-}" ] || return 0
+  if [ -f "$DD_TRAINERS" ] && [ -x /usr/local/bin/droiddeck-trainers ]; then
+    /usr/local/bin/droiddeck-trainers "$DD_TRAINERS" "${DD_TRAINER_GAME:-}" &
   else
-    echo "== trainer: $BL_TRAINERS is not visible, or droiddeck-trainers is missing" >&2
-    if [ -n "${BL_LAUNCH_DIR:-}" ]; then
-      echo "$(date +%H:%M:%S) the trainer list or runner is missing" >> "$BL_LAUNCH_DIR/trainers.log"
+    echo "== trainer: $DD_TRAINERS is not visible, or droiddeck-trainers is missing" >&2
+    if [ -n "${DD_LAUNCH_DIR:-}" ]; then
+      echo "$(date +%H:%M:%S) the trainer list or runner is missing" >> "$DD_LAUNCH_DIR/trainers.log"
     fi
   fi
 }
@@ -2451,9 +2451,9 @@ case $mode in
             rm -f "$DD_LAUNCH_DIR/trainers-game"
             if [ -n "$trainer_game" ] && [ -f "$DD_LAUNCH_DIR/trainers.json" ]; then
               echo "== trainer: requested for $trainer_game in the running client"
-              local trainers_list="$BL_TRAINERS" trainers_target="$BL_TRAINER_GAME"
-              BL_TRAINERS="$DD_LAUNCH_DIR/trainers.json" BL_TRAINER_GAME="$trainer_game" start_trainers
-              BL_TRAINERS="$trainers_list" BL_TRAINER_GAME="$trainers_target"
+              local trainers_list="$DD_TRAINERS" trainers_target="$DD_TRAINER_GAME"
+              DD_TRAINERS="$DD_LAUNCH_DIR/trainers.json" DD_TRAINER_GAME="$trainer_game" start_trainers
+              DD_TRAINERS="$trainers_list" DD_TRAINER_GAME="$trainers_target"
             fi
           fi
           if [ -f "$DD_LAUNCH_DIR/steam-game" ]; then

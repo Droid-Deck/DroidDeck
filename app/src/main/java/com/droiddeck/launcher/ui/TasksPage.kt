@@ -119,11 +119,7 @@ internal fun TasksPage(track: (String) -> Modifier) {
                     modifier = track("game:switch")) { switchTo(window) }
             }
         }
-        SettingsGroup(stringResource(R.string.trainer_title)) {
-            if (trainers.isEmpty()) {
-                Text(stringResource(R.string.trainer_none), fontSize = 12.sp, color = colors.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp))
-            }
+        if (trainers.isNotEmpty()) SettingsGroup(stringResource(R.string.trainer_title)) {
             for (trainer in trainers) key(trainer.exe) {
                 val leaf = leafName(trainer.exe)
                 val window = windowFor(trainer.exe)

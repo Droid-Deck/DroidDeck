@@ -6,12 +6,13 @@
 LIST is the JSON array the app writes for the session (exe, args, delay, app, dir): every entry is
 a Windows program that joins GAME's Proton prefix through droiddeck-proton-run --attach. Entries
 start in list order; the first waits for GAME's process, and each entry's delay is counted from the
-game's start or from the previous entry. The rest are abandoned when the game is gone.
+game's start or from the previous entry. When the game is gone the rest do not start and those running end.
 """
 import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -21,16 +22,13 @@ RUNNER = "/usr/local/bin/droiddeck-proton-run"
 # a run session starts it in seconds.
 WAIT_SECONDS = 900
 POLL = 0.5
-# The session's own helpers: a script's argv holds the game's path long before the game runs, so a
-# match inside them is not the game. Proton itself is a Python script (its argv carries the game's
-# path while it sets the prefix up), so script interpreters are skipped too.
-SCRIPTS = ("droiddeck-proton-run", "droiddeck-session", "droiddeck-trainers")
-SHELLS = ("sh", "bash", "dash", "zsh")
+# A game counts as gone after this long without any of its programs.
+GONE = 10
 
 
 def say(message):
     print("== trainer: %s" % message, flush=True)
-    directory = os.environ.get("BL_LAUNCH_DIR") or os.environ.get("DD_LAUNCH_DIR")
+    directory = os.environ.get("DD_LAUNCH_DIR")
     if directory:
         try:
             with open(os.path.join(directory, "trainers.log"), "a") as stream:
@@ -39,93 +37,110 @@ def say(message):
             pass
 
 
-def cmdline(pid):
+def arguments(pid):
     try:
         with open("/proc/%s/cmdline" % pid, "rb") as stream:
-            return stream.read().replace(b"\0", b" ").decode("utf-8", "replace")
+            return stream.read().decode("utf-8", "replace").rstrip("\0").split("\0")
     except OSError:
+        return []
+
+
+def environment(pid):
+    try:
+        with open("/proc/%s/environ" % pid, "rb") as stream:
+            pairs = stream.read().decode("utf-8", "surrogateescape").split("\0")
+    except OSError:
+        return {}
+    return dict(pair.split("=", 1) for pair in pairs if "=" in pair)
+
+
+def leaf(path):
+    return re.split(r"[\\/]", path)[-1].lower()
+
+
+def program(words):
+    """The Windows program a Wine process runs. Wine names the process after it; its loader, just before that,
+    has it as an argument. Scripts and Steam's helpers that carry the game's path are not Wine processes."""
+    if not words:
         return ""
+    if leaf(words[0]).endswith(".exe"):
+        return words[0]
+    if leaf(words[0]).startswith("wine"):
+        return next((word for word in words[1:] if leaf(word).endswith(".exe")), "")
+    return ""
 
 
-def scripted(line):
-    if any(name in line for name in SCRIPTS):
-        return True
-    first = os.path.basename(line.split(" ", 1)[0]).lower()
-    return first.startswith("python") or first in SHELLS
-
-
-def parent(pid):
-    try:
-        with open("/proc/%s/stat" % pid, "rb") as stream:
-            text = stream.read().decode("utf-8", "replace")
-    except OSError:
-        return 0
-    close = text.rfind(")")
-    if close < 0:
-        return 0
-    fields = text[close + 2:].split()
-    try:
-        return int(fields[1])
-    except (IndexError, ValueError):
-        return 0
-
-
-def launchers():
-    """The session's own processes (proot, env, the session script, us): their argv names the game."""
-    out = set()
-    pid = os.getpid()
-    while pid > 1 and pid not in out:
-        out.add(pid)
-        pid = parent(pid)
-    return out
-
-
-def running(name, skip):
-    if not name:
-        return True
+def programs():
     try:
         entries = os.listdir("/proc")
     except OSError:
-        return False
-    wanted = re.compile(r"(?<![\w.-])" + re.escape(name.lower()) + r"(?![\w.-])")
+        return
     for entry in entries:
-        if not entry.isdigit() or int(entry) in skip:
-            continue
-        line = cmdline(entry)
-        if wanted.search(line.lower()) and not scripted(line):
-            return True
-    return False
+        if entry.isdigit():
+            path = program(arguments(entry))
+            if path:
+                yield entry, path
 
 
-def wait_for(name, skip, seconds):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if running(name, skip):
-            return True
-        time.sleep(POLL)
-    return running(name, skip)
+class Game:
+    """The game: its own program, or another one of its folder once it was seen (a launcher that starts the
+    game and quits). The trainers themselves often sit in that folder and do not count."""
+
+    def __init__(self, path, trainers=()):
+        self.name = leaf(path)
+        self.folder = "/%s/" % leaf(os.path.dirname(path)) if os.path.dirname(path).strip("/") else None
+        self.trainers = {leaf(trainer) for trainer in trainers} - {self.name}
+        self.seen = False
+
+    def pid(self):
+        other = None
+        for pid, path in programs():
+            if leaf(path) == self.name:
+                self.seen = True
+                return pid
+            if self.seen and self.folder and self.folder in path.replace("\\", "/").lower() \
+                    and leaf(path) not in self.trainers:
+                other = pid
+        return other
+
+    def wait(self, seconds):
+        deadline = time.monotonic() + seconds
+        while True:
+            pid = self.pid()
+            if pid or time.monotonic() >= deadline:
+                return pid
+            time.sleep(POLL)
+
+    def lasts(self, seconds):
+        """Whether the game is still there after this time. A launcher may be gone before the game shows."""
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if not self.pid() and not self.wait(GONE):
+                return False
+            time.sleep(min(POLL, max(0.05, deadline - time.monotonic())))
+        return True
 
 
-def pause(seconds, name, skip):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if not running(name, skip):
-            return False
-        time.sleep(min(POLL, max(0.05, deadline - time.monotonic())))
-    return running(name, skip)
+def joined(pid):
+    """What a program needs from the running game's environment to join it: its prefix, and the Proton settings its
+    launch options made (another esync or fsync setting cannot join a running wineserver)."""
+    found = environment(pid)
+    return found.get("STEAM_COMPAT_DATA_PATH", ""), {k: v for k, v in found.items() if k.startswith("PROTON_")}
 
 
-def start(entry):
+def start(entry, prefix="", settings=None):
     app = str(entry.get("app", ""))
-    program = entry.get("exe") or ""
-    name = os.path.basename(program) if isinstance(program, str) else ""
-    if not (app.isdigit() and 0 < int(app) < 2 ** 32) or not isinstance(program, str) or not program:
+    path = entry.get("exe") or ""
+    name = os.path.basename(path) if isinstance(path, str) else ""
+    if not (app.isdigit() and 0 < int(app) < 2 ** 32) or not isinstance(path, str) or not path:
         say("skipping an incomplete entry")
-        return False
-    if not os.path.isfile(program):
+        return None
+    if not os.path.isfile(path):
         say("%s does not exist" % name)
-        return False
+        return None
     argv = [RUNNER, "--attach", app]
+    if prefix and os.path.isabs(prefix):
+        argv += ["--compatdata", prefix]
     directory = entry.get("dir")
     if isinstance(directory, str) and directory:
         argv += ["--dir", directory]
@@ -136,31 +151,47 @@ def start(entry):
             words = shlex.split(extra)
         except ValueError:
             words = []
-    argv += ["--", program] + words
-    # A trainer that dies at once is usually one that reached the prefix while the game's Proton was
-    # still building it; try again before giving up, and keep its output in the session log.
+    argv += ["--", path] + words
+    # One that ends at once may have come while the game's prefix was still being built.
     for attempt in range(3):
         try:
-            child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, start_new_session=True)
+            child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, start_new_session=True,
+                                     env={**os.environ, **(settings or {})})
         except OSError as error:
             say("%s did not start (%s)" % (name, error))
-            return False
+            return None
         try:
             code = child.wait(timeout=2)
         except subprocess.TimeoutExpired:
             say("started %s" % name)
-            return True
+            return child
         if code == 0:
-            say("started %s" % name)
-            return True
+            say("%s ran" % name)
+            return None
         say("%s exited with %d (%d/%d)" % (name, code, attempt + 1, 3))
         if attempt < 2:
             time.sleep(2)
-    return False
+    return None
+
+
+def stop(children):
+    """A program left in the prefix keeps its wineserver up, and the game's next start would wait for it."""
+    for sent in (signal.SIGTERM, signal.SIGKILL):
+        left = [child for child in children if child.poll() is None]
+        if not left:
+            return
+        for child in left:
+            try:
+                os.killpg(child.pid, sent)
+            except OSError:
+                pass
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and any(child.poll() is None for child in left):
+            time.sleep(0.1)
 
 
 def main(argv):
-    directory = os.environ.get("BL_LAUNCH_DIR") or os.environ.get("DD_LAUNCH_DIR")
+    directory = os.environ.get("DD_LAUNCH_DIR")
     if directory:
         try:
             with open(os.path.join(directory, "trainers.log"), "w"):
@@ -170,7 +201,6 @@ def main(argv):
     if not argv:
         say("usage: droiddeck-trainers LIST GAME")
         return 2
-    game = os.path.basename(argv[1]) if len(argv) > 1 and argv[1] else ""
     try:
         with open(argv[0], encoding="utf-8") as stream:
             entries = json.load(stream)
@@ -182,21 +212,29 @@ def main(argv):
     if not os.access(RUNNER, os.X_OK):
         say("the Proton runner is missing")
         return 0
-    skip = launchers()
-    if not wait_for(game, skip, WAIT_SECONDS):
+    entries = [entry for entry in entries if isinstance(entry, dict)]
+    game = Game(argv[1] if len(argv) > 1 else "", [str(entry.get("exe", "")) for entry in entries])
+    if not game.name or not game.wait(WAIT_SECONDS):
         say("the game did not start; trainers not started")
         return 0
-    for entry in entries:
-        if not isinstance(entry, dict):
-            continue
-        try:
-            delay = min(600, max(0, int(entry.get("delay", 10))))
-        except (TypeError, ValueError):
-            delay = 10
-        if delay and not pause(delay, game, skip):
-            say("the game stopped; trainers not started")
-            return 0
-        start(entry)
+    children = []
+    try:
+        for entry in entries:
+            try:
+                delay = min(600, max(0, int(entry.get("delay", 10))))
+            except (TypeError, ValueError):
+                delay = 10
+            if not game.lasts(delay):
+                say("the game stopped; trainers not started")
+                return 0
+            child = start(entry, *joined(game.pid() or 0))
+            if child:
+                children.append(child)
+        while children and (game.pid() or game.wait(GONE)):
+            time.sleep(2)
+            children = [child for child in children if child.poll() is None]
+    finally:
+        stop(children)
     return 0
 
 

@@ -1434,7 +1434,7 @@ def run_launch(req):
         argv += ["--"] + words
     else:
         argv = words
-    log_path = os.path.join(os.environ.get("BL_LAUNCH_DIR") or "/tmp", "launch.log")
+    log_path = os.path.join(os.environ.get("DD_LAUNCH_DIR") or "/tmp", "launch.log")
     try:
         with open(log_path, "ab") as log_file:
             os.fchmod(log_file.fileno(), 0o600)

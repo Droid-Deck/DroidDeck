@@ -20,6 +20,8 @@ DESKTOP_GL = {"LIBGL_ALWAYS_SOFTWARE": "1", "GALLIUM_DRIVER": "llvmpipe"}
 NOT_DESKTOP_GL = ("MESA_LOADER_DRIVER_OVERRIDE", "LIBGL_KOPPER_DRI2")
 VERB = "waitforexitandrun"
 VERBS = (VERB, "run")
+# Joins a prefix whose game is running: "run" and "waitforexitandrun" first wait for it to end, or stop it.
+JOIN = "runinprefix"
 SHORTCUT_BIT = 0x80000000
 STEAM_APP_LIMIT = 2 ** 31
 
@@ -293,8 +295,30 @@ def shortcut_entries(root):
 
 
 def prefix_folder(root, appid):
-    # A game installed in a second library keeps its compatdata there, not under the default root:
-    # the install library's folder is the one the game's own launch joins, so prefer it.
+    folder = os.path.join(root, "steamapps", "compatdata")
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        names = []
+    candidates = []
+    for name in names:
+        if not re.fullmatch(r"-?[0-9]+", name):
+            continue
+        try:
+            matches = int(name) % 2 ** 32 == appid % 2 ** 32
+        except ValueError:
+            continue
+        match = os.path.join(folder, name)
+        if matches and os.path.isdir(match):
+            candidates.append((os.path.isdir(os.path.join(match, "pfx")),
+                               name == str(appid % 2 ** 32), name, match))
+    if candidates:
+        return min(candidates, key=lambda item: (not item[0], not item[1], item[2]))[3]
+    return os.path.join(folder, str(appid % 2 ** 32))
+
+
+def attached_prefix(root, appid):
+    # Steam keeps the compatdata of a game installed in a second library there, not under its own root.
     wanted = appid % 2 ** 32
     library, _ = steam_install(str(wanted), root)
     installed = os.path.realpath(os.path.join(library, "steamapps", "compatdata")) if library else ""
@@ -601,7 +625,7 @@ def main(argv):
         say("%s is not an app id" % attach)
         return 2
     if not argv and (app is None or attach is not None):
-        say("usage: droiddeck-proton-run [--window] [--prefix ID [--compatdata DIR]] [--verb run] [--game-id ID] [--desktop WxH] [--attach ID] PROGRAM [ARGS...]")
+        say("usage: droiddeck-proton-run [--window] [--prefix ID [--compatdata DIR]] [--verb run] [--game-id ID] [--desktop WxH] [--attach ID [--compatdata DIR]] PROGRAM [ARGS...]")
         return 2
     root = os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH") or STEAM_ROOT
     if options is None:
@@ -623,10 +647,10 @@ def main(argv):
             return 2
         args = args + argv[1:]
         if attach is not None:
-            # The same lookup the game itself got: compatdata folders are named by id modulo 2^32 and
-            # may carry a minus sign, so the game's own prefix is the one with a pfx in it. Joining the
-            # id straight on would mint an empty prefix next to the game's and leave the trainer in it.
-            target = Target(attach, prefix_folder(root, int(attach)),
+            verb = JOIN
+            joined = compatdata if compatdata and os.path.isdir(os.path.join(compatdata, "pfx")) \
+                else attached_prefix(root, int(attach))
+            target = Target(attach, joined,
                             start if start and os.path.isdir(start) else os.path.dirname(program), root,
                             "attached", start if start and os.path.isdir(start) else None)
         elif app is not None and int(app) >= STEAM_APP_LIMIT:

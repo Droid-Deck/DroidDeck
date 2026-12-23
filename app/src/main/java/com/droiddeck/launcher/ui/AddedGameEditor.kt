@@ -565,10 +565,6 @@ internal fun AddedGameEditor(
             val launch = g?.launchOptions ?: preview.launchOptions
             FieldRow(stringResource(R.string.edit_launch_options), onClick = { editing = "launch" }) { ValueText(launch.ifEmpty { "—" }, muted = launch.isEmpty()) }
             Text(stringResource(R.string.trainer_title), fontSize = 12.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 8.dp))
-            if (trainers.isEmpty()) Text(
-                stringResource(R.string.trainer_none), fontSize = 12.sp, color = colors.onSurfaceVariant,
-                modifier = Modifier.padding(start = 4.dp, bottom = 2.dp),
-            )
             for (trainer in trainers) key(trainer.exe) {
                 FieldRow(File(trainer.exe).name, onClick = { if (g != null) trainerOpen = trainer.exe }) {
                     ValueText(

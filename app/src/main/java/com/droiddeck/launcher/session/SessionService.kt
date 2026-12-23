@@ -916,8 +916,8 @@ class SessionService : Service() {
         val exe = launchTrainerGame?.takeIf { it.isNotEmpty() } ?: added?.guestExe.orEmpty()
         val trainerList = File(sessionRoot, "trainers.json")
         if (trainers.isNotEmpty() && exe.isNotEmpty() && runCatching { trainerList.writeText(trainers) }.isSuccess) {
-            guest.add("BL_TRAINERS=" + trainerList.path)
-            guest.add("BL_TRAINER_GAME=" + exe)
+            guest.add("DD_TRAINERS=" + trainerList.path)
+            guest.add("DD_TRAINER_GAME=" + exe)
             Log.i(TAG, "trainers: ${trainers.length} bytes after $exe")
         } else {
             trainerList.delete()
