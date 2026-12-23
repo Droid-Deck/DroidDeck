@@ -264,8 +264,11 @@ class ScriptTest(unittest.TestCase):
         harness = DOWNLOAD_HARNESS.replace(
             'removeItem: k => { delete store[k]; }',
             'removeItem: k => { if (scenario === "live-resume-marker-failure" && calls.includes("resume:0")) throw Error("blocked"); delete store[k]; }')
-        r = self.node(harness, LIVE["DOWNLOAD_PAUSE_OWNED_STATE_JS"], "live-resume-marker-failure", "",
-                      LIVE["DOWNLOAD_PAUSE_JS"])
+        with tempfile.TemporaryDirectory() as tmp:
+            prior = Path(tmp, "pause.js")
+            prior.write_text(LIVE["DOWNLOAD_PAUSE_JS"])
+            r = self.node(harness, LIVE["DOWNLOAD_PAUSE_OWNED_STATE_JS"], "live-resume-marker-failure", "",
+                          str(prior))
         self.assertEqual(r["first"], "installed")
         self.assertEqual(r["resumed"], "resumed")
         self.assertEqual(r["state"], "")
@@ -393,13 +396,14 @@ class HelperTest(unittest.TestCase):
 
     def test_undecided_auto_retries_pause_recovery(self):
         helper = self.helper()
-        helper.page = mock.Mock(evaluate=mock.Mock(return_value="owned"))
+        helper.page = mock.Mock(evaluate=mock.Mock(side_effect=["owned", "owned:paused"]))
         helper.software_ui = None
         with mock.patch.dict(helper.sync_download_pause.__globals__, {"say": mock.Mock(), "software_ui": mock.Mock(return_value=None)}):
             helper.sync_download_pause()
         self.assertFalse(helper.download_pause_undone)
-        self.assertEqual(helper.page.evaluate.call_count, 1)
-        self.assertIn("const deferOwned = true;", helper.page.evaluate.call_args.args[0])
+        self.assertEqual(helper.page.evaluate.call_count, 2)
+        self.assertIn("const deferOwned = true;", helper.page.evaluate.call_args_list[0].args[0])
+        self.assertEqual(helper.page.evaluate.call_args_list[1].args[0], LIVE["DOWNLOAD_PAUSE_OWNED_STATE_JS"])
 
     def test_recovery_keeps_handler_when_a_different_app_is_still_owned(self):
         helper = self.helper(DD_STEAM_DOWNLOAD_PAUSE="0")
