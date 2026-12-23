@@ -2017,7 +2017,7 @@ static int place_generated(struct layer *l, int n, int rw, int rh, const struct 
             log_drop(l);
             /* A paced composed frame has no real-frame slot to present. Tell the compositor
              * to fall back to the scene instead of treating the skipped frame as success. */
-            return (g_alloc_failed || (composed && vkp_framegen_pacer_needs_pass())) ? -1 : 0;
+            return (g_alloc_failed || composed) ? -1 : 0;
         }
         pthread_mutex_lock(&g_lock);
         l->slots[idx[VKP_FG_MAX_GENERATIONS]].busy = 1;
