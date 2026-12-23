@@ -90,13 +90,21 @@ object ComponentUpdater {
 
     internal fun hasPendingRestoreForProton(context: Context, protonId: String): Boolean {
         val lines = load(context).optJSONObject("lines") ?: return false
+        val choices = ComponentsManager.activeChoices(context)[protonId].orEmpty()
         return lines.keys().asSequence().filter { it.startsWith("dxvk") || it.startsWith("vkd3d") }.any { key ->
             val line = lines.optJSONObject(key) ?: return@any false
-            if (line.optJSONObject("restore")?.has(protonId) == true) return@any true
+            val comp = if (key.startsWith("vkd3d")) "vkd3d" else "dxvk"
+            val legacyTarget = line.optJSONObject("restore")?.optString(protonId)
+            if (legacyTarget != null && choices[comp]?.file == legacyTarget) return@any true
             val target = line.optJSONObject("restoreTargets")?.optJSONObject(protonId) ?: return@any false
-            target.optString("comp", "dxvk") in setOf("dxvk", "vkd3d")
+            target.optString("comp", comp) in setOf("dxvk", "vkd3d")
         }
     }
+
+    internal fun withProtonRestoreGuard(context: Context, protonId: String, action: () -> Boolean): Boolean =
+        synchronized(lock) {
+            if (hasPendingRestoreForProton(context, protonId)) false else action()
+        }
 
     internal fun hasPendingComponentRestore(context: Context): Boolean {
         val lines = load(context).optJSONObject("lines") ?: return false
