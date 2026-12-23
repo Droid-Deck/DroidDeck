@@ -72,7 +72,7 @@ class UpscaleComponentNpuTest {
             .digest(trusted.toByteArray()).joinToString("") { "%02x".format(it) }
         val data = UpscaleComponent.DataFile(UpscaleComponent.Group.NPU, file.name, "", expected, trusted.length.toLong())
         assertTrue(UpscaleComponent.dataFileReady(file, data))
-        file.writeText("tampered qnn library")
+        file.writeText("trusteD qnn library")
         assertEquals(trusted.length, file.length())
         assertFalse(UpscaleComponent.dataFileReady(file, data))
     }
