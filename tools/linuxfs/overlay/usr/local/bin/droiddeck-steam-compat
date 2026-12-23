@@ -620,13 +620,13 @@ DOWNLOAD_PAUSE_UNDO_JS = r"""
     return flag ? "cleared" : "";
   }
   if (!flag) return "";
-  if (typeof SteamClient?.Downloads?.EnableAllDownloads !== "function") return "unavailable";
   if (window.__droiddeckDlPauseMarkerUnsafe) {
     try { localStorage.removeItem("droiddeckDownloadsPaused"); }
     catch (e) { return "unavailable"; }
     delete window.__droiddeckDlPauseMarkerUnsafe;
     return "resumed";
   }
+  if (typeof SteamClient?.Downloads?.EnableAllDownloads !== "function") return "unavailable";
   try { SteamClient.Downloads.EnableAllDownloads(true, "0"); } catch (e) { return "unavailable"; }
   try { localStorage.removeItem("droiddeckDownloadsPaused"); } catch (e) {
     window.__droiddeckDlPauseMarkerUnsafe = true;
