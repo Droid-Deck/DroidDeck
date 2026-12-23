@@ -130,6 +130,7 @@ object ComponentsManager {
             for (comp in comps.keys()) {
                 val entry = comps.optJSONObject(comp) ?: continue
                 val kind = entry.optString("kind")
+                if (kind.startsWith("guarded")) continue
                 val guardedTrial = kind == "package" && entry.optBoolean("trial")
                 val guardedRollback = entry.optBoolean("rollback") ||
                     entry.has("rollbackExpectedFile") || entry.has("rollbackExpectedSelectionGeneration")
