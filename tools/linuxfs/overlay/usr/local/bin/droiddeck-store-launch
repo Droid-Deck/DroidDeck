@@ -208,7 +208,7 @@ def reg_escape(value):
 def set_value(reg, key, name, value, now=None):
     if not reg.is_file():
         return False
-    line = '"%s"="%s"' % (name, reg_escape(value))
+    line = '"%s"=' % name + ("dword:%08x" % (value & 0xFFFFFFFF) if isinstance(value, int) else '"%s"' % reg_escape(value))
     inside, last = False, None
     for row in reg.read_text(errors="replace").splitlines():
         if row.startswith("["):
@@ -845,23 +845,14 @@ def expand_install_dir(text, folder):
 
 
 def manifest_value(values, folder, language):
-    """The value Connect writes for a manifest registry entry: the install folder, the entry for the
-    language being played, or the only entry there is."""
-    entries = [v for v in values if isinstance(v, dict)]
+    entries = [(str(v.get("name") or ""), str(v.get("value") or "").lower()) for v in values or [] if isinstance(v, dict)]
     if not entries:
         return None
-    for v in entries:
-        name = str(v.get("name") or "")
-        if "$INSTALL_DIR" in name:
-            return expand_install_dir(name, folder)
-    for v in entries:
-        if str(v.get("value") or "").lower() == language.lower():
-            return str(v.get("value"))
-    prefix = language.split("-")[0].lower()
-    for v in entries:
-        if str(v.get("value") or "").lower().split("-")[0] == prefix:
-            return str(v.get("value"))
-    return expand_install_dir(str(entries[0].get("value") or entries[0].get("name") or ""), folder)
+    wanted = language.lower()
+    prefix = wanted.split("-")[0]
+    data = next((data for matches in (lambda tag: tag == wanted, lambda tag: tag.split("-")[0] == prefix, lambda tag: not tag)
+                 for data, tag in entries if matches(tag)), entries[0][0])
+    return expand_install_dir(data, folder)
 
 
 def apply_manifest_registry(compat_data, registry, folder, language):
@@ -878,6 +869,10 @@ def apply_manifest_registry(compat_data, registry, folder, language):
         value = manifest_value(item.get("values"), folder, language)
         if value is None or not name:
             continue
+        if item.get("number"):
+            if not value.isdigit():
+                continue
+            value = int(value)
         reg = Path(compat_data) / "pfx" / target
         parts = subkey.split("\\")
         views = [parts]

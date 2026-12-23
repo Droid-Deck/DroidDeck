@@ -1460,7 +1460,7 @@ class Ubisoft(unittest.TestCase):
         reg = (self.compat_data / 'pfx/system.reg').read_text()
         self.assertIn(r'[SOFTWARE\\Wow6432Node\\Ubisoft\\Launcher\\Installs\\109]', reg)
         self.assertIn(r'[SOFTWARE\\Ubisoft\\Launcher\\Installs\\109]', reg)
-        self.assertIn('"Language"="en-US"', reg)
+        self.assertIn('"Language"="English"', reg)
         folder = store.windows_path(str(self.folder)).replace('\\', '\\\\')
         self.assertIn('"GamePath"="%s\\\\"' % folder, reg)
 
@@ -1473,8 +1473,8 @@ class Ubisoft(unittest.TestCase):
              'values': [{'name': '$INSTALL_DIR/', 'value': ''}]},
             {'key': r"HKEY_LOCAL_MACHINE\SOFTWARE\Ubisoft\Assassin's Creed\ExePath",
              'values': [{'name': r'$INSTALL_DIR\AssassinsCreed_Dx10.exe', 'value': ''}]},
-            {'key': r"HKEY_LOCAL_MACHINE\SOFTWARE\Ubisoft\Assassin's Creed\FallbackValue",
-             'values': [{'name': '', 'value': '$INSTALL_DIR\\'}]},
+            {'key': r"HKEY_LOCAL_MACHINE\SOFTWARE\Ubisoft\Assassin's Creed\DataPath",
+             'values': [{'name': '$INSTALL_DIR/fr', 'value': 'fr-FR'}, {'name': '$INSTALL_DIR/en', 'value': 'en-US'}]},
         ]
         answer = dict(self.answer(), registry=registry, language='en-US')
         result = self.prepare(lambda *_a, **_k: answer)
@@ -1484,8 +1484,37 @@ class Ubisoft(unittest.TestCase):
         self.assertIn('"InstallDir"="%s\\\\"' % folder, reg)
         self.assertIn('"installdir"="%s\\\\"' % folder, reg)
         self.assertIn('"ExePath"="%s\\\\AssassinsCreed_Dx10.exe"' % folder, reg)
-        self.assertIn('"FallbackValue"="%s\\\\"' % folder, reg)
+        self.assertIn('"DataPath"="%s\\\\en"' % folder, reg)
         self.assertNotIn('$INSTALL_DIR', reg)
+
+    def test_the_manifest_registry_writes_the_data_for_the_language_and_never_its_tag(self):
+        self.runtime()
+        languages = [{'name': '1036', 'value': 'fr-FR'}, {'name': '9', 'value': 'en-US'}, {'name': '7', 'value': 'de-DE'}]
+        registry = [
+            {'key': r'HKEY_LOCAL_MACHINE\SOFTWARE\Ubisoft\Game\Product_Language', 'values': languages},
+            {'key': r'HKEY_LOCAL_MACHINE\SOFTWARE\Ubisoft\Game\LanguageId', 'number': True, 'values': languages},
+            {'key': r'HKEY_LOCAL_MACHINE\SOFTWARE\Ubisoft\Game\Broken', 'number': True, 'values': [{'name': 'x', 'value': ''}]},
+        ]
+        for language, text, number in (('en-US', '9', 9), ('fr-CA', '1036', 1036), ('ja-JP', '1036', 1036)):
+            self.prepare(lambda *_a, **_k: dict(self.answer(), registry=registry, language=language))
+            reg = (self.compat_data / 'pfx/system.reg').read_text()
+            last = reg[reg.rindex('"Product_Language"='):]
+            self.assertTrue(last.startswith('"Product_Language"="%s"\n' % text), last)
+            self.assertIn('"LanguageId"=dword:%08x\n' % number, last)
+        self.assertNotIn('"Broken"', reg)
+
+    def test_a_corrected_manifest_value_replaces_the_one_an_earlier_launch_wrote(self):
+        self.runtime()
+        reg = self.compat_data / 'pfx/system.reg'
+        key = r'[SOFTWARE\\Ubisoft\\Game]'
+        store.set_value(reg, key, 'Product_Language', 'en-US')
+        registry = [{'key': r'HKEY_LOCAL_MACHINE\SOFTWARE\Ubisoft\Game\Product_Language', 'values': [{'name': '9', 'value': 'en-US'}]}]
+        answer = dict(self.answer(), registry=registry, language='en-US')
+        self.prepare(lambda *_a, **_k: answer)
+        once = reg.read_text()
+        self.assertGreater(once.rindex('"Product_Language"="9"'), once.rindex('"Product_Language"="en-US"'))
+        self.prepare(lambda *_a, **_k: answer)
+        self.assertEqual(once.count('"Product_Language"="9"'), reg.read_text().count('"Product_Language"="9"'))
 
 
 class BattleNetLaunchOptions(unittest.TestCase):
