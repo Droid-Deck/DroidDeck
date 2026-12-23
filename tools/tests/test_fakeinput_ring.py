@@ -685,6 +685,122 @@ int main() {
                         str(SOURCE), str(probe), "-ldl", "-o", str(binary)], check=True)
         subprocess.run([str(binary)], check=True, timeout=5)
 
+    def test_a_blocked_poll_sleeps_until_the_pad_has_something(self):
+        probe = self.tmp / "pad_wake.cpp"
+        probe.write_text(r"""
+#include <cassert>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <thread>
+static FakeInputRingHeader *ring;
+static uint64_t published;
+static std::shared_ptr<FakeController> plug(int *fd) {
+    auto fake = std::make_shared<FakeController>();
+    fake->ring = static_cast<FakeInputRingHeader *>(mmap(nullptr, FAKE_INPUT_RING_SIZE, PROT_READ | PROT_WRITE,
+                                                         MAP_SHARED | MAP_ANONYMOUS, -1, 0));
+    fake->mapping_size = FAKE_INPUT_RING_SIZE;
+    fake->needs_keyframe = false;
+    ring = fake->ring;
+    published = 0;
+    *fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+    controller_map()[*fd] = fake;
+    watch_fd(*fd);
+    return fake;
+}
+static void publish_after(int ms) {
+    usleep(ms * 1000);
+    __atomic_store_n(&published, monotonic_us(), __ATOMIC_SEQ_CST);
+    __atomic_add_fetch(&ring->write_seq, 1, __ATOMIC_SEQ_CST);
+    ring_wake(ring);
+}
+static long naps() {
+    struct rusage use;
+    assert(getrusage(RUSAGE_THREAD, &use) == 0);
+    return use.ru_nvcsw;
+}
+int main() {
+    int fd, extra[2];
+    assert(pipe(extra) == 0);
+    auto fake = plug(&fd);
+    pollfd fds[] = {{fd, POLLIN, 0}, {extra[0], POLLIN, 0}};
+
+    assert(poll(fds, 2, 0) == 0 && fake->wake_fd < 0);
+    long before = naps();
+    uint64_t began = monotonic_us();
+    assert(poll(fds, 2, 500) == 0);
+    assert(monotonic_us() - began >= 499000 && fake->wake_fd >= 0);
+    assert(naps() - before < 20);
+
+    uint64_t worst = 0;
+    for (int i = 0; i < 20; i++) {
+        std::thread writer(publish_after, 20);
+        assert(poll(fds, 2, -1) == 1 && fds[0].revents == POLLIN && !fds[1].revents);
+        worst = std::max(worst, monotonic_us() - published);
+        writer.join();
+        fake->read_seq = ring->write_seq;
+    }
+    assert(worst < 40000);
+    assert(poll(fds, 2, 60) == 0);
+
+    std::thread other([&] { usleep(20000); assert(write(extra[1], "x", 1) == 1); });
+    assert(poll(fds, 2, -1) == 1 && fds[1].revents == POLLIN && !fds[0].revents);
+    other.join();
+    char byte;
+    assert(syscall(SYS_read, extra[0], &byte, 1) == 1);
+
+    // Two threads on one pad both hear of an event.
+    std::atomic<int> heard{0};
+    auto wait = [&] { pollfd p = {fd, POLLIN, 0}; if (poll(&p, 1, 2000) == 1 && p.revents == POLLIN) heard++; };
+    std::thread one(wait), two(wait), writer(publish_after, 50);
+    one.join();
+    two.join();
+    writer.join();
+    assert(heard == 2);
+    fake->read_seq = ring->write_seq;
+
+    // The waiter thread does not follow a fork.
+    pid_t child = fork();
+    if (child == 0) {
+        std::thread late(publish_after, 20);
+        pollfd p = {fd, POLLIN, 0};
+        int ready = poll(&p, 1, 1000);
+        late.join();
+        _exit(ready == 1 ? 0 : 1);
+    }
+    int status;
+    assert(waitpid(child, &status, 0) == child && status == 0);
+    fake->read_seq = ring->write_seq;
+
+    // A program that closed the descriptor still gets its events.
+    assert(poll(fds, 1, 100) == 0);
+    syscall(SYS_close, fake->wake_fd);
+    std::thread again(publish_after, 20);
+    assert(poll(fds, 1, 2000) == 1 && fds[0].revents == POLLIN);
+    again.join();
+
+    int second;
+    auto unplugged = plug(&second);
+    pollfd gone = {second, POLLIN, 0};
+    std::thread leave([&] { usleep(60000); __atomic_add_fetch(&ring->generation, 1, __ATOMIC_SEQ_CST); });
+    assert(poll(&gone, 1, 2000) == 1 && gone.revents == POLLHUP);
+    leave.join();
+
+    int third;
+    auto closing = plug(&third);
+    std::weak_ptr<FakeController> left = closing;
+    pollfd last = {third, POLLIN, 0};
+    assert(poll(&last, 1, 30) == 0 && closing->wake_fd >= 0);
+    closing.reset();
+    close(third);
+    for (int i = 0; i < 100 && !left.expired(); i++) usleep(10000);
+    assert(left.expired());
+}
+""")
+        binary = self.tmp / "pad_wake"
+        subprocess.run(["g++", "-std=c++17", "-O2", "-Wno-attributes", "-pthread", "-include",
+                        str(SOURCE), str(probe), "-ldl", "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True, timeout=20)
+
     def test_stalled_pad_resumes_after_one_raw_read_without_growing_the_queue(self):
         probe = self.tmp / "stalled.cpp"
         probe.write_text(r"""

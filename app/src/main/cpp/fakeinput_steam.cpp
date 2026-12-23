@@ -224,8 +224,12 @@ struct FakeController {
   bool mouse = false;
   int playing_ff = -1;
   pid_t owner = getpid();
+  int wake_fd = -1;
+  pid_t wake_owner = 0;
+  bool wake_claimed = false;
 
   ~FakeController() {
+    if (wake_fd >= 0) syscall(SYS_close, wake_fd);
     if (ring) munmap(ring, mapping_size);
     free(event);
   }
@@ -1044,6 +1048,93 @@ static short fake_poll_revents(const std::shared_ptr<FakeController> &fake, shor
     ready |= events & (POLLIN | POLLRDNORM);
   return ready;
 }
+
+static void signal_pad_wake(const FakeController &fake) {
+  const uint64_t one = 1;
+  if (fake.wake_fd >= 0) syscall(SYS_write, fake.wake_fd, &one, sizeof(one));
+}
+
+static constexpr long PAD_WAKE_CHECK_NS = 50 * 1000 * 1000;
+
+// Passes the ring's futex wake on to a descriptor the kernel can poll. Writers only wake readers for events, so a
+// pad that went away is noticed at the next check.
+static void *pad_wake_thread(void *arg) {
+  std::unique_ptr<std::shared_ptr<FakeController>> held(static_cast<std::shared_ptr<FakeController> *>(arg));
+  FakeController &fake = **held;
+  uint64_t told_seq = 0, told_generation = 0;
+  uint32_t told_resync = 0;
+  bool told = false;
+  for (;;) {
+    const uint64_t seq = ring_write_seq(fake.ring), generation = ring_generation(fake.ring);
+    const uint32_t resync = ring_resync_seq(fake.ring);
+    bool gone;
+    {
+      std::lock_guard<std::recursive_mutex> guard(controller_mutex());
+      if (fake.closed) return nullptr;
+      gone = controller_gone(fake);
+    }
+    if (!told || gone || seq != told_seq || generation != told_generation || resync != told_resync) signal_pad_wake(fake);
+    if (gone) return nullptr;
+    told = true;
+    told_seq = seq;
+    told_generation = generation;
+    told_resync = resync;
+    ring_wait(fake.ring, seq, PAD_WAKE_CHECK_NS);
+  }
+}
+
+// The pads one poll call waits on through their wake descriptors. A signal reaches one reader, so a pad another
+// thread already waits on is not taken twice.
+struct PadWakes {
+  std::vector<std::shared_ptr<FakeController>> held;
+
+  bool claim(const std::shared_ptr<FakeController> &fake) {
+    std::lock_guard<std::recursive_mutex> guard(controller_mutex());
+    if (fake->closed || fake->wake_claimed || !(fake->wake_fd >= 0 ? fake->wake_owner == getpid() : start(fake))) return false;
+    fake->wake_claimed = true;
+    held.push_back(fake);
+    return true;
+  }
+
+  void release() {
+    if (held.empty()) return;
+    std::lock_guard<std::recursive_mutex> guard(controller_mutex());
+    for (auto &fake : held) fake->wake_claimed = false;
+    held.clear();
+  }
+
+  ~PadWakes() {
+    const int saved_errno = errno;
+    release();
+    errno = saved_errno;
+  }
+
+private:
+  static bool start(const std::shared_ptr<FakeController> &fake) {
+    if (fake->wake_owner) return false;
+    fake->wake_owner = getpid();
+    fake->wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (fake->wake_fd < 0) return false;
+    auto *arg = new std::shared_ptr<FakeController>(fake);
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&attr, 128 * 1024);
+    // The program's own signals must not run its handlers on this thread.
+    sigset_t all, before;
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &before);
+    pthread_t thread;
+    const bool started = pthread_create(&thread, &attr, pad_wake_thread, arg) == 0;
+    pthread_sigmask(SIG_SETMASK, &before, nullptr);
+    pthread_attr_destroy(&attr);
+    if (started) return true;
+    delete arg;
+    syscall(SYS_close, fake->wake_fd);
+    fake->wake_fd = -1;
+    return false;
+  }
+};
 
 __attribute__((visibility("hidden"))) static long long
 timespec_to_ms(const struct timespec *timeout) {
@@ -4340,6 +4431,7 @@ EXPORT int close(int fd) {
                 controller->second->event ? controller->second->event : "(unknown)");
     stop_ff(*controller->second);
     controller->second->closed = true;
+    signal_pad_wake(*controller->second);
     controller_map().erase(fd);
   }
   unwatch_fd(fd);
@@ -4659,12 +4751,24 @@ static int poll_fake(struct pollfd *fds, nfds_t nfds, int timeout,
 
   const long long deadline_ms = timeout < 0 ? -1 : monotonic_ms() + timeout;
   int backoff_ms = 1;
+  PadWakes wakes;
+  bool waited = false, tried_wakes = false, woken = false;
 
   while (true) {
     int ready = 0;
 
     for (nfds_t i = 0; i < nfds; i++)
       fds[i].revents = 0;
+
+    // Most polls find something or do not wait, so the first wait is a plain one.
+    if (waited && !tried_wakes) {
+      tried_wakes = woken = true;
+      for (nfds_t i = 0; i < nfds && woken; i++)
+        if (fake_fds[i]) woken = wakes.claim(fake_fds[i]);
+      if (!woken) wakes.release();
+      for (nfds_t i = 0; i < nfds && woken; i++)
+        if (fake_fds[i]) real_fds[i] = {fake_fds[i]->wake_fd, POLLIN, 0};
+    }
 
     for (nfds_t i = 0; i < nfds; i++) {
       if (!fake_fds[i]) continue;
@@ -4676,9 +4780,10 @@ static int poll_fake(struct pollfd *fds, nfds_t nfds, int timeout,
 
     int real_timeout = ready > 0 ? 0 : [&] {
       if (timeout == 0) return 0;
+      const int longest = woken ? 1000 : backoff_ms;
       int remaining = deadline_ms < 0
-                          ? backoff_ms
-                          : std::min(backoff_ms, (int)(deadline_ms - monotonic_ms()));
+                          ? longest
+                          : (int)std::min<long long>(longest, deadline_ms - monotonic_ms());
       return std::max(remaining, 0);
     }();
 
@@ -4696,7 +4801,16 @@ static int poll_fake(struct pollfd *fds, nfds_t nfds, int timeout,
           fds[i].revents = real_fds[i].revents;
           if (fds[i].revents)
             ready++;
+        } else if (real_fds[i].revents) {
+          uint64_t signals;
+          // A program that closes descriptors it does not know leaves the pad to timed checks.
+          if (syscall(SYS_read, real_fds[i].fd, &signals, sizeof(signals)) != sizeof(signals)) woken = false;
         }
+      }
+      if (!woken && !wakes.held.empty()) {
+        wakes.release();
+        for (nfds_t i = 0; i < nfds; i++)
+          if (fake_fds[i]) real_fds[i] = {-1, 0, 0};
       }
     }
 
@@ -4719,6 +4833,7 @@ static int poll_fake(struct pollfd *fds, nfds_t nfds, int timeout,
     if (deadline_ms >= 0 && monotonic_ms() >= deadline_ms)
       return 0;
 
+    waited = true;
     if (backoff_ms < kMaxRingWaitMs && !low_latency(LATENCY_CONTROLLER))
       backoff_ms *= 2;
   }
