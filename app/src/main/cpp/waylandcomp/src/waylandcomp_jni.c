@@ -909,7 +909,7 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputCommit(
         if (generation < 0)
             droiddeck_host_text_commit_batch(buf, len, batch < 0 ? 0u : (uint32_t)batch);
         else
-            droiddeck_host_text_commit_from(buf, len, (uint32_t)generation, (uint32_t)batch);
+            droiddeck_host_text_commit_from(buf, len, (uint32_t)generation, batch < 0 ? 0u : (uint32_t)batch);
     }
     free(buf);
 }
@@ -925,7 +925,7 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputCommitHardw
                                                       hardware ? 1 : 0);
         else
             droiddeck_host_text_commit_from_hardware(buf, len, (uint32_t)generation,
-                                                     (uint32_t)batch, hardware ? 1 : 0);
+                                                     batch < 0 ? 0u : (uint32_t)batch, hardware ? 1 : 0);
     }
     free(buf);
 }
@@ -956,7 +956,7 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputCommitFrom(
             droiddeck_host_text_commit_batch(buf, len, batch < 0 ? 0u : (uint32_t)batch);
         else
             droiddeck_host_text_commit_from_epoch(buf, len, (uint32_t)generation,
-                                                  (uint32_t)target_epoch, (uint32_t)batch);
+                                                  (uint32_t)target_epoch, batch < 0 ? 0u : (uint32_t)batch);
     }
     free(buf);
 }
@@ -973,7 +973,7 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeTextInputCommitFromH
                                                       hardware ? 1 : 0);
         else
             droiddeck_host_text_commit_from_epoch_hardware(buf, len, (uint32_t)generation,
-                                                           (uint32_t)targetEpoch, (uint32_t)batch,
+                                                           (uint32_t)targetEpoch, batch < 0 ? 0u : (uint32_t)batch,
                                                            hardware ? 1 : 0);
     }
     free(buf);

@@ -152,8 +152,8 @@ void droiddeck_host_text_commit_from(const char *utf8, int len, uint32_t generat
 }
 void droiddeck_host_text_commit_from_epoch(const char *utf8, int len, uint32_t generation,
                                            uint32_t target_epoch, uint32_t batch) {
-    host_post_from_epoch(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0,
-                         generation, batch, target_epoch, 0, 0);
+    host_post_from_epoch_full(HOST_TEXT_COMMIT, utf8, len > 0 ? (size_t)len : 0, 0, 0,
+                              generation, batch, target_epoch, 0, 0, 0, 1);
 }
 
 void droiddeck_host_text_commit_from_epoch_hardware(const char *utf8, int len, uint32_t generation,
@@ -179,10 +179,15 @@ void droiddeck_host_text_control(const char *utf8, int len, uint32_t batch) {
                               text_input_generation(), batch, droiddeck_ime_target_epoch(), 0, 0, 1, 0);
 }
 void droiddeck_host_text_commit_and_submit(const char *utf8, int len) {
-    if (len > 0) host_post(HOST_TEXT_COMMIT, utf8, (size_t)len, 1, 0);
+    if (len > 0)
+        host_post_from_epoch_full(HOST_TEXT_COMMIT, utf8, (size_t)len, 1, 0,
+                                  text_input_generation(), 0, droiddeck_ime_target_epoch(),
+                                  0, 0, 0, 1);
 }
 void droiddeck_host_text_commit_and_submit_from(const char *utf8, int len, uint32_t generation) {
-    if (len > 0) host_post_from(HOST_TEXT_COMMIT, utf8, (size_t)len, 1, 0, generation, 0);
+    if (len > 0)
+        host_post_from_epoch_full(HOST_TEXT_COMMIT, utf8, (size_t)len, 1, 0,
+                                  generation, 0, droiddeck_ime_target_epoch(), 0, 0, 0, 1);
 }
 void droiddeck_host_text_preedit(const char *utf8, int len, int cursor_begin, int cursor_end) {
     host_post(HOST_TEXT_PREEDIT, utf8, len > 0 ? (size_t)len : 0, cursor_begin, cursor_end);
@@ -407,7 +412,8 @@ static int on_wake(int fd, uint32_t mask, void *data) {
         if (m) { g_head = m->next; if (!g_head) g_tail = NULL; m->next = NULL; }
         pthread_mutex_unlock(&g_mu);
         if (submit) {
-            if (submit_target_serial == current_target_serial())
+            if (submit_target_serial == current_target_serial() &&
+                submit_target_epoch == droiddeck_ime_target_epoch())
                 (void)tap_unheld_key_from(KEY_ENTER, submit_generation, submit_target_epoch);
             else
                 droiddeck_log("text-input", "dropped fallback submit after the raw key target changed");
