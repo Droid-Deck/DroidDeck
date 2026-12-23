@@ -108,7 +108,7 @@ class AppFilesProvider : DocumentsProvider() {
             // monitor during recursive filesystem work.
             deleteTree(file.toPath())
         } catch (e: Exception) {
-            throw FileNotFoundException("could not delete $documentId: ${e.message}")
+            throw FileNotFoundException("could not delete $documentId: ${e.message}").apply { initCause(e) }
         } finally {
             SessionPerformanceLog.releaseMutation(reservation)
         }
@@ -208,7 +208,7 @@ class AppFilesProvider : DocumentsProvider() {
         if (abs != base.absolutePath && !abs.startsWith(base.absolutePath + "/")) return false
         val real = runCatching { f.canonicalPath }.getOrNull() ?: return false
         if (real != baseCanonical && !real.startsWith("$baseCanonical/")) return false
-        return !isPrivate(f) && !SessionPerformanceLog.hasReservedMutationUnder(f)
+        return !isPrivate(f) && !SessionPerformanceLog.isReservedMutationOrDescendant(f)
     }
 
     private fun realName(f: File): String? = runCatching { f.canonicalFile.name }.getOrNull()
