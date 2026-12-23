@@ -1248,7 +1248,6 @@ object ComponentsManager {
                             continue
                         }
                     }
-                    if (managed(comp)) continue
                     val kind = q.optString("kind")
                     if (kind == "guardedOriginal" || kind == "guardedPackage" || kind == "guardedTrial") {
                         val active = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)
@@ -1324,6 +1323,7 @@ object ComponentsManager {
                         }.onFailure { Log.w(TAG, "guarded queued action ${p.name}", it) }
                         continue
                     }
+                    if (managed(comp)) continue
                     if (q.optBoolean("rollback")) {
                         val manual = SessionPrefs.componentMode(context, comp) != ComponentUpdates.AUTO
                         val active = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)
