@@ -1701,6 +1701,8 @@ class Helper:
                         if state != self.download_pause_state and state not in ("", "paused"):
                             say("download pause: %s" % state)
                         self.download_pause_state = state
+                        self.download_pause_undone = state != "paused" and (
+                            self.download_pause == "0" or self.software_ui is not None)
                     else:
                         if undo == "resumed":
                             say("download pause: resumed a pause left by an earlier session")
