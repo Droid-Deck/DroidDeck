@@ -173,6 +173,12 @@ class DeckyLoaderEnvironmentTest(unittest.TestCase):
         self.loader_environment()
         self.assertEqual([], sorted(p.name for p in self.tmp.iterdir()))
 
+    def test_an_extraction_a_save_in_the_slots_folder_itself_maps_is_kept(self):
+        (self.tmp / "_MEIfrozen/decky_loader").mkdir(parents=True)
+        (self.slots / "p41.idx").write_bytes(b"\0" * 8 + b"/x/tmp/_MEIfrozen/libpython3.11.so.1.0" + b"\0" * 64)
+        self.loader_environment()
+        self.assertTrue((self.tmp / "_MEIfrozen/decky_loader").is_dir())
+
     def test_a_special_file_named_like_an_index_is_not_read(self):
         (self.tmp / "_MEIstale/decky_loader").mkdir(parents=True)
         slot = self.slots / "slot-1"

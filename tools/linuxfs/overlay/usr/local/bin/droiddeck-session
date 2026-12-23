@@ -2044,7 +2044,6 @@ case $mode in
               for dir in /var/lib/droiddeck-snapshots /var/lib/droiddeck-snapshots/*/ "${decky_outside[@]}"; do
                 [ -n "$dir" ] && [ -e "$dir" ] || continue
                 [ -r "$dir" ] && [ -x "$dir" ] || return 1
-                [ "$dir" = /var/lib/droiddeck-snapshots ] && continue
                 for index in "$dir"/p*.idx; do [ -f "$index" ] && decky_found+=("$index"); done
               done
               return 0
