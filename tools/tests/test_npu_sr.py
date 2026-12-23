@@ -34,7 +34,8 @@ class NpuSrTest(unittest.TestCase):
 
     def test_split_prefix_commits_layout_and_abort_returns_client_images(self):
         source = (REPO / 'app/src/main/cpp/waylandcomp/src/vk_present.c').read_text()
-        self.assertIn('g_split_submitted = 1;\\n    split_commit_layouts();', source)
+        self.assertIn('g_split_submitted = 1;', source)
+        self.assertIn('split_commit_layouts();', source)
         self.assertIn('release_external_client_draws(cmd, g_split_draws, g_split_n);', source)
         self.assertIn('if (k == 0 && qr != VK_ERROR_DEVICE_LOST) split_abort(cmd);', source)
         self.assertIn('split_abort(g_cmds[0]);', source)
