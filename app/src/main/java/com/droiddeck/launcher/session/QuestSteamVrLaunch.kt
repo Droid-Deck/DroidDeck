@@ -273,7 +273,15 @@ object QuestSteamVrLaunch {
         } else {
             if (!request.isFile) return null
             try {
-                Files.move(request.toPath(), claimed.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                // The guest checks the claim and publishes the display owner under the same POSIX lock.
+                java.io.FileOutputStream(File(dir, "xr-claim.lock"), true).channel.use { channel ->
+                    val lock = channel.tryLock() ?: return null
+                    lock.use {
+                        Files.move(request.toPath(), claimed.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                    }
+                }
+            } catch (_: java.nio.channels.OverlappingFileLockException) {
+                return null
             } catch (e: java.io.IOException) {
                 Log.w("DroidDeckXR", "Could not claim SteamVR request", e)
                 return null

@@ -494,6 +494,27 @@ class SteamVrHelperTest(unittest.TestCase):
         self.menu_stop(400)
         self.assertFalse((state / 'active').exists())
 
+    def test_quest_start_rechecks_the_claim_after_waiting_for_shutdown(self):
+        state = self.runtime / 'droiddeck-steamvr'
+        state.mkdir(parents=True)
+        (state / 'xr-request-ns').write_text('100')
+        self.executable(self.commands / 'sleep', 'echo 300 > "$XDG_RUNTIME_DIR/droiddeck-steamvr/xr-request-ns"')
+        self.assertEqual(75, self.timed_action('start-quest', 'old', '100', '110'))
+        self.assertFalse((state / 'active').exists())
+        self.assertFalse((state / 'started-ns').exists())
+        self.assertEqual(0, self.timed_action('start-quest', 'new', '300', '310'))
+        self.assertEqual('new', (state / 'active').read_text())
+
+    def test_quest_takeover_rechecks_the_claim_before_changing_a_live_owner(self):
+        self.assertEqual(0, self.timed_action('start-quest', 'first', '100', '110'))
+        state = self.runtime / 'droiddeck-steamvr'
+        self.executable(self.commands / 'pgrep',
+                        'if [ "$2" = vrserver ]; then echo 300 > "$XDG_RUNTIME_DIR/droiddeck-steamvr/xr-request-ns"; '
+                        'echo "$PPID"; fi')
+        self.assertEqual(75, self.timed_action('start-quest', 'second', '200', '210'))
+        self.assertEqual('first', (state / 'active').read_text())
+        self.assertEqual('100', (state / 'quest-request-ns').read_text().strip())
+
     def test_quest_start_checks_android_claim_before_first_guest_launch(self):
         state = self.runtime / 'droiddeck-steamvr'
         state.mkdir(parents=True)

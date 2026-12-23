@@ -120,6 +120,9 @@ filenames overlap. The upgraded CLI refuses to overwrite those files to preserve
 
 ## Commands
 
+Starting Steam with `--steamvr` or launching the Quest validator requires **Setup > Developer > droiddeckctl**.
+Both can invoke the selected SteamVR helper. Ordinary Steam and desktop starts remain available with commands off.
+
 ```sh
 tools/droiddeckctl state
 tools/droiddeckctl start steam --wait

@@ -1,4 +1,5 @@
 import argparse
+import base64
 import json
 import os
 import shlex
@@ -105,7 +106,8 @@ def main():
     health_path = f'/sdcard/Android/data/{package}/files/xr-health.json'
     adb('shell', 'rm', '-f', health_path)
     adb('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP')
-    launch = ['shell', 'am', 'start', '-n', f'{package}/.QuestXrActivity']
+    request = base64.b64encode(b'{"mode":"quest-validation"}').decode('ascii')
+    launch = ['shell', 'am', 'start', '-n', f'{package}/.agent.AgentStartActivity', '--es', 'request', request]
     samples = []
     failure = None
     metrics = {'before': collect_device_metrics(adb, package)} if args.metrics else None

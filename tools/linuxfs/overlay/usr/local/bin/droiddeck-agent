@@ -1464,6 +1464,13 @@ def legacy_menu_action(helper, action, requested, timeout):
             if not custom:
                 fcntl.flock(lock, fcntl.LOCK_UN)
             env = dict(os.environ, DROIDDECK_VR_MENU_START_NS=str(requested))
+
+            def record_failure(pid):
+                if custom:
+                    # menu-start.lock serializes results even if another request holds menu.lock.
+                    failures.add((requested, pid))
+                    write_json(failed, [helper, sorted(failures)])
+
             with legacy_start_process(helper, custom, env, requested) as child:
                 try:
                     if custom:
@@ -1476,15 +1483,13 @@ def legacy_menu_action(helper, action, requested, timeout):
                     stdout, stderr = child.communicate(timeout=max(0, deadline - time.monotonic()))
                 except (OSError, subprocess.TimeoutExpired):
                     child.kill()
+                    record_failure(child.pid)
                     raise
                 done = subprocess.CompletedProcess(child.args, child.returncode, stdout, stderr)
             # The original helper reports a lost start.lock race as success.
             ignored = done.returncode == 0 and done.stdout.strip() == b"SteamVR start already in progress"
             if done.returncode != 0 or ignored:
-                if custom:
-                    # menu-start.lock serializes results even if another request holds menu.lock.
-                    failures.add((requested, child.pid))
-                    write_json(failed, [helper, sorted(failures)])
+                record_failure(child.pid)
                 if ignored:
                     return 75, ""
             else:

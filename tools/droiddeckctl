@@ -1609,6 +1609,8 @@ def execute(args: argparse.Namespace, adb: str, serial: str) -> dict:
                 state = wait_for_phase(adb, serial, "READY", args.timeout) if args.wait else get_state(adb, serial)
                 return add_serial(dict(state, reused=True), serial)
         if args.mode == "steam":
+            if args.steamvr:
+                require_commands(adb, serial)
             defer_to_online(adb, serial)
         started = start_session(adb, serial, request)
         if args.wait:

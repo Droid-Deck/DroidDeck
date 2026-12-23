@@ -611,6 +611,20 @@ class AgentTest(unittest.TestCase):
             self.assertTrue((runtime / "stopped").exists())
             self.assertFalse(workers.exists())
 
+    def test_timeout_without_a_worker_does_not_block_a_delayed_stop(self):
+        runtime = self.dir / "runtime"
+        state = runtime / "droiddeck-steamvr"
+        helper = self.vr_helper('case "$1" in start) test "$DROIDDECK_VR_MENU_START_NS" = 100 || exec sleep 5 ;; '
+                                'stop) touch "$XDG_RUNTIME_DIR/stopped" ;; esac\n')
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime)}):
+            self.assertEqual(0, agent.legacy_menu_action(str(helper), "start", 100, 2)[0])
+            with self.assertRaises(subprocess.TimeoutExpired):
+                agent.legacy_menu_action(str(helper), "start", 300, 0.3)
+            self.assertEqual(0, agent.legacy_menu_action(str(helper), "stop-before", 200, 2)[0])
+            self.assertTrue((runtime / "stopped").exists())
+            self.assertFalse((state / "menu-workers").exists())
+            self.assertFalse((state / "menu-failed").exists())
+
     def test_timeout_keeps_worker_identity_until_stop_succeeds(self):
         runtime = self.dir / "runtime"
         state = runtime / "droiddeck-steamvr"
@@ -625,6 +639,7 @@ class AgentTest(unittest.TestCase):
                     agent.legacy_menu_action(str(helper), "start", 100, 1)
                 self.assertTrue((state / "ready").exists())
                 self.assertFalse((state / "started-ns").exists())
+                self.assertIsNone(agent.legacy_menu_action(str(helper), "stop-before", 50, 2)[0])
                 self.assertEqual(9, agent.legacy_menu_action(str(helper), "stop-before", 200, 2)[0])
                 self.assertFalse((state / "stopped-ns").exists())
                 (state / "retry").touch()

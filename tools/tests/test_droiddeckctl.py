@@ -401,6 +401,13 @@ class DroiddeckctlTest(FakeAdbTest):
         self.assertEqual(7, code)
         self.assertEqual("AGENT_COMMANDS_DISABLED", out["error"]["code"])
 
+    def test_steamvr_checks_access_before_launching_an_activity(self):
+        self.configure({"access": {"ok": True, "commands": False}})
+        code, out = self.run_ctl("start", "steam", "--steamvr")
+        self.assertEqual(7, code)
+        self.assertEqual("AGENT_COMMANDS_DISABLED", out["error"]["code"])
+        self.assertEqual(["access"], [c.get("method") for c in self.calls()])
+
     def test_run_checks_access_before_launching_an_activity(self):
         self.configure({"access": {"ok": True, "commands": False}})
         code, out = self.run_ctl("run", "/usr/bin/sh", "--", "-c", "true")

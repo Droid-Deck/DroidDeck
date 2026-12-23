@@ -106,6 +106,29 @@ claim_display() {
     printf '%s' "$1" > "$state/active.tmp" && mv -f "$state/active.tmp" "$state/active"
 }
 
+claim_quest_display() {
+    # FileChannel.tryLock on Android uses POSIX record locks, not flock.
+    python3 -I - "$state" "$started" "$owner" <<'CLAIM'
+import fcntl
+import os
+from pathlib import Path
+import sys
+
+state = Path(sys.argv[1])
+with (state / "xr-claim.lock").open("a") as lock:
+    fcntl.lockf(lock, fcntl.LOCK_EX)
+    try:
+        latest = int((state / "xr-request-ns").read_text())
+    except FileNotFoundError:
+        latest = 0
+    if int(sys.argv[2]) < latest:
+        sys.exit(75)
+    staged = state / "active.tmp"
+    staged.write_text(sys.argv[3])
+    os.replace(staged, state / "active")
+CLAIM
+}
+
 retire_display() {
     # Only active enables the Vulkan display stand-in. A restore retry needs the owner alone.
     rm -f "$state/preparing" || return 1
@@ -399,10 +422,11 @@ start|start-quest|start-android-xr)
                 fi
                 record_time quest-claimed-ns "$claimed" || exit 1
                 record_latest quest-request-ns "$started" || exit 1
-                if ! claim_display "$owner"; then
+                claim_quest_display || {
+                    status=$?
                     restore_time quest-request-ns "$prior_quest"
-                    exit 1
-                fi
+                    exit "$status"
+                }
             else
                 record_latest non-quest-started-ns "$started" || exit 1
             fi
@@ -424,7 +448,11 @@ start|start-quest|start-android-xr)
     else
         rm -f "$state/quest-request-ns" || exit 1
     fi
-    if [ -n "$owner" ]; then claim_display "$owner" || exit 1; fi
+    if [ "$1" = start-quest ]; then
+        claim_quest_display || exit $?
+    elif [ -n "$owner" ]; then
+        claim_display "$owner" || exit 1
+    fi
     rollback_start() {
         if [ "$1" = start-quest ]; then
             # Keep the higher Quest clock until both files agree, even if rollback itself is interrupted.

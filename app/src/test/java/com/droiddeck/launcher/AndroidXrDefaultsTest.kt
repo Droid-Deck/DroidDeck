@@ -17,6 +17,12 @@ import org.robolectric.shadows.ShadowLog
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class)
 class AndroidXrDefaultsTest {
+    @Test fun questNativeActivityOnlyAcceptsInternalLaunches() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val component = android.content.ComponentName(app, QuestXrActivity::class.java)
+        assertFalse(app.packageManager.getActivityInfo(component, 0).exported)
+    }
+
     @Test fun xrStartKeepsItsOriginalRequestTimeAcrossDelayedActivation() {
         val intent = Intent().putExtra(SteamVr.XR_REQUEST_NS, 100L)
         assertEquals(100L, SteamVr.xrRequestTime(intent, 300L))
@@ -641,6 +647,28 @@ class AndroidXrDefaultsTest {
             request.writeText("300")
             assertEquals(null, QuestSteamVrLaunch.claimRequest(dir, replaced))
             assertEquals(300L, QuestSteamVrLaunch.claimRequest(dir))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun claimingTheQuestMailboxDefersWhileTheGuestPublishesItsOwner() {
+        val dir = Files.createTempDirectory("quest-claim-busy").toFile()
+        try {
+            QuestSteamVrLaunch.beginSession(dir, 9, true, 50)
+            val request = File(dir, "xr-request")
+            request.writeText("100")
+            assertEquals(100L, QuestSteamVrLaunch.claimRequest(dir, now = 110))
+            request.writeText("200")
+            java.io.FileOutputStream(File(dir, "xr-claim.lock"), true).channel.use { channel ->
+                channel.lock().use {
+                    assertEquals(null, QuestSteamVrLaunch.claimRequest(dir, now = 210))
+                    assertEquals("100", File(dir, "xr-request-ns").readText())
+                    assertTrue(request.exists())
+                }
+            }
+            assertEquals(200L, QuestSteamVrLaunch.claimRequest(dir, now = 220))
+            assertFalse(QuestSteamVrLaunch.prepareGuest(100))
         } finally {
             dir.deleteRecursively()
         }
