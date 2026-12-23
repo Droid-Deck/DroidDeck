@@ -35,6 +35,16 @@ class ComponentUpdatesTest {
         item("DD-FEXCore-2611+3-nightly.wcp", "fex"),
     )
 
+    @Test fun failedQueuedRequestDoesNotReplaceConfirmedChoiceDuringHandoff() {
+        val state = JSONObject()
+            .put("active", JSONObject().put("old", JSONObject().put("dxvk", JSONObject()
+                .put("file", "confirmed.wcp").put("label", "Confirmed").put("protonVersion", "1"))))
+            .put("queued", JSONObject().put("old", JSONObject().put("dxvk", JSONObject()
+                .put("kind", "package").put("file", "failed.wcp").put("label", "Failed").put("replayFailed", true))))
+        val carried = ComponentsManager.carried(state, "old") { true }
+        assertEquals("confirmed.wcp", carried.getValue("dxvk").getString("file"))
+    }
+
     @Test fun eachLineFollowsOnlyItsOwnPublishedFlavour() {
         assertEquals("DD-dxvk-3.1.1+190-nightly.wcp", ComponentUpdates.pick(catalog, ComponentUpdates.line("dxvk", false), emptySet())?.file)
         assertEquals("DD-dxvk-arm64ec-3.1.1+188-nightly.wcp", ComponentUpdates.pick(catalog, ComponentUpdates.line("dxvk", true), emptySet())?.file)
