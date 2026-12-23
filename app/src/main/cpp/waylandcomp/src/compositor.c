@@ -3552,7 +3552,8 @@ static void render_scene(int64_t scene_clock_ns) {
         if (fifo_copy) settle_unwaited();
         const int fifo_result = fifo_copy ? vkp_try_fifo_copy(w, h, dl.d, dl.n) : VKP_FIFO_DECLINED;
         if (fifo_copy && fifo_result != 0) ls->copy_cadence = (struct copy_cadence){0};
-        if (!fg_pass && generated >= 0 && r != 0 && li >= 0 && fifo_result == VKP_FIFO_DECLINED) {
+        if (((!fg_pass && generated >= 0) || (fg_pass && generated < 0 && copy_chosen && !fx_on)) &&
+            r != 0 && li >= 0 && fifo_result == VKP_FIFO_DECLINED) {
             if (fx_on) {
                 r = sc_layer_present_pass(&dl.d[li], 1, w, h);
             } else {
