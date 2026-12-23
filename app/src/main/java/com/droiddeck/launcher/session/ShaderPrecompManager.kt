@@ -75,6 +75,8 @@ object ShaderPrecompManager {
         val failed: String? = null,
     )
 
+    private var runFailures = emptyList<String>()
+
     var uiState by mutableStateOf(UiState())
         private set
 
@@ -485,11 +487,19 @@ object ShaderPrecompManager {
 
     internal fun toPrepare(games: List<Game>, auto: Boolean): List<Game> = games.filter { !it.prepared && !(auto && it.refused) }
 
+    internal fun dropRefusal(shaderDir: File) {
+        runCatching { Files.deleteIfExists(File(shaderDir, REFUSED_FILE).toPath()) }
+            .onFailure { Log.w(TAG, "${shaderDir.name}: earlier refusal not removed", it) }
+    }
+
     internal fun preparedStamp(stamp: String, counted: Boolean): String =
         if (counted) stamp else stamp.lines().filter { it != COUNTED }.joinToString("\n")
 
     internal fun failedNames(current: List<String>, ready: List<Game>): String? =
         (current + ready.filter { it.refused }.map { it.name }).distinct().joinToString(", ").ifEmpty { null }
+
+    internal fun shownFailures(state: UiState, run: List<String>, ready: List<Game>): String? =
+        if (state.running == null) failedNames(run, ready) else state.failed
 
     private fun bundledReplayer(context: Context): String =
         runCatching { context.assets.open("linuxfs/$REPLAY").use { Hashes.sha256(it) } }.getOrElse { replayer(context) }
@@ -586,7 +596,7 @@ object ShaderPrecompManager {
                 if (stamp == generation.get()) uiState = fresh.copy(
                     running = uiState.running, runningKey = uiState.runningKey, done = uiState.done, total = uiState.total,
                     pipelinesDone = uiState.pipelinesDone, pipelinesTotal = uiState.pipelinesTotal,
-                    clearing = uiState.clearing, failed = uiState.failed ?: fresh.failed.takeIf { uiState.running == null },
+                    clearing = uiState.clearing, failed = shownFailures(uiState, runFailures, fresh.ready),
                 )
             }
         }, "shader-precomp-scan").start()
@@ -819,9 +829,9 @@ object ShaderPrecompManager {
                     Outcome.PREPARED -> {
                         writeStamp(game.shaderDir, attempted, ATTEMPTED_FILE)
                         writeStamp(game.shaderDir, preparedStamp(game.stamp, counted))
+                        dropRefusal(game.shaderDir)
                     }
                     Outcome.REFUSED -> {
-                        failures.add(game.name)
                         writeStamp(game.shaderDir, refusal(game.stamp, attempted, replayer(context), allCounts), REFUSED_FILE)
                         Log.w(TAG, "${game.name}: most pipelines were skipped, replay exited $rc")
                     }
@@ -842,6 +852,7 @@ object ShaderPrecompManager {
             val failed = failedNames(failures, fresh.ready)
             mainHandler.post {
                 generation.incrementAndGet()
+                runFailures = failures
                 uiState = fresh.copy(running = null, runningKey = null, clearing = false, failed = failed)
                 if (latestGames.isNotEmpty() && latestGames != games) refreshAsync(context, latestGames)
             }
@@ -864,6 +875,7 @@ object ShaderPrecompManager {
                 val fresh = runCatching { scan(app, games) }.getOrDefault(uiState)
                 mainHandler.post {
                     generation.incrementAndGet()
+                    runFailures = emptyList()
                     uiState = fresh.copy(running = uiState.running, runningKey = uiState.runningKey, clearing = false, failed = null)
                     if (latestGames.isNotEmpty() && latestGames != games) refreshAsync(app, latestGames)
                     request(app)

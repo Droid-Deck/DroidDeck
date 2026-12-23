@@ -738,6 +738,25 @@ class ShaderPrecompManagerTest {
         assertEquals(null, ShaderPrecompManager.failedNames(emptyList(), listOf(game("B", false))))
     }
 
+    @Test fun aRefusalThatNoLongerHoldsStopsShowingWhileAFailedRunStays() {
+        fun game(name: String, refused: Boolean) = ShaderPrecompManager.Game(name, name, temp.root, emptyList(), emptyMap(), refused = refused)
+        val idle = ShaderPrecompManager.UiState(failed = "B, A")
+        assertEquals("B, A", ShaderPrecompManager.shownFailures(idle, listOf("B"), listOf(game("A", true), game("B", false))))
+        assertEquals("B", ShaderPrecompManager.shownFailures(idle, listOf("B"), listOf(game("A", false), game("B", false))))
+        assertEquals(null, ShaderPrecompManager.shownFailures(idle, emptyList(), listOf(game("A", false))))
+        val running = ShaderPrecompManager.UiState(running = "B")
+        assertEquals(null, ShaderPrecompManager.shownFailures(running, listOf("B"), listOf(game("A", true))))
+    }
+
+    @Test fun aLaterSuccessfulReplayDropsTheRefusal() {
+        val shader = recordings("912").parentFile!!
+        ShaderPrecompManager.dropRefusal(shader)
+        ShaderPrecompManager.writeStamp(shader, "refused", ShaderPrecompManager.REFUSED_FILE)
+        ShaderPrecompManager.dropRefusal(shader)
+        assertEquals("", ShaderPrecompManager.readStamp(shader, ShaderPrecompManager.REFUSED_FILE))
+        assertFalse(File(shader, ShaderPrecompManager.REFUSED_FILE).exists())
+    }
+
     @Test fun refusedRecordingsAreRetriedAutomaticallyOnlyWhenSomethingChanged() {
         val foz = recordings("909")
         val shader = foz.parentFile!!
