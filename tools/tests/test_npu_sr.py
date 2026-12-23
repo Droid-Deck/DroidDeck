@@ -12,6 +12,16 @@ SOURCES = REPO / 'app/src/main/cpp/waylandcomp/src'
 
 
 class NpuSrTest(unittest.TestCase):
+    def test_preflight_uses_clamped_output_dimensions(self):
+        source = (SOURCES / 'effects_chain.c').read_text()
+        start = source.index('static int npu_upscale(')
+        end = source.index('\\n}', start) + 2
+        preflight = source[start:end]
+        self.assertIn('const int cw = out_w > FX_MAX_DIM ? FX_MAX_DIM : out_w < 1 ? 1 : out_w;', preflight)
+        self.assertIn('const int ch = out_h > FX_MAX_DIM ? FX_MAX_DIM : out_h < 1 ? 1 : out_h;', preflight)
+        self.assertIn('pipelines_ensure(cw > nw || ch > nh ? 4 : 0, &after)', preflight)
+        self.assertNotIn('pipelines_ensure(out_w > nw || out_h > nh', preflight)
+
     def test_an_npu_that_does_not_answer_holds_nobody_up(self):
         compiler = shutil.which(os.environ.get('CC', 'cc'))
         if compiler is None:
