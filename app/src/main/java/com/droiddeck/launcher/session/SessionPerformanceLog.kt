@@ -561,6 +561,8 @@ object SessionPerformanceLog {
         val root = canonicalPath(directory) ?: return@synchronized null
         val active = output?.takeIf { it.isFile }?.let(::canonicalPath)
         if (active != null && active != root && active.startsWith("$root/")) return@synchronized null
+        val currentSession = SessionPaths.current()?.let(::canonicalPath)
+        if (currentSession != null && overlaps(root, currentSession)) return@synchronized null
         if (reservedMutations.any { overlaps(it, root) }) return@synchronized null
         reservedMutations.add(root)
         root
