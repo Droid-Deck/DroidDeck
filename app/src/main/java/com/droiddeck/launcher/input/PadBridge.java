@@ -5,6 +5,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.view.InputDevice;
+import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 
@@ -41,6 +42,7 @@ public final class PadBridge {
     private static final long QAM_GUIDE_LEAD_MAX_MS = 1500;
     private static final int QAM_GUIDE_LEAD_FRAMES = 8;
     private static final long QAM_A_HOLD_MS = 200;
+    static final long CONTROLLER_SETTLE_MS = 300;
     private static final long QAM_GUIDE_TAIL_MS = 200;
     private static final Handler chordHandler;
     static {
@@ -52,6 +54,8 @@ public final class PadBridge {
     private final File fakeInputDir;
     private final FakeInputWriter writer;
     private final PadState state = new PadState();
+    private final SwitchProButtons switchProButtons = new SwitchProButtons();
+    private String primaryDevice = "";
     private final int[] owners = new int[SLOTS];
     private final int[] partners = new int[SLOTS];
     private volatile java.util.function.IntPredicate excluded = id -> false;
@@ -62,6 +66,7 @@ public final class PadBridge {
     private final int[] touchpadDevices = new int[SLOTS];
     private final float[][] rawSticks = new float[SLOTS][4];
     private final Map<Integer, Boolean> rightStickLayouts = new HashMap<>();
+    private int reinjectedDevice = NO_CONTROLLER;
     private final TriggerKey[][] keyTriggers = TriggerKey.slots(SLOTS);
     private final int[] retainedSticks = new int[SLOTS];
     private final PadState effectiveState = new PadState();
@@ -81,6 +86,8 @@ public final class PadBridge {
         TouchSource(InputRole role) { this.role = role; }
     }
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable settledSync = this::controllersSettled;
+    private boolean controllersSettling;
     private boolean open;
     private volatile boolean builtinPad = true;
     private TouchRoute touchRoute;
@@ -246,6 +253,8 @@ public final class PadBridge {
     }
 
     public synchronized void stop() {
+        controllersSettling = false;
+        mainHandler.removeCallbacks(settledSync);
         guideTapPressed = false;
         guideTapGeneration++;
         vrStickTapPressed = false;
@@ -261,7 +270,9 @@ public final class PadBridge {
         clearBackQamWrites();
         releaseBackPaddles();
         activeControllerId = NO_CONTROLLER;
+        primaryDevice = "";
         rightStickLayouts.clear();
+        reinjectedDevice = NO_CONTROLLER;
         for (int slot = 0; slot < SLOTS; slot++) {
             owners[slot] = NO_CONTROLLER;
             partners[slot] = NO_CONTROLLER;
@@ -331,6 +342,11 @@ public final class PadBridge {
         return isControllerKeyEvent(event, event.getDevice());
     }
 
+    /** For controller keys consumed before {@link #onKeyEvent}: reinjected motion is attributed by them too. */
+    public static void noteControllerKey(KeyEvent event) {
+        if (isControllerKeyEvent(event)) activeControllerId = event.getDeviceId();
+    }
+
     static boolean isControllerKeyEvent(KeyEvent event, InputDevice device) {
         if (device == null || isVirtualInput(device)) return false;
         if (KeyEvent.isGamepadButton(event.getKeyCode())) {
@@ -356,7 +372,25 @@ public final class PadBridge {
     }
 
     public static boolean isControllerMotionEvent(MotionEvent event) {
-        return isControllerMotionEvent(event, event.getDevice());
+        return isControllerMotionEvent(event, motionDevice(event));
+    }
+
+    public static InputDevice motionDevice(MotionEvent event) {
+        InputDevice device = event.getDevice();
+        if (event.getDeviceId() != KeyCharacterMap.VIRTUAL_KEYBOARD
+                || !event.isFromSource(InputDevice.SOURCE_JOYSTICK)) return device;
+        // Accessibility input filters (OxygenOS 12 with Accessibility Menu on) reinject joystick
+        // motion under the virtual keyboard's id while the pad's key events keep the real id.
+        InputDevice active = InputDevice.getDevice(activeControllerId);
+        if (isFromController(active) && active.supportsSource(InputDevice.SOURCE_JOYSTICK)) return active;
+        InputDevice only = null;
+        for (int id : InputDevice.getDeviceIds()) {
+            InputDevice candidate = InputDevice.getDevice(id);
+            if (!isFromController(candidate) || !candidate.supportsSource(InputDevice.SOURCE_JOYSTICK)) continue;
+            if (only != null) return device;
+            only = candidate;
+        }
+        return only != null ? only : device;
     }
 
     static boolean isControllerMotionEvent(MotionEvent event, InputDevice device) {
@@ -386,6 +420,96 @@ public final class PadBridge {
             if (isFromController(InputDevice.getDevice(id))) return true;
         }
         return false;
+    }
+
+    /** Some vendor input services replace a new controller with a copy within 100 ms. Wine loses a
+     *  controller that appears, leaves and returns that fast until the game restarts. */
+    public synchronized void controllerAdded() {
+        controllersSettling = true;
+        resumeDiscovery();
+    }
+
+    /** Removals go unheard while the session is paused, so no controller may become a player then. */
+    public synchronized void pauseDiscovery() {
+        mainHandler.removeCallbacks(settledSync);
+    }
+
+    /** @return whether a scan is waiting for new controllers to settle */
+    public synchronized boolean resumeDiscovery() {
+        if (!controllersSettling) return false;
+        mainHandler.removeCallbacks(settledSync);
+        mainHandler.postDelayed(settledSync, CONTROLLER_SETTLE_MS);
+        return true;
+    }
+
+    private synchronized void controllersSettled() {
+        controllersSettling = false;
+        syncConnectedControllers();
+    }
+
+    /** Pairing two Joy-Cons releases what either one holds, so a waiting pair joins before its input counts. */
+    private int inputSlotFor(InputDevice device) {
+        if (controllersSettling) {
+            if (playerSlot(device.getId()) < 0 && earlierControllersFillSlots(device)) return -1;
+            pairWaitingJoyCon(device);
+        }
+        return slotFor(device);
+    }
+
+    private void pairWaitingJoyCon(InputDevice device) {
+        int side = JoyCon.side(device);
+        if (side < 0) return;
+        for (int deviceId : InputDevice.getDeviceIds()) {
+            InputDevice other = InputDevice.getDevice(deviceId);
+            if (!isFromController(other) || JoyCon.side(other) != 1 - side || excluded.test(deviceId) || playerSlot(deviceId) >= 0) continue;
+            int slot = slotFor(device);
+            if (slot < 0 || partners[slot] != NO_CONTROLLER) return;
+            int joined = slotFor(other);
+            if (joined >= 0) publish(joined);
+        }
+    }
+
+    private int waitingSlotFor(InputDevice device) {
+        return controllersSettling && !excluded.test(device.getId()) ? inputSlotFor(device) : -1;
+    }
+
+    /** Device ids rise in connection order; a Joy-Con shares its slot with one of the other side. */
+    private boolean earlierControllersFillSlots(InputDevice device) {
+        int free = 0;
+        int[] lone = new int[2];
+        for (int slot = firstPlayerSlot(); slot < SLOTS; slot++) {
+            InputDevice owner = owners[slot] == NO_CONTROLLER ? null : InputDevice.getDevice(owners[slot]);
+            InputDevice partner = partners[slot] == NO_CONTROLLER ? null : InputDevice.getDevice(partners[slot]);
+            if (owner != null && partner != null) continue;
+            InputDevice only = owner != null ? owner : partner;
+            if (only == null) free++;
+            else if (JoyCon.side(only) >= 0) lone[JoyCon.side(only)]++;
+        }
+        for (int deviceId : InputDevice.getDeviceIds()) {
+            InputDevice other = InputDevice.getDevice(deviceId);
+            if (deviceId >= device.getId() || !isFromController(other) || excluded.test(deviceId) || playerSlot(deviceId) >= 0) continue;
+            int side = JoyCon.side(other);
+            if (side >= 0 && lone[1 - side] > 0) {
+                lone[1 - side]--;
+                continue;
+            }
+            if (free == 0) continue;
+            free--;
+            if (side >= 0) lone[side]++;
+        }
+        int side = JoyCon.side(device);
+        return free == 0 && (side < 0 || lone[1 - side] == 0);
+    }
+
+    private static boolean pressesHat(MotionEvent event) {
+        return Math.abs(event.getAxisValue(MotionEvent.AXIS_HAT_X)) > 0.5f || Math.abs(event.getAxisValue(MotionEvent.AXIS_HAT_Y)) > 0.5f;
+    }
+
+    private int playerSlot(int deviceId) {
+        for (int slot = 0; slot < SLOTS; slot++) {
+            if (owners[slot] == deviceId || partners[slot] == deviceId) return slot;
+        }
+        return -1;
     }
 
     public synchronized void syncConnectedControllers() {
@@ -422,17 +546,33 @@ public final class PadBridge {
         });
     }
 
+    public synchronized void setSwitchProInputDevice(String device) {
+        switchProButtons.setSelectedDevice(device);
+    }
+
+    public synchronized boolean usesSwitchProButtons(InputDevice device) {
+        if (partners[0] != NO_CONTROLLER) return false;
+        if (owners[0] != NO_CONTROLLER) {
+            return owners[0] == device.getId() && switchProButtons.usesSwap(primaryDevice, state);
+        }
+        if (switchProButtons.getSelectedDevice().isEmpty()) return false;
+        for (int i = 1; i < SLOTS; i++) {
+            if (owners[i] == device.getId() || partners[i] == device.getId()) return false;
+        }
+        return firstPlayerSlot() == 0 && switchProButtons.getSelectedDevice().equals(PhysicalInputKey.Companion.identity(device));
+    }
+
     public synchronized boolean onKeyEvent(KeyEvent event) {
         InputDevice device = event.getDevice();
         if (!isControllerKeyEvent(event, device) || excluded.test(event.getDeviceId())) return false;
-        int slot = slotFor(device);
+        int slot = inputSlotFor(device);
         if (slot < 0) return false;
         int side = JoyCon.side(device);
         if (side >= 0 && partners[slot] != NO_CONTROLLER && JoyCon.isRail(side, event.getScanCode())) return true;
         long timing = InputTiming.begin();
         PadState pad = stateFor(slot);
         boolean pressed = event.getAction() == KeyEvent.ACTION_DOWN;
-        switch (event.getKeyCode()) {
+        switch (switchProButtons.keyCode(event.getKeyCode(), slot, primaryDevice, pad)) {
             case KeyEvent.KEYCODE_BUTTON_A: pad.press(0, pressed); break;
             case KeyEvent.KEYCODE_BUTTON_B: pad.press(1, pressed); break;
             case KeyEvent.KEYCODE_BUTTON_X: pad.press(2, pressed); break;
@@ -560,15 +700,16 @@ public final class PadBridge {
 
     private int touchpadSlot(InputDevice pad) {
         boolean combined = isFromController(pad);
-        int id = pad.getId();
-        for (int slot = 0; slot < SLOTS; slot++) {
-            if (owners[slot] == id || partners[slot] == id) return slot;
-        }
-        if (combined) return -1;
+        int own = playerSlot(pad.getId());
+        if (own >= 0) return own;
+        if (combined) return waitingSlotFor(pad);
         int family = 0;
+        InputDevice controller = null;
         for (int deviceId : InputDevice.getDeviceIds()) {
             InputDevice device = InputDevice.getDevice(deviceId);
-            if (device != null && isFromController(device) && sameControllerFamily(pad, device)) family++;
+            if (device == null || !isFromController(device) || !sameControllerFamily(pad, device)) continue;
+            family++;
+            controller = device;
         }
         if (family != 1) return -1;
         for (int slot = 0; slot < SLOTS; slot++) {
@@ -578,7 +719,7 @@ public final class PadBridge {
                 if (owner != null && sameControllerFamily(pad, owner)) return slot;
             }
         }
-        return -1;
+        return waitingSlotFor(controller);
     }
 
     public synchronized void setStickDeadZone(int percent) {
@@ -644,12 +785,56 @@ public final class PadBridge {
         return Math.max(Math.abs(x), Math.abs(y)) >= DEAD_ZONE;
     }
 
+    // Reinjected motion names no pad, so the pad it leaves never sees a neutral event.
+    private void releaseMotion(int id) {
+        int slot = ownedSlot(id);
+        InputDevice device = InputDevice.getDevice(id);
+        if (slot < 0 || device == null) return;
+        int side = JoyCon.side(device);
+        if (side >= 0) {
+            retainStick(slot, side, 0f, 0f);
+            projectSticks(slot);
+            publish(slot);
+            return;
+        }
+        PadState pad = stateFor(slot);
+        retainStick(slot, JoyCon.LEFT, 0f, 0f);
+        retainStick(slot, JoyCon.RIGHT, 0f, 0f);
+        projectSticks(slot);
+        pad.leftTrigger = axisTrigger(0f, keyTriggers[slot], 0);
+        pad.rightTrigger = axisTrigger(0f, keyTriggers[slot], 1);
+        if (hasAxis(device, InputDevice.SOURCE_JOYSTICK, MotionEvent.AXIS_HAT_X)) pad.left = pad.right = false;
+        if (hasAxis(device, InputDevice.SOURCE_JOYSTICK, MotionEvent.AXIS_HAT_Y)) pad.up = pad.down = false;
+        publish(slot);
+    }
+
+    private int ownedSlot(int id) {
+        for (int slot = 0; slot < SLOTS; slot++) {
+            if (owners[slot] == id || partners[slot] == id) return slot;
+        }
+        return -1;
+    }
+
     public synchronized boolean onMotionEvent(MotionEvent event) {
-        InputDevice device = event.getDevice();
-        if (!isControllerMotionEvent(event, device) || excluded.test(event.getDeviceId())) return false;
+        InputDevice device = motionDevice(event);
+        if (!isControllerMotionEvent(event, device) || excluded.test(device.getId())) {
+            if (event.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD && event.isFromSource(InputDevice.SOURCE_JOYSTICK)
+                    && reinjectedDevice != NO_CONTROLLER) {
+                releaseMotion(reinjectedDevice);
+                reinjectedDevice = NO_CONTROLLER;
+            }
+            return false;
+        }
         if (event.getAction() != MotionEvent.ACTION_MOVE) return false;
-        int slot = slotFor(device);
+        if (controllersSettling && playerSlot(device.getId()) < 0 && !pressesHat(event)) return true;
+        int slot = inputSlotFor(device);
         if (slot < 0) return false;
+        if (event.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD) {
+            if (reinjectedDevice != NO_CONTROLLER && reinjectedDevice != device.getId()) releaseMotion(reinjectedDevice);
+            reinjectedDevice = device.getId();
+        } else if (reinjectedDevice == device.getId()) {
+            reinjectedDevice = NO_CONTROLLER;
+        }
         long timing = InputTiming.begin();
         PadState pad = stateFor(slot);
         noteDevice(device, slot);
@@ -815,7 +1000,7 @@ public final class PadBridge {
                 && hasAxis(device, source, MotionEvent.AXIS_RZ);
         if (!hasRxRy) return hasZRz ? false : null;
         if (!hasZRz) return true;
-        Boolean cached = layouts.get(event.getDeviceId());
+        Boolean cached = layouts.get(device.getId());
         if (cached != null) return cached;
         boolean rxRyEvidence = atMinimum(device, source, event, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ)
                 && nearCentre(device, source, event, MotionEvent.AXIS_RX, MotionEvent.AXIS_RY);
@@ -823,7 +1008,7 @@ public final class PadBridge {
                 && nearCentre(device, source, event, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ);
         if (rxRyEvidence == zRzEvidence) return null;
         boolean useRxRy = rxRyEvidence;
-        layouts.put(event.getDeviceId(), useRxRy);
+        layouts.put(device.getId(), useRxRy);
         return useRxRy;
     }
 
@@ -1295,6 +1480,7 @@ public final class PadBridge {
             InputDevice owner = InputDevice.getDevice(owners[slot]);
             if (JoyCon.side(owner) != 1 - side) continue;
             partners[slot] = id;
+            if (slot == 0) primaryDevice = "";
             slotJoyCons.set(slot * 2 + side, id);
             slotJoyCons.set(slot * 2 + 1 - side, owner.getId());
             if (slot == firstPlayerSlot()) releaseBackPaddles();
@@ -1307,6 +1493,7 @@ public final class PadBridge {
         for (int slot = firstPlayerSlot(); slot < SLOTS; slot++) {
             if (owners[slot] != NO_CONTROLLER) continue;
             owners[slot] = id;
+            if (slot == 0) primaryDevice = PhysicalInputKey.Companion.identity(device);
             Log.i(TAG, "\"" + device.getName() + "\" (id " + id + ") is player " + (slot + 1));
             return slot;
         }
@@ -1366,6 +1553,7 @@ public final class PadBridge {
         if (physicalRoutes[slot] != null) physicalRoutes[slot].release();
         Log.i(TAG, "player " + (slot + 1) + " (id " + owners[slot] + ") left");
         owners[slot] = NO_CONTROLLER;
+        if (slot == 0) primaryDevice = "";
         partners[slot] = NO_CONTROLLER;
         clearJoyCons(slot);
         slotControllers.set(slot, NO_CONTROLLER);
@@ -1374,6 +1562,10 @@ public final class PadBridge {
         if (slot == 0) {
             clearPlayerState(0);
             publish();
+            if (!builtinPad && open) {
+                writer.release();
+                open = false;
+            }
             return;
         }
         clearPlayerState(slot);

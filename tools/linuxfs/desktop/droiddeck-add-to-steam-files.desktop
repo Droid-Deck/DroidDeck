@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Service
+MimeType=application/x-desktop;application/x-executable;application/x-pie-executable;application/vnd.appimage;application/x-shellscript;text/x-shellscript;application/x-ms-dos-executable;application/x-msdownload;application/vnd.microsoft.portable-executable;
+Actions=addToSteam
+
+[Desktop Action addToSteam]
+Name=Add to Steam
+Icon=steam
+Exec=/usr/bin/steamos-add-to-steam -ui %f

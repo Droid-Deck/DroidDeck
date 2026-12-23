@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Egér</string>
     <string name="mode_pen_touch">Érintés</string>
     <string name="mode_pen_button">Oldalsó gomb</string>
+    <string name="mode_pen_palm">Tenyérfelismerés</string>
     <string name="mode_osc">Képernyőn megjelenő vezérlők</string>
     <string name="mode_osc_note">Az Automatikus megjeleníti a vezérlőket, ha nincs csatlakoztatott kontroller.</string>
     <string name="osc_steam_touch">Steam érintés (béta)</string>
@@ -312,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">A/B és X/Y felcserélése</string>
+    <string name="switch_pro_input_hint">Az 1. játékosnak: azt a kontrollert válaszd, amely jobbról A-t, felülről X-et küld. Xbox-gombkiosztáshoz hagyd kikapcsolva.</string>
     <string name="mode_controller_x360">Xbox 360 kontroller</string>
     <string name="mode_controller_note">Deck: Gyors hozzáférés gomb és gyroszkóp. Steam Controller: ugyanez, a hátsó gombok fogásérzékelésével. DualShock 4 és DualSense: gyroszkóp, és az érintőpadok mint touchpad. Xbox 360: a Gyors hozzáférés megnyitása Guide+A-val.</string>
     <string name="mode_back">Vissza gomb</string>
@@ -546,6 +549,7 @@
     <string name="game_settings_default">Alapértelmezett</string>
     <string name="game_settings_default_detail">Mindent, amit ennél a játéknál módosítottál, visszaállít az alkalmazás beállításaira.</string>
     <string name="game_sync_custom">Egyéni szinkronizálási változók</string>
+    <string name="game_locale_title">Régió</string>
     <string name="comp_game_proton_live">A %1$s Proton-választása mentve, és már elérhető a Steamben.</string>
     <string name="comp_game_proton_next">A %1$s Proton-választása mentve. Indítsa újra a Steamet a játék elindítása előtt.</string>
     <string name="comp_game_proton_not_runnable">A %1$s nem tudja használni a kiválasztott Protont ezen az eszközön.</string>
@@ -809,6 +813,15 @@
     <string name="drawer_fxaa">FXAA (élsimítás)</string>
     <string name="drawer_toon">Rajzfilmes körvonalak</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Klasszikus</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">Kézi LCD</string>
+    <string name="drawer_crt_curvature">CRT-görbület</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Textúraszűrés</string>
     <string name="drawer_texture_hint">DirectX 9–11 játékok, a következő indításuktól.</string>
@@ -831,6 +844,8 @@
     <string name="drawer_relative_mouse_off">Ki</string>
     <string name="drawer_pc_keyboard">PC-billentyűzet</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Asztali szövegmezők</string>
+    <string name="drawer_desktop_keyboard_none">Semmi</string>
     <string name="drawer_second_screen">Második képernyő</string>
     <string name="drawer_second_screen_shows">Megjelenít</string>
     <string name="drawer_android_apps">Android-alkalmazások</string>
@@ -886,6 +901,10 @@
     <string name="setup_gpu_untested">Nem tesztelt GPU</string>
     <string name="setup_gpu_unsupported">A GPU nem támogatott</string>
     <string name="setup_gpu_bridged">GPU Mali-hídon keresztül</string>
+    <string name="setup_gpu_venus">GPU Mali (Venus) útján</string>
+    <string name="setup_gpu_venus_detail">%s a Venus Vulkan-virtualizáción keresztül</string>
+    <string name="setup_gpu_open_driver">GPU nyílt illesztőprogrammal</string>
+    <string name="setup_gpu_open_driver_detail">%s a kiválasztott nyílt GPU-illesztőprogrammal</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s: %2$s</string>
     <string name="setup_gpu_unsupported_detail">Nincs kompatibilis grafikus háttérrendszer ehhez: %1$s. A Steam fekete képernyőt jeleníthet meg.</string>
@@ -978,6 +997,9 @@
     <string name="setup_home_game_space_first">A Játékok hozzáadása részben állítsd a DroidDecket Belefoglalásra</string>
     <string name="setup_orientation">Tájolás</string>
     <string name="setup_launcher_orientation">Az indító tájolása</string>
+    <string name="setup_android_app_display">Android-alkalmazások képernyője</string>
+    <string name="setup_android_app_display_hint">Az elsődleges képernyőt használja, ha nincs elérhető másodlagos képernyő.</string>
+    <string name="setup_android_app_display_ask">Rákérdezés</string>
     <string name="setup_launcher_orientation_auto">Az eszköz elforgatásának követése</string>
     <string name="setup_orientation_portrait">Álló</string>
     <string name="setup_session_orientation">Munkamenet tájolása</string>
@@ -1380,6 +1402,20 @@
     <string name="air_trigger_rate_low">Alacsony</string>
     <string name="air_trigger_rate_normal">Normál</string>
     <string name="air_trigger_rate_high">Magas</string>
+    <string name="redmagic_perf_title">Teljesítménymód</string>
+    <string name="redmagic_perf_leave">A RedMagicre bízva</string>
+    <string name="redmagic_perf_default">Alapértelmezett használata (%1$s)</string>
+    <string name="redmagic_perf_hint">A RedMagic teljesítménymódja, amíg egy játék fut. A munkamenet végén visszaáll. A Diablo a RedMagic átfedő felületén marad.</string>
+    <string name="redmagic_perf_unpaired">Ehhez párosított vezeték nélküli hibakeresés szükséges. Addig a mód a RedMagicre marad.</string>
+    <string name="redmagic_perf_needs_pairing">Párosítás szükséges</string>
+    <string name="redmagic_app_reading">A RedMagic módjának beolvasása…</string>
+    <string name="redmagic_app_held">A RedMagicnél: %1$s</string>
+    <string name="redmagic_app_other">A RedMagic saját értéke (%1$s)</string>
+    <string name="redmagic_app_failed">Nem sikerült beolvasni vagy beállítani a RedMagic módját: %1$s</string>
+    <string name="redmagic_live_hint_game">Ehhez a játékhoz mentve, így az indítási beállítása is megváltozik. Azonnal érvénybe lép, a munkamenet végén pedig visszaáll.</string>
+    <string name="redmagic_live_hint_default">Nem fut játék, ezért ez az összes játék alapértelmezését módosítja. Azonnal érvénybe lép.</string>
+    <string name="redmagic_live_diablo">A Diablo be van kapcsolva a DroidDeckhez, ezért a mód a RedMagic átfedő felületén állítható.</string>
+    <string name="redmagic_live_not_listed">A RedMagic nem tart nyilván módot a DroidDeckhez, így nincs mit módosítani.</string>
     <string name="ctrl_dead_zone">Kar holtzónája</string>
     <string name="ctrl_steam_button">Steam gomb</string>
     <string name="ctrl_qam_button">QAM gomb</string>
@@ -2174,6 +2210,8 @@
     <string name="bottom_bar_show">Sáv megjelenítése</string>
     <string name="bottom_brightness">Alsó kijelző fényereje</string>
     <string name="bottom_screen_off">Alsó képernyő kikapcsolása</string>
+    <string name="phone_screen_off">Képernyő kikapcsolása</string>
+    <string name="phone_screen_keep_on">Képernyő bekapcsolva tartása</string>
     <string name="bottom_page_guides">Útmutatók</string>
     <string name="bottom_guides_no_game">Indíts el egy játékot, hogy itt lásd a Steam-útmutatóit.</string>
     <string name="bottom_guides_continue">Olvasás folytatása</string>
@@ -2577,6 +2615,8 @@
     <string name="cmgr_nightly_replaced">A letöltés sikertelen: lehet, hogy ezt a nightly buildet egy újabb váltotta. Frissítse a listát, és próbálja újra.</string>
     <string name="cmgr_list_predates_checksums">Ez a csomaglista régebbi, mint az ellenőrzőösszegek – frissítse, és próbálja újra</string>
     <string name="cmgr_checksum_mismatch">Az ellenőrzőösszeg nem egyezik</string>
+    <string name="cmgr_recovery_mismatch">Nem igazolható, hogy ez a letöltés megegyezik a kiválasztott csomaggal. A csere letöltése előtt töröld a játék egyedi beállítását, vagy állítsd vissza az eredeti összetevőt.</string>
+    <string name="cmgr_saved_session">Egy mentett állapot még használhatja ezeket a fájlokat. Tölts be minden mentett állapotot, ments a játékban, és lépj ki a munkamenetből. Utána próbáld újra.</string>
     <string name="sprefs_upscaler_linear">Lineáris</string>
     <string name="sprefs_upscaler_nearest">Legközelebbi</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (minőség)</string>
@@ -2722,6 +2762,11 @@
     <string name="display_filter_live">Élőben érvénybe lép. A Steam és az Asztal közösen használja.</string>
     <string name="display_filter_note">Az FSR, a GSR és a NIS a munkamenet képének felnagyításakor lép érvénybe. A Csak élesítés nagyítás nélkül is működik.</string>
     <string name="display_sharpness">Szűrőélesség</string>
+    <string name="display_desktop_compositor">Asztali kompozitor</string>
+    <string name="display_software_rendering">Szoftveres renderelés kényszerítése</string>
+    <string name="display_software_rendering_hint">Bekapcsolása bizonyos eszközökön kijavíthatja az asztali mód fekete képernyőjét vagy renderelési hibáit, de ronthatja a teljesítményt.</string>
+    <string name="display_software_rendering_locked">Beállításütközés; nem módosítható</string>
+    <string name="display_software_rendering_failed">A szoftveres renderelés nem módosítható</string>
     <string name="display_look_filter">%1$s A méretezést erre állítja: %2$s.</string>
     <string name="display_match_screen">Képernyőhöz illesztés (%1$d×%2$d)</string>
     <string name="display_follow_screen">Képernyő követése (átméreteződik össze- vagy kinyitáskor)</string>
@@ -3459,6 +3504,7 @@
     <string name="storage_other_apps">Egyéb Android-alkalmazások</string>
     <string name="storage_safe_now">Most felszabadítható</string>
     <string name="storage_safe_hint">Nem használt futtatókörnyezetek, maradványok, régi naplók</string>
+    <string name="storage_safe_hint_protected">A becslés nem tartalmazza a védett, megmaradt játékprefixeket; a tisztítási párbeszédablak mutatja, mi szabadítható fel bekapcsolt védelem mellett.</string>
     <string name="storage_clean_up">Takarítás…</string>
     <string name="storage_session_running">A takarításhoz vagy törléshez állítsd le a munkamenetet. A méretek láthatók maradnak.</string>
     <string name="storage_default_group">Telepítési hely</string>
@@ -3506,6 +3552,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Takarítás</string>
     <string name="storage_clean_up_lede">Itt semmi sem érinti a telepített játékokat vagy a futó letöltéseket.</string>
+    <string name="storage_keep_game_files">Helyi játékfájlok megtartása</string>
+    <string name="storage_keep_game_files_detail">Kihagyja a megmaradt játékprefixeket és shader-gyorsítótárakat. Kapcsold ki, ha ezeket is bele szeretnéd venni a tisztításba.</string>
     <string name="storage_nothing_to_clean">Most nincs mit takarítani.</string>
     <string name="storage_selected">Kijelölve: %1$s · %2$s → %3$s szabadul fel</string>
     <string name="storage_cleaning">Takarítás…</string>
@@ -4054,6 +4102,8 @@
     <string name="session_end_steam_try_x64">Kipróbálhatja a Steam-beállítások → Steam-kliens → x86-64 (kísérleti) lehetőséget. További letöltést igényel, és lassabban futhat.</string>
     <string name="session_end_fex_kernel">Az x86-os programok és az x86-64-es Steam-kliens a FEX-en keresztül futnak, amely nem indítható el, mert az eszköz Linux-kernelje (%1$s) nem teszi elérhetővé a CPU-azonosító regisztereket (hiányzik a cpuid).</string>
     <string name="session_end_vulkan_device">A Linux grafikus illesztőprogram nem talált használható Vulkan-eszközt. Ellenőrizze, hogy a kiválasztott Linux GPU-illesztőprogram támogatja-e ezt a GPU-t.</string>
+    <string name="session_end_gpu_device_lost">A grafikus illesztőprogram nem válaszol (VK_ERROR_DEVICE_LOST). Próbáld kikapcsolni a másolásmentes megjelenítést, vagy korlátozd a képkockasebességet.</string>
+    <string name="session_end_gpu_device_lost_venus">A grafikus illesztőprogram nem válaszol (VK_ERROR_DEVICE_LOST). Próbáld bekapcsolni a Mali (Venus) lehetőséget a beállításban, kikapcsolni a másolásmentes megjelenítést, vagy korlátozni a képkockasebességet.</string>
     <string name="session_end_gpu_unsupported">Ez a munkamenet nem indulhat el, mert ehhez a GPU-hoz nincs kompatibilis Linux Vulkan-illesztőprogram a jelenlegi beállításban. Az Adreno Turnip illesztőprogramok nem tudják engedélyezni a MediaTek/Mali GPU-k támogatását.</string>
     <string name="session_end_inet_blocked">Az Android blokkolja a DroidDeck hálózati hozzáférését, ami a Steam belső helyi kapcsolatait is megakadályozza. Engedélyezze a DroidDeck hálózati vagy mobiladat-hozzáférését az Alkalmazásinformáció menüben, majd próbálja újra.</string>
     <string name="setup_group_memory">Memória</string>
@@ -4291,6 +4341,7 @@
     <string name="wow_chat_voice">Hangalapú gépelés</string>
     <string name="wow_chat_remember">Választás megjegyzése</string>
     <string name="wow_chat_ask">Kérdezzen minden alkalommal</string>
+    <string name="wow_chat_game">Gépelés a játékban</string>
     <string name="wow_chat_send">Küldés</string>
     <string name="wow_chat_listening">Figyelés…</string>
     <string name="wow_chat_voice_unavailable">A hangalapú gépelés nem érhető el ezen az eszközön.</string>
@@ -4703,14 +4754,9 @@
     <string name="drawer_open_steam_qam">Megnyitás</string>
     <string name="report_problem">Hiba jelentése</string>
     <string name="report_problem_hint">Megosztja e munkamenet naplóit hibajelentéshez</string>
-    <string name="drawer_hint_steam">A Vissza megnyitja ezt a menüt · Kétszeri Vissza a Steam menüjét nyitja</string>
-    <string name="drawer_hint">A Vissza megnyitja ezt a menüt</string>
-    <string name="drawer_hint_button">%1$s nyitja meg ezt a menüt</string>
-    <string name="drawer_hint_steam_inverted">Kétszeri Vissza nyitja ezt a menüt · Egyszeri Vissza a Steam menüjét nyitja</string>
     <string name="drawer_corner_tap">Sarokkoppintás nyitja ezt a menüt</string>
     <string name="drawer_docked_menu_controller">A fizikai vezérlők használhatják az alsó képernyőt</string>
     <string name="drawer_corner_tap_hint">Koppintson duplán a jobb felső sarokra; eszközökön, amelyeken nincs Vissza gomb</string>
-    <string name="drawer_handle">Munkamenet menü megnyitása</string>
     <string name="play_needs_you">A beállítások Önre várnak</string>
     <string name="library_accounts">Áruházfiókok</string>
     <string name="library_account_sign_in">Bejelentkezés</string>
@@ -5162,6 +5208,9 @@
     <string name="npu_reset_title">Visszaállítja a %1$s felskálázóját?</string>
     <string name="npu_reset_body">A játék felskálázója ki lesz kapcsolva.</string>
     <string name="npu_recheck">NPU újraellenőrzése</string>
+    <string name="library_non_steam_games">Nem Steames játékok</string>
+    <string name="library_non_steam_game">Nem Steames játék</string>
+    <string name="edit_launch_options_shortcut_hint">Ezeket a beállításokat a Steam tárolja a saját parancsikonjaihoz. A Steamben módosíthatod őket.</string>
     <string name="apps_add_to_steam">Hozzáadás a Steamhez</string>
     <string name="apps_remove_from_steam">Eltávolítás a Steamről</string>
     <string name="apps_steam_pairing_required">Párosítsa a Vezeték nélküli hibakeresést a DroidDeck beállításaiban → Teljesítmény → Memória oldalon, majd indítsa újra a Steamet.</string>
@@ -5216,6 +5265,23 @@
         <item quantity="one">Ez a telepítés %d mentett állapotot elvethet. A fejlődés megőrzéséhez szakítsa meg, töltse be az állapotot, és mentse a játékban. A szokásos játékbeli mentések nem érintettek.</item>
         <item quantity="other">Ez a telepítés %d mentett állapotot elvethet. A fejlődés megőrzéséhez szakítsa meg, töltse be az összes állapotot, és mentse a játékban. A szokásos játékbeli mentések nem érintettek.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Virtuális kontroller rezgése</string>
+    <string name="ctrl_virtual_haptics_hint">A játék fölötti képernyős vezérlőknél is rezeg, az elrendezésszerkesztőben gombonként megadott erősséggel. A második képernyő vezérlői mindig rezegnek.</string>
+    <string name="ctrl_rumble_left_min">Bal motor minimuma</string>
+    <string name="ctrl_rumble_left_max">Bal motor maximuma</string>
+    <string name="ctrl_rumble_right_min">Jobb motor minimuma</string>
+    <string name="ctrl_rumble_right_max">Jobb motor maximuma</string>
+    <string name="ctrl_rumble_min_hint">Felerősíti a gyenge rezgést, hogy érezhető legyen. Tartomány: %1$d–%2$d.</string>
+    <string name="ctrl_rumble_max_hint">Korlátozza a legerősebb rezgést. A 0 kikapcsolja ezt a motort.</string>
+    <string name="input_haptics_title">Gomb rezgése (alapérték %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Rezgés erőssége</string>
+    <string name="input_haptics_strength_hint">A 0 kikapcsolja ennek a gombnak a rezgését</string>
+    <string name="input_haptics_duration">Rezgés időtartama</string>
+    <string name="input_haptics_off">Ki</string>
+    <string name="input_haptics_light">Enyhe</string>
+    <string name="input_haptics_crisp">Éles</string>
+    <string name="input_haptics_heavy">Erős</string>
+    <string name="input_haptics_reset">Alapértelmezett</string>
     <string name="perf_cursor_size">Egérkurzor mérete</string>
     <string name="perf_cursor_size_hint">A Gamescope kurzor méretét módosítja a Steam-munkamenetekben. Az asztali mód a Plasma kurzorméret-beállítását használja. Az új munkamenetekre érvényes.</string>
 </resources>

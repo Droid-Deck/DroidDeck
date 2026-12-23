@@ -449,6 +449,8 @@ static void *next_symbol(const char *name) {
 
 char *dd_cached_realpath(const char *path, char *resolved, char *(*real)(const char *, char *))
     __attribute__((visibility("hidden")));
+char *dd_winelookup_realpath(const char *path, char *resolved, char *(*real)(const char *, char *))
+    __attribute__((weak, visibility("hidden")));
 
 static int caller_in_library(void *caller, const char *library) {
   Dl_info info;
@@ -574,6 +576,8 @@ char *realpath(const char *path, char *resolved) {
   }
   if (real_realpath == NULL) real_realpath = next_symbol("realpath");
   if (real_realpath == NULL) return NULL;
+  if (dd_winelookup_realpath && path && strstr(path, "/dosdevices/"))
+    return dd_winelookup_realpath(path, resolved, real_realpath);
   return dd_cached_realpath(path, resolved, real_realpath);
 }
 

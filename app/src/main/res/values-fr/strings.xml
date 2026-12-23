@@ -298,6 +298,7 @@
     <string name="mode_pen_mouse">Souris</string>
     <string name="mode_pen_touch">Tactile</string>
     <string name="mode_pen_button">Bouton latéral</string>
+    <string name="mode_pen_palm">Rejet de la paume</string>
     <string name="mode_osc">Commandes à l\'écran</string>
     <string name="mode_osc_note">Le mode automatique affiche les commandes à l\'écran lorsqu\'aucune manette n\'est connectée.</string>
     <string name="osc_steam_touch">Tactile Steam (bêta)</string>
@@ -312,6 +313,8 @@
     <string name="mode_controller_steam">Steam Controller</string>
     <string name="mode_controller_ds4">DualShock 4</string>
     <string name="mode_controller_dualsense">DualSense</string>
+    <string name="switch_pro_input">Inverser A/B et X/Y</string>
+    <string name="switch_pro_input_hint">Pour le joueur 1 : choisissez la manette qui envoie A à droite et X en haut. Laissez désactivé pour la disposition Xbox.</string>
     <string name="mode_controller_x360">Manette Xbox 360</string>
     <string name="mode_controller_note">Deck : bouton d\'accès rapide et gyroscope. Steam Controller : idem, avec détection de la prise en main sur les boutons arrière. DualShock 4 et DualSense : gyroscope, et les trackpads servent de pavé tactile. Xbox 360 : utilisez Guide+A pour ouvrir l\'accès rapide.</string>
     <string name="mode_back">Retour</string>
@@ -548,6 +551,7 @@
     <string name="game_settings_default">Par défaut</string>
     <string name="game_settings_default_detail">Remet tout ce qui a été modifié pour ce jeu aux paramètres de l\'application.</string>
     <string name="game_sync_custom">Variables de synchronisation personnalisées</string>
+    <string name="game_locale_title">Région</string>
     <string name="comp_game_proton_live">Le choix de Proton pour %1$s est enregistré et disponible dès maintenant dans Steam.</string>
     <string name="comp_game_proton_next">Le choix de Proton pour %1$s est enregistré. Redémarrez Steam avant de lancer le jeu.</string>
     <string name="comp_game_proton_not_runnable">%1$s ne peut pas utiliser le Proton sélectionné sur cet appareil.</string>
@@ -811,6 +815,15 @@
     <string name="drawer_fxaa">FXAA (lissage des contours)</string>
     <string name="drawer_toon">Contours cartoon</string>
     <string name="drawer_crt">CRT</string>
+    <string name="drawer_crt_classic">Classique</string>
+    <string name="drawer_crt_new_pixie">New Pixie</string>
+    <string name="drawer_crt_guest">Guest Advanced</string>
+    <string name="drawer_crt_lottes">Lottes Mask</string>
+    <string name="drawer_crt_pvm">Sony PVM</string>
+    <string name="drawer_crt_hyllian">Hyllian</string>
+    <string name="drawer_crt_geom">CRT-Geom</string>
+    <string name="drawer_crt_lcd">LCD portable</string>
+    <string name="drawer_crt_curvature">Courbure CRT</string>
     <string name="drawer_ntsc">NTSC</string>
     <string name="drawer_texture">Filtrage des textures</string>
     <string name="drawer_texture_hint">Jeux DirectX 9–11, à partir de leur prochain lancement.</string>
@@ -833,6 +846,8 @@
     <string name="drawer_relative_mouse_off">Désactivé</string>
     <string name="drawer_pc_keyboard">Clavier PC</string>
     <string name="drawer_android_keyboard">Android</string>
+    <string name="drawer_desktop_keyboard">Champs de texte du bureau</string>
+    <string name="drawer_desktop_keyboard_none">Rien</string>
     <string name="drawer_second_screen">Deuxième écran</string>
     <string name="drawer_second_screen_shows">Afficher</string>
     <string name="drawer_android_apps">Applications Android</string>
@@ -889,6 +904,10 @@
     <string name="setup_gpu_untested">GPU non testé</string>
     <string name="setup_gpu_unsupported">GPU non pris en charge</string>
     <string name="setup_gpu_bridged">GPU via le pont Mali</string>
+    <string name="setup_gpu_venus">GPU via Mali (Venus)</string>
+    <string name="setup_gpu_venus_detail">%s via la virtualisation Vulkan Venus</string>
+    <string name="setup_gpu_open_driver">GPU via un pilote libre</string>
+    <string name="setup_gpu_open_driver_detail">%s via le pilote GPU libre sélectionné</string>
     <string name="setup_gpu_detail">%1$s · %2$s</string>
     <string name="setup_gpu_untested_detail">%1$s : %2$s</string>
     <string name="setup_gpu_unsupported_detail">Aucun moteur graphique compatible n’est disponible ; %1$s peut afficher un écran noir.</string>
@@ -981,6 +1000,9 @@
     <string name="setup_home_game_space_first">Dans Ajouter des jeux, réglez DroidDeck sur Inclure</string>
     <string name="setup_orientation">Orientation</string>
     <string name="setup_launcher_orientation">Orientation du lanceur</string>
+    <string name="setup_android_app_display">Écran des applications Android</string>
+    <string name="setup_android_app_display_hint">Utilise l\'écran principal si aucun écran secondaire n\'est disponible.</string>
+    <string name="setup_android_app_display_ask">Demander</string>
     <string name="setup_launcher_orientation_auto">Suivre la rotation de l\'appareil</string>
     <string name="setup_orientation_portrait">Portrait</string>
     <string name="setup_session_orientation">Orientation de la session</string>
@@ -1387,6 +1409,20 @@
     <string name="air_trigger_rate_low">Faible</string>
     <string name="air_trigger_rate_normal">Normale</string>
     <string name="air_trigger_rate_high">Élevée</string>
+    <string name="redmagic_perf_title">Mode de performance</string>
+    <string name="redmagic_perf_leave">Laisser faire RedMagic</string>
+    <string name="redmagic_perf_default">Utiliser la valeur par défaut (%1$s)</string>
+    <string name="redmagic_perf_hint">Le mode de performance de RedMagic pendant qu\'un jeu tourne. Il est rétabli à la fin de la session. Diablo reste dans la surcouche RedMagic.</string>
+    <string name="redmagic_perf_unpaired">Nécessite que le débogage sans fil soit appairé. D\'ici là, le mode est laissé à RedMagic.</string>
+    <string name="redmagic_perf_needs_pairing">Appairage requis</string>
+    <string name="redmagic_app_reading">Lecture du mode de RedMagic…</string>
+    <string name="redmagic_app_held">RedMagic a : %1$s</string>
+    <string name="redmagic_app_other">Valeur propre à RedMagic (%1$s)</string>
+    <string name="redmagic_app_failed">Impossible de lire ou de définir le mode de RedMagic : %1$s</string>
+    <string name="redmagic_live_hint_game">Enregistré pour ce jeu, donc son réglage de lancement change aussi. S\'applique maintenant et est rétabli à la fin de la session.</string>
+    <string name="redmagic_live_hint_default">Aucun jeu n\'est en cours, donc ceci change la valeur par défaut de tous les jeux. S\'applique maintenant.</string>
+    <string name="redmagic_live_diablo">Diablo est activé pour DroidDeck, donc le mode se règle dans la surcouche RedMagic.</string>
+    <string name="redmagic_live_not_listed">RedMagic ne répertorie aucun mode pour DroidDeck, il n\'y a donc rien à changer.</string>
     <string name="ctrl_dead_zone">Zone morte du stick</string>
     <string name="ctrl_steam_button">Bouton Steam</string>
     <string name="ctrl_qam_button">Bouton QAM</string>
@@ -2199,6 +2235,8 @@
     <string name="bottom_bar_show">Afficher la barre</string>
     <string name="bottom_brightness">Luminosité de l’écran inférieur</string>
     <string name="bottom_screen_off">Éteindre l’écran du bas</string>
+    <string name="phone_screen_off">Éteindre cet écran</string>
+    <string name="phone_screen_keep_on">Garder cet écran allumé</string>
     <string name="bottom_page_guides">Guides</string>
     <string name="bottom_guides_no_game">Lancez un jeu pour voir ses guides Steam ici.</string>
     <string name="bottom_guides_continue">Reprendre la lecture</string>
@@ -2603,6 +2641,8 @@
     <string name="cmgr_nightly_replaced">Échec du téléchargement : cette version nightly a peut-être été remplacée par une plus récente. Actualisez la liste et réessayez.</string>
     <string name="cmgr_list_predates_checksums">Cette liste de paquets est antérieure aux sommes de contrôle - actualisez-la et réessayez</string>
     <string name="cmgr_checksum_mismatch">Somme de contrôle incorrecte</string>
+    <string name="cmgr_recovery_mismatch">Impossible de confirmer que ce téléchargement correspond au paquet sélectionné. Supprimez le réglage propre au jeu ou restaurez le composant d’origine avant de télécharger un remplacement.</string>
+    <string name="cmgr_saved_session">Une sauvegarde d’état peut encore utiliser ces fichiers. Chargez chaque sauvegarde d’état, sauvegardez dans le jeu et quittez la session. Réessayez ensuite.</string>
     <string name="sprefs_upscaler_linear">Linéaire</string>
     <string name="sprefs_upscaler_nearest">Plus proche voisin</string>
     <string name="sprefs_upscaler_gsr_quality">Snapdragon GSR (qualité)</string>
@@ -2748,6 +2788,11 @@
     <string name="display_filter_live">S\'applique en direct. Partagé entre Steam et le bureau.</string>
     <string name="display_filter_note">FSR, GSR et NIS s\'appliquent lors de l\'agrandissement de l\'image de la session. « Netteté seule » fonctionne aussi sans agrandissement.</string>
     <string name="display_sharpness">Netteté du filtre</string>
+    <string name="display_desktop_compositor">Compositeur du bureau</string>
+    <string name="display_software_rendering">Forcer le rendu logiciel</string>
+    <string name="display_software_rendering_hint">Activer cette option peut corriger un écran noir ou des erreurs de rendu en mode bureau sur certains appareils, mais peut réduire les performances.</string>
+    <string name="display_software_rendering_locked">Conflit de configuration ; impossible à modifier</string>
+    <string name="display_software_rendering_failed">Impossible de modifier le rendu logiciel</string>
     <string name="display_look_filter">%1$s Règle la mise à l\'échelle sur %2$s.</string>
     <string name="display_match_screen">Adapter à l\'écran (%1$d×%2$d)</string>
     <string name="display_follow_screen">Suivre l\'écran (s\'adapte au pliage et au dépliage)</string>
@@ -3489,6 +3534,7 @@
     <string name="storage_other_apps">Autres applications Android</string>
     <string name="storage_safe_now">Libérable maintenant</string>
     <string name="storage_safe_hint">Environnements d\'exécution inutilisés, résidus, anciens journaux</string>
+    <string name="storage_safe_hint_protected">L’estimation exclut les préfixes de jeux restants protégés ; la fenêtre de nettoyage indique ce qui peut être libéré lorsque la protection est activée.</string>
     <string name="storage_clean_up">Nettoyer…</string>
     <string name="storage_session_running">Arrêtez la session pour nettoyer ou supprimer quoi que ce soit. Les tailles restent affichées.</string>
     <string name="storage_default_group">Emplacement d\'installation</string>
@@ -3536,6 +3582,8 @@
     <string name="storage_legend_app">DroidDeck</string>
     <string name="storage_clean_up_title">Nettoyage</string>
     <string name="storage_clean_up_lede">Rien ici ne touche à vos jeux installés ni aux téléchargements en cours.</string>
+    <string name="storage_keep_game_files">Conserver les fichiers de jeu locaux</string>
+    <string name="storage_keep_game_files_detail">Ignore les préfixes de jeux restants et les caches de shaders. Désactivez cette option pour les inclure dans le nettoyage.</string>
     <string name="storage_nothing_to_clean">Rien à nettoyer pour le moment.</string>
     <string name="storage_selected">Sélectionné : %1$s · %2$s → %3$s libres</string>
     <string name="storage_cleaning">Nettoyage…</string>
@@ -4094,6 +4142,8 @@
     <string name="session_end_steam_sigill">Steam s\'est arrêté sur une instruction illégale (SIGILL). Il peut s\'agir d\'un problème de compatibilité des instructions CPU ou d\'un plantage du client. Partagez les journaux avec les détails de votre appareil.</string>
     <string name="session_end_steam_try_x64">Vous pouvez essayer Paramètres Steam → Client Steam → x86-64 (expérimental). Cela nécessite un téléchargement supplémentaire et peut être plus lent.</string>
     <string name="session_end_vulkan_device">Le pilote graphique Linux n\'a trouvé aucun périphérique Vulkan utilisable. Vérifiez que le pilote GPU Linux sélectionné prend en charge ce GPU.</string>
+    <string name="session_end_gpu_device_lost">Le pilote graphique ne répond plus (VK_ERROR_DEVICE_LOST). Essayez de désactiver l’affichage sans copie ou de limiter la fréquence d’images.</string>
+    <string name="session_end_gpu_device_lost_venus">Le pilote graphique ne répond plus (VK_ERROR_DEVICE_LOST). Essayez d’activer Mali (Venus) dans la configuration, de désactiver l’affichage sans copie ou de limiter la fréquence d’images.</string>
     <string name="session_end_gpu_unsupported">Cette session ne peut pas démarrer, car ce GPU n\'a aucun pilote Vulkan Linux compatible dans la configuration actuelle. Les pilotes Adreno Turnip ne peuvent pas prendre en charge les GPU MediaTek/Mali.</string>
     <string name="session_end_inet_blocked">Android bloque l\'accès réseau de DroidDeck, ce qui empêche aussi les connexions locales internes de Steam. Autorisez l\'accès au réseau ou aux données mobiles pour DroidDeck dans Infos sur l\'appli, puis réessayez.</string>
     <string name="setup_group_memory">Mémoire</string>
@@ -4330,6 +4380,7 @@
     <string name="wow_chat_voice">Saisie vocale</string>
     <string name="wow_chat_remember">Mémoriser ce choix</string>
     <string name="wow_chat_ask">Demander à chaque fois</string>
+    <string name="wow_chat_game">Saisie dans le jeu</string>
     <string name="wow_chat_send">Envoyer</string>
     <string name="wow_chat_listening">Écoute…</string>
     <string name="wow_chat_voice_unavailable">La saisie vocale n\'est pas disponible sur cet appareil.</string>
@@ -4742,14 +4793,9 @@
     <string name="drawer_open_steam_qam">Ouvrir</string>
     <string name="report_problem">Signaler un problème</string>
     <string name="report_problem_hint">Partage les journaux de cette session pour un rapport de bug</string>
-    <string name="drawer_hint_steam">Retour ouvre ce menu · Retour deux fois ouvre le menu de Steam</string>
-    <string name="drawer_hint">Retour ouvre ce menu</string>
-    <string name="drawer_hint_button">%1$s ouvre ce menu</string>
-    <string name="drawer_hint_steam_inverted">Retour deux fois ouvre ce menu · Retour une fois ouvre le menu de Steam</string>
     <string name="drawer_corner_tap">Toucher le coin ouvre ce menu</string>
     <string name="drawer_docked_menu_controller">Les commandes physiques peuvent utiliser l\'écran inférieur</string>
     <string name="drawer_corner_tap_hint">Touchez deux fois le coin en haut à droite, pour les appareils sans bouton Retour</string>
-    <string name="drawer_handle">Ouvrir le menu de session</string>
     <string name="play_needs_you">Des réglages vous attendent</string>
     <string name="library_accounts">Comptes de boutiques</string>
     <string name="library_account_sign_in">Se connecter</string>
@@ -5201,6 +5247,9 @@
     <string name="npu_reset_title">Réinitialiser la mise à l’échelle de %1$s ?</string>
     <string name="npu_reset_body">La mise à l’échelle de ce jeu sera désactivée.</string>
     <string name="npu_recheck">Vérifier à nouveau le NPU</string>
+    <string name="library_non_steam_games">Jeux non-Steam</string>
+    <string name="library_non_steam_game">Jeu non-Steam</string>
+    <string name="edit_launch_options_shortcut_hint">Steam gère ces options pour ses propres raccourcis. Modifiez-les dans Steam.</string>
     <string name="apps_add_to_steam">Ajouter à Steam</string>
     <string name="apps_remove_from_steam">Retirer de Steam</string>
     <string name="apps_steam_pairing_required">Appairez le débogage sans fil dans Paramètres DroidDeck → Performances → Mémoire, puis redémarrez Steam.</string>
@@ -5256,6 +5305,23 @@
         <item quantity="one">Cette installation peut supprimer %d sauvegarde d\'état. Pour conserver votre progression, annulez, chargez la sauvegarde et enregistrez dans le jeu. Les sauvegardes habituelles dans le jeu ne sont pas affectées.</item>
         <item quantity="other">Cette installation peut supprimer %d sauvegardes d\'état. Pour conserver votre progression, annulez, chargez chaque sauvegarde et enregistrez dans le jeu. Les sauvegardes habituelles dans le jeu ne sont pas affectées.</item>
     </plurals>
+    <string name="ctrl_virtual_haptics">Vibration de la manette virtuelle</string>
+    <string name="ctrl_virtual_haptics_hint">Vibre aussi pour les commandes à l\'écran superposées au jeu, avec l\'intensité de chaque bouton définie dans l\'éditeur de disposition. Les commandes du second écran vibrent toujours.</string>
+    <string name="ctrl_rumble_left_min">Minimum du moteur gauche</string>
+    <string name="ctrl_rumble_left_max">Maximum du moteur gauche</string>
+    <string name="ctrl_rumble_right_min">Minimum du moteur droit</string>
+    <string name="ctrl_rumble_right_max">Maximum du moteur droit</string>
+    <string name="ctrl_rumble_min_hint">Renforce les faibles vibrations pour qu\'elles soient perceptibles. Plage de %1$d à %2$d.</string>
+    <string name="ctrl_rumble_max_hint">Limite la vibration la plus forte. 0 désactive ce moteur.</string>
+    <string name="input_haptics_title">Vibration du bouton (par défaut %1$d, %2$d ms)</string>
+    <string name="input_haptics_strength">Intensité de la vibration</string>
+    <string name="input_haptics_strength_hint">0 désactive la vibration de ce bouton</string>
+    <string name="input_haptics_duration">Durée de la vibration</string>
+    <string name="input_haptics_off">Désactivée</string>
+    <string name="input_haptics_light">Légère</string>
+    <string name="input_haptics_crisp">Nette</string>
+    <string name="input_haptics_heavy">Forte</string>
+    <string name="input_haptics_reset">Par défaut</string>
     <string name="perf_cursor_size">Taille du curseur de la souris</string>
     <string name="perf_cursor_size_hint">Modifie la taille du curseur Gamescope dans les sessions Steam. Le mode Bureau utilise le réglage de taille du curseur de Plasma. S’applique aux nouvelles sessions.</string>
 </resources>

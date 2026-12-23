@@ -287,7 +287,8 @@ and what Steam's own logs say: `signedIn` and `signIn` from `connection_log.txt`
 (`lastSuccess`, `lastFailure`, `failing`) from `cloud_log.txt`, where a sync skipped while signed
 out reads `[login=false]`. `warnings` says in words when Steam will not sync. `steam online`,
 `steam offline` and `steam auto` set the mode through the same code the Setup switch runs
-(`OfflineMode.setMode`), which rewrites `loginusers.vdf` and switches a running client. Needs
+(`OfflineMode.setMode`), which rewrites `loginusers.vdf` and switches a running client. `online` also
+claims the fleet's one online slot, see [One online device](device-reservations.md#one-online-device). Needs
 Setup > Developer > droiddeckctl.
 
 `ui` sees every window of the app on every display. `ui click` runs a node's click action, which
@@ -547,6 +548,10 @@ Each session writes `events.jsonl` beside its other artifacts: the lifecycle (`s
 `compositor.started`, `guest.exited`, ...) plus `agent.ready` (the guest agent is up),
 `focus.changed` (the focused app, focusable apps or base-layer order changed),
 `keyboard.changed` (Steam's on-screen keyboard opened or closed) and `agent.launch_requested`.
+On RedMagic phones, `redmagic.mode_set` and `redmagic.mode_put_back` mark the performance mode being
+set for the running game and put back; `redmagic.mode_not_set` and `redmagic.mode_not_put_back` carry
+the reason for the first failed try. `redmagic.mode_kept` means a mode picked in RedMagic's overlay
+between two tries was left alone.
 
 ## UI test tags
 

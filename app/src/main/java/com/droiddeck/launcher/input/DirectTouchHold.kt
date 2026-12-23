@@ -10,6 +10,7 @@ class DirectTouchHold(
     private val slopPx: Float,
     private val listener: PointerGestures.Listener,
     private val touch: Touch,
+    private val sendsAtOnce: () -> Boolean = { false },
 ) {
     interface Touch {
         fun down(pointerId: Int, x: Float, y: Float)
@@ -90,7 +91,7 @@ class DirectTouchHold(
             downX = event.x
             downY = event.y
             downId = event.getPointerId(0)
-            if (holdBehavior == TouchGestureConfig.MOUSE_BEHAVIOR_NONE) forwardDown()
+            if (holdBehavior == TouchGestureConfig.MOUSE_BEHAVIOR_NONE || sendsAtOnce()) forwardDown()
             else handler.postDelayed(hold, delayMs)
             return true
         }
