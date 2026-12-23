@@ -58,7 +58,8 @@ int fstatat(int dirfd, const char *path, struct stat *st, int flags) {
 int statfs(const char *path, struct statfs *out) {
   int (*next)(const char *, struct statfs *) = dlsym(RTLD_NEXT, "statfs");
   int r = next(path, out);
-  if (r == 0 && strstr(path, "/dosdevices/s:")) out->f_type = 0x65735546;
+  const char *tree = strstr(path, "/dosdevices/z:");
+  if (r == 0 && (strstr(path, "/dosdevices/s:") || (tree && strstr(tree, "/library")))) out->f_type = 0x65735546;
   return r;
 }
 """
@@ -316,7 +317,7 @@ class WineLookupTest(unittest.TestCase):
         cls.build.cleanup()
 
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
+        self.temporary = tempfile.TemporaryDirectory(dir="/tmp")
         self.addCleanup(self.temporary.cleanup)
         root = Path(self.temporary.name).resolve()
         self.library = root / "library"
@@ -327,6 +328,7 @@ class WineLookupTest(unittest.TestCase):
         self.devices.mkdir(parents=True)
         (self.devices / "s:").symlink_to(self.library)
         (self.devices / "c:").symlink_to(self.library)
+        (self.devices / "z:").symlink_to(os.path.relpath("/", self.devices))
         self.drive = f"{self.devices}/s:/steamapps/common/Game"
 
     def start(self, files=None, **env):
@@ -628,6 +630,43 @@ class WineLookupTest(unittest.TestCase):
         self.start(DD_NO_WINE_LOOKUP_CACHE="1")
         self.warm()
         self.assertEqual(self.ask(f"{self.drive}/hl2/other"), ("missing", "-", 1))
+
+
+class WholeTreeTest(WineLookupTest):
+    def setUp(self):
+        super().setUp()
+        self.drive = f"{self.devices}/z:{self.game}"
+
+    def test_internal_folders_of_the_same_drive_are_left_alone(self):
+        self.start()
+        self.warm()
+        inside = f"{self.devices}/z:{self.devices.parent}"
+        self.warm(inside)
+        self.assertEqual(self.ask(f"{inside}/other"), ("missing", "-", 1))
+        self.assertEqual(self.ask(f"{self.drive}/hl2/other"), ("missing", "-", 0))
+
+    def test_a_link_to_shared_storage_is_followed_at_once(self):
+        link = self.library.parent / "library-link"
+        link.symlink_to(self.library)
+        self.start()
+        game = f"{self.devices}/z:{link}/steamapps/common/Game"
+        self.warm(game)
+        self.assertEqual(self.ask(f"{game}/hl2/other")[0], "missing")
+        other = self.library.parent / "library-other"
+        (other / "steamapps/common/Game/hl2").mkdir(parents=True)
+        (other / "steamapps/common/Game/hl2/other").write_text("x")
+        link.unlink()
+        link.symlink_to(other)
+        self.assertEqual(self.ask(f"{game}/hl2/other")[0], "file")
+        self.assertEqual(self.ask(f"{game}/hl2/Pak.vpk")[0], "missing")
+
+    def test_shared_storage_found_after_internal_folders(self):
+        self.start()
+        inside = f"{self.devices}/z:{self.devices.parent}"
+        self.warm(inside)
+        for _ in range(4):
+            self.assertEqual(self.ask(f"{self.drive}/hl2/other")[0], "missing")
+        self.assertEqual(self.ask(f"{self.drive}/hl2/other"), ("missing", "-", 0))
 
 
 if __name__ == "__main__":
