@@ -67,6 +67,17 @@ class XboxContentOffersTest {
         assertEquals(emptyList<Any>(), offers(product(addOnId, "Durable", emptyList(), gameId)))
     }
 
+    @Test fun aFailedLookupKeepsTheAddOnsFoundBefore() {
+        val asked = mutableListOf<Int>()
+        val found = XboxContent.collect(List(250) { "id$it" }) { ids ->
+            asked += ids.size
+            if (asked.size == 2) error("offline")
+            listOf(addOn())
+        }
+        assertEquals(listOf(100, 100), asked)
+        assertEquals(1, found.size)
+    }
+
     @Test fun aManifestWithoutAStoreIdAcceptsNoAddOn() {
         val item = offers(addOn()).single().item
         assertFalse(XboxContent.belongs(item.copy(extra = item.extra + ("addOnParent" to "")), manifest().copy(storeId = "")))

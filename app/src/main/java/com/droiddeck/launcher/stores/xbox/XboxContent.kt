@@ -9,6 +9,7 @@ import org.json.JSONObject
 import java.io.File
 
 internal object XboxContent {
+    private const val LOOKUP_IDS = 100
     data class Offer(val item: CatalogItem, val installed: Boolean)
     data class Plan(val base: InstalledStoreGame, val offers: List<Offer>, val error: String? = null)
     var plan by mutableStateOf<Plan?>(null)
@@ -27,14 +28,25 @@ internal object XboxContent {
                 val listed = XboxCatalog.rawProducts(listOf(manifest.storeId) + manifest.related, market)
                 val games = XboxLibraryCache.read(app, account, market)?.games.orEmpty().map { it.id }.toSet()
                 val unlisted = licenses.keys - games - manifest.related.toSet() - manifest.storeId
-                val addOns = runCatching {
-                    XboxCatalog.productBatches(unlisted.toList(), market) { batch -> batch.filter { addOnOf(it, manifest.storeId) } }
-                }.onFailure { StoresState.logLine("Xbox: add-ons could not be looked up (${it.javaClass.simpleName})") }.getOrDefault(emptyList())
+                val named = offers(base, manifest, listed, licenses, market).takeIf { it.isNotEmpty() }?.let { Plan(base, it) }
+                if (named != null) StoresState.post { plan = named }
+                val addOns = collect(unlisted.toList()) { ids ->
+                    XboxCatalog.productBatches(ids, market) { batch -> batch.filter { addOnOf(it, manifest.storeId) } }
+                }
                 val offers = offers(base, manifest, listed + addOns, licenses, market)
-                StoresState.logLine("Xbox: content related=${manifest.related.size} add-ons=${addOns.size} offered=${offers.size}")
-                StoresState.post { plan = Plan(base, offers) }
+                StoresState.logLine("Xbox: content related=${manifest.related.size} checked=${unlisted.size} add-ons=${addOns.size} offered=${offers.size}")
+                StoresState.post { if (named == null || plan === named) plan = Plan(base, offers) }
             } catch (e: Exception) { StoresState.post { plan = Plan(base, emptyList(), e.message ?: "Xbox content could not be loaded.") } }
         }, "xbox-content").start()
+    }
+
+    internal fun collect(ids: List<String>, lookUp: (List<String>) -> List<JSONObject>): List<JSONObject> = buildList {
+        for (group in ids.chunked(LOOKUP_IDS)) {
+            try { addAll(lookUp(group)) } catch (e: Exception) {
+                StoresState.logLine("Xbox: add-ons could not all be looked up (${e.javaClass.simpleName})")
+                break
+            }
+        }
     }
 
     internal fun offers(base: InstalledStoreGame, manifest: XboxManifest.Info, products: List<JSONObject>,
