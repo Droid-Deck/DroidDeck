@@ -272,6 +272,8 @@ def pack_digests(root, name):
             for member in archive:
                 if member.isfile():
                     digests[member.name] = hashlib.sha256(archive.extractfile(member).read()).hexdigest()
+        while process.stdout.read(1 << 16):
+            pass
     finally:
         process.stdout.close()
     if process.wait():

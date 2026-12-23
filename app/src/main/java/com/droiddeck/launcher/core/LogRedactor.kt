@@ -317,12 +317,20 @@ object LogRedactor {
         shouldStop: () -> Boolean = { false },
     ): Boolean = scrubLines(src, out, ::redact, shouldStop)
 
+    private fun hasThreeDots(text: String): Boolean {
+        var dots = 0
+        for (i in 0 until text.length) {
+            if (text[i] == '.' && ++dots >= 3) return true
+        }
+        return false
+    }
+
     fun redactForShare(line: String): String {
         if (line.isEmpty()) return line
         if (line.length > MAX_LINE_LENGTH) return OVERSIZED_LINE
         return try {
             val out = SecretScrub.scrub(redact(line), SecretScrub.Urls.KEEP_PATH, "<redacted:token>")
-            replaceMatches(out, LAN_IPV4, "<lan-address>")
+            if (hasThreeDots(out)) replaceMatches(out, LAN_IPV4, "<lan-address>") else out
         } catch (t: Throwable) {
             "<redaction failed; line withheld>"
         }
