@@ -214,12 +214,15 @@ class AppFilesProvider : DocumentsProvider() {
     private fun realName(f: File): String? = runCatching { f.canonicalFile.name }.getOrNull()
 
     private fun isPrivate(f: File): Boolean {
-        if (f.name == SessionPerformanceLog.FILE || realName(f) == SessionPerformanceLog.FILE ||
-            f.name.endsWith(".opted-out") || realName(f)?.endsWith(".opted-out") == true ||
-            f.name.startsWith(".") && (f.name.endsWith(".recording") || f.name.endsWith(".csv.pending")) ||
-            realName(f)?.let { it.startsWith(".") && (it.endsWith(".recording") || it.endsWith(".csv.pending")) } == true) return true
         val real = runCatching { f.canonicalPath }.getOrNull() ?: return true
         val paths = listOf(f.absoluteFile.normalize().path, real)
+        val inSessionLogs = paths.any { it == sessionLogDirectoryPath || it.startsWith("$sessionLogDirectoryPath/") }
+        if (inSessionLogs && (
+                f.name == SessionPerformanceLog.FILE || realName(f) == SessionPerformanceLog.FILE ||
+                f.name.endsWith(".opted-out") || realName(f)?.endsWith(".opted-out") == true ||
+                f.name.startsWith(".") && (f.name.endsWith(".recording") || f.name.endsWith(".csv.pending")) ||
+                realName(f)?.let { it.startsWith(".") && (it.endsWith(".recording") || it.endsWith(".csv.pending")) } == true
+            )) return true
         return privatePaths.any { p -> paths.any { it == p || it.startsWith("$p/") } }
     }
 
@@ -227,7 +230,8 @@ class AppFilesProvider : DocumentsProvider() {
         if (SessionPerformanceLog.hasReservedMutationUnder(f)) return true
         if (f.isDirectory && SessionPerformanceLog.hasActiveRecordingUnder(f)) return true
         val paths = listOfNotNull(f.absoluteFile.normalize().path, runCatching { f.canonicalPath }.getOrNull())
-        if (paths.any { path -> path.split('/').any { it == SessionPerformanceLog.FILE } }) return true
+        if (paths.any { path -> path == sessionLogDirectoryPath || path.startsWith("$sessionLogDirectoryPath/") } &&
+            paths.any { path -> path.split('/').any { it == SessionPerformanceLog.FILE } }) return true
         if (f.isDirectory && containsBenchmarkArtifact(f)) return true
         return privatePaths.any { p -> paths.any { path -> p.startsWith("$path/") } }
     }
