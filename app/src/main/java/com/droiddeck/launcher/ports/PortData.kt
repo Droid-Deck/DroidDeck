@@ -474,7 +474,7 @@ object PortData {
                 }
                 val taken = plan.move && item.rel !in plan.keep
                 // Before a source is deleted or a whole-folder output is reported repaired, its output must hold the same bytes.
-                if (alreadyCopied(dest, item, record) && ((!taken && !trackRepaired) || sameBytes(item.file, dest))) {
+                if (alreadyCopied(dest, item, record) && ((!taken && !trackRepaired) || sameBytes(item.file, dest, cancelled))) {
                     if (taken && journal != null && !journal.record(item.rel, destKey(dest))) {
                         throw IOException("could not record repaired move path for ${item.rel}")
                     }
@@ -544,22 +544,30 @@ object PortData {
         return c.value
     }
 
-    internal fun sameBytes(a: File, b: File): Boolean = runCatching {
-        if (a.length() != b.length()) return@runCatching false
+    internal fun sameBytes(a: File, b: File, cancelled: () -> Boolean = { false }): Boolean {
+        if (cancelled()) throw InterruptedException()
+        if (a.length() != b.length()) return false
         val x = ByteArray(1 shl 20)
         val y = ByteArray(1 shl 20)
-        a.inputStream().use { ia ->
-            b.inputStream().use { ib ->
-                while (true) {
-                    val n = fill(ia, x)
-                    if (fill(ib, y) != n) return@runCatching false
-                    if (n == 0) return@runCatching true
-                    for (i in 0 until n) if (x[i] != y[i]) return@runCatching false
+        return try {
+            a.inputStream().use { ia ->
+                b.inputStream().use { ib ->
+                    while (true) {
+                        if (cancelled()) throw InterruptedException()
+                        val n = fill(ia, x)
+                        if (fill(ib, y) != n) return false
+                        if (n == 0) return true
+                        for (i in 0 until n) if (x[i] != y[i]) return false
+                    }
+                    @Suppress("UNREACHABLE_CODE") false
                 }
-                @Suppress("UNREACHABLE_CODE") false
             }
+        } catch (e: InterruptedException) {
+            throw e
+        } catch (_: Exception) {
+            false
         }
-    }.getOrDefault(false)
+    }
 
     // Reads until [buf] is full or the stream ends; the count read.
     private fun fill(input: java.io.InputStream, buf: ByteArray): Int {

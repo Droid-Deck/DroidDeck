@@ -284,6 +284,11 @@ class PortsTest {
         )
         assertEquals("GOOD", verifyDst.resolve("GameData/a.bin").readText())
         assertEquals(setOf("GameData/a.bin"), verifyRepaired)
+        // Byte verification honors cancellation promptly.
+        var checks = 0
+        assertThrows(InterruptedException::class.java) {
+            PortData.sameBytes(verifySrc.resolve("GameData/a.bin"), verifyDst.resolve("GameData/a.bin")) { ++checks >= 2 }
+        }
 
         // If the move repair journal cannot be written, the move fails before removing the source file.
         val failSrc = tmp.newFolder("journal-fail-src")
