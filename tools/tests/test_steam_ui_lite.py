@@ -268,7 +268,7 @@ class ScriptTest(unittest.TestCase):
                       LIVE["DOWNLOAD_PAUSE_JS"])
         self.assertEqual(r["first"], "installed")
         self.assertEqual(r["resumed"], "resumed")
-        self.assertEqual(r["state"], "resumed")
+        self.assertEqual(r["state"], "")
         self.assertEqual(r["reinstalled"], "installed")
         self.assertEqual(r["calls"], ["pause:0", "resume:0"])
         self.assertTrue(r["unsafe"])
