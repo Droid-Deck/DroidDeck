@@ -2,6 +2,7 @@ package com.droiddeck.launcher.session
 
 import android.os.SystemClock
 import android.util.Log
+import com.droiddeck.launcher.core.KernelFiles
 import com.droiddeck.launcher.core.SessionPart
 import com.droiddeck.launcher.hud.BottomHudPresence
 import com.droiddeck.launcher.hud.DroidDeckHudHost
@@ -44,7 +45,17 @@ class GpuStatsComponent(
         val format: String,
         val percent: Boolean = false,
         val heartbeat: Boolean = false,
-    )
+    ) {
+        var written: Long? = null
+        var bytes = ByteArray(0)
+    }
+
+    private val nodes = KernelFiles()
+
+    private fun nodeText(path: String): String? {
+        val size = nodes.read(path)
+        return if (size < 0) null else String(nodes.buffer, 0, size)
+    }
 
     fun binds(): List<String> {
         if (!kgsl) return emptyList()
@@ -98,6 +109,7 @@ class GpuStatsComponent(
                 if (!running) break
                 refresh()
             }
+            nodes.close()
         }, "gpu-stats").apply { isDaemon = true; start() }
     }
 
@@ -327,7 +339,7 @@ class GpuStatsComponent(
         var load = 0L
         var windowAt = 0L
         val read = read@{
-            val pair = runCatching { parseBusyPair(File(GPUBUSY).readText()) }.getOrNull()
+            val pair = nodeText(GPUBUSY)?.let(::parseBusyPair)
                 ?: return@read null
             val busy = pair[0]
             val total = pair[1]
@@ -345,7 +357,7 @@ class GpuStatsComponent(
 
     private fun pick(name: String, sources: List<String>, format: String, unit: (Long) -> Long?): Feed? {
         for (source in sources) {
-            val read = { firstNumber(source)?.let(unit) }
+            val read = { nodeText(source)?.let(::parseFirstSignedLong)?.let(unit) }
             if (read() != null) return Feed(File(dir, name), source, read, format)
         }
         return null
@@ -353,12 +365,16 @@ class GpuStatsComponent(
 
     private fun write(feed: Feed, value: Long) {
         try {
-            val text = if (feed.percent) {
-                String.format(Locale.ROOT, feed.format, "$value %")
-            } else {
-                String.format(Locale.ROOT, feed.format, value)
+            if (value != feed.written) {
+                val text = if (feed.percent) {
+                    String.format(Locale.ROOT, feed.format, "$value %")
+                } else {
+                    String.format(Locale.ROOT, feed.format, value)
+                }
+                feed.bytes = text.toByteArray(Charsets.UTF_8)
+                feed.written = value
             }
-            val bytes = text.toByteArray(Charsets.UTF_8)
+            val bytes = feed.bytes
             if (fileMatches(feed.file, bytes, readBuf)) {
                 if (!feed.heartbeat || refreshFreshness(feed.file, HEARTBEAT_MS, force = DroidDeckHudHost.collectingDiagnostics)) {
                     return
@@ -442,9 +458,6 @@ class GpuStatsComponent(
 
         private fun tempSources(): List<String> =
             listOfNotNull("$KGSL/temp", "$KGSL/devfreq/temp", "$QCOM_GPU/temp", LinuxRuntime.gpuTempSource()).distinct()
-
-        private fun firstNumber(path: String): Long? =
-            runCatching { parseFirstSignedLong(File(path).readText()) }.getOrNull()
 
         internal fun parseFirstSignedLong(text: String): Long? {
             val len = text.length
