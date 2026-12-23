@@ -124,7 +124,7 @@ class AppFilesProvider : DocumentsProvider() {
 
     override fun renameDocument(documentId: String, displayName: String): String {
         val file = fileFor(documentId)
-        if (isPrivate(file)) throw FileNotFoundException("$documentId is private")
+        if (holdsPrivate(file)) throw FileNotFoundException("$documentId holds the app's private files")
         val target = File(file.parentFile, displayName.substringAfterLast('/'))
         if (target.exists() || isPrivate(target) || !file.renameTo(target)) throw FileNotFoundException("could not rename $documentId")
         return target.absolutePath
@@ -132,7 +132,7 @@ class AppFilesProvider : DocumentsProvider() {
 
     override fun moveDocument(sourceDocumentId: String, sourceParentDocumentId: String, targetParentDocumentId: String): String {
         val source = fileFor(sourceDocumentId)
-        if (isPrivate(source)) throw FileNotFoundException("$sourceDocumentId is private")
+        if (holdsPrivate(source)) throw FileNotFoundException("$sourceDocumentId holds the app's private files")
         val targetParent = fileFor(targetParentDocumentId)
         if (!targetParent.isDirectory) throw FileNotFoundException("$targetParentDocumentId is not a folder")
         val target = File(targetParent, source.name)
@@ -199,7 +199,7 @@ class AppFilesProvider : DocumentsProvider() {
         val paths = listOfNotNull(f.absoluteFile.normalize().path, runCatching { f.canonicalPath }.getOrNull())
         if (paths.any { path -> path.split('/').any { it == SessionPerformanceLog.FILE } }) return true
         if (f.isDirectory && File(f, SessionPerformanceLog.FILE).exists()) return true
-        return privatePaths.any { p -> File(p).exists() && paths.any { p.startsWith("$it/") } }
+        return privatePaths.any { p -> paths.any { p.startsWith("$it/") } }
     }
 
     private fun addRow(result: MatrixCursor, file: File) {
@@ -209,9 +209,9 @@ class AppFilesProvider : DocumentsProvider() {
         } else if (file.canWrite()) {
             flags = flags or Document.FLAG_SUPPORTS_WRITE
         }
-        if (file.absolutePath != base.absolutePath && file.parentFile?.canWrite() == true) {
-            if (!holdsPrivate(file)) flags = flags or Document.FLAG_SUPPORTS_DELETE or Document.FLAG_SUPPORTS_REMOVE
-            if (!isPrivate(file)) flags = flags or Document.FLAG_SUPPORTS_RENAME or Document.FLAG_SUPPORTS_MOVE
+        if (file.absolutePath != base.absolutePath && file.parentFile?.canWrite() == true && !holdsPrivate(file)) {
+            flags = flags or Document.FLAG_SUPPORTS_DELETE or Document.FLAG_SUPPORTS_RENAME or
+                Document.FLAG_SUPPORTS_MOVE or Document.FLAG_SUPPORTS_REMOVE
         }
         val mime = mimeOf(file)
         if (mime.startsWith("image/")) flags = flags or Document.FLAG_SUPPORTS_THUMBNAIL
@@ -252,7 +252,6 @@ class AppFilesProvider : DocumentsProvider() {
                 File(context.filesDir, "stores"),
                 File(context.cacheDir, "share"),
                 File(context.cacheDir, "diagnostic-exports"),
-                File(context.cacheDir, "benchmark-exports"),
                 File(SessionFiles.logDirectory(context), SessionPerformanceLog.BENCHMARKS_DIR),
                 File(SessionPrefs.steamRoot(context, "arm64"), "config"),
                 File(SessionPrefs.steamRoot(context, "x86_64"), "config"),

@@ -54,6 +54,11 @@ object SessionLogShare {
 
     private fun performanceCsvLocked(context: Context): File? {
         if (!SessionPrefs.performanceBenchmarkLogs(context)) return null
+        val directory = benchmarkExportDir(context).apply {
+            mkdirs()
+            val cutoff = System.currentTimeMillis() - benchmarkExportLifetimeMs
+            listFiles()?.filter { it.isFile && it.lastModified() < cutoff }?.forEach { it.delete() }
+        }
         SessionPerformanceLog.recoverInterrupted(context)
         fun validCandidate(csv: File): File? {
             if (!csv.isFile || !SessionPerformanceLog.isEligibleForSharing(csv)) return null
@@ -75,11 +80,6 @@ object SessionLogShare {
         val standaloneCsvs = standaloneDir.listFiles { file -> file.isFile && file.extension == "csv" }
             ?.mapNotNull(::validCandidate).orEmpty()
         val source = (sessionCsvs + standaloneCsvs).maxByOrNull { it.lastModified() } ?: return null
-        val directory = benchmarkExportDir(context).apply {
-            mkdirs()
-            val cutoff = System.currentTimeMillis() - benchmarkExportLifetimeMs
-            listFiles()?.filter { it.isFile && it.lastModified() < cutoff }?.forEach { it.delete() }
-        }
         val snapshot = File(directory, "performance-benchmark-${System.currentTimeMillis()}-${UUID.randomUUID()}.csv")
         source.copyTo(snapshot, overwrite = false)
         snapshot

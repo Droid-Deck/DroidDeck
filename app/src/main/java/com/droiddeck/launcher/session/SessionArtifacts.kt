@@ -910,7 +910,6 @@ object SessionArtifacts {
     data class ClearResult(val sessionFolders: Int, val benchmarkCsvs: Int)
 
     fun clearAll(context: Context): ClearResult {
-        val benchmarkClearToken = SessionPerformanceLog.clearToken()
         val current = SessionPaths.current()
         val gone = SessionPaths.sessionFolders(context).filter { it != current }
         val sessionBenchmarkFiles = gone.associateWith { folder ->
@@ -923,7 +922,7 @@ object SessionArtifacts {
             if (dir != tools && !dir.exists()) cleared++
         }
         val sessionBenchmarkCsvs = sessionBenchmarkFiles.count { (_, csv) -> csv != null && !csv.exists() }
-        val standaloneBenchmarkCsvs = SessionPerformanceLog.clearStandalone(context, benchmarkClearToken)
+        val standaloneBenchmarkCsvs = SessionPerformanceLog.clearStandalone(context)
         SessionLogShare.clear(context)
         val benchmarkCsvs = sessionBenchmarkCsvs + standaloneBenchmarkCsvs
         Log.i(TAG, "cleared $cleared session folder(s) and $benchmarkCsvs benchmark CSV(s)")
