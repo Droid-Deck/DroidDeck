@@ -984,8 +984,8 @@ object ComponentsManager {
             active.optLong("trialGeneration", -1L) != expectedGeneration ||
             SessionPrefs.componentMode(context, "dxvk") != ComponentUpdates.AUTO ||
             (queued != null && (!queued.optBoolean("auto") || queued.optBoolean("rollback")))) return@synchronized false
+        val selectionGeneration = active.optLong("selectionGeneration", active.optLong("at", -1L) * 1000L)
         if (inUse(context, p)) {
-            val selectionGeneration = active.optLong("selectionGeneration", active.optLong("at", -1L) * 1000L)
             state.sub("queued").sub(p.id).put(comp, JSONObject()
                 .put("kind", if (targetFile == ComponentUpdates.ORIGINAL) "guardedOriginal" else "guardedPackage")
                 .put("file", ".droiddeck-guarded")
@@ -1145,7 +1145,7 @@ object ComponentsManager {
                         val active = state.optJSONObject("active")?.optJSONObject(pid)?.optJSONObject(comp)
                         val expectedSelectionGeneration = q.optLong("rollbackExpectedSelectionGeneration", -1L)
                         val valid = SessionPrefs.componentMode(context, comp) == ComponentUpdates.AUTO &&
-                            active?.optString("file") == q.optString("rollbackExpectedFile") &&
+                            active != null && active.optString("file") == q.optString("rollbackExpectedFile") &&
                             active.optString("protonVersion") == p.version && active.optBoolean("auto") &&
                             active.optLong("trialGeneration", -1L) == q.optLong("guardedExpectedGeneration", -2L) &&
                             expectedSelectionGeneration >= 0L &&
