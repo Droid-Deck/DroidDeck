@@ -1551,8 +1551,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         ) } catch (error: RuntimeException) {
             drawerOpen = false
             padBridge?.setInputEnabled(AuraXrMenu.matchesSession(auraMenuSessionId) && !SessionState.suspended)
-            Log.w(TAG, "Could not create the immersive DroidDeck menu", error)
-            return null
+            throw error
         }
         auraMenuPresentation = presentation
         return try {
@@ -1560,8 +1559,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             presentation
         } catch (error: RuntimeException) {
             presentation.close()
-            Log.w(TAG, "Could not show the immersive DroidDeck menu", error)
-            null
+            throw error
         }
     }
 

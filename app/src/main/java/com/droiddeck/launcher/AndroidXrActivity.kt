@@ -133,16 +133,18 @@ open class AndroidXrActivity : NativeActivity() {
         runOnUiThread {
             synchronized(menuLock) {
                 if (revision != menuRevision || !onXrMenuRequested()) return@synchronized
+                // OpenXR retries an absent host until the first-frame timeout.
                 menuPresentation = runCatching {
                     SessionActivity.openAuraMenu(this, surface, width, height) {
                         if (revision == menuRevision) onXrMenuClosed()
                     }
-                }.onFailure { Log.e("DroidDeckXR", "Could not create the immersive menu", it) }.getOrNull()
-                menuPending = false
-                if (menuPresentation == null) {
+                }.getOrElse {
+                    Log.e("DroidDeckXR", "Could not open the immersive menu", it)
                     menuAvailable = false
                     onXrMenuClosed()
+                    null
                 }
+                menuPending = false
             }
         }
         return false
