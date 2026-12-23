@@ -369,7 +369,7 @@ object ProtonExtras {
                     .onFailure { Log.w(TAG, "installed builds", it) }.isFailure) return
             for (old in older.asReversed()) {
                 if (SessionState.running || heldBySave(context)) break
-                if (runCatching { ComponentsManager.carryOver(context, old, newest) }.onFailure { Log.w(TAG, "components of $old", it) }.isFailure) break
+                if (runCatching { ComponentsManager.carryOver(context, old, newest) }.onFailure { Log.w(TAG, "components of $old", it) }.isFailure) continue
                 if (runCatching { keepUserSettings(context, old, newest) }.onFailure { Log.w(TAG, "user settings of $old", it) }.isFailure) continue
                 if (runCatching { ProtonDefault.moveGames(context, setOf(old), newest) }.onFailure { Log.w(TAG, "per-game picks of $old", it) }.isFailure) continue
                 // the guest finds no default for a deleted build and falls back to DroidDeck-Proton

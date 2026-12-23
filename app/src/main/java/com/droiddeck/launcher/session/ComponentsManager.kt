@@ -2128,7 +2128,7 @@ object ComponentsManager {
             val followsAutoNightly = dxvkAuto && gpu.family == GpuInfo.Family.A6XX &&
                 rule.release == DD_NIGHTLY && rule.file.startsWith("DD-dxvk-")
             val packageMissing = runCatching { missingPackage(context, rule, lookup, fetch) }
-                .getOrElse { "${rule.file}: ${it.message ?: it.javaClass.simpleName}" }
+                .getOrElse { "${rule.file} could not be downloaded: ${it.message ?: it.javaClass.simpleName}" }
             if (packageMissing == null && followsAutoNightly) {
                 val incompatible = targets.filter { target ->
                     ComponentUpdates.needsArm64x(
@@ -2144,7 +2144,7 @@ object ComponentsManager {
                             continue
                         }
                         val fallbackMissing = runCatching { missingPackage(context, fallback, lookup, fetch) }
-                            .getOrElse { "${fallback.file}: ${it.message ?: it.javaClass.simpleName}" }
+                            .getOrElse { "${fallback.file} could not be downloaded: ${it.message ?: it.javaClass.simpleName}" }
                         if (fallbackMissing != null) {
                             lines.add("${target.name}: ${rule.file} is incompatible with its ARM64X DXVK requirements; fallback unavailable: $fallbackMissing")
                             continue
@@ -2207,7 +2207,7 @@ object ComponentsManager {
                         if (needsArm64x) base.autoRule() ?: base else base
                     } ?: continue
                     val fallbackMissing = runCatching { missingPackage(context, fallback, lookup, fetch) }
-                        .getOrElse { error -> "${fallback.file}: ${error.message ?: error.javaClass.simpleName}" }
+                        .getOrElse { error -> "${fallback.file} could not be downloaded: ${error.message ?: error.javaClass.simpleName}" }
                     if (fallbackMissing != null) {
                         fallbackErrors.add(fallbackMissing)
                         continue
