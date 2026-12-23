@@ -14,7 +14,7 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
 +			nCursorScaleHeight = std::max( 1, static_cast<int>(
 +				g_nCursorScaleHeight * (double)g_nOutputHeight / g_nPreferredOutputHeight ) );
 +		}
-+		nSize = nSize * floor(g_nOutputHeight / (float)nCursorScaleHeight);
++		nSize = static_cast<int>( floor( nSize * ( g_nOutputHeight / (double)nCursorScaleHeight ) ) );
  		nSize = std::clamp( nSize, g_nBaseCursorScale, 256 );
  	}
  
