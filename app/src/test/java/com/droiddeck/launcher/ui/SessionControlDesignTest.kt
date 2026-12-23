@@ -153,6 +153,7 @@ class SessionControlDesignTest {
                         onPick = {},
                         gameProfileId = "8400",
                         hasGameOverride = true,
+                        liveProfile = FrameGen.Profile("8400", FrameGen.Mode(FrameGen.ENGINE_ZEROFG, 2)),
                         sessionHost = rememberMenuHost(),
                     )
                 }
@@ -170,6 +171,22 @@ class SessionControlDesignTest {
                 previous = glide.current
             }
         }
+    }
+
+    @Test
+    fun globalPacerCannotBeChangedWhileEditingAnotherGameProfile() {
+        compose.setContent {
+            DroidDeckTheme {
+                FrameGenMenu(
+                    mode = FrameGen.Mode(FrameGen.ENGINE_DDFG, 2),
+                    lossless = Lossless.State.NONE,
+                    onPick = {},
+                    gameProfileId = "8400",
+                )
+            }
+        }
+        compose.onNodeWithText("ZeroPacer (global)", substring = true).assertIsNotEnabled()
+        compose.onNodeWithText("unavailable while editing another game's profile").assertExists()
     }
 
     @Test
