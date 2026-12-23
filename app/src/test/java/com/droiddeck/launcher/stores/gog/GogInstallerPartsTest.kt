@@ -125,4 +125,27 @@ class GogInstallerPartsTest {
         assertEquals(0, GogDownloadManager.installerParts(downloads("""{"installers":[{"os":"linux","manualUrl":"https://example.invalid/x"}]}"""), "1").size)
         assertEquals(0, GogDownloadManager.installerParts(downloads("{}"), "1").size)
     }
+
+    @Test fun installerExtractionDiffReportsOnlyChangedPaths() {
+        val root = kotlin.io.path.createTempDirectory("gog-diff").toFile()
+        try {
+            val untouched = File(root, "other/half.bin").apply { parentFile!!.mkdirs(); writeText("half") }
+            val existing = File(root, "GameData/sub/data.bin").apply { parentFile!!.mkdirs(); writeText("old") }
+            val before = GogDownloadManager.snapshotTree(root)
+
+            File(root, "game.exe").writeText("exe")
+            existing.writeText("repaired-bytes")
+            File(root, ".droiddeck-gog/installed.json").apply { parentFile!!.mkdirs(); writeText("{}") }
+
+            val changed = GogDownloadManager.changedPaths(root, before).toSet()
+            assertTrue("game.exe" in changed)
+            assertTrue("GameData/sub/data.bin" in changed)
+            assertFalse("other" in changed)
+            assertFalse("other/half.bin" in changed)
+            assertFalse(".droiddeck-gog/installed.json" in changed)
+            assertEquals("half", untouched.readText())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

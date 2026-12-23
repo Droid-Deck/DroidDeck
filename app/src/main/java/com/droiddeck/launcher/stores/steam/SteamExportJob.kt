@@ -26,8 +26,11 @@ internal class SteamExportJob(
     private val starting: () -> Unit = {},
 ) : DownloadQueue.DownloadJob {
     private val cancelled = AtomicBoolean(false)
+    @Volatile var writtenPaths: List<String> = emptyList()
+        private set
 
     override fun run(handle: DownloadQueue.JobHandle): String? {
+        writtenPaths = emptyList()
         handle.stage(DownloadStage.MANIFEST)
         if (SteamClient.clientMayRun()) throw IllegalStateException(app.getString(R.string.steam_store_close_steam))
         val signIn = SteamEngine.signIn(app)
@@ -93,7 +96,10 @@ internal class SteamExportJob(
             }
         }
         val result = parse(answer.get())
-        if (succeeded.get() && result.optBoolean("ok", true)) return target.path
+        if (succeeded.get() && result.optBoolean("ok", true)) {
+            writtenPaths = writtenPaths(result)
+            return target.path
+        }
         if (cancelled.get() || result.optString("error") == "cancelled") return null
         throw IllegalStateException(SteamStore.errorText(app, result))
     }
@@ -103,5 +109,12 @@ internal class SteamExportJob(
 
     override fun cancel(deleteFiles: Boolean) {
         cancelled.set(true)
+    }
+
+    companion object {
+        internal fun writtenPaths(result: JSONObject): List<String> {
+            val files = result.optJSONArray("files") ?: return emptyList()
+            return (0 until files.length()).mapNotNull { files.optString(it).takeIf(String::isNotEmpty) }
+        }
     }
 }

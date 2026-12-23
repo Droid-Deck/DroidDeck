@@ -15,8 +15,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 internal class GogExportJob(private val app: Context, private val item: CatalogItem, private val folder: File, private val starting: () -> Unit = {}) : DownloadQueue.DownloadJob {
     private val cancelled = AtomicBoolean(false)
+    @Volatile var writtenPaths: List<String> = emptyList()
+        private set
 
     override fun run(handle: DownloadQueue.JobHandle): String? {
+        writtenPaths = emptyList()
         handle.stage(DownloadStage.MANIFEST)
         val fresh = folder.list().isNullOrEmpty()
         if (!folder.isDirectory && !folder.mkdirs()) throw IllegalStateException("could not create $folder")
@@ -26,7 +29,7 @@ internal class GogExportJob(private val app: Context, private val item: CatalogI
         val writing = AtomicBoolean(false)
         fun write() { if (!writing.get()) { starting(); writing.set(true) } }
         if (fresh) write()
-        GogDownloadManager.install(app, game, folder, object : GogDownloadManager.Callback {
+        val result = GogDownloadManager.install(app, game, folder, object : GogDownloadManager.Callback {
             override fun onProgress(message: String, pct: Int) {
                 when {
                     message.startsWith("Finishing") || message.startsWith("Extracting") -> { write(); handle.stage(DownloadStage.INSTALL, message) }
@@ -48,6 +51,7 @@ internal class GogExportJob(private val app: Context, private val item: CatalogI
         }, cancelled, language) ?: return null
         if (cancelled.get()) return null
         File(folder, ".gog_chunks").deleteRecursively()
+        writtenPaths = result.writtenPaths
         return folder.path
     }
 

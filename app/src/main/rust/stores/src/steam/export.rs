@@ -10,6 +10,7 @@ use crate::steam::depot_config::DepotConfigStore;
 use crate::steam::depot_downloader::{download_prepared_with, prepare_depot_on_branch, DepotError, PreparedDepot};
 use crate::steam::install::{build_plan_for, Events, DEFAULT_MAX_WORKERS, PHASE_DOWNLOADING, PHASE_PREPARING};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -192,8 +193,8 @@ pub fn run(session: &crate::steam::session::Session, req: &ExportRequest, cancel
         .filter(|f| !f.linktarget.is_empty())
         .map(|f| (f.filename.replace('\\', "/"), f.linktarget.clone()))
         .collect();
-    let (copied, skipped) = match materialize_links(&req.target_dir, &links, cancel) {
-        Ok(counts) => counts,
+    let materialized = match materialize_links_with_paths(&req.target_dir, &links, cancel) {
+        Ok(result) => result,
         // The journal and verified chunks can be reused when retrying the links.
         Err(err) if cancelled() => {
             log(&format!("export: links stopped: {err}"));
@@ -201,18 +202,56 @@ pub fn run(session: &crate::steam::session::Session, req: &ExportRequest, cancel
         }
         Err(err) => return fail(format!("links: {err}")),
     };
-    if skipped > 0 {
-        log(&format!("export: {skipped} link(s) point outside the game or nowhere; left out"));
+    if materialized.skipped > 0 {
+        log(&format!("export: {} link(s) point outside the game or nowhere; left out", materialized.skipped));
     }
+    let mut written = collect_manifest_paths(&prepared);
+    written.extend(materialized.written);
+    let files: Vec<String> = written.into_iter().collect();
     journal.discard();
     json!({
         "ok": true,
         "path": req.target_dir.display().to_string(),
         "bytes": total,
         "buildId": plan.build_id,
-        "linksCopied": copied,
-        "linksSkipped": skipped,
+        "linksCopied": materialized.copied,
+        "linksSkipped": materialized.skipped,
+        "files": files,
     })
+}
+
+fn normalize_rel(raw: &str) -> Option<String> {
+    let rel = raw.replace('\\', "/");
+    if !crate::steam::depot_writer::path_is_safe(&rel) {
+        return None;
+    }
+    let parts: Vec<String> = Path::new(&rel)
+        .components()
+        .filter_map(|c| match c {
+            Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect();
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("/"))
+    }
+}
+
+fn collect_manifest_paths(prepared: &[PreparedDepot]) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for depot in prepared {
+        for file in &depot.manifest.files {
+            if !file.linktarget.is_empty() {
+                continue;
+            }
+            if let Some(rel) = normalize_rel(&file.filename) {
+                out.insert(rel);
+            }
+        }
+    }
+    out
 }
 
 /// Where a link inside `root` at `link` (relative) pointing at `target` resolves, still relative to
@@ -241,19 +280,28 @@ fn cancelled_error() -> io::Error {
     io::Error::new(io::ErrorKind::Interrupted, "cancelled")
 }
 
-fn copy_tree(from: &Path, to: &Path, cancel: &AtomicBool) -> io::Result<()> {
+fn copy_tree(from: &Path, to: &Path, rel: &Path, written: &mut Vec<String>, cancel: &AtomicBool) -> io::Result<()> {
     if cancel.load(Ordering::Relaxed) {
         return Err(cancelled_error());
     }
     if from.is_dir() {
         fs::create_dir_all(to)?;
+        if let Some(norm) = normalize_rel(&rel.to_string_lossy()) {
+            written.push(norm);
+        }
         for entry in fs::read_dir(from)? {
             let entry = entry?;
             // A link inside what is copied could lead out of the export; the depot's own links are written separately.
             if entry.file_type()?.is_symlink() {
                 continue;
             }
-            copy_tree(&entry.path(), &to.join(entry.file_name()), cancel)?;
+            copy_tree(
+                &entry.path(),
+                &to.join(entry.file_name()),
+                &rel.join(entry.file_name()),
+                written,
+                cancel,
+            )?;
         }
         Ok(())
     } else {
@@ -273,8 +321,17 @@ fn copy_tree(from: &Path, to: &Path, cancel: &AtomicBool) -> io::Result<()> {
             }
             io::Write::write_all(&mut output, &buf[..n])?;
         }
+        if let Some(norm) = normalize_rel(&rel.to_string_lossy()) {
+            written.push(norm);
+        }
         Ok(())
     }
+}
+
+pub struct MaterializedLinks {
+    pub copied: usize,
+    pub skipped: usize,
+    pub written: BTreeSet<String>,
 }
 
 /// Writes each link as a copy of what it points to. A link may point at another link (macOS frameworks:
@@ -284,6 +341,11 @@ fn copy_tree(from: &Path, to: &Path, cancel: &AtomicBool) -> io::Result<()> {
 /// whose target contains the link itself (`alias -> .`) can't be copied finitely and is left out. Returns the links
 /// copied and those left out (outside the folder, nowhere, or self-containing); an I/O error or cancellation stops it.
 pub fn materialize_links(root: &Path, links: &[(String, String)], cancel: &AtomicBool) -> io::Result<(usize, usize)> {
+    let result = materialize_links_with_paths(root, links, cancel)?;
+    Ok((result.copied, result.skipped))
+}
+
+pub fn materialize_links_with_paths(root: &Path, links: &[(String, String)], cancel: &AtomicBool) -> io::Result<MaterializedLinks> {
     let mut pending: Vec<(&str, PathBuf)> = Vec::new();
     let mut skipped = 0;
     for (link, target) in links {
@@ -294,6 +356,7 @@ pub fn materialize_links(root: &Path, links: &[(String, String)], cancel: &Atomi
     }
     // A link is copied only once every link inside what it points at has been, so chains resolve to final bytes.
     let mut done: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut written: BTreeSet<String> = BTreeSet::new();
     let mut copied = 0;
     loop {
         if cancel.load(Ordering::Relaxed) {
@@ -324,7 +387,8 @@ pub fn materialize_links(root: &Path, links: &[(String, String)], cancel: &Atomi
                 .map(|n| dest.with_file_name(format!(".{base}.dd-link-{}-{n}", std::process::id())))
                 .find(|p| fs::symlink_metadata(p).is_err())
                 .expect("a free staging name");
-            if let Err(e) = copy_tree(&source, &temp, cancel) {
+            let mut link_written = Vec::new();
+            if let Err(e) = copy_tree(&source, &temp, Path::new(link), &mut link_written, cancel) {
                 let _ = fs::remove_dir_all(&temp);
                 let _ = fs::remove_file(&temp);
                 return Err(e);
@@ -340,6 +404,7 @@ pub fn materialize_links(root: &Path, links: &[(String, String)], cancel: &Atomi
                 let _ = fs::remove_file(&temp);
                 return Err(e);
             }
+            written.extend(link_written);
             done.insert(link.to_string());
             copied += 1;
             pending.remove(i);
@@ -370,7 +435,7 @@ pub fn materialize_links(root: &Path, links: &[(String, String)], cancel: &Atomi
         return Err(cancelled_error());
     }
     skipped += pending.len();
-    Ok((copied, skipped))
+    Ok(MaterializedLinks { copied, skipped, written })
 }
 
 #[cfg(test)]
@@ -500,5 +565,28 @@ mod tests {
         claim_target(&base, 7, &target, &b).unwrap();
         assert!(!a.exists());
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn materialized_links_report_only_written_paths() {
+        let root = std::env::temp_dir().join(format!("dd-export7-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("A/sub")).unwrap();
+        fs::write(root.join("A/sub/bin"), b"a").unwrap();
+        fs::create_dir_all(root.join("untouched")).unwrap();
+        fs::write(root.join("untouched/half"), b"x").unwrap();
+        let links = vec![
+            ("CopyDir".to_string(), "A".to_string()),
+            ("Skipped".to_string(), "missing".to_string()),
+        ];
+        let result = materialize_links_with_paths(&root, &links, &AtomicBool::new(false)).unwrap();
+        assert_eq!((result.copied, result.skipped), (1, 1));
+        assert!(result.written.contains("CopyDir"));
+        assert!(result.written.contains("CopyDir/sub"));
+        assert!(result.written.contains("CopyDir/sub/bin"));
+        assert!(!result.written.contains("Skipped"));
+        assert!(!result.written.contains("untouched"));
+        assert!(!result.written.contains("untouched/half"));
+        let _ = fs::remove_dir_all(&root);
     }
 }

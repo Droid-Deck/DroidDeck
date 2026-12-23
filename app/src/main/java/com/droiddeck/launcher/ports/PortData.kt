@@ -220,6 +220,50 @@ object PortData {
         }
     }
 
+    private fun pathId(file: File): String = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+
+    internal fun repairedFile(record: File?): File? = record?.let { File(it.parentFile, it.name + ".repaired") }
+
+    private fun readRepaired(record: File?, source: File, target: File): Set<String> {
+        val file = repairedFile(record) ?: return emptySet()
+        return runCatching {
+            val json = org.json.JSONObject(file.readText())
+            if (json.optString("source") != pathId(source) || json.optString("target") != pathId(target)) return emptySet()
+            val paths = json.optJSONArray("paths") ?: return emptySet()
+            val out = HashSet<String>(paths.length())
+            for (i in 0 until paths.length()) {
+                val rel = paths.optString(i).replace('\\', '/')
+                val parts = rel.split('/').filter { it.isNotEmpty() && it != "." }
+                if (parts.isEmpty() || parts.any { it == ".." }) continue
+                val dest = parts.fold(target.absoluteFile) { acc, part -> File(acc, part) }
+                if (inside(dest, target) && Files.isRegularFile(dest.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) out += parts.joinToString("/")
+            }
+            out
+        }.getOrDefault(emptySet())
+    }
+
+    private fun writeRepaired(record: File?, source: File, target: File, paths: Set<String>) {
+        val file = repairedFile(record) ?: return
+        runCatching {
+            file.parentFile?.mkdirs()
+            val tmp = File(file.parentFile, file.name + ".tmp")
+            val json = org.json.JSONObject()
+                .put("source", pathId(source))
+                .put("target", pathId(target))
+                .put("paths", org.json.JSONArray(paths.sorted()))
+            tmp.writeText(json.toString())
+            Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
+    internal fun clearRepaired(record: File?) {
+        val file = repairedFile(record) ?: return
+        runCatching {
+            file.delete()
+            File(file.parentFile, file.name + ".tmp").delete()
+        }
+    }
+
     private fun reserveZipName(dest: File): File {
         for (index in 1..1000) {
             val candidate = if (index == 1) dest else File(dest.parentFile, "${dest.nameWithoutExtension} ($index).zip")
@@ -255,15 +299,20 @@ object PortData {
     }
 
     fun copy(plan: Plan, cancelled: () -> Boolean = { false }, starting: () -> Unit = {},
-             keepExistingZip: Boolean = false, progress: (Progress) -> Unit = {}): File {
+             keepExistingZip: Boolean = false, onRepaired: (Set<String>) -> Unit = {}, progress: (Progress) -> Unit = {}): File {
         // A move must be able to find the same published archive when cleanup resumes.
         require(!keepExistingZip || (plan.shape == Shape.ZIP && !plan.move))
         val out = if (plan.shape == Shape.ZIP) plan.zipFile else plan.target
         if (overlaps(plan.source, out)) throw Overlap()
+        val trackRepaired = plan.shape == Shape.FOLDER && plan.only.isEmpty()
+        val savedRepaired = if (trackRepaired) readRepaired(plan.record, plan.source, plan.target) else emptySet()
         val list = if (plan.move && plan.only.isEmpty() && !plan.source.exists()) emptyList() else files(plan)
         // A stopped move may already have taken every file; what it left in the target is the result.
         if (list.isEmpty()) {
-            if (plan.move && plan.result.exists()) return plan.result
+            if (plan.move && plan.result.exists()) {
+                if (trackRepaired) onRepaired(savedRepaired)
+                return plan.result
+            }
             throw IOException("no files in ${plan.source}")
         }
         // OpenSA2's non-destructive ZIP path: validate the exact planned entries, including selected-only copies.
@@ -313,7 +362,17 @@ object PortData {
         starting()
         if (!plan.target.isDirectory && !plan.target.mkdirs()) throw IOException("could not create ${plan.target}")
         val record = readRecord(plan.record)
+        val repaired = if (trackRepaired) savedRepaired.toMutableSet() else mutableSetOf()
+        if (trackRepaired && savedRepaired.isEmpty()) clearRepaired(plan.record)
         var unsaved = 0
+        var unsavedRepaired = 0
+        fun noteRepaired(rel: String) {
+            if (!trackRepaired) return
+            if (repaired.add(rel) && plan.move && ++unsavedRepaired >= 50) {
+                writeRepaired(plan.record, plan.source, plan.target, repaired)
+                unsavedRepaired = 0
+            }
+        }
         try {
             for (item in list) {
                 if (cancelled()) throw InterruptedException()
@@ -329,12 +388,14 @@ object PortData {
                 // Before a source is deleted, its output must hold the same bytes, not only the same size.
                 if (alreadyCopied(dest, item, record) && (!taken || sameBytes(item.file, dest))) {
                     if (taken) remove(item.file)
+                    noteRepaired(item.rel)
                     done += item.size; progress(Progress(done, total, item.rel)); continue
                 }
                 // Forget the old output before replacing it, so a stop between the two can't vouch for the new bytes.
                 if (record.remove(item.rel) != null) writeRecord(plan.record, record)
                 // On one volume a move is a rename: instant, and the file is never in two places.
                 if (taken && rename(item.file, dest)) {
+                    noteRepaired(item.rel)
                     done += item.size; progress(Progress(done, total, item.rel))
                     if (cancelled()) throw InterruptedException()
                     continue
@@ -349,13 +410,18 @@ object PortData {
                 dest.setLastModified(item.file.lastModified())
                 record[item.rel] = before
                 if (++unsaved >= 50) { writeRecord(plan.record, record); unsaved = 0 }
+                noteRepaired(item.rel)
                 // Taken from the source only once its copy is in place, so a stop never loses a file.
                 if (taken) remove(item.file)
             }
         } finally {
             writeRecord(plan.record, record)
+            if (trackRepaired && plan.move && unsavedRepaired > 0) {
+                writeRepaired(plan.record, plan.source, plan.target, repaired)
+            }
         }
         if (plan.move) pruneEmpty(plan)
+        if (trackRepaired) onRepaired(repaired)
         return plan.result
     }
 

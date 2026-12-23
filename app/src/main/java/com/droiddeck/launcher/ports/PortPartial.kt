@@ -42,17 +42,32 @@ internal object PortPartial {
         path: String,
         folder: Boolean = false,
         repaired: Set<File> = emptySet(),
-        clearSubtree: Boolean = false,
     ): Set<String> {
         val file = File(path).absoluteFile
         val exact = if (folder) repaired.mapTo(HashSet()) { it.absoluteFile } else emptySet()
         val cleared = paths.filterNotTo(HashSet()) { mark ->
             val target = readyPath(mark) ?: File(mark)
-            target == file || target in exact || (folder && clearSubtree && beneath(target, file))
+            target == file || target in exact
         }
         return if (isPartial(cleared, file.path)) {
             cleared + ((if (folder) FOLDER_READY else FILE_READY) + file.path)
         } else cleared
+    }
+
+    // Expands relative paths written beneath [root] to each written path and its ancestor folders under [root].
+    fun repairedPaths(root: File, relPaths: Iterable<String>): Set<File> {
+        val base = root.absoluteFile
+        val out = HashSet<File>()
+        for (raw in relPaths) {
+            val parts = raw.replace('\\', '/').split('/').filter { it.isNotEmpty() && it != "." }
+            if (parts.isEmpty() || parts.any { it == ".." }) continue
+            var cur = base
+            for (part in parts) {
+                cur = File(cur, part)
+                out += cur
+            }
+        }
+        return out
     }
 
     fun prune(paths: Set<String>, keep: (File) -> Boolean): Set<String> {

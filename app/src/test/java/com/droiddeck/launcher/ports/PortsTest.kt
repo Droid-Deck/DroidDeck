@@ -98,10 +98,174 @@ class PortsTest {
         shadowOf(android.os.Looper.getMainLooper()).idle()
         assertFalse(PortsState.isPartial(nested.path))
         assertTrue(PortsState.isPartial(untouched.path))
-        PortsState.markDelivered(app, key, target.path, clearSubtree = true)
+        assertFalse(PortsState.deliveredAny("folder-only", listOf(need), apk))
+        PortsState.markDelivered(app, PortsState.deliveryKey("nested-other", null), untouched.path)
         shadowOf(android.os.Looper.getMainLooper()).idle()
         assertTrue(PortsState.deliveredAny("folder-only", listOf(need), apk))
         assertTrue(PortMatch.holdsGame(target, need) { PortPartial.isTreePartial(PortsState.partial, it) })
+    }
+
+    @Test fun retriedInterruptedMoveClearsRepairedFoldersAcrossAttempts() {
+        val app = RuntimeEnvironment.getApplication()
+        val looper = shadowOf(android.os.Looper.getMainLooper())
+        val port = ports().first()
+        val need = PortCatalog.DataNeed("folder", "Steam", "", PortCatalog.Delivery.IN_APP_PICKER,
+            null, null, false, names = listOf("GameData"), wholeFolder = true)
+        val apk = port.apks.first()
+        val key = PortsState.deliveryKey("retried-move", need)
+
+        val source = tmp.newFolder("move-src")
+        source.resolve("GameData/first").mkdirs()
+        source.resolve("GameData/first/a.bin").writeText("first")
+        source.resolve("GameData/second").mkdirs()
+        source.resolve("GameData/second/b.bin").writeText("second")
+        val target = tmp.newFolder("move-target")
+        val firstDir = target.resolve("GameData/first").apply { mkdirs() }
+        val secondDir = target.resolve("GameData/second").apply { mkdirs() }
+        val untouchedDir = target.resolve("GameData/other").apply { mkdirs() }
+        PortsState.markPartial(app, firstDir.path)
+        PortsState.markPartial(app, secondDir.path)
+        PortsState.markPartial(app, untouchedDir.path)
+        looper.idle()
+
+        val record = File(tmp.root, "move-record.json")
+        val plan = PortData.plan(port, need, source, target, PortData.Shape.FOLDER, record = record, move = true)
+        var stop = false
+        assertThrows(InterruptedException::class.java) {
+            PortData.copy(plan, { stop }, starting = { PortsState.markPartial(app, target.path) }) { stop = true }
+        }
+        assertFalse(source.resolve("GameData/first/a.bin").exists())
+        assertTrue(source.resolve("GameData/second/b.bin").exists())
+        assertTrue(PortData.repairedFile(record)!!.isFile)
+
+        // A different source copying into the same target must not inherit the first source's saved paths.
+        val foreignSource = tmp.newFolder("foreign-src").apply { resolve("only.bin").writeText("x") }
+        val foreignRecord = File(tmp.root, "foreign-record.json")
+        PortData.repairedFile(record)!!.copyTo(PortData.repairedFile(foreignRecord)!!, overwrite = true)
+        var foreignRepaired = emptySet<String>()
+        PortData.copy(
+            PortData.plan(port, need, foreignSource, target, PortData.Shape.FOLDER, record = foreignRecord, move = false),
+            onRepaired = { foreignRepaired = it },
+        )
+        assertEquals(setOf("only.bin"), foreignRepaired)
+        assertFalse(PortData.repairedFile(foreignRecord)!!.exists())
+
+        // Retrying the interrupted move clears both folders repaired across the two attempts, leaving untouched partial.
+        var repaired = emptySet<String>()
+        PortData.copy(
+            PortData.plan(port, need, source, target, PortData.Shape.FOLDER, record = record, move = true),
+            starting = { PortsState.markPartial(app, target.path) },
+            onRepaired = { repaired = it },
+        )
+        assertEquals(setOf("GameData/first/a.bin", "GameData/second/b.bin"), repaired)
+        PortsState.markDelivered(app, key, target.path, PortPartial.repairedPaths(target, repaired))
+        PortData.clearRepaired(record)
+        looper.idle()
+        assertFalse(PortData.repairedFile(record)!!.exists())
+        assertFalse(PortsState.isPartial(target.path))
+        assertFalse(PortsState.isPartial(firstDir.path))
+        assertFalse(PortsState.isPartial(secondDir.path))
+        assertTrue(PortsState.isPartial(untouchedDir.path))
+        assertFalse(PortsState.deliveredAny("retried-move", listOf(need), apk))
+        PortsState.markDelivered(app, PortsState.deliveryKey("other-nested", null), untouchedDir.path)
+        looper.idle()
+        assertTrue(PortsState.deliveredAny("retried-move", listOf(need), apk))
+
+        // Retrying after a move emptied the source but stopped before markDelivered still clears its repaired folders.
+        val source2 = tmp.newFolder("move-src-2")
+        source2.resolve("GameData/done").mkdirs()
+        source2.resolve("GameData/done/c.bin").writeText("third")
+        val target2 = tmp.newFolder("move-target-2")
+        val doneDir = target2.resolve("GameData/done").apply { mkdirs() }
+        val key2 = PortsState.deliveryKey("retried-move-empty", need)
+        PortsState.markPartial(app, doneDir.path)
+        val record2 = File(tmp.root, "move-record-2.json")
+        PortData.copy(
+            PortData.plan(port, need, source2, target2, PortData.Shape.FOLDER, record = record2, move = true),
+            starting = { PortsState.markPartial(app, target2.path) },
+        )
+        assertFalse(source2.exists())
+        var repairedAfterEmpty = emptySet<String>()
+        PortData.copy(
+            PortData.plan(port, need, source2, target2, PortData.Shape.FOLDER, record = record2, move = true),
+            onRepaired = { repairedAfterEmpty = it },
+        )
+        assertEquals(setOf("GameData/done/c.bin"), repairedAfterEmpty)
+        PortsState.markDelivered(app, key2, target2.path, PortPartial.repairedPaths(target2, repairedAfterEmpty))
+        PortData.clearRepaired(record2)
+        looper.idle()
+        assertFalse(PortsState.isPartial(doneDir.path))
+        assertTrue(PortsState.deliveredAny("retried-move-empty", listOf(need), apk))
+    }
+
+    @Test fun storeExportClearsOnlyWrittenPathsAndPreservesUntouchedNestedDeliveries() {
+        val app = RuntimeEnvironment.getApplication()
+        val looper = shadowOf(android.os.Looper.getMainLooper())
+        val port = ports().first()
+        val need = PortCatalog.DataNeed("folder", "Steam", "", PortCatalog.Delivery.IN_APP_PICKER,
+            null, null, false, names = listOf("GameData"), wholeFolder = true)
+        val apk = port.apks.first()
+        val target = tmp.newFolder("store-export-target")
+        val repairedDir = target.resolve("GameData/sub").apply { mkdirs() }
+        val untouchedDir = target.resolve("GameData/other").apply { mkdirs() }
+        PortsState.markPartial(app, repairedDir.path)
+        PortsState.markPartial(app, untouchedDir.path)
+        looper.idle()
+
+        val key = PortsState.deliveryKey("store-export-port", need)
+        val handle = DownloadQueue.JobHandle("store-export-port", java.util.concurrent.atomic.AtomicBoolean())
+
+        // A cancelled export leaves both pre-existing partial marks intact and marks target partial.
+        val cancelledJob = PortsState.storeExportJob(app, "store-export-port", key, target) { starting ->
+            var written = emptyList<String>()
+            val inner = object : DownloadQueue.DownloadJob {
+                override fun run(handle: DownloadQueue.JobHandle): String? {
+                    starting()
+                    written = listOf("GameData/sub/data.cpk")
+                    return null
+                }
+                override fun cancel(deleteFiles: Boolean) {}
+            }
+            inner to { written }
+        }
+        assertNull(cancelledJob.run(handle))
+        looper.idle()
+        assertTrue(PortsState.isPartial(target.path))
+        assertTrue(PortsState.isPartial(repairedDir.path))
+        assertTrue(PortsState.isPartial(untouchedDir.path))
+
+        // A completed export clears only what it wrote, keeping the untouched nested delivery partial.
+        val completedJob = PortsState.storeExportJob(app, "store-export-port", key, target) { starting ->
+            var written = emptyList<String>()
+            val inner = object : DownloadQueue.DownloadJob {
+                override fun run(handle: DownloadQueue.JobHandle): String {
+                    starting()
+                    target.resolve("GameData/sub/data.cpk").writeText("ok")
+                    target.resolve("game.exe").writeText("exe")
+                    written = listOf("game.exe", "GameData\\sub\\data.cpk")
+                    return target.path
+                }
+                override fun cancel(deleteFiles: Boolean) {}
+            }
+            inner to { written }
+        }
+        assertEquals(target.path, completedJob.run(handle))
+        looper.idle()
+        assertFalse(PortsState.isPartial(target.path))
+        assertFalse(PortsState.isPartial(repairedDir.path))
+        assertTrue(PortsState.isPartial(untouchedDir.path))
+        assertFalse(PortsState.deliveredAny("store-export-port", listOf(need), apk))
+        PortsState.markDelivered(app, PortsState.deliveryKey("nested-export", null), untouchedDir.path)
+        looper.idle()
+        assertTrue(PortsState.deliveredAny("store-export-port", listOf(need), apk))
+
+        assertEquals(
+            listOf("game.exe", "GameData/sub/data.cpk"),
+            com.droiddeck.launcher.stores.steam.SteamExportJob.writtenPaths(
+                JSONObject("""{"ok":true,"files":["game.exe","GameData/sub/data.cpk"]}""")
+            ),
+        )
+        assertTrue(com.droiddeck.launcher.stores.steam.SteamExportJob.writtenPaths(JSONObject("""{"ok":true}""")).isEmpty())
     }
 
     @get:Rule val tmp = TemporaryFolder()
