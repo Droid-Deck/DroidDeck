@@ -17,7 +17,8 @@ internal object XboxContent {
     private val request = java.util.concurrent.atomic.AtomicInteger()
     fun dismiss() { begin(); plan = null }
     internal fun begin(): Int = request.incrementAndGet()
-    internal fun show(asked: Int, answer: Plan) { if (request.get() == asked) plan = answer }
+    internal fun current(asked: Int): Boolean = request.get() == asked
+    internal fun show(asked: Int, answer: Plan) { if (current(asked)) plan = answer }
 
     fun manage(context: Context, base: InstalledStoreGame) {
         val app = context.applicationContext
@@ -32,9 +33,12 @@ internal object XboxContent {
                 val listed = XboxCatalog.rawProducts(listOf(manifest.storeId) + manifest.related, market)
                 val games = XboxLibraryCache.read(app, account, market)?.games.orEmpty().map { it.id }.toSet()
                 val unlisted = licenses.keys - games - manifest.related.toSet() - manifest.storeId
-                val named = offers(base, manifest, listed, licenses, market).takeIf { it.isNotEmpty() }?.let { Plan(base, it) }
-                if (named != null) StoresState.post { show(asked, named) }
-                val addOns = collect(unlisted.toList()) { ids, keep ->
+                val publish = { found: List<JSONObject> ->
+                    val known = offers(base, manifest, listed + found, licenses, market)
+                    if (known.isNotEmpty()) StoresState.post { show(asked, Plan(base, known)) }
+                }
+                publish(emptyList())
+                val addOns = collect(unlisted.toList(), { current(asked) }, publish) { ids, keep ->
                     XboxCatalog.productBatches(ids, market) { batch -> batch.filter { addOnOf(it, manifest.storeId) }.also(keep) }
                 }
                 val offers = offers(base, manifest, listed + addOns, licenses, market)
@@ -44,15 +48,17 @@ internal object XboxContent {
         }, "xbox-content").start()
     }
 
-    internal fun collect(ids: List<String>, lookUp: (List<String>, (List<JSONObject>) -> Unit) -> Unit): List<JSONObject> {
-        val found = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
+    internal fun collect(ids: List<String>, wanted: () -> Boolean, answered: (List<JSONObject>) -> Unit,
+                         lookUp: (List<String>, (List<JSONObject>) -> Unit) -> Unit): List<JSONObject> {
+        val found = mutableListOf<JSONObject>()
         for (group in ids.chunked(LOOKUP_IDS)) {
-            try { lookUp(group) { found.addAll(it) } } catch (e: Exception) {
+            if (!wanted()) break
+            try { lookUp(group) { batch -> if (batch.isNotEmpty()) synchronized(found) { found += batch; answered(found.toList()) } } } catch (e: Exception) {
                 StoresState.logLine("Xbox: add-ons could not all be looked up (${e.javaClass.simpleName})")
                 break
             }
         }
-        return synchronized(found) { found.toList() }.sortedBy { ids.indexOf(it.optString("ProductId")) }
+        return synchronized(found) { found.toList() }
     }
 
     internal fun offers(base: InstalledStoreGame, manifest: XboxManifest.Info, products: List<JSONObject>,

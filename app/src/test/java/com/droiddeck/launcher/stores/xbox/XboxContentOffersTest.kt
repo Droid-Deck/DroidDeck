@@ -67,16 +67,39 @@ class XboxContentOffersTest {
         assertEquals(emptyList<Any>(), offers(product(addOnId, "Durable", emptyList(), gameId)))
     }
 
+    private fun product(id: String) = JSONObject().put("ProductId", id)
+
+    private fun ids(products: List<JSONObject>) = products.map { it.getString("ProductId") }
+
     @Test fun aFailedLookupKeepsTheAddOnsFoundBefore() {
         val asked = mutableListOf<Int>()
-        val found = XboxContent.collect(List(250) { "id$it" }) { ids, keep ->
+        val found = XboxContent.collect(List(250) { "id$it" }, { true }, {}) { ids, keep ->
             asked += ids.size
-            keep(listOf(JSONObject().put("ProductId", "id${asked.size * 100 - 99}")))
-            if (asked.size == 1) keep(listOf(JSONObject().put("ProductId", "id0")))
+            keep(listOf(product(ids.first())))
             if (asked.size == 2) error("offline")
         }
         assertEquals(listOf(100, 100), asked)
-        assertEquals(listOf("id0", "id1", "id101"), found.map { it.getString("ProductId") })
+        assertEquals(listOf("id0", "id100"), ids(found))
+    }
+
+    @Test fun everyAnswerIsPublishedBehindTheEarlierOnes() {
+        val published = mutableListOf<List<String>>()
+        XboxContent.collect(List(150) { "id$it" }, { true }, { published += ids(it) }) { ids, keep ->
+            keep(listOf(product(ids.last())))
+            keep(emptyList())
+            keep(listOf(product(ids.first())))
+        }
+        assertEquals(listOf(listOf("id99"), listOf("id99", "id0"), listOf("id99", "id0", "id149"), listOf("id99", "id0", "id149", "id100")), published)
+    }
+
+    @Test fun closingTheListStopsTheLookup() {
+        val asked = XboxContent.begin()
+        var groups = 0
+        XboxContent.collect(List(250) { "id$it" }, { XboxContent.current(asked) }, {}) { _, _ ->
+            groups++
+            XboxContent.dismiss()
+        }
+        assertEquals(1, groups)
     }
 
     @Test fun onlyTheLatestRequestIsShown() {
