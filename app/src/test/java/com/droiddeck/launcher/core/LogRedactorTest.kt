@@ -10,58 +10,61 @@ import java.io.File
 import java.io.StringWriter
 
 class LogRedactorTest {
+    private fun redacted(line: String): String =
+        LogRedactor.redact(line).also { assertEquals("second pass", it, LogRedactor.redact(it)) }
+
     @get:Rule val tmp = TemporaryFolder()
 
     @Test fun labelledJwtIsRedacted() {
-        val out = LogRedactor.redact("Using JWT 25484942796017334")
+        val out = redacted("Using JWT 25484942796017334")
         assertFalse(out.contains("25484942796017334"))
         assertTrue(out.contains("<redacted:jwt>"))
     }
 
     @Test fun secretPairKeepsItsKey() {
-        val out = LogRedactor.redact("GET /x?sessionid=abcdef123456 200")
+        val out = redacted("GET /x?sessionid=abcdef123456 200")
         assertFalse(out.contains("abcdef123456"))
         assertTrue(out.contains("sessionid="))
     }
 
     @Test fun plainKeyValueSurvives() {
-        assertEquals("language key=english", LogRedactor.redact("language key=english"))
+        assertEquals("language key=english", redacted("language key=english"))
     }
 
     @Test fun steamIdIsMaskedNotDeleted() {
-        assertEquals("user 76561********1234", LogRedactor.redact("user 76561198012341234"))
+        assertEquals("user 76561********1234", redacted("user 76561198012341234"))
     }
 
     @Test fun steamAccountIdInPathsIsRedacted() {
         assertEquals(
             "Uploading /home/u/.steam/steam/userdata/<redacted:account>/config/localconfig.vdf",
-            LogRedactor.redact("Uploading /home/u/.steam/steam/userdata/52075506/config/localconfig.vdf"),
+            redacted("Uploading /home/u/.steam/steam/userdata/52075506/config/localconfig.vdf"),
         )
         assertEquals(
             "Steam Controller Configs/<redacted:account>/config/x.vdf",
-            LogRedactor.redact("Steam Controller Configs/52075506/config/x.vdf"),
+            redacted("Steam Controller Configs/52075506/config/x.vdf"),
         )
-        assertEquals("userdata/0/config", LogRedactor.redact("userdata/0/config"))
-        assertEquals("userdata/<redacted:account>/config", LogRedactor.redact("userdata/12/config"))
-        assertEquals("Steam Controller Configs/<redacted:account>/x", LogRedactor.redact("Steam Controller Configs/1/x"))
-        assertEquals("userdata/<redacted:account>/config", LogRedactor.redact("userdata/76561198012341234/config"))
+        assertEquals("userdata/0/config", redacted("userdata/0/config"))
+        assertEquals("userdata/<redacted:account>/config", redacted("userdata/12/config"))
+        assertEquals("Steam Controller Configs/<redacted:account>/x", redacted("Steam Controller Configs/1/x"))
+        assertEquals("userdata/<redacted:account>/config", redacted("userdata/76561198012341234/config"))
     }
 
     @Test fun spacedAccountAndFamilyGroupIdsAreRedacted() {
-        assertEquals("Account ID: <redacted:account>", LogRedactor.redact("Account ID: 52075506"))
-        assertEquals("Family Group ID: <redacted:account>", LogRedactor.redact("Family Group ID: 9876543"))
-        assertEquals("account id mismatch", LogRedactor.redact("account id mismatch"))
+        assertEquals("Account ID: <redacted:account>", redacted("Account ID: 52075506"))
+        assertEquals("Family Group ID: <redacted:account>", redacted("Family Group ID: 9876543"))
+        assertEquals("account id mismatch", redacted("account id mismatch"))
     }
 
     @Test fun webApiKeyIsRedactedButDepotChunkIsKept() {
         val key = "0123456789abcdef0123456789abcdef"
         val chunk = "0123456789abcdef0123456789abcdef01234567"
-        assertFalse(LogRedactor.redact("key $key").contains(key))
-        assertTrue(LogRedactor.redact("chunk $chunk").contains(chunk))
+        assertFalse(redacted("key $key").contains(key))
+        assertTrue(redacted("chunk $chunk").contains(chunk))
     }
 
     @Test fun emailIsRedacted() {
-        assertEquals("login <redacted:email> ok", LogRedactor.redact("login someone@example.com ok"))
+        assertEquals("login <redacted:email> ok", redacted("login someone@example.com ok"))
     }
 
     @Test fun onlyLoaderDiagnosticsKeepHidlSharedLibraryNames() {
@@ -69,24 +72,24 @@ class LogRedactorTest {
         val line = "dlopen failed: library \"$library\" not found"
         val pathLine = "dlopen failed: library \"/vendor/lib64/hw/$library\" not found"
 
-        assertEquals(line, LogRedactor.redact(line))
+        assertEquals(line, redacted(line))
         assertEquals(line, LogRedactor.redactForShare(line))
-        assertEquals(pathLine, LogRedactor.redact(pathLine))
+        assertEquals(pathLine, redacted(pathLine))
         assertEquals(pathLine, LogRedactor.redactForShare(pathLine))
     }
 
     @Test fun privacyRulesOverrideTheHidlSharedLibraryException() {
         val library = "android.hardware.graphics.mapper@4.0.so"
-        assertEquals("token=<redacted:token>", LogRedactor.redact("token=$library"))
-        assertEquals("username=<redacted:account>", LogRedactor.redact("username=$library"))
-        assertEquals("{\"password\":\"<redacted:token>\"}", LogRedactor.redact("{\"password\":\"$library\"}"))
+        assertEquals("token=<redacted:token>", redacted("token=$library"))
+        assertEquals("username=<redacted:account>", redacted("username=$library"))
+        assertEquals("{\"password\":\"<redacted:token>\"}", redacted("{\"password\":\"$library\"}"))
         assertEquals("{\"password\":\"<redacted:token>\"}", LogRedactor.redactForShare("{\"password\":\"$library\"}"))
-        assertEquals("{\"password\":\"<redacted:token>\"}", LogRedactor.redact("{\"password\":\"don't-use-$library\"}"))
+        assertEquals("{\"password\":\"<redacted:token>\"}", redacted("{\"password\":\"don't-use-$library\"}"))
         assertEquals("{\"password\":\"<redacted:token>\"}", LogRedactor.redactForShare("{\"password\":\"don't-use-$library\"}"))
 
         val mixed = "dlopen failed: library \"$library\" not found; token=abcdef123456; contact=alice!$library; {\"password\":\"library \\\"$library\\\" not found\"}"
         val expected = "dlopen failed: library \"$library\" not found; token=<redacted:token>; contact=alice!<redacted:email>; {\"password\":\"<redacted:token>\"}"
-        assertEquals(expected, LogRedactor.redact(mixed))
+        assertEquals(expected, redacted(mixed))
         assertEquals(expected, LogRedactor.redactForShare(mixed))
 
         val root = java.nio.file.Files.createTempDirectory("hidl-redactor").toFile()
@@ -94,7 +97,7 @@ class LogRedactorTest {
         users.writeText("\"AccountName\" \"$library\"")
         try {
             LogRedactor.learnAccounts(users)
-            assertEquals("<redacted:account>", LogRedactor.redact(library))
+            assertEquals("<redacted:account>", redacted(library))
         } finally {
             LogRedactor.learnAccounts()
             root.deleteRecursively()
@@ -104,28 +107,28 @@ class LogRedactorTest {
     @Test fun hidlSharedLibraryNamesAreRedactedOutsideLoaderDiagnostics() {
         val library = "android.hardware.graphics.mapper@4.0.so"
 
-        assertEquals("<redacted:email>", LogRedactor.redact(library))
+        assertEquals("<redacted:email>", redacted(library))
         assertEquals("<redacted:email>", LogRedactor.redactForShare(library))
-        assertEquals("/vendor/lib64/hw/<redacted:email>", LogRedactor.redact("/vendor/lib64/hw/$library"))
+        assertEquals("/vendor/lib64/hw/<redacted:email>", redacted("/vendor/lib64/hw/$library"))
         for (punctuation in listOf("!", "#", "~", "/", "=")) {
             val expected = "contact=alice$punctuation<redacted:email>"
-            assertEquals(expected, LogRedactor.redact("contact=alice$punctuation$library"))
+            assertEquals(expected, redacted("contact=alice$punctuation$library"))
             assertEquals(expected, LogRedactor.redactForShare("contact=alice$punctuation$library"))
         }
-        assertEquals("<redacted:email>", LogRedactor.redact("$library.evil"))
-        assertEquals("<redacted:email>", LogRedactor.redact("someone@company.so"))
-        assertEquals("<redacted:email>", LogRedactor.redact("not$library"))
-        assertEquals("<redacted:email>_debug", LogRedactor.redact("${library}_debug"))
-        assertEquals("<redacted:email>.1", LogRedactor.redact("${library}.1"))
-        assertEquals("<redacted:email>@attacker", LogRedactor.redact("${library}@attacker"))
-        assertEquals("<redacted:email>", LogRedactor.redact("android.hardware.graphics.mapper@4.0.software"))
-        assertEquals("<redacted:email>", LogRedactor.redact("android.hardware.graphics.mapper@4.0.so.evil"))
+        assertEquals("<redacted:email>", redacted("$library.evil"))
+        assertEquals("<redacted:email>", redacted("someone@company.so"))
+        assertEquals("<redacted:email>", redacted("not$library"))
+        assertEquals("<redacted:email>_debug", redacted("${library}_debug"))
+        assertEquals("<redacted:email>.1", redacted("${library}.1"))
+        assertEquals("<redacted:email>@attacker", redacted("${library}@attacker"))
+        assertEquals("<redacted:email>", redacted("android.hardware.graphics.mapper@4.0.software"))
+        assertEquals("<redacted:email>", redacted("android.hardware.graphics.mapper@4.0.so.evil"))
     }
 
     @Test fun loaderContextRequiresExactWordsAndABoundedAndroidPath() {
         val library = "android.hardware.graphics.mapper@4.0.so"
         val valid = "library \"/system/lib64/$library\" not found: needed by app"
-        assertEquals(valid, LogRedactor.redact(valid))
+        assertEquals(valid, redacted(valid))
         assertEquals(valid, LogRedactor.redactForShare(valid))
         for (line in listOf(
             "not_library \"$library\" not found",
@@ -136,42 +139,42 @@ class LogRedactorTest {
             "library \"/vendor/" + "a/".repeat(2050) + "$library\" not found",
         )) {
             val expected = line.replace(library, "<redacted:email>")
-            assertEquals(expected, LogRedactor.redact(line))
+            assertEquals(expected, redacted(line))
             assertEquals(expected, LogRedactor.redactForShare(line))
         }
     }
 
     @Test fun clockTimeIsNotAnAddress() {
         val line = "[2026-09-27 10:03:05] Startup"
-        assertEquals(line, LogRedactor.redact(line))
+        assertEquals(line, redacted(line))
     }
 
     @Test fun macAddressesAreRedactedInAnyLog() {
-        assertEquals("  mac <redacted:mac>", LogRedactor.redact("  mac 02:ab:cd:ef:12:34"))
-        assertEquals("controller <redacted:mac> connected", LogRedactor.redact("controller A2-B3-C4-D5-E6-F7 connected"))
-        assertEquals("mac=<redacted:mac>, peer=<redacted:mac>", LogRedactor.redact("mac=02:ab:cd:ef:12:34, peer=a2:b3:c4:d5:e6:f7"))
-        assertEquals("MAC:<redacted:mac>", LogRedactor.redact("MAC:02:ab:cd:ef:12:34"))
-        assertEquals("MacAddress:<redacted:mac>", LogRedactor.redact("MacAddress:A2-B3-C4-D5-E6-F7"))
-        assertEquals("{\"mac_address\":\"<redacted:mac>\"}", LogRedactor.redact("{\"mac_address\":\"02:ab:cd:ef:12:34\"}"))
+        assertEquals("  mac <redacted:mac>", redacted("  mac 02:ab:cd:ef:12:34"))
+        assertEquals("controller <redacted:mac> connected", redacted("controller A2-B3-C4-D5-E6-F7 connected"))
+        assertEquals("mac=<redacted:mac>, peer=<redacted:mac>", redacted("mac=02:ab:cd:ef:12:34, peer=a2:b3:c4:d5:e6:f7"))
+        assertEquals("MAC:<redacted:mac>", redacted("MAC:02:ab:cd:ef:12:34"))
+        assertEquals("MacAddress:<redacted:mac>", redacted("MacAddress:A2-B3-C4-D5-E6-F7"))
+        assertEquals("{\"mac_address\":\"<redacted:mac>\"}", redacted("{\"mac_address\":\"02:ab:cd:ef:12:34\"}"))
     }
 
     @Test fun macRedactionPreservesOtherDiagnosticValues() {
         val line = "[12:34:56] server ab:cd:ef:12:34:56:78:90 partial=ab:cd:ef:12:34 mixed=ab:cd-ef:12:34:56"
-        assertEquals(line, LogRedactor.redact(line))
+        assertEquals(line, redacted(line))
     }
 
     @Test fun labelledDeviceIdentifiersAreRedacted() {
         for (label in listOf("Serial number", "serial_number", "serialNumber", "serial", "device_serial", "Controller Serial", "ANDROID_ID", "build.serial")) {
-            assertEquals("$label: <redacted:serial>", LogRedactor.redact("$label: controller-123456"))
+            assertEquals("$label: <redacted:serial>", redacted("$label: controller-123456"))
         }
-        assertEquals("Serial number: <redacted:serial> connected", LogRedactor.redact("Serial number: 12345678901234567 connected"))
-        assertEquals("{\"serial_number\":\"<redacted:serial>\",\"result\":0}", LogRedactor.redact("{\"serial_number\":\"controller 123456\",\"result\":0}"))
-        assertEquals("device_serial = '<redacted:serial>'", LogRedactor.redact("device_serial = 'controller 123456'"))
+        assertEquals("Serial number: <redacted:serial> connected", redacted("Serial number: 12345678901234567 connected"))
+        assertEquals("{\"serial_number\":\"<redacted:serial>\",\"result\":0}", redacted("{\"serial_number\":\"controller 123456\",\"result\":0}"))
+        assertEquals("device_serial = '<redacted:serial>'", redacted("device_serial = 'controller 123456'"))
     }
 
     @Test fun serialRedactionPreservesUnlabelledDiagnostics() {
         val line = "serial port initialized; serial_number_count=2; controller=12345678901234567"
-        assertEquals(line, LogRedactor.redact(line))
+        assertEquals(line, redacted(line))
     }
 
     @Test fun redactingTwiceChangesNothing() {
@@ -187,14 +190,14 @@ class LogRedactorTest {
             "{\"ANDROID_ID\":\"0123456789abcdef\"}",
         )
         for (line in lines) {
-            val once = LogRedactor.redact(line)
-            assertEquals(once, LogRedactor.redact(once))
+            val once = redacted(line)
+            assertEquals(once, redacted(once))
         }
     }
 
     @Test fun loginStateLineLosesAnEmailAccount() {
         val line = "[2026-10-07 21:14:03] SteamUI: INFO: Login: OnLoginStateChange someone.masked@example.com 2 1 0 0"
-        val out = LogRedactor.redact(line)
+        val out = redacted(line)
         assertFalse(out.contains("someone.masked"))
         assertFalse(out.contains("example.com"))
         assertEquals("[2026-10-07 21:14:03] SteamUI: INFO: Login: OnLoginStateChange <redacted:account> 2 1 0 0", out)
@@ -203,7 +206,7 @@ class LogRedactorTest {
 
     @Test fun loginStateLineLosesAPlainAccountName() {
         val line = "[2026-10-07 21:14:03] SteamUI: INFO: Login: OnLoginStateChange maskeduser42 2 1 0 0"
-        val out = LogRedactor.redact(line)
+        val out = redacted(line)
         assertFalse(out.contains("maskeduser42"))
         assertEquals("[2026-10-07 21:14:03] SteamUI: INFO: Login: OnLoginStateChange <redacted:account> 2 1 0 0", out)
         assertEquals(out, LogRedactor.redactForShare(line))
@@ -211,7 +214,7 @@ class LogRedactorTest {
 
     @Test fun loginStateWithoutAnAccountIsKept() {
         val line = "SteamUI: INFO: Login: OnLoginStateChange  0 1 0 0"
-        assertEquals(line, LogRedactor.redact(line))
+        assertEquals(line, redacted(line))
     }
 
     @Test fun accountNameFieldsAreRedacted() {
@@ -234,7 +237,7 @@ class LogRedactorTest {
 
     @Test fun loginAsAWordIsNotAField() {
         for (line in listOf("SteamUI: INFO: Login: OnLoginStateChange  0 1 0 0", "login refresh pending", "Login: state 5")) {
-            assertEquals(line, LogRedactor.redact(line))
+            assertEquals(line, redacted(line))
         }
     }
 
@@ -254,32 +257,32 @@ class LogRedactorTest {
     }
 
     @Test fun steamAccountIdWithASpaceIsRedacted() {
-        assertEquals("\tAccount ID: <redacted:account>", LogRedactor.redact("\tAccount ID: 123456789"))
+        assertEquals("\tAccount ID: <redacted:account>", redacted("\tAccount ID: 123456789"))
     }
 
     @Test fun steamUserdataAndConfigPathsLoseTheAccountId() {
         assertEquals("saved to '/root/.local/share/Steam/userdata/<redacted:account>/7/remotecache.vdf'",
-            LogRedactor.redact("saved to '/root/.local/share/Steam/userdata/123456789/7/remotecache.vdf'"))
+            redacted("saved to '/root/.local/share/Steam/userdata/123456789/7/remotecache.vdf'"))
         assertEquals("/Steam Controller Configs/<redacted:account>/config/x.vdf",
-            LogRedactor.redact("/Steam Controller Configs/123456789/config/x.vdf"))
-        assertEquals("File is in sync <redacted:account>/config/a.vdf", LogRedactor.redact("File is in sync 123456789/config/a.vdf"))
+            redacted("/Steam Controller Configs/123456789/config/x.vdf"))
+        assertEquals("File is in sync <redacted:account>/config/a.vdf", redacted("File is in sync 123456789/config/a.vdf"))
         assertEquals("AutoCloud checking local state for user <redacted:account>",
-            LogRedactor.redact("AutoCloud checking local state for user 123456789"))
+            redacted("AutoCloud checking local state for user 123456789"))
     }
 
     @Test fun steamFamilyGroupAndOwnersAreRedacted() {
         assertEquals("Loaded cached family info for account <redacted:account> ( groupID=<redacted:family>, name=\"<redacted:family>', role=1)",
-            LogRedactor.redact("Loaded cached family info for account 123456789 ( groupID=999999, name=\"My Family', role=1)"))
+            redacted("Loaded cached family info for account 123456789 ( groupID=999999, name=\"My Family', role=1)"))
         assertEquals("Loaded cached family info for account <redacted:account> ( groupID=<redacted:family>, name=\"<redacted:family>\", role=1)",
-            LogRedactor.redact("Loaded cached family info for account 123456789 ( groupID=999999, name=\"O'Brien Family\", role=1)"))
+            redacted("Loaded cached family info for account 123456789 ( groupID=999999, name=\"O'Brien Family\", role=1)"))
         assertEquals("Loaded cached family info for account <redacted:account> ( groupID=<redacted:family>, name=\"<redacted:family>', role=1)",
-            LogRedactor.redact("Loaded cached family info for account 123456789 ( groupID=999999, name=\"O'Brien Family', role=1)"))
+            redacted("Loaded cached family info for account 123456789 ( groupID=999999, name=\"O'Brien Family', role=1)"))
         assertEquals("Loaded cached family info for account <redacted:account> ( groupID=<redacted:family>, name=\"<redacted:family>\", role=1)",
-            LogRedactor.redact("Loaded cached family info for account 123456789 ( groupID=999999, name=\"O\\\"Brien's Family\", role=1)"))
+            redacted("Loaded cached family info for account 123456789 ( groupID=999999, name=\"O\\\"Brien's Family\", role=1)"))
         assertEquals("Loaded cached family info for account <redacted:account> ( groupID=<redacted:family>, name='<redacted:family>', role=1)",
-            LogRedactor.redact("Loaded cached family info for account 123456789 ( groupID=999999, name='My Family', role=1)"))
+            redacted("Loaded cached family info for account 123456789 ( groupID=999999, name='My Family', role=1)"))
         assertEquals("changed : available owner 0, preferred owner <redacted:account>, current player <redacted:account>",
-            LogRedactor.redact("changed : available owner 0, preferred owner 55555555, current player 55555555"))
+            redacted("changed : available owner 0, preferred owner 55555555, current player 55555555"))
     }
 
     @Test fun learnAccountsAndFamilyNameWithApostropheAreRedacted() {
@@ -291,7 +294,7 @@ class LogRedactorTest {
         try {
             assertEquals(
                 "Loaded cached family info for account <redacted:account> ( groupID=<redacted:family>, name=\"<redacted:family>\", role=1) owner=<redacted:account>",
-                LogRedactor.redact("Loaded cached family info for account 123456789 ( groupID=999999, name=\"O'Brien Family\", role=1) owner=obrien_player")
+                redacted("Loaded cached family info for account 123456789 ( groupID=999999, name=\"O'Brien Family\", role=1) owner=obrien_player")
             )
         } finally {
             LogRedactor.learnAccounts()
@@ -301,10 +304,10 @@ class LogRedactorTest {
 
     @Test fun steamRemotePlayPeersAreRedacted() {
         assertEquals("Adding peer server '<redacted:host>' (192.168.1.5:27036)",
-            LogRedactor.redact("Adding peer server 'MY-PC' (192.168.1.5:27036)"))
+            redacted("Adding peer server 'MY-PC' (192.168.1.5:27036)"))
         assertEquals("Received broadcast message from client <redacted:client> (<redacted:host>): <redacted:client>:27036",
-            LogRedactor.redact("Received broadcast message from client 17200000000000000000 (MY-PC): 17200000000000000000:27036"))
-        assertEquals("Loaded client id: <redacted:client>", LogRedactor.redact("Loaded client id: 17200000000000000000"))
+            redacted("Received broadcast message from client 17200000000000000000 (MY-PC): 17200000000000000000:27036"))
+        assertEquals("Loaded client id: <redacted:client>", redacted("Loaded client id: 17200000000000000000"))
     }
 
     @Test fun steamIdentifierRulesAreIdempotent() {
@@ -314,15 +317,15 @@ class LogRedactorTest {
             "Loaded cached family info for account 123456789 ( groupID=999999, name=\"My Family', role=1)",
             "Received broadcast message from client 17200000000000000000 (MY-PC): 17200000000000000000:27036",
         )) {
-            val once = LogRedactor.redact(line)
-            assertEquals(once, LogRedactor.redact(once))
+            val once = redacted(line)
+            assertEquals(once, redacted(once))
         }
     }
 
     @Test fun anOversizedDirectInputIsWithheldBeforeRegex() {
         val secret = "sessionid=abcdef123456"
         val line = "x".repeat(LogRedactor.MAX_LINE_LENGTH) + secret
-        assertEquals(LogRedactor.OVERSIZED_LINE, LogRedactor.redact(line))
+        assertEquals(LogRedactor.OVERSIZED_LINE, redacted(line))
         assertEquals(LogRedactor.OVERSIZED_LINE, LogRedactor.redactForShare(line))
     }
 
@@ -397,8 +400,8 @@ class LogRedactorTest {
         try {
             LogRedactor.learnAccounts(users)
             assertEquals("owner=<redacted:account> persona=<redacted:account>",
-                LogRedactor.redact("owner=probe_account_39 persona=Player.+[40]"))
-            assertEquals("owner=probe_account_390", LogRedactor.redact("owner=probe_account_390"))
+                redacted("owner=probe_account_39 persona=Player.+[40]"))
+            assertEquals("owner=probe_account_390", redacted("owner=probe_account_390"))
         } finally {
             LogRedactor.learnAccounts(tmp.root.resolve("missing-users"))
         }
@@ -414,7 +417,7 @@ class LogRedactorTest {
         try {
             assertTrue(LogRedactor.learnAccounts(users))
             assertFalse(LogRedactor.learnAccounts(oversized))
-            assertEquals("<redacted:account>", LogRedactor.redact("previous_player"))
+            assertEquals("<redacted:account>", redacted("previous_player"))
         } finally {
             LogRedactor.learnAccounts()
         }
@@ -434,9 +437,9 @@ class LogRedactorTest {
                 })
                 assertFalse(LogRedactor.learnAccounts(users, oversized))
             }
-            assertEquals("<redacted:account>", LogRedactor.redact("round2player0000"))
-            assertEquals("<redacted:account>", LogRedactor.redact("round1player0000"))
-            assertEquals("round0player0000", LogRedactor.redact("round0player0000"))
+            assertEquals("<redacted:account>", redacted("round2player0000"))
+            assertEquals("<redacted:account>", redacted("round1player0000"))
+            assertEquals("round0player0000", redacted("round0player0000"))
         } finally {
             LogRedactor.learnAccounts()
         }
@@ -452,7 +455,7 @@ class LogRedactorTest {
         try {
             assertTrue(LogRedactor.learnOwnAddresses(link))
             assertFalse(LogRedactor.learnOwnAddresses(oversized))
-            assertEquals("<redacted:ip>", LogRedactor.redact("203.0.113.40"))
+            assertEquals("<redacted:ip>", redacted("203.0.113.40"))
         } finally {
             LogRedactor.learnOwnAddresses(tmp.root.resolve("missing-network"))
         }
@@ -464,7 +467,7 @@ class LogRedactorTest {
         try {
             LogRedactor.learnOwnAddresses(link)
             assertEquals("local=<redacted:ip> server=203.0.113.200",
-                LogRedactor.redact("local=203.0.113.40 server=203.0.113.200"))
+                redacted("local=203.0.113.40 server=203.0.113.200"))
         } finally {
             LogRedactor.learnOwnAddresses(tmp.root.resolve("missing-network"))
         }
@@ -483,8 +486,8 @@ class LogRedactorTest {
                 "{\"token\":\"<redacted:token>\",\"password\":\"<redacted:token>",
         )
         for ((line, masked) in cases) {
-            assertEquals(masked, LogRedactor.redact(line))
-            assertEquals(masked, LogRedactor.redact(masked))
+            assertEquals(masked, redacted(line))
+            assertEquals(masked, redacted(masked))
         }
     }
 
@@ -497,7 +500,7 @@ class LogRedactorTest {
             "pwd=\"" to "pwd=\"",
             "pwd=\"ab\\\"cd\" next=1" to "pwd=\"<redacted:token>\" next=1",
         )
-        for ((line, masked) in cases) assertEquals(masked, LogRedactor.redact(line))
+        for ((line, masked) in cases) assertEquals(masked, redacted(line))
     }
 
     @Test(timeout = 10_000) fun longLinesWithOpenQuotesAreMaskedQuickly() {
@@ -523,8 +526,8 @@ class LogRedactorTest {
             "game storage: /storage/0123456789ABCDEF/Games" to "game storage: /storage/<redacted:volume-EF>/Games",
         )
         for ((line, masked) in cases) {
-            assertEquals(masked, LogRedactor.redact(line))
-            assertEquals(masked, LogRedactor.redact(masked))
+            assertEquals(masked, redacted(line))
+            assertEquals(masked, redacted(masked))
         }
     }
 
@@ -535,16 +538,16 @@ class LogRedactorTest {
             "/storage/emulated/0/DroidDeck/2026-12-22-03-steam/session.log",
             "/storage/emulated/0/SAVE-12AB-34CD-EF.bin",
             "read /storage/emulated/0/x at 0x0123456789ABCDEF",
-        )) assertEquals(line, LogRedactor.redact(line))
+        )) assertEquals(line, redacted(line))
     }
 
     @Test fun theStoreCountryIsMasked() {
         assertEquals(
             "?LANGUAGE=english&COUNTRY=<redacted:country>&LAUNCHER_TYPE=4",
-            LogRedactor.redact("?LANGUAGE=english&COUNTRY=XY&LAUNCHER_TYPE=4"),
+            redacted("?LANGUAGE=english&COUNTRY=XY&LAUNCHER_TYPE=4"),
         )
         for (line in listOf("COUNTRY=&LAUNCHER_TYPE=4", "country_code is 'XY'", "COUNTRY=XYZ")) {
-            assertEquals(line, LogRedactor.redact(line))
+            assertEquals(line, redacted(line))
         }
     }
 
@@ -557,8 +560,8 @@ class LogRedactorTest {
             "serial=\"AB 12 CD" to "serial=\"<redacted:serial>",
             "android_id: 'ab 12" to "android_id: '<redacted:serial>",
         )) {
-            assertEquals(masked, LogRedactor.redact(line))
-            assertEquals(masked, LogRedactor.redact(masked))
+            assertEquals(masked, redacted(line))
+            assertEquals(masked, redacted(masked))
         }
     }
 
@@ -571,12 +574,24 @@ class LogRedactorTest {
             """{\"accountid\":123456,\"n\":1}""" to """{\"accountid\":<redacted:account>,\"n\":1}""",
             """{\"account_name\":\"some player""" to """{\"account_name\":\"<redacted:account>""",
         )) {
-            assertEquals(masked, LogRedactor.redact(line))
-            assertEquals(masked, LogRedactor.redact(masked))
+            assertEquals(masked, redacted(line))
+            assertEquals(masked, redacted(masked))
         }
         for (line in listOf("""{\"token\":\"\",\"n\":\"kept\"}""", """{\"account_name\":\"\",\"n\":\"kept\"}""")) {
-            assertEquals(line, LogRedactor.redact(line))
+            assertEquals(line, redacted(line))
         }
+    }
+
+    @Test fun aSpaceBeforeTheColonOrEqualsSignIsNotAValue() {
+        for ((line, masked) in listOf(
+            """{\"account_name\" : \"some player\",\"n\":1}""" to """{\"account_name\" : \"<redacted:account>\",\"n\":1}""",
+            """{\"login\"  : \"some player\",\"n\":1}""" to """{\"login\"  : \"<redacted:account>\",\"n\":1}""",
+            """{"account_name"  : "some player","n":1}""" to """{"account_name"  : "<redacted:account>","n":1}""",
+            """"login" = "some player" x""" to """"login" = "<redacted:account>" x""",
+            """{"account_name" : "","n":1}""" to """{"account_name" : "","n":1}""",
+            "\"AccountName\"\t\t\"some player\"" to "\"AccountName\"\t\t\"<redacted:account>\"",
+            "\"login\"\t\t\"some player\"" to "\"login\"\t\t\"<redacted:account>\"",
+        )) assertEquals(masked, redacted(line))
     }
 
     @Test fun closedValuesKeepTheRestOfTheLine() {
@@ -585,7 +600,7 @@ class LogRedactorTest {
             "login='a b' it's" to "login='<redacted:account>' it's",
             "serial=\"A 1\" port=\"2" to "serial=\"<redacted:serial>\" port=\"2",
             "username=bob path=C:\\x" to "username=<redacted:account> path=C:\\x",
-        )) assertEquals(masked, LogRedactor.redact(line))
+        )) assertEquals(masked, redacted(line))
     }
 
     @Test fun repeatedUnclosedAndEscapedKeysStayFast() {
@@ -605,12 +620,12 @@ class LogRedactorTest {
             arm.parentFile.mkdirs()
             arm.writeText("\"users\" { \"7656\" { \"AccountName\" \"armplayer\" \"PersonaName\" \"Arm Persona\" } }")
             LogRedactor.learnFromRuntime(root)
-            assertEquals("hi <redacted:account> and <redacted:account>", LogRedactor.redact("hi armplayer and Arm Persona"))
+            assertEquals("hi <redacted:account> and <redacted:account>", redacted("hi armplayer and Arm Persona"))
             val x64 = java.io.File(root, "root/.droiddeck-x64/.local/share/Steam/config/loginusers.vdf")
             x64.parentFile.mkdirs()
             x64.writeText("\"users\" { \"7656\" { \"AccountName\" \"x64player\" } }")
             LogRedactor.learnFromRuntime(root)
-            assertEquals("<redacted:account> <redacted:account>", LogRedactor.redact("armplayer x64player"))
+            assertEquals("<redacted:account> <redacted:account>", redacted("armplayer x64player"))
         } finally {
             LogRedactor.learnAccounts()
             root.deleteRecursively()

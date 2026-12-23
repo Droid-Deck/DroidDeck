@@ -127,14 +127,14 @@ object LogRedactor {
         "(\"[^\"<\\r\\n]+\"|'[^'<\\r\\n]+'|$UNCLOSED|$BARE[^\\s\"'<>&;,}]+|${escapedValue(4)})"
     private val ACCOUNT_KV = Regex(
         "(?i)(?<![A-Za-z0-9_])(account[_-]?name|account[_\\s-]?id|family[_\\s-]?group[_\\s-]?id|user[_-]?name|epicusername)" +
-            "((?:\\\\*[\"'])?\\s*[=:]\\s*|\\\\*[\"']\\s+)" + ACCOUNT_VALUE
+            "((?:\\\\*[\"'])?\\s*[=:]\\s*|\\\\*[\"']\\s++(?![=:]))" + ACCOUNT_VALUE
     )
     private val ACCOUNT_PATH = Regex("(?i)(\\buserdata[/\\\\]|\\bSteam Controller Configs[/\\\\])([1-9][0-9]*)(?![0-9])")
     private val VOLUME_ID = Regex("(?<![0-9A-Za-z-])[0-9A-F]{4}-[0-9A-F]{2}([0-9A-F]{2})(?=-[0-9a-f]{8}\\b|[^0-9A-Za-z-]|$)")
     private val LONG_VOLUME_ID = Regex("(?i)(?<=/(?:storage|media_rw|droiddeck-stores)/)[0-9A-F]{14}([0-9A-F]{2})(?![0-9A-Za-z])")
     private val COUNTRY = Regex("(\\bCOUNTRY=)[A-Z]{2}\\b")
     private val LOGIN_KV = Regex(
-        "(?i)(?<![A-Za-z0-9_])(login)(\\s*=\\s*|\\\\*[\"']\\s*[=:]\\s*|\\\\*[\"']\\s+)" + ACCOUNT_VALUE
+        "(?i)(?<![A-Za-z0-9_])(login)(\\s*=\\s*|\\\\*[\"']\\s*[=:]\\s*|\\\\*[\"']\\s++(?![=:]))" + ACCOUNT_VALUE
     )
 
     private val STEAM_CLOUD_SYNC_ID = Regex("(\\bFile is in sync\\s+)(\\d+)(?=/)")
