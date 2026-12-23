@@ -49,7 +49,7 @@ internal fun saveUpscaleChoice(
 @Composable
 internal fun scalingFilterHint(mode: Int): String? {
     if (mode != SessionPrefs.UPSCALER_NPU) return null
-    val files by UpscaleComponent.state.collectAsState()
+    val files by UpscaleComponent.filterState.collectAsState()
     return when (val f = files) {
         is UpscaleComponent.State.Downloading ->
             stringResource(R.string.game_upscaler_files_downloading, (f.progress * 100).toInt())

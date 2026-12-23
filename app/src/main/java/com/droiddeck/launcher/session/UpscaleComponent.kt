@@ -15,7 +15,6 @@ import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * The in-game upscaler's files on the device (see [GameUpscaler]):
@@ -171,12 +170,13 @@ object UpscaleComponent {
     }
 
     private val mutableState = MutableStateFlow<State>(State.Missing)
-    val state: StateFlow<State> = mutableState.asStateFlow()
-    private val lock = Any()
-    @Volatile private var busy = false
-    /** Asked for while a fetch ran; the running worker fetches them next. Guarded by [lock]. */
-    private var queued: Set<Group> = emptySet()
-    private val queuedDone = mutableListOf<(Boolean) -> Unit>()
+    private val mutableFilterState = MutableStateFlow<State>(State.Missing)
+    /** The in-game upscaler's files. */
+    val state: StateFlow<State> = mutableState
+    /** The files of the NPU scaling filter ([NpuScalingFilter]), which needs nothing for games. */
+    val filterState: StateFlow<State> = mutableFilterState
+    internal fun stateOf(groups: Set<Group>): MutableStateFlow<State> =
+        if (Group.CORE in groups) mutableState else mutableFilterState
 
     fun root(context: Context) = File(LinuxRuntime.rootDir(context), GUEST_ROOT.removePrefix("/"))
     fun dataDir(context: Context) = File(root(context), "data")
@@ -290,47 +290,20 @@ object UpscaleComponent {
     fun ready(context: Context, groups: Set<Group>): Boolean =
         filesReady(context, groups) && (Group.CORE !in groups || bridgesReady(context))
 
+    private val fetches = FetchQueue<Set<Group>>("upscale-files")
+
     /**
      * Fetches what [groups] still lack (data files, then the bridge DLLs) in the background. Asked for while another
-     * fetch runs, [groups] are fetched right after it.
+     * fetch runs, [groups] are fetched after it.
      */
     fun ensure(context: Context, groups: Set<Group>, onDone: (Boolean) -> Unit = {}) {
         val app = context.applicationContext
         if (ready(app, groups)) {
-            mutableState.value = State.Ready
+            stateOf(groups).value = State.Ready
             onDone(true)
             return
         }
-        synchronized(lock) {
-            if (busy) {
-                queued = queued + groups
-                queuedDone += onDone
-                return
-            }
-            busy = true
-        }
-        Thread({
-            var wanted = groups
-            var callbacks = listOf(onDone)
-            while (true) {
-                val ok = fetch(app, wanted)
-                val next = synchronized(lock) {
-                    if (queued.isEmpty()) {
-                        busy = false
-                        null
-                    } else {
-                        (queued to queuedDone.toList()).also {
-                            queued = emptySet()
-                            queuedDone.clear()
-                        }
-                    }
-                }
-                callbacks.forEach { done -> runCatching { done(ok) }.onFailure { Log.w(TAG, "upscaler files callback failed", it) } }
-                if (next == null) break
-                wanted = next.first
-                callbacks = next.second
-            }
-        }, "upscale-files").start()
+        fetches.add(groups, onWait = { stateOf(groups).value = State.Downloading(0f) }, onDone = onDone) { fetch(app, groups) }
     }
 
     private fun fetch(app: Context, groups: Set<Group>): Boolean = try {
@@ -338,13 +311,13 @@ object UpscaleComponent {
         // Staged DLLs are refreshed when the pack or local copy changed; a download only when none are staged.
         val bridges = files && (Group.CORE !in groups || if (bridgesReady(app)) stageBridges(app) else fetchBridges(app))
         when {
-            bridges -> mutableState.value = State.Ready
-            files -> mutableState.value = State.Failed("upscaler DLLs not installed")
+            bridges -> stateOf(groups).value = State.Ready
+            files -> stateOf(groups).value = State.Failed("upscaler DLLs not installed")
         }
         bridges
     } catch (e: Exception) {
         Log.w(TAG, "upscaler files not fetched", e)
-        mutableState.value = State.Failed(e.message ?: e.javaClass.simpleName)
+        stateOf(groups).value = State.Failed(e.message ?: e.javaClass.simpleName)
         false
     }
 
@@ -353,18 +326,18 @@ object UpscaleComponent {
         val missing = wanted.filter { f -> File(dataDir(context), f.relative).let { !it.isFile || it.length() != f.size } }
         val total = missing.sumOf { it.size }.coerceAtLeast(1L)
         var done = 0L
-        mutableState.value = State.Downloading(0f)
+        stateOf(groups).value = State.Downloading(0f)
         for (f in missing) {
             val target = File(dataDir(context), f.relative)
             target.parentFile?.mkdirs()
             val part = File(target.path + ".part")
             val ok = copyLocal(context, f, part) || Downloader.downloadFile(f.url, part, true, f.sha256) { p ->
-                mutableState.value = State.Downloading(((done + p * f.size) / total).coerceIn(0f, 1f))
+                stateOf(groups).value = State.Downloading(((done + p * f.size) / total).coerceIn(0f, 1f))
             }
             if (!ok || !part.renameTo(target)) {
                 part.delete()
                 val reason = Downloader.lastFailure() ?: "could not fetch ${f.relative}"
-                mutableState.value = State.Failed(reason)
+                stateOf(groups).value = State.Failed(reason)
                 Log.w(TAG, "upscaler file ${f.relative} not fetched: $reason")
                 return false
             }
@@ -373,7 +346,7 @@ object UpscaleComponent {
                 target.setExecutable(true, false)
             }
             done += f.size
-            mutableState.value = State.Downloading((done.toFloat() / total).coerceIn(0f, 1f))
+            stateOf(groups).value = State.Downloading((done.toFloat() / total).coerceIn(0f, 1f))
         }
         Log.i(TAG, "upscaler files ready (${wanted.size} files, groups $groups)")
         return true
