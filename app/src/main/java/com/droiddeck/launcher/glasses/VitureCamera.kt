@@ -18,6 +18,7 @@ import com.droiddeck.launcher.agent.AgentAccess
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.atomic.AtomicLong
+import java.util.function.BooleanSupplier
 
 internal class VitureCamera(context: Context, private val vendorId: Int, private val productId: Int,
     private val glassesName: String, private val onUsbPrompt: (Boolean) -> Unit = {}) {
@@ -42,6 +43,7 @@ internal class VitureCamera(context: Context, private val vendorId: Int, private
             field = value
         }
     private var selected: String? = null
+    private var selectionGrant: AgentAccess.CommandGrant? = null
     private val _source = MutableStateFlow<Source?>(null)
     val source = _source.asStateFlow()
 
@@ -93,11 +95,12 @@ internal class VitureCamera(context: Context, private val vendorId: Int, private
     }
 
     @Synchronized fun select(source: Source) {
-        AgentAccess.requireCommandsForUiAction()
+        val grant = AgentAccess.requireCommandsForUiAction()
         if (!resumed || closed || source !== _source.value) return
         selected = source.path
+        selectionGrant = grant
         _source.value = null
-        start()
+        resumeSelection()
     }
 
     private fun candidate(): UsbDevice? {
@@ -107,7 +110,16 @@ internal class VitureCamera(context: Context, private val vendorId: Int, private
     }
 
     @Synchronized fun start() {
-        AgentAccess.requireCommandsForUiAction()
+        AgentAccess.requireCommandsForUiAction()?.let { selectionGrant = it }
+        resumeSelection()
+    }
+
+    @Synchronized fun retry() {
+        selectionGrant = AgentAccess.requireCommandsForUiAction()
+        resumeSelection()
+    }
+
+    private fun resumeSelection() {
         if (closed) return
         resumed = true
         if (activeDevice != null) return
@@ -116,8 +128,10 @@ internal class VitureCamera(context: Context, private val vendorId: Int, private
             return
         }
         val device = candidate()
-        if (device == null || selected != device.deviceName) {
+        val grant = selectionGrant
+        if (device == null || selected != device.deviceName || grant?.isValid(app) == false) {
             selected = null
+            selectionGrant = null
             permissionDevice = null
             _source.value = device?.let { Source(it.deviceName, listOfNotNull(it.productName, it.deviceName).joinToString(" - ")) }
             _status.value = if (device == null) Status.DISCONNECTED else Status.SELECT
@@ -143,7 +157,7 @@ internal class VitureCamera(context: Context, private val vendorId: Int, private
         activeDevice = device.deviceName
         val current = generation.incrementAndGet()
         _status.value = Status.STARTING
-        worker.execute { capture(device, current) }
+        worker.execute { capture(device, current, grant) }
     }
 
     @Synchronized fun stop() {
@@ -165,28 +179,31 @@ internal class VitureCamera(context: Context, private val vendorId: Int, private
 
     private fun current(value: Long) = !closed && resumed && generation.get() == value
 
-    private fun capture(device: UsbDevice, generationId: Long) {
+    private fun capture(device: UsbDevice, generationId: Long, grant: AgentAccess.CommandGrant?) {
         if (!current(generationId)) return
+        val allowed = BooleanSupplier { current(generationId) && grant?.isValid(app) != false }
         var token = 0L
         var connection: android.hardware.usb.UsbDeviceConnection? = null
         var failure: Exception? = null
         try {
+            if (!allowed.asBoolean) return
             check(VitureSdk.available) { "VITURE SDK unavailable" }
             check(candidate()?.deviceName == device.deviceName)
+            if (!allowed.asBoolean) return
             connection = checkNotNull(usb.openDevice(device)) { "Camera USB connection unavailable" }
-            if (!current(generationId)) return
-            token = nativeOpen(vendorId, productId, connection.fileDescriptor)
+            if (!allowed.asBoolean) return
+            token = nativeOpen(vendorId, productId, connection.fileDescriptor, allowed)
             check(token > 0) { "Camera stream could not start: $token" }
             var lastFrame = SystemClock.elapsedRealtime()
             var received = false
             val options = BitmapFactory.Options().apply { inSampleSize = 2; inPreferredConfig = Bitmap.Config.RGB_565 }
-            while (current(generationId)) {
+            while (allowed.asBoolean) {
                 val bytes = nativeFrame(token)
                 if (bytes != null) {
                     val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
                     if (bitmap != null) {
                         synchronized(this) {
-                            if (current(generationId)) {
+                            if (allowed.asBoolean) {
                                 _frame.value = bitmap
                                 _status.value = Status.LIVE
                             } else bitmap.recycle()
@@ -206,7 +223,10 @@ internal class VitureCamera(context: Context, private val vendorId: Int, private
             synchronized(this) {
                 if (current(generationId)) {
                     activeDevice = null
-                    failure?.let {
+                    if (grant?.isValid(app) == false) {
+                        _frame.value = null
+                        _status.value = Status.FAILED
+                    } else failure?.let {
                         _frame.value = null
                         _status.value = Status.FAILED
                         Log.w("VitureCamera", "Live camera preview stopped", it)
@@ -216,7 +236,7 @@ internal class VitureCamera(context: Context, private val vendorId: Int, private
         }
     }
 
-    private external fun nativeOpen(vid: Int, pid: Int, fd: Int): Long
+    private external fun nativeOpen(vid: Int, pid: Int, fd: Int, allowed: BooleanSupplier): Long
     private external fun nativeFrame(token: Long): ByteArray?
     private external fun nativeClose(token: Long)
 }

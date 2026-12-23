@@ -54,6 +54,7 @@ class VitureSdkImportTest {
         val installed = prepare().use { it.install { true } }
         val stage = orphanStage().apply { mkdir() }
         assertTrue(VitureSdkImport.loadForDiagnostic(root) { it == installed })
+        assertFalse(VitureSdkImport.loadForDiagnostic(root, { false }) { error("revoked SDK activation") })
         val pending = File(root, "activation.pending")
         pending.writeBytes(byteArrayOf(1))
         assertFalse(VitureSdkImport.loadForDiagnostic(root) { error("unapproved SDK") })

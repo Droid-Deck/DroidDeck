@@ -193,12 +193,12 @@ class AgentBridgeProvider : ContentProvider() {
                 com.droiddeck.launcher.glasses.SpatialTracking.captureDiagnostic()
             }
             "spatial-rgb-capture", "spatial-rgb-status" -> {
-                AgentAccess.requireCommands(context)
+                val grant = AgentAccess.requireCommandGrant(context)
                 return (if (request.getString("op") == "spatial-rgb-capture")
-                    com.droiddeck.launcher.glasses.LumaRgbDiagnostic.capture(context!!,request.optString("transport","sdk"),
+                    com.droiddeck.launcher.glasses.LumaRgbDiagnostic.capture(context,grant,request.optString("transport","sdk"),
                         request.optInt("width",640),request.optInt("height",480),request.optInt("fps",30),
                         request.optInt("durationMs",5000))
-                else com.droiddeck.launcher.glasses.LumaRgbDiagnostic.status(context!!)).put("ok", true)
+                else com.droiddeck.launcher.glasses.LumaRgbDiagnostic.status(context)).put("ok", true)
             }
             "query" -> { g.query(); Thread.sleep(600) }
             "mode" -> {

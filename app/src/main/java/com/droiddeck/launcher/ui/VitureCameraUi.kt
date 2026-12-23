@@ -145,7 +145,7 @@ private fun VitureCameraPreview(vendorId: Int, productId: Int, glassesName: Stri
                             }
                         })
                     VitureCamera.Status.USB_DENIED, VitureCamera.Status.DISCONNECTED, VitureCamera.Status.FAILED ->
-                        SecondaryButton(stringResource(R.string.viture_camera_retry), onClick = camera::start)
+                        SecondaryButton(stringResource(R.string.viture_camera_retry), onClick = camera::retry)
                     else -> Unit
                 }
             }

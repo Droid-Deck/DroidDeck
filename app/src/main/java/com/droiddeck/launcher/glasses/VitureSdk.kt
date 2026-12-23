@@ -3,6 +3,7 @@ package com.droiddeck.launcher.glasses
 import android.util.Log
 import java.io.File
 import java.util.Properties
+import java.util.function.BooleanSupplier
 import kotlin.math.sqrt
 
 internal object VitureSdk {
@@ -24,8 +25,10 @@ internal object VitureSdk {
             loaded
         }
 
+    fun loadImported(directory: File): Boolean = loadImported(directory, BooleanSupplier { true })
+
     @Synchronized
-    fun loadImported(directory: File): Boolean {
+    fun loadImported(directory: File, allowed: BooleanSupplier): Boolean {
         if (!directory.isDirectory || !bridgeAvailable) return false
         val accepted = runCatching {
             val record = File(directory, "manifest.properties")
@@ -33,7 +36,7 @@ internal object VitureSdk {
             val manifest = Properties().apply { record.inputStream().use { load(it) } }
             val expectedVersion = manifest.getProperty("version") ?: return@runCatching false
             if (!expectedVersion.matches(Regex("2\\.4\\.\\d+"))) return@runCatching false
-            nativeLoad(directory.absolutePath, expectedVersion, manifest.containsKey(VitureSdkImport.USB_LIBRARY))
+            nativeLoad(directory.absolutePath, expectedVersion, manifest.containsKey(VitureSdkImport.USB_LIBRARY), allowed)
         }
             .onFailure { Log.w("VitureSdk", "Could not load imported VITURE SDK", it) }.getOrDefault(false)
         if (accepted) { loaded = true; bundledChecked = true }
@@ -42,14 +45,14 @@ internal object VitureSdk {
 
     fun marketName(pid: Int): String? = if (available) nativeMarketName(pid) else null
     external fun nativeAvailable(): Boolean
-    private external fun nativeLoad(directory: String, expectedVersion: String, needsUsb: Boolean): Boolean
+    private external fun nativeLoad(directory: String, expectedVersion: String, needsUsb: Boolean, allowed: BooleanSupplier): Boolean
     external fun nativeMarketName(pid: Int): String?
     external fun nativeOpen(pid: Int, fd: Int, cacheDirectory: String, spatial: Boolean = false): Long
     external fun nativeSpatialPose(token: Long, pose: FloatArray, state: IntArray): Long
     external fun nativeCapture(token: Long, enabled: Boolean, ratePermille: Int)
     external fun nativeStereo(token: Long, left: java.nio.ByteBuffer, right: java.nio.ByteBuffer, metadata: DoubleArray, head: FloatArray, waitForPose: Boolean): Long
     external fun nativeCameraSynchronized(token: Long, sourceSeconds: Double): Boolean
-    external fun nativeRgbSnapshot(vid: Int, pid: Int, fd: Int, metadata: LongArray, logFd: Int): ByteArray?
+    external fun nativeRgbSnapshot(vid: Int, pid: Int, fd: Int, metadata: LongArray, logFd: Int, allowed: BooleanSupplier): ByteArray?
     external fun nativeType(token: Long): Int
     external fun nativeFirmware(token: Long): String?
     external fun nativeSerialHash(token: Long): ByteArray?
@@ -58,7 +61,8 @@ internal object VitureSdk {
     external fun nativeCommand(token: Long, command: Int, value: Int): Int
     external fun nativeDeviceCapabilities(token: Long): Int
     external fun nativeDeviceValue(token: Long, key: Int): Float
-    external fun nativeDeviceControl(token: Long, command: Int, value: Float = 0f, extra: Int = 0): Int
+    const val CONTROL_REVOKED = -10002
+    external fun nativeDeviceControl(token: Long, command: Int, value: Float, extra: Int, allowed: BooleanSupplier): Int
     external fun nativePose(token: Long, wxyz: FloatArray): Long
     external fun nativeNextState(token: Long, event: IntArray): Int
     external fun nativeClose(token: Long)

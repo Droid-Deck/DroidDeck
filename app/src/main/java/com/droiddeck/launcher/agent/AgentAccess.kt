@@ -56,13 +56,12 @@ object AgentAccess {
 
     internal fun commandsAllowedForUiAction(): Boolean = uiCaller.get()?.let(::commandsAllowed) ?: true
 
-    internal fun requireCommandsForUiAction(): CommandGrant? {
-        val caller = uiCaller.get() ?: return null
-        return synchronized(commandLock) {
-            requireCommands(caller)
-            commandGrant
-        }
+    internal fun requireCommandGrant(context: Context): CommandGrant = synchronized(commandLock) {
+        requireCommands(context)
+        commandGrant
     }
+
+    internal fun requireCommandsForUiAction(): CommandGrant? = uiCaller.get()?.let(::requireCommandGrant)
 
     internal fun requireWearerApproval() {
         if (uiCaller.get() != null) throw AgentException("PROTECTED_CONTROL", "Approve the SDK on the device")

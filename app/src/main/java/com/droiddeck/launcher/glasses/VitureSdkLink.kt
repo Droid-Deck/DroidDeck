@@ -6,6 +6,7 @@ import android.hardware.usb.UsbManager
 import android.os.SystemClock
 import android.util.Log
 import java.io.File
+import java.util.function.BooleanSupplier
 
 internal interface VitureDeviceLink : GlassesLink {
     val trackingEnabled: Boolean
@@ -96,7 +97,8 @@ internal class VitureSdkLink private constructor(
             pollDelayMs = when (carinaPollingRate) { 5 -> 1L; 4 -> 2L; else -> 4L }
             return 0
         }
-        val result = VitureSdk.nativeDeviceControl(token, command, value, extra)
+        val result = VitureSdk.nativeDeviceControl(token, command, value, extra, BooleanSupplier(allowed))
+        if (result == VitureSdk.CONTROL_REVOKED) return null
         if (result == 0 && command == VitureSdk.CONTROL_IMU_RATE) {
             pollDelayMs = if (value >= 4f) 1L else 4L
         }

@@ -60,6 +60,10 @@ locking the display button, starting a VITURE import, deleting the saved SDK or 
 Turning droiddeckctl off invalidates queued VITURE writes that require opt-in, including SDK deletion.
 Turning it back on requires a fresh request. A device write or removal already in
 progress can finish, and DroidDeck can still restore a tracking mode it suspended.
+An agent-selected RGB preview stops when its grant expires. The diagnostic worker
+checks with the app before loading an imported SDK, starting capture and saving
+the image. If the app exits or revokes the grant, the worker discards the pending
+image. Previously saved images remain on the device.
 The bridge rejects `ui click` on the SDK installation confirmation button even with commands
 enabled. DroidDeck trusts Android input, including `ui tap` from an authorized ADB host.
 Such a host can confirm the installation of the selected SDK.

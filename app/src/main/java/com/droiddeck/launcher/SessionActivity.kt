@@ -527,7 +527,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         sameAction = { SessionState.mode != SessionService.MODE_STEAM },
     )
     private val backQamInput = com.droiddeck.launcher.input.BackQamInput(
-        setPressed = { padBridge?.setBackQamPressed(it) },
+        setPressed = { if (!it || !recoveryBlocksPointer) padBridge?.setBackQamPressed(it) },
         onTap = { performBackAction(double = it) },
         doubleTapMs = { backDoubleTapMs.toLong() },
         onCancel = { padBridge?.cancelBackQam() },
@@ -1687,7 +1687,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                         backQamInput.cancelTap()
                         backTapOpenedDrawer = false
                     }
-                    val otherPanel = pcKeyboardOpen || achievementsOpen || gestureSettingsOpen || inputSettingsOpen || pipUi || appTextFocus || SessionState.suspended
+                    val otherPanel = recoveryBlocksPointer || pcKeyboardOpen || achievementsOpen || gestureSettingsOpen ||
+                        inputSettingsOpen || pipUi || appTextFocus || SessionState.suspended
                     if (drawerOpen || otherPanel) {
                         if (otherPanel || !backTapOpenedDrawer) backTaps.cancel()
                         backQamInput.cancel(keepTap = backTapOpenedDrawer && !otherPanel)
@@ -2664,6 +2665,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun sendSteamGuide() {
+        if (recoveryBlocksPointer) return
         if (!dockedTouchOnly) drawerOpen = false
         padBridge?.triggerSteamMenu()
     }
@@ -2711,6 +2713,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     }
 
     private fun triggerSteamQam() {
+        if (recoveryBlocksPointer) return
         if (!dockedTouchOnly) drawerOpen = false
         padBridge?.triggerQam()
     }
@@ -4809,7 +4812,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             }
         }
         if (mouseBackHandled) return true
-        val backToQam = !pipUi && !appTextFocus && (!menuOwnsController || backQamInput.awaitingTap) && !pcKeyboardOpen && !achievementsOpen &&
+        val backToQam = !recoveryBlocksPointer && !pipUi && !appTextFocus && (!menuOwnsController || backQamInput.awaitingTap) &&
+            !pcKeyboardOpen && !achievementsOpen &&
             !inputSettingsOpen && !gestureSettingsOpen &&
             SessionState.mode == SessionService.MODE_STEAM && SessionState.running && SessionState.firstFrameSeen &&
             !SessionState.suspended && padBridge?.canHoldQam() == true

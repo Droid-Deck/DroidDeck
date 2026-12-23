@@ -27,6 +27,8 @@ import org.robolectric.annotation.LooperMode
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
@@ -210,6 +212,37 @@ class GlassesVitureControlsTest {
         assertEquals(2f, device.nativeDof)
         assertFalse(state.value.vrTrackingRecovery)
         assertTrue(state.value.vrActive)
+    }
+
+    @Test fun revokedVrRecoveryResumesHostPollingAfterModeRead() = verifyRevokedVrRecovery(false)
+
+    @Test fun revokedVrRecoveryResumesHostPollingAfterSdkWait() = verifyRevokedVrRecovery(true)
+
+    private fun verifyRevokedVrRecovery(atWrite: Boolean) = withAgentTracking(true) { app ->
+        val clock = shadowOf(Looper.getMainLooper())
+        Glasses.setVrActive(true)
+        Glasses.steamVrUnavailable(100) { null }
+        Glasses.steamVrUnavailable(30_100) { null }
+        clock.idle()
+        assertTrue(state.value.vrTrackingRecovery)
+        assertTrue(device.trackingEnabled)
+        device.trackingRequests.clear()
+        device.controls.clear()
+        val revoke = {
+            AgentAccess.setCommandsEnabled(app, false)
+            AgentAccess.setCommandsEnabled(app, true)
+        }
+        if (atWrite) device.beforeControlLock = revoke else device.beforeDofRead = revoke
+        AgentAccess.dispatchUiAction(app) { Glasses.restoreInterruptedTracking(state.value.viture!!) }
+        clock.idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(false, true), device.trackingRequests)
+        assertTrue(device.controls.isEmpty())
+        assertTrue(state.value.tracking && device.trackingEnabled)
+        assertEquals(0f, device.nativeDof)
+        assertTrue(state.value.vrTrackingRecovery)
+        Glasses.restoreInterruptedTracking(state.value.viture!!)
+        clock.idle()
+        assertEquals(2f, device.nativeDof)
     }
 
     @Test fun reconnectKeepsTheLiveSteamVrOwnersTrackingSuspension() {
@@ -1595,6 +1628,43 @@ class GlassesVitureControlsTest {
         }
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(device.controls.isEmpty())
+    }
+
+    @Test fun revokingAQueuedCameraSelectionAlsoBlocksItsLifecycleRestart() {
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app).grantPermissions(android.Manifest.permission.CAMERA)
+        val usb = shadowOf(app.getSystemService(android.hardware.usb.UsbManager::class.java))
+        val glasses = vitureUsb(0x1131)
+        val camera = vitureUsb(0x2000, "/dev/bus/usb/001/003")
+        usb.addOrUpdateUsbDevice(glasses, true)
+        usb.addOrUpdateUsbDevice(camera, true)
+        val preview = VitureCamera(app, camera.vendorId, camera.productId, glasses.deviceName)
+        val worker = VitureCameraWorker()
+        val release = CountDownLatch(1)
+        val drained = CountDownLatch(1)
+        worker.execute { release.await(10, TimeUnit.SECONDS) }
+        try {
+            AgentAccess.setCommandsEnabled(app, true)
+            preview.start()
+            AgentAccess.dispatchUiAction(app) { preview.select(checkNotNull(preview.source.value)) }
+            assertEquals(VitureCamera.Status.STARTING, preview.status.value)
+            AgentAccess.setCommandsEnabled(app, false)
+            AgentAccess.setCommandsEnabled(app, true)
+            worker.execute { drained.countDown() }
+            release.countDown()
+            assertTrue(drained.await(10, TimeUnit.SECONDS))
+            assertEquals(VitureCamera.Status.FAILED, preview.status.value)
+            assertNull(preview.frame.value)
+            preview.stop()
+            preview.start()
+            assertEquals(VitureCamera.Status.SELECT, preview.status.value)
+            assertNotNull(preview.source.value)
+        } finally {
+            release.countDown()
+            worker.close()
+            preview.close()
+            AgentAccess.setCommandsEnabled(app, false)
+        }
     }
 
     @Test fun usbPromptHoldsTheDrawerUntilItsResultOrPreviewDisposal() {

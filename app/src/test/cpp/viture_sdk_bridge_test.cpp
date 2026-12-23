@@ -62,11 +62,18 @@ void reset() {
 }
 
 int change_display() {
-    return JNI_METHOD(nativeDeviceControl)(nullptr, nullptr, 1, 6, 0x3d, 0);
+    return device_control(1, 6, 0x3d, 0, [] { return true; });
 }
 }
 
 int main() {
+    reset();
+    session->tracking = false;
+    assert(device_control(1, 4, 0, 0, [] { return false; }) == kControlRevoked);
+    assert(set_dof_calls == 0);
+    assert(device_control(1, 4, 0, 0, [] { return true; }) == 0);
+    assert(set_dof_calls == 1 && applied_dof == 0);
+
     reset();
     session->tracking = false;
     mode_result = 0;
@@ -80,12 +87,14 @@ int main() {
         bypass_display = display;
         return 0;
     };
+    assert(device_control(1, 3, 1, 0x3d, [] { return mode_calls == 0; }) == kControlRevoked);
+    assert(mode_calls == 1 && mode_changes == 0 && display_calls == 0 && set_dof_calls == 0);
     set_dof_result = -7;
-    assert(set_native_mode(*session, 1, 0x3d) == -7);
+    assert(device_control(1, 3, 1, 0x3d, [] { return true; }) == -7);
     assert(mode_changes == 2 && mode_result == 0 && bypass_display == 0x41);
     assert(display_calls == 1 && set_dof_calls == 1);
     set_dof_result = 0;
-    assert(set_native_mode(*session, 1, 0x3d) == 0);
+    assert(device_control(1, 3, 1, 0x3d, [] { return true; }) == 0);
     assert(mode_changes == 3 && mode_result == 1 && set_dof_calls == 2);
     assert(applied_dof == VITURE_NATIVE_DOF_0);
 

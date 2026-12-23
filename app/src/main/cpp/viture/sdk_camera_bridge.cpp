@@ -1,4 +1,5 @@
 #include "sdk_loader.h"
+#include "command_grant.h"
 #include "mjpeg_payload.h"
 #include <jni.h>
 #include <memory>
@@ -42,15 +43,20 @@ void close_stream(const std::shared_ptr<CameraStream>& camera) {
 
 #define CAMERA_JNI(name) Java_com_droiddeck_launcher_glasses_VitureCamera_##name
 
-extern "C" JNIEXPORT jlong JNICALL CAMERA_JNI(nativeOpen)(JNIEnv*, jobject, jint vid, jint pid, jint fd) {
+extern "C" JNIEXPORT jlong JNICALL CAMERA_JNI(nativeOpen)(JNIEnv* env, jobject, jint vid, jint pid, jint fd, jobject allowed) {
     const auto* api = viture_loaded_api();
     if (!api || fd < 0 || !api->xr_camera_provider_is_valid_camera(vid, pid)) return -1;
     std::lock_guard<std::mutex> lock(streams_mutex);
     if (stream) return -2;
     auto camera = std::make_shared<CameraStream>();
     camera->api = api;
+    if (!droiddeck::viture::command_allowed(env, allowed)) return -5;
     camera->handle = api->xr_camera_provider_create(vid, pid, fd);
     if (!camera->handle) return -3;
+    if (!droiddeck::viture::command_allowed(env, allowed)) {
+        api->xr_camera_provider_destroy(camera->handle);
+        return -5;
+    }
     const auto result = api->xr_camera_provider_start(camera->handle, receive_frame, camera.get());
     if (result != 0) {
         close_stream(camera);

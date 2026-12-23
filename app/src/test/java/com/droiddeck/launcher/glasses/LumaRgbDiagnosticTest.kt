@@ -2,8 +2,10 @@ package com.droiddeck.launcher.glasses
 
 import android.app.Application
 import android.os.SystemClock
+import com.droiddeck.launcher.agent.AgentAccess
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.json.JSONObject
 import org.junit.Before
@@ -21,6 +23,52 @@ class LumaRgbDiagnosticTest {
     private val statusFile get() = File(context.filesDir, "spatial/rgb-diagnostic.json")
 
     @Before fun reset() { statusFile.delete(); statusFile.parentFile?.mkdirs() }
+
+    @Test fun workerChecksTheOriginalGrantInTheAppProcess() {
+        AgentAccess.setCommandsEnabled(context, true)
+        try {
+            val binder = LumaRgbDiagnostic.grantBinder(context, AgentAccess.requireCommandGrant(context))
+            val intent = android.content.Intent().putExtras(android.os.Bundle().apply { putBinder("grant", binder) })
+            val remote = intent.extras!!.getBinder("grant")
+            assertTrue(LumaRgbDiagnostic.grantValid(remote))
+            AgentAccess.setCommandsEnabled(context, false)
+            AgentAccess.setCommandsEnabled(context, true)
+            assertFalse(LumaRgbDiagnostic.grantValid(remote))
+            assertFalse(LumaRgbDiagnostic.grantValid(null))
+            assertFalse(LumaRgbDiagnostic.grantValid(android.os.Binder()))
+            val renewed = LumaRgbDiagnostic.grantBinder(context, AgentAccess.requireCommandGrant(context))
+            assertTrue(LumaRgbDiagnostic.grantValid(renewed))
+        } finally {
+            AgentAccess.setCommandsEnabled(context, false)
+        }
+    }
+
+    @Test fun aRevokedWorkerFailsBeforeAccessingEitherCameraTransport() {
+        val captures = File(context.filesDir, "spatial/rgb-captures")
+        for (transport in listOf("sdk", "uvc")) {
+            val previous = captures.listFiles().orEmpty().toSet()
+            LumaRgbDiagnostic.perform(context, "camera", transport, 640, 480, 30, 1000) { false }
+            val folder = captures.listFiles()!!.single { it !in previous }
+            val result = JSONObject(File(folder, "frame.json").readText())
+            assertEquals(transport, result.getString("transport"))
+            assertEquals("failed", result.getString("state"))
+            assertEquals("RGB capture authorization expired", result.getString("message"))
+            assertFalse(File(folder, "rgb.jpg").exists())
+            assertFalse(File(folder, "usb-descriptors.bin").exists())
+        }
+    }
+
+    @Test fun revocationDuringSnapshotWriteLeavesNoImage() {
+        val folder = File(context.cacheDir, "snapshot").apply { mkdirs() }
+        val bytes = byteArrayOf(1, 2, 3)
+        var checks = 0
+        assertThrows(IllegalStateException::class.java) {
+            LumaRgbDiagnostic.saveSnapshot(folder, bytes) { ++checks == 1 }
+        }
+        assertTrue(folder.listFiles()!!.isEmpty())
+        LumaRgbDiagnostic.saveSnapshot(folder, bytes) { true }
+        assertTrue(File(folder, "rgb.jpg").readBytes().contentEquals(bytes))
+    }
 
     @Test fun aDeadWorkerOrPreviousBootCannotLeaveCapturePermanentlyBusy() {
         for (started in listOf(SystemClock.elapsedRealtime() - 16_000, SystemClock.elapsedRealtime() + 5_000)) {

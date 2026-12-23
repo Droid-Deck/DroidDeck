@@ -3,13 +3,15 @@
 #include <cassert>
 #include <vector>
 
-extern "C" jlong Java_com_droiddeck_launcher_glasses_VitureCamera_nativeOpen(JNIEnv*, jobject, jint, jint, jint);
+extern "C" jlong Java_com_droiddeck_launcher_glasses_VitureCamera_nativeOpen(JNIEnv*, jobject, jint, jint, jint, jobject);
 extern "C" jbyteArray Java_com_droiddeck_launcher_glasses_VitureCamera_nativeFrame(JNIEnv*, jobject, jlong);
 extern "C" void Java_com_droiddeck_launcher_glasses_VitureCamera_nativeClose(JNIEnv*, jobject, jlong);
 
 namespace {
 VitureSdkApi api;
 bool loaded = true;
+bool allowed = true;
+bool revoke_on_create = false;
 int start_result = 0;
 int stopped = 0;
 int destroyed = 0;
@@ -18,7 +20,10 @@ void* callback_data = nullptr;
 int handle = 1;
 
 int valid(int vid, int pid) { return vid == 1 && pid == 2; }
-XRCameraProviderHandle create(int, int, int) { return &handle; }
+XRCameraProviderHandle create(int, int, int) {
+    if (revoke_on_create) allowed = false;
+    return &handle;
+}
 int start(XRCameraProviderHandle, XRCameraFrameCallback receive, void* data) {
     callback = receive;
     callback_data = data;
@@ -45,14 +50,14 @@ int main() {
     api.xr_camera_provider_stop = stop;
     api.xr_camera_provider_destroy = destroy;
     JNIEnv env;
-    auto open = [&] { return Java_com_droiddeck_launcher_glasses_VitureCamera_nativeOpen(&env, nullptr, 1, 2, 3); };
+    auto open = [&] { return Java_com_droiddeck_launcher_glasses_VitureCamera_nativeOpen(&env, nullptr, 1, 2, 3, &allowed); };
     auto read = [&](jlong token) { return Java_com_droiddeck_launcher_glasses_VitureCamera_nativeFrame(&env, nullptr, token); };
     auto close = [&](jlong token) { Java_com_droiddeck_launcher_glasses_VitureCamera_nativeClose(&env, nullptr, token); };
     loaded = false;
     assert(open() < 0);
     loaded = true;
-    assert(Java_com_droiddeck_launcher_glasses_VitureCamera_nativeOpen(&env, nullptr, 3, 4, 3) < 0);
-    assert(Java_com_droiddeck_launcher_glasses_VitureCamera_nativeOpen(&env, nullptr, 1, 2, -1) < 0);
+    assert(Java_com_droiddeck_launcher_glasses_VitureCamera_nativeOpen(&env, nullptr, 3, 4, 3, &allowed) < 0);
+    assert(Java_com_droiddeck_launcher_glasses_VitureCamera_nativeOpen(&env, nullptr, 1, 2, -1, &allowed) < 0);
     const auto token = open();
     assert(token > 0);
     assert(open() < 0);
@@ -86,4 +91,11 @@ int main() {
     delete bytes;
     close(replacement);
     assert(stopped == 3 && destroyed == 3);
+    allowed = false;
+    assert(open() < 0);
+    assert(stopped == 3 && destroyed == 3 && !callback);
+    allowed = true;
+    revoke_on_create = true;
+    assert(open() < 0);
+    assert(stopped == 3 && destroyed == 4 && !callback);
 }

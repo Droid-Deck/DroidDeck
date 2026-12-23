@@ -20,6 +20,7 @@
 #include <linux/usbdevice_fs.h>
 #include <time.h>
 #include "sdk_loader.h"
+#include "command_grant.h"
 #include "sdk_device_controls.h"
 #include "display_modes.h"
 #include "stereo_frame_gate.h"
@@ -226,6 +227,7 @@ int get_display(Session& s) {
 }
 
 constexpr int kNativeDisplayUnconfirmed = -10001;
+constexpr int kControlRevoked = -10002;
 
 int set_native_display(Session& s, int display) {
     if (!s.native_dof) return -4;
@@ -282,7 +284,8 @@ bool display_defaults(const Session& s) {
     return s.market_name == "Luma" || s.market_name == "Luma Pro";
 }
 
-int set_native_mode(Session& s, int mode, int display) {
+template <typename Allowed>
+int set_native_mode(Session& s, int mode, int display, Allowed allowed) {
     if (!s.native_dof) return -4;
     if (s.tracking) return -10;
     const int previous_mode = sdk.api.xr_device_provider_native_get_mode(s.device);
@@ -294,6 +297,7 @@ int set_native_mode(Session& s, int mode, int display) {
         sdk.api.xr_device_provider_native_get_display_mode(s.device) :
         sdk.api.xr_device_provider_get_display_mode(s.device);
     if (previous_display < 0) return previous_display;
+    if (!allowed()) return kControlRevoked;
     int rc = sdk.api.xr_device_provider_native_set_mode(s.device, mode);
     if (rc == 0) rc = mode == 1 ? sdk.api.xr_device_provider_native_set_display_mode(s.device, display) :
         sdk.api.xr_device_provider_set_display_mode(s.device, display);
@@ -351,7 +355,8 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nativeAvailable)(JNIEnv*, jobje
     return JNI_TRUE;
 }
 
-extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nativeLoad)(JNIEnv* env, jobject, jstring directory, jstring expectedVersion, jboolean needsUsb) {
+extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nativeLoad)(JNIEnv* env, jobject, jstring directory,
+        jstring expectedVersion, jboolean needsUsb, jobject allowed) {
     if (!directory || !expectedVersion) return JNI_FALSE;
     const char* path = env->GetStringUTFChars(directory, nullptr);
     if (!path) return JNI_FALSE;
@@ -365,6 +370,7 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nativeLoad)(JNIEnv* env, jobjec
     if (expected.empty()) return JNI_FALSE;
     std::lock_guard<std::mutex> lock(api_mutex);
     std::string error;
+    if (!droiddeck::viture::command_allowed(env, allowed)) return JNI_FALSE;
     if (!sdk.load(value, error, expected, needsUsb == JNI_TRUE)) {
         __android_log_print(ANDROID_LOG_WARN, "VitureSdk", "%s", error.c_str());
         return JNI_FALSE;
@@ -529,22 +535,25 @@ extern "C" JNIEXPORT jfloat JNICALL JNI_METHOD(nativeDeviceValue)(JNIEnv*, jobje
     }
 }
 
-extern "C" JNIEXPORT jint JNICALL JNI_METHOD(nativeDeviceControl)(JNIEnv*, jobject, jlong token, jint command,
-        jfloat value, jint extra) {
+template <typename Allowed>
+static jint device_control(jlong token, jint command, jfloat value, jint extra, Allowed allowed) {
     if (!droiddeck::viture::valid_device_control(command, value, extra)) return -1;
     std::lock_guard<std::mutex> lock(api_mutex);
     if (!session || session->token != token) return -1;
     auto& s = *session;
     const int integer = static_cast<int>(value);
+    if (command == 4) {
+        if (!s.native_dof) return -4;
+        if (s.tracking) return -10;
+        if (!allowed()) return kControlRevoked;
+        return sdk.api.xr_device_provider_native_set_dof(s.device, integer);
+    }
+    if (!allowed()) return kControlRevoked;
     switch (command) {
         case 1: return droiddeck::viture::supports_film(s.market_name) ?
             sdk.api.xr_device_provider_set_film_mode(s.device, value) : -4;
         case 2: return sdk.api.xr_device_provider_set_duty_cycle ? sdk.api.xr_device_provider_set_duty_cycle(s.device, integer) : -4;
-        case 3: return set_native_mode(s, integer, extra);
-        case 4:
-            if (!s.native_dof) return -4;
-            if (s.tracking) return -10;
-            return sdk.api.xr_device_provider_native_set_dof(s.device, integer);
+        case 3: return set_native_mode(s, integer, extra, allowed);
         case 5:
             if (!s.native_dof || !sdk.api.xr_device_provider_native_recenter_dof) return -4;
             if (s.tracking) return -10;
@@ -576,6 +585,7 @@ extern "C" JNIEXPORT jint JNICALL JNI_METHOD(nativeDeviceControl)(JNIEnv*, jobje
                 int status = 1;
                 rc = sdk.api.xr_device_provider_get_gl_pose_carina(s.device, pose, 0.0, &status);
                 if (rc == 0 && status != 0) return -10;
+                if (rc == 0 && !allowed()) return kControlRevoked;
                 if (rc == 0) rc = sdk.api.xr_device_provider_reset_origin_carina(s.device, pose);
             }
             if (rc == 0) {
@@ -593,6 +603,11 @@ extern "C" JNIEXPORT jint JNICALL JNI_METHOD(nativeDeviceControl)(JNIEnv*, jobje
         case 15: return set_imu_frequency(s, integer);
         default: return -1;
     }
+}
+
+extern "C" JNIEXPORT jint JNICALL JNI_METHOD(nativeDeviceControl)(JNIEnv* env, jobject, jlong token, jint command,
+        jfloat value, jint extra, jobject allowed) {
+    return device_control(token, command, value, extra, [&] { return droiddeck::viture::command_allowed(env, allowed); });
 }
 
 extern "C" JNIEXPORT jlong JNICALL JNI_METHOD(nativePose)(JNIEnv* env, jobject, jlong token, jfloatArray output) {
@@ -769,7 +784,7 @@ void rgb_usb_state(int fd, const char* stage) {
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL JNI_METHOD(nativeRgbSnapshot)(JNIEnv* env, jobject,
-        jint vid, jint pid, jint fd, jlongArray metadata, jint logFd) {
+        jint vid, jint pid, jint fd, jlongArray metadata, jint logFd, jobject allowed) {
     {
         std::lock_guard<std::mutex> lock(api_mutex);
         if (!sdk.loaded()) return nullptr;
@@ -785,8 +800,13 @@ extern "C" JNIEXPORT jbyteArray JNICALL JNI_METHOD(nativeRgbSnapshot)(JNIEnv* en
         unsigned frames = 0;
         jlong values[7]{};
     } capture;
+    if (!droiddeck::viture::command_allowed(env, allowed)) return nullptr;
     auto camera = sdk.api.xr_camera_provider_create(vid, pid, fd);
     if (!camera) { fprintf(stderr,"RGB provider create failed\n"); return nullptr; }
+    if (!droiddeck::viture::command_allowed(env, allowed)) {
+        sdk.api.xr_camera_provider_destroy(camera);
+        return nullptr;
+    }
     const int result = sdk.api.xr_camera_provider_start(camera, [](const XRCameraFrame* frame, void* data) {
         auto& c = *static_cast<Capture*>(data);
         std::lock_guard<std::mutex> lock(c.mutex);

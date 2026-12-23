@@ -679,7 +679,7 @@ object Glasses {
                 vitureError(-10)
                 return@postControl
             }
-            if (grant?.isValid(app) == false) return@postControl
+            if (pending.linkRetryPending || grant?.isValid(app) == false) return@postControl
             nativeFallback = true
             restoreNativeTracking(pending, grant = grant)
             return@postControl
@@ -1190,7 +1190,12 @@ object Glasses {
             clearNativeRestore()
             return
         }
-        if (retries == 0 || grant?.isValid(app) == false) {
+        val revoked = grant?.isValid(app) == false
+        if (revoked && pending === vrNativeDof && _state.value.vrActive) {
+            nativeFallback = false
+            updateImu()
+        }
+        if (retries == 0 || revoked) {
             if (pending === vrNativeDof && pending.key != null && !_state.value.vrActive) {
                 pending.retryOffered = true
                 publish { it.copy(viture = it.viture?.withTrackingRecovery()) }

@@ -105,6 +105,36 @@ class SessionBackBindingTest {
         }
     }
 
+    @Test fun passiveRecoveryBlocksBothSteamShortcutsButKeepsTheLocalDrawer() {
+        val recovery = ReflectionHelpers.getField<MutableState<TrackingRecovery?>>(activity, "trackingRecovery\$delegate")
+        val shortcuts = ReflectionHelpers.getField<PhysicalShortcutRouter>(activity, "physicalShortcuts")
+        fun key(code: Int, down: Boolean) = KeyEvent(0, 0, if (down) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP,
+            code, 0, 0, 42, code, 0, InputDevice.SOURCE_GAMEPAD)
+        val bindings = mapOf(KeyEvent.KEYCODE_BUTTON_X to PhysicalShortcuts.Action.STEAM,
+            KeyEvent.KEYCODE_BUTTON_Y to PhysicalShortcuts.Action.QAM,
+            KeyEvent.KEYCODE_BUTTON_Z to PhysicalShortcuts.Action.DROIDDECK)
+        shortcuts.bindings = bindings.map { (code, action) ->
+            PhysicalShortcuts.Binding(PhysicalShortcuts.button(key(code, true))!!, action)
+        }
+        for ((code, button) in listOf(KeyEvent.KEYCODE_BUTTON_X to PadState.GUIDE, KeyEvent.KEYCODE_BUTTON_Y to PadState.QAM)) {
+            for (problem in listOf(TrackingRecovery.LOST, TrackingRecovery.STABILIZING)) {
+                recovery.value = problem
+                assertTrue(activity.dispatchKeyEvent(key(code, true)))
+                assertFalse(JoyConPadTest.RecordingWriter.pads[0]?.isDown(button) == true)
+                assertTrue(activity.dispatchKeyEvent(key(code, false)))
+            }
+            recovery.value = null
+            assertTrue(activity.dispatchKeyEvent(key(code, true)))
+            assertTrue(JoyConPadTest.RecordingWriter.pads[0]!!.isDown(button))
+            recovery.value = TrackingRecovery.LOST
+            assertTrue(activity.dispatchKeyEvent(key(code, false)))
+            advance(500)
+        }
+        assertTrue(activity.dispatchKeyEvent(key(KeyEvent.KEYCODE_BUTTON_Z, true)))
+        assertTrue(drawerOpen())
+        assertTrue(activity.dispatchKeyEvent(key(KeyEvent.KEYCODE_BUTTON_Z, false)))
+    }
+
     @Test fun recoveryReleasesHeldMappingsAndShortcutsWithoutRunningThem() {
         fun key(code: Int, down: Boolean) = KeyEvent(0, 0, if (down) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP,
             code, 0, 0, 42, code, 0, InputDevice.SOURCE_KEYBOARD)

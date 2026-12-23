@@ -18,6 +18,7 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.Properties
 import java.util.UUID
+import java.util.function.BooleanSupplier
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 
@@ -152,14 +153,16 @@ internal object VitureSdkImport {
         }
     }
 
-    fun loadForDiagnostic(context: Context): Boolean = loadForDiagnostic(root(context), VitureSdk::loadImported)
+    fun loadForDiagnostic(context: Context, allowed: BooleanSupplier): Boolean =
+        loadForDiagnostic(root(context), allowed) { VitureSdk.loadImported(it, allowed) }
 
-    internal fun loadForDiagnostic(root: File, activate: (File) -> Boolean): Boolean = withInstallLock(root) {
+    internal fun loadForDiagnostic(root: File, allowed: BooleanSupplier = BooleanSupplier { true },
+        activate: (File) -> Boolean): Boolean = withInstallLock(root) {
         val current = File(root, "current")
         val pending = File(root, "activation.pending")
         // Recovery belongs to the app process, which knows which staging directories are in use.
         (Files.notExists(pending.toPath()) || activationCommitted(current, pending)) &&
-            validInstall(current) && activate(current)
+            validInstall(current) && allowed.asBoolean && activate(current)
     }
 
     fun hasSavedSdk(context: Context): Boolean = hasSavedSdk(root(context))

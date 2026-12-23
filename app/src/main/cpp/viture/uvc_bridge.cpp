@@ -2,6 +2,7 @@
 #include <libusb.h>
 #include <libuvc/libuvc.h>
 #include "mjpeg_payload.h"
+#include "command_grant.h"
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -84,9 +85,10 @@ void frame_received(uvc_frame_t* frame, void* user) {
 
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_droiddeck_launcher_glasses_UvcRgbDiagnostic_nativeSnapshot(JNIEnv* env, jobject,
-        jint fd, jint width, jint height, jint fps, jint durationMs, jlongArray metadata, jint logFd) {
+        jint fd, jint width, jint height, jint fps, jint durationMs, jlongArray metadata, jint logFd, jobject allowed) {
     if (fd<0 || logFd<0 || !metadata || env->GetArrayLength(metadata)!=14 || width<160 || width>1920 ||
             height<120 || height>1080 || fps<5 || fps>30 || durationMs<1000 || durationMs>30000) return nullptr;
+    if (!droiddeck::viture::command_allowed(env, allowed)) return nullptr;
     UsbLog log(logFd);
     Capture capture;
     uvc_context_t* context=nullptr;
@@ -105,7 +107,8 @@ Java_com_droiddeck_launcher_glasses_UvcRgbDiagnostic_nativeSnapshot(JNIEnv* env,
         fprintf(stderr,"UVC negotiate=%d requested=%dx%d@%d\n",result,width,height,fps);
         if (result==0) {
             uvc_print_stream_ctrl(&control,stderr);
-            result=uvc_start_streaming(camera,&control,frame_received,&capture,0);
+            result=droiddeck::viture::command_allowed(env, allowed) ?
+                uvc_start_streaming(camera,&control,frame_received,&capture,0) : UVC_ERROR_ACCESS;
             fprintf(stderr,"UVC start=%d\n",result);
             if (result==0) {
                 {
@@ -121,6 +124,7 @@ Java_com_droiddeck_launcher_glasses_UvcRgbDiagnostic_nativeSnapshot(JNIEnv* env,
     finish_observation(capture);
     if (camera) uvc_close(camera);
     if (context) uvc_exit(context);
+    if (env->ExceptionCheck()) return nullptr;
     capture.values[4]=result;
     fprintf(stderr,"UVC result=%d callbacks=%lld complete=%lld invalid=%lld maxGapMs=%.3f tailMs=%.3f\n",result,
         static_cast<long long>(capture.values[5]),static_cast<long long>(capture.values[9]),

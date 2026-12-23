@@ -1,12 +1,14 @@
 package com.droiddeck.launcher.glasses
 
+import java.util.function.BooleanSupplier
+
 internal object UvcRgbDiagnostic {
     val available: Boolean by lazy {
         runCatching { System.loadLibrary("droiddeck_uvc"); true }
             .onFailure { android.util.Log.w("UvcRgbDiagnostic", "Direct UVC transport unavailable", it) }.getOrDefault(false)
     }
     external fun nativeSnapshot(fd: Int, width: Int, height: Int, fps: Int, durationMs: Int,
-                                metadata: LongArray, logFd: Int): ByteArray?
+                                metadata: LongArray, logFd: Int, allowed: BooleanSupplier): ByteArray?
 }
 
 internal data class UvcStreamHealth(val observationMs: Double, val observedFps: Double,
