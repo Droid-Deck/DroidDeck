@@ -565,7 +565,12 @@ object ComponentUpdater {
                 val forcedLine = forcedDxvkLine(choice, gpu).takeIf {
                     comp == "dxvk" && adreno6xx && ComponentsManager.supports(p, comp)
                 }
-                if (forcedLine != null && !isFallback && (choice?.at ?: 0L) > 0L) {
+                val previousFile = forcedLine?.let { line ->
+                    lines.optJSONObject(line.key)?.optJSONObject("previousByProton")
+                        ?.takeIf { it.has(p.id) }?.optString(p.id)
+                }
+                val hasFallbackPredecessor = previousFile?.let(fallbackFiles::contains) == true
+                if (forcedLine != null && (choice?.at ?: 0L) > 0L && !hasFallbackPredecessor) {
                     val adoptedAt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(choice!!.at * 1000L))
                     if (run.start < adoptedAt) continue
                 }
@@ -589,7 +594,7 @@ object ComponentUpdater {
                         it.auto && it.file in fallbackFiles && forcedDxvkLine(it, gpu)?.key == key
                     }?.file
                     val recorded = previousByProton?.takeIf { it.has(p.id) }?.optString(p.id)
-                    (activeFallback ?: recorded)?.let { p.dir.name to it }
+                    (recorded ?: activeFallback)?.let { p.dir.name to it }
                 }.toMap() else emptyMap()
                 val sinceByInstallation = if (scopedDxvkHistory) protons.mapNotNull { p ->
                     if (sinceByProton?.has(p.id) == true) p.dir.name to sinceByProton.optString(p.id) else null
