@@ -587,16 +587,19 @@ DOWNLOAD_PAUSE_JS = r"""
 DOWNLOAD_PAUSE_TICK_JS = "window.__droiddeckDlPause ? window.__droiddeckDlPause.tick() : 'missing'"
 DOWNLOAD_PAUSE_UNDO_JS = r"""
 (() => {
+  const deferOwned = false;
   let flag = null;
   try { flag = localStorage.getItem("droiddeckDownloadsPaused"); } catch (e) {}
   if (!flag) return "";
+  const handler = window.__droiddeckDlPause;
+  if (deferOwned && handler?.ours && handler.sawPaused) return "owned";
   if (typeof SteamClient?.Downloads?.EnableAllDownloads !== "function") return "unavailable";
-  if (window.__droiddeckDlPause) {
-    window.__droiddeckDlPause.ours = false;
-    window.__droiddeckDlPause.sawPaused = false;
-    window.__droiddeckDlPause.stopped = true;
+  try { SteamClient.Downloads.EnableAllDownloads(true, "0"); } catch (e) { return "unavailable"; }
+  if (handler) {
+    handler.ours = false;
+    handler.sawPaused = false;
+    handler.stopped = true;
   }
-  SteamClient.Downloads.EnableAllDownloads(true, "0");
   try { localStorage.removeItem("droiddeckDownloadsPaused"); } catch (e) {}
   return "resumed";
 })()
@@ -1685,10 +1688,12 @@ class Helper:
             # Recover an owned pause even while Auto is waiting for a compositor answer.
             if not self.download_pause_undone:
                 try:
-                    undo = self.page.evaluate(DOWNLOAD_PAUSE_UNDO_JS)
+                    defer_owned = self.download_pause == "auto" and self.software_ui is None
+                    script = DOWNLOAD_PAUSE_UNDO_JS.replace("const deferOwned = false;", "const deferOwned = %s;" % json.dumps(defer_owned))
+                    undo = self.page.evaluate(script)
                     if undo == "resumed":
                         say("download pause: resumed a pause left by an earlier session")
-                    self.download_pause_undone = undo != "unavailable" and self.software_ui is not None
+                    self.download_pause_undone = undo != "unavailable" and (self.download_pause == "0" or self.software_ui is not None)
                 except RuntimeError:
                     pass
             return
