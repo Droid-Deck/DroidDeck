@@ -23,6 +23,7 @@ internal class TrackingRecoveryView(context: Context) : View(context) {
     init {
         visibility = GONE
         isClickable = true
+        defaultFocusHighlightEnabled = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     }
 

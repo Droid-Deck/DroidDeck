@@ -6,6 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.File
 import java.io.StringWriter
 
 class LogRedactorTest {
@@ -252,6 +253,72 @@ class LogRedactorTest {
         assertEquals(once, LogRedactor.redactForShare(once))
     }
 
+    @Test fun steamAccountIdWithASpaceIsRedacted() {
+        assertEquals("\tAccount ID: <redacted:account>", LogRedactor.redact("\tAccount ID: 123456789"))
+    }
+
+    @Test fun steamUserdataAndConfigPathsLoseTheAccountId() {
+        assertEquals("saved to '/root/.local/share/Steam/userdata/<redacted:account>/7/remotecache.vdf'",
+            LogRedactor.redact("saved to '/root/.local/share/Steam/userdata/123456789/7/remotecache.vdf'"))
+        assertEquals("/Steam Controller Configs/<redacted:account>/config/x.vdf",
+            LogRedactor.redact("/Steam Controller Configs/123456789/config/x.vdf"))
+        assertEquals("File is in sync <redacted:account>/config/a.vdf", LogRedactor.redact("File is in sync 123456789/config/a.vdf"))
+        assertEquals("AutoCloud checking local state for user <redacted:account>",
+            LogRedactor.redact("AutoCloud checking local state for user 123456789"))
+    }
+
+    @Test fun steamFamilyGroupAndOwnersAreRedacted() {
+        assertEquals("Loaded cached family info for account <redacted:account> ( groupID=<redacted:family>, name=\"<redacted:family>', role=1)",
+            LogRedactor.redact("Loaded cached family info for account 123456789 ( groupID=999999, name=\"My Family', role=1)"))
+        assertEquals("Loaded cached family info for account <redacted:account> ( groupID=<redacted:family>, name=\"<redacted:family>\", role=1)",
+            LogRedactor.redact("Loaded cached family info for account 123456789 ( groupID=999999, name=\"O'Brien Family\", role=1)"))
+        assertEquals("Loaded cached family info for account <redacted:account> ( groupID=<redacted:family>, name=\"<redacted:family>', role=1)",
+            LogRedactor.redact("Loaded cached family info for account 123456789 ( groupID=999999, name=\"O'Brien Family', role=1)"))
+        assertEquals("Loaded cached family info for account <redacted:account> ( groupID=<redacted:family>, name=\"<redacted:family>\", role=1)",
+            LogRedactor.redact("Loaded cached family info for account 123456789 ( groupID=999999, name=\"O\\\"Brien's Family\", role=1)"))
+        assertEquals("Loaded cached family info for account <redacted:account> ( groupID=<redacted:family>, name='<redacted:family>', role=1)",
+            LogRedactor.redact("Loaded cached family info for account 123456789 ( groupID=999999, name='My Family', role=1)"))
+        assertEquals("changed : available owner 0, preferred owner <redacted:account>, current player <redacted:account>",
+            LogRedactor.redact("changed : available owner 0, preferred owner 55555555, current player 55555555"))
+    }
+
+    @Test fun learnAccountsAndFamilyNameWithApostropheAreRedacted() {
+        val users = File.createTempFile("loginusers", ".vdf").apply {
+            deleteOnExit()
+            writeText("\"AccountName\"\t\t\"obrien_player\"")
+        }
+        LogRedactor.learnAccounts(users)
+        try {
+            assertEquals(
+                "Loaded cached family info for account <redacted:account> ( groupID=<redacted:family>, name=\"<redacted:family>\", role=1) owner=<redacted:account>",
+                LogRedactor.redact("Loaded cached family info for account 123456789 ( groupID=999999, name=\"O'Brien Family\", role=1) owner=obrien_player")
+            )
+        } finally {
+            LogRedactor.learnAccounts()
+            users.delete()
+        }
+    }
+
+    @Test fun steamRemotePlayPeersAreRedacted() {
+        assertEquals("Adding peer server '<redacted:host>' (192.168.1.5:27036)",
+            LogRedactor.redact("Adding peer server 'MY-PC' (192.168.1.5:27036)"))
+        assertEquals("Received broadcast message from client <redacted:client> (<redacted:host>): <redacted:client>:27036",
+            LogRedactor.redact("Received broadcast message from client 17200000000000000000 (MY-PC): 17200000000000000000:27036"))
+        assertEquals("Loaded client id: <redacted:client>", LogRedactor.redact("Loaded client id: 17200000000000000000"))
+    }
+
+    @Test fun steamIdentifierRulesAreIdempotent() {
+        for (line in listOf(
+            "\tAccount ID: 123456789",
+            "saved to '/root/.local/share/Steam/userdata/123456789/7/remotecache.vdf'",
+            "Loaded cached family info for account 123456789 ( groupID=999999, name=\"My Family', role=1)",
+            "Received broadcast message from client 17200000000000000000 (MY-PC): 17200000000000000000:27036",
+        )) {
+            val once = LogRedactor.redact(line)
+            assertEquals(once, LogRedactor.redact(once))
+        }
+    }
+
     @Test fun anOversizedDirectInputIsWithheldBeforeRegex() {
         val secret = "sessionid=abcdef123456"
         val line = "x".repeat(LogRedactor.MAX_LINE_LENGTH) + secret
@@ -401,6 +468,46 @@ class LogRedactorTest {
         } finally {
             LogRedactor.learnOwnAddresses(tmp.root.resolve("missing-network"))
         }
+    }
+
+    @Test fun aSecretCutBeforeItsClosingQuoteIsMaskedToTheEnd() {
+        val cases = mapOf(
+            "sessionid=\"abcd1234" to "sessionid=\"<redacted:token>",
+            "sessionid='abcd1234" to "sessionid='<redacted:token>",
+            "sessionid=\"ab" to "sessionid=\"<redacted:token>",
+            "password = \"two words & more; than" to "password = \"<redacted:token>",
+            "pwd='it is \"quoted\" here" to "pwd='<redacted:token>",
+            "pwd=\"a \\\" b" to "pwd=\"<redacted:token>",
+            "pwd=\"abcd\\" to "pwd=\"<redacted:token>",
+            "{\"token\":\"abcd1234\",\"password\":\"efgh56" to
+                "{\"token\":\"<redacted:token>\",\"password\":\"<redacted:token>",
+        )
+        for ((line, masked) in cases) {
+            assertEquals(masked, LogRedactor.redact(line))
+            assertEquals(masked, LogRedactor.redact(masked))
+        }
+    }
+
+    @Test fun aClosedSecretKeepsTheRestOfItsLine() {
+        val cases = mapOf(
+            "sessionid=\"abcd1234\" next=1" to "sessionid=\"<redacted:token>\" next=1",
+            "sessionid='abcd1234' it's fine" to "sessionid='<redacted:token>' it's fine",
+            "pwd=\"abc\" next=1" to "pwd=\"abc\" next=1",
+            "pwd=\"\" next=1" to "pwd=\"\" next=1",
+            "pwd=\"" to "pwd=\"",
+            "pwd=\"ab\\\"cd\" next=1" to "pwd=\"<redacted:token>\" next=1",
+        )
+        for ((line, masked) in cases) assertEquals(masked, LogRedactor.redact(line))
+    }
+
+    @Test(timeout = 10_000) fun longLinesWithOpenQuotesAreMaskedQuickly() {
+        val size = LogRedactor.MAX_LINE_LENGTH - 16
+        assertEquals("pwd=\"<redacted:token>", LogRedactor.redact("pwd=\"" + "a b".repeat(size / 3)))
+        assertEquals("pwd=\"<redacted:token>", LogRedactor.redact("pwd=\"" + "\\\"".repeat(size / 2)))
+        val short = "pwd=\"a\" ".repeat(size / 9)
+        assertEquals(short, LogRedactor.redact(short))
+        val many = "pwd=\"a\" pwd='".repeat(size / 14)
+        assertTrue(LogRedactor.redact(many).startsWith("pwd=\"a\" pwd='"))
     }
 
     @Test fun learnedAccountsComeFromBothClients() {

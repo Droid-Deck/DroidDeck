@@ -659,7 +659,8 @@ object WinComponents {
     fun publish(context: Context, text: String? = null) {
         val body = text ?: runCatching { AtomicFile(File(context.filesDir, SELECTION)).readFully().toString(Charsets.UTF_8) }.getOrNull() ?: return
         val root = LinuxRuntime.rootDir(context)
-        if (root.isDirectory) write(File(root, GUEST_SELECTION), body)
+        val guest = File(root, GUEST_SELECTION)
+        if (root.isDirectory && runCatching { guest.readText() }.getOrNull() != body) write(guest, body)
     }
 
     private fun write(file: File, text: String) {

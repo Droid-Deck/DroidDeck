@@ -338,6 +338,35 @@ static int ddnatv_apply_sigchld(int (*real_sig)(int, const struct sigaction *, s
     return real_sig(SIGCHLD, &k, NULL);
 }
 
+static int ddnatv_borrowed_sigchld_action(int (*real_sig)(int, const struct sigaction *, struct sigaction *),
+                                          const struct sigaction *act, struct sigaction *oldact) {
+    struct sigaction prev;
+    if (t_borrowed_setup == DDNATV_SETUP_RUNS) {
+        unsigned latest;
+        struct sigaction left;
+        if (ddnatv_left_sigchld(&left, &latest)) real_sig(SIGCHLD, &left, NULL);
+    }
+    if (real_sig(SIGCHLD, act, &prev) != 0) return -1;
+    if (act) __atomic_store_n(&g_borrowed_action, 1, __ATOMIC_RELEASE);
+    if (act && t_borrowed_setup) t_borrowed_setup = DDNATV_SETUP_SET_SIGCHLD;
+    if (oldact) *oldact = prev.sa_sigaction == ddnatv_sigchld_handler ? g_app_sigchld : prev;
+    return 0;
+}
+
+static int ddnatv_keeps_sigchld(void) {
+    struct sigaction k;
+    return g_sigchld_managed && get_real_sigaction()(SIGCHLD, NULL, &k) == 0 && k.sa_sigaction == ddnatv_sigchld_handler;
+}
+
+static void ddnatv_adopt_sigchld(int alone) {
+    int (*real_sig)(int, const struct sigaction *, struct sigaction *) = get_real_sigaction();
+    struct sigaction k;
+    if (!g_sigchld_managed || !real_sig || real_sig(SIGCHLD, NULL, &k) != 0 || k.sa_sigaction == ddnatv_sigchld_handler) return;
+    if (!alone && (k.sa_handler == SIG_DFL || k.sa_handler == SIG_IGN || (k.sa_flags & SA_NOCLDWAIT))) return;
+    g_app_sigchld = k;
+    ddnatv_apply_sigchld(real_sig);
+}
+
 static int ddnatv_sigchld_action(int (*real_sig)(int, const struct sigaction *, struct sigaction *),
                                  const struct sigaction *act, struct sigaction *oldact) {
     struct sigaction prev = g_app_sigchld;
@@ -354,8 +383,16 @@ static int ddnatv_sigchld_action(int (*real_sig)(int, const struct sigaction *, 
     return 0;
 }
 
+static void ddnatv_set_sigchld(const struct sigaction *act) {
+    int (*real_sig)(int, const struct sigaction *, struct sigaction *) = get_real_sigaction();
+    if (!real_sig) return;
+    if (g_sigchld_managed) ddnatv_sigchld_action(real_sig, act, NULL);
+    else real_sig(SIGCHLD, act, NULL);
+}
+
 // From the hook's start (handoff.c), once the parents file is open
 static void ddnatv_manage_sigchld(void) {
+    ddnatv_track_memory_owner();
     if (!getenv("DD_PARENTS")) return;
     int (*real_sig)(int, const struct sigaction *, struct sigaction *) = get_real_sigaction();
     if (!real_sig || real_sig(SIGCHLD, NULL, &g_app_sigchld) != 0) return;
@@ -368,7 +405,12 @@ int sigaction(int signum, const struct sigaction *act, struct sigaction *oldact)
     int (*real_sig)(int, const struct sigaction *, struct sigaction *) = get_real_sigaction();
     if (!real_sig) return -1;
 
-    if (signum == SIGCHLD && g_sigchld_managed) return ddnatv_sigchld_action(real_sig, act, oldact);
+    if (signum == SIGCHLD) {
+        if (ddnatv_borrows_memory()) return ddnatv_borrowed_sigchld_action(real_sig, act, oldact);
+        ddnatv_take_sigchld();
+        if (__atomic_load_n(&g_borrowed_action, __ATOMIC_ACQUIRE)) ddnatv_adopt_sigchld(!ddnatv_memory_owner());
+        if (g_sigchld_managed) return ddnatv_sigchld_action(real_sig, act, oldact);
+    }
     if (signum == SIGSYS) {
         if (act && act->sa_sigaction == ddnatv_sigsys_handler) {
             return real_sig(signum, act, oldact);
@@ -383,7 +425,7 @@ int rt_sigaction(int signum, const struct sigaction *act, struct sigaction *olda
     static int (*orig_rt_sigaction)(int, const struct sigaction *, struct sigaction *, size_t) = NULL;
     if (!orig_rt_sigaction) orig_rt_sigaction = (int (*)(int, const struct sigaction *, struct sigaction *, size_t))dlsym(RTLD_NEXT, "rt_sigaction");
 
-    if (signum == SIGCHLD && g_sigchld_managed) return sigaction(signum, act, oldact);
+    if (signum == SIGCHLD) return sigaction(signum, act, oldact);
     if (signum == SIGSYS) {
         if (act && act->sa_sigaction == ddnatv_sigsys_handler) {
             return orig_rt_sigaction ? orig_rt_sigaction(signum, act, oldact, sigsetsize) : 0;
@@ -402,7 +444,7 @@ typedef void (*sighandler_t)(int);
 sighandler_t signal(int signum, sighandler_t handler) {
     static sighandler_t (*orig_signal)(int, sighandler_t) = NULL;
     if (!orig_signal) orig_signal = (sighandler_t (*)(int, sighandler_t))dlsym(RTLD_NEXT, "signal");
-    if (signum == SIGCHLD && g_sigchld_managed) {
+    if (signum == SIGCHLD) {
         // glibc's signal(): BSD semantics
         struct sigaction act, old;
         memset(&act, 0, sizeof(act));

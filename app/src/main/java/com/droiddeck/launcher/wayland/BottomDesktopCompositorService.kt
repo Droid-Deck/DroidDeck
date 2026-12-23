@@ -66,13 +66,13 @@ class BottomDesktopCompositorService : Service() {
         val runtimeDir = File(data.getString(KEY_RUNTIME_DIR) ?: return).apply { mkdirs() }
         val width = data.getInt(KEY_WIDTH)
         val height = data.getInt(KEY_HEIGHT)
+        data.getString(KEY_LOG)?.let { path ->
+            WaylandCompositor.setSessionLogFile(File(path))
+            runCatching { android.system.Os.setenv("DD_WAYLAND_LOG", path, true) }
+                .onFailure { Log.w(TAG, "could not point the compositor's log at $path", it) }
+        }
         if (!CompositorHost.isStarted) {
             FileUtils.copyAsset(this, "wayland/keymap.xkb", File(runtimeDir, "keymap.xkb"))
-            data.getString(KEY_LOG)?.let { path ->
-                WaylandCompositor.setSessionLogFile(File(path))
-                runCatching { android.system.Os.setenv("DD_WAYLAND_LOG", path, true) }
-                    .onFailure { Log.w(TAG, "could not point the compositor's log at $path", it) }
-            }
             WaylandCompositor.setFirstFrameListener { reply(MSG_FIRST_FRAME) }
             WaylandCompositor.nativeSetScaleMode(SCALE_FIT, ALIGN_CENTER)
         }

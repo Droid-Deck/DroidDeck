@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.os.VibratorManager
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
@@ -255,6 +256,28 @@ class InputSurfaceTouchTest {
         touch(MotionEvent.ACTION_DOWN, 1 to (800f to 240f), target = panel)
         assertEquals(HapticFeedbackConstants.VIRTUAL_KEY, shadowOf(button(panel)).lastHapticFeedbackPerformed())
         touch(MotionEvent.ACTION_CANCEL, 1 to (800f to 240f), target = panel)
+    }
+
+    @Test fun theHapticsSettingAddsThePrimaryScreenAndHonoursAMutedButton() {
+        val vibrator = context.getSystemService(VibratorManager::class.java).defaultVibrator
+        shadowOf(vibrator).setHasVibrator(true)
+        touch(MotionEvent.ACTION_DOWN, 1 to (800f to 240f))
+        assertFalse(shadowOf(vibrator).isVibrating)
+        touch(MotionEvent.ACTION_UP, 1 to (800f to 240f))
+
+        val muted = InputSurfaceView(context, bridge, listOf(a.copy(hapticAmplitude = 0)))
+        measure(muted)
+        touch(MotionEvent.ACTION_DOWN, 1 to (800f to 240f), target = muted)
+        assertNotEquals(HapticFeedbackConstants.VIRTUAL_KEY, shadowOf(button(muted)).lastHapticFeedbackPerformed())
+        assertFalse(shadowOf(vibrator).isVibrating)
+        touch(MotionEvent.ACTION_CANCEL, 1 to (800f to 240f), target = muted)
+
+        ControllerPrefs.setVirtualHaptics(context, true)
+        try {
+            touch(MotionEvent.ACTION_DOWN, 1 to (800f to 240f))
+            assertTrue(shadowOf(vibrator).isVibrating)
+            touch(MotionEvent.ACTION_UP, 1 to (800f to 240f))
+        } finally { ControllerPrefs.setVirtualHaptics(context, false) }
     }
 
     @Test fun classicSticksTravelTheirFullRadius() {

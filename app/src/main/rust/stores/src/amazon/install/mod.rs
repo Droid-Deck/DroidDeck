@@ -117,7 +117,20 @@ impl Finished {
     }
 }
 
-fn cancelled(cancel: &AtomicBool) -> Result<(), Stop> {
+pub async fn cancel_requested(cancel: &AtomicBool) {
+    while !cancel.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+pub async fn until_cancelled<T>(cancel: &AtomicBool, work: impl std::future::Future<Output = Result<T, Stop>>) -> Result<T, Stop> {
+    match futures_util::future::select(Box::pin(work), Box::pin(cancel_requested(cancel))).await {
+        futures_util::future::Either::Left((done, _)) => done,
+        futures_util::future::Either::Right(_) => Err(Stop::Cancelled),
+    }
+}
+
+pub(crate) fn cancelled(cancel: &AtomicBool) -> Result<(), Stop> {
     if cancel.load(Ordering::SeqCst) {
         Err(Stop::Cancelled)
     } else {

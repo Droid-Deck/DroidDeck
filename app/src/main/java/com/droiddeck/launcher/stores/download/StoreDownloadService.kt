@@ -43,8 +43,7 @@ class StoreDownloadService : Service() {
         val key = intent?.getStringExtra(EXTRA_KEY)
         when (intent?.action) {
             ACTION_PAUSE -> key?.let {
-                DownloadQueue.pause(it)
-                pausedNote(this, it)
+                if (DownloadQueue.pause(it)) pausedNote(this, it)
             }
             ACTION_RESUME -> key?.let {
                 runCatching { getSystemService(NotificationManager::class.java)?.cancel(pausedId(it)) }
