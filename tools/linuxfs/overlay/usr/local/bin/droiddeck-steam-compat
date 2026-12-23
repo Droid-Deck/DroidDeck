@@ -531,7 +531,7 @@ UI_LITE_JS = r"""
 # minutes late (Chromium's budget for a hidden page), so the helper drives the resume through tick().
 DOWNLOAD_PAUSE_JS = r"""
 (() => {
-  if (window.__droiddeckDlPause) return "present";
+  if (window.__droiddeckDlPause) { window.__droiddeckDlPause.stopped = false; return "present"; }
   const overview = () => {
     const o = typeof downloadsStore === "object" ? downloadsStore.m_DownloadOverview : null;
     return o && o.get ? o.get("0") : null;
@@ -1688,7 +1688,7 @@ class Helper:
                     undo = self.page.evaluate(DOWNLOAD_PAUSE_UNDO_JS)
                     if undo == "resumed":
                         say("download pause: resumed a pause left by an earlier session")
-                    self.download_pause_undone = undo != "unavailable"
+                    self.download_pause_undone = undo != "unavailable" and self.software_ui is not None
                 except RuntimeError:
                     pass
             return
