@@ -2581,7 +2581,8 @@ static void split_abort(VkCommandBuffer cmd) {
     VkResult r = g_vk.ResetCommandBuffer(cmd, 0);
     if (r == VK_SUCCESS) r = g_vk.BeginCommandBuffer(cmd, &bi);
     if (r == VK_SUCCESS) {
-        release_external_client_draws(cmd, g_split_draws, g_split_n);
+        if (g_split_draws && g_split_n > 0)
+            release_external_client_draws(cmd, g_split_draws, g_split_n);
         r = g_vk.EndCommandBuffer(cmd);
     }
     if (r == VK_SUCCESS) {
